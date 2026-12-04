@@ -628,8 +628,18 @@
             const bool lmb_now = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
             const bool placed_click = s_lmb_was && !lmb_now && !ImGui::GetIO().WantCaptureMouse;
             s_lmb_was = lmb_now;
-            if (!spline_pending_place.empty() &&
-                (ev.spline_place_commit || enter_hit || placed_click || (moved_on && !dragging)))
+            // Auto place: wireframe only while a value is actively being edited (panel field held / typed,
+            // 3D drag, G/R/radius gizmo, group move). As soon as the edit ends and previews go quiet for a
+            // moment, the final textured mesh is applied — no "Colocar" button needed.
+            const bool editing_now =
+                edit_mode != EditMode::None || group_grab_active || group_rotate_active || shift_s_move.active ||
+                ImGui::IsAnyItemActive() || ImGui::IsAnyMouseDown() ||
+                glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS ||
+                glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
+            const bool previews_quiet = glfwGetTime() - spline_last_preview_t > 0.25;
+            const bool auto_place = !editing_now && previews_quiet;
+            if ((!spline_pending_place.empty() || (!spline_preview_ids.empty() && auto_place)) &&
+                (ev.spline_place_commit || enter_hit || placed_click || (moved_on && !dragging) || auto_place))
                 commit_spline_place();
             s_place_sel_id = sel_id;
             s_place_tool = tool_now;

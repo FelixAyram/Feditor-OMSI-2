@@ -450,6 +450,7 @@ struct EditorSidePanelImGuiState {
     bool walk_active_ui = false;      // written by the app (menu check mark)
     bool arrows_3d = false;  // Vista: one translucent 3D arrow instead of path + spline arrows
     bool hide_nodes = false; // Vista: spline/path nodes hidden and not pickable
+    bool xyz_gizmo = true;   // Vista: X/Y/Z move arrows on the selected .sco / .sli
     bool hint_visible = false;
     int hint_id = 0;
     float hint_anim = 0.f;

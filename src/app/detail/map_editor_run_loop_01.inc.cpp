@@ -1,5 +1,8 @@
     // (the watchdog now starts at the top of the load: setup_01)
     main_watchdog.mark("loop");
+    // XYZ move gizmo (BeamNG-style arrows): set by the ImGui pass when an arrow is hovered / dragged so the
+    // next frame's 3D picking, camera and click-to-select leave the mouse to the gizmo.
+    bool xyz_gizmo_hot = false;
     while (!glfwWindowShouldClose(window)) {
 
         if (pending_visual_texture_reload && renderer.chunk_count() > 64u) {
@@ -480,7 +483,7 @@
         }
         // Walking without edit (F7 second press): the editor takes no mouse at all - no hover, no click, no
         // pick at the hidden cursor's last place (that was the stale hover left after leaving walk-edit).
-        const bool over_ui = panel.pointer_over_panel() || imgui_overlay.wants_capture_mouse() ||
+        const bool over_ui = panel.pointer_over_panel() || imgui_overlay.wants_capture_mouse() || xyz_gizmo_hot ||
                              (ultralight_ui && ultralight_overlay.pointer_over_panel(ul_vx, ul_vy)) ||
                              (coop_walk_active && !coop_walk_edit);
 #include "modules/mod_spray.inc.cpp"

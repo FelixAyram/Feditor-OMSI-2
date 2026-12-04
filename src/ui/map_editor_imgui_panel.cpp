@@ -1334,22 +1334,8 @@ void draw_spline_props_single(EditorSidePanel& panel, std::size_t spline_group_c
     }
     auto& st = panel.imgui_state();
     bool dirty = false;
-    if (st.spline_pending_place > 0) {
-        // Edited splines stay as wireframe (no white untextured strips) until they are placed.
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.55f, 0.25f, 1.f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.25f, 0.68f, 0.30f, 1.f));
-        char lab[64];
-        std::snprintf(lab, sizeof(lab), "%s (%d)  [Enter]", i18n::tr_lit("Colocar"), st.spline_pending_place);
-        if (ImGui::Button(lab, ImVec2(-FLT_MIN, 0.f))) {
-            EditorSidePanelState ev{};
-            ev.spline_place_commit = true;
-            fire(panel, ev);
-        }
-        ImGui::PopStyleColor(2);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", i18n::tr_lit("Aplica la malla final con texturas a las splines editadas "
-                                                 "(siguen en wireframe hasta colocarlas)."));
-    }
+    // No "Colocar" button: edits show as wireframe while a value is being changed and the final
+    // textured mesh is applied automatically as soon as the edit ends (app: auto place commit).
     // Misma lógica que objetos: label corto (22px) + StretchSame → anchos iguales sin deformar
     constexpr float kLab = 22.f;
     const ImGuiTableFlags tf = ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoSavedSettings;
@@ -5191,6 +5177,10 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s", i18n::tr_lit("Una sola flecha 3D translucida en cada extremo, en vez de "
                                                              "la flecha de spline y las esferas de path por separado."));
+                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Flechas XYZ (mover)"), nullptr, &st.xyz_gizmo);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", i18n::tr_lit("Flechas X (rojo), Y (verde), Z (azul) sobre el .sco / .sli "
+                                                             "seleccionado: arrastra una flecha para moverlo en ese eje."));
                     vista_changed |= ImGui::MenuItem(i18n::tr_lit("Ocultar nodos"), nullptr, &st.hide_nodes);
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s", i18n::tr_lit("Sin nodos de spline ni de path: no se dibujan ni se pueden "

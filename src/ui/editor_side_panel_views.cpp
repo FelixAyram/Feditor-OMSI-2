@@ -316,6 +316,7 @@ void EditorSidePanel::apply_ui_settings(const map::EditorUiSettings& ui) {
     imgui_state_.show_sco_origin = ui.show_sco_origin;
     imgui_state_.arrows_3d = ui.arrows_3d;
     imgui_state_.hide_nodes = ui.hide_nodes;
+    imgui_state_.xyz_gizmo = ui.xyz_gizmo;
     i18n::set_language(ui.language == 1 ? i18n::Lang::En : i18n::Lang::Es);
     if (s_chk_ends_)
         SendMessageW(s_chk_ends_, BM_SETCHECK, ui.show_spline_ends ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -450,6 +451,7 @@ void EditorSidePanel::collect_ui_settings(map::EditorUiSettings& out) const {
         out.show_sco_origin = imgui_state_.show_sco_origin;
         out.arrows_3d = imgui_state_.arrows_3d;
         out.hide_nodes = imgui_state_.hide_nodes;
+        out.xyz_gizmo = imgui_state_.xyz_gizmo;
         out.language = i18n::language() == i18n::Lang::En ? 1 : 0;
         return;
     }

@@ -3224,7 +3224,7 @@
 
                 const bool handle_click_ok =
                     (edit_mode == EditMode::None || edit_mode == EditMode::PickSplineGrad) &&
-                    !grabbing && !rotating;
+                    !grabbing && !rotating && !xyz_gizmo_hot;
                 if (handle_click_ok && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
                     !ImGui::GetIO().WantCaptureMouse) {
                     std::fprintf(stderr, "[nodo] click hit=%d handles=%zu mode=%d\n", hit,
@@ -3334,6 +3334,200 @@
                     }
                 }
                 // Sin highlight de arista/body: el nodo es solo la bola.
+            }
+            // ---- XYZ move gizmo (BeamNG-style): red X, green Y, blue Z arrows on the selected .sco / .sli.
+            // Dragging an arrow edits the same X/Y/Z fields as the side panel (same undo, wireframe preview while
+            // dragging, textured mesh applied automatically on release). Vista > Ayudas del editor > Flechas XYZ.
+            {
+                auto _w_gz = main_watchdog.phase("imgui.xyz_gizmo");
+                static int s_gz_drag = -1; // axis being dragged: 0 X, 1 Y, 2 Z
+                static bool s_gz_spline = false;
+                static std::int32_t s_gz_id = 0;
+                static float s_gz_m0x = 0.f, s_gz_m0y = 0.f;
+                static float s_gz_ax = 0.f, s_gz_ay = 0.f; // framebuffer px per metre along the dragged axis
+                static float s_gz_v0 = 0.f, s_gz_last = 0.f;
+                static bool s_gz_first = false;
+                int gz_hover = -1;
+                float gz_hover_ax = 0.f, gz_hover_ay = 0.f;
+                const ImGuiIO& gio = ImGui::GetIO();
+                float gmx = 0.f, gmy = 0.f, gfw = 1.f, gfh = 1.f;
+                input::cursor_to_framebuffer(window, gmx, gmy, gfw, gfh);
+                const float g_to_x = (gfw > 1.f && gio.DisplaySize.x > 1.f) ? gio.DisplaySize.x / gfw : 1.f;
+                const float g_to_y = (gfh > 1.f && gio.DisplaySize.y > 1.f) ? gio.DisplaySize.y / gfh : 1.f;
+                float gwvp[16]{};
+                camera.build_world_view_proj((gfw > 0.f && gfh > 0.f) ? gfw / gfh : 16.f / 9.f, gwvp);
+
+                auto& gsp = panel.imgui_spline_edit();
+                auto& gob = panel.imgui_object_edit();
+                const bool single_sel = group_sel_obj.size() + group_sel_spl.size() <= 1;
+                const bool calm = edit_mode == EditMode::None && !group_grab_active && !group_rotate_active &&
+                                  !shift_s_move.active && !sco_path_edit.active && !bus_drive_active;
+                const bool spl_ok = ev.tool == ui::EditorTool::Spline && selected_spline >= 0 &&
+                                    static_cast<std::size_t>(selected_spline) < edit_splines.size() && gsp.valid &&
+                                    gsp.id == edit_splines[static_cast<std::size_t>(selected_spline)].id;
+                const bool obj_ok = ev.tool == ui::EditorTool::Object && selected_object >= 0 &&
+                                    static_cast<std::size_t>(selected_object) < edit_objects.size() && gob.valid &&
+                                    gob.id == edit_objects[static_cast<std::size_t>(selected_object)].id &&
+                                    gob.attach_kind == ui::EditorObjectProps::AttachKind::None;
+                bool gz_on = panel.imgui_state().xyz_gizmo && single_sel && (calm || s_gz_drag >= 0) &&
+                             (spl_ok || obj_ok);
+                if (gz_on && s_gz_drag >= 0 && (s_gz_spline != spl_ok || s_gz_id != (spl_ok ? gsp.id : gob.id)))
+                    gz_on = false; // selection changed mid-drag
+                float ox = 0.f, oy = 0.f, oz = 0.f;
+                if (gz_on && spl_ok) {
+                    const auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
+                    ox = s.position.x;
+                    oy = s.position.y;
+                    oz = s.position.z;
+                } else if (gz_on) {
+                    const auto& o = edit_objects[static_cast<std::size_t>(selected_object)];
+                    bool abs_z = false;
+                    if (const auto sc = sco::load_sco(o.sco_path)) abs_z = sco::skip_terrain_add(*sc);
+                    ox = o.position.x;
+                    oy = o.position.y;
+                    oz = o.position.z + (abs_z ? 0.f : sample_terrain_editor_xy(o.position.x, o.position.y));
+                }
+                if (gz_on && !(std::isfinite(ox) && std::isfinite(oy) && std::isfinite(oz))) gz_on = false;
+
+                float a_sx = 0.f, a_sy = 0.f;
+                float b_sx[3]{}, b_sy[3]{};
+                bool b_ok[3]{};
+                if (gz_on && world_xy_to_screen(ox, oy, oz, gfw, gfh, gwvp, a_sx, a_sy)) {
+                    // Constant on-screen size: metres per arrow from the strongest projected unit axis.
+                    float px_per_m = 0.f;
+                    for (int i = 0; i < 3; ++i) {
+                        float ux = 0.f, uy = 0.f;
+                        if (world_xy_to_screen(ox + (i == 0 ? 1.f : 0.f), oy + (i == 1 ? 1.f : 0.f),
+                                               oz + (i == 2 ? 1.f : 0.f), gfw, gfh, gwvp, ux, uy))
+                            px_per_m = (std::max)(px_per_m, std::hypot(ux - a_sx, uy - a_sy));
+                    }
+                    if (px_per_m > 1.e-3f) {
+                        const float len_m = (std::max)(90.f, gfh * 0.09f) / px_per_m;
+                        for (int i = 0; i < 3; ++i)
+                            b_ok[i] = world_xy_to_screen(ox + (i == 0 ? len_m : 0.f), oy + (i == 1 ? len_m : 0.f),
+                                                         oz + (i == 2 ? len_m : 0.f), gfw, gfh, gwvp, b_sx[i],
+                                                         b_sy[i]);
+                        for (int i = 0; i < 3; ++i) {
+                            if (!b_ok[i]) continue;
+                            if (std::hypot(b_sx[i] - a_sx, b_sy[i] - a_sy) < 6.f) b_ok[i] = false; // axis toward eye
+                        }
+                        if (s_gz_drag < 0 && !gio.WantCaptureMouse) {
+                            float best = 9.f * 9.f;
+                            for (int i = 0; i < 3; ++i) {
+                                if (!b_ok[i]) continue;
+                                // shaft from 22% (leave the union ball / pivot clickable) to the tip
+                                const float sx0 = a_sx + (b_sx[i] - a_sx) * 0.22f;
+                                const float sy0 = a_sy + (b_sy[i] - a_sy) * 0.22f;
+                                const float dx = b_sx[i] - sx0, dy = b_sy[i] - sy0;
+                                const float ll = dx * dx + dy * dy;
+                                float t = ll > 1.e-6f ? ((gmx - sx0) * dx + (gmy - sy0) * dy) / ll : 0.f;
+                                t = (std::max)(0.f, (std::min)(1.f, t));
+                                const float qx = sx0 + dx * t - gmx, qy = sy0 + dy * t - gmy;
+                                const float d2 = qx * qx + qy * qy;
+                                if (d2 < best) {
+                                    best = d2;
+                                    gz_hover_ax = (b_sx[i] - a_sx) / len_m; // screen px per metre
+                                    gz_hover_ay = (b_sy[i] - a_sy) / len_m;
+                                    gz_hover = i;
+                                }
+                            }
+                            if (gz_hover >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                                s_gz_drag = gz_hover;
+                                s_gz_spline = spl_ok;
+                                s_gz_id = spl_ok ? gsp.id : gob.id;
+                                s_gz_m0x = gmx;
+                                s_gz_m0y = gmy;
+                                s_gz_ax = gz_hover_ax;
+                                s_gz_ay = gz_hover_ay;
+                                float* v = spl_ok ? (gz_hover == 0 ? &gsp.x : gz_hover == 1 ? &gsp.y : &gsp.z)
+                                                  : (gz_hover == 0 ? &gob.x : gz_hover == 1 ? &gob.y : &gob.z);
+                                s_gz_v0 = *v;
+                                s_gz_last = 0.f;
+                                s_gz_first = true;
+                                if (spl_ok)
+                                    panel.arm_spline_grad_undo();
+                                else
+                                    panel.arm_object_edit_undo();
+                            }
+                        }
+                    }
+                }
+                // Drag / release
+                if (s_gz_drag >= 0) {
+                    const bool held = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+                    float d = s_gz_last;
+                    if (gz_on && held) {
+                        const float aa = s_gz_ax * s_gz_ax + s_gz_ay * s_gz_ay;
+                        if (aa > 1.e-8f) d = ((gmx - s_gz_m0x) * s_gz_ax + (gmy - s_gz_m0y) * s_gz_ay) / aa;
+                        if (gio.KeyShift) d *= 0.1f; // fine
+                        if (gio.KeyCtrl) d = std::round(d / 0.5f) * 0.5f; // 0.5 m snap
+                    }
+                    const bool changed = std::fabs(d - s_gz_last) > 1.e-5f;
+                    const bool ending = !gz_on || !held;
+                    if (gz_on && (changed || ending || s_gz_first)) {
+                        if (s_gz_spline) {
+                            float* v = s_gz_drag == 0 ? &gsp.x : s_gz_drag == 1 ? &gsp.y : &gsp.z;
+                            *v = s_gz_v0 + d;
+                            ui::EditorSidePanelState e{};
+                            e.spline_edit = gsp;
+                            e.spline_edit.valid = true;
+                            e.undo_before_spline = s_gz_first;
+                            if (ending)
+                                e.spline_grad_preview_end = true;
+                            else
+                                e.spline_grad_preview = true;
+                            panel.imgui_merge_pending(e);
+                        } else {
+                            float* v = s_gz_drag == 0 ? &gob.x : s_gz_drag == 1 ? &gob.y : &gob.z;
+                            *v = s_gz_v0 + d;
+                            ui::EditorSidePanelState e{};
+                            e.apply_object = true;
+                            panel.imgui_merge_pending(e);
+                        }
+                        s_gz_first = false;
+                        s_gz_last = d;
+                    }
+                    if (gz_on && !ending) {
+                        static const char* kAx[3] = {"X", "Y", "Z"};
+                        char tip[48];
+                        std::snprintf(tip, sizeof(tip), "%s %+.3f m", kAx[s_gz_drag], d);
+                        if (ImDrawList* fg = ImGui::GetForegroundDrawList())
+                            fg->AddText(ImVec2(gmx * g_to_x + 16.f, gmy * g_to_y + 8.f), IM_COL32(255, 255, 255, 235),
+                                        tip);
+                    }
+                    if (ending) s_gz_drag = -1;
+                }
+                xyz_gizmo_hot = gz_on && (gz_hover >= 0 || s_gz_drag >= 0);
+                if (gz_on) {
+                    if (ImDrawList* dl = ImGui::GetBackgroundDrawList()) {
+                        static const ImU32 kCol[3] = {IM_COL32(235, 55, 55, 255), IM_COL32(70, 205, 70, 255),
+                                                      IM_COL32(60, 120, 255, 255)};
+                        static const char* kLab[3] = {"X", "Y", "Z"};
+                        const ImVec2 a(a_sx * g_to_x, a_sy * g_to_y);
+                        for (int i = 0; i < 3; ++i) {
+                            if (!b_ok[i]) continue;
+                            const bool hot = (s_gz_drag == i) || (s_gz_drag < 0 && gz_hover == i);
+                            const ImU32 col = hot ? IM_COL32(255, 230, 70, 255) : kCol[i];
+                            const ImVec2 b(b_sx[i] * g_to_x, b_sy[i] * g_to_y);
+                            float ux = b.x - a.x, uy = b.y - a.y;
+                            const float ul = std::hypot(ux, uy);
+                            if (ul < 1.f) continue;
+                            ux /= ul;
+                            uy /= ul;
+                            const float head = (std::min)(16.f, ul * 0.35f);
+                            const ImVec2 base(b.x - ux * head, b.y - uy * head);
+                            dl->AddLine(a, base, IM_COL32(0, 0, 0, 140), hot ? 6.f : 5.f);
+                            dl->AddLine(a, base, col, hot ? 4.f : 3.f);
+                            const ImVec2 w1(base.x - uy * head * 0.45f, base.y + ux * head * 0.45f);
+                            const ImVec2 w2(base.x + uy * head * 0.45f, base.y - ux * head * 0.45f);
+                            dl->AddTriangleFilled(b, w1, w2, col);
+                            dl->AddTriangle(b, w1, w2, IM_COL32(0, 0, 0, 160), 1.f);
+                            dl->AddText(ImVec2(b.x + ux * 6.f - 4.f, b.y + uy * 6.f - 7.f), col, kLab[i]);
+                        }
+                        dl->AddCircleFilled(a, 4.f, IM_COL32(255, 255, 255, 230), 12);
+                        dl->AddCircle(a, 4.f, IM_COL32(0, 0, 0, 180), 12, 1.f);
+                    }
+                }
             }
             {
                 auto _w_panels = main_watchdog.phase("imgui.place_and_filter_ui");

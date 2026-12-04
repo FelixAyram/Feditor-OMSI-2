@@ -126,6 +126,7 @@ struct EditorUiSettings {
     bool show_sco_origin = false;     // Vista: 2D marker at the selected .sco origin
     bool arrows_3d = false;           // Vista: path + spline arrows as one translucent 3D arrow
     bool hide_nodes = false;          // Vista: no spline/path nodes (not drawn, not pickable)
+    bool xyz_gizmo = true;            // Vista: X/Y/Z move arrows (red/green/blue) on the selected .sco / .sli
     int sim_month = 6;
     int sim_day = 21;
     int sim_year = 2026;       // (chrono scenarios are dated)

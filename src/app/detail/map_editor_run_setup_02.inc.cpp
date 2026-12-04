@@ -1891,6 +1891,7 @@
     std::unordered_set<std::int32_t> spline_preview_ids;
     std::unordered_set<std::int32_t> spline_pending_place;
     bool spline_place_committing = false;
+    double spline_last_preview_t = 0.0; // last wireframe preview (auto place waits until edits go quiet)
     auto remesh_spline_one = [&](map::SplineInst& s, bool preview_only, bool stream_upload) -> bool {
         // Interactive full remesh: CPU off main thread. Preview + stream stay sync.
         if (!preview_only && !stream_upload) {
@@ -1903,7 +1904,10 @@
             async_remesh_enqueue(s);
             return true;
         }
-        if (preview_only && !stream_upload) spline_preview_ids.insert(s.id);
+        if (preview_only && !stream_upload) {
+            spline_preview_ids.insert(s.id);
+            spline_last_preview_t = glfwGetTime();
+        }
         if (stream_upload) {
             spline_preview_ids.erase(s.id);
             spline_pending_place.erase(s.id);
