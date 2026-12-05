@@ -173,6 +173,12 @@ void EditorSidePanel::imgui_merge_pending(const EditorSidePanelState& ev) {
     if (ev.group_sco_flags) { pending_.group_sco_align = ev.group_sco_align; pending_.group_sco_tangential = ev.group_sco_tangential; }
     if (ev.group_spline_align) pending_.group_spline_align_value = ev.group_spline_align_value;
     if (ev.group_replace_apply) { pending_.group_replace_path = ev.group_replace_path; pending_.group_replace_spline = ev.group_replace_spline; }
+    if (ev.replace_sel_apply) {
+        pending_.replace_sel_apply = true;
+        pending_.replace_sel_spline = ev.replace_sel_spline;
+        pending_.replace_sel_path = ev.replace_sel_path;
+        pending_.replace_sel_from = ev.replace_sel_from;
+    }
     if (ev.group_list_apply) pending_.group_rows = ev.group_rows;
     merge_flag(pending_.unhide_all_editor, ev.unhide_all_editor);
     merge_flag(pending_.spline_complete, ev.spline_complete);

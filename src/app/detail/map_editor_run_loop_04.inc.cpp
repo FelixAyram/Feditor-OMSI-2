@@ -3586,7 +3586,15 @@
                         return best > 1e-3f ? px / best : 1.f;
                     };
                     const float ring_px = (std::max)(70.f, gfh * 0.07f);
-                    if (spl_ok) {
+                    // (only with a valid selection: after an undo / redo the selection can be gone - building the
+                    //  rings read edit_objects[-1] and crashed)
+                    const bool ring_obj_ok = obj_ok && selected_object >= 0 &&
+                                             static_cast<std::size_t>(selected_object) < edit_objects.size();
+                    const bool ring_spl_ok = spl_ok && selected_spline >= 0 &&
+                                             static_cast<std::size_t>(selected_spline) < edit_splines.size();
+                    if (!gz_on || (!ring_obj_ok && !ring_spl_ok)) {
+                        // nothing to turn: rings off, any drag ends
+                    } else if (ring_spl_ok) {
                         const auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
                         auto frame_at = [&](float t, float* p, float* f, float* r) {
                             const auto e0 = spline::evaluate_spline(s, t);

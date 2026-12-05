@@ -1,6 +1,6 @@
 #pragma once
 namespace omsi {
 // Window title: "Feditor 79 | XX FPS | <map>"
-inline constexpr const char* kEditorVersion = "0.73";
+inline constexpr const char* kEditorVersion = "0.74";
 inline constexpr const char* kEditorProductName = "Feditor";
 } // namespace omsi

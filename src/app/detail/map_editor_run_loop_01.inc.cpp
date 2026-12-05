@@ -15,6 +15,27 @@
         }
         ++g_editor_frame_id;
         main_watchdog.frame_started(g_editor_frame_id);
+        {
+            // Undo / redo / streaming can shrink edit_objects / edit_splines: a selection index left past the end
+            // was read as edit_*[index] by many places (gizmo, panel edits, info window) -> access violation.
+            if (selected_object >= static_cast<int>(edit_objects.size())) selected_object = -1;
+            if (selected_spline >= static_cast<int>(edit_splines.size())) selected_spline = -1;
+            auto trim_group = [](std::vector<int>& idx, std::vector<std::int32_t>& ids, std::size_t n) {
+                std::size_t w = 0;
+                for (std::size_t r = 0; r < idx.size(); ++r) {
+                    if (idx[r] < 0 || static_cast<std::size_t>(idx[r]) >= n) continue;
+                    idx[w] = idx[r];
+                    if (w < ids.size() && r < ids.size()) ids[w] = ids[r];
+                    ++w;
+                }
+                if (w != idx.size()) {
+                    idx.resize(w);
+                    if (ids.size() > w) ids.resize(w);
+                }
+            };
+            trim_group(group_sel_obj, group_sel_obj_ids, edit_objects.size());
+            trim_group(group_sel_spl, group_sel_spl_ids, edit_splines.size());
+        }
         auto _watch_frame = main_watchdog.phase("frame.start_and_init");
         frame_profiler.begin_frame();
         const auto now = std::chrono::steady_clock::now();
@@ -1604,6 +1625,72 @@
                                                      : "") +
                                  " - en memoria, se guarda con Save");
             }
+        }
+        {
+            // selection summary for the catalog's "replace the selected ..." popup
+            auto& rst = panel.imgui_state();
+            std::map<std::filesystem::path, int> ko, ks;
+            auto add_o = [&](int i) {
+                if (i >= 0 && static_cast<std::size_t>(i) < edit_objects.size()) ++ko[edit_objects[static_cast<std::size_t>(i)].sco_path];
+            };
+            auto add_s = [&](int i) {
+                if (i >= 0 && static_cast<std::size_t>(i) < edit_splines.size()) ++ks[edit_splines[static_cast<std::size_t>(i)].sli_path];
+            };
+            std::unordered_set<int> seen_o(group_sel_obj.begin(), group_sel_obj.end()), seen_s(group_sel_spl.begin(), group_sel_spl.end());
+            for (int i : group_sel_obj) add_o(i);
+            for (int i : group_sel_spl) add_s(i);
+            if (selected_object >= 0 && !seen_o.count(selected_object)) add_o(selected_object);
+            if (selected_spline >= 0 && !seen_s.count(selected_spline)) add_s(selected_spline);
+            rst.sel_sco_kinds.assign(ko.begin(), ko.end());
+            rst.sel_sli_kinds.assign(ks.begin(), ks.end());
+        }
+        if (ev.replace_sel_apply && !ev.replace_sel_path.empty()) {
+            // replace only the selected instances (optionally only those using replace_sel_from)
+            const auto& np = ev.replace_sel_path;
+            int n = 0;
+            push_undo("replace_selected");
+            if (ev.replace_sel_spline) {
+                std::unordered_set<int> idx(group_sel_spl.begin(), group_sel_spl.end());
+                if (selected_spline >= 0) idx.insert(selected_spline);
+                for (int i : idx) {
+                    if (i < 0 || static_cast<std::size_t>(i) >= edit_splines.size()) continue;
+                    auto& s = edit_splines[static_cast<std::size_t>(i)];
+                    if (s.sli_path == np || (!ev.replace_sel_from.empty() && s.sli_path != ev.replace_sel_from)) continue;
+                    s.sli_path = np;
+                    if (n < 40) remesh_spline(s, false);
+                    else async_remesh_enqueue(s);
+                    upsert_transient_spline(s);
+                    persist_editor_xy(s.position.x, s.position.y);
+                    if (map::MapTileData* tile = find_tile_mut_xy(s.position.x, s.position.y)) {
+                        sync_tile_lists_only(*tile);
+                        mark_tile_dirty(tile->grid_x, tile->grid_y);
+                    }
+                    ++n;
+                }
+            } else {
+                std::unordered_set<int> idx(group_sel_obj.begin(), group_sel_obj.end());
+                if (selected_object >= 0) idx.insert(selected_object);
+                for (int i : idx) {
+                    if (i < 0 || static_cast<std::size_t>(i) >= edit_objects.size()) continue;
+                    auto& o = edit_objects[static_cast<std::size_t>(i)];
+                    if (o.sco_path == np || (!ev.replace_sel_from.empty() && o.sco_path != ev.replace_sel_from)) continue;
+                    o.sco_path = np;
+                    spawn_editor_object_gpu(o);
+                    fill_sco_map_extras(o);
+                    upsert_transient_object(o);
+                    persist_editor_xy(o.position.x, o.position.y);
+                    if (map::MapTileData* tile = find_tile_mut_xy(o.position.x, o.position.y)) {
+                        sync_tile_lists_only(*tile);
+                        mark_tile_dirty(tile->grid_x, tile->grid_y);
+                    }
+                    ++n;
+                }
+                edit_obj_index_size = static_cast<std::size_t>(-1);
+                xform_soa.rebuild_from(edit_objects);
+            }
+            path_rails_detect_now = true;
+            panel.set_status("Reemplazados " + std::to_string(n) + " seleccionados por " + np.filename().string() +
+                             " (Ctrl+Z deshace)");
         }
         if (ev.group_replace_apply && !ev.group_replace_path.empty()) {
             const auto& np = ev.group_replace_path;

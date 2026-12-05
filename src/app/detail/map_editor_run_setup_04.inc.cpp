@@ -442,9 +442,14 @@
         const double now = glfwGetTime();
         const float dx = x - mesh_pick_cache_x;
         const float dy = y - mesh_pick_cache_y;
-        if (mesh_pick_cache_t >= 0.0 && (now - mesh_pick_cache_t) < 0.05 &&
-            exclude_oid == mesh_pick_cache_oid && exclude_sid == mesh_pick_cache_sid &&
-            dx * dx + dy * dy < 0.25f) {
+        // The surface ray tests every chunk of the scene (20k on a big map): while N / G drags it ran every frame the
+        // cursor moved more than 0.5 m - the 15-20 ms spikes. Now at most ~15 times a second while moving (the
+        // height lags a frame or two), and the result is reused while the cursor stays within 0.5 m.
+        const bool same_owner = exclude_oid == mesh_pick_cache_oid && exclude_sid == mesh_pick_cache_sid;
+        if (mesh_pick_cache_t >= 0.0 && same_owner &&
+            ((now - mesh_pick_cache_t) < 0.066 || dx * dx + dy * dy < 0.25f)) {
+            // (moved further than 2 m since the last ray: the terrain below is a better guess than a stale mesh hit)
+            if (dx * dx + dy * dy > 4.f && mesh_pick_cache_z < terr) return terr;
             return mesh_pick_cache_z;
         }
         std::vector<std::size_t> excl;

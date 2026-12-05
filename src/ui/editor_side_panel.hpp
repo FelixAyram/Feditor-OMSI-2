@@ -311,6 +311,12 @@ struct EditorSidePanelState {
     bool group_replace_apply = false; // replace every instance of the selected .sco / .sli by group_replace_path
     bool group_replace_spline = false;
     std::filesystem::path group_replace_path;
+    // replace only the SELECTED instances (catalog click with a selection): by `replace_sel_path`, only those
+    // whose current file is `replace_sel_from` (empty = every selected one)
+    bool replace_sel_apply = false;
+    bool replace_sel_spline = false;
+    std::filesystem::path replace_sel_path;
+    std::filesystem::path replace_sel_from;
     bool group_list_apply = false;    // "edit as list" Apply: rows overwrite the items
     std::vector<GroupRow> group_rows;
     bool unhide_all_editor = false;
@@ -402,7 +408,13 @@ struct EditorSidePanelImGuiState {
     int aerial_resolution_pos = 0;
     TerrainBrushUi terrain_brush{};
     bool terrain_lasso = false;
-    bool terrain_pick_height = false; // "Pick altura": next click on the terrain copies its height to Altura fija
+    bool terrain_pick_height = false;
+    // selection summary written by the app every frame: (file, how many selected use it)
+    std::vector<std::pair<std::filesystem::path, int>> sel_sco_kinds;
+    std::vector<std::pair<std::filesystem::path, int>> sel_sli_kinds;
+    std::filesystem::path replace_pending_path; // catalog item clicked while things were selected
+    bool replace_pending_spline = false;
+    std::string replace_pending_label; // "Pick altura": next click on the terrain copies its height to Altura fija
     int terrain_lasso_action = 0; // 0 paint layer, 1 erase layer
     bool terrain_vertex_edit = false; // clickable terrain vertex handles (▲/▼)
     // Terrain tab sub-section drawn this frame: 0 Terreno (heights), 1 Agua, 2 Capas (layer paint). -1 = none.

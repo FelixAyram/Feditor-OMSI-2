@@ -754,7 +754,8 @@
                 panel.set_status("Open .map: no hay tile para la seleccion");
             }
         }
-        if (ev.spline_grad_preview && ev.spline_edit.valid && selected_spline >= 0) {
+        if (ev.spline_grad_preview && ev.spline_edit.valid && selected_spline >= 0 &&
+            static_cast<std::size_t>(selected_spline) < edit_splines.size()) {
             static auto last_grad_preview = std::chrono::steady_clock::now();
             const auto nowgp = std::chrono::steady_clock::now();
             if (std::chrono::duration_cast<std::chrono::milliseconds>(nowgp - last_grad_preview).count() >= 16) {
@@ -803,7 +804,8 @@
                 }
             }
         }
-        if (ev.spline_grad_preview_end && ev.spline_edit.valid && selected_spline >= 0) {
+        if (ev.spline_grad_preview_end && ev.spline_edit.valid && selected_spline >= 0 &&
+            static_cast<std::size_t>(selected_spline) < edit_splines.size()) {
             auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
             if (s.id == ev.spline_edit.id) {
                 ensure_grad_slider_undo(s.id);
@@ -3132,6 +3134,45 @@
                         const int oi = pick_object_index(mx, my, fw, fh, wvp_fit);
                         if (oi >= 0 && static_cast<std::size_t>(oi) < edit_objects.size())
                             hov_obj = edit_objects[static_cast<std::size_t>(oi)].id;
+                    }
+                    if (!hov_spl && !hov_obj) {
+                        // (the GPU pick finds nothing in the Terrain tool sometimes): the spline line / object
+                        // nearest to the ground point under the mouse
+                        camera.ground_z = camera.target_z;
+                        if (const auto gh = camera.hit_ground_xy(mx, my, fw, fh)) {
+                            float best = 4.f * 4.f;
+                            for (const auto& s : edit_splines) {
+                                const float dx0 = s.position.x - gh->x, dy0 = s.position.y - gh->y;
+                                if (dx0 * dx0 + dy0 * dy0 > (s.length + 6.f) * (s.length + 6.f)) continue;
+                                for (float a = 0.f; a <= s.length + 1e-3f; a += 1.f) {
+                                    const auto e = spline::evaluate_spline(s, (std::min)(a, s.length));
+                                    const float d = (e.x - gh->x) * (e.x - gh->x) + (e.y - gh->y) * (e.y - gh->y);
+                                    if (d < best) {
+                                        best = d;
+                                        hov_spl = s.id;
+                                    }
+                                }
+                            }
+                            if (!hov_spl) {
+                                float bo = 3.f * 3.f;
+                                for (const auto& o : edit_objects) {
+                                    const float d = (o.position.x - gh->x) * (o.position.x - gh->x) +
+                                                    (o.position.y - gh->y) * (o.position.y - gh->y);
+                                    if (d < bo) {
+                                        bo = d;
+                                        hov_obj = o.id;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    static std::int32_t s_fit_status_id = -1;
+                    const std::int32_t sid_now = hov_spl ? hov_spl : (hov_obj ? -hov_obj - 2 : 0);
+                    if (sid_now != s_fit_status_id) {
+                        s_fit_status_id = sid_now;
+                        panel.set_status(hov_spl   ? "Ajustar a SLI: click = terreno bajo esta spline"
+                                         : hov_obj ? "Ajustar a SCO: click = terreno bajo este objeto"
+                                                   : "Ajustar a SLI/SCO: pasa el mouse sobre una spline u objeto");
                     }
                 }
                 if (hov_spl != s_fit_hov_spl || hov_obj != s_fit_hov_obj) {
