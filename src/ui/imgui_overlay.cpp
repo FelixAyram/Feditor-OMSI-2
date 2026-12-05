@@ -502,9 +502,10 @@ void apply_editor_theme() {
     c[ImGuiCol_Button] = theme::rgb(theme::surface, 0.95f);
     c[ImGuiCol_ButtonHovered] = theme::rgb(theme::accent, 0.30f);
     c[ImGuiCol_ButtonActive] = theme::rgb(theme::accent, 0.55f);
-    c[ImGuiCol_Header] = theme::rgb(theme::selection, 0.28f);
-    c[ImGuiCol_HeaderHovered] = theme::rgb(theme::selection, 0.42f);
-    c[ImGuiCol_HeaderActive] = theme::rgb(theme::selection, 0.60f);
+    // headers / selected rows: a hint of the accent (the sage made every collapsing header green)
+    c[ImGuiCol_Header] = theme::rgb(theme::accent, 0.16f);
+    c[ImGuiCol_HeaderHovered] = theme::rgb(theme::accent, 0.26f);
+    c[ImGuiCol_HeaderActive] = theme::rgb(theme::accent, 0.36f);
     c[ImGuiCol_Separator] = theme::rgb(theme::line);
     c[ImGuiCol_SeparatorHovered] = theme::rgb(theme::accent, 0.70f);
     c[ImGuiCol_SeparatorActive] = theme::rgb(theme::accent);

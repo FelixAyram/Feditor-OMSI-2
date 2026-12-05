@@ -2274,6 +2274,10 @@ void draw_tile_tab(EditorSidePanel& panel, const EditorTilePageInfo& info, const
             ImGui::EndDisabled();
             ImGui::PopStyleColor(active ? 4 : 2);
         };
+        {
+            const float pad_w = 3.f * 56.f + 2.f * ImGui::GetStyle().CellPadding.x * 3.f;
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (std::max)(0.f, (ImGui::GetContentRegionAvail().x - pad_w) * 0.5f));
+        }
         if (ImGui::BeginTable("##tile_pad", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX)) {
             ImGui::TableSetupColumn("a", ImGuiTableColumnFlags_WidthFixed, 56.f);
             ImGui::TableSetupColumn("b", ImGuiTableColumnFlags_WidthFixed, 56.f);
@@ -2284,7 +2288,21 @@ void draw_tile_tab(EditorSidePanel& panel, const EditorTilePageInfo& info, const
             ImGui::TableNextRow();
             pad_btn("O##tileW", info.can_create_w, -1, 0);
             ImGui::TableNextColumn();
-            ImGui::TextDisabled("tile"); // the active tile, centred
+            {
+                // the active tile: accent outlined cell with its grid coordinates
+                const ImVec2 c0 = ImGui::GetCursorScreenPos();
+                const ImVec2 c1(c0.x + 56.f, c0.y + 40.f);
+                ImDrawList* pdl = ImGui::GetWindowDrawList();
+                pdl->AddRectFilled(c0, c1, ImGui::GetColorU32(theme::rgb(theme::accent, 0.16f)), 7.f);
+                pdl->AddRect(c0, c1, ImGui::GetColorU32(theme::rgb(theme::accent)), 7.f, 0, 1.5f);
+                char tl[32];
+                if (info.valid) std::snprintf(tl, sizeof(tl), "%d,%d", info.grid_x, info.grid_y);
+                else std::snprintf(tl, sizeof(tl), "tile");
+                const ImVec2 ts = ImGui::CalcTextSize(tl);
+                pdl->AddText(ImVec2(c0.x + (56.f - ts.x) * 0.5f, c0.y + (40.f - ts.y) * 0.5f),
+                             ImGui::GetColorU32(theme::rgb(theme::accent_hi)), tl);
+                ImGui::Dummy(ImVec2(56.f, 40.f));
+            }
             pad_btn("E##tileE", info.can_create_e, 1, 0);
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); // empty corner
@@ -6025,6 +6043,12 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                                                          "solo peaton, otra vez: salir. E: cursor para la interfaz."));
                 ImGui::Separator();
                 if (ImGui::BeginMenu(i18n::tr_lit("Ayudas del editor"))) {
+                    auto vsec = [](const char* t) {
+                        ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
+                        ImGui::SeparatorText(t);
+                        ImGui::PopStyleColor();
+                    };
+                    vsec(i18n::tr_lit("Flechas y nodos"));
                     vista_changed |= ImGui::MenuItem(i18n::tr_lit("Flechas spline"), nullptr, &st.show_spline_ends);
                     vista_changed |= ImGui::MenuItem(i18n::tr_lit("Flechas 3D (path + spline)"), nullptr, &st.arrows_3d);
                     if (ImGui::IsItemHovered())
@@ -6034,16 +6058,11 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s", i18n::tr_lit("Flechas X (rojo), Y (verde), Z (azul) sobre el .sco / .sli "
                                                              "seleccionado: arrastra una flecha para moverlo en ese eje."));
-                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Animaciones de interfaz"), nullptr, &st.ui_animations);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("Ventanas y menus aparecen con fundido suave, sombras y onda al hacer click."));
-                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Sonidos de interfaz"), nullptr, &st.ui_sounds);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("Click suave al usar botones, pestanas, casillas y al abrir menus\n(usa el volumen de los sonidos del editor)."));
                     vista_changed |= ImGui::MenuItem(i18n::tr_lit("Ocultar nodos"), nullptr, &st.hide_nodes);
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s", i18n::tr_lit("Sin nodos de spline ni de path: no se dibujan ni se pueden "
                                                              "seleccionar o arrastrar."));
+                    vsec(i18n::tr_lit("Splines y paths"));
                     if (ImGui::MenuItem(i18n::tr_lit("Paths modernos"), nullptr, st.path_style == 1)) {
                         st.path_style = st.path_style == 1 ? 0 : 1;
                         vista_changed = true;
@@ -6051,6 +6070,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     vista_changed |= ImGui::MenuItem(i18n::tr_lit("Rails path"), nullptr, &st.show_path_rails);
                     vista_changed |= ImGui::MenuItem(i18n::tr_lit("Ocultar splines [onlyeditor] (malla)"), nullptr,
                                                      &st.hide_onlyeditor_splines);
+                    vsec(i18n::tr_lit("Objetos"));
                     vista_changed |= ImGui::MenuItem(i18n::tr_lit("Punto en el origen del .sco seleccionado"), nullptr,
                                                      &st.show_sco_origin);
                     vista_changed |= ImGui::MenuItem(i18n::tr_lit("Objetos onlyeditor"), nullptr, &st.show_onlyeditor_objects);
@@ -6061,6 +6081,13 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s", i18n::tr_lit("Activado: un auto real de la parklist en cada [carpark_p], "
                                                              "como OMSI. Desactivado: las cajas comunes del editor."));
+                    vsec(i18n::tr_lit("Interfaz"));
+                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Animaciones de interfaz"), nullptr, &st.ui_animations);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", i18n::tr_lit("Ventanas y menus aparecen con fundido suave, sombras y onda al hacer click."));
+                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Sonidos de interfaz"), nullptr, &st.ui_sounds);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", i18n::tr_lit("Click suave al usar botones, pestanas, casillas y al abrir menus\n(usa el volumen de los sonidos del editor)."));
                     ImGui::EndMenu();
                 }
                 if (ImGui::BeginMenu(i18n::tr_lit("Cielo y tiempo"))) {
