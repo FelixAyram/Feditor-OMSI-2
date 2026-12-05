@@ -14,6 +14,9 @@
         bool painted = true;
         double placed_t = 0.0;
         float x = 0.f, y = 0.f;
+        std::filesystem::path car;  // the vehicle .sco really spawned on the space (Info .sco)
+        int list_index = 0;         // parklist_p[_n].txt it came from
+        int scheme = -1;            // its [CTC] paint scheme
     };
     std::unordered_map<std::int32_t, ParkedCar> parked_cars;       // carpark object id -> its car
     std::unordered_map<std::int32_t, std::array<float, 2>> parked_none; // spaces left empty (and where)
@@ -82,6 +85,8 @@
                              : terrain_add(abs_z, o.position.x, o.position.y, o.position.z, sco_ground_layer(o, space));
         const XMMATRIX world_m = sco_world_matrix(o, nullptr, th, 0.f, 0.f);
         ParkedCar pc;
+        pc.car = car_path;
+        pc.list_index = index;
         pc.placed_t = glfwGetTime();
         pc.x = o.position.x;
         pc.y = o.position.y;
@@ -123,6 +128,7 @@
         // the scheme from the same hash, (h / 64) % schemes), on all its chunks - near band and LOD alike
         if (!car->ctc.empty() && !car->ctc.front().schemes.empty()) {
             const auto& schemes = car->ctc.front().schemes;
+            pc.scheme = static_cast<int>((h / 64) % schemes.size());
             const auto& sc = schemes[static_cast<std::size_t>((h / 64) % schemes.size())];
             auto ieq_s = [](const std::string& a, const std::string& b) {
                 if (a.size() != b.size()) return false;
@@ -221,6 +227,22 @@
         parked_helper_mask = static_cast<std::uint8_t>(0xFF & ~(parked_helpers_hidden ? 2u : 0u) &
                                                        ~(panel.imgui_state().show_onlyeditor_objects ? 0u : 1u));
         renderer.set_editor_helper_mask(parked_helper_mask);
+        // A space that spawns no car (empty by the hash, or a car that cannot load) keeps its box: it is not a
+        // carpark box hidden by a real car any more, only an [onlyeditor] helper (Vista > Objetos onlyeditor).
+        if (on && !parked_none.empty()) {
+            static double s_box_t = -1.0;
+            static std::size_t s_box_n = 0;
+            const double now_b = glfwGetTime();
+            if (now_b - s_box_t > 0.5 || s_box_n != parked_none.size()) {
+                s_box_t = now_b;
+                s_box_n = parked_none.size();
+                for (const auto& sp : scene_places) {
+                    if (!sp.alive || !parked_none.count(sp.object_id)) continue;
+                    const std::uint8_t kinds = renderer.chunk_editor_helper(sp.chunk);
+                    if (kinds & 2u) renderer.set_chunk_editor_helper(sp.chunk, static_cast<std::uint8_t>((kinds & ~2u) | 1u));
+                }
+            }
+        }
         if (!on) {
             if (!parked_cars.empty() || !parked_none.empty()) parked_release_all();
             return;

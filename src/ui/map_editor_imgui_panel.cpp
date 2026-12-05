@@ -2256,7 +2256,18 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
             brush.mode = kHeightModes[mode_idx];
         tip("Subir / Bajar: modifica la altura con el pincel (Shift invierte).\n"
             "Altura fija: lleva el terreno a la altura indicada.\n"
-            "Ajustar a SLI/SCO: nivela el terreno bajo las splines y objetos.");
+            "Ajustar a SLI/SCO: pasa el mouse sobre una spline u objeto (se resalta) y hace click:\n"
+            "el terreno se ajusta debajo de ESE (el tamano del pincel es el margen suave).");
+        {
+            // eyedropper: next click on the terrain copies its height into "Altura fija"
+            const bool on = st.terrain_pick_height;
+            if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.7f, 0.2f, 0.15f, 1.f));
+            if (ImGui::Button(on ? "Pick altura [click en el terreno]" : "Pick altura (cuentagotas)", ImVec2(-FLT_MIN, 0.f)))
+                st.terrain_pick_height = !st.terrain_pick_height;
+            if (on) ImGui::PopStyleColor();
+            tip("Un punto rojo sigue al mouse sobre el terreno; al hacer click copia esa altura\n"
+                "en 'Altura fija' y cambia a ese modo.");
+        }
 
         sec("Pincel");
         row("Tamano (m)");

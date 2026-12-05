@@ -402,6 +402,7 @@ struct EditorSidePanelImGuiState {
     int aerial_resolution_pos = 0;
     TerrainBrushUi terrain_brush{};
     bool terrain_lasso = false;
+    bool terrain_pick_height = false; // "Pick altura": next click on the terrain copies its height to Altura fija
     int terrain_lasso_action = 0; // 0 paint layer, 1 erase layer
     bool terrain_vertex_edit = false; // clickable terrain vertex handles (▲/▼)
     // Terrain tab sub-section drawn this frame: 0 Terreno (heights), 1 Agua, 2 Capas (layer paint). -1 = none.

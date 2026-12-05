@@ -932,12 +932,28 @@
             }
         }
 
-        if (editor_keys_live && edit_mode != EditMode::Mesh && glfwGetKey(window, GLFW_KEY_1) == GLFW_PRESS &&
-            !cfg.global.entrypoints.empty())
-            teleport_camera_to_entrypoint(cfg.global.entrypoints[0]);
-        if (editor_keys_live && edit_mode != EditMode::Mesh && glfwGetKey(window, GLFW_KEY_2) == GLFW_PRESS &&
-            cfg.global.entrypoints.size() > 1)
-            teleport_camera_to_entrypoint(cfg.global.entrypoints[1]);
+        {
+            // 1 Objetos, 2 Splines, 3 Terreno, 4 Trafico, 5 Tracks (the mesh editor keeps 1/2/3 = verts/edges/faces).
+            // Alt+1 / Alt+2: camera to the map's first / second entrypoint (was plain 1 / 2).
+            static bool s_num_was[5] = {false, false, false, false, false};
+            const bool alt_k = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+            const bool ctrl_k = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+            static const ui::EditorTool kNumTool[5] = {ui::EditorTool::Object, ui::EditorTool::Spline, ui::EditorTool::Terrain,
+                                                        ui::EditorTool::TrafficRules, ui::EditorTool::TracksTrips};
+            for (int k = 0; k < 5; ++k) {
+                const bool down = editor_keys_live && glfwGetKey(window, GLFW_KEY_1 + k) == GLFW_PRESS;
+                const bool edge = down && !s_num_was[k];
+                s_num_was[k] = down;
+                if (!edge || typing_ui || edit_mode == EditMode::Mesh || ctrl_k) continue;
+                if (alt_k) {
+                    if (k < 2 && static_cast<std::size_t>(k) < cfg.global.entrypoints.size())
+                        teleport_camera_to_entrypoint(cfg.global.entrypoints[static_cast<std::size_t>(k)]);
+                    continue;
+                }
+                if (edit_mode != EditMode::None || sco_path_edit.active) continue; // not in the middle of an edit
+                panel.queue_imgui_tool_tab(static_cast<int>(kNumTool[k]));
+            }
+        }
 
         main_watchdog.mark("M.after_dispatch");
         editor_subphase_watch.emplace(main_watchdog.phase("camera_input_and_tile_follow"));
@@ -3081,8 +3097,177 @@
                 }
                 lasso_was = lmb;
             }
+            // ---- Terrain: "Ajustar a SLI/SCO" (FitMesh) and the "Pick altura" eyedropper ----
+            // FitMesh: no brush ring; the .sli / .sco under the mouse lights up and a click fits the terrain under
+            // THAT one (the spline's line, the object's footprint), with the brush size as the soft margin.
+            // Pick altura: a red dot sits on the terrain under the mouse; a click copies its height into
+            // "Altura fija" (and switches to that mode).
+            {
+                static std::int32_t s_fit_hov_spl = 0, s_fit_hov_obj = 0;
+                static bool s_fit_lmb_was = false;
+                auto& tst = panel.imgui_state();
+                const bool terr_tool = !over_ui && ev.tool == ui::EditorTool::Terrain && edit_mode == EditMode::None &&
+                                       !view_only && !tst.terrain_lasso && !tst.terrain_vertex_edit &&
+                                       tst.terrain_active_sub == 0;
+                const bool fit_mode = terr_tool && tst.terrain_brush.mode == ui::TerrainBrushModeUi::FitMesh &&
+                                      !tst.terrain_pick_height;
+                auto tint = [&](bool spl, std::int32_t id, float amt) {
+                    if (id == 0) return;
+                    if (spl) {
+                        if (auto* g = find_spline_gpu(id))
+                            for (const auto c : g->chunks) renderer.set_chunk_highlight(c, amt, 0.35f, 0.85f, 1.f);
+                    } else {
+                        for (const auto& sp : scene_places)
+                            if (sp.alive && sp.object_id == id) renderer.set_chunk_highlight(sp.chunk, amt, 0.35f, 0.85f, 1.f);
+                    }
+                };
+                std::int32_t hov_spl = 0, hov_obj = 0;
+                float wvp_fit[16]{};
+                camera.build_world_view_proj((fw > 0.f && fh > 0.f) ? fw / fh : 16.f / 9.f, wvp_fit);
+                if (fit_mode) {
+                    const int si = pick_spline_index(mx, my, fw, fh, wvp_fit);
+                    if (si >= 0 && static_cast<std::size_t>(si) < edit_splines.size()) {
+                        hov_spl = edit_splines[static_cast<std::size_t>(si)].id;
+                    } else {
+                        const int oi = pick_object_index(mx, my, fw, fh, wvp_fit);
+                        if (oi >= 0 && static_cast<std::size_t>(oi) < edit_objects.size())
+                            hov_obj = edit_objects[static_cast<std::size_t>(oi)].id;
+                    }
+                }
+                if (hov_spl != s_fit_hov_spl || hov_obj != s_fit_hov_obj) {
+                    tint(true, s_fit_hov_spl, 0.f);
+                    tint(false, s_fit_hov_obj, 0.f);
+                    s_fit_hov_spl = hov_spl;
+                    s_fit_hov_obj = hov_obj;
+                }
+                tint(true, hov_spl, 0.55f);
+                tint(false, hov_obj, 0.55f);
+                if (fit_mode && (hov_spl || hov_obj) && hand_cursor) glfwSetCursor(window, hand_cursor);
+                const bool click = lmb && !s_fit_lmb_was;
+                s_fit_lmb_was = lmb;
+                if (fit_mode && click && (hov_spl || hov_obj)) {
+                    // samples (x, y, z) of what the terrain must meet
+                    std::vector<std::array<float, 3>> pts;
+                    float core = 0.f;
+                    ui::TerrainBrushUi fb{};
+                    panel.terrain_paint_brush(fb);
+                    const float margin = (std::max)(1.f, fb.brush_size_m);
+                    if (hov_spl) {
+                        for (const auto& s : edit_splines) {
+                            if (s.id != hov_spl) continue;
+                            for (float a = 0.f; a <= s.length + 1e-3f; a += 0.5f) {
+                                const auto e = spline::evaluate_spline(s, (std::min)(a, s.length));
+                                pts.push_back({e.x, e.y, e.z});
+                            }
+                            core = (std::max)(1.5f, margin * 0.5f); // half the road
+                            break;
+                        }
+                    } else {
+                        for (const auto& o : edit_objects) {
+                            if (o.id != hov_obj) continue;
+                            bool abs_z = false;
+                            if (const auto sc = cached_sco(o.sco_path)) abs_z = sco::skip_terrain_add(*sc);
+                            const float bz = abs_z ? o.position.z : sample_terrain_editor_xy(o.position.x, o.position.y) + o.position.z;
+                            pts.push_back({o.position.x, o.position.y, bz});
+                            core = 2.f;
+                            // its footprint: the bounds the distance cull keeps for it
+                            if (const auto ds = s_dc_obj_slot.find(o.id); ds != s_dc_obj_slot.end() && ds->second < s_dc_objs.size()) {
+                                const auto& bb = s_dc_objs[ds->second].bounds;
+                                if (bb.any) {
+                                    core = (std::max)(core, 0.5f * (std::max)(bb.max_x - bb.min_x, bb.max_y - bb.min_y));
+                                    pts.back()[0] = 0.5f * (bb.min_x + bb.max_x);
+                                    pts.back()[1] = 0.5f * (bb.min_y + bb.max_y);
+                                }
+                            }
+                            break;
+                        }
+                    }
+                    if (!pts.empty()) {
+                        push_undo("terrain_fit_entity");
+                        float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+                        for (const auto& p : pts) {
+                            x0 = (std::min)(x0, p[0]);
+                            y0 = (std::min)(y0, p[1]);
+                            x1 = (std::max)(x1, p[0]);
+                            y1 = (std::max)(y1, p[1]);
+                        }
+                        const float reach = core + margin;
+                        int tiles = 0;
+                        for (auto& tf : terrain_fields) {
+                            const float size = tf.size_m > 0.01f ? tf.size_m : 300.f;
+                            if (x1 + reach < tf.rel_x || x0 - reach > tf.rel_x + size || y1 + reach < tf.rel_y ||
+                                y0 - reach > tf.rel_y + size)
+                                continue;
+                            auto& heights = !tf.heights_base.empty() ? tf.heights_base : tf.heights;
+                            if (heights.size() < static_cast<std::size_t>(61 * 61)) heights = editor::make_flat_terrain_heights(0.f);
+                            const float step = size / 60.f;
+                            bool changed = false;
+                            for (int yi = 0; yi < 61; ++yi)
+                                for (int xi = 0; xi < 61; ++xi) {
+                                    const float wx = tf.rel_x + xi * step, wy = tf.rel_y + yi * step;
+                                    if (wx < x0 - reach || wx > x1 + reach || wy < y0 - reach || wy > y1 + reach) continue;
+                                    float bd = 1e30f, bz = 0.f;
+                                    for (const auto& p : pts) {
+                                        const float d = (p[0] - wx) * (p[0] - wx) + (p[1] - wy) * (p[1] - wy);
+                                        if (d < bd) {
+                                            bd = d;
+                                            bz = p[2];
+                                        }
+                                    }
+                                    const float d = std::sqrt(bd);
+                                    if (d > reach) continue;
+                                    float w = d <= core ? 1.f : 1.f - (d - core) / margin;
+                                    w = w * w * (3.f - 2.f * w); // smooth falloff
+                                    float& h = heights[static_cast<std::size_t>(yi) * 61 + static_cast<std::size_t>(xi)];
+                                    const float nh = h * (1.f - w) + (bz - 0.02f) * w;
+                                    if (std::fabs(nh - h) > 1e-4f) {
+                                        h = nh;
+                                        changed = true;
+                                    }
+                                }
+                            if (changed) {
+                                tf.heights_base = heights;
+                                restamp_terrain_field(tf);
+                                terrain_dirty_tiles.insert(tile_key(tf.grid_x, tf.grid_y));
+                                mark_tile_dirty(tf.grid_x, tf.grid_y);
+                                refresh_terrain_gpu_from_memory(tf);
+                                ++tiles;
+                            }
+                        }
+                        panel.set_status(std::string("Terreno ajustado a ") + (hov_spl ? "la spline" : "el objeto") +
+                                         (tiles ? "" : " (sin tile bajo el)"));
+                    }
+                }
+                // eyedropper
+                if (terr_tool && tst.terrain_pick_height) {
+                    camera.ground_z = camera.target_z;
+                    if (const auto ph = camera.hit_ground_xy(mx, my, fw, fh)) {
+                        const float gz = sample_terrain_editor_xy(ph->x, ph->y);
+                        float sx = 0.f, sy = 0.f;
+                        if (world_to_screen(ph->x, ph->y, gz, 0.f, 0.f, fw, fh, wvp_fit, sx, sy)) {
+                            const ImGuiIO& eio = ImGui::GetIO();
+                            const float kx = fw > 1.f ? eio.DisplaySize.x / fw : 1.f, ky = fh > 1.f ? eio.DisplaySize.y / fh : 1.f;
+                            if (ImDrawList* fg = ImGui::GetForegroundDrawList()) {
+                                fg->AddCircleFilled(ImVec2(sx * kx, sy * ky), 6.f, IM_COL32(240, 40, 30, 255));
+                                fg->AddCircle(ImVec2(sx * kx, sy * ky), 7.5f, IM_COL32(0, 0, 0, 200), 16, 1.5f);
+                                char hb[32];
+                                std::snprintf(hb, sizeof(hb), "%.2f m", gz);
+                                fg->AddText(ImVec2(sx * kx + 12.f, sy * ky - 8.f), IM_COL32(255, 255, 255, 240), hb);
+                            }
+                        }
+                        if (click) {
+                            tst.terrain_brush.set_height = gz;
+                            tst.terrain_brush.mode = ui::TerrainBrushModeUi::SetHeight;
+                            tst.terrain_pick_height = false;
+                            panel.set_status("Altura copiada: " + std::to_string(gz) + " m (modo Altura fija)");
+                        }
+                    }
+                }
+            }
             // Brush cursor: ring draped on the terrain with the brush radius.
             if (!over_ui && ev.tool == ui::EditorTool::Terrain && edit_mode == EditMode::None && !view_only &&
+                panel.imgui_state().terrain_brush.mode != ui::TerrainBrushModeUi::FitMesh &&
+                !panel.imgui_state().terrain_pick_height &&
                 !panel.imgui_state().terrain_lasso && !panel.imgui_state().terrain_vertex_edit &&
                 panel.imgui_state().terrain_active_sub == ((panel.imgui_state().terrain_brush.mode == ui::TerrainBrushModeUi::PaintLayer || panel.imgui_state().terrain_brush.mode == ui::TerrainBrushModeUi::RubberLayer) ? 2 : 0)) {
                 ui::TerrainBrushUi ring_brush{};
@@ -3096,6 +3281,8 @@
             // Terrain brush (heights + OMSI ground-layer paint/rubber -> texture/map/*.map.N.dds).
             // Only the brush of the sub-section that is open acts: heights in Terreno, layer paint in Capas.
             if (lmb && ev.tool == ui::EditorTool::Terrain && edit_mode == EditMode::None && !view_only &&
+                panel.imgui_state().terrain_brush.mode != ui::TerrainBrushModeUi::FitMesh && // (click on an entity above)
+                !panel.imgui_state().terrain_pick_height &&
                 !panel.imgui_state().terrain_lasso && !panel.imgui_state().terrain_vertex_edit &&
                 panel.imgui_state().terrain_active_sub == ((panel.imgui_state().terrain_brush.mode == ui::TerrainBrushModeUi::PaintLayer || panel.imgui_state().terrain_brush.mode == ui::TerrainBrushModeUi::RubberLayer) ? 2 : 0)) {
                 ui::TerrainBrushUi brush{};

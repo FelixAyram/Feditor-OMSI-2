@@ -5097,7 +5097,29 @@
                 v.z = o.z + mesh_xform.inz[i] * thick;
             }
         }
-        mesh_refresh_preview();
+        // G/R/S/I re-uploaded the WHOLE mesh (every texture batch + the edge overlay) every frame, even with the
+        // mouse still: only when the moved vertices changed, and at most ~30 times a second (the overlay lines are
+        // drawn from the live vertices anyway; confirm uploads the final state)
+        {
+            static double s_last_up = -1.0;
+            static std::uint64_t s_last_sig = 0;
+            std::uint64_t sig = 1469598103934665603ull ^ static_cast<std::uint64_t>(mesh_xform.affected.size());
+            for (const int vi : mesh_xform.affected) {
+                if (vi < 0 || static_cast<std::size_t>(vi) >= mesh_edit.verts.size()) continue;
+                const auto& v = mesh_edit.verts[static_cast<std::size_t>(vi)];
+                std::uint32_t bits[3];
+                std::memcpy(bits, &v.x, 4);
+                std::memcpy(bits + 1, &v.y, 4);
+                std::memcpy(bits + 2, &v.z, 4);
+                for (const auto bt : bits) sig = (sig ^ bt) * 1099511628211ull;
+            }
+            const double now = glfwGetTime();
+            if (sig != s_last_sig && now - s_last_up >= 1.0 / 30.0) {
+                s_last_sig = sig;
+                s_last_up = now;
+                mesh_refresh_preview();
+            }
+        }
     };
     // Consistent winding for new faces [from, end) (Blender keeps normals consistent: every face shares each edge
     // in the opposite direction to its neighbour). Seeds: existing faces next to the new ones (trusted winding);
@@ -7991,7 +8013,13 @@
             if (!world_to_screen(b.x, b.y, b.z, 0, 0, fw, fh, wvp, sbx, sby)) continue;
             const bool na = src_near(sax, say);
             const bool nb = src_near(sbx, sby);
-            if (!hov && !na && !nb) continue;
+            // vertices / edges mode: the whole wireframe of the traced .sli / .sco in grey over its texture
+            const bool wire_all = mesh_edit.pick != MeshEdit::Pick::Faces;
+            if (!hov && !na && !nb) {
+                if (!wire_all) continue;
+                dl->AddLine(sp(sax, say), sp(sbx, sby), IM_COL32(150, 155, 162, 150), 1.f);
+                continue;
+            }
             if (!hov) {
                 const bool vis_a = na && !elem_occluded(a.x, a.y, a.z, sax, say);
                 const bool vis_b = nb && !elem_occluded(b.x, b.y, b.z, sbx, sby);
@@ -8024,7 +8052,12 @@
             float sax, say, sbx, sby;
             if (!world_to_screen(a.x, a.y, a.z, 0, 0, fw, fh, wvp, sax, say)) continue;
             if (!world_to_screen(b.x, b.y, b.z, 0, 0, fw, fh, wvp, sbx, sby)) continue;
-            if (!sel && !hov && !src_near(sax, say) && !src_near(sbx, sby)) continue;
+            if (!sel && !hov && !src_near(sax, say) && !src_near(sbx, sby)) {
+                // vertices / edges mode: every edge of the mesh in grey (wireframe over the texture)
+                if (mesh_edit.pick != MeshEdit::Pick::Faces)
+                    dl->AddLine(sp(sax, say), sp(sbx, sby), IM_COL32(150, 155, 162, 170), 1.2f);
+                continue;
+            }
             if (elem_occluded(a.x, a.y, a.z, sax, say) && elem_occluded(b.x, b.y, b.z, sbx, sby)) continue;
             const ImU32 col = sel ? col_sel : (hov ? col_hov : col_idle);
             const float thick = (sel || hov) ? 4.f : 2.2f;

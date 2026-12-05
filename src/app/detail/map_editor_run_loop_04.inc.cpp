@@ -2212,7 +2212,11 @@
                                                     kKindRGB[kk][2]);
                 } else {
                     if (!traffic_paint && tt_state == 0) {
-                        renderer.set_chunk_highlight(rail.chunk, 0.f, 1.f, 1.f, 1.f);
+                        // white unless the path has rules (then its rule colour)
+                        if (tint[3] >= 0.01f)
+                            renderer.set_chunk_highlight(rail.chunk, kClassicRuleAmt, tint[0], tint[1], tint[2]);
+                        else
+                            renderer.set_chunk_highlight(rail.chunk, 1.f, 1.f, 1.f, 1.f);
                     } else if (hover_or_chain) {
                         renderer.set_chunk_highlight(rail.chunk, kClassicHoverAmt, br, bg, bb);
                     } else if (tint[3] >= 0.01f) {
@@ -2220,7 +2224,7 @@
                         const float amt = (lum < 0.12f) ? kClassicBlackAmt : kClassicRuleAmt;
                         renderer.set_chunk_highlight(rail.chunk, amt, tint[0], tint[1], tint[2]);
                     } else {
-                        renderer.set_chunk_highlight(rail.chunk, 0.f, 1.f, 1.f, 1.f);
+                        renderer.set_chunk_highlight(rail.chunk, 1.f, 1.f, 1.f, 1.f); // no rules: white
                     }
                 }
                 (void)rail_sel;
@@ -4388,6 +4392,9 @@
                                         }
                                     }
                                 }
+                                // (the window listed every texture twice: under each model and again in
+                                //  "Materiales"; that list now only holds [matl] textures no model names)
+                                st.textures.clear();
                                 for (const auto& t : so->material_textures)
                                     if (!t.empty() && all_tex.insert(t).second) {
                                         std::filesystem::path file;
@@ -4466,10 +4473,41 @@
                                                                               ds->second < s_dc_objs.size() &&
                                                                               s_dc_objs[ds->second].bands.size() > 1)
                                     lod_now = s_dc_objs[ds->second].pick;
+                                // OMSI (TComplObj.GetLOD + Omsi.exe constants 2 / 180 / pi): screensize =
+                                // 2 * radius / (distance * fov_deg * pi / 180), x Detailfactor; a [LOD] value is the
+                                // share of the screen height the object must cover (0.1 = 10 %). The first band whose
+                                // value <= screensize is drawn, so band i is seen out to 2r / (value * fov * detail).
+                                float lod_radius = 0.f, lod_detail = 0.5f;
+                                if (const auto ds = s_dc_obj_slot.find(o.id); ds != s_dc_obj_slot.end() && ds->second < s_dc_objs.size()) {
+                                    const auto& rec = s_dc_objs[ds->second];
+                                    if (rec.bounds.any)
+                                        lod_radius = (std::max)(rec.bounds.radius, 0.5f * (std::max)(rec.bounds.max_x - rec.bounds.min_x,
+                                                                                                     rec.bounds.max_y - rec.bounds.min_y));
+                                    lod_detail = (std::max)(rec.detail_div, 1.e-3f);
+                                }
+                                constexpr float kLodFov = 0.25f * 3.14159265f; // the editor's camera (as the LOD cull)
+                                auto lod_dist = [&](float thr) -> float {
+                                    if (thr <= 1.e-6f || lod_radius <= 0.f) return -1.f; // drawn at any distance
+                                    return 2.f * lod_radius / (thr * lod_detail * kLodFov);
+                                };
                                 ImGui::SeparatorText("LODs");
+                                if (st.lods.size() > 1 && lod_radius > 0.f)
+                                    ImGui::TextDisabled("radio %.1f m  ·  detail %.2f  ·  FOV 45", lod_radius, lod_detail);
+                                float prev_far = 0.f;
                                 for (const auto& [li, lb] : st.lods) {
-                                    char hdr[180]{};
-                                    std::snprintf(hdr, sizeof(hdr), "LOD %d  -  %llu vertices, %llu tris, %d malla(s)%s###lod%d", li,
+                                    char range[96]{};
+                                    if (st.lods.size() > 1) {
+                                        const float far_m = lod_dist(lb.screensize);
+                                        if (far_m < 0.f)
+                                            std::snprintf(range, sizeof(range), "  [%g = %.0f%% pantalla · desde %.0f m]", lb.screensize,
+                                                          lb.screensize * 100.f, prev_far);
+                                        else
+                                            std::snprintf(range, sizeof(range), "  [%g = %.1f%% pantalla · %.0f-%.0f m]", lb.screensize,
+                                                          lb.screensize * 100.f, prev_far, far_m);
+                                        if (far_m > 0.f) prev_far = far_m;
+                                    }
+                                    char hdr[300]{};
+                                    std::snprintf(hdr, sizeof(hdr), "LOD %d%s  -  %llu v, %llu t, %d malla(s)%s###lod%d", li, range,
                                                   static_cast<unsigned long long>(lb.verts),
                                                   static_cast<unsigned long long>(lb.tris), lb.meshes,
                                                   li == lod_now && st.lods.size() > 1 ? "   << visible" : "", li);
@@ -4498,9 +4536,34 @@
                                     }
                                 }
                                 char mh[64]{};
-                                std::snprintf(mh, sizeof(mh), "Materiales (%zu)###sco_mats", st.textures.size());
+                                std::snprintf(mh, sizeof(mh), "Otras texturas [matl] (%zu)###sco_mats", st.textures.size());
                                 if (!st.textures.empty() && ImGui::CollapsingHeader(mh)) {
                                     for (const auto& m : st.textures) mat_row(m, "all");
+                                }
+                                // a parking space: the OMSI vehicle that really spawned on it
+                                if (const auto pk = parked_cars.find(o.id); pk != parked_cars.end() && !pk->second.car.empty()) {
+                                    const auto& pc = pk->second;
+                                    ImGui::SeparatorText("Auto estacionado (spawneado)");
+                                    ImGui::TextUnformatted(omsi::path_text(pc.car.filename()).c_str());
+                                    ImGui::TextDisabled("%s  ·  lista parklist_p%s.txt%s", omsi::path_text(pc.car.parent_path().filename()).c_str(),
+                                                        pc.list_index == 0 ? "" : ("_" + std::to_string(pc.list_index)).c_str(),
+                                                        pc.scheme >= 0 ? ("  ·  pintura " + std::to_string(pc.scheme)).c_str() : "");
+                                    if (const sco::SceneryObject* car = cached_sco(pc.car)) {
+                                        std::map<int, int> lod_n;
+                                        for (const auto& mr : car->meshes) ++lod_n[mr.lod_index];
+                                        ImGui::TextDisabled("%zu mallas, %zu LOD(s)", car->meshes.size(), lod_n.size());
+                                    }
+                                    if (ImGui::Button("Abrir carpeta del auto")) {
+                                        const std::wstring args = L"/select,\"" + pc.car.wstring() + L"\"";
+                                        ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+                                    }
+                                } else if (parked_none.count(o.id)) {
+                                    ImGui::SeparatorText("Auto estacionado");
+                                    ImGui::TextDisabled("Este lugar queda vacio (como en OMSI: 1 de cada 4)");
+                                }
+                                if (ImGui::Button("Abrir carpeta del .sco")) {
+                                    const std::wstring args = L"/select,\"" + o.sco_path.wstring() + L"\"";
+                                    ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
                                 }
                                 if (st.bw > 0.f || st.bl > 0.f || st.bh > 0.f)
                                     ImGui::Text("Bounding box: %.2f x %.2f x %.2f m", st.bw, st.bl, st.bh);
