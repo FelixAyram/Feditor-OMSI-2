@@ -464,6 +464,20 @@
         mesh_pick_cache_sid = exclude_sid;
         return z;
     };
+    // "End in mesh": the end node of a spline sits on the ground (terrain, or meshes with Spawn mesh) through
+    // delta H; the start, heading, length and radius stay as they are
+    auto end_in_mesh_apply = [&](map::SplineInst& s) -> bool {
+        if (!panel.imgui_state().spawn_end_on_mesh) return false;
+        if (!(s.length > 0.05f)) return false;
+        const auto e = spline::evaluate_spline(s, s.length);
+        if (!std::isfinite(e.x) || !std::isfinite(e.y)) return false;
+        const float gz = sample_place_world_z(e.x, e.y, 0, s.id);
+        if (!std::isfinite(gz)) return false;
+        s.use_delta_height = true;
+        s.is_spline_h = true;
+        s.delta_height = gz - s.position.z;
+        return true;
+    };
     auto apply_sco_follow_xy = [&](map::MapObjectInst& o, float x, float y) {
         const float keep_z = o.position.z;
         o.position.x = x;

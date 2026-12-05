@@ -270,6 +270,9 @@ struct SceneryObject {
     std::vector<ScoCtc> ctc;
     std::vector<std::pair<std::string, std::string>> ctc_textures; // [CTCTexture] name, default texture
     std::vector<ScoPath> paths;
+    // the [path] entries exactly as written in the .sco: `paths` gets the [crossing_heightdeformation] heights
+    // applied on load (for traffic); the path editor and the rail meshes use these and deform the mesh instead
+    std::vector<ScoPath> paths_raw;
     // Names from [stringvarnamelist] .txt (OMSI Svarstrings) — editor "extra lines".
     std::vector<std::string> string_var_names;
     std::vector<std::filesystem::path> script_files; // [script] N / rel.osc

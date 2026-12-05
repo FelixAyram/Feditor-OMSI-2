@@ -524,6 +524,8 @@
         p.cant_end = s.cant_end;
         p.mirror = s.mirror;
         p.terrain_align = static_cast<int>(s.terrain_align);
+        p.prev_id = s.prev_id;
+        p.next_id = s.next_id;
         const auto end_s = spline::evaluate_spline(s, s.length);
         panel.show_spline(p);
         panel.set_selection_text("spl id=" + std::to_string(s.id) + " z=" +
@@ -555,6 +557,8 @@
         p.cant_end = s.cant_end;
         p.mirror = s.mirror;
         p.terrain_align = static_cast<int>(s.terrain_align);
+        p.prev_id = s.prev_id;
+        p.next_id = s.next_id;
         panel.update_spline_live_values(p);
     };
     // Frame camera on selection — only Numpad `.` (KP_DECIMAL), not on pick.

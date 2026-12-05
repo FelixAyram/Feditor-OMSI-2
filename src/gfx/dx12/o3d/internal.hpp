@@ -1654,6 +1654,9 @@ struct HelloO3dRenderer::Impl {
     // turn) and the caster cache never held (12 fps).
     float shadow_sun_dir[3]{0.4f, 0.22f, 0.88f};
     bool shadow_dir_dirty = true;
+    // editor: while objects are being moved the cascades are not redrawn (maps + matrices kept as they are);
+    // all of them are redrawn once when the move ends
+    bool shadow_paused = false;
     float sun_color[3]{1.f, 0.96f, 0.9f};
     float sun_shadow_enable = 1.f;
     std::uint32_t sun_shadow_map_size = 4096;

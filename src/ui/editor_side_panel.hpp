@@ -95,6 +95,8 @@ struct EditorSplineProps {
     bool mirror = false;
     // 0=No, 1=both THs, 2=only start TH, 3=only end TH, 4=no THs ([spline_terrain_align_2])
     int terrain_align = 0;
+    std::int32_t prev_id = 0; // chain neighbours (display / click to select; never applied back)
+    std::int32_t next_id = 0;
 };
 
 struct EditorPathRuleProps {
@@ -252,6 +254,10 @@ struct EditorSidePanelState {
     bool cancel_group_marquee = false;
     bool save_selection_preset = false;
     int spawn_preset_index = -1;
+    // favourite clicked: switch to Objects / Splines and put that .sco / .sli on the mouse (like N), any map,
+    // whether or not it is in the loaded catalog
+    std::filesystem::path fav_place_path;
+    bool fav_place_spline = false;
     bool sli_bake_pick = false;
     bool enter_mesh_edit = false;
     bool edit_o3d_file = false;
@@ -451,6 +457,8 @@ struct EditorSidePanelImGuiState {
     bool arrows_3d = false;  // Vista: one translucent 3D arrow instead of path + spline arrows
     bool hide_nodes = false; // Vista: spline/path nodes hidden and not pickable
     bool xyz_gizmo = true;   // Vista: X/Y/Z move arrows on the selected .sco / .sli
+    bool xyz_gizmo_local = false;
+    bool spawn_end_on_mesh = false; // "End in mesh": spline end node -> ground height via delta H // arrows along the object / spline rotation (F8) instead of world X/Y/Z
     bool hint_visible = false;
     int hint_id = 0;
     float hint_anim = 0.f;

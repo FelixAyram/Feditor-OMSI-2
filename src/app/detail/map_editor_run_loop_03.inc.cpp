@@ -843,6 +843,7 @@
                             }
                         }
                     }
+                end_in_mesh_apply(s);
                 remesh_spline(s, false); // full textured commit
                 upsert_transient_spline(s);
                 persist_editor_xy(s.position.x, s.position.y);
@@ -2715,6 +2716,7 @@
                                              new_spline_draft.heading_deg, hit->x, hit->y, new_len, new_r);
                     new_spline_draft.length = new_len;
                     new_spline_draft.radius = new_r;
+                    end_in_mesh_apply(new_spline_draft);
                     remesh_spline(new_spline_draft, true);
                     ui::EditorSplineProps p{};
                     p.valid = true;
@@ -2760,7 +2762,7 @@
         // LMB short-click: place (grab/rotate) or pick (MMB orbits; coords → framebuffer for HiDPI).
         {
             const bool lmb = !over_ui && !bus_drive_active && !spray_owns_lmb && !bng_ter_owns_lmb &&
-                             !(camera.fly_mode && (GetAsyncKeyState(VK_MENU) & 0x8000) != 0) &&
+                             !(camera.fly_mode && (GetAsyncKeyState(VK_MENU) & 0x8000) != 0 && edit_mode != EditMode::Mesh) &&
                              glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
             float mx = 0.f, my = 0.f, fw = 1.f, fh = 1.f;
             input::cursor_to_framebuffer(window, mx, my, fw, fh);

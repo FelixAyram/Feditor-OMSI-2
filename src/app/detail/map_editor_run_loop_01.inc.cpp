@@ -2141,6 +2141,62 @@
                 panel.set_status("Preset '" + pr.name + "': mové el mouse, LMB=colocar, Esc=cancelar");
             }
         }
+        // favourite clicked: the right tool + the .sco / .sli on the mouse (LMB places, Esc cancels), like a preset
+        // of one item - works on any map, even when its catalog is not loaded
+        if (!ev.fav_place_path.empty() && edit_mode == EditMode::None && marquee.phase == MarqueePhase::None) {
+            std::error_code fec;
+            if (!std::filesystem::exists(ev.fav_place_path, fec)) {
+                panel.set_status("Favorito: no existe " + ev.fav_place_path.filename().string());
+            } else {
+                panel.queue_imgui_tool_tab(static_cast<int>(ev.fav_place_spline ? ui::EditorTool::Spline : ui::EditorTool::Object));
+                panel.remember_catalog_path(ev.fav_place_path);
+                if (ev.fav_place_spline) sticky_sli_path = ev.fav_place_path;
+                else sticky_sco_path = ev.fav_place_path;
+                push_undo("favorite_place");
+                const float ax = camera.target_x;
+                const float ay = camera.target_y;
+                marquee = {};
+                marquee.anchor_x = ax;
+                marquee.anchor_y = ay;
+                if (ev.fav_place_spline) {
+                    map::SplineInst s{};
+                    s.sli_path = ev.fav_place_path;
+                    s.id = next_spline_id();
+                    s.position.x = ax;
+                    s.position.y = ay;
+                    s.position.z = sample_terrain_editor_xy(ax, ay);
+                    s.heading_deg = 0.f;
+                    s.length = 20.f;
+                    s.radius = 0.f;
+                    remesh_spline(s);
+                    if (auto* g = find_spline_gpu(s.id)) g->pinned = true;
+                    edit_splines.push_back(s);
+                    upsert_transient_spline(s);
+                    marquee.base_spl.push_back(s);
+                    marquee.track_spl.push_back(static_cast<int>(edit_splines.size() - 1));
+                    marquee.track_spl_ids.push_back(s.id);
+                } else {
+                    map::MapObjectInst o{};
+                    o.sco_path = ev.fav_place_path;
+                    o.id = next_object_id();
+                    o.position.x = ax;
+                    o.position.y = ay;
+                    o.position.z = 0.f;
+                    fill_sco_map_extras(o);
+                    edit_objects.push_back(o);
+                    spawn_editor_object_gpu(edit_objects.back());
+                    upsert_transient_object(edit_objects.back());
+                    marquee.base_obj.push_back(o);
+                    marquee.track_obj.push_back(static_cast<int>(edit_objects.size() - 1));
+                    marquee.track_obj_ids.push_back(o.id);
+                }
+                refresh_editor_lists();
+                if (!ev.fav_place_spline) scenery_scripts.sync(edit_objects, cfg.omsi_root);
+                marquee.phase = MarqueePhase::Placing;
+                panel.set_status("Favorito " + ev.fav_place_path.filename().string() +
+                                 ": move el mouse, LMB = colocar, Esc = cancelar");
+            }
+        }
         if (ev.adapt_spline_gradient_terrain) {
             const int n = apply_spline_gradient_terrain_targets(true);
             if (n == 0) {

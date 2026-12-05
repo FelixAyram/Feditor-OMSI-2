@@ -397,15 +397,24 @@ auto apply_node_delta_h = [&](map::SplineInst& s, int node_kind, float k) {
         }
         return;
     }
-    if (node_kind == 1) { // start, no prev
-        set_h(s, s.delta_height - k);
+    // the real end height of a spline, whatever mode it was in (gradients only or delta_h)
+    auto end_dh = [](const map::SplineInst& sp) {
+        return spline::evaluate_spline(sp, sp.length).z - sp.position.z;
+    };
+    if (node_kind == 1) { // start: the start node goes up / down, the end stays exactly where it was
+        const float dh0 = end_dh(s);
+        s.position.z += k;
+        set_h(s, dh0 - k);
+        if (prv) set_h(*prv, end_dh(*prv) + k); // (a previous spline's end follows the node)
         return;
     }
-    // end: raise the final height and give the next the opposite delta_h so its own end stays put.
-    set_h(s, s.delta_height + k);
+    // end: raise the final height; the next spline starts there and keeps its own end height.
+    const float dh0 = end_dh(s);
+    set_h(s, dh0 + k);
     if (nxt) {
+        const float nxt_dh0 = end_dh(*nxt);
         nxt->position.z += k;
-        set_h(*nxt, -k);
+        set_h(*nxt, nxt_dh0 - k);
     }
 };
 

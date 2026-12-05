@@ -516,6 +516,8 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
     else if (key == "arrows_3d") s.arrows_3d = parse_cfg_bool(val, s.arrows_3d);
     else if (key == "hide_nodes") s.hide_nodes = parse_cfg_bool(val, s.hide_nodes);
     else if (key == "xyz_gizmo") s.xyz_gizmo = parse_cfg_bool(val, s.xyz_gizmo);
+    else if (key == "xyz_gizmo_local") s.xyz_gizmo_local = parse_cfg_bool(val, s.xyz_gizmo_local);
+    else if (key == "end_in_mesh") s.spawn_end_on_mesh = parse_cfg_bool(val, s.spawn_end_on_mesh);
     else if (key == "union_ball_pct") {
         try {
             s.union_ball_screen_pct = std::stof(val);
@@ -695,6 +697,8 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "arrows_3d=" << (ui.arrows_3d ? "1" : "0") << "\r\n";
     out << "hide_nodes=" << (ui.hide_nodes ? "1" : "0") << "\r\n";
     out << "xyz_gizmo=" << (ui.xyz_gizmo ? "1" : "0") << "\r\n";
+    out << "xyz_gizmo_local=" << (ui.xyz_gizmo_local ? "1" : "0") << "\r\n";
+    out << "end_in_mesh=" << (ui.spawn_end_on_mesh ? "1" : "0") << "\r\n";
     out << "union_ball_pct=" << ui.union_ball_screen_pct << "\r\n";
     out << "grad_circle_pct=" << ui.grad_circle_screen_pct << "\r\n";
     out << "tile_radius=" << ui.editor_tile_radius << "\r\n";

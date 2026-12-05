@@ -611,7 +611,9 @@ void HelloO3dRenderer::populate_command_list() {
         d.shadow_cb_gpu = d.shadow_cb_base_gpu + static_cast<UINT64>(frame_index_) * HelloO3dRenderer::Impl::kShadowCbFrameBytes;
         if (prev && prev != d.shadow_cb_cpu) std::memcpy(d.shadow_cb_cpu, prev, 272);
     }
-    if (d.csm_ready && d.sun_shadow_enable > 0.5f) {
+    if (d.csm_ready && d.sun_shadow_enable > 0.5f && d.shadow_paused) {
+        // editor move in progress: keep the shadow maps and their matrices exactly as they are
+    } else if (d.csm_ready && d.sun_shadow_enable > 0.5f) {
         // Re-render shadow cascades every OTHER frame. The shadow map + light matrices stay
         // consistent between frames (both skipped together), so sampling is valid; shadows lag
         // one frame, which is imperceptible while moving but halves the shadow GPU cost — the

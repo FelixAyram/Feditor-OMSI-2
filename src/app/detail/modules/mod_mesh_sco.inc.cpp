@@ -15,7 +15,20 @@
         float u0 = 0.f, v0 = 0.f, u1 = 1.f, v1 = 0.f, u2 = 0.f, v2 = 1.f;
         int slot = -1; // material slot (MeshEdit::slots), -1 none
     };
+    // A selected element of the traced SOURCE (.sli / .sco) that is not part of the mesh yet. Clicking the source
+    // only selects (Blender-like); it becomes mesh geometry the first time an operation needs it (G/E/F/...).
+    // Stored by value: the source arrays are rebuilt whenever the hover moves to another object.
+    struct SrcSelItem {
+        int kind = 0; // 0 vertex, 1 edge, 2 triangle
+        float p[9] = {};
+        float uv[6] = {};
+        std::filesystem::path tex;
+        int alpha = 0;
+        int src_kind = 0;
+        std::int32_t src_id = 0;
+    };
     struct MeshSnap {
+        std::vector<SrcSelItem> src_sel;
         std::vector<MeshVert> verts;
         std::vector<MeshEdge> edges;
         std::vector<MeshFace> faces;
@@ -64,6 +77,9 @@
         std::unordered_set<int> sel_edges;
         std::unordered_set<int> sel_faces;
         std::unordered_set<int> sel_uv;
+        std::vector<SrcSelItem> src_sel; // selected source elements (not in the mesh yet)
+        bool src_last_valid = false;     // the last click was a source element (Ctrl+click paths start there)
+        SrcSelItem src_last;
         int last_vert = -1;
         int last_edge = -1;
         int last_face = -1;
@@ -111,6 +127,7 @@
         std::vector<std::filesystem::path> src_tex;
         std::vector<std::uint8_t> src_tex_alpha;
         int tex_browse_slot = -1; // "Buscar..." of a slot: the texture picked in the browser goes to it
+        int tex_pick_slot = -1;   // "Pick" of a slot: the texture picked from a .sco / .sli goes to it
         int tex_browse_sel0 = -1;
         int src_kind = 0;
         std::int32_t src_id = 0;
@@ -171,12 +188,23 @@
         bool knife_on = false;
         int knife_axis = -1;
         std::vector<MeshVert> knife_pts;
+        // camera eye when each knife point was placed: the cut of segment i is the view plane through
+        // eye[i] and points i-1, i (Blender knife: what you see between the two clicks is cut)
+        std::vector<std::array<float, 3>> knife_eye;
+        // live knife snap under the cursor (0 none, 1 vertex, 2 edge, 3 face)
+        int knife_snap_kind = 0;
+        int knife_snap_a = -1, knife_snap_b = -1, knife_snap_f = -1;
+        // Ctrl held: the path a Ctrl+click would select, previewed before the click
+        std::vector<std::array<float, 3>> path_prev_pts;
+        std::vector<std::array<float, 6>> path_prev_segs;
+        std::uint64_t path_prev_key = 0;
         struct TexThumb {
             std::filesystem::path path;
             std::uint64_t srv_cpu = 0;
             std::uint64_t srv_gpu = 0;
             bool ok = false;
             int used = 0;
+            int fail_clock = 0; // failed loads are retried after a while (texture still streaming / path fixed)
         };
         std::vector<TexThumb> tex_thumbs;
         int tex_thumb_clock = 0;
@@ -221,6 +249,14 @@
     };
     load_mesh_tex_list();
 
+    auto mesh_tex_same = [](const std::filesystem::path& a, const std::filesystem::path& b) {
+        auto key = [](const std::filesystem::path& p) {
+            std::wstring w = p.lexically_normal().generic_wstring();
+            for (auto& c : w) c = static_cast<wchar_t>(std::towlower(c));
+            return w;
+        };
+        return key(a) == key(b);
+    };
     auto mesh_tex_append_path = [&](std::filesystem::path abs) -> bool {
         std::error_code ec;
         if (!std::filesystem::exists(abs, ec)) {
@@ -229,7 +265,7 @@
         }
         abs = abs.lexically_normal();
         for (int i = 0; i < static_cast<int>(mesh_edit.tex_list.size()); ++i) {
-            if (mesh_edit.tex_list[static_cast<std::size_t>(i)].lexically_normal() == abs) {
+            if (mesh_tex_same(mesh_edit.tex_list[static_cast<std::size_t>(i)], abs)) {
                 mesh_edit.tex_sel = i;
                 return true;
             }
@@ -282,7 +318,7 @@
         if (p.empty()) return -1;
         const auto n = p.lexically_normal();
         for (int i = 0; i < static_cast<int>(mesh_edit.tex_list.size()); ++i)
-            if (mesh_edit.tex_list[static_cast<std::size_t>(i)].lexically_normal() == n) return i;
+            if (mesh_tex_same(mesh_edit.tex_list[static_cast<std::size_t>(i)], n)) return i;
         mesh_edit.tex_list.push_back(n);
         return static_cast<int>(mesh_edit.tex_list.size()) - 1;
     };
@@ -369,6 +405,7 @@
 
     auto mesh_capture_snap = [&]() -> MeshSnap {
         MeshSnap s;
+        s.src_sel = mesh_edit.src_sel;
         s.verts = mesh_edit.verts;
         s.edges = mesh_edit.edges;
         s.faces = mesh_edit.faces;
@@ -379,6 +416,7 @@
         return s;
     };
     auto mesh_apply_snap = [&](const MeshSnap& s) {
+        mesh_edit.src_sel = s.src_sel;
         mesh_edit.verts = s.verts;
         mesh_edit.edges = s.edges;
         mesh_edit.faces = s.faces;
@@ -387,7 +425,15 @@
         mesh_edit.sel_faces = s.sel_faces;
         mesh_edit.sel_uv = s.sel_uv;
     };
+    // Ctrl-hover path preview runs the real click on a copy of the mesh: no undo entries, no GPU uploads.
+    bool mesh_dry_run = false;
+    // turns the selected source elements into mesh geometry + mesh selection (set after mesh_intern_src_tri)
+    std::function<void()> mesh_materialize_fn;
+    auto mesh_src_materialize = [&]() {
+        if (!mesh_dry_run && mesh_materialize_fn && !mesh_edit.src_sel.empty()) mesh_materialize_fn();
+    };
     auto mesh_geo_cap = [&]() {
+        if (mesh_dry_run) return;
         const std::size_t cap = mesh_edit.verts.size() > 25000 ? 16u : 32u;
         mesh_edit.geo_undo.push_back(mesh_capture_snap());
         if (mesh_edit.geo_undo.size() > cap) mesh_edit.geo_undo.pop_front();
@@ -396,6 +442,7 @@
         mesh_edit.dirty = true;
     };
     auto mesh_sel_cap = [&]() {
+        if (mesh_dry_run) return;
         mesh_edit.sel_undo.push_back(mesh_capture_snap());
         if (mesh_edit.sel_undo.size() > 32) mesh_edit.sel_undo.pop_front();
         mesh_edit.sel_redo.clear();
@@ -807,7 +854,18 @@
             const auto meshes = spline::build_spline_meshes(*sp, *def, cfg.omsi_root, 0.f, chain_z);
             for (const auto& m : meshes) {
                 const int base_i = static_cast<int>(mesh_edit.src_verts.size());
-                const int tex = mesh_src_tex_id(m.texture_path, m.alpha_mode);
+                // build_spline_meshes keeps the .sli texture TOKEN (e.g. "str_gruenstreifen.dds"), resolved by the
+                // renderer against the .sli folder. Taken as is, a clicked face got a texture path that does not
+                // exist: white face, white slot thumbnail. Resolve it the way the renderer / tex pick do.
+                std::filesystem::path tpath = m.texture_path;
+                {
+                    std::error_code tec;
+                    if (!tpath.empty() && (tpath.is_relative() || !std::filesystem::exists(tpath, tec)))
+                        if (const auto r = gfx::dx12::resolve_texture_path(sp->sli_path, m.texture_path.string(),
+                                                                           cfg.omsi_root))
+                            tpath = *r;
+                }
+                const int tex = mesh_src_tex_id(tpath, m.alpha_mode);
                 for (const auto& v : m.vertices) {
                     if (static_cast<int>(mesh_edit.src_verts.size()) >= kMax) {
                         capped = true;
@@ -1027,6 +1085,7 @@
         return any;
     };
     auto mesh_uv_each_sel = [&](auto&& fn) {
+        mesh_src_materialize(); // source selection -> mesh first
         for (int fi : mesh_edit.sel_faces) {
             if (fi < 0 || static_cast<std::size_t>(fi) >= mesh_edit.faces.size()) continue;
             auto& f = mesh_edit.faces[static_cast<std::size_t>(fi)];
@@ -1091,7 +1150,10 @@
         });
     };
 
+    std::uint64_t mesh_geo_gen = 0; // bumped on every mesh change (hover cache key)
     auto mesh_refresh_preview = [&]() {
+        if (mesh_dry_run) return;
+        ++mesh_geo_gen;
         mesh_slots_normalize();
         auto hide_chunk = [&](std::size_t c) {
             if (c != static_cast<std::size_t>(-1)) renderer.set_chunk_visible(c, false);
@@ -1204,6 +1266,7 @@
         mesh_edit.force_tex = false;
     };
     auto mesh_cube_uv_sel = [&]() {
+        mesh_src_materialize(); // source selection -> mesh first
         if (mesh_edit.sel_faces.empty()) {
             panel.set_status("UV Cube: seleccioná caras");
             return;
@@ -1275,6 +1338,7 @@
         panel.set_status(omsi::ui::i18n::tr_lit("UV Cube"));
     };
     auto mesh_assign_sel_mat = [&](int mat) {
+        mesh_src_materialize(); // source selection -> mesh first
         mesh_edit.tex_sel = mat;
         if (mesh_edit.sel_faces.empty()) {
             panel.set_status("Tex: seleccioná caras (Faces)");
@@ -1541,7 +1605,231 @@
         mesh_edit.last_face = goal;
     };
 
+    // ---- Polygon fill (Blender F / "Make face" on an n-gon, then Triangulate "Beauty") ----
+    // The loop is projected onto its best-fit (Newell) plane and ear-clipped, always cutting the ear with the
+    // best minimum angle: concave outlines (curbs, bends) fill correctly instead of the old fan from vertex 0,
+    // which overlapped itself and looked like "one big wrong triangle". Winding faces the camera.
+    auto mesh_fill_polygon = [&](std::vector<int> loop, std::vector<std::array<int, 3>>& out) -> bool {
+        const int nverts = static_cast<int>(mesh_edit.verts.size());
+        loop.erase(std::remove_if(loop.begin(), loop.end(), [&](int v) { return v < 0 || v >= nverts; }), loop.end());
+        loop.erase(std::unique(loop.begin(), loop.end()), loop.end());
+        while (loop.size() > 1 && loop.front() == loop.back()) loop.pop_back();
+        const int n = static_cast<int>(loop.size());
+        if (n < 3) return false;
+        auto P = [&](int vi) -> const MeshVert& { return mesh_edit.verts[static_cast<std::size_t>(vi)]; };
+        double Nx = 0, Ny = 0, Nz = 0, Cx = 0, Cy = 0, Cz = 0;
+        for (int i = 0; i < n; ++i) {
+            const auto& a = P(loop[static_cast<std::size_t>(i)]);
+            const auto& b = P(loop[static_cast<std::size_t>((i + 1) % n)]);
+            Nx += (static_cast<double>(a.y) - b.y) * (static_cast<double>(a.z) + b.z);
+            Ny += (static_cast<double>(a.z) - b.z) * (static_cast<double>(a.x) + b.x);
+            Nz += (static_cast<double>(a.x) - b.x) * (static_cast<double>(a.y) + b.y);
+            Cx += a.x;
+            Cy += a.y;
+            Cz += a.z;
+        }
+        Cx /= n;
+        Cy /= n;
+        Cz /= n;
+        double nl = std::sqrt(Nx * Nx + Ny * Ny + Nz * Nz);
+        if (nl < 1e-12) return false;
+        Nx /= nl;
+        Ny /= nl;
+        Nz /= nl;
+        {
+            float ex = 0.f, ey = 0.f, ez = 0.f;
+            camera.eye_position(ex, ey, ez);
+            if (Nx * (ex - Cx) + Ny * (ey - Cy) + Nz * (ez - Cz) < 0.0) {
+                std::reverse(loop.begin(), loop.end());
+                Nx = -Nx;
+                Ny = -Ny;
+                Nz = -Nz;
+            }
+        }
+        // basis (U, V, N) right handed: the loop is CCW in (U, V)
+        double Ux, Uy, Uz;
+        if (std::fabs(Nz) < 0.9) {
+            Ux = -Ny;
+            Uy = Nx;
+            Uz = 0;
+        } else {
+            Ux = 0;
+            Uy = -Nz;
+            Uz = Ny;
+        }
+        const double ul = std::sqrt(Ux * Ux + Uy * Uy + Uz * Uz);
+        Ux /= ul;
+        Uy /= ul;
+        Uz /= ul;
+        const double Vx = Ny * Uz - Nz * Uy, Vy = Nz * Ux - Nx * Uz, Vz = Nx * Uy - Ny * Ux;
+        std::vector<double> px(static_cast<std::size_t>(n)), py(static_cast<std::size_t>(n));
+        for (int i = 0; i < n; ++i) {
+            const auto& p = P(loop[static_cast<std::size_t>(i)]);
+            const double dx = p.x - Cx, dy = p.y - Cy, dz = p.z - Cz;
+            px[static_cast<std::size_t>(i)] = dx * Ux + dy * Uy + dz * Uz;
+            py[static_cast<std::size_t>(i)] = dx * Vx + dy * Vy + dz * Vz;
+        }
+        double area2 = 0;
+        for (int i = 0; i < n; ++i) {
+            const int j = (i + 1) % n;
+            area2 += px[static_cast<std::size_t>(i)] * py[static_cast<std::size_t>(j)] -
+                     px[static_cast<std::size_t>(j)] * py[static_cast<std::size_t>(i)];
+        }
+        std::vector<int> idx(static_cast<std::size_t>(n));
+        for (int i = 0; i < n; ++i) idx[static_cast<std::size_t>(i)] = i;
+        if (area2 < 0) std::reverse(idx.begin(), idx.end()); // keep CCW for the ear test
+        const bool flip_out = area2 < 0;
+        auto cross2 = [&](int a, int b, int c) {
+            return (px[static_cast<std::size_t>(b)] - px[static_cast<std::size_t>(a)]) *
+                       (py[static_cast<std::size_t>(c)] - py[static_cast<std::size_t>(a)]) -
+                   (py[static_cast<std::size_t>(b)] - py[static_cast<std::size_t>(a)]) *
+                       (px[static_cast<std::size_t>(c)] - px[static_cast<std::size_t>(a)]);
+        };
+        double scale2 = 0;
+        for (int i = 0; i < n; ++i)
+            scale2 = (std::max)(scale2, px[static_cast<std::size_t>(i)] * px[static_cast<std::size_t>(i)] +
+                                            py[static_cast<std::size_t>(i)] * py[static_cast<std::size_t>(i)]);
+        const double eps = 1e-12 * (std::max)(1.0, scale2);
+        auto in_tri = [&](int p, int a, int b, int c) {
+            const double d1 = cross2(a, b, p), d2 = cross2(b, c, p), d3 = cross2(c, a, p);
+            return d1 >= -eps && d2 >= -eps && d3 >= -eps;
+        };
+        auto min_angle_cos = [&](int a, int b, int c) {
+            // largest cosine of the three corners (smaller = better triangle)
+            auto corner = [&](int o, int p, int q) {
+                const double ax = px[static_cast<std::size_t>(p)] - px[static_cast<std::size_t>(o)],
+                             ay = py[static_cast<std::size_t>(p)] - py[static_cast<std::size_t>(o)];
+                const double bx = px[static_cast<std::size_t>(q)] - px[static_cast<std::size_t>(o)],
+                             by = py[static_cast<std::size_t>(q)] - py[static_cast<std::size_t>(o)];
+                const double l = std::sqrt((ax * ax + ay * ay) * (bx * bx + by * by));
+                return l > 1e-30 ? (ax * bx + ay * by) / l : 1.0;
+            };
+            return (std::max)((std::max)(corner(a, b, c), corner(b, c, a)), corner(c, a, b));
+        };
+        auto emit = [&](int a, int b, int c) {
+            const int va = loop[static_cast<std::size_t>(a)], vb = loop[static_cast<std::size_t>(b)],
+                      vc = loop[static_cast<std::size_t>(c)];
+            if (flip_out) out.push_back({va, vc, vb});
+            else out.push_back({va, vb, vc});
+        };
+        const bool exhaustive = n <= 600;
+        while (idx.size() > 3) {
+            const int m = static_cast<int>(idx.size());
+            int best = -1;
+            double best_q = 2.0;
+            for (int k = 0; k < m; ++k) {
+                const int a = idx[static_cast<std::size_t>((k + m - 1) % m)], b = idx[static_cast<std::size_t>(k)],
+                          c = idx[static_cast<std::size_t>((k + 1) % m)];
+                if (cross2(a, b, c) <= eps) continue; // reflex / flat
+                bool empty = true;
+                for (int s = 0; s < m && empty; ++s) {
+                    const int p = idx[static_cast<std::size_t>(s)];
+                    if (p == a || p == b || p == c) continue;
+                    const auto& pp = P(loop[static_cast<std::size_t>(p)]);
+                    // a duplicate of a corner (welded seam) does not block the ear
+                    bool dup = false;
+                    for (int q : {a, b, c}) {
+                        const auto& qq = P(loop[static_cast<std::size_t>(q)]);
+                        if (std::fabs(pp.x - qq.x) + std::fabs(pp.y - qq.y) + std::fabs(pp.z - qq.z) < 1e-6f) dup = true;
+                    }
+                    if (!dup && in_tri(p, a, b, c)) empty = false;
+                }
+                if (!empty) continue;
+                const double q = min_angle_cos(a, b, c);
+                if (q < best_q) {
+                    best_q = q;
+                    best = k;
+                    if (!exhaustive) break;
+                }
+            }
+            if (best < 0) {
+                // self-intersecting / degenerate outline: clip the most convex corner anyway
+                double bc = -1e300;
+                for (int k = 0; k < m; ++k) {
+                    const double cr = cross2(idx[static_cast<std::size_t>((k + m - 1) % m)], idx[static_cast<std::size_t>(k)],
+                                             idx[static_cast<std::size_t>((k + 1) % m)]);
+                    if (cr > bc) {
+                        bc = cr;
+                        best = k;
+                    }
+                }
+            }
+            emit(idx[static_cast<std::size_t>((best + m - 1) % m)], idx[static_cast<std::size_t>(best)],
+                 idx[static_cast<std::size_t>((best + 1) % m)]);
+            idx.erase(idx.begin() + best);
+        }
+        emit(idx[0], idx[1], idx[2]);
+        return true;
+    };
+    // Two open chains (two sides of a strip, e.g. both borders of a curb): bridged like Blender "Bridge Edge
+    // Loops" - a zipper that walks both chains by arc length, so the strip gets even quads (2 tris each) and no
+    // long slivers, whatever the vertex counts of each side.
+    auto mesh_bridge_chains = [&](std::vector<int> a, std::vector<int> b, std::vector<std::array<int, 3>>& out) -> bool {
+        if (a.size() < 2 || b.size() < 2) return false;
+        auto P = [&](int vi) -> const MeshVert& { return mesh_edit.verts[static_cast<std::size_t>(vi)]; };
+        auto dist = [&](int u, int v) {
+            const auto &p = P(u), &q = P(v);
+            return std::sqrt((p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y) + (p.z - q.z) * (p.z - q.z));
+        };
+        if (dist(a.front(), b.front()) + dist(a.back(), b.back()) > dist(a.front(), b.back()) + dist(a.back(), b.front()))
+            std::reverse(b.begin(), b.end());
+        auto params = [&](const std::vector<int>& c) {
+            std::vector<float> t(c.size(), 0.f);
+            for (std::size_t i = 1; i < c.size(); ++i) t[i] = t[i - 1] + dist(c[i - 1], c[i]);
+            const float L = t.back() > 1e-9f ? t.back() : 1.f;
+            for (auto& v : t) v /= L;
+            return t;
+        };
+        const auto ta = params(a), tb = params(b);
+        std::vector<std::array<int, 3>> tris;
+        std::size_t i = 0, j = 0;
+        while (i + 1 < a.size() || j + 1 < b.size()) {
+            bool adv_a;
+            if (i + 1 >= a.size()) adv_a = false;
+            else if (j + 1 >= b.size()) adv_a = true;
+            else {
+                // balanced by arc length, ties broken by the shorter diagonal
+                const float da = ta[i + 1] - tb[j], db = tb[j + 1] - ta[i];
+                adv_a = std::fabs(da - db) < 1e-4f ? dist(a[i + 1], b[j]) <= dist(a[i], b[j + 1]) : ta[i + 1] <= tb[j + 1];
+            }
+            if (adv_a) {
+                tris.push_back({a[i], a[i + 1], b[j]});
+                ++i;
+            } else {
+                tris.push_back({a[i], b[j + 1], b[j]});
+                ++j;
+            }
+        }
+        // winding: the loop a -> reversed b faces the camera
+        double Nx = 0, Ny = 0, Nz = 0, Cx = 0, Cy = 0, Cz = 0;
+        std::vector<int> loop = a;
+        loop.insert(loop.end(), b.rbegin(), b.rend());
+        const int n = static_cast<int>(loop.size());
+        for (int k = 0; k < n; ++k) {
+            const auto& p = P(loop[static_cast<std::size_t>(k)]);
+            const auto& q = P(loop[static_cast<std::size_t>((k + 1) % n)]);
+            Nx += (static_cast<double>(p.y) - q.y) * (static_cast<double>(p.z) + q.z);
+            Ny += (static_cast<double>(p.z) - q.z) * (static_cast<double>(p.x) + q.x);
+            Nz += (static_cast<double>(p.x) - q.x) * (static_cast<double>(p.y) + q.y);
+            Cx += p.x;
+            Cy += p.y;
+            Cz += p.z;
+        }
+        Cx /= n;
+        Cy /= n;
+        Cz /= n;
+        float ex = 0.f, ey = 0.f, ez = 0.f;
+        camera.eye_position(ex, ey, ez);
+        const bool flip = Nx * (ex - Cx) + Ny * (ey - Cy) + Nz * (ez - Cz) < 0.0;
+        for (auto& t : tris) {
+            if (flip) std::swap(t[1], t[2]);
+            out.push_back(t);
+        }
+        return !tris.empty();
+    };
+
         auto mesh_bake_face = [&]() {
+        mesh_src_materialize(); // source selection -> mesh first
         std::unordered_map<int, std::vector<int>> adj;
         auto add_adj = [&](int a, int b) {
             if (a == b || a < 0 || b < 0) return;
@@ -1665,9 +1953,31 @@
             auto loop = walk_cycle();
             if (loop.size() >= 3) {
                 std::vector<std::array<int, 3>> tris;
-                for (std::size_t i = 1; i + 1 < loop.size(); ++i)
-                    tris.push_back({loop[0], loop[i], loop[i + 1]});
+                mesh_fill_polygon(loop, tris);
                 commit_tris(tris, 0, "cycle");
+                return;
+            }
+            // several separate closed outlines selected at once: fill each one
+            std::vector<std::array<int, 3>> tris;
+            std::unordered_set<int> done;
+            int ncyc = 0;
+            for (const auto& kv : adj) {
+                if (done.count(kv.first)) continue;
+                std::vector<int> cyc;
+                int prev = -1, cur = kv.first;
+                for (int guard = 0; guard < static_cast<int>(adj.size()) + 2; ++guard) {
+                    cyc.push_back(cur);
+                    done.insert(cur);
+                    const auto& ns = adj[cur];
+                    const int nxt = (ns[0] == prev) ? ns[1] : ns[0];
+                    prev = cur;
+                    cur = nxt;
+                    if (cur == kv.first) break;
+                }
+                if (cur == kv.first && cyc.size() >= 3 && mesh_fill_polygon(cyc, tris)) ++ncyc;
+            }
+            if (!tris.empty()) {
+                commit_tris(tris, ncyc, "cycles");
                 return;
             }
             bake_log(0, 0, "multi_cycle");
@@ -1681,6 +1991,63 @@
                 tris.push_back({vs[0], vs[1], vs[2]});
                 commit_tris(tris, 0, "verts3");
                 return;
+            }
+            if (mesh_edit.sel_verts.size() >= 4) {
+                std::vector<int> vs;
+                for (int v : mesh_edit.sel_verts)
+                    if (v >= 0 && static_cast<std::size_t>(v) < mesh_edit.verts.size()) vs.push_back(v);
+                double cx = 0, cy = 0, cz = 0;
+                for (int v : vs) {
+                    cx += mesh_edit.verts[static_cast<std::size_t>(v)].x;
+                    cy += mesh_edit.verts[static_cast<std::size_t>(v)].y;
+                    cz += mesh_edit.verts[static_cast<std::size_t>(v)].z;
+                }
+                cx /= static_cast<double>(vs.size());
+                cy /= static_cast<double>(vs.size());
+                cz /= static_cast<double>(vs.size());
+                // plane normal from the covariance-free cross of the two farthest spreads
+                double nx = 0, ny = 0, nz = 0;
+                for (std::size_t i = 0; i < vs.size(); ++i) {
+                    const auto& a = mesh_edit.verts[static_cast<std::size_t>(vs[i])];
+                    const auto& b = mesh_edit.verts[static_cast<std::size_t>(vs[(i + 1) % vs.size()])];
+                    const double ax = a.x - cx, ay = a.y - cy, az = a.z - cz, bx = b.x - cx, by = b.y - cy, bz = b.z - cz;
+                    double crx = ay * bz - az * by, cry = az * bx - ax * bz, crz = ax * by - ay * bx;
+                    if (crx * nx + cry * ny + crz * nz < 0) {
+                        crx = -crx;
+                        cry = -cry;
+                        crz = -crz;
+                    }
+                    nx += crx;
+                    ny += cry;
+                    nz += crz;
+                }
+                const double nl = std::sqrt(nx * nx + ny * ny + nz * nz);
+                if (nl > 1e-12) {
+                    nx /= nl;
+                    ny /= nl;
+                    nz /= nl;
+                    double ux = std::fabs(nz) < 0.9 ? -ny : 0, uy = std::fabs(nz) < 0.9 ? nx : -nz,
+                           uz = std::fabs(nz) < 0.9 ? 0 : ny;
+                    const double ul = std::sqrt(ux * ux + uy * uy + uz * uz);
+                    ux /= ul;
+                    uy /= ul;
+                    uz /= ul;
+                    const double vx = ny * uz - nz * uy, vy = nz * ux - nx * uz, vz = nx * uy - ny * ux;
+                    std::sort(vs.begin(), vs.end(), [&](int a, int b) {
+                        const auto& p = mesh_edit.verts[static_cast<std::size_t>(a)];
+                        const auto& q = mesh_edit.verts[static_cast<std::size_t>(b)];
+                        const double pa = std::atan2((p.x - cx) * vx + (p.y - cy) * vy + (p.z - cz) * vz,
+                                                     (p.x - cx) * ux + (p.y - cy) * uy + (p.z - cz) * uz);
+                        const double qa = std::atan2((q.x - cx) * vx + (q.y - cy) * vy + (q.z - cz) * vz,
+                                                     (q.x - cx) * ux + (q.y - cy) * uy + (q.z - cz) * uz);
+                        return pa < qa;
+                    });
+                    std::vector<std::array<int, 3>> tris;
+                    if (mesh_fill_polygon(vs, tris)) {
+                        commit_tris(tris, 0, "verts_poly");
+                        return;
+                    }
+                }
             }
             bake_log(0, 0, mesh_edit.sel_verts.size() >= 4 ? "verts_ge4" : "no_edges");
             return;
@@ -1729,13 +2096,16 @@
         }
         if (chains.size() == 1 && chains[0].size() >= 3) {
             std::vector<std::array<int, 3>> tris;
-            const auto& loop = chains[0];
-            for (std::size_t i = 1; i + 1 < loop.size(); ++i)
-                tris.push_back({loop[0], loop[i], loop[i + 1]});
+            mesh_fill_polygon(chains[0], tris);
             commit_tris(tris, 1, "chain1");
             return;
         }
         if (chains.size() == 2) {
+            std::vector<std::array<int, 3>> btris;
+            if (mesh_bridge_chains(chains[0], chains[1], btris)) {
+                commit_tris(btris, 2, "bridge");
+                return;
+            }
             int v1 = chains[0].front(), v2 = chains[0].back();
             int v3 = chains[1].front(), v4 = chains[1].back();
             auto tri_n = [&](int ia, int ib, int ic, float n[3]) {
@@ -1770,8 +2140,7 @@
                 return;
             }
             std::vector<std::array<int, 3>> tris;
-            for (std::size_t i = 1; i + 1 < loop.size(); ++i)
-                tris.push_back({loop[0], loop[i], loop[i + 1]});
+            mesh_fill_polygon(loop, tris);
             commit_tris(tris, 2, "pair");
             return;
         }
@@ -2495,37 +2864,109 @@
         best_vd = 28.f * 28.f;
         best_ed = 22.f * 22.f;
         const auto near_cam = mesh_cam_filter();
-        for (int i = 0; i < static_cast<int>(mesh_edit.src_verts.size()); ++i) {
-            const auto& v = mesh_edit.src_verts[static_cast<std::size_t>(i)];
-            if (!near_cam(v.x, v.y, v.z)) continue;
-            float sx = 0.f, sy = 0.f;
-            if (!world_to_screen(v.x, v.y, v.z, 0.f, 0.f, fw, fh, wvp, sx, sy)) continue;
-            const float d = (sx - mx) * (sx - mx) + (sy - my) * (sy - my);
-            if (d < best_vd) {
-                best_vd = d;
-                best_v = i;
+        // Blender-like occlusion for the traced source too: a vertex / edge of the .sli / .sco hidden behind a face
+        // (of the source or of the mesh) is not hoverable. The nearest one on screen used to win even when it lay
+        // on the far side of the object ("selects the ones below").
+        auto src_visible = [&](float px, float py, float pz, float sx, float sy) -> bool {
+            if (mesh_edit.shading == 1) return true;
+            const auto r = camera.make_pick_ray(sx, sy, fw, fh);
+            if (!r) return true;
+            const float tv = (px - r->origin.x) * r->dir.x + (py - r->origin.y) * r->dir.y + (pz - r->origin.z) * r->dir.z;
+            if (tv <= 0.f) return true;
+            const float tol = (std::max)(0.004f, tv * 0.004f);
+            auto blocks = [&](const MeshVert& a, const MeshVert& b, const MeshVert& c) {
+                float t = 0.f;
+                return mesh_ray_tri(r->origin, r->dir, a, b, c, t) && t > 1e-4f && t < tv - tol;
+            };
+            const std::size_t nsv = mesh_edit.src_verts.size();
+            for (const auto& f : mesh_edit.src_tris) {
+                if (f.i0 < 0 || f.i1 < 0 || f.i2 < 0) continue;
+                if (static_cast<std::size_t>(f.i0) >= nsv || static_cast<std::size_t>(f.i1) >= nsv ||
+                    static_cast<std::size_t>(f.i2) >= nsv)
+                    continue;
+                const auto& p0 = mesh_edit.src_verts[static_cast<std::size_t>(f.i0)];
+                if (!near_cam(p0.x, p0.y, p0.z)) continue;
+                if (blocks(p0, mesh_edit.src_verts[static_cast<std::size_t>(f.i1)],
+                           mesh_edit.src_verts[static_cast<std::size_t>(f.i2)]))
+                    return false;
+            }
+            const std::size_t nmv = mesh_edit.verts.size();
+            for (const auto& f : mesh_edit.faces) {
+                if (f.i0 < 0 || f.i1 < 0 || f.i2 < 0) continue;
+                if (static_cast<std::size_t>(f.i0) >= nmv || static_cast<std::size_t>(f.i1) >= nmv ||
+                    static_cast<std::size_t>(f.i2) >= nmv)
+                    continue;
+                if (blocks(mesh_edit.verts[static_cast<std::size_t>(f.i0)], mesh_edit.verts[static_cast<std::size_t>(f.i1)],
+                           mesh_edit.verts[static_cast<std::size_t>(f.i2)]))
+                    return false;
+            }
+            return true;
+        };
+        {
+            struct Cand {
+                float d;
+                int i;
+                float sx, sy;
+            };
+            std::vector<Cand> cands;
+            for (int i = 0; i < static_cast<int>(mesh_edit.src_verts.size()); ++i) {
+                const auto& v = mesh_edit.src_verts[static_cast<std::size_t>(i)];
+                if (!near_cam(v.x, v.y, v.z)) continue;
+                float sx = 0.f, sy = 0.f;
+                if (!world_to_screen(v.x, v.y, v.z, 0.f, 0.f, fw, fh, wvp, sx, sy)) continue;
+                const float d = (sx - mx) * (sx - mx) + (sy - my) * (sy - my);
+                if (d < best_vd) cands.push_back({d, i, sx, sy});
+            }
+            std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.d < b.d; });
+            int tested = 0;
+            for (const auto& c : cands) {
+                if (++tested > 16) break;
+                const auto& v = mesh_edit.src_verts[static_cast<std::size_t>(c.i)];
+                if (!src_visible(v.x, v.y, v.z, c.sx, c.sy)) continue;
+                best_v = c.i;
+                best_vd = c.d;
+                break;
             }
         }
-        for (int i = 0; i < static_cast<int>(mesh_edit.src_edges.size()); ++i) {
-            const auto& e = mesh_edit.src_edges[static_cast<std::size_t>(i)];
-            if (e.a < 0 || e.b < 0) continue;
-            if (static_cast<std::size_t>(e.a) >= mesh_edit.src_verts.size() ||
-                static_cast<std::size_t>(e.b) >= mesh_edit.src_verts.size())
-                continue;
-            const auto& a = mesh_edit.src_verts[static_cast<std::size_t>(e.a)];
-            const auto& b = mesh_edit.src_verts[static_cast<std::size_t>(e.b)];
-            if (!near_cam(a.x, a.y, a.z) && !near_cam(b.x, b.y, b.z)) continue;
-            float sax = 0, say = 0, sbx = 0, sby = 0;
-            if (!world_to_screen(a.x, a.y, a.z, 0, 0, fw, fh, wvp, sax, say)) continue;
-            if (!world_to_screen(b.x, b.y, b.z, 0, 0, fw, fh, wvp, sbx, sby)) continue;
-            const float den = (std::max)(1.f, (sbx - sax) * (sbx - sax) + (sby - say) * (sby - say));
-            const float t = (std::max)(0.f, (std::min)(1.f, ((mx - sax) * (sbx - sax) + (my - say) * (sby - say)) / den));
-            const float px = sax + t * (sbx - sax);
-            const float py = say + t * (sby - say);
-            const float d = (px - mx) * (px - mx) + (py - my) * (py - my);
-            if (d < best_ed) {
-                best_ed = d;
-                best_e = i;
+        {
+            struct Cand {
+                float d;
+                int i;
+                float t, px, py;
+            };
+            std::vector<Cand> cands;
+            for (int i = 0; i < static_cast<int>(mesh_edit.src_edges.size()); ++i) {
+                const auto& e = mesh_edit.src_edges[static_cast<std::size_t>(i)];
+                if (e.a < 0 || e.b < 0) continue;
+                if (static_cast<std::size_t>(e.a) >= mesh_edit.src_verts.size() ||
+                    static_cast<std::size_t>(e.b) >= mesh_edit.src_verts.size())
+                    continue;
+                const auto& a = mesh_edit.src_verts[static_cast<std::size_t>(e.a)];
+                const auto& b = mesh_edit.src_verts[static_cast<std::size_t>(e.b)];
+                if (!near_cam(a.x, a.y, a.z) && !near_cam(b.x, b.y, b.z)) continue;
+                float sax = 0, say = 0, sbx = 0, sby = 0;
+                if (!world_to_screen(a.x, a.y, a.z, 0, 0, fw, fh, wvp, sax, say)) continue;
+                if (!world_to_screen(b.x, b.y, b.z, 0, 0, fw, fh, wvp, sbx, sby)) continue;
+                const float den = (std::max)(1.f, (sbx - sax) * (sbx - sax) + (sby - say) * (sby - say));
+                const float t =
+                    (std::max)(0.f, (std::min)(1.f, ((mx - sax) * (sbx - sax) + (my - say) * (sby - say)) / den));
+                const float px = sax + t * (sbx - sax);
+                const float py = say + t * (sby - say);
+                const float d = (px - mx) * (px - mx) + (py - my) * (py - my);
+                if (d < best_ed) cands.push_back({d, i, t, px, py});
+            }
+            std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.d < b.d; });
+            int tested = 0;
+            for (const auto& c : cands) {
+                if (++tested > 16) break;
+                const auto& e = mesh_edit.src_edges[static_cast<std::size_t>(c.i)];
+                const auto& a = mesh_edit.src_verts[static_cast<std::size_t>(e.a)];
+                const auto& b = mesh_edit.src_verts[static_cast<std::size_t>(e.b)];
+                const float wx = a.x + (b.x - a.x) * c.t, wy = a.y + (b.y - a.y) * c.t, wz = a.z + (b.z - a.z) * c.t;
+                if (!src_visible(wx, wy, wz, c.px, c.py)) continue;
+                best_e = c.i;
+                best_ed = c.d;
+                break;
             }
         }
     };
@@ -2595,7 +3036,7 @@
         const int i1 = intern_exact(b);
         const int i2 = intern_exact(c);
         if (i0 < 0 || i1 < 0 || i2 < 0 || i0 == i1 || i1 == i2 || i0 == i2) {
-            if (!mesh_edit.geo_undo.empty()) mesh_edit.geo_undo.pop_back();
+            if (!mesh_dry_run && !mesh_edit.geo_undo.empty()) mesh_edit.geo_undo.pop_back();
             return -1;
         }
         mesh_ensure_edge(i0, i1);
@@ -2604,9 +3045,27 @@
         for (int i = 0; i < static_cast<int>(mesh_edit.faces.size()); ++i) {
             if (mesh_face_same_verts(mesh_edit.faces[static_cast<std::size_t>(i)], i0, i1, i2)) return i;
         }
-        const int stex = (static_cast<std::size_t>(si) < mesh_edit.src_tri_tex.size())
-                             ? mesh_edit.src_tri_tex[static_cast<std::size_t>(si)]
-                             : -1;
+        int stex = (static_cast<std::size_t>(si) < mesh_edit.src_tri_tex.size())
+                       ? mesh_edit.src_tri_tex[static_cast<std::size_t>(si)]
+                       : -1;
+        if (stex < 0 || static_cast<std::size_t>(stex) >= mesh_edit.src_tex.size()) {
+            // no texture of its own (material without a resolvable file): take the one of a neighbouring source
+            // triangle sharing a corner, else the source's first texture - never the active slot's, and not white
+            const int c[3] = {t.i0, t.i1, t.i2};
+            for (std::size_t k = 0; k < mesh_edit.src_tris.size() && k < mesh_edit.src_tri_tex.size(); ++k) {
+                const int tk = mesh_edit.src_tri_tex[k];
+                if (tk < 0 || static_cast<std::size_t>(tk) >= mesh_edit.src_tex.size()) continue;
+                const auto& o = mesh_edit.src_tris[k];
+                bool share = false;
+                for (int q : c)
+                    if (q == o.i0 || q == o.i1 || q == o.i2) share = true;
+                if (share) {
+                    stex = tk;
+                    break;
+                }
+            }
+            if (stex < 0 && !mesh_edit.src_tex.empty() && !mesh_edit.src_tex.front().empty()) stex = 0;
+        }
         if (stex >= 0 && static_cast<std::size_t>(stex) < mesh_edit.src_tex.size()) {
             // its own texture -> the slot of that texture, its own uv
             MeshFace f{};
@@ -2628,13 +3087,210 @@
             uv_of(t.i2, f.u2, f.v2);
             mesh_edit.faces.push_back(f);
         } else {
-            mesh_edit.faces.push_back(mesh_new_face(i0, i1, i2, mesh_edit.tex_sel));
+            // A source triangle without a resolvable texture keeps its own uv and stays untextured: it used to
+            // take the ACTIVE slot's texture (clicking a face of a .sli / .sco "applied" another texture to it).
+            MeshFace f{};
+            f.i0 = i0;
+            f.i1 = i1;
+            f.i2 = i2;
+            f.mat = -1;
+            f.slot = mesh_slot_for_tex(-1, 0);
+            auto uv_of = [&](int vi, float& u, float& v) {
+                const std::size_t k = static_cast<std::size_t>(vi) * 2;
+                u = k + 1 < mesh_edit.src_uv.size() ? mesh_edit.src_uv[k] : 0.f;
+                v = k + 1 < mesh_edit.src_uv.size() ? mesh_edit.src_uv[k + 1] : 0.f;
+            };
+            uv_of(t.i0, f.u0, f.v0);
+            uv_of(t.i1, f.u1, f.v1);
+            uv_of(t.i2, f.u2, f.v2);
+            mesh_edit.faces.push_back(f);
         }
         mesh_edit.dirty = true;
         mesh_refresh_preview();
         return static_cast<int>(mesh_edit.faces.size()) - 1;
     };
 
+    // ---- Source selection (click selects .sli / .sco elements; they enter the mesh on the first operation) ----
+    auto mesh_src_vert_owner = [&](int vi, int& sk, std::int32_t& sid) {
+        sk = mesh_edit.src_kind;
+        sid = mesh_edit.src_id;
+        if (vi >= 0 && static_cast<std::size_t>(vi) < mesh_edit.src_verts.size()) {
+            const auto& p = mesh_edit.src_verts[static_cast<std::size_t>(vi)];
+            if (p.src_kind != 0) {
+                sk = p.src_kind;
+                sid = p.src_id;
+            }
+        }
+    };
+    auto mesh_src_item_vert = [&](int vi) -> SrcSelItem {
+        SrcSelItem it{};
+        it.kind = 0;
+        if (vi < 0 || static_cast<std::size_t>(vi) >= mesh_edit.src_verts.size()) return it;
+        const auto& p = mesh_edit.src_verts[static_cast<std::size_t>(vi)];
+        it.p[0] = p.x;
+        it.p[1] = p.y;
+        it.p[2] = p.z;
+        mesh_src_vert_owner(vi, it.src_kind, it.src_id);
+        return it;
+    };
+    auto mesh_src_item_edge = [&](int va, int vb) -> SrcSelItem {
+        SrcSelItem it = mesh_src_item_vert(va);
+        it.kind = 1;
+        if (vb >= 0 && static_cast<std::size_t>(vb) < mesh_edit.src_verts.size()) {
+            const auto& q = mesh_edit.src_verts[static_cast<std::size_t>(vb)];
+            it.p[3] = q.x;
+            it.p[4] = q.y;
+            it.p[5] = q.z;
+        }
+        return it;
+    };
+    auto mesh_src_item_tri = [&](int ti) -> SrcSelItem {
+        SrcSelItem it{};
+        it.kind = 2;
+        if (ti < 0 || static_cast<std::size_t>(ti) >= mesh_edit.src_tris.size()) return it;
+        const auto& t = mesh_edit.src_tris[static_cast<std::size_t>(ti)];
+        const int c[3] = {t.i0, t.i1, t.i2};
+        for (int k = 0; k < 3; ++k) {
+            if (c[k] < 0 || static_cast<std::size_t>(c[k]) >= mesh_edit.src_verts.size()) return it;
+            const auto& p = mesh_edit.src_verts[static_cast<std::size_t>(c[k])];
+            it.p[k * 3] = p.x;
+            it.p[k * 3 + 1] = p.y;
+            it.p[k * 3 + 2] = p.z;
+            const std::size_t u = static_cast<std::size_t>(c[k]) * 2;
+            it.uv[k * 2] = u + 1 < mesh_edit.src_uv.size() ? mesh_edit.src_uv[u] : 0.f;
+            it.uv[k * 2 + 1] = u + 1 < mesh_edit.src_uv.size() ? mesh_edit.src_uv[u + 1] : 0.f;
+        }
+        mesh_src_vert_owner(t.i0, it.src_kind, it.src_id);
+        // its texture (or a neighbour's, see mesh_intern_src_tri)
+        int stex = static_cast<std::size_t>(ti) < mesh_edit.src_tri_tex.size() ? mesh_edit.src_tri_tex[static_cast<std::size_t>(ti)] : -1;
+        if (stex < 0 || static_cast<std::size_t>(stex) >= mesh_edit.src_tex.size()) {
+            stex = -1;
+            for (std::size_t k = 0; k < mesh_edit.src_tris.size() && k < mesh_edit.src_tri_tex.size() && stex < 0; ++k) {
+                const int tk = mesh_edit.src_tri_tex[k];
+                if (tk < 0 || static_cast<std::size_t>(tk) >= mesh_edit.src_tex.size()) continue;
+                const auto& o = mesh_edit.src_tris[k];
+                for (int q : c)
+                    if (q == o.i0 || q == o.i1 || q == o.i2) stex = tk;
+            }
+            if (stex < 0 && !mesh_edit.src_tex.empty()) stex = 0;
+        }
+        if (stex >= 0 && static_cast<std::size_t>(stex) < mesh_edit.src_tex.size()) {
+            it.tex = mesh_edit.src_tex[static_cast<std::size_t>(stex)];
+            it.alpha = static_cast<std::size_t>(stex) < mesh_edit.src_tex_alpha.size() ? mesh_edit.src_tex_alpha[static_cast<std::size_t>(stex)] : 0;
+        }
+        return it;
+    };
+    auto mesh_src_item_npts = [](const SrcSelItem& it) { return it.kind + 1; };
+    auto mesh_src_sel_index = [&](const SrcSelItem& it) -> int {
+        const int n = mesh_src_item_npts(it);
+        for (int i = 0; i < static_cast<int>(mesh_edit.src_sel.size()); ++i) {
+            const auto& o = mesh_edit.src_sel[static_cast<std::size_t>(i)];
+            if (o.kind != it.kind) continue;
+            bool all = true;
+            for (int a = 0; a < n && all; ++a) {
+                bool hit = false;
+                for (int b = 0; b < n && !hit; ++b)
+                    hit = std::fabs(o.p[b * 3] - it.p[a * 3]) + std::fabs(o.p[b * 3 + 1] - it.p[a * 3 + 1]) +
+                              std::fabs(o.p[b * 3 + 2] - it.p[a * 3 + 2]) < 1e-4f;
+                all = hit;
+            }
+            if (all) return i;
+        }
+        return -1;
+    };
+    auto mesh_src_sel_add = [&](const SrcSelItem& it) {
+        if (mesh_src_sel_index(it) < 0) mesh_edit.src_sel.push_back(it);
+    };
+    // click on a source element: same rules as mesh_click_id (plain click selects only it / deselects it)
+    auto mesh_src_sel_click = [&](const SrcSelItem& it, bool shift) {
+        mesh_sel_cap();
+        const int k = mesh_src_sel_index(it);
+        if (shift) {
+            if (k >= 0) mesh_edit.src_sel.erase(mesh_edit.src_sel.begin() + k);
+            else mesh_edit.src_sel.push_back(it);
+        } else if (k >= 0) {
+            mesh_edit.src_sel.erase(mesh_edit.src_sel.begin() + k);
+        } else {
+            mesh_edit.src_sel.clear();
+            if (it.kind == 0) mesh_edit.sel_verts.clear();
+            else if (it.kind == 1) mesh_edit.sel_edges.clear();
+            else mesh_edit.sel_faces.clear();
+            mesh_edit.src_sel.push_back(it);
+        }
+        mesh_edit.src_last = it;
+        mesh_edit.src_last_valid = true;
+        if (it.kind == 0) mesh_edit.last_vert = -1;
+        else if (it.kind == 1) mesh_edit.last_edge = -1;
+        else mesh_edit.last_face = -1;
+    };
+    // a source item becomes mesh geometry with its own corners, uv and texture (never welded onto another surface)
+    auto mesh_intern_src_item = [&](const SrcSelItem& it) -> int {
+        auto intern = [&](int k) -> int {
+            const float x = it.p[k * 3], y = it.p[k * 3 + 1], z = it.p[k * 3 + 2];
+            for (int i = 0; i < static_cast<int>(mesh_edit.verts.size()); ++i) {
+                const auto& v = mesh_edit.verts[static_cast<std::size_t>(i)];
+                if (v.src_kind != it.src_kind || v.src_id != it.src_id) continue;
+                const float dx = v.x - x, dy = v.y - y, dz = v.z - z;
+                if (dx * dx + dy * dy + dz * dz <= 1e-8f) return i;
+            }
+            MeshVert nv{};
+            nv.x = x;
+            nv.y = y;
+            nv.z = z;
+            nv.src_kind = it.src_kind;
+            nv.src_id = it.src_id;
+            mesh_edit.verts.push_back(nv);
+            return static_cast<int>(mesh_edit.verts.size()) - 1;
+        };
+        if (it.kind == 0) return intern(0);
+        if (it.kind == 1) {
+            const int a = intern(0), b = intern(1);
+            return a == b ? -1 : mesh_ensure_edge(a, b);
+        }
+        const int i0 = intern(0), i1 = intern(1), i2 = intern(2);
+        if (i0 == i1 || i1 == i2 || i0 == i2) return -1;
+        mesh_ensure_edge(i0, i1);
+        mesh_ensure_edge(i1, i2);
+        mesh_ensure_edge(i2, i0);
+        for (int i = 0; i < static_cast<int>(mesh_edit.faces.size()); ++i)
+            if (mesh_face_same_verts(mesh_edit.faces[static_cast<std::size_t>(i)], i0, i1, i2)) return i;
+        MeshFace f{};
+        f.i0 = i0;
+        f.i1 = i1;
+        f.i2 = i2;
+        f.mat = it.tex.empty() ? -1 : mesh_tex_index_for(it.tex);
+        f.slot = mesh_slot_for_tex(f.mat, it.alpha);
+        f.u0 = it.uv[0];
+        f.v0 = it.uv[1];
+        f.u1 = it.uv[2];
+        f.v1 = it.uv[3];
+        f.u2 = it.uv[4];
+        f.v2 = it.uv[5];
+        mesh_edit.faces.push_back(f);
+        return static_cast<int>(mesh_edit.faces.size()) - 1;
+    };
+    mesh_materialize_fn = [&]() {
+        mesh_geo_cap(); // one undo step back to the plain source selection
+        const auto items = std::move(mesh_edit.src_sel);
+        mesh_edit.src_sel.clear();
+        mesh_edit.src_last_valid = false;
+        for (const auto& it : items) {
+            const int idx = mesh_intern_src_item(it);
+            if (idx < 0) continue;
+            if (it.kind == 0) {
+                mesh_edit.sel_verts.insert(idx);
+                mesh_edit.last_vert = idx;
+            } else if (it.kind == 1) {
+                mesh_edit.sel_edges.insert(idx);
+                mesh_edit.last_edge = idx;
+            } else {
+                mesh_edit.sel_faces.insert(idx);
+                mesh_edit.last_face = idx;
+            }
+        }
+        mesh_edit.dirty = true;
+        mesh_refresh_preview();
+    };
     auto mesh_hover_clear = [&]() {
         mesh_edit.hover_v = mesh_edit.hover_e = mesh_edit.hover_f = -1;
         mesh_edit.src_hover_v = mesh_edit.src_hover_e = mesh_edit.src_hover_f = -1;
@@ -2749,6 +3405,7 @@
         panel.set_status(sl.name + ": textura aplicada a " + std::to_string(n) + " triangulos");
     };
     auto mesh_slot_assign_sel = [&](int si) {
+        mesh_src_materialize(); // source selection -> mesh first
         if (!mesh_slot_valid(si) || mesh_edit.sel_faces.empty()) return;
         mesh_geo_cap();
         const int tex = mesh_edit.slots[static_cast<std::size_t>(si)].tex;
@@ -2839,8 +3496,10 @@
     };
     auto mesh_deselect_all = [&]() {
         const bool any = !mesh_edit.sel_verts.empty() || !mesh_edit.sel_edges.empty() ||
-                         !mesh_edit.sel_faces.empty() || !mesh_edit.sel_uv.empty();
+                         !mesh_edit.sel_faces.empty() || !mesh_edit.sel_uv.empty() || !mesh_edit.src_sel.empty();
         if (any) mesh_sel_cap();
+        mesh_edit.src_sel.clear();
+        mesh_edit.src_last_valid = false;
         mesh_edit.sel_verts.clear();
         mesh_edit.sel_edges.clear();
         mesh_edit.sel_faces.clear();
@@ -2859,7 +3518,7 @@
     };
     auto mesh_toggle_select_all = [&]() {
         const bool any = !mesh_edit.sel_verts.empty() || !mesh_edit.sel_edges.empty() ||
-                         !mesh_edit.sel_faces.empty() || !mesh_edit.sel_uv.empty();
+                         !mesh_edit.sel_faces.empty() || !mesh_edit.sel_uv.empty() || !mesh_edit.src_sel.empty();
         if (mesh_edit.uv_win_focused && mesh_edit.uv_editor_open) {
             if (!mesh_edit.sel_uv.empty()) {
                 mesh_sel_cap();
@@ -2963,6 +3622,7 @@
         return adj;
     };
     auto mesh_select_more = [&]() {
+        mesh_src_materialize(); // source selection -> mesh first
         mesh_sel_cap();
         if (mesh_edit.pick == MeshEdit::Pick::Verts) {
             if (mesh_edit.sel_verts.empty()) {
@@ -3028,6 +3688,7 @@
         panel.set_status("Select more");
     };
     auto mesh_select_less = [&]() {
+        mesh_src_materialize(); // source selection -> mesh first
         mesh_sel_cap();
         if (mesh_edit.pick == MeshEdit::Pick::Verts) {
             if (mesh_edit.sel_verts.empty()) return;
@@ -3235,12 +3896,36 @@
     };
 
     auto mesh_update_hover = [&](float mx, float my, float fw, float fh, const float* wvp) {
+        if (edit_mode != EditMode::Mesh) {
+            mesh_hover_clear();
+            return;
+        }
+        mesh_src_sync(mx, my, fw, fh, wvp);
+        // Occlusion-tested picking costs ray casts: recompute only when the mouse, the camera, the mesh, the
+        // traced source or the pick mode changed.
+        {
+            static float s_wvp[16]{};
+            static float s_mx = -1.e9f, s_my = -1.e9f;
+            static std::uint64_t s_key = 0;
+            std::uint64_t key = mesh_geo_gen * 1000003ull;
+            key ^= static_cast<std::uint64_t>(mesh_edit.verts.size()) * 31ull;
+            key ^= static_cast<std::uint64_t>(mesh_edit.faces.size()) * 131ull;
+            key ^= static_cast<std::uint64_t>(mesh_edit.src_tris.size()) * 7919ull;
+            key ^= static_cast<std::uint64_t>(mesh_edit.src_id) * 104729ull + static_cast<std::uint64_t>(mesh_edit.src_kind);
+            key ^= (static_cast<std::uint64_t>(mesh_edit.pick) + 1ull) << 56;
+            key ^= static_cast<std::uint64_t>(mesh_edit.shading) << 60;
+            key ^= static_cast<std::uint64_t>(mesh_edit.sel_verts.size() + mesh_edit.sel_edges.size() +
+                                              mesh_edit.sel_faces.size() + mesh_edit.src_sel.size()) << 40;
+            if (mx == s_mx && my == s_my && key == s_key && std::memcmp(s_wvp, wvp, sizeof(s_wvp)) == 0) return;
+            s_mx = mx;
+            s_my = my;
+            s_key = key;
+            std::memcpy(s_wvp, wvp, sizeof(s_wvp));
+        }
         mesh_edit.hover_v = mesh_edit.hover_e = mesh_edit.hover_f = -1;
         mesh_edit.src_hover_v = mesh_edit.src_hover_e = mesh_edit.src_hover_f = -1;
         mesh_edit.hover_mx = mx;
         mesh_edit.hover_my = my;
-        if (edit_mode != EditMode::Mesh) return;
-        mesh_src_sync(mx, my, fw, fh, wvp);
         int best_v = -1, best_e = -1, best_f = -1, best_src_f = -1;
         float best_vd = 0, best_ed = 0, best_fd = 0;
         mesh_pick_at(mx, my, fw, fh, wvp, best_v, best_e, best_f, best_src_f, best_vd, best_ed, best_fd);
@@ -3360,207 +4045,369 @@
                 }
             return ok;
         };
-        if (mesh_edit.pick == MeshEdit::Pick::Faces) {
-            int fi = best_f;
-            bool new_geo = false;
-            if (fi < 0 && best_src_f >= 0) {
-                const int nf0 = static_cast<int>(mesh_edit.faces.size());
-                fi = mesh_intern_src_tri(best_src_f);
-                new_geo = static_cast<int>(mesh_edit.faces.size()) > nf0;
+        // positions of the last clicked element (mesh or source) for Ctrl+click paths
+        auto last_points = [&](int want_kind, float out[9]) -> int {
+            if (mesh_edit.src_last_valid && mesh_edit.src_last.kind == want_kind) {
+                for (int k = 0; k < 9; ++k) out[k] = mesh_edit.src_last.p[k];
+                return want_kind + 1;
             }
+            auto put = [&](int slot, int vi) {
+                const auto& v = mesh_edit.verts[static_cast<std::size_t>(vi)];
+                out[slot * 3] = v.x;
+                out[slot * 3 + 1] = v.y;
+                out[slot * 3 + 2] = v.z;
+            };
+            if (want_kind == 2) {
+                int lf = mesh_edit.last_face;
+                if (lf < 0 && !mesh_edit.sel_faces.empty()) lf = *mesh_edit.sel_faces.begin();
+                if (lf < 0 || static_cast<std::size_t>(lf) >= mesh_edit.faces.size()) return 0;
+                const auto& f = mesh_edit.faces[static_cast<std::size_t>(lf)];
+                put(0, f.i0);
+                put(1, f.i1);
+                put(2, f.i2);
+                return 3;
+            }
+            if (want_kind == 1) {
+                int le = mesh_edit.last_edge;
+                if (le < 0 && !mesh_edit.sel_edges.empty()) le = *mesh_edit.sel_edges.begin();
+                if (le < 0 || static_cast<std::size_t>(le) >= mesh_edit.edges.size()) return 0;
+                put(0, mesh_edit.edges[static_cast<std::size_t>(le)].a);
+                put(1, mesh_edit.edges[static_cast<std::size_t>(le)].b);
+                return 2;
+            }
+            int lv = mesh_edit.last_vert;
+            if (lv < 0 && !mesh_edit.sel_verts.empty()) lv = *mesh_edit.sel_verts.begin();
+            if (lv < 0 || static_cast<std::size_t>(lv) >= mesh_edit.verts.size()) return 0;
+            put(0, lv);
+            return 1;
+        };
+        // a plain click on a mesh element also drops the source selection (it replaces the selection)
+        auto mesh_click_plain = [&](std::unordered_set<int>& s, int id, int& last, bool shift_, bool cap) {
+            const bool had = s.count(id) != 0;
+            mesh_click_id(s, id, last, shift_, cap);
+            if (!shift_ && !had) {
+                mesh_edit.src_sel.clear();
+            }
+            mesh_edit.src_last_valid = false;
+        };
+        if (mesh_edit.pick == MeshEdit::Pick::Faces) {
+            if (best_f < 0 && best_src_f >= 0) {
+                // source triangle: select it only (it becomes a mesh face on the first operation)
+                const SrcSelItem item = mesh_src_item_tri(best_src_f);
+                if (ctrl) {
+                    float lp[9];
+                    bool done = false;
+                    if (last_points(2, lp) == 3) {
+                        build_src_canon();
+                        auto tri_c = [&](int ti, int k) {
+                            const auto& t = mesh_edit.src_tris[static_cast<std::size_t>(ti)];
+                            const int idx = k == 0 ? t.i0 : k == 1 ? t.i1 : t.i2;
+                            return (idx >= 0 && static_cast<std::size_t>(idx) < src_canon.size())
+                                       ? src_canon[static_cast<std::size_t>(idx)]
+                                       : -1;
+                        };
+                        const int lc[3] = {src_at_xyz(lp[0], lp[1], lp[2]), src_at_xyz(lp[3], lp[4], lp[5]),
+                                           src_at_xyz(lp[6], lp[7], lp[8])};
+                        int start_t = -1;
+                        const int nt = static_cast<int>(mesh_edit.src_tris.size());
+                        for (int ti = 0; ti < nt && start_t < 0; ++ti) {
+                            int hit = 0;
+                            for (int k = 0; k < 3; ++k) {
+                                const int c = tri_c(ti, k);
+                                if (c >= 0 && (c == lc[0] || c == lc[1] || c == lc[2])) ++hit;
+                            }
+                            if (hit == 3) start_t = ti;
+                        }
+                        if (start_t >= 0) {
+                            std::unordered_map<std::uint64_t, std::vector<int>> by_edge;
+                            auto ek = [](int a, int b) {
+                                const int lo = (std::min)(a, b), hi = (std::max)(a, b);
+                                return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(lo)) << 32) |
+                                       static_cast<std::uint32_t>(hi);
+                            };
+                            for (int ti = 0; ti < nt; ++ti) {
+                                const int a = tri_c(ti, 0), b = tri_c(ti, 1), c = tri_c(ti, 2);
+                                if (a < 0 || b < 0 || c < 0) continue;
+                                by_edge[ek(a, b)].push_back(ti);
+                                by_edge[ek(b, c)].push_back(ti);
+                                by_edge[ek(c, a)].push_back(ti);
+                            }
+                            std::unordered_map<int, std::vector<int>> tadj;
+                            for (auto& [k, lst] : by_edge)
+                                for (std::size_t i = 0; i < lst.size(); ++i)
+                                    for (std::size_t j = i + 1; j < lst.size(); ++j) {
+                                        tadj[lst[i]].push_back(lst[j]);
+                                        tadj[lst[j]].push_back(lst[i]);
+                                    }
+                            std::vector<int> tpath;
+                            if (mesh_bfs_nodes(tadj, start_t, best_src_f, tpath)) {
+                                mesh_sel_cap();
+                                for (int ti : tpath) mesh_src_sel_add(mesh_src_item_tri(ti));
+                                done = true;
+                            }
+                        }
+                    }
+                    if (!done) {
+                        mesh_sel_cap();
+                        mesh_src_sel_add(item);
+                    }
+                    mesh_edit.src_last = item;
+                    mesh_edit.src_last_valid = true;
+                    mesh_edit.last_face = -1;
+                } else {
+                    mesh_src_sel_click(item, shift);
+                }
+                mesh_uv_sync_from_3d();
+                return;
+            }
+            const int fi = best_f;
             if (fi < 0) {
                 mesh_deselect_all();
                 return;
             }
             if (ctrl) {
-                if (!new_geo) mesh_sel_cap();
+                mesh_sel_cap();
                 int src = mesh_edit.last_face;
                 if (src < 0 && !mesh_edit.sel_faces.empty()) src = *mesh_edit.sel_faces.begin();
-                bool src_done = false;
-                if (src >= 0 && best_src_f >= 0 && static_cast<std::size_t>(src) < mesh_edit.faces.size()) {
-                    // walk the source triangles from the one under the last face to the clicked one
-                    build_src_canon();
-                    auto tri_c = [&](int ti, int k) {
-                        const auto& t = mesh_edit.src_tris[static_cast<std::size_t>(ti)];
-                        const int idx = k == 0 ? t.i0 : k == 1 ? t.i1 : t.i2;
-                        return (idx >= 0 && static_cast<std::size_t>(idx) < src_canon.size())
-                                   ? src_canon[static_cast<std::size_t>(idx)]
-                                   : -1;
-                    };
-                    const auto& lf = mesh_edit.faces[static_cast<std::size_t>(src)];
-                    const int lc[3] = {
-                        src_at_xyz(mesh_edit.verts[static_cast<std::size_t>(lf.i0)].x, mesh_edit.verts[static_cast<std::size_t>(lf.i0)].y, mesh_edit.verts[static_cast<std::size_t>(lf.i0)].z),
-                        src_at_xyz(mesh_edit.verts[static_cast<std::size_t>(lf.i1)].x, mesh_edit.verts[static_cast<std::size_t>(lf.i1)].y, mesh_edit.verts[static_cast<std::size_t>(lf.i1)].z),
-                        src_at_xyz(mesh_edit.verts[static_cast<std::size_t>(lf.i2)].x, mesh_edit.verts[static_cast<std::size_t>(lf.i2)].y, mesh_edit.verts[static_cast<std::size_t>(lf.i2)].z)};
-                    int start_t = -1;
-                    const int nt = static_cast<int>(mesh_edit.src_tris.size());
-                    for (int ti = 0; ti < nt && start_t < 0; ++ti) {
-                        int hit = 0;
-                        for (int k = 0; k < 3; ++k) {
-                            const int c = tri_c(ti, k);
-                            if (c >= 0 && (c == lc[0] || c == lc[1] || c == lc[2])) ++hit;
-                        }
-                        if (hit == 3) start_t = ti;
-                    }
-                    if (start_t >= 0) {
-                        std::unordered_map<std::uint64_t, std::vector<int>> by_edge;
-                        auto ek = [](int a, int b) {
-                            const int lo = (std::min)(a, b), hi = (std::max)(a, b);
-                            return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(lo)) << 32) |
-                                   static_cast<std::uint32_t>(hi);
-                        };
-                        for (int ti = 0; ti < nt; ++ti) {
-                            const int a = tri_c(ti, 0), b = tri_c(ti, 1), c = tri_c(ti, 2);
-                            if (a < 0 || b < 0 || c < 0) continue;
-                            by_edge[ek(a, b)].push_back(ti);
-                            by_edge[ek(b, c)].push_back(ti);
-                            by_edge[ek(c, a)].push_back(ti);
-                        }
-                        std::unordered_map<int, std::vector<int>> tadj;
-                        for (auto& [k, lst] : by_edge)
-                            for (std::size_t i = 0; i < lst.size(); ++i)
-                                for (std::size_t j = i + 1; j < lst.size(); ++j) {
-                                    tadj[lst[i]].push_back(lst[j]);
-                                    tadj[lst[j]].push_back(lst[i]);
-                                }
-                        std::vector<int> tpath;
-                        if (mesh_bfs_nodes(tadj, start_t, best_src_f, tpath)) {
-                            // (mesh_intern_src_tri takes its own undo snapshot for new triangles)
-                            for (int ti : tpath) {
-                                const int f2 = mesh_intern_src_tri(ti);
-                                if (f2 >= 0) mesh_edit.sel_faces.insert(f2);
-                            }
-                            mesh_edit.sel_faces.insert(src);
-                            mesh_edit.last_face = fi;
-                            src_done = true;
-                        }
-                    }
-                }
-                if (src_done) {
-                } else if (src >= 0) {
+                if (src >= 0 && !mesh_edit.src_last_valid) {
                     mesh_edit.last_face = src;
                     mesh_select_path_faces(fi, false);
                 } else {
                     mesh_edit.sel_faces.insert(fi);
                     mesh_edit.last_face = fi;
                 }
+                mesh_edit.src_last_valid = false;
             } else {
-                mesh_click_id(mesh_edit.sel_faces, fi, mesh_edit.last_face, shift, !new_geo);
+                mesh_click_plain(mesh_edit.sel_faces, fi, mesh_edit.last_face, shift, true);
             }
             mesh_uv_sync_from_3d();
             return;
         }
         if (mesh_edit.pick == MeshEdit::Pick::Edges) {
             const bool use_src_e = src_e >= 0 && (best_e < 0 || src_ed <= best_ed);
-            int ei = -1;
-            bool new_geo = false;
             if (use_src_e) {
                 const auto& se = mesh_edit.src_edges[static_cast<std::size_t>(src_e)];
-                const auto& pa = mesh_edit.src_verts[static_cast<std::size_t>(se.a)];
-                const auto& pb = mesh_edit.src_verts[static_cast<std::size_t>(se.b)];
-                const int ia = mesh_find_xyz(pa.x, pa.y, pa.z);
-                const int ib = mesh_find_xyz(pb.x, pb.y, pb.z);
-                if (ia < 0 || ib < 0 || !has_edge(ia, ib)) {
-                    mesh_geo_cap();
-                    new_geo = true;
+                const SrcSelItem item = mesh_src_item_edge(se.a, se.b);
+                if (ctrl) {
+                    float lp[9];
+                    bool done = false;
+                    if (last_points(1, lp) == 2) {
+                        build_src_canon();
+                        std::vector<int> ends_a{src_at_xyz(lp[0], lp[1], lp[2]), src_at_xyz(lp[3], lp[4], lp[5])};
+                        std::vector<int> ends_b{src_canon[static_cast<std::size_t>(se.a)], src_canon[static_cast<std::size_t>(se.b)]};
+                        std::vector<int> vp;
+                        if (best_src_path(ends_a, ends_b, vp)) {
+                            mesh_sel_cap();
+                            for (std::size_t k = 0; k + 1 < vp.size(); ++k) mesh_src_sel_add(mesh_src_item_edge(vp[k], vp[k + 1]));
+                            done = true;
+                        }
+                    }
+                    if (!done) mesh_sel_cap();
+                    mesh_src_sel_add(item);
+                    mesh_edit.src_last = item;
+                    mesh_edit.src_last_valid = true;
+                    mesh_edit.last_edge = -1;
+                } else {
+                    mesh_src_sel_click(item, shift);
                 }
-                ei = mesh_ensure_edge(intern_src_vert(se.a), intern_src_vert(se.b));
-            } else if (best_e >= 0) {
-                ei = best_e;
+                mesh_uv_sync_from_3d();
+                return;
             }
+            const int ei = best_e;
             if (ei < 0) {
                 mesh_deselect_all();
                 return;
             }
             if (ctrl) {
-                if (!new_geo) mesh_sel_cap();
+                mesh_sel_cap();
                 int src = mesh_edit.last_edge;
                 if (src < 0 && !mesh_edit.sel_edges.empty()) src = *mesh_edit.sel_edges.begin();
-                bool src_done = false;
-                if (src >= 0 && use_src_e && static_cast<std::size_t>(src) < mesh_edit.edges.size()) {
-                    const auto& le = mesh_edit.edges[static_cast<std::size_t>(src)];
-                    const auto& va = mesh_edit.verts[static_cast<std::size_t>(le.a)];
-                    const auto& vb = mesh_edit.verts[static_cast<std::size_t>(le.b)];
-                    build_src_canon();
-                    const auto& se = mesh_edit.src_edges[static_cast<std::size_t>(src_e)];
-                    std::vector<int> ends_a{src_at_xyz(va.x, va.y, va.z), src_at_xyz(vb.x, vb.y, vb.z)};
-                    std::vector<int> ends_b{src_canon[static_cast<std::size_t>(se.a)], src_canon[static_cast<std::size_t>(se.b)]};
-                    std::vector<int> vp;
-                    if (best_src_path(ends_a, ends_b, vp)) {
-                        if (!new_geo) mesh_geo_cap();
-                        for (std::size_t k = 0; k + 1 < vp.size(); ++k) {
-                            const int e2 = mesh_ensure_edge(intern_src_canon(vp[k]), intern_src_canon(vp[k + 1]));
-                            if (e2 >= 0) mesh_edit.sel_edges.insert(e2);
-                        }
-                        mesh_edit.sel_edges.insert(src);
-                        mesh_edit.sel_edges.insert(ei);
-                        mesh_edit.last_edge = ei;
-                        src_done = true;
-                    }
-                }
-                if (src_done) {
-                } else if (src >= 0) {
+                if (src >= 0 && !mesh_edit.src_last_valid) {
                     mesh_edit.last_edge = src;
                     mesh_select_path_edges(src, ei, true);
                 } else {
-                    mesh_click_id(mesh_edit.sel_edges, ei, mesh_edit.last_edge, shift, false);
+                    mesh_edit.sel_edges.insert(ei);
+                    mesh_edit.last_edge = ei;
                 }
+                mesh_edit.src_last_valid = false;
             } else {
-                mesh_click_id(mesh_edit.sel_edges, ei, mesh_edit.last_edge, shift, !new_geo);
+                mesh_click_plain(mesh_edit.sel_edges, ei, mesh_edit.last_edge, shift, true);
             }
             mesh_uv_sync_from_3d();
             return;
         }
-        int pick_v = -1;
-        bool new_geo = false;
         if (src_v >= 0 && (best_v < 0 || src_vd <= best_vd)) {
-            const auto& p = mesh_edit.src_verts[static_cast<std::size_t>(src_v)];
-            if (mesh_find_xyz(p.x, p.y, p.z) < 0) {
-                mesh_geo_cap();
-                new_geo = true;
+            const SrcSelItem item = mesh_src_item_vert(src_v);
+            if (ctrl) {
+                float lp[9];
+                bool done = false;
+                if (last_points(0, lp) == 1) {
+                    build_src_canon();
+                    std::vector<int> vp;
+                    if (best_src_path({src_at_xyz(lp[0], lp[1], lp[2])}, {src_canon[static_cast<std::size_t>(src_v)]}, vp)) {
+                        mesh_sel_cap();
+                        for (int c : vp) mesh_src_sel_add(mesh_src_item_vert(c));
+                        done = true;
+                    }
+                }
+                if (!done) mesh_sel_cap();
+                mesh_src_sel_add(item);
+                mesh_edit.src_last = item;
+                mesh_edit.src_last_valid = true;
+                mesh_edit.last_vert = -1;
+            } else {
+                mesh_src_sel_click(item, shift);
             }
-            pick_v = intern_src_vert(src_v);
-        } else if (best_v >= 0) {
-            pick_v = best_v;
+            mesh_uv_sync_from_3d();
+            return;
         }
+        const int pick_v = best_v;
         if (pick_v < 0) {
             mesh_deselect_all();
             return;
         }
         if (ctrl) {
-            if (!new_geo) mesh_sel_cap();
+            mesh_sel_cap();
             int src = mesh_edit.last_vert;
             if (src < 0 && !mesh_edit.sel_verts.empty()) src = *mesh_edit.sel_verts.begin();
-            bool src_done = false;
-            if (src >= 0 && src_v >= 0 && static_cast<std::size_t>(src) < mesh_edit.verts.size()) {
-                const auto& lv = mesh_edit.verts[static_cast<std::size_t>(src)];
-                build_src_canon();
-                std::vector<int> vp;
-                if (best_src_path({src_at_xyz(lv.x, lv.y, lv.z)}, {src_canon[static_cast<std::size_t>(src_v)]}, vp)) {
-                    if (!new_geo) mesh_geo_cap();
-                    int prev = -1;
-                    for (int c : vp) {
-                        const int vi = intern_src_canon(c);
-                        if (vi < 0) continue;
-                        mesh_edit.sel_verts.insert(vi);
-                        if (prev >= 0 && prev != vi) mesh_ensure_edge(prev, vi);
-                        prev = vi;
-                    }
-                    mesh_edit.last_vert = pick_v;
-                    src_done = true;
-                }
-            }
-            if (src_done) {
-            } else if (src >= 0) {
+            if (src >= 0 && !mesh_edit.src_last_valid) {
                 mesh_edit.last_vert = src;
                 mesh_select_path_verts(src, pick_v, true);
             } else {
-                mesh_click_id(mesh_edit.sel_verts, pick_v, mesh_edit.last_vert, shift, false);
+                mesh_edit.sel_verts.insert(pick_v);
+                mesh_edit.last_vert = pick_v;
             }
+            mesh_edit.src_last_valid = false;
         } else {
-            mesh_click_id(mesh_edit.sel_verts, pick_v, mesh_edit.last_vert, shift, !new_geo);
+            mesh_click_plain(mesh_edit.sel_verts, pick_v, mesh_edit.last_vert, shift, true);
         }
         mesh_uv_sync_from_3d();
+    };
+
+    // Ctrl held over another vertex / edge / face: show the shortest path a Ctrl+click would select, before the
+    // click. Runs the real Ctrl+click on the live mesh with mesh_dry_run set (no undo, no GPU), records what it
+    // would add, then restores everything - so the preview is exactly what the click does (mesh + source paths).
+    auto mesh_path_preview_update = [&](float mx, float my, float fw, float fh, const float* wvp, bool ctrl) {
+        auto clear = [&]() {
+            mesh_edit.path_prev_pts.clear();
+            mesh_edit.path_prev_segs.clear();
+            mesh_edit.path_prev_key = 0;
+        };
+        const bool faces = mesh_edit.pick == MeshEdit::Pick::Faces;
+        const bool edges = mesh_edit.pick == MeshEdit::Pick::Edges;
+        const int last = faces ? mesh_edit.last_face : (edges ? mesh_edit.last_edge : mesh_edit.last_vert);
+        const bool any_sel = (faces ? !mesh_edit.sel_faces.empty()
+                                    : (edges ? !mesh_edit.sel_edges.empty() : !mesh_edit.sel_verts.empty())) ||
+                             mesh_edit.src_last_valid;
+        const int hov = faces ? (mesh_edit.hover_f >= 0 ? mesh_edit.hover_f : -2 - mesh_edit.src_hover_f)
+                              : (edges ? (mesh_edit.hover_e >= 0 ? mesh_edit.hover_e : -2 - mesh_edit.src_hover_e)
+                                       : (mesh_edit.hover_v >= 0 ? mesh_edit.hover_v : -2 - mesh_edit.src_hover_v));
+        if (!ctrl || (last < 0 && !any_sel) || hov == -1 || mesh_xform.active || mesh_edit.knife_on ||
+            mesh_edit.loopcut_on || mesh_edit.circle_sel) {
+            clear();
+            return;
+        }
+        std::uint64_t key = (static_cast<std::uint64_t>(static_cast<std::uint32_t>(hov)) << 32) ^
+                            static_cast<std::uint32_t>(last) ^ (mesh_geo_gen << 20) ^
+                            (static_cast<std::uint64_t>(mesh_edit.pick) << 60) ^
+                            (static_cast<std::uint64_t>(mesh_edit.src_id) << 8) ^ 0x9e3779b97f4a7c15ull;
+        if (key == mesh_edit.path_prev_key) return;
+        mesh_edit.path_prev_key = key;
+        mesh_edit.path_prev_pts.clear();
+        mesh_edit.path_prev_segs.clear();
+        // --- snapshot ---
+        const auto snap = mesh_capture_snap();
+        const int lv = mesh_edit.last_vert, le = mesh_edit.last_edge, lf = mesh_edit.last_face, lu = mesh_edit.last_uv;
+        const int hv = mesh_edit.hover_v, he = mesh_edit.hover_e, hf = mesh_edit.hover_f;
+        const int shv = mesh_edit.src_hover_v, she = mesh_edit.src_hover_e, shf = mesh_edit.src_hover_f;
+        const int uvh = mesh_edit.uv_hover, uvhf = mesh_edit.uv_hover_f;
+        const std::size_t ntex = mesh_edit.tex_list.size(), nslot = mesh_edit.slots.size();
+        const bool dirty = mesh_edit.dirty, lev = mesh_edit.last_event_sel;
+        const bool slv = mesh_edit.src_last_valid;
+        const SrcSelItem slast = mesh_edit.src_last;
+        const std::string status = panel.status_message();
+        mesh_dry_run = true;
+        try {
+            handle_mesh_click(mx, my, fw, fh, wvp, false, true);
+        } catch (...) {
+        }
+        mesh_dry_run = false;
+        // --- what the click would add ---
+        const auto& nv = mesh_edit.verts;
+        auto pt = [&](int vi, std::array<float, 3>& o) -> bool {
+            if (vi < 0 || static_cast<std::size_t>(vi) >= nv.size()) return false;
+            o = {nv[static_cast<std::size_t>(vi)].x, nv[static_cast<std::size_t>(vi)].y, nv[static_cast<std::size_t>(vi)].z};
+            return true;
+        };
+        auto seg = [&](int a, int b) {
+            std::array<float, 3> pa{}, pb{};
+            if (pt(a, pa) && pt(b, pb)) mesh_edit.path_prev_segs.push_back({pa[0], pa[1], pa[2], pb[0], pb[1], pb[2]});
+        };
+        if (faces) {
+            for (int fi : mesh_edit.sel_faces) {
+                if (snap.sel_faces.count(fi) && static_cast<std::size_t>(fi) < snap.faces.size()) continue;
+                if (fi < 0 || static_cast<std::size_t>(fi) >= mesh_edit.faces.size()) continue;
+                const auto& f = mesh_edit.faces[static_cast<std::size_t>(fi)];
+                seg(f.i0, f.i1);
+                seg(f.i1, f.i2);
+                seg(f.i2, f.i0);
+            }
+        } else if (edges) {
+            for (int ei : mesh_edit.sel_edges) {
+                if (snap.sel_edges.count(ei) && static_cast<std::size_t>(ei) < snap.edges.size()) continue;
+                if (ei < 0 || static_cast<std::size_t>(ei) >= mesh_edit.edges.size()) continue;
+                seg(mesh_edit.edges[static_cast<std::size_t>(ei)].a, mesh_edit.edges[static_cast<std::size_t>(ei)].b);
+            }
+        } else {
+            std::unordered_set<int> added;
+            for (int vi : mesh_edit.sel_verts)
+                if (!(snap.sel_verts.count(vi) && static_cast<std::size_t>(vi) < snap.verts.size())) added.insert(vi);
+            for (int vi : added) {
+                std::array<float, 3> p{};
+                if (pt(vi, p)) mesh_edit.path_prev_pts.push_back(p);
+            }
+            // the edges walked between the selected vertices of the path
+            for (const auto& e : mesh_edit.edges) {
+                const bool ina = added.count(e.a) || mesh_edit.sel_verts.count(e.a);
+                const bool inb = added.count(e.b) || mesh_edit.sel_verts.count(e.b);
+                if (ina && inb && (added.count(e.a) || added.count(e.b))) seg(e.a, e.b);
+            }
+        }
+        // source elements the click would select (paths over the .sli / .sco)
+        for (std::size_t i = snap.src_sel.size(); i < mesh_edit.src_sel.size(); ++i) {
+            const auto& it = mesh_edit.src_sel[i];
+            if (it.kind == 0) mesh_edit.path_prev_pts.push_back({it.p[0], it.p[1], it.p[2]});
+            else if (it.kind == 1) mesh_edit.path_prev_segs.push_back({it.p[0], it.p[1], it.p[2], it.p[3], it.p[4], it.p[5]});
+            else
+                for (int k = 0; k < 3; ++k) {
+                    const int k2 = (k + 1) % 3;
+                    mesh_edit.path_prev_segs.push_back(
+                        {it.p[k * 3], it.p[k * 3 + 1], it.p[k * 3 + 2], it.p[k2 * 3], it.p[k2 * 3 + 1], it.p[k2 * 3 + 2]});
+                }
+        }
+        const bool src_last_v = mesh_edit.src_last_valid;
+        (void)src_last_v;
+        // --- restore ---
+        mesh_apply_snap(snap);
+        mesh_edit.last_vert = lv;
+        mesh_edit.last_edge = le;
+        mesh_edit.last_face = lf;
+        mesh_edit.last_uv = lu;
+        mesh_edit.hover_v = hv;
+        mesh_edit.hover_e = he;
+        mesh_edit.hover_f = hf;
+        mesh_edit.src_hover_v = shv;
+        mesh_edit.src_hover_e = she;
+        mesh_edit.src_hover_f = shf;
+        mesh_edit.uv_hover = uvh;
+        mesh_edit.uv_hover_f = uvhf;
+        if (mesh_edit.tex_list.size() > ntex) mesh_edit.tex_list.resize(ntex);
+        if (mesh_edit.slots.size() > nslot) mesh_edit.slots.resize(nslot);
+        mesh_edit.dirty = dirty;
+        mesh_edit.last_event_sel = lev;
+        mesh_edit.src_last_valid = slv;
+        mesh_edit.src_last = slast;
+        panel.set_status(status);
     };
 
     auto mesh_collect_affected = [&]() -> std::vector<int> {
@@ -3580,6 +4427,7 @@
         return {s.begin(), s.end()};
     };
     auto mesh_weld_all = [&]() {
+        mesh_src_materialize(); // source selection -> mesh first
         const float k = mesh_edit.weld_m * mesh_edit.weld_m;
         const int n = static_cast<int>(mesh_edit.verts.size());
         std::vector<int> map(static_cast<std::size_t>(n));
@@ -3772,6 +4620,7 @@
         return true;
     };
     auto mesh_xform_begin = [&](int mode, bool cap = true) {
+        mesh_src_materialize(); // source selection -> mesh first
         mesh_xform.affected = mesh_collect_affected();
         {
             float b[3][3]{};
@@ -4250,6 +5099,103 @@
         }
         mesh_refresh_preview();
     };
+    // Consistent winding for new faces [from, end) (Blender keeps normals consistent: every face shares each edge
+    // in the opposite direction to its neighbour). Seeds: existing faces next to the new ones (trusted winding);
+    // islands with no existing neighbour start from the face that faces the camera most, then propagate.
+    auto mesh_orient_consistent = [&](int from) {
+        const int nf = static_cast<int>(mesh_edit.faces.size());
+        if (from < 0 || from >= nf) return;
+        auto flip = [&](MeshFace& f) {
+            std::swap(f.i1, f.i2);
+            std::swap(f.u1, f.u2);
+            std::swap(f.v1, f.v2);
+        };
+        auto has_dir = [](const MeshFace& f, int a, int b) {
+            return (f.i0 == a && f.i1 == b) || (f.i1 == a && f.i2 == b) || (f.i2 == a && f.i0 == b);
+        };
+        std::unordered_map<std::uint64_t, std::vector<int>> by_edge;
+        for (int fi = 0; fi < nf; ++fi) {
+            const auto& f = mesh_edit.faces[static_cast<std::size_t>(fi)];
+            by_edge[mesh_edge_key(f.i0, f.i1)].push_back(fi);
+            by_edge[mesh_edge_key(f.i1, f.i2)].push_back(fi);
+            by_edge[mesh_edge_key(f.i2, f.i0)].push_back(fi);
+        }
+        std::vector<char> done(static_cast<std::size_t>(nf), 0);
+        for (int fi = 0; fi < from; ++fi) done[static_cast<std::size_t>(fi)] = 1;
+        std::deque<int> q;
+        // make g consistent with the oriented face f across their shared edge
+        auto align = [&](int f_idx, int g_idx) {
+            const auto& f = mesh_edit.faces[static_cast<std::size_t>(f_idx)];
+            auto& g = mesh_edit.faces[static_cast<std::size_t>(g_idx)];
+            const int fv[3] = {f.i0, f.i1, f.i2};
+            for (int c = 0; c < 3; ++c) {
+                const int a = fv[c], b = fv[(c + 1) % 3];
+                const int gv[3] = {g.i0, g.i1, g.i2};
+                const bool shares = (a == gv[0] || a == gv[1] || a == gv[2]) && (b == gv[0] || b == gv[1] || b == gv[2]);
+                if (!shares) continue;
+                if (has_dir(g, a, b)) flip(g); // same direction across the edge: g is inside out
+                return;
+            }
+        };
+        auto spread = [&]() {
+            while (!q.empty()) {
+                const int fi = q.front();
+                q.pop_front();
+                const auto f = mesh_edit.faces[static_cast<std::size_t>(fi)];
+                for (const auto k : {mesh_edge_key(f.i0, f.i1), mesh_edge_key(f.i1, f.i2), mesh_edge_key(f.i2, f.i0)}) {
+                    const auto it = by_edge.find(k);
+                    if (it == by_edge.end() || it->second.size() != 2) continue; // only manifold edges propagate
+                    for (int g : it->second) {
+                        if (g == fi || done[static_cast<std::size_t>(g)]) continue;
+                        align(fi, g);
+                        done[static_cast<std::size_t>(g)] = 1;
+                        q.push_back(g);
+                    }
+                }
+            }
+        };
+        // 1) from the existing faces around the new ones
+        for (int fi = 0; fi < from; ++fi) {
+            const auto& f = mesh_edit.faces[static_cast<std::size_t>(fi)];
+            bool touches = false;
+            for (const auto k : {mesh_edge_key(f.i0, f.i1), mesh_edge_key(f.i1, f.i2), mesh_edge_key(f.i2, f.i0)}) {
+                const auto it = by_edge.find(k);
+                if (it == by_edge.end()) continue;
+                for (int g : it->second)
+                    if (g >= from) touches = true;
+            }
+            if (touches) q.push_back(fi);
+        }
+        spread();
+        // 2) islands made only of new faces: the one most facing the camera faces it, the rest follow
+        float ex = 0.f, ey = 0.f, ez = 0.f;
+        camera.eye_position(ex, ey, ez);
+        for (;;) {
+            int best = -1;
+            float best_s = -1.f;
+            for (int fi = from; fi < nf; ++fi) {
+                if (done[static_cast<std::size_t>(fi)]) continue;
+                const auto& f = mesh_edit.faces[static_cast<std::size_t>(fi)];
+                const auto &a = mesh_edit.verts[static_cast<std::size_t>(f.i0)], &b = mesh_edit.verts[static_cast<std::size_t>(f.i1)],
+                           &c = mesh_edit.verts[static_cast<std::size_t>(f.i2)];
+                const float nx = (b.y - a.y) * (c.z - a.z) - (b.z - a.z) * (c.y - a.y);
+                const float ny = (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z);
+                const float nz = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                const float vx = ex - a.x, vy = ey - a.y, vz = ez - a.z;
+                const float nl = std::sqrt(nx * nx + ny * ny + nz * nz), vl = std::sqrt(vx * vx + vy * vy + vz * vz);
+                const float s = nl > 1e-12f && vl > 1e-12f ? std::fabs(nx * vx + ny * vy + nz * vz) / (nl * vl) : 0.f;
+                if (s > best_s) {
+                    best_s = s;
+                    best = fi;
+                }
+            }
+            if (best < 0) break;
+            mesh_orient_face_to_camera(mesh_edit.faces[static_cast<std::size_t>(best)]);
+            done[static_cast<std::size_t>(best)] = 1;
+            q.push_back(best);
+            spread();
+        }
+    };
     auto mesh_xform_confirm = [&]() {
         if (!mesh_xform.active) return;
         bool moved = false;
@@ -4262,10 +5208,9 @@
                 break;
             }
         }
-        if (mesh_xform.cube_from >= 0) {
-            for (int fi = mesh_xform.cube_from; fi < static_cast<int>(mesh_edit.faces.size()); ++fi)
-                mesh_orient_face_to_camera(mesh_edit.faces[static_cast<std::size_t>(fi)]);
-        }
+        // new faces (extrude sides, inset walls): one consistent winding, outward like the faces they grow from
+        // (each face used to be turned to the camera on its own: the sides facing away came out inverted)
+        if (mesh_xform.cube_from >= 0) mesh_orient_consistent(mesh_xform.cube_from);
         const bool uv_locked = mesh_xform.uv_lock;
         if (moved && !mesh_xform.skip_weld && !uv_locked) mesh_weld_all();
         if (mesh_xform.did_cap && mesh_xform.cube_from < 0 && !moved && !mesh_edit.geo_undo.empty()) {
@@ -4282,6 +5227,7 @@
         panel.set_status(moved ? (uv_locked ? "GG OK (UV fijo)" : "Transform OK") : "Transform (sin cambio)");
     };
     auto mesh_duplicate = [&](bool linked) {
+        mesh_src_materialize(); // source selection -> mesh first
         if (mesh_edit.sel_verts.empty() && mesh_edit.sel_edges.empty() && mesh_edit.sel_faces.empty()) {
             panel.set_status("Duplicate: sin selección");
             return;
@@ -4581,6 +5527,8 @@
         mesh_edit.knife_on = false;
         mesh_edit.knife_axis = -1;
         mesh_edit.knife_pts.clear();
+        mesh_edit.knife_eye.clear();
+        mesh_edit.knife_snap_kind = 0;
     };
     auto mesh_hit_bake = [&](float mx, float my, float fw, float fh, float& hx, float& hy, float& hz) -> bool {
         const auto ray = camera.make_pick_ray(mx, my, fw, fh);
@@ -4840,6 +5788,164 @@
         walk(seed_q, first.s, first.e, false);
         return out;
     };
+    // Alt+click (Blender "Select Loop"): vertices / edges -> the edge loop through the quad topology (tri pairs
+    // read as quads, like the loop cut); faces -> the face loop across the clicked face's edge nearest the mouse.
+    // Shift+Alt adds to the selection.
+    auto mesh_loop_select_click = [&](float mx, float my, float fw, float fh, const float* wvp, bool extend) -> bool {
+        mesh_src_sync(mx, my, fw, fh, wvp);
+        int best_v = -1, best_e = -1, best_f = -1, best_src_f = -1;
+        float bvd = 0, bed = 0, bfd = 0;
+        mesh_pick_at(mx, my, fw, fh, wvp, best_v, best_e, best_f, best_src_f, bvd, bed, bfd);
+        std::vector<LcQuad> quads;
+        std::vector<int> face_q;
+        mesh_lc_build_quads(quads, face_q);
+        if (quads.empty()) return false;
+        auto nearest_quad_edge = [&](const LcQuad& q, int& s, int& e) -> bool {
+            float best = 1.e30f;
+            s = e = -1;
+            for (int i = 0; i < q.n; ++i) {
+                const int a = q.v[i], b = q.v[(i + 1) % q.n];
+                const auto &pa = mesh_edit.verts[static_cast<std::size_t>(a)], &pb = mesh_edit.verts[static_cast<std::size_t>(b)];
+                float ax, ay, bx, by;
+                if (!world_to_screen(pa.x, pa.y, pa.z, 0, 0, fw, fh, wvp, ax, ay)) continue;
+                if (!world_to_screen(pb.x, pb.y, pb.z, 0, 0, fw, fh, wvp, bx, by)) continue;
+                const float dx = bx - ax, dy = by - ay;
+                const float l2 = (std::max)(1.f, dx * dx + dy * dy);
+                const float t = (std::clamp)(((mx - ax) * dx + (my - ay) * dy) / l2, 0.f, 1.f);
+                const float px = ax + t * dx - mx, py = ay + t * dy - my;
+                const float d = px * px + py * py;
+                if (d < best) {
+                    best = d;
+                    s = a;
+                    e = b;
+                }
+            }
+            return s >= 0;
+        };
+        if (mesh_edit.pick == MeshEdit::Pick::Faces) {
+            if (best_f < 0 || static_cast<std::size_t>(best_f) >= face_q.size() || face_q[static_cast<std::size_t>(best_f)] < 0)
+                return false;
+            const int qi = face_q[static_cast<std::size_t>(best_f)];
+            int s = -1, e = -1;
+            if (!nearest_quad_edge(quads[static_cast<std::size_t>(qi)], s, e)) return false;
+            const auto saved = mesh_edit.sel_faces; // mesh_lc_ring limits itself to the selection
+            mesh_edit.sel_faces.clear();
+            const auto ring = mesh_lc_ring(quads, qi, s, e);
+            mesh_edit.sel_faces = saved;
+            if (ring.empty()) return false;
+            mesh_sel_cap();
+            if (!extend) {
+                mesh_edit.src_sel.clear();
+                mesh_edit.sel_faces.clear();
+                mesh_edit.sel_edges.clear();
+                mesh_edit.sel_verts.clear();
+            }
+            for (const auto& it : ring) {
+                const auto& q = quads[static_cast<std::size_t>(it.q)];
+                if (q.fa >= 0) mesh_edit.sel_faces.insert(q.fa);
+                if (q.fb >= 0) mesh_edit.sel_faces.insert(q.fb);
+            }
+            mesh_edit.last_face = best_f;
+            mesh_uv_sync_from_3d();
+            panel.set_status("Loop de caras: " + std::to_string(ring.size()) + " quads");
+            return true;
+        }
+        // seed edge: the hovered edge, else the nearest edge of the face under the mouse
+        int ea = -1, eb = -1;
+        if (best_e >= 0 && static_cast<std::size_t>(best_e) < mesh_edit.edges.size()) {
+            ea = mesh_edit.edges[static_cast<std::size_t>(best_e)].a;
+            eb = mesh_edit.edges[static_cast<std::size_t>(best_e)].b;
+        } else if (best_f >= 0 && static_cast<std::size_t>(best_f) < face_q.size() && face_q[static_cast<std::size_t>(best_f)] >= 0) {
+            nearest_quad_edge(quads[static_cast<std::size_t>(face_q[static_cast<std::size_t>(best_f)])], ea, eb);
+        }
+        if (ea < 0 || eb < 0) return false;
+        std::unordered_map<std::uint64_t, std::vector<int>> q_by_edge;
+        std::unordered_map<int, std::vector<std::uint64_t>> v_edges;
+        for (int qi = 0; qi < static_cast<int>(quads.size()); ++qi) {
+            const auto& q = quads[static_cast<std::size_t>(qi)];
+            for (int i = 0; i < q.n; ++i) {
+                const int a = q.v[i], b = q.v[(i + 1) % q.n];
+                const auto k = mesh_edge_key(a, b);
+                auto& lst = q_by_edge[k];
+                if (lst.empty()) {
+                    v_edges[a].push_back(k);
+                    v_edges[b].push_back(k);
+                }
+                lst.push_back(qi);
+            }
+        }
+        if (!q_by_edge.count(mesh_edge_key(ea, eb))) return false; // a diagonal: not a loop edge
+        auto other_v = [](std::uint64_t k, int v) {
+            const int lo = static_cast<int>(k >> 32), hi = static_cast<int>(k & 0xffffffffull);
+            return lo == v ? hi : lo;
+        };
+        std::vector<std::pair<int, int>> loop{{ea, eb}};
+        std::unordered_set<std::uint64_t> seen{mesh_edge_key(ea, eb)};
+        auto walk = [&](int a, int b) {
+            for (int guard = 0; guard < 100000; ++guard) {
+                const auto kab = mesh_edge_key(a, b);
+                const auto& qab = q_by_edge[kab];
+                const auto it = v_edges.find(b);
+                if (it == v_edges.end()) return;
+                const auto& es = it->second;
+                auto shares = [&](std::uint64_t k) {
+                    for (int q1 : q_by_edge[k])
+                        for (int q2 : qab)
+                            if (q1 == q2) return true;
+                    return false;
+                };
+                int next = -1;
+                if (qab.size() >= 2) {
+                    if (es.size() != 4) return; // pole / irregular vertex: the loop ends (Blender)
+                    for (auto k : es) {
+                        if (k == kab || shares(k)) continue;
+                        next = other_v(k, b);
+                        break;
+                    }
+                } else {
+                    int cnt = 0;
+                    for (auto k : es) {
+                        if (k == kab || q_by_edge[k].size() != 1 || shares(k)) continue;
+                        next = other_v(k, b);
+                        ++cnt;
+                    }
+                    if (cnt != 1) return;
+                }
+                if (next < 0) return;
+                const auto kn = mesh_edge_key(b, next);
+                if (!seen.insert(kn).second) return; // closed loop
+                loop.push_back({b, next});
+                a = b;
+                b = next;
+            }
+        };
+        walk(ea, eb);
+        walk(eb, ea);
+        mesh_sel_cap();
+        if (!extend) {
+            mesh_edit.src_sel.clear();
+            mesh_edit.sel_faces.clear();
+            mesh_edit.sel_edges.clear();
+            mesh_edit.sel_verts.clear();
+        }
+        if (mesh_edit.pick == MeshEdit::Pick::Edges) {
+            for (const auto& [a, b] : loop) {
+                int ei = mesh_find_edge_i(a, b);
+                if (ei < 0) ei = mesh_ensure_edge(a, b);
+                if (ei >= 0) mesh_edit.sel_edges.insert(ei);
+            }
+            if (best_e >= 0) mesh_edit.last_edge = best_e;
+        } else {
+            for (const auto& [a, b] : loop) {
+                mesh_edit.sel_verts.insert(a);
+                mesh_edit.sel_verts.insert(b);
+            }
+            mesh_edit.last_vert = eb;
+        }
+        mesh_uv_sync_from_3d();
+        panel.set_status("Loop: " + std::to_string(loop.size()) + " aristas");
+        return true;
+    };
     auto mesh_lc_ts = [&]() {
         const int n = (std::max)(1, (std::min)(mesh_edit.cut_n, 16));
         std::vector<float> ts;
@@ -4914,6 +6020,7 @@
         mesh_edit.cut_frac = (std::clamp)(best_t, 0.02f, 0.98f);
     };
     auto mesh_loopcut_apply = [&]() {
+        mesh_src_materialize(); // source selection -> mesh first
         std::vector<LcQuad> quads;
         std::vector<int> face_q;
         mesh_lc_build_quads(quads, face_q);
@@ -5077,26 +6184,659 @@
             q.y = p.y;
         }
     };
-    auto mesh_knife_cut_seg = [&](const MeshVert& a, const MeshVert& b) {
-        float dx = b.x - a.x, dy = b.y - a.y;
-        float nx = -dy, ny = dx, nz = 0.f;
-        float n2 = nx * nx + ny * ny;
-        if (n2 < 1e-10f) {
-            const float fx = camera.target_x - a.x, fy = camera.target_y - a.y;
-            nx = -fy;
-            ny = fx;
-            n2 = nx * nx + ny * ny;
-            if (n2 < 1e-10f) {
-                nx = 1.f;
-                ny = 0.f;
-                n2 = 1.f;
+    // ---- Knife (K), Blender-style ----
+    // Each segment between two clicks cuts with the VIEW plane through the eye and both points, limited to the
+    // wedge between the two clicks and to faces visible from the eye (no cut-through). The old knife cut the WHOLE
+    // mesh with an infinite vertical plane, which is why the cuts were "recalculated very badly".
+    // The clicked points snap to a vertex / onto an edge / into a face, and become real vertices before cutting.
+    auto mesh_ray_face_any = [&](float ox, float oy, float oz, float dx, float dy, float dz, float& t_out) -> int {
+        const f4f23ma::f4 o{ox, oy, oz};
+        const f4f23ma::f4 d{dx, dy, dz};
+        int best = -1;
+        float bt = 1.e30f;
+        const std::size_t nv = mesh_edit.verts.size();
+        for (int i = 0; i < static_cast<int>(mesh_edit.faces.size()); ++i) {
+            const auto& f = mesh_edit.faces[static_cast<std::size_t>(i)];
+            if (f.i0 < 0 || f.i1 < 0 || f.i2 < 0 || static_cast<std::size_t>(f.i0) >= nv ||
+                static_cast<std::size_t>(f.i1) >= nv || static_cast<std::size_t>(f.i2) >= nv)
+                continue;
+            float t = 0.f;
+            if (!mesh_ray_tri(o, d, mesh_edit.verts[static_cast<std::size_t>(f.i0)],
+                              mesh_edit.verts[static_cast<std::size_t>(f.i1)],
+                              mesh_edit.verts[static_cast<std::size_t>(f.i2)], t))
+                continue;
+            if (t < bt) {
+                bt = t;
+                best = i;
             }
         }
-        const float inv = 1.f / std::sqrt(n2);
-        nx *= inv;
-        ny *= inv;
-        const float w = nx * a.x + ny * a.y + nz * a.z;
-        mesh_split_all_plane(nx, ny, nz, w, nullptr);
+        t_out = bt;
+        return best;
+    };
+    auto mesh_knife_snap = [&](float mx, float my, float fw, float fh, const float* wvp, MeshVert& q, int& kind,
+                               int& sa, int& sb, int& sf) -> bool {
+        kind = 0;
+        sa = sb = sf = -1;
+        const auto ray = camera.make_pick_ray(mx, my, fw, fh);
+        if (!ray) return false;
+        float t = 0.f;
+        const int fi = mesh_ray_face_any(ray->origin.x, ray->origin.y, ray->origin.z, ray->dir.x, ray->dir.y,
+                                         ray->dir.z, t);
+        if (fi < 0) return false;
+        sf = fi;
+        q.x = ray->origin.x + ray->dir.x * t;
+        q.y = ray->origin.y + ray->dir.y * t;
+        q.z = ray->origin.z + ray->dir.z * t;
+        kind = 3;
+        const auto& f = mesh_edit.faces[static_cast<std::size_t>(fi)];
+        const int id[3] = {f.i0, f.i1, f.i2};
+        float sx[3], sy[3];
+        bool ok[3];
+        for (int c = 0; c < 3; ++c) {
+            const auto& v = mesh_edit.verts[static_cast<std::size_t>(id[c])];
+            ok[c] = world_to_screen(v.x, v.y, v.z, 0, 0, fw, fh, wvp, sx[c], sy[c]);
+        }
+        // vertex within 12 px
+        float bd = 12.f * 12.f;
+        for (int c = 0; c < 3; ++c) {
+            if (!ok[c]) continue;
+            const float d = (sx[c] - mx) * (sx[c] - mx) + (sy[c] - my) * (sy[c] - my);
+            if (d < bd) {
+                bd = d;
+                sa = id[c];
+            }
+        }
+        if (sa >= 0) {
+            const auto& v = mesh_edit.verts[static_cast<std::size_t>(sa)];
+            q.x = v.x;
+            q.y = v.y;
+            q.z = v.z;
+            kind = 1;
+            return true;
+        }
+        // edge within 9 px: the point of the edge closest to the mouse ray (3D line-line)
+        float be = 9.f * 9.f;
+        int ec = -1;
+        for (int c = 0; c < 3; ++c) {
+            const int c2 = (c + 1) % 3;
+            if (!ok[c] || !ok[c2]) continue;
+            const float dx = sx[c2] - sx[c], dy = sy[c2] - sy[c];
+            const float l2 = (std::max)(1.f, dx * dx + dy * dy);
+            const float tt = (std::clamp)(((mx - sx[c]) * dx + (my - sy[c]) * dy) / l2, 0.f, 1.f);
+            const float qx = sx[c] + dx * tt - mx, qy = sy[c] + dy * tt - my;
+            const float d = qx * qx + qy * qy;
+            if (d < be) {
+                be = d;
+                ec = c;
+            }
+        }
+        if (ec >= 0) {
+            const auto& A = mesh_edit.verts[static_cast<std::size_t>(id[ec])];
+            const auto& B = mesh_edit.verts[static_cast<std::size_t>(id[(ec + 1) % 3])];
+            const float ux = B.x - A.x, uy = B.y - A.y, uz = B.z - A.z;
+            const float vx = ray->dir.x, vy = ray->dir.y, vz = ray->dir.z;
+            const float wx = A.x - ray->origin.x, wy = A.y - ray->origin.y, wz = A.z - ray->origin.z;
+            const float a = ux * ux + uy * uy + uz * uz, b = ux * vx + uy * vy + uz * vz, c = vx * vx + vy * vy + vz * vz;
+            const float d = ux * wx + uy * wy + uz * wz, e = vx * wx + vy * wy + vz * wz;
+            const float den = a * c - b * b;
+            float s = den > 1e-12f ? (b * e - c * d) / den : 0.5f;
+            s = (std::clamp)(s, 0.01f, 0.99f);
+            q.x = A.x + ux * s;
+            q.y = A.y + uy * s;
+            q.z = A.z + uz * s;
+            sa = id[ec];
+            sb = id[(ec + 1) % 3];
+            kind = 2;
+        }
+        return true;
+    };
+    auto mesh_knife_hover = [&](float mx, float my, float fw, float fh, const float* wvp) {
+        MeshVert q{};
+        int kind = 0, a = -1, b = -1, f = -1;
+        if (!mesh_knife_snap(mx, my, fw, fh, wvp, q, kind, a, b, f)) kind = 0;
+        mesh_edit.knife_snap_kind = kind;
+        mesh_edit.knife_snap_a = a;
+        mesh_edit.knife_snap_b = b;
+        mesh_edit.knife_snap_f = f;
+    };
+    // Cut segments of one knife stroke pa -> pb seen from eye E: for every visible face the view plane crosses
+    // inside the wedge, the clipped crossing segment (world). Shared by the preview and the real cut.
+    auto mesh_knife_segments = [&](const MeshVert& pa, const MeshVert& pb, const std::array<float, 3>& E,
+                                   std::vector<std::array<float, 6>>* segs, std::unordered_set<int>* faces_out) {
+        const float rax = pa.x - E[0], ray_ = pa.y - E[1], raz = pa.z - E[2];
+        const float rbx = pb.x - E[0], rby = pb.y - E[1], rbz = pb.z - E[2];
+        float nx = ray_ * rbz - raz * rby, ny = raz * rbx - rax * rbz, nz = rax * rby - ray_ * rbx;
+        const float nl = std::sqrt(nx * nx + ny * ny + nz * nz);
+        if (nl < 1e-9f) return;
+        nx /= nl;
+        ny /= nl;
+        nz /= nl;
+        const float w = nx * pa.x + ny * pa.y + nz * pa.z;
+        // wedge half-spaces through E: h1 = n x ra (side of b), h2 = rb x n (side of a)
+        const float h1x = ny * raz - nz * ray_, h1y = nz * rax - nx * raz, h1z = nx * ray_ - ny * rax;
+        const float h2x = rby * nz - rbz * ny, h2y = rbz * nx - rbx * nz, h2z = rbx * ny - rby * nx;
+        auto side = [&](float hx, float hy, float hz, float x, float y, float z) {
+            return hx * (x - E[0]) + hy * (y - E[1]) + hz * (z - E[2]);
+        };
+        const std::size_t nv = mesh_edit.verts.size();
+        for (int fi = 0; fi < static_cast<int>(mesh_edit.faces.size()); ++fi) {
+            const auto& f = mesh_edit.faces[static_cast<std::size_t>(fi)];
+            const int id[3] = {f.i0, f.i1, f.i2};
+            if (id[0] < 0 || id[1] < 0 || id[2] < 0 || static_cast<std::size_t>(id[0]) >= nv ||
+                static_cast<std::size_t>(id[1]) >= nv || static_cast<std::size_t>(id[2]) >= nv)
+                continue;
+            float d[3];
+            int s[3];
+            for (int c = 0; c < 3; ++c) {
+                const auto& p = mesh_edit.verts[static_cast<std::size_t>(id[c])];
+                d[c] = nx * p.x + ny * p.y + nz * p.z - w;
+                s[c] = d[c] > 1e-5f ? 1 : (d[c] < -1e-5f ? -1 : 0);
+            }
+            if (!((s[0] > 0 || s[1] > 0 || s[2] > 0) && (s[0] < 0 || s[1] < 0 || s[2] < 0))) continue;
+            float pts[2][3];
+            int np = 0;
+            for (int c = 0; c < 3 && np < 2; ++c) {
+                const auto& p = mesh_edit.verts[static_cast<std::size_t>(id[c])];
+                if (s[c] == 0) {
+                    pts[np][0] = p.x;
+                    pts[np][1] = p.y;
+                    pts[np][2] = p.z;
+                    ++np;
+                    continue;
+                }
+                const int c2 = (c + 1) % 3;
+                if (s[c] * s[c2] < 0) {
+                    const auto& q = mesh_edit.verts[static_cast<std::size_t>(id[c2])];
+                    const float t = d[c] / (d[c] - d[c2]);
+                    pts[np][0] = p.x + (q.x - p.x) * t;
+                    pts[np][1] = p.y + (q.y - p.y) * t;
+                    pts[np][2] = p.z + (q.z - p.z) * t;
+                    ++np;
+                }
+            }
+            if (np < 2) continue;
+            // clip [p0, p1] to the wedge
+            float t0 = 0.f, t1 = 1.f;
+            auto clip = [&](float hx, float hy, float hz) -> bool {
+                const float a = side(hx, hy, hz, pts[0][0], pts[0][1], pts[0][2]);
+                const float b = side(hx, hy, hz, pts[1][0], pts[1][1], pts[1][2]);
+                const float tol = 1e-6f * (std::fabs(a) + std::fabs(b) + 1e-6f);
+                if (a < -tol && b < -tol) return false;
+                if (a < -tol || b < -tol) {
+                    const float t = a / (a - b);
+                    if (a < 0.f) t0 = (std::max)(t0, t);
+                    else t1 = (std::min)(t1, t);
+                }
+                return t0 < t1;
+            };
+            if (!clip(h1x, h1y, h1z) || !clip(h2x, h2y, h2z)) continue;
+            const float ax = pts[0][0] + (pts[1][0] - pts[0][0]) * t0, ay = pts[0][1] + (pts[1][1] - pts[0][1]) * t0,
+                        az = pts[0][2] + (pts[1][2] - pts[0][2]) * t0;
+            const float bx = pts[0][0] + (pts[1][0] - pts[0][0]) * t1, by = pts[0][1] + (pts[1][1] - pts[0][1]) * t1,
+                        bz = pts[0][2] + (pts[1][2] - pts[0][2]) * t1;
+            if ((bx - ax) * (bx - ax) + (by - ay) * (by - ay) + (bz - az) * (bz - az) < 1e-10f) continue;
+            // visible from the eye (Blender knife does not cut through hidden faces)
+            const float mx_ = (ax + bx) * 0.5f, my_ = (ay + by) * 0.5f, mz_ = (az + bz) * 0.5f;
+            float dx = mx_ - E[0], dy = my_ - E[1], dz = mz_ - E[2];
+            const float dl = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (dl > 1e-6f) {
+                dx /= dl;
+                dy /= dl;
+                dz /= dl;
+                float th = 0.f;
+                const int hit = mesh_ray_face_any(E[0], E[1], E[2], dx, dy, dz, th);
+                if (hit >= 0 && hit != fi && th < dl - (std::max)(0.003f, dl * 0.002f)) continue;
+            }
+            if (segs) segs->push_back({ax, ay, az, bx, by, bz});
+            if (faces_out) faces_out->insert(fi);
+        }
+    };
+    // Make a knife point a real vertex: an existing vertex, a split of the edge it lies on, or a poke of its face.
+    auto mesh_knife_insert = [&](const MeshVert& p) -> int {
+        const float tol = 2e-3f, tol2 = tol * tol;
+        int bv = -1;
+        float bd = tol2;
+        for (int i = 0; i < static_cast<int>(mesh_edit.verts.size()); ++i) {
+            const auto& v = mesh_edit.verts[static_cast<std::size_t>(i)];
+            const float d = (v.x - p.x) * (v.x - p.x) + (v.y - p.y) * (v.y - p.y) + (v.z - p.z) * (v.z - p.z);
+            if (d <= bd) {
+                bd = d;
+                bv = i;
+            }
+        }
+        if (bv >= 0) return bv;
+        auto V = [&](int i) -> const MeshVert& { return mesh_edit.verts[static_cast<std::size_t>(i)]; };
+        // edge
+        int ea = -1, eb = -1;
+        float et = 0.f, ed = tol2;
+        for (const auto& f : mesh_edit.faces) {
+            const int id[3] = {f.i0, f.i1, f.i2};
+            for (int c = 0; c < 3; ++c) {
+                const auto &A = V(id[c]), &B = V(id[(c + 1) % 3]);
+                const float ux = B.x - A.x, uy = B.y - A.y, uz = B.z - A.z;
+                const float l2 = ux * ux + uy * uy + uz * uz;
+                if (l2 < 1e-12f) continue;
+                const float t = ((p.x - A.x) * ux + (p.y - A.y) * uy + (p.z - A.z) * uz) / l2;
+                if (t <= 0.001f || t >= 0.999f) continue;
+                const float qx = A.x + ux * t - p.x, qy = A.y + uy * t - p.y, qz = A.z + uz * t - p.z;
+                const float d = qx * qx + qy * qy + qz * qz;
+                if (d < ed) {
+                    ed = d;
+                    ea = id[c];
+                    eb = id[(c + 1) % 3];
+                    et = t;
+                }
+            }
+        }
+        if (ea >= 0) {
+            const auto A = V(ea), B = V(eb);
+            MeshVert nvx{};
+            nvx.x = A.x + (B.x - A.x) * et;
+            nvx.y = A.y + (B.y - A.y) * et;
+            nvx.z = A.z + (B.z - A.z) * et;
+            mesh_edit.verts.push_back(nvx);
+            const int nv = static_cast<int>(mesh_edit.verts.size()) - 1;
+            std::vector<MeshFace> out;
+            out.reserve(mesh_edit.faces.size() + 4);
+            for (const auto& f : mesh_edit.faces) {
+                const int id[3] = {f.i0, f.i1, f.i2};
+                int k = -1;
+                float tk = 0.f;
+                for (int c = 0; c < 3; ++c) {
+                    if (id[c] == ea && id[(c + 1) % 3] == eb) {
+                        k = c;
+                        tk = et;
+                    } else if (id[c] == eb && id[(c + 1) % 3] == ea) {
+                        k = c;
+                        tk = 1.f - et;
+                    }
+                }
+                if (k < 0) {
+                    out.push_back(f);
+                    continue;
+                }
+                const int k1 = (k + 1) % 3, k2 = (k + 2) % 3;
+                float u[3], v[3];
+                for (int c = 0; c < 3; ++c) mesh_uv_get(f, c, u[c], v[c]);
+                const float um = u[k] + (u[k1] - u[k]) * tk, vm = v[k] + (v[k1] - v[k]) * tk;
+                MeshFace f1 = f, f2 = f;
+                f1.i0 = id[k];
+                f1.i1 = nv;
+                f1.i2 = id[k2];
+                mesh_copy_face_uv(f1, 0, u[k], v[k]);
+                mesh_copy_face_uv(f1, 1, um, vm);
+                mesh_copy_face_uv(f1, 2, u[k2], v[k2]);
+                f2.i0 = nv;
+                f2.i1 = id[k1];
+                f2.i2 = id[k2];
+                mesh_copy_face_uv(f2, 0, um, vm);
+                mesh_copy_face_uv(f2, 1, u[k1], v[k1]);
+                mesh_copy_face_uv(f2, 2, u[k2], v[k2]);
+                out.push_back(f1);
+                out.push_back(f2);
+                mesh_ensure_edge(nv, id[k2]);
+            }
+            mesh_edit.faces = std::move(out);
+            // the split edge keeps its index (selection stays valid) as a -> new, plus new -> b
+            for (auto& e : mesh_edit.edges)
+                if ((e.a == ea && e.b == eb) || (e.a == eb && e.b == ea)) {
+                    e.a = ea;
+                    e.b = nv;
+                    break;
+                }
+            mesh_ensure_edge(ea, nv);
+            mesh_ensure_edge(nv, eb);
+            return nv;
+        }
+        // face interior: poke
+        for (int fi = 0; fi < static_cast<int>(mesh_edit.faces.size()); ++fi) {
+            const auto f = mesh_edit.faces[static_cast<std::size_t>(fi)];
+            const auto &A = V(f.i0), &B = V(f.i1), &C = V(f.i2);
+            const float e1x = B.x - A.x, e1y = B.y - A.y, e1z = B.z - A.z;
+            const float e2x = C.x - A.x, e2y = C.y - A.y, e2z = C.z - A.z;
+            const float nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+            const float nn = nx * nx + ny * ny + nz * nz;
+            if (nn < 1e-14f) continue;
+            const float px = p.x - A.x, py = p.y - A.y, pz = p.z - A.z;
+            const float dist = (px * nx + py * ny + pz * nz) / std::sqrt(nn);
+            if (std::fabs(dist) > tol) continue;
+            const float d00 = e1x * e1x + e1y * e1y + e1z * e1z, d01 = e1x * e2x + e1y * e2y + e1z * e2z,
+                        d11 = e2x * e2x + e2y * e2y + e2z * e2z;
+            const float d20 = px * e1x + py * e1y + pz * e1z, d21 = px * e2x + py * e2y + pz * e2z;
+            const float den = d00 * d11 - d01 * d01;
+            if (std::fabs(den) < 1e-14f) continue;
+            const float bv_ = (d11 * d20 - d01 * d21) / den, bw = (d00 * d21 - d01 * d20) / den, bu = 1.f - bv_ - bw;
+            if (bu < -1e-4f || bv_ < -1e-4f || bw < -1e-4f) continue;
+            MeshVert nvx{};
+            nvx.x = p.x;
+            nvx.y = p.y;
+            nvx.z = p.z;
+            mesh_edit.verts.push_back(nvx);
+            const int nv = static_cast<int>(mesh_edit.verts.size()) - 1;
+            float u[3], v[3];
+            for (int c = 0; c < 3; ++c) mesh_uv_get(f, c, u[c], v[c]);
+            const float um = u[0] * bu + u[1] * bv_ + u[2] * bw, vm = v[0] * bu + v[1] * bv_ + v[2] * bw;
+            const int id[3] = {f.i0, f.i1, f.i2};
+            for (int c = 0; c < 3; ++c) {
+                MeshFace g = f;
+                g.i0 = id[c];
+                g.i1 = id[(c + 1) % 3];
+                g.i2 = nv;
+                mesh_copy_face_uv(g, 0, u[c], v[c]);
+                mesh_copy_face_uv(g, 1, u[(c + 1) % 3], v[(c + 1) % 3]);
+                mesh_copy_face_uv(g, 2, um, vm);
+                if (c == 0) mesh_edit.faces[static_cast<std::size_t>(fi)] = g;
+                else mesh_edit.faces.push_back(g);
+                mesh_ensure_edge(id[c], nv);
+            }
+            return nv;
+        }
+        return -1;
+    };
+    // Constrained "beauty" re-triangulation (Blender keeps a knife cut as n-gons and its Triangulate "Beauty"
+    // picks the diagonals; this mesh is triangles only, so the filler diagonals the cut adds are flipped until
+    // every pair is as well shaped as possible). Only faces touching `region_v`; edges for which `locked`
+    // returns true (the cut itself), boundaries, creases and material seams are never flipped.
+    auto mesh_beauty_flip = [&](const std::unordered_set<int>& region_v, const std::function<bool(int, int)>& locked) {
+        auto V = [&](int i) -> const MeshVert& { return mesh_edit.verts[static_cast<std::size_t>(i)]; };
+        auto nrm = [&](int a, int b, int c, float& x, float& y, float& z) {
+            const auto &A = V(a), &B = V(b), &C = V(c);
+            const float ux = B.x - A.x, uy = B.y - A.y, uz = B.z - A.z, vx = C.x - A.x, vy = C.y - A.y, vz = C.z - A.z;
+            x = uy * vz - uz * vy;
+            y = uz * vx - ux * vz;
+            z = ux * vy - uy * vx;
+        };
+        auto min_ang_cos = [&](int a, int b, int c) {
+            auto corner = [&](int o, int p, int q) {
+                const auto &O = V(o), &P = V(p), &Q = V(q);
+                const float ax = P.x - O.x, ay = P.y - O.y, az = P.z - O.z, bx = Q.x - O.x, by = Q.y - O.y, bz = Q.z - O.z;
+                const float l = std::sqrt((ax * ax + ay * ay + az * az) * (bx * bx + by * by + bz * bz));
+                return l > 1e-20f ? (ax * bx + ay * by + az * bz) / l : 1.f;
+            };
+            return (std::max)((std::max)(corner(a, b, c), corner(b, c, a)), corner(c, a, b));
+        };
+        for (int pass = 0; pass < 12; ++pass) {
+            std::unordered_map<std::uint64_t, std::vector<int>> by_edge;
+            for (int fi = 0; fi < static_cast<int>(mesh_edit.faces.size()); ++fi) {
+                const auto& f = mesh_edit.faces[static_cast<std::size_t>(fi)];
+                if (!region_v.count(f.i0) && !region_v.count(f.i1) && !region_v.count(f.i2)) continue;
+                by_edge[mesh_edge_key(f.i0, f.i1)].push_back(fi);
+                by_edge[mesh_edge_key(f.i1, f.i2)].push_back(fi);
+                by_edge[mesh_edge_key(f.i2, f.i0)].push_back(fi);
+            }
+            int flips = 0;
+            std::unordered_set<int> touched;
+            for (auto& [k, fl] : by_edge) {
+                if (fl.size() != 2 || touched.count(fl[0]) || touched.count(fl[1])) continue;
+                const int a0 = static_cast<int>(k >> 32), b0 = static_cast<int>(k & 0xffffffffull);
+                if (locked(a0, b0)) continue;
+                MeshFace& F1 = mesh_edit.faces[static_cast<std::size_t>(fl[0])];
+                MeshFace& F2 = mesh_edit.faces[static_cast<std::size_t>(fl[1])];
+                if (F1.slot != F2.slot || F1.mat != F2.mat) continue;
+                // F1 = (a, b, c) with a->b in F1's winding; F2 must hold b->a and its apex d
+                int id1[3] = {F1.i0, F1.i1, F1.i2}, id2[3] = {F2.i0, F2.i1, F2.i2};
+                int ka = -1;
+                for (int c = 0; c < 3; ++c)
+                    if ((id1[c] == a0 && id1[(c + 1) % 3] == b0) || (id1[c] == b0 && id1[(c + 1) % 3] == a0)) ka = c;
+                if (ka < 0) continue;
+                const int a = id1[ka], b = id1[(ka + 1) % 3], c = id1[(ka + 2) % 3];
+                int kb = -1;
+                for (int q = 0; q < 3; ++q)
+                    if (id2[q] == b && id2[(q + 1) % 3] == a) kb = q;
+                if (kb < 0) continue; // inconsistent winding: leave it
+                const int d = id2[(kb + 2) % 3];
+                if (c == d) continue;
+                float n1x, n1y, n1z, n2x, n2y, n2z;
+                nrm(a, b, c, n1x, n1y, n1z);
+                nrm(b, a, d, n2x, n2y, n2z);
+                const float l1 = std::sqrt(n1x * n1x + n1y * n1y + n1z * n1z), l2 = std::sqrt(n2x * n2x + n2y * n2y + n2z * n2z);
+                if (l1 < 1e-12f || l2 < 1e-12f) continue;
+                if ((n1x * n2x + n1y * n2y + n1z * n2z) / (l1 * l2) < 0.995f) continue; // crease
+                const float nx = n1x / l1 + n2x / l2, ny = n1y / l1 + n2y / l2, nz = n1z / l1 + n2z / l2;
+                float g1x, g1y, g1z, g2x, g2y, g2z;
+                nrm(a, d, c, g1x, g1y, g1z);
+                nrm(b, c, d, g2x, g2y, g2z);
+                const float gl1 = std::sqrt(g1x * g1x + g1y * g1y + g1z * g1z), gl2 = std::sqrt(g2x * g2x + g2y * g2y + g2z * g2z);
+                if (gl1 < 1e-9f * l1 || gl2 < 1e-9f * l2) continue;
+                if (g1x * nx + g1y * ny + g1z * nz <= 0.f || g2x * nx + g2y * ny + g2z * nz <= 0.f) continue; // not convex
+                const float before = (std::max)(min_ang_cos(a, b, c), min_ang_cos(b, a, d));
+                const float after = (std::max)(min_ang_cos(a, d, c), min_ang_cos(b, c, d));
+                if (after > before - 1e-3f) continue;
+                float ua, va_, ub, vb, uc, vc, ud, vd;
+                mesh_uv_get(F1, ka, ua, va_);
+                mesh_uv_get(F1, (ka + 1) % 3, ub, vb);
+                mesh_uv_get(F1, (ka + 2) % 3, uc, vc);
+                mesh_uv_get(F2, (kb + 2) % 3, ud, vd);
+                MeshFace G1 = F1, G2 = F1;
+                G1.i0 = a;
+                G1.i1 = d;
+                G1.i2 = c;
+                mesh_copy_face_uv(G1, 0, ua, va_);
+                mesh_copy_face_uv(G1, 1, ud, vd);
+                mesh_copy_face_uv(G1, 2, uc, vc);
+                G2.i0 = b;
+                G2.i1 = c;
+                G2.i2 = d;
+                mesh_copy_face_uv(G2, 0, ub, vb);
+                mesh_copy_face_uv(G2, 1, uc, vc);
+                mesh_copy_face_uv(G2, 2, ud, vd);
+                touched.insert(fl[0]);
+                touched.insert(fl[1]);
+                F1 = G1;
+                F2 = G2;
+                // the old diagonal edge becomes the new one (index kept)
+                for (auto& e : mesh_edit.edges)
+                    if ((e.a == a && e.b == b) || (e.a == b && e.b == a)) {
+                        e.a = c;
+                        e.b = d;
+                        break;
+                    }
+                mesh_ensure_edge(c, d);
+                ++flips;
+            }
+            if (flips == 0) break;
+        }
+    };
+    // Alt+F (Blender "Fill"): every closed loop of the selected edges becomes triangles; a loop inside another
+    // one is a hole (scanfill), then the triangles get the "beauty" diagonals. With only faces selected it is
+    // Blender's "Beautify Faces" (Shift+Alt+F): their inner diagonals are re-picked, the outline is kept.
+    auto mesh_fill_alt = [&]() {
+        mesh_src_materialize();
+        auto V = [&](int i) -> const MeshVert& { return mesh_edit.verts[static_cast<std::size_t>(i)]; };
+        if (mesh_edit.sel_edges.empty() && !mesh_edit.sel_faces.empty()) {
+            mesh_geo_cap();
+            std::unordered_set<int> region;
+            std::unordered_map<std::uint64_t, int> cnt;
+            for (int fi : mesh_edit.sel_faces) {
+                if (fi < 0 || static_cast<std::size_t>(fi) >= mesh_edit.faces.size()) continue;
+                const auto& f = mesh_edit.faces[static_cast<std::size_t>(fi)];
+                region.insert(f.i0);
+                region.insert(f.i1);
+                region.insert(f.i2);
+                cnt[mesh_edge_key(f.i0, f.i1)]++;
+                cnt[mesh_edge_key(f.i1, f.i2)]++;
+                cnt[mesh_edge_key(f.i2, f.i0)]++;
+            }
+            mesh_beauty_flip(region, [&](int a, int b) {
+                const auto it = cnt.find(mesh_edge_key(a, b));
+                return it == cnt.end() || it->second < 2; // outline of the selection / outside it: kept
+            });
+            mesh_refresh_preview();
+            panel.set_status("Beautify: diagonales recalculadas");
+            return;
+        }
+        // closed loops of the selected edges
+        std::unordered_map<int, std::vector<int>> adj;
+        for (int ei : mesh_edit.sel_edges) {
+            if (ei < 0 || static_cast<std::size_t>(ei) >= mesh_edit.edges.size()) continue;
+            const auto& e = mesh_edit.edges[static_cast<std::size_t>(ei)];
+            adj[e.a].push_back(e.b);
+            adj[e.b].push_back(e.a);
+        }
+        std::vector<std::vector<int>> loops;
+        std::unordered_set<int> used;
+        for (const auto& kv : adj) {
+            if (used.count(kv.first) || kv.second.size() != 2) continue;
+            std::vector<int> lp;
+            int prev = -1, cur = kv.first;
+            bool closed = false;
+            for (int guard = 0; guard < 100000; ++guard) {
+                if (adj[cur].size() != 2) break;
+                lp.push_back(cur);
+                used.insert(cur);
+                const int nxt = adj[cur][0] == prev ? adj[cur][1] : adj[cur][0];
+                prev = cur;
+                cur = nxt;
+                if (cur == kv.first) {
+                    closed = true;
+                    break;
+                }
+                if (used.count(cur)) break;
+            }
+            if (closed && lp.size() >= 3) loops.push_back(std::move(lp));
+        }
+        if (loops.empty()) {
+            panel.set_status("Fill (Alt+F): selecciona uno o mas loops cerrados de aristas");
+            return;
+        }
+        // shared plane (Newell over all loops) for the hole test
+        double nx = 0, ny = 0, nz = 0, cx = 0, cy = 0, cz = 0;
+        int ncnt = 0;
+        for (const auto& lp : loops)
+            for (std::size_t i = 0; i < lp.size(); ++i) {
+                const auto &a = V(lp[i]), &b = V(lp[(i + 1) % lp.size()]);
+                nx += (static_cast<double>(a.y) - b.y) * (static_cast<double>(a.z) + b.z);
+                ny += (static_cast<double>(a.z) - b.z) * (static_cast<double>(a.x) + b.x);
+                nz += (static_cast<double>(a.x) - b.x) * (static_cast<double>(a.y) + b.y);
+                cx += a.x;
+                cy += a.y;
+                cz += a.z;
+                ++ncnt;
+            }
+        const double nl = std::sqrt(nx * nx + ny * ny + nz * nz);
+        if (nl < 1e-12) {
+            panel.set_status("Fill: loops sin area");
+            return;
+        }
+        nx /= nl;
+        ny /= nl;
+        nz /= nl;
+        cx /= ncnt;
+        cy /= ncnt;
+        cz /= ncnt;
+        double ux = std::fabs(nz) < 0.9 ? -ny : 0, uy = std::fabs(nz) < 0.9 ? nx : -nz, uz = std::fabs(nz) < 0.9 ? 0 : ny;
+        const double ul = std::sqrt(ux * ux + uy * uy + uz * uz);
+        ux /= ul;
+        uy /= ul;
+        uz /= ul;
+        const double vx = ny * uz - nz * uy, vy = nz * ux - nx * uz, vz = nx * uy - ny * ux;
+        auto P2 = [&](int vi, double& x, double& y) {
+            const auto& p = V(vi);
+            x = (p.x - cx) * ux + (p.y - cy) * uy + (p.z - cz) * uz;
+            y = (p.x - cx) * vx + (p.y - cy) * vy + (p.z - cz) * vz;
+        };
+        auto area = [&](const std::vector<int>& lp) {
+            double a = 0;
+            for (std::size_t i = 0; i < lp.size(); ++i) {
+                double x0, y0, x1, y1;
+                P2(lp[i], x0, y0);
+                P2(lp[(i + 1) % lp.size()], x1, y1);
+                a += x0 * y1 - x1 * y0;
+            }
+            return a * 0.5;
+        };
+        auto inside = [&](int vi, const std::vector<int>& lp) {
+            double px, py;
+            P2(vi, px, py);
+            bool in = false;
+            for (std::size_t i = 0, j = lp.size() - 1; i < lp.size(); j = i++) {
+                double xi, yi, xj, yj;
+                P2(lp[i], xi, yi);
+                P2(lp[j], xj, yj);
+                if (((yi > py) != (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi + 1e-30) + xi)) in = !in;
+            }
+            return in;
+        };
+        // biggest first; a loop inside an outer loop (and not inside one of its holes) is a hole of it
+        std::sort(loops.begin(), loops.end(),
+                  [&](const std::vector<int>& a, const std::vector<int>& b) { return std::fabs(area(a)) > std::fabs(area(b)); });
+        std::vector<int> parent(loops.size(), -1);
+        std::vector<int> depth(loops.size(), 0);
+        for (std::size_t i = 0; i < loops.size(); ++i)
+            for (int j = static_cast<int>(i) - 1; j >= 0; --j)
+                if (inside(loops[i][0], loops[static_cast<std::size_t>(j)])) {
+                    parent[i] = j;
+                    depth[i] = depth[static_cast<std::size_t>(j)] + 1;
+                    break;
+                }
+        std::vector<std::array<int, 3>> tris;
+        for (std::size_t o = 0; o < loops.size(); ++o) {
+            if (depth[o] % 2 != 0) continue; // holes are filled through their outer loop
+            std::vector<int> poly = loops[o];
+            if (area(poly) < 0) std::reverse(poly.begin(), poly.end());
+            for (std::size_t h = 0; h < loops.size(); ++h) {
+                if (parent[h] != static_cast<int>(o)) continue;
+                std::vector<int> hole = loops[h];
+                if (area(hole) > 0) std::reverse(hole.begin(), hole.end()); // holes wind the other way
+                // bridge: the hole vertex with the largest x to the nearest outer vertex
+                std::size_t hi = 0;
+                double hx = -1e300, hy = 0;
+                for (std::size_t k = 0; k < hole.size(); ++k) {
+                    double x, y;
+                    P2(hole[k], x, y);
+                    if (x > hx) {
+                        hx = x;
+                        hy = y;
+                        hi = k;
+                    }
+                }
+                std::size_t oi = 0;
+                double bd = 1e300;
+                for (std::size_t k = 0; k < poly.size(); ++k) {
+                    double x, y;
+                    P2(poly[k], x, y);
+                    const double d = (x - hx) * (x - hx) + (y - hy) * (y - hy);
+                    if (d < bd) {
+                        bd = d;
+                        oi = k;
+                    }
+                }
+                std::vector<int> merged(poly.begin(), poly.begin() + static_cast<std::ptrdiff_t>(oi) + 1);
+                for (std::size_t k = 0; k <= hole.size(); ++k) merged.push_back(hole[(hi + k) % hole.size()]);
+                merged.push_back(poly[oi]);
+                merged.insert(merged.end(), poly.begin() + static_cast<std::ptrdiff_t>(oi) + 1, poly.end());
+                poly = std::move(merged);
+            }
+            mesh_fill_polygon(poly, tris);
+        }
+        if (tris.empty()) {
+            panel.set_status("Fill: nada que rellenar");
+            return;
+        }
+        mesh_geo_cap();
+        const int f0 = static_cast<int>(mesh_edit.faces.size());
+        std::unordered_set<int> region;
+        for (const auto& t : tris) {
+            if (t[0] == t[1] || t[1] == t[2] || t[0] == t[2]) continue;
+            mesh_edit.faces.push_back(mesh_new_face(t[0], t[1], t[2], mesh_edit.tex_sel));
+            mesh_ensure_edge(t[0], t[1]);
+            mesh_ensure_edge(t[1], t[2]);
+            mesh_ensure_edge(t[2], t[0]);
+            region.insert(t[0]);
+            region.insert(t[1]);
+            region.insert(t[2]);
+        }
+        std::unordered_set<std::uint64_t> loop_edges;
+        for (const auto& lp : loops)
+            for (std::size_t i = 0; i < lp.size(); ++i) loop_edges.insert(mesh_edge_key(lp[i], lp[(i + 1) % lp.size()]));
+        mesh_beauty_flip(region, [&](int a, int b) { return loop_edges.count(mesh_edge_key(a, b)) != 0; });
+        mesh_edit.sel_edges.clear();
+        mesh_edit.sel_verts.clear();
+        mesh_edit.sel_faces.clear();
+        for (int i = f0; i < static_cast<int>(mesh_edit.faces.size()); ++i) mesh_edit.sel_faces.insert(i);
+        mesh_refresh_preview();
+        panel.set_status("Fill: " + std::to_string(static_cast<int>(mesh_edit.faces.size()) - f0) + " triangulos, " +
+                         std::to_string(loops.size()) + " loop(s)");
     };
     auto mesh_knife_confirm = [&]() {
         if (mesh_edit.knife_pts.size() < 2) {
@@ -5104,24 +6844,93 @@
             return;
         }
         mesh_geo_cap();
-        for (std::size_t i = 1; i < mesh_edit.knife_pts.size(); ++i)
-            mesh_knife_cut_seg(mesh_edit.knife_pts[i - 1], mesh_edit.knife_pts[i]);
+        const float weld0 = mesh_edit.weld_m;
+        mesh_edit.weld_m = 1e-5f; // cut vertices are exact: never weld onto a neighbouring surface
+        const int nv_before = static_cast<int>(mesh_edit.verts.size());
+        std::vector<std::array<float, 4>> planes; // cut planes (n, w): edges lying on one are the cut, locked
+        std::vector<int> vids;
+        for (const auto& p : mesh_edit.knife_pts) vids.push_back(mesh_knife_insert(p));
+        int cut_faces = 0;
+        for (std::size_t i = 1; i < mesh_edit.knife_pts.size(); ++i) {
+            const int va = vids[i - 1], vb = vids[i];
+            if (va < 0 || vb < 0 || va == vb) continue;
+            const MeshVert pa = mesh_edit.verts[static_cast<std::size_t>(va)];
+            const MeshVert pb = mesh_edit.verts[static_cast<std::size_t>(vb)];
+            const auto& E = i < mesh_edit.knife_eye.size() ? mesh_edit.knife_eye[i] : mesh_edit.knife_eye.back();
+            std::unordered_set<int> faces;
+            mesh_knife_segments(pa, pb, E, nullptr, &faces);
+            if (faces.empty()) continue;
+            const float rax = pa.x - E[0], ray_ = pa.y - E[1], raz = pa.z - E[2];
+            const float rbx = pb.x - E[0], rby = pb.y - E[1], rbz = pb.z - E[2];
+            float nx = ray_ * rbz - raz * rby, ny = raz * rbx - rax * rbz, nz = rax * rby - ray_ * rbx;
+            const float nl = std::sqrt(nx * nx + ny * ny + nz * nz);
+            if (nl < 1e-9f) continue;
+            nx /= nl;
+            ny /= nl;
+            nz /= nl;
+            const float w = nx * pa.x + ny * pa.y + nz * pa.z;
+            std::unordered_map<std::uint64_t, int> cuts;
+            mesh_split_all_plane(nx, ny, nz, w, &faces, &cuts);
+            cut_faces += static_cast<int>(faces.size());
+            planes.push_back({nx, ny, nz, w});
+        }
+        mesh_edit.weld_m = weld0;
+        {
+            std::unordered_set<int> region;
+            for (int v = nv_before; v < static_cast<int>(mesh_edit.verts.size()); ++v) region.insert(v);
+            for (int v : vids)
+                if (v >= 0) region.insert(v);
+            auto on_plane = [&](int vi, const std::array<float, 4>& pl) {
+                const auto& p = mesh_edit.verts[static_cast<std::size_t>(vi)];
+                return std::fabs(pl[0] * p.x + pl[1] * p.y + pl[2] * p.z - pl[3]) < 2e-4f;
+            };
+            mesh_beauty_flip(region, [&](int a, int b) {
+                if (a < nv_before && b < nv_before) return true; // an edge the mesh had before: kept (Blender)
+                for (const auto& pl : planes)
+                    if (on_plane(a, pl) && on_plane(b, pl)) return true; // a piece of the cut line
+                return false;
+            });
+        }
+        // the cut becomes the selection (Blender selects the knife cut edges)
+        mesh_edit.sel_verts.clear();
+        for (int v : vids)
+            if (v >= 0) mesh_edit.sel_verts.insert(v);
         mesh_knife_cancel();
         mesh_debug_invariants();
         mesh_refresh_preview();
-        panel.set_status("Knife OK");
+        panel.set_status("Knife OK: " + std::to_string(cut_faces) + " caras cortadas");
     };
     auto mesh_knife_click = [&](float mx, float my, float fw, float fh) {
+        float wvp[16]{};
+        camera.build_world_view_proj((fw > 0.f && fh > 0.f) ? fw / fh : 16.f / 9.f, wvp);
         MeshVert q{};
-        if (!mesh_hit_bake(mx, my, fw, fh, q.x, q.y, q.z)) {
-            panel.set_status("Knife: sin hit");
+        int kind = 0, a = -1, b = -1, f = -1;
+        if (!mesh_knife_snap(mx, my, fw, fh, wvp, q, kind, a, b, f)) {
+            panel.set_status("Knife: click sobre una cara de la malla");
             return;
         }
-        mesh_knife_lock(q);
+        std::array<float, 3> eye{};
+        camera.eye_position(eye[0], eye[1], eye[2]);
+        if (mesh_edit.knife_axis >= 0 && !mesh_edit.knife_pts.empty()) {
+            // X/Y/Z lock, then back onto the surface along the view ray
+            mesh_knife_lock(q);
+            float dx = q.x - eye[0], dy = q.y - eye[1], dz = q.z - eye[2];
+            const float dl = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (dl > 1e-6f) {
+                float t = 0.f;
+                if (mesh_ray_face_any(eye[0], eye[1], eye[2], dx / dl, dy / dl, dz / dl, t) >= 0) {
+                    q.x = eye[0] + dx / dl * t;
+                    q.y = eye[1] + dy / dl * t;
+                    q.z = eye[2] + dz / dl * t;
+                }
+            }
+        }
         mesh_edit.knife_pts.push_back(q);
+        mesh_edit.knife_eye.push_back(eye);
         panel.set_status("Knife pts " + std::to_string(mesh_edit.knife_pts.size()) + "  Enter corta  Esc cancela");
     };
     auto mesh_subdivide_sel = [&]() {
+        mesh_src_materialize(); // source selection -> mesh first
         const int cuts = (std::max)(1, (std::min)(mesh_edit.subdiv_n, 8));
         if (mesh_edit.pick == MeshEdit::Pick::Edges) {
             if (mesh_edit.sel_edges.empty()) {
@@ -5307,6 +7116,7 @@
         mesh_edit.last_vert = mesh_edit.last_edge = mesh_edit.last_face = -1;
     };
     auto mesh_split_sel = [&]() {
+        mesh_src_materialize(); // source selection -> mesh first
         std::unordered_set<int> need = mesh_edit.sel_verts;
         for (int ei : mesh_edit.sel_edges) {
             if (ei < 0 || static_cast<std::size_t>(ei) >= mesh_edit.edges.size()) continue;
@@ -5384,6 +7194,7 @@
         panel.set_status("Y: separado  G  LMB confirma");
     };
     auto mesh_extrude_region = [&]() {
+        mesh_src_materialize(); // source selection -> mesh first
         if (!mesh_edit.sel_faces.empty()) {
             std::unordered_set<int> sv;
             for (int fi : mesh_edit.sel_faces) {
@@ -5413,12 +7224,16 @@
                 const int lo = (std::min)(a, b), hi = (std::max)(a, b);
                 return (static_cast<std::uint64_t>(lo) << 32) | static_cast<std::uint32_t>(hi);
             };
+            std::unordered_map<std::uint64_t, std::pair<int, int>> edir; // edge as wound in its selected face
             for (int fi : mesh_edit.sel_faces) {
                 if (fi < 0 || static_cast<std::size_t>(fi) >= mesh_edit.faces.size()) continue;
                 auto& f = mesh_edit.faces[static_cast<std::size_t>(fi)];
                 ecount[ek(f.i0, f.i1)]++;
                 ecount[ek(f.i1, f.i2)]++;
                 ecount[ek(f.i2, f.i0)]++;
+                edir[ek(f.i0, f.i1)] = {f.i0, f.i1};
+                edir[ek(f.i1, f.i2)] = {f.i1, f.i2};
+                edir[ek(f.i2, f.i0)] = {f.i2, f.i0};
                 f.i0 = vmap[f.i0];
                 f.i1 = vmap[f.i1];
                 f.i2 = vmap[f.i2];
@@ -5427,14 +7242,13 @@
             const int cube_from = static_cast<int>(mesh_edit.faces.size());
             for (auto& [k, c] : ecount) {
                 if (c != 1) continue;
-                const int a = static_cast<int>(k >> 32);
-                const int b = static_cast<int>(k & 0xffffffffu);
+                // a -> b as in the selected face: side (a, b, nb) + (a, nb, na) faces outward
+                const int a = edir.count(k) ? edir[k].first : static_cast<int>(k >> 32);
+                const int b = edir.count(k) ? edir[k].second : static_cast<int>(k & 0xffffffffu);
                 if (!vmap.count(a) || !vmap.count(b)) continue;
                 const int na = vmap[a], nb = vmap[b];
                 mesh_edit.faces.push_back(mesh_new_face(a, b, nb, mesh_edit.tex_sel));
                 mesh_edit.faces.push_back(mesh_new_face(a, nb, na, mesh_edit.tex_sel));
-                mesh_orient_face_to_camera(mesh_edit.faces[mesh_edit.faces.size() - 2]);
-                mesh_orient_face_to_camera(mesh_edit.faces.back());
                 mesh_ensure_edge(a, b);
                 mesh_ensure_edge(b, nb);
                 mesh_ensure_edge(nb, na);
@@ -5496,6 +7310,7 @@
         mesh_xform.cube_from = cube_from;
     };
     auto mesh_inset = [&]() {
+        mesh_src_materialize(); // source selection -> mesh first
         if (mesh_edit.sel_faces.empty()) {
             panel.set_status("Inset: caras");
             return;
@@ -5714,6 +7529,7 @@
         panel.set_status("I inset: mouse grosor, LMB confirma");
     };
     auto mesh_select_linked = [&]() {
+        mesh_src_materialize(); // source selection -> mesh first
         mesh_sel_cap();
         if (mesh_edit.pick == MeshEdit::Pick::Edges) {
             int seed = mesh_edit.last_edge;
@@ -5824,6 +7640,7 @@
         mesh_uv_sync_from_3d();
     };
     auto mesh_delete_sel = [&]() {
+        mesh_src_materialize(); // source selection -> mesh first
         const bool any = !mesh_edit.sel_verts.empty() || !mesh_edit.sel_edges.empty() ||
                          !mesh_edit.sel_faces.empty();
         if (!any) {
@@ -5854,6 +7671,7 @@
     };
     auto mesh_delete_faces = [&]() { mesh_delete_sel(); };
     auto mesh_flip_faces = [&]() {
+        mesh_src_materialize(); // source selection -> mesh first
         if (mesh_edit.sel_faces.empty()) return;
         mesh_geo_cap();
         for (int fi : mesh_edit.sel_faces) {
@@ -5866,6 +7684,7 @@
         panel.set_status("Normal invertida");
     };
     auto mesh_recalc_n = [&]() {
+        mesh_src_materialize(); // source selection -> mesh first
         const int n = static_cast<int>(mesh_edit.faces.size());
         if (n <= 0) {
             panel.set_status("Recalc outside: sin caras");
@@ -6079,6 +7898,25 @@
                             mesh_edit.verts[static_cast<std::size_t>(f.i1)],
                             mesh_edit.verts[static_cast<std::size_t>(f.i2)], col_sel, 4.f);
         }
+        // selected source elements (not in the mesh yet): drawn like the mesh selection
+        for (const auto& it : mesh_edit.src_sel) {
+            float s0x, s0y, s1x, s1y, s2x, s2y;
+            if (it.kind == 0) {
+                if (world_to_screen(it.p[0], it.p[1], it.p[2], 0, 0, fw, fh, wvp, s0x, s0y)) {
+                    dl->AddCircleFilled(sp(s0x, s0y), 8.f, col_sel);
+                    dl->AddCircle(sp(s0x, s0y), 9.4f, IM_COL32(0, 0, 0, 200), 14, 1.4f);
+                }
+            } else if (it.kind == 1) {
+                if (world_to_screen(it.p[0], it.p[1], it.p[2], 0, 0, fw, fh, wvp, s0x, s0y) &&
+                    world_to_screen(it.p[3], it.p[4], it.p[5], 0, 0, fw, fh, wvp, s1x, s1y))
+                    dl->AddLine(sp(s0x, s0y), sp(s1x, s1y), col_sel, 4.f);
+            } else if (world_to_screen(it.p[0], it.p[1], it.p[2], 0, 0, fw, fh, wvp, s0x, s0y) &&
+                       world_to_screen(it.p[3], it.p[4], it.p[5], 0, 0, fw, fh, wvp, s1x, s1y) &&
+                       world_to_screen(it.p[6], it.p[7], it.p[8], 0, 0, fw, fh, wvp, s2x, s2y)) {
+                dl->AddTriangleFilled(sp(s0x, s0y), sp(s1x, s1y), sp(s2x, s2y), IM_COL32(255, 122, 10, 50));
+                dl->AddTriangle(sp(s0x, s0y), sp(s1x, s1y), sp(s2x, s2y), col_sel, 3.f);
+            }
+        }
         if (mesh_edit.hover_f >= 0 && static_cast<std::size_t>(mesh_edit.hover_f) < mesh_edit.faces.size() &&
             !mesh_edit.sel_faces.count(mesh_edit.hover_f)) {
             const auto& f = mesh_edit.faces[static_cast<std::size_t>(mesh_edit.hover_f)];
@@ -6220,6 +8058,26 @@
             dl->AddCircleFilled(sp(sx, sy), r, col);
             dl->AddCircle(sp(sx, sy), r + 1.4f, IM_COL32(0, 0, 0, 200), 14, 1.4f);
         }
+        // Ctrl held: the path the next Ctrl+click selects (preview, before the click)
+        if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 &&
+            (!mesh_edit.path_prev_segs.empty() || !mesh_edit.path_prev_pts.empty())) {
+            const ImU32 col_path = IM_COL32(90, 230, 255, 235);
+            for (const auto& s : mesh_edit.path_prev_segs) {
+                float sax, say, sbx, sby;
+                if (world_to_screen(s[0], s[1], s[2], 0, 0, fw, fh, wvp, sax, say) &&
+                    world_to_screen(s[3], s[4], s[5], 0, 0, fw, fh, wvp, sbx, sby)) {
+                    dl->AddLine(sp(sax, say), sp(sbx, sby), IM_COL32(0, 0, 0, 160), 5.f);
+                    dl->AddLine(sp(sax, say), sp(sbx, sby), col_path, 3.f);
+                }
+            }
+            for (const auto& p : mesh_edit.path_prev_pts) {
+                float sx, sy;
+                if (world_to_screen(p[0], p[1], p[2], 0, 0, fw, fh, wvp, sx, sy)) {
+                    dl->AddCircleFilled(sp(sx, sy), 6.5f, col_path);
+                    dl->AddCircle(sp(sx, sy), 7.8f, IM_COL32(0, 0, 0, 200), 14, 1.4f);
+                }
+            }
+        }
         if (mesh_xform.active && mesh_xform.snap_hit && mesh_edit.snap_mode > 0) {
             const ImU32 col_snap = IM_COL32(40, 220, 255, 255);
             auto w2s = [&](float x, float y, float z, float& sx, float& sy) -> bool {
@@ -6320,34 +8178,75 @@
         }
         if (mesh_edit.knife_on) {
             const ImU32 col = IM_COL32(255, 90, 70, 240);
+            const ImU32 col_cut = IM_COL32(255, 60, 40, 255);
+            const ImU32 col_snap = IM_COL32(80, 255, 120, 255);
             auto w2s = [&](float x, float y, float z, float& sx, float& sy) -> bool {
                 return world_to_screen(x, y, z, 0, 0, fw, fh, wvp, sx, sy);
             };
+            float mx = 0, my = 0, cfw = fw, cfh = fh;
+            input::cursor_to_framebuffer(window, mx, my, cfw, cfh);
+            // face under the knife: translucent fill so it is clear what will be cut
+            const int kf = mesh_edit.knife_snap_f;
+            if (kf >= 0 && static_cast<std::size_t>(kf) < mesh_edit.faces.size()) {
+                const auto& f = mesh_edit.faces[static_cast<std::size_t>(kf)];
+                const std::size_t nv = mesh_edit.verts.size();
+                if (f.i0 >= 0 && f.i1 >= 0 && f.i2 >= 0 && static_cast<std::size_t>(f.i0) < nv &&
+                    static_cast<std::size_t>(f.i1) < nv && static_cast<std::size_t>(f.i2) < nv) {
+                    const auto &a = mesh_edit.verts[static_cast<std::size_t>(f.i0)],
+                               &b = mesh_edit.verts[static_cast<std::size_t>(f.i1)],
+                               &c = mesh_edit.verts[static_cast<std::size_t>(f.i2)];
+                    float ax, ay, bx, by, cx, cy;
+                    if (w2s(a.x, a.y, a.z, ax, ay) && w2s(b.x, b.y, b.z, bx, by) && w2s(c.x, c.y, c.z, cx, cy)) {
+                        dl->AddTriangleFilled(sp(ax, ay), sp(bx, by), sp(cx, cy), IM_COL32(255, 90, 70, 55));
+                        dl->AddTriangle(sp(ax, ay), sp(bx, by), sp(cx, cy), IM_COL32(255, 140, 110, 200), 1.6f);
+                    }
+                }
+            }
+            // live point (snapped) under the cursor
+            MeshVert cur{};
+            int kind = 0, sa = -1, sb = -1, sfc = -1;
+            const bool have_cur = mesh_knife_snap(mx, my, fw, fh, wvp, cur, kind, sa, sb, sfc);
+            if (have_cur && mesh_edit.knife_axis >= 0) mesh_knife_lock(cur);
+            // preview of every cut (placed segments + the rubber band to the cursor)
+            {
+                std::vector<std::array<float, 6>> segs;
+                std::array<float, 3> eye{};
+                camera.eye_position(eye[0], eye[1], eye[2]);
+                for (std::size_t i = 1; i < mesh_edit.knife_pts.size(); ++i)
+                    mesh_knife_segments(mesh_edit.knife_pts[i - 1], mesh_edit.knife_pts[i],
+                                        i < mesh_edit.knife_eye.size() ? mesh_edit.knife_eye[i] : eye, &segs, nullptr);
+                if (have_cur && !mesh_edit.knife_pts.empty())
+                    mesh_knife_segments(mesh_edit.knife_pts.back(), cur, eye, &segs, nullptr);
+                for (const auto& s : segs) {
+                    float sax, say, sbx, sby;
+                    if (w2s(s[0], s[1], s[2], sax, say) && w2s(s[3], s[4], s[5], sbx, sby)) {
+                        dl->AddLine(sp(sax, say), sp(sbx, sby), IM_COL32(0, 0, 0, 170), 5.f);
+                        dl->AddLine(sp(sax, say), sp(sbx, sby), col_cut, 3.f);
+                    }
+                }
+            }
             for (std::size_t i = 0; i < mesh_edit.knife_pts.size(); ++i) {
                 const auto& p = mesh_edit.knife_pts[i];
                 float sx, sy;
                 if (w2s(p.x, p.y, p.z, sx, sy)) {
                     dl->AddCircleFilled(sp(sx, sy), 6.f, col);
-                    if (i > 0) {
-                        const auto& q = mesh_edit.knife_pts[i - 1];
-                        float qx, qy;
-                        if (w2s(q.x, q.y, q.z, qx, qy)) dl->AddLine(sp(qx, qy), sp(sx, sy), col, 2.4f);
-                    }
+                    dl->AddCircle(sp(sx, sy), 7.2f, IM_COL32(0, 0, 0, 200), 14, 1.4f);
                 }
             }
-            float mx = 0, my = 0, cfw = fw, cfh = fh;
-            input::cursor_to_framebuffer(window, mx, my, cfw, cfh);
-            MeshVert cur{};
-            if (mesh_hit_bake(mx, my, fw, fh, cur.x, cur.y, cur.z)) {
-                mesh_knife_lock(cur);
+            if (have_cur) {
                 float sx, sy;
+                if (kind == 2 && sa >= 0 && sb >= 0) {
+                    const auto &a = mesh_edit.verts[static_cast<std::size_t>(sa)], &b = mesh_edit.verts[static_cast<std::size_t>(sb)];
+                    float ax, ay, bx, by;
+                    if (w2s(a.x, a.y, a.z, ax, ay) && w2s(b.x, b.y, b.z, bx, by))
+                        dl->AddLine(sp(ax, ay), sp(bx, by), col_snap, 3.5f);
+                }
                 if (w2s(cur.x, cur.y, cur.z, sx, sy)) {
-                    dl->AddCircle(sp(sx, sy), 7.f, col, 16, 1.6f);
-                    if (!mesh_edit.knife_pts.empty()) {
-                        const auto& q = mesh_edit.knife_pts.back();
-                        float qx, qy;
-                        if (w2s(q.x, q.y, q.z, qx, qy))
-                            dl->AddLine(sp(qx, qy), sp(sx, sy), IM_COL32(255, 90, 70, 160), 1.6f);
+                    if (kind == 1) {
+                        dl->AddCircleFilled(sp(sx, sy), 8.f, col_snap);
+                        dl->AddCircle(sp(sx, sy), 9.4f, IM_COL32(0, 0, 0, 200), 16, 1.4f);
+                    } else {
+                        dl->AddCircle(sp(sx, sy), 7.f, kind == 2 ? col_snap : col, 16, 2.f);
                     }
                 }
             }
@@ -6355,8 +8254,9 @@
                              : mesh_edit.knife_axis == 1 ? "Y"
                              : mesh_edit.knife_axis == 2 ? "Z"
                                                          : "libre";
-            char buf[80];
-            std::snprintf(buf, sizeof(buf), "Knife %s  pts %d  Enter", ax,
+            const char* sk = kind == 1 ? "vertice" : kind == 2 ? "arista" : kind == 3 ? "cara" : "-";
+            char buf[120];
+            std::snprintf(buf, sizeof(buf), "Knife %s  snap: %s  pts %d  Enter corta  Esc cancela", ax, sk,
                           static_cast<int>(mesh_edit.knife_pts.size()));
             dl->AddText(sp(mx + 16.f, my + 16.f), col, buf);
         }
@@ -6405,7 +8305,9 @@
         const auto* sco = sco::load_sco(o.sco_path);
         sco_path_edit.object_id = o.id;
         sco_path_edit.sco_path = o.sco_path;
-        sco_path_edit.paths = sco ? sco->paths : std::vector<sco::ScoPath>{};
+        // the .sco's own [path] values (not the [crossing_heightdeformation]-adjusted ones): shown where they
+        // really are and saved back unchanged
+        sco_path_edit.paths = sco ? (sco->paths_raw.empty() ? sco->paths : sco->paths_raw) : std::vector<sco::ScoPath>{};
         sco_path_edit.has_tl = sco && sco->traffic_lights_group.has_value();
         sco_path_edit.tl = sco_path_edit.has_tl ? *sco->traffic_lights_group : sco::ScoTrafficLightsGroup{};
         sco_path_edit.select_only(sco_path_edit.paths.empty() ? -1 : 0);
@@ -6801,16 +8703,32 @@
     auto mesh_tex_thumb = [&](const std::filesystem::path& path) -> std::uint64_t {
         if (path.empty()) return 0;
         std::error_code ec;
-        const auto n = path.lexically_normal();
+        // The per-frame load budget was only reset while the texture browser was open: after two thumbnails
+        // anywhere else (material slots, tex pick window) no other thumbnail ever loaded (white boxes).
+        {
+            static std::uint64_t s_thumb_frame = ~0ull;
+            const auto fr = static_cast<std::uint64_t>(g_editor_frame_id);
+            if (fr != s_thumb_frame) {
+                s_thumb_frame = fr;
+                mesh_edit.tex_thumb_loads = 0;
+                ++mesh_edit.tex_thumb_clock;
+            }
+        }
+        auto n = path.lexically_normal();
+        MeshEdit::TexThumb* slot = nullptr;
         for (auto& t : mesh_edit.tex_thumbs) {
             if (t.path == n) {
                 t.used = mesh_edit.tex_thumb_clock;
-                return t.ok ? t.srv_gpu : 0;
+                if (t.ok) return t.srv_gpu;
+                // failed: retry now and then (a texture still being written / resolved later)
+                if (mesh_edit.tex_thumb_clock - t.fail_clock < 90 || mesh_edit.tex_thumb_loads >= 2) return 0;
+                slot = &t;
+                break;
             }
         }
-        if (mesh_edit.tex_thumb_loads >= 2) return 0;
-        MeshEdit::TexThumb* slot = nullptr;
-        if (mesh_edit.tex_thumbs.size() < 32) {
+        if (!slot && mesh_edit.tex_thumb_loads >= 2) return 0;
+        if (slot) {
+        } else if (mesh_edit.tex_thumbs.size() < 48) {
             D3D12_CPU_DESCRIPTOR_HANDLE cpu{};
             D3D12_GPU_DESCRIPTOR_HANDLE gpu{};
             if (!imgui_overlay.alloc_srv(&cpu, &gpu)) return 0;
@@ -6829,10 +8747,19 @@
         ++mesh_edit.tex_thumb_loads;
         slot->path = n;
         slot->used = mesh_edit.tex_thumb_clock;
-        slot->ok = std::filesystem::exists(n, ec) && renderer.copy_file_texture_srv(n, slot->srv_cpu);
+        // a bare / relative texture name: try it against the OMSI root before giving up
+        std::filesystem::path load = n;
+        if (!std::filesystem::exists(load, ec) && load.is_relative() && !cfg.omsi_root.empty())
+            load = cfg.omsi_root / load;
+        // load_texture_file prefers <stem>.dds next to a .bmp/.png/.jpg: the file itself may not exist
+        const bool have = std::filesystem::exists(load, ec) ||
+                          std::filesystem::exists(load.parent_path() / (load.stem().wstring() + L".dds"), ec);
+        slot->ok = have && renderer.copy_file_texture_srv(load, slot->srv_cpu);
+        if (!slot->ok) slot->fail_clock = mesh_edit.tex_thumb_clock;
         return slot->ok ? slot->srv_gpu : 0;
     };
     auto mesh_uv_g_begin = [&](int mode = 0) {
+        mesh_src_materialize(); // source selection -> mesh first
         std::vector<int> loops;
         std::unordered_set<int> seen;
         auto add_lp = [&](int lp) {
@@ -7208,6 +9135,27 @@
                 }
             }
             ImGui::EndChild();
+            const int pslot = mesh_slot_valid(mesh_edit.tex_pick_slot) ? mesh_edit.tex_pick_slot : mesh_edit.active_slot;
+            if (mesh_slot_valid(pslot)) {
+                // the slot the Pick came from (or the active one) takes the texture: no second slot for it
+                const bool one = n_on == 1;
+                if (!one) ImGui::BeginDisabled();
+                const std::string lab = "Poner en slot \"" + mesh_edit.slots[static_cast<std::size_t>(pslot)].name + "\"";
+                if (ImGui::Button(lab.c_str())) {
+                    for (std::size_t i = 0; i < mesh_edit.tex_pick_list.size(); ++i)
+                        if (mesh_edit.tex_pick_on[i] && mesh_tex_append_path(mesh_edit.tex_pick_list[i])) {
+                            mesh_slot_set_tex(pslot, mesh_edit.tex_sel);
+                            auto& sl = mesh_edit.slots[static_cast<std::size_t>(pslot)];
+                            if (sl.name.empty() || sl.name == "Sin textura" || sl.name.rfind("Slot", 0) == 0)
+                                sl.name = mesh_edit.tex_pick_list[i].filename().string();
+                            break;
+                        }
+                    open = false;
+                }
+                if (!one) ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("Marca UNA textura: reemplaza la del slot (todas sus caras la toman)");
+            }
             if (n_on == 0) ImGui::BeginDisabled();
             if (ImGui::Button(omsi::ui::i18n::tr_lit("Agregar a la lista"))) {
                 for (std::size_t i = 0; i < mesh_edit.tex_pick_list.size(); ++i)
@@ -7492,8 +9440,12 @@
                 mesh_xform_tick(mx, my, fw, fh, wvp);
             else if (mesh_edit.tex_pick_kind != 0)
                 mesh_tex_pick_hover(mx, my, fw, fh, wvp);
-            else if (!imgui_overlay.wants_capture_mouse())
+            else if (!imgui_overlay.wants_capture_mouse()) {
                 mesh_update_hover(mx, my, fw, fh, wvp);
+                const bool ctrl_h = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+                mesh_path_preview_update(mx, my, fw, fh, wvp, ctrl_h && !typing);
+                if (mesh_edit.knife_on) mesh_knife_hover(mx, my, fw, fh, wvp);
+            }
             mesh_tex_pick_highlight();
             if (mesh_edit.loopcut_on && !typing && !mesh_edit.circle_sel) {
                 if (!imgui_overlay.wants_capture_mouse()) mesh_loopcut_pick(mx, my, fw, fh, wvp);
@@ -7843,6 +9795,11 @@
                 const bool can_face = mesh_edit.sel_verts.size() >= 3 || mesh_edit.sel_edges.size() >= 2;
                 if (!can_face) ImGui::BeginDisabled();
                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Hacer cara"), ImVec2(wg4, 0.f))) mesh_bake_face();
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("F: hace la cara con lo seleccionado (n-gon triangulado)");
+                if (ImGui::Button(omsi::ui::i18n::tr_lit("Fill (Alt+F)"), ImVec2(wg4, 0.f))) mesh_fill_alt();
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Alt+F: rellena los loops cerrados de aristas (un loop dentro de otro = hueco).\n"
+                                      "Con caras seleccionadas: Beautify (recalcula sus diagonales).");
                 tip("Crea una cara con los vertices / edges seleccionados");
                 if (!can_face) ImGui::EndDisabled();
 
@@ -7969,6 +9926,28 @@
                             mesh_tex_browse();
                         }
                         ImGui::SameLine();
+                        if (ImGui::Button(mesh_edit.tex_pick_kind ? "Pick [ON]" : "Pick .sco/.sli")) {
+                            if (mesh_edit.tex_pick_kind) {
+                                mesh_edit.tex_pick_kind = 0;
+                            } else {
+                                mesh_edit.tex_pick_slot = mesh_edit.active_slot;
+                                ImGui::OpenPopup("##tex_pick_kind_slot");
+                            }
+                        }
+                        tip("Tomar la textura de un .sco / .sli de la escena y ponerla en ESTE slot");
+                        if (ImGui::BeginPopup("##tex_pick_kind_slot")) {
+                            ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Elegir texturas de:"));
+                            if (ImGui::Selectable(".sco  (objeto)")) {
+                                mesh_edit.tex_pick_kind = 1;
+                                panel.set_status("Pick textura: click sobre un .sco (Esc cancela)");
+                            }
+                            if (ImGui::Selectable(".sli  (spline)")) {
+                                mesh_edit.tex_pick_kind = 2;
+                                panel.set_status("Pick textura: click sobre un .sli (Esc cancela)");
+                            }
+                            ImGui::EndPopup();
+                        }
+                        ImGui::SameLine();
                         ImGui::TextUnformatted("Difusa");
                         const char* alpha_names[3] = {"Opaco", "Alpha test (matl_alpha 1)", "Alpha blend (matl_alpha 2)"};
                         if (ImGui::Combo("Alpha", &sl.alpha, alpha_names, 3)) {
@@ -8049,24 +10028,7 @@
                 }
                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Agregar textura…"))) mesh_tex_browse();
                 ImGui::SameLine();
-                if (ImGui::Button(mesh_edit.tex_pick_kind ? omsi::ui::i18n::tr_lit("Pick textura [ON]") : omsi::ui::i18n::tr_lit("Pick textura .sco/.sli"))) {
-                    if (mesh_edit.tex_pick_kind) mesh_edit.tex_pick_kind = 0;
-                    else ImGui::OpenPopup("##tex_pick_kind");
-                }
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Hover resalta en amarillo, click selecciona (rojo) y lista sus texturas"));
-                if (ImGui::BeginPopup("##tex_pick_kind")) {
-                    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Elegir texturas de:"));
-                    if (ImGui::Selectable(".sco  (objeto)")) {
-                        mesh_edit.tex_pick_kind = 1;
-                        panel.set_status("Pick textura: click sobre un .sco (Esc cancela)");
-                    }
-                    if (ImGui::Selectable(".sli  (spline)")) {
-                        mesh_edit.tex_pick_kind = 2;
-                        panel.set_status("Pick textura: click sobre un .sli (Esc cancela)");
-                    }
-                    ImGui::EndPopup();
-                }
+                ImGui::TextDisabled("(Pick .sco/.sli: en el slot, junto a Buscar...)");
                 ImGui::SameLine();
                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Reload"))) {
                     for (int m = 0; m < static_cast<int>(mesh_edit.tex_list.size()); ++m)

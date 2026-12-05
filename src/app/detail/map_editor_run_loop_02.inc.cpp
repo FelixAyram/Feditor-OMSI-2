@@ -976,6 +976,9 @@
                 (edit_mode == EditMode::Grab || edit_mode == EditMode::GrabHeight) &&
                 node_grab_snap_valid && grab_spline_id != 0 && spline_grab_target != 0) {
                 // Z on a node grab: cancel the G geometry change and switch to delta_h-only mode.
+                // The fill splines "Rellenar cad." made during the G go too (they were left in the chain:
+                // "creates another spline before").
+                clear_fill_temps();
                 auto* sp = find_spline_by_id(grab_spline_id);
                 if (sp) {
                     *sp = node_grab_snap_primary;
@@ -1713,9 +1716,18 @@ fill_temp_ids.clear();
                     panel.set_status(uv_hot ? "UV snap/sel: verts" : "Pick verts");
                 }
                 if (f_pick && !fp_was && !ctrl) {
-                    mesh_edit.pick = MeshEdit::Pick::Faces;
-                    mesh_hover_clear();
-                    panel.set_status(uv_hot ? "UV snap/sel: faces" : "Pick faces");
+                    // F = make face (Blender), Alt+F = Fill; in the UV editor F stays "pick faces"
+                    // (faces pick mode is also on the 3 key)
+                    const bool alt_f = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+                    if (uv_hot) {
+                        mesh_edit.pick = MeshEdit::Pick::Faces;
+                        mesh_hover_clear();
+                        panel.set_status("UV snap/sel: faces");
+                    } else if (alt_f) {
+                        mesh_fill_alt();
+                    } else {
+                        mesh_bake_face();
+                    }
                 }
                 if (e_now && !e_was) {
                     if (uv_hot) {

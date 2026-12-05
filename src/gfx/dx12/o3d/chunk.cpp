@@ -310,6 +310,12 @@ void HelloO3dRenderer::set_chunk_render_phase(std::size_t chunk_index, WorldRend
     for (auto& b : chunk.alpha_nozwrite_batches) mark(b);
 }
 
+void HelloO3dRenderer::set_shadow_updates_paused(bool paused) {
+    if (!impl_) return;
+    if (impl_->shadow_paused && !paused) impl_->shadow_dir_dirty = true; // redraw all cascades once
+    impl_->shadow_paused = paused;
+}
+
 void HelloO3dRenderer::set_draw_shadow_decals(bool enabled) {
     if (impl_) scene_dirty(*impl_, "set_draw_shadow_decals");
     if (!impl_) return;

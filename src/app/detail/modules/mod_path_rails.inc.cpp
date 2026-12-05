@@ -1333,8 +1333,15 @@
                 if (!sco || (sco->paths.empty() &&
                              !(sco_path_edit.active && sco_path_edit.object_id == o.id)))
                     return;
+                const bool editing_paths = sco_path_edit.active && sco_path_edit.object_id == o.id;
                 const std::vector<sco::ScoPath>& live_paths =
-                    (sco_path_edit.active && sco_path_edit.object_id == o.id) ? sco_path_edit.paths : sco->paths;
+                    editing_paths ? sco_path_edit.paths : (sco->paths_raw.empty() ? sco->paths : sco->paths_raw);
+                // [crossing_heightdeformation]: the rail mesh is deformed like the crossing's .o3d (per vertex,
+                // onto the base mesh) instead of bending the path's gradients; not while editing the paths
+                std::optional<sco::CrossingHeightBaseMesh> xh_base;
+                if (!editing_paths && !sco->crossing_height_deformation_mesh.empty() && !sco->paths_raw.empty())
+                    xh_base = sco::load_crossing_height_base(
+                        sco::resolve_sco_o3d(sco->sco_path.parent_path(), sco->crossing_height_deformation_mesh));
                 if (live_paths.empty()) return;
                 bool abs_z = sco::skip_terrain_add(*sco);
                 const bool ground_layer = sco_ground_layer(o, *sco);
@@ -1370,6 +1377,10 @@
                     }
                     auto [verts, inds] = build_owner_path_geometry(mini, 0.f, 0.f);
                     for (auto& v : verts) {
+                        if (xh_base)
+                            if (const auto hit = sco::raycast_crossing_height(v.position[0], v.position[1], v.position[2],
+                                                                              sco::kCrossingHeightRayVertex, *xh_base))
+                                v.position[2] += hit->z;
                         DirectX::XMFLOAT3 w{};
                         DirectX::XMStoreFloat3(&w, xform_point(world_m, v.position[0], v.position[1], v.position[2]));
                         v.position[0] = w.x;
@@ -1399,9 +1410,14 @@
         for (const auto& o : edit_objects) {
             if (o.id != owner_id) continue;
             const auto sco = sco::load_sco(o.sco_path);
+            const bool editing_paths = sco_path_edit.active && sco_path_edit.object_id == o.id;
             const std::vector<sco::ScoPath>* live =
-                (sco_path_edit.active && sco_path_edit.object_id == o.id) ? &sco_path_edit.paths
-                                                                         : (sco ? &sco->paths : nullptr);
+                editing_paths ? &sco_path_edit.paths
+                              : (sco ? (sco->paths_raw.empty() ? &sco->paths : &sco->paths_raw) : nullptr);
+            std::optional<sco::CrossingHeightBaseMesh> xh_base;
+            if (!editing_paths && sco && !sco->crossing_height_deformation_mesh.empty() && !sco->paths_raw.empty())
+                xh_base = sco::load_crossing_height_base(
+                    sco::resolve_sco_o3d(sco->sco_path.parent_path(), sco->crossing_height_deformation_mesh));
             if (!live || static_cast<std::size_t>(pi) >= live->size()) return;
             const auto& path = (*live)[static_cast<std::size_t>(pi)];
             bool abs_z = sco && sco::skip_terrain_add(*sco);
@@ -1427,6 +1443,10 @@
             mini.length = (std::max)(0.05f, plen);
             auto [verts, inds] = build_owner_path_geometry(mini, 0.f, 0.f);
             for (auto& v : verts) {
+                if (xh_base)
+                    if (const auto hit = sco::raycast_crossing_height(v.position[0], v.position[1], v.position[2],
+                                                                      sco::kCrossingHeightRayVertex, *xh_base))
+                        v.position[2] += hit->z;
                 DirectX::XMFLOAT3 w{};
                 DirectX::XMStoreFloat3(&w, xform_point(world_m, v.position[0], v.position[1], v.position[2]));
                 v.position[0] = w.x;

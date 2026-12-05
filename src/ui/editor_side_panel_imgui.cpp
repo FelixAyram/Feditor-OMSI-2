@@ -190,6 +190,10 @@ void EditorSidePanel::imgui_merge_pending(const EditorSidePanelState& ev) {
     merge_flag(pending_.cancel_group_marquee, ev.cancel_group_marquee);
     merge_flag(pending_.save_selection_preset, ev.save_selection_preset);
     if (ev.spawn_preset_index >= 0) pending_.spawn_preset_index = ev.spawn_preset_index;
+    if (!ev.fav_place_path.empty()) {
+        pending_.fav_place_path = ev.fav_place_path;
+        pending_.fav_place_spline = ev.fav_place_spline;
+    }
     merge_flag(pending_.sli_bake_pick, ev.sli_bake_pick);
     merge_flag(pending_.enter_mesh_edit, ev.enter_mesh_edit);
     merge_flag(pending_.edit_o3d_file, ev.edit_o3d_file);

@@ -337,9 +337,15 @@
                                 mesh_loopcut_apply();
                             else if (mesh_edit.knife_on)
                                 mesh_knife_click(static_cast<float>(lmb_down_x), static_cast<float>(lmb_down_y), fw, fh);
-                            else if (!mesh_edit.circle_sel)
-                                handle_mesh_click(static_cast<float>(lmb_down_x), static_cast<float>(lmb_down_y), fw,
-                                                  fh, wvp_m, shift_m, ctrl_m);
+                            else if (!mesh_edit.circle_sel) {
+                                // Alt+click: loop select (Blender); Shift+Alt extends
+                                const bool alt_m = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+                                if (!(alt_m && mesh_loop_select_click(static_cast<float>(lmb_down_x),
+                                                                      static_cast<float>(lmb_down_y), fw, fh, wvp_m,
+                                                                      shift_m)))
+                                    handle_mesh_click(static_cast<float>(lmb_down_x), static_cast<float>(lmb_down_y), fw,
+                                                      fh, wvp_m, shift_m, ctrl_m);
+                            }
                         }
                     } else if (sco_path_edit.active &&
                                (sco_path_edit.moving || sco_path_edit.rotating || sco_path_edit.following ||
@@ -817,6 +823,7 @@
                              edit_mode == EditMode::SplineFollow ||
                              grabbing || !fill_temp_ids.empty() || !node_starter_ids.empty())) {
                             auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
+                            if (edit_mode != EditMode::GrabHeight) end_in_mesh_apply(s);
                             log::info("[chain_dbg] PLACE begin id=" + std::to_string(s.id) +
                                       " prev=" + std::to_string(s.prev_id) +
                                       " next=" + std::to_string(s.next_id) +
@@ -981,9 +988,14 @@
                                 else if (mesh_edit.knife_on)
                                     mesh_knife_click(static_cast<float>(lmb_down_x), static_cast<float>(lmb_down_y), fw,
                                                      fh);
-                                else if (!mesh_edit.circle_sel)
-                                    handle_mesh_click(static_cast<float>(lmb_down_x), static_cast<float>(lmb_down_y), fw,
-                                                      fh, wvp_pick, shift_held, ctrl_held);
+                                else if (!mesh_edit.circle_sel) {
+                                    const bool alt_m = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+                                    if (!(alt_m && mesh_loop_select_click(static_cast<float>(lmb_down_x),
+                                                                          static_cast<float>(lmb_down_y), fw, fh,
+                                                                          wvp_pick, shift_held)))
+                                        handle_mesh_click(static_cast<float>(lmb_down_x), static_cast<float>(lmb_down_y),
+                                                          fw, fh, wvp_pick, shift_held, ctrl_held);
+                                }
                             }
                         } else {
                         bool sco_path_click = false;
@@ -1781,7 +1793,9 @@
                         hover_path_rail = pick_path_rail(mx, my, fw, fh, wvp_pick, true);
                         if (hover_path_rail >= 0 && hand_cursor) glfwSetCursor(window, hand_cursor);
                     } else if (edit_mode == EditMode::AttachPickSpline ||
-                               (ev.tool == ui::EditorTool::Spline && edit_mode != EditMode::Mesh)) {
+                               (ev.tool == ui::EditorTool::Spline && edit_mode != EditMode::Mesh &&
+                                !autofill_path_mode)) {
+                        // (AA path autofill: only path ends hover - no spline / node hover)
                         // Attach-to-spline must hover real [spline]/[spline_h], not SCO attachments.
                         if (!cam_drag)
                             hover_spline = pick_spline_index(mx, my, fw, fh, wvp_pick);
@@ -1804,7 +1818,7 @@
                     // Tile / Object / Spline tools must not highlight or click paths.
                 }
                 if (!cam_drag && ev.tool == ui::EditorTool::Spline && !sco_path_edit.active &&
-                    edit_mode != EditMode::Mesh)
+                    edit_mode != EditMode::Mesh && !autofill_path_mode)
                     endpeg_spline = pick_spline_index(mx, my, fw, fh, wvp_pick);
                 if (autofill_path_mode) {
                     autofill_hover_path_marker =
@@ -1854,10 +1868,9 @@
                 if (!spline_tab && !path_aa) {
                     show = false;
                 } else if (mk.is_path) {
-                    show = show_path_ends || autofill_path_mode || path_aa ||
-                           (hover_spline_id >= 0 && mk.owner_id == hover_spline_id) ||
-                           (selected_spline_id >= 0 && mk.owner_id == selected_spline_id) ||
-                           (sco_path_edit.active && mk.from_object && mk.owner_id == sco_path_edit.object_id);
+                    // No path balls: in AA the end of the path rail itself lights up (drawn in the ImGui pass,
+                    // "AA rail end highlight"); outside AA path ends are never highlighted.
+                    show = false;
                 } else if (mk.from_object) {
                     show = path_aa && mk.owner_id == sco_path_edit.object_id;
                 } else {
@@ -3199,8 +3212,10 @@
                 // editor can also hide them for a cleaner rail-only view.
                 const bool hide_sco_nodes = (sco_path_edit.active && panel.imgui_state().sco_path_hide_nodes) ||
                                             panel.imgui_state().hide_nodes; // Vista > Ocultar nodos
+                // AA path autofill: no spline nodes (only path ends hover / click)
                 const bool spline_tool =
-                    (ev.tool == ui::EditorTool::Spline || sco_path_edit.active) && !hide_sco_nodes;
+                    (ev.tool == ui::EditorTool::Spline || sco_path_edit.active) && !hide_sco_nodes &&
+                    !autofill_path_mode && !sco_path_edit.aa_mode;
                 // __try/SEH no usable aqui (C2712 con objetos C++). Collect endurecido + logs.
                 if (spline_tool) try {
                     const int hover_idx = pick_spline_index(mx, my, fw, fh, wvp_h);
@@ -3335,9 +3350,65 @@
                 }
                 // Sin highlight de arista/body: el nodo es solo la bola.
             }
+            // ---- AA rail end highlight: the end of the path rail under the mouse lights up (yellow), the picked
+            // start A in red, fading along the rail over 0.1 .. 1 m. Only in AA path autofill, never otherwise.
+            if (autofill_path_mode || sco_path_edit.aa_mode) {
+                float amx = 0.f, amy = 0.f, afw = 1.f, afh = 1.f;
+                input::cursor_to_framebuffer(window, amx, amy, afw, afh);
+                float awvp[16]{};
+                camera.build_world_view_proj((afw > 0.f && afh > 0.f) ? afw / afh : 16.f / 9.f, awvp);
+                const ImGuiIO& aio = ImGui::GetIO();
+                const float ax_s = (afw > 1.f && aio.DisplaySize.x > 1.f) ? aio.DisplaySize.x / afw : 1.f;
+                const float ay_s = (afh > 1.f && aio.DisplaySize.y > 1.f) ? aio.DisplaySize.y / afh : 1.f;
+                const float fade_m = std::clamp(camera.radius * 0.02f, 0.1f, 1.f);
+                const float half_w = std::clamp(fade_m * 0.35f, 0.05f, 0.3f);
+                auto draw_end = [&](const PathEndpointPick& p, int r, int g, int b) {
+                    if (!p.valid) return;
+                    const float h = p.heading_deg * (3.14159265f / 180.f);
+                    // into the path: forward at its start, backwards at its end
+                    float dx = std::sin(h), dy = std::cos(h);
+                    if (!p.is_start) {
+                        dx = -dx;
+                        dy = -dy;
+                    }
+                    const float nx = dy, ny = -dx; // across the rail
+                    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+                    constexpr int kSteps = 10;
+                    for (int i = 0; i < kSteps; ++i) {
+                        const float t0 = fade_m * static_cast<float>(i) / kSteps;
+                        const float t1 = fade_m * static_cast<float>(i + 1) / kSteps;
+                        const float z = p.z + 0.04f;
+                        float s[4][2];
+                        const float pts[4][2] = {{p.x + dx * t0 + nx * half_w, p.y + dy * t0 + ny * half_w},
+                                                 {p.x + dx * t1 + nx * half_w, p.y + dy * t1 + ny * half_w},
+                                                 {p.x + dx * t1 - nx * half_w, p.y + dy * t1 - ny * half_w},
+                                                 {p.x + dx * t0 - nx * half_w, p.y + dy * t0 - ny * half_w}};
+                        bool ok = true;
+                        for (int k = 0; k < 4 && ok; ++k) {
+                            ok = world_xy_to_screen(pts[k][0], pts[k][1], z, afw, afh, awvp, s[k][0], s[k][1]);
+                            s[k][0] *= ax_s;
+                            s[k][1] *= ay_s;
+                        }
+                        if (!ok) continue;
+                        const int a = static_cast<int>(235.f * (1.f - static_cast<float>(i) / kSteps));
+                        dl->AddQuadFilled(ImVec2(s[0][0], s[0][1]), ImVec2(s[1][0], s[1][1]), ImVec2(s[2][0], s[2][1]),
+                                          ImVec2(s[3][0], s[3][1]), IM_COL32(r, g, b, a));
+                        if (i == 0)
+                            dl->AddLine(ImVec2(s[0][0], s[0][1]), ImVec2(s[3][0], s[3][1]), IM_COL32(r, g, b, 255), 3.f);
+                    }
+                };
+                const PathEndpointPick hov = pick_path_endpoint_near_mouse(amx, amy, afw, afh, awvp);
+                const bool hov_is_a = autofill_path_a.valid && hov.valid && hov.owner_id == autofill_path_a.owner_id &&
+                                      hov.path_index == autofill_path_a.path_index &&
+                                      hov.from_object == autofill_path_a.from_object &&
+                                      hov.is_start == autofill_path_a.is_start;
+                if (!hov_is_a) draw_end(hov, 255, 220, 60);
+                draw_end(autofill_path_a, 255, 45, 35);
+            }
             // ---- XYZ move gizmo (BeamNG-style): red X, green Y, blue Z arrows on the selected .sco / .sli.
             // Dragging an arrow edits the same X/Y/Z fields as the side panel (same undo, wireframe preview while
             // dragging, textured mesh applied automatically on release). Vista > Ayudas del editor > Flechas XYZ.
+            // Axes: world, or local = the object's / spline's own rotation (F8 or the panel button).
             {
                 auto _w_gz = main_watchdog.phase("imgui.xyz_gizmo");
                 static int s_gz_drag = -1; // axis being dragged: 0 X, 1 Y, 2 Z
@@ -3345,11 +3416,41 @@
                 static std::int32_t s_gz_id = 0;
                 static float s_gz_m0x = 0.f, s_gz_m0y = 0.f;
                 static float s_gz_ax = 0.f, s_gz_ay = 0.f; // framebuffer px per metre along the dragged axis
-                static float s_gz_v0 = 0.f, s_gz_last = 0.f;
+                static float s_gz_p0[3] = {0.f, 0.f, 0.f};  // X/Y/Z fields at the press
+                static float s_gz_dir[3] = {1.f, 0.f, 0.f}; // world direction of the dragged axis
+                static float s_gz_last = 0.f;
                 static bool s_gz_first = false;
                 int gz_hover = -1;
                 float gz_hover_ax = 0.f, gz_hover_ay = 0.f;
                 const ImGuiIO& gio = ImGui::GetIO();
+                auto& gst = panel.imgui_state();
+                {
+                    // F8: world <-> local axes (BeamNG mode keeps F8 for "follow surface")
+                    static bool s_f8_was = false;
+                    const bool f8 = glfwGetKey(window, GLFW_KEY_F8) == GLFW_PRESS;
+                    if (f8 && !s_f8_was && !bng_rt && !panel.keyboard_captured() && !gio.WantTextInput) {
+                        gst.xyz_gizmo_local = !gst.xyz_gizmo_local;
+                        panel.set_status(gst.xyz_gizmo_local ? "Flechas XYZ: ejes locales (rotacion del objeto)  F8"
+                                                             : "Flechas XYZ: ejes del mundo  F8");
+                        ui::EditorSidePanelState e{};
+                        e.save_ui_settings = true;
+                        panel.imgui_merge_pending(e);
+                    }
+                    s_f8_was = f8;
+                }
+                // Shift+R: move arrows <-> rotation rings (objects: yaw/pitch/bank, splines: rot/grad/cant)
+                static bool gz_rot_mode = false;
+                {
+                    static bool s_sr_was = false;
+                    const bool sr = editor_keys_live && (GetAsyncKeyState('R') & 0x8000) != 0 &&
+                                    (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0 && (GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0;
+                    if (sr && !s_sr_was && edit_mode != EditMode::Mesh && !panel.keyboard_captured() && !gio.WantTextInput &&
+                        gst.xyz_gizmo) {
+                        gz_rot_mode = !gz_rot_mode;
+                        panel.set_status(gz_rot_mode ? "Gizmo: anillos de rotacion (Shift+R)" : "Gizmo: flechas XYZ (Shift+R)");
+                    }
+                    s_sr_was = sr;
+                }
                 float gmx = 0.f, gmy = 0.f, gfw = 1.f, gfh = 1.f;
                 input::cursor_to_framebuffer(window, gmx, gmy, gfw, gfh);
                 const float g_to_x = (gfw > 1.f && gio.DisplaySize.x > 1.f) ? gio.DisplaySize.x / gfw : 1.f;
@@ -3369,16 +3470,34 @@
                                     static_cast<std::size_t>(selected_object) < edit_objects.size() && gob.valid &&
                                     gob.id == edit_objects[static_cast<std::size_t>(selected_object)].id &&
                                     gob.attach_kind == ui::EditorObjectProps::AttachKind::None;
-                bool gz_on = panel.imgui_state().xyz_gizmo && single_sel && (calm || s_gz_drag >= 0) &&
-                             (spl_ok || obj_ok);
+                bool gz_on = gst.xyz_gizmo && single_sel && (calm || s_gz_drag >= 0) && (spl_ok || obj_ok);
                 if (gz_on && s_gz_drag >= 0 && (s_gz_spline != spl_ok || s_gz_id != (spl_ok ? gsp.id : gob.id)))
                     gz_on = false; // selection changed mid-drag
                 float ox = 0.f, oy = 0.f, oz = 0.f;
+                float axd[3][3] = {{1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f, 1.f}};
+                const bool local = gst.xyz_gizmo_local;
                 if (gz_on && spl_ok) {
                     const auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
                     ox = s.position.x;
                     oy = s.position.y;
                     oz = s.position.z;
+                    if (local) {
+                        // Y = along the spline at its start, X = to its right, Z = up
+                        const auto e0 = spline::evaluate_spline(s, 0.f);
+                        const auto e1 = spline::evaluate_spline(s, (std::min)(0.5f, (std::max)(0.01f, s.length)));
+                        float fx = e1.x - e0.x, fy = e1.y - e0.y;
+                        const float fl = std::hypot(fx, fy);
+                        if (fl > 1e-5f) {
+                            fx /= fl;
+                            fy /= fl;
+                            axd[1][0] = fx;
+                            axd[1][1] = fy;
+                            axd[1][2] = 0.f;
+                            axd[0][0] = fy;
+                            axd[0][1] = -fx;
+                            axd[0][2] = 0.f;
+                        }
+                    }
                 } else if (gz_on) {
                     const auto& o = edit_objects[static_cast<std::size_t>(selected_object)];
                     bool abs_z = false;
@@ -3386,9 +3505,304 @@
                     ox = o.position.x;
                     oy = o.position.y;
                     oz = o.position.z + (abs_z ? 0.f : sample_terrain_editor_xy(o.position.x, o.position.y));
+                    if (local) {
+                        // the object's own axes: rows of its rotation (yaw / pitch / bank), as the scene draws it
+                        const XMMATRIX R = sco_object_base_matrix(o, 0.f, 0.f, 0.f);
+                        for (int i = 0; i < 3; ++i) {
+                            XMFLOAT3 a{};
+                            XMStoreFloat3(&a, XMVector3Normalize(XMVector3TransformNormal(
+                                                  XMVectorSet(i == 0 ? 1.f : 0.f, i == 1 ? 1.f : 0.f, i == 2 ? 1.f : 0.f, 0.f), R)));
+                            if (std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z)) {
+                                axd[i][0] = a.x;
+                                axd[i][1] = a.y;
+                                axd[i][2] = a.z;
+                            }
+                        }
+                    }
                 }
                 if (gz_on && !(std::isfinite(ox) && std::isfinite(oy) && std::isfinite(oz))) gz_on = false;
 
+                if (gz_rot_mode) {
+                    // ---- rotation rings (Shift+R). Objects: yaw (blue, around its up axis), pitch (red, around its
+                    // X), bank (green, around its Y). Splines: heading ring at the start, and at each end a pitch
+                    // ring (gradient 0 / 1) and a roll ring (cant 0 / 1). Drag along a ring to turn it.
+                    struct Ring {
+                        float c[3];
+                        float n[3], u[3], v[3];
+                        float r_m;
+                        ImU32 col;
+                        int prop; // 0 rot/yaw 1 pitch 2 bank | 10 rot 11 grad0 12 cant0 13 grad1 14 cant1
+                        const char* label;
+                    };
+                    std::vector<Ring> rings;
+                    auto norm3 = [](float* a) {
+                        const float l = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+                        if (l > 1e-9f) {
+                            a[0] /= l;
+                            a[1] /= l;
+                            a[2] /= l;
+                        }
+                    };
+                    auto make_ring = [&](const float* c, const float* n, float r_m, ImU32 col, int prop, const char* lab) {
+                        Ring rg{};
+                        for (int k = 0; k < 3; ++k) {
+                            rg.c[k] = c[k];
+                            rg.n[k] = n[k];
+                        }
+                        norm3(rg.n);
+                        // in-plane basis
+                        float t[3] = {0.f, 0.f, 1.f};
+                        if (std::fabs(rg.n[2]) > 0.9f) {
+                            t[0] = 1.f;
+                            t[2] = 0.f;
+                        }
+                        rg.u[0] = rg.n[1] * t[2] - rg.n[2] * t[1];
+                        rg.u[1] = rg.n[2] * t[0] - rg.n[0] * t[2];
+                        rg.u[2] = rg.n[0] * t[1] - rg.n[1] * t[0];
+                        norm3(rg.u);
+                        rg.v[0] = rg.n[1] * rg.u[2] - rg.n[2] * rg.u[1];
+                        rg.v[1] = rg.n[2] * rg.u[0] - rg.n[0] * rg.u[2];
+                        rg.v[2] = rg.n[0] * rg.u[1] - rg.n[1] * rg.u[0];
+                        rg.r_m = r_m;
+                        rg.col = col;
+                        rg.prop = prop;
+                        rg.label = lab;
+                        rings.push_back(rg);
+                    };
+                    // metres for ~N px at a world point
+                    auto px_to_m = [&](float x, float y, float z, float px) -> float {
+                        float sx0, sy0, best = 0.f;
+                        if (!world_xy_to_screen(x, y, z, gfw, gfh, gwvp, sx0, sy0)) return 1.f;
+                        for (int i = 0; i < 3; ++i) {
+                            float ux, uy;
+                            if (world_xy_to_screen(x + (i == 0 ? 1.f : 0.f), y + (i == 1 ? 1.f : 0.f),
+                                                   z + (i == 2 ? 1.f : 0.f), gfw, gfh, gwvp, ux, uy))
+                                best = (std::max)(best, std::hypot(ux - sx0, uy - sy0));
+                        }
+                        return best > 1e-3f ? px / best : 1.f;
+                    };
+                    const float ring_px = (std::max)(70.f, gfh * 0.07f);
+                    if (spl_ok) {
+                        const auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
+                        auto frame_at = [&](float t, float* p, float* f, float* r) {
+                            const auto e0 = spline::evaluate_spline(s, t);
+                            const float dt = (std::min)(0.5f, (std::max)(0.01f, s.length * 0.25f));
+                            const float ta = t + dt <= s.length ? t : t - dt;
+                            const auto ea = spline::evaluate_spline(s, ta);
+                            const auto eb = spline::evaluate_spline(s, ta + dt);
+                            p[0] = e0.x;
+                            p[1] = e0.y;
+                            p[2] = e0.z;
+                            f[0] = eb.x - ea.x;
+                            f[1] = eb.y - ea.y;
+                            f[2] = 0.f;
+                            norm3(f);
+                            r[0] = f[1];
+                            r[1] = -f[0];
+                            r[2] = 0.f;
+                        };
+                        float p0[3], f0[3], r0[3], p1[3], f1[3], r1[3];
+                        frame_at(0.f, p0, f0, r0);
+                        frame_at(s.length, p1, f1, r1);
+                        const float up[3] = {0.f, 0.f, 1.f};
+                        const float m0 = px_to_m(p0[0], p0[1], p0[2], ring_px);
+                        const float m1 = px_to_m(p1[0], p1[1], p1[2], ring_px * 0.75f);
+                        make_ring(p0, up, m0, IM_COL32(60, 120, 255, 255), 10, "Rot");
+                        make_ring(p0, r0, m0 * 0.8f, IM_COL32(235, 55, 55, 255), 11, "Grad0");
+                        make_ring(p0, f0, m0 * 0.62f, IM_COL32(70, 205, 70, 255), 12, "Cant0");
+                        make_ring(p1, r1, m1, IM_COL32(235, 55, 55, 255), 13, "Grad1");
+                        make_ring(p1, f1, m1 * 0.78f, IM_COL32(70, 205, 70, 255), 14, "Cant1");
+                    } else {
+                        // the object's own axes (always local for rotation)
+                        const auto& o = edit_objects[static_cast<std::size_t>(selected_object)];
+                        const XMMATRIX R = sco_object_base_matrix(o, 0.f, 0.f, 0.f);
+                        float ax[3][3];
+                        for (int i = 0; i < 3; ++i) {
+                            XMFLOAT3 a{};
+                            XMStoreFloat3(&a, XMVector3Normalize(XMVector3TransformNormal(
+                                                  XMVectorSet(i == 0 ? 1.f : 0.f, i == 1 ? 1.f : 0.f, i == 2 ? 1.f : 0.f, 0.f), R)));
+                            ax[i][0] = a.x;
+                            ax[i][1] = a.y;
+                            ax[i][2] = a.z;
+                        }
+                        const float c[3] = {ox, oy, oz};
+                        const float m = px_to_m(ox, oy, oz, ring_px);
+                        make_ring(c, ax[2], m, IM_COL32(60, 120, 255, 255), 0, "Yaw");
+                        make_ring(c, ax[0], m * 0.86f, IM_COL32(235, 55, 55, 255), 1, "Pitch");
+                        make_ring(c, ax[1], m * 0.72f, IM_COL32(70, 205, 70, 255), 2, "Bank");
+                    }
+                    // projected polylines
+                    constexpr int kSeg = 56;
+                    std::vector<std::array<ImVec2, kSeg + 1>> poly(rings.size());
+                    std::vector<std::array<bool, kSeg + 1>> pok(rings.size());
+                    std::vector<ImVec2> ctr(rings.size());
+                    for (std::size_t ri = 0; ri < rings.size(); ++ri) {
+                        const auto& rg = rings[ri];
+                        float cx_, cy_;
+                        ctr[ri] = world_xy_to_screen(rg.c[0], rg.c[1], rg.c[2], gfw, gfh, gwvp, cx_, cy_) ? ImVec2(cx_, cy_)
+                                                                                                         : ImVec2(-1e6f, -1e6f);
+                        for (int k = 0; k <= kSeg; ++k) {
+                            const float th = 6.2831853f * static_cast<float>(k) / kSeg;
+                            const float cs = std::cos(th) * rg.r_m, sn = std::sin(th) * rg.r_m;
+                            float sx, sy;
+                            pok[ri][static_cast<std::size_t>(k)] = world_xy_to_screen(
+                                rg.c[0] + rg.u[0] * cs + rg.v[0] * sn, rg.c[1] + rg.u[1] * cs + rg.v[1] * sn,
+                                rg.c[2] + rg.u[2] * cs + rg.v[2] * sn, gfw, gfh, gwvp, sx, sy);
+                            poly[ri][static_cast<std::size_t>(k)] = ImVec2(sx, sy);
+                        }
+                    }
+                    static int s_rg_drag = -1;
+                    static int s_rg_prop = -1;
+                    static float s_rg_a0 = 0.f, s_rg_sign = 1.f, s_rg_k = 1.f;
+                    static float s_rg_p0 = 0.f;
+                    static ImVec2 s_rg_c{};
+                    static bool s_rg_first = false;
+                    static bool s_rg_spline = false;
+                    int hov = -1;
+                    if (s_rg_drag < 0 && !gio.WantCaptureMouse) {
+                        float best = 9.f * 9.f;
+                        for (std::size_t ri = 0; ri < rings.size(); ++ri)
+                            for (int k = 0; k < kSeg; ++k) {
+                                if (!pok[ri][static_cast<std::size_t>(k)] || !pok[ri][static_cast<std::size_t>(k + 1)]) continue;
+                                const ImVec2 a = poly[ri][static_cast<std::size_t>(k)], b = poly[ri][static_cast<std::size_t>(k + 1)];
+                                const float dx = b.x - a.x, dy = b.y - a.y, ll = dx * dx + dy * dy;
+                                float t = ll > 1e-6f ? ((gmx - a.x) * dx + (gmy - a.y) * dy) / ll : 0.f;
+                                t = (std::clamp)(t, 0.f, 1.f);
+                                const float qx = a.x + dx * t - gmx, qy = a.y + dy * t - gmy, d2 = qx * qx + qy * qy;
+                                if (d2 < best) {
+                                    best = d2;
+                                    hov = static_cast<int>(ri);
+                                }
+                            }
+                        if (hov >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                            if (spl_ok)
+                                show_spline_at(static_cast<std::size_t>(selected_spline));
+                            else
+                                show_object_at(static_cast<std::size_t>(selected_object));
+                            const auto& rg = rings[static_cast<std::size_t>(hov)];
+                            s_rg_drag = hov;
+                            s_rg_prop = rg.prop;
+                            s_rg_spline = spl_ok;
+                            s_rg_c = ctr[static_cast<std::size_t>(hov)];
+                            s_rg_a0 = std::atan2(gmy - s_rg_c.y, gmx - s_rg_c.x);
+                            float ex = 0.f, ey = 0.f, ez = 0.f;
+                            camera.eye_position(ex, ey, ez);
+                            s_rg_sign = (rg.n[0] * (ex - rg.c[0]) + rg.n[1] * (ey - rg.c[1]) + rg.n[2] * (ez - rg.c[2])) >= 0.f
+                                            ? 1.f
+                                            : -1.f;
+                            s_rg_k = 1.f;
+                            switch (rg.prop) {
+                            case 0: s_rg_p0 = gob.rot; break;
+                            case 1: s_rg_p0 = gob.pitch; break;
+                            case 2: s_rg_p0 = gob.bank; break;
+                            case 10: s_rg_p0 = gsp.rot; break;
+                            case 11: s_rg_p0 = std::atan(gsp.start_grad * 0.01f); break;
+                            case 12: s_rg_p0 = std::atan(gsp.cant_start * 0.01f); break;
+                            case 13: s_rg_p0 = std::atan(gsp.end_grad * 0.01f); break;
+                            default: s_rg_p0 = std::atan(gsp.cant_end * 0.01f); break;
+                            }
+                            if (rg.prop <= 2) {
+                                // world degrees one prop degree turns around this ring (yaw/pitch/bank conventions)
+                                const auto& o = edit_objects[static_cast<std::size_t>(selected_object)];
+                                map::MapObjectInst t = o;
+                                if (rg.prop == 0) t.rotation_deg.x += 1.f;
+                                else if (rg.prop == 1) t.rotation_deg.y += 1.f;
+                                else t.rotation_deg.z += 1.f;
+                                auto axis_of = [&](const map::MapObjectInst& m, int i) {
+                                    XMFLOAT3 a{};
+                                    XMStoreFloat3(&a, XMVector3TransformNormal(
+                                                          XMVectorSet(i == 0 ? 1.f : 0.f, i == 1 ? 1.f : 0.f, i == 2 ? 1.f : 0.f, 0.f),
+                                                          sco_object_base_matrix(m, 0.f, 0.f, 0.f)));
+                                    return a;
+                                };
+                                const int vtest = rg.prop == 0 ? 0 : (rg.prop == 1 ? 2 : 0); // yaw: X, pitch: Z, bank: X
+                                const XMFLOAT3 a0 = axis_of(o, vtest), a1 = axis_of(t, vtest);
+                                const float cx_ = a0.y * a1.z - a0.z * a1.y, cy_ = a0.z * a1.x - a0.x * a1.z,
+                                            cz_ = a0.x * a1.y - a0.y * a1.x;
+                                const float sn = cx_ * rg.n[0] + cy_ * rg.n[1] + cz_ * rg.n[2];
+                                const float cs = a0.x * a1.x + a0.y * a1.y + a0.z * a1.z;
+                                const float k = std::atan2(sn, cs) * (180.f / 3.14159265f);
+                                s_rg_k = std::fabs(k) > 0.05f ? k : 1.f;
+                                panel.arm_object_edit_undo();
+                            } else {
+                                panel.arm_spline_grad_undo();
+                            }
+                            s_rg_first = true;
+                        }
+                    }
+                    if (s_rg_drag >= 0) {
+                        const bool held = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+                        const bool ending = !gz_on || !held || s_rg_spline != spl_ok;
+                        float da = std::atan2(gmy - s_rg_c.y, gmx - s_rg_c.x) - s_rg_a0;
+                        while (da > 3.14159265f) da -= 6.2831853f;
+                        while (da < -3.14159265f) da += 6.2831853f;
+                        float th = -da * s_rg_sign; // radians around the ring normal (right hand)
+                        if (gio.KeyCtrl) th = std::round(th / (3.14159265f / 36.f)) * (3.14159265f / 36.f); // 5 deg steps
+                        if (gio.KeyShift) th *= 0.2f;
+                        const float thd = th * (180.f / 3.14159265f);
+                        char tip[64]{};
+                        if (gz_on) {
+                            const int p = s_rg_prop;
+                            if (p <= 2) {
+                                const float v = s_rg_p0 + thd / s_rg_k;
+                                if (p == 0) gob.rot = v;
+                                else if (p == 1) gob.pitch = v;
+                                else gob.bank = v;
+                                std::snprintf(tip, sizeof(tip), "%s %.2f deg", p == 0 ? "Yaw" : p == 1 ? "Pitch" : "Bank", v);
+                                ui::EditorSidePanelState e{};
+                                e.apply_object = true;
+                                panel.imgui_merge_pending(e);
+                            } else {
+                                const float lim = 1.5f; // ~86 deg
+                                if (p == 10) {
+                                    gsp.rot = s_rg_p0 - thd; // heading turns clockwise seen from above
+                                    std::snprintf(tip, sizeof(tip), "Rot %.2f deg", gsp.rot);
+                                } else {
+                                    const float ang = (std::clamp)(s_rg_p0 + th, -lim, lim);
+                                    const float val = (std::clamp)(std::tan(ang) * 100.f, -100.f, 100.f);
+                                    if (p == 11) gsp.start_grad = val;
+                                    else if (p == 12) gsp.cant_start = val;
+                                    else if (p == 13) gsp.end_grad = val;
+                                    else gsp.cant_end = val;
+                                    std::snprintf(tip, sizeof(tip), "%s %.2f %%",
+                                                  p == 11 ? "Grad0" : p == 12 ? "Cant0" : p == 13 ? "Grad1" : "Cant1", val);
+                                }
+                                ui::EditorSidePanelState e{};
+                                e.spline_edit = gsp;
+                                e.spline_edit.valid = true;
+                                e.undo_before_spline = s_rg_first;
+                                if (ending) e.spline_grad_preview_end = true;
+                                else e.spline_grad_preview = true;
+                                panel.imgui_merge_pending(e);
+                            }
+                            s_rg_first = false;
+                            if (!ending)
+                                if (ImDrawList* fg = ImGui::GetForegroundDrawList())
+                                    fg->AddText(ImVec2(gmx * g_to_x + 16.f, gmy * g_to_y + 8.f), IM_COL32(255, 255, 255, 235), tip);
+                        }
+                        if (ending) s_rg_drag = -1;
+                    }
+                    xyz_gizmo_hot = gz_on && (hov >= 0 || s_rg_drag >= 0);
+                    if (gz_on) {
+                        if (ImDrawList* dl = ImGui::GetBackgroundDrawList()) {
+                            for (std::size_t ri = 0; ri < rings.size(); ++ri) {
+                                const bool hot = static_cast<int>(ri) == s_rg_drag || (s_rg_drag < 0 && static_cast<int>(ri) == hov);
+                                const ImU32 col = hot ? IM_COL32(255, 230, 70, 255) : rings[ri].col;
+                                for (int k = 0; k < kSeg; ++k) {
+                                    if (!pok[ri][static_cast<std::size_t>(k)] || !pok[ri][static_cast<std::size_t>(k + 1)]) continue;
+                                    const ImVec2 a(poly[ri][static_cast<std::size_t>(k)].x * g_to_x, poly[ri][static_cast<std::size_t>(k)].y * g_to_y);
+                                    const ImVec2 b(poly[ri][static_cast<std::size_t>(k + 1)].x * g_to_x,
+                                                   poly[ri][static_cast<std::size_t>(k + 1)].y * g_to_y);
+                                    dl->AddLine(a, b, IM_COL32(0, 0, 0, 120), hot ? 5.f : 4.f);
+                                    dl->AddLine(a, b, col, hot ? 3.f : 2.f);
+                                }
+                                if (pok[ri][kSeg / 8])
+                                    dl->AddText(ImVec2(poly[ri][kSeg / 8].x * g_to_x + 4.f, poly[ri][kSeg / 8].y * g_to_y - 14.f), col,
+                                                rings[ri].label);
+                            }
+                        }
+                    }
+                } else {
                 float a_sx = 0.f, a_sy = 0.f;
                 float b_sx[3]{}, b_sy[3]{};
                 bool b_ok[3]{};
@@ -3397,16 +3811,14 @@
                     float px_per_m = 0.f;
                     for (int i = 0; i < 3; ++i) {
                         float ux = 0.f, uy = 0.f;
-                        if (world_xy_to_screen(ox + (i == 0 ? 1.f : 0.f), oy + (i == 1 ? 1.f : 0.f),
-                                               oz + (i == 2 ? 1.f : 0.f), gfw, gfh, gwvp, ux, uy))
+                        if (world_xy_to_screen(ox + axd[i][0], oy + axd[i][1], oz + axd[i][2], gfw, gfh, gwvp, ux, uy))
                             px_per_m = (std::max)(px_per_m, std::hypot(ux - a_sx, uy - a_sy));
                     }
                     if (px_per_m > 1.e-3f) {
                         const float len_m = (std::max)(90.f, gfh * 0.09f) / px_per_m;
                         for (int i = 0; i < 3; ++i)
-                            b_ok[i] = world_xy_to_screen(ox + (i == 0 ? len_m : 0.f), oy + (i == 1 ? len_m : 0.f),
-                                                         oz + (i == 2 ? len_m : 0.f), gfw, gfh, gwvp, b_sx[i],
-                                                         b_sy[i]);
+                            b_ok[i] = world_xy_to_screen(ox + axd[i][0] * len_m, oy + axd[i][1] * len_m,
+                                                         oz + axd[i][2] * len_m, gfw, gfh, gwvp, b_sx[i], b_sy[i]);
                         for (int i = 0; i < 3; ++i) {
                             if (!b_ok[i]) continue;
                             if (std::hypot(b_sx[i] - a_sx, b_sy[i] - a_sy) < 6.f) b_ok[i] = false; // axis toward eye
@@ -3432,6 +3844,13 @@
                                 }
                             }
                             if (gz_hover >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                                // Refresh the panel fields from the real object / spline first: the drag sends ALL
+                                // fields back (apply), and a stale panel (rotated with R in 3D, undo, chain edits)
+                                // used to overwrite the rotation / skew / length with old values.
+                                if (spl_ok)
+                                    show_spline_at(static_cast<std::size_t>(selected_spline));
+                                else
+                                    show_object_at(static_cast<std::size_t>(selected_object));
                                 s_gz_drag = gz_hover;
                                 s_gz_spline = spl_ok;
                                 s_gz_id = spl_ok ? gsp.id : gob.id;
@@ -3439,9 +3858,16 @@
                                 s_gz_m0y = gmy;
                                 s_gz_ax = gz_hover_ax;
                                 s_gz_ay = gz_hover_ay;
-                                float* v = spl_ok ? (gz_hover == 0 ? &gsp.x : gz_hover == 1 ? &gsp.y : &gsp.z)
-                                                  : (gz_hover == 0 ? &gob.x : gz_hover == 1 ? &gob.y : &gob.z);
-                                s_gz_v0 = *v;
+                                for (int k = 0; k < 3; ++k) s_gz_dir[k] = axd[gz_hover][k];
+                                if (spl_ok) {
+                                    s_gz_p0[0] = gsp.x;
+                                    s_gz_p0[1] = gsp.y;
+                                    s_gz_p0[2] = gsp.z;
+                                } else {
+                                    s_gz_p0[0] = gob.x;
+                                    s_gz_p0[1] = gob.y;
+                                    s_gz_p0[2] = gob.z;
+                                }
                                 s_gz_last = 0.f;
                                 s_gz_first = true;
                                 if (spl_ok)
@@ -3465,9 +3891,11 @@
                     const bool changed = std::fabs(d - s_gz_last) > 1.e-5f;
                     const bool ending = !gz_on || !held;
                     if (gz_on && (changed || ending || s_gz_first)) {
+                        // only X / Y / Z change: every other field stays what the press read from the object
                         if (s_gz_spline) {
-                            float* v = s_gz_drag == 0 ? &gsp.x : s_gz_drag == 1 ? &gsp.y : &gsp.z;
-                            *v = s_gz_v0 + d;
+                            gsp.x = s_gz_p0[0] + s_gz_dir[0] * d;
+                            gsp.y = s_gz_p0[1] + s_gz_dir[1] * d;
+                            gsp.z = s_gz_p0[2] + s_gz_dir[2] * d;
                             ui::EditorSidePanelState e{};
                             e.spline_edit = gsp;
                             e.spline_edit.valid = true;
@@ -3478,8 +3906,9 @@
                                 e.spline_grad_preview = true;
                             panel.imgui_merge_pending(e);
                         } else {
-                            float* v = s_gz_drag == 0 ? &gob.x : s_gz_drag == 1 ? &gob.y : &gob.z;
-                            *v = s_gz_v0 + d;
+                            gob.x = s_gz_p0[0] + s_gz_dir[0] * d;
+                            gob.y = s_gz_p0[1] + s_gz_dir[1] * d;
+                            gob.z = s_gz_p0[2] + s_gz_dir[2] * d;
                             ui::EditorSidePanelState e{};
                             e.apply_object = true;
                             panel.imgui_merge_pending(e);
@@ -3489,8 +3918,8 @@
                     }
                     if (gz_on && !ending) {
                         static const char* kAx[3] = {"X", "Y", "Z"};
-                        char tip[48];
-                        std::snprintf(tip, sizeof(tip), "%s %+.3f m", kAx[s_gz_drag], d);
+                        char tip[64];
+                        std::snprintf(tip, sizeof(tip), "%s%s %+.3f m", kAx[s_gz_drag], local ? " local" : "", d);
                         if (ImDrawList* fg = ImGui::GetForegroundDrawList())
                             fg->AddText(ImVec2(gmx * g_to_x + 16.f, gmy * g_to_y + 8.f), IM_COL32(255, 255, 255, 235),
                                         tip);
@@ -3524,10 +3953,12 @@
                             dl->AddTriangle(b, w1, w2, IM_COL32(0, 0, 0, 160), 1.f);
                             dl->AddText(ImVec2(b.x + ux * 6.f - 4.f, b.y + uy * 6.f - 7.f), col, kLab[i]);
                         }
-                        dl->AddCircleFilled(a, 4.f, IM_COL32(255, 255, 255, 230), 12);
+                        dl->AddCircleFilled(a, 4.f, local ? IM_COL32(255, 200, 80, 240) : IM_COL32(255, 255, 255, 230), 12);
                         dl->AddCircle(a, 4.f, IM_COL32(0, 0, 0, 180), 12, 1.f);
+                        dl->AddText(ImVec2(a.x + 8.f, a.y + 6.f), IM_COL32(255, 255, 255, 170), local ? "local" : "mundo");
                     }
                 }
+                } // arrows (not rotation rings)
             }
             {
                 auto _w_panels = main_watchdog.phase("imgui.place_and_filter_ui");
@@ -4679,6 +5110,21 @@
                         return e && *e ? std::atoi(e) : -1;
                     }();
                     const bool shadows_on = s_shadow_env == 0 ? false : st.show_sun_shadows;
+                    {
+                        // moving one or more .sco / .sli (G / R / length / radius / follow, group move, Shift+S,
+                        // XYZ arrows, marquee paste): shadows are not recalculated until placed
+                        const bool moving_mode = edit_mode == EditMode::Grab || edit_mode == EditMode::GrabLength ||
+                                                 edit_mode == EditMode::GrabHeight || edit_mode == EditMode::Radius ||
+                                                 edit_mode == EditMode::Rotate || edit_mode == EditMode::SplineFollow ||
+                                                 edit_mode == EditMode::NewGrab || edit_mode == EditMode::NewFollow ||
+                                                 edit_mode == EditMode::NewScoFollow;
+                        const bool arrows_drag =
+                            xyz_gizmo_hot && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+                        const bool moving = moving_mode || group_grab_active || group_rotate_active ||
+                                            shift_s_move.active || arrows_drag ||
+                                            marquee.phase == MarqueePhase::Placing;
+                        renderer.set_shadow_updates_paused(moving);
+                    }
                     const std::uint32_t shadows_size =
                         s_shadow_env > 0 ? static_cast<std::uint32_t>(s_shadow_env) : st.shadow_map_size;
                     if (moon_str > sun_str) {

@@ -108,7 +108,7 @@ float crossing_height_delta(const float hit_z, const float ray_offset) {
     return ray_offset - (ray_offset - hit_z);
 }
 
-void adjust_path_grad_from_normal(float& grad_start, float& grad_end, float nx, float ny, float nz,
+[[maybe_unused]] void adjust_path_grad_from_normal(float& grad_start, float& grad_end, float nx, float ny, float nz,
                                   float heading_deg, bool at_end) {
     if (std::abs(nz) < 1.e-5f) return;
     const float rad = heading_deg * kDeg;
@@ -128,7 +128,7 @@ void adjust_path_grad_from_normal(float& grad_start, float& grad_end, float nx, 
     }
 }
 
-float path_end_heading_deg(const ScoPath& path, const float length) {
+[[maybe_unused]] float path_end_heading_deg(const ScoPath& path, const float length) {
     if (std::abs(path.radius) < 1.e-6f) return path.heading_deg;
     return path.heading_deg + (length / path.radius) * (180.f / kPi);
 }
@@ -282,17 +282,14 @@ CrossingPathDeformStats deform_sco_paths(SceneryObject& sco, const CrossingHeigh
         bool start_hit = false;
         if (const auto hit0 = raycast_crossing_height(path.x, path.y, orig_z, kCrossingHeightRayVertex, base)) {
             path.z = orig_z + crossing_height_delta(hit0->z, kCrossingHeightRayVertex);
-            adjust_path_grad_from_normal(path.grad_start, path.grad_end, hit0->nx, hit0->ny, hit0->nz,
-                                         path.heading_deg, false);
+            // (no gradient change: the slope adjustment added percent to the .sco's fractional gradients and
+            //  bent the paths into arches; the height delta below carries the end height)
             start_hit = true;
             ++stats.start_hits;
         }
 
-        const float end_heading = path_end_heading_deg(path, len);
         if (const auto hit1 = raycast_crossing_height(end_flat.x, end_flat.y, end_flat.z,
                                                       kCrossingHeightRayPathEnd, base)) {
-            adjust_path_grad_from_normal(path.grad_start, path.grad_end, hit1->nx, hit1->ny, hit1->nz, end_heading,
-                                         true);
             if (start_hit) {
                 const float deformed_end_z = end_flat.z + crossing_height_delta(hit1->z, kCrossingHeightRayPathEnd);
                 path.height_delta = deformed_end_z - path.z;

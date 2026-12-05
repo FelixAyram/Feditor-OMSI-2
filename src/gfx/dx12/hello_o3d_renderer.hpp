@@ -254,6 +254,9 @@ public:
                                 bool decal);
     // Map editor: skip OMSI shadow-decal pass (huge draw-call win for scenery).
     void set_draw_shadow_decals(bool enabled);
+    // Map editor: freeze the sun shadow cascades (no redraw) while objects are being moved; unfreezing redraws
+    // every cascade once. Thousands of selected objects moving made every frame redraw the shadow maps.
+    void set_shadow_updates_paused(bool paused);
     // Hover/select tint: amount 0..1, RGB target (default light yellow).
     void set_chunk_highlight(std::size_t chunk_index, float amount, float r = 1.f, float g = 0.95f,
                              float b = 0.55f);

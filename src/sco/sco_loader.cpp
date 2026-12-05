@@ -1156,6 +1156,7 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
               (!obj.crossing_height_deformation_mesh.empty()
                    ? (" crossing_h=" + obj.crossing_height_deformation_mesh)
                    : ""));
+    obj.paths_raw = obj.paths;
     apply_crossing_height_to_sco(obj);
     auto stored = std::make_unique<SceneryObject>(std::move(obj));
     const SceneryObject* ptr = stored.get();
