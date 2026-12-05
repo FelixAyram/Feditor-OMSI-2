@@ -134,6 +134,7 @@
     int bus_cam_pax_idx = 0;
     // mouse look kept as an offset from the camera's base direction (rides with the bus)
     float bus_cam_look_dth = 0.f, bus_cam_look_dph = 0.f, bus_cam_last_th = 0.f, bus_cam_last_ph = 0.f;
+    float bus_cam_zoom = 1.f; // cab view zoom (mouse wheel), times the camera's own field of view
     bool bus_f1_was = false;
     bool bus_f2_was = false;
     bool bus_f3_was = false;
@@ -181,9 +182,21 @@
     // which meshes it shows, where (relative to its body) and the paint on each [CTCTexture] slot - then removed.
     // Runs on the preview worker; the main thread brings openOMSI up while the picker is open.
     static std::atomic<bool> oo_preview_ok{false};
+    // a repaint's texture as OMSI finds it: the name in the .cti, else the same name with another extension
+    // (a .cti asks for "21/21.dds" while the pack ships 21.png)
+    static auto paint_file_alt = [](const std::filesystem::path& p) -> std::filesystem::path {
+        std::error_code ec;
+        if (std::filesystem::exists(p, ec)) return p;
+        for (const wchar_t* ext : {L".dds", L".png", L".bmp", L".tga", L".jpg"}) {
+            auto q = p;
+            q.replace_extension(ext);
+            if (std::filesystem::exists(q, ec)) return q;
+        }
+        return p;
+    };
     static std::mutex oo_preview_mu;
     ui::set_bus_preview_provider([](const std::filesystem::path& bus, const std::filesystem::path& cti,
-                                    std::vector<ui::BusPreviewMesh>& out) -> bool {
+                                    const std::string& label, std::vector<ui::BusPreviewMesh>& out) -> bool {
         if (!oo_preview_ok.load()) return false;
         std::lock_guard<std::mutex> lk(oo_preview_mu);
         const auto bu8 = bus.u8string();
@@ -277,10 +290,11 @@
             // paint: the chosen .cti on this part's [CTCTexture] slots, else openOMSI's (its first repaint)
             if (ctid && part) {
                 for (const auto& ci : ctid->items)
+                    if (label.empty() || ci.label == label) // (one repaint of the file: its items with that name)
                     for (const auto& ct : part->model.ctc_textures)
                         if (low(ct.var) == low(ci.texture_var) && !ci.texture_file.empty())
                             m.paint.emplace_back(low(std::filesystem::path(ct.file).filename().string()),
-                                                 cti.parent_path() / std::filesystem::path(ci.texture_file));
+                                                 paint_file_alt(cti.parent_path() / std::filesystem::path(ci.texture_file)));
             } else {
                 std::string pb(8192, '\0');
                 const std::size_t pn = oo_bus_paint(ob, i, pb.data(), pb.size());
@@ -641,7 +655,12 @@
         }
         // Same rule as world_height::get_height_above_all (TMapKachel_GetHeightAboveAll) over the
         // candidates only: highest spline profile under the point at or below z_hint.
-        float best = sample_terrain_editor_xy(ex, ey);
+        // Smoother than a plain "highest surface" (the bus bounced at the downhill joints and road edges):
+        //  - a point inside a spline's length wins over the few cm another spline is stretched past its end (the
+        //    upper spline's end, held flat past it, stood as a ledge over the next one going downhill);
+        //  - just past a road's edge the surface slopes down to the ground over 0.6 m instead of a cliff.
+        const float terrain = sample_terrain_editor_xy(ex, ey);
+        float best = terrain, best_in = -1.e9f, best_out = -1.e9f;
         for (const auto& c : *cands) {
             if (c.idx >= edit_splines.size()) continue; // (the list shrank since the candidates were found)
             const auto& sp = edit_splines[c.idx];
@@ -649,19 +668,41 @@
             if (std::fabs(sp.position.x - ex) > 80.f + sp.length || std::fabs(sp.position.y - ey) > 80.f + sp.length) continue; // (a long spline reaches far from its start: cars sank into the far part of every one over ~80 m)
             float along = 0.f, lat = 0.f;
             if (!spline::world_xy_to_spline_local(sp, ex, ey, along, lat)) continue;
-            float z_off = -1.e9f;
+            constexpr float kShoulder = 0.6f;
+            float z_off = -1.e9f, edge_off = -1.e9f, edge_d = 0.f;
             for (const auto& hp : c.def->height_profiles) {
                 const float lo = (std::min)(hp.left, hp.right);
                 const float hi = (std::max)(hp.left, hp.right);
-                if (lat < lo - 0.05f || lat > hi + 0.05f) continue;
                 const float span = hi - lo;
-                const float t = span > 1.e-5f ? (lat - hp.left) / (hp.right - hp.left + 1.e-8f) : 0.f;
-                z_off = (std::max)(z_off, hp.height + (hp.skew - hp.height) * std::clamp(t, 0.f, 1.f));
+                auto h_at = [&](float l) {
+                    const float t = span > 1.e-5f ? (l - hp.left) / (hp.right - hp.left + 1.e-8f) : 0.f;
+                    return hp.height + (hp.skew - hp.height) * std::clamp(t, 0.f, 1.f);
+                };
+                if (lat >= lo - 0.05f && lat <= hi + 0.05f) {
+                    z_off = (std::max)(z_off, h_at(lat));
+                } else {
+                    const float d = lat < lo ? lo - lat : lat - hi;
+                    if (d < kShoulder && h_at(lat < lo ? lo : hi) > edge_off) {
+                        edge_off = h_at(lat < lo ? lo : hi);
+                        edge_d = d;
+                    }
+                }
             }
-            if (z_off < -1.e8f) continue;
-            const auto samp = spline::evaluate_spline(sp, std::clamp(along, 0.f, (std::max)(sp.length, 0.01f)), 0.f, z_off);
-            if (samp.z > best && samp.z <= z_hint) best = samp.z;
+            float z = -1.e9f;
+            const float a = std::clamp(along, 0.f, (std::max)(sp.length, 0.01f));
+            if (z_off > -1.e8f) {
+                z = spline::evaluate_spline(sp, a, 0.f, z_off).z;
+            } else if (edge_off > -1.e8f) {
+                const float ez = spline::evaluate_spline(sp, a, 0.f, edge_off).z;
+                if (ez > terrain) z = ez + (terrain - ez) * (edge_d / kShoulder); // the shoulder down to the ground
+            }
+            if (z < -1.e8f || z > z_hint) continue;
+            const bool inside = along >= 0.f && along <= sp.length;
+            if (inside) best_in = (std::max)(best_in, z);
+            else best_out = (std::max)(best_out, z);
         }
+        if (best_in > -1.e8f) best = (std::max)(best, best_in);
+        else if (best_out > -1.e8f) best = (std::max)(best, best_out);
         return (std::max)(best, surface_height(ex, ey, z_hint));
     };
 
@@ -676,6 +717,7 @@
         bus_drive_active = false;
         camera.editor_nav = true;
         camera.orbit_target_locked = false;
+        camera.fov_y_rad = 0.25f * 3.14159265f; // the editor's own field of view again
         camera.reset_mouse();
         panel.set_status("OMSI bus: editor (Esc)");
         log::info("omsi bus exit drive");
@@ -745,13 +787,17 @@
         if (bus_cam_mode == 1 && drv.empty()) bus_cam_mode = 2;
         if (bus_cam_mode == 3 && pax.empty()) bus_cam_mode = drv.empty() ? 2 : 1;
 
-        // mouse look since the last frame becomes part of the offset
+        // mouse look since the last frame becomes part of the offset. In the cab it is a head turn (drag right =
+        // look right, as OMSI / openOMSI): the orbit control turns the eye around its target the other way round.
+        const bool cab = bus_cam_mode == 1 || bus_cam_mode == 3;
         if (bus_cam_need_snap) {
             bus_cam_look_dth = 0.f;
             bus_cam_look_dph = 0.f;
+            bus_cam_zoom = 1.f;
         } else {
-            bus_cam_look_dth += camera.theta - bus_cam_last_th;
-            bus_cam_look_dph += camera.phi - bus_cam_last_ph;
+            const float sgn = cab ? -1.f : 1.f;
+            bus_cam_look_dth += sgn * (camera.theta - bus_cam_last_th);
+            bus_cam_look_dph += sgn * (camera.phi - bus_cam_last_ph);
         }
         const auto set_angles = [&](float base_th, float base_ph) {
             camera.theta = base_th + bus_cam_look_dth;
@@ -768,18 +814,32 @@
             const auto& c = list[static_cast<std::size_t>(idx)];
             const float yaw = c.yaw_deg * 3.14159265f / 180.f, pitch = c.pitch_deg * 3.14159265f / 180.f;
             const auto f = dir_world(std::sin(yaw) * std::cos(pitch), std::cos(yaw) * std::cos(pitch), std::sin(pitch));
-            const auto eye = to_world(c.pos_x, c.pos_y, c.pos_z);
-            // eye on the camera point, target a few cm ahead: mouse look turns the head in place
+            // OMSI / openOMSI (camera_in_body): the camera point is the head's pivot, the eye sits `distance` (the 4th
+            // value of [add_camera_driver]) behind it along the view, and the camera has its own field of view
+            const auto pivot = to_world(c.pos_x, c.pos_y, c.pos_z);
+            set_angles(std::atan2(-f.y, -f.x), std::acos(std::clamp(-f.z, -1.f, 1.f)));
+            const float sph = std::sin(camera.phi), cph = std::cos(camera.phi);
+            const float vx = -sph * std::cos(camera.theta), vy = -sph * std::sin(camera.theta), vz = -cph; // the view now
+            const float back = (std::max)(0.f, c.rotation_centre_offset);
+            const float ex = pivot.x - vx * back, ey = pivot.y - vy * back, ez = pivot.z - vz * back;
             constexpr float kR = 0.05f;
             camera.radius = kR;
-            camera.target_x = eye.x + f.x * kR;
-            camera.target_y = eye.y + f.y * kR;
-            camera.target_z = eye.z + f.z * kR;
-            set_angles(std::atan2(-f.y, -f.x), std::acos(std::clamp(-f.z, -1.f, 1.f)));
+            camera.target_x = ex + vx * kR;
+            camera.target_y = ey + vy * kR;
+            camera.target_z = ez + vz * kR;
+            {
+                // the mouse wheel zooms the cab view (the field of view), Space / C put it back
+                const ImGuiIO& zio = ImGui::GetIO();
+                if (!zio.WantCaptureMouse && zio.MouseWheel != 0.f)
+                    bus_cam_zoom = (std::clamp)(bus_cam_zoom * std::pow(0.92f, zio.MouseWheel), 0.3f, 1.6f);
+                const float fov = (c.fov_deg > 5.f && c.fov_deg < 150.f ? c.fov_deg : 60.f) * 3.14159265f / 180.f;
+                camera.fov_y_rad = fov * bus_cam_zoom;
+            }
             bus_cam_need_snap = false;
             return;
         }
 
+        camera.fov_y_rad = 0.25f * 3.14159265f; // outside / map: the normal field of view
         if (bus_cam_mode == 4) {
             // map view (F4): a free camera put above and behind the bus once, then left where the player flies it
             if (bus_cam_need_snap) {
@@ -1088,9 +1148,10 @@
             }
             if (cti_pick.empty() && !b->model.cti_files.empty()) cti_pick = b->model.cti_files.front();
             if (!omsi_bus_paint_pick.empty()) {
-                const std::filesystem::path want = omsi::is_valid_utf8(omsi_bus_paint_pick)
-                                                       ? std::filesystem::path(omsi::utf8_to_wide(omsi_bus_paint_pick))
-                                                       : std::filesystem::path(omsi_bus_paint_pick);
+                const std::string pick_path = omsi_bus_paint_pick.substr(0, omsi_bus_paint_pick.find('\n'));
+                const std::filesystem::path want = omsi::is_valid_utf8(pick_path)
+                                                       ? std::filesystem::path(omsi::utf8_to_wide(pick_path))
+                                                       : std::filesystem::path(pick_path);
                 std::error_code pec;
                 if (std::filesystem::exists(want, pec)) cti_pick = want;
             }
@@ -1311,6 +1372,28 @@
                 }
                 // its paint scheme (oo_bus_paint): every slot showing a [CTCTexture] default takes the scheme's
                 // file - the body, its adverts and the window foils (the AGG300's VAN_A_trans.tga)
+                // the repaint picked in the bus picker ("<cti>\n<item name>"): its files replace openOMSI's first repaint
+                // on the [CTCTexture] slots it names (default texture name -> its file next to the .cti)
+                std::unordered_map<std::string, std::filesystem::path> pick_paint;
+                if (!omsi_bus_paint_pick.empty()) {
+                    const auto nl = omsi_bus_paint_pick.find('\n');
+                    const std::string pp = omsi_bus_paint_pick.substr(0, nl);
+                    const std::string plabel = nl == std::string::npos ? std::string() : omsi_bus_paint_pick.substr(nl + 1);
+                    const std::filesystem::path cpath = omsi::is_valid_utf8(pp) ? std::filesystem::path(omsi::utf8_to_wide(pp))
+                                                                                : std::filesystem::path(pp);
+                    if (const auto cd = omsi::cti::load_cti(cpath)) {
+                        auto lw = [](std::string s) {
+                            for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                            return s;
+                        };
+                        for (const auto& ci : cd->items)
+                            if ((plabel.empty() || ci.label == plabel) && !ci.texture_file.empty())
+                                for (const auto& ct : b->model.ctc_textures)
+                                    if (lw(ct.var) == lw(ci.texture_var))
+                                        pick_paint[lw(std::filesystem::path(ct.file).filename().string())] =
+                                            paint_file_alt(cpath.parent_path() / std::filesystem::path(ci.texture_file));
+                    }
+                }
                 auto add_paint = [&](std::size_t chunk, int oi, const std::filesystem::path& cfg_path) {
                     if (chunk == kNoChunk || oi < 0) return;
                     std::string pb(8192, '\0');
@@ -1331,6 +1414,12 @@
                         }
                         std::filesystem::path file = std::filesystem::u8path(line.substr(tab + 1));
                         if (file.is_relative()) file = cfg_path.parent_path().parent_path() / "Texture" / file;
+                        if (!pick_paint.empty()) {
+                            std::string dn = std::filesystem::u8path(line.substr(0, tab)).filename().string();
+                            for (char& c : dn) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                            if (const auto pit = pick_paint.find(dn); pit != pick_paint.end()) file = pit->second;
+                        }
+                        file = paint_file_alt(file); // (the .cti's .dds name when the pack ships a .png)
                         b->paint.emplace_back(chunk, std::move(key), std::move(file));
                     }
                 };

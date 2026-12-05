@@ -38,6 +38,7 @@ struct LunaCamera {
     float target_y = 0.f;
     float target_z = 0.f;
     bool z_up = true;
+    float fov_y_rad = 0.25f * 3.14159265f; // vertical field of view (a bus cab camera sets its own)
     // tt-viewer VIEW_MIRROR_X: top-down matches OMSI Editor.
     bool mirror_x = false;
     float ground_z = 0.f;

@@ -142,8 +142,9 @@ struct BusPreviewMesh {
     omsi::model_cfg::ModelCfgMeshEntry cfg;
     std::vector<std::pair<std::string, std::filesystem::path>> paint; // default texture (lower-case name) -> file
 };
+// cti + label: one repaint of a .cti (its [item]s named `label`; empty = every item of the file)
 using BusPreviewFn = std::function<bool(const std::filesystem::path& bus, const std::filesystem::path& cti,
-                                        std::vector<BusPreviewMesh>& out)>;
+                                        const std::string& label, std::vector<BusPreviewMesh>& out)>;
 void set_bus_preview_provider(BusPreviewFn fn);
 [[nodiscard]] bool bus_picker_open();
 // Once per frame (the panel build calls it): starts / draws the close animation of windows that went away.

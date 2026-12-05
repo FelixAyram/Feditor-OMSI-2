@@ -1087,6 +1087,7 @@ struct Preview3DItem {
     bool use_dh = false, mirror = false;
     bool bus = false;            // a .bus: its model.cfg meshes (outside view, primary LOD)
     std::filesystem::path paint; // .bus: the .cti repaint ([CTCTexture] slots), empty = standard
+    std::string paint_label;     // .bus: which repaint of that .cti (its [item] name; one file holds many)
 };
 
 struct P3DView {
@@ -1243,7 +1244,7 @@ private:
                 std::vector<BusPreviewMesh> pm;
                 bool got = false;
                 try {
-                    got = fn && fn(it.path, it.paint, pm) && !pm.empty();
+                    got = fn && fn(it.path, it.paint, it.paint_label, pm) && !pm.empty();
                 } catch (...) {
                     got = false;
                 }
@@ -1280,6 +1281,10 @@ private:
                                 }
                             if (tx < 0) tx = load_tex(m.o3d, mm.texture, it.path, root);
                             mt.push_back(tx);
+                            if (std::getenv("FEDITOR_BUSPREV_LOG"))
+                                omsi::log::info("[busprev-tex] " + m.o3d.filename().string() + " mat" + std::to_string(mi) + " " +
+                                                mm.texture + " -> " + std::to_string(tx) + " am=" + std::to_string(am) +
+                                                " cfg_mats=" + std::to_string(m.cfg.materials.size()));
                         }
                         const DirectX::XMMATRIX W = DirectX::XMMATRIX(m.world);
                         const std::uint32_t base = static_cast<std::uint32_t>(verts_.size());
@@ -1314,6 +1319,7 @@ private:
                 if (!it.paint.empty())
                     if (const auto cti = ::omsi::cti::load_cti(it.paint))
                         for (const auto& ci : cti->items)
+                            if (it.paint_label.empty() || ci.label == it.paint_label)
                             for (const auto& ct : model->ctc_textures)
                                 if (low(ct.var) == low(ci.texture_var) && !ci.texture_file.empty())
                                     repl[low(std::filesystem::path(ct.file).filename().string())] = ci.texture_file;
@@ -1354,7 +1360,16 @@ private:
                             {
                                 // the repaint files sit next to the .cti (Texture\<pack>\)
                                 std::error_code tec;
-                                const auto direct = it.paint.parent_path() / std::filesystem::path(rit->second);
+                                auto direct = it.paint.parent_path() / std::filesystem::path(rit->second);
+                                if (!std::filesystem::exists(direct, tec))
+                                    for (const wchar_t* ext : {L".dds", L".png", L".bmp", L".tga", L".jpg"}) {
+                                        auto q = direct;
+                                        q.replace_extension(ext);
+                                        if (std::filesystem::exists(q, tec)) {
+                                            direct = q;
+                                            break;
+                                        }
+                                    }
                                 tx = std::filesystem::exists(direct, tec) ? load_tex_file(direct)
                                                                           : load_tex(it.paint, rit->second, it.path, root);
                             }
@@ -1780,6 +1795,7 @@ std::uint64_t preview3d_key(const std::vector<Preview3DItem>& items) {
         if (it.bus) {
             h = (h ^ 0xb05ull) * 1099511628211ull;
             for (const wchar_t c : it.paint.wstring()) h = (h ^ static_cast<std::uint64_t>(c)) * 1099511628211ull;
+            for (const char c : it.paint_label) h = (h ^ static_cast<std::uint8_t>(c)) * 1099511628211ull;
         }
     }
     return h;
@@ -4854,6 +4870,7 @@ void draw_shortcuts_editor(const MapEditorImGuiArgs& args) {
 struct BusPickerInfo {
     std::string description;
     std::vector<std::pair<std::string, std::filesystem::path>> paints; // title, .cti
+    std::vector<std::string> labels; // per paint: its [item] name in the .cti (a .cti holds many repaints)
     int std_paint = -1; // the paint the spawn uses when none is chosen (an "ASEAG" one, else the first)
 };
 struct BusPickerState {
@@ -4952,16 +4969,28 @@ std::shared_future<BusPickerInfo> bus_pick_info(const omsi::bus_catalog::BusEntr
                                for (const auto& pk : model->ctc_packs)
                                    for (const auto& p : pk.cti_files) ctis.push_back(p);
                                if (ctis.empty()) ctis = model->cti_files;
+                               // one entry per repaint: the [item]s of a .cti grouped by their name (OMSI's repaint list)
                                for (const auto& p : ctis) {
-                                   std::string title = omsi::path_text(p.stem());
-                                   if (const auto cti = ::omsi::cti::load_cti(p))
-                                       if (!cti->title.empty()) title = cti->title;
-                                   inf.paints.emplace_back(title, p);
+                                   const auto cti = ::omsi::cti::load_cti(p);
+                                   std::vector<std::string> names;
+                                   if (cti)
+                                       for (const auto& ci : cti->items)
+                                           if (!ci.label.empty() && std::find(names.begin(), names.end(), ci.label) == names.end())
+                                               names.push_back(ci.label);
+                                   if (names.empty()) {
+                                       inf.paints.emplace_back(cti && !cti->title.empty() ? cti->title : omsi::path_text(p.stem()), p);
+                                       inf.labels.emplace_back();
+                                   }
+                                   for (const auto& nm : names) {
+                                       inf.paints.emplace_back(nm, p);
+                                       inf.labels.push_back(nm);
+                                   }
                                }
-                               for (int k = 0; k < static_cast<int>(ctis.size()) && inf.std_paint < 0; ++k)
-                                   if (omsi::path_text(ctis[static_cast<std::size_t>(k)].stem()).find("ASEAG") != std::string::npos)
+                               for (int k = 0; k < static_cast<int>(inf.paints.size()) && inf.std_paint < 0; ++k)
+                                   if (inf.paints[static_cast<std::size_t>(k)].first.find("ASEAG") != std::string::npos ||
+                                       omsi::path_text(inf.paints[static_cast<std::size_t>(k)].second.stem()).find("ASEAG") != std::string::npos)
                                        inf.std_paint = k;
-                               if (inf.std_paint < 0 && !ctis.empty()) inf.std_paint = 0;
+                               if (inf.std_paint < 0 && !inf.paints.empty()) inf.std_paint = 0;
                            }
                        }
                    } catch (...) {
@@ -5070,9 +5099,13 @@ void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
         ev.spawn_omsi_bus = true;
         ev.omsi_bus_path = omsi::path_text(e.bus_path);
         auto inf = bus_pick_info(e);
-        if (paint > 0 && inf.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-            const auto& ps = inf.get().paints;
-            if (paint - 1 < static_cast<int>(ps.size())) ev.omsi_bus_paint = omsi::path_text(ps[static_cast<std::size_t>(paint - 1)].second);
+        if (inf.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            // the repaint shown in the preview (Estandar = the bus's standard one): "<cti path>\n<item name>"
+            const auto& fi = inf.get();
+            const int k = paint > 0 ? paint - 1 : fi.std_paint;
+            if (k >= 0 && k < static_cast<int>(fi.paints.size()))
+                ev.omsi_bus_paint = omsi::path_text(fi.paints[static_cast<std::size_t>(k)].second) + "\n" +
+                                    (k < static_cast<int>(fi.labels.size()) ? fi.labels[static_cast<std::size_t>(k)] : std::string());
         }
         fire(panel, ev);
         g_bus_pick.open = false;
@@ -5180,8 +5213,13 @@ void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
         Preview3DItem it{};
         it.path = cur->bus_path;
         it.bus = true;
-        if (inf && g_bus_pick.paint > 0) it.paint = inf->paints[static_cast<std::size_t>(g_bus_pick.paint - 1)].second;
-        else if (inf && inf->std_paint >= 0) it.paint = inf->paints[static_cast<std::size_t>(inf->std_paint)].second;
+        {
+            const int k = !inf ? -1 : (g_bus_pick.paint > 0 ? g_bus_pick.paint - 1 : inf->std_paint);
+            if (inf && k >= 0 && k < static_cast<int>(inf->paints.size())) {
+                it.paint = inf->paints[static_cast<std::size_t>(k)].second;
+                if (k < static_cast<int>(inf->labels.size())) it.paint_label = inf->labels[static_cast<std::size_t>(k)];
+            }
+        }
         preview3d_set(g_p3d_bus, cur->file_name, {it});
         // slow turn while nobody drags it
         if (g_bus_pick.spin && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseDown(ImGuiMouseButton_Right))

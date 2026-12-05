@@ -240,7 +240,13 @@
                                  !bus_drive_active;
             const bool f1 = keys_ok && glfwGetKey(window, GLFW_KEY_F1) == GLFW_PRESS;
             const bool f2 = keys_ok && glfwGetKey(window, GLFW_KEY_F2) == GLFW_PRESS;
-            const bool f3 = keys_ok && glfwGetKey(window, GLFW_KEY_F3) == GLFW_PRESS;
+            // Shift+F3: the paths on / off also while driving (there F3 alone is the outside camera)
+            const bool shift_k = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
+                                 glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+            const bool f3_down = glfwGetKey(window, GLFW_KEY_F3) == GLFW_PRESS;
+            const bool f3 = (keys_ok && f3_down) ||
+                            (f3_down && shift_k && glfwGetWindowAttrib(window, GLFW_FOCUSED) && !panel.keyboard_captured() &&
+                             !ImGui::GetIO().WantTextInput);
             auto& kst = panel.imgui_state();
             if (f1 && !f1_was) kst.open_menu_req = 1;
             if (f2 && !f2_was) kst.open_menu_req = 2;
@@ -258,7 +264,8 @@
                 e.toggled_markers = true;
                 e.save_ui_settings = true;
                 panel.imgui_merge_pending(e);
-                panel.set_status(kst.show_path_ends || kst.show_path_rails ? "Paths: visibles  (F3)" : "Paths: ocultos  (F3)");
+                panel.set_status(kst.show_path_ends || kst.show_path_rails ? "Paths: visibles  (F3 / Shift+F3)"
+                                                                            : "Paths: ocultos  (F3 / Shift+F3)");
             }
             f1_was = f1;
             f2_was = f2;

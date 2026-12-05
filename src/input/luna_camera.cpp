@@ -12,6 +12,7 @@ namespace {
 
 float g_wheel_delta = 0.f;
 float g_luna_far = 10000.f;
+float g_luna_fov = 0.25f * 3.14159265f; // the camera being drawn (a bus cab camera sets its own)
 bool g_scroll_hooked = false;
 ScrollFilterFn g_scroll_filter;
 GLFWscrollfun g_prev_scroll = nullptr;
@@ -43,7 +44,7 @@ DirectX::XMMATRIX luna_proj_matrix(float aspect, bool orthographic, float radius
         const float half_w = half_h * aspect;
         proj = DirectX::XMMatrixOrthographicLH(2.f * half_w, 2.f * half_h, kFar, kNear);
     } else {
-        proj = DirectX::XMMatrixPerspectiveFovLH(0.25f * DirectX::XM_PI, aspect, kFar, kNear);
+        proj = DirectX::XMMatrixPerspectiveFovLH((std::clamp)(g_luna_fov, 0.1f, 2.6f), aspect, kFar, kNear);
     }
     if (mirror_x) proj = proj * DirectX::XMMatrixScaling(-1.f, 1.f, 1.f);
     return proj;
@@ -371,7 +372,7 @@ std::optional<LunaCamera::PickRay> LunaCamera::make_pick_ray(float mouse_x, floa
     if (width < 1.f || height < 1.f) return std::nullopt;
     const float aspect = width / height;
     const DirectX::XMMATRIX view = luna_view_matrix(target_x, target_y, target_z, radius, theta, phi, z_up);
-    const DirectX::XMMATRIX proj = luna_proj_matrix(aspect, orthographic, radius, mirror_x);
+    const DirectX::XMMATRIX proj = (g_luna_fov = fov_y_rad, luna_proj_matrix(aspect, orthographic, radius, mirror_x));
 
     const DirectX::XMMATRIX world = DirectX::XMMatrixIdentity();
     const DirectX::XMVECTOR near_p = DirectX::XMVector3Unproject(
@@ -589,7 +590,7 @@ void LunaCamera::update(GLFWwindow* window) {
 void LunaCamera::build_world_view_proj(float aspect, const float world_row_major_4x4[16],
                                        float out_transposed_wvp[16]) const {
     const DirectX::XMMATRIX view = luna_view_matrix(target_x, target_y, target_z, radius, theta, phi, z_up);
-    DirectX::XMMATRIX proj = luna_proj_matrix(aspect, orthographic, radius, mirror_x);
+    DirectX::XMMATRIX proj = (g_luna_fov = fov_y_rad, luna_proj_matrix(aspect, orthographic, radius, mirror_x));
     DirectX::XMMATRIX world = DirectX::XMMatrixIdentity();
     if (world_row_major_4x4) world = load_world_row_major(world_row_major_4x4);
     store_transposed(world * view * proj, out_transposed_wvp);
@@ -610,7 +611,7 @@ void LunaCamera::build_world_view_proj(float aspect, float out_transposed_wvp[16
 
 void LunaCamera::build_view_proj_ma4(float aspect, f4f23ma::ma4& out) const {
     const DirectX::XMMATRIX view = luna_view_matrix(target_x, target_y, target_z, radius, theta, phi, z_up);
-    DirectX::XMMATRIX proj = luna_proj_matrix(aspect, orthographic, radius, mirror_x);
+    DirectX::XMMATRIX proj = (g_luna_fov = fov_y_rad, luna_proj_matrix(aspect, orthographic, radius, mirror_x));
     out = xm_to_ma4(proj * view);
 }
 

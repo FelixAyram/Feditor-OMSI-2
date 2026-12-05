@@ -5362,7 +5362,7 @@
                                 l.r = q[4];
                                 l.g = q[5];
                                 l.b = q[6];
-                                l.intensity = q[7] * (0.35f + 0.65f * sky.night_blend);
+                                l.intensity = q[7]; // as bright by day as at night (a lit lamp is lit)
                                 l.interior = 1.f;
                                 s_all_lights.push_back(l);
                             }
@@ -5388,13 +5388,14 @@
                             const std::size_t take = (std::min)(n_ai_lamps, kCoronaCap - nco);
                             if (take > 0) std::memcpy(s_corona_buf.data() + nco * 10, s_ai_lamps.data(), take * 10 * sizeof(float));
                             nco += take;
-                            renderer.set_vehicle_coronas(s_corona_buf.data(), static_cast<int>(nco),
-                                                         0.35f + 0.65f * sky.night_blend);
+                            renderer.set_vehicle_coronas(s_corona_buf.data(), static_cast<int>(nco), 1.f); // day too
                         }
                         // (the player's headlights light the road whenever they are on - by day too, as in OMSI:
                         //  Spot_Select >= 0; the AI cars' only at night)
                         const bool bus_spot_on = omsi_bus && omsi_bus->oo && oo_var(omsi_bus->oo, "Spot_Select", -1.f) >= 0.f;
-                        if (sky.night_blend > 0.05f || bus_spot_on) {
+                        // the vehicles' lit lamps light the same by day as at night (they are lit by their scripts)
+                        (void)bus_spot_on;
+                        {
                             constexpr std::size_t kLampCap = 240;
                             s_lamp_buf.resize(kLampCap * 10);
                             std::size_t nlamps = 0;
@@ -5407,7 +5408,7 @@
                                     std::memcpy(s_lamp_buf.data() + nlamps * 10, s_ai_lamps.data(), take * 10 * sizeof(float));
                                 nlamps += take;
                             }
-                            const float lamp_k = (std::max)(sky.night_blend, 0.3f);
+                            const float lamp_k = 1.f;
                             int pools = 0;
                             float pool_xy[8][2]{}; // (the AI cars already given a beam: one per car)
                             for (std::size_t i = 0; i < nlamps; ++i) {
@@ -5433,7 +5434,7 @@
                                     cz /= static_cast<float>(n_bus_lamps);
                                     const float dxh = q[3] / hl, dyh = q[4] / hl;
                                     // (by day it needs more to show on sunlit asphalt; at night as before)
-                                    const float bus_k = (std::max)(sky.night_blend, 0.75f);
+                                    const float bus_k = 1.f;
                                     const struct { float ahead, core, k; } beam[2] = {{10.f, 6.f, 0.62f}, {28.f, 9.f, 0.34f}};
                                     for (const auto& bm : beam) {
                                         SceneLightT p{};
@@ -5462,7 +5463,7 @@
                                 //  ~40 m down the road for 6 lights in all; the grid bins them, a pixel loops only the
                                 //  few that reach it)
                                 constexpr int kAiPools = 3;
-                                if (!head || pools >= kAiPools || sky.night_blend <= 0.05f) continue;
+                                if (!head || pools >= kAiPools) continue; // (by day too: a lit headlight lights)
                                 const float dxh = q[3] / hl, dyh = q[4] / hl;
                                 bool same_car = false; // (its other headlight: one beam between them is enough)
                                 for (int pi = 0; pi < pools && !same_car; ++pi) {
