@@ -618,7 +618,13 @@
         }
         const std::string label = ep.name.empty() ? std::to_string(ep.id) : ep.name;
         const bool streaming = request_tile_stream_for_entrypoint(ep);
-        panel.set_status("Entrypoint: " + label + (streaming ? " — cargando tiles…" : ""));
+        bool bus_moved = false;
+        if (panel.imgui_state().ep_move_bus && bus_drive_active && omsi_bus) {
+            // the bus the player drives goes there too (its heading: the entrypoint's yaw)
+            const float yaw = 2.f * std::atan2(ep.rotation_quat.y, ep.rotation_quat.w) * (180.f / 3.14159265f);
+            bus_moved = teleport_driven_bus(ex, ey, ez, yaw);
+        }
+        panel.set_status("Entrypoint: " + label + (bus_moved ? " (con el bus)" : "") + (streaming ? " — cargando tiles…" : ""));
     };
 
     // Catálogo: browser ImGui (docs/MAP_EDITOR_CATALOG_PICKER.md). Ultralight aún manda load_catalog_* por eventos.

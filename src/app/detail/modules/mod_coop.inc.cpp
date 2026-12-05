@@ -852,6 +852,7 @@
             excl.insert(excl.end(), walk_veg_excl.begin(), walk_veg_excl.end()); // walk through trees
             const float dl = std::sqrt(dx * dx + dy * dy);
             bool blocked = false;
+            if (panel.imgui_state().col_walk) // Vista > Colisiones > Peaton con objetos
             for (float hgt : {0.55f, 1.3f}) {
                 float t = 0.f;
                 if (renderer.pick_surface_hit_z(walk.x, walk.y, walk.z + hgt, dx / dl, dy / dl, 0.f,

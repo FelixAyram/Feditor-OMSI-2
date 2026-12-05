@@ -3282,15 +3282,6 @@
                         chain_sel_handle_kind =
                             (hh.kind == SplineHandleHit::Kind::UnionBall) ? 1 : 2;
                         chain_sel_handle_start_side = hh.is_start_side;
-                        // the node's spline gets selected too, so its gizmo shows on that node even when the
-                        // spline was not selected before (G still moves the node: chain_sel_handle wins there)
-                        int gz_idx = -1;
-                        if (ev.tool == ui::EditorTool::Spline && !sco_path_edit.active)
-                            for (std::size_t i = 0; i < edit_splines.size(); ++i)
-                                if (edit_splines[i].id == hh.spline_id) {
-                                    gz_idx = static_cast<int>(i);
-                                    break;
-                                }
                         if (hh.kind == SplineHandleHit::Kind::UnionBall) {
                             selected_spline = -1;
                             group_sel_spl.clear();
@@ -3302,16 +3293,6 @@
                                 panel.set_status("Nodo seleccionado — G=mover");
                             }
                             node_click_suppress_body_pick = true;
-                            if (gz_idx >= 0) {
-                                selected_spline = gz_idx;
-                                selected_object = -1;
-                                group_sel_spl.push_back(gz_idx);
-                                group_sel_spl_ids.push_back(hh.spline_id);
-                                show_spline_at(static_cast<std::size_t>(gz_idx));
-                                node_click_gizmo_req = hh.is_start_side ? 0 : 2;
-                                node_click_gizmo_spline = hh.spline_id;
-                                node_click_gizmo_frame = ImGui::GetFrameCount();
-                            }
                             if (hh.partner_id != 0) {
                                 const std::int32_t end_id =
                                     hh.is_start_side ? hh.partner_id : hh.spline_id;
@@ -3327,22 +3308,8 @@
                                           std::to_string(hh.spline_id) + " sin next id");
                             }
                         } else {
-                            // Middle node (GradCircle): never re-pick the body; its spline is selected for the gizmo.
+                            // Middle node (GradCircle): select the node only, never re-pick the body.
                             node_click_suppress_body_pick = true;
-                            if (gz_idx >= 0) {
-                                selected_spline = gz_idx;
-                                selected_object = -1;
-                                group_sel_spl.clear();
-                                group_sel_spl_ids.clear();
-                                group_sel_obj.clear();
-                                group_sel_obj_ids.clear();
-                                group_sel_spl.push_back(gz_idx);
-                                group_sel_spl_ids.push_back(hh.spline_id);
-                                show_spline_at(static_cast<std::size_t>(gz_idx));
-                                node_click_gizmo_req = 1;
-                                node_click_gizmo_spline = hh.spline_id;
-                                node_click_gizmo_frame = ImGui::GetFrameCount();
-                            }
                             panel.set_status("Nodo medio seleccionado - G=panza/gradientes");
                         }
                     } else if (handle_click_ok && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
@@ -3408,6 +3375,7 @@
                 }
                 // Sin highlight de arista/body: el nodo es solo la bola.
             }
+            draw_collision_debug(); // Vista > Colisiones > Ver colisiones
             // ---- AA rail end highlight: the end of the path rail under the mouse lights up (yellow), the picked
             // start A in red, fading along the rail over 0.1 .. 1 m. Only in AA path autofill, never otherwise.
             if (autofill_path_mode || sco_path_edit.aa_mode) {
@@ -3562,26 +3530,46 @@
                     }
                     s_node_sel = hit >= 0 ? hit : 3; // 3: the spline itself (not a node) -> arrows as on a .sco
                 }
-                // a node handle clicked in 3D (its spline was just selected for it): that node's gizmo
-                if (node_click_gizmo_req >= 0) {
-                    if (spl_ok && gsp.id == node_click_gizmo_spline) {
-                        s_node_sel = node_click_gizmo_req;
-                        s_node_sel_id = gsp.id;
-                        node_click_gizmo_req = -1;
-                    } else if (ImGui::GetFrameCount() - node_click_gizmo_frame > 30) {
-                        node_click_gizmo_req = -1;
+                // a node picked in 3D while its spline is NOT selected (the node logic stays as it is): the gizmo works
+                // on that node of its spline without selecting the spline - joint = the end of the spline ending there
+                int gz_node_spl = -1, gz_node_sel = -1;
+                if (!spl_ok && ev.tool == ui::EditorTool::Spline && chain_sel_handle_kind != 0 && chain_sel_handle_spline != 0 &&
+                    selected_spline < 0 && selected_object < 0 && group_sel_obj.empty() && group_sel_spl.empty() &&
+                    !sco_path_edit.active) {
+                    std::int32_t sid = chain_sel_handle_spline;
+                    int node = 1; // grad circle = the middle
+                    if (chain_sel_handle_kind == 1) {
+                        if (chain_sel_handle_partner != 0) {
+                            sid = chain_sel_handle_start_side ? chain_sel_handle_partner : chain_sel_handle_spline;
+                            node = 2;
+                        } else {
+                            node = chain_sel_handle_start_side ? 0 : 2;
+                        }
+                    }
+                    for (std::size_t k = 0; k < edit_splines.size(); ++k)
+                        if (edit_splines[k].id == sid) {
+                            gz_node_spl = static_cast<int>(k);
+                            break;
+                        }
+                    if (gz_node_spl >= 0) {
+                        gz_node_sel = node;
+                        if (!gsp.valid || gsp.id != sid) show_spline_at(static_cast<std::size_t>(gz_node_spl));
                     }
                 }
+                const int gz_si = spl_ok ? selected_spline : gz_node_spl;
+                const bool spl_gz = spl_ok || (gz_node_spl >= 0 && gsp.valid &&
+                                               gsp.id == edit_splines[static_cast<std::size_t>(gz_node_spl)].id);
+                if (!spl_ok && spl_gz) s_node_sel = gz_node_sel;
                 bool gz_on = gst.xyz_gizmo && single_sel && (calm || s_gz_drag >= 0) &&
-                             (obj_ok || (spl_ok && (s_node_sel == 0 || s_node_sel == 3 || s_gz_drag >= 0)));
-                const bool nd_base = gst.xyz_gizmo && single_sel && calm && spl_ok && (s_node_sel == 1 || s_node_sel == 2);
-                if (gz_on && s_gz_drag >= 0 && (s_gz_spline != spl_ok || s_gz_id != (spl_ok ? gsp.id : gob.id)))
+                             (obj_ok || (spl_gz && (s_node_sel == 0 || s_node_sel == 3 || s_gz_drag >= 0)));
+                const bool nd_base = gst.xyz_gizmo && single_sel && calm && spl_gz && (s_node_sel == 1 || s_node_sel == 2);
+                if (gz_on && s_gz_drag >= 0 && (s_gz_spline != spl_gz || s_gz_id != (spl_gz ? gsp.id : gob.id)))
                     gz_on = false; // selection changed mid-drag
                 float ox = 0.f, oy = 0.f, oz = 0.f;
                 float axd[3][3] = {{1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f, 1.f}};
                 const bool local = gst.xyz_gizmo_local;
-                if (gz_on && spl_ok) {
-                    const auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
+                if (gz_on && spl_gz) {
+                    const auto& s = edit_splines[static_cast<std::size_t>(gz_si)];
                     ox = s.position.x;
                     oy = s.position.y;
                     oz = s.position.z;
@@ -3693,7 +3681,7 @@
                 }
                 gst.tile_hover = false;
                 // rotation rings also on a clicked middle / end node (move arrows there are the node arrows)
-                const bool gz_ring_on = gz_on || (nd_base && spl_ok);
+                const bool gz_ring_on = gz_on || (nd_base && spl_gz);
                 if (gz_rot_mode) {
                     // ---- rotation rings (Shift+R). Objects: yaw (blue, around its up axis), pitch (red, around its
                     // X), bank (green, around its Y). Splines: heading ring at the start, and at each end a pitch
@@ -3758,12 +3746,12 @@
                     //  rings read edit_objects[-1] and crashed)
                     const bool ring_obj_ok = obj_ok && selected_object >= 0 &&
                                              static_cast<std::size_t>(selected_object) < edit_objects.size();
-                    const bool ring_spl_ok = spl_ok && selected_spline >= 0 &&
-                                             static_cast<std::size_t>(selected_spline) < edit_splines.size();
+                    const bool ring_spl_ok = spl_gz && gz_si >= 0 &&
+                                             static_cast<std::size_t>(gz_si) < edit_splines.size();
                     if (!gz_ring_on || (!ring_obj_ok && !ring_spl_ok)) {
                         // nothing to turn: rings off, any drag ends
                     } else if (ring_spl_ok) {
-                        const auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
+                        const auto& s = edit_splines[static_cast<std::size_t>(gz_si)];
                         auto frame_at = [&](float t, float* p, float* f, float* r) {
                             const auto e0 = spline::evaluate_spline(s, t);
                             const float dt = (std::min)(0.5f, (std::max)(0.01f, s.length * 0.25f));
@@ -3867,14 +3855,14 @@
                                 }
                             }
                         if (hov >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                            if (spl_ok)
-                                show_spline_at(static_cast<std::size_t>(selected_spline));
+                            if (spl_gz)
+                                show_spline_at(static_cast<std::size_t>(gz_si));
                             else
                                 show_object_at(static_cast<std::size_t>(selected_object));
                             const auto& rg = rings[static_cast<std::size_t>(hov)];
                             s_rg_drag = hov;
                             s_rg_prop = rg.prop;
-                            s_rg_spline = spl_ok;
+                            s_rg_spline = spl_gz;
                             s_rg_c = ctr[static_cast<std::size_t>(hov)];
                             s_rg_a0 = std::atan2(gmy - s_rg_c.y, gmx - s_rg_c.x);
                             float ex = 0.f, ey = 0.f, ez = 0.f;
@@ -3924,7 +3912,7 @@
                     }
                     if (s_rg_drag >= 0) {
                         const bool held = ImGui::IsMouseDown(ImGuiMouseButton_Left);
-                        const bool ending = !gz_ring_on || !held || s_rg_spline != spl_ok;
+                        const bool ending = !gz_ring_on || !held || s_rg_spline != spl_gz;
                         float da = std::atan2(gmy - s_rg_c.y, gmx - s_rg_c.x) - s_rg_a0;
                         while (da > 3.14159265f) da -= 6.2831853f;
                         while (da < -3.14159265f) da += 6.2831853f;
@@ -4039,19 +4027,19 @@
                                 // Refresh the panel fields from the real object / spline first: the drag sends ALL
                                 // fields back (apply), and a stale panel (rotated with R in 3D, undo, chain edits)
                                 // used to overwrite the rotation / skew / length with old values.
-                                if (spl_ok)
-                                    show_spline_at(static_cast<std::size_t>(selected_spline));
+                                if (spl_gz)
+                                    show_spline_at(static_cast<std::size_t>(gz_si));
                                 else
                                     show_object_at(static_cast<std::size_t>(selected_object));
                                 s_gz_drag = gz_hover;
-                                s_gz_spline = spl_ok;
-                                s_gz_id = spl_ok ? gsp.id : gob.id;
+                                s_gz_spline = spl_gz;
+                                s_gz_id = spl_gz ? gsp.id : gob.id;
                                 s_gz_m0x = gmx;
                                 s_gz_m0y = gmy;
                                 s_gz_ax = gz_hover_ax;
                                 s_gz_ay = gz_hover_ay;
                                 for (int k = 0; k < 3; ++k) s_gz_dir[k] = axd[gz_hover][k];
-                                if (spl_ok) {
+                                if (spl_gz) {
                                     s_gz_p0[0] = gsp.x;
                                     s_gz_p0[1] = gsp.y;
                                     s_gz_p0[2] = gsp.z;
@@ -4062,7 +4050,7 @@
                                 }
                                 s_gz_last = 0.f;
                                 s_gz_first = true;
-                                if (spl_ok)
+                                if (spl_gz)
                                     panel.arm_spline_grad_undo();
                                 else
                                     panel.arm_object_edit_undo();
@@ -4136,7 +4124,7 @@
                     bool nb_ok[3]{};
                     bool n_vis = false;
                     if (nd_on) {
-                        const auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
+                        const auto& s = edit_splines[static_cast<std::size_t>(gz_si)];
                         const float t_node = s_node_sel == 1 ? s.length * 0.5f : s.length;
                         const auto e1 = spline::evaluate_spline(s, t_node);
                         const auto e0 = spline::evaluate_spline(s, (std::max)(0.f, t_node - (std::min)(0.5f, s.length * 0.25f)));
@@ -4178,7 +4166,7 @@
                                             }
                                         }
                                         if (nd_hover >= 0 && s_nd_drag < 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                                            show_spline_at(static_cast<std::size_t>(selected_spline));
+                                            show_spline_at(static_cast<std::size_t>(gz_si));
                                             s_nd_drag = nd_hover;
                                             s_nd_id = gsp.id;
                                             s_nd_m0x = gmx;
@@ -4202,7 +4190,7 @@
                     }
                     if (s_nd_drag >= 0) {
                         const bool held = ImGui::IsMouseDown(ImGuiMouseButton_Left);
-                        const bool alive = spl_ok && gsp.id == s_nd_id;
+                        const bool alive = spl_gz && gsp.id == s_nd_id;
                         float d = s_nd_last;
                         if (alive && held) {
                             const float aa = s_nd_ax * s_nd_ax + s_nd_ay * s_nd_ay;
@@ -4221,7 +4209,7 @@
                                 np.delta_h = (s_nd_p0.use_delta_h ? s_nd_p0.delta_h : 0.f) + d_end;
                             } else {
                                 // sideways: solve the circular arc from the fixed start through the moved end point
-                                const auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
+                                const auto& s = edit_splines[static_cast<std::size_t>(gz_si)];
                                 auto base = s;
                                 base.radius = 0.f;
                                 base.length = (std::max)(0.5f, s.length);

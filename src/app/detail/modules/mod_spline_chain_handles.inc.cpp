@@ -344,10 +344,6 @@ std::int32_t chain_sel_handle_partner = 0;
 bool chain_sel_handle_start_side = false;
 // Evita que el LMB-release del click en la bola re-seleccione el body.
 bool node_click_suppress_body_pick = false;
-// A node clicked in 3D also selects its spline and asks the gizmo for that node (0 start, 1 middle, 2 end)
-int node_click_gizmo_req = -1;
-std::int32_t node_click_gizmo_spline = 0;
-int node_click_gizmo_frame = -1000;
 // Grab mode: 0=body 1=center/grad 2=union/nodo 3=end libre 4=start libre
 int spline_grab_target = 0;
 // Nodo multi (D/E): starters (inician en joint) + enders extras (terminan en joint)

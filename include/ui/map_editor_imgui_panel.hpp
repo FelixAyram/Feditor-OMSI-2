@@ -2,6 +2,7 @@
 
 #include "omsi/bus_catalog.hpp"
 #include "omsi/map_geo_tools.hpp"
+#include "omsi/model_cfg_types.hpp"
 #include "ui/editor_side_panel.hpp"
 
 #include <cstddef>
@@ -133,6 +134,18 @@ void float_slot_end();
 // returns true when the section body is open; always pair with inspector_section_end()
 bool inspector_section_begin(const char* title, bool* p_open, unsigned int accent_rgba);
 void inspector_section_end();
+// Bus picker preview: the bus as openOMSI builds it (scripts run, coupled sections, the meshes it shows and
+// where, the paint on each [CTCTexture] slot). The app registers the provider; it runs on a worker thread.
+struct BusPreviewMesh {
+    std::filesystem::path o3d;
+    float world[16]{}; // DirectXMath row-vector, row-major, relative to the bus body
+    omsi::model_cfg::ModelCfgMeshEntry cfg;
+    std::vector<std::pair<std::string, std::filesystem::path>> paint; // default texture (lower-case name) -> file
+};
+using BusPreviewFn = std::function<bool(const std::filesystem::path& bus, const std::filesystem::path& cti,
+                                        std::vector<BusPreviewMesh>& out)>;
+void set_bus_preview_provider(BusPreviewFn fn);
+[[nodiscard]] bool bus_picker_open();
 // Once per frame (the panel build calls it): starts / draws the close animation of windows that went away.
 void float_layout_frame();
 // Left edge of the docked window column this frame (viewport right edge when none): bars at the bottom stop there.

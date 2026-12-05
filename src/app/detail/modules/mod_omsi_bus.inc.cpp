@@ -140,6 +140,10 @@
     bool bus_f4_was = false;
     omsi::inputs::VehicleInputBindings bus_inputs{};
     if (!cfg.omsi_root.empty()) bus_inputs.load_from_omsi_root(cfg.omsi_root);
+    // the view keys of Inputs/keyboard.cfg (OMSI / openOMSI): F1 driver, F2 passenger, F3 outside, F4 map (free),
+    // Left / Right the cab's cameras, Space / C look ahead again - whatever the player mapped them to
+    omsi::inputs::ViewInputBindings bus_view_inputs{};
+    bus_view_inputs.load_from_omsi_root(cfg.omsi_root);
 
     // openOMSI DLL: opened on the first spawn (it opens the audio device and the OMSI 2 content).
     int oo_state = 0; // 0 not tried, 1 ready, -1 unavailable
@@ -173,6 +177,132 @@
         if (oo_state > 0) (void)omsi::sound::restore_app_session_volume();
         return oo_state > 0;
     };
+    // Bus picker preview: a throw-away openOMSI vehicle (scripts initialised, coupled sections towed) read once -
+    // which meshes it shows, where (relative to its body) and the paint on each [CTCTexture] slot - then removed.
+    // Runs on the preview worker; the main thread brings openOMSI up while the picker is open.
+    static std::atomic<bool> oo_preview_ok{false};
+    static std::mutex oo_preview_mu;
+    ui::set_bus_preview_provider([](const std::filesystem::path& bus, const std::filesystem::path& cti,
+                                    std::vector<ui::BusPreviewMesh>& out) -> bool {
+        if (!oo_preview_ok.load()) return false;
+        std::lock_guard<std::mutex> lk(oo_preview_mu);
+        const auto bu8 = bus.u8string();
+        const std::string bp(bu8.begin(), bu8.end());
+        OoBus* ob = nullptr;
+        try {
+            ob = oo_spawn(bp.c_str(), 0.0, 0.0, -2000.0, 0.0);
+        } catch (...) {
+            ob = nullptr;
+        }
+        if (!ob) return false;
+        const auto ctid = cti.empty() ? std::nullopt : omsi::cti::load_cti(cti);
+        if (ctid)
+            for (const auto& [name, v] : ctid->setvars) (void)oo_set_var(ob, name.c_str(), v);
+        oo_tick(ob, 0.02f, 0.f, 0.f, 50000.f, 0.f, 1.f, 0.f); // the {init} scripts and the poses
+        float body16[16]{};
+        DirectX::XMMATRIX inv_body = DirectX::XMMatrixIdentity();
+        if (oo_body_matrix(ob, body16)) inv_body = DirectX::XMMatrixInverse(nullptr, DirectX::XMMATRIX(body16));
+        const auto lower_path = [](std::string t) {
+            for (auto& c : t) c = c == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return t;
+        };
+        const auto canon_key = [&](const std::filesystem::path& p) {
+            std::error_code ec;
+            const auto u8 = std::filesystem::weakly_canonical(p, ec).u8string();
+            return lower_path(std::string(u8.begin(), u8.end()));
+        };
+        // the model.cfg entries of the front part and of every coupled section, matched to openOMSI's meshes by
+        // .o3d file in order (as the spawn does)
+        struct Part {
+            omsi::model_cfg::ModelCfgDocument model;
+            std::unordered_map<std::string, std::vector<const omsi::model_cfg::ModelCfgMeshEntry*>> by_file;
+        };
+        std::vector<std::unique_ptr<Part>> parts;
+        auto add_part = [&](const std::filesystem::path& bus_file) -> Part* {
+            const auto doc = omsi::bus::load_bus(bus_file);
+            if (!doc) return nullptr;
+            auto model = omsi::model_cfg::load_model_cfg(omsi::bus::resolve_model_cfg_path(*doc));
+            if (!model) return nullptr;
+            auto p = std::make_unique<Part>();
+            p->model = std::move(*model);
+            if (const auto* lod = omsi::model_cfg::primary_lod(p->model))
+                for (const auto& me : lod->meshes)
+                    if (!me.mesh_file.empty()) p->by_file[canon_key(p->model.cfg_path.parent_path() / me.mesh_file)].push_back(&me);
+            for (auto& [k, v] : p->by_file) std::reverse(v.begin(), v.end());
+            parts.push_back(std::move(p));
+            return parts.back().get();
+        };
+        const int n = oo_mesh_count(ob);
+        std::vector<Part*> part_of(static_cast<std::size_t>((std::max)(0, n)), nullptr);
+        if (Part* front = add_part(bus))
+            for (auto& pp : part_of) pp = front;
+        const int nsec = oo_section_count(ob);
+        for (int s = 0; s < nsec; ++s) {
+            char pbuf[1024];
+            int first = 0, count = 0;
+            if (!oo_section_info(ob, s, pbuf, sizeof(pbuf), &first, &count)) continue;
+            Part* sp = add_part(std::filesystem::u8path(pbuf));
+            for (int i = first; i < first + count && i < n; ++i) part_of[static_cast<std::size_t>(i)] = sp;
+        }
+        auto low = [](std::string s) {
+            for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return s;
+        };
+        char buf[1024];
+        for (int i = 0; i < n; ++i) {
+            if (std::getenv("FEDITOR_BUSPREV_LOG")) {
+                char dbg[1024]{};
+                (void)oo_mesh_file(ob, i, dbg, sizeof(dbg));
+                log::info(std::string("[busprev] ") + std::to_string(i) + " vis=" + std::to_string(oo_mesh_visible(ob, i)) +
+                          " part=" + (part_of[static_cast<std::size_t>(i)] ? "y" : "n") + " " + dbg);
+            }
+            if (!oo_mesh_visible(ob, i)) continue;
+            if (oo_mesh_file(ob, i, buf, sizeof(buf)) == 0) continue;
+            ui::BusPreviewMesh m;
+            m.o3d = std::filesystem::u8path(buf);
+            Part* part = part_of[static_cast<std::size_t>(i)];
+            if (part) {
+                auto it = part->by_file.find(canon_key(m.o3d));
+                if (it != part->by_file.end() && !it->second.empty()) {
+                    m.cfg = *it->second.back();
+                    it->second.pop_back();
+                }
+            }
+            float w16[16]{};
+            DirectX::XMMATRIX w = DirectX::XMMatrixIdentity();
+            if (oo_mesh_world(ob, i, w16)) w = DirectX::XMMATRIX(w16) * inv_body;
+            DirectX::XMFLOAT4X4 wf{};
+            DirectX::XMStoreFloat4x4(&wf, w);
+            std::memcpy(m.world, &wf, sizeof(m.world));
+            // paint: the chosen .cti on this part's [CTCTexture] slots, else openOMSI's (its first repaint)
+            if (ctid && part) {
+                for (const auto& ci : ctid->items)
+                    for (const auto& ct : part->model.ctc_textures)
+                        if (low(ct.var) == low(ci.texture_var) && !ci.texture_file.empty())
+                            m.paint.emplace_back(low(std::filesystem::path(ct.file).filename().string()),
+                                                 cti.parent_path() / std::filesystem::path(ci.texture_file));
+            } else {
+                std::string pb(8192, '\0');
+                const std::size_t pn = oo_bus_paint(ob, i, pb.data(), pb.size());
+                pb.resize((std::min)(pn, pb.size()));
+                std::size_t q = 0;
+                while (q < pb.size()) {
+                    std::size_t eol = pb.find('\n', q);
+                    if (eol == std::string::npos) eol = pb.size();
+                    const std::string line = pb.substr(q, eol - q);
+                    q = eol + 1;
+                    const auto tab = line.find('\t');
+                    if (tab == std::string::npos || tab == 0 || tab + 1 >= line.size()) continue;
+                    std::filesystem::path file = std::filesystem::u8path(line.substr(tab + 1));
+                    if (file.is_relative() && part) file = part->model.cfg_path.parent_path().parent_path() / "Texture" / file;
+                    m.paint.emplace_back(low(std::filesystem::u8path(line.substr(0, tab)).filename().string()), file);
+                }
+            }
+            out.push_back(std::move(m));
+        }
+        oo_despawn(ob);
+        return !out.empty();
+    });
     // Script variable of the bus (openOMSI slot cache, or the C++ runtime).
     auto bus_var = [&](OmsiBusInst& b, const std::string& name, float def) -> float {
         if (b.oo) {
@@ -551,6 +681,27 @@
         log::info("omsi bus exit drive");
     };
 
+    // Entrypoint picked while driving (Herramientas > Entrypoint lleva el bus que manejo): only the bus the
+    // player is in goes there, facing the entrypoint's heading; it waits for the tiles, then sits on the ground
+    std::optional<std::array<float, 3>> bus_ep_pending; // x, y, heading: put on the ground once streamed
+    auto teleport_driven_bus = [&](float x, float y, float z_hint, float heading_deg) -> bool {
+        if (!omsi_bus || !bus_drive_active) return false;
+        auto& b = *omsi_bus;
+        const float gz = bus_ground(x, y, z_hint + 50.f);
+        if (b.oo) oo_teleport(b.oo, x, y, gz, heading_deg);
+        b.x = x;
+        b.y = y;
+        b.z = gz;
+        b.heading_deg = heading_deg;
+        b.waiting_stream = true; // held still until the map there has streamed in
+        b.ground_cache.clear();
+        b.obst_age = 1e9f;
+        bus_ep_pending = std::array<float, 3>{x, y, heading_deg};
+        bus_cam_need_snap = true;
+        log::info("omsi bus: teleported to entrypoint (" + std::to_string(x) + "," + std::to_string(y) + ") h=" +
+                  std::to_string(heading_deg));
+        return true;
+    };
     auto despawn_omsi_bus = [&]() {
         if (!omsi_bus) return;
         for (const auto ch : omsi_bus->chunks)
@@ -629,6 +780,25 @@
             return;
         }
 
+        if (bus_cam_mode == 4) {
+            // map view (F4): a free camera put above and behind the bus once, then left where the player flies it
+            if (bus_cam_need_snap) {
+                const auto ctr4 = to_world(0.f, b.doc.bbox_offset_y, b.doc.bbox_half_z);
+                const auto fwd4 = dir_world(0.f, 1.f, 0.f);
+                camera.target_x = ctr4.x;
+                camera.target_y = ctr4.y;
+                camera.target_z = ctr4.z;
+                camera.radius = 40.f;
+                camera.phi = 0.785f; // 45 degrees down
+                camera.theta = std::atan2(-fwd4.y, -fwd4.x);
+                bus_cam_need_snap = false;
+            }
+            camera.orbit_target_locked = false;
+            camera.editor_nav = true;
+            bus_cam_last_th = camera.theta;
+            bus_cam_last_ph = camera.phi;
+            return;
+        }
         // outside: orbit the middle of the bounding box, not the vehicle origin (an axle)
         const auto ctr = to_world(0.f, b.doc.bbox_offset_y, b.doc.bbox_half_z);
         camera.target_x = ctr.x;
@@ -1463,33 +1633,136 @@
         }
     };
 
+    // Vista > Colisiones > Ver colisiones: every [fixed] object around the camera with the boxes the bus meets
+    // (the [collision_mesh] slabs or the [boundingbox]), as a semi-transparent wireframe
+    auto draw_collision_debug = [&]() {
+        static const bool force_on = std::getenv("FEDITOR_SHOW_COLLISIONS") != nullptr; // (tests)
+        if (!panel.imgui_state().show_collisions && !force_on) return;
+        int pw = 1, ph = 1;
+        glfwGetFramebufferSize(window, &pw, &ph);
+        const float fw = static_cast<float>((std::max)(1, pw)), fh = static_cast<float>((std::max)(1, ph));
+        float wvp[16]{};
+        camera.build_world_view_proj(fw / fh, wvp);
+        const ImGuiIO& io = ImGui::GetIO();
+        const float sx_k = io.DisplaySize.x > 1.f ? io.DisplaySize.x / fw : 1.f;
+        const float sy_k = io.DisplaySize.y > 1.f ? io.DisplaySize.y / fh : 1.f;
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        const float cxm = camera.target_x, cym = camera.target_y;
+        const float reach = (std::clamp)(camera.radius * 2.5f, 40.f, 160.f);
+        std::vector<omsi::vehicle::Obb> boxes;
+        std::vector<int> kinds; // 0 bbox, 1 collision mesh, 2 pole
+        int drawn_objects = 0;
+        for (const auto& o : edit_objects) {
+            if (std::fabs(o.position.x - cxm) > reach || std::fabs(o.position.y - cym) > reach) continue;
+            const auto* sco = sco::load_sco(o.sco_path);
+            if (!sco || !sco->fixed || sco->surface || sco->no_collision || sco->tree.valid || sco->only_editor_mesh) continue;
+            if (++drawn_objects > 600) break;
+            const float tz = sco::skip_terrain_add(*sco) ? 0.f : sample_terrain_editor_xy(o.position.x, o.position.y);
+            const omsi::vehicle::Vec3d pos{o.position.x, o.position.y, o.position.z + tz};
+            if (!sco->collision_mesh.empty()) {
+                const auto mesh_path = sco::resolve_sco_o3d(o.sco_path.parent_path(), sco->collision_mesh);
+                if (auto shape = omsi::vehicle::load_collision_shape(mesh_path)) {
+                    const omsi::vehicle::MeshObstacle mo(shape, pos, o.rotation_deg.x, o.id);
+                    auto probe = mo.bounds;
+                    probe.half.x += 1.0;
+                    probe.half.y += 1.0;
+                    const std::size_t n0 = boxes.size();
+                    mo.parts_near(probe, boxes);
+                    kinds.resize(boxes.size(), 1);
+                    (void)n0;
+                }
+                continue;
+            }
+            if (!sco->has_boundingbox) continue;
+            const float bb[6] = {sco->bbox_w, sco->bbox_l, sco->bbox_h, sco->bbox_off_x, sco->bbox_off_y, sco->bbox_off_z};
+            auto ob = omsi::vehicle::Obb::from_box(bb, pos, o.rotation_deg.x);
+            boxes.push_back(ob);
+            kinds.push_back(sco->crash_pole ? 2 : 0);
+        }
+        auto proj = [&](double x, double y, double z, ImVec2& out) {
+            float sx = 0.f, sy = 0.f;
+            if (!world_xy_to_screen(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z), fw, fh, wvp, sx, sy))
+                return false;
+            out = ImVec2(sx * sx_k, sy * sy_k);
+            return true;
+        };
+        if (force_on) {
+            static int s_logn = 0;
+            if (s_logn++ % 300 == 0)
+                log::info("[colldbg] objects=" + std::to_string(drawn_objects) + " boxes=" + std::to_string(boxes.size()) +
+                          " reach=" + std::to_string(reach) + " edit_objects=" + std::to_string(edit_objects.size()));
+        }
+        const std::size_t cap = (std::min)(boxes.size(), static_cast<std::size_t>(6000));
+        for (std::size_t i = 0; i < cap; ++i) {
+            const auto& b = boxes[i];
+            const auto cs = b.corners();
+            if (cs.size() < 4) continue;
+            ImVec2 lo[4], hi[4];
+            bool ok = true;
+            for (int k = 0; k < 4 && ok; ++k) ok = proj(cs[k].x, cs[k].y, b.z0, lo[k]) && proj(cs[k].x, cs[k].y, b.z1, hi[k]);
+            if (!ok) continue;
+            const int kd = i < kinds.size() ? kinds[i] : 0;
+            const ImU32 line = kd == 1 ? IM_COL32(255, 160, 60, 170) : (kd == 2 ? IM_COL32(255, 70, 70, 190) : IM_COL32(90, 230, 120, 170));
+            const ImU32 fill = kd == 1 ? IM_COL32(255, 160, 60, 28) : (kd == 2 ? IM_COL32(255, 70, 70, 34) : IM_COL32(90, 230, 120, 26));
+            dl->AddQuadFilled(hi[0], hi[1], hi[2], hi[3], fill);
+            for (int k = 0; k < 4; ++k) {
+                dl->AddLine(lo[k], lo[(k + 1) % 4], line, 1.f);
+                dl->AddLine(hi[k], hi[(k + 1) % 4], line, 1.f);
+                dl->AddLine(lo[k], hi[k], line, 1.f);
+            }
+        }
+    };
+
+    // the views as OMSI / openOMSI have them, from the keys in Inputs/keyboard.cfg (view_set_driver F1,
+    // view_set_passenger F2, view_set_outside F3, view_set_map F4, view_interiorcam_minus / plus the cab's
+    // cameras, view_reset_direction / view_reset_all_directions look ahead again). Modes: 1 driver, 3 passenger,
+    // 2 outside (orbits with the bus), 4 map (a free camera left above and behind the bus).
     auto bus_camera_keys = [&]() {
-        const bool f1 = glfwGetKey(window, GLFW_KEY_F1) == GLFW_PRESS;
-        const bool f2 = glfwGetKey(window, GLFW_KEY_F2) == GLFW_PRESS;
-        const bool f3 = glfwGetKey(window, GLFW_KEY_F3) == GLFW_PRESS;
-        const bool f4 = glfwGetKey(window, GLFW_KEY_F4) == GLFW_PRESS;
+        using VA = omsi::inputs::ViewAction;
+        bus_view_inputs.update(window);
         const int n_drv = omsi_bus ? static_cast<int>(omsi_bus->doc.driver_cameras.size()) : 0;
         const int n_pax = omsi_bus ? static_cast<int>(omsi_bus->doc.passenger_cameras.size()) : 0;
-        if (f1 && !bus_f1_was) {
-            if (bus_cam_mode == 1 && n_drv > 0) bus_cam_driver_idx = (bus_cam_driver_idx + 1) % n_drv;
+        const int before = bus_cam_mode;
+        if (bus_view_inputs.pressed(VA::set_driver)) {
             bus_cam_mode = 1;
             bus_cam_need_snap = true;
         }
-        if (f2 && !bus_f2_was) { bus_cam_mode = 2; bus_cam_need_snap = true; }
-        if (f3 && !bus_f3_was) {
-            if (bus_cam_mode == 3 && n_pax > 0) bus_cam_pax_idx = (bus_cam_pax_idx + 1) % n_pax;
+        if (bus_view_inputs.pressed(VA::set_passenger)) {
             bus_cam_mode = 3;
             bus_cam_need_snap = true;
         }
-        if (f4 && !bus_f4_was) { bus_cam_mode = 4; bus_cam_need_snap = true; }
-        if ((f1 && !bus_f1_was) || (f2 && !bus_f2_was) || (f3 && !bus_f3_was) || (f4 && !bus_f4_was))
+        if (bus_view_inputs.pressed(VA::set_outside)) {
+            bus_cam_mode = 2;
+            bus_cam_need_snap = true;
+        }
+        if (bus_view_inputs.pressed(VA::set_map)) {
+            bus_cam_mode = 4;
+            bus_cam_need_snap = true;
+        }
+        const bool inside = bus_cam_mode == 1 || bus_cam_mode == 3;
+        if (inside && (bus_view_inputs.pressed(VA::interiorcam_plus) || bus_view_inputs.pressed(VA::interiorcam_minus))) {
+            const int step = bus_view_inputs.pressed(VA::interiorcam_plus) ? 1 : -1;
+            const int n = bus_cam_mode == 1 ? n_drv : n_pax;
+            int& idx = bus_cam_mode == 1 ? bus_cam_driver_idx : bus_cam_pax_idx;
+            if (n > 0) idx = ((idx + step) % n + n) % n;
+            bus_cam_need_snap = true;
+        }
+        if (bus_view_inputs.pressed(VA::reset_direction)) bus_cam_need_snap = true; // look ahead again
+        if (bus_view_inputs.pressed(VA::reset_all_directions)) {
+            bus_cam_driver_idx = 0; // and back to the standard camera
+            bus_cam_pax_idx = 0;
+            bus_cam_need_snap = true;
+        }
+        if (before != bus_cam_mode || bus_cam_need_snap)
             log::info("omsi bus camera mode=" + std::to_string(bus_cam_mode) + " driver=" +
                       std::to_string(bus_cam_driver_idx) + "/" + std::to_string(n_drv) + " pax=" +
                       std::to_string(bus_cam_pax_idx) + "/" + std::to_string(n_pax));
-        bus_f1_was = f1;
-        bus_f2_was = f2;
-        bus_f3_was = f3;
-        bus_f4_was = f4;
+    };
+    // keys the view uses (Left / Right as the cab's cameras): they must not also steer
+    auto bus_view_key_taken = [&](int glfw_key) {
+        using VA = omsi::inputs::ViewAction;
+        return (glfw_key == GLFW_KEY_LEFT && (bus_view_inputs.held(VA::interiorcam_minus) || bus_view_inputs.held(VA::interiorcam_plus))) ||
+               (glfw_key == GLFW_KEY_RIGHT && (bus_view_inputs.held(VA::interiorcam_minus) || bus_view_inputs.held(VA::interiorcam_plus)));
     };
 
     // Test autopilot (OMSI_TEST_AUTOPILOT=1): pure pursuit along the spline the bus was spawned on and
@@ -2686,7 +2959,7 @@
                 oo_key(b.oo, t.c_str(), 0);
             }
             for (int i = 0; i < 4; ++i) {
-                const bool down = glfwGetKey(window, kArrowKey[i]) == GLFW_PRESS;
+                const bool down = glfwGetKey(window, kArrowKey[i]) == GLFW_PRESS && !bus_view_key_taken(kArrowKey[i]);
                 if (down != oo_arrow_was[i]) oo_key(b.oo, kArrowAction[i], down ? 1 : 0);
                 oo_arrow_was[i] = down;
             }
@@ -2826,7 +3099,7 @@
             b.obst_age > 2.f) {
             gather_bus_surfaces(b);
             static const bool no_obstacles = std::getenv("OMSI_BUS_NO_OBSTACLES") != nullptr;
-            if (no_obstacles) bus_obstacles.clear();
+            if (no_obstacles || !panel.imgui_state().col_bus_objects) bus_obstacles.clear(); // Vista > Colisiones
             else gather_bus_obstacles(b);
             oo_boxes.clear();
             for (const auto& o : bus_obstacles)
@@ -2844,6 +3117,41 @@
             b.obst_h = b.heading_deg;
             b.obst_age = 0.f;
         }
+        {
+            // Vista > Colisiones > Bus con IA: the AI cars near the bus join the obstacles every frame (they move)
+            static bool s_had_ai = false;
+            if (panel.imgui_state().col_bus_ai && ai_traffic) {
+                static std::vector<OoBox> all;
+                static std::vector<float> bodies;
+                all = oo_boxes;
+                bodies.resize(4 * 512);
+                const std::size_t nb = oo_traffic_bodies(ai_traffic, bodies.data(), 512);
+                const int nc = oo_traffic_car_count(ai_traffic);
+                for (int i = 0; i < nc; ++i) {
+                    float m16[16]{};
+                    if (!oo_traffic_car_body(ai_traffic, i, m16)) continue;
+                    const double cx = m16[12], cy = m16[13], cz = m16[14];
+                    if (std::fabs(cx - b.x) > 60.0 || std::fabs(cy - b.y) > 60.0) continue;
+                    double hl = 2.3, hw = 0.95;
+                    float best = 2.f;
+                    for (std::size_t k = 0; k < nb; ++k) {
+                        const float d = std::hypot(bodies[k * 4] - static_cast<float>(cx), bodies[k * 4 + 1] - static_cast<float>(cy));
+                        if (d < best) {
+                            best = d;
+                            hl = bodies[k * 4 + 2];
+                            hw = bodies[k * 4 + 3];
+                        }
+                    }
+                    const double heading = std::atan2(static_cast<double>(m16[4]), static_cast<double>(m16[5])); // its forward row
+                    all.push_back(OoBox{cx, cy, hw, hl, heading, cz, cz + 1.7, -1000 - i, 0.f, 0.f});
+                }
+                oo_set_obstacles(b.oo, all.data(), all.size());
+                s_had_ai = true;
+            } else if (s_had_ai) {
+                oo_set_obstacles(b.oo, oo_boxes.data(), oo_boxes.size());
+                s_had_ai = false;
+            }
+        }
 
         float ex = 0.f, ey = 0.f, ez = 0.f;
         camera.eye_position(ex, ey, ez);
@@ -2859,6 +3167,14 @@
             if (!stream_busy() || wait_t > 8.f) {
                 b.waiting_stream = false;
                 b.ground_cache.clear();
+                if (bus_ep_pending) {
+                    // (an entrypoint teleport: now that the ground there is in, stand on it)
+                    const auto [px, py, ph] = *bus_ep_pending;
+                    bus_ep_pending.reset();
+                    const float gz = bus_ground(px, py, b.z + 50.f);
+                    oo_teleport(b.oo, px, py, gz, ph);
+                    b.z = gz;
+                }
                 b.obst_age = 1e9f;
                 ai_net.cx = 1e9f;
                 log::info("omsi bus: surroundings loaded after " + std::to_string(wait_t) + " s");
@@ -3108,24 +3424,13 @@
             const bool k_s = glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS;
             const bool k_a = glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS;
             const bool k_d = glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS;
-            const bool f1 = glfwGetKey(window, GLFW_KEY_F1) == GLFW_PRESS;
-            const bool f2 = glfwGetKey(window, GLFW_KEY_F2) == GLFW_PRESS;
-            const bool f3 = glfwGetKey(window, GLFW_KEY_F3) == GLFW_PRESS;
-            const bool f4 = glfwGetKey(window, GLFW_KEY_F4) == GLFW_PRESS;
-            if (f1 && !bus_f1_was) { bus_cam_mode = 1; bus_cam_need_snap = true; }
-            if (f2 && !bus_f2_was) { bus_cam_mode = 2; bus_cam_need_snap = true; }
-            if (f3 && !bus_f3_was) { bus_cam_mode = 3; bus_cam_need_snap = true; }
-            if (f4 && !bus_f4_was) { bus_cam_mode = 4; bus_cam_need_snap = false; }
-            bus_f1_was = f1;
-            bus_f2_was = f2;
-            bus_f3_was = f3;
-            bus_f4_was = f4;
+            bus_camera_keys();
 
             bus_inputs.update(window, dt);
             const bool thr = k_w || bus_inputs.held("throttle");
             const bool brk = k_s || bus_inputs.held("brake");
-            const bool left = k_a || bus_inputs.held("steering_left");
-            const bool right = k_d || bus_inputs.held("steering_right");
+            const bool left = (k_a && !bus_view_key_taken(GLFW_KEY_LEFT)) || bus_inputs.held("steering_left");
+            const bool right = (k_d && !bus_view_key_taken(GLFW_KEY_RIGHT)) || bus_inputs.held("steering_right");
             b.rt->set_driver_input(thr ? 1.f : 0.f, brk ? 1.f : 0.f);
             b.rt->set_steering_keys(left, right, !left && !right);
             {
@@ -3174,6 +3479,7 @@
             }
             b.body.step(dt, in, [&](float gx, float gy, float zh) { return bus_height(gx, gy, zh); });
             gather_bus_obstacles(b);
+            if (!panel.imgui_state().col_bus_objects) bus_obstacles.clear(); // Vista > Colisiones
             for (const auto& im : b.body.collide(bus_obstacles, dt)) {
                 if (im.speed > 0.4f)
                     log::info("omsi bus collision obj=" + std::to_string(im.obstacle_id) + " speed=" +

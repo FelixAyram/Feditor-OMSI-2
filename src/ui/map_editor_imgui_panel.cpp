@@ -1069,6 +1069,14 @@ void draw_sco_iso_preview(const std::filesystem::path& sco_path, bool missing, c
 // ---- 3D preview ("View in 3D" window + the side panel of the catalog selection) ----
 // A software renderer with a real z-buffer and per-pixel textures (alpha tested), run on a worker thread: the
 // meshes load and every view is drawn off the UI thread; the finished picture goes into an ImGui texture.
+std::mutex g_bus_prev_mu;
+BusPreviewFn g_bus_prev_fn;
+// rain / dirt overlay textures of a bus (script-driven in the game): left out of the preview
+bool bus_wet_or_dirty(const std::string& tl) {
+    for (const char* k : {"regen", "rain", "lluvia", "tropfen", "drops", "wet", "dreck", "dirt", "schmutz", "sucio"})
+        if (tl.find(k) != std::string::npos) return true;
+    return false;
+}
 struct Preview3DItem {
     std::filesystem::path path;
     bool spline = false;
@@ -1112,9 +1120,11 @@ public:
         cv_.notify_one();
     }
     // copies the newest finished picture once; returns true when `px` was refreshed
-    bool fetch(std::vector<std::uint32_t>& px, std::uint64_t& seen, int& ntris, float& radius, bool& busy) {
+    bool fetch(std::vector<std::uint32_t>& px, std::uint64_t& seen, int& ntris, float& radius, bool& busy,
+               std::uint64_t* shown_key = nullptr) {
         std::lock_guard<std::mutex> lk(mu_);
         busy = working_ || req_gen_ != done_gen_;
+        if (shown_key && res_gen_ != seen && !res_px_.empty()) *shown_key = res_items_key_;
         ntris = res_tris_;
         radius = res_radius_;
         if (res_gen_ == seen || res_px_.empty()) return false;
@@ -1216,21 +1226,90 @@ private:
             if (dir != 1) chevron(mid, true);
             if (dir == 1 || dir == 2) chevron(mid, false);
         };
-        constexpr std::size_t kMaxTris = 200000;
+        const std::size_t kMaxTris = (!items.empty() && items.front().bus) ? 2500000 : 200000; // a detailed bus has 1M+ triangles
         for (const auto& it : items) {
             if (tris_.size() >= kMaxTris) break;
             if (it.bus) {
-                // a bus: the outside meshes of its model.cfg (primary LOD), the .cti repaint on the CTC slots
+                auto low = [](std::string s) {
+                    for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                    return s;
+                };
+                // 1) as openOMSI builds it (scripts, coupled sections, shown meshes, paint)
+                BusPreviewFn fn;
+                {
+                    std::lock_guard<std::mutex> lk(g_bus_prev_mu);
+                    fn = g_bus_prev_fn;
+                }
+                std::vector<BusPreviewMesh> pm;
+                bool got = false;
+                try {
+                    got = fn && fn(it.path, it.paint, pm) && !pm.empty();
+                } catch (...) {
+                    got = false;
+                }
+                if (got) {
+                    for (const auto& m : pm) {
+                        if (tris_.size() >= kMaxTris) break;
+                        if (m.cfg.is_shadow_mesh) continue;
+                        if (m.cfg.viewpoint != 0 && (m.cfg.viewpoint & 1) == 0) continue;
+                        const auto mapped = o3d::load_mapped_shared(m.o3d);
+                        if (!mapped || !mapped->valid()) continue;
+                        const auto& mesh = mapped->mesh();
+                        auto mv = o3d::decrypt_o3d_vertices(mesh);
+                        for (auto& vx : mv) vx = o3d::transform_vertex_to_omsi_world(vx, mesh);
+                        const auto mats = o3d::parse_materials_from_section(mesh.materials_raw, mesh.material_count);
+                        std::vector<int> mt;
+                        std::vector<std::uint8_t> ma;
+                        for (std::size_t mi = 0; mi < mats.size(); ++mi) {
+                            const auto& mm = mats[mi];
+                            std::uint8_t am = 0;
+                            if (const auto* cm = ::omsi::model_cfg::resolve_material_for_o3d_slot(m.cfg, static_cast<int>(mi), mm.texture))
+                                am = cm->alpha_mode == ::omsi::model_cfg::MatlAlphaMode::alpha_blend
+                                         ? 2
+                                         : (cm->alpha_mode == ::omsi::model_cfg::MatlAlphaMode::alpha_test ? 1 : 0);
+                            const auto tl = low(std::filesystem::path(mm.texture).filename().string());
+                            if (am == 2 && bus_wet_or_dirty(tl))
+                                am = 3;
+                            ma.push_back(am);
+                            int tx = -1;
+                            for (const auto& [def, file] : m.paint)
+                                if (def == tl) {
+                                    std::error_code tec;
+                                    if (std::filesystem::exists(file, tec)) tx = load_tex_file(file);
+                                    break;
+                                }
+                            if (tx < 0) tx = load_tex(m.o3d, mm.texture, it.path, root);
+                            mt.push_back(tx);
+                        }
+                        const DirectX::XMMATRIX W = DirectX::XMMATRIX(m.world);
+                        const std::uint32_t base = static_cast<std::uint32_t>(verts_.size());
+                        for (const auto& vx : mv) {
+                            DirectX::XMFLOAT3 w{};
+                            DirectX::XMStoreFloat3(&w, DirectX::XMVector3TransformCoord(
+                                                           DirectX::XMVectorSet(vx.position[0], vx.position[1], vx.position[2], 1.f), W));
+                            verts_.push_back({w.x, w.y, w.z, vx.uv[0], vx.uv[1]});
+                        }
+                        auto tri = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t mat) {
+                            if (a >= mv.size() || b >= mv.size() || c >= mv.size()) return;
+                            if (mat < ma.size() && ma[mat] == 3) return;
+                            tris_.push_back({base + a, base + b, base + c, mat < mt.size() ? mt[mat] : -1,
+                                             static_cast<std::uint8_t>(mat < ma.size() ? ma[mat] : 0)});
+                        };
+                        if (mesh.long_triangle_indices) {
+                            for (const auto& tr : mesh.triangle_u32_span()) tri(tr.i0, tr.i1, tr.i2, tr.material);
+                        } else {
+                            for (const auto& tr : mesh.triangle_u16_span()) tri(tr.i0, tr.i1, tr.i2, tr.material);
+                        }
+                    }
+                    continue;
+                }
+                // 2) without openOMSI: the outside meshes of its model.cfg (primary LOD), the .cti repaint
                 const auto doc = ::omsi::bus::load_bus(it.path);
                 if (!doc) continue;
                 const auto model = ::omsi::model_cfg::load_model_cfg(::omsi::bus::resolve_model_cfg_path(*doc));
                 if (!model) continue;
                 const auto* lod = ::omsi::model_cfg::primary_lod(*model);
                 if (!lod) continue;
-                auto low = [](std::string s) {
-                    for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                    return s;
-                };
                 std::unordered_map<std::string, std::string> repl; // default texture (lower) -> repaint file
                 if (!it.paint.empty())
                     if (const auto cti = ::omsi::cti::load_cti(it.paint))
@@ -1241,7 +1320,8 @@ private:
                 const auto mdir = model->cfg_path.parent_path();
                 for (const auto& me : lod->meshes) {
                     if (tris_.size() >= kMaxTris) break;
-                    if (me.mesh_file.empty() || me.is_shadow_mesh || me.visible_default == 0) continue;
+                    if (me.mesh_file.empty() || me.is_shadow_mesh) continue;
+                    if (me.visible_var && me.visible_default != 0) continue; // [visible]: the vars start at 0
                     if (me.viewpoint != 0 && (me.viewpoint & 1) == 0) continue; // cab / saloon-only, AI-only
                     const auto o3p = mdir / me.mesh_file;
                     const auto mapped = o3d::load_mapped_shared(o3p);
@@ -1263,8 +1343,7 @@ private:
                         {
                             // the rain / dirt layers (script-driven in the game) would only speckle the preview
                             const auto tl = low(mm.texture);
-                            if (am == 2 && (tl.find("regen") != std::string::npos || tl.find("rain") != std::string::npos ||
-                                            tl.find("dreck") != std::string::npos || tl.find("dirt") != std::string::npos))
+                            if (am == 2 && bus_wet_or_dirty(tl))
                                 am = 3;
                         }
                         ma.push_back(am);
@@ -1629,6 +1708,7 @@ private:
             render(vw, px);
             std::lock_guard<std::mutex> lk(mu_);
             res_px_ = std::move(px);
+            res_items_key_ = built_key;
             res_tris_ = static_cast<int>(tris_.size());
             res_radius_ = rad_;
             ++res_gen_;
@@ -1645,6 +1725,7 @@ private:
     std::uint64_t req_items_key_ = 0, req_gen_ = 0, done_gen_ = 0, res_gen_ = 0;
     P3DView req_view_;
     std::vector<std::uint32_t> res_px_;
+    std::uint64_t res_items_key_ = 0; // the items the last picture shows
     int res_tris_ = 0;
     float res_radius_ = 1.f;
     // worker only
@@ -1678,6 +1759,7 @@ struct Preview3DPane {
     float radius = 1.f;
     bool busy = false;
     bool show_paths = false; // "View path" button on the canvas
+    std::uint64_t shown_key = 0; // items of the picture on screen (!= items_key: still loading the new ones)
 };
 Preview3DPane g_p3d_win;  // "View in 3D" floating window
 Preview3DPane g_p3d_side; // the catalog selection
@@ -1737,7 +1819,7 @@ void preview3d_canvas(Preview3DPane& P, const std::filesystem::path& omsi_root, 
         ImGui::RegisterUserTexture(&P.tex);
         P.tex_registered = true;
     }
-    if (P.r.fetch(P.px, P.seen, P.ntris, P.radius, P.busy)) {
+    if (P.r.fetch(P.px, P.seen, P.ntris, P.radius, P.busy, &P.shown_key)) {
         std::memcpy(P.tex.GetPixels(), P.px.data(), P.px.size() * 4);
         P.tex.UpdateRect = ImTextureRect{0, 0, static_cast<unsigned short>(Preview3DRenderer::kW),
                                          static_cast<unsigned short>(Preview3DRenderer::kH)};
@@ -1776,6 +1858,18 @@ void preview3d_canvas(Preview3DPane& P, const std::filesystem::path& omsi_root, 
     P.r.view(v);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddImage(P.tex.GetTexRef(), p0, ImVec2(p0.x + sz.x, p0.y + sz.y));
+    if (P.shown_key != P.items_key) {
+        // the new model is still being built on the worker: the old picture dimmed + a spinner
+        dl->AddRectFilled(p0, ImVec2(p0.x + sz.x, p0.y + sz.y), IM_COL32(16, 18, 24, 200));
+        const float t = static_cast<float>(ImGui::GetTime());
+        const ImVec2 c(p0.x + sz.x * 0.5f, p0.y + sz.y * 0.5f - 8.f);
+        dl->AddCircle(c, 16.f, IM_COL32(255, 255, 255, 40), 0, 4.f);
+        dl->PathArcTo(c, 16.f, t * 5.f, t * 5.f + 2.2f, 16);
+        dl->PathStroke(ImGui::GetColorU32(theme::rgb(theme::accent)), 0, 4.f);
+        const char* lt = "Cargando...";
+        const ImVec2 ts = ImGui::CalcTextSize(lt);
+        dl->AddText(ImVec2(c.x - ts.x * 0.5f, c.y + 24.f), IM_COL32(235, 235, 235, 230), lt);
+    }
     {
         // "View path": draws the paths of the .sco / .sli over the model
         const char* lab = "View path";
@@ -4878,6 +4972,13 @@ std::shared_future<BusPickerInfo> bus_pick_info(const omsi::bus_catalog::BusEntr
     return fut;
 }
 
+} // namespace
+void set_bus_preview_provider(BusPreviewFn fn) {
+    std::lock_guard<std::mutex> lk(g_bus_prev_mu);
+    g_bus_prev_fn = std::move(fn);
+}
+bool bus_picker_open() { return g_bus_pick.open; }
+namespace {
 void open_bus_picker(const std::string& current) {
     g_bus_pick.open = true;
     if (g_bus_pick.sel.empty()) g_bus_pick.sel = current;
@@ -5088,7 +5189,7 @@ void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
         const float pw = ImGui::GetContentRegionAvail().x;
         const ImVec2 cp = ImGui::GetCursorScreenPos();
         preview3d_canvas(g_p3d_bus, args.omsi_root, ImVec2(pw, (std::min)(330.f, pw * 0.62f)));
-        if (g_p3d_bus.seen == 0) { // nothing of this bus drawn yet (turning re-renders do not count)
+        if (false) {
             // the preview is built on a worker: the list stays usable while it loads
             const float t = static_cast<float>(ImGui::GetTime());
             ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -6659,6 +6760,7 @@ void catalog_browser_draw(const MapEditorImGuiArgs& args) {
 
 static bool g_hide_all_ui = false;
 void set_hide_all_ui(bool hide) { g_hide_all_ui = hide; }
+static bool g_hide_editor_ui = false; // menu bar "Hide UI editor": only the menu bar stays (to bring it back)
 
 void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
     // (HUD_PART: a block of the panel over 20 ms - hud_build spikes of 0.2-0.9 s while driving)
@@ -6740,6 +6842,10 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     ev.open_entrypoint_picker = true;
                     fire(panel, ev);
                 }
+                ImGui::MenuItem(i18n::tr_lit("Entrypoint lleva el bus que manejo"), nullptr, &panel.imgui_state().ep_move_bus);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", i18n::tr_lit("Conduciendo: al elegir otro entrypoint, el bus en el que vas subido "
+                                                         "se teletransporta ahi (solo ese bus, no los demas)."));
                 if (ImGui::MenuItem(i18n::tr_lit("Opciones editor…"))) {
                     panel.imgui_state().options_editor_open = true;
                 }
@@ -7051,6 +7157,21 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                                                              "No afecta a los autos del car park real."));
                     tsec(i18n::tr_lit("Camara"));
                     ImGui::Checkbox(i18n::tr_lit("Seguir bus IA"), &st.follow_ai_bus);
+                    tsec(i18n::tr_lit("Colisiones"));
+                    ImGui::Checkbox(i18n::tr_lit("Bus con objetos"), &st.col_bus_objects);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", i18n::tr_lit("El bus choca con los objetos [fixed] del mapa (collision_mesh o boundingbox)."));
+                    ImGui::Checkbox(i18n::tr_lit("Bus con IA (autos)"), &st.col_bus_ai);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", i18n::tr_lit("El bus choca con los autos de la IA."));
+                    ImGui::Checkbox(i18n::tr_lit("Peaton con objetos (F7)"), &st.col_walk);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", i18n::tr_lit("Caminando (modo peaton) no se atraviesan paredes ni objetos."));
+                    ImGui::Checkbox(i18n::tr_lit("Ver colisiones (wireframe)"), &st.show_collisions);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", i18n::tr_lit("Dibuja las cajas de colision de cada objeto cercano, semitransparentes:\n"
+                                                             "naranja = collision_mesh, verde = boundingbox, rojo = poste (crashmode_pole).\n"
+                                                             "Sirve para ver objetos que chocan donde no deberian."));
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s", i18n::tr_lit("La camara sigue a un bus de servicio al azar (horario del mapa)."));
                     if (ImGui::IsItemHovered())
@@ -7086,6 +7207,22 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 ImGui::EndMenu();
             }
             {
+                // Hide UI editor: the panels, inspector, docks and status bar go away (a clean 3D view); the
+                // same button (still in the menu bar) brings them back
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.f, 3.f));
+                const bool hid = g_hide_editor_ui;
+                if (hid) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, theme::rgb(theme::accent));
+                    ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::crust));
+                }
+                if (ImGui::SmallButton(hid ? "Show UI editor" : "Hide UI editor")) g_hide_editor_ui = !g_hide_editor_ui;
+                if (hid) ImGui::PopStyleColor(2);
+                ImGui::PopStyleVar();
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", hid ? "Vuelve a mostrar los paneles del editor"
+                                                : "Oculta los paneles del editor (queda solo la vista 3D y esta barra)");
+            }
+            {
                 // map name, right aligned and muted
                 const char* mn = args.map_name ? args.map_name : i18n::tr_lit("(sin nombre)");
                 const float tw = ImGui::CalcTextSize(mn).x;
@@ -7096,6 +7233,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
             }
             ImGui::EndMainMenuBar();
         }
+    if (g_hide_editor_ui) return; // Hide UI editor
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x, vp->WorkPos.y + kLayToolbarH));
     ImGui::SetNextWindowSize(ImVec2(kLayLeftW, (std::max)(200.f, vp->WorkSize.y - kLayToolbarH - kLayStatusH)));

@@ -456,6 +456,12 @@ struct EditorSidePanelImGuiState {
     int ai_traffic_cars = 80;
     bool show_ai_bus_list = false;     // Vista > Lista buses IA
     bool follow_ai_bus = false;        // Vista > Seguir bus IA: the camera on a random timetable bus
+    // Vista > Colisiones: what the driven bus / the walker run into, and the debug view of every object's collision
+    bool col_bus_objects = true;  // bus vs the map's [fixed] objects ([collision_mesh] / [boundingbox])
+    bool col_bus_ai = true;       // bus vs the AI cars (their bodies as obstacles)
+    bool col_walk = true;         // walker (pedestrian mode, F7) vs objects
+    bool show_collisions = false; // semi-transparent wireframe of the collision boxes of the objects around
+    bool ep_move_bus = true;      // Herramientas: picking an entrypoint while driving takes the bus you drive there
     bool drive_ai_bus = false;         // Herramientas > Drive AI bus: the player's bus driven by the bus AI
     bool show_carpark_helpers = false; // Vista > Show carpark: the entrypoint / carpark helper boxes
     bool parked_cars_on = true; // Vista > Autos estacionados ([carpark_p] spaces, parklist_p.txt)

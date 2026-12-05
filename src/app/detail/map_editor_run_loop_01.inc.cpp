@@ -551,6 +551,18 @@
                 return false;
             return (GetAsyncKeyState(vk) & 0x8000) != 0;
         };
+        // the key the user assigned to an editor action (Herramientas > Atajos), the default when unset
+        auto sc_vk = [&](ui::EditorAction a, int def_vk) -> int {
+            const int v = editor_shortcuts.chords[static_cast<std::size_t>(a)].vk;
+            return v > 0 ? v : def_vk;
+        };
+        // a modifier the action's chord asks for: down when it asks for it, ignored when it does not
+        auto sc_mod = [&](ui::EditorAction a, int which /*0 ctrl 1 shift*/) -> bool {
+            const auto& c = editor_shortcuts.chords[static_cast<std::size_t>(a)];
+            const bool want = which == 0 ? c.ctrl : c.shift;
+            if (!want) return true;
+            return (GetAsyncKeyState(which == 0 ? VK_CONTROL : VK_SHIFT) & 0x8000) != 0;
+        };
         // Clicking the 3D view (not the panel) restores Win32 focus to the GLFW root.
         if (!over_ui && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS &&
             edit_mode != EditMode::GrabHeight && edit_mode != EditMode::Rotate && !adjust_hud_latched) {

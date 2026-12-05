@@ -65,6 +65,7 @@ void ViewInputBindings::add_defaults() {
         {"view_set_driver", 59, 0, "game"},
         {"view_set_passenger", 60, 0, "game"},
         {"view_set_outside", 61, 0, "game"},
+        {"view_set_map", 62, 0, "game"},
         {"view_interiorcam_minus", 203, 0, "game"},
         {"view_interiorcam_plus", 205, 0, "game"},
         {"view_reset_direction", 46, 0, "game"},

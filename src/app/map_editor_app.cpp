@@ -99,6 +99,7 @@
 #include <random>
 #include "omsi/sound/app_session_volume.hpp"
 #include "omsi/vehicle_input_bindings.hpp"
+#include "omsi/inputs.hpp"
 #include "o3d/o3d_loader.hpp"
 #include "omsi/world_height.hpp"
 #include "omsi/omsi_sky.hpp"

@@ -182,6 +182,7 @@
                              (ev.options_vsync_set ? (ev.options_vsync ? " | VSync ON" : " | VSync OFF") : ""));
         }
         if (ev.spawn_omsi_bus) omsi_bus_paint_pick = ev.omsi_bus_paint; // the picker's paint (empty = default)
+        if (ui::bus_picker_open() && !oo_preview_ok.load() && oo_ready()) oo_preview_ok = true; // preview needs openOMSI
         if (ev.spawn_omsi_bus)
             request_spawn_omsi_bus(ev.omsi_bus_path.empty() ? editor_ui_settings.last_omsi_bus : ev.omsi_bus_path);
         if (ev.omsi_bus_despawn) despawn_omsi_bus();
@@ -995,7 +996,7 @@
         main_watchdog.mark("M.dispatch.L02_946");
         {
             static bool f9_was = false;
-            const bool f9_now = hotkey_down(GLFW_KEY_F9, VK_F9);
+            const bool f9_now = hotkey_down(GLFW_KEY_F9, sc_vk(ui::EditorAction::CyclePath, VK_F9));
             if (f9_now && !f9_was && edit_mode == EditMode::Grab &&
                 (selected_spline >= 0 || selected_object >= 0)) {
                 const int pc = path_align_path_count();
@@ -1018,7 +1019,7 @@
         }
         {
             static bool z_was = false;
-            const bool z_now = hotkey_down(GLFW_KEY_Z, 'Z');
+            const bool z_now = hotkey_down(GLFW_KEY_Z, sc_vk(ui::EditorAction::GrabHeight, 'Z'));
             const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
             if (z_now && !z_was && !ctrl &&
                 (edit_mode == EditMode::Grab || edit_mode == EditMode::GrabHeight) &&
@@ -1109,7 +1110,8 @@
                 log::info("editor grab HEIGHT only (Z) — restored G pose, LMB=place Esc/GG=cancel");
             }
             // Ctrl+Alt+Z / Ctrl+Shift+Alt+Z camera undo/redo; Ctrl+Z / Ctrl+Shift+Z editor undo/redo
-            const bool z_async = (editor_keys_live || walk_undo_live) && (GetAsyncKeyState('Z') & 0x8000) != 0;
+            const bool z_async = (editor_keys_live || walk_undo_live) &&
+                                 (GetAsyncKeyState(sc_vk(ui::EditorAction::Undo, 'Z')) & 0x8000) != 0;
             static bool z_undo_was = false;
             const bool alt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
             if (z_async && !z_undo_was && ctrl && alt) {
@@ -1325,7 +1327,8 @@ fill_temp_ids.clear();
             }
             z_undo_was = z_async && ctrl;
             z_was = z_now;
-            const bool y_async = (editor_keys_live || walk_undo_live) && (GetAsyncKeyState('Y') & 0x8000) != 0;
+            const bool y_async = (editor_keys_live || walk_undo_live) &&
+                                 (GetAsyncKeyState(sc_vk(ui::EditorAction::Redo, 'Y')) & 0x8000) != 0;
             static bool y_redo_was = false;
             if (y_async && !y_redo_was && ctrl && !alt) {
                 if (edit_mode == EditMode::Mesh) {
@@ -1429,8 +1432,10 @@ fill_temp_ids.clear();
         main_watchdog.mark("M.dispatch.L02_1326");
         {
             static bool s_was = false;
-            const bool s_now = hotkey_down(GLFW_KEY_S, 'S');
-            const bool ctrl_s = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+            const bool s_now = hotkey_down(GLFW_KEY_S, sc_vk(ui::EditorAction::Save, 'S'));
+            const bool ctrl_s = editor_shortcuts.chords[static_cast<std::size_t>(ui::EditorAction::Save)].ctrl
+                                    ? (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0
+                                    : true; // (Atajos: Guardar on a key without Ctrl)
             if (s_now && !s_was && ctrl_s &&
                 (edit_mode == EditMode::None || edit_mode == EditMode::Mesh)) {
                 if (view_only) {
@@ -1727,8 +1732,9 @@ fill_temp_ids.clear();
         }
         {
             static bool d_was = false;
-            const bool d_now = hotkey_down(GLFW_KEY_D, 'D');
-            const bool shift_d = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+            const bool d_now =
+                hotkey_down(GLFW_KEY_D, edit_mode == EditMode::Mesh ? 'D' : sc_vk(ui::EditorAction::CloneMarquee, 'D'));
+            const bool shift_d = sc_mod(ui::EditorAction::CloneMarquee, 1);
             if (view_only && d_now && !d_was && shift_d) {
                 panel.set_status("Modo solo visualización — Shift+D (clonar) bloqueado");
                 editor_log::event("VIEW_ONLY_BLOCK", "Shift+D clone");
@@ -1996,8 +2002,8 @@ fill_temp_ids.clear();
         main_watchdog.mark("M.dispatch.L02_1806");
         {
             static bool shift_s_marquee_was = false;
-            const bool s_key = hotkey_down(GLFW_KEY_S, 'S');
-            const bool shift_s = s_key && ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0);
+            const bool s_key = hotkey_down(GLFW_KEY_S, sc_vk(ui::EditorAction::GroupMarquee, 'S'));
+            const bool shift_s = s_key && sc_mod(ui::EditorAction::GroupMarquee, 1);
             const bool ctrl_s = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
             if (s_key && !shift_s_marquee_was && shift_s && !ctrl_s && edit_mode == EditMode::None &&
                 marquee.phase == MarqueePhase::None && !over_ui) {
@@ -2011,7 +2017,7 @@ fill_temp_ids.clear();
             shift_s_marquee_was = s_key && shift_s && !ctrl_s;
         }
         {
-            const bool n_now = hotkey_down(GLFW_KEY_N, 'N');
+            const bool n_now = hotkey_down(GLFW_KEY_N, sc_vk(ui::EditorAction::NewItem, 'N'));
             if (n_now && !n_was && view_only) {
                 panel.set_status("Modo solo visualización — N (crear/continuar) bloqueado");
                 editor_log::event("VIEW_ONLY_BLOCK", "N place");
@@ -2434,7 +2440,10 @@ fill_temp_ids.clear();
             tab_was = tab_now;
         }
         {
-            const bool c_now = hotkey_down(GLFW_KEY_C, 'C');
+            const bool c_now = hotkey_down(
+                GLFW_KEY_C, edit_mode == EditMode::Mesh ? 'C'
+                                                        : ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 ? sc_vk(ui::EditorAction::Copy, 'C')
+                                                                                                        : sc_vk(ui::EditorAction::DeleteSel, 'C')));
             const bool del_now = editor_keys_live && (GetAsyncKeyState(VK_DELETE) & 0x8000) != 0;
             static bool del_was = false;
             const bool ctrl_c = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;

@@ -3,7 +3,7 @@
         tick_spline_gradient_terrain_live();
         {
             static bool v_was = false;
-            const bool v_now = hotkey_down(GLFW_KEY_V, 'V');
+            const bool v_now = hotkey_down(GLFW_KEY_V, sc_vk(ui::EditorAction::Paste, 'V'));
             const bool ctrl_v = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
             if (v_now && !v_was && ctrl_v && view_only) {
                 panel.set_status("Modo solo visualización — Ctrl+V (pegar) bloqueado");
@@ -93,7 +93,8 @@
                 a_was = false; // the AA button of the Paths tab toggles like a double A
                 if (edit_mode != EditMode::None) sco_path_edit.req_aa_toggle = false;
             }
-            const bool a_now = aa_btn || hotkey_down(GLFW_KEY_A, 'A');
+            const bool a_now =
+                aa_btn || hotkey_down(GLFW_KEY_A, edit_mode == EditMode::Mesh ? 'A' : sc_vk(ui::EditorAction::Autofill, 'A'));
             if (a_now && !a_was && view_only) {
                 panel.set_status("Modo solo visualización — A (autofill) bloqueado");
                 editor_log::event("VIEW_ONLY_BLOCK", "A autofill");
