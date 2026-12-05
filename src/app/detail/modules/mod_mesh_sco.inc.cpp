@@ -9470,10 +9470,43 @@
         }
         }
         if (!captured && hover >= 0) dl->AddCircle(ImVec2(mx, my), 11.f, IM_COL32(255, 240, 90, 200), 0, 2.f);
-        if (!captured && sco_path_edit.aa_mode && sco_path_edit.aa_a.valid) {
-            float sx = 0.f, sy = 0.f;
-            if (project(sco_path_edit.aa_a.x, sco_path_edit.aa_a.y, sco_path_edit.aa_a.z, sx, sy))
-                dl->AddCircle(ImVec2(sx, sy), 9.f, IM_COL32(255, 80, 200, 255), 0, 3.f);
+        if (sco_path_edit.aa_mode) {
+            // AA guide: pink ball on the endpoint under the mouse, ring on the chosen start, a rubber band to the
+            // mouse and the next step written next to the cursor
+            const ImU32 pink = IM_COL32(255, 80, 200, 255);
+            if (!captured) {
+                int be = -1;
+                float bd = 44.f * 44.f;
+                for (int i = 0; i < static_cast<int>(n); ++i)
+                    for (int e = 0; e < 2; ++e) {
+                        const int q = pidx(i, e ? steps : 0);
+                        if (!pok[q]) continue;
+                        const float d = (psx[q] - mx) * (psx[q] - mx) + (psy[q] - my) * (psy[q] - my);
+                        if (d < bd) {
+                            bd = d;
+                            be = q;
+                        }
+                    }
+                if (be >= 0) {
+                    dl->AddCircleFilled(ImVec2(psx[be], psy[be]), 8.f, IM_COL32(255, 80, 200, 200));
+                    dl->AddCircle(ImVec2(psx[be], psy[be]), 11.f, IM_COL32(255, 255, 255, 230), 0, 2.f);
+                }
+            }
+            float ax = 0.f, ay = 0.f;
+            const bool have_a = autofill_path_stage == 1 && autofill_path_a.valid &&
+                                project(autofill_path_a.x, autofill_path_a.y, autofill_path_a.z, ax, ay);
+            if (have_a) {
+                dl->AddCircle(ImVec2(ax, ay), 10.f, pink, 0, 3.f);
+                if (!captured) dl->AddLine(ImVec2(ax, ay), ImVec2(mx, my), IM_COL32(255, 80, 200, 170), 2.f);
+            }
+            if (!captured) {
+                const char* tip = have_a ? "AA 2/2: clic en otro extremo o en el suelo" : "AA 1/2: clic en el extremo de salida";
+                const ImVec2 tp(mx + 16.f, my + 14.f);
+                const ImVec2 ts = ImGui::CalcTextSize(tip);
+                dl->AddRectFilled(ImVec2(tp.x - 5.f, tp.y - 3.f), ImVec2(tp.x + ts.x + 5.f, tp.y + ts.y + 3.f),
+                                  IM_COL32(20, 14, 24, 215), 4.f);
+                dl->AddText(tp, IM_COL32(255, 170, 230, 255), tip);
+            }
         }
     };
 

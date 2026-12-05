@@ -942,10 +942,24 @@
         sco_path_edit.select_only(static_cast<int>(sco_path_edit.paths.size()) - 1);
         sco_path_edit.dirty = true;
         sco_path_edit.rebuild_requested = true;
-        autofill_path_mode = false;
-        sco_path_edit.aa_mode = false;
-        panel.set_autofill(false);
-        panel.set_status("AA: path .sco unido desde P" + std::to_string(ai));
+        // AA stays on and chains: the next click continues from the end of the path just made
+        {
+            PathEndpointPick na{};
+            na.valid = true;
+            na.from_object = true;
+            na.owner_id = sco_path_edit.object_id;
+            na.path_index = static_cast<int>(sco_path_edit.paths.size()) - 1;
+            na.is_start = false;
+            na.x = autofill_path_b.x;
+            na.y = autofill_path_b.y;
+            na.z = autofill_path_b.z;
+            autofill_path_a = na;
+            sco_path_edit.aa_a = na;
+            autofill_path_stage = 1;
+            autofill_path_b = {};
+        }
+        panel.set_status("AA: P" + std::to_string(sco_path_edit.paths.size() - 1) + " creado desde P" +
+                         std::to_string(ai) + ". Clic para seguir desde su final  -  Esc / AA: terminar");
         log::info("sco AA path appended from=" + std::to_string(ai) + " len=" + std::to_string(len) +
                   " r=" + std::to_string(rad));
     };
@@ -953,9 +967,8 @@
     auto autofill_path_endpoints = [&]() {
         if (!autofill_path_a.valid || !autofill_path_b.valid) return;
         if (autofill_path_a.from_object) {
-            // .sco source: append fitted path segment(s) to the edited .sco.
+            // .sco source: append fitted path segment(s) to the edited .sco (it sets the next A: chaining)
             sco_autofill_endpoints();
-            autofill_path_a = {};
             autofill_path_b = {};
             return;
         }

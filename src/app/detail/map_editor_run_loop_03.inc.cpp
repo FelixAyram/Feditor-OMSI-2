@@ -88,7 +88,12 @@
         {
             static bool a_was = false;
             static double last_a_time = 0.0;
-            const bool a_now = hotkey_down(GLFW_KEY_A, 'A');
+            const bool aa_btn = sco_path_edit.active && sco_path_edit.req_aa_toggle;
+            if (aa_btn) {
+                a_was = false; // the AA button of the Paths tab toggles like a double A
+                if (edit_mode != EditMode::None) sco_path_edit.req_aa_toggle = false;
+            }
+            const bool a_now = aa_btn || hotkey_down(GLFW_KEY_A, 'A');
             if (a_now && !a_was && view_only) {
                 panel.set_status("Modo solo visualización — A (autofill) bloqueado");
                 editor_log::event("VIEW_ONLY_BLOCK", "A autofill");
@@ -96,7 +101,8 @@
                 if (!ImGui::GetIO().WantTextInput) mesh_toggle_select_all();
             } else if (a_now && !a_was && sco_path_edit.active && edit_mode == EditMode::None) {
                 const double now = glfwGetTime();
-                if (now - last_a_time < 0.45) {
+                if (now - last_a_time < 0.45 || sco_path_edit.req_aa_toggle) {
+                    sco_path_edit.req_aa_toggle = false;
                     sco_path_edit.aa_mode = !sco_path_edit.aa_mode;
                     autofill_path_mode = sco_path_edit.aa_mode;
                     autofill_path_stage = 0;
@@ -111,7 +117,7 @@
                             for (auto& r : path_rails)
                                 if (r.alive) renderer.set_chunk_visible(r.chunk, true);
                         }
-                        panel.set_status("AA paths: click extremo A luego B");
+                        panel.set_status("AA paths: 1) clic en el extremo de salida  2) clic en otro extremo o en el suelo");
                     } else {
                         panel.set_status("AA paths OFF");
                     }
@@ -162,6 +168,7 @@
                 last_a_time = now;
             }
             a_was = a_now;
+            sco_path_edit.req_aa_toggle = false;
         }
 
         if (ev.tool_changed) {
@@ -1675,7 +1682,8 @@
                     apply_circle_brush_at(mx, my, fw, fh, wvp_m, remove);
                 }
                 update_marquee_box(fw, fh, wvp_m);
-            } else if (marquee.phase == MarqueePhase::Placing && !stream_busy()) {
+            } else if (marquee.phase == MarqueePhase::Placing) {
+                // follows the mouse also while tiles stream in (it used to freeze until streaming ended)
                 camera.ground_z = camera.target_z;
                 if (const auto hit = camera.hit_ground_xy(mx, my, fw, fh)) update_marquee_placing(hit->x, hit->y);
             }

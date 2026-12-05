@@ -860,6 +860,7 @@
             (void)renderer.set_chunk_freetex_variant(ch, c.slot_key, on ? c.on_path : std::filesystem::path{}, c.target);
         }
     };
+    std::string omsi_bus_paint_pick; // .cti from the bus picker (path_text); empty = the first one, as before
     auto try_spawn_omsi_bus = [&](std::string bus_file) {
         log::info("omsi bus spawn request '" + bus_file + "' omsi_root='" + omsi::path_text(cfg.omsi_root) + "'");
         if (cfg.omsi_root.empty()) {
@@ -916,6 +917,13 @@
                 if (!cti_pick.empty()) break;
             }
             if (cti_pick.empty() && !b->model.cti_files.empty()) cti_pick = b->model.cti_files.front();
+            if (!omsi_bus_paint_pick.empty()) {
+                const std::filesystem::path want = omsi::is_valid_utf8(omsi_bus_paint_pick)
+                                                       ? std::filesystem::path(omsi::utf8_to_wide(omsi_bus_paint_pick))
+                                                       : std::filesystem::path(omsi_bus_paint_pick);
+                std::error_code pec;
+                if (std::filesystem::exists(want, pec)) cti_pick = want;
+            }
             if (!cti_pick.empty())
                 if (const auto cti = omsi::cti::load_cti(cti_pick)) b->rt->apply_cti(*cti);
         }

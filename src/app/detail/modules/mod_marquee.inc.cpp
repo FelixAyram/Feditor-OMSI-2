@@ -551,7 +551,36 @@
         if (marquee.phase != MarqueePhase::Placing) return;
         const float dx = tx - marquee.anchor_x;
         const float dy = ty - marquee.anchor_y;
+        // the tracked indices go stale when streaming / undo reorders the lists: re-find them by id
+        // (a stale index moved some other object, and the placed prefab stopped following the mouse)
+        for (std::size_t i = 0; i < marquee.track_obj.size() && i < marquee.track_obj_ids.size(); ++i) {
+            int& ix = marquee.track_obj[i];
+            const std::int32_t want = marquee.track_obj_ids[i];
+            if (ix >= 0 && static_cast<std::size_t>(ix) < edit_objects.size() &&
+                edit_objects[static_cast<std::size_t>(ix)].id == want)
+                continue;
+            ix = -1;
+            for (std::size_t k = 0; k < edit_objects.size(); ++k)
+                if (edit_objects[k].id == want) {
+                    ix = static_cast<int>(k);
+                    break;
+                }
+        }
+        for (std::size_t i = 0; i < marquee.track_spl.size() && i < marquee.track_spl_ids.size(); ++i) {
+            int& ix = marquee.track_spl[i];
+            const std::int32_t want = marquee.track_spl_ids[i];
+            if (ix >= 0 && static_cast<std::size_t>(ix) < edit_splines.size() &&
+                edit_splines[static_cast<std::size_t>(ix)].id == want)
+                continue;
+            ix = -1;
+            for (std::size_t k = 0; k < edit_splines.size(); ++k)
+                if (edit_splines[k].id == want) {
+                    ix = static_cast<int>(k);
+                    break;
+                }
+        }
         for (std::size_t i = 0; i < marquee.track_obj.size() && i < marquee.base_obj.size(); ++i) {
+            if (marquee.track_obj[i] < 0 || static_cast<std::size_t>(marquee.track_obj[i]) >= edit_objects.size()) continue;
             auto& o = edit_objects[static_cast<std::size_t>(marquee.track_obj[i])];
             o.position.x = marquee.base_obj[i].position.x + dx;
             o.position.y = marquee.base_obj[i].position.y + dy;
@@ -560,6 +589,7 @@
             upsert_transient_object(o);
         }
         for (std::size_t i = 0; i < marquee.track_spl.size() && i < marquee.base_spl.size(); ++i) {
+            if (marquee.track_spl[i] < 0 || static_cast<std::size_t>(marquee.track_spl[i]) >= edit_splines.size()) continue;
             auto& s = edit_splines[static_cast<std::size_t>(marquee.track_spl[i])];
             s.position.x = marquee.base_spl[i].position.x + dx;
             s.position.y = marquee.base_spl[i].position.y + dy;

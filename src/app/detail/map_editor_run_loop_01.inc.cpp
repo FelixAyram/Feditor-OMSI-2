@@ -391,6 +391,7 @@
             const float keep_opts_grad = ev.options_grad_pct;
             const bool keep_spawn_vc = ev.spawn_omsi_bus;
             const auto keep_vc_dff = ev.omsi_bus_path;
+            const auto keep_vc_paint = ev.omsi_bus_paint;
             const bool keep_bus_despawn = ev.omsi_bus_despawn;
             const bool keep_bus_reset = ev.omsi_bus_reset;
             const bool keep_shortcuts = ev.show_shortcuts_dialog;
@@ -459,6 +460,7 @@
             }
             ev.spawn_omsi_bus = keep_spawn_vc;
             ev.omsi_bus_path = keep_vc_dff;
+            ev.omsi_bus_paint = keep_vc_paint;
             ev.omsi_bus_despawn = keep_bus_despawn;
             ev.omsi_bus_reset = keep_bus_reset;
             ev.show_shortcuts_dialog = keep_shortcuts;
@@ -3774,6 +3776,9 @@
                     autofill_path_stage = 0;
                     autofill_path_a = {};
                     autofill_path_b = {};
+                    sco_path_edit.aa_mode = false; // the path editor's AA too (it hid the nodes)
+                    sco_path_edit.aa_a = {};
+                    aa_join_pending = false;
                     panel.set_autofill(false);
                     panel.set_status("Autofill cancelado (Esc)");
                     log::info("editor autofill cancelled (Esc)");

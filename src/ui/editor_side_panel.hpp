@@ -211,6 +211,7 @@ struct EditorSidePanelState {
     bool options_vsync_set = false;
     bool spawn_omsi_bus = false;
     std::string omsi_bus_path;
+    std::string omsi_bus_paint; // .cti chosen in the bus picker (path_text), empty = the bus's default
     bool omsi_bus_despawn = false;
     bool omsi_bus_reset = false;
     int options_tile_radius = 1;

@@ -86,6 +86,22 @@ void draw_paths_subtab(EditorSidePanel& panel, PathEditorState& pe) {
 
     if (ImGui::Button(L("paths.new", "pnew").c_str())) pe.req_new = true;
     ImGui::SameLine();
+    {
+        // AA autofill: button instead of only the double A, with the steps written under it
+        const bool on = pe.aa_mode;
+        if (on) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.30f, 0.70f, 1.f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.95f, 0.40f, 0.80f, 1.f));
+        }
+        if (ImGui::Button(on ? "AA: ON##paa" : "AA autofill##paa")) pe.req_aa_toggle = true;
+        if (on) ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Une paths solo (tambien con doble A en el 3D).\n"
+                              "1) clic en el extremo de un path (de donde sale)\n"
+                              "2) clic en otro extremo o en el suelo: el path nuevo llega ahi\n"
+                              "Despues sigue encadenando desde el final del nuevo. Esc o AA: terminar.");
+    }
+    ImGui::SameLine();
     ImGui::BeginDisabled(pe.selected.empty() && !has_sel);
     if (ImGui::Button(L("common.delete", "pdel").c_str())) pe.req_delete = true;
     ImGui::EndDisabled();
@@ -95,6 +111,13 @@ void draw_paths_subtab(EditorSidePanel& panel, PathEditorState& pe) {
     if (ImGui::Button(">##pnext") && count > 0) pe.select_only((pe.sel + 1) % count);
     ImGui::SameLine();
     ImGui::TextDisabled("%d%s", count, pe.dirty ? " *" : "");
+    if (pe.aa_mode) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.98f, 0.55f, 0.85f, 1.f));
+        ImGui::TextWrapped("%s", !pe.aa_a.valid ? "AA: 1) clic en el extremo de salida (bolita rosa al pasar el mouse)"
+                                                : "AA: 2) clic en otro extremo o en el suelo donde termina el path. "
+                                                  "Esc / AA: terminar");
+        ImGui::PopStyleColor();
+    }
 
     auto touch = [&]() {
         pe.dirty = true;

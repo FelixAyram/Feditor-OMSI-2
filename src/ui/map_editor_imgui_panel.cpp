@@ -40,6 +40,11 @@
 #include <cstring>
 #include <array>
 #include "omsi/crossing_height_deform.hpp"
+#include "omsi/bus.hpp"
+#include "omsi/model_cfg.hpp"
+#include "omsi/cti.hpp"
+#include "omsi/cfg_document.hpp"
+#include <future>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -1072,6 +1077,8 @@ struct Preview3DItem {
     float heading = 0.f, length = 20.f, radius = 0.f;
     float g0 = 0.f, g1 = 0.f, c0 = 0.f, c1 = 0.f, dh = 0.f, skew0 = 0.f, skew1 = 0.f;
     bool use_dh = false, mirror = false;
+    bool bus = false;            // a .bus: its model.cfg meshes (outside view, primary LOD)
+    std::filesystem::path paint; // .bus: the .cti repaint ([CTCTexture] slots), empty = standard
 };
 
 struct P3DView {
@@ -1128,6 +1135,9 @@ private:
     struct T {
         std::uint32_t a, b, c;
         int tex;
+        // alpha: 1 = cut out where the texture's alpha is low (sceneries: leaves, fences), 0 = ignore the alpha
+        // (a bus body keeps its reflection mask there), 2 = blended over the rest ([matl_alpha] 2: glass, dirt)
+        std::uint8_t amode = 1;
     };
     void start_locked() {
         if (th_.joinable()) return;
@@ -1148,6 +1158,11 @@ private:
         auto r = gfx::dx12::resolve_texture_path_day(from, name, root);
         if (!r) r = gfx::dx12::resolve_texture_path_day(owner, name, root);
         if (!r) return -1;
+        return load_tex_file(*r);
+    }
+    // a texture file by its full path (cached)
+    int load_tex_file(const std::filesystem::path& file) {
+        const std::filesystem::path* r = &file;
         const std::string key = r->string();
         if (const auto it = tex_index_.find(key); it != tex_index_.end()) return it->second;
         int idx = -1;
@@ -1204,6 +1219,85 @@ private:
         constexpr std::size_t kMaxTris = 200000;
         for (const auto& it : items) {
             if (tris_.size() >= kMaxTris) break;
+            if (it.bus) {
+                // a bus: the outside meshes of its model.cfg (primary LOD), the .cti repaint on the CTC slots
+                const auto doc = ::omsi::bus::load_bus(it.path);
+                if (!doc) continue;
+                const auto model = ::omsi::model_cfg::load_model_cfg(::omsi::bus::resolve_model_cfg_path(*doc));
+                if (!model) continue;
+                const auto* lod = ::omsi::model_cfg::primary_lod(*model);
+                if (!lod) continue;
+                auto low = [](std::string s) {
+                    for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                    return s;
+                };
+                std::unordered_map<std::string, std::string> repl; // default texture (lower) -> repaint file
+                if (!it.paint.empty())
+                    if (const auto cti = ::omsi::cti::load_cti(it.paint))
+                        for (const auto& ci : cti->items)
+                            for (const auto& ct : model->ctc_textures)
+                                if (low(ct.var) == low(ci.texture_var) && !ci.texture_file.empty())
+                                    repl[low(std::filesystem::path(ct.file).filename().string())] = ci.texture_file;
+                const auto mdir = model->cfg_path.parent_path();
+                for (const auto& me : lod->meshes) {
+                    if (tris_.size() >= kMaxTris) break;
+                    if (me.mesh_file.empty() || me.is_shadow_mesh || me.visible_default == 0) continue;
+                    if (me.viewpoint != 0 && (me.viewpoint & 1) == 0) continue; // cab / saloon-only, AI-only
+                    const auto o3p = mdir / me.mesh_file;
+                    const auto mapped = o3d::load_mapped_shared(o3p);
+                    if (!mapped || !mapped->valid()) continue;
+                    const auto& mesh = mapped->mesh();
+                    auto mv = o3d::decrypt_o3d_vertices(mesh);
+                    for (auto& vx : mv) vx = o3d::transform_vertex_to_omsi_world(vx, mesh);
+                    const auto mats = o3d::parse_materials_from_section(mesh.materials_raw, mesh.material_count);
+                    std::vector<int> mt;
+                    std::vector<std::uint8_t> ma;
+                    for (std::size_t mi = 0; mi < mats.size(); ++mi) {
+                        const auto& mm = mats[mi];
+                        // OMSI: the alpha channel is transparency only with [matl_alpha] (1 cut out, 2 blended)
+                        std::uint8_t am = 0;
+                        if (const auto* cm = ::omsi::model_cfg::resolve_material_for_o3d_slot(me, static_cast<int>(mi), mm.texture))
+                            am = cm->alpha_mode == ::omsi::model_cfg::MatlAlphaMode::alpha_blend
+                                     ? 2
+                                     : (cm->alpha_mode == ::omsi::model_cfg::MatlAlphaMode::alpha_test ? 1 : 0);
+                        {
+                            // the rain / dirt layers (script-driven in the game) would only speckle the preview
+                            const auto tl = low(mm.texture);
+                            if (am == 2 && (tl.find("regen") != std::string::npos || tl.find("rain") != std::string::npos ||
+                                            tl.find("dreck") != std::string::npos || tl.find("dirt") != std::string::npos))
+                                am = 3;
+                        }
+                        ma.push_back(am);
+                        int tx = -1;
+                        if (!repl.empty())
+                            if (const auto rit = repl.find(low(std::filesystem::path(mm.texture).filename().string()));
+                                rit != repl.end())
+                            {
+                                // the repaint files sit next to the .cti (Texture\<pack>\)
+                                std::error_code tec;
+                                const auto direct = it.paint.parent_path() / std::filesystem::path(rit->second);
+                                tx = std::filesystem::exists(direct, tec) ? load_tex_file(direct)
+                                                                          : load_tex(it.paint, rit->second, it.path, root);
+                            }
+                        if (tx < 0) tx = load_tex(o3p, mm.texture, it.path, root);
+                        mt.push_back(tx);
+                    }
+                    const std::uint32_t base = static_cast<std::uint32_t>(verts_.size());
+                    for (const auto& vx : mv) verts_.push_back({vx.position[0], vx.position[1], vx.position[2], vx.uv[0], vx.uv[1]});
+                    auto tri = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t mat) {
+                        if (a >= mv.size() || b >= mv.size() || c >= mv.size()) return;
+                        if (mat < ma.size() && ma[mat] == 3) return;
+                        tris_.push_back({base + a, base + b, base + c, mat < mt.size() ? mt[mat] : -1,
+                                         static_cast<std::uint8_t>(mat < ma.size() ? ma[mat] : 0)});
+                    };
+                    if (mesh.long_triangle_indices) {
+                        for (const auto& tr : mesh.triangle_u32_span()) tri(tr.i0, tr.i1, tr.i2, tr.material);
+                    } else {
+                        for (const auto& tr : mesh.triangle_u16_span()) tri(tr.i0, tr.i1, tr.i2, tr.material);
+                    }
+                }
+                continue;
+            }
             if (it.spline) {
                 const auto def = spline::load_sli(it.path);
                 if (!def) continue;
@@ -1391,7 +1485,10 @@ private:
         }
         const float lx = -fx * 0.55f + 0.3f, ly = -fy * 0.55f + 0.25f, lz = -fz * 0.55f + 0.8f;
         const float ll = std::sqrt(lx * lx + ly * ly + lz * lz);
+        // two passes: the solid / cut-out triangles, then the blended ones over them (no depth write)
+        for (int pass = 0; pass < 2; ++pass)
         for (const auto& t : tris_) {
+            if ((t.amode == 2) != (pass == 1)) continue;
             const SV &A = sv[t.a], &B = sv[t.b], &C = sv[t.c];
             if (!A.ok || !B.ok || !C.ok) continue;
             const float area = (B.sx - A.sx) * (C.sy - A.sy) - (C.sx - A.sx) * (B.sy - A.sy);
@@ -1430,10 +1527,26 @@ private:
                         const int tx_ = (std::min)(tex->w - 1, static_cast<int>(u * tex->w));
                         const int ty_ = (std::min)(tex->h - 1, static_cast<int>(v * tex->h));
                         const std::uint8_t* p = &tex->rgba[(static_cast<std::size_t>(ty_) * tex->w + tx_) * 4];
-                        if (tex->alpha && p[3] < 110) continue; // alpha tested (leaves, fences)
+                        if (t.amode == 1 && tex->alpha && p[3] < 110) continue; // alpha tested (leaves, fences)
                         r = p[0];
                         g = p[1];
                         b = p[2];
+                        if (t.amode == 2) {
+                            // blended: mixed with what is already there, depth untouched
+                            const int a = p[3];
+                            if (a < 4) continue;
+                            const std::uint32_t o = px[pi];
+                            const int orr = static_cast<int>(o & 0xFFu), og = static_cast<int>((o >> 8) & 0xFFu),
+                                      ob = static_cast<int>((o >> 16) & 0xFFu);
+                            r = (static_cast<int>(r * shade) * a + orr * (255 - a)) / 255;
+                            g = (static_cast<int>(g * shade) * a + og * (255 - a)) / 255;
+                            b = (static_cast<int>(b * shade) * a + ob * (255 - a)) / 255;
+                            px[pi] = 0xFF000000u | (static_cast<std::uint32_t>(b) << 16) | (static_cast<std::uint32_t>(g) << 8) |
+                                     static_cast<std::uint32_t>(r);
+                            continue;
+                        }
+                    } else if (t.amode == 2) {
+                        continue;
                     }
                     zb[pi] = z;
                     r = static_cast<int>(r * shade);
@@ -1582,6 +1695,10 @@ std::uint64_t preview3d_key(const std::vector<Preview3DItem>& items) {
             h = (h ^ b) * 1099511628211ull;
         }
         h ^= it.spline ? 0x9e37ull : 0x51ull;
+        if (it.bus) {
+            h = (h ^ 0xb05ull) * 1099511628211ull;
+            for (const wchar_t c : it.paint.wstring()) h = (h ^ static_cast<std::uint64_t>(c)) * 1099511628211ull;
+        }
     }
     return h;
 }
@@ -4637,6 +4754,417 @@ void draw_shortcuts_editor(const MapEditorImGuiArgs& args) {
     ImGui::End();
 }
 
+// ---- Bus picker (OpenOMSI-style): the buses in a list on the left (search, makers, starred, grouped by model
+// with their versions), the chosen one turning in an asynchronous 3D preview on the right with its paints,
+// description and file; "Spawnear" puts it on the map (double click on a row does the same).
+struct BusPickerInfo {
+    std::string description;
+    std::vector<std::pair<std::string, std::filesystem::path>> paints; // title, .cti
+    int std_paint = -1; // the paint the spawn uses when none is chosen (an "ASEAG" one, else the first)
+};
+struct BusPickerState {
+    bool open = false;
+    char search[96]{};
+    int maker = 0; // 0 = all
+    int show = 0;  // 0 all, 1 starred
+    std::string sel; // bus path (path_text)
+    int paint = 0;   // 0 = standard, k = paints[k-1]
+    bool spin = true;
+    bool favs_loaded = false;
+    std::vector<std::string> favs; // lower-case bus paths
+    std::unordered_map<std::string, std::shared_future<BusPickerInfo>> info;
+    std::unordered_map<std::string, bool> fam_open;
+};
+BusPickerState g_bus_pick;
+Preview3DPane g_p3d_bus;
+
+std::filesystem::path bus_favs_file() {
+    wchar_t buf[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    return std::filesystem::path(buf).parent_path() / L"feditor_bus_favourites.txt";
+}
+std::string bus_pick_lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+// a drawn 5-point star (the fonts have no star glyph): filled gold when on
+bool bus_star_button(const char* id, bool on) {
+    const float sz = 20.f;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool hit = ImGui::InvisibleButton(id, ImVec2(sz, sz));
+    const bool hov = ImGui::IsItemHovered();
+    ImVec2 pts[10];
+    const ImVec2 c(p.x + sz * 0.5f, p.y + sz * 0.5f + 1.f);
+    for (int i = 0; i < 10; ++i) {
+        const float a = -1.5707963f + static_cast<float>(i) * 0.6283185f;
+        const float r = (i & 1) ? 3.6f : 8.4f;
+        pts[i] = ImVec2(c.x + std::cos(a) * r, c.y + std::sin(a) * r);
+    }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImU32 gold = IM_COL32(255, 200, 64, 255);
+    if (on)
+        for (int i = 0; i < 10; ++i) dl->AddTriangleFilled(c, pts[i], pts[(i + 1) % 10], gold);
+    dl->AddPolyline(pts, 10, on ? gold : (hov ? IM_COL32(230, 230, 230, 255) : IM_COL32(150, 150, 160, 255)),
+                    ImDrawFlags_Closed, 1.5f);
+    return hit;
+}
+void bus_favs_load() {
+    if (g_bus_pick.favs_loaded) return;
+    g_bus_pick.favs_loaded = true;
+    std::ifstream f(bus_favs_file());
+    std::string line;
+    while (std::getline(f, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (!line.empty()) g_bus_pick.favs.push_back(line);
+    }
+}
+bool bus_is_fav(const std::string& path) {
+    const auto k = bus_pick_lower(path);
+    return std::find(g_bus_pick.favs.begin(), g_bus_pick.favs.end(), k) != g_bus_pick.favs.end();
+}
+void bus_toggle_fav(const std::string& path) {
+    const auto k = bus_pick_lower(path);
+    auto it = std::find(g_bus_pick.favs.begin(), g_bus_pick.favs.end(), k);
+    if (it != g_bus_pick.favs.end()) g_bus_pick.favs.erase(it);
+    else g_bus_pick.favs.push_back(k);
+    std::ofstream f(bus_favs_file(), std::ios::trunc);
+    for (const auto& s : g_bus_pick.favs) f << s << "\n";
+}
+// description + paints of one bus, read on a worker (the model.cfg and its .cti files)
+std::shared_future<BusPickerInfo> bus_pick_info(const omsi::bus_catalog::BusEntry& e) {
+    const std::string key = omsi::path_text(e.bus_path);
+    if (const auto it = g_bus_pick.info.find(key); it != g_bus_pick.info.end()) return it->second;
+    const std::filesystem::path bus_path = e.bus_path;
+    auto fut = std::async(std::launch::async, [bus_path]() {
+                   BusPickerInfo inf;
+                   try {
+                       const auto lines = ::omsi::cfg::read_cfg_lines(bus_path);
+                       for (std::size_t i = 0; i < lines.size(); ++i) {
+                           std::string t = lines[i];
+                           while (!t.empty() && (t.back() == '\r' || t.back() == ' ' || t.back() == '\t')) t.pop_back();
+                           if (bus_pick_lower(t) != "[description]") continue;
+                           for (std::size_t j = i + 1; j < lines.size(); ++j) {
+                               std::string d = lines[j];
+                               while (!d.empty() && (d.back() == '\r' || d.back() == ' ')) d.pop_back();
+                               if (bus_pick_lower(d) == "[end]") break;
+                               if (!inf.description.empty()) inf.description += "\n";
+                               inf.description += d;
+                           }
+                           break;
+                       }
+                       if (const auto doc = ::omsi::bus::load_bus(bus_path)) {
+                           if (const auto model = ::omsi::model_cfg::load_model_cfg(::omsi::bus::resolve_model_cfg_path(*doc))) {
+                               std::vector<std::filesystem::path> ctis;
+                               for (const auto& pk : model->ctc_packs)
+                                   for (const auto& p : pk.cti_files) ctis.push_back(p);
+                               if (ctis.empty()) ctis = model->cti_files;
+                               for (const auto& p : ctis) {
+                                   std::string title = omsi::path_text(p.stem());
+                                   if (const auto cti = ::omsi::cti::load_cti(p))
+                                       if (!cti->title.empty()) title = cti->title;
+                                   inf.paints.emplace_back(title, p);
+                               }
+                               for (int k = 0; k < static_cast<int>(ctis.size()) && inf.std_paint < 0; ++k)
+                                   if (omsi::path_text(ctis[static_cast<std::size_t>(k)].stem()).find("ASEAG") != std::string::npos)
+                                       inf.std_paint = k;
+                               if (inf.std_paint < 0 && !ctis.empty()) inf.std_paint = 0;
+                           }
+                       }
+                   } catch (...) {
+                   }
+                   return inf;
+               }).share();
+    g_bus_pick.info.emplace(key, fut);
+    return fut;
+}
+
+void open_bus_picker(const std::string& current) {
+    g_bus_pick.open = true;
+    if (g_bus_pick.sel.empty()) g_bus_pick.sel = current;
+}
+
+void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
+    if (!g_bus_pick.open) return;
+    bus_favs_load();
+    const auto* cat = args.bus_catalog;
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowSize(ImVec2(980.f, 600.f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f),
+                            ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowBgAlpha(1.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.f, 10.f));
+    const bool vis = ImGui::Begin("Elegir bus OMSI###bus_picker", &g_bus_pick.open, ImGuiWindowFlags_NoCollapse);
+    ImGui::PopStyleVar();
+    if (!vis) {
+        ImGui::End();
+        return;
+    }
+    if (!cat || cat->empty()) {
+        ImGui::TextDisabled("No hay buses: falta la carpeta Vehicles de OMSI 2.");
+        ImGui::End();
+        return;
+    }
+    // ---- filtered list, grouped by Vehicles folder (one model, its versions under it)
+    // (a .bus without [friendlyname] has the catalog's placeholders: no maker, the file name as model)
+    auto maker_of = [](const omsi::bus_catalog::BusEntry& e) -> std::string {
+        return e.friendly.category.rfind("(Sin", 0) == 0 ? std::string() : e.friendly.category;
+    };
+    auto stem_of = [](const omsi::bus_catalog::BusEntry& e) {
+        std::string s = e.file_name;
+        if (s.size() > 4 && bus_pick_lower(s.substr(s.size() - 4)) == ".bus") s.resize(s.size() - 4);
+        for (char& ch : s)
+            if (ch == '_') ch = ' ';
+        return s;
+    };
+    auto model_of = [&](const omsi::bus_catalog::BusEntry& e) -> std::string {
+        return (e.friendly.model.empty() || e.friendly.model == e.file_name) ? stem_of(e) : e.friendly.model;
+    };
+    std::vector<std::string> makers;
+    for (const auto& e : *cat)
+        if (!maker_of(e).empty() &&
+            std::find(makers.begin(), makers.end(), e.friendly.category) == makers.end())
+            makers.push_back(e.friendly.category);
+    std::sort(makers.begin(), makers.end());
+    if (g_bus_pick.maker > static_cast<int>(makers.size())) g_bus_pick.maker = 0;
+    const std::string q = bus_pick_lower(g_bus_pick.search);
+    struct Fam {
+        std::string key, name, maker;
+        std::vector<int> v;
+    };
+    std::vector<Fam> fams;
+    int n_shown = 0;
+    for (int i = 0; i < static_cast<int>(cat->size()); ++i) {
+        const auto& e = (*cat)[static_cast<std::size_t>(i)];
+        if (g_bus_pick.maker > 0 && maker_of(e) != makers[static_cast<std::size_t>(g_bus_pick.maker - 1)]) continue;
+        const std::string path = omsi::path_text(e.bus_path);
+        if (g_bus_pick.show == 1 && !bus_is_fav(path)) continue;
+        if (!q.empty()) {
+            const auto hay = bus_pick_lower(e.friendly.category + " " + e.friendly.model + " " + e.friendly.variant + " " +
+                                            e.folder_name + " " + e.file_name);
+            if (hay.find(q) == std::string::npos) continue;
+        }
+        ++n_shown;
+        Fam* f = nullptr;
+        for (auto& x : fams)
+            if (x.key == e.folder_name) f = &x;
+        if (!f) {
+            const bool named = !e.friendly.model.empty() && e.friendly.model != e.file_name;
+            std::string fname = e.folder_name;
+            for (char& ch : fname)
+                if (ch == '_') ch = ' ';
+            fams.push_back({e.folder_name, named ? e.friendly.model : fname, maker_of(e), {}});
+            f = &fams.back();
+        }
+        f->v.push_back(i);
+    }
+    std::sort(fams.begin(), fams.end(), [](const Fam& a, const Fam& b) {
+        return a.maker != b.maker ? a.maker < b.maker : a.name < b.name;
+    });
+    const omsi::bus_catalog::BusEntry* cur = nullptr;
+    for (const auto& e : *cat)
+        if (omsi::path_text(e.bus_path) == g_bus_pick.sel) cur = &e;
+
+    auto spawn = [&](const omsi::bus_catalog::BusEntry& e, int paint) {
+        EditorSidePanelState ev{};
+        ev.spawn_omsi_bus = true;
+        ev.omsi_bus_path = omsi::path_text(e.bus_path);
+        auto inf = bus_pick_info(e);
+        if (paint > 0 && inf.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            const auto& ps = inf.get().paints;
+            if (paint - 1 < static_cast<int>(ps.size())) ev.omsi_bus_paint = omsi::path_text(ps[static_cast<std::size_t>(paint - 1)].second);
+        }
+        fire(panel, ev);
+        g_bus_pick.open = false;
+    };
+
+    const float foot_h = ImGui::GetFrameHeightWithSpacing() + 10.f;
+    const float left_w = 360.f;
+    // ---- left: search, maker, All / Starred, the list
+    ImGui::BeginChild("##bp_left", ImVec2(left_w, -foot_h), ImGuiChildFlags_Borders);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    ImGui::InputTextWithHint("##bp_q", "Buscar buses (modelo, fabricante, carpeta)", g_bus_pick.search, sizeof(g_bus_pick.search));
+    {
+        std::string mk_prev = g_bus_pick.maker == 0 ? "Todos los fabricantes" : makers[static_cast<std::size_t>(g_bus_pick.maker - 1)];
+        ImGui::SetNextItemWidth(170.f);
+        if (ImGui::BeginCombo("##bp_mk", mk_prev.c_str())) {
+            if (ImGui::Selectable("Todos los fabricantes", g_bus_pick.maker == 0)) g_bus_pick.maker = 0;
+            for (int m = 0; m < static_cast<int>(makers.size()); ++m)
+                if (ImGui::Selectable(makers[static_cast<std::size_t>(m)].c_str(), g_bus_pick.maker == m + 1)) g_bus_pick.maker = m + 1;
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        for (int k = 0; k < 2; ++k) {
+            if (k) ImGui::SameLine(0.f, 2.f);
+            const bool on = g_bus_pick.show == k;
+            if (on) ImGui::PushStyleColor(ImGuiCol_Button, theme::rgb(theme::accent_lo));
+            if (ImGui::Button(k == 0 ? "Todos" : "Favoritos")) g_bus_pick.show = k;
+            if (on) ImGui::PopStyleColor();
+        }
+    }
+    ImGui::Separator();
+    ImGui::BeginChild("##bp_list");
+    if (fams.empty())
+        ImGui::TextDisabled(g_bus_pick.show == 1 ? "Ningun bus con estrella.\nMarca uno con la estrella." : "Ningun bus encontrado.");
+    auto row = [&](int gi, const std::string& title, const std::string& sub, bool indent) {
+        const auto& e = (*cat)[static_cast<std::size_t>(gi)];
+        const std::string path = omsi::path_text(e.bus_path);
+        ImGui::PushID(gi);
+        const bool on = path == g_bus_pick.sel;
+        const float x0 = ImGui::GetCursorPosX();
+        if (indent) ImGui::SetCursorPosX(x0 + 18.f);
+        const ImVec2 p0 = ImGui::GetCursorScreenPos();
+        const float w = ImGui::GetContentRegionAvail().x;
+        if (ImGui::Selectable("##r", on, ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap,
+                              ImVec2(w - 26.f, 34.f))) {
+            if (!on) {
+                g_bus_pick.sel = path;
+                g_bus_pick.paint = 0;
+            }
+            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) spawn(e, g_bus_pick.paint);
+        }
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddText(ImVec2(p0.x + 6.f, p0.y + 2.f), ImGui::GetColorU32(ImGuiCol_Text), title.c_str());
+        dl->AddText(ImVec2(p0.x + 6.f, p0.y + 18.f), ImGui::GetColorU32(theme::rgb(theme::muted)), sub.c_str());
+        ImGui::SameLine(w - 22.f + (indent ? 18.f : 0.f));
+        const bool fav = bus_is_fav(path);
+        if (bus_star_button("##fav", fav)) bus_toggle_fav(path);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(fav ? "Quitar de favoritos" : "Marcar como favorito");
+        ImGui::PopID();
+    };
+    for (const auto& f : fams) {
+        if (f.v.size() == 1) {
+            const auto& e = (*cat)[static_cast<std::size_t>(f.v.front())];
+            std::string title = model_of(e);
+            if (!e.friendly.variant.empty()) title += "  " + e.friendly.variant;
+            row(f.v.front(), title, f.maker.empty() ? e.folder_name : f.maker + "  -  " + e.folder_name, false);
+            continue;
+        }
+        bool has_sel = false;
+        for (int gi : f.v)
+            if (omsi::path_text((*cat)[static_cast<std::size_t>(gi)].bus_path) == g_bus_pick.sel) has_sel = true;
+        bool& op = g_bus_pick.fam_open[f.key];
+        if (has_sel && ImGui::IsWindowAppearing()) op = true;
+        const bool shown = op || !q.empty();
+        ImGui::PushID(f.key.c_str());
+        const ImVec2 p0 = ImGui::GetCursorScreenPos();
+        if (ImGui::Selectable("##fam", has_sel && !shown, 0, ImVec2(0.f, 34.f))) op = !op;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddText(ImVec2(p0.x + 6.f, p0.y + 2.f), ImGui::GetColorU32(ImGuiCol_Text),
+                    (std::string(shown ? "v  " : ">  ") + f.name).c_str());
+        char sub[160];
+        std::snprintf(sub, sizeof(sub), "%s%s%d versiones", f.maker.c_str(), f.maker.empty() ? "" : "  -  ", static_cast<int>(f.v.size()));
+        dl->AddText(ImVec2(p0.x + 24.f, p0.y + 18.f), ImGui::GetColorU32(theme::rgb(theme::muted)), sub);
+        ImGui::PopID();
+        if (shown)
+            for (int gi : f.v) {
+                const auto& e = (*cat)[static_cast<std::size_t>(gi)];
+                row(gi, e.friendly.variant.empty() ? stem_of(e) : e.friendly.variant, e.file_name, true);
+            }
+    }
+    ImGui::EndChild();
+    ImGui::EndChild();
+    ImGui::SameLine();
+
+    // ---- right: the turning preview, name, paints, description, file
+    ImGui::BeginChild("##bp_right", ImVec2(0.f, -foot_h), ImGuiChildFlags_Borders);
+    if (!cur) {
+        ImGui::Dummy(ImVec2(0.f, 120.f));
+        ImGui::TextDisabled("Elegi un bus a la izquierda");
+    } else {
+        auto inf_f = bus_pick_info(*cur);
+        const bool inf_ok = inf_f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+        const BusPickerInfo* inf = inf_ok ? &inf_f.get() : nullptr;
+        if (inf && g_bus_pick.paint > static_cast<int>(inf->paints.size())) g_bus_pick.paint = 0;
+        Preview3DItem it{};
+        it.path = cur->bus_path;
+        it.bus = true;
+        if (inf && g_bus_pick.paint > 0) it.paint = inf->paints[static_cast<std::size_t>(g_bus_pick.paint - 1)].second;
+        else if (inf && inf->std_paint >= 0) it.paint = inf->paints[static_cast<std::size_t>(inf->std_paint)].second;
+        preview3d_set(g_p3d_bus, cur->file_name, {it});
+        // slow turn while nobody drags it
+        if (g_bus_pick.spin && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseDown(ImGuiMouseButton_Right))
+            g_p3d_bus.view.yaw += ImGui::GetIO().DeltaTime * 0.35f;
+        const float pw = ImGui::GetContentRegionAvail().x;
+        const ImVec2 cp = ImGui::GetCursorScreenPos();
+        preview3d_canvas(g_p3d_bus, args.omsi_root, ImVec2(pw, (std::min)(330.f, pw * 0.62f)));
+        if (g_p3d_bus.seen == 0) { // nothing of this bus drawn yet (turning re-renders do not count)
+            // the preview is built on a worker: the list stays usable while it loads
+            const float t = static_cast<float>(ImGui::GetTime());
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec2 c(cp.x + 22.f, cp.y + 22.f);
+            dl->AddCircle(c, 9.f, IM_COL32(255, 255, 255, 50), 0, 3.f);
+            dl->PathArcTo(c, 9.f, t * 6.f, t * 6.f + 2.f, 12);
+            dl->PathStroke(ImGui::GetColorU32(theme::rgb(theme::accent)), 0, 3.f);
+            dl->AddText(ImVec2(c.x + 16.f, c.y - 7.f), IM_COL32(230, 230, 230, 220), "cargando...");
+        }
+        ImGui::Checkbox("Girar", &g_bus_pick.spin);
+        ImGui::SameLine();
+        ImGui::TextDisabled("arrastrar: girar  -  rueda: zoom  -  clic der.: mover  -  doble clic: encuadrar");
+        ImGui::Spacing();
+        {
+            std::string title = model_of(*cur);
+            if (!cur->friendly.variant.empty()) title += "  " + cur->friendly.variant;
+            ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.35f);
+            ImGui::TextUnformatted(title.c_str());
+            ImGui::PopFont();
+            const std::string mk = maker_of(*cur);
+            ImGui::TextDisabled("%s%s%s", mk.c_str(), mk.empty() ? "" : "  -  ", cur->folder_name.c_str());
+        }
+        ImGui::Spacing();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Pintura");
+        ImGui::SameLine(90.f);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (!inf) {
+            ImGui::BeginDisabled();
+            if (ImGui::BeginCombo("##bp_paint", "leyendo pinturas...")) ImGui::EndCombo();
+            ImGui::EndDisabled();
+        } else {
+            const std::string std_lab = inf->std_paint >= 0 ? "Estandar (" + inf->paints[static_cast<std::size_t>(inf->std_paint)].first + ")"
+                                                            : std::string("Estandar");
+            const char* pv = g_bus_pick.paint == 0 ? std_lab.c_str() : inf->paints[static_cast<std::size_t>(g_bus_pick.paint - 1)].first.c_str();
+            if (ImGui::BeginCombo("##bp_paint", pv)) {
+                if (ImGui::Selectable(std_lab.c_str(), g_bus_pick.paint == 0)) g_bus_pick.paint = 0;
+                for (int k = 0; k < static_cast<int>(inf->paints.size()); ++k) {
+                    ImGui::PushID(k);
+                    if (ImGui::Selectable(inf->paints[static_cast<std::size_t>(k)].first.c_str(), g_bus_pick.paint == k + 1))
+                        g_bus_pick.paint = k + 1;
+                    ImGui::PopID();
+                }
+                ImGui::EndCombo();
+            }
+        }
+        if (inf && !inf->description.empty()) {
+            ImGui::Spacing();
+            ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
+            ImGui::BeginChild("##bp_desc", ImVec2(0.f, (std::max)(40.f, ImGui::GetContentRegionAvail().y - 26.f)));
+            ImGui::TextWrapped("%s", inf->description.c_str());
+            ImGui::EndChild();
+            ImGui::PopStyleColor();
+        }
+        ImGui::TextDisabled("%s", omsi::path_text(cur->bus_path).c_str());
+    }
+    ImGui::EndChild();
+
+    // ---- footer
+    ImGui::Spacing();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%d buses", n_shown);
+    const float bw = 150.f;
+    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - bw * 2.f - 8.f);
+    if (ImGui::Button("Cancelar", ImVec2(bw, 0.f))) g_bus_pick.open = false;
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!cur);
+    ImGui::PushStyleColor(ImGuiCol_Button, theme::rgb(theme::accent));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, theme::rgb(theme::accent_hi));
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::crust));
+    if (ImGui::Button("Spawnear este bus", ImVec2(bw, 0.f)) && cur) spawn(*cur, g_bus_pick.paint);
+    ImGui::PopStyleColor(3);
+    ImGui::EndDisabled();
+    ImGui::End();
+}
+
 void draw_adjust_hud_imgui(const MapEditorImGuiArgs& args, const ImGuiViewport* vp) {
     if (!args.adjust_hud || !args.adjust_hud->active || !args.panel || !vp) return;
     EditorAdjustHudImGui& hud = *args.adjust_hud;
@@ -4646,19 +5174,16 @@ void draw_adjust_hud_imgui(const MapEditorImGuiArgs& args, const ImGuiViewport* 
     const char* step_key = height_mode ? "adjust.z" : "adjust.yaw";
     const float def_step = height_mode ? 0.05f : 0.2f;
 
-    ImGui::SetNextWindowPos(
-        ImVec2(vp->WorkPos.x + kLayLeftW + 10.f, vp->WorkPos.y + vp->WorkSize.y - kLayStatusH - 10.f), ImGuiCond_Always,
-        ImVec2(0.f, 1.f));
-    ImGui::SetNextWindowBgAlpha(0.94f);
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
-                                   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize |
-                                   ImGuiWindowFlags_NoSavedSettings;
-    if (!ImGui::Begin("##adjust_hud", nullptr, flags)) {
-        ImGui::End();
+    // a section of the inspector (it used to float over the 3D view, bottom left)
+    char sec_title[64]{};
+    std::snprintf(sec_title, sizeof(sec_title), "%s###adjust_sec", title);
+    if (!inspector_section_begin(sec_title, nullptr, height_mode ? IM_COL32(110, 200, 240, 255) : IM_COL32(240, 170, 90, 255))) {
+        inspector_section_end();
         return;
     }
-    ImGui::TextUnformatted(title);
-    ImGui::Text("Anterior: %.4g", hud.previous);
+    ImGui::TextDisabled("Anterior");
+    ImGui::SameLine(118.f);
+    ImGui::Text("%.4g", hud.previous);
     float cur = hud.current;
     if (spin_float(st, "Actual", step_key, &cur, def_step, -1.e6f, 1.e6f, height_mode ? "%.4g" : "%.2f")) {
         hud.user_editing = true;
@@ -4675,8 +5200,7 @@ void draw_adjust_hud_imgui(const MapEditorImGuiArgs& args, const ImGuiViewport* 
         hud.commit_value = cur;
         hud.current = cur;
     }
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-        ImGui::IsKeyPressed(ImGuiKey_Enter)) {
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Enter)) {
         hud.commit_pending = true;
         hud.commit_value = cur;
         hud.current = cur;
@@ -4684,7 +5208,7 @@ void draw_adjust_hud_imgui(const MapEditorImGuiArgs& args, const ImGuiViewport* 
     ImGui::Separator();
     if (ImGui::Button(height_mode ? i18n::tr_lit("Restaurar altura") : i18n::tr_lit("Restaurar rotacion"), ImVec2(-FLT_MIN, 0.f)))
         hud.restore_requested = true;
-    ImGui::End();
+    inspector_section_end();
 }
 
 void draw_preset_group_preview(const EditorSidePanelImGuiState::EditorPreset& pr,
@@ -6314,49 +6838,18 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 }
                 menu_section(i18n::tr_lit("Bus OMSI"));
                 {
-                    static char bus_filter[96]{};
-                    static int bus_sel = -1;
-                    const auto* cat = args.bus_catalog;
-                    if (cat && bus_sel < 0 && !args.last_omsi_bus.empty()) {
-                        for (int i = 0; i < static_cast<int>(cat->size()); ++i) {
-                            if (omsi::path_text((*cat)[static_cast<std::size_t>(i)].bus_path) == args.last_omsi_bus) {
-                                bus_sel = i;
-                                break;
-                            }
+                    // the picker window (list + turning 3D preview + paints), like openOMSI's bus chooser
+                    if (ImGui::MenuItem(i18n::tr_lit("Elegir y spawnear bus..."))) open_bus_picker(args.last_omsi_bus);
+                    if (!args.last_omsi_bus.empty()) {
+                        const std::string last_lab = std::string(i18n::tr_lit("Spawnear el ultimo")) + ": " +
+                                                     std::filesystem::path(omsi::utf8_to_wide(args.last_omsi_bus)).filename().string() +
+                                                     "###bus_last";
+                        if (ImGui::MenuItem(last_lab.c_str())) {
+                            EditorSidePanelState ev{};
+                            ev.spawn_omsi_bus = true;
+                            ev.omsi_bus_path = args.last_omsi_bus;
+                            fire(panel, ev);
                         }
-                    }
-                    ImGui::SetNextItemWidth(220.f);
-                    ImGui::InputTextWithHint("##busfilt", i18n::tr_lit("filtro (carpeta o modelo)"), bus_filter,
-                                             sizeof(bus_filter));
-                    std::vector<int> shown;
-                    if (cat) {
-                        auto needle = std::string(bus_filter);
-                        for (char& ch : needle) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                        for (int i = 0; i < static_cast<int>(cat->size()); ++i) {
-                            const auto& e = (*cat)[static_cast<std::size_t>(i)];
-                            if (!needle.empty()) {
-                                auto hay = e.list_label + " " + e.folder_name + " " + e.file_name;
-                                for (char& ch : hay) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                                if (hay.find(needle) == std::string::npos) continue;
-                            }
-                            shown.push_back(i);
-                        }
-                    }
-                    const bool sel_ok = cat && bus_sel >= 0 && bus_sel < static_cast<int>(cat->size());
-                    ImGui::SetNextItemWidth(220.f);
-                    const char* preview = sel_ok ? (*cat)[static_cast<std::size_t>(bus_sel)].list_label.c_str() : "(elige)";
-                    if (ImGui::BeginCombo("##buspick", preview)) {
-                        for (int gi : shown) {
-                            const auto& e = (*cat)[static_cast<std::size_t>(gi)];
-                            if (ImGui::Selectable(e.list_label.c_str(), gi == bus_sel)) bus_sel = gi;
-                        }
-                        ImGui::EndCombo();
-                    }
-                    if (ImGui::MenuItem(i18n::tr_lit("Spawn OMSI bus"), nullptr, false, sel_ok)) {
-                        EditorSidePanelState ev{};
-                        ev.spawn_omsi_bus = true;
-                        ev.omsi_bus_path = omsi::path_text((*cat)[static_cast<std::size_t>(bus_sel)].bus_path);
-                        fire(panel, ev);
                     }
                     if (ImGui::MenuItem(i18n::tr_lit("Reset OMSI bus"))) {
                         EditorSidePanelState ev{};
@@ -6877,6 +7370,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
 
     hud_mark("draw_adjust_hud_imgui");
     draw_adjust_hud_imgui(args, vp);
+    draw_bus_picker(panel, args);
     hud_mark("draw_shortcuts_editor");
     draw_shortcuts_editor(args);
     hud_mark("draw_options_editor");

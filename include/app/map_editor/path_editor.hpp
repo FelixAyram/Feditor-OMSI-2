@@ -72,6 +72,7 @@ struct PathEditorState {
     bool req_snap_to_spline = false;
     bool req_undo = false;
     bool req_redo = false;
+    bool req_aa_toggle = false; // "AA autofill" button (same as double A)
 
     // Legacy slots kept so the editor snapshot / marker sync keep compiling.
     bool traffic_open = false;

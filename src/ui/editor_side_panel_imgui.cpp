@@ -118,7 +118,10 @@ void EditorSidePanel::imgui_merge_pending(const EditorSidePanelState& ev) {
         pending_.options_grad_pct = ev.options_grad_pct;
     }
     merge_flag(pending_.spawn_omsi_bus, ev.spawn_omsi_bus);
-    if (ev.spawn_omsi_bus) pending_.omsi_bus_path = ev.omsi_bus_path;
+    if (ev.spawn_omsi_bus) {
+        pending_.omsi_bus_path = ev.omsi_bus_path;
+        pending_.omsi_bus_paint = ev.omsi_bus_paint;
+    }
     merge_flag(pending_.omsi_bus_despawn, ev.omsi_bus_despawn);
     merge_flag(pending_.omsi_bus_reset, ev.omsi_bus_reset);
     merge_flag(pending_.save_ui_settings, ev.save_ui_settings);

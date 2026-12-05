@@ -1258,9 +1258,25 @@
                                     }
                                 }
                             }
+                            // .sco path editor, second click: off any endpoint the path ends on the ground there
+                            if (!pick.valid && sco_path_edit.active && autofill_path_stage == 1 && autofill_path_a.valid &&
+                                autofill_path_a.from_object) {
+                                camera.ground_z = camera.target_z;
+                                if (const auto gh = camera.hit_ground_xy(static_cast<float>(lmb_down_x),
+                                                                         static_cast<float>(lmb_down_y), fw, fh)) {
+                                    pick.valid = true;
+                                    pick.from_object = false;
+                                    pick.owner_id = 0;
+                                    pick.path_index = -1;
+                                    pick.x = gh->x;
+                                    pick.y = gh->y;
+                                    pick.z = sample_terrain_editor_xy(gh->x, gh->y);
+                                }
+                            }
                             if (pick.valid) {
                                 if (autofill_path_stage == 0) {
                                     autofill_path_a = pick;
+                                    sco_path_edit.aa_a = pick; // drawn in the overlay (pink ring)
                                     autofill_path_stage = 1;
                                     if (!pick.from_object) {
                                         for (std::size_t i = 0; i < edit_splines.size(); ++i) {
@@ -1275,6 +1291,11 @@
                                     }
                                     panel.set_status("Path autofill: click destination path endpoint (src id=" +
                                                      std::to_string(pick.owner_id) + ")");
+                                } else if (autofill_path_a.from_object && sco_path_edit.active) {
+                                    // .sco: the new path ends where the user clicked (endpoint or ground), no
+                                    // "join at start / end" question; AA keeps chaining from the new path's end
+                                    autofill_path_b = pick;
+                                    autofill_path_endpoints();
                                 } else {
                                     // Second pick: ask which side of the target to join (start/end).
                                     autofill_path_b = pick;
@@ -1283,7 +1304,7 @@
                                 SetFocus(glfw_hwnd);
                                 autofill_click_consumed = true;
                             } else if (sco_path_edit.active) {
-                                panel.set_status("AA: click un extremo (CPU/GPU)");
+                                panel.set_status("AA: clic en el extremo de un path (la bolita rosa aparece al acercar el mouse)");
                                 autofill_click_consumed = true;
                             } else {
                                 // Click vacío / fuera de path → cancelar AA y seguir a selección normal.
@@ -3261,6 +3282,15 @@
                         chain_sel_handle_kind =
                             (hh.kind == SplineHandleHit::Kind::UnionBall) ? 1 : 2;
                         chain_sel_handle_start_side = hh.is_start_side;
+                        // the node's spline gets selected too, so its gizmo shows on that node even when the
+                        // spline was not selected before (G still moves the node: chain_sel_handle wins there)
+                        int gz_idx = -1;
+                        if (ev.tool == ui::EditorTool::Spline && !sco_path_edit.active)
+                            for (std::size_t i = 0; i < edit_splines.size(); ++i)
+                                if (edit_splines[i].id == hh.spline_id) {
+                                    gz_idx = static_cast<int>(i);
+                                    break;
+                                }
                         if (hh.kind == SplineHandleHit::Kind::UnionBall) {
                             selected_spline = -1;
                             group_sel_spl.clear();
@@ -3272,6 +3302,16 @@
                                 panel.set_status("Nodo seleccionado — G=mover");
                             }
                             node_click_suppress_body_pick = true;
+                            if (gz_idx >= 0) {
+                                selected_spline = gz_idx;
+                                selected_object = -1;
+                                group_sel_spl.push_back(gz_idx);
+                                group_sel_spl_ids.push_back(hh.spline_id);
+                                show_spline_at(static_cast<std::size_t>(gz_idx));
+                                node_click_gizmo_req = hh.is_start_side ? 0 : 2;
+                                node_click_gizmo_spline = hh.spline_id;
+                                node_click_gizmo_frame = ImGui::GetFrameCount();
+                            }
                             if (hh.partner_id != 0) {
                                 const std::int32_t end_id =
                                     hh.is_start_side ? hh.partner_id : hh.spline_id;
@@ -3287,8 +3327,22 @@
                                           std::to_string(hh.spline_id) + " sin next id");
                             }
                         } else {
-                            // Middle node (GradCircle): select the node only, never re-pick the body.
+                            // Middle node (GradCircle): never re-pick the body; its spline is selected for the gizmo.
                             node_click_suppress_body_pick = true;
+                            if (gz_idx >= 0) {
+                                selected_spline = gz_idx;
+                                selected_object = -1;
+                                group_sel_spl.clear();
+                                group_sel_spl_ids.clear();
+                                group_sel_obj.clear();
+                                group_sel_obj_ids.clear();
+                                group_sel_spl.push_back(gz_idx);
+                                group_sel_spl_ids.push_back(hh.spline_id);
+                                show_spline_at(static_cast<std::size_t>(gz_idx));
+                                node_click_gizmo_req = 1;
+                                node_click_gizmo_spline = hh.spline_id;
+                                node_click_gizmo_frame = ImGui::GetFrameCount();
+                            }
                             panel.set_status("Nodo medio seleccionado - G=panza/gradientes");
                         }
                     } else if (handle_click_ok && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
@@ -3507,6 +3561,16 @@
                         }
                     }
                     s_node_sel = hit >= 0 ? hit : 3; // 3: the spline itself (not a node) -> arrows as on a .sco
+                }
+                // a node handle clicked in 3D (its spline was just selected for it): that node's gizmo
+                if (node_click_gizmo_req >= 0) {
+                    if (spl_ok && gsp.id == node_click_gizmo_spline) {
+                        s_node_sel = node_click_gizmo_req;
+                        s_node_sel_id = gsp.id;
+                        node_click_gizmo_req = -1;
+                    } else if (ImGui::GetFrameCount() - node_click_gizmo_frame > 30) {
+                        node_click_gizmo_req = -1;
+                    }
                 }
                 bool gz_on = gst.xyz_gizmo && single_sel && (calm || s_gz_drag >= 0) &&
                              (obj_ok || (spl_ok && (s_node_sel == 0 || s_node_sel == 3 || s_gz_drag >= 0)));
@@ -4934,6 +4998,7 @@
             auto _w_sco = main_watchdog.phase("path_editor_actions");
             if (sco_path_edit.active) {
                 if (sco_path_edit.req_new) sco_start_new_path();
+                if (sco_path_edit.req_aa_toggle && edit_mode != EditMode::None) sco_path_edit.req_aa_toggle = false;
                 if (sco_path_edit.req_duplicate) sco_clone_sel_path();
                 if (sco_path_edit.req_delete) {
                     std::vector<int> del = sco_path_edit.selected;

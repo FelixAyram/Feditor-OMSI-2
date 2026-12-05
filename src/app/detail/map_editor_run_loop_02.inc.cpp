@@ -181,6 +181,7 @@
                              std::to_string(static_cast<int>(ev.options_union_pct * 1000.f) / 10.f) + "%" +
                              (ev.options_vsync_set ? (ev.options_vsync ? " | VSync ON" : " | VSync OFF") : ""));
         }
+        if (ev.spawn_omsi_bus) omsi_bus_paint_pick = ev.omsi_bus_paint; // the picker's paint (empty = default)
         if (ev.spawn_omsi_bus)
             request_spawn_omsi_bus(ev.omsi_bus_path.empty() ? editor_ui_settings.last_omsi_bus : ev.omsi_bus_path);
         if (ev.omsi_bus_despawn) despawn_omsi_bus();
@@ -1213,6 +1214,22 @@
                             node_joint0_valid = false;
                             chain_fix_next_valid = false;
                             apply_editor_snapshot_safe(std::move(next));
+                            // After undo / redo the panel still held the props of the old selection, and its edits of this
+                            // frame (or a later drag) were written by id onto the restored items: re-select by id from the
+                            // snapshot and refresh the panel, drop this frame's panel edits and the height/rotation HUD.
+                            ev.apply_object = ev.apply_spline = ev.apply_spline_mirror_only = false;
+                            ev.replace_sel_apply = false;
+                            dismiss_adjust_hud();
+                            selected_object = selected_spline = -1;
+                            if (group_sel_obj.size() == 1 && group_sel_spl.empty()) {
+                                selected_object = group_sel_obj.front();
+                                show_object_at(static_cast<std::size_t>(selected_object));
+                            } else if (group_sel_spl.size() == 1 && group_sel_obj.empty()) {
+                                selected_spline = group_sel_spl.front();
+                                show_spline_at(static_cast<std::size_t>(selected_spline));
+                            } else {
+                                panel.clear_selection_props();
+                            }
                             editor_sfx.play(editor::SfxCue::UndoWhoosh, 0.f, 1.04f, 0.55f);
                             flash_undo_toast("Rehacer", redo_action);
                             editor_log::event("REDO_OK", "redo_before=" + std::to_string(redo_before) + "->" +
@@ -1259,6 +1276,22 @@ fill_temp_ids.clear();
                         node_joint0_valid = false;
                         chain_fix_next_valid = false;
                         apply_editor_snapshot_safe(std::move(prev));
+                        // After undo / redo the panel still held the props of the old selection, and its edits of this
+                        // frame (or a later drag) were written by id onto the restored items: re-select by id from the
+                        // snapshot and refresh the panel, drop this frame's panel edits and the height/rotation HUD.
+                        ev.apply_object = ev.apply_spline = ev.apply_spline_mirror_only = false;
+                        ev.replace_sel_apply = false;
+                        dismiss_adjust_hud();
+                        selected_object = selected_spline = -1;
+                        if (group_sel_obj.size() == 1 && group_sel_spl.empty()) {
+                            selected_object = group_sel_obj.front();
+                            show_object_at(static_cast<std::size_t>(selected_object));
+                        } else if (group_sel_spl.size() == 1 && group_sel_obj.empty()) {
+                            selected_spline = group_sel_spl.front();
+                            show_spline_at(static_cast<std::size_t>(selected_spline));
+                        } else {
+                            panel.clear_selection_props();
+                        }
                         // Clear transient node/handle state that may reference ids removed by undo.
                         chain_sel_handle_kind = 0;
                         chain_sel_handle_spline = 0;
@@ -1346,6 +1379,22 @@ fill_temp_ids.clear();
                     node_joint0_valid = false;
                     chain_fix_next_valid = false;
                     apply_editor_snapshot_safe(std::move(next));
+                    // After undo / redo the panel still held the props of the old selection, and its edits of this
+                    // frame (or a later drag) were written by id onto the restored items: re-select by id from the
+                    // snapshot and refresh the panel, drop this frame's panel edits and the height/rotation HUD.
+                    ev.apply_object = ev.apply_spline = ev.apply_spline_mirror_only = false;
+                    ev.replace_sel_apply = false;
+                    dismiss_adjust_hud();
+                    selected_object = selected_spline = -1;
+                    if (group_sel_obj.size() == 1 && group_sel_spl.empty()) {
+                        selected_object = group_sel_obj.front();
+                        show_object_at(static_cast<std::size_t>(selected_object));
+                    } else if (group_sel_spl.size() == 1 && group_sel_obj.empty()) {
+                        selected_spline = group_sel_spl.front();
+                        show_spline_at(static_cast<std::size_t>(selected_spline));
+                    } else {
+                        panel.clear_selection_props();
+                    }
                     chain_sel_handle_kind = 0;
                     chain_sel_handle_spline = 0;
                     chain_sel_handle_partner = 0;
