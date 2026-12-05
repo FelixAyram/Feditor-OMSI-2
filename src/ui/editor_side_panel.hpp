@@ -409,6 +409,10 @@ struct EditorSidePanelImGuiState {
     TerrainBrushUi terrain_brush{};
     bool terrain_lasso = false;
     bool terrain_pick_height = false;
+    // Tile tab: the N/S/E/O create button under the mouse (the app outlines that tile in 3D); reset by the app
+    bool tile_hover = false;
+    int tile_hover_dx = 0;
+    int tile_hover_dy = 0;
     // selection summary written by the app every frame: (file, how many selected use it)
     std::vector<std::pair<std::filesystem::path, int>> sel_sco_kinds;
     std::vector<std::pair<std::filesystem::path, int>> sel_sli_kinds;

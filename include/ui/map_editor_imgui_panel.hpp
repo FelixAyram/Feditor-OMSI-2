@@ -129,6 +129,9 @@ void draw_path_editor_tab(EditorSidePanel& panel);
 // gives its slot up.
 void float_slot_begin(const char* key, int order);
 void float_slot_end();
+// Same idea, docked in the inspector column under its content (Info .sco, Seleccion, Attachados).
+void inspector_section_begin();
+void inspector_section_end();
 // Once per frame (the panel build calls it): starts / draws the close animation of windows that went away.
 void float_layout_frame();
 // Left edge of the docked window column this frame (viewport right edge when none): bars at the bottom stop there.

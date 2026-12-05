@@ -350,6 +350,11 @@ constexpr float kLayToolbarH = 46.f;
 constexpr float kLayLeftW = 380.f;
 constexpr float kLayRightW = 300.f;
 constexpr float kLayStatusH = 30.f;
+// Inspector sections (Info .sco, Seleccion, Attachados): windows stacked in the inspector column right under its
+// own content, full column width, instead of floating over the 3D view.
+float g_insp_bottom = 300.f; // screen y where the inspector's own content ended (last frame)
+float g_insp_sec_y = 0.f;
+int g_insp_sec_frame = -1;
 static void insp_label(const char* label);
 static bool insp_switch(const char* label, bool* v);
 static bool insp_segmented(const char* id, const char* const* labels, int n, int* cur);
@@ -1851,26 +1856,22 @@ void object_item_card(const EditorObjectProps& obj) {
     for (const char* p = full; *p; ++p) {
         if (*p == '\\' || *p == '/') base = p + 1;
     }
-    ImGui::BeginChild("##item_card", ImVec2(0.f, 52.f), ImGuiChildFlags_Borders);
-    ImGui::TextDisabled("item");
-    if (obj.valid) {
-        ImGui::SameLine();
-        ImGui::Text("#%d", obj.id);
-    }
-    ImGui::TextUnformatted(obj.valid && base[0] ? base : "—");
-    ImGui::EndChild();
+    // one slim line: "#103  entrypoint_bus.sco" (it was a 52 px bordered box with its own scrollbar)
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::accent));
+    ImGui::Text("#%d", obj.id);
+    ImGui::PopStyleColor();
+    ImGui::SameLine(0.f, 8.f);
+    ImGui::TextUnformatted(base[0] ? base : "-");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", full);
 }
 
 void spline_item_card(const EditorSplineProps& sp) {
     if (!sp.valid) return;
-    ImGui::BeginChild("##sli_card", ImVec2(0.f, 52.f), ImGuiChildFlags_Borders);
-    ImGui::TextDisabled("sli");
-    if (sp.valid) {
-        ImGui::SameLine();
-        ImGui::Text("#%d", sp.id);
-    }
-    ImGui::TextUnformatted(sp.valid && !sp.sli_name.empty() ? sp.sli_name.c_str() : "—");
-    ImGui::EndChild();
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::accent));
+    ImGui::Text("#%d", sp.id);
+    ImGui::PopStyleColor();
+    ImGui::SameLine(0.f, 8.f);
+    ImGui::TextUnformatted(!sp.sli_name.empty() ? sp.sli_name.c_str() : "-");
 }
 
 void draw_object_props_single(EditorSidePanel& panel) {
@@ -2287,7 +2288,14 @@ void draw_tile_tab(EditorSidePanel& panel, const EditorTilePageInfo& info, const
                 ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::disabled));
             }
             ImGui::BeginDisabled(!active);
-            if (ImGui::Button(label, ImVec2(56.f, 40.f)) && active) {
+            const bool pad_hit = ImGui::Button(label, ImVec2(56.f, 40.f));
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                // the app outlines in 3D the tile this button would create
+                panel.imgui_state().tile_hover = true;
+                panel.imgui_state().tile_hover_dx = dx;
+                panel.imgui_state().tile_hover_dy = dy;
+            }
+            if (pad_hit && active) {
                 EditorSidePanelState ev{};
                 ev.create_tile = true;
                 ev.create_tile_dx = dx;
@@ -3694,6 +3702,7 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
         ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::disabled));
         ImGui::TextWrapped("%s", i18n::tr_lit("Las opciones de esta herramienta estan en el panel izquierdo. Objeto y Spline muestran aqui colocacion, visibilidad y seleccion."));
         ImGui::PopStyleColor();
+        g_insp_bottom = ImGui::GetCursorScreenPos().y;
         ImGui::End();
         ImGui::PopStyleVar(3);
         return;
@@ -3947,6 +3956,7 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
         ev.save_ui_settings = true;
         fire(panel, ev);
     }
+    g_insp_bottom = ImGui::GetCursorScreenPos().y;
     ImGui::End();
     ImGui::PopStyleVar(3);
 }
@@ -5727,6 +5737,32 @@ float float_layout_column_left() { return g_float_col_left; }
 
 void set_options_sound_section(std::function<void()> draw) { g_options_sound = std::move(draw); }
 
+void inspector_section_begin() {
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const int fr = ImGui::GetFrameCount();
+    if (g_insp_sec_frame != fr) {
+        g_insp_sec_frame = fr;
+        g_insp_sec_y = g_insp_bottom + 6.f;
+    }
+    const float x = vp->WorkPos.x + vp->WorkSize.x - kLayRightW + 8.f;
+    const float w = kLayRightW - 16.f;
+    const float bottom = vp->WorkPos.y + vp->WorkSize.y - kLayStatusH - 6.f;
+    ImGui::SetNextWindowPos(ImVec2(x, g_insp_sec_y), ImGuiCond_Always);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(w, 0.f), ImVec2(w, (std::max)(90.f, bottom - g_insp_sec_y)));
+    ImGui::SetNextWindowBgAlpha(1.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, theme::rgb(theme::mantle));
+    ImGui::PushStyleColor(ImGuiCol_TitleBg, theme::rgb(theme::surface));
+    ImGui::PushStyleColor(ImGuiCol_TitleBgActive, theme::rgb(theme::surface));
+}
+
+void inspector_section_end() {
+    // call right after ImGui::Begin (whatever it returned)
+    g_insp_sec_y += ImGui::GetWindowSize().y + 6.f;
+    ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar();
+}
+
 void float_slot_end() {
     if (g_float_cur < 0 || g_float_cur >= static_cast<int>(g_float_slots.size())) return;
     auto& sl = g_float_slots[static_cast<std::size_t>(g_float_cur)];
@@ -6620,13 +6656,11 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
     }
 
     if (!args.spline_attach_hud.empty()) {
-        float_slot_begin("attachados", 10);
-        ImGui::SetNextWindowSizeConstraints(ImVec2(220.f, 80.f), ImVec2(360.f, 420.f));
-        ImGui::SetNextWindowBgAlpha(0.92f);
+        inspector_section_begin();
         const bool sa_hud_open = ImGui::Begin(i18n::tr_lit("Attachados"), nullptr,
                                               ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse |
-                                                  ImGuiWindowFlags_NoSavedSettings);
-        float_slot_end();
+                                                  ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove);
+        inspector_section_end();
         if (sa_hud_open) {
             if (args.spline_attach_parent_id > 0)
                 ImGui::Text("Spline id=%d", args.spline_attach_parent_id);

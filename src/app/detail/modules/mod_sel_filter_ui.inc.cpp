@@ -10,6 +10,16 @@
                 if (sig != s_last_multi_sig) {
                     s_last_multi_sig = sig;
                     if (multi_n > 1) { sel_filter_dismissed = false; s_user_nada = false; }
+                    // something NEW was added to the selection (not just a row unticked here): rebuild the list,
+                    // it only snapshotted the selection when it opened (3 picked, 2 listed)
+                    if (sel_filter_open) {
+                        bool added = false;
+                        for (auto id : group_sel_obj_ids)
+                            added |= std::find(sel_snap_obj_ids.begin(), sel_snap_obj_ids.end(), id) == sel_snap_obj_ids.end();
+                        for (auto id : group_sel_spl_ids)
+                            added |= std::find(sel_snap_spl_ids.begin(), sel_snap_spl_ids.end(), id) == sel_snap_spl_ids.end();
+                        if (added) sel_filter_open = false;
+                    }
                 }
                 if (multi_n == 0 && !s_user_nada) {
                     // Deselected in the 3D view: the list must go away with the selection.
@@ -76,14 +86,12 @@
             }
             if (sel_filter_open && (!sel_snap_obj_ids.empty() || !sel_snap_spl_ids.empty() ||
                                     !sel_id_rows.empty() || !sel_path_rows.empty())) {
-                ui::float_slot_begin("seleccion", 30); // docked slot, slides with the other small windows
-                ImGui::SetNextWindowSizeConstraints(ImVec2(360.f, 0.f), ImVec2(360.f, 4000.f));
-                ImGui::SetNextWindowBgAlpha(0.92f);
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.f);
-                ImGuiWindowFlags wflags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize;
+                ui::inspector_section_begin(); // docked in the inspector column
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.f);
+                ImGuiWindowFlags wflags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove;
                 bool win_open = sel_filter_open;
                 const bool sel_win_drawn = ImGui::Begin("Selección", &win_open, wflags);
-                ui::float_slot_end();
+                ui::inspector_section_end();
                 if (sel_win_drawn) {
                     char sel_hdr[96]{};
                     std::snprintf(sel_hdr, sizeof(sel_hdr), "%d obj · %d spl##sel_hdr",

@@ -3474,7 +3474,43 @@
                                     static_cast<std::size_t>(selected_object) < edit_objects.size() && gob.valid &&
                                     gob.id == edit_objects[static_cast<std::size_t>(selected_object)].id &&
                                     gob.attach_kind == ui::EditorObjectProps::AttachKind::None;
-                bool gz_on = gst.xyz_gizmo && single_sel && (calm || s_gz_drag >= 0) && (spl_ok || obj_ok);
+                // Splines: the arrows show only on the node the user clicked (start / middle / end), one at a time.
+                static int s_node_sel = -1; // 0 start, 1 middle, 2 end
+                static std::int32_t s_node_sel_id = 0;
+                if (!spl_ok || gsp.id != s_node_sel_id) {
+                    s_node_sel = -1;
+                    s_node_sel_id = spl_ok ? gsp.id : 0;
+                }
+                // the click is kept a few frames: the click that selects the spline lands before it is selected
+                static float s_pc_x = 0.f, s_pc_y = 0.f;
+                static int s_pc_frame = -1000;
+                if (s_gz_drag < 0 && !gio.WantCaptureMouse && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !xyz_gizmo_hot) {
+                    s_pc_x = gmx;
+                    s_pc_y = gmy;
+                    s_pc_frame = ImGui::GetFrameCount();
+                }
+                if (spl_ok && s_gz_drag < 0 && ImGui::GetFrameCount() - s_pc_frame <= 12) {
+                    s_pc_frame = -1000;
+                    const float gmx = s_pc_x, gmy = s_pc_y;
+                    const auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
+                    const float ts[3] = {0.f, s.length * 0.5f, s.length};
+                    int hit = -1;
+                    float best = 16.f * 16.f;
+                    for (int k = 0; k < 3; ++k) {
+                        const auto e = spline::evaluate_spline(s, ts[k]);
+                        float sx = 0.f, sy = 0.f;
+                        if (!world_xy_to_screen(e.x, e.y, e.z, gfw, gfh, gwvp, sx, sy)) continue;
+                        const float d2 = (sx - gmx) * (sx - gmx) + (sy - gmy) * (sy - gmy);
+                        if (d2 < best) {
+                            best = d2;
+                            hit = k;
+                        }
+                    }
+                    s_node_sel = hit;
+                }
+                bool gz_on = gst.xyz_gizmo && single_sel && (calm || s_gz_drag >= 0) &&
+                             (obj_ok || (spl_ok && (s_node_sel == 0 || s_gz_drag >= 0)));
+                const bool nd_base = gst.xyz_gizmo && single_sel && calm && spl_ok && (s_node_sel == 1 || s_node_sel == 2);
                 if (gz_on && s_gz_drag >= 0 && (s_gz_spline != spl_ok || s_gz_id != (spl_ok ? gsp.id : gob.id)))
                     gz_on = false; // selection changed mid-drag
                 float ox = 0.f, oy = 0.f, oz = 0.f;
@@ -3526,6 +3562,72 @@
                 }
                 if (gz_on && !(std::isfinite(ox) && std::isfinite(oy) && std::isfinite(oz))) gz_on = false;
 
+                // Tile tab: hovering N/S/E/O outlines the tile that button would create (green, at ground height)
+                if (gst.tile_hover && centerkachel.valid) {
+                    gst.tile_hover = false;
+                    const auto& tl = world.tile_layout();
+                    const auto ra = map::grid_tile_rect_at(cfg.global, tl, centerkachel.gx, centerkachel.gy);
+                    if (ra.resolved) {
+                        auto rn = map::grid_tile_rect_at(cfg.global, tl, centerkachel.gx + gst.tile_hover_dx,
+                                                         centerkachel.gy + gst.tile_hover_dy);
+                        float x0 = ra.origin_x + ra.width_m * static_cast<float>(gst.tile_hover_dx);
+                        float y0 = ra.origin_y + ra.height_m * static_cast<float>(gst.tile_hover_dy);
+                        float w = ra.width_m, h = ra.height_m;
+                        if (rn.resolved) {
+                            x0 = rn.origin_x;
+                            y0 = rn.origin_y;
+                            w = rn.width_m;
+                            h = rn.height_m;
+                        }
+                        x0 -= tile_ox;
+                        y0 -= tile_oy;
+                        const float gz = camera.target_z;
+                        // edges subdivided so the parts in front of the camera still draw when a corner is behind
+                        const float cx[5] = {x0, x0 + w, x0 + w, x0, x0};
+                        const float cy[5] = {y0, y0, y0 + h, y0 + h, y0};
+                        ImDrawList* tdl = ImGui::GetBackgroundDrawList();
+                        std::vector<ImVec2> poly;
+                        bool all_ok = true;
+                        for (int e = 0; e < 4; ++e) {
+                            constexpr int kSeg = 24;
+                            float px = 0.f, py = 0.f;
+                            bool pok = false;
+                            for (int k = 0; k <= kSeg; ++k) {
+                                const float t = static_cast<float>(k) / kSeg;
+                                const float wx = cx[e] + (cx[e + 1] - cx[e]) * t, wy = cy[e] + (cy[e + 1] - cy[e]) * t;
+                                float sx = 0.f, sy = 0.f;
+                                const bool ok = world_xy_to_screen(wx, wy, sample_terrain_editor_xy(wx, wy) + 0.5f, gfw, gfh, gwvp, sx, sy) ||
+                                                false;
+                                (void)gz;
+                                if (ok) {
+                                    sx *= g_to_x;
+                                    sy *= g_to_y;
+                                    if (pok) tdl->AddLine(ImVec2(px, py), ImVec2(sx, sy), IM_COL32(120, 230, 120, 255), 3.f);
+                                    if (k == 0) poly.push_back(ImVec2(sx, sy));
+                                } else {
+                                    all_ok = false;
+                                }
+                                px = sx;
+                                py = sy;
+                                pok = ok;
+                            }
+                        }
+                        if (all_ok && poly.size() == 4) tdl->AddConvexPolyFilled(poly.data(), 4, IM_COL32(120, 230, 120, 50));
+                        float lx = 0.f, ly = 0.f;
+                        const float mx = x0 + w * 0.5f, my = y0 + h * 0.5f;
+                        if (world_xy_to_screen(mx, my, sample_terrain_editor_xy(mx, my) + 2.f, gfw, gfh, gwvp, lx, ly)) {
+                            char lab[64];
+                            std::snprintf(lab, sizeof(lab), "Nuevo tile (%d, %d)", centerkachel.gx + gst.tile_hover_dx,
+                                          centerkachel.gy + gst.tile_hover_dy);
+                            const ImVec2 ts = ImGui::CalcTextSize(lab);
+                            const ImVec2 lp(lx * g_to_x - ts.x * 0.5f, ly * g_to_y - ts.y * 0.5f);
+                            tdl->AddRectFilled(ImVec2(lp.x - 8.f, lp.y - 4.f), ImVec2(lp.x + ts.x + 8.f, lp.y + ts.y + 4.f),
+                                               IM_COL32(20, 17, 15, 200), 6.f);
+                            tdl->AddText(lp, IM_COL32(160, 240, 160, 255), lab);
+                        }
+                    }
+                }
+                gst.tile_hover = false;
                 if (gz_rot_mode) {
                     // ---- rotation rings (Shift+R). Objects: yaw (blue, around its up axis), pitch (red, around its
                     // X), bank (green, around its Y). Splines: heading ring at the start, and at each end a pitch
@@ -3949,15 +4051,18 @@
                     static ui::EditorSplineProps s_nd_p0{};
                     static std::int32_t s_nd_id = 0;
                     static bool s_nd_first = false;
-                    const bool nd_on = gz_on && spl_ok && s_gz_drag < 0;
+                    const bool nd_on = nd_base && s_gz_drag < 0 && std::isfinite(ox);
+                    static int s_nd_node = 2; // which node the drag started on (1 middle: moves count double)
                     int nd_hover = -1;
                     float nax[3][3]{}, nb_sx[3]{}, nb_sy[3]{}, na_sx = 0.f, na_sy = 0.f, n_len_m = 0.f;
                     bool nb_ok[3]{};
                     bool n_vis = false;
                     if (nd_on) {
                         const auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
-                        const auto e1 = spline::evaluate_spline(s, s.length);
-                        const auto e0 = spline::evaluate_spline(s, (std::max)(0.f, s.length - (std::min)(0.5f, s.length * 0.5f)));
+                        const float t_node = s_node_sel == 1 ? s.length * 0.5f : s.length;
+                        const auto e1 = spline::evaluate_spline(s, t_node);
+                        const auto e0 = spline::evaluate_spline(s, (std::max)(0.f, t_node - (std::min)(0.5f, s.length * 0.25f)));
+                        const auto e_end = spline::evaluate_spline(s, s.length);
                         float fx = e1.x - e0.x, fy = e1.y - e0.y;
                         const float fl = std::hypot(fx, fy);
                         if (fl > 1e-5f && std::isfinite(e1.x) && std::isfinite(e1.y) && std::isfinite(e1.z)) {
@@ -4003,9 +4108,10 @@
                                             s_nd_ax = (nb_sx[nd_hover] - na_sx) / n_len_m;
                                             s_nd_ay = (nb_sy[nd_hover] - na_sy) / n_len_m;
                                             for (int k = 0; k < 3; ++k) s_nd_dir[k] = nax[nd_hover][k];
-                                            s_nd_e0[0] = e1.x;
-                                            s_nd_e0[1] = e1.y;
-                                            s_nd_e0[2] = e1.z;
+                                            s_nd_e0[0] = e_end.x;
+                                            s_nd_e0[1] = e_end.y;
+                                            s_nd_e0[2] = e_end.z;
+                                            s_nd_node = s_node_sel;
                                             s_nd_p0 = gsp;
                                             s_nd_last = 0.f;
                                             s_nd_first = true;
@@ -4029,11 +4135,12 @@
                         const bool ending = !alive || !held;
                         if (alive && (std::fabs(d - s_nd_last) > 1.e-5f || ending || s_nd_first)) {
                             ui::EditorSplineProps np = s_nd_p0;
+                            const float d_end = s_nd_node == 1 ? d * 2.f : d; // the middle moves half as far as the end
                             if (s_nd_drag == 1) {
-                                np.length = (std::max)(0.1f, s_nd_p0.length + d);
+                                np.length = (std::max)(0.1f, s_nd_p0.length + d_end);
                             } else if (s_nd_drag == 2) {
                                 np.use_delta_h = true;
-                                np.delta_h = (s_nd_p0.use_delta_h ? s_nd_p0.delta_h : 0.f) + d;
+                                np.delta_h = (s_nd_p0.use_delta_h ? s_nd_p0.delta_h : 0.f) + d_end;
                             } else {
                                 // sideways: solve the circular arc from the fixed start through the moved end point
                                 const auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
@@ -4044,7 +4151,7 @@
                                 const auto b1 = spline::evaluate_spline(base, (std::min)(0.5f, base.length));
                                 float hx = b1.x - b0.x, hy = b1.y - b0.y;
                                 const float hl = std::hypot(hx, hy);
-                                const float tx = s_nd_e0[0] + s_nd_dir[0] * d, ty = s_nd_e0[1] + s_nd_dir[1] * d;
+                                const float tx = s_nd_e0[0] + s_nd_dir[0] * d_end, ty = s_nd_e0[1] + s_nd_dir[1] * d_end;
                                 if (hl > 1e-5f) {
                                     hx /= hl;
                                     hy /= hl;
@@ -4090,7 +4197,8 @@
                         if (alive && !ending) {
                             static const char* kNd[3] = {"curva", "largo", "altura"};
                             char tip[64];
-                            std::snprintf(tip, sizeof(tip), "nodo final: %s %+.3f m", kNd[s_nd_drag], d);
+                            std::snprintf(tip, sizeof(tip), "%s: %s %+.3f m", s_nd_node == 1 ? "nodo medio" : "nodo final",
+                                          kNd[s_nd_drag], d);
                             if (ImDrawList* fg = ImGui::GetForegroundDrawList())
                                 fg->AddText(ImVec2(gmx * g_to_x + 16.f, gmy * g_to_y + 8.f), IM_COL32(255, 255, 255, 235), tip);
                         }
@@ -4122,7 +4230,8 @@
                             }
                             dl->AddCircleFilled(a, 4.f, IM_COL32(255, 255, 255, 220), 12);
                             dl->AddCircle(a, 4.f, IM_COL32(0, 0, 0, 180), 12, 1.f);
-                            dl->AddText(ImVec2(a.x + 8.f, a.y + 6.f), IM_COL32(255, 255, 255, 160), "nodo final");
+                            dl->AddText(ImVec2(a.x + 8.f, a.y + 6.f), IM_COL32(255, 255, 255, 160),
+                                        s_node_sel == 1 ? "nodo medio" : "nodo final");
                         }
                     }
                 }
@@ -4669,12 +4778,11 @@
                                 ImGui::PopID();
                                 ImGui::PopID();
                             };
-                            ui::float_slot_begin("sco_info", 20);
-                            ImGui::SetNextWindowSizeConstraints(ImVec2(300.f, 0.f), ImVec2(420.f, 560.f));
-                            ImGui::SetNextWindowBgAlpha(0.92f);
+                            ui::inspector_section_begin(); // docked in the inspector column
                             const bool info_drawn = ImGui::Begin("Info .sco###sco_info_win", &s_info_open,
-                                                                 ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize);
-                            ui::float_slot_end();
+                                                                 ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize |
+                                                                     ImGuiWindowFlags_NoMove);
+                            ui::inspector_section_end();
                             if (info_drawn) {
                                 ImGui::TextUnformatted(st.name.c_str());
                                 ImGui::Text("Id %d   Mallas: %d (%d .o3d, %d .x)", o.id, st.meshes, st.o3d, st.x);
