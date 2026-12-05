@@ -3979,6 +3979,23 @@
                     const std::string& pack = panel.imgui_state().sfx_pack;
                     if (pack != editor_sfx.pack()) editor_sfx.set_pack(pack.empty() ? "blocky" : pack);
                     editor_sfx.set_enabled(panel.imgui_state().place_feedback);
+                    {
+                        static bool s_ui_hook_set = false;
+                        if (!s_ui_hook_set) {
+                            s_ui_hook_set = true;
+                            ui::set_ui_auto_hooks([&](const std::filesystem::path& p) { renderer.set_pending_screenshot(p); },
+                                                  [&] { glfwSetWindowShouldClose(window, GLFW_TRUE); });
+                            ui::set_ui_sound_hook([&](int ev) {
+                                // a soft tick for controls, a lower one for menus / popups opening
+                                // (UI sounds have their own switch: the placement sounds' one does not mute them)
+                                const bool was = editor_sfx.enabled();
+                                editor_sfx.set_enabled(true);
+                                editor_sfx.play(editor::SfxCue::UiClick, 0.f, ev == 1 ? 0.82f : 1.f, ev == 1 ? 0.55f : 0.7f);
+                                editor_sfx.set_enabled(was);
+                            });
+                        }
+                        ui::set_ui_polish(panel.imgui_state().ui_animations, panel.imgui_state().ui_sounds);
+                    }
                     editor_sfx.set_volume(panel.imgui_state().place_feedback_volume / 100.f);
                 }
                 {

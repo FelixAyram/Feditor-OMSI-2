@@ -344,6 +344,22 @@ float& field_step(EditorSidePanelImGuiState& st, const char* key, float def) {
 
 // DragFloat (mouse scrub) + ▲/▼ + ⚙ step. Returns true if value changed.
 static bool g_spin_gesture_began = false;
+// Fixed editor layout (zones, nothing floats over the 3D view): main menu bar on top (ImGui shrinks the work area),
+// tool bar under it, catalog / tool panel on the left, inspector on the right, status bar along the bottom.
+constexpr float kLayToolbarH = 46.f;
+constexpr float kLayLeftW = 360.f;
+constexpr float kLayRightW = 300.f;
+constexpr float kLayStatusH = 30.f;
+// Primary action (Aceptar / Aplicar): solid accent with dark text, so the main choice of a dialog reads at a glance.
+static bool primary_button(const char* label, const ImVec2& size = ImVec2(0.f, 0.f)) {
+    ImGui::PushStyleColor(ImGuiCol_Button, theme::rgb(theme::accent, 0.92f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, theme::rgb(theme::accent_hi));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, theme::rgb(theme::accent_lo));
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::crust));
+    const bool r = ImGui::Button(label, size);
+    ImGui::PopStyleColor(4);
+    return r;
+}
 static bool g_spin_gesture_ended = false;
 
 bool spin_float(EditorSidePanelImGuiState& st, const char* label, const char* key, float* v, float def_step,
@@ -1729,52 +1745,67 @@ std::filesystem::path catalog_initial_dir(const std::filesystem::path& omsi_root
 }
 
 void draw_catalog_actions(EditorSidePanel& panel, const bool spline_tool, const std::filesystem::path& omsi_root) {
+    // header: section title, a primary "Agregar" and a "..." menu with the rarer file actions (it was a 2x3 grid
+    // of same-weight buttons that pushed the catalog down)
     const auto initial = catalog_initial_dir(omsi_root, spline_tool);
-    if (ImGui::BeginTable("##cat_act", 2, ImGuiTableFlags_SizingStretchSame)) {
-        ImGui::TableNextColumn();
-        if (ImGui::Button(i18n::tr_lit("Cargar .sco/.sli"), ImVec2(-FLT_MIN, 0.f))) {
-            panel.imgui_state().catalog_browser_to_spray = false;
-            catalog_browser_open(panel.imgui_state(), initial, spline_tool, false);
-        }
-        ImGui::TableNextColumn();
-        if (ImGui::Button(i18n::tr_lit("Escanear carpeta"), ImVec2(-FLT_MIN, 0.f))) {
+    if (ImFont* tf = ui_font_strong()) ImGui::PushFont(tf);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(spline_tool ? i18n::tr_lit("Catalogo de splines") : i18n::tr_lit("Catalogo de objetos"));
+    if (ui_font_strong()) ImGui::PopFont();
+    const float more_w = ImGui::GetFrameHeight() + 6.f;
+    const char* add_lab = i18n::tr_lit("+ Agregar");
+    const float add_w = ImGui::CalcTextSize(add_lab).x + ImGui::GetStyle().FramePadding.x * 2.f;
+    ImGui::SameLine((std::max)(ImGui::GetCursorPosX() + 8.f, ImGui::GetWindowContentRegionMax().x - add_w - more_w - 4.f));
+    if (primary_button(add_lab)) {
+        panel.imgui_state().catalog_browser_to_spray = false;
+        catalog_browser_open(panel.imgui_state(), initial, spline_tool, false);
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+        ImGui::SetTooltip("%s", i18n::tr_lit("Cargar un .sco / .sli al catalogo (con miniaturas)"));
+    ImGui::SameLine(0.f, 4.f);
+    if (ImGui::Button("...##cat_more", ImVec2(more_w, 0.f))) ImGui::OpenPopup("##cat_more_pop");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("%s", i18n::tr_lit("Mas acciones del catalogo"));
+    if (ImGui::BeginPopup("##cat_more_pop")) {
+        if (ImGui::MenuItem(i18n::tr_lit("Escanear carpeta"))) {
             panel.imgui_state().catalog_browser_to_spray = false;
             catalog_browser_open(panel.imgui_state(), initial, spline_tool, true);
         }
-        ImGui::TableNextColumn();
-        if (ImGui::Button(i18n::tr_lit("Abrir carpeta"), ImVec2(-FLT_MIN, 0.f))) {
+        if (ImGui::MenuItem(i18n::tr_lit("Abrir carpeta"))) {
             EditorSidePanelState ev{};
             ev.open_catalog_folder = true;
             fire(panel, ev);
         }
-        ImGui::TableNextColumn();
-        if (ImGui::Button(i18n::tr_lit("Ver en .map"), ImVec2(-FLT_MIN, 0.f))) {
+        ImGui::Separator();
+        if (ImGui::MenuItem(i18n::tr_lit("Ver en .map"))) {
             EditorSidePanelState ev{};
             ev.open_instance_map = true;
             fire(panel, ev);
         }
-        ImGui::TableNextColumn();
-        if (ImGui::Button(i18n::tr_lit("Editar archivo"), ImVec2(-FLT_MIN, 0.f))) {
+        if (ImGui::MenuItem(i18n::tr_lit("Editar archivo"))) {
             EditorSidePanelState ev{};
             ev.edit_catalog_file = true;
             fire(panel, ev);
         }
-        ImGui::TableNextColumn();
-        if (ImGui::Button(i18n::tr_lit("Recargar"), ImVec2(-FLT_MIN, 0.f))) {
+        if (ImGui::MenuItem(i18n::tr_lit("Recargar"))) {
             EditorSidePanelState ev{};
             ev.reload_catalog_file = true;
             fire(panel, ev);
         }
-        ImGui::EndTable();
+        if (spline_tool) {
+            ImGui::Separator();
+            if (ImGui::MenuItem(i18n::tr_lit("Creador splines"))) {
+                EditorSidePanelState ev{};
+                ev.open_spline_creator = true;
+                fire(panel, ev);
+            }
+        }
+        ImGui::EndPopup();
     }
-    if (spline_tool && ImGui::Button(i18n::tr_lit("Creador splines"), ImVec2(-FLT_MIN, 0.f))) {
-        EditorSidePanelState ev{};
-        ev.open_spline_creator = true;
-        fire(panel, ev);
-    }
+    ImGui::Spacing();
 }
 
 void object_item_card(const EditorObjectProps& obj) {
+    if (!obj.valid) return; // an empty "item —" box said nothing
     const char* full = obj.sco_name.c_str();
     const char* base = full;
     for (const char* p = full; *p; ++p) {
@@ -1791,6 +1822,7 @@ void object_item_card(const EditorObjectProps& obj) {
 }
 
 void spline_item_card(const EditorSplineProps& sp) {
+    if (!sp.valid) return;
     ImGui::BeginChild("##sli_card", ImVec2(0.f, 52.f), ImGuiChildFlags_Borders);
     ImGui::TextDisabled("sli");
     if (sp.valid) {
@@ -3412,7 +3444,7 @@ void draw_group_windows(EditorSidePanel& panel, const ImGuiViewport* vp, const M
                         ImGui::SetNextItemWidth(90.f);
                         ImGui::InputFloat("##typed", &typed, 0.f, 0.f, "%.3f");
                         ImGui::SameLine();
-                        if (ImGui::Button("Aceptar")) { set_col(typed); ImGui::CloseCurrentPopup(); }
+                        if (primary_button("Aceptar")) { set_col(typed); ImGui::CloseCurrentPopup(); }
                     } else if (cols[c].kind == 1) {
                         if (ImGui::Selectable("Todos = Si")) set_col(1.f);
                         if (ImGui::Selectable("Todos = No")) set_col(0.f);
@@ -3474,7 +3506,7 @@ void draw_group_windows(EditorSidePanel& panel, const ImGuiViewport* vp, const M
             ImGui::EndTabBar();
         }
         if (rows.empty()) ImGui::TextDisabled("No hay elementos seleccionados.");
-        if (ImGui::Button("Aplicar", ImVec2(110.f, 0.f))) {
+        if (primary_button("Aplicar", ImVec2(110.f, 0.f))) {
             EditorSidePanelState ev{};
             ev.group_list_apply = true;
             ev.group_rows = rows;
@@ -3500,45 +3532,39 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
     const bool spawn_tools = tool == EditorTool::Object || tool == EditorTool::Spline;
     if (!spawn_tools && args.edit_mode_label.empty()) return;
     auto& st = panel.imgui_state();
-    const float left_panel = 400.f;
-    const float rest_w = (std::max)(160.f, vp->WorkSize.x - left_panel);
-    const float spawn_w = (std::clamp)(rest_w * 0.24f, 220.f, 280.f);
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + left_panel + 8.f, vp->WorkPos.y + 8.f), ImGuiCond_Always,
-                            ImVec2(0.f, 0.f));
-    ImGui::SetNextWindowSize(ImVec2(spawn_w, 0.f), ImGuiCond_Always);
-    ImGui::SetNextWindowBgAlpha(0.94f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.f, 8.f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.f, 5.f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.f);
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove |
-                                   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize |
-                                   ImGuiWindowFlags_NoSavedSettings;
+    // docked inspector: full height on the right, between the tool bar and the status bar
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - kLayRightW, vp->WorkPos.y + kLayToolbarH),
+                            ImGuiCond_Always, ImVec2(0.f, 0.f));
+    ImGui::SetNextWindowSize(ImVec2(kLayRightW, (std::max)(120.f, vp->WorkSize.y - kLayToolbarH - kLayStatusH)),
+                             ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(1.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.f, 12.f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.f, 7.f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+                                   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_NoBringToFrontOnFocus;
     if (!ImGui::Begin("##spawn_float", nullptr, flags)) {
         ImGui::End();
         ImGui::PopStyleVar(3);
         return;
     }
 
-    // Cozy header + minimize
+    // header: title + current mode underneath, muted
     {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.85f, 0.35f, 1.f));
-        if (!args.edit_mode_label.empty())
-            ImGui::TextUnformatted(args.edit_mode_label.c_str());
-        else
-            ImGui::TextUnformatted(i18n::tr_lit("Vista 3D"));
+        if (ImFont* tf = ui_font_title()) ImGui::PushFont(tf);
+        ImGui::TextUnformatted(i18n::tr_lit("Inspector"));
+        if (ui_font_title()) ImGui::PopFont();
+        ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
+        ImGui::TextWrapped("%s", !args.edit_mode_label.empty() ? args.edit_mode_label.c_str() : i18n::tr_lit("Vista 3D"));
         ImGui::PopStyleColor();
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 28.f);
-        const char* min_lab = st.spawn_float_collapsed ? "+##spawn_min" : "−##spawn_min";
-        if (ImGui::SmallButton(min_lab)) st.spawn_float_collapsed = !st.spawn_float_collapsed;
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip(st.spawn_float_collapsed ? i18n::tr_lit("Expandir panel") : i18n::tr_lit("Minimizar panel"));
+        ImGui::Spacing();
     }
-    if (st.spawn_float_collapsed) {
-        ImGui::End();
-        ImGui::PopStyleVar(3);
-        return;
-    }
+    st.spawn_float_collapsed = false; // docked now: nothing to minimise
     if (!spawn_tools) {
+        ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::disabled));
+        ImGui::TextWrapped("%s", i18n::tr_lit("Las opciones de esta herramienta estan en el panel izquierdo. Objeto y Spline muestran aqui colocacion, visibilidad y seleccion."));
+        ImGui::PopStyleColor();
         ImGui::End();
         ImGui::PopStyleVar(3);
         return;
@@ -3548,8 +3574,9 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
     bool markers_changed = false;
     auto section = [](const char* t) {
         ImGui::Spacing();
-        ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.45f, 1.f), "%s", t);
-        ImGui::Separator();
+        ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
+        ImGui::SeparatorText(t);
+        ImGui::PopStyleColor();
     };
     if (tool == EditorTool::Spline) {
         section("Encadenado de splines");
@@ -4172,7 +4199,7 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
     ImGui::TextDisabled("%s", i18n::tr_lit("Se guarda en omsi_f4_editor.cfg (junto al exe, igual para todos los mapas)."));
     const float bw = 120.f;
     ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - (bw * 2.f + ImGui::GetStyle().ItemSpacing.x));
-    if (ImGui::Button(i18n::tr_lit("Aceptar"), ImVec2(bw, 0.f))) {
+    if (primary_button(i18n::tr_lit("Aceptar"), ImVec2(bw, 0.f))) {
         apply_live();
         if (ui) {
             ui->editor_tile_radius = st.options_draft_tile_radius;
@@ -4264,7 +4291,7 @@ void draw_adjust_hud_imgui(const MapEditorImGuiArgs& args, const ImGuiViewport* 
     const float def_step = height_mode ? 0.05f : 0.2f;
 
     ImGui::SetNextWindowPos(
-        ImVec2(vp->WorkPos.x + 410.f, vp->WorkPos.y + vp->WorkSize.y - 88.f - 10.f), ImGuiCond_Always,
+        ImVec2(vp->WorkPos.x + kLayLeftW + 10.f, vp->WorkPos.y + vp->WorkSize.y - kLayStatusH - 10.f), ImGuiCond_Always,
         ImVec2(0.f, 1.f));
     ImGui::SetNextWindowBgAlpha(0.94f);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
@@ -4446,17 +4473,26 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
     auto& st=panel.imgui_state(); load_editor_docks(st);
     // (ends at the docked small windows' column, gliding when they open / close - it ran under them)
     static float s_dock_right=-1.f;
-    const float right_target=(std::min)(vp->WorkPos.x+vp->WorkSize.x, float_layout_column_left()-10.f);
+    const float right_target=(std::min)(vp->WorkPos.x+vp->WorkSize.x-kLayRightW-10.f, float_layout_column_left()-10.f);
     if(s_dock_right<0.f) s_dock_right=right_target;
     else { const float k=1.f-std::exp(-(std::min)(0.1f,ImGui::GetIO().DeltaTime)*14.f); s_dock_right+=(right_target-s_dock_right)*k; if(std::fabs(right_target-s_dock_right)<0.5f) s_dock_right=right_target; }
-    const float left=400.f, rest=(std::max)(320.f,s_dock_right-vp->WorkPos.x-left);
-    const float w=st.docks_size_mode==2?rest*.80f:(st.docks_size_mode==1?360.f:(std::clamp)(rest*.60f,500.f,1000.f));
-    const float h=st.docks_size_mode==2?vp->WorkSize.y*.80f:(st.docks_size_mode==1?44.f:(std::clamp)(vp->WorkSize.y*.36f,240.f,480.f));
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x+left+(rest-w)*.5f,vp->WorkPos.y+vp->WorkSize.y-96.f),ImGuiCond_Always,ImVec2(0,1));
+    const float left=kLayLeftW, rest=(std::max)(320.f,s_dock_right-vp->WorkPos.x-left);
+    // docked bottom panel of the centre zone (between the side panel and the inspector), like a project browser
+    const float w=rest+10.f;
+    const float avail_h=vp->WorkSize.y-kLayToolbarH-kLayStatusH;
+    const float h=st.docks_size_mode==2?avail_h*.70f:(st.docks_size_mode==1?40.f:(std::clamp)(avail_h*.30f,200.f,320.f));
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x+left,vp->WorkPos.y+vp->WorkSize.y-kLayStatusH),ImGuiCond_Always,ImVec2(0,1));
     ImGui::SetNextWindowSize(ImVec2(w,h),ImGuiCond_Always);
-    if(!ImGui::Begin(i18n::tr_lit("Contenido del editor"),nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoCollapse)){ImGui::End();return;}
+    ImGui::SetNextWindowBgAlpha(1.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(12.f,8.f));
+    const bool lib_open=ImGui::Begin(i18n::tr_lit("Contenido del editor"),nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoCollapse|ImGuiWindowFlags_NoBringToFrontOnFocus);
+    ImGui::PopStyleVar(2);
+    if(!lib_open){ImGui::End();return;}
     ImGui::AlignTextToFramePadding();
+    if (ImFont* tf = ui_font_strong()) ImGui::PushFont(tf);
     ImGui::TextUnformatted(i18n::tr_lit("Biblioteca"));
+    if (ui_font_strong()) ImGui::PopFont();
     const float controls_w = 3.f*30.f + 2.f*3.f;
     ImGui::SameLine((std::max)(8.f,ImGui::GetWindowContentRegionMax().x-controls_w));
     if(dock_icon_button("dock_min",0)) st.docks_size_mode=1; if(ImGui::IsItemHovered())ImGui::SetTooltip("Minimizar la biblioteca"); ImGui::SameLine(0,3);
@@ -5443,8 +5479,8 @@ int g_float_cur = -1;
 ImVec2 float_slot_target(std::size_t want) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     const int fr = ImGui::GetFrameCount();
-    constexpr float kGap = 8.f, kMargin = 12.f, kStatusH = 96.f;
-    const float top = vp->WorkPos.y + kMargin;
+    constexpr float kGap = 8.f, kMargin = 12.f, kStatusH = kLayStatusH + 8.f;
+    const float top = vp->WorkPos.y + kLayToolbarH + kMargin;
     const float bottom = vp->WorkPos.y + vp->WorkSize.y - kStatusH;
     float vl = 0.f, vt = 0.f, vr = 0.f, vb = 0.f;
     const bool viewer = map_text_editor_client_rect(vl, vt, vr, vb);
@@ -5453,7 +5489,7 @@ ImVec2 float_slot_target(std::size_t want) {
         if (g_float_slots[i].last_frame >= fr - 1 || i == want) order.push_back(i);
     std::stable_sort(order.begin(), order.end(),
                      [](std::size_t a, std::size_t b) { return g_float_slots[a].order < g_float_slots[b].order; });
-    float col_right = vp->WorkPos.x + vp->WorkSize.x - kMargin;
+    float col_right = vp->WorkPos.x + vp->WorkSize.x - kLayRightW - kMargin; // left of the inspector
     float col_left = col_right;
     float y = top;
     ImVec2 out{col_right - 320.f, top};
@@ -5693,18 +5729,18 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
     static int last_spl_inst_sel = -1;
     static int last_tool_tab = -1;
 
-    const ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x, vp->WorkPos.y));
-    ImGui::SetNextWindowSize(ImVec2(400.f, vp->WorkSize.y));
-    ImGui::SetNextWindowBgAlpha(0.94f);
-    ImFont* _title_font = ui_font_title();
-    if (_title_font) ImGui::PushFont(_title_font);
-    const bool _editor_open = ImGui::Begin("Feditor###Editor OMSI", nullptr,
-                                           ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove |
-                                               ImGuiWindowFlags_NoResize | ImGuiWindowFlags_MenuBar);
-    if (_title_font) ImGui::PopFont();
-    if (_editor_open) {
-        if (ImGui::BeginMenuBar()) {
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.f, 7.f));
+    const bool main_bar = ImGui::BeginMainMenuBar();
+    ImGui::PopStyleVar();
+    if (main_bar) {
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::accent));
+            if (ImFont* tf = ui_font_title()) ImGui::PushFont(tf);
+            ImGui::TextUnformatted("Feditor");
+            if (ui_font_title()) ImGui::PopFont();
+            ImGui::PopStyleColor();
+            ImGui::SameLine(0.f, 18.f);
+        }
             if (ImGui::BeginMenu(i18n::tr_lit("Archivo"))) {
                 if (ImGui::MenuItem(i18n::tr_lit("Cargar mapa (global.cfg)..."))) {
                     EditorSidePanelState ev{};
@@ -5733,6 +5769,13 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
             if (ImGui::BeginMenu(i18n::tr_lit("Herramientas"))) {
                 auto& hst = panel.imgui_state();
                 const auto htool = panel.current_tool();
+                // grouped with small muted section titles instead of bare separators
+                auto menu_section = [](const char* t) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
+                    ImGui::SeparatorText(t);
+                    ImGui::PopStyleColor();
+                };
+                menu_section(i18n::tr_lit("Editor"));
                 if (ImGui::MenuItem(i18n::tr_lit("Atajos…"))) {
                     EditorSidePanelState ev{};
                     ev.show_shortcuts_dialog = true;
@@ -5756,7 +5799,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", i18n::tr_lit("El bus del jugador lo maneja la IA: sigue el trip seleccionado "
                                                          "(paradas, semaforos), o el track / los paths bajo el bus."));
-                ImGui::Separator();
+                menu_section(i18n::tr_lit("Seleccion"));
                 {
                     const bool same_ok = !args.group_same_name.empty() &&
                                          (htool == EditorTool::Object || htool == EditorTool::Spline);
@@ -5782,7 +5825,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("Cambia todas las apariciones de la pieza actual por otra del catalogo (con miniaturas).\nQueda en memoria hasta Save y se puede deshacer.");
                 }
-                ImGui::Separator();
+                menu_section(i18n::tr_lit("Mallas y splines"));
                 if (ImGui::MenuItem(i18n::tr_lit("Bake mesh .o3d"))) {
                     EditorSidePanelState ev{};
                     ev.enter_mesh_edit = true;
@@ -5822,7 +5865,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                             if (!args.sli_bake_label.empty()) ImGui::TextUnformatted(args.sli_bake_label.c_str());
                         }
                     }
-                    ImGui::SetNextItemWidth(72.f);
+                    ImGui::SetNextItemWidth(118.f); // room for the value next to the - / + buttons
                     ImGui::InputInt(i18n::tr_lit("Calidad adaptar"), &hst.spline_clearance_quality, 1, 1);
                     hst.spline_clearance_quality = (std::clamp)(hst.spline_clearance_quality, 1, 10);
                     if (ImGui::MenuItem(i18n::tr_lit("Adaptar spline ahora"))) {
@@ -5839,8 +5882,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     ev.open_spline_creator = true;
                     fire(panel, ev);
                 }
-                ImGui::Separator();
-                ImGui::TextUnformatted(i18n::tr_lit("Spawn OMSI bus"));
+                menu_section(i18n::tr_lit("Bus OMSI"));
                 {
                     static char bus_filter[96]{};
                     static int bus_sel = -1;
@@ -5918,6 +5960,12 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s", i18n::tr_lit("Flechas X (rojo), Y (verde), Z (azul) sobre el .sco / .sli "
                                                              "seleccionado: arrastra una flecha para moverlo en ese eje."));
+                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Animaciones de interfaz"), nullptr, &st.ui_animations);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", i18n::tr_lit("Ventanas y menus aparecen con fundido suave, sombras y onda al hacer click."));
+                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Sonidos de interfaz"), nullptr, &st.ui_sounds);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", i18n::tr_lit("Click suave al usar botones, pestanas, casillas y al abrir menus\n(usa el volumen de los sonidos del editor)."));
                     vista_changed |= ImGui::MenuItem(i18n::tr_lit("Ocultar nodos"), nullptr, &st.hide_nodes);
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s", i18n::tr_lit("Sin nodos de spline ni de path: no se dibujan ni se pueden "
@@ -6091,9 +6139,29 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 }
                 ImGui::EndMenu();
             }
-            ImGui::Text("  %s", args.map_name ? args.map_name : i18n::tr_lit("(sin nombre)"));
-            ImGui::EndMenuBar();
+            {
+                // map name, right aligned and muted
+                const char* mn = args.map_name ? args.map_name : i18n::tr_lit("(sin nombre)");
+                const float tw = ImGui::CalcTextSize(mn).x;
+                ImGui::SameLine((std::max)(ImGui::GetCursorPosX() + 20.f, ImGui::GetWindowWidth() - tw - 16.f));
+                ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
+                ImGui::TextUnformatted(mn);
+                ImGui::PopStyleColor();
+            }
+            ImGui::EndMainMenuBar();
         }
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x, vp->WorkPos.y + kLayToolbarH));
+    ImGui::SetNextWindowSize(ImVec2(kLayLeftW, (std::max)(200.f, vp->WorkSize.y - kLayToolbarH - kLayStatusH)));
+    ImGui::SetNextWindowBgAlpha(1.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.f, 12.f));
+    const bool _editor_open = ImGui::Begin("Feditor###Editor OMSI", nullptr,
+                                           ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove |
+                                               ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar |
+                                               ImGuiWindowFlags_NoBringToFrontOnFocus);
+    ImGui::PopStyleVar(2);
+    if (_editor_open) {
 
         // Keyboard Tab only: one-shot SetSelected (imgui#7835 — never every frame vs click).
         static int imgui_tab_sel = -1;
@@ -6255,75 +6323,60 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 sel_changed = true;
                 s_last_user_scroll_t = -100.f; // re-centre on the new tab now
             };
-            // --- header: [<] strip [>] ---
-            const float arrow_w = ImGui::GetFrameHeight();
-            const float sp_x = ImGui::GetStyle().ItemSpacing.x;
-            if (ImGui::ArrowButton("##tabs_prev", ImGuiDir_Left)) select(sel - 1);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr_lit("Pestaña anterior"));
-            ImGui::SameLine(0.f, 4.f);
-            const float strip_w = (std::max)(40.f, ImGui::GetContentRegionAvail().x - arrow_w - 4.f);
-            ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 7.f);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, 0.f));
-            const float strip_h = ImGui::GetFrameHeight() + 7.f + 3.f;
-            float sel_cx = -1.f;
-            if (ImGui::BeginChild("##tabs_strip", ImVec2(strip_w, strip_h), ImGuiChildFlags_None,
-                                  ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-                const float x0 = ImGui::GetCursorPosX();
-                for (int k = 0; k < static_cast<int>(tabs.size()); ++k) {
-                    auto& t = tabs[static_cast<std::size_t>(k)];
-                    if (k > 0) ImGui::SameLine(0.f, 3.f);
-                    const bool on = k == sel;
-                    if (on) {
-                        ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_TabSelected));
-                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::GetStyleColorVec4(ImGuiCol_TabSelected));
-                    } else {
-                        ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_Tab));
-                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::GetStyleColorVec4(ImGuiCol_TabHovered));
+            // --- tool bar: one segmented row under the menu bar, the selected tool filled with the accent ---
+            (void)sel_changed;
+            {
+                const ImGuiViewport* tvp = ImGui::GetMainViewport();
+                ImGui::SetNextWindowPos(tvp->WorkPos);
+                ImGui::SetNextWindowSize(ImVec2(tvp->WorkSize.x, kLayToolbarH));
+                ImGui::SetNextWindowBgAlpha(1.f);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.f, 8.f));
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+                ImGui::PushStyleColor(ImGuiCol_WindowBg, theme::rgb(theme::mantle));
+                if (ImGui::Begin("##tool_bar", nullptr,
+                                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                     ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing)) {
+                    ImDrawList* tdl = ImGui::GetWindowDrawList();
+                    const ImVec2 wp = ImGui::GetWindowPos();
+                    const ImVec2 ws = ImGui::GetWindowSize();
+                    tdl->AddLine(ImVec2(wp.x, wp.y + ws.y - 1.f), ImVec2(wp.x + ws.x, wp.y + ws.y - 1.f),
+                                 ImGui::GetColorU32(ImGuiCol_Border));
+                    const float bh = kLayToolbarH - 16.f;
+                    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14.f, 0.f));
+                    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 7.f);
+                    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
+                    for (int k = 0; k < static_cast<int>(tabs.size()); ++k) {
+                        auto& t = tabs[static_cast<std::size_t>(k)];
+                        if (k > 0) ImGui::SameLine(0.f, 4.f);
+                        const bool on = k == sel;
+                        if (on) {
+                            ImGui::PushStyleColor(ImGuiCol_Button, theme::rgb(theme::accent));
+                            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, theme::rgb(theme::accent_hi));
+                            ImGui::PushStyleColor(ImGuiCol_ButtonActive, theme::rgb(theme::accent_lo));
+                            ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::crust));
+                        } else {
+                            ImGui::PushStyleColor(ImGuiCol_Button, theme::rgb(theme::mantle, 0.f));
+                            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, theme::rgb(theme::surface_hi));
+                            ImGui::PushStyleColor(ImGuiCol_ButtonActive, theme::rgb(theme::surface));
+                            ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
+                        }
+                        const std::string lab = t.label + "##tt_" + t.id;
+                        if (ImGui::Button(lab.c_str(), ImVec2(0.f, bh))) select(k);
+                        ImGui::PopStyleColor(4);
+                        if (t.p_open) {
+                            ImGui::SameLine(0.f, 1.f);
+                            const std::string xl = "x##tx_" + t.id;
+                            if (ImGui::Button(xl.c_str(), ImVec2(bh * 0.8f, bh))) *t.p_open = false;
+                        }
                     }
-                    const std::string lab = t.label + "##tt_" + t.id;
-                    if (ImGui::Button(lab.c_str())) select(k);
-                    ImGui::PopStyleColor(2);
-                    if (on) sel_cx = (ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f -
-                                     ImGui::GetWindowPos().x + ImGui::GetScrollX();
-                    if (t.p_open) {
-                        ImGui::SameLine(0.f, 1.f);
-                        const std::string xl = "x##tx_" + t.id;
-                        if (ImGui::SmallButton(xl.c_str())) *t.p_open = false;
-                    }
+                    ImGui::PopStyleVar(3);
                 }
-                (void)x0;
-                // wheel over the strip slides it (and pauses the auto centring a moment)
-                const float now = static_cast<float>(ImGui::GetTime());
-                if (ImGui::IsWindowHovered()) {
-                    const float wh = ImGui::GetIO().MouseWheel + ImGui::GetIO().MouseWheelH;
-                    if (wh != 0.f) {
-                        ImGui::SetScrollX(ImGui::GetScrollX() - wh * 60.f);
-                        s_last_user_scroll_t = now;
-                    }
-                }
-                // dragging the scrollbar counts as the user scrolling too
-                static float s_prev_scroll = 0.f;
-                static bool s_we_scrolled = false;
-                if (!s_we_scrolled && std::fabs(ImGui::GetScrollX() - s_prev_scroll) > 0.5f) s_last_user_scroll_t = now;
-                s_we_scrolled = false;
-                // keep the current tab centred (eased); 2 s after the user slid the strip it comes back
-                if (sel_cx >= 0.f && (now - s_last_user_scroll_t > 2.f || sel_changed)) {
-                    const float target = (std::clamp)(sel_cx - ImGui::GetWindowWidth() * 0.5f, 0.f, ImGui::GetScrollMaxX());
-                    const float cur = ImGui::GetScrollX();
-                    const float next = sel_changed ? target : cur + (target - cur) * 0.25f;
-                    if (std::fabs(next - cur) > 0.5f) {
-                        ImGui::SetScrollX(next);
-                        s_we_scrolled = true;
-                    }
-                }
-                s_prev_scroll = ImGui::GetScrollX();
+                ImGui::End();
+                ImGui::PopStyleColor();
+                ImGui::PopStyleVar(3);
             }
-            ImGui::EndChild();
-            ImGui::PopStyleVar(2);
-            ImGui::SameLine(0.f, 4.f);
-            if (ImGui::ArrowButton("##tabs_next", ImGuiDir_Right)) select(sel + 1);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr_lit("Pestaña siguiente"));
-            (void)sp_x;
+            (void)s_last_user_scroll_t;
             // closed co-op tab
             if (!s_coop_open && panel.imgui_state().coop_window_open) panel.imgui_state().coop_window_open = false;
             // --- content of the selected tab ---
@@ -6365,32 +6418,69 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
         omsi::tt::ui::global_ui().draw_windows(omsi::tt::global_tt_man(), tt_host);
     }
 
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x, vp->WorkPos.y + vp->WorkSize.y - 88.f));
-    ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x, 88.f));
-    ImGui::SetNextWindowBgAlpha(0.90f);
-    hud_mark("Estado");
-    if (ImGui::Begin(i18n::tr_lit("Estado"), nullptr,
-                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
-                         ImGuiWindowFlags_NoTitleBar)) {
-        if (ImGui::BeginTable("stats", 4, ImGuiTableFlags_BordersInnerV)) {
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            if (args.beamng_mode) ImGui::Text("BeamNG: %s", args.map_name ? args.map_name : "");
-            else ImGui::Text("Tiles: %zu", args.tile_count);
-            ImGui::TableSetColumnIndex(1);
-            ImGui::Text("Obj: %zu", args.object_count);
-            ImGui::TableSetColumnIndex(2);
-            if (args.beamng_mode) ImGui::TextUnformatted(args.bng_status.c_str());
-            else ImGui::Text("Spl: %zu", args.spline_count);
-            ImGui::TableSetColumnIndex(3);
-            ImGui::Text("Tool: %s", i18n::tr(kToolKeys[static_cast<int>(panel.current_tool())]));
-            ImGui::EndTable();
+    // Status bar: one slim line right of the side panel (it used to be 88 px tall across the whole width, over the
+    // panel's bottom and a big strip of the 3D view). Chips for the counters, then selection and the last message.
+    {
+        constexpr float kBarH = kLayStatusH;
+        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x, vp->WorkPos.y + vp->WorkSize.y - kBarH));
+        ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x, kBarH));
+        ImGui::SetNextWindowBgAlpha(0.92f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.f, 5.f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+        hud_mark("Estado");
+        if (ImGui::Begin(i18n::tr_lit("Estado"), nullptr,
+                         ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+                             ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar |
+                             ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoFocusOnAppearing)) {
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec2 wp = ImGui::GetWindowPos();
+            dl->AddLine(wp, ImVec2(wp.x + ImGui::GetWindowWidth(), wp.y), ImGui::GetColorU32(ImGuiCol_Border));
+            auto chip = [&](const char* label, const std::string& value, ImU32 col) {
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                const std::string txt = std::string(label) + " " + value;
+                const ImVec2 ts = ImGui::CalcTextSize(txt.c_str());
+                const float h = ImGui::GetTextLineHeight() + 4.f;
+                dl->AddRectFilled(ImVec2(p.x, p.y - 2.f), ImVec2(p.x + ts.x + 14.f, p.y - 2.f + h),
+                                  (col & 0x00FFFFFFu) | 0x30000000u, h * 0.5f);
+                dl->AddText(ImVec2(p.x + 7.f, p.y), ImGui::GetColorU32(theme::rgb(theme::muted)), label);
+                const float lw = ImGui::CalcTextSize(label).x;
+                dl->AddText(ImVec2(p.x + 7.f + lw + ImGui::CalcTextSize(" ").x, p.y), ImGui::GetColorU32(ImGuiCol_Text),
+                            value.c_str());
+                ImGui::Dummy(ImVec2(ts.x + 14.f, ImGui::GetTextLineHeight()));
+                ImGui::SameLine(0.f, 6.f);
+            };
+            const ImU32 c_acc = ImGui::GetColorU32(theme::rgb(theme::accent));
+            const ImU32 c_info = ImGui::GetColorU32(theme::rgb(theme::info));
+            const ImU32 c_sel = ImGui::GetColorU32(theme::rgb(theme::selection));
+            chip(i18n::tr_lit("Herramienta"), i18n::tr(kToolKeys[static_cast<int>(panel.current_tool())]), c_acc);
+            if (args.beamng_mode) {
+                chip("BeamNG", args.map_name ? args.map_name : "", c_info);
+                chip("", args.bng_status, c_info);
+            } else {
+                chip("Tiles", std::to_string(args.tile_count), c_info);
+                chip("Obj", std::to_string(args.object_count), c_info);
+                chip("Spl", std::to_string(args.spline_count), c_info);
+            }
+            if (!panel.selection_message().empty()) chip("Sel", panel.selection_message(), c_sel);
+            // last message: muted, cut with "..." to the room left (hover shows it whole)
+            const std::string& msg = panel.status_message();
+            if (!msg.empty()) {
+                const float room = ImGui::GetContentRegionAvail().x;
+                std::string shown = msg;
+                if (ImGui::CalcTextSize(shown.c_str()).x > room) {
+                    while (!shown.empty() && ImGui::CalcTextSize((shown + "...").c_str()).x > room) shown.pop_back();
+                    shown += "...";
+                }
+                ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
+                ImGui::TextUnformatted(shown.c_str());
+                ImGui::PopStyleColor();
+                if (ImGui::IsItemHovered() && shown.size() != msg.size()) ImGui::SetTooltip("%s", msg.c_str());
+            }
         }
-        if (!panel.selection_message().empty())
-            ImGui::TextWrapped("Sel: %s", panel.selection_message().c_str());
-        ImGui::TextWrapped("%s", panel.status_message().c_str());
+        ImGui::End();
+        ImGui::PopStyleVar(3);
     }
-    ImGui::End();
 
     if (!args.spline_attach_hud.empty()) {
         float_slot_begin("attachados", 10);

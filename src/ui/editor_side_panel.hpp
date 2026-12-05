@@ -471,7 +471,9 @@ struct EditorSidePanelImGuiState {
     bool hide_nodes = false; // Vista: spline/path nodes hidden and not pickable
     bool xyz_gizmo = true;   // Vista: X/Y/Z move arrows on the selected .sco / .sli
     bool xyz_gizmo_local = false;
-    bool spawn_end_on_mesh = false; // "End in mesh": spline end node -> ground height via delta H // arrows along the object / spline rotation (F8) instead of world X/Y/Z
+    bool spawn_end_on_mesh = false; // "End in mesh": spline end node -> ground height via delta H
+    bool ui_animations = true;      // Vista: window fade/slide, shadows, click ripples
+    bool ui_sounds = true;          // Vista: soft click on controls / menus // arrows along the object / spline rotation (F8) instead of world X/Y/Z
     bool hint_visible = false;
     int hint_id = 0;
     float hint_anim = 0.f;

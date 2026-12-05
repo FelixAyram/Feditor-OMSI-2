@@ -8,6 +8,14 @@
 #include <GLFW/glfw3.h>
 
 #include <imgui.h>
+#include <imgui_internal.h>
+#include <algorithm>
+#include <functional>
+#include <unordered_map>
+#include <unordered_set>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
 #include <fstream>
 #include <memory>
 #include <vector>
@@ -139,6 +147,308 @@ void imgui_srv_alloc(ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE* out_
 
 void imgui_srv_free(ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE) {}
 
+// ---- UI polish layer (every window, popup and menu, without touching them one by one) ----
+// Motion and feedback as modern design systems recommend (150-250 ms, ease-out, subtle): windows fade + slide in
+// when they appear, a soft drop shadow under each window, an accent ripple where a control is clicked, and a soft
+// click sound for controls / menus opening. Runs after the frame is built, before ImGui::Render().
+std::function<void(int)> g_ui_sound_hook;
+bool g_ui_anim_on = true;
+bool g_ui_sound_on = true;
+
+float ease_out_cubic(float t) {
+    t = (std::clamp)(t, 0.f, 1.f);
+    const float u = 1.f - t;
+    return 1.f - u * u * u;
+}
+
+void ui_polish_frame() {
+    ImGuiContext* ctx = ImGui::GetCurrentContext();
+    if (!ctx) return;
+    ImGuiContext& g = *ctx;
+    const double now = g.Time;
+    static std::unordered_map<ImGuiID, double> s_appear;
+    static std::unordered_set<ImGuiID> s_prev;
+    std::unordered_set<ImGuiID> cur;
+    ImDrawList* bg = ImGui::GetBackgroundDrawList();
+    const ImU32 accent = ImGui::GetColorU32(theme::rgb(theme::accent));
+    bool popup_opened = false;
+    for (ImGuiWindow* w : g.Windows) {
+        if (!w || !w->Active || w->Hidden) continue;
+        if (w->Flags & ImGuiWindowFlags_ChildWindow) continue; // moved with their root
+        cur.insert(w->ID);
+        const bool fresh = !s_prev.count(w->ID);
+        if (fresh) {
+            s_appear[w->ID] = now;
+            if ((w->Flags & ImGuiWindowFlags_Popup) && !(w->Flags & ImGuiWindowFlags_Tooltip)) popup_opened = true;
+        }
+        const bool tooltip = (w->Flags & ImGuiWindowFlags_Tooltip) != 0;
+        const bool popup = (w->Flags & ImGuiWindowFlags_Popup) != 0;
+        const bool has_bg = !(w->Flags & ImGuiWindowFlags_NoBackground) && w->Size.x > 24.f && w->Size.y > 18.f;
+        // soft drop shadow (behind every window: the background list draws first)
+        if (has_bg && g_ui_anim_on) {
+            const float r = g.Style.WindowRounding;
+            const ImVec2 a = w->Pos, b = ImVec2(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y);
+            const int layers = tooltip ? 3 : 6;
+            for (int i = layers; i >= 1; --i) {
+                const float grow = static_cast<float>(i) * 2.2f;
+                const float alpha = (tooltip ? 0.05f : 0.045f) * (1.f - static_cast<float>(i - 1) / layers);
+                bg->AddRectFilled(ImVec2(a.x - grow, a.y - grow + 3.f), ImVec2(b.x + grow, b.y + grow + 5.f),
+                                  IM_COL32(0, 0, 0, static_cast<int>(alpha * 255.f)), r + grow);
+            }
+        }
+        // appear: fade + short slide up (its children too)
+        if (!g_ui_anim_on) continue;
+        const double dur = tooltip ? 0.10 : (popup ? 0.13 : 0.18);
+        const auto it = s_appear.find(w->ID);
+        const float t = it == s_appear.end() ? 1.f : static_cast<float>((now - it->second) / dur);
+        if (t >= 1.f) continue;
+        const float e = ease_out_cubic(t);
+        const float dy = tooltip ? 0.f : (1.f - e) * (popup ? 4.f : 7.f);
+        for (ImGuiWindow* cw : g.Windows) {
+            if (!cw || !cw->Active || cw->RootWindow != w || !cw->DrawList) continue;
+            auto& vb = cw->DrawList->VtxBuffer;
+            for (int vi = 0; vi < vb.Size; ++vi) {
+                ImDrawVert& v = vb[vi];
+                const ImU32 al = (v.col >> IM_COL32_A_SHIFT) & 0xFF;
+                v.col = (v.col & ~IM_COL32_A_MASK) | (static_cast<ImU32>(static_cast<float>(al) * e) << IM_COL32_A_SHIFT);
+                v.pos.y += dy;
+            }
+        }
+    }
+    s_prev.swap(cur);
+    if (s_appear.size() > 512) {
+        for (auto it = s_appear.begin(); it != s_appear.end();)
+            it = s_prev.count(it->first) ? std::next(it) : s_appear.erase(it);
+    }
+    // click: ripple at the cursor, clipped to the window clicked, + a soft click sound on controls
+    struct Ripple {
+        ImVec2 p;
+        double t0;
+        ImVec2 c0, c1;
+    };
+    static std::vector<Ripple> s_rip;
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && g.HoveredWindow) {
+        const bool on_control = g.HoveredId != 0 || g.ActiveId != 0;
+        if (on_control && g_ui_anim_on) {
+            const ImRect clip = g.HoveredWindow->InnerClipRect;
+            s_rip.push_back({ImGui::GetMousePos(), now, clip.Min, clip.Max});
+            if (s_rip.size() > 8) s_rip.erase(s_rip.begin());
+        }
+        if (on_control && g_ui_sound_on && g_ui_sound_hook) g_ui_sound_hook(0);
+    }
+    if (popup_opened && g_ui_sound_on && g_ui_sound_hook) g_ui_sound_hook(1);
+    if (!s_rip.empty()) {
+        ImDrawList* fg = ImGui::GetForegroundDrawList();
+        for (auto it = s_rip.begin(); it != s_rip.end();) {
+            const float t = static_cast<float>((now - it->t0) / 0.38);
+            if (t >= 1.f) {
+                it = s_rip.erase(it);
+                continue;
+            }
+            const float e = ease_out_cubic(t);
+            fg->PushClipRect(it->c0, it->c1, true);
+            const ImU32 col = (accent & ~IM_COL32_A_MASK) | (static_cast<ImU32>((1.f - e) * 90.f) << IM_COL32_A_SHIFT);
+            fg->AddCircleFilled(it->p, 6.f + 30.f * e, col, 32);
+            fg->PopClipRect();
+            ++it;
+        }
+    }
+}
+
+// ---- UI automation (OMSI_UI_SCRIPT=<file>, OMSI_UI_SHOTS=<dir>) ----
+// Drives the editor's own ImGui with synthetic mouse / key events and saves screenshots, so the UI can be reviewed
+// without touching the desktop. The real mouse is ignored while a script runs. Script, one command per line:
+//   wait <sec> | waitwin <window name> [timeout] | move [@Window] x y | click [@Window] x y | rclick [@Window] x y
+//   dblclick [@Window] x y | scroll [@Window] x y dy | key <Escape|Enter|Tab|Up|Down|Left|Right|F1..F12|A..Z>
+//   type <text> | shot <label> | dump <file> | quit        (# = comment; @Window: coords relative to that window)
+struct UiAutoStep {
+    std::string op, win, text;
+    float x = 0.f, y = 0.f, v = 0.f;
+};
+std::vector<UiAutoStep> g_auto;
+std::size_t g_auto_i = 0;
+bool g_auto_on = false;
+bool g_auto_init = false;
+double g_auto_t0 = -1.0;
+int g_auto_phase = 0;
+ImVec2 g_auto_mouse(-1.f, -1.f);
+std::filesystem::path g_auto_dir = "ui_shots";
+std::function<void(const std::filesystem::path&)> g_auto_shot_hook;
+std::function<void()> g_auto_quit_hook;
+
+void ui_auto_load() {
+    g_auto_init = true;
+    const char* sp = std::getenv("OMSI_UI_SCRIPT");
+    if (!sp || !*sp) return;
+    if (const char* d = std::getenv("OMSI_UI_SHOTS"); d && *d) g_auto_dir = std::filesystem::u8path(d);
+    std::ifstream in(std::filesystem::u8path(sp));
+    std::string line;
+    while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        std::size_t p = line.find_first_not_of(" \t");
+        if (p == std::string::npos || line[p] == '#') continue;
+        line = line.substr(p);
+        UiAutoStep s;
+        const std::size_t sp1 = line.find(' ');
+        s.op = line.substr(0, sp1);
+        std::string rest = sp1 == std::string::npos ? std::string() : line.substr(sp1 + 1);
+        if (s.op == "type" || s.op == "shot" || s.op == "dump" || s.op == "key") {
+            s.text = rest;
+        } else if (s.op == "waitwin") {
+            // name may contain spaces; optional trailing timeout number
+            const std::size_t ls = rest.find_last_of(' ');
+            s.v = 30.f;
+            if (ls != std::string::npos) {
+                char* e = nullptr;
+                const float t = std::strtof(rest.c_str() + ls + 1, &e);
+                if (e && *e == 0 && t > 0.f) {
+                    s.v = t;
+                    rest = rest.substr(0, ls);
+                }
+            }
+            s.text = rest;
+        } else {
+            if (!rest.empty() && rest[0] == '@') {
+                // @Window name may contain spaces: it ends at the first token that parses as a number
+                std::size_t q = 1;
+                std::string name;
+                while (q < rest.size()) {
+                    std::size_t e = rest.find(' ', q);
+                    if (e == std::string::npos) e = rest.size();
+                    const std::string tok = rest.substr(q, e - q);
+                    char* endp = nullptr;
+                    std::strtof(tok.c_str(), &endp);
+                    if (!tok.empty() && endp && *endp == 0 && !name.empty()) break;
+                    name += (name.empty() ? "" : " ") + tok;
+                    q = e + 1;
+                }
+                s.win = name;
+                rest = q < rest.size() ? rest.substr(q) : std::string();
+            }
+            std::sscanf(rest.c_str(), "%f %f %f", &s.x, &s.y, &s.v);
+            if (s.op == "wait") s.v = s.x;
+        }
+        g_auto.push_back(std::move(s));
+    }
+    g_auto_on = !g_auto.empty();
+    if (g_auto_on) {
+        std::error_code ec;
+        std::filesystem::create_directories(g_auto_dir, ec);
+        log::info("UI automation: " + std::to_string(g_auto.size()) + " steps -> " + g_auto_dir.string());
+    }
+}
+
+ImGuiKey ui_auto_key(const std::string& k) {
+    if (k == "Escape") return ImGuiKey_Escape;
+    if (k == "Enter") return ImGuiKey_Enter;
+    if (k == "Tab") return ImGuiKey_Tab;
+    if (k == "Up") return ImGuiKey_UpArrow;
+    if (k == "Down") return ImGuiKey_DownArrow;
+    if (k == "Left") return ImGuiKey_LeftArrow;
+    if (k == "Right") return ImGuiKey_RightArrow;
+    if (k == "Backspace") return ImGuiKey_Backspace;
+    if (k == "Space") return ImGuiKey_Space;
+    if (k.size() >= 2 && k[0] == 'F') {
+        const int n = std::atoi(k.c_str() + 1);
+        if (n >= 1 && n <= 12) return static_cast<ImGuiKey>(ImGuiKey_F1 + n - 1);
+    }
+    if (k.size() == 1 && k[0] >= 'A' && k[0] <= 'Z') return static_cast<ImGuiKey>(ImGuiKey_A + (k[0] - 'A'));
+    return ImGuiKey_None;
+}
+
+bool ui_auto_point(const UiAutoStep& s, ImVec2& out) {
+    out = ImVec2(s.x, s.y);
+    if (s.win.empty()) return true;
+    ImGuiWindow* w = ImGui::FindWindowByName(s.win.c_str());
+    if (!w) return false;
+    out = ImVec2(w->Pos.x + s.x, w->Pos.y + s.y);
+    return true;
+}
+
+void ui_auto_dump(const std::string& file) {
+    ImGuiContext& g = *ImGui::GetCurrentContext();
+    std::ofstream o(g_auto_dir / std::filesystem::u8path(file));
+    o << "display " << g.IO.DisplaySize.x << " " << g.IO.DisplaySize.y << "\n";
+    for (ImGuiWindow* w : g.Windows) {
+        if (!w || !w->Active) continue;
+        o << (w->ParentWindow ? "  child " : "window ") << w->Name << " | pos " << w->Pos.x << " " << w->Pos.y
+          << " | size " << w->Size.x << " " << w->Size.y << (w->Hidden ? " | hidden" : "") << "\n";
+    }
+}
+
+// Called before ImGui::NewFrame(): drops the real mouse and injects the script's events for this frame.
+void ui_auto_frame() {
+    if (!g_auto_init) ui_auto_load();
+    if (!g_auto_on) return;
+    ImGuiContext& g = *ImGui::GetCurrentContext();
+    ImGuiIO& io = g.IO;
+    for (int i = g.InputEventsQueue.Size - 1; i >= 0; --i) {
+        const ImGuiInputEventType t = g.InputEventsQueue[i].Type;
+        if (t == ImGuiInputEventType_MousePos || t == ImGuiInputEventType_MouseButton ||
+            t == ImGuiInputEventType_MouseWheel || t == ImGuiInputEventType_Focus)
+            g.InputEventsQueue.erase(g.InputEventsQueue.Data + i);
+    }
+    io.AddFocusEvent(true);
+    if (g_auto_mouse.x >= 0.f) io.AddMousePosEvent(g_auto_mouse.x, g_auto_mouse.y);
+    if (g_auto_i >= g_auto.size()) return;
+    const double now = ImGui::GetTime();
+    const UiAutoStep& s = g_auto[g_auto_i];
+    auto next = [&] {
+        ++g_auto_i;
+        g_auto_phase = 0;
+        g_auto_t0 = -1.0;
+    };
+    if (g_auto_t0 < 0.0) g_auto_t0 = now;
+    const double el = now - g_auto_t0;
+    if (s.op == "wait") {
+        if (el >= s.v) next();
+    } else if (s.op == "waitwin") {
+        ImGuiWindow* w = ImGui::FindWindowByName(s.text.c_str());
+        if ((w && w->Active && el > 0.5) || el >= s.v) next();
+    } else if (s.op == "move" || s.op == "click" || s.op == "rclick" || s.op == "dblclick" || s.op == "scroll") {
+        ImVec2 p;
+        if (!ui_auto_point(s, p)) {
+            if (el > 5.0) next(); // window never showed up: skip
+            return;
+        }
+        const int btn = s.op == "rclick" ? 1 : 0;
+        g_auto_mouse = p;
+        io.AddMousePosEvent(p.x, p.y);
+        // hover a few frames first so the widget under the cursor is the hovered one, then press / release
+        if (s.op == "move") {
+            if (++g_auto_phase > 3) next();
+        } else if (s.op == "scroll") {
+            if (++g_auto_phase == 3) io.AddMouseWheelEvent(0.f, s.v);
+            if (g_auto_phase > 4) next();
+        } else {
+            ++g_auto_phase;
+            if (g_auto_phase == 3 || (s.op == "dblclick" && g_auto_phase == 5)) io.AddMouseButtonEvent(btn, true);
+            if (g_auto_phase == 4 || (s.op == "dblclick" && g_auto_phase == 6)) io.AddMouseButtonEvent(btn, false);
+            if (g_auto_phase > (s.op == "dblclick" ? 7 : 5)) next();
+        }
+    } else if (s.op == "key") {
+        const ImGuiKey k = ui_auto_key(s.text);
+        ++g_auto_phase;
+        if (g_auto_phase == 1 && k != ImGuiKey_None) io.AddKeyEvent(k, true);
+        if (g_auto_phase == 2 && k != ImGuiKey_None) io.AddKeyEvent(k, false);
+        if (g_auto_phase > 3) next();
+    } else if (s.op == "type") {
+        io.AddInputCharactersUTF8(s.text.c_str());
+        next();
+    } else if (s.op == "shot") {
+        if (g_auto_phase++ == 0 && g_auto_shot_hook) g_auto_shot_hook(g_auto_dir / std::filesystem::u8path(s.text + ".bmp"));
+        if (g_auto_phase > 3) next();
+    } else if (s.op == "dump") {
+        if (g_auto_phase++ == 1) ui_auto_dump(s.text); // after one built frame
+        if (g_auto_phase > 2) next();
+    } else if (s.op == "quit") {
+        if (g_auto_quit_hook) g_auto_quit_hook();
+        next();
+    } else {
+        next();
+    }
+}
+
 // Cozy "warm coffee" theme: warm neutrals, ONE amber accent, sage for selection/success.
 // Colours/spacing come from ui/theme.hpp so the whole editor shares one palette.
 void apply_editor_theme() {
@@ -161,8 +471,10 @@ void apply_editor_theme() {
     style.WindowBorderSize = 1.f;
     style.ChildBorderSize = 1.f;
     style.PopupBorderSize = 1.f;
-    style.FrameBorderSize = 0.f;
+    style.FrameBorderSize = 1.f; // hairline outline: unchecked boxes / empty fields stay visible on dark panels
     style.DisabledAlpha = 0.55f;
+    style.SeparatorTextBorderSize = 1.f;
+    style.SeparatorTextPadding = ImVec2(10.f, 4.f);
     style.CircleTessellationMaxError = 0.30f;
 
     ImVec4* c = style.Colors;
@@ -219,9 +531,33 @@ void apply_editor_theme() {
     c[ImGuiCol_NavWindowingHighlight] = theme::rgb(theme::accent_hi);
     c[ImGuiCol_NavWindowingDimBg] = theme::rgb(theme::crust, 0.55f);
     c[ImGuiCol_ModalWindowDimBg] = theme::rgb(theme::crust, 0.60f);
+    // colours added by ImGui 1.9x (left at their blue defaults before: the checked boxes were blue)
+    c[ImGuiCol_CheckboxSelectedBg] = theme::rgb(theme::accent, 0.26f);
+    c[ImGuiCol_TabSelected] = theme::rgb(theme::surface);
+    c[ImGuiCol_TabSelectedOverline] = theme::rgb(theme::accent);
+    c[ImGuiCol_TabDimmed] = theme::rgb(theme::crust);
+    c[ImGuiCol_TabDimmedSelected] = theme::rgb(theme::mantle);
+    c[ImGuiCol_TabDimmedSelectedOverline] = theme::rgb(theme::accent, 0.45f);
+    c[ImGuiCol_NavCursor] = theme::rgb(theme::accent);
+    c[ImGuiCol_TextLink] = theme::rgb(theme::info);
+    c[ImGuiCol_TreeLines] = theme::rgb(theme::line);
+    c[ImGuiCol_InputTextCursor] = theme::rgb(theme::accent_hi);
+    c[ImGuiCol_DragDropTargetBg] = theme::rgb(theme::accent, 0.12f);
+    c[ImGuiCol_UnsavedMarker] = theme::rgb(theme::warning);
 }
 
 } // namespace
+
+void set_ui_sound_hook(std::function<void(int)> fn) { g_ui_sound_hook = std::move(fn); }
+void set_ui_auto_hooks(std::function<void(const std::filesystem::path&)> shot, std::function<void()> quit) {
+    g_auto_shot_hook = std::move(shot);
+    g_auto_quit_hook = std::move(quit);
+}
+bool ui_auto_active() { return g_auto_on; }
+void set_ui_polish(bool animations, bool sounds) {
+    g_ui_anim_on = animations;
+    g_ui_sound_on = sounds && !g_auto_on; // silent while a UI script runs
+}
 
 // Editor font accessors (defined in the anonymous namespace above).
 ImFont* ui_font_body() { return g_font_body; }
@@ -390,6 +726,7 @@ void ImGuiOverlay::begin_frame() {
     ImGui_ImplDX12_NewFrame();
     if (state_->glfw_backend) ImGui_ImplGlfw_NewFrame();
     if (state_->win32_backend) ImGui_ImplWin32_NewFrame();
+    ui_auto_frame();
     ImGui::NewFrame();
 }
 
@@ -398,6 +735,10 @@ void ImGuiOverlay::end_frame_and_build() {
     if (build_fn_) {
         auto _w_fn = omsi::MainThreadWatchdog::active_scope("imgui.build_fn");
         build_fn_();
+    }
+    {
+        auto _w_pol = omsi::MainThreadWatchdog::active_scope("imgui.polish");
+        ui_polish_frame();
     }
     {
         auto _w_render = omsi::MainThreadWatchdog::active_scope("imgui.render_core");

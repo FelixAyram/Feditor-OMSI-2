@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <functional>
 
 #include <d3d12.h>
@@ -18,6 +19,13 @@ namespace omsi::ui {
 [[nodiscard]] ImFont* ui_font_body();
 [[nodiscard]] ImFont* ui_font_strong();
 [[nodiscard]] ImFont* ui_font_title();
+// UI polish layer: soft click sound hook (0 = control clicked, 1 = popup / menu opened) and on/off switches for the
+// window fade + slide, drop shadows and click ripples, and for the sounds.
+void set_ui_sound_hook(std::function<void(int)> fn);
+void set_ui_polish(bool animations, bool sounds);
+// UI automation (OMSI_UI_SCRIPT / OMSI_UI_SHOTS): how to save a screenshot and how to close the app.
+void set_ui_auto_hooks(std::function<void(const std::filesystem::path&)> shot, std::function<void()> quit);
+[[nodiscard]] bool ui_auto_active();
 
 // Dear ImGui overlay for DX12 + GLFW (GLFW_NO_API) tools.
 // Layout: ImGui::SameLine, BeginTable/BeginMenuBar, PushStyleVar(ImGuiStyleVar_*).

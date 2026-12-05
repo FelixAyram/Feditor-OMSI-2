@@ -128,7 +128,9 @@ struct EditorUiSettings {
     bool hide_nodes = false;          // Vista: no spline/path nodes (not drawn, not pickable)
     bool xyz_gizmo = true;            // Vista: X/Y/Z move arrows (red/green/blue) on the selected .sco / .sli
     bool xyz_gizmo_local = false;
-    bool spawn_end_on_mesh = false;   // "End in mesh": a placed / edited spline's end node goes to the ground (delta H)     // XYZ arrows follow the object's / spline's rotation (F8) instead of the world
+    bool spawn_end_on_mesh = false;
+    bool ui_animations = true;        // window fade/slide, shadows, click ripples
+    bool ui_sounds = true;            // soft click on controls / menus   // "End in mesh": a placed / edited spline's end node goes to the ground (delta H)     // XYZ arrows follow the object's / spline's rotation (F8) instead of the world
     int sim_month = 6;
     int sim_day = 21;
     int sim_year = 2026;       // (chrono scenarios are dated)

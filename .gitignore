@@ -39,3 +39,5 @@ _shots/
 .idea/
 __pycache__/
 *.pyc
+
+ui_shots/

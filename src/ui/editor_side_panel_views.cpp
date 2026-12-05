@@ -319,6 +319,8 @@ void EditorSidePanel::apply_ui_settings(const map::EditorUiSettings& ui) {
     imgui_state_.xyz_gizmo = ui.xyz_gizmo;
     imgui_state_.xyz_gizmo_local = ui.xyz_gizmo_local;
     imgui_state_.spawn_end_on_mesh = ui.spawn_end_on_mesh;
+    imgui_state_.ui_animations = ui.ui_animations;
+    imgui_state_.ui_sounds = ui.ui_sounds;
     i18n::set_language(ui.language == 1 ? i18n::Lang::En : i18n::Lang::Es);
     if (s_chk_ends_)
         SendMessageW(s_chk_ends_, BM_SETCHECK, ui.show_spline_ends ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -456,6 +458,8 @@ void EditorSidePanel::collect_ui_settings(map::EditorUiSettings& out) const {
         out.xyz_gizmo = imgui_state_.xyz_gizmo;
         out.xyz_gizmo_local = imgui_state_.xyz_gizmo_local;
         out.spawn_end_on_mesh = imgui_state_.spawn_end_on_mesh;
+        out.ui_animations = imgui_state_.ui_animations;
+        out.ui_sounds = imgui_state_.ui_sounds;
         out.language = i18n::language() == i18n::Lang::En ? 1 : 0;
         return;
     }
