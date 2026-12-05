@@ -3938,7 +3938,196 @@
                     }
                     if (ending) s_gz_drag = -1;
                 }
+                // ---- End-node arrows: the spline's END node gets its own X / Y / Z arrows (start arrows move the whole
+                // spline). Y = along the end tangent -> length, Z -> end height (delta H), X = sideways -> the arc is
+                // re-solved (radius + length) from the fixed start so the end lands under the cursor.
+                bool nd_hot = false;
+                {
+                    static int s_nd_drag = -1;
+                    static float s_nd_m0x = 0.f, s_nd_m0y = 0.f, s_nd_ax = 0.f, s_nd_ay = 0.f, s_nd_last = 0.f;
+                    static float s_nd_dir[3] = {0.f, 0.f, 0.f}, s_nd_e0[3] = {0.f, 0.f, 0.f};
+                    static ui::EditorSplineProps s_nd_p0{};
+                    static std::int32_t s_nd_id = 0;
+                    static bool s_nd_first = false;
+                    const bool nd_on = gz_on && spl_ok && s_gz_drag < 0;
+                    int nd_hover = -1;
+                    float nax[3][3]{}, nb_sx[3]{}, nb_sy[3]{}, na_sx = 0.f, na_sy = 0.f, n_len_m = 0.f;
+                    bool nb_ok[3]{};
+                    bool n_vis = false;
+                    if (nd_on) {
+                        const auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
+                        const auto e1 = spline::evaluate_spline(s, s.length);
+                        const auto e0 = spline::evaluate_spline(s, (std::max)(0.f, s.length - (std::min)(0.5f, s.length * 0.5f)));
+                        float fx = e1.x - e0.x, fy = e1.y - e0.y;
+                        const float fl = std::hypot(fx, fy);
+                        if (fl > 1e-5f && std::isfinite(e1.x) && std::isfinite(e1.y) && std::isfinite(e1.z)) {
+                            fx /= fl;
+                            fy /= fl;
+                            const float ax_[3][3] = {{fy, -fx, 0.f}, {fx, fy, 0.f}, {0.f, 0.f, 1.f}};
+                            std::memcpy(nax, ax_, sizeof(nax));
+                            if (world_xy_to_screen(e1.x, e1.y, e1.z, gfw, gfh, gwvp, na_sx, na_sy)) {
+                                float px_per_m = 0.f;
+                                for (int i = 0; i < 3; ++i) {
+                                    float ux = 0.f, uy = 0.f;
+                                    if (world_xy_to_screen(e1.x + nax[i][0], e1.y + nax[i][1], e1.z + nax[i][2], gfw, gfh, gwvp, ux, uy))
+                                        px_per_m = (std::max)(px_per_m, std::hypot(ux - na_sx, uy - na_sy));
+                                }
+                                if (px_per_m > 1.e-3f) {
+                                    n_len_m = (std::max)(70.f, gfh * 0.07f) / px_per_m;
+                                    for (int i = 0; i < 3; ++i) {
+                                        nb_ok[i] = world_xy_to_screen(e1.x + nax[i][0] * n_len_m, e1.y + nax[i][1] * n_len_m,
+                                                                      e1.z + nax[i][2] * n_len_m, gfw, gfh, gwvp, nb_sx[i], nb_sy[i]);
+                                        if (nb_ok[i] && std::hypot(nb_sx[i] - na_sx, nb_sy[i] - na_sy) < 6.f) nb_ok[i] = false;
+                                    }
+                                    n_vis = true;
+                                    if (gz_hover < 0 && !gio.WantCaptureMouse) {
+                                        float best = 9.f * 9.f;
+                                        for (int i = 0; i < 3; ++i) {
+                                            if (!nb_ok[i]) continue;
+                                            const float sx0 = na_sx + (nb_sx[i] - na_sx) * 0.22f, sy0 = na_sy + (nb_sy[i] - na_sy) * 0.22f;
+                                            const float dx = nb_sx[i] - sx0, dy = nb_sy[i] - sy0, ll = dx * dx + dy * dy;
+                                            float t = ll > 1.e-6f ? ((gmx - sx0) * dx + (gmy - sy0) * dy) / ll : 0.f;
+                                            t = (std::max)(0.f, (std::min)(1.f, t));
+                                            const float qx = sx0 + dx * t - gmx, qy = sy0 + dy * t - gmy;
+                                            if (qx * qx + qy * qy < best) {
+                                                best = qx * qx + qy * qy;
+                                                nd_hover = i;
+                                            }
+                                        }
+                                        if (nd_hover >= 0 && s_nd_drag < 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                                            show_spline_at(static_cast<std::size_t>(selected_spline));
+                                            s_nd_drag = nd_hover;
+                                            s_nd_id = gsp.id;
+                                            s_nd_m0x = gmx;
+                                            s_nd_m0y = gmy;
+                                            s_nd_ax = (nb_sx[nd_hover] - na_sx) / n_len_m;
+                                            s_nd_ay = (nb_sy[nd_hover] - na_sy) / n_len_m;
+                                            for (int k = 0; k < 3; ++k) s_nd_dir[k] = nax[nd_hover][k];
+                                            s_nd_e0[0] = e1.x;
+                                            s_nd_e0[1] = e1.y;
+                                            s_nd_e0[2] = e1.z;
+                                            s_nd_p0 = gsp;
+                                            s_nd_last = 0.f;
+                                            s_nd_first = true;
+                                            panel.arm_spline_grad_undo();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (s_nd_drag >= 0) {
+                        const bool held = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+                        const bool alive = spl_ok && gsp.id == s_nd_id;
+                        float d = s_nd_last;
+                        if (alive && held) {
+                            const float aa = s_nd_ax * s_nd_ax + s_nd_ay * s_nd_ay;
+                            if (aa > 1.e-8f) d = ((gmx - s_nd_m0x) * s_nd_ax + (gmy - s_nd_m0y) * s_nd_ay) / aa;
+                            if (gio.KeyShift) d *= 0.1f;
+                            if (gio.KeyCtrl) d = std::round(d / 0.5f) * 0.5f;
+                        }
+                        const bool ending = !alive || !held;
+                        if (alive && (std::fabs(d - s_nd_last) > 1.e-5f || ending || s_nd_first)) {
+                            ui::EditorSplineProps np = s_nd_p0;
+                            if (s_nd_drag == 1) {
+                                np.length = (std::max)(0.1f, s_nd_p0.length + d);
+                            } else if (s_nd_drag == 2) {
+                                np.use_delta_h = true;
+                                np.delta_h = (s_nd_p0.use_delta_h ? s_nd_p0.delta_h : 0.f) + d;
+                            } else {
+                                // sideways: solve the circular arc from the fixed start through the moved end point
+                                const auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
+                                auto base = s;
+                                base.radius = 0.f;
+                                base.length = (std::max)(0.5f, s.length);
+                                const auto b0 = spline::evaluate_spline(base, 0.f);
+                                const auto b1 = spline::evaluate_spline(base, (std::min)(0.5f, base.length));
+                                float hx = b1.x - b0.x, hy = b1.y - b0.y;
+                                const float hl = std::hypot(hx, hy);
+                                const float tx = s_nd_e0[0] + s_nd_dir[0] * d, ty = s_nd_e0[1] + s_nd_dir[1] * d;
+                                if (hl > 1e-5f) {
+                                    hx /= hl;
+                                    hy /= hl;
+                                    const float rx = tx - b0.x, ry = ty - b0.y;
+                                    const float lx = rx * hx + ry * hy;
+                                    const float ly = rx * hy - ry * hx; // + = to the right
+                                    if (std::fabs(ly) < 1e-3f) {
+                                        np.radius = 0.f;
+                                        np.length = (std::max)(0.1f, lx);
+                                    } else {
+                                        const float r = (lx * lx + ly * ly) / (2.f * std::fabs(ly));
+                                        const float th = 2.f * std::atan2(std::fabs(ly), lx);
+                                        const float len = (std::max)(0.1f, r * th);
+                                        float best_d = 1e30f;
+                                        for (const float sg : {1.f, -1.f}) {
+                                            auto c = s;
+                                            c.radius = sg * r;
+                                            c.length = len;
+                                            const auto ce = spline::evaluate_spline(c, len);
+                                            const float dd = std::hypot(ce.x - tx, ce.y - ty);
+                                            if (std::isfinite(dd) && dd < best_d) {
+                                                best_d = dd;
+                                                np.radius = sg * r;
+                                                np.length = len;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            gsp = np;
+                            ui::EditorSidePanelState e{};
+                            e.spline_edit = gsp;
+                            e.spline_edit.valid = true;
+                            e.undo_before_spline = s_nd_first;
+                            if (ending)
+                                e.spline_grad_preview_end = true;
+                            else
+                                e.spline_grad_preview = true;
+                            panel.imgui_merge_pending(e);
+                            s_nd_first = false;
+                            s_nd_last = d;
+                        }
+                        if (alive && !ending) {
+                            static const char* kNd[3] = {"curva", "largo", "altura"};
+                            char tip[64];
+                            std::snprintf(tip, sizeof(tip), "nodo final: %s %+.3f m", kNd[s_nd_drag], d);
+                            if (ImDrawList* fg = ImGui::GetForegroundDrawList())
+                                fg->AddText(ImVec2(gmx * g_to_x + 16.f, gmy * g_to_y + 8.f), IM_COL32(255, 255, 255, 235), tip);
+                        }
+                        if (ending) s_nd_drag = -1;
+                    }
+                    nd_hot = (nd_on && nd_hover >= 0) || s_nd_drag >= 0;
+                    if (n_vis) {
+                        if (ImDrawList* dl = ImGui::GetBackgroundDrawList()) {
+                            static const ImU32 kCol[3] = {IM_COL32(235, 55, 55, 230), IM_COL32(70, 205, 70, 230),
+                                                          IM_COL32(60, 120, 255, 230)};
+                            const ImVec2 a(na_sx * g_to_x, na_sy * g_to_y);
+                            for (int i = 0; i < 3; ++i) {
+                                if (!nb_ok[i]) continue;
+                                const bool hot = s_nd_drag == i || (s_nd_drag < 0 && nd_hover == i);
+                                const ImU32 col = hot ? IM_COL32(255, 230, 70, 255) : kCol[i];
+                                const ImVec2 b(nb_sx[i] * g_to_x, nb_sy[i] * g_to_y);
+                                float ux = b.x - a.x, uy = b.y - a.y;
+                                const float ul = std::hypot(ux, uy);
+                                if (ul < 1.f) continue;
+                                ux /= ul;
+                                uy /= ul;
+                                const float head = (std::min)(13.f, ul * 0.32f);
+                                const ImVec2 base(b.x - ux * head, b.y - uy * head);
+                                dl->AddLine(a, base, IM_COL32(0, 0, 0, 130), hot ? 5.f : 4.f);
+                                dl->AddLine(a, base, col, hot ? 3.f : 2.f);
+                                const ImVec2 w1(base.x - uy * head * 0.45f, base.y + ux * head * 0.45f);
+                                const ImVec2 w2(base.x + uy * head * 0.45f, base.y - ux * head * 0.45f);
+                                dl->AddTriangleFilled(b, w1, w2, col);
+                            }
+                            dl->AddCircleFilled(a, 4.f, IM_COL32(255, 255, 255, 220), 12);
+                            dl->AddCircle(a, 4.f, IM_COL32(0, 0, 0, 180), 12, 1.f);
+                            dl->AddText(ImVec2(a.x + 8.f, a.y + 6.f), IM_COL32(255, 255, 255, 160), "nodo final");
+                        }
+                    }
+                }
                 xyz_gizmo_hot = gz_on && (gz_hover >= 0 || s_gz_drag >= 0);
+                xyz_gizmo_hot = xyz_gizmo_hot || nd_hot;
                 if (gz_on) {
                     if (ImDrawList* dl = ImGui::GetBackgroundDrawList()) {
                         static const ImU32 kCol[3] = {IM_COL32(235, 55, 55, 255), IM_COL32(70, 205, 70, 255),

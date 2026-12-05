@@ -183,7 +183,12 @@ void ui_polish_frame() {
         }
         const bool tooltip = (w->Flags & ImGuiWindowFlags_Tooltip) != 0;
         const bool popup = (w->Flags & ImGuiWindowFlags_Popup) != 0;
-        const bool has_bg = !(w->Flags & ImGuiWindowFlags_NoBackground) && w->Size.x > 24.f && w->Size.y > 18.f;
+        // shadows only under things that float (popups, menus, tooltips, movable windows): the docked panels sit
+        // flush with each other and their shadow showed as a stray band over the 3D view
+        const bool floating = popup || tooltip || !(w->Flags & ImGuiWindowFlags_NoMove);
+        const bool has_bg = floating && !(w->Flags & ImGuiWindowFlags_NoBackground) && w->Size.x > 24.f &&
+                            w->Size.y > 18.f && !w->Collapsed && w->HiddenFramesCanSkipItems == 0 &&
+                            w->HiddenFramesCannotSkipItems == 0;
         // soft drop shadow (behind every window: the background list draws first)
         if (has_bg && g_ui_anim_on) {
             const float r = g.Style.WindowRounding;

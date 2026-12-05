@@ -347,7 +347,7 @@ static bool g_spin_gesture_began = false;
 // Fixed editor layout (zones, nothing floats over the 3D view): main menu bar on top (ImGui shrinks the work area),
 // tool bar under it, catalog / tool panel on the left, inspector on the right, status bar along the bottom.
 constexpr float kLayToolbarH = 46.f;
-constexpr float kLayLeftW = 360.f;
+constexpr float kLayLeftW = 380.f;
 constexpr float kLayRightW = 300.f;
 constexpr float kLayStatusH = 30.f;
 static void insp_label(const char* label);
@@ -374,10 +374,25 @@ bool spin_float(EditorSidePanelImGuiState& st, const char* label, const char* ke
     bool step_changed = false;
 
     if (!hide_label) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
-        if (label_col > 8.f) ImGui::SameLine(label_col);
-        else ImGui::SameLine(0.f, 4.f);
+        const bool axis = label[0] && !label[1] && (label[0] == 'X' || label[0] == 'Y' || label[0] == 'Z');
+        if (axis) {
+            // axis badge: X red, Y green, Z blue (as the 3D arrows), so the three fields read apart at a glance
+            const ImU32 ac = label[0] == 'X' ? IM_COL32(214, 92, 84, 255)
+                                             : (label[0] == 'Y' ? IM_COL32(124, 178, 96, 255) : IM_COL32(92, 140, 214, 255));
+            const float h = ImGui::GetFrameHeight();
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(ImVec2(p.x, p.y + 2.f), ImVec2(p.x + 18.f, p.y + h - 2.f), ac, 4.f);
+            const ImVec2 ts = ImGui::CalcTextSize(label);
+            dl->AddText(ImVec2(p.x + (18.f - ts.x) * 0.5f, p.y + (h - ts.y) * 0.5f), IM_COL32(20, 17, 15, 255), label);
+            ImGui::Dummy(ImVec2(18.f, h));
+            ImGui::SameLine(0.f, 4.f);
+        } else {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(label);
+            if (label_col > 8.f) ImGui::SameLine(label_col);
+            else ImGui::SameLine(0.f, 4.f);
+        }
     }
     const float gear_w = ImGui::GetFrameHeight();
     const float spin_w = gear_w + 2.f;
@@ -1386,7 +1401,8 @@ struct Preview3DPane {
     bool busy = false;
 };
 Preview3DPane g_p3d_win;  // "View in 3D" floating window
-Preview3DPane g_p3d_side; // the catalog selection, docked on the right
+Preview3DPane g_p3d_side; // the catalog selection
+Preview3DPane g_p3d_browser; // the file picked in the CatalogBrowser (right column)
 
 std::uint64_t preview3d_key(const std::vector<Preview3DItem>& items) {
     std::uint64_t h = 1469598103934665603ull;
@@ -1484,7 +1500,12 @@ void draw_preview3d_window(const std::filesystem::path& omsi_root) {
     // floating "View in 3D"
     auto& P = g_p3d_win;
     if (P.open) {
-        ImGui::SetNextWindowPos(P.pos, ImGuiCond_Appearing, ImVec2(0.5f, 1.05f));
+        {
+            // always opens at the top-left corner of the 3D view (right of the side panel, under the tool bar)
+            const ImGuiViewport* pvp = ImGui::GetMainViewport();
+            ImGui::SetNextWindowPos(ImVec2(pvp->WorkPos.x + kLayLeftW + 10.f, pvp->WorkPos.y + kLayToolbarH + 10.f),
+                                    ImGuiCond_Appearing);
+        }
         ImGui::SetNextWindowSize(ImVec2(460.f, 380.f), ImGuiCond_Appearing);
         const std::string wt = "3D: " + P.title + "###preview3d";
         if (ImGui::Begin(wt.c_str(), &P.open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse)) {
@@ -1499,7 +1520,9 @@ void draw_preview3d_window(const std::filesystem::path& omsi_root) {
     if (S.open) {
         const ImGuiViewport* vp = ImGui::GetMainViewport();
         const float w = 340.f, h = 300.f;
-        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - w - 12.f, vp->WorkPos.y + vp->WorkSize.y - h - 110.f),
+        // top-left of the 3D view too (below the "View in 3D" window when both are open)
+        const float y_off = g_p3d_win.open ? 380.f + 20.f : 10.f;
+        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + kLayLeftW + 10.f, vp->WorkPos.y + kLayToolbarH + y_off),
                                 ImGuiCond_Appearing);
         ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Appearing);
         const std::string wt = "Vista 3D: " + S.title + "###preview3d_side";
@@ -5209,8 +5232,10 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
     const char* title = st.catalog_browser_scan_dir ? "Escanear carpeta de tipos" : "Abrir .sco / .sli";
 
     ImGui::OpenPopup("CatalogBrowser");
-    ImGui::SetNextWindowSize(ImVec2(620.f, 520.f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(1040.f, 600.f), ImGuiCond_Appearing);
     if (!ImGui::BeginPopupModal("CatalogBrowser", &st.catalog_browser_open, ImGuiWindowFlags_NoCollapse)) return;
+    constexpr float kCb3dW = 400.f;
+    ImGui::BeginChild("##cb_main", ImVec2(-kCb3dW - 10.f, 0.f), ImGuiChildFlags_None);
 
     ImGui::TextUnformatted(title);
     ImGui::Separator();
@@ -5326,7 +5351,7 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
             shown.push_back(i);
     }
 
-    if (ImGui::BeginChild("cat_rows", ImVec2(-1.f, 200.f), true)) {
+    if (ImGui::BeginChild("cat_rows", ImVec2(-1.f, -ImGui::GetFrameHeightWithSpacing() - 4.f), true)) { // fills down to the buttons
         ImGuiListClipper clipper;
         clipper.Begin(static_cast<int>(shown.size()));
         while (clipper.Step()) {
@@ -5384,22 +5409,8 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
     }
     ImGui::EndChild();
 
-    static bool show_browser_preview = false;
     const bool file_sel =
         !st.catalog_browser_selected.empty() && std::filesystem::is_regular_file(st.catalog_browser_selected, ec);
-    if (!st.catalog_browser_scan_dir && file_sel) {
-        if (ImGui::Button(i18n::tr_lit("Previsualizar"))) show_browser_preview = true;
-        if (show_browser_preview) {
-            ImGui::SameLine();
-            ImGui::TextUnformatted(omsi::path_text(st.catalog_browser_selected.filename()).c_str());
-            if (st.catalog_browser_spline)
-                draw_sli_topdown_preview(st.catalog_browser_selected, 12.f, 0.f, false, args.omsi_root);
-            else
-                draw_sco_iso_preview(st.catalog_browser_selected, false, args.omsi_root);
-        }
-    } else {
-        show_browser_preview = false;
-    }
 
     bool close = false;
     if (st.catalog_browser_scan_dir) {
@@ -5502,6 +5513,31 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
         st.catalog_browser_open = false;
         ImGui::CloseCurrentPopup();
     }
+    ImGui::EndChild();
+    // right column: the selected .sco / .sli in live 3D (drag to orbit, wheel to zoom)
+    ImGui::SameLine(0.f, 10.f);
+    ImGui::BeginChild("##cb_3d", ImVec2(0.f, 0.f), ImGuiChildFlags_Borders);
+    if (file_sel && !st.catalog_browser_scan_dir) {
+        if (ImFont* tf = ui_font_strong()) ImGui::PushFont(tf);
+        ImGui::TextUnformatted(omsi::path_text(st.catalog_browser_selected.filename()).c_str());
+        if (ui_font_strong()) ImGui::PopFont();
+        Preview3DItem pi{};
+        pi.path = st.catalog_browser_selected;
+        pi.spline = st.catalog_browser_spline;
+        pi.length = st.catalog_browser_spline ? 24.f : 20.f;
+        preview3d_set(g_p3d_browser, omsi::path_text(pi.path.filename()), {pi});
+        const ImVec2 av = ImGui::GetContentRegionAvail();
+        preview3d_canvas(g_p3d_browser, args.omsi_root, ImVec2(av.x, av.y - ImGui::GetTextLineHeightWithSpacing()));
+        ImGui::TextDisabled("%d tris  -  %s", g_p3d_browser.ntris, i18n::tr_lit("arrastrar: girar  rueda: zoom  der: mover"));
+    } else {
+        const ImVec2 av = ImGui::GetContentRegionAvail();
+        const char* msg = st.catalog_browser_scan_dir ? i18n::tr_lit("Elegi una carpeta para escanear")
+                                                      : i18n::tr_lit("Elegi un archivo para verlo en 3D");
+        const ImVec2 ts = ImGui::CalcTextSize(msg);
+        ImGui::SetCursorPos(ImVec2((std::max)(8.f, (av.x - ts.x) * 0.5f), av.y * 0.45f));
+        ImGui::TextDisabled("%s", msg);
+    }
+    ImGui::EndChild();
     ImGui::EndPopup();
 }
 
