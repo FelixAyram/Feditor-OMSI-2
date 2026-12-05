@@ -203,15 +203,24 @@
         const std::string bp(bu8.begin(), bu8.end());
         OoBus* ob = nullptr;
         try {
-            ob = oo_spawn(bp.c_str(), 0.0, 0.0, -2000.0, 0.0);
+            ob = oo_spawn(bp.c_str(), 0.0, 0.0, 0.0, 0.0);
         } catch (...) {
             ob = nullptr;
         }
         if (!ob) return false;
+        // a flat ground under it: without one the wheels hung where the suspension let them (up in the arches,
+        // the far side's showing through the windows)
+        oo_set_ground(
+            ob, +[](void*, double, double, double* out_z) -> int32_t {
+                *out_z = 0.0;
+                return 1;
+            },
+            nullptr);
+        (void)oo_teleport(ob, 0.0, 0.0, 0.0, 0.0); // stands on it
         const auto ctid = cti.empty() ? std::nullopt : omsi::cti::load_cti(cti);
         if (ctid)
             for (const auto& [name, v] : ctid->setvars) (void)oo_set_var(ob, name.c_str(), v);
-        oo_tick(ob, 0.02f, 0.f, 0.f, 50000.f, 0.f, 1.f, 0.f); // the {init} scripts and the poses
+        for (int k = 0; k < 6; ++k) oo_tick(ob, 0.02f, 0.f, 0.f, 50000.f, 0.f, 1.f, 0.f); // {init} scripts, settled poses
         float body16[16]{};
         DirectX::XMMATRIX inv_body = DirectX::XMMatrixIdentity();
         if (oo_body_matrix(ob, body16)) inv_body = DirectX::XMMatrixInverse(nullptr, DirectX::XMMATRIX(body16));
