@@ -350,6 +350,9 @@ constexpr float kLayToolbarH = 46.f;
 constexpr float kLayLeftW = 360.f;
 constexpr float kLayRightW = 300.f;
 constexpr float kLayStatusH = 30.f;
+static void insp_label(const char* label);
+static bool insp_switch(const char* label, bool* v);
+static bool insp_segmented(const char* id, const char* const* labels, int n, int* cur);
 // Primary action (Aceptar / Aplicar): solid accent with dark text, so the main choice of a dialog reads at a glance.
 static bool primary_button(const char* label, const ImVec2& size = ImVec2(0.f, 0.f)) {
     ImGui::PushStyleColor(ImGuiCol_Button, theme::rgb(theme::accent, 0.92f));
@@ -1513,13 +1516,27 @@ void draw_preview3d_window(const std::filesystem::path& omsi_root) {
 void draw_catalog_list(EditorSidePanel& panel, const std::vector<EditorListItem>& items, const bool spline_tool,
                        int& last_sel, const std::filesystem::path& omsi_root) {
     auto& st = panel.imgui_state();
-    if (ImGui::Button(st.catalog_groups_tree ? i18n::tr_lit("Lista A-Z") : i18n::tr_lit("Agrupados por groups"), ImVec2(-FLT_MIN, 0.f)))
-        st.catalog_groups_tree = !st.catalog_groups_tree;
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(i18n::tr_lit("Lista entera A-Z, o la misma lista agrupada por [groups]."));
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::InputTextWithHint("##cat_f", i18n::tr_lit("Filtrar catalogo..."), st.catalog_filter,
-                             IM_ARRAYSIZE(st.catalog_filter));
+    // search + [A-Z | Grupos] on one row; the list then takes most of the panel's height (it was 140 px)
+    {
+        const float seg_w = 120.f;
+        ImGui::SetNextItemWidth(-seg_w - 6.f);
+        ImGui::InputTextWithHint("##cat_f", i18n::tr_lit("Buscar en el catalogo..."), st.catalog_filter,
+                                 IM_ARRAYSIZE(st.catalog_filter));
+        ImGui::SameLine(0.f, 6.f);
+        ImGui::BeginGroup();
+        ImGui::PushItemWidth(seg_w);
+        static const char* kCatView[] = {"A-Z", "Grupos"};
+        int view = st.catalog_groups_tree ? 1 : 0;
+        ImGui::BeginChild("##cat_view_seg", ImVec2(seg_w, ImGui::GetFrameHeight()), ImGuiChildFlags_None,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground);
+        if (insp_segmented("##catv", kCatView, 2, &view)) st.catalog_groups_tree = view == 1;
+        ImGui::EndChild();
+        ImGui::PopItemWidth();
+        ImGui::EndGroup();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+            ImGui::SetTooltip("%s", i18n::tr_lit("Lista entera A-Z, o la misma lista agrupada por [groups]."));
+    }
+    const float cat_h = (std::max)(220.f, ImGui::GetContentRegionAvail().y * 0.62f);
     const int cur_sel = spline_tool ? panel.catalog_spline_sel() : panel.catalog_object_sel();
     std::vector<int> visible;
     visible.reserve(items.size());
@@ -1540,7 +1557,7 @@ void draw_catalog_list(EditorSidePanel& panel, const std::vector<EditorListItem>
             });
         }
         // Groups: text-only + clipper (no thumbs — avoids freeze after folder scan).
-        ImGui::BeginChild("##cat_groups", ImVec2(-FLT_MIN, 140.f), true);
+        ImGui::BeginChild("##cat_groups", ImVec2(-FLT_MIN, cat_h), true);
         for (auto& kv : by_group) {
             ImGui::PushID(kv.first.c_str());
             if (ImGui::TreeNodeEx(kv.first.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth)) {
@@ -1575,11 +1592,11 @@ void draw_catalog_list(EditorSidePanel& panel, const std::vector<EditorListItem>
     }
     const ImGuiTableFlags tflags = ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
                                    ImGuiTableFlags_SizingStretchProp;
-    if (!ImGui::BeginTable("##catalog", 3, tflags, ImVec2(-1.f, 140.f))) return;
+    if (!ImGui::BeginTable("##catalog", 3, tflags, ImVec2(-1.f, cat_h))) return;
     ImGui::TableSetupColumn("prev", ImGuiTableColumnFlags_WidthFixed, spline_tool ? 58.f : 120.f);
     ImGui::TableSetupColumn("Item", ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn("fav", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight() + 4.f);
-    ImGui::TableHeadersRow();
+    // no "prev / Item / fav" header row: the thumbnails and stars explain themselves
     if (cur_sel != st.catalog_list_scrolled_sel) {
         int vis_row = -1;
         for (int r = 0; r < static_cast<int>(visible.size()); ++r) {
@@ -3525,6 +3542,77 @@ void draw_group_windows(EditorSidePanel& panel, const ImGuiViewport* vp, const M
     }
 }
 
+
+// ---- Inspector controls: label | control rows, iOS-style switches, segmented choices ----
+// Row label in the left 42 % (muted), the control fills the rest.
+static void insp_label(const char* label) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
+    ImGui::TextUnformatted(label);
+    ImGui::PopStyleColor();
+    ImGui::SameLine(ImGui::GetContentRegionMax().x * 0.42f);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+}
+// Whole row clickable: label on the left, an animated switch on the right.
+static bool insp_switch(const char* label, bool* v) {
+    ImGuiWindow* win = ImGui::GetCurrentWindow();
+    const float h = ImGui::GetFrameHeight();
+    const float w = ImGui::GetContentRegionAvail().x;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::PushID(label);
+    const bool clicked = ImGui::InvisibleButton("##sw", ImVec2(w, h));
+    const bool hov = ImGui::IsItemHovered();
+    ImGui::PopID();
+    if (clicked) *v = !*v;
+    ImDrawList* dl = win->DrawList;
+    if (hov) dl->AddRectFilled(ImVec2(p.x - 6.f, p.y), ImVec2(p.x + w + 2.f, p.y + h), ImGui::GetColorU32(theme::rgb(theme::surface, 0.6f)), 6.f);
+    dl->AddText(ImVec2(p.x, p.y + (h - ImGui::GetTextLineHeight()) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), label,
+                ImGui::FindRenderedTextEnd(label));
+    // eased knob
+    ImGuiStorage* stg = ImGui::GetStateStorage();
+    const ImGuiID kid = ImGui::GetID(label);
+    float t = stg->GetFloat(kid, *v ? 1.f : 0.f);
+    const float target = *v ? 1.f : 0.f;
+    t += (target - t) * (std::min)(1.f, ImGui::GetIO().DeltaTime * 18.f);
+    if (std::fabs(target - t) < 0.01f) t = target;
+    stg->SetFloat(kid, t);
+    const float sw = 34.f, sh = 18.f;
+    const ImVec2 a(p.x + w - sw - 2.f, p.y + (h - sh) * 0.5f);
+    const ImVec4 off = theme::rgb(theme::surface_hi), on = theme::rgb(theme::accent);
+    const ImVec4 c(off.x + (on.x - off.x) * t, off.y + (on.y - off.y) * t, off.z + (on.z - off.z) * t, 1.f);
+    dl->AddRectFilled(a, ImVec2(a.x + sw, a.y + sh), ImGui::GetColorU32(c), sh * 0.5f);
+    const float r = sh * 0.5f - 2.f;
+    dl->AddCircleFilled(ImVec2(a.x + 2.f + r + (sw - 4.f - 2.f * r) * t, a.y + sh * 0.5f), r,
+                        ImGui::GetColorU32(theme::rgb(t > 0.5f ? theme::crust : theme::muted)), 20);
+    return clicked;
+}
+// One row of equal buttons, the chosen one filled with the accent.
+static bool insp_segmented(const char* id, const char* const* labels, int n, int* cur) {
+    bool changed = false;
+    ImGui::PushID(id);
+    const float sp = 2.f;
+    const float bw = (ImGui::GetContentRegionAvail().x - sp * (n - 1)) / static_cast<float>(n);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
+    for (int i = 0; i < n; ++i) {
+        if (i) ImGui::SameLine(0.f, sp);
+        const bool on = *cur == i;
+        ImGui::PushStyleColor(ImGuiCol_Button, on ? theme::rgb(theme::accent) : theme::rgb(theme::surface));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, on ? theme::rgb(theme::accent_hi) : theme::rgb(theme::surface_hi));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, theme::rgb(theme::accent_lo));
+        ImGui::PushStyleColor(ImGuiCol_Text, on ? theme::rgb(theme::crust) : theme::rgb(theme::text));
+        ImGui::PushID(i);
+        if (ImGui::Button(labels[i], ImVec2(bw, 0.f)) && !on) {
+            *cur = i;
+            changed = true;
+        }
+        ImGui::PopID();
+        ImGui::PopStyleColor(4);
+    }
+    ImGui::PopStyleVar();
+    ImGui::PopID();
+    return changed;
+}
+
 void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const MapEditorImGuiArgs& args) {
     const auto tool = panel.current_tool();
     const std::size_t spline_group_count = args.spline_group_count;
@@ -3580,25 +3668,24 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
     };
     if (tool == EditorTool::Spline) {
         section("Encadenado de splines");
-        markers_changed |= ImGui::Checkbox(i18n::tr_lit("Pegar cadena"), &st.spline_stick_chain);
+        markers_changed |= insp_switch(i18n::tr_lit("Pegar cadena"), &st.spline_stick_chain);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Pegar cadena: al mover o editar una spline, las conectadas (anterior y siguiente)\n"
                               "se ajustan solas para que la union siga continua.\n"
                               "Usalo al editar tramos de carretera/via ya conectados.");
-        markers_changed |= ImGui::Checkbox(i18n::tr_lit("Rellenar cad."), &st.spline_fill_chain);
+        markers_changed |= insp_switch(i18n::tr_lit("Rellenar cadena"), &st.spline_fill_chain);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Rellenar cadena: al mover un extremo, crea tramos temporales que rellenan el hueco\n"
                               "hasta el vecino en vez de dejar la union rota.\n"
                               "Usalo al arrastrar un nodo lejos de su posicion original.");
     }
     section("Colocacion");
-    spawn_changed |= ImGui::Checkbox(i18n::tr_lit("Spawn mesh"), &st.spawn_on_meshes);
+    spawn_changed |= insp_switch(i18n::tr_lit("Apoyar sobre mallas"), &st.spawn_on_meshes);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Spawn mesh: al colocar (N) el objeto/spline se apoya sobre otras mallas\n"
                           "(edificios, puentes) y no solo sobre el terreno.\n"
                           "Desactivalo para colocar siempre a la altura del terreno.");
-    ImGui::SameLine();
-    spawn_changed |= ImGui::Checkbox(i18n::tr_lit("End in mesh"), &st.spawn_end_on_mesh);
+    spawn_changed |= insp_switch(i18n::tr_lit("Final al suelo (End in mesh)"), &st.spawn_end_on_mesh);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("End in mesh: al colocar o editar una spline, su nodo FINAL baja / sube solo a la\n"
                           "altura del terreno (o de la malla si Spawn mesh esta activo) con delta H.\n"
@@ -3606,14 +3693,13 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
     {
         // XYZ move arrows: world axes or the object's / spline's own rotation (also F8)
         ImGui::BeginDisabled(!st.xyz_gizmo);
-        const bool loc = st.xyz_gizmo_local;
-        if (loc) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.40f, 0.12f, 1.f));
-        if (ImGui::Button(loc ? "Flechas XYZ: Local (rotacion)  [F8]" : "Flechas XYZ: Mundo  [F8]",
-                          ImVec2(-FLT_MIN, 0.f))) {
-            st.xyz_gizmo_local = !st.xyz_gizmo_local;
+        insp_label(i18n::tr_lit("Ejes XYZ (F8)"));
+        static const char* kAxes[] = {"Mundo", "Local"};
+        int ax = st.xyz_gizmo_local ? 1 : 0;
+        if (insp_segmented("##axes", kAxes, 2, &ax)) {
+            st.xyz_gizmo_local = ax == 1;
             spawn_changed = true;
         }
-        if (loc) ImGui::PopStyleColor();
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("Mundo: las flechas siguen los ejes X/Y/Z del mapa.\n"
@@ -3625,7 +3711,7 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
     }
     if (tool == EditorTool::Object) {
         load_editor_docks(st);
-        spawn_changed |= ImGui::Checkbox(i18n::tr_lit("Generar al azar"), &st.spawn_random);
+        spawn_changed |= insp_switch(i18n::tr_lit("Colocar al azar"), &st.spawn_random);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip(i18n::tr_lit("Con N: colocar un .sco distinto cada vez (solo objetos)."));
         if (st.spawn_random) {
@@ -3683,15 +3769,15 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
         if (have_sel) {
             bool hid = (tool == EditorTool::Spline && st.hidden_spline_ids.count(sid)) ||
                        (tool == EditorTool::Object && st.hidden_object_ids.count(oid));
-            if (ImGui::Checkbox(i18n::tr_lit("Ocultar (H)"), &hid)) {
+            section(i18n::tr_lit("Seleccionado"));
+            if (insp_switch(i18n::tr_lit("Oculto en el editor (H)"), &hid)) {
                 EditorSidePanelState ev{};
                 ev.toggle_editor_hide = true;
                 fire(panel, ev);
             }
-            ImGui::SameLine();
             const bool any_hidden = !st.hidden_object_ids.empty() || !st.hidden_spline_ids.empty();
             ImGui::BeginDisabled(!any_hidden);
-            if (ImGui::SmallButton(i18n::tr_lit("Desocultar"))) {
+            if (ImGui::Button(i18n::tr_lit("Mostrar todos los ocultos"), ImVec2(-FLT_MIN, 0.f))) {
                 EditorSidePanelState ev{};
                 ev.unhide_all_editor = true;
                 fire(panel, ev);
@@ -3699,21 +3785,19 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
             ImGui::EndDisabled();
         }
         section("Visibilidad");
-        ImGui::SetNextItemWidth(-70.f);
-        ImGui::SliderFloat("##opac", &st.mesh_opacity, 0.05f, 1.f, "opacidad %.2f");
+        insp_label(i18n::tr_lit("Opacidad mallas"));
+        ImGui::SetNextItemWidth(-ImGui::GetFrameHeight() - 6.f);
+        ImGui::SliderFloat("##opac", &st.mesh_opacity, 0.05f, 1.f, "%.2f");
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Opacidad de todas las mallas del mapa. Bajala para ver paths, terreno\n"
                               "y objetos escondidos detras de edificios; vuelve a 1.00 para trabajar normal.");
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Default")) st.mesh_opacity = 1.f;
+        ImGui::SameLine(0.f, 6.f);
+        if (ImGui::Button("R##opac_reset", ImVec2(ImGui::GetFrameHeight(), 0.f))) st.mesh_opacity = 1.f;
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Vuelve la opacidad a 1.00 (todo solido).");
     }
 
-    ImGui::Spacing();
-    if (ImGui::CollapsingHeader(i18n::tr_lit("Seleccion"), ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Como elegis objetos/splines con el mouse: de a uno, en recuadro, con circulo,\n"
-                              "con lazo o sumando clicks. Con varios elegidos el panel de datos edita el grupo.");
+    section(i18n::tr_lit("Seleccion con el mouse"));
+    {
         // Keep combo in sync with live state (marquee / multi).
         if (st.spline_multi_pick || st.object_multi_pick) st.sel_ui_mode = 4;
         else if (st.sel_mode_lasso) st.sel_ui_mode = 3;
@@ -3722,7 +3806,7 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
         const char* sel_labels[] = {"Pick simple", "Recuadro", "Circulo", i18n::tr_lit("Lazo"),
                                     tool == EditorTool::Spline ? "Multi splines" : "Multi objetos"};
         if (st.sel_ui_mode < 0 || st.sel_ui_mode > 4) st.sel_ui_mode = 0;
-        ImGui::SetNextItemWidth(-FLT_MIN);
+        insp_label(i18n::tr_lit("Modo"));
         if (ImGui::BeginCombo("##sel_mode", sel_labels[st.sel_ui_mode])) {
             for (int m = 0; m < 5; ++m) {
                 const bool on = st.sel_ui_mode == m;
@@ -3776,25 +3860,15 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
         }
     }
 
+    section(i18n::tr_lit("Paso de los campos"));
     {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.45f, 1.f), "Step (paso de los campos)");
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Cuanto suma o resta cada click en las flechas (- / +) de los campos de\n"
-                              "posicion, rotacion, largo, etc. Usa 0.01 para ajuste fino y 5 para mover rapido.");
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 28.f);
-        const char* step_min = st.step_section_collapsed ? "+##step_min" : "−##step_min";
-        if (ImGui::SmallButton(step_min)) st.step_section_collapsed = !st.step_section_collapsed;
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip(st.step_section_collapsed ? i18n::tr_lit("Expandir Step") : i18n::tr_lit("Minimizar Step"));
-    }
-    if (!st.step_section_collapsed) {
         const char* step_key = (tool == EditorTool::Spline) ? "spline.z" : "object.x";
         float& step = field_step(st, step_key, 0.05f);
-        char val[32]{};
-        std::snprintf(val, sizeof(val), "%.4g", step);
-        ImGui::TextDisabled("paso actual: %s", val);
-        const float presets[] = {0.01f, 0.1f, 1.f, 5.f};
+        static const float presets[] = {0.01f, 0.1f, 1.f, 5.f};
+        static const char* kStepLab[] = {"0.01", "0.1", "1", "5"};
+        int cur = -1;
+        for (int i = 0; i < 4; ++i)
+            if (std::fabs(step - presets[i]) < 1e-5f) cur = i;
         auto apply_steps = [&](float v) {
             step = v;
             if (tool == EditorTool::Object) {
@@ -3810,14 +3884,14 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
             }
             st.field_steps_dirty = true;
         };
-        for (int i = 0; i < 4; ++i) {
-            if (i) ImGui::SameLine();
-            char lab[16]{};
-            std::snprintf(lab, sizeof(lab), "%.4g", presets[i]);
-            ImGui::PushID(i);
-            if (ImGui::SmallButton(lab)) apply_steps(presets[i]);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pone el paso de TODOS los campos en %s.", lab);
-            ImGui::PopID();
+        if (insp_segmented("##steps", kStepLab, 4, &cur)) apply_steps(presets[cur]);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Cuanto suma o resta cada click en las flechas (- / +) de los campos de\n"
+                              "posicion, rotacion, largo, etc. 0.01 = ajuste fino, 5 = mover rapido.");
+        if (cur < 0) {
+            char val[32]{};
+            std::snprintf(val, sizeof(val), "%.4g", step);
+            ImGui::TextDisabled("paso actual: %s", val);
         }
     }
 
