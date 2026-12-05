@@ -273,7 +273,8 @@
         }
 
         {
-            const bool g_now = editor_shortcuts.held(ui::EditorAction::Grab);
+            const bool g_now = editor_shortcuts.held(ui::EditorAction::Grab) || node_gz_drive.start_req;
+            node_gz_drive.start_req = false; // (a node arrow's G: one press)
             if (g_now && !g_was && view_only) {
                 panel.set_status("Modo solo visualización — G (mover) bloqueado");
                 editor_log::event("VIEW_ONLY_BLOCK", "G grab");

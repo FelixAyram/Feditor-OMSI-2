@@ -344,6 +344,13 @@ std::int32_t chain_sel_handle_partner = 0;
 bool chain_sel_handle_start_side = false;
 // Evita que el LMB-release del click en la bola re-seleccione el body.
 bool node_click_suppress_body_pick = false;
+// A node's X / Y gizmo arrow moves it exactly as G does (chain neighbours refitted live, wireframe like RR): the
+// arrow asks for a G start, feeds the point on its axis as the grab's "mouse" point, and its release confirms.
+struct NodeGzDrive {
+    bool active = false;
+    bool start_req = false;
+    float x = 0.f, y = 0.f, z = 0.f;
+} node_gz_drive;
 // Grab mode: 0=body 1=center/grad 2=union/nodo 3=end libre 4=start libre
 int spline_grab_target = 0;
 // Nodo multi (D/E): starters (inician en joint) + enders extras (terminan en joint)

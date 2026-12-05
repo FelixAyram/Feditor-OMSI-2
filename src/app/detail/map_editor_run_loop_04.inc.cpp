@@ -1217,9 +1217,15 @@
                             auto pick = pick_path_endpoint_near_mouse(static_cast<float>(lmb_down_x),
                                                                             static_cast<float>(lmb_down_y), fw, fh,
                                                                             wvp_af);
-                            // CPU fallback: nearest live path endpoint of the active .sco (the "bolita"),
+                            // The path editor: the active .sco's endpoints come from its LIVE paths (the rails / GPU
+                            // pick still show where an edited path was when it was loaded - AA joined to the old end)
+                            if (sco_path_edit.active && pick.valid && pick.from_object && pick.owner_id == sco_path_edit.object_id)
+                                pick = {};
+                            // CPU: nearest live path endpoint of the active .sco (the "bolita"),
                             // so AA grabs the endpoint under the cursor instead of a neighbouring path.
-                            if (!pick.valid && sco_path_edit.active) {
+                            if (sco_path_edit.active) {
+                                const auto gpu_pick = pick;
+                                pick = {};
                                 map::MapObjectInst* aobj = nullptr;
                                 for (auto& o : edit_objects)
                                     if (o.id == sco_path_edit.object_id) {
@@ -1257,6 +1263,7 @@
                                         }
                                     }
                                 }
+                                if (!pick.valid) pick = gpu_pick; // (another object's / spline's path end)
                             }
                             // .sco path editor, second click: off any endpoint the path ends on the ground there
                             if (!pick.valid && sco_path_edit.active && autofill_path_stage == 1 && autofill_path_a.valid &&
@@ -3438,6 +3445,8 @@
             {
                 auto _w_gz = main_watchdog.phase("imgui.xyz_gizmo");
                 static int s_gz_drag = -1; // axis being dragged: 0 X, 1 Y, 2 Z
+                static bool s_gz_drive = false; // the start node picked alone: X / Y run the G move
+                static bool s_nd_drive = false; // a middle / end node picked alone: X / Y run the G move
                 static bool s_gz_spline = false;
                 static std::int32_t s_gz_id = 0;
                 static float s_gz_m0x = 0.f, s_gz_m0y = 0.f;
@@ -4050,7 +4059,14 @@
                                 }
                                 s_gz_last = 0.f;
                                 s_gz_first = true;
-                                if (spl_gz)
+                                s_gz_drive = spl_gz && !spl_ok && gz_hover != 2 && chain_sel_handle_kind != 0;
+                                if (s_gz_drive) {
+                                    node_gz_drive.x = s_gz_p0[0];
+                                    node_gz_drive.y = s_gz_p0[1];
+                                    node_gz_drive.z = s_gz_p0[2];
+                                    node_gz_drive.active = true;
+                                    node_gz_drive.start_req = true;
+                                } else if (spl_gz)
                                     panel.arm_spline_grad_undo();
                                 else
                                     panel.arm_object_edit_undo();
@@ -4070,6 +4086,19 @@
                     }
                     const bool changed = std::fabs(d - s_gz_last) > 1.e-5f;
                     const bool ending = !gz_on || !held;
+                    if (s_gz_drive) {
+                        node_gz_drive.x = s_gz_p0[0] + s_gz_dir[0] * d;
+                        node_gz_drive.y = s_gz_p0[1] + s_gz_dir[1] * d;
+                        node_gz_drive.z = s_gz_p0[2];
+                        s_gz_last = d;
+                        s_gz_first = false;
+                        if (ending) {
+                            lmb_was = true;
+                            lmb_down_x = gmx;
+                            lmb_down_y = gmy;
+                            s_gz_drive = false;
+                        }
+                    } else
                     if (gz_on && (changed || ending || s_gz_first)) {
                         // only X / Y / Z change: every other field stays what the press read from the object
                         if (s_gz_spline) {
@@ -4167,6 +4196,17 @@
                                         }
                                         if (nd_hover >= 0 && s_nd_drag < 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                                             show_spline_at(static_cast<std::size_t>(gz_si));
+                                            // node picked alone (spline not selected): X / Y move it as G does
+                                            s_nd_drive = nd_hover != 2 && (chain_sel_handle_kind != 0 || spl_ok);
+                                            if (s_nd_drive && spl_ok) {
+                                                // spline selected: its middle / end node as the G node (the end joint
+                                                // with the next spline, so that one follows like with G / RR)
+                                                const auto& sn = edit_splines[static_cast<std::size_t>(gz_si)];
+                                                chain_sel_handle_spline = sn.id;
+                                                chain_sel_handle_kind = s_node_sel == 1 ? 2 : 1;
+                                                chain_sel_handle_partner = s_node_sel == 1 ? 0 : sn.next_id;
+                                                chain_sel_handle_start_side = false;
+                                            }
                                             s_nd_drag = nd_hover;
                                             s_nd_id = gsp.id;
                                             s_nd_m0x = gmx;
@@ -4181,7 +4221,18 @@
                                             s_nd_p0 = gsp;
                                             s_nd_last = 0.f;
                                             s_nd_first = true;
-                                            panel.arm_spline_grad_undo();
+                                            if (s_nd_drive) {
+                                                s_nd_e0[0] = e1.x; // the node itself (middle or end)
+                                                s_nd_e0[1] = e1.y;
+                                                s_nd_e0[2] = e1.z;
+                                                node_gz_drive.x = e1.x;
+                                                node_gz_drive.y = e1.y;
+                                                node_gz_drive.z = e1.z;
+                                                node_gz_drive.active = true;
+                                                node_gz_drive.start_req = true; // G starts next frame (undo there)
+                                            } else {
+                                                panel.arm_spline_grad_undo();
+                                            }
                                         }
                                     }
                                 }
@@ -4199,6 +4250,20 @@
                             if (gio.KeyCtrl) d = std::round(d / 0.5f) * 0.5f;
                         }
                         const bool ending = !alive || !held;
+                        if (s_nd_drive) {
+                            // the G move follows the point on the arrow's axis; letting go confirms it as a click
+                            node_gz_drive.x = s_nd_e0[0] + s_nd_dir[0] * d;
+                            node_gz_drive.y = s_nd_e0[1] + s_nd_dir[1] * d;
+                            node_gz_drive.z = s_nd_e0[2];
+                            s_nd_last = d;
+                            s_nd_first = false;
+                            if (ending) {
+                                lmb_was = true; // -> next frame's release = LMB confirm of the grab
+                                lmb_down_x = gmx;
+                                lmb_down_y = gmy;
+                                s_nd_drive = false;
+                            }
+                        } else
                         if (alive && (std::fabs(d - s_nd_last) > 1.e-5f || ending || s_nd_first)) {
                             ui::EditorSplineProps np = s_nd_p0;
                             const float d_end = s_nd_node == 1 ? d * 2.f : d; // the middle moves half as far as the end
@@ -4303,6 +4368,10 @@
                 }
                 xyz_gizmo_hot = gz_on && (gz_hover >= 0 || s_gz_drag >= 0);
                 xyz_gizmo_hot = xyz_gizmo_hot || nd_hot;
+                // a node arrow's G move ended (confirmed by the release, or cancelled): back to the mouse
+                if (node_gz_drive.active && !node_gz_drive.start_req && !s_nd_drive && !s_gz_drive &&
+                    edit_mode != EditMode::Grab)
+                    node_gz_drive.active = false;
                 if (gz_on) {
                     if (ImDrawList* dl = ImGui::GetBackgroundDrawList()) {
                         static const ImU32 kCol[3] = {IM_COL32(235, 55, 55, 255), IM_COL32(70, 205, 70, 255),

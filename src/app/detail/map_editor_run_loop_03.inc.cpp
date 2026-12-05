@@ -782,13 +782,25 @@
                 panel.set_status("Open .map: no hay tile para la seleccion");
             }
         }
-        if (ev.spline_grad_preview && ev.spline_edit.valid && selected_spline >= 0 &&
-            static_cast<std::size_t>(selected_spline) < edit_splines.size()) {
+        // (by id: a node's arrows drive its spline also while the spline itself is not selected)
+        int gp_idx = -1;
+        if ((ev.spline_grad_preview || ev.spline_grad_preview_end) && ev.spline_edit.valid) {
+            if (selected_spline >= 0 && static_cast<std::size_t>(selected_spline) < edit_splines.size() &&
+                edit_splines[static_cast<std::size_t>(selected_spline)].id == ev.spline_edit.id)
+                gp_idx = selected_spline;
+            else
+                for (std::size_t k = 0; k < edit_splines.size(); ++k)
+                    if (edit_splines[k].id == ev.spline_edit.id) {
+                        gp_idx = static_cast<int>(k);
+                        break;
+                    }
+        }
+        if (ev.spline_grad_preview && ev.spline_edit.valid && gp_idx >= 0) {
             static auto last_grad_preview = std::chrono::steady_clock::now();
             const auto nowgp = std::chrono::steady_clock::now();
             if (std::chrono::duration_cast<std::chrono::milliseconds>(nowgp - last_grad_preview).count() >= 16) {
                 last_grad_preview = nowgp;
-                auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
+                auto& s = edit_splines[static_cast<std::size_t>(gp_idx)];
                 if (s.id == ev.spline_edit.id) {
                     ensure_grad_slider_undo(s.id);
                     s.position.x = ev.spline_edit.x;
@@ -828,13 +840,12 @@
                         }
                     }
                     remesh_spline(s, true); // preview-only (light)
-                    update_spline_panel_live(static_cast<std::size_t>(selected_spline));
+                    update_spline_panel_live(static_cast<std::size_t>(gp_idx));
                 }
             }
         }
-        if (ev.spline_grad_preview_end && ev.spline_edit.valid && selected_spline >= 0 &&
-            static_cast<std::size_t>(selected_spline) < edit_splines.size()) {
-            auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
+        if (ev.spline_grad_preview_end && ev.spline_edit.valid && gp_idx >= 0) {
+            auto& s = edit_splines[static_cast<std::size_t>(gp_idx)];
             if (s.id == ev.spline_edit.id) {
                 ensure_grad_slider_undo(s.id);
                 s.position.x = ev.spline_edit.x;
@@ -877,7 +888,7 @@
                 remesh_spline(s, false); // full textured commit
                 upsert_transient_spline(s);
                 persist_editor_xy(s.position.x, s.position.y);
-                update_spline_panel_live(static_cast<std::size_t>(selected_spline));
+                update_spline_panel_live(static_cast<std::size_t>(gp_idx));
             }
         }
         if (ev.apply_spline_mirror_only) {
@@ -1691,7 +1702,7 @@
         }
 
         // Grab: XY only (keep Z offset + rotation). Rotate: yaw from mouse around object.
-        if (edit_mode != EditMode::None && !over_ui) {
+        if (edit_mode != EditMode::None && (!over_ui || node_gz_drive.active)) {
             float mx = 0.f, my = 0.f, fw = 1.f, fh = 1.f;
             input::cursor_to_framebuffer(window, mx, my, fw, fh);
             camera.ground_z = camera.target_z;
@@ -1796,6 +1807,13 @@
                                // walk-edit: the first-person camera's ground plane is at eye height; the
                                // crosshair's aim point (walk tick) is where the object goes
                                auto h = camera.hit_ground_xy(mx, my, fw, fh);
+                               if (node_gz_drive.active && edit_mode == EditMode::Grab) {
+                                   // a node's X / Y arrow drives the G move: the point on the axis, not the mouse
+                                   if (!h) h.emplace();
+                                   h->x = node_gz_drive.x;
+                                   h->y = node_gz_drive.y;
+                                   h->z = node_gz_drive.z;
+                               }
                                if (coop_walk_active && coop_walk_edit) {
                                    if (!h) h.emplace();
                                    h->x = walk_aim[0];

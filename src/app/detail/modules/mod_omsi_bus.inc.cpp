@@ -837,10 +837,21 @@
             camera.target_y = ey + vy * kR;
             camera.target_z = ez + vz * kR;
             {
-                // the mouse wheel zooms the cab view (the field of view), Space / C put it back
+                // zoom as openOMSI (precision_zoom_step, the cab's intent 0.56): right mouse button dragged down zooms
+                // in (~6.5x at most, never wider than the camera's own view), the wheel likewise (up = out);
+                // Space / C put it back
                 const ImGuiIO& zio = ImGui::GetIO();
-                if (!zio.WantCaptureMouse && zio.MouseWheel != 0.f)
-                    bus_cam_zoom = (std::clamp)(bus_cam_zoom * std::pow(0.92f, zio.MouseWheel), 0.3f, 1.6f);
+                auto zoom_step = [](float mult, float dy_px, float intent) {
+                    constexpr float kRange = 5.5f, kFullPx = 364.f;
+                    const float z = (std::clamp)((1.f / (std::max)(mult, 0.154f) - 1.f) / kRange, 0.f, 1.f);
+                    const float z2 = (std::clamp)(z + dy_px * intent / kFullPx, 0.f, 1.f);
+                    return 1.f / (1.f + kRange * z2);
+                };
+                if (!zio.WantCaptureMouse) {
+                    if (ImGui::IsMouseDown(ImGuiMouseButton_Right) && zio.MouseDelta.y != 0.f)
+                        bus_cam_zoom = zoom_step(bus_cam_zoom, zio.MouseDelta.y, 0.56f);
+                    if (zio.MouseWheel != 0.f) bus_cam_zoom = zoom_step(bus_cam_zoom, -zio.MouseWheel * 40.f, 0.56f);
+                }
                 const float fov = (c.fov_deg > 5.f && c.fov_deg < 150.f ? c.fov_deg : 60.f) * 3.14159265f / 180.f;
                 camera.fov_y_rad = fov * bus_cam_zoom;
             }
@@ -875,11 +886,23 @@
         camera.target_z = ctr.z;
         const auto fwd = dir_world(0.f, 1.f, 0.f);
         const float behind_th = std::atan2(-fwd.y, -fwd.x);
+        static float s_out_radius = 20.f;
         if (bus_cam_need_snap) {
             camera.radius = (std::max)(b.doc.bbox_half_y * 2.f + 6.f, 10.f);
             camera.phi = 1.2f;
             bus_cam_last_ph = camera.phi;
             bus_cam_look_dph = 0.f;
+            s_out_radius = camera.radius;
+        } else {
+            // right mouse button dragged up / down: the distance, proportional (the camera's own linear 1 cm a pixel
+            // was far too slow next to OMSI); the wheel still zooms as the camera does
+            const ImGuiIO& zio = ImGui::GetIO();
+            if (ImGui::IsMouseDown(ImGuiMouseButton_Right) && !zio.WantCaptureMouse) {
+                s_out_radius = (std::clamp)(s_out_radius * std::exp(zio.MouseDelta.y * 0.0045f), 3.f, 400.f);
+                camera.radius = s_out_radius;
+            } else {
+                s_out_radius = camera.radius;
+            }
         }
         if (bus_cam_mode == 2) {
             set_angles(behind_th, 1.2f); // turns with the bus
@@ -1527,6 +1550,18 @@
 
         omsi_bus = std::move(b);
         bus_drive_active = true;
+        {
+            // driving: the editor's helpers ([onlyeditor] .sco / entrypoints and .sli) are hidden, as in the game
+            // (Vista > Objetos onlyeditor / Ocultar splines onlyeditor bring them back)
+            auto& vst = panel.imgui_state();
+            if (vst.show_onlyeditor_objects || !vst.hide_onlyeditor_splines) {
+                vst.show_onlyeditor_objects = false;
+                vst.hide_onlyeditor_splines = true;
+                ui::EditorSidePanelState ve{};
+                ve.toggled_markers = true;
+                panel.imgui_merge_pending(ve);
+            }
+        }
         bus_cam_mode = 1; // OMSI starts in the driver's seat (falls back to outside without cameras)
         bus_cam_driver_idx = (std::max)(0, omsi_bus->doc.std_driver_camera_index);
         bus_cam_pax_idx = 0;
@@ -1847,7 +1882,8 @@
         }
         if (bus_view_inputs.pressed(VA::reset_direction)) bus_cam_need_snap = true; // look ahead again
         if (bus_view_inputs.pressed(VA::reset_all_directions)) {
-            bus_cam_driver_idx = 0; // and back to the standard camera
+            // and back to the standard camera ([set_camera_std]), not the first one in the list
+            bus_cam_driver_idx = omsi_bus ? (std::max)(0, omsi_bus->doc.std_driver_camera_index) : 0;
             bus_cam_pax_idx = 0;
             bus_cam_need_snap = true;
         }
