@@ -975,13 +975,33 @@ bool write_tile_map_file(const std::filesystem::path& tile_map_path, const MapTi
         // OMSI [object]: after the 3 rotations comes the label COUNT, then the labels. The type line
         // only exists for the tree form (4 + texture/height/aspect). Writing a "0" type for every object
         // made Omsi.exe read 0 labels and skip the real count + texts (street signs lost their names).
-        if (o.obj_type == 4) out.push_back(std::to_string(o.obj_type));
         if (o.obj_type == 4) {
+            // tree: count (3 + extras) / texture / height / ratio / extras (TFileObject.initstrings case 6)
+            std::size_t skip = 0;
+            if (o.strings.size() >= 3) {
+                const auto& s0 = o.strings[0];
+                const auto dot = s0.rfind('.');
+                if (dot != std::string::npos) {
+                    std::string ext = s0.substr(dot);
+                    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if (ext == ".dds" || ext == ".png" || ext == ".bmp" || ext == ".tga" || ext == ".jpg" ||
+                        ext == ".jpeg")
+                        skip = 3;
+                }
+            }
+            std::vector<std::string> extra(o.strings.begin() + static_cast<std::ptrdiff_t>(skip), o.strings.end());
+            while (!extra.empty() && extra.back().empty()) extra.pop_back(); // padding, not stringvars
+            auto f3 = [](float v) {
+                char b[32];
+                std::snprintf(b, sizeof(b), "%.3f", v);
+                return std::string(b);
+            };
+            out.push_back(std::to_string(3 + extra.size()));
             out.push_back(o.tree_texture);
-            out.push_back(fmt_f(o.tree_height));
-            out.push_back(fmt_f(o.tree_aspect));
-        }
-        {
+            out.push_back(f3(o.tree_height));
+            out.push_back(f3(o.tree_aspect));
+            for (const auto& e : extra) out.push_back(e);
+        } else {
             // Trees: type-4 block already has tex/h/aspect — do not echo them again as strings.
             std::size_t skip = 0;
             if (o.obj_type == 4 && o.strings.size() >= 3) {

@@ -440,6 +440,26 @@
                                           : static_cast<std::int32_t>(ev.object_edit.strings.size());
                 if (o.string_line_count < static_cast<std::int32_t>(o.strings.size()))
                     o.string_line_count = static_cast<std::int32_t>(o.strings.size());
+                if (ev.object_edit.tree_prefix == 3 && o.obj_type == 4 && o.strings.size() >= 3) {
+                    const std::string tex = o.strings[0];
+                    float th = o.tree_height, ta = o.tree_aspect;
+                    try {
+                        th = std::stof(o.strings[1]);
+                    } catch (...) {
+                    }
+                    try {
+                        ta = std::stof(o.strings[2]);
+                    } catch (...) {
+                    }
+                    const bool tree_changed = tex != o.tree_texture || std::fabs(th - o.tree_height) > 1e-4f ||
+                                              std::fabs(ta - o.tree_aspect) > 1e-4f;
+                    if (!tex.empty()) o.tree_texture = tex;
+                    if (th > 0.01f) o.tree_height = th;
+                    if (ta > 0.01f) o.tree_aspect = ta;
+                    o.strings.erase(o.strings.begin(), o.strings.begin() + 3);
+                    o.string_line_count = (std::max)(0, o.string_line_count - 3);
+                    if (tree_changed) spawn_editor_object_gpu(o);
+                }
                 fill_sco_map_extras(o);
                 for (auto& a : edit_attachments) {
                     if (a.child_id != o.id) continue;

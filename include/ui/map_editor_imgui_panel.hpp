@@ -130,7 +130,8 @@ void draw_path_editor_tab(EditorSidePanel& panel);
 void float_slot_begin(const char* key, int order);
 void float_slot_end();
 // Same idea, docked in the inspector column under its content (Info .sco, Seleccion, Attachados).
-void inspector_section_begin();
+// returns true when the section body is open; always pair with inspector_section_end()
+bool inspector_section_begin(const char* title, bool* p_open, unsigned int accent_rgba);
 void inspector_section_end();
 // Once per frame (the panel build calls it): starts / draws the close animation of windows that went away.
 void float_layout_frame();

@@ -149,6 +149,24 @@
     auto fill_sco_map_extras = [&](map::MapObjectInst& o) {
         const auto* sco = sco::load_sco(o.sco_path);
         if (!sco) return;
+        if (sco->tree.valid && (o.obj_type != 4 || o.tree_texture.empty())) {
+            // OMSI TFileObject.initstrings case 6: texture from the .sco, height and ratio at random inside the
+            // [tree] ranges, written with 3 decimals ("8.243", "0.888")
+            static std::mt19937 s_tree_rng{std::random_device{}()};
+            auto pick = [&](float lo, float hi, float fallback) {
+                if (!(hi > 0.f) || !(lo > 0.f)) return fallback;
+                if (hi < lo) std::swap(lo, hi);
+                const float v = lo + (hi - lo) * std::uniform_real_distribution<float>(0.f, 1.f)(s_tree_rng);
+                return std::round(v * 1000.f) / 1000.f;
+            };
+            o.obj_type = 4;
+            o.tree_texture = sco->tree.texture;
+            o.tree_height = pick(sco->tree.height_min, sco->tree.height_max, sco->tree.height);
+            o.tree_aspect = pick(sco->tree.ratio_min, sco->tree.ratio_max, sco->tree.ratio);
+        } else if (!sco->tree.valid && o.obj_type == 4) {
+            o.obj_type = 0; // replaced by a non-tree: no texture / height / ratio lines any more
+            o.tree_texture.clear();
+        }
         const int n = sco->extra_text_slots();
         if (n <= 0) return;
         while (static_cast<int>(o.strings.size()) < n) o.strings.emplace_back();
@@ -325,9 +343,24 @@
             if (p.attach_kind != ui::EditorObjectProps::AttachKind::SplineAttach) {
                 if (p.text_slot_count <= 0 && !p.strings.empty())
                     p.text_slot_count = static_cast<int>(p.strings.size());
-                else if (p.text_slot_count <= 0)
-                    p.text_slot_count = sco->extra_text_slots();
+                // every line the .sco declares shows, even when the .map stored fewer
+                p.text_slot_count = (std::max)(p.text_slot_count, sco->extra_text_slots());
                 while (static_cast<int>(p.strings.size()) < p.text_slot_count) p.strings.emplace_back();
+            }
+            if (p.attach_kind == ui::EditorObjectProps::AttachKind::None && o.obj_type == 4) {
+                // a tree's own stringvars first, as OMSI stores them: texture / height / ratio
+                auto f3 = [](float v) {
+                    char b[32];
+                    std::snprintf(b, sizeof(b), "%.3f", v);
+                    return std::string(b);
+                };
+                std::vector<std::string> head = {o.tree_texture, f3(o.tree_height), f3(o.tree_aspect)};
+                p.strings.insert(p.strings.begin(), head.begin(), head.end());
+                p.text_slot_count += 3;
+                std::vector<std::string> lab = {"Textura del arbol", "Altura (m)", "Proporcion ancho/alto"};
+                for (const auto& l : p.string_labels) lab.push_back(l);
+                p.string_labels = std::move(lab);
+                p.tree_prefix = 3;
             }
             if (sco->abs_height) tags += " [absHeight]";
             if (sco->special == sco::ScoSpecial::HelpArrow) tags += " [helparrow]";

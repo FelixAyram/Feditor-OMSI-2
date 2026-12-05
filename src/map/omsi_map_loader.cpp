@@ -645,11 +645,40 @@ std::optional<MapTileData> load_map_tile_base(const std::filesystem::path& tile_
         return ext == ".dds" || ext == ".png" || ext == ".bmp" || ext == ".tga" || ext == ".jpg" ||
                ext == ".jpeg";
     };
+    // a [tree] .sco? Only then are the first stringvars texture / height / ratio (a sign whose first label is a
+    // texture name is not a tree: reading it as one dropped its labels)
+    auto sco_is_tree = [](const std::filesystem::path& p) -> bool {
+        static std::mutex mu;
+        static std::unordered_map<std::wstring, bool> cache;
+        std::wstring key = p.wstring();
+        for (auto& c : key) c = static_cast<wchar_t>(std::towlower(c));
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            if (const auto it = cache.find(key); it != cache.end()) return it->second;
+        }
+        bool tree = false;
+        try {
+            for (const auto& raw : cfg::read_cfg_lines(p)) {
+                std::size_t a = 0, b = raw.size();
+                while (a < b && (raw[a] == ' ' || raw[a] == '\t')) ++a;
+                while (b > a && (raw[b - 1] == ' ' || raw[b - 1] == '\t' || raw[b - 1] == '\r')) --b;
+                if (b - a == 6 && _strnicmp(raw.c_str() + a, "[tree]", 6) == 0) {
+                    tree = true;
+                    break;
+                }
+            }
+        } catch (...) {
+        }
+        std::lock_guard<std::mutex> lk(mu);
+        cache[key] = tree;
+        return tree;
+    };
     auto push_object = [&](const std::vector<std::string>& inst) {
         if (inst.size() < 9) return;
         MapObjectInst obj{};
         obj.flags = parse_value<std::int32_t>(inst[0]);
         obj.sco_path = omsi::join_omsi_path(omsi_root, omsi::repair_omsi_path_mojibake(inst[1]));
+        const bool is_tree = sco_is_tree(obj.sco_path);
         obj.id = parse_value<std::int32_t>(inst[2]);
         obj.position.x = parse_value<f4f23ma::f32>(inst[3]);
         obj.position.y = parse_value<f4f23ma::f32>(inst[4]);
@@ -671,7 +700,7 @@ std::optional<MapTileData> load_map_tile_base(const std::filesystem::path& tile_
                     str_start = 11;
                     obj.obj_type = 0;
                 }
-            } else if (v9 == 4 && inst.size() >= 13 && looks_like_texture(inst[10])) {
+            } else if (is_tree && v9 == 4 && inst.size() >= 13 && looks_like_texture(inst[10])) {
                 obj.obj_type = 4;
                 obj.tree_texture = inst[10];
                 obj.tree_height = parse_value<f4f23ma::f32>(inst[11]);
@@ -683,6 +712,10 @@ std::optional<MapTileData> load_map_tile_base(const std::filesystem::path& tile_
                         inst.size() >= 14 + static_cast<std::size_t>(after)) {
                         nstr = after;
                         str_start = 14;
+                    } else if (!inst[13].empty()) {
+                        // OMSI wrote 4 stringvars (texture / height / ratio + one more): keep the 4th
+                        obj.strings.push_back(inst[13]);
+                        obj.string_line_count = 1;
                     }
                 }
             } else if (v9 > 0 && v9 <= 32) {
@@ -695,7 +728,7 @@ std::optional<MapTileData> load_map_tile_base(const std::filesystem::path& tile_
                 for (int k = 0; k < nstr; ++k)
                     obj.strings.push_back(inst[str_start + static_cast<std::size_t>(k)]);
                 // String-only tree form (no type-4 block): first lines are tex/h/aspect.
-                if (obj.obj_type != 4 && !obj.strings.empty() && looks_like_texture(obj.strings[0])) {
+                if (is_tree && obj.obj_type != 4 && !obj.strings.empty() && looks_like_texture(obj.strings[0])) {
                     obj.obj_type = 4;
                     obj.tree_texture = obj.strings[0];
                     if (obj.strings.size() > 1)
@@ -709,7 +742,7 @@ std::optional<MapTileData> load_map_tile_base(const std::filesystem::path& tile_
                         obj.string_line_count = static_cast<std::int32_t>(obj.strings.size());
                     }
                 }
-            } else if (obj.obj_type != 4 && inst.size() >= 13 && looks_like_texture(inst[10])) {
+            } else if (is_tree && obj.obj_type != 4 && inst.size() >= 13 && looks_like_texture(inst[10])) {
                 // Legacy tree block without leading count line.
                 obj.obj_type = 4;
                 obj.tree_texture = inst[10];

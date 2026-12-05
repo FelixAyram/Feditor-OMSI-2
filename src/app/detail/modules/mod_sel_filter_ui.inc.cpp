@@ -86,21 +86,15 @@
             }
             if (sel_filter_open && (!sel_snap_obj_ids.empty() || !sel_snap_spl_ids.empty() ||
                                     !sel_id_rows.empty() || !sel_path_rows.empty())) {
-                ui::inspector_section_begin(); // docked in the inspector column
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.f);
-                ImGuiWindowFlags wflags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove;
                 bool win_open = sel_filter_open;
-                const bool sel_win_drawn = ImGui::Begin("Selección", &win_open, wflags);
-                ui::inspector_section_end();
+                char sel_title[96]{};
+                std::snprintf(sel_title, sizeof(sel_title), "Selección  ·  %d obj  ·  %d spl###sel_sec",
+                              static_cast<int>(group_sel_obj_ids.size()), static_cast<int>(group_sel_spl_ids.size()));
+                // a section of the inspector (folds, scrolls with it, its height can be dragged)
+                const bool sel_win_drawn = ui::inspector_section_begin(sel_title, &win_open, IM_COL32(120, 200, 130, 255));
+                sel_filter_minimized = !sel_win_drawn;
                 if (sel_win_drawn) {
-                    char sel_hdr[96]{};
-                    std::snprintf(sel_hdr, sizeof(sel_hdr), "%d obj · %d spl##sel_hdr",
-                                  static_cast<int>(group_sel_obj_ids.size()), static_cast<int>(group_sel_spl_ids.size()));
-                    const bool sel_content_open = ImGui::CollapsingHeader(sel_hdr, ImGuiTreeNodeFlags_DefaultOpen);
-                    sel_filter_minimized = !sel_content_open;
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("Click para minimizar / desplegar la lista de seleccionados");
-                    if (sel_content_open) {
+                    {
                         if (ImGui::RadioButton("Por id", sel_filter_mode == 0)) sel_filter_mode = 0;
                         ImGui::SameLine();
                         if (ImGui::RadioButton("Por path", sel_filter_mode == 1)) sel_filter_mode = 1;
@@ -229,8 +223,7 @@
                     sel_filter_open = false;
                     sel_filter_dismissed = true;
                 }
-                ImGui::End();
-                ImGui::PopStyleVar();
+                ui::inspector_section_end();
             } else if (group_sel_obj_ids.empty() && group_sel_spl_ids.empty() && sel_snap_obj_ids.empty()) {
                 sel_filter_open = false;
             }

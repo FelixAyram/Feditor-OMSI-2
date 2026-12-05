@@ -11,6 +11,22 @@
                                               : static_cast<std::int32_t>(edit.strings.size());
                     if (o.string_line_count < static_cast<std::int32_t>(o.strings.size()))
                         o.string_line_count = static_cast<std::int32_t>(o.strings.size());
+                    if (edit.tree_prefix == 3 && o.obj_type == 4 && o.strings.size() >= 3) {
+                        if (!o.strings[0].empty()) o.tree_texture = o.strings[0];
+                        try {
+                            const float th = std::stof(o.strings[1]);
+                            if (th > 0.01f) o.tree_height = th;
+                        } catch (...) {
+                        }
+                        try {
+                            const float ta = std::stof(o.strings[2]);
+                            if (ta > 0.01f) o.tree_aspect = ta;
+                        } catch (...) {
+                        }
+                        o.strings.erase(o.strings.begin(), o.strings.begin() + 3);
+                        o.string_line_count = (std::max)(0, o.string_line_count - 3);
+                        spawn_editor_object_gpu(o);
+                    }
                     fill_sco_map_extras(o);
                     if (const auto sa_it = spline_attach_obj_to_entry.find(o.id);
                         sa_it != spline_attach_obj_to_entry.end() &&
@@ -214,6 +230,37 @@
             if (n_now && !n_was && sco_path_edit.active && edit_mode == EditMode::None)
                 sco_start_new_path();
             n_was = n_now;
+        }
+        {
+            // F1 opens Herramientas, F2 opens Vista, F3 turns the paths on / off (in the bus they are its cameras)
+            static bool f1_was = false, f2_was = false, f3_was = false;
+            const bool keys_ok = editor_keys_live && !panel.keyboard_captured() && !ImGui::GetIO().WantTextInput &&
+                                 !bus_drive_active;
+            const bool f1 = keys_ok && glfwGetKey(window, GLFW_KEY_F1) == GLFW_PRESS;
+            const bool f2 = keys_ok && glfwGetKey(window, GLFW_KEY_F2) == GLFW_PRESS;
+            const bool f3 = keys_ok && glfwGetKey(window, GLFW_KEY_F3) == GLFW_PRESS;
+            auto& kst = panel.imgui_state();
+            if (f1 && !f1_was) kst.open_menu_req = 1;
+            if (f2 && !f2_was) kst.open_menu_req = 2;
+            if (f3 && !f3_was) {
+                static bool s_saved_ends = true, s_saved_rails = false;
+                if (kst.show_path_ends || kst.show_path_rails) {
+                    s_saved_ends = kst.show_path_ends;
+                    s_saved_rails = kst.show_path_rails;
+                    kst.show_path_ends = kst.show_path_rails = false;
+                } else {
+                    kst.show_path_ends = s_saved_ends || !s_saved_rails;
+                    kst.show_path_rails = s_saved_rails;
+                }
+                ui::EditorSidePanelState e{};
+                e.toggled_markers = true;
+                e.save_ui_settings = true;
+                panel.imgui_merge_pending(e);
+                panel.set_status(kst.show_path_ends || kst.show_path_rails ? "Paths: visibles  (F3)" : "Paths: ocultos  (F3)");
+            }
+            f1_was = f1;
+            f2_was = f2;
+            f3_was = f3;
         }
 
         {

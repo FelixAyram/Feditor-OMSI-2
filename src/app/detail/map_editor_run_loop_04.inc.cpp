@@ -3478,7 +3478,7 @@
                 static int s_node_sel = -1; // 0 start, 1 middle, 2 end
                 static std::int32_t s_node_sel_id = 0;
                 if (!spl_ok || gsp.id != s_node_sel_id) {
-                    s_node_sel = -1;
+                    s_node_sel = spl_ok ? 3 : -1; // just selected (list or 3D): arrows as on a .sco until a node is clicked
                     s_node_sel_id = spl_ok ? gsp.id : 0;
                 }
                 // the click is kept a few frames: the click that selects the spline lands before it is selected
@@ -3506,10 +3506,10 @@
                             hit = k;
                         }
                     }
-                    s_node_sel = hit;
+                    s_node_sel = hit >= 0 ? hit : 3; // 3: the spline itself (not a node) -> arrows as on a .sco
                 }
                 bool gz_on = gst.xyz_gizmo && single_sel && (calm || s_gz_drag >= 0) &&
-                             (obj_ok || (spl_ok && (s_node_sel == 0 || s_gz_drag >= 0)));
+                             (obj_ok || (spl_ok && (s_node_sel == 0 || s_node_sel == 3 || s_gz_drag >= 0)));
                 const bool nd_base = gst.xyz_gizmo && single_sel && calm && spl_ok && (s_node_sel == 1 || s_node_sel == 2);
                 if (gz_on && s_gz_drag >= 0 && (s_gz_spline != spl_ok || s_gz_id != (spl_ok ? gsp.id : gob.id)))
                     gz_on = false; // selection changed mid-drag
@@ -3628,6 +3628,8 @@
                     }
                 }
                 gst.tile_hover = false;
+                // rotation rings also on a clicked middle / end node (move arrows there are the node arrows)
+                const bool gz_ring_on = gz_on || (nd_base && spl_ok);
                 if (gz_rot_mode) {
                     // ---- rotation rings (Shift+R). Objects: yaw (blue, around its up axis), pitch (red, around its
                     // X), bank (green, around its Y). Splines: heading ring at the start, and at each end a pitch
@@ -3694,7 +3696,7 @@
                                              static_cast<std::size_t>(selected_object) < edit_objects.size();
                     const bool ring_spl_ok = spl_ok && selected_spline >= 0 &&
                                              static_cast<std::size_t>(selected_spline) < edit_splines.size();
-                    if (!gz_on || (!ring_obj_ok && !ring_spl_ok)) {
+                    if (!gz_ring_on || (!ring_obj_ok && !ring_spl_ok)) {
                         // nothing to turn: rings off, any drag ends
                     } else if (ring_spl_ok) {
                         const auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
@@ -3721,11 +3723,23 @@
                         const float up[3] = {0.f, 0.f, 1.f};
                         const float m0 = px_to_m(p0[0], p0[1], p0[2], ring_px);
                         const float m1 = px_to_m(p1[0], p1[1], p1[2], ring_px * 0.75f);
-                        make_ring(p0, up, m0, IM_COL32(60, 120, 255, 255), 10, "Rot");
-                        make_ring(p0, r0, m0 * 0.8f, IM_COL32(235, 55, 55, 255), 11, "Grad0");
-                        make_ring(p0, f0, m0 * 0.62f, IM_COL32(70, 205, 70, 255), 12, "Cant0");
-                        make_ring(p1, r1, m1, IM_COL32(235, 55, 55, 255), 13, "Grad1");
-                        make_ring(p1, f1, m1 * 0.78f, IM_COL32(70, 205, 70, 255), 14, "Cant1");
+                        // rings on the node that was clicked: start = rotation / grad 0 / cant 0, end = grad 1 /
+                        // cant 1, middle = rotation; the spline itself = all of them
+                        if (s_node_sel == 1) {
+                            float pm[3], fm[3], rm[3];
+                            frame_at(s.length * 0.5f, pm, fm, rm);
+                            make_ring(pm, up, px_to_m(pm[0], pm[1], pm[2], ring_px), IM_COL32(60, 120, 255, 255), 10, "Rot");
+                        } else {
+                            if (s_node_sel != 2) {
+                                make_ring(p0, up, m0, IM_COL32(60, 120, 255, 255), 10, "Rot");
+                                make_ring(p0, r0, m0 * 0.8f, IM_COL32(235, 55, 55, 255), 11, "Grad0");
+                                make_ring(p0, f0, m0 * 0.62f, IM_COL32(70, 205, 70, 255), 12, "Cant0");
+                            }
+                            if (s_node_sel != 0) {
+                                make_ring(p1, r1, m1, IM_COL32(235, 55, 55, 255), 13, "Grad1");
+                                make_ring(p1, f1, m1 * 0.78f, IM_COL32(70, 205, 70, 255), 14, "Cant1");
+                            }
+                        }
                     } else {
                         // the object's own axes (always local for rotation)
                         const auto& o = edit_objects[static_cast<std::size_t>(selected_object)];
@@ -3846,7 +3860,7 @@
                     }
                     if (s_rg_drag >= 0) {
                         const bool held = ImGui::IsMouseDown(ImGuiMouseButton_Left);
-                        const bool ending = !gz_on || !held || s_rg_spline != spl_ok;
+                        const bool ending = !gz_ring_on || !held || s_rg_spline != spl_ok;
                         float da = std::atan2(gmy - s_rg_c.y, gmx - s_rg_c.x) - s_rg_a0;
                         while (da > 3.14159265f) da -= 6.2831853f;
                         while (da < -3.14159265f) da += 6.2831853f;
@@ -3855,7 +3869,7 @@
                         if (gio.KeyShift) th *= 0.2f;
                         const float thd = th * (180.f / 3.14159265f);
                         char tip[64]{};
-                        if (gz_on) {
+                        if (gz_ring_on) {
                             const int p = s_rg_prop;
                             if (p <= 2) {
                                 const float v = s_rg_p0 + thd / s_rg_k;
@@ -3896,8 +3910,8 @@
                         }
                         if (ending) s_rg_drag = -1;
                     }
-                    xyz_gizmo_hot = gz_on && (hov >= 0 || s_rg_drag >= 0);
-                    if (gz_on) {
+                    xyz_gizmo_hot = gz_ring_on && (hov >= 0 || s_rg_drag >= 0);
+                    if (gz_ring_on) {
                         if (ImDrawList* dl = ImGui::GetBackgroundDrawList()) {
                             for (std::size_t ri = 0; ri < rings.size(); ++ri) {
                                 const bool hot = static_cast<int>(ri) == s_rg_drag || (s_rg_drag < 0 && static_cast<int>(ri) == hov);
@@ -4051,7 +4065,7 @@
                     static ui::EditorSplineProps s_nd_p0{};
                     static std::int32_t s_nd_id = 0;
                     static bool s_nd_first = false;
-                    const bool nd_on = nd_base && s_gz_drag < 0 && std::isfinite(ox);
+                    const bool nd_on = nd_base && !gz_rot_mode && s_gz_drag < 0 && std::isfinite(ox);
                     static int s_nd_node = 2; // which node the drag started on (1 middle: moves count double)
                     int nd_hover = -1;
                     float nax[3][3]{}, nb_sx[3]{}, nb_sy[3]{}, na_sx = 0.f, na_sy = 0.f, n_len_m = 0.f;
@@ -4778,11 +4792,9 @@
                                 ImGui::PopID();
                                 ImGui::PopID();
                             };
-                            ui::inspector_section_begin(); // docked in the inspector column
-                            const bool info_drawn = ImGui::Begin("Info .sco###sco_info_win", &s_info_open,
-                                                                 ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize |
-                                                                     ImGuiWindowFlags_NoMove);
-                            ui::inspector_section_end();
+                            // a section of the inspector (folds, scrolls with it, its height can be dragged)
+                            const bool info_drawn =
+                                ui::inspector_section_begin("Info .sco###sco_info_sec", &s_info_open, IM_COL32(90, 180, 220, 255));
                             if (info_drawn) {
                                 ImGui::TextUnformatted(st.name.c_str());
                                 ImGui::Text("Id %d   Mallas: %d (%d .o3d, %d .x)", o.id, st.meshes, st.o3d, st.x);
@@ -4893,7 +4905,7 @@
                                 ImGui::Text("Pos: %.2f, %.2f, %.2f  Rot: %.1f", o.position.x, o.position.y, o.position.z,
                                             o.rotation_deg.x);
                             }
-                            ImGui::End();
+                            ui::inspector_section_end();
                         }
                     } else {
                         s_info_obj = -1;

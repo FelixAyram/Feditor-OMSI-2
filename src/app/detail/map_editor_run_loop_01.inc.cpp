@@ -1675,8 +1675,10 @@
                     auto& o = edit_objects[static_cast<std::size_t>(i)];
                     if (o.sco_path == np || (!ev.replace_sel_from.empty() && o.sco_path != ev.replace_sel_from)) continue;
                     o.sco_path = np;
-                    spawn_editor_object_gpu(o);
+                    o.obj_type = 0;
+                    o.tree_texture.clear();
                     fill_sco_map_extras(o);
+                    spawn_editor_object_gpu(o);
                     upsert_transient_object(o);
                     persist_editor_xy(o.position.x, o.position.y);
                     if (map::MapTileData* tile = find_tile_mut_xy(o.position.x, o.position.y)) {
@@ -1730,8 +1732,10 @@
                     for (auto& o : edit_objects) {
                         if (o.sco_path != match) continue;
                         o.sco_path = np;
-                        spawn_editor_object_gpu(o);
+                        o.obj_type = 0;
+                        o.tree_texture.clear();
                         fill_sco_map_extras(o);
+                        spawn_editor_object_gpu(o);
                         upsert_transient_object(o);
                         persist_editor_xy(o.position.x, o.position.y);
                         if (map::MapTileData* tile = find_tile_mut_xy(o.position.x, o.position.y)) {

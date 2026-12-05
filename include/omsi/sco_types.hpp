@@ -51,6 +51,11 @@ struct TreeBillboard {
     float height = 12.f;
     float width = 0.f;  // 0 → height * ratio
     float ratio = 0.85f;
+    // OMSI [tree] lines 2..5 (Unit128 parse -> +0x1d8..0x1e4): a new tree gets a random height in
+    // [height_min, height_max] and a random ratio in [ratio_min, ratio_max] (TFileObject.initstrings case 6).
+    // 0 = not given (older 3-line [tree] blocks).
+    float height_min = 0.f, height_max = 0.f;
+    float ratio_min = 0.f, ratio_max = 0.f;
 };
 
 // [new_attachment] attach point on a parent SCO (attachObj / spline attachments).

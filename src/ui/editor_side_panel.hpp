@@ -71,6 +71,8 @@ struct EditorObjectProps {
     std::vector<std::string> strings;
     // Parent [traffic_lights_group] names (OMSI Labels: "Nr. Traffic Light" / 0: Main, 1: Side).
     std::vector<std::string> traffic_light_names;
+    // 3 when strings[0..2] are a tree's texture / height / ratio (written back to the tree fields on apply)
+    int tree_prefix = 0;
 };
 
 struct EditorSplineProps {
@@ -394,6 +396,7 @@ struct TerrainBrushUi {
 
 // Cached UI state when Dear ImGui replaces the Win32 side panel.
 struct EditorSidePanelImGuiState {
+    int open_menu_req = 0; // F1 / F2: 1 = open the Herramientas menu, 2 = Vista (the app sets it)
     bool show_spline_ends = true;
     bool show_path_ends = true;
     bool show_path_rails = false;

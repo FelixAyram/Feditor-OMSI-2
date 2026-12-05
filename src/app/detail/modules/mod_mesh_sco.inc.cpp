@@ -8455,7 +8455,15 @@
 
     auto sco_start_new_path = [&]() {
         if (!sco_path_edit.active) return;
+        {
+            // two key handlers can see the same N press: one new path per press
+            static int s_n_frame = -1;
+            if (s_n_frame == ImGui::GetFrameCount()) return;
+            s_n_frame = ImGui::GetFrameCount();
+        }
         push_undo("sco_path_n");
+        const bool chain = sco_path_edit.sel >= 0 &&
+                           static_cast<std::size_t>(sco_path_edit.sel) < sco_path_edit.paths.size();
         sco::ScoPath p{};
         p.length = 10.f;
         p.width = 4.f;
@@ -8474,6 +8482,17 @@
         sco_path_edit.paths.push_back(p);
         sco_path_edit.select_only(static_cast<int>(sco_path_edit.paths.size()) - 1);
         auto& np = sco_path_edit.paths.back();
+        if (chain) {
+            // continues the selected path from its end, placed at once (N again chains the next one)
+            sco_path_edit.placing = sco_path_edit.moving = false;
+            sco_path_edit.rotating = sco_path_edit.following = false;
+            sco_path_edit.dirty = true;
+            rebuild_path_rails_for_owner(sco_path_edit.object_id, true);
+            sco_path_arm_live();
+            panel.set_status("N: path " + std::to_string(sco_path_edit.paths.size() - 1) +
+                             " continua desde el final del seleccionado (N otra vez: el siguiente)");
+            return;
+        }
         sco_path_edit.placing = true;
         sco_path_edit.moving = true;
         sco_path_edit.rotating = sco_path_edit.following = false;

@@ -718,6 +718,12 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
             } else if (vals.size() > 2) {
                 obj.tree.width = parse_f(vals[2], obj.tree.width);
             }
+            if (vals.size() >= 5) {
+                obj.tree.height_min = parse_f(vals[1], 0.f);
+                obj.tree.height_max = parse_f(vals[2], 0.f);
+                obj.tree.ratio_min = parse_f(vals[3], 0.f);
+                obj.tree.ratio_max = parse_f(vals[4], 0.f);
+            }
         }
         if (obj.tree.valid) obj.special = ScoSpecial::Tree;
     }
