@@ -1564,7 +1564,7 @@ void draw_catalog_list(EditorSidePanel& panel, const std::vector<EditorListItem>
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
             ImGui::SetTooltip("%s", i18n::tr_lit("Lista entera A-Z, o la misma lista agrupada por [groups]."));
     }
-    const float cat_h = (std::max)(220.f, ImGui::GetContentRegionAvail().y * 0.62f);
+    const float cat_h = (std::max)(200.f, ImGui::GetContentRegionAvail().y * 0.42f); // the rest scrolls below
     const int cur_sel = spline_tool ? panel.catalog_spline_sel() : panel.catalog_object_sel();
     std::vector<int> visible;
     visible.reserve(items.size());
@@ -4117,9 +4117,7 @@ void draw_tool_content(EditorSidePanel& panel, const EditorTool tool, const Edit
         draw_tile_tab(panel, tile_info, args.map_name, args.map_friendly_name, args.view_only);
         break;
     case EditorTool::Object:
-        draw_catalog_actions(panel, false, omsi_root);
-        object_item_card(panel.imgui_object_edit());
-        draw_catalog_list(panel, panel.catalog_objects(), false, last_cat_sel, omsi_root);
+        // (catalog header + list are drawn above the scrolling area, fixed: see the tool tab's draw)
         ImGui::SetNextItemOpen(false, ImGuiCond_Appearing);
         if (ImGui::CollapsingHeader(i18n::tr_lit("Instancias##obj"))) {
             draw_instance_list(panel, panel.object_instances(), false, selected_object_index, last_obj_inst_sel,
@@ -4128,9 +4126,6 @@ void draw_tool_content(EditorSidePanel& panel, const EditorTool tool, const Edit
         draw_object_props(panel, args);
         break;
     case EditorTool::Spline:
-        draw_catalog_actions(panel, true, omsi_root);
-        spline_item_card(panel.imgui_spline_edit());
-        draw_catalog_list(panel, panel.catalog_splines(), true, last_cat_sel, omsi_root);
         ImGui::SetNextItemOpen(false, ImGuiCond_Appearing);
         if (ImGui::CollapsingHeader(i18n::tr_lit("Instancias##spl"))) {
             draw_instance_list(panel, panel.spline_instances(), true, selected_spline_index, last_spl_inst_sel,
@@ -4358,51 +4353,99 @@ void draw_shortcuts_editor(const MapEditorImGuiArgs& args) {
     if (!st.shortcuts_editor_open) return;
     EditorShortcutTable& tab = *args.shortcuts;
     tab.capture_tick();
-    ImGui::SetNextWindowSize(ImVec2(520.f, 460.f), ImGuiCond_FirstUseEver);
-    float_slot_begin("atajos_editor", 80);
-    const bool sc_drawn = ImGui::Begin(i18n::tr_lit("Atajos del editor"), &st.shortcuts_editor_open);
-    float_slot_end();
-    if (!sc_drawn) {
+    // centred dialog: search, one row per action with its keys drawn as key caps, the row being recorded in amber
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f),
+                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(640.f, 580.f), ImGuiCond_Appearing);
+    if (!ImGui::Begin(i18n::tr_lit("Atajos del editor"), &st.shortcuts_editor_open,
+                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::End();
         return;
     }
-    ImGui::TextWrapped(
-        "Clic en «Cambiar» y pulsá la combinación (Ctrl/Shift/Alt + tecla). Esc cancela la captura. "
-        "Se guarda en omsi_f4_shortcuts.cfg junto al exe.");
-    ImGui::Separator();
-    ImGui::TextWrapped(
-        "Clics (no se reasignan): Shift+click o Ctrl+click en 3D/lista = sumar/quitar del grupo. "
-        "Ctrl+click en un valor = escribir. Ctrl+Z = deshacer. Ctrl+Y / Ctrl+Shift+Y / Ctrl+Shift+Z = rehacer. "
-        "Ctrl+Alt+Z = undo camara, Ctrl+Shift+Alt+Z = redo camara. Shift+D clonar recuadro, Shift+S seleccionar recuadro.");
-    if (ImGui::Button(i18n::tr_lit("Restaurar predeterminados"))) {
+    static char filt[64] = "";
+    ImGui::SetNextItemWidth(-200.f);
+    ImGui::InputTextWithHint("##sc_f", i18n::tr_lit("Buscar funcion o tecla..."), filt, sizeof(filt));
+    ImGui::SameLine();
+    if (ImGui::Button(i18n::tr_lit("Restaurar predeterminados"), ImVec2(-FLT_MIN, 0.f))) {
         tab.reset_defaults();
         tab.save();
         tab.listen = -1;
     }
-    ImGui::Separator();
-    if (ImGui::BeginTable("binds", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY,
-                          ImVec2(0.f, -28.f))) {
-        ImGui::TableSetupColumn(i18n::tr_lit("Función"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn(i18n::tr_lit("Atajo"), ImGuiTableColumnFlags_WidthFixed, 160.f);
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 90.f);
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
+    ImGui::TextWrapped("%s", i18n::tr_lit("Clic en una fila y pulsa la combinacion (Ctrl / Shift / Alt + tecla). Esc cancela. "
+                                          "Se guarda en omsi_f4_shortcuts.cfg junto al exe."));
+    ImGui::PopStyleColor();
+    auto lower = [](std::string x) {
+        for (auto& c : x) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return x;
+    };
+    const std::string fl = lower(filt);
+    // key caps: "Ctrl+Shift+D" -> [Ctrl] [Shift] [D]
+    auto keycaps = [](const std::string& chord) {
+        if (chord.empty()) {
+            ImGui::TextDisabled("-");
+            return;
+        }
+        std::size_t p = 0;
+        bool first = true;
+        while (p <= chord.size()) {
+            std::size_t q = chord.find('+', p + 1);
+            if (q == std::string::npos) q = chord.size();
+            const std::string k = chord.substr(p, q - p);
+            if (!first) ImGui::SameLine(0.f, 4.f);
+            first = false;
+            const ImVec2 ts = ImGui::CalcTextSize(k.c_str());
+            const ImVec2 c0 = ImGui::GetCursorScreenPos();
+            const float h = ImGui::GetFrameHeight() - 4.f;
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(ImVec2(c0.x, c0.y + 2.f), ImVec2(c0.x + ts.x + 14.f, c0.y + 2.f + h),
+                              ImGui::GetColorU32(theme::rgb(theme::surface_hi)), 5.f);
+            dl->AddLine(ImVec2(c0.x + 3.f, c0.y + 1.f + h), ImVec2(c0.x + ts.x + 11.f, c0.y + 1.f + h),
+                        ImGui::GetColorU32(theme::rgb(theme::crust)), 2.f);
+            dl->AddText(ImVec2(c0.x + 7.f, c0.y + 2.f + (h - ts.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), k.c_str());
+            ImGui::Dummy(ImVec2(ts.x + 14.f, ImGui::GetFrameHeight()));
+            p = q + 1;
+        }
+    };
+    if (ImGui::BeginTable("binds", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_PadOuterX,
+                          ImVec2(0.f, -ImGui::GetFrameHeightWithSpacing() * 1.2f - 70.f))) {
+        ImGui::TableSetupColumn(i18n::tr_lit("Funcion"), ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(i18n::tr_lit("Atajo"), ImGuiTableColumnFlags_WidthFixed, 230.f);
+        ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableHeadersRow();
         for (int i = 0; i < static_cast<int>(EditorAction::Count); ++i) {
             const auto act = static_cast<EditorAction>(i);
-            ImGui::TableNextRow();
+            const std::string nm = EditorShortcutTable::name(act);
+            const std::string ch = EditorShortcutTable::format(tab.chords[static_cast<std::size_t>(i)]);
+            if (!fl.empty() && lower(nm).find(fl) == std::string::npos && lower(ch).find(fl) == std::string::npos) continue;
+            ImGui::TableNextRow(0, ImGui::GetFrameHeight() + 2.f);
+            const bool rec = tab.listen == i;
+            if (rec) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, ImGui::GetColorU32(theme::rgb(theme::accent, 0.22f)));
             ImGui::TableSetColumnIndex(0);
-            ImGui::TextUnformatted(EditorShortcutTable::name(act));
-            ImGui::TableSetColumnIndex(1);
-            if (tab.listen == i)
-                ImGui::TextUnformatted(i18n::tr_lit("pulsá una tecla…"));
-            else
-                ImGui::TextUnformatted(EditorShortcutTable::format(tab.chords[static_cast<std::size_t>(i)]).c_str());
-            ImGui::TableSetColumnIndex(2);
             ImGui::PushID(i);
-            if (ImGui::Button(i18n::tr_lit("Cambiar"))) tab.listen = i;
+            ImGui::AlignTextToFramePadding();
+            if (ImGui::Selectable(nm.c_str(), rec, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap,
+                                  ImVec2(0.f, ImGui::GetFrameHeight())))
+                tab.listen = i;
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("%s", i18n::tr_lit("Clic para cambiar"));
+            ImGui::TableSetColumnIndex(1);
+            if (rec) {
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(theme::rgb(theme::accent_hi), "%s", i18n::tr_lit("pulsa la combinacion..."));
+            } else {
+                keycaps(ch);
+            }
             ImGui::PopID();
         }
         ImGui::EndTable();
     }
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
+    ImGui::SeparatorText(i18n::tr_lit("Fijos (no se reasignan)"));
+    ImGui::TextWrapped("%s", i18n::tr_lit("Shift/Ctrl + clic en 3D o lista: sumar / quitar del grupo.  Ctrl + clic en un valor: escribir.  "
+                                          "Ctrl+Z deshacer, Ctrl+Y rehacer.  Ctrl+Alt+Z camara atras.  Shift+D clonar recuadro, "
+                                          "Shift+S seleccionar recuadro."));
+    ImGui::PopStyleColor();
     ImGui::End();
 }
 
@@ -6163,6 +6206,8 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     ImGui::EndMenu();
                 }
                 if (ImGui::BeginMenu(i18n::tr_lit("Cielo y tiempo"))) {
+                auto msec = [](const char* t) { ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted)); ImGui::SeparatorText(t); ImGui::PopStyleColor(); };
+                msec(i18n::tr_lit("Fecha y hora"));
                 ImGui::SliderFloat(i18n::tr_lit("Hora"), &st.sim_hour, 0.f, 23.99f, "%.2f");
                 vista_changed |= ImGui::IsItemDeactivatedAfterEdit();
                 ImGui::SliderInt(i18n::tr_lit("Mes"), &st.sim_month, 1, 12);
@@ -6232,6 +6277,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                         ImGui::EndPopup();
                     }
                 }
+                msec(i18n::tr_lit("Clima"));
                 ImGui::SliderInt(i18n::tr_lit("Clima id"), &st.weather_id, 0, 5);
                     vista_changed |= ImGui::IsItemDeactivatedAfterEdit();
                     ImGui::SameLine();
@@ -6239,6 +6285,8 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     ImGui::EndMenu();
                 }
                 if (ImGui::BeginMenu(i18n::tr_lit("Graficos"))) {
+                    auto gsec = [](const char* t) { ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted)); ImGui::SeparatorText(t); ImGui::PopStyleColor(); };
+                    gsec(i18n::tr_lit("Luz y sombras"));
                     vista_changed |= ImGui::MenuItem(i18n::tr_lit("Sombras solares"), nullptr, &st.show_sun_shadows);
                     vista_changed |= ImGui::MenuItem(i18n::tr_lit("Rayos de luz Plus (mas costoso)"), nullptr, &st.shaft_plus);
                     {
@@ -6253,6 +6301,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                             ImGui::SetTooltip("%s", i18n::tr_lit("Hasta donde llegan las sombras (0 = el radio visual). "
                                                                  "Mas lejos = sombras mas gruesas cerca."));
                     }
+                    gsec(i18n::tr_lit("Ambiente y rendimiento"));
                     vista_changed |= ImGui::MenuItem(i18n::tr_lit("Niebla"), nullptr, &st.fog_enabled);
                     if (ImGui::MenuItem(i18n::tr_lit("Límite texturas 256px"), nullptr, &st.tex_max_256)) {
                         EditorSidePanelState ev{};
@@ -6263,12 +6312,15 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     ImGui::EndMenu();
                 }
                 if (ImGui::BeginMenu(i18n::tr_lit("Trafico"))) {
+                    auto tsec = [](const char* t) { ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted)); ImGui::SeparatorText(t); ImGui::PopStyleColor(); };
+                    tsec(i18n::tr_lit("Trafico IA"));
                     ImGui::Checkbox(i18n::tr_lit("Trafico IA"), &st.ai_traffic_on);
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s", i18n::tr_lit("Trafico aleatorio del mapa (ailists.cfg) con la IA de openOMSI: "
                                                              "autos reales con sus scripts y animaciones, semaforos y prioridades."));
                     ImGui::SetNextItemWidth(180.f);
                     ImGui::SliderInt("##ai_cars", &st.ai_traffic_cars, 5, 400, "%d autos");
+                    tsec(i18n::tr_lit("Estacionamientos y ayudas"));
                     vista_changed |= ImGui::Checkbox(i18n::tr_lit("Car park real"), &st.parked_cars_on);
                     vista_changed |= ImGui::Checkbox(i18n::tr_lit("Show carpark"), &st.show_carpark_helpers);
                     if (ImGui::IsItemHovered())
@@ -6277,6 +6329,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s", i18n::tr_lit("Los objetos [onlyeditor] (entrypoints, ayudas del editor). "
                                                              "No afecta a los autos del car park real."));
+                    tsec(i18n::tr_lit("Camara"));
                     ImGui::Checkbox(i18n::tr_lit("Seguir bus IA"), &st.follow_ai_bus);
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s", i18n::tr_lit("La camara sigue a un bus de servicio al azar (horario del mapa)."));
@@ -6424,6 +6477,18 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     t.tool = i;
                     t.request = queued_tab >= 0 && i == queued_tab;
                     t.draw = [&, i]() {
+                        // Objeto / Spline: catalog header (title, + Agregar, selected item, search) and the list stay
+                        // fixed at the top; only instances + properties scroll underneath
+                        const auto ttool = static_cast<EditorTool>(i);
+                        if (ttool == EditorTool::Object || ttool == EditorTool::Spline) {
+                            const bool spl = ttool == EditorTool::Spline;
+                            draw_catalog_actions(panel, spl, args.omsi_root);
+                            if (spl) spline_item_card(panel.imgui_spline_edit());
+                            else object_item_card(panel.imgui_object_edit());
+                            draw_catalog_list(panel, spl ? panel.catalog_splines() : panel.catalog_objects(), spl,
+                                              last_cat_sel, args.omsi_root);
+                            ImGui::Spacing();
+                        }
                         if (ImGui::BeginChild("##tool_scroll", ImVec2(0.f, 0.f), ImGuiChildFlags_None)) {
                             draw_tool_content(panel, static_cast<EditorTool>(i), args.tile_info,
                                               args.selected_object_index, args.selected_spline_index, last_cat_sel,
