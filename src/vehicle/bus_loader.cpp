@@ -164,11 +164,17 @@ std::optional<BusDocument> load_bus(const std::filesystem::path& path) {
     }
 
     if (const auto it = doc->find("[boundingbox]"); it != doc->end() && !it->second.empty()) {
+        // size x, y, z, centre x, y, z (the lines were read as half sizes and centre y = the 4th: every bus box
+        // came out twice its size, its centre the centre x)
         const auto& lines = it->second[0];
-        if (lines.size() >= 1) parse_float(lines[0], bus.bbox_half_x);
-        if (lines.size() >= 2) parse_float(lines[1], bus.bbox_half_y);
-        if (lines.size() >= 3) parse_float(lines[2], bus.bbox_half_z);
-        if (lines.size() >= 4) parse_float(lines[3], bus.bbox_offset_y);
+        float v[6] = {bus.bbox_half_x * 2.f, bus.bbox_half_y * 2.f, bus.bbox_half_z * 2.f, 0.f, 0.f, -1.f};
+        for (std::size_t k = 0; k < 6 && k < lines.size(); ++k) parse_float(lines[k], v[k]);
+        bus.bbox_half_x = (std::max)(v[0], 0.f) * 0.5f;
+        bus.bbox_half_y = (std::max)(v[1], 0.f) * 0.5f;
+        bus.bbox_half_z = (std::max)(v[2], 0.f) * 0.5f;
+        bus.bbox_center_x = v[3];
+        bus.bbox_offset_y = v[4];
+        bus.bbox_center_z = lines.size() >= 6 ? v[5] : bus.bbox_half_z; // (no centre z: standing on the ground)
     }
 
     if (const auto it = doc->find("[schwerpunkt]"); it != doc->end() && !it->second.empty() && !it->second[0].empty())

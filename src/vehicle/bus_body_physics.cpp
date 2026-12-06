@@ -24,7 +24,7 @@ void BusBodyPhysics::init(const omsi::bus::BusDocument& bus) {
     bb_[0] = (std::max)(bus.bbox_half_x * 2.f, 1.f);
     bb_[1] = (std::max)(bus.bbox_half_y * 2.f, 2.f);
     bb_[2] = (std::max)(bus.bbox_half_z * 2.f, 1.f);
-    bb_[3] = 0.f;
+    bb_[3] = bus.bbox_center_x;
     bb_[4] = bus.bbox_offset_y;
     bb_[5] = bb_[2] * 0.5f + 0.25f; // floor clears the road: a kerb is the tyres' business
     spawn_checked_ = false;

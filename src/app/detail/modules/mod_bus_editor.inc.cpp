@@ -351,14 +351,16 @@
         (void)phys; // (openOMSI keeps the physics it was put up with; a respawn there was "Aplicar fisica")
     };
 
-    // the bbox as the loader keeps it in the document (bus_loader: the first four lines, as read)
+    // the box into the document as the loader keeps it (half sizes, centre): collisions and cameras use it at once
     auto bus_ed_bbox_to_doc = [&]() {
         if (!omsi_bus || !bus_ed.has_bbox) return;
         auto& d = omsi_bus->doc;
-        d.bbox_half_x = bus_ed.bbox[0];
-        d.bbox_half_y = bus_ed.bbox[1];
-        d.bbox_half_z = bus_ed.bbox[2];
-        d.bbox_offset_y = bus_ed.bbox[3];
+        d.bbox_half_x = (std::max)(bus_ed.bbox[0], 0.f) * 0.5f;
+        d.bbox_half_y = (std::max)(bus_ed.bbox[1], 0.f) * 0.5f;
+        d.bbox_half_z = (std::max)(bus_ed.bbox[2], 0.f) * 0.5f;
+        d.bbox_center_x = bus_ed.bbox[3];
+        d.bbox_offset_y = bus_ed.bbox[4];
+        d.bbox_center_z = bus_ed.bbox[5];
     };
 
     auto bus_ed_save = [&]() -> bool {

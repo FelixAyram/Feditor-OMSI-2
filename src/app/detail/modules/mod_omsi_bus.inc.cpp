@@ -864,7 +864,7 @@
         if (bus_cam_mode == 4) {
             // map view (F4): a free camera put above and behind the bus once, then left where the player flies it
             if (bus_cam_need_snap) {
-                const auto ctr4 = to_world(0.f, b.doc.bbox_offset_y, b.doc.bbox_half_z);
+                const auto ctr4 = to_world(b.doc.bbox_center_x, b.doc.bbox_offset_y, b.doc.bbox_center_z);
                 const auto fwd4 = dir_world(0.f, 1.f, 0.f);
                 camera.target_x = ctr4.x;
                 camera.target_y = ctr4.y;
@@ -881,7 +881,7 @@
             return;
         }
         // outside: orbit the middle of the bounding box, not the vehicle origin (an axle)
-        const auto ctr = to_world(0.f, b.doc.bbox_offset_y, b.doc.bbox_half_z);
+        const auto ctr = to_world(b.doc.bbox_center_x, b.doc.bbox_offset_y, b.doc.bbox_center_z);
         camera.target_x = ctr.x;
         camera.target_y = ctr.y;
         camera.target_z = ctr.z;
@@ -1777,8 +1777,8 @@
     std::unordered_map<std::int32_t, std::pair<float, float>> bus_poles; // object id -> [crashmode_pole]
     auto gather_bus_obstacles = [&](const OmsiBusInst& b) {
         bus_obstacles.clear();
-        const float bbb[6] = {b.doc.bbox_half_x * 2.f, b.doc.bbox_half_y * 2.f, b.doc.bbox_half_z * 2.f, 0.f,
-                              b.doc.bbox_offset_y, b.doc.bbox_half_z};
+        const float bbb[6] = {b.doc.bbox_half_x * 2.f, b.doc.bbox_half_y * 2.f, b.doc.bbox_half_z * 2.f, b.doc.bbox_center_x,
+                              b.doc.bbox_offset_y, b.doc.bbox_center_z};
         omsi::vehicle::Obb probe_box =
             omsi::vehicle::Obb::from_box(bbb, omsi::vehicle::Vec3d{b.x, b.y, b.z}, b.heading_deg);
         probe_box.half.x += 1.0;
@@ -3428,8 +3428,8 @@
                 oo_debug_wheels(b.oo);
                 stuck_t = -1000.f; // once
                 std::string touching = "omsi bus: stuck with throttle; " + ground_ahead() + "; touching:";
-                const float bbb[6] = {b.doc.bbox_half_x * 2.f + 0.6f, b.doc.bbox_half_y * 2.f + 0.6f, b.doc.bbox_half_z * 2.f, 0.f,
-                                      b.doc.bbox_offset_y, b.doc.bbox_half_z};
+                const float bbb[6] = {b.doc.bbox_half_x * 2.f + 0.6f, b.doc.bbox_half_y * 2.f + 0.6f, b.doc.bbox_half_z * 2.f,
+                                      b.doc.bbox_center_x, b.doc.bbox_offset_y, b.doc.bbox_center_z};
                 const auto me = omsi::vehicle::Obb::from_box(bbb, omsi::vehicle::Vec3d{b.x, b.y, b.z}, b.heading_deg);
                 int shown = 0;
                 for (const auto& o : bus_obstacles) {

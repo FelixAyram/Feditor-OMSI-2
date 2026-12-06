@@ -967,7 +967,7 @@
             ai_follow_snap = false;
             return;
         }
-        const auto ctr = doc ? to_world(0.f, doc->bbox_offset_y, doc->bbox_half_z) : to_world(0.f, 0.f, 1.5f);
+        const auto ctr = doc ? to_world(doc->bbox_center_x, doc->bbox_offset_y, doc->bbox_center_z) : to_world(0.f, 0.f, 1.5f);
         eased(ctr.x, ctr.y, ctr.z);
         const auto fwd = dir_world(0.f, 1.f, 0.f);
         if (ai_follow_snap) {

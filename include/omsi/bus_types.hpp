@@ -67,10 +67,14 @@ struct BusDocument {
     float moment_x = 300.f;
     float moment_y = 80.f;
     float moment_z = 300.f;
+    // [boundingbox] as OMSI writes it: size x / y / z, then the centre x / y / z (vehicle frame); kept here as
+    // half sizes and the centre
     float bbox_half_x = 1.2f;
     float bbox_half_y = 4.4f;
     float bbox_half_z = 1.5f;
-    float bbox_offset_y = 0.f;
+    float bbox_center_x = 0.f;
+    float bbox_offset_y = 0.f; // centre y
+    float bbox_center_z = 1.5f;
 
     float schwerpunkt_m = 1.2f;
     float rollwiderstand_N = 900.f;
