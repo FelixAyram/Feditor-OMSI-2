@@ -54,7 +54,7 @@ void wrap_imgui_fill_from_profile(WrapImGuiHost* host) {
     if (static_cast<std::size_t>(sd.index) < sd.parent->profile_labels.size())
         wcscpy_s(sd.wrap_name, sd.parent->profile_labels[static_cast<std::size_t>(sd.index)].c_str());
     else
-        swprintf_s(sd.wrap_name, L"Perfil %d", sd.index + 1);
+        swprintf_s(sd.wrap_name, omsi::ui::i18n::tr_litw(L"Perfil %d"), sd.index + 1);
     sd.draft_x0 = strip.front().x;
     sd.draft_z0 = strip.front().z;
     sd.draft_u0 = strip.front().uv_x;
@@ -78,16 +78,16 @@ void build_wrap_imgui_ui(WrapImGuiHost* host) {
 
     ImGui::SetNextWindowPos(ImVec2(0.f, 0.f));
     ImGui::SetNextWindowSize(ImVec2(static_cast<float>(host->cw), static_cast<float>(host->ch)));
-    ImGui::Begin("Textur konfigurieren", nullptr,
+    ImGui::Begin(omsi::ui::i18n::tr_lit("Textur konfigurieren"), nullptr,
                  ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
                      ImGuiWindowFlags_NoBringToFrontOnFocus);
 
-    ImGui::TextDisabled("Perfil %d", sd.index + 1);
+    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Perfil %d"), sd.index + 1);
     ImGui::Separator();
 
     if (ImGui::BeginChild("wrap_scroll", ImVec2(static_cast<float>(host->cw) * 0.46f, -36.f),
                           ImGuiChildFlags_Borders)) {
-        ImGui::Text("Textura");
+        ImGui::Text(omsi::ui::i18n::tr_lit("Textura"));
         if (ImGui::BeginListBox("##texlist", ImVec2(-1.f, 110.f))) {
             for (int i = 0; i < static_cast<int>(def.textures.size()); ++i) {
                 const bool sel = (i == sd.draft_mat);
@@ -98,33 +98,33 @@ void build_wrap_imgui_ui(WrapImGuiHost* host) {
             }
             ImGui::EndListBox();
         }
-        ImGui::InputText("Bezeichnung", name_utf8, sizeof(name_utf8));
+        ImGui::InputText(omsi::ui::i18n::tr_lit("Bezeichnung"), name_utf8, sizeof(name_utf8));
         ImGui::Separator();
-        ImGui::Text("Texturbereich (UV)");
-        ImGui::InputFloat("Von U", &sd.draft_u0, 0.01f, 0.1f, "%.4f");
-        ImGui::InputFloat("bis U", &sd.draft_u1, 0.01f, 0.1f, "%.4f");
-        if (ImGui::Button("Start waehlen")) sd.uv_pick = 1;
+        ImGui::Text(omsi::ui::i18n::tr_lit("Texturbereich (UV)"));
+        ImGui::InputFloat(omsi::ui::i18n::tr_lit("Von U"), &sd.draft_u0, 0.01f, 0.1f, "%.4f");
+        ImGui::InputFloat(omsi::ui::i18n::tr_lit("bis U"), &sd.draft_u1, 0.01f, 0.1f, "%.4f");
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("Start waehlen"))) sd.uv_pick = 1;
         ImGui::SameLine();
-        if (ImGui::Button("Ende waehlen")) sd.uv_pick = 2;
-        if (sd.uv_pick == 1) ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.f, 1.f), "Clic en la imagen: inicio UV");
-        if (sd.uv_pick == 2) ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.f, 1.f), "Clic en la imagen: fin UV");
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("Ende waehlen"))) sd.uv_pick = 2;
+        if (sd.uv_pick == 1) ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.f, 1.f), omsi::ui::i18n::tr_lit("Clic en la imagen: inicio UV"));
+        if (sd.uv_pick == 2) ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.f, 1.f), omsi::ui::i18n::tr_lit("Clic en la imagen: fin UV"));
         ImGui::Separator();
-        ImGui::InputFloat("Start X", &sd.draft_x0, 0.05f, 0.5f, "%.3f");
-        ImGui::InputFloat("Start Z", &sd.draft_z0, 0.01f, 0.1f, "%.3f");
-        ImGui::InputFloat("End X", &sd.draft_x1, 0.05f, 0.5f, "%.3f");
-        ImGui::InputFloat("End Z", &sd.draft_z1, 0.01f, 0.1f, "%.3f");
-        ImGui::InputFloat("V-Steigung", &sd.draft_tiling, 0.01f, 0.1f, "%.4f");
+        ImGui::InputFloat(omsi::ui::i18n::tr_lit("Start X"), &sd.draft_x0, 0.05f, 0.5f, "%.3f");
+        ImGui::InputFloat(omsi::ui::i18n::tr_lit("Start Z"), &sd.draft_z0, 0.01f, 0.1f, "%.3f");
+        ImGui::InputFloat(omsi::ui::i18n::tr_lit("End X"), &sd.draft_x1, 0.05f, 0.5f, "%.3f");
+        ImGui::InputFloat(omsi::ui::i18n::tr_lit("End Z"), &sd.draft_z1, 0.01f, 0.1f, "%.3f");
+        ImGui::InputFloat(omsi::ui::i18n::tr_lit("V-Steigung"), &sd.draft_tiling, 0.01f, 0.1f, "%.4f");
         ImGui::Combo("Alpha", &sd.draft_alpha, "0 opaco\0""1 test\0""2 blend\0");
     }
     ImGui::EndChild();
 
     ImGui::SameLine();
     if (ImGui::BeginChild("wrap_hint", ImVec2(0.f, -36.f), ImGuiChildFlags_Borders)) {
-        ImGui::TextWrapped("Vista previa a la derecha.\nRueda del mouse: scroll en listas.");
+        ImGui::TextWrapped(omsi::ui::i18n::tr_lit("Vista previa a la derecha.\nRueda del mouse: scroll en listas."));
     }
     ImGui::EndChild();
 
-    if (ImGui::Button("Abbrechen", ImVec2(120.f, 0.f))) {
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Abbrechen"), ImVec2(120.f, 0.f))) {
         sd.ok = false;
         host->done = true;
     }
@@ -235,7 +235,7 @@ bool run_texture_wrap_dialog_imgui(HWND owner, CreatorState* st, int profile_idx
     RECT wr{0, 0, host.cw, host.ch};
     AdjustWindowRectEx(&wr, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
 
-    host.hwnd = CreateWindowExW(WS_EX_DLGMODALFRAME, L"OmsiF4WrapImGuiDlg", L"Textur konfigurieren",
+    host.hwnd = CreateWindowExW(WS_EX_DLGMODALFRAME, L"OmsiF4WrapImGuiDlg", omsi::ui::i18n::tr_litw(L"Textur konfigurieren"),
                                 WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT,
                                 wr.right - wr.left, wr.bottom - wr.top, owner, nullptr, GetModuleHandleW(nullptr),
                                 nullptr);

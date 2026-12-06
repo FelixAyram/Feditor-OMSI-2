@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include "editor_prop_dialogs.hpp"
+#include "ui/i18n.hpp"
 #include "omsi/utf8_win32.hpp"
 
 #include <algorithm>
@@ -177,7 +178,7 @@ bool run_path_rule_dialog(HWND owner, EditorPathRuleProps& io) {
     ensure_class();
     ModalState st{};
     constexpr int W = 440, H = 430;
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, L"OmsiF4PropDlg", L"Reglas del riel",
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, L"OmsiF4PropDlg", omsi::ui::i18n::tr_litw(L"Reglas del riel"),
                                WS_POPUP | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, W, H, owner,
                                nullptr, GetModuleHandleW(nullptr), &st);
     if (!dlg) return false;
@@ -189,7 +190,7 @@ bool run_path_rule_dialog(HWND owner, EditorPathRuleProps& io) {
     CreateWindowW(L"STATIC", title.c_str(), WS_CHILD | WS_VISIBLE, 12, 10, W - 40, 36, dlg, nullptr,
                   GetModuleHandleW(nullptr), nullptr);
 
-    mk_check(dlg, kCross, L"Tachar riel (sin AI / dens. 0)", 12, 52, 400, 22, io.crossed_out);
+    mk_check(dlg, kCross, omsi::ui::i18n::tr_litw(L"Tachar riel (sin AI / dens. 0)"), 12, 52, 400, 22, io.crossed_out);
     CreateWindowW(L"STATIC", L"Densidad 0..1", WS_CHILD | WS_VISIBLE, 12, 86, 100, 18, dlg, nullptr,
                   GetModuleHandleW(nullptr), nullptr);
     HWND e_den = mk_edit(dlg, kDensity, 120, 84, 80, 22);
@@ -199,22 +200,22 @@ bool run_path_rule_dialog(HWND owner, EditorPathRuleProps& io) {
     HWND e_uvg = mk_edit(dlg, kUvg, 260, 84, 60, 22);
     set_float(e_uvg, static_cast<float>(io.density_uvg));
 
-    mk_check(dlg, kSpeedOn, L"Velocidad km/h", 12, 120, 130, 22, io.has_speed);
+    mk_check(dlg, kSpeedOn, omsi::ui::i18n::tr_litw(L"Velocidad km/h"), 12, 120, 130, 22, io.has_speed);
     HWND e_spd = mk_edit(dlg, kSpeed, 150, 118, 80, 22);
     set_float(e_spd, io.speed_kmh);
-    mk_check(dlg, kPrioOn, L"Prioridad", 12, 152, 100, 22, io.has_priority);
+    mk_check(dlg, kPrioOn, omsi::ui::i18n::tr_litw(L"Prioridad"), 12, 152, 100, 22, io.has_priority);
     HWND e_prio = mk_edit(dlg, kPrio, 120, 150, 80, 22);
     set_float(e_prio, io.priority);
 
     CreateWindowW(L"STATIC", L"Restricciones / tipo", WS_CHILD | WS_VISIBLE, 12, 186, 200, 18, dlg, nullptr,
                   GetModuleHandleW(nullptr), nullptr);
-    mk_check(dlg, kNoCars, L"No autos", 12, 210, 100, 22, io.no_cars);
+    mk_check(dlg, kNoCars, omsi::ui::i18n::tr_litw(L"No autos"), 12, 210, 100, 22, io.no_cars);
     mk_check(dlg, kBuses, L"Buses", 120, 210, 80, 22, io.buses);
     mk_check(dlg, kTrucks, L"Camiones", 210, 210, 100, 22, io.trucks);
-    mk_check(dlg, kOvertake, L"Prohibido adelantar", 12, 238, 220, 22, io.no_overtake);
+    mk_check(dlg, kOvertake, omsi::ui::i18n::tr_litw(L"Prohibido adelantar"), 12, 238, 220, 22, io.no_overtake);
 
-    mk_action(dlg, kOkBar, L"GUARDAR  (Enter)", 12, H - 78, 200, 40);
-    mk_action(dlg, kCancelBar, L"CANCELAR  (Esc)", 222, H - 78, 190, 40);
+    mk_action(dlg, kOkBar, omsi::ui::i18n::tr_litw(L"GUARDAR  (Enter)"), 12, H - 78, 200, 40);
+    mk_action(dlg, kCancelBar, omsi::ui::i18n::tr_litw(L"CANCELAR  (Esc)"), 222, H - 78, 190, 40);
 
     if (!pump_modal(owner, dlg, st)) {
         DestroyWindow(dlg);
@@ -243,17 +244,17 @@ bool run_extra_lines_dialog(HWND owner, EditorObjectProps& io) {
     ensure_class();
     ModalState st{};
     constexpr int W = 560, H = 430;
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, L"OmsiF4PropDlg", L"Object Labels",
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, L"OmsiF4PropDlg", omsi::ui::i18n::tr_litw(L"Object Labels"),
                                WS_POPUP | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, W, H, owner,
                                nullptr, GetModuleHandleW(nullptr), &st);
     if (!dlg) return false;
 
     CreateWindowW(L"STATIC",
-                  L"Every line = one label, please type '@' to add further lines to a label.",
+                  omsi::ui::i18n::tr_litw(L"Every line = one label, please type '@' to add further lines to a label."),
                   WS_CHILD | WS_VISIBLE, 8, 8, W - 30, 18, dlg, nullptr, GetModuleHandleW(nullptr), nullptr);
     CreateWindowW(L"STATIC", L"Schl\u00fcssel", WS_CHILD | WS_VISIBLE, 8, 32, 270, 16, dlg, nullptr,
                   GetModuleHandleW(nullptr), nullptr);
-    CreateWindowW(L"STATIC", L"Wert", WS_CHILD | WS_VISIBLE, 290, 32, 250, 16, dlg, nullptr,
+    CreateWindowW(L"STATIC", omsi::ui::i18n::tr_litw(L"Wert"), WS_CHILD | WS_VISIBLE, 290, 32, 250, 16, dlg, nullptr,
                   GetModuleHandleW(nullptr), nullptr);
 
     HWND e_lines = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
@@ -264,7 +265,7 @@ bool run_extra_lines_dialog(HWND owner, EditorObjectProps& io) {
 
     std::wstring body;
     auto labels = io.string_labels;
-    if (labels.empty() && !io.traffic_light_names.empty()) labels.emplace_back("Nr. Traffic Light");
+    if (labels.empty() && !io.traffic_light_names.empty()) labels.emplace_back(omsi::ui::i18n::tr_lit("Nr. Traffic Light"));
     const std::size_t n = (std::max)(labels.size(), io.strings.size());
     const std::size_t rows = (std::max)(n, std::size_t{1});
     for (std::size_t i = 0; i < rows; ++i) {
@@ -280,7 +281,7 @@ bool run_extra_lines_dialog(HWND owner, EditorObjectProps& io) {
                                     ES_AUTOVSCROLL,
                                 8, 220, W - 30, 130, dlg, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!io.traffic_light_names.empty()) {
-        std::wstring help = L"Traffic Light Indices:\r\n";
+        std::wstring help = omsi::ui::i18n::tr_litw(L"Traffic Light Indices:\r\n");
         for (std::size_t i = 0; i < io.traffic_light_names.size(); ++i) {
             help += std::to_wstring(i) + L": ";
             help += std::wstring(io.traffic_light_names[i].begin(), io.traffic_light_names[i].end());
@@ -332,7 +333,7 @@ bool run_extra_lines_dialog(HWND owner, EditorObjectProps& io) {
 int run_entrypoint_picker_dialog(HWND owner, const map::GlobalMap& global,
                                  const std::vector<map::EntryPoint>& entries, int current_sel) {
     if (entries.empty()) {
-        MessageBoxW(owner, L"No hay entrypoints en global.cfg", L"Entrypoints", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(owner, omsi::ui::i18n::tr_litw(L"No hay entrypoints en global.cfg"), L"Entrypoints", MB_OK | MB_ICONINFORMATION);
         return -1;
     }
     static bool reg = false;
@@ -361,7 +362,7 @@ int run_entrypoint_picker_dialog(HWND owner, const map::GlobalMap& global,
                      SWP_NOSIZE | SWP_NOZORDER);
     }
     const std::string map_folder = global.root.filename().string();
-    CreateWindowW(L"STATIC", L"Elegí un entrypoint (Enter / doble click / Ir):", WS_CHILD | WS_VISIBLE, 12, 10,
+    CreateWindowW(L"STATIC", omsi::ui::i18n::tr_litw(L"Elegí un entrypoint (Enter / doble click / Ir):"), WS_CHILD | WS_VISIBLE, 12, 10,
                   490, 18, dlg, nullptr, GetModuleHandleW(nullptr), nullptr);
     HWND list = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", L"",
                                 WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 12, 34,
@@ -395,8 +396,8 @@ int run_entrypoint_picker_dialog(HWND owner, const map::GlobalMap& global,
     if (current_sel >= static_cast<int>(entries.size())) current_sel = 0;
     SendMessageW(list, LB_SETCURSEL, current_sel, 0);
     SetFocus(list);
-    mk_action(dlg, kOkBar, L"Ir", 12, H - 55, 100, 32);
-    mk_action(dlg, kCancelBar, L"Cancelar", 122, H - 55, 100, 32);
+    mk_action(dlg, kOkBar, omsi::ui::i18n::tr_litw(L"Ir"), 12, H - 55, 100, 32);
+    mk_action(dlg, kCancelBar, omsi::ui::i18n::tr_litw(L"Cancelar"), 122, H - 55, 100, 32);
 
     SetWindowSubclass(
         list,
@@ -443,7 +444,7 @@ bool run_editor_options_dialog(HWND owner, int& io_tile_radius, int& io_visual_r
     constexpr int kGradCircle = 9303;
     constexpr int W = 360;
     constexpr int H = 380;
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, L"OmsiF4PropDlg", L"Opciones del editor",
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, L"OmsiF4PropDlg", omsi::ui::i18n::tr_litw(L"Opciones del editor"),
                                WS_POPUP | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, W, H, owner,
                                nullptr, GetModuleHandleW(nullptr), &st);
     if (!dlg) return false;
@@ -453,7 +454,7 @@ bool run_editor_options_dialog(HWND owner, int& io_tile_radius, int& io_visual_r
         SetWindowPos(dlg, nullptr, (rc.left + rc.right - W) / 2, (rc.top + rc.bottom - H) / 2, 0, 0,
                      SWP_NOSIZE | SWP_NOZORDER);
     }
-    CreateWindowW(L"STATIC", L"Radio de tiles (Chebyshev):", WS_CHILD | WS_VISIBLE, 12, 12, 320, 18, dlg,
+    CreateWindowW(L"STATIC", omsi::ui::i18n::tr_litw(L"Radio de tiles (Chebyshev):"), WS_CHILD | WS_VISIBLE, 12, 12, 320, 18, dlg,
                   nullptr, GetModuleHandleW(nullptr), nullptr);
     HWND lbl = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE, 12, 32, 320, 18, dlg, nullptr,
                                GetModuleHandleW(nullptr), nullptr);
@@ -474,7 +475,7 @@ bool run_editor_options_dialog(HWND owner, int& io_tile_radius, int& io_visual_r
     };
     update_lbl(pos);
 
-    CreateWindowW(L"STATIC", L"Radio visual .sco/.sli (m, 0 = sin límite):", WS_CHILD | WS_VISIBLE, 12, 90, 320,
+    CreateWindowW(L"STATIC", omsi::ui::i18n::tr_litw(L"Radio visual .sco/.sli (m, 0 = sin límite):"), WS_CHILD | WS_VISIBLE, 12, 90, 320,
                   18, dlg, nullptr, GetModuleHandleW(nullptr), nullptr);
     HWND vis_lbl = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE, 12, 110, 320, 18, dlg, nullptr,
                                  GetModuleHandleW(nullptr), nullptr);
@@ -493,9 +494,9 @@ bool run_editor_options_dialog(HWND owner, int& io_tile_radius, int& io_visual_r
     auto update_vis_lbl = [&](int p) {
         wchar_t buf[128]{};
         if (p <= 0)
-            swprintf_s(buf, L"Sin límite (carga todo lo streamado)");
+            swprintf_s(buf, omsi::ui::i18n::tr_litw(L"Sin límite (carga todo lo streamado)"));
         else
-            swprintf_s(buf, L"%d m — solo objetos .sco y splines .sli", pos_to_meters(p));
+            swprintf_s(buf, omsi::ui::i18n::tr_litw(L"%d m — solo objetos .sco y splines .sli"), pos_to_meters(p));
         SetWindowTextW(vis_lbl, buf);
     };
     update_vis_lbl(vis_pos);
@@ -515,7 +516,7 @@ bool run_editor_options_dialog(HWND owner, int& io_tile_radius, int& io_visual_r
     SendMessageW(union_track, TBM_SETPOS, TRUE, union_pos);
     auto update_union_lbl = [&](int p) {
         wchar_t buf[64]{};
-        swprintf_s(buf, L"%.1f %%  (bola de unión prev/next)", p * 0.5);
+        swprintf_s(buf, omsi::ui::i18n::tr_litw(L"%.1f %%  (bola de unión prev/next)"), p * 0.5);
         SetWindowTextW(union_lbl, buf);
     };
     update_union_lbl(union_pos);
@@ -535,13 +536,13 @@ bool run_editor_options_dialog(HWND owner, int& io_tile_radius, int& io_visual_r
     SendMessageW(grad_track, TBM_SETPOS, TRUE, grad_pos);
     auto update_grad_lbl = [&](int p) {
         wchar_t buf[64]{};
-        swprintf_s(buf, L"%.1f %%  (círculo de gradiente / centro)", p * 0.5);
+        swprintf_s(buf, omsi::ui::i18n::tr_litw(L"%.1f %%  (círculo de gradiente / centro)"), p * 0.5);
         SetWindowTextW(grad_lbl, buf);
     };
     update_grad_lbl(grad_pos);
 
     mk_action(dlg, kOkBar, L"OK", 12, H - 52, 90, 28);
-    mk_action(dlg, kCancelBar, L"Cancelar", 110, H - 52, 90, 28);
+    mk_action(dlg, kCancelBar, omsi::ui::i18n::tr_litw(L"Cancelar"), 110, H - 52, 90, 28);
     if (!pump_modal(owner, dlg, st)) {
         DestroyWindow(dlg);
         return false;

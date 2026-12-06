@@ -357,7 +357,7 @@
                 std::vector<std::string> head = {o.tree_texture, f3(o.tree_height), f3(o.tree_aspect)};
                 p.strings.insert(p.strings.begin(), head.begin(), head.end());
                 p.text_slot_count += 3;
-                std::vector<std::string> lab = {"Textura del arbol", "Altura (m)", "Proporcion ancho/alto"};
+                std::vector<std::string> lab = {omsi::ui::i18n::tr_lit("Textura del arbol"), omsi::ui::i18n::tr_lit("Altura (m)"), omsi::ui::i18n::tr_lit("Proporcion ancho/alto")};
                 for (const auto& l : p.string_labels) lab.push_back(l);
                 p.string_labels = std::move(lab);
                 p.tree_prefix = 3;
@@ -369,7 +369,7 @@
             if (!sco->script_files.empty()) tags += " [script]";
             if (!sco->lights.empty()) tags += " [light_enh]";
             if (sco->special == sco::ScoSpecial::TrafficLight) {
-                p.string_labels = {"Nr. Traffic Light"};
+                p.string_labels = {omsi::ui::i18n::tr_lit("Nr. Traffic Light")};
                 if (p.text_slot_count <= 0) p.text_slot_count = 1;
                 while (static_cast<int>(p.strings.size()) < p.text_slot_count) p.strings.emplace_back();
                 const std::int32_t vp = o.varparent_id != 0 ? o.varparent_id : p.varparent_id;
@@ -2522,20 +2522,20 @@
     std::function<void()> flush_terrain_for_save;
     auto begin_save_job = [&]() -> bool {
         if (view_only) {
-            panel.set_status("Modo solo visualización — guardar bloqueado");
+            panel.set_status(omsi::ui::i18n::tr_lit("Modo solo visualización — guardar bloqueado"));
             editor_log::event("VIEW_ONLY_BLOCK", "Ctrl+S / save");
             return false;
         }
         if (save_job_active) return false;
         if (!map::active_chrono_dirs().empty()) {
             // the tiles hold the chrono scenarios laid over the map: saving would write them into the base map
-            panel.set_status("Vista de crono activa: volvé a «Mapa base (sin cronos)» en Vista para guardar");
+            panel.set_status(omsi::ui::i18n::tr_lit("Vista de crono activa: volvé a «Mapa base (sin cronos)» en Vista para guardar"));
             return false;
         }
         if (omsi::coop::Session::get().role() == omsi::coop::Role::Guest) {
             // In a co-op room only the host writes the map: a guest's edits already live in the host's
             // editor (and stay there after the guest leaves, until the host saves or discards them).
-            panel.set_status("Sala cooperativa: solo el anfitrion guarda; tus cambios ya estan en su mapa");
+            panel.set_status(omsi::ui::i18n::tr_lit("Sala cooperativa: solo el anfitrion guarda; tus cambios ya estan en su mapa"));
             return false;
         }
         if (cfg.beamng) return bng_save_hook ? bng_save_hook() : false; // no OMSI tiles in BeamNG mode
@@ -2546,21 +2546,21 @@
                 save_job_queue.push_back(&tile);
         }
         if (save_job_queue.empty()) {
-            panel.set_status("Nada que guardar");
+            panel.set_status(omsi::ui::i18n::tr_lit("Nada que guardar"));
             return false;
         }
 #ifdef _WIN32
         const HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
         const int ans = MessageBoxW(
             owner,
-            L"¿Dónde guardar los .map?\n\n"
+            omsi::ui::i18n::tr_litw(L"¿Dónde guardar los .map?\n\n"
             L"Sí = mapa ORIGINAL (maps\\Nombre\\). Antes copia cada .map a .bak+fecha.\n"
             L"No = carpeta «Nombre cambios» (tenés que copiar a mano al mapa de OMSI).\n"
             L"Cancelar = no guardar nada.\n\n"
-            L"Siempre se escribe también en *_actual.",
-            L"Feditor — Guardar mapa", MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON1);
+            L"Siempre se escribe también en *_actual."),
+            omsi::ui::i18n::tr_litw(L"Feditor — Guardar mapa"), MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON1);
         if (ans == IDCANCEL) {
-            panel.set_status("Guardar cancelado");
+            panel.set_status(omsi::ui::i18n::tr_lit("Guardar cancelado"));
             save_job_queue.clear();
             return false;
         }
@@ -2574,7 +2574,7 @@
         save_live_dir = live_dir;
         const auto base_name = live_dir.empty() ? cfg.global.root.filename().string() : live_dir.filename().string();
         if (base_name.empty()) {
-            panel.set_status("No se pudo determinar nombre del mapa");
+            panel.set_status(omsi::ui::i18n::tr_lit("No se pudo determinar nombre del mapa"));
             save_job_queue.clear();
             return false;
         }
@@ -2587,7 +2587,7 @@
             std::error_code ec;
             std::filesystem::create_directories(save_cambios_dir, ec);
             if (ec) {
-                panel.set_status("Error creando carpeta de cambios");
+                panel.set_status(omsi::ui::i18n::tr_lit("Error creando carpeta de cambios"));
                 log::warn("save cambios mkdir failed: " + save_cambios_dir.string());
                 save_job_queue.clear();
                 return false;
@@ -2598,7 +2598,7 @@
         save_job_n = save_job_queue.size();
         const std::string dest_label = save_overwrite_original ? std::string("original + *_actual")
                                                                : save_cambios_dir.filename().string() + " + *_actual";
-        panel.set_status("Guardando " + std::to_string(save_job_n) + " .map (" + dest_label + ")...");
+        panel.set_status(omsi::ui::i18n::tr_lit("Guardando ") + std::to_string(save_job_n) + " .map (" + dest_label + ")...");
         editor_log::event("KEY_CTRL_S", std::string(save_overwrite_original ? "save_overwrite_start" : "save_cambios_start") +
                                             " n=" + std::to_string(save_job_n));
         return true;
@@ -2622,8 +2622,8 @@
             }
             flush_entrypoints_to_disk_if_dirty();
 
-            std::string msg = "Guardado *_actual (" + std::to_string(save_job_n) + " .map)";
-            if (save_overwrite_original) msg += " y originales (.bak previo)";
+            std::string msg = omsi::ui::i18n::tr_lit("Guardado *_actual (") + std::to_string(save_job_n) + " .map)";
+            if (save_overwrite_original) msg += omsi::ui::i18n::tr_lit(" y originales (.bak previo)");
             else if (!save_cambios_dir.empty()) msg += " y " + save_cambios_dir.string();
             if (omsi::tt::global_tt_man().loaded) msg += " + TTData";
             panel.set_status(msg);
@@ -2645,8 +2645,8 @@
             omsi::tt::global_tt_man().save();
             mirror_tt_to_destination();
         }
-        std::string msg = "Guardado *_actual (" + std::to_string(save_job_n) + " .map)";
-        if (save_overwrite_original) msg += " y originales (.bak previo)";
+        std::string msg = omsi::ui::i18n::tr_lit("Guardado *_actual (") + std::to_string(save_job_n) + " .map)";
+        if (save_overwrite_original) msg += omsi::ui::i18n::tr_lit(" y originales (.bak previo)");
         else if (!save_cambios_dir.empty()) msg += " y " + save_cambios_dir.string();
         if (omsi::tt::global_tt_man().loaded) msg += " + TTData";
         panel.set_status(msg);

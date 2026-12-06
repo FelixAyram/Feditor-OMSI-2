@@ -12,7 +12,7 @@
         shift_s_move_clear();
         refresh_editor_lists();
         if (!group_sel_obj.empty() || !group_sel_spl.empty())
-            panel.set_selection_text("Grupo: " + std::to_string(group_sel_obj.size()) + " obj, " +
+            panel.set_selection_text(omsi::ui::i18n::tr_lit("Grupo: ") + std::to_string(group_sel_obj.size()) + " obj, " +
                                      std::to_string(group_sel_spl.size()) + " spl");
         else
             panel.set_selection_text("(none)");
@@ -82,7 +82,7 @@
         if (seh != 0) {
             editor_log::event("UNDO_SEH", "code=0x" + std::to_string(static_cast<unsigned>(seh)));
             log::error("[undo] SEH trapped while applying snapshot code=" + std::to_string(static_cast<unsigned>(seh)));
-            panel.set_status("Undo/Redo fallo (recuperado) - guarda y revisa el log");
+            panel.set_status(omsi::ui::i18n::tr_lit("Undo/Redo fallo (recuperado) - guarda y revisa el log"));
             selected_spline = selected_object = -1;
             return false;
         }
@@ -195,7 +195,7 @@
         const CameraSnapshot prev = camera_undo_stack.back();
         camera_undo_stack.pop_back();
         apply_camera_snapshot(prev);
-        panel.set_status("Camara undo (Ctrl+Alt+Z)");
+        panel.set_status(omsi::ui::i18n::tr_lit("Camara undo (Ctrl+Alt+Z)"));
         return true;
     };
     auto redo_camera = [&]() -> bool {
@@ -204,7 +204,7 @@
         const CameraSnapshot next = camera_redo_stack.back();
         camera_redo_stack.pop_back();
         apply_camera_snapshot(next);
-        panel.set_status("Camara redo (Ctrl+Shift+Alt+Z)");
+        panel.set_status(omsi::ui::i18n::tr_lit("Camara redo (Ctrl+Shift+Alt+Z)"));
         return true;
     };
     auto shift_editor_snapshot_xy = [&](EditorSnapshot& snap, float dx, float dy) {
@@ -625,7 +625,7 @@
             const float yaw = 2.f * std::atan2(ep.rotation_quat.y, ep.rotation_quat.w) * (180.f / 3.14159265f);
             bus_moved = teleport_driven_bus(ex, ey, ez, yaw);
         }
-        panel.set_status("Entrypoint: " + label + (bus_moved ? " (con el bus)" : "") + (streaming ? " — cargando tiles…" : ""));
+        panel.set_status("Entrypoint: " + label + (bus_moved ? omsi::ui::i18n::tr_lit(" (con el bus)") : "") + (streaming ? omsi::ui::i18n::tr_lit(" — cargando tiles…") : ""));
     };
 
     // Catálogo: browser ImGui (docs/MAP_EDITOR_CATALOG_PICKER.md). Ultralight aún manda load_catalog_* por eventos.
@@ -678,11 +678,11 @@
                 sticky_sco_path = extra.back();
                 panel.remember_catalog_path(sticky_sco_path);
             }
-            panel.set_status(std::string("Catalog: +") + std::to_string(added) + " " + ext +
-                             (scan_truncated ? " (truncado)" : ""));
+            panel.set_status(std::string(omsi::ui::i18n::tr_lit("Catalog: +")) + std::to_string(added) + " " + ext +
+                             (scan_truncated ? omsi::ui::i18n::tr_lit(" (truncado)") : ""));
             log::info("editor catalog load added=" + std::to_string(added) + " ext=" + ext);
         } else if (!picked.empty()) {
-            panel.set_status("Catalog: ya en la lista");
+            panel.set_status(omsi::ui::i18n::tr_lit("Catalog: ya en la lista"));
         }
     };
 
@@ -691,7 +691,7 @@
     };
     auto on_catalog_dir_picked = [&](std::filesystem::path dir, const bool for_spline) {
         if (catalog_scan_job.busy.load()) {
-            panel.set_status("Escaneo en curso…");
+            panel.set_status(omsi::ui::i18n::tr_lit("Escaneo en curso…"));
             return;
         }
         const char* ext = for_spline ? ".sli" : ".sco";
@@ -703,7 +703,7 @@
             catalog_scan_job.dir = dir;
             catalog_scan_job.result = {};
         }
-        panel.set_status("Escaneando " + dir.filename().string() + " (fondo)…");
+        panel.set_status(omsi::ui::i18n::tr_lit("Escaneando ") + dir.filename().string() + omsi::ui::i18n::tr_lit(" (fondo)…"));
         log::info(std::string("editor catalog scan start async ext=") + ext + " dir=" + dir.string());
         std::thread([&, dir, for_spline, ext = std::string(ext)]() {
             auto scan = map::scan_catalog_files(dir, ext.c_str());
@@ -854,22 +854,22 @@
                 std::string err;
                 if (cev.edit_catalog_file) {
                     if (win32::shell_open_notepad(path, owner, &err))
-                        panel.set_status("Notepad: " + path.filename().string());
+                        panel.set_status(omsi::ui::i18n::tr_lit("Notepad: ") + path.filename().string());
                     else
-                        panel.set_status("Error Notepad: " + err);
+                        panel.set_status(omsi::ui::i18n::tr_lit("Error Notepad: ") + err);
                 } else if (win32::shell_open_folder_select_file(path, owner, &err))
-                    panel.set_status("Carpeta: " + path.parent_path().filename().string());
+                    panel.set_status(omsi::ui::i18n::tr_lit("Carpeta: ") + path.parent_path().filename().string());
                 else
-                    panel.set_status("Error carpeta: " + err);
+                    panel.set_status(omsi::ui::i18n::tr_lit("Error carpeta: ") + err);
             } else {
-                panel.set_status("Selecciona un .sco/.sli en Tipos o una instancia en el mapa");
+                panel.set_status(omsi::ui::i18n::tr_lit("Selecciona un .sco/.sli en Tipos o una instancia en el mapa"));
                 log::warn("editor catalog folder/edit: no path (Tipos o instancia)");
             }
         }
         if (cev.reload_catalog_file) {
             auto path = pick_catalog_path(cev);
             if (path.empty()) {
-                panel.set_status("Recargar: selecciona un .sco/.sli en Tipos");
+                panel.set_status(omsi::ui::i18n::tr_lit("Recargar: selecciona un .sco/.sli en Tipos"));
                 log::warn("editor reload: select a type in Tipos first");
             } else {
                 const auto ext = path.extension().string();
@@ -898,9 +898,9 @@
                         }
                     }
                     catalog_reload_q.pending_end_sync = n > 0;
-                    catalog_reload_q.status_label = "Recargado .sli x" + std::to_string(n);
+                    catalog_reload_q.status_label = omsi::ui::i18n::tr_lit("Recargado .sli x") + std::to_string(n);
                     log::info("editor reload .sli queued=" + std::to_string(n) + " " + path.filename().string());
-                    if (n == 0) panel.set_status("Recargado .sli x0");
+                    if (n == 0) panel.set_status(omsi::ui::i18n::tr_lit("Recargado .sli x0"));
                 } else if (ext == ".sco" || ext == ".SCO") {
                     sco::invalidate_sco_cache(path);
                     ui::invalidate_catalog_thumb_cache(path);
@@ -927,9 +927,9 @@
                         }
                     }
                     catalog_reload_q.pending_end_sync = n > 0;
-                    catalog_reload_q.status_label = "Recargado .sco x" + std::to_string(n);
+                    catalog_reload_q.status_label = omsi::ui::i18n::tr_lit("Recargado .sco x") + std::to_string(n);
                     log::info("editor reload .sco queued=" + std::to_string(n) + " " + path.filename().string());
-                    if (n == 0) panel.set_status("Recargado .sco x0");
+                    if (n == 0) panel.set_status(omsi::ui::i18n::tr_lit("Recargado .sco x0"));
                 }
             }
         }

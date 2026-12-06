@@ -96,10 +96,10 @@ void draw_paths_subtab(EditorSidePanel& panel, PathEditorState& pe) {
         if (ImGui::Button(on ? "AA: ON##paa" : "AA autofill##paa")) pe.req_aa_toggle = true;
         if (on) ImGui::PopStyleColor(2);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Une paths solo (tambien con doble A en el 3D).\n"
+            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Une paths solo (tambien con doble A en el 3D).\n"
                               "1) clic en el extremo de un path (de donde sale)\n"
                               "2) clic en otro extremo o en el suelo: el path nuevo llega ahi\n"
-                              "Despues sigue encadenando desde el final del nuevo. Esc o AA: terminar.");
+                              "Despues sigue encadenando desde el final del nuevo. Esc o AA: terminar."));
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(pe.selected.empty() && !has_sel);
@@ -113,9 +113,9 @@ void draw_paths_subtab(EditorSidePanel& panel, PathEditorState& pe) {
     ImGui::TextDisabled("%d%s", count, pe.dirty ? " *" : "");
     if (pe.aa_mode) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.98f, 0.55f, 0.85f, 1.f));
-        ImGui::TextWrapped("%s", !pe.aa_a.valid ? "AA: 1) clic en el extremo de salida (bolita rosa al pasar el mouse)"
-                                                : "AA: 2) clic en otro extremo o en el suelo donde termina el path. "
-                                                  "Esc / AA: terminar");
+        ImGui::TextWrapped("%s", !pe.aa_a.valid ? omsi::ui::i18n::tr_lit("AA: 1) clic en el extremo de salida (bolita rosa al pasar el mouse)")
+                                                : omsi::ui::i18n::tr_lit("AA: 2) clic en otro extremo o en el suelo donde termina el path. "
+                                                  "Esc / AA: terminar"));
         ImGui::PopStyleColor();
     }
 
@@ -351,9 +351,9 @@ void draw_props_subtab(EditorSidePanel& panel, PathEditorState& pe) {
         else if (s_rt == 1) rp = sco::ScoRenderPriority::Surface;
         else if (s_rt == 2) rp = sco::ScoRenderPriority::OnSurface;
         if (sco::rewrite_sco_header(pe.sco_path, s_name, s_complexity, rp, s_abs, s_only, s_nocol, s_fixed, s_lm)) {
-            panel.set_status(i18n::tr("props.saved", "Props .sco guardadas"));
+            panel.set_status(i18n::tr("props.saved", omsi::ui::i18n::tr_lit("Props .sco guardadas")));
         } else {
-            panel.set_status(i18n::tr("props.save_failed", "No se pudo guardar props .sco"));
+            panel.set_status(i18n::tr("props.save_failed", omsi::ui::i18n::tr_lit("No se pudo guardar props .sco")));
         }
     }
 }
@@ -374,7 +374,7 @@ void draw_tex_subtab(EditorSidePanel& panel, PathEditorState& pe) {
 void draw_path_editor_tab(EditorSidePanel& panel) {
     PathEditorState* pe = panel.path_editor();
     if (!pe || !pe->active) {
-        ImGui::TextDisabled("%s", i18n::tr("paths.no_editor", "Sin editor de paths activo"));
+        ImGui::TextDisabled("%s", i18n::tr("paths.no_editor", omsi::ui::i18n::tr_lit("Sin editor de paths activo")));
         return;
     }
     ImGui::Text("%s  %s%s", i18n::tr("paths.title"), pe->sco_path.filename().string().c_str(),

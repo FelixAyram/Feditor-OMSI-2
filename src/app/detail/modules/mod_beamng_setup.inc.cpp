@@ -986,7 +986,7 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
     camera.sync_fly_from_orbit();
     panel.set_status(
         std::string("BeamNG.drive: ") + cfg.beamng->info.name + " - " + std::to_string(n_static) +
-        " objetos | Vuelo: RMB mirar, WASD mover, Q/E bajar/subir, Shift x4, Alt+LMB orbitar, F11 salir, F8 seguir superficie");
+        omsi::ui::i18n::tr_lit(" objetos | Vuelo: RMB mirar, WASD mover, Q/E bajar/subir, Shift x4, Alt+LMB orbitar, F11 salir, F8 seguir superficie"));
     // The dock / "lista de instancias" / catalogo were built in setup_03, i.e. BEFORE this module appended the
     // TSStatic + Prefab objects to edit_objects. Without this the lists stayed empty in BeamNG mode (they only
     // refreshed on edit events). `vfs:` paths count as present (see path_missing in setup_03).
@@ -1057,8 +1057,8 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
 
     bng_ui_status = [&]() -> std::string {
         if (!bng_rt) return {};
-        return "Visibles: " + std::to_string(bng_rt->spawned.size()) + "  Forest: " + std::to_string(bng_rt->forest_spawned.size()) +
-               "  Modelos: " + std::to_string(bng_rt->uploaded_shapes) +
+        return omsi::ui::i18n::tr_lit("Visibles: ") + std::to_string(bng_rt->spawned.size()) + "  Forest: " + std::to_string(bng_rt->forest_spawned.size()) +
+               omsi::ui::i18n::tr_lit("  Modelos: ") + std::to_string(bng_rt->uploaded_shapes) +
                (bng_rt->pool->pending() ? "  (cargando " + std::to_string(bng_rt->pool->pending()) + ")" : std::string());
     };
 
@@ -1075,11 +1075,11 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
         int preset = -1;
         for (int i = 0; i < 5; ++i)
             if (R.q_mesh == kPresetMesh[i] && R.q_texture == kPresetTex[i] && R.q_shadows == kPresetShadow[i]) preset = i;
-        ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.45f, 1.f), "Calidad grafica (presets de BeamNG.drive)");
+        ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.45f, 1.f), omsi::ui::i18n::tr_lit("Calidad grafica (presets de BeamNG.drive)"));
         ImGui::Separator();
         bool changed = false;
         ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::BeginCombo("##bng_preset", preset >= 0 ? kPresets[preset] : "Custom")) {
+        if (ImGui::BeginCombo("##bng_preset", preset >= 0 ? kPresets[preset] : omsi::ui::i18n::tr_lit("Custom"))) {
             for (int i = 0; i < 5; ++i)
                 if (ImGui::Selectable(kPresets[i], preset == i)) {
                     R.q_mesh = kPresetMesh[i];
@@ -1089,27 +1089,27 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
                 }
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Mismos presets que Opciones > Graficos del juego. Tocar un ajuste pasa a Custom.");
-        changed |= ImGui::Combo("Mallas / LOD", &R.q_mesh, kMesh, 5);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Mismos presets que Opciones > Graficos del juego. Tocar un ajuste pasa a Custom."));
+        changed |= ImGui::Combo(omsi::ui::i18n::tr_lit("Mallas / LOD"), &R.q_mesh, kMesh, 5);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("$pref::TS::detailAdjust 0.5 / 0.75 / 1 / 1.5 / 2 (cuando cambia de LOD cada modelo)\n"
                               "$pref::Terrain::lodScale 2 / 1.5 / 1 / 0.75 / 0.75 (detalle del terreno)");
-        changed |= ImGui::Combo("Texturas", &R.q_texture, kTex, 4);
+        changed |= ImGui::Combo(omsi::ui::i18n::tr_lit("Texturas"), &R.q_texture, kTex, 4);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("$pref::Video::textureReductionLevel 2 / 1 / 0 / 0: mips que se saltean (menos VRAM).\n"
-                              "Se aplica a las texturas que se cargan de ahora en adelante.");
-        changed |= ImGui::Combo("Sombras", &R.q_shadows, kShadow, 4);
+            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("$pref::Video::textureReductionLevel 2 / 1 / 0 / 0: mips que se saltean (menos VRAM).\n"
+                              "Se aplica a las texturas que se cargan de ahora en adelante."));
+        changed |= ImGui::Combo(omsi::ui::i18n::tr_lit("Sombras"), &R.q_shadows, kShadow, 4);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("$pref::Shadows::textureScalar 0.5 / 1 / 2 sobre texSize 1024 del ScatterSky.");
         ImGui::Separator();
         float rad = R.radius;
         ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::SliderFloat("##bng_rad", &rad, 200.f, 8000.f, "radio de carga %.0f m")) {
+        if (ImGui::SliderFloat("##bng_rad", &rad, 200.f, 8000.f, omsi::ui::i18n::tr_lit("radio de carga %.0f m"))) {
             R.radius = rad;
             R.s->load_radius = rad;
         }
         if (ImGui::IsItemDeactivatedAfterEdit()) changed = true;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Modelos, forest y carreteras dentro de este radio alrededor de la camara.");
-        if (ImGui::Button("Importar mis ajustes del juego", ImVec2(-FLT_MIN, 0.f))) {
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Modelos, forest y carreteras dentro de este radio alrededor de la camara."));
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("Importar mis ajustes del juego"), ImVec2(-FLT_MIN, 0.f))) {
             // <userfolder>/settings/settings.json: GraphicMeshQuality / GraphicTextureQuality / GraphicShadowsQuality
             const auto path = R.s->user_folder / "settings" / "settings.json";
             std::ifstream f(path, std::ios::binary);
@@ -1128,9 +1128,9 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
                 R.q_texture = (std::min)(3, lvl_of(j.get("GraphicTextureQuality").as_string(), 2));
                 R.q_shadows = (std::min)(3, lvl_of(j.get("GraphicShadowsQuality").as_string(), 2));
                 changed = true;
-                panel.set_status("Calidad importada de " + path.string());
+                panel.set_status(omsi::ui::i18n::tr_lit("Calidad importada de ") + path.string());
             } else {
-                panel.set_status("No se pudo leer " + path.string());
+                panel.set_status(omsi::ui::i18n::tr_lit("No se pudo leer ") + path.string());
             }
         }
         if (changed) bng_apply_quality(true);
@@ -1146,7 +1146,7 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
         // Camera shortcuts: spawn and "fit the loaded objects" (same maths as the road tab: 1.6 x radius).
         {
             const float half = ImGui::GetContentRegionAvail().x * 0.5f - 4.f;
-            if (ImGui::Button("Ir al spawn", ImVec2(half, 0.f))) {
+            if (ImGui::Button(omsi::ui::i18n::tr_lit("Ir al spawn"), ImVec2(half, 0.f))) {
                 camera.target_x = cfg.beamng->spawn_pos[0];
                 camera.target_y = cfg.beamng->spawn_pos[1];
                 camera.target_z = cfg.beamng->spawn_pos[2];
@@ -1154,11 +1154,11 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
                 camera.radius = 140.f;
                 camera.phi = 0.55f;
                 camera.theta = -cfg.beamng->spawn_heading - 1.5707963f;
-                panel.set_status("BeamNG: camara al spawn");
+                panel.set_status(omsi::ui::i18n::tr_lit("BeamNG: camara al spawn"));
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pone la camara en el SpawnSphere del nivel (radio 140 m).");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Pone la camara en el SpawnSphere del nivel (radio 140 m)."));
             ImGui::SameLine(0.f, 8.f);
-            if (ImGui::Button("Centrar en objetos cargados", ImVec2(-FLT_MIN, 0.f))) {
+            if (ImGui::Button(omsi::ui::i18n::tr_lit("Centrar en objetos cargados"), ImVec2(-FLT_MIN, 0.f))) {
                 double sx = 0.0, sy = 0.0, sz = 0.0;
                 std::size_t n = 0;
                 float max_r = 1.f;
@@ -1171,24 +1171,24 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
                     ++n;
                 }
                 if (n == 0) {
-                    panel.set_status("BeamNG: no hay objetos cargados en el radio de la camara");
+                    panel.set_status(omsi::ui::i18n::tr_lit("BeamNG: no hay objetos cargados en el radio de la camara"));
                 } else {
                     camera.target_x = static_cast<float>(sx / static_cast<double>(n));
                     camera.target_y = static_cast<float>(sy / static_cast<double>(n));
                     camera.target_z = static_cast<float>(sz / static_cast<double>(n));
                     camera.ground_z = camera.target_z;
                     camera.radius = (std::clamp)(max_r * 1.6f, 30.f, 600.f);
-                    panel.set_status("BeamNG: camara centrada en " + std::to_string(n) + " objetos cargados");
+                    panel.set_status(omsi::ui::i18n::tr_lit("BeamNG: camara centrada en ") + std::to_string(n) + omsi::ui::i18n::tr_lit(" objetos cargados"));
                 }
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Media de las posiciones de los objetos visibles, radio 1.6 x el mayor radio (30..600 m).");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Media de las posiciones de los objetos visibles, radio 1.6 x el mayor radio (30..600 m)."));
             bool gf = camera.ground_follow;
-            if (ImGui::Checkbox("Seguir superficie", &gf)) {
+            if (ImGui::Checkbox(omsi::ui::i18n::tr_lit("Seguir superficie"), &gf)) {
                 camera.ground_follow = gf;
-                panel.set_status(gf ? "BeamNG: la camara sigue la superficie (F8)" : "BeamNG: la camara no sigue la superficie (F8)");
+                panel.set_status(gf ? omsi::ui::i18n::tr_lit("BeamNG: la camara sigue la superficie (F8)") : omsi::ui::i18n::tr_lit("BeamNG: la camara no sigue la superficie (F8)"));
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("La camara se apoya en el primer mesh u objeto bajo ella (no en el heightfield).\nF8 lo alterna en modo BeamNG.");
+                ImGui::SetTooltip(omsi::ui::i18n::tr_lit("La camara se apoya en el primer mesh u objeto bajo ella (no en el heightfield).\nF8 lo alterna en modo BeamNG."));
             ImGui::Separator();
         }
         // ── Forest instance selected in the viewport (Root D): pose / scale / delete on Level::forest ────
@@ -1217,7 +1217,7 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
                 touched = true;
             }
             ImGui::SetNextItemWidth(-90.f);
-            if (ImGui::DragFloat("escala", &fi.scale, 0.01f, 0.05f, 20.f, "%.3f")) touched = true;
+            if (ImGui::DragFloat(omsi::ui::i18n::tr_lit("escala"), &fi.scale, 0.01f, 0.05f, 20.f, "%.3f")) touched = true;
             if (touched) {
                 if (auto it = R.forest_chunk.find(static_cast<std::uint32_t>(R.sel_forest)); it != R.forest_chunk.end() && ty) {
                     if (auto sg = R.shapes.find(ty->shape_file); sg != R.shapes.end() && sg->second.ready()) {
@@ -1229,7 +1229,7 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
                 }
                 mark_forest_dirty();
             }
-            if (ImGui::Button("Borrar instancia", ImVec2(-FLT_MIN, 0.f))) {
+            if (ImGui::Button(omsi::ui::i18n::tr_lit("Borrar instancia"), ImVec2(-FLT_MIN, 0.f))) {
                 fi.deleted = true;
                 if (auto it = R.forest_chunk.find(static_cast<std::uint32_t>(R.sel_forest)); it != R.forest_chunk.end()) {
                     bng_hide_inst(it->second);
@@ -1238,7 +1238,7 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
                 R.forest_spawned.erase(static_cast<std::uint32_t>(R.sel_forest));
                 mark_forest_dirty();
                 if (bng_select_forest_hook) bng_select_forest_hook(-1);
-                panel.set_status("Forest: instancia borrada (se guarda con Ctrl+S)");
+                panel.set_status(omsi::ui::i18n::tr_lit("Forest: instancia borrada (se guarda con Ctrl+S)"));
             }
             ImGui::Separator();
         }
@@ -1257,16 +1257,16 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
                 if ((k >> 48) == static_cast<std::uint64_t>(R.sel_gc) && c.visible &&
                     c.chunk != static_cast<std::size_t>(-1))
                     ++cells;
-            ImGui::Text("celda (%d,%d)  %s celdas visibles", gx, gy, std::to_string(cells).c_str());
-            ImGui::Text("densidad %.2f/m2  radio %.0f m  %s tipos", static_cast<double>(gc.density),
+            ImGui::Text(omsi::ui::i18n::tr_lit("celda (%d,%d)  %s celdas visibles"), gx, gy, std::to_string(cells).c_str());
+            ImGui::Text(omsi::ui::i18n::tr_lit("densidad %.2f/m2  radio %.0f m  %s tipos"), static_cast<double>(gc.density),
                         static_cast<double>(gc.radius), std::to_string(gc.types.size()).c_str());
-            if (ImGui::Button("Deseleccionar GroundCover", ImVec2(-FLT_MIN, 0.f)) && bng_select_groundcover_hook)
+            if (ImGui::Button(omsi::ui::i18n::tr_lit("Deseleccionar GroundCover"), ImVec2(-FLT_MIN, 0.f)) && bng_select_groundcover_hook)
                 bng_select_groundcover_hook(-1, 0);
             ImGui::Separator();
         }
         static char filter[128]{};
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::InputTextWithHint("##bng_scene_filter", "Buscar por nombre, clase o modelo...", filter, sizeof(filter));
+        ImGui::InputTextWithHint("##bng_scene_filter", omsi::ui::i18n::tr_lit("Buscar por nombre, clase o modelo..."), filter, sizeof(filter));
         // [PERF] Scene tab cache: the lowercase filter, the flat hit list and the per-group item vectors are
         // rebuilt only when the filter text or the level objects change (cheap per-frame signature counter),
         // instead of building a lowercase haystack for every object / every group on every frame.
@@ -1578,11 +1578,11 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
             panel.set_selection_text(r.label); // roads / decals: no edit object, just centre + selection text
             center_row(r);
         };
-        ImGui::SeparatorText("Instancias del nivel");
-        ImGui::TextDisabled("%u TSStatic (%zu filas) - %u prefabs - %u carreteras/rios - %zu inst. Forest - %zu decals - %zu tipos de pasto",
+        ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Instancias del nivel"));
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("%u TSStatic (%zu filas) - %u prefabs - %u carreteras/rios - %zu inst. Forest - %zu decals - %zu tipos de pasto"),
                             s_n_static, s_inst_rows.size(), s_n_prefab, s_n_road, static_cast<std::size_t>(s_n_forest),
                             static_cast<std::size_t>(s_n_decal), R.ground_covers.size());
-        ImGui::TextDisabled("%zu visibles con el filtro", s_inst_hits.size());
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("%zu visibles con el filtro"), s_inst_hits.size());
         if (ImGui::BeginChild("##bng_inst_list", ImVec2(0.f, 210.f), ImGuiChildFlags_Borders)) {
             ImGuiListClipper clip;
             clip.Begin(static_cast<int>(s_inst_hits.size()));
@@ -1596,16 +1596,16 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
                     else if (row.kind == kRowDecal) lab += "  (" + std::to_string(row.count) + " decals)";
                     else if (row.kind == kRowGround) {
                         const std::size_t gi = static_cast<std::size_t>(row.index);
-                        lab += "  (" + std::to_string(gi < gc_live.size() ? gc_live[gi] : 0u) + " celdas de 32 m)";
+                        lab += "  (" + std::to_string(gi < gc_live.size() ? gc_live[gi] : 0u) + omsi::ui::i18n::tr_lit(" celdas de 32 m)");
                     }
                     ImGui::PushID(0x4200 + idx);
-                    const float bw = ImGui::CalcTextSize("Centrar").x + ImGui::GetStyle().FramePadding.x * 2.f;
+                    const float bw = ImGui::CalcTextSize(omsi::ui::i18n::tr_lit("Centrar")).x + ImGui::GetStyle().FramePadding.x * 2.f;
                     if (ImGui::Selectable(lab.c_str(), row_selected(row), ImGuiSelectableFlags_AllowOverlap,
                                           ImVec2((std::max)(40.f, ImGui::GetContentRegionAvail().x - bw - 8.f), 0.f)))
                         select_row(row);
                     ImGui::SameLine();
-                    if (ImGui::SmallButton("Centrar")) center_row(row);
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Mueve la camara al centro de esta fila (sin cambiar la seleccion)");
+                    if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("Centrar"))) center_row(row);
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Mueve la camara al centro de esta fila (sin cambiar la seleccion)"));
                     ImGui::PopID();
                 }
         }
@@ -1621,7 +1621,7 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
                 s_scene_hits_valid = true;
             }
             const auto& hits = s_scene_hits;
-            ImGui::TextDisabled("%zu resultados", hits.size());
+            ImGui::TextDisabled(omsi::ui::i18n::tr_lit("%zu resultados"), hits.size());
             ImGuiListClipper clip;
             clip.Begin(static_cast<int>(hits.size()));
             while (clip.Step())
@@ -1709,7 +1709,7 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
         R.roads_tab_open = true;
         static char filter[96]{};
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::InputTextWithHint("##road_filter", "Buscar carretera (nombre, material, grupo)...", filter, sizeof(filter));
+        ImGui::InputTextWithHint("##road_filter", omsi::ui::i18n::tr_lit("Buscar carretera (nombre, material, grupo)..."), filter, sizeof(filter));
         std::string f = filter;
         for (auto& c : f) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         auto label = [&](int ri) {
@@ -1730,7 +1730,7 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
             }
             rows.push_back(i);
         }
-        ImGui::TextDisabled("%zu carreteras / rios", rows.size());
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("%zu carreteras / rios"), rows.size());
         if (ImGui::BeginChild("##road_list", ImVec2(0.f, 170.f), ImGuiChildFlags_Borders)) {
             ImGuiListClipper clip;
             clip.Begin(static_cast<int>(rows.size()));
@@ -1755,7 +1755,7 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
         }
         ImGui::EndChild();
         if (R.sel_ribbon < 0 || R.sel_ribbon >= static_cast<int>(R.ribbons.size())) {
-            ImGui::TextDisabled("Elegi una carretera para editarla. Sus nodos se ven en el 3D.");
+            ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Elegi una carretera para editarla. Sus nodos se ven en el 3D."));
             return;
         }
         auto& rb = R.ribbons[static_cast<std::size_t>(R.sel_ribbon)];
@@ -1802,14 +1802,14 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
         // nodes
         if (!so.raw.find("nodes")) return;
         auto& nodes = *so.raw.find("nodes");
-        ImGui::SeparatorText("Nodos (x, y, z, ancho)");
-        if (ImGui::Button("Ensanchar +10%")) {
+        ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Nodos (x, y, z, ancho)"));
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("Ensanchar +10%"))) {
             for (auto& n : nodes.items())
                 if (n.is_array() && n.size() > 3) n.at(3) = bng::JsonValue::make_number(n[3].as_number() * 1.1);
             rebuild = true;
         }
         ImGui::SameLine();
-        if (ImGui::Button("Angostar -10%")) {
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("Angostar -10%"))) {
             for (auto& n : nodes.items())
                 if (n.is_array() && n.size() > 3) n.at(3) = bng::JsonValue::make_number(n[3].as_number() / 1.1);
             rebuild = true;
@@ -1820,7 +1820,7 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
             ImGui::TableSetupColumn("x");
             ImGui::TableSetupColumn("y");
             ImGui::TableSetupColumn("z");
-            ImGui::TableSetupColumn("ancho");
+            ImGui::TableSetupColumn(omsi::ui::i18n::tr_lit("ancho"));
             ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 44.f);
             ImGui::TableHeadersRow();
             int erase = -1, insert_after = -1;
@@ -1849,7 +1849,7 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
                 }
                 ImGui::TableNextColumn();
                 if (ImGui::SmallButton("+")) insert_after = i;
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Insertar un nodo despues de este (punto medio)");
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Insertar un nodo despues de este (punto medio)"));
                 ImGui::SameLine(0, 2);
                 if (ImGui::SmallButton("x")) erase = i;
                 ImGui::PopID();
@@ -1872,7 +1872,7 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
         if (rebuild) {
             so.dirty = true;
             bng_rebuild_ribbon(R.sel_ribbon);
-            panel.set_status("Carretera regenerada (se guarda con Ctrl+S)");
+            panel.set_status(omsi::ui::i18n::tr_lit("Carretera regenerada (se guarda con Ctrl+S)"));
         }
     };
 
@@ -2311,10 +2311,10 @@ bng_save_hook = [&]() -> bool {
     const bool ter_ok = !bng_ter.modified || bng_ter_save(false);
     const bool veg_ok = !bng_veg.modified || bng_veg_save(false);
     std::string msg;
-    if (!res.ok) msg = "Escena: " + res.error;
-    else if (res.written.empty()) msg = "Escena: sin cambios";
+    if (!res.ok) msg = omsi::ui::i18n::tr_lit("Escena: ") + res.error;
+    else if (res.written.empty()) msg = omsi::ui::i18n::tr_lit("Escena: sin cambios");
     else
-        msg = "Escena guardada: " + std::to_string(res.written.size()) + " archivo(s), " + std::to_string(res.changed) +
+        msg = omsi::ui::i18n::tr_lit("Escena guardada: ") + std::to_string(res.written.size()) + omsi::ui::i18n::tr_lit(" archivo(s), ") + std::to_string(res.changed) +
               " cambiados, " + std::to_string(added) + " nuevos, " + std::to_string(removed) +
               " borrados -> " + root.string();
     if (!ter_ok) msg += " | terreno: error";

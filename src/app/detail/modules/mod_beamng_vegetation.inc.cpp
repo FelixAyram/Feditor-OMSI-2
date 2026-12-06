@@ -264,7 +264,7 @@ auto bng_veg_save = [&](bool report) -> bool {
     auto& L = *bng_rt->s->level;
     auto fail = [&](const std::string& why) {
         bng_veg.status = "guardado: " + why;
-        if (report) panel.set_status("Vegetacion: " + why);
+        if (report) panel.set_status(omsi::ui::i18n::tr_lit("Vegetacion: ") + why);
         log::warn("beamng vegetation save: " + why);
         return false;
     };
@@ -324,24 +324,24 @@ auto bng_veg_save = [&](bool report) -> bool {
         if (const auto t = bng_rt->s->vfs->read_text(f)) rows = bng::json_parse_lines(*t).size();
         if (rows == 0) continue;
         const std::filesystem::path dest = root / "forest" / std::filesystem::path(f).filename();
-        if (!write_file(dest, cursor, cursor + rows)) return fail("no se pudo escribir " + dest.string());
+        if (!write_file(dest, cursor, cursor + rows)) return fail(omsi::ui::i18n::tr_lit("no se pudo escribir ") + dest.string());
         cursor += rows;
     }
     // Instances the editor added after the ones that came from disk.
     const std::size_t first_new = (std::min)(cursor == 0 ? bng_veg_loaded : cursor, L.forest.size());
     if (L.forest.size() > first_new) {
         const std::filesystem::path dest = root / "forest" / "vegetation_edit.forest4.json";
-        if (!write_file(dest, first_new, L.forest.size())) return fail("no se pudo escribir " + dest.string());
+        if (!write_file(dest, first_new, L.forest.size())) return fail(omsi::ui::i18n::tr_lit("no se pudo escribir ") + dest.string());
     }
     bng_veg.saved_path = (root / "forest").string();
     bng_veg.modified = false;
     const std::string folder = L.info.dir + "/forest/";
     if (std::find(L.forest_files_dirty.begin(), L.forest_files_dirty.end(), folder) == L.forest_files_dirty.end())
         L.forest_files_dirty.push_back(folder);
-    bng_veg.status = "guardado en " + bng_veg.saved_path;
+    bng_veg.status = omsi::ui::i18n::tr_lit("guardado en ") + bng_veg.saved_path;
     if (report)
-        panel.set_status("Vegetacion guardada: " + bng_veg.saved_path +
-                         " (arboles " + std::to_string(cursor) + " + nuevos " +
+        panel.set_status(omsi::ui::i18n::tr_lit("Vegetacion guardada: ") + bng_veg.saved_path +
+                         omsi::ui::i18n::tr_lit(" (arboles ") + std::to_string(cursor) + omsi::ui::i18n::tr_lit(" + nuevos ") +
                          std::to_string(L.forest.size() - first_new) + ")");
     log::info("beamng vegetation saved: " + bng_veg.saved_path);
     return true;
@@ -353,7 +353,7 @@ auto bng_veg_apply_transform = [&]() {
     auto& L = *bng_rt->s->level;
     if (bng_veg.sel.empty()) return;
     BngVegEdit::Batch b;
-    b.what = "mover/rotar/escalar";
+    b.what = omsi::ui::i18n::tr_lit("mover/rotar/escalar");
     b.size_before = b.size_after = L.forest.size();
     double cx_s = 0.0, cy_s = 0.0;
     for (const auto i : bng_veg.sel) {
@@ -389,7 +389,7 @@ auto bng_veg_apply_transform = [&]() {
         bng_veg_refresh(i);
     }
     bng_veg_push_batch(b);
-    bng_veg.status = "seleccion transformada (" + std::to_string(bng_veg.sel.size()) + ")";
+    bng_veg.status = omsi::ui::i18n::tr_lit("seleccion transformada (") + std::to_string(bng_veg.sel.size()) + ")";
     if (bng_select_forest_hook) bng_select_forest_hook(bng_veg.sel_primary >= 0 ? bng_veg.sel_primary : -1);
 };
 
@@ -398,27 +398,27 @@ bng_ui_vegetation_tab = [&]() {
     if (!bng_rt) return;
     auto& L = *bng_rt->s->level;
     auto& st = bng_veg;
-    ImGui::TextColored(ImVec4(0.60f, 0.90f, 0.55f, 1.f), "Vegetacion: arboles del forest y pasto del GroundCover");
+    ImGui::TextColored(ImVec4(0.60f, 0.90f, 0.55f, 1.f), omsi::ui::i18n::tr_lit("Vegetacion: arboles del forest y pasto del GroundCover"));
     ImGui::Separator();
-    ImGui::Text("instancias %u  |  tipos %u  |  pasto %u", static_cast<unsigned>(L.forest.size()),
+    ImGui::Text(omsi::ui::i18n::tr_lit("instancias %u  |  tipos %u  |  pasto %u"), static_cast<unsigned>(L.forest.size()),
                 static_cast<unsigned>(L.forest_types.size()), static_cast<unsigned>(bng_rt->ground_covers.size()));
-    ImGui::Text("seleccionadas: %u", static_cast<unsigned>(st.sel.size()));
+    ImGui::Text(omsi::ui::i18n::tr_lit("seleccionadas: %u"), static_cast<unsigned>(st.sel.size()));
     if (view_only) {
-        ImGui::TextDisabled("Sesion en modo solo lectura (view_only): no se puede editar.");
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Sesion en modo solo lectura (view_only): no se puede editar."));
         return;
     }
-    static const char* kModes[] = {"Seleccionar", "Pintar arboles", "Borrar", "Mover/Rotar/Escalar",
-                                   "Pintar pasto"};
+    const char* kModes[] = {omsi::ui::i18n::tr_lit("Seleccionar"), omsi::ui::i18n::tr_lit("Pintar arboles"), omsi::ui::i18n::tr_lit("Borrar"), omsi::ui::i18n::tr_lit("Mover/Rotar/Escalar"),
+                                   omsi::ui::i18n::tr_lit("Pintar pasto")};
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::Combo("##bng_veg_mode", &st.mode, kModes, 5)) {
         bng_veg_owns_lmb = false;
-        st.status = std::string("modo: ") + kModes[st.mode];
+        st.status = std::string(omsi::ui::i18n::tr_lit("modo: ")) + kModes[st.mode];
     }
     ImGui::Separator();
     if (st.mode == 0 || st.mode == 3) {
-        ImGui::TextWrapped("Seleccionar: click en un arbol, arrastrar para caja, Shift anade y Ctrl quita.");
+        ImGui::TextWrapped(omsi::ui::i18n::tr_lit("Seleccionar: click en un arbol, arrastrar para caja, Shift anade y Ctrl quita."));
         const float half = (ImGui::GetContentRegionAvail().x - 4.f) * 0.5f;
-        if (ImGui::Button("Todo##veg_selall", ImVec2(half, 0.f))) {
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("Todo##veg_selall"), ImVec2(half, 0.f))) {
             st.sel.clear();
             for (std::uint32_t i = 0; i < L.forest.size(); ++i)
                 if (!L.forest[i].deleted) st.sel.push_back(i);
@@ -426,7 +426,7 @@ bng_ui_vegetation_tab = [&]() {
             if (bng_select_forest_hook) bng_select_forest_hook(st.sel_primary);
         }
         ImGui::SameLine();
-        if (ImGui::Button("Nada##veg_selnone", ImVec2(half, 0.f))) {
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("Nada##veg_selnone"), ImVec2(half, 0.f))) {
             st.sel.clear();
             st.sel_primary = -1;
             if (bng_select_forest_hook) bng_select_forest_hook(-1);
@@ -434,49 +434,49 @@ bng_ui_vegetation_tab = [&]() {
         if (st.mode == 3) {
             ImGui::Separator();
             ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::DragFloat("##veg_mx", &st.move_x, 0.05f, -5000.f, 5000.f, "mover X %.2f m");
+            ImGui::DragFloat("##veg_mx", &st.move_x, 0.05f, -5000.f, 5000.f, omsi::ui::i18n::tr_lit("mover X %.2f m"));
             ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::DragFloat("##veg_my", &st.move_y, 0.05f, -5000.f, 5000.f, "mover Y %.2f m");
+            ImGui::DragFloat("##veg_my", &st.move_y, 0.05f, -5000.f, 5000.f, omsi::ui::i18n::tr_lit("mover Y %.2f m"));
             ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::DragFloat("##veg_mz", &st.move_z, 0.05f, -500.f, 500.f, "mover Z %.2f m");
+            ImGui::DragFloat("##veg_mz", &st.move_z, 0.05f, -500.f, 500.f, omsi::ui::i18n::tr_lit("mover Z %.2f m"));
             ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::DragFloat("##veg_rz", &st.rot_z, 0.25f, -360.f, 360.f, "rotar (Z) %.2f deg");
+            ImGui::DragFloat("##veg_rz", &st.rot_z, 0.25f, -360.f, 360.f, omsi::ui::i18n::tr_lit("rotar (Z) %.2f deg"));
             ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::DragFloat("##veg_sm", &st.scale_mul, 0.005f, 0.05f, 5.f, "escalar x%.3f");
+            ImGui::DragFloat("##veg_sm", &st.scale_mul, 0.005f, 0.05f, 5.f, omsi::ui::i18n::tr_lit("escalar x%.3f"));
             ImGui::BeginDisabled(st.sel.empty());
-            if (ImGui::Button("Aplicar a la seleccion", ImVec2(-FLT_MIN, 0.f))) {
+            if (ImGui::Button(omsi::ui::i18n::tr_lit("Aplicar a la seleccion"), ImVec2(-FLT_MIN, 0.f))) {
                 bng_veg_apply_transform();
                 st.move_x = st.move_y = st.move_z = st.rot_z = 0.f;
                 st.scale_mul = 1.f;
             }
             ImGui::EndDisabled();
-            ImGui::TextDisabled("Gizmo: los campos se aplican de golpe (un paso de deshacer por pulsacion).");
+            ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Gizmo: los campos se aplican de golpe (un paso de deshacer por pulsacion)."));
         }
     } else if (st.mode == 1) {
-        ImGui::TextWrapped("Pintar arboles: arrastra con LMB. El circulo es el pincel.");
+        ImGui::TextWrapped(omsi::ui::i18n::tr_lit("Pintar arboles: arrastra con LMB. El circulo es el pincel."));
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::SliderFloat("##veg_r", &st.paint_radius, 1.f, 120.f, "radio %.1f m");
+        ImGui::SliderFloat("##veg_r", &st.paint_radius, 1.f, 120.f, omsi::ui::i18n::tr_lit("radio %.1f m"));
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::SliderFloat("##veg_dens", &st.paint_density, 0.001f, 0.4f, "densidad %.3f arboles/m2",
+        ImGui::SliderFloat("##veg_dens", &st.paint_density, 0.001f, 0.4f, omsi::ui::i18n::tr_lit("densidad %.3f arboles/m2"),
                            ImGuiSliderFlags_Logarithmic);
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::SliderFloat("##veg_sep", &st.paint_min_sep, 0.3f, 20.f, "separacion minima %.2f m");
+        ImGui::SliderFloat("##veg_sep", &st.paint_min_sep, 0.3f, 20.f, omsi::ui::i18n::tr_lit("separacion minima %.2f m"));
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::DragFloatRange2("##veg_sc", &st.scale_min, &st.scale_max, 0.01f, 0.05f, 4.f, "escala min %.2f",
+        ImGui::DragFloatRange2("##veg_sc", &st.scale_min, &st.scale_max, 0.01f, 0.05f, 4.f, omsi::ui::i18n::tr_lit("escala min %.2f"),
                                "max %.2f");
-        ImGui::Checkbox("rotacion aleatoria", &st.rot_random);
+        ImGui::Checkbox(omsi::ui::i18n::tr_lit("rotacion aleatoria"), &st.rot_random);
         ImGui::SameLine();
-        ImGui::Checkbox("altura real", &st.use_surface);
+        ImGui::Checkbox(omsi::ui::i18n::tr_lit("altura real"), &st.use_surface);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Si: la altura sale de renderer.pick_surface_hit_z (terreno dibujado, carreteras, objetos).\n"
-                              "No: solo la altura del heightfield del .ter.");
-        ImGui::Checkbox("alinear a la normal", &st.align_normal);
+            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Si: la altura sale de renderer.pick_surface_hit_z (terreno dibujado, carreteras, objetos).\n"
+                              "No: solo la altura del heightfield del .ter."));
+        ImGui::Checkbox(omsi::ui::i18n::tr_lit("alinear a la normal"), &st.align_normal);
         if (st.align_normal) {
             ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::SliderFloat("##veg_al", &st.align_deg_max, 0.f, 45.f, "inclinacion max %.1f deg");
+            ImGui::SliderFloat("##veg_al", &st.align_deg_max, 0.f, 45.f, omsi::ui::i18n::tr_lit("inclinacion max %.1f deg"));
         }
         ImGui::Separator();
-        ImGui::TextDisabled("tipos a pintar (peso 0 = no aparece):");
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("tipos a pintar (peso 0 = no aparece):"));
         if (st.type_weight.size() < L.forest_types.size()) st.type_weight.resize(L.forest_types.size(), 1.f);
         if (ImGui::BeginChild("##veg_types", ImVec2(0.f, 120.f), ImGuiChildFlags_None)) {
             for (std::size_t t = 0; t < L.forest_types.size() && t < st.type_weight.size(); ++t) {
@@ -494,31 +494,31 @@ bng_ui_vegetation_tab = [&]() {
         }
         ImGui::EndChild();
     } else if (st.mode == 2) {
-        ImGui::TextWrapped("Borrar: arrastra con LMB. Borra por radio y, opcionalmente, por tipo.");
+        ImGui::TextWrapped(omsi::ui::i18n::tr_lit("Borrar: arrastra con LMB. Borra por radio y, opcionalmente, por tipo."));
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::SliderFloat("##veg_er", &st.erase_radius, 1.f, 120.f, "radio de borrado %.1f m");
-        std::string cur = "(todos los tipos)";
+        ImGui::SliderFloat("##veg_er", &st.erase_radius, 1.f, 120.f, omsi::ui::i18n::tr_lit("radio de borrado %.1f m"));
+        std::string cur = omsi::ui::i18n::tr_lit("(todos los tipos)");
         if (st.erase_type >= 0 && static_cast<std::size_t>(st.erase_type) < L.forest_types.size())
             cur = L.forest_types[static_cast<std::size_t>(st.erase_type)].name;
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::BeginCombo("##veg_etype", cur.c_str())) {
-            if (ImGui::Selectable("(todos los tipos)", st.erase_type < 0)) st.erase_type = -1;
+            if (ImGui::Selectable(omsi::ui::i18n::tr_lit("(todos los tipos)"), st.erase_type < 0)) st.erase_type = -1;
             for (std::size_t t = 0; t < L.forest_types.size(); ++t)
                 if (ImGui::Selectable(L.forest_types[t].name.c_str(), st.erase_type == static_cast<int>(t)))
                     st.erase_type = static_cast<int>(t);
             ImGui::EndCombo();
         }
     } else if (st.mode == 4) {
-        ImGui::TextWrapped("Pintar pasto: el GroundCover solo crece donde la capa del terreno coincide con la del "
-                           "tipo de pasto, asi que esto pinta esa capa con el pincel de terreno (mod_beamng_terrain).");
+        ImGui::TextWrapped(omsi::ui::i18n::tr_lit("Pintar pasto: el GroundCover solo crece donde la capa del terreno coincide con la del "
+                           "tipo de pasto, asi que esto pinta esa capa con el pincel de terreno (mod_beamng_terrain)."));
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::SliderFloat("##veg_gr", &st.gc_radius, 1.f, 200.f, "radio %.1f m");
+        ImGui::SliderFloat("##veg_gr", &st.gc_radius, 1.f, 200.f, omsi::ui::i18n::tr_lit("radio %.1f m"));
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::SliderFloat("##veg_gs", &st.gc_strength, 0.05f, 1.f, "fuerza %.2f");
+        ImGui::SliderFloat("##veg_gs", &st.gc_strength, 0.05f, 1.f, omsi::ui::i18n::tr_lit("fuerza %.2f"));
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::SliderFloat("##veg_gf", &st.gc_falloff, 0.f, 1.f, "caida %.2f");
+        ImGui::SliderFloat("##veg_gf", &st.gc_falloff, 0.f, 1.f, omsi::ui::i18n::tr_lit("caida %.2f"));
         if (bng_rt->ground_covers.empty()) {
-            ImGui::TextDisabled("Este nivel no define GroundCover.");
+            ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Este nivel no define GroundCover."));
         } else {
             std::string line = "#" + std::to_string(st.gc_cover);
             if (static_cast<std::size_t>(st.gc_cover) < bng_rt->ground_covers.size()) {
@@ -549,7 +549,7 @@ bng_ui_vegetation_tab = [&]() {
                                           : std::string("capa ") + std::to_string(st.gc_layer));
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 if (ImGui::BeginCombo("##veg_glayer", lname.c_str())) {
-                    if (ImGui::Selectable("(auto: la del tipo de pasto)", st.gc_layer < 0)) st.gc_layer = -1;
+                    if (ImGui::Selectable(omsi::ui::i18n::tr_lit("(auto: la del tipo de pasto)"), st.gc_layer < 0)) st.gc_layer = -1;
                     for (std::size_t li = 0; li < T->material_names.size(); ++li) {
                         const bool used = std::find(layers.begin(), layers.end(), static_cast<int>(li)) != layers.end();
                         const std::string opt = T->material_names[li] + (used ? "  (pasto)" : "");
@@ -560,38 +560,38 @@ bng_ui_vegetation_tab = [&]() {
                 }
             }
         }
-        if (ImGui::RadioButton("aumentar densidad", st.gc_raise)) st.gc_raise = true;
+        if (ImGui::RadioButton(omsi::ui::i18n::tr_lit("aumentar densidad"), st.gc_raise)) st.gc_raise = true;
         ImGui::SameLine();
-        if (ImGui::RadioButton("reducir (borra la capa)", !st.gc_raise)) st.gc_raise = false;
-        ImGui::TextDisabled("Al terminar el trazo se regeneran las celdas de 32 m afectadas.");
+        if (ImGui::RadioButton(omsi::ui::i18n::tr_lit("reducir (borra la capa)"), !st.gc_raise)) st.gc_raise = false;
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Al terminar el trazo se regeneran las celdas de 32 m afectadas."));
     }
     ImGui::Separator();
     const float half = (ImGui::GetContentRegionAvail().x - 4.f) * 0.5f;
     // un trazo de pasto vive en la pila del modulo de terreno: se deshace desde aqui tambien
     ImGui::BeginDisabled(st.undo.empty() && bng_ter.undo.empty());
-    if (ImGui::Button("Deshacer", ImVec2(half, 0.f))) {
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Deshacer"), ImVec2(half, 0.f))) {
         if (!bng_veg_undo() && !bng_ter.undo.empty()) bng_ter_undo();
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(st.redo.empty() && bng_ter.redo.empty());
-    if (ImGui::Button("Rehacer", ImVec2(half, 0.f))) {
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Rehacer"), ImVec2(half, 0.f))) {
         if (!bng_veg_redo() && !bng_ter.redo.empty()) bng_ter_redo();
     }
     ImGui::EndDisabled();
-    ImGui::TextDisabled("lotes: %d arboles / %d pasto (deshacer)  |  %d / %d (rehacer)",
+    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("lotes: %d arboles / %d pasto (deshacer)  |  %d / %d (rehacer)"),
                         static_cast<int>(st.undo.size()), static_cast<int>(bng_ter.undo.size()),
                         static_cast<int>(st.redo.size()), static_cast<int>(bng_ter.redo.size()));
     ImGui::Separator();
-    if (ImGui::Button("Guardar forest (forest4.json + .bak)", ImVec2(-FLT_MIN, 0.f))) bng_veg_save(true);
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Guardar forest (forest4.json + .bak)"), ImVec2(-FLT_MIN, 0.f))) bng_veg_save(true);
     if (st.modified)
-        ImGui::TextColored(ImVec4(1.f, 0.75f, 0.35f, 1.f), "Vegetacion modificada (sin guardar)");
+        ImGui::TextColored(ImVec4(1.f, 0.75f, 0.35f, 1.f), omsi::ui::i18n::tr_lit("Vegetacion modificada (sin guardar)"));
     else
-        ImGui::TextDisabled("Sin cambios");
-    if (!st.saved_path.empty()) ImGui::TextDisabled("ultimo guardado: %s", st.saved_path.c_str());
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Sin cambios"));
+    if (!st.saved_path.empty()) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("ultimo guardado: %s"), st.saved_path.c_str());
     if (!st.status.empty()) ImGui::TextDisabled("%s", st.status.c_str());
-    ImGui::TextDisabled("Se escribe en el directorio de trabajo del nivel (beamng_workspace/<nivel>/forest/);\n"
-                        "los .forest4.json del juego no se modifican.");
+    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Se escribe en el directorio de trabajo del nivel (beamng_workspace/<nivel>/forest/);\n"
+                        "los .forest4.json del juego no se modifican."));
 };
 
 #elif defined(BNG_VEGETATION_SECTION_FRAME)
@@ -731,7 +731,7 @@ if (bng_rt) {
             if (vpress && vhit) {
                 st.stroke = true;
                 v_batch = BngVegEdit::Batch{};
-                v_batch.what = "pintar arboles";
+                v_batch.what = omsi::ui::i18n::tr_lit("pintar arboles");
                 v_batch.size_before = Lw.forest.size();
                 sep_rebuild();
             }
@@ -804,7 +804,7 @@ if (bng_rt) {
             if (vpress && vhit) {
                 st.stroke = true;
                 e_batch = BngVegEdit::Batch{};
-                e_batch.what = "borrar arboles";
+                e_batch.what = omsi::ui::i18n::tr_lit("borrar arboles");
                 e_batch.size_before = e_batch.size_after = Lw.forest.size();
                 sep_rebuild();
             }
@@ -937,7 +937,7 @@ if (bng_rt) {
                         cell.empty = false;
                         ++rebuilt;
                     }
-                    st.status = "pasto (capa " + std::to_string(bng_ter.layer) + "): " +
+                    st.status = omsi::ui::i18n::tr_lit("pasto (capa ") + std::to_string(bng_ter.layer) + "): " +
                                 std::to_string(t_touched.size()) + " muestras, " + std::to_string(rebuilt) + " celdas";
                     st.modified = true;
                 }

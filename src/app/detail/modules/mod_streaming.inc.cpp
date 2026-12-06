@@ -871,7 +871,7 @@
         stream_job = std::make_unique<world::AsyncWorldLoader>();
         stream_job->start(cfg.global, focus, load_opts, std::move(to_add));
         stream_phase = StreamPhase::Loading;
-        stream_status = "Cargando tiles nuevos...";
+        stream_status = omsi::ui::i18n::tr_lit("Cargando tiles nuevos...");
         stream_sa_touched = false;
         log_watch_scos("streamBegin");
     };
@@ -911,7 +911,7 @@
             stream_queued_force = true;
             if (stream_phase == StreamPhase::Loading && stream_job) {
                 stream_job->request_cancel();
-                stream_status = "Cancelando carga (RMB)…";
+                stream_status = omsi::ui::i18n::tr_lit("Cancelando carga (RMB)…");
                 log::info("stream cancel load — RMB retarget");
             } else {
                 stream_status = "Cola stream (RMB)…";
@@ -937,7 +937,7 @@
             stream_queued_force = true;
             if (stream_phase == StreamPhase::Loading && stream_job) {
                 stream_job->request_cancel();
-                stream_status = "Cancelando carga (entrypoint)…";
+                stream_status = omsi::ui::i18n::tr_lit("Cancelando carga (entrypoint)…");
                 log::info("stream cancel load — entrypoint retarget");
             } else {
                 stream_status = "Cola stream (entrypoint)…";
@@ -1875,7 +1875,7 @@
         if (stream_phase == StreamPhase::Loading && stream_job) {
             auto _w_sub = omsi::MainThreadWatchdog::active_scope("stream.loading_poll");
             const auto progress = stream_job->poll();
-            stream_status = progress.status.empty() ? "Cargando tiles nuevos..." : progress.status;
+            stream_status = progress.status.empty() ? omsi::ui::i18n::tr_lit("Cargando tiles nuevos...") : progress.status;
             set_stream_progress(progress.fraction * 0.20f);
             if (!progress.done) return;
             stream_world = stream_job->take_world();
@@ -1927,7 +1927,7 @@
                 stream_persist_thread.join();
             }
             stream_persist_done = true;
-            stream_status = "Guardando tiles...";
+            stream_status = omsi::ui::i18n::tr_lit("Guardando tiles...");
             set_stream_progress(0.20f);
             return;
         }
@@ -1952,7 +1952,7 @@
                         break;
                     }
                 }
-                stream_status = "Guardando tiles (sync) " + std::to_string(stream_shift_i) + "/" +
+                stream_status = omsi::ui::i18n::tr_lit("Guardando tiles (sync) ") + std::to_string(stream_shift_i) + "/" +
                                 std::to_string(stream_remove_grids.size());
                 if (stream_shift_i < stream_remove_grids.size()) return;
                 stream_persist_done = false;
@@ -1978,11 +1978,11 @@
                     done = true;
                 });
                 stream_persist_payload.clear();
-                stream_status = "Guardando tiles (async)…";
+                stream_status = omsi::ui::i18n::tr_lit("Guardando tiles (async)…");
                 return;
             }
             if (!stream_persist_done.load()) {
-                stream_status = "Guardando tiles (async)…";
+                stream_status = omsi::ui::i18n::tr_lit("Guardando tiles (async)…");
                 return;
             }
             if (stream_persist_thread.joinable()) stream_persist_thread.join();

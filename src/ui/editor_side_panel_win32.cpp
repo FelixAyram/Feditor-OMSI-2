@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include "ui/editor_side_panel_ids.hpp"
+#include "ui/i18n.hpp"
 #include "omsi/utf8_win32.hpp"
 
 #include <commctrl.h>
@@ -10,23 +11,23 @@
 namespace omsi::ui::editor_side_panel_ids {
 
 const wchar_t* kTabNames[kTabCount] = {L"Tile",         L"Objects",      L"Splines",
-                                       L"Terrain",      L"Traffic Rules", L"Tracks & Trips",
-                                       L"Station Links", L"Spline-Exp.",  L"Signal Rts"};
+                                       L"Terrain",      omsi::ui::i18n::tr_litw(L"Traffic Rules"), L"Tracks & Trips",
+                                       omsi::ui::i18n::tr_litw(L"Station Links"), L"Spline-Exp.",  omsi::ui::i18n::tr_litw(L"Signal Rts")};
 
 const wchar_t* kRuleRadioLabels[static_cast<int>(RuleRadio::Count)] = {
-    L"Speed Limit:",
-    L"Overtaking Prohib.",
-    L"No Unscheduled Traffic",
-    L"Unsched. Trfc. Den. Extreme Low",
-    L"Unscheduled Traffic Density V. Low",
-    L"Unscheduled Traffic Density Low",
-    L"Unscheduled Traffic Density Normal",
-    L"Unscheduled Traffic Density High",
-    L"Higher Priority",
-    L"Lower Priority",
-    L"Cars prohibited",
-    L"Trucks allowed",
-    L"Buses & Cabs allowed",
+    omsi::ui::i18n::tr_litw(L"Speed Limit:"),
+    omsi::ui::i18n::tr_litw(L"Overtaking Prohib."),
+    omsi::ui::i18n::tr_litw(L"No Unscheduled Traffic"),
+    omsi::ui::i18n::tr_litw(L"Unsched. Trfc. Den. Extreme Low"),
+    omsi::ui::i18n::tr_litw(L"Unscheduled Traffic Density V. Low"),
+    omsi::ui::i18n::tr_litw(L"Unscheduled Traffic Density Low"),
+    omsi::ui::i18n::tr_litw(L"Unscheduled Traffic Density Normal"),
+    omsi::ui::i18n::tr_litw(L"Unscheduled Traffic Density High"),
+    omsi::ui::i18n::tr_litw(L"Higher Priority"),
+    omsi::ui::i18n::tr_litw(L"Lower Priority"),
+    omsi::ui::i18n::tr_litw(L"Cars prohibited"),
+    omsi::ui::i18n::tr_litw(L"Trucks allowed"),
+    omsi::ui::i18n::tr_litw(L"Buses & Cabs allowed"),
 };
 
 std::wstring to_wide(const std::string& s) { return omsi::utf8_to_wide(s); }

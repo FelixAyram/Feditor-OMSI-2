@@ -622,7 +622,7 @@
         autofill_path_mode = false;
         autofill_path_stage = 0;
         panel.set_autofill(false);
-        panel.set_status("Autofill OFF (joined)");
+        panel.set_status(omsi::ui::i18n::tr_lit("Autofill OFF (joined)"));
         refresh_editor_lists();
         if (show_path_rails) {
             for (const std::int32_t cid : chain_ids) rebuild_path_rails_for_owner(cid, false);

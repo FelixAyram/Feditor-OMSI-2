@@ -275,8 +275,8 @@
                 spawning = false;
                 batch.ids = spawn_ids;
                 spray_select_batch();
-                panel.set_status("Aerosol: " + std::to_string(batch.ids.size()) +
-                                 " objetos (seleccionados - ajustá la zona/cantidad para regenerar, G mover, Supr borrar)");
+                panel.set_status(omsi::ui::i18n::tr_lit("Aerosol: ") + std::to_string(batch.ids.size()) +
+                                 omsi::ui::i18n::tr_lit(" objetos (seleccionados - ajustá la zona/cantidad para regenerar, G mover, Supr borrar)"));
                 spawn_q.clear();
             }
         }
@@ -383,10 +383,10 @@
                 if (!exists) cat.items.push_back({path, path.filename().string(), true, 1.f});
                 ui::save_editor_docks(sp);
                 // Pick stays on until the user toggles it off.
-                panel.set_status("Aerosol: agregado " + path.filename().string() + " (pick activo)");
+                panel.set_status(omsi::ui::i18n::tr_lit("Aerosol: agregado ") + path.filename().string() + omsi::ui::i18n::tr_lit(" (pick activo)"));
                 log::info("SPRAY_PICK_3D " + path.string());
             } else
-                panel.set_status("Aerosol: no se encontró un SCO bajo el cursor");
+                panel.set_status(omsi::ui::i18n::tr_lit("Aerosol: no se encontró un SCO bajo el cursor"));
         }
         pick_was = pick_down;
     }
@@ -488,10 +488,10 @@
                     batch.ids.clear();
                     spray_sig(batch.sig);
                     spray_start_job({});
-                    panel.set_status("Aerosol lazo: generando…");
+                    panel.set_status(omsi::ui::i18n::tr_lit("Aerosol lazo: generando…"));
                     log::info("SPRAY_LASSO_COMMIT points=" + std::to_string(sp.spray_lasso_points.size()));
                 } else {
-                    panel.set_status("Aerosol lazo: dibujá un área (mantené el click y arrastrá)");
+                    panel.set_status(omsi::ui::i18n::tr_lit("Aerosol lazo: dibujá un área (mantené el click y arrastrá)"));
                 }
             } else if (!stroke_ids.empty()) {
                 batch.valid = true;
@@ -500,8 +500,8 @@
                 batch.ids = stroke_ids;
                 batch.seed = stroke_seed0 + 1;
                 spray_select_batch();
-                panel.set_status("Aerosol: " + std::to_string(batch.ids.size()) +
-                                 " objetos seleccionados (ajustá zona/cantidad para regenerar, G mover, Supr borrar)");
+                panel.set_status(omsi::ui::i18n::tr_lit("Aerosol: ") + std::to_string(batch.ids.size()) +
+                                 omsi::ui::i18n::tr_lit(" objetos seleccionados (ajustá zona/cantidad para regenerar, G mover, Supr borrar)"));
             }
             sp.spray_painting = false;
             sp.spray_stroke_active = false;

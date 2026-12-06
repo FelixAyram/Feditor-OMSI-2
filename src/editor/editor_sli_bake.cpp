@@ -1,4 +1,5 @@
 #include "omsi/editor_sli_bake.hpp"
+#include "ui/i18n.hpp"
 #include "omsi/editor_tile_bake.hpp"
 #include "omsi/logger.hpp"
 #include "editor/editor_ground.hpp"
@@ -99,7 +100,7 @@ SliBakeResult bake_splines_to_sco(const std::vector<map::SplineInst>& splines,
                                   const std::filesystem::path& out_dir, const std::string& stem) {
     SliBakeResult r{};
     if (splines.empty()) {
-        r.error = "sin splines";
+        r.error = omsi::ui::i18n::tr_lit("sin splines");
         return r;
     }
 
@@ -162,7 +163,7 @@ SliBakeResult bake_splines_to_sco(const std::vector<map::SplineInst>& splines,
         if (d2 && !d2->paths.empty()) { any_path = true; break; }
     }
     if (!any_vert && !any_path) {
-        r.error = "malla vacia";
+        r.error = omsi::ui::i18n::tr_lit("malla vacia");
         return r;
     }
     if (!any_vert) {
@@ -240,13 +241,13 @@ SliBakeResult bake_splines_to_sco(const std::vector<map::SplineInst>& splines,
     r.o3d_path = out_dir / sco_relative_path(mesh_rel);
     r.sco_path = out_dir / (use_stem + ".sco");
     if (!o3d::write_o3d_file(r.o3d_path, mesh)) {
-        r.error = "no se pudo escribir o3d";
+        r.error = omsi::ui::i18n::tr_lit("no se pudo escribir o3d");
         return r;
     }
 
     std::ofstream sco(r.sco_path, std::ios::trunc);
     if (!sco) {
-        r.error = "no se pudo escribir sco";
+        r.error = omsi::ui::i18n::tr_lit("no se pudo escribir sco");
         return r;
     }
     sco << "[friendlyname]\nF4 bake " << splines.size() << " sli\n\n";
@@ -1453,7 +1454,7 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
             break;
         }
     }
-    if (!result.ok && result.error.empty()) result.error = "no parts produced";
+    if (!result.ok && result.error.empty()) result.error = omsi::ui::i18n::tr_lit("no parts produced");
     if (progress) {
         progress->finished = true;
         progress->success = result.ok;

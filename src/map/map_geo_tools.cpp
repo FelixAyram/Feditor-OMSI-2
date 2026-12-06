@@ -1,4 +1,5 @@
 #include "omsi/vfs_overlay.hpp"
+#include "ui/i18n.hpp"
 #include "omsi/fs_cow.hpp"
 #include "omsi/map_geo_tools.hpp"
 
@@ -346,18 +347,18 @@ bool aerial_tile_grid_ok(const int x0, const int x1, const int y0, const int y1,
     const int tp = (std::max)(1, tile_px);
     // 8K @ ~500 m ≈ 33×33 @ z21; allow headroom for larger tiles.
     if (nx <= 0 || ny <= 0 || nx > 48 || ny > 48) {
-        r.message = "Rango tiles invalido (" + std::to_string(nx) + "x" + std::to_string(ny) +
-                    ") — revisa bounds / resolution";
+        r.message = omsi::ui::i18n::tr_lit("Rango tiles invalido (") + std::to_string(nx) + "x" + std::to_string(ny) +
+                    omsi::ui::i18n::tr_lit(") — revisa bounds / resolution");
         return false;
     }
     if (static_cast<std::int64_t>(nx) * static_cast<std::int64_t>(ny) > 1600) {
-        r.message = "Demasiados tiles (" + std::to_string(nx * ny) +
-                    ") — baja Resolution o revisa bounds";
+        r.message = omsi::ui::i18n::tr_lit("Demasiados tiles (") + std::to_string(nx * ny) +
+                    omsi::ui::i18n::tr_lit(") — baja Resolution o revisa bounds");
         return false;
     }
     const std::int64_t bytes = static_cast<std::int64_t>(nx) * ny * tp * tp * 3;
     if (bytes > 512LL * 1024 * 1024) {
-        r.message = "Mosaic demasiado grande (" + std::to_string(bytes / (1024 * 1024)) + " MB)";
+        r.message = omsi::ui::i18n::tr_lit("Mosaic demasiado grande (") + std::to_string(bytes / (1024 * 1024)) + " MB)";
         return false;
     }
     return true;
@@ -563,7 +564,7 @@ bool write_aerial_sidecar(const std::filesystem::path& jpg_path, const std::stri
 const char* custom_aerial_preset_label(const CustomAerialPreset p) {
     switch (p) {
     case CustomAerialPreset::User:
-        return "Custom URL";
+        return omsi::ui::i18n::tr_lit("Custom URL");
     case CustomAerialPreset::EsriWorldImagery:
         return "Esri World Imagery";
     case CustomAerialPreset::OpenStreetMap:
@@ -571,9 +572,9 @@ const char* custom_aerial_preset_label(const CustomAerialPreset p) {
     case CustomAerialPreset::EoxSentinel2:
         return "EOX Sentinel-2";
     case CustomAerialPreset::GeoportalPlOrto:
-        return "Geoportal PL ORTO (standard)";
+        return omsi::ui::i18n::tr_lit("Geoportal PL ORTO (standard)");
     case CustomAerialPreset::GeoportalPlOrtoHiRes:
-        return "Geoportal PL ORTO (hi-res)";
+        return omsi::ui::i18n::tr_lit("Geoportal PL ORTO (hi-res)");
     case CustomAerialPreset::BingAerialTemplate:
         return "Bing aerial ({apikey})";
     case CustomAerialPreset::GcbaAerial2017:
@@ -630,11 +631,11 @@ MapCoordKind detect_map_coord_kind(const GlobalMap& global) {
 std::string map_coord_kind_label(const MapCoordKind kind) {
     switch (kind) {
     case MapCoordKind::Classic:
-        return "Classic (300 m tiles)";
+        return omsi::ui::i18n::tr_lit("Classic (300 m tiles)");
     case MapCoordKind::WorldCoordinates:
-        return "World coordinates (Web Mercator EPSG:3857)";
+        return omsi::ui::i18n::tr_lit("World coordinates (Web Mercator EPSG:3857)");
     case MapCoordKind::GlobalTileNames:
-        return "Global tile names (lat-coded)";
+        return omsi::ui::i18n::tr_lit("Global tile names (lat-coded)");
     }
     return "Unknown";
 }
@@ -739,37 +740,37 @@ void remove_tile_aerial_files(const std::filesystem::path& omsi_root, const std:
 const char* satellite_provider_label(const SatelliteProvider p) {
     switch (p) {
     case SatelliteProvider::EsriWorldImagery:
-        return "Esri World Imagery (free)";
+        return omsi::ui::i18n::tr_lit("Esri World Imagery (free)");
     case SatelliteProvider::EoxSentinel2:
-        return "EOX Sentinel-2 (free)";
+        return omsi::ui::i18n::tr_lit("EOX Sentinel-2 (free)");
     case SatelliteProvider::OmsiLinkAerial:
         return "OMSI Editor_LinkAerial";
     case SatelliteProvider::MapTiler:
-        return "MapTiler satellite (free key)";
+        return omsi::ui::i18n::tr_lit("MapTiler satellite (free key)");
     case SatelliteProvider::GoogleMapTiles:
-        return "Google Map Tiles (paid)";
+        return omsi::ui::i18n::tr_lit("Google Map Tiles (paid)");
     case SatelliteProvider::OpenStreetMap:
-        return "OpenStreetMap (street map, free)";
+        return omsi::ui::i18n::tr_lit("OpenStreetMap (street map, free)");
     case SatelliteProvider::BingAerial:
-        return "Bing Maps aerial (free Azure key)";
+        return omsi::ui::i18n::tr_lit("Bing Maps aerial (free Azure key)");
     case SatelliteProvider::GoogleStaticMaps:
-        return "Google Static Maps satellite (API key)";
+        return omsi::ui::i18n::tr_lit("Google Static Maps satellite (API key)");
     case SatelliteProvider::GeoportalPlOrto:
-        return "Geoportal PL orthophoto (Poland)";
+        return omsi::ui::i18n::tr_lit("Geoportal PL orthophoto (Poland)");
     case SatelliteProvider::GeoportalPlOrtoHiRes:
-        return "Geoportal PL orthophoto hi-res (Poland)";
+        return omsi::ui::i18n::tr_lit("Geoportal PL orthophoto hi-res (Poland)");
     case SatelliteProvider::CustomAerialUrl:
-        return "Custom URL template (presets)";
+        return omsi::ui::i18n::tr_lit("Custom URL template (presets)");
     case SatelliteProvider::GcbaAerial2017:
-        return "GCBA CABA orthophoto 2017 (free, TMS)";
+        return omsi::ui::i18n::tr_lit("GCBA CABA orthophoto 2017 (free, TMS)");
     case SatelliteProvider::IgnArgentinaVant:
-        return "IGN Argentina VANT orthophoto (free, TMS)";
+        return omsi::ui::i18n::tr_lit("IGN Argentina VANT orthophoto (free, TMS)");
     case SatelliteProvider::GcmodsBing:
         return "GCMods Bing satellite (OMSI Editor_LinkAerial)";
     case SatelliteProvider::GcmodsGoogle:
         return "GCMods Google satellite (OMSI, 256px)";
     case SatelliteProvider::GoogleMtSatellite:
-        return "Google mt* satellite scale=2/4 (experimental, no key)";
+        return omsi::ui::i18n::tr_lit("Google mt* satellite scale=2/4 (experimental, no key)");
     }
     return "Unknown";
 }
@@ -777,25 +778,25 @@ const char* satellite_provider_label(const SatelliteProvider p) {
 const char* elevation_provider_label(const ElevationProvider p) {
     switch (p) {
     case ElevationProvider::OpenTopoData:
-        return "OpenTopoData ASTER 30m (free)";
+        return omsi::ui::i18n::tr_lit("OpenTopoData ASTER 30m (free)");
     case ElevationProvider::Google:
-        return "Google Elevation (paid)";
+        return omsi::ui::i18n::tr_lit("Google Elevation (paid)");
     case ElevationProvider::NasaSrtm3:
-        return "NASA SRTM 30m (OpenTopoData, free)";
+        return omsi::ui::i18n::tr_lit("NASA SRTM 30m (OpenTopoData, free)");
     case ElevationProvider::GeoportalPlNmt:
-        return "Geoportal PL NMT 1m (Poland only)";
+        return omsi::ui::i18n::tr_lit("Geoportal PL NMT 1m (Poland only)");
     case ElevationProvider::Terrarium:
-        return "Terrarium XYZ (tilezen/joerd, free)";
+        return omsi::ui::i18n::tr_lit("Terrarium XYZ (tilezen/joerd, free)");
     case ElevationProvider::OpenMeteo:
-        return "Open-Meteo Copernicus GLO-90 (free)";
+        return omsi::ui::i18n::tr_lit("Open-Meteo Copernicus GLO-90 (free)");
     case ElevationProvider::OpenElevation:
         return "Open-Elevation (github.com/Jorl17, free)";
     case ElevationProvider::Mapterhorn:
-        return "Mapterhorn Terrarium WebP (keyless)";
+        return omsi::ui::i18n::tr_lit("Mapterhorn Terrarium WebP (keyless)");
     case ElevationProvider::CopernicusGlo30:
         return "Copernicus GLO-30 COG (AWS, ~30m DSM)";
     case ElevationProvider::Fabdem:
-        return "FABDEM V1-2 (DTM, buildings/trees removed)";
+        return omsi::ui::i18n::tr_lit("FABDEM V1-2 (DTM, buildings/trees removed)");
     }
     return "Unknown";
 }
@@ -1000,11 +1001,11 @@ GeoJobResult download_tile_aerial_omsi(const std::string& link_template, const s
     co_scope.active = SUCCEEDED(co_hr);
 
     if (link_template.empty()) {
-        r.message = "Editor_LinkAerial vacio (opciones OMSI / GCMods)";
+        r.message = omsi::ui::i18n::tr_lit("Editor_LinkAerial vacio (opciones OMSI / GCMods)");
         return r;
     }
     if (link_template.find("[API-Code]") != std::string::npos && api_key.empty()) {
-        r.message = "GCMods: ingresa API key (Bing Azure o Google) en el campo API key";
+        r.message = omsi::ui::i18n::tr_lit("GCMods: ingresa API key (Bing Azure o Google) en el campo API key");
         return r;
     }
 
@@ -1072,14 +1073,14 @@ GeoJobResult download_tile_aerial_omsi(const std::string& link_template, const s
     }
 
     if (got.load() == 0) {
-        r.message = "Descarga fallida HTTP " + std::to_string(last_status.load()) +
-                    " — revisa URL GCMods / API key / [worldcoordinates]";
+        r.message = omsi::ui::i18n::tr_lit("Descarga fallida HTTP ") + std::to_string(last_status.load()) +
+                    omsi::ui::i18n::tr_lit(" — revisa URL GCMods / API key / [worldcoordinates]");
         return r;
     }
 
     std::filesystem::create_directories(out_jpg.parent_path());
     if (!write_jpeg_rgb(out_jpg, out_px, out_px, mosaic)) {
-        r.message = "Error escribiendo .aerial.jpg";
+        r.message = omsi::ui::i18n::tr_lit("Error escribiendo .aerial.jpg");
         return r;
     }
 
@@ -1088,7 +1089,7 @@ GeoJobResult download_tile_aerial_omsi(const std::string& link_template, const s
     r.message = "GCMods/OMSI aerial OK " + std::to_string(out_px) + "px z=" + std::to_string(url_z) +
                 " tiles=" + std::to_string(got.load()) + " workers=" + std::to_string(n_workers);
     if (google_hres && res_pos > 0)
-        r.message += " (Google GCMods forzado a 256px)";
+        r.message += omsi::ui::i18n::tr_lit(" (Google GCMods forzado a 256px)");
     return r;
 }
 

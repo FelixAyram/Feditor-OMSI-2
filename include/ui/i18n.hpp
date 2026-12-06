@@ -2,6 +2,10 @@
 
 #include <cstddef>
 #include <cstring>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
 
 namespace omsi::ui::i18n {
 
@@ -468,14 +472,101 @@ inline const LitEntry* lit_table(std::size_t& count) {
     count = sizeof(kTable) / sizeof(kTable[0]);
     return kTable;
 }
-inline const char* tr_lit(const char* es) {
-    if (!es) return "";
-    if (state() == Lang::Es) return es;
-    std::size_t n = 0;
-    const LitEntry* t = lit_table(n);
-    for (std::size_t i = 0; i < n; ++i)
-        if (std::strcmp(t[i].es, es) == 0) return t[i].en;
-    return es;
+// UI literals wrapped all over the code (i18n_lit_gen.inc): the literal as written in the source is the key,
+// with its Spanish and English text (English-written literals get a Spanish one, Spanish-written an English one).
+struct LitEntry3 {
+    const char* src;
+    const char* es;
+    const char* en;
+};
+inline const LitEntry3* lit_table_gen(std::size_t& count) {
+    static const LitEntry3 kTable[] = {
+#include "ui/i18n_lit_gen.inc"
+    };
+    count = sizeof(kTable) / sizeof(kTable[0]);
+    return kTable;
+}
+using LitPair = std::pair<const char*, const char*>; // (es, en)
+inline const std::unordered_map<std::string_view, LitPair>& lit_map() {
+    // built once: a hash lookup per call (the UI asks thousands of times a frame)
+    static const std::unordered_map<std::string_view, LitPair> m = [] {
+        std::unordered_map<std::string_view, LitPair> r;
+        std::size_t n = 0;
+        const LitEntry* a = lit_table(n);
+        r.reserve(n + 2048);
+        for (std::size_t i = 0; i < n; ++i) r.emplace(a[i].es, LitPair{a[i].es, a[i].en});
+        const LitEntry3* g = lit_table_gen(n);
+        for (std::size_t i = 0; i < n; ++i) r.insert_or_assign(g[i].src, LitPair{g[i].es, g[i].en});
+        return r;
+    }();
+    return m;
+}
+inline const char* tr_lit(const char* src) {
+    if (!src) return "";
+    const auto& m = lit_map();
+    const auto it = m.find(std::string_view(src));
+    if (it == m.end()) return src;
+    const char* t = state() == Lang::En ? it->second.second : it->second.first;
+    return t ? t : src;
+}
+
+// Wide literals (Win32 message boxes): the same table, through UTF-8.
+inline std::string i18n_w_to_u8(const wchar_t* w) {
+    std::string o;
+    for (; *w; ++w) {
+        unsigned long c = static_cast<unsigned long>(*w);
+        if (c >= 0xD800 && c <= 0xDBFF && w[1] >= 0xDC00 && w[1] <= 0xDFFF) {
+            c = 0x10000 + ((c - 0xD800) << 10) + (static_cast<unsigned long>(w[1]) - 0xDC00);
+            ++w;
+        }
+        if (c < 0x80) {
+            o += static_cast<char>(c);
+        } else if (c < 0x800) {
+            o += static_cast<char>(0xC0 | (c >> 6));
+            o += static_cast<char>(0x80 | (c & 0x3F));
+        } else if (c < 0x10000) {
+            o += static_cast<char>(0xE0 | (c >> 12));
+            o += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            o += static_cast<char>(0x80 | (c & 0x3F));
+        } else {
+            o += static_cast<char>(0xF0 | (c >> 18));
+            o += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+            o += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            o += static_cast<char>(0x80 | (c & 0x3F));
+        }
+    }
+    return o;
+}
+inline std::wstring i18n_u8_to_w(const char* s) {
+    std::wstring o;
+    const auto* p = reinterpret_cast<const unsigned char*>(s);
+    while (*p) {
+        unsigned long c = *p++;
+        const int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+        if (extra) c &= (0x3Fu >> extra);
+        for (int k = 0; k < extra && (*p & 0xC0) == 0x80; ++k) c = (c << 6) | (*p++ & 0x3F);
+        if (c >= 0x10000) {
+            c -= 0x10000;
+            o += static_cast<wchar_t>(0xD800 + (c >> 10));
+            o += static_cast<wchar_t>(0xDC00 + (c & 0x3FF));
+        } else {
+            o += static_cast<wchar_t>(c);
+        }
+    }
+    return o;
+}
+inline const wchar_t* tr_litw(const wchar_t* src) {
+    if (!src) return L"";
+    const std::string u8 = i18n_w_to_u8(src);
+    const auto& m = lit_map();
+    const auto it = m.find(std::string_view(u8));
+    if (it == m.end()) return src;
+    const char* t = state() == Lang::En ? it->second.second : it->second.first;
+    if (!t) return src;
+    static std::unordered_map<std::string, std::wstring> cache;
+    auto c = cache.find(t);
+    if (c == cache.end()) c = cache.emplace(t, i18n_u8_to_w(t)).first;
+    return c->second.c_str();
 }
 
 } // namespace omsi::ui::i18n

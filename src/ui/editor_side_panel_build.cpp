@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include "ui/editor_side_panel.hpp"
+#include "ui/i18n.hpp"
 #include "ui/editor_side_panel_ids.hpp"
 
 #include "omsi/logger.hpp"
@@ -490,18 +491,18 @@ void EditorSidePanel::build_tile_page(HWND page) {
     int y = 8;
     t_coord_lbl_ = mk_static(page, L"Coord: Classic", 8, y, 260, 16);
     y += 18;
-    t_tile_lbl_ = mk_static(page, L"Tile grid (0,0) size 300 m", 8, y, 260, 16);
+    t_tile_lbl_ = mk_static(page, omsi::ui::i18n::tr_litw(L"Tile grid (0,0) size 300 m"), 8, y, 260, 16);
     y += 18;
-    t_btn_create_tile_ = mk_btn(page, IDC_T_CREATE_TILE, L"Crear tile (camara)", 8, y, 160, 26);
-    t_btn_delete_tile_ = mk_btn(page, IDC_T_DELETE_TILE, L"Borrar tile", 172, y, 96, 26);
+    t_btn_create_tile_ = mk_btn(page, IDC_T_CREATE_TILE, omsi::ui::i18n::tr_litw(L"Crear tile (camara)"), 8, y, 160, 26);
+    t_btn_delete_tile_ = mk_btn(page, IDC_T_DELETE_TILE, omsi::ui::i18n::tr_litw(L"Borrar tile"), 172, y, 96, 26);
     y += 30;
-    t_tile_hint_ = mk_static(page, L"Classic: convert to [worldcoordinates] for aerial download", 8, y, 260, 28);
+    t_tile_hint_ = mk_static(page, omsi::ui::i18n::tr_litw(L"Classic: convert to [worldcoordinates] for aerial download"), 8, y, 260, 28);
     y += 30;
-    t_btn_convert_ = mk_btn(page, IDC_T_CONVERT, L"Convert to world coordinates", 8, y, 260, 24);
+    t_btn_convert_ = mk_btn(page, IDC_T_CONVERT, omsi::ui::i18n::tr_litw(L"Convert to world coordinates"), 8, y, 260, 24);
     y += 28;
-    t_aerial_vis_ = mk_check(page, IDC_T_AERIAL_VIS, L"Use tile aerials", 8, y, 100, 20);
-    t_btn_aerial_dnl_ = mk_btn(page, IDC_T_AERIAL_DNL, L"Dnl tile", 112, y - 2, 72, 24);
-    t_btn_aerial_del_ = mk_btn(page, IDC_T_AERIAL_DEL, L"Del aerial", 188, y - 2, 80, 24);
+    t_aerial_vis_ = mk_check(page, IDC_T_AERIAL_VIS, omsi::ui::i18n::tr_litw(L"Use tile aerials"), 8, y, 100, 20);
+    t_btn_aerial_dnl_ = mk_btn(page, IDC_T_AERIAL_DNL, omsi::ui::i18n::tr_litw(L"Dnl tile"), 112, y - 2, 72, 24);
+    t_btn_aerial_del_ = mk_btn(page, IDC_T_AERIAL_DEL, omsi::ui::i18n::tr_litw(L"Del aerial"), 188, y - 2, 80, 24);
     y += 24;
     t_aerial_res_lbl_ = mk_static(page, L"Resolution: 512 px", 8, y, 200, 16);
     y += 16;
@@ -511,28 +512,28 @@ void EditorSidePanel::build_tile_page(HWND page) {
     SendMessageW(t_aerial_res_, TBM_SETRANGE, TRUE, MAKELPARAM(0, 5));
     SendMessageW(t_aerial_res_, TBM_SETPOS, TRUE, 1);
     y += 30;
-    t_sat_lbl_ = mk_static(page, L"Satellite source:", 8, y, 160, 16);
+    t_sat_lbl_ = mk_static(page, omsi::ui::i18n::tr_litw(L"Satellite source:"), 8, y, 160, 16);
     y += 16;
     t_sat_provider_ = mk_combo(page, IDC_T_SATPROV, 8, y, 260, 180);
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Esri World Imagery (free)"));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"EOX Sentinel-2 (free)"));
+    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Esri World Imagery (free)")));
+    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"EOX Sentinel-2 (free)")));
     SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"OMSI Editor_LinkAerial"));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"MapTiler (free key)"));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Google Map Tiles (paid)"));
+    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"MapTiler (free key)")));
+    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Google Map Tiles (paid)")));
     SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"OpenStreetMap (street, free)"));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Bing Maps aerial (Azure key)"));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Google Static Maps (API key)"));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Geoportal PL orthophoto"));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Geoportal PL orthophoto hi-res"));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Custom URL (presets)"));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"GCBA CABA orthophoto 2017 (free)"));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"IGN Argentina VANT (free)"));
+    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Bing Maps aerial (Azure key)")));
+    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Google Static Maps (API key)")));
+    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Geoportal PL orthophoto")));
+    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Geoportal PL orthophoto hi-res")));
+    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Custom URL (presets)")));
+    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"GCBA CABA orthophoto 2017 (free)")));
+    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"IGN Argentina VANT (free)")));
     SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"GCMods Bing (OMSI Editor_LinkAerial)"));
     SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"GCMods Google (OMSI, 256px)"));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Google satellite mt* (test, no key)"));
+    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Google satellite mt* (test, no key)")));
     SendMessageW(t_sat_provider_, CB_SETCURSEL, 0, 0);
     y += 28;
-    t_custom_preset_lbl_ = mk_static(page, L"URL preset:", 8, y, 120, 16);
+    t_custom_preset_lbl_ = mk_static(page, omsi::ui::i18n::tr_litw(L"URL preset:"), 8, y, 120, 16);
     y += 16;
     t_custom_preset_ = mk_combo(page, IDC_T_CUSTPRE, 8, y, 260, 180);
     for (int i = 0; i <= 8; ++i)
@@ -548,39 +549,39 @@ void EditorSidePanel::build_tile_page(HWND page) {
     y += 16;
     t_api_key_ = mk_edit(page, IDC_T_APIKEY, 8, y, 260, 22);
     y += 26;
-    t_dtm_lbl_ = mk_static(page, L"Elevation source:", 8, y, 160, 16);
+    t_dtm_lbl_ = mk_static(page, omsi::ui::i18n::tr_litw(L"Elevation source:"), 8, y, 160, 16);
     y += 16;
     t_dtm_provider_ = mk_combo(page, IDC_T_DTMPROV, 8, y, 260, 100);
-    SendMessageW(t_dtm_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"OpenTopoData ASTER 30m (free)"));
-    SendMessageW(t_dtm_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Google Elevation (paid)"));
-    SendMessageW(t_dtm_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"NASA SRTM 30m (free)"));
-    SendMessageW(t_dtm_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Geoportal PL NMT 1m (Poland)"));
+    SendMessageW(t_dtm_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"OpenTopoData ASTER 30m (free)")));
+    SendMessageW(t_dtm_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Google Elevation (paid)")));
+    SendMessageW(t_dtm_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"NASA SRTM 30m (free)")));
+    SendMessageW(t_dtm_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Geoportal PL NMT 1m (Poland)")));
     SendMessageW(t_dtm_provider_, CB_SETCURSEL, 0, 0);
     y += 28;
-    t_ref_lbl_ = mk_static(page, L"Ref lat / lon (classic maps):", 8, y, 240, 16);
+    t_ref_lbl_ = mk_static(page, omsi::ui::i18n::tr_litw(L"Ref lat / lon (classic maps):"), 8, y, 240, 16);
     y += 16;
     mk_static(page, L"Lat:", 8, y, 28, 16);
     t_ref_lat_ = mk_edit(page, IDC_T_REFLAT, 36, y - 2, 100, 22);
     mk_static(page, L"Lon:", 144, y, 28, 16);
     t_ref_lon_ = mk_edit(page, IDC_T_REFLON, 172, y - 2, 96, 22);
     y += 28;
-    t_btn_dtm_ = mk_btn(page, IDC_T_DTM, L"Apply real terrain height (DTM)", 8, y, 260, 26);
+    t_btn_dtm_ = mk_btn(page, IDC_T_DTM, omsi::ui::i18n::tr_litw(L"Apply real terrain height (DTM)"), 8, y, 260, 26);
     y += 30;
-    mk_static(page, L"N spawn height (solo una, o ninguna = default):", 8, y, 260, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"N spawn height (solo una, o ninguna = default):"), 8, y, 260, 16);
     y += 18;
-    t_chk_spawn_terr_ = mk_check(page, IDC_T_SPAWN_TERR, L"Pegar a terreno (.terrain)", 8, y, 260, 20);
+    t_chk_spawn_terr_ = mk_check(page, IDC_T_SPAWN_TERR, omsi::ui::i18n::tr_litw(L"Pegar a terreno (.terrain)"), 8, y, 260, 20);
     y += 20;
-    t_chk_spawn_mesh_ = mk_check(page, IDC_T_SPAWN_MESH, L"Encima de mallas (.o3d cuerpo)", 8, y, 260, 20);
+    t_chk_spawn_mesh_ = mk_check(page, IDC_T_SPAWN_MESH, omsi::ui::i18n::tr_litw(L"Encima de mallas (.o3d cuerpo)"), 8, y, 260, 20);
     y += 20;
-    t_chk_spawn_align_ = mk_check(page, IDC_T_SPAWN_ALIGN, L"Alinear pitch y bank", 8, y, 260, 20);
+    t_chk_spawn_align_ = mk_check(page, IDC_T_SPAWN_ALIGN, omsi::ui::i18n::tr_litw(L"Alinear pitch y bank"), 8, y, 260, 20);
     y += 24;
-    t_btn_aerial_miss_ = mk_btn(page, IDC_T_AERIAL_MISS, L"Aerial bulk (missing)", 8, y, 128, 24);
-    t_btn_aerial_all_ = mk_btn(page, IDC_T_AERIAL_ALL, L"Aerial bulk (all)", 140, y, 128, 24);
+    t_btn_aerial_miss_ = mk_btn(page, IDC_T_AERIAL_MISS, omsi::ui::i18n::tr_litw(L"Aerial bulk (missing)"), 8, y, 128, 24);
+    t_btn_aerial_all_ = mk_btn(page, IDC_T_AERIAL_ALL, omsi::ui::i18n::tr_litw(L"Aerial bulk (all)"), 140, y, 128, 24);
     y += 28;
-    t_btn_lightmap_ = mk_btn(page, IDC_T_LIGHTMAP, L"Create Lightmap", 8, y, 120, 24);
-    t_btn_whole_map_ = mk_btn(page, IDC_T_WHOLE_MAP, L"Do with whole map...", 132, y, 136, 24);
+    t_btn_lightmap_ = mk_btn(page, IDC_T_LIGHTMAP, omsi::ui::i18n::tr_litw(L"Create Lightmap"), 8, y, 120, 24);
+    t_btn_whole_map_ = mk_btn(page, IDC_T_WHOLE_MAP, omsi::ui::i18n::tr_litw(L"Do with whole map..."), 132, y, 136, 24);
     y += 32;
-    mk_static(page, L"Chrono scenarios (Chrono + / - on selection):", 8, y, 260, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Chrono scenarios (Chrono + / - on selection):"), 8, y, 260, 16);
     y += 18;
     chrono_list_ = mk_list(page, IDC_T_CHRONO_LIST, 8, y, 260, 70);
     y += 74;
@@ -589,9 +590,9 @@ void EditorSidePanel::build_tile_page(HWND page) {
     t_btn_chrono_rem_ = mk_btn(page, IDC_T_CHRONO_REM, L"Remove", 176, y, 80, 24);
     y += 36;
     // --- Tile bake (parts 1..5, vertex limit 65535) ---
-    t_bake_lbl_ = mk_static(page, L"Tile bake (grid parts, max 65535 verts/o3d):", 8, y, 260, 16);
+    t_bake_lbl_ = mk_static(page, omsi::ui::i18n::tr_litw(L"Tile bake (grid parts, max 65535 verts/o3d):"), 8, y, 260, 16);
     y += 18;
-    mk_static(page, L"Parts:", 8, y, 40, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Parts:"), 8, y, 40, 16);
     t_bake_parts_ = mk_combo(page, IDC_T_BAKE_PARTS, 52, y - 2, 60, 120);
     for (int n = 1; n <= 5; ++n) {
         wchar_t buf[8];
@@ -620,28 +621,28 @@ void EditorSidePanel::build_tile_page(HWND page) {
 
 void EditorSidePanel::build_stub_page(HWND page, const wchar_t* title) {
     mk_static(page, title, 8, 8, 250, 20);
-    mk_static(page, L"(OMSI tab — pending full port)", 8, 32, 250, 20);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"(OMSI tab — pending full port)"), 8, 32, 250, 20);
 }
 
 void EditorSidePanel::build_tracks_page(HWND page) {
     int y = 8;
     mk_static(page, L"Mode", 8, y, 60, 16);
     y += 18;
-    tt_mode0_ = CreateWindowW(L"BUTTON", L"Add Trackentry", WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON | WS_GROUP, 8,
+    tt_mode0_ = CreateWindowW(L"BUTTON", omsi::ui::i18n::tr_litw(L"Add Trackentry"), WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON | WS_GROUP, 8,
                               y, 140, 18, page, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_TT_MODE0)),
                               GetModuleHandleW(nullptr), nullptr);
-    tt_mode1_ = CreateWindowW(L"BUTTON", L"Add Station", WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON, 150, y, 110, 18,
+    tt_mode1_ = CreateWindowW(L"BUTTON", omsi::ui::i18n::tr_litw(L"Add Station"), WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON, 150, y, 110, 18,
                               page, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_TT_MODE1)),
                               GetModuleHandleW(nullptr), nullptr);
     y += 20;
-    tt_mode2_ = CreateWindowW(L"BUTTON", L"Show Timetable of Station", WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON, 8, y,
+    tt_mode2_ = CreateWindowW(L"BUTTON", omsi::ui::i18n::tr_litw(L"Show Timetable of Station"), WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON, 8, y,
                               200, 18, page, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_TT_MODE2)),
                               GetModuleHandleW(nullptr), nullptr);
     SendMessageW(tt_mode0_, BM_SETCHECK, BST_CHECKED, 0);
-    mk_btn(page, IDC_TT_FIND_ERR, L"Find Errors", 210, y - 20, 60, 40);
+    mk_btn(page, IDC_TT_FIND_ERR, omsi::ui::i18n::tr_litw(L"Find Errors"), 210, y - 20, 60, 40);
     y += 28;
     mk_static(page, L"Tracks", 8, y, 50, 16);
-    mk_btn(page, IDC_TT_TRACK_CREATE, L"Create...", 60, y - 2, 60, 22);
+    mk_btn(page, IDC_TT_TRACK_CREATE, omsi::ui::i18n::tr_litw(L"Create..."), 60, y - 2, 60, 22);
     mk_btn(page, IDC_TT_REFRESH, L"Refresh", 126, y - 2, 55, 22);
     mk_btn(page, IDC_TT_OPEN, L"Open", 186, y - 2, 40, 22);
     y += 22;
@@ -651,37 +652,37 @@ void EditorSidePanel::build_tracks_page(HWND page) {
     y += 26;
     tracks_list_ = mk_list(page, IDC_TT_TRACKS, 8, y, 260, 90);
     y += 94;
-    mk_btn(page, IDC_TT_TRACK_DEL, L"Delete act. Track Entry", 8, y, 160, 22);
+    mk_btn(page, IDC_TT_TRACK_DEL, omsi::ui::i18n::tr_litw(L"Delete act. Track Entry"), 8, y, 160, 22);
     y += 30;
     mk_static(page, L"Trips", 8, y, 60, 16);
     y += 18;
-    mk_btn(page, IDC_TT_TRIP_CREATE1, L"Create New (type 1) with act. Track...", 8, y, 260, 22);
+    mk_btn(page, IDC_TT_TRIP_CREATE1, omsi::ui::i18n::tr_litw(L"Create New (type 1) with act. Track..."), 8, y, 260, 22);
     y += 24;
-    mk_btn(page, IDC_TT_TRIP_CREATE2, L"Create New (type 2) ...", 8, y, 160, 22);
+    mk_btn(page, IDC_TT_TRIP_CREATE2, omsi::ui::i18n::tr_litw(L"Create New (type 2) ..."), 8, y, 160, 22);
     y += 26;
     trips_combo_ = mk_combo(page, IDC_TT_TRIP_COMBO, 8, y, 260, 160);
     y += 26;
-    mk_static(page, L"Terminus:", 8, y, 60, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Terminus:"), 8, y, 60, 16);
     tt_terminus_ = mk_edit(page, IDC_TT_TERMINUS, 70, y - 2, 120, 20);
     mk_btn(page, IDC_TT_TRIP_TYPE2, L"→T2", 200, y - 2, 40, 22);
     y += 24;
-    mk_static(page, L"Line:", 8, y, 40, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Line:"), 8, y, 40, 16);
     tt_line_ = mk_edit(page, IDC_TT_LINE, 70, y - 2, 120, 20);
-    mk_btn(page, IDC_TT_TRIP_ASSIST, L"Assist...", 200, y - 2, 68, 22);
+    mk_btn(page, IDC_TT_TRIP_ASSIST, omsi::ui::i18n::tr_litw(L"Assist..."), 200, y - 2, 68, 22);
     y += 26;
     trips_list_ = mk_list(page, IDC_TT_TRIPS, 8, y, 220, 80);
     mk_btn(page, IDC_TT_TRIP_ADD, L"Add\nfrom\nList", 232, y, 40, 80);
     y += 86;
-    mk_btn(page, IDC_TT_TRIP_DEL_STN, L"Delete ac. Station", 8, y, 120, 22);
-    mk_btn(page, IDC_TT_TRIP_PROFILES, L"Edit Profiles...", 136, y, 120, 22);
+    mk_btn(page, IDC_TT_TRIP_DEL_STN, omsi::ui::i18n::tr_litw(L"Delete ac. Station"), 8, y, 120, 22);
+    mk_btn(page, IDC_TT_TRIP_PROFILES, omsi::ui::i18n::tr_litw(L"Edit Profiles..."), 136, y, 120, 22);
     y += 26;
-    tt_train_rev_ = mk_check(page, IDC_TT_TRAIN_REV, L"Train reversed by default", 8, y, 200, 18);
+    tt_train_rev_ = mk_check(page, IDC_TT_TRAIN_REV, omsi::ui::i18n::tr_litw(L"Train reversed by default"), 8, y, 200, 18);
     y += 26;
-    mk_btn(page, IDC_TT_COPY_TRACK, L"Copy Track", 8, y, 80, 22);
-    mk_btn(page, IDC_TT_COPY_TRIP, L"Copy Trip", 96, y, 80, 22);
-    mk_btn(page, IDC_TT_COPY_BOTH, L"Copy T && T", 184, y, 88, 22);
+    mk_btn(page, IDC_TT_COPY_TRACK, omsi::ui::i18n::tr_litw(L"Copy Track"), 8, y, 80, 22);
+    mk_btn(page, IDC_TT_COPY_TRIP, omsi::ui::i18n::tr_litw(L"Copy Trip"), 96, y, 80, 22);
+    mk_btn(page, IDC_TT_COPY_BOTH, omsi::ui::i18n::tr_litw(L"Copy T && T"), 184, y, 88, 22);
     y += 28;
-    mk_btn(page, IDC_TT_EDIT_TT, L"Edit Timetable...", 8, y, 260, 24);
+    mk_btn(page, IDC_TT_EDIT_TT, omsi::ui::i18n::tr_litw(L"Edit Timetable..."), 8, y, 260, 24);
     y += 36;
     SCROLLINFO si{};
     si.cbSize = sizeof(si);
@@ -694,31 +695,31 @@ void EditorSidePanel::build_tracks_page(HWND page) {
 
 void EditorSidePanel::build_station_page(HWND page) {
     int y = 8;
-    mk_static(page, L"Station Links (TTData/StnLinks.cfg)", 8, y, 260, 18);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Station Links (TTData/StnLinks.cfg)"), 8, y, 260, 18);
     y += 22;
-    mk_btn(page, IDC_SL_FILTER, L"Filter Start Station", 8, y, 160, 24);
+    mk_btn(page, IDC_SL_FILTER, omsi::ui::i18n::tr_litw(L"Filter Start Station"), 8, y, 160, 24);
     mk_btn(page, IDC_TT_REFRESH, L"Refresh", 176, y, 80, 24);
     y += 28;
-    mk_static(page, L"Links already available:", 8, y, 200, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Links already available:"), 8, y, 200, 16);
     y += 18;
     sl_links_ = mk_list(page, IDC_SL_LINKS, 8, y, 260, 100);
     station_list_ = sl_links_; // compatibility with tt_selected_path station branch
     y += 106;
     mk_btn(page, IDC_SL_NEW, L"New", 8, y, 60, 24);
-    mk_btn(page, IDC_SL_SEARCH_ERR, L"Search Next Erroneous", 76, y, 160, 24);
+    mk_btn(page, IDC_SL_SEARCH_ERR, omsi::ui::i18n::tr_litw(L"Search Next Erroneous"), 76, y, 160, 24);
     y += 30;
-    mk_static(page, L"Path Segments:", 8, y, 160, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Path Segments:"), 8, y, 160, 16);
     y += 18;
     sl_segments_ = mk_list(page, IDC_SL_SEGMENTS, 8, y, 260, 90);
     y += 96;
-    sl_mode_start_ = CreateWindowW(L"BUTTON", L"Set Start Station", WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON | WS_GROUP,
+    sl_mode_start_ = CreateWindowW(L"BUTTON", omsi::ui::i18n::tr_litw(L"Set Start Station"), WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON | WS_GROUP,
                                    8, y, 140, 18, page, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SL_MODE_START)),
                                    GetModuleHandleW(nullptr), nullptr);
-    sl_mode_end_ = CreateWindowW(L"BUTTON", L"Set End Station", WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON,
+    sl_mode_end_ = CreateWindowW(L"BUTTON", omsi::ui::i18n::tr_litw(L"Set End Station"), WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON,
                                  150, y, 120, 18, page, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SL_MODE_END)),
                                  GetModuleHandleW(nullptr), nullptr);
     y += 20;
-    sl_mode_path_ = CreateWindowW(L"BUTTON", L"Add Path Segments", WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON,
+    sl_mode_path_ = CreateWindowW(L"BUTTON", omsi::ui::i18n::tr_litw(L"Add Path Segments"), WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON,
                                   8, y, 150, 18, page, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SL_MODE_PATH)),
                                   GetModuleHandleW(nullptr), nullptr);
     SendMessageW(sl_mode_start_, BM_SETCHECK, BST_CHECKED, 0);
@@ -739,41 +740,41 @@ void EditorSidePanel::build_station_page(HWND page) {
 
 void EditorSidePanel::build_signal_page(HWND page) {
     int y = 8;
-    mk_static(page, L"Signal Routes (signalroutes.cfg)", 8, y, 260, 18);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Signal Routes (signalroutes.cfg)"), 8, y, 260, 18);
     y += 22;
     mk_btn(page, IDC_TT_REFRESH, L"Refresh", 8, y, 80, 24);
-    mk_btn(page, IDC_TT_OPEN, L"Open selected", 96, y, 110, 24);
+    mk_btn(page, IDC_TT_OPEN, omsi::ui::i18n::tr_litw(L"Open selected"), 96, y, 110, 24);
     y += 30;
     signal_list_ = mk_list(page, IDC_TT_SIGNAL, 8, y, 260, 200);
 }
 
 void EditorSidePanel::build_splexp_page(HWND page) {
     int y = 8;
-    mk_static(page, L"Spline-Exp. — perfil + instancia", 8, y, 260, 18);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Spline-Exp. — perfil + instancia"), 8, y, 260, 18);
     y += 24;
     mk_btn(page, IDC_S_CREATE, L"Crear .sli...", 8, y, 100, 24);
     mk_btn(page, IDC_S_SPLIT, L"Split!", 116, y, 80, 24);
-    mk_btn(page, IDC_S_COMPLETE, L"Complete to...", 204, y, 64, 24);
+    mk_btn(page, IDC_S_COMPLETE, omsi::ui::i18n::tr_litw(L"Complete to..."), 204, y, 64, 24);
     y += 30;
-    mk_btn(page, IDC_S_ALIGN_START, L"Align Start to Obj.", 8, y, 130, 24);
-    mk_btn(page, IDC_S_ALIGN_END, L"Align End to Obj.", 144, y, 120, 24);
+    mk_btn(page, IDC_S_ALIGN_START, omsi::ui::i18n::tr_litw(L"Align Start to Obj."), 8, y, 130, 24);
+    mk_btn(page, IDC_S_ALIGN_END, omsi::ui::i18n::tr_litw(L"Align End to Obj."), 144, y, 120, 24);
     y += 30;
-    mk_static(page, L"Crear abre editor 2D+3D. Ctrl+R = trim length.", 8, y, 260, 36);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Crear abre editor 2D+3D. Ctrl+R = trim length."), 8, y, 260, 36);
 }
 
 void EditorSidePanel::build_terrain_page(HWND page) {
     int y = 8;
-    mk_static(page, L"Terrain (OMSI brush)", 8, y, 250, 18);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Terrain (OMSI brush)"), 8, y, 250, 18);
     y += 22;
-    mk_static(page, L"Brush size (m):", 8, y, 100, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Brush size (m):"), 8, y, 100, 16);
     terr_brush_size_ = mk_edit(page, IDC_TE_BRUSH, 110, y - 2, 60, 20);
     set_edit_float(terr_brush_size_, 20.f);
     y += 24;
-    mk_static(page, L"Speed (m/s):", 8, y, 100, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Speed (m/s):"), 8, y, 100, 16);
     terr_speed_ = mk_edit(page, IDC_TE_SPEED, 110, y - 2, 60, 20);
     set_edit_float(terr_speed_, 3.f);
     y += 24;
-    mk_static(page, L"Set height (m):", 8, y, 100, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Set height (m):"), 8, y, 100, 16);
     terr_set_h_ = mk_edit(page, IDC_TE_SETH, 110, y - 2, 60, 20);
     set_edit_float(terr_set_h_, 0.f);
     y += 28;
@@ -784,28 +785,28 @@ void EditorSidePanel::build_terrain_page(HWND page) {
     terr_radio_lower_ = CreateWindowW(L"BUTTON", L"Lower", WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON, 80, y, 60, 20,
                                       page, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_TE_LOWER)),
                                       GetModuleHandleW(nullptr), nullptr);
-    terr_radio_set_ = CreateWindowW(L"BUTTON", L"Set Height", WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON, 145, y, 90,
+    terr_radio_set_ = CreateWindowW(L"BUTTON", omsi::ui::i18n::tr_litw(L"Set Height"), WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON, 145, y, 90,
                                     20, page, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_TE_SET)),
                                     GetModuleHandleW(nullptr), nullptr);
     y += 22;
-    terr_radio_paint_ = CreateWindowW(L"BUTTON", L"Paint on Layer", WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON, 8, y,
+    terr_radio_paint_ = CreateWindowW(L"BUTTON", omsi::ui::i18n::tr_litw(L"Paint on Layer"), WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON, 8, y,
                                       120, 20, page, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_TE_PAINT)),
                                       GetModuleHandleW(nullptr), nullptr);
-    terr_radio_rubber_ = CreateWindowW(L"BUTTON", L"Rubber on Layer", WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON, 140,
+    terr_radio_rubber_ = CreateWindowW(L"BUTTON", omsi::ui::i18n::tr_litw(L"Rubber on Layer"), WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON, 140,
                                        y, 120, 20, page, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_TE_RUBBER)),
                                        GetModuleHandleW(nullptr), nullptr);
     SendMessageW(terr_radio_higher_, BM_SETCHECK, BST_CHECKED, 0);
     y += 28;
-    mk_static(page, L"Ground Layers:", 8, y, 160, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Ground Layers:"), 8, y, 160, 16);
     y += 18;
     terr_layers_ = mk_list(page, IDC_TE_LAYERS, 8, y, 260, 90);
     y += 94;
-    terr_btn_layer_new_ = mk_btn(page, IDC_TE_LAYER_NEW, L"Create New Layer...", 8, y, 120, 24);
-    terr_btn_layer_edit_ = mk_btn(page, IDC_TE_LAYER_EDIT, L"Edit Act. Layer...", 132, y, 120, 24);
+    terr_btn_layer_new_ = mk_btn(page, IDC_TE_LAYER_NEW, omsi::ui::i18n::tr_litw(L"Create New Layer..."), 8, y, 120, 24);
+    terr_btn_layer_edit_ = mk_btn(page, IDC_TE_LAYER_EDIT, omsi::ui::i18n::tr_litw(L"Edit Act. Layer..."), 132, y, 120, 24);
     y += 28;
-    terr_btn_layer_del_ = mk_btn(page, IDC_TE_LAYER_DEL, L"Delete Layer", 8, y, 100, 24);
+    terr_btn_layer_del_ = mk_btn(page, IDC_TE_LAYER_DEL, omsi::ui::i18n::tr_litw(L"Delete Layer"), 8, y, 100, 24);
     y += 30;
-    mk_static(page, L"LMB drag on ground to paint. Shift = opposite (heights).", 8, y, 260, 36);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"LMB drag on ground to paint. Shift = opposite (heights)."), 8, y, 260, 36);
     y += 40;
     SCROLLINFO si{};
     si.cbSize = sizeof(si);
@@ -818,35 +819,35 @@ void EditorSidePanel::build_terrain_page(HWND page) {
 
 void EditorSidePanel::build_objects_page(HWND page) {
     int y = 6;
-    o_tile_lbl_ = mk_static(page, L"Filter tile (gx, gy or #):", 8, y, 200, 16);
+    o_tile_lbl_ = mk_static(page, omsi::ui::i18n::tr_litw(L"Filter tile (gx, gy or #):"), 8, y, 200, 16);
     o_tile_search_ = mk_edit(page, IDC_O_TILE_SEARCH, 8, y + 16, 260, 20);
     y += 42;
-    mk_static(page, L"Search types (name):", 8, y, 160, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Search types (name):"), 8, y, 160, 16);
     y += 16;
     o_cat_search_ = mk_edit(page, IDC_O_CAT_SEARCH, 8, y, 260, 20);
     y += 24;
-    o_types_lbl_ = mk_static(page, L"Actual Object Types:", 8, y, 200, 16);
+    o_types_lbl_ = mk_static(page, omsi::ui::i18n::tr_litw(L"Actual Object Types:"), 8, y, 200, 16);
     y += 18;
     o_catalog_ = mk_list(page, IDC_O_CATALOG, 8, y, 260, 120);
     y += 124;
-    o_btn_load_ = mk_btn(page, IDC_O_LOAD, L"Load...", 8, y, 70, 24);
+    o_btn_load_ = mk_btn(page, IDC_O_LOAD, omsi::ui::i18n::tr_litw(L"Load..."), 8, y, 70, 24);
     o_chk_random_ = mk_check(page, 0, L"Random", 90, y + 2, 70, 20);
-    o_btn_loaddir_ = mk_btn(page, IDC_O_LOADDIR, L"Load directory!", 168, y, 100, 24);
+    o_btn_loaddir_ = mk_btn(page, IDC_O_LOADDIR, omsi::ui::i18n::tr_litw(L"Load directory!"), 168, y, 100, 24);
     y += 28;
     mk_btn(page, IDC_O_EDITFILE, L"Edit .sco", 8, y, 72, 22);
-    mk_btn(page, IDC_O_FOLDER, L"Open folder", 84, y, 78, 22);
+    mk_btn(page, IDC_O_FOLDER, omsi::ui::i18n::tr_litw(L"Open folder"), 84, y, 78, 22);
     mk_btn(page, IDC_O_RELOAD, L"Reload", 166, y, 52, 22);
     mk_btn(page, IDC_O_OPENMAP, L"Open .map", 222, y, 46, 22);
     y += 28;
-    o_chk_spawn_terr_ = mk_check(page, IDC_O_SPAWN_TERR, L"Pegar a terreno (.terrain)", 8, y, 260, 20);
+    o_chk_spawn_terr_ = mk_check(page, IDC_O_SPAWN_TERR, omsi::ui::i18n::tr_litw(L"Pegar a terreno (.terrain)"), 8, y, 260, 20);
     y += 22;
-    o_chk_spawn_mesh_ = mk_check(page, IDC_O_SPAWN_MESH, L"Encima de mallas (.o3d cuerpo)", 8, y, 260, 20);
+    o_chk_spawn_mesh_ = mk_check(page, IDC_O_SPAWN_MESH, omsi::ui::i18n::tr_litw(L"Encima de mallas (.o3d cuerpo)"), 8, y, 260, 20);
     y += 22;
-    o_chk_spawn_align_ = mk_check(page, IDC_O_SPAWN_ALIGN, L"Alinear pitch y bank", 8, y, 260, 20);
+    o_chk_spawn_align_ = mk_check(page, IDC_O_SPAWN_ALIGN, omsi::ui::i18n::tr_litw(L"Alinear pitch y bank"), 8, y, 260, 20);
     y += 26;
     o_obj_grp_y_ = y;
     o_obj_grp_base_h_ = 210;
-    o_grp_ = CreateWindowW(L"BUTTON", L"Object Properties", WS_CHILD | WS_VISIBLE | BS_GROUPBOX, 4, y, 272,
+    o_grp_ = CreateWindowW(L"BUTTON", omsi::ui::i18n::tr_litw(L"Object Properties"), WS_CHILD | WS_VISIBLE | BS_GROUPBOX, 4, y, 272,
                            o_obj_grp_base_h_, page, nullptr, GetModuleHandleW(nullptr), nullptr);
     const int gy = y + 18;
     mk_static(page, L"x:", 12, gy, 20, 16);
@@ -869,23 +870,23 @@ void EditorSidePanel::build_objects_page(HWND page) {
     mk_static(page, L"rot:", 12, gy + 72, 28, 16);
     o_rot_ = mk_edit(page, IDC_O_ROT, 40, gy + 70, 62, 20);
     mk_static(page, L"°", 104, gy + 72, 12, 16);
-    o_btn_attach_obj_ = mk_btn(page, IDC_O_ATTACH, L"Attach to Object...", 12, gy + 96, 120, 22);
+    o_btn_attach_obj_ = mk_btn(page, IDC_O_ATTACH, omsi::ui::i18n::tr_litw(L"Attach to Object..."), 12, gy + 96, 120, 22);
     mk_static(page, L"AttPntNr.:", 140, gy + 98, 60, 16);
     o_att_pnt_ = mk_edit(page, IDC_O_ATT_PNT, 200, gy + 96, 40, 20);
     set_edit_float(o_att_pnt_, 0.f);
-    o_btn_attach_sli_ = mk_btn(page, IDC_O_ATTACH_SLI, L"~ to Spline ...", 12, gy + 122, 110, 22);
+    o_btn_attach_sli_ = mk_btn(page, IDC_O_ATTACH_SLI, omsi::ui::i18n::tr_litw(L"~ to Spline ..."), 12, gy + 122, 110, 22);
     o_count_lbl_ = mk_static(page, L"Count (~): —", 130, gy + 124, 120, 16);
-    mk_static(page, L"Distance:", 12, gy + 148, 55, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Distance:"), 12, gy + 148, 55, 16);
     o_dist_ = mk_edit(page, 0, 68, gy + 146, 50, 20);
     mk_static(page, L"m", 120, gy + 148, 14, 16);
-    mk_static(page, L"Range:", 140, gy + 148, 40, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Range:"), 140, gy + 148, 40, 16);
     o_range_ = mk_edit(page, 0, 182, gy + 146, 50, 20);
     mk_static(page, L"m", 234, gy + 148, 14, 16);
-    o_chk_tangential_ = mk_check(page, IDC_O_TANGENTIAL, L"Tangential to spline", 12, gy + 170, 140, 18);
-    o_chk_align_terr_ = mk_check(page, IDC_O_ALIGN_TERR, L"Align Terrain", 160, gy + 170, 100, 18);
+    o_chk_tangential_ = mk_check(page, IDC_O_TANGENTIAL, omsi::ui::i18n::tr_litw(L"Tangential to spline"), 12, gy + 170, 140, 18);
+    o_chk_align_terr_ = mk_check(page, IDC_O_ALIGN_TERR, omsi::ui::i18n::tr_litw(L"Align Terrain"), 160, gy + 170, 100, 18);
     SendMessageW(o_chk_align_terr_, BM_SETCHECK, BST_CHECKED, 0);
     o_slots_base_y_ = gy + 192;
-    o_slots_grp_ = CreateWindowW(L"BUTTON", L"Extra lines", WS_CHILD | BS_GROUPBOX, 8, o_slots_base_y_, 256, 24,
+    o_slots_grp_ = CreateWindowW(L"BUTTON", omsi::ui::i18n::tr_litw(L"Extra lines"), WS_CHILD | BS_GROUPBOX, 8, o_slots_base_y_, 256, 24,
                                  page, nullptr, GetModuleHandleW(nullptr), nullptr);
     {
         const int slot_y0 = o_slots_base_y_ + 18;
@@ -901,19 +902,19 @@ void EditorSidePanel::build_objects_page(HWND page) {
     }
     y += o_obj_grp_base_h_ + 6;
     o_object_tail_y_ = y;
-    o_btn_autorot_ = mk_btn(page, 0, L"Auto Rot. All", 8, y, 90, 22);
-    o_btn_parent_ = mk_btn(page, IDC_O_PARENT, L"Parent to...:", 104, y, 90, 22);
+    o_btn_autorot_ = mk_btn(page, 0, omsi::ui::i18n::tr_litw(L"Auto Rot. All"), 8, y, 90, 22);
+    o_btn_parent_ = mk_btn(page, IDC_O_PARENT, omsi::ui::i18n::tr_litw(L"Parent to...:"), 104, y, 90, 22);
     o_parent_ = mk_edit(page, IDC_O_PARENT_ID, 200, y, 50, 22);
     y += 28;
-    o_btn_strings_ = mk_btn(page, IDC_O_STRINGS, L"Labels...", 8, y, 90, 24);
+    o_btn_strings_ = mk_btn(page, IDC_O_STRINGS, omsi::ui::i18n::tr_litw(L"Labels..."), 8, y, 90, 24);
     o_btn_apply_ = nullptr;
     y += 30;
-    o_obj_search_lbl_ = mk_static(page, L"Search objects (id/name):", 8, y, 160, 16);
+    o_obj_search_lbl_ = mk_static(page, omsi::ui::i18n::tr_litw(L"Search objects (id/name):"), 8, y, 160, 16);
     y += 16;
     o_inst_search_ = mk_edit(page, IDC_O_INST_SEARCH, 8, y, 260, 20);
     SetWindowTextW(o_inst_search_, L"");
     y += 24;
-    o_obj_list_lbl_ = mk_static(page, L"Objects on map:", 8, y, 120, 16);
+    o_obj_list_lbl_ = mk_static(page, omsi::ui::i18n::tr_litw(L"Objects on map:"), 8, y, 120, 16);
     y += 16;
     o_instances_ = mk_list(page, IDC_O_INST, 8, y, 260, 70);
     y += 76;
@@ -929,31 +930,31 @@ void EditorSidePanel::build_objects_page(HWND page) {
 
 void EditorSidePanel::build_splines_page(HWND page) {
     int y = 6;
-    s_tile_lbl_ = mk_static(page, L"Filter tile (gx, gy or #):", 8, y, 200, 16);
+    s_tile_lbl_ = mk_static(page, omsi::ui::i18n::tr_litw(L"Filter tile (gx, gy or #):"), 8, y, 200, 16);
     s_tile_search_ = mk_edit(page, IDC_S_TILE_SEARCH, 8, y + 16, 260, 20);
     y += 42;
-    mk_static(page, L"Search types (name):", 8, y, 160, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Search types (name):"), 8, y, 160, 16);
     y += 16;
     s_cat_search_ = mk_edit(page, IDC_S_CAT_SEARCH, 8, y, 260, 20);
     y += 24;
-    s_types_lbl_ = mk_static(page, L"Actual Spline Types:", 8, y, 200, 16);
+    s_types_lbl_ = mk_static(page, omsi::ui::i18n::tr_litw(L"Actual Spline Types:"), 8, y, 200, 16);
     y += 18;
     s_catalog_ = mk_list(page, IDC_S_CATALOG, 8, y, 260, 100);
     y += 104;
-    s_btn_load_ = mk_btn(page, IDC_S_LOAD, L"Load...", 8, y, 64, 24);
-    s_btn_create_ = mk_btn(page, IDC_S_CREATE, L"Crear...", 76, y, 64, 24);
-    s_btn_parent_ = mk_btn(page, 0, L"Set New Parent...", 148, y, 120, 24);
+    s_btn_load_ = mk_btn(page, IDC_S_LOAD, omsi::ui::i18n::tr_litw(L"Load..."), 8, y, 64, 24);
+    s_btn_create_ = mk_btn(page, IDC_S_CREATE, omsi::ui::i18n::tr_litw(L"Crear..."), 76, y, 64, 24);
+    s_btn_parent_ = mk_btn(page, 0, omsi::ui::i18n::tr_litw(L"Set New Parent..."), 148, y, 120, 24);
     y += 28;
     mk_btn(page, IDC_S_EDITFILE, L"Edit .sli", 8, y, 72, 22);
-    mk_btn(page, IDC_S_FOLDER, L"Open folder", 84, y, 78, 22);
+    mk_btn(page, IDC_S_FOLDER, omsi::ui::i18n::tr_litw(L"Open folder"), 84, y, 78, 22);
     mk_btn(page, IDC_S_RELOAD, L"Reload", 166, y, 52, 22);
     mk_btn(page, IDC_S_OPENMAP, L"Open .map", 222, y, 46, 22);
     y += 28;
-    s_chk_spawn_terr_ = mk_check(page, IDC_S_SPAWN_TERR, L"Pegar a terreno (.terrain)", 8, y, 260, 20);
+    s_chk_spawn_terr_ = mk_check(page, IDC_S_SPAWN_TERR, omsi::ui::i18n::tr_litw(L"Pegar a terreno (.terrain)"), 8, y, 260, 20);
     y += 22;
-    s_chk_spawn_mesh_ = mk_check(page, IDC_S_SPAWN_MESH, L"Encima de mallas (.o3d cuerpo)", 8, y, 260, 20);
+    s_chk_spawn_mesh_ = mk_check(page, IDC_S_SPAWN_MESH, omsi::ui::i18n::tr_litw(L"Encima de mallas (.o3d cuerpo)"), 8, y, 260, 20);
     y += 22;
-    s_chk_spawn_align_ = mk_check(page, IDC_S_SPAWN_ALIGN, L"Alinear pitch y bank", 8, y, 260, 20);
+    s_chk_spawn_align_ = mk_check(page, IDC_S_SPAWN_ALIGN, omsi::ui::i18n::tr_litw(L"Alinear pitch y bank"), 8, y, 260, 20);
     y += 26;
     s_btn_split_ = mk_btn(page, IDC_S_SPLIT, L"Split!", 90, y, 80, 24);
     y += 30;
@@ -970,40 +971,40 @@ void EditorSidePanel::build_splines_page(HWND page) {
     mk_btn(page, IDC_S_ROT_DN, L"\x25BC", 216, y + 10, 18, 11);
     mk_static(page, L"°", 236, y, 12, 16);
     y += 26;
-    mk_static(page, L"Start Skew:", 8, y, 70, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Start Skew:"), 8, y, 70, 16);
     s_skew0_trk_ = mk_scalar_track(page, IDC_S_SKEW0_TRK, 80, y + 2, 84, kSkewSpec);
     s_skew0_ = mk_edit(page, IDC_S_SKEW0, 168, y - 2, 46, 20);
     mk_btn(page, IDC_S_SKEW0_UP, L"\x25B2", 216, y - 1, 18, 11);
     mk_btn(page, IDC_S_SKEW0_DN, L"\x25BC", 216, y + 10, 18, 11);
     y += 26;
-    mk_static(page, L"End Skew:", 8, y, 70, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"End Skew:"), 8, y, 70, 16);
     s_skew1_trk_ = mk_scalar_track(page, IDC_S_SKEW1_TRK, 80, y + 2, 84, kSkewSpec);
     s_skew1_ = mk_edit(page, IDC_S_SKEW1, 168, y - 2, 46, 20);
     mk_btn(page, IDC_S_SKEW1_UP, L"\x25B2", 216, y - 1, 18, 11);
     mk_btn(page, IDC_S_SKEW1_DN, L"\x25BC", 216, y + 10, 18, 11);
     y += 26;
-    mk_static(page, L"Length:", 8, y, 50, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Length:"), 8, y, 50, 16);
     s_len_trk_ = mk_scalar_track(page, IDC_S_LEN_TRK, 58, y + 2, 106, kLenSpec);
     s_len_ = mk_edit(page, IDC_S_LEN, 168, y - 2, 46, 20);
     mk_btn(page, IDC_S_LEN_UP, L"\x25B2", 216, y - 1, 18, 11);
     mk_btn(page, IDC_S_LEN_DN, L"\x25BC", 216, y + 10, 18, 11);
     mk_static(page, L"m", 236, y, 14, 16);
     y += 26;
-    mk_static(page, L"Angel:", 8, y, 40, 16); // OMSI spelling
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Angel:"), 8, y, 40, 16); // OMSI spelling
     s_angle_ = mk_static(page, L"0", 50, y, 50, 16);
     mk_static(page, L"°", 100, y, 12, 16);
-    s_btn_align_start_ = mk_btn(page, IDC_S_ALIGN_START, L"Align Start to Obj.", 118, y - 2, 132, 22);
+    s_btn_align_start_ = mk_btn(page, IDC_S_ALIGN_START, omsi::ui::i18n::tr_litw(L"Align Start to Obj."), 118, y - 2, 132, 22);
     y += 26;
-    s_btn_align_end_ = mk_btn(page, IDC_S_ALIGN_END, L"Align End to Obj.", 118, y - 2, 132, 22);
+    s_btn_align_end_ = mk_btn(page, IDC_S_ALIGN_END, omsi::ui::i18n::tr_litw(L"Align End to Obj."), 118, y - 2, 132, 22);
     y += 26;
-    mk_static(page, L"Radius:", 8, y, 50, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Radius:"), 8, y, 50, 16);
     s_rad_trk_ = mk_scalar_track(page, IDC_S_RAD_TRK, 58, y + 2, 106, kRadSpec);
     s_radius_ = mk_edit(page, IDC_S_RAD, 168, y - 2, 46, 20);
     mk_btn(page, IDC_S_RAD_UP, L"\x25B2", 216, y - 1, 18, 11);
     mk_btn(page, IDC_S_RAD_DN, L"\x25BC", 216, y + 10, 18, 11);
     mk_static(page, L"m", 236, y, 14, 16);
     y += 28;
-    mk_static(page, L"Gradient start:", 8, y, 90, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Gradient start:"), 8, y, 90, 16);
     s_g0_ = CreateWindowW(TRACKBAR_CLASSW, L"", WS_CHILD | WS_VISIBLE | TBS_NOTICKS | TBS_NOTIFYBEFOREMOVE, 8, y + 14,
                           158, 22, page, reinterpret_cast<HMENU>(static_cast<intptr_t>(IDC_S_G0)),
                           GetModuleHandleW(nullptr), nullptr);
@@ -1014,7 +1015,7 @@ void EditorSidePanel::build_splines_page(HWND page) {
     s_g0_dn_ = mk_btn(page, IDC_S_G0_DN, L"\x25BC", 216, y + 22, 18, 11);
     mk_static(page, L"%", 236, y + 14, 14, 16);
     y += 36;
-    mk_static(page, L"Gradient end:", 8, y, 90, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Gradient end:"), 8, y, 90, 16);
     s_g1_ = CreateWindowW(TRACKBAR_CLASSW, L"", WS_CHILD | WS_VISIBLE | TBS_NOTICKS | TBS_NOTIFYBEFOREMOVE, 8, y + 14,
                           158, 22, page, reinterpret_cast<HMENU>(static_cast<intptr_t>(IDC_S_G1)),
                           GetModuleHandleW(nullptr), nullptr);
@@ -1029,14 +1030,14 @@ void EditorSidePanel::build_splines_page(HWND page) {
     s_dh_ = mk_edit(page, IDC_S_DH, 90, y - 2, 50, 20);
     mk_static(page, L"m", 142, y, 14, 16);
     y += 22;
-    mk_static(page, L"Cant start:", 8, y, 70, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Cant start:"), 8, y, 70, 16);
     s_cant0_trk_ = mk_scalar_track(page, IDC_S_CANT0_TRK, 80, y + 2, 84, kCantSpec);
     s_cant0_ = mk_edit(page, IDC_S_CANT0, 168, y - 2, 46, 20);
     mk_btn(page, IDC_S_CANT0_UP, L"\x25B2", 216, y - 1, 18, 11);
     mk_btn(page, IDC_S_CANT0_DN, L"\x25BC", 216, y + 10, 18, 11);
     mk_static(page, L"%", 236, y, 14, 16);
     y += 26;
-    mk_static(page, L"Cant end:", 8, y, 70, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Cant end:"), 8, y, 70, 16);
     s_cant1_trk_ = mk_scalar_track(page, IDC_S_CANT1_TRK, 80, y + 2, 84, kCantSpec);
     s_cant1_ = mk_edit(page, IDC_S_CANT1, 168, y - 2, 46, 20);
     mk_btn(page, IDC_S_CANT1_UP, L"\x25B2", 216, y - 1, 18, 11);
@@ -1044,12 +1045,12 @@ void EditorSidePanel::build_splines_page(HWND page) {
     mk_static(page, L"%", 236, y, 14, 16);
     y += 26;
     s_mirror_ = mk_check(page, IDC_S_MIRROR, L"Mirror", 8, y, 70, 18);
-    mk_static(page, L"Align Terrain:", 90, y, 80, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Align Terrain:"), 90, y, 80, 16);
     s_align_terr_ = mk_combo(page, 0, 172, y - 2, 90, 120);
     SendMessageW(s_align_terr_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L""));
     SendMessageW(s_align_terr_, CB_SETCURSEL, 0, 0);
     y += 26;
-    s_btn_complete_ = mk_btn(page, IDC_S_COMPLETE, L"Complete to...", 8, y, 100, 24);
+    s_btn_complete_ = mk_btn(page, IDC_S_COMPLETE, omsi::ui::i18n::tr_litw(L"Complete to..."), 8, y, 100, 24);
     mk_static(page, L"max. Radius:", 120, y, 80, 16);
     s_max_radius_ = mk_edit(page, IDC_S_MAX_RAD, 200, y, 50, 22);
     set_edit_float(s_max_radius_, 200.f);
@@ -1061,14 +1062,14 @@ void EditorSidePanel::build_splines_page(HWND page) {
     SendMessageW(s_chk_ends_, BM_SETCHECK, BST_CHECKED, 0);
     SendMessageW(s_chk_path_ends_, BM_SETCHECK, BST_CHECKED, 0);
     y += 24;
-    s_chk_autofill_ = mk_check(page, IDC_S_AUTOFILL, L"Autofill to clicked end", 8, y, 200, 18);
+    s_chk_autofill_ = mk_check(page, IDC_S_AUTOFILL, omsi::ui::i18n::tr_litw(L"Autofill to clicked end"), 8, y, 200, 18);
     y += 22;
-    mk_static(page, L"Search splines (id/name):", 8, y, 160, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Search splines (id/name):"), 8, y, 160, 16);
     y += 16;
     s_inst_search_ = mk_edit(page, IDC_S_INST_SEARCH, 8, y, 260, 20);
     SetWindowTextW(s_inst_search_, L"");
     y += 24;
-    mk_static(page, L"Splines on map:", 8, y, 120, 16);
+    mk_static(page, omsi::ui::i18n::tr_litw(L"Splines on map:"), 8, y, 120, 16);
     y += 16;
     s_instances_ = mk_list(page, IDC_S_INST, 8, y, 260, 60);
     y += 66;
@@ -1084,11 +1085,11 @@ void EditorSidePanel::build_splines_page(HWND page) {
 
 void EditorSidePanel::build_traffic_page(HWND page) {
     int y = 8;
-    t_uvg_lbl_ = mk_static(page, L"Set Traffic Density for unsched. vehicle group:", 8, y, 270, 32);
+    t_uvg_lbl_ = mk_static(page, omsi::ui::i18n::tr_litw(L"Set Traffic Density for unsched. vehicle group:"), 8, y, 270, 32);
     y += 34;
     t_uvg_list_ = mk_list(page, IDC_T_UVG, 8, y, 260, 70);
     y += 78;
-    t_grp_ = CreateWindowW(L"BUTTON", L"Set Rules", WS_CHILD | WS_VISIBLE | BS_GROUPBOX, 4, y, 272, 320, page,
+    t_grp_ = CreateWindowW(L"BUTTON", omsi::ui::i18n::tr_litw(L"Set Rules"), WS_CHILD | WS_VISIBLE | BS_GROUPBOX, 4, y, 272, 320, page,
                            nullptr, GetModuleHandleW(nullptr), nullptr);
     int ry = y + 18;
     t_radios_.clear();
@@ -1109,7 +1110,7 @@ void EditorSidePanel::build_traffic_page(HWND page) {
     t_btn_apply_ = nullptr;
     y += 30;
     t_hint_ = mk_static(page,
-                        L"Click a path in the viewport to paint the selected rule (OMSI).", 8, y, 270, 36);
+                        omsi::ui::i18n::tr_litw(L"Click a path in the viewport to paint the selected rule (OMSI)."), 8, y, 270, 36);
 }
 bool EditorSidePanel::open(HWND owner) {
     close();
@@ -1224,7 +1225,7 @@ bool EditorSidePanel::open(HWND owner) {
     if (toolbar_) {
         SetWindowLongPtrW(toolbar_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
         SendMessageW(toolbar_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
-        btn_load_map_ = CreateWindowW(L"BUTTON", L"Load map", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 4, 3, 82, 22,
+        btn_load_map_ = CreateWindowW(L"BUTTON", omsi::ui::i18n::tr_litw(L"Load map"), WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 4, 3, 82, 22,
                                       toolbar_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_LOAD_MAP)),
                                       GetModuleHandleW(nullptr), nullptr);
         CreateWindowW(L"BUTTON", L"Open .map", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 90, 3, 82, 22, toolbar_,
@@ -1236,7 +1237,7 @@ bool EditorSidePanel::open(HWND owner) {
         CreateWindowW(L"BUTTON", L"Entrypoints...", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 266, 3, 110, 22, toolbar_,
                       reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_ENTRYPOINTS)), GetModuleHandleW(nullptr),
                       nullptr);
-        CreateWindowW(L"BUTTON", L"Options...", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 382, 3, 82, 22, toolbar_,
+        CreateWindowW(L"BUTTON", omsi::ui::i18n::tr_litw(L"Options..."), WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 382, 3, 82, 22, toolbar_,
                       reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_OPTIONS)), GetModuleHandleW(nullptr),
                       nullptr);
         CreateWindowW(L"BUTTON", L"Editor \u25BE", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, view_w - 86, 3, 80, 22,

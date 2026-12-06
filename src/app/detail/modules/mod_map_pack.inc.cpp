@@ -50,34 +50,34 @@
             }
             const auto def = omsi::pack::default_pack_path(cfg.omsi_root, mp.opt.global_cfg);
             std::snprintf(mp.out_buf, sizeof(mp.out_buf), "%s", omsi::wide_to_utf8(def.native()).c_str());
-            ImGui::OpenPopup("Empaquetar mapa");
+            ImGui::OpenPopup(omsi::ui::i18n::tr_lit("Empaquetar mapa"));
         }
         if (!mp.open) return;
-        if (!ImGui::IsPopupOpen("Empaquetar mapa")) ImGui::OpenPopup("Empaquetar mapa");
+        if (!ImGui::IsPopupOpen(omsi::ui::i18n::tr_lit("Empaquetar mapa"))) ImGui::OpenPopup(omsi::ui::i18n::tr_lit("Empaquetar mapa"));
         ImGui::SetNextWindowSize(ImVec2(560.f, 0.f), ImGuiCond_Appearing);
-        if (!ImGui::BeginPopupModal("Empaquetar mapa", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+        if (!ImGui::BeginPopupModal(omsi::ui::i18n::tr_lit("Empaquetar mapa"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
         const bool busy = mp.running && mp.progress && !mp.progress->done;
-        ImGui::TextDisabled("Mapa: %s", omsi::path_text(mp.opt.global_cfg.parent_path().filename()).c_str());
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Mapa: %s"), omsi::path_text(mp.opt.global_cfg.parent_path().filename()).c_str());
         ImGui::Separator();
         if (busy) ImGui::BeginDisabled();
-        ImGui::TextUnformatted("Incluir:");
-        ImGui::Checkbox("Mapa (tiles, terreno, cfg, texturas del mapa)", &mp.opt.map_files);
-        ImGui::Checkbox("Objetos (.sco + mallas, texturas, scripts, sonidos)", &mp.opt.objects);
-        ImGui::Checkbox("Splines (.sli + texturas)", &mp.opt.splines);
-        ImGui::Checkbox("Vehiculos AI (ailists, humanos, choferes)", &mp.opt.ai_vehicles);
-        ImGui::Checkbox("Vehiculos depot ([standarddepot])", &mp.opt.depot_vehicles);
-        static const char* kLevels[] = {"Sin compresion (rapido, zip grande)", "Rapida", "Normal", "Maxima (lento)"};
+        ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Incluir:"));
+        ImGui::Checkbox(omsi::ui::i18n::tr_lit("Mapa (tiles, terreno, cfg, texturas del mapa)"), &mp.opt.map_files);
+        ImGui::Checkbox(omsi::ui::i18n::tr_lit("Objetos (.sco + mallas, texturas, scripts, sonidos)"), &mp.opt.objects);
+        ImGui::Checkbox(omsi::ui::i18n::tr_lit("Splines (.sli + texturas)"), &mp.opt.splines);
+        ImGui::Checkbox(omsi::ui::i18n::tr_lit("Vehiculos AI (ailists, humanos, choferes)"), &mp.opt.ai_vehicles);
+        ImGui::Checkbox(omsi::ui::i18n::tr_lit("Vehiculos depot ([standarddepot])"), &mp.opt.depot_vehicles);
+        const char* kLevels[] = {omsi::ui::i18n::tr_lit("Sin compresion (rapido, zip grande)"), omsi::ui::i18n::tr_lit("Rapida"), "Normal", omsi::ui::i18n::tr_lit("Maxima (lento)")};
         ImGui::SetNextItemWidth(300.f);
-        ImGui::Combo("Compresion", &mp.level_idx, kLevels, IM_ARRAYSIZE(kLevels));
-        ImGui::Checkbox("Excluir contenido original y DLC de Steam", &mp.opt.exclude_steam);
+        ImGui::Combo(omsi::ui::i18n::tr_lit("Compresion"), &mp.level_idx, kLevels, IM_ARRAYSIZE(kLevels));
+        ImGui::Checkbox(omsi::ui::i18n::tr_lit("Excluir contenido original y DLC de Steam"), &mp.opt.exclude_steam);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Lee los manifiestos de depot de Steam (los mismos datos que SteamDB) de OMSI 2 y\n"
+            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Lee los manifiestos de depot de Steam (los mismos datos que SteamDB) de OMSI 2 y\n"
                               "sus DLC y deja afuera todo archivo que venga con el juego o un DLC comprado.\n"
-                              "Asi el zip solo lleva contenido propio o de terceros.");
+                              "Asi el zip solo lleva contenido propio o de terceros."));
         ImGui::SetNextItemWidth(470.f);
         ImGui::InputText("##pack_out", mp.out_buf, sizeof(mp.out_buf));
         ImGui::SameLine();
-        ImGui::TextUnformatted("salida .zip");
+        ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("salida .zip"));
         if (busy) ImGui::EndDisabled();
 
         if (mp.progress) {
@@ -102,7 +102,7 @@
                     mp.opened_folder = true;
                     const std::wstring args = L"/select,\"" + mp.opt.out_zip.wstring() + L"\"";
                     ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
-                    panel.set_status("Paquete listo: " + omsi::path_text(mp.opt.out_zip.filename()));
+                    panel.set_status(omsi::ui::i18n::tr_lit("Paquete listo: ") + omsi::path_text(mp.opt.out_zip.filename()));
                 }
             }
         }
@@ -111,7 +111,7 @@
             const bool any = mp.opt.map_files || mp.opt.objects || mp.opt.splines || mp.opt.ai_vehicles ||
                              mp.opt.depot_vehicles;
             if (!any) ImGui::BeginDisabled();
-            if (ImGui::Button(mp.progress && mp.progress->done ? "Empaquetar de nuevo" : "Empaquetar", ImVec2(160.f, 0.f))) {
+            if (ImGui::Button(mp.progress && mp.progress->done ? omsi::ui::i18n::tr_lit("Empaquetar de nuevo") : omsi::ui::i18n::tr_lit("Empaquetar"), ImVec2(160.f, 0.f))) {
                 if (mp.worker.joinable()) mp.worker.join();
                 static const int kLv[] = {0, 1, 6, 9};
                 mp.opt.compression = kLv[std::clamp(mp.level_idx, 0, 3)];
@@ -125,14 +125,14 @@
             }
             if (!any) ImGui::EndDisabled();
             ImGui::SameLine();
-            if (ImGui::Button("Cerrar", ImVec2(120.f, 0.f))) {
+            if (ImGui::Button(omsi::ui::i18n::tr_lit("Cerrar"), ImVec2(120.f, 0.f))) {
                 if (mp.worker.joinable()) mp.worker.join();
                 mp.open = false;
                 mp.running = false;
                 mp.progress.reset();
                 ImGui::CloseCurrentPopup();
             }
-        } else if (ImGui::Button("Cancelar", ImVec2(120.f, 0.f))) {
+        } else if (ImGui::Button(omsi::ui::i18n::tr_lit("Cancelar"), ImVec2(120.f, 0.f))) {
             mp.progress->cancel = true;
         }
         ImGui::EndPopup();

@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include "ui/spline_creator_dialog.hpp"
+#include "ui/i18n.hpp"
 
 #include "gfx/dx12/dx12_texture.hpp"
 #include "gfx/dx12/hello_o3d_renderer.hpp"
@@ -1363,7 +1364,7 @@ void paste_clipboard(CreatorState* st) {
         for (int pi : st->sel_profiles) {
             if (pi >= 0 && static_cast<std::size_t>(pi) < st->profile_labels.size()) {
                 st->profile_labels[static_cast<std::size_t>(pi)] =
-                    L"Perfil " + std::to_wstring(static_cast<std::size_t>(pi) + 1);
+                    omsi::ui::i18n::tr_litw(L"Perfil ") + std::to_wstring(static_cast<std::size_t>(pi) + 1);
             }
         }
         select_profile(st, st->sel_profiles.back());
@@ -1608,7 +1609,7 @@ void espejar_profile(CreatorState* st) {
         ensure_profile_labels(st);
         const auto label = (static_cast<std::size_t>(pi) < st->profile_labels.size())
                                ? st->profile_labels[static_cast<std::size_t>(pi)] + L" (espejo)"
-                               : L"Perfil espejo";
+                               : omsi::ui::i18n::tr_litw(L"Perfil espejo");
         st->profile_labels.back() = label;
         st->def.profile_comments.push_back(wide_to_utf8(label));
         created.push_back(static_cast<int>(st->def.profiles.size()) - 1);
@@ -1761,11 +1762,11 @@ void draw_canvas(HDC dc, CreatorState* st) {
 
     SetBkMode(dc, TRANSPARENT);
     const wchar_t* hint =
-        st->path_place_mode ? L"CREAR PATH: clic en el perfil para colocar el path (Esc cancela)"
-        : st->pencil_mode    ? L"LAPIZ: arrastra para crear perfil  |  clic nodo = origen  |  Esc desactiva"
-        : st->marquee_mode   ? L"SELECCION CAJA: nodos + paths  |  A o Esc desactiva  |  Ctrl+clic multi  |  G mover"
-        : st->grab_mode      ? L"G: mover nodos \u2014 clic confirma, Esc cancela"
-                             : L"A caja  |  lapiz dibujar  |  clic perfil/path  |  Ctrl+clic multi  |  G mover";
+        st->path_place_mode ? omsi::ui::i18n::tr_litw(L"CREAR PATH: clic en el perfil para colocar el path (Esc cancela)")
+        : st->pencil_mode    ? omsi::ui::i18n::tr_litw(L"LAPIZ: arrastra para crear perfil  |  clic nodo = origen  |  Esc desactiva")
+        : st->marquee_mode   ? omsi::ui::i18n::tr_litw(L"SELECCION CAJA: nodos + paths  |  A o Esc desactiva  |  Ctrl+clic multi  |  G mover")
+        : st->grab_mode      ? omsi::ui::i18n::tr_litw(L"G: mover nodos \u2014 clic confirma, Esc cancela")
+                             : omsi::ui::i18n::tr_litw(L"A caja  |  lapiz dibujar  |  clic perfil/path  |  Ctrl+clic multi  |  G mover");
     if (st->path_place_mode) SetTextColor(dc, RGB(180, 60, 20));
     TextOutW(dc, 8, 4, hint, static_cast<int>(wcslen(hint)));
 
@@ -1829,7 +1830,7 @@ void draw_preview3d_wire(HDC dc, CreatorState* st) {
             draw_seg(strip[i - 1].x, strip[i - 1].z, strip[i].x, strip[i].z);
     }
     SetBkMode(dc, TRANSPARENT);
-    TextOutW(dc, 8, 4, L"Preview 3D  |  rueda=zoom  |  rueda clic=pan  |  LMB=rotar", 52);
+    TextOutW(dc, 8, 4, omsi::ui::i18n::tr_litw(L"Preview 3D  |  rueda=zoom  |  rueda clic=pan  |  LMB=rotar"), 52);
     SelectObject(dc, old);
     DeleteObject(edge);
     DeleteObject(face);
@@ -2716,7 +2717,7 @@ LRESULT CALLBACK dlg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (!warns.empty()) {
                 std::wstring warn_msg = L"Advertencias:\n";
                 for (const auto& w : warns) warn_msg += utf8_to_wide(w) + L"\n";
-                warn_msg += L"\n\u00BFGuardar igual?";
+                warn_msg += omsi::ui::i18n::tr_litw(L"\n\u00BFGuardar igual?");
                 if (MessageBoxW(hwnd, warn_msg.c_str(), L"Validador .sli", MB_YESNO | MB_ICONWARNING) != IDYES)
                     return 0;
             }
@@ -2741,7 +2742,7 @@ LRESULT CALLBACK dlg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                      ? spline::export_sli_with_textures(st->def, file, st->omsi_root, st->tex_sources)
                                      : spline::write_sli(st->def, file);
             if (!ok_save) {
-                MessageBoxW(hwnd, L"No se pudo escribir el archivo.", L"Error", MB_OK | MB_ICONERROR);
+                MessageBoxW(hwnd, omsi::ui::i18n::tr_litw(L"No se pudo escribir el archivo."), L"Error", MB_OK | MB_ICONERROR);
                 return 0;
             }
             st->save_path = file;
@@ -3139,7 +3140,7 @@ bool run_spline_creator_dialog(HWND owner, const std::filesystem::path& omsi_roo
     const int W = wr.right - wr.left;
     const int H = wr.bottom - wr.top;
     const HWND owner_root = modal_block_root(owner);
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"OmsiF4SplineCreator", L"Crear spline (.sli)",
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"OmsiF4SplineCreator", omsi::ui::i18n::tr_litw(L"Crear spline (.sli)"),
                                kDlgStyle, CW_USEDEFAULT, CW_USEDEFAULT, W, H, owner_root, nullptr,
                                GetModuleHandleW(nullptr), &st);
     if (!dlg) {
@@ -3165,22 +3166,22 @@ bool run_spline_creator_dialog(HWND owner, const std::filesystem::path& omsi_roo
     SendMessageW(grid, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"0.05 m"));
     SendMessageW(grid, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"0.1 m"));
     SendMessageW(grid, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"0.5 m"));
-    SendMessageW(grid, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Libre (sin snap)"));
+    SendMessageW(grid, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Libre (sin snap)")));
     SendMessageW(grid, CB_SETCURSEL, 4, 0);
     st.grid_off = true;
     st.grid_m = 0.f;
 
-    mk_btn(dlg, kCenterView, L"Centrar vista", 196, kViewportH + 26, 96, 24);
+    mk_btn(dlg, kCenterView, omsi::ui::i18n::tr_litw(L"Centrar vista"), 196, kViewportH + 26, 96, 24);
     constexpr int kIconBtn = 28;
     mk_icon_btn(dlg, kEspejar, st.espejar_bmp,
                 resolve_tool_icon(L"spline_icon_espejar.png"), 298,
-                kViewportH + 26, kIconBtn, kIconBtn, L"Espejar");
+                kViewportH + 26, kIconBtn, kIconBtn, omsi::ui::i18n::tr_litw(L"Espejar"));
     mk_icon_btn(dlg, kFlip, st.flip_bmp,
                 resolve_tool_icon(L"spline_icon_flip.png"),
                 330, kViewportH + 26, kIconBtn, kIconBtn, L"Flip");
     mk_icon_btn(dlg, kDelPt, st.del_bmp,
                 resolve_tool_icon(L"spline_icon_delete.png"), 362,
-                kViewportH + 26, kIconBtn, kIconBtn, L"Borrar");
+                kViewportH + 26, kIconBtn, kIconBtn, omsi::ui::i18n::tr_litw(L"Borrar"));
     mk_icon_btn(dlg, kPencilDraw, st.pencil_bmp, resolve_tool_icon(L"spline_pencil_tool.png"), 394, kViewportH + 26,
                 kIconBtn, kIconBtn, L"\u270E", true);
     mk_icon_btn(dlg, kMarqueeSel, st.marquee_bmp,
@@ -3294,12 +3295,12 @@ bool run_spline_creator_dialog(HWND owner, const std::filesystem::path& omsi_roo
     } catch (const std::exception& ex) {
         log::error(std::string("spline creator: ") + ex.what());
         g_st = nullptr;
-        MessageBoxW(owner, L"Error al abrir el editor de spline.", L"Crear .sli", MB_OK | MB_ICONERROR);
+        MessageBoxW(owner, omsi::ui::i18n::tr_litw(L"Error al abrir el editor de spline."), L"Crear .sli", MB_OK | MB_ICONERROR);
         return false;
     } catch (...) {
         log::error("spline creator: unknown exception");
         g_st = nullptr;
-        MessageBoxW(owner, L"Error al abrir el editor de spline.", L"Crear .sli", MB_OK | MB_ICONERROR);
+        MessageBoxW(owner, omsi::ui::i18n::tr_litw(L"Error al abrir el editor de spline."), L"Crear .sli", MB_OK | MB_ICONERROR);
         return false;
     }
 }

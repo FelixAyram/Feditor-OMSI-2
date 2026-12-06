@@ -122,7 +122,7 @@ LRESULT CALLBACK wrap_tex_preview_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                 DeleteDC(mem);
             } else {
                 SetBkMode(dc, TRANSPARENT);
-                TextOutW(dc, rc.left + 16, rc.top + 16, L"(sin textura)", 13);
+                TextOutW(dc, rc.left + 16, rc.top + 16, omsi::ui::i18n::tr_litw(L"(sin textura)"), 13);
             }
             if (dlg && sd->tex_rect.right > sd->tex_rect.left && sd->tex_rect.bottom > sd->tex_rect.top) {
                 const float u0 = sd->draft_u0;
@@ -434,7 +434,7 @@ bool run_texture_wrap_dialog_legacy(HWND owner, CreatorState* st, int profile_id
     const int LW = left_w - 24;
     RECT wr{0, 0, client_w, client_h};
     AdjustWindowRectEx(&wr, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"OmsiF4WrapDlg", L"Textur konfigurieren",
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"OmsiF4WrapDlg", omsi::ui::i18n::tr_litw(L"Textur konfigurieren"),
                                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT,
                                wr.right - wr.left, wr.bottom - wr.top, owner, nullptr, GetModuleHandleW(nullptr), &sd);
     if (!dlg) return false;
@@ -445,15 +445,15 @@ bool run_texture_wrap_dialog_legacy(HWND owner, CreatorState* st, int profile_id
                         GetModuleHandleW(nullptr), nullptr);
 
     int y = 12;
-    mk_static(dlg, L"Textur:", 12, y, 60, 16);
+    mk_static(dlg, omsi::ui::i18n::tr_litw(L"Textur:"), 12, y, 60, 16);
     HWND tex = CreateWindowW(WC_COMBOBOXW, L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST, 80, y - 2, LW - 68, 200, dlg,
                              reinterpret_cast<HMENU>(static_cast<INT_PTR>(kWrapDlgTex)), GetModuleHandleW(nullptr),
                              nullptr);
     for (const auto& t : st->def.textures)
         SendMessageW(tex, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(utf8_to_wide(t).c_str()));
-    if (st->def.textures.empty()) SendMessageW(tex, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"(sin textura)"));
+    if (st->def.textures.empty()) SendMessageW(tex, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"(sin textura)")));
     y += 32;
-    mk_static(dlg, L"Texturas (clic):", 12, y, 120, 16);
+    mk_static(dlg, omsi::ui::i18n::tr_litw(L"Texturas (clic):"), 12, y, 120, 16);
     y += 18;
     HWND texlist = CreateWindowW(
         WC_LISTBOXW, L"",
@@ -471,13 +471,13 @@ bool run_texture_wrap_dialog_legacy(HWND owner, CreatorState* st, int profile_id
         SendMessageW(texlist, LB_SETCURSEL, ti, 0);
     }
     y += kTexSlotH * 2 + 14;
-    mk_static(dlg, L"Bezeichnung:", 12, y, 80, 16);
+    mk_static(dlg, omsi::ui::i18n::tr_litw(L"Bezeichnung:"), 12, y, 80, 16);
     mk_edit(dlg, kWrapDlgName, 96, y - 2, LW - 84, 22);
     ensure_profile_labels(st);
     if (profile_idx >= 0 && static_cast<std::size_t>(profile_idx) < st->profile_labels.size())
         SetWindowTextW(GetDlgItem(dlg, kWrapDlgName), st->profile_labels[static_cast<std::size_t>(profile_idx)].c_str());
     else
-        SetWindowTextW(GetDlgItem(dlg, kWrapDlgName), (L"Perfil " + std::to_wstring(profile_idx + 1)).c_str());
+        SetWindowTextW(GetDlgItem(dlg, kWrapDlgName), (omsi::ui::i18n::tr_litw(L"Perfil ") + std::to_wstring(profile_idx + 1)).c_str());
     y += 36;
     mk_static(dlg, L"--- Texturbereich ---", 12, y, 200, 16);
     y += 22;
@@ -486,10 +486,10 @@ bool run_texture_wrap_dialog_legacy(HWND owner, CreatorState* st, int profile_id
     mk_static(dlg, L"bis:", 124, y, 24, 16);
     mk_edit(dlg, kWrapDlgUv1, 152, y - 2, 72, 22);
     y += 28;
-    mk_btn(dlg, kWrapDlgPick0, L"Start w\u00E4hlen", 12, y - 2, (LW - 8) / 2, 26);
-    mk_btn(dlg, kWrapDlgPick1, L"Ende w\u00E4hlen", 16 + (LW - 8) / 2, y - 2, (LW - 8) / 2, 26);
+    mk_btn(dlg, kWrapDlgPick0, omsi::ui::i18n::tr_litw(L"Start w\u00E4hlen"), 12, y - 2, (LW - 8) / 2, 26);
+    mk_btn(dlg, kWrapDlgPick1, omsi::ui::i18n::tr_litw(L"Ende w\u00E4hlen"), 16 + (LW - 8) / 2, y - 2, (LW - 8) / 2, 26);
     y += 36;
-    mk_static(dlg, L"Positionen aus H-Profil:", 12, y, 150, 16);
+    mk_static(dlg, omsi::ui::i18n::tr_litw(L"Positionen aus H-Profil:"), 12, y, 150, 16);
     HWND hp = CreateWindowW(WC_COMBOBOXW, L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST, 168, y - 2, LW - 176, 160, dlg,
                             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kWrapDlgHp)), GetModuleHandleW(nullptr),
                             nullptr);
@@ -503,17 +503,17 @@ bool run_texture_wrap_dialog_legacy(HWND owner, CreatorState* st, int profile_id
     y += 36;
     mk_static(dlg, L"--- Position ---", 12, y, 120, 16);
     y += 22;
-    mk_static(dlg, L"Startpunkt (X):", 12, y, 90, 16);
+    mk_static(dlg, omsi::ui::i18n::tr_litw(L"Startpunkt (X):"), 12, y, 90, 16);
     mk_edit(dlg, kWrapDlgX0, 108, y - 2, 72, 22);
-    mk_static(dlg, L"Endpunkt (X):", 200, y, 80, 16);
+    mk_static(dlg, omsi::ui::i18n::tr_litw(L"Endpunkt (X):"), 200, y, 80, 16);
     mk_edit(dlg, kWrapDlgX1, 286, y - 2, 72, 22);
     y += 28;
-    mk_static(dlg, L"Starth\u00F6he (Z):", 12, y, 90, 16);
+    mk_static(dlg, omsi::ui::i18n::tr_litw(L"Starth\u00F6he (Z):"), 12, y, 90, 16);
     mk_edit(dlg, kWrapDlgZ0, 108, y - 2, 72, 22);
-    mk_static(dlg, L"Endh\u00F6he (Z):", 200, y, 80, 16);
+    mk_static(dlg, omsi::ui::i18n::tr_litw(L"Endh\u00F6he (Z):"), 200, y, 80, 16);
     mk_edit(dlg, kWrapDlgZ1, 286, y - 2, 72, 22);
     y += 28;
-    mk_static(dlg, L"V-Steigung (1/m):", 12, y, 100, 16);
+    mk_static(dlg, omsi::ui::i18n::tr_litw(L"V-Steigung (1/m):"), 12, y, 100, 16);
     mk_edit(dlg, kWrapDlgTiling, 116, y - 2, 72, 22);
     mk_static(dlg, L"[matl_alpha]", 200, y, 72, 16);
     HWND alpha = CreateWindowW(WC_COMBOBOXW, L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST, 276, y - 2, 82, 120, dlg,
@@ -524,7 +524,7 @@ bool run_texture_wrap_dialog_legacy(HWND owner, CreatorState* st, int profile_id
     SendMessageW(alpha, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"2 blend"));
     y += 36;
     mk_btn(dlg, kWrapDlgFlip, L"Flip", LW - 88, y - 2, 80, 26);
-    mk_btn(dlg, kWrapDlgCancel, L"Abbrechen", 12, client_h - 52, 100, 28);
+    mk_btn(dlg, kWrapDlgCancel, omsi::ui::i18n::tr_litw(L"Abbrechen"), 12, client_h - 52, 100, 28);
     mk_btn(dlg, kWrapDlgOk, L"Ok", left_w - 112, client_h - 52, 100, 28);
 
     wrap_fill_from_profile(dlg, &sd);
@@ -636,7 +636,7 @@ bool run_path_config_dialog(HWND owner, CreatorState* st, int path_idx, bool cre
     const int H = 340;
     RECT wr{0, 0, W, H};
     AdjustWindowRectEx(&wr, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"OmsiF4PathDlg", L"Path konfigurieren",
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"OmsiF4PathDlg", omsi::ui::i18n::tr_litw(L"Path konfigurieren"),
                                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT,
                                wr.right - wr.left, wr.bottom - wr.top, owner, nullptr, GetModuleHandleW(nullptr), &sd);
     if (!dlg) return false;
@@ -669,7 +669,7 @@ bool run_path_config_dialog(HWND owner, CreatorState* st, int path_idx, bool cre
     y += 40;
     mk_static(dlg, L"0=carril 1=peaton 2=riel", 12, y, 220, 16);
 
-    mk_btn(dlg, kPathDlgCancel, L"Abbrechen", 12, H - 52, 100, 28);
+    mk_btn(dlg, kPathDlgCancel, omsi::ui::i18n::tr_litw(L"Abbrechen"), 12, H - 52, 100, 28);
     mk_btn(dlg, kPathDlgOk, L"Ok", W - 112, H - 52, 100, 28);
 
     RECT orc{};
@@ -747,15 +747,15 @@ bool run_rename_profile_dialog(HWND owner, CreatorState* st, int idx) {
     const int H = 140;
     RECT wr{0, 0, W, H};
     AdjustWindowRectEx(&wr, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"OmsiF4ProfileRen", L"Perfil umbenennen",
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"OmsiF4ProfileRen", omsi::ui::i18n::tr_litw(L"Perfil umbenennen"),
                                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT,
                                wr.right - wr.left, wr.bottom - wr.top, owner, nullptr, GetModuleHandleW(nullptr), &sd);
     if (!dlg) return false;
 
-    mk_static(dlg, L"Bezeichnung:", 12, 16, 90, 16);
+    mk_static(dlg, omsi::ui::i18n::tr_litw(L"Bezeichnung:"), 12, 16, 90, 16);
     mk_edit(dlg, kRenEdit, 108, 12, 232, 22);
     SetWindowTextW(GetDlgItem(dlg, kRenEdit), st->profile_labels[static_cast<std::size_t>(idx)].c_str());
-    mk_btn(dlg, kRenCancel, L"Abbrechen", 12, H - 52, 100, 28);
+    mk_btn(dlg, kRenCancel, omsi::ui::i18n::tr_litw(L"Abbrechen"), 12, H - 52, 100, 28);
     mk_btn(dlg, kRenOk, L"Ok", W - 112, H - 52, 100, 28);
 
     RECT orc{};

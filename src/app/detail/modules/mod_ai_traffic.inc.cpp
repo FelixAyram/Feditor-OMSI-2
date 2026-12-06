@@ -532,7 +532,7 @@
                 if (r.di == *pend) row = &r;
             if (!row) {
                 *pend = kNone;
-                panel.set_status("Bus IA: ese viaje ya termino");
+                panel.set_status(omsi::ui::i18n::tr_lit("Bus IA: ese viaje ya termino"));
                 continue;
             }
             bool on_map = false;
@@ -558,8 +558,8 @@
                               (ai_pending_why.empty() ? std::string("waiting for its place to load") : ai_pending_why));
                 }
                 if (waited > 90.0) {
-                    panel.set_status("Bus IA: no se pudo colocar '" + row->trip + "': " +
-                                     (ai_pending_why.empty() ? std::string("su zona no cargo") : ai_pending_why));
+                    panel.set_status(omsi::ui::i18n::tr_lit("Bus IA: no se pudo colocar '") + row->trip + "': " +
+                                     (ai_pending_why.empty() ? std::string(omsi::ui::i18n::tr_lit("su zona no cargo")) : ai_pending_why));
                     log::warn("ai traffic: list bus '" + row->trip + "' given up after 90 s: " + ai_pending_why);
                     *pend = kNone;
                 }
@@ -626,7 +626,7 @@
                 stops.insert(stops.end(), {sp[0], sp[1], static_cast<double>(s2.id), std::fmod(dep, 86400.0)});
                 }
                 if (stops.empty()) {
-                    if (pend) ai_pending_why = "sus paradas aun no estan cargadas";
+                    if (pend) ai_pending_why = omsi::ui::i18n::tr_lit("sus paradas aun no estan cargadas");
                     continue;
                 }
                 const std::uint64_t id = oo_traffic_service_bus_stations(ai_traffic, "", here[0], here[1], stops.data(),
@@ -636,7 +636,7 @@
                     if (pend) {
                         char eb[256]{};
                         oo_traffic_last_error(ai_traffic, eb, sizeof(eb));
-                        ai_pending_why = std::string("no se pudo poner: ") + (eb[0] ? eb : "?");
+                        ai_pending_why = std::string(omsi::ui::i18n::tr_lit("no se pudo poner: ")) + (eb[0] ? eb : "?");
                     }
                     continue;
                 }
@@ -688,8 +688,8 @@
                             const auto [wx, wy] = world_from_tile_local(150.f, 150.f, tl.grid_x, tl.grid_y);
                             ai_goto_request = std::array<float, 2>{wx - tile_ox, wy - tile_oy};
                         }
-                        ai_pending_why = "su recorrido entre '" + (k < tr.stations.size() ? tr.stations[k].name : std::string("?")) +
-                                         "' y la siguiente parada aun no esta cargado";
+                        ai_pending_why = omsi::ui::i18n::tr_lit("su recorrido entre '") + (k < tr.stations.size() ? tr.stations[k].name : std::string("?")) +
+                                         omsi::ui::i18n::tr_lit("' y la siguiente parada aun no esta cargado");
                     }
                 }
                 if (!found) continue;
@@ -724,8 +724,8 @@
                     // (openOMSI says why: no bus type, the track not in the lanes yet, something standing there)
                     char eb[256]{};
                     oo_traffic_last_error(ai_traffic, eb, sizeof(eb));
-                    ai_pending_why = eb[0] ? std::string("no se pudo poner: ") + eb
-                                           : "sus carriles aun no estan en la red del trafico (" + std::to_string(ent.size() / 2) + " tramos)";
+                    ai_pending_why = eb[0] ? std::string(omsi::ui::i18n::tr_lit("no se pudo poner: ")) + eb
+                                           : omsi::ui::i18n::tr_lit("sus carriles aun no estan en la red del trafico (") + std::to_string(ent.size() / 2) + " tramos)";
                 }
                 continue;
             }
@@ -800,7 +800,7 @@
     };
     // the views of the followed vehicle (buttons in the Auto IA / Buses IA windows)
     auto ai_follow_cam_buttons = [&]() {
-        static const char* kNames[] = {"Detras", "Conductor", "Exterior", "Pasajero"};
+        const char* kNames[] = {omsi::ui::i18n::tr_lit("Detras"), "Conductor", omsi::ui::i18n::tr_lit("Exterior"), omsi::ui::i18n::tr_lit("Pasajero")};
         for (int m = 0; m < 4; ++m) {
             if (m) ImGui::SameLine();
             if (ImGui::RadioButton(kNames[m], ai_follow_cam == m)) {
@@ -810,7 +810,7 @@
                 ai_follow_snap = true;
             }
         }
-        ImGui::TextDisabled("F1-F4 camaras, Esc deja de seguir");
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("F1-F4 camaras, Esc deja de seguir"));
     };
     auto ai_follow_frame = [&]() {
         static const bool env_follow = std::getenv("OMSI_FOLLOW_SERVICE") != nullptr;
@@ -828,7 +828,7 @@
         s_esc_was = esc_now;
         if (following && esc_hit) {
             ai_follow_stop();
-            panel.set_status("Seguir IA: detenido");
+            panel.set_status(omsi::ui::i18n::tr_lit("Seguir IA: detenido"));
             return;
         }
         const bool random_mode = (env_follow && !ai_follow_env_off) || stv.follow_ai_bus;
@@ -984,28 +984,28 @@
         // (the 90 s limit of a bus picked in the list also from here: it held even if the timetable pass did not run)
         if ((ai_pending_follow != static_cast<std::size_t>(-1) || ai_pending_drive != static_cast<std::size_t>(-1)) &&
             glfwGetTime() - ai_pending_t0 > 95.0) {
-            panel.set_status("Bus IA: no se pudo colocar el bus: " + (ai_pending_why.empty() ? std::string("su zona no cargo") : ai_pending_why));
+            panel.set_status(omsi::ui::i18n::tr_lit("Bus IA: no se pudo colocar el bus: ") + (ai_pending_why.empty() ? std::string(omsi::ui::i18n::tr_lit("su zona no cargo")) : ai_pending_why));
             log::warn("ai traffic: list bus given up after 95 s (window): " + ai_pending_why);
             ai_pending_follow = ai_pending_drive = static_cast<std::size_t>(-1);
         }
         if (!stv.show_ai_bus_list) return;
         ImGui::SetNextWindowSize(ImVec2(520.f, 420.f), ImGuiCond_FirstUseEver);
-        if (!ImGui::Begin("Buses IA (horario)##ai_bus_list", &stv.show_ai_bus_list)) {
+        if (!ImGui::Begin(omsi::ui::i18n::tr_lit("Buses IA (horario)##ai_bus_list"), &stv.show_ai_bus_list)) {
             ImGui::End();
             return;
         }
-        if (!ai_traffic) ImGui::TextUnformatted("Activa Trafico IA (Vista) para ver los buses.");
-        ImGui::Text("%d en servicio ahora, %d en el mapa", static_cast<int>(ai_bus_rows.size()),
+        if (!ai_traffic) ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Activa Trafico IA (Vista) para ver los buses."));
+        ImGui::Text(omsi::ui::i18n::tr_lit("%d en servicio ahora, %d en el mapa"), static_cast<int>(ai_bus_rows.size()),
                     static_cast<int>(ai_service_buses.size()));
         if (ai_follow_id) ai_follow_cam_buttons();
         else if (ai_pending_follow != static_cast<std::size_t>(-1))
-            ImGui::TextColored(ImVec4(1.f, 0.85f, 0.3f, 1.f), "cargando... %s (%.0f s, Esc cancela)",
-                               ai_pending_why.empty() ? "la zona del bus" : ai_pending_why.c_str(), glfwGetTime() - ai_pending_t0);
+            ImGui::TextColored(ImVec4(1.f, 0.85f, 0.3f, 1.f), omsi::ui::i18n::tr_lit("cargando... %s (%.0f s, Esc cancela)"),
+                               ai_pending_why.empty() ? omsi::ui::i18n::tr_lit("la zona del bus") : ai_pending_why.c_str(), glfwGetTime() - ai_pending_t0);
         if (ImGui::BeginTable("##aibl", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Borders)) {
-            ImGui::TableSetupColumn("Linea");
-            ImGui::TableSetupColumn("Destino");
+            ImGui::TableSetupColumn(omsi::ui::i18n::tr_lit("Linea"));
+            ImGui::TableSetupColumn(omsi::ui::i18n::tr_lit("Destino"));
             ImGui::TableSetupColumn("min");
-            ImGui::TableSetupColumn("Estado");
+            ImGui::TableSetupColumn(omsi::ui::i18n::tr_lit("Estado"));
             ImGui::TableSetupColumn("");
             ImGui::TableHeadersRow();
             for (std::size_t i = 0; i < ai_bus_rows.size(); ++i) {
@@ -1021,13 +1021,13 @@
                 ImGui::TableNextColumn();
                 ImGui::Text("%d/%d", r.rel_min, r.dur_min);
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(id ? "en el mapa"
-                                          : (r.di == ai_pending_follow || r.di == ai_pending_drive) ? "cargando..."
-                                          : (r.has_pos ? "cerca" : "lejos"));
+                ImGui::TextUnformatted(id ? omsi::ui::i18n::tr_lit("en el mapa")
+                                          : (r.di == ai_pending_follow || r.di == ai_pending_drive) ? omsi::ui::i18n::tr_lit("cargando...")
+                                          : (r.has_pos ? omsi::ui::i18n::tr_lit("cerca") : omsi::ui::i18n::tr_lit("lejos")));
                 ImGui::TableNextColumn();
                 ImGui::PushID(static_cast<int>(i));
                 auto go_there = [&]() { ai_goto_request = std::array<float, 2>{r.x, r.y}; };
-                if (ImGui::SmallButton("Seguir")) {
+                if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("Seguir"))) {
                     if (id) ai_follow_pick = id;
                     else {
                         go_there();
@@ -1039,7 +1039,7 @@
                     }
                 }
                 ImGui::SameLine();
-                if (ImGui::SmallButton("Conducir")) {
+                if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("Conducir"))) {
                     if (id) ai_drive_request = id;
                     else {
                         go_there();
@@ -1093,7 +1093,7 @@
         static bool s_flag_was = false, s_ours = false;
         if (stv.drive_ai_bus && (!omsi_bus || !omsi_bus->oo)) {
             stv.drive_ai_bus = false;
-            panel.set_status("Drive AI bus: no hay bus del jugador");
+            panel.set_status(omsi::ui::i18n::tr_lit("Drive AI bus: no hay bus del jugador"));
         }
         if (s_ours && !autopilot.on && stv.drive_ai_bus && s_flag_was) {
             stv.drive_ai_bus = false; // (P turned it off: so is the option)
@@ -1118,7 +1118,7 @@
                 autopilot.next_entry = entry;
                 autopilot.t = 100.f;
                 extend_route();
-                panel.set_status("Drive AI bus: trip '" + ai_trip.name + "' (" + std::to_string(ai_trip.stops.size()) + " paradas)");
+                panel.set_status(omsi::ui::i18n::tr_lit("Drive AI bus: trip '") + ai_trip.name + "' (" + std::to_string(ai_trip.stops.size()) + omsi::ui::i18n::tr_lit(" paradas)"));
                 log::info("drive ai bus: trip '" + ai_trip.name + "' on its track from entry " + std::to_string(entry));
             } else if (under >= 0) {
                 autopilot = BusAutopilot{};
@@ -1127,18 +1127,18 @@
                 autopilot.next_entry = entry;
                 autopilot.t = 100.f;
                 extend_route();
-                panel.set_status("Drive AI bus: siguiendo el track " + tm.data.tracks[static_cast<std::size_t>(under)].name);
+                panel.set_status(omsi::ui::i18n::tr_lit("Drive AI bus: siguiendo el track ") + tm.data.tracks[static_cast<std::size_t>(under)].name);
                 log::info("drive ai bus: track " + std::to_string(under) + " from entry " + std::to_string(entry));
             } else if (ai_start(b)) {
                 autopilot = BusAutopilot{};
                 autopilot.on = true;
                 autopilot.ai = true;
                 autopilot.t = 100.f;
-                panel.set_status("Drive AI bus: maneja como la IA por los paths");
+                panel.set_status(omsi::ui::i18n::tr_lit("Drive AI bus: maneja como la IA por los paths"));
                 log::info("drive ai bus: on the paths");
             } else {
                 stv.drive_ai_bus = false;
-                panel.set_status("Drive AI bus: no hay ningun path ni track bajo el bus");
+                panel.set_status(omsi::ui::i18n::tr_lit("Drive AI bus: no hay ningun path ni track bajo el bus"));
             }
             s_ours = autopilot.on;
         } else if (!stv.drive_ai_bus && s_flag_was && s_ours) {
@@ -1146,7 +1146,7 @@
                 ai_highlight(false);
                 autopilot = BusAutopilot{};
                 if (omsi_bus && omsi_bus->oo) oo_set_analog(omsi_bus->oo, 0, 0.f, 0.f, 0.f);
-                panel.set_status("Drive AI bus: apagado, manejo manual");
+                panel.set_status(omsi::ui::i18n::tr_lit("Drive AI bus: apagado, manejo manual"));
                 log::info("drive ai bus: off");
             }
             s_ours = false;

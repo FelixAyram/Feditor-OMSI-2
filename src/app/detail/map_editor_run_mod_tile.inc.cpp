@@ -631,7 +631,7 @@
             w->has = true; w->dirty = true; w->section_pending = true;
             mark_tile_dirty(cgx, cgy);
             rebuild_water_mesh(*w);
-            panel.set_status("Agua creada en tile (" + std::to_string(cgx) + "," + std::to_string(cgy) + ") - se guarda con Save");
+            panel.set_status(omsi::ui::i18n::tr_lit("Agua creada en tile (") + std::to_string(cgx) + "," + std::to_string(cgy) + omsi::ui::i18n::tr_lit(") - se guarda con Save"));
         } else if (wev.water_set) {
             if (WaterTile* w = find_water(cgx, cgy); w && w->has) {
                 for (int i = 0; i < 4; ++i) w->h[i] = wev.water_h[i];
@@ -644,7 +644,7 @@
                 w->has = false; w->dirty = true; w->section_pending = true;
                 if (w->chunk != static_cast<std::size_t>(-1)) renderer.set_chunk_visible(w->chunk, false);
                 mark_tile_dirty(cgx, cgy);
-                panel.set_status("Agua eliminada del tile - se borra al guardar");
+                panel.set_status(omsi::ui::i18n::tr_lit("Agua eliminada del tile - se borra al guardar"));
             }
         }
     };
@@ -687,7 +687,7 @@
 
     auto on_create_tile_at = [&](const std::int32_t gx, const std::int32_t gy) -> bool {
         if (map::get_kachel_index_with_coord(cfg.global, gx, gy) >= 0) {
-            panel.set_status("Celda ocupada (" + std::to_string(gx) + "," + std::to_string(gy) + ")");
+            panel.set_status(omsi::ui::i18n::tr_lit("Celda ocupada (") + std::to_string(gx) + "," + std::to_string(gy) + ")");
             return false;
         }
         bool prepared = true;
@@ -696,13 +696,13 @@
             if (prepared) cfg.global.global_cfg_path = cfg.workspace->actual_global_cfg;
         }
         if (!prepared) {
-            panel.set_status("Crear tile falló (global.cfg)");
+            panel.set_status(omsi::ui::i18n::tr_lit("Crear tile falló (global.cfg)"));
             return false;
         }
         log::info("create_tile_at (" + std::to_string(gx) + "," + std::to_string(gy) + ") root=" +
                   cfg.global.global_cfg_path.parent_path().string());
         if (!map::create_new_tile(cfg.global, gx, gy, cfg.omsi_root, 0.f)) {
-            panel.set_status("Crear tile falló (disco)");
+            panel.set_status(omsi::ui::i18n::tr_lit("Crear tile falló (disco)"));
             return false;
         }
         for (const auto& ref : cfg.global.tiles) {
@@ -727,7 +727,7 @@
         tile_frame_empty_pool_dirty = true;
         for (const auto& t : world.tiles()) (void)reload_terrain_gpu_tile(t.grid_x, t.grid_y);
         if (!reload_terrain_gpu_tile(gx, gy)) {
-            panel.set_status("Archivos OK; preview GPU falló — recargá el mapa");
+            panel.set_status(omsi::ui::i18n::tr_lit("Archivos OK; preview GPU falló — recargá el mapa"));
             log::warn("create_tile_at GPU reload failed (" + std::to_string(gx) + "," + std::to_string(gy) + ")");
         }
         centerkachel.gx = gx;
@@ -735,7 +735,7 @@
         centerkachel.valid = true;
         center_camera_on_centerkachel();
         refresh_editor_lists();
-        panel.set_status("Tile creado tile_" + std::to_string(gx) + "_" + std::to_string(gy) + ".map");
+        panel.set_status(omsi::ui::i18n::tr_lit("Tile creado tile_") + std::to_string(gx) + "_" + std::to_string(gy) + ".map");
         log::info("editor tile created (" + std::to_string(gx) + "," + std::to_string(gy) + ")");
         return true;
     };
@@ -772,7 +772,7 @@
 
     auto on_tile_rmb = [&](const float wx, const float wy) {
         if (!snap_centerkachel_to_existing(wx, wy)) {
-            panel.set_status("RMB: no hay tile en el mapa");
+            panel.set_status(omsi::ui::i18n::tr_lit("RMB: no hay tile en el mapa"));
             return;
         }
         tile_frame_empty_pool_dirty = true;
@@ -987,12 +987,12 @@
             const float wx = tile_ox + camera.target_x;
             const float wy = tile_oy + camera.target_y;
             if (!snap_centerkachel_to_existing(wx, wy)) {
-                panel.set_status("Crear tile: RMB sobre un tile existente, luego usa las flechas");
+                panel.set_status(omsi::ui::i18n::tr_lit("Crear tile: RMB sobre un tile existente, luego usa las flechas"));
                 return false;
             }
         }
         if (pending_create_dx == 0 && pending_create_dy == 0) {
-            panel.set_status("Crear tile: usa una flecha N/S/E/O");
+            panel.set_status(omsi::ui::i18n::tr_lit("Crear tile: usa una flecha N/S/E/O"));
             return false;
         }
         const std::int32_t gx = centerkachel.gx + pending_create_dx;

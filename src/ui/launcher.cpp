@@ -1,4 +1,5 @@
 #include "launcher.hpp"
+#include "ui/i18n.hpp"
 
 #include "omsi/cfg_document.hpp"
 #include "omsi/logger.hpp"
@@ -327,7 +328,7 @@ ProgressDlg begin_progress(HWND owner, const wchar_t* title) {
                              WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 480, 140,
                              owner, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!p.hwnd) return p;
-    p.label = CreateWindowExW(0, L"STATIC", L"Escaneando mapas…", WS_CHILD | WS_VISIBLE, 16, 16, 440, 20, p.hwnd,
+    p.label = CreateWindowExW(0, L"STATIC", omsi::ui::i18n::tr_litw(L"Escaneando mapas…"), WS_CHILD | WS_VISIBLE, 16, 16, 440, 20, p.hwnd,
                               nullptr, nullptr, nullptr);
     p.bar = CreateWindowExW(0, PROGRESS_CLASSW, L"", WS_CHILD | WS_VISIBLE, 16, 48, 440, 22, p.hwnd, nullptr, nullptr,
                             nullptr);
@@ -388,7 +389,7 @@ void end_progress(ProgressDlg& p, HWND owner) {
 std::vector<MapItem> discover_map_catalog_with_progress(const std::filesystem::path& omsi_root, HWND owner) {
     std::vector<MapItem> items;
     const auto maps_dir = omsi_root / "maps";
-    ProgressDlg prog = begin_progress(owner, L"Feditor — Cargando mapas");
+    ProgressDlg prog = begin_progress(owner, omsi::ui::i18n::tr_litw(L"Feditor — Cargando mapas"));
     set_progress(prog, 0, 1, L"Listando carpetas en maps\\…");
 
     std::vector<std::filesystem::path> dirs;
@@ -401,7 +402,7 @@ std::vector<MapItem> discover_map_catalog_with_progress(const std::filesystem::p
             dirs.push_back(entry.path());
             if ((dirs.size() % 8) == 0) {
                 set_progress(prog, 0, 1,
-                             L"Listando carpetas… (" + std::to_wstring(dirs.size()) + L")");
+                             omsi::ui::i18n::tr_litw(L"Listando carpetas… (") + std::to_wstring(dirs.size()) + L")");
             }
         }
     }
@@ -412,7 +413,7 @@ std::vector<MapItem> discover_map_catalog_with_progress(const std::filesystem::p
     for (int i = 0; i < total; ++i) {
         const auto& dir = dirs[static_cast<std::size_t>(i)];
         const auto global_cfg = dir / "global.cfg";
-        std::wstring status = L"Leyendo " + dir.filename().wstring() + L"… (" + std::to_wstring(i + 1) + L"/" +
+        std::wstring status = omsi::ui::i18n::tr_litw(L"Leyendo ") + dir.filename().wstring() + L"… (" + std::to_wstring(i + 1) + L"/" +
                               std::to_wstring(total) + L")";
         set_progress(prog, i + 1, total, status);
         if (!std::filesystem::exists(global_cfg)) continue;
@@ -424,7 +425,7 @@ std::vector<MapItem> discover_map_catalog_with_progress(const std::filesystem::p
     }
 
     set_progress(prog, total, (std::max)(total, 1),
-                 L"Listo: " + std::to_wstring(items.size()) + L" mapas");
+                 omsi::ui::i18n::tr_litw(L"Listo: ") + std::to_wstring(items.size()) + L" mapas");
     pump_progress(prog);
     Sleep(120);
     end_progress(prog, owner);
@@ -490,36 +491,36 @@ LRESULT CALLBACK DialogWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         mk(0, L"STATIC", L"OMSI 2:", SS_NOPREFIX, 12, 34, 52, 18, IDC_PATH_LABEL);
         st->rootbox = mk(0, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 66, 30, 366, 260, IDC_ROOTS);
         SetWindowTheme(st->rootbox, L"DarkMode_CFD", nullptr);
-        mk(0, L"BUTTON", L"Agregar ruta…", WS_TABSTOP, 440, 29, 108, 26, IDC_BROWSE_OMSI);
-        mk(0, L"STATIC", L"Mapa:", 0, 12, 66, 52, 18, 0);
+        mk(0, L"BUTTON", omsi::ui::i18n::tr_litw(L"Agregar ruta…"), WS_TABSTOP, 440, 29, 108, 26, IDC_BROWSE_OMSI);
+        mk(0, L"STATIC", omsi::ui::i18n::tr_litw(L"Mapa:"), 0, 12, 66, 52, 18, 0);
         st->map_search = mk(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 66, 62, 448, 24, IDC_MAP_SEARCH);
-        SendMessageW(st->map_search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Buscar mapa…"));
+        SendMessageW(st->map_search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Buscar mapa…")));
         mk(0, L"BUTTON", L"\u2715", WS_TABSTOP, 518, 62, 30, 24, IDC_MAP_CLEAR);
         st->mapbox = mk(WS_EX_CLIENTEDGE, WC_LISTBOXW, L"", LBS_NOTIFY | WS_VSCROLL | WS_TABSTOP, 12, 90, 536, 150,
                         IDC_MAP);
         mk(0, L"STATIC", L"Entrypoint:", 0, 12, 252, 80, 18, 0);
         st->entry_search =
             mk(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 94, 248, 420, 24, IDC_ENTRY_SEARCH);
-        SendMessageW(st->entry_search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Buscar entrypoint…"));
+        SendMessageW(st->entry_search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Buscar entrypoint…")));
         mk(0, L"BUTTON", L"\u2715", WS_TABSTOP, 518, 248, 30, 24, IDC_ENTRY_CLEAR);
         st->entrybox = mk(WS_EX_CLIENTEDGE, WC_LISTBOXW, L"", LBS_NOTIFY | WS_VSCROLL | WS_TABSTOP, 12, 276, 536, 150,
                           IDC_ENTRY);
         SetWindowTheme(st->map_search, L"DarkMode_CFD", nullptr);
         SetWindowTheme(st->entry_search, L"DarkMode_CFD", nullptr);
         mk(0, L"STATIC",
-           L"Editar = copia workspace (enlaces).  Solo visualizar = carga rápida, sin mover/crear/borrar.",
+           omsi::ui::i18n::tr_litw(L"Editar = copia workspace (enlaces).  Solo visualizar = carga rápida, sin mover/crear/borrar."),
            SS_LEFTNOWORDWRAP, 12, 432, 340, 32, 0);
         // Graphics backend (docs/GFX_BACKENDS.md): saved to gfx_backend.txt; a different one restarts the editor.
-        mk(0, L"STATIC", L"Gráficos:", SS_NOPREFIX, 12, 474, 58, 18, 0);
+        mk(0, L"STATIC", omsi::ui::i18n::tr_litw(L"Gráficos:"), SS_NOPREFIX, 12, 474, 58, 18, 0);
         st->gfxbox = mk(0, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 72, 470, 170, 200, IDC_GFX);
         for (int k = 0; k < 4; ++k)
             SendMessageW(st->gfxbox, CB_ADDSTRING, 0,
                          reinterpret_cast<LPARAM>(
                              to_wide(gfx::backend::label(static_cast<gfx::backend::Kind>(k))).c_str()));
         SendMessageW(st->gfxbox, CB_SETCURSEL, static_cast<WPARAM>(gfx::backend::requested()), 0);
-        mk(0, L"BUTTON", L"Editar mapa", BS_DEFPUSHBUTTON | WS_TABSTOP, 250, 468, 110, 28, IDC_OK);
-        mk(0, L"BUTTON", L"Solo visualizar", WS_TABSTOP, 368, 468, 120, 28, IDC_VIEW_ONLY);
-        mk(0, L"BUTTON", L"Cancelar", WS_TABSTOP, 496, 468, 80, 28, IDC_CANCEL);
+        mk(0, L"BUTTON", omsi::ui::i18n::tr_litw(L"Editar mapa"), BS_DEFPUSHBUTTON | WS_TABSTOP, 250, 468, 110, 28, IDC_OK);
+        mk(0, L"BUTTON", omsi::ui::i18n::tr_litw(L"Solo visualizar"), WS_TABSTOP, 368, 468, 120, 28, IDC_VIEW_ONLY);
+        mk(0, L"BUTTON", omsi::ui::i18n::tr_litw(L"Cancelar"), WS_TABSTOP, 496, 468, 80, 28, IDC_CANCEL);
 
         update_path_label(st);
         log::info("launcher Win32 dialog: " + std::to_string(st->items.size()) + " maps");
@@ -533,7 +534,7 @@ LRESULT CALLBACK DialogWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         // switch to another OMSI 2 folder and reload its maps right away
         auto switch_root = [&](const std::filesystem::path& picked) {
             if (!options::is_valid_omsi_root(picked)) {
-                MessageBoxW(hwnd, L"La carpeta elegida no parece OMSI 2 (falta Omsi.exe o maps\\).", L"Ruta inválida",
+                MessageBoxW(hwnd, L"La carpeta elegida no parece OMSI 2 (falta Omsi.exe o maps\\).", omsi::ui::i18n::tr_litw(L"Ruta inválida"),
                             MB_OK | MB_ICONWARNING);
                 update_path_label(st);
                 return;
@@ -548,7 +549,7 @@ LRESULT CALLBACK DialogWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             st->entry_initial_done = true;
             refill_map_list(st);
             if (st->items.empty())
-                MessageBoxW(hwnd, L"No se encontraron mapas (global.cfg) en maps\\.", L"Sin mapas", MB_OK | MB_ICONWARNING);
+                MessageBoxW(hwnd, L"No se encontraron mapas (global.cfg) en maps\\.", omsi::ui::i18n::tr_litw(L"Sin mapas"), MB_OK | MB_ICONWARNING);
         };
         if (id == IDC_BROWSE_OMSI) {
             if (auto picked = browse_omsi_root(hwnd)) switch_root(*picked);
@@ -674,7 +675,7 @@ bool run_launcher_dialog(DialogState* st) {
     wc.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
     RegisterClassExW(&wc);
 
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, cls, L"Feditor - Mapa y Entrypoint",
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, cls, omsi::ui::i18n::tr_litw(L"Feditor - Mapa y Entrypoint"),
                                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                                600, 548, st->owner, nullptr, wc.hInstance, st);
     if (!dlg) {
@@ -726,7 +727,7 @@ std::optional<std::filesystem::path> browse_omsi_root(HWND owner) {
         DWORD opts = 0;
         dlg->GetOptions(&opts);
         dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-        dlg->SetTitle(L"Seleccionar carpeta de OMSI 2");
+        dlg->SetTitle(omsi::ui::i18n::tr_litw(L"Seleccionar carpeta de OMSI 2"));
         if (SUCCEEDED(dlg->Show(owner))) {
             IShellItem* item = nullptr;
             if (SUCCEEDED(dlg->GetResult(&item))) {
@@ -756,20 +757,20 @@ std::filesystem::path ensure_omsi_root(const std::filesystem::path& hint, HWND o
 
     for (;;) {
         MessageBoxW(owner,
-                    L"Elegí la carpeta de instalación de OMSI 2\n"
+                    omsi::ui::i18n::tr_litw(L"Elegí la carpeta de instalación de OMSI 2\n"
                     L"(donde está Omsi.exe o la carpeta maps).\n\n"
-                    L"Esta ruta se guardará para la próxima vez.",
-                    L"Feditor — Ruta de OMSI 2", MB_OK | MB_ICONINFORMATION);
+                    L"Esta ruta se guardará para la próxima vez."),
+                    omsi::ui::i18n::tr_litw(L"Feditor — Ruta de OMSI 2"), MB_OK | MB_ICONINFORMATION);
         auto picked = browse_omsi_root(owner);
         if (!picked) {
             const int ans =
-                MessageBoxW(owner, L"Sin carpeta OMSI 2 no se puede continuar.\n\n¿Salir?", L"Feditor",
+                MessageBoxW(owner, omsi::ui::i18n::tr_litw(L"Sin carpeta OMSI 2 no se puede continuar.\n\n¿Salir?"), L"Feditor",
                             MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
             if (ans == IDYES) return {};
             continue;
         }
         if (!options::is_valid_omsi_root(*picked)) {
-            MessageBoxW(owner, L"La carpeta no parece OMSI 2 (falta Omsi.exe o maps\\).", L"Ruta inválida",
+            MessageBoxW(owner, L"La carpeta no parece OMSI 2 (falta Omsi.exe o maps\\).", omsi::ui::i18n::tr_litw(L"Ruta inválida"),
                         MB_OK | MB_ICONWARNING);
             continue;
         }
@@ -795,9 +796,9 @@ std::optional<LaunchSelection> show_launcher(const std::filesystem::path& omsi_r
     st.items = discover_map_catalog_with_progress(st.omsi_root, owner);
     if (st.items.empty()) {
         log::error("no maps loaded");
-        MessageBoxW(owner, L"No se encontraron mapas (global.cfg) bajo maps\\.\n"
-                           L"Usá «Cambiar ruta…» o revisá la instalación de OMSI 2.",
-                    L"Sin mapas", MB_OK | MB_ICONERROR);
+        MessageBoxW(owner, omsi::ui::i18n::tr_litw(L"No se encontraron mapas (global.cfg) bajo maps\\.\n"
+                           L"Usá «Cambiar ruta…» o revisá la instalación de OMSI 2."),
+                    omsi::ui::i18n::tr_litw(L"Sin mapas"), MB_OK | MB_ICONERROR);
         // Still open dialog so user can change path.
     }
 
@@ -886,17 +887,17 @@ LRESULT CALLBACK EntryPickWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         const std::string cfg_name =
             st->map->friendly_name.empty() ? st->map->name : st->map->friendly_name;
         const std::wstring title =
-            L"Mapa: " + ep_to_wide(map_display_label(st->map->global_cfg_path, cfg_name));
+            omsi::ui::i18n::tr_litw(L"Mapa: ") + ep_to_wide(map_display_label(st->map->global_cfg_path, cfg_name));
         CreateWindowExW(0, L"STATIC", title.c_str(), WS_CHILD | WS_VISIBLE, 12, 12, 480, 20, hwnd, nullptr, nullptr,
                         nullptr);
-        CreateWindowExW(0, L"STATIC", L"¿A qué entrypoint querés ir?", WS_CHILD | WS_VISIBLE, 12, 36, 480, 18, hwnd,
+        CreateWindowExW(0, L"STATIC", omsi::ui::i18n::tr_litw(L"¿A qué entrypoint querés ir?"), WS_CHILD | WS_VISIBLE, 12, 36, 480, 18, hwnd,
                         nullptr, nullptr, nullptr);
         st->list = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTBOXW, L"",
                                    WS_CHILD | WS_VISIBLE | LBS_NOTIFY | WS_VSCROLL | WS_TABSTOP, 12, 60, 480, 220,
                                    hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_EP_ONLY)), nullptr, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"Ir", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP, 300, 300, 90, 28,
+        CreateWindowExW(0, L"BUTTON", omsi::ui::i18n::tr_litw(L"Ir"), WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP, 300, 300, 90, 28,
                         hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_EP_OK)), nullptr, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"Cancelar", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 400, 300, 90, 28, hwnd,
+        CreateWindowExW(0, L"BUTTON", omsi::ui::i18n::tr_litw(L"Cancelar"), WS_CHILD | WS_VISIBLE | WS_TABSTOP, 400, 300, 90, 28, hwnd,
                         reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_EP_CANCEL)), nullptr, nullptr);
 
         for (std::size_t i = 0; i < st->map->entrypoints.size(); ++i) {
@@ -987,7 +988,7 @@ std::optional<std::size_t> pick_entrypoint(const map::GlobalMap& map, std::size_
     wc.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
     RegisterClassExW(&wc);
 
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, cls, L"Feditor - Elegir Entrypoint",
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, cls, omsi::ui::i18n::tr_litw(L"Feditor - Elegir Entrypoint"),
                                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                                520, 380, nullptr, nullptr, wc.hInstance, &st);
     if (!dlg) {

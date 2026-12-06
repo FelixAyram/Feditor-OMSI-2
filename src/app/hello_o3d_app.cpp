@@ -5,6 +5,7 @@
 #endif
 
 #include <GLFW/glfw3.h>
+#include "ui/i18n.hpp"
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 
@@ -253,7 +254,7 @@ void log_mesh_uv_faces_textures(const omsi::o3d::MappedO3D& o3d, const std::vect
     omsi::log::info("-- texturas (" + std::to_string(materials.size()) + ") --");
     for (std::size_t m = 0; m < materials.size(); ++m) {
         const auto& mat = materials[m];
-        const std::string tex = mat.texture.empty() ? "(sin textura)" : mat.texture;
+        const std::string tex = mat.texture.empty() ? omsi::ui::i18n::tr_lit("(sin textura)") : mat.texture;
         omsi::log::info("  mat[" + std::to_string(m) + "] texture=\"" + tex + "\"");
     }
 

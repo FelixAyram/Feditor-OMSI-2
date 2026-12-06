@@ -13,50 +13,50 @@ GeoJobResult download_tile_aerial_satellite(const SatelliteProvider provider, co
     co_scope.active = SUCCEEDED(co_hr);
 
     if (output_px < 64) {
-        r.message = "Resolucion invalida";
+        r.message = omsi::ui::i18n::tr_lit("Resolucion invalida");
         return r;
     }
     if (!wgs84_bounds_sane(bounds)) {
-        r.message = "Bounds WGS84 invalidos — revisa ref lat/lon";
+        r.message = omsi::ui::i18n::tr_lit("Bounds WGS84 invalidos — revisa ref lat/lon");
         return r;
     }
     if (provider == SatelliteProvider::MapTiler && api_key.empty()) {
-        r.message = "MapTiler: clave gratis en maptiler.com";
+        r.message = omsi::ui::i18n::tr_lit("MapTiler: clave gratis en maptiler.com");
         return r;
     }
     if (provider == SatelliteProvider::BingAerial && api_key.empty()) {
-        r.message = "Bing: clave gratis en portal.azure.com (Bing Maps)";
+        r.message = omsi::ui::i18n::tr_lit("Bing: clave gratis en portal.azure.com (Bing Maps)");
         return r;
     }
     if (provider == SatelliteProvider::GeoportalPlOrto || provider == SatelliteProvider::GeoportalPlOrtoHiRes) {
         if (!bounds_in_poland(bounds)) {
-            r.message = "Geoportal ORTO: solo Polonia (lat 49-55, lon 14-24.5)";
+            r.message = omsi::ui::i18n::tr_lit("Geoportal ORTO: solo Polonia (lat 49-55, lon 14-24.5)");
             return r;
         }
     }
     if (provider == SatelliteProvider::GcbaAerial2017 && !bounds_in_caba(bounds)) {
-        r.message = "GCBA 2017: solo Ciudad de Buenos Aires (lat -34.5 a -34.8, lon -58.3 a -58.7)";
+        r.message = omsi::ui::i18n::tr_lit("GCBA 2017: solo Ciudad de Buenos Aires (lat -34.5 a -34.8, lon -58.3 a -58.7)");
         return r;
     }
     if (provider == SatelliteProvider::IgnArgentinaVant && !bounds_in_argentina(bounds)) {
-        r.message = "IGN VANT: solo Argentina (lat -55 a -21, lon -74 a -53)";
+        r.message = omsi::ui::i18n::tr_lit("IGN VANT: solo Argentina (lat -55 a -21, lon -74 a -53)");
         return r;
     }
     if (provider == SatelliteProvider::CustomAerialUrl && custom_url_template.empty()) {
-        r.message = "Custom URL: elige preset o escribe plantilla {z}/{x}/{y}";
+        r.message = omsi::ui::i18n::tr_lit("Custom URL: elige preset o escribe plantilla {z}/{x}/{y}");
         return r;
     }
     if (provider == SatelliteProvider::GoogleMapTiles) {
-        r.message = "Usa download_tile_aerial_bmp para Google Map Tiles";
+        r.message = omsi::ui::i18n::tr_lit("Usa download_tile_aerial_bmp para Google Map Tiles");
         return r;
     }
     if (provider == SatelliteProvider::GoogleStaticMaps) {
-        r.message = "Usa download_tile_aerial_google_static";
+        r.message = omsi::ui::i18n::tr_lit("Usa download_tile_aerial_google_static");
         return r;
     }
     if (provider == SatelliteProvider::OmsiLinkAerial || provider == SatelliteProvider::GcmodsBing ||
         provider == SatelliteProvider::GcmodsGoogle) {
-        r.message = "Usa download_tile_aerial_omsi para OMSI/GCMods link";
+        r.message = omsi::ui::i18n::tr_lit("Usa download_tile_aerial_omsi para OMSI/GCMods link");
         return r;
     }
 
@@ -148,7 +148,7 @@ GeoJobResult download_tile_aerial_satellite(const SatelliteProvider provider, co
     }
 
     if (got.load() == 0) {
-        r.message = "Sin tiles — revisa conexion o proveedor";
+        r.message = omsi::ui::i18n::tr_lit("Sin tiles — revisa conexion o proveedor");
         return r;
     }
 
@@ -165,7 +165,7 @@ GeoJobResult download_tile_aerial_satellite(const SatelliteProvider provider, co
     resize_bilinear_bgr(cropped, crop_w, crop_h, out_rgb, output_px, output_px);
     std::filesystem::create_directories(out_jpg.parent_path());
     if (!write_jpeg_rgb(out_jpg, output_px, output_px, out_rgb)) {
-        r.message = "Error escribiendo JPEG";
+        r.message = omsi::ui::i18n::tr_lit("Error escribiendo JPEG");
         return r;
     }
 
@@ -205,7 +205,7 @@ GeoJobResult download_tile_dtm_opentopodata(const TileWgs84Bounds& bounds, const
                                             std::vector<float>& out_heights) {
     GeoJobResult r{};
     if (dim < 2) {
-        r.message = "dim invalida";
+        r.message = omsi::ui::i18n::tr_lit("dim invalida");
         return r;
     }
 
@@ -271,7 +271,7 @@ GeoJobResult download_tile_dtm_opentopodata(const TileWgs84Bounds& bounds, const
     }
 
     if (!fetched) {
-        r.message = "OpenTopoData sin datos (aster30m/srtm30m) — revisa bounds";
+        r.message = omsi::ui::i18n::tr_lit("OpenTopoData sin datos (aster30m/srtm30m) — revisa bounds");
         return r;
     }
 
@@ -1084,7 +1084,7 @@ GeoJobResult download_tile_aerial_bmp(const std::string& api_key, const TileWgs8
                                       const float tile_size_m, const std::filesystem::path& out_bmp) {
     GeoJobResult r{};
     if (api_key.empty()) {
-        r.message = "API key vacia";
+        r.message = omsi::ui::i18n::tr_lit("API key vacia");
         return r;
     }
 
@@ -1107,7 +1107,7 @@ GeoJobResult download_tile_aerial_bmp(const std::string& api_key, const TileWgs8
     }
     const auto session = json_string_field(body_to_string(session_resp.body), "session");
     if (!session || session->empty()) {
-        r.message = "createSession sin token (revisa billing/API Map Tiles)";
+        r.message = omsi::ui::i18n::tr_lit("createSession sin token (revisa billing/API Map Tiles)");
         return r;
     }
 
@@ -1133,7 +1133,7 @@ GeoJobResult download_tile_aerial_bmp(const std::string& api_key, const TileWgs8
     }
 
     if (got == 0) {
-        r.message = "No se descargaron tiles (API/quota)";
+        r.message = omsi::ui::i18n::tr_lit("No se descargaron tiles (API/quota)");
         return r;
     }
 
@@ -1141,7 +1141,7 @@ GeoJobResult download_tile_aerial_bmp(const std::string& api_key, const TileWgs8
     resize_nearest_bgr(mosaic, tw, th, out512, 512, 512);
     std::filesystem::create_directories(out_bmp.parent_path());
     if (!write_bmp24(out_bmp, 512, 512, out512)) {
-        r.message = "Error escribiendo BMP";
+        r.message = omsi::ui::i18n::tr_lit("Error escribiendo BMP");
         return r;
     }
 
@@ -1155,11 +1155,11 @@ GeoJobResult download_tile_dtm(const std::string& api_key, const TileWgs84Bounds
                                std::vector<float>& out_heights) {
     GeoJobResult r{};
     if (api_key.empty()) {
-        r.message = "API key vacia";
+        r.message = omsi::ui::i18n::tr_lit("API key vacia");
         return r;
     }
     if (dim < 2) {
-        r.message = "dim invalida";
+        r.message = omsi::ui::i18n::tr_lit("dim invalida");
         return r;
     }
 
@@ -1199,7 +1199,7 @@ GeoJobResult download_tile_dtm(const std::string& api_key, const TileWgs84Bounds
         }
         const auto vals = json_elevation_values(body_to_string(resp.body));
         if (vals.size() != end - idx) {
-            r.message = "Elevation respuesta incompleta";
+            r.message = omsi::ui::i18n::tr_lit("Elevation respuesta incompleta");
             return r;
         }
         for (std::size_t j = 0; j < vals.size(); ++j) out_heights[idx + j] = static_cast<float>(vals[j]);
@@ -1218,11 +1218,11 @@ GeoJobResult download_tile_aerial_google_static(const std::string& api_key, cons
                                                 const int output_px, const std::filesystem::path& out_jpg) {
     GeoJobResult r{};
     if (api_key.empty()) {
-        r.message = "Google Static Maps: API key vacia";
+        r.message = omsi::ui::i18n::tr_lit("Google Static Maps: API key vacia");
         return r;
     }
     if (!wgs84_bounds_sane(bounds)) {
-        r.message = "Bounds WGS84 invalidos";
+        r.message = omsi::ui::i18n::tr_lit("Bounds WGS84 invalidos");
         return r;
     }
     const int scale = output_px > 640 ? 2 : 1;
@@ -1241,14 +1241,14 @@ GeoJobResult download_tile_aerial_google_static(const std::string& api_key, cons
     std::vector<std::uint8_t> rgb;
     UINT w = 0, h = 0;
     if (!decode_image_rgb(resp.body, rgb, w, h)) {
-        r.message = "Google Static: imagen invalida";
+        r.message = omsi::ui::i18n::tr_lit("Google Static: imagen invalida");
         return r;
     }
     std::vector<std::uint8_t> out_rgb;
     resize_nearest_bgr(rgb, static_cast<int>(w), static_cast<int>(h), out_rgb, output_px, output_px);
     std::filesystem::create_directories(out_jpg.parent_path());
     if (!write_jpeg_rgb(out_jpg, output_px, output_px, out_rgb)) {
-        r.message = "Error escribiendo JPEG";
+        r.message = omsi::ui::i18n::tr_lit("Error escribiendo JPEG");
         return r;
     }
     r.ok = true;
@@ -1330,7 +1330,7 @@ GeoJobResult download_opentopodata_dataset(const char* dataset, const TileWgs84B
         }
         const auto vals = json_elevation_values(body_to_string(resp.body));
         if (vals.size() != end - idx) {
-            r.message = "OpenTopoData respuesta incompleta";
+            r.message = omsi::ui::i18n::tr_lit("OpenTopoData respuesta incompleta");
             return r;
         }
         for (std::size_t j = 0; j < vals.size(); ++j) out_heights[idx + j] = static_cast<float>(vals[j]);
@@ -1355,7 +1355,7 @@ GeoJobResult download_opentopodata_dataset(const char* dataset, const TileWgs84B
 GeoJobResult download_tile_dtm_srtm3(const TileWgs84Bounds& bounds, const int dim, std::vector<float>& out_heights) {
     if (dim < 2) {
         GeoJobResult r{};
-        r.message = "dim invalida";
+        r.message = omsi::ui::i18n::tr_lit("dim invalida");
         return r;
     }
     return download_opentopodata_dataset("srtm30m", bounds, dim, out_heights);
@@ -1365,11 +1365,11 @@ GeoJobResult download_tile_dtm_geoportal_pl(const TileWgs84Bounds& bounds, const
                                             std::vector<float>& out_heights) {
     GeoJobResult r{};
     if (dim < 2) {
-        r.message = "dim invalida";
+        r.message = omsi::ui::i18n::tr_lit("dim invalida");
         return r;
     }
     if (!bounds_in_poland(bounds)) {
-        r.message = "Geoportal NMT: solo Polonia (lat 49-55, lon 14-24.5)";
+        r.message = omsi::ui::i18n::tr_lit("Geoportal NMT: solo Polonia (lat 49-55, lon 14-24.5)");
         return r;
     }
     const char* coverages[] = {"NMT-PL-EVRF2007-NH", "NMT-PL-KRON86-NH"};
@@ -1392,7 +1392,7 @@ GeoJobResult download_tile_dtm_geoportal_pl(const TileWgs84Bounds& bounds, const
         r.message = std::string("Geoportal NMT WCS ") + coverage + " base=" + std::to_string(base) + "m";
         return r;
     }
-    r.message = "Geoportal NMT WCS fallo — prueba OpenTopoData fuera de PL";
+    r.message = omsi::ui::i18n::tr_lit("Geoportal NMT WCS fallo — prueba OpenTopoData fuera de PL");
     return r;
 }
 
@@ -1408,7 +1408,7 @@ GeoJobResult download_tile_dtm_terrarium(const TileWgs84Bounds& bounds, const in
     } co_scope;
     co_scope.active = SUCCEEDED(co_hr);
     if (dim < 2) {
-        r.message = "dim invalida";
+        r.message = omsi::ui::i18n::tr_lit("dim invalida");
         return r;
     }
     // ~30 m DEM ≈ z15 for a 300–600 m OMSI tile (z14 is ~5 m/px at Berlin).
@@ -1460,7 +1460,7 @@ GeoJobResult download_tile_dtm_terrarium(const TileWgs84Bounds& bounds, const in
         }
     }
     if (got == 0) {
-        r.message = "Terrarium: sin tiles (red / S3)";
+        r.message = omsi::ui::i18n::tr_lit("Terrarium: sin tiles (red / S3)");
         return r;
     }
     std::vector<std::uint8_t> cropped;
@@ -1507,7 +1507,7 @@ GeoJobResult download_tile_dtm_mapterhorn(const TileWgs84Bounds& bounds, const i
     } co_scope;
     co_scope.active = SUCCEEDED(co_hr);
     if (dim < 2) {
-        r.message = "dim invalida";
+        r.message = omsi::ui::i18n::tr_lit("dim invalida");
         return r;
     }
     constexpr int kTile = 512;
@@ -1551,7 +1551,7 @@ GeoJobResult download_tile_dtm_mapterhorn(const TileWgs84Bounds& bounds, const i
         }
     }
     if (got == 0) {
-        r.message = "Mapterhorn: sin tiles (red / webp)";
+        r.message = omsi::ui::i18n::tr_lit("Mapterhorn: sin tiles (red / webp)");
         return r;
     }
     std::vector<std::uint8_t> cropped;
@@ -1588,11 +1588,11 @@ GeoJobResult download_tile_dtm_openmeteo(const TileWgs84Bounds& bounds, const in
                                          std::vector<float>& out_heights) {
     GeoJobResult r{};
     if (dim < 2) {
-        r.message = "dim invalida";
+        r.message = omsi::ui::i18n::tr_lit("dim invalida");
         return r;
     }
     if (!wgs84_bounds_sane(bounds)) {
-        r.message = "Bounds WGS84 invalidos — revisa ref lat/lon";
+        r.message = omsi::ui::i18n::tr_lit("Bounds WGS84 invalidos — revisa ref lat/lon");
         return r;
     }
     struct Sample {
@@ -1668,7 +1668,7 @@ GeoJobResult download_tile_dtm_openmeteo(const TileWgs84Bounds& bounds, const in
     for (const auto& b : batches) {
         if (!b.ok) {
             r.message = b.status != 200 ? ("Open-Meteo HTTP " + std::to_string(b.status))
-                                        : "Open-Meteo respuesta incompleta";
+                                        : omsi::ui::i18n::tr_lit("Open-Meteo respuesta incompleta");
             return r;
         }
         for (std::size_t j = 0; j < b.vals.size(); ++j)
@@ -1685,11 +1685,11 @@ GeoJobResult download_tile_dtm_open_elevation(const TileWgs84Bounds& bounds, con
                                               std::vector<float>& out_heights) {
     GeoJobResult r{};
     if (dim < 2) {
-        r.message = "dim invalida";
+        r.message = omsi::ui::i18n::tr_lit("dim invalida");
         return r;
     }
     if (!wgs84_bounds_sane(bounds)) {
-        r.message = "Bounds WGS84 invalidos — revisa ref lat/lon";
+        r.message = omsi::ui::i18n::tr_lit("Bounds WGS84 invalidos — revisa ref lat/lon");
         return r;
     }
     struct Sample {
@@ -1755,7 +1755,7 @@ GeoJobResult download_tile_dtm_open_elevation(const TileWgs84Bounds& bounds, con
     for (const auto& b : batches) {
         if (!b.ok) {
             r.message = b.status != 200 ? ("Open-Elevation HTTP " + std::to_string(b.status))
-                                        : "Open-Elevation respuesta incompleta";
+                                        : omsi::ui::i18n::tr_lit("Open-Elevation respuesta incompleta");
             return r;
         }
         for (std::size_t j = 0; j < b.vals.size(); ++j)
@@ -1794,13 +1794,13 @@ GeoJobResult download_tile_dtm_with_fallback(const ElevationProvider provider, c
         case ElevationProvider::Google:
             if (google_key.empty()) {
                 GeoJobResult miss{};
-                miss.message = "Google Elevation: sin API key";
+                miss.message = omsi::ui::i18n::tr_lit("Google Elevation: sin API key");
                 return miss;
             }
             return download_tile_dtm(google_key, bounds, dim, out_heights);
         }
         GeoJobResult unk{};
-        unk.message = "proveedor DTM desconocido";
+        unk.message = omsi::ui::i18n::tr_lit("proveedor DTM desconocido");
         return unk;
     };
 
@@ -1819,7 +1819,7 @@ GeoJobResult download_tile_dtm_with_fallback(const ElevationProvider provider, c
             return r;
         }
     }
-    r.message = first + " | fallbacks Open-Meteo/Open-Elevation/OpenTopo/Terrarium fallaron";
+    r.message = first + omsi::ui::i18n::tr_lit(" | fallbacks Open-Meteo/Open-Elevation/OpenTopo/Terrarium fallaron");
     return r;
 }
 
@@ -1835,23 +1835,23 @@ GeoJobResult import_heightmap_file(const std::filesystem::path& path, const int 
     } co_scope;
     co_scope.active = SUCCEEDED(co_hr);
     if (dim < 2 || path.empty()) {
-        r.message = "path/dim invalida";
+        r.message = omsi::ui::i18n::tr_lit("path/dim invalida");
         return r;
     }
     std::ifstream in(path, std::ios::binary);
     if (!in) {
-        r.message = "no se pudo abrir " + path.filename().string();
+        r.message = omsi::ui::i18n::tr_lit("no se pudo abrir ") + path.filename().string();
         return r;
     }
     std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     if (bytes.empty()) {
-        r.message = "archivo vacio";
+        r.message = omsi::ui::i18n::tr_lit("archivo vacio");
         return r;
     }
     std::vector<std::uint8_t> rgb;
     UINT w = 0, h = 0;
     if (!decode_image_rgb(bytes, rgb, w, h) || w < 2 || h < 2) {
-        r.message = "WIC no pudo leer DEM (TIFF/PNG/BMP)";
+        r.message = omsi::ui::i18n::tr_lit("WIC no pudo leer DEM (TIFF/PNG/BMP)");
         return r;
     }
     out_heights.assign(static_cast<std::size_t>(dim * dim), 0.f);
@@ -1890,7 +1890,7 @@ GeoJobResult import_heightmap_file(const std::filesystem::path& path, const int 
     float base = out_heights.front();
     for (auto& hv : out_heights) hv -= base;
     r.ok = true;
-    r.message = std::string("DEM import ") + path.filename().string() + " " + std::to_string(w) + "x" +
+    r.message = std::string(omsi::ui::i18n::tr_lit("DEM import ")) + path.filename().string() + " " + std::to_string(w) + "x" +
                 std::to_string(h) + (looks_terrarium ? " (terrarium)" : " (luma→m)");
     return r;
 }

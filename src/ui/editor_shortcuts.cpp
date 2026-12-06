@@ -1,4 +1,5 @@
 #include "ui/editor_shortcuts.hpp"
+#include "ui/i18n.hpp"
 
 #include "omsi/options.hpp"
 
@@ -15,24 +16,24 @@ namespace {
 constexpr int kN = static_cast<int>(EditorAction::Count);
 
 const char* kNames[] = {
-    "Mover (G)",
-    "Altura Z (Z en grab)",
-    "Rotar (R) — RR usa la misma tecla",
-    "Cortar/split spline (Ctrl+R)",
-    "Nuevo objeto/spline (N)",
+    omsi::ui::i18n::tr_lit("Mover (G)"),
+    omsi::ui::i18n::tr_lit("Altura Z (Z en grab)"),
+    omsi::ui::i18n::tr_lit("Rotar (R) — RR usa la misma tecla"),
+    omsi::ui::i18n::tr_lit("Cortar/split spline (Ctrl+R)"),
+    omsi::ui::i18n::tr_lit("Nuevo objeto/spline (N)"),
     "Autofill (A)",
-    "Borrar (C / Del)",
-    "Copiar (Ctrl+C)",
-    "Pegar (Ctrl+V)",
-    "Deshacer (Ctrl+Z)",
-    "Rehacer (Ctrl+Y / Ctrl+Shift+Z / Ctrl+Shift+Y)",
-    "Guardar (Ctrl+S)",
-    "Ciclar path (F9)",
-    "Clonar marquee (Shift+D)",
-    "Grupo marquee (Shift+S)",
-    "Cancelar (Esc)",
-    "Follow spline (RR / 2.ª pulsación de Rotar)",
-    "Ocultar selección (H)",
+    omsi::ui::i18n::tr_lit("Borrar (C / Del)"),
+    omsi::ui::i18n::tr_lit("Copiar (Ctrl+C)"),
+    omsi::ui::i18n::tr_lit("Pegar (Ctrl+V)"),
+    omsi::ui::i18n::tr_lit("Deshacer (Ctrl+Z)"),
+    omsi::ui::i18n::tr_lit("Rehacer (Ctrl+Y / Ctrl+Shift+Z / Ctrl+Shift+Y)"),
+    omsi::ui::i18n::tr_lit("Guardar (Ctrl+S)"),
+    omsi::ui::i18n::tr_lit("Ciclar path (F9)"),
+    omsi::ui::i18n::tr_lit("Clonar marquee (Shift+D)"),
+    omsi::ui::i18n::tr_lit("Grupo marquee (Shift+S)"),
+    omsi::ui::i18n::tr_lit("Cancelar (Esc)"),
+    omsi::ui::i18n::tr_lit("Follow spline (RR / 2.ª pulsación de Rotar)"),
+    omsi::ui::i18n::tr_lit("Ocultar selección (H)"),
 };
 static_assert(sizeof(kNames) / sizeof(kNames[0]) == kN);
 
@@ -78,7 +79,7 @@ const char* EditorShortcutTable::name(EditorAction a) {
 }
 
 std::string EditorShortcutTable::format(const EditorChord& c) {
-    if (c.vk <= 0) return "(ninguno)";
+    if (c.vk <= 0) return omsi::ui::i18n::tr_lit("(ninguno)");
     std::string s;
     if (c.ctrl) s += "Ctrl+";
     if (c.shift) s += "Shift+";

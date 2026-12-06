@@ -1,4 +1,5 @@
 #include "omsi/updater.hpp"
+#include "ui/i18n.hpp"
 
 #include "omsi/editor_version.hpp"
 #include "omsi/logger.hpp"
@@ -233,7 +234,7 @@ void start_check() {
             tag = latest_tag_from_web();
             if (tag.empty()) {
                 log::warn("updater: could not reach GitHub");
-                set_state(State::Failed, "no se pudo consultar GitHub");
+                set_state(State::Failed, omsi::ui::i18n::tr_lit("no se pudo consultar GitHub"));
                 return;
             }
             const std::string v = (tag[0] == 'v' || tag[0] == 'V') ? tag.substr(1) : tag;
@@ -285,7 +286,7 @@ void start_download_and_install() {
         GetTempPathW(MAX_PATH, tmp);
         const std::filesystem::path zip = std::filesystem::path(tmp) / L"feditor_update.zip";
         if (!http_get(url, nullptr, &zip)) {
-            set_state(State::Failed, "la descarga fallo");
+            set_state(State::Failed, omsi::ui::i18n::tr_lit("la descarga fallo"));
             return;
         }
         std::lock_guard<std::mutex> lk(g_mu);

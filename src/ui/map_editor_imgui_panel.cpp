@@ -285,15 +285,15 @@ constexpr int kToolCount = static_cast<int>(sizeof(kToolKeys) / sizeof(kToolKeys
 
 // Aerial: full provider set (v326 UI defaults Google MT). DEM: v326 keyless chain.
 const char* kSatProviders[] = {"Esri World",       "EOX Sentinel-2", "OMSI Link",      "MapTiler",
-                               "Google Tiles",     "OpenStreetMap",  "Bing Aerial",    "Google Static",
-                               "Geoportal PL",     "Geoportal PL HR", "Custom URL",    "GCBA 2017",
+                               "Google Tiles",     "OpenStreetMap",  omsi::ui::i18n::tr_lit("Bing Aerial"),    "Google Static",
+                               "Geoportal PL",     "Geoportal PL HR", omsi::ui::i18n::tr_lit("Custom URL"),    "GCBA 2017",
                                "IGN Argentina",    "GCMods Bing",    "GCMods Google",  "Google MT (exp)"};
 const char* kDtmProviders[] = {"FABDEM V1-2 ★", "Copernicus GLO-30", "Open-Meteo GLO-90", "OpenTopo ASTER",
                                "NASA SRTM30", "Terrarium XYZ", "Open-Elevation", "Mapterhorn Terrarium"};
 
 const char* kTrafficRules[] = {"Velocidad max",     "No adelantar", "No programado", "Densidad muy baja",
-                               "Densidad baja",     "Densidad media-baja", "Densidad normal", "Densidad alta",
-                               "Prioridad alta",    "Prioridad baja", "Prohibido coches", "Camiones permitidos",
+                               omsi::ui::i18n::tr_lit("Densidad baja"),     omsi::ui::i18n::tr_lit("Densidad media-baja"), omsi::ui::i18n::tr_lit("Densidad normal"), omsi::ui::i18n::tr_lit("Densidad alta"),
+                               omsi::ui::i18n::tr_lit("Prioridad alta"),    omsi::ui::i18n::tr_lit("Prioridad baja"), omsi::ui::i18n::tr_lit("Prohibido coches"), omsi::ui::i18n::tr_lit("Camiones permitidos"),
                                "Autobuses/taxis"};
 constexpr int kTrafficRuleCount = static_cast<int>(sizeof(kTrafficRules) / sizeof(kTrafficRules[0]));
 
@@ -539,10 +539,10 @@ bool spin_float(EditorSidePanelImGuiState& st, const char* label, const char* ke
         }
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("step_popup");
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_NoSharedDelay))
-            ImGui::SetTooltip("Arrastrar: ajustar  -  Ctrl+clic: escribir\nCtrl+rueda: +/- %.4g (Shift x10)  -  Clic der: paso", step);
+            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Arrastrar: ajustar  -  Ctrl+clic: escribir\nCtrl+rueda: +/- %.4g (Shift x10)  -  Clic der: paso"), step);
     }
     if (ImGui::BeginPopup("step_popup")) {
-        ImGui::TextDisabled("Paso de %s", hide_label ? key : label);
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Paso de %s"), hide_label ? key : label);
         ImGui::SetNextItemWidth(140.f);
         if (ImGui::DragFloat("##step", &step, (std::max)(step * 0.05f, 0.0001f), 0.0001f, 1.0e6f, "%.5g"))
             step_changed = true;
@@ -574,7 +574,7 @@ bool spin_float_xyz(EditorSidePanelImGuiState& st, const char* label, const char
     ImGui::SetNextItemWidth(-FLT_MIN);
     const bool changed = ImGui::DragFloat("##val", v, step, v_min, v_max, fmt);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-        ImGui::SetTooltip("Arrastrar = scrub (step %.4g) · Ctrl+click = escribir", step);
+        ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Arrastrar = scrub (step %.4g) · Ctrl+click = escribir"), step);
     ImGui::PopID();
     return changed;
 }
@@ -1886,13 +1886,13 @@ void preview3d_canvas(Preview3DPane& P, const std::filesystem::path& omsi_root, 
         dl->AddCircle(c, 16.f, IM_COL32(255, 255, 255, 40), 0, 4.f);
         dl->PathArcTo(c, 16.f, t * 5.f, t * 5.f + 2.2f, 16);
         dl->PathStroke(ImGui::GetColorU32(theme::rgb(theme::accent)), 0, 4.f);
-        const char* lt = "Cargando...";
+        const char* lt = omsi::ui::i18n::tr_lit("Cargando...");
         const ImVec2 ts = ImGui::CalcTextSize(lt);
         dl->AddText(ImVec2(c.x - ts.x * 0.5f, c.y + 24.f), IM_COL32(235, 235, 235, 230), lt);
     }
     {
         // "View path": draws the paths of the .sco / .sli over the model
-        const char* lab = "View path";
+        const char* lab = omsi::ui::i18n::tr_lit("View path");
         const ImVec2 ts = ImGui::CalcTextSize(lab);
         const ImVec2 bsz(ts.x + 20.f, ts.y + 8.f);
         ImGui::SetCursorScreenPos(ImVec2(p0.x + sz.x - bsz.x - 8.f, p0.y + 8.f));
@@ -1904,8 +1904,8 @@ void preview3d_canvas(Preview3DPane& P, const std::filesystem::path& omsi_root, 
         if (ImGui::Button(lab, bsz)) P.show_paths = !P.show_paths;
         ImGui::PopStyleColor(4);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Muestra los paths del .sco / .sli: ambar autos, verde peatones, azul rieles.\n"
-                              "El chevron marca el sentido.");
+            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Muestra los paths del .sco / .sli: ambar autos, verde peatones, azul rieles.\n"
+                              "El chevron marca el sentido."));
         ImGui::SetCursorScreenPos(canvas_end);
     }
     if (P.busy && P.seen == 0)
@@ -1943,7 +1943,7 @@ void draw_preview3d_window(const std::filesystem::path& omsi_root) {
         ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + kLayLeftW + 10.f, vp->WorkPos.y + kLayToolbarH + y_off),
                                 ImGuiCond_Appearing);
         ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Appearing);
-        const std::string wt = "Vista 3D: " + S.title + "###preview3d_side";
+        const std::string wt = omsi::ui::i18n::tr_lit("Vista 3D: ") + S.title + "###preview3d_side";
         if (ImGui::Begin(wt.c_str(), &S.open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse)) {
             const ImVec2 avail = ImGui::GetContentRegionAvail();
             preview3d_canvas(S, omsi_root, ImVec2(avail.x, avail.y - ImGui::GetTextLineHeightWithSpacing()));
@@ -1966,7 +1966,7 @@ void draw_catalog_list(EditorSidePanel& panel, const std::vector<EditorListItem>
         ImGui::SameLine(0.f, 6.f);
         ImGui::BeginGroup();
         ImGui::PushItemWidth(seg_w);
-        static const char* kCatView[] = {"A-Z", "Grupos"};
+        const char* kCatView[] = {"A-Z", omsi::ui::i18n::tr_lit("Grupos")};
         int view = st.catalog_groups_tree ? 1 : 0;
         ImGui::BeginChild("##cat_view_seg", ImVec2(seg_w, ImGui::GetFrameHeight()), ImGuiChildFlags_None,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground);
@@ -2035,7 +2035,7 @@ void draw_catalog_list(EditorSidePanel& panel, const std::vector<EditorListItem>
                                    ImGuiTableFlags_SizingStretchProp;
     if (!ImGui::BeginTable("##catalog", 3, tflags, ImVec2(-1.f, cat_h))) return;
     ImGui::TableSetupColumn("prev", ImGuiTableColumnFlags_WidthFixed, spline_tool ? 58.f : 120.f);
-    ImGui::TableSetupColumn("Item", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(omsi::ui::i18n::tr_lit("Item"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn("fav", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight() + 4.f);
     // no "prev / Item / fav" header row: the thumbnails and stars explain themselves
     if (cur_sel != st.catalog_list_scrolled_sel) {
@@ -2067,7 +2067,7 @@ void draw_catalog_list(EditorSidePanel& panel, const std::vector<EditorListItem>
                 draw_sco_iso_preview(it.path, it.missing, omsi_root);
             {
                 ImGui::PushID(i + 900000);
-                if (!it.missing && preview3d_button("View in 3D")) {
+                if (!it.missing && preview3d_button(omsi::ui::i18n::tr_lit("View in 3D"))) {
                     Preview3DItem pi{};
                     pi.path = it.path;
                     pi.spline = spline_tool;
@@ -2145,7 +2145,7 @@ void draw_catalog_list(EditorSidePanel& panel, const std::vector<EditorListItem>
     if (ImGui::BeginPopup("##replace_sel_popup")) {
         const bool spl = st.replace_pending_spline;
         const auto& kinds = spl ? st.sel_sli_kinds : st.sel_sco_kinds;
-        ImGui::Text("Reemplazar por %s", st.replace_pending_label.c_str());
+        ImGui::Text(omsi::ui::i18n::tr_lit("Reemplazar por %s"), st.replace_pending_label.c_str());
         ImGui::Separator();
         auto fire_rep = [&](const std::filesystem::path& from) {
             EditorSidePanelState rev{};
@@ -2161,16 +2161,16 @@ void draw_catalog_list(EditorSidePanel& panel, const std::vector<EditorListItem>
             total += k.second;
             if (k.first == st.replace_pending_path) continue;
             char lab[300];
-            std::snprintf(lab, sizeof(lab), "Los %d seleccionados de %s", k.second, omsi::path_utf8(k.first.filename()).c_str());
+            std::snprintf(lab, sizeof(lab), omsi::ui::i18n::tr_lit("Los %d seleccionados de %s"), k.second, omsi::path_utf8(k.first.filename()).c_str());
             if (ImGui::Selectable(lab)) fire_rep(k.first);
         }
         if (kinds.size() > 1) {
             char lab[96];
-            std::snprintf(lab, sizeof(lab), "Todos los seleccionados (%d)", total);
+            std::snprintf(lab, sizeof(lab), omsi::ui::i18n::tr_lit("Todos los seleccionados (%d)"), total);
             if (ImGui::Selectable(lab)) fire_rep({});
         }
         ImGui::Separator();
-        if (ImGui::Selectable("No reemplazar (solo elegir para colocar)")) ImGui::CloseCurrentPopup();
+        if (ImGui::Selectable(omsi::ui::i18n::tr_lit("No reemplazar (solo elegir para colocar)"))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 }
@@ -2313,7 +2313,7 @@ void draw_object_props_single(EditorSidePanel& panel) {
     if (ImGui::BeginTable("##obj_rot", 3, tf)) {
         ImGui::TableNextColumn();
         dirty |= spin_float(st, "X", "object.pitch", &obj.pitch, 0.2f);
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("X: inclinacion (pitch)");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("X: inclinacion (pitch)"));
         ImGui::TableNextColumn();
         dirty |= spin_float(st, "Y", "object.rot", &obj.rot, 0.2f);
         ImGui::TableNextColumn();
@@ -2326,8 +2326,8 @@ void draw_object_props_single(EditorSidePanel& panel) {
     float attach_f = static_cast<float>(st.attach_point_field);
     const float btn_w = 78.f;
     if (prop_rows_begin("##obj_links")) {
-        prop_row(i18n::tr_lit("Varparent"), "Id del objeto dueno de las variables de script ([varparent]).");
-        if (spin_float(st, "Parent", "object.parent", &parent_f, 1.f, 0.f, 999999.f, "%.0f", true, btn_w + 6.f)) {
+        prop_row(i18n::tr_lit("Varparent"), omsi::ui::i18n::tr_lit("Id del objeto dueno de las variables de script ([varparent])."));
+        if (spin_float(st, omsi::ui::i18n::tr_lit("Parent"), "object.parent", &parent_f, 1.f, 0.f, 999999.f, "%.0f", true, btn_w + 6.f)) {
             st.parent_id_field = static_cast<std::int32_t>(parent_f);
             obj.varparent_id = st.parent_id_field;
             dirty = true;
@@ -2338,9 +2338,9 @@ void draw_object_props_single(EditorSidePanel& panel) {
             ev.parent_to_object = true;
             fire(panel, ev);
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Toma como varparent el objeto que clickees despues.");
-        prop_row(i18n::tr_lit("Punto attach"), "Indice del [new_attachment] del padre.");
-        if (spin_float(st, "Attach", "object.attach", &attach_f, 1.f, 0.f, 64.f, "%.0f", true, btn_w + 6.f)) {
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Toma como varparent el objeto que clickees despues."));
+        prop_row(i18n::tr_lit("Punto attach"), omsi::ui::i18n::tr_lit("Indice del [new_attachment] del padre."));
+        if (spin_float(st, omsi::ui::i18n::tr_lit("Attach"), "object.attach", &attach_f, 1.f, 0.f, 64.f, "%.0f", true, btn_w + 6.f)) {
             st.attach_point_field = static_cast<int>(attach_f);
             dirty = true;
         }
@@ -2351,7 +2351,7 @@ void draw_object_props_single(EditorSidePanel& panel) {
             ev.attach_point = st.attach_point_field;
             fire(panel, ev);
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Engancha este objeto al que clickees despues ([attachObj]).");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Engancha este objeto al que clickees despues ([attachObj])."));
         ImGui::EndTable();
     }
     if (ImGui::Button(i18n::tr_lit("Attach a una spline"), ImVec2(-FLT_MIN, 0.f))) {
@@ -2362,18 +2362,18 @@ void draw_object_props_single(EditorSidePanel& panel) {
     // [object] + [spline_terrain_align]  OR  SA AlignTerrain (Z on heightfield)
     if (insp_switch(i18n::tr_lit("Alinear al terreno (AlignTerrain)"), &obj.spline_align_terrain)) dirty = true;
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("[object]/SA: escribe [spline_terrain_align] en el .map\n"
+        ImGui::SetTooltip(omsi::ui::i18n::tr_lit("[object]/SA: escribe [spline_terrain_align] en el .map\n"
                           "Z sobre heightfield. Hueco en terreno solo si existe .sco.hole\n"
-                          "(OMSI TComplObj_RefreshTerrainHoles) — sin .hole no se corta el césped");
+                          "(OMSI TComplObj_RefreshTerrainHoles) — sin .hole no se corta el césped"));
     if (obj.attach_kind == EditorObjectProps::AttachKind::SplineAttach) {
         prop_group(i18n::tr_lit("En la spline"), kColLink);
         if (insp_switch(i18n::tr_lit("Tangencial a la spline"), &obj.spline_tangential)) dirty = true;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("[splineAttachement] body: 1=si 0=no (tras repeat_range)");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("[splineAttachement] body: 1=si 0=no (tras repeat_range)"));
         if (prop_rows_begin("##obj_rep")) {
-            prop_row(i18n::tr_lit("Repetir cada"), "repeat step (m)");
-            dirty |= spin_float(st, "Repeat step", "object.rep_step", &obj.spline_repeat_step, 0.1f, 0.f, 500.f, "%.3f", true);
-            prop_row(i18n::tr_lit("Rango"), "repeat range (m)");
-            dirty |= spin_float(st, "Repeat range", "object.rep_range", &obj.spline_repeat_range, 0.1f, 0.f, 500.f, "%.3f", true);
+            prop_row(i18n::tr_lit("Repetir cada"), omsi::ui::i18n::tr_lit("repeat step (m)"));
+            dirty |= spin_float(st, omsi::ui::i18n::tr_lit("Repeat step"), "object.rep_step", &obj.spline_repeat_step, 0.1f, 0.f, 500.f, "%.3f", true);
+            prop_row(i18n::tr_lit("Rango"), omsi::ui::i18n::tr_lit("repeat range (m)"));
+            dirty |= spin_float(st, omsi::ui::i18n::tr_lit("Repeat range"), "object.rep_range", &obj.spline_repeat_range, 0.1f, 0.f, 500.f, "%.3f", true);
             ImGui::EndTable();
         }
         if (obj.parent_spline_id > 0) {
@@ -2440,7 +2440,7 @@ void draw_object_props_single(EditorSidePanel& panel) {
             ImGui::EndTable();
         }
         if (obj.tree_prefix == 3)
-            ImGui::TextDisabled("Arbol: textura, altura y proporcion se generan al crearlo (como OMSI).");
+            ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Arbol: textura, altura y proporcion se generan al crearlo (como OMSI)."));
     }
     ImGui::PopStyleVar(2);
     if (dirty) {
@@ -2481,12 +2481,12 @@ void draw_spline_props_single(EditorSidePanel& panel, std::size_t spline_group_c
     prop_group(i18n::tr_lit("Geometria"), kColGeom);
     if (prop_rows_begin("##spl_geom")) {
         prop_row(i18n::tr_lit("Largo (m)"));
-        dirty |= spin_float(st, "Largo", "spline.length", &sp.length, 0.1f, 0.f, 1.e6f, "%.3f", true);
+        dirty |= spin_float(st, omsi::ui::i18n::tr_lit("Largo"), "spline.length", &sp.length, 0.1f, 0.f, 1.e6f, "%.3f", true);
         prop_row(i18n::tr_lit("Rotacion"));
-        dirty |= spin_float(st, "Rotacion", "spline.rot", &sp.rot, 0.2f, -360.f, 360.f, "%.2f", true);
+        dirty |= spin_float(st, omsi::ui::i18n::tr_lit("Rotacion"), "spline.rot", &sp.rot, 0.2f, -360.f, 360.f, "%.2f", true);
         prop_row(i18n::tr_lit("Radio (m)"), "0 = recta");
         const float x_w = ImGui::GetFrameHeight();
-        dirty |= spin_float(st, "Radio", "spline.radius", &sp.radius, 0.1f, 0.f, 0.f, "%.3f", true, x_w + 6.f);
+        dirty |= spin_float(st, omsi::ui::i18n::tr_lit("Radio"), "spline.radius", &sp.radius, 0.1f, 0.f, 0.f, "%.3f", true, x_w + 6.f);
         ImGui::SameLine(0.f, 6.f);
         if (ImGui::Button("0##rad0", ImVec2(x_w, x_w))) {
             sp.radius = 0.f;
@@ -2525,20 +2525,20 @@ void draw_spline_props_single(EditorSidePanel& panel, std::size_t spline_group_c
             ImGui::TableNextColumn();
             dirty |= spin_float(st, label, k1, v1, step, 0.f, 0.f, "%.3f", true);
         };
-        pair(i18n::tr_lit("Pendiente"), "Gradiente al inicio / al final (Grad0 / Grad1)", "spline.start_grad", &sp.start_grad,
+        pair(i18n::tr_lit("Pendiente"), omsi::ui::i18n::tr_lit("Gradiente al inicio / al final (Grad0 / Grad1)"), "spline.start_grad", &sp.start_grad,
              "spline.end_grad", &sp.end_grad, 0.05f);
-        pair(i18n::tr_lit("Peralte"), "Cant al inicio / al final (Cant0 / Cant1)", "spline.cant_start", &sp.cant_start,
+        pair(i18n::tr_lit("Peralte"), omsi::ui::i18n::tr_lit("Cant al inicio / al final (Cant0 / Cant1)"), "spline.cant_start", &sp.cant_start,
              "spline.cant_end", &sp.cant_end, 0.01f);
-        pair(i18n::tr_lit("Skew"), "Skew al inicio / al final (Skew0 / Skew1)", "spline.skew_start", &sp.skew_start,
+        pair(i18n::tr_lit("Skew"), omsi::ui::i18n::tr_lit("Skew al inicio / al final (Skew0 / Skew1)"), "spline.skew_start", &sp.skew_start,
              "spline.skew_end", &sp.skew_end, 0.05f);
         ImGui::EndTable();
     }
     if (prop_rows_begin("##spl_dh", 0.30f)) {
-        prop_row(i18n::tr_lit("Delta H (m)"), "Diferencia de altura fija entre inicio y final (spline_h)");
+        prop_row(i18n::tr_lit("Delta H (m)"), omsi::ui::i18n::tr_lit("Diferencia de altura fija entre inicio y final (spline_h)"));
         if (ImGui::Checkbox("##dh_on", &sp.use_delta_h)) dirty = true;
         ImGui::SameLine(0.f, 6.f);
         ImGui::BeginDisabled(!sp.use_delta_h);
-        dirty |= spin_float(st, "Valor dH", "spline.delta_h", &sp.delta_h, 0.05f, 0.f, 0.f, "%.3f", true);
+        dirty |= spin_float(st, omsi::ui::i18n::tr_lit("Valor dH"), "spline.delta_h", &sp.delta_h, 0.05f, 0.f, 0.f, "%.3f", true);
         ImGui::EndDisabled();
         ImGui::EndTable();
     }
@@ -2554,7 +2554,7 @@ void draw_spline_props_single(EditorSidePanel& panel, std::size_t spline_group_c
             fire(panel, ev);
         }
         ImGui::EndDisabled();
-        prop_row(i18n::tr_lit("R max"), "Radio maximo que usa Completar");
+        prop_row(i18n::tr_lit("R max"), omsi::ui::i18n::tr_lit("Radio maximo que usa Completar"));
         const float bw = 92.f;
         dirty |= spin_float(st, "R max", "spline.max_radius", &st.spline_max_radius, 1.f, 1.f, 2000.f, "%.1f", true, bw + 6.f);
         ImGui::SameLine(0.f, 6.f);
@@ -2563,7 +2563,7 @@ void draw_spline_props_single(EditorSidePanel& panel, std::size_t spline_group_c
             ev.spline_complete = true;
             fire(panel, ev);
         }
-        prop_row(i18n::tr_lit("Cortes"), "Cantidad de cortes para Dividir");
+        prop_row(i18n::tr_lit("Cortes"), omsi::ui::i18n::tr_lit("Cantidad de cortes para Dividir"));
         ImGui::SetNextItemWidth((std::max)(40.f, ImGui::GetContentRegionAvail().x - bw - 6.f));
         ImGui::InputInt("##cuts", &st.spline_cut_count);
         if (st.spline_cut_count < 1) st.spline_cut_count = 1;
@@ -2583,10 +2583,10 @@ void draw_spline_props_single(EditorSidePanel& panel, std::size_t spline_group_c
         // Must sit before the dirty→fire gate so combo changes reach edit_splines / .map patch.
         static const char* kAlignTerrain[] = {
             "No",
-            "Yes, both THs",
-            "Yes, only start TH",
-            "Yes, only end TH",
-            "Yes, no THs",
+            omsi::ui::i18n::tr_lit("Yes, both THs"),
+            omsi::ui::i18n::tr_lit("Yes, only start TH"),
+            omsi::ui::i18n::tr_lit("Yes, only end TH"),
+            omsi::ui::i18n::tr_lit("Yes, no THs"),
         };
         int al = sp.terrain_align;
         if (al < 0) al = 0;
@@ -2597,9 +2597,9 @@ void draw_spline_props_single(EditorSidePanel& panel, std::size_t spline_group_c
             dirty = true;
         }
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("[spline_terrain_align_2] — estampa heightfield + corte del suelo\n"
+            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("[spline_terrain_align_2] — estampa heightfield + corte del suelo\n"
                              "Hueco: [terrainholeprofile] o, si falta, trough auto desde [profile]\n"
-                             "(OMSI load 0x5adc52 / openOMSI terrain_hole_profiles)");
+                             "(OMSI load 0x5adc52 / openOMSI terrain_hole_profiles)"));
         ImGui::EndTable();
     }
     if (!dirty && g_spin_gesture_ended) {
@@ -2654,10 +2654,10 @@ void draw_spline_props_single(EditorSidePanel& panel, std::size_t spline_group_c
                 }
                 ImGui::EndDisabled();
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                    ImGui::SetTooltip("%s", id != 0 ? tip : "Sin spline conectada de ese lado");
+                    ImGui::SetTooltip("%s", id != 0 ? tip : omsi::ui::i18n::tr_lit("Sin spline conectada de ese lado"));
             };
-            link("< Anterior", eds.prev_id, "Spline anterior de la cadena: click la selecciona y mueve la camara");
-            link("Siguiente >", eds.next_id, "Spline siguiente de la cadena: click la selecciona y mueve la camara");
+            link("< Anterior", eds.prev_id, omsi::ui::i18n::tr_lit("Spline anterior de la cadena: click la selecciona y mueve la camara"));
+            link("Siguiente >", eds.next_id, omsi::ui::i18n::tr_lit("Spline siguiente de la cadena: click la selecciona y mueve la camara"));
             ImGui::TableNextColumn();
             if (ImGui::Button(i18n::tr_lit("Alinear inicio"), ImVec2(-FLT_MIN, 0.f))) {
                 EditorSidePanelState ev{};
@@ -2795,7 +2795,7 @@ void draw_tile_tab(EditorSidePanel& panel, const EditorTilePageInfo& info, const
                 ev.request_open_tile_map = true;
                 fire(panel, ev);
             });
-            grid_button(i18n::tr_lit("Borrar tile"), can_edit && info.tile_in_map, "Elimina el tile activo del mapa.",
+            grid_button(i18n::tr_lit("Borrar tile"), can_edit && info.tile_in_map, omsi::ui::i18n::tr_lit("Elimina el tile activo del mapa."),
                         [&]() {
                             EditorSidePanelState ev{};
                             ev.delete_tile = true;
@@ -2831,8 +2831,8 @@ void draw_tile_tab(EditorSidePanel& panel, const EditorTilePageInfo& info, const
 
     // ── Origen geografico y mapas (aerial + DEM) ──────────────────────────────────────────────────────────
     if (ImGui::CollapsingHeader(i18n::tr_lit("Origen geografico y mapas"))) {
-        ImGui::TextWrapped("%s", "World: bounds del tile. Mapa classic: pone lat/lon global (obligatorio para "
-                                 "descargas).");
+        ImGui::TextWrapped("%s", omsi::ui::i18n::tr_lit("World: bounds del tile. Mapa classic: pone lat/lon global (obligatorio para "
+                                 "descargas)."));
         ImGui::Spacing();
         float ref_lat = static_cast<float>(geo.ref_lat);
         float ref_lon = static_cast<float>(geo.ref_lon);
@@ -2968,8 +2968,8 @@ void draw_tile_tab(EditorSidePanel& panel, const EditorTilePageInfo& info, const
             });
             grid_button(i18n::tr_lit("Clean bake .o3d"), can_edit && !busy && has_o3d, nullptr, [&]() {
                 const int ans = MessageBoxW(nullptr,
-                    L"Borrar el bake .o3d/.sco de este tile?\r\nNo deshace el Replace en el .map.",
-                    L"Clean bake O3D", MB_YESNOCANCEL | MB_ICONWARNING);
+                    omsi::ui::i18n::tr_litw(L"Borrar el bake .o3d/.sco de este tile?\r\nNo deshace el Replace en el .map."),
+                    omsi::ui::i18n::tr_litw(L"Clean bake O3D"), MB_YESNOCANCEL | MB_ICONWARNING);
                 if (ans == IDYES) {
                     EditorSidePanelState ev{};
                     ev.tile_bake_clean_o3d = true;
@@ -2988,7 +2988,7 @@ void draw_tile_tab(EditorSidePanel& panel, const EditorTilePageInfo& info, const
                 }
             });
             grid_button(i18n::tr_lit("Clean .fbx"), can_edit && !busy && has_fbx, nullptr, [&]() {
-                const int ans = MessageBoxW(nullptr, L"Borrar la carpeta FBX de este tile?", L"Clean FBX",
+                const int ans = MessageBoxW(nullptr, omsi::ui::i18n::tr_litw(L"Borrar la carpeta FBX de este tile?"), omsi::ui::i18n::tr_litw(L"Clean FBX"),
                                             MB_YESNOCANCEL | MB_ICONWARNING);
                 if (ans == IDYES) {
                     EditorSidePanelState ev{};
@@ -3077,48 +3077,48 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
         st.terrain_active_sub = 0;
         if (is_layer_mode(brush.mode)) brush.mode = TerrainBrushModeUi::Higher; // layer paint lives in Capas
         ImGui::BeginDisabled(ro);
-        sec("Herramienta de altura");
+        sec(omsi::ui::i18n::tr_lit("Herramienta de altura"));
         static const TerrainBrushModeUi kHeightModes[4] = {TerrainBrushModeUi::Higher, TerrainBrushModeUi::Lower,
                                                           TerrainBrushModeUi::SetHeight, TerrainBrushModeUi::FitMesh};
-        static const char* kHeightLabels[4] = {"Subir", "Bajar", "Altura fija", "Ajustar a SLI/SCO"};
+        const char* kHeightLabels[4] = {omsi::ui::i18n::tr_lit("Subir"), omsi::ui::i18n::tr_lit("Bajar"), omsi::ui::i18n::tr_lit("Altura fija"), omsi::ui::i18n::tr_lit("Ajustar a SLI/SCO")};
         int mode_idx = 0;
         for (int i = 0; i < 4; ++i)
             if (brush.mode == kHeightModes[i]) mode_idx = i;
-        row("Modo");
+        row(omsi::ui::i18n::tr_lit("Modo"));
         if (ImGui::Combo("##brush_mode", &mode_idx, kHeightLabels, IM_ARRAYSIZE(kHeightLabels)))
             brush.mode = kHeightModes[mode_idx];
-        tip("Subir / Bajar: modifica la altura con el pincel (Shift invierte).\n"
+        tip(omsi::ui::i18n::tr_lit("Subir / Bajar: modifica la altura con el pincel (Shift invierte).\n"
             "Altura fija: lleva el terreno a la altura indicada.\n"
             "Ajustar a SLI/SCO: pasa el mouse sobre una spline u objeto (se resalta) y hace click:\n"
-            "el terreno se ajusta debajo de ESE (el tamano del pincel es el margen suave).");
+            "el terreno se ajusta debajo de ESE (el tamano del pincel es el margen suave)."));
         {
             // eyedropper: next click on the terrain copies its height into "Altura fija"
             const bool on = st.terrain_pick_height;
             if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.7f, 0.2f, 0.15f, 1.f));
-            if (ImGui::Button(on ? "Pick altura [click en el terreno]" : "Pick altura (cuentagotas)", ImVec2(-FLT_MIN, 0.f)))
+            if (ImGui::Button(on ? omsi::ui::i18n::tr_lit("Pick altura [click en el terreno]") : omsi::ui::i18n::tr_lit("Pick altura (cuentagotas)"), ImVec2(-FLT_MIN, 0.f)))
                 st.terrain_pick_height = !st.terrain_pick_height;
             if (on) ImGui::PopStyleColor();
-            tip("Un punto rojo sigue al mouse sobre el terreno; al hacer click copia esa altura\n"
-                "en 'Altura fija' y cambia a ese modo.");
+            tip(omsi::ui::i18n::tr_lit("Un punto rojo sigue al mouse sobre el terreno; al hacer click copia esa altura\n"
+                "en 'Altura fija' y cambia a ese modo."));
         }
 
-        sec("Pincel");
-        row("Tamano (m)");
+        sec(omsi::ui::i18n::tr_lit("Pincel"));
+        row(omsi::ui::i18n::tr_lit("Tamano (m)"));
         ImGui::DragFloat("##brush_sz", &brush.brush_size_m, 0.5f, 1.f, 500.f, "%.1f m");
-        tip("Radio de influencia del pincel en metros.");
-        row("Velocidad");
+        tip(omsi::ui::i18n::tr_lit("Radio de influencia del pincel en metros."));
+        row(omsi::ui::i18n::tr_lit("Velocidad"));
         ImGui::SliderFloat("##brush_sp", &brush.speed, 0.1f, 60.f, "%.2f m/s", ImGuiSliderFlags_Logarithmic);
-        tip("Velocidad real de subida/bajada en el centro del pincel, en metros por segundo, con el click "
-            "sostenido. Es independiente de los FPS. Escala logaritmica: arriba de 10 m/s se mueve en pasos mas grandes.");
+        tip(omsi::ui::i18n::tr_lit("Velocidad real de subida/bajada en el centro del pincel, en metros por segundo, con el click "
+            "sostenido. Es independiente de los FPS. Escala logaritmica: arriba de 10 m/s se mueve en pasos mas grandes."));
         if (brush.mode == TerrainBrushModeUi::SetHeight) {
-            row("Altura fija (m)");
+            row(omsi::ui::i18n::tr_lit("Altura fija (m)"));
             ImGui::DragFloat("##brush_h", &brush.set_height, 0.05f, -2000.f, 5000.f, "%.2f m");
-            tip("Altura usada por el modo 'Altura fija'.");
+            tip(omsi::ui::i18n::tr_lit("Altura usada por el modo 'Altura fija'."));
         }
 
-        sec("Vertices");
+        sec(omsi::ui::i18n::tr_lit("Vertices"));
         ImGui::Checkbox(i18n::tr_lit("Editar vertices (61x61)"), &st.terrain_vertex_edit);
-        tip("Muestra los vertices del tile actual para ajustarlos de a uno con clicks en ▲/▼.");
+        tip(omsi::ui::i18n::tr_lit("Muestra los vertices del tile actual para ajustarlos de a uno con clicks en ▲/▼."));
         ImGui::EndDisabled();
         ImGui::EndTabItem();
     }
@@ -3128,11 +3128,11 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
         st.terrain_active_sub = 1;
         if (is_layer_mode(brush.mode)) brush.mode = TerrainBrushModeUi::Higher;
         ImGui::BeginDisabled(ro);
-        sec("Agua");
-        ImGui::Checkbox("Mostrar agua", &st.water_visible);
-        tip("Muestra u oculta el agua de todos los tiles en el editor.");
+        sec(omsi::ui::i18n::tr_lit("Agua"));
+        ImGui::Checkbox(omsi::ui::i18n::tr_lit("Mostrar agua"), &st.water_visible);
+        tip(omsi::ui::i18n::tr_lit("Muestra u oculta el agua de todos los tiles en el editor."));
         if (!args_water.water_tile_valid) {
-            ImGui::TextDisabled("La camara no esta sobre ningun tile.");
+            ImGui::TextDisabled(omsi::ui::i18n::tr_lit("La camara no esta sobre ningun tile."));
         } else {
             ImGui::Text("Tile (%d, %d)", args_water.water_tile_gx, args_water.water_tile_gy);
             const int tile_id = args_water.water_tile_gx * 10000 + args_water.water_tile_gy;
@@ -3141,20 +3141,20 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
                 st.water_ui_tile = tile_id;
             }
             if (!args_water.water_has) {
-                ImGui::TextWrapped("Este tile no tiene agua. Crear escribe el archivo .water del tile (se guarda con Save).");
-                row("Altura inicial (m)");
+                ImGui::TextWrapped(omsi::ui::i18n::tr_lit("Este tile no tiene agua. Crear escribe el archivo .water del tile (se guarda con Save)."));
+                row(omsi::ui::i18n::tr_lit("Altura inicial (m)"));
                 ImGui::DragFloat("##wh_new", &st.water_h_ui[0], 0.05f, -500.f, 5000.f, "%.2f m");
-                tip("Altura del plano de agua. Se crea un plano (4 esquinas iguales); despues podes inclinarlo.");
-                if (ImGui::Button("Crear archivo de agua", ImVec2(-FLT_MIN, 0.f))) {
+                tip(omsi::ui::i18n::tr_lit("Altura del plano de agua. Se crea un plano (4 esquinas iguales); despues podes inclinarlo."));
+                if (ImGui::Button(omsi::ui::i18n::tr_lit("Crear archivo de agua"), ImVec2(-FLT_MIN, 0.f))) {
                     EditorSidePanelState ev{};
                     ev.water_create = true;
                     for (int i = 0; i < 4; ++i) ev.water_h[i] = st.water_h_ui[0];
                     fire(panel, ev);
                     for (int i = 1; i < 4; ++i) st.water_h_ui[i] = st.water_h_ui[0];
                 }
-                tip("Crea el agua de este tile: archivo <tile>.map.water + seccion [water] en el .map.");
+                tip(omsi::ui::i18n::tr_lit("Crea el agua de este tile: archivo <tile>.map.water + seccion [water] en el .map."));
             } else {
-                sec("Alturas de las esquinas (m)");
+                sec(omsi::ui::i18n::tr_lit("Alturas de las esquinas (m)"));
                 static const char* names[4] = {"SO", "SE", "NO", "NE"};
                 bool chg = false;
                 // 2x2 grid of corner heights, aligned in columns (no SameLine overflow).
@@ -3168,8 +3168,8 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
                     }
                     ImGui::EndTable();
                 }
-                tip("Altura de cada esquina del plano de agua (SO = suroeste ... NE = noreste). Valores distintos inclinan el agua.");
-                if (ImGui::Button("Igualar todas a SO", ImVec2(-FLT_MIN, 0.f))) {
+                tip(omsi::ui::i18n::tr_lit("Altura de cada esquina del plano de agua (SO = suroeste ... NE = noreste). Valores distintos inclinan el agua."));
+                if (ImGui::Button(omsi::ui::i18n::tr_lit("Igualar todas a SO"), ImVec2(-FLT_MIN, 0.f))) {
                     for (int i = 1; i < 4; ++i) st.water_h_ui[i] = st.water_h_ui[0];
                     chg = true;
                 }
@@ -3179,13 +3179,13 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
                     for (int i = 0; i < 4; ++i) ev.water_h[i] = st.water_h_ui[i];
                     fire(panel, ev);
                 }
-                if (ImGui::Button("Eliminar agua de este tile", ImVec2(-FLT_MIN, 0.f))) {
+                if (ImGui::Button(omsi::ui::i18n::tr_lit("Eliminar agua de este tile"), ImVec2(-FLT_MIN, 0.f))) {
                     EditorSidePanelState ev{};
                     ev.water_delete = true;
                     fire(panel, ev);
                     st.water_ui_tile = -1;
                 }
-                tip("Quita el agua del tile (se borra el .water y la seccion [water] al guardar).");
+                tip(omsi::ui::i18n::tr_lit("Quita el agua del tile (se borra el .water y la seccion [water] al guardar)."));
             }
         }
         ImGui::EndDisabled();
@@ -3198,27 +3198,27 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
         // This tab only paints: never fall back to the height brush while it is open (that raised the terrain).
         if (!is_layer_mode(brush.mode)) brush.mode = TerrainBrushModeUi::PaintLayer;
         ImGui::BeginDisabled(ro);
-        sec("Pincel de capa");
-        if (ImGui::RadioButton("Pintar capa", brush.mode == TerrainBrushModeUi::PaintLayer))
+        sec(omsi::ui::i18n::tr_lit("Pincel de capa"));
+        if (ImGui::RadioButton(omsi::ui::i18n::tr_lit("Pintar capa"), brush.mode == TerrainBrushModeUi::PaintLayer))
             brush.mode = TerrainBrushModeUi::PaintLayer;
-        tip("Pinta la capa activa sobre el terreno con el pincel (tamano y velocidad de la pestana Terreno no aplican).");
+        tip(omsi::ui::i18n::tr_lit("Pinta la capa activa sobre el terreno con el pincel (tamano y velocidad de la pestana Terreno no aplican)."));
         ImGui::SameLine();
-        if (ImGui::RadioButton("Goma capa", brush.mode == TerrainBrushModeUi::RubberLayer))
+        if (ImGui::RadioButton(omsi::ui::i18n::tr_lit("Goma capa"), brush.mode == TerrainBrushModeUi::RubberLayer))
             brush.mode = TerrainBrushModeUi::RubberLayer;
-        tip("Borra la capa activa con el pincel.");
-        ImGui::Checkbox("Lazo##terrain_lasso", &st.terrain_lasso);
-        tip("Pinta o borra una capa dibujando un area con el mouse (al soltar se aplica).");
+        tip(omsi::ui::i18n::tr_lit("Borra la capa activa con el pincel."));
+        ImGui::Checkbox(omsi::ui::i18n::tr_lit("Lazo##terrain_lasso"), &st.terrain_lasso);
+        tip(omsi::ui::i18n::tr_lit("Pinta o borra una capa dibujando un area con el mouse (al soltar se aplica)."));
         if (st.terrain_lasso) {
-            static const char* actions[2] = {"Pintar area", "Borrar area"};
+            const char* actions[2] = {omsi::ui::i18n::tr_lit("Pintar area"), omsi::ui::i18n::tr_lit("Borrar area")};
             ImGui::SameLine();
             ImGui::SetNextItemWidth(160.f);
             ImGui::Combo("##lasso_action", &st.terrain_lasso_action, actions, 2);
         }
 
-        sec("Capas de suelo");
+        sec(omsi::ui::i18n::tr_lit("Capas de suelo"));
         const auto& layers = st.ground_layer_labels;
         if (layers.empty()) {
-            ImGui::TextDisabled("Este mapa no tiene capas de suelo cargadas.");
+            ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Este mapa no tiene capas de suelo cargadas."));
         } else {
             brush.ground_layer = (std::clamp)(brush.ground_layer, 0, static_cast<int>(layers.size()) - 1);
             ImGui::BeginChild("##layer_list", ImVec2(-FLT_MIN, 240.f), true);
@@ -3241,7 +3241,7 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
                     dl->AddText(ImVec2(tx, p0.y + 30.f), IM_COL32(150, 155, 165, 255),
                                 omsi::path_utf8(args_water.ground_layer_diffuse[static_cast<std::size_t>(i)].filename()).c_str());
                 if (hov && has_tex) {
-                    ImGui::SetTooltip("%s\nescala %.1f m",
+                    ImGui::SetTooltip(omsi::ui::i18n::tr_lit("%s\nescala %.1f m"),
                                       args_water.ground_layer_diffuse[static_cast<std::size_t>(i)].generic_string().c_str(),
                                       i < static_cast<int>(args_water.ground_layer_scale.size())
                                           ? static_cast<double>(args_water.ground_layer_scale[static_cast<std::size_t>(i)])
@@ -3250,7 +3250,7 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
                 ImGui::PopID();
             }
             ImGui::EndChild();
-            tip("Capa activa: es la que usa el pincel y el lazo.");
+            tip(omsi::ui::i18n::tr_lit("Capa activa: es la que usa el pincel y el lazo."));
         }
         // Three equal-width buttons in a row: no overlap at any panel width.
         if (ImGui::BeginTable("##layer_btns", 3, ImGuiTableFlags_SizingStretchSame)) {
@@ -3263,7 +3263,7 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
                 st.layer_dlg_det_rep = 40;
                 st.layer_dlg_open = true;
             }
-            tip("Crea una capa de suelo nueva (textura principal + detalle + repeticiones).");
+            tip(omsi::ui::i18n::tr_lit("Crea una capa de suelo nueva (textura principal + detalle + repeticiones)."));
             ImGui::TableNextColumn();
             ImGui::BeginDisabled(layers.empty());
             if (ImGui::Button(i18n::tr_lit("Editar capa"), ImVec2(-FLT_MIN, 0.f))) {
@@ -3278,7 +3278,7 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
                 st.layer_dlg_open = true;
             }
             ImGui::EndDisabled();
-            tip("Abre el dialogo de la capa activa: texturas principal y detalle, repeticiones y previsualizacion.");
+            tip(omsi::ui::i18n::tr_lit("Abre el dialogo de la capa activa: texturas principal y detalle, repeticiones y previsualizacion."));
             ImGui::TableNextColumn();
             ImGui::BeginDisabled(layers.empty());
             if (ImGui::Button(i18n::tr_lit("Borrar capa"), ImVec2(-FLT_MIN, 0.f))) {
@@ -3287,19 +3287,19 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
                 fire(panel, ev);
             }
             ImGui::EndDisabled();
-            tip("Elimina la capa activa del mapa.");
+            tip(omsi::ui::i18n::tr_lit("Elimina la capa activa del mapa."));
             ImGui::EndTable();
         }
         if (st.layer_dlg_open) {
-            ImGui::OpenPopup("Editar capa de suelo");
+            ImGui::OpenPopup(omsi::ui::i18n::tr_lit("Editar capa de suelo"));
             st.layer_dlg_open = false;
         }
         ImGui::SetNextWindowSize(ImVec2(560.f, 0.f), ImGuiCond_Appearing);
-        if (ImGui::BeginPopupModal("Editar capa de suelo", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (ImGui::BeginPopupModal(omsi::ui::i18n::tr_lit("Editar capa de suelo"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
             if (st.layer_dlg_index >= 0)
-                ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.45f, 1.f), "Capa %d", st.layer_dlg_index);
+                ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.45f, 1.f), omsi::ui::i18n::tr_lit("Capa %d"), st.layer_dlg_index);
             else
-                ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.45f, 1.f), "Capa nueva");
+                ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.45f, 1.f), omsi::ui::i18n::tr_lit("Capa nueva"));
             ImGui::Separator();
             auto browse = [&](const char* id, char* buf, std::size_t cap) {
                 if (!ImGui::Button(id, ImVec2(34.f, 0.f))) return;
@@ -3328,7 +3328,7 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted("Principal");
+                ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Principal"));
                 ImGui::TableNextColumn();
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 ImGui::InputText("##lmain", st.layer_dlg_main, sizeof(st.layer_dlg_main));
@@ -3340,7 +3340,7 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted("Detalle");
+                ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Detalle"));
                 ImGui::TableNextColumn();
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 ImGui::InputText("##ldet", st.layer_dlg_detail, sizeof(st.layer_dlg_detail));
@@ -3351,21 +3351,21 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
                 ImGui::InputInt("##ldr", &st.layer_dlg_det_rep, 1, 10);
                 ImGui::EndTable();
             }
-            ImGui::TextDisabled("Rep. principal = veces que la textura se repite; rep. detalle = escala del detalle por tile.");
+            ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Rep. principal = veces que la textura se repite; rep. detalle = escala del detalle por tile."));
             st.layer_dlg_main_rep = (std::clamp)(st.layer_dlg_main_rep, 0, 255);
             st.layer_dlg_det_rep = (std::clamp)(st.layer_dlg_det_rep, 0, 255);
             ImGui::Separator();
-            ImGui::TextUnformatted("Previsualizacion");
+            ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Previsualizacion"));
             const std::filesystem::path pm = st.layer_dlg_main, pd = st.layer_dlg_detail;
             // Thumbnails side by side: each one gets its own fixed-size slot.
             if (ImGui::BeginTable("##layer_prev", 3, ImGuiTableFlags_SizingFixedFit)) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                ImGui::TextDisabled("Principal");
+                ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Principal"));
                 ImGui::TableNextColumn();
-                ImGui::TextDisabled("Detalle");
+                ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Detalle"));
                 ImGui::TableNextColumn();
-                ImGui::TextDisabled("Mosaico (repeticion principal)");
+                ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Mosaico (repeticion principal)"));
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 {
@@ -3411,7 +3411,7 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
             }
             ImGui::EndDisabled();
             ImGui::SameLine();
-            if (ImGui::Button("Cancelar", ImVec2(110.f, 0.f))) ImGui::CloseCurrentPopup();
+            if (ImGui::Button(omsi::ui::i18n::tr_lit("Cancelar"), ImVec2(110.f, 0.f))) ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         }
         ImGui::EndDisabled();
@@ -3621,7 +3621,7 @@ void draw_spawn_options(EditorSidePanel& panel, const bool extras_only) {
         load_editor_docks(st);
         spawn_changed |= ImGui::Checkbox(i18n::tr_lit("Generar al azar"), &st.spawn_random);
         if (st.spawn_random) {
-            const char* mode_labels[] = {"Al azar del catálogo", "Lista de favoritos", i18n::tr_lit("Escanear carpeta")};
+            const char* mode_labels[] = {omsi::ui::i18n::tr_lit("Al azar del catálogo"), omsi::ui::i18n::tr_lit("Lista de favoritos"), i18n::tr_lit("Escanear carpeta")};
             st.spawn_random_mode = (std::clamp)(st.spawn_random_mode, 0, 2);
             ImGui::SetNextItemWidth(-FLT_MIN);
             if (ImGui::Combo("##spawn_rnd_mode_side", &st.spawn_random_mode, mode_labels, 3))
@@ -3643,7 +3643,7 @@ void draw_spawn_options(EditorSidePanel& panel, const bool extras_only) {
             } else if (st.spawn_random_mode == 2) {
                 ImGui::TextDisabled("%s · %zu SCO",
                                     st.spawn_random_folder.empty()
-                                        ? "Sin carpeta"
+                                        ? omsi::ui::i18n::tr_lit("Sin carpeta")
                                         : omsi::path_utf8(st.spawn_random_folder.filename()).c_str(),
                                     st.spawn_random_folder_pool.size());
                 if (ImGui::Button(i18n::tr_lit("Escanear carpeta##side"))) {
@@ -3707,18 +3707,18 @@ void group_fire_delta(EditorSidePanel& panel, EditorSidePanelImGuiState& st, con
     fire(panel, ev);
 }
 void group_common_header(EditorSidePanel& panel, EditorSidePanelImGuiState& st, const MapEditorImGuiArgs& args) {
-    ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.35f, 1.f), "Grupo: %zu obj / %zu spl", args.object_group_count, args.spline_group_count);
+    ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.35f, 1.f), omsi::ui::i18n::tr_lit("Grupo: %zu obj / %zu spl"), args.object_group_count, args.spline_group_count);
     ImGui::SameLine();
-    ImGui::TextDisabled("(valores = centro del grupo)");
-    gtip("Con varios elementos elegidos, los campos muestran el CENTRO del grupo. Al cambiarlos, la diferencia\n"
+    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("(valores = centro del grupo)"));
+    gtip(omsi::ui::i18n::tr_lit("Con varios elementos elegidos, los campos muestran el CENTRO del grupo. Al cambiarlos, la diferencia\n"
          "se suma a todos los elementos (conservan sus posiciones relativas). Los campos en gris solo\n"
-         "se pueden editar de a uno.");
-    ImGui::Checkbox("Rotar y altura alrededor del centro del grupo", &st.group_about_center_ui);
-    gtip("Activado: la rotacion gira todo el grupo alrededor de su centro (como una sola pieza).\n"
-         "Desactivado: cada elemento rota sobre su propio origen.");
+         "se pueden editar de a uno."));
+    ImGui::Checkbox(omsi::ui::i18n::tr_lit("Rotar y altura alrededor del centro del grupo"), &st.group_about_center_ui);
+    gtip(omsi::ui::i18n::tr_lit("Activado: la rotacion gira todo el grupo alrededor de su centro (como una sola pieza).\n"
+         "Desactivado: cada elemento rota sobre su propio origen."));
 }
 void group_xyz_rot(EditorSidePanel& panel, EditorSidePanelImGuiState& st, const MapEditorImGuiArgs& args, bool objects) {
-    gsec("Posicion (centro del grupo)");
+    gsec(omsi::ui::i18n::tr_lit("Posicion (centro del grupo)"));
     float d[4]{}, pb[2]{};
     bool ng = true, any = false;
     if (ImGui::BeginTable("##grp_xyz", 3, ImGuiTableFlags_SizingStretchSame)) {
@@ -3733,7 +3733,7 @@ void group_xyz_rot(EditorSidePanel& panel, EditorSidePanelImGuiState& st, const 
         }
         ImGui::EndTable();
     }
-    gsec("Rotacion");
+    gsec(omsi::ui::i18n::tr_lit("Rotacion"));
     if (objects) {
         if (ImGui::BeginTable("##grp_rot", 3, ImGuiTableFlags_SizingStretchSame)) {
             ImGui::TableNextColumn(); ImGui::TextUnformatted("X");
@@ -3750,21 +3750,21 @@ void group_xyz_rot(EditorSidePanel& panel, EditorSidePanelImGuiState& st, const 
         }
     } else {
         float dv = 0.f;
-        ImGui::TextUnformatted("Rotacion");
+        ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Rotacion"));
         ImGui::SameLine();
         if (group_drag(st, "##grot", args.group_mean_rot[1], 0.2f, dv, ng)) { d[3] = dv; any = true; }
     }
-    gtip("Valor medio de rotacion del grupo. Al cambiarlo se suma la diferencia a cada elemento.");
+    gtip(omsi::ui::i18n::tr_lit("Valor medio de rotacion del grupo. Al cambiarlo se suma la diferencia a cada elemento."));
     if (any) group_fire_delta(panel, st, d, pb, ng);
 }
 void group_list_button(EditorSidePanelImGuiState& st) {
     ImGui::Spacing();
-    if (ImGui::Button(st.group_list_open ? "Cerrar lista" : "Editar en lista...", ImVec2(-FLT_MIN, 0.f))) {
+    if (ImGui::Button(st.group_list_open ? omsi::ui::i18n::tr_lit("Cerrar lista") : omsi::ui::i18n::tr_lit("Editar en lista..."), ImVec2(-FLT_MIN, 0.f))) {
         st.group_list_open = !st.group_list_open;
         st.group_list_edit.clear();
     }
-    gtip("Abre una tabla con todos los elegidos y todos sus campos para ajustarlos uno por uno, con presets\n"
-         "por columna. Se confirma con Aplicar.");
+    gtip(omsi::ui::i18n::tr_lit("Abre una tabla con todos los elegidos y todos sus campos para ajustarlos uno por uno, con presets\n"
+         "por columna. Se confirma con Aplicar."));
 }
 } // namespace
 
@@ -3773,19 +3773,19 @@ void draw_group_object_block(EditorSidePanel& panel, const MapEditorImGuiArgs& a
     group_common_header(panel, st, args);
     group_xyz_rot(panel, st, args, true);
     if (args.group_has_attach) {
-        gsec("Attachments del grupo");
+        gsec(omsi::ui::i18n::tr_lit("Attachments del grupo"));
         ImGui::TextUnformatted("AlignTerrain:");
         ImGui::SameLine();
-        if (ImGui::SmallButton("Si##gal")) { EditorSidePanelState ev{}; ev.group_sco_flags = true; ev.group_sco_align = 1; ev.group_sco_tangential = -1; fire(panel, ev); }
+        if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("Si##gal"))) { EditorSidePanelState ev{}; ev.group_sco_flags = true; ev.group_sco_align = 1; ev.group_sco_tangential = -1; fire(panel, ev); }
         ImGui::SameLine();
         if (ImGui::SmallButton("No##gal")) { EditorSidePanelState ev{}; ev.group_sco_flags = true; ev.group_sco_align = 0; ev.group_sco_tangential = -1; fire(panel, ev); }
-        gtip("Alinea al terreno (o no) todos los attachments del grupo.");
-        ImGui::TextUnformatted("Tangencial a la spline:");
+        gtip(omsi::ui::i18n::tr_lit("Alinea al terreno (o no) todos los attachments del grupo."));
+        ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Tangencial a la spline:"));
         ImGui::SameLine();
-        if (ImGui::SmallButton("Si##gtn")) { EditorSidePanelState ev{}; ev.group_sco_flags = true; ev.group_sco_align = -1; ev.group_sco_tangential = 1; fire(panel, ev); }
+        if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("Si##gtn"))) { EditorSidePanelState ev{}; ev.group_sco_flags = true; ev.group_sco_align = -1; ev.group_sco_tangential = 1; fire(panel, ev); }
         ImGui::SameLine();
         if (ImGui::SmallButton("No##gtn")) { EditorSidePanelState ev{}; ev.group_sco_flags = true; ev.group_sco_align = -1; ev.group_sco_tangential = 0; fire(panel, ev); }
-        gtip("Los attachments siguen la direccion de su spline (o mantienen rotacion fija).");
+        gtip(omsi::ui::i18n::tr_lit("Los attachments siguen la direccion de su spline (o mantienen rotacion fija)."));
     }
     group_list_button(st);
 }
@@ -3794,39 +3794,39 @@ void draw_group_spline_block(EditorSidePanel& panel, const MapEditorImGuiArgs& a
     auto& st = panel.imgui_state();
     group_common_header(panel, st, args);
     group_xyz_rot(panel, st, args, false);
-    gsec("Acciones grupales");
+    gsec(omsi::ui::i18n::tr_lit("Acciones grupales"));
     if (ImGui::BeginTable("##grp_spl_btn", 2, ImGuiTableFlags_SizingStretchSame)) {
         ImGui::TableNextColumn();
-        if (ImGui::Button("Mirror grupal", ImVec2(-FLT_MIN, 0.f))) {
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("Mirror grupal"), ImVec2(-FLT_MIN, 0.f))) {
             EditorSidePanelState ev{};
             ev.apply_spline_mirror_only = true;
             fire(panel, ev);
         }
-        gtip("Invierte (mirror) todas las splines del grupo.");
+        gtip(omsi::ui::i18n::tr_lit("Invierte (mirror) todas las splines del grupo."));
         ImGui::TableNextColumn();
-        if (ImGui::Button("Split grupal", ImVec2(-FLT_MIN, 0.f))) {
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("Split grupal"), ImVec2(-FLT_MIN, 0.f))) {
             EditorSidePanelState ev{};
             ev.group_split = true;
             ev.spline_split_cuts = st.spline_cut_count;
             fire(panel, ev);
         }
-        gtip("Parte cada spline del grupo en 'cortes + 1' tramos iguales.");
+        gtip(omsi::ui::i18n::tr_lit("Parte cada spline del grupo en 'cortes + 1' tramos iguales."));
         ImGui::EndTable();
     }
     ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::InputInt("cortes por spline", &st.spline_cut_count);
+    ImGui::InputInt(omsi::ui::i18n::tr_lit("cortes por spline"), &st.spline_cut_count);
     if (st.spline_cut_count < 1) st.spline_cut_count = 1;
     if (st.spline_cut_count > 32) st.spline_cut_count = 32;
-    static const char* kAlign[] = {"No", "Yes, both THs", "Yes, only start TH", "Yes, only end TH", "Yes, no THs"};
+    const char* kAlign[] = {"No", omsi::ui::i18n::tr_lit("Yes, both THs"), omsi::ui::i18n::tr_lit("Yes, only start TH"), omsi::ui::i18n::tr_lit("Yes, only end TH"), omsi::ui::i18n::tr_lit("Yes, no THs")};
     static int al = 0;
     ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::Combo("AlignTerrain grupal", &al, kAlign, IM_ARRAYSIZE(kAlign))) {
+    if (ImGui::Combo(omsi::ui::i18n::tr_lit("AlignTerrain grupal"), &al, kAlign, IM_ARRAYSIZE(kAlign))) {
         EditorSidePanelState ev{};
         ev.group_spline_align = true;
         ev.group_spline_align_value = al;
         fire(panel, ev);
     }
-    gtip("Aplica el mismo AlignTerrain a todas las splines del grupo.");
+    gtip(omsi::ui::i18n::tr_lit("Aplica el mismo AlignTerrain a todas las splines del grupo."));
     group_list_button(st);
 }
 
@@ -3834,7 +3834,7 @@ void draw_object_props(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
     if (args.object_group_count + args.spline_group_count > 1) {
         draw_group_object_block(panel, args);
         ImGui::Spacing();
-        ImGui::TextDisabled("Resto de campos (solo de a uno):");
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Resto de campos (solo de a uno):"));
         ImGui::BeginDisabled();
         draw_object_props_single(panel);
         ImGui::EndDisabled();
@@ -3847,7 +3847,7 @@ void draw_spline_props(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
     if (args.object_group_count + args.spline_group_count > 1) {
         draw_group_spline_block(panel, args);
         ImGui::Spacing();
-        ImGui::TextDisabled("Resto de campos (solo de a uno):");
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Resto de campos (solo de a uno):"));
         ImGui::BeginDisabled();
         draw_spline_props_single(panel, args.spline_group_count);
         ImGui::EndDisabled();
@@ -3865,32 +3865,32 @@ void draw_group_windows(EditorSidePanel& panel, const ImGuiViewport* vp, const M
         return;
     }
     if (st.group_attach_popup) {
-        ImGui::OpenPopup("Seleccionar iguales##att");
+        ImGui::OpenPopup(omsi::ui::i18n::tr_lit("Seleccionar iguales##att"));
         st.group_attach_popup = false;
     }
-    if (ImGui::BeginPopupModal("Seleccionar iguales##att", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("Entre los %zu .sco iguales hay %zu attachments (spline / objeto).", args.group_same_total,
+    if (ImGui::BeginPopupModal(omsi::ui::i18n::tr_lit("Seleccionar iguales##att"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::Text(omsi::ui::i18n::tr_lit("Entre los %zu .sco iguales hay %zu attachments (spline / objeto)."), args.group_same_total,
                     args.group_same_attach);
-        ImGui::TextUnformatted("Cada uno se mueve y rota distinto. Que elijo?");
-        if (ImGui::Button("Solo los simples", ImVec2(160.f, 0.f))) {
+        ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Cada uno se mueve y rota distinto. Que elijo?"));
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("Solo los simples"), ImVec2(160.f, 0.f))) {
             EditorSidePanelState ev{};
             ev.group_select_same = true;
             ev.group_select_attach = 1;
             fire(panel, ev);
             ImGui::CloseCurrentPopup();
         }
-        gtip("Selecciona solo los .sco colocados sueltos en el mapa.");
+        gtip(omsi::ui::i18n::tr_lit("Selecciona solo los .sco colocados sueltos en el mapa."));
         ImGui::SameLine();
-        if (ImGui::Button("Incluir attachments", ImVec2(160.f, 0.f))) {
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("Incluir attachments"), ImVec2(160.f, 0.f))) {
             EditorSidePanelState ev{};
             ev.group_select_same = true;
             ev.group_select_attach = 2;
             fire(panel, ev);
             ImGui::CloseCurrentPopup();
         }
-        gtip("Tambien selecciona los .sco pegados a una spline: su X/Y/Z es lateral / along / altura.");
+        gtip(omsi::ui::i18n::tr_lit("Tambien selecciona los .sco pegados a una spline: su X/Y/Z es lateral / along / altura."));
         ImGui::SameLine();
-        if (ImGui::Button("Cancelar", ImVec2(100.f, 0.f))) ImGui::CloseCurrentPopup();
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("Cancelar"), ImVec2(100.f, 0.f))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 
@@ -3909,13 +3909,13 @@ void draw_group_windows(EditorSidePanel& panel, const ImGuiViewport* vp, const M
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f),
                             ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     bool open = true;
-    if (ImGui::Begin("Editar seleccion en lista", &open, ImGuiWindowFlags_NoSavedSettings)) {
+    if (ImGui::Begin(omsi::ui::i18n::tr_lit("Editar seleccion en lista"), &open, ImGuiWindowFlags_NoSavedSettings)) {
         auto& rows = st.group_list_edit;
-        ImGui::TextDisabled("%zu elementos. Los cambios se aplican con Aplicar. Click en la flecha de una columna = valor para toda la columna.", rows.size());
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("%zu elementos. Los cambios se aplican con Aplicar. Click en la flecha de una columna = valor para toda la columna."), rows.size());
         struct Col { const char* title; int idx; int kind; }; // kind 0 float, 1 checkbox, 2 align combo
-        static const Col sco_cols[] = {{"X", 0, 0}, {"Y", 1, 0}, {"Z", 2, 0}, {"Pitch", 3, 0}, {"Rot", 4, 0}, {"Bank", 5, 0}, {"Align", 6, 1}, {"Tang.", 7, 1}};
-        static const Col sli_cols[] = {{"X", 0, 0}, {"Y", 1, 0}, {"Z", 2, 0}, {"Rot", 3, 0}, {"Largo", 4, 0}, {"Radio", 5, 0}, {"Grad0", 6, 0}, {"Grad1", 7, 0},
-                                       {"dH", 8, 0}, {"Skew0", 9, 0}, {"Skew1", 10, 0}, {"Cant0", 11, 0}, {"Cant1", 12, 0}, {"Mirror", 13, 1}, {"Align", 14, 2}};
+        const Col sco_cols[] = {{"X", 0, 0}, {"Y", 1, 0}, {"Z", 2, 0}, {"Pitch", 3, 0}, {"Rot", 4, 0}, {"Bank", 5, 0}, {omsi::ui::i18n::tr_lit("Align"), 6, 1}, {"Tang.", 7, 1}};
+        const Col sli_cols[] = {{"X", 0, 0}, {"Y", 1, 0}, {"Z", 2, 0}, {"Rot", 3, 0}, {omsi::ui::i18n::tr_lit("Largo"), 4, 0}, {omsi::ui::i18n::tr_lit("Radio"), 5, 0}, {"Grad0", 6, 0}, {"Grad1", 7, 0},
+                                       {"dH", 8, 0}, {"Skew0", 9, 0}, {"Skew1", 10, 0}, {"Cant0", 11, 0}, {"Cant1", 12, 0}, {omsi::ui::i18n::tr_lit("Mirror"), 13, 1}, {omsi::ui::i18n::tr_lit("Align"), 14, 2}};
         static const char* kAlign[] = {"No", "Both", "Start", "End", "None"};
         auto draw_table = [&](bool spline) {
             const Col* cols = spline ? sli_cols : sco_cols;
@@ -3924,7 +3924,7 @@ void draw_group_windows(EditorSidePanel& panel, const ImGuiViewport* vp, const M
                                    ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX |
                                        ImGuiTableFlags_Resizable, ImVec2(0.f, -34.f)))
                 return;
-            ImGui::TableSetupColumn("Nombre", ImGuiTableColumnFlags_WidthFixed, 150.f);
+            ImGui::TableSetupColumn(omsi::ui::i18n::tr_lit("Nombre"), ImGuiTableColumnFlags_WidthFixed, 150.f);
             ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, 50.f);
             for (int c = 0; c < ncols; ++c) ImGui::TableSetupColumn(cols[c].title, ImGuiTableColumnFlags_WidthFixed, cols[c].kind == 0 ? 78.f : 64.f);
             ImGui::TableSetupScrollFreeze(2, 2);
@@ -3933,14 +3933,14 @@ void draw_group_windows(EditorSidePanel& panel, const ImGuiViewport* vp, const M
             // header row 2: one dropdown preset per column (quick values + a typed value) applied to every row
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            ImGui::TextDisabled("Preset columna:");
+            ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Preset columna:"));
             for (int c = 0; c < ncols; ++c) {
                 ImGui::TableSetColumnIndex(c + 2);
                 ImGui::PushID(c + (spline ? 100 : 0));
                 char btn[32];
                 std::snprintf(btn, sizeof(btn), "preset %s##pb", cols[c].title);
                 if (ImGui::SmallButton("v")) ImGui::OpenPopup("##colpreset");
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Aplicar un valor a toda la columna %s", cols[c].title);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Aplicar un valor a toda la columna %s"), cols[c].title);
                 if (ImGui::BeginPopup("##colpreset")) {
                     auto set_col = [&](float v) {
                         for (auto& r : rows)
@@ -3949,7 +3949,7 @@ void draw_group_windows(EditorSidePanel& panel, const ImGuiViewport* vp, const M
                     if (cols[c].kind == 0) {
                         for (float q : {0.f, 0.1f, 0.5f, 1.f, -1.f}) {
                             char t[32];
-                            std::snprintf(t, sizeof(t), "Todos = %g", static_cast<double>(q));
+                            std::snprintf(t, sizeof(t), omsi::ui::i18n::tr_lit("Todos = %g"), static_cast<double>(q));
                             if (ImGui::Selectable(t)) set_col(q);
                         }
                         static float typed = 0.f;
@@ -3957,13 +3957,13 @@ void draw_group_windows(EditorSidePanel& panel, const ImGuiViewport* vp, const M
                         ImGui::SetNextItemWidth(90.f);
                         ImGui::InputFloat("##typed", &typed, 0.f, 0.f, "%.3f");
                         ImGui::SameLine();
-                        if (primary_button("Aceptar")) { set_col(typed); ImGui::CloseCurrentPopup(); }
+                        if (primary_button(omsi::ui::i18n::tr_lit("Aceptar"))) { set_col(typed); ImGui::CloseCurrentPopup(); }
                     } else if (cols[c].kind == 1) {
-                        if (ImGui::Selectable("Todos = Si")) set_col(1.f);
-                        if (ImGui::Selectable("Todos = No")) set_col(0.f);
+                        if (ImGui::Selectable(omsi::ui::i18n::tr_lit("Todos = Si"))) set_col(1.f);
+                        if (ImGui::Selectable(omsi::ui::i18n::tr_lit("Todos = No"))) set_col(0.f);
                     } else {
                         for (int k = 0; k < 5; ++k)
-                            if (ImGui::Selectable((std::string("Todos = ") + kAlign[k]).c_str())) set_col(static_cast<float>(k));
+                            if (ImGui::Selectable((std::string(omsi::ui::i18n::tr_lit("Todos = ")) + kAlign[k]).c_str())) set_col(static_cast<float>(k));
                     }
                     ImGui::EndPopup();
                 }
@@ -4018,18 +4018,18 @@ void draw_group_windows(EditorSidePanel& panel, const ImGuiViewport* vp, const M
             if (has_sli && ImGui::BeginTabItem("SLI")) { draw_table(true); ImGui::EndTabItem(); }
             ImGui::EndTabBar();
         }
-        if (rows.empty()) ImGui::TextDisabled("No hay elementos seleccionados.");
-        if (primary_button("Aplicar", ImVec2(110.f, 0.f))) {
+        if (rows.empty()) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("No hay elementos seleccionados."));
+        if (primary_button(omsi::ui::i18n::tr_lit("Aplicar"), ImVec2(110.f, 0.f))) {
             EditorSidePanelState ev{};
             ev.group_list_apply = true;
             ev.group_rows = rows;
             fire(panel, ev);
             open = false;
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Escribe los valores de la tabla en cada elemento (en memoria; se guarda con Save).");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Escribe los valores de la tabla en cada elemento (en memoria; se guarda con Save)."));
         ImGui::SameLine();
-        if (ImGui::Button("Cancelar", ImVec2(110.f, 0.f))) open = false;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cierra sin cambiar nada.");
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("Cancelar"), ImVec2(110.f, 0.f))) open = false;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Cierra sin cambiar nada."));
     }
     ImGui::End();
     if (!open) {
@@ -4171,33 +4171,33 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
     if (tool == EditorTool::Spline && insp_header(i18n::tr_lit("Encadenado de splines"), kColLink)) {
         markers_changed |= insp_switch(i18n::tr_lit("Pegar cadena"), &st.spline_stick_chain);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Pegar cadena: al mover o editar una spline, las conectadas (anterior y siguiente)\n"
+            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Pegar cadena: al mover o editar una spline, las conectadas (anterior y siguiente)\n"
                               "se ajustan solas para que la union siga continua.\n"
-                              "Usalo al editar tramos de carretera/via ya conectados.");
+                              "Usalo al editar tramos de carretera/via ya conectados."));
         markers_changed |= insp_switch(i18n::tr_lit("Rellenar cadena"), &st.spline_fill_chain);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Rellenar cadena: al mover un extremo, crea tramos temporales que rellenan el hueco\n"
+            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Rellenar cadena: al mover un extremo, crea tramos temporales que rellenan el hueco\n"
                               "hasta el vecino en vez de dejar la union rota.\n"
-                              "Usalo al arrastrar un nodo lejos de su posicion original.");
+                              "Usalo al arrastrar un nodo lejos de su posicion original."));
     }
     if (insp_header(i18n::tr_lit("Colocacion"), kColGeom)) {
         spawn_changed |= insp_switch(i18n::tr_lit("Apoyar sobre mallas"), &st.spawn_on_meshes);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Spawn mesh: al colocar (N) el objeto/spline se apoya sobre otras mallas\n"
+            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Spawn mesh: al colocar (N) el objeto/spline se apoya sobre otras mallas\n"
                               "(edificios, puentes) y no solo sobre el terreno.\n"
-                              "Desactivalo para colocar siempre a la altura del terreno.");
+                              "Desactivalo para colocar siempre a la altura del terreno."));
         spawn_changed |= insp_switch(i18n::tr_lit("Final al suelo (End in mesh)"), &st.spawn_end_on_mesh);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("End in mesh: al colocar o editar una spline, su nodo FINAL baja / sube solo a la\n"
+            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("End in mesh: al colocar o editar una spline, su nodo FINAL baja / sube solo a la\n"
                               "altura del terreno (o de la malla si Spawn mesh esta activo) con delta H.\n"
-                              "El inicio queda donde esta.");
+                              "El inicio queda donde esta."));
         if (tool == EditorTool::Object) {
             load_editor_docks(st);
             spawn_changed |= insp_switch(i18n::tr_lit("Colocar al azar"), &st.spawn_random);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip(i18n::tr_lit("Con N: colocar un .sco distinto cada vez (solo objetos)."));
             if (st.spawn_random) {
-                const char* mode_labels[] = {"Al azar del catálogo", "Lista de favoritos", i18n::tr_lit("Escanear carpeta")};
+                const char* mode_labels[] = {omsi::ui::i18n::tr_lit("Al azar del catálogo"), omsi::ui::i18n::tr_lit("Lista de favoritos"), i18n::tr_lit("Escanear carpeta")};
                 st.spawn_random_mode = (std::clamp)(st.spawn_random_mode, 0, 2);
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 if (ImGui::BeginCombo("##spawn_rnd_mode", mode_labels[st.spawn_random_mode])) {
@@ -4250,7 +4250,7 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
         ImGui::TextUnformatted(i18n::tr_lit("Ejes de las flechas (F8)"));
         ImGui::PopStyleColor();
         ImGui::BeginDisabled(!st.xyz_gizmo);
-        static const char* kAxes[] = {"Mundo", "Local"};
+        const char* kAxes[] = {omsi::ui::i18n::tr_lit("Mundo"), "Local"};
         int ax = st.xyz_gizmo_local ? 1 : 0;
         if (insp_segmented("##axes", kAxes, 2, &ax)) {
             st.xyz_gizmo_local = ax == 1;
@@ -4258,12 +4258,12 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
         }
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("Mundo: las flechas siguen los ejes X/Y/Z del mapa.\n"
+            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Mundo: las flechas siguen los ejes X/Y/Z del mapa.\n"
                               "Local: siguen la rotacion del .sco / .sli seleccionado\n"
                               "(Y = hacia adelante, X = a su derecha, Z = arriba).\n"
                               "F8 alterna. Shift+R cambia a anillos de ROTACION (objeto: yaw/pitch/bank;\n"
                               "spline: rotacion, gradiente 0/1 y cant 0/1). Ctrl = pasos de 5 grados.\n"
-                              "Se desactivan en Vista > Ayudas del editor > Flechas XYZ.");
+                              "Se desactivan en Vista > Ayudas del editor > Flechas XYZ."));
     }
     {
         const std::int32_t oid = panel.imgui_object_edit().valid ? panel.imgui_object_edit().id : 0;
@@ -4294,11 +4294,11 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
             ImGui::SetNextItemWidth(-ImGui::GetFrameHeight() - 6.f);
             ImGui::SliderFloat("##opac", &st.mesh_opacity, 0.05f, 1.f, "%.2f");
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Opacidad de todas las mallas del mapa. Bajala para ver paths, terreno\n"
-                                  "y objetos escondidos detras de edificios; vuelve a 1.00 para trabajar normal.");
+                ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Opacidad de todas las mallas del mapa. Bajala para ver paths, terreno\n"
+                                  "y objetos escondidos detras de edificios; vuelve a 1.00 para trabajar normal."));
             ImGui::SameLine(0.f, 6.f);
             if (ImGui::Button("R##opac_reset", ImVec2(ImGui::GetFrameHeight(), 0.f))) st.mesh_opacity = 1.f;
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Vuelve la opacidad a 1.00 (todo solido).");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Vuelve la opacidad a 1.00 (todo solido)."));
         }
     }
 
@@ -4308,8 +4308,8 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
         else if (st.sel_mode_lasso) st.sel_ui_mode = 3;
         else if (st.sel_mode_circle) st.sel_ui_mode = 2;
         else if (st.sel_ui_mode == 4) st.sel_ui_mode = 0;
-        const char* sel_labels[] = {"Pick simple", "Recuadro", "Circulo", i18n::tr_lit("Lazo"),
-                                    tool == EditorTool::Spline ? "Multi splines" : "Multi objetos"};
+        const char* sel_labels[] = {"Pick simple", omsi::ui::i18n::tr_lit("Recuadro"), omsi::ui::i18n::tr_lit("Circulo"), i18n::tr_lit("Lazo"),
+                                    tool == EditorTool::Spline ? "Multi splines" : omsi::ui::i18n::tr_lit("Multi objetos")};
         if (st.sel_ui_mode < 0 || st.sel_ui_mode > 4) st.sel_ui_mode = 0;
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::BeginCombo("##sel_mode", sel_labels[st.sel_ui_mode])) {
@@ -4341,15 +4341,15 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
         }
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip(
-                "Pick simple = click uno.\nRecuadro = arrastrar y soltar.\nCirculo = hold LMB pinta (Shift quita).\n"
-                "Lazo = dibujar y soltar.\nMulti = cada click suma.\nEl modo sigue hasta Pick simple.");
+                omsi::ui::i18n::tr_lit("Pick simple = click uno.\nRecuadro = arrastrar y soltar.\nCirculo = hold LMB pinta (Shift quita).\n"
+                "Lazo = dibujar y soltar.\nMulti = cada click suma.\nEl modo sigue hasta Pick simple."));
         if (st.sel_ui_mode == 4) {
             if (tool == EditorTool::Spline && spline_group_count > 0)
-                ImGui::TextDisabled("Grupo: %zu spl", spline_group_count);
+                ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Grupo: %zu spl"), spline_group_count);
             if (tool == EditorTool::Object && object_group_count > 0)
-                ImGui::TextDisabled("Grupo: %zu obj", object_group_count);
+                ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Grupo: %zu obj"), object_group_count);
         } else if (object_group_count + spline_group_count > 0) {
-            ImGui::TextDisabled("Grupo: %zu obj / %zu spl", object_group_count, spline_group_count);
+            ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Grupo: %zu obj / %zu spl"), object_group_count, spline_group_count);
         }
         if (object_group_count + spline_group_count > 0) {
             ImGui::SetNextItemWidth(-FLT_MIN);
@@ -4680,12 +4680,12 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
     ImGui::SliderInt("##opt_tile_r", &st.options_draft_tile_radius, 1, 20);
     {
         const int side = 2 * st.options_draft_tile_radius + 1;
-        ImGui::TextDisabled("R=%d -> %dx%d = %d tiles (Chebyshev, como OMSI Neighbour)", st.options_draft_tile_radius,
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("R=%d -> %dx%d = %d tiles (Chebyshev, como OMSI Neighbour)"), st.options_draft_tile_radius,
                             side, side, side * side);
     }
     row_label(i18n::tr_lit("Radio visual / CPU"));
     if (ImGui::SliderInt("##opt_vis_r", &st.options_draft_visual_m, 0, 2000,
-                         st.options_draft_visual_m <= 0 ? "sin limite" : "%d m")) {
+                         st.options_draft_visual_m <= 0 ? omsi::ui::i18n::tr_lit("sin limite") : "%d m")) {
         if (st.options_draft_visual_m > 0 && st.options_draft_visual_m < 50) st.options_draft_visual_m = 50;
     }
     if (ImGui::IsItemDeactivatedAfterEdit() && st.options_draft_visual_m > 0)
@@ -4694,7 +4694,7 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
     ImGui::SeparatorText(i18n::tr_lit("Dibujo (se aplica al instante)"));
     row_label(i18n::tr_lit("Tamano min. en pantalla"));
     if (ImGui::SliderFloat("##opt_min_scr", &st.options_draft_min_screen_pct, 0.f, 5.f,
-                           st.options_draft_min_screen_pct <= 0.f ? "desactivado" : "%.2f %%"))
+                           st.options_draft_min_screen_pct <= 0.f ? omsi::ui::i18n::tr_lit("desactivado") : "%.2f %%"))
         apply_live();
     if (ImGui::IsItemDeactivatedAfterEdit()) save_ui_prefs_now(args);
     if (ImGui::IsItemHovered())
@@ -5027,21 +5027,21 @@ void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
                             ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowBgAlpha(1.f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.f, 10.f));
-    const bool vis = ImGui::Begin("Elegir bus OMSI###bus_picker", &g_bus_pick.open, ImGuiWindowFlags_NoCollapse);
+    const bool vis = ImGui::Begin(omsi::ui::i18n::tr_lit("Elegir bus OMSI###bus_picker"), &g_bus_pick.open, ImGuiWindowFlags_NoCollapse);
     ImGui::PopStyleVar();
     if (!vis) {
         ImGui::End();
         return;
     }
     if (!cat || cat->empty()) {
-        ImGui::TextDisabled("No hay buses: falta la carpeta Vehicles de OMSI 2.");
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("No hay buses: falta la carpeta Vehicles de OMSI 2."));
         ImGui::End();
         return;
     }
     // ---- filtered list, grouped by Vehicles folder (one model, its versions under it)
     // (a .bus without [friendlyname] has the catalog's placeholders: no maker, the file name as model)
     auto maker_of = [](const omsi::bus_catalog::BusEntry& e) -> std::string {
-        return e.friendly.category.rfind("(Sin", 0) == 0 ? std::string() : e.friendly.category;
+        return e.friendly.category.rfind(omsi::ui::i18n::tr_lit("(Sin"), 0) == 0 ? std::string() : e.friendly.category;
     };
     auto stem_of = [](const omsi::bus_catalog::BusEntry& e) {
         std::string s = e.file_name;
@@ -5121,12 +5121,12 @@ void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
     ImGui::BeginChild("##bp_left", ImVec2(left_w, -foot_h), ImGuiChildFlags_Borders);
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    ImGui::InputTextWithHint("##bp_q", "Buscar buses (modelo, fabricante, carpeta)", g_bus_pick.search, sizeof(g_bus_pick.search));
+    ImGui::InputTextWithHint("##bp_q", omsi::ui::i18n::tr_lit("Buscar buses (modelo, fabricante, carpeta)"), g_bus_pick.search, sizeof(g_bus_pick.search));
     {
-        std::string mk_prev = g_bus_pick.maker == 0 ? "Todos los fabricantes" : makers[static_cast<std::size_t>(g_bus_pick.maker - 1)];
+        std::string mk_prev = g_bus_pick.maker == 0 ? omsi::ui::i18n::tr_lit("Todos los fabricantes") : makers[static_cast<std::size_t>(g_bus_pick.maker - 1)];
         ImGui::SetNextItemWidth(170.f);
         if (ImGui::BeginCombo("##bp_mk", mk_prev.c_str())) {
-            if (ImGui::Selectable("Todos los fabricantes", g_bus_pick.maker == 0)) g_bus_pick.maker = 0;
+            if (ImGui::Selectable(omsi::ui::i18n::tr_lit("Todos los fabricantes"), g_bus_pick.maker == 0)) g_bus_pick.maker = 0;
             for (int m = 0; m < static_cast<int>(makers.size()); ++m)
                 if (ImGui::Selectable(makers[static_cast<std::size_t>(m)].c_str(), g_bus_pick.maker == m + 1)) g_bus_pick.maker = m + 1;
             ImGui::EndCombo();
@@ -5136,14 +5136,14 @@ void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
             if (k) ImGui::SameLine(0.f, 2.f);
             const bool on = g_bus_pick.show == k;
             if (on) ImGui::PushStyleColor(ImGuiCol_Button, theme::rgb(theme::accent_lo));
-            if (ImGui::Button(k == 0 ? "Todos" : "Favoritos")) g_bus_pick.show = k;
+            if (ImGui::Button(k == 0 ? omsi::ui::i18n::tr_lit("Todos") : omsi::ui::i18n::tr_lit("Favoritos"))) g_bus_pick.show = k;
             if (on) ImGui::PopStyleColor();
         }
     }
     ImGui::Separator();
     ImGui::BeginChild("##bp_list");
     if (fams.empty())
-        ImGui::TextDisabled(g_bus_pick.show == 1 ? "Ningun bus con estrella.\nMarca uno con la estrella." : "Ningun bus encontrado.");
+        ImGui::TextDisabled(g_bus_pick.show == 1 ? omsi::ui::i18n::tr_lit("Ningun bus con estrella.\nMarca uno con la estrella.") : omsi::ui::i18n::tr_lit("Ningun bus encontrado."));
     auto row = [&](int gi, const std::string& title, const std::string& sub, bool indent) {
         const auto& e = (*cat)[static_cast<std::size_t>(gi)];
         const std::string path = omsi::path_text(e.bus_path);
@@ -5167,7 +5167,7 @@ void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
         ImGui::SameLine(w - 22.f + (indent ? 18.f : 0.f));
         const bool fav = bus_is_fav(path);
         if (bus_star_button("##fav", fav)) bus_toggle_fav(path);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip(fav ? "Quitar de favoritos" : "Marcar como favorito");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(fav ? omsi::ui::i18n::tr_lit("Quitar de favoritos") : omsi::ui::i18n::tr_lit("Marcar como favorito"));
         ImGui::PopID();
     };
     for (const auto& f : fams) {
@@ -5208,7 +5208,7 @@ void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
     ImGui::BeginChild("##bp_right", ImVec2(0.f, -foot_h), ImGuiChildFlags_Borders);
     if (!cur) {
         ImGui::Dummy(ImVec2(0.f, 120.f));
-        ImGui::TextDisabled("Elegi un bus a la izquierda");
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Elegi un bus a la izquierda"));
     } else {
         auto inf_f = bus_pick_info(*cur);
         const bool inf_ok = inf_f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
@@ -5239,11 +5239,11 @@ void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
             dl->AddCircle(c, 9.f, IM_COL32(255, 255, 255, 50), 0, 3.f);
             dl->PathArcTo(c, 9.f, t * 6.f, t * 6.f + 2.f, 12);
             dl->PathStroke(ImGui::GetColorU32(theme::rgb(theme::accent)), 0, 3.f);
-            dl->AddText(ImVec2(c.x + 16.f, c.y - 7.f), IM_COL32(230, 230, 230, 220), "cargando...");
+            dl->AddText(ImVec2(c.x + 16.f, c.y - 7.f), IM_COL32(230, 230, 230, 220), omsi::ui::i18n::tr_lit("cargando..."));
         }
-        ImGui::Checkbox("Girar", &g_bus_pick.spin);
+        ImGui::Checkbox(omsi::ui::i18n::tr_lit("Girar"), &g_bus_pick.spin);
         ImGui::SameLine();
-        ImGui::TextDisabled("arrastrar: girar  -  rueda: zoom  -  clic der.: mover  -  doble clic: encuadrar");
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("arrastrar: girar  -  rueda: zoom  -  clic der.: mover  -  doble clic: encuadrar"));
         ImGui::Spacing();
         {
             std::string title = model_of(*cur);
@@ -5256,16 +5256,16 @@ void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
         }
         ImGui::Spacing();
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Pintura");
+        ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Pintura"));
         ImGui::SameLine(90.f);
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (!inf) {
             ImGui::BeginDisabled();
-            if (ImGui::BeginCombo("##bp_paint", "leyendo pinturas...")) ImGui::EndCombo();
+            if (ImGui::BeginCombo("##bp_paint", omsi::ui::i18n::tr_lit("leyendo pinturas..."))) ImGui::EndCombo();
             ImGui::EndDisabled();
         } else {
-            const std::string std_lab = inf->std_paint >= 0 ? "Estandar (" + inf->paints[static_cast<std::size_t>(inf->std_paint)].first + ")"
-                                                            : std::string("Estandar");
+            const std::string std_lab = inf->std_paint >= 0 ? omsi::ui::i18n::tr_lit("Estandar (") + inf->paints[static_cast<std::size_t>(inf->std_paint)].first + ")"
+                                                            : std::string(omsi::ui::i18n::tr_lit("Estandar"));
             const char* pv = g_bus_pick.paint == 0 ? std_lab.c_str() : inf->paints[static_cast<std::size_t>(g_bus_pick.paint - 1)].first.c_str();
             if (ImGui::BeginCombo("##bp_paint", pv)) {
                 if (ImGui::Selectable(std_lab.c_str(), g_bus_pick.paint == 0)) g_bus_pick.paint = 0;
@@ -5296,13 +5296,13 @@ void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
     ImGui::TextDisabled("%d buses", n_shown);
     const float bw = 150.f;
     ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - bw * 2.f - 8.f);
-    if (ImGui::Button("Cancelar", ImVec2(bw, 0.f))) g_bus_pick.open = false;
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Cancelar"), ImVec2(bw, 0.f))) g_bus_pick.open = false;
     ImGui::SameLine();
     ImGui::BeginDisabled(!cur);
     ImGui::PushStyleColor(ImGuiCol_Button, theme::rgb(theme::accent));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, theme::rgb(theme::accent_hi));
     ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::crust));
-    if (ImGui::Button("Spawnear este bus", ImVec2(bw, 0.f)) && cur) spawn(*cur, g_bus_pick.paint);
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Spawnear este bus"), ImVec2(bw, 0.f)) && cur) spawn(*cur, g_bus_pick.paint);
     ImGui::PopStyleColor(3);
     ImGui::EndDisabled();
     ImGui::End();
@@ -5313,7 +5313,7 @@ void draw_adjust_hud_imgui(const MapEditorImGuiArgs& args, const ImGuiViewport* 
     EditorAdjustHudImGui& hud = *args.adjust_hud;
     auto& st = args.panel->imgui_state();
     const bool height_mode = hud.mode == 1;
-    const char* title = height_mode ? "Ajuste altura (Z)" : "Ajuste rotacion";
+    const char* title = height_mode ? omsi::ui::i18n::tr_lit("Ajuste altura (Z)") : omsi::ui::i18n::tr_lit("Ajuste rotacion");
     const char* step_key = height_mode ? "adjust.z" : "adjust.yaw";
     const float def_step = height_mode ? 0.05f : 0.2f;
 
@@ -5324,11 +5324,11 @@ void draw_adjust_hud_imgui(const MapEditorImGuiArgs& args, const ImGuiViewport* 
         inspector_section_end();
         return;
     }
-    ImGui::TextDisabled("Anterior");
+    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Anterior"));
     ImGui::SameLine(118.f);
     ImGui::Text("%.4g", hud.previous);
     float cur = hud.current;
-    if (spin_float(st, "Actual", step_key, &cur, def_step, -1.e6f, 1.e6f, height_mode ? "%.4g" : "%.2f")) {
+    if (spin_float(st, omsi::ui::i18n::tr_lit("Actual"), step_key, &cur, def_step, -1.e6f, 1.e6f, height_mode ? "%.4g" : "%.2f")) {
         hud.user_editing = true;
         hud.commit_pending = true;
         hud.commit_value = cur;
@@ -5518,9 +5518,9 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
     if (ui_font_strong()) ImGui::PopFont();
     const float controls_w = 3.f*30.f + 2.f*3.f;
     ImGui::SameLine((std::max)(8.f,ImGui::GetWindowContentRegionMax().x-controls_w));
-    if(dock_icon_button("dock_min",0)) st.docks_size_mode=1; if(ImGui::IsItemHovered())ImGui::SetTooltip("Minimizar la biblioteca"); ImGui::SameLine(0,3);
-    if(dock_icon_button("dock_restore",1)) st.docks_size_mode=0; if(ImGui::IsItemHovered())ImGui::SetTooltip("Tamano normal"); ImGui::SameLine(0,3);
-    if(dock_icon_button("dock_max",2)) st.docks_size_mode=2; if(ImGui::IsItemHovered())ImGui::SetTooltip("Maximizar la biblioteca");
+    if(dock_icon_button("dock_min",0)) st.docks_size_mode=1; if(ImGui::IsItemHovered())ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Minimizar la biblioteca")); ImGui::SameLine(0,3);
+    if(dock_icon_button("dock_restore",1)) st.docks_size_mode=0; if(ImGui::IsItemHovered())ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Tamano normal")); ImGui::SameLine(0,3);
+    if(dock_icon_button("dock_max",2)) st.docks_size_mode=2; if(ImGui::IsItemHovered())ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Maximizar la biblioteca"));
     if(st.docks_size_mode!=1){
         ImGui::Separator();
         ImGui::SetNextItemWidth(-FLT_MIN);
@@ -5559,8 +5559,8 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
     const float row_btn_w = 3.f * 30.f + 2.f * 3.f + 4.f;
     auto list_toolbar = [&](const char* id, const char* new_popup, int kind, int active, bool can_delete, auto&& on_clone, auto&& on_delete) {
         ImGui::PushID(id);
-        if (ImGui::Button("+ lista", ImVec2(-FLT_MIN, 0))) ImGui::OpenPopup(new_popup);
-        tt("Crea una lista nueva.");
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("+ lista"), ImVec2(-FLT_MIN, 0))) ImGui::OpenPopup(new_popup);
+        tt(omsi::ui::i18n::tr_lit("Crea una lista nueva."));
         ImGui::PopID();
         ImGui::Separator();
         cur_kind = kind; cur_active = active; cur_can_del = can_delete;
@@ -5579,18 +5579,18 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
             st.docks_edit_list_index = cur_active;
             st.docks_pending_rename = true;
         }
-        tt("Renombrar la lista seleccionada.");
+        tt(omsi::ui::i18n::tr_lit("Renombrar la lista seleccionada."));
         ImGui::SameLine(0, 3);
         if (dock_icon_button("clone", 5) && cur_clone) cur_clone();
-        tt("Duplicar la lista seleccionada con todo su contenido.");
+        tt(omsi::ui::i18n::tr_lit("Duplicar la lista seleccionada con todo su contenido."));
         ImGui::SameLine(0, 3);
         if (dock_icon_button("del", 4) && cur_can_del && cur_del) cur_del();
-        tt("Borrar la lista seleccionada (siempre queda al menos una).");
+        tt(omsi::ui::i18n::tr_lit("Borrar la lista seleccionada (siempre queda al menos una)."));
     };
     auto name_popup = [&](const char* popup, char* buf, std::size_t cap, auto&& on_create) {
         if (ImGui::BeginPopup(popup)) {
             ImGui::InputText(i18n::tr_lit("Nombre"), buf, cap);
-            if (ImGui::Button("Crear") && buf[0]) { on_create(); buf[0] = 0; save_editor_docks(st); ImGui::CloseCurrentPopup(); }
+            if (ImGui::Button(omsi::ui::i18n::tr_lit("Crear")) && buf[0]) { on_create(); buf[0] = 0; save_editor_docks(st); ImGui::CloseCurrentPopup(); }
             ImGui::EndPopup();
         }
     };
@@ -5616,7 +5616,7 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
                     char trunc[56];
                     std::snprintf(trunc, sizeof(trunc), "%.34s%s  (%zu)", nm.c_str(), nm.size() > 34 ? "…" : "", st.fav_cats[(size_t)i].items.size());
                     if (ImGui::Selectable(trunc, st.fav_active_cat == i, ImGuiSelectableFlags_None, ImVec2(row_w(i), 0))) st.fav_active_cat = i;
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nArrastra aqui un favorito para moverlo a esta lista.", nm.c_str());
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("%s\nArrastra aqui un favorito para moverlo a esta lista."), nm.c_str());
                     if (ImGui::BeginDragDropTarget()) {
                         if (auto* pl = ImGui::AcceptDragDropPayload("FAV_MOVE"); pl && pl->DataSize == (int)sizeof(FavDrag)) {
                             const auto q = *static_cast<const FavDrag*>(pl->Data);
@@ -5633,7 +5633,7 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
                     ImGui::PopID();
                 }
                 ImGui::TableNextColumn();
-                ImGui::TextDisabled("Click = elegir para colocar. Arrastra a otra lista para mover. x = quitar. Se guarda al instante.");
+                ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Click = elegir para colocar. Arrastra a otra lista para mover. x = quitar. Se guarda al instante."));
                 ImGui::Separator();
                 auto& cat = st.fav_cats[(size_t)st.fav_active_cat];
                 for (int ii = 0; ii < (int)cat.items.size(); ++ii) {
@@ -5643,7 +5643,7 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
                     ImGui::BeginGroup();
                     if (it.spline) draw_sli_topdown_preview(it.path, 12, 0, false, omsi_root);
                     else draw_sco_iso_preview(it.path, false, omsi_root);
-                    if (preview3d_button("View in 3D")) {
+                    if (preview3d_button(omsi::ui::i18n::tr_lit("View in 3D"))) {
                         Preview3DItem pi{};
                         pi.path = it.path;
                         pi.spline = it.spline;
@@ -5725,7 +5725,7 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
                     ImGui::PopID();
                 }
                 ImGui::TableNextColumn();
-                ImGui::TextDisabled("Presets = selecciones guardadas (varios objetos/splines con sus posiciones relativas). Click = pegar.");
+                ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Presets = selecciones guardadas (varios objetos/splines con sus posiciones relativas). Click = pegar."));
                 ImGui::Separator();
                 const std::string cur = st.preset_lists[(size_t)st.preset_active_list];
                 for (int pi = 0; pi < (int)st.presets.size(); ++pi) {
@@ -5740,7 +5740,7 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
                         if (f0.spline) draw_sli_topdown_preview(f0.path, f0.length, f0.radius, false, omsi_root);
                         else draw_sco_iso_preview(f0.path, false, omsi_root);
                     }
-                    if (preview3d_button("View in 3D")) {
+                    if (preview3d_button(omsi::ui::i18n::tr_lit("View in 3D"))) {
                         std::vector<Preview3DItem> its;
                         for (const auto& q : pr.items) {
                             Preview3DItem x{};
@@ -5772,7 +5772,7 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
                     ImGui::SameLine();
                     if (ImGui::Selectable(pr.name.c_str(), false, 0, ImVec2(pr_w, 32))) { EditorSidePanelState ev{}; ev.spawn_preset_index = pi; fire(panel, ev); }
                     ImGui::SameLine();
-                    ImGui::TextDisabled("%d elementos", (int)pr.items.size());
+                    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("%d elementos"), (int)pr.items.size());
                     ImGui::PopID();
                 }
                 ImGui::EndTable();
@@ -5782,7 +5782,7 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
         // ───────────────────────────── Aerosol ─────────────────────────────
         if (ImGui::BeginTabItem(i18n::tr_lit("Aerosol"))) {
             st.docks_tab = 2;
-            if (st.spray_categories.empty()) st.spray_categories.push_back({"Pasto", {}, true, false});
+            if (st.spray_categories.empty()) st.spray_categories.push_back({omsi::ui::i18n::tr_lit("Pasto"), {}, true, false});
             st.spray_active_category = (std::clamp)(st.spray_active_category, 0, (int)st.spray_categories.size() - 1);
             if (ImGui::BeginTable("dock_layout", 2, ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
                 ImGui::TableSetupColumn(i18n::tr_lit("Listas"), ImGuiTableColumnFlags_WidthFixed, (std::clamp)(w * 0.40f, 220.f, 320.f));
@@ -5796,7 +5796,7 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
                 for (int ci = 0; ci < (int)st.spray_categories.size(); ++ci) {
                     ImGui::PushID(40000 + ci);
                     ImGui::Checkbox("##cat_on", &st.spray_categories[(size_t)ci].enabled);
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("La lista participa del aerosol");
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("La lista participa del aerosol"));
                     ImGui::SameLine();
                     const std::string& nm = st.spray_categories[(size_t)ci].name;
                     char trunc[64];
@@ -5818,31 +5818,31 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
                 ImGui::TableNextColumn();
                 // action bar (same place as the other tabs: top of the content column)
                 ImGui::Checkbox(i18n::tr_lit("Activar aerosol (LMB sostenido)"), &st.spray_enabled);
-                tt("Con el aerosol activo, mantene el click izquierdo sobre el terreno para pintar objetos al azar de las listas marcadas.");
+                tt(omsi::ui::i18n::tr_lit("Con el aerosol activo, mantene el click izquierdo sobre el terreno para pintar objetos al azar de las listas marcadas."));
                 ImGui::SameLine();
                 if (ImGui::SmallButton(st.spray_pick_mode ? i18n::tr_lit("Cancelar pick") : i18n::tr_lit("Pick SCO en 3D"))) st.spray_pick_mode = !st.spray_pick_mode;
-                tt("Click en objetos del mapa para agregarlos a la lista (no pinta hasta cancelar).");
+                tt(omsi::ui::i18n::tr_lit("Click en objetos del mapa para agregarlos a la lista (no pinta hasta cancelar)."));
                 ImGui::SameLine();
                 const auto spray_root = catalog_initial_dir(omsi_root, false);
                 if (ImGui::SmallButton(i18n::tr_lit("Catálogo…"))) { st.catalog_browser_to_spray = true; catalog_browser_open(st, spray_root, false, false); }
-                tt("Agrega .sco a la lista elegida desde el catalogo con miniaturas.");
+                tt(omsi::ui::i18n::tr_lit("Agrega .sco a la lista elegida desde el catalogo con miniaturas."));
                 ImGui::SameLine();
                 if (ImGui::SmallButton(i18n::tr_lit("Carpeta…"))) { st.catalog_browser_to_spray = true; catalog_browser_open(st, spray_root, false, true); }
-                tt("Agrega todos los .sco de una carpeta.");
+                tt(omsi::ui::i18n::tr_lit("Agrega todos los .sco de una carpeta."));
                 if (st.spray_pick_mode) ImGui::TextDisabled("%s", i18n::tr_lit("Pick activo: click SCOs (no pinta hasta cancelar)"));
-                if (ImGui::CollapsingHeader("Ajustes de pintado")) {
-                    ImGui::SliderFloat("Velocidad (obj/s)", &st.spray_speed, 1, 180);
+                if (ImGui::CollapsingHeader(omsi::ui::i18n::tr_lit("Ajustes de pintado"))) {
+                    ImGui::SliderFloat(omsi::ui::i18n::tr_lit("Velocidad (obj/s)"), &st.spray_speed, 1, 180);
                     ImGui::SliderFloat(i18n::tr_lit("Zona (m)"), &st.spray_radius, .25f, 100);
                     ImGui::SliderFloat(i18n::tr_lit("Separación (m)"), &st.spray_spacing, 0, 30);
                     ImGui::SliderInt(i18n::tr_lit("Definición"), &st.spray_definition, 4, 128);
                     ImGui::SliderInt(i18n::tr_lit("Cantidad 0=sin límite"), &st.spray_max_count, 0, 5000);
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pincel: maximo de objetos por trazo.\nLazo: objetos dentro del area (si es 0 se usa Definicion x 8).\nCambiar cualquier ajuste regenera el ultimo lote (queda seleccionado).");
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Pincel: maximo de objetos por trazo.\nLazo: objetos dentro del area (si es 0 se usa Definicion x 8).\nCambiar cualquier ajuste regenera el ultimo lote (queda seleccionado)."));
                     const char* sh[] = {i18n::tr_lit("Círculo"), i18n::tr_lit("Cuadrado"), i18n::tr_lit("Lazo")};
                     int si = (int)st.spray_shape;
                     if (ImGui::Combo(i18n::tr_lit("Forma"), &si, sh, 3)) st.spray_shape = (EditorSidePanelImGuiState::SprayShapeUi)si;
                     ImGui::SliderFloat(i18n::tr_lit("Rotación yaw (°)"), &st.spray_yaw_deg, 0.f, 360.f, "%.1f");
-                    if (ImGui::Button(st.spray_random_rotation ? "Rotación aleatoria: ON" : "Rotación aleatoria: OFF")) st.spray_random_rotation = !st.spray_random_rotation;
-                    ImGui::TextDisabled("Cada spawn elige un SCO al azar (segun el peso).");
+                    if (ImGui::Button(st.spray_random_rotation ? omsi::ui::i18n::tr_lit("Rotación aleatoria: ON") : omsi::ui::i18n::tr_lit("Rotación aleatoria: OFF"))) st.spray_random_rotation = !st.spray_random_rotation;
+                    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Cada spawn elige un SCO al azar (segun el peso)."));
                 }
                 ImGui::Separator();
                 auto& cat = st.spray_categories[(size_t)st.spray_active_category];
@@ -5856,7 +5856,7 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
                     ImGui::SameLine();
                     ImGui::SetNextItemWidth(72);
                     ImGui::DragFloat("##w", &it.weight, .05f, .05f, 20);
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Peso: probabilidad relativa de salir");
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Peso: probabilidad relativa de salir"));
                     ImGui::SameLine();
                     if (ImGui::SmallButton("×")) { cat.items.erase(cat.items.begin() + ii); save_editor_docks(st); ImGui::PopID(); break; }
                     if (ImGui::BeginDragDropSource()) {
@@ -5953,7 +5953,7 @@ void load_editor_docks(EditorSidePanelImGuiState& st) {
     flush();
     if(st.fav_cats.empty()) st.fav_cats.push_back({"General",{}});
     if(st.preset_lists.empty()) st.preset_lists.push_back("General");
-    if(st.spray_categories.empty()) st.spray_categories.push_back({"Pasto",{},true,false});
+    if(st.spray_categories.empty()) st.spray_categories.push_back({omsi::ui::i18n::tr_lit("Pasto"),{},true,false});
     st.fav_active_cat=std::clamp(st.fav_active_cat,0,(int)st.fav_cats.size()-1);
     st.preset_active_list=std::clamp(st.preset_active_list,0,(int)st.preset_lists.size()-1);
     st.spray_active_category=std::clamp(st.spray_active_category,0,(int)st.spray_categories.size()-1);
@@ -6137,7 +6137,7 @@ std::filesystem::path catalog_browser_start_dir(const std::filesystem::path& oms
 void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorImGuiArgs& args) {
     if (!st.catalog_browser_open) return;
     const char* ext = st.catalog_browser_spline ? ".sli" : ".sco";
-    const char* title = st.catalog_browser_scan_dir ? "Escanear carpeta de tipos" : "Abrir .sco / .sli";
+    const char* title = st.catalog_browser_scan_dir ? omsi::ui::i18n::tr_lit("Escanear carpeta de tipos") : omsi::ui::i18n::tr_lit("Abrir .sco / .sli");
 
     ImGui::OpenPopup("CatalogBrowser");
     ImGui::SetNextWindowSize(ImVec2(1040.f, 600.f), ImGuiCond_Appearing);
@@ -6235,7 +6235,7 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
                              IM_ARRAYSIZE(st.catalog_browser_filter));
     if (browser_index_busy() || !browser_index_ready(want_root))
         ImGui::TextUnformatted(i18n::tr_lit("Indexando…"));
-    const char* sort_labs[] = {i18n::tr_lit("Nombre"), "Fecha", "Tamano"};
+    const char* sort_labs[] = {i18n::tr_lit("Nombre"), omsi::ui::i18n::tr_lit("Fecha"), omsi::ui::i18n::tr_lit("Tamano")};
     ImGui::SetNextItemWidth(140.f);
     ImGui::Combo(i18n::tr_lit("Orden"), &st.catalog_browser_sort, sort_labs, 3);
     ImGui::SameLine();
@@ -6280,7 +6280,7 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
                         st.catalog_browser_selected.clear();
                     } else if (!st.catalog_browser_scan_dir) {
                         if (st.catalog_browser_to_spray) {
-                            if (st.spray_categories.empty()) st.spray_categories.push_back({"Pasto", {}, true, false});
+                            if (st.spray_categories.empty()) st.spray_categories.push_back({omsi::ui::i18n::tr_lit("Pasto"), {}, true, false});
                             const int ci = (std::clamp)(st.spray_active_category, 0,
                                                         static_cast<int>(st.spray_categories.size()) - 1);
                             auto& cat = st.spray_categories[static_cast<std::size_t>(ci)];
@@ -6329,9 +6329,9 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
                 st.spawn_random = true;
                 st.spawn_random_mode = 2;
                 if (args.panel) {
-                    args.panel->set_status("Generar al azar: " +
+                    args.panel->set_status(omsi::ui::i18n::tr_lit("Generar al azar: ") +
                                            std::to_string(st.spawn_random_folder_pool.size()) +
-                                           " SCO en carpeta");
+                                           omsi::ui::i18n::tr_lit(" SCO en carpeta"));
                     EditorSidePanelState ev{};
                     ev.save_ui_settings = true;
                     fire(*args.panel, ev);
@@ -6339,7 +6339,7 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
                 st.catalog_browser_to_spawn_random = false;
                 close = true;
             } else if (st.catalog_browser_to_spray) {
-                if (st.spray_categories.empty()) st.spray_categories.push_back({"Pasto", {}, true, false});
+                if (st.spray_categories.empty()) st.spray_categories.push_back({omsi::ui::i18n::tr_lit("Pasto"), {}, true, false});
                 const int ci = (std::clamp)(st.spray_active_category, 0,
                                             static_cast<int>(st.spray_categories.size()) - 1);
                 auto& cat = st.spray_categories[static_cast<std::size_t>(ci)];
@@ -6369,7 +6369,7 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
                 }
                 save_editor_docks(st);
                 if (args.panel)
-                    args.panel->set_status("Aerosol: +" + std::to_string(added) + " SCO desde carpeta");
+                    args.panel->set_status(omsi::ui::i18n::tr_lit("Aerosol: +") + std::to_string(added) + omsi::ui::i18n::tr_lit(" SCO desde carpeta"));
                 st.catalog_browser_to_spray = false;
                 close = true;
             } else if (args.catalog_on_dir_picked) {
@@ -6381,7 +6381,7 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
         std::filesystem::path pick = st.catalog_browser_selected;
         if (!pick.empty() && std::filesystem::is_regular_file(pick, ec)) {
             if (st.catalog_browser_to_spray) {
-                if (st.spray_categories.empty()) st.spray_categories.push_back({"Pasto", {}, true, false});
+                if (st.spray_categories.empty()) st.spray_categories.push_back({omsi::ui::i18n::tr_lit("Pasto"), {}, true, false});
                 const int ci = (std::clamp)(st.spray_active_category, 0,
                                             static_cast<int>(st.spray_categories.size()) - 1);
                 auto& cat = st.spray_categories[static_cast<std::size_t>(ci)];
@@ -6407,7 +6407,7 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
                 close = true;
             }
         } else if (args.panel) {
-            args.panel->set_status(std::string("Selecciona un") + ext + " en la lista");
+            args.panel->set_status(std::string(omsi::ui::i18n::tr_lit("Selecciona un")) + ext + omsi::ui::i18n::tr_lit(" en la lista"));
         }
     }
     ImGui::SameLine();
@@ -6681,7 +6681,7 @@ void inspector_section_end() {
             stg->SetFloat(g_sec_kh, (std::clamp)(cur + ImGui::GetIO().MouseDelta.y, 36.f, 1400.f));
         }
         if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) stg->SetFloat(g_sec_kh, 0.f);
-        if (!act && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Arrastrar: cambiar el alto  -  Doble clic: ajustar al contenido");
+        if (!act && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Arrastrar: cambiar el alto  -  Doble clic: ajustar al contenido"));
         const float cx = gp.x + ImGui::GetItemRectSize().x * 0.5f, cy = gp.y + 4.f;
         ImGui::GetWindowDrawList()->AddLine(ImVec2(cx - 18.f, cy), ImVec2(cx + 18.f, cy),
                                             ImGui::GetColorU32(theme::rgb(hov || act ? theme::accent : theme::line)), 2.f);
@@ -6913,7 +6913,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 {
                     const bool same_ok = !args.group_same_name.empty() &&
                                          (htool == EditorTool::Object || htool == EditorTool::Spline);
-                    const std::string sel_lab = std::string("Seleccionar todos los iguales") +
+                    const std::string sel_lab = std::string(omsi::ui::i18n::tr_lit("Seleccionar todos los iguales")) +
                                                 (same_ok ? " (" + args.group_same_name + ")" : "");
                     if (ImGui::MenuItem(sel_lab.c_str(), nullptr, false, same_ok)) {
                         if (args.group_same_attach > 0 && htool == EditorTool::Object) {
@@ -6926,14 +6926,14 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                         }
                     }
                     if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("Elige TODAS las apariciones del mismo .sco / .sli que el elemento seleccionado.");
-                    if (ImGui::MenuItem("Reemplazar todos por...", nullptr, false, same_ok)) {
+                        ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Elige TODAS las apariciones del mismo .sco / .sli que el elemento seleccionado."));
+                    if (ImGui::MenuItem(omsi::ui::i18n::tr_lit("Reemplazar todos por..."), nullptr, false, same_ok)) {
                         hst.catalog_browser_to_replace = true;
                         const bool spl = htool == EditorTool::Spline;
                         catalog_browser_open(hst, catalog_initial_dir(args.omsi_root, spl), spl, false);
                     }
                     if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("Cambia todas las apariciones de la pieza actual por otra del catalogo (con miniaturas).\nQueda en memoria hasta Save y se puede deshacer.");
+                        ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Cambia todas las apariciones de la pieza actual por otra del catalogo (con miniaturas).\nQueda en memoria hasta Save y se puede deshacer."));
                 }
                 menu_section(i18n::tr_lit("Mallas y splines"));
                 if (ImGui::MenuItem(i18n::tr_lit("Bake mesh .o3d"))) {
@@ -6951,7 +6951,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     ev.enter_sco_path_edit = true;
                     fire(panel, ev);
                     // Debug: confirmar que el evento se dispara
-                    panel.set_status("Editando paths .sco — selecciona un .sco primero si no ves la ventana");
+                    panel.set_status(omsi::ui::i18n::tr_lit("Editando paths .sco — selecciona un .sco primero si no ves la ventana"));
                 }
                 {
                     // the spawned bus's .bus: cameras, mirrors, lights, bounding box, axles - live, saved on demand
@@ -6971,7 +6971,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                         fire(panel, ev);
                     }
                     if (args.sli_bake_pick_active || args.sli_bake_ready) {
-                        ImGui::TextDisabled("SLI sel: %zu  (click 3D / Esc cancela)", args.spline_group_count);
+                        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("SLI sel: %zu  (click 3D / Esc cancela)"), args.spline_group_count);
                         if (ImGui::MenuItem(i18n::tr_lit("Bake SLI → .sco"))) {
                             EditorSidePanelState ev{};
                             ev.sli_bake_run = true;
@@ -7181,7 +7181,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                         float dist = st.shadow_distance_m > 0.f ? st.shadow_distance_m : 0.f;
                         ImGui::SetNextItemWidth(200.f);
                         ImGui::SliderFloat(i18n::tr_lit("Distancia de sombras"), &dist, 0.f, 3000.f,
-                                           dist > 0.f ? "%.0f m" : "radio visual");
+                                           dist > 0.f ? "%.0f m" : omsi::ui::i18n::tr_lit("radio visual"));
                         st.shadow_distance_m = dist;
                         vista_changed |= ImGui::IsItemDeactivatedAfterEdit();
                         if (ImGui::IsItemHovered())
@@ -7206,7 +7206,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                         ImGui::SetTooltip("%s", i18n::tr_lit("Trafico aleatorio del mapa (ailists.cfg) con la IA de openOMSI: "
                                                              "autos reales con sus scripts y animaciones, semaforos y prioridades."));
                     ImGui::SetNextItemWidth(180.f);
-                    ImGui::SliderInt("##ai_cars", &st.ai_traffic_cars, 5, 400, "%d autos");
+                    ImGui::SliderInt("##ai_cars", &st.ai_traffic_cars, 5, 400, omsi::ui::i18n::tr_lit("%d autos"));
                     tsec(i18n::tr_lit("Estacionamientos y ayudas"));
                     vista_changed |= ImGui::Checkbox(i18n::tr_lit("Car park real"), &st.parked_cars_on);
                     vista_changed |= ImGui::Checkbox(i18n::tr_lit("Show carpark"), &st.show_carpark_helpers);
@@ -7276,12 +7276,12 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     ImGui::PushStyleColor(ImGuiCol_Button, theme::rgb(theme::accent));
                     ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::crust));
                 }
-                if (ImGui::SmallButton(hid ? "Show UI editor" : "Hide UI editor")) g_hide_editor_ui = !g_hide_editor_ui;
+                if (ImGui::SmallButton(hid ? omsi::ui::i18n::tr_lit("Show UI editor") : omsi::ui::i18n::tr_lit("Hide UI editor"))) g_hide_editor_ui = !g_hide_editor_ui;
                 if (hid) ImGui::PopStyleColor(2);
                 ImGui::PopStyleVar();
                 if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("%s", hid ? "Vuelve a mostrar los paneles del editor"
-                                                : "Oculta los paneles del editor (queda solo la vista 3D y esta barra)");
+                    ImGui::SetTooltip("%s", hid ? omsi::ui::i18n::tr_lit("Vuelve a mostrar los paneles del editor")
+                                                : omsi::ui::i18n::tr_lit("Oculta los paneles del editor (queda solo la vista 3D y esta barra)"));
             }
             {
                 // map name, right aligned and muted
@@ -7348,7 +7348,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
             static std::string s_tab_sel;
             if (args.beamng_mode) {
                 if (args.bng_scene_tab)
-                    tabs.push_back({"bng_scene", "Escena", [&]() {
+                    tabs.push_back({"bng_scene", omsi::ui::i18n::tr_lit("Escena"), [&]() {
                                         if (ImGui::BeginChild("##bng_scene_scroll", ImVec2(0.f, 0.f), ImGuiChildFlags_None))
                                             args.bng_scene_tab();
                                         ImGui::EndChild();
@@ -7356,7 +7356,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 if (args.bng_roads_tab) {
                     const bool req = panel.imgui_state().bng_roads_tab_selected;
                     panel.imgui_state().bng_roads_tab_selected = false;
-                    tabs.push_back({"bng_roads", "Carreteras", [&]() {
+                    tabs.push_back({"bng_roads", omsi::ui::i18n::tr_lit("Carreteras"), [&]() {
                                         if (ImGui::BeginChild("##bng_roads_scroll", ImVec2(0.f, 0.f), ImGuiChildFlags_None))
                                             args.bng_roads_tab();
                                         ImGui::EndChild();
@@ -7364,7 +7364,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                                     -1, req});
                 }
                 if (args.bng_vegetation_tab)
-                    tabs.push_back({"bng_veg", "Vegetacion", [&]() {
+                    tabs.push_back({"bng_veg", omsi::ui::i18n::tr_lit("Vegetacion"), [&]() {
                                         if (ImGui::BeginChild("##bng_vegetation_scroll", ImVec2(0.f, 0.f), ImGuiChildFlags_None))
                                             args.bng_vegetation_tab();
                                         ImGui::EndChild();
@@ -7372,7 +7372,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 if (args.bng_terrain_tab) {
                     const bool req = panel.imgui_state().bng_terrain_tab_selected;
                     panel.imgui_state().bng_terrain_tab_selected = false;
-                    tabs.push_back({"bng_terrain", "Terreno", [&]() {
+                    tabs.push_back({"bng_terrain", omsi::ui::i18n::tr_lit("Terreno"), [&]() {
                                         if (ImGui::BeginChild("##bng_terrain_scroll", ImVec2(0.f, 0.f), ImGuiChildFlags_None))
                                             args.bng_terrain_tab();
                                         ImGui::EndChild();
@@ -7475,7 +7475,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 s_bus_tab_was = bus_on;
             }
             if (args.beamng_mode && args.bng_quality_tab)
-                tabs.push_back({"bng_quality", "Calidad", [&]() {
+                tabs.push_back({"bng_quality", omsi::ui::i18n::tr_lit("Calidad"), [&]() {
                                     if (ImGui::BeginChild("##bng_quality_scroll", ImVec2(0.f, 0.f), ImGuiChildFlags_None))
                                         args.bng_quality_tab();
                                     ImGui::EndChild();
@@ -7609,7 +7609,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.f, 5.f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
-        hud_mark("Estado");
+        hud_mark(omsi::ui::i18n::tr_lit("Estado"));
         if (ImGui::Begin(i18n::tr_lit("Estado"), nullptr,
                          ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
                              ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar |
@@ -7668,7 +7668,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
         if (sa_hud_open) {
             if (args.spline_attach_parent_id > 0)
                 ImGui::Text("Spline id=%d", args.spline_attach_parent_id);
-            ImGui::TextDisabled("%zu bloque(s)", args.spline_attach_hud.size());
+            ImGui::TextDisabled(omsi::ui::i18n::tr_lit("%zu bloque(s)"), args.spline_attach_hud.size());
             ImGui::Separator();
             {
                 for (const auto& it : args.spline_attach_hud) {
@@ -7701,7 +7701,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
             const float r = 22.f;
             dl->PathArcTo(ImVec2(c.x, c.y - 40.f), r, t * 6.f, t * 6.f + 4.4f, 32);
             dl->PathStroke(ImGui::GetColorU32(ImVec4(0.45f, 0.75f, 1.f, 1.f)), 3.f);
-            const char* title = busy.busy_title.empty() ? "Cargando" : busy.busy_title.c_str();
+            const char* title = busy.busy_title.empty() ? omsi::ui::i18n::tr_lit("Cargando") : busy.busy_title.c_str();
             const ImVec2 ts = ImGui::CalcTextSize(title);
             ImGui::SetCursorScreenPos(ImVec2(c.x - ts.x * 0.5f, c.y));
             ImGui::TextUnformatted(title);

@@ -75,7 +75,7 @@
         marquee.base_spl.clear();
         for (int i : marquee.track_obj) marquee.base_obj.push_back(edit_objects[static_cast<std::size_t>(i)]);
         for (int i : marquee.track_spl) marquee.base_spl.push_back(edit_splines[static_cast<std::size_t>(i)]);
-        panel.set_status("Marquee clone: recreado tras cambio de tile (LMB=place)");
+        panel.set_status(omsi::ui::i18n::tr_lit("Marquee clone: recreado tras cambio de tile (LMB=place)"));
         log::info("editor marquee recreated after stream obj=" + std::to_string(marquee.track_obj.size()) +
                   " spl=" + std::to_string(marquee.track_spl.size()));
     };
@@ -367,7 +367,7 @@
         if (sel_o.empty() && sel_s.empty() && !shift_sel && !additive) {
             marquee.phase = keep_armed ? MarqueePhase::Select : MarqueePhase::None;
             marquee.intent = MarqueeIntent::SelectOnly;
-            panel.set_status("Selección: nada en el área");
+            panel.set_status(omsi::ui::i18n::tr_lit("Selección: nada en el área"));
             editor_log::event("SHIFT_S_EMPTY",
                               "rect=" +
                                   std::to_string(static_cast<int>(maxx - minx)) + "x" +
@@ -440,8 +440,8 @@
             } else if (!group_sel_spl.empty()) {
                 selected_spline = group_sel_spl.front();
             }
-            panel.set_status("Grupo: " + std::to_string(group_sel_obj.size()) + " obj, " +
-                             std::to_string(group_sel_spl.size()) + " spl (G=XY Z=altura R=rotar Ctrl=90)");
+            panel.set_status(omsi::ui::i18n::tr_lit("Grupo: ") + std::to_string(group_sel_obj.size()) + " obj, " +
+                             std::to_string(group_sel_spl.size()) + omsi::ui::i18n::tr_lit(" spl (G=XY Z=altura R=rotar Ctrl=90)"));
             sel_filter_open = true;
             sel_filter_mode = 0;
             if (!shift_sel && !additive) {
@@ -466,7 +466,7 @@
             bst.busy_overlay = true;
             bst.busy_spinner = true;
             bst.busy_title = omsi::editor::kBusyLoadTitle;
-            bst.busy_detail = "Clonando Shift+D";
+            bst.busy_detail = omsi::ui::i18n::tr_lit("Clonando Shift+D");
             bst.busy_progress = 0.f;
             pump_editor_busy();
         }
@@ -503,7 +503,7 @@
             bst.busy_overlay = true;
             bst.busy_spinner = true;
             bst.busy_title = omsi::editor::kBusyLoadTitle;
-            bst.busy_detail = std::string("Clonando ") + kind + " " + std::to_string(clone_done) + "/" +
+            bst.busy_detail = std::string(omsi::ui::i18n::tr_lit("Clonando ")) + kind + " " + std::to_string(clone_done) + "/" +
                               std::to_string((std::max)(1, clone_total));
             bst.busy_progress = clone_total > 0 ? static_cast<float>(clone_done) / static_cast<float>(clone_total)
                                                 : 1.f;
@@ -545,7 +545,7 @@
             bst.busy_detail.clear();
         }
         marquee.phase = MarqueePhase::Placing;
-        panel.set_status("Marquee clone: move mouse, LMB=place, Esc=cancel");
+        panel.set_status(omsi::ui::i18n::tr_lit("Marquee clone: move mouse, LMB=place, Esc=cancel"));
     };
     auto update_marquee_placing = [&](float tx, float ty) {
         if (marquee.phase != MarqueePhase::Placing) return;
@@ -607,5 +607,5 @@
         }
         clear_marquee_box();
         marquee = {};
-        panel.set_status("Marquee cancelled");
+        panel.set_status(omsi::ui::i18n::tr_lit("Marquee cancelled"));
     };

@@ -39,7 +39,7 @@ if (bng_rt) {
         const bool f8 = glfwGetKey(window, GLFW_KEY_F8) == GLFW_PRESS;
         if (f8 && !f8_was && !panel.keyboard_captured() && !bus_drive_active) {
             camera.ground_follow = !camera.ground_follow;
-            panel.set_status(camera.ground_follow ? "BeamNG: seguir superficie ON (F8)" : "BeamNG: seguir superficie OFF (F8)");
+            panel.set_status(camera.ground_follow ? omsi::ui::i18n::tr_lit("BeamNG: seguir superficie ON (F8)") : omsi::ui::i18n::tr_lit("BeamNG: seguir superficie OFF (F8)"));
         }
         f8_was = f8;
     }
@@ -61,7 +61,7 @@ if (bng_rt) {
                 panel.set_status(fbuf);
             } else {
                 camera.reset_mouse();
-                panel.set_status("BeamNG vuelo libre OFF (F11)");
+                panel.set_status(omsi::ui::i18n::tr_lit("BeamNG vuelo libre OFF (F11)"));
             }
         }
         f11_was = f11;
@@ -822,7 +822,7 @@ if (bng_rt) {
                             panel.imgui_state().bng_roads_tab_selected = true; // open the Carreteras tab (one shot)
                             const auto& sel_rb = R.ribbons[static_cast<std::size_t>(found)];
                             const auto& so = lvl.objects[sel_rb.level_index];
-                            panel.set_status("BeamNG: carretera seleccionada " +
+                            panel.set_status(omsi::ui::i18n::tr_lit("BeamNG: carretera seleccionada ") +
                                              (so.name.empty() ? sel_rb.material : so.name));
                         }
                     }
@@ -1005,8 +1005,8 @@ if (bng_rt) {
             R.last_stream_t = now;
             const std::size_t pend = R.pool->pending();
             if (pend > 0 || !R.patch_jobs.empty())
-                panel.set_status("BeamNG: cargando " + std::to_string(pend) + " modelos, " + std::to_string(R.patch_jobs.size()) +
-                                 " parches de terreno... (" + std::to_string(R.spawned.size()) + " objetos visibles)");
+                panel.set_status(omsi::ui::i18n::tr_lit("BeamNG: cargando ") + std::to_string(pend) + omsi::ui::i18n::tr_lit(" modelos, ") + std::to_string(R.patch_jobs.size()) +
+                                 omsi::ui::i18n::tr_lit(" parches de terreno... (") + std::to_string(R.spawned.size()) + omsi::ui::i18n::tr_lit(" objetos visibles)"));
         }
     }
     // Terrain brush: input + hover ring + async rebuild of the touched patches (mod_beamng_terrain.inc.cpp).

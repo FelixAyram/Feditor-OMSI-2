@@ -5,6 +5,7 @@
 #endif
 
 #include "omsi/vfs_overlay.hpp"
+#include "ui/i18n.hpp"
 #include "omsi/utf8_win32.hpp"
 #include <cstdio>
 #include <GLFW/glfw3.h>
@@ -674,14 +675,14 @@ int main(int argc, char** argv) {
     omsi::ui::LoadingScreen boot_loading{};
     auto boot_progress = [&](float fraction, const std::string& status) {
         if (fraction >= 1.f) {
-            boot_loading.update(1.f, status.empty() ? "Listo" : status);
+            boot_loading.update(1.f, status.empty() ? omsi::ui::i18n::tr_lit("Listo") : status);
             boot_loading.close();
             return;
         }
-        boot_loading.open(L"Feditor — Cargando editor");
+        boot_loading.open(omsi::ui::i18n::tr_litw(L"Feditor — Cargando editor"));
         boot_loading.update(fraction, status);
     };
-    boot_progress(0.02f, "Iniciando…");
+    boot_progress(0.02f, omsi::ui::i18n::tr_lit("Iniciando…"));
 
     if (!selection->omsi_root.empty() && omsi::options::is_valid_omsi_root(selection->omsi_root)) {
         omsi_root = selection->omsi_root;
@@ -697,12 +698,12 @@ int main(int argc, char** argv) {
 #else
         setenv("OMSI_LOAD_TURBO", "1", 1);
 #endif
-        boot_progress(0.05f, "Modo solo visualización — sin copiar workspace…");
+        boot_progress(0.05f, omsi::ui::i18n::tr_lit("Modo solo visualización — sin copiar workspace…"));
         omsi::log::info("VIEW-ONLY: skipping ensure_editor_map_workspace (no robocopy *_actual); "
                         "mutations will be blocked. map=" +
                         map_cfg.string());
     } else {
-        boot_progress(0.05f, "Preparando workspace del mapa…");
+        boot_progress(0.05f, omsi::ui::i18n::tr_lit("Preparando workspace del mapa…"));
         if (auto ws = omsi::map::ensure_editor_map_workspace(map_cfg, boot_progress)) {
             current_ws = *ws;
             map_cfg = ws->actual_global_cfg;
@@ -725,7 +726,7 @@ int main(int argc, char** argv) {
     bool prompt_entrypoint = false;
 
     for (;;) {
-        boot_progress(0.55f, "Leyendo global.cfg…");
+        boot_progress(0.55f, omsi::ui::i18n::tr_lit("Leyendo global.cfg…"));
         const auto global = omsi::map::load_global_map(map_cfg);
         if (!global) {
             boot_loading.close();
@@ -854,7 +855,7 @@ int main(int argc, char** argv) {
             std::filesystem::create_directories(editor_cfg.screenshot_path.parent_path(), ec);
         }
 
-        boot_progress(0.62f, "Abriendo ventana del editor…");
+        boot_progress(0.62f, omsi::ui::i18n::tr_lit("Abriendo ventana del editor…"));
         const int rc = omsi::app::run_map_editor_app(std::move(editor_cfg), std::move(world));
         boot_loading.close();
         if (rc == 101 && tile_stream.active) {
@@ -865,7 +866,7 @@ int main(int argc, char** argv) {
             restore_radius = tile_stream.keep_radius;
             restore_theta = tile_stream.keep_theta;
             restore_phi = tile_stream.keep_phi;
-            boot_progress(0.2f, "Recargando tiles (stream)…");
+            boot_progress(0.2f, omsi::ui::i18n::tr_lit("Recargando tiles (stream)…"));
             omsi::log::info("streaming tiles around (" + std::to_string(stream_focus.position.x) + "," +
                             std::to_string(stream_focus.position.y) + ")");
             continue;
@@ -875,11 +876,11 @@ int main(int argc, char** argv) {
             !sa_entry_hop_test && (ctrl_s_saved || had_map_edits)) {
             const int ans =
                 MessageBoxW(nullptr,
-                            L"¿Conservar la carpeta *_actual?\n\n"
+                            omsi::ui::i18n::tr_litw(L"¿Conservar la carpeta *_actual?\n\n"
                             L"Ctrl+S ya escribió los .map en *_actual (y en el original o en «… cambios» si lo elegiste).\n\n"
                             L"Sí = dejar *_actual y poner el nombre «… - edit» en global.cfg\n"
-                            L"No = borrar *_actual (se pierden los .map de esa carpeta; no borra el original ni «… cambios»)",
-                            L"Feditor — Salir del editor",
+                            L"No = borrar *_actual (se pierden los .map de esa carpeta; no borra el original ni «… cambios»)"),
+                            omsi::ui::i18n::tr_litw(L"Feditor — Salir del editor"),
                             MB_YESNO | MB_ICONQUESTION | MB_TOPMOST |
                                 (ctrl_s_saved ? MB_DEFBUTTON1 : MB_DEFBUTTON2));
             if (ans == IDYES) omsi::map::commit_editor_workspace(*current_ws);
@@ -897,14 +898,14 @@ int main(int argc, char** argv) {
             prompt_entrypoint = false; // launcher already chose entrypoint
             current_ws.reset();
             if (view_only) {
-                boot_progress(0.05f, "Modo solo visualización — sin copiar workspace…");
+                boot_progress(0.05f, omsi::ui::i18n::tr_lit("Modo solo visualización — sin copiar workspace…"));
                 omsi::log::info("VIEW-ONLY switch: no robocopy, map=" + map_cfg.string());
             } else if (omsi::vfs::under_root(map_cfg)) {
                 // co-op guest: the host's version lives in RAM, nothing is copied or linked on disk
-                boot_progress(0.05f, "Version del anfitrion en RAM…");
+                boot_progress(0.05f, omsi::ui::i18n::tr_lit("Version del anfitrion en RAM…"));
                 omsi::log::info("coop RAM switch: no workspace, map=" + omsi::path_text(map_cfg));
             } else {
-                boot_progress(0.05f, "Preparando workspace del mapa…");
+                boot_progress(0.05f, omsi::ui::i18n::tr_lit("Preparando workspace del mapa…"));
                 if (auto ws = omsi::map::ensure_editor_map_workspace(map_cfg, boot_progress)) {
                     current_ws = *ws;
                     map_cfg = ws->actual_global_cfg;

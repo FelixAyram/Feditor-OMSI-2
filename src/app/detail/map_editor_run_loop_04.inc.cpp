@@ -55,7 +55,7 @@
                                 sync_object_gpu(child);
                                 persist_editor_xy(child.position.x, child.position.y);
                                 show_object_at(static_cast<std::size_t>(selected_object));
-                                panel.set_status("Attached " + std::to_string(child.id) + " → " +
+                                panel.set_status(omsi::ui::i18n::tr_lit("Attached ") + std::to_string(child.id) + " → " +
                                                  std::to_string(parent.id) + " [attachObj]");
                             }
                             picking_varparent = false;
@@ -63,19 +63,19 @@
                             edit_mode = EditMode::None;
                         } else {
                             panel.set_status(picking_varparent
-                                                 ? "Parent to: click otro objeto (Esc cancela)"
-                                                 : "Attach obj: click el padre (Esc cancela)");
+                                                 ? omsi::ui::i18n::tr_lit("Parent to: click otro objeto (Esc cancela)")
+                                                 : omsi::ui::i18n::tr_lit("Attach obj: click el padre (Esc cancela)"));
                         }
                     } else { // AttachPickSpline
                         const int spl = pick_spline_index(px, py, fw, fh, wvp_sc);
                         if (spl < 0) {
-                            panel.set_status("Attach spline: click una spline visible (Esc cancela)");
+                            panel.set_status(omsi::ui::i18n::tr_lit("Attach spline: click una spline visible (Esc cancela)"));
                         } else {
                             push_undo("attach_to_spline");
                             if (!bind_selected_object_to_spline(spl)) {
                                 pop_undo("attach_bind_failed");
                                 panel.set_status(
-                                    "Attach spline: no se pudo bindear (¿mismo tile / índice?) — reintentá o Esc");
+                                    omsi::ui::i18n::tr_lit("Attach spline: no se pudo bindear (¿mismo tile / índice?) — reintentá o Esc"));
                             } else {
                                 refresh_editor_lists();
                                 const auto& sref = edit_splines[static_cast<std::size_t>(spl)];
@@ -105,13 +105,13 @@
                                     }
                                     panel.set_status(
                                         "Attach spline id=" + std::to_string(sref.id) +
-                                        " — mové sobre la .sli (along 0…" +
+                                        omsi::ui::i18n::tr_lit(" — mové sobre la .sli (along 0…") +
                                         std::to_string(static_cast<int>(sref.length + 0.5f)) +
-                                        " m) · LMB=asentar Esc=cancel (G no cancela)");
+                                        omsi::ui::i18n::tr_lit(" m) · LMB=asentar Esc=cancel (G no cancela)"));
                                 } else {
                                     edit_mode = EditMode::None;
                                     grab_suppress_g_cancel = false;
-                                    panel.set_status("Attached to spline id=" + std::to_string(sref.id) +
+                                    panel.set_status(omsi::ui::i18n::tr_lit("Attached to spline id=") + std::to_string(sref.id) +
                                                      " [splineAttachement]");
                                 }
                             }
@@ -126,7 +126,7 @@
                         clear_marquee_box();
                         marquee.dragging = false;
                         marquee.phase = MarqueePhase::None;
-                        panel.set_status("Marquee: cancelado (cambio de tile)");
+                        panel.set_status(omsi::ui::i18n::tr_lit("Marquee: cancelado (cambio de tile)"));
                     } else if (sel_shape == SelShapeMode::Circle) {
                         // Circle already painted frame-a-frame; keep mode armed until Pick simple.
                         clear_marquee_box();
@@ -135,9 +135,9 @@
                         sel_circle_brush_upto = 0;
                         marquee.phase = MarqueePhase::Select;
                         marquee.intent = MarqueeIntent::SelectOnly;
-                        panel.set_status("Círculo: grupo " + std::to_string(group_sel_obj.size()) + " obj / " +
+                        panel.set_status(omsi::ui::i18n::tr_lit("Círculo: grupo ") + std::to_string(group_sel_obj.size()) + " obj / " +
                                          std::to_string(group_sel_spl.size()) +
-                                         " spl (seguí pintando o Pick simple)");
+                                         omsi::ui::i18n::tr_lit(" spl (seguí pintando o Pick simple)"));
                     } else {
                         const float aspect_m = (fw > 0.f && fh > 0.f) ? fw / fh : 16.f / 9.f;
                         float wvp_m[16]{};
@@ -153,7 +153,7 @@
                         auto& bst = panel.imgui_state();
                         bst.busy_overlay = true;
                         bst.busy_spinner = true;
-                        bst.busy_title = "Colocando";
+                        bst.busy_title = omsi::ui::i18n::tr_lit("Colocando");
                         bst.busy_detail = std::string(kind) + " " + std::to_string(place_done) + "/" +
                                           std::to_string((std::max)(1, place_total));
                         bst.busy_progress =
@@ -165,8 +165,8 @@
                         auto& bst = panel.imgui_state();
                         bst.busy_overlay = true;
                         bst.busy_spinner = true;
-                        bst.busy_title = "Colocando";
-                        bst.busy_detail = "escribiendo tiles";
+                        bst.busy_title = omsi::ui::i18n::tr_lit("Colocando");
+                        bst.busy_detail = omsi::ui::i18n::tr_lit("escribiendo tiles");
                         bst.busy_progress = 0.f;
                         pump_editor_busy();
                     }
@@ -228,7 +228,7 @@
                     if (selected_spline >= 0)
                         show_spline_at(static_cast<std::size_t>(selected_spline));
                     marquee = {};
-                    panel.set_status("Colocado — selección conservada");
+                    panel.set_status(omsi::ui::i18n::tr_lit("Colocado — selección conservada"));
                     log::info("editor marquee/paste placed (selection kept)");
                 } else if (marquee.phase == MarqueePhase::None && ddx * ddx + ddy * ddy < 36.f) {
                     const float aspect_sc =
@@ -256,18 +256,18 @@
                                 grad_edit_base = grad_edit_is_start ? s.start_grad : s.end_grad;
                                 grab_height_my0 = static_cast<float>(lmb_down_y);
                                 edit_mode = EditMode::EditSplineGrad;
-                                panel.set_status(std::string("Gradiente ") +
-                                                 (grad_edit_is_start ? "inicio" : "fin") +
-                                                 ": mové mouse (Y), LMB=confirma");
+                                panel.set_status(std::string(omsi::ui::i18n::tr_lit("Gradiente ")) +
+                                                 (grad_edit_is_start ? omsi::ui::i18n::tr_lit("inicio") : omsi::ui::i18n::tr_lit("fin")) +
+                                                 omsi::ui::i18n::tr_lit(": mové mouse (Y), LMB=confirma"));
                                 log::info("editor edit gradient " +
                                           std::string(grad_edit_is_start ? "start" : "end") +
                                           " id=" + std::to_string(s.id));
                             } else {
-                                panel.set_status("G gradiente: flecha sin spline");
+                                panel.set_status(omsi::ui::i18n::tr_lit("G gradiente: flecha sin spline"));
                                 edit_mode = EditMode::None;
                             }
                         } else {
-                            panel.set_status("G gradiente: click una flecha de extremo");
+                            panel.set_status(omsi::ui::i18n::tr_lit("G gradiente: click una flecha de extremo"));
                         }
                     } else if (edit_mode == EditMode::CompleteSpline && selected_spline >= 0 &&
                                static_cast<std::size_t>(selected_spline) < edit_splines.size()) {
@@ -283,8 +283,8 @@
                                 const float dist = std::sqrt(dx * dx + dy * dy);
                                 const float max_r = panel.spline_max_radius();
                                 if (dist < 0.5f || dist > max_r) {
-                                    panel.set_status("Complete: distance " + std::to_string(dist) +
-                                                     " outside max radius");
+                                    panel.set_status(omsi::ui::i18n::tr_lit("Complete: distance ") + std::to_string(dist) +
+                                                     omsi::ui::i18n::tr_lit(" outside max radius"));
                                 } else {
                                     map::SplineInst ns = src;
                                     push_undo("complete_spline");
@@ -312,7 +312,7 @@
                                     upsert_transient_spline(edit_splines.back());
                                     persist_editor_xy(src.position.x, src.position.y);
                                     refresh_editor_lists();
-                                    panel.set_status("Complete → spline id=" + std::to_string(ns.id));
+                                    panel.set_status(omsi::ui::i18n::tr_lit("Complete → spline id=") + std::to_string(ns.id));
                                 }
                             }
                         }
@@ -424,7 +424,7 @@
                             clear_trim_preview();
                             grabbing = false;
                             edit_mode = EditMode::None;
-                            panel.set_status("Split (Ctrl+R)…");
+                            panel.set_status(omsi::ui::i18n::tr_lit("Split (Ctrl+R)…"));
                         } else if (edit_mode == EditMode::NewScoFollow) {
                             // Already spawned on N — commit pose to map_actual.
                             if (selected_object >= 0 &&
@@ -454,7 +454,7 @@
                             upsert_transient_spline(s);
                             persist_editor_xy(s.position.x, s.position.y);
                             show_spline_at(static_cast<std::size_t>(selected_spline));
-                            panel.set_status(std::string("Gradiente ") +
+                            panel.set_status(std::string(omsi::ui::i18n::tr_lit("Gradiente ")) +
                                              (grad_edit_is_start ? "inicio=" : "fin=") +
                                              std::to_string(grad_edit_is_start ? s.start_grad : s.end_grad) +
                                              "%");
@@ -477,10 +477,10 @@
                             shift_s_move_clear();
                             const std::size_t placed_n = items.size();
                             if (!begin_group_settle(std::move(items), need_remesh)) {
-                                panel.set_status("Grupo: espera a que termine el guardado anterior");
+                                panel.set_status(omsi::ui::i18n::tr_lit("Grupo: espera a que termine el guardado anterior"));
                             } else {
-                                panel.set_status("Grupo en cola async " + std::to_string(placed_n) +
-                                                 " (se asienta en vivo, UI libre)");
+                                panel.set_status(omsi::ui::i18n::tr_lit("Grupo en cola async ") + std::to_string(placed_n) +
+                                                 omsi::ui::i18n::tr_lit(" (se asienta en vivo, UI libre)"));
                             }
                             editor_log::event("LMB_PLACE", "confirm shift_s XY | " + session_state());
                             edit_mode = EditMode::None;
@@ -505,10 +505,10 @@
                             }
                             const std::size_t placed_n = items.size();
                             if (!begin_group_settle(std::move(items), need_remesh)) {
-                                panel.set_status("Grupo: espera a que termine el guardado anterior");
+                                panel.set_status(omsi::ui::i18n::tr_lit("Grupo: espera a que termine el guardado anterior"));
                             } else {
-                                panel.set_status("Grupo en cola async " + std::to_string(placed_n) +
-                                                 " (se asienta en vivo, UI libre)");
+                                panel.set_status(omsi::ui::i18n::tr_lit("Grupo en cola async ") + std::to_string(placed_n) +
+                                                 omsi::ui::i18n::tr_lit(" (se asienta en vivo, UI libre)"));
                             }
                             editor_log::event("LMB_PLACE", "confirm group grab | " + session_state());
                             xform_soa.write_back(edit_objects);
@@ -576,7 +576,7 @@
                                 selected_spline = -1;
                                 selected_object = -1;
                                 panel.set_selection_text("(none)");
-                                panel.set_status("Grupo deseleccionado");
+                                panel.set_status(omsi::ui::i18n::tr_lit("Grupo deseleccionado"));
                                 editor_log::event("SHIFT_S_CLEAR", session_state());
                                 shift_s_move_clear();
                                 group_rotate_active = false;
@@ -615,8 +615,8 @@
                                 new_grab_lock_xy = false;
                                 r_tap = 0;
                                 g_tap = 0;
-                                panel.set_status(snap90 ? "Rotacion 90 confirmada (LMB)"
-                                                          : "Rotacion confirmada (LMB)");
+                                panel.set_status(snap90 ? omsi::ui::i18n::tr_lit("Rotacion 90 confirmada (LMB)")
+                                                          : omsi::ui::i18n::tr_lit("Rotacion confirmada (LMB)"));
                                 if (selected_object >= 0 &&
                                     static_cast<std::size_t>(selected_object) < edit_objects.size()) {
                                     const auto& o = edit_objects[static_cast<std::size_t>(selected_object)];
@@ -657,7 +657,7 @@
                                 selected_spline = -1;
                                 selected_object = -1;
                                 panel.set_selection_text("(none)");
-                                panel.set_status("Grupo deseleccionado");
+                                panel.set_status(omsi::ui::i18n::tr_lit("Grupo deseleccionado"));
                                 editor_log::event("SHIFT_S_CLEAR", session_state());
                                 shift_s_move_clear();
                                 group_rotate_active = false;
@@ -692,9 +692,9 @@
                                     }
                                     shift_s_move_clear();
                                     if (!begin_group_settle(std::move(items), need_remesh))
-                                        panel.set_status("Grupo: espera a que termine el guardado anterior");
+                                        panel.set_status(omsi::ui::i18n::tr_lit("Grupo: espera a que termine el guardado anterior"));
                                     else
-                                        panel.set_status("Altura confirmada (Shift+S grupo)");
+                                        panel.set_status(omsi::ui::i18n::tr_lit("Altura confirmada (Shift+S grupo)"));
                                 } else if (group_grab_active) {
                                     std::vector<GroupSettleItem> items;
                                     items.reserve(group_grab_index.size());
@@ -713,9 +713,9 @@
                                         items.push_back(it);
                                     }
                                     if (!begin_group_settle(std::move(items), need_remesh))
-                                        panel.set_status("Grupo: espera a que termine el guardado anterior");
+                                        panel.set_status(omsi::ui::i18n::tr_lit("Grupo: espera a que termine el guardado anterior"));
                                     else
-                                        panel.set_status("Altura confirmada (grupo)");
+                                        panel.set_status(omsi::ui::i18n::tr_lit("Altura confirmada (grupo)"));
                                 } else if (selected_object >= 0 &&
                                            static_cast<std::size_t>(selected_object) < edit_objects.size()) {
                                     sync_object_gpu(edit_objects[static_cast<std::size_t>(selected_object)]);
@@ -723,7 +723,7 @@
                                         edit_objects[static_cast<std::size_t>(selected_object)].position.x,
                                         edit_objects[static_cast<std::size_t>(selected_object)].position.y);
                                     show_object_at(static_cast<std::size_t>(selected_object));
-                                    panel.set_status("Altura confirmada (LMB)");
+                                    panel.set_status(omsi::ui::i18n::tr_lit("Altura confirmada (LMB)"));
                                 } else if (selected_spline >= 0 &&
                                            static_cast<std::size_t>(selected_spline) < edit_splines.size()) {
                                     auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
@@ -736,7 +736,7 @@
                                     grab_mesh_oz = s.position.z;
                                     persist_editor_xy(s.position.x, s.position.y);
                                     show_spline_at(static_cast<std::size_t>(selected_spline));
-                                    panel.set_status("Altura confirmada (LMB)");
+                                    panel.set_status(omsi::ui::i18n::tr_lit("Altura confirmada (LMB)"));
                                 }
                                 editor_log::event("LMB_PLACE", "confirm grab height | " + session_state());
                                 edit_mode = EditMode::None;
@@ -779,10 +779,10 @@
                             }
                             const std::size_t placed_n = items.size();
                             if (!begin_group_settle(std::move(items), need_remesh)) {
-                                panel.set_status("Grupo: espera a que termine el guardado anterior");
+                                panel.set_status(omsi::ui::i18n::tr_lit("Grupo: espera a que termine el guardado anterior"));
                             } else {
-                                panel.set_status("Grupo en cola async " + std::to_string(placed_n) +
-                                                 " (se asienta en vivo, UI libre)");
+                                panel.set_status(omsi::ui::i18n::tr_lit("Grupo en cola async ") + std::to_string(placed_n) +
+                                                 omsi::ui::i18n::tr_lit(" (se asienta en vivo, UI libre)"));
                             }
                         } else if (selected_object >= 0 &&
                                    static_cast<std::size_t>(selected_object) < edit_objects.size()) {
@@ -937,7 +937,7 @@
                             if (attach_slide_armed) {
                                 attach_slide_armed = false; // first click only arms the slide; the next one places
                                 panel.set_status(
-                                    "Attach spline: deslizá sobre la .sli · LMB=asentar Esc=cancel");
+                                    omsi::ui::i18n::tr_lit("Attach spline: deslizá sobre la .sli · LMB=asentar Esc=cancel"));
                             } else {
                             editor_log::event("LMB_PLACE", "confirm edit_mode was active | " + session_state());
                             if (selected_object >= 0 &&
@@ -1052,22 +1052,22 @@
                                                 tile_i = man.data.busstops[static_cast<std::size_t>(bidx)].tile_index;
                                             }
                                             if (man.selected_trip < 0) {
-                                                panel.set_status("TT Add Station: crea/selecciona un trip");
+                                                panel.set_status(omsi::ui::i18n::tr_lit("TT Add Station: crea/selecciona un trip"));
                                             } else if (man.add_trip_busstop(man.selected_trip, oid, bname, tile_i,
                                                                             man.selected_track_entry,
                                                                             man.selected_trip_station + 1)) {
                                                 panel.set_status("TT +station id=" + std::to_string(oid) +
                                                                  (bname.empty() ? "" : " " + bname));
                                             } else {
-                                                panel.set_status("TT Add Station: elegí antes la track entry de esta parada");
+                                                panel.set_status(omsi::ui::i18n::tr_lit("TT Add Station: elegí antes la track entry de esta parada"));
                                             }
                                         } else if (ev.tool == ui::EditorTool::TracksTrips && g_omsi_tt_mode == 2) {
                                             omsi::tt::ui::global_ui().show_station_timetable(man, oid);
-                                            panel.set_status("Timetable of station " + std::to_string(oid));
+                                            panel.set_status(omsi::ui::i18n::tr_lit("Timetable of station ") + std::to_string(oid));
                                         } else if (ev.tool == ui::EditorTool::StationLinks) {
                                             if (man.selected_stnlink < 0) man.add_stnlink();
                                             man.set_stnlink_busstop(man.selected_stnlink, oid, g_omsi_sl_mode == 0);
-                                            panel.set_status(std::string("SL Set ") + (g_omsi_sl_mode == 0 ? "Start" : "End") +
+                                            panel.set_status(std::string("SL Set ") + (g_omsi_sl_mode == 0 ? omsi::ui::i18n::tr_lit("Start") : omsi::ui::i18n::tr_lit("End")) +
                                                              " id=" + std::to_string(oid));
                                         }
                                         sco_path_click = true;
@@ -1158,10 +1158,10 @@
                                             traffic_anchor_rail = rail_tt;
                                             traffic_chain_rails.clear();
                                             panel.set_status("TT +" + std::to_string(added) + " track entr" +
-                                                             (added == 1 ? "y" : "ies") + " (Ctrl = completar ruta)");
+                                                             (added == 1 ? "y" : "ies") + omsi::ui::i18n::tr_lit(" (Ctrl = completar ruta)"));
                                             sco_path_click = true;
                                         } else {
-                                            panel.set_status("TT Add Trackentry: crea/selecciona un track");
+                                            panel.set_status(omsi::ui::i18n::tr_lit("TT Add Trackentry: crea/selecciona un track"));
                                         }
                                     }
                                     if (g_omsi_sl_mode == 2 && panel.current_tool() == ui::EditorTool::StationLinks) {
@@ -1175,7 +1175,7 @@
                                         pick.length = 0.f;
                                         if (man.add_stnlink_entry(man.selected_stnlink, man.selected_stnlink_entry, pick)) {
                                             panel.set_status("SL +segment id=" + std::to_string(pick.owner_id) +
-                                                             " (memoria)");
+                                                             omsi::ui::i18n::tr_lit(" (memoria)"));
                                             sco_path_click = true;
                                         }
                                     }
@@ -1296,7 +1296,7 @@
                                             break;
                                         }
                                     }
-                                    panel.set_status("Path autofill: click destination path endpoint (src id=" +
+                                    panel.set_status(omsi::ui::i18n::tr_lit("Path autofill: click destination path endpoint (src id=") +
                                                      std::to_string(pick.owner_id) + ")");
                                 } else if (autofill_path_a.from_object && sco_path_edit.active) {
                                     // .sco: the new path ends where the user clicked (endpoint or ground), no
@@ -1311,7 +1311,7 @@
                                 SetFocus(glfw_hwnd);
                                 autofill_click_consumed = true;
                             } else if (sco_path_edit.active) {
-                                panel.set_status("AA: clic en el extremo de un path (la bolita rosa aparece al acercar el mouse)");
+                                panel.set_status(omsi::ui::i18n::tr_lit("AA: clic en el extremo de un path (la bolita rosa aparece al acercar el mouse)"));
                                 autofill_click_consumed = true;
                             } else {
                                 // Click vacío / fuera de path → cancelar AA y seguir a selección normal.
@@ -1319,7 +1319,7 @@
                                 autofill_path_stage = 0;
                                 autofill_path_a = {};
                                 autofill_path_b = {};
-                                panel.set_status("Path autofill cancelado (click vacío)");
+                                panel.set_status(omsi::ui::i18n::tr_lit("Path autofill cancelado (click vacío)"));
                                 log::info("editor path autofill cancelled (empty click)");
                             }
                         }
@@ -1339,7 +1339,7 @@
                                 // Click vacío u otra zona → cancelar A y permitir seleccionar otra spline.
                                 autofill_spline_ends = false;
                                 panel.set_autofill(false);
-                                panel.set_status("Autofill cancelado (click vacío)");
+                                panel.set_status(omsi::ui::i18n::tr_lit("Autofill cancelado (click vacío)"));
                                 log::info("editor spline autofill cancelled (empty click)");
                             }
                         }
@@ -1357,7 +1357,7 @@
                                 selected_object = -1;
                                 if (paint_path_rail_fast(rail)) {
                                     paint_drag_last_rail = rail;
-                                    panel.set_status("Painted path " + std::to_string(
+                                    panel.set_status(omsi::ui::i18n::tr_lit("Painted path ") + std::to_string(
                                         path_rails[static_cast<std::size_t>(rail)].path_index));
                                 }
                             }
@@ -1395,7 +1395,7 @@
                                 sticky_sli_path = edit_splines[static_cast<std::size_t>(best)].sli_path;
                                 panel.remember_catalog_path(sticky_sli_path);
                                 show_spline_at(static_cast<std::size_t>(best));
-                                panel.set_status("Grupo: " + std::to_string(group_sel_obj.size()) + " obj, " +
+                                panel.set_status(omsi::ui::i18n::tr_lit("Grupo: ") + std::to_string(group_sel_obj.size()) + " obj, " +
                                                  std::to_string(group_sel_spl.size()) +
                                                  (multi_only ? " spl (multi+)" : " spl (Ctrl/Shift+click)"));
                             } else if (!add_to_group && (!group_sel_obj.empty() || !group_sel_spl.empty())) {
@@ -1407,13 +1407,13 @@
                                     selected_spline = -1;
                                     selected_object = -1;
                                     panel.set_selection_text("(none)");
-                                    panel.set_status("Grupo deseleccionado");
+                                    panel.set_status(omsi::ui::i18n::tr_lit("Grupo deseleccionado"));
                                     editor_log::event("SHIFT_S_CLEAR", session_state());
                                 } else {
-                                    panel.set_status("Grupo activo (" +
+                                    panel.set_status(omsi::ui::i18n::tr_lit("Grupo activo (") +
                                                      std::to_string(group_sel_obj.size()) + "+" +
                                                      std::to_string(group_sel_spl.size()) +
-                                                     "): click vacio/Esc=soltar, G=mover");
+                                                     omsi::ui::i18n::tr_lit("): click vacio/Esc=soltar, G=mover"));
                                 }
                             } else if (add_to_group && best < 0) {
                                 // Multi-select / Ctrl+Shift+click: empty click keeps the group.
@@ -1431,7 +1431,7 @@
                                     selected_object = -1;
                                     if (!sticky_sli_path.empty()) {
                                         panel.remember_catalog_path(sticky_sli_path);
-                                        panel.set_selection_text("Plantilla: " +
+                                        panel.set_selection_text(omsi::ui::i18n::tr_lit("Plantilla: ") +
                                                                  sticky_sli_path.filename().string() +
                                                                  " (N=nuevo)");
                                     } else {
@@ -1498,7 +1498,7 @@
                                                 entry_chunks[static_cast<std::size_t>(best_ep)].ep_index)];
                                         panel.set_selection_text("entrypoint id=" + std::to_string(ep.id) + " " +
                                                                  ep.name);
-                                        panel.set_status("Entrypoint seleccionado — G=mover");
+                                        panel.set_status(omsi::ui::i18n::tr_lit("Entrypoint seleccionado — G=mover"));
                                         SetFocus(glfw_hwnd);
                                         continue;
                                 }
@@ -1516,7 +1516,7 @@
                             if (sel_click) {
                                 if (best < 0 && ai_pick_won) {
                                     ai_selected_id = ai_pick_id;
-                                    panel.set_status("Auto IA seleccionado: Supr = borrar, ventana Auto IA = detalles");
+                                    panel.set_status(omsi::ui::i18n::tr_lit("Auto IA seleccionado: Supr = borrar, ventana Auto IA = detalles"));
                                 } else {
                                     ai_selected_id = 0;
                                 }
@@ -1549,7 +1549,7 @@
                                     select_spline_attachment_entry(*ei);
                                 else
                                     show_object_at(static_cast<std::size_t>(best));
-                                panel.set_status("Grupo: " + std::to_string(group_sel_obj.size()) + " obj, " +
+                                panel.set_status(omsi::ui::i18n::tr_lit("Grupo: ") + std::to_string(group_sel_obj.size()) + " obj, " +
                                                  std::to_string(group_sel_spl.size()) +
                                                  (multi_only ? " spl (multi+)" : " spl (Ctrl+click)"));
                             } else if (add_to_group && best < 0) {
@@ -1563,13 +1563,13 @@
                                     selected_object = -1;
                                     selected_spline = -1;
                                     panel.set_selection_text("(none)");
-                                    panel.set_status("Grupo deseleccionado");
+                                    panel.set_status(omsi::ui::i18n::tr_lit("Grupo deseleccionado"));
                                     editor_log::event("SHIFT_S_CLEAR", session_state());
                                 } else {
-                                    panel.set_status("Grupo activo (" +
+                                    panel.set_status(omsi::ui::i18n::tr_lit("Grupo activo (") +
                                                      std::to_string(group_sel_obj.size()) + "+" +
                                                      std::to_string(group_sel_spl.size()) +
-                                                     "): click vacio/Esc=soltar, G=mover");
+                                                     omsi::ui::i18n::tr_lit("): click vacio/Esc=soltar, G=mover"));
                                 }
                             } else {
                                 if (best >= 0) {
@@ -1613,22 +1613,22 @@
                                             if (man.add_trip_busstop(man.selected_trip, oid, bname, tile_i,
                                                                      man.selected_track_entry)) {
                                                 panel.set_tt_from_man();
-                                                panel.set_status("TT +station id=" + std::to_string(oid) + " (memoria)");
+                                                panel.set_status("TT +station id=" + std::to_string(oid) + omsi::ui::i18n::tr_lit(" (memoria)"));
                                             }
                                             else
-                                                panel.set_status("TT Add Station: crea/selecciona un trip");
+                                                panel.set_status(omsi::ui::i18n::tr_lit("TT Add Station: crea/selecciona un trip"));
                                         }
                                         if (panel.current_tool() == ui::EditorTool::StationLinks &&
                                             (g_omsi_sl_mode == 0 || g_omsi_sl_mode == 1)) {
                                             if (man.selected_stnlink < 0) man.add_stnlink();
                                             man.set_stnlink_busstop(man.selected_stnlink, oid, g_omsi_sl_mode == 0);
                                             panel.set_status(std::string("SL Set ") +
-                                                             (g_omsi_sl_mode == 0 ? "Start" : "End") +
-                                                             " id=" + std::to_string(oid) + " (memoria)");
+                                                             (g_omsi_sl_mode == 0 ? omsi::ui::i18n::tr_lit("Start") : omsi::ui::i18n::tr_lit("End")) +
+                                                             " id=" + std::to_string(oid) + omsi::ui::i18n::tr_lit(" (memoria)"));
                                         }
                                         if (g_omsi_tt_mode == 2) {
                                             omsi::tt::ui::global_ui().show_station_timetable(man, oid);
-                                            panel.set_status("Timetable of station " + std::to_string(oid));
+                                            panel.set_status(omsi::ui::i18n::tr_lit("Timetable of station ") + std::to_string(oid));
                                         }
                                     }
                                 } else {
@@ -1636,7 +1636,7 @@
                                     selected_spline = -1;
                                     if (!sticky_sco_path.empty()) {
                                         panel.remember_catalog_path(sticky_sco_path);
-                                        panel.set_selection_text("Plantilla: " +
+                                        panel.set_selection_text(omsi::ui::i18n::tr_lit("Plantilla: ") +
                                                                  sticky_sco_path.filename().string() +
                                                                  " (N=nuevo)");
                                     } else {
@@ -1654,7 +1654,7 @@
                             selected_object = -1;
                             selected_spline = -1;
                             panel.set_selection_text("(none)");
-                            panel.set_status("Grupo deseleccionado");
+                            panel.set_status(omsi::ui::i18n::tr_lit("Grupo deseleccionado"));
                             editor_log::event("SHIFT_S_CLEAR", session_state());
                         }
                         }
@@ -2353,7 +2353,7 @@
                                         pr.from_object ? ".sco" : ".sli", pr.owner_id);
                             ImGui::Separator();
                             if (!rules) {
-                                ImGui::TextDisabled("(sin rules)");
+                                ImGui::TextDisabled(omsi::ui::i18n::tr_lit("(sin rules)"));
                             } else {
                                 // Collect indices for this path_index only
                                 std::vector<std::size_t> idxs;
@@ -2502,7 +2502,7 @@
                                     }
                                 }
                             }
-                            ImGui::TextDisabled("Alt+click = seleccionar | Shift = borrar brush");
+                            ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Alt+click = seleccionar | Shift = borrar brush"));
                         }
                         ImGui::End();
                     }
@@ -2956,7 +2956,7 @@
             if (save_job_active) {
                 bst.busy_overlay = true;
                 bst.busy_spinner = true;
-                bst.busy_title = "Guardando mapa";
+                bst.busy_title = omsi::ui::i18n::tr_lit("Guardando mapa");
                 bst.busy_detail = "Tile " + std::to_string(save_job_i) + "/" + std::to_string(save_job_n);
                 bst.busy_progress = (save_job_n > 0)
                                         ? static_cast<float>(save_job_i) / static_cast<float>(save_job_n)
@@ -2964,16 +2964,16 @@
             } else if (stream_busy()) {
                 bst.busy_overlay = true;
                 bst.busy_spinner = true;
-                bst.busy_title = "Cargando tiles";
+                bst.busy_title = omsi::ui::i18n::tr_lit("Cargando tiles");
                 bst.busy_detail = stream_status;
                 bst.busy_progress = stream_progress_frac;
             } else if (sa_spawn_active && !sa_spawn_queue.empty()) {
                 bst.busy_overlay = true;
                 bst.busy_spinner = true;
-                bst.busy_title = "Cargando attachments";
+                bst.busy_title = omsi::ui::i18n::tr_lit("Cargando attachments");
                 {
                     const std::size_t ei = sa_spawn_queue.front();
-                    std::string detail = "Pendientes: " + std::to_string(sa_spawn_queue.size());
+                    std::string detail = omsi::ui::i18n::tr_lit("Pendientes: ") + std::to_string(sa_spawn_queue.size());
                     if (ei < edit_spline_attachments.size()) {
                         const auto& e = edit_spline_attachments[ei];
                         std::string map_name =
@@ -3365,7 +3365,7 @@
                             group_sel_obj_ids.clear();
                             if (edit_mode == EditMode::PickSplineGrad) {
                                 edit_mode = EditMode::None;
-                                panel.set_status("Nodo seleccionado — G=mover");
+                                panel.set_status(omsi::ui::i18n::tr_lit("Nodo seleccionado — G=mover"));
                             }
                             node_click_suppress_body_pick = true;
                             if (hh.partner_id != 0) {
@@ -3385,7 +3385,7 @@
                         } else {
                             // Middle node (GradCircle): select the node only, never re-pick the body.
                             node_click_suppress_body_pick = true;
-                            panel.set_status("Nodo medio seleccionado - G=panza/gradientes");
+                            panel.set_status(omsi::ui::i18n::tr_lit("Nodo medio seleccionado - G=panza/gradientes"));
                         }
                     } else if (handle_click_ok && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
                                hit < 0 && !ImGui::GetIO().WantCaptureMouse) {
@@ -3534,8 +3534,8 @@
                     const bool f8 = glfwGetKey(window, GLFW_KEY_F8) == GLFW_PRESS;
                     if (f8 && !s_f8_was && !bng_rt && !panel.keyboard_captured() && !gio.WantTextInput) {
                         gst.xyz_gizmo_local = !gst.xyz_gizmo_local;
-                        panel.set_status(gst.xyz_gizmo_local ? "Flechas XYZ: ejes locales (rotacion del objeto)  F8"
-                                                             : "Flechas XYZ: ejes del mundo  F8");
+                        panel.set_status(gst.xyz_gizmo_local ? omsi::ui::i18n::tr_lit("Flechas XYZ: ejes locales (rotacion del objeto)  F8")
+                                                             : omsi::ui::i18n::tr_lit("Flechas XYZ: ejes del mundo  F8"));
                         ui::EditorSidePanelState e{};
                         e.save_ui_settings = true;
                         panel.imgui_merge_pending(e);
@@ -3551,7 +3551,7 @@
                     if (sr && !s_sr_was && edit_mode != EditMode::Mesh && !panel.keyboard_captured() && !gio.WantTextInput &&
                         gst.xyz_gizmo) {
                         gz_rot_mode = !gz_rot_mode;
-                        panel.set_status(gz_rot_mode ? "Gizmo: anillos de rotacion (Shift+R)" : "Gizmo: flechas XYZ (Shift+R)");
+                        panel.set_status(gz_rot_mode ? omsi::ui::i18n::tr_lit("Gizmo: anillos de rotacion (Shift+R)") : omsi::ui::i18n::tr_lit("Gizmo: flechas XYZ (Shift+R)"));
                     }
                     s_sr_was = sr;
                 }
@@ -4397,7 +4397,7 @@
                         if (alive && !ending) {
                             static const char* kNd[3] = {"curva", "largo", "altura"};
                             char tip[64];
-                            std::snprintf(tip, sizeof(tip), "%s: %s %+.3f m", s_nd_node == 1 ? "nodo medio" : "nodo final",
+                            std::snprintf(tip, sizeof(tip), "%s: %s %+.3f m", s_nd_node == 1 ? omsi::ui::i18n::tr_lit("nodo medio") : omsi::ui::i18n::tr_lit("nodo final"),
                                           kNd[s_nd_drag], d);
                             if (ImDrawList* fg = ImGui::GetForegroundDrawList())
                                 fg->AddText(ImVec2(gmx * g_to_x + 16.f, gmy * g_to_y + 8.f), IM_COL32(255, 255, 255, 235), tip);
@@ -4431,7 +4431,7 @@
                             dl->AddCircleFilled(a, 4.f, IM_COL32(255, 255, 255, 220), 12);
                             dl->AddCircle(a, 4.f, IM_COL32(0, 0, 0, 180), 12, 1.f);
                             dl->AddText(ImVec2(a.x + 8.f, a.y + 6.f), IM_COL32(255, 255, 255, 160),
-                                        s_node_sel == 1 ? "nodo medio" : "nodo final");
+                                        s_node_sel == 1 ? omsi::ui::i18n::tr_lit("nodo medio") : omsi::ui::i18n::tr_lit("nodo final"));
                         }
                     }
                 }
@@ -4511,7 +4511,7 @@
                         ep.position.z = camera.target_z;
                         ep.position_local = ep.position;
                         ep.rotation_quat.w = 1.f;
-                        ep.name = "bus IA";
+                        ep.name = omsi::ui::i18n::tr_lit("bus IA");
                         teleport_camera_to_entrypoint(ep, "ai_bus_list");
                         ai_goto_request.reset();
                     }
@@ -4598,16 +4598,16 @@
                         ui::float_slot_begin("ai_car", 40); // docked with the other small windows
                         ImGui::SetNextWindowBgAlpha(0.92f);
                         bool open = true;
-                        const bool ai_win_drawn = ImGui::Begin("Auto IA###ai_car_win", &open,
+                        const bool ai_win_drawn = ImGui::Begin(omsi::ui::i18n::tr_lit("Auto IA###ai_car_win"), &open,
                                                                ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize);
                         ui::float_slot_end();
                         if (ai_win_drawn) {
                             const std::string pf = omsi::path_text(std::filesystem::u8path(part).filename());
-                            ImGui::Text("Tipo: %s", pf.c_str());
-                            ImGui::Text("Id: %llu   Mallas: %zu", static_cast<unsigned long long>(ai_selected_id),
+                            ImGui::Text(omsi::ui::i18n::tr_lit("Tipo: %s"), pf.c_str());
+                            ImGui::Text(omsi::ui::i18n::tr_lit("Id: %llu   Mallas: %zu"), static_cast<unsigned long long>(ai_selected_id),
                                         car_it->second.chunks.size());
-                            ImGui::Text("Velocidad: %.0f km/h", kmh);
-                            ImGui::Text("Posicion: %.1f, %.1f, %.1f  (a %.0f m)", m16[12], m16[13], m16[14], dist);
+                            ImGui::Text(omsi::ui::i18n::tr_lit("Velocidad: %.0f km/h"), kmh);
+                            ImGui::Text(omsi::ui::i18n::tr_lit("Posicion: %.1f, %.1f, %.1f  (a %.0f m)"), m16[12], m16[13], m16[14], dist);
                             ImGui::TextDisabled("%s", part);
                             // what it does now (openOMSI AiState / BusService), asked every half second
                             {
@@ -4636,29 +4636,29 @@
                                     s_st_ok = oo_traffic_car_state(ai_traffic, ai_selected_id, &s_st) != 0;
                                 }
                                 if (s_st_ok) {
-                                    static const char* kAct[] = {"circulando", "acelerando", "frenando", "en cola",
-                                                                 "semaforo en rojo", "cediendo el paso", "en la parada",
-                                                                 "saliendo / estacionando", "fin del camino",
-                                                                 "esperando sitio a la salida", "detenido",
-                                                                 "dejando pasar a un vehiculo de emergencia"};
+                                    const char* kAct[] = {"circulando", "acelerando", "frenando", omsi::ui::i18n::tr_lit("en cola"),
+                                                                 omsi::ui::i18n::tr_lit("semaforo en rojo"), omsi::ui::i18n::tr_lit("cediendo el paso"), omsi::ui::i18n::tr_lit("en la parada"),
+                                                                 "saliendo / estacionando", omsi::ui::i18n::tr_lit("fin del camino"),
+                                                                 omsi::ui::i18n::tr_lit("esperando sitio a la salida"), "detenido",
+                                                                 omsi::ui::i18n::tr_lit("dejando pasar a un vehiculo de emergencia")};
                                     const int a = s_st.action >= 0 && s_st.action < 12 ? s_st.action : 0;
                                     const ImVec4 col = a == 2 || a == 4 ? ImVec4(1.f, 0.45f, 0.35f, 1.f)
                                                        : a == 1           ? ImVec4(0.45f, 1.f, 0.5f, 1.f)
                                                        : a >= 3           ? ImVec4(1.f, 0.85f, 0.3f, 1.f)
                                                                           : ImVec4(0.85f, 0.85f, 0.85f, 1.f);
-                                    ImGui::TextColored(col, "Accion: %s", kAct[a]);
+                                    ImGui::TextColored(col, omsi::ui::i18n::tr_lit("Accion: %s"), kAct[a]);
                                     if (s_st.stopped_s > 0.5f) {
                                         ImGui::SameLine();
-                                        ImGui::TextDisabled("(parado %.0f s)", s_st.stopped_s);
+                                        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("(parado %.0f s)"), s_st.stopped_s);
                                     }
                                     if (s_st.why[0])
-                                        ImGui::TextDisabled("Lo frena: %s a %.0f m%s", s_st.why, s_st.why_dist,
-                                                            s_st.waits_on ? "  (espera a otro vehiculo)" : "");
-                                    if (s_st.phase[0]) ImGui::Text("Servicio: %s", s_st.phase);
+                                        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Lo frena: %s a %.0f m%s"), s_st.why, s_st.why_dist,
+                                                            s_st.waits_on ? omsi::ui::i18n::tr_lit("  (espera a otro vehiculo)") : "");
+                                    if (s_st.phase[0]) ImGui::Text(omsi::ui::i18n::tr_lit("Servicio: %s"), s_st.phase);
                                 }
                             }
                             // LOD -> model -> textures of each part of its type (only the first LOD is on the GPU)
-                            if (ImGui::TreeNode("Modelo (LOD / mallas / texturas)")) {
+                            if (ImGui::TreeNode(omsi::ui::i18n::tr_lit("Modelo (LOD / mallas / texturas)"))) {
                                 std::unordered_set<std::string> parts_shown;
                                 for (int k = 0; k < static_cast<int>(car_it->second.chunks.size()); ++k) {
                                     char pf2[1024]{};
@@ -4668,7 +4668,7 @@
                                     const auto pit = ai_traffic_protos.find(key);
                                     if (pit == ai_traffic_protos.end()) continue;
                                     const auto& pr = pit->second;
-                                    if (!ImGui::TreeNode(pr.name.c_str(), "%s (%zu mallas en GPU)", pr.name.c_str(), pr.all.size()))
+                                    if (!ImGui::TreeNode(pr.name.c_str(), omsi::ui::i18n::tr_lit("%s (%zu mallas en GPU)"), pr.name.c_str(), pr.all.size()))
                                         continue;
                                     if (pr.model && pr.model->has_value()) {
                                         const auto& md = **pr.model;
@@ -4678,13 +4678,13 @@
                                             const auto& lod = md.lods[li];
                                             const bool loaded = &lod == prim;
                                             ImGui::PushID(static_cast<int>(li));
-                                            if (ImGui::TreeNode("lod", "LOD %zu  (screensize %.2f)  %zu mallas  %s", li,
-                                                                lod.distance, lod.meshes.size(), loaded ? "[CARGADO]" : "")) {
+                                            if (ImGui::TreeNode("lod", omsi::ui::i18n::tr_lit("LOD %zu  (screensize %.2f)  %zu mallas  %s"), li,
+                                                                lod.distance, lod.meshes.size(), loaded ? omsi::ui::i18n::tr_lit("[CARGADO]") : "")) {
                                                 for (std::size_t mi = 0; mi < lod.meshes.size(); ++mi) {
                                                     const auto& me = lod.meshes[mi];
                                                     if (me.mesh_file.empty()) continue;
                                                     ImGui::PushID(static_cast<int>(mi));
-                                                    if (ImGui::TreeNode("m", "%s (%zu texturas)", me.mesh_file.c_str(), me.materials.size())) {
+                                                    if (ImGui::TreeNode("m", omsi::ui::i18n::tr_lit("%s (%zu texturas)"), me.mesh_file.c_str(), me.materials.size())) {
                                                         for (const auto& mt : me.materials)
                                                             ImGui::BulletText("%s%s", mt.diffuse_texture.c_str(),
                                                                               mt.is_matl_change ? "  (matl_change)" : "");
@@ -4697,29 +4697,29 @@
                                             ImGui::PopID();
                                         }
                                     } else {
-                                        ImGui::TextDisabled(pr.state == -1 ? "no se pudo leer" : "leyendo...");
+                                        ImGui::TextDisabled(pr.state == -1 ? omsi::ui::i18n::tr_lit("no se pudo leer") : omsi::ui::i18n::tr_lit("leyendo..."));
                                     }
                                     ImGui::TreePop();
                                 }
                                 ImGui::TreePop();
                             }
-                            if (ImGui::Button("Borrar auto")) {
+                            if (ImGui::Button(omsi::ui::i18n::tr_lit("Borrar auto"))) {
                                 oo_traffic_remove_car(ai_traffic, ai_selected_id);
-                                panel.set_status("Auto IA borrado");
+                                panel.set_status(omsi::ui::i18n::tr_lit("Auto IA borrado"));
                                 open = false;
                             }
                             ImGui::SameLine();
                             // its vehicle folder in Explorer, the .ovh / .bus selected
-                            if (ImGui::Button("Abrir carpeta") && part[0]) {
+                            if (ImGui::Button(omsi::ui::i18n::tr_lit("Abrir carpeta")) && part[0]) {
                                 std::string err;
                                 const HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
                                 if (win32::shell_open_folder_select_file(std::filesystem::u8path(part), owner, &err))
-                                    panel.set_status("Carpeta: " + omsi::path_text(std::filesystem::u8path(part).parent_path().filename()));
+                                    panel.set_status(omsi::ui::i18n::tr_lit("Carpeta: ") + omsi::path_text(std::filesystem::u8path(part).parent_path().filename()));
                                 else
-                                    panel.set_status("Error carpeta: " + err);
+                                    panel.set_status(omsi::ui::i18n::tr_lit("Error carpeta: ") + err);
                             }
                             ImGui::SameLine();
-                            if (ImGui::Button(ai_follow_id == ai_selected_id ? "Dejar de seguir" : "Seguir")) {
+                            if (ImGui::Button(ai_follow_id == ai_selected_id ? omsi::ui::i18n::tr_lit("Dejar de seguir") : omsi::ui::i18n::tr_lit("Seguir"))) {
                                 if (ai_follow_id == ai_selected_id) ai_follow_stop();
                                 else ai_follow_start(ai_selected_id);
                             }
@@ -4731,7 +4731,7 @@
                             clear_hl();
                         } else if (!ImGui::GetIO().WantCaptureKeyboard && ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
                             oo_traffic_remove_car(ai_traffic, ai_selected_id);
-                            panel.set_status("Auto IA borrado");
+                            panel.set_status(omsi::ui::i18n::tr_lit("Auto IA borrado"));
                             ai_selected_id = 0;
                             clear_hl();
                         }
@@ -4762,9 +4762,9 @@
                         ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.35f),
                                                 ImGuiCond_Always, ImVec2(0.5f, 0.5f));
                         ImGui::SetNextWindowBgAlpha(0.96f);
-                        if (ImGui::Begin("Actualizacion de Feditor###feditor_update", nullptr,
+                        if (ImGui::Begin(omsi::ui::i18n::tr_lit("Actualizacion de Feditor###feditor_update"), nullptr,
                                          ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
-                            ImGui::Text("Hay una version nueva de Feditor: %s  (tenes %s)", us.latest.c_str(),
+                            ImGui::Text(omsi::ui::i18n::tr_lit("Hay una version nueva de Feditor: %s  (tenes %s)"), us.latest.c_str(),
                                         omsi::kEditorVersion);
                             if (!us.notes.empty()) {
                                 ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 460.f);
@@ -4773,26 +4773,26 @@
                             }
                             ImGui::Separator();
                             if (us.state == State::Available) {
-                                ImGui::TextUnformatted("Se descarga, el editor se cierra y vuelve a abrirse actualizado.");
-                                if (ImGui::Button("Actualizar y reiniciar")) omsi::updater::start_download_and_install();
+                                ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Se descarga, el editor se cierra y vuelve a abrirse actualizado."));
+                                if (ImGui::Button(omsi::ui::i18n::tr_lit("Actualizar y reiniciar"))) omsi::updater::start_download_and_install();
                                 ImGui::SameLine();
-                                if (ImGui::Button("Ahora no")) omsi::updater::dismiss();
+                                if (ImGui::Button(omsi::ui::i18n::tr_lit("Ahora no"))) omsi::updater::dismiss();
                             } else if (us.state == State::Downloading) {
-                                ImGui::TextUnformatted("Descargando...");
+                                ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Descargando..."));
                                 ImGui::ProgressBar(us.progress, ImVec2(360.f, 0.f));
                             } else if (us.state == State::ReadyToRestart) {
                                 static bool s_launched = false;
                                 if (!s_launched) {
                                     s_launched = true;
                                     if (omsi::updater::launch_installer()) {
-                                        panel.set_status("Actualizando Feditor: se reabre en unos segundos");
+                                        panel.set_status(omsi::ui::i18n::tr_lit("Actualizando Feditor: se reabre en unos segundos"));
                                         glfwSetWindowShouldClose(window, GLFW_TRUE);
                                     }
                                 }
-                                ImGui::TextUnformatted("Instalando: el editor se cierra y vuelve a abrirse.");
+                                ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Instalando: el editor se cierra y vuelve a abrirse."));
                             } else {
-                                ImGui::Text("No se pudo actualizar: %s", us.error.c_str());
-                                if (ImGui::Button("Cerrar")) omsi::updater::dismiss();
+                                ImGui::Text(omsi::ui::i18n::tr_lit("No se pudo actualizar: %s"), us.error.c_str());
+                                if (ImGui::Button(omsi::ui::i18n::tr_lit("Cerrar"))) omsi::updater::dismiss();
                             }
                         }
                         ImGui::End();
@@ -4812,15 +4812,15 @@
                     }
                     const char* hint =
                         !coop_walk_edit
-                            ? "PEATON  |  WASD caminar  Shift correr  Espacio saltar  mouse mirar  E cursor  F7 salir  Esc salir"
+                            ? omsi::ui::i18n::tr_lit("PEATON  |  WASD caminar  Shift correr  Espacio saltar  mouse mirar  E cursor  F7 salir  Esc salir")
                         : coop_walk_cursor
-                            ? "PEATON EDITOR (cursor)  |  usa la interfaz con el mouse  WASD caminar  E volver a mirar  F7 solo peaton"
+                            ? omsi::ui::i18n::tr_lit("PEATON EDITOR (cursor)  |  usa la interfaz con el mouse  WASD caminar  E volver a mirar  F7 solo peaton")
                         : walk_hold_bus
-                            ? "LLEVANDO EL BUS  |  apunta donde va  rueda girar  click / click derecho soltar"
+                            ? omsi::ui::i18n::tr_lit("LLEVANDO EL BUS  |  apunta donde va  rueda girar  click / click derecho soltar")
                         : walk_hold_id != 0
-                            ? "LLEVANDO OBJETO  |  apunta donde va  click / click derecho soltar  Supr borrar  R rotar  Ctrl+Z deshacer"
-                            : "PEATON EDITOR  |  click seleccionar  G mover  X/Y/Z eje  F6 local/global  R rotar  Supr borrar  "
-                              "Ctrl+Z/Y deshacer/rehacer  E cursor  F7 solo peaton / subir al bus";
+                            ? omsi::ui::i18n::tr_lit("LLEVANDO OBJETO  |  apunta donde va  click / click derecho soltar  Supr borrar  R rotar  Ctrl+Z deshacer")
+                            : omsi::ui::i18n::tr_lit("PEATON EDITOR  |  click seleccionar  G mover  X/Y/Z eje  F6 local/global  R rotar  Supr borrar  "
+                              "Ctrl+Z/Y deshacer/rehacer  E cursor  F7 solo peaton / subir al bus");
                     const ImVec2 ts = ImGui::CalcTextSize(hint);
                     const ImVec2 tp(c.x - ts.x * 0.5f, vp->Pos.y + vp->Size.y - 120.f);
                     fg->AddRectFilled(ImVec2(tp.x - 10.f, tp.y - 5.f), ImVec2(tp.x + ts.x + 10.f, tp.y + ts.y + 5.f),
@@ -4964,16 +4964,16 @@
                                 if (ImGui::IsItemHovered()) {
                                     ImGui::BeginTooltip();
                                     if (m.file.empty()) {
-                                        ImGui::TextUnformatted("Textura no encontrada");
+                                        ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Textura no encontrada"));
                                     } else {
                                         const auto pv = ui::texture_preview(m.file);
                                         if (pv.id != 0 && pv.w > 0 && pv.h > 0) {
                                             ImGui::Image(static_cast<ImTextureID>(pv.id),
                                                          ImVec2(static_cast<float>(pv.w), static_cast<float>(pv.h)));
                                         } else if (pv.failed) {
-                                            ImGui::TextUnformatted("No se pudo leer la textura");
+                                            ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("No se pudo leer la textura"));
                                         } else {
-                                            ImGui::TextDisabled("Cargando miniatura...");
+                                            ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Cargando miniatura..."));
                                         }
                                         ImGui::TextDisabled("%s", omsi::path_text(m.file.filename()).c_str());
                                     }
@@ -4987,8 +4987,8 @@
                                 ui::inspector_section_begin("Info .sco###sco_info_sec", &s_info_open, IM_COL32(90, 180, 220, 255));
                             if (info_drawn) {
                                 ImGui::TextUnformatted(st.name.c_str());
-                                ImGui::Text("Id %d   Mallas: %d (%d .o3d, %d .x)", o.id, st.meshes, st.o3d, st.x);
-                                ImGui::Text("Vertices: %llu   Triangulos: %llu", static_cast<unsigned long long>(st.verts),
+                                ImGui::Text(omsi::ui::i18n::tr_lit("Id %d   Mallas: %d (%d .o3d, %d .x)"), o.id, st.meshes, st.o3d, st.x);
+                                ImGui::Text(omsi::ui::i18n::tr_lit("Vertices: %llu   Triangulos: %llu"), static_cast<unsigned long long>(st.verts),
                                             static_cast<unsigned long long>(st.tris));
                                 // the band the distance cull draws right now (setup_06 keeps it per object; one
                                 // lookup, nothing recomputed)
@@ -5016,7 +5016,7 @@
                                 };
                                 ImGui::SeparatorText("LODs");
                                 if (st.lods.size() > 1 && lod_radius > 0.f)
-                                    ImGui::TextDisabled("radio %.1f m  ·  detail %.2f  ·  FOV 45", lod_radius, lod_detail);
+                                    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("radio %.1f m  ·  detail %.2f  ·  FOV 45"), lod_radius, lod_detail);
                                 float prev_far = 0.f;
                                 for (const auto& [li, lb] : st.lods) {
                                     char range[96]{};
@@ -5051,7 +5051,7 @@
                                                           static_cast<unsigned long long>(md.verts),
                                                           static_cast<unsigned long long>(md.tris), li, mi);
                                             if (ImGui::TreeNodeEx(mhdr, lb.models.size() == 1 ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
-                                                if (md.mats.empty()) ImGui::TextDisabled("(sin texturas)");
+                                                if (md.mats.empty()) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("(sin texturas)"));
                                                 for (const auto& m : md.mats) mat_row(m, mhdr);
                                                 ImGui::TreePop();
                                             }
@@ -5067,25 +5067,25 @@
                                 // a parking space: the OMSI vehicle that really spawned on it
                                 if (const auto pk = parked_cars.find(o.id); pk != parked_cars.end() && !pk->second.car.empty()) {
                                     const auto& pc = pk->second;
-                                    ImGui::SeparatorText("Auto estacionado (spawneado)");
+                                    ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Auto estacionado (spawneado)"));
                                     ImGui::TextUnformatted(omsi::path_text(pc.car.filename()).c_str());
-                                    ImGui::TextDisabled("%s  ·  lista parklist_p%s.txt%s", omsi::path_text(pc.car.parent_path().filename()).c_str(),
+                                    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("%s  ·  lista parklist_p%s.txt%s"), omsi::path_text(pc.car.parent_path().filename()).c_str(),
                                                         pc.list_index == 0 ? "" : ("_" + std::to_string(pc.list_index)).c_str(),
-                                                        pc.scheme >= 0 ? ("  ·  pintura " + std::to_string(pc.scheme)).c_str() : "");
+                                                        pc.scheme >= 0 ? (omsi::ui::i18n::tr_lit("  ·  pintura ") + std::to_string(pc.scheme)).c_str() : "");
                                     if (const sco::SceneryObject* car = cached_sco(pc.car)) {
                                         std::map<int, int> lod_n;
                                         for (const auto& mr : car->meshes) ++lod_n[mr.lod_index];
-                                        ImGui::TextDisabled("%zu mallas, %zu LOD(s)", car->meshes.size(), lod_n.size());
+                                        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("%zu mallas, %zu LOD(s)"), car->meshes.size(), lod_n.size());
                                     }
-                                    if (ImGui::Button("Abrir carpeta del auto")) {
+                                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Abrir carpeta del auto"))) {
                                         const std::wstring args = L"/select,\"" + pc.car.wstring() + L"\"";
                                         ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
                                     }
                                 } else if (parked_none.count(o.id)) {
-                                    ImGui::SeparatorText("Auto estacionado");
-                                    ImGui::TextDisabled("Este lugar queda vacio (como en OMSI: 1 de cada 4)");
+                                    ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Auto estacionado"));
+                                    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Este lugar queda vacio (como en OMSI: 1 de cada 4)"));
                                 }
-                                if (ImGui::Button("Abrir carpeta del .sco")) {
+                                if (ImGui::Button(omsi::ui::i18n::tr_lit("Abrir carpeta del .sco"))) {
                                     const std::wstring args = L"/select,\"" + o.sco_path.wstring() + L"\"";
                                     ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
                                 }
@@ -5150,7 +5150,7 @@
                     } else {
                         sco_path_edit.clip = sco_path_edit.paths;
                     }
-                    panel.set_status("Copiados " + std::to_string(sco_path_edit.clip.size()) + " paths");
+                    panel.set_status(omsi::ui::i18n::tr_lit("Copiados ") + std::to_string(sco_path_edit.clip.size()) + " paths");
                 }
                 if (sco_path_edit.req_paste && !sco_path_edit.clip.empty()) {
                     push_undo("sco_path_paste");
@@ -5251,7 +5251,7 @@
                                                  : stw.chrono_event_dates[static_cast<std::size_t>(pick - 1)];
                         if (new_date != editor_ui_settings.chrono_date) {
                             if (!dirty_tile_keys.empty()) {
-                                panel.set_status("Cronos: guardá o descartá los cambios del mapa antes de cambiar de crono");
+                                panel.set_status(omsi::ui::i18n::tr_lit("Cronos: guardá o descartá los cambios del mapa antes de cambiar de crono"));
                             } else {
                                 if (new_date != 0) {
                                     stw.sim_year = new_date / 10000;

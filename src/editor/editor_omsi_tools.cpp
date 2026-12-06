@@ -1,4 +1,5 @@
 #include "omsi/vfs_overlay.hpp"
+#include "ui/i18n.hpp"
 #include "omsi/fs_cow.hpp"
 #include "omsi/editor_omsi_tools.hpp"
 #include "omsi/sco_types.hpp"
@@ -273,7 +274,7 @@ WholeMapJobResult run_whole_map_jobs(const GlobalMap& global, const WholeMapJobO
         msg << "aerials=" << r.aerials << " ";
     }
     r.ok = true;
-    r.message = msg.str().empty() ? "nothing selected" : msg.str();
+    r.message = msg.str().empty() ? omsi::ui::i18n::tr_lit("nothing selected") : msg.str();
     return r;
 }
 

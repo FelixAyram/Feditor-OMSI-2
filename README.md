@@ -11,10 +11,11 @@ cameras and suspension live, then write the values back to its `.bus`.
 > 💸 **Feditor is free and always will be.** No ads, no account, no paid edition. The only official
 > download is on the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
+English · **[Español](README.es.md)**
+
 **[⬇️ Download the latest version](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)** ·
 **[🌐 Official site](https://felixayram.github.io/Feditor-OMSI-2/)** ·
-[Features](#what-you-can-do) · [Install](#download-and-install-30-seconds) · [FAQ](#faq) ·
-[Español](#español)
+[Features](#what-you-can-do) · [Install](#download-and-install-30-seconds) · [FAQ](#faq)
 
 ![Driving a bus through Berlin-Spandau with the editor open: the road under the bus is selected in the editor, AI traffic all around](docs/assets/screens/drive-while-editing.jpg)
 
@@ -102,7 +103,8 @@ Several people edit **the same map at the same time**, each on their own PC, ove
 - **Walk mode** (**F7**): walk the map, and edit on foot with a crosshair.
 - **Map packer**: zip a map with everything it uses, optionally leaving out the base game and Steam DLC.
 - **Spline creator** with 3D preview, `.o3d` mesh editor, SLI → `.sco` bake.
-- Sky, weather, seasons, fog, cascaded shadows, SMAA; English and Spanish UI; **auto-update**.
+- Sky, weather, seasons, fog, cascaded shadows, SMAA; the interface is **100 % in English and Spanish**
+  (View → Language); **auto-update**.
 
 ![The Tools menu](docs/assets/screens/tools-menu.jpg)
 
@@ -251,28 +253,7 @@ helps more of the OMSI community find it.
 
 ---
 
-## Español
-
-**Feditor OMSI 2** es un **editor de mapas para OMSI 2 gratis y de código abierto**, con un renderer
-DirectX 12 a 60 fps. Lo que lo hace único: **podés manejar un bus por el mapa mientras lo editás**, con
-tráfico IA alrededor, espejos que funcionan, las cámaras de la cabina y la simulación de openOMSI.
-Movés una calle y la recorrés al segundo; arreglás un cruce y ves al tráfico usarlo.
-
-- **Manejar un bus dentro del editor**: cámaras F1–F4 del `.bus`, espejos, luces de día y de noche,
-  bajarte con F7 y caminar, o dejar que la IA maneje tu bus por su recorrido.
-- **Tráfico IA y buses con horario** mientras editás: click en un auto para verlo o borrarlo.
-- **Editar splines, objetos, paths**, tiles, terreno, entrypoints, recorridos, paradas, semáforos y car
-  parks; guarda en los formatos de OMSI 2.
-- **Editar bus en vivo** (*Herramientas → Editar bus*): cámaras, espejos, bounding box, suspensión y luces;
-  al salir pregunta si actualizar el `.bus` (crea `.bak` y respeta la codificación).
-- **Elegir bus con vista previa 3D** y repaints, **modo cooperativo** para editar con amigos, modo
-  peatón, empaquetador de mapas, creador de splines, actualizaciones automáticas.
-
-**Instalación**: bajá `Feditor-<versión>.zip` de
-[Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest), descomprimilo en una carpeta
-tuya y abrí `omsi_f4_viewer.exe`. Necesitás Windows 10/11 de 64 bits, una placa DirectX 11 o más nueva y
-OMSI 2 instalado. Guía completa en español en la
-[página oficial](https://felixayram.github.io/Feditor-OMSI-2/).
+**Español:** la guía completa en español está en [README.es.md](README.es.md).
 
 <!-- keywords: OMSI 2 map editor, OMSI editor, OMSI 2 editor, drive bus while editing, OMSI 2 AI traffic,
 editor de mapas OMSI 2, editor OMSI gratis, OMSI 2 Karteneditor, OMSI Map Editor free, openOMSI,

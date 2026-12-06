@@ -320,7 +320,7 @@ auto bng_ter_save = [&](bool report) -> bool {
     auto* t = bng_ter_terrain();
     if (!t) return false;
     auto fail = [&](const std::string& why) {
-        if (report) panel.set_status("Terreno: " + why);
+        if (report) panel.set_status(omsi::ui::i18n::tr_lit("Terreno: ") + why);
         log::warn("beamng terrain save: " + why);
         return false;
     };
@@ -348,7 +348,7 @@ auto bng_ter_save = [&](bool report) -> bool {
     const std::filesystem::path dest = root / rel;
     std::error_code ec;
     std::filesystem::create_directories(dest.parent_path(), ec);
-    if (ec) return fail("no se pudo crear " + dest.parent_path().string() + ": " + ec.message());
+    if (ec) return fail(omsi::ui::i18n::tr_lit("no se pudo crear ") + dest.parent_path().string() + ": " + ec.message());
     std::filesystem::path bak = dest;
     bak += ".bak";
     bool bak_ok = false;
@@ -362,15 +362,15 @@ auto bng_ter_save = [&](bool report) -> bool {
     }
     const auto bytes = bng::write_ter(*t);
     std::ofstream out(dest, std::ios::binary | std::ios::trunc);
-    if (!out) return fail("no se pudo escribir " + dest.string());
+    if (!out) return fail(omsi::ui::i18n::tr_lit("no se pudo escribir ") + dest.string());
     out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     out.close();
-    if (!out) return fail("escritura incompleta en " + dest.string());
+    if (!out) return fail(omsi::ui::i18n::tr_lit("escritura incompleta en ") + dest.string());
     t->dirty = false;
     bng_ter.modified = false;
     bng_ter.saved_path = dest.string();
     if (report) {
-        panel.set_status("Terreno guardado: " + dest.string() + (bak_ok ? " (respaldo .ter.bak)" : std::string()));
+        panel.set_status(omsi::ui::i18n::tr_lit("Terreno guardado: ") + dest.string() + (bak_ok ? omsi::ui::i18n::tr_lit(" (respaldo .ter.bak)") : std::string()));
         log::info("beamng terrain saved: " + dest.string() + " bytes=" + std::to_string(bytes.size()) +
                   (bak_ok ? " (+bak)" : ""));
     }
@@ -382,32 +382,32 @@ bng_ui_terrain_tab = [&]() {
     if (!bng_rt) return;
     auto& st = panel.imgui_state();
     auto* t = bng_ter_terrain();
-    ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.45f, 1.f), "Terreno: heightmap y capas del .ter");
+    ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.45f, 1.f), omsi::ui::i18n::tr_lit("Terreno: heightmap y capas del .ter"));
     ImGui::Separator();
     if (!t) {
-        ImGui::TextDisabled("Este nivel no tiene TerrainBlock (o el .ter no se pudo leer).");
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Este nivel no tiene TerrainBlock (o el .ter no se pudo leer)."));
         return;
     }
     const float ext = static_cast<float>(t->size) * t->square_size;
     ImGui::Text("size %u | square %.2f m | %.0f x %.0f m | maxHeight %.1f m", t->size, t->square_size, ext, ext,
                 t->max_height);
-    ImGui::TextDisabled("origen (%.1f, %.1f, %.1f)  v0 = %.2f m  v65535 = %.2f m  |  %u capas", t->origin[0],
+    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("origen (%.1f, %.1f, %.1f)  v0 = %.2f m  v65535 = %.2f m  |  %u capas"), t->origin[0],
                         t->origin[1], t->origin[2], t->origin[2], t->origin[2] + t->max_height,
                         static_cast<unsigned>(t->material_names.size()));
     if (t->max_height <= 0.f)
         ImGui::TextColored(ImVec4(1.f, 0.45f, 0.35f, 1.f),
-                           "maxHeight = 0 en el TerrainBlock: no hay escala de altura, solo se pueden editar capas.");
+                           omsi::ui::i18n::tr_lit("maxHeight = 0 en el TerrainBlock: no hay escala de altura, solo se pueden editar capas."));
     ImGui::Spacing();
     if (view_only) {
-        ImGui::TextDisabled("Sesion en modo solo lectura (view_only): no se puede editar.");
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Sesion en modo solo lectura (view_only): no se puede editar."));
         return;
     }
-    ImGui::Checkbox("Pincel de terreno (arrastrar con LMB)", &st.bng_terrain_brush);
+    ImGui::Checkbox(omsi::ui::i18n::tr_lit("Pincel de terreno (arrastrar con LMB)"), &st.bng_terrain_brush);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Mientras este activo, el arrastre izquierdo pinta en vez de seleccionar objetos.\n"
-                          "El circulo amarillo es el pincel (radio, fuerza y caida de abajo).");
-    static const char* kTools[] = {"Elevar",          "Bajar",       "Suavizar", "Aplanar", "Nivelar a spawn",
-                                   "Ruido",           "Rampa (2 puntos)", "Pintar capa", "Borrar capa", "Agujeros"};
+        ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Mientras este activo, el arrastre izquierdo pinta en vez de seleccionar objetos.\n"
+                          "El circulo amarillo es el pincel (radio, fuerza y caida de abajo)."));
+    const char* kTools[] = {omsi::ui::i18n::tr_lit("Elevar"),          omsi::ui::i18n::tr_lit("Bajar"),       omsi::ui::i18n::tr_lit("Suavizar"), omsi::ui::i18n::tr_lit("Aplanar"), omsi::ui::i18n::tr_lit("Nivelar a spawn"),
+                                   omsi::ui::i18n::tr_lit("Ruido"),           omsi::ui::i18n::tr_lit("Rampa (2 puntos)"), omsi::ui::i18n::tr_lit("Pintar capa"), omsi::ui::i18n::tr_lit("Borrar capa"), omsi::ui::i18n::tr_lit("Agujeros")};
     int tool_idx = (std::clamp)(bng_ter.tool - 1, 0, 9);
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::Combo("##bng_ter_tool", &tool_idx, kTools, 10)) {
@@ -416,27 +416,27 @@ bng_ui_terrain_tab = [&]() {
     }
     ImGui::Separator();
     ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::SliderFloat("##bng_ter_radius", &bng_ter.radius, 1.f, 400.f, "radio del pincel %.1f m");
+    ImGui::SliderFloat("##bng_ter_radius", &bng_ter.radius, 1.f, 400.f, omsi::ui::i18n::tr_lit("radio del pincel %.1f m"));
     ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::SliderFloat("##bng_ter_strength", &bng_ter.strength, 0.02f, 1.f, "fuerza %.2f");
+    ImGui::SliderFloat("##bng_ter_strength", &bng_ter.strength, 0.02f, 1.f, omsi::ui::i18n::tr_lit("fuerza %.2f"));
     ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::SliderFloat("##bng_ter_falloff", &bng_ter.falloff, 0.f, 1.f, "caida (falloff) %.2f");
+    ImGui::SliderFloat("##bng_ter_falloff", &bng_ter.falloff, 0.f, 1.f, omsi::ui::i18n::tr_lit("caida (falloff) %.2f"));
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("0 = borde duro (disco plano), 1 = caida suave desde el centro.");
+        ImGui::SetTooltip(omsi::ui::i18n::tr_lit("0 = borde duro (disco plano), 1 = caida suave desde el centro."));
     if (bng_ter.tool == 4) {
         ImGui::Separator();
         int ft = bng_ter.flatten_target;
-        ImGui::RadioButton("Altura del primer click", &ft, 0);
+        ImGui::RadioButton(omsi::ui::i18n::tr_lit("Altura del primer click"), &ft, 0);
         ImGui::SameLine();
-        ImGui::RadioButton("Altura fija", &ft, 1);
+        ImGui::RadioButton(omsi::ui::i18n::tr_lit("Altura fija"), &ft, 1);
         ImGui::SameLine();
         ImGui::RadioButton("Spawn", &ft, 2);
         bng_ter.flatten_target = ft;
         if (ft == 1) {
             ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::DragFloat("##bng_ter_flat_z", &bng_ter.flatten_z, 0.25f, -10000.f, 10000.f, "altura objetivo %.2f m");
+            ImGui::DragFloat("##bng_ter_flat_z", &bng_ter.flatten_z, 0.25f, -10000.f, 10000.f, omsi::ui::i18n::tr_lit("altura objetivo %.2f m"));
         } else if (ft == 2 && cfg.beamng) {
-            ImGui::TextDisabled("objetivo: spawn z = %.2f m", cfg.beamng->spawn_pos[2]);
+            ImGui::TextDisabled(omsi::ui::i18n::tr_lit("objetivo: spawn z = %.2f m"), cfg.beamng->spawn_pos[2]);
         }
     }
     if (bng_ter.tool == 8 || bng_ter.tool == 9) {
@@ -452,35 +452,35 @@ bng_ui_terrain_tab = [&]() {
                     bng_ter.layer = static_cast<int>(li);
             ImGui::EndCombo();
         }
-        ImGui::InputInt("capa", &bng_ter.layer, 1, 1);
+        ImGui::InputInt(omsi::ui::i18n::tr_lit("capa"), &bng_ter.layer, 1, 1);
         bng_ter.layer = (std::max)(0, bng_ter.layer);
-        if (bng_ter.tool == 9) ImGui::TextDisabled("Borra a la capa base (0). Para abrir huecos usa Agujeros.");
+        if (bng_ter.tool == 9) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Borra a la capa base (0). Para abrir huecos usa Agujeros."));
     }
     if (bng_ter.tool == 10)
-        ImGui::TextDisabled("LMB abre agujeros (capa 255); con Ctrl los rellena (vuelve a la capa 0).");
-    if (bng_ter.tool == 1 || bng_ter.tool == 2) ImGui::TextDisabled("Ctrl invierte elevar / bajar.");
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("LMB abre agujeros (capa 255); con Ctrl los rellena (vuelve a la capa 0)."));
+    if (bng_ter.tool == 1 || bng_ter.tool == 2) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Ctrl invierte elevar / bajar."));
     if (bng_ter.tool == 7)
-        ImGui::TextDisabled("Arrastra desde el punto de inicio hasta el final: la rampa se interpola en el ancho del pincel.");
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Arrastra desde el punto de inicio hasta el final: la rampa se interpola en el ancho del pincel."));
     ImGui::Spacing();
     const float half_w = (ImGui::GetContentRegionAvail().x - 4.f) * 0.5f;
     ImGui::BeginDisabled(bng_ter.undo.empty());
-    if (ImGui::Button("Deshacer", ImVec2(half_w, 0.f))) bng_ter_undo();
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Deshacer"), ImVec2(half_w, 0.f))) bng_ter_undo();
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(bng_ter.redo.empty());
-    if (ImGui::Button("Rehacer", ImVec2(half_w, 0.f))) bng_ter_redo();
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Rehacer"), ImVec2(half_w, 0.f))) bng_ter_redo();
     ImGui::EndDisabled();
-    ImGui::TextDisabled("lotes: %d deshacer / %d rehacer  |  parches pendientes: %d", static_cast<int>(bng_ter.undo.size()),
+    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("lotes: %d deshacer / %d rehacer  |  parches pendientes: %d"), static_cast<int>(bng_ter.undo.size()),
                         static_cast<int>(bng_ter.redo.size()), static_cast<int>(bng_ter.dirty_patches.size()));
     ImGui::Separator();
-    if (ImGui::Button("Guardar terreno (.ter + .bak)", ImVec2(-FLT_MIN, 0.f))) bng_ter_save(true);
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Guardar terreno (.ter + .bak)"), ImVec2(-FLT_MIN, 0.f))) bng_ter_save(true);
     if (bng_ter.modified)
-        ImGui::TextColored(ImVec4(1.f, 0.75f, 0.35f, 1.f), "Terreno modificado (sin guardar)");
+        ImGui::TextColored(ImVec4(1.f, 0.75f, 0.35f, 1.f), omsi::ui::i18n::tr_lit("Terreno modificado (sin guardar)"));
     else
-        ImGui::TextDisabled("Terreno sin cambios");
-    if (!bng_ter.saved_path.empty()) ImGui::TextDisabled("ultimo guardado: %s", bng_ter.saved_path.c_str());
-    ImGui::TextDisabled("Se escribe en el directorio de trabajo del nivel (beamng_workspace/<nivel>/);\n"
-                        "el .ter del juego no se modifica.");
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Terreno sin cambios"));
+    if (!bng_ter.saved_path.empty()) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("ultimo guardado: %s"), bng_ter.saved_path.c_str());
+    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Se escribe en el directorio de trabajo del nivel (beamng_workspace/<nivel>/);\n"
+                        "el .ter del juego no se modifica."));
 };
 
 #elif defined(BNG_TERRAIN_SECTION_FRAME)

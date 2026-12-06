@@ -1,6 +1,7 @@
 // BeamNG.drive launcher: same look as the OMSI one (dark Win32), picks install + user folder, level, spawn point
 // and the load radius (metres around the camera that get streamed in).
 #include "launcher.hpp"
+#include "ui/i18n.hpp"
 
 #include "beamng/bng_level.hpp"
 #include "beamng/bng_session.hpp"
@@ -127,7 +128,7 @@ bool valid_install(const std::filesystem::path& p) {
 
 void refill_spawns(BngDialog* d) {
     SendMessageW(d->spawnbox, LB_RESETCONTENT, 0, 0);
-    SendMessageW(d->spawnbox, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"(spawn por defecto del nivel)"));
+    SendMessageW(d->spawnbox, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"(spawn por defecto del nivel)")));
     d->sel_spawn = 0;
     if (d->sel_level < 0 || d->sel_level >= static_cast<int>(d->levels.size())) return;
     const auto& lv = d->levels[static_cast<std::size_t>(d->sel_level)];
@@ -149,7 +150,7 @@ void refill_spawns(BngDialog* d) {
         const auto& sp = *list[i];
         std::string lab = sp.object_name;
         if (!sp.translation_id.empty() && sp.translation_id.find('.') == std::string::npos) lab += "  -  " + sp.translation_id;
-        if (sp.object_name == lv.default_spawn) lab += "  (por defecto)";
+        if (sp.object_name == lv.default_spawn) lab += omsi::ui::i18n::tr_lit("  (por defecto)");
         SendMessageW(d->spawnbox, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(W(lab).c_str()));
         if (sp.object_name == d->prefs.last_spawn) d->sel_spawn = static_cast<int>(i) + 1;
     }
@@ -159,8 +160,8 @@ void refill_spawns(BngDialog* d) {
     if (!lv.source.empty()) info += "\n" + lv.source;
     if (list.empty()) {
         const bool scanning = d->scan && d->scan->level_index == d->sel_level && d->scanned_level != d->sel_level;
-        info += scanning ? "\nBuscando spawns en la escena..."
-                         : "\nEste nivel no declara spawns: se usara el centro del terreno.";
+        info += scanning ? omsi::ui::i18n::tr_lit("\nBuscando spawns en la escena...")
+                         : omsi::ui::i18n::tr_lit("\nEste nivel no declara spawns: se usara el centro del terreno.");
     }
     SetWindowTextW(d->info_label, W(info).c_str());
 }
@@ -208,7 +209,7 @@ void fill_levels(BngDialog* d) {
     if (d->sel_level < 0 && !d->levels.empty()) d->sel_level = 0;
     if (d->sel_level >= 0) SendMessageW(d->levelbox, LB_SETCURSEL, static_cast<WPARAM>(d->sel_level), 0);
     refill_spawns(d);
-    if (d->levels.empty()) SetWindowTextW(d->info_label, L"No se encontraron niveles.");
+    if (d->levels.empty()) SetWindowTextW(d->info_label, omsi::ui::i18n::tr_litw(L"No se encontraron niveles."));
     // First level is auto-selected: give it its scene spawns right away (background, never blocks).
     if (d->sel_level >= 0 && d->scanned_level != d->sel_level &&
         d->levels[static_cast<std::size_t>(d->sel_level)].spawn_points.empty())
@@ -228,7 +229,7 @@ void fill_path_combo(HWND combo, std::vector<std::filesystem::path>& rows, const
     }
     SendMessageW(combo, CB_RESETCONTENT, 0, 0);
     for (const auto& r : rows) SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(r.c_str()));
-    if (rows.empty()) SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"(sin carpeta)"));
+    if (rows.empty()) SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"(sin carpeta)")));
     SendMessageW(combo, CB_SETCURSEL, 0, 0);
 }
 
@@ -268,15 +269,15 @@ void remount(BngDialog* d) {
         d->mount.reset();
         d->loading = false;
         set_buttons(d, true);
-        SetWindowTextW(d->info_label, L"Elegi la carpeta de instalacion de BeamNG.drive (donde esta gameengine.zip).");
+        SetWindowTextW(d->info_label, omsi::ui::i18n::tr_litw(L"Elegi la carpeta de instalacion de BeamNG.drive (donde esta gameengine.zip)."));
         return;
     }
     // Abandon the previous mount: its thread finishes on its own and its token is ignored.
     if (d->mount) d->mount->cancel.store(true);
     d->loading = true;
     set_buttons(d, false);
-    SendMessageW(d->levelbox, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Cargando niveles de BeamNG.drive..."));
-    SetWindowTextW(d->info_label, L"Leyendo los archivos del juego (la primera vez puede tardar unos segundos).");
+    SendMessageW(d->levelbox, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Cargando niveles de BeamNG.drive...")));
+    SetWindowTextW(d->info_label, omsi::ui::i18n::tr_litw(L"Leyendo los archivos del juego (la primera vez puede tardar unos segundos)."));
     const auto install = d->prefs.install, user = d->prefs.user_folder;
     auto job = std::make_shared<MountJob>();
     job->notify = d->hwnd;
@@ -304,7 +305,7 @@ void remount(BngDialog* d) {
             log::error("beamng mount: excepcion desconocida");
             std::lock_guard<std::mutex> lk(job->mu);
             job->ok = false;
-            job->error = "excepcion desconocida";
+            job->error = omsi::ui::i18n::tr_lit("excepcion desconocida");
         }
         // The dialog may be gone or already mounting another folder: the token tells them apart.
         if (job->cancel.load() || !job->notify) return;
@@ -315,7 +316,7 @@ void remount(BngDialog* d) {
 void finish(BngDialog* d, bool ok, bool view_only) {
     if (ok && d->loading) return;
     if (ok && (d->sel_level < 0 || d->levels.empty())) {
-        MessageBoxW(d->hwnd, L"Elegi un nivel.", L"BeamNG.drive", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(d->hwnd, omsi::ui::i18n::tr_litw(L"Elegi un nivel."), L"BeamNG.drive", MB_OK | MB_ICONINFORMATION);
         return;
     }
     wchar_t buf[32]{};
@@ -349,28 +350,28 @@ LRESULT CALLBACK BngWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         d->hwnd = hwnd;
         mk(L"STATIC", L"OMSI F4 Engine  -  BeamNG.drive", 0, 12, 10, 300, 18, 0);
         mk(L"BUTTON", L"\x25C4 OMSI 2", WS_TABSTOP, 440, 2, 108, 24, IDB_TO_OMSI);
-        mk(L"STATIC", L"Juego:", SS_NOPREFIX, 12, 34, 60, 18, 0);
+        mk(L"STATIC", omsi::ui::i18n::tr_litw(L"Juego:"), SS_NOPREFIX, 12, 34, 60, 18, 0);
         d->install_label = mk(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 74, 30, 358, 240,
                               IDB_INSTALL_LIST);
-        mk(L"BUTTON", L"Agregar...", WS_TABSTOP, 440, 30, 108, 24, IDB_INSTALL);
-        mk(L"STATIC", L"Usuario:", SS_NOPREFIX, 12, 60, 60, 18, 0);
+        mk(L"BUTTON", omsi::ui::i18n::tr_litw(L"Agregar..."), WS_TABSTOP, 440, 30, 108, 24, IDB_INSTALL);
+        mk(L"STATIC", omsi::ui::i18n::tr_litw(L"Usuario:"), SS_NOPREFIX, 12, 60, 60, 18, 0);
         d->user_label = mk(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 74, 56, 358, 240, IDB_USER_LIST);
-        mk(L"BUTTON", L"Agregar...", WS_TABSTOP, 440, 56, 108, 24, IDB_USER);
+        mk(L"BUTTON", omsi::ui::i18n::tr_litw(L"Agregar..."), WS_TABSTOP, 440, 56, 108, 24, IDB_USER);
         SetWindowTheme(d->install_label, L"DarkMode_CFD", nullptr);
         SetWindowTheme(d->user_label, L"DarkMode_CFD", nullptr);
-        mk(L"STATIC", L"Nivel:", 0, 12, 88, 80, 18, 0);
+        mk(L"STATIC", omsi::ui::i18n::tr_litw(L"Nivel:"), 0, 12, 88, 80, 18, 0);
         d->levelbox = mk(WC_LISTBOXW, L"", LBS_NOTIFY | WS_VSCROLL | WS_TABSTOP, 12, 106, 536, 170, IDB_LEVELS, WS_EX_CLIENTEDGE);
-        mk(L"STATIC", L"Punto de spawn:", 0, 12, 282, 150, 18, 0);
+        mk(L"STATIC", omsi::ui::i18n::tr_litw(L"Punto de spawn:"), 0, 12, 282, 150, 18, 0);
         d->spawnbox = mk(WC_LISTBOXW, L"", LBS_NOTIFY | WS_VSCROLL | WS_TABSTOP, 12, 300, 536, 110, IDB_SPAWNS, WS_EX_CLIENTEDGE);
-        mk(L"STATIC", L"Radio de carga (m):", 0, 12, 420, 130, 18, 0);
+        mk(L"STATIC", omsi::ui::i18n::tr_litw(L"Radio de carga (m):"), 0, 12, 420, 130, 18, 0);
         d->radius_edit = mk(L"EDIT", std::to_wstring(static_cast<int>(d->prefs.load_radius)).c_str(), ES_NUMBER | WS_TABSTOP, 146, 418,
                             80, 22, IDB_RADIUS, WS_EX_CLIENTEDGE);
-        mk(L"STATIC", L"Se cargan modelos, texturas, forest y carreteras dentro de este radio; al moverte carga el resto.",
+        mk(L"STATIC", omsi::ui::i18n::tr_litw(L"Se cargan modelos, texturas, forest y carreteras dentro de este radio; al moverte carga el resto."),
            SS_LEFTNOWORDWRAP, 236, 420, 312, 32, 0);
         d->info_label = mk(L"STATIC", L"", SS_NOPREFIX, 12, 452, 420, 34, 0);
-        mk(L"BUTTON", L"Editar nivel", BS_DEFPUSHBUTTON | WS_TABSTOP, 250, 492, 110, 28, IDB_OK);
-        mk(L"BUTTON", L"Solo visualizar", WS_TABSTOP, 368, 492, 120, 28, IDB_VIEW);
-        mk(L"BUTTON", L"Cancelar", WS_TABSTOP, 496, 492, 80, 28, IDB_CANCEL);
+        mk(L"BUTTON", omsi::ui::i18n::tr_litw(L"Editar nivel"), BS_DEFPUSHBUTTON | WS_TABSTOP, 250, 492, 110, 28, IDB_OK);
+        mk(L"BUTTON", omsi::ui::i18n::tr_litw(L"Solo visualizar"), WS_TABSTOP, 368, 492, 120, 28, IDB_VIEW);
+        mk(L"BUTTON", omsi::ui::i18n::tr_litw(L"Cancelar"), WS_TABSTOP, 496, 492, 80, 28, IDB_CANCEL);
         remount(d);
         return 0;
     }
@@ -384,9 +385,9 @@ LRESULT CALLBACK BngWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (id == IDB_INSTALL) {
-            if (auto p = pick_folder(hwnd, L"Carpeta de instalacion de BeamNG.drive")) {
+            if (auto p = pick_folder(hwnd, omsi::ui::i18n::tr_litw(L"Carpeta de instalacion de BeamNG.drive"))) {
                 if (!valid_install(*p)) {
-                    MessageBoxW(hwnd, L"La carpeta no parece BeamNG.drive (falta gameengine.zip / content\\levels).", L"Ruta invalida",
+                    MessageBoxW(hwnd, L"La carpeta no parece BeamNG.drive (falta gameengine.zip / content\\levels).", omsi::ui::i18n::tr_litw(L"Ruta invalida"),
                                 MB_OK | MB_ICONWARNING);
                     return 0;
                 }
@@ -396,7 +397,7 @@ LRESULT CALLBACK BngWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (id == IDB_USER) {
-            if (auto p = pick_folder(hwnd, L"Carpeta de usuario de BeamNG.drive (mods / niveles guardados)")) {
+            if (auto p = pick_folder(hwnd, omsi::ui::i18n::tr_litw(L"Carpeta de usuario de BeamNG.drive (mods / niveles guardados)"))) {
                 d->prefs.user_folder = *p;
                 remount(d);
             }
@@ -410,7 +411,7 @@ LRESULT CALLBACK BngWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (s2 == CB_ERR || s2 <= 0 || static_cast<std::size_t>(s2) >= rows.size()) return 0;
             const auto pick = rows[static_cast<std::size_t>(s2)];
             if (inst && !valid_install(pick)) {
-                MessageBoxW(hwnd, L"Esa carpeta ya no parece BeamNG.drive.", L"Ruta invalida", MB_OK | MB_ICONWARNING);
+                MessageBoxW(hwnd, omsi::ui::i18n::tr_litw(L"Esa carpeta ya no parece BeamNG.drive."), omsi::ui::i18n::tr_litw(L"Ruta invalida"), MB_OK | MB_ICONWARNING);
                 fill_path_combo(d->install_label, d->install_rows, d->prefs.install, d->prefs.recent_installs);
                 return 0;
             }
@@ -467,7 +468,7 @@ LRESULT CALLBACK BngWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         fill_levels(d);
         if (!d->vfs)
             SetWindowTextW(d->info_label,
-                           (error.empty() ? std::wstring(L"No se pudieron leer los archivos del juego.") : W(error))
+                           (error.empty() ? std::wstring(omsi::ui::i18n::tr_litw(L"No se pudieron leer los archivos del juego.")) : W(error))
                                .c_str());
         return 0;
     }
@@ -530,7 +531,7 @@ std::optional<BeamngLaunchSelection> show_beamng_launcher(HWND owner) {
     wc.lpszClassName = cls;
     wc.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
     RegisterClassExW(&wc);
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, cls, L"OMSI F4 Engine - BeamNG.drive: nivel y spawn",
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, cls, omsi::ui::i18n::tr_litw(L"OMSI F4 Engine - BeamNG.drive: nivel y spawn"),
                                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 600, 570, owner,
                                nullptr, wc.hInstance, &d);
     if (!dlg) return std::nullopt;

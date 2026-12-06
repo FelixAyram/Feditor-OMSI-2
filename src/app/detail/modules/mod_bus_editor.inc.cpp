@@ -368,14 +368,14 @@
         const auto path = bus_ed_path(omsi_bus->bus_file);
         BusEdTextFile t;
         if (!bus_ed_read_text(path, t)) {
-            bus_ed.msg = "No se pudo leer " + omsi::path_text(path.filename());
+            bus_ed.msg = omsi::ui::i18n::tr_lit("No se pudo leer ") + omsi::path_text(path.filename());
             bus_ed.msg_err = true;
             return false;
         }
         int changed = 0;
         bus_ed_apply_to_lines(t, omsi_bus->doc, bus_ed.has_bbox ? bus_ed.bbox : nullptr, changed);
         if (changed == 0) {
-            bus_ed.msg = "Sin cambios que escribir.";
+            bus_ed.msg = omsi::ui::i18n::tr_lit("Sin cambios que escribir.");
             bus_ed.msg_err = false;
             bus_ed.orig = omsi_bus->doc;
             std::copy(std::begin(bus_ed.bbox), std::end(bus_ed.bbox), std::begin(bus_ed.bbox_orig));
@@ -396,18 +396,18 @@
         }
         std::filesystem::copy_file(path, bak, std::filesystem::copy_options::overwrite_existing, ec);
         if (ec) {
-            bus_ed.msg = "No se pudo crear el .bak (" + ec.message() + "): no se guardo nada.";
+            bus_ed.msg = omsi::ui::i18n::tr_lit("No se pudo crear el .bak (") + ec.message() + omsi::ui::i18n::tr_lit("): no se guardo nada.");
             bus_ed.msg_err = true;
             return false;
         }
         if (!bus_ed_write_text(path, t)) {
-            bus_ed.msg = "No se pudo escribir " + omsi::path_text(path.filename()) + " (el .bak quedo en su lugar).";
+            bus_ed.msg = omsi::ui::i18n::tr_lit("No se pudo escribir ") + omsi::path_text(path.filename()) + omsi::ui::i18n::tr_lit(" (el .bak quedo en su lugar).");
             bus_ed.msg_err = true;
             return false;
         }
         static const char* kEnc[] = {"8-bit (ANSI/UTF-8)", "UTF-8 BOM", "UTF-16LE BOM", "UTF-16LE"};
-        bus_ed.msg = "Guardado: " + std::to_string(changed) + " valores en " + omsi::path_text(path.filename()) + " (" +
-                     kEnc[t.enc] + "), copia en " + omsi::path_text(bak.filename());
+        bus_ed.msg = omsi::ui::i18n::tr_lit("Guardado: ") + std::to_string(changed) + omsi::ui::i18n::tr_lit(" valores en ") + omsi::path_text(path.filename()) + " (" +
+                     kEnc[t.enc] + omsi::ui::i18n::tr_lit("), copia en ") + omsi::path_text(bak.filename());
         bus_ed.msg_err = false;
         bus_ed.orig = omsi_bus->doc;
         std::copy(std::begin(bus_ed.bbox), std::end(bus_ed.bbox), std::begin(bus_ed.bbox_orig));
@@ -428,7 +428,7 @@
         auto tmp = path;
         tmp.replace_filename(path.stem().wstring() + L"~feditor_tmp.bus");
         if (!bus_ed_write_text(tmp, t)) {
-            bus_ed.msg = "No se pudo escribir la copia temporal junto al .bus.";
+            bus_ed.msg = omsi::ui::i18n::tr_lit("No se pudo escribir la copia temporal junto al .bus.");
             bus_ed.msg_err = true;
             return;
         }
@@ -454,10 +454,10 @@
             bus_cam_pax_idx = keep_pax;
             bus_cam_need_snap = true;
             bus_ed.applied = edited;
-            bus_ed.msg = "Fisica aplicada (" + std::to_string(changed) + " valores): el bus se volvio a poner donde estaba.";
+            bus_ed.msg = omsi::ui::i18n::tr_lit("Fisica aplicada (") + std::to_string(changed) + omsi::ui::i18n::tr_lit(" valores): el bus se volvio a poner donde estaba.");
             bus_ed.msg_err = false;
         } else {
-            bus_ed.msg = "openOMSI no pudo cargar la copia con los cambios (ver log).";
+            bus_ed.msg = omsi::ui::i18n::tr_lit("openOMSI no pudo cargar la copia con los cambios (ver log).");
             bus_ed.msg_err = true;
         }
     };
@@ -488,7 +488,7 @@
 
     auto bus_ed_draw_tab = [&]() {
         if (!omsi_bus) {
-            ImGui::TextDisabled("%s", "No hay bus.");
+            ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("No hay bus."));
             return;
         }
         if (omsi_bus->bus_file != bus_ed.bus_file) bus_ed_enter(); // (another bus came)
@@ -496,13 +496,13 @@
         auto& d = b.doc;
         ImGui::TextUnformatted(omsi::path_text(bus_ed_path(b.bus_file).filename()).c_str());
         ImGui::TextDisabled("%s", omsi::path_text(b.model.cfg_path.filename()).c_str());
-        ImGui::Checkbox("Ver en 3D (caja, camaras, luces, ejes)", &bus_ed.show_overlay);
+        ImGui::Checkbox(omsi::ui::i18n::tr_lit("Ver en 3D (caja, camaras, luces, ejes)"), &bus_ed.show_overlay);
         const bool dirty = bus_ed_dirty();
         const bool phys_dirty = bus_ed_physics_differ(d, bus_ed.applied); // (new physics openOMSI does not run yet)
         if (!dirty) ImGui::BeginDisabled();
-        if (ImGui::Button("Guardar en .bus...")) bus_ed.ask_save = true;
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("Guardar en .bus..."))) bus_ed.ask_save = true;
         ImGui::SameLine();
-        if (ImGui::Button("Deshacer cambios")) bus_ed_revert();
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("Deshacer cambios"))) bus_ed_revert();
         if (!dirty) ImGui::EndDisabled();
         if (!bus_ed.msg.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, bus_ed.msg_err ? IM_COL32(255, 120, 110, 255) : IM_COL32(140, 220, 150, 255));
@@ -515,7 +515,7 @@
         auto cam_list = [&](const char* title, std::vector<omsi::bus::BusCamera>& list, int kind) {
             if (!ImGui::CollapsingHeader(title, ImGuiTreeNodeFlags_DefaultOpen)) return;
             if (list.empty()) {
-                ImGui::TextDisabled("%s", "(ninguna)");
+                ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("(ninguna)"));
                 return;
             }
             for (int k = 0; k < static_cast<int>(list.size()); ++k) {
@@ -532,49 +532,49 @@
                 }
                 if (sel) {
                     ImGui::Indent();
-                    ImGui::DragFloat3("Posicion x/y/z", &c.pos_x, 0.005f, -50.f, 50.f, "%.3f");
-                    ImGui::DragFloat("Distancia pivote", &c.rotation_centre_offset, 0.005f, 0.f, 20.f, "%.3f");
+                    ImGui::DragFloat3(omsi::ui::i18n::tr_lit("Posicion x/y/z"), &c.pos_x, 0.005f, -50.f, 50.f, "%.3f");
+                    ImGui::DragFloat(omsi::ui::i18n::tr_lit("Distancia pivote"), &c.rotation_centre_offset, 0.005f, 0.f, 20.f, "%.3f");
                     ImGui::DragFloat("FOV", &c.fov_deg, 0.1f, 5.f, 150.f, "%.1f");
                     ImGui::DragFloat("Yaw", &c.yaw_deg, 0.2f, -360.f, 360.f, "%.1f");
                     ImGui::DragFloat("Pitch", &c.pitch_deg, 0.2f, -90.f, 90.f, "%.1f");
                     if (kind != 3) {
-                        if (ImGui::SmallButton("Ver por esta camara")) bus_ed_view_cam(kind, k);
+                        if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("Ver por esta camara"))) bus_ed_view_cam(kind, k);
                         if (kind == 1) {
                             ImGui::SameLine();
-                            if (ImGui::SmallButton("Hacer estandar")) d.std_driver_camera_index = k;
+                            if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("Hacer estandar"))) d.std_driver_camera_index = k;
                         }
                     } else {
-                        ImGui::TextDisabled("Espejo reflexion%d: se ve en vivo en el espejo.", k);
+                        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Espejo reflexion%d: se ve en vivo en el espejo."), k);
                     }
                     ImGui::Unindent();
                 }
                 ImGui::PopID();
             }
         };
-        cam_list("Camaras conductor [add_camera_driver]", d.driver_cameras, 1);
-        cam_list("Camaras pasajero [add_camera_pax]", d.passenger_cameras, 2);
-        cam_list("Espejos [add_camera_reflexion]", d.reflexion_cameras, 3);
-        if (ImGui::CollapsingHeader("Camara exterior [set_camera_outside_center]"))
-            ImGui::DragFloat3("Centro", &d.outside_center_x, 0.01f, -30.f, 30.f, "%.3f");
+        cam_list(omsi::ui::i18n::tr_lit("Camaras conductor [add_camera_driver]"), d.driver_cameras, 1);
+        cam_list(omsi::ui::i18n::tr_lit("Camaras pasajero [add_camera_pax]"), d.passenger_cameras, 2);
+        cam_list(omsi::ui::i18n::tr_lit("Espejos [add_camera_reflexion]"), d.reflexion_cameras, 3);
+        if (ImGui::CollapsingHeader(omsi::ui::i18n::tr_lit("Camara exterior [set_camera_outside_center]")))
+            ImGui::DragFloat3(omsi::ui::i18n::tr_lit("Centro"), &d.outside_center_x, 0.01f, -30.f, 30.f, "%.3f");
 
         // --- bounding box ---
         if (ImGui::CollapsingHeader("Bounding box [boundingbox]", ImGuiTreeNodeFlags_DefaultOpen)) {
             if (!bus_ed.has_bbox) {
-                ImGui::TextDisabled("%s", "El .bus no tiene [boundingbox].");
+                ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("El .bus no tiene [boundingbox]."));
             } else {
-                bool ch = ImGui::DragFloat3("Tamano x/y/z", &bus_ed.bbox[0], 0.005f, 0.f, 60.f, "%.3f");
-                ch |= ImGui::DragFloat3("Centro x/y/z", &bus_ed.bbox[3], 0.005f, -30.f, 30.f, "%.3f");
+                bool ch = ImGui::DragFloat3(omsi::ui::i18n::tr_lit("Tamano x/y/z"), &bus_ed.bbox[0], 0.005f, 0.f, 60.f, "%.3f");
+                ch |= ImGui::DragFloat3(omsi::ui::i18n::tr_lit("Centro x/y/z"), &bus_ed.bbox[3], 0.005f, -30.f, 30.f, "%.3f");
                 if (ch) bus_ed_bbox_to_doc();
             }
         }
 
         // --- physics ---
-        if (ImGui::CollapsingHeader("Suspension y ejes [newachse]", ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::DragFloat("Masa (t)", &d.mass_t, 0.05f, 0.5f, 80.f, "%.2f");
-            ImGui::DragFloat("Centro de gravedad z (m)", &d.schwerpunkt_m, 0.01f, 0.f, 5.f, "%.3f");
-            ImGui::DragFloat("Resistencia rodadura (N)", &d.rollwiderstand_N, 5.f, 0.f, 10000.f, "%.0f");
-            ImGui::DragFloat("Punto de giro long (m)", &d.rot_pnt_long_m, 0.01f, -20.f, 20.f, "%.3f");
-            ImGui::DragFloat("1 / radio giro min", &d.inv_min_turnradius, 0.001f, 0.f, 1.f, "%.4f");
+        if (ImGui::CollapsingHeader(omsi::ui::i18n::tr_lit("Suspension y ejes [newachse]"), ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::DragFloat(omsi::ui::i18n::tr_lit("Masa (t)"), &d.mass_t, 0.05f, 0.5f, 80.f, "%.2f");
+            ImGui::DragFloat(omsi::ui::i18n::tr_lit("Centro de gravedad z (m)"), &d.schwerpunkt_m, 0.01f, 0.f, 5.f, "%.3f");
+            ImGui::DragFloat(omsi::ui::i18n::tr_lit("Resistencia rodadura (N)"), &d.rollwiderstand_N, 5.f, 0.f, 10000.f, "%.0f");
+            ImGui::DragFloat(omsi::ui::i18n::tr_lit("Punto de giro long (m)"), &d.rot_pnt_long_m, 0.01f, -20.f, 20.f, "%.3f");
+            ImGui::DragFloat(omsi::ui::i18n::tr_lit("1 / radio giro min"), &d.inv_min_turnradius, 0.001f, 0.f, 1.f, "%.4f");
             for (int k = 0; k < static_cast<int>(d.axles.size()); ++k) {
                 auto& ax = d.axles[static_cast<std::size_t>(k)];
                 ImGui::PushID(5000 + k);
@@ -586,31 +586,31 @@
                     bus_ed.sel_idx = k;
                 }
                 if (open) {
-                    ImGui::DragFloat("Posicion long (y)", &ax.long_m, 0.01f, -30.f, 30.f, "%.3f");
-                    ImGui::DragFloat("Ancho max", &ax.maxwidth, 0.005f, 0.f, 5.f, "%.3f");
-                    ImGui::DragFloat("Ancho min", &ax.minwidth, 0.005f, 0.f, 5.f, "%.3f");
-                    ImGui::DragFloat("Diametro rueda", &ax.raddurchmesser_m, 0.005f, 0.1f, 3.f, "%.3f");
-                    ImGui::DragFloat("Muelle (kN/m)", &ax.feder_kNm, 1.f, 0.f, 5000.f, "%.1f");
-                    ImGui::DragFloat("Fuerza max (kN)", &ax.maxforce_kN, 1.f, 0.f, 5000.f, "%.1f");
-                    ImGui::DragFloat("Amortiguador (kNs/m)", &ax.daempfer, 0.1f, 0.f, 500.f, "%.2f");
-                    ImGui::Checkbox("Motriz", &ax.antrieb);
+                    ImGui::DragFloat(omsi::ui::i18n::tr_lit("Posicion long (y)"), &ax.long_m, 0.01f, -30.f, 30.f, "%.3f");
+                    ImGui::DragFloat(omsi::ui::i18n::tr_lit("Ancho max"), &ax.maxwidth, 0.005f, 0.f, 5.f, "%.3f");
+                    ImGui::DragFloat(omsi::ui::i18n::tr_lit("Ancho min"), &ax.minwidth, 0.005f, 0.f, 5.f, "%.3f");
+                    ImGui::DragFloat(omsi::ui::i18n::tr_lit("Diametro rueda"), &ax.raddurchmesser_m, 0.005f, 0.1f, 3.f, "%.3f");
+                    ImGui::DragFloat(omsi::ui::i18n::tr_lit("Muelle (kN/m)"), &ax.feder_kNm, 1.f, 0.f, 5000.f, "%.1f");
+                    ImGui::DragFloat(omsi::ui::i18n::tr_lit("Fuerza max (kN)"), &ax.maxforce_kN, 1.f, 0.f, 5000.f, "%.1f");
+                    ImGui::DragFloat(omsi::ui::i18n::tr_lit("Amortiguador (kNs/m)"), &ax.daempfer, 0.1f, 0.f, 500.f, "%.2f");
+                    ImGui::Checkbox(omsi::ui::i18n::tr_lit("Motriz"), &ax.antrieb);
                     ImGui::TreePop();
                 }
                 ImGui::PopID();
             }
             if (!phys_dirty) ImGui::BeginDisabled();
-            if (ImGui::Button("Aplicar fisica (re-spawn en el sitio)")) bus_ed_apply_physics();
+            if (ImGui::Button(omsi::ui::i18n::tr_lit("Aplicar fisica (re-spawn en el sitio)"))) bus_ed_apply_physics();
             if (!phys_dirty) ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("%s", "openOMSI lee la suspension al cargar el bus: se vuelve a poner con los valores nuevos "
-                                        "donde esta (el motor queda apagado). El .bus no se toca hasta Guardar.");
+                ImGui::SetTooltip("%s", omsi::ui::i18n::tr_lit("openOMSI lee la suspension al cargar el bus: se vuelve a poner con los valores nuevos "
+                                        "donde esta (el motor queda apagado). El .bus no se toca hasta Guardar."));
         }
 
         // --- lights ---
         char lh[64];
-        std::snprintf(lh, sizeof(lh), "Luces del model.cfg (%zu)", bus_ed.lights.size());
+        std::snprintf(lh, sizeof(lh), omsi::ui::i18n::tr_lit("Luces del model.cfg (%zu)"), bus_ed.lights.size());
         if (ImGui::CollapsingHeader(lh)) {
-            ImGui::TextDisabled("%s", "Click: marcarla en 3D. Probar: fuerza su variable a 1.");
+            ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("Click: marcarla en 3D. Probar: fuerza su variable a 1."));
             for (int k = 0; k < static_cast<int>(bus_ed.lights.size()); ++k) {
                 const auto& L = bus_ed.lights[static_cast<std::size_t>(k)];
                 ImGui::PushID(8000 + k);
@@ -628,7 +628,7 @@
                 ImGui::SameLine();
                 if (L.var.empty() || !b.oo) ImGui::BeginDisabled();
                 const bool on = bus_ed.light_test == k;
-                if (ImGui::SmallButton(on ? "Apagar" : "Probar")) bus_ed.light_test = on ? -1 : k;
+                if (ImGui::SmallButton(on ? omsi::ui::i18n::tr_lit("Apagar") : omsi::ui::i18n::tr_lit("Probar"))) bus_ed.light_test = on ? -1 : k;
                 if (L.var.empty() || !b.oo) ImGui::EndDisabled();
                 ImGui::PopID();
             }
@@ -649,12 +649,12 @@
             if (!v.empty()) oo_set_var(b.oo, v.c_str(), 1.f);
         }
         // --- the save question ---
-        if (bus_ed.ask_close || bus_ed.ask_save) ImGui::OpenPopup("Actualizar bus##bused");
-        if (ImGui::BeginPopupModal("Actualizar bus##bused", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::TextUnformatted("Actualizar el bus con los nuevos valores?");
+        if (bus_ed.ask_close || bus_ed.ask_save) ImGui::OpenPopup(omsi::ui::i18n::tr_lit("Actualizar bus##bused"));
+        if (ImGui::BeginPopupModal(omsi::ui::i18n::tr_lit("Actualizar bus##bused"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Actualizar el bus con los nuevos valores?"));
             ImGui::TextDisabled("%s", omsi::path_text(bus_ed_path(b.bus_file)).c_str());
-            ImGui::TextDisabled("%s", "Se crea un .bak y se respeta la codificacion del archivo.");
-            if (ImGui::Button("Si, guardar", ImVec2(130.f, 0.f))) {
+            ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("Se crea un .bak y se respeta la codificacion del archivo."));
+            if (ImGui::Button(omsi::ui::i18n::tr_lit("Si, guardar"), ImVec2(130.f, 0.f))) {
                 const bool ok = bus_ed_save();
                 if (ok && bus_ed.ask_close) {
                     bus_ed.active = false;
@@ -665,7 +665,7 @@
             }
             ImGui::SameLine();
             if (bus_ed.ask_close) {
-                if (ImGui::Button("No, descartar", ImVec2(130.f, 0.f))) {
+                if (ImGui::Button(omsi::ui::i18n::tr_lit("No, descartar"), ImVec2(130.f, 0.f))) {
                     bus_ed_revert();
                     bus_ed.active = false;
                     bus_ed.light_test = -1;
@@ -674,7 +674,7 @@
                 }
                 ImGui::SameLine();
             }
-            if (ImGui::Button("Cancelar", ImVec2(110.f, 0.f))) {
+            if (ImGui::Button(omsi::ui::i18n::tr_lit("Cancelar"), ImVec2(110.f, 0.f))) {
                 bus_ed.ask_close = bus_ed.ask_save = false;
                 ImGui::CloseCurrentPopup();
             }

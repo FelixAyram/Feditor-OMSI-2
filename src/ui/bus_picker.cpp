@@ -1,4 +1,5 @@
 #include "ui/bus_picker.hpp"
+#include "ui/i18n.hpp"
 
 #include "omsi/logger.hpp"
 #include "omsi/utf8_win32.hpp"
@@ -156,7 +157,7 @@ LRESULT CALLBACK BusPickerWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         st = static_cast<PickerState*>(cs->lpCreateParams);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
 
-        CreateWindowExW(0, L"STATIC", L"Filtrar:", WS_CHILD | WS_VISIBLE, 12, 12, 60, 18, hwnd, nullptr, nullptr,
+        CreateWindowExW(0, L"STATIC", omsi::ui::i18n::tr_litw(L"Filtrar:"), WS_CHILD | WS_VISIBLE, 12, 12, 60, 18, hwnd, nullptr, nullptr,
                         nullptr);
         st->filter = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                      WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | WS_TABSTOP, 72, 10, 420, 22, hwnd,
@@ -168,9 +169,9 @@ LRESULT CALLBACK BusPickerWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                    nullptr, nullptr);
         st->status = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE, 12, 410, 360, 18, hwnd,
                                      reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_STATUS)), nullptr, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"Abrir", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP, 380, 406, 90,
+        CreateWindowExW(0, L"BUTTON", omsi::ui::i18n::tr_litw(L"Abrir"), WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP, 380, 406, 90,
                         28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_OK)), nullptr, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"Cancelar", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 480, 406, 90, 28, hwnd,
+        CreateWindowExW(0, L"BUTTON", omsi::ui::i18n::tr_litw(L"Cancelar"), WS_CHILD | WS_VISIBLE | WS_TABSTOP, 480, 406, 90, 28, hwnd,
                         reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_CANCEL)), nullptr, nullptr);
 
         refill_tree(st);
@@ -190,7 +191,7 @@ LRESULT CALLBACK BusPickerWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (id == IDC_OK) {
             if (try_accept_selection(st)) DestroyWindow(hwnd);
             else
-                MessageBoxW(hwnd, L"Elegí un bus (hoja del árbol: variante / carpeta).", L"Bus",
+                MessageBoxW(hwnd, omsi::ui::i18n::tr_litw(L"Elegí un bus (hoja del árbol: variante / carpeta)."), L"Bus",
                             MB_OK | MB_ICONINFORMATION);
             return 0;
         }
@@ -264,7 +265,7 @@ std::optional<std::filesystem::path> show_bus_picker(const std::filesystem::path
     RegisterClassExW(&wc);
 
     const HWND hwnd =
-        CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, L"Elegir vehículo (.bus)",
+        CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, omsi::ui::i18n::tr_litw(L"Elegir vehículo (.bus)"),
                         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, CW_USEDEFAULT, CW_USEDEFAULT, 600,
                         480, nullptr, nullptr, wc.hInstance, &st);
     if (!hwnd) {

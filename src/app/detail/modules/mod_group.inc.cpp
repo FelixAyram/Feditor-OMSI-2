@@ -107,7 +107,7 @@
     auto begin_group_settle = [&](std::vector<GroupSettleItem> items, bool need_remesh) {
         if (group_settle_persist_thread.joinable()) {
             if (!group_settle_persist_done.load()) {
-                panel.set_status("EsperÃ¡: guardando grupo anterior...");
+                panel.set_status(omsi::ui::i18n::tr_lit("EsperÃ¡: guardando grupo anterior..."));
                 return false;
             }
             group_settle_persist_thread.join();
@@ -127,8 +127,8 @@
         group_settle_persist_done.store(true);
         group_settle_phase = GroupSettlePhase::Applying;
         clear_group_grab_interaction();
-        panel.set_status("Asentando grupo 0/" + std::to_string(group_settle_items.size()) +
-                         " (async, UI libre)...");
+        panel.set_status(omsi::ui::i18n::tr_lit("Asentando grupo 0/") + std::to_string(group_settle_items.size()) +
+                         omsi::ui::i18n::tr_lit(" (async, UI libre)..."));
         editor_log::event("SHIFT_S_GROUP_SETTLE_BEGIN",
                           "count=" + std::to_string(group_settle_items.size()) +
                               (need_remesh ? " remesh" : " matrix_only") + " obj=" +
@@ -150,11 +150,11 @@
         auto items = build_group_settle_items();
         const std::size_t n = items.size();
         if (!begin_group_settle(std::move(items), true)) {
-            panel.set_status("Grupo: espera a que termine el guardado anterior");
+            panel.set_status(omsi::ui::i18n::tr_lit("Grupo: espera a que termine el guardado anterior"));
             log::info("editor group_rotate LMB busy n=" + std::to_string(n));
             return false;
         }
-        panel.set_status("Rotacion grupo confirmada (LMB) " + std::to_string(n));
+        panel.set_status(omsi::ui::i18n::tr_lit("Rotacion grupo confirmada (LMB) ") + std::to_string(n));
         log::info("editor group_rotate LMB confirm n=" + std::to_string(n));
         editor_log::event("LMB_PLACE", "confirm group rotate | " + session_state());
         edit_mode = EditMode::None;
@@ -220,9 +220,9 @@
                 gov.learn(omsi::LoadGovernor::Kind::Generic, c.bytes, dt);
                 if (!grp_fb.time_ok()) break;
             }
-            panel.set_status("Asentando grupo " + std::to_string(group_settle_i) + "/" +
+            panel.set_status(omsi::ui::i18n::tr_lit("Asentando grupo ") + std::to_string(group_settle_i) + "/" +
                              std::to_string(group_settle_items.size()) +
-                             (group_settle_remesh ? " (remesh)" : " (matriz)"));
+                             (group_settle_remesh ? " (remesh)" : omsi::ui::i18n::tr_lit(" (matriz)")));
             if (group_settle_i < group_settle_items.size()) return;
 
             // Snapshot dirty tiles on main, flush in parallel on a worker (MSVC PSTL / thread pool).
@@ -270,14 +270,14 @@
                     }
                     done->store(true);
                 });
-            panel.set_status("Guardando " + std::to_string(group_settle_tile_n) +
-                             " tiles en paralelo (CPU)...");
+            panel.set_status(omsi::ui::i18n::tr_lit("Guardando ") + std::to_string(group_settle_tile_n) +
+                             omsi::ui::i18n::tr_lit(" tiles en paralelo (CPU)..."));
             return;
         }
 
         if (group_settle_phase == GroupSettlePhase::Persisting) {
             if (!group_settle_persist_done.load()) {
-                panel.set_status("Guardando " + std::to_string(group_settle_tile_n) +
+                panel.set_status(omsi::ui::i18n::tr_lit("Guardando ") + std::to_string(group_settle_tile_n) +
                                  " tiles (bg, par)...");
                 return;
             }
@@ -286,9 +286,9 @@
                                       std::chrono::steady_clock::now() - group_settle_t0)
                                       .count();
             const std::size_t placed_n = group_settle_items.size();
-            panel.set_status("Grupo asentado " + std::to_string(placed_n) + " en " +
+            panel.set_status(omsi::ui::i18n::tr_lit("Grupo asentado ") + std::to_string(placed_n) + omsi::ui::i18n::tr_lit(" en ") +
                              std::to_string(place_ms) +
-                             "ms async (sigue seleccionado; click vacio/Esc=soltar)");
+                             omsi::ui::i18n::tr_lit("ms async (sigue seleccionado; click vacio/Esc=soltar)"));
             log::info("editor group settle count=" + std::to_string(placed_n) +
                       " ms=" + std::to_string(place_ms) + " tiles=" +
                       std::to_string(group_settle_tile_n) +

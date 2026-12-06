@@ -1,4 +1,5 @@
 #include "omsi/fs_cow.hpp"
+#include "ui/i18n.hpp"
 #include "omsi/editor_map_workspace.hpp"
 
 #include "editor/editor_ground.hpp"
@@ -103,7 +104,7 @@ bool robocopy_dir(const std::filesystem::path& src, const std::filesystem::path&
         return false;
     }
     log::info("robocopy ok exit=" + std::to_string(code) + " " + std::string(phase));
-    if (progress) progress(progress_hi, std::string(phase) + " — listo");
+    if (progress) progress(progress_hi, std::string(phase) + omsi::ui::i18n::tr_lit(" — listo"));
     return true;
 }
 
@@ -260,7 +261,7 @@ void sync_map_workspace_dir_fallback(const std::filesystem::path& src, const std
     }
     log::info(std::string(phase) + ": " + std::to_string(linked) + "/" + std::to_string(total) +
               " archivos enlazados (copy-on-write) " + ws_u8(src) + " -> " + ws_u8(dst));
-    if (progress) progress(progress_hi, std::string(phase) + " — listo");
+    if (progress) progress(progress_hi, std::string(phase) + omsi::ui::i18n::tr_lit(" — listo"));
 }
 
 void sync_map_workspace_dir(const std::filesystem::path& src, const std::filesystem::path& dst, const bool mirror,
@@ -276,7 +277,7 @@ void sync_map_workspace_dir(const std::filesystem::path& src, const std::filesys
 
 void copy_dir_recursive(const std::filesystem::path& src, const std::filesystem::path& dst,
                         const bool overwrite_existing = false, const WorkspaceProgressFn& progress = {},
-                        float progress_lo = 0.f, float progress_hi = 1.f, const char* phase = "Copiando",
+                        float progress_lo = 0.f, float progress_hi = 1.f, const char* phase = omsi::ui::i18n::tr_lit("Copiando"),
                         const bool mirror = false) {
     // OMSI map workspace: only files TMap.loadGlobalFile / tiles need (not whole folder /MIR).
     sync_map_workspace_dir(src, dst, mirror || overwrite_existing, progress, progress_lo, progress_hi, phase);
@@ -591,7 +592,7 @@ std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesys
     const auto map_dir = global_cfg.parent_path();
     const auto parent = map_dir.parent_path();
     const std::string name = map_dir.filename().string();
-    if (progress) progress(0.02f, "Preparando copia de edición…");
+    if (progress) progress(0.02f, omsi::ui::i18n::tr_lit("Preparando copia de edición…"));
 
     if (ends_with_ci(name, "_actual")) {
         ws.actual_dir = map_dir;
@@ -612,7 +613,7 @@ std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesys
             restore_editor_cfg_from_live(ws.actual_dir, live_map);
         }
         // Stay below 1.0 — caller closes the loading dialog after editor boot.
-        if (progress) progress(0.54f, "Workspace listo");
+        if (progress) progress(0.54f, omsi::ui::i18n::tr_lit("Workspace listo"));
         ensure_global_cfg_utf16(ws.actual_dir);
         log::info("editor workspace actual=" + ws.actual_dir.string());
         return ws;
@@ -624,10 +625,10 @@ std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesys
         const auto live_map = parent / base;
         if (!std::filesystem::exists(ws.actual_dir))
             copy_dir_recursive(ws.original_dir, ws.actual_dir, true, progress, 0.1f, 0.52f,
-                               "Copiando a *_actual");
+                               omsi::ui::i18n::tr_lit("Copiando a *_actual"));
         restore_editor_cfg_from_live(ws.actual_dir, live_map);
         ws.actual_global_cfg = ws.actual_dir / "global.cfg";
-        if (progress) progress(0.54f, "Workspace listo");
+        if (progress) progress(0.54f, omsi::ui::i18n::tr_lit("Workspace listo"));
         ensure_global_cfg_utf16(ws.actual_dir);
         log::info("editor workspace from original → actual=" + ws.actual_dir.string());
         return ws;
@@ -649,7 +650,7 @@ std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesys
         log::warn("editor workspace missing global.cfg in actual");
         return std::nullopt;
     }
-    if (progress) progress(0.54f, "Workspace listo");
+    if (progress) progress(0.54f, omsi::ui::i18n::tr_lit("Workspace listo"));
     ensure_global_cfg_utf16(ws.actual_dir);
     log::info("editor workspace original=" + ws.original_dir.string() +
               " actual=" + ws.actual_dir.string());

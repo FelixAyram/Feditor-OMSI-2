@@ -1,4 +1,5 @@
 #include "omsi/spline_types.hpp"
+#include "ui/i18n.hpp"
 
 #include "gfx/dx12/dx12_texture.hpp"
 #include "omsi/logger.hpp"
@@ -105,11 +106,11 @@ std::string format_sli(const SplineDefinition& def) {
 
 std::vector<std::string> validate_sli(const SplineDefinition& def) {
     std::vector<std::string> warnings;
-    if (def.textures.empty()) warnings.push_back("Sin [texture] — OMSI no dibujará la spline.");
-    if (def.profiles.empty()) warnings.push_back("Sin [profile] — perfil vacío.");
+    if (def.textures.empty()) warnings.push_back(omsi::ui::i18n::tr_lit("Sin [texture] — OMSI no dibujará la spline."));
+    if (def.profiles.empty()) warnings.push_back(omsi::ui::i18n::tr_lit("Sin [profile] — perfil vacío."));
     for (std::size_t pi = 0; pi < def.profiles.size(); ++pi) {
         if (def.profiles[pi].size() < 2)
-            warnings.push_back("Perfil " + std::to_string(pi) + " tiene menos de 2 puntos.");
+            warnings.push_back(omsi::ui::i18n::tr_lit("Perfil ") + std::to_string(pi) + omsi::ui::i18n::tr_lit(" tiene menos de 2 puntos."));
     }
     f4f23ma::f32 min_x = 0.f, max_x = 0.f;
     bool have_x = false;
@@ -127,7 +128,7 @@ std::vector<std::string> validate_sli(const SplineDefinition& def) {
     for (std::size_t i = 0; i < def.paths.size(); ++i) {
         const auto& p = def.paths[i];
         if (have_x && (p.lateral < min_x - 0.05f || p.lateral > max_x + 0.05f))
-            warnings.push_back("Path " + std::to_string(i) + " lateral fuera del perfil (" +
+            warnings.push_back("Path " + std::to_string(i) + omsi::ui::i18n::tr_lit(" lateral fuera del perfil (") +
                                std::to_string(p.lateral) + " m).");
     }
     return warnings;

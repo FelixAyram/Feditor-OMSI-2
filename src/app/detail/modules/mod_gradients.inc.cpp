@@ -935,8 +935,8 @@
         panel.imgui_state().busy_progress = -1.f;
         panel.imgui_state().busy_title.clear();
         panel.imgui_state().busy_detail.clear();
-        panel.set_status(n > 0 ? ("Entorno spline adaptado (" + std::to_string(n) + " partes, largo conservado)")
-                               : "Adaptar entorno spline: no se encontró una solución válida");
+        panel.set_status(n > 0 ? (omsi::ui::i18n::tr_lit("Entorno spline adaptado (") + std::to_string(n) + omsi::ui::i18n::tr_lit(" partes, largo conservado)"))
+                               : omsi::ui::i18n::tr_lit("Adaptar entorno spline: no se encontró una solución válida"));
         return true;
     };
 

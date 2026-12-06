@@ -8,6 +8,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <winsock2.h>
+#include "ui/i18n.hpp"
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <shlobj.h>
@@ -561,7 +562,7 @@ struct Session::Impl {
                 std::wstring wl(local_ip.begin(), local_ip.end());
                 BSTR proto = SysAllocString(L"TCP");
                 BSTR client = SysAllocString(wl.c_str());
-                BSTR desc = SysAllocString(L"Feditor - sala cooperativa");
+                BSTR desc = SysAllocString(omsi::ui::i18n::tr_litw(L"Feditor - sala cooperativa"));
                 col->Remove(port, proto); // a stale mapping of an earlier run
                 IStaticPortMapping* m = nullptr;
                 if (SUCCEEDED(col->Add(port, proto, port, client, VARIANT_TRUE, desc, &m)) && m) {
@@ -579,11 +580,11 @@ struct Session::Impl {
                 SysFreeString(desc);
                 col->Release();
             } else {
-                status = "Tu router no tiene UPnP activo";
+                status = omsi::ui::i18n::tr_lit("Tu router no tiene UPnP activo");
             }
             nat->Release();
         } else {
-            status = "UPnP no disponible en Windows";
+            status = omsi::ui::i18n::tr_lit("UPnP no disponible en Windows");
         }
         if (SUCCEEDED(hi)) CoUninitialize();
         std::lock_guard<std::recursive_mutex> lk(mu);
@@ -591,16 +592,16 @@ struct Session::Impl {
         upnp_port = mapped ? port : 0;
         if (mapped && !ext.empty() && !is_private_v4(ext)) {
             public_ip = ext;
-            upnp_status = "Internet listo: puerto " + std::to_string(port) + " abierto en el router, IP publica " + ext;
+            upnp_status = omsi::ui::i18n::tr_lit("Internet listo: puerto ") + std::to_string(port) + omsi::ui::i18n::tr_lit(" abierto en el router, IP publica ") + ext;
         } else if (mapped) {
             public_ip.clear();
-            upnp_status = "El router abrio el puerto pero su IP (" + (ext.empty() ? std::string("?") : ext) +
-                          ") no es publica: tu proveedor usa CGNAT. Usa una VPN (Tailscale / ZeroTier / Radmin).";
+            upnp_status = omsi::ui::i18n::tr_lit("El router abrio el puerto pero su IP (") + (ext.empty() ? std::string("?") : ext) +
+                          omsi::ui::i18n::tr_lit(") no es publica: tu proveedor usa CGNAT. Usa una VPN (Tailscale / ZeroTier / Radmin).");
         } else {
             public_ip.clear();
-            upnp_status = (status.empty() ? std::string("El router no acepto abrir el puerto") : status) +
-                          ". Para internet: abri el puerto " + std::to_string(port) +
-                          " TCP en el router hacia esta PC, o usa Tailscale / ZeroTier / Radmin.";
+            upnp_status = (status.empty() ? std::string(omsi::ui::i18n::tr_lit("El router no acepto abrir el puerto")) : status) +
+                          omsi::ui::i18n::tr_lit(". Para internet: abri el puerto ") + std::to_string(port) +
+                          omsi::ui::i18n::tr_lit(" TCP en el router hacia esta PC, o usa Tailscale / ZeroTier / Radmin.");
         }
         log::info("coop: upnp " + upnp_status);
     }
@@ -912,7 +913,7 @@ struct Session::Impl {
             for (float& c : p->color) c = r.f32();
             if (!r.ok || sec != secret || proto != kProto) {
                 W w;
-                w.str(sec != secret ? "Codigo de sala invalido" : "Version del editor distinta");
+                w.str(sec != secret ? omsi::ui::i18n::tr_lit("Codigo de sala invalido") : omsi::ui::i18n::tr_lit("Version del editor distinta"));
                 p->out += frame(M_Reject, w.b);
                 p->closing = true;
                 return;
@@ -922,7 +923,7 @@ struct Session::Impl {
             else pending_welcome.push_back(p->id); // sent by update() when the hash is done
             rebuild_users_host();
             broadcast_users();
-            sys_msg(p->name + " se unio a la sala");
+            sys_msg(p->name + omsi::ui::i18n::tr_lit(" se unio a la sala"));
             break;
         }
         case M_Welcome: {
@@ -938,7 +939,7 @@ struct Session::Impl {
                 m.crc = r.u32();
                 host_manifest.push_back(std::move(m));
             }
-            sys_msg("Conectado a la sala (mapa " + room_map + ")");
+            sys_msg(omsi::ui::i18n::tr_lit("Conectado a la sala (mapa ") + room_map + ")");
             start_compare();
             break;
         }
@@ -1029,13 +1030,13 @@ struct Session::Impl {
             if (role != Role::Guest) return;
             const std::string why = r.str();
             disconnect();
-            sys_msg("Te expulsaron de la sala" + (why.empty() ? std::string() : ": " + why));
+            sys_msg(omsi::ui::i18n::tr_lit("Te expulsaron de la sala") + (why.empty() ? std::string() : ": " + why));
             break;
         }
         case M_Reject: {
             const std::string why = r.str();
             disconnect();
-            sys_msg("No se pudo entrar: " + why);
+            sys_msg(omsi::ui::i18n::tr_lit("No se pudo entrar: ") + why);
             break;
         }
         case M_FileReq: {
@@ -1116,14 +1117,14 @@ struct Session::Impl {
                 reload_cfg = fetch_dir / "global.cfg";
                 reload_force = true;
                 want_ready = true;
-                sys_msg("Version del anfitrion en RAM (" + std::to_string(bytes / (1024 * 1024)) +
-                        " MB): tu mapa en disco no se modifica");
+                sys_msg(omsi::ui::i18n::tr_lit("Version del anfitrion en RAM (") + std::to_string(bytes / (1024 * 1024)) +
+                        omsi::ui::i18n::tr_lit(" MB): tu mapa en disco no se modifica"));
                 break;
             }
             vstate = VersionState::Reloading;
             reload_cfg = fetch_dir / "global.cfg";
             want_ready = true;
-            sys_msg("Mapa recibido; recargando " + utf8(fetch_dir.filename()));
+            sys_msg(omsi::ui::i18n::tr_lit("Mapa recibido; recargando ") + utf8(fetch_dir.filename()));
             break;
         }
         case M_Ready: {
@@ -1311,7 +1312,7 @@ struct Session::Impl {
             if (auto* p = peer_by_id(ib.peer_id)) p->closing = true;
             if (role == Role::Guest) {
                 disconnect();
-                sys_msg("El anfitrion cerro la sala");
+                sys_msg(omsi::ui::i18n::tr_lit("El anfitrion cerro la sala"));
             }
             break;
         }
@@ -1406,7 +1407,7 @@ struct Session::Impl {
         }
         if (to_fetch.empty()) {
             vstate = VersionState::Same;
-            vsummary = "Tu mapa es igual al del anfitrion.";
+            vsummary = omsi::ui::i18n::tr_lit("Tu mapa es igual al del anfitrion.");
             fetch_dir = omsi_root / "maps" / u8p(room_map);
             reload_cfg = fetch_dir / "global.cfg";
             want_ready = true;
@@ -1414,11 +1415,11 @@ struct Session::Impl {
             vstate = VersionState::Differs;
             std::ostringstream s;
             if (hashed.empty())
-                s << "No tenes el mapa \"" << room_map << "\".";
+                s << omsi::ui::i18n::tr_lit("No tenes el mapa \"") << room_map << "\".";
             else
-                s << "Tu version del mapa \"" << room_map << "\" es distinta: " << differ << " archivos cambiados y "
-                  << absent << " que te faltan";
-            s << " (" << (fetch_total / (1024 * 1024)) << " MB para recibir, solo la carpeta maps).";
+                s << omsi::ui::i18n::tr_lit("Tu version del mapa \"") << room_map << omsi::ui::i18n::tr_lit("\" es distinta: ") << differ << " archivos cambiados y "
+                  << absent << omsi::ui::i18n::tr_lit(" que te faltan");
+            s << " (" << (fetch_total / (1024 * 1024)) << omsi::ui::i18n::tr_lit(" MB para recibir, solo la carpeta maps).");
             vsummary = s.str();
         }
     }
@@ -1556,12 +1557,12 @@ bool Session::import_profile(const fs::path& in_dir) {
 bool Session::host(const fs::path& omsi_root, const fs::path& live_map_dir, std::uint16_t port, std::string& err) {
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
     if (d_->role != Role::None) {
-        err = "Ya estas en una sala";
+        err = omsi::ui::i18n::tr_lit("Ya estas en una sala");
         return false;
     }
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == INVALID_SOCKET) {
-        err = "No se pudo crear el socket";
+        err = omsi::ui::i18n::tr_lit("No se pudo crear el socket");
         return false;
     }
     sockaddr_in a{};
@@ -1570,7 +1571,7 @@ bool Session::host(const fs::path& omsi_root, const fs::path& live_map_dir, std:
     a.sin_addr.s_addr = htonl(INADDR_ANY);
     if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 || listen(s, 8) != 0) {
         closesocket(s);
-        err = "El puerto " + std::to_string(port) + " esta ocupado";
+        err = omsi::ui::i18n::tr_lit("El puerto ") + std::to_string(port) + omsi::ui::i18n::tr_lit(" esta ocupado");
         return false;
     }
     set_nonblocking(s);
@@ -1609,7 +1610,7 @@ bool Session::host(const fs::path& omsi_root, const fs::path& live_map_dir, std:
             const auto la = d_->local_addrs();
             if (!la.empty()) local = la.front();
         }
-        d_->upnp_status = "Abriendo el puerto en el router (UPnP)...";
+        d_->upnp_status = omsi::ui::i18n::tr_lit("Abriendo el puerto en el router (UPnP)...");
         Impl* impl = d_;
         const std::uint16_t prt = d_->port;
         // chained, never joined under the lock (the UPnP thread takes it at the end)
@@ -1631,7 +1632,7 @@ bool Session::host(const fs::path& omsi_root, const fs::path& live_map_dir, std:
         });
     }
     d_->rebuild_users_host();
-    d_->sys_msg("Sala creada (mapa " + d_->room_map + ", puerto " + std::to_string(d_->port) + ")");
+    d_->sys_msg(omsi::ui::i18n::tr_lit("Sala creada (mapa ") + d_->room_map + ", puerto " + std::to_string(d_->port) + ")");
     log::info("coop: hosting map=" + d_->room_map + " port=" + std::to_string(d_->port));
     return true;
 }
@@ -1639,7 +1640,7 @@ bool Session::host(const fs::path& omsi_root, const fs::path& live_map_dir, std:
 bool Session::join(const std::string& code_in, const fs::path& omsi_root, std::string& err) {
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
     if (d_->role != Role::None) {
-        err = "Ya estas en una sala";
+        err = omsi::ui::i18n::tr_lit("Ya estas en una sala");
         return false;
     }
     std::string code = code_in;
@@ -1652,13 +1653,13 @@ bool Session::join(const std::string& code_in, const fs::path& omsi_root, std::s
         // internet room behind a Cloudflare quick tunnel: bridge wss://<words>.trycloudflare.com locally
         const auto t2 = code.find('~', 4);
         if (t2 == std::string::npos) {
-            err = "Codigo invalido";
+            err = omsi::ui::i18n::tr_lit("Codigo invalido");
             return false;
         }
         const std::string words = code.substr(4, t2 - 4);
         std::vector<std::uint8_t> sd;
         if (!b32_decode(code.substr(t2 + 1), sd) || sd.size() < 4) {
-            err = "Codigo invalido";
+            err = omsi::ui::i18n::tr_lit("Codigo invalido");
             return false;
         }
         for (int i = 0; i < 4; ++i) secret |= static_cast<std::uint32_t>(sd[i]) << (8 * i);
@@ -1673,7 +1674,7 @@ bool Session::join(const std::string& code_in, const fs::path& omsi_root, std::s
         if (code.size() > 3 && (code[0] == 'F' || code[0] == 'f') && code[1] == '4') code = code.substr(2);
         std::vector<std::uint8_t> d;
         if (!b32_decode(code, d) || d.size() < 10) {
-            err = "Codigo invalido";
+            err = omsi::ui::i18n::tr_lit("Codigo invalido");
             return false;
         }
         std::memcpy(&ia, d.data(), 4);
@@ -1700,8 +1701,8 @@ bool Session::join(const std::string& code_in, const fs::path& omsi_root, std::s
         closesocket(s);
         char ip[64]{};
         inet_ntop(AF_INET, &ia, ip, sizeof(ip));
-        err = std::string("No responde ") + ip + ":" + std::to_string(port) +
-              " (misma red / puerto abierto / VPN?)";
+        err = std::string(omsi::ui::i18n::tr_lit("No responde ")) + ip + ":" + std::to_string(port) +
+              omsi::ui::i18n::tr_lit(" (misma red / puerto abierto / VPN?)");
         return false;
     }
     BOOL nd = TRUE;
@@ -1723,7 +1724,7 @@ bool Session::join(const std::string& code_in, const fs::path& omsi_root, std::s
     d_->port = port;
     d_->omsi_root = omsi_root;
     d_->vstate = VersionState::None;
-    d_->status = "Conectando...";
+    d_->status = omsi::ui::i18n::tr_lit("Conectando...");
     log::info("coop: joining port=" + std::to_string(port));
     return true;
 }
@@ -1737,7 +1738,7 @@ void Session::leave() {
     std::this_thread::sleep_for(std::chrono::milliseconds(120));
     d_->mu.lock();
     d_->disconnect();
-    d_->sys_msg("Saliste de la sala");
+    d_->sys_msg(omsi::ui::i18n::tr_lit("Saliste de la sala"));
     {
         Impl* impl = d_;
         std::thread prev = std::move(d_->upnp_thread);
@@ -1780,7 +1781,7 @@ void Session::kick(int user_id) {
         w.str("el anfitrion te saco");
         p->out += frame(M_Kick, w.b);
         p->closing = true;
-        d_->sys_msg(p->name + " fue expulsado");
+        d_->sys_msg(p->name + omsi::ui::i18n::tr_lit(" fue expulsado"));
     }
 }
 bool Session::network_consent() {
@@ -1861,10 +1862,10 @@ void Session::update() {
             d_->poses.erase(id);
             d_->rebuild_users_host();
             d_->broadcast_users();
-            if (nm != "?") d_->sys_msg(nm + " salio de la sala");
+            if (nm != "?") d_->sys_msg(nm + omsi::ui::i18n::tr_lit(" salio de la sala"));
         } else if (d_->role == Role::Guest && id == 0) {
             d_->disconnect();
-            d_->sys_msg("Se perdio la conexion con el anfitrion");
+            d_->sys_msg(omsi::ui::i18n::tr_lit("Se perdio la conexion con el anfitrion"));
         }
     }
     if (d_->role == Role::Host && d_->host_man_ready && !d_->pending_welcome.empty()) {
@@ -1984,7 +1985,7 @@ void Session::choose_update_my_map() {
     d_->host_copy = false;
     d_->fetch_ram = false;
     d_->request_files(live);
-    d_->sys_msg("Actualizando tu mapa (copia de seguridad en " + utf8(backup.filename()) + ")");
+    d_->sys_msg(omsi::ui::i18n::tr_lit("Actualizando tu mapa (copia de seguridad en ") + utf8(backup.filename()) + ")");
 }
 void Session::choose_host_version() {
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
@@ -2001,7 +2002,7 @@ void Session::choose_host_version() {
     d_->host_copy = true;
     d_->fetch_ram = false;
     d_->request_files(copy);
-    d_->sys_msg("Recibiendo la version del anfitrion en " + utf8(copy.filename()));
+    d_->sys_msg(omsi::ui::i18n::tr_lit("Recibiendo la version del anfitrion en ") + utf8(copy.filename()));
 }
 void Session::choose_host_version_ram() {
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
@@ -2010,7 +2011,7 @@ void Session::choose_host_version_ram() {
     d_->fetch_ram = true;
     d_->ram_files.clear();
     d_->request_files(d_->omsi_root / "maps" / u8p(d_->room_map));
-    d_->sys_msg("Recibiendo la version del anfitrion en memoria (no se escribe nada en disco)");
+    d_->sys_msg(omsi::ui::i18n::tr_lit("Recibiendo la version del anfitrion en memoria (no se escribe nada en disco)"));
 }
 bool Session::take_reload(fs::path& out, bool* force) {
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
@@ -2049,7 +2050,7 @@ std::string Session::assets_status() {
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
     if (d_->role != Role::Guest || (d_->asset_files == 0 && d_->asset_pending == 0)) return {};
     std::ostringstream o;
-    o << "Objetos del anfitrion en RAM: " << d_->asset_files << " archivos, " << (d_->asset_bytes / (1024 * 1024))
+    o << omsi::ui::i18n::tr_lit("Objetos del anfitrion en RAM: ") << d_->asset_files << " archivos, " << (d_->asset_bytes / (1024 * 1024))
       << " MB";
     if (d_->asset_pending > 0 || !d_->asset_queue.empty()) o << " (recibiendo...)";
     return o.str();
@@ -2075,7 +2076,7 @@ void Session::notify_map_loaded(const fs::path& omsi_root, const fs::path& live_
         d_->want_ready = false;
         d_->vstate = VersionState::Ready;
         d_->send_to(0, M_Ready, {});
-        d_->sys_msg("Listo: viendo los cambios de la sala en vivo");
+        d_->sys_msg(omsi::ui::i18n::tr_lit("Listo: viendo los cambios de la sala en vivo"));
     } else if (d_->vstate == VersionState::Same || d_->vstate == VersionState::Reloading) {
         // the editor still has another map open: ask it again
         d_->reload_cfg = d_->fetch_dir / "global.cfg";

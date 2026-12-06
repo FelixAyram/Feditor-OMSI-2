@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include "ui/editor_side_panel.hpp"
+#include "ui/i18n.hpp"
 #include "ui/editor_side_panel_ids.hpp"
 
 #include "omsi/logger.hpp"
@@ -373,9 +374,9 @@ LRESULT CALLBACK EditorSidePanel::toolbar_proc(HWND hwnd, UINT msg, WPARAM wp, L
         const int code = HIWORD(wp);
         if (code == BN_CLICKED && id == IDC_BTN_TOOLBAR_MENU) {
             HMENU menu = CreatePopupMenu();
-            AppendMenuW(menu, MF_STRING, IDC_BTN_LOAD_MAP, L"Load map (global.cfg)...");
-            AppendMenuW(menu, MF_STRING, IDC_BTN_OPEN_TILE, L"Open tile .map...");
-            AppendMenuW(menu, MF_STRING, IDC_BTN_SHORTCUTS, L"Shortcuts...");
+            AppendMenuW(menu, MF_STRING, IDC_BTN_LOAD_MAP, omsi::ui::i18n::tr_litw(L"Load map (global.cfg)..."));
+            AppendMenuW(menu, MF_STRING, IDC_BTN_OPEN_TILE, omsi::ui::i18n::tr_litw(L"Open tile .map..."));
+            AppendMenuW(menu, MF_STRING, IDC_BTN_SHORTCUTS, omsi::ui::i18n::tr_litw(L"Shortcuts..."));
             HWND btn = GetDlgItem(hwnd, IDC_BTN_TOOLBAR_MENU);
             RECT btn_rc{};
             if (btn) GetWindowRect(btn, &btn_rc);
@@ -866,13 +867,13 @@ LRESULT CALLBACK EditorSidePanel::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARA
                 self->pending_.tile_bake_parts = (sel >= 0 && sel < 5) ? (sel + 1) : 1;
                 const int conf = MessageBoxW(
                     self->hwnd_,
-                    L"Bake tile to O3D/SCO (grid parts)?\r\nRuns in background.",
+                    omsi::ui::i18n::tr_litw(L"Bake tile to O3D/SCO (grid parts)?\r\nRuns in background."),
                     L"Tile bake O3D", MB_YESNOCANCEL | MB_ICONQUESTION);
                 if (conf == IDYES) self->pending_.tile_bake_run = true;
             } else if (id == IDC_T_BAKE_REPLACE) {
                 const int conf = MessageBoxW(
                     self->hwnd_,
-                    L"Replace tile contents with last bake?\r\nUndoable.",
+                    omsi::ui::i18n::tr_litw(L"Replace tile contents with last bake?\r\nUndoable."),
                     L"Tile bake replace", MB_YESNOCANCEL | MB_ICONWARNING);
                 if (conf == IDYES) self->pending_.tile_bake_replace = true;
             } else if (id == IDC_T_BAKE_FBX) {
@@ -880,7 +881,7 @@ LRESULT CALLBACK EditorSidePanel::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARA
                 self->pending_.tile_bake_parts = (sel >= 0 && sel < 5) ? (sel + 1) : 1;
                 const int conf = MessageBoxW(
                     self->hwnd_,
-                    L"Export tile bake to FBX + textures?\r\n(Independent of O3D bake)",
+                    omsi::ui::i18n::tr_litw(L"Export tile bake to FBX + textures?\r\n(Independent of O3D bake)"),
                     L"Tile bake FBX", MB_YESNOCANCEL | MB_ICONQUESTION);
                 if (conf == IDYES) self->pending_.tile_bake_fbx = true;
             } else if (id == IDC_TE_LAYER_NEW) {

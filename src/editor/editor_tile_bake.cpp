@@ -1,4 +1,5 @@
 #include "omsi/editor_tile_bake.hpp"
+#include "ui/i18n.hpp"
 
 #include "omsi/editor_sli_bake.hpp"
 #include "omsi/o3d_writer.hpp"
@@ -521,7 +522,7 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
             break;
         }
     }
-    if (!result.ok && result.error.empty()) result.error = "no parts produced";
+    if (!result.ok && result.error.empty()) result.error = omsi::ui::i18n::tr_lit("no parts produced");
     if (progress) {
         progress->finished = true;
         progress->success = result.ok;

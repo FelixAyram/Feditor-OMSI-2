@@ -1,4 +1,5 @@
 #include "omsi/vfs_overlay.hpp"
+#include "ui/i18n.hpp"
 #include "omsi/world_load_job.hpp"
 
 #include "o3d/o3d_loader.hpp"
@@ -247,7 +248,7 @@ void AsyncWorldLoader::start(map::GlobalMap global, map::EntryPoint entry, LoadO
     {
         std::lock_guard lock(mu_);
         progress_ = {};
-        progress_.status = only_tiles_.empty() ? "Preparando tiles..." : "Cargando tiles nuevos...";
+        progress_.status = only_tiles_.empty() ? omsi::ui::i18n::tr_lit("Preparando tiles...") : omsi::ui::i18n::tr_lit("Cargando tiles nuevos...");
     }
     done_.store(false, std::memory_order_release);
 
@@ -301,7 +302,7 @@ void AsyncWorldLoader::worker() {
             world_.finish_load();
             std::lock_guard lock(mu_);
             progress_.fraction = 1.f;
-            progress_.status = only_tiles_.empty() ? "Mapa sin tiles cerca del entrypoint" : "Sin tiles nuevos";
+            progress_.status = only_tiles_.empty() ? omsi::ui::i18n::tr_lit("Mapa sin tiles cerca del entrypoint") : omsi::ui::i18n::tr_lit("Sin tiles nuevos");
             progress_.done = true;
             progress_.failed = only_tiles_.empty();
             has_world_ = true;
@@ -312,7 +313,7 @@ void AsyncWorldLoader::worker() {
         {
             std::lock_guard lock(mu_);
             progress_.fraction = 0.02f;
-            progress_.status = "Cargando " + std::to_string(tiles.size()) + " tiles (0/" +
+            progress_.status = omsi::ui::i18n::tr_lit("Cargando ") + std::to_string(tiles.size()) + " tiles (0/" +
                                std::to_string(tiles.size()) + ")";
         }
         world_.begin_load(global_, entry_, opts_);
@@ -349,7 +350,7 @@ void AsyncWorldLoader::worker() {
             const std::size_t n = parsed_n.fetch_add(1) + 1;
             std::lock_guard lock(mu_);
             progress_.fraction = 0.02f + 0.38f * (static_cast<float>(n) / static_cast<float>(total));
-            progress_.status = "Cargando " + std::to_string(total) + " tiles (" + std::to_string(n) + "/" +
+            progress_.status = omsi::ui::i18n::tr_lit("Cargando ") + std::to_string(total) + " tiles (" + std::to_string(n) + "/" +
                                std::to_string(total) + ")";
         };
         if (hdd_parse) {
@@ -461,7 +462,7 @@ void AsyncWorldLoader::worker() {
             {
                 std::lock_guard lock(mu_);
                 progress_.fraction = 0.f;
-                progress_.status = "Cancelado — nuevo foco";
+                progress_.status = omsi::ui::i18n::tr_lit("Cancelado — nuevo foco");
                 progress_.done = true;
                 progress_.cancelled = true;
                 progress_.failed = false;
@@ -478,7 +479,7 @@ void AsyncWorldLoader::worker() {
         {
             std::lock_guard lock(mu_);
             progress_.fraction = 1.f;
-            progress_.status = "Listo — meshes=" + std::to_string(world_.meshes().size()) + " workers=" +
+            progress_.status = omsi::ui::i18n::tr_lit("Listo — meshes=") + std::to_string(world_.meshes().size()) + " workers=" +
                                std::to_string(n_workers);
             progress_.done = true;
             has_world_ = true;

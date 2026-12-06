@@ -147,7 +147,7 @@
             if (!world_to_screen(m.x, m.y, m.z + (m.spline ? 2.f : 2.6f), 0.f, 0.f, fw, fh, wvp, sx, sy)) continue;
             const ImVec2 p(sx * disp.x / (std::max)(1.f, fw), sy * disp.y / (std::max)(1.f, fh));
             if (p.x < -100.f || p.y < -40.f || p.x > disp.x + 100.f || p.y > disp.y + 40.f) continue;
-            const std::string txt = std::string(m.spline ? "falta spline " : "falta objeto ") + m.name;
+            const std::string txt = std::string(m.spline ? omsi::ui::i18n::tr_lit("falta spline ") : omsi::ui::i18n::tr_lit("falta objeto ")) + m.name;
             const ImVec2 ts = ImGui::CalcTextSize(txt.c_str());
             const ImVec2 a(p.x - ts.x * 0.5f - 4.f, p.y - ts.y - 4.f);
             dl->AddRectFilled(a, ImVec2(a.x + ts.x + 8.f, a.y + ts.y + 4.f), IM_COL32(40, 0, 30, 200), 4.f);
@@ -195,15 +195,15 @@
         ImGui::SetNextWindowSize(ImVec2(460.f, 0.f), ImGuiCond_Appearing);
         bool open = true;
         const bool o3d_pick_drawn =
-            ImGui::Begin("Editar mesh .o3d##o3d_pick", &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize);
+            ImGui::Begin(omsi::ui::i18n::tr_lit("Editar mesh .o3d##o3d_pick"), &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize);
         ui::float_slot_end();
         if (o3d_pick_drawn) {
-            ImGui::TextColored(ImVec4(1.f, 0.82f, 0.25f, 1.f), "Pick: hace click en un objeto del mapa");
+            ImGui::TextColored(ImVec4(1.f, 0.82f, 0.25f, 1.f), omsi::ui::i18n::tr_lit("Pick: hace click en un objeto del mapa"));
             if (!po) {
-                ImGui::TextDisabled("(ningun objeto seleccionado)");
+                ImGui::TextDisabled(omsi::ui::i18n::tr_lit("(ningun objeto seleccionado)"));
             } else {
-                ImGui::Text("Objeto: %s", omsi::wide_to_utf8(po->sco_path.filename().native()).c_str());
-                if (o3d_pick.meshes.empty()) ImGui::TextDisabled("Este objeto no tiene meshes .o3d");
+                ImGui::Text(omsi::ui::i18n::tr_lit("Objeto: %s"), omsi::wide_to_utf8(po->sco_path.filename().native()).c_str());
+                if (o3d_pick.meshes.empty()) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Este objeto no tiene meshes .o3d"));
                 for (int i = 0; i < static_cast<int>(o3d_pick.meshes.size()); ++i) {
                     const std::string lab = omsi::wide_to_utf8(o3d_pick.meshes[static_cast<std::size_t>(i)].filename().native()) +
                                             "##o3dm" + std::to_string(i);
@@ -213,12 +213,12 @@
             ImGui::Separator();
             const bool can = po && !o3d_pick.meshes.empty();
             if (!can) ImGui::BeginDisabled();
-            if (ImGui::Button("Editar", ImVec2(120.f, 0.f))) o3d_pick.accept = true;
+            if (ImGui::Button(omsi::ui::i18n::tr_lit("Editar"), ImVec2(120.f, 0.f))) o3d_pick.accept = true;
             if (!can) ImGui::EndDisabled();
             ImGui::SameLine();
-            if (ImGui::Button("Desde archivo...", ImVec2(150.f, 0.f))) o3d_pick.file = true;
+            if (ImGui::Button(omsi::ui::i18n::tr_lit("Desde archivo..."), ImVec2(150.f, 0.f))) o3d_pick.file = true;
             ImGui::SameLine();
-            if (ImGui::Button("Cancelar", ImVec2(110.f, 0.f))) open = false;
+            if (ImGui::Button(omsi::ui::i18n::tr_lit("Cancelar"), ImVec2(110.f, 0.f))) open = false;
         }
         ImGui::End();
         if (!open) {
@@ -322,11 +322,11 @@
     // Opciones del editor > Sonido (was the floating "Sonido 3D" window): applied at once, saved on release
     ui::set_options_sound_section([&]() {
         bool changed = false, commit = false;
-        if (ImGui::Checkbox("Activar sonido##ws_on", &world_sound_ui.enabled)) changed = commit = true;
+        if (ImGui::Checkbox(omsi::ui::i18n::tr_lit("Activar sonido##ws_on"), &world_sound_ui.enabled)) changed = commit = true;
         ImGui::SetNextItemWidth(240.f);
-        if (ImGui::SliderFloat("Volumen##ws_vol", &world_sound_ui.volume_pct, 0.f, 100.f, "%.0f %%")) changed = true;
+        if (ImGui::SliderFloat(omsi::ui::i18n::tr_lit("Volumen##ws_vol"), &world_sound_ui.volume_pct, 0.f, 100.f, "%.0f %%")) changed = true;
         if (ImGui::IsItemDeactivatedAfterEdit()) commit = true;
-        ImGui::TextDisabled("Objetos con sonido: %d   En rango: %d   Voces: %d",
+        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Objetos con sonido: %d   En rango: %d   Voces: %d"),
                             static_cast<int>(world_sound_scene.candidate_count()),
                             static_cast<int>(world_sound_scene.live_objects()),
                             static_cast<int>(world_sound_scene.live_voices()));
@@ -500,8 +500,8 @@
                 switch (edit_mode) {
                 case EditMode::Grab: add_mode("G — mover"); break;
                 case EditMode::GrabHeight: add_mode("G+Z — altura"); break;
-                case EditMode::GrabLength: add_mode("Largo (arrastre)"); break;
-                case EditMode::Radius: add_mode("Radio (arrastre)"); break;
+                case EditMode::GrabLength: add_mode(omsi::ui::i18n::tr_lit("Largo (arrastre)")); break;
+                case EditMode::Radius: add_mode(omsi::ui::i18n::tr_lit("Radio (arrastre)")); break;
                 case EditMode::Rotate:
                     add_mode(group_rotate_active ? "R grupo" : "R — rotar");
                     break;
@@ -510,30 +510,30 @@
                 case EditMode::NewFollow: add_mode("N spline follow"); break;
                 case EditMode::NewScoFollow: add_mode("N objeto"); break;
                 case EditMode::TrimSpline: add_mode("Ctrl+R recortar"); break;
-                case EditMode::AttachPickParent: add_mode("Attach objeto (pick padre)"); break;
+                case EditMode::AttachPickParent: add_mode(omsi::ui::i18n::tr_lit("Attach objeto (pick padre)")); break;
                 case EditMode::AttachPickSpline: add_mode("Attach spline"); break;
                 case EditMode::CompleteSpline: add_mode("A — complete"); break;
-                case EditMode::PickSplineGrad: add_mode("Gradiente (pick)"); break;
-                case EditMode::EditSplineGrad: add_mode("Gradiente (editar)"); break;
+                case EditMode::PickSplineGrad: add_mode(omsi::ui::i18n::tr_lit("Gradiente (pick)")); break;
+                case EditMode::EditSplineGrad: add_mode(omsi::ui::i18n::tr_lit("Gradiente (editar)")); break;
                 case EditMode::Mesh: add_mode("Mesh verts/edges"); break;
                 case EditMode::None: break;
                 }
                 if (marquee.phase == MarqueePhase::Select)
-                    add_mode(marquee.intent == MarqueeIntent::SelectOnly ? "Recuadro (solo sel.)"
-                                                                        : "Recuadro (clon)");
+                    add_mode(marquee.intent == MarqueeIntent::SelectOnly ? omsi::ui::i18n::tr_lit("Recuadro (solo sel.)")
+                                                                        : omsi::ui::i18n::tr_lit("Recuadro (clon)"));
                 else if (marquee.phase == MarqueePhase::Placing)
                     add_mode("marquee placing");
                 if (autofill_path_mode) add_mode("Path autofill");
-                if (sli_bake_pick) add_mode("Seleccionar SLI (bake)");
-                if (sli_bake_ready) add_mode("Bake SLI listo");
+                if (sli_bake_pick) add_mode(omsi::ui::i18n::tr_lit("Seleccionar SLI (bake)"));
+                if (sli_bake_ready) add_mode(omsi::ui::i18n::tr_lit("Bake SLI listo"));
                 if (group_grab_active && edit_mode == EditMode::Grab) add_mode("G grupo");
                 if (shift_s_move.active) add_mode("G recuadro/Shift+S");
                 if (picking_varparent) add_mode("Pick varparent");
                 if (panel.imgui_state().spline_adapt_gradient_live) add_mode("Gradiente live");
                 if (panel.imgui_state().spline_multi_pick || panel.imgui_state().object_multi_pick)
-                    add_mode("Multi spline/objeto");
+                    add_mode(omsi::ui::i18n::tr_lit("Multi spline/objeto"));
                 if (r_tap == 2 && edit_mode != EditMode::SplineFollow) add_mode("r_tap=2");
-                if (ui_args.edit_mode_label.empty()) add_mode("Idle (ninguna herramienta 3D)");
+                if (ui_args.edit_mode_label.empty()) add_mode(omsi::ui::i18n::tr_lit("Idle (ninguna herramienta 3D)"));
             }
             {
                 std::int32_t sid = 0;

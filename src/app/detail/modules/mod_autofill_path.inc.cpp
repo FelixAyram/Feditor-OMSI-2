@@ -854,7 +854,7 @@
         autofill_path_mode = false;
         autofill_path_stage = 0;
         panel.set_autofill(false);
-        panel.set_status("Autofill OFF (joined)");
+        panel.set_status(omsi::ui::i18n::tr_lit("Autofill OFF (joined)"));
         refresh_editor_lists();
         if (show_path_rails) {
             for (const std::int32_t cid : chain_ids) rebuild_path_rails_for_owner(cid, false);
@@ -879,7 +879,7 @@
     // the target endpoint (both resolved in the active .sco's local space). Fallback simple arc.
     auto sco_autofill_endpoints = [&]() {
         if (!sco_path_edit.active) {
-            panel.set_status("AA: no hay editor de paths .sco activo");
+            panel.set_status(omsi::ui::i18n::tr_lit("AA: no hay editor de paths .sco activo"));
             return;
         }
         map::MapObjectInst* obj = nullptr;
@@ -889,14 +889,14 @@
                 break;
             }
         if (!obj) {
-            panel.set_status("AA: no se encontro el .sco activo");
+            panel.set_status(omsi::ui::i18n::tr_lit("AA: no se encontro el .sco activo"));
             return;
         }
         int ai = (autofill_path_a.from_object && autofill_path_a.owner_id == sco_path_edit.object_id)
                      ? autofill_path_a.path_index
                      : sco_path_edit.sel;
         if (!sco_path_edit.has_index(ai)) {
-            panel.set_status("AA: elegi un extremo de un path del .sco activo");
+            panel.set_status(omsi::ui::i18n::tr_lit("AA: elegi un extremo de un path del .sco activo"));
             return;
         }
         const bool from_start = autofill_path_a.from_object ? autofill_path_a.is_start : false;
@@ -958,8 +958,8 @@
             autofill_path_stage = 1;
             autofill_path_b = {};
         }
-        panel.set_status("AA: P" + std::to_string(sco_path_edit.paths.size() - 1) + " creado desde P" +
-                         std::to_string(ai) + ". Clic para seguir desde su final  -  Esc / AA: terminar");
+        panel.set_status("AA: P" + std::to_string(sco_path_edit.paths.size() - 1) + omsi::ui::i18n::tr_lit(" creado desde P") +
+                         std::to_string(ai) + omsi::ui::i18n::tr_lit(". Clic para seguir desde su final  -  Esc / AA: terminar"));
         log::info("sco AA path appended from=" + std::to_string(ai) + " len=" + std::to_string(len) +
                   " r=" + std::to_string(rad));
     };
@@ -985,13 +985,13 @@
             src_idx = selected_spline;
             if (src_idx < 0 || static_cast<std::size_t>(src_idx) >= edit_splines.size()) {
                 if (autofill_path_a.from_object) {
-                    panel.set_status("Path autofill: first pick must be on a spline path");
+                    panel.set_status(omsi::ui::i18n::tr_lit("Path autofill: first pick must be on a spline path"));
                     autofill_path_a = {};
                     autofill_path_b = {};
                     return;
                 }
                 log::warn("autofill path: could not resolve source spline");
-                panel.set_status("Path autofill: no se encontro spline origen");
+                panel.set_status(omsi::ui::i18n::tr_lit("Path autofill: no se encontro spline origen"));
                 return;
             }
         }
@@ -999,7 +999,7 @@
         auto& src = edit_splines[static_cast<std::size_t>(src_idx)];
 
         if (autofill_path_a.from_object || autofill_path_a.owner_id != src.id) {
-            panel.set_status("Path autofill: first path must be on source spline");
+            panel.set_status(omsi::ui::i18n::tr_lit("Path autofill: first path must be on source spline"));
             log::warn("autofill path: first pick must be on source spline id=" + std::to_string(src.id));
             autofill_path_a = {};
             autofill_path_b = {};

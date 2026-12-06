@@ -1,4 +1,5 @@
 #include "omsi/fs_cow.hpp"
+#include "ui/i18n.hpp"
 #include "omsi/dem_geotiff.hpp"
 
 #include "omsi/http_client.hpp"
@@ -209,7 +210,7 @@ bool ensure_bytes(CogDem& dem, std::uint64_t offset, std::uint64_t length, std::
         return true;
     }
     if (dem.http_url.empty()) {
-        dem.err = "no TIFF source";
+        dem.err = omsi::ui::i18n::tr_lit("no TIFF source");
         return false;
     }
     return http_range(dem.http_url, offset, offset + length - 1, chunk, dem.err);
@@ -643,11 +644,11 @@ GeoJobResult sample_geotiff_float32_grid(const std::string& url_or_path, const T
                                          const int dim, std::vector<float>& out_heights, const char* label) {
     GeoJobResult r{};
     if (dim < 2) {
-        r.message = "dim invalida";
+        r.message = omsi::ui::i18n::tr_lit("dim invalida");
         return r;
     }
     if (!wgs84_ok(bounds)) {
-        r.message = "Bounds WGS84 invalidos";
+        r.message = omsi::ui::i18n::tr_lit("Bounds WGS84 invalidos");
         return r;
     }
     CogDem dem;
@@ -675,7 +676,7 @@ GeoJobResult sample_geotiff_float32_grid(const std::string& url_or_path, const T
         }
     }
     if (bad > dim * dim / 2) {
-        r.message = std::string(label) + ": demasiados NaN (" + std::to_string(bad) + ") " + dem.err;
+        r.message = std::string(label) + omsi::ui::i18n::tr_lit(": demasiados NaN (") + std::to_string(bad) + ") " + dem.err;
         return r;
     }
     fill_nans(out_heights, dim);

@@ -7,6 +7,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <winsock2.h>
+#include "ui/i18n.hpp"
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <bcrypt.h>
@@ -149,16 +150,16 @@ bool https_get(const wchar_t* host, const wchar_t* path, std::string& body, std:
 
 fs::path ensure_cloudflared(std::string& status) {
     if (auto p = find_cloudflared(); !p.empty()) return p;
-    status = "Descargando cloudflared de Cloudflare (solo la primera vez, ~20 MB)...";
+    status = omsi::ui::i18n::tr_lit("Descargando cloudflared de Cloudflare (solo la primera vez, ~20 MB)...");
     log::info("tunnel: fetching cloudflared");
     std::string data;
     if (!https_get(L"github.com", kCfUrlPath, data, 200u << 20)) {
-        status = "No se pudo descargar cloudflared (sin internet o bloqueado)";
+        status = omsi::ui::i18n::tr_lit("No se pudo descargar cloudflared (sin internet o bloqueado)");
         return {};
     }
     std::vector<unsigned char> h;
     if (!hash_bytes(BCRYPT_SHA256_ALGORITHM, data.data(), data.size(), h) || hex(h) != kCfSha256) {
-        status = "cloudflared descargado no coincide con su SHA-256 publicado: no se instala";
+        status = omsi::ui::i18n::tr_lit("cloudflared descargado no coincide con su SHA-256 publicado: no se instala");
         log::warn("tunnel: cloudflared sha256 mismatch " + hex(h));
         return {};
     }
@@ -396,7 +397,7 @@ bool HostTunnel::start(std::uint16_t ws_port, std::uint16_t room_port) {
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 || listen(s, 16) != 0) {
         closesocket(s);
-        set_status("Tunel: el puerto " + std::to_string(ws_port) + " esta ocupado");
+        set_status(omsi::ui::i18n::tr_lit("Tunel: el puerto ") + std::to_string(ws_port) + omsi::ui::i18n::tr_lit(" esta ocupado"));
         return false;
     }
     d_->listen_s = s;
@@ -419,7 +420,7 @@ bool HostTunnel::start(std::uint16_t ws_port, std::uint16_t room_port) {
     const fs::path exe = ensure_cloudflared(st);
     if (!st.empty()) set_status(st);
     if (exe.empty()) return false;
-    set_status("Abriendo el tunel de Cloudflare...");
+    set_status(omsi::ui::i18n::tr_lit("Abriendo el tunel de Cloudflare..."));
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE rd = nullptr, wr = nullptr;
     CreatePipe(&rd, &wr, &sa, 0);
@@ -438,7 +439,7 @@ bool HostTunnel::start(std::uint16_t ws_port, std::uint16_t room_port) {
     CloseHandle(wr);
     if (!ok) {
         CloseHandle(rd);
-        set_status("No se pudo ejecutar cloudflared");
+        set_status(omsi::ui::i18n::tr_lit("No se pudo ejecutar cloudflared"));
         return false;
     }
     // dies with the editor
@@ -465,7 +466,7 @@ bool HostTunnel::start(std::uint16_t ws_port, std::uint16_t room_port) {
                 if (!u.empty()) {
                     std::lock_guard<std::mutex> lk(d->mu);
                     d->url = u;
-                    d->status = "Internet listo por tunel: " + u;
+                    d->status = omsi::ui::i18n::tr_lit("Internet listo por tunel: ") + u;
                     log::info("tunnel: reachable at " + u);
                 }
             }
@@ -520,7 +521,7 @@ std::uint16_t ClientBridge::start(const std::string& host, std::string& err) {
         d.session = WinHttpOpen(L"OMSI-F4-editor", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                                 WINHTTP_NO_PROXY_BYPASS, 0);
     if (!d.session) {
-        err = "WinHTTP no disponible";
+        err = omsi::ui::i18n::tr_lit("WinHTTP no disponible");
         return 0;
     }
     d.connect = WinHttpConnect(d.session, wh.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
@@ -531,7 +532,7 @@ std::uint16_t ClientBridge::start(const std::string& host, std::string& err) {
         !WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
         !WinHttpReceiveResponse(req, nullptr)) {
         if (req) WinHttpCloseHandle(req);
-        err = "No se pudo conectar al tunel " + host + " (el anfitrion cerro la sala?)";
+        err = omsi::ui::i18n::tr_lit("No se pudo conectar al tunel ") + host + omsi::ui::i18n::tr_lit(" (el anfitrion cerro la sala?)");
         return 0;
     }
     DWORD code = 0, sz = sizeof(code);
@@ -539,13 +540,13 @@ std::uint16_t ClientBridge::start(const std::string& host, std::string& err) {
                         &sz, WINHTTP_NO_HEADER_INDEX);
     if (code != 101) {
         WinHttpCloseHandle(req);
-        err = "El tunel respondio " + std::to_string(code) + " (sala cerrada o codigo viejo)";
+        err = omsi::ui::i18n::tr_lit("El tunel respondio ") + std::to_string(code) + omsi::ui::i18n::tr_lit(" (sala cerrada o codigo viejo)");
         return 0;
     }
     d.ws = WinHttpWebSocketCompleteUpgrade(req, 0);
     WinHttpCloseHandle(req);
     if (!d.ws) {
-        err = "WebSocket rechazado";
+        err = omsi::ui::i18n::tr_lit("WebSocket rechazado");
         return 0;
     }
     WSADATA wd;
@@ -558,7 +559,7 @@ std::uint16_t ClientBridge::start(const std::string& host, std::string& err) {
     int al = sizeof(a);
     if (bind(d.listen_s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 || listen(d.listen_s, 1) != 0 ||
         getsockname(d.listen_s, reinterpret_cast<sockaddr*>(&a), &al) != 0) {
-        err = "No se pudo abrir el puerto local del puente";
+        err = omsi::ui::i18n::tr_lit("No se pudo abrir el puerto local del puente");
         return 0;
     }
     const std::uint16_t port = ntohs(a.sin_port);

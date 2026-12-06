@@ -6,7 +6,7 @@
             const bool v_now = hotkey_down(GLFW_KEY_V, sc_vk(ui::EditorAction::Paste, 'V'));
             const bool ctrl_v = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
             if (v_now && !v_was && ctrl_v && view_only) {
-                panel.set_status("Modo solo visualización — Ctrl+V (pegar) bloqueado");
+                panel.set_status(omsi::ui::i18n::tr_lit("Modo solo visualización — Ctrl+V (pegar) bloqueado"));
                 editor_log::event("VIEW_ONLY_BLOCK", "Ctrl+V paste");
             } else if (v_now && !v_was && ctrl_v && sco_path_edit.active && !sco_path_edit.clip.empty()) {
                 push_undo("sco_path_paste");
@@ -27,7 +27,7 @@
                 grabbing = true;
                 rebuild_path_rails_for_owner(sco_path_edit.object_id, true);
                 sco_path_arm_live();
-                panel.set_status("Pegar paths — mouse coloca (z local .sco), LMB asienta");
+                panel.set_status(omsi::ui::i18n::tr_lit("Pegar paths — mouse coloca (z local .sco), LMB asienta"));
             } else if (v_now && !v_was && ctrl_v && edit_mode == EditMode::None &&
                 marquee.phase == MarqueePhase::None && clipboard.valid &&
                 (!clipboard.objects.empty() || !clipboard.splines.empty())) {
@@ -79,7 +79,7 @@
                 refresh_editor_lists();
                 scenery_scripts.sync(edit_objects, cfg.omsi_root);
                 update_marquee_placing(paste_x, paste_y);
-                panel.set_status("Pegado: mové mouse, LMB=place, Esc=cancel");
+                panel.set_status(omsi::ui::i18n::tr_lit("Pegado: mové mouse, LMB=place, Esc=cancel"));
                 log::info("editor paste placing at mouse");
             }
             v_was = v_now;
@@ -96,7 +96,7 @@
             const bool a_now =
                 aa_btn || hotkey_down(GLFW_KEY_A, edit_mode == EditMode::Mesh ? 'A' : sc_vk(ui::EditorAction::Autofill, 'A'));
             if (a_now && !a_was && view_only) {
-                panel.set_status("Modo solo visualización — A (autofill) bloqueado");
+                panel.set_status(omsi::ui::i18n::tr_lit("Modo solo visualización — A (autofill) bloqueado"));
                 editor_log::event("VIEW_ONLY_BLOCK", "A autofill");
             } else if (a_now && !a_was && edit_mode == EditMode::Mesh) {
                 if (!ImGui::GetIO().WantTextInput) mesh_toggle_select_all();
@@ -118,7 +118,7 @@
                             for (auto& r : path_rails)
                                 if (r.alive) renderer.set_chunk_visible(r.chunk, true);
                         }
-                        panel.set_status("AA paths: 1) clic en el extremo de salida  2) clic en otro extremo o en el suelo");
+                        panel.set_status(omsi::ui::i18n::tr_lit("AA paths: 1) clic en el extremo de salida  2) clic en otro extremo o en el suelo"));
                     } else {
                         panel.set_status("AA paths OFF");
                     }
@@ -141,7 +141,7 @@
                             for (auto& r : path_rails)
                                 if (r.alive) renderer.set_chunk_visible(r.chunk, true);
                         }
-                        panel.set_status("Path autofill: hover/click start path endpoint");
+                        panel.set_status(omsi::ui::i18n::tr_lit("Path autofill: hover/click start path endpoint"));
                         log::info("editor path autofill ON");
                     } else {
                         panel.set_status("Path autofill OFF");
@@ -151,14 +151,14 @@
                     autofill_path_mode = false;
                     autofill_path_stage = 0;
                     if (selected_spline < 0) {
-                        panel.set_status("Autofill: select a spline first");
+                        panel.set_status(omsi::ui::i18n::tr_lit("Autofill: select a spline first"));
                         log::warn("editor autofill: no spline selected");
                     } else {
                         autofill_spline_ends = !autofill_spline_ends;
                         if (autofill_spline_ends) show_spline_ends = true;
                         panel.set_autofill(autofill_spline_ends);
                         panel.set_status(autofill_spline_ends
-                                             ? "Autofill ON: click another start/end (hand cursor)"
+                                             ? omsi::ui::i18n::tr_lit("Autofill ON: click another start/end (hand cursor)")
                                              : "Autofill OFF");
                         log::info(std::string("editor autofill ") + (autofill_spline_ends ? "ON" : "OFF"));
                         editor_log::event("KEY_A",
@@ -277,7 +277,7 @@
                         group_sel_obj.push_back(selected_object);
                         group_sel_obj_ids.push_back(oid);
                     }
-                    panel.set_status("Grupo: " + std::to_string(group_sel_obj.size()) + " obj, " +
+                    panel.set_status(omsi::ui::i18n::tr_lit("Grupo: ") + std::to_string(group_sel_obj.size()) + " obj, " +
                                      std::to_string(group_sel_spl.size()) + " spl");
                 } else {
                     const auto& o = edit_objects[static_cast<std::size_t>(selected_object)];
@@ -342,7 +342,7 @@
                         group_sel_spl.push_back(selected_spline);
                         group_sel_spl_ids.push_back(sid);
                     }
-                    panel.set_status("Grupo: " + std::to_string(group_sel_obj.size()) + " obj, " +
+                    panel.set_status(omsi::ui::i18n::tr_lit("Grupo: ") + std::to_string(group_sel_obj.size()) + " obj, " +
                                      std::to_string(group_sel_spl.size()) + " spl");
                 } else {
                     const auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
@@ -382,7 +382,7 @@
                     else if (const map::SplineInst* sp = resolve_edit_spline_for_attach(entry)) {
                         if (!map::spline_attach_from_panel(*sp, ev.object_edit.x, ev.object_edit.y,
                                                            ev.object_edit.z, entry.att))
-                            panel.set_status("Along fuera de rango (0.." +
+                            panel.set_status(omsi::ui::i18n::tr_lit("Along fuera de rango (0..") +
                                              std::to_string(sp->length) + " m)");
                         else {
                             entry.att.align_terrain = ev.object_edit.spline_align_terrain;
@@ -517,7 +517,7 @@
                     else if (const map::SplineInst* sp = resolve_edit_spline_for_attach(entry)) {
                         if (!map::spline_attach_from_panel(*sp, ev.object_edit.x, ev.object_edit.y,
                                                            ev.object_edit.z, entry.att))
-                            panel.set_status("Along fuera de rango (0.." +
+                            panel.set_status(omsi::ui::i18n::tr_lit("Along fuera de rango (0..") +
                                              std::to_string(sp->length) + " m)");
                         else {
                             entry.att.align_terrain = ev.object_edit.spline_align_terrain;
@@ -594,7 +594,7 @@
                 bool ok = launched.started && !saved.empty();
         if (!launched.started) {
             log::warn("spline creator: Python no arrancó (el diálogo C++ ya no se usa)");
-            panel.set_status("Creador Python no arrancó — instalá python en PATH");
+            panel.set_status(omsi::ui::i18n::tr_lit("Creador Python no arrancó — instalá python en PATH"));
             ok = false;
         }
                 if (ok && !saved.empty()) {
@@ -623,7 +623,7 @@
                 refresh_editor_lists();
                 sticky_sli_path = npath;
                 panel.remember_catalog_path(sticky_sli_path);
-                panel.set_status("Spline creada: " + npath.filename().string());
+                panel.set_status(omsi::ui::i18n::tr_lit("Spline creada: ") + npath.filename().string());
                 log::info("editor spline creator saved " + npath.string());
                 }
             }
@@ -736,7 +736,7 @@
             map::MapTileData* owner_tile = ok ? tile_owning_id() : nullptr;
             if (!owner_tile && ok) owner_tile = find_tile_mut_xy(px, py);
             if (!ok) {
-                panel.set_status("Open .map: selecciona un .sco o .sli primero");
+                panel.set_status(omsi::ui::i18n::tr_lit("Open .map: selecciona un .sco o .sli primero"));
             } else if (auto* tile = owner_tile) {
                 if (!tile->path.empty()) {
                     std::filesystem::path open_path = tile->path;
@@ -767,19 +767,19 @@
                         cfg.workspace && !cfg.workspace->actual_dir.empty() ? &cfg.workspace->actual_dir : nullptr;
                     ui::open_map_text_editor(owner, open_path, line > 0 ? line : 1, write_root);
                     if (line > 0) {
-                        panel.set_status("Open .map L" + std::to_string(line) + " id=" + std::to_string(id) +
-                                         " (memoria)");
+                        panel.set_status(omsi::ui::i18n::tr_lit("Open .map L") + std::to_string(line) + " id=" + std::to_string(id) +
+                                         omsi::ui::i18n::tr_lit(" (memoria)"));
                     } else {
-                        panel.set_status("Open .map: abierto (memoria), id " + std::to_string(id) +
-                                         " no hallado en bloque");
+                        panel.set_status(omsi::ui::i18n::tr_lit("Open .map: abierto (memoria), id ") + std::to_string(id) +
+                                         omsi::ui::i18n::tr_lit(" no hallado en bloque"));
                     }
                     log::info("editor open map (from memory) " + open_path.string() + " id=" +
                               std::to_string(id) + " line=" + std::to_string(line));
                 } else {
-                    panel.set_status("Open .map: ruta de tile invalida");
+                    panel.set_status(omsi::ui::i18n::tr_lit("Open .map: ruta de tile invalida"));
                 }
             } else {
-                panel.set_status("Open .map: no hay tile para la seleccion");
+                panel.set_status(omsi::ui::i18n::tr_lit("Open .map: no hay tile para la seleccion"));
             }
         }
         // (by id: a node's arrows drive its spline also while the spline itself is not selected)
@@ -899,7 +899,7 @@
                     targets.push_back(selected_spline);
             }
             if (targets.size() < 2) {
-                panel.set_status("Mirror grupal: seleccioná 2+ splines (Shift/Ctrl o multi-select)");
+                panel.set_status(omsi::ui::i18n::tr_lit("Mirror grupal: seleccioná 2+ splines (Shift/Ctrl o multi-select)"));
             } else {
                 push_undo("spline_mirror_group");
                 int changed = 0;
@@ -915,7 +915,7 @@
                 if (selected_spline >= 0 &&
                     static_cast<std::size_t>(selected_spline) < edit_splines.size())
                     update_spline_panel_live(static_cast<std::size_t>(selected_spline));
-                panel.set_status("Mirror grupal invertido en " + std::to_string(changed) + " splines");
+                panel.set_status(omsi::ui::i18n::tr_lit("Mirror grupal invertido en ") + std::to_string(changed) + " splines");
             }
         } else if (ev.apply_spline && ev.spline_edit.valid) {
             // Coalesce: only push_undo when arm_undo is set (first frame of a drag /
@@ -2973,9 +2973,9 @@
                     // One undo step per click / swipe (Ctrl+Z in Traffic Rules reverts the last paint).
                     if (lmb_edge && !(GetAsyncKeyState(VK_MENU) & 0x8000)) push_undo("traffic_paint");
                     if (paint_path_rail_fast(rail)) paint_drag_last_rail = rail;
-                    else panel.set_status("Paint failed: rail=" + std::to_string(rail));
+                    else panel.set_status(omsi::ui::i18n::tr_lit("Paint failed: rail=") + std::to_string(rail));
                 } else if (rail < 0) {
-                    panel.set_status("No path under cursor");
+                    panel.set_status(omsi::ui::i18n::tr_lit("No path under cursor"));
                 }
             }
             if (!lmb) { paint_drag_last_rail = -1; lmb_was_paint = false; }
@@ -3110,7 +3110,7 @@
                         panel.terrain_paint_brush(brush);
                         const int layer = brush.ground_layer;
                         if (layer < 1) {
-                            panel.set_status("Lazo: elegi capa >=1 (capa 0 = pasto base)");
+                            panel.set_status(omsi::ui::i18n::tr_lit("Lazo: elegi capa >=1 (capa 0 = pasto base)"));
                         } else {
                             const bool rubber = panel.imgui_state().terrain_lasso_action == 1;
                             int tiles_done = 0;
@@ -3138,8 +3138,8 @@
                                 reload_terrain_gpu_tile(tf.grid_x, tf.grid_y);
                                 ++tiles_done;
                             }
-                            panel.set_status(std::string(rubber ? "Lazo: capa borrada" : "Lazo: capa pintada") +
-                                             (tiles_done ? "" : " (sin tile)"));
+                            panel.set_status(std::string(rubber ? omsi::ui::i18n::tr_lit("Lazo: capa borrada") : omsi::ui::i18n::tr_lit("Lazo: capa pintada")) +
+                                             (tiles_done ? "" : omsi::ui::i18n::tr_lit(" (sin tile)")));
                         }
                     }
                     terrain_lasso_pts.clear();
@@ -3217,9 +3217,9 @@
                     const std::int32_t sid_now = hov_spl ? hov_spl : (hov_obj ? -hov_obj - 2 : 0);
                     if (sid_now != s_fit_status_id) {
                         s_fit_status_id = sid_now;
-                        panel.set_status(hov_spl   ? "Ajustar a SLI: click = terreno bajo esta spline"
-                                         : hov_obj ? "Ajustar a SCO: click = terreno bajo este objeto"
-                                                   : "Ajustar a SLI/SCO: pasa el mouse sobre una spline u objeto");
+                        panel.set_status(hov_spl   ? omsi::ui::i18n::tr_lit("Ajustar a SLI: click = terreno bajo esta spline")
+                                         : hov_obj ? omsi::ui::i18n::tr_lit("Ajustar a SCO: click = terreno bajo este objeto")
+                                                   : omsi::ui::i18n::tr_lit("Ajustar a SLI/SCO: pasa el mouse sobre una spline u objeto"));
                     }
                 }
                 if (hov_spl != s_fit_hov_spl || hov_obj != s_fit_hov_obj) {
@@ -3322,8 +3322,8 @@
                                 ++tiles;
                             }
                         }
-                        panel.set_status(std::string("Terreno ajustado a ") + (hov_spl ? "la spline" : "el objeto") +
-                                         (tiles ? "" : " (sin tile bajo el)"));
+                        panel.set_status(std::string(omsi::ui::i18n::tr_lit("Terreno ajustado a ")) + (hov_spl ? omsi::ui::i18n::tr_lit("la spline") : omsi::ui::i18n::tr_lit("el objeto")) +
+                                         (tiles ? "" : omsi::ui::i18n::tr_lit(" (sin tile bajo el)")));
                     }
                 }
                 // eyedropper
@@ -3347,7 +3347,7 @@
                             tst.terrain_brush.set_height = gz;
                             tst.terrain_brush.mode = ui::TerrainBrushModeUi::SetHeight;
                             tst.terrain_pick_height = false;
-                            panel.set_status("Altura copiada: " + std::to_string(gz) + " m (modo Altura fija)");
+                            panel.set_status(omsi::ui::i18n::tr_lit("Altura copiada: ") + std::to_string(gz) + omsi::ui::i18n::tr_lit(" m (modo Altura fija)"));
                         }
                     }
                 }
@@ -3398,7 +3398,7 @@
                                     const int layer = brush.ground_layer;
                                     if (layer < 1) {
                                         panel.set_status(
-                                            "Pintar capa: elegi capa >=1 (capa 0 = pasto base OMSI)");
+                                            omsi::ui::i18n::tr_lit("Pintar capa: elegi capa >=1 (capa 0 = pasto base OMSI)"));
                                     } else if (editor::paint_omsi_ground_layer_mask(
                                                    map_path, layer, field->size_m, lx, ly, brush.brush_size_m,
                                                    brush.mode == ui::TerrainBrushModeUi::RubberLayer)) {
@@ -3410,7 +3410,7 @@
                                         panel.set_status(
                                             std::string(brush.mode == ui::TerrainBrushModeUi::RubberLayer
                                                             ? "Rubber L"
-                                                            : "Paint L") +
+                                                            : omsi::ui::i18n::tr_lit("Paint L")) +
                                             std::to_string(layer) + " -> " +
                                             editor::ground_layer_mask_path(map_path, layer).filename().string());
                                     }

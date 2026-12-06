@@ -106,39 +106,39 @@ auto bng_lock_enforce = [&]() {
         bng_resync(o);
         reverted = true;
     }
-    if (reverted) panel.set_status("Objeto bloqueado: desbloquealo para moverlo (Objeto > Desbloquear)");
+    if (reverted) panel.set_status(omsi::ui::i18n::tr_lit("Objeto bloqueado: desbloquealo para moverlo (Objeto > Desbloquear)"));
 };
 
 bng_ui_object_actions = [&]() {
     if (!bng_rt) return;
-    if (!ImGui::CollapsingHeader("Acciones de objeto (menu del World Editor)", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!ImGui::CollapsingHeader(omsi::ui::i18n::tr_lit("Acciones de objeto (menu del World Editor)"), ImGuiTreeNodeFlags_DefaultOpen)) return;
     const auto sel = bng_sel_indices();
-    ImGui::TextDisabled("Seleccion: %d objeto(s)", static_cast<int>(sel.size()));
+    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Seleccion: %d objeto(s)"), static_cast<int>(sel.size()));
     const float w3 = (ImGui::GetContentRegionAvail().x - 16.f) / 3.f;
     const bool none = sel.empty() || view_only;
 
     // ── Edit ──────────────────────────────────────────────────────────────────────────────────────────────
-    ImGui::SeparatorText("Edicion");
-    if (ImGui::Button("Seleccionar todo", ImVec2(w3, 0.f))) {
+    ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Edicion"));
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Seleccionar todo"), ImVec2(w3, 0.f))) {
         const auto& hid = panel.imgui_state().hidden_object_ids;
         std::vector<int> all;
         for (std::size_t i = 0; i < edit_objects.size(); ++i)
             if (bng_is_obj(edit_objects[i]) && !hid.count(edit_objects[i].id)) all.push_back(static_cast<int>(i));
         bng_set_selection(all);
-        panel.set_status("Seleccionados " + std::to_string(all.size()) + " objetos");
+        panel.set_status(omsi::ui::i18n::tr_lit("Seleccionados ") + std::to_string(all.size()) + omsi::ui::i18n::tr_lit(" objetos"));
     }
     ImGui::SameLine(0.f, 8.f);
-    if (ImGui::Button("Deseleccionar", ImVec2(w3, 0.f))) bng_set_selection({});
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Deseleccionar"), ImVec2(w3, 0.f))) bng_set_selection({});
     ImGui::SameLine(0.f, 8.f);
     ImGui::BeginDisabled(none);
-    if (ImGui::Button("Duplicar", ImVec2(w3, 0.f))) {
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Duplicar"), ImVec2(w3, 0.f))) {
         push_undo("bng_duplicate");
         std::vector<int> copies;
         for (int i : sel) copies.push_back(bng_clone_object(edit_objects[static_cast<std::size_t>(i)]));
         bng_set_selection(copies);
-        panel.set_status("Duplicados " + std::to_string(copies.size()) + " objetos (en el mismo sitio, G para moverlos)");
+        panel.set_status(omsi::ui::i18n::tr_lit("Duplicados ") + std::to_string(copies.size()) + omsi::ui::i18n::tr_lit(" objetos (en el mismo sitio, G para moverlos)"));
     }
-    if (ImGui::Button("Duplicar en la camara", ImVec2(w3, 0.f))) {
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Duplicar en la camara"), ImVec2(w3, 0.f))) {
         push_undo("bng_duplicate_at_camera");
         float c[3];
         bng_centroid(sel, c);
@@ -155,7 +155,7 @@ bng_ui_object_actions = [&]() {
         bng_set_selection(copies);
     }
     ImGui::SameLine(0.f, 8.f);
-    if (ImGui::Button("Copiar a seleccionados", ImVec2(w3 * 2.f + 8.f, 0.f)) && sel.size() > 1) {
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Copiar a seleccionados"), ImVec2(w3 * 2.f + 8.f, 0.f)) && sel.size() > 1) {
         // copyToSelected.lua: the first selected object is copied onto the transform of every other one
         push_undo("bng_copy_to_selected");
         const auto src = edit_objects[static_cast<std::size_t>(sel.front())];
@@ -169,16 +169,16 @@ bng_ui_object_actions = [&]() {
             bng_resync(o);
             made.push_back(k);
         }
-        panel.set_status("Copiado a " + std::to_string(made.size()) + " transformaciones");
+        panel.set_status(omsi::ui::i18n::tr_lit("Copiado a ") + std::to_string(made.size()) + omsi::ui::i18n::tr_lit(" transformaciones"));
     }
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("El PRIMER seleccionado se copia en la posicion/rotacion de cada uno de los demas.");
+        ImGui::SetTooltip(omsi::ui::i18n::tr_lit("El PRIMER seleccionado se copia en la posicion/rotacion de cada uno de los demas."));
     ImGui::EndDisabled();
 
     // ── Camera ────────────────────────────────────────────────────────────────────────────────────────────
-    ImGui::SeparatorText("Camara");
+    ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Camara"));
     ImGui::BeginDisabled(sel.empty());
-    if (ImGui::Button("Camara a la seleccion", ImVec2(w3, 0.f))) {
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Camara a la seleccion"), ImVec2(w3, 0.f))) {
         float c[3];
         bng_centroid(sel, c);
         float ext = 1.f;
@@ -192,11 +192,11 @@ bng_ui_object_actions = [&]() {
         camera.ground_z = c[2];
         camera.radius = (std::clamp)(ext * 1.6f, 8.f, 2000.f);
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Place Camera at Selection / Fit View to Selection");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Place Camera at Selection / Fit View to Selection"));
     ImGui::EndDisabled();
     ImGui::SameLine(0.f, 8.f);
     ImGui::BeginDisabled(none);
-    if (ImGui::Button("Mover frente a la camara", ImVec2(w3, 0.f))) {
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Mover frente a la camara"), ImVec2(w3, 0.f))) {
         push_undo("bng_move_to_camera");
         float c[3];
         bng_centroid(sel, c);
@@ -209,7 +209,7 @@ bng_ui_object_actions = [&]() {
         }
     }
     ImGui::SameLine(0.f, 8.f);
-    if (ImGui::Button("Transform desde camara", ImVec2(w3, 0.f))) {
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Transform desde camara"), ImVec2(w3, 0.f))) {
         push_undo("bng_transform_from_camera");
         float eye[3];
         camera.eye_position(eye[0], eye[1], eye[2]);
@@ -224,24 +224,24 @@ bng_ui_object_actions = [&]() {
             bng_resync(o);
         }
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Set Selection Transform from Camera: posicion del ojo + rumbo de la camara.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Set Selection Transform from Camera: posicion del ojo + rumbo de la camara."));
 
     // ── Object ────────────────────────────────────────────────────────────────────────────────────────────
-    ImGui::SeparatorText("Objeto");
+    ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Objeto"));
     auto& hid = panel.imgui_state().hidden_object_ids;
-    if (ImGui::Button("Bloquear", ImVec2(w3, 0.f))) {
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Bloquear"), ImVec2(w3, 0.f))) {
         for (int i : sel) {
             const auto& o = edit_objects[static_cast<std::size_t>(i)];
             bng_lock.locked[o.id] = {{o.position.x, o.position.y, o.position.z},
                                      {o.rotation_deg.x, o.rotation_deg.y, o.rotation_deg.z}};
         }
-        panel.set_status("Bloqueados " + std::to_string(sel.size()) + " objetos");
+        panel.set_status(omsi::ui::i18n::tr_lit("Bloqueados ") + std::to_string(sel.size()) + omsi::ui::i18n::tr_lit(" objetos"));
     }
     ImGui::SameLine(0.f, 8.f);
-    if (ImGui::Button("Desbloquear", ImVec2(w3, 0.f)))
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Desbloquear"), ImVec2(w3, 0.f)))
         for (int i : sel) bng_lock.locked.erase(edit_objects[static_cast<std::size_t>(i)].id);
     ImGui::SameLine(0.f, 8.f);
-    if (ImGui::Button("Ocultar", ImVec2(w3, 0.f))) {
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Ocultar"), ImVec2(w3, 0.f))) {
         for (int i : sel) {
             const auto id = edit_objects[static_cast<std::size_t>(i)].id;
             hid.insert(id);
@@ -251,12 +251,12 @@ bng_ui_object_actions = [&]() {
     }
     ImGui::EndDisabled();
     ImGui::BeginDisabled(hid.empty());
-    if (ImGui::Button("Mostrar todo lo oculto", ImVec2(-FLT_MIN, 0.f))) {
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Mostrar todo lo oculto"), ImVec2(-FLT_MIN, 0.f))) {
         hid.clear(); // the streaming pass respawns them next frames
-        panel.set_status("Objetos ocultos: visibles de nuevo");
+        panel.set_status(omsi::ui::i18n::tr_lit("Objetos ocultos: visibles de nuevo"));
     }
     ImGui::EndDisabled();
-    ImGui::TextDisabled("Bloqueados: %d  |  Ocultos: %d", static_cast<int>(bng_lock.locked.size()), static_cast<int>(hid.size()));
+    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Bloqueados: %d  |  Ocultos: %d"), static_cast<int>(bng_lock.locked.size()), static_cast<int>(hid.size()));
 
     ImGui::BeginDisabled(none);
     auto reset = [&](bool rot, bool scl, const char* why) {
@@ -271,13 +271,13 @@ bng_ui_object_actions = [&]() {
             bng_resync(o);
         }
     };
-    if (ImGui::Button("Reset transform", ImVec2(w3, 0.f))) reset(true, true, "bng_reset_transform");
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Reset transform"), ImVec2(w3, 0.f))) reset(true, true, "bng_reset_transform");
     ImGui::SameLine(0.f, 8.f);
-    if (ImGui::Button("Reset rotacion", ImVec2(w3, 0.f))) reset(true, false, "bng_reset_rotation");
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Reset rotacion"), ImVec2(w3, 0.f))) reset(true, false, "bng_reset_rotation");
     ImGui::SameLine(0.f, 8.f);
-    if (ImGui::Button("Reset escala", ImVec2(w3, 0.f))) reset(false, true, "bng_reset_scale");
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Reset escala"), ImVec2(w3, 0.f))) reset(false, true, "bng_reset_scale");
 
-    if (ImGui::Button("Apoyar en el terreno", ImVec2(-FLT_MIN, 0.f))) {
+    if (ImGui::Button(omsi::ui::i18n::tr_lit("Apoyar en el terreno"), ImVec2(-FLT_MIN, 0.f))) {
         push_undo("bng_drop_to_terrain");
         int n = 0;
         for (int i : sel) {
@@ -289,11 +289,11 @@ bng_ui_object_actions = [&]() {
                 ++n;
             }
         }
-        panel.set_status("Apoyados en el terreno: " + std::to_string(n));
+        panel.set_status(omsi::ui::i18n::tr_lit("Apoyados en el terreno: ") + std::to_string(n));
     }
 
     // Align Center / Align Bounds (mainMenu.lua): reference = the FIRST selected object.
-    ImGui::TextUnformatted("Alinear centro a la 1a seleccion:");
+    ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Alinear centro a la 1a seleccion:"));
     auto align_center = [&](int axis) {
         if (sel.size() < 2) return;
         push_undo("bng_align_center");
@@ -311,7 +311,7 @@ bng_ui_object_actions = [&]() {
     if (ImGui::Button("Y##ac", ImVec2(w6, 0.f))) align_center(1);
     ImGui::SameLine(0.f, 8.f);
     if (ImGui::Button("Z##ac", ImVec2(w6, 0.f))) align_center(2);
-    ImGui::TextUnformatted("Alinear bordes (por radio del modelo):");
+    ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Alinear bordes (por radio del modelo):"));
     auto align_bounds = [&](int axis, float sign) {
         if (sel.size() < 2) return;
         push_undo("bng_align_bounds");
@@ -334,16 +334,16 @@ bng_ui_object_actions = [&]() {
         auto& ex0 = bng_rt->extra[edit_objects[static_cast<std::size_t>(sel.front())].id];
         float s3[3]{ex0.scale[0], ex0.scale[1], ex0.scale[2]};
         static bool uniform = true;
-        ImGui::Checkbox("Escala uniforme", &uniform);
+        ImGui::Checkbox(omsi::ui::i18n::tr_lit("Escala uniforme"), &uniform);
         bool edited = false;
         if (uniform) {
             float u = s3[0];
-            if (ImGui::DragFloat("Escala##bngs", &u, 0.01f, 0.01f, 100.f, "%.3f")) {
+            if (ImGui::DragFloat(omsi::ui::i18n::tr_lit("Escala##bngs"), &u, 0.01f, 0.01f, 100.f, "%.3f")) {
                 s3[0] = s3[1] = s3[2] = u;
                 edited = true;
             }
         } else {
-            edited = ImGui::DragFloat3("Escala XYZ##bngs", s3, 0.01f, 0.01f, 100.f, "%.3f");
+            edited = ImGui::DragFloat3(omsi::ui::i18n::tr_lit("Escala XYZ##bngs"), s3, 0.01f, 0.01f, 100.f, "%.3f");
         }
         if (ImGui::IsItemActivated()) push_undo("bng_set_scale");
         if (edited)

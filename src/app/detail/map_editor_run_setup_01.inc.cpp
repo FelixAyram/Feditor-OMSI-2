@@ -10,7 +10,7 @@
     const bool view_only = cfg.view_only;
     auto block_if_view_only = [&](const char* action) -> bool {
         if (!view_only) return false;
-        const std::string msg = std::string("Modo solo visualización — ") + action + " bloqueado";
+        const std::string msg = std::string(omsi::ui::i18n::tr_lit("Modo solo visualización — ")) + action + " bloqueado";
         // panel may not exist yet during early setup; status is set when available.
         log::info(std::string("VIEW_ONLY_BLOCK ") + action);
         return true;
@@ -69,12 +69,12 @@
     auto report_boot = [&](float frac, const std::string& status) {
         if (cfg.boot_progress) cfg.boot_progress(frac, status);
     };
-    report_boot(0.64f, "Iniciando GLFW / DirectX…");
+    report_boot(0.64f, omsi::ui::i18n::tr_lit("Iniciando GLFW / DirectX…"));
     if (!glfwInit()) return 5;
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     const int editor_win_w = 1600;
     GLFWwindow* window = glfwCreateWindow(editor_win_w, 900,
-                                          view_only ? "Feditor (solo visualización)" : "Feditor",
+                                          view_only ? omsi::ui::i18n::tr_lit("Feditor (solo visualización)") : "Feditor",
                                           nullptr, nullptr);
     if (!window) return 6;
 #ifdef _WIN32
@@ -132,7 +132,7 @@
     int fbw = 0, fbh = 0;
     glfwGetFramebufferSize(window, &fbw, &fbh);
     gfx::dx12::HelloO3dRenderer renderer;
-    report_boot(0.68f, std::string("Inicializando gráficos: ") + gfx::backend::label(gfx::backend::active()) + "…");
+    report_boot(0.68f, std::string(omsi::ui::i18n::tr_lit("Inicializando gráficos: ")) + gfx::backend::label(gfx::backend::active()) + "…");
     if (!renderer.initialize(glfwGetWin32Window(window), static_cast<std::uint32_t>((std::max)(fbw, 1)),
                              static_cast<std::uint32_t>((std::max)(fbh, 1)), true)) {
         log::error("HelloO3dRenderer init failed");
@@ -144,7 +144,7 @@
     renderer.set_draw_shadow_decals(false); // scenery: skip shadow-decal pass (fewer draws → FPS)
 
     ui::ImGuiOverlay imgui_overlay{};
-    report_boot(0.72f, "Cargando interfaz…");
+    report_boot(0.72f, omsi::ui::i18n::tr_lit("Cargando interfaz…"));
     if (!imgui_overlay.initialize(window, renderer))
         log::warn("Dear ImGui overlay init failed — continuing without ImGui");
 
@@ -258,7 +258,7 @@
         panel.set_uvg_groups(uvg);
     }
     const auto map_load_t0 = std::chrono::steady_clock::now();
-    panel.set_status("Cargando mapa...");
+    panel.set_status(omsi::ui::i18n::tr_lit("Cargando mapa..."));
 
     // Toast-only UI until full panel build_fn is wired in setup_06.
     if (imgui_overlay.active() && !ultralight_ui) {
@@ -302,8 +302,8 @@
         }();
         if (sync_boot_tiles) {
             log::info("MAINLOAD tiles on editor thread (OMSI_SYNC_BOOT=1, no worker)");
-            report_boot(0.75f, "Cargando tiles (hilo principal)…");
-            panel.set_status("Cargando tiles (hilo principal)...");
+            report_boot(0.75f, omsi::ui::i18n::tr_lit("Cargando tiles (hilo principal)…"));
+            panel.set_status(omsi::ui::i18n::tr_lit("Cargando tiles (hilo principal)..."));
             pump_boot_ui();
             if (!world.load_map(cfg.global, boot_ep, boot_load_opts)) {
                 log::error("map load failed (sync boot)");
@@ -316,15 +316,15 @@
             boot_job_started = true;
             log::info("async tile load started (after UI; dx12 already done)");
         }
-        report_boot(0.75f, "Cargando tiles del mapa…");
+        report_boot(0.75f, omsi::ui::i18n::tr_lit("Cargando tiles del mapa…"));
         while (!boot_job.finished()) {
             const auto progress = boot_job.poll();
-            const std::string detail = progress.status.empty() ? "Cargando tiles..." : progress.status;
+            const std::string detail = progress.status.empty() ? omsi::ui::i18n::tr_lit("Cargando tiles...") : progress.status;
             panel.set_status(detail);
             auto& bst = panel.imgui_state();
             bst.busy_overlay = true;
             bst.busy_spinner = true;
-            bst.busy_title = "Cargando mapa";
+            bst.busy_title = omsi::ui::i18n::tr_lit("Cargando mapa");
             bst.busy_detail = detail;
             bst.busy_progress = progress.fraction;
             // Map 0..1 tile load into remaining boot bar (0.75..0.96).
@@ -344,16 +344,16 @@
             auto& bst = panel.imgui_state();
             bst.busy_overlay = true;
             bst.busy_spinner = true;
-            bst.busy_title = "Cargando mapa";
-            bst.busy_detail = "Cargando geometria...";
+            bst.busy_title = omsi::ui::i18n::tr_lit("Cargando mapa");
+            bst.busy_detail = omsi::ui::i18n::tr_lit("Cargando geometria...");
             bst.busy_progress = 0.95f;
         }
-        panel.set_status("Cargando geometria...");
-        report_boot(0.97f, "Cargando geometría…");
+        panel.set_status(omsi::ui::i18n::tr_lit("Cargando geometria..."));
+        report_boot(0.97f, omsi::ui::i18n::tr_lit("Cargando geometría…"));
         pump_boot_ui();
     }
     // Hand off to ImGui busy toast — close Win32 loading dialog so it does not cover the editor.
-    report_boot(1.f, "Listo");
+    report_boot(1.f, omsi::ui::i18n::tr_lit("Listo"));
     cfg.boot_progress = {};
 
     object_count = 0;
@@ -859,7 +859,7 @@
         for (const auto& s : edit_splines) add_unique(cat_s, s.sli_path);
         panel.set_catalog_objects(cat_o);
         panel.set_catalog_splines(cat_s);
-        panel.set_status("Cargando objetos y splines...");
+        panel.set_status(omsi::ui::i18n::tr_lit("Cargando objetos y splines..."));
     }
 
     // Load every tile's .terrain BEFORE placing SCOs/SLIs so height = terrain(xy) + map_z.
@@ -1117,8 +1117,8 @@
         auto& bst = panel.imgui_state();
         bst.busy_overlay = true;
         bst.busy_spinner = true;
-        bst.busy_title = "Cargando objetos";
-        bst.busy_detail = "Colocando SCOs / trees...";
+        bst.busy_title = omsi::ui::i18n::tr_lit("Cargando objetos");
+        bst.busy_detail = omsi::ui::i18n::tr_lit("Colocando SCOs / trees...");
         bst.busy_progress = 0.f;
     }
     std::jthread spawn_tex_thread; // (joins itself when the editor closes; the load no longer waits for it)
@@ -1234,7 +1234,7 @@
         bst.busy_progress = spawn_total > 0
                                 ? (std::min)(1.f, static_cast<float>(spawn_done) / static_cast<float>(spawn_total))
                                 : -1.f;
-        bst.busy_detail = "Colocando SCOs / trees... " + std::to_string(spawn_done) + "/" +
+        bst.busy_detail = omsi::ui::i18n::tr_lit("Colocando SCOs / trees... ") + std::to_string(spawn_done) + "/" +
                           std::to_string(spawn_total);
         pump_spawn_preview();
     };
@@ -3270,7 +3270,7 @@
             std::chrono::duration<double>(std::chrono::steady_clock::now() - map_load_t0).count();
         char buf[160]{};
         std::snprintf(buf, sizeof(buf),
-                      "Mapa cargado completo en %.2f s (tiles=%zu objetos=%d splines=%d)", map_load_sec,
+                      omsi::ui::i18n::tr_lit("Mapa cargado completo en %.2f s (tiles=%zu objetos=%d splines=%d)"), map_load_sec,
                       world.tiles().size(), object_count, spline_count);
         log::info(buf);
         panel.set_status(buf);

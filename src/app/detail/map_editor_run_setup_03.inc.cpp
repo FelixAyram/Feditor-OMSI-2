@@ -1523,7 +1523,7 @@
         st.hint_play_sound = true;
         st.hint_anim = 0.f;
         st.hint_text =
-            "Varias splines: R, RR y N se aplican a todas a la vez, igual que a una sola.";
+            omsi::ui::i18n::tr_lit("Varias splines: R, RR y N se aplican a todas a la vez, igual que a una sola.");
     };
     bool sli_bake_pick = false;
     bool sli_bake_ready = false;
@@ -2002,7 +2002,7 @@
             }
         } else {
             const std::size_t left = catalog_reload_q.object_ids.size() + catalog_reload_q.spline_ids.size();
-            panel.set_status("Recargando en cola: " + std::to_string(left));
+            panel.set_status(omsi::ui::i18n::tr_lit("Recargando en cola: ") + std::to_string(left));
         }
     };
     auto pump_undo_remesh_queue = [&](int budget) {

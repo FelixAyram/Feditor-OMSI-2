@@ -1198,12 +1198,12 @@
     auto try_spawn_omsi_bus = [&](std::string bus_file) {
         log::info("omsi bus spawn request '" + bus_file + "' omsi_root='" + omsi::path_text(cfg.omsi_root) + "'");
         if (cfg.omsi_root.empty()) {
-            panel.set_status("OMSI bus: no hay raiz de OMSI 2 configurada");
+            panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: no hay raiz de OMSI 2 configurada"));
             log::warn("omsi bus: spawn aborted, no OMSI root configured");
             return;
         }
         if (bus_file.empty()) {
-            panel.set_status("OMSI bus: elige un vehiculo");
+            panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: elige un vehiculo"));
             log::warn("omsi bus: spawn aborted, no vehicle selected");
             return;
         }
@@ -1213,14 +1213,14 @@
                                                    : std::filesystem::path(bus_file);
         const auto doc = omsi::bus::load_bus(bus_path);
         if (!doc) {
-            panel.set_status("OMSI bus: no se pudo leer " + omsi::path_text(bus_path.filename()));
+            panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: no se pudo leer ") + omsi::path_text(bus_path.filename()));
             log::warn("omsi bus: load_bus failed " + bus_file);
             return;
         }
         const auto model_path = omsi::bus::resolve_model_cfg_path(*doc);
         auto model = omsi::model_cfg::load_model_cfg(model_path);
         if (!model) {
-            panel.set_status("OMSI bus: falta model.cfg " + omsi::path_text(model_path.filename()));
+            panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: falta model.cfg ") + omsi::path_text(model_path.filename()));
             log::warn("omsi bus: model.cfg missing " + omsi::path_text(model_path));
             return;
         }
@@ -1266,7 +1266,7 @@
 
         const auto* lod = omsi::model_cfg::primary_lod(b->model);
         if (!lod) {
-            panel.set_status("OMSI bus: model.cfg sin [LOD]");
+            panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: model.cfg sin [LOD]"));
             return;
         }
         if (bus_preuploaded.empty()) prefetch_model_assets(b->model); // (already up when it came through request_spawn)
@@ -1304,7 +1304,7 @@
         if (uploaded == 0) {
             for (const auto ch : b->chunks)
                 if (ch != kNoChunk) renderer.release_chunk_gpu(ch);
-            panel.set_status("OMSI bus: ningun mesh del modelo se pudo subir");
+            panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: ningun mesh del modelo se pudo subir"));
             return;
         }
         b->anim.init(b->model);
@@ -1336,7 +1336,7 @@
             if (!b->oo) {
                 for (const auto ch : b->chunks)
                     if (ch != kNoChunk) renderer.release_chunk_gpu(ch);
-                panel.set_status("OMSI bus: openOMSI no pudo cargar " + omsi::path_text(bus_path.filename()) + " (ver log)");
+                panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: openOMSI no pudo cargar ") + omsi::path_text(bus_path.filename()) + omsi::ui::i18n::tr_lit(" (ver log)"));
                 return;
             }
             // its depot file (.hof) for this map and a destination on its signs - without one its IBIS had no
@@ -1643,8 +1643,8 @@
         editor_ui_settings.last_omsi_bus = bus_file;
         (void)map::save_editor_ui_settings(cfg.global.root, editor_ui_settings);
         panel.set_status("OMSI bus " + omsi::path_text(bus_path.filename()) +
-                         (use_oo ? " - arrancando solo (Shift+U)... Num8/arriba acelerar, Num2/abajo frenar, Num4-6/flechas direccion, F1-F4 camara, Esc sale"
-                                 : " - Num8/Flecha arriba acelerar, Num2/abajo frenar, Num4-6/flechas direccion, D marcha, . freno mano, F1-F4 camara, Esc sale"));
+                         (use_oo ? omsi::ui::i18n::tr_lit(" - arrancando solo (Shift+U)... Num8/arriba acelerar, Num2/abajo frenar, Num4-6/flechas direccion, F1-F4 camara, Esc sale")
+                                 : omsi::ui::i18n::tr_lit(" - Num8/Flecha arriba acelerar, Num2/abajo frenar, Num4-6/flechas direccion, D marcha, . freno mano, F1-F4 camara, Esc sale")));
         log::info("omsi bus spawned " + bus_file + " meshes=" + std::to_string(uploaded) + "/" +
                   std::to_string(lod->meshes.size()) + " at editor=(" + std::to_string(ex) + "," +
                   std::to_string(ey) + ") backend=" + (use_oo ? "openOMSI" : "C++"));
@@ -3176,7 +3176,7 @@
             if (shift_u && !oo_shift_u_was) {
                 log::info("omsi bus: auto-start (Shift+U)");
                 oo_autostart(b.oo);
-                panel.set_status("OMSI bus: arranque automatico (Shift+U)...");
+                panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: arranque automatico (Shift+U)..."));
             }
             oo_shift_u_was = shift_u;
             // The cab's [mouseevent]s (buttons, switches, door taps): a click on such a mesh fires its trigger and
@@ -3216,8 +3216,8 @@
                 mouse_drive.on = !mouse_drive.on;
                 mouse_drive.fade = 1.f;
                 log::info(std::string("omsi bus: mouse driving ") + (mouse_drive.on ? "ON" : "OFF"));
-                panel.set_status(mouse_drive.on ? "OMSI bus: manejo con mouse (O) - cursor: izq/der direccion, arriba acelera, abajo frena"
-                                                : "OMSI bus: manejo con teclado");
+                panel.set_status(mouse_drive.on ? omsi::ui::i18n::tr_lit("OMSI bus: manejo con mouse (O) - cursor: izq/der direccion, arriba acelera, abajo frena")
+                                                : omsi::ui::i18n::tr_lit("OMSI bus: manejo con teclado"));
                 if (!mouse_drive.on) oo_set_analog(b.oo, 0, 0.f, 0.f, 0.f);
             }
             mouse_drive.o_was = o_now;
@@ -3228,7 +3228,7 @@
             if (i_now && !i_was) {
                 bus_ai_paths_visible = !bus_ai_paths_visible;
                 if (!bus_ai_paths_visible) ai_highlight(false);
-                panel.set_status(bus_ai_paths_visible ? "OMSI bus: paths de IA visibles (I)" : "OMSI bus: paths de IA ocultos (I)");
+                panel.set_status(bus_ai_paths_visible ? omsi::ui::i18n::tr_lit("OMSI bus: paths de IA visibles (I)") : omsi::ui::i18n::tr_lit("OMSI bus: paths de IA ocultos (I)"));
             }
             i_was = i_now;
             if (p_now && !p_was && !shift && !autopilot.on) {
@@ -3237,10 +3237,10 @@
                     autopilot.on = true;
                     autopilot.ai = true;
                     autopilot.t = 100.f;
-                    panel.set_status("OMSI bus: maneja como la IA por los paths (P para soltar, I muestra los paths)");
+                    panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: maneja como la IA por los paths (P para soltar, I muestra los paths)"));
                     log::info("ai drive: on from lane " + std::to_string(ai_drive.plan.front().path));
                 } else {
-                    panel.set_status("OMSI bus: no hay ningun path de vehiculos bajo el bus");
+                    panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: no hay ningun path de vehiculos bajo el bus"));
                     log::warn("ai drive: no vehicle lane under the bus");
                 }
             } else if (p_now && !p_was && (shift || autopilot.on)) {
@@ -3248,13 +3248,13 @@
                     ai_highlight(false);
                     autopilot = BusAutopilot{};
                     oo_set_analog(b.oo, 0, 0.f, 0.f, 0.f);
-                    panel.set_status("OMSI bus: piloto de track apagado (P)");
+                    panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: piloto de track apagado (P)"));
                     log::info("track drive: off");
                 } else {
                     std::size_t entry = 0;
                     const int t = track_under(b.x, b.y, entry);
                     if (t < 0) {
-                        panel.set_status("OMSI bus: no hay ningun track (TTData) bajo el bus");
+                        panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: no hay ningun track (TTData) bajo el bus"));
                         log::warn("track drive: no track within 6 m of the bus");
                     } else {
                         autopilot = BusAutopilot{};
@@ -3264,7 +3264,7 @@
                         autopilot.t = 100.f; // no start-up wait: the bus is running
                         extend_route();
                         const auto& name = omsi::tt::global_tt_man().data.tracks[static_cast<std::size_t>(t)].name;
-                        panel.set_status("OMSI bus: siguiendo el track " + name + " (P para soltar)");
+                        panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: siguiendo el track ") + name + omsi::ui::i18n::tr_lit(" (P para soltar)"));
                         log::info("track drive: following '" + name + "' from entry " + std::to_string(entry) + ", route " +
                                   std::to_string(autopilot.route.size()) + " points");
                     }
@@ -3386,9 +3386,9 @@
                 ai_net.cx = 1e9f;
                 log::info("omsi bus: surroundings loaded after " + std::to_string(wait_t) + " s");
                 wait_t = 0.f;
-                panel.set_status("OMSI bus: listo");
+                panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: listo"));
             } else {
-                panel.set_status("OMSI bus: cargando el mapa alrededor...");
+                panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: cargando el mapa alrededor..."));
                 update_bus_pose(b, dt);
                 if (drive) apply_bus_camera(b);
         update_bus_mirrors(b);
@@ -3498,8 +3498,8 @@
                           std::to_string(ez) + ")");
                 tick_ms_max = 0.f;
                 if (drive && st.autostart_running == 0 && autostart_was == 1)
-                    panel.set_status(st.engine_running ? "OMSI bus: motor en marcha - Num8/arriba para acelerar"
-                                                       : "OMSI bus: no arranco - Shift+U para reintentar");
+                    panel.set_status(st.engine_running ? omsi::ui::i18n::tr_lit("OMSI bus: motor en marcha - Num8/arriba para acelerar")
+                                                       : omsi::ui::i18n::tr_lit("OMSI bus: no arranco - Shift+U para reintentar"));
             }
             running_was = st.engine_running;
             autostart_was = st.autostart_running;
@@ -3540,7 +3540,7 @@
         pose[2] = bus_ground(pose[0], pose[1], camera.target_z + 50.f);
         auto pre_oo = std::make_shared<std::atomic<OoBus*>>(nullptr);
         const bool with_oo = oo_ready();
-        panel.set_status("OMSI bus: cargando " + omsi::path_text(std::filesystem::u8path(bus_file).filename()) + "...");
+        panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: cargando ") + omsi::path_text(std::filesystem::u8path(bus_file).filename()) + "...");
         omsi::JobSystem::global().submit(
             [bus_file, done, models, pose, pre_oo, with_oo, &prefetch_model_assets]() {
                 try {

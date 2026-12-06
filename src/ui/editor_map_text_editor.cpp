@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include "omsi/fs_cow.hpp"
+#include "ui/i18n.hpp"
 #include "editor_map_text_editor.hpp"
 
 #include "omsi/logger.hpp"
@@ -179,8 +180,8 @@ HWND mk_action(HWND p, int id, const wchar_t* text, int x, int y, int w, int h) 
 void build_native_fallback_ui(HWND hwnd, EditorState* st) {
     st->line_lbl = CreateWindowW(L"STATIC", L"Linea: 1", WS_CHILD | WS_VISIBLE, 8, 8, 120, 18, hwnd, nullptr,
                                  GetModuleHandleW(nullptr), nullptr);
-    mk_action(hwnd, kSaveBar, L"Guardar (Ctrl+S)", 140, 4, 120, 22);
-    mk_action(hwnd, kCloseBar, L"Cerrar (Esc)", 270, 4, 90, 22);
+    mk_action(hwnd, kSaveBar, omsi::ui::i18n::tr_litw(L"Guardar (Ctrl+S)"), 140, 4, 120, 22);
+    mk_action(hwnd, kCloseBar, omsi::ui::i18n::tr_litw(L"Cerrar (Esc)"), 270, 4, 90, 22);
 
     st->edit = CreateWindowExW(
         WS_EX_CLIENTEDGE, L"EDIT", L"",
@@ -194,8 +195,8 @@ void build_native_fallback_ui(HWND hwnd, EditorState* st) {
 bool confirm_discard(HWND hwnd) {
     const int ans = MessageBoxW(
         hwnd,
-        L"Hay cambios sin guardar. Cerrar sin guardar?",
-        L".map editor",
+        omsi::ui::i18n::tr_litw(L"Hay cambios sin guardar. Cerrar sin guardar?"),
+        omsi::ui::i18n::tr_litw(L".map editor"),
         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2);
     return ans == IDYES;
 }
@@ -217,8 +218,8 @@ void push_editor_state(EditorState* st) {
 void do_save(HWND hwnd, EditorState* st) {
     if (!st) return;
     if (st->allowed_write_root && !path_is_under(st->path, *st->allowed_write_root)) {
-        MessageBoxW(hwnd, L"Solo se puede guardar en la copia de edicion (*_actual), no en el mapa original.",
-                    L".map editor", MB_OK | MB_ICONWARNING);
+        MessageBoxW(hwnd, omsi::ui::i18n::tr_litw(L"Solo se puede guardar en la copia de edicion (*_actual), no en el mapa original."),
+                    omsi::ui::i18n::tr_litw(L".map editor"), MB_OK | MB_ICONWARNING);
         return;
     }
     std::string utf8;
@@ -238,12 +239,12 @@ void do_save(HWND hwnd, EditorState* st) {
         if (st->web_ok)
             st->web.evaluate_script("window.omsiSetStatus&&window.omsiSetStatus('Guardado','ok');");
         else
-            MessageBoxW(hwnd, L"Archivo guardado.", L".map editor", MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(hwnd, omsi::ui::i18n::tr_litw(L"Archivo guardado."), omsi::ui::i18n::tr_litw(L".map editor"), MB_OK | MB_ICONINFORMATION);
         log::info("map text editor saved " + st->path.string());
     } else {
         if (st->web_ok)
             st->web.evaluate_script("window.omsiSetStatus&&window.omsiSetStatus('Error al guardar','err');");
-        MessageBoxW(hwnd, L"No se pudo guardar.", L".map editor", MB_OK | MB_ICONERROR);
+        MessageBoxW(hwnd, omsi::ui::i18n::tr_litw(L"No se pudo guardar."), omsi::ui::i18n::tr_litw(L".map editor"), MB_OK | MB_ICONERROR);
         log::error("map text editor save failed " + st->path.string());
     }
 }
@@ -309,10 +310,10 @@ void show_native_edit_menu(HWND hwnd, EditorState* st, int x, int y) {
     if (!st || !st->edit) return;
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, 9401, L"Cortar\tCtrl+X");
-    AppendMenuW(menu, MF_STRING, 9402, L"Copiar\tCtrl+C");
-    AppendMenuW(menu, MF_STRING, 9403, L"Pegar\tCtrl+V");
+    AppendMenuW(menu, MF_STRING, 9402, omsi::ui::i18n::tr_litw(L"Copiar\tCtrl+C"));
+    AppendMenuW(menu, MF_STRING, 9403, omsi::ui::i18n::tr_litw(L"Pegar\tCtrl+V"));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, 9404, L"Seleccionar todo\tCtrl+A");
+    AppendMenuW(menu, MF_STRING, 9404, omsi::ui::i18n::tr_litw(L"Seleccionar todo\tCtrl+A"));
     const int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN, x, y, 0, hwnd, nullptr);
     DestroyMenu(menu);
     if (cmd == 9401) SendMessageW(st->edit, WM_CUT, 0, 0);

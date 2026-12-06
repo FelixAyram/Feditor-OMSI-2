@@ -777,7 +777,7 @@
         coop_walk_active = true;
         coop_walk_cursor = false;
         glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
-        panel.set_status("Modo peaton: WASD caminar, Shift correr, Espacio saltar, mouse mirar, Esc salir");
+        panel.set_status(omsi::ui::i18n::tr_lit("Modo peaton: WASD caminar, Shift correr, Espacio saltar, mouse mirar, Esc salir"));
     };
     // walk-edit: the object carried along the crosshair (its id), until a click places it
     std::int32_t walk_hold_id = 0;
@@ -804,7 +804,7 @@
         camera.phi = 1.1f;
         camera.reset_mouse();
         av_hide(coop_self_av);
-        panel.set_status("Modo peaton: salida");
+        panel.set_status(omsi::ui::i18n::tr_lit("Modo peaton: salida"));
     };
     auto coop_walk_tick = [&](float dt) {
         if (!coop_walk_active) return;
@@ -902,11 +902,11 @@
             if (lmb && !walk_lmb_was && !over_ui && walk_hold_bus) {
                 walk_hold_bus = false; // the bus put down where it is
                 walk_skip_hold = true;
-                panel.set_status("Bus colocado");
+                panel.set_status(omsi::ui::i18n::tr_lit("Bus colocado"));
             } else if (lmb && !walk_lmb_was && !over_ui && walk_hold_id != 0) {
                 walk_hold_id = 0; // put down where it is
                 walk_skip_hold = true;
-                panel.set_status("Objeto colocado");
+                panel.set_status(omsi::ui::i18n::tr_lit("Objeto colocado"));
             } else if (lmb && !walk_lmb_was && !over_ui && omsi_bus && omsi_bus->oo && !bus_drive_active) {
                 // the bus under the crosshair (it is no edit object): carried like one
                 static std::vector<std::size_t> s_bus_chunks;
@@ -925,7 +925,7 @@
                                         false, s_bus_chunks.data(), s_bus_chunks.size(), &tb)) {
                     walk_hold_bus = true;
                     walk_skip_hold = true; // (not the scenery behind it)
-                    panel.set_status("Llevando el bus: rueda = girar, click / click derecho = soltar");
+                    panel.set_status(omsi::ui::i18n::tr_lit("Llevando el bus: rueda = girar, click / click derecho = soltar"));
                 }
             }
             if (!lmb && walk_lmb_was && !over_ui) {
@@ -936,7 +936,7 @@
             if (rmb && !walk_rmb_was && (walk_hold_id != 0 || walk_hold_bus)) {
                 walk_hold_id = 0;
                 walk_hold_bus = false;
-                panel.set_status("Soltado");
+                panel.set_status(omsi::ui::i18n::tr_lit("Soltado"));
             }
             walk_lmb_was = lmb;
             walk_rmb_was = rmb;
@@ -944,7 +944,7 @@
                 static_cast<std::size_t>(selected_object) < edit_objects.size()) {
                 walk_hold_id = edit_objects[static_cast<std::size_t>(selected_object)].id;
                 push_undo("walk_carry");
-                panel.set_status("Llevando objeto: click o click derecho = soltar, Supr = borrar");
+                panel.set_status(omsi::ui::i18n::tr_lit("Llevando objeto: click o click derecho = soltar, Supr = borrar"));
             }
             // the aim point
             std::vector<std::size_t> excl;
@@ -1063,7 +1063,7 @@
             if (f7_edge && bus_drive_active && omsi_bus) {
                 stp.walk_toggle_request = false;
                 if (bus_kmh() >= 5.f) {
-                    panel.set_status("Detene el bus (menos de 5 km/h) para bajarte con F7");
+                    panel.set_status(omsi::ui::i18n::tr_lit("Detene el bus (menos de 5 km/h) para bajarte con F7"));
                 } else {
                     // get off on the right (the doors' side), next to the middle of the bus
                     const auto& b = *omsi_bus;
@@ -1077,7 +1077,7 @@
                         walk.z = coop_ground(walk.x, walk.y, b.z + 3.f);
                         walk.yaw = h - 1.5707963f; // facing the bus
                         coop_walk_edit = true;
-                        panel.set_status("Bajaste del bus: F7 cerca del bus para volver a subir");
+                        panel.set_status(omsi::ui::i18n::tr_lit("Bajaste del bus: F7 cerca del bus para volver a subir"));
                     }
                 }
             } else if (f7_edge && coop_walk_active && !walk_hold_bus && near_bus()) {
@@ -1089,19 +1089,19 @@
                 bus_cam_driver_idx = (std::max)(0, omsi_bus->doc.std_driver_camera_index);
                 bus_cam_need_snap = true;
                 apply_bus_camera(*omsi_bus);
-                panel.set_status("Subiste al bus (F7 con el bus detenido para bajar)");
+                panel.set_status(omsi::ui::i18n::tr_lit("Subiste al bus (F7 con el bus detenido para bajar)"));
             } else if (f7_edge) {
                 // F7: walk-edit -> walk only -> off -> walk-edit ...
                 stp.walk_toggle_request = false;
                 if (!coop_walk_active) {
                     coop_walk_enter();
                     coop_walk_edit = coop_walk_active;
-                    if (coop_walk_edit) panel.set_status("Modo peaton editor (F7: solo peaton)");
+                    if (coop_walk_edit) panel.set_status(omsi::ui::i18n::tr_lit("Modo peaton editor (F7: solo peaton)"));
                 } else if (coop_walk_edit) {
                     coop_walk_edit = false;
                     walk_hold_id = 0;
                     input::set_cursor_center_override(false);
-                    panel.set_status("Modo peaton (F7: salir)");
+                    panel.set_status(omsi::ui::i18n::tr_lit("Modo peaton (F7: salir)"));
                 } else {
                     coop_walk_exit();
                 }
@@ -1436,52 +1436,52 @@
         const auto role = coop.role();
         {
                 // ---- profile ----
-                if (ImGui::CollapsingHeader("Mi perfil", role == omsi::coop::Role::None ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+                if (ImGui::CollapsingHeader(omsi::ui::i18n::tr_lit("Mi perfil"), role == omsi::coop::Role::None ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
                     ImGui::SetNextItemWidth(220.f);
-                    ImGui::InputText("Nombre", ui.name, sizeof(ui.name));
+                    ImGui::InputText(omsi::ui::i18n::tr_lit("Nombre"), ui.name, sizeof(ui.name));
                     ImGui::SameLine();
-                    if (ImGui::ColorEdit3("Color del muneco", ui.color, ImGuiColorEditFlags_NoInputs)) {
+                    if (ImGui::ColorEdit3(omsi::ui::i18n::tr_lit("Color del muneco"), ui.color, ImGuiColorEditFlags_NoInputs)) {
                         std::memcpy(prof.color, ui.color, sizeof(prof.color)); // live: the others see it at once
                         coop.save_profile();
                     }
-                    if (ImGui::Button("Guardar perfil")) {
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Guardar perfil"))) {
                         prof.name = ui.name[0] ? ui.name : "Editor";
                         std::memcpy(prof.color, ui.color, sizeof(prof.color));
                         coop.save_profile();
                     }
                     ImGui::SameLine();
                     const auto docs = std::filesystem::path(cfg.omsi_root) / "F4_perfil_coop";
-                    if (ImGui::Button("Exportar perfil")) {
-                        if (coop.export_profile(docs)) panel.set_status("Perfil exportado a " + omsi::path_text(docs));
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Exportar perfil"))) {
+                        if (coop.export_profile(docs)) panel.set_status(omsi::ui::i18n::tr_lit("Perfil exportado a ") + omsi::path_text(docs));
                     }
                     if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("Copia nombre, color, amigos y chats a %s\npara llevarlos a otra PC.",
+                        ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Copia nombre, color, amigos y chats a %s\npara llevarlos a otra PC."),
                                           omsi::path_text(docs).c_str());
                     ImGui::SameLine();
-                    if (ImGui::Button("Importar perfil")) {
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Importar perfil"))) {
                         if (coop.import_profile(docs)) {
                             ui.profile_loaded = false;
-                            panel.set_status("Perfil importado");
+                            panel.set_status(omsi::ui::i18n::tr_lit("Perfil importado"));
                         } else {
-                            panel.set_status("No hay perfil en " + omsi::path_text(docs));
+                            panel.set_status(omsi::ui::i18n::tr_lit("No hay perfil en ") + omsi::path_text(docs));
                         }
                     }
-                    ImGui::TextDisabled("Cuenta local. Inicio con Google: ver nota en el tooltip.");
+                    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Cuenta local. Inicio con Google: ver nota en el tooltip."));
                     if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("Sincronizar amigos y chats con una cuenta de Google necesita registrar una\n"
+                        ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Sincronizar amigos y chats con una cuenta de Google necesita registrar una\n"
                                           "app OAuth en Google Cloud (client id) y guardar los datos en tu Google Drive\n"
-                                          "(carpeta privada de la app). Mientras tanto: Exportar / Importar perfil.");
+                                          "(carpeta privada de la app). Mientras tanto: Exportar / Importar perfil."));
                 }
                 ImGui::Separator();
                 if (role == omsi::coop::Role::None) {
                     // ---- create / join ----
-                    ImGui::TextUnformatted("Crear una sala con el mapa abierto");
+                    ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Crear una sala con el mapa abierto"));
                     ImGui::SetNextItemWidth(110.f);
-                    ImGui::InputInt("Puerto", &ui.port);
+                    ImGui::InputInt(omsi::ui::i18n::tr_lit("Puerto"), &ui.port);
                     ui.port = std::clamp(ui.port, 1024, 65535);
                     ImGui::SameLine();
                     // (without the network permission yet: the permission dialog first)
-                    if (ImGui::Button("Crear sala") && !coop.network_consent()) ui.intro_step = 2;
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Crear sala")) && !coop.network_consent()) ui.intro_step = 2;
                     else if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && coop.network_consent()) {
                         std::filesystem::path live = cfg.workspace && !cfg.workspace->actual_dir.empty()
                                                          ? map::workspace_live_map_dir(*cfg.workspace)
@@ -1495,11 +1495,11 @@
                         }
                     }
                     ImGui::Spacing();
-                    ImGui::TextUnformatted("Unirse con un codigo");
+                    ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Unirse con un codigo"));
                     ImGui::SetNextItemWidth(260.f);
                     ImGui::InputTextWithHint("##join", "F4-XXXX-XXXX-XXXX-XXXX", ui.join, sizeof(ui.join));
                     ImGui::SameLine();
-                    if (ImGui::Button("Unirse")) {
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Unirse"))) {
                         if (!coop.network_consent()) {
                             ui.intro_step = 2;
                         } else {
@@ -1513,13 +1513,13 @@
                     for (const auto& lp : lan) any_room |= !lp.code.empty();
                     if (any_room) {
                         ImGui::Spacing();
-                        ImGui::TextUnformatted("Salas en tu red (LAN)");
+                        ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Salas en tu red (LAN)"));
                         for (const auto& lp : lan) {
                             if (lp.code.empty()) continue;
                             ImGui::PushID(lp.guid.c_str());
                             ImGui::BulletText("%s  (%s)", lp.name.c_str(), lp.ip.c_str());
                             ImGui::SameLine();
-                            if (ImGui::SmallButton("Unirse")) {
+                            if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("Unirse"))) {
                                 std::string err;
                                 if (!coop.join(lp.code, cfg.omsi_root, err)) ui.err = err;
                             }
@@ -1528,14 +1528,14 @@
                     }
                     if (!ui.err.empty()) ImGui::TextColored(ImVec4(1.f, 0.45f, 0.4f, 1.f), "%s", ui.err.c_str());
                     ImGui::Spacing();
-                    ImGui::TextWrapped("En la misma red funciona directo. Por internet el editor abre solo el puerto "
+                    ImGui::TextWrapped(omsi::ui::i18n::tr_lit("En la misma red funciona directo. Por internet el editor abre solo el puerto "
                                        "en el router del anfitrion (UPnP) y pone su IP publica en el codigo. Si el router "
                                        "no tiene UPnP o el proveedor usa CGNAT: abrir el puerto a mano o usar Tailscale / "
                                        "ZeroTier / Radmin. Windows puede pedir permiso de firewall: aceptar. No hay "
-                                       "servidor externo.");
+                                       "servidor externo."));
                 } else {
                     // ---- in a room ----
-                    ImGui::Text("%s  |  mapa: %s", role == omsi::coop::Role::Host ? "Anfitrion" : "Invitado",
+                    ImGui::Text(omsi::ui::i18n::tr_lit("%s  |  mapa: %s"), role == omsi::coop::Role::Host ? omsi::ui::i18n::tr_lit("Anfitrion") : omsi::ui::i18n::tr_lit("Invitado"),
                                 coop.map_name().c_str());
                     ImGui::TextDisabled("%s", coop.status().c_str());
                     if (role == omsi::coop::Role::Host) {
@@ -1544,40 +1544,40 @@
                     }
                     if (coop.editing_in_ram())
                         ImGui::TextColored(ImVec4(0.45f, 0.9f, 1.f, 1.f),
-                                           "Version del anfitrion en RAM (%.1f MB): tu mapa en disco no se toca.",
+                                           omsi::ui::i18n::tr_lit("Version del anfitrion en RAM (%.1f MB): tu mapa en disco no se toca."),
                                            static_cast<double>(omsi::vfs::ram_bytes()) / (1024.0 * 1024.0));
                     else if (coop.editing_host_copy())
                         ImGui::TextColored(ImVec4(1.f, 0.8f, 0.3f, 1.f),
-                                           "Editando la copia del anfitrion: los cambios se guardan en su mapa.");
+                                           omsi::ui::i18n::tr_lit("Editando la copia del anfitrion: los cambios se guardan en su mapa."));
                     {
                         const std::string ast = coop.assets_status();
                         if (!ast.empty()) ImGui::TextColored(ImVec4(0.45f, 0.9f, 1.f, 1.f), "%s", ast.c_str());
                     }
-                    if (role == omsi::coop::Role::Host && ImGui::Button("Invitar")) ui.show_invite = !ui.show_invite;
+                    if (role == omsi::coop::Role::Host && ImGui::Button(omsi::ui::i18n::tr_lit("Invitar"))) ui.show_invite = !ui.show_invite;
                     if (role == omsi::coop::Role::Host) ImGui::SameLine();
                     char fl[48];
                     std::snprintf(fl, sizeof(fl), "Amigos (%d)", static_cast<int>(coop.friends().size()));
                     if (ImGui::Button(fl)) ui.friends_open = !ui.friends_open;
                     ImGui::SameLine();
-                    if (ImGui::Button(coop_walk_active ? "Salir modo peaton" : "Modo peaton")) {
+                    if (ImGui::Button(coop_walk_active ? omsi::ui::i18n::tr_lit("Salir modo peaton") : omsi::ui::i18n::tr_lit("Modo peaton"))) {
                         if (coop_walk_active) coop_walk_exit();
                         else coop_walk_enter();
                     }
                     ImGui::SameLine();
-                    if (ImGui::Button("Salir de la sala")) {
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Salir de la sala"))) {
                         coop_walk_exit();
                         coop.leave();
                     }
                     if (ui.show_invite && role == omsi::coop::Role::Host) {
                         ImGui::Separator();
-                        ImGui::TextUnformatted("Compartir codigo de acceso");
-                        if (ImGui::RadioButton("Solo red local", ui.share_mode == 0)) ui.share_mode = 0;
+                        ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Compartir codigo de acceso"));
+                        if (ImGui::RadioButton(omsi::ui::i18n::tr_lit("Solo red local"), ui.share_mode == 0)) ui.share_mode = 0;
                         if (ImGui::IsItemHovered())
-                            ImGui::SetTooltip("Amigos en tu misma red (casa, LAN, VPN tipo Radmin / ZeroTier / Tailscale).");
+                            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Amigos en tu misma red (casa, LAN, VPN tipo Radmin / ZeroTier / Tailscale)."));
                         ImGui::SameLine();
                         if (ImGui::RadioButton("Online (internet)", ui.share_mode == 1)) ui.share_mode = 1;
                         if (ImGui::IsItemHovered())
-                            ImGui::SetTooltip("Amigos en otras casas: un tunel seguro de Cloudflare, sin abrir puertos.");
+                            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Amigos en otras casas: un tunel seguro de Cloudflare, sin abrir puertos."));
                         std::string code;
                         bool waiting = false;
                         const auto addrs = coop.local_addresses();
@@ -1588,7 +1588,7 @@
                                     code = coop.invite_code(a2);
                                     break;
                                 }
-                            if (code.empty()) ImGui::TextDisabled("Sin red local: conectate a una red o elegi Online.");
+                            if (code.empty()) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Sin red local: conectate a una red o elegi Online."));
                         } else if (ui.share_mode == 1) {
                             for (const auto& a2 : addrs)
                                 if (a2.rfind("tunel:", 0) == 0) {
@@ -1607,21 +1607,21 @@
                                 ImGui::Dummy(ImVec2(20.f, 18.f));
                                 ImGui::SameLine();
                                 const std::string inet = coop.internet_status();
-                                ImGui::TextWrapped("Preparando la conexion por internet...%s%s", inet.empty() ? "" : "\n",
+                                ImGui::TextWrapped(omsi::ui::i18n::tr_lit("Preparando la conexion por internet...%s%s"), inet.empty() ? "" : "\n",
                                                    inet.c_str());
                             }
                         } else {
-                            ImGui::TextDisabled("Elegi si tus amigos estan en tu red local o por internet.");
+                            ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Elegi si tus amigos estan en tu red local o por internet."));
                         }
-                        if (!code.empty()) ImGui::Text("Codigo: %s", code.c_str());
+                        if (!code.empty()) ImGui::Text(omsi::ui::i18n::tr_lit("Codigo: %s"), code.c_str());
                         ImGui::BeginDisabled(code.empty()); // (no session / no code yet: nothing to copy)
-                        if (ImGui::Button("Copiar codigo") && !code.empty()) {
+                        if (ImGui::Button(omsi::ui::i18n::tr_lit("Copiar codigo")) && !code.empty()) {
                             ImGui::SetClipboardText(code.c_str());
-                            panel.set_status("Codigo copiado: pasaselo a tus amigos");
+                            panel.set_status(omsi::ui::i18n::tr_lit("Codigo copiado: pasaselo a tus amigos"));
                         }
                         ImGui::EndDisabled();
                         if (!code.empty())
-                            ImGui::TextDisabled("Pasale el codigo a quien quieras invitar (puerto %u).", coop.port());
+                            ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Pasale el codigo a quien quieras invitar (puerto %u)."), coop.port());
                     }
                     ImGui::Separator();
                     // ---- users ----
@@ -1635,11 +1635,11 @@
                             ImGui::ColorButton("##c", ImVec4(u.color[0], u.color[1], u.color[2], 1.f),
                                                ImGuiColorEditFlags_NoTooltip, ImVec2(14, 14));
                             ImGui::SameLine();
-                            ImGui::Text("%s%s%s", u.name.c_str(), u.host ? "  (anfitrion)" : "", u.id == me ? "  (vos)" : "");
+                            ImGui::Text("%s%s%s", u.name.c_str(), u.host ? omsi::ui::i18n::tr_lit("  (anfitrion)") : "", u.id == me ? omsi::ui::i18n::tr_lit("  (vos)") : "");
                             ImGui::TableNextColumn();
                             if (u.id != me) {
-                                if (coop.is_friend(u.guid)) ImGui::TextDisabled("amigo");
-                                else if (ImGui::SmallButton("Agregar amigo")) coop.add_friend(u.guid, u.name, u.color);
+                                if (coop.is_friend(u.guid)) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("amigo"));
+                                else if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("Agregar amigo"))) coop.add_friend(u.guid, u.name, u.color);
                             }
                             ImGui::TableNextColumn();
                             if (u.id != me) {
@@ -1649,12 +1649,12 @@
                                 if (ImGui::SmallButton(cl)) open_dm(u.guid);
                             }
                             ImGui::TableNextColumn();
-                            if (role == omsi::coop::Role::Host && u.id != me && ImGui::SmallButton("Expulsar")) coop.kick(u.id);
+                            if (role == omsi::coop::Role::Host && u.id != me && ImGui::SmallButton(omsi::ui::i18n::tr_lit("Expulsar"))) coop.kick(u.id);
                             ImGui::PopID();
                         }
                         ImGui::EndTable();
                     }
-                    ImGui::TextDisabled("El chat esta abajo a la izquierda (se minimiza y parpadea con mensajes nuevos).");
+                    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("El chat esta abajo a la izquierda (se minimiza y parpadea con mensajes nuevos)."));
                 }
                 if (role == omsi::coop::Role::None) {
                     ImGui::Separator();
@@ -1662,7 +1662,7 @@
                     std::snprintf(fl, sizeof(fl), "Amigos (%d)", static_cast<int>(coop.friends().size()));
                     if (ImGui::Button(fl)) ui.friends_open = !ui.friends_open;
                     ImGui::SameLine();
-                    if (ImGui::Button(coop_walk_active ? "Salir modo peaton" : "Modo peaton")) {
+                    if (ImGui::Button(coop_walk_active ? omsi::ui::i18n::tr_lit("Salir modo peaton") : omsi::ui::i18n::tr_lit("Modo peaton"))) {
                         if (coop_walk_active) coop_walk_exit();
                         else coop_walk_enter();
                     }
@@ -1670,29 +1670,29 @@
         }
         // ---- friends (inside the tab) ----
         ImGui::SetNextItemOpen(ui.friends_open, ImGuiCond_Always);
-        ui.friends_open = ImGui::CollapsingHeader("Amigos");
+        ui.friends_open = ImGui::CollapsingHeader(omsi::ui::i18n::tr_lit("Amigos"));
         if (ui.friends_open) {
             {
                 const auto fr = coop.friends();
-                if (fr.empty()) ImGui::TextDisabled("Todavia no agregaste amigos (boton en la lista de la sala).");
+                if (fr.empty()) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Todavia no agregaste amigos (boton en la lista de la sala)."));
                 for (const auto& f : fr) {
                     ImGui::PushID(f.guid.c_str());
                     const bool on = coop.friend_online(f.guid);
                     ImGui::TextColored(on ? ImVec4(0.3f, 0.9f, 0.35f, 1.f) : ImVec4(0.5f, 0.5f, 0.5f, 1.f), on ? "o" : "o");
                     ImGui::SameLine();
-                    ImGui::Text("%s  %s", f.name.c_str(), on ? "(en linea)" : "(desconectado)");
+                    ImGui::Text("%s  %s", f.name.c_str(), on ? omsi::ui::i18n::tr_lit("(en linea)") : omsi::ui::i18n::tr_lit("(desconectado)"));
                     ImGui::SameLine();
                     const int un = coop.unread(f.guid);
                     char cl[32];
                     std::snprintf(cl, sizeof(cl), un ? "Chat (%d)" : "Chat", un);
                     if (ImGui::SmallButton(cl)) open_dm(f.guid);
                     ImGui::SameLine();
-                    if (ImGui::SmallButton("Borrar")) coop.remove_friend(f.guid);
+                    if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("Borrar"))) coop.remove_friend(f.guid);
                     ImGui::PopID();
                 }
                 ImGui::Separator();
-                ImGui::TextDisabled("En linea = en tu sala o en tu misma red. Los mensajes a un amigo\n"
-                                    "se entregan cuando los dos estan en la misma sala.");
+                ImGui::TextDisabled(omsi::ui::i18n::tr_lit("En linea = en tu sala o en tu misma red. Los mensajes a un amigo\n"
+                                    "se entregan cuando los dos estan en la misma sala."));
             }
         }
     };
@@ -1724,38 +1724,38 @@
             if (ImGui::BeginPopupModal("##coop_intro", nullptr,
                                        ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize)) {
                 if (ui.intro_step == 1) {
-                    ImGui::TextUnformatted("Modo cooperativo");
+                    ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Modo cooperativo"));
                     ImGui::Separator();
-                    ImGui::TextWrapped("Este editor cuenta con modo cooperativo: construi un mapa junto a tus amigos, "
-                                       "cada uno en su PC, viendo en vivo lo que hacen los demas.");
+                    ImGui::TextWrapped(omsi::ui::i18n::tr_lit("Este editor cuenta con modo cooperativo: construi un mapa junto a tus amigos, "
+                                       "cada uno en su PC, viendo en vivo lo que hacen los demas."));
                     ImGui::Spacing();
-                    ImGui::TextWrapped("Como usarlo:");
-                    ImGui::BulletText("Panel lateral > pestana Sesion.");
-                    ImGui::BulletText("Anfitrion: \"Crear sala\" y despues \"Invitar\".");
-                    ImGui::BulletText("Elegi \"Solo red local\" (misma casa / LAN) u \"Online\" (por internet).");
-                    ImGui::BulletText("Copia el codigo y pasaselo a tus amigos.");
-                    ImGui::BulletText("Invitados: pegan el codigo en \"Unirse con un codigo\".");
+                    ImGui::TextWrapped(omsi::ui::i18n::tr_lit("Como usarlo:"));
+                    ImGui::BulletText(omsi::ui::i18n::tr_lit("Panel lateral > pestana Sesion."));
+                    ImGui::BulletText(omsi::ui::i18n::tr_lit("Anfitrion: \"Crear sala\" y despues \"Invitar\"."));
+                    ImGui::BulletText(omsi::ui::i18n::tr_lit("Elegi \"Solo red local\" (misma casa / LAN) u \"Online\" (por internet)."));
+                    ImGui::BulletText(omsi::ui::i18n::tr_lit("Copia el codigo y pasaselo a tus amigos."));
+                    ImGui::BulletText(omsi::ui::i18n::tr_lit("Invitados: pegan el codigo en \"Unirse con un codigo\"."));
                     ImGui::Spacing();
-                    if (ImGui::Button("Continuar", ImVec2(140.f, 0.f))) ui.intro_step = 2;
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Continuar"), ImVec2(140.f, 0.f))) ui.intro_step = 2;
                     ImGui::SameLine();
-                    if (ImGui::Button("Ahora no", ImVec2(140.f, 0.f))) {
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Ahora no"), ImVec2(140.f, 0.f))) {
                         ui.intro_step = 0;
                         ImGui::CloseCurrentPopup();
                     }
                 } else {
-                    ImGui::TextUnformatted("Permiso de red");
+                    ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Permiso de red"));
                     ImGui::Separator();
-                    ImGui::TextWrapped("Para usar el modo cooperativo el editor necesita conectarse a la red "
+                    ImGui::TextWrapped(omsi::ui::i18n::tr_lit("Para usar el modo cooperativo el editor necesita conectarse a la red "
                                        "(tu red local y, si lo elegis, internet). Al aceptar, Windows te va a "
-                                       "preguntar si permitis el acceso a la red a este programa: elegi Permitir.");
+                                       "preguntar si permitis el acceso a la red a este programa: elegi Permitir."));
                     ImGui::Spacing();
-                    if (ImGui::Button("Aceptar", ImVec2(140.f, 0.f))) {
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Aceptar"), ImVec2(140.f, 0.f))) {
                         coop.give_network_consent(); // (Windows' firewall question comes now)
                         ui.intro_step = 0;
                         ImGui::CloseCurrentPopup();
                     }
                     ImGui::SameLine();
-                    if (ImGui::Button("Ahora no", ImVec2(140.f, 0.f))) {
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Ahora no"), ImVec2(140.f, 0.f))) {
                         ui.intro_step = 0;
                         ImGui::CloseCurrentPopup();
                     }
@@ -1793,37 +1793,37 @@
              vs == omsi::coop::VersionState::Comparing)) {
             ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
             ImGui::SetNextWindowSize(ImVec2(520.f, 0.f), ImGuiCond_Appearing);
-            if (ImGui::Begin("Version del mapa de la sala", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
+            if (ImGui::Begin(omsi::ui::i18n::tr_lit("Version del mapa de la sala"), nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
                 if (vs == omsi::coop::VersionState::Comparing) {
-                    ImGui::TextUnformatted("Comparando tu mapa con el del anfitrion...");
+                    ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Comparando tu mapa con el del anfitrion..."));
                 } else if (vs == omsi::coop::VersionState::Transferring) {
-                    ImGui::TextUnformatted("Recibiendo la carpeta del mapa del anfitrion...");
+                    ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Recibiendo la carpeta del mapa del anfitrion..."));
                     ImGui::ProgressBar(coop.transfer_progress(), ImVec2(-FLT_MIN, 0.f));
                 } else {
                     ImGui::TextWrapped("%s", coop.version_summary().c_str());
                     ImGui::Spacing();
-                    ImGui::TextWrapped("Solo se recibe la carpeta maps\\%s. Objetos, splines y vehiculos nunca se "
-                                       "envian: lo que te falte se ve como un cubo con su nombre.",
+                    ImGui::TextWrapped(omsi::ui::i18n::tr_lit("Solo se recibe la carpeta maps\\%s. Objetos, splines y vehiculos nunca se "
+                                       "envian: lo que te falte se ve como un cubo con su nombre."),
                                        coop.map_name().c_str());
                     ImGui::Separator();
-                    if (ImGui::Button("Actualizar mi mapa", ImVec2(240.f, 0.f))) coop.choose_update_my_map();
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Actualizar mi mapa"), ImVec2(240.f, 0.f))) coop.choose_update_my_map();
                     if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("El anfitrion envia sus .map / .cfg / terreno nuevos y reemplazan los tuyos\n"
-                                          "(antes se guarda una copia de seguridad de lo que cambia).");
+                        ImGui::SetTooltip(omsi::ui::i18n::tr_lit("El anfitrion envia sus .map / .cfg / terreno nuevos y reemplazan los tuyos\n"
+                                          "(antes se guarda una copia de seguridad de lo que cambia)."));
                     ImGui::SameLine();
-                    if (ImGui::Button("Editar version del anfitrion (solo RAM)", ImVec2(-FLT_MIN, 0.f)))
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Editar version del anfitrion (solo RAM)"), ImVec2(-FLT_MIN, 0.f)))
                         coop.choose_host_version_ram();
                     if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("Recomendado: el anfitrion te envia solo lo que cambia y queda en memoria.\n"
+                        ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Recomendado: el anfitrion te envia solo lo que cambia y queda en memoria.\n"
                                           "No se escribe ni se descarga nada en disco, tu mapa queda intacto\n"
                                           "(bloqueado contra escritura mientras dure la sesion) y lo que edites\n"
-                                          "se guarda solo en el mapa del anfitrion. Al salir se recarga tu version.");
-                    if (ImGui::Button("Editar en la version del anfitrion", ImVec2(240.f, 0.f))) coop.choose_host_version();
+                                          "se guarda solo en el mapa del anfitrion. Al salir se recarga tu version."));
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Editar en la version del anfitrion"), ImVec2(240.f, 0.f))) coop.choose_host_version();
                     if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("Tu mapa queda como esta. Se abre una copia con la version del anfitrion\n"
-                                          "(maps\\%s_coop) y lo que edites se guarda solo en el anfitrion.",
+                        ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Tu mapa queda como esta. Se abre una copia con la version del anfitrion\n"
+                                          "(maps\\%s_coop) y lo que edites se guarda solo en el anfitrion."),
                                           coop.map_name().c_str());
-                    if (ImGui::Button("Salir de la sala", ImVec2(-FLT_MIN, 0.f))) coop.leave();
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Salir de la sala"), ImVec2(-FLT_MIN, 0.f))) coop.leave();
                 }
             }
             ImGui::End();
@@ -1838,7 +1838,7 @@
             int unread_total = 0;
             for (const auto& c : chans) unread_total += coop.unread(c);
             auto chan_name = [&](const std::string& guid) {
-                if (guid.empty()) return std::string("Sala");
+                if (guid.empty()) return std::string(omsi::ui::i18n::tr_lit("Sala"));
                 std::string name = guid.substr(0, 6);
                 for (const auto& f : coop.friends())
                     if (f.guid == guid) name = f.name;
@@ -1869,7 +1869,7 @@
                 ImGui::SetNextWindowBgAlpha(0.88f);
                 if (ImGui::Begin("Chat##coop_chat", nullptr, ImGuiWindowFlags_NoCollapse)) {
                     ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow()); // always above the panels
-                    if (ImGui::SmallButton("_ minimizar")) ui.chat_min = true;
+                    if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("_ minimizar"))) ui.chat_min = true;
                     if (ImGui::BeginTabBar("##chat_tabs", ImGuiTabBarFlags_AutoSelectNewTabs | ImGuiTabBarFlags_FittingPolicyScroll)) {
                         for (std::size_t ci = 0; ci < chans.size(); ++ci) {
                             const std::string& ch = chans[ci];
@@ -1889,7 +1889,7 @@
                                 const bool enter = ImGui::InputText("##in", tmp, sizeof(tmp), ImGuiInputTextFlags_EnterReturnsTrue);
                                 buf = tmp;
                                 ImGui::SameLine();
-                                if ((ImGui::Button("Enviar") || enter) && !buf.empty()) {
+                                if ((ImGui::Button(omsi::ui::i18n::tr_lit("Enviar")) || enter) && !buf.empty()) {
                                     coop.send_chat(ch, buf);
                                     buf.clear();
                                     ImGui::SetKeyboardFocusHere(-1);

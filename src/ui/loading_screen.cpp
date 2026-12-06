@@ -1,4 +1,5 @@
 #include "loading_screen.hpp"
+#include "ui/i18n.hpp"
 #include "omsi/utf8_win32.hpp"
 
 #include <windows.h>
@@ -56,7 +57,7 @@ bool LoadingScreen::open(const wchar_t* title) {
                                 wc.hInstance, nullptr);
     if (!hwnd) return false;
 
-    HWND label = CreateWindowExW(0, L"STATIC", L"Iniciando...", WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP, 16, 12,
+    HWND label = CreateWindowExW(0, L"STATIC", omsi::ui::i18n::tr_litw(L"Iniciando..."), WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP, 16, 12,
                                  480, 36, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LABEL)), nullptr,
                                  nullptr);
     HWND bar = CreateWindowExW(0, PROGRESS_CLASSW, nullptr, WS_CHILD | WS_VISIBLE, 16, 56, 480, 24, hwnd,

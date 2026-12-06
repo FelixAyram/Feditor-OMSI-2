@@ -260,7 +260,7 @@
     auto mesh_tex_append_path = [&](std::filesystem::path abs) -> bool {
         std::error_code ec;
         if (!std::filesystem::exists(abs, ec)) {
-            panel.set_status("Textura no existe");
+            panel.set_status(omsi::ui::i18n::tr_lit("Textura no existe"));
             return false;
         }
         abs = abs.lexically_normal();
@@ -331,7 +331,7 @@
         sl.alpha = alpha;
         sl.name = (tex >= 0 && static_cast<std::size_t>(tex) < mesh_edit.tex_list.size())
                       ? mesh_edit.tex_list[static_cast<std::size_t>(tex)].filename().string()
-                      : std::string("Sin textura");
+                      : std::string(omsi::ui::i18n::tr_lit("Sin textura"));
         mesh_edit.slots.push_back(sl);
         return static_cast<int>(mesh_edit.slots.size()) - 1;
     };
@@ -1096,7 +1096,7 @@
     };
     auto mesh_uv_nudge = [&](float du, float dv) {
         if (mesh_edit.sel_faces.empty()) {
-            panel.set_status("UV: caras");
+            panel.set_status(omsi::ui::i18n::tr_lit("UV: caras"));
             return;
         }
         mesh_geo_cap();
@@ -1108,7 +1108,7 @@
     auto mesh_uv_center = [&]() {
         float u1, v1, u2, v2;
         if (!mesh_uv_sel_bbox(u1, v1, u2, v2)) {
-            panel.set_status("UV: caras");
+            panel.set_status(omsi::ui::i18n::tr_lit("UV: caras"));
             return;
         }
         mesh_geo_cap();
@@ -1124,7 +1124,7 @@
     auto mesh_uv_zoom = [&](float factor) {
         float u1, v1, u2, v2;
         if (!mesh_uv_sel_bbox(u1, v1, u2, v2)) {
-            panel.set_status("UV: caras");
+            panel.set_status(omsi::ui::i18n::tr_lit("UV: caras"));
             return;
         }
         mesh_geo_cap();
@@ -1138,7 +1138,7 @@
     auto mesh_uv_flip = [&](bool flip_u, bool flip_v) {
         float u1, v1, u2, v2;
         if (!mesh_uv_sel_bbox(u1, v1, u2, v2)) {
-            panel.set_status("UV Flip: caras");
+            panel.set_status(omsi::ui::i18n::tr_lit("UV Flip: caras"));
             return;
         }
         mesh_geo_cap();
@@ -1268,7 +1268,7 @@
     auto mesh_cube_uv_sel = [&]() {
         mesh_src_materialize(); // source selection -> mesh first
         if (mesh_edit.sel_faces.empty()) {
-            panel.set_status("UV Cube: seleccioná caras");
+            panel.set_status(omsi::ui::i18n::tr_lit("UV Cube: seleccioná caras"));
             return;
         }
         mesh_geo_cap();
@@ -1341,7 +1341,7 @@
         mesh_src_materialize(); // source selection -> mesh first
         mesh_edit.tex_sel = mat;
         if (mesh_edit.sel_faces.empty()) {
-            panel.set_status("Tex: seleccioná caras (Faces)");
+            panel.set_status(omsi::ui::i18n::tr_lit("Tex: seleccioná caras (Faces)"));
             return;
         }
         mesh_geo_cap();
@@ -1496,7 +1496,7 @@
         if (!mesh_bfs_nodes(adj, start, goal, path)) {
             mesh_edit.sel_verts.insert(goal);
             mesh_edit.last_vert = goal;
-            panel.set_status("Ctrl+click: sin camino");
+            panel.set_status(omsi::ui::i18n::tr_lit("Ctrl+click: sin camino"));
             return;
         }
         for (int i : path) mesh_edit.sel_verts.insert(i);
@@ -1539,7 +1539,7 @@
         if (!mesh_bfs_nodes(adj, start, goal, path)) {
             mesh_edit.sel_edges.insert(goal);
             mesh_edit.last_edge = goal;
-            panel.set_status("Ctrl+click: sin camino");
+            panel.set_status(omsi::ui::i18n::tr_lit("Ctrl+click: sin camino"));
             return;
         }
         for (int i : path) mesh_edit.sel_edges.insert(i);
@@ -1598,7 +1598,7 @@
         if (!mesh_bfs_nodes(adj, mesh_edit.last_face, goal, path)) {
             mesh_edit.sel_faces.insert(goal);
             mesh_edit.last_face = goal;
-            panel.set_status("Ctrl+click: sin camino");
+            panel.set_status(omsi::ui::i18n::tr_lit("Ctrl+click: sin camino"));
             return;
         }
         for (int i : path) mesh_edit.sel_faces.insert(i);
@@ -2153,7 +2153,7 @@
             mesh_apply_snap(mesh_edit.sel_undo.back());
             mesh_edit.sel_undo.pop_back();
             mesh_edit.last_event_sel = !mesh_edit.sel_undo.empty();
-            panel.set_status("Undo sel");
+            panel.set_status(omsi::ui::i18n::tr_lit("Undo sel"));
             return;
         }
         if (mesh_edit.geo_undo.empty()) return;
@@ -2163,7 +2163,7 @@
         mesh_edit.last_event_sel = false;
         mesh_edit.dirty = mesh_edit.geo_undo.empty() ? false : true;
         mesh_refresh_preview();
-        panel.set_status("Undo mesh");
+        panel.set_status(omsi::ui::i18n::tr_lit("Undo mesh"));
     };
 
     auto mesh_redo_face = [&]() {
@@ -2171,7 +2171,7 @@
             mesh_edit.sel_undo.push_back(mesh_capture_snap());
             mesh_apply_snap(mesh_edit.sel_redo.back());
             mesh_edit.sel_redo.pop_back();
-            panel.set_status("Redo sel");
+            panel.set_status(omsi::ui::i18n::tr_lit("Redo sel"));
             return;
         }
         if (mesh_edit.geo_redo.empty()) return;
@@ -2180,7 +2180,7 @@
         mesh_edit.geo_redo.pop_back();
         mesh_edit.dirty = true;
         mesh_refresh_preview();
-        panel.set_status("Redo mesh");
+        panel.set_status(omsi::ui::i18n::tr_lit("Redo mesh"));
     };
 
     auto mesh_bake_sco = [&]() {
@@ -2217,7 +2217,7 @@
             dir = try_dir(tmp);
         }
         if (dir.empty()) {
-            panel.set_status("Bake .sco: sin permiso de escritura");
+            panel.set_status(omsi::ui::i18n::tr_lit("Bake .sco: sin permiso de escritura"));
             return;
         }
         mesh_edit.session_bake_dir = dir;
@@ -2227,7 +2227,7 @@
         const auto sco_path = dir / (stem + ".sco");
         HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
         if (std::filesystem::exists(o3d_path, ec) || std::filesystem::exists(sco_path, ec)) {
-            const int ans = MessageBoxW(owner, L"El .sco/.o3d ya existe. ¿Sobrescribir?", L"Bake .sco",
+            const int ans = MessageBoxW(owner, omsi::ui::i18n::tr_litw(L"El .sco/.o3d ya existe. ¿Sobrescribir?"), L"Bake .sco",
                                         MB_YESNO | MB_ICONWARNING);
             if (ans != IDYES) return;
         }
@@ -2334,7 +2334,7 @@
         std::stable_sort(mesh.triangles.begin(), mesh.triangles.end(),
                          [](const o3d::TriangleU32& x, const o3d::TriangleU32& y) { return x.material < y.material; });
         if (!o3d::write_o3d_file(o3d_path, mesh)) {
-            panel.set_status("Bake .sco: no se pudo escribir o3d");
+            panel.set_status(omsi::ui::i18n::tr_lit("Bake .sco: no se pudo escribir o3d"));
             return;
         }
         std::ofstream sco(sco_path);
@@ -2388,14 +2388,14 @@
     auto mesh_load_o3d = [&](const std::filesystem::path& path, const XMMATRIX* obj_base = nullptr) -> bool {
         auto mapped = o3d::load_mapped(path);
         if (!mapped || !mapped->valid()) {
-            panel.set_status("Edit .o3d: no se pudo leer " + path.filename().string());
+            panel.set_status(omsi::ui::i18n::tr_lit("Edit .o3d: no se pudo leer ") + path.filename().string());
             return false;
         }
         const auto& mesh = mapped->mesh();
         std::vector<o3d::Vertex> gv;
         o3d::prepare_o3d_mesh_vertices_for_gpu(mesh, gv);
         if (gv.empty()) {
-            panel.set_status("Edit .o3d: sin vertices");
+            panel.set_status(omsi::ui::i18n::tr_lit("Edit .o3d: sin vertices"));
             return false;
         }
         XMMATRIX wm = ma4_to_xm(o3d::o3d_unity_root_transform(mesh.object_rows()));
@@ -2523,7 +2523,7 @@
         mesh_edit.dirty = false;
         mesh_edit.force_tex = true;
         mesh_refresh_preview();
-        panel.set_status("Edit .o3d " + path.filename().string() + "  V:" + std::to_string(mesh_edit.verts.size()) +
+        panel.set_status(omsi::ui::i18n::tr_lit("Edit .o3d ") + path.filename().string() + "  V:" + std::to_string(mesh_edit.verts.size()) +
                          " F:" + std::to_string(mesh_edit.faces.size()));
         return true;
     };
@@ -2647,7 +2647,7 @@
         auto tmp = path;
         tmp += ".new";
         if (!o3d::write_o3d_file(tmp, out)) {
-            panel.set_status("Guardar .o3d: no se pudo escribir");
+            panel.set_status(omsi::ui::i18n::tr_lit("Guardar .o3d: no se pudo escribir"));
             return;
         }
         char stamp[32]{};
@@ -2664,9 +2664,9 @@
         o3d::invalidate_mapped_cache(path);
         if (MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) {
             mesh_edit.dirty = false;
-            panel.set_status("Guardado " + path.filename().string() + "  (backup " + bak.filename().string() + ")");
+            panel.set_status(omsi::ui::i18n::tr_lit("Guardado ") + path.filename().string() + "  (backup " + bak.filename().string() + ")");
         } else {
-            panel.set_status("Guardar .o3d: archivo en uso por la escena — quedo como " + tmp.filename().string() +
+            panel.set_status(omsi::ui::i18n::tr_lit("Guardar .o3d: archivo en uso por la escena — quedo como ") + tmp.filename().string() +
                              " (backup " + bak.filename().string() + ")");
         }
     };
@@ -3383,7 +3383,7 @@
         sl.name = "Slot " + std::to_string(mesh_edit.slots.size() + 1);
         mesh_edit.slots.push_back(sl);
         mesh_edit.active_slot = static_cast<int>(mesh_edit.slots.size()) - 1;
-        panel.set_status("Slot activo: " + sl.name + " - las caras que crees van a este slot");
+        panel.set_status(omsi::ui::i18n::tr_lit("Slot activo: ") + sl.name + omsi::ui::i18n::tr_lit(" - las caras que crees van a este slot"));
     };
     auto mesh_slot_set_tex = [&](int si, int tex) {
         if (!mesh_slot_valid(si)) return;
@@ -3402,7 +3402,7 @@
         }
         mesh_edit.dirty = true;
         mesh_refresh_preview();
-        panel.set_status(sl.name + ": textura aplicada a " + std::to_string(n) + " triangulos");
+        panel.set_status(sl.name + omsi::ui::i18n::tr_lit(": textura aplicada a ") + std::to_string(n) + omsi::ui::i18n::tr_lit(" triangulos"));
     };
     auto mesh_slot_assign_sel = [&](int si) {
         mesh_src_materialize(); // source selection -> mesh first
@@ -3419,7 +3419,7 @@
         }
         mesh_edit.dirty = true;
         mesh_refresh_preview();
-        panel.set_status(std::to_string(n) + " caras -> " + mesh_edit.slots[static_cast<std::size_t>(si)].name);
+        panel.set_status(std::to_string(n) + omsi::ui::i18n::tr_lit(" caras -> ") + mesh_edit.slots[static_cast<std::size_t>(si)].name);
     };
     auto mesh_slot_select = [&](int si, bool add) {
         if (!mesh_slot_valid(si)) return;
@@ -3439,7 +3439,7 @@
         if (to < 0) {
             for (const auto& f : mesh_edit.faces)
                 if (f.slot == si) {
-                    panel.set_status("El unico slot tiene caras: no se borra");
+                    panel.set_status(omsi::ui::i18n::tr_lit("El unico slot tiene caras: no se borra"));
                     return;
                 }
         }
@@ -3544,13 +3544,13 @@
                 mesh_edit.sel_uv.insert(fi * 3 + 1);
                 mesh_edit.sel_uv.insert(fi * 3 + 2);
             }
-            panel.set_status("UV: sel caras/mat");
+            panel.set_status(omsi::ui::i18n::tr_lit("UV: sel caras/mat"));
             mesh_refresh_preview();
             return;
         }
         if (any) {
             mesh_deselect_all();
-            panel.set_status("Deseleccionado");
+            panel.set_status(omsi::ui::i18n::tr_lit("Deseleccionado"));
             return;
         }
         mesh_sel_cap();
@@ -3568,7 +3568,7 @@
             mesh_uv_sync_from_3d();
         }
         mesh_refresh_preview();
-        panel.set_status("Seleccionado todo");
+        panel.set_status(omsi::ui::i18n::tr_lit("Seleccionado todo"));
     };
     auto mesh_face_ring_adj = [&]() -> std::unordered_map<int, std::vector<int>> {
         const int n = static_cast<int>(mesh_edit.faces.size());
@@ -3626,7 +3626,7 @@
         mesh_sel_cap();
         if (mesh_edit.pick == MeshEdit::Pick::Verts) {
             if (mesh_edit.sel_verts.empty()) {
-                panel.set_status("Ctrl++: sin sel");
+                panel.set_status(omsi::ui::i18n::tr_lit("Ctrl++: sin sel"));
                 return;
             }
             std::unordered_set<int> extra;
@@ -3651,7 +3651,7 @@
             for (int i : extra) mesh_edit.sel_verts.insert(i);
         } else if (mesh_edit.pick == MeshEdit::Pick::Edges) {
             if (mesh_edit.sel_edges.empty()) {
-                panel.set_status("Ctrl++: sin sel");
+                panel.set_status(omsi::ui::i18n::tr_lit("Ctrl++: sin sel"));
                 return;
             }
             std::unordered_set<int> extra;
@@ -3671,7 +3671,7 @@
             for (int i : extra) mesh_edit.sel_edges.insert(i);
         } else {
             if (mesh_edit.sel_faces.empty()) {
-                panel.set_status("Ctrl++: sin sel");
+                panel.set_status(omsi::ui::i18n::tr_lit("Ctrl++: sin sel"));
                 return;
             }
             auto adj = mesh_face_ring_adj();
@@ -3685,7 +3685,7 @@
             for (int i : extra) mesh_edit.sel_faces.insert(i);
         }
         mesh_uv_sync_from_3d();
-        panel.set_status("Select more");
+        panel.set_status(omsi::ui::i18n::tr_lit("Select more"));
     };
     auto mesh_select_less = [&]() {
         mesh_src_materialize(); // source selection -> mesh first
@@ -3756,7 +3756,7 @@
             for (int i : drop) mesh_edit.sel_faces.erase(i);
         }
         mesh_uv_sync_from_3d();
-        panel.set_status("Select less");
+        panel.set_status(omsi::ui::i18n::tr_lit("Select less"));
     };
     auto mesh_circle_paint = [&](float mx, float my, float fw, float fh, const float* wvp, bool desel) {
         if (!mesh_edit.circle_stroke_cap) {
@@ -4496,9 +4496,9 @@
         const char* n = mesh_xform.axis == 0 ? "X" : (mesh_xform.axis == 1 ? "Y" : "Z");
         const char* frame = mesh_xform.local ? " (cara)" : "";
         if (mesh_xform.mode == 1 && !mesh_xform.local && mesh_xform_axis_parallel(mesh_xform.axis))
-            panel.set_status(std::string("eje ") + n + " (arista paralela, no se mueve)");
+            panel.set_status(std::string(omsi::ui::i18n::tr_lit("eje ")) + n + omsi::ui::i18n::tr_lit(" (arista paralela, no se mueve)"));
         else
-            panel.set_status(std::string("eje ") + n + frame);
+            panel.set_status(std::string(omsi::ui::i18n::tr_lit("eje ")) + n + frame);
     };
     auto mesh_scale_toggle_axis = [&](int ax) {
         const int bit = 1 << ax;
@@ -4629,7 +4629,7 @@
                 for (int c = 0; c < 3; ++c) mesh_xform.basis[r][c] = mesh_xform.local ? b[r][c] : (r == c ? 1.f : 0.f);
         }
         if (mesh_xform.affected.empty()) {
-            panel.set_status("G/R/S: sin selección");
+            panel.set_status(omsi::ui::i18n::tr_lit("G/R/S: sin selección"));
             return;
         }
         mesh_xform.sel_was = mesh_edit.last_event_sel;
@@ -4683,7 +4683,7 @@
         mesh_xform.uv_lock = false;
         mesh_xform.cube_from = -1;
         mesh_refresh_preview();
-        panel.set_status("Transform cancelado");
+        panel.set_status(omsi::ui::i18n::tr_lit("Transform cancelado"));
     };
     auto mesh_xform_tick = [&](float mx, float my, float fw, float fh, const float* wvp) {
         if (!mesh_xform.active) return;
@@ -5246,12 +5246,12 @@
         mesh_xform.cube_from = -1;
         mesh_debug_invariants();
         mesh_refresh_preview();
-        panel.set_status(moved ? (uv_locked ? "GG OK (UV fijo)" : "Transform OK") : "Transform (sin cambio)");
+        panel.set_status(moved ? (uv_locked ? omsi::ui::i18n::tr_lit("GG OK (UV fijo)") : omsi::ui::i18n::tr_lit("Transform OK")) : omsi::ui::i18n::tr_lit("Transform (sin cambio)"));
     };
     auto mesh_duplicate = [&](bool linked) {
         mesh_src_materialize(); // source selection -> mesh first
         if (mesh_edit.sel_verts.empty() && mesh_edit.sel_edges.empty() && mesh_edit.sel_faces.empty()) {
-            panel.set_status("Duplicate: sin selección");
+            panel.set_status(omsi::ui::i18n::tr_lit("Duplicate: sin selección"));
             return;
         }
         mesh_geo_cap();
@@ -5316,7 +5316,7 @@
             mesh_xform_begin(0, false);
             mesh_xform.skip_weld = true;
         } else
-            panel.set_status("Alt+D caras solapadas");
+            panel.set_status(omsi::ui::i18n::tr_lit("Alt+D caras solapadas"));
     };
     auto mesh_copy_face_uv = [&](MeshFace& dst, int c, float u, float v) {
         mesh_uv_set(dst, c, u, v);
@@ -5869,7 +5869,7 @@
             }
             mesh_edit.last_face = best_f;
             mesh_uv_sync_from_3d();
-            panel.set_status("Loop de caras: " + std::to_string(ring.size()) + " quads");
+            panel.set_status(omsi::ui::i18n::tr_lit("Loop de caras: ") + std::to_string(ring.size()) + " quads");
             return true;
         }
         // seed edge: the hovered edge, else the nearest edge of the face under the mouse
@@ -5965,7 +5965,7 @@
             mesh_edit.last_vert = eb;
         }
         mesh_uv_sync_from_3d();
-        panel.set_status("Loop: " + std::to_string(loop.size()) + " aristas");
+        panel.set_status("Loop: " + std::to_string(loop.size()) + omsi::ui::i18n::tr_lit(" aristas"));
         return true;
     };
     auto mesh_lc_ts = [&]() {
@@ -6048,12 +6048,12 @@
         mesh_lc_build_quads(quads, face_q);
         const int fi = mesh_edit.lc_face;
         if (fi < 0 || static_cast<std::size_t>(fi) >= face_q.size() || face_q[static_cast<std::size_t>(fi)] < 0) {
-            panel.set_status("Loop cut: poné el mouse sobre una cara");
+            panel.set_status(omsi::ui::i18n::tr_lit("Loop cut: poné el mouse sobre una cara"));
             return;
         }
         const auto ring = mesh_lc_ring(quads, face_q[static_cast<std::size_t>(fi)], mesh_edit.lc_s, mesh_edit.lc_e);
         if (ring.empty()) {
-            panel.set_status("Loop cut: sin anillo");
+            panel.set_status(omsi::ui::i18n::tr_lit("Loop cut: sin anillo"));
             return;
         }
         mesh_geo_cap();
@@ -6190,7 +6190,7 @@
         mesh_edit.loopcut_on = false;
         mesh_debug_invariants();
         mesh_refresh_preview();
-        panel.set_status("Loop cut x" + std::to_string(ts.size()) + "  quads " + std::to_string(ring.size()));
+        panel.set_status(omsi::ui::i18n::tr_lit("Loop cut x") + std::to_string(ts.size()) + "  quads " + std::to_string(ring.size()));
     };
     auto mesh_knife_lock = [&](MeshVert& q) {
         if (mesh_edit.knife_axis < 0 || mesh_edit.knife_pts.empty()) return;
@@ -6684,7 +6684,7 @@
                 return it == cnt.end() || it->second < 2; // outline of the selection / outside it: kept
             });
             mesh_refresh_preview();
-            panel.set_status("Beautify: diagonales recalculadas");
+            panel.set_status(omsi::ui::i18n::tr_lit("Beautify: diagonales recalculadas"));
             return;
         }
         // closed loops of the selected edges
@@ -6718,7 +6718,7 @@
             if (closed && lp.size() >= 3) loops.push_back(std::move(lp));
         }
         if (loops.empty()) {
-            panel.set_status("Fill (Alt+F): selecciona uno o mas loops cerrados de aristas");
+            panel.set_status(omsi::ui::i18n::tr_lit("Fill (Alt+F): selecciona uno o mas loops cerrados de aristas"));
             return;
         }
         // shared plane (Newell over all loops) for the hole test
@@ -6737,7 +6737,7 @@
             }
         const double nl = std::sqrt(nx * nx + ny * ny + nz * nz);
         if (nl < 1e-12) {
-            panel.set_status("Fill: loops sin area");
+            panel.set_status(omsi::ui::i18n::tr_lit("Fill: loops sin area"));
             return;
         }
         nx /= nl;
@@ -6832,7 +6832,7 @@
             mesh_fill_polygon(poly, tris);
         }
         if (tris.empty()) {
-            panel.set_status("Fill: nada que rellenar");
+            panel.set_status(omsi::ui::i18n::tr_lit("Fill: nada que rellenar"));
             return;
         }
         mesh_geo_cap();
@@ -6857,12 +6857,12 @@
         mesh_edit.sel_faces.clear();
         for (int i = f0; i < static_cast<int>(mesh_edit.faces.size()); ++i) mesh_edit.sel_faces.insert(i);
         mesh_refresh_preview();
-        panel.set_status("Fill: " + std::to_string(static_cast<int>(mesh_edit.faces.size()) - f0) + " triangulos, " +
-                         std::to_string(loops.size()) + " loop(s)");
+        panel.set_status(omsi::ui::i18n::tr_lit("Fill: ") + std::to_string(static_cast<int>(mesh_edit.faces.size()) - f0) + omsi::ui::i18n::tr_lit(" triangulos, ") +
+                         std::to_string(loops.size()) + omsi::ui::i18n::tr_lit(" loop(s)"));
     };
     auto mesh_knife_confirm = [&]() {
         if (mesh_edit.knife_pts.size() < 2) {
-            panel.set_status("Knife: 2 clicks");
+            panel.set_status(omsi::ui::i18n::tr_lit("Knife: 2 clicks"));
             return;
         }
         mesh_geo_cap();
@@ -6920,7 +6920,7 @@
         mesh_knife_cancel();
         mesh_debug_invariants();
         mesh_refresh_preview();
-        panel.set_status("Knife OK: " + std::to_string(cut_faces) + " caras cortadas");
+        panel.set_status(omsi::ui::i18n::tr_lit("Knife OK: ") + std::to_string(cut_faces) + omsi::ui::i18n::tr_lit(" caras cortadas"));
     };
     auto mesh_knife_click = [&](float mx, float my, float fw, float fh) {
         float wvp[16]{};
@@ -6928,7 +6928,7 @@
         MeshVert q{};
         int kind = 0, a = -1, b = -1, f = -1;
         if (!mesh_knife_snap(mx, my, fw, fh, wvp, q, kind, a, b, f)) {
-            panel.set_status("Knife: click sobre una cara de la malla");
+            panel.set_status(omsi::ui::i18n::tr_lit("Knife: click sobre una cara de la malla"));
             return;
         }
         std::array<float, 3> eye{};
@@ -6949,14 +6949,14 @@
         }
         mesh_edit.knife_pts.push_back(q);
         mesh_edit.knife_eye.push_back(eye);
-        panel.set_status("Knife pts " + std::to_string(mesh_edit.knife_pts.size()) + "  Enter corta  Esc cancela");
+        panel.set_status(omsi::ui::i18n::tr_lit("Knife pts ") + std::to_string(mesh_edit.knife_pts.size()) + omsi::ui::i18n::tr_lit("  Enter corta  Esc cancela"));
     };
     auto mesh_subdivide_sel = [&]() {
         mesh_src_materialize(); // source selection -> mesh first
         const int cuts = (std::max)(1, (std::min)(mesh_edit.subdiv_n, 8));
         if (mesh_edit.pick == MeshEdit::Pick::Edges) {
             if (mesh_edit.sel_edges.empty()) {
-                panel.set_status("Subdividir: edges");
+                panel.set_status(omsi::ui::i18n::tr_lit("Subdividir: edges"));
                 return;
             }
             mesh_geo_cap();
@@ -7021,11 +7021,11 @@
             mesh_edit.sel_edges.clear();
             mesh_debug_invariants();
             mesh_refresh_preview();
-            panel.set_status("Subdividir edges x" + std::to_string(cuts));
+            panel.set_status(omsi::ui::i18n::tr_lit("Subdividir edges x") + std::to_string(cuts));
             return;
         }
         if (mesh_edit.sel_faces.empty()) {
-            panel.set_status("Subdividir: faces");
+            panel.set_status(omsi::ui::i18n::tr_lit("Subdividir: faces"));
             return;
         }
         mesh_geo_cap();
@@ -7079,7 +7079,7 @@
         }
         mesh_debug_invariants();
         mesh_refresh_preview();
-        panel.set_status("Subdividir faces x" + std::to_string(cuts));
+        panel.set_status(omsi::ui::i18n::tr_lit("Subdividir faces x") + std::to_string(cuts));
     };
     auto mesh_compact_unused = [&]() {
         const int n = static_cast<int>(mesh_edit.verts.size());
@@ -7153,7 +7153,7 @@
             need.insert(f.i2);
         }
         if (need.empty()) {
-            panel.set_status("Y: seleccioná V/E/F");
+            panel.set_status(omsi::ui::i18n::tr_lit("Y: seleccioná V/E/F"));
             return;
         }
         mesh_geo_cap();
@@ -7213,7 +7213,7 @@
         mesh_refresh_preview();
         mesh_xform_begin(0, false);
         mesh_xform.skip_weld = true;
-        panel.set_status("Y: separado  G  LMB confirma");
+        panel.set_status(omsi::ui::i18n::tr_lit("Y: separado  G  LMB confirma"));
     };
     auto mesh_extrude_region = [&]() {
         mesh_src_materialize(); // source selection -> mesh first
@@ -7227,7 +7227,7 @@
                 sv.insert(f.i2);
             }
             if (sv.empty()) {
-                panel.set_status("Extrude: sin sel");
+                panel.set_status(omsi::ui::i18n::tr_lit("Extrude: sin sel"));
                 return;
             }
             mesh_geo_cap();
@@ -7288,7 +7288,7 @@
             return;
         }
         if (mesh_edit.sel_edges.empty()) {
-            panel.set_status("Extrude: sin sel");
+            panel.set_status(omsi::ui::i18n::tr_lit("Extrude: sin sel"));
             return;
         }
         mesh_geo_cap();
@@ -7334,7 +7334,7 @@
     auto mesh_inset = [&]() {
         mesh_src_materialize(); // source selection -> mesh first
         if (mesh_edit.sel_faces.empty()) {
-            panel.set_status("Inset: caras");
+            panel.set_status(omsi::ui::i18n::tr_lit("Inset: caras"));
             return;
         }
         std::unordered_map<std::uint64_t, int> edge_count;
@@ -7368,7 +7368,7 @@
         }
         for (const auto& kv : badj) {
             if (static_cast<int>(kv.second.size()) > 2) {
-                panel.set_status("Inset: grado de borde > 2");
+                panel.set_status(omsi::ui::i18n::tr_lit("Inset: grado de borde > 2"));
                 log::info("Inset: reason=borde_deg3");
                 return;
             }
@@ -7389,7 +7389,7 @@
             ncorn += 3;
         }
         if (sel_vs.empty()) {
-            panel.set_status("Inset: caras");
+            panel.set_status(omsi::ui::i18n::tr_lit("Inset: caras"));
             return;
         }
         for (int vi : sel_vs) {
@@ -7548,7 +7548,7 @@
         mesh_xform.start_my = imy;
         mesh_debug_invariants();
         mesh_refresh_preview();
-        panel.set_status("I inset: mouse grosor, LMB confirma");
+        panel.set_status(omsi::ui::i18n::tr_lit("I inset: mouse grosor, LMB confirma"));
     };
     auto mesh_select_linked = [&]() {
         mesh_src_materialize(); // source selection -> mesh first
@@ -7557,7 +7557,7 @@
             int seed = mesh_edit.last_edge;
             if (seed < 0 && !mesh_edit.sel_edges.empty()) seed = *mesh_edit.sel_edges.begin();
             if (seed < 0 || static_cast<std::size_t>(seed) >= mesh_edit.edges.size()) {
-                panel.set_status("L: sin semilla");
+                panel.set_status(omsi::ui::i18n::tr_lit("L: sin semilla"));
                 return;
             }
             const int n = static_cast<int>(mesh_edit.edges.size());
@@ -7593,7 +7593,7 @@
             int seed = mesh_edit.last_face;
             if (seed < 0 && !mesh_edit.sel_faces.empty()) seed = *mesh_edit.sel_faces.begin();
             if (seed < 0 || static_cast<std::size_t>(seed) >= mesh_edit.faces.size()) {
-                panel.set_status("L: sin semilla");
+                panel.set_status(omsi::ui::i18n::tr_lit("L: sin semilla"));
                 return;
             }
             const int n = static_cast<int>(mesh_edit.faces.size());
@@ -7637,7 +7637,7 @@
         else if (mesh_edit.hover_v >= 0) seed = mesh_edit.hover_v;
         else if (!mesh_edit.sel_verts.empty()) seed = *mesh_edit.sel_verts.begin();
         if (seed < 0) {
-            panel.set_status("L: sin semilla");
+            panel.set_status(omsi::ui::i18n::tr_lit("L: sin semilla"));
             return;
         }
         std::unordered_set<int> vis;
@@ -7666,7 +7666,7 @@
         const bool any = !mesh_edit.sel_verts.empty() || !mesh_edit.sel_edges.empty() ||
                          !mesh_edit.sel_faces.empty();
         if (!any) {
-            panel.set_status("Borrar: sin selección");
+            panel.set_status(omsi::ui::i18n::tr_lit("Borrar: sin selección"));
             return;
         }
         mesh_geo_cap();
@@ -7689,7 +7689,7 @@
         mesh_compact_unused();
         mesh_debug_invariants();
         mesh_refresh_preview();
-        panel.set_status("Borrar selección");
+        panel.set_status(omsi::ui::i18n::tr_lit("Borrar selección"));
     };
     auto mesh_delete_faces = [&]() { mesh_delete_sel(); };
     auto mesh_flip_faces = [&]() {
@@ -7703,13 +7703,13 @@
             std::swap(f.v1, f.v2);
         }
         mesh_refresh_preview();
-        panel.set_status("Normal invertida");
+        panel.set_status(omsi::ui::i18n::tr_lit("Normal invertida"));
     };
     auto mesh_recalc_n = [&]() {
         mesh_src_materialize(); // source selection -> mesh first
         const int n = static_cast<int>(mesh_edit.faces.size());
         if (n <= 0) {
-            panel.set_status("Recalc outside: sin caras");
+            panel.set_status(omsi::ui::i18n::tr_lit("Recalc outside: sin caras"));
             return;
         }
         mesh_geo_cap();
@@ -7817,7 +7817,7 @@
             }
         }
         mesh_refresh_preview();
-        panel.set_status("Normales al exterior");
+        panel.set_status(omsi::ui::i18n::tr_lit("Normales al exterior"));
     };
     auto mesh_clear_buffer = [&]() {
         mesh_edit.verts.clear();
@@ -7867,7 +7867,7 @@
         HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
         const int ans = MessageBoxW(
             owner,
-            L"¿Salir de Mesh?\n\nSí = quedarse\nNo = descartar malla y salir\nCancelar = seguir",
+            omsi::ui::i18n::tr_litw(L"¿Salir de Mesh?\n\nSí = quedarse\nNo = descartar malla y salir\nCancelar = seguir"),
             L"Bake mesh", MB_YESNOCANCEL | MB_ICONQUESTION);
         if (ans == IDCANCEL || ans == IDYES) return false;
         mesh_clear_buffer();
@@ -7876,11 +7876,11 @@
     };
     [[maybe_unused]] auto mesh_cancel_creation = [&]() {
         HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
-        const int ans = MessageBoxW(owner, L"¿Borrar toda la malla en edición?", L"Cancelar creación",
+        const int ans = MessageBoxW(owner, omsi::ui::i18n::tr_litw(L"¿Borrar toda la malla en edición?"), omsi::ui::i18n::tr_litw(L"Cancelar creación"),
                                     MB_YESNO | MB_ICONQUESTION);
         if (ans != IDYES) return;
         mesh_clear_buffer();
-        panel.set_status("Malla borrada");
+        panel.set_status(omsi::ui::i18n::tr_lit("Malla borrada"));
     };
 
     auto draw_mesh_overlay = [&](float fw, float fh, const float* wvp) {
@@ -8424,13 +8424,13 @@
 
     auto enter_sco_path_from_selection = [&](bool traffic) {
         if (selected_object < 0 || static_cast<std::size_t>(selected_object) >= edit_objects.size()) {
-            panel.set_status("Seleccioná un .sco con [path]");
+            panel.set_status(omsi::ui::i18n::tr_lit("Seleccioná un .sco con [path]"));
             return;
         }
         const auto& o = edit_objects[static_cast<std::size_t>(selected_object)];
         const auto* sco = sco::load_sco(o.sco_path);
         if (!sco || (!sco->has_path && !sco->traffic_lights_group && !traffic)) {
-            panel.set_status("Seleccioná un .sco con [path]");
+            panel.set_status(omsi::ui::i18n::tr_lit("Seleccioná un .sco con [path]"));
             return;
         }
         if (edit_mode == EditMode::Mesh && !try_exit_mesh()) return;
@@ -8450,7 +8450,7 @@
         show_path_rails = true;
         ensure_path_rails_for_owner(o.id, true);
         rebuild_path_rails_for_owner(o.id, true);
-        panel.set_status(traffic ? "Semaforos .sco" : "Editar paths .sco");
+        panel.set_status(traffic ? omsi::ui::i18n::tr_lit("Semaforos .sco") : omsi::ui::i18n::tr_lit("Editar paths .sco"));
     };
 
     auto sco_start_new_path = [&]() {
@@ -8490,7 +8490,7 @@
             rebuild_path_rails_for_owner(sco_path_edit.object_id, true);
             sco_path_arm_live();
             panel.set_status("N: path " + std::to_string(sco_path_edit.paths.size() - 1) +
-                             " continua desde el final del seleccionado (N otra vez: el siguiente)");
+                             omsi::ui::i18n::tr_lit(" continua desde el final del seleccionado (N otra vez: el siguiente)"));
             return;
         }
         sco_path_edit.placing = true;
@@ -8507,7 +8507,7 @@
         grabbing = true;
         rebuild_path_rails_for_owner(sco_path_edit.object_id, true);
         sco_path_arm_live();
-        panel.set_status("N path .sco — mouse coloca, LMB asienta, Ctrl snap");
+        panel.set_status(omsi::ui::i18n::tr_lit("N path .sco — mouse coloca, LMB asienta, Ctrl snap"));
     };
 
     auto sco_clone_sel_path = [&]() {
@@ -8533,7 +8533,7 @@
         grabbing = true;
         rebuild_path_rails_for_owner(sco_path_edit.object_id, true);
         sco_path_arm_live();
-        panel.set_status("Clon path .sco — mouse coloca, LMB asienta");
+        panel.set_status(omsi::ui::i18n::tr_lit("Clon path .sco — mouse coloca, LMB asienta"));
     };
 
     auto sco_delete_sel_path = [&]() {
@@ -8585,12 +8585,12 @@
         std::optional<sco::ScoTrafficLightsGroup> grp;
         if (sco_path_edit.has_tl || !sco_path_edit.tl.lights.empty()) grp = sco_path_edit.tl;
         if (!sco::rewrite_sco_paths_and_traffic(sco_path_edit.sco_path, sco_path_edit.paths, grp)) {
-            panel.set_status("No se pudo guardar .sco");
+            panel.set_status(omsi::ui::i18n::tr_lit("No se pudo guardar .sco"));
             return false;
         }
         sco_path_edit.dirty = false;
         rebuild_path_rails_for_owner(sco_path_edit.object_id, true);
-        panel.set_status("Guardado " + sco_path_edit.sco_path.filename().string());
+        panel.set_status(omsi::ui::i18n::tr_lit("Guardado ") + sco_path_edit.sco_path.filename().string());
         return true;
     };
 
@@ -8603,8 +8603,8 @@
         HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
         const int ans = MessageBoxW(
             owner,
-            L"¿Guardar los paths del .sco?\n\nSí = escribir .sco\nNo = descartar cambios\nCancelar = seguir editando",
-            L"Editar paths .sco", MB_YESNOCANCEL | MB_ICONQUESTION);
+            omsi::ui::i18n::tr_litw(L"¿Guardar los paths del .sco?\n\nSí = escribir .sco\nNo = descartar cambios\nCancelar = seguir editando"),
+            omsi::ui::i18n::tr_litw(L"Editar paths .sco"), MB_YESNOCANCEL | MB_ICONQUESTION);
         if (ans == IDCANCEL) return false;
         if (ans == IDYES) {
             if (!sco_path_save()) return false;
@@ -8839,7 +8839,7 @@
             }
         }
         if (loops.empty()) {
-            panel.set_status("UV G/R/S: seleccioná caras de esta textura");
+            panel.set_status(omsi::ui::i18n::tr_lit("UV G/R/S: seleccioná caras de esta textura"));
             return;
         }
         mesh_geo_cap();
@@ -8869,12 +8869,12 @@
         }
         if (n <= 0) {
             mesh_edit.uv_g = false;
-            panel.set_status("UV G/R/S: seleccioná V/E/F");
+            panel.set_status(omsi::ui::i18n::tr_lit("UV G/R/S: seleccioná V/E/F"));
             return;
         }
         mesh_edit.uv_pivot_u = (umin + umax) * 0.5f;
         mesh_edit.uv_pivot_v = (vmin + vmax) * 0.5f;
-        panel.set_status(mode == 1 ? "UV R (eje bbox)" : (mode == 2 ? "UV S" : "UV G"));
+        panel.set_status(mode == 1 ? omsi::ui::i18n::tr_lit("UV R (eje bbox)") : (mode == 2 ? "UV S" : "UV G"));
     };
     auto mesh_uv_g_apply = [&](float p0x, float p0y, float sz) {
         if (!mesh_edit.uv_g) return;
@@ -9124,12 +9124,12 @@
         const bool obj = mesh_edit.tex_pick_kind == 1;
         if (idx < 0 || (obj && static_cast<std::size_t>(idx) >= edit_objects.size()) ||
             (!obj && static_cast<std::size_t>(idx) >= edit_splines.size())) {
-            panel.set_status(obj ? "Pick textura: click sobre un .sco" : "Pick textura: click sobre un .sli");
+            panel.set_status(obj ? omsi::ui::i18n::tr_lit("Pick textura: click sobre un .sco") : omsi::ui::i18n::tr_lit("Pick textura: click sobre un .sli"));
             return;
         }
         mesh_tex_pick_collect(obj, idx);
         mesh_edit.tex_pick_kind = 0;
-        panel.set_status("Texturas de " + mesh_edit.tex_pick_src + ": " +
+        panel.set_status(omsi::ui::i18n::tr_lit("Texturas de ") + mesh_edit.tex_pick_src + ": " +
                          std::to_string(mesh_edit.tex_pick_list.size()));
     };
     auto mesh_tex_pick_highlight = [&]() {
@@ -9154,7 +9154,7 @@
         if (!mesh_edit.tex_pick_list_open) return;
         ImGui::SetNextWindowSize(ImVec2(360.f, 420.f), ImGuiCond_FirstUseEver);
         bool open = true;
-        const std::string title = "Texturas: " + mesh_edit.tex_pick_src + "###tex_pick_win";
+        const std::string title = omsi::ui::i18n::tr_lit("Texturas: ") + mesh_edit.tex_pick_src + "###tex_pick_win";
         ui::float_slot_begin("tex_pick", 50); // docked with the other small windows
         const bool tex_pick_drawn = ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoCollapse);
         ui::float_slot_end();
@@ -9192,13 +9192,13 @@
                 // the slot the Pick came from (or the active one) takes the texture: no second slot for it
                 const bool one = n_on == 1;
                 if (!one) ImGui::BeginDisabled();
-                const std::string lab = "Poner en slot \"" + mesh_edit.slots[static_cast<std::size_t>(pslot)].name + "\"";
+                const std::string lab = omsi::ui::i18n::tr_lit("Poner en slot \"") + mesh_edit.slots[static_cast<std::size_t>(pslot)].name + "\"";
                 if (ImGui::Button(lab.c_str())) {
                     for (std::size_t i = 0; i < mesh_edit.tex_pick_list.size(); ++i)
                         if (mesh_edit.tex_pick_on[i] && mesh_tex_append_path(mesh_edit.tex_pick_list[i])) {
                             mesh_slot_set_tex(pslot, mesh_edit.tex_sel);
                             auto& sl = mesh_edit.slots[static_cast<std::size_t>(pslot)];
-                            if (sl.name.empty() || sl.name == "Sin textura" || sl.name.rfind("Slot", 0) == 0)
+                            if (sl.name.empty() || sl.name == omsi::ui::i18n::tr_lit("Sin textura") || sl.name.rfind("Slot", 0) == 0)
                                 sl.name = mesh_edit.tex_pick_list[i].filename().string();
                             break;
                         }
@@ -9206,13 +9206,13 @@
                 }
                 if (!one) ImGui::EndDisabled();
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                    ImGui::SetTooltip("Marca UNA textura: reemplaza la del slot (todas sus caras la toman)");
+                    ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Marca UNA textura: reemplaza la del slot (todas sus caras la toman)"));
             }
             if (n_on == 0) ImGui::BeginDisabled();
             if (ImGui::Button(omsi::ui::i18n::tr_lit("Agregar a la lista"))) {
                 for (std::size_t i = 0; i < mesh_edit.tex_pick_list.size(); ++i)
                     if (mesh_edit.tex_pick_on[i]) mesh_tex_append_path(mesh_edit.tex_pick_list[i]);
-                panel.set_status("Texturas agregadas: " + std::to_string(n_on));
+                panel.set_status(omsi::ui::i18n::tr_lit("Texturas agregadas: ") + std::to_string(n_on));
             }
             ImGui::SameLine();
             const bool can_assign = n_on == 1 && !mesh_edit.sel_faces.empty();
@@ -9500,7 +9500,7 @@
                 if (!captured) dl->AddLine(ImVec2(ax, ay), ImVec2(mx, my), IM_COL32(255, 80, 200, 170), 2.f);
             }
             if (!captured) {
-                const char* tip = have_a ? "AA 2/2: clic en otro extremo o en el suelo" : "AA 1/2: clic en el extremo de salida";
+                const char* tip = have_a ? omsi::ui::i18n::tr_lit("AA 2/2: clic en otro extremo o en el suelo") : omsi::ui::i18n::tr_lit("AA 1/2: clic en el extremo de salida");
                 const ImVec2 tp(mx + 16.f, my + 14.f);
                 const ImVec2 ts = ImGui::CalcTextSize(tip);
                 dl->AddRectFilled(ImVec2(tp.x - 5.f, tp.y - 3.f), ImVec2(tp.x + ts.x + 5.f, tp.y + ts.y + 3.f),
@@ -9727,7 +9727,7 @@
                 {
                     const float w3 = bw(3);
                     if (ImGui::Button(omsi::ui::i18n::tr_lit("Salir mesh"), ImVec2(w3, 0.f))) try_exit_mesh();
-                    tip("Esc: salir del modo mesh");
+                    tip(omsi::ui::i18n::tr_lit("Esc: salir del modo mesh"));
                     ImGui::SameLine();
                     if (ImGui::Button(omsi::ui::i18n::tr_lit("Undo"), ImVec2(w3, 0.f))) {
                         if (mesh_xform.active) mesh_xform_cancel();
@@ -9745,19 +9745,19 @@
                         mesh_edit.pick = MeshEdit::Pick::Verts;
                         mesh_hover_clear();
                     }
-                    tip("1 / V: seleccionar vertices");
+                    tip(omsi::ui::i18n::tr_lit("1 / V: seleccionar vertices"));
                     ImGui::SameLine();
                     if (toggle_btn("Edges  2", mesh_edit.pick == MeshEdit::Pick::Edges, w3)) {
                         mesh_edit.pick = MeshEdit::Pick::Edges;
                         mesh_hover_clear();
                     }
-                    tip("2: seleccionar edges");
+                    tip(omsi::ui::i18n::tr_lit("2: seleccionar edges"));
                     ImGui::SameLine();
                     if (toggle_btn("Caras  3", mesh_edit.pick == MeshEdit::Pick::Faces, w3)) {
                         mesh_edit.pick = MeshEdit::Pick::Faces;
                         mesh_hover_clear();
                     }
-                    tip("3 / F: seleccionar caras");
+                    tip(omsi::ui::i18n::tr_lit("3 / F: seleccionar caras"));
                 }
                 ImGui::TextDisabled("V:%d  E:%d  F:%d   sel %d/%d/%d", static_cast<int>(mesh_edit.verts.size()),
                                     static_cast<int>(mesh_edit.edges.size()),
@@ -9768,24 +9768,24 @@
                 {
                     // Viewport shading / snap as dropdowns
                     const float w2 = bw(2);
-                    static const char* kShade[] = {"Solid", "Wireframe", "Render (texturas)"};
+                    const char* kShade[] = {"Solid", "Wireframe", omsi::ui::i18n::tr_lit("Render (texturas)")};
                     ImGui::SetNextItemWidth(w2);
                     int shade = mesh_edit.shading;
                     if (ImGui::Combo("##mesh_shading", &shade, kShade, IM_ARRAYSIZE(kShade)) && shade != mesh_edit.shading) {
                         mesh_edit.shading = shade;
                         mesh_refresh_preview();
                     }
-                    tip("Vista: Z cambia Render > Solid > Wireframe, Shift+Z alterna wireframe");
+                    tip(omsi::ui::i18n::tr_lit("Vista: Z cambia Render > Solid > Wireframe, Shift+Z alterna wireframe"));
                     ImGui::SameLine();
                     static const char* kSnap[] = {"Snap: off", "Snap: vertice", "Snap: edge", "Snap: cara"};
                     ImGui::SetNextItemWidth(w2);
                     int snap = (std::clamp)(mesh_edit.snap_mode, 0, 3);
                     if (ImGui::Combo("##mesh_snap", &snap, kSnap, IM_ARRAYSIZE(kSnap))) mesh_edit.snap_mode = snap;
-                    tip("Snap: mientras movés (G) mantené Ctrl para pegar al vertice, edge o cara mas cercano");
+                    tip(omsi::ui::i18n::tr_lit("Snap: mientras movés (G) mantené Ctrl para pegar al vertice, edge o cara mas cercano"));
                 }
                 ImGui::SetNextItemWidth(bw(2));
                 ImGui::DragFloat(omsi::ui::i18n::tr_lit("Weld"), &mesh_edit.weld_m, 0.001f, 0.001f, 0.5f, "%.3f m");
-                tip("Distancia a la que dos vertices se consideran el mismo");
+                tip(omsi::ui::i18n::tr_lit("Distancia a la que dos vertices se consideran el mismo"));
 
                 ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Selección"));
                 const bool can_desel = !mesh_edit.sel_verts.empty() || !mesh_edit.sel_edges.empty() ||
@@ -9794,33 +9794,33 @@
                 const float ws4 = bw(4);
                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Desel"), ImVec2(ws4, 0.f))) {
                     mesh_deselect_all();
-                    panel.set_status("Deseleccionado");
+                    panel.set_status(omsi::ui::i18n::tr_lit("Deseleccionado"));
                 }
-                tip("A: seleccionar todo / nada");
+                tip(omsi::ui::i18n::tr_lit("A: seleccionar todo / nada"));
                 if (!can_desel) ImGui::EndDisabled();
                 ImGui::SameLine();
                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Más"), ImVec2(ws4, 0.f))) mesh_select_more();
-                tip("Ctrl + +: agrandar seleccion");
+                tip(omsi::ui::i18n::tr_lit("Ctrl + +: agrandar seleccion"));
                 ImGui::SameLine();
                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Menos"), ImVec2(ws4, 0.f))) mesh_select_less();
-                tip("Ctrl + -: achicar seleccion");
+                tip(omsi::ui::i18n::tr_lit("Ctrl + -: achicar seleccion"));
                 ImGui::SameLine();
                 if (toggle_btn(omsi::ui::i18n::tr_lit("Círculo"), mesh_edit.circle_sel, ws4)) {
                     mesh_edit.circle_sel = !mesh_edit.circle_sel;
                     mesh_edit.circle_stroke_cap = false;
-                    panel.set_status(mesh_edit.circle_sel ? "Circulo: LMB pinta, rueda radio, C sale"
-                                                          : "Circulo OFF");
+                    panel.set_status(mesh_edit.circle_sel ? omsi::ui::i18n::tr_lit("Circulo: LMB pinta, rueda radio, C sale")
+                                                          : omsi::ui::i18n::tr_lit("Circulo OFF"));
                 }
-                tip("C: seleccion con circulo (rueda = radio)");
+                tip(omsi::ui::i18n::tr_lit("C: seleccion con circulo (rueda = radio)"));
                 ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("Ctrl+clic: camino mas corto  |  Shift+clic: sumar  |  L: enlazado"));
 
                 ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Cortar"));
                 if (toggle_btn(omsi::ui::i18n::tr_lit("Loop cut"), mesh_edit.loopcut_on, bw(2))) {
                     mesh_knife_cancel();
                     mesh_edit.loopcut_on = !mesh_edit.loopcut_on;
-                    panel.set_status(mesh_edit.loopcut_on ? "Loop cut: rueda cortes, LMB aplica" : "Loop cut OFF");
+                    panel.set_status(mesh_edit.loopcut_on ? omsi::ui::i18n::tr_lit("Loop cut: rueda cortes, LMB aplica") : omsi::ui::i18n::tr_lit("Loop cut OFF"));
                 }
-                tip("Ctrl+R: loop cut (rueda = cantidad de cortes)");
+                tip(omsi::ui::i18n::tr_lit("Ctrl+R: loop cut (rueda = cantidad de cortes)"));
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth((std::max)(60.f, ImGui::GetContentRegionAvail().x - 60.f));
                 ImGui::PushButtonRepeat(true);
@@ -9837,9 +9837,9 @@
                         mesh_edit.knife_axis = -1;
                         mesh_edit.knife_pts.clear();
                     }
-                    panel.set_status(mesh_edit.knife_on ? "Knife: click, X/Y/Z, Enter" : "Knife OFF");
+                    panel.set_status(mesh_edit.knife_on ? omsi::ui::i18n::tr_lit("Knife: click, X/Y/Z, Enter") : omsi::ui::i18n::tr_lit("Knife OFF"));
                 }
-                tip("K: cuchillo (clic puntos, X/Y/Z bloquea eje, Enter corta)");
+                tip(omsi::ui::i18n::tr_lit("K: cuchillo (clic puntos, X/Y/Z bloquea eje, Enter corta)"));
                 ImGui::SameLine();
                 if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("eje View"))) mesh_edit.knife_axis = -1;
                 ImGui::SameLine();
@@ -9854,7 +9854,7 @@
                 }
 
                 ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Geometría"));
-                const char* sub_lab = mesh_edit.pick == MeshEdit::Pick::Edges ? "Subdividir edges" : "Subdividir faces";
+                const char* sub_lab = mesh_edit.pick == MeshEdit::Pick::Edges ? omsi::ui::i18n::tr_lit("Subdividir edges") : omsi::ui::i18n::tr_lit("Subdividir faces");
                 if (ImGui::Button(sub_lab)) mesh_subdivide_sel();
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(72.f);
@@ -9871,41 +9871,41 @@
                 const bool has_faces = !mesh_edit.sel_faces.empty();
                 if (!has_faces) ImGui::BeginDisabled();
                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Inset"), ImVec2(wg4, 0.f)) && !mesh_xform.active) mesh_inset();
-                tip("I: inset (caras)");
+                tip(omsi::ui::i18n::tr_lit("I: inset (caras)"));
                 if (!has_faces) ImGui::EndDisabled();
                 ImGui::SameLine();
                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Separar"), ImVec2(wg4, 0.f))) mesh_split_sel();
-                tip("Y: separar la seleccion");
+                tip(omsi::ui::i18n::tr_lit("Y: separar la seleccion"));
                 ImGui::SameLine();
                 const bool can_face = mesh_edit.sel_verts.size() >= 3 || mesh_edit.sel_edges.size() >= 2;
                 if (!can_face) ImGui::BeginDisabled();
                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Hacer cara"), ImVec2(wg4, 0.f))) mesh_bake_face();
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("F: hace la cara con lo seleccionado (n-gon triangulado)");
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("F: hace la cara con lo seleccionado (n-gon triangulado)"));
                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Fill (Alt+F)"), ImVec2(wg4, 0.f))) mesh_fill_alt();
                 if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Alt+F: rellena los loops cerrados de aristas (un loop dentro de otro = hueco).\n"
-                                      "Con caras seleccionadas: Beautify (recalcula sus diagonales).");
-                tip("Crea una cara con los vertices / edges seleccionados");
+                    ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Alt+F: rellena los loops cerrados de aristas (un loop dentro de otro = hueco).\n"
+                                      "Con caras seleccionadas: Beautify (recalcula sus diagonales)."));
+                tip(omsi::ui::i18n::tr_lit("Crea una cara con los vertices / edges seleccionados"));
                 if (!can_face) ImGui::EndDisabled();
 
                 ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Caras"));
                 const float wf3 = bw(3);
                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Borrar sel"), ImVec2(wf3, 0.f))) mesh_delete_sel();
-                tip("Supr: borrar la seleccion");
+                tip(omsi::ui::i18n::tr_lit("Supr: borrar la seleccion"));
                 ImGui::SameLine();
                 if (!has_faces) ImGui::BeginDisabled();
                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Flip normal"), ImVec2(wf3, 0.f)))
                     mesh_flip_faces();
-                tip("Invertir la normal de las caras seleccionadas");
+                tip(omsi::ui::i18n::tr_lit("Invertir la normal de las caras seleccionadas"));
                 if (!has_faces) ImGui::EndDisabled();
                 ImGui::SameLine();
                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Recalc normales"), ImVec2(wf3, 0.f))) mesh_recalc_n();
-                tip("Shift+N: normales hacia afuera");
+                tip(omsi::ui::i18n::tr_lit("Shift+N: normales hacia afuera"));
 
                 // Materials as in Blender: the slot list (texture thumbnail, name, faces), + / - on its side,
                 // Asignar / Seleccionar / Deseleccionar under it, and the chosen slot's material below. Every face
                 // is in exactly one slot (mesh_slots_normalize) and takes the slot's texture.
-                ImGui::SeparatorText("Materiales");
+                ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Materiales"));
                 {
                     mesh_slots_normalize();
                     // a texture picked with "Buscar..." of a slot goes to that slot
@@ -9923,7 +9923,7 @@
                         std::clamp(static_cast<float>(mesh_edit.slots.size()) * (kRowH + 2.f) + 10.f, 64.f, 220.f);
                     const float list_w = ImGui::GetContentRegionAvail().x - kSideW - ImGui::GetStyle().ItemSpacing.x;
                     if (ImGui::BeginChild("##mat_slots", ImVec2(list_w, list_h), ImGuiChildFlags_Borders)) {
-                        if (mesh_edit.slots.empty()) ImGui::TextDisabled("Sin materiales: + agrega uno");
+                        if (mesh_edit.slots.empty()) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Sin materiales: + agrega uno"));
                         for (int si = 0; si < static_cast<int>(mesh_edit.slots.size()); ++si) {
                             const auto& sl = mesh_edit.slots[static_cast<std::size_t>(si)];
                             ImGui::PushID(7100 + si);
@@ -9947,7 +9947,7 @@
                             if (ImGui::Selectable(lab, mesh_edit.active_slot == si, 0, ImVec2(0.f, kRowH - 4.f)))
                                 mesh_edit.active_slot = si;
                             if (ImGui::IsItemHovered())
-                                ImGui::SetTooltip("%s\n%d caras", tp.empty() ? "(sin textura)" : tp.filename().string().c_str(),
+                                ImGui::SetTooltip(omsi::ui::i18n::tr_lit("%s\n%d caras"), tp.empty() ? omsi::ui::i18n::tr_lit("(sin textura)") : tp.filename().string().c_str(),
                                                   slot_n[static_cast<std::size_t>(si)]);
                             ImGui::SameLine(list_w - 52.f);
                             ImGui::TextDisabled("%5d", slot_n[static_cast<std::size_t>(si)]);
@@ -9958,26 +9958,26 @@
                     ImGui::SameLine();
                     ImGui::BeginGroup();
                     if (ImGui::Button("+##slot_add", ImVec2(kSideW, kRowH))) mesh_slot_add();
-                    tip("Nuevo slot de material (queda activo: las caras nuevas van ahi)");
+                    tip(omsi::ui::i18n::tr_lit("Nuevo slot de material (queda activo: las caras nuevas van ahi)"));
                     const bool act_ok = mesh_slot_valid(mesh_edit.active_slot);
                     if (!act_ok) ImGui::BeginDisabled();
                     if (ImGui::Button("-##slot_del", ImVec2(kSideW, kRowH))) mesh_slot_delete(mesh_edit.active_slot);
-                    tip("Quitar el slot activo (sus caras pasan al slot anterior)");
+                    tip(omsi::ui::i18n::tr_lit("Quitar el slot activo (sus caras pasan al slot anterior)"));
                     if (!act_ok) ImGui::EndDisabled();
                     ImGui::EndGroup();
 
                     const float w3 = bw(3);
                     if (!act_ok || !has_faces) ImGui::BeginDisabled();
-                    if (ImGui::Button("Asignar", ImVec2(w3, 0.f))) mesh_slot_assign_sel(mesh_edit.active_slot);
-                    tip("Las caras seleccionadas pasan al slot activo (y toman su material)");
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Asignar"), ImVec2(w3, 0.f))) mesh_slot_assign_sel(mesh_edit.active_slot);
+                    tip(omsi::ui::i18n::tr_lit("Las caras seleccionadas pasan al slot activo (y toman su material)"));
                     if (!act_ok || !has_faces) ImGui::EndDisabled();
                     ImGui::SameLine();
                     if (!act_ok) ImGui::BeginDisabled();
-                    if (ImGui::Button("Seleccionar", ImVec2(w3, 0.f))) mesh_slot_select(mesh_edit.active_slot, true);
-                    tip("Agrega a la seleccion las caras del slot activo");
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Seleccionar"), ImVec2(w3, 0.f))) mesh_slot_select(mesh_edit.active_slot, true);
+                    tip(omsi::ui::i18n::tr_lit("Agrega a la seleccion las caras del slot activo"));
                     ImGui::SameLine();
-                    if (ImGui::Button("Deseleccionar", ImVec2(w3, 0.f))) mesh_slot_deselect(mesh_edit.active_slot);
-                    tip("Quita de la seleccion las caras del slot activo");
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Deseleccionar"), ImVec2(w3, 0.f))) mesh_slot_deselect(mesh_edit.active_slot);
+                    tip(omsi::ui::i18n::tr_lit("Quita de la seleccion las caras del slot activo"));
                     if (!act_ok) ImGui::EndDisabled();
 
                     if (act_ok) {
@@ -9985,9 +9985,9 @@
                         ImGui::PushID("slot_edit");
                         char nbuf[96]{};
                         std::snprintf(nbuf, sizeof(nbuf), "%s", sl.name.c_str());
-                        if (ImGui::InputText("Nombre", nbuf, sizeof(nbuf))) sl.name = nbuf;
+                        if (ImGui::InputText(omsi::ui::i18n::tr_lit("Nombre"), nbuf, sizeof(nbuf))) sl.name = nbuf;
                         const auto tp = mesh_tex_path_at(sl.tex);
-                        const std::string tlab = tp.empty() ? std::string("(sin textura)") : tp.filename().string();
+                        const std::string tlab = tp.empty() ? std::string(omsi::ui::i18n::tr_lit("(sin textura)")) : tp.filename().string();
                         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 150.f);
                         if (ImGui::BeginCombo("##tex", tlab.c_str())) {
                             for (int i = 0; i < static_cast<int>(mesh_edit.tex_list.size()); ++i) {
@@ -10000,12 +10000,12 @@
                                 if (ImGui::Selectable(ip.filename().string().c_str(), i == sl.tex)) mesh_slot_set_tex(mesh_edit.active_slot, i);
                                 ImGui::PopID();
                             }
-                            if (mesh_edit.tex_list.empty()) ImGui::TextDisabled("Sin texturas: usá Buscar...");
+                            if (mesh_edit.tex_list.empty()) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Sin texturas: usá Buscar..."));
                             ImGui::EndCombo();
                         }
-                        tip("Textura difusa del slot: la toman todas sus caras");
+                        tip(omsi::ui::i18n::tr_lit("Textura difusa del slot: la toman todas sus caras"));
                         ImGui::SameLine();
-                        if (ImGui::Button("Buscar...")) {
+                        if (ImGui::Button(omsi::ui::i18n::tr_lit("Buscar..."))) {
                             mesh_edit.tex_browse_slot = mesh_edit.active_slot;
                             mesh_edit.tex_browse_sel0 = mesh_edit.tex_sel;
                             mesh_tex_browse();
@@ -10019,33 +10019,33 @@
                                 ImGui::OpenPopup("##tex_pick_kind_slot");
                             }
                         }
-                        tip("Tomar la textura de un .sco / .sli de la escena y ponerla en ESTE slot");
+                        tip(omsi::ui::i18n::tr_lit("Tomar la textura de un .sco / .sli de la escena y ponerla en ESTE slot"));
                         if (ImGui::BeginPopup("##tex_pick_kind_slot")) {
                             ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Elegir texturas de:"));
-                            if (ImGui::Selectable(".sco  (objeto)")) {
+                            if (ImGui::Selectable(omsi::ui::i18n::tr_lit(".sco  (objeto)"))) {
                                 mesh_edit.tex_pick_kind = 1;
-                                panel.set_status("Pick textura: click sobre un .sco (Esc cancela)");
+                                panel.set_status(omsi::ui::i18n::tr_lit("Pick textura: click sobre un .sco (Esc cancela)"));
                             }
                             if (ImGui::Selectable(".sli  (spline)")) {
                                 mesh_edit.tex_pick_kind = 2;
-                                panel.set_status("Pick textura: click sobre un .sli (Esc cancela)");
+                                panel.set_status(omsi::ui::i18n::tr_lit("Pick textura: click sobre un .sli (Esc cancela)"));
                             }
                             ImGui::EndPopup();
                         }
                         ImGui::SameLine();
-                        ImGui::TextUnformatted("Difusa");
-                        const char* alpha_names[3] = {"Opaco", "Alpha test (matl_alpha 1)", "Alpha blend (matl_alpha 2)"};
+                        ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Difusa"));
+                        const char* alpha_names[3] = {omsi::ui::i18n::tr_lit("Opaco"), "Alpha test (matl_alpha 1)", "Alpha blend (matl_alpha 2)"};
                         if (ImGui::Combo("Alpha", &sl.alpha, alpha_names, 3)) {
                             mesh_edit.dirty = true;
                             mesh_refresh_preview();
                         }
-                        tip("[matl_alpha] del material (se escribe en el .sco al hornear)");
+                        tip(omsi::ui::i18n::tr_lit("[matl_alpha] del material (se escribe en el .sco al hornear)"));
                         bool mchg = false;
-                        mchg |= ImGui::ColorEdit4("Diffuse", sl.fixed.diffuse, ImGuiColorEditFlags_Float);
-                        mchg |= ImGui::ColorEdit3("Specular", sl.fixed.specular, ImGuiColorEditFlags_Float);
-                        mchg |= ImGui::ColorEdit3("Emissive", sl.fixed.emission, ImGuiColorEditFlags_Float);
-                        mchg |= ImGui::DragFloat("Power", &sl.fixed.power, 0.5f, 0.f, 256.f, "%.1f");
-                        tip("Valores [matl] del .o3d: color difuso, especular, emisivo y brillo (power)");
+                        mchg |= ImGui::ColorEdit4(omsi::ui::i18n::tr_lit("Diffuse"), sl.fixed.diffuse, ImGuiColorEditFlags_Float);
+                        mchg |= ImGui::ColorEdit3(omsi::ui::i18n::tr_lit("Specular"), sl.fixed.specular, ImGuiColorEditFlags_Float);
+                        mchg |= ImGui::ColorEdit3(omsi::ui::i18n::tr_lit("Emissive"), sl.fixed.emission, ImGuiColorEditFlags_Float);
+                        mchg |= ImGui::DragFloat(omsi::ui::i18n::tr_lit("Power"), &sl.fixed.power, 0.5f, 0.f, 256.f, "%.1f");
+                        tip(omsi::ui::i18n::tr_lit("Valores [matl] del .o3d: color difuso, especular, emisivo y brillo (power)"));
                         if (mchg) mesh_edit.dirty = true;
                         ImGui::PopID();
                     }
@@ -10070,7 +10070,7 @@
                         if (shown_mat >= 0 && static_cast<std::size_t>(shown_mat) < mesh_edit.tex_list.size())
                             preview = mesh_edit.tex_list[static_cast<std::size_t>(shown_mat)].filename().string();
                         else
-                            preview = "(sin tex)";
+                            preview = omsi::ui::i18n::tr_lit("(sin tex)");
                     }
                     if (ImGui::BeginCombo(omsi::ui::i18n::tr_lit("Tex"), preview.c_str())) {
                         for (int i = 0; i < static_cast<int>(mesh_edit.tex_list.size()); ++i) {
@@ -10081,7 +10081,7 @@
                         }
                         ImGui::EndCombo();
                     }
-                    if (ImGui::Button("Assign")) mesh_assign_sel_mat(mesh_edit.tex_sel);
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Assign"))) mesh_assign_sel_mat(mesh_edit.tex_sel);
                     ImGui::SameLine();
                     if (ImGui::Button(omsi::ui::i18n::tr_lit("Select"))) {
                         mesh_sel_cap();
@@ -10092,7 +10092,7 @@
                         mesh_uv_sync_from_3d();
                     }
                     ImGui::SameLine();
-                    if (ImGui::Button("Deselect")) {
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Deselect"))) {
                         mesh_sel_cap();
                         for (auto it = mesh_edit.sel_faces.begin(); it != mesh_edit.sel_faces.end();) {
                             const int fi = *it;
@@ -10105,7 +10105,7 @@
                         mesh_uv_sync_from_3d();
                     }
                     if (has_faces && !mixed)
-                        ImGui::TextDisabled("cara: %s", preview.c_str());
+                        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("cara: %s"), preview.c_str());
                     else if (has_faces)
                         ImGui::TextDisabled(omsi::ui::i18n::tr_lit("cara: varias texturas"));
                 } else {
@@ -10113,7 +10113,7 @@
                 }
                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Agregar textura…"))) mesh_tex_browse();
                 ImGui::SameLine();
-                ImGui::TextDisabled("(Pick .sco/.sli: en el slot, junto a Buscar...)");
+                ImGui::TextDisabled(omsi::ui::i18n::tr_lit("(Pick .sco/.sli: en el slot, junto a Buscar...)"));
                 ImGui::SameLine();
                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Reload"))) {
                     for (int m = 0; m < static_cast<int>(mesh_edit.tex_list.size()); ++m)
@@ -10214,12 +10214,12 @@
                         mesh_hover_clear();
                     }
                     ImGui::SameLine();
-                    if (ImGui::RadioButton("Edges", mesh_edit.pick == MeshEdit::Pick::Edges)) {
+                    if (ImGui::RadioButton(omsi::ui::i18n::tr_lit("Edges"), mesh_edit.pick == MeshEdit::Pick::Edges)) {
                         mesh_edit.pick = MeshEdit::Pick::Edges;
                         mesh_hover_clear();
                     }
                     ImGui::SameLine();
-                    if (ImGui::RadioButton("Faces", mesh_edit.pick == MeshEdit::Pick::Faces)) {
+                    if (ImGui::RadioButton(omsi::ui::i18n::tr_lit("Faces"), mesh_edit.pick == MeshEdit::Pick::Faces)) {
                         mesh_edit.pick = MeshEdit::Pick::Faces;
                         mesh_hover_clear();
                     }
@@ -10463,7 +10463,7 @@
                 (void)vp;
                 ui::float_slot_begin("mesh_item", 15); // docked with the other small windows
                 ImGui::SetNextWindowSize(ImVec2(256.f, 210.f), ImGuiCond_Always);
-                const bool item_drawn = ImGui::Begin("Item", nullptr,
+                const bool item_drawn = ImGui::Begin(omsi::ui::i18n::tr_lit("Item"), nullptr,
                                                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoNav |
                                                          ImGuiWindowFlags_NoSavedSettings);
                 ui::float_slot_end();
@@ -10521,7 +10521,7 @@
                                  ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
                                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav |
                                      ImGuiWindowFlags_NoFocusOnAppearing)) {
-                    if (ImGui::SmallButton(mesh_edit.shortcuts_collapsed ? "Atajos mesh  [+]" : "[-]"))
+                    if (ImGui::SmallButton(mesh_edit.shortcuts_collapsed ? omsi::ui::i18n::tr_lit("Atajos mesh  [+]") : "[-]"))
                         mesh_edit.shortcuts_collapsed = !mesh_edit.shortcuts_collapsed;
                     if (!mesh_edit.shortcuts_collapsed) {
                         ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("1/2/3 vertices/edges/caras  Ctrl+clic camino"));
@@ -10576,11 +10576,11 @@
                 const std::string cwd_utf8 = path_u8(mesh_edit.tex_browser_cwd);
                 std::snprintf(cwd_buf, sizeof(cwd_buf), "%s", cwd_utf8.c_str());
                 ImGui::SetNextItemWidth(-1.f);
-                if (ImGui::InputText("Ruta", cwd_buf, sizeof(cwd_buf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                if (ImGui::InputText(omsi::ui::i18n::tr_lit("Ruta"), cwd_buf, sizeof(cwd_buf), ImGuiInputTextFlags_EnterReturnsTrue)) {
                     const std::filesystem::path p = cwd_buf;
                     if (std::filesystem::is_directory(p, ec)) mesh_edit.tex_browser_cwd = p.lexically_normal();
                 }
-                if (ImGui::Button("Ir")) {
+                if (ImGui::Button(omsi::ui::i18n::tr_lit("Ir"))) {
                     const std::filesystem::path p = cwd_buf;
                     if (std::filesystem::is_directory(p, ec)) mesh_edit.tex_browser_cwd = p.lexically_normal();
                 }
@@ -10588,7 +10588,7 @@
                 if (ImGui::Button("..") && mesh_edit.tex_browser_cwd.has_parent_path())
                     mesh_edit.tex_browser_cwd = mesh_edit.tex_browser_cwd.parent_path();
                 ImGui::SameLine();
-                if (ImGui::Button("Cancelar")) {
+                if (ImGui::Button(omsi::ui::i18n::tr_lit("Cancelar"))) {
                     mesh_edit.tex_browser_open = false;
                     ImGui::CloseCurrentPopup();
                 }

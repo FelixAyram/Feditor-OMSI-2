@@ -1,4 +1,5 @@
 #include "omsi/map_packager.hpp"
+#include "ui/i18n.hpp"
 
 #include "gfx/dx12/dx12_texture.hpp"
 #include "o3d/o3d_loader.hpp"
@@ -275,7 +276,7 @@ bool run_python_scan(const PackOptions& opt, PackProgress& pr, const fs::path& t
     const fs::path bundled = opt.scanner_dir / "f4_pack_scan" / "f4_pack_scan.exe";
     const bool use_bundled = !opt.scanner_dir.empty() && exists_file(bundled);
     if (!use_bundled && (opt.scanner_dir.empty() || !exists_file(script))) {
-        err = "no se encontro f4_pack_scan.py";
+        err = omsi::ui::i18n::tr_lit("no se encontro f4_pack_scan.py");
         return false;
     }
     // py launcher first; a python.exe under WindowsApps is the Store stub, not Python
@@ -298,7 +299,7 @@ bool run_python_scan(const PackOptions& opt, PackProgress& pr, const fs::path& t
         if (!py.empty()) args = L" -3";
         else py = find_exe(L"python.exe");
         if (py.empty()) {
-            err = "Python no esta instalado";
+            err = omsi::ui::i18n::tr_lit("Python no esta instalado");
             return false;
         }
         args += L" " + q(script);
@@ -329,7 +330,7 @@ bool run_python_scan(const PackOptions& opt, PackProgress& pr, const fs::path& t
     CloseHandle(wr);
     if (!ok) {
         CloseHandle(rd);
-        err = "no se pudo ejecutar Python";
+        err = omsi::ui::i18n::tr_lit("no se pudo ejecutar Python");
         return false;
     }
     std::string out, tail;
@@ -347,7 +348,7 @@ bool run_python_scan(const PackOptions& opt, PackProgress& pr, const fs::path& t
                     out.erase(0, nl + 1);
                     if (line.rfind("PROGRESS ", 0) == 0) {
                         std::lock_guard<std::mutex> lk(pr.mu);
-                        pr.stage = "Escaner (Python): " + line.substr(9);
+                        pr.stage = omsi::ui::i18n::tr_lit("Escaner (Python): ") + line.substr(9);
                     } else if (!line.empty()) {
                         tail = line; // last error / warning line
                     }
@@ -370,11 +371,11 @@ bool run_python_scan(const PackOptions& opt, PackProgress& pr, const fs::path& t
     CloseHandle(pi.hThread);
     CloseHandle(rd);
     if (cancelled) {
-        err = "Cancelado";
+        err = omsi::ui::i18n::tr_lit("Cancelado");
         return false;
     }
     if (code != 0 || !exists_file(tsv)) {
-        err = "el escaner Python fallo" + (tail.empty() ? std::string() : ": " + tail);
+        err = omsi::ui::i18n::tr_lit("el escaner Python fallo") + (tail.empty() ? std::string() : ": " + tail);
         return false;
     }
     return true;
@@ -490,7 +491,7 @@ void run_pack(const PackOptions& opt, PackProgress& pr) {
     } catch (...) {
         {
             std::lock_guard<std::mutex> lk(pr.mu);
-            pr.result = "Error inesperado al empaquetar";
+            pr.result = omsi::ui::i18n::tr_lit("Error inesperado al empaquetar");
         }
         pr.ok = false;
         pr.frac = 1.f;
@@ -515,12 +516,12 @@ static void run_pack_impl(const PackOptions& opt, PackProgress& pr) {
     };
     const fs::path root = opt.omsi_root;
     const fs::path map_dir = opt.global_cfg.parent_path();
-    if (root.empty() || !exists_file(opt.global_cfg)) return finish(false, "Mapa o carpeta de OMSI invalidos");
+    if (root.empty() || !exists_file(opt.global_cfg)) return finish(false, omsi::ui::i18n::tr_lit("Mapa o carpeta de OMSI invalidos"));
 
     // ---- Steam depot list ----
     SteamFileList steam;
     if (opt.exclude_steam) {
-        set_stage("Leyendo manifiestos de Steam (contenido original / DLC)...");
+        set_stage(omsi::ui::i18n::tr_lit("Leyendo manifiestos de Steam (contenido original / DLC)..."));
         steam = load_steam_file_list(root);
         pr.steam_data = !steam.files.empty();
     }
@@ -532,7 +533,7 @@ static void run_pack_impl(const PackOptions& opt, PackProgress& pr) {
 #ifdef _WIN32
     // ---- the Python scanner (same result as map_dependency_scanner.py) ----
     {
-        set_stage("Escaner (Python)...");
+        set_stage(omsi::ui::i18n::tr_lit("Escaner (Python)..."));
         const fs::path tsv = fs::temp_directory_path() / L"omsi_f4_pack_scan.tsv";
         std::error_code rec;
         fs::remove(tsv, rec);
@@ -572,8 +573,8 @@ static void run_pack_impl(const PackOptions& opt, PackProgress& pr) {
             py_ok = true;
             pr.frac = 0.3f;
             log::info("pack: python scan files=" + std::to_string(files.size()) + " missing=" + std::to_string(missing.size()));
-        } else if (py_err == "Cancelado") {
-            return finish(false, "Cancelado");
+        } else if (py_err == omsi::ui::i18n::tr_lit("Cancelado")) {
+            return finish(false, omsi::ui::i18n::tr_lit("Cancelado"));
         } else {
             log::warn("pack: python scan unavailable (" + py_err + "), using the built-in scan");
         }
@@ -581,7 +582,7 @@ static void run_pack_impl(const PackOptions& opt, PackProgress& pr) {
 #endif
   if (!py_ok) {
     // ---- dependency walk (built-in, when Python is not available) ----
-    set_stage("Buscando dependencias...");
+    set_stage(omsi::ui::i18n::tr_lit("Buscando dependencias..."));
     std::unordered_set<std::string> visited;
     std::deque<fs::path> queue;
     auto add = [&](const fs::path& p) {
@@ -668,7 +669,7 @@ static void run_pack_impl(const PackOptions& opt, PackProgress& pr) {
     if (opt.objects || opt.splines) {
         int ti = 0;
         for (const auto& tm : tile_maps) {
-            if (pr.cancel) return finish(false, "Cancelado");
+            if (pr.cancel) return finish(false, omsi::ui::i18n::tr_lit("Cancelado"));
             if ((++ti & 15) == 0) pr.frac = 0.05f * static_cast<float>(ti) / static_cast<float>(tile_maps.size());
             for (const auto& line : cfg::read_cfg_lines(tm)) {
                 const auto t = trim(line);
@@ -714,7 +715,7 @@ static void run_pack_impl(const PackOptions& opt, PackProgress& pr) {
     // expand
     std::size_t expanded = 0;
     while (!queue.empty()) {
-        if (pr.cancel) return finish(false, "Cancelado");
+        if (pr.cancel) return finish(false, omsi::ui::i18n::tr_lit("Cancelado"));
         const fs::path f = queue.front();
         queue.pop_front();
         ++expanded;
@@ -740,7 +741,7 @@ static void run_pack_impl(const PackOptions& opt, PackProgress& pr) {
     {
         const std::size_t n = files.size();
         for (std::size_t i = 0; i < n; ++i) {
-            if (pr.cancel) return finish(false, "Cancelado");
+            if (pr.cancel) return finish(false, omsi::ui::i18n::tr_lit("Cancelado"));
             if (ext_of(utf8(files[i].filename())) != ".o3d") continue;
             const fs::path o3d_path = files[i];
             if (auto m = o3d::load_mapped(o3d_path)) {
@@ -753,7 +754,7 @@ static void run_pack_impl(const PackOptions& opt, PackProgress& pr) {
   } // !py_ok
 
     // ---- filter Steam content ----
-    set_stage("Filtrando contenido original / DLC de Steam...");
+    set_stage(omsi::ui::i18n::tr_lit("Filtrando contenido original / DLC de Steam..."));
     std::vector<fs::path> pack;
     pack.reserve(files.size());
     std::uint64_t total_bytes = 0;
@@ -782,7 +783,7 @@ static void run_pack_impl(const PackOptions& opt, PackProgress& pr) {
     pr.missing = static_cast<int>(missing.size());
 
     // ---- zip ----
-    set_stage("Comprimiendo...");
+    set_stage(omsi::ui::i18n::tr_lit("Comprimiendo..."));
     std::error_code ec;
     fs::create_directories(opt.out_zip.parent_path(), ec);
 #ifdef _WIN32
@@ -790,11 +791,11 @@ static void run_pack_impl(const PackOptions& opt, PackProgress& pr) {
 #else
     FILE* fp = std::fopen(opt.out_zip.string().c_str(), "wb");
 #endif
-    if (!fp) return finish(false, "No se pudo crear " + utf8(opt.out_zip));
+    if (!fp) return finish(false, omsi::ui::i18n::tr_lit("No se pudo crear ") + utf8(opt.out_zip));
     mz_zip_archive zip{};
     if (!mz_zip_writer_init_cfile(&zip, fp, 0)) {
         std::fclose(fp);
-        return finish(false, "No se pudo iniciar el zip");
+        return finish(false, omsi::ui::i18n::tr_lit("No se pudo iniciar el zip"));
     }
     const mz_uint level = static_cast<mz_uint>(std::clamp(opt.compression, 0, 9));
     std::uint64_t done_bytes = 0;
@@ -841,12 +842,12 @@ static void run_pack_impl(const PackOptions& opt, PackProgress& pr) {
     std::fclose(fp);
     if (aborted) {
         fs::remove(opt.out_zip, ec);
-        return finish(false, "Cancelado");
+        return finish(false, omsi::ui::i18n::tr_lit("Cancelado"));
     }
     std::ostringstream msg;
     msg << pr.added << " archivos (" << (done_bytes / (1024 * 1024)) << " MB sin comprimir), " << pr.excluded_steam
         << " originales/DLC excluidos, " << missing.size() << " faltantes";
-    if (opt.exclude_steam && steam.files.empty()) msg << ". AVISO: sin datos de Steam, no se excluyo nada";
+    if (opt.exclude_steam && steam.files.empty()) msg << omsi::ui::i18n::tr_lit(". AVISO: sin datos de Steam, no se excluyo nada");
     finish(true, msg.str());
 }
 

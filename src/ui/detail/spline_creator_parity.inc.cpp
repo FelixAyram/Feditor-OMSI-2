@@ -15,7 +15,7 @@ void ensure_profile_labels(CreatorState* st) {
         if (!st->def.profile_comments[n].empty())
             st->profile_labels.push_back(utf8_to_wide(st->def.profile_comments[n]));
         else
-            st->profile_labels.push_back(L"Perfil " + std::to_wstring(n + 1));
+            st->profile_labels.push_back(omsi::ui::i18n::tr_litw(L"Perfil ") + std::to_wstring(n + 1));
     }
     if (st->profile_labels.size() > st->def.profiles.size()) st->profile_labels.resize(st->def.profiles.size());
 }
@@ -24,13 +24,13 @@ std::wstring format_profile_slot_label(CreatorState* st, std::size_t pi) {
     ensure_profile_labels(st);
     const auto& strip = st->def.profiles[pi];
     std::wstring label = st->profile_labels[pi];
-    if (label.empty()) label = L"Perfil " + std::to_wstring(pi + 1);
+    if (label.empty()) label = omsi::ui::i18n::tr_litw(L"Perfil ") + std::to_wstring(pi + 1);
     label += L": ";
     const int mat = strip.empty() ? 0 : strip.front().material_id;
     if (mat >= 0 && static_cast<std::size_t>(mat) < st->def.textures.size())
         label += utf8_to_wide(st->def.textures[static_cast<std::size_t>(mat)]);
     else
-        label += L"(sin textura)";
+        label += omsi::ui::i18n::tr_litw(L"(sin textura)");
     if (strip.size() >= 2) {
         wchar_t span[96];
         swprintf_s(span, L"  X %.2f..%.2f", static_cast<double>(strip.front().x),
@@ -58,7 +58,7 @@ void add_profile_strip(CreatorState* st, float x0, float z0, float x1, float z1)
     np.push_back({x1, z1, 1.f, 0.167f, mat});
     st->def.profile_comments.push_back({});
     ensure_profile_labels(st);
-    st->profile_labels.back() = L"Perfil " + std::to_wstring(st->def.profiles.size());
+    st->profile_labels.back() = omsi::ui::i18n::tr_litw(L"Perfil ") + std::to_wstring(st->def.profiles.size());
     st->sel_profile = static_cast<int>(st->def.profiles.size()) - 1;
 }
 
@@ -231,7 +231,7 @@ void read_texture_flags_ui(CreatorState* st) {
 void import_sli_into(CreatorState* st, const std::filesystem::path& path) {
     const auto loaded = spline::load_sli(path);
     if (!loaded) {
-        MessageBoxW(st->dlg, L"No se pudo leer el .sli.", L"Abrir spline", MB_OK | MB_ICONERROR);
+        MessageBoxW(st->dlg, omsi::ui::i18n::tr_litw(L"No se pudo leer el .sli."), omsi::ui::i18n::tr_litw(L"Abrir spline"), MB_OK | MB_ICONERROR);
         return;
     }
     push_undo(st);
@@ -352,24 +352,24 @@ void build_parity_ui(HWND dlg, CreatorState* st) {
                                   GetModuleHandleW(nullptr), nullptr);
 
     mk_static(dlg, L"texture wrapping", rx, 116, 120, 16);
-    mk_btn(dlg, kWrapDel, L"Borrar", rx, 134, bw, 26);
-    mk_btn(dlg, kWrapEdit, L"Renombrar", rx + bw + 4, 134, bw, 26);
-    mk_btn(dlg, kWrapAdd, L"Agregar", rx + (bw + 4) * 2, 134, bw, 26);
+    mk_btn(dlg, kWrapDel, omsi::ui::i18n::tr_litw(L"Borrar"), rx, 134, bw, 26);
+    mk_btn(dlg, kWrapEdit, omsi::ui::i18n::tr_litw(L"Renombrar"), rx + bw + 4, 134, bw, 26);
+    mk_btn(dlg, kWrapAdd, omsi::ui::i18n::tr_litw(L"Agregar"), rx + (bw + 4) * 2, 134, bw, 26);
     {
         const int hw = (rw - 4) / 2;
         mk_btn(dlg, kWrapOpen, L"Textur-Wrapper", rx, 164, hw, 28);
-        mk_btn(dlg, kApplyTex, L"Aplicar textura", rx + hw + 4, 164, hw, 28);
+        mk_btn(dlg, kApplyTex, omsi::ui::i18n::tr_litw(L"Aplicar textura"), rx + hw + 4, 164, hw, 28);
     }
 
-    mk_static(dlg, L"Texturas", rx, 198, 80, 16);
+    mk_static(dlg, omsi::ui::i18n::tr_litw(L"Texturas"), rx, 198, 80, 16);
     st->tex_list = CreateWindowW(
         WC_LISTBOXW, L"",
         WS_CHILD | WS_VISIBLE | WS_BORDER | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | WS_VSCROLL, rx, 216, rw,
         kTexSlotH * 3 + 6, dlg, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kTexList)), GetModuleHandleW(nullptr),
         nullptr);
-    mk_btn(dlg, kTexDel, L"Borrar", rx, 216 + kTexSlotH * 3 + 14, bw, 26);
-    mk_btn(dlg, kTexPaste, L"Pegar", rx + bw + 4, 216 + kTexSlotH * 3 + 14, bw, 26);
-    mk_btn(dlg, kTexAdd, L"Agregar", rx + (bw + 4) * 2, 216 + kTexSlotH * 3 + 14, bw, 26);
+    mk_btn(dlg, kTexDel, omsi::ui::i18n::tr_litw(L"Borrar"), rx, 216 + kTexSlotH * 3 + 14, bw, 26);
+    mk_btn(dlg, kTexPaste, omsi::ui::i18n::tr_litw(L"Pegar"), rx + bw + 4, 216 + kTexSlotH * 3 + 14, bw, 26);
+    mk_btn(dlg, kTexAdd, omsi::ui::i18n::tr_litw(L"Agregar"), rx + (bw + 4) * 2, 216 + kTexSlotH * 3 + 14, bw, 26);
 
     const int py = 216 + kTexSlotH * 3 + 48;
     mk_static(dlg, L"Path", rx, py, 40, 16);
@@ -379,12 +379,12 @@ void build_parity_ui(HWND dlg, CreatorState* st) {
     SetWindowSubclass(st->path_list, path_list_subclass, 0, reinterpret_cast<DWORD_PTR>(st));
 
     const int pby = py + 114;
-    mk_btn(dlg, kPathDel, L"Borrar", rx, pby, bw, 26);
-    mk_btn(dlg, kPathCreate, L"Crear en 2D", rx + bw + 4, pby, bw + 12, 26);
-    mk_btn(dlg, kPathAdd, L"Agregar", rx + (bw + 4) * 2 + 12, pby, bw - 12, 26);
+    mk_btn(dlg, kPathDel, omsi::ui::i18n::tr_litw(L"Borrar"), rx, pby, bw, 26);
+    mk_btn(dlg, kPathCreate, omsi::ui::i18n::tr_litw(L"Crear en 2D"), rx + bw + 4, pby, bw + 12, 26);
+    mk_btn(dlg, kPathAdd, omsi::ui::i18n::tr_litw(L"Agregar"), rx + (bw + 4) * 2 + 12, pby, bw - 12, 26);
 
     const int pwy = pby + 34;
-    mk_static(dlg, L"Patchwork chain", rx, pwy, rw, 16);
+    mk_static(dlg, omsi::ui::i18n::tr_litw(L"Patchwork chain"), rx, pwy, rw, 16);
     if (HWND pw = GetDlgItem(dlg, kPwEn)) {
         SetWindowPos(pw, nullptr, rx, pwy + 18, rw, 20, SWP_NOZORDER | SWP_SHOWWINDOW);
         SetWindowTextW(pw, L"[patchwork_chain]");
@@ -403,11 +403,11 @@ void build_parity_ui(HWND dlg, CreatorState* st) {
         SetWindowPos(inv, nullptr, rx + 28, pwy + 90, rw - 40, 22, SWP_NOZORDER | SWP_SHOWWINDOW);
 
     const int fy = pwy + 120;
-    mk_btn(dlg, kOpenSli, L"abrir .sli", rx, fy, rw, 36);
-    mk_btn(dlg, kSave, L"guardar .sli", rx, fy + 42, rw, 36);
+    mk_btn(dlg, kOpenSli, omsi::ui::i18n::tr_litw(L"abrir .sli"), rx, fy, rw, 36);
+    mk_btn(dlg, kSave, omsi::ui::i18n::tr_litw(L"guardar .sli"), rx, fy + 42, rw, 36);
     mk_btn(dlg, kCancel, L"cancelar", rx, fy + 84, rw, 36);
 
-    CreateWindowW(L"BUTTON", L"Copiar texturas al exportar", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, rx, fy + 126, rw,
+    CreateWindowW(L"BUTTON", omsi::ui::i18n::tr_litw(L"Copiar texturas al exportar"), WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, rx, fy + 126, rw,
                   20, dlg, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kExportCopy)), GetModuleHandleW(nullptr),
                   nullptr);
     SendMessageW(GetDlgItem(dlg, kExportCopy), BM_SETCHECK, BST_CHECKED, 0);

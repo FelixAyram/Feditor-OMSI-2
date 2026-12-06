@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include "editor_adjust_hud.hpp"
+#include "ui/i18n.hpp"
 
 #include <commctrl.h>
 #include <cstdio>
@@ -134,13 +135,13 @@ void EditorAdjustHud::show(HWND owner, Mode mode, float previous, float current)
         y = wr.bottom - h - 48;
     }
 
-    const wchar_t* title = mode == Mode::Height ? L"Ajuste altura (Z)" : L"Ajuste rotacion";
+    const wchar_t* title = mode == Mode::Height ? omsi::ui::i18n::tr_litw(L"Ajuste altura (Z)") : omsi::ui::i18n::tr_litw(L"Ajuste rotacion");
     hwnd_ = CreateWindowExW(kExStyle, L"OmsiF4AdjustHud", title, kStyle, x, y, w, h, owner, nullptr,
                             GetModuleHandleW(nullptr), this);
     if (!hwnd_) return;
 
-    const wchar_t* prev_label = mode == Mode::Height ? L"Altura anterior:" : L"Rotacion anterior:";
-    const wchar_t* cur_label = mode == Mode::Height ? L"Altura actual:" : L"Rotacion actual:";
+    const wchar_t* prev_label = mode == Mode::Height ? omsi::ui::i18n::tr_litw(L"Altura anterior:") : omsi::ui::i18n::tr_litw(L"Rotacion anterior:");
+    const wchar_t* cur_label = mode == Mode::Height ? omsi::ui::i18n::tr_litw(L"Altura actual:") : omsi::ui::i18n::tr_litw(L"Rotacion actual:");
     CreateWindowW(L"STATIC", prev_label, WS_CHILD | WS_VISIBLE, 8, 8, 112, 16, hwnd_, nullptr,
                   GetModuleHandleW(nullptr), nullptr);
     wchar_t prev_buf[64]{};

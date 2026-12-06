@@ -1,4 +1,5 @@
 #include "ui/map_editor_ultralight_panel.hpp"
+#include "ui/i18n.hpp"
 #include "ui/map_editor_imgui_panel.hpp"
 
 #include "omsi/logger.hpp"
@@ -262,9 +263,9 @@ void handle_ultralight_panel_event(EditorSidePanel& panel, const std::string& js
         EditorSidePanelState ev{};
         ev.save_ui_settings = true;
         fire(panel, ev);
-        panel.set_status(st.spawn_random_mode == 0   ? "Generar al azar: catálogo"
-                         : st.spawn_random_mode == 1 ? "Generar al azar: favoritos"
-                                                     : "Generar al azar: carpeta");
+        panel.set_status(st.spawn_random_mode == 0   ? omsi::ui::i18n::tr_lit("Generar al azar: catálogo")
+                         : st.spawn_random_mode == 1 ? omsi::ui::i18n::tr_lit("Generar al azar: favoritos")
+                                                     : omsi::ui::i18n::tr_lit("Generar al azar: carpeta"));
         return;
     }
     if (json.find("\"type\":\"set_field_step\"") != std::string::npos) {

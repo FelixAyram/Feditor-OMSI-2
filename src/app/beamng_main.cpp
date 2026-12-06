@@ -5,6 +5,7 @@
 #define NOMINMAX
 #endif
 #include "app/beamng_main.hpp"
+#include "ui/i18n.hpp"
 
 #include "beamng/bng_session.hpp"
 #include "app/map_editor_app.hpp"
@@ -102,8 +103,8 @@ int run_beamng_flow(const BeamngFlowArgs& args, BeamngFlowResult& out) {
     } globals_guard;
 
     ui::LoadingScreen loading{};
-    loading.open(L"Feditor - Cargando nivel de BeamNG.drive");
-    loading.update(0.05f, "Montando archivos del juego...");
+    loading.open(omsi::ui::i18n::tr_litw(L"Feditor - Cargando nivel de BeamNG.drive"));
+    loading.update(0.05f, omsi::ui::i18n::tr_lit("Montando archivos del juego..."));
 
     auto session = std::make_shared<bng::Session>();
     session->install = sel->install;
@@ -125,7 +126,7 @@ int run_beamng_flow(const BeamngFlowArgs& args, BeamngFlowResult& out) {
         if (l.name == sel->level) session->info = l;
     if (session->info.name.empty()) {
         loading.close();
-        MessageBoxW(nullptr, L"No se encontro el nivel elegido.", L"BeamNG.drive", MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, omsi::ui::i18n::tr_litw(L"No se encontro el nivel elegido."), L"BeamNG.drive", MB_OK | MB_ICONERROR);
         out.rc = 2;
         return 2;
     }
@@ -134,7 +135,7 @@ int run_beamng_flow(const BeamngFlowArgs& args, BeamngFlowResult& out) {
     bng::LoadProgress prog;
     auto fut = std::async(std::launch::async, [&]() { return bng::load_level(*session->vfs, session->info, &prog); });
     while (fut.wait_for(std::chrono::milliseconds(30)) != std::future_status::ready) {
-        loading.update(0.1f + 0.75f * prog.fraction, "Leyendo nivel: " + prog.stage + "...");
+        loading.update(0.1f + 0.75f * prog.fraction, omsi::ui::i18n::tr_lit("Leyendo nivel: ") + prog.stage + "...");
         MSG m;
         while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
             if (m.message == WM_QUIT) continue; // stale quit from a closed dialog: keep loading
@@ -145,7 +146,7 @@ int run_beamng_flow(const BeamngFlowArgs& args, BeamngFlowResult& out) {
     auto lvl = fut.get();
     if (!lvl) {
         loading.close();
-        MessageBoxW(nullptr, L"No se pudo leer el nivel.", L"BeamNG.drive", MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, omsi::ui::i18n::tr_litw(L"No se pudo leer el nivel."), L"BeamNG.drive", MB_OK | MB_ICONERROR);
         out.rc = 2;
         return 2;
     }
@@ -170,7 +171,7 @@ int run_beamng_flow(const BeamngFlowArgs& args, BeamngFlowResult& out) {
         out.rc = 2;
         return 2;
     }
-    loading.update(0.9f, "Abriendo editor...");
+    loading.update(0.9f, omsi::ui::i18n::tr_lit("Abriendo editor..."));
 
     MapEditorConfig cfg{};
     cfg.omsi_root = args.omsi_root;

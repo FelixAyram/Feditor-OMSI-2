@@ -88,16 +88,16 @@
                                     !sel_id_rows.empty() || !sel_path_rows.empty())) {
                 bool win_open = sel_filter_open;
                 char sel_title[96]{};
-                std::snprintf(sel_title, sizeof(sel_title), "Selección  ·  %d obj  ·  %d spl###sel_sec",
+                std::snprintf(sel_title, sizeof(sel_title), omsi::ui::i18n::tr_lit("Selección  ·  %d obj  ·  %d spl###sel_sec"),
                               static_cast<int>(group_sel_obj_ids.size()), static_cast<int>(group_sel_spl_ids.size()));
                 // a section of the inspector (folds, scrolls with it, its height can be dragged)
                 const bool sel_win_drawn = ui::inspector_section_begin(sel_title, &win_open, IM_COL32(120, 200, 130, 255));
                 sel_filter_minimized = !sel_win_drawn;
                 if (sel_win_drawn) {
                     {
-                        if (ImGui::RadioButton("Por id", sel_filter_mode == 0)) sel_filter_mode = 0;
+                        if (ImGui::RadioButton(omsi::ui::i18n::tr_lit("Por id"), sel_filter_mode == 0)) sel_filter_mode = 0;
                         ImGui::SameLine();
-                        if (ImGui::RadioButton("Por path", sel_filter_mode == 1)) sel_filter_mode = 1;
+                        if (ImGui::RadioButton(omsi::ui::i18n::tr_lit("Por path"), sel_filter_mode == 1)) sel_filter_mode = 1;
                         ImGui::Separator();
                         auto remove_obj_id = [&](std::int32_t id) {
                             group_sel_obj_ids.erase(
@@ -195,7 +195,7 @@
                             }
                         }
                         ImGui::EndChild();
-                        if (ImGui::Button("Todo")) {
+                        if (ImGui::Button(omsi::ui::i18n::tr_lit("Todo"))) {
                             if (sel_filter_user_nada_ptr) *sel_filter_user_nada_ptr = false;
                             group_sel_obj_ids = sel_snap_obj_ids;
                             group_sel_spl_ids = sel_snap_spl_ids;
@@ -204,7 +204,7 @@
                             rebuild_group_sel_indices();
                         }
                         ImGui::SameLine();
-                        if (ImGui::Button("Nada")) {
+                        if (ImGui::Button(omsi::ui::i18n::tr_lit("Nada"))) {
                             if (sel_filter_user_nada_ptr) *sel_filter_user_nada_ptr = true;
                             group_sel_obj_ids.clear();
                             group_sel_spl_ids.clear();
@@ -213,7 +213,7 @@
                             rebuild_group_sel_indices();
                         }
                         ImGui::SameLine();
-                        if (ImGui::Button("Cancelar")) {
+                        if (ImGui::Button(omsi::ui::i18n::tr_lit("Cancelar"))) {
                             sel_filter_open = false;
                             sel_filter_dismissed = true;
                         }

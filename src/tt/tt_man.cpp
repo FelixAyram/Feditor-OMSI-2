@@ -1,4 +1,5 @@
 #include "omsi/tt_man.hpp"
+#include "ui/i18n.hpp"
 #include "omsi/tt_loader.hpp"
 #include "omsi/logger.hpp"
 
@@ -639,7 +640,7 @@ void TimeTableMan::validate_all() {
         const auto& tr = data.tracks[static_cast<std::size_t>(i)];
         for (std::size_t e = 0; e < tr.entries.size(); ++e)
             if (tr.entries[e].id <= 0)
-                data.errors.push_back("There are is at least one invalid track entry: " + tr.name +
+                data.errors.push_back(omsi::ui::i18n::tr_lit("There are is at least one invalid track entry: ") + tr.name +
                                       ", Nr. " + std::to_string(e));
     }
 }
@@ -777,9 +778,9 @@ bool TimeTableMan::ensure_loaded(const std::filesystem::path& map_root) {
 }
 
 std::string TimeTableMan::status_text() const {
-    if (!loaded) return "TTData: not loaded";
+    if (!loaded) return omsi::ui::i18n::tr_lit("TTData: not loaded");
     if (!ttdata_dir_found)
-        return "TTData: folder not found (" + data.root.string() + ") — Create... makes one on Save";
+        return omsi::ui::i18n::tr_lit("TTData: folder not found (") + data.root.string() + omsi::ui::i18n::tr_lit(") — Create... makes one on Save");
     return "TTData: " + std::to_string(data.tracks.size()) + " tracks, " + std::to_string(data.trips.size()) +
            " trips, " + std::to_string(data.lines.size()) + " lines, " + std::to_string(data.busstops.size()) +
            " busstops, " + std::to_string(data.stn_links.size()) + " StnLinks";
