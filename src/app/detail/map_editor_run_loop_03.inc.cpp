@@ -387,16 +387,10 @@
                         else {
                             entry.att.align_terrain = ev.object_edit.spline_align_terrain;
                             entry.att.tangential = ev.object_edit.spline_tangential;
-                            if (entry.att.tangential) {
-                                // Still store 0 rots when tangential (OMSI convention + flag=1)
-                                entry.att.rotation_y = 0.f;
-                                entry.att.rotation_x = 0.f;
-                                entry.att.rotation_z = 0.f;
-                            } else {
-                                entry.att.rotation_y = ev.object_edit.rot;
-                                entry.att.rotation_x = ev.object_edit.pitch;
-                                entry.att.rotation_z = ev.object_edit.bank;
-                            }
+                            // own rotation is kept with "tangential" too (it only tilts the frame)
+                            entry.att.rotation_y = ev.object_edit.rot;
+                            entry.att.rotation_x = ev.object_edit.pitch;
+                            entry.att.rotation_z = ev.object_edit.bank;
                             update_spline_attachment_entry_poses(sa_it->second,
                                                                    ev.object_edit.spline_tangential);
                             if (auto* tile = find_tile_mut_xy(o.position.x, o.position.y)) {
@@ -522,16 +516,10 @@
                         else {
                             entry.att.align_terrain = ev.object_edit.spline_align_terrain;
                             entry.att.tangential = ev.object_edit.spline_tangential;
-                            if (entry.att.tangential) {
-                                // Still store 0 rots when tangential (OMSI convention + flag=1)
-                                entry.att.rotation_y = 0.f;
-                                entry.att.rotation_x = 0.f;
-                                entry.att.rotation_z = 0.f;
-                            } else {
-                                entry.att.rotation_y = ev.object_edit.rot;
-                                entry.att.rotation_x = ev.object_edit.pitch;
-                                entry.att.rotation_z = ev.object_edit.bank;
-                            }
+                            // own rotation is kept with "tangential" too (it only tilts the frame)
+                            entry.att.rotation_y = ev.object_edit.rot;
+                            entry.att.rotation_x = ev.object_edit.pitch;
+                            entry.att.rotation_z = ev.object_edit.bank;
                             for (std::size_t ei = 0; ei < edit_spline_attachments.size(); ++ei) {
                                 if (&entry == &edit_spline_attachments[ei]) {
                                     update_spline_attachment_entry_poses(ei,
@@ -1989,7 +1977,8 @@
                         const float max_r = panel.spline_max_radius();
                         const bool stick = panel.imgui_state().spline_stick_chain;
                         // node moves: the heights as they were when the G began (put back after each refit)
-                        if (spline_grab_target >= 2 && (!node_hkeep_valid || node_hkeep_sid != grab_sid))
+                        if ((spline_grab_target >= 2 || (spline_grab_target == 1 && edit_mode != EditMode::GrabHeight)) &&
+                            (!node_hkeep_valid || node_hkeep_sid != grab_sid))
                             node_hkeep_capture(grab_sid);
 
                         if (spline_grab_target == 1) {
@@ -1997,8 +1986,12 @@
                             const bool chained = (s.prev_id != 0 && s.next_id != 0);
                             if (chained || edit_mode == EditMode::GrabHeight)
                                 fit_isolated_center_drag(s, hit->x, hit->y, hit->z, 3, max_r);
-                            else
+                            else {
                                 fit_isolated_center_drag(s, hit->x, hit->y, hit->z, 0, max_r);
+                                // the new length moved the end height through the gradients: put back the start
+                                // and end heights it had when the G began (a last spline with prev and no next)
+                                node_hkeep_apply(grab_sid);
+                            }
                             remesh_spline_one(s, true, false);
                         } else if (spline_grab_target == 3) {
                             // Ejemplo B: nodo final libre — RR (start fijo, fin → mouse)

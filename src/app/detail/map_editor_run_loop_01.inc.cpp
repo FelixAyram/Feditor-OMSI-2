@@ -2344,10 +2344,17 @@
             } else {
                 const auto bake_root = (cfg.omsi_root.empty() ? cfg.global.root : cfg.omsi_root) /
                                        "Sceneryobjects" / "f4_bake";
-                const auto out_dir = editor::unique_sli_bake_dir(
-                    bake_root, editor::sli_bake_folder_name(pack.front().id));
-                const auto baked =
-                    editor::bake_splines_to_sco(pack, cfg.omsi_root, out_dir, out_dir.filename().string());
+                // where to save: the folder picker (the .sco, model\ and texture\ go into the folder picked)
+                std::filesystem::path start = bake_last_save_dir;
+                if (start.empty()) start = (cfg.omsi_root.empty() ? cfg.global.root : cfg.omsi_root) / "Sceneryobjects";
+                HWND owner0 = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
+                const auto picked =
+                    ui::pick_save_folder(owner0, omsi::ui::i18n::tr_litw(L"Guardar el .sco de las SLI en..."), start);
+                const std::string stem = editor::sli_bake_folder_name(pack.front().id);
+                const auto out_dir = picked ? *picked : editor::unique_sli_bake_dir(bake_root, stem);
+                if (picked) bake_last_save_dir = *picked;
+                const auto baked = picked ? editor::bake_splines_to_sco(pack, cfg.omsi_root, out_dir, stem)
+                                          : editor::SliBakeResult{{}, {}, 0.f, 0.f, 0.f, 0, 0, omsi::ui::i18n::tr_lit("cancelado")};
                 if (!baked.error.empty()) {
                     panel.set_status(omsi::ui::i18n::tr_lit("Bake error: ") + baked.error);
                     log::warn("sli bake " + baked.error);

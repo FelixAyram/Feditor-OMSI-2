@@ -935,3 +935,4 @@
         }
     };
 #include "modules/mod_mesh_sco.inc.cpp"
+#include "modules/mod_junction.inc.cpp"

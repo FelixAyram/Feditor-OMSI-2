@@ -349,6 +349,111 @@ pub extern "C" fn oo_traffic_add_lanes(t: *mut OoTraffic, lanes: *const OoLaneDe
     })
 }
 
+/// The editor changed (or deleted) a spline / object whose lanes went over: its lanes leave the network
+/// so that the new ones (oo_traffic_add_lanes) take their place. Lane indices stay valid for everything
+/// that holds them (routes, junctions, light paths): a retired lane is unlinked, closed to traffic and moved
+/// out of the way (no join, no nearest-lane hit), and the cars using it are taken off. `source`: 1 spline,
+/// 2 object. Returns the number of lanes retired.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_traffic_retire_owner(t: *mut OoTraffic, id: i64, source: i32) -> i32 {
+    with_t(t, 0, |t| {
+        let net = &mut t.sim.net;
+        let gone: Vec<usize> = net
+            .lanes
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.source == source.max(0) as u32 && l.key.is_some_and(|k| k.id == id) && !l.points.is_empty() && l.points[0].z > -50_000.0)
+            .map(|(i, _)| i)
+            .collect();
+        if gone.is_empty() {
+            return 0;
+        }
+        let set: std::collections::HashSet<usize> = gone.iter().copied().collect();
+        for l in net.lanes.iter_mut() {
+            l.next.retain(|n| !set.contains(n));
+            if l.left.is_some_and(|x| set.contains(&x)) {
+                l.left = None;
+            }
+            if l.right.is_some_and(|x| set.contains(&x)) {
+                l.right = None;
+            }
+        }
+        for p in net.prev.iter_mut() {
+            p.retain(|n| !set.contains(n));
+        }
+        for c in net.conflicts.iter_mut() {
+            c.retain(|n| !set.contains(n));
+        }
+        for c in net.crossings.iter_mut() {
+            c.retain(|x| !set.contains(&x.other));
+        }
+        for w in net.walks.iter_mut() {
+            w.retain(|x| !set.contains(&x.0));
+        }
+        for list in net.by_key.values_mut() {
+            list.retain(|n| !set.contains(n));
+        }
+        for list in net.grid.values_mut() {
+            list.retain(|n| !set.contains(n));
+        }
+        for list in net.start_grid.values_mut() {
+            list.retain(|n| !set.contains(n));
+        }
+        for &i in &gone {
+            if let Some(p) = net.prev.get_mut(i) {
+                p.clear();
+            }
+            if let Some(c) = net.conflicts.get_mut(i) {
+                c.clear();
+            }
+            if let Some(c) = net.crossings.get_mut(i) {
+                c.clear();
+            }
+            if let Some(w) = net.walks.get_mut(i) {
+                w.clear();
+            }
+            if let Some(r) = net.reach.get_mut(i) {
+                *r = 0.0;
+            }
+            let l = &mut net.lanes[i];
+            l.next.clear();
+            l.left = None;
+            l.right = None;
+            l.density = 0.0;
+            l.group_density.clear();
+            l.no_cars = true;
+            l.traffic_light = None;
+            for p in l.points.iter_mut() {
+                p.z -= 100_000.0;
+            }
+        }
+        // the cars on (or planning to take) a retired lane leave the road; a dormant one on it is forgotten
+        let uses = |s: &omsi_sim::traffic::AiState| -> bool {
+            set.contains(&s.lane)
+                || s.prev_lane.is_some_and(|x| set.contains(&x))
+                || s.planned_next.is_some_and(|x| set.contains(&x))
+                || s.ahead.iter().any(|x| set.contains(x))
+                || s.change_plan.iter().any(|x| set.contains(x))
+                || s.route.iter().any(|x| set.contains(x))
+                || s.change.as_ref().is_some_and(|c| set.contains(&c.to))
+        };
+        let mut i = 0;
+        while i < t.sim.cars.len() {
+            if uses(&t.sim.cars[i].state) {
+                let _ = t.sim.take_off(i, Removal::InvalidRoute);
+            } else {
+                i += 1;
+            }
+        }
+        t.sim.dormant.retain(|d| !set.contains(&d.lane));
+        for &i in &gone {
+            t.sim.parked.remove(&i);
+        }
+        t.sim.lanes_generation += 1;
+        gone.len() as i32
+    })
+}
+
 /// Keep the population around (cx, cy, cz): cars out of range go; new ones appear out of sight.
 fn populate(t: &mut OoTraffic, center: DVec3, forward: DVec3) {
     let far = t.sim.spawn_radius * 1.6;

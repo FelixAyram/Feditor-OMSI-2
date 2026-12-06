@@ -109,6 +109,10 @@ struct EditorUiSettings {
     int spawn_random_mode = 0;
     int spawn_random_fav_cat = 0;
     std::filesystem::path spawn_random_folder;
+    std::vector<std::string> spawn_random_excluded;
+    bool tree_fixed_size = false;
+    float tree_last_h = 0.f;
+    float tree_last_ratio = 0.f;
     std::string last_omsi_bus;
     int editor_tile_radius = 1;
     float editor_visual_radius_m = 300.f;

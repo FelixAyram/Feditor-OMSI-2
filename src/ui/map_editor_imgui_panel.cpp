@@ -204,6 +204,9 @@ std::function<bool()> g_bus_tab_available;
 std::function<bool()> g_bus_tab_active;
 std::function<void(bool)> g_bus_tab_set;
 std::function<void()> g_bus_tab_draw;
+std::function<bool()> g_junc_tab_active;
+std::function<void(bool)> g_junc_tab_set;
+std::function<void()> g_junc_tab_draw;
 // "Opciones del editor" > Sonido: drawn by the app (the world sound lives there)
 std::function<void()> g_options_sound;
 std::unordered_map<std::uint64_t, std::filesystem::path> g_thumb_px_tga;
@@ -518,6 +521,50 @@ bool spin_float(EditorSidePanelImGuiState& st, const char* label, const char* ke
         g_spin_gesture_ended = true;
     }
     const bool hov = ImGui::IsItemHovered();
+    if (std::strcmp(key, "object.pitch") == 0 || std::strcmp(key, "object.rot") == 0 ||
+        std::strcmp(key, "object.bank") == 0 || std::strcmp(key, "spline.rot") == 0) {
+        // typing an angle (Ctrl+click / double click): a small bar above the field adds -45 -90 180 +90 +45
+        static ImGuiID s_q_id = 0;
+        static ImVec2 s_q_pos{};
+        const ImGuiID vid = ImGui::GetItemID();
+        const bool typing = ImGui::TempInputIsActive(vid);
+        if (typing) {
+            s_q_id = vid;
+            s_q_pos = ImGui::GetItemRectMin();
+        }
+        if (s_q_id == vid) {
+            bool keep = typing;
+            ImGui::SetNextWindowPos(ImVec2(s_q_pos.x, s_q_pos.y - 3.f), ImGuiCond_Always, ImVec2(0.f, 1.f));
+            char wn[32];
+            std::snprintf(wn, sizeof(wn), "##qrot_%08X", vid);
+            const ImGuiWindowFlags qf = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                                        ImGuiWindowFlags_NoNav;
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.f, 4.f));
+            if (ImGui::Begin(wn, nullptr, qf)) {
+                static const float kAdd[] = {-45.f, -90.f, 180.f, 90.f, 45.f};
+                static const char* kLab[] = {"-45", "-90", "180", "+90", "+45"};
+                for (int i = 0; i < 5; ++i) {
+                    if (i) ImGui::SameLine(0.f, 3.f);
+                    if (ImGui::Button(kLab[i], ImVec2(38.f, 0.f))) {
+                        float nv = std::fmod(*v + kAdd[i] + 180.f, 360.f);
+                        if (nv < 0.f) nv += 360.f;
+                        nv -= 180.f;
+                        if (nv <= -179.9995f) nv = 180.f;
+                        *v = nv;
+                        changed = true;
+                        g_spin_gesture_began = true;
+                        g_spin_gesture_ended = true;
+                    }
+                }
+                keep |= ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) ||
+                        ImGui::IsWindowFocused();
+            }
+            ImGui::End();
+            ImGui::PopStyleVar();
+            if (!keep) s_q_id = 0;
+        }
+    }
     if (axis) {
         // X red, Y green, Z blue (as the 3D arrows)
         const ImU32 ac = label[0] == 'X' ? IM_COL32(214, 92, 84, 255)
@@ -1978,6 +2025,24 @@ void draw_catalog_list(EditorSidePanel& panel, const std::vector<EditorListItem>
             ImGui::SetTooltip("%s", i18n::tr_lit("Lista entera A-Z, o la misma lista agrupada por [groups]."));
     }
     const float cat_h = (std::max)(200.f, ImGui::GetContentRegionAvail().y * 0.42f); // the rest scrolls below
+    {
+        // selecting a .sco / .sli (3D or list) selects its type in the catalog, which scrolls to it
+        const std::int32_t sid = spline_tool ? (panel.imgui_spline_edit().valid ? panel.imgui_spline_edit().id : 0)
+                                             : (panel.imgui_object_edit().valid ? panel.imgui_object_edit().id : 0);
+        std::int32_t& synced = spline_tool ? st.catalog_synced_spline_id : st.catalog_synced_object_id;
+        if (sid != synced) {
+            synced = sid;
+            const std::string& nm = spline_tool ? panel.imgui_spline_edit().sli_name : panel.imgui_object_edit().sco_name;
+            if (sid > 0 && !nm.empty()) {
+                for (int i = 0; i < static_cast<int>(items.size()); ++i) {
+                    if (_stricmp(omsi::path_utf8(items[static_cast<std::size_t>(i)].path.filename()).c_str(), nm.c_str()) != 0)
+                        continue;
+                    panel.imgui_set_catalog_sel(spline_tool ? -1 : i, spline_tool ? i : -1);
+                    break;
+                }
+            }
+        }
+    }
     const int cur_sel = spline_tool ? panel.catalog_spline_sel() : panel.catalog_object_sel();
     std::vector<int> visible;
     visible.reserve(items.size());
@@ -2038,22 +2103,19 @@ void draw_catalog_list(EditorSidePanel& panel, const std::vector<EditorListItem>
     ImGui::TableSetupColumn(omsi::ui::i18n::tr_lit("Item"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn("fav", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight() + 4.f);
     // no "prev / Item / fav" header row: the thumbnails and stars explain themselves
+    int scroll_row = -1;
     if (cur_sel != st.catalog_list_scrolled_sel) {
-        int vis_row = -1;
         for (int r = 0; r < static_cast<int>(visible.size()); ++r) {
             if (visible[static_cast<std::size_t>(r)] == cur_sel) {
-                vis_row = r;
+                scroll_row = r;
                 break;
             }
-        }
-        if (vis_row >= 0) {
-            const float item_h = 56.f + ImGui::GetStyle().CellPadding.y * 2.f;
-            ImGui::SetScrollY((std::max)(0.f, vis_row * item_h - ImGui::GetWindowHeight() * 0.35f));
         }
         st.catalog_list_scrolled_sel = cur_sel;
     }
     ImGuiListClipper clipper;
     clipper.Begin(static_cast<int>(visible.size()));
+    if (scroll_row >= 0) clipper.IncludeItemByIndex(scroll_row);
     while (clipper.Step()) {
         for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
             const int i = visible[static_cast<std::size_t>(row)];
@@ -2079,6 +2141,7 @@ void draw_catalog_list(EditorSidePanel& panel, const std::vector<EditorListItem>
             }
             ImGui::TableSetColumnIndex(1);
             ImGui::PushID(i);
+            if (row == scroll_row) ImGui::SetScrollHereY(0.35f);
             if (ImGui::Selectable(it.label.c_str(), selected, 0, ImVec2(0.f, 56.f))) {
                 panel.imgui_set_catalog_sel(spline_tool ? -1 : i, spline_tool ? i : -1);
                 last_sel = i;
@@ -2184,10 +2247,19 @@ void draw_instance_list(EditorSidePanel& panel, const std::vector<EditorListItem
     auto visible=visible_for();
     const std::int32_t selected_id = spline_tool ? (panel.imgui_spline_edit().valid ? panel.imgui_spline_edit().id : 0) :
         (panel.imgui_object_edit().valid ? panel.imgui_object_edit().id : 0);
-    ImGuiListClipper clipper; clipper.Begin((int)visible.size());
+    int inst_scroll_row = -1;
+    std::int32_t& inst_scrolled = st.instance_list_scrolled_id[spline_tool ? 1 : 0];
+    if (selected_id != inst_scrolled) {
+        inst_scrolled = selected_id;
+        if (selected_id > 0)
+            for (int r = 0; r < (int)visible.size(); ++r)
+                if (items[(size_t)visible[(size_t)r]].id == selected_id) { inst_scroll_row = r; break; }
+    }
     if(ImGui::BeginTable("##instances",1,ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_RowBg|ImGuiTableFlags_ScrollY,ImVec2(-1.f,120.f))){
         ImGui::TableSetupColumn(i18n::tr_lit("Instancia")); ImGui::TableHeadersRow();
-        while(clipper.Step()) for(int row=clipper.DisplayStart;row<clipper.DisplayEnd;++row){int i=visible[(size_t)row]; const auto& it=items[(size_t)i]; bool sel=(selected_id>0?it.id==selected_id:it.map_index==selected_map_index); ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);std::string lab=it.label; if((spline_tool?st.hidden_spline_ids.count(it.id):st.hidden_object_ids.count(it.id)))lab+=" (oculto)"; ImGui::PushID(i); if(ImGui::Selectable(lab.c_str(),sel,0,ImVec2(0,0))){last_sel=i;EditorSidePanelState ev{};if(spline_tool){ev.select_spline_index=it.map_index;ev.select_spline_id=it.id;}else{ev.select_object_index=it.map_index;ev.select_object_id=it.id;}fire(panel,ev);} if(!spline_tool&&it.path.extension()==".sco"&&ImGui::BeginDragDropSource()){auto u=omsi::path_text(it.path);ImGui::SetDragDropPayload("SCO_PATH",u.c_str(),u.size()+1);ImGui::TextUnformatted(it.label.c_str());ImGui::EndDragDropSource();} if(ImGui::IsItemHovered())draw_hover_catalog_preview(st,it.path,spline_tool,omsi_root); ImGui::PopID();}
+        ImGuiListClipper clipper; clipper.Begin((int)visible.size());
+        if (inst_scroll_row >= 0) clipper.IncludeItemByIndex(inst_scroll_row);
+        while(clipper.Step()) for(int row=clipper.DisplayStart;row<clipper.DisplayEnd;++row){int i=visible[(size_t)row]; const auto& it=items[(size_t)i]; bool sel=(selected_id>0?it.id==selected_id:it.map_index==selected_map_index); ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);std::string lab=it.label; if((spline_tool?st.hidden_spline_ids.count(it.id):st.hidden_object_ids.count(it.id)))lab+=" (oculto)"; ImGui::PushID(i); if(row==inst_scroll_row) ImGui::SetScrollHereY(0.5f); if(ImGui::Selectable(lab.c_str(),sel,0,ImVec2(0,0))){last_sel=i;EditorSidePanelState ev{};if(spline_tool){ev.select_spline_index=it.map_index;ev.select_spline_id=it.id;}else{ev.select_object_index=it.map_index;ev.select_object_id=it.id;}fire(panel,ev);} if(!spline_tool&&it.path.extension()==".sco"&&ImGui::BeginDragDropSource()){auto u=omsi::path_text(it.path);ImGui::SetDragDropPayload("SCO_PATH",u.c_str(),u.size()+1);ImGui::TextUnformatted(it.label.c_str());ImGui::EndDragDropSource();} if(ImGui::IsItemHovered())draw_hover_catalog_preview(st,it.path,spline_tool,omsi_root); ImGui::PopID();}
         ImGui::EndTable();
     }
 }
@@ -2389,7 +2461,8 @@ void draw_object_props_single(EditorSidePanel& panel) {
     }
     if (obj.text_slot_count > 0) {
         char ttl[64];
-        std::snprintf(ttl, sizeof(ttl), "%s (%d)", obj.tree_prefix == 3 ? "Lineas del arbol y extra" : "Lineas extra",
+        std::snprintf(ttl, sizeof(ttl), "%s (%d)",
+                      obj.tree_prefix == 3 ? i18n::tr_lit("Lineas del arbol y extra") : i18n::tr_lit("Lineas extra"),
                       obj.text_slot_count);
         prop_group(ttl, kColLines);
         while (static_cast<int>(obj.strings.size()) < obj.text_slot_count) obj.strings.emplace_back();
@@ -2400,7 +2473,7 @@ void draw_object_props_single(EditorSidePanel& panel) {
                 if (i < static_cast<int>(obj.string_labels.size()) && !obj.string_labels[static_cast<std::size_t>(i)].empty())
                     label = obj.string_labels[static_cast<std::size_t>(i)].c_str();
                 else
-                    std::snprintf(buf, sizeof(buf), "Linea %d", i + 1);
+                    std::snprintf(buf, sizeof(buf), i18n::tr_lit("Linea %d"), i + 1);
                 ImGui::PushID(i);
                 prop_row(label, label);
                 std::string& slot = obj.strings[static_cast<std::size_t>(i)];
@@ -2427,6 +2500,48 @@ void draw_object_props_single(EditorSidePanel& panel) {
                         }
                         ImGui::EndCombo();
                     }
+                } else if (obj.tree_prefix == 3 && (i == 1 || i == 2)) {
+                    // tree height / ratio: drag with the mouse (Ctrl+click to type)
+                    float v = 0.f;
+                    try {
+                        v = std::stof(slot);
+                    } catch (...) {
+                        v = i == 1 ? 8.f : 1.f;
+                    }
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    const bool ch = i == 1 ? ImGui::DragFloat("##tree_v", &v, 0.05f, 0.1f, 200.f, "%.3f m")
+                                           : ImGui::DragFloat("##tree_v", &v, 0.005f, 0.02f, 10.f, "%.3f");
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr_lit("Arrastrá con el mouse (Ctrl+clic para escribir)"));
+                    if (ch) {
+                        char b[32];
+                        std::snprintf(b, sizeof(b), "%.3f", v);
+                        slot = b;
+                        dirty = true;
+                        if (i == 1) st.tree_last_h = v;
+                        else st.tree_last_ratio = v;
+                    }
+                    if (i == 2) {
+                        // width = height x ratio, editable too (changes the ratio)
+                        float h = 0.f;
+                        try {
+                            h = std::stof(obj.strings[1]);
+                        } catch (...) {
+                        }
+                        ImGui::PopID();
+                        ImGui::PushID(1000 + i);
+                        prop_row(i18n::tr_lit("Ancho (m)"), i18n::tr_lit("Ancho (m)"));
+                        float w = h * v;
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        if (ImGui::DragFloat("##tree_w", &w, 0.05f, 0.05f, 200.f, "%.3f m") && h > 0.01f) {
+                            const float r = (std::max)(0.02f, w / h);
+                            char b[32];
+                            std::snprintf(b, sizeof(b), "%.3f", r);
+                            slot = b;
+                            dirty = true;
+                            st.tree_last_ratio = r;
+                        }
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr_lit("Arrastrá con el mouse (Ctrl+clic para escribir)"));
+                    }
                 } else {
                     char edit[512]{};
                     std::snprintf(edit, sizeof(edit), "%s", slot.c_str());
@@ -2439,8 +2554,22 @@ void draw_object_props_single(EditorSidePanel& panel) {
             }
             ImGui::EndTable();
         }
-        if (obj.tree_prefix == 3)
-            ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Arbol: textura, altura y proporcion se generan al crearlo (como OMSI)."));
+        if (obj.tree_prefix == 3) {
+            if (obj.strings.size() >= 3 && st.tree_last_h <= 0.01f) {
+                try {
+                    st.tree_last_h = std::stof(obj.strings[1]);
+                    st.tree_last_ratio = std::stof(obj.strings[2]);
+                } catch (...) {
+                }
+            }
+            if (insp_switch(i18n::tr_lit("Árboles nuevos con tamaño fijo"), &st.tree_fixed_size))
+            { EditorSidePanelState sev{}; sev.save_ui_settings = true; fire(panel, sev); }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Activado: cada árbol nuevo (N) toma el alto y la proporción del último que editaste,\n"
+                                                     "en vez de un tamaño al azar dentro de los rangos del .sco."));
+            ImGui::TextDisabled(i18n::tr_lit("Último editado: alto %.2f m · ancho %.2f m"), st.tree_last_h,
+                                st.tree_last_h * st.tree_last_ratio);
+        }
     }
     ImGui::PopStyleVar(2);
     if (dirty) {
@@ -4083,6 +4212,101 @@ static bool insp_switch(const char* label, bool* v) {
     return clicked;
 }
 // One row of equal buttons, the chosen one filled with the accent.
+// Size on disk of a .sco and the meshes it loads (cached per path): what "Size" sorts by.
+static std::uintmax_t sco_disk_size(const std::filesystem::path& p) {
+    static std::unordered_map<std::string, std::uintmax_t> cache;
+    const std::string key = spawn_random_key(p);
+    if (const auto it = cache.find(key); it != cache.end()) return it->second;
+    std::error_code ec;
+    std::uintmax_t total = 0;
+    const auto sz = std::filesystem::file_size(p, ec);
+    if (!ec) total += sz;
+    if (const auto* def = ::omsi::sco::load_sco(p)) {
+        for (const auto& m : def->meshes) {
+            const auto ms = std::filesystem::file_size(m.mesh_file, ec);
+            if (!ec) total += ms;
+        }
+    }
+    cache.emplace(key, total);
+    return total;
+}
+
+// "Place at random" pool list: every .sco of the favourites list / scanned folder with a tick to leave it
+// out, a name search (x clears it) and sorting by name or size.
+static bool draw_spawn_random_pool_list(EditorSidePanelImGuiState& st, const std::vector<std::filesystem::path>& pool) {
+    bool changed = false;
+    ImGui::SetNextItemWidth(-ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x);
+    ImGui::InputTextWithHint("##rnd_q", i18n::tr_lit("Buscar por nombre..."), st.spawn_random_list_filter,
+                             sizeof(st.spawn_random_list_filter));
+    ImGui::SameLine();
+    ImGui::BeginDisabled(st.spawn_random_list_filter[0] == 0);
+    if (ImGui::Button("x##rnd_q_clear", ImVec2(ImGui::GetFrameHeight(), 0.f))) st.spawn_random_list_filter[0] = 0;
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", i18n::tr_lit("Borrar búsqueda"));
+    const char* kSort[] = {i18n::tr_lit("Nombre"), i18n::tr_lit("Tamaño")};
+    insp_segmented("##rnd_sort", kSort, 2, &st.spawn_random_list_sort);
+
+    std::string q = st.spawn_random_list_filter;
+    std::transform(q.begin(), q.end(), q.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    struct Row {
+        const std::filesystem::path* p;
+        std::string name;
+        std::string key;
+        std::uintmax_t size;
+    };
+    std::vector<Row> rows;
+    rows.reserve(pool.size());
+    for (const auto& p : pool) {
+        std::string name = omsi::path_utf8(p.filename());
+        std::string low = name;
+        std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (!q.empty() && low.find(q) == std::string::npos) continue;
+        rows.push_back({&p, std::move(name), spawn_random_key(p), st.spawn_random_list_sort == 1 ? sco_disk_size(p) : 0});
+    }
+    if (st.spawn_random_list_sort == 1)
+        std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.size > b.size; });
+    else
+        std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return _stricmp(a.name.c_str(), b.name.c_str()) < 0; });
+
+    const float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+    if (ImGui::Button(i18n::tr_lit("Marcar todos"), ImVec2(bw, 0.f))) {
+        for (const auto& r : rows) changed |= st.spawn_random_excluded.erase(r.key) != 0;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(i18n::tr_lit("Desmarcar todos"), ImVec2(bw, 0.f))) {
+        for (const auto& r : rows) changed |= st.spawn_random_excluded.insert(r.key).second;
+    }
+    const float row_h = ImGui::GetFrameHeightWithSpacing();
+    const float h = (std::min)(260.f, row_h * static_cast<float>((std::max)(rows.size(), std::size_t{1})) + 8.f);
+    if (ImGui::BeginChild("##rnd_rows", ImVec2(-FLT_MIN, h), ImGuiChildFlags_Borders)) {
+        if (rows.empty()) ImGui::TextDisabled("%s", i18n::tr_lit("sin resultados"));
+        ImGuiListClipper clip;
+        clip.Begin(static_cast<int>(rows.size()), row_h);
+        while (clip.Step()) {
+            for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+                const Row& r = rows[static_cast<std::size_t>(i)];
+                ImGui::PushID(r.key.c_str());
+                bool on = st.spawn_random_excluded.count(r.key) == 0;
+                if (ImGui::Checkbox(r.name.c_str(), &on)) {
+                    if (on) st.spawn_random_excluded.erase(r.key);
+                    else st.spawn_random_excluded.insert(r.key);
+                    changed = true;
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", omsi::path_utf8(*r.p).c_str());
+                const std::uintmax_t sz = r.size ? r.size : sco_disk_size(*r.p);
+                char sb[32];
+                if (sz >= 1024u * 1024u) std::snprintf(sb, sizeof(sb), "%.1f MB", static_cast<double>(sz) / (1024.0 * 1024.0));
+                else std::snprintf(sb, sizeof(sb), "%.0f KB", static_cast<double>(sz) / 1024.0);
+                ImGui::SameLine(ImGui::GetContentRegionMax().x - ImGui::CalcTextSize(sb).x);
+                ImGui::TextDisabled("%s", sb);
+                ImGui::PopID();
+            }
+        }
+    }
+    ImGui::EndChild();
+    return changed;
+}
+
 static bool insp_segmented(const char* id, const char* const* labels, int n, int* cur) {
     bool changed = false;
     ImGui::PushID(id);
@@ -4241,6 +4465,27 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
                         const auto root = catalog_initial_dir(args.omsi_root, false);
                         catalog_browser_open(st, root, false, true);
                     }
+                }
+                if (st.spawn_random_mode == 1 || st.spawn_random_mode == 2) {
+                    std::vector<std::filesystem::path> pool;
+                    auto is_sco = [](const std::filesystem::path& p) { return _wcsicmp(p.extension().c_str(), L".sco") == 0; };
+                    if (st.spawn_random_mode == 1) {
+                        if (!st.fav_cats.empty())
+                            for (const auto& it : st.fav_cats[static_cast<std::size_t>(st.spawn_random_fav_cat)].items)
+                                if (!it.spline && is_sco(it.path)) pool.push_back(it.path);
+                    } else {
+                        for (const auto& p : st.spawn_random_folder_pool)
+                            if (is_sco(p)) pool.push_back(p);
+                    }
+                    int on = 0;
+                    for (const auto& p : pool) on += st.spawn_random_excluded.count(spawn_random_key(p)) == 0 ? 1 : 0;
+                    char lb[96];
+                    std::snprintf(lb, sizeof(lb), "%s  %d / %zu %s###rnd_list", st.spawn_random_list_open ? "v" : ">",
+                                  on, pool.size(), i18n::tr_lit("activos"));
+                    if (ImGui::Button(lb, ImVec2(-FLT_MIN, 0.f))) st.spawn_random_list_open = !st.spawn_random_list_open;
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", i18n::tr_lit("Ver todos los .sco de la lista: destildá los que no querés que salgan al azar."));
+                    if (st.spawn_random_list_open && draw_spawn_random_pool_list(st, pool)) spawn_changed = true;
                 }
             }
         }
@@ -6795,6 +7040,12 @@ void set_mesh_edit_tab(std::function<bool()> active, std::function<void()> draw)
     g_mesh_tab_draw = std::move(draw);
 }
 
+void set_junction_tab(std::function<bool()> active, std::function<void(bool)> set_active, std::function<void()> draw) {
+    g_junc_tab_active = std::move(active);
+    g_junc_tab_set = std::move(set_active);
+    g_junc_tab_draw = std::move(draw);
+}
+
 void set_bus_edit_tab(std::function<bool()> available, std::function<bool()> active,
                       std::function<void(bool)> set_active, std::function<void()> draw) {
     g_bus_tab_available = std::move(available);
@@ -6955,6 +7206,16 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     panel.set_status(omsi::ui::i18n::tr_lit("Editando paths .sco — selecciona un .sco primero si no ves la ventana"));
                 }
                 {
+                    // junctions / roundabouts from the picked road splines, as .sco + .o3d with joined paths
+                    const bool jon = g_junc_tab_active && g_junc_tab_active();
+                    if (ImGui::MenuItem(i18n::tr_lit("Crear cruce / rotonda"), nullptr, jon) && g_junc_tab_set)
+                        g_junc_tab_set(!jon);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", i18n::tr_lit("Elegí 2 o más calles con paths (Ctrl+clic) que terminen alrededor de un hueco: "
+                                                             "genera el cruce o la rotonda con veredas, cordón y paths bien conectados, "
+                                                             "y lo guarda como .sco + .o3d donde elijas."));
+                }
+                {
                     // the spawned bus's .bus: cameras, mirrors, lights, bounding box, axles - live, saved on demand
                     const bool bus_ok = g_bus_tab_available && g_bus_tab_available();
                     const bool bus_on = bus_ok && g_bus_tab_active && g_bus_tab_active();
@@ -7096,7 +7357,13 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 if (ImGui::BeginMenu(i18n::tr_lit("Cielo y tiempo"))) {
                 auto msec = [](const char* t) { ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted)); ImGui::SeparatorText(t); ImGui::PopStyleColor(); };
                 msec(i18n::tr_lit("Fecha y hora"));
-                ImGui::SliderFloat(i18n::tr_lit("Hora"), &st.sim_hour, 0.f, 23.99f, "%.2f");
+                {
+                    // Shown as HH:MM (the value is decimal hours: 23.89 h = 23:53).
+                    const int tm = std::clamp(static_cast<int>(st.sim_hour * 60.f + 0.5f), 0, 24 * 60 - 1);
+                    char hfmt[16];
+                    std::snprintf(hfmt, sizeof(hfmt), "%02d:%02d", tm / 60, tm % 60);
+                    ImGui::SliderFloat(i18n::tr_lit("Hora"), &st.sim_hour, 0.f, 23.99f, hfmt);
+                }
                 vista_changed |= ImGui::IsItemDeactivatedAfterEdit();
                 ImGui::SliderInt(i18n::tr_lit("Mes"), &st.sim_month, 1, 12);
                 vista_changed |= ImGui::IsItemDeactivatedAfterEdit();
@@ -7474,6 +7741,25 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                                     -1, !s_bus_tab_was, &s_bus_open});
                 }
                 s_bus_tab_was = bus_on;
+            }
+            {
+                static bool s_junc_tab_was = false;
+                static bool s_junc_open = true;
+                const bool junc_on = g_junc_tab_active && g_junc_tab_active();
+                if (junc_on) {
+                    if (!s_junc_open) { // closed with its x
+                        s_junc_open = true;
+                        if (g_junc_tab_set) g_junc_tab_set(false);
+                    }
+                    tabs.push_back({"junction", i18n::tr_lit("Cruce"), [&]() {
+                                        if (ImGui::BeginChild("##junc_tab_scroll", ImVec2(0.f, 0.f), ImGuiChildFlags_None) &&
+                                            g_junc_tab_draw)
+                                            g_junc_tab_draw();
+                                        ImGui::EndChild();
+                                    },
+                                    -1, !s_junc_tab_was, &s_junc_open});
+                }
+                s_junc_tab_was = junc_on;
             }
             if (args.beamng_mode && args.bng_quality_tab)
                 tabs.push_back({"bng_quality", omsi::ui::i18n::tr_lit("Calidad"), [&]() {

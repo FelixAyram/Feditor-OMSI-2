@@ -3,7 +3,9 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <algorithm>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -21,6 +23,14 @@
 #include <windows.h>
 
 namespace omsi::ui {
+
+// Key of a .sco in the "Place at random" exclusion set: lowercase generic path.
+inline std::string spawn_random_key(const std::filesystem::path& p) {
+    const auto u8 = p.generic_u8string();
+    std::string s(u8.begin(), u8.end());
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
 
 // Matches OMSI Map Editor vertical tabs (screenshot / VCL PageControl).
 enum class EditorTool {
@@ -510,6 +520,15 @@ struct EditorSidePanelImGuiState {
     int spawn_random_fav_cat = 0;
     std::filesystem::path spawn_random_folder;
     std::vector<std::filesystem::path> spawn_random_folder_pool;
+    // .sco left out of "Place at random" (lowercase generic paths), list window state
+    std::set<std::string> spawn_random_excluded;
+    bool spawn_random_list_open = false;
+    int spawn_random_list_sort = 0; // 0 = name, 1 = size
+    char spawn_random_list_filter[96]{};
+    // new [tree]s take the size of the last edited one instead of a random one inside the .sco ranges
+    bool tree_fixed_size = false;
+    float tree_last_h = 0.f;
+    float tree_last_ratio = 0.f;
     std::uint32_t spawn_random_seed = 0xC0FFEEu;
     bool spline_stick_chain = false;
     bool spline_fill_chain = false;
@@ -640,6 +659,10 @@ struct EditorSidePanelImGuiState {
     int fav_active_cat = 0;
     std::int32_t inst_list_scrolled_id = 0;
     int catalog_list_scrolled_sel = -1;
+    // instance whose type the catalog last jumped to (selecting a .sco / .sli shows its row)
+    std::int32_t catalog_synced_object_id = -1;
+    std::int32_t catalog_synced_spline_id = -1;
+    std::int32_t instance_list_scrolled_id[2]{-1, -1};
     bool docks_loaded = false;
     bool spline_adapt_gradient_live = false;
     bool spline_clearance_enabled = false;

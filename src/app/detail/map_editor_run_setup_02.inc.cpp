@@ -163,6 +163,10 @@
             o.tree_texture = sco->tree.texture;
             o.tree_height = pick(sco->tree.height_min, sco->tree.height_max, sco->tree.height);
             o.tree_aspect = pick(sco->tree.ratio_min, sco->tree.ratio_max, sco->tree.ratio);
+            // "Fixed size": the last tree edited in the inspector, not a random size
+            const auto& tst = panel.imgui_state();
+            if (tst.tree_fixed_size && tst.tree_last_h > 0.01f) o.tree_height = tst.tree_last_h;
+            if (tst.tree_fixed_size && tst.tree_last_ratio > 0.01f) o.tree_aspect = tst.tree_last_ratio;
         } else if (!sco->tree.valid && o.obj_type == 4) {
             o.obj_type = 0; // replaced by a non-tree: no texture / height / ratio lines any more
             o.tree_texture.clear();
@@ -1094,6 +1098,37 @@
                 }
                 std::reverse(sp_indices.begin(), sp_indices.end());
             }
+            // Each place knows the .sco mesh it was built from (sco_mesh_index). Matching places to meshes by
+            // order put a mesh under another mesh's root transform whenever one had been skipped at spawn: the
+            // model sat off its node until it was moved again.
+            bool all_indexed = !sp_indices.empty();
+            for (const auto pi : sp_indices) {
+                const int mi = scene_places[pi].sco_mesh_index;
+                all_indexed &= mi >= 0 && mi < static_cast<int>(sco->meshes.size());
+            }
+            if (all_indexed) {
+                for (const auto pi : sp_indices) {
+                    auto& sp = scene_places[pi];
+                    sp.alive = true;
+                    sp.abs_z = abs_z;
+                    sp.help_arrow = help_arrow;
+                    sp.tx = o.position.x;
+                    sp.ty = o.position.y;
+                    sp.tz = o.position.z + th;
+                    const auto& mr = sco->meshes[static_cast<std::size_t>(sp.sco_mesh_index)];
+                    XMMATRIX mesh_world = base;
+                    if (mr.is_o3d) {
+                        if (auto mapped = o3d::load_mapped_shared(mr.mesh_file)) {
+                            const auto root = o3d::o3d_unity_root_transform(mapped->mesh().object_rows());
+                            mesh_world = ma4_to_xm(root) * base;
+                        }
+                    }
+                    renderer.set_chunk_world_matrix(sp.chunk, store_world_transposed(mesh_world).data());
+                    DirectX::XMStoreFloat4x4(&sp.base_world, mesh_world);
+                    sp.has_base_world = true;
+                }
+                sp_indices.clear(); // (done: the order-based pass below has nothing left)
+            }
             std::size_t sp_i = 0;
             for (const auto& mesh_ref : sco->meshes) {
                 if (sp_i >= sp_indices.size()) break;
@@ -1119,6 +1154,10 @@
                     ++sp_i;
                 } else if (!sco->tree.valid) {
                     renderer.set_chunk_world_matrix(sp.chunk, store_world_transposed(base).data());
+                    // the place bounce / mesh animator redraw from base_world: a stale one put the model
+                    // back where N spawned it (offset from its node) until it was moved again
+                    DirectX::XMStoreFloat4x4(&sp.base_world, base);
+                    sp.has_base_world = true;
                     // [AMPEL] no set_chunk_visible(true) — script mesh_visible owns Red/Yellow/Green
                     ++sp_i;
                 }
@@ -1132,6 +1171,8 @@
                 sp.ty = o.position.y;
                 sp.tz = o.position.z + th;
                 renderer.set_chunk_world_matrix(sp.chunk, store_world_transposed(base).data());
+                DirectX::XMStoreFloat4x4(&sp.base_world, base);
+                sp.has_base_world = true;
                 // [AMPEL] no set_chunk_visible(true) — script mesh_visible owns Red/Yellow/Green
             }
         } else {
@@ -1168,8 +1209,12 @@
                     const XMMATRIX world_m =
                         DirectX::XMMatrixScaling(w, w, h) * sco_world_matrix(o, nullptr, th, 0.f, 0.f);
                     renderer.set_chunk_world_matrix(sp.chunk, store_world_transposed(world_m).data());
+                    DirectX::XMStoreFloat4x4(&sp.base_world, world_m);
+                    sp.has_base_world = true;
                 } else {
                     renderer.set_chunk_world_matrix(sp.chunk, store_world_transposed(base).data());
+                    DirectX::XMStoreFloat4x4(&sp.base_world, base);
+                    sp.has_base_world = true;
                 }
                 // [AMPEL] no set_chunk_visible(true) — script mesh_visible owns Red/Yellow/Green
             }
@@ -2220,6 +2265,8 @@
         for (const auto& o : edit_objects) {
             if (spline_attach_spawn_ids.count(o.id)) continue;
             if (attach_child_ids.count(o.id)) continue;
+            // an unsaved junction preview (Cruce tab) is only on screen: it never goes into a .map
+            if (o.sco_path.native().find(L"_junction_preview") != std::wstring::npos) continue;
             const float lx = o.position.x - rx;
             const float ly = o.position.y - ry;
             if (lx < -1.f || ly < -1.f || lx > size_m + 1.f || ly > size_m + 1.f) continue;

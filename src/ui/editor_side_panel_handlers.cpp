@@ -361,6 +361,11 @@ std::filesystem::path EditorSidePanel::pick_spawn_random_sco_path() {
             if (is_sco(it.path)) pool.push_back(it.path);
         }
     }
+    if (!st.spawn_random_excluded.empty()) {
+        std::erase_if(pool, [&](const std::filesystem::path& p) {
+            return st.spawn_random_excluded.count(spawn_random_key(p)) != 0;
+        });
+    }
     if (pool.empty()) return {};
     std::mt19937 rng(++st.spawn_random_seed);
     std::uniform_int_distribution<std::size_t> dist(0, pool.size() - 1);

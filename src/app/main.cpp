@@ -874,7 +874,11 @@ int main(int argc, char** argv) {
         // Keep/discard *_actual only when really quitting (not tile-stream 101, not load-other-map 100).
         if (rc != 100 && rc != 101 && current_ws && !view_only && !editor_verify && !test_spline_creator &&
             !sa_entry_hop_test && (ctrl_s_saved || had_map_edits)) {
-            const int ans =
+            // a scripted UI run (OMSI_UI_SCRIPT) must not stop on a dialog nobody can answer: *_actual stays as is
+            wchar_t ui_script[8]{};
+            const bool scripted = GetEnvironmentVariableW(L"OMSI_UI_SCRIPT", ui_script, 8) > 0;
+            if (scripted) omsi::log::info("ui script run: exit without the keep-*_actual prompt (workspace left as is)");
+            const int ans = scripted ? 0 :
                 MessageBoxW(nullptr,
                             omsi::ui::i18n::tr_litw(L"¿Conservar la carpeta *_actual?\n\n"
                             L"Ctrl+S ya escribió los .map en *_actual (y en el original o en «… cambios» si lo elegiste).\n\n"
@@ -884,7 +888,7 @@ int main(int argc, char** argv) {
                             MB_YESNO | MB_ICONQUESTION | MB_TOPMOST |
                                 (ctrl_s_saved ? MB_DEFBUTTON1 : MB_DEFBUTTON2));
             if (ans == IDYES) omsi::map::commit_editor_workspace(*current_ws);
-            else omsi::map::discard_editor_workspace(*current_ws);
+            else if (ans == IDNO) omsi::map::discard_editor_workspace(*current_ws);
         }
         if (rc == 100 && !switch_map.empty()) {
             if (!switch_omsi.empty() && omsi::options::is_valid_omsi_root(switch_omsi)) {

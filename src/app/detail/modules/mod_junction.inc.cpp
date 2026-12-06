@@ -1,0 +1,343 @@
+    // ---------------------------------------------------------------------------------------------------------------
+    // Herramientas > Crear cruce / rotonda: 2+ road splines (with paths) that end round a gap become one .sco +
+    // .o3d that closes it - road plate, rounded kerbs, sidewalk corners, island - with the lanes joined by
+    // [path]s (editor::build_junction). Generate shows it on the map (a preview object), Regenerate makes
+    // another, Save asks for the folder and keeps it on the map.
+    // ---------------------------------------------------------------------------------------------------------------
+    struct JunctionToolState {
+        bool active = false;
+        editor::JunctionParams prm{};
+        std::vector<std::int32_t> spline_ids; // the arms of the last Generate
+        std::vector<std::int32_t> added_ids;  // picked one by one ("Agregar la seleccionada", e.g. from the list)
+        std::int32_t preview_obj = 0;
+        std::filesystem::path preview_dir;
+        editor::JunctionResult last{};
+        bool have = false;
+        char name[64] = "f4_cruce";
+        std::filesystem::path last_dir;
+        std::string msg;
+        bool msg_err = false;
+        int gen_counter = 0;
+    };
+    JunctionToolState junc;
+    {
+        // previews of earlier sessions that were never saved (their folders could not go while mapped)
+        const auto prev_root = (cfg.omsi_root.empty() ? cfg.global.root : cfg.omsi_root) / "Sceneryobjects" / "f4_bake" /
+                               "_junction_preview";
+        std::error_code ec;
+        if (std::filesystem::is_directory(prev_root, ec)) {
+            const auto now = std::filesystem::file_time_type::clock::now();
+            for (const auto& de : std::filesystem::directory_iterator(prev_root, ec)) {
+                const auto t = std::filesystem::last_write_time(de.path(), ec);
+                if (!ec && now - t > std::chrono::hours(6)) std::filesystem::remove_all(de.path(), ec);
+            }
+        }
+    }
+
+    auto junc_sli_has_paths = [](const std::filesystem::path& p) {
+        const auto def = spline::load_sli_shared(p);
+        return def && !def->paths.empty();
+    };
+    // the splines picked now: the group selection (Ctrl+click) plus the selected one
+    auto junc_picked_ids = [&]() {
+        std::vector<std::int32_t> ids;
+        auto add = [&](int idx) {
+            if (idx < 0 || static_cast<std::size_t>(idx) >= edit_splines.size()) return;
+            const auto& s = edit_splines[static_cast<std::size_t>(idx)];
+            if (std::find(ids.begin(), ids.end(), s.id) != ids.end()) return;
+            if (!junc_sli_has_paths(s.sli_path)) return;
+            ids.push_back(s.id);
+        };
+        for (int gi : group_sel_spl) add(gi);
+        add(selected_spline);
+        for (const auto id : junc.added_ids)
+            for (std::size_t i = 0; i < edit_splines.size(); ++i)
+                if (edit_splines[i].id == id) add(static_cast<int>(i));
+        return ids;
+    };
+    auto junc_remove_preview = [&]() {
+        if (junc.preview_obj != 0) {
+            const std::int32_t oid = junc.preview_obj;
+            mark_editor_object_deleted(oid);
+            purge_path_rails_for_owner(oid, true);
+            for (auto& sp : scene_places)
+                if (sp.object_id == oid) {
+                    sp.alive = false;
+                    renderer.set_chunk_visible(sp.chunk, false);
+                }
+            for (auto& mk : end_markers)
+                if (mk.from_object && mk.owner_id == oid) {
+                    mk.alive = false;
+                    renderer.set_chunk_visible(mk.chunk, false);
+                }
+            for (std::size_t i = 0; i < edit_objects.size(); ++i)
+                if (edit_objects[i].id == oid) {
+                    if (selected_object == static_cast<int>(i)) selected_object = -1;
+                    else if (selected_object > static_cast<int>(i)) --selected_object;
+                    edit_objects.erase(edit_objects.begin() + static_cast<std::ptrdiff_t>(i));
+                    break;
+                }
+            transient_objects.erase(std::remove_if(transient_objects.begin(), transient_objects.end(),
+                                                   [&](const map::MapObjectInst& o) { return o.id == oid; }),
+                                    transient_objects.end());
+            junc.preview_obj = 0;
+            refresh_editor_lists();
+        }
+        if (!junc.preview_dir.empty()) {
+            std::error_code ec;
+            std::filesystem::remove_all(junc.preview_dir, ec); // (a mapped file may stay until the next start)
+            junc.preview_dir.clear();
+        }
+    };
+    auto junc_spawn = [&](const std::filesystem::path& sco_path, float x, float y, float z, bool saved) -> std::int32_t {
+        sco::invalidate_sco_cache(sco_path);
+        map::MapObjectInst o{};
+        o.id = next_object_id();
+        o.sco_path = sco_path;
+        o.position.x = x;
+        o.position.y = y;
+        o.position.z = z;
+        edit_objects.push_back(o);
+        transient_objects.push_back(o);
+        spawn_editor_object_gpu(edit_objects.back());
+        if (saved) persist_editor_xy(x, y); // (a preview is not an edit: no tile write, no "keep *_actual?" on exit)
+        refresh_editor_lists();
+        return o.id;
+    };
+    auto junc_generate = [&](bool regen) {
+        namespace i18n = omsi::ui::i18n;
+        auto ids = junc_picked_ids();
+        if (ids.size() < 2 && regen) ids = junc.spline_ids; // Regenerate keeps the arms it had
+        if (ids.size() < 2) {
+            junc.msg = i18n::tr_lit("Elegí al menos 2 calles con paths (Ctrl+clic en cada una).");
+            junc.msg_err = true;
+            return;
+        }
+        std::vector<map::SplineInst> pack;
+        for (const auto id : ids)
+            for (const auto& s : edit_splines)
+                if (s.id == id) {
+                    pack.push_back(s);
+                    break;
+                }
+        if (regen) ++junc.prm.variant;
+        else junc.prm.variant = 0;
+        auto res = editor::build_junction(pack, cfg.omsi_root, junc.prm);
+        if (!res.error.empty()) {
+            junc.msg = res.error;
+            junc.msg_err = true;
+            return;
+        }
+        junc_remove_preview();
+        const auto root = (cfg.omsi_root.empty() ? cfg.global.root : cfg.omsi_root) / "Sceneryobjects" / "f4_bake" /
+                          "_junction_preview";
+        ++junc.gen_counter;
+        const auto dir = root / ("g" + std::to_string(junc.gen_counter) + "_" +
+                                 std::to_string(static_cast<long long>(GetTickCount64() % 1000000)));
+        std::string err;
+        const auto sco_path = editor::write_junction_sco(res, dir, "preview", cfg.omsi_root, err);
+        if (sco_path.empty()) {
+            junc.msg = i18n::tr_lit("No se pudo escribir la vista previa: ") + err;
+            junc.msg_err = true;
+            return;
+        }
+        junc.preview_dir = dir;
+        junc.preview_obj = junc_spawn(sco_path, res.cx, res.cy, res.cz, false);
+        if (!regen) {
+            // the preview has to be seen: aim the camera at the junction (Regenerate leaves the view alone)
+            camera_apply_silent = true;
+            camera.target_x = res.cx;
+            camera.target_y = res.cy;
+            camera.target_z = res.cz;
+            camera.ground_z = res.cz;
+            camera.radius = std::max(camera.radius, 55.f);
+            camera.reset_mouse();
+            camera_track_last = {res.cx, res.cy, res.cz, camera.radius};
+            camera_track_init = true;
+            camera_apply_silent = false;
+        }
+        junc.spline_ids = ids;
+        junc.last = std::move(res);
+        junc.have = true;
+        char buf[256];
+        std::snprintf(buf, sizeof(buf), i18n::tr_lit("%s: %d calles, %d uniones de carril, %d esquinas peatonales"),
+                      junc.prm.kind == 1 ? i18n::tr_lit("Rotonda") : i18n::tr_lit("Cruce"),
+                      static_cast<int>(junc.last.arms.size()), junc.last.car_links, junc.last.ped_links);
+        junc.msg = buf;
+        junc.msg_err = false;
+        panel.set_status(junc.msg);
+    };
+    auto junc_save = [&]() {
+        namespace i18n = omsi::ui::i18n;
+        if (!junc.have) return;
+        std::string stem = junc.name;
+        while (!stem.empty() && (stem.back() == ' ' || stem.back() == '\t')) stem.pop_back();
+        if (stem.empty()) stem = "f4_cruce";
+        for (char& c : stem)
+            if (c == '\\' || c == '/' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|')
+                c = '_';
+        HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
+        std::filesystem::path start = junc.last_dir;
+        if (start.empty()) start = cfg.omsi_root / "Sceneryobjects";
+        const auto picked = ui::pick_save_folder(owner, i18n::tr_litw(L"Guardar el cruce (.sco + .o3d) en..."), start);
+        if (!picked) return;
+        junc.last_dir = *picked;
+        std::error_code ec;
+        if (std::filesystem::exists(*picked / (stem + ".sco"), ec) ||
+            std::filesystem::exists(*picked / "model" / (stem + ".o3d"), ec)) {
+            if (MessageBoxW(owner, i18n::tr_litw(L"El .sco/.o3d ya existe. ¿Sobrescribir?"), L"Cruce",
+                            MB_YESNO | MB_ICONWARNING) != IDYES)
+                return;
+        }
+        std::string err;
+        const auto sco_path = editor::write_junction_sco(junc.last, *picked, stem, cfg.omsi_root, err);
+        if (sco_path.empty()) {
+            junc.msg = i18n::tr_lit("No se pudo guardar: ") + err;
+            junc.msg_err = true;
+            return;
+        }
+        const float x = junc.last.cx, y = junc.last.cy, z = junc.last.cz;
+        junc_remove_preview();
+        push_undo("junction_save");
+        junc_spawn(sco_path, x, y, z, true);
+        panel.remember_catalog_path(sco_path);
+        junc.have = false;
+        junc.msg = i18n::tr_lit("Guardado: ") + omsi::path_utf8(sco_path);
+        junc.msg_err = false;
+        panel.set_status(junc.msg);
+        log::info("junction saved " + omsi::path_utf8(sco_path));
+    };
+    auto junc_set_active = [&](bool on) {
+        if (on == junc.active) return;
+        junc.active = on;
+        if (!on) {
+            junc_remove_preview(); // (not saved: the preview goes)
+            junc.have = false;
+        } else {
+            junc.msg.clear();
+        }
+    };
+    auto junc_draw_tab = [&]() {
+        namespace i18n = omsi::ui::i18n;
+        auto& p = junc.prm;
+        const auto picked = junc_picked_ids();
+        ImGui::TextWrapped("%s", i18n::tr_lit("Elegí con Ctrl+clic (herramienta Spline) 2 o más calles con paths que terminen alrededor de un hueco "
+                                              "(2, 3, 4, 5, 6...). El cruce cierra el hueco."));
+        ImGui::Spacing();
+        const bool enough = picked.size() >= 2;
+        ImGui::TextColored(enough ? ImVec4(0.45f, 0.85f, 0.5f, 1.f) : ImVec4(0.95f, 0.7f, 0.3f, 1.f),
+                           i18n::tr_lit("Calles seleccionadas con paths: %d"), static_cast<int>(picked.size()));
+        // one by one too: select a road (3D or the Spline tool's instance list) and add it
+        {
+            const bool can_add = selected_spline >= 0 && static_cast<std::size_t>(selected_spline) < edit_splines.size();
+            ImGui::BeginDisabled(!can_add);
+            if (ImGui::SmallButton(i18n::tr_lit("+ Agregar la seleccionada")) && can_add) {
+                const auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
+                if (std::find(junc.added_ids.begin(), junc.added_ids.end(), s.id) == junc.added_ids.end())
+                    junc.added_ids.push_back(s.id);
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(junc.added_ids.empty());
+            if (ImGui::SmallButton(i18n::tr_lit("Vaciar lista"))) junc.added_ids.clear();
+            ImGui::EndDisabled();
+            if (!picked.empty()) {
+                std::string ids_txt;
+                for (const auto id : picked) ids_txt += (ids_txt.empty() ? "" : ", ") + std::to_string(id);
+                ImGui::TextDisabled("%s", ids_txt.c_str());
+            }
+        }
+        ImGui::Separator();
+        ImGui::TextUnformatted(i18n::tr_lit("Tipo"));
+        ImGui::SameLine();
+        ImGui::RadioButton(i18n::tr_lit("Cruce"), &p.kind, 0);
+        ImGui::SameLine();
+        ImGui::RadioButton(i18n::tr_lit("Rotonda"), &p.kind, 1);
+        ImGui::Checkbox(i18n::tr_lit("Conectar peatones"), &p.pedestrians);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::tr_lit("Paths peatonales por cada esquina de vereda (de una calle a la siguiente)."));
+        ImGui::SameLine();
+        ImGui::Checkbox(i18n::tr_lit("Veredas y cordón"), &p.sidewalks);
+        ImGui::SetNextItemWidth(160.f);
+        if (p.kind == 0) {
+            ImGui::SliderFloat(i18n::tr_lit("Radio de esquina (m)"), &p.corner_radius, 1.f, 30.f, "%.1f");
+        } else {
+            ImGui::SliderFloat(i18n::tr_lit("Radio rotonda (m)"), &p.ring_radius, 8.f, 45.f, "%.1f");
+            ImGui::SetNextItemWidth(160.f);
+            ImGui::SliderFloat(i18n::tr_lit("Ancho del anillo (m)"), &p.ring_width, 4.f, 14.f, "%.1f");
+            ImGui::SetNextItemWidth(160.f);
+            ImGui::SliderFloat(i18n::tr_lit("Abocinado (m)"), &p.flare, 1.f, 15.f, "%.1f");
+        }
+        ImGui::SetNextItemWidth(160.f);
+        ImGui::SliderFloat(i18n::tr_lit("Escala de textura"), &p.texture_scale, 0.25f, 4.f, "%.2f");
+        if (junc.have && !junc.last.arms.empty()) {
+            std::vector<std::string> names;
+            for (std::size_t i = 0; i < junc.last.arms.size(); ++i)
+                names.push_back(std::to_string(i + 1) + ". " + junc.last.arms[i].sli_name);
+            p.texture_arm = (std::clamp)(p.texture_arm, 0, static_cast<int>(names.size()) - 1);
+            ImGui::SetNextItemWidth(220.f);
+            if (ImGui::BeginCombo(i18n::tr_lit("Textura de la calle"), names[static_cast<std::size_t>(p.texture_arm)].c_str())) {
+                for (int i = 0; i < static_cast<int>(names.size()); ++i)
+                    if (ImGui::Selectable(names[static_cast<std::size_t>(i)].c_str(), i == p.texture_arm)) p.texture_arm = i;
+                ImGui::EndCombo();
+            }
+        }
+        ImGui::Spacing();
+        ImGui::BeginDisabled(!enough);
+        if (ImGui::Button(i18n::tr_lit("Generar"), ImVec2(110.f, 0.f))) junc_generate(false);
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!junc.have);
+        if (ImGui::Button(i18n::tr_lit("Regenerar"), ImVec2(110.f, 0.f))) junc_generate(true);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", i18n::tr_lit("Otro intento con las opciones de ahora (cambia el radio de las esquinas / la rotonda)."));
+        ImGui::EndDisabled();
+        ImGui::SetNextItemWidth(160.f);
+        ImGui::InputText(i18n::tr_lit("Nombre"), junc.name, IM_ARRAYSIZE(junc.name));
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!junc.have);
+        if (ImGui::Button(i18n::tr_lit("Guardar .sco..."))) junc_save();
+        ImGui::EndDisabled();
+        if (!junc.msg.empty()) {
+            ImGui::Spacing();
+            ImGui::PushStyleColor(ImGuiCol_Text, junc.msg_err ? ImVec4(1.f, 0.5f, 0.4f, 1.f) : ImVec4(0.6f, 0.9f, 0.6f, 1.f));
+            ImGui::TextWrapped("%s", junc.msg.c_str());
+            ImGui::PopStyleColor();
+        }
+        if (junc.have) {
+            const auto& r = junc.last;
+            ImGui::Separator();
+            ImGui::TextDisabled("%s", r.right_hand ? i18n::tr_lit("Tránsito por la derecha (leído de las calles)")
+                                                   : i18n::tr_lit("Tránsito por la izquierda (leído de las calles)"));
+            // (from the result shown, not from the Type radio: switching type before Generate keeps the old one)
+            if (r.ring_radius_used > 0.f)
+                ImGui::TextDisabled(i18n::tr_lit("Radio de rotonda usado: %.1f m"), r.ring_radius_used);
+            else if (r.corner_radius_used > 0.f)
+                ImGui::TextDisabled(i18n::tr_lit("Radio de esquina usado: %.1f m"), r.corner_radius_used);
+            if (ImGui::BeginTable("##junc_arms", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
+                ImGui::TableSetupColumn(i18n::tr_lit("Calle"));
+                ImGui::TableSetupColumn(i18n::tr_lit("Entran"));
+                ImGui::TableSetupColumn(i18n::tr_lit("Salen"));
+                ImGui::TableSetupColumn(i18n::tr_lit("Peat."));
+                ImGui::TableSetupColumn(i18n::tr_lit("Ancho"));
+                ImGui::TableHeadersRow();
+                for (const auto& a : r.arms) {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    ImGui::TextUnformatted(a.sli_name.c_str());
+                    ImGui::TableSetColumnIndex(1);
+                    ImGui::Text("%d", a.lanes_in);
+                    ImGui::TableSetColumnIndex(2);
+                    ImGui::Text("%d", a.lanes_out);
+                    ImGui::TableSetColumnIndex(3);
+                    ImGui::Text("%d", a.peds);
+                    ImGui::TableSetColumnIndex(4);
+                    ImGui::Text("%.1f m", a.road_width);
+                }
+                ImGui::EndTable();
+            }
+            for (const auto& w : r.warnings) ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.3f, 1.f), "%s", w.c_str());
+            ImGui::TextDisabled("%s", i18n::tr_lit("Nunca une un carril con otro que viene de frente ni con uno de su "
+                                                   "misma calle: solo entrada -> salida de otra calle."));
+        }
+    };

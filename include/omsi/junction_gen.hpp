@@ -1,0 +1,84 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "omsi/map_types.hpp"
+#include "omsi/o3d_writer.hpp"
+
+namespace omsi::editor {
+
+// Junction / roundabout generator: from 2+ road splines that end around a common point, one .sco (+ .o3d)
+// that closes the gap: a road plate with rounded kerbs, sidewalk corners with their kerb, a raised island
+// (roundabout) and the [path]s that join the lanes.
+//
+// Lane logic (StreetGen / lane-connectivity style): an incoming lane only ever joins an outgoing lane of
+// ANOTHER arm (never its own arm - no U-turns, two same-direction lanes of an avenue are never joined - and
+// never a lane coming the other way: no head-on links). Which incoming lane serves which turn follows the
+// side the traffic keeps, read from the splines themselves (works for right- and left-hand traffic): the
+// kerb-side lane turns to the kerb side and goes straight, the inner lane turns across and goes straight,
+// middle lanes go straight; a turn ends in the matching lane of the exit (kerb side / inner side). A
+// roundabout circulates the way that traffic keeps (anticlockwise for right-hand traffic).
+struct JunctionParams {
+    int kind = 0;               // 0 crossing, 1 roundabout
+    bool pedestrians = true;    // pedestrian paths round every sidewalk corner
+    bool sidewalks = true;      // sidewalk corners + kerb in the mesh
+    float corner_radius = 8.f;  // kerb radius at the corners (crossing), clamped to what fits
+    float ring_radius = 16.f;   // roundabout: outer kerb radius
+    float ring_width = 7.f;     // roundabout: carriageway width
+    float flare = 6.f;          // roundabout: how far the kerb flares into each arm
+    int texture_arm = 0;        // arm whose road / sidewalk textures are used
+    float texture_scale = 1.f;  // multiplies the texture size taken from the .sli
+    int variant = 0;            // Regenerate: another kerb radius / ring size
+};
+
+struct JunctionPath {
+    float x = 0.f, y = 0.f, z = 0.f; // object-local (x east, y north, z up)
+    float heading_deg = 0.f;         // clockwise from +y
+    float radius = 0.f;              // > 0 right turn, 0 straight
+    float length = 0.f;
+    float grad_start = 0.f, grad_end = 0.f; // fractions
+    int typ = 0;
+    float width = 3.f;
+    int direction = 0; // 0 forward, 2 both ways
+    int blinker = 0;   // 2 left, 3 right
+};
+
+struct JunctionArmInfo {
+    std::int32_t spline_id = 0;
+    std::string sli_name;
+    float road_width = 0.f;
+    float sidewalk_left = 0.f, sidewalk_right = 0.f;
+    int lanes_in = 0, lanes_out = 0, peds = 0;
+};
+
+struct JunctionMaterial {
+    std::filesystem::path sli; // texture tokens resolve from here
+    std::string token;         // empty: white
+    int alpha = 0;
+};
+
+struct JunctionResult {
+    std::string error;
+    std::vector<std::string> warnings;
+    o3d::WritableMesh mesh; // centred on (cx, cy, cz); materials' textures filled by write_junction_sco
+    std::vector<JunctionMaterial> materials;
+    std::vector<JunctionPath> paths;
+    float cx = 0.f, cy = 0.f, cz = 0.f;
+    std::vector<JunctionArmInfo> arms;
+    int car_links = 0, ped_links = 0;
+    bool right_hand = true;
+    float ring_radius_used = 0.f, corner_radius_used = 0.f;
+};
+
+[[nodiscard]] JunctionResult build_junction(const std::vector<map::SplineInst>& splines,
+                                            const std::filesystem::path& omsi_root, const JunctionParams& prm);
+
+// dir/stem.sco, dir/model/stem.o3d, dir/texture/*. Empty path + err on failure.
+[[nodiscard]] std::filesystem::path write_junction_sco(const JunctionResult& r, const std::filesystem::path& dir,
+                                                       const std::string& stem, const std::filesystem::path& omsi_root,
+                                                       std::string& err);
+
+} // namespace omsi::editor

@@ -74,6 +74,8 @@
 #include "ui/map_editor_ultralight_panel.hpp"
 #include "ui/ultralight_overlay.hpp"
 #include "ui/map_editor_imgui_panel.hpp"
+#include "ui/folder_pick.hpp"
+#include "omsi/junction_gen.hpp"
 #include "ui/editor_shortcuts.hpp"
 #include "ui/launcher.hpp"
 #include "omsi/editor_map_workspace.hpp"
