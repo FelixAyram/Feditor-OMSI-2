@@ -469,6 +469,7 @@ struct EditorSidePanelImGuiState {
     // Vista > Colisiones: what the driven bus / the walker run into, and the debug view of every object's collision
     bool col_bus_objects = true;  // bus vs the map's [fixed] objects ([collision_mesh] / [boundingbox])
     bool col_bus_ai = true;       // bus vs the AI cars (their bodies as obstacles)
+    bool col_bus_wheel_walls = false; // the tyres stop at kerbs / steps they cannot climb (off: they roll over)
     bool col_walk = true;         // walker (pedestrian mode, F7) vs objects
     bool show_collisions = false; // semi-transparent wireframe of the collision boxes of the objects around
     bool ep_move_bus = true;      // Herramientas: picking an entrypoint while driving takes the bus you drive there

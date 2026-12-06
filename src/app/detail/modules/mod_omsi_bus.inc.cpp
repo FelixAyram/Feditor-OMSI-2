@@ -777,6 +777,34 @@
             std::memcpy(&m, b.oo_body, sizeof(m));
             body = XMLoadFloat4x4(&m);
         }
+        {
+            // The camera rides a steadied copy of the body: heading and position exact, but the pitch / roll and
+            // the heave through a short low-pass (as OMSI's head inertia). Fixed rigidly to the body, the camera
+            // shook with every tyre-stiff vibration of the chassis on the ground's small steps.
+            static XMVECTOR s_tilt = XMQuaternionIdentity();
+            static float s_cam_z = 0.f;
+            static bool s_cam_init = false;
+            XMVECTOR sc{}, rq{}, tr{};
+            if (XMMatrixDecompose(&sc, &rq, &tr, body)) {
+                const XMVECTOR f = XMVector3Rotate(XMVectorSet(0.f, 1.f, 0.f, 0.f), rq);
+                const float yaw = std::atan2(XMVectorGetY(f), XMVectorGetX(f)) - 1.5707963f;
+                const XMVECTOR q_yaw = XMQuaternionRotationAxis(XMVectorSet(0.f, 0.f, 1.f, 0.f), yaw);
+                const XMVECTOR tilt = XMQuaternionNormalize(XMQuaternionMultiply(rq, XMQuaternionInverse(q_yaw)));
+                const float tz = XMVectorGetZ(tr);
+                const float dtc = std::clamp(ImGui::GetIO().DeltaTime, 0.f, 0.1f);
+                if (!s_cam_init || bus_cam_need_snap || std::fabs(tz - s_cam_z) > 1.5f) {
+                    s_tilt = tilt;
+                    s_cam_z = tz;
+                    s_cam_init = true;
+                } else {
+                    const float a_r = 1.f - std::exp(-dtc / 0.12f), a_z = 1.f - std::exp(-dtc / 0.06f);
+                    s_tilt = XMQuaternionNormalize(XMQuaternionSlerp(s_tilt, tilt, a_r));
+                    s_cam_z += (tz - s_cam_z) * a_z;
+                }
+                body = XMMatrixScalingFromVector(sc) * XMMatrixRotationQuaternion(XMQuaternionMultiply(s_tilt, q_yaw)) *
+                       XMMatrixTranslation(XMVectorGetX(tr), XMVectorGetY(tr), s_cam_z);
+            }
+        }
         const auto to_world = [&](float lx, float ly, float lz) {
             XMFLOAT3 w{};
             XMStoreFloat3(&w, XMVector3TransformCoord(XMVectorSet(lx, ly, lz, 1.f), body));
@@ -805,9 +833,10 @@
             bus_cam_look_dph = 0.f;
             bus_cam_zoom = 1.f;
         } else {
-            const float sgn = cab ? -1.f : 1.f;
-            bus_cam_look_dth += sgn * (camera.theta - bus_cam_last_th);
-            bus_cam_look_dph += sgn * (camera.phi - bus_cam_last_ph);
+            // (the cab's head turn is already mirrored where the camera reads the mouse, map_editor_run_loop_03)
+            (void)cab;
+            bus_cam_look_dth += camera.theta - bus_cam_last_th;
+            bus_cam_look_dph += camera.phi - bus_cam_last_ph;
         }
         const auto set_angles = [&](float base_th, float base_ph) {
             camera.theta = base_th + bus_cam_look_dth;
@@ -3319,6 +3348,8 @@
                 oo_boxes.push_back(ob);
             }
             oo_set_obstacles(b.oo, oo_boxes.data(), oo_boxes.size());
+            // the tyres meet kerbs / steps as walls only when asked (Vista > Colisiones)
+            oo_set_wheel_walls(b.oo, panel.imgui_state().col_bus_wheel_walls ? 1 : 0);
             b.obst_x = b.x;
             b.obst_y = b.y;
             b.obst_h = b.heading_deg;

@@ -167,20 +167,17 @@
         junc.msg_err = false;
         panel.set_status(junc.msg);
     };
-    auto junc_save = [&]() {
+    auto junc_save_to = [&](const std::filesystem::path& picked_dir) {
         namespace i18n = omsi::ui::i18n;
         if (!junc.have) return;
+        const std::filesystem::path* picked = &picked_dir;
         std::string stem = junc.name;
         while (!stem.empty() && (stem.back() == ' ' || stem.back() == '\t')) stem.pop_back();
         if (stem.empty()) stem = "f4_cruce";
         for (char& c : stem)
             if (c == '\\' || c == '/' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|')
                 c = '_';
-        HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
-        std::filesystem::path start = junc.last_dir;
-        if (start.empty()) start = cfg.omsi_root / "Sceneryobjects";
-        const auto picked = ui::pick_save_folder(owner, i18n::tr_litw(L"Guardar el cruce (.sco + .o3d) en..."), start);
-        if (!picked) return;
+        HWND owner = glfwGetWin32Window(window);
         junc.last_dir = *picked;
         std::error_code ec;
         if (std::filesystem::exists(*picked / (stem + ".sco"), ec) ||
@@ -206,6 +203,13 @@
         junc.msg_err = false;
         panel.set_status(junc.msg);
         log::info("junction saved " + omsi::path_utf8(sco_path));
+    };
+    auto junc_save = [&]() {
+        if (!junc.have) return;
+        std::filesystem::path start = junc.last_dir;
+        if (start.empty()) start = cfg.omsi_root / "Sceneryobjects";
+        folder_picker.request(omsi::ui::i18n::tr_lit("Guardar el cruce (.sco + .o3d) en..."), start, save_places(),
+                              [&](const std::filesystem::path& dir) { junc_save_to(dir); });
     };
     auto junc_set_active = [&](bool on) {
         if (on == junc.active) return;

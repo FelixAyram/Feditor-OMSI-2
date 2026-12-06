@@ -8,6 +8,7 @@ OoBus* oo_spawn(const char*, double, double, double, double) { return nullptr; }
 void oo_despawn(OoBus*) {}
 void oo_set_ground(OoBus*, OoGroundFn, void*) {}
 void oo_set_obstacles(OoBus*, const OoBox*, size_t) {}
+void oo_set_wheel_walls(OoBus*, int32_t) {}
 void oo_key(OoBus*, const char*, int32_t) {}
 void oo_autostart(OoBus*) {}
 void oo_tick(OoBus*, float, float, float, float, float, float, float) {}

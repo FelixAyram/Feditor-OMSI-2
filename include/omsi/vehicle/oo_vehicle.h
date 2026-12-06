@@ -44,6 +44,8 @@ OoBus* oo_spawn(const char* bus_path, double x, double y, double z, double headi
 void oo_despawn(OoBus* bus);
 void oo_set_ground(OoBus* bus, OoGroundFn fn, void* user);
 void oo_set_obstacles(OoBus* bus, const OoBox* boxes, size_t n);
+/* faces the tyres cannot climb (kerbs, steps of the ground) stop the bus like walls: 1 on, 0 off */
+void oo_set_wheel_walls(OoBus* bus, int32_t on);
 void oo_key(OoBus* bus, const char* action, int32_t pressed);
 void oo_autostart(OoBus* bus);
 /* the player's bus on the map of map_dir: its depot file (.hof) and a destination on its signs (line / terminus

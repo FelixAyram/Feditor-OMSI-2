@@ -92,6 +92,14 @@ public:
         }
     }
 
+    // a file rewritten on disk (Edit mesh .o3d save): its next upload prepares it again
+    void erase(const std::filesystem::path& p) {
+        const auto k = key_of(p);
+        std::lock_guard<std::mutex> lk(mu_);
+        map_.erase(k);
+        failed_.erase(k);
+    }
+
     // files that failed may exist now (co-op: received from the host into RAM)
     void clear_failed() {
         std::lock_guard<std::mutex> lk(mu_);

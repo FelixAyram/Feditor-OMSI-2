@@ -7493,6 +7493,10 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     ImGui::Checkbox(i18n::tr_lit("Bus con IA (autos)"), &st.col_bus_ai);
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s", i18n::tr_lit("El bus choca con los autos de la IA."));
+                    ImGui::Checkbox(i18n::tr_lit("Ruedas chocan con cordones y escalones"), &st.col_bus_wheel_walls);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", i18n::tr_lit("Apagado: las ruedas suben / pasan por encima de cordones, bordes de splines y escalones\n"
+                                                             "en vez de frenar el bus como una pared."));
                     ImGui::Checkbox(i18n::tr_lit("Peaton con objetos (F7)"), &st.col_walk);
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s", i18n::tr_lit("Caminando (modo peaton) no se atraviesan paredes ni objetos."));
