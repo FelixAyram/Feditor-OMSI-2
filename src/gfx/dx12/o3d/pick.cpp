@@ -369,8 +369,18 @@ std::optional<float> HelloO3dRenderer::pick_surface_hit_z(float ox, float oy, fl
                                                            float dz, const std::size_t* exclude_chunks,
                                                            std::size_t exclude_count, float* out_t) const {
     if (!impl_) return std::nullopt;
+    // [PERF] The exclusions (pedestrian mode: avatars + every tree within 40 m + missing assets, often
+    // hundreds) were scanned linearly for every chunk of the scene, three rays a frame: sorted once and
+    // looked up only for chunks whose box the ray actually crosses.
+    static thread_local std::vector<std::size_t> ex_sorted;
+    const bool ex_big = exclude_chunks && exclude_count > 8;
+    if (ex_big) {
+        ex_sorted.assign(exclude_chunks, exclude_chunks + exclude_count);
+        std::sort(ex_sorted.begin(), ex_sorted.end());
+    }
     auto excluded = [&](std::size_t i) {
         if (!exclude_chunks || exclude_count == 0) return false;
+        if (ex_big) return std::binary_search(ex_sorted.begin(), ex_sorted.end(), i);
         for (std::size_t n = 0; n < exclude_count; ++n)
             if (exclude_chunks[n] == i) return true;
         return false;
@@ -378,10 +388,13 @@ std::optional<float> HelloO3dRenderer::pick_surface_hit_z(float ox, float oy, fl
     bool any = false;
     float best_t = 1e9f;
     for (std::size_t i = 0; i < impl_->mesh_chunks.size(); ++i) {
-        if (excluded(i)) continue;
         const auto& chunk = impl_->mesh_chunks[i];
         if (!chunk.meta.visible) continue;
         if (chunk.screen_space) continue;
+        float t_box = 0.f;
+        if (!ray_hits_chunk_world_aabb(ox, oy, oz, dx, dy, dz, chunk, t_box)) continue;
+        if (any && t_box > best_t) continue; // (its box starts past the nearest hit so far)
+        if (excluded(i)) continue;
         float t = 0.f;
         if (!ray_hits_chunk_triangles(ox, oy, oz, dx, dy, dz, chunk, impl_->mesh_chunks, t)) continue;
         if (t < best_t) {

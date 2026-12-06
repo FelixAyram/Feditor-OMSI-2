@@ -545,7 +545,15 @@ pub extern "C" fn oo_set_obstacles(bus: *mut OoBus, boxes: *const OoBox, n: usiz
             }
         }
         b.v.collision = Some(Arc::new(world));
-        b.v.wheel_walls = true;
+    })
+}
+
+/// Whether faces the tyres cannot climb (kerbs, steps, walls of the ground) stop the bus like walls.
+/// Off: the tyres roll up / over them (the editor's default - only the obstacles sent above are solid).
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_set_wheel_walls(bus: *mut OoBus, on: i32) {
+    with_bus(bus, (), |b| {
+        b.v.wheel_walls = on != 0;
     })
 }
 

@@ -843,8 +843,8 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             if (const auto it = d.texture_cache.find(key); it != d.texture_cache.end()) {
                 batch.srv_gpu = it->second;
                 batch.has_texture = true;
-                batch.has_transmap = pending.transmap_path &&
-                                     d.texture_slot_cache.count(pending.transmap_path->string()) > 0;
+                // (slot+3 always holds something: the transmap, or white until / instead of it)
+                batch.has_transmap = pending.transmap_path.has_value();
                 // Same texture pair => same night slot; only valid if that night map actually loaded.
                 batch.has_nightmap = pending.nightmap_path &&
                                      d.texture_slot_cache.count(pending.nightmap_path->string()) > 0;
@@ -890,14 +890,27 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
                 white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         }
 
-        if (pending.envmap_path)
-            load_into_slot(base_slot + 1, *pending.envmap_path);
-        else
+        auto white_into = [&](std::uint32_t slot) {
             d.device->CopyDescriptorsSimple(
-                1,
-                offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
-                                  kCbvDescriptorCount + base_slot + 1),
+                1, offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + slot),
                 white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        };
+        // an extra map (envmap, transmap) that could not go up now: white in its slot, and - when every upload
+        // list was only in flight - loaded there later like the main texture. (Dropped, the transmap of
+        // AI_VW_Golf_2 left the body drawn with its reflection mask as the transparency: a see-through car.)
+        auto load_or_defer = [&](std::uint32_t slot, const std::filesystem::path& path) -> bool {
+            if (load_into_slot(slot, path)) return true;
+            white_into(slot);
+            if (!needs_tex_upload) {
+                d.late_textures.push_back({slot, path});
+                return true;
+            }
+            return false;
+        };
+        if (pending.envmap_path)
+            load_or_defer(base_slot + 1, *pending.envmap_path);
+        else
+            white_into(base_slot + 1);
 
         // Night map at slot+2 (t4): only real when the load succeeds; the shader gates it by flag bit 4.
         batch.has_nightmap = false;
@@ -911,8 +924,11 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
                 white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         batch.has_transmap = false;
         if (pending.transmap_path) {
-            batch.has_transmap = load_into_slot(base_slot + 3, *pending.transmap_path);
-            if (!batch.has_transmap) omsi::log::warn("transmap unreadable: " + pending.transmap_path->string());
+            // (really unreadable: white = opaque, as Omsi.exe samples a texture stage whose file failed -
+            //  not the main texture's alpha, which is only the reflection mask here)
+            if (!load_or_defer(base_slot + 3, *pending.transmap_path))
+                omsi::log::warn("transmap unreadable (drawn opaque): " + pending.transmap_path->string());
+            batch.has_transmap = true;
         }
         batch.srv_gpu = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, base_slot);
         batch.has_texture = true;

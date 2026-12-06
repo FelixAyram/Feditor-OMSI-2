@@ -1942,21 +1942,18 @@
             }
         };
         if (o3d_pick.file) {
+            // the editor's own picker (Explorer's open dialog froze the editor like the save ones did)
             o3d_pick.file = false;
-            OPENFILENAMEW ofn{};
-            wchar_t file[MAX_PATH]{};
-            std::wstring init_dir = (cfg.omsi_root / "Sceneryobjects").wstring();
-            ofn.lStructSize = sizeof(ofn);
-            ofn.hwndOwner = glfw_hwnd;
-            ofn.lpstrFilter = L"OMSI mesh (*.o3d)\0*.o3d\0";
-            ofn.lpstrFile = file;
-            ofn.nMaxFile = MAX_PATH;
-            ofn.lpstrInitialDir = init_dir.c_str();
-            ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-            if (GetOpenFileNameW(&ofn)) {
-                o3d_pick.active = false;
-                enter_o3d_edit(std::filesystem::path(file), nullptr);
-            }
+            const auto root = cfg.omsi_root.empty() ? cfg.global.root : cfg.omsi_root;
+            folder_picker.request_file(omsi::ui::i18n::tr_lit("Abrir .o3d para editar"), root / "Sceneryobjects",
+                                       save_places(), {L".o3d"},
+                                       [&](const std::filesystem::path& f) { o3d_pick.from_file = f; });
+        }
+        if (!o3d_pick.from_file.empty()) {
+            const auto f = o3d_pick.from_file;
+            o3d_pick.from_file.clear();
+            o3d_pick.active = false;
+            enter_o3d_edit(f, nullptr);
         }
         if (o3d_pick.accept) {
             o3d_pick.accept = false;
@@ -2342,19 +2339,16 @@
             if (pack.empty()) {
                 panel.set_status(omsi::ui::i18n::tr_lit("Bake: no hay SLI en el grupo"));
             } else {
-                const auto bake_root = (cfg.omsi_root.empty() ? cfg.global.root : cfg.omsi_root) /
-                                       "Sceneryobjects" / "f4_bake";
-                // where to save: the folder picker (the .sco, model\ and texture\ go into the folder picked)
+                // where to save: the folder picker (the .sco, model\ and texture\ go into the folder picked);
+                // the bake runs when a folder is chosen, with the splines grouped now
                 std::filesystem::path start = bake_last_save_dir;
                 if (start.empty()) start = (cfg.omsi_root.empty() ? cfg.global.root : cfg.omsi_root) / "Sceneryobjects";
-                HWND owner0 = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
-                const auto picked =
-                    ui::pick_save_folder(owner0, omsi::ui::i18n::tr_litw(L"Guardar el .sco de las SLI en..."), start);
+                folder_picker.request(
+                    omsi::ui::i18n::tr_lit("Guardar el .sco de las SLI en..."), start, save_places(),
+                    [&, pack](const std::filesystem::path& out_dir) {
                 const std::string stem = editor::sli_bake_folder_name(pack.front().id);
-                const auto out_dir = picked ? *picked : editor::unique_sli_bake_dir(bake_root, stem);
-                if (picked) bake_last_save_dir = *picked;
-                const auto baked = picked ? editor::bake_splines_to_sco(pack, cfg.omsi_root, out_dir, stem)
-                                          : editor::SliBakeResult{{}, {}, 0.f, 0.f, 0.f, 0, 0, omsi::ui::i18n::tr_lit("cancelado")};
+                bake_last_save_dir = out_dir;
+                const auto baked = editor::bake_splines_to_sco(pack, cfg.omsi_root, out_dir, stem);
                 if (!baked.error.empty()) {
                     panel.set_status(omsi::ui::i18n::tr_lit("Bake error: ") + baked.error);
                     log::warn("sli bake " + baked.error);
@@ -2369,6 +2363,8 @@
                     panel.set_status("Bake OK " + baked.sco_path.string() + omsi::ui::i18n::tr_lit(" (queda en OMSI, no en el mapa)"));
                     log::info("sli bake sco=" + baked.sco_path.string() + " o3d=" + baked.o3d_path.string());
                 }
+                    },
+                    [&]() { panel.set_status(omsi::ui::i18n::tr_lit("Bake: cancelado")); });
             }
         }
         if (ev.sli_bake_replace && sli_bake_ready && !sli_bake_sco.empty()) {

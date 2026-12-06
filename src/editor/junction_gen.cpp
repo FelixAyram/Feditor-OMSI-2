@@ -78,8 +78,35 @@ struct Arm {
     int mat_road = -1, mat_side = -1;
     float road_su = 0.25f, road_sv = 0.1f, side_su = 0.5f, side_sv = 0.5f;
 
-    float zat(float u, float h) const { return spline::evaluate_spline(*sp, along, u * k, h).z; }
-    V2 xy(float u) const { return E + r * u; }
+    float skew = 0.f; // mitre of the spline's end at the junction (the end edge is slanted like the spline's mesh)
+    // the carriageway's top surface across the mouth (u, z above the spline axis), from the profile: follows a
+    // crowned / cambered road ("panza") instead of one flat height
+    std::vector<std::pair<float, float>> surf;
+
+    float along_at(float u) const {
+        const float lat = u * k;
+        return along + skew * (sp->mirror ? -lat : lat);
+    }
+    float surf_z(float u) const {
+        if (surf.empty()) return zr;
+        if (u <= surf.front().first) return surf.front().second;
+        if (u >= surf.back().first) return surf.back().second;
+        for (std::size_t i = 1; i < surf.size(); ++i)
+            if (u <= surf[i].first) {
+                const float du = surf[i].first - surf[i - 1].first;
+                const float t = du > 1e-5f ? (u - surf[i - 1].first) / du : 0.f;
+                return surf[i - 1].second + (surf[i].second - surf[i - 1].second) * t;
+            }
+        return surf.back().second;
+    }
+    float zat(float u, float h) const { return spline::evaluate_spline(*sp, along_at(u), u * k, h).z; }
+    // the road surface height of the spline at u across the mouth (what its mesh shows there)
+    float zsurf(float u) const { return zat(u, surf_z(u)); }
+    V2 xy(float u) const {
+        if (skew == 0.f) return E + r * u;
+        const auto s = spline::evaluate_spline(*sp, along_at(u), u * k, 0.f);
+        return {s.x, s.y};
+    }
 };
 
 struct Corner {
@@ -293,6 +320,7 @@ std::vector<JunctionPath> biarc(const Pose& a, const Pose& b, int typ, float wid
 bool build_arm(Arm& a) {
     const auto& sp = *a.sp;
     a.along = a.at_start ? 0.f : sp.length;
+    a.skew = (std::clamp)(a.at_start ? sp.skew_start : sp.skew_end, -32.f, 32.f);
     const auto s = spline::evaluate_spline(sp, a.along, 0.f, 0.f);
     const V2 sd = dir_of(s.heading_rad);
     a.d = a.at_start ? sd : sd * -1.f;
@@ -380,12 +408,39 @@ bool build_arm(Arm& a) {
     for (const auto& p : pts)
         if (p.u >= cmin - 0.05f && p.u <= cmax + 0.05f) a.zr = (std::min)(a.zr, p.z);
     if (a.zr > 1e8f) a.zr = 0.f;
-    const float thr = a.zr + 0.06f;
+    // carriageway surface: the profile strips lying over the lanes that are not steep (kerb faces are);
+    // a crowned / cambered road keeps its shape instead of being read as "raised" (no road, no texture)
+    auto road_strip = [&](const Strip& st) {
+        const float ov = (std::min)(st.u1, cmax) - (std::max)(st.u0, cmin);
+        const float w = st.u1 - st.u0;
+        return w > 0.05f && ov > (std::min)(0.3f, 0.5f * w) && (st.zmax - st.zmin) < 0.25f * w + 0.05f;
+    };
+    {
+        std::vector<std::pair<float, float>> sv;
+        std::size_t si = 0;
+        for (const auto& prof : def.profiles) {
+            if (prof.size() < 2) continue;
+            const Strip& st = strips[si++];
+            if (!road_strip(st)) continue;
+            for (const auto& pp : prof) sv.push_back({pp.x * a.k, pp.z});
+        }
+        std::sort(sv.begin(), sv.end());
+        // one height per u: the top one (a strip edge shared by two strips appears twice)
+        for (const auto& q : sv) {
+            if (!a.surf.empty() && std::fabs(q.first - a.surf.back().first) < 0.01f)
+                a.surf.back().second = (std::max)(a.surf.back().second, q.second);
+            else
+                a.surf.push_back(q);
+        }
+    }
+    const float edge_zr = a.surf_z(cmax), edge_zl = a.surf_z(cmin);
+    const float thr_r = edge_zr + 0.06f, thr_l = edge_zl + 0.06f;
+    const float thr = (std::min)(thr_l, thr_r);
     std::sort(pts.begin(), pts.end(), [](const PP& x, const PP& y) { return x.u < y.u || (x.u == y.u && x.z < y.z); });
     a.road_r = cmax;
     for (const auto& p : pts) {
         if (p.u < cmax - 0.05f) continue;
-        if (p.z <= thr) a.road_r = (std::max)(a.road_r, p.u);
+        if (p.z <= thr_r && p.z >= edge_zr - 0.3f) a.road_r = (std::max)(a.road_r, p.u);
         else break;
     }
     std::vector<PP> rev = pts;
@@ -393,24 +448,23 @@ bool build_arm(Arm& a) {
     a.road_l = cmin;
     for (const auto& p : rev) {
         if (p.u > cmin + 0.05f) continue;
-        if (p.z <= thr) a.road_l = (std::min)(a.road_l, p.u);
+        if (p.z <= thr_l && p.z >= edge_zl - 0.3f) a.road_l = (std::min)(a.road_l, p.u);
         else break;
     }
     a.side_r = a.road_r;
     a.side_l = a.road_l;
     float top_r = -1e9f, top_l = -1e9f;
     for (const auto& p : pts) {
-        if (p.z <= thr) continue;
-        if (p.u > a.road_r + 0.02f) {
+        if (p.u > a.road_r + 0.02f && p.z > thr_r) {
             a.side_r = (std::max)(a.side_r, p.u);
             top_r = (std::max)(top_r, p.z);
-        } else if (p.u < a.road_l - 0.02f) {
+        } else if (p.u < a.road_l - 0.02f && p.z > thr_l) {
             a.side_l = (std::min)(a.side_l, p.u);
-            top_l = (std::min)(1e9f, (std::max)(top_l, p.z));
+            top_l = (std::max)(top_l, p.z);
         }
     }
-    a.kerb_r = top_r > -1e8f ? (std::clamp)(top_r - a.zr, 0.f, 0.35f) : 0.f;
-    a.kerb_l = top_l > -1e8f ? (std::clamp)(top_l - a.zr, 0.f, 0.35f) : 0.f;
+    a.kerb_r = top_r > -1e8f ? (std::clamp)(top_r - a.surf_z(a.road_r), 0.f, 0.35f) : 0.f;
+    a.kerb_l = top_l > -1e8f ? (std::clamp)(top_l - a.surf_z(a.road_l), 0.f, 0.35f) : 0.f;
     // textures: the asphalt strip under the first car lane, the widest raised flat strip for the sidewalks
     float lane_u = 0.5f * (cmin + cmax);
     for (const auto& ln : a.lanes)
@@ -420,7 +474,7 @@ bool build_arm(Arm& a) {
         }
     float best_road = 1e9f, best_side = 0.f;
     for (const auto& st : strips) {
-        if (st.zmax <= thr && st.u1 - st.u0 > 0.3f) {
+        if (road_strip(st) && st.u1 - st.u0 > 0.3f) {
             const float dist = (lane_u >= st.u0 && lane_u <= st.u1) ? 0.f
                                                                       : (std::min)(std::fabs(lane_u - st.u0), std::fabs(lane_u - st.u1));
             if (dist < best_road) {
@@ -627,7 +681,7 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
             const float dd = vlen(p - q);
             const float w = 1.f / (dd * dd + 1e-4f);
             wsum += w;
-            zsum += w * a.zat(u, a.zr);
+            zsum += w * a.zsurf(u);
         }
         return wsum > 0.f ? zsum / wsum : 0.f;
     };
@@ -717,7 +771,7 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
         bnd.swap(fine);
     }
     float zsum = 0.f;
-    for (const auto& a : arms) zsum += a.zat(0.5f * (a.road_l + a.road_r), a.zr);
+    for (const auto& a : arms) zsum += a.zsurf(0.5f * (a.road_l + a.road_r));
     const float zc = zsum / static_cast<float>(n);
     res.cx = C.x;
     res.cy = C.y;

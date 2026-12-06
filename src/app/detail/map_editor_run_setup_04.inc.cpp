@@ -934,5 +934,14 @@
             }
         }
     };
+    // "where to save" (bake .sco, SLI bake, junction): the editor's own folder picker, drawn in draw_extra_ui
+    ui::FolderPicker folder_picker;
+    auto save_places = [&]() {
+        const auto root = cfg.omsi_root.empty() ? cfg.global.root : cfg.omsi_root;
+        return std::vector<ui::FolderPicker::Place>{{"Sceneryobjects", root / "Sceneryobjects"},
+                                                    {"Splines", root / "Splines"},
+                                                    {"f4_bake", root / "Sceneryobjects" / "f4_bake"},
+                                                    {"OMSI 2", root}};
+    };
 #include "modules/mod_mesh_sco.inc.cpp"
 #include "modules/mod_junction.inc.cpp"

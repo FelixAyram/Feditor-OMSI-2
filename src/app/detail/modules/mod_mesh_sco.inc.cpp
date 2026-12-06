@@ -108,7 +108,7 @@
         bool last_event_sel = false;
         bool dirty = false;
         float weld_m = 0.02f;
-        bool shortcuts_collapsed = false;
+        bool shortcuts_collapsed = true;
         std::filesystem::path session_bake_dir;
         MeshSnap enter_snap;
         std::size_t preview_chunk = static_cast<std::size_t>(-1);
@@ -1258,7 +1258,7 @@
             upload_batch(mesh_edit.edge_overlay_chunk, ev, ei, {});
             if (mesh_edit.edge_overlay_chunk != static_cast<std::size_t>(-1) && !ev.empty()) {
                 renderer.set_chunk_wireframe(mesh_edit.edge_overlay_chunk, true);
-                renderer.set_chunk_highlight(mesh_edit.edge_overlay_chunk, 1.f, 0.55f, 0.56f, 0.6f);
+                renderer.set_chunk_highlight(mesh_edit.edge_overlay_chunk, 0.6f, 0.62f, 0.66f, 0.7f);
             }
         } else {
             hide_chunk(mesh_edit.edge_overlay_chunk);
@@ -2184,22 +2184,9 @@
     };
 
     std::filesystem::path bake_last_save_dir; // last folder a bake (.o3d / SLI) was saved to
-    auto mesh_bake_sco = [&]() {
+    auto mesh_bake_sco_to = [&](const std::filesystem::path& picked_dir) {
         if (mesh_edit.faces.empty() || view_only) return;
-        // where to save: the folder picker (it opens where the last bake went, else Sceneryobjects)
-        std::filesystem::path picked_dir;
-        {
-            HWND owner0 = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
-            std::filesystem::path start = bake_last_save_dir;
-            if (start.empty()) start = cfg.omsi_root / "Sceneryobjects";
-            const auto picked = ui::pick_save_folder(owner0, omsi::ui::i18n::tr_litw(L"Guardar el .sco / .o3d en..."), start);
-            if (!picked) {
-                panel.set_status(omsi::ui::i18n::tr_lit("Bake .sco: cancelado"));
-                return;
-            }
-            picked_dir = *picked;
-            bake_last_save_dir = picked_dir;
-        }
+        bake_last_save_dir = picked_dir;
         std::string stem = mesh_edit.bake_name;
         while (!stem.empty() && (stem.back() == ' ' || stem.back() == '\t')) stem.pop_back();
         if (stem.empty()) stem = "f4_mesh";
@@ -2240,7 +2227,7 @@
         std::filesystem::create_directories(dir / "texture", ec);
         const auto o3d_path = dir / "model" / (stem + ".o3d");
         const auto sco_path = dir / (stem + ".sco");
-        HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
+        HWND owner = glfwGetWin32Window(window);
         if (std::filesystem::exists(o3d_path, ec) || std::filesystem::exists(sco_path, ec)) {
             const int ans = MessageBoxW(owner, omsi::ui::i18n::tr_litw(L"El .sco/.o3d ya existe. ¿Sobrescribir?"), L"Bake .sco",
                                         MB_YESNO | MB_ICONWARNING);
@@ -2396,6 +2383,16 @@
         mesh_edit.env_obj.clear();
         mesh_edit.env_spl.clear();
         panel.set_status("Bake .sco " + sco_path.filename().string());
+    };
+    // where to save: the folder picker (it opens where the last bake went, else Sceneryobjects)
+    auto mesh_bake_sco = [&]() {
+        if (mesh_edit.faces.empty() || view_only) return;
+        std::filesystem::path start = bake_last_save_dir;
+        if (start.empty()) start = cfg.omsi_root / "Sceneryobjects";
+        folder_picker.request(
+            omsi::ui::i18n::tr_lit("Guardar el .sco / .o3d en..."), start, save_places(),
+            [&](const std::filesystem::path& dir) { mesh_bake_sco_to(dir); },
+            [&]() { panel.set_status(omsi::ui::i18n::tr_lit("Bake .sco: cancelado")); });
     };
 
     // Edit mesh .o3d: load into the bake editor at the camera target, weld by position (1 mm grid),
@@ -2677,8 +2674,63 @@
         if (std::filesystem::exists(path, ec))
             std::filesystem::copy_file(path, bak, std::filesystem::copy_options::overwrite_existing, ec);
         o3d::invalidate_mapped_cache(path);
-        if (MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) {
+        // the scene keeps the .o3d mapped: a plain replace fails then. A POSIX rename replaces the name anyway
+        // (the scene's view keeps the old bytes until the objects are rebuilt below)
+        const auto replace_over_open = [](const std::filesystem::path& from, const std::filesystem::path& to) -> bool {
+            if (MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) return true;
+            std::error_code aec;
+            const std::wstring dst = std::filesystem::absolute(to, aec).wstring();
+            HANDLE h = CreateFileW(from.c_str(), DELETE | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                   nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (h == INVALID_HANDLE_VALUE) return false;
+            std::vector<unsigned char> buf(sizeof(FILE_RENAME_INFO) + (dst.size() + 1) * sizeof(wchar_t), 0);
+            auto* ri = reinterpret_cast<FILE_RENAME_INFO*>(buf.data());
+            const DWORD flags = 0x1u | 0x2u; // FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS
+            std::memcpy(buf.data(), &flags, sizeof(flags));
+            ri->RootDirectory = nullptr;
+            ri->FileNameLength = static_cast<DWORD>(dst.size() * sizeof(wchar_t));
+            std::memcpy(ri->FileName, dst.c_str(), ri->FileNameLength);
+            const BOOL ok = SetFileInformationByHandle(h, static_cast<FILE_INFO_BY_HANDLE_CLASS>(22) /*FileRenameInfoEx*/, ri,
+                                                       static_cast<DWORD>(buf.size()));
+            CloseHandle(h);
+            return ok != FALSE;
+        };
+        if (replace_over_open(tmp, path)) {
             mesh_edit.dirty = false;
+            o3d::invalidate_mapped_cache(path);
+            o3d::prepared_vertex_cache().erase(path);
+            {
+                // the GPU copies other instances clone from: built again from the new file
+                const auto pk = o3d_path_key(path);
+                for (auto it = o3d_gpu_proto.begin(); it != o3d_gpu_proto.end();) {
+                    if (it->first.compare(0, pk.size(), pk) == 0 && (it->first.size() == pk.size() || it->first[pk.size()] == '|'))
+                        it = o3d_gpu_proto.erase(it);
+                    else
+                        ++it;
+                }
+            }
+            // every placed object drawing this .o3d gets the new model now (the one being edited stays hidden
+            // until the editor is left)
+            std::vector<std::int32_t> respawn;
+            for (const auto& o : edit_objects) {
+                const auto* sc = cached_sco(o.sco_path);
+                if (!sc) continue;
+                for (const auto& mr : sc->meshes)
+                    if (mr.is_o3d && o3d_path_key(mr.mesh_file) == o3d_path_key(path)) {
+                        respawn.push_back(o.id);
+                        break;
+                    }
+            }
+            for (const auto oid : respawn)
+                for (auto& o : edit_objects)
+                    if (o.id == oid) {
+                        spawn_editor_object_gpu(o);
+                        if (oid == mesh_edit.o3d_obj_id || panel.imgui_state().hidden_object_ids.count(oid))
+                            for (auto& sp : scene_places)
+                                if (sp.alive && sp.object_id == oid) renderer.set_chunk_visible(sp.chunk, false);
+                        break;
+                    }
+            log::info("o3d edit saved " + path.string() + " respawned=" + std::to_string(respawn.size()));
             panel.set_status(omsi::ui::i18n::tr_lit("Guardado ") + path.filename().string() + "  (backup " + bak.filename().string() + ")");
         } else {
             panel.set_status(omsi::ui::i18n::tr_lit("Guardar .o3d: archivo en uso por la escena — quedo como ") + tmp.filename().string() +
@@ -7876,6 +7928,12 @@
         mesh_edit.uv_g = false;
         mesh_edit.uv_editor_open = false;
         if (!mesh_edit.dirty) {
+            // an .o3d edit (saved or untouched): its buffer is not a bake to come back to. Kept, it stayed in the
+            // map as a frozen copy beside the object, which showed its old model again
+            if (!mesh_edit.o3d_edit_path.empty()) {
+                mesh_clear_buffer();
+                mesh_edit.o3d_edit_path.clear();
+            }
             edit_mode = EditMode::None;
             return true;
         }
@@ -7886,6 +7944,7 @@
             L"Bake mesh", MB_YESNOCANCEL | MB_ICONQUESTION);
         if (ans == IDCANCEL || ans == IDYES) return false;
         mesh_clear_buffer();
+        mesh_edit.o3d_edit_path.clear();
         edit_mode = EditMode::None;
         return true;
     };
@@ -7909,11 +7968,15 @@
         const float ox = vp ? vp->Pos.x : 0.f;
         const float oy = vp ? vp->Pos.y : 0.f;
         auto sp = [&](float sx, float sy) { return ImVec2(sx + ox, sy + oy); };
-        const ImU32 col_idle = IM_COL32(70, 78, 88, 200);
-        const ImU32 col_src = IM_COL32(140, 175, 220, 200);
+        const ImU32 col_idle = IM_COL32(70, 78, 88, 170);
+        const ImU32 col_src = IM_COL32(140, 175, 220, 140);
         const ImU32 col_sel = IM_COL32(255, 122, 10, 255);
-        const ImU32 col_hov = IM_COL32(255, 180, 80, 255);
-        const ImU32 col_face_hov_ln = IM_COL32(255, 200, 70, 230);
+        // hover: bright yellow with a dark halo, drawn after everything else so the wireframe never covers it
+        // and it does not read like the (orange) selection
+        const ImU32 col_hov = IM_COL32(255, 238, 60, 255);
+        std::vector<std::array<ImVec2, 2>> hov_lines;
+        std::vector<std::pair<ImVec2, float>> hov_dots;
+        std::vector<std::array<ImVec2, 3>> hov_tris;
         auto draw_face_edges = [&](const MeshVert& a, const MeshVert& b, const MeshVert& c, ImU32 line, float thick) {
             float sax, say, sbx, sby, scx, scy;
             if (!world_to_screen(a.x, a.y, a.z, 0, 0, fw, fh, wvp, sax, say)) return;
@@ -7922,6 +7985,13 @@
             dl->AddLine(sp(sax, say), sp(sbx, sby), line, thick);
             dl->AddLine(sp(sbx, sby), sp(scx, scy), line, thick);
             dl->AddLine(sp(scx, scy), sp(sax, say), line, thick);
+        };
+        auto hov_face = [&](const MeshVert& a, const MeshVert& b, const MeshVert& c) {
+            float sax, say, sbx, sby, scx, scy;
+            if (!world_to_screen(a.x, a.y, a.z, 0, 0, fw, fh, wvp, sax, say)) return;
+            if (!world_to_screen(b.x, b.y, b.z, 0, 0, fw, fh, wvp, sbx, sby)) return;
+            if (!world_to_screen(c.x, c.y, c.z, 0, 0, fw, fh, wvp, scx, scy)) return;
+            hov_tris.push_back({sp(sax, say), sp(sbx, sby), sp(scx, scy)});
         };
         for (int fi : mesh_edit.sel_faces) {
             if (fi < 0 || static_cast<std::size_t>(fi) >= mesh_edit.faces.size()) continue;
@@ -7961,9 +8031,8 @@
                 static_cast<std::size_t>(f.i0) < mesh_edit.verts.size() &&
                 static_cast<std::size_t>(f.i1) < mesh_edit.verts.size() &&
                 static_cast<std::size_t>(f.i2) < mesh_edit.verts.size())
-                draw_face_edges(mesh_edit.verts[static_cast<std::size_t>(f.i0)],
-                                mesh_edit.verts[static_cast<std::size_t>(f.i1)],
-                                mesh_edit.verts[static_cast<std::size_t>(f.i2)], col_face_hov_ln, 2.6f);
+                hov_face(mesh_edit.verts[static_cast<std::size_t>(f.i0)], mesh_edit.verts[static_cast<std::size_t>(f.i1)],
+                         mesh_edit.verts[static_cast<std::size_t>(f.i2)]);
         }
         if (mesh_edit.src_hover_f >= 0 &&
             static_cast<std::size_t>(mesh_edit.src_hover_f) < mesh_edit.src_tris.size()) {
@@ -7972,9 +8041,9 @@
                 static_cast<std::size_t>(f.i0) < mesh_edit.src_verts.size() &&
                 static_cast<std::size_t>(f.i1) < mesh_edit.src_verts.size() &&
                 static_cast<std::size_t>(f.i2) < mesh_edit.src_verts.size())
-                draw_face_edges(mesh_edit.src_verts[static_cast<std::size_t>(f.i0)],
-                                mesh_edit.src_verts[static_cast<std::size_t>(f.i1)],
-                                mesh_edit.src_verts[static_cast<std::size_t>(f.i2)], col_face_hov_ln, 2.6f);
+                hov_face(mesh_edit.src_verts[static_cast<std::size_t>(f.i0)],
+                         mesh_edit.src_verts[static_cast<std::size_t>(f.i1)],
+                         mesh_edit.src_verts[static_cast<std::size_t>(f.i2)]);
         }
         const float near2 = 80.f * 80.f;
         auto src_near = [&](float sx, float sy) {
@@ -8040,7 +8109,8 @@
                 const bool vis_b = nb && !elem_occluded(b.x, b.y, b.z, sbx, sby);
                 if (!vis_a && !vis_b) continue;
             }
-            dl->AddLine(sp(sax, say), sp(sbx, sby), hov ? col_hov : col_src, hov ? 3.6f : 1.6f);
+            if (hov) hov_lines.push_back({sp(sax, say), sp(sbx, sby)});
+            else dl->AddLine(sp(sax, say), sp(sbx, sby), col_src, 1.3f);
         }
         for (int i = 0; i < static_cast<int>(mesh_edit.src_verts.size()); ++i) {
             const auto& v = mesh_edit.src_verts[static_cast<std::size_t>(i)];
@@ -8050,8 +8120,8 @@
             if (!world_to_screen(v.x, v.y, v.z, 0, 0, fw, fh, wvp, sx, sy)) continue;
             if (!hov && !src_near(sx, sy)) continue;
             if (!hov && elem_occluded(v.x, v.y, v.z, sx, sy)) continue;
-            const float r = hov ? 7.f : 4.5f;
-            dl->AddCircleFilled(sp(sx, sy), r, hov ? col_hov : col_src);
+            if (hov) hov_dots.push_back({sp(sx, sy), 7.f});
+            else dl->AddCircleFilled(sp(sx, sy), 4.f, col_src);
         }
         for (int i = 0; i < static_cast<int>(mesh_edit.edges.size()); ++i) {
             const auto& e = mesh_edit.edges[static_cast<std::size_t>(i)];
@@ -8074,9 +8144,11 @@
                 continue;
             }
             if (elem_occluded(a.x, a.y, a.z, sax, say) && elem_occluded(b.x, b.y, b.z, sbx, sby)) continue;
-            const ImU32 col = sel ? col_sel : (hov ? col_hov : col_idle);
-            const float thick = (sel || hov) ? 4.f : 2.2f;
-            dl->AddLine(sp(sax, say), sp(sbx, sby), col, thick);
+            if (hov) {
+                hov_lines.push_back({sp(sax, say), sp(sbx, sby)});
+                if (!sel) continue;
+            }
+            dl->AddLine(sp(sax, say), sp(sbx, sby), sel ? col_sel : col_idle, sel ? 4.f : 1.6f);
         }
         if (mesh_edit.sel_verts.size() == 2) {
             auto it = mesh_edit.sel_verts.begin();
@@ -8101,10 +8173,27 @@
             if (!world_to_screen(v.x, v.y, v.z, 0, 0, fw, fh, wvp, sx, sy)) continue;
             if (!sel && !hov && !src_near(sx, sy)) continue;
             if (elem_occluded(v.x, v.y, v.z, sx, sy)) continue;
-            const ImU32 col = sel ? col_sel : (hov ? col_hov : col_idle);
-            const float r = (sel || hov) ? 8.f : 6.f;
-            dl->AddCircleFilled(sp(sx, sy), r, col);
+            if (hov) hov_dots.push_back({sp(sx, sy), 8.f});
+            if (hov && !sel) continue;
+            const float r = sel ? 8.f : 5.f;
+            dl->AddCircleFilled(sp(sx, sy), r, sel ? col_sel : col_idle);
             dl->AddCircle(sp(sx, sy), r + 1.4f, IM_COL32(0, 0, 0, 200), 14, 1.4f);
+        }
+        // hover on top of everything: dark halo, then the yellow line / dot / face outline
+        {
+            const ImU32 halo = IM_COL32(0, 0, 0, 210);
+            auto tri_lines = [&](const std::array<ImVec2, 3>& t, ImU32 c, float th) {
+                for (std::size_t k = 0; k < 3; ++k) dl->AddLine(t[k], t[(k + 1) % 3], c, th);
+            };
+            for (const auto& t : hov_tris) dl->AddTriangleFilled(t[0], t[1], t[2], IM_COL32(255, 238, 60, 38));
+            for (const auto& t : hov_tris) tri_lines(t, halo, 6.f);
+            for (const auto& l : hov_lines) dl->AddLine(l[0], l[1], halo, 7.5f);
+            for (const auto& t : hov_tris) tri_lines(t, col_hov, 2.8f);
+            for (const auto& l : hov_lines) dl->AddLine(l[0], l[1], col_hov, 4.f);
+            for (const auto& d : hov_dots) {
+                dl->AddCircleFilled(d.first, d.second + 2.f, halo);
+                dl->AddCircleFilled(d.first, d.second, col_hov);
+            }
         }
         // Ctrl held: the path the next Ctrl+click selects (preview, before the click)
         if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 &&
@@ -10081,7 +10170,14 @@
                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Separar"), ImVec2(wg4, 0.f))) mesh_split_sel();
                 tip(omsi::ui::i18n::tr_lit("Y: separar la seleccion"));
                 ImGui::SameLine();
-                const bool can_face = mesh_edit.sel_verts.size() >= 3 || mesh_edit.sel_edges.size() >= 2;
+                // the selection may still be on the source (a spline / object not in the mesh yet): it counts too,
+                // mesh_bake_face() brings it into the mesh first
+                std::size_t src_v = 0, src_e = 0;
+                for (const auto& it : mesh_edit.src_sel) {
+                    if (it.kind == 0) ++src_v;
+                    else if (it.kind == 1) ++src_e;
+                }
+                const bool can_face = mesh_edit.sel_verts.size() + src_v >= 3 || mesh_edit.sel_edges.size() + src_e >= 2;
                 if (!can_face) ImGui::BeginDisabled();
                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Hacer cara"), ImVec2(wg4, 0.f))) mesh_bake_face();
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("F: hace la cara con lo seleccionado (n-gon triangulado)"));
@@ -10315,20 +10411,28 @@
                 } else {
                     ImGui::TextDisabled(omsi::ui::i18n::tr_lit("sin texturas"));
                 }
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Agregar textura…"))) mesh_tex_browse();
-                ImGui::SameLine();
-                ImGui::TextDisabled(omsi::ui::i18n::tr_lit("(Pick .sco/.sli: en el slot, junto a Buscar...)"));
-                ImGui::SameLine();
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Reload"))) {
+                // UV Editor / add texture / reload on their own row (the UV Editor button used to sit after a long
+                // hint on the same line and ended up past the panel's right edge, out of sight)
+                const float w3t = bw(3); // (before any SameLine: bw() measures what is left of the row)
+                {
+                    const bool uv_on = mesh_edit.uv_editor_open;
+                    if (uv_on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+                    if (ImGui::Button(uv_on ? omsi::ui::i18n::tr_lit("Cerrar UV") : omsi::ui::i18n::tr_lit("UV Editor"), ImVec2(w3t, 0.f)))
+                        mesh_edit.uv_editor_open = !mesh_edit.uv_editor_open;
+                    if (uv_on) ImGui::PopStyleColor();
+                    ImGui::SameLine();
+                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Agregar textura…"), ImVec2(w3t, 0.f))) mesh_tex_browse();
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", omsi::ui::i18n::tr_lit("(Pick .sco/.sli: en el slot, junto a Buscar...)"));
+                    ImGui::SameLine();
+                }
+                if (ImGui::Button(omsi::ui::i18n::tr_lit("Reload"), ImVec2(w3t, 0.f))) {
                     for (int m = 0; m < static_cast<int>(mesh_edit.tex_list.size()); ++m)
                         renderer.invalidate_texture_path(mesh_tex_path_at(m));
                     mesh_edit.force_tex = true;
                     mesh_edit.uv_srv_ok = false;
                     mesh_refresh_preview();
                 }
-                ImGui::SameLine();
-                if (ImGui::Button(mesh_edit.uv_editor_open ? omsi::ui::i18n::tr_lit("Cerrar UV") : omsi::ui::i18n::tr_lit("UV Editor")))
-                    mesh_edit.uv_editor_open = !mesh_edit.uv_editor_open;
                 if (!has_faces) ImGui::BeginDisabled();
                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Izq"))) {
                     mesh_uv_nudge(-0.05f, 0.f);
@@ -10717,10 +10821,11 @@
                 ImGui::End();
             }
             {
-                const ImGuiViewport* vp2 = ImGui::GetMainViewport();
-                const float h = mesh_edit.shortcuts_collapsed ? 32.f : 168.f;
-                ImGui::SetNextWindowPos(ImVec2(vp2->WorkPos.x + 12.f, vp2->WorkPos.y + 48.f), ImGuiCond_Always);
-                ImGui::SetNextWindowSize(ImVec2(280.f, h), ImGuiCond_Always);
+                // docked with the other small windows (it used to sit on top of the left panel, hiding Undo/Redo
+                // and the Vertices/Edges/Faces buttons); starts collapsed
+                const float h = mesh_edit.shortcuts_collapsed ? 32.f : 196.f;
+                ui::float_slot_begin("mesh_shortcuts", 16);
+                ImGui::SetNextWindowSize(ImVec2(300.f, h), ImGuiCond_Always);
                 if (ImGui::Begin(omsi::ui::i18n::tr_lit("Atajos mesh"), nullptr,
                                  ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
                                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav |

@@ -105,7 +105,9 @@ MappedO3D::MappedO3D(std::filesystem::path path) : path_(std::move(path)) {
 #ifdef _WIN32
     // (open + map + parse: parse touches every page, so the page faults - the real disk reads - are in it)
     omsi::disk_stats::Timer disk_t(omsi::disk_stats::O3d, path_);
-    file_handle_ = CreateFileW(path_.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+    // (FILE_SHARE_DELETE: "Edit mesh .o3d" saves over a file the scene has mapped - a POSIX rename replaces the
+    //  name while this view keeps the old bytes. With share-read only, every save was left as <name>.o3d.new.)
+    file_handle_ = CreateFileW(path_.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (file_handle_ == INVALID_HANDLE_VALUE) return;
 

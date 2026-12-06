@@ -1433,7 +1433,20 @@
                 bus_n = 0;
             }
         }
-        camera.update(window);
+        {
+            // In the bus cab (driver / passenger seat) a mouse drag is a head turn: the opposite of the orbit the
+            // camera does. Mirror this frame's turn right here, so the frame drawn now already looks the right way.
+            // (Turned back only on the next bus tick, every dragged frame was drawn a step the wrong way and then
+            //  two steps back: the view shook as long as the middle button was held.)
+            const bool cab_look = bus_drive_active && omsi_bus && (bus_cam_mode == 1 || bus_cam_mode == 3) &&
+                                  !camera.editor_nav;
+            const float th0 = camera.theta, ph0 = camera.phi;
+            camera.update(window);
+            if (cab_look) {
+                camera.theta = th0 - (camera.theta - th0);
+                camera.phi = std::clamp(ph0 - (camera.phi - ph0), 0.1f, 3.14159265f - 0.1f);
+            }
+        }
         // Co-op room (network, remote edits, avatars) + pedestrian mode camera (after the orbit update).
         coop_frame_tick();
         {

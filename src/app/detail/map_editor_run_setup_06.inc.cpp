@@ -163,6 +163,7 @@
         int choice = 0;
         std::int32_t obj_id = -1;
         std::vector<std::filesystem::path> meshes;
+        std::filesystem::path from_file; // picked in the folder picker: opened on the next frame
     };
     O3dEditPick o3d_pick;
     auto o3d_pick_meshes_of = [&](const map::MapObjectInst& o) {
@@ -232,6 +233,7 @@
         draw_missing_asset_labels();
         draw_map_pack_dialog();
         draw_coop_ui();
+        folder_picker.draw();
     };
     if (imgui_overlay.active()) {
         // Panel thumbnails -> ImGui SRV slots (LRU, never evicts one drawn in the last 3 frames: GPU may
