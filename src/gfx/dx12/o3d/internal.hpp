@@ -663,6 +663,14 @@ float4 RelPull(float4 clip, float share, float fixedm) {
 //   distance): wherever one surface is really higher, even by a centimetre, it wins - the true geometry. Only where things are drawn moves - heights, picking and shadows keep the
 //   true positions - so nothing changes with the viewing angle or distance.
 VSOut vs_surface(VSIn vin, uint iid : SV_InstanceID) { return vs_core(vin, iid, 0.002); }
+// [useTextTexture] text over its board: pulled towards the eye along the line of sight (4 mm + 0.04 % of the
+// distance), not lifted in world Z - on an upright sign a vertical lift stays in the board's plane, the two
+// fought and the letters came out dotted
+VSOut vs_text(VSIn vin, uint iid : SV_InstanceID) {
+    VSOut o = vs_core(vin, iid, 0.0);
+    o.pos = RelPull(o.pos, 0.0004, 0.004);
+    return o;
+}
 VSOut vs_terrain_under(VSIn vin, uint iid : SV_InstanceID) { return vs_core(vin, iid, -0.40); }
 VSOut vs_terrain(VSIn vin, uint iid : SV_InstanceID) { return vs_core(vin, iid, -0.002); }
 VSOut vs_spline(VSIn vin, uint iid : SV_InstanceID) { return vs_core(vin, iid, 0.0); }
@@ -1438,6 +1446,7 @@ struct HelloO3dRenderer::Impl {
     ComPtr<ID3D12PipelineState> pipeline_state_alpha_nozwrite_cull;
     ComPtr<ID3D12PipelineState> pipeline_state_surface_bias_cull;
     ComPtr<ID3D12PipelineState> pipeline_state_ghost_surface_cull;
+    ComPtr<ID3D12PipelineState> pipeline_state_text_cull; // text textures over their board (vs_text)
     // translucent remainder of a [matl_alpha] 2 road: blended, no depth write, the road's own vertex shader
     // and culling (its opaque core was drawn with depth by the spline PSO - see draw.cpp ground_core_pass)
     ComPtr<ID3D12PipelineState> pipeline_state_ghost_spline;

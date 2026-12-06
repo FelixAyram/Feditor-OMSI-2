@@ -113,9 +113,9 @@ void draw_paths_subtab(EditorSidePanel& panel, PathEditorState& pe) {
     ImGui::TextDisabled("%d%s", count, pe.dirty ? " *" : "");
     if (pe.aa_mode) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.98f, 0.55f, 0.85f, 1.f));
-        ImGui::TextWrapped("%s", !pe.aa_a.valid ? omsi::ui::i18n::tr_lit("AA: 1) clic en el extremo de salida (bolita rosa al pasar el mouse)")
-                                                : omsi::ui::i18n::tr_lit("AA: 2) clic en otro extremo o en el suelo donde termina el path. "
-                                                  "Esc / AA: terminar"));
+        ImGui::TextWrapped("%s", !pe.aa_a.valid ? omsi::ui::i18n::tr_lit("AA: 1) clic en el extremo (inicio o final) de un path para empezar.")
+                                                : omsi::ui::i18n::tr_lit("AA: 2) mové el mouse: el path nuevo se dibuja en amarillo. Clic en el extremo de otro path "
+                                                  "(llega en su direccion y altura) o en el suelo. Clic der.: empezar de nuevo. Esc / AA: terminar."));
         ImGui::PopStyleColor();
     }
 

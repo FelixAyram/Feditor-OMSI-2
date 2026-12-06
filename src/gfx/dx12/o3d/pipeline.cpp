@@ -162,6 +162,7 @@ bool HelloO3dRenderer::create_pipeline() {
     auto vs = compile_shader(kShaderSource, "vs_main", "vs_5_1");
     auto ps = compile_shader(kShaderSource, "ps_main", "ps_5_1");
     auto vs_surface = compile_shader(kShaderSource, "vs_surface", "vs_5_1");
+    auto vs_text = compile_shader(kShaderSource, "vs_text", "vs_5_1");
     auto vs_spline = compile_shader(kShaderSource, "vs_spline", "vs_5_1");
     auto vs_rail = compile_shader(kShaderSource, "vs_rail", "vs_5_1");
     auto vs_vehshadow = compile_shader(kShaderSource, "vs_vehshadow", "vs_5_1");
@@ -277,6 +278,12 @@ bool HelloO3dRenderer::create_pipeline() {
         g.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
         throw_hr(d.device->CreateGraphicsPipelineState(&g, IID_PPV_ARGS(d.pipeline_state_ghost_surface_cull.GetAddressOf())),
                  "CreateGhostSurfaceCullPSO");
+        {
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC gt = g; // (one-sided, blended, no depth write - as the text pass was)
+            gt.VS = {vs_text->GetBufferPointer(), vs_text->GetBufferSize()};
+            throw_hr(d.device->CreateGraphicsPipelineState(&gt, IID_PPV_ARGS(d.pipeline_state_text_cull.GetAddressOf())),
+                     "CreateTextPSO");
+        }
         g.VS = {vs_spline->GetBufferPointer(), vs_spline->GetBufferSize()};
         throw_hr(d.device->CreateGraphicsPipelineState(&g, IID_PPV_ARGS(d.pipeline_state_ghost_spline.GetAddressOf())),
                  "CreateGhostSplinePSO");

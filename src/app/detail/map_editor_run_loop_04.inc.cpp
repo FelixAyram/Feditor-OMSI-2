@@ -365,10 +365,10 @@
                         g_tap = 0;
                     } else if (edit_mode != EditMode::None) {
                         if (edit_mode == EditMode::NewFollow || edit_mode == EditMode::NewGrab) {
-                            // Bake grab translate into baked mesh origin before final remesh.
-                            if (edit_mode == EditMode::NewGrab) {
-                                set_spline_chunk_offset(new_spline_draft.id, 0.f, 0.f);
-                            }
+                            // Bake grab translate into baked mesh origin before final remesh. Both modes move the
+                            // mesh by an offset while placing (NewFollow too): left on after a NewFollow place, the
+                            // remeshed spline was drawn that far again from its (right) origin
+                            set_spline_chunk_offset(new_spline_draft.id, 0.f, 0.f);
                             push_undo("n_place_new_spline");
                             edit_splines.push_back(new_spline_draft);
                             transient_splines.push_back(new_spline_draft);
@@ -1210,7 +1210,11 @@
                             }
                         };
                         bool autofill_click_consumed = false;
-                        if (autofill_path_mode &&
+                        if (sco_path_edit.active && sco_path_edit.aa_mode) {
+                            // the path editor's AA picks in its own overlay (on what is drawn, live): here the click
+                            // is only kept from selecting something else
+                            autofill_click_consumed = true;
+                        } else if (autofill_path_mode &&
                             (ev.tool == ui::EditorTool::Spline || sco_path_edit.aa_mode)) {
                             float wvp_af[16]{};
                             camera.build_world_view_proj(aspect, wvp_af);
@@ -3454,7 +3458,7 @@
             bus_ed_frame();         // Herramientas > Editar bus: 3D marks, light test, the save question
             // ---- AA rail end highlight: the end of the path rail under the mouse lights up (yellow), the picked
             // start A in red, fading along the rail over 0.1 .. 1 m. Only in AA path autofill, never otherwise.
-            if (autofill_path_mode || sco_path_edit.aa_mode) {
+            if (autofill_path_mode && !(sco_path_edit.active && sco_path_edit.aa_mode)) { // (the path editor draws its own, live)
                 float amx = 0.f, amy = 0.f, afw = 1.f, afh = 1.f;
                 input::cursor_to_framebuffer(window, amx, amy, afw, afh);
                 float awvp[16]{};
@@ -4299,7 +4303,7 @@
                                                 node_gz_drive.z = e1.z;
                                                 node_gz_drive.active = true;
                                                 node_gz_drive.start_req = true; // G starts next frame (undo there)
-                                            } else {
+                                            } else if (nd_hover != 2) {
                                                 panel.arm_spline_grad_undo();
                                             }
                                         }
@@ -4319,7 +4323,48 @@
                             if (gio.KeyCtrl) d = std::round(d / 0.5f) * 0.5f;
                         }
                         const bool ending = !alive || !held;
-                        if (s_nd_drive) {
+                        if (s_nd_drag == 2 && !s_nd_drive) {
+                            // Z arrow: as Z in a node G (apply_node_delta_h): the middle node raises the belly through
+                            // the gradients, the end node goes up / down with the next spline's start, the other
+                            // heights stay. Absolute from the drag's start (snapshots), one undo step.
+                            static map::SplineInst s_zs_p{}, s_zs_prev{}, s_zs_next{};
+                            static bool s_zs_hp = false, s_zs_hn = false, s_zs_ok = false;
+                            if (s_nd_first) {
+                                s_zs_ok = false;
+                                if (const auto* sp = find_spline_by_id(s_nd_id)) {
+                                    push_undo("node_z_gizmo");
+                                    s_zs_p = *sp;
+                                    s_zs_hp = s_zs_hn = false;
+                                    if (const auto* pv = sp->prev_id ? find_spline_by_id(sp->prev_id) : nullptr) {
+                                        s_zs_prev = *pv;
+                                        s_zs_hp = true;
+                                    }
+                                    if (const auto* nx = sp->next_id ? find_spline_by_id(sp->next_id) : nullptr) {
+                                        s_zs_next = *nx;
+                                        s_zs_hn = true;
+                                    }
+                                    s_zs_ok = true;
+                                }
+                            }
+                            if (s_zs_ok && alive && (std::fabs(d - s_nd_last) > 1.e-5f || s_nd_first)) {
+                                if (auto* sp = find_spline_by_id(s_zs_p.id)) {
+                                    *sp = s_zs_p;
+                                    map::SplineInst* pv = s_zs_hp ? find_spline_by_id(s_zs_prev.id) : nullptr;
+                                    map::SplineInst* nx = s_zs_hn ? find_spline_by_id(s_zs_next.id) : nullptr;
+                                    if (pv) *pv = s_zs_prev;
+                                    if (nx) *nx = s_zs_next;
+                                    const int kind = s_nd_node == 1 ? 3 : (sp->next_id ? 0 : 2);
+                                    apply_node_delta_h(*sp, kind, d);
+                                    remesh_spline(*sp, true);
+                                    if (pv) remesh_spline(*pv, true);
+                                    if (nx) remesh_spline(*nx, true);
+                                    if (gz_si >= 0 && static_cast<std::size_t>(gz_si) < edit_splines.size())
+                                        update_spline_panel_live(static_cast<std::size_t>(gz_si));
+                                }
+                                s_nd_last = d;
+                            }
+                            s_nd_first = false;
+                        } else if (s_nd_drive) {
                             // the G move follows the point on the arrow's axis; letting go confirms it as a click
                             node_gz_drive.x = s_nd_e0[0] + s_nd_dir[0] * d;
                             node_gz_drive.y = s_nd_e0[1] + s_nd_dir[1] * d;

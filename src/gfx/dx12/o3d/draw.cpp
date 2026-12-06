@@ -1217,7 +1217,9 @@ void HelloO3dRenderer::populate_command_list() {
             } else if (chunk.path_rail && d.pipeline_state_path_rail && !ghost_opacity) {
                 pso = d.pipeline_state_path_rail.Get(); // over the ground, own height (see vs_rail)
             } else if (batch.is_text_texture && d.pipeline_state_ghost_surface && !ghost_opacity) {
-                pso = d.pipeline_state_ghost_surface_cull ? d.pipeline_state_ghost_surface_cull.Get() : d.pipeline_state_ghost_surface.Get(); // text over its board, one-sided as Omsi.exe draws it (see mesh.cpp)
+                pso = d.pipeline_state_text_cull ? d.pipeline_state_text_cull.Get()
+                      : d.pipeline_state_ghost_surface_cull ? d.pipeline_state_ghost_surface_cull.Get()
+                                                            : d.pipeline_state_ghost_surface.Get(); // text over its board, one-sided as Omsi.exe draws it (see mesh.cpp)
             } else if (batch.alpha_mode == MatlAlphaMode::alpha_blend || ghost_opacity) {
                 // [matl_alpha] 2 or editor opacity < 1: SRC_ALPHA blend.
                 // Ghost uses nozwrite so semi-transparent meshes don't occlude each other wrongly.

@@ -9470,42 +9470,233 @@
         }
         }
         if (!captured && hover >= 0) dl->AddCircle(ImVec2(mx, my), 11.f, IM_COL32(255, 240, 90, 200), 0, 2.f);
-        if (sco_path_edit.aa_mode) {
-            // AA guide: pink ball on the endpoint under the mouse, ring on the chosen start, a rubber band to the
-            // mouse and the next step written next to the cursor
-            const ImU32 pink = IM_COL32(255, 80, 200, 255);
+        if (sco_path_edit.aa_mode && obj) {
+            // AA (join paths), picked on what is drawn here and previewed live:
+            //  1) click a path's end (start or end) - 2) move the mouse: the new path is drawn as it will be made, to
+            //  the end of another path (two arcs that arrive in its direction, at its height) or to the ground;
+            //  click makes it and the next one continues from its end. Right click: start again. Esc / AA: off.
+            const XMMATRIX inv_m = XMMatrixInverse(nullptr, world_m);
+            // the end of path i (e: 0 start, 1 end) in the .sco's frame, and the heading that LEAVES it / ARRIVES in it
+            auto local_end = [&](int i, int e, float& lx, float& ly, float& lz, float& h_leave, float& h_arrive) {
+                const auto& pp = sco_path_edit.paths[static_cast<std::size_t>(i)];
+                map::SplineInst mini = sco::sco_path_to_spline_inst(pp);
+                mini.length = path_len(pp);
+                const auto lp = spline::evaluate_spline(mini, e ? mini.length : 0.f);
+                lx = lp.x;
+                ly = lp.y;
+                lz = lp.z;
+                const float h = lp.heading_rad * (180.f / 3.14159265f);
+                h_leave = e ? h : h + 180.f;   // out of its end forward, out of its start backwards
+                h_arrive = e ? h + 180.f : h;  // into its start forward, into its end backwards
+            };
+            // endpoint under the cursor
+            int hi = -1, he = 0;
             if (!captured) {
-                int be = -1;
-                float bd = 44.f * 44.f;
+                float hd = 24.f * 24.f;
                 for (int i = 0; i < static_cast<int>(n); ++i)
                     for (int e = 0; e < 2; ++e) {
-                        const int q = pidx(i, e ? steps : 0);
-                        if (!pok[q]) continue;
-                        const float d = (psx[q] - mx) * (psx[q] - mx) + (psy[q] - my) * (psy[q] - my);
-                        if (d < bd) {
-                            bd = d;
-                            be = q;
+                        const int q = static_cast<int>(pidx(i, e ? steps : 0));
+                        if (!pok[static_cast<std::size_t>(q)]) continue;
+                        const float d = (psx[static_cast<std::size_t>(q)] - mx) * (psx[static_cast<std::size_t>(q)] - mx) +
+                                        (psy[static_cast<std::size_t>(q)] - my) * (psy[static_cast<std::size_t>(q)] - my);
+                        if (d < hd) {
+                            hd = d;
+                            hi = i;
+                            he = e;
                         }
                     }
-                if (be >= 0) {
-                    dl->AddCircleFilled(ImVec2(psx[be], psy[be]), 8.f, IM_COL32(255, 80, 200, 200));
-                    dl->AddCircle(ImVec2(psx[be], psy[be]), 11.f, IM_COL32(255, 255, 255, 230), 0, 2.f);
+            }
+            const bool have_a = sco_path_edit.aa_a.valid && sco_path_edit.has_index(sco_path_edit.aa_a.path_index);
+            const int ai = have_a ? sco_path_edit.aa_a.path_index : -1;
+            const int ae = have_a ? (sco_path_edit.aa_a.is_start ? 0 : 1) : 0;
+            // the path(s) from A to the target: an arc to a ground point, two arcs (biarc) to another path's end
+            auto build = [&](float x1, float y1, float z1, bool has_h, float h1, std::vector<sco::ScoPath>& out) {
+                out.clear();
+                float x0, y0, z0, h0, h0a;
+                local_end(ai, ae, x0, y0, z0, h0, h0a);
+                const sco::ScoPath tmpl = sco_path_edit.paths[static_cast<std::size_t>(ai)];
+                auto arc = [&](float sx, float sy, float sh, float tx, float ty, float& L, float& R) {
+                    L = 1.f;
+                    R = 0.f;
+                    spline::fit_spline_to_xy(sx, sy, sh, tx, ty, L, R);
+                    return std::isfinite(L) && std::isfinite(R) && L > 0.02f;
+                };
+                struct Seg {
+                    float x, y, h, L, R;
+                };
+                std::vector<Seg> segs;
+                bool done = false;
+                if (has_h) {
+                    const float k = 3.14159265f / 180.f;
+                    const float t0x = std::sin(h0 * k), t0y = std::cos(h0 * k);
+                    const float t1x = std::sin(h1 * k), t1y = std::cos(h1 * k);
+                    const float vx = x1 - x0, vy = y1 - y0;
+                    const float vv = vx * vx + vy * vy;
+                    const float vt = vx * (t0x + t1x) + vy * (t0y + t1y);
+                    const float tt = t0x * t1x + t0y * t1y;
+                    const float den = 2.f * (1.f - tt);
+                    float d = -1.f;
+                    if (std::fabs(den) < 1.e-5f) {
+                        const float vt1 = vx * t1x + vy * t1y;
+                        if (std::fabs(vt1) > 1.e-5f) d = vv / (4.f * vt1);
+                    } else {
+                        d = (-vt + std::sqrt((std::max)(0.f, vt * vt + den * vv))) / den;
+                    }
+                    if (d > 1.e-3f && std::isfinite(d)) {
+                        const float pmx = 0.5f * (x0 + d * t0x + x1 - d * t1x);
+                        const float pmy = 0.5f * (y0 + d * t0y + y1 - d * t1y);
+                        float L1, R1, L2, R2;
+                        if (arc(x0, y0, h0, pmx, pmy, L1, R1)) {
+                            sco::ScoPath a1 = tmpl;
+                            a1.x = x0;
+                            a1.y = y0;
+                            a1.heading_deg = h0;
+                            a1.length = L1;
+                            a1.radius = R1;
+                            map::SplineInst m1 = sco::sco_path_to_spline_inst(a1);
+                            m1.length = L1;
+                            const float hm = spline::evaluate_spline(m1, L1).heading_rad * (180.f / 3.14159265f);
+                            segs.push_back({x0, y0, h0, L1, R1});
+                            if (arc(pmx, pmy, hm, x1, y1, L2, R2)) segs.push_back({pmx, pmy, hm, L2, R2});
+                            done = segs.size() == 2;
+                        }
+                    }
+                    if (!done) segs.clear();
+                }
+                if (!done) {
+                    float L, R;
+                    if (arc(x0, y0, h0, x1, y1, L, R)) segs.push_back({x0, y0, h0, L, R});
+                }
+                float total = 0.f;
+                for (const auto& sg : segs) total += sg.L;
+                if (total < 0.05f) return;
+                const float grad = (z1 - z0) / total * 100.f; // the height difference along the whole new path
+                float run = 0.f;
+                for (const auto& sg : segs) {
+                    sco::ScoPath np = tmpl;
+                    np.x = sg.x;
+                    np.y = sg.y;
+                    np.z = z0 + (z1 - z0) * (run / total);
+                    np.heading_deg = sg.h;
+                    np.length = (std::max)(0.05f, sg.L);
+                    np.radius = sg.R;
+                    np.grad_start = grad;
+                    np.grad_end = grad;
+                    np.has_use_traffic_light = false;
+                    np.use_traffic_light = -1;
+                    out.push_back(np);
+                    run += sg.L;
+                }
+            };
+            // the target under the cursor: another path's end, or the ground
+            std::vector<sco::ScoPath> preview;
+            bool target_ok = false;
+            std::string tip;
+            char lab[96];
+            auto end_name = [&](int i, int e) {
+                std::snprintf(lab, sizeof(lab), e ? omsi::ui::i18n::tr_lit("P%d · final") : omsi::ui::i18n::tr_lit("P%d · inicio"), i);
+                return std::string(lab);
+            };
+            if (have_a && !captured) {
+                if (hi >= 0 && !(hi == ai && he == ae)) {
+                    float x1, y1, z1, hl, ha;
+                    local_end(hi, he, x1, y1, z1, hl, ha);
+                    build(x1, y1, z1, true, ha, preview);
+                    tip = omsi::ui::i18n::tr_lit("Clic: unir con ") + end_name(hi, he);
+                } else {
+                    camera.ground_z = camera.target_z;
+                    if (const auto gh = camera.hit_ground_xy(mx, my, fw, fh)) {
+                        const float gz = sample_terrain_editor_xy(gh->x, gh->y);
+                        DirectX::XMFLOAT3 lt{};
+                        DirectX::XMStoreFloat3(&lt, xform_point(inv_m, gh->x, gh->y, gz));
+                        float ax0, ay0, az0, ah0, aha;
+                        local_end(ai, ae, ax0, ay0, az0, ah0, aha);
+                        build(lt.x, lt.y, az0, false, 0.f, preview); // (to the ground: flat, at the start's height)
+                        tip = omsi::ui::i18n::tr_lit("Clic: terminar el path aqui");
+                    }
+                }
+                target_ok = !preview.empty();
+            } else if (!captured) {
+                tip = hi >= 0 ? omsi::ui::i18n::tr_lit("Clic: empezar desde ") + end_name(hi, he)
+                              : std::string(omsi::ui::i18n::tr_lit("AA: clic en el extremo de un path para empezar"));
+            }
+            // draw: the chosen start, the hovered end, the live preview
+            const ImU32 yel = IM_COL32(255, 220, 60, 255);
+            if (have_a) {
+                const int q = static_cast<int>(pidx(ai, ae ? steps : 0));
+                if (pok[static_cast<std::size_t>(q)])
+                    dl->AddCircle(ImVec2(psx[static_cast<std::size_t>(q)], psy[static_cast<std::size_t>(q)]), 9.f, yel, 0, 3.f);
+            }
+            if (hi >= 0) {
+                const int q = static_cast<int>(pidx(hi, he ? steps : 0));
+                dl->AddCircle(ImVec2(psx[static_cast<std::size_t>(q)], psy[static_cast<std::size_t>(q)]), 7.f,
+                              IM_COL32(255, 255, 255, 230), 0, 2.f);
+            }
+            for (const auto& np : preview) {
+                const float len = path_len(np);
+                float pxs = 0.f, pys = 0.f;
+                bool pv = false;
+                for (int k = 0; k <= steps; ++k) {
+                    float wx, wy, wz, sx = 0.f, sy = 0.f;
+                    world_pt(np, len * static_cast<float>(k) / static_cast<float>(steps), 0.f, len, wx, wy, wz);
+                    const bool ok = project(wx, wy, wz, sx, sy);
+                    if (ok && pv) dl->AddLine(ImVec2(pxs, pys), ImVec2(sx, sy), yel, 4.f);
+                    pxs = sx;
+                    pys = sy;
+                    pv = ok;
                 }
             }
-            float ax = 0.f, ay = 0.f;
-            const bool have_a = autofill_path_stage == 1 && autofill_path_a.valid &&
-                                project(autofill_path_a.x, autofill_path_a.y, autofill_path_a.z, ax, ay);
-            if (have_a) {
-                dl->AddCircle(ImVec2(ax, ay), 10.f, pink, 0, 3.f);
-                if (!captured) dl->AddLine(ImVec2(ax, ay), ImVec2(mx, my), IM_COL32(255, 80, 200, 170), 2.f);
-            }
-            if (!captured) {
-                const char* tip = have_a ? omsi::ui::i18n::tr_lit("AA 2/2: clic en otro extremo o en el suelo") : omsi::ui::i18n::tr_lit("AA 1/2: clic en el extremo de salida");
+            if (!tip.empty()) {
+                const std::string t2 = tip + (have_a ? omsi::ui::i18n::tr_lit("   (clic der.: empezar de nuevo)") : "");
                 const ImVec2 tp(mx + 16.f, my + 14.f);
-                const ImVec2 ts = ImGui::CalcTextSize(tip);
+                const ImVec2 ts = ImGui::CalcTextSize(t2.c_str());
                 dl->AddRectFilled(ImVec2(tp.x - 5.f, tp.y - 3.f), ImVec2(tp.x + ts.x + 5.f, tp.y + ts.y + 3.f),
-                                  IM_COL32(20, 14, 24, 215), 4.f);
-                dl->AddText(tp, IM_COL32(255, 170, 230, 255), tip);
+                                  IM_COL32(16, 18, 24, 225), 4.f);
+                dl->AddText(tp, IM_COL32(255, 235, 150, 255), t2.c_str());
+            }
+            // clicks (not over the panels)
+            if (!captured && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && have_a) {
+                sco_path_edit.aa_a = {};
+                autofill_path_a = {};
+                autofill_path_stage = 0;
+            } else if (!captured && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                if (!have_a) {
+                    if (hi >= 0) {
+                        PathEndpointPick a{};
+                        a.valid = true;
+                        a.from_object = true;
+                        a.owner_id = sco_path_edit.object_id;
+                        a.path_index = hi;
+                        a.is_start = he == 0;
+                        sco_path_edit.aa_a = a;
+                        autofill_path_a = a;
+                        autofill_path_stage = 1;
+                        sco_path_edit.select_only(hi);
+                        panel.set_status(omsi::ui::i18n::tr_lit("AA: desde ") + end_name(hi, he) +
+                                         omsi::ui::i18n::tr_lit(" - mové el mouse y hacé clic donde termina el path"));
+                    }
+                } else if (target_ok) {
+                    push_undo("sco_path_aa");
+                    const int first_new = static_cast<int>(sco_path_edit.paths.size());
+                    for (const auto& np : preview) sco_path_edit.paths.push_back(np);
+                    const int last = static_cast<int>(sco_path_edit.paths.size()) - 1;
+                    sco_path_edit.select_only(last);
+                    sco_path_edit.dirty = true;
+                    sco_path_edit.rebuild_requested = true;
+                    PathEndpointPick a{};
+                    a.valid = true;
+                    a.from_object = true;
+                    a.owner_id = sco_path_edit.object_id;
+                    a.path_index = last;
+                    a.is_start = false;
+                    sco_path_edit.aa_a = a; // keeps chaining from the new path's end
+                    autofill_path_a = a;
+                    autofill_path_stage = 1;
+                    std::snprintf(lab, sizeof(lab), omsi::ui::i18n::tr_lit("AA: %d path(s) nuevo(s) desde P%d (P%d..P%d)"),
+                                  last - first_new + 1, ai, first_new, last);
+                    panel.set_status(lab);
+                    log::info("sco AA paths appended from=" + std::to_string(ai) + " n=" + std::to_string(last - first_new + 1));
+                }
             }
         }
     };

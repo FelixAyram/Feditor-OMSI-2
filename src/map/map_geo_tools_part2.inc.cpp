@@ -506,7 +506,9 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
             s.path_style = std::stoi(val) == 1 ? 1 : 0;
         } catch (...) {
         }
-    } else if (key == "hide_onlyeditor_splines") s.hide_onlyeditor_splines = parse_cfg_bool(val, s.hide_onlyeditor_splines);
+    } else if (key == "hide_onlyeditor_splines") {
+        // (not read back: the editor always opens with the [onlyeditor] helpers shown - spawning a bus hides them)
+    }
     else if (key == "language") {
         try {
             s.language = std::stoi(val) == 1 ? 1 : 0;
@@ -599,7 +601,9 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
     else if (key == "shaft_plus") s.shaft_plus = parse_cfg_bool(val, s.shaft_plus);
     else if (key == "fog_enabled") s.fog_enabled = parse_cfg_bool(val, s.fog_enabled);
     else if (key == "parked_cars_on") s.parked_cars_on = parse_cfg_bool(val, s.parked_cars_on);
-    else if (key == "show_onlyeditor_objects") s.show_onlyeditor_objects = parse_cfg_bool(val, s.show_onlyeditor_objects);
+    else if (key == "show_onlyeditor_objects") {
+        // (not read back, see hide_onlyeditor_splines)
+    }
     else if (key == "shadow_distance_m") {
         try {
             s.shadow_distance_m = std::stof(val);

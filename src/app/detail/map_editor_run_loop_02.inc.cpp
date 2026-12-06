@@ -448,6 +448,28 @@
                             panel.set_status(omsi::ui::i18n::tr_lit("G nodo final: RR (start fijo, fin sigue mouse)"));
                             log::info("[nodo] G final libre (from PickSplineGrad)");
                         }
+                        // the node grab's snapshot (Z switches to delta_h from it): without it here, Z restored
+                        // whatever spline the previous node G had grabbed
+                        node_height_mode = false;
+                        node_grab_snap_valid = false;
+                        grab_spline_id = 0;
+                        node_grab_snap_has_prev = node_grab_snap_has_next = false;
+                        if (selected_spline >= 0 && static_cast<std::size_t>(selected_spline) < edit_splines.size()) {
+                            const auto& sp0 = edit_splines[static_cast<std::size_t>(selected_spline)];
+                            grab_spline_id = sp0.id;
+                            node_grab_snap_primary = sp0;
+                            if (sp0.prev_id != 0)
+                                if (auto* p = find_spline_by_id(sp0.prev_id)) {
+                                    node_grab_snap_prev = *p;
+                                    node_grab_snap_has_prev = true;
+                                }
+                            if (sp0.next_id != 0)
+                                if (auto* n = find_spline_by_id(sp0.next_id)) {
+                                    node_grab_snap_next = *n;
+                                    node_grab_snap_has_next = true;
+                                }
+                            node_grab_snap_valid = true;
+                        }
                         // Multi collect + fixed ends (same as normal path)
                         {
                             map::SplineInst* sp = nullptr;

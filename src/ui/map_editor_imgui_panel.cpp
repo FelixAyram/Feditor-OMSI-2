@@ -2378,7 +2378,7 @@ void draw_object_props_single(EditorSidePanel& panel) {
         }
         if (obj.parent_spline_id > 0) {
             char lab[64];
-            std::snprintf(lab, sizeof(lab), "Seleccionar spline padre #%d", obj.parent_spline_id);
+            std::snprintf(lab, sizeof(lab), omsi::ui::i18n::tr_lit("Seleccionar spline padre #%d"), obj.parent_spline_id);
             if (ImGui::Button(lab, ImVec2(-FLT_MIN, 0.f))) {
                 panel.queue_imgui_tool_tab(static_cast<int>(EditorTool::Spline));
                 EditorSidePanelState ev{};
@@ -6823,6 +6823,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
     };
     if (!args.panel || g_hide_all_ui) return;
     auto _w_ui = omsi::MainThreadWatchdog::active_scope("imgui.build_editor_panel_ui");
+    draw_map_text_editor(); // (Open .map: the .map editor window)
     EditorSidePanel& panel = *args.panel;
     float_layout_frame(); // floating window slots: close animations
     load_editor_docks(panel.imgui_state());

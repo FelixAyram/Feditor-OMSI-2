@@ -518,9 +518,10 @@
             p.rot = panel_coords.rot;
             p.pitch = entry.att.rotation_x;
             p.bank = entry.att.rotation_z;
-            p.spline_tangential = std::abs(entry.att.rotation_y) < 0.01f &&
-                                  std::abs(entry.att.rotation_x) < 0.01f &&
-                                  std::abs(entry.att.rotation_z) < 0.01f;
+            // the flags as stored (guessing "tangential" from zero rotations, and leaving AlignTerrain at its
+            // default, switched both on whenever the repeat step / range was changed and the entry re-shown)
+            p.spline_tangential = entry.att.tangential;
+            p.spline_align_terrain = entry.att.align_terrain;
             const auto along = map::enumerate_spline_attachment_along_chain(entry.att, *sp, edit_splines);
             p.spline_attach_count = static_cast<int>(along.size());
             p.parent_spline_id = sp->id;

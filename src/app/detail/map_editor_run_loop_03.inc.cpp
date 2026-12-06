@@ -681,6 +681,11 @@
             if (selected_object >= 0 && static_cast<std::size_t>(selected_object) < edit_objects.size()) {
                 const auto& o = edit_objects[static_cast<std::size_t>(selected_object)];
                 id = o.id;
+                // a [splineAttachement]'s repeats are objects of their own (their own ids): the block in the .map
+                // is the attachment's, by its instance id
+                if (const auto sa_it = spline_attach_obj_to_entry.find(o.id);
+                    sa_it != spline_attach_obj_to_entry.end() && sa_it->second < edit_spline_attachments.size())
+                    id = edit_spline_attachments[sa_it->second].att.instance_id;
                 px = o.position.x;
                 py = o.position.y;
                 is_spline = false;
@@ -1702,6 +1707,7 @@
         }
 
         // Grab: XY only (keep Z offset + rotation). Rotate: yaw from mouse around object.
+        if (edit_mode != EditMode::Grab) node_hkeep_valid = false; // (a new node G captures the heights again)
         if (edit_mode != EditMode::None && (!over_ui || node_gz_drive.active)) {
             float mx = 0.f, my = 0.f, fw = 1.f, fh = 1.f;
             input::cursor_to_framebuffer(window, mx, my, fw, fh);
@@ -1982,6 +1988,9 @@
                         auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
                         const float max_r = panel.spline_max_radius();
                         const bool stick = panel.imgui_state().spline_stick_chain;
+                        // node moves: the heights as they were when the G began (put back after each refit)
+                        if (spline_grab_target >= 2 && (!node_hkeep_valid || node_hkeep_sid != grab_sid))
+                            node_hkeep_capture(grab_sid);
 
                         if (spline_grab_target == 1) {
                             // Centro: cadena → solo gradientes; aislada → rot/L/R extremos fijos.
@@ -2006,6 +2015,7 @@
                             }
                             s.length = L;
                             s.radius = R;
+                            node_hkeep_apply(grab_sid); // (its end height stays as it was)
                             remesh_spline_one(s, true, false);
                         } else if (spline_grab_target == 4) {
                             // Start libre → mouse; fin fijo (XYZ + heading) vía biarc.
@@ -2055,6 +2065,7 @@
                             // head=0 → reshape grab_sid desde mouse hasta fin fijo
                             fill_to_fixed_end(0, grab_sid, fex, fey, feh, max_r, 2);
                             // Tras fill: NUNCA tocar `s` (puede estar invalidado)
+                            if (fill_temp_ids.empty()) node_hkeep_apply(grab_sid); // (start and end heights kept)
                             if (auto* sp = find_spline_by_id(grab_sid)) {
                                 sp->sli_path = keep_sli;
                                 remesh_spline_one(*sp, true, false);
@@ -2138,6 +2149,7 @@
                                     }
                                     a->length = L;
                                     a->radius = R;
+                                    node_hkeep_apply(primary_id); // (the joint keeps its height)
                                     // no remesh aquí — se hace al final por id (evita doble trabajo)
                                     const auto joint = spline::evaluate_spline(*a, a->length);
                                     jx = joint.x;
@@ -2157,7 +2169,9 @@
                                     jh = node_joint0_h;
                                 jx = hit->x;
                                 jy = hit->y;
-                                jz = hit->z;
+                                // the joint keeps the height it had (not the ground under the cursor)
+                                if (const auto hk = node_hkeep.find(primary_id); hk != node_hkeep.end()) jz = hk->second.second;
+                                else jz = hit->z;
                                 for (std::size_t ei = 0; ei < node_ender_ids.size(); ++ei) {
                                     const std::int32_t eid = node_ender_ids[ei];
                                     auto* en = find_spline_by_id(eid);
@@ -2233,6 +2247,10 @@
                                     b->sli_path = keep;
                                 }
                             }
+                            // heights back to what they were when the G began (XY moved, the node keeps its height)
+                            node_hkeep_apply(primary_id);
+                            for (std::int32_t eid : node_ender_ids) node_hkeep_apply(eid);
+                            for (std::int32_t bid : node_starter_ids) node_hkeep_apply(bid);
                             // Remesh enders + starters + temps (todo por id, sin refs vivas)
                             {
                                 std::unordered_set<std::int32_t> remesh_ids;
@@ -2782,6 +2800,7 @@
                     new_spline_draft.length = new_len;
                     new_spline_draft.radius = new_r;
                     end_in_mesh_apply(new_spline_draft);
+                    set_spline_chunk_offset(new_spline_draft.id, 0.f, 0.f); // (remeshed in place: no grab offset)
                     remesh_spline(new_spline_draft, true);
                     ui::EditorSplineProps p{};
                     p.valid = true;

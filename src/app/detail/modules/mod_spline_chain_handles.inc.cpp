@@ -1193,3 +1193,39 @@ auto fit_isolated_center_drag = [&](map::SplineInst& sp, float mid_x, float mid_
     // Height: optional blend
     (void)mid_z;
 };
+
+// Node G (end / joint / start node): it moves the node in XY only. The height every spline involved had at its
+// start and at its end when the move began is kept and put back after each refit - a refit through the
+// gradients alone lost the end height as the length changed, and the joint went to the ground under the cursor.
+bool node_hkeep_valid = false;
+std::int32_t node_hkeep_sid = 0;
+std::unordered_map<std::int32_t, std::pair<float, float>> node_hkeep; // id -> (start z, end z)
+auto node_hkeep_capture = [&](std::int32_t sid) {
+    node_hkeep.clear();
+    auto add = [&](std::int32_t id) {
+        if (id == 0 || node_hkeep.count(id)) return;
+        if (const auto* sp = find_spline_by_id(id))
+            node_hkeep.emplace(id, std::make_pair(sp->position.z, spline::evaluate_spline(*sp, sp->length).z));
+    };
+    add(sid);
+    if (const auto* sp = find_spline_by_id(sid)) {
+        add(sp->prev_id);
+        add(sp->next_id);
+    }
+    for (const auto id : node_starter_ids) add(id);
+    for (const auto id : node_ender_ids) add(id);
+    add(chain_fix_next_id);
+    add(chain_sel_handle_partner);
+    node_hkeep_sid = sid;
+    node_hkeep_valid = true;
+};
+auto node_hkeep_apply = [&](std::int32_t id) {
+    const auto it = node_hkeep.find(id);
+    if (it == node_hkeep.end()) return;
+    if (auto* sp = find_spline_by_id(id)) {
+        sp->position.z = it->second.first;
+        sp->use_delta_height = true;
+        sp->is_spline_h = true;
+        sp->delta_height = it->second.second - it->second.first;
+    }
+};

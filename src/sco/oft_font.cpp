@@ -444,7 +444,7 @@ int line_width_px(const OftFont& font, std::string_view line) {
             w += (std::max)(4, font.height / 4);
             continue;
         }
-        w += (std::max)(1, it->second.x1 - it->second.x0);
+        w += (std::max)(1, it->second.x1 - it->second.x0 + 1); // (the right pixel is part of the glyph, as in OMSI)
     }
     return w;
 }
@@ -492,7 +492,7 @@ std::optional<TextTextureImage> rasterize_text_texture(const ScoTextTexture& tt,
     int missing = 0;
     std::string missing_chars;
     auto blit_glyph = [&](const OftGlyph& g, int dx, int dy) {
-        const int gw = g.x1 - g.x0;
+        const int gw = g.x1 - g.x0 + 1; // [char] left / right pixel: both inclusive (every glyph lost its last column)
         const int gh = line_h;
         for (int gy = 0; gy < gh; ++gy) {
             const int py = dy + gy;
