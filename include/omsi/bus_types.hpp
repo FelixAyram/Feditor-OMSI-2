@@ -48,6 +48,9 @@ struct BusDocument {
 
     std::vector<BusCamera> driver_cameras;
     std::vector<BusCamera> passenger_cameras;
+    // [add_camera_reflexion] / [add_camera_reflexion_2], in file order (mirror N = the Nth of them, "reflexionN")
+    std::vector<BusCamera> reflexion_cameras;
+    std::vector<float> reflexion_extra; // the _2 block's 8th value (0 for the plain block)
 
     int std_driver_camera_index = 0;
     float outside_center_x = 0.f;

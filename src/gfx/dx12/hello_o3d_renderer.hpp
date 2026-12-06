@@ -313,6 +313,15 @@ public:
     /// Vehicle lamp coronas ([light_enh] / [light_enh_2]) drawn this frame: 10 floats each as the FFI gives them
     /// (x y z, axis x y z - 0: all round -, r g b, size), times `strength`. Glows only: they light nothing.
     void set_vehicle_coronas(const float* lamps10, int count, float strength);
+    /// Bus mirrors as OMSI / openOMSI draw them: the views of the vehicle's [add_camera_reflexion] cameras, each
+    /// drawn into a small texture that the meshes whose texture is "reflexionN" show (unlit). `draw_index` = the
+    /// one mirror redrawn this frame (round robin, as OMSI takes turns), -1 none; count 0 = no mirrors.
+    struct MirrorView {
+        float view_proj_transposed[16]{}; // same convention as set_world_view_proj (reverse-Z)
+        float eye[3]{};
+        float range = 300.f; // objects farther than this from the eye are left out of the mirror
+    };
+    void set_mirror_views(const MirrorView* views, int count, int draw_index);
     /// Directional sun (OMSI Z-up) + optional cascaded shadow maps (staggered, toggleable).
     void set_sun_lighting(float dir_x, float dir_y, float dir_z, float color_r, float color_g, float color_b,
                           bool enable_shadows, std::uint32_t shadow_map_size = 1024);

@@ -594,6 +594,7 @@
         log::info("boot UploadScenery kick n=" + std::to_string(n));
     }
 #include "modules/mod_omsi_bus.inc.cpp"
+#include "modules/mod_bus_editor.inc.cpp"
 #include "modules/mod_ai_traffic.inc.cpp"
 #include "modules/mod_parked_cars.inc.cpp"
     auto teleport_camera_to_entrypoint = [&](const map::EntryPoint& ep, const char* via = nullptr) {

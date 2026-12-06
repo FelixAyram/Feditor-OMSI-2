@@ -166,6 +166,10 @@ struct TexturePreview {
 void set_hide_all_ui(bool hide);
 // Extra "Mesh .o3d" tab next to the tool tabs, only while active() (Bake / Edit mesh tool).
 void set_mesh_edit_tab(std::function<bool()> active, std::function<void()> draw);
+// Herramientas > Editar bus: the item is enabled while available() (a bus is spawned); its "Bus" tab shows
+// while active(). set_active(false) is asked when the tab is closed (the app may ask to save first).
+void set_bus_edit_tab(std::function<bool()> available, std::function<bool()> active,
+                      std::function<void(bool)> set_active, std::function<void()> draw);
 // co-op session tab ("Sesion", shown between Tile and Objeto while Ver > Sesion cooperativa is on)
 void set_coop_session_tab(std::function<void()> draw);
 

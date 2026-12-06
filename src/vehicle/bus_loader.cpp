@@ -68,6 +68,33 @@ std::optional<BusDocument> load_bus(const std::filesystem::path& path) {
     BusDocument bus{};
     bus.bus_path = path;
     bus.bus_dir = path.parent_path();
+    {
+        // the mirror cameras in file order (both kinds count together: reflexion0, reflexion1, ...)
+        const auto lines = cfg::read_cfg_lines(path);
+        auto trim = [](std::string s) {
+            while (!s.empty() && (s.back() == '\r' || s.back() == ' ' || s.back() == '\t')) s.pop_back();
+            while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.erase(s.begin());
+            return s;
+        };
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            const std::string t = trim(lines[i]);
+            const bool r1 = t == "[add_camera_reflexion]", r2 = t == "[add_camera_reflexion_2]";
+            if (!r1 && !r2) continue;
+            std::vector<std::string> blk;
+            for (std::size_t j = i + 1; j < lines.size() && blk.size() < (r2 ? 8u : 7u); ++j) {
+                const std::string v = trim(lines[j]);
+                if (v.empty()) continue;
+                if (v.front() == '[') break;
+                blk.push_back(v);
+            }
+            if (auto cam = parse_camera_block(blk)) {
+                bus.reflexion_cameras.push_back(*cam);
+                float ex = 0.f;
+                if (r2 && blk.size() >= 8) parse_float(blk[7], ex);
+                bus.reflexion_extra.push_back(ex);
+            }
+        }
+    }
 
     parse_single_line_path(*doc, "[model]", bus.model_cfg_rel);
     parse_single_line_path(*doc, "[sound]", bus.sound_cfg_rel);

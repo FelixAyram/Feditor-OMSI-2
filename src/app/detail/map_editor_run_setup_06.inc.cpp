@@ -343,6 +343,8 @@
     if (imgui_overlay.active() && !ultralight_ui) {
         mesh_tab_hosted = true;
         ui::set_coop_session_tab([&]() { draw_coop_session_tab(); });
+        ui::set_bus_edit_tab([&]() { return omsi_bus != nullptr; }, [&]() { return bus_ed.active; },
+                             [&](bool on) { bus_ed_set_active(on); }, [&]() { bus_ed_draw_tab(); });
         ui::set_mesh_edit_tab([&]() { return edit_mode == EditMode::Mesh; },
                               [&]() {
                                   if (mesh_edit_body_fn) mesh_edit_body_fn();

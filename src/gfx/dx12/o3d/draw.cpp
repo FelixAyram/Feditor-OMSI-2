@@ -56,6 +56,7 @@ namespace {
 // the editor-opacity ("fade") pass the recording thread is drawing the see-through chunks in: 0 none (the old
 // single blended pass), 1 their depth prepass, 2 their colour where that depth is (see the ghost list below)
 thread_local int t_fade_pass = 0;
+thread_local int t_mirror_pass = 0; // recording a bus mirror's picture (its own mirror meshes are left out)
 
 // [PERF] Threads of the render's own for its parallel parts (frustum cull, opaque-pass recording). On the
 // shared job pool they found every worker busy - streaming decode, or blocked on the disk's IO slots - and
@@ -1130,6 +1131,7 @@ void HelloO3dRenderer::populate_command_list() {
         const int chunk_ground = ground_kind(chunk);
         for (const auto& batch : batches) {
             if (batch.index_count == 0) continue;
+            if (t_mirror_pass && batch.mirror_index >= 0) continue; // (a mirror does not show mirrors)
             if (blend_filter != 0 && chunk_ground == 0 &&
                 ((batch.alpha_mode == MatlAlphaMode::alpha_blend) != (blend_filter == 2)))
                 continue;
@@ -1257,7 +1259,14 @@ void HelloO3dRenderer::populate_command_list() {
                                                      : (chunk.fixed_lit ? 4.f : 0.f)));
             const bool pbr_draw = batch.pbr && material_mode == 0.f;
             if (pbr_draw) material_mode = 5.f;
-            const float env_strength = pbr_draw ? batch.pbr_detail_scale : (batch.has_envmap ? batch.envmap_strength : 0.f);
+            // a mirror mesh with its picture: shown as drawn (unlit - shaded again by the glass's own normal,
+            // which faces backwards, the mirrors went black: openOMSI's note)
+            const int mi = batch.mirror_index;
+            const bool mirror_tex = !t_mirror_pass && mi >= 0 && mi < HelloO3dRenderer::Impl::kMaxMirrors &&
+                                    d.mirrors[mi].ready && d.mirrors[mi].drawn && material_mode == 0.f;
+            if (mirror_tex) material_mode = 4.f;
+            const float env_strength =
+                mirror_tex ? 0.f : (pbr_draw ? batch.pbr_detail_scale : (batch.has_envmap ? batch.envmap_strength : 0.f));
             const float alpha_mode_f = alpha_mode_override >= 0.f ? alpha_mode_override
                                                                   : static_cast<float>(static_cast<int>(batch.alpha_mode));
             const float point_sample = pbr_draw ? batch.pbr_flags : (batch.is_text_texture ? 1.f : 0.f);
@@ -1270,7 +1279,8 @@ void HelloO3dRenderer::populate_command_list() {
                             (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (chunk.wind_sway ? 8.f : 0.f) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + ((!pbr_draw && batch.env_alpha_mask) ? 32.f : 0.f) + ((!pbr_draw && batch.has_transmap) ? 32768.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (chunk.interior ? 131072.f : 0.f) + (chunk.vehicle_self ? 262144.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
             t_rc->cl->SetGraphicsRoot32BitConstants(2, 16, obj_consts, 0);
 
-            if (batch.has_texture) t_rc->cl->SetGraphicsRootDescriptorTable(1, batch.srv_gpu);
+            if (mirror_tex) t_rc->cl->SetGraphicsRootDescriptorTable(1, d.mirrors[mi].srv_gpu);
+            else if (batch.has_texture) t_rc->cl->SetGraphicsRootDescriptorTable(1, batch.srv_gpu);
             else t_rc->cl->SetGraphicsRootDescriptorTable(1, d.srv_heap_gpu);
             auto issue = [&]() {
                 if (!detail_pass && chunk.lod_level > 0 && chunk.lod_ib[chunk.lod_level - 1].buffer &&
@@ -2243,6 +2253,170 @@ void HelloO3dRenderer::populate_command_list() {
     // Volumetric light shafts: raymarch the CSM from the camera (additive, after the scene).
     draw_shaft_pass(d, fr.command_list.Get(), frame_index_, static_cast<float>(scene_vp.Width),
                     static_cast<float>(scene_vp.Height));
+
+    // ---- Bus mirrors (openOMSI): ONE mirror a frame (round robin, as OMSI takes turns) drawn into its small
+    // render target from its [add_camera_reflexion] camera - the opaque then the alpha batches of what lies within
+    // its range and its frustum, no sky dome / water / effects, the shadow maps as the window last drew them. The
+    // mirror meshes sample it from the next frame on (they keep their own texture until a first picture exists).
+    if (d.mirror_draw >= 0 && d.mirror_draw < static_cast<int>(d.mirror_views.size()) &&
+        d.mirrors[d.mirror_draw].ready) {
+        auto& mr = d.mirrors[d.mirror_draw];
+        const auto& mv = d.mirror_views[static_cast<std::size_t>(d.mirror_draw)];
+        ID3D12GraphicsCommandList* cl = fr.command_list.Get();
+        const bool ms = d.msaa_samples > 1;
+        if (mr.color_state != D3D12_RESOURCE_STATE_RENDER_TARGET) {
+            const auto b = dx12_transition_barrier(mr.color.Get(), mr.color_state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            cl->ResourceBarrier(1, &b);
+            mr.color_state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        }
+        cl->OMSetRenderTargets(1, &mr.rtv, FALSE, &mr.dsv);
+        const float mc[] = {d.clear_rgb[0], d.clear_rgb[1], d.clear_rgb[2], 1.f};
+        cl->ClearRenderTargetView(mr.rtv, mc, 0, nullptr);
+        cl->ClearDepthStencilView(mr.dsv, D3D12_CLEAR_FLAG_DEPTH, 0.f, 0, 0, nullptr);
+        D3D12_VIEWPORT mvp{0.f, 0.f, static_cast<float>(HelloO3dRenderer::Impl::kMirrorPx),
+                           static_cast<float>(HelloO3dRenderer::Impl::kMirrorPx), 0.f, 1.f};
+        const D3D12_RECT msc{0, 0, static_cast<LONG>(HelloO3dRenderer::Impl::kMirrorPx),
+                             static_cast<LONG>(HelloO3dRenderer::Impl::kMirrorPx)};
+        cl->RSSetViewports(1, &mvp);
+        cl->RSSetScissorRects(1, &msc);
+        cl->SetGraphicsRootSignature(d.root_signature.Get());
+        cl->SetDescriptorHeaps(1, heaps);
+        cl->SetGraphicsRoot32BitConstants(2, 45, env_globals_frame, 11);
+        if (d.csm_ready && d.shadow_cb_gpu) {
+            cl->SetGraphicsRootConstantBufferView(4, d.shadow_cb_gpu);
+            cl->SetGraphicsRootDescriptorTable(5, d.csm_srv_gpu);
+        }
+        cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        const XMFLOAT4X4 keep_vp = d.view_proj_transposed_;
+        const bool keep_has = d.has_view_proj_;
+        static const bool mirror_main_vp = std::getenv("FEDITOR_MIRROR_MAINVP") != nullptr; // (diagnostics)
+        if (!mirror_main_vp) d.view_proj_transposed_ = mv.vp_t;
+        d.has_view_proj_ = true;
+        RecCtx mirror_rc{cl, {}};
+        RecCtx* keep_rc = t_rc;
+        t_rc = &mirror_rc;
+        t_mirror_pass = 1;
+        const int keep_blend = blend_filter;
+        blend_filter = 0;
+        // the mirror's frustum (left / right / bottom / top) and range
+        // (the planes come from the stored, transposed matrix: the main cull's own self-test settles on it)
+        const omsi::Frustum mf = omsi::extract_frustum_planes_dx(DirectX::XMLoadFloat4x4(&mv.vp_t));
+        const float r2 = mv.range * mv.range;
+        std::vector<std::size_t> mlist;
+        mlist.reserve(1024);
+        for (std::size_t i = 0; i < d.mesh_chunks.size() && mlist.size() < 2500; ++i) {
+            const auto& c = d.mesh_chunks[i];
+            if (!c.meta.visible || !c.vertex_buffer || c.screen_space || c.path_rail) continue;
+            static const bool mirror_all = std::getenv("FEDITOR_MIRROR_ALL") != nullptr; // (diagnostics)
+            const bool terrain = is_terrain_chunk(c);
+            if (!terrain && !mirror_all) {
+                // its world box: the window's cull caches it, but what lies behind the camera (what a mirror
+                // shows) the tile pre-cull may never have measured - worked out here then
+                float bmin[3], bmax[3];
+                if (c.aabb_cache_valid &&
+                    std::memcmp(&c.aabb_cache_matrix, &c.local_world_transposed, sizeof(DirectX::XMFLOAT4X4)) == 0) {
+                    for (int k = 0; k < 3; ++k) {
+                        bmin[k] = c.aabb_cache_min[k];
+                        bmax[k] = c.aabb_cache_max[k];
+                    }
+                } else {
+                    const DirectX::XMMATRIX w = DirectX::XMMatrixTranspose(DirectX::XMLoadFloat4x4(&c.local_world_transposed));
+                    bmin[0] = bmin[1] = bmin[2] = 1e30f;
+                    bmax[0] = bmax[1] = bmax[2] = -1e30f;
+                    for (int k = 0; k < 8; ++k) {
+                        DirectX::XMFLOAT3 p{};
+                        DirectX::XMStoreFloat3(&p, DirectX::XMVector3Transform(
+                                                       DirectX::XMVectorSet((k & 1) ? c.meta.bbox_max[0] : c.meta.bbox_min[0],
+                                                                            (k & 2) ? c.meta.bbox_max[1] : c.meta.bbox_min[1],
+                                                                            (k & 4) ? c.meta.bbox_max[2] : c.meta.bbox_min[2], 1.f),
+                                                       w));
+                        bmin[0] = (std::min)(bmin[0], p.x);
+                        bmin[1] = (std::min)(bmin[1], p.y);
+                        bmin[2] = (std::min)(bmin[2], p.z);
+                        bmax[0] = (std::max)(bmax[0], p.x);
+                        bmax[1] = (std::max)(bmax[1], p.y);
+                        bmax[2] = (std::max)(bmax[2], p.z);
+                    }
+                }
+                const float cx = 0.5f * (bmin[0] + bmax[0]) - mv.eye[0];
+                const float cy = 0.5f * (bmin[1] + bmax[1]) - mv.eye[1];
+                const float hx = 0.5f * (bmax[0] - bmin[0]);
+                const float hy = 0.5f * (bmax[1] - bmin[1]);
+                const float rr = hx * hx + hy * hy;
+                if (cx * cx + cy * cy > r2 + rr + 2.f * mv.range * std::sqrt(rr)) continue;
+                bool out = false;
+                for (int p = 0; p < 4 && !out; ++p) {
+                    const auto& pl = mf.planes[p];
+                    const float px = pl.a >= 0.f ? bmax[0] : bmin[0];
+                    const float py = pl.b >= 0.f ? bmax[1] : bmin[1];
+                    const float pz = pl.c >= 0.f ? bmax[2] : bmin[2];
+                    out = pl.a * px + pl.b * py + pl.c * pz + pl.d < -0.5f;
+                }
+                if (out) continue;
+            }
+            mlist.push_back(i);
+        }
+        if (std::getenv("FEDITOR_MIRROR_LOG")) {
+            static int s_ml = 0;
+            if ((s_ml++ % 120) == 0) {
+                int nt = 0, ns = 0, nd = 0;
+                for (const std::size_t i : mlist) {
+                    const auto& c = d.mesh_chunks[i];
+                    if (is_terrain_chunk(c)) ++nt;
+                    if (c.render_phase == WorldRenderPhase::Spline || c.meta.mesh_file == "__spline_merged__") ++ns;
+                    if (c.detail_ready && c.detail_active) ++nd;
+                }
+                int all_t = 0;
+                for (const auto& c : d.mesh_chunks)
+                    if (is_terrain_chunk(c)) ++all_t;
+                omsi::log::info("[mirror] draw " + std::to_string(d.mirror_draw) + " chunks=" + std::to_string(mlist.size()) +
+                                " terrain=" + std::to_string(nt) + "/" + std::to_string(all_t) + " splines=" + std::to_string(ns) +
+                                " detail=" + std::to_string(nd) + " ground_plane=" + std::to_string(d.has_ground_plane ? 1 : 0));
+            }
+        }
+        if (d.has_ground_plane) draw_chunk_batches(d.ground_chunk, d.ground_chunk.opaque_batches, false);
+        for (const std::size_t i : mlist) {
+            const auto& c = d.mesh_chunks[i];
+            if (!c.opaque_batches.empty()) draw_chunk_batches(c, c.opaque_batches, false);
+            // a terrain tile cut round the roads: its detail mesh is what shows (the base is only an underlay)
+            if (c.detail_ready && c.detail_active && !c.detail_batches.empty())
+                draw_chunk_batches(c, c.detail_batches, false, false, false, true);
+        }
+        for (const std::size_t i : mlist) {
+            const auto& c = d.mesh_chunks[i];
+            if (!c.alpha_batches.empty()) draw_chunk_batches(c, c.alpha_batches, false);
+            if (!c.alpha_nozwrite_batches.empty()) draw_chunk_batches(c, c.alpha_nozwrite_batches, false);
+        }
+        blend_filter = keep_blend;
+        t_mirror_pass = 0;
+        t_rc = keep_rc;
+        t_rc->bc = {}; // (the main list's bound state changed under it)
+        d.view_proj_transposed_ = keep_vp;
+        d.has_view_proj_ = keep_has;
+        // the picture to its texture: resolved (MSAA) or the target itself, readable by the mirror meshes
+        if (ms) {
+            D3D12_RESOURCE_BARRIER b[2]{};
+            b[0] = dx12_transition_barrier(mr.color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
+            b[1] = dx12_transition_barrier(mr.tex.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RESOLVE_DEST);
+            cl->ResourceBarrier(2, b);
+            cl->ResolveSubresource(mr.tex.Get(), 0, mr.color.Get(), 0, DXGI_FORMAT_R8G8B8A8_UNORM);
+            b[0] = dx12_transition_barrier(mr.color.Get(), D3D12_RESOURCE_STATE_RESOLVE_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            b[1] = dx12_transition_barrier(mr.tex.Get(), D3D12_RESOURCE_STATE_RESOLVE_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            cl->ResourceBarrier(2, b);
+            mr.color_state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        } else {
+            const auto b = dx12_transition_barrier(mr.color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                                   D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            cl->ResourceBarrier(1, &b);
+            mr.color_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        }
+        mr.drawn = true;
+        // back to the window's picture
+        cl->OMSetRenderTargets(1, &rtv_handle, FALSE, &d.dsv_cpu);
+        cl->RSSetViewports(1, &scene_vp);
+        cl->RSSetScissorRects(1, &scene_sc);
+        cl->SetPipelineState(d.pipeline_state.Get());
+    }
 
     rec_lap(6, 0);
     d.perf_record_ms =

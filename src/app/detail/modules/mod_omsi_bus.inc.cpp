@@ -760,6 +760,7 @@
         for (const auto ch : omsi_bus->sec_chunks)
             if (ch != kNoChunk) renderer.release_chunk_gpu(ch);
         if (bus_drive_active) exit_bus_drive();
+        renderer.set_mirror_views(nullptr, 0, -1); // (its mirrors go with it)
         omsi_bus.reset();
         panel.set_status("OMSI bus: despawn");
         log::info("omsi bus despawned");
@@ -912,6 +913,77 @@
             bus_cam_last_ph = camera.phi;
         }
         bus_cam_need_snap = false;
+    };
+
+    // Mirrors (openOMSI camera_util::render_mirrors / mirror_view_in): each [add_camera_reflexion] camera aimed as
+    // the reflection of the line from the driver's eye to it in the glass (its yaw / pitch = the glass's normal),
+    // its eye `distance` behind that point, drawn 1.6 wide (Omsi.exe's projection on its square textures), one
+    // mirror a frame by turns. The renderer draws them and shows them on the "reflexionN" meshes.
+    auto update_bus_mirrors = [&](const OmsiBusInst& b) {
+        const auto& cams = b.doc.reflexion_cameras;
+        if (cams.empty()) {
+            renderer.set_mirror_views(nullptr, 0, -1);
+            return;
+        }
+        XMMATRIX body = omsi_object_rotation_matrix(b.heading_deg, b.pitch_deg, b.roll_deg) * XMMatrixTranslation(b.x, b.y, b.z);
+        if (b.oo) {
+            XMFLOAT4X4 m{};
+            std::memcpy(&m, b.oo_body, sizeof(m));
+            body = XMLoadFloat4x4(&m);
+        }
+        XMVECTOR det{};
+        const XMMATRIX inv = XMMatrixInverse(&det, body);
+        // the eye the mirrors are aimed from: the camera's in the cab, else the driver's standard camera
+        XMVECTOR eye_w{};
+        if (bus_drive_active && (bus_cam_mode == 1 || bus_cam_mode == 3)) {
+            float ex = 0.f, ey = 0.f, ez = 0.f;
+            camera.eye_position(ex, ey, ez);
+            eye_w = XMVectorSet(ex, ey, ez, 1.f);
+        } else if (!b.doc.driver_cameras.empty()) {
+            const auto& dc = b.doc.driver_cameras[static_cast<std::size_t>(
+                (std::clamp)(b.doc.std_driver_camera_index, 0, static_cast<int>(b.doc.driver_cameras.size()) - 1))];
+            eye_w = XMVector3TransformCoord(XMVectorSet(dc.pos_x, dc.pos_y, dc.pos_z, 1.f), body);
+        } else {
+            eye_w = XMVector3TransformCoord(XMVectorSet(0.f, 4.f, 2.f, 1.f), body);
+        }
+        static std::vector<gfx::dx12::HelloO3dRenderer::MirrorView> views;
+        views.clear();
+        constexpr float kDeg = 3.14159265f / 180.f;
+        for (const auto& c : cams) {
+            gfx::dx12::HelloO3dRenderer::MirrorView v{};
+            const XMVECTOR at = XMVector3TransformCoord(XMVectorSet(c.pos_x, c.pos_y, c.pos_z, 1.f), body);
+            XMVECTOR dl = XMVector3TransformNormal(XMVectorSubtract(at, eye_w), inv); // body frame
+            if (XMVectorGetX(XMVector3LengthSq(dl)) < 1e-8f) dl = XMVectorSet(0.f, -1.f, 0.f, 0.f);
+            dl = XMVector3Normalize(dl);
+            const float y = c.yaw_deg * kDeg, p = c.pitch_deg * kDeg;
+            const XMVECTOR m = XMVectorSet(std::cos(p) * std::sin(y), std::cos(p) * std::cos(y), std::sin(p), 0.f);
+            const XMVECTOR r = XMVectorSubtract(dl, XMVectorScale(m, 2.f * XMVectorGetX(XMVector3Dot(dl, m))));
+            XMVECTOR fw = XMVector3Normalize(XMVector3TransformNormal(r, body));
+            if (std::getenv("FEDITOR_MIRROR_BACK")) // (diagnostics: straight back, 10 deg down)
+                fw = XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(0.f, -1.f, -0.18f, 0.f), body));
+            const XMVECTOR eye_m = XMVectorSubtract(at, XMVectorScale(fw, (std::max)(0.f, c.rotation_centre_offset)));
+            XMVECTOR up = XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(0.f, 0.f, 1.f, 0.f), body));
+            if (std::fabs(XMVectorGetX(XMVector3Dot(up, fw))) > 0.98f) up = XMVectorSet(0.f, 1.f, 0.f, 0.f);
+            const XMMATRIX view = XMMatrixLookToLH(eye_m, fw, up);
+            const float fov = (c.fov_deg > 1.f ? c.fov_deg : 50.f) * kDeg;
+            // reverse-Z, and x mirrored like the window's camera (luna_proj_matrix mirror_x: the OMSI world is
+            // right-handed) - without it every one-sided face (ground, roads, walls) was culled away
+            const XMMATRIX proj = XMMatrixPerspectiveFovLH((std::clamp)(fov, 0.1f, 2.6f), 1.6f, 800.f, 0.1f) *
+                                  XMMatrixScaling(-1.f, 1.f, 1.f);
+            XMFLOAT4X4 vpt{};
+            XMStoreFloat4x4(&vpt, XMMatrixTranspose(view * proj));
+            std::memcpy(v.view_proj_transposed, &vpt, sizeof(vpt));
+            XMFLOAT3 e3{};
+            XMStoreFloat3(&e3, eye_m);
+            v.eye[0] = e3.x;
+            v.eye[1] = e3.y;
+            v.eye[2] = e3.z;
+            v.range = 300.f;
+            views.push_back(v);
+        }
+        static unsigned s_turn = 0;
+        const int n = static_cast<int>(views.size());
+        renderer.set_mirror_views(views.data(), n, static_cast<int>(s_turn++ % static_cast<unsigned>(n)));
     };
 
     // Spawn point: the start of the selected spline (heading along it), else the camera's target,
@@ -1563,6 +1635,7 @@
             }
         }
         bus_cam_mode = 1; // OMSI starts in the driver's seat (falls back to outside without cameras)
+        if (const char* tc = std::getenv("FEDITOR_TEST_CAM")) bus_cam_mode = (std::clamp)(std::atoi(tc), 1, 4); // (tests)
         bus_cam_driver_idx = (std::max)(0, omsi_bus->doc.std_driver_camera_index);
         bus_cam_pax_idx = 0;
         bus_cam_need_snap = true;
@@ -3318,6 +3391,7 @@
                 panel.set_status("OMSI bus: cargando el mapa alrededor...");
                 update_bus_pose(b, dt);
                 if (drive) apply_bus_camera(b);
+        update_bus_mirrors(b);
                 return;
             }
         }
@@ -3435,6 +3509,7 @@
         b.anim.update(b.model, dt, [&](const std::string& name) { return bus_var(b, name, 0.f); });
         update_bus_pose(b, dt);
         if (drive) apply_bus_camera(b);
+        update_bus_mirrors(b);
         bus_lap(6);
     };
 
@@ -3638,4 +3713,5 @@
         b.anim.update(b.model, dt, [&](const std::string& name) { return b.rt->public_float(name, 0.f); });
         update_bus_pose(b, dt);
         if (drive) apply_bus_camera(b);
+        update_bus_mirrors(b);
     };

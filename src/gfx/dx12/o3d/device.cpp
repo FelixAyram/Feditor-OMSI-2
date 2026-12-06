@@ -725,4 +725,119 @@ ID3D12CommandQueue* HelloO3dRenderer::dx12_command_queue() const {
     return impl_ ? impl_->queue.Get() : nullptr;
 }
 
+namespace {
+// one mirror's render target, depth and the 2-descriptor material table (t0 = t1 = its picture) its meshes bind
+bool ensure_mirror_rt(HelloO3dRenderer::Impl& d, int i) {
+    using Impl = HelloO3dRenderer::Impl;
+    if (i < 0 || i >= Impl::kMaxMirrors || !d.device) return false;
+    auto& m = d.mirrors[i];
+    if (m.ready) return true;
+    try {
+        if (!d.mirror_rtv_heap) {
+            D3D12_DESCRIPTOR_HEAP_DESC hd{};
+            hd.NumDescriptors = Impl::kMaxMirrors;
+            hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+            throw_hr(d.device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(d.mirror_rtv_heap.GetAddressOf())), "mirror RTV heap");
+            hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
+            throw_hr(d.device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(d.mirror_dsv_heap.GetAddressOf())), "mirror DSV heap");
+        }
+        const UINT px = Impl::kMirrorPx;
+        const UINT samples = (std::max)(1u, d.msaa_samples);
+        const UINT quality = samples > 1 ? d.msaa_quality : 0;
+        CD3DX12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE_DEFAULT);
+        D3D12_RESOURCE_DESC cd{};
+        cd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        cd.Width = px;
+        cd.Height = px;
+        cd.DepthOrArraySize = 1;
+        cd.MipLevels = 1;
+        cd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        cd.SampleDesc.Count = samples;
+        cd.SampleDesc.Quality = quality;
+        cd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        D3D12_CLEAR_VALUE cv{};
+        cv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        cv.Color[0] = d.clear_rgb[0];
+        cv.Color[1] = d.clear_rgb[1];
+        cv.Color[2] = d.clear_rgb[2];
+        cv.Color[3] = 1.f;
+        const D3D12_RESOURCE_STATES c0 = samples > 1 ? D3D12_RESOURCE_STATE_RENDER_TARGET : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        throw_hr(d.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &cd, c0, &cv, IID_PPV_ARGS(m.color.GetAddressOf())),
+                 "mirror color");
+        m.color_state = c0;
+        if (samples > 1) {
+            D3D12_RESOURCE_DESC td = cd;
+            td.SampleDesc.Count = 1;
+            td.SampleDesc.Quality = 0;
+            td.Flags = D3D12_RESOURCE_FLAG_NONE;
+            throw_hr(d.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                                       nullptr, IID_PPV_ARGS(m.tex.GetAddressOf())),
+                     "mirror tex");
+        } else {
+            m.tex = m.color;
+        }
+        D3D12_RESOURCE_DESC dd = cd;
+        dd.Format = DXGI_FORMAT_D32_FLOAT;
+        dd.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+        D3D12_CLEAR_VALUE dv{};
+        dv.Format = DXGI_FORMAT_D32_FLOAT;
+        dv.DepthStencil.Depth = 0.f; // reverse-Z
+        throw_hr(d.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &dd, D3D12_RESOURCE_STATE_DEPTH_WRITE, &dv,
+                                                   IID_PPV_ARGS(m.depth.GetAddressOf())),
+                 "mirror depth");
+        const UINT rtv_inc = d.device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+        const UINT dsv_inc = d.device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+        m.rtv = offset_cpu_handle(d.mirror_rtv_heap->GetCPUDescriptorHandleForHeapStart(), rtv_inc, static_cast<UINT>(i));
+        m.dsv = offset_cpu_handle(d.mirror_dsv_heap->GetCPUDescriptorHandleForHeapStart(), dsv_inc, static_cast<UINT>(i));
+        D3D12_RENDER_TARGET_VIEW_DESC rv{};
+        rv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        rv.ViewDimension = samples > 1 ? D3D12_RTV_DIMENSION_TEXTURE2DMS : D3D12_RTV_DIMENSION_TEXTURE2D;
+        d.device->CreateRenderTargetView(m.color.Get(), &rv, m.rtv);
+        D3D12_DEPTH_STENCIL_VIEW_DESC dsvd{};
+        dsvd.Format = DXGI_FORMAT_D32_FLOAT;
+        dsvd.ViewDimension = samples > 1 ? D3D12_DSV_DIMENSION_TEXTURE2DMS : D3D12_DSV_DIMENSION_TEXTURE2D;
+        d.device->CreateDepthStencilView(m.depth.Get(), &dsvd, m.dsv);
+        // the material table: the last 2 * kMaxMirrors SRV slots of the heap
+        const std::uint32_t slot = kSrvDescriptorCount - 2u * Impl::kMaxMirrors + 2u * static_cast<std::uint32_t>(i);
+        D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
+        sv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        sv.Texture2D.MipLevels = 1;
+        for (std::uint32_t k = 0; k < 2; ++k)
+            d.device->CreateShaderResourceView(
+                m.tex.Get(), &sv,
+                offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + slot + k));
+        m.srv_gpu = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, slot);
+        m.ready = true;
+        m.drawn = false;
+        omsi::log::info("mirror " + std::to_string(i) + ": " + std::to_string(px) + " px render target (msaa " +
+                        std::to_string(samples) + ")");
+    } catch (...) {
+        m = {};
+        return false;
+    }
+    return true;
+}
+} // namespace
+
+void HelloO3dRenderer::set_mirror_views(const MirrorView* views, int count, int draw_index) {
+    if (!impl_) return;
+    auto& d = *impl_;
+    count = (std::clamp)(count, 0, Impl::kMaxMirrors);
+    d.mirror_views.resize(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        auto& v = d.mirror_views[static_cast<std::size_t>(i)];
+        std::memcpy(&v.vp_t, views[i].view_proj_transposed, sizeof(v.vp_t));
+        v.eye[0] = views[i].eye[0];
+        v.eye[1] = views[i].eye[1];
+        v.eye[2] = views[i].eye[2];
+        v.range = views[i].range;
+        (void)ensure_mirror_rt(d, i);
+    }
+    d.mirror_draw = (draw_index >= 0 && draw_index < count) ? draw_index : -1;
+    if (count == 0)
+        for (auto& m : d.mirrors) m.drawn = false; // (no vehicle: its meshes show their own texture again)
+}
+
 } // namespace omsi::gfx::dx12

@@ -146,6 +146,8 @@
 #include <cassert>
 #include <cstdio>
 #include <ctime>
+#include <cwchar>
+#include <iterator>
 #include <cstring>
 #include <memory>
 #include <mutex>

@@ -200,6 +200,10 @@ std::function<void(const std::filesystem::path&)> g_thumb_srv_evict;
 std::function<bool()> g_mesh_tab_active;
 std::function<void()> g_mesh_tab_draw;
 std::function<void()> g_coop_tab_draw;
+std::function<bool()> g_bus_tab_available;
+std::function<bool()> g_bus_tab_active;
+std::function<void(bool)> g_bus_tab_set;
+std::function<void()> g_bus_tab_draw;
 // "Opciones del editor" > Sonido: drawn by the app (the world sound lives there)
 std::function<void()> g_options_sound;
 std::unordered_map<std::uint64_t, std::filesystem::path> g_thumb_px_tga;
@@ -6791,6 +6795,14 @@ void set_mesh_edit_tab(std::function<bool()> active, std::function<void()> draw)
     g_mesh_tab_draw = std::move(draw);
 }
 
+void set_bus_edit_tab(std::function<bool()> available, std::function<bool()> active,
+                      std::function<void(bool)> set_active, std::function<void()> draw) {
+    g_bus_tab_available = std::move(available);
+    g_bus_tab_active = std::move(active);
+    g_bus_tab_set = std::move(set_active);
+    g_bus_tab_draw = std::move(draw);
+}
+
 void catalog_browser_draw(const MapEditorImGuiArgs& args) {
     if (!args.panel) return;
     catalog_browser_draw_modal(args.panel->imgui_state(), args);
@@ -6940,6 +6952,17 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     fire(panel, ev);
                     // Debug: confirmar que el evento se dispara
                     panel.set_status("Editando paths .sco — selecciona un .sco primero si no ves la ventana");
+                }
+                {
+                    // the spawned bus's .bus: cameras, mirrors, lights, bounding box, axles - live, saved on demand
+                    const bool bus_ok = g_bus_tab_available && g_bus_tab_available();
+                    const bool bus_on = bus_ok && g_bus_tab_active && g_bus_tab_active();
+                    if (ImGui::MenuItem(i18n::tr_lit("Editar bus"), nullptr, bus_on, bus_ok) && g_bus_tab_set)
+                        g_bus_tab_set(!bus_on);
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                        ImGui::SetTooltip("%s", bus_ok ? i18n::tr_lit("Camaras, espejos, luces, bounding box y suspension del bus "
+                                                                      "en tiempo real; despues pregunta si guardar en el .bus (con .bak).")
+                                                       : i18n::tr_lit("Primero spawnea un bus (Bus OMSI)."));
                 }
                 if (htool == EditorTool::Spline) {
                     if (ImGui::MenuItem(i18n::tr_lit("Seleccionar SLI (bake)"))) {
@@ -7431,6 +7454,25 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                                     },
                                     -1, !s_mesh_tab_was});
                 s_mesh_tab_was = mesh_on;
+            }
+            {
+                static bool s_bus_tab_was = false;
+                static bool s_bus_open = true;
+                const bool bus_on = g_bus_tab_available && g_bus_tab_available() && g_bus_tab_active && g_bus_tab_active();
+                if (bus_on) {
+                    if (!s_bus_open) { // closed with its x
+                        s_bus_open = true;
+                        if (g_bus_tab_set) g_bus_tab_set(false);
+                    }
+                    tabs.push_back({"bus", "Bus", [&]() {
+                                        if (ImGui::BeginChild("##bus_tab_scroll", ImVec2(0.f, 0.f), ImGuiChildFlags_None) &&
+                                            g_bus_tab_draw)
+                                            g_bus_tab_draw();
+                                        ImGui::EndChild();
+                                    },
+                                    -1, !s_bus_tab_was, &s_bus_open});
+                }
+                s_bus_tab_was = bus_on;
             }
             if (args.beamng_mode && args.bng_quality_tab)
                 tabs.push_back({"bng_quality", "Calidad", [&]() {

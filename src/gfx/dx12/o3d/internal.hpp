@@ -65,6 +65,7 @@ struct MaterialDrawBatch {
     bool is_freetex = false;
     std::string freetex_key;
     std::string original_albedo; // O3D embedded filename — restore after [matl_change]
+    int mirror_index = -1;       // "reflexionN" texture: shows the picture of the vehicle's mirror N
     D3D12_GPU_DESCRIPTOR_HANDLE base_srv_gpu{}; // own table while a [matl_change] variant shows
     bool variant_on = false;
     bool is_on_surface = false;
@@ -1598,6 +1599,28 @@ struct HelloO3dRenderer::Impl {
     // set_chunk_visible changes of this frame: value before the first change (netted in populate)
     std::vector<std::pair<std::size_t, bool>> vis_before;
     std::unordered_set<std::size_t> vis_touched;
+    // Bus mirrors (set_mirror_views): one small render target per [add_camera_reflexion] camera
+    struct MirrorRt {
+        ComPtr<ID3D12Resource> color; // render target (multisampled when the scene is)
+        ComPtr<ID3D12Resource> tex;   // what the mirror meshes sample (== color without MSAA)
+        ComPtr<ID3D12Resource> depth;
+        D3D12_CPU_DESCRIPTOR_HANDLE rtv{}, dsv{};
+        D3D12_GPU_DESCRIPTOR_HANDLE srv_gpu{};
+        D3D12_RESOURCE_STATES color_state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        bool ready = false;
+        bool drawn = false; // has a picture (its meshes keep their own texture until then)
+    };
+    static constexpr int kMaxMirrors = 8;
+    static constexpr UINT kMirrorPx = 512;
+    MirrorRt mirrors[kMaxMirrors];
+    ComPtr<ID3D12DescriptorHeap> mirror_rtv_heap, mirror_dsv_heap;
+    struct MirrorViewState {
+        XMFLOAT4X4 vp_t{};
+        float eye[3]{};
+        float range = 300.f;
+    };
+    std::vector<MirrorViewState> mirror_views;
+    int mirror_draw = -1;
     // Offscreen MSAA (flip swapchain is always 1×). Resolved to scene_color or backbuffer.
     UINT msaa_samples = 1;
     UINT msaa_quality = 0;

@@ -3383,6 +3383,7 @@
                 // Sin highlight de arista/body: el nodo es solo la bola.
             }
             draw_collision_debug(); // Vista > Colisiones > Ver colisiones
+            bus_ed_frame();         // Herramientas > Editar bus: 3D marks, light test, the save question
             // ---- AA rail end highlight: the end of the path rail under the mouse lights up (yellow), the picked
             // start A in red, fading along the rail over 0.1 .. 1 m. Only in AA path autofill, never otherwise.
             if (autofill_path_mode || sco_path_edit.aa_mode) {

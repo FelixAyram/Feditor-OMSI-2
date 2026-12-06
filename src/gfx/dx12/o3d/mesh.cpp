@@ -561,6 +561,22 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
                 break;
             }
         }
+        {
+            // "reflexionN.bmp": the picture of the vehicle's mirror N (set_mirror_views)
+            std::string en(embedded_texture);
+            for (char& ch : en) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (en.rfind("reflexion", 0) == 0) {
+                std::size_t k = 9;
+                int idx = 0;
+                bool dig = false;
+                while (k < en.size() && en[k] >= '0' && en[k] <= '9') {
+                    idx = idx * 10 + (en[k] - '0');
+                    ++k;
+                    dig = true;
+                }
+                if (dig) pending.batch.mirror_index = idx;
+            }
+        }
         if (cfg_mesh && cfg_mesh->is_shadow_mesh) pending.batch.is_shadow = true;
         if (cfg_mesh && cfg_mesh->on_surface) {
             pending.batch.is_on_surface = true;
