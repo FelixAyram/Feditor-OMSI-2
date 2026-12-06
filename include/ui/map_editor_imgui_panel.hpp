@@ -168,6 +168,8 @@ void set_hide_all_ui(bool hide);
 void set_mesh_edit_tab(std::function<bool()> active, std::function<void()> draw);
 // Herramientas > Editar bus: the item is enabled while available() (a bus is spawned); its "Bus" tab shows
 // while active(). set_active(false) is asked when the tab is closed (the app may ask to save first).
+// Herramientas > Crear cruce / rotonda: its tab (shown while active, closed with its x)
+void set_junction_tab(std::function<bool()> active, std::function<void(bool)> set_active, std::function<void()> draw);
 void set_bus_edit_tab(std::function<bool()> available, std::function<bool()> active,
                       std::function<void(bool)> set_active, std::function<void()> draw);
 // co-op session tab ("Sesion", shown between Tile and Objeto while Ver > Sesion cooperativa is on)

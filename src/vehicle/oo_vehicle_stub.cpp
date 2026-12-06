@@ -27,6 +27,7 @@ void oo_traffic_set_target(OoTraffic*, int32_t, float) {}
 void oo_traffic_set_ground(OoTraffic*, OoGroundFn, void*) {}
 int32_t oo_traffic_light_program(OoTraffic*, int64_t, const char*) { return -1; }
 int32_t oo_traffic_add_lanes(OoTraffic*, const OoLaneDesc*, size_t, const float*, const float*) { return 0; }
+int32_t oo_traffic_retire_owner(OoTraffic*, int64_t, int32_t) { return 0; }
 void oo_traffic_tick(OoTraffic*, float, double, double, double, double, double, const double*, float) {}
 int32_t oo_traffic_lane_count(OoTraffic*) { return 0; }
 int32_t oo_traffic_car_count(OoTraffic*) { return 0; }

@@ -2183,8 +2183,23 @@
         panel.set_status(omsi::ui::i18n::tr_lit("Redo mesh"));
     };
 
+    std::filesystem::path bake_last_save_dir; // last folder a bake (.o3d / SLI) was saved to
     auto mesh_bake_sco = [&]() {
         if (mesh_edit.faces.empty() || view_only) return;
+        // where to save: the folder picker (it opens where the last bake went, else Sceneryobjects)
+        std::filesystem::path picked_dir;
+        {
+            HWND owner0 = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
+            std::filesystem::path start = bake_last_save_dir;
+            if (start.empty()) start = cfg.omsi_root / "Sceneryobjects";
+            const auto picked = ui::pick_save_folder(owner0, omsi::ui::i18n::tr_litw(L"Guardar el .sco / .o3d en..."), start);
+            if (!picked) {
+                panel.set_status(omsi::ui::i18n::tr_lit("Bake .sco: cancelado"));
+                return;
+            }
+            picked_dir = *picked;
+            bake_last_save_dir = picked_dir;
+        }
         std::string stem = mesh_edit.bake_name;
         while (!stem.empty() && (stem.back() == ' ' || stem.back() == '\t')) stem.pop_back();
         if (stem.empty()) stem = "f4_mesh";
@@ -2205,10 +2220,10 @@
             if (!mesh_edit.session_bake_dir.empty()) return mesh_edit.session_bake_dir;
             return editor::unique_sli_bake_dir(parent, stem);
         };
-        std::filesystem::path dir;
-        if (!mesh_edit.session_bake_dir.empty())
+        std::filesystem::path dir = picked_dir;
+        if (dir.empty() && !mesh_edit.session_bake_dir.empty())
             dir = mesh_edit.session_bake_dir;
-        else
+        else if (dir.empty())
             dir = try_dir(cfg.omsi_root / "Sceneryobjects");
         if (dir.empty() && cfg.workspace && !cfg.workspace->actual_dir.empty())
             dir = try_dir(cfg.workspace->actual_dir / "Sceneryobjects");
@@ -9683,16 +9698,14 @@
                     sco_path_edit.select_only(last);
                     sco_path_edit.dirty = true;
                     sco_path_edit.rebuild_requested = true;
-                    PathEndpointPick a{};
-                    a.valid = true;
-                    a.from_object = true;
-                    a.owner_id = sco_path_edit.object_id;
-                    a.path_index = last;
-                    a.is_start = false;
-                    sco_path_edit.aa_a = a; // keeps chaining from the new path's end
-                    autofill_path_a = a;
-                    autofill_path_stage = 1;
-                    std::snprintf(lab, sizeof(lab), omsi::ui::i18n::tr_lit("AA: %d path(s) nuevo(s) desde P%d (P%d..P%d)"),
+                    // one join per AA: the mode switches off once two points are joined (AA again for the next)
+                    sco_path_edit.aa_mode = false;
+                    sco_path_edit.aa_a = {};
+                    autofill_path_mode = false;
+                    autofill_path_stage = 0;
+                    autofill_path_a = {};
+                    autofill_path_b = {};
+                    std::snprintf(lab, sizeof(lab), omsi::ui::i18n::tr_lit("AA: %d path(s) nuevo(s) desde P%d (P%d..P%d) - AA terminado"),
                                   last - first_new + 1, ai, first_new, last);
                     panel.set_status(lab);
                     log::info("sco AA paths appended from=" + std::to_string(ai) + " n=" + std::to_string(last - first_new + 1));

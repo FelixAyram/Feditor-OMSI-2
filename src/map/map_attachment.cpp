@@ -6,6 +6,8 @@
 #include "omsi/spline_types.hpp"
 #include "omsi/utf8_win32.hpp"
 
+#include <DirectXMath.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cctype>
@@ -389,14 +391,33 @@ SplineAttachmentPose compute_spline_attachment_pose(const SplineInst& spline,
     pose.y = samp.y;
     pose.z = samp.z;
     constexpr f4f23ma::f32 kRad2Deg = 180.f / 3.14159265f;
-    pose.yaw_deg = samp.heading_rad * kRad2Deg + (tangential_follow ? 0.f : att.rotation_y);
-    if (tangential_follow) {
-        pose.pitch_deg = samp.pitch_rad * kRad2Deg;
-        pose.bank_deg = samp.cant_rad * kRad2Deg;
-    } else {
+    // OMSI (openOMSI map_index.rs place_on): the object's own heading / pitch / bank always apply, in the
+    // spline's frame; the "tangential" (tilt) flag only decides whether that frame also takes the spline's
+    // slope and cant. (It used to drop the object's own rotation when on, which looked inverted: a lamp
+    // turned 90 deg to the road snapped back along it.)
+    const float fh = samp.heading_rad * kRad2Deg;
+    const float fp = tangential_follow ? samp.pitch_rad * kRad2Deg : 0.f;
+    const float fb = tangential_follow ? samp.cant_rad * kRad2Deg : 0.f;
+    if (std::fabs(fp) < 1.e-4f && std::fabs(fb) < 1.e-4f) {
+        pose.yaw_deg = fh + att.rotation_y;
         pose.pitch_deg = att.rotation_x;
         pose.bank_deg = att.rotation_z;
+        return pose;
     }
+    // world = own (local) then the inclined spline frame, row vectors as the renderer's
+    // omsi_object_rotation_matrix: R = RotY(-bank) * RotX(-pitch) * RotZ(-yaw); read back as in
+    // omsi_euler_from_matrix
+    constexpr float kD = 3.14159265f / 180.f;
+    auto rot = [&](float y, float p, float bk) {
+        return DirectX::XMMatrixRotationY(-bk * kD) * DirectX::XMMatrixRotationX(-p * kD) *
+               DirectX::XMMatrixRotationZ(-y * kD);
+    };
+    DirectX::XMFLOAT4X4 f;
+    DirectX::XMStoreFloat4x4(&f, rot(att.rotation_y, att.rotation_x, att.rotation_z) * rot(fh, fp, fb));
+    const float b = std::asin(std::clamp(f._23, -1.f, 1.f));
+    pose.yaw_deg = -std::atan2(-f._21, f._22) * kRad2Deg;
+    pose.pitch_deg = -b * kRad2Deg;
+    pose.bank_deg = -std::atan2(-f._13, f._33) * kRad2Deg;
     return pose;
 }
 

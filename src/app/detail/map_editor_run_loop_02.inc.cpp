@@ -2325,6 +2325,35 @@ fill_temp_ids.clear();
                         }
                         new_entry.att.offset_along =
                             (std::min)(parent_len, src_entry.att.offset_along + 1.f);
+                        if (panel.imgui_state().spawn_random && object_tool) {
+                            // "Place at random" also on a spline: every N clones the slot with another .sco
+                            ui::load_editor_docks(panel.imgui_state());
+                            const auto rp = panel.pick_spawn_random_sco_path();
+                            if (!rp.empty()) {
+                                clone.sco_path = rp;
+                                clone.obj_type = 0;
+                                clone.tree_texture.clear();
+                                clone.strings.clear();
+                                clone.string_line_count = 0;
+                                fill_sco_map_extras(clone);
+                                std::vector<std::string> lines;
+                                if (clone.obj_type == 4) {
+                                    auto f3 = [](float v) {
+                                        char b[32];
+                                        std::snprintf(b, sizeof(b), "%.3f", v);
+                                        return std::string(b);
+                                    };
+                                    lines = {clone.tree_texture, f3(clone.tree_height), f3(clone.tree_aspect)};
+                                }
+                                lines.insert(lines.end(), clone.strings.begin(), clone.strings.end());
+                                clone.strings = lines;
+                                clone.string_line_count = static_cast<std::int32_t>(lines.size());
+                                new_entry.att.sco_path = rp;
+                                new_entry.att.object_text_lines = lines;
+                                new_entry.att.object_text_line_count = static_cast<std::int32_t>(lines.size());
+                                sticky_sco_path = rp;
+                            }
+                        }
                         edit_objects.push_back(clone);
                         transient_objects.push_back(clone);
                         edit_spline_attachments.push_back(std::move(new_entry));

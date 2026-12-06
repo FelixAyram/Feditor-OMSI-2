@@ -81,6 +81,7 @@ add_library(omsi_core
     src/input/omsi_inputs_loader.cpp
     src/input/omsi_view_input_bindings.cpp
     src/editor/editor_sli_bake.cpp
+    src/editor/junction_gen.cpp
     src/editor/editor_ground.cpp
     src/editor/editor_place_fx.cpp
     src/editor/terrain_polycut.cpp
@@ -347,6 +348,9 @@ if(MSVC)
 else()
     target_compile_options(autofill_path_geometry_test PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+
+add_executable(junction_gen_test src/test/junction_gen_test.cpp)
+target_link_libraries(junction_gen_test PRIVATE omsi_core)
 
 add_executable(bng_parse_test src/test/bng_parse_test.cpp)
 target_link_libraries(bng_parse_test PRIVATE omsi_core)

@@ -38,6 +38,51 @@
     };
     std::unordered_map<std::uint64_t, AiTrafficCar> ai_traffic_cars;
     std::unordered_set<std::int64_t> ai_traffic_owners_sent; // (owner << 1 | object) whose lanes went over
+    // Live network: a fingerprint of every owner whose lanes went over (its geometry, .sli / .sco, rules). An owner
+    // edited (moved, another .sli, rules) or deleted has its lanes retired and sent again once the edit has settled
+    // (the same fingerprint two checks running): the traffic drives the road as it is now.
+    std::unordered_map<std::int64_t, std::uint64_t> ai_traffic_sent_fp, ai_traffic_seen_fp;
+    double ai_traffic_live_t = 0.0;
+    auto ai_fp_mix = [](std::uint64_t& h, const void* p, std::size_t n) {
+        const auto* b = static_cast<const unsigned char*>(p);
+        for (std::size_t i = 0; i < n; ++i) {
+            h ^= b[i];
+            h *= 1099511628211ull;
+        }
+    };
+    auto ai_fp_rules = [&](std::uint64_t& h, const std::vector<map::PathRuleEntry>& rules) {
+        for (const auto& r : rules) {
+            ai_fp_mix(h, r.keyword.data(), r.keyword.size());
+            ai_fp_mix(h, &r.value, sizeof(r.value));
+            ai_fp_mix(h, &r.extra, sizeof(r.extra));
+            ai_fp_mix(h, &r.path_index, sizeof(r.path_index));
+            ai_fp_mix(h, &r.kill, sizeof(r.kill));
+        }
+    };
+    auto ai_fp_spline = [&](const map::SplineInst& s) {
+        std::uint64_t h = 1469598103934665603ull;
+        const auto p = s.sli_path.native();
+        ai_fp_mix(h, p.data(), p.size() * sizeof(wchar_t));
+        ai_fp_mix(h, &s.next_id, sizeof(s.next_id));
+        ai_fp_mix(h, &s.prev_id, sizeof(s.prev_id));
+        ai_fp_mix(h, &s.position, sizeof(s.position));
+        const float f[] = {s.heading_deg, s.length, s.radius, s.start_grad, s.end_grad, s.delta_height,
+                           s.cant_start, s.cant_end, s.skew_start, s.skew_end};
+        ai_fp_mix(h, f, sizeof(f));
+        const bool b[] = {s.is_spline_h, s.use_delta_height, s.mirror};
+        ai_fp_mix(h, b, sizeof(b));
+        ai_fp_rules(h, s.path_rules);
+        return h;
+    };
+    auto ai_fp_object = [&](const map::MapObjectInst& o) {
+        std::uint64_t h = 1469598103934665603ull;
+        const auto p = o.sco_path.native();
+        ai_fp_mix(h, p.data(), p.size() * sizeof(wchar_t));
+        ai_fp_mix(h, &o.position, sizeof(o.position));
+        ai_fp_mix(h, &o.rotation_deg, sizeof(o.rotation_deg));
+        ai_fp_rules(h, o.path_rules);
+        return h;
+    };
     std::unordered_set<std::int32_t> ai_traffic_light_objs;
     struct AiServiceBus {
         std::uint64_t id = 0;
@@ -140,6 +185,8 @@
         if (ai_traffic) oo_traffic_destroy(ai_traffic);
         ai_traffic = nullptr;
         ai_traffic_owners_sent.clear();
+        ai_traffic_sent_fp.clear();
+        ai_traffic_seen_fp.clear();
         ai_traffic_fed_cells.clear();
         ai_traffic_light_objs.clear();
         ai_service_buses.clear();
@@ -338,6 +385,77 @@
                       " in all");
         }
         ai_traffic_owners_sent.insert(owners_now.begin(), owners_now.end());
+        for (const std::int64_t ok : owners_now) {
+            const std::int32_t oid = static_cast<std::int32_t>(ok >> 1);
+            if (ok & 1) {
+                const auto it = edit_obj_by_id.find(oid);
+                if (it != edit_obj_by_id.end() && it->second) ai_traffic_sent_fp[ok] = ai_fp_object(*it->second);
+            } else if (const auto it = spl_by_id.find(oid); it != spl_by_id.end()) {
+                ai_traffic_sent_fp[ok] = ai_fp_spline(*it->second);
+            }
+            ai_traffic_seen_fp.erase(ok);
+        }
+    };
+    // the owners edited / deleted since their lanes went over: lanes out, the new ones in (see ai_traffic_sent_fp)
+    auto ai_traffic_live_refresh = [&]() {
+        if (!ai_traffic || ai_traffic_sent_fp.empty()) return;
+        ensure_edit_obj_index();
+        std::unordered_map<std::int32_t, const map::SplineInst*> spl_by_id;
+        spl_by_id.reserve(edit_splines.size());
+        for (const auto& sp : edit_splines) spl_by_id.emplace(sp.id, &sp);
+        std::vector<std::int64_t> redo;
+        std::vector<std::pair<float, float>> where;
+        for (const auto& [ok, sent] : ai_traffic_sent_fp) {
+            const std::int32_t oid = static_cast<std::int32_t>(ok >> 1);
+            std::uint64_t now_fp = 0;
+            bool exists = false;
+            float x = 0.f, y = 0.f;
+            if (ok & 1) {
+                const auto it = edit_obj_by_id.find(oid);
+                if (it != edit_obj_by_id.end() && it->second) {
+                    exists = true;
+                    now_fp = ai_fp_object(*it->second);
+                    x = it->second->position.x;
+                    y = it->second->position.y;
+                }
+            } else if (const auto it = spl_by_id.find(oid); it != spl_by_id.end()) {
+                exists = true;
+                now_fp = ai_fp_spline(*it->second);
+                x = it->second->position.x;
+                y = it->second->position.y;
+            }
+            if (exists && now_fp == sent) continue;
+            if (exists) {
+                // still being dragged: wait until it stays put for one check
+                auto [sit, fresh] = ai_traffic_seen_fp.try_emplace(ok, now_fp);
+                if (fresh || sit->second != now_fp) {
+                    sit->second = now_fp;
+                    continue;
+                }
+                where.emplace_back(x, y);
+            }
+            redo.push_back(ok);
+        }
+        if (redo.empty()) return;
+        int retired = 0;
+        for (const std::int64_t ok : redo) {
+            retired += oo_traffic_retire_owner(ai_traffic, ok >> 1, (ok & 1) ? 2 : 1);
+            ai_traffic_owners_sent.erase(ok);
+            ai_traffic_sent_fp.erase(ok);
+            ai_traffic_seen_fp.erase(ok);
+        }
+        // their lanes again (and those of anything new around), right away where they are
+        std::unordered_set<std::int64_t> cells;
+        constexpr float kCell = 250.f;
+        for (const auto& [x, y] : where) {
+            const std::int64_t cell = (static_cast<std::int64_t>(std::floor(x / kCell)) << 32) ^
+                                      static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(y / kCell)));
+            if (!cells.insert(cell).second || cells.size() > 4) continue;
+            ai_traffic_feed((std::floor(x / kCell) + 0.5f) * kCell, (std::floor(y / kCell) + 0.5f) * kCell);
+        }
+        ai_traffic_fed_cells.clear(); // (the ring feeds the rest again)
+        log::info("ai traffic: live update, " + std::to_string(redo.size()) + " edited roads / crossings, " +
+                  std::to_string(retired) + " lanes replaced");
     };
     // Timetable buses: the map's trips (TTData) served by its AI buses, as Omsi.exe runs the timetable. A trip
     // whose track starts near the view gets a bus now and then (OMSI_AI_SERVICE=<n>, default 4 at once); it drives
@@ -1233,6 +1351,11 @@
         float ex = 0.f, ey = 0.f, ez = 0.f;
         camera.eye_position(ex, ey, ez);
         const double now = glfwGetTime();
+        // edited roads / crossings: their lanes again, so that the traffic drives what is there now
+        if (now - ai_traffic_live_t > 0.35) {
+            ai_traffic_live_t = now;
+            ai_traffic_live_refresh();
+        }
         // new lanes around the ring of points, a cell again when the map grew since it was fed
         if (now - ai_traffic_feed_t > 0.25) {
             ai_traffic_feed_t = now;

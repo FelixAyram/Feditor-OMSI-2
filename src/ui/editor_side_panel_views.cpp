@@ -290,6 +290,10 @@ void EditorSidePanel::apply_ui_settings(const map::EditorUiSettings& ui) {
     imgui_state_.spawn_random_mode = (std::clamp)(ui.spawn_random_mode, 0, 2);
     imgui_state_.spawn_random_fav_cat = (std::max)(0, ui.spawn_random_fav_cat);
     imgui_state_.spawn_random_folder = ui.spawn_random_folder;
+    imgui_state_.spawn_random_excluded = std::set<std::string>(ui.spawn_random_excluded.begin(), ui.spawn_random_excluded.end());
+    imgui_state_.tree_fixed_size = ui.tree_fixed_size;
+    imgui_state_.tree_last_h = ui.tree_last_h;
+    imgui_state_.tree_last_ratio = ui.tree_last_ratio;
     if (!imgui_state_.spawn_random_folder.empty())
         rebuild_spawn_random_folder_pool(imgui_state_);
     imgui_state_.spline_stick_chain = ui.spline_stick_chain;
@@ -431,6 +435,10 @@ void EditorSidePanel::collect_ui_settings(map::EditorUiSettings& out) const {
         out.spawn_random_mode = imgui_state_.spawn_random_mode;
         out.spawn_random_fav_cat = imgui_state_.spawn_random_fav_cat;
         out.spawn_random_folder = imgui_state_.spawn_random_folder;
+        out.spawn_random_excluded.assign(imgui_state_.spawn_random_excluded.begin(), imgui_state_.spawn_random_excluded.end());
+        out.tree_fixed_size = imgui_state_.tree_fixed_size;
+        out.tree_last_h = imgui_state_.tree_last_h;
+        out.tree_last_ratio = imgui_state_.tree_last_ratio;
         out.spline_stick_chain = imgui_state_.spline_stick_chain;
         out.field_steps = imgui_state_.field_steps;
         out.sim_hour = imgui_state_.sim_hour;

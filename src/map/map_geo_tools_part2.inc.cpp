@@ -724,6 +724,10 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "mode=" << ui.spawn_random_mode << "\r\n";
     out << "fav_cat=" << ui.spawn_random_fav_cat << "\r\n";
     out << "folder=" << ui.spawn_random_folder.string() << "\r\n";
+    for (const auto& ex : ui.spawn_random_excluded) out << "exclude=" << ex << "\r\n";
+    out << "tree_fixed=" << (ui.tree_fixed_size ? "1" : "0") << "\r\n";
+    out << "tree_h=" << ui.tree_last_h << "\r\n";
+    out << "tree_ratio=" << ui.tree_last_ratio << "\r\n";
     out << "\r\n[ui]\r\n";
     out << ui.tool << "\r\n";
     out << (ui.show_spline_ends ? "1" : "0") << "\r\n";
@@ -861,6 +865,15 @@ EditorUiSettings parse_editor_ui_doc(const cfg::CfgDocument& doc) {
                     }
                 } else if (key == "folder") {
                     s.spawn_random_folder = val;
+                } else if (key == "exclude") {
+                    if (!val.empty()) s.spawn_random_excluded.push_back(val);
+                } else if (key == "tree_fixed") {
+                    s.tree_fixed_size = parse_cfg_bool(val, s.tree_fixed_size);
+                } else if (key == "tree_h" || key == "tree_ratio") {
+                    try {
+                        (key == "tree_h" ? s.tree_last_h : s.tree_last_ratio) = std::stof(val);
+                    } catch (...) {
+                    }
                 }
             }
         }

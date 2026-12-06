@@ -95,6 +95,8 @@ void oo_traffic_set_target(OoTraffic* t, int32_t target, float spawn_radius);
 void oo_traffic_set_ground(OoTraffic* t, OoGroundFn fn, void* user);
 int32_t oo_traffic_light_program(OoTraffic* t, int64_t object_id, const char* sco_path);
 int32_t oo_traffic_add_lanes(OoTraffic* t, const OoLaneDesc* lanes, size_t n, const float* pts, const float* groups);
+/* an edited / deleted spline (source 1) or object (2): its lanes leave the network (then add the new ones) */
+int32_t oo_traffic_retire_owner(OoTraffic* t, int64_t id, int32_t source);
 void oo_traffic_tick(OoTraffic* t, float dt, double cx, double cy, double cz, double fx, double fy, const double* player7,
                      float day_hour);
 int32_t oo_traffic_lane_count(OoTraffic* t);
