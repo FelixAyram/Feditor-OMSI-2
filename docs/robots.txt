@@ -13,4 +13,4 @@ Allow: /
 User-agent: PerplexityBot
 Allow: /
 
-Sitemap: https://felixayram.github.io/Feditor/sitemap.xml
+Sitemap: https://felixayram.github.io/Feditor-OMSI-2/sitemap.xml

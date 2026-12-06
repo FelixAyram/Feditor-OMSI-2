@@ -4,31 +4,31 @@
 <meta charset="utf-8">
 <meta name="google-site-verification" content="_cTkTItu7Si0RsCekziqVrLXtm7klqIt7kRZKYPOr30">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Feditor — editor de mapas para OMSI 2 gratis (OMSI 2 Map Editor)</title>
+<title>Feditor OMSI 2 — editor de mapas para OMSI 2 gratis (OMSI 2 Map Editor)</title>
 <meta name="description" content="Feditor es un editor de mapas para OMSI 2 gratis y de código abierto: abre tiles .map, splines .sli y objetos .sco, render DirectX 12 a 60 fps, modo peatón, bus con física openOMSI y edición cooperativa. Descarga directa, sin instalar nada más.">
 <meta name="keywords" content="OMSI 2 map editor, editor de mapas OMSI 2, OMSI editor, OMSI 2 editor gratis, OMSI editor free, editor OMSI gratis, OMSI 2 Karteneditor, openOMSI, Feditor, OMSI 2 herramientas, modding OMSI 2">
 <meta name="author" content="Felix Ayram">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
-<link rel="alternate" hreflang="es" href="https://felixayram.github.io/Feditor/">
-<link rel="alternate" hreflang="en" href="https://felixayram.github.io/Feditor/en/">
-<link rel="alternate" hreflang="x-default" href="https://felixayram.github.io/Feditor/">
+<link rel="alternate" hreflang="es" href="https://felixayram.github.io/Feditor-OMSI-2/">
+<link rel="alternate" hreflang="en" href="https://felixayram.github.io/Feditor-OMSI-2/en/">
+<link rel="alternate" hreflang="x-default" href="https://felixayram.github.io/Feditor-OMSI-2/">
 <link rel="alternate" type="application/atom+xml" title="Feditor — versiones" href="feed.xml">
-<link rel="canonical" href="https://felixayram.github.io/Feditor/">
+<link rel="canonical" href="https://felixayram.github.io/Feditor-OMSI-2/">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="Feditor">
+<meta property="og:site_name" content="Feditor OMSI 2">
 <meta property="og:title" content="Feditor — editor de mapas para OMSI 2 gratis">
 <meta property="og:description" content="Editor de mapas OMSI 2 gratis y open source: DirectX 12 a 60 fps, modo peatón, bus openOMSI y edición cooperativa del mismo mapa.">
-<meta property="og:url" content="https://felixayram.github.io/Feditor/">
+<meta property="og:url" content="https://felixayram.github.io/Feditor-OMSI-2/">
 <meta property="og:locale" content="es_ES">
 <meta property="og:locale:alternate" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Feditor — editor de mapas para OMSI 2 gratis">
 <meta name="twitter:description" content="Editor de mapas OMSI 2 gratis y open source: DirectX 12, 60 fps, modo peatón, bus openOMSI, cooperativo.">
-<meta property="og:image" content="https://felixayram.github.io/Feditor/assets/og-image.png">
+<meta property="og:image" content="https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Feditor: editor de mapas para OMSI 2 gratis y de código abierto">
-<meta name="twitter:image" content="https://felixayram.github.io/Feditor/assets/og-image.png">
+<meta name="twitter:image" content="https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg">
 <meta name="twitter:image:alt" content="Feditor: editor de mapas para OMSI 2 gratis">
 <meta name="theme-color" content="#0d1117">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d1117'/%3E%3Cpath d='M18 16h28v8H26v8h16v8H26v12h-8z' fill='%232f81f7'/%3E%3C/svg%3E">
@@ -78,6 +78,11 @@ details p{color:var(--dim);margin:.7em 0 0}
 footer{border-top:1px solid var(--line);margin-top:56px;padding:26px 0 46px;color:var(--dim);font-size:.88rem}
 footer a{color:var(--dim)}
 .note{border-left:3px solid var(--ok);padding:10px 16px;background:#0f1f14;border-radius:0 8px 8px 0;margin:22px 0}
+.shot{margin:22px 0}.shot img{width:100%;height:auto;border-radius:10px;border:1px solid var(--line);display:block}
+.shot figcaption{color:var(--dim);font-size:.9rem;margin-top:6px}
+.shots{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:18px 0}
+.shots figure{margin:0}.shots img{width:100%;height:auto;border-radius:8px;border:1px solid var(--line);display:block}
+.shots figcaption{color:var(--dim);font-size:.86rem;margin-top:5px;line-height:1.4}
 </style>
 </head>
 <body>
@@ -92,7 +97,7 @@ footer a{color:var(--dim)}
       <a href="#guias">Guías</a>
       <a href="#faq">FAQ</a>
       <a href="#english" hreflang="en">English</a>
-      <a href="https://github.com/FelixAyram/Feditor" rel="noopener">GitHub</a>
+      <a href="https://github.com/FelixAyram/Feditor-OMSI-2" rel="noopener">GitHub</a>
     </nav>
   </div>
 </header>
@@ -100,7 +105,7 @@ footer a{color:var(--dim)}
 <main class="wrap">
 
 <section class="hero">
-  <h1>Feditor: <strong>editor de mapas para OMSI 2</strong> gratis y de código abierto</h1>
+  <h1>Feditor OMSI 2: el <strong>editor de mapas para OMSI 2</strong> gratis donde manejás un bus mientras editás</h1>
   <p class="lead">
     <strong>Feditor</strong> es un <strong>editor de mapas de OMSI 2</strong> y visor 3D
     (<em>OMSI 2 map editor</em>) <strong>100 % gratis</strong>, sin publicidad y sin cuentas.
@@ -113,8 +118,8 @@ footer a{color:var(--dim)}
   </p>
 
   <div class="cta">
-    <a class="btn btn-main" href="https://github.com/FelixAyram/Feditor/releases/latest">⬇️ Descargar la última versión</a>
-    <a class="btn btn-alt" href="https://github.com/FelixAyram/Feditor">Ver el código en GitHub</a>
+    <a class="btn btn-main" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">⬇️ Descargar la última versión</a>
+    <a class="btn btn-alt" href="https://github.com/FelixAyram/Feditor-OMSI-2">Ver el código en GitHub</a>
   </div>
 
   <ul class="badges">
@@ -128,9 +133,26 @@ footer a{color:var(--dim)}
   <p class="note">
     💸 <strong>Feditor es gratis y siempre lo va a ser.</strong> Si alguien te lo vende, te están
     estafando: la única descarga oficial está en
-    <a href="https://github.com/FelixAyram/Feditor/releases/latest">Releases</a>.
+    <a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Releases</a>.
   </p>
 </section>
+
+
+<h2 id="capturas">Capturas</h2>
+<p>Lo que ninguna otra herramienta de OMSI hace: <strong>manejar un bus de verdad por el mapa mientras el editor sigue abierto</strong>, con tráfico IA, espejos y cámaras de la cabina. Movés una calle y la recorrés al segundo; arreglás un cruce y ves al tráfico usarlo.</p>
+<figure class="shot"><a href="assets/screens/drive-while-editing.jpg"><img src="assets/screens/drive-while-editing.jpg" alt="Manejá un bus mientras editás: la calle bajo el bus está seleccionada en el editor, con tráfico IA alrededor." loading="lazy"></a><figcaption>Manejá un bus mientras editás: la calle bajo el bus está seleccionada en el editor, con tráfico IA alrededor.</figcaption></figure>
+<div class="shots">
+<figure><a href="assets/screens/cab-mirrors-traffic.jpg"><img src="assets/screens/cab-mirrors-traffic.jpg" alt="Cámaras de la cabina como OMSI y espejos que funcionan, en el tráfico." loading="lazy"></a><figcaption>Cámaras de la cabina como OMSI y espejos que funcionan, en el tráfico.</figcaption></figure>
+<figure><a href="assets/screens/spline-editing.jpg"><img src="assets/screens/spline-editing.jpg" alt="Splines de calles con gizmos, flechas de carriles y su geometría." loading="lazy"></a><figcaption>Splines de calles con gizmos, flechas de carriles y su geometría.</figcaption></figure>
+<figure><a href="assets/screens/object-selection.jpg"><img src="assets/screens/object-selection.jpg" alt="Seleccioná cualquier objeto para moverlo y ver sus mallas y texturas." loading="lazy"></a><figcaption>Seleccioná cualquier objeto para moverlo y ver sus mallas y texturas.</figcaption></figure>
+<figure><a href="assets/screens/bus-edit-mode.jpg"><img src="assets/screens/bus-edit-mode.jpg" alt="Herramientas → Editar bus: cámaras, espejos, bounding box, suspensión y luces, en vivo." loading="lazy"></a><figcaption>Herramientas → Editar bus: cámaras, espejos, bounding box, suspensión y luces, en vivo.</figcaption></figure>
+<figure><a href="assets/screens/bus-camera-edit.jpg"><img src="assets/screens/bus-camera-edit.jpg" alt="Mirá a través de una cámara de la cabina mientras la ajustás." loading="lazy"></a><figcaption>Mirá a través de una cámara de la cabina mientras la ajustás.</figcaption></figure>
+<figure><a href="assets/screens/bus-picker.jpg"><img src="assets/screens/bus-picker.jpg" alt="Elegir bus con vista previa 3D y los repaints." loading="lazy"></a><figcaption>Elegir bus con vista previa 3D y los repaints.</figcaption></figure>
+<figure><a href="assets/screens/timetable-tracks.jpg"><img src="assets/screens/timetable-tracks.jpg" alt="Recorridos, viajes y horarios." loading="lazy"></a><figcaption>Recorridos, viajes y horarios.</figcaption></figure>
+<figure><a href="assets/screens/night-city.jpg"><img src="assets/screens/night-city.jpg" alt="Día y noche, con las luces de la ciudad." loading="lazy"></a><figcaption>Día y noche, con las luces de la ciudad.</figcaption></figure>
+<figure><a href="assets/screens/cab-night.jpg"><img src="assets/screens/cab-night.jpg" alt="Manejando de noche." loading="lazy"></a><figcaption>Manejando de noche.</figcaption></figure>
+<figure><a href="assets/screens/tools-menu.jpg"><img src="assets/screens/tools-menu.jpg" alt="Todo lo del menú Herramientas." loading="lazy"></a><figcaption>Todo lo del menú Herramientas.</figcaption></figure>
+</div>
 
 <h2 id="que-es">¿Qué es Feditor?</h2>
 <p>
@@ -148,7 +170,7 @@ footer a{color:var(--dim)}
 
 <h2 id="descargar">Descargar e instalar (30 segundos)</h2>
 <ol>
-  <li>Entrá a <a href="https://github.com/FelixAyram/Feditor/releases/latest">Releases</a> y bajá
+  <li>Entrá a <a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Releases</a> y bajá
       <code>Feditor-&lt;versión&gt;.zip</code> (no hace falta bajar “Source code”).</li>
   <li>Descomprimilo en una carpeta tuya, por ejemplo <code>C:\Juegos\Feditor</code>
       (evitá <code>Archivos de programa</code>).</li>
@@ -313,7 +335,7 @@ footer a{color:var(--dim)}
 <details>
   <summary>¿Tiene virus?</summary>
   <p>No. El código está completo en
-  <a href="https://github.com/FelixAyram/Feditor">GitHub</a> y el <code>.zip</code> se arma desde ese
+  <a href="https://github.com/FelixAyram/Feditor-OMSI-2">GitHub</a> y el <code>.zip</code> se arma desde ese
   mismo código. Algunos antivirus desconfían de programas nuevos sin firma; podés subir el
   <code>.zip</code> a <a href="https://www.virustotal.com/" rel="noopener">VirusTotal</a>.</p>
 </details>
@@ -333,10 +355,10 @@ footer a{color:var(--dim)}
 
 <h2 id="enlaces">Enlaces</h2>
 <ul>
-  <li><a href="https://github.com/FelixAyram/Feditor">Código fuente en GitHub</a></li>
-  <li><a href="https://github.com/FelixAyram/Feditor/releases">Descargas (Releases)</a></li>
-  <li><a href="https://github.com/FelixAyram/Feditor/issues">Reportar un error</a></li>
-  <li><a href="https://github.com/FelixAyram/Feditor/blob/main/README.md">Documentación completa (README)</a></li>
+  <li><a href="https://github.com/FelixAyram/Feditor-OMSI-2">Código fuente en GitHub</a></li>
+  <li><a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases">Descargas (Releases)</a></li>
+  <li><a href="https://github.com/FelixAyram/Feditor-OMSI-2/issues">Reportar un error</a></li>
+  <li><a href="https://github.com/FelixAyram/Feditor-OMSI-2/blob/main/README.md">Documentación completa (README)</a></li>
   <li><a href="guia-instalacion.html">Guía de instalación</a> ·
       <a href="editar-mapa-omsi-2.html">Editar un mapa</a> ·
       <a href="cooperativo.html">Cooperativo</a></li>
@@ -356,12 +378,12 @@ footer a{color:var(--dim)}
   </p>
   <p>
     <strong>Free and always will be.</strong> No ads, no account, no paid edition. The only official
-    download is on <a href="https://github.com/FelixAyram/Feditor/releases/latest">Releases</a>.
+    download is on <a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Releases</a>.
   </p>
   <h3>Download</h3>
   <ol>
     <li>Get <code>Feditor-&lt;version&gt;.zip</code> from
-        <a href="https://github.com/FelixAyram/Feditor/releases/latest">Releases</a>.</li>
+        <a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Releases</a>.</li>
     <li>Unzip it anywhere you can write to (e.g. <code>C:\Games\Feditor</code>).</li>
     <li>Run <code>omsi_f4_viewer.exe</code>.</li>
   </ol>
@@ -406,9 +428,9 @@ footer a{color:var(--dim)}
     </p>
     <p>
       Hecho por <strong>Felix</strong> (<a href="https://github.com/FelixAyram">@FelixAyram</a>) ·
-      <a href="https://github.com/FelixAyram/Feditor">GitHub</a> ·
-      <a href="https://github.com/FelixAyram/Feditor/releases">Releases</a> ·
-      <a href="https://github.com/FelixAyram/Feditor/issues">Issues</a>
+      <a href="https://github.com/FelixAyram/Feditor-OMSI-2">GitHub</a> ·
+      <a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases">Releases</a> ·
+      <a href="https://github.com/FelixAyram/Feditor-OMSI-2/issues">Issues</a>
     </p>
   </div>
 </footer>
@@ -426,10 +448,10 @@ footer a{color:var(--dim)}
     "OMSI 2 Karteneditor"
   ],
   "description": "Editor de mapas y visor 3D gratuito y de código abierto para OMSI 2: abre tiles .map, splines .sli y objetos .sco, render DirectX 12 a 60 fps, modo peatón, bus con física openOMSI, edición cooperativa y empaquetador de mapas.",
-  "url": "https://felixayram.github.io/Feditor/",
-  "image": "https://felixayram.github.io/Feditor/assets/og-image.png",
-  "downloadUrl": "https://github.com/FelixAyram/Feditor/releases/latest",
-  "codeRepository": "https://github.com/FelixAyram/Feditor",
+  "url": "https://felixayram.github.io/Feditor-OMSI-2/",
+  "image": "https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg",
+  "downloadUrl": "https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest",
+  "codeRepository": "https://github.com/FelixAyram/Feditor-OMSI-2",
   "applicationCategory": "DesignApplication",
   "applicationSubCategory": "Map editor",
   "operatingSystem": "Windows 10, Windows 11",
@@ -450,7 +472,7 @@ footer a{color:var(--dim)}
     "url": "https://github.com/FelixAyram"
   },
   "sameAs": [
-    "https://github.com/FelixAyram/Feditor"
+    "https://github.com/FelixAyram/Feditor-OMSI-2"
   ],
   "keywords": "OMSI 2 map editor, editor de mapas OMSI 2, OMSI editor, OMSI 2 editor gratis, openOMSI, OMSI 2 tools, OMSI modding"
 }

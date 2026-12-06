@@ -3029,6 +3029,58 @@
             renderer.set_pending_screenshot(cfg.screenshot_path);
             shot0 = true;
         }
+        // Test framing (OMSI_SHOT_CAM): "dx:dy:dz:radius:theta:phi;..." - from 40 s on, every OMSI_SHOT_CAM_DT s (6) the
+        // next view around the start point (the entrypoint), the editor UI left as it is (for UI-script captures)
+        {
+            static std::vector<std::array<float, 6>> s_cams;
+            static bool s_cam_init = false;
+            static float s_cam_t0 = 0.f, s_cam_dt = 6.f, s_bx = 0.f, s_by = 0.f, s_bz = 0.f;
+            static int s_cam_i = -1;
+            if (!s_cam_init) {
+                s_cam_init = true;
+                if (const char* env = std::getenv("OMSI_SHOT_CAM")) {
+                    std::string all(env);
+                    std::size_t p = 0;
+                    while (p < all.size()) {
+                        auto e = all.find(';', p);
+                        if (e == std::string::npos) e = all.size();
+                        std::array<float, 6> v{0.f, 0.f, 0.f, 40.f, 0.f, 1.f};
+                        std::size_t q = p;
+                        for (int k = 0; k < 6 && q < e; ++k) {
+                            auto c = all.find(':', q);
+                            if (c == std::string::npos || c > e) c = e;
+                            try { v[static_cast<std::size_t>(k)] = std::stof(all.substr(q, c - q)); } catch (...) {}
+                            q = c + 1;
+                        }
+                        s_cams.push_back(v);
+                        p = e + 1;
+                    }
+                    if (const char* d = std::getenv("OMSI_SHOT_CAM_DT")) s_cam_dt = (std::max)(1.f, static_cast<float>(std::atof(d)));
+                    s_cam_t0 = 40.f;
+                }
+            }
+            if (!s_cams.empty() && elapsed >= s_cam_t0) {
+                const int want = (std::min)(static_cast<int>((elapsed - s_cam_t0) / s_cam_dt), static_cast<int>(s_cams.size()) - 1);
+                if (want != s_cam_i) {
+                    if (s_cam_i < 0) {
+                        s_bx = camera.target_x;
+                        s_by = camera.target_y;
+                        s_bz = camera.target_z;
+                    }
+                    s_cam_i = want;
+                    const auto& v = s_cams[static_cast<std::size_t>(want)];
+                    camera.target_x = s_bx + v[0];
+                    camera.target_y = s_by + v[1];
+                    camera.target_z = s_bz + v[2];
+                    camera.ground_z = camera.target_z;
+                    camera.radius = v[3];
+                    camera.theta = v[4];
+                    camera.phi = v[5];
+                    camera.reset_mouse();
+                    log::info("shot cam " + std::to_string(want));
+                }
+            }
+        }
         // Test tour (OMSI_SHOT_TOUR): "label:gx:gy:lx:ly:id:hour:radius:theta:phi;..." - streams the tile of each
         // object, frames it, sets the hour, and writes shots/<label>.bmp; closes the editor at the end.
         {
@@ -3111,14 +3163,19 @@
                         ep.name = st.label;
                         // (id -1: the test bus, OMSI_TEST_SPAWN_BUS, wherever it stands)
                         // (id -2: the test bus from its driver's seat camera)
-                        if ((st.id != -1 && st.id != -2) || !omsi_bus) teleport_camera_to_entrypoint(ep, "shot_tour");
+                        // (the bus stops wait for the bus where it spawns: moving the camera first moved its spawn too)
+                        if (st.id != -1 && st.id != -2 && st.id != -3) teleport_camera_to_entrypoint(ep, "shot_tour");
+                        // (OMSI_TOUR_DRIVE_AI: the bus drives itself as an AI bus - its lanes, lights, stops)
+                        static const bool s_tour_drive_ai = std::getenv("OMSI_TOUR_DRIVE_AI") != nullptr;
+                        if (s_tour_drive_ai && omsi_bus) panel.imgui_state().drive_ai_bus = true;
                         s_stage = 1;
                         s_t = elapsed;
                     } else if (s_stage == 1) {
                         // wait for the object (its tile streams in), then frame it
                         float oz = -1.e9f;
                         const bool in_cab = st.id == -2;
-                        const bool on_bus = st.id == -1 || in_cab;
+                        const bool follow = st.id == -3; // (id -3: the bus's outside camera, riding along)
+                        const bool on_bus = st.id == -1 || in_cab || follow;
                         if (on_bus) {
                             if (omsi_bus && omsi_bus->age > 8.f) oz = omsi_bus->z + 1.6f + st.dz;
                         } else
@@ -3130,7 +3187,18 @@
                         if (oz > -1.e8f || elapsed - s_t > (on_bus ? 90.f : 45.f)) {
                             // (the test bus is driven: its seat camera put every shot in the cab whatever the
                             //  orbit asked - out of the driver's view for the tour's own camera)
-                            if (in_cab && omsi_bus) {
+                            if (follow && omsi_bus) {
+                                bus_drive_active = true;
+                                camera.editor_nav = false;
+                                bus_cam_mode = 2;
+                                bus_cam_need_snap = true;
+                                apply_bus_camera(*omsi_bus);
+                                if (st.radius > 1.f) camera.radius = st.radius;
+                                // theta: turned that far from behind the bus; phi: the view's height angle
+                                if (st.theta >= 0.f) bus_cam_look_dth = st.theta;
+                                if (st.phi >= 0.f) bus_cam_look_dph = st.phi - 1.2f;
+                                apply_bus_camera(*omsi_bus);
+                            } else if (in_cab && omsi_bus) {
                                 // the driver's seat (the bus's standard driver camera), as the bus starts
                                 bus_drive_active = true;
                                 camera.editor_nav = false;

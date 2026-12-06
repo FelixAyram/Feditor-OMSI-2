@@ -9,9 +9,9 @@ mismo mapa por LAN o internet, creador de splines y empaquetador de mapas.
 - Precio: gratis, sin publicidad, sin cuenta. No hay versión paga.
 - Plataforma: Windows 10/11 de 64 bits.
 - Requiere una instalación de OMSI 2 (no incluye archivos de OMSI).
-- Descarga oficial: https://github.com/FelixAyram/Feditor/releases/latest
-- Código fuente: https://github.com/FelixAyram/Feditor
-- Documentación: https://github.com/FelixAyram/Feditor/blob/main/README.md
+- Descarga oficial: https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest
+- Código fuente: https://github.com/FelixAyram/Feditor-OMSI-2
+- Documentación: https://github.com/FelixAyram/Feditor-OMSI-2/blob/main/README.md
 - Autor: Felix Ayram (@FelixAyram), proyecto independiente de la comunidad.
 - openOMSI (simulación de vehículos usada): https://github.com/openOMSI-org/openOMSI
 

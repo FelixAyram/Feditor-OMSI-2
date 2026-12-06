@@ -7,7 +7,7 @@
 
 namespace omsi::updater {
 
-inline constexpr const char* kRepo = "FelixAyram/Feditor"; // owner/name on GitHub
+inline constexpr const char* kRepo = "FelixAyram/Feditor-OMSI-2"; // owner/name on GitHub
 
 enum class State { Idle, Checking, UpToDate, Available, Downloading, ReadyToRestart, Failed };
 
