@@ -172,6 +172,9 @@ void ui_polish_frame() {
     ImDrawList* bg = ImGui::GetBackgroundDrawList();
     const ImU32 accent = ImGui::GetColorU32(theme::rgb(theme::accent));
     bool popup_opened = false;
+    // ImGui's implicit "Debug##Default" window (60,60 400x400) shows whenever something is drawn outside a window
+    // (with Hide UI editor on, a translucent box with a drop shadow at the top left): the editor never uses it
+    if (ImGuiWindow* dw = ImGui::FindWindowByName("Debug##Default")) dw->Hidden = true;
     for (ImGuiWindow* w : g.Windows) {
         if (!w || !w->Active || w->Hidden) continue;
         if (w->Flags & ImGuiWindowFlags_ChildWindow) continue; // moved with their root
