@@ -7,6 +7,7 @@
 #include "omsi/logger.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <execution>
@@ -76,13 +77,38 @@ std::string sco_key(const std::filesystem::path& p) {
 }
 } // namespace
 
+namespace {
+// rewrites of a .sco file in this run (see sco_file_generation)
+std::mutex g_sco_gen_mu;
+std::unordered_map<std::string, std::uint32_t> g_sco_gen;
+std::atomic<std::uint32_t> g_sco_epoch{0};
+std::atomic<bool> g_sco_gen_any{false};
+} // namespace
+
 void invalidate_sco_cache(const std::filesystem::path& sco_path) {
+    {
+        std::lock_guard glock(g_sco_gen_mu);
+        if (sco_path.empty())
+            g_sco_epoch.fetch_add(1);
+        else
+            ++g_sco_gen[sco_key(sco_path)];
+        g_sco_gen_any = true;
+    }
     std::lock_guard lock(g_sco_mu);
     if (sco_path.empty()) {
         g_sco_cache.clear();
         return;
     }
     g_sco_cache.erase(sco_key(sco_path));
+}
+
+std::uint32_t sco_file_generation(const std::filesystem::path& sco_path) {
+    if (!g_sco_gen_any.load(std::memory_order_relaxed)) return 0;
+    const std::uint32_t epoch = g_sco_epoch.load(std::memory_order_relaxed) << 20;
+    const auto key = sco_key(sco_path);
+    std::lock_guard glock(g_sco_gen_mu);
+    const auto it = g_sco_gen.find(key);
+    return epoch + (it != g_sco_gen.end() ? it->second : 0u);
 }
 
 std::size_t sco_cache_size() {

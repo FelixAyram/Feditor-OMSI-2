@@ -334,6 +334,9 @@ void prefetch_oft_images(std::string_view font_name, const std::filesystem::path
 // Cache lookup only — never reads disk. Null if not loaded yet.
 [[nodiscard]] const SceneryObject* peek_sco(const std::filesystem::path& sco_path);
 void invalidate_sco_cache(const std::filesystem::path& sco_path = {});
+// How often this .sco was rewritten / invalidated in this run (0 never): users that keep what they read from it
+// (the AI traffic's lanes) compare it to know the file changed under the same path.
+[[nodiscard]] std::uint32_t sco_file_generation(const std::filesystem::path& sco_path);
 [[nodiscard]] std::size_t sco_cache_size();
 // Replace [path]/[path_2] blocks; keeps the rest of the .sco. Invalidates cache.
 [[nodiscard]] bool rewrite_sco_paths(const std::filesystem::path& sco_path, const std::vector<ScoPath>& paths);

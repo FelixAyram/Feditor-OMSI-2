@@ -1,0 +1,727 @@
+diff --git a/crates/omsi-sim/src/ai_traffic.rs b/crates/omsi-sim/src/ai_traffic.rs
+index cf3764991..93de35325 100644
+--- a/crates/omsi-sim/src/ai_traffic.rs
++++ b/crates/omsi-sim/src/ai_traffic.rs
+@@ -42,6 +42,8 @@ mod scenario_tests;
+ #[cfg(test)]
+ mod junction_tests;
+ #[cfg(test)]
++mod feditor_ring_tests;
++#[cfg(test)]
+ pub(crate) mod service_tests;
+ #[cfg(test)]
+ mod population_tests;
+@@ -198,6 +200,8 @@ pub struct TrafficSim {
+     /// the road round an obstacle or squeezed past a bus at its stop (`--follow pass`).
+     pub first_red: Option<(u64, f32)>,
+     pub first_yield: Option<(u64, f32)>,
++    /// (Feditor) Ways changed round a jam so far (`consider_detour`).
++    pub detours: u64,
+     pub first_passer: Option<(u64, f32)>,
+     /// `[trafficdensity_road]` curve of the map: (hour, factor).
+     pub density_curve: Vec<(f32, f32)>,
+diff --git a/crates/omsi-sim/src/ai_traffic/junctions.rs b/crates/omsi-sim/src/ai_traffic/junctions.rs
+index 3bbedc593..c80dec9f4 100644
+--- a/crates/omsi-sim/src/ai_traffic/junctions.rs
++++ b/crates/omsi-sim/src/ai_traffic/junctions.rs
+@@ -652,7 +652,11 @@ impl TrafficSim {
+             holds.retain(|h| !matches!(h.1, Hold::Rule | Hold::Courtesy));
+         }
+         let need = st.front + self.cars[i].tail + st.min_gap + if self.cars[i].exit_wait { EXIT_HYSTERESIS } else { 0.0 };
+-        let (exit_full, exit_car) = if jn.inside { (false, None) } else { self.exit_room(i, jn, way, lead, on_lane, book, need, committed, started || cannot_stop_comfortably, &mut why) };
++        // (Feditor) from one piece of a roundabout's ring into the next the car only follows the
++        // car ahead: waiting there for room beyond (as before a crossing) every ring car waited
++        // for the one ahead of it, round the whole ring, and nobody ever moved again
++        let ring_on = self.net.lanes[jn.lanes[0].0].ring && jn.exit.is_none_or(|e| self.net.lanes[e.0].ring);
++        let (exit_full, exit_car) = if jn.inside || ring_on { (false, None) } else { self.exit_room(i, jn, way, lead, on_lane, book, need, committed, started || cannot_stop_comfortably, &mut why) };
+         if let Some(id) = exit_car {
+             holds.push((id, Hold::Exit));
+         }
+@@ -1167,7 +1171,11 @@ impl TrafficSim {
+                     // follow this car in: it need not be clear of the joint first, it must be
+                     // there well ahead of the other - the gap a driver takes to turn into a
+                     // road's traffic, not the one to cross it)
+-                    let gap = if c.merge { st.accept_gap.max(t_mine + 3.0) } else { (st.accept_gap + 2.0).max(t_clear + 1.0) };
++                    // (gap acceptance from the other's speed and distance: it goes when it is clear of the
++                    // meeting place - the crossing lane's stretch and its own length, `t_clear` - well before the
++                    // other gets there, not only in a gap of 6 s and more: with `accept_gap + 2` a side road's car
++                    // stood at its line while the main road's cars came by 4 s apart, each far enough to let it go)
++                    let gap = if c.merge { (st.accept_gap * 0.6).max(t_mine + 2.0) } else { (st.accept_gap * 0.6).max(t_clear + 1.5) };
+                     if ring_queue || t_j < gap * patience {
+                         if !ring_queue && (t_j == f32::MAX || o.state.speed < 0.3) {
+                             soft.push(j);
+@@ -1248,3 +1256,77 @@ fn vehicles_toward<'a>(
+         .map(move |&(j, dj)| (j, dj + other_at, false));
+     on.chain(near)
+ }
++
++/// (Feditor) Seconds a car stands held at a junction (the room on its exit, a claim, a body)
++/// before it looks for another way out of it.
++const DETOUR_WAIT: f32 = 6.0;
++/// The same when only the right of way holds it (a busy road to cross or turn into).
++const DETOUR_WAIT_RULE: f32 = 14.0;
++/// A car looks for another way at most this often (s).
++const DETOUR_EVERY: f32 = 5.0;
++
++impl TrafficSim {
++    /// (Feditor) A car held at a junction for long, or coming up to one whose way on stands
++    /// in a queue, takes another way out of it that has room - as drivers turn the other way
++    /// rather than wait for good: the queue moves, and a circle of cars that wait on each
++    /// other (round a roundabout, across a crossing) comes apart. Cars on a fixed route (the
++    /// timetable buses), at a red light, changing lanes or with no other way keep theirs.
++    pub fn consider_detour(&mut self, i: usize, by_lane: &HashMap<usize, Vec<(usize, f32, f32, bool)>>) {
++        let now = self.time;
++        let c = &self.cars[i];
++        if now - c.detour_at < DETOUR_EVERY || c.light_hold || c.state.emergency || !c.state.route.is_empty() || c.state.change.is_some() {
++            return;
++        }
++        let Some(next) = c.state.planned_next else { return };
++        let lane = c.state.lane;
++        let l = &self.net.lanes[lane];
++        if l.kind != LaneKind::Street || l.next.len() < 2 {
++            return;
++        }
++        let to_end = l.length() - c.state.s;
++        let held = c.yielding && c.state.speed < 0.3;
++        let rule_only = c.holds.iter().all(|h| matches!(h.1, Hold::Rule | Hold::Courtesy));
++        let stuck = held && c.state.yield_time > if rule_only { DETOUR_WAIT_RULE } else { DETOUR_WAIT };
++        let need = c.state.front + c.tail + c.state.min_gap + 6.0;
++        let cars = &self.cars;
++        let net = &self.net;
++        // somebody standing on lane m with his rear within `upto` m of its start
++        let standing_near = |m: usize, upto: f32| -> bool {
++            by_lane
++                .get(&m)
++                .is_some_and(|v| v.iter().any(|&(j, s, _, passing)| j != i && !passing && cars[j].state.speed < 1.0 && s - cars[j].tail < upto))
++        };
++        // room for the car on lane n: nobody standing within `need` of its start, on n or
++        // (n a short junction piece) on one of the lanes after it
++        let room = |n: usize| -> bool {
++            let ln = &net.lanes[n];
++            if standing_near(n, ln.length().min(need)) {
++                return false;
++            }
++            let rest = need - ln.length();
++            rest <= 0.0 || ln.next.is_empty() || ln.next.iter().any(|&m| !standing_near(m, rest))
++        };
++        // (a car on its way only while it can still stop comfortably before the junction:
++        // turned onto another way at the last moment, it could no longer stop for that way's
++        // traffic and pushed in on top of it)
++        let v = c.state.speed;
++        let can_stop = to_end > v * v / (2.0 * c.state.decel.max(1.0)) * 1.5 + 12.0;
++        let jammed = !stuck && to_end < 60.0 && can_stop && !room(next);
++        if !stuck && !jammed {
++            return;
++        }
++        let open: Vec<usize> = l.next.iter().copied().filter(|&n| n != next && room(n)).collect();
++        self.cars[i].detour_at = now;
++        if open.is_empty() {
++            return;
++        }
++        let st = &mut self.cars[i].state;
++        let picked = st.detour(&self.net, &|n| open.contains(&n));
++        if let Some(n) = picked {
++            if omsi_cfg::flags::OMSI_DEBUG_TRAFFIC.is_set() || omsi_cfg::flags::OMSI_DEBUG_STUCK.is_set() {
++                log::info!("t={:.1}: car {} takes another way at the end of lane {lane}: {n} instead of {next} ({})", now, self.cars[i].id, if stuck { "held there" } else { "a queue on its way" });
++            }
++            self.detours += 1;
++        }
++    }
++}
+diff --git a/crates/omsi-sim/src/ai_traffic/model.rs b/crates/omsi-sim/src/ai_traffic/model.rs
+index 160e73342..45a9f2cf6 100644
+--- a/crates/omsi-sim/src/ai_traffic/model.rs
++++ b/crates/omsi-sim/src/ai_traffic/model.rs
+@@ -164,6 +164,8 @@ pub struct AiCar {
+     /// until this time the right of way does not hold it at its junction (bodies, people,
+     /// lights and a full exit still do).
+     pub yield_pass: f32,
++    /// (Feditor) When it last looked for another way round a jam (`consider_detour`).
++    pub detour_at: f32,
+     /// Junction lanes it has driven off whose claim it keeps while its tail is still on
+     /// them: (lane, odometer reading when its origin left the lane).
+     pub tail_claims: Vec<(usize, f32)>,
+@@ -750,6 +752,7 @@ impl TrafficSim {
+             yield_to: None,
+             sideways: Default::default(),
+             yield_pass: f32::MIN,
++            detour_at: f32::MIN,
+             tail_claims: Vec::new(),
+             tail: 0.0,
+             exit_claim: None,
+diff --git a/crates/omsi-sim/src/ai_traffic/obstacles.rs b/crates/omsi-sim/src/ai_traffic/obstacles.rs
+index b4712b368..7465e220d 100644
+--- a/crates/omsi-sim/src/ai_traffic/obstacles.rs
++++ b/crates/omsi-sim/src/ai_traffic/obstacles.rs
+@@ -2,6 +2,15 @@
+ 
+ use super::*;
+ 
++/// (Feditor) Seconds ahead a crossing body counts as longer by (`body_in_way`).
++const BODY_AHEAD_S: f64 = 1.2;
++/// ... at most this many metres.
++const BODY_AHEAD_MAX: f64 = 9.0;
++/// ... and for a body on a lane the network does not know to meet this car's way (a road laid
++/// over a junction's paths: no rule of the junction says who goes there).
++const BODY_AHEAD_UNKNOWN_S: f64 = 2.0;
++const BODY_AHEAD_UNKNOWN_MAX: f64 = 16.0;
++
+ /// The player's box as `player_in_way` sees it is this much longer at each end (m).
+ pub const PLAYER_BOX_MARGIN: f32 = 0.5;
+ /// Somebody on foot more than this far above or below a car's way is not in it (m).
+@@ -258,6 +267,7 @@ impl TrafficSim {
+     /// let a car turn right into the side of a bus that stood 1.7 m out in its bay).
+     /// Two vehicles that each stand in the other's way are sorted out by `geo_prev`: the one
+     /// with the higher id goes, the other waits.
++    #[allow(clippy::too_many_lines)]
+     pub fn body_in_way(
+         &self,
+         i: usize,
+@@ -292,9 +302,9 @@ impl TrafficSim {
+         };
+         let me = car.id;
+         let near: Vec<&Footprint> = feet
+-            .near(pos, reach as f64 + 2.0)
++            .near(pos, reach as f64 + 2.0 + BODY_AHEAD_UNKNOWN_MAX)
+             .filter(|f| f.car != i && !rounding.contains(&f.car) && (f.z - z).abs() < BODY_LEVEL + 6.0)
+-            .filter(|f| (f.center - pos).length() < reach as f64 + f.half_len + f.half_w + 2.0)
++            .filter(|f| (f.center - pos).length() < reach as f64 + f.half_len + f.half_w + 2.0 + BODY_AHEAD_UNKNOWN_MAX)
+             .filter(|f| {
+                 let o = &self.cars[f.car];
+                 // it waits for this car already: the higher id goes - but never into it: a
+@@ -309,6 +319,22 @@ impl TrafficSim {
+             return None;
+         }
+         let hw = car.half_width as f64;
++        // (Feditor) the lanes whose cars the junction rules sort out with this one: those of its
++        // way and the ones crossing or joining them
++        let known: Vec<usize> = {
++            let way = self.way_lanes(st, reach + 10.0);
++            let mut k: Vec<usize> = way.iter().map(|w| w.0).collect();
++            for &(l, _) in &way {
++                k.extend(self.net.prev[l].iter().copied());
++                for c in &self.net.crossings[l] {
++                    // (the crossing lane, the road coming up to it and the one after it)
++                    k.push(c.other);
++                    k.extend(self.net.prev[c.other].iter().copied());
++                    k.extend(self.net.lanes[c.other].next.iter().copied());
++                }
++            }
++            k
++        };
+         let mut d = st.front + 0.2;
+         let mut p3 = st.way_point(&self.net, d);
+         while d <= reach {
+@@ -325,13 +351,27 @@ impl TrafficSim {
+                 if (f.z - p3.z).abs() > BODY_LEVEL {
+                     continue;
+                 }
+-                let rel = p - f.center;
++                // (Feditor) a moving body counts as longer ahead of it - where it will be in
++                // the next second or so, and half a metre to spare: a car that only looked at
++                // where the other stood now cut in at a merge or across a crossing and the two
++                // drove into each other; now it brakes and lets it get ahead, and goes behind
++                // it. A car ahead the same way loses nothing by it (its front grows away from
++                // this one); one that crosses this car's way is met earlier.
++                let crossing = f.fwd.dot(dir) < 0.9;
++                let unknown = f.car < self.cars.len() && !known.contains(&self.cars[f.car].state.lane);
++                let (secs, most) = if unknown { (BODY_AHEAD_UNKNOWN_S, BODY_AHEAD_UNKNOWN_MAX) } else { (BODY_AHEAD_S, BODY_AHEAD_MAX) };
++                let ext = if crossing && f.speed > 0.3 { (f.speed as f64 * secs).min(most) + 0.5 } else { 0.0 };
++                let center = f.center + f.fwd * (ext * 0.5);
++                let half_len = f.half_len + ext * 0.5;
++                let rel = p - center;
+                 // the footprint grown by this car's half width across its way, less a
+                 // little so that a car on the lane beside does not count (10 cm: at 20 cm
+                 // the corners of two bodies at a shallow merge ran a hand's breadth into
+                 // each other, the sampled centre line never quite inside the grown box)
+-                let gx = f.half_w + hw * across.dot(f.right).abs() - 0.1;
+-                let gy = f.half_len + hw * across.dot(f.fwd).abs() - 0.1;
++                // ((Feditor) and a crossing one by 15 cm more: no corner into its side)
++                let side = if crossing { 0.05 } else { -0.1 };
++                let gx = f.half_w + hw * across.dot(f.right).abs() + side;
++                let gy = half_len + hw * across.dot(f.fwd).abs() + side;
+                 if rel.dot(f.right).abs() <= gx && rel.dot(f.fwd).abs() <= gy {
+                     let along = (f.fwd.dot(dir) as f32 * f.speed).max(0.0);
+                     let acc = if along > 0.1 {
+diff --git a/crates/omsi-sim/src/ai_traffic/setup.rs b/crates/omsi-sim/src/ai_traffic/setup.rs
+index bc78fc0d6..a567c9773 100644
+--- a/crates/omsi-sim/src/ai_traffic/setup.rs
++++ b/crates/omsi-sim/src/ai_traffic/setup.rs
+@@ -129,6 +129,7 @@ impl TrafficSim {
+             first_turner: None,
+             first_red: None,
+             first_yield: None,
++            detours: 0,
+             first_passer: None,
+             density_curve,
+             unsched_factor,
+diff --git a/crates/omsi-sim/src/ai_traffic/tick.rs b/crates/omsi-sim/src/ai_traffic/tick.rs
+index 2bba0896a..ca354be2b 100644
+--- a/crates/omsi-sim/src/ai_traffic/tick.rs
++++ b/crates/omsi-sim/src/ai_traffic/tick.rs
+@@ -501,6 +501,8 @@ impl TrafficSim {
+     /// Car `i`'s plan for this tick and its drive: its frame for the body and the scripts,
+     /// None when it ran out of road (it is taken off).
+     fn plan_car(&mut self, i: usize, ts: &TickScene, reservations: &mut ClaimBook) -> Option<AiFrame> {
++        // (Feditor) another way round a jam or out of a long wait first
++        self.consider_detour(i, &ts.by_lane);
+         let (lead, player, player_standing) = self.car_lead(i, ts);
+         let (lead, parked_ahead, parked_box, kerb_swerve) = self.kerb_and_squeeze(i, lead, &ts.by_lane);
+         let (standing, obstacle_len, at_stop, keep_back) = self.keep_back(i, lead, parked_ahead, player, player_standing);
+diff --git a/crates/omsi-sim/src/timetable_run.rs b/crates/omsi-sim/src/timetable_run.rs
+index 246823560..8d0546ef7 100644
+--- a/crates/omsi-sim/src/timetable_run.rs
++++ b/crates/omsi-sim/src/timetable_run.rs
+@@ -7,7 +7,7 @@
+ pub mod announce;
+ mod duty;
+ mod ibis;
+-mod route;
++pub mod route; // (public: the map editor's timetable buses place their stops with `place_stops`)
+ mod sim;
+ mod times;
+ mod tours;
+diff --git a/crates/omsi-sim/src/traffic/ai_state.rs b/crates/omsi-sim/src/traffic/ai_state.rs
+index cb65ee625..672a066ac 100644
+--- a/crates/omsi-sim/src/traffic/ai_state.rs
++++ b/crates/omsi-sim/src/traffic/ai_state.rs
+@@ -133,6 +133,45 @@ pub struct AiState {
+     /// `P / (m v)` once the starting effort is no longer what limits it. None for a road vehicle.
+     pub rail_power: Option<f32>,
+     pub bend: BendCache,
++    /// The lanes it has driven last, oldest first (at most `RECENT_LANES`): a way on that
++    /// leads back into one of them is a loop (round a roundabout again and again).
++    pub recent: Vec<usize>,
++}
++
++/// How many lanes driven a car remembers (`AiState::recent`).
++const RECENT_LANES: usize = 14;
++/// A way on whose end comes back within this far (m) of the end of the road the car came in
++/// on, heading the other way, turns back (a U-turn).
++const U_TURN_NEAR: f64 = 40.0;
++/// ... heading at least this far (degrees) from the way it came in.
++const U_TURN_ANGLE: f32 = 140.0;
++/// A lane at least this long that is not part of a ring is a road, where a car comes from.
++const ROAD_LANE: f32 = 25.0;
++
++/// Does the way on into lane `n` turn back onto the road that ended at `p` heading `h`: its
++/// end (or that of the single lanes after it, up to 80 m) comes back near `p` heading the
++/// other way? A ring lane never does by itself (the exit off it decides).
++fn leads_back(net: &Network, n: usize, p: DVec3, h: f32) -> bool {
++    let mut cur = n;
++    let mut dist = 0.0f32;
++    for _ in 0..6 {
++        let l = &net.lanes[cur];
++        if l.ring || l.points.len() < 2 {
++            return false;
++        }
++        if (l.end() - p).truncate().length() < U_TURN_NEAR && wrap_deg(l.end_heading() - h).abs() > U_TURN_ANGLE {
++            return true;
++        }
++        dist += l.length();
++        if dist > 80.0 {
++            return false;
++        }
++        match l.next.as_slice() {
++            [m] => cur = *m,
++            _ => return false,
++        }
++    }
++    false
+ }
+ 
+ #[derive(Debug, Clone, Default)]
+@@ -386,7 +425,7 @@ const TRAP_DEPTH: u32 = 3;
+ 
+ impl AiState {
+     pub fn new(lane: usize, s: f32, seed: u64) -> AiState {
+-        AiState { traffic_pool: None, veh_type: 0, lane, s, speed: 0.0, max_speed_kmh: 50.0, accel: 1.2, decel: 3.0, length: 5.0, rng: seed | 1, blinker: 0, braking: false, brake_lamp: 0.0, odometer: 0.0, planned_next: None, ahead: Vec::new(), change_plan: Vec::new(), prev_lane: None, yield_time: 0.0, route: Vec::new(), route_index: 0, change: None, change_cooldown: 5.0, lateral: 0.0, lateral_target: 0.0, lateral_ramp: (0.0, 0.0, 0.0, 1.0), turn_wish: 0, signal: 0, signal_time: 0.0, lat_accel: 2.8, desire: 1.0, headway: 1.4, min_gap: 2.0, accept_gap: 4.0, reaction: 0.7, honk_factor: 1.0, amber_factor: 0.03, front: 2.5, rear: 2.5, held: false, start_timer: 0.0, acc: 0.0, accel_cap: None, ordinary_brake: ORDINARY_BRAKE, emergency_brake: MAX_BRAKE, jerk: JERK, cmd: 0.0, emergency: false, emergency_began: false, body: BodyLink::default(), nudge_ramp: (0.0, 0.0, 0.0, 1.0), priority_drive: false, speed_cap: None, rail_power: None, bend: BendCache::default() }
++        AiState { traffic_pool: None, veh_type: 0, lane, s, speed: 0.0, max_speed_kmh: 50.0, accel: 1.2, decel: 3.0, length: 5.0, rng: seed | 1, blinker: 0, braking: false, brake_lamp: 0.0, odometer: 0.0, planned_next: None, ahead: Vec::new(), change_plan: Vec::new(), prev_lane: None, yield_time: 0.0, route: Vec::new(), route_index: 0, change: None, change_cooldown: 5.0, lateral: 0.0, lateral_target: 0.0, lateral_ramp: (0.0, 0.0, 0.0, 1.0), turn_wish: 0, signal: 0, signal_time: 0.0, lat_accel: 2.8, desire: 1.0, headway: 1.4, min_gap: 2.0, accept_gap: 4.0, reaction: 0.7, honk_factor: 1.0, amber_factor: 0.03, front: 2.5, rear: 2.5, held: false, start_timer: 0.0, acc: 0.0, accel_cap: None, ordinary_brake: ORDINARY_BRAKE, emergency_brake: MAX_BRAKE, jerk: JERK, cmd: 0.0, emergency: false, emergency_began: false, body: BodyLink::default(), nudge_ramp: (0.0, 0.0, 0.0, 1.0), priority_drive: false, speed_cap: None, rail_power: None, bend: BendCache::default(), recent: Vec::new() }
+     }
+ 
+     fn rand(&mut self) -> u64 {
+@@ -407,7 +446,41 @@ impl AiState {
+     /// no_cars, bus, trucks: `Lane::allows`) and lanes whose traffic density is zero are not driven
+     /// into - filtering them only at spawn still let cars turn into a pedestrian street or a
+     /// depot yard from next door. A car that has taken a turn lane takes the turn.
++    #[cfg_attr(not(test), allow(dead_code))]
+     pub(super) fn choose_after(&mut self, net: &Network, lane: usize) -> Option<usize> {
++        self.choose_after_planned(net, lane, &[])
++    }
++
++    /// `choose_after` for a lane further on in the plan: `planned` the lanes chosen before
++    /// it, from the one after the car's own (they count as driven for the loops and U-turns).
++    fn choose_after_planned(&mut self, net: &Network, lane: usize, planned: &[usize]) -> Option<usize> {
++        let (choices, weighted) = self.choices_after(net, lane, planned);
++        self.pick_way(net, choices, weighted)
++    }
++
++    /// Where the car came in from before the end of `lane` (a lane it has driven or plans to
++    /// drive before it, `planned` as in `choose_after_planned`): the end and heading of the
++    /// last road (not a ring, `ROAD_LANE` long) on its way up to `lane`.
++    fn came_in(&self, net: &Network, lane: usize, planned: &[usize]) -> Option<(DVec3, f32)> {
++        let mut seq: Vec<usize> = self.recent.clone();
++        seq.push(self.lane);
++        seq.extend_from_slice(planned);
++        let upto = seq.iter().rposition(|&x| x == lane).unwrap_or_else(|| {
++            seq.push(lane);
++            seq.len() - 1
++        });
++        seq[..=upto]
++            .iter()
++            .rev()
++            .take(12)
++            .map(|&x| &net.lanes[x])
++            .find(|l| !l.ring && l.points.len() >= 2 && l.length() >= ROAD_LANE)
++            .map(|l| (l.end(), l.end_heading()))
++    }
++
++    /// The ways on from the end of `lane` this car may take (see `choose_after`), and whether
++    /// they are to be weighed by its pool's densities.
++    fn choices_after(&mut self, net: &Network, lane: usize, planned: &[usize]) -> (Vec<usize>, bool) {
+         let l = &net.lanes[lane];
+         // (a car of a traffic pool - the trucks of a map that keeps them to its port roads -
+         // takes only the ways its pool may go, as it was put on one. A forbidden exit
+@@ -449,13 +522,24 @@ impl AiState {
+         if !way_on.is_empty() {
+             choices = way_on;
+         }
+-        // and a way that goes on rather than into the end of the network, where there is
+-        // the choice (the map's edge is where OMSI takes its cars away; a village like
+-        // Grundorf had a queue of twenty growing at the end of its one outbound road)
+-        if l.kind == LaneKind::Street && net.reach.len() == net.lanes.len() {
+-            let through: Vec<usize> = choices.iter().copied().filter(|&n| net.reach[n] >= DEAD_END).collect();
+-            if !through.is_empty() {
+-                choices = through;
++        // (Feditor) not round in a loop: a way into a lane it has just driven or plans to drive
++        // (round a roundabout's ring once more, and again - a ring full of cars that never
++        // left it stood for good) is taken only where there is no other
++        if l.kind == LaneKind::Street && choices.len() > 1 {
++            let seen = |n: usize| n == self.lane || self.recent.contains(&n) || planned.contains(&n);
++            let fresh: Vec<usize> = choices.iter().copied().filter(|&n| !seen(n)).collect();
++            if !fresh.is_empty() {
++                choices = fresh;
++            }
++        }
++        // (Feditor) and not back the way it came (a U-turn: out of a roundabout by the arm it
++        // came in on, a turning loop at a road's end) where it can go on another way
++        if l.kind == LaneKind::Street && choices.len() > 1 {
++            if let Some((p, h)) = self.came_in(net, lane, planned) {
++                let onward: Vec<usize> = choices.iter().copied().filter(|&n| !leads_back(net, n, p, h)).collect();
++                if !onward.is_empty() {
++                    choices = onward;
++                }
+             }
+         }
+         // Nothing open on but lanes of density 0 (a junction whose paths the map gives no
+@@ -478,6 +562,18 @@ impl AiState {
+                 })
+                 .collect();
+         }
++        // and a way that goes on rather than into the end of the network, where there is
++        // the choice (the map's edge is where OMSI takes its cars away; a village like
++        // Grundorf had a queue of twenty growing at the end of its one outbound road)
++        // ((Feditor) not on a roundabout's ring: there the ring itself always "goes on", and every
++        // car went round and round it rather than out into a road that ends - the ring filled
++        // up and stood for good)
++        if l.kind == LaneKind::Street && !l.ring && net.reach.len() == net.lanes.len() {
++            let through: Vec<usize> = choices.iter().copied().filter(|&n| net.reach[n] >= DEAD_END).collect();
++            if !through.is_empty() {
++                choices = through;
++            }
++        }
+         if self.turn_wish != 0 {
+             let wished: Vec<usize> = choices.iter().copied().filter(|&n| net.lanes[n].turn == self.turn_wish).collect();
+             if !wished.is_empty() {
+@@ -485,6 +581,11 @@ impl AiState {
+                 self.turn_wish = 0;
+             }
+         }
++        (choices, weighted)
++    }
++
++    /// One of `choices` at random (weighed by the pool's densities when `weighted`).
++    fn pick_way(&mut self, net: &Network, choices: Vec<usize>, weighted: bool) -> Option<usize> {
+         if choices.is_empty() {
+             None
+         } else {
+@@ -534,7 +635,7 @@ impl AiState {
+         let mut dist = rest + plan.iter().map(|&l| net.lanes[l].length()).sum::<f32>();
+         while dist < PLAN_AHEAD && plan.len() <= PLAN_LANES {
+             let last = plan.last().copied().unwrap_or(from);
+-            match self.choose_after(net, last) {
++            match self.choose_after_planned(net, last, plan) {
+                 Some(n) => {
+                     dist += net.lanes[n].length();
+                     plan.push(n);
+@@ -544,6 +645,26 @@ impl AiState {
+         }
+     }
+ 
++    /// (Feditor) Another way on from the end of the lane the car is on than the one it has
++    /// planned, among those `room` says have room: the plan from there is made anew. A car
++    /// on a fixed route, changing lanes, or with no other way does not change it. Returns the
++    /// new way on.
++    pub fn detour(&mut self, net: &Network, room: &dyn Fn(usize) -> bool) -> Option<usize> {
++        if !self.route.is_empty() || self.change.is_some() {
++            return None;
++        }
++        let old = self.planned_next?;
++        let wish = self.turn_wish;
++        let (choices, weighted) = self.choices_after(net, self.lane, &[]);
++        self.turn_wish = wish;
++        let other: Vec<usize> = choices.into_iter().filter(|&n| n != old && room(n)).collect();
++        let pick = self.pick_way(net, other, weighted)?;
++        self.planned_next = Some(pick);
++        self.ahead.clear();
++        self.plan_next(net);
++        Some(pick)
++    }
++
+     /// Put the car on a fixed route starting at its first lane.
+     pub fn set_route(&mut self, net: &Network, route: Vec<usize>, s: f32) {
+         self.route = route;
+@@ -1182,6 +1303,10 @@ impl AiState {
+                 self.lateral = self.lateral_at(self.odometer);
+             }
+             self.s -= l.length();
++            self.recent.push(self.lane);
++            if self.recent.len() > RECENT_LANES {
++                self.recent.remove(0);
++            }
+             self.prev_lane = Some(self.lane);
+             self.lane = next;
+             if self.route.is_empty() {
+diff --git a/crates/omsi-sim/src/traffic/mod.rs b/crates/omsi-sim/src/traffic/mod.rs
+index 5a3e9a4d8..5ecf77e2d 100644
+--- a/crates/omsi-sim/src/traffic/mod.rs
++++ b/crates/omsi-sim/src/traffic/mod.rs
+@@ -61,6 +61,12 @@ pub struct Network {
+     /// The map drives on the left (`global.cfg` `[lht]`): priority to the left, the
+     /// oncoming lane on the right, turning right across the oncoming traffic.
+     pub left_hand: bool,
++    /// Between paths of equal rank that cross (no `[rule] priority`, no ring, no turn across the
++    /// oncoming traffic) the one coming from the right goes first (StVO §8; from the left on a
++    /// left-hand map). Off by default: Omsi.exe has no such rule (first come, first served,
++    /// #2058); the map editor's traffic turns it on, where cars standing at every approach of
++    /// an unsigned crossing could not settle who goes.
++    pub right_before_left: bool,
+ }
+ 
+ /// `Network::reach` is counted up to this far (m).
+diff --git a/crates/omsi-sim/src/traffic/network.rs b/crates/omsi-sim/src/traffic/network.rs
+index 94a916461..be5761496 100644
+--- a/crates/omsi-sim/src/traffic/network.rs
++++ b/crates/omsi-sim/src/traffic/network.rs
+@@ -350,7 +350,18 @@ impl Network {
+             return la.turn == across && lb.turn != across;
+         }
+         // side by side from the same direction: the one turning across the other waits
+-        rel.abs() <= 30.0 && la.turn != 0 && lb.turn == 0
++        if rel.abs() <= 30.0 {
++            return la.turn != 0 && lb.turn == 0;
++        }
++        // (opt-in) crossing from the side: the one from the right goes first (b's heading is a's turned
++        // left by about 90 degrees when b comes from a's right; mirrored on a left-hand map)
++        // (never where a light controls either lane: there the lights decide - a car with green gave way to one
++        //  on its right standing at its red, and waited at its line for good)
++        if self.right_before_left && la.traffic_light.is_none() && lb.traffic_light.is_none() && (45.0..=135.0).contains(&rel.abs()) {
++            let from_right = if self.left_hand { rel > 0.0 } else { rel < 0.0 };
++            return from_right;
++        }
++        false
+     }
+ 
+     /// The lane beside `lane` at `s` that carries the traffic the other way (the other half
+diff --git a/crates/omsi-sim/src/ai_traffic/feditor_ring_tests.rs b/crates/omsi-sim/src/ai_traffic/feditor_ring_tests.rs
+new file mode 100644
+index 000000000..9ce69e482
+--- /dev/null
++++ b/crates/omsi-sim/src/ai_traffic/feditor_ring_tests.rs
+@@ -0,0 +1,186 @@
++//! (Feditor) A busy three-arm roundabout as the map editor's junction generator builds it
++//! (the ring cut at every entry and exit), run headless for minutes: nobody stands for good,
++//! nobody goes round the ring more than once, nobody leaves by the arm he came in on.
++
++use super::scenario_tests::{add_car, Fixture};
++use super::*;
++use crate::ai_traffic::setup::RandomTypes;
++use crate::traffic::{LaneBuilder, LaneKey};
++
++const R: f64 = 16.0;
++const ARMS: [f64; 3] = [90.0, 210.0, 330.0];
++const DELTA: f64 = 24.0;
++
++fn on_ring(phi_deg: f64) -> DVec3 {
++    let p = phi_deg.to_radians();
++    DVec3::new(R * p.cos(), R * p.sin(), 0.0)
++}
++
++fn bezier(a: DVec3, da: DVec3, b: DVec3, db: DVec3) -> Vec<DVec3> {
++    let k = (b - a).length() * 0.3;
++    let (c1, c2) = (a + da * k, b - db * k);
++    (0..=24)
++        .map(|i| {
++            let t = i as f64 / 24.0;
++            let u = 1.0 - t;
++            a * (u * u * u) + c1 * (3.0 * u * u * t) + c2 * (3.0 * u * t * t) + b * (t * t * t)
++        })
++        .collect()
++}
++
++fn object(mut l: crate::traffic::Lane, path: u16) -> crate::traffic::Lane {
++    l.source = 2;
++    l.key = Some(LaneKey { tile: (0, 0), id: 77, path });
++    l
++}
++
++/// Lanes: 0..6 the ring pieces, then per arm k: entry 6+4k, exit 7+4k, road in 8+4k, road
++/// out 9+4k.
++fn ring3() -> Network {
++    let mut nodes = Vec::new();
++    for &a in &ARMS {
++        nodes.push(a - DELTA);
++        nodes.push(a + DELTA);
++    }
++    let mut lanes = Vec::new();
++    for k in 0..nodes.len() {
++        let (a, mut b) = (nodes[k], nodes[(k + 1) % nodes.len()]);
++        if b < a {
++            b += 360.0;
++        }
++        let n = ((b - a).to_radians() * R).ceil() as usize + 1;
++        let pts = (0..=n).map(|i| on_ring(a + (b - a) * i as f64 / n as f64)).collect();
++        lanes.push(object(LaneBuilder::polyline(pts, LaneKind::Street, 3.5), k as u16));
++    }
++    for (k, &a) in ARMS.iter().enumerate() {
++        let ar = a.to_radians();
++        let u = DVec3::new(ar.cos(), ar.sin(), 0.0);
++        let t = DVec3::new(-ar.sin(), ar.cos(), 0.0);
++        let tan = |phi: f64| DVec3::new(-phi.to_radians().sin(), phi.to_radians().cos(), 0.0);
++        let p_in = u * (R + 14.0) + t * 2.5;
++        let p_out = u * (R + 14.0) - t * 2.5;
++        let entry = bezier(p_in, -u, on_ring(a + DELTA), tan(a + DELTA));
++        let exit = bezier(on_ring(a - DELTA), tan(a - DELTA), p_out, u);
++        lanes.push(object(LaneBuilder::polyline(entry, LaneKind::Street, 3.5), 10 + 2 * k as u16));
++        lanes.push(object(LaneBuilder::polyline(exit, LaneKind::Street, 3.5), 11 + 2 * k as u16));
++        let road_in = (0..=150).map(|i| p_in + u * (150.0 - i as f64)).collect();
++        let road_out = (0..=150).map(|i| p_out + u * i as f64).collect();
++        lanes.push(LaneBuilder::polyline(road_in, LaneKind::Street, 3.5));
++        lanes.push(LaneBuilder::polyline(road_out, LaneKind::Street, 3.5));
++    }
++    let mut net = Network { lanes, ..Default::default() };
++    net.link(1.5);
++    net.build_grid();
++    net.compute_conflicts();
++    for k in 0..3 {
++        // (an arm's entry and exit stay apart, as the editor's generator builds them)
++        assert!(!net.crossings[6 + 4 * k].iter().any(|c| c.other == 7 + 4 * k), "arm {k}: entry and exit cross");
++    }
++    net
++}
++
++fn run_ring(every: f32, secs: f32) -> (usize, usize, usize, f32, f32, f32, u64, usize) {
++    let f = Fixture::new();
++    let mut net = ring3();
++    net.build_grid();
++    net.compute_reach();
++    let random = RandomTypes { types: Vec::new(), groups: Vec::new(), group_curves: false, group_uvg: Vec::new(), uvg_defaults: Vec::new() };
++    let mut t = TrafficSim::assemble(&f.dir, net, random, Vec::new(), HashMap::new(), (Vec::new(), Vec::new()), Vec::new(), (1.0, 0), 0);
++    assert!(t.net.lanes[..6].iter().all(|l| l.ring), "the ring is found");
++    let ring_len: f32 = t.net.lanes[..6].iter().map(|l| l.length()).sum();
++    // per car: (arm it came in by, ring metres driven, last lane, its last s)
++    let mut seen: HashMap<u64, (usize, f32, usize, f32)> = HashMap::new();
++    let (mut spawned, mut out, mut u_turns, mut worst_ring, mut worst_stand) = (0, 0, 0, 0.0f32, 0.0f32);
++    let dt = super::fixed_step::SIM_DT;
++    let mut seed = 0x9000u64;
++    let mut overlaps: HashMap<(u64, u64), f32> = HashMap::new();
++    let steps = (secs / dt) as usize;
++    for step in 0..steps {
++        if step % (every / dt) as usize == 0 {
++            for k in 0..3 {
++                let lane = 8 + 4 * k;
++                let free = t.cars.iter().all(|c| c.state.lane != lane || c.state.s - c.tail > 12.0);
++                if free {
++                    seed += 1;
++                    let id = add_car(&mut t, &f, lane, 1.0, seed, Some(8.0));
++                    if id != 0 {
++                        seen.insert(id, (k, 0.0, lane, 1.0));
++                        spawned += 1;
++                    }
++                }
++            }
++        }
++        t.tick(dt, None);
++        let now: std::collections::HashSet<u64> = t.cars.iter().map(|c| c.id).collect();
++        for c in &t.cars {
++            worst_stand = worst_stand.max(c.stopped);
++            if let Some(e) = seen.get_mut(&c.id) {
++                if e.2 < 6 {
++                    let d = if c.state.lane == e.2 { c.state.s - e.3 } else { t.net.lanes[e.2].length() - e.3 + c.state.s };
++                    e.1 += d.max(0.0);
++                } else if c.state.lane < 6 {
++                    e.1 += c.state.s;
++                }
++                for k in 0..3 {
++                    if c.state.lane == 9 + 4 * k && e.2 != c.state.lane {
++                        out += 1;
++                        if k == e.0 {
++                            u_turns += 1;
++                        }
++                    }
++                }
++                worst_ring = worst_ring.max(e.1);
++                e.2 = c.state.lane;
++                e.3 = c.state.s;
++            }
++        }
++        seen.retain(|id, _| now.contains(id));
++        if step % 5 == 0 {
++            let feet = t.footprints();
++            for (a, fa) in feet.iter().enumerate() {
++                for fb in feet.iter().skip(a + 1) {
++                    if fa.car == fb.car || !fa.overlaps(fb, -0.3) {
++                        continue;
++                    }
++                    let (ca, cb) = (&t.cars[fa.car], &t.cars[fb.car]);
++                    let key = (ca.id.min(cb.id), ca.id.max(cb.id));
++                    if overlaps.insert(key, step as f32 * dt).is_none() && overlaps.len() <= 12 {
++                        let d = |c: &AiCar| format!("car {} lane {} s {:.1} v {:.1} why {:?} yielding {} holds {:?} next {:?}", c.id, c.state.lane, c.state.s, c.state.speed, c.why, c.yielding, c.holds, c.state.planned_next);
++                        eprintln!("  OVERLAP t={:.1}: {} | {}", step as f32 * dt, d(ca), d(cb));
++                    }
++                }
++            }
++        }
++        if step % (60.0 / dt) as usize == 0 {
++            let ids: Vec<u64> = t.cars.iter().filter(|c| c.stopped > 50.0).flat_map(|c| c.holds.iter().map(|h| h.0)).collect();
++            for c in t.cars.iter().filter(|c| c.stopped > 50.0 || ids.contains(&c.id)).take(8) {
++                eprintln!("  t={:.0}: car {} lane {} s {:.1} stood {:.0} yielding {} holds {:?} yield_to {:?} waits_on {:?} plan {:?} {:?} crossings of its lane {:?}", step as f32 * dt, c.id, c.state.lane, c.state.s, c.stopped, c.yielding, c.holds, c.yield_to, c.waits_on, c.state.planned_next, c.state.ahead,
++                    t.net.crossings[c.state.lane].iter().map(|x| (x.other, x.at, x.merge)).collect::<Vec<_>>());
++            }
++        }
++    }
++    eprintln!("roundabout (a car per arm every {every} s): {} overlapping pairs, {spawned} cars in, {out} out, {u_turns} u-turns, most ring {worst_ring:.0} m of {ring_len:.0}, longest stand {worst_stand:.0} s, {} detours, {} on the roads now", overlaps.len(), t.detours, t.cars.len());
++    (spawned, out, u_turns, worst_ring, ring_len, worst_stand, t.detours, overlaps.len())
++}
++
++#[test]
++fn a_busy_roundabout_keeps_moving_without_loops_or_u_turns() {
++    // (about 1100 cars an hour into a single-lane roundabout of 16 m: busy, but within what it takes)
++    let (spawned, out, u_turns, worst_ring, ring_len, worst_stand, _, overlaps) = run_ring(10.0, 480.0);
++    assert_eq!(overlaps, 0, "cars drove through each other");
++    assert_eq!(u_turns, 0, "cars left by the arm they came in on");
++    assert!(worst_ring < ring_len * 1.6, "a car drove {worst_ring:.0} m of the {ring_len:.0} m ring");
++    // (the longest wait is an entry's for a gap in the ring at the busiest moment, under a minute and a half)
++    assert!(worst_stand < 90.0, "a car stood {worst_stand:.0} s");
++    assert!(out + 25 > spawned, "only {out} of {spawned} cars got through");
++}
++
++#[test]
++fn an_overloaded_roundabout_still_moves() {
++    // (far more than it can take: queues, but the ring never locks up)
++    let (spawned, out, u_turns, worst_ring, ring_len, _, _, overlaps) = run_ring(2.2, 420.0);
++    assert_eq!(overlaps, 0, "cars drove through each other");
++    assert_eq!(u_turns, 0, "cars left by the arm they came in on");
++    assert!(worst_ring < ring_len * 1.6, "a car drove {worst_ring:.0} m of the {ring_len:.0} m ring");
++    assert!(out > 60, "only {out} of {spawned} cars got through");
++}
