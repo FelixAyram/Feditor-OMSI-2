@@ -52,7 +52,7 @@ add_library(omsi_core
     src/script/vehicle_state_logger.cpp
     src/script/vehicle_runtime.cpp
     src/sound/sound_runtime.cpp
-    src/sound/editor_sfx_stub.cpp
+    src/sound/editor_sfx.cpp
     src/sound/miniaudio_impl.cpp
     src/sound/app_session_volume.cpp
     src/sound/world_sound.cpp
