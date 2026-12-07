@@ -9,7 +9,15 @@
                 // Attach / parent pick: accept click even with small drag; keep mode until hit or Esc.
                 const bool attach_pick = edit_mode == EditMode::AttachPickParent ||
                                          edit_mode == EditMode::AttachPickSpline;
-                if (attach_pick) {
+                // Junction tab: Pick texture from the .sco / .sli under the click (before any other click use)
+                const bool junc_tex_pick = junc.active && junc.tex_pick_kind != 0 && ddx * ddx + ddy * ddy < 36.f &&
+                                           !imgui_overlay.wants_capture_mouse();
+                if (junc_tex_pick) {
+                    const float aspect_jt = (fw > 0.f && fh > 0.f) ? fw / fh : 16.f / 9.f;
+                    float wvp_jt[16]{};
+                    camera.build_world_view_proj(aspect_jt, wvp_jt);
+                    junc_tex_pick_click(mx, my, fw, fh, wvp_jt);
+                } else if (attach_pick) {
                     const float aspect_sc = (fw > 0.f && fh > 0.f) ? fw / fh : 16.f / 9.f;
                     float wvp_sc[16]{};
                     camera.build_world_view_proj(aspect_sc, wvp_sc);

@@ -62,6 +62,7 @@ struct Strip {
     int mat = -1;
     float su = 0.25f, sv = 0.25f;
     float uv_lo = 0.f, uv_hi = 1.f; // the texture's u at u0 / at u1 (what the spline's mesh puts there)
+    float uv_zlo = 0.f, uv_zhi = 1.f; // the texture's u at the lowest / highest point (a kerb face: foot / top)
 };
 
 struct Arm {
@@ -81,6 +82,9 @@ struct Arm {
     float road_su = 0.25f, road_sv = 0.1f, side_su = 0.5f, side_sv = 0.5f;
     // the sidewalk strip's texture across, as the spline maps it: u at its kerb-side edge, at its outer edge
     float side_uvk = 0.f, side_uvo = 1.f, side_w = 1.f;
+    // the kerb face as the spline textures it: material, u at its foot / top, v per metre along
+    int mat_kerb = -1;
+    float kerb_uv0 = 0.f, kerb_uv1 = 1.f, kerb_sv = 0.25f;
 
     float skew = 0.f; // mitre of the spline's end at the junction (the end edge is slanted like the spline's mesh)
     // the carriageway's top surface across the mouth (u, z above the spline axis), from the profile: follows a
@@ -153,9 +157,16 @@ Corner corner_fillet(V2 Pa, V2 dA, V2 Pb, V2 dB, float R_user) {
             }
         }
     }
+    // the edges do not meet in front of both mouths (two roads in line, a narrowing, a sharp angle): a smooth
+    // curve leaving A along the road and entering B along it, instead of a straight edge across
     out.a = {Pa, Pa};
-    out.c = {Pa, Pb};
     out.b = {Pb, Pb};
+    const float k = 0.42f * vlen(Pb - Pa);
+    const V2 c1 = Pa - dA * k, c2 = Pb - dB * k;
+    for (int i = 0; i <= 24; ++i) {
+        const float t = static_cast<float>(i) / 24.f, s = 1.f - t;
+        out.c.push_back(Pa * (s * s * s) + c1 * (3.f * s * s * t) + c2 * (3.f * s * t * t) + Pb * (t * t * t));
+    }
     return out;
 }
 
@@ -407,6 +418,8 @@ bool build_arm(Arm& a) {
             pts.push_back({u, pp.z});
             if (u < st.u0) st.uv_lo = pp.uv_x;
             if (u > st.u1) st.uv_hi = pp.uv_x;
+            if (pp.z < st.zmin) st.uv_zlo = pp.uv_x;
+            if (pp.z > st.zmax) st.uv_zhi = pp.uv_x;
             st.u0 = (std::min)(st.u0, u);
             st.u1 = (std::max)(st.u1, u);
             st.zmin = (std::min)(st.zmin, pp.z);
@@ -521,6 +534,19 @@ bool build_arm(Arm& a) {
             a.side_uvk = left ? st.uv_hi : st.uv_lo; // (the edge nearer the road)
             a.side_uvo = left ? st.uv_lo : st.uv_hi;
         }
+    }
+    // the kerb: a steep strip standing at an edge of the carriageway
+    for (const auto& st : strips) {
+        const float w = st.u1 - st.u0, dz = st.zmax - st.zmin;
+        if (dz < 0.04f || dz < 0.5f * w) continue;
+        const float er = (std::min)(std::fabs(st.u0 - a.road_r), std::fabs(st.u1 - a.road_r));
+        const float el = (std::min)(std::fabs(st.u0 - a.road_l), std::fabs(st.u1 - a.road_l));
+        if ((std::min)(er, el) > 0.3f) continue;
+        a.mat_kerb = st.mat;
+        a.kerb_uv0 = st.uv_zlo;
+        a.kerb_uv1 = st.uv_zhi;
+        a.kerb_sv = st.sv;
+        break;
     }
     return true;
 }
@@ -733,6 +759,7 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
         return a.def->texture_alpha[static_cast<std::size_t>(mi)];
     };
     res.materials.push_back({ta.sp->sli_path, mat_token(ta, ta.mat_road), mat_alpha(ta, ta.mat_road)});
+    if (!prm.tex_road.empty()) res.materials.back().file = prm.tex_road;
     const Arm* side_src = &ta;
     if (ta.mat_side < 0)
         for (const auto& a : arms)
@@ -742,11 +769,40 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
             }
     res.materials.push_back({side_src->sp->sli_path, mat_token(*side_src, side_src->mat_side),
                              mat_alpha(*side_src, side_src->mat_side)});
+    if (!prm.tex_side.empty()) res.materials.back().file = prm.tex_side;
+    // the kerb: the spline's own kerb texture (as its mesh lays it), else the sidewalk's; the island: the sidewalk's
+    const Arm* kerb_src = ta.mat_kerb >= 0 ? &ta : nullptr;
+    if (!kerb_src)
+        for (const auto& a : arms)
+            if (a.mat_kerb >= 0) {
+                kerb_src = &a;
+                break;
+            }
+    const JunctionMaterial side_mat = res.materials[1];
+    if (kerb_src)
+        res.materials.push_back({kerb_src->sp->sli_path, mat_token(*kerb_src, kerb_src->mat_kerb),
+                                 mat_alpha(*kerb_src, kerb_src->mat_kerb)});
+    else
+        res.materials.push_back(side_mat);
+    if (!prm.tex_kerb.empty()) res.materials.back().file = prm.tex_kerb;
+    res.materials.push_back(side_mat);
+    if (!prm.tex_island.empty()) res.materials.back().file = prm.tex_island;
     const float ts = prm.texture_scale > 0.05f ? 1.f / prm.texture_scale : 1.f;
     const float rsu = ta.road_su * ts, rsv = ta.road_sv * ts;
     const float ssu = side_src->side_su * ts, ssv = side_src->side_sv * ts;
     const V2 tex_d = ta.d, tex_r = ta.r;
-    constexpr int kMatRoad = 0, kMatSide = 1;
+    constexpr int kMatRoad = 0, kMatSide = 1, kMatKerb = 2, kMatIsland = 3;
+    // kerb face uv: across = the spline's kerb strip from its foot (f 0) to its top (f 1), along = metres walked
+    const bool kerb_own = kerb_src != nullptr && prm.tex_kerb.empty();
+    auto kerb_uv = [&](float along_m, float f, float h, float& u, float& v) {
+        if (kerb_own) {
+            u = kerb_src->kerb_uv0 + (kerb_src->kerb_uv1 - kerb_src->kerb_uv0) * f;
+            v = along_m * kerb_src->kerb_sv * ts;
+        } else {
+            u = along_m * side_src->side_sv * ts;
+            v = h * f * side_src->side_su * ts;
+        }
+    };
 
     // --- outline of the road plate (anticlockwise) and the kerb corners ---
     const bool ring = prm.kind == 1;
@@ -864,17 +920,20 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
                 const V2 q = pi[i] - C;
                 top[i] = mo.vert(pi[i].x, pi[i].y, z + kh, dot(q, tex_r) * ssu, dot(q, tex_d) * ssv);
                 if (i) acc += vlen(pi[i] - pi[i - 1]);
-                bot[i] = mo.vert(pi[i].x, pi[i].y, z, acc * ssv, 0.f);
-                mo.vert(pi[i].x, pi[i].y, z + kh, acc * ssv, kh * ssu); // bot[i] + 1: the kerb top (uv along)
+                float ku = 0.f, kv = 0.f;
+                kerb_uv(acc, 0.f, kh, ku, kv);
+                bot[i] = mo.vert(pi[i].x, pi[i].y, z, ku, kv);
+                kerb_uv(acc, 1.f, kh, ku, kv);
+                mo.vert(pi[i].x, pi[i].y, z + kh, ku, kv); // bot[i] + 1: the kerb top (uv along)
             }
             const std::uint32_t vc = mo.vert(C.x, C.y, z_road(C) + kh, 0.f, 0.f);
-            for (std::size_t i = 0; i < nb; ++i) mo.tri(vc, top[i], top[(i + 1) % nb], kMatSide);
+            for (std::size_t i = 0; i < nb; ++i) mo.tri(vc, top[i], top[(i + 1) % nb], kMatIsland);
             // kerb: faces out (to the right walking anticlockwise round the island)
             for (std::size_t i = 0; i < nb; ++i) {
                 const std::size_t j = (i + 1) % nb;
                 const std::uint32_t tb_i = bot[i] + 1, tb_j = bot[j] + 1; // the kerb-top copies (uv along)
-                mo.tri(bot[i], bot[j], tb_j, kMatSide);
-                mo.tri(bot[i], tb_j, tb_i, kMatSide);
+                mo.tri(bot[i], bot[j], tb_j, kMatKerb);
+                mo.tri(bot[i], tb_j, tb_i, kMatKerb);
             }
         }
     } else {
@@ -904,8 +963,8 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
             const float wavg = 0.5f * (wA + wB);
             const V2 Pa_o = A.xy(A.road_l - wA), Pb_o = B.xy(B.road_r + wB);
             std::vector<V2> kp, op;
-            if (ring) {
-                // round a roundabout: the outer edge is the kerb line moved out by the sidewalk's width
+            if (ring || !kc.fillet) {
+                // round a roundabout / a free curve: the outer edge is the kerb line moved out by the sidewalk's width
                 kp = resample(polyline_of(kc), 64);
                 op = offset_right(kp, wA, wB);
                 op.front() = Pa_o;
@@ -937,16 +996,19 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
                 const float v = v0 + v_sgn * acc_mid * ssv;
                 kt[j] = mo.vert(kp[j].x, kp[j].y, zk + h, u_k, v);
                 ot[j] = mo.vert(op[j].x, op[j].y, zo + h, u_k + u_per_m * vlen(op[j] - kp[j]), v);
-                kb[j] = mo.vert(kp[j].x, kp[j].y, zk, acc * ssv, 0.f);
-                kt2[j] = mo.vert(kp[j].x, kp[j].y, zk + h, acc * ssv, h * ssu);
+                float ku = 0.f, kv = 0.f;
+                kerb_uv(acc, 0.f, h, ku, kv);
+                kb[j] = mo.vert(kp[j].x, kp[j].y, zk, ku, kv);
+                kerb_uv(acc, 1.f, h, ku, kv);
+                kt2[j] = mo.vert(kp[j].x, kp[j].y, zk + h, ku, kv);
             }
             for (std::size_t j = 0; j + 1 < m; ++j) {
                 // top (anticlockwise from above: kerb -> outer is to the right of the walk)
                 mo.tri(kt[j], ot[j], ot[j + 1], kMatSide);
                 mo.tri(kt[j], ot[j + 1], kt[j + 1], kMatSide);
                 // kerb face, towards the road (left of the walk)
-                mo.tri(kb[j], kt2[j + 1], kb[j + 1], kMatSide);
-                mo.tri(kb[j], kt2[j], kt2[j + 1], kMatSide);
+                mo.tri(kb[j], kt2[j + 1], kb[j + 1], kMatKerb);
+                mo.tri(kb[j], kt2[j], kt2[j + 1], kMatKerb);
             }
         }
     }
@@ -1413,7 +1475,7 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
             const Corner& kc = kerbs[static_cast<std::size_t>(i)];
             const V2 Qa = A.xy(pa->u), Qb = B.xy(pb->u);
             std::vector<V2> pl;
-            if (ring) {
+            if (ring || !kc.fillet) {
                 pl = offset_right(resample(polyline_of(kc), 64), offA, offB); // parallel to the kerb
             } else {
                 pl = polyline_of(corner_fillet(Qa, A.d, Qb, B.d, (std::max)(1.f, kc.radius - off)));
@@ -1543,8 +1605,9 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
             mesh.materials.push_back(mat);
             continue;
         }
-        if (!m.token.empty()) {
-            const auto src = gfx::dx12::resolve_texture_path(m.sli, m.token, omsi_root);
+        if (!m.token.empty() || !m.file.empty()) {
+            const auto src = !m.file.empty() ? std::optional<std::filesystem::path>(m.file)
+                                             : gfx::dx12::resolve_texture_path(m.sli, m.token, omsi_root);
             if (src && std::filesystem::exists(*src, ec)) {
                 const auto name = src->filename();
                 std::filesystem::copy_file(*src, dir / "texture" / name, std::filesystem::copy_options::overwrite_existing, ec);

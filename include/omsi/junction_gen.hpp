@@ -40,6 +40,8 @@ struct JunctionParams {
     float flare = 6.f;          // roundabout: how far the kerb flares into each arm
     int ring_lanes = 1;         // roundabout: lanes round the ring (1..3)
     std::vector<JunctionLaneRule> lane_rules; // crossing: which incoming lane may turn where (else automatic)
+    // textures picked by the user (a texture file, e.g. from a .sco / .sli of the map); empty = from the roads
+    std::filesystem::path tex_road, tex_side, tex_kerb, tex_island;
     int texture_arm = 0;        // arm whose road / sidewalk textures are used
     float texture_scale = 1.f;  // multiplies the texture size taken from the .sli
     int variant = 0;            // Regenerate: another kerb radius / ring size
@@ -72,6 +74,7 @@ struct JunctionMaterial {
     std::string token;         // empty: white
     int alpha = 0;
     std::string generated;     // "zebra": the texture is drawn by write_junction_sco (no .sli token)
+    std::filesystem::path file; // a texture file picked by the user (wins over sli + token)
 };
 
 struct JunctionResult {
