@@ -21,6 +21,14 @@ namespace omsi::editor {
 // kerb-side lane turns to the kerb side and goes straight, the inner lane turns across and goes straight,
 // middle lanes go straight; a turn ends in the matching lane of the exit (kerb side / inner side). A
 // roundabout circulates the way that traffic keeps (anticlockwise for right-hand traffic).
+//
+// Turn moves of an incoming lane (bits): which movements it may make. "Kerb" is the turn to the side the
+// traffic keeps (right in right-hand traffic), "across" the turn over the oncoming lanes (left there).
+enum : std::uint8_t { kMoveKerb = 1, kMoveStraight = 2, kMoveAcross = 4 };
+struct JunctionLaneRule {
+    std::int32_t spline_id = 0;        // the road the rule belongs to
+    std::vector<std::uint8_t> moves;   // per incoming lane, kerb side first; 0 = automatic
+};
 struct JunctionParams {
     int kind = 0;               // 0 crossing, 1 roundabout
     bool pedestrians = true;    // pedestrian paths round every sidewalk corner
@@ -30,6 +38,8 @@ struct JunctionParams {
     float ring_radius = 16.f;   // roundabout: outer kerb radius
     float ring_width = 7.f;     // roundabout: carriageway width
     float flare = 6.f;          // roundabout: how far the kerb flares into each arm
+    int ring_lanes = 1;         // roundabout: lanes round the ring (1..3)
+    std::vector<JunctionLaneRule> lane_rules; // crossing: which incoming lane may turn where (else automatic)
     int texture_arm = 0;        // arm whose road / sidewalk textures are used
     float texture_scale = 1.f;  // multiplies the texture size taken from the .sli
     int variant = 0;            // Regenerate: another kerb radius / ring size
@@ -53,6 +63,8 @@ struct JunctionArmInfo {
     float road_width = 0.f;
     float sidewalk_left = 0.f, sidewalk_right = 0.f;
     int lanes_in = 0, lanes_out = 0, peds = 0;
+    std::vector<std::uint8_t> moves;     // crossing: the moves each incoming lane got (kerb side first)
+    std::uint8_t moves_possible = 0;     // crossing: the moves this road has at all (other roads there)
 };
 
 struct JunctionMaterial {
@@ -71,6 +83,7 @@ struct JunctionResult {
     float cx = 0.f, cy = 0.f, cz = 0.f;
     std::vector<JunctionArmInfo> arms;
     int car_links = 0, ped_links = 0, crossings = 0;
+    int off_road_paths = 0; // car paths whose centre line leaves the road plate (onto a sidewalk)
     bool right_hand = true;
     float ring_radius_used = 0.f, corner_radius_used = 0.f;
 };

@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -117,6 +118,66 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
                         ok_s ? "" : " [loose]", e.x, e.y, e.z, ok_e ? "" : " [loose]", same_arm ? " SAME ARM" : "", p.radius,
                         p.length);
         }
+    }
+    std::printf("  off-road car links %d\n", r.off_road_paths);
+    for (const auto& a : r.arms)
+        if (!a.moves.empty()) {
+            std::printf("    arm %d moves (kerb side first):", a.spline_id);
+            for (auto m : a.moves) std::printf(" %s%s%s", (m & editor::kMoveKerb) ? "K" : "", (m & editor::kMoveStraight) ? "S" : "",
+                                               (m & editor::kMoveAcross) ? "A" : "");
+            std::printf("\n");
+        }
+    if (r.off_road_paths > 0) ++bad;
+    if (prm.kind == 1) {
+        // round the ring: from every entry, every other road's exit comes before its own (no lap for a turn)
+        const std::size_t np = r.paths.size();
+        std::vector<End> ends(np);
+        for (std::size_t i = 0; i < np; ++i) ends[i] = path_end(r.paths[i], r.cx, r.cy, r.cz);
+        auto mouth_at = [&](float x, float y, float z) {
+            for (const auto& m : ms)
+                if (m.typ == 0 && near_pt(x, y, z, m.x, m.y, m.z, tol)) return m.id;
+            return -1;
+        };
+        std::vector<std::vector<std::size_t>> next(np);
+        for (std::size_t i = 0; i < np; ++i)
+            for (std::size_t j = 0; j < np; ++j)
+                if (i != j && r.paths[i].typ == 0 && r.paths[j].typ == 0 &&
+                    near_pt(ends[i].x, ends[i].y, ends[i].z, r.paths[j].x + r.cx, r.paths[j].y + r.cy, r.paths[j].z + r.cz, tol))
+                    next[i].push_back(j);
+        int laps = 0;
+        for (std::size_t i = 0; i < np; ++i) {
+            const auto& p = r.paths[i];
+            if (p.typ != 0) continue;
+            const int sm = mouth_at(p.x + r.cx, p.y + r.cy, p.z + r.cz);
+            if (sm < 0) continue;
+            std::vector<float> dist(np, 1e30f);
+            std::vector<char> done(np, 0);
+            dist[i] = p.length;
+            for (;;) {
+                std::size_t u = np;
+                for (std::size_t k = 0; k < np; ++k)
+                    if (!done[k] && dist[k] < 1e29f && (u == np || dist[k] < dist[u])) u = k;
+                if (u == np) break;
+                done[u] = 1;
+                for (auto v : next[u])
+                    if (dist[u] + r.paths[v].length < dist[v]) dist[v] = dist[u] + r.paths[v].length;
+            }
+            std::map<int, float> best;
+            for (std::size_t k = 0; k < np; ++k) {
+                if (dist[k] > 1e29f) continue;
+                const int em = mouth_at(ends[k].x, ends[k].y, ends[k].z);
+                if (em < 0) continue;
+                auto it = best.find(em);
+                if (it == best.end() || dist[k] < it->second) best[em] = dist[k];
+            }
+            const float own = best.count(sm) ? best[sm] : 1e30f;
+            for (const auto& [arm, d] : best)
+                if (arm != sm && d >= own) {
+                    ++laps;
+                    std::printf("  LAP: from road %d to road %d takes %.1f m, its own U-turn %.1f m\n", sm, arm, d, own);
+                }
+        }
+        if (laps) bad += laps;
     }
     {
         // top-view dump for a plot: triangles (material, 3 x/y) and path polylines
@@ -233,6 +294,68 @@ int main(int argc, char** argv) {
             fails += check("cross4h", c, root, cp, out);
             rp.crossings = true;
             fails += check("ring3z", s, root, rp, out);
+        }
+    }
+    // wide roads close together (the editor case that needed a whole lap for the first exit), 1 and 2 ring lanes
+    {
+        std::vector<map::SplineInst> s;
+        s.push_back(road(wide, 34.f, 0.f, 90.f, 40.f, false, 51));
+        s.push_back(road(wide, -17.f, 30.f, -30.f, 40.f, false, 52));
+        s.push_back(road(wide, -17.f, -30.f, 210.f, 40.f, false, 53));
+        editor::JunctionParams rp = prm;
+        rp.kind = 1;
+        rp.ring_radius = 45.f;
+        rp.ring_width = 14.f;
+        fails += check("ringwide", s, root, rp, out);
+        rp.ring_lanes = 2;
+        fails += check("ringwide2", s, root, rp, out);
+        rp.ring_lanes = 3;
+        rp.crossings = true;
+        fails += check("ringwide3", s, root, rp, out);
+        // a T of wide roads round a tight ring: entry and the next exit used to swap places on the ring
+        std::vector<map::SplineInst> t;
+        t.push_back(road(wide, 30.f, 0.f, 90.f, 40.f, false, 61));
+        t.push_back(road(wide, 0.f, 30.f, 0.f, 40.f, false, 62));
+        t.push_back(road(wide, -30.f, 0.f, 270.f, 40.f, false, 63));
+        editor::JunctionParams tp = prm;
+        tp.kind = 1;
+        tp.ring_radius = 16.f;
+        tp.ring_width = 12.f;
+        fails += check("ringtee", t, root, tp, out);
+        tp.ring_lanes = 2;
+        fails += check("ringtee2", t, root, tp, out);
+        // the same roads as a crossing: every right turn round its kerb, rules per lane
+        editor::JunctionParams cp = prm;
+        cp.crossings = true;
+        fails += check("crosswide", s, root, cp, out);
+        cp.lane_rules.push_back({51, {editor::kMoveKerb, editor::kMoveKerb | editor::kMoveAcross, editor::kMoveAcross}});
+        fails += check("crosswide_rule", s, root, cp, out);
+    }
+    // the user's own road (25 m, 3 + 3 lanes, sidewalks): a T round a ring of 3 lanes, and a Y crossing
+    {
+        const auto riv = root / "Splines" / "Felix linea 53" / "RIVADAVIA.sli";
+        if (std::filesystem::exists(riv)) {
+            std::vector<map::SplineInst> t;
+            t.push_back(road(riv, 40.f, 0.f, 90.f, 60.f, false, 71));
+            t.push_back(road(riv, 0.f, 26.f, 0.f, 60.f, false, 72));
+            t.push_back(road(riv, -40.f, 0.f, 270.f, 60.f, false, 73));
+            editor::JunctionParams tp = prm;
+            tp.kind = 1;
+            tp.ring_radius = 45.f;
+            tp.ring_width = 14.f;
+            tp.flare = 6.3f;
+            tp.crossings = true;
+            fails += check("riv_ring1", t, root, tp, out);
+            tp.ring_lanes = 3;
+            fails += check("riv_ring3", t, root, tp, out);
+            std::vector<map::SplineInst> y;
+            y.push_back(road(riv, 36.f, 0.f, 90.f, 60.f, false, 81));
+            y.push_back(road(riv, -18.f, 31.f, -30.f, 60.f, false, 82));
+            y.push_back(road(riv, -18.f, -31.f, 210.f, 60.f, false, 83));
+            editor::JunctionParams cp = prm;
+            cp.crossings = true;
+            cp.corner_radius = 16.5f;
+            fails += check("riv_y", y, root, cp, out);
         }
     }
     std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);

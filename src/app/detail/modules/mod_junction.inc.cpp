@@ -144,9 +144,11 @@
         junc_ai_now(res.cx, res.cy);
         return true;
     };
-    auto junc_generate = [&](bool regen) {
+    // update: the same arms, size and view again with changed options (the lane turn toggles)
+    auto junc_generate = [&](bool regen, bool update = false) {
         namespace i18n = omsi::ui::i18n;
         auto ids = junc_picked_ids();
+        if (update && junc.spline_ids.size() >= 2) ids = junc.spline_ids;
         if (ids.size() < 2 && regen) ids = junc.spline_ids; // Regenerate keeps the arms it had
         if (ids.size() < 2) {
             junc.msg = i18n::tr_lit("Elegí al menos 2 calles con paths (Ctrl+clic en cada una).");
@@ -160,8 +162,12 @@
                     pack.push_back(s);
                     break;
                 }
-        if (regen) ++junc.prm.variant;
-        else junc.prm.variant = 0;
+        if (update) {
+        } else if (regen) {
+            ++junc.prm.variant;
+        } else {
+            junc.prm.variant = 0;
+        }
         auto res = editor::build_junction(pack, cfg.omsi_root, junc.prm);
         if (!res.error.empty()) {
             junc.msg = res.error;
@@ -170,7 +176,7 @@
         }
         if (junc_hist.empty()) junc_hist.push_back({junc.prm, junc.spline_ids, junc.last, junc.have}); // (the start)
         if (!junc_put_preview(res)) return;
-        if (!regen) {
+        if (!regen && !update) {
             // the preview has to be seen: aim the camera at the junction (Regenerate leaves the view alone)
             camera_apply_silent = true;
             camera.target_x = res.cx;
@@ -342,6 +348,12 @@
             ImGui::SliderFloat(i18n::tr_lit("Ancho del anillo (m)"), &p.ring_width, 4.f, 14.f, "%.1f");
             ImGui::SetNextItemWidth(160.f);
             ImGui::SliderFloat(i18n::tr_lit("Abocinado (m)"), &p.flare, 1.f, 15.f, "%.1f");
+            ImGui::SetNextItemWidth(160.f);
+            ImGui::SliderInt(i18n::tr_lit("Carriles del anillo"), &p.ring_lanes, 1, 3);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Cuántos carriles tiene el anillo. Al entrar, los carriles de la derecha van al "
+                                                     "carril de afuera y los de la izquierda al de adentro; de cualquier carril se "
+                                                     "puede salir en cualquier calle."));
         }
         ImGui::SetNextItemWidth(160.f);
         ImGui::SliderFloat(i18n::tr_lit("Escala de textura"), &p.texture_scale, 0.25f, 4.f, "%.2f");
@@ -425,8 +437,77 @@
                 }
                 ImGui::EndTable();
             }
+            // which incoming lane may turn where (a crossing): toggles per lane, left to right as the driver sees them
+            bool any_moves = false;
+            for (const auto& a : r.arms) any_moves |= !a.moves.empty();
+            bool rules_changed = false;
+            if (any_moves && ImGui::TreeNodeEx(i18n::tr_lit("Giros por carril"), ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::TextDisabled("%s", i18n::tr_lit("Cada calle, sus carriles de izquierda a derecha (como los ve el conductor)."));
+                const std::uint8_t bit_left = r.right_hand ? editor::kMoveAcross : editor::kMoveKerb;
+                const std::uint8_t bit_right = r.right_hand ? editor::kMoveKerb : editor::kMoveAcross;
+                for (std::size_t ai = 0; ai < r.arms.size(); ++ai) {
+                    const auto& a = r.arms[ai];
+                    if (a.moves.empty()) continue;
+                    ImGui::PushID(static_cast<int>(ai));
+                    ImGui::Text("%d. %s", static_cast<int>(ai + 1), a.sli_name.c_str());
+                    const int nl = static_cast<int>(a.moves.size());
+                    auto rule_it = std::find_if(p.lane_rules.begin(), p.lane_rules.end(),
+                                                [&](const editor::JunctionLaneRule& x) { return x.spline_id == a.spline_id; });
+                    const bool custom = rule_it != p.lane_rules.end();
+                    ImGui::SameLine();
+                    ImGui::BeginDisabled(!custom);
+                    if (ImGui::SmallButton(i18n::tr_lit("Auto")) && custom) {
+                        p.lane_rules.erase(rule_it);
+                        rules_changed = true;
+                    }
+                    ImGui::EndDisabled();
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                        ImGui::SetTooltip("%s", i18n::tr_lit("Regla automática: el carril de la derecha dobla a la derecha, el de la "
+                                                             "izquierda a la izquierda y los del medio siguen derecho."));
+                    for (int vi = 0; vi < nl && !rules_changed; ++vi) {
+                        // kerb side first in the result: the kerb is on the right in right-hand traffic
+                        const int li = r.right_hand ? nl - 1 - vi : vi;
+                        const std::uint8_t m = a.moves[static_cast<std::size_t>(li)];
+                        ImGui::PushID(li);
+                        if (vi) ImGui::SameLine(0.f, 14.f);
+                        ImGui::BeginGroup();
+                        ImGui::TextDisabled(i18n::tr_lit("Carril %d"), vi + 1);
+                        struct Tg {
+                            const char* label;
+                            std::uint8_t bit;
+                        };
+                        const Tg tg[3] = {{i18n::tr_lit("Izq."), bit_left},
+                                          {i18n::tr_lit("Recto"), editor::kMoveStraight},
+                                          {i18n::tr_lit("Der."), bit_right}};
+                        for (const auto& t : tg) {
+                            if (!(a.moves_possible & t.bit)) continue;
+                            bool on = (m & t.bit) != 0;
+                            if (ImGui::Checkbox(t.label, &on)) {
+                                std::uint8_t nm = on ? static_cast<std::uint8_t>(m | t.bit) : static_cast<std::uint8_t>(m & ~t.bit);
+                                if (nm == 0) nm = m; // a lane has to lead somewhere
+                                if (rule_it == p.lane_rules.end()) {
+                                    p.lane_rules.push_back({a.spline_id, a.moves});
+                                    rule_it = p.lane_rules.end() - 1;
+                                }
+                                rule_it->moves = a.moves;
+                                rule_it->moves[static_cast<std::size_t>(li)] = nm;
+                                rules_changed = true;
+                            }
+                        }
+                        ImGui::EndGroup();
+                        ImGui::PopID();
+                    }
+                    ImGui::PopID();
+                    if (rules_changed) break;
+                }
+                ImGui::TreePop();
+            }
+            if (r.off_road_paths > 0)
+                ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.3f, 1.f),
+                                   i18n::tr_lit("%d uniones de carril pasan cerca de la vereda (probá otro radio)."), r.off_road_paths);
             for (const auto& w : r.warnings) ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.3f, 1.f), "%s", w.c_str());
             ImGui::TextDisabled("%s", i18n::tr_lit("Nunca une un carril con otro que viene de frente ni con uno de su "
                                                    "misma calle: solo entrada -> salida de otra calle."));
+            if (rules_changed) junc_generate(false, true);
         }
     };
