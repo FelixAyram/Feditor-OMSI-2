@@ -2355,6 +2355,52 @@
                 v = r.value;
         return v;
     };
+    // fingerprints of a road / crossing as its lanes see it (geometry, .sli / .sco and its rewrites, rules): the
+    // path cache and the AI traffic's live network both tell an edited owner by them
+    auto ai_fp_mix = [](std::uint64_t& h, const void* p, std::size_t n) {
+        const auto* b = static_cast<const unsigned char*>(p);
+        for (std::size_t i = 0; i < n; ++i) {
+            h ^= b[i];
+            h *= 1099511628211ull;
+        }
+    };
+    auto ai_fp_rules = [&](std::uint64_t& h, const std::vector<map::PathRuleEntry>& rules) {
+        for (const auto& r : rules) {
+            ai_fp_mix(h, r.keyword.data(), r.keyword.size());
+            ai_fp_mix(h, &r.value, sizeof(r.value));
+            ai_fp_mix(h, &r.extra, sizeof(r.extra));
+            ai_fp_mix(h, &r.path_index, sizeof(r.path_index));
+            ai_fp_mix(h, &r.kill, sizeof(r.kill));
+        }
+    };
+    auto ai_fp_spline = [&](const map::SplineInst& s) {
+        std::uint64_t h = 1469598103934665603ull;
+        const auto p = s.sli_path.native();
+        ai_fp_mix(h, p.data(), p.size() * sizeof(wchar_t));
+        ai_fp_mix(h, &s.next_id, sizeof(s.next_id));
+        ai_fp_mix(h, &s.prev_id, sizeof(s.prev_id));
+        ai_fp_mix(h, &s.position, sizeof(s.position));
+        const float f[] = {s.heading_deg, s.length, s.radius, s.start_grad, s.end_grad, s.delta_height,
+                           s.cant_start, s.cant_end, s.skew_start, s.skew_end};
+        ai_fp_mix(h, f, sizeof(f));
+        const bool b[] = {s.is_spline_h, s.use_delta_height, s.mirror};
+        ai_fp_mix(h, b, sizeof(b));
+        ai_fp_rules(h, s.path_rules);
+        return h;
+    };
+    auto ai_fp_object = [&](const map::MapObjectInst& o) {
+        std::uint64_t h = 1469598103934665603ull;
+        const auto p = o.sco_path.native();
+        ai_fp_mix(h, p.data(), p.size() * sizeof(wchar_t));
+        ai_fp_mix(h, &o.position, sizeof(o.position));
+        ai_fp_mix(h, &o.rotation_deg, sizeof(o.rotation_deg));
+        // (the same .sco rewritten - a junction regenerated or saved over, its paths edited: new lanes too)
+        const std::uint32_t gen = sco::sco_file_generation(o.sco_path);
+        ai_fp_mix(h, &gen, sizeof(gen));
+        ai_fp_rules(h, o.path_rules);
+        return h;
+    };
+    std::unordered_map<std::int64_t, std::uint64_t> ai_path_cache_fp; // owner -> fingerprint its cached paths had
     bool ai_build_quiet = false; // (the AI traffic's lane feed calls it every few seconds: no log line)
     auto ai_build = [&](float cx, float cy) {
         AiNet old = std::move(ai_net);
@@ -2364,11 +2410,24 @@
         ai_net.n_obj = edit_objects.size();
         ai_net.n_spl = edit_splines.size();
         constexpr float kReach = 450.f;
-        if (ai_path_cache.size() > 20000) ai_path_cache.clear();
+        if (ai_path_cache.size() > 20000) {
+            ai_path_cache.clear();
+            ai_path_cache_fp.clear();
+        }
+        // (a cached owner edited since - moved, another .sli, its .sli / .sco saved over - is computed again: the
+        //  old paths, read back from here, gave the traffic lanes that no longer met the road around them)
+        auto cache_ok = [&](std::int64_t ck, std::uint64_t fp) {
+            const auto fit = ai_path_cache_fp.find(ck);
+            if (fit != ai_path_cache_fp.end() && fit->second == fp) return true;
+            ai_path_cache.erase(ck);
+            ai_path_cache_fp[ck] = fp;
+            return false;
+        };
         for (const auto& sp : edit_splines) {
             if (std::hypot(sp.position.x - cx, sp.position.y - cy) > kReach + sp.length) continue;
             const std::int64_t ck = static_cast<std::int64_t>(sp.id) << 1;
-            if (const auto cit = ai_path_cache.find(ck); cit != ai_path_cache.end()) {
+            if (!cache_ok(ck, ai_fp_spline(sp))) {
+            } else if (const auto cit = ai_path_cache.find(ck); cit != ai_path_cache.end()) {
                 ai_net.paths.insert(ai_net.paths.end(), cit->second.begin(), cit->second.end());
                 continue;
             }
@@ -2403,7 +2462,8 @@
         for (const auto& ob : edit_objects) {
             if (std::hypot(ob.position.x - cx, ob.position.y - cy) > kReach) continue;
             const std::int64_t ck = (static_cast<std::int64_t>(ob.id) << 1) | 1;
-            if (const auto cit = ai_path_cache.find(ck); cit != ai_path_cache.end()) {
+            if (!cache_ok(ck, ai_fp_object(ob))) {
+            } else if (const auto cit = ai_path_cache.find(ck); cit != ai_path_cache.end()) {
                 ai_net.paths.insert(ai_net.paths.end(), cit->second.begin(), cit->second.end());
                 continue;
             }

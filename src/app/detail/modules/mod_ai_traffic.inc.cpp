@@ -43,49 +43,6 @@
     // (the same fingerprint two checks running): the traffic drives the road as it is now.
     std::unordered_map<std::int64_t, std::uint64_t> ai_traffic_sent_fp, ai_traffic_seen_fp;
     double ai_traffic_live_t = 0.0;
-    auto ai_fp_mix = [](std::uint64_t& h, const void* p, std::size_t n) {
-        const auto* b = static_cast<const unsigned char*>(p);
-        for (std::size_t i = 0; i < n; ++i) {
-            h ^= b[i];
-            h *= 1099511628211ull;
-        }
-    };
-    auto ai_fp_rules = [&](std::uint64_t& h, const std::vector<map::PathRuleEntry>& rules) {
-        for (const auto& r : rules) {
-            ai_fp_mix(h, r.keyword.data(), r.keyword.size());
-            ai_fp_mix(h, &r.value, sizeof(r.value));
-            ai_fp_mix(h, &r.extra, sizeof(r.extra));
-            ai_fp_mix(h, &r.path_index, sizeof(r.path_index));
-            ai_fp_mix(h, &r.kill, sizeof(r.kill));
-        }
-    };
-    auto ai_fp_spline = [&](const map::SplineInst& s) {
-        std::uint64_t h = 1469598103934665603ull;
-        const auto p = s.sli_path.native();
-        ai_fp_mix(h, p.data(), p.size() * sizeof(wchar_t));
-        ai_fp_mix(h, &s.next_id, sizeof(s.next_id));
-        ai_fp_mix(h, &s.prev_id, sizeof(s.prev_id));
-        ai_fp_mix(h, &s.position, sizeof(s.position));
-        const float f[] = {s.heading_deg, s.length, s.radius, s.start_grad, s.end_grad, s.delta_height,
-                           s.cant_start, s.cant_end, s.skew_start, s.skew_end};
-        ai_fp_mix(h, f, sizeof(f));
-        const bool b[] = {s.is_spline_h, s.use_delta_height, s.mirror};
-        ai_fp_mix(h, b, sizeof(b));
-        ai_fp_rules(h, s.path_rules);
-        return h;
-    };
-    auto ai_fp_object = [&](const map::MapObjectInst& o) {
-        std::uint64_t h = 1469598103934665603ull;
-        const auto p = o.sco_path.native();
-        ai_fp_mix(h, p.data(), p.size() * sizeof(wchar_t));
-        ai_fp_mix(h, &o.position, sizeof(o.position));
-        ai_fp_mix(h, &o.rotation_deg, sizeof(o.rotation_deg));
-        // (the same .sco rewritten - a junction regenerated or saved over, its paths edited: new lanes too)
-        const std::uint32_t gen = sco::sco_file_generation(o.sco_path);
-        ai_fp_mix(h, &gen, sizeof(gen));
-        ai_fp_rules(h, o.path_rules);
-        return h;
-    };
     std::unordered_set<std::int32_t> ai_traffic_light_objs;
     struct AiServiceBus {
         std::uint64_t id = 0;

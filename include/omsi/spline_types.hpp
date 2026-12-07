@@ -124,6 +124,8 @@ void set_terrain_mapping_ground(const std::filesystem::path& ground_texture, flo
 [[nodiscard]] std::vector<std::string> validate_sli(const SplineDefinition& def);
 // Drop cached parse (after Reload .sli). Empty path clears all.
 void invalidate_sli_cache(const std::filesystem::path& sli_path = {});
+// How often this .sli was invalidated (rewritten) in this run: 0 until then.
+[[nodiscard]] std::uint32_t sli_file_generation(const std::filesystem::path& sli_path);
 
 // Port of Blender-O3D-IO / Unity OmsiScoPathGeometry — Z-up tile-local.
 [[nodiscard]] SplineSample evaluate_spline(

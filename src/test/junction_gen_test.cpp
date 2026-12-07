@@ -195,6 +195,20 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
                              b.position[0], b.position[1], c.position[0], c.position[1], a.normal[2], a.position[2], b.position[2],
                              c.position[2]);
             }
+            // the splines' own profile lines (lateral offsets of each profile point), raised ones marked
+            for (const auto& s : sps) {
+                const auto def = spline::load_sli_shared(s.sli_path);
+                if (!def) continue;
+                for (const auto& prof : def->profiles)
+                    for (const auto& pp : prof) {
+                        std::fprintf(f, "G %d", pp.z > 0.05f ? 1 : 0);
+                        for (int k = 0; k <= 16; ++k) {
+                            const auto e = spline::evaluate_spline(s, s.length * static_cast<float>(k) / 16.f, pp.x);
+                            std::fprintf(f, " %.3f %.3f", e.x - r.cx, e.y - r.cy);
+                        }
+                        std::fprintf(f, "\n");
+                    }
+            }
             for (const auto& p : r.paths) {
                 sco::ScoPath sp{};
                 sp.x = p.x;
@@ -377,6 +391,25 @@ int main(int argc, char** argv) {
             b.push_back(road(nueve, 0.f, 28.f, 0.f, 60.f, false, 93));
             b.push_back(road(sanm, 30.f, -10.f, 90.f, 60.f, false, 94));
             fails += check("two_bend", b, root, cp, out);
+        }
+    }
+    // the user's map: Solano, tile -11/-11, the 4-way round spline 3661 (real splines read from the .map)
+    {
+        const auto tile = root / "maps" / "Solano pruebas" / "tile_-11_-11.map";
+        if (std::filesystem::exists(tile)) {
+            if (const auto td = map::load_map_tile(tile, root)) {
+                std::vector<map::SplineInst> s;
+                for (const auto& sp : td->splines)
+                    if (sp.id == 3661 || sp.id == 980 || sp.id == 1575 || sp.id == 3469) s.push_back(sp);
+                std::printf("solano splines %zu\n", s.size());
+                for (const auto& sp : s)
+                    std::printf("  spline %d skew %.2f/%.2f mirror %d len %.2f\n", sp.id, sp.skew_start, sp.skew_end, sp.mirror ? 1 : 0,
+                                sp.length);
+                editor::JunctionParams cp = prm;
+                cp.crossings = true;
+                cp.corner_radius = 8.f;
+                if (s.size() == 4) fails += check("solano4", s, root, cp, out);
+            }
         }
     }
     std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);

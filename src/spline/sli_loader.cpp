@@ -587,7 +587,27 @@ std::shared_ptr<const SplineDefinition> parse_sli_text(const std::filesystem::pa
 
 } // namespace
 
+namespace {
+std::mutex g_sli_gen_mu;
+std::unordered_map<std::string, std::uint32_t> g_sli_gen;
+std::uint32_t g_sli_gen_epoch = 0;
+} // namespace
+
+std::uint32_t sli_file_generation(const std::filesystem::path& sli_path) {
+    std::lock_guard lock(g_sli_gen_mu);
+    if (g_sli_gen.empty() && g_sli_gen_epoch == 0) return 0;
+    const auto it = g_sli_gen.find(cache_key(sli_path));
+    return (g_sli_gen_epoch << 20) + (it != g_sli_gen.end() ? it->second : 0u);
+}
+
 void invalidate_sli_cache(const std::filesystem::path& sli_path) {
+    {
+        std::lock_guard glock(g_sli_gen_mu);
+        if (sli_path.empty())
+            ++g_sli_gen_epoch;
+        else
+            ++g_sli_gen[cache_key(sli_path)];
+    }
     if (sli_path.empty()) {
         std::lock_guard lock(g_sli_cache_mu);
         g_sli_cache.clear();
