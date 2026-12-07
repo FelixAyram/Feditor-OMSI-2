@@ -8,7 +8,7 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Path $stage | Out-Null
 # the program, its DLLs and data folders - never logs, crash dumps or a user's settings
 Get-ChildItem $BuildDir -File | Where-Object {
-    ($_.Extension -in ".exe", ".dll") -and ($_.Name -notlike "*.locked_*")
+    ($_.Extension -in ".exe", ".dll") -and ($_.Name -notlike "*.locked_*") -and ($_.Name -notlike "*_test.exe")
 } | Copy-Item -Destination $stage
 foreach ($d in "assets", "tools", "shaders", "third_party", "vkd3d") {
     $p = Join-Path $BuildDir $d
@@ -35,5 +35,15 @@ Copy-Item LICENSE, NOTICE.md, README.md -Destination $stage
 New-Item -ItemType Directory -Path dist -Force | Out-Null
 $zip = "dist\Feditor-$ver.zip"
 if (Test-Path $zip) { Remove-Item $zip }
-Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip
+# entries with '/' separators (Compress-Archive on PowerShell 5 writes '\', which some unzip tools mangle)
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+$root = (Resolve-Path $stage).Path.TrimEnd('\') + '\'
+$fs = [System.IO.File]::Open((Join-Path (Get-Location) $zip), [System.IO.FileMode]::CreateNew)
+$za = New-Object System.IO.Compression.ZipArchive($fs, [System.IO.Compression.ZipArchiveMode]::Create)
+try {
+    Get-ChildItem $stage -Recurse -File | ForEach-Object {
+        $name = $_.FullName.Substring($root.Length).Replace('\', '/')
+        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($za, $_.FullName, $name, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+    }
+} finally { $za.Dispose(); $fs.Dispose() }
 Write-Host "Release package: $zip"

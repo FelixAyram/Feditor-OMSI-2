@@ -2,11 +2,12 @@
 
 #include "omsi/logger.hpp"
 
-#define MINIAUDIO_IMPLEMENTATION
+// (miniaudio itself is compiled once, in miniaudio_impl.cpp: declarations only here, with its options)
 #define MA_NO_ENCODING
 #define MA_NO_GENERATION
 #include "miniaudio/miniaudio.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
