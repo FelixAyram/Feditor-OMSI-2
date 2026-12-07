@@ -2506,8 +2506,13 @@
             return vi;
         };
         std::unordered_set<std::uint64_t> seen_e;
+        // Blender-exported .o3d (0x79 axis block, a reflection): the scene draws them with the triangle winding
+        // reversed. Taken as stored, the edit showed them inside out (dark, see-through, flickering while the
+        // camera moved) and the save - written without that block - turned the model's normals inward.
+        const bool flip_wind = o3d::o3d_draw_matrix_flips_winding(mesh);
         auto add_face = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint16_t m) {
             if (a >= gv.size() || b >= gv.size() || c >= gv.size()) return;
+            if (flip_wind) std::swap(b, c);
             MeshFace f{};
             f.i0 = corner_of(a, m);
             f.i1 = corner_of(b, m);

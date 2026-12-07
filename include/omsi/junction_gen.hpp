@@ -25,6 +25,7 @@ struct JunctionParams {
     int kind = 0;               // 0 crossing, 1 roundabout
     bool pedestrians = true;    // pedestrian paths round every sidewalk corner
     bool sidewalks = true;      // sidewalk corners + kerb in the mesh
+    bool crossings = false;     // zebra crossing over every mouth + the pedestrian paths that cross there
     float corner_radius = 8.f;  // kerb radius at the corners (crossing), clamped to what fits
     float ring_radius = 16.f;   // roundabout: outer kerb radius
     float ring_width = 7.f;     // roundabout: carriageway width
@@ -58,6 +59,7 @@ struct JunctionMaterial {
     std::filesystem::path sli; // texture tokens resolve from here
     std::string token;         // empty: white
     int alpha = 0;
+    std::string generated;     // "zebra": the texture is drawn by write_junction_sco (no .sli token)
 };
 
 struct JunctionResult {
@@ -68,7 +70,7 @@ struct JunctionResult {
     std::vector<JunctionPath> paths;
     float cx = 0.f, cy = 0.f, cz = 0.f;
     std::vector<JunctionArmInfo> arms;
-    int car_links = 0, ped_links = 0;
+    int car_links = 0, ped_links = 0, crossings = 0;
     bool right_hand = true;
     float ring_radius_used = 0.f, corner_radius_used = 0.f;
 };

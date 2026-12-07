@@ -60,6 +60,7 @@ struct Strip {
     float u0 = 0.f, u1 = 0.f, zmin = 0.f, zmax = 0.f;
     int mat = -1;
     float su = 0.25f, sv = 0.25f;
+    float uv_lo = 0.f, uv_hi = 1.f; // the texture's u at u0 / at u1 (what the spline's mesh puts there)
 };
 
 struct Arm {
@@ -77,6 +78,8 @@ struct Arm {
     std::vector<LaneDesc> lanes;
     int mat_road = -1, mat_side = -1;
     float road_su = 0.25f, road_sv = 0.1f, side_su = 0.5f, side_sv = 0.5f;
+    // the sidewalk strip's texture across, as the spline maps it: u at its kerb-side edge, at its outer edge
+    float side_uvk = 0.f, side_uvo = 1.f, side_w = 1.f;
 
     float skew = 0.f; // mitre of the spline's end at the junction (the end edge is slanted like the spline's mesh)
     // the carriageway's top surface across the mouth (u, z above the spline axis), from the profile: follows a
@@ -233,6 +236,28 @@ std::vector<V2> corner_points(const Corner& c, int na, int nc, int nb) {
     return out;
 }
 
+// the line `wA` (start) .. `wB` (end) to the right of a polyline walked A -> B round the plate (the sidewalk side):
+// the outer edge of a roundabout's sidewalk / its pedestrian lane, parallel to the kerb. (Built as a second ring
+// of the same shape, it bulged and pinched between the arms.) A step that would fold back stays put.
+std::vector<V2> offset_right(const std::vector<V2>& pl, float wA, float wB) {
+    const std::size_t m = pl.size();
+    std::vector<V2> out(pl);
+    if (m < 2) return out;
+    std::vector<float> s(m, 0.f);
+    for (std::size_t j = 1; j < m; ++j) s[j] = s[j - 1] + vlen(pl[j] - pl[j - 1]);
+    const float total = (std::max)(s.back(), 1e-3f);
+    V2 t_prev = unit(pl[1] - pl[0]);
+    for (std::size_t j = 0; j < m; ++j) {
+        const V2 dv = pl[(std::min)(j + 1, m - 1)] - pl[j > 0 ? j - 1 : 0];
+        const V2 t = vlen(dv) > 1e-5f ? unit(dv) : t_prev;
+        t_prev = t;
+        out[j] = pl[j] + right_of(t) * (wA + (wB - wA) * (s[j] / total));
+    }
+    for (std::size_t j = 1; j < m; ++j)
+        if (dot(out[j] - out[j - 1], pl[j] - pl[j - 1]) < 0.f) out[j] = out[j - 1];
+    return out;
+}
+
 std::vector<V2> polyline_of(const Corner& c) {
     std::vector<V2> out;
     auto add = [&](const std::vector<V2>& v) {
@@ -379,6 +404,8 @@ bool build_arm(Arm& a) {
         for (const auto& pp : prof) {
             const float u = pp.x * a.k;
             pts.push_back({u, pp.z});
+            if (u < st.u0) st.uv_lo = pp.uv_x;
+            if (u > st.u1) st.uv_hi = pp.uv_x;
             st.u0 = (std::min)(st.u0, u);
             st.u1 = (std::max)(st.u1, u);
             st.zmin = (std::min)(st.zmin, pp.z);
@@ -488,6 +515,10 @@ bool build_arm(Arm& a) {
             a.mat_side = st.mat;
             a.side_su = st.su;
             a.side_sv = st.sv;
+            a.side_w = st.u1 - st.u0;
+            const bool left = 0.5f * (st.u0 + st.u1) < 0.5f * (cmin + cmax);
+            a.side_uvk = left ? st.uv_hi : st.uv_lo; // (the edge nearer the road)
+            a.side_uvo = left ? st.uv_lo : st.uv_hi;
         }
     }
     return true;
@@ -871,23 +902,40 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
             const Corner& kc = kerbs[static_cast<std::size_t>(i)];
             const float wavg = 0.5f * (wA + wB);
             const V2 Pa_o = A.xy(A.road_l - wA), Pb_o = B.xy(B.road_r + wB);
-            Corner oc = ring ? corner_ring(Pa_o, A.d, Pb_o, B.d, C, Ro + wavg, prm.flare + wavg * 0.5f)
-                             : corner_fillet(Pa_o, A.d, Pb_o, B.d, (std::max)(0.5f, kc.radius - wavg));
-            const auto kp = corner_points(kc, 3, 24, 3);
-            const auto op = corner_points(oc, 3, 24, 3);
+            std::vector<V2> kp, op;
+            if (ring) {
+                // round a roundabout: the outer edge is the kerb line moved out by the sidewalk's width
+                kp = resample(polyline_of(kc), 64);
+                op = offset_right(kp, wA, wB);
+                op.front() = Pa_o;
+                op.back() = Pb_o;
+            } else {
+                const Corner oc = corner_fillet(Pa_o, A.d, Pb_o, B.d, (std::max)(0.5f, kc.radius - wavg));
+                kp = corner_points(kc, 3, 24, 3);
+                op = corner_points(oc, 3, 24, 3);
+            }
             const std::size_t m = (std::min)(kp.size(), op.size());
             if (m < 2) continue;
+            // texture as the spline lays it: across = the sidewalk strip's own u from the kerb out, along = the
+            // distance walked (starting where the spline's texture stands at A's mouth). Projected flat from one
+            // arm, the tiles turned against the street's at every mouth.
+            const float u_k = side_src->side_uvk;
+            const float u_per_m = (side_src->side_uvo - side_src->side_uvk) / (std::max)(side_src->side_w, 0.05f) * ts;
+            const float v0 = A.along * ssv, v_sgn = A.at_start ? -1.f : 1.f;
             std::vector<std::uint32_t> kb(m), kt(m), kt2(m), ot(m);
-            float acc = 0.f;
+            float acc = 0.f, acc_mid = 0.f;
             for (std::size_t j = 0; j < m; ++j) {
                 const float t = static_cast<float>(j) / static_cast<float>(m - 1);
                 const float h = hA + (hB - hA) * t;
                 const float zk = z_road(kp[j]);
                 const float zo = z_road(op[j]);
-                if (j) acc += vlen(kp[j] - kp[j - 1]);
-                const V2 qk = kp[j] - C, qo = op[j] - C;
-                kt[j] = mo.vert(kp[j].x, kp[j].y, zk + h, dot(qk, tex_r) * ssu, dot(qk, tex_d) * ssv);
-                ot[j] = mo.vert(op[j].x, op[j].y, zo + h, dot(qo, tex_r) * ssu, dot(qo, tex_d) * ssv);
+                if (j) {
+                    acc += vlen(kp[j] - kp[j - 1]);
+                    acc_mid += vlen((kp[j] + op[j]) * 0.5f - (kp[j - 1] + op[j - 1]) * 0.5f);
+                }
+                const float v = v0 + v_sgn * acc_mid * ssv;
+                kt[j] = mo.vert(kp[j].x, kp[j].y, zk + h, u_k, v);
+                ot[j] = mo.vert(op[j].x, op[j].y, zo + h, u_k + u_per_m * vlen(op[j] - kp[j]), v);
                 kb[j] = mo.vert(kp[j].x, kp[j].y, zk, acc * ssv, 0.f);
                 kt2[j] = mo.vert(kp[j].x, kp[j].y, zk + h, acc * ssv, h * ssu);
             }
@@ -898,6 +946,55 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
                 // kerb face, towards the road (left of the walk)
                 mo.tri(kb[j], kt2[j + 1], kb[j + 1], kMatSide);
                 mo.tri(kb[j], kt2[j], kt2[j + 1], kMatSide);
+            }
+        }
+    }
+    // --- zebra crossings: a painted band over each mouth's carriageway, a little inside the junction ---
+    constexpr float kZebraDepth = 2.5f, kZebraLen = 3.f; // centre from the mouth / length along the road
+    struct ZebraArm {
+        int arm;
+        const LaneDesc* pl;
+        const LaneDesc* pr;
+    };
+    std::vector<ZebraArm> zebras;
+    if (prm.crossings) {
+        for (int i = 0; i < n; ++i) {
+            const Arm& A = arms[static_cast<std::size_t>(i)];
+            const LaneDesc* pl = nullptr;
+            const LaneDesc* pr = nullptr;
+            for (const auto& ln : A.lanes) {
+                if (ln.typ != 1) continue;
+                if (ln.u <= A.road_l + 0.1f && (!pl || ln.u > pl->u)) pl = &ln;
+                if (ln.u >= A.road_r - 0.1f && (!pr || ln.u < pr->u)) pr = &ln;
+            }
+            if (pl && pr) zebras.push_back({i, pl, pr});
+        }
+        if (!zebras.empty()) {
+            const int kMatZebra = static_cast<int>(res.materials.size());
+            JunctionMaterial zm;
+            zm.alpha = 1;
+            zm.generated = "zebra";
+            res.materials.push_back(zm);
+            for (const auto& zb : zebras) {
+                const Arm& A = arms[static_cast<std::size_t>(zb.arm)];
+                const float u0 = A.road_l + 0.3f, u1 = A.road_r - 0.3f;
+                const float d0 = kZebraDepth - 0.5f * kZebraLen, d1 = kZebraDepth + 0.5f * kZebraLen;
+                const int nu = (std::max)(1, static_cast<int>(std::ceil((u1 - u0) / 0.5f)));
+                auto P = [&](float u, float dep) { return A.xy(u) - A.d * dep; };
+                auto vtx = [&](float u, float dep, float tv) {
+                    const V2 p = P(u, dep);
+                    return mo.vert(p.x, p.y, z_road(p) + 0.02f, (u - u0) / 1.f, tv); // one white + gap per metre
+                };
+                for (int s = 0; s < nu; ++s) {
+                    const float ua = u0 + (u1 - u0) * static_cast<float>(s) / static_cast<float>(nu);
+                    const float ub = u0 + (u1 - u0) * static_cast<float>(s + 1) / static_cast<float>(nu);
+                    const std::uint32_t p00 = vtx(ua, d0, 0.f), p10 = vtx(ub, d0, 0.f), p11 = vtx(ub, d1, 1.f),
+                                        p01 = vtx(ua, d1, 1.f);
+                    // (u along r, depth along -d: that grid runs clockwise, so the anticlockwise faces go 00-11-10)
+                    mo.tri(p00, p11, p10, kMatZebra);
+                    mo.tri(p00, p01, p11, kMatZebra);
+                }
+                ++res.crossings;
             }
         }
     }
@@ -1075,35 +1172,70 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
             const float off = 0.5f * (offA + offB);
             const Corner& kc = kerbs[static_cast<std::size_t>(i)];
             const V2 Qa = A.xy(pa->u), Qb = B.xy(pb->u);
-            Corner pc = ring ? corner_ring(Qa, A.d, Qb, B.d, C, Ro + off, prm.flare + off * 0.5f)
-                             : corner_fillet(Qa, A.d, Qb, B.d, (std::max)(1.f, kc.radius - off));
-            auto pl = polyline_of(pc);
+            std::vector<V2> pl;
+            if (ring) {
+                pl = offset_right(resample(polyline_of(kc), 64), offA, offB); // parallel to the kerb
+            } else {
+                pl = polyline_of(corner_fillet(Qa, A.d, Qb, B.d, (std::max)(1.f, kc.radius - off)));
+            }
             if (pl.size() < 2) continue;
             float L = 0.f;
             for (std::size_t j = 1; j < pl.size(); ++j) L += vlen(pl[j] - pl[j - 1]);
-            pl = resample(pl, (std::max)(2, static_cast<int>(L / 2.5f) + 1));
+            pl = resample(pl, (std::max)(2, static_cast<int>(L / 4.f) + 1));
             const auto sa = spline::evaluate_spline(*A.sp, A.along, pa->lat_raw, pa->h);
             const auto sb = spline::evaluate_spline(*B.sp, B.along, pb->lat_raw, pb->h);
             pl.front() = {sa.x, sa.y};
             pl.back() = {sb.x, sb.y};
+            // smooth: each step a biarc between the walk's tangents (tangent to the street's own pedestrian
+            // path at both mouths), instead of straight chords that broke at every point
+            const std::size_t m = pl.size();
+            std::vector<V2> tg(m);
+            for (std::size_t j = 0; j < m; ++j) {
+                if (j == 0) tg[j] = A.d * -1.f;
+                else if (j + 1 == m) tg[j] = B.d;
+                else tg[j] = unit(pl[j + 1] - pl[j - 1]);
+            }
             float acc = 0.f;
-            for (std::size_t j = 0; j + 1 < pl.size(); ++j) {
+            const float w = 0.5f * (pa->width + pb->width);
+            for (std::size_t j = 0; j + 1 < m; ++j) {
                 const float seg = vlen(pl[j + 1] - pl[j]);
                 if (seg < 0.02f) continue;
                 const float z0 = sa.z + (sb.z - sa.z) * (acc / (std::max)(L, 0.01f));
                 acc += seg;
                 const float z1 = sa.z + (sb.z - sa.z) * (acc / (std::max)(L, 0.01f));
-                JunctionPath p{};
-                arc_path(pl[j], unit(pl[j + 1] - pl[j]), pl[j + 1], p);
-                p.z = z0;
-                p.grad_start = p.grad_end = (z1 - z0) / (std::max)(seg, 0.01f);
-                p.typ = 1;
-                p.width = 0.5f * (pa->width + pb->width);
-                p.direction = 2;
-                add_paths({p}, 0);
+                Pose p0{pl[j], tg[j], z0}, p1{pl[j + 1], tg[j + 1], z1};
+                add_paths(biarc(p0, p1, 1, w, 2), 0);
             }
             ++res.ped_links;
         }
+    }
+    // over each zebra: from the sidewalk's pedestrian lane in to the crossing, over the road, out to the other
+    // side's lane (both ends on the mouths, where the street's and the corners' pedestrian paths meet)
+    for (const auto& zb : zebras) {
+        const Arm& A = arms[static_cast<std::size_t>(zb.arm)];
+        const auto sl = spline::evaluate_spline(*A.sp, A.along, zb.pl->lat_raw, zb.pl->h);
+        const auto sr = spline::evaluate_spline(*A.sp, A.along, zb.pr->lat_raw, zb.pr->h);
+        const V2 Ml{sl.x, sl.y}, Mr{sr.x, sr.y};
+        const V2 in = A.d * -kZebraDepth;
+        const V2 Wl = Ml + in, Wr = Mr + in;                                       // on the sidewalks, level with the zebra
+        const V2 Kl = A.xy(A.road_l + 0.05f) + in, Kr = A.xy(A.road_r - 0.05f) + in; // at the kerbs
+        const float zKl = z_road(Kl), zKr = z_road(Kr);
+        const float w = 0.5f * (zb.pl->width + zb.pr->width);
+        auto leg = [&](V2 a, float za, V2 b, float zb2) {
+            JunctionPath p{};
+            arc_path(a, unit(b - a), b, p);
+            p.z = za;
+            p.grad_start = p.grad_end = (zb2 - za) / (std::max)(p.length, 0.01f);
+            p.typ = 1;
+            p.width = w;
+            p.direction = 2;
+            add_paths({p}, 0);
+        };
+        leg(Ml, sl.z, Wl, sl.z);
+        leg(Wl, sl.z, Kl, zKl);
+        leg(Kl, zKl, Kr, zKr);
+        leg(Kr, zKr, Wr, sr.z);
+        leg(Wr, sr.z, Mr, sr.z);
     }
     for (const auto& a : arms) {
         JunctionArmInfo ai;
@@ -1143,6 +1275,31 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
         mat.fixed.diffuse[0] = mat.fixed.diffuse[1] = mat.fixed.diffuse[2] = mat.fixed.diffuse[3] = 1.f;
         mat.fixed.power = 10.f;
         mat.texture = "white.bmp";
+        if (m.generated == "zebra") {
+            // white stripes 0.5 m, clear gaps 0.5 m (u = metres across the road): a 32-bit TGA with alpha
+            const char* zname = "f4_zebra.tga";
+            std::ofstream tf(dir / "texture" / zname, std::ios::binary | std::ios::trunc);
+            constexpr int W = 64, H = 16;
+            unsigned char hdr[18] = {};
+            hdr[2] = 2; // uncompressed true colour
+            hdr[12] = W & 0xff;
+            hdr[13] = (W >> 8) & 0xff;
+            hdr[14] = H & 0xff;
+            hdr[15] = (H >> 8) & 0xff;
+            hdr[16] = 32;
+            hdr[17] = 8; // 8 alpha bits
+            tf.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+            for (int y = 0; y < H; ++y)
+                for (int x = 0; x < W; ++x) {
+                    const bool paint = x >= 4 && x < W / 2 + 4;
+                    const unsigned char px[4] = {235, 238, 240, static_cast<unsigned char>(paint ? 255 : 0)};
+                    tf.write(reinterpret_cast<const char*>(px), 4);
+                }
+            mat.texture = zname;
+            if (m.alpha > 0) alpha.emplace_back(mat.texture, m.alpha);
+            mesh.materials.push_back(mat);
+            continue;
+        }
         if (!m.token.empty()) {
             const auto src = gfx::dx12::resolve_texture_path(m.sli, m.token, omsi_root);
             if (src && std::filesystem::exists(*src, ec)) {

@@ -20,6 +20,16 @@
         int gen_counter = 0;
     };
     JunctionToolState junc;
+    // Undo / Redo of the tool: every Generate / Regenerate is a step (its options, its arms and the result shown);
+    // going back puts that preview on the map again with the options it had
+    struct JunctionSnap {
+        editor::JunctionParams prm{};
+        std::vector<std::int32_t> spline_ids;
+        editor::JunctionResult last{};
+        bool have = false;
+    };
+    std::vector<JunctionSnap> junc_hist;
+    int junc_hist_pos = -1;
     {
         // previews of earlier sessions that were never saved (their folders could not go while mapped)
         const auto prev_root = (cfg.omsi_root.empty() ? cfg.global.root : cfg.omsi_root) / "Sceneryobjects" / "f4_bake" /
@@ -104,6 +114,36 @@
         refresh_editor_lists();
         return o.id;
     };
+    // the AI drives a junction the moment it is on the map: the removed preview's lanes retired, the new ones sent
+    // now (left to the traffic's own ring of feeds, they came up to two seconds later), the bus autopilot's
+    // network built again
+    auto junc_ai_now = [&](float x, float y) {
+        ai_net.cx = 1e9f;
+        if (!ai_traffic) return;
+        ai_traffic_live_refresh();
+        ai_traffic_feed(x, y);
+    };
+    // the preview object of a result: written to a fresh folder (the last one may still be mapped) and spawned
+    auto junc_put_preview = [&](const editor::JunctionResult& res) -> bool {
+        namespace i18n = omsi::ui::i18n;
+        junc_remove_preview();
+        const auto root = (cfg.omsi_root.empty() ? cfg.global.root : cfg.omsi_root) / "Sceneryobjects" / "f4_bake" /
+                          "_junction_preview";
+        ++junc.gen_counter;
+        const auto dir = root / ("g" + std::to_string(junc.gen_counter) + "_" +
+                                 std::to_string(static_cast<long long>(GetTickCount64() % 1000000)));
+        std::string err;
+        const auto sco_path = editor::write_junction_sco(res, dir, "preview", cfg.omsi_root, err);
+        if (sco_path.empty()) {
+            junc.msg = i18n::tr_lit("No se pudo escribir la vista previa: ") + err;
+            junc.msg_err = true;
+            return false;
+        }
+        junc.preview_dir = dir;
+        junc.preview_obj = junc_spawn(sco_path, res.cx, res.cy, res.cz, false);
+        junc_ai_now(res.cx, res.cy);
+        return true;
+    };
     auto junc_generate = [&](bool regen) {
         namespace i18n = omsi::ui::i18n;
         auto ids = junc_picked_ids();
@@ -128,21 +168,8 @@
             junc.msg_err = true;
             return;
         }
-        junc_remove_preview();
-        const auto root = (cfg.omsi_root.empty() ? cfg.global.root : cfg.omsi_root) / "Sceneryobjects" / "f4_bake" /
-                          "_junction_preview";
-        ++junc.gen_counter;
-        const auto dir = root / ("g" + std::to_string(junc.gen_counter) + "_" +
-                                 std::to_string(static_cast<long long>(GetTickCount64() % 1000000)));
-        std::string err;
-        const auto sco_path = editor::write_junction_sco(res, dir, "preview", cfg.omsi_root, err);
-        if (sco_path.empty()) {
-            junc.msg = i18n::tr_lit("No se pudo escribir la vista previa: ") + err;
-            junc.msg_err = true;
-            return;
-        }
-        junc.preview_dir = dir;
-        junc.preview_obj = junc_spawn(sco_path, res.cx, res.cy, res.cz, false);
+        if (junc_hist.empty()) junc_hist.push_back({junc.prm, junc.spline_ids, junc.last, junc.have}); // (the start)
+        if (!junc_put_preview(res)) return;
         if (!regen) {
             // the preview has to be seen: aim the camera at the junction (Regenerate leaves the view alone)
             camera_apply_silent = true;
@@ -159,6 +186,12 @@
         junc.spline_ids = ids;
         junc.last = std::move(res);
         junc.have = true;
+        if (junc_hist_pos + 1 < static_cast<int>(junc_hist.size()))
+            junc_hist.erase(junc_hist.begin() + (junc_hist_pos + 1), junc_hist.end());
+        junc_hist.push_back({junc.prm, junc.spline_ids, junc.last, true});
+        constexpr std::size_t kMaxHist = 40;
+        if (junc_hist.size() > kMaxHist) junc_hist.erase(junc_hist.begin(), junc_hist.end() - kMaxHist);
+        junc_hist_pos = static_cast<int>(junc_hist.size()) - 1;
         char buf[256];
         std::snprintf(buf, sizeof(buf), i18n::tr_lit("%s: %d calles, %d uniones de carril, %d esquinas peatonales"),
                       junc.prm.kind == 1 ? i18n::tr_lit("Rotonda") : i18n::tr_lit("Cruce"),
@@ -197,13 +230,46 @@
         junc_remove_preview();
         push_undo("junction_save");
         junc_spawn(sco_path, x, y, z, true);
+        junc_ai_now(x, y);
         panel.remember_catalog_path(sco_path);
         junc.have = false;
+        junc_hist.clear();
+        junc_hist_pos = -1;
         junc.msg = i18n::tr_lit("Guardado: ") + omsi::path_utf8(sco_path);
         junc.msg_err = false;
         panel.set_status(junc.msg);
         log::info("junction saved " + omsi::path_utf8(sco_path));
     };
+    auto junc_step = [&](int dir) {
+        namespace i18n = omsi::ui::i18n;
+        if (junc_hist.empty() || junc_hist_pos < 0) {
+            panel.set_status(i18n::tr_lit("Cruce: nada que deshacer / rehacer"));
+            return;
+        }
+        const int to = junc_hist_pos + dir;
+        if (to < 0 || to >= static_cast<int>(junc_hist.size())) {
+            panel.set_status(i18n::tr_lit("Cruce: nada que deshacer / rehacer"));
+            return;
+        }
+        const JunctionSnap s = junc_hist[static_cast<std::size_t>(to)];
+        junc.prm = s.prm;
+        junc.spline_ids = s.spline_ids;
+        if (s.have) {
+            if (!junc_put_preview(s.last)) return;
+            junc.last = s.last;
+            junc.have = true;
+        } else {
+            junc_remove_preview();
+            junc.have = false;
+            junc_ai_now(junc.last.cx, junc.last.cy);
+        }
+        junc_hist_pos = to;
+        junc.msg = dir < 0 ? i18n::tr_lit("Cruce: deshecho") : i18n::tr_lit("Cruce: rehecho");
+        junc.msg_err = false;
+        panel.set_status(junc.msg);
+    };
+    auto junc_undo = [&]() { junc_step(-1); };
+    auto junc_redo = [&]() { junc_step(+1); };
     auto junc_save = [&]() {
         if (!junc.have) return;
         std::filesystem::path start = junc.last_dir;
@@ -217,6 +283,8 @@
         if (!on) {
             junc_remove_preview(); // (not saved: the preview goes)
             junc.have = false;
+            junc_hist.clear();
+            junc_hist_pos = -1;
         } else {
             junc.msg.clear();
         }
@@ -262,6 +330,9 @@
             ImGui::SetTooltip("%s", i18n::tr_lit("Paths peatonales por cada esquina de vereda (de una calle a la siguiente)."));
         ImGui::SameLine();
         ImGui::Checkbox(i18n::tr_lit("Veredas y cordón"), &p.sidewalks);
+        ImGui::Checkbox(i18n::tr_lit("Pasos peatonales (cebra)"), &p.crossings);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::tr_lit("Una senda peatonal pintada en cada boca y paths para que los peatones crucen la calle ahí."));
         ImGui::SetNextItemWidth(160.f);
         if (p.kind == 0) {
             ImGui::SliderFloat(i18n::tr_lit("Radio de esquina (m)"), &p.corner_radius, 1.f, 30.f, "%.1f");
@@ -296,6 +367,19 @@
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("%s", i18n::tr_lit("Otro intento con las opciones de ahora (cambia el radio de las esquinas / la rotonda)."));
         ImGui::EndDisabled();
+        {
+            const bool can_undo = junc_hist_pos > 0;
+            const bool can_redo = junc_hist_pos >= 0 && junc_hist_pos + 1 < static_cast<int>(junc_hist.size());
+            ImGui::BeginDisabled(!can_undo);
+            if (ImGui::Button(i18n::tr_lit("Deshacer"), ImVec2(110.f, 0.f))) junc_undo();
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Ctrl+Z");
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!can_redo);
+            if (ImGui::Button(i18n::tr_lit("Rehacer"), ImVec2(110.f, 0.f))) junc_redo();
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Ctrl+Shift+Z");
+        }
         ImGui::SetNextItemWidth(160.f);
         ImGui::InputText(i18n::tr_lit("Nombre"), junc.name, IM_ARRAYSIZE(junc.name));
         ImGui::SameLine();
@@ -314,6 +398,7 @@
             ImGui::TextDisabled("%s", r.right_hand ? i18n::tr_lit("Tránsito por la derecha (leído de las calles)")
                                                    : i18n::tr_lit("Tránsito por la izquierda (leído de las calles)"));
             // (from the result shown, not from the Type radio: switching type before Generate keeps the old one)
+            if (r.crossings > 0) ImGui::TextDisabled(i18n::tr_lit("Pasos peatonales: %d"), r.crossings);
             if (r.ring_radius_used > 0.f)
                 ImGui::TextDisabled(i18n::tr_lit("Radio de rotonda usado: %.1f m"), r.ring_radius_used);
             else if (r.corner_radius_used > 0.f)

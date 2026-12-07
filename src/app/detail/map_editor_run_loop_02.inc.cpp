@@ -1172,6 +1172,10 @@
                     if (shift) mesh_redo_face();
                     else mesh_undo_face();
                     }
+                } else if (junc.active && !typing_ui && junc_hist_pos >= 0) {
+                    // the junction tool's own steps (Generate / Regenerate) first, while it is open
+                    if ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) junc_redo();
+                    else junc_undo();
                 } else if (view_only) {
                     panel.set_status(omsi::ui::i18n::tr_lit("Modo solo visualización — Ctrl+Z bloqueado"));
                     editor_log::event("VIEW_ONLY_BLOCK", "Ctrl+Z undo");
