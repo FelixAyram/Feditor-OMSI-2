@@ -80,6 +80,9 @@
         ai_fp_mix(h, p.data(), p.size() * sizeof(wchar_t));
         ai_fp_mix(h, &o.position, sizeof(o.position));
         ai_fp_mix(h, &o.rotation_deg, sizeof(o.rotation_deg));
+        // (the same .sco rewritten - a junction regenerated or saved over, its paths edited: new lanes too)
+        const std::uint32_t gen = sco::sco_file_generation(o.sco_path);
+        ai_fp_mix(h, &gen, sizeof(gen));
         ai_fp_rules(h, o.path_rules);
         return h;
     };
@@ -441,6 +444,9 @@
         for (const std::int64_t ok : redo) {
             retired += oo_traffic_retire_owner(ai_traffic, ok >> 1, (ok & 1) ? 2 : 1);
             ai_traffic_owners_sent.erase(ok);
+            // (and the paths computed from its old shape: the rebuild read them back from this cache, so an
+            //  edited road or crossing kept its old lanes for the traffic)
+            ai_path_cache.erase(ok);
             ai_traffic_sent_fp.erase(ok);
             ai_traffic_seen_fp.erase(ok);
         }
@@ -454,6 +460,7 @@
             ai_traffic_feed((std::floor(x / kCell) + 0.5f) * kCell, (std::floor(y / kCell) + 0.5f) * kCell);
         }
         ai_traffic_fed_cells.clear(); // (the ring feeds the rest again)
+        ai_net.cx = 1e9f;             // (the bus autopilot's network too)
         log::info("ai traffic: live update, " + std::to_string(redo.size()) + " edited roads / crossings, " +
                   std::to_string(retired) + " lanes replaced");
     };
