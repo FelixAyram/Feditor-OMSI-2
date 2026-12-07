@@ -120,6 +120,9 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
         }
     }
     std::printf("  off-road car links %d\n", r.off_road_paths);
+    for (std::size_t i = 0; i < r.materials.size(); ++i)
+        std::printf("    mat %zu: %s %s\n", i, r.materials[i].file.empty() ? r.materials[i].token.c_str() : r.materials[i].file.string().c_str(),
+                    r.materials[i].generated.c_str());
     for (const auto& a : r.arms)
         if (!a.moves.empty()) {
             std::printf("    arm %d moves (kerb side first):", a.spline_id);
@@ -356,6 +359,24 @@ int main(int argc, char** argv) {
             cp.crossings = true;
             cp.corner_radius = 16.5f;
             fails += check("riv_y", y, root, cp, out);
+        }
+    }
+    // two roads, a wide one-way avenue into a narrow street (the user's case): curved kerbs, not straight edges
+    {
+        const auto nueve = root / "Splines" / "Felix linea 53" / "calles 9 de julio.sli";
+        const auto sanm = root / "Splines" / "Felix linea 53" / "calle san martin.sli";
+        if (std::filesystem::exists(nueve) && std::filesystem::exists(sanm)) {
+            std::vector<map::SplineInst> s;
+            s.push_back(road(nueve, 0.f, 28.f, 0.f, 60.f, false, 91));
+            s.push_back(road(sanm, 12.f, -26.f, 160.f, 60.f, false, 92));
+            editor::JunctionParams cp = prm;
+            cp.crossings = true;
+            cp.corner_radius = 30.f;
+            fails += check("two_roads", s, root, cp, out);
+            std::vector<map::SplineInst> b;
+            b.push_back(road(nueve, 0.f, 28.f, 0.f, 60.f, false, 93));
+            b.push_back(road(sanm, 30.f, -10.f, 90.f, 60.f, false, 94));
+            fails += check("two_bend", b, root, cp, out);
         }
     }
     std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);

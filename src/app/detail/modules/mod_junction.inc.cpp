@@ -18,6 +18,14 @@
         std::string msg;
         bool msg_err = false;
         int gen_counter = 0;
+        // texture Pick from a .sco / .sli of the map (like Make mesh): slot 0 road, 1 sidewalk, 2 kerb, 3 island
+        int tex_pick_kind = 0; // 0 off, 1 .sco, 2 .sli
+        int tex_pick_slot = 0;
+        int tex_pick_hover = -1;
+        bool tex_list_open = false;
+        int tex_list_slot = 0;
+        std::string tex_src;
+        std::vector<std::filesystem::path> tex_list;
     };
     JunctionToolState junc;
     // Undo / Redo of the tool: every Generate / Regenerate is a step (its options, its arms and the result shown);
@@ -283,9 +291,60 @@
         folder_picker.request(omsi::ui::i18n::tr_lit("Guardar el cruce (.sco + .o3d) en..."), start, save_places(),
                               [&](const std::filesystem::path& dir) { junc_save_to(dir); });
     };
+    auto junc_tex_field = [&](int slot) -> std::filesystem::path& {
+        auto& p = junc.prm;
+        return slot == 0 ? p.tex_road : slot == 1 ? p.tex_side : slot == 2 ? p.tex_kerb : p.tex_island;
+    };
+    // the textures of the .sco / .sli under the click (same list as Make mesh's Pick)
+    auto junc_tex_pick_click = [&](float mx, float my, float fw, float fh, const float* wvp) {
+        namespace i18n = omsi::ui::i18n;
+        const bool obj = junc.tex_pick_kind == 1;
+        const int idx = obj ? pick_object_index(mx, my, fw, fh, wvp) : pick_spline_index(mx, my, fw, fh, wvp);
+        if (idx < 0 || (obj && static_cast<std::size_t>(idx) >= edit_objects.size()) ||
+            (!obj && static_cast<std::size_t>(idx) >= edit_splines.size())) {
+            panel.set_status(obj ? i18n::tr_lit("Pick textura: click sobre un .sco") : i18n::tr_lit("Pick textura: click sobre un .sli"));
+            return;
+        }
+        std::vector<std::filesystem::path> out;
+        std::unordered_set<std::string> seen;
+        auto add = [&](const std::filesystem::path& from, const std::string& name) {
+            if (name.empty()) return;
+            const auto r = gfx::dx12::resolve_texture_path(from, name, cfg.omsi_root);
+            if (!r) return;
+            if (seen.insert(r->lexically_normal().string()).second) out.push_back(*r);
+        };
+        if (obj) {
+            const auto& o = edit_objects[static_cast<std::size_t>(idx)];
+            junc.tex_src = o.sco_path.filename().string();
+            if (const auto* sco = sco::load_sco(o.sco_path)) {
+                if (sco->tree.valid) add(o.sco_path, sco->tree.texture);
+                for (const auto& ref : sco->meshes) {
+                    if (ref.is_o3d) {
+                        if (const auto m = o3d::load_mapped_shared(ref.mesh_file); m && m->valid())
+                            for (const auto& mat : m->mesh().parse_materials()) add(ref.mesh_file, mat.texture);
+                    } else if (const auto xf = xfile::load_x_file(ref.mesh_file)) {
+                        for (const auto& part : xf->parts) add(ref.mesh_file, part.texture_filename);
+                    }
+                }
+            }
+        } else {
+            const auto& s = edit_splines[static_cast<std::size_t>(idx)];
+            junc.tex_src = s.sli_path.filename().string();
+            if (const auto def = spline::load_sli(s.sli_path))
+                for (const auto& t : def->textures) add(s.sli_path, t);
+        }
+        junc.tex_list = std::move(out);
+        junc.tex_list_slot = junc.tex_pick_slot;
+        junc.tex_list_open = true;
+        junc.tex_pick_kind = 0;
+        junc.tex_pick_hover = -1;
+        panel.set_status(i18n::tr_lit("Texturas de ") + junc.tex_src + ": " + std::to_string(junc.tex_list.size()));
+    };
     auto junc_set_active = [&](bool on) {
         if (on == junc.active) return;
         junc.active = on;
+        junc.tex_pick_kind = 0;
+        junc.tex_list_open = false;
         if (!on) {
             junc_remove_preview(); // (not saved: the preview goes)
             junc.have = false;
@@ -357,6 +416,93 @@
         }
         ImGui::SetNextItemWidth(160.f);
         ImGui::SliderFloat(i18n::tr_lit("Escala de textura"), &p.texture_scale, 0.25f, 4.f, "%.2f");
+        // textures of the parts: from the roads, or picked from a .sco / .sli of the map
+        bool tex_changed = false;
+        if (ImGui::TreeNodeEx(i18n::tr_lit("Texturas"), 0)) {
+            const char* names[4] = {i18n::tr_lit("Calle"), i18n::tr_lit("Vereda"), i18n::tr_lit("Bordillo"),
+                                    i18n::tr_lit("Centro de rotonda")};
+            for (int sl = 0; sl < 4; ++sl) {
+                if (sl == 3 && p.kind != 1) continue;
+                ImGui::PushID(sl);
+                auto& f = junc_tex_field(sl);
+                ImGui::TextUnformatted(names[sl]);
+                ImGui::SameLine(120.f);
+                const std::string cur = f.empty() ? std::string(i18n::tr_lit("(de la calle)")) : f.filename().string();
+                ImGui::TextDisabled("%s", cur.c_str());
+                ImGui::SameLine();
+                const bool on_sco = junc.tex_pick_kind == 1 && junc.tex_pick_slot == sl;
+                const bool on_sli = junc.tex_pick_kind == 2 && junc.tex_pick_slot == sl;
+                if (ImGui::SmallButton(on_sco ? "[.sco]" : ".sco")) {
+                    junc.tex_pick_kind = on_sco ? 0 : 1;
+                    junc.tex_pick_slot = sl;
+                    if (!on_sco) panel.set_status(i18n::tr_lit("Pick textura: click sobre un .sco"));
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr_lit("Tomar la textura de un objeto .sco del mapa (clic en él)"));
+                ImGui::SameLine();
+                if (ImGui::SmallButton(on_sli ? "[.sli]" : ".sli")) {
+                    junc.tex_pick_kind = on_sli ? 0 : 2;
+                    junc.tex_pick_slot = sl;
+                    if (!on_sli) panel.set_status(i18n::tr_lit("Pick textura: click sobre un .sli"));
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr_lit("Tomar la textura de una spline .sli del mapa (clic en ella)"));
+                if (!f.empty()) {
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("x")) {
+                        f.clear();
+                        tex_changed = true;
+                    }
+                }
+                ImGui::PopID();
+            }
+            if (junc.tex_list_open) {
+                ImGui::Separator();
+                ImGui::Text(i18n::tr_lit("Texturas de %s -> %s"), junc.tex_src.c_str(), names[junc.tex_list_slot]);
+                if (junc.tex_list.empty()) ImGui::TextDisabled("%s", i18n::tr_lit("Sin texturas resolubles"));
+                if (ImGui::BeginChild("##junc_tex_list", ImVec2(0.f, (std::min)(260.f, 46.f * static_cast<float>(junc.tex_list.size()) + 8.f)), true)) {
+                    for (std::size_t i = 0; i < junc.tex_list.size(); ++i) {
+                        ImGui::PushID(static_cast<int>(i));
+                        const auto gpu = mesh_tex_thumb(junc.tex_list[i]);
+                        if (gpu) {
+                            ImGui::Image(static_cast<ImTextureID>(gpu), ImVec2(40.f, 40.f));
+                            ImGui::SameLine();
+                        }
+                        if (ImGui::Selectable(junc.tex_list[i].filename().string().c_str(), false, 0, ImVec2(0.f, gpu ? 40.f : 0.f))) {
+                            junc_tex_field(junc.tex_list_slot) = junc.tex_list[i];
+                            junc.tex_list_open = false;
+                            tex_changed = true;
+                        }
+                        ImGui::PopID();
+                    }
+                }
+                ImGui::EndChild();
+                if (ImGui::SmallButton(i18n::tr_lit("Cerrar"))) junc.tex_list_open = false;
+            }
+            ImGui::TreePop();
+        }
+        // the hovered .sco / .sli while picking (yellow)
+        if (junc.tex_pick_kind != 0) {
+            int pw = 1, ph = 1;
+            glfwGetFramebufferSize(window, &pw, &ph);
+            float fw = static_cast<float>((std::max)(1, pw)), fh = static_cast<float>((std::max)(1, ph));
+            float wvp[16]{};
+            camera.build_world_view_proj(fw / fh, wvp);
+            float mx = 0.f, my = 0.f;
+            input::cursor_to_framebuffer(window, mx, my, fw, fh);
+            junc.tex_pick_hover = imgui_overlay.wants_capture_mouse() ? -1
+                                  : junc.tex_pick_kind == 1   ? pick_object_index(mx, my, fw, fh, wvp)
+                                                              : pick_spline_index(mx, my, fw, fh, wvp);
+            const auto h = static_cast<std::size_t>(junc.tex_pick_hover);
+            if (junc.tex_pick_hover >= 0) {
+                if (junc.tex_pick_kind == 1 && h < edit_objects.size()) {
+                    for (const auto& sp : scene_places)
+                        if (sp.alive && sp.object_id == edit_objects[h].id) renderer.set_chunk_highlight(sp.chunk, 0.55f, 1.f, 0.9f, 0.15f);
+                } else if (junc.tex_pick_kind == 2 && h < edit_splines.size()) {
+                    if (const auto* gs = find_spline_gpu(edit_splines[h].id))
+                        for (const auto c : gs->chunks) renderer.set_chunk_highlight(c, 0.55f, 1.f, 0.9f, 0.15f);
+                }
+            }
+        }
+        if (tex_changed && junc.have) junc_generate(false, true);
         if (junc.have && !junc.last.arms.empty()) {
             std::vector<std::string> names;
             for (std::size_t i = 0; i < junc.last.arms.size(); ++i)
