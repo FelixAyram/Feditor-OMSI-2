@@ -210,6 +210,31 @@ int main(int argc, char** argv) {
         rp.ring_radius = 18.f;
         fails += check("ring4", s, root, rp, out);
     }
+    // the editor's own case: Hamburg-style roads with sidewalks, a 3-arm roundabout and a 4-way crossing
+    {
+        const auto seeb = root / "Splines" / "Marcel" / "str_2spur_11m_SeeburgerStr1.sli";
+        const auto alt = root / "Splines" / "Marcel" / "str_2spur_8m_altonaer1.sli";
+        if (std::filesystem::exists(seeb) && std::filesystem::exists(alt)) {
+            std::vector<map::SplineInst> s;
+            s.push_back(road(seeb, 32.f, 0.f, 90.f, 40.f, false, 31));
+            s.push_back(road(seeb, -16.f, 28.f, -30.f, 40.f, false, 32));
+            s.push_back(road(seeb, -16.f, -28.f, 210.f, 40.f, false, 33));
+            editor::JunctionParams rp = prm;
+            rp.kind = 1;
+            rp.ring_radius = 16.f;
+            fails += check("ring3", s, root, rp, out);
+            std::vector<map::SplineInst> c;
+            c.push_back(road(seeb, 14.f, 0.f, 90.f, 40.f, false, 41));
+            c.push_back(road(alt, 0.f, 13.f, 0.f, 40.f, false, 42));
+            c.push_back(road(seeb, -14.f, 0.f, 270.f, 40.f, false, 43));
+            c.push_back(road(alt, 0.f, -13.f, 180.f, 40.f, false, 44));
+            editor::JunctionParams cp = prm;
+            cp.crossings = true;
+            fails += check("cross4h", c, root, cp, out);
+            rp.crossings = true;
+            fails += check("ring3z", s, root, rp, out);
+        }
+    }
     std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
     return fails ? 1 : 0;
 }
