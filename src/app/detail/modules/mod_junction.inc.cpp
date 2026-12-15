@@ -35,7 +35,11 @@
         // view
         bool hide_model = false, show_width = false, gizmos = true;
         int giz_active = -1;
-        float giz_val = 0.f;
+        float giz_val = 0.f, giz_x = 0.f, giz_y = 0.f;
+        // "Giros por carril": the roads outlined while it is open; the lane / move under the mouse drawn as arrows
+        bool turns_open = false;
+        int hl_arm = -1, hl_li = -1;
+        std::uint8_t hl_bit = 0;
         // the map's AI groups (ailists.cfg [aigroup_2], in order)
         std::vector<std::string> ai_groups;
         std::filesystem::path ai_groups_of;
@@ -255,6 +259,13 @@
                                                omsi / "Sceneryobjects" / "Verkehrszeichen_MC" / "Ampel_VacArrow.sco",
                                                omsi / "Sceneryobjects" / "Verkehrszeichen_MC" / "Ampel_Mensch_1.sco"};
         int missing = 0;
+        // the heads hang 2.55 m over the sidewalk on a thin mast just behind them, as Grundorf / Berlin-Spandau hang
+        // theirs (head 2.80, sidewalk 0.25, the pole at head - 0.46 m along its heading for a lamp post; the small
+        // traffic-light mast is thinner)
+        const std::filesystem::path mast_sco = omsi / "Sceneryobjects" / "Verkehrszeichen_MC" / "Mast_Ampel_klein_1.sco";
+        std::error_code ec_m;
+        const bool have_mast = std::filesystem::exists(mast_sco, ec_m);
+        constexpr float kHeadOverWalk = 2.55f, kMastBehind = 0.32f;
         for (const auto& pole : r.signals.poles) {
             std::filesystem::path sp = scos[(std::clamp)(pole.kind, 0, 2)];
             std::error_code ec;
@@ -268,7 +279,7 @@
             o.sco_path = sp;
             o.position.x = pole.x;
             o.position.y = pole.y;
-            o.position.z = pole.z;
+            o.position.z = pole.z + kHeadOverWalk;
             o.rotation_deg.x = pole.heading_deg;
             o.strings = {std::to_string(pole.light)};
             o.varparent_id = parent;
@@ -277,6 +288,21 @@
             spawn_editor_object_gpu(edit_objects.back());
             if (saved) persist_editor_xy(pole.x, pole.y);
             ids.push_back(o.id);
+            if (have_mast) {
+                const float h = pole.heading_deg * 0.0174532925f;
+                map::MapObjectInst m{};
+                m.id = next_object_id();
+                m.sco_path = mast_sco;
+                m.position.x = pole.x - std::sin(h) * kMastBehind;
+                m.position.y = pole.y - std::cos(h) * kMastBehind;
+                m.position.z = pole.z;
+                m.rotation_deg.x = pole.heading_deg;
+                m.varparent_id = parent; // (moves and goes with the crossing, as its head does)
+                edit_objects.push_back(m);
+                transient_objects.push_back(m);
+                spawn_editor_object_gpu(edit_objects.back());
+                ids.push_back(m.id);
+            }
         }
         if (missing)
             junc.msg += std::string("\n") + omsi::ui::i18n::tr_lit("Faltan postes de semaforo (Sceneryobjects\\Verkehrszeichen_MC): ") +
@@ -350,6 +376,11 @@
             ++junc.prm.variant;
         } else {
             junc.prm.variant = 0;
+        }
+        if (!update && !regen && ids != junc.spline_ids) {
+            // other roads: the last junction's dragged centre / corners don't belong to this one
+            junc.prm.ring_dx = junc.prm.ring_dy = 0.f;
+            junc.prm.corner_radii.clear();
         }
         auto res = editor::build_junction(pack, cfg.omsi_root, junc.prm);
         if (!res.error.empty()) {
@@ -564,15 +595,98 @@
         gy = ay + (by - ay) * t;
         return true;
     };
+    // the clock of the crossing's traffic lights: the one its poles run on (x5 included), so the paths shown in
+    // colour change with the lights on the map; the editor's own until the controller is up
+    auto junc_clock = [&](float cycle) {
+        if (cycle <= 0.f) return 0.f;
+        if (junc.preview_obj != 0) {
+            const float e = scenery_scripts.traffic_light_elapsed(junc.preview_obj);
+            if (e >= 0.f) return std::fmod(e, cycle);
+        }
+        const float sc = panel.imgui_state().traffic_light_x5 ? 5.f : 1.f;
+        return std::fmod(static_cast<float>(ImGui::GetTime()) * sc, cycle);
+    };
     auto junc_phase_now = [&](const editor::JunctionSignalLight& l, float cycle) {
         if (cycle <= 0.f || l.phases.empty()) return 0;
-        const float t = std::fmod(static_cast<float>(ImGui::GetTime()), cycle);
+        const float t = junc_clock(cycle);
         float acc = 0.f;
         for (const auto& [ph, d] : l.phases) {
             acc += d;
             if (t < acc) return ph;
         }
         return l.phases.back().first;
+    };
+    // an incoming lane's .sli path index from its place in JunctionArmInfo::moves (kerb side first): the links'
+    // first pieces start on the lanes, the kerb lane is the one farthest out on the incoming side
+    auto junc_lane_sli = [&](const editor::JunctionResult& r, int ai, int li) -> int {
+        const auto& a = r.arms[static_cast<std::size_t>(ai)];
+        std::vector<std::pair<float, int>> v;
+        for (const auto& p : r.paths) {
+            if (p.typ != 0 || p.from_arm != ai || !p.first || p.from_sli < 0) continue;
+            bool seen = false;
+            for (const auto& q : v) seen |= q.second == p.from_sli;
+            if (seen) continue;
+            const float dx = p.x + r.cx - a.mouth_x, dy = p.y + r.cy - a.mouth_y;
+            const float u = dx * a.dir_y - dy * a.dir_x; // (right of the outward direction)
+            v.push_back({u * a.in_side, p.from_sli});
+        }
+        std::sort(v.begin(), v.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
+        return li >= 0 && static_cast<std::size_t>(li) < v.size() ? v[static_cast<std::size_t>(li)].second : -1;
+    };
+    auto junc_arrow_head = [](ImDrawList* dl, ImVec2 from, ImVec2 to, ImU32 col) {
+        const float dx = to.x - from.x, dy = to.y - from.y;
+        const float l = std::sqrt(dx * dx + dy * dy);
+        if (l < 1.f) return;
+        const float ux = dx / l, uy = dy / l;
+        const float s = 14.f;
+        dl->AddTriangleFilled(to, ImVec2(to.x - ux * s - uy * s * 0.55f, to.y - uy * s + ux * s * 0.55f),
+                              ImVec2(to.x - ux * s + uy * s * 0.55f, to.y - uy * s - ux * s * 0.55f), col);
+    };
+    // a path as a ribbon of its width (an arrow head at its end if asked)
+    auto junc_ribbon = [&](const editor::JunctionResult& r, const editor::JunctionPath& p, ImU32 col, auto& proj,
+                           ImDrawList* dl, bool arrow) {
+        sco::ScoPath sp{};
+        sp.x = p.x;
+        sp.y = p.y;
+        sp.z = p.z;
+        sp.heading_deg = p.heading_deg;
+        sp.radius = p.radius;
+        sp.length = p.length;
+        const auto mini = sco::sco_path_to_spline_inst(sp);
+        const int ns = (std::clamp)(static_cast<int>(p.length / 1.5f) + 1, 2, 16);
+        ImVec2 pl{}, pr{}, pc{}, last_c{};
+        bool have_prev = false;
+        for (int k = 0; k <= ns; ++k) {
+            const float s = p.length * static_cast<float>(k) / static_cast<float>(ns);
+            const auto e = spline::evaluate_spline(mini, s);
+            const float h = (p.heading_deg + (p.radius != 0.f ? s / p.radius * 57.2957795f : 0.f)) * 0.0174532925f;
+            const float rx = std::cos(h), ry = -std::sin(h);
+            const float z = p.z + p.grad_start * s + (p.grad_end - p.grad_start) * s * s / (2.f * (std::max)(p.length, 0.01f));
+            const float hw = 0.5f * p.width;
+            ImVec2 l{}, rr{}, c{};
+            const bool ok = proj(r.cx + e.x - rx * hw, r.cy + e.y - ry * hw, r.cz + z + 0.03f, l) &&
+                            proj(r.cx + e.x + rx * hw, r.cy + e.y + ry * hw, r.cz + z + 0.03f, rr) &&
+                            proj(r.cx + e.x, r.cy + e.y, r.cz + z + 0.05f, c);
+            if (ok && have_prev) dl->AddQuadFilled(pl, pr, rr, l, col);
+            if (ok) {
+                last_c = pc;
+                pl = l;
+                pr = rr;
+                pc = c;
+            }
+            have_prev = ok;
+        }
+        // (an arrow where the link reaches a road: the piece's end on a mouth)
+        if (arrow && have_prev && p.to_spline != 0) {
+            bool at_mouth = false;
+            const auto e = spline::evaluate_spline(mini, p.length);
+            for (const auto& a : r.arms)
+                at_mouth |= std::hypot(e.x + r.cx - a.mouth_x, e.y + r.cy - a.mouth_y) < 0.5f * a.road_width + 1.f;
+            if (at_mouth) {
+                dl->AddLine(last_c, pc, IM_COL32(255, 255, 255, 220), 2.f);
+                junc_arrow_head(dl, last_c, pc, IM_COL32(255, 255, 255, 240));
+            }
+        }
     };
     auto junc_draw_view = [&]() {
         namespace i18n = omsi::ui::i18n;
@@ -592,7 +706,9 @@
             for (const auto& p : r.paths) {
                 ImU32 col = p.typ == 1 ? IM_COL32(90, 220, 120, 95) : IM_COL32(80, 160, 255, 95);
                 if (p.tl >= 0 && static_cast<std::size_t>(p.tl) < r.signals.lights.size()) {
-                    const int ph = junc_phase_now(r.signals.lights[static_cast<std::size_t>(p.tl)], r.signals.cycle);
+                    // (the pole's own light when the crossing's controller runs: exactly what the map shows)
+                    int ph = junc.preview_obj != 0 ? scenery_scripts.traffic_light_phase(junc.preview_obj, p.tl) : -1;
+                    if (ph < 0) ph = junc_phase_now(r.signals.lights[static_cast<std::size_t>(p.tl)], r.signals.cycle);
                     col = ph == 6 ? IM_COL32(60, 230, 60, 150) : ph == 9 ? IM_COL32(250, 210, 40, 150)
                         : ph == 3 ? IM_COL32(250, 140, 40, 150) : IM_COL32(240, 50, 50, 150);
                 }
@@ -626,9 +742,92 @@
                 }
             }
         }
+        // "Giros por carril": each road outlined in orange (the one under the mouse brighter), the lane / turn under
+        // the mouse as arrows along its paths
+        if (junc.turns_open) {
+            for (std::size_t ai = 0; ai < r.arms.size(); ++ai) {
+                const auto& a = r.arms[ai];
+                if (a.moves.empty()) continue;
+                const map::SplineInst* sp = nullptr;
+                for (const auto& s : edit_splines)
+                    if (s.id == a.spline_id) {
+                        sp = &s;
+                        break;
+                    }
+                if (!sp) continue;
+                float lo = 1e9f, hi = -1e9f;
+                for (const auto& l : a.lanes) {
+                    lo = (std::min)(lo, l.lateral - 0.5f * l.width);
+                    hi = (std::max)(hi, l.lateral + 0.5f * l.width);
+                }
+                if (lo > hi) continue;
+                const bool hot = junc.hl_arm == static_cast<int>(ai);
+                const ImU32 col = hot ? IM_COL32(255, 150, 30, 255) : IM_COL32(255, 150, 30, 150);
+                const float th = hot ? 4.f : 2.f;
+                const float L = sp->length;
+                const int ns = (std::clamp)(static_cast<int>(L / 2.f) + 1, 2, 48);
+                for (float lat : {lo, hi}) {
+                    ImVec2 prev{};
+                    bool hp = false;
+                    for (int k = 0; k <= ns; ++k) {
+                        const auto e = spline::evaluate_spline(*sp, L * static_cast<float>(k) / static_cast<float>(ns), lat, 0.f);
+                        ImVec2 q{};
+                        const bool ok = proj(e.x, e.y, e.z + 0.08f, q);
+                        if (ok && hp) dl->AddLine(prev, q, col, th);
+                        prev = q;
+                        hp = ok;
+                    }
+                }
+                for (float al : {0.f, L}) {
+                    const auto e0 = spline::evaluate_spline(*sp, al, lo, 0.f), e1 = spline::evaluate_spline(*sp, al, hi, 0.f);
+                    ImVec2 q0{}, q1{};
+                    if (proj(e0.x, e0.y, e0.z + 0.08f, q0) && proj(e1.x, e1.y, e1.z + 0.08f, q1)) dl->AddLine(q0, q1, col, th);
+                }
+                ImVec2 m{};
+                if (proj(a.mouth_x, a.mouth_y, r.cz + 1.5f, m)) {
+                    char t[8];
+                    std::snprintf(t, sizeof(t), "%d", static_cast<int>(ai + 1));
+                    dl->AddCircleFilled(m, 11.f, IM_COL32(30, 30, 30, 200));
+                    dl->AddText(ImVec2(m.x - 4.f, m.y - 7.f), col, t);
+                }
+            }
+            if (junc.hl_arm >= 0 && junc.hl_li >= 0 && static_cast<std::size_t>(junc.hl_arm) < r.arms.size()) {
+                const int sli = junc_lane_sli(r, junc.hl_arm, junc.hl_li);
+                const int want = junc.hl_bit == editor::kMoveStraight ? 0 : junc.hl_bit == editor::kMoveKerb ? 1
+                                 : junc.hl_bit == editor::kMoveAcross ? 2 : -1;
+                bool any = false;
+                for (const auto& p : r.paths) {
+                    if (p.typ != 0 || p.from_arm != junc.hl_arm || p.from_sli != sli) continue;
+                    if (want >= 0 && p.move != want) continue;
+                    any = true;
+                    junc_ribbon(r, p, IM_COL32(255, 150, 30, 170), proj, dl, true);
+                }
+                if (!any && want >= 0) {
+                    // the turn is off: a plain arrow from the lane toward the roads it would reach
+                    const auto& a = r.arms[static_cast<std::size_t>(junc.hl_arm)];
+                    for (std::size_t bi = 0; bi < r.arms.size(); ++bi) {
+                        if (static_cast<int>(bi) == junc.hl_arm) continue;
+                        const auto& b = r.arms[bi];
+                        const float in_x = -a.dir_x, in_y = -a.dir_y;
+                        const float psi = std::atan2(in_x * b.dir_y - in_y * b.dir_x, in_x * b.dir_x + in_y * b.dir_y);
+                        int cat = 0;
+                        if (std::fabs(psi) > 0.6f) {
+                            const float kx = a.dir_y * a.in_side, ky = -a.dir_x * a.in_side; // (the kerb side)
+                            cat = (b.dir_x * kx + b.dir_y * ky) > 0.f ? 1 : 2;
+                        }
+                        if (cat != want) continue;
+                        ImVec2 s0{}, s1{};
+                        if (proj(a.mouth_x, a.mouth_y, r.cz + 0.2f, s0) && proj(b.mouth_x, b.mouth_y, r.cz + 0.2f, s1)) {
+                            dl->AddLine(s0, s1, IM_COL32(255, 150, 30, 120), 3.f);
+                            junc_arrow_head(dl, s0, s1, IM_COL32(255, 150, 30, 200));
+                        }
+                    }
+                }
+            }
+        }
         // the stage running now (the same clock as the coloured paths)
         if (!r.signals.stages.empty() && r.signals.cycle > 0.f) {
-            const float t = std::fmod(static_cast<float>(ImGui::GetTime()), r.signals.cycle);
+            const float t = junc_clock(r.signals.cycle);
             const editor::JunctionSignalStage* cur = &r.signals.stages.front();
             for (const auto& s : r.signals.stages)
                 if (t >= s.start) cur = &s;
@@ -667,6 +866,12 @@
             circle(ri, IM_COL32(60, 220, 255, 200));
             hs.push_back({r.cx + ro, r.cy, 0, IM_COL32(255, 200, 60, 255)});
             hs.push_back({r.cx + ri * 0.7071f, r.cy + ri * 0.7071f, 1, IM_COL32(60, 220, 255, 255)});
+            hs.push_back({r.cx, r.cy, 2, IM_COL32(255, 255, 255, 255)}); // the centre: drag = move the roundabout
+            if (junc.giz_active == 2) {
+                ImVec2 a{}, b{};
+                if (proj(r.cx, r.cy, r.cz + 0.1f, a) && proj(junc.giz_x, junc.giz_y, r.cz + 0.1f, b))
+                    dl->AddLine(a, b, IM_COL32(255, 255, 255, 200), 2.f);
+            }
         } else {
             for (std::size_t i = 0; i < r.corners.size(); ++i)
                 if (r.corners[i].fillet) hs.push_back({r.corners[i].x, r.corners[i].y, 100 + static_cast<int>(i), IM_COL32(255, 120, 220, 255)});
@@ -691,7 +896,10 @@
             if (act) {
                 float gx = 0.f, gy = 0.f;
                 if (junc_ground_at(io.MousePos, r.cz, wvp, fw, fh, sx, sy, gx, gy)) {
-                    if (h.id == 0 || h.id == 1) {
+                    if (h.id == 2) {
+                        junc.giz_x = gx;
+                        junc.giz_y = gy;
+                    } else if (h.id == 0 || h.id == 1) {
                         const float d = std::hypot(gx - r.cx, gy - r.cy);
                         junc.giz_val = h.id == 0 ? (std::clamp)(d, 6.f, 60.f) : (std::clamp)(d, 1.5f, r.ring_radius_used - 4.f);
                     } else {
@@ -705,7 +913,10 @@
             }
             if (ImGui::IsItemDeactivated() && junc.giz_active == h.id) {
                 auto& p = junc.prm;
-                if (h.id == 0) {
+                if (h.id == 2) {
+                    p.ring_dx += junc.giz_x - r.cx;
+                    p.ring_dy += junc.giz_y - r.cy;
+                } else if (h.id == 0) {
                     p.ring_radius = junc.giz_val;
                     p.variant = 0;
                 } else if (h.id == 1) {
@@ -721,7 +932,9 @@
                 regen = true;
             }
             if (hov || act) {
-                if (h.id == 0)
+                if (h.id == 2)
+                    ImGui::SetTooltip("%s", i18n::tr_lit("Mover la rotonda (arrastrá el centro)"));
+                else if (h.id == 0)
                     ImGui::SetTooltip(i18n::tr_lit("Radio exterior de la rotonda: %.1f m"), act ? junc.giz_val : r.ring_radius_used);
                 else if (h.id == 1) {
                     const float ri = act ? junc.giz_val : r.island_radius_used;
@@ -1093,7 +1306,8 @@
             if (!junc.have || junc.preview_obj == 0) return fail("no preview after the lane option: " + junc.msg);
             const auto& r = junc.last;
             if (r.signals.lights.empty() || r.signals.poles.empty()) return fail("no lights / poles");
-            if (junc.preview_poles.size() != r.signals.poles.size())
+            // (a head and its mast for each pole)
+            if (junc.preview_poles.size() != r.signals.poles.size() * 2 && junc.preview_poles.size() != r.signals.poles.size())
                 return fail("poles spawned " + std::to_string(junc.preview_poles.size()) + " of " + std::to_string(r.signals.poles.size()));
             const map::MapObjectInst* jo = nullptr;
             for (const auto& o : edit_objects)
@@ -1111,7 +1325,13 @@
                       " poles " + std::to_string(junc.preview_poles.size()) + " children " + std::to_string(kids) + " rules td " +
                       std::to_string(td) + " speed " + std::to_string(sl) + " groups " + std::to_string(junc_ai_groups().size()) +
                       " cycle " + std::to_string(r.signals.cycle));
-            if (kids != static_cast<int>(junc.preview_poles.size())) return fail("poles not children of the crossing");
+            if (kids != static_cast<int>(r.signals.poles.size())) return fail("poles not children of the crossing");
+            int masts = 0;
+            for (const auto id : junc.preview_poles)
+                for (const auto& o : edit_objects)
+                    if (o.id == id && o.sco_path.filename().string().find("Mast") != std::string::npos) ++masts;
+            log::info("junction_test masts " + std::to_string(masts));
+            if (masts != static_cast<int>(r.signals.poles.size())) return fail("a light head without its mast");
             if (td == 0 || sl == 0) return fail("no AI rules on the lane links");
             t0 = glfwGetTime();
             phase = 1;
@@ -1396,7 +1616,11 @@
             bool any_moves = false;
             for (const auto& a : r.arms) any_moves |= !a.moves.empty();
             bool rules_changed = false;
+            junc.turns_open = false;
+            junc.hl_arm = junc.hl_li = -1;
+            junc.hl_bit = 0;
             if (any_moves && ImGui::TreeNodeEx(i18n::tr_lit("Giros por carril"), ImGuiTreeNodeFlags_DefaultOpen)) {
+                junc.turns_open = true;
                 ImGui::TextDisabled("%s", i18n::tr_lit("Cada calle, sus carriles de izquierda a derecha (como los ve el conductor)."));
                 const std::uint8_t bit_left = r.right_hand ? editor::kMoveAcross : editor::kMoveKerb;
                 const std::uint8_t bit_right = r.right_hand ? editor::kMoveKerb : editor::kMoveAcross;
@@ -1405,6 +1629,7 @@
                     if (a.moves.empty()) continue;
                     ImGui::PushID(static_cast<int>(ai));
                     ImGui::Text("%d. %s", static_cast<int>(ai + 1), a.sli_name.c_str());
+                    if (ImGui::IsItemHovered()) junc.hl_arm = static_cast<int>(ai);
                     const int nl = static_cast<int>(a.moves.size());
                     auto rule_it = std::find_if(p.lane_rules.begin(), p.lane_rules.end(),
                                                 [&](const editor::JunctionLaneRule& x) { return x.spline_id == a.spline_id; });
@@ -1437,7 +1662,13 @@
                         for (const auto& t : tg) {
                             if (!(a.moves_possible & t.bit)) continue;
                             bool on = (m & t.bit) != 0;
-                            if (ImGui::Checkbox(t.label, &on)) {
+                            const bool clicked = ImGui::Checkbox(t.label, &on);
+                            if (ImGui::IsItemHovered()) {
+                                junc.hl_arm = static_cast<int>(ai);
+                                junc.hl_li = li;
+                                junc.hl_bit = t.bit;
+                            }
+                            if (clicked) {
                                 std::uint8_t nm = on ? static_cast<std::uint8_t>(m | t.bit) : static_cast<std::uint8_t>(m & ~t.bit);
                                 if (nm == 0) nm = m; // a lane has to lead somewhere
                                 if (rule_it == p.lane_rules.end()) {
@@ -1450,6 +1681,10 @@
                             }
                         }
                         ImGui::EndGroup();
+                        if (ImGui::IsItemHovered() && junc.hl_li < 0) {
+                            junc.hl_arm = static_cast<int>(ai);
+                            junc.hl_li = li;
+                        }
                         ImGui::PopID();
                     }
                     ImGui::PopID();
@@ -1489,6 +1724,13 @@
                     ImGui::SameLine();
                     if (ImGui::SmallButton(i18n::tr_lit("Esquinas iguales"))) {
                         p.corner_radii.clear();
+                        junc_generate(false, true);
+                    }
+                }
+                if (p.ring_dx != 0.f || p.ring_dy != 0.f) {
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton(i18n::tr_lit("Rotonda al centro"))) {
+                        p.ring_dx = p.ring_dy = 0.f;
                         junc_generate(false, true);
                     }
                 }

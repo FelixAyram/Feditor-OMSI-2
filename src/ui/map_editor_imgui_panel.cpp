@@ -2656,8 +2656,8 @@ void draw_spline_props_single(EditorSidePanel& panel, std::size_t spline_group_c
         };
         pair(i18n::tr_lit("Pendiente"), omsi::ui::i18n::tr_lit("Gradiente al inicio / al final (Grad0 / Grad1)"), "spline.start_grad", &sp.start_grad,
              "spline.end_grad", &sp.end_grad, 0.05f);
-        pair(i18n::tr_lit("Peralte"), omsi::ui::i18n::tr_lit("Cant al inicio / al final (Cant0 / Cant1)"), "spline.cant_start", &sp.cant_start,
-             "spline.cant_end", &sp.cant_end, 0.01f);
+        pair(i18n::tr_lit("Peralte"), omsi::ui::i18n::tr_lit("Peralte al inicio / al final, en % (Cant0 / Cant1). Inclina solo el ancho que cubren los [heightprofile] de la .sli: sin ellos no cambia nada."), "spline.cant_start", &sp.cant_start,
+             "spline.cant_end", &sp.cant_end, 0.1f); // (percent, as OMSI: 0.01 a step moved nothing you could see)
         pair(i18n::tr_lit("Skew"), omsi::ui::i18n::tr_lit("Skew al inicio / al final (Skew0 / Skew1)"), "spline.skew_start", &sp.skew_start,
              "spline.skew_end", &sp.skew_end, 0.05f);
         ImGui::EndTable();

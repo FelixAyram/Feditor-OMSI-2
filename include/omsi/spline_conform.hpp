@@ -59,8 +59,9 @@ struct ConformOptions {
     bool same_start = false;    // start where the road starts (only the lateral offset is free)
     bool to_end = false;        // length up to where the road ends
     float clearance = 0.01f;    // body above the deck (m)
-    float tolerance = 0.02f;    // a part is cut in two when it strays further from the deck than this (m)
-    int max_parts = 32;
+    float tolerance = 0.04f;    // a part is cut in two when it strays further from the deck than this (m)
+    float merge_xy = 0.05f;     // road splines laid along by one arc within this (m) make one part
+    int max_parts = 8;
 };
 
 struct ConformReport {

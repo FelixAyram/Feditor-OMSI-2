@@ -141,6 +141,12 @@ int MapSceneryScriptHost::traffic_light_phase(std::int32_t object_id, int light_
     return demand ? idle_traffic_phase(tl) : phase_at(tl, it->second.elapsed, it->second.group.cycle);
 }
 
+float MapSceneryScriptHost::traffic_light_elapsed(std::int32_t object_id) const {
+    const auto it = controllers_.find(object_id);
+    if (it == controllers_.end() || !it->second.started) return -1.f;
+    return it->second.elapsed;
+}
+
 void MapSceneryScriptHost::advance_controller(TrafficController& ctl, float dt_sec) {
     float wrap = ctl.group.cycle;
     if (wrap <= 0.01f && !ctl.group.lights.empty()) {

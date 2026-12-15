@@ -76,6 +76,7 @@ struct JunctionParams {
     std::vector<JunctionLaneOpt> lane_opts; // per lane width / AI vehicles
     JunctionSignalParams signals;
     std::vector<float> corner_radii; // crossing: per corner (between road i and i+1 of the result), 0 = corner_radius
+    float ring_dx = 0.f, ring_dy = 0.f; // roundabout: its centre moved this far from where the roads meet (m)
     bool dome = false;          // roundabout: a mini roundabout - the island a low dome (kerb high) cars may cross
 };
 

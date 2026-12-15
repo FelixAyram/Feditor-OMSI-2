@@ -209,25 +209,53 @@
         sc.excl_set = s.set_id;
         const auto mid = spline::evaluate_spline(s, s.length * 0.5f);
         conform_scene_fill(sc, mid.x, mid.y, s.length * 0.5f + 10.f);
+        const auto ti = conform_top_for(s);
+        const float zmin = ti ? ti->zmin : 0.f;
+        // the real 3D under the centre line: a few rays along it (start, quarters, end), the body between them
+        // read off that profile - objects (bridges, platforms, .sco decks) are seen while moving, not only on release
+        constexpr int kSt = 5;
+        std::array<float, kSt> rx{}, ry{}, rz{};
+        for (int k = 0; k < kSt; ++k) {
+            const auto e = spline::evaluate_spline(s, s.length * static_cast<float>(k) / (kSt - 1), 0.f, 0.f,
+                                                   std::nullopt, false);
+            rx[k] = e.x;
+            ry[k] = e.y;
+            rz[k] = sample_place_world_z_ex(e.x, e.y, 0, s.id, true);
+        }
+        auto ray_z = [&](float x, float y) -> float {
+            float best = 1.e30f, z = rz[0];
+            for (int k = 0; k + 1 < kSt; ++k) {
+                const float dx = rx[k + 1] - rx[k], dy = ry[k + 1] - ry[k];
+                const float l2 = dx * dx + dy * dy;
+                float t = l2 > 1.e-6f ? ((x - rx[k]) * dx + (y - ry[k]) * dy) / l2 : 0.f;
+                t = (std::clamp)(t, 0.f, 1.f);
+                const float px = rx[k] + dx * t - x, py = ry[k] + dy * t - y;
+                const float d2 = px * px + py * py;
+                if (d2 < best) {
+                    best = d2;
+                    z = rz[k] + (rz[k + 1] - rz[k]) * t;
+                }
+            }
+            return z;
+        };
         auto fast = [&](float x, float y) -> std::optional<float> {
-            float z = sample_terrain_editor_xy(x, y);
+            float z = (std::max)(sample_terrain_editor_xy(x, y), ray_z(x, y));
             if (const auto h = omsi::editor::surface_under(x, y, sc.w)) z = (std::max)(z, h->z);
             return z;
         };
         const auto e = spline::evaluate_spline(s, s.length);
         if (!std::isfinite(e.x) || !std::isfinite(e.y)) return;
-        float gz = *fast(e.x, e.y);
-        gz = (std::max)(gz, sample_place_world_z_ex(e.x, e.y, 0, s.id, true));
+        const float gz = *fast(e.x, e.y);
         s.use_delta_height = true;
         s.is_spline_h = true;
-        s.delta_height = gz - s.position.z;
-        if (!st.end_align_grad) return;
-        const auto ti = conform_top_for(s);
-        if (!ti) return;
+        // (the body's lowest point on the surface, as the start is placed - not its origin)
+        s.delta_height = gz + 0.01f - zmin - s.position.z;
+        if (!st.end_align_grad || !ti) return;
         omsi::editor::HeightFitOptions ho;
         ho.keep_start_z = true;
         ho.fit_cant = false;
         ho.clearance = 0.01f;
+        ho.noise = 0.005f;
         ho.samples_per_m = (std::clamp)(static_cast<int>(80.f / (std::max)(s.length, 1.f)), 1, 4);
         ho.fixed_start_grad = chained_start_grad(s);
         (void)omsi::editor::fit_heights(s, *ti, fast, ho);

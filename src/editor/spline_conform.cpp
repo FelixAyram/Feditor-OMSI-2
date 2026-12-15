@@ -405,7 +405,8 @@ std::optional<HeightFitResult> fit_heights(map::SplineInst& s, const ConformTop&
         return m - r.rhs;
     };
     const std::size_t nf = fr.size();
-    for (int iter = 0; iter < 10 && nf > 0; ++iter) {
+    double cap = opt.noise > 0.f ? 30.0 : 1.e7;
+    for (int iter = 0; iter < 24 && nf > 0; ++iter) {
         std::vector<std::vector<double>> M(nf, std::vector<double>(nf, 0.0));
         std::vector<double> b(nf, 0.0);
         for (std::size_t i = 0; i < rows.size(); ++i) {
@@ -454,13 +455,21 @@ std::optional<HeightFitResult> fit_heights(map::SplineInst& s, const ConformTop&
         // noise, and the weights only grow so far - a smooth body over them, not one bent onto two of them)
         bool below = false;
         const double lim = -5.e-4 - static_cast<double>(opt.noise);
-        const double gr = opt.noise > 0.f ? 3.0 : 6.0, cap = opt.noise > 0.f ? 30.0 : 1.e7;
+        const double gr = opt.noise > 0.f ? 3.0 : 6.0;
+        double deepest = 0.0;
         for (std::size_t i = 0; i < rows.size(); ++i) {
             const double r = residual(rows[i]);
+            deepest = (std::min)(deepest, r);
             if (r < lim) {
                 if (w[i] < cap) below = true;
                 w[i] = (std::min)(w[i] * gr, cap);
             }
+        }
+        if (!below && cap < 1.e6 && deepest < -(0.02 + static_cast<double>(opt.noise))) {
+            // the capped weights let the body sink into the surface (an end buried in a deck / a bridge):
+            // not noise any more - the deep samples win after all
+            cap = 1.e7;
+            below = true;
         }
         if (!below) break;
     }
@@ -593,6 +602,39 @@ std::vector<map::SplineInst> conform_parts(const map::SplineInst& top, const Con
         } else {
             ++i;
         }
+    }
+    // one piece over several road splines when a single arc runs along them anyway (a straight road or one
+    // curve cut into many short splines): a part per road spline gave 16-32 parts for a plain slope
+    {
+        std::vector<map::SplineInst> merged;
+        for (auto& p : pieces) {
+            if (merged.empty()) {
+                merged.push_back(p);
+                continue;
+            }
+            auto& c = merged.back();
+            map::SplineInst cand = c;
+            cand.length = c.length + p.length;
+            bool ok = true;
+            const int ns = (std::max)(2, static_cast<int>(std::ceil(p.length / 2.f)));
+            for (int k = 0; k <= ns && ok; ++k) {
+                const float a = p.length * static_cast<float>(k) / static_cast<float>(ns);
+                const auto e1 = spline::evaluate_spline(p, a, 0.f, 0.f, std::nullopt, false);
+                const auto e2 = spline::evaluate_spline(cand, c.length + a, 0.f, 0.f, std::nullopt, false);
+                if (std::hypot(e1.x - e2.x, e1.y - e2.y) > opt.merge_xy) ok = false;
+                if (k == ns && std::fabs(wrap_pi(e1.heading_rad - e2.heading_rad)) > 0.25f * kDeg) ok = false;
+            }
+            if (ok) {
+                c.length = cand.length;
+            } else {
+                // (the merged arc ends within merge_xy of where this one starts: it starts there exactly)
+                const auto ce = spline::evaluate_spline(c, c.length, 0.f, 0.f, std::nullopt, false);
+                p.position.x = ce.x;
+                p.position.y = ce.y;
+                merged.push_back(p);
+            }
+        }
+        pieces.swap(merged);
     }
     auto surf = [&](float x, float y) -> std::optional<float> {
         const auto h = surface_under(x, y, w);

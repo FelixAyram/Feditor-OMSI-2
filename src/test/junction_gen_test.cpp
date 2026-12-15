@@ -9,6 +9,8 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <array>
 #include <map>
 #include <optional>
@@ -59,6 +61,7 @@ struct Mouth {
 };
 
 bool g_slope_checks = false;
+float g_bend_max = 8.f; // (roads 4 m apart in height over 28 m: the twist off a flat mouth needs a little more)
 
 // The road plate (material 0) under (x, y) local: the highest triangle there.
 std::optional<float> plate_z(const editor::JunctionResult& r, float x, float y) {
@@ -78,6 +81,50 @@ std::optional<float> plate_z(const editor::JunctionResult& r, float x, float y) 
         if (!best || z > *best) best = z;
     }
     return best;
+}
+
+// Near each mouth, traffic leaving that road and traffic arriving on it keep apart (their lanes' widths don't
+// overlap): the worst overlap in metres (< 0 = apart by that much) and where.
+float g_sep_x = 0.f, g_sep_y = 0.f;
+float mouth_overlap(const editor::JunctionResult& r) {
+    struct Pt {
+        float x, y, hw;
+    };
+    float worst = -1e9f;
+    for (const auto& a : r.arms) {
+        std::vector<Pt> leave, arrive;
+        // (the mouth's own zone: in the middle, turning traffic crosses by design)
+        const float zone = (std::clamp)(0.35f * std::hypot(a.mouth_x - r.cx, a.mouth_y - r.cy), 2.f, 5.f);
+        for (const auto& p : r.paths) {
+            if (p.typ != 0) continue;
+            const bool lv = p.from_spline == a.spline_id, ar = p.to_spline == a.spline_id;
+            if (lv == ar) continue; // (neither / a U-turn)
+            sco::ScoPath sp{};
+            sp.x = p.x;
+            sp.y = p.y;
+            sp.z = p.z;
+            sp.heading_deg = p.heading_deg;
+            sp.radius = p.radius;
+            sp.length = p.length;
+            const auto m = sco::sco_path_to_spline_inst(sp);
+            for (int i = 0; i <= 10; ++i) {
+                const auto e = spline::evaluate_spline(m, p.length * static_cast<float>(i) / 10.f);
+                const float wx = e.x + r.cx, wy = e.y + r.cy;
+                if (std::hypot(wx - a.mouth_x, wy - a.mouth_y) > zone) continue;
+                (lv ? leave : arrive).push_back({wx, wy, 0.5f * p.width});
+            }
+        }
+        for (const auto& l : leave)
+            for (const auto& q : arrive) {
+                const float ov = l.hw + q.hw - std::hypot(l.x - q.x, l.y - q.y);
+                if (ov > worst) {
+                    worst = ov;
+                    g_sep_x = l.x;
+                    g_sep_y = l.y;
+                }
+            }
+    }
+    return worst;
 }
 
 // The plate's worst bend: the largest angle between the normals of two road triangles sharing an edge (degrees).
@@ -151,6 +198,16 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
         return 1;
     }
     for (const auto& w : r.warnings) std::printf("  warn: %s\n", w.c_str());
+    if (std::getenv("JDBG") && std::strstr(name, std::getenv("JDBG"))) {
+        for (float y = -16.f; y <= 4.f; y += 1.f) {
+            std::printf("  y%6.1f:", y);
+            for (float x = -16.f; x <= 16.f; x += 2.f) {
+                const auto z = plate_z(r, x, y);
+                if (z) std::printf(" %6.2f", *z); else std::printf("      .");
+            }
+            std::printf("\n");
+        }
+    }
     std::printf("  arms %zu  car links %d  ped corners %d  paths %zu  tris %zu  rh=%d  Rcorner %.2f  Rring %.2f\n",
                 r.arms.size(), r.car_links, r.ped_links, r.paths.size(), r.mesh.triangles.size(), r.right_hand ? 1 : 0,
                 r.corner_radius_used, r.ring_radius_used);
@@ -193,6 +250,13 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
     }
     std::printf("  off-road car links %d\n", r.off_road_paths);
     {
+        const float ov = mouth_overlap(r);
+        const bool ok = ov < 0.35f;
+        std::printf("  in/out lanes near the mouths: worst overlap %.2f m at (%.2f,%.2f)  %s\n", ov, g_sep_x, g_sep_y,
+                    ok ? "OK" : "BAD");
+        if (!ok) ++bad;
+    }
+    {
         // car paths against the plate: never under it, never floating
         float dip = 0.f, lift = 0.f, dip_mouth = 0.f; // (a road's own paths can lie under its crown: the .sli's)
         int dbg = 0;
@@ -231,7 +295,7 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
             }
         }
         const float bend = plate_max_bend(r);
-        const bool ok = !g_slope_checks || (dip - dip_mouth < 0.03f && lift < 0.08f && bend < 8.f);
+        const bool ok = !g_slope_checks || (dip - dip_mouth < 0.03f && lift < 0.08f && bend < g_bend_max);
         std::printf("  paths vs plate: under %.3f  above %.3f   plate worst bend %.2f deg at (%.2f,%.2f)  %s\n", dip, lift,
                     bend, g_bend_x, g_bend_y, ok ? "OK" : "BAD");
         if (!ok) ++bad;
@@ -678,6 +742,50 @@ int main(int argc, char** argv) {
         rp.kind = 1;
         rp.ring_radius = 18.f;
         fails += check("ring4_hill", g, root, rp, out);
+        // a level crossing: a road over a double track (the plate flush with the rail heads)
+        const auto rail = root / "Splines" / "1942ertan_Spline" / "Rail" / "railx2.sli";
+        if (std::filesystem::exists(rail)) {
+            std::vector<map::SplineInst> lc;
+            lc.push_back(road(narrow, 10.f, 0.f, 90.f, 40.f, false, 151));
+            lc.push_back(road(narrow, -10.f, 0.f, 270.f, 40.f, false, 152));
+            lc.push_back(road(rail, 0.f, 10.f, 0.f, 60.f, false, 153));
+            lc.push_back(road(rail, 0.f, -10.f, 180.f, 60.f, false, 154));
+            editor::JunctionParams lp = prm;
+            const auto rr = editor::build_junction(lc, root, lp);
+            if (rr.error.empty()) {
+                // the plate where the tracks enter: as high as the rails' paths
+                float worst = 0.f;
+                for (const auto& p : rr.paths) {
+                    if (p.typ < 2 || !p.first) continue;
+                    const auto z = plate_z(rr, p.x + rr.cx, p.y + rr.cy);
+                    if (z) worst = (std::max)(worst, std::fabs(*z - (p.z + rr.cz)));
+                }
+                std::printf("== level_crossing\n  rail paths vs plate at the mouths: %.3f m  %s\n", worst,
+                            worst < 0.08f ? "OK" : "BAD");
+                if (worst >= 0.08f) ++fails;
+            }
+            fails += check("level_crossing", lc, root, lp, out);
+        }
+        // 8 m roads at very different heights (str_2spur_8m_sedan1): one smooth ramp, no steps
+        const auto sedan = root / "Splines" / "ADDON_PalmaDeMallorca_AERO" / "str_2spur_8m_sedan1.sli";
+        if (std::filesystem::exists(sedan)) {
+            g_bend_max = 13.f;
+            std::vector<map::SplineInst> t;
+            t.push_back(graded(road(sedan, 14.f, 0.f, 90.f, 40.f, false, 141), 2.5f, 6.f));
+            t.push_back(graded(road(sedan, -14.f, 0.f, 270.f, 40.f, false, 142), -1.5f, -3.f));
+            t.push_back(graded(road(sedan, 2.f, -15.f, 170.f, 40.f, false, 143), 0.6f, -5.f));
+            fails += check("tee_steep_sedan", t, root, prm, out);
+            editor::JunctionParams cp2 = prm;
+            cp2.crossings = true;
+            std::vector<map::SplineInst> u = t;
+            u.push_back(graded(road(sedan, -1.f, 15.f, 5.f, 40.f, false, 144), 1.4f, 4.f));
+            fails += check("cross4_steep_sedan", u, root, cp2, out);
+            editor::JunctionParams rp2 = prm;
+            rp2.kind = 1;
+            rp2.ring_radius = 10.f;
+            fails += check("ring4_steep_sedan", u, root, rp2, out);
+            g_bend_max = 8.f;
+        }
     }
     // lane options and traffic lights
     g_slope_checks = false;

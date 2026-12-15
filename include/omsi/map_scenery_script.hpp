@@ -30,6 +30,8 @@ public:
     // Current phase of light `light_index` in the [trafficlights] group of object `object_id`
     // (OMSI phases: 0..5 red / red-yellow / yellow, 6..8 green), -1 when the object has no group.
     [[nodiscard]] int traffic_light_phase(std::int32_t object_id, int light_index) const;
+    // seconds into the cycle of an object's traffic light group (its own clock, x5 included); < 0: none
+    [[nodiscard]] float traffic_light_elapsed(std::int32_t object_id) const;
     // OMSI-like: only advance scripts near the player/camera (skip far tiles).
     void tick_near(float dt_sec, float cam_x, float cam_y, float max_dist_m,
                    const std::vector<map::MapObjectInst>& objects);

@@ -599,7 +599,9 @@
         if (!std::isfinite(gz)) return false;
         s.use_delta_height = true;
         s.is_spline_h = true;
-        s.delta_height = gz - s.position.z;
+        float zmin = 0.f;
+        if (const auto def = spline::load_sli_shared(s.sli_path)) zmin = omsi::editor::conform_top_from_def(*def).zmin;
+        s.delta_height = gz + 0.01f - zmin - s.position.z;
         end_align_grad_start(s);
         return true;
     };
@@ -644,7 +646,9 @@
                 }
             }
             // Also sample a mid-span and end profile point for long/curved segments.
-            if (s.length > 1.f) {
+            // (not with "Apoyar final": the end is laid by its own delta H - lifting the start for an end that
+            // went lower made the next frame's end lower again, the spline climbed without end)
+            if (s.length > 1.f && !panel.imgui_state().spawn_end_on_mesh) {
                 for (float along : {s.length * 0.5f, s.length}) {
                     for (const auto& profile : def->profiles) {
                         for (const auto& pp : profile) {
