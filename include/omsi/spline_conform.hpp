@@ -23,6 +23,7 @@ struct ConformBase {
     std::vector<std::pair<float, float>> surf; // (profile lateral before mirror, top z), by lateral
     float umin = 0.f, umax = 0.f;               // the profile's lateral extent
     float bx = 0.f, by = 0.f, br = 0.f;         // a circle round the whole spline (quick rejection)
+    float zlo = 0.f, zhi = 0.f;                 // the deck's height range (ray march bounds)
 };
 [[nodiscard]] std::optional<ConformBase> make_conform_base(const map::SplineInst& sp, const spline::SplineDefinition& def);
 
@@ -45,6 +46,8 @@ struct SurfaceHit {
     float lat_world = 0.f; // lateral as laid (after the base's mirror), + = right of its heading
     float z = 0.f;        // the deck's top there
 };
+// Along (metres from the start) of the point of `s` nearest to (x, y) (exact for straight / arc splines).
+[[nodiscard]] float project_along(const map::SplineInst& s, float x, float y);
 // The highest deck under (x, y) among the bases near it.
 [[nodiscard]] std::optional<SurfaceHit> surface_under(float x, float y, const ConformWorld& w);
 // Where a ray (from the camera) meets the decks: a few fixed-point steps from the ground plane hit.
@@ -88,8 +91,13 @@ struct HeightFitOptions {
     bool keep_start_z = false;
     bool fit_cant = true;
     std::optional<float> fixed_cant_start; // (percent) a part following another keeps its cant at the joint
+    std::optional<float> fixed_start_grad; // (percent) the gradient the spline before ends with: no kink at the joint
     float clearance = 0.01f;
     int samples_per_m = 4;
+    // How rough the samples are (metres): rays on a mesh (kerbs, triangles, ...) give a few mm either way. A
+    // sample this much under the body is let be; pushing the body over every one of them made it bulge between
+    // the two or three that ended up weighing everything (the "waves").
+    float noise = 0.f;
 };
 struct HeightFitResult {
     float max_err = 0.f;

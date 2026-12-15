@@ -128,18 +128,33 @@
         std::int32_t sid = 0;   // the spline laid on a road during this G (0 = none)
         omsi::editor::ConformOptions opt{};
         std::int32_t base_id = 0;
+        std::uint64_t sig = 0;  // the spline as last laid (still so when idle again = placed, not cancelled)
     } conform_drag;
+    std::string conform_last_fail;
+    double conform_fail_status_t = 0.0;
     std::int32_t conform_commit_pending = 0; // set by the G's PLACE, done by spline_sets_tick
     // Lays `s` on the road under the cursor. Returns false (s untouched) when there is none.
+    auto conform_fail = [&](const char* why) -> bool {
+        conform_last_fail = why;
+        const double now = glfwGetTime();
+        if (now - conform_fail_status_t > 0.5) {
+            conform_fail_status_t = now;
+            panel.set_status(std::string(omsi::ui::i18n::tr_lit("Alinear a la spline de abajo: ")) +
+                             omsi::ui::i18n::tr_lit(why));
+            log::info(std::string("conform: ") + why);
+        }
+        return false;
+    };
     auto conform_drag_apply = [&](map::SplineInst& s, float mx, float my, float fw, float fh, float gx,
                                   float gy) -> bool {
         const auto ti = conform_top_for(s);
-        if (!ti) return false;
+        if (!ti) return conform_fail("la spline que mueves no tiene perfil (.sli)");
         ConformScene sc;
         sc.excl_id = s.id;
         sc.excl_set = s.set_id;
-        conform_scene_fill(sc, gx, gy, (std::max)(s.length, 10.f) + 10.f);
-        if (sc.list.empty()) return false;
+        // (the ray may meet a deck far from the ground point when the camera looks flat: a wide search)
+        conform_scene_fill(sc, gx, gy, (std::max)(s.length, 10.f) + 60.f);
+        if (sc.list.empty()) return conform_fail("no hay splines con calzada cerca");
         std::optional<omsi::editor::SurfaceHit> hit;
         if (const auto ray = camera.make_pick_ray(mx, my, fw, fh)) {
             hit = omsi::editor::ray_surface_hit(ray->origin.x, ray->origin.y, ray->origin.z, ray->dir.x, ray->dir.y,
@@ -147,17 +162,75 @@
         } else {
             hit = omsi::editor::surface_under(gx, gy, sc.w);
         }
-        if (!hit) return false;
+        if (!hit) return conform_fail("ninguna spline debajo del cursor");
         const auto at = spline::evaluate_spline(hit->base->sp, hit->along, hit->lat_world, 0.f, std::nullopt, false);
         auto opt = conform_opts_ui();
         omsi::editor::ConformReport rep;
         map::SplineInst t = s;
-        if (!omsi::editor::conform_single(t, *ti, at.x, at.y, sc.w, opt, &rep)) return false;
+        if (!omsi::editor::conform_single(t, *ti, at.x, at.y, sc.w, opt, &rep))
+            return conform_fail("ninguna spline debajo del cursor");
         s = t;
         conform_drag.sid = s.id;
         conform_drag.opt = opt;
         conform_drag.base_id = rep.base_id;
+        conform_drag.sig = spline_full_sig(s);
+        conform_last_fail.clear();
         return true;
+    };
+    // N, second step (dragging the end): the length up to the cursor along the spline, still on the road.
+    auto conform_follow_apply = [&](map::SplineInst& s, float hx, float hy) -> bool {
+        if (conform_drag.sid != s.id) return false;
+        const auto ti = conform_top_for(s);
+        if (!ti) return false;
+        const float along = omsi::editor::project_along(s, hx, hy);
+        map::SplineInst t = s;
+        t.length = (std::max)(0.5f, along);
+        ConformScene sc;
+        sc.excl_id = s.id;
+        sc.excl_set = s.set_id;
+        conform_scene_fill(sc, s.position.x, s.position.y, t.length + 20.f);
+        auto opt = conform_drag.opt;
+        opt.same_start = opt.to_end = false;
+        const auto e0 = spline::evaluate_spline(s, 0.f);
+        if (!omsi::editor::conform_single(t, *ti, e0.x, e0.y, sc.w, opt, nullptr)) return false;
+        s = t;
+        conform_drag.sig = spline_full_sig(s);
+        return true;
+    };
+
+    // ---- "Apoyar final sobre 3D" / "Alinear gradientes" while moving: terrain + the decks of the splines under it
+    // (exact, cheap) + one ray at the end for objects; the full fit with rays over the whole body comes on release
+    // (end_align_grad job).
+    auto rest_live_apply = [&](map::SplineInst& s) {
+        const auto& st = panel.imgui_state();
+        if (!st.spawn_end_on_mesh || !(s.length > 0.05f)) return;
+        ConformScene sc;
+        sc.excl_id = s.id;
+        sc.excl_set = s.set_id;
+        const auto mid = spline::evaluate_spline(s, s.length * 0.5f);
+        conform_scene_fill(sc, mid.x, mid.y, s.length * 0.5f + 10.f);
+        auto fast = [&](float x, float y) -> std::optional<float> {
+            float z = sample_terrain_editor_xy(x, y);
+            if (const auto h = omsi::editor::surface_under(x, y, sc.w)) z = (std::max)(z, h->z);
+            return z;
+        };
+        const auto e = spline::evaluate_spline(s, s.length);
+        if (!std::isfinite(e.x) || !std::isfinite(e.y)) return;
+        float gz = *fast(e.x, e.y);
+        gz = (std::max)(gz, sample_place_world_z_ex(e.x, e.y, 0, s.id, true));
+        s.use_delta_height = true;
+        s.is_spline_h = true;
+        s.delta_height = gz - s.position.z;
+        if (!st.end_align_grad) return;
+        const auto ti = conform_top_for(s);
+        if (!ti) return;
+        omsi::editor::HeightFitOptions ho;
+        ho.keep_start_z = true;
+        ho.fit_cant = false;
+        ho.clearance = 0.01f;
+        ho.samples_per_m = (std::clamp)(static_cast<int>(80.f / (std::max)(s.length, 1.f)), 1, 4);
+        ho.fixed_start_grad = chained_start_grad(s);
+        (void)omsi::editor::fit_heights(s, *ti, fast, ho);
     };
 
     // ---- sets --------------------------------------------------------------------------------------------------
@@ -455,13 +528,20 @@
         const bool mode_on = panel.imgui_state().spline_set_mode;
         const bool idle = edit_mode == EditMode::None;
         if (idle) {
-            if (conform_commit_pending != 0) {
-                const std::int32_t sid = conform_commit_pending;
-                conform_commit_pending = 0;
+            std::int32_t sid = conform_commit_pending;
+            conform_commit_pending = 0;
+            if (sid == 0 && conform_drag.sid != 0) {
+                // placed (G click, or N + clicks) as it was last laid: lay its parts; a cancelled G put the old
+                // pose back (another shape) and a cancelled N has no spline
+                if (const map::SplineInst* s = find_spline_by_id(conform_drag.sid);
+                    s && spline_full_sig(*s) == conform_drag.sig)
+                    sid = conform_drag.sid;
+            }
+            if (sid != 0) {
                 (void)conform_commit(sid);
                 return;
             }
-            conform_drag.sid = 0; // (a G cancelled with Esc: nothing to lay)
+            conform_drag.sid = 0;
         }
         // the collapsed lead (at most one)
         int col_idx = -1;
@@ -584,6 +664,42 @@
             auto opt = conform_opts_ui();
             opt.align_rotation = true;
             opt.same_start = opt.to_end = false;
+            // the same way as the mouse: the road point on screen, the camera ray through it, the G drag call
+            {
+                const auto deck = omsi::editor::surface_under(at.x, at.y, sc.w);
+                if (!deck) return fail("no deck under the test point");
+                float mxf = 0.f, myf = 0.f, fwf = 1.f, fhf = 1.f;
+                int fbw = 0, fbh = 0;
+                glfwGetFramebufferSize(window, &fbw, &fbh);
+                fwf = static_cast<float>((std::max)(fbw, 1));
+                fhf = static_cast<float>((std::max)(fbh, 1));
+                // look at the point from above / behind first (as the user would have it on screen)
+                const float ctx0 = camera.target_x, cty0 = camera.target_y;
+                camera.target_x = at.x;
+                camera.target_y = at.y;
+                float wvp[16]{};
+                camera.build_world_view_proj(fwf / fhf, wvp);
+                if (!world_to_screen(at.x, at.y, deck->z, 0.f, 0.f, fwf, fhf, wvp, mxf, myf)) return fail("project");
+                const auto g = camera.hit_ground_xy(mxf, myf, fwf, fhf);
+                if (!g) return fail("ground hit");
+                map::SplineInst probe = s;
+                auto& ust = panel.imgui_state();
+                const bool ss0 = ust.conform_same_start, te0 = ust.conform_to_end;
+                ust.conform_same_start = ust.conform_to_end = false;
+                const bool ok = conform_drag_apply(probe, mxf, myf, fwf, fhf, g->x, g->y);
+                ust.conform_same_start = ss0;
+                ust.conform_to_end = te0;
+                camera.target_x = ctx0; // (back: a moved camera streams tiles in the middle of the test)
+                camera.target_y = cty0;
+                const auto pe = spline::evaluate_spline(probe, 0.f);
+                log::info("conform_test mouse path: screen (" + std::to_string(mxf) + "," + std::to_string(myf) +
+                          ") ground (" + std::to_string(g->x) + "," + std::to_string(g->y) + "," + std::to_string(g->z) +
+                          ") ok=" + std::to_string(ok) + " fail='" + conform_last_fail + "' start err=" +
+                          std::to_string(std::hypot(pe.x - at.x, pe.y - at.y)));
+                if (!ok) return fail("mouse path: " + conform_last_fail);
+                if (std::hypot(pe.x - at.x, pe.y - at.y) > 0.15f) return fail("mouse path: start off the point");
+                conform_drag.sid = 0;
+            }
             omsi::editor::ConformReport rep;
             if (!omsi::editor::conform_single(s, *ti, at.x, at.y, sc.w, opt, &rep)) return fail("conform_single");
             log::info("conform_test road id=" + std::to_string(rd.id) + " L=" + std::to_string(rd.length) + " R=" +

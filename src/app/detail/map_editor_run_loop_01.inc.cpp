@@ -64,6 +64,7 @@
             auto _watch_sets = main_watchdog.phase("spline_sets");
             spline_sets_tick();
             spline_sets_test_tick();
+            junc_test_tick();
             if (selected_spline >= static_cast<int>(edit_splines.size())) selected_spline = -1;
         }
         auto _watch_frame = main_watchdog.phase("frame.start_and_init");

@@ -445,11 +445,12 @@
     std::array<MeshPickSlot, 8> mesh_pick_slots{};
     std::size_t mesh_pick_next = 0;
     auto sample_place_world_z_ex = [&](float x, float y, std::int32_t exclude_oid, std::int32_t exclude_sid,
-                                       bool force_mesh) -> float {
+                                       bool force_mesh, bool use_cache = true) -> float {
         const float terr = sample_terrain_editor_xy(x, y);
         if (!force_mesh && spawn_height_mode != SpawnHeightMode::OnMeshes) return terr;
         const double now = glfwGetTime();
         for (const auto& c : mesh_pick_slots) {
+            if (!use_cache) break;
             if (c.t < 0.0 || c.oid != exclude_oid || c.sid != exclude_sid) continue;
             const float dx = x - c.x, dy = y - c.y;
             const float d2 = dx * dx + dy * dy;
@@ -506,6 +507,18 @@
         mix(s.mirror ? 1.f : 0.f);
         return h;
     };
+    // The gradient the spline before this one ends with (its start keeps it: a chain of short splines each fitted
+    // on its own met at kinks, it looked like waves).
+    auto chained_start_grad = [&](const map::SplineInst& s) -> std::optional<float> {
+        if (s.prev_id == 0) return std::nullopt;
+        for (const auto& o : edit_splines) {
+            if (o.id != s.prev_id) continue;
+            const auto a = spline::evaluate_spline(o, o.length);
+            if (std::hypot(a.x - s.position.x, a.y - s.position.y) > 0.05f) return std::nullopt;
+            return o.end_grad;
+        }
+        return std::nullopt;
+    };
     auto end_align_grad_start = [&](const map::SplineInst& s) {
         const auto& ui_st = panel.imgui_state();
         if (!ui_st.spawn_end_on_mesh || !ui_st.end_align_grad) return;
@@ -519,6 +532,8 @@
         j.ho.keep_start_z = true;
         j.ho.fit_cant = false;
         j.ho.clearance = 0.01f;
+        j.ho.fixed_start_grad = chained_start_grad(s);
+        j.ho.noise = 0.005f; // (rays on meshes)
         // about 60 stations at most (x3 across the body): a long spline gets fewer per metre
         j.ho.samples_per_m = (std::clamp)(static_cast<int>(60.f / (std::max)(s.length, 1.f)), 1, 4);
         map::SplineInst tmp = s;
@@ -535,6 +550,7 @@
     // per frame: a few ms of rays, then the fit once they are all in
     auto end_align_grad_tick = [&]() {
         if (!end_grad_job) return;
+        if (edit_mode != EditMode::None) return; // (still moving: the job starts over when it stops)
         auto& j = *end_grad_job;
         map::SplineInst* s = find_spline_by_id(j.sid);
         if (!s || spline_xy_sig(*s) != j.sig) {
@@ -543,7 +559,9 @@
         }
         const auto t0 = std::chrono::steady_clock::now();
         while (j.next < j.pts.size()) {
-            j.zs[j.next] = sample_place_world_z_ex(j.pts[j.next].first, j.pts[j.next].second, 0, j.sid, true);
+            // (no cache: the stations are closer than the cache's reuse distance - it made a staircase surface,
+            // the fit followed it as waves)
+            j.zs[j.next] = sample_place_world_z_ex(j.pts[j.next].first, j.pts[j.next].second, 0, j.sid, true, false);
             ++j.next;
             if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(4)) break;
         }

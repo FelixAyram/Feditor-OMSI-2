@@ -139,6 +139,8 @@ float ratio_at(const map::SplineInst& b, float d) {
 
 } // namespace
 
+float project_along(const map::SplineInst& s, float x, float y) { return project_xy(s, x, y).along; }
+
 std::optional<ConformBase> make_conform_base(const map::SplineInst& sp, const spline::SplineDefinition& def) {
     if (sp.length < 0.05f) return std::nullopt;
     ConformBase b;
@@ -177,6 +179,27 @@ std::optional<ConformBase> make_conform_base(const map::SplineInst& sp, const sp
     b.bx = m.x;
     b.by = m.y;
     b.br = sp.length * 0.5f + (std::max)(std::fabs(b.umin), std::fabs(b.umax)) + 1.f;
+    // the deck's heights: along the spline at its edges and centre (cant / gradients included)
+    {
+        bool first = true;
+        const int n = (std::clamp)(static_cast<int>(sp.length / 2.f) + 2, 3, 64);
+        for (int i = 0; i < n; ++i) {
+            const float a = sp.length * static_cast<float>(i) / static_cast<float>(n - 1);
+            for (const auto& su : {b.surf.front(), b.surf[b.surf.size() / 2], b.surf.back()}) {
+                const auto e = spline::evaluate_spline(sp, a, su.first, su.second);
+                if (!std::isfinite(e.z)) continue;
+                if (first) {
+                    b.zlo = b.zhi = e.z;
+                    first = false;
+                } else {
+                    b.zlo = (std::min)(b.zlo, e.z);
+                    b.zhi = (std::max)(b.zhi, e.z);
+                }
+            }
+        }
+        b.zlo -= 0.5f;
+        b.zhi += 0.5f;
+    }
     return b;
 }
 
@@ -230,6 +253,53 @@ std::optional<SurfaceHit> surface_under(float x, float y, const ConformWorld& w)
 
 std::optional<SurfaceHit> ray_surface_hit(float ox, float oy, float oz, float dx, float dy, float dz, float ground_x,
                                           float ground_y, const ConformWorld& w) {
+    // March along the ray through the height band of the decks around, the first point where the ray goes
+    // under a deck is the hit (the deck the user sees, also on a bridge over another road); then bisection.
+    if (w.nearby && dz < -1.e-4f) {
+        thread_local std::vector<const ConformBase*> cands;
+        cands.clear();
+        w.nearby(ground_x, ground_y, cands);
+        float zlo = 1.e30f, zhi = -1.e30f;
+        for (const auto* b : cands) {
+            if (!b) continue;
+            zlo = (std::min)(zlo, b->zlo);
+            zhi = (std::max)(zhi, b->zhi);
+        }
+        if (zhi > zlo) {
+            const float t0 = (std::max)(0.f, (zhi - oz) / dz);
+            const float t1 = (zlo - oz) / dz;
+            if (t1 > t0) {
+                const float hlen = std::hypot(dx, dy) * (t1 - t0);
+                const int steps = (std::clamp)(static_cast<int>(hlen / 0.1f) + 2, 2, 4000);
+                float tp = t0;
+                std::optional<SurfaceHit> hprev;
+                for (int i = 1; i <= steps; ++i) {
+                    const float t = t0 + (t1 - t0) * static_cast<float>(i) / static_cast<float>(steps);
+                    const auto h = surface_under(ox + dx * t, oy + dy * t, w);
+                    // off the side of the deck it was just over, already lower than it: the ray met that deck's
+                    // edge (a bridge seen from the side)
+                    if (hprev && oz + dz * t <= hprev->z && (!h || h->base != hprev->base)) return hprev;
+                    hprev = h;
+                    if (h && oz + dz * t <= h->z) {
+                        float a = tp, c = t;
+                        std::optional<SurfaceHit> best = h;
+                        for (int k = 0; k < 12; ++k) {
+                            const float m = 0.5f * (a + c);
+                            const auto hm = surface_under(ox + dx * m, oy + dy * m, w);
+                            if (hm && oz + dz * m <= hm->z) {
+                                c = m;
+                                best = hm;
+                            } else {
+                                a = m;
+                            }
+                        }
+                        return best;
+                    }
+                    tp = t;
+                }
+            }
+        }
+    }
     float px = ground_x, py = ground_y;
     std::optional<SurfaceHit> hit = surface_under(px, py, w);
     if (std::fabs(dz) < 1.e-3f) return hit;
@@ -298,6 +368,10 @@ std::optional<HeightFitResult> fit_heights(map::SplineInst& s, const ConformTop&
         fixed[0] = true;
         val[0] = s.position.z;
     }
+    if (opt.fixed_start_grad) {
+        fixed[1] = true;
+        val[1] = static_cast<double>(*opt.fixed_start_grad) * 0.01 * static_cast<double>(L);
+    }
     if (!fit_cant) {
         fixed[4] = fixed[5] = true;
         val[4] = s.cant_start * 0.01;
@@ -350,7 +424,7 @@ std::optional<HeightFitResult> fit_heights(map::SplineInst& s, const ConformTop&
         // instead of the cubic shooting off
         const double ridge = 1.e-7 * static_cast<double>(rows.size());
         for (std::size_t p = 0; p < nf; ++p) M[p][p] += ridge;
-        const double pull = 2.e-4 * static_cast<double>(rows.size());
+        const double pull = (opt.noise > 0.f ? 2.e-3 : 2.e-4) * static_cast<double>(rows.size());
         for (std::size_t p = 0; p < nf; ++p) {
             const int j = fr[p];
             if (j == 2 || j == 3) M[p][p] += pull; // A, C -> 0
@@ -376,13 +450,16 @@ std::optional<HeightFitResult> fit_heights(map::SplineInst& s, const ConformTop&
         std::vector<double> sol;
         if (!solve_small(M, b, sol)) return std::nullopt;
         for (std::size_t p = 0; p < nf; ++p) x[static_cast<std::size_t>(fr[p])] = sol[p];
-        // never into the deck: the samples left below weigh more, until none is
+        // never into the deck: the samples left below weigh more, until none is (rough samples: within their
+        // noise, and the weights only grow so far - a smooth body over them, not one bent onto two of them)
         bool below = false;
+        const double lim = -5.e-4 - static_cast<double>(opt.noise);
+        const double gr = opt.noise > 0.f ? 3.0 : 6.0, cap = opt.noise > 0.f ? 30.0 : 1.e7;
         for (std::size_t i = 0; i < rows.size(); ++i) {
             const double r = residual(rows[i]);
-            if (r < -5.e-4) {
-                w[i] = (std::min)(w[i] * 6.0, 1.e7);
-                below = true;
+            if (r < lim) {
+                if (w[i] < cap) below = true;
+                w[i] = (std::min)(w[i] * gr, cap);
             }
         }
         if (!below) break;

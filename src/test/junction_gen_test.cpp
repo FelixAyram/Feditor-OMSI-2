@@ -9,7 +9,9 @@
 
 #include <cmath>
 #include <cstdio>
+#include <array>
 #include <map>
+#include <optional>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -55,6 +57,76 @@ struct Mouth {
     std::int32_t id;
     int typ;
 };
+
+bool g_slope_checks = false;
+
+// The road plate (material 0) under (x, y) local: the highest triangle there.
+std::optional<float> plate_z(const editor::JunctionResult& r, float x, float y) {
+    std::optional<float> best;
+    for (const auto& t : r.mesh.triangles) {
+        if (t.material != 0) continue;
+        const auto& a = r.mesh.vertices[t.i0].position;
+        const auto& b = r.mesh.vertices[t.i1].position;
+        const auto& c = r.mesh.vertices[t.i2].position;
+        const float d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+        if (std::fabs(d) < 1e-9f) continue;
+        const float l0 = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / d;
+        const float l1 = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / d;
+        const float l2 = 1.f - l0 - l1;
+        if (l0 < -1e-4f || l1 < -1e-4f || l2 < -1e-4f) continue;
+        const float z = l0 * a[2] + l1 * b[2] + l2 * c[2];
+        if (!best || z > *best) best = z;
+    }
+    return best;
+}
+
+// The plate's worst bend: the largest angle between the normals of two road triangles sharing an edge (degrees).
+float g_bend_x = 0.f, g_bend_y = 0.f;
+float plate_max_bend(const editor::JunctionResult& r) {
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<std::array<float, 3>>> edges;
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::array<float, 2>> where;
+    auto key = [&](std::uint32_t i, std::uint32_t j) {
+        // (by position: the mesh repeats vertices for uv seams)
+        auto q = [&](std::uint32_t k) {
+            const auto& p = r.mesh.vertices[k].position;
+            return static_cast<std::uint32_t>(std::lround(p[0] * 200.f) * 73856093 ^ std::lround(p[1] * 200.f) * 19349663);
+        };
+        const std::uint32_t a = q(i), b = q(j);
+        return a < b ? std::make_pair(a, b) : std::make_pair(b, a);
+    };
+    for (const auto& t : r.mesh.triangles) {
+        if (t.material != 0) continue;
+        const auto& a = r.mesh.vertices[t.i0].position;
+        const auto& b = r.mesh.vertices[t.i1].position;
+        const auto& c = r.mesh.vertices[t.i2].position;
+        const float ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+        const float vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+        std::array<float, 3> n{uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx};
+        const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (l < 1e-6f) continue;
+        for (auto& v : n) v /= l;
+        if (n[2] < 0.f)
+            for (auto& v : n) v = -v;
+        edges[key(t.i0, t.i1)].push_back(n);
+        edges[key(t.i1, t.i2)].push_back(n);
+        edges[key(t.i2, t.i0)].push_back(n);
+        where[key(t.i0, t.i1)] = {(a[0] + b[0]) * 0.5f, (a[1] + b[1]) * 0.5f};
+        where[key(t.i1, t.i2)] = {(b[0] + c[0]) * 0.5f, (b[1] + c[1]) * 0.5f};
+        where[key(t.i2, t.i0)] = {(c[0] + a[0]) * 0.5f, (c[1] + a[1]) * 0.5f};
+    }
+    float worst = 0.f;
+    for (const auto& [k, ns] : edges)
+        for (std::size_t i = 1; i < ns.size(); ++i) {
+            const float d = (std::clamp)(ns[0][0] * ns[i][0] + ns[0][1] * ns[i][1] + ns[0][2] * ns[i][2], -1.f, 1.f);
+            const float ang = std::acos(d) * 57.29578f;
+            if (ang > worst) {
+                worst = ang;
+                g_bend_x = where[k][0];
+                g_bend_y = where[k][1];
+            }
+        }
+    return worst;
+}
 
 std::vector<Mouth> mouths(const std::vector<map::SplineInst>& sps) {
     std::vector<Mouth> out;
@@ -120,6 +192,50 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
         }
     }
     std::printf("  off-road car links %d\n", r.off_road_paths);
+    {
+        // car paths against the plate: never under it, never floating
+        float dip = 0.f, lift = 0.f, dip_mouth = 0.f; // (a road's own paths can lie under its crown: the .sli's)
+        int dbg = 0;
+        for (const auto& p : r.paths) {
+            if (p.typ != 0) continue;
+            if (false && dbg++ < 3) {
+                std::printf("    path xy (%.2f,%.2f) z %.3f h %.1f R %.2f L %.2f g %.4f/%.4f\n", p.x, p.y, p.z, p.heading_deg,
+                            p.radius, p.length, p.grad_start, p.grad_end);
+                sco::ScoPath sq{};
+                sq.x = p.x; sq.y = p.y; sq.z = p.z; sq.heading_deg = p.heading_deg; sq.radius = p.radius;
+                sq.length = p.length; sq.grad_start = p.grad_start; sq.grad_end = p.grad_end;
+                const auto mq = sco::sco_path_to_spline_inst(sq);
+                for (int i = 0; i <= 8; ++i) {
+                    const auto e = spline::evaluate_spline(mq, mq.length * static_cast<float>(i) / 8.f);
+                    const auto z = plate_z(r, e.x, e.y);
+                    std::printf("      (%.2f,%.2f) path %.3f plate %.3f\n", e.x, e.y, e.z, z ? *z : -99.f);
+                }
+            }
+            sco::ScoPath sp{};
+            sp.x = p.x;
+            sp.y = p.y;
+            sp.z = p.z;
+            sp.heading_deg = p.heading_deg;
+            sp.radius = p.radius;
+            sp.length = p.length;
+            sp.grad_start = p.grad_start;
+            sp.grad_end = p.grad_end;
+            const auto mini = sco::sco_path_to_spline_inst(sp);
+            for (int i = 0; i <= 20; ++i) {
+                const auto e = spline::evaluate_spline(mini, mini.length * static_cast<float>(i) / 20.f);
+                const auto z = plate_z(r, e.x, e.y);
+                if (!z) continue;
+                if (i == 0) dip_mouth = (std::max)(dip_mouth, *z - e.z);
+                dip = (std::max)(dip, *z - e.z);
+                lift = (std::max)(lift, e.z - *z);
+            }
+        }
+        const float bend = plate_max_bend(r);
+        const bool ok = !g_slope_checks || (dip - dip_mouth < 0.03f && lift < 0.08f && bend < 8.f);
+        std::printf("  paths vs plate: under %.3f  above %.3f   plate worst bend %.2f deg at (%.2f,%.2f)  %s\n", dip, lift,
+                    bend, g_bend_x, g_bend_y, ok ? "OK" : "BAD");
+        if (!ok) ++bad;
+    }
     for (std::size_t i = 0; i < r.materials.size(); ++i)
         std::printf("    mat %zu: %s %s\n", i, r.materials[i].file.empty() ? r.materials[i].token.c_str() : r.materials[i].file.string().c_str(),
                     r.materials[i].generated.c_str());
@@ -236,6 +352,115 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
             std::fclose(f);
         }
     }
+    // lane tags: every car link's first piece knows the lane it starts from (crossing) / one end (ring)
+    {
+        int untagged = 0, tagged = 0;
+        for (const auto& p : r.paths) {
+            if (p.typ != 0 || !p.first) continue;
+            ++tagged;
+            if (p.from_spline == 0 || p.from_sli < 0) ++untagged;
+        }
+        int ends_tagged = 0;
+        for (const auto& p : r.paths)
+            if (p.typ == 0 && (p.from_spline != 0 || p.to_spline != 0)) ++ends_tagged;
+        if (untagged || ends_tagged == 0) {
+            std::printf("  TAGS FAIL untagged %d of %d first pieces, %d tagged\n", untagged, tagged, ends_tagged);
+            ++bad;
+        }
+        // width options: a link from / to an optioned lane has the average of the option and the other end
+        for (const auto& o : prm.lane_opts) {
+            if (o.width <= 0.f) continue;
+            int seen = 0, wrong = 0;
+            for (const auto& p : r.paths) {
+                const bool f = p.from_spline == o.spline_id && p.from_sli == o.sli_path;
+                const bool t = p.to_spline == o.spline_id && p.to_sli == o.sli_path;
+                if (!f && !t) continue;
+                ++seen;
+                if (std::fabs(p.width - o.width) > 0.5f * std::fabs(o.width - 3.f) + 1.6f) ++wrong;
+                if (f && t && std::fabs(p.width - o.width) > 0.01f) ++wrong;
+            }
+            std::printf("  lane opt %d/%d width %.2f: %d paths, %d wrong\n", o.spline_id, o.sli_path, o.width, seen, wrong);
+            if (!seen || wrong) ++bad;
+        }
+    }
+    // traffic lights: stages over their minimum, phases cover the cycle, every stop has a light, pedestrians never
+    // green while their road's cars move
+    if (prm.signals.enabled && r.ring_radius_used <= 0.f) {
+        const auto& sg = r.signals;
+        std::printf("  signals: %zu stages, %zu lights, %zu poles, cycle %.1f%s\n", sg.stages.size(), sg.lights.size(),
+                    sg.poles.size(), sg.cycle, sg.cycle_grew ? " (grew)" : "");
+        for (const auto& s : sg.stages) std::printf("    stage %-40s green %5.1f  start %5.1f\n", s.name.c_str(), s.green, s.start);
+        int sbad = 0;
+        if (sg.stages.size() < 2) ++sbad;
+        float sum = 0.f;
+        for (const auto& s : sg.stages) {
+            sum += s.green + prm.signals.red_yellow + prm.signals.yellow + prm.signals.all_red;
+            if (s.green < s.min_green - 0.01f) ++sbad;
+        }
+        if (std::fabs(sum - sg.cycle) > 0.3f) ++sbad;
+        if (!sg.cycle_grew && sg.cycle > prm.signals.cycle_max + 0.3f) ++sbad;
+        auto phase_at = [](const editor::JunctionSignalLight& l, float t) {
+            float acc = 0.f;
+            for (const auto& [ph, d] : l.phases) {
+                acc += d;
+                if (t < acc) return ph;
+            }
+            return l.phases.empty() ? 0 : l.phases.back().first;
+        };
+        for (const auto& l : sg.lights) {
+            float tot = 0.f;
+            for (const auto& q : l.phases) tot += q.second;
+            std::printf("    light %-8s green %5.1f phases", l.name.c_str(), l.green);
+            for (const auto& q : l.phases) std::printf(" %d:%.1f", q.first, q.second);
+            std::printf("\n");
+            if (std::fabs(tot - sg.cycle) > 0.3f) {
+                std::printf("    LIGHT %s covers %.1f of %.1f\n", l.name.c_str(), tot, sg.cycle);
+                ++sbad;
+            }
+            if (l.kind == 2) {
+                for (float t = 0.f; t < sg.cycle; t += 0.25f) {
+                    if (phase_at(l, t) != 6) continue;
+                    for (const auto& c : sg.lights)
+                        if ((c.arm == l.arm && c.kind != 2) || c.kind == 1)
+                            if (phase_at(c, t) != 0) {
+                                std::printf("    PED %s green at %.2f while %s is %d\n", l.name.c_str(), t, c.name.c_str(), phase_at(c, t));
+                                ++sbad;
+                                t = 1e9f;
+                                break;
+                            }
+                }
+            }
+        }
+        // two road lights green together only when their roads share a stage (opposite)
+        for (float t = 0.f; t < sg.cycle; t += 0.25f) {
+            int on = 0;
+            for (const auto& l : sg.lights)
+                if (l.kind != 2 && phase_at(l, t) == 6) ++on;
+            if (on > 2) {
+                std::printf("    %d road lights green at %.2f\n", on, t);
+                ++sbad;
+                break;
+            }
+        }
+        int stops = 0, nolight = 0;
+        for (const auto& p : r.paths)
+            if (p.typ == 0 && p.first) {
+                ++stops;
+                if (p.tl < 0 || p.tl >= static_cast<int>(sg.lights.size())) ++nolight;
+            }
+        if (nolight) {
+            std::printf("    %d of %d stops without a light\n", nolight, stops);
+            ++sbad;
+        }
+        if (prm.signals.poles && sg.poles.size() < sg.lights.size()) ++sbad;
+        for (const auto& po : sg.poles)
+            std::printf("    pole kind %d light %d at %.2f %.2f %.2f hdg %.1f\n", po.kind, po.light, po.x - r.cx, po.y - r.cy,
+                        po.z - r.cz, po.heading_deg);
+        if (sbad) {
+            std::printf("  SIGNALS FAIL %d\n", sbad);
+            ++bad;
+        }
+    }
     std::string err;
     const auto sco_path = editor::write_junction_sco(r, out_dir, name, root, err);
     if (sco_path.empty()) {
@@ -245,6 +470,14 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
     sco::invalidate_sco_cache(sco_path);
     const auto* sco = sco::load_sco(sco_path);
     const std::size_t nread = sco ? sco->paths.size() : 0;
+    if (!r.signals.lights.empty()) {
+        const std::size_t nl = sco && sco->traffic_lights_group ? sco->traffic_lights_group->lights.size() : 0;
+        int used = 0;
+        if (sco)
+            for (const auto& p : sco->paths) used += p.has_use_traffic_light ? 1 : 0;
+        std::printf("  read back %zu lights, %d paths with a light\n", nl, used);
+        if (nl != r.signals.lights.size() || used == 0) ++bad;
+    }
     std::printf("  wrote %s (%zu paths read back)  bad %d\n", sco_path.string().c_str(), nread, bad);
     return (bad == 0 && nread == r.paths.size()) ? 0 : 1;
 }
@@ -411,6 +644,71 @@ int main(int argc, char** argv) {
                 if (s.size() == 4) fails += check("solano4", s, root, cp, out);
             }
         }
+    }
+    // on a hill: a smooth ramp, paths on it
+    g_slope_checks = true;
+    {
+        auto graded = [](map::SplineInst s, float z, float g) {
+            s.position.z = z;
+            s.start_grad = s.end_grad = g;
+            return s;
+        };
+        // T: the avenue climbs 7 % to the east, the side road falls 4 % to the south
+        std::vector<map::SplineInst> s;
+        s.push_back(graded(road(wide, 16.f, 0.f, 90.f, 40.f, false, 111), 1.12f, 7.f));
+        s.push_back(graded(road(wide, -16.f, 0.f, 270.f, 40.f, false, 112), -1.12f, -7.f));
+        s.push_back(graded(road(narrow, 0.f, -14.f, 180.f, 40.f, false, 113), -0.2f, -4.f));
+        fails += check("tee_hill", s, root, prm, out);
+        // 4-way on a tilted plane z = 0.05 x + 0.08 y
+        std::vector<map::SplineInst> c;
+        c.push_back(graded(road(narrow, 12.f, 0.f, 90.f, 40.f, false, 121), 0.6f, 5.f));
+        c.push_back(graded(road(narrow, 0.f, 12.f, 0.f, 40.f, false, 122), 0.96f, 8.f));
+        c.push_back(graded(road(narrow, -52.f, 0.f, 90.f, 40.f, false, 123), -2.6f, 5.f));
+        c.push_back(graded(road(narrow, 0.f, -12.f, 180.f, 40.f, true, 124), -0.96f, -8.f));
+        editor::JunctionParams cp = prm;
+        cp.crossings = true;
+        fails += check("cross4_hill", c, root, cp, out);
+        // a ring on a 6 % hill to the north
+        std::vector<map::SplineInst> g;
+        g.push_back(graded(road(narrow, 30.f, 0.f, 90.f, 40.f, false, 131), 0.f, 0.f));
+        g.push_back(graded(road(narrow, 0.f, 30.f, 0.f, 40.f, false, 132), 1.8f, 6.f));
+        g.push_back(graded(road(narrow, -30.f, 0.f, 270.f, 40.f, false, 133), 0.f, 0.f));
+        g.push_back(graded(road(narrow, 0.f, -70.f, 0.f, 40.f, false, 134), -4.2f, 6.f));
+        editor::JunctionParams rp = prm;
+        rp.kind = 1;
+        rp.ring_radius = 18.f;
+        fails += check("ring4_hill", g, root, rp, out);
+    }
+    // lane options and traffic lights
+    g_slope_checks = false;
+    {
+        std::vector<map::SplineInst> s;
+        s.push_back(road(narrow, 12.f, 0.f, 90.f, 40.f, false, 201));
+        s.push_back(road(narrow, 0.f, 12.f, 0.f, 40.f, false, 202));
+        s.push_back(road(narrow, -52.f, 0.f, 90.f, 40.f, false, 203));
+        s.push_back(road(narrow, 0.f, -12.f, 180.f, 40.f, true, 204));
+        editor::JunctionParams cp = prm;
+        cp.crossings = true;
+        cp.signals.enabled = true;
+        for (int li = 0; li < 6; ++li) cp.lane_opts.push_back({201, li, 0.f, -1, 0, 0.f});
+        cp.lane_opts[0].width = 4.5f;
+        cp.lane_opts[1].width = 2.2f;
+        fails += check("cross4_tl", s, root, cp, out);
+        cp.signals.pair_opposite = false;
+        cp.signals.cycle_max = 60.f; // 4 stages x 20 s do not fit: the cycle grows
+        fails += check("cross4_tl_seq", s, root, cp, out);
+        std::vector<map::SplineInst> t;
+        t.push_back(road(wide, 16.f, 0.f, 90.f, 40.f, false, 211));
+        t.push_back(road(wide, -16.f, 0.f, 270.f, 40.f, false, 212));
+        t.push_back(road(narrow, 0.f, -14.f, 180.f, 40.f, false, 213));
+        editor::JunctionParams tp = prm;
+        tp.crossings = true;
+        tp.signals.enabled = true;
+        tp.signals.shares = {0.6f, 0.2f, 0.2f};
+        fails += check("tee_tl", t, root, tp, out);
+        tp.signals.turn_arrows = false;
+        tp.signals.shares = {0.6f, 0.4f};
+        fails += check("tee_tl_noarrow", t, root, tp, out);
     }
     std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
     return fails ? 1 : 0;

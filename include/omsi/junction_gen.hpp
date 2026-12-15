@@ -29,6 +29,34 @@ struct JunctionLaneRule {
     std::int32_t spline_id = 0;        // the road the rule belongs to
     std::vector<std::uint8_t> moves;   // per incoming lane, kerb side first; 0 = automatic
 };
+// Per lane of a road (a [path] of its .sli): the width its junction links get and which AI vehicles may use them.
+// The links of a lane are the junction's paths that start (or end) at that lane.
+struct JunctionLaneOpt {
+    std::int32_t spline_id = 0;
+    int sli_path = -1;      // index of the path in the road's .sli
+    float width = 0.f;      // 0: as the .sli
+    int group = -1;         // AI group (order of the map's ailists.cfg [aigroup_2]); -1 none
+    int mode = 0;           // with a group: 0 auto (copy the road's rules), 1 only this group, 2 block this group
+    float speed_kmh = 0.f;  // 0: no speed limit rule
+};
+// Traffic lights of a crossing: stages run one after another (one road each, or two opposite roads together),
+// each: red-yellow, green, yellow, all red. A turn arrow is its own (protected) stage after its road's stage.
+struct JunctionSignalParams {
+    bool enabled = false;
+    bool poles = true;          // put the signal poles (Grundorf vehicle / Berlin pedestrian signals) on the map
+    bool pair_opposite = true;  // opposite roads share a stage
+    bool turn_arrows = true;    // a protected turn stage for a road with 2+ incoming lanes that may turn across
+    bool ped = true;            // pedestrian signals on the zebra crossings
+    float cycle_max = 90.f;     // the stages share this (grows when the minimum greens do not fit)
+    float yellow = 2.f;         // green -> red
+    float red_yellow = 1.f;     // red -> green
+    float all_red = 2.f;        // everything red between two stages
+    float min_green = 20.f;     // a road's stage
+    float min_turn = 10.f;      // a turn arrow stage
+    float ped_speed = 1.2f;     // m/s: a pedestrian green ends this long before the road gets green again
+    std::vector<float> shares;  // green share of each stage (plan order), empty / wrong size: equal
+    std::vector<std::int32_t> no_arrow; // roads (spline ids) whose turn arrow is off
+};
 struct JunctionParams {
     int kind = 0;               // 0 crossing, 1 roundabout
     bool pedestrians = true;    // pedestrian paths round every sidewalk corner
@@ -45,6 +73,10 @@ struct JunctionParams {
     int texture_arm = 0;        // arm whose road / sidewalk textures are used
     float texture_scale = 1.f;  // multiplies the texture size taken from the .sli
     int variant = 0;            // Regenerate: another kerb radius / ring size
+    std::vector<JunctionLaneOpt> lane_opts; // per lane width / AI vehicles
+    JunctionSignalParams signals;
+    std::vector<float> corner_radii; // crossing: per corner (between road i and i+1 of the result), 0 = corner_radius
+    bool dome = false;          // roundabout: a mini roundabout - the island a low dome (kerb high) cars may cross
 };
 
 struct JunctionPath {
@@ -57,6 +89,59 @@ struct JunctionPath {
     float width = 3.f;
     int direction = 0; // 0 forward, 2 both ways
     int blinker = 0;   // 2 left, 3 right
+    // the lanes it joins (spline id + .sli path index); 0 / -1 where it is no road's lane (round the ring)
+    std::int32_t from_spline = 0, to_spline = 0;
+    int from_sli = -1, to_sli = -1;
+    int from_arm = -1;     // index into JunctionResult::arms
+    int move = -1;         // crossing car link: 0 straight, 1 kerb-side turn, 2 across
+    bool first = false;    // the first piece of a link (where a vehicle stops at a red light)
+    int ped_arm = -1;      // a zebra crossing's leg over this arm
+    int tl = -1;           // [use_traffic_light]: index of the light in the group
+};
+
+struct JunctionLaneInfo {
+    int sli = -1;         // path index in the .sli
+    float lateral = 0.f;  // .sli lateral (m)
+    float width = 0.f;    // .sli width
+    int typ = 0;          // 0 car, 1 pedestrian, 2+ rail
+    bool in = false, out = false; // toward / away from the junction
+};
+
+struct JunctionSignalStage {
+    std::string name;
+    std::vector<int> arms;   // roads with green
+    int turn_arm = -1;       // a turn arrow stage: its road
+    float min_green = 20.f;
+    float share = 0.f;       // 0..1
+    float green = 0.f;       // seconds
+    float start = 0.f;       // the stage's red-yellow starts here (s in the cycle)
+};
+struct JunctionSignalLight {
+    std::string name;
+    int kind = 0;            // 0 road, 1 turn arrow, 2 pedestrians
+    int arm = -1;
+    std::vector<std::pair<int, float>> phases; // OMSI phase (0 red, 3 red-yellow, 6 green, 9 yellow), seconds
+    float green = 0.f;
+    float width = 0.f;       // pedestrians: the road they cross (m)
+};
+struct JunctionPole {
+    int kind = 0;            // 0 road, 1 turn arrow, 2 pedestrians
+    int light = 0;
+    float x = 0.f, y = 0.f, z = 0.f; // world
+    float heading_deg = 0.f;         // object rotation (clockwise from +y)
+};
+struct JunctionSignalPlan {
+    std::vector<JunctionSignalStage> stages;
+    std::vector<JunctionSignalLight> lights;
+    std::vector<JunctionPole> poles;
+    float cycle = 0.f;
+    bool cycle_grew = false; // the minimum greens did not fit in cycle_max
+};
+struct JunctionCornerInfo {
+    float x = 0.f, y = 0.f;   // world: the kerb's middle (a handle to drag)
+    float ax = 0.f, ay = 0.f; // where the two kerb lines meet
+    float radius = 0.f;       // used
+    bool fillet = false;
 };
 
 struct JunctionArmInfo {
@@ -67,6 +152,11 @@ struct JunctionArmInfo {
     int lanes_in = 0, lanes_out = 0, peds = 0;
     std::vector<std::uint8_t> moves;     // crossing: the moves each incoming lane got (kerb side first)
     std::uint8_t moves_possible = 0;     // crossing: the moves this road has at all (other roads there)
+    std::vector<JunctionLaneInfo> lanes; // the .sli's paths, in .sli order
+    float mouth_x = 0.f, mouth_y = 0.f, dir_x = 0.f, dir_y = 0.f; // world: the mouth's centre, outward
+    float u_l = 0.f, u_r = 0.f;  // the carriageway's edges (m right of the outward direction)
+    float z_l = 0.f, z_r = 0.f;  // world height of the sidewalk at those edges
+    float in_side = -1.f;        // the side (sign of u) incoming traffic keeps to
 };
 
 struct JunctionMaterial {
@@ -89,7 +179,14 @@ struct JunctionResult {
     int off_road_paths = 0; // car paths whose centre line leaves the road plate (onto a sidewalk)
     bool right_hand = true;
     float ring_radius_used = 0.f, corner_radius_used = 0.f;
+    float island_radius_used = 0.f;
+    std::vector<JunctionCornerInfo> corners; // crossing: between road i and i+1
+    JunctionSignalPlan signals;              // stages empty: no traffic lights
 };
+
+// The stages / lights of a result's crossing as the params ask (build_junction calls it; the panel again when
+// a slider moves, then write_junction_sco writes the new group). Sets the paths' tl.
+void plan_junction_signals(JunctionResult& r, const JunctionSignalParams& sp);
 
 [[nodiscard]] JunctionResult build_junction(const std::vector<map::SplineInst>& splines,
                                             const std::filesystem::path& omsi_root, const JunctionParams& prm);

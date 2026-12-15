@@ -876,7 +876,9 @@ int main(int argc, char** argv) {
             !sa_entry_hop_test && (ctrl_s_saved || had_map_edits)) {
             // a scripted UI run (OMSI_UI_SCRIPT) must not stop on a dialog nobody can answer: *_actual stays as is
             wchar_t ui_script[8]{};
-            const bool scripted = GetEnvironmentVariableW(L"OMSI_UI_SCRIPT", ui_script, 8) > 0;
+            const bool scripted = GetEnvironmentVariableW(L"OMSI_UI_SCRIPT", ui_script, 8) > 0 ||
+                                  GetEnvironmentVariableW(L"OMSI_TEST_CONFORM", ui_script, 8) > 0 ||
+                                  GetEnvironmentVariableW(L"OMSI_TEST_JUNCTION", ui_script, 8) > 0;
             if (scripted) omsi::log::info("ui script run: exit without the keep-*_actual prompt (workspace left as is)");
             const int ans = scripted ? 0 :
                 MessageBoxW(nullptr,

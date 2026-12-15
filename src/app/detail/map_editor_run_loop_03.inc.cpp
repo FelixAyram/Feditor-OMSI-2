@@ -1001,7 +1001,18 @@
 
         const bool over_ui_cam = over_ui;
         input::LunaCamera::ensure_scroll_callback(window);
-        camera.suppress_pointer = mesh_edit.uv_canvas_hov;
+        {
+            // A right / middle press that starts over the UI (right click on a field for its step menu, a
+            // scrollbar...) is the UI's until it is let go: it used to turn the camera too. A drag that starts in
+            // the 3D view keeps going over the panels as before.
+            static bool cam_btn_was = false, cam_btn_ui = false;
+            const bool cam_btn = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS ||
+                                 glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS;
+            if (!cam_btn) cam_btn_ui = false;
+            else if (!cam_btn_was && over_ui_cam) cam_btn_ui = true;
+            cam_btn_was = cam_btn;
+            camera.suppress_pointer = mesh_edit.uv_canvas_hov || cam_btn_ui;
+        }
         camera.suppress_keys = panel.keyboard_captured() || bus_drive_active;
         // BeamNG free flight (F11): Alt+LMB orbits around the selection mid point.
         camera.has_fly_pivot = false;
@@ -2484,6 +2495,7 @@
                         } else {
                             if (conform_drag.sid == s.id) conform_drag.sid = 0; // (Alt let go: a plain move again)
                             apply_spline_follow_xy(s, hit->x, hit->y);
+                            rest_live_apply(s); // "Apoyar final" / "Alinear gradientes" seen while moving
                             set_spline_chunk_offset(s.id, s.position.x - grab_mesh_ox,
                                                     s.position.y - grab_mesh_oy);
                             set_path_rails_offset(s.id, false, s.position.x - grab_mesh_ox,
@@ -2533,7 +2545,16 @@
                             }
                         }
                     }
-                    if (snapped) {
+                    if (!snapped &&
+                        (panel.imgui_state().conform_enabled || (GetAsyncKeyState(VK_MENU) & 0x8000) != 0) &&
+                        conform_drag_apply(new_spline_draft, mx, my, fw, fh, tx, ty)) {
+                        // N over a road with Alt / "Alinear a la spline de abajo": laid on it from the start
+                        set_spline_chunk_offset(new_spline_draft.id, 0.f, 0.f, 0.f);
+                        remesh_spline_one(new_spline_draft, true, false);
+                        grab_mesh_ox = new_spline_draft.position.x;
+                        grab_mesh_oy = new_spline_draft.position.y;
+                        grab_mesh_oz = new_spline_draft.position.z;
+                    } else if (snapped) {
                         new_spline_draft.position.x = tx;
                         new_spline_draft.position.y = ty;
                         remesh_spline(new_spline_draft, true);
@@ -2549,7 +2570,9 @@
                         p.skew_end = new_spline_draft.skew_end;
                         panel.show_spline_fields(p);
                     } else {
+                        if (conform_drag.sid == new_spline_draft.id) conform_drag.sid = 0;
                         apply_spline_follow_xy(new_spline_draft, tx, ty);
+                        rest_live_apply(new_spline_draft);
                     }
                     set_spline_chunk_offset(new_spline_draft.id, new_spline_draft.position.x - grab_mesh_ox,
                                            new_spline_draft.position.y - grab_mesh_oy,
@@ -2812,9 +2835,15 @@
                     float new_r = new_spline_draft.radius;
                     spline::fit_spline_to_xy(new_spline_draft.position.x, new_spline_draft.position.y,
                                              new_spline_draft.heading_deg, hit->x, hit->y, new_len, new_r);
-                    new_spline_draft.length = new_len;
-                    new_spline_draft.radius = new_r;
-                    end_in_mesh_apply(new_spline_draft);
+                    if (conform_drag.sid == new_spline_draft.id) {
+                        // laid on a road by the first step: the end follows the road (length up to the cursor)
+                        (void)conform_follow_apply(new_spline_draft, hit->x, hit->y);
+                    } else {
+                        new_spline_draft.length = new_len;
+                        new_spline_draft.radius = new_r;
+                        end_in_mesh_apply(new_spline_draft);
+                        rest_live_apply(new_spline_draft);
+                    }
                     set_spline_chunk_offset(new_spline_draft.id, 0.f, 0.f); // (remeshed in place: no grab offset)
                     remesh_spline(new_spline_draft, true);
                     ui::EditorSplineProps p{};
