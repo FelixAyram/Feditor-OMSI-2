@@ -133,6 +133,13 @@ struct EditorUiSettings {
     bool xyz_gizmo = true;            // Vista: X/Y/Z move arrows (red/green/blue) on the selected .sco / .sli
     bool xyz_gizmo_local = false;
     bool spawn_end_on_mesh = false;
+    bool end_align_grad = false;     // "Alinear gradientes" (with Apoyar final sobre 3D): grads / delta H follow the 3D below
+    bool conform_enabled = false;    // "Alinear spline a la de abajo" (also Alt while G)
+    bool conform_same_start = false; // ... at the road spline's own start (only the lateral offset is free)
+    bool conform_to_end = false;     // ... up to the road spline's end
+    bool conform_rotation = true;    // ... heading / radius from the road (off: free angle, heights only)
+    float conform_clearance_cm = 1.f;
+    bool spline_set_mode = true;     // "Conjunto de spline": the parts of a set are seen / edited as one spline
     bool ui_animations = true;        // window fade/slide, shadows, click ripples
     bool ui_sounds = true;            // soft click on controls / menus   // "End in mesh": a placed / edited spline's end node goes to the ground (delta H)     // XYZ arrows follow the object's / spline's rotation (F8) instead of the world
     int sim_month = 6;

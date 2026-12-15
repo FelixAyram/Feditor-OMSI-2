@@ -1015,6 +1015,35 @@ std::optional<MapTileData> load_map_tile_base(const std::filesystem::path& tile_
                 if (cur_obj) cur_obj->align_terrain = true;
                 else if (cur_attach) cur_attach->align_terrain = true;
                 else if (cur_sp) cur_sp->terrain_align = 1;
+            } else if (ieq(line, "[feditor_spline_set]")) {
+                // Feditor spline set (see editor_map_workspace): belongs to the spline just read
+                std::size_t j = i + 1;
+                std::vector<std::string> tok;
+                while (tok.size() < 12 && j < lines.size()) {
+                    const auto t = trim(lines[j]);
+                    if (!t.empty() && t.front() == '[') break;
+                    if (!t.empty()) tok.emplace_back(t);
+                    ++j;
+                }
+                if (cur_sp && tok.size() >= 12 && tok[0] == "1") {
+                    try {
+                        cur_sp->set_id = std::stoull(tok[1], nullptr, 16);
+                        cur_sp->set_index = std::stoi(tok[2]);
+                        cur_sp->set_count = std::stoi(tok[3]);
+                        cur_sp->set_dx = std::stof(tok[4]);
+                        cur_sp->set_dy = std::stof(tok[5]);
+                        cur_sp->set_dz = std::stof(tok[6]);
+                        cur_sp->set_heading = std::stof(tok[7]);
+                        cur_sp->set_length = std::stof(tok[8]);
+                        cur_sp->set_radius = std::stof(tok[9]);
+                        cur_sp->set_clearance = std::stof(tok[10]);
+                        cur_sp->set_flags = static_cast<std::uint32_t>(std::stoul(tok[11]));
+                        if (cur_sp->set_count < 2 || cur_sp->set_index < 0 || cur_sp->set_index >= cur_sp->set_count)
+                            cur_sp->set_id = 0;
+                    } catch (...) {
+                        cur_sp->set_id = 0;
+                    }
+                }
             } else if (ieq(line, "[spline_terrain_align_2]")) {
                 std::size_t j = i + 1;
                 const auto v = next_tok(j);

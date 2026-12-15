@@ -432,25 +432,29 @@
             if (rail.alive) out.push_back(rail.chunk);
         }
     };
-    float mesh_pick_cache_x = 0.f, mesh_pick_cache_y = 0.f, mesh_pick_cache_z = 0.f;
-    double mesh_pick_cache_t = -1.0;
-    std::int32_t mesh_pick_cache_oid = 0, mesh_pick_cache_sid = 0;
-    auto sample_place_world_z = [&](float x, float y, std::int32_t exclude_oid,
-                                    std::int32_t exclude_sid) -> float {
+    // The surface ray tests every chunk of the scene (20k on a big map): while N / G drags it ran every frame the
+    // cursor moved - the 15-20 ms spikes. A few results are kept by place: one is reused only for the same owner
+    // and a point within 0.5 m (1 s old at most), or within 1 m while dragging (< 0.066 s old). One single slot
+    // used to answer the spline END's sample (right after its start's) with the START's height - "Apoyar final
+    // sobre 3D" then left delta H at 0 over other splines / meshes.
+    struct MeshPickSlot {
+        float x = 0.f, y = 0.f, z = 0.f;
+        double t = -1.0;
+        std::int32_t oid = 0, sid = 0;
+    };
+    std::array<MeshPickSlot, 8> mesh_pick_slots{};
+    std::size_t mesh_pick_next = 0;
+    auto sample_place_world_z_ex = [&](float x, float y, std::int32_t exclude_oid, std::int32_t exclude_sid,
+                                       bool force_mesh) -> float {
         const float terr = sample_terrain_editor_xy(x, y);
-        if (spawn_height_mode != SpawnHeightMode::OnMeshes) return terr;
+        if (!force_mesh && spawn_height_mode != SpawnHeightMode::OnMeshes) return terr;
         const double now = glfwGetTime();
-        const float dx = x - mesh_pick_cache_x;
-        const float dy = y - mesh_pick_cache_y;
-        // The surface ray tests every chunk of the scene (20k on a big map): while N / G drags it ran every frame the
-        // cursor moved more than 0.5 m - the 15-20 ms spikes. Now at most ~15 times a second while moving (the
-        // height lags a frame or two), and the result is reused while the cursor stays within 0.5 m.
-        const bool same_owner = exclude_oid == mesh_pick_cache_oid && exclude_sid == mesh_pick_cache_sid;
-        if (mesh_pick_cache_t >= 0.0 && same_owner &&
-            ((now - mesh_pick_cache_t) < 0.066 || dx * dx + dy * dy < 0.25f)) {
-            // (moved further than 2 m since the last ray: the terrain below is a better guess than a stale mesh hit)
-            if (dx * dx + dy * dy > 4.f && mesh_pick_cache_z < terr) return terr;
-            return mesh_pick_cache_z;
+        for (const auto& c : mesh_pick_slots) {
+            if (c.t < 0.0 || c.oid != exclude_oid || c.sid != exclude_sid) continue;
+            const float dx = x - c.x, dy = y - c.y;
+            const float d2 = dx * dx + dy * dy;
+            const double age = now - c.t;
+            if ((d2 < 0.25f && age < 1.0) || (d2 < 1.f && age < 0.066)) return (std::max)(terr, c.z);
         }
         std::vector<std::size_t> excl;
         exclude_chunks_for_place(exclude_oid, exclude_sid, excl);
@@ -461,13 +465,109 @@
                                             excl.size())) {
             z = (std::max)(terr, *hit);
         }
-        mesh_pick_cache_x = x;
-        mesh_pick_cache_y = y;
-        mesh_pick_cache_z = z;
-        mesh_pick_cache_t = now;
-        mesh_pick_cache_oid = exclude_oid;
-        mesh_pick_cache_sid = exclude_sid;
+        auto& slot = mesh_pick_slots[mesh_pick_next++ % mesh_pick_slots.size()];
+        slot.x = x;
+        slot.y = y;
+        slot.z = z;
+        slot.t = now;
+        slot.oid = exclude_oid;
+        slot.sid = exclude_sid;
         return z;
+    };
+    auto sample_place_world_z = [&](float x, float y, std::int32_t exclude_oid, std::int32_t exclude_sid) -> float {
+        return sample_place_world_z_ex(x, y, exclude_oid, exclude_sid, false);
+    };
+    // "Alinear gradientes" (under "Apoyar final sobre 3D"): gradients and delta H so that no part of the spline
+    // goes into what lies under it, the body as close to it as it can. The rays (a few dozen) are shot a few per
+    // frame, then the fit (omsi::editor::fit_heights, start height kept) is applied - no freeze.
+    struct EndGradJob {
+        std::int32_t sid = 0;
+        std::uint64_t sig = 0;
+        omsi::editor::ConformTop ti{};
+        omsi::editor::HeightFitOptions ho{};
+        std::vector<std::pair<float, float>> pts;
+        std::vector<float> zs;
+        std::size_t next = 0;
+    };
+    std::optional<EndGradJob> end_grad_job;
+    auto spline_xy_sig = [](const map::SplineInst& s) -> std::uint64_t {
+        std::uint64_t h = 1469598103934665603ull;
+        auto mix = [&](float v) {
+            std::uint32_t u = 0;
+            std::memcpy(&u, &v, 4);
+            h = (h ^ u) * 1099511628211ull;
+        };
+        mix(s.position.x);
+        mix(s.position.y);
+        mix(s.position.z);
+        mix(s.heading_deg);
+        mix(s.length);
+        mix(s.radius);
+        mix(s.mirror ? 1.f : 0.f);
+        return h;
+    };
+    auto end_align_grad_start = [&](const map::SplineInst& s) {
+        const auto& ui_st = panel.imgui_state();
+        if (!ui_st.spawn_end_on_mesh || !ui_st.end_align_grad) return;
+        if (!(s.length > 0.2f)) return;
+        const auto def = spline::load_sli_shared(s.sli_path);
+        if (!def) return;
+        EndGradJob j;
+        j.sid = s.id;
+        j.sig = spline_xy_sig(s);
+        j.ti = omsi::editor::conform_top_from_def(*def);
+        j.ho.keep_start_z = true;
+        j.ho.fit_cant = false;
+        j.ho.clearance = 0.01f;
+        // about 60 stations at most (x3 across the body): a long spline gets fewer per metre
+        j.ho.samples_per_m = (std::clamp)(static_cast<int>(60.f / (std::max)(s.length, 1.f)), 1, 4);
+        map::SplineInst tmp = s;
+        (void)omsi::editor::fit_heights(tmp, j.ti,
+                                        [&](float x, float y) -> std::optional<float> {
+                                            j.pts.emplace_back(x, y);
+                                            return std::nullopt;
+                                        },
+                                        j.ho);
+        if (j.pts.empty()) return;
+        j.zs.assign(j.pts.size(), std::numeric_limits<float>::quiet_NaN());
+        end_grad_job = std::move(j);
+    };
+    // per frame: a few ms of rays, then the fit once they are all in
+    auto end_align_grad_tick = [&]() {
+        if (!end_grad_job) return;
+        auto& j = *end_grad_job;
+        map::SplineInst* s = find_spline_by_id(j.sid);
+        if (!s || spline_xy_sig(*s) != j.sig) {
+            end_grad_job.reset(); // moved / gone since: a newer job follows the edit
+            return;
+        }
+        const auto t0 = std::chrono::steady_clock::now();
+        while (j.next < j.pts.size()) {
+            j.zs[j.next] = sample_place_world_z_ex(j.pts[j.next].first, j.pts[j.next].second, 0, j.sid, true);
+            ++j.next;
+            if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(4)) break;
+        }
+        if (j.next < j.pts.size()) return;
+        std::size_t k = 0;
+        const auto r = omsi::editor::fit_heights(*s, j.ti,
+                                                 [&](float, float) -> std::optional<float> {
+                                                     if (k >= j.zs.size()) return std::nullopt;
+                                                     const float z = j.zs[k++];
+                                                     if (!std::isfinite(z)) return std::nullopt;
+                                                     return z;
+                                                 },
+                                                 j.ho);
+        if (r) {
+            remesh_spline_one(*s, false, false);
+            upsert_transient_spline(*s);
+            persist_editor_xy(s->position.x, s->position.y);
+            for (std::size_t i = 0; i < edit_splines.size(); ++i)
+                if (edit_splines[i].id == s->id && static_cast<int>(i) == selected_spline) update_spline_panel_live(i);
+            log::info("end_align_grad id=" + std::to_string(s->id) + " grads " + std::to_string(s->start_grad) + "/" +
+                      std::to_string(s->end_grad) + " dH " + std::to_string(s->delta_height) + " gap<=" +
+                      std::to_string(r->max_err));
+        }
+        end_grad_job.reset();
     };
     // "End in mesh": the end node of a spline sits on the ground (terrain, or meshes with Spawn mesh) through
     // delta H; the start, heading, length and radius stay as they are
@@ -476,11 +576,13 @@
         if (!(s.length > 0.05f)) return false;
         const auto e = spline::evaluate_spline(s, s.length);
         if (!std::isfinite(e.x) || !std::isfinite(e.y)) return false;
-        const float gz = sample_place_world_z(e.x, e.y, 0, s.id);
+        // (on whatever 3D is under the end - other splines / objects - not only with "Apoyar inicio sobre 3D")
+        const float gz = sample_place_world_z_ex(e.x, e.y, 0, s.id, true);
         if (!std::isfinite(gz)) return false;
         s.use_delta_height = true;
         s.is_spline_h = true;
         s.delta_height = gz - s.position.z;
+        end_align_grad_start(s);
         return true;
     };
     auto apply_sco_follow_xy = [&](map::MapObjectInst& o, float x, float y) {
@@ -593,6 +695,7 @@
         stream_status = "GPU boot scenery...";
         log::info("boot UploadScenery kick n=" + std::to_string(n));
     }
+#include "modules/mod_spline_sets.inc.cpp"
 #include "modules/mod_omsi_bus.inc.cpp"
 #include "modules/mod_bus_editor.inc.cpp"
 #include "modules/mod_ai_traffic.inc.cpp"

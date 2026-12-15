@@ -386,7 +386,8 @@ bool ieq_tag(std::string_view a, std::string_view b) {
 bool is_rewrite_entity_section(std::string_view tag) {
     if (ieq_tag(tag, "[object]") || ieq_tag(tag, "[spline]") || ieq_tag(tag, "[spline_h]") ||
         ieq_tag(tag, "[rule]") || ieq_tag(tag, "[kill_rule]") || ieq_tag(tag, "[attachObj]") ||
-        ieq_tag(tag, "[varparent]") || ieq_tag(tag, "[selobject]") || ieq_tag(tag, "[selspline]"))
+        ieq_tag(tag, "[varparent]") || ieq_tag(tag, "[selobject]") || ieq_tag(tag, "[selspline]") ||
+        ieq_tag(tag, "[feditor_spline_set]"))
         return true;
     if (tag.size() >= 19) {
         std::string lower(tag);
@@ -1160,6 +1161,26 @@ bool write_tile_map_file(const std::filesystem::path& tile_map_path, const MapTi
             out.push_back(std::to_string(static_cast<int>(s.terrain_align)));
         }
         emit_rules(s.path_rules);
+        if (s.set_id != 0 && s.set_count > 1) {
+            // Feditor spline set (Omsi.exe skips unknown keywords): version, set id, part, parts, then the whole
+            // set as one spline relative to this part (dx dy dz heading length radius clearance flags)
+            char idbuf[32];
+            std::snprintf(idbuf, sizeof(idbuf), "%016llx", static_cast<unsigned long long>(s.set_id));
+            out.push_back("[feditor_spline_set]");
+            out.push_back("1");
+            out.push_back(idbuf);
+            out.push_back(std::to_string(s.set_index));
+            out.push_back(std::to_string(s.set_count));
+            out.push_back(fmt_f(s.set_dx));
+            out.push_back(fmt_f(s.set_dy));
+            out.push_back(fmt_f(s.set_dz));
+            out.push_back(fmt_f(s.set_heading));
+            out.push_back(fmt_f(s.set_length));
+            out.push_back(fmt_f(s.set_radius));
+            out.push_back(fmt_f(s.set_clearance));
+            out.push_back(std::to_string(s.set_flags));
+            out.emplace_back();
+        }
     }
 
     MapTileData tile_copy = tile;

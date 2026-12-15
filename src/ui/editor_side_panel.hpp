@@ -109,6 +109,7 @@ struct EditorSplineProps {
     int terrain_align = 0;
     std::int32_t prev_id = 0; // chain neighbours (display / click to select; never applied back)
     std::int32_t next_id = 0;
+    int set_count = 0;        // > 1: the spline is part of a "conjunto de spline" (left panel shows the switch)
 };
 
 struct EditorPathRuleProps {
@@ -497,6 +498,13 @@ struct EditorSidePanelImGuiState {
     bool xyz_gizmo = true;   // Vista: X/Y/Z move arrows on the selected .sco / .sli
     bool xyz_gizmo_local = false;
     bool spawn_end_on_mesh = false; // "End in mesh": spline end node -> ground height via delta H
+    bool end_align_grad = false;     // "Alinear gradientes" (with Apoyar final sobre 3D): grads / delta H follow the 3D below
+    bool conform_enabled = false;    // "Alinear spline a la de abajo" (also Alt while G)
+    bool conform_same_start = false; // ... at the road spline's own start (only the lateral offset is free)
+    bool conform_to_end = false;     // ... up to the road spline's end
+    bool conform_rotation = true;    // ... heading / radius from the road (off: free angle, heights only)
+    float conform_clearance_cm = 1.f;
+    bool spline_set_mode = true;     // "Conjunto de spline": the parts of a set are seen / edited as one spline
     bool ui_animations = true;      // Vista: window fade/slide, shadows, click ripples
     bool ui_sounds = true;          // Vista: soft click on controls / menus // arrows along the object / spline rotation (F8) instead of world X/Y/Z
     bool hint_visible = false;

@@ -831,7 +831,11 @@
                              edit_mode == EditMode::SplineFollow ||
                              grabbing || !fill_temp_ids.empty() || !node_starter_ids.empty())) {
                             auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
-                            if (edit_mode != EditMode::GrabHeight) end_in_mesh_apply(s);
+                            // laid on the road below by this G (Alt / "Alinear a la spline de abajo"): its parts
+                            // are worked out next frame (spline_sets_tick), no end-in-mesh on top of that
+                            const bool conformed = edit_mode == EditMode::Grab && conform_drag.sid == s.id;
+                            if (conformed) conform_commit_pending = s.id;
+                            else if (edit_mode != EditMode::GrabHeight) end_in_mesh_apply(s);
                             log::info("[chain_dbg] PLACE begin id=" + std::to_string(s.id) +
                                       " prev=" + std::to_string(s.prev_id) +
                                       " next=" + std::to_string(s.next_id) +

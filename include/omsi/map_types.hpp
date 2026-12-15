@@ -191,6 +191,19 @@ struct SplineInst {
     // 0 = off; 1..4 = terrain hole (both / start / end / no THs). Does not drape the spline mesh.
     std::uint8_t terrain_align = 0;
     std::vector<PathRuleEntry> path_rules;
+    // Feditor "conjunto de spline": several splines laid over a road (spline_conform) that the editor shows and
+    // edits as one. Written after the spline as [feditor_spline_set] (a keyword Omsi.exe skips). set_id 0 = none.
+    std::uint64_t set_id = 0;
+    std::int32_t set_index = 0, set_count = 0;
+    // the whole set as one spline: its start relative to THIS part's start (so tile shifts do not matter)
+    f4f23ma::f32 set_dx = 0.f, set_dy = 0.f, set_dz = 0.f;
+    f4f23ma::f32 set_heading = 0.f, set_length = 0.f, set_radius = 0.f;
+    f4f23ma::f32 set_clearance = 0.01f;
+    std::uint32_t set_flags = 0; // bit0 follow the road's rotation, bit1 same start, bit2 to the end
+    // editor only (not written): the part's shape when the set was laid (an edit of one part dissolves the set),
+    // and "part 0 is showing the whole set" (the other parts hidden)
+    std::uint64_t set_sig = 0;
+    bool set_collapsed = false;
 };
 
 // TMapKachel.objectsFromFile — "Object Nr. N" labels index this interleaved list.

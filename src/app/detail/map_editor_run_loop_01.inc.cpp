@@ -4,6 +4,29 @@
     // next frame's 3D picking, camera and click-to-select leave the mouse to the gizmo.
     bool xyz_gizmo_hot = false;
     while (!glfwWindowShouldClose(window)) {
+        {
+            // In the background (another program in front, or minimised) the editor hardly needs to draw: wait
+            // here instead of rendering flat out, so the GPU / CPU go almost idle. Any input or message for
+            // our windows wakes it at once. OMSI_NO_BG_THROTTLE=1 turns it off.
+            static const bool s_no_bg_throttle = [] {
+                const char* e = std::getenv("OMSI_NO_BG_THROTTLE");
+                return e && *e && *e != '0';
+            }();
+            if (!s_no_bg_throttle) {
+                const bool iconified = glfwGetWindowAttrib(window, GLFW_ICONIFIED) != 0;
+                bool ours = false;
+                if (const HWND fg = GetForegroundWindow()) {
+                    DWORD pid = 0;
+                    GetWindowThreadProcessId(fg, &pid);
+                    ours = pid == GetCurrentProcessId();
+                }
+                if (iconified || !ours) {
+                    // (driving / walking still ticks a little faster so the simulation does not stutter)
+                    const DWORD ms = iconified ? 200u : ((bus_drive_active || coop_walk_active) ? 33u : 100u);
+                    MsgWaitForMultipleObjects(0, nullptr, FALSE, ms, QS_ALLINPUT);
+                }
+            }
+        }
 
         if (pending_visual_texture_reload && renderer.chunk_count() > 64u) {
             auto _watch = main_watchdog.phase("visual_texture_reload");
@@ -35,6 +58,13 @@
             };
             trim_group(group_sel_obj, group_sel_obj_ids, edit_objects.size());
             trim_group(group_sel_spl, group_sel_spl_ids, edit_splines.size());
+        }
+        {
+            // "Alinear gradientes" rays, conform commit, "Conjunto de spline" (mod_spline_sets)
+            auto _watch_sets = main_watchdog.phase("spline_sets");
+            spline_sets_tick();
+            spline_sets_test_tick();
+            if (selected_spline >= static_cast<int>(edit_splines.size())) selected_spline = -1;
         }
         auto _watch_frame = main_watchdog.phase("frame.start_and_init");
         frame_profiler.begin_frame();

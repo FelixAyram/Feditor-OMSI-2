@@ -564,6 +564,7 @@
         p.terrain_align = static_cast<int>(s.terrain_align);
         p.prev_id = s.prev_id;
         p.next_id = s.next_id;
+        p.set_count = s.set_id != 0 ? s.set_count : 0;
         const auto end_s = spline::evaluate_spline(s, s.length);
         panel.show_spline(p);
         panel.set_selection_text("spl id=" + std::to_string(s.id) + " z=" +
@@ -597,6 +598,7 @@
         p.terrain_align = static_cast<int>(s.terrain_align);
         p.prev_id = s.prev_id;
         p.next_id = s.next_id;
+        p.set_count = s.set_id != 0 ? s.set_count : 0;
         panel.update_spline_live_values(p);
     };
     // Frame camera on selection — only Numpad `.` (KP_DECIMAL), not on pick.
@@ -2254,6 +2256,9 @@
         }
         return best;
     };
+    // "Conjunto de spline": while part 0 of a set stands for the whole set (selected, mode on) the .map keeps the
+    // real part 0, kept here by id (mod_spline_sets)
+    std::unordered_map<std::int32_t, map::SplineInst> spline_set_stash;
     auto sync_tile_lists_only = [&](map::MapTileData& tile) {
         const map::MapTileData before_sync = tile;
         const auto [rx, ry] = tile_rel(tile.grid_x, tile.grid_y);
@@ -2275,11 +2280,17 @@
             c.position.y = ly;
             tile.objects.push_back(std::move(c));
         }
-        for (const auto& s : edit_splines) {
+        for (const auto& s0 : edit_splines) {
+            const map::SplineInst* sp_src = &s0;
+            if (s0.set_collapsed) {
+                if (const auto st_it = spline_set_stash.find(s0.id); st_it != spline_set_stash.end()) sp_src = &st_it->second;
+            }
+            const auto& s = *sp_src;
             const float lx = s.position.x - rx;
             const float ly = s.position.y - ry;
             if (lx < -1.f || ly < -1.f || lx > size_m + 1.f || ly > size_m + 1.f) continue;
             auto c = s;
+            c.set_collapsed = false;
             c.position.x = lx;
             c.position.y = ly;
             tile.splines.push_back(std::move(c));

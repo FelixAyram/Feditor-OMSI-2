@@ -82,6 +82,7 @@ add_library(omsi_core
     src/input/omsi_view_input_bindings.cpp
     src/editor/editor_sli_bake.cpp
     src/editor/junction_gen.cpp
+    src/editor/spline_conform.cpp
     src/editor/editor_ground.cpp
     src/editor/editor_place_fx.cpp
     src/editor/terrain_polycut.cpp
@@ -351,6 +352,9 @@ endif()
 
 add_executable(junction_gen_test src/test/junction_gen_test.cpp)
 target_link_libraries(junction_gen_test PRIVATE omsi_core)
+
+add_executable(spline_conform_test src/test/spline_conform_test.cpp)
+target_link_libraries(spline_conform_test PRIVATE omsi_core)
 
 add_executable(bng_parse_test src/test/bng_parse_test.cpp)
 target_link_libraries(bng_parse_test PRIVATE omsi_core)

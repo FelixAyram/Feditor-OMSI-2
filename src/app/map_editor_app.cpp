@@ -76,6 +76,7 @@
 #include "ui/map_editor_imgui_panel.hpp"
 #include "ui/imgui_folder_picker.hpp"
 #include "omsi/junction_gen.hpp"
+#include "omsi/spline_conform.hpp"
 #include "ui/editor_shortcuts.hpp"
 #include "ui/launcher.hpp"
 #include "omsi/editor_map_workspace.hpp"

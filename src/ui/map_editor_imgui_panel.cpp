@@ -4404,17 +4404,56 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
                               "hasta el vecino en vez de dejar la union rota.\n"
                               "Usalo al arrastrar un nodo lejos de su posicion original."));
     }
+    if (tool == EditorTool::Spline && insp_header(i18n::tr_lit("Alinear spline a la de abajo"), kColGeom)) {
+        spawn_changed |= insp_switch(i18n::tr_lit("Alinear a la spline de abajo"), &st.conform_enabled);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::tr_lit("Al mover una spline con G sobre otra (o manteniendo Alt mientras la mueves),\n"
+                              "se adapta sola a la de abajo: altura, gradientes, delta H, peralte, radio y\n"
+                              "rotacion, teniendo en cuenta su desplazamiento lateral (radio +/- offset).\n"
+                              "Si una sola spline no alcanza, al soltar se subdivide en un conjunto."));
+        if (st.conform_enabled) {
+            ImGui::Indent(14.f);
+            spawn_changed |= insp_switch(i18n::tr_lit("Alinear al mismo inicio"), &st.conform_same_start);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Empieza donde empieza la spline de abajo: solo se mueve el eje X (lateral)."));
+            spawn_changed |= insp_switch(i18n::tr_lit("Alinear hasta el final"), &st.conform_to_end);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("El largo llega hasta el final de la spline de abajo."));
+            spawn_changed |= insp_switch(i18n::tr_lit("Alinear rotacion"), &st.conform_rotation);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Misma rotacion y radio que la de abajo. Desactivalo para rotarla libremente\n"
+                                  "(p. ej. un desvio de lineas): las alturas igual se adaptan."));
+            ImGui::TextUnformatted(i18n::tr_lit("Separacion (cm)"));
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::SliderFloat("##conform_clear", &st.conform_clearance_cm, 0.f, 20.f, "%.1f cm");
+            if (ImGui::IsItemDeactivatedAfterEdit()) spawn_changed = true;
+            ImGui::Unindent(14.f);
+        } else {
+            ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::disabled));
+            ImGui::TextWrapped("%s", i18n::tr_lit("Tambien funciona manteniendo Alt mientras mueves con G."));
+            ImGui::PopStyleColor();
+        }
+    }
     if (insp_header(i18n::tr_lit("Colocacion"), kColGeom)) {
-        spawn_changed |= insp_switch(i18n::tr_lit("Apoyar sobre mallas"), &st.spawn_on_meshes);
+        spawn_changed |= insp_switch(i18n::tr_lit("Apoyar inicio sobre 3D"), &st.spawn_on_meshes);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Spawn mesh: al colocar (N) el objeto/spline se apoya sobre otras mallas\n"
                               "(edificios, puentes) y no solo sobre el terreno.\n"
                               "Desactivalo para colocar siempre a la altura del terreno."));
-        spawn_changed |= insp_switch(i18n::tr_lit("Final al suelo (End in mesh)"), &st.spawn_end_on_mesh);
+        spawn_changed |= insp_switch(i18n::tr_lit("Apoyar final sobre 3D"), &st.spawn_end_on_mesh);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("End in mesh: al colocar o editar una spline, su nodo FINAL baja / sube solo a la\n"
-                              "altura del terreno (o de la malla si Spawn mesh esta activo) con delta H.\n"
+            ImGui::SetTooltip("%s", i18n::tr_lit("Al colocar o editar una spline, su nodo FINAL baja / sube solo a la altura\n"
+                              "de lo que haya debajo (terreno, objetos 3D u otras splines) con delta H.\n"
                               "El inicio queda donde esta."));
+        if (st.spawn_end_on_mesh) {
+            ImGui::Indent(14.f);
+            spawn_changed |= insp_switch(i18n::tr_lit("Alinear gradientes"), &st.end_align_grad);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Ademas del final, ajusta gradientes y delta H para que ninguna parte de la\n"
+                                  "spline atraviese lo que tiene debajo, con el cuerpo lo mas pegado posible\n"
+                                  "a esa superficie. Se calcula al soltar, sin congelar."));
+            ImGui::Unindent(14.f);
+        }
         if (tool == EditorTool::Object) {
             load_editor_docks(st);
             spawn_changed |= insp_switch(i18n::tr_lit("Colocar al azar"), &st.spawn_random);
@@ -4794,6 +4833,19 @@ void draw_tool_content(EditorSidePanel& panel, const EditorTool tool, const Edit
         if (ImGui::CollapsingHeader(i18n::tr_lit("Instancias##spl"))) {
             draw_instance_list(panel, panel.spline_instances(), true, selected_spline_index, last_spl_inst_sel,
                                omsi_root);
+        }
+        if (panel.imgui_spline_edit().valid && panel.imgui_spline_edit().set_count > 1) {
+            // "Conjunto de spline": only for splines that are part of a set (made by "alinear a la de abajo")
+            auto& st = panel.imgui_state();
+            if (insp_switch(i18n::tr_lit("Conjunto de spline"), &st.spline_set_mode)) {
+                EditorSidePanelState ev{};
+                ev.save_ui_settings = true;
+                fire(panel, ev);
+            }
+            ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::disabled));
+            ImGui::TextWrapped("%s", i18n::tr_lit("Mantiene subdivisiones de splines: varias splines, pero usted solo vera una unica spline para facilitar la edicion."));
+            ImGui::Text(i18n::tr_lit("Partes: %d"), panel.imgui_spline_edit().set_count);
+            ImGui::PopStyleColor();
         }
         draw_spline_props(panel, args);
         break;

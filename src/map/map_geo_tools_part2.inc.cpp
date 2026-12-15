@@ -520,6 +520,18 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
     else if (key == "xyz_gizmo") s.xyz_gizmo = parse_cfg_bool(val, s.xyz_gizmo);
     else if (key == "xyz_gizmo_local") s.xyz_gizmo_local = parse_cfg_bool(val, s.xyz_gizmo_local);
     else if (key == "end_in_mesh") s.spawn_end_on_mesh = parse_cfg_bool(val, s.spawn_end_on_mesh);
+    else if (key == "end_align_grad") s.end_align_grad = parse_cfg_bool(val, s.end_align_grad);
+    else if (key == "conform_enabled") s.conform_enabled = parse_cfg_bool(val, s.conform_enabled);
+    else if (key == "conform_same_start") s.conform_same_start = parse_cfg_bool(val, s.conform_same_start);
+    else if (key == "conform_to_end") s.conform_to_end = parse_cfg_bool(val, s.conform_to_end);
+    else if (key == "conform_rotation") s.conform_rotation = parse_cfg_bool(val, s.conform_rotation);
+    else if (key == "spline_set_mode") s.spline_set_mode = parse_cfg_bool(val, s.spline_set_mode);
+    else if (key == "conform_clearance_cm") {
+        try {
+            s.conform_clearance_cm = (std::clamp)(std::stof(std::string(val)), 0.f, 50.f);
+        } catch (...) {
+        }
+    }
     else if (key == "ui_animations") s.ui_animations = parse_cfg_bool(val, s.ui_animations);
     else if (key == "ui_sounds") s.ui_sounds = parse_cfg_bool(val, s.ui_sounds);
     else if (key == "union_ball_pct") {
@@ -705,6 +717,13 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "xyz_gizmo=" << (ui.xyz_gizmo ? "1" : "0") << "\r\n";
     out << "xyz_gizmo_local=" << (ui.xyz_gizmo_local ? "1" : "0") << "\r\n";
     out << "end_in_mesh=" << (ui.spawn_end_on_mesh ? "1" : "0") << "\r\n";
+    out << "end_align_grad=" << (ui.end_align_grad ? "1" : "0") << "\r\n";
+    out << "conform_enabled=" << (ui.conform_enabled ? "1" : "0") << "\r\n";
+    out << "conform_same_start=" << (ui.conform_same_start ? "1" : "0") << "\r\n";
+    out << "conform_to_end=" << (ui.conform_to_end ? "1" : "0") << "\r\n";
+    out << "conform_rotation=" << (ui.conform_rotation ? "1" : "0") << "\r\n";
+    out << "spline_set_mode=" << (ui.spline_set_mode ? "1" : "0") << "\r\n";
+    out << "conform_clearance_cm=" << ui.conform_clearance_cm << "\r\n";
     out << "ui_animations=" << (ui.ui_animations ? "1" : "0") << "\r\n";
     out << "ui_sounds=" << (ui.ui_sounds ? "1" : "0") << "\r\n";
     out << "union_ball_pct=" << ui.union_ball_screen_pct << "\r\n";

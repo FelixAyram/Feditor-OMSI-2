@@ -2473,7 +2473,16 @@
                                     }
                                 }
                             }
+                        } else if ((panel.imgui_state().conform_enabled || (GetAsyncKeyState(VK_MENU) & 0x8000) != 0) &&
+                                   conform_drag_apply(s, mx, my, fw, fh, hit->x, hit->y)) {
+                            // "Alinear a la spline de abajo" (Alt held, or the inspector switch): laid on the road
+                            // under the cursor - heading, radius, heights, gradients, delta H, cant
+                            set_spline_chunk_offset(s.id, 0.f, 0.f, 0.f);
+                            set_path_rails_offset(s.id, false, s.position.x - grab_mesh_ox,
+                                                  s.position.y - grab_mesh_oy);
+                            remesh_spline_one(s, true, false);
                         } else {
+                            if (conform_drag.sid == s.id) conform_drag.sid = 0; // (Alt let go: a plain move again)
                             apply_spline_follow_xy(s, hit->x, hit->y);
                             set_spline_chunk_offset(s.id, s.position.x - grab_mesh_ox,
                                                     s.position.y - grab_mesh_oy);

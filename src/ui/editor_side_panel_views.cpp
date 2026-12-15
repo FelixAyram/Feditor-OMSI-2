@@ -323,6 +323,13 @@ void EditorSidePanel::apply_ui_settings(const map::EditorUiSettings& ui) {
     imgui_state_.xyz_gizmo = ui.xyz_gizmo;
     imgui_state_.xyz_gizmo_local = ui.xyz_gizmo_local;
     imgui_state_.spawn_end_on_mesh = ui.spawn_end_on_mesh;
+    imgui_state_.end_align_grad = ui.end_align_grad;
+    imgui_state_.conform_enabled = ui.conform_enabled;
+    imgui_state_.conform_same_start = ui.conform_same_start;
+    imgui_state_.conform_to_end = ui.conform_to_end;
+    imgui_state_.conform_rotation = ui.conform_rotation;
+    imgui_state_.conform_clearance_cm = ui.conform_clearance_cm;
+    imgui_state_.spline_set_mode = ui.spline_set_mode;
     imgui_state_.ui_animations = ui.ui_animations;
     imgui_state_.ui_sounds = ui.ui_sounds;
     i18n::set_language(ui.language == 1 ? i18n::Lang::En : i18n::Lang::Es);
@@ -466,6 +473,13 @@ void EditorSidePanel::collect_ui_settings(map::EditorUiSettings& out) const {
         out.xyz_gizmo = imgui_state_.xyz_gizmo;
         out.xyz_gizmo_local = imgui_state_.xyz_gizmo_local;
         out.spawn_end_on_mesh = imgui_state_.spawn_end_on_mesh;
+        out.end_align_grad = imgui_state_.end_align_grad;
+        out.conform_enabled = imgui_state_.conform_enabled;
+        out.conform_same_start = imgui_state_.conform_same_start;
+        out.conform_to_end = imgui_state_.conform_to_end;
+        out.conform_rotation = imgui_state_.conform_rotation;
+        out.conform_clearance_cm = imgui_state_.conform_clearance_cm;
+        out.spline_set_mode = imgui_state_.spline_set_mode;
         out.ui_animations = imgui_state_.ui_animations;
         out.ui_sounds = imgui_state_.ui_sounds;
         out.language = i18n::language() == i18n::Lang::En ? 1 : 0;
