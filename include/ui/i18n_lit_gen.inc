@@ -2827,5 +2827,7 @@
 {"Flechas en los carriles", "Flechas en los carriles", "Lane arrows"},
 {"Flechas pintadas en cada carril que entra (sus giros), sobre la calle antes de la boca.", "Flechas pintadas en cada carril que entra (sus giros), sobre la calle antes de la boca.", "Painted arrows on every lane coming in (its turns), on the road before the mouth."},
 {"Cuadro amarillo", "Cuadro amarillo", "Yellow box"},
+{"Cordón amarillo en isletas", "Cordón amarillo en isletas", "Yellow kerbs on islands"},
+{"El cordón de las placetas y de las puntas de los bulevares pintado de amarillo (prohibido detenerse), como en Buenos Aires.", "El cordón de las placetas y de las puntas de los bulevares pintado de amarillo (prohibido detenerse), como en Buenos Aires.", "The kerbs of the islands and of the median ends painted yellow (no stopping), as in Buenos Aires."},
 {"Cuadrícula amarilla en el medio del cruce: no detenerse ahí (no bloquear el cruce).", "Cuadrícula amarilla en el medio del cruce: no detenerse ahí (no bloquear el cruce).", "Yellow criss-cross in the middle of the junction: do not stop there (keep the junction clear)."},
 {"Ciclovía: en \"Carriles y vehículos...\" elegí el path y marcá \"Ciclovía\".", "Ciclovía: en \"Carriles y vehículos...\" elegí el path y marcá \"Ciclovía\".", "Bike lane: in \"Lanes and vehicles...\" pick the path and tick \"Bike lane\"."},

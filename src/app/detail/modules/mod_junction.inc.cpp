@@ -1829,6 +1829,9 @@
             marks_changed |= ImGui::Checkbox(i18n::tr_lit("Cuadro amarillo"), &p.yellow_box);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", i18n::tr_lit("Cuadrícula amarilla en el medio del cruce: no detenerse ahí (no bloquear el cruce)."));
+            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Cordón amarillo en isletas"), &p.yellow_kerbs);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("El cordón de las placetas y de las puntas de los bulevares pintado de amarillo (prohibido detenerse), como en Buenos Aires."));
             ImGui::TextDisabled("%s", i18n::tr_lit("Ciclovía: en \"Carriles y vehículos...\" elegí el path y marcá \"Ciclovía\"."));
         }
         if (marks_changed && junc.have) junc_generate(false, true);

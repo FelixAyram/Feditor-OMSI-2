@@ -103,6 +103,7 @@ struct JunctionParams {
     bool raised_crossings = false; // the zebras on a table at the kerb's height, a ramp either side (a speed table)
     bool lane_arrows = false;   // painted arrows on each lane coming in (its moves), on the road before the mouth
     bool yellow_box = false;    // a yellow criss-cross box over the middle (do not block the crossing)
+    bool yellow_kerbs = false;  // the kerbs round islands and median ends painted yellow (no stopping there)
 };
 
 struct JunctionPath {
