@@ -2057,6 +2057,63 @@ fill_temp_ids.clear();
                 editor_log::event("VIEW_ONLY_BLOCK", "N place");
             } else if (n_now && !n_was && sco_path_edit.active && edit_mode == EditMode::None) {
                 sco_start_new_path();
+            } else if (n_now && !n_was && edit_mode == EditMode::NewScoFollow && panel.imgui_state().spawn_random &&
+                       ev.tool == ui::EditorTool::Object && selected_object >= 0 &&
+                       static_cast<std::size_t>(selected_object) < edit_objects.size()) {
+                // N again before placing: another .sco at random in the same slot (on its spline, or under the
+                // mouse) - press until one fits, then LMB
+                ui::load_editor_docks(panel.imgui_state());
+                const auto rp = panel.pick_spawn_random_sco_path();
+                if (rp.empty()) {
+                    panel.set_status(omsi::ui::i18n::tr_lit("Generar al azar: sin .sco (catálogo / favoritos / carpeta)"));
+                } else {
+                    auto& o = edit_objects[static_cast<std::size_t>(selected_object)];
+                    const std::int32_t oid = o.id;
+                    for (auto& sp : scene_places) {
+                        if (sp.object_id != oid || !sp.alive) continue;
+                        sp.alive = false;
+                        renderer.set_chunk_visible(sp.chunk, false);
+                    }
+                    o.sco_path = rp;
+                    o.obj_type = 0;
+                    o.tree_texture.clear();
+                    o.strings.clear();
+                    o.string_line_count = 0;
+                    fill_sco_map_extras(o);
+                    std::vector<std::string> lines;
+                    if (o.obj_type == 4) {
+                        auto f3 = [](float v) {
+                            char buf[32];
+                            std::snprintf(buf, sizeof(buf), "%.3f", v);
+                            return std::string(buf);
+                        };
+                        lines = {o.tree_texture, f3(o.tree_height), f3(o.tree_aspect)};
+                    }
+                    lines.insert(lines.end(), o.strings.begin(), o.strings.end());
+                    o.strings = lines;
+                    o.string_line_count = static_cast<std::int32_t>(lines.size());
+                    for (auto& to : transient_objects)
+                        if (to.id == oid) to = o;
+                    spawn_editor_object_gpu(o);
+                    const auto sa = spline_attach_obj_to_entry.find(oid);
+                    if (sa != spline_attach_obj_to_entry.end() && sa->second < edit_spline_attachments.size()) {
+                        auto& ent = edit_spline_attachments[sa->second];
+                        ent.att.sco_path = rp;
+                        ent.att.object_text_lines = lines;
+                        ent.att.object_text_line_count = static_cast<std::int32_t>(lines.size());
+                        update_spline_attachment_entry_poses(sa->second);
+                        sync_spline_attach_gpu(edit_objects[static_cast<std::size_t>(selected_object)]);
+                    } else {
+                        apply_sco_follow_xy(o, new_sco_draft.position.x, new_sco_draft.position.y);
+                    }
+                    scenery_scripts.sync(edit_objects, cfg.omsi_root);
+                    new_sco_draft = edit_objects[static_cast<std::size_t>(selected_object)];
+                    sticky_sco_path = rp;
+                    refresh_editor_lists();
+                    panel.set_status(omsi::ui::i18n::tr_lit("N otra vez: ") + rp.filename().string() +
+                                     omsi::ui::i18n::tr_lit(" (N = otro al azar, LMB = fijar, Esc = cancelar)"));
+                    log::info("editor N reroll id=" + std::to_string(oid) + " -> " + rp.filename().string());
+                }
             } else if (n_now && !n_was && edit_mode == EditMode::None) {
                 const bool spline_tool = ev.tool == ui::EditorTool::Spline;
                 const bool object_tool = ev.tool == ui::EditorTool::Object;

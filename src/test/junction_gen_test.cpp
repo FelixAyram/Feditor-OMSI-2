@@ -393,6 +393,21 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
         }
         if (laps) bad += laps;
     }
+    if (r.ring_radius_used > 0.f) {
+        // a roundabout: no sidewalk over the ring (it was laid over the whole roundabout on small rings)
+        int over = 0;
+        for (const auto& t : r.mesh.triangles) {
+            if (t.material != 1) continue;
+            const auto& a = r.mesh.vertices[t.i0];
+            const auto& b = r.mesh.vertices[t.i1];
+            const auto& c = r.mesh.vertices[t.i2];
+            const float mx = (a.position[0] + b.position[0] + c.position[0]) / 3.f;
+            const float my = (a.position[1] + b.position[1] + c.position[1]) / 3.f;
+            if (std::sqrt(mx * mx + my * my) < r.ring_radius_used - 0.5f) ++over;
+        }
+        std::printf("  sidewalk triangles inside the ring: %d  %s\n", over, over ? "BAD" : "OK");
+        if (over) ++bad;
+    }
     {
         // top-view dump for a plot: triangles (material, 3 x/y) and path polylines
         std::filesystem::create_directories(out_dir);
@@ -927,6 +942,50 @@ int main(int argc, char** argv) {
                 cp.corner_radius = 8.f;
                 if (s.size() == 4) fails += check("solano4", s, root, cp, out);
             }
+        }
+    }
+    // the user's map: Buenos Aires, tile -10652/-6721, five one-way roads (11391 11393 11395 11397 10066)
+    {
+        const auto tile = root / "maps" / "Buenos Aires" / "tile_-10652_-6721.map";
+        if (std::filesystem::exists(tile)) {
+            if (const auto td = map::load_map_tile(tile, root)) {
+                std::vector<map::SplineInst> s;
+                for (const auto& sp : td->splines)
+                    if (sp.id == 11391 || sp.id == 11393 || sp.id == 11395 || sp.id == 11397 || sp.id == 10066) s.push_back(sp);
+                std::printf("baires splines %zu\n", s.size());
+                for (const auto& sp : s)
+                    std::printf("  spline %d at (%.2f %.2f %.2f) hdg %.1f len %.2f r %.2f skew %.2f/%.2f mirror %d %s\n", sp.id,
+                                sp.position.x, sp.position.y, sp.position.z, sp.heading_deg, sp.length, sp.radius, sp.skew_start,
+                                sp.skew_end, sp.mirror ? 1 : 0, sp.sli_path.filename().string().c_str());
+                editor::JunctionParams cp = prm;
+                cp.crossings = true;
+                cp.corner_radius = 8.f;
+                if (s.size() == 5) fails += check("baires5", s, root, cp, out);
+                // the same roads as a roundabout: the sidewalk round the outside, never over the ring
+                editor::JunctionParams rp = cp;
+                rp.kind = 1;
+                rp.ring_radius = 14.f;
+                if (s.size() == 5) fails += check("baires5_ring", s, root, rp, out);
+                // Buenos Aires streets (5 m sidewalks) round a small ring, one each way
+                const auto cl8 = root / "Splines" / "Buenos Aires - Splines" / "Avenidas" / "Cl_8m_1C_Normal_1W.sli";
+                const auto cl11 = root / "Splines" / "Buenos Aires - Splines" / "Avenidas" / "Cl_11m_1W_v2.sli";
+                if (std::filesystem::exists(cl8) && std::filesystem::exists(cl11)) {
+                    for (const float rr : {6.f, 10.f, 16.f}) {
+                        std::vector<map::SplineInst> q;
+                        q.push_back(road(cl11, 22.f, 0.f, 90.f, 40.f, false, 501));
+                        q.push_back(road(cl8, 0.f, 22.f, 0.f, 40.f, true, 502));
+                        q.push_back(road(cl11, -62.f, 0.f, 90.f, 40.f, false, 503));
+                        q.push_back(road(cl8, 0.f, -22.f, 180.f, 40.f, false, 504));
+                        editor::JunctionParams qp = rp;
+                        qp.ring_radius = rr;
+                        fails += check(("baires_ring" + std::to_string(static_cast<int>(rr))).c_str(), q, root, qp, out);
+                    }
+                }
+            }
+        }
+        if (std::getenv("JBAIRES")) {
+            std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
+            return fails ? 1 : 0;
         }
     }
     // on a hill: a smooth ramp, paths on it

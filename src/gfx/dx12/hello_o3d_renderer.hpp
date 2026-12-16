@@ -167,7 +167,8 @@ public:
     bool append_textured_mesh(const omsi::o3d::Vertex* vertices, std::uint32_t vertex_count,
                               const std::uint32_t* indices, std::uint32_t index_count,
                               const std::filesystem::path& texture_path, std::uint8_t alpha_mode = 0,
-                              int text_texture_index = -1, const float* solid_rgba = nullptr);
+                              int text_texture_index = -1, const float* solid_rgba = nullptr,
+                              const float* emissive_rgb = nullptr);
     // Several materials / index ranges sharing one VB+IB (stream spline upload).
     bool append_textured_mesh_merged(const omsi::o3d::Vertex* vertices, std::uint32_t vertex_count,
                                      const std::uint32_t* indices, std::uint32_t index_count,

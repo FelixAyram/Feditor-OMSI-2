@@ -1397,9 +1397,10 @@
             const std::uint8_t amode = bind.alpha_mode;
             const float* solid =
                 (tex.empty() && part.has_diffuse) ? part.diffuse_rgba : nullptr;
+            const bool x_emis = part.emissive_rgb[0] > 0.f || part.emissive_rgb[1] > 0.f || part.emissive_rgb[2] > 0.f;
             const std::string xkey = o3d_path_key(mesh_ref.mesh_file) + "|" + std::to_string(pi) + "|" +
                                      o3d_path_key(tex) + "|" + std::to_string(static_cast<int>(amode)) +
-                                     (solid ? "|d" : "") +
+                                     (solid ? "|d" : "") + (x_emis ? "|e" : "") +
                                      (sco.render_priority == sco::ScoRenderPriority::Presurface ? "|pre" : "");
             std::optional<std::size_t> chunk_opt;
             if (tt_idx < 0) {
@@ -1411,7 +1412,7 @@
                                                    static_cast<std::uint32_t>(part.vertices.size()),
                                                    part.indices.data(),
                                                    static_cast<std::uint32_t>(part.indices.size()), tex, amode,
-                                                   tt_idx, solid))
+                                                   tt_idx, solid, x_emis ? part.emissive_rgb : nullptr))
                     continue;
                 const std::size_t chunk = renderer.chunk_count() - 1;
                 if (tt_idx < 0) remember_gpu_proto(x_gpu_proto, xkey, chunk);

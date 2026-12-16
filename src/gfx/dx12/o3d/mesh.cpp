@@ -1719,7 +1719,8 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
 bool HelloO3dRenderer::append_textured_mesh(const omsi::o3d::Vertex* vertices, std::uint32_t vertex_count,
                                             const std::uint32_t* indices, std::uint32_t index_count,
                                             const std::filesystem::path& texture_path, std::uint8_t alpha_mode,
-                                            int text_texture_index, const float* solid_rgba) {
+                                            int text_texture_index, const float* solid_rgba,
+                                            const float* emissive_rgb) {
     if (impl_) scene_dirty(*impl_, "append_textured_mesh");
     if (!impl_ || !vertices || !indices || vertex_count == 0 || index_count == 0) return false;
     auto& d = *impl_;
@@ -1759,6 +1760,14 @@ bool HelloO3dRenderer::append_textured_mesh(const omsi::o3d::Vertex* vertices, s
     batch.index_start = 0;
     batch.index_count = index_count;
     bind_proc_texture(chunk, batch, texture_path, alpha_mode, text_texture_index, solid_rgba);
+    if (emissive_rgb) { // (a .x Material's emissiveColor, packed as the .o3d path does)
+        auto q = [](float v) {
+            if (!(v > 0.f)) return 0u;
+            return static_cast<unsigned>((std::min)(v, 1.f) * 255.f + 0.5f);
+        };
+        const unsigned packed = q(emissive_rgb[0]) | (q(emissive_rgb[1]) << 8) | (q(emissive_rgb[2]) << 16);
+        if (packed != 0u) batch.emissive_packed = static_cast<float>(packed);
+    }
     push_proc_draw_batch(chunk, batch);
     const bool lod_cap = chunk.lod_capable;
     d.mesh_chunks.push_back(std::move(chunk));

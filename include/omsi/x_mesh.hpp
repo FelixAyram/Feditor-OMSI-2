@@ -18,6 +18,8 @@ struct XMesh {
     // MeshMaterialList Material diffuse RGBA (OMSI/D3DX uses this when TextureFilename is absent).
     float diffuse_rgba[4] = {1.f, 1.f, 1.f, 1.f};
     bool has_diffuse = false;
+    // Material emissiveColor: D3D9 adds it to the lit colour (traffic-light lenses: 1 1 1 - always lit)
+    float emissive_rgb[3] = {0.f, 0.f, 0.f};
 };
 
 // All top-level Mesh blocks in one .x (StreetSign: casco + placa; wartehaus: 3 parts).

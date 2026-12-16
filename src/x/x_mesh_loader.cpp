@@ -325,7 +325,22 @@ struct XMaterialList {
     std::vector<std::uint32_t> face_material; // per .x face
     std::vector<std::string> textures;        // per material ("" = untextured)
     std::vector<std::array<float, 4>> diffuse; // Material faceColor RGBA
+    std::vector<std::array<float, 3>> emissive; // Material emissiveColor RGB
 };
+
+// Material { faceColor r;g;b;a;; power; specular r;g;b;; emissive r;g;b;; ... }: the emissive colour
+bool emissive_in_block(const std::string& s, std::size_t open, std::size_t close, float out[3]) {
+    std::size_t i = open + 1;
+    float v[11];
+    for (int k = 0; k < 11; ++k) {
+        skip_separators(s, i);
+        if (i >= close || !parse_number(s, i, v[k])) return false;
+    }
+    out[0] = v[8];
+    out[1] = v[9];
+    out[2] = v[10];
+    return true;
+}
 
 bool diffuse_in_block(const std::string& s, std::size_t open, std::size_t close, float out[4]) {
     std::size_t i = open + 1;
@@ -367,6 +382,31 @@ bool diffuse_of_named_material(const std::string& s, const std::string& name, fl
     return false;
 }
 
+bool emissive_of_named_material(const std::string& s, const std::string& name, float out[3]) {
+    std::size_t pos = 0;
+    while (pos < s.size()) {
+        const auto p = s.find("Material", pos);
+        if (p == std::string::npos) return false;
+        std::size_t j = p + 8;
+        if (j < s.size() && std::isspace(static_cast<unsigned char>(s[j]))) {
+            skip_ws(s, j);
+            std::size_t k = j;
+            while (k < s.size() && (std::isalnum(static_cast<unsigned char>(s[k])) || s[k] == '_' || s[k] == '-' ||
+                                    s[k] == '.'))
+                ++k;
+            if (s.compare(j, k - j, name) == 0) {
+                skip_ws(s, k);
+                if (k < s.size() && s[k] == '{') {
+                    const auto close = find_block_end(s, k);
+                    if (close != std::string::npos) return emissive_in_block(s, k, close, out);
+                }
+            }
+        }
+        pos = p + 8;
+    }
+    return false;
+}
+
 // D3DXLoadMeshFromX semantics (OMSI draws one DrawSubset per material): face → material index.
 std::optional<XMaterialList> parse_material_list(const std::string& s, std::size_t mesh_brace, std::size_t mesh_end) {
     const auto mb = find_named_block(s, "MeshMaterialList", mesh_brace, mesh_end);
@@ -385,6 +425,7 @@ std::optional<XMaterialList> parse_material_list(const std::string& s, std::size
     }
     out.textures.resize(n_mats);
     out.diffuse.assign(n_mats, {1.f, 1.f, 1.f, 1.f});
+    out.emissive.assign(n_mats, {0.f, 0.f, 0.f});
     for (std::uint32_t m = 0; m < n_mats && i < mclose; ++m) {
         skip_separators(s, i);
         if (i >= mclose) break;
@@ -399,6 +440,8 @@ std::optional<XMaterialList> parse_material_list(const std::string& s, std::size
             float d[4] = {1.f, 1.f, 1.f, 1.f};
             if (diffuse_of_named_material(s, name, d))
                 out.diffuse[m] = {d[0], d[1], d[2], d[3]};
+            float e[3] = {0.f, 0.f, 0.f};
+            if (emissive_of_named_material(s, name, e)) out.emissive[m] = {e[0], e[1], e[2]};
             i = close + 1;
             continue;
         }
@@ -409,6 +452,8 @@ std::optional<XMaterialList> parse_material_list(const std::string& s, std::size
         out.textures[m] = texture_in_block(s, mat, close);
         float d[4] = {1.f, 1.f, 1.f, 1.f};
         if (diffuse_in_block(s, mat, close, d)) out.diffuse[m] = {d[0], d[1], d[2], d[3]};
+        float e[3] = {0.f, 0.f, 0.f};
+        if (emissive_in_block(s, mat, close, e)) out.emissive[m] = {e[0], e[1], e[2]};
         i = close + 1;
     }
     return out;
@@ -559,6 +604,8 @@ std::optional<XFile> load_x_file_uncached(const std::filesystem::path& path) {
                 subs[m].diffuse_rgba[3] = mats->diffuse[m][3];
                 subs[m].has_diffuse = true;
             }
+            if (m < mats->emissive.size())
+                for (int c = 0; c < 3; ++c) subs[m].emissive_rgb[c] = mats->emissive[m][static_cast<std::size_t>(c)];
             file.parts.push_back(std::move(subs[m]));
         }
     }

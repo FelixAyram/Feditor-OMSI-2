@@ -192,7 +192,10 @@ Corner corner_fillet(V2 Pa, V2 dA, V2 Pb, V2 dB, float R_user, bool curve_fallba
 // Pa -> Pb along two edge lines that meet in a sharp corner (no curve): the outer edge of a sidewalk or a
 // pedestrian walk round a corner too tight for a fillet. When the corner point lies over one of the roads
 // (beyond its mouth), the other edge stops at that mouth's line.
-std::vector<V2> corner_sharp(V2 Pa, V2 dA, V2 Pb, V2 dB) {
+// With an apex (the kerb's own corner) and a reach, a miter limit: two roads at a sharp angle put the meeting
+// point of the outer edges far out (a long thin wedge of sidewalk between them); past `reach` beyond the apex the
+// corner is cut square across instead.
+std::vector<V2> corner_sharp_raw(V2 Pa, V2 dA, V2 Pb, V2 dB) {
     const float cr = cross(dA, dB);
     if (std::fabs(cr) < 1e-4f) return {Pa, Pb};
     const V2 D = Pb - Pa;
@@ -218,6 +221,32 @@ std::vector<V2> corner_sharp(V2 Pa, V2 dA, V2 Pb, V2 dB) {
     return {Pa, Pb};
 }
 
+// With an apex (the kerb's own corner) and a reach, a miter limit: two roads at a sharp angle put the meeting
+// point of the outer edges far out (a long thin wedge of sidewalk between them); past `reach` beyond the apex the
+// corner is cut square across instead.
+std::vector<V2> corner_sharp(V2 Pa, V2 dA, V2 Pb, V2 dB, const V2* apex = nullptr, float reach = 0.f) {
+    auto pl = corner_sharp_raw(Pa, dA, Pb, dB);
+    if (!apex || reach <= 0.f || pl.size() != 3) return pl;
+    const V2 M = pl[1];
+    if (vlen(M - *apex) <= reach * 1.6f) return pl;
+    const V2 nrm = unit(M - *apex);
+    const float lim = (std::max)(reach, (std::max)(dot(Pa - *apex, nrm), dot(Pb - *apex, nrm)));
+    // where P -> M crosses the cut line (P itself when it is already beyond it)
+    auto cut = [&](V2 P) {
+        const float dp = dot(P - *apex, nrm), dm = dot(M - *apex, nrm);
+        if (dm - dp < 1e-4f) return P;
+        const float f = std::clamp((lim - dp) / (dm - dp), 0.f, 1.f);
+        return P + (M - P) * f;
+    };
+    const V2 ca = cut(Pa), cb = cut(Pb);
+    std::vector<V2> out{Pa};
+    if (vlen(ca - Pa) > 0.05f) out.push_back(ca);
+    if (vlen(cb - ca) > 0.05f) out.push_back(cb);
+    if (vlen(Pb - out.back()) > 0.05f) out.push_back(Pb);
+    if (out.size() < 2) out.push_back(Pb);
+    return out;
+}
+
 V2 bezier(V2 a, V2 k, V2 b, float t) {
     const float s = 1.f - t;
     return a * (s * s) + k * (2.f * s * t) + b * (t * t);
@@ -240,6 +269,19 @@ Corner corner_ring(V2 Pa, V2 dA, V2 Pb, V2 dB, V2 C, float Ro, float flare) {
     const V2 Ia = hit(Pa, dA, ta), Ib = hit(Pb, dB, tb);
     const float th_a = ang_of(Ia - C), th_b = ang_of(Ib - C);
     const float span = wrap_2pi(th_b - th_a);
+    // a small ring between wide streets: A's and B's edges cross before either reaches the ring, so the ring has
+    // no kerb of its own between them (walking it anticlockwise from Ia to Ib went nearly all the way round, and
+    // the sidewalk was laid over the whole roundabout). The two edges meet in an ordinary corner instead.
+    {
+        const float cr = cross(dA, dB);
+        bool edges_meet_first = false;
+        if (std::fabs(cr) > 1e-4f) {
+            const V2 D = Pb - Pa;
+            const float tA = -cross(D, dB) / cr, tB = -cross(D, dA) / cr; // X = Pa - dA tA = Pb - dB tB
+            edges_meet_first = tA > 0.05f && tB > 0.05f && (tA <= ta + 0.05f || tB <= tb + 0.05f);
+        }
+        if (edges_meet_first || span > 1.5f * kPi) return corner_fillet(Pa, dA, Pb, dB, (std::max)(0.5f, flare));
+    }
     const float fa = (std::min)(flare, ta), fb = (std::min)(flare, tb);
     const float ga = (std::min)(flare / Ro, span * 0.4f), gb = (std::min)(flare / Ro, span * 0.4f);
     const V2 Sa = Pa - dA * (ta - fa), Sb = Pb - dB * (tb - fb);
@@ -315,6 +357,28 @@ std::vector<V2> offset_right(const std::vector<V2>& pl, float wA, float wB) {
     }
     for (std::size_t j = 1; j < m; ++j)
         if (dot(out[j] - out[j - 1], pl[j] - pl[j - 1]) < 0.f) out[j] = out[j - 1];
+    // an offset wider than the kerb's bend (a small roundabout's flares, two arms close together) folds back over
+    // itself: the strip then swept over the ring and the island. Every loop collapses to the point where the edge
+    // crosses itself (the farthest crossing first), so the outer edge never doubles back over the carriageway.
+    auto hit = [](V2 p0, V2 p1, V2 q0, V2 q1, V2& X) {
+        const V2 r = p1 - p0, s = q1 - q0;
+        const float den = cross(r, s);
+        if (std::fabs(den) < 1e-7f) return false;
+        const float t = cross(q0 - p0, s) / den, u = cross(q0 - p0, r) / den;
+        if (t < 0.f || t > 1.f || u < 0.f || u > 1.f) return false;
+        X = p0 + r * t;
+        return true;
+    };
+    for (std::size_t i = 0; i + 2 < m; ++i) {
+        for (std::size_t j = m - 2; j > i + 1; --j) {
+            V2 X{};
+            if (vlen(out[i + 1] - out[i]) < 1e-5f || vlen(out[j + 1] - out[j]) < 1e-5f) continue;
+            if (!hit(out[i], out[i + 1], out[j], out[j + 1], X)) continue;
+            for (std::size_t k = i + 1; k <= j; ++k) out[k] = X;
+            i = j - 1;
+            break;
+        }
+    }
     return out;
 }
 
@@ -1581,7 +1645,8 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
                 // the two road edges meet (almost) in a point and one side has no sidewalk: the other's sidewalk
                 // runs on until it meets the bare road edge, a clean wedge instead of a fan round the point
                 kp = resample(polyline_of(kc), 32);
-                op = resample(corner_sharp(Pa_o, A.d, Pb_o, B.d), 32);
+                const V2 apex = kp[kp.size() / 2];
+                op = resample(corner_sharp(Pa_o, A.d, Pb_o, B.d, &apex, 1.25f * (std::max)(wA, wB)), 32);
             } else if (ring || !kc.fillet || taper) {
                 // round a roundabout / a free curve / narrowing to nothing: the outer edge is the kerb line moved out by the sidewalk's width
                 kp = resample(polyline_of(kc), 64);
@@ -1590,13 +1655,25 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
                 op.back() = Pb_o;
             } else {
                 const Corner oc = corner_fillet(Pa_o, A.d, Pb_o, B.d, (std::max)(0.5f, kc.radius - wavg), false);
-                if (oc.fillet) {
+                // roads at a sharp angle: the outer fillet sits far beyond the kerb (a long thin wedge of
+                // sidewalk between the two roads); cut it square at a little more than the sidewalk's width
+                bool spike = false;
+                if (oc.fillet && !kc.c.empty() && !oc.c.empty()) {
+                    const V2 km = kc.c[kc.c.size() / 2], om = oc.c[oc.c.size() / 2];
+                    spike = vlen(om - km) > 1.6f * 1.25f * (std::max)(wA, wB);
+                }
+                if (spike) {
+                    kp = resample(polyline_of(kc), 32);
+                    const V2 apex = kc.c[kc.c.size() / 2];
+                    op = resample(corner_sharp(Pa_o, A.d, Pb_o, B.d, &apex, 1.25f * (std::max)(wA, wB)), 32);
+                } else if (oc.fillet) {
                     kp = corner_points(kc, 3, 24, 3);
                     op = corner_points(oc, 3, 24, 3);
                 } else {
                     // a corner too tight for the sidewalk's own fillet: a sharp outer corner, both edges walked evenly
                     kp = resample(polyline_of(kc), 32);
-                    op = resample(corner_sharp(Pa_o, A.d, Pb_o, B.d), 32);
+                    const V2 apex = kp[kp.size() / 2];
+                    op = resample(corner_sharp(Pa_o, A.d, Pb_o, B.d, &apex, 1.25f * (std::max)(wA, wB)), 32);
                 }
             }
             const std::size_t m = (std::min)(kp.size(), op.size());
@@ -2455,7 +2532,16 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
                 pl = offset_right(resample(polyline_of(kc), 64), offA, offB); // parallel to the kerb
             } else {
                 const Corner pc = corner_fillet(Qa, A.d, Qb, B.d, (std::max)(1.f, kc.radius - off), false);
-                pl = pc.fillet ? polyline_of(pc) : corner_sharp(Qa, A.d, Qb, B.d);
+                bool spike = false;
+                if (pc.fillet && !kc.c.empty() && !pc.c.empty())
+                    spike = vlen(pc.c[pc.c.size() / 2] - kc.c[kc.c.size() / 2]) > 1.6f * (std::max)(0.6f, 1.25f * off);
+                if (pc.fillet && !spike) {
+                    pl = polyline_of(pc);
+                } else {
+                    const auto kpl = polyline_of(kc);
+                    const V2 apex = kpl[kpl.size() / 2];
+                    pl = corner_sharp(Qa, A.d, Qb, B.d, &apex, (std::max)(0.6f, 1.25f * off));
+                }
             }
             if (pl.size() < 2) continue;
             float L = 0.f;
