@@ -377,7 +377,7 @@ int extra_checks(const editor::JunctionResult& r, const editor::JunctionParams& 
                 bool road = false, walk = false;
                 for (const auto& [q, z] : cov) {
                     if (q->mat == 0) road = true;
-                    if (q->mat == 1 || q->mat == 2 || q->mat == 3) walk = true;
+                    if (q->mat == 1 || q->mat == 2 || q->mat == 3 || q->kind == "grass") walk = true;
                 }
                 if (!road || walk) continue;
                 if (near_kind(e.x, e.y, 0.45f, zebra_tri)) continue;
@@ -394,7 +394,7 @@ int extra_checks(const editor::JunctionResult& r, const editor::JunctionParams& 
         float hx = 0.f, hy = 0.f;
         std::string hk;
         for (const auto& q : tris) {
-            if (q.kind.empty()) continue;
+            if (q.kind.empty() || q.kind == "grass") continue; // (grass: an island's own top)
             const float cx = (q.x[0] + q.x[1] + q.x[2]) / 3.f, cy = (q.y[0] + q.y[1] + q.y[2]) / 3.f, cz = (q.z[0] + q.z[1] + q.z[2]) / 3.f;
             covering(cx, cy, 0.02f, cov);
             for (const auto& [o, z] : cov)
@@ -405,7 +405,7 @@ int extra_checks(const editor::JunctionResult& r, const editor::JunctionParams& 
         }
         int over_zebra = 0;
         for (const auto& q : tris) {
-            if (q.kind.empty() || q.kind == "zebra") continue;
+            if (q.kind.empty() || q.kind == "zebra" || q.kind == "grass") continue;
             const float cx = (q.x[0] + q.x[1] + q.x[2]) / 3.f, cy = (q.y[0] + q.y[1] + q.y[2]) / 3.f;
             covering(cx, cy, 0.02f, cov);
             for (const auto& [o, z] : cov)
@@ -1362,6 +1362,13 @@ int scenarios_photos(const std::filesystem::path& root, const std::filesystem::p
         prm.turn_islands = true;
         prm.yellow_kerbs = true;
         prm.island_style = P.setup == 3 ? 2 : P.setup == 0 ? 1 : 0; // ("add details": raised)
+        prm.island_frames = P.setup == 0;
+        prm.turn_guides = P.setup != 3;
+        prm.edge_lines = P.setup != 3;
+        prm.bike_red = idx == 8;
+        prm.lane_arrows = true;
+        prm.centre_yellow = (idx % 2) == 1;
+        prm.grass = (idx % 3) == 0;
         std::vector<map::SplineInst> sps;
         for (std::size_t i = 0; i < n; ++i) {
             const auto& sli = P.w[i] == 0 ? narrow : P.w[i] == 1 ? mid : wide;

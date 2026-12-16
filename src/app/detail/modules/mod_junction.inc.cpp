@@ -1807,6 +1807,12 @@
                 p.island_style = 1;
                 p.lane_arrows = true;
                 p.yellow_kerbs = true;
+                p.median_ext = true;
+                p.lane_lines = true;
+                p.give_way_marks = true;
+                p.island_frames = true;
+                p.turn_guides = true;
+                p.edge_lines = true;
                 marks_changed = true;
             }
             if (ImGui::IsItemHovered())
@@ -1857,8 +1863,47 @@
             marks_changed |= ImGui::Checkbox(i18n::tr_lit("Cordón amarillo en isletas"), &p.yellow_kerbs);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", i18n::tr_lit("El cordón de las placetas y de las puntas de los bulevares pintado de amarillo (prohibido detenerse), como en Buenos Aires."));
+            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Bulevar hasta el giro"), &p.median_ext);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("El cantero central de una avenida sigue dentro del cruce mientras sus carriles van rectos "
+                                                     "(elevado y con punta amarilla pintada): separa a los que doblan del tránsito contrario."));
+            ImGui::SameLine();
+            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Líneas de carril"), &p.lane_lines);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Líneas entre los carriles dentro del cruce, hasta donde empiezan los giros (calles alejadas)."));
+            ImGui::SameLine();
+            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Línea central amarilla"), &p.centre_yellow);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("La línea entre los dos sentidos doble y amarilla (si no, blanca)."));
+            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Ceda el paso pintado"), &p.give_way_marks);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Triángulos blancos (dientes de tiburón) donde un desvío se une a la otra calle y en las entradas de las rotondas."));
+            ImGui::SameLine();
+            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Borde pintado en isletas"), &p.island_frames);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Una línea blanca pintada alrededor de cada isleta elevada."));
+            ImGui::SameLine();
+            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Guías de giro"), &p.turn_guides);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Línea punteada por el lado de afuera de cada giro que cruza el medio: cada carril que dobla sigue el suyo."));
+            ImGui::SameLine();
+            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Línea de borde"), &p.edge_lines);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Línea blanca a medio metro del cordón en las esquinas."));
+            ImGui::SameLine();
+            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Ciclovía roja"), &p.bike_red);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Las ciclovías pintadas de rojo en vez de verde."));
+            ImGui::SameLine();
+            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Césped"), &p.grass);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Césped sobre los bulevares y la isleta central de las rotondas."));
             ImGui::TextDisabled("%s", i18n::tr_lit("Ciclovía: en \"Carriles y vehículos...\" elegí el path y marcá \"Ciclovía\"."));
         }
+        ImGui::SetNextItemWidth(160.f);
+        marks_changed |= ImGui::SliderFloat(i18n::tr_lit("Altura del cruce (m)"), &p.z_offset, -1.f, 1.f, "%.2f");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::tr_lit("Sube o baja todo el cruce (calzada, marcas y paths) si quedó más alto o más bajo que las calles. Ctrl+click para escribir el valor."));
         if (marks_changed && junc.have) junc_generate(false, true);
         ImGui::SetNextItemWidth(160.f);
         if (p.kind == 0) {

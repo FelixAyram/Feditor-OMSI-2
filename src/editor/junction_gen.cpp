@@ -11,6 +11,8 @@
 #include <cmath>
 #include <fstream>
 #include <memory>
+#include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <set>
@@ -1240,6 +1242,8 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
     constexpr int kMatRoad = 0, kMatSide = 1, kMatKerb = 2, kMatIsland = 3;
     // (an island's kerb - a refuge, a median's nose: the kerb's own, or painted yellow; settled at the end)
     constexpr int kMatIslandKerb = 999;
+    // (the top of a median / the roundabout's island: grass if asked, else the island's own; settled at the end)
+    constexpr int kMatGreen = 998;
     // kerb face uv: across = the spline's kerb strip from its foot (f 0) to its top (f 1), along = metres walked
     const bool kerb_own = kerb_src != nullptr && prm.tex_kerb.empty();
     auto kerb_uv = [&](float along_m, float f, float h, float& u, float& v) {
@@ -1613,7 +1617,7 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
                 mo.vert(pi[i].x, pi[i].y, z + kh, ku, kv); // bot[i] + 1: the kerb top (uv along)
             }
             const std::uint32_t vc = mo.vert(C.x, C.y, z_road(C) + kh, 0.f, 0.f);
-            for (std::size_t i = 0; i < nb; ++i) mo.tri(vc, top[i], top[(i + 1) % nb], kMatIsland);
+            for (std::size_t i = 0; i < nb; ++i) mo.tri(vc, top[i], top[(i + 1) % nb], kMatGreen);
             // kerb: faces out (to the right walking anticlockwise round the island)
             for (std::size_t i = 0; i < nb; ++i) {
                 const std::size_t j = (i + 1) % nb;
@@ -1764,67 +1768,6 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
                 mo.tri(kb[j], kt2[j + 1], kb[j + 1], kMatKerb);
                 mo.tri(kb[j], kt2[j], kt2[j + 1], kMatKerb);
             }
-        }
-    }
-    // --- an avenue's median: closed at the mouth by a raised nose (square, rounded corners), the pedestrians' refuge
-    // (the spline's own median ended open at the cut, its grass / sidewalk seen hanging in the air) ---
-    for (int i = 0; i < n && !ring; ++i) {
-        const Arm& A = arms[static_cast<std::size_t>(i)];
-        if (!A.median) continue;
-        const float w = A.med_r - A.med_l;
-        const float D = (std::min)(4.f, 0.4f * vlen(A.E - C)); // how far into the junction
-        if (D < 0.5f) continue;
-        const float rc = (std::min)({1.2f, 0.5f * w, D});
-        // outline in (u, depth): up the left side, round the end, back down the right side
-        std::vector<std::pair<float, float>> ud;
-        ud.push_back({A.med_l, 0.f});
-        ud.push_back({A.med_l, D - rc});
-        for (int k = 1; k < 6; ++k) {
-            const float t = 0.5f * kPi * static_cast<float>(k) / 6.f;
-            ud.push_back({A.med_l + rc - rc * std::cos(t), D - rc + rc * std::sin(t)});
-        }
-        ud.push_back({A.med_l + rc, D});
-        ud.push_back({A.med_r - rc, D});
-        for (int k = 1; k < 6; ++k) {
-            const float t = 0.5f * kPi * static_cast<float>(k) / 6.f;
-            ud.push_back({A.med_r - rc + rc * std::sin(t), D - rc + rc * std::cos(t)});
-        }
-        ud.push_back({A.med_r, D - rc});
-        ud.push_back({A.med_r, 0.f});
-        std::vector<V2> pl;
-        for (const auto& q : ud) pl.push_back(A.xy(q.first) - A.d * q.second);
-        float area = 0.f;
-        for (std::size_t k = 0; k < pl.size(); ++k) area += cross(pl[k], pl[(k + 1) % pl.size()]);
-        if (area < 0.f) std::reverse(pl.begin(), pl.end()); // anticlockwise from above
-        const std::size_t m = pl.size();
-        V2 cen{};
-        for (const auto& q : pl) cen = cen + q;
-        cen = cen * (1.f / static_cast<float>(m));
-        const float h = A.med_h;
-        std::vector<std::uint32_t> top(m), bot(m), kt(m);
-        float acc = 0.f;
-        for (std::size_t k = 0; k < m; ++k) {
-            const float z = z_road(pl[k]);
-            const V2 q = pl[k] - C;
-            top[k] = mo.vert(pl[k].x, pl[k].y, z + h, dot(q, tex_r) * ssu, dot(q, tex_d) * ssv);
-            if (k) acc += vlen(pl[k] - pl[k - 1]);
-            float ku = 0.f, kv = 0.f;
-            kerb_uv(acc, 0.f, h, ku, kv);
-            bot[k] = mo.vert(pl[k].x, pl[k].y, z, ku, kv);
-            kerb_uv(acc, 1.f, h, ku, kv);
-            kt[k] = mo.vert(pl[k].x, pl[k].y, z + h, ku, kv);
-        }
-        const V2 qc = cen - C;
-        const std::uint32_t vc = mo.vert(cen.x, cen.y, z_road(cen) + h, dot(qc, tex_r) * ssu, dot(qc, tex_d) * ssv);
-        for (std::size_t k = 0; k < m; ++k) mo.tri(vc, top[k], top[(k + 1) % m], kMatSide);
-        // kerb faces out, but not along the mouth (the spline's median goes on there)
-        const V2 mouth_mid = (A.xy(A.med_l) + A.xy(A.med_r)) * 0.5f;
-        for (std::size_t k = 0; k < m; ++k) {
-            const std::size_t j = (k + 1) % m;
-            const V2 mid = (pl[k] + pl[j]) * 0.5f;
-            if (std::fabs(dot(mid - mouth_mid, A.d)) < 0.05f) continue;
-            mo.tri(bot[k], bot[j], kt[j], kMatIslandKerb);
-            mo.tri(bot[k], kt[j], kt[k], kMatIslandKerb);
         }
     }
     // --- zebra crossings: a painted band over each mouth's carriageway, a little inside the junction ---
@@ -2026,7 +1969,7 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
                 float b;
             };
             std::vector<Run> runs;
-            if (A.median && !ring) {
+            if (A.median) {
                 runs.push_back({true, 0.f, false, A.med_l - 0.3f});
                 runs.push_back({false, A.med_r + 0.3f, true, 0.f});
             } else {
@@ -3164,6 +3107,28 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
             const Pose a = pose_at(0.f), b = pose_at(1.f);
             add_paths(pcs, turn_blinker(a.t, b.t));
         }
+        // A flared mouth (splitters): past the zebra each way in / out bends a little to its own kerb side
+        // before the ring, so the two ways part and leave room between them for a splitter island (and the way
+        // in is bent off the straight - slower into the ring). Only where the mouth is long enough.
+        auto flare_via = [&](const Arm& A, int ia, const Pose& p, bool in, float hw, Pose& via) {
+            if (!prm.splitters) return false;
+            bool zeb = false;
+            for (const auto& zb : zebras) zeb |= zb.arm == ia;
+            const float dz = zeb ? zone_end(ia) + 0.5f : 1.5f;
+            const float Lm = dz + 4.5f;
+            const V2 fwd = in ? p.t : p.t * -1.f; // (towards the ring)
+            float run = 0.f;
+            while (run < 60.f && vlen(p.p + fwd * run - C) > Ro) run += 0.25f;
+            if (run < Lm + 5.f) return false;
+            const V2 away = in ? A.r * -sigma : A.r * sigma; // (the lane's kerb side)
+            float off = 1.1f;
+            while (off > 0.35f && clearance(p.p + fwd * Lm + away * off) < hw + 0.45f) off -= 0.1f;
+            if (off < 0.45f) return false;
+            via.p = p.p + fwd * Lm + away * off;
+            via.t = p.t;
+            via.z = z_road(via.p);
+            return true;
+        };
         for (int ia = 0; ia < n; ++ia) {
             const Arm& A = arms[static_cast<std::size_t>(ia)];
             const auto ins = lanes_of(A, true, 0), outs = lanes_of(A, false, 0);
@@ -3178,7 +3143,15 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
                     LinkTag tg;
                     tg.fa = &A;
                     tg.fl = l;
-                    add_paths(lead_biarc(a, ring_pose(k, tk_in[static_cast<std::size_t>(k)]), 2.5f, 0.f, l->typ, l->width), 0, tg);
+                    Pose via;
+                    if (flare_via(A, ia, a, true, 0.5f * l->width, via)) {
+                        auto ps = lead_biarc(a, via, 2.5f, 0.f, l->typ, l->width);
+                        const auto p2 = lead_biarc(via, ring_pose(k, tk_in[static_cast<std::size_t>(k)]), 0.f, 0.f, l->typ, l->width);
+                        ps.insert(ps.end(), p2.begin(), p2.end());
+                        add_paths(ps, 0, tg);
+                    } else {
+                        add_paths(lead_biarc(a, ring_pose(k, tk_in[static_cast<std::size_t>(k)]), 2.5f, 0.f, l->typ, l->width), 0, tg);
+                    }
                     ++res.car_links;
                 }
             }
@@ -3195,10 +3168,169 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
                     LinkTag tg;
                     tg.ta = &A;
                     tg.tl = l;
-                    add_paths(lead_biarc(rp, b, 0.f, 2.5f, l->typ, l->width), turn_blinker(rp.t, b.t), tg);
+                    Pose via;
+                    if (flare_via(A, ia, b, false, 0.5f * l->width, via)) {
+                        auto ps = lead_biarc(rp, via, 0.f, 0.f, l->typ, l->width);
+                        const auto p2 = lead_biarc(via, b, 0.f, 2.5f, l->typ, l->width);
+                        ps.insert(ps.end(), p2.begin(), p2.end());
+                        add_paths(ps, turn_blinker(rp.t, b.t), tg);
+                    } else {
+                        add_paths(lead_biarc(rp, b, 0.f, 2.5f, l->typ, l->width), turn_blinker(rp.t, b.t), tg);
+                    }
                     ++res.car_links;
                 }
             }
+        }
+    }
+    // --- an avenue's median: closed at the mouth by a raised nose (square, rounded corners), the pedestrians' refuge
+    // (the spline's own median ended open at the cut, its grass / sidewalk seen hanging in the air) ---
+    auto build_median = [&](int i, float D) {
+        const Arm& A = arms[static_cast<std::size_t>(i)];
+        const float w = A.med_r - A.med_l;
+        const float rc = (std::min)({1.2f, 0.5f * w, D});
+        // outline in (u, depth): up the left side, round the end, back down the right side
+        std::vector<std::pair<float, float>> ud;
+        ud.push_back({A.med_l, 0.f});
+        ud.push_back({A.med_l, D - rc});
+        for (int k = 1; k < 6; ++k) {
+            const float t = 0.5f * kPi * static_cast<float>(k) / 6.f;
+            ud.push_back({A.med_l + rc - rc * std::cos(t), D - rc + rc * std::sin(t)});
+        }
+        ud.push_back({A.med_l + rc, D});
+        ud.push_back({A.med_r - rc, D});
+        for (int k = 1; k < 6; ++k) {
+            const float t = 0.5f * kPi * static_cast<float>(k) / 6.f;
+            ud.push_back({A.med_r - rc + rc * std::sin(t), D - rc + rc * std::cos(t)});
+        }
+        ud.push_back({A.med_r, D - rc});
+        ud.push_back({A.med_r, 0.f});
+        std::vector<V2> pl;
+        for (const auto& q : ud) pl.push_back(A.xy(q.first) - A.d * q.second);
+        float area = 0.f;
+        for (std::size_t k = 0; k < pl.size(); ++k) area += cross(pl[k], pl[(k + 1) % pl.size()]);
+        if (area < 0.f) std::reverse(pl.begin(), pl.end()); // anticlockwise from above
+        const std::size_t m = pl.size();
+        V2 cen{};
+        for (const auto& q : pl) cen = cen + q;
+        cen = cen * (1.f / static_cast<float>(m));
+        const float h = A.med_h;
+        std::vector<std::uint32_t> top(m), bot(m), kt(m);
+        float acc = 0.f;
+        for (std::size_t k = 0; k < m; ++k) {
+            const float z = z_road(pl[k]);
+            const V2 q = pl[k] - C;
+            top[k] = mo.vert(pl[k].x, pl[k].y, z + h, dot(q, tex_r) * ssu, dot(q, tex_d) * ssv);
+            if (k) acc += vlen(pl[k] - pl[k - 1]);
+            float ku = 0.f, kv = 0.f;
+            kerb_uv(acc, 0.f, h, ku, kv);
+            bot[k] = mo.vert(pl[k].x, pl[k].y, z, ku, kv);
+            kerb_uv(acc, 1.f, h, ku, kv);
+            kt[k] = mo.vert(pl[k].x, pl[k].y, z + h, ku, kv);
+        }
+        const V2 qc = cen - C;
+        const std::uint32_t vc = mo.vert(cen.x, cen.y, z_road(cen) + h, dot(qc, tex_r) * ssu, dot(qc, tex_d) * ssv);
+        for (std::size_t k = 0; k < m; ++k) mo.tri(vc, top[k], top[(k + 1) % m], kMatGreen);
+        // kerb faces out, but not along the mouth (the spline's median goes on there)
+        const V2 mouth_mid = (A.xy(A.med_l) + A.xy(A.med_r)) * 0.5f;
+        for (std::size_t k = 0; k < m; ++k) {
+            const std::size_t j = (k + 1) % m;
+            const V2 mid = (pl[k] + pl[j]) * 0.5f;
+            if (std::fabs(dot(mid - mouth_mid, A.d)) < 0.05f) continue;
+            mo.tri(bot[k], bot[j], kt[j], kMatIslandKerb);
+            mo.tri(bot[k], kt[j], kt[k], kMatIslandKerb);
+        }
+    };
+    // every car link sampled (with its half width): what the medians, lane lines and islands keep clear of
+    struct CarSmp {
+        V2 p;
+        float hw;
+    };
+    std::vector<CarSmp> car_smp;
+    for (const auto& jp : res.paths) {
+        if (jp.typ != 0) continue;
+        JunctionPath w = jp;
+        w.x += C.x;
+        w.y += C.y;
+        std::vector<V2> pts;
+        path_points(w, pts);
+        for (const auto& q : pts) car_smp.push_back({q, 0.5f * jp.width});
+    }
+    // how deep (from `from`) the strip u0..u1 of arm i stays clear of every car link (a car keeping to its lane
+    // passes beside it; one turning over it stops it there)
+    auto clear_depth = [&](int i, float u0, float u1, float from, float upto) {
+        const Arm& A = arms[static_cast<std::size_t>(i)];
+        float best = upto;
+        for (const auto& sm : car_smp) {
+            const float u = dot(sm.p - A.E, A.r), dep = -dot(sm.p - A.E, A.d);
+            if (dep < -2.f || dep > upto + 3.f) continue;
+            const float du = u < u0 ? u0 - u : u > u1 ? u - u1 : 0.f;
+            const float lim = sm.hw - 0.3f;
+            if (du >= lim) continue;
+            best = (std::min)(best, dep - std::sqrt(lim * lim - du * du));
+        }
+        return (std::max)(best, from);
+    };
+    // --- an avenue's median runs on into the junction as far as the lanes beside it run straight (raised, its
+    // nose a few metres short of the turns, then a painted yellow tip): the turning traffic kept apart from the
+    // oncoming lanes, a refuge for walkers; else only the short nose at the mouth ---
+    std::vector<float> med_end(static_cast<std::size_t>(n), 0.f);
+    std::vector<std::vector<V2>> isl_polys; // (the islands laid below: lines stop short of them)
+    for (int i = 0; i < n; ++i) {
+        const Arm& A = arms[static_cast<std::size_t>(i)];
+        if (!A.median) continue;
+        const float D_old = (std::min)(4.f, 0.4f * vlen(A.E - C));
+        if (D_old < 0.5f) continue;
+        if (ring) {
+            // (a roundabout's mouth: the median closed by its nose; the splitter island goes on from there)
+            build_median(i, D_old);
+            med_end[static_cast<std::size_t>(i)] = D_old;
+            continue;
+        }
+        float D = D_old, Dp = 0.f;
+        if (prm.median_ext) {
+            float De = clear_depth(i, A.med_l, A.med_r, 0.f, vlen(A.E - C));
+            // (and short of the kerbs: a road at a sharp angle beside it closes in)
+            for (float dd = D_old; dd < De; dd += 0.25f)
+                if (clearance(A.xy(A.med_l) - A.d * dd) < 2.f || clearance(A.xy(A.med_r) - A.d * dd) < 2.f) {
+                    De = dd;
+                    break;
+                }
+            if (De - 4.f > D_old) D = De - 4.f;
+            if (De - 0.4f - D > 1.5f) Dp = De - 0.4f;
+        }
+        build_median(i, D);
+        med_end[static_cast<std::size_t>(i)] = (std::max)(D, Dp);
+        if (Dp > D) {
+            // the painted tip: from under the nose to a point, yellow hatching in a yellow frame
+            const float um = 0.5f * (A.med_l + A.med_r), hw0 = 0.5f * (A.med_r - A.med_l);
+            std::vector<V2> poly;
+            const int ns = 10;
+            bool zeb = false;
+            for (const auto& zb : zebras) zeb |= zb.arm == i;
+            const float da = (std::max)(D + 0.05f, zeb ? zone_end(i) + 0.2f : 0.f); // (off the nose, off the zebra)
+            if (Dp - da < 1.5f) continue;
+            for (int k = 0; k <= ns; ++k) {
+                const float f = static_cast<float>(k) / ns;
+                poly.push_back(A.xy(um - hw0 * std::sqrt(1.f - f * f) * 0.999f) - A.d * (da + (Dp - da) * f));
+            }
+            for (int k = ns - 1; k >= 0; --k) {
+                const float f = static_cast<float>(k) / ns;
+                poly.push_back(A.xy(um + hw0 * std::sqrt(1.f - f * f) * 0.999f) - A.d * (da + (Dp - da) * f));
+            }
+            float ar = 0.f;
+            for (std::size_t k = 0; k < poly.size(); ++k) ar += cross(poly[k], poly[(k + 1) % poly.size()]);
+            if (ar < 0.f) std::reverse(poly.begin(), poly.end());
+            const auto tris = ear_clip(poly);
+            const int my = gen_mat("yhatch"), mb = gen_mat("yellow");
+            const V2 hd = unit(A.d + A.r);
+            std::vector<std::uint32_t> vv;
+            for (const auto& q : poly) vv.push_back(mo.vert(q.x, q.y, z_top(q) + 0.021f, dot(q - C, hd) / 1.2f, 0.5f));
+            for (const auto& tr : tris)
+                tri_up(vv[static_cast<std::size_t>(tr[0])], vv[static_cast<std::size_t>(tr[1])], vv[static_cast<std::size_t>(tr[2])], my);
+            std::vector<V2> frame(poly.begin(), poly.end());
+            for (auto& q : frame) q = q + unit(A.xy(um) - A.d * (0.5f * (da + Dp)) - q) * 0.1f;
+            frame.push_back(frame.front());
+            paint_strip(frame, 0.08f, 0.024f, mb, 0.3f);
         }
     }
     // the yellow box's outline (worked out before the islands, which keep off it)
@@ -3215,7 +3347,7 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
             const float dep = (std::max)(zeb ? zone_end(i) + 0.4f : 1.2f,
                                          th < kSpanStep * static_cast<float>(kSpanN - 1) - 0.01f ? th - 0.3f : 0.f);
             // (an avenue: past its median's nose too)
-            const float dep_m = A.median ? (std::min)(4.f, 0.4f * vlen(A.E - C)) + 0.5f : 0.f;
+            const float dep_m = A.median ? med_end[static_cast<std::size_t>(i)] + 0.5f : 0.f;
             const float dep2 = (std::max)(dep, dep_m);
             auto inside = [&](V2 q) { return -dot(q - A.E, A.d) - dep2; }; // >= 0 kept
             std::vector<V2> cut;
@@ -3232,8 +3364,32 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
             V2 c2{0.f, 0.f};
             for (const auto& q : poly) c2 = c2 + q;
             if (!poly.empty()) c2 = c2 * (1.f / static_cast<float>(poly.size()));
-            for (auto& q : poly)
-                if (clearance(q) < 0.4f) q = q + unit(c2 - q) * 0.3f;
+            // (densified first: a chord between two points pulled in off a curved kerb cut over the corner)
+            std::vector<V2> dp;
+            for (std::size_t k = 0; k < poly.size(); ++k) {
+                const V2 a = poly[k], b = poly[(k + 1) % poly.size()];
+                const int ns = (std::max)(1, static_cast<int>(std::ceil(vlen(b - a) / 0.5f)));
+                for (int s2 = 0; s2 < ns; ++s2) dp.push_back(a + (b - a) * (static_cast<float>(s2) / ns));
+            }
+            poly.swap(dp);
+            // (each point pushed straight off the plate's edge, to 0.55 m in)
+            for (auto& q : poly) {
+                float dm = 1e9f;
+                V2 nearest{q};
+                auto seg = [&](V2 a, V2 b) {
+                    const V2 ab = b - a;
+                    const float tt = (std::clamp)(dot(q - a, ab) / (std::max)(dot(ab, ab), 1e-6f), 0.f, 1.f);
+                    const V2 pr = a + ab * tt;
+                    if (vlen(q - pr) < dm) {
+                        dm = vlen(q - pr);
+                        nearest = pr;
+                    }
+                };
+                for (std::size_t k = 0; k < bnd.size(); ++k) seg(bnd[k], bnd[(k + 1) % bnd.size()]);
+                for (const auto& kp : kerb_pl) // (the kerbs as laid: a corner moved out is not on the outline)
+                    for (std::size_t k = 0; k + 1 < kp.size(); ++k) seg(kp[k], kp[k + 1]);
+                if (dm < 0.55f) q = nearest + (dm > 1e-3f ? unit(q - nearest) : unit(c2 - q)) * 0.55f;
+            }
         }
         // a slip lane (and its island) left outside: cut along the slip lane's inner edge from road to road
         auto lanes_cnt = [&](const Arm& a, bool in) {
@@ -3297,20 +3453,32 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
             bool zeb = false;
             for (const auto& zb : zebras) zeb |= zb.arm == i;
             const float zend = zeb ? zone_end(i) : 0.65f;
-            keep_out[static_cast<std::size_t>(i)] = prm.turn_islands ? zend + 0.5f : (std::max)(6.f, zend + 0.5f);
+            keep_out[static_cast<std::size_t>(i)] = ring ? zend + 0.3f : prm.turn_islands ? zend + 0.5f : (std::max)(6.f, zend + 0.5f);
         }
-        auto in_box = [&](V2 q) {
+        auto in_box = [&](V2 q) { // (in the yellow box, or within 0.7 m of its frame)
             if (box_poly.size() < 3) return false;
             bool in = false;
+            float dm = 1e9f;
             for (std::size_t i = 0, j = box_poly.size() - 1; i < box_poly.size(); j = i++) {
                 const V2 a = box_poly[i], b = box_poly[j];
                 if ((a.y > q.y) != (b.y > q.y) && q.x < (b.x - a.x) * (q.y - a.y) / (b.y - a.y) + a.x) in = !in;
+                const V2 ab = b - a;
+                const float tt = (std::clamp)(dot(q - a, ab) / (std::max)(dot(ab, ab), 1e-6f), 0.f, 1.f);
+                dm = (std::min)(dm, vlen(q - (a + ab * tt)));
             }
-            return in;
+            return in || dm < 0.7f;
         };
         auto free_at = [&](V2 q, float car_margin, float kerb_margin) {
             if (clearance(q) < kerb_margin) return false;
+            if (ring && vlen(q - C) < Ro + 1.2f) return false; // (a roundabout: only out in the mouths, a splitter)
             if (in_box(q)) return false;
+            for (int i = 0; i < n; ++i) {
+                // (off a median run on into the junction)
+                const Arm& A = arms[static_cast<std::size_t>(i)];
+                if (!A.median || med_end[static_cast<std::size_t>(i)] <= 0.f) continue;
+                const float u = dot(q - A.E, A.r), dep = -dot(q - A.E, A.d);
+                if (u > A.med_l - 1.f && u < A.med_r + 1.f && dep < med_end[static_cast<std::size_t>(i)] + 1.f) return false;
+            }
             for (const auto& s : cars)
                 if (vlen(q - s.p) < s.hw + car_margin) return false;
             for (int i = 0; i < n; ++i) {
@@ -3458,6 +3626,7 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
                     ring_pl.push_back(q + unit(c2 - q) * 0.08f);
                 }
                 paint_strip(ring_pl, 0.08f, 0.023f, mz, 0.3f);
+                isl_polys.push_back(isl);
                 ++res.painted_islands;
                 continue;
             }
@@ -3484,7 +3653,127 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
                 mo.tri(bot[i], bot[j], bot[j] + 1, kMatIslandKerb);
                 mo.tri(bot[i], bot[j] + 1, bot[i] + 1, kMatIslandKerb);
             }
+            // a white frame painted round it on the road (the island's buffer, seen from afar)
+            if (prm.island_frames) {
+                std::vector<V2> fr;
+                for (std::size_t i = 0; i <= nb; ++i) {
+                    const V2 q = isl[i % nb];
+                    fr.push_back(q + unit(q - cen) * 0.45f);
+                }
+                paint_strip(fr, 0.08f, 0.022f, gen_mat("zebra"), 0.3f);
+            }
+            isl_polys.push_back(isl);
             ++res.refuges;
+        }
+    }
+    // --- a roundabout's splitter islands: in each mouth, between the way in and the way out, from past the zebra
+    // to the ring - as wide as the two leave room (a raised teardrop where it is wide enough to wait on, else
+    // painted): the entering traffic is bent off the straight, walkers cross in two halves ---
+    if (ring && prm.splitters && n >= 2) {
+        for (int ia = 0; ia < n; ++ia) {
+            const Arm& A = arms[static_cast<std::size_t>(ia)];
+            const auto ins = lanes_of(A, true, 0), outs = lanes_of(A, false, 0);
+            if (ins.empty() || outs.empty()) continue;
+            // the line between the two ways
+            float ui = 0.f, uo = 0.f;
+            for (const auto* l : ins) ui += l->u;
+            for (const auto* l : outs) uo += l->u;
+            ui /= static_cast<float>(ins.size());
+            uo /= static_cast<float>(outs.size());
+            const LaneDesc* li_in = ins.back();  // (the lanes by the middle)
+            const LaneDesc* li_out = outs.back();
+            const float uc = 0.5f * (li_in->u + li_out->u);
+            (void)ui;
+            (void)uo;
+            bool zeb = false;
+            for (const auto& zb : zebras) zeb |= zb.arm == ia;
+            const float d0 = zeb ? zone_end(ia) + 0.3f : 0.8f;
+            std::vector<std::pair<float, float>> prof; // (depth, half width free)
+            for (float dep = d0; dep < vlen(A.E - C); dep += 0.25f) {
+                const V2 q = A.xy(uc) - A.d * dep;
+                if (vlen(q - C) < Ro + 0.6f) break;
+                float w = 2.5f;
+                for (const auto& sm : car_smp) {
+                    const float dd = vlen(sm.p - q) - sm.hw - 0.4f;
+                    if (dd < w) w = dd;
+                }
+                w = (std::min)(w, vlen(q - C) - Ro - 0.5f);
+                prof.push_back({dep, w});
+            }
+            // the longest stretch at least 0.3 m either side
+            std::size_t b0 = 0, b1 = 0, s0 = 0;
+            for (std::size_t k = 0; k <= prof.size(); ++k) {
+                if (k == prof.size() || prof[k].second < 0.3f) {
+                    if (k - s0 > b1 - b0) {
+                        b0 = s0;
+                        b1 = k;
+                    }
+                    s0 = k + 1;
+                }
+            }
+            if (b1 - b0 < 12) continue; // (3 m at least)
+            float wmax = 0.f;
+            for (std::size_t k = b0; k < b1; ++k) wmax = (std::max)(wmax, prof[k].second);
+            const float len = prof[b1 - 1].first - prof[b0].first;
+            std::vector<V2> poly;
+            const std::size_t m = b1 - b0;
+            auto half = [&](std::size_t k) {
+                // (rounded at both ends)
+                const float f = static_cast<float>(k - b0) / static_cast<float>(m - 1);
+                const float round = std::sqrt((std::max)(0.f, 1.f - std::pow(2.f * f - 1.f, 8.f)));
+                return (std::min)(prof[k].second, 1.6f) * (0.35f + 0.65f * round);
+            };
+            for (std::size_t k = b0; k < b1; ++k) poly.push_back(A.xy(uc - half(k)) - A.d * prof[k].first);
+            for (std::size_t k = b1; k-- > b0;) poly.push_back(A.xy(uc + half(k)) - A.d * prof[k].first);
+            float ar = 0.f;
+            for (std::size_t k = 0; k < poly.size(); ++k) ar += cross(poly[k], poly[(k + 1) % poly.size()]);
+            if (ar < 0.f) std::reverse(poly.begin(), poly.end());
+            const auto tris = ear_clip(poly);
+            if (tris.empty()) continue;
+            const bool raised = prm.sidewalks && isl_style != 2 && wmax >= 0.9f && len >= 4.f;
+            if (raised) {
+                const float kh = 0.15f;
+                const std::size_t nb = poly.size();
+                std::vector<std::uint32_t> top(nb), bot(nb);
+                float acc = 0.f;
+                for (std::size_t i = 0; i < nb; ++i) {
+                    const float z = z_road(poly[i]);
+                    const V2 q = poly[i] - C;
+                    top[i] = mo.vert(poly[i].x, poly[i].y, z + kh, dot(q, tex_r) * ssu, dot(q, tex_d) * ssv);
+                    if (i) acc += vlen(poly[i] - poly[i - 1]);
+                    float ku = 0.f, kv = 0.f;
+                    kerb_uv(acc, 0.f, kh, ku, kv);
+                    bot[i] = mo.vert(poly[i].x, poly[i].y, z, ku, kv);
+                    kerb_uv(acc, 1.f, kh, ku, kv);
+                    mo.vert(poly[i].x, poly[i].y, z + kh, ku, kv); // bot[i] + 1
+                }
+                for (const auto& tr : tris)
+                    mo.tri(top[static_cast<std::size_t>(tr[0])], top[static_cast<std::size_t>(tr[1])], top[static_cast<std::size_t>(tr[2])], kMatIsland);
+                for (std::size_t i = 0; i < nb; ++i) {
+                    const std::size_t j = (i + 1) % nb;
+                    mo.tri(bot[i], bot[j], bot[j] + 1, kMatIslandKerb);
+                    mo.tri(bot[i], bot[j] + 1, bot[i] + 1, kMatIslandKerb);
+                }
+                ++res.refuges;
+            } else {
+                const int mh = gen_mat("hatch"), mz = gen_mat("zebra");
+                const V2 hd = unit(A.d + A.r);
+                std::vector<std::uint32_t> vv;
+                for (const auto& q : poly) vv.push_back(mo.vert(q.x, q.y, z_top(q) + 0.02f, dot(q - C, hd) / 1.6f, 0.5f));
+                for (const auto& tr : tris)
+                    tri_up(vv[static_cast<std::size_t>(tr[0])], vv[static_cast<std::size_t>(tr[1])], vv[static_cast<std::size_t>(tr[2])], mh);
+                V2 c2{0.f, 0.f};
+                for (const auto& q : poly) c2 = c2 + q;
+                c2 = c2 * (1.f / static_cast<float>(poly.size()));
+                std::vector<V2> fr;
+                for (std::size_t k = 0; k <= poly.size(); ++k) {
+                    const V2 q = poly[k % poly.size()];
+                    fr.push_back(q + unit(c2 - q) * 0.08f);
+                }
+                paint_strip(fr, 0.08f, 0.023f, mz, 0.3f);
+                ++res.painted_islands;
+            }
+            isl_polys.push_back(poly);
         }
     }
     // --- bike lanes: every link of a lane marked as one gets a green band, white dashes along its edges ---
@@ -3538,7 +3827,7 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
             if (pl.size() < 2) continue;
             if (!done.insert({p0.from_spline, p0.from_sli, p0.to_spline, p0.to_sli}).second) continue;
             if (mg < 0) {
-                mg = gen_mat("bikedash");
+                mg = gen_mat(prm.bike_red ? "bikered" : "bikedash");
                 mz = gen_mat("dash");
             }
             const float hw = (std::min)(0.5f * w - 0.1f, 0.9f);
@@ -3572,6 +3861,295 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
                 }
             }
             ++res.bike_links;
+        }
+    }
+    // a point in / near a polygon?
+    auto near_poly = [](V2 q, const std::vector<V2>& poly, float m) {
+        bool in = false;
+        float dmin = 1e9f;
+        for (std::size_t i = 0, j = poly.size() - 1; i < poly.size(); j = i++) {
+            const V2 a = poly[i], b = poly[j];
+            if ((a.y > q.y) != (b.y > q.y) && q.x < (b.x - a.x) * (q.y - a.y) / (b.y - a.y) + a.x) in = !in;
+            const V2 ab = b - a;
+            const float t = (std::clamp)(dot(q - a, ab) / (std::max)(dot(ab, ab), 1e-6f), 0.f, 1.f);
+            dmin = (std::min)(dmin, vlen(q - (a + ab * t)));
+        }
+        return in || dmin < m;
+    };
+    // --- lane lines on the plate: where the roads are far apart the lanes run on a good way before they turn -
+    // dashed lines between the lanes of one way, the centre line between the two ways (yellow if asked), each as
+    // far as no car link crosses it (nor an island, a median, the yellow box) ---
+    if (prm.lane_lines && !ring && n >= 3) {
+        const int md = gen_mat("dash"), mc = prm.centre_yellow ? gen_mat("yellow") : gen_mat("zebra");
+        for (int i = 0; i < n; ++i) {
+            const Arm& A = arms[static_cast<std::size_t>(i)];
+            bool zeb = false;
+            for (const auto& zb : zebras) zeb |= zb.arm == i;
+            const float d0 = zeb ? zone_end(i) + 0.4f : 1.2f;
+            const float dmax = vlen(A.E - C);
+            std::vector<const LaneDesc*> ls;
+            for (const auto& ln : A.lanes)
+                if (ln.typ == 0 && ln.in != ln.out) ls.push_back(&ln);
+            std::sort(ls.begin(), ls.end(), [](const LaneDesc* x, const LaneDesc* y) { return x->u < y->u; });
+            for (std::size_t k = 0; k + 1 < ls.size(); ++k) {
+                const LaneDesc& a = *ls[k];
+                const LaneDesc& b = *ls[k + 1];
+                const float ub = 0.5f * (a.u + b.u);
+                const bool centre = a.in != b.in;
+                if (centre && A.median && ub > A.med_l - 0.3f && ub < A.med_r + 0.3f) continue;
+                if (b.u - a.u < 2.2f) continue;
+                const float hw = centre ? 0.075f : 0.06f;
+                const float half = centre && prm.centre_yellow ? 0.2f : hw; // (a double line: 2 x 0.15 m apart)
+                float d1 = clear_depth(i, ub - half, ub + half, d0, dmax) - 0.6f;
+                // (short of any island, the median's tip, the yellow box)
+                for (float dd = d0; dd < d1; dd += 0.25f) {
+                    const V2 q = A.xy(ub) - A.d * dd;
+                    bool stop = (box_poly.size() >= 3 && near_poly(q, box_poly, 0.f)) || clearance(q) < 0.6f;
+                    for (const auto& ip : isl_polys)
+                        if (!stop && near_poly(q, ip, 0.8f)) stop = true;
+                    if (stop) {
+                        d1 = dd - 0.5f;
+                        break;
+                    }
+                }
+                if (d1 - d0 < 2.5f) continue;
+                std::vector<V2> pl;
+                const int ns = (std::max)(2, static_cast<int>((d1 - d0) / 1.f));
+                for (int s2 = 0; s2 <= ns; ++s2) pl.push_back(A.xy(ub) - A.d * (d0 + (d1 - d0) * static_cast<float>(s2) / ns));
+                if (!centre) {
+                    paint_strip(pl, hw, 0.02f, md, -1.f, 1.f / 6.f); // 3 m dash, 3 m gap
+                } else if (prm.centre_yellow) {
+                    for (const float off : {-0.12f, 0.12f}) {
+                        std::vector<V2> p2;
+                        for (const auto& q : pl) p2.push_back(q + A.r * off);
+                        paint_strip(p2, 0.06f, 0.02f, mc, 0.3f);
+                    }
+                } else {
+                    paint_strip(pl, hw, 0.02f, mc, 0.3f);
+                }
+                ++res.lane_lines;
+            }
+        }
+    }
+    // --- give way (shark's teeth): a row of white triangles across a lane, pointing at the driver who yields ---
+    auto teeth = [&](V2 c, V2 t, float halfw) {
+        halfw = (std::min)(halfw, clearance(c) - 0.4f); // (off the kerb)
+        if (halfw < 0.6f) return;
+        const int mz = gen_mat("zebra");
+        const V2 nr = right_of(t);
+        const int cnt = (std::max)(2, static_cast<int>((2.f * halfw) / 0.75f));
+        const float step = 2.f * halfw / static_cast<float>(cnt);
+        for (int k = 0; k < cnt; ++k) {
+            const V2 b0 = c + nr * (-halfw + step * (static_cast<float>(k) + 0.12f));
+            const V2 b1 = c + nr * (-halfw + step * (static_cast<float>(k) + 0.88f));
+            const V2 tip = (b0 + b1) * 0.5f - t * 0.6f;
+            tri_up(mo.vert(b0.x, b0.y, z_top(b0) + 0.022f, 0.3f, 0.5f), mo.vert(b1.x, b1.y, z_top(b1) + 0.022f, 0.3f, 0.5f),
+                   mo.vert(tip.x, tip.y, z_top(tip) + 0.022f, 0.3f, 0.5f), mz);
+        }
+        ++res.give_ways;
+    };
+    // a link's polyline: this piece and the ones after it until the next link starts
+    auto link_line = [&](std::size_t k) {
+        const auto& p0 = res.paths[k];
+        std::vector<V2> pl;
+        for (std::size_t q = k; q < res.paths.size(); ++q) {
+            const auto& pq = res.paths[q];
+            if (q > k && (pq.first || pq.typ != 0 || pq.from_spline != p0.from_spline || pq.from_sli != p0.from_sli ||
+                          pq.to_spline != p0.to_spline || pq.to_sli != p0.to_sli))
+                break;
+            JunctionPath wq = pq;
+            wq.x += C.x;
+            wq.y += C.y;
+            std::vector<V2> pts;
+            path_points(wq, pts);
+            for (const auto& v : pts)
+                if (pl.empty() || vlen(v - pl.back()) > 0.05f) pl.push_back(v);
+        }
+        return pl;
+    };
+    if (prm.give_way_marks) {
+        // a slip lane gives way where it joins the road it turns into (past that road's zebra)
+        for (const auto& [fa, tb] : slip_pairs) {
+            const Arm& A = arms[static_cast<std::size_t>(fa)];
+            const Arm& B = arms[static_cast<std::size_t>(tb)];
+            const auto ins = lanes_of(A, true, 0);
+            if (ins.empty()) continue;
+            for (std::size_t k = 0; k < res.paths.size(); ++k) {
+                const auto& p0 = res.paths[k];
+                if (p0.typ != 0 || !p0.first || p0.move != 1 || p0.from_spline != A.sp->id || p0.from_sli != ins.front()->sli ||
+                    p0.to_spline != B.sp->id)
+                    continue;
+                const auto pl = link_line(k);
+                if (pl.size() < 3) break;
+                bool zb_b = false;
+                for (const auto& zb : zebras) zb_b |= zb.arm == tb;
+                const float want = zb_b ? zone_end(tb) + 1.2f : 2.5f;
+                for (std::size_t j = pl.size() - 1; j > 0; --j) {
+                    const float dep = -dot(pl[j] - B.E, B.d);
+                    if (dep >= want) {
+                        const V2 tt = unit(pl[(std::min)(j + 1, pl.size() - 1)] - pl[j - 1]);
+                        if (!in_zebra(pl[j], 0.8f)) teeth(pl[j], tt, (std::min)(0.5f * p0.width, 1.7f) - 0.15f);
+                        break;
+                    }
+                }
+                break;
+            }
+        }
+        // a roundabout's entries: at the ring's edge
+        if (ring) {
+            for (std::size_t k = 0; k < res.paths.size(); ++k) {
+                const auto& p0 = res.paths[k];
+                if (p0.typ != 0 || !p0.first) continue;
+                const auto pl = link_line(k);
+                if (pl.size() < 3 || vlen(pl.front() - C) < Ro + 0.5f || vlen(pl.back() - C) > Ro + 0.5f) continue; // (entries only)
+                for (std::size_t j = 1; j < pl.size(); ++j)
+                    if (vlen(pl[j] - C) <= Ro + 1.1f) {
+                        const V2 tt = unit(pl[j] - pl[j - 1]);
+                        if (!in_zebra(pl[j], 0.8f)) teeth(pl[j] - tt * 0.3f, tt, (std::min)(0.5f * p0.width, 1.7f) - 0.15f);
+                        break;
+                    }
+            }
+        }
+    }
+    // --- edge lines: a white line along the kerbs round the corners, half a metre out on the road ---
+    if (prm.edge_lines && !ring && n >= 3) {
+        const int mz = gen_mat("zebra");
+        for (const auto& kp : kerb_pl) {
+            if (kp.size() < 2) continue;
+            std::vector<V2> dense;
+            for (std::size_t j = 0; j + 1 < kp.size(); ++j) {
+                const int ns = (std::max)(1, static_cast<int>(std::ceil(vlen(kp[j + 1] - kp[j]) / 0.3f)));
+                for (int s2 = 0; s2 < ns; ++s2) dense.push_back(kp[j] + (kp[j + 1] - kp[j]) * (static_cast<float>(s2) / ns));
+            }
+            dense.push_back(kp.back());
+            if (dense.size() < 3) continue;
+            // (to the road side: the side further from the other kerbs)
+            const std::size_t mid = dense.size() / 2;
+            const V2 tm = unit(dense[mid + 1] - dense[mid - 1]);
+            float side = 1.f;
+            {
+                const V2 a = dense[mid] + right_of(tm) * 0.5f, b = dense[mid] - right_of(tm) * 0.5f;
+                if (vlen(b - C) < vlen(a - C)) side = -1.f;
+            }
+            std::vector<std::vector<V2>> runs(1);
+            for (std::size_t j = 0; j < dense.size(); ++j) {
+                const V2 tt = unit(dense[(std::min)(j + 1, dense.size() - 1)] - dense[j > 0 ? j - 1 : 0]);
+                const V2 q = dense[j] + right_of(tt) * (0.5f * side);
+                bool ok = !in_zebra(q, 0.4f) && clearance(q) > 0.4f;
+                for (const auto& ip : isl_polys)
+                    if (ok && near_poly(q, ip, 0.3f)) ok = false;
+                for (int i = 0; i < n && ok; ++i) { // (on the plate, past the stop lines)
+                    const Arm& A = arms[static_cast<std::size_t>(i)];
+                    const float dep = -dot(q - A.E, A.d), u = dot(q - A.E, A.r);
+                    if (dep < 0.8f && u > A.road_l - 1.f && u < A.road_r + 1.f) ok = false;
+                }
+                if (!ok) {
+                    if (!runs.back().empty()) runs.emplace_back();
+                    continue;
+                }
+                runs.back().push_back(q);
+            }
+            for (const auto& run : runs)
+                if (run.size() >= 6) paint_strip(run, 0.06f, 0.018f, mz, 0.3f);
+        }
+    }
+    // --- guide lines through the middle: a dashed line along the outside of each turn across, so two turning
+    // lanes side by side (or the turns from both ways) keep to their own ---
+    if (prm.turn_guides && !ring && n >= 3) {
+        const int md = gen_mat("dash");
+        for (std::size_t k = 0; k < res.paths.size(); ++k) {
+            const auto& p0 = res.paths[k];
+            if (p0.typ != 0 || !p0.first || p0.move != 2) continue;
+            const auto pl = link_line(k);
+            if (pl.size() < 4) continue;
+            const V2 t0 = unit(pl[1] - pl[0]), t1 = unit(pl.back() - pl[pl.size() - 2]);
+            const float side = cross(t0, t1) > 0.f ? 1.f : -1.f; // (a left turn: its outside on the right)
+            const float hw = 0.5f * p0.width;
+            std::vector<V2> dense;
+            for (std::size_t j = 0; j + 1 < pl.size(); ++j) {
+                const int ns = (std::max)(1, static_cast<int>(std::ceil(vlen(pl[j + 1] - pl[j]) / 0.25f)));
+                for (int s2 = 0; s2 < ns; ++s2) dense.push_back(pl[j] + (pl[j + 1] - pl[j]) * (static_cast<float>(s2) / ns));
+            }
+            dense.push_back(pl.back());
+            std::vector<std::vector<V2>> runs(1);
+            for (std::size_t j = 0; j < dense.size(); ++j) {
+                const V2 tt = unit(dense[(std::min)(j + 1, dense.size() - 1)] - dense[j > 0 ? j - 1 : 0]);
+                const V2 q = dense[j] + right_of(tt) * (hw * side);
+                bool ok = clearance(q) > 0.6f && !in_zebra(q, 0.6f);
+                // only out in the middle: past each mouth's zebra / stop line and a little more
+                for (int i = 0; i < n && ok; ++i) {
+                    const Arm& A = arms[static_cast<std::size_t>(i)];
+                    bool zeb = false;
+                    for (const auto& zb : zebras) zeb |= zb.arm == i;
+                    const float u = dot(q - A.E, A.r), dep = -dot(q - A.E, A.d);
+                    if (u > A.road_l && u < A.road_r && dep < (zeb ? zone_end(i) : 0.7f) + 2.f) ok = false;
+                }
+                for (const auto& ip : isl_polys)
+                    if (ok && near_poly(q, ip, 0.4f)) ok = false;
+                if (ok && prm.yellow_box && box_poly.size() >= 3 && near_poly(q, box_poly, 0.3f)) ok = false;
+                if (!ok) {
+                    if (!runs.back().empty()) runs.emplace_back();
+                    continue;
+                }
+                runs.back().push_back(q);
+            }
+            for (const auto& run : runs)
+                if (run.size() >= 8) paint_strip(run, 0.06f, 0.019f, md, -1.f, 0.5f); // (1 m dash, 1 m gap)
+        }
+    }
+    // --- arrows out on the plate too, where a road's lanes run on a good way before the turns (the arrows on
+    // the road before the mouth are far behind by then) ---
+    if (prm.lane_arrows && prm.lane_lines && !ring && n >= 3) {
+        const int mz = gen_mat("zebra");
+        for (int ia = 0; ia < n; ++ia) {
+            const Arm& A = arms[static_cast<std::size_t>(ia)];
+            const auto ins = lanes_of(A, true, 0);
+            const auto& mv = arm_moves[static_cast<std::size_t>(ia)];
+            bool zeb = false;
+            for (const auto& zb : zebras) zeb |= zb.arm == ia;
+            const float d0 = (zeb ? zone_end(ia) + 0.4f : 1.2f) + 1.5f;
+            const float dmax = vlen(A.E - C);
+            for (std::size_t li = 0; li < ins.size() && li < mv.size(); ++li) {
+                const std::uint8_t m = mv[li];
+                if (!(m & (kMoveKerb | kMoveStraight | kMoveAcross)) || (m & kMoveNone)) continue;
+                const LaneDesc& ln = *ins[li];
+                const float e0 = ln.u - 0.5f * ln.width + 0.1f, e1 = ln.u + 0.5f * ln.width - 0.1f;
+                const float room = (std::min)(clear_depth(ia, e0 - 0.05f, e0 + 0.05f, d0, dmax), clear_depth(ia, e1 - 0.05f, e1 + 0.05f, d0, dmax));
+                if (room - d0 < 9.f) continue;
+                const V2 fwd = A.d * -1.f, rgt = right_of(fwd);
+                const V2 base = A.xy(ln.u) - A.d * (d0 + 1.f);
+                bool clear = true;
+                for (const auto& ip : isl_polys)
+                    if (near_poly(base + fwd * 2.5f, ip, 2.f)) clear = false;
+                if (!clear) continue;
+                auto at = [&](V2 l) {
+                    const V2 q = base + rgt * l.x + fwd * l.y;
+                    return mo.vert(q.x, q.y, z_top(q) + 0.02f, 0.3f, 0.5f);
+                };
+                auto bar = [&](V2 a, V2 b, float hw) {
+                    const V2 nr = right_of(unit(b - a)) * hw;
+                    const std::uint32_t v0 = at(a - nr), v1 = at(a + nr), v2 = at(b + nr), v3 = at(b - nr);
+                    tri_up(v0, v1, v2, mz);
+                    tri_up(v0, v2, v3, mz);
+                };
+                auto head = [&](V2 b, V2 dir, float len, float hw) {
+                    const V2 nr = right_of(dir) * hw;
+                    tri_up(at(b - nr), at(b + nr), at(b + dir * len), mz);
+                };
+                const bool st = m & kMoveStraight;
+                std::vector<float> turns;
+                if (m & kMoveKerb) turns.push_back(sigma);
+                if (m & kMoveAcross) turns.push_back(-sigma);
+                const float y_branch = st ? 1.9f : 2.9f;
+                bar({0.f, 0.f}, {0.f, st ? 3.6f : y_branch}, 0.08f);
+                if (st) head({0.f, 3.6f}, {0.f, 1.f}, 1.4f, 0.35f);
+                for (const float ts : turns) {
+                    const V2 b0{0.f, y_branch}, b1{ts * 0.55f, y_branch + 0.55f};
+                    bar(b0, b1, 0.08f);
+                    head(b1, unit(b1 - b0), 0.9f, 0.32f);
+                }
+                ++res.arrows;
+            }
         }
     }
     // --- lane arrows: on each lane coming in, a few metres out on the road itself, the moves it may make ---
@@ -3812,7 +4390,7 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
         };
         leg(Ml, sl.z, Wl, sl.z);
         leg(Wl, sl.z, Kl, zKl);
-        if (A.median && !ring) {
+        if (A.median) {
             // over the avenue in two halves: walkers wait on the median between them (its own lights)
             const V2 ML = A.xy(A.med_l - 0.05f) + in, MR = A.xy(A.med_r + 0.05f) + in;
             const V2 ML2 = A.xy(A.med_l + 0.3f) + in, MR2 = A.xy(A.med_r - 0.3f) + in;
@@ -3846,7 +4424,7 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
         ai.dir_y = a.d.y;
         ai.u_l = a.road_l;
         ai.u_r = a.road_r;
-        if (a.median && !ring) {
+        if (a.median) {
             ai.median = true;
             ai.med_l = a.med_l;
             ai.med_r = a.med_r;
@@ -3883,12 +4461,17 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
     {
         // the islands' kerbs: painted yellow (as round the islands and median ends of Buenos Aires), else the kerb
         const int mk = prm.yellow_kerbs ? gen_mat("kerbyellow") : kMatKerb;
-        for (auto& tq : res.mesh.triangles)
+        const int mgr = prm.grass ? gen_mat("grass") : kMatIsland;
+        for (auto& tq : res.mesh.triangles) {
             if (tq.material == kMatIslandKerb) tq.material = static_cast<std::uint16_t>(mk);
+            else if (tq.material == kMatGreen) tq.material = static_cast<std::uint16_t>(mgr);
+        }
     }
     // (by material again: the marks laid after the paths, painted ones last over the road)
     std::stable_sort(res.mesh.triangles.begin(), res.mesh.triangles.end(),
                      [](const o3d::TriangleU32& x, const o3d::TriangleU32& y) { return x.material < y.material; });
+    // (the user's own correction of the height: the whole crossing - plate, marks, paths - up or down)
+    res.cz += (std::clamp)(prm.z_offset, -3.f, 3.f);
     if (!ring) plan_junction_signals(res, prm.signals);
     if (res.mesh.triangles.empty()) res.error = i18n::tr_lit("No salio ninguna superficie (revisá que las calles rodeen un hueco).");
     return res;
@@ -4269,7 +4852,8 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
                                                 {"bike", 46, 150, 84, 0, 64},     {"yellow", 238, 196, 36, 4, 36},
                                                 {"yhatch", 238, 196, 36, 0, 8},   {"dash", 235, 238, 240, 4, 36},
                                                 {"bikedash", 46, 150, 84, 0, 43},
-                                                {"kerbyellow", 232, 188, 30, 0, 64}};
+                                                {"kerbyellow", 232, 188, 30, 0, 64}, {"grass", 84, 122, 56, 0, 64},
+                                                {"bikered", 172, 62, 50, 0, 43}};
             const Paint* pt = &kPaints[0];
             for (const auto& k : kPaints)
                 if (m.generated == k.kind) pt = &k;

@@ -99,6 +99,7 @@ struct JunctionParams {
     bool refuges = true;        // crossing: a raised island (sidewalk + kerb) where the plate has room no car uses
     std::vector<JunctionLinkPick> link_picks; // crossing: lanes joined by hand (else automatic)
     int island_style = 0;       // refuges: 0 auto (raised where there is room, painted hatching where less), 1 raised, 2 painted
+    float z_offset = 0.f;       // metres: the whole junction raised (+) / lowered (-) if it came out too high or low
     bool turn_islands = true;   // islands also up to the mouths: between a turn and the other lanes (channelizing islands)
     bool slip_lanes = false;    // a road with 2+ lanes in: its kerb lane only turns to the kerb side, apart from the rest
                                 // (a slip lane), with an island between it and the crossing where there is room
@@ -106,6 +107,16 @@ struct JunctionParams {
     bool lane_arrows = false;   // painted arrows on each lane coming in (its moves), on the road before the mouth
     bool yellow_box = false;    // a yellow criss-cross box over the middle (do not block the crossing)
     bool yellow_kerbs = false;  // the kerbs round islands and median ends painted yellow (no stopping there)
+    bool median_ext = true;     // an avenue's median runs on into the junction as far as its lanes run straight
+    bool lane_lines = true;     // lane lines on the plate where the lanes run on before turning (far apart roads)
+    bool centre_yellow = false; // the centre line between the two ways a double yellow line (else white)
+    bool give_way_marks = true; // shark's teeth where a slip lane / a roundabout's entry gives way
+    bool island_frames = false; // a white frame painted round each raised island
+    bool grass = false;         // grass on the medians and the roundabout's island
+    bool edge_lines = false;    // a white line along the kerbs round the corners
+    bool bike_red = false;      // bike lanes red (else green)
+    bool turn_guides = false;   // dashed guide lines along the outside of each turn across the middle
+    bool splitters = true;      // roundabout: an island between each road's way in and way out where there is room
 };
 
 struct JunctionPath {
@@ -221,7 +232,7 @@ struct JunctionResult {
     float cx = 0.f, cy = 0.f, cz = 0.f;
     std::vector<JunctionArmInfo> arms;
     int car_links = 0, ped_links = 0, crossings = 0, stop_lines = 0, refuges = 0;
-    int painted_islands = 0, raised_crossings = 0, bike_links = 0, arrows = 0;
+    int painted_islands = 0, raised_crossings = 0, bike_links = 0, arrows = 0, lane_lines = 0, give_ways = 0;
     bool yellow_box = false;
     int off_road_paths = 0; // car paths whose centre line leaves the road plate (onto a sidewalk)
     bool right_hand = true;
