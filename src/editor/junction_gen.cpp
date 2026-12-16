@@ -1002,7 +1002,80 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
         for (int k = 0; k < 10; ++k) z += zc_poly[k] * m[k];
         return static_cast<float>(z);
     };
+    // Two roads joined (a union, no real crossing): the plate is a Coons patch - a structured quad grid between
+    // the two mouths, the kerb lines its sides - and its height goes column by column from road A's profile to
+    // road B's (a Hermite in the way along, each mouth's grade kept): the crown ("panza") stays and turns into
+    // the other road's little by little. The surface of the whole crossing (rings to a centre, a cubic for the
+    // heights) lost the crown and left a crease across the middle.
+    bool two_on = false;
+    int TS = 0, TT = 0;                              // columns / rows (cells)
+    std::vector<V2> tg;                              // (TS+1) x (TT+1), row major by t
+    std::vector<float> tzA, tzB, tmA, tmB, tL;       // per column: mouth heights, grades (along the way), length
+    auto two_zst = [&](float s, float t) {
+        const float fs = (std::clamp)(s, 0.f, 1.f) * static_cast<float>(TS);
+        const int i0 = (std::min)(static_cast<int>(fs), TS - 1);
+        const float f = fs - static_cast<float>(i0);
+        auto lerp_c = [&](const std::vector<float>& v) {
+            return v[static_cast<std::size_t>(i0)] * (1.f - f) + v[static_cast<std::size_t>(i0 + 1)] * f;
+        };
+        const float z0 = lerp_c(tzA), z1 = lerp_c(tzB), L = lerp_c(tL);
+        const float m0 = lerp_c(tmA) * L, m1 = lerp_c(tmB) * L;
+        const float tt = (std::clamp)(t, 0.f, 1.f), t2 = tt * tt, t3 = t2 * tt;
+        return (2.f * t3 - 3.f * t2 + 1.f) * z0 + (t3 - 2.f * t2 + tt) * m0 + (-2.f * t3 + 3.f * t2) * z1 + (t3 - t2) * m1;
+    };
+    // (s, t) of a point: in a cell of the grid, else at the nearest point of the grid's outline
+    auto two_st = [&](V2 p, float& s, float& t) {
+        auto G = [&](int i, int j) { return tg[static_cast<std::size_t>(j) * static_cast<std::size_t>(TS + 1) + static_cast<std::size_t>(i)]; };
+        const float dS = 1.f / static_cast<float>(TS), dT = 1.f / static_cast<float>(TT);
+        for (int j = 0; j < TT; ++j)
+            for (int i = 0; i < TS; ++i) {
+                const V2 a = G(i, j), b = G(i + 1, j), c = G(i + 1, j + 1), d = G(i, j + 1);
+                const float mnx = (std::min)((std::min)(a.x, b.x), (std::min)(c.x, d.x)) - 1e-3f;
+                const float mxx = (std::max)((std::max)(a.x, b.x), (std::max)(c.x, d.x)) + 1e-3f;
+                const float mny = (std::min)((std::min)(a.y, b.y), (std::min)(c.y, d.y)) - 1e-3f;
+                const float mxy = (std::max)((std::max)(a.y, b.y), (std::max)(c.y, d.y)) + 1e-3f;
+                if (p.x < mnx || p.x > mxx || p.y < mny || p.y > mxy) continue;
+                // two triangles (a b c) / (a c d), barycentric
+                const V2 tri[2][3] = {{a, b, c}, {a, c, d}};
+                const float ts_[2][3][2] = {{{0, 0}, {1, 0}, {1, 1}}, {{0, 0}, {1, 1}, {0, 1}}};
+                for (int k = 0; k < 2; ++k) {
+                    const V2 A0 = tri[k][0], B0 = tri[k][1], C0 = tri[k][2];
+                    const float den = cross(B0 - A0, C0 - A0);
+                    if (std::fabs(den) < 1e-9f) continue;
+                    const float l1 = cross(p - A0, C0 - A0) / den, l2 = cross(B0 - A0, p - A0) / den, l0 = 1.f - l1 - l2;
+                    if (l0 < -1e-4f || l1 < -1e-4f || l2 < -1e-4f) continue;
+                    s = (static_cast<float>(i) + l1 * ts_[k][1][0] + l2 * ts_[k][2][0]) * dS;
+                    t = (static_cast<float>(j) + l1 * ts_[k][1][1] + l2 * ts_[k][2][1]) * dT;
+                    return;
+                }
+            }
+        float best = 1e30f;
+        auto edge = [&](V2 a, V2 b, float sa, float ta, float sb, float tb) {
+            const V2 ab = b - a;
+            const float l2 = dot(ab, ab);
+            const float f = l2 > 1e-9f ? (std::clamp)(dot(p - a, ab) / l2, 0.f, 1.f) : 0.f;
+            const float dd = vlen(p - (a + ab * f));
+            if (dd < best) {
+                best = dd;
+                s = sa + (sb - sa) * f;
+                t = ta + (tb - ta) * f;
+            }
+        };
+        for (int i = 0; i < TS; ++i) {
+            edge(G(i, 0), G(i + 1, 0), i * dS, 0.f, (i + 1) * dS, 0.f);
+            edge(G(i, TT), G(i + 1, TT), i * dS, 1.f, (i + 1) * dS, 1.f);
+        }
+        for (int j = 0; j < TT; ++j) {
+            edge(G(0, j), G(0, j + 1), 0.f, j * dT, 0.f, (j + 1) * dT);
+            edge(G(TS, j), G(TS, j + 1), 1.f, j * dT, 1.f, (j + 1) * dT);
+        }
+    };
     auto z_road = [&](V2 p) {
+        if (two_on) {
+            float s = 0.f, t = 0.f;
+            two_st(p, s, t);
+            return two_zst(s, t);
+        }
         const float zp = z_poly(p);
         constexpr std::size_t kMaxArms = 16;
         std::array<float, kMaxArms> sv{}, rv{};
@@ -1254,6 +1327,80 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
         }
         bnd.swap(fine);
     }
+    if (n == 2 && !ring && !arms[0].median && !arms[1].median) {
+        const Arm& A = arms[0];
+        const Arm& B = arms[1];
+        // s across (0: left going from A to B), t along (0: A's mouth). A's u runs road_r -> road_l, B's road_l -> road_r
+        auto uA = [&](float s) { return A.road_r + (A.road_l - A.road_r) * s; };
+        auto uB = [&](float s) { return B.road_l + (B.road_r - B.road_l) * s; };
+        // the sides: kerb line 1 (B's left edge to A's right edge) turned to run from A; kerb line 0 (A to B)
+        auto side = [&](std::size_t ci, V2 from, V2 to) {
+            std::vector<V2> pl = polyline_of(kerbs[ci]);
+            if (pl.size() < 2) pl = {from, to};
+            if (vlen(pl.front() - from) + vlen(pl.back() - to) > vlen(pl.back() - from) + vlen(pl.front() - to))
+                std::reverse(pl.begin(), pl.end());
+            pl.front() = from;
+            pl.back() = to;
+            return pl;
+        };
+        const V2 a0 = A.xy(uA(0.f)), a1 = A.xy(uA(1.f)), b0 = B.xy(uB(0.f)), b1 = B.xy(uB(1.f));
+        const auto d0 = side(1, a0, b0), d1 = side(0, a1, b1);
+        auto at_frac = [](const std::vector<V2>& pl, float f) {
+            float tot = 0.f;
+            for (std::size_t k = 1; k < pl.size(); ++k) tot += vlen(pl[k] - pl[k - 1]);
+            float want = f * tot;
+            for (std::size_t k = 1; k < pl.size(); ++k) {
+                const float l = vlen(pl[k] - pl[k - 1]);
+                if (want <= l || k + 1 == pl.size()) return pl[k - 1] + (pl[k] - pl[k - 1]) * (l > 1e-6f ? (std::min)(1.f, want / l) : 0.f);
+                want -= l;
+            }
+            return pl.back();
+        };
+        float len_mid = vlen((a0 + a1) * 0.5f - (b0 + b1) * 0.5f);
+        float plen0 = 0.f, plen1 = 0.f;
+        for (std::size_t k = 1; k < d0.size(); ++k) plen0 += vlen(d0[k] - d0[k - 1]);
+        for (std::size_t k = 1; k < d1.size(); ++k) plen1 += vlen(d1[k] - d1[k - 1]);
+        const float wmax = (std::max)(vlen(a1 - a0), vlen(b1 - b0));
+        TS = (std::clamp)(static_cast<int>(std::ceil(wmax / 0.5f)), 6, 48);
+        TT = (std::clamp)(static_cast<int>(std::ceil((std::max)({len_mid, plen0, plen1}) / 0.75f)), 3, 96);
+        tg.assign(static_cast<std::size_t>((TS + 1) * (TT + 1)), V2{});
+        for (int j = 0; j <= TT; ++j) {
+            const float t = static_cast<float>(j) / static_cast<float>(TT);
+            const V2 e0 = at_frac(d0, t), e1 = at_frac(d1, t);
+            for (int i = 0; i <= TS; ++i) {
+                const float s = static_cast<float>(i) / static_cast<float>(TS);
+                const V2 c0 = A.xy(uA(s)), c1 = B.xy(uB(s));
+                const V2 P = c0 * (1.f - t) + c1 * t + e0 * (1.f - s) + e1 * s -
+                             (a0 * ((1.f - s) * (1.f - t)) + a1 * (s * (1.f - t)) + b0 * ((1.f - s) * t) + b1 * (s * t));
+                tg[static_cast<std::size_t>(j * (TS + 1) + i)] = P;
+            }
+        }
+        // a fold (sides crossing each other, a hairpin) is no patch: the crossing's own plate then
+        bool ok = true;
+        for (int j = 0; j < TT && ok; ++j)
+            for (int i = 0; i < TS && ok; ++i) {
+                const V2 p00 = tg[static_cast<std::size_t>(j * (TS + 1) + i)], p10 = tg[static_cast<std::size_t>(j * (TS + 1) + i + 1)];
+                const V2 p01 = tg[static_cast<std::size_t>((j + 1) * (TS + 1) + i)], p11 = tg[static_cast<std::size_t>((j + 1) * (TS + 1) + i + 1)];
+                if (cross(p10 - p00, p01 - p00) <= 1e-5f || cross(p01 - p11, p10 - p11) <= 1e-5f) ok = false;
+            }
+        if (ok) {
+            tzA.resize(static_cast<std::size_t>(TS + 1));
+            tzB = tmA = tmB = tL = tzA;
+            for (int i = 0; i <= TS; ++i) {
+                const float s = static_cast<float>(i) / static_cast<float>(TS);
+                const std::size_t k = static_cast<std::size_t>(i);
+                tzA[k] = A.zsurf(uA(s));
+                tzB[k] = B.zsurf(uB(s));
+                tmA[k] = -slope_at(0, uA(s)); // (climbing into the junction from A, out along B)
+                tmB[k] = slope_at(1, uB(s));
+                float L = 0.f;
+                for (int j = 1; j <= TT; ++j)
+                    L += vlen(tg[static_cast<std::size_t>(j * (TS + 1) + i)] - tg[static_cast<std::size_t>((j - 1) * (TS + 1) + i)]);
+                tL[k] = L;
+            }
+            two_on = true;
+        }
+    }
     float zsum = 0.f;
     for (const auto& a : arms) zsum += a.zsurf(0.5f * (a.road_l + a.road_r));
     const float zc = zsum / static_cast<float>(n);
@@ -1284,7 +1431,21 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
     }
     std::vector<std::uint32_t> vb(nb);
     for (std::size_t i = 0; i < nb; ++i) vb[i] = road_vert(bnd[i], z_road(bnd[i]));
-    if (ring || star) {
+    if (two_on) {
+        std::vector<std::uint32_t> gv(tg.size());
+        for (int j = 0; j <= TT; ++j)
+            for (int i = 0; i <= TS; ++i) {
+                const std::size_t k = static_cast<std::size_t>(j * (TS + 1) + i);
+                gv[k] = road_vert(tg[k], two_zst(static_cast<float>(i) / static_cast<float>(TS), static_cast<float>(j) / static_cast<float>(TT)));
+            }
+        for (int j = 0; j < TT; ++j)
+            for (int i = 0; i < TS; ++i) {
+                const std::uint32_t v00 = gv[static_cast<std::size_t>(j * (TS + 1) + i)], v10 = gv[static_cast<std::size_t>(j * (TS + 1) + i + 1)];
+                const std::uint32_t v01 = gv[static_cast<std::size_t>((j + 1) * (TS + 1) + i)], v11 = gv[static_cast<std::size_t>((j + 1) * (TS + 1) + i + 1)];
+                mo.tri(v00, v10, v11, kMatRoad);
+                mo.tri(v00, v11, v01, kMatRoad);
+            }
+    } else if (ring || star) {
         // rings towards the centre (heights follow the blend inside); the island edge for a roundabout. Fine enough
         // for a plate on a hill to stay smooth: the edge every metre at most (a mouth too: the road's crown / cant
         // exact at the cut), a ring every 1.5 m or so. (Three rings and the mouths as one straight edge made creases
@@ -2357,14 +2518,26 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
         const V2 Kl = A.xy(A.road_l + 0.05f) + in, Kr = A.xy(A.road_r - 0.05f) + in; // at the kerbs
         const float zKl = z_road(Kl), zKr = z_road(Kr);
         const float w = 0.5f * (zb.pl->width + zb.pr->width);
-        auto leg = [&](V2 a, float za, V2 b, float zb2, bool over_road = false) {
+        const bool lit = prm.signals.enabled && !ring;
+        // where the walk over the carriageway is cut: between each pair of car lanes, so a walker on one lane holds
+        // only the cars of that lane (one path over the whole road stopped every lane while anybody was on it)
+        std::vector<float> cuts;
+        {
+            std::vector<float> cu;
+            for (const auto& ln : A.lanes)
+                if (ln.typ == 0) cu.push_back(ln.u);
+            std::sort(cu.begin(), cu.end());
+            for (std::size_t k = 1; k < cu.size(); ++k)
+                if (cu[k] - cu[k - 1] > 1.f) cuts.push_back(0.5f * (cu[k] + cu[k - 1]));
+        }
+        auto leg = [&](V2 a, float za, V2 b, float zb2, bool over_road = false, int dir = 2) {
             JunctionPath p{};
             arc_path(a, unit(b - a), b, p);
             p.z = za;
             p.grad_start = p.grad_end = (zb2 - za) / (std::max)(p.length, 0.01f);
             p.typ = 1;
             p.width = w;
-            p.direction = 2;
+            p.direction = dir;
             LinkTag lt;
             lt.fa = &A;
             lt.fl = zb.pl;
@@ -2374,6 +2547,36 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
             lt.stop = over_road;
             add_paths({p}, 0, lt);
         };
+        // over the road from u0 to u1 in pieces: with lights one way each (the light only where it starts, so
+        // nobody is held halfway), a little apart; without, one chain both ways
+        auto walk_over = [&](V2 pa, V2 pb, float u0, float u1) {
+            std::vector<float> us{u0};
+            for (float c : cuts)
+                if ((c - u0) * (c - u1) < 0.f) us.push_back(c);
+            us.push_back(u1);
+            if (u1 < u0) std::sort(us.begin() + 1, us.end() - 1, std::greater<float>());
+            else std::sort(us.begin() + 1, us.end() - 1);
+            std::vector<V2> pts;
+            for (std::size_t k = 0; k < us.size(); ++k)
+                pts.push_back(k == 0 ? pa : k + 1 == us.size() ? pb : A.xy(us[k]) + in);
+            auto chain = [&](V2 off, bool fwd, int dir) {
+                const std::size_t m = pts.size();
+                for (std::size_t k = 0; k + 1 < m; ++k) {
+                    const std::size_t i0 = fwd ? k : m - 1 - k, i1 = fwd ? k + 1 : m - 2 - k;
+                    // (the ends shared by both ways: there they join the sidewalk's paths)
+                    const V2 a = pts[i0] + (i0 == 0 || i0 + 1 == m ? V2{0.f, 0.f} : off);
+                    const V2 b = pts[i1] + (i1 == 0 || i1 + 1 == m ? V2{0.f, 0.f} : off);
+                    leg(a, z_road(a), b, z_road(b), k == 0, dir);
+                }
+            };
+            if (lit) {
+                const V2 o = A.d * 0.35f;
+                chain(o, true, 0);
+                chain(o * -1.f, false, 0);
+            } else {
+                chain(V2{0.f, 0.f}, true, 2);
+            }
+        };
         leg(Ml, sl.z, Wl, sl.z);
         leg(Wl, sl.z, Kl, zKl);
         if (A.median && !ring) {
@@ -2381,13 +2584,13 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
             const V2 ML = A.xy(A.med_l - 0.05f) + in, MR = A.xy(A.med_r + 0.05f) + in;
             const V2 ML2 = A.xy(A.med_l + 0.3f) + in, MR2 = A.xy(A.med_r - 0.3f) + in;
             const float zML = z_road(ML), zMR = z_road(MR);
-            leg(Kl, zKl, ML, zML, true);
+            walk_over(Kl, ML, A.road_l + 0.05f, A.med_l - 0.05f);
             leg(ML, zML, ML2, z_road(ML2) + A.med_h);
             leg(ML2, z_road(ML2) + A.med_h, MR2, z_road(MR2) + A.med_h);
             leg(MR2, z_road(MR2) + A.med_h, MR, zMR);
-            leg(MR, zMR, Kr, zKr, true);
+            walk_over(MR, Kr, A.med_r + 0.05f, A.road_r - 0.05f);
         } else {
-            leg(Kl, zKl, Kr, zKr, true);
+            walk_over(Kl, Kr, A.road_l + 0.05f, A.road_r - 0.05f);
         }
         leg(Kr, zKr, Wr, sr.z);
         leg(Wr, sr.z, Mr, sr.z);

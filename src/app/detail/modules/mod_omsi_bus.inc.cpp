@@ -928,7 +928,8 @@
             // was far too slow next to OMSI); the wheel still zooms as the camera does
             const ImGuiIO& zio = ImGui::GetIO();
             if (ImGui::IsMouseDown(ImGuiMouseButton_Right) && !zio.WantCaptureMouse) {
-                s_out_radius = (std::clamp)(s_out_radius * std::exp(zio.MouseDelta.y * 0.0045f), 3.f, 400.f);
+                // (as Omsi.exe / openOMSI, 0x82c5f8: up backs the camera away, 1/500 of the distance a pixel)
+                s_out_radius = (std::clamp)(s_out_radius * std::exp(-zio.MouseDelta.y * 0.002f), 3.f, 400.f);
                 camera.radius = s_out_radius;
             } else {
                 s_out_radius = camera.radius;

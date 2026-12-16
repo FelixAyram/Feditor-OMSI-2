@@ -665,6 +665,24 @@ int grundorf_cases(const std::filesystem::path& root, const std::filesystem::pat
                     s.push_back(sp);
                 }
     }
+    // the user's union of two roads: calle san martin (13 m, crowned) into a sedan street (8 m)
+    {
+        std::vector<map::SplineInst> un;
+        for (const auto& [tile, dy] : {std::pair{"tile_1_1.map", -300.f}, std::pair{"tile_1_2.map", 0.f}})
+            if (const auto td = map::load_map_tile(dir / tile, root))
+                for (auto sp : td->splines)
+                    if (sp.id == 8854 || sp.id == 8855) {
+                        sp.position.y += dy;
+                        un.push_back(sp);
+                    }
+        const char* only = std::getenv("JCASE");
+        if (un.size() == 2 && (!only || std::string("union").find(only) != std::string::npos)) {
+            editor::JunctionParams p{};
+            fails += check("union", un, root, p, out);
+            p.crossings = true;
+            fails += check("union_z", un, root, p, out);
+        }
+    }
     // the user's own crossing: calle san martin (2 lanes each way) with the two sedan roads
     {
         std::vector<map::SplineInst> sm;
