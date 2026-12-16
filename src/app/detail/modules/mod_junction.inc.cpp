@@ -39,6 +39,9 @@
         int pole_menu = -1; // the pole whose kind menu is open under its handle
         // "Giros por carril": the roads outlined while it is open; the lane / move under the mouse drawn as arrows
         bool turns_open = false;
+        // "Destino" window: the incoming lane (road index in the result + .sli path) whose links are picked by hand
+        bool pick_win = false;
+        int pick_arm = -1, pick_sli = -1;
         int hl_arm = -1, hl_li = -1;
         std::uint8_t hl_bit = 0;
         // the map's AI groups (ailists.cfg [aigroup_2], in order)
@@ -1188,6 +1191,85 @@
     };
     // "Carriles y vehiculos": per road, its .sli paths side by side (as wide as they are); click one to give its
     // junction links a width, an AI vehicle group (only it / blocked) and a speed limit
+    // "Destino": one incoming lane, every road it may go to with that road's lanes out - checked where it is joined
+    auto junc_draw_pick_window = [&]() {
+        namespace i18n = omsi::ui::i18n;
+        if (!junc.pick_win || !junc.have) return;
+        const auto& r = junc.last;
+        if (junc.pick_arm < 0 || static_cast<std::size_t>(junc.pick_arm) >= r.arms.size()) {
+            junc.pick_win = false;
+            return;
+        }
+        const auto& a = r.arms[static_cast<std::size_t>(junc.pick_arm)];
+        ImGui::SetNextWindowSize(ImVec2(360.f, 0.f), ImGuiCond_Appearing);
+        if (!ImGui::Begin(i18n::tr_lit("Destino del carril###junc_pick"), &junc.pick_win,
+                          ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse)) {
+            ImGui::End();
+            return;
+        }
+        int vis = 0;
+        for (std::size_t i = 0; i < a.in_sli.size(); ++i)
+            if (a.in_sli[i] == junc.pick_sli) vis = r.right_hand ? static_cast<int>(a.in_sli.size() - i) : static_cast<int>(i + 1);
+        ImGui::Text(i18n::tr_lit("Calle %d (%s), carril %d"), junc.pick_arm + 1, a.sli_name.c_str(), vis);
+        ImGui::TextDisabled("%s", i18n::tr_lit("Marcá los carriles de salida a los que se une. \"Auto\" vuelve a la regla automática."));
+        auto& p = junc.prm;
+        bool changed = false;
+        for (std::size_t bi = 0; bi < r.arms.size() && !changed; ++bi) {
+            if (static_cast<int>(bi) == junc.pick_arm) continue;
+            const auto& b = r.arms[bi];
+            std::vector<int> outs;
+            for (const auto& l : b.lanes)
+                if (l.typ == 0 && l.out) outs.push_back(l.sli);
+            if (outs.empty()) continue;
+            // the move to this road (from any lane of this one): straight / turn
+            int move = -1;
+            std::vector<int> cur;
+            bool picked = false;
+            for (const auto& lk : a.links) {
+                if (lk.to_arm != static_cast<int>(bi)) continue;
+                move = lk.move;
+                if (lk.from_sli == junc.pick_sli) {
+                    cur.push_back(lk.to_sli);
+                    picked = picked || lk.picked;
+                }
+            }
+            const auto pk = std::find_if(p.link_picks.begin(), p.link_picks.end(), [&](const editor::JunctionLinkPick& q) {
+                return q.from_spline == a.spline_id && q.from_sli == junc.pick_sli && q.to_spline == b.spline_id;
+            });
+            picked = picked || pk != p.link_picks.end();
+            if (move < 0 && pk == p.link_picks.end()) continue; // no lane of this road goes there
+            ImGui::PushID(static_cast<int>(bi));
+            ImGui::Separator();
+            const char* mv = move == 0 ? i18n::tr_lit("recto") : move == 1 ? (r.right_hand ? i18n::tr_lit("derecha") : i18n::tr_lit("izquierda"))
+                           : move == 2 ? (r.right_hand ? i18n::tr_lit("izquierda") : i18n::tr_lit("derecha")) : "";
+            ImGui::Text(i18n::tr_lit("-> Calle %d (%s)  %s"), static_cast<int>(bi + 1), b.sli_name.c_str(), mv);
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!picked);
+            if (ImGui::SmallButton(i18n::tr_lit("Auto")) && pk != p.link_picks.end()) {
+                p.link_picks.erase(pk);
+                changed = true;
+            }
+            ImGui::EndDisabled();
+            for (std::size_t k = 0; k < outs.size() && !changed; ++k) {
+                const int s = outs[k];
+                bool on = std::find(cur.begin(), cur.end(), s) != cur.end();
+                char lbl[64];
+                std::snprintf(lbl, sizeof lbl, i18n::tr_lit("Carril %d (path %d)"), static_cast<int>(k + 1), s);
+                if (k) ImGui::SameLine();
+                if (ImGui::Checkbox(lbl, &on)) {
+                    std::vector<int> nw = cur;
+                    if (on) nw.push_back(s);
+                    else nw.erase(std::remove(nw.begin(), nw.end(), s), nw.end());
+                    if (pk != p.link_picks.end()) pk->to_sli = nw;
+                    else p.link_picks.push_back({a.spline_id, junc.pick_sli, b.spline_id, nw});
+                    changed = true;
+                }
+            }
+            ImGui::PopID();
+        }
+        ImGui::End();
+        if (changed) junc_generate(false, true);
+    };
     auto junc_draw_lanes_window = [&]() {
         namespace i18n = omsi::ui::i18n;
         if (!junc.lanes_win || !junc.have) return;
@@ -1703,6 +1785,17 @@
         ImGui::Checkbox(i18n::tr_lit("Pasos peatonales (cebra)"), &p.crossings);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", i18n::tr_lit("Una senda peatonal pintada en cada boca y paths para que los peatones crucen la calle ahí."));
+        ImGui::SameLine();
+        ImGui::Checkbox(i18n::tr_lit("Línea de detención"), &p.stop_lines);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::tr_lit("Una línea blanca sobre los carriles que entran, donde frenan los vehículos (antes de la "
+                                                 "cebra). En las rotondas, línea de ceda el paso."));
+        if (p.kind == 0) {
+            ImGui::Checkbox(i18n::tr_lit("Placetas en el medio"), &p.refuges);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Si en el medio del cruce queda mucho lugar que no usa ningún auto, pone una isla "
+                                                     "con vereda y cordón donde la gente espera al cruzar."));
+        }
         ImGui::SetNextItemWidth(160.f);
         if (p.kind == 0) {
             ImGui::SliderFloat(i18n::tr_lit("Radio de esquina (m)"), &p.corner_radius, 1.f, 30.f, "%.1f");
@@ -1961,6 +2054,17 @@
                                 rules_changed = true;
                             }
                         }
+                        if (static_cast<std::size_t>(li) < a.in_sli.size()) {
+                            const bool open = junc.pick_win && junc.pick_arm == static_cast<int>(ai) &&
+                                              junc.pick_sli == a.in_sli[static_cast<std::size_t>(li)];
+                            if (ImGui::SmallButton(open ? i18n::tr_lit("Destino <") : i18n::tr_lit("Destino..."))) {
+                                junc.pick_win = !open;
+                                junc.pick_arm = static_cast<int>(ai);
+                                junc.pick_sli = a.in_sli[static_cast<std::size_t>(li)];
+                            }
+                            if (ImGui::IsItemHovered())
+                                ImGui::SetTooltip("%s", i18n::tr_lit("Elegir a qué carriles de cada calle se une este carril."));
+                        }
                         ImGui::EndGroup();
                         if (ImGui::IsItemHovered() && junc.hl_li < 0) {
                             junc.hl_arm = static_cast<int>(ai);
@@ -2020,4 +2124,5 @@
         }
         junc_draw_view();
         junc_draw_lanes_window();
+        junc_draw_pick_window();
     };

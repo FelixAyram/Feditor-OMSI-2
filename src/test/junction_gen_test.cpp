@@ -6,6 +6,7 @@
 #include "omsi/sco_types.hpp"
 #include "omsi/crossing_height_deform.hpp"
 #include "omsi/spline_types.hpp"
+#include "omsi/x_mesh.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -392,6 +393,49 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
                 }
         }
         if (laps) bad += laps;
+    }
+    {
+        // no sidewalk, kerb or refuge island over a lane: each car path's centre line, and 0.8 m to each side,
+        // must stay off every raised triangle (sidewalk 1, kerb 2, island 3 off the roundabout's own centre)
+        std::vector<std::array<float, 2>> pts;
+        for (const auto& p : r.paths) {
+            if (p.typ != 0) continue;
+            float x = p.x, y = p.y, h = p.heading_deg * 3.14159265f / 180.f;
+            const int steps = (std::max)(1, static_cast<int>(p.length / 0.25f));
+            const float ds = p.length / static_cast<float>(steps);
+            for (int k = 0; k <= steps; ++k) {
+                if (k > 0 && k < steps) // (the ends sit on the mouths, where the road's own kerb starts)
+                    for (const float off : {-0.8f, 0.f, 0.8f})
+                        pts.push_back({x + std::cos(h) * off, y - std::sin(h) * off});
+                x += std::sin(h) * ds;
+                y += std::cos(h) * ds;
+                if (std::fabs(p.radius) > 1e-3f) h += ds / p.radius;
+            }
+        }
+        int over = 0, refuge_over = 0;
+        for (const auto& t : r.mesh.triangles) {
+            if (t.material < 1 || t.material > 3) continue;
+            const auto& a = r.mesh.vertices[t.i0];
+            const auto& b = r.mesh.vertices[t.i1];
+            const auto& c = r.mesh.vertices[t.i2];
+            if (t.material == 3 && r.ring_radius_used > 0.f) continue;
+            const float ax = a.position[0], ay = a.position[1], bx = b.position[0], by = b.position[1], cx = c.position[0], cy = c.position[1];
+            const float area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+            if (std::fabs(area) < 1e-4f) continue;
+            for (const auto& q : pts) {
+                const float w0 = ((bx - q[0]) * (cy - q[1]) - (by - q[1]) * (cx - q[0])) / area;
+                const float w1 = ((cx - q[0]) * (ay - q[1]) - (cy - q[1]) * (ax - q[0])) / area;
+                const float w2 = 1.f - w0 - w1;
+                if (w0 > 0.02f && w1 > 0.02f && w2 > 0.02f) {
+                    ++over;
+                    if (t.material == 3) ++refuge_over;
+                    break;
+                }
+            }
+        }
+        std::printf("  stop lines %d  refuges %d  raised triangles over a lane: %d (islands %d)  %s\n", r.stop_lines, r.refuges,
+                    over, refuge_over, over ? "BAD" : "OK");
+        if (over) ++bad;
     }
     if (r.ring_radius_used > 0.f) {
         // a roundabout: no sidewalk over the ring (it was laid over the whole roundabout on small rings)
@@ -780,6 +824,21 @@ int grundorf_cases(const std::filesystem::path& root, const std::filesystem::pat
 int main(int argc, char** argv) {
     const std::filesystem::path root = argc > 1 ? argv[1] : "F:/SteamLibrary/steamapps/common/OMSI 2";
     const std::filesystem::path out = argc > 2 ? argv[2] : std::filesystem::temp_directory_path() / "f4_junction_test";
+    if (const char* xd = std::getenv("XDUMP")) { // diagnostics: each part's bounds of a .x, as the editor loads it
+        const auto xf = omsi::xfile::load_x_file(xd);
+        if (!xf) return 1;
+        for (const auto& pt : xf->parts) {
+            float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+            for (const auto& v : pt.vertices)
+                for (int k = 0; k < 3; ++k) {
+                    lo[k] = (std::min)(lo[k], v.position[k]);
+                    hi[k] = (std::max)(hi[k], v.position[k]);
+                }
+            std::printf("x %6.2f..%6.2f  y %6.2f..%6.2f  z %6.2f..%6.2f  %s|\n", lo[0], hi[0], lo[1], hi[1], lo[2], hi[2],
+                        pt.texture_filename.c_str());
+        }
+        return 0;
+    }
     if (std::getenv("JGRUNDORF")) {
         if (std::getenv("JDIR")) return direction_check(root, std::getenv("JDIR"));
         const int f = grundorf_cases(root, out);
@@ -807,6 +866,49 @@ int main(int argc, char** argv) {
         s.push_back(road(wide, -16.f, 0.f, 270.f, 40.f, false, 12));
         s.push_back(road(narrow, 0.f, -14.f, 180.f, 40.f, false, 13));
         fails += check("tee", s, root, prm, out);
+        // a lane's target picked by hand: the narrow road's lane into the avenue goes to one lane only
+        const auto r0 = editor::build_junction(s, root, prm);
+        int arm13 = -1;
+        for (std::size_t i = 0; i < r0.arms.size(); ++i)
+            if (r0.arms[i].spline_id == 13) arm13 = static_cast<int>(i);
+        bool ok = false;
+        if (arm13 >= 0) {
+            const auto& a = r0.arms[static_cast<std::size_t>(arm13)];
+            // the lane with the most links into one arm
+            int best_sli = -1, best_arm = -1;
+            std::vector<int> best_to;
+            for (const int sli : a.in_sli)
+                for (std::size_t to = 0; to < r0.arms.size(); ++to) {
+                    std::vector<int> tos;
+                    for (const auto& l : a.links)
+                        if (l.from_sli == sli && l.to_arm == static_cast<int>(to)) tos.push_back(l.to_sli);
+                    if (tos.size() > best_to.size()) {
+                        best_to = tos;
+                        best_sli = sli;
+                        best_arm = static_cast<int>(to);
+                    }
+                }
+            if (best_arm >= 0) {
+                const int to_spline = r0.arms[static_cast<std::size_t>(best_arm)].spline_id;
+                const int keep = best_to.back();
+                editor::JunctionParams pp = prm;
+                pp.link_picks.push_back({13, best_sli, to_spline, {keep}});
+                const auto r1 = editor::build_junction(s, root, pp);
+                int n = 0, wrong = 0, first_paths = 0;
+                for (const auto& l : r1.arms[static_cast<std::size_t>(arm13)].links)
+                    if (l.from_sli == best_sli && l.to_arm == best_arm) {
+                        ++n;
+                        if (l.to_sli != keep || !l.picked) ++wrong;
+                    }
+                for (const auto& p : r1.paths)
+                    if (p.first && p.typ == 0 && p.from_spline == 13 && p.from_sli == best_sli && p.to_spline == to_spline) ++first_paths;
+                std::printf("  pick: lane %d -> road %d had %zu links, picked lane %d: %d link(s), %d wrong, %d path(s)\n", best_sli,
+                            to_spline, best_to.size(), keep, n, wrong, first_paths);
+                ok = n == 1 && wrong == 0 && first_paths == 1;
+            }
+        }
+        std::printf("  link pick %s\n", ok ? "OK" : "BAD");
+        if (!ok) ++fails;
     }
     // roundabout, 4 arms at 30 m
     {

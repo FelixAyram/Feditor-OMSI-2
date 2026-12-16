@@ -135,6 +135,22 @@ Mat4 local_frame_matrix(const std::string& s, std::size_t mesh_brace) {
     return kMat4Identity;
 }
 
+// A frame turning +Z onto +Y (and Y onto Z): a 90 degree turn about X, scaled or not
+bool is_zup_to_yup_frame(const Mat4& m) {
+    if (is_omsi_root_axis_swap(m)) return false; // (Blender's root swap: dropped on its own)
+    const float l1 = std::sqrt(m[1][0] * m[1][0] + m[1][1] * m[1][1] + m[1][2] * m[1][2]);
+    const float l2 = std::sqrt(m[2][0] * m[2][0] + m[2][1] * m[2][1] + m[2][2] * m[2][2]);
+    if (l1 < 1e-6f || l2 < 1e-6f) return false;
+    return m[2][1] > 0.9f * l2 && std::fabs(m[1][2]) > 0.9f * l1;
+}
+
+// The result Y and Z swapped (the turn undone, its scale and offsets kept in the Z-up space)
+Mat4 swap_result_yz(const Mat4& m) {
+    Mat4 out = m;
+    for (int r = 0; r < 4; ++r) std::swap(out[static_cast<std::size_t>(r)][1], out[static_cast<std::size_t>(r)][2]);
+    return out;
+}
+
 float mat3_det(const Mat4& m) {
     return m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
            m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
@@ -460,7 +476,7 @@ std::optional<XMaterialList> parse_material_list(const std::string& s, std::size
 }
 
 std::optional<XMesh> parse_mesh_at(const std::string& s, std::size_t mesh_brace, std::size_t mesh_end,
-                                   std::vector<std::uint32_t>* tri_material = nullptr) {
+                                   std::vector<std::uint32_t>* tri_material = nullptr, int frame_mode = 0) {
     std::size_t i = mesh_brace + 1;
     std::uint32_t n_verts = 0;
     if (!parse_dword(s, i, n_verts) || !expect_semi(s, i) || n_verts == 0) return std::nullopt;
@@ -546,7 +562,12 @@ std::optional<XMesh> parse_mesh_at(const std::string& s, std::size_t mesh_brace,
     }
 
     if (out.indices.empty()) return std::nullopt;
-    apply_frame_to_mesh(out, local_frame_matrix(s, mesh_brace));
+    // frame_mode: 0 its frame as written, 1 a +Z->+Y frame undone (a 3ds Max export for Direct3D), -1 no frame
+    if (frame_mode >= 0) {
+        Mat4 fm = local_frame_matrix(s, mesh_brace);
+        if (frame_mode == 1 && is_zup_to_yup_frame(fm)) fm = swap_result_yz(fm);
+        apply_frame_to_mesh(out, fm);
+    }
     return out;
 }
 
@@ -556,6 +577,45 @@ std::optional<XFile> load_x_file_uncached(const std::filesystem::path& path) {
     if (s.find("txt") == std::string::npos && s.find("TXT") == std::string::npos) return std::nullopt;
 
     XFile file{};
+    // A 3ds Max export written for Direct3D (the Czech traffic lights): every object modelled Z-up, as OMSI
+    // wants it, each under a frame turning it Y-up (+Z onto +Y). Blender's planes carry the same turn, but there it
+    // stands a flat plane up (Blender: the raw data lies in XY), here it laid the standing signal heads on their
+    // backs, every lens looking at the road. Told apart by the raw data: the meshes under such frames already
+    // standing (taller in Z than deep in Y) -> the turn is undone. Files with Blender's root swap are left alone.
+    int frame_mode = 0;
+    {
+        // (Blender's exporter wraps everything in a "Root" / "RootFrame" frame, swapping or not)
+        bool any = false, blender_root = s.find("Frame Root") != std::string::npos;
+        for (std::size_t p = s.find("FrameTransformMatrix"); p != std::string::npos; p = s.find("FrameTransformMatrix", p + 20)) {
+            const auto br = s.find('{', p);
+            Mat4 mat = kMat4Identity;
+            if (br == std::string::npos || !parse_matrix4(s, br, mat)) continue;
+            if (is_omsi_root_axis_swap(mat)) blender_root = true;
+            else if (is_zup_to_yup_frame(mat)) any = true;
+        }
+        if (any && !blender_root) {
+            float ext_y = 0.f, ext_z = 0.f;
+            for (std::size_t p = find_mesh_block(s, 0); p != std::string::npos;) {
+                const std::size_t nx = find_mesh_block(s, p + 1);
+                if (is_zup_to_yup_frame(local_frame_matrix(s, p))) {
+                    if (const auto raw = parse_mesh_at(s, p, nx == std::string::npos ? s.size() : nx, nullptr, -1)) {
+                        float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+                        for (const auto& v : raw->vertices)
+                            for (int k = 0; k < 3; ++k) {
+                                lo[k] = (std::min)(lo[k], v.position[k]);
+                                hi[k] = (std::max)(hi[k], v.position[k]);
+                            }
+                        if (!raw->vertices.empty()) {
+                            ext_y += hi[1] - lo[1];
+                            ext_z += hi[2] - lo[2];
+                        }
+                    }
+                }
+                p = nx;
+            }
+            if (ext_z > 1.5f * ext_y) frame_mode = 1;
+        }
+    }
     std::size_t pos = 0;
     for (;;) {
         const std::size_t brace = find_mesh_block(s, pos);
@@ -563,7 +623,7 @@ std::optional<XFile> load_x_file_uncached(const std::filesystem::path& path) {
         const std::size_t next = find_mesh_block(s, brace + 1);
         const std::size_t mesh_end = next == std::string::npos ? s.size() : next;
         std::vector<std::uint32_t> tri_face;
-        auto part = parse_mesh_at(s, brace, mesh_end, &tri_face);
+        auto part = parse_mesh_at(s, brace, mesh_end, &tri_face, frame_mode);
         pos = brace + 1;
         if (!part) continue;
         const auto mats = parse_material_list(s, brace, mesh_end);

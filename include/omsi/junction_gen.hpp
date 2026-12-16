@@ -40,6 +40,14 @@ struct JunctionLaneOpt {
     float speed_kmh = 0.f;  // 0: no speed limit rule
     int flow = 0;           // 0 as the .sli says, 1 only into the junction, 2 only out of it, 3 both ways, 4 not joined
 };
+// The lanes an incoming lane is joined to on one road (picked by hand in the panel): replaces the automatic
+// choice for that lane and that road (e.g. a right turn into only the kerb lane of a two-lane street).
+struct JunctionLinkPick {
+    std::int32_t from_spline = 0;
+    int from_sli = -1;           // the incoming lane (path index in its .sli)
+    std::int32_t to_spline = 0;
+    std::vector<int> to_sli;     // the lanes out it joins (path indices in the other road's .sli); empty = none
+};
 // Traffic lights of a crossing: stages run one after another (one road each, or two opposite roads together),
 // each: red-yellow, green, yellow, all red. A turn arrow is its own (protected) stage after its road's stage.
 struct JunctionSignalParams {
@@ -86,6 +94,9 @@ struct JunctionParams {
     };
     std::vector<PoleOpt> pole_opts;
     bool dome = false;          // roundabout: a mini roundabout - the island a low dome (kerb high) cars may cross
+    bool stop_lines = true;     // a white line across the lanes coming in, where vehicles stop (before a zebra)
+    bool refuges = true;        // crossing: a raised island (sidewalk + kerb) where the plate has room no car uses
+    std::vector<JunctionLinkPick> link_picks; // crossing: lanes joined by hand (else automatic)
 };
 
 struct JunctionPath {
@@ -172,6 +183,16 @@ struct JunctionArmInfo {
     bool median = false;         // an avenue's median between its carriageways (u range, its top's height)
     float med_l = 0.f, med_r = 0.f, med_z = 0.f;
     float in_side = -1.f;        // the side (sign of u) incoming traffic keeps to
+    // crossing: every link from one of this road's lanes in (the panel's per lane "where to" window)
+    struct Link {
+        int from_sli = -1;
+        int to_arm = -1;   // index into JunctionResult::arms
+        int to_sli = -1;
+        int move = 0;      // 0 straight, 1 kerb-side turn, 2 across
+        bool picked = false; // from a JunctionLinkPick
+    };
+    std::vector<Link> links;
+    std::vector<int> in_sli; // crossing: the .sli path of each incoming lane, in the order of `moves`
 };
 
 struct JunctionMaterial {
@@ -190,7 +211,7 @@ struct JunctionResult {
     std::vector<JunctionPath> paths;
     float cx = 0.f, cy = 0.f, cz = 0.f;
     std::vector<JunctionArmInfo> arms;
-    int car_links = 0, ped_links = 0, crossings = 0;
+    int car_links = 0, ped_links = 0, crossings = 0, stop_lines = 0, refuges = 0;
     int off_road_paths = 0; // car paths whose centre line leaves the road plate (onto a sidewalk)
     bool right_hand = true;
     float ring_radius_used = 0.f, corner_radius_used = 0.f;
