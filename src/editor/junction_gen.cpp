@@ -2879,7 +2879,7 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
     sco << "[collision_mesh]\n" << stem << ".o3d\n\n";
     sco << "[mesh]\n" << stem << ".o3d\n";
     for (const auto& [tex, mode] : alpha) sco << "\n[matl]\n" << tex << "\n0\n\n[matl_alpha]\n" << mode << "\n";
-    sco << "\n[absheight]\n\n";
+    sco << "\n[LightMapMapping]\n\n[fixed]\n\n[absheight]\n\n"; // (as Felix's crossings: OMSI needs them)
     sco.setf(std::ios::fixed);
     sco.precision(4);
     for (const auto& p : r.paths) {
