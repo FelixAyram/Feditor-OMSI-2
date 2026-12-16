@@ -440,7 +440,7 @@ void transform_instance_vertex_zup(float lx, float ly, float lz, const map::MapO
 
 struct TrafficLightSig {
     std::string name;
-    float approach_dist = 0.f;
+    float approach_dist = 10.f; // OMSI (Unit128) default when the .sco has no [approachdist]: 10 m
     std::vector<std::pair<int, float>> phases; // phase, duration
     std::string fingerprint() const {
         std::ostringstream os;

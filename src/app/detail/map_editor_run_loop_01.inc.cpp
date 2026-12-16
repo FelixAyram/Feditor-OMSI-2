@@ -143,6 +143,30 @@
                     sa_scripts_dirty = false;
                     sa_scripts_last_sync = std::chrono::steady_clock::now();
                 }
+                // departure boards (GetArrBus*): the buses the map's timetable brings to each stop - loaded when
+                // a board is on the map, again when the timetable is edited (every 20 s at most)
+                if (scenery_scripts.wants_arrivals()) {
+                    static auto s_tt_last = std::chrono::steady_clock::time_point{};
+                    static std::size_t s_tt_sig = static_cast<std::size_t>(-1);
+                    const auto tnow = std::chrono::steady_clock::now();
+                    if (s_tt_sig == static_cast<std::size_t>(-1) || tnow - s_tt_last > std::chrono::seconds(20)) {
+                        s_tt_last = tnow;
+                        auto& man = omsi::tt::global_tt_man();
+                        man.ensure_loaded(cfg.global.root);
+                        std::size_t sig = man.data.trips.size() * 1000003u + man.data.lines.size();
+                        for (const auto& l : man.data.lines)
+                            for (const auto& tr : l.tours) sig = sig * 31u + tr.trips.size();
+                        for (const auto& t : man.data.trips)
+                            for (const auto& p : t.profiles) sig = sig * 131u + static_cast<std::size_t>(p.minutes * 100.f);
+                        if (sig != s_tt_sig) {
+                            s_tt_sig = sig;
+                            scenery_scripts.set_timetable(man.data);
+                            omsi::log::info("departure boards: timetable stops=" +
+                                            std::to_string(scenery_scripts.timetable_stop_count()) +
+                                            " trips=" + std::to_string(man.data.trips.size()));
+                        }
+                    }
+                }
                 // Cap script radius to prevent runaway tick cost
                 float script_radius_m = (std::min)(editor_cpu_radius_m, 300.f);
                 // Scripts and traffic-light clocks run on real time every 3rd frame, whether or not the camera

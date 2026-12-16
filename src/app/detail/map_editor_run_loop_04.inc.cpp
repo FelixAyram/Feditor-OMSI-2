@@ -3304,6 +3304,54 @@
             auto _watch_imgui = main_watchdog.phase("imgui_build");
             frame_profiler.begin_segment();
             imgui_overlay.begin_frame();
+            // ---- the side panel follows the selection live (gizmo, handles, grade tools, keys): length, radius,
+            // position, grades... were only read when it was picked. Not while one of its fields is held / typed in.
+            {
+                static int s_idle = 0;
+                s_idle = ImGui::IsAnyItemActive() ? 0 : s_idle + 1;
+                if (s_idle > 2) {
+                    if (selected_spline >= 0 && static_cast<std::size_t>(selected_spline) < edit_splines.size()) {
+                        const auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
+                        ui::EditorSplineProps p{};
+                        p.valid = true;
+                        p.id = s.id;
+                        p.x = s.position.x;
+                        p.y = s.position.y;
+                        p.z = s.position.z;
+                        p.rot = s.heading_deg;
+                        p.skew_start = s.skew_start;
+                        p.skew_end = s.skew_end;
+                        p.length = s.length;
+                        p.radius = s.radius;
+                        p.start_grad = s.start_grad;
+                        p.end_grad = s.end_grad;
+                        p.use_delta_h = s.use_delta_height || s.is_spline_h;
+                        p.delta_h = s.delta_height;
+                        p.cant_start = s.cant_start;
+                        p.cant_end = s.cant_end;
+                        p.mirror = s.mirror;
+                        p.prev_id = s.prev_id;
+                        p.next_id = s.next_id;
+                        panel.sync_imgui_live_spline(p);
+                    }
+                    if (selected_object >= 0 && static_cast<std::size_t>(selected_object) < edit_objects.size()) {
+                        const auto& o = edit_objects[static_cast<std::size_t>(selected_object)];
+                        const auto [wx, wy] = editor_to_world_xy(o.position.x, o.position.y);
+                        const auto [hgx, hgy] = object_home_tile(o.id, wx, wy);
+                        const auto [lx, ly] = tile_local_from_world(wx, wy, hgx, hgy);
+                        ui::EditorObjectProps p{};
+                        p.valid = true;
+                        p.id = o.id;
+                        p.x = lx;
+                        p.y = ly;
+                        p.z = o.position.z;
+                        p.rot = o.rotation_deg.x;
+                        p.pitch = o.rotation_deg.y;
+                        p.bank = o.rotation_deg.z;
+                        panel.sync_imgui_live_object(p);
+                    }
+                }
+            }
             // ---- Spline handles: union balls + gradient circles (screen-space) ----
             {
                 auto _w_sh = main_watchdog.phase("imgui.spline_handles");

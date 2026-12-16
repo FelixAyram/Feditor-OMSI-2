@@ -57,6 +57,7 @@
 #include <system_error>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -358,6 +359,12 @@ float& field_step(EditorSidePanelImGuiState& st, const char* key, float def) {
 
 // DragFloat (mouse scrub) + ▲/▼ + ⚙ step. Returns true if value changed.
 static bool g_spin_gesture_began = false;
+// Several fields typed at once: each Ctrl+click adds the field to the group (outlined) and types in it; the value
+// entered (Enter / leaving the field) goes to every field of the group. A plain click on a field or Esc ends it.
+static std::unordered_set<std::string> g_multi_keys;
+static std::unordered_map<std::string, unsigned> g_multi_seen;
+static unsigned g_multi_gen = 0;
+static float g_multi_val = 0.f;
 // Fixed editor layout (zones, nothing floats over the 3D view): main menu bar on top (ImGui shrinks the work area),
 // tool bar under it, catalog / tool panel on the left, inspector on the right, status bar along the bottom.
 constexpr float kLayToolbarH = 46.f;
@@ -516,6 +523,37 @@ bool spin_float(EditorSidePanelImGuiState& st, const char* label, const char* ke
     if (ImGui::DragFloat("##val", v, step, v_min, v_max, fmt)) changed = true;
     if (axis) ImGui::PopStyleVar();
     if (ImGui::IsItemActivated()) g_spin_gesture_began = true;
+    {
+        const ImGuiIO& mio = ImGui::GetIO();
+        const std::string mk(key);
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+            if (mio.KeyCtrl) {
+                g_multi_keys.insert(mk);
+                g_multi_seen[mk] = g_multi_gen;
+            } else {
+                g_multi_keys.clear();
+            }
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) g_multi_keys.clear();
+        const bool member = g_multi_keys.count(mk) != 0;
+        if (member) {
+            ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                                                IM_COL32(240, 170, 60, 255), ImGui::GetStyle().FrameRounding, 0, 2.f);
+            if (ImGui::IsItemDeactivatedAfterEdit() && g_multi_keys.size() > 1) {
+                ++g_multi_gen;
+                g_multi_val = *v;
+                g_multi_seen[mk] = g_multi_gen;
+            } else if (!ImGui::IsItemActive() && g_multi_seen[mk] != g_multi_gen) {
+                g_multi_seen[mk] = g_multi_gen;
+                if (*v != g_multi_val) {
+                    *v = g_multi_val;
+                    changed = true;
+                    g_spin_gesture_began = true;
+                    g_spin_gesture_ended = true;
+                }
+            }
+        }
+    }
     if (ImGui::IsItemDeactivatedAfterEdit()) {
         changed = true;
         g_spin_gesture_ended = true;
@@ -586,7 +624,7 @@ bool spin_float(EditorSidePanelImGuiState& st, const char* label, const char* ke
         }
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("step_popup");
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_NoSharedDelay))
-            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Arrastrar: ajustar  -  Ctrl+clic: escribir\nCtrl+rueda: +/- %.4g (Shift x10)  -  Clic der: paso"), step);
+            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Arrastrar: ajustar  -  Ctrl+clic: escribir (en varios: el mismo valor en todos)\nCtrl+rueda: +/- %.4g (Shift x10)  -  Clic der: paso"), step);
     }
     if (ImGui::BeginPopup("step_popup")) {
         ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Paso de %s"), hide_label ? key : label);

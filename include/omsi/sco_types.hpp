@@ -91,6 +91,11 @@ struct ScoPath {
     int use_traffic_light = -1;
     bool crossing_problem = false; // [crossingproblem]
     bool block_path = false;       // [blockpath]
+    // [path_2]: two more values (Unit128: path +0x20 / +0x24), kept as read
+    bool secondary = false;
+    float p2_a = 0.f, p2_b = 0.f;
+    bool has_switch_dir = false; // [switchdir] N (path +0x41)
+    int switch_dir = 0;
 };
 
 // Unit128 FOS_* special object kinds (helparrow=8, trafficlight=4, …).
@@ -206,7 +211,7 @@ struct ScoTrafficStop {
 struct ScoTrafficLight {
     std::string name;
     std::vector<ScoTrafficPhase> phases;
-    float approach_dist = 0.f;
+    float approach_dist = 10.f; // OMSI (Unit128) default when the .sco has no [approachdist]: 10 m
     std::vector<ScoTrafficStop> stops;
 };
 

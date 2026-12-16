@@ -4,6 +4,7 @@
 #include "omsi/sco_types.hpp"
 #include "omsi/script/osc_vm.hpp"
 #include "omsi/script/var_registry.hpp"
+#include "omsi/tt_types.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -20,6 +21,17 @@ namespace omsi::map_script {
 
 class MapSceneryScriptHost {
 public:
+    // a bus due at a stop: its line, its terminus, when (seconds of the day)
+    struct StopArrival {
+        std::string line, terminus;
+        float time_sec = 0.f;
+    };
+    // Departure boards ((M.V.GetArrBusLine / Terminus / TimeDiff), e.g. BusstopDisplay.sco): the buses the
+    // timetable brings to each stop (map object id of the busstop; the board's [varparent] or itself)
+    void set_timetable(const tt::TimeTableData& tt);
+    [[nodiscard]] bool wants_arrivals() const { return wants_arrivals_; }
+    [[nodiscard]] std::size_t timetable_stop_count() const { return schedule_.size(); }
+
     void reset();
     // Incremental: add VMs for new IDs, drop gone IDs, do not re-init survivors.
     void sync(const std::vector<map::MapObjectInst>& objects, const std::filesystem::path& omsi_root);
@@ -69,7 +81,12 @@ private:
         std::vector<std::string> strings;
         script::OscVM vm;
         bool loaded = false;
+        std::int32_t stop_id = 0; // the busstop its departure board shows (0: none)
     };
+    std::unordered_map<std::int32_t, std::vector<StopArrival>> schedule_; // by stop, sorted by time
+    float now_sec_ = 0.f;
+    bool wants_arrivals_ = false;
+    void handle_callback(std::int32_t object_id, std::string_view name, script::OscVM& vm);
 
     std::unordered_map<std::int32_t, std::int32_t> varparent_by_id_;
     std::unordered_map<std::int32_t, TrafficController> controllers_;

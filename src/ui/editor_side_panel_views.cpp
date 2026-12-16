@@ -896,9 +896,43 @@ void EditorSidePanel::update_object_text_slots(const EditorObjectProps& props) {
     }
 }
 
+void EditorSidePanel::sync_imgui_live_spline(const EditorSplineProps& p) {
+    if (!p.valid || !imgui_spline_.valid || imgui_spline_.id != p.id) return;
+    auto& s = imgui_spline_;
+    s.x = p.x;
+    s.y = p.y;
+    s.z = p.z;
+    s.rot = p.rot;
+    s.length = p.length;
+    s.radius = p.radius;
+    s.start_grad = p.start_grad;
+    s.end_grad = p.end_grad;
+    s.skew_start = p.skew_start;
+    s.skew_end = p.skew_end;
+    s.cant_start = p.cant_start;
+    s.cant_end = p.cant_end;
+    s.delta_h = p.delta_h;
+    s.use_delta_h = p.use_delta_h;
+    s.mirror = p.mirror;
+    s.prev_id = p.prev_id;
+    s.next_id = p.next_id;
+}
+
+void EditorSidePanel::sync_imgui_live_object(const EditorObjectProps& p) {
+    if (!p.valid || !imgui_object_.valid || imgui_object_.id != p.id) return;
+    if (imgui_object_.attach_kind != EditorObjectProps::AttachKind{}) return; // (attached: panel coords are the parent's)
+    imgui_object_.x = p.x;
+    imgui_object_.y = p.y;
+    imgui_object_.z = p.z;
+    imgui_object_.rot = p.rot;
+    imgui_object_.pitch = p.pitch;
+    imgui_object_.bank = p.bank;
+}
+
 void EditorSidePanel::update_spline_live_values(const EditorSplineProps& props) {
     if (!props.valid) return;
     last_spline_ = props;
+    sync_imgui_live_spline(props);
     if (track_smooth_active_) return;
     suppress_grad_notify_ = true;
     set_edit_float(s_z_, props.z);

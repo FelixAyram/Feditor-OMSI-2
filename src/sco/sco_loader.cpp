@@ -153,7 +153,7 @@ bool rewrite_sco_paths_and_traffic(const std::filesystem::path& sco_path, const 
     bool inserted_tl = !group.has_value();
     auto emit_paths = [&]() {
         for (const auto& p : paths) {
-            out.emplace_back("[path]");
+            out.emplace_back(p.secondary ? "[path_2]" : "[path]");
             out.push_back(fmt(p.x));
             out.push_back(fmt(p.y));
             out.push_back(fmt(p.z));
@@ -166,10 +166,19 @@ bool rewrite_sco_paths_and_traffic(const std::filesystem::path& sco_path, const 
             out.push_back(fmt(p.width));
             out.push_back(std::to_string(p.direction));
             out.push_back(std::to_string(p.blinker));
-            if (p.height_deformed) out.push_back(fmt(p.height_delta));
-            if (p.has_use_traffic_light) {
+            if (p.secondary) {
+                out.push_back(fmt(p.p2_a));
+                out.push_back(fmt(p.p2_b));
+            } else if (p.height_deformed) {
+                out.push_back(fmt(p.height_delta));
+            }
+            if (p.has_use_traffic_light && p.use_traffic_light >= 0) {
                 out.emplace_back("[use_traffic_light]");
                 out.push_back(std::to_string(p.use_traffic_light));
+            }
+            if (p.has_switch_dir) {
+                out.emplace_back("[switchdir]");
+                out.push_back(std::to_string(p.switch_dir));
             }
             if (p.crossing_problem) out.emplace_back("[crossingproblem]");
             if (p.block_path) out.emplace_back("[blockpath]");
@@ -189,8 +198,10 @@ bool rewrite_sco_paths_and_traffic(const std::filesystem::path& sco_path, const 
                 out.push_back(std::to_string(ph.phase));
                 out.push_back(fmt(ph.duration));
             }
-            out.emplace_back("[approachdist]");
-            out.push_back(fmt(L.approach_dist));
+            if (std::fabs(L.approach_dist - 10.f) > 1e-4f) { // (10 m is OMSI's own when there is none)
+                out.emplace_back("[approachdist]");
+                out.push_back(fmt(L.approach_dist));
+            }
             for (const auto& st : L.stops) {
                 out.emplace_back("[stop]");
                 out.push_back(std::to_string(st.path_index));
@@ -212,7 +223,7 @@ bool rewrite_sco_paths_and_traffic(const std::filesystem::path& sco_path, const 
                     break;
                 }
                 if (t2.front() == '[') {
-                    if (ieq2(t2, "[use_traffic_light]")) {
+                    if (ieq2(t2, "[use_traffic_light]") || ieq2(t2, "[switchdir]")) {
                         i += (i + 1 < lines.size()) ? 2 : 1;
                         continue;
                     }
@@ -224,6 +235,17 @@ bool rewrite_sco_paths_and_traffic(const std::filesystem::path& sco_path, const 
                 }
                 ++i;
             }
+            continue;
+        }
+        // a path's own tags written apart from it (after a blank line - OMSI gives them to the last path read):
+        // the paths were written again with theirs above, a copy left here went to the last path (all of them:
+        // the crossing's lights ended on one path in the middle)
+        if (ieq2(t, "[use_traffic_light]") || ieq2(t, "[switchdir]")) {
+            i += (i + 1 < lines.size()) ? 2 : 1;
+            continue;
+        }
+        if (ieq2(t, "[crossingproblem]") || ieq2(t, "[blockpath]")) {
+            ++i;
             continue;
         }
         if (ieq2(t, "[traffic_lights_group]")) {
@@ -835,15 +857,35 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
         const auto& lines = src_lines;
         for (std::size_t i = 0; i < lines.size(); ++i) {
             if (!ieq(trim(lines[i]), "[path]") && !ieq(trim(lines[i]), "[path_2]")) continue;
+            // OMSI (Unit128) reads 12 lines for [path], 14 for [path_2]. A 13th number (an f4 bake's delta h) only
+            // when it follows on the very next line: a comment or junk after a blank line is no value.
+            const bool sec = ieq(trim(lines[i]), "[path_2]");
+            const std::size_t need = sec ? 14 : 12;
             std::vector<float> vals;
-            for (std::size_t j = i + 1; j < lines.size() && vals.size() < 13; ++j) {
+            std::size_t j = i + 1;
+            for (; j < lines.size() && vals.size() < need; ++j) {
                 const auto tok = trim(lines[j]);
                 if (tok.empty()) continue;
                 if (tok.front() == '[') break;
                 vals.push_back(parse_f(tok, 0.f));
                 i = j;
             }
-            if (vals.size() < 12) continue;
+            bool extra = false;
+            float extra_v = 0.f;
+            if (!sec && vals.size() == 12 && j < lines.size()) {
+                const auto tok = trim(lines[j]);
+                char* endp = nullptr;
+                const std::string ts(tok);
+                if (!ts.empty() && ts.front() != '[') {
+                    const double dv = std::strtod(ts.c_str(), &endp);
+                    if (endp && *endp == '\0') {
+                        extra = true;
+                        extra_v = static_cast<float>(dv);
+                        i = j;
+                    }
+                }
+            }
+            if (vals.size() < need) continue;
             ScoPath path{};
             path.x = vals[0];
             path.y = vals[1];
@@ -857,8 +899,12 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
             path.width = vals[9];
             path.direction = static_cast<int>(vals[10]);
             path.blinker = static_cast<int>(vals[11]);
-            if (vals.size() >= 13) {
-                path.height_delta = vals[12];
+            if (sec) {
+                path.secondary = true;
+                path.p2_a = vals[12];
+                path.p2_b = vals[13];
+            } else if (extra) {
+                path.height_delta = extra_v;
                 path.height_deformed = true;
             }
 
@@ -876,6 +922,12 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
                 if (ieq(tj, "[crossingproblem]")) {
                     path.crossing_problem = true;
                     i = j;
+                    continue;
+                }
+                if (ieq(tj, "[switchdir]") && j + 1 < lines.size()) {
+                    path.has_switch_dir = true;
+                    path.switch_dir = static_cast<int>(parse_f(trim(lines[j + 1]), 0.f));
+                    i = j + 1;
                     continue;
                 }
                 if (ieq(tj, "[blockpath]")) {
@@ -1154,7 +1206,7 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
                         continue;
                     }
                     if (ieq(t, "[approachdist]") && cur && j + 1 < lines.size()) {
-                        cur->approach_dist = parse_f(trim(lines[j + 1]), 0.f);
+                        cur->approach_dist = parse_f(trim(lines[j + 1]), 10.f);
                         ++j;
                         i = j;
                         continue;

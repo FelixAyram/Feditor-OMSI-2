@@ -787,6 +787,10 @@ public:
     void set_spline_track_atten_y(float world_y);
     void show_spline_fields(const EditorSplineProps& props);
     void update_spline_live_values(const EditorSplineProps& props);
+    // the ImGui panel's copy follows the selection's live values (gizmo, handles, tools) while no field of the
+    // panel is being edited; only the geometry, and only for the same id
+    void sync_imgui_live_spline(const EditorSplineProps& props);
+    void sync_imgui_live_object(const EditorObjectProps& props);
     void clear_spline_grad_undo_pending();
     void show_path_rule(const EditorPathRuleProps& props);
     void hide_path_rule();

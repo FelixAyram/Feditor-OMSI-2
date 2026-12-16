@@ -325,6 +325,15 @@ void MapSceneryScriptHost::sync(const std::vector<map::MapObjectInst>& objects,
                         " tl_index=" + std::to_string(inst.traffic_light_index) +
                         (o.varparent_id != 0 ? " varparent=" + std::to_string(o.varparent_id) : "") + " sco=" +
                         omsi::path_text(o.sco_path.filename()));
+        // a departure board: the stop of its [varparent] (OMSI), or the busstop itself
+        inst.stop_id = o.varparent_id != 0 ? o.varparent_id : (sco->special == sco::ScoSpecial::Busstop ? o.id : 0);
+        if (inst.loaded) {
+            for (const auto& cb : inst.vm.stubbed_callbacks())
+                if (cb.rfind("getarrbus", 0) == 0) wants_arrivals_ = true;
+            inst.vm.set_callback_handler([this, id = o.id](std::string_view name, script::OscVM& vm) {
+                handle_callback(id, name, vm);
+            });
+        }
         scripts_[o.id] = std::move(inst);
         apply_map_strings(o, sco->string_var_names);
         added.push_back(o.id);
@@ -412,6 +421,102 @@ void MapSceneryScriptHost::sync(const std::vector<map::MapObjectInst>& objects,
     }
 }
 
+void MapSceneryScriptHost::handle_callback(std::int32_t object_id, std::string_view name, script::OscVM& vm) {
+    std::string n(name);
+    for (auto& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (n.rfind("getarrbus", 0) != 0) {
+        vm.push_float(0.f); // (no host implementation: the engine's usual "no data")
+        return;
+    }
+    // the buses still to come at the board's stop, soonest first (time to go in seconds, round midnight)
+    std::vector<std::pair<float, const StopArrival*>> next;
+    if (const auto it = scripts_.find(object_id); it != scripts_.end() && it->second.stop_id != 0) {
+        if (const auto s = schedule_.find(it->second.stop_id); s != schedule_.end()) {
+            for (const auto& a : s->second) {
+                float d = a.time_sec - now_sec_;
+                if (d < -43200.f) d += 86400.f;
+                if (d > 43200.f) d -= 86400.f;
+                if (d < -20.f) continue; // gone (a little while shown as due)
+                next.emplace_back(d, &a);
+            }
+            std::sort(next.begin(), next.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        }
+    }
+    const float fi = vm.top_float();
+    const int i = fi >= 0.f ? static_cast<int>(fi + 0.5f) : -1;
+    const StopArrival* a = (i >= 0 && i < static_cast<int>(next.size())) ? next[static_cast<std::size_t>(i)].second : nullptr;
+    if (n == "getarrbustimediff") {
+        vm.set_top_float(a ? (std::max)(0.f, next[static_cast<std::size_t>(i)].first) : 0.f);
+    } else if (n == "getarrbusline") {
+        vm.push_string(a ? a->line : std::string{});
+    } else if (n == "getarrbusterminus") {
+        vm.push_string(a ? a->terminus : std::string{});
+    } else if (n == "getarrbuscount") {
+        vm.set_top_float(static_cast<float>(next.size()));
+    } else {
+        vm.push_float(0.f);
+    }
+}
+
+void MapSceneryScriptHost::set_timetable(const tt::TimeTableData& tt) {
+    schedule_.clear();
+    std::unordered_map<std::string, const tt::Trip*> trip_by_name;
+    for (const auto& t : tt.trips) {
+        std::string k = t.name;
+        for (auto& c : k) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        trip_by_name[k] = &t;
+    }
+    for (const auto& line : tt.lines)
+        for (const auto& tour : line.tours)
+            for (const auto& tt_trip : tour.trips) {
+                std::string k = tt_trip.trip_name;
+                for (auto& c : k) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                const auto it = trip_by_name.find(k);
+                if (it == trip_by_name.end()) continue;
+                const tt::Trip& trip = *it->second;
+                const std::size_t ns = trip.stations.size();
+                if (ns == 0) continue;
+                const tt::TripProfile* prof = nullptr;
+                if (!trip.profiles.empty())
+                    prof = &trip.profiles[static_cast<std::size_t>(
+                        (std::clamp)(tt_trip.profile_index, 0, static_cast<int>(trip.profiles.size()) - 1))];
+                const float dur = prof ? prof->minutes : 0.f;
+                // minutes after the start at each station: the profile's own times where it has them, between them
+                // by the distance along (or the count of stops when the trip has no distances)
+                std::vector<float> rel(ns, -1.f);
+                rel[0] = 0.f;
+                rel[ns - 1] = (std::max)(dur, 0.f);
+                if (prof) {
+                    for (const auto& [si, m] : prof->man_dep)
+                        if (si >= 0 && static_cast<std::size_t>(si) < ns) rel[static_cast<std::size_t>(si)] = m;
+                    for (const auto& [si, m] : prof->man_arr)
+                        if (si >= 0 && static_cast<std::size_t>(si) < ns) rel[static_cast<std::size_t>(si)] = m;
+                }
+                bool have_dist = false;
+                for (std::size_t s = 1; s < ns; ++s) have_dist |= trip.stations[s].dist > trip.stations[0].dist + 1.f;
+                auto pos = [&](std::size_t s) { return have_dist ? trip.stations[s].dist : static_cast<float>(s); };
+                std::size_t a0 = 0;
+                for (std::size_t s = 1; s < ns; ++s) {
+                    if (rel[s] < 0.f) continue;
+                    const float p0 = pos(a0), p1 = pos(s);
+                    for (std::size_t q = a0 + 1; q < s; ++q) {
+                        const float f = p1 - p0 > 1e-4f ? (pos(q) - p0) / (p1 - p0) : 0.f;
+                        rel[q] = rel[a0] + (rel[s] - rel[a0]) * f;
+                    }
+                    a0 = s;
+                }
+                for (std::size_t s = 0; s + 1 < ns; ++s) { // (not the terminus: nobody boards there)
+                    const auto& st = trip.stations[s];
+                    if (st.object_id == 0) continue;
+                    float t = std::fmod((tt_trip.departure_minutes + rel[s]) * 60.f, 86400.f);
+                    if (t < 0.f) t += 86400.f;
+                    schedule_[st.object_id].push_back({trip.line.empty() ? line.name : trip.line, trip.terminus, t});
+                }
+            }
+    for (auto& [_, v] : schedule_)
+        std::sort(v.begin(), v.end(), [](const StopArrival& a, const StopArrival& b) { return a.time_sec < b.time_sec; });
+}
+
 void MapSceneryScriptHost::refresh_traffic_indices(const std::vector<map::MapObjectInst>& objects) {
     for (const auto& o : objects) {
         const auto it = scripts_.find(o.id);
@@ -436,6 +541,7 @@ void MapSceneryScriptHost::tick(float dt_sec) {
     localtime_r(&now, &local);
 #endif
     sys.get_time = static_cast<float>(local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec);
+    now_sec_ = sys.get_time;
     sys.time = sys.get_time; // (L.S.Time): seconds of the day - left at 0, the street clocks stood still
     sys.day = static_cast<float>(local.tm_mday);
     sys.month = static_cast<float>(local.tm_mon + 1);
@@ -635,6 +741,7 @@ void MapSceneryScriptHost::tick_near(float dt_sec, float cam_x, float cam_y, flo
     localtime_r(&now, &local);
 #endif
     sys.get_time = static_cast<float>(local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec);
+    now_sec_ = sys.get_time;
     sys.time = sys.get_time; // (L.S.Time): seconds of the day - left at 0, the street clocks stood still
     sys.day = static_cast<float>(local.tm_mday);
     sys.month = static_cast<float>(local.tm_mon + 1);
