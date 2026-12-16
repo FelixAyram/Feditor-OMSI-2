@@ -1795,6 +1795,25 @@
             ImGui::SetTooltip("%s", i18n::tr_lit("Una línea blanca sobre los carriles que entran, donde frenan los vehículos (antes de la "
                                                  "cebra). En las rotondas, línea de ceda el paso."));
         if (p.kind == 0) {
+            if (ImGui::Button(i18n::tr_lit("Añadir detalles"))) {
+                // everything a well kept city crossing has (the reference photos): zebras over raised tables,
+                // stop lines, slip lanes with their islands, refuges, arrows, yellow kerbs
+                p.crossings = true;
+                p.stop_lines = true;
+                p.raised_crossings = true;
+                p.refuges = true;
+                p.turn_islands = true;
+                p.slip_lanes = true;
+                p.island_style = 1;
+                p.lane_arrows = true;
+                p.yellow_kerbs = true;
+                marks_changed = true;
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Activa todos los detalles de un cruce cuidado: cebras elevadas, líneas de detención, "
+                                                     "desvíos separados con su isleta, placetas, flechas y cordón amarillo. Después podés "
+                                                     "sacar lo que no quieras."));
+            ImGui::SameLine();
             if (p.crossings) {
                 ImGui::SameLine();
                 marks_changed |= ImGui::Checkbox(i18n::tr_lit("Cruces elevados"), &p.raised_crossings);
@@ -1812,6 +1831,12 @@
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", i18n::tr_lit("Las isletas llegan hasta las entradas: separan el carril que dobla del resto "
                                                      "cuando las calles están lejos (isleta canalizadora)."));
+            ImGui::SameLine();
+            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Desvío separado"), &p.slip_lanes);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("En calles con 2 o más carriles de entrada, el carril de la vereda solo dobla hacia ese lado y "
+                                                     "va aparte del resto (carril de giro libre), con una isleta que lo separa del cruce donde hay lugar. "
+                                                     "Libera el cruce: los que doblan no esperan detrás de los que siguen derecho."));
             {
                 const char* st[3] = {i18n::tr_lit("Auto (elevada o pintada)"), i18n::tr_lit("Elevada (vereda y cordón)"),
                                      i18n::tr_lit("Pintada (rayada)")};

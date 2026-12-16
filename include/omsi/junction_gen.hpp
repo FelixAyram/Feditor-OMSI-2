@@ -100,6 +100,8 @@ struct JunctionParams {
     std::vector<JunctionLinkPick> link_picks; // crossing: lanes joined by hand (else automatic)
     int island_style = 0;       // refuges: 0 auto (raised where there is room, painted hatching where less), 1 raised, 2 painted
     bool turn_islands = true;   // islands also up to the mouths: between a turn and the other lanes (channelizing islands)
+    bool slip_lanes = false;    // a road with 2+ lanes in: its kerb lane only turns to the kerb side, apart from the rest
+                                // (a slip lane), with an island between it and the crossing where there is room
     bool raised_crossings = false; // the zebras on a table at the kerb's height, a ramp either side (a speed table)
     bool lane_arrows = false;   // painted arrows on each lane coming in (its moves), on the road before the mouth
     bool yellow_box = false;    // a yellow criss-cross box over the middle (do not block the crossing)

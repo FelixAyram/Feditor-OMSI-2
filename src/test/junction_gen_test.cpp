@@ -1317,6 +1317,94 @@ int scenarios60(const std::filesystem::path& root, const std::filesystem::path& 
     return fails;
 }
 
+// Junctions like the reference photos: roads far apart (room for slip lanes and their islands), wide avenues,
+// zebras over raised tables, bike crossings beside the zebras, yellow kerbs, a yellow box, signals.
+int scenarios_photos(const std::filesystem::path& root, const std::filesystem::path& out) {
+    const auto ss = root / "Splines" / "ADDON_SimpleStreets";
+    const auto narrow = ss / "RQ_10,5_2spur_7,5m_Sidewalk.sli";
+    const auto wide = ss / "RQ_20_4_spur_15m_Sidewalk.sli";
+    const auto mid = ss / "RQ_15,5_2spur_11,5m_Sidewalk.sli";
+    struct Photo {
+        const char* name;
+        std::vector<float> ang;
+        std::vector<int> w; // 0 narrow, 1 mid, 2 wide
+        float extra;        // metres further out than the roads need (far apart)
+        int setup;          // 0 slip + raised islands, 1 + bike, 2 + raised zebras + box + lights, 3 painted
+    };
+    const std::vector<Photo> ph = {
+        {"x4mid_slip", {0.f, 90.f, 180.f, 270.f}, {1, 1, 1, 1}, 14.f, 0},
+        {"x4wide_slip", {0.f, 90.f, 180.f, 270.f}, {2, 2, 2, 2}, 12.f, 0},
+        {"x4wide_bike", {0.f, 90.f, 180.f, 270.f}, {2, 2, 2, 2}, 12.f, 1},
+        {"x4wide_box", {0.f, 90.f, 180.f, 270.f}, {2, 2, 2, 2}, 10.f, 2},
+        {"t3wide_slip", {0.f, 90.f, 270.f}, {2, 2, 2}, 12.f, 0},
+        {"skew_slip", {8.f, 84.f, 188.f, 262.f}, {2, 1, 2, 1}, 12.f, 0},
+        {"y3_slip", {0.f, 120.f, 240.f}, {2, 2, 2}, 10.f, 3},
+        {"mix_bike", {0.f, 90.f, 180.f, 270.f}, {2, 1, 2, 1}, 12.f, 1},
+    };
+    const float half_w[3] = {5.25f, 7.75f, 10.f};
+    int fails = 0, idx = 0;
+    std::vector<std::string> failed;
+    for (const auto& P : ph) {
+        ++idx;
+        const std::size_t n = P.ang.size();
+        float d = 10.f;
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::size_t j = (i + 1) % n;
+            float g = P.ang[j] - P.ang[i];
+            while (g <= 0.f) g += 360.f;
+            d = (std::max)(d, (half_w[P.w[i]] + half_w[P.w[j]] + 2.f) / (2.f * std::sin(0.5f * g * 3.14159265f / 180.f)));
+        }
+        d += P.extra;
+        editor::JunctionParams prm{};
+        prm.crossings = true;
+        prm.slip_lanes = true;
+        prm.refuges = true;
+        prm.turn_islands = true;
+        prm.yellow_kerbs = true;
+        prm.island_style = P.setup == 3 ? 2 : P.setup == 0 ? 1 : 0; // ("add details": raised)
+        std::vector<map::SplineInst> sps;
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto& sli = P.w[i] == 0 ? narrow : P.w[i] == 1 ? mid : wide;
+            const float a = P.ang[i] * 3.14159265f / 180.f;
+            const float dx = std::sin(a), dy = std::cos(a);
+            const std::int32_t id = static_cast<std::int32_t>(9000 + 10 * idx + static_cast<int>(i) + 1);
+            const bool reversed = (i + static_cast<std::size_t>(idx)) % 3 == 1;
+            const float len = 40.f;
+            if (!reversed) sps.push_back(road(sli, dx * d, dy * d, P.ang[i], len, false, id));
+            else {
+                float h = P.ang[i] + 180.f;
+                if (h >= 360.f) h -= 360.f;
+                sps.push_back(road(sli, dx * (d + len), dy * (d + len), h, len, false, id));
+            }
+        }
+        if (P.setup == 1)
+            for (const auto& sp : sps)
+                for (int k = 0; k < 4; ++k) {
+                    editor::JunctionLaneOpt o;
+                    o.spline_id = sp.id;
+                    o.sli_path = k;
+                    o.bike = k == 1;
+                    prm.lane_opts.push_back(o);
+                }
+        if (P.setup == 2) {
+            prm.raised_crossings = true;
+            prm.yellow_box = true;
+            prm.lane_arrows = true;
+            prm.signals.enabled = true;
+            prm.signals.poles = true;
+        }
+        if (P.setup == 0) prm.raised_crossings = (idx % 2) == 0;
+        char name[96];
+        std::snprintf(name, sizeof name, "p%02d_%s", idx, P.name);
+        const int f = check(name, sps, root, prm, out);
+        fails += f;
+        if (f) failed.push_back(name);
+    }
+    std::printf("photo junctions: %d failed\n", static_cast<int>(failed.size()));
+    for (const auto& s : failed) std::printf("  failed: %s\n", s.c_str());
+    return fails;
+}
+
 int main(int argc, char** argv) {
     const std::filesystem::path root = argc > 1 ? argv[1] : "F:/SteamLibrary/steamapps/common/OMSI 2";
     const std::filesystem::path out = argc > 2 ? argv[2] : std::filesystem::temp_directory_path() / "f4_junction_test";
@@ -1345,6 +1433,11 @@ int main(int argc, char** argv) {
     const auto narrow = ss / "RQ_10,5_2spur_7,5m_Sidewalk.sli";
     const auto wide = ss / "RQ_20_4_spur_15m_Sidewalk.sli";
     int fails = 0;
+    if (std::getenv("JPH")) {
+        const int f = scenarios_photos(root, out);
+        std::printf(f ? "FAILED %d\n" : "ALL OK\n", f);
+        return f ? 1 : 0;
+    }
     if (std::getenv("J60")) {
         const int f = scenarios60(root, out);
         std::printf(f ? "FAILED %d\n" : "ALL OK\n", f);
@@ -1726,6 +1819,7 @@ int main(int argc, char** argv) {
         fails += check("tee_tl_noarrow", t, root, tp, out);
     }
     fails += scenarios60(root, out);
+    fails += scenarios_photos(root, out);
     std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
     return fails ? 1 : 0;
 }
