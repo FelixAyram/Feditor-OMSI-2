@@ -63,8 +63,6 @@ parked car to select its car park, follow or take over any timetable bus from **
 
 ![Editing a road spline: gizmo, lane arrows and the spline's geometry in the side panel](docs/assets/screens/spline-editing.jpg)
 
-![An object selected with its gizmo over a generated junction with a zebra crossing](docs/assets/screens/editor-crossing-gizmo.jpg)
-
 <p>
 <img src="docs/assets/screens/object-selection.jpg" width="49%" alt="A building selected in the editor">
 <img src="docs/assets/screens/timetable-tracks.jpg" width="49%" alt="The tracks and timetable panel">
@@ -83,6 +81,8 @@ With a bus on the map, open the **Bus** tab and adjust it while it runs:
 - **Lights**: all the lights of the model, marked in 3D and switchable to test them; moved and new lights
   are written to the `model.cfg` (with a `.bak`) and the bus is put back where it stands to show them.
 - **Repaint**: switch the bus's skin from the list; it is put back in place with the new paint.
+
+![Bus edit mode on the map: bounding box, axles, cameras and every light of the model marked in 3D](docs/assets/screens/bus-editor-gizmos.jpg)
 - When you leave, it asks whether to update the `.bus`: a `.bak` is made first, the file keeps its
   encoding and line endings, and only the changed numbers are rewritten.
 
