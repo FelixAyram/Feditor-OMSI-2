@@ -237,6 +237,8 @@ set VCPKG_ROOT=C:\path\to\vcpkg
 build.bat
 ```
 
+`build.bat` applies Feditor's changes to openOMSI (`patches/openOMSI-feditor.patch`, see
+[patches/README.md](patches/README.md)); the DLL built without them drives the AI traffic differently.
 The program ends up in `build\Release\omsi_f4_viewer.exe`. For a release run `build_tools.ps1`, then
 `package_release.ps1` (builds `dist\Feditor-<version>.zip`).
 
