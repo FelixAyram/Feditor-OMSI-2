@@ -328,6 +328,7 @@ void EditorSidePanel::apply_ui_settings(const map::EditorUiSettings& ui) {
     imgui_state_.conform_same_start = ui.conform_same_start;
     imgui_state_.conform_to_end = ui.conform_to_end;
     imgui_state_.conform_rotation = ui.conform_rotation;
+    imgui_state_.conform_radius = ui.conform_radius;
     imgui_state_.conform_clearance_cm = ui.conform_clearance_cm;
     imgui_state_.spline_set_mode = ui.spline_set_mode;
     imgui_state_.ui_animations = ui.ui_animations;
@@ -478,6 +479,7 @@ void EditorSidePanel::collect_ui_settings(map::EditorUiSettings& out) const {
         out.conform_same_start = imgui_state_.conform_same_start;
         out.conform_to_end = imgui_state_.conform_to_end;
         out.conform_rotation = imgui_state_.conform_rotation;
+        out.conform_radius = imgui_state_.conform_radius;
         out.conform_clearance_cm = imgui_state_.conform_clearance_cm;
         out.spline_set_mode = imgui_state_.spline_set_mode;
         out.ui_animations = imgui_state_.ui_animations;

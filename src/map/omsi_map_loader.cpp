@@ -1080,6 +1080,16 @@ std::optional<MapTileData> load_map_tile_base(const std::filesystem::path& tile_
                     const auto g_s = next_tok(j);
                     r.value = v_s.empty() ? 0.f : parse_value<f4f23ma::f32>(v_s);
                     r.extra = g_s.empty() ? 0 : parse_value<std::int32_t>(g_s);
+                } else {
+                    // (the other keywords' two lines, kept as read; a tile saved without them has the next tag
+                    // there: not taken as a value)
+                    std::size_t k = j;
+                    const auto v_s = next_tok(k);
+                    if (!v_s.empty() && v_s[0] != '[') {
+                        r.value = parse_value<f4f23ma::f32>(v_s);
+                        const auto g_s = next_tok(k);
+                        if (!g_s.empty() && g_s[0] != '[') r.extra = parse_value<std::int32_t>(g_s);
+                    }
                 }
                 if (cur_obj) {
                     cur_obj->path_rules.push_back(std::move(r));

@@ -525,6 +525,7 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
     else if (key == "conform_same_start") s.conform_same_start = parse_cfg_bool(val, s.conform_same_start);
     else if (key == "conform_to_end") s.conform_to_end = parse_cfg_bool(val, s.conform_to_end);
     else if (key == "conform_rotation") s.conform_rotation = parse_cfg_bool(val, s.conform_rotation);
+    else if (key == "conform_radius") s.conform_radius = parse_cfg_bool(val, s.conform_radius);
     else if (key == "spline_set_mode") s.spline_set_mode = parse_cfg_bool(val, s.spline_set_mode);
     else if (key == "conform_clearance_cm") {
         try {
@@ -721,6 +722,7 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "conform_enabled=" << (ui.conform_enabled ? "1" : "0") << "\r\n";
     out << "conform_same_start=" << (ui.conform_same_start ? "1" : "0") << "\r\n";
     out << "conform_to_end=" << (ui.conform_to_end ? "1" : "0") << "\r\n";
+    out << "conform_radius=" << (ui.conform_radius ? "1" : "0") << "\r\n";
     out << "conform_rotation=" << (ui.conform_rotation ? "1" : "0") << "\r\n";
     out << "spline_set_mode=" << (ui.spline_set_mode ? "1" : "0") << "\r\n";
     out << "conform_clearance_cm=" << ui.conform_clearance_cm << "\r\n";

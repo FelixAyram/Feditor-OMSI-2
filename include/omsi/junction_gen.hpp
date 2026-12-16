@@ -24,7 +24,7 @@ namespace omsi::editor {
 //
 // Turn moves of an incoming lane (bits): which movements it may make. "Kerb" is the turn to the side the
 // traffic keeps (right in right-hand traffic), "across" the turn over the oncoming lanes (left there).
-enum : std::uint8_t { kMoveKerb = 1, kMoveStraight = 2, kMoveAcross = 4 };
+enum : std::uint8_t { kMoveKerb = 1, kMoveStraight = 2, kMoveAcross = 4, kMoveNone = 8 }; // kMoveNone: a rule for a lane with no link
 struct JunctionLaneRule {
     std::int32_t spline_id = 0;        // the road the rule belongs to
     std::vector<std::uint8_t> moves;   // per incoming lane, kerb side first; 0 = automatic
@@ -38,6 +38,7 @@ struct JunctionLaneOpt {
     int group = -1;         // AI group (order of the map's ailists.cfg [aigroup_2]); -1 none
     int mode = 0;           // with a group: 0 auto (copy the road's rules), 1 only this group, 2 block this group
     float speed_kmh = 0.f;  // 0: no speed limit rule
+    int flow = 0;           // 0 as the .sli says, 1 only into the junction, 2 only out of it, 3 both ways, 4 not joined
 };
 // Traffic lights of a crossing: stages run one after another (one road each, or two opposite roads together),
 // each: red-yellow, green, yellow, all red. A turn arrow is its own (protected) stage after its road's stage.
@@ -77,6 +78,13 @@ struct JunctionParams {
     JunctionSignalParams signals;
     std::vector<float> corner_radii; // crossing: per corner (between road i and i+1 of the result), 0 = corner_radius
     float ring_dx = 0.f, ring_dy = 0.f; // roundabout: its centre moved this far from where the roads meet (m)
+    // the editor's own per traffic light pole (index into signals.poles): moved by hand, its kind of pole
+    struct PoleOpt {
+        bool moved = false;
+        float x = 0.f, y = 0.f, z = 0.f; // world, when moved
+        int style = 0;                   // 0 small mast, 1 whip beam, 2 gibbet beam (L), 3 head only
+    };
+    std::vector<PoleOpt> pole_opts;
     bool dome = false;          // roundabout: a mini roundabout - the island a low dome (kerb high) cars may cross
 };
 
@@ -130,6 +138,10 @@ struct JunctionPole {
     int light = 0;
     float x = 0.f, y = 0.f, z = 0.f; // world
     float heading_deg = 0.f;         // object rotation (clockwise from +y)
+    int host = -1;           // its head hangs on this pole's mast (one under 3 m away): no mast of its own
+    float head_h = 2.55f;    // the head's middle over the sidewalk
+    int over_light = -1;     // a turn arrow hanging at the tip of this pole's beam (always a whip beam)
+    int arm = -1;            // the road it stands at (index into JunctionResult::arms): its beam reaches over it
 };
 struct JunctionSignalPlan {
     std::vector<JunctionSignalStage> stages;
@@ -157,6 +169,8 @@ struct JunctionArmInfo {
     float mouth_x = 0.f, mouth_y = 0.f, dir_x = 0.f, dir_y = 0.f; // world: the mouth's centre, outward
     float u_l = 0.f, u_r = 0.f;  // the carriageway's edges (m right of the outward direction)
     float z_l = 0.f, z_r = 0.f;  // world height of the sidewalk at those edges
+    bool median = false;         // an avenue's median between its carriageways (u range, its top's height)
+    float med_l = 0.f, med_r = 0.f, med_z = 0.f;
     float in_side = -1.f;        // the side (sign of u) incoming traffic keeps to
 };
 

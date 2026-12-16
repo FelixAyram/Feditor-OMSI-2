@@ -117,6 +117,7 @@
         const auto& st = panel.imgui_state();
         omsi::editor::ConformOptions o;
         o.align_rotation = st.conform_rotation;
+        o.align_radius = st.conform_radius;
         o.same_start = st.conform_same_start;
         o.to_end = st.conform_to_end;
         o.clearance = (std::clamp)(st.conform_clearance_cm, 0.f, 50.f) * 0.01f;
@@ -195,6 +196,33 @@
         if (!omsi::editor::conform_single(t, *ti, e0.x, e0.y, sc.w, opt, nullptr)) return false;
         s = t;
         conform_drag.sig = spline_full_sig(s);
+        return true;
+    };
+
+    // RR (dragging the end) with "Alinear a la spline de abajo": the radius / rotation from the road under its
+    // start, the length up to the cursor along it, the heights on the deck - live, not only on release
+    auto conform_rr_apply = [&](map::SplineInst& s, float hx, float hy) -> bool {
+        const auto ti = conform_top_for(s);
+        if (!ti) return false;
+        const auto e0 = spline::evaluate_spline(s, 0.f, 0.f, 0.f, std::nullopt, false);
+        ConformScene sc;
+        sc.excl_id = s.id;
+        sc.excl_set = s.set_id;
+        conform_scene_fill(sc, e0.x, e0.y, (std::max)(s.length, 10.f) + 40.f);
+        if (sc.list.empty()) return false;
+        auto opt = conform_opts_ui();
+        opt.same_start = opt.to_end = false;
+        if (!opt.align_rotation && !opt.align_radius) return false;
+        map::SplineInst t = s;
+        if (!opt.align_rotation) {
+            // free angle: the start's tangent points at the cursor
+            const float dx = hx - e0.x, dy = hy - e0.y;
+            if (dx * dx + dy * dy > 1.e-4f) t.heading_deg = std::atan2(dx, dy) * (180.f / 3.14159265f);
+        }
+        if (!omsi::editor::conform_single(t, *ti, e0.x, e0.y, sc.w, opt, nullptr)) return false;
+        t.length = (std::max)(0.5f, omsi::editor::project_along(t, hx, hy));
+        (void)omsi::editor::conform_single(t, *ti, e0.x, e0.y, sc.w, opt, nullptr); // (heights over the new length)
+        s = t;
         return true;
     };
 

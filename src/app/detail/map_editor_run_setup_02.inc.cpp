@@ -2345,6 +2345,19 @@
             log::info("skip tile write (VIEW-ONLY) " + tile.path.filename().string());
             return;
         }
+        // an automatic test run (OMSI_TEST_*) never writes the map: the exit flush of one rewrote the user's
+        // working tiles (and their street names' encoding with them)
+        static const bool test_run = [] {
+            for (char** e = _environ; e && *e; ++e)
+                if (std::strncmp(*e, "OMSI_TEST_", 10) == 0 && (*e)[std::strcspn(*e, "=")] == '=' &&
+                    (*e)[std::strcspn(*e, "=") + 1] != '\0' && (*e)[std::strcspn(*e, "=") + 1] != '0')
+                    return true;
+            return false;
+        }();
+        if (test_run) {
+            log::info("skip tile write (test run) " + tile.path.filename().string());
+            return;
+        }
         sync_tile_lists_only(tile);
         if (!cfg.workspace || cfg.workspace->actual_dir.empty()) {
             log::warn("refused tile write: no workspace (would hit live map) " + tile.path.string());

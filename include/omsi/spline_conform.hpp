@@ -56,6 +56,7 @@ struct SurfaceHit {
 
 struct ConformOptions {
     bool align_rotation = true; // heading and radius from the road (else the spline keeps its own)
+    bool align_radius = true;   // with a free heading: still the road's radius (at the lateral offset)
     bool same_start = false;    // start where the road starts (only the lateral offset is free)
     bool to_end = false;        // length up to where the road ends
     float clearance = 0.01f;    // body above the deck (m)

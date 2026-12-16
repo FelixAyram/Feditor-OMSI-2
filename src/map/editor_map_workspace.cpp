@@ -958,6 +958,12 @@ bool write_tile_map_file(const std::filesystem::path& tile_map_path, const MapTi
                 // Example: trafficdensity / 1.000 / 4  → density 1.0 for group index 4.
                 out.push_back(fmt_f(r.value));
                 out.push_back(std::to_string(r.extra));
+            } else {
+                // trucks / no_cars / bus: Omsi.exe (Unit126, the tile writer) writes two fixed "0" lines after the
+                // keyword - on or off is the tag ([rule] / [kill_rule]) - and reads two back; with none, the next
+                // rule's tag was read as the value and the tile failed to load ("there was an error in line ..")
+                out.push_back("0");
+                out.push_back("0");
             }
             out.emplace_back();
         }

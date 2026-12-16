@@ -37,17 +37,26 @@ bool write_o3d_file(const std::filesystem::path& path, const WritableMesh& mesh)
     const std::uint32_t nv = static_cast<std::uint32_t>(mesh.vertices.size());
     out.put(static_cast<char>(kChunkVertices));
     out.write(reinterpret_cast<const char*>(&nv), 4);
-    out.write(reinterpret_cast<const char*>(mesh.vertices.data()),
-              static_cast<std::streamsize>(nv * sizeof(Vertex)));
+    if (mesh.z_up) {
+        for (Vertex v : mesh.vertices) {
+            std::swap(v.position[1], v.position[2]);
+            std::swap(v.normal[1], v.normal[2]);
+            out.write(reinterpret_cast<const char*>(&v), sizeof(Vertex));
+        }
+    } else {
+        out.write(reinterpret_cast<const char*>(mesh.vertices.data()),
+                  static_cast<std::streamsize>(nv * sizeof(Vertex)));
+    }
 
     const std::uint32_t nt = static_cast<std::uint32_t>(mesh.triangles.size());
     out.put(static_cast<char>(kChunkTriangles));
     out.write(reinterpret_cast<const char*>(&nt), 4);
-    if (long_idx) {
-        out.write(reinterpret_cast<const char*>(mesh.triangles.data()),
-                  static_cast<std::streamsize>(nt * sizeof(TriangleU32)));
-    } else {
-        for (const auto& t : mesh.triangles) {
+    for (const auto& t0 : mesh.triangles) {
+        TriangleU32 t = t0;
+        if (mesh.z_up) std::swap(t.i1, t.i2); // (the axes swapped mirror it: the same faces up again)
+        if (long_idx) {
+            out.write(reinterpret_cast<const char*>(&t), sizeof(t));
+        } else {
             TriangleU16 s{static_cast<std::uint16_t>(t.i0), static_cast<std::uint16_t>(t.i1),
                           static_cast<std::uint16_t>(t.i2), t.material};
             out.write(reinterpret_cast<const char*>(&s), sizeof(s));
@@ -67,6 +76,11 @@ bool write_o3d_file(const std::filesystem::path& path, const WritableMesh& mesh)
     for (const auto& m : mats) {
         out.write(reinterpret_cast<const char*>(&m.fixed), sizeof(MaterialFixed));
         write_pascal(out, m.texture);
+    }
+    if (mesh.z_up) {
+        const TransformBlock tb{{1.f, 0.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 0.f, 1.f}};
+        out.put(static_cast<char>(kChunkTransform));
+        out.write(reinterpret_cast<const char*>(&tb), sizeof(tb));
     }
     return static_cast<bool>(out);
 }

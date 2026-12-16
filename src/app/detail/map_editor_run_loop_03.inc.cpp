@@ -925,6 +925,7 @@
                     if (s.heading_deg <= -360.f) s.heading_deg += 360.f;
                     s.skew_start = ev.spline_edit.skew_start;
                     s.skew_end = ev.spline_edit.skew_end;
+                    const float len_before = s.length;
                     s.length = (std::max)(0.f, ev.spline_edit.length);
                     s.radius = ev.spline_edit.radius;
                     s.start_grad = (std::clamp)(ev.spline_edit.start_grad, -100.f, 100.f);
@@ -958,9 +959,36 @@
                             }
                         }
                     }
+                    if (std::fabs(s.length - len_before) > 1.e-4f) {
+                        // a new length typed in: the heights follow at once ("Alinear a la spline de abajo" on a
+                        // road / "Apoyar final sobre 3D") - they only caught up on the next move before
+                        bool laid = false;
+                        if (panel.imgui_state().conform_enabled) {
+                            const auto e0 = spline::evaluate_spline(s, 0.f, 0.f, 0.f, std::nullopt, false);
+                            if (const auto ti = conform_top_for(s)) {
+                                ConformScene sc;
+                                sc.excl_id = s.id;
+                                sc.excl_set = s.set_id;
+                                conform_scene_fill(sc, e0.x, e0.y, s.length + 20.f);
+                                auto opt = conform_opts_ui();
+                                opt.same_start = opt.to_end = false;
+                                map::SplineInst t = s;
+                                if (!sc.list.empty() && omsi::editor::conform_single(t, *ti, e0.x, e0.y, sc.w, opt, nullptr)) {
+                                    t.length = s.length;
+                                    s = t;
+                                    laid = true;
+                                }
+                            }
+                        }
+                        if (!laid) rest_live_apply(s);
+                    }
                     remesh_spline(s);
                     upsert_transient_spline(s);
                     persist_editor_xy(s.position.x, s.position.y);
+                    if (std::fabs(s.length - len_before) > 1.e-4f && selected_spline >= 0 &&
+                        static_cast<std::size_t>(selected_spline) < edit_splines.size() &&
+                        edit_splines[static_cast<std::size_t>(selected_spline)].id == s.id)
+                        update_spline_panel_live(static_cast<std::size_t>(selected_spline));
                     break;
                 }
             }
@@ -2773,8 +2801,25 @@
                             }
                         }
                     }
-                    apply_spline_follow_to_point(s, tx, ty);
-                    remesh_spline(s, true);
+                    if ((panel.imgui_state().conform_enabled || (GetAsyncKeyState(VK_MENU) & 0x8000) != 0) &&
+                        conform_rr_apply(s, tx, ty)) {
+                        set_spline_chunk_offset(s.id, 0.f, 0.f, 0.f);
+                        remesh_spline_one(s, true, false);
+                        ui::EditorSplineProps p{};
+                        p.valid = true;
+                        p.id = s.id;
+                        p.sli_name = s.sli_path.filename().string();
+                        p.z = s.position.z;
+                        p.rot = s.heading_deg;
+                        p.length = s.length;
+                        p.radius = s.radius;
+                        p.skew_start = s.skew_start;
+                        p.skew_end = s.skew_end;
+                        panel.show_spline_fields(p);
+                    } else {
+                        apply_spline_follow_to_point(s, tx, ty);
+                        remesh_spline(s, true);
+                    }
                     if (group_sel_spl.size() > 1) {
                         bool same_rot = true;
                         const float href = s.heading_deg;
@@ -2835,10 +2880,10 @@
                     float new_r = new_spline_draft.radius;
                     spline::fit_spline_to_xy(new_spline_draft.position.x, new_spline_draft.position.y,
                                              new_spline_draft.heading_deg, hit->x, hit->y, new_len, new_r);
-                    if (conform_drag.sid == new_spline_draft.id) {
-                        // laid on a road by the first step: the end follows the road (length up to the cursor)
-                        (void)conform_follow_apply(new_spline_draft, hit->x, hit->y);
-                    } else {
+                    // laid on a road by the first step: the end follows the road (length up to the cursor); off the
+                    // road (or no deck any more) it follows the cursor as usual - it stood still and only Esc helped
+                    if (!(conform_drag.sid == new_spline_draft.id &&
+                          conform_follow_apply(new_spline_draft, hit->x, hit->y))) {
                         new_spline_draft.length = new_len;
                         new_spline_draft.radius = new_r;
                         end_in_mesh_apply(new_spline_draft);

@@ -138,6 +138,7 @@ struct EditorUiSettings {
     bool conform_same_start = false; // ... at the road spline's own start (only the lateral offset is free)
     bool conform_to_end = false;     // ... up to the road spline's end
     bool conform_rotation = true;    // ... heading / radius from the road (off: free angle, heights only)
+    bool conform_radius = true;      // ... the road's radius (at its offset) even with a free angle / RR
     float conform_clearance_cm = 1.f;
     bool spline_set_mode = true;     // "Conjunto de spline": the parts of a set are seen / edited as one spline
     bool ui_animations = true;        // window fade/slide, shadows, click ripples

@@ -513,6 +513,17 @@ bool conform_single(map::SplineInst& top, const ConformTop& ti, float cx, float 
     } else {
         t.position.x = cx;
         t.position.y = cy;
+        if (opt.align_radius) {
+            // the road's curve at that offset, as long as the spline runs more or less along it (one crossing
+            // the road stays straight)
+            const auto e = spline::evaluate_spline(B, hit->along, hit->lat_world, 0.f, std::nullopt, false);
+            const float dh = std::fabs(wrap180(top.heading_deg - e.heading_rad / kDeg));
+            if (dh <= 45.f || dh >= 135.f) {
+                map::SplineInst q = t;
+                lay_on_base(q, B, hit->along, hit->lat_world, dh <= 90.f);
+                t.radius = q.radius;
+            }
+        }
     }
     auto surf = [&](float x, float y) -> std::optional<float> {
         const auto h = surface_under(x, y, w);
@@ -564,6 +575,27 @@ std::vector<map::SplineInst> conform_parts(const map::SplineInst& top, const Con
                 const ConformBase* nb = nullptr;
                 if (take < remaining - 0.01f) {
                     nb = w.by_id ? w.by_id(forward ? b.next_id : b.prev_id) : nullptr;
+                    if (!nb && w.nearby) {
+                        // not chained: a road spline starting / ending right where this one ends, going on the
+                        // same way (placed apart, or joined only by eye)
+                        const auto eb2 = spline::evaluate_spline(b, forward ? b.length : 0.f, 0.f, 0.f, std::nullopt, false);
+                        const float hb = eb2.heading_rad / kDeg + (forward ? 0.f : 180.f);
+                        std::vector<const ConformBase*> cand;
+                        w.nearby(eb2.x, eb2.y, cand);
+                        float best = 0.8f;
+                        for (const auto* c : cand) {
+                            if (!c || c == cb || c->sp.id == b.id) continue;
+                            for (int end = 0; end < 2; ++end) {
+                                const auto ec = spline::evaluate_spline(c->sp, end ? c->sp.length : 0.f, 0.f, 0.f, std::nullopt, false);
+                                const float dd = std::hypot(ec.x - eb2.x, ec.y - eb2.y);
+                                const float hc = ec.heading_rad / kDeg + (end ? 180.f : 0.f); // (leaving that end)
+                                if (dd < best && std::fabs(wrap180(hc - hb)) < 25.f) {
+                                    best = dd;
+                                    nb = c;
+                                }
+                            }
+                        }
+                    }
                     if (!nb) take = remaining; // the road ends: the rest goes on the same way
                 }
                 if (take > 0.01f) {

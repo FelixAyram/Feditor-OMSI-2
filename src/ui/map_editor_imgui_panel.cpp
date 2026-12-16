@@ -4423,6 +4423,11 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", i18n::tr_lit("Misma rotacion y radio que la de abajo. Desactivalo para rotarla libremente\n"
                                   "(p. ej. un desvio de lineas): las alturas igual se adaptan."));
+            spawn_changed |= insp_switch(i18n::tr_lit("Alinear radio"), &st.conform_radius);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Toma el radio de la spline de abajo (en su desplazamiento lateral), tambien con\n"
+                                  "la rotacion libre y al ajustar con RR: arrastra el final y el radio y la rotacion\n"
+                                  "siguen a la calle de abajo. Sigue a otras splines aunque no esten encadenadas."));
             ImGui::TextUnformatted(i18n::tr_lit("Separacion (cm)"));
             ImGui::SetNextItemWidth(-FLT_MIN);
             ImGui::SliderFloat("##conform_clear", &st.conform_clearance_cm, 0.f, 20.f, "%.1f cm");

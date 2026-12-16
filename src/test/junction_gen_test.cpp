@@ -13,6 +13,7 @@
 #include <cstring>
 #include <array>
 #include <map>
+#include <set>
 #include <optional>
 #include <filesystem>
 #include <string>
@@ -89,9 +90,38 @@ float g_sep_x = 0.f, g_sep_y = 0.f;
 float mouth_overlap(const editor::JunctionResult& r) {
     struct Pt {
         float x, y, hw;
+        std::int32_t other;
     };
+    auto inst = [&](const editor::JunctionPath& p) {
+        sco::ScoPath sp{};
+        sp.x = p.x;
+        sp.y = p.y;
+        sp.z = p.z;
+        sp.heading_deg = p.heading_deg;
+        sp.radius = p.radius;
+        sp.length = p.length;
+        return sco::sco_path_to_spline_inst(sp);
+    };
+    // roads whose two directions share one lane (a narrow street: one path each way on the same line): traffic to
+    // and from them meets on it by the spline's own design
+    std::set<std::int32_t> shared;
+    for (const auto& a : r.arms) {
+        std::vector<std::array<float, 2>> lv_end, ar_start;
+        for (const auto& p : r.paths) {
+            if (p.typ != 0) continue;
+            const bool lv = p.from_spline == a.spline_id, ar = p.to_spline == a.spline_id;
+            if (lv == ar) continue;
+            const auto m = inst(p);
+            const auto e = spline::evaluate_spline(m, lv ? 0.f : p.length);
+            (lv ? lv_end : ar_start).push_back({e.x, e.y});
+        }
+        for (const auto& l : lv_end)
+            for (const auto& q : ar_start)
+                if (std::hypot(l[0] - q[0], l[1] - q[1]) < 0.3f) shared.insert(a.spline_id);
+    }
     float worst = -1e9f;
     for (const auto& a : r.arms) {
+        if (shared.count(a.spline_id)) continue;
         std::vector<Pt> leave, arrive;
         // (the mouth's own zone: in the middle, turning traffic crosses by design)
         const float zone = (std::clamp)(0.35f * std::hypot(a.mouth_x - r.cx, a.mouth_y - r.cy), 2.f, 5.f);
@@ -99,23 +129,17 @@ float mouth_overlap(const editor::JunctionResult& r) {
             if (p.typ != 0) continue;
             const bool lv = p.from_spline == a.spline_id, ar = p.to_spline == a.spline_id;
             if (lv == ar) continue; // (neither / a U-turn)
-            sco::ScoPath sp{};
-            sp.x = p.x;
-            sp.y = p.y;
-            sp.z = p.z;
-            sp.heading_deg = p.heading_deg;
-            sp.radius = p.radius;
-            sp.length = p.length;
-            const auto m = sco::sco_path_to_spline_inst(sp);
+            const auto m = inst(p);
             for (int i = 0; i <= 10; ++i) {
                 const auto e = spline::evaluate_spline(m, p.length * static_cast<float>(i) / 10.f);
                 const float wx = e.x + r.cx, wy = e.y + r.cy;
                 if (std::hypot(wx - a.mouth_x, wy - a.mouth_y) > zone) continue;
-                (lv ? leave : arrive).push_back({wx, wy, 0.5f * p.width});
+                (lv ? leave : arrive).push_back({wx, wy, 0.5f * p.width, lv ? p.to_spline : p.from_spline});
             }
         }
         for (const auto& l : leave)
             for (const auto& q : arrive) {
+                if (l.other == q.other && shared.count(l.other)) continue;
                 const float ov = l.hw + q.hw - std::hypot(l.x - q.x, l.y - q.y);
                 if (ov > worst) {
                     worst = ov;
@@ -333,6 +357,13 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
             if (p.typ != 0) continue;
             const int sm = mouth_at(p.x + r.cx, p.y + r.cy, p.z + r.cz);
             if (sm < 0) continue;
+            {
+                // (a lane shared by both directions: its exits end where its entries start - no lap to judge)
+                bool sh = false;
+                for (std::size_t k = 0; k < np && !sh; ++k)
+                    sh = r.paths[k].typ == 0 && near_pt(ends[k].x, ends[k].y, ends[k].z, p.x + r.cx, p.y + r.cy, p.z + r.cz, 0.3f);
+                if (sh) continue;
+            }
             std::vector<float> dist(np, 1e30f);
             std::vector<char> done(np, 0);
             dist[i] = p.length;
@@ -405,6 +436,8 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
                 }
                 std::fprintf(f, "\n");
             }
+            for (const auto& pl : r.signals.poles)
+                std::fprintf(f, "L %d %.3f %.3f %.3f\n", pl.kind, pl.x - r.cx, pl.y - r.cy, pl.heading_deg);
             for (const auto& s : sps) {
                 std::fprintf(f, "S");
                 for (int k = 0; k <= 12; ++k) {
@@ -516,10 +549,20 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
             std::printf("    %d of %d stops without a light\n", nolight, stops);
             ++sbad;
         }
-        if (prm.signals.poles && sg.poles.size() < sg.lights.size()) ++sbad;
+        if (prm.signals.poles) {
+            // every light on some pole (a turn arrow at the tip of a whip beam), every guest head on a mast of its own
+            std::vector<int> shown(sg.lights.size(), 0);
+            for (const auto& po : sg.poles) {
+                if (po.light >= 0 && po.light < static_cast<int>(shown.size())) ++shown[static_cast<std::size_t>(po.light)];
+                if (po.over_light >= 0 && po.over_light < static_cast<int>(shown.size())) ++shown[static_cast<std::size_t>(po.over_light)];
+                if (po.host >= 0 && (po.host >= static_cast<int>(sg.poles.size()) || sg.poles[static_cast<std::size_t>(po.host)].host >= 0))
+                    ++sbad;
+            }
+            for (int v : shown) sbad += v == 0 ? 1 : 0;
+        }
         for (const auto& po : sg.poles)
-            std::printf("    pole kind %d light %d at %.2f %.2f %.2f hdg %.1f\n", po.kind, po.light, po.x - r.cx, po.y - r.cy,
-                        po.z - r.cz, po.heading_deg);
+            std::printf("    pole kind %d light %d over %d host %d h %.2f at %.2f %.2f %.2f hdg %.1f\n", po.kind, po.light, po.over_light,
+                        po.host, po.head_h, po.x - r.cx, po.y - r.cy, po.z - r.cz, po.heading_deg);
         if (sbad) {
             std::printf("  SIGNALS FAIL %d\n", sbad);
             ++bad;
@@ -548,9 +591,168 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
 
 } // namespace
 
+// the user's Grundorf: roads 8845 (tile 1/1), 8846 and 8847 (tile 1/2) round a gap, read from the .map; the
+// first one swapped for other roads, as a crossing and as a roundabout, with lights
+// Ground truth for lane directions: hand-made crossings (.sco) of a stock map whose car paths begin / end on a spline's
+// lane at its end. A .sco path leaving that point (dir 0) means the spline's lane brings traffic in.
+int direction_check(const std::filesystem::path& root, const char* mapname) {
+    int agree = 0, disagree = 0;
+    for (const auto& ent : std::filesystem::directory_iterator(root / "maps" / mapname)) {
+        const auto fn = ent.path().filename().string();
+        if (fn.rfind("tile_", 0) != 0 || ent.path().extension() != ".map") continue;
+        const auto td = map::load_map_tile(ent.path(), root);
+        if (!td) continue;
+        struct LP { float x, y; bool in; int sid; float lat; int dir; bool mir; };
+        std::vector<LP> lps;
+        for (const auto& sp : td->splines) {
+            const auto def = spline::load_sli_shared(sp.sli_path);
+            if (!def || sp.length < 0.5f) continue;
+            for (const auto& p : def->paths) {
+                if (p.typ != 0 || p.direction == 2) continue;
+                for (int end = 0; end < 2; ++end) {
+                    const bool at_start = end == 0;
+                    const auto e = spline::evaluate_spline(sp, at_start ? 0.f : sp.length, p.lateral, p.height);
+                    int dir = p.direction;
+                    if (sp.mirror) dir = dir == 0 ? 1 : 0;
+                    const bool outward = (dir == 0) == at_start;
+                    lps.push_back({e.x, e.y, !outward, sp.id, p.lateral, p.direction, sp.mirror});
+                }
+            }
+        }
+        for (const auto& o : td->objects) {
+            const auto* sco = sco::load_sco(o.sco_path);
+            if (!sco) continue;
+            const float h = o.rotation_deg.x * 3.14159265f / 180.f;
+            const float cx = std::cos(h), sx = std::sin(h);
+            for (const auto& p : sco->paths) {
+                if (p.type != 0 || p.direction == 2) continue;
+                sco::ScoPath sp = p;
+                auto m = sco::sco_path_to_spline_inst(sp);
+                const auto a = spline::evaluate_spline(m, 0.f), b = spline::evaluate_spline(m, p.length);
+                for (int end = 0; end < 2; ++end) {
+                    const float lx = end ? b.x : a.x, ly = end ? b.y : a.y;
+                    const float wx = o.position.x + lx * cx + ly * sx, wy = o.position.y - lx * sx + ly * cx;
+                    // traffic leaves this point along the .sco path: dir 0 at its start, dir 1 at its end
+                    const bool leaves = (p.direction == 0) == (end == 0);
+                    for (const auto& l : lps)
+                        if (std::hypot(l.x - wx, l.y - wy) < 0.2f) {
+                            if (l.in == leaves) ++agree;
+                            else {
+                                ++disagree;
+                                if (disagree <= 8)
+                                    std::printf("  DIS %s spline %d lat %.2f dir %d mirror %d  sco %s\n", fn.c_str(), l.sid, l.lat,
+                                                l.dir, l.mir ? 1 : 0, o.sco_path.filename().string().c_str());
+                            }
+                        }
+                }
+            }
+        }
+    }
+    std::printf("direction check %s: agree %d disagree %d\n", mapname, agree, disagree);
+    return disagree > agree / 20 ? 1 : 0;
+}
+
+int grundorf_cases(const std::filesystem::path& root, const std::filesystem::path& out) {
+    int fails = 0;
+    const auto dir = root / "maps" / "Grundorf_actual";
+    std::vector<map::SplineInst> s;
+    for (const auto& [tile, dy] : {std::pair{"tile_1_2.map", 0.f}, std::pair{"tile_1_1.map", -300.f}}) {
+        if (!std::filesystem::exists(dir / tile)) continue;
+        if (const auto td = map::load_map_tile(dir / tile, root))
+            for (auto sp : td->splines)
+                if ((sp.id == 8845 && dy != 0.f) || ((sp.id == 8846 || sp.id == 8847) && dy == 0.f)) {
+                    sp.position.y += dy;
+                    s.push_back(sp);
+                }
+    }
+    // the user's own crossing: calle san martin (2 lanes each way) with the two sedan roads
+    {
+        std::vector<map::SplineInst> sm;
+        if (const auto td = map::load_map_tile(dir / "tile_1_2.map", root))
+            for (const auto& sp : td->splines)
+                if (sp.id == 8846 || sp.id == 8847 || sp.id == 8848) sm.push_back(sp);
+        const char* only = std::getenv("JCASE");
+        if (sm.size() == 3)
+            for (int kind = 0; kind < 2; ++kind) {
+                editor::JunctionParams p{};
+                p.crossings = true;
+                p.kind = kind;
+                p.signals.enabled = kind == 0;
+                const std::string name = std::string("sanmartin") + (kind ? "_ring" : "_x");
+                if (only && name.find(only) == std::string::npos) continue;
+                fails += check(name.c_str(), sm, root, p, out);
+            }
+    }
+    std::printf("grundorf splines %zu\n", s.size());
+    for (const auto& sp : s)
+        std::printf("  spline %d %s at %.1f %.1f %.2f hdg %.1f len %.1f mirror %d\n", sp.id, sp.sli_path.filename().string().c_str(),
+                    sp.position.x, sp.position.y, sp.position.z, sp.heading_deg, sp.length, sp.mirror ? 1 : 0);
+    if (s.size() != 3) return 0;
+    const std::filesystem::path swaps[] = {
+        {},
+        root / "Splines" / "Felix linea 53" / "calles vuelta 9 de julio.sli",
+        root / "Splines" / "HamburgLi20" / "SGW_grossetheaterstr.sli",
+        root / "Splines" / "Marcel" / "str_2spur_8m_sedan1.sli",
+        root / "Splines" / "ADDON_SimpleStreets" / "RQ_20_4_spur_15m_Sidewalk.sli",
+        root / "Splines" / "Marcel" / "str_2spur_11m_SeeburgerStr1.sli",
+        root / "Splines" / "Aachen" / "Maastrichterlaan1.sli",
+        root / "Splines" / "Aachen" / "Halifaxstr.sli",
+        root / "Splines" / "Aachen" / "Pariser_Ring.sli",
+    };
+    const char* only = std::getenv("JCASE");
+    int k = 0;
+    for (const auto& sw : swaps) {
+        ++k;
+        if (!sw.empty() && !std::filesystem::exists(sw)) continue;
+        auto t = s;
+        for (auto& sp : t)
+            if (sp.id == 8845 && !sw.empty()) sp.sli_path = sw;
+        for (int kind = 0; kind < 2; ++kind) {
+            editor::JunctionParams p{};
+            p.crossings = true;
+            p.kind = kind;
+            p.signals.enabled = kind == 0;
+            const std::string name = "gdf" + std::to_string(k) + (kind ? "_ring" : "_x");
+            if (only && name.find(only) == std::string::npos) continue;
+            fails += check(name.c_str(), t, root, p, out);
+        }
+    }
+    // an avenue with a median through a crossing: the median closed by a nose, pedestrians wait on it
+    const auto av = root / "Splines" / "Aachen" / "Maastrichterlaan1.sli";
+    const auto nar = root / "Splines" / "ADDON_SimpleStreets" / "RQ_10,5_2spur_7,5m_Sidewalk.sli";
+    if (std::filesystem::exists(av) && std::filesystem::exists(nar) && (!only || std::string("avenue").find(only) != std::string::npos)) {
+        std::vector<map::SplineInst> a;
+        a.push_back(road(av, 16.f, 0.f, 90.f, 40.f, false, 301));
+        a.push_back(road(nar, 0.f, 14.f, 0.f, 40.f, false, 302));
+        a.push_back(road(av, -56.f, 0.f, 90.f, 40.f, false, 303));
+        a.push_back(road(nar, 0.f, -14.f, 180.f, 40.f, false, 304));
+        editor::JunctionParams p{};
+        p.crossings = true;
+        p.signals.enabled = true;
+        fails += check("avenue_x", a, root, p, out);
+        // the same, every lane of the first road only coming back to it (all out), and one lane with no turn
+        for (int li = 0; li < 4; ++li) {
+            editor::JunctionLaneOpt o{};
+            o.spline_id = 301;
+            o.sli_path = li;
+            o.flow = 2;
+            p.lane_opts.push_back(o);
+        }
+        p.lane_rules.push_back({302, {editor::kMoveNone}});
+        fails += check("avenue_flow", a, root, p, out);
+    }
+    return fails;
+}
+
 int main(int argc, char** argv) {
     const std::filesystem::path root = argc > 1 ? argv[1] : "F:/SteamLibrary/steamapps/common/OMSI 2";
     const std::filesystem::path out = argc > 2 ? argv[2] : std::filesystem::temp_directory_path() / "f4_junction_test";
+    if (std::getenv("JGRUNDORF")) {
+        if (std::getenv("JDIR")) return direction_check(root, std::getenv("JDIR"));
+        const int f = grundorf_cases(root, out);
+        std::printf(f ? "FAILED %d\n" : "ALL OK\n", f);
+        return f ? 1 : 0;
+    }
     const auto ss = root / "Splines" / "ADDON_SimpleStreets";
     const auto narrow = ss / "RQ_10,5_2spur_7,5m_Sidewalk.sli";
     const auto wide = ss / "RQ_20_4_spur_15m_Sidewalk.sli";
