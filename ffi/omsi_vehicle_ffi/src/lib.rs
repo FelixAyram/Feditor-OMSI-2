@@ -812,6 +812,18 @@ pub extern "C" fn oo_set_var(bus: *mut OoBus, name: *const c_char, value: f32) -
     with_bus(bus, 0, |b| b.v.set_var(name, value) as i32)
 }
 
+/// The weather the bus's scripts read: `PrecipType` (0 none, 1 rain, 2 snow), `PrecipRate` (0 … 1) and
+/// `StreetCond` (0 dry, 1 wet, 2 snow) - the wet glass, the wipers' film, the spray and the wet-lane sounds.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_set_weather(bus: *mut OoBus, precip_type: f32, precip_rate: f32, street_cond: f32) -> i32 {
+    with_bus(bus, 0, |b| {
+        b.v.host.precip_type = precip_type;
+        b.v.host.precip_rate = precip_rate.clamp(0.0, 1.0);
+        b.v.host.street_cond = street_cond.clamp(0.0, 2.0);
+        1
+    })
+}
+
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
 pub struct OoStatus {
@@ -899,6 +911,39 @@ pub extern "C" fn oo_bus_paint(bus: *mut OoBus, i: i32, buf: *mut c_char, cap: u
             out.push('\n');
         }
         write_cstr(&out, buf, cap)
+    })
+}
+
+/// How many repaints (`.cti` schemes) the bus has.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_paint_count(bus: *mut OoBus) -> i32 {
+    with_bus(bus, 0, |b| b.v.ty.paint_schemes.len() as i32)
+}
+
+/// The name of repaint k (its `[item]` name); the one in use when k < 0. Returns the bytes written.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_paint_name(bus: *mut OoBus, k: i32, buf: *mut c_char, cap: usize) -> usize {
+    with_bus(bus, 0, |b| {
+        let i = if k < 0 { b.v.host.paint_scheme.flatten() } else { Some(k as usize) };
+        match i.and_then(|i| b.v.ty.paint_schemes.get(i)) {
+            Some(p) => write_cstr(&p.name, buf, cap),
+            None => 0,
+        }
+    })
+}
+
+/// Puts the repaint named `name` on (case ignored; OMSI's vehicle dialog: `Colorscheme` and its `[setvar]`s).
+/// Returns its index, -1 when the bus has none of that name.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_set_paint(bus: *mut OoBus, name: *const c_char) -> i32 {
+    let Some(name) = (unsafe { cstr(name) }) else { return -1 };
+    with_bus(bus, -1, |b| {
+        let Some(i) = b.v.ty.paint_schemes.iter().position(|p| p.name.trim().eq_ignore_ascii_case(name.trim())) else {
+            return -1;
+        };
+        b.v.host.paint_scheme = Some(Some(i));
+        b.v.apply_paint_vars(Some(i));
+        i as i32
     })
 }
 

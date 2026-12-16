@@ -1034,12 +1034,15 @@
             // scrollbar...) is the UI's until it is let go: it used to turn the camera too. A drag that starts in
             // the 3D view keeps going over the panels as before.
             static bool cam_btn_was = false, cam_btn_ui = false;
+            // (the left button too: in the bus views a left drag turns the camera, and a click on a field of the
+            //  bus editor or a drag of its values turned the view with it)
             const bool cam_btn = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS ||
-                                 glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS;
+                                 glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS ||
+                                 glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
             if (!cam_btn) cam_btn_ui = false;
             else if (!cam_btn_was && over_ui_cam) cam_btn_ui = true;
             cam_btn_was = cam_btn;
-            camera.suppress_pointer = mesh_edit.uv_canvas_hov || cam_btn_ui;
+            camera.suppress_pointer = mesh_edit.uv_canvas_hov || cam_btn_ui || bus_ed_owns_lmb; // (bus editor gizmo / marks)
         }
         camera.suppress_keys = panel.keyboard_captured() || bus_drive_active;
         // BeamNG free flight (F11): Alt+LMB orbits around the selection mid point.
@@ -2934,7 +2937,7 @@
 
         // LMB short-click: place (grab/rotate) or pick (MMB orbits; coords → framebuffer for HiDPI).
         {
-            const bool lmb = !over_ui && !bus_drive_active && !spray_owns_lmb && !bng_ter_owns_lmb &&
+            const bool lmb = !over_ui && !bus_drive_active && !spray_owns_lmb && !bng_ter_owns_lmb && !bus_ed_owns_lmb &&
                              !(camera.fly_mode && (GetAsyncKeyState(VK_MENU) & 0x8000) != 0 && edit_mode != EditMode::Mesh) &&
                              glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
             float mx = 0.f, my = 0.f, fw = 1.f, fh = 1.f;

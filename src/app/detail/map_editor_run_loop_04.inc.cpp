@@ -5898,6 +5898,36 @@
                         env.haze = fog_k * (std::min)(0.6f, 150.f / (std::max)(1.f, wp.fog_range_m));
                         env.precip_type = wp.precip;
                         env.precip_intensity = wp.precip_intensity;
+                        bus_weather_type = static_cast<float>(wp.precip);
+                        bus_weather_rate = wp.precip != 0 ? wp.precip_intensity : 0.f;
+                        // the player's bus keeps the rain out (it fell through the roof onto the dashboard)
+                        env.shelter_on = false;
+                        if (omsi_bus) {
+                            const auto& sb = *omsi_bus;
+                            DirectX::XMMATRIX body = omsi_object_rotation_matrix(sb.heading_deg, sb.pitch_deg, sb.roll_deg) *
+                                                     DirectX::XMMatrixTranslation(sb.x, sb.y, sb.z);
+                            if (sb.oo) {
+                                DirectX::XMFLOAT4X4 m{};
+                                std::memcpy(&m, sb.oo_body, sizeof(m));
+                                body = DirectX::XMLoadFloat4x4(&m);
+                            }
+                            DirectX::XMFLOAT3 c{}, f{};
+                            DirectX::XMStoreFloat3(&c, DirectX::XMVector3TransformCoord(
+                                DirectX::XMVectorSet(sb.doc.bbox_center_x, sb.doc.bbox_offset_y, sb.doc.bbox_center_z, 1.f), body));
+                            DirectX::XMStoreFloat3(&f, DirectX::XMVector3TransformNormal(DirectX::XMVectorSet(0.f, 1.f, 0.f, 0.f), body));
+                            const float fl = std::sqrt(f.x * f.x + f.y * f.y);
+                            if (fl > 1e-4f) {
+                                env.shelter_on = true;
+                                env.shelter_c[0] = c.x;
+                                env.shelter_c[1] = c.y;
+                                env.shelter_c[2] = c.z;
+                                env.shelter_half[0] = sb.doc.bbox_half_x;
+                                env.shelter_half[1] = sb.doc.bbox_half_y;
+                                env.shelter_half[2] = sb.doc.bbox_half_z;
+                                env.shelter_fwd[0] = f.x / fl;
+                                env.shelter_fwd[1] = f.y / fl;
+                            }
+                        }
                         // Light shafts sample the CSM, so they follow the sun-shadow toggle.
                         env.god_ray_strength = st.show_sun_shadows ? sun_str : 0.f;
                         // OMSI_SHAFT_PLUS=1 forces Plus for testing without changing the saved cfg.

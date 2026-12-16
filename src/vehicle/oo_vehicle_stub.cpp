@@ -18,6 +18,10 @@ int32_t oo_var_slot(OoBus*, const char*) { return -1; }
 float oo_var_at(OoBus*, int32_t) { return 0.f; }
 float oo_var(OoBus*, const char*, float fallback) { return fallback; }
 int32_t oo_set_var(OoBus*, const char*, float) { return 0; }
+int32_t oo_set_weather(OoBus*, float, float, float) { return 0; }
+int32_t oo_paint_count(OoBus*) { return 0; }
+size_t oo_paint_name(OoBus*, int32_t, char*, size_t) { return 0; }
+int32_t oo_set_paint(OoBus*, const char*) { return -1; }
 int32_t oo_status(OoBus*, OoStatus*) { return 0; }
 int32_t oo_mesh_count(OoBus*) { return 0; }
 int32_t oo_section_count(OoBus*) { return 0; }

@@ -80,11 +80,19 @@ PrPS vs_precip(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float speed = (type == 1) ? 9.0 : 1.1;
     float bx = (swHash(iid * 3u) * 2.0 - 1.0) * 22.0;
     float by = (swHash(iid * 3u + 1u) * 2.0 - 1.0) * 22.0;
-    float fall = frac(swHash(iid * 3u + 2u) - gCam.w * speed / 28.0);
+    // (the drop's way down the 28 m column: + time - with - the column ran upwards and the rain rose)
+    float fall = frac(swHash(iid * 3u + 2u) + gCam.w * speed / 28.0);
     float3 p = float3(gCam.x + bx, gCam.y + by, gCam.z + 14.0 - fall * 28.0);
     if (type == 2) {
         p.x += sin(gCam.w * 1.3 + float(iid)) * 0.35;
         p.y += cos(gCam.w * 1.1 + float(iid) * 0.7) * 0.35;
+    }
+    // the player's bus is a roof: nothing falls inside it or under it (gCorona[0..2] in this pass)
+    if (gCorona[0].w > 0.5) {
+        const float3 dd = p - gCorona[0].xyz;
+        const float2 fw = gCorona[2].xy;
+        const float al = dot(dd.xy, fw), ac = dot(dd.xy, float2(fw.y, -fw.x));
+        if (abs(ac) < gCorona[1].x + 0.1 && abs(al) < gCorona[1].y + 0.1 && dd.z < gCorona[1].z + 0.6) return o;
     }
     float3 toCam = normalize(gCam.xyz - p);
     float3 side = normalize(cross(float3(0.0, 0.0, 1.0), toCam) + float3(1e-5, 0.0, 0.0));
@@ -469,6 +477,16 @@ void draw_precip_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd,
     if (!cmd || !d.has_view_proj_ || !sw.precip_pso || !sw.env_set) return;
     if (sw.env.precip_type <= 0 || sw.env.precip_intensity <= 0.f) return;
     const D3D12_GPU_VIRTUAL_ADDRESS cb = sw_bind_common(d, frame, kSwPassPrecip, vp_w, vp_h);
+    {
+        // the shelter (the player's bus) right after the common part of this pass's slot
+        const std::uint32_t slot = (frame % static_cast<std::uint32_t>(std::size(d.frames))) * kSwPassCount + kSwPassPrecip;
+        float* s = reinterpret_cast<float*>(sw.cb_cpu + static_cast<std::uint64_t>(slot) * kSwCbStride + sizeof(SwCbCpu));
+        const auto& e = sw.env;
+        const float v[12] = {e.shelter_c[0], e.shelter_c[1], e.shelter_c[2], e.shelter_on ? 1.f : 0.f,
+                             e.shelter_half[0], e.shelter_half[1], e.shelter_half[2], 0.f,
+                             e.shelter_fwd[0], e.shelter_fwd[1], 0.f, 0.f};
+        std::memcpy(s, v, sizeof(v));
+    }
     cmd->SetGraphicsRootSignature(sw.root.Get());
     cmd->SetPipelineState(sw.precip_pso.Get());
     cmd->SetGraphicsRootConstantBufferView(0, cb);

@@ -130,6 +130,8 @@
     // and turns with the bus, F2 again = reset), 3 passenger ([add_camera_pax], F3 again = next),
     // 4 free orbit around the bbox centre.
     int bus_cam_mode = 1;
+    // the weather for the bus's scripts (set where the sky is: wet glass, wipers, spray, wet-lane sounds)
+    float bus_weather_type = 0.f, bus_weather_rate = 0.f;
     int bus_cam_driver_idx = 0;
     int bus_cam_pax_idx = 0;
     // mouse look kept as an offset from the camera's base direction (rides with the bus)
@@ -1363,6 +1365,16 @@
             const auto u8 = bus_path.u8string();
             b->oo = bus_pre_oo ? bus_pre_oo : oo_spawn(std::string(u8.begin(), u8.end()).c_str(), ex, ey, gz, heading);
             bus_pre_oo = nullptr;
+            if (b->oo && !omsi_bus_paint_pick.empty()) {
+                // the repaint picked (its [item] name): openOMSI puts its scheme on - Colorscheme, its [setvar]s and
+                // the textures oo_bus_paint gives every mesh (before, only the .cti files were swapped in afterwards)
+                const auto nl = omsi_bus_paint_pick.find('\n');
+                const std::string lbl = nl == std::string::npos ? std::string() : omsi_bus_paint_pick.substr(nl + 1);
+                if (!lbl.empty()) {
+                    const int pi = oo_set_paint(b->oo, lbl.c_str());
+                    log::info("omsi bus: repaint '" + lbl + "' -> scheme " + std::to_string(pi));
+                }
+            }
             if (!b->oo) {
                 for (const auto ch : b->chunks)
                     if (ch != kNoChunk) renderer.release_chunk_gpu(ch);
@@ -3551,6 +3563,14 @@
         b.oo_time_acc = (std::min)(b.oo_time_acc + dt, 0.2f);
         int steps = 0;
         const auto tick_t0 = std::chrono::steady_clock::now();
+        {
+            // the road: wet while it rains (dries a few minutes after), under snow while it snows
+            static float s_street = 0.f;
+            const float want = bus_weather_rate > 0.01f ? (bus_weather_type > 1.5f ? 2.f : 1.f) : 0.f;
+            const float rate = want > s_street ? 1.f / 30.f : 1.f / 240.f;
+            s_street += (std::clamp)(want - s_street, -rate * dt, rate * dt);
+            oo_set_weather(b.oo, bus_weather_type, bus_weather_rate, s_street);
+        }
         while (b.oo_time_acc > 1e-4f && steps < 6) {
             const float h = (std::min)(b.oo_time_acc, 1.f / 30.f);
             oo_tick(b.oo, h, ex, ey, ez, fx, fy, fz);

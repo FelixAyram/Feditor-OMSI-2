@@ -61,6 +61,12 @@ int32_t oo_var_slot(OoBus* bus, const char* name);
 float oo_var_at(OoBus* bus, int32_t slot);
 float oo_var(OoBus* bus, const char* name, float fallback);
 int32_t oo_set_var(OoBus* bus, const char* name, float value);
+/* repaints: how many, the name of k (k < 0: the one on), put the one named on (-1: none of that name) */
+int32_t oo_paint_count(OoBus* bus);
+size_t oo_paint_name(OoBus* bus, int32_t k, char* buf, size_t cap);
+int32_t oo_set_paint(OoBus* bus, const char* name);
+/* the weather its scripts read: PrecipType 0/1/2, PrecipRate 0..1, StreetCond 0 dry .. 1 wet .. 2 snow */
+int32_t oo_set_weather(OoBus* bus, float precip_type, float precip_rate, float street_cond);
 int32_t oo_status(OoBus* bus, OoStatus* out);
 /* meshes as openOMSI poses them (LOD 0, model.cfg order) */
 int32_t oo_mesh_count(OoBus* bus); /* the front section's meshes, then each coupled section's */

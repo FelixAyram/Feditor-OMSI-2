@@ -63,6 +63,8 @@ parked car to select its car park, follow or take over any timetable bus from **
 
 ![Editing a road spline: gizmo, lane arrows and the spline's geometry in the side panel](docs/assets/screens/spline-editing.jpg)
 
+![An object selected with its gizmo over a generated junction with a zebra crossing](docs/assets/screens/editor-crossing-gizmo.jpg)
+
 <p>
 <img src="docs/assets/screens/object-selection.jpg" width="49%" alt="A building selected in the editor">
 <img src="docs/assets/screens/timetable-tracks.jpg" width="49%" alt="The tracks and timetable panel">
@@ -76,7 +78,11 @@ With a bus on the map, open the **Bus** tab and adjust it while it runs:
   you look through it as you change it.
 - **Bounding box** and **suspension**: size and centre, mass, centre of gravity, each axle (springs,
   dampers, wheel size, driven axle). The box, cameras and wheels are drawn on the bus in 3D.
-- **Lights**: all the lights of the model, marked in 3D and switchable to test them.
+- **Gizmos**: click a camera or a light in 3D (or in the list) and drag its X/Y/Z arrows to move it.
+- **Add** driver, passenger and mirror cameras, and **duplicate** lights (the copy goes to the other side).
+- **Lights**: all the lights of the model, marked in 3D and switchable to test them; moved and new lights
+  are written to the `model.cfg` (with a `.bak`) and the bus is put back where it stands to show them.
+- **Repaint**: switch the bus's skin from the list; it is put back in place with the new paint.
 - When you leave, it asks whether to update the `.bus`: a `.bak` is made first, the file keeps its
   encoding and line endings, and only the changed numbers are rewritten.
 

@@ -13,6 +13,8 @@
         float rgb[3]{};
         float size = 0.f;  // size / range
         int line = 0;      // its tag's line in the model.cfg (1-based)
+        float pos_orig[3]{}; // as the file has it
+        int src = -1;        // a new one: the light (index) it was copied from, written after its block
     };
     // a text file kept as it was written: its encoding, every line's own end
     struct BusEdTextFile {
@@ -23,6 +25,8 @@
     };
     struct BusEditorState {
         bool active = false;
+        std::string pending_paint;      // a repaint picked in the tab: put on at the next frame (re-spawn)
+        bool pending_save_lights = false; // "Guardar luces": at the next frame (it re-spawns the bus)
         std::string bus_file;           // the bus the snapshot belongs to
         omsi::bus::BusDocument orig;    // the values when the mode was entered / last saved
         omsi::bus::BusDocument applied; // the physics openOMSI runs with now (entered, or the last "Aplicar fisica")
@@ -32,6 +36,7 @@
         std::vector<BusEdLight> lights;
         int sel_kind = 0; // 1 driver cam, 2 passenger cam, 3 mirror cam, 4 light, 5 axle
         int sel_idx = -1;
+        int drag_axis = -1; // the gizmo arrow held (0 x, 1 y, 2 z), -1 none
         int light_test = -1;
         bool show_overlay = true;
         bool ask_close = false; // leaving with changes: the save question is up
@@ -40,6 +45,7 @@
         bool msg_err = false;
     };
     BusEditorState bus_ed;
+    bool bus_ed_owns_lmb = false; // the pointer is on a gizmo arrow / a mark: the left button is the bus editor's
 
     auto bus_ed_read_text = [](const std::filesystem::path& p, BusEdTextFile& out) -> bool {
         std::ifstream f(p, std::ios::binary);
@@ -223,6 +229,26 @@
                 ++na;
             }
         }
+        // cameras added in the editor: new blocks at the end of the file
+        const char eol_cr = t.cr.empty() ? 1 : t.cr.front();
+        auto add_line = [&](std::string s) {
+            t.lines.push_back(std::move(s));
+            t.cr.push_back(eol_cr);
+        };
+        auto append_cams = [&](const char* tag, const std::vector<omsi::bus::BusCamera>& list, std::size_t have) {
+            for (std::size_t k = have; k < list.size(); ++k) {
+                const auto& c = list[k];
+                if (!t.lines.empty() && !t.final_eol) t.final_eol = true;
+                add_line("");
+                add_line(tag);
+                for (const float v : {c.pos_x, c.pos_y, c.pos_z, c.rotation_centre_offset, c.fov_deg, c.yaw_deg, c.pitch_deg})
+                    add_line(bus_ed_fmt(v));
+                ++changed;
+            }
+        };
+        append_cams("[add_camera_driver]", d.driver_cameras, nd);
+        append_cams("[add_camera_pax]", d.passenger_cameras, np);
+        append_cams("[add_camera_reflexion]", d.reflexion_cameras, nr);
     };
 
     // the bus's own .bus path (the u8 text bus_file holds)
@@ -283,6 +309,7 @@
                 L.rgb[0] = n(1), L.rgb[1] = n(2), L.rgb[2] = n(3);
                 L.pos[0] = n(4), L.pos[1] = n(5), L.pos[2] = n(6);
             }
+            std::copy(std::begin(L.pos), std::end(L.pos), std::begin(L.pos_orig));
             bus_ed.lights.push_back(std::move(L));
         }
     };
@@ -326,6 +353,12 @@
             if (bus_ed.bbox[k] != bus_ed.bbox_orig[k]) return true;
         return bus_ed_physics_dirty();
     };
+    // lights moved / added (they live in the model.cfg: written by their own button)
+    auto bus_ed_lights_dirty = [&]() {
+        for (const auto& L : bus_ed.lights)
+            if (L.src >= 0 || L.pos[0] != L.pos_orig[0] || L.pos[1] != L.pos_orig[1] || L.pos[2] != L.pos_orig[2]) return true;
+        return false;
+    };
 
     auto bus_ed_enter = [&]() {
         if (!omsi_bus) return;
@@ -348,6 +381,9 @@
         d = bus_ed.orig;
         d.bus_path = keep_path;
         std::copy(std::begin(bus_ed.bbox_orig), std::end(bus_ed.bbox_orig), std::begin(bus_ed.bbox));
+        std::erase_if(bus_ed.lights, [](const BusEdLight& L) { return L.src >= 0; });
+        for (auto& L : bus_ed.lights) std::copy(std::begin(L.pos_orig), std::end(L.pos_orig), std::begin(L.pos));
+        if (bus_ed.sel_kind == 4 && bus_ed.sel_idx >= static_cast<int>(bus_ed.lights.size())) bus_ed.sel_idx = -1;
         (void)phys; // (openOMSI keeps the physics it was put up with; a respawn there was "Aplicar fisica")
     };
 
@@ -462,6 +498,166 @@
         }
     };
 
+    // another repaint: the bus is put up again where it stands with it (openOMSI applies a scheme's [setvar]s and
+    // textures when the vehicle is made)
+    auto bus_ed_respawn_here = [&](const std::string& done_msg) {
+        if (!omsi_bus) return;
+        const std::string orig_file = omsi_bus->bus_file;
+        const auto keep_doc = omsi_bus->doc;
+        const bool was_driving = bus_drive_active;
+        const int keep_mode = bus_cam_mode, keep_drv = bus_cam_driver_idx, keep_pax = bus_cam_pax_idx;
+        bus_pre_pose = std::array<float, 4>{omsi_bus->x, omsi_bus->y, omsi_bus->z, omsi_bus->heading_deg};
+        try_spawn_omsi_bus(orig_file);
+        bus_pre_pose.reset();
+        if (omsi_bus) {
+            omsi_bus->doc = keep_doc;
+            bus_ed_bbox_to_doc();
+            if (!was_driving) exit_bus_drive();
+            bus_cam_mode = keep_mode;
+            bus_cam_driver_idx = keep_drv;
+            bus_cam_pax_idx = keep_pax;
+            bus_cam_need_snap = true;
+            bus_ed.msg = done_msg;
+            bus_ed.msg_err = false;
+        }
+    };
+    auto bus_ed_set_paint = [&](const std::string& label) {
+        omsi_bus_paint_pick = "\n" + label;
+        bus_ed_respawn_here(omsi::ui::i18n::tr_lit("Repintado: ") + label);
+    };
+    // a copy of a file before it is written: <file>.bak, or (one there already: the first original is kept)
+    // <file>.<time>.bak
+    auto bus_ed_make_bak = [](const std::filesystem::path& path, std::filesystem::path& bak) -> bool {
+        std::error_code ec;
+        bak = path;
+        bak += L".bak";
+        if (std::filesystem::exists(bak, ec)) {
+            const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+            std::tm tmv{};
+            localtime_s(&tmv, &now);
+            wchar_t ts[32];
+            std::wcsftime(ts, 32, L".%Y%m%d-%H%M%S.bak", &tmv);
+            bak = path;
+            bak += ts;
+        }
+        std::filesystem::copy_file(path, bak, std::filesystem::copy_options::overwrite_existing, ec);
+        return !ec;
+    };
+    // the lights to the model.cfg: moved ones get their position lines rewritten, new ones (copies) a block
+    // after the light they came from (same mesh, same variable); then the bus is put up again with them
+    auto bus_ed_save_lights = [&]() -> bool {
+        if (!omsi_bus) return false;
+        const auto path = omsi_bus->model.cfg_path;
+        BusEdTextFile t;
+        if (!bus_ed_read_text(path, t)) {
+            bus_ed.msg = omsi::ui::i18n::tr_lit("No se pudo leer ") + omsi::path_text(path.filename());
+            bus_ed.msg_err = true;
+            return false;
+        }
+        struct Blk {
+            std::size_t tag = 0, last = 0;
+            std::string kind;
+            std::vector<std::size_t> nums;
+        };
+        std::vector<Blk> blks;
+        for (std::size_t i = 0; i < t.lines.size(); ++i) {
+            const std::string tag = bus_ed_trim(t.lines[i]);
+            if (tag != "[light_enh]" && tag != "[light_enh_2]" && tag != "[spotlight]" && tag != "[interiorlight]") continue;
+            Blk b;
+            b.tag = b.last = i;
+            b.kind = tag;
+            std::string var;
+            for (std::size_t j = i + 1; j < t.lines.size() && j < i + 40; ++j) { // (as bus_ed_load_extra reads it)
+                const std::string s = bus_ed_trim(t.lines[j]);
+                if (s.empty() || s[0] == '[') break;
+                if (bus_ed_num(s, nullptr)) {
+                    b.nums.push_back(j);
+                    b.last = j;
+                } else if (var.empty()) {
+                    var = s;
+                    b.last = j;
+                    if (tag != "[interiorlight]") break;
+                }
+            }
+            blks.push_back(std::move(b));
+        }
+        std::vector<int> exist;
+        for (int k = 0; k < static_cast<int>(bus_ed.lights.size()); ++k)
+            if (bus_ed.lights[static_cast<std::size_t>(k)].src < 0) exist.push_back(k);
+        if (exist.size() != blks.size()) {
+            bus_ed.msg = omsi::ui::i18n::tr_lit("El model.cfg cambio desde que se abrio el editor: no se guardaron las luces.");
+            bus_ed.msg_err = true;
+            return false;
+        }
+        auto pos_line = [](const Blk& b, int c) -> std::size_t {
+            const std::size_t k = static_cast<std::size_t>(b.kind == "[interiorlight]" ? 4 + c : c);
+            return k < b.nums.size() ? b.nums[k] : std::size_t(-1);
+        };
+        int changed = 0;
+        for (std::size_t e = 0; e < exist.size(); ++e) {
+            const auto& L = bus_ed.lights[static_cast<std::size_t>(exist[e])];
+            for (int c = 0; c < 3; ++c) {
+                const std::size_t li = pos_line(blks[e], c);
+                if (li == std::size_t(-1) || L.pos[c] == L.pos_orig[c]) continue;
+                t.lines[li] = bus_ed_fmt(L.pos[c]);
+                ++changed;
+            }
+        }
+        struct Ins {
+            std::size_t at;
+            std::vector<std::string> lines;
+            char cr;
+        };
+        std::vector<Ins> ins;
+        for (const auto& L : bus_ed.lights) {
+            if (L.src < 0) continue;
+            const auto it = std::find(exist.begin(), exist.end(), L.src);
+            if (it == exist.end()) continue;
+            const Blk& b = blks[static_cast<std::size_t>(it - exist.begin())];
+            Ins in{b.last + 1, {""}, t.cr.empty() ? char(1) : t.cr[b.last]};
+            for (std::size_t j = b.tag; j <= b.last; ++j) in.lines.push_back(t.lines[j]);
+            for (int c = 0; c < 3; ++c) {
+                const std::size_t li = pos_line(b, c);
+                if (li != std::size_t(-1)) in.lines[1 + li - b.tag] = bus_ed_fmt(L.pos[c]);
+            }
+            ins.push_back(std::move(in));
+            ++changed;
+        }
+        std::stable_sort(ins.begin(), ins.end(), [](const Ins& a, const Ins& b) { return a.at > b.at; });
+        for (const auto& in : ins) {
+            t.lines.insert(t.lines.begin() + static_cast<std::ptrdiff_t>(in.at), in.lines.begin(), in.lines.end());
+            t.cr.insert(t.cr.begin() + static_cast<std::ptrdiff_t>(in.at), in.lines.size(), in.cr);
+        }
+        if (changed == 0) {
+            bus_ed.msg = omsi::ui::i18n::tr_lit("Sin cambios en las luces.");
+            bus_ed.msg_err = false;
+            return true;
+        }
+        std::filesystem::path bak;
+        if (!bus_ed_make_bak(path, bak)) {
+            bus_ed.msg = omsi::ui::i18n::tr_lit("No se pudo crear el .bak del model.cfg: no se guardo nada.");
+            bus_ed.msg_err = true;
+            return false;
+        }
+        if (!bus_ed_write_text(path, t)) {
+            bus_ed.msg = omsi::ui::i18n::tr_lit("No se pudo escribir ") + omsi::path_text(path.filename());
+            bus_ed.msg_err = true;
+            return false;
+        }
+        log::info("bus editor: lights saved (" + std::to_string(changed) + ") to " + omsi::path_text(path) + " bak=" + omsi::path_text(bak));
+        // the bus again from the files, the lights read anew (the box being edited kept)
+        float keep_bb[6], keep_bbo[6];
+        std::copy(std::begin(bus_ed.bbox), std::end(bus_ed.bbox), keep_bb);
+        std::copy(std::begin(bus_ed.bbox_orig), std::end(bus_ed.bbox_orig), keep_bbo);
+        bus_ed_respawn_here(omsi::ui::i18n::tr_lit("Luces guardadas en ") + omsi::path_text(path.filename()) + " (" +
+                            std::to_string(changed) + omsi::ui::i18n::tr_lit(" cambios), copia en ") + omsi::path_text(bak.filename()));
+        bus_ed_load_extra();
+        std::copy(keep_bb, keep_bb + 6, bus_ed.bbox);
+        std::copy(keep_bbo, keep_bbo + 6, bus_ed.bbox_orig);
+        bus_ed_bbox_to_doc();
+        return true;
+    };
+
     auto bus_ed_set_active = [&](bool on) {
         if (on) {
             if (omsi_bus) bus_ed_enter();
@@ -514,6 +710,28 @@
         // --- cameras ---
         auto cam_list = [&](const char* title, std::vector<omsi::bus::BusCamera>& list, int kind) {
             if (!ImGui::CollapsingHeader(title, ImGuiTreeNodeFlags_DefaultOpen)) return;
+            const std::size_t in_file = kind == 1 ? bus_ed.orig.driver_cameras.size()
+                                        : kind == 2 ? bus_ed.orig.passenger_cameras.size()
+                                                    : bus_ed.orig.reflexion_cameras.size();
+            ImGui::PushID(kind * 1000 + 999);
+            if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("+ Anadir camara"))) {
+                // a copy of the one selected here (else the last; else one at the driver's place) - then moved
+                // with its gizmo
+                omsi::bus::BusCamera nc{};
+                if (bus_ed.sel_kind == kind && bus_ed.sel_idx >= 0 && bus_ed.sel_idx < static_cast<int>(list.size()))
+                    nc = list[static_cast<std::size_t>(bus_ed.sel_idx)];
+                else if (!list.empty())
+                    nc = list.back();
+                else {
+                    nc.pos_z = 2.f;
+                    nc.fov_deg = 60.f;
+                }
+                nc.pos_x += 0.2f;
+                list.push_back(nc);
+                bus_ed.sel_kind = kind;
+                bus_ed.sel_idx = static_cast<int>(list.size()) - 1;
+            }
+            ImGui::PopID();
             if (list.empty()) {
                 ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("(ninguna)"));
                 return;
@@ -546,6 +764,16 @@
                     } else {
                         ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Espejo reflexion%d: se ve en vivo en el espejo."), k);
                     }
+                    ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("Gizmo en 3D: arrastra las flechas (X rojo, Y verde, Z azul)."));
+                    if (static_cast<std::size_t>(k) >= in_file) { // (only the added ones: the file's stay where they are)
+                        if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("Quitar"))) {
+                            list.erase(list.begin() + k);
+                            bus_ed.sel_idx = -1;
+                            ImGui::Unindent();
+                            ImGui::PopID();
+                            break;
+                        }
+                    }
                     ImGui::Unindent();
                 }
                 ImGui::PopID();
@@ -558,6 +786,29 @@
             ImGui::DragFloat3(omsi::ui::i18n::tr_lit("Centro"), &d.outside_center_x, 0.01f, -30.f, 30.f, "%.3f");
 
         // --- bounding box ---
+        // --- repaint ---
+        if (omsi_bus->oo && oo_paint_count(omsi_bus->oo) > 0 &&
+            ImGui::CollapsingHeader(omsi::ui::i18n::tr_lit("Skin / repintado (.cti)"), ImGuiTreeNodeFlags_DefaultOpen)) {
+            auto pname = [&](int k) {
+                std::string s(256, '\0');
+                s.resize((std::min)(oo_paint_name(omsi_bus->oo, k, s.data(), s.size()), s.size()));
+                return s;
+            };
+            const std::string cur = pname(-1);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo("##bus_paint", cur.empty() ? "-" : cur.c_str())) {
+                const int np = oo_paint_count(omsi_bus->oo);
+                std::string want;
+                for (int k = 0; k < np; ++k) {
+                    const std::string nm = pname(k);
+                    ImGui::PushID(k);
+                    if (ImGui::Selectable(nm.c_str(), nm == cur)) want = nm;
+                    ImGui::PopID();
+                }
+                ImGui::EndCombo();
+                if (!want.empty() && want != cur) bus_ed.pending_paint = want; // (the bus is made again: not mid-draw)
+            }
+        }
         if (ImGui::CollapsingHeader("Bounding box [boundingbox]", ImGuiTreeNodeFlags_DefaultOpen)) {
             if (!bus_ed.has_bbox) {
                 ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("El .bus no tiene [boundingbox]."));
@@ -610,9 +861,16 @@
         char lh[64];
         std::snprintf(lh, sizeof(lh), omsi::ui::i18n::tr_lit("Luces del model.cfg (%zu)"), bus_ed.lights.size());
         if (ImGui::CollapsingHeader(lh)) {
-            ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("Click: marcarla en 3D. Probar: fuerza su variable a 1."));
+            ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("Click (aqui o en 3D): seleccionarla y moverla con el gizmo. Probar: fuerza su variable a 1."));
+            const bool ldirty = bus_ed_lights_dirty();
+            if (!ldirty) ImGui::BeginDisabled();
+            if (ImGui::Button(omsi::ui::i18n::tr_lit("Guardar luces en model.cfg (re-spawn)"))) bus_ed.pending_save_lights = true;
+            if (!ldirty) ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("%s", omsi::ui::i18n::tr_lit("Escribe las posiciones movidas y las luces duplicadas en el model.cfg (con .bak) "
+                                        "y vuelve a poner el bus donde esta para verlas."));
             for (int k = 0; k < static_cast<int>(bus_ed.lights.size()); ++k) {
-                const auto& L = bus_ed.lights[static_cast<std::size_t>(k)];
+                auto& L = bus_ed.lights[static_cast<std::size_t>(k)];
                 ImGui::PushID(8000 + k);
                 const ImVec4 col(L.rgb[0] / 255.f, L.rgb[1] / 255.f, L.rgb[2] / 255.f, 1.f);
                 ImGui::ColorButton("##c", col, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoBorder, ImVec2(12, 12));
@@ -630,6 +888,32 @@
                 const bool on = bus_ed.light_test == k;
                 if (ImGui::SmallButton(on ? omsi::ui::i18n::tr_lit("Apagar") : omsi::ui::i18n::tr_lit("Probar"))) bus_ed.light_test = on ? -1 : k;
                 if (L.var.empty() || !b.oo) ImGui::EndDisabled();
+                if (bus_ed.sel_kind == 4 && bus_ed.sel_idx == k) {
+                    ImGui::Indent();
+                    ImGui::DragFloat3(omsi::ui::i18n::tr_lit("Posicion x/y/z"), L.pos, 0.005f, -50.f, 50.f, "%.3f");
+                    if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("Duplicar luz"))) {
+                        BusEdLight n = L;
+                        n.src = L.src >= 0 ? L.src : k;
+                        n.line = 0;
+                        n.pos[0] = -n.pos[0]; // (the other side: most lights come in pairs)
+                        if (std::fabs(n.pos[0]) < 0.05f) n.pos[0] += 0.3f;
+                        bus_ed.lights.push_back(std::move(n));
+                        bus_ed.sel_idx = static_cast<int>(bus_ed.lights.size()) - 1;
+                    }
+                    if (L.src >= 0) {
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("Quitar"))) {
+                            bus_ed.lights.erase(bus_ed.lights.begin() + k);
+                            bus_ed.sel_idx = -1;
+                            if (bus_ed.light_test >= static_cast<int>(bus_ed.lights.size())) bus_ed.light_test = -1;
+                            ImGui::Unindent();
+                            ImGui::PopID();
+                            break;
+                        }
+                    }
+                    ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("Se ve en el bus al guardar las luces."));
+                    ImGui::Unindent();
+                }
                 ImGui::PopID();
             }
         }
@@ -637,11 +921,23 @@
 
     // every frame (inside the ImGui frame): the 3D marks, the light test, the save question
     auto bus_ed_frame = [&]() {
+        bus_ed_owns_lmb = false;
         if (!bus_ed.active) return;
         if (!omsi_bus) { // the bus went: nothing left to edit
             bus_ed.active = false;
             bus_ed.ask_close = bus_ed.ask_save = false;
             return;
+        }
+        if (bus_ed.pending_save_lights) {
+            bus_ed.pending_save_lights = false;
+            bus_ed_save_lights();
+            if (!omsi_bus) return;
+        }
+        if (!bus_ed.pending_paint.empty()) {
+            const std::string pl = std::move(bus_ed.pending_paint);
+            bus_ed.pending_paint.clear();
+            bus_ed_set_paint(pl);
+            if (!omsi_bus) return;
         }
         auto& b = *omsi_bus;
         if (bus_ed.light_test >= 0 && bus_ed.light_test < static_cast<int>(bus_ed.lights.size()) && b.oo) {
@@ -725,6 +1021,13 @@
         constexpr float kDeg = 3.14159265f / 180.f;
         float eye_x = 0.f, eye_y = 0.f, eye_z = 0.f;
         camera.eye_position(eye_x, eye_y, eye_z);
+        // every mark on screen, for a click on it (kind as sel_kind, index)
+        struct Pick {
+            ImVec2 p;
+            int kind, idx;
+        };
+        std::vector<Pick> picks;
+        int pick_kind = 0, pick_idx = -1; // (set by cam_mark's caller below)
         auto cam_mark = [&](const omsi::bus::BusCamera& c, ImU32 col, bool sel) {
             XMFLOAT3 w{};
             XMStoreFloat3(&w, XMVector3TransformCoord(XMVectorSet(c.pos_x, c.pos_y, c.pos_z, 1.f), body));
@@ -732,18 +1035,25 @@
             if (ddx * ddx + ddy * ddy + ddz * ddz < 0.36f) return; // (the camera looked through: in the eye)
             ImVec2 p;
             if (!proj(c.pos_x, c.pos_y, c.pos_z, p)) return;
+            picks.push_back({p, pick_kind, pick_idx});
             dl->AddCircleFilled(p, sel ? 6.f : 4.f, col);
             const float y = c.yaw_deg * kDeg, pt = c.pitch_deg * kDeg, len = sel ? 0.8f : 0.4f;
             line3(c.pos_x, c.pos_y, c.pos_z, c.pos_x + std::sin(y) * std::cos(pt) * len, c.pos_y + std::cos(y) * std::cos(pt) * len,
                   c.pos_z + std::sin(pt) * len, col, sel ? 2.5f : 1.5f);
         };
         const auto& d = b.doc;
-        for (int k = 0; k < static_cast<int>(d.driver_cameras.size()); ++k)
+        for (int k = 0; k < static_cast<int>(d.driver_cameras.size()); ++k) {
+            pick_kind = 1, pick_idx = k;
             cam_mark(d.driver_cameras[static_cast<std::size_t>(k)], IM_COL32(255, 210, 60, 230), bus_ed.sel_kind == 1 && bus_ed.sel_idx == k);
-        for (int k = 0; k < static_cast<int>(d.passenger_cameras.size()); ++k)
+        }
+        for (int k = 0; k < static_cast<int>(d.passenger_cameras.size()); ++k) {
+            pick_kind = 2, pick_idx = k;
             cam_mark(d.passenger_cameras[static_cast<std::size_t>(k)], IM_COL32(120, 255, 140, 230), bus_ed.sel_kind == 2 && bus_ed.sel_idx == k);
-        for (int k = 0; k < static_cast<int>(d.reflexion_cameras.size()); ++k)
+        }
+        for (int k = 0; k < static_cast<int>(d.reflexion_cameras.size()); ++k) {
+            pick_kind = 3, pick_idx = k;
             cam_mark(d.reflexion_cameras[static_cast<std::size_t>(k)], IM_COL32(255, 120, 255, 230), bus_ed.sel_kind == 3 && bus_ed.sel_idx == k);
+        }
         // axles: the wheel contact line and both wheels (a cross at each)
         for (int k = 0; k < static_cast<int>(d.axles.size()); ++k) {
             const auto& ax = d.axles[static_cast<std::size_t>(k)];
@@ -759,14 +1069,110 @@
                 }
             }
         }
-        if (bus_ed.sel_kind == 4 && bus_ed.sel_idx >= 0 && bus_ed.sel_idx < static_cast<int>(bus_ed.lights.size())) {
-            const auto& L = bus_ed.lights[static_cast<std::size_t>(bus_ed.sel_idx)];
+        // the lights: a small dot each (their colour), the selected one ringed and named
+        for (int k = 0; k < static_cast<int>(bus_ed.lights.size()); ++k) {
+            const auto& L = bus_ed.lights[static_cast<std::size_t>(k)];
             ImVec2 p;
-            if (proj(L.pos[0], L.pos[1], L.pos[2], p)) {
-                const ImU32 col = IM_COL32(static_cast<int>(L.rgb[0]), static_cast<int>(L.rgb[1]), static_cast<int>(L.rgb[2]), 255);
+            if (!proj(L.pos[0], L.pos[1], L.pos[2], p)) continue;
+            const ImU32 col = IM_COL32(static_cast<int>((std::min)(L.rgb[0], 255.f)), static_cast<int>((std::min)(L.rgb[1], 255.f)),
+                                       static_cast<int>((std::min)(L.rgb[2], 255.f)), 255);
+            picks.push_back({p, 4, k});
+            if (bus_ed.sel_kind == 4 && bus_ed.sel_idx == k) {
                 dl->AddCircleFilled(p, 7.f, col);
                 dl->AddCircle(p, 11.f, IM_COL32(255, 255, 255, 220), 20, 2.f);
                 dl->AddText(ImVec2(p.x + 13.f, p.y - 8.f), IM_COL32(255, 255, 255, 230), L.var.empty() ? L.tag.c_str() : L.var.c_str());
+            } else {
+                dl->AddCircleFilled(p, 3.5f, col);
+                dl->AddCircle(p, 4.5f, IM_COL32(0, 0, 0, 160), 10, 1.f);
             }
         }
+
+        // --- the gizmo of the selected camera / light: three arrows on the bus's axes (x red, y green, z blue);
+        //     a drag along one moves it that way, as far as the pointer goes along the arrow on screen
+        float* gp = nullptr;
+        {
+            auto& md = b.doc;
+            const int si = bus_ed.sel_idx;
+            auto cam_at = [&](std::vector<omsi::bus::BusCamera>& l) -> float* {
+                return si >= 0 && si < static_cast<int>(l.size()) ? &l[static_cast<std::size_t>(si)].pos_x : nullptr;
+            };
+            if (bus_ed.sel_kind == 1) gp = cam_at(md.driver_cameras);
+            else if (bus_ed.sel_kind == 2) gp = cam_at(md.passenger_cameras);
+            else if (bus_ed.sel_kind == 3) gp = cam_at(md.reflexion_cameras);
+            else if (bus_ed.sel_kind == 4 && si >= 0 && si < static_cast<int>(bus_ed.lights.size()))
+                gp = bus_ed.lights[static_cast<std::size_t>(si)].pos;
+        }
+        const bool ui_mouse = io.WantCaptureMouse;
+        const ImVec2 mp = io.MousePos;
+        auto seg_dist = [](ImVec2 p, ImVec2 a, ImVec2 c) {
+            const float vx = c.x - a.x, vy = c.y - a.y, l2 = vx * vx + vy * vy;
+            float u = l2 > 1e-6f ? ((p.x - a.x) * vx + (p.y - a.y) * vy) / l2 : 0.f;
+            u = std::clamp(u, 0.f, 1.f);
+            const float dx = p.x - (a.x + vx * u), dy = p.y - (a.y + vy * u);
+            return std::sqrt(dx * dx + dy * dy);
+        };
+        bool owns = false;
+        int hot = -1;
+        ImVec2 o{}, tip[3]{};
+        bool tip_ok[3]{};
+        constexpr float kArrow = 0.45f; // m
+        if (gp && proj(gp[0], gp[1], gp[2], o)) {
+            for (int a = 0; a < 3; ++a) {
+                float q[3] = {gp[0], gp[1], gp[2]};
+                q[a] += kArrow;
+                tip_ok[a] = proj(q[0], q[1], q[2], tip[a]);
+            }
+            if (bus_ed.drag_axis < 0 && !ui_mouse) {
+                float best = 9.f;
+                for (int a = 0; a < 3; ++a)
+                    if (tip_ok[a]) {
+                        const float dd = seg_dist(mp, o, tip[a]);
+                        if (dd < best) best = dd, hot = a;
+                    }
+            }
+            static const ImU32 kAx[3] = {IM_COL32(235, 70, 60, 255), IM_COL32(80, 220, 90, 255), IM_COL32(70, 140, 255, 255)};
+            for (int a = 0; a < 3; ++a) {
+                if (!tip_ok[a]) continue;
+                const bool lit = a == hot || a == bus_ed.drag_axis;
+                const ImU32 col = lit ? IM_COL32(255, 240, 120, 255) : kAx[a];
+                dl->AddLine(o, tip[a], col, lit ? 4.5f : 3.f);
+                dl->AddCircleFilled(tip[a], lit ? 6.f : 4.5f, col);
+            }
+            dl->AddCircle(o, 7.f, IM_COL32(255, 255, 255, 230), 16, 2.f);
+            if (bus_ed.drag_axis >= 0) {
+                owns = true;
+                if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                    bus_ed.drag_axis = -1;
+                } else if (tip_ok[bus_ed.drag_axis]) {
+                    const int a = bus_ed.drag_axis;
+                    const float vx = tip[a].x - o.x, vy = tip[a].y - o.y, l2 = vx * vx + vy * vy;
+                    if (l2 > 4.f) gp[a] += (io.MouseDelta.x * vx + io.MouseDelta.y * vy) / l2 * kArrow;
+                }
+            } else if (hot >= 0) {
+                owns = true;
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) bus_ed.drag_axis = hot;
+            }
+        } else if (bus_ed.drag_axis >= 0 && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            bus_ed.drag_axis = -1;
+        }
+        // a click on a mark selects it (cameras: the list opens on it; lights: the light list)
+        if (!owns && !ui_mouse && bus_ed.drag_axis < 0) {
+            int best = -1;
+            float bd = 10.f;
+            for (int k = 0; k < static_cast<int>(picks.size()); ++k) {
+                const float dx = picks[static_cast<std::size_t>(k)].p.x - mp.x, dy = picks[static_cast<std::size_t>(k)].p.y - mp.y;
+                const float dd = std::sqrt(dx * dx + dy * dy);
+                if (dd < bd) bd = dd, best = k;
+            }
+            if (best >= 0) {
+                owns = true;
+                const auto& pk = picks[static_cast<std::size_t>(best)];
+                dl->AddCircle(pk.p, 10.f, IM_COL32(255, 255, 255, 200), 16, 1.5f);
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                    bus_ed.sel_kind = pk.kind;
+                    bus_ed.sel_idx = pk.idx;
+                }
+            }
+        }
+        bus_ed_owns_lmb = owns;
     };

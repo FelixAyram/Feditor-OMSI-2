@@ -433,7 +433,7 @@ void LunaCamera::update(GLFWwindow* window) {
     float fb_x = 0.f, fb_y = 0.f, fb_w = 1.f, fb_h = 1.f;
     cursor_to_framebuffer(window, fb_x, fb_y, fb_w, fb_h);
 
-    const bool lmb = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+    const bool lmb = !suppress_pointer && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS; // (a press on the UI is the UI's)
     const bool rmb = !suppress_pointer && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
     const bool mmb = !suppress_pointer && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS;
 

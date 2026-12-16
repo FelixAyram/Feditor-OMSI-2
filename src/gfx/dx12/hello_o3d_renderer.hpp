@@ -355,6 +355,11 @@ public:
         float haze = 0.f;                   // 0..1 horizon haze
         int precip_type = 0;                // 0 none, 1 rain, 2 snow
         float precip_intensity = 0.f;       // 0..1
+        // the player's vehicle as a roof for the rain / snow: no drop inside its box (or under it)
+        bool shelter_on = false;
+        float shelter_c[3] = {0.f, 0.f, 0.f};    // box centre (world)
+        float shelter_half[3] = {0.f, 0.f, 0.f}; // half sizes: across, along, up
+        float shelter_fwd[2] = {0.f, 1.f};       // its length's direction (xy, unit)
         float cloud_brightness = 1.f;
         float god_ray_strength = 0.f;       // 0 = off; light shafts need sun shadows (CSM) enabled
         bool shaft_plus = false;            // false = Normal (8 steps), true = Plus (32 steps, stronger scatter)

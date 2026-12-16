@@ -920,15 +920,19 @@ R"(
     }
     // o3d material emissive: the texture shows at least at that level whatever the light (D3D9 clamps
     // emissive + lighting to 1 before the texture) - lit traffic light lenses, displays, lamps
+    float3 emis_floor = float3(0.0, 0.0, 0.0);
     if (gDetailDistance > 0.5 && (gMaterialMode < 0.5 || (gMaterialMode > 3.5 && gMaterialMode < 4.5))) {
         const uint ep = (uint)(gDetailDistance + 0.5);
         const float3 em = float3(ep & 255u, (ep >> 8) & 255u, (ep >> 16) & 255u) * (1.0 / 255.0);
         // (at the texture's own level, as D3D clamps emissive + light to 1: boosted, a lens glowed like a
         //  lamp by day and stood out flat from afar)
-        lit = max(lit, albedo.rgb * em * (0.55 + 0.45 * saturate(1.0 - gAmbientScale)));
+        emis_floor = albedo.rgb * em;
     }
     lit *= 2.0; // +1 stop exposure before AgX
     lit = TonemapAgX(lit);
+    // (after the tone map: OMSI's D3D9 shows an emissive lens at exactly its texture's colour, day and night;
+    //  through AgX a red lens came out a dull brown-red, as if switched off)
+    lit = max(lit, emis_floor);
     // [matl_alpha] 2: blend with the texture's alpha (OMSI glass, rain overlays). gOpacity carries the
     // editor ghost opacity times [alphascale].
     const float cov = gAlphaMode > 1.5 ? saturate(albedo.a) : 1.0;
@@ -1342,15 +1346,19 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     }
     // o3d material emissive: the texture shows at least at that level whatever the light (D3D9 clamps
     // emissive + lighting to 1 before the texture) - lit traffic light lenses, displays, lamps
+    float3 emis_floor = float3(0.0, 0.0, 0.0);
     if (gDetailDistance > 0.5 && (gMaterialMode < 0.5 || (gMaterialMode > 3.5 && gMaterialMode < 4.5))) {
         const uint ep = (uint)(gDetailDistance + 0.5);
         const float3 em = float3(ep & 255u, (ep >> 8) & 255u, (ep >> 16) & 255u) * (1.0 / 255.0);
         // (at the texture's own level, as D3D clamps emissive + light to 1: boosted, a lens glowed like a
         //  lamp by day and stood out flat from afar)
-        lit = max(lit, albedo.rgb * em * (0.55 + 0.45 * saturate(1.0 - gAmbientScale)));
+        emis_floor = albedo.rgb * em;
     }
     lit *= 2.0; // +1 stop exposure before AgX
     lit = TonemapAgX(lit);
+    // (after the tone map: OMSI's D3D9 shows an emissive lens at exactly its texture's colour, day and night;
+    //  through AgX a red lens came out a dull brown-red, as if switched off)
+    lit = max(lit, emis_floor);
     float cov = 1.0;
     if (gAlphaMode > 1.5) cov = saturate(albedo.a);
     if (veg) cov = saturate(albedo.a); // vegetation: alpha-to-coverage edges (MSAA)
