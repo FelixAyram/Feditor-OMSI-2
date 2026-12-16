@@ -433,7 +433,8 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
                 }
             }
         }
-        std::printf("  stop lines %d  refuges %d  raised triangles over a lane: %d (islands %d)  %s\n", r.stop_lines, r.refuges,
+        std::printf("  stop lines %d  refuges %d  painted %d  raised zebras %d  bike links %d  arrows %d  box %d  raised triangles over a lane: %d (islands %d)  %s\n",
+                    r.stop_lines, r.refuges, r.painted_islands, r.raised_crossings, r.bike_links, r.arrows, r.yellow_box ? 1 : 0,
                     over, refuge_over, over ? "BAD" : "OK");
         if (over) ++bad;
     }
@@ -457,6 +458,8 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
         std::filesystem::create_directories(out_dir);
         FILE* f = std::fopen((out_dir / (std::string(name) + "_dump.txt")).string().c_str(), "w");
         if (f) {
+            for (std::size_t mi = 0; mi < r.materials.size(); ++mi)
+                std::fprintf(f, "K %zu %s\n", mi, r.materials[mi].generated.empty() ? "-" : r.materials[mi].generated.c_str());
             for (const auto& t : r.mesh.triangles) {
                 const auto& a = r.mesh.vertices[t.i0];
                 const auto& b = r.mesh.vertices[t.i1];
@@ -464,6 +467,9 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
                 std::fprintf(f, "T %d %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f\n", t.material, a.position[0], a.position[1],
                              b.position[0], b.position[1], c.position[0], c.position[1], a.normal[2], a.position[2], b.position[2],
                              c.position[2]);
+                std::fprintf(f, "U %d %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f\n", t.material, a.position[0], a.position[1],
+                             a.uv[0], b.position[0], b.position[1], b.uv[0], c.position[0], c.position[1], c.uv[0], a.position[2],
+                             (a.position[2] + b.position[2] + c.position[2]) / 3.f);
             }
             // the splines' own profile lines (lateral offsets of each profile point), raised ones marked
             for (const auto& s : sps) {
@@ -979,6 +985,24 @@ int main(int argc, char** argv) {
         editor::JunctionParams cp = prm;
         cp.crossings = true;
         fails += check("crosswide", s, root, cp, out);
+        {
+            // every extra: raised zebras, arrows, a yellow box, painted islands, bike lanes (each road's path 1)
+            editor::JunctionParams ap = cp;
+            ap.raised_crossings = true;
+            ap.lane_arrows = true;
+            ap.yellow_box = true;
+            for (const auto& sp : s)
+                for (int k = 0; k < 4; ++k) {
+                    editor::JunctionLaneOpt o;
+                    o.spline_id = sp.id;
+                    o.sli_path = k;
+                    o.bike = k == 1;
+                    ap.lane_opts.push_back(o);
+                }
+            fails += check("crosswide_all", s, root, ap, out);
+            ap.island_style = 2;
+            fails += check("crosswide_paint", s, root, ap, out);
+        }
         cp.lane_rules.push_back({51, {editor::kMoveKerb, editor::kMoveKerb | editor::kMoveAcross, editor::kMoveAcross}});
         fails += check("crosswide_rule", s, root, cp, out);
     }
@@ -1063,6 +1087,13 @@ int main(int argc, char** argv) {
                 cp.crossings = true;
                 cp.corner_radius = 8.f;
                 if (s.size() == 5) fails += check("baires5", s, root, cp, out);
+                if (s.size() == 5) {
+                    editor::JunctionParams ap = cp;
+                    ap.raised_crossings = true;
+                    ap.lane_arrows = true;
+                    ap.yellow_box = true;
+                    fails += check("baires5_all", s, root, ap, out);
+                }
                 // the same roads as a roundabout: the sidewalk round the outside, never over the ring
                 editor::JunctionParams rp = cp;
                 rp.kind = 1;

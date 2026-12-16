@@ -39,6 +39,7 @@ struct JunctionLaneOpt {
     int mode = 0;           // with a group: 0 auto (copy the road's rules), 1 only this group, 2 block this group
     float speed_kmh = 0.f;  // 0: no speed limit rule
     int flow = 0;           // 0 as the .sli says, 1 only into the junction, 2 only out of it, 3 both ways, 4 not joined
+    bool bike = false;      // a bike lane: its links get a green band with white dashed edges over the junction
 };
 // The lanes an incoming lane is joined to on one road (picked by hand in the panel): replaces the automatic
 // choice for that lane and that road (e.g. a right turn into only the kerb lane of a two-lane street).
@@ -97,6 +98,11 @@ struct JunctionParams {
     bool stop_lines = true;     // a white line across the lanes coming in, where vehicles stop (before a zebra)
     bool refuges = true;        // crossing: a raised island (sidewalk + kerb) where the plate has room no car uses
     std::vector<JunctionLinkPick> link_picks; // crossing: lanes joined by hand (else automatic)
+    int island_style = 0;       // refuges: 0 auto (raised where there is room, painted hatching where less), 1 raised, 2 painted
+    bool turn_islands = true;   // islands also up to the mouths: between a turn and the other lanes (channelizing islands)
+    bool raised_crossings = false; // the zebras on a table at the kerb's height, a ramp either side (a speed table)
+    bool lane_arrows = false;   // painted arrows on each lane coming in (its moves), on the road before the mouth
+    bool yellow_box = false;    // a yellow criss-cross box over the middle (do not block the crossing)
 };
 
 struct JunctionPath {
@@ -212,6 +218,8 @@ struct JunctionResult {
     float cx = 0.f, cy = 0.f, cz = 0.f;
     std::vector<JunctionArmInfo> arms;
     int car_links = 0, ped_links = 0, crossings = 0, stop_lines = 0, refuges = 0;
+    int painted_islands = 0, raised_crossings = 0, bike_links = 0, arrows = 0;
+    bool yellow_box = false;
     int off_road_paths = 0; // car paths whose centre line leaves the road plate (onto a sidewalk)
     bool right_hand = true;
     float ring_radius_used = 0.f, corner_radius_used = 0.f;

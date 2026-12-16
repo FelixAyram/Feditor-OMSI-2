@@ -1429,6 +1429,9 @@
                 ImGui::SetNextItemWidth(200.f);
                 edit |= ImGui::SliderFloat(i18n::tr_lit("Velocidad máx."), &cur.speed_kmh, 0.f, 130.f, cur.speed_kmh > 0.5f ? "%.0f km/h" : "sin regla");
                 commit |= ImGui::IsItemDeactivatedAfterEdit();
+                if (ImGui::Checkbox(i18n::tr_lit("Ciclovía (franja verde)"), &cur.bike)) edit = commit = true;
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", i18n::tr_lit("Carril de bicis: sus uniones por el cruce llevan una franja verde con bordes blancos discontinuos."));
                 // what the road itself says for this lane (copied in Auto)
                 for (const auto& s : edit_splines) {
                     if (s.id != sa->spline_id) continue;
@@ -1786,16 +1789,49 @@
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", i18n::tr_lit("Una senda peatonal pintada en cada boca y paths para que los peatones crucen la calle ahí."));
         ImGui::SameLine();
-        ImGui::Checkbox(i18n::tr_lit("Línea de detención"), &p.stop_lines);
+        bool marks_changed = false;
+        marks_changed |= ImGui::Checkbox(i18n::tr_lit("Línea de detención"), &p.stop_lines);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", i18n::tr_lit("Una línea blanca sobre los carriles que entran, donde frenan los vehículos (antes de la "
                                                  "cebra). En las rotondas, línea de ceda el paso."));
         if (p.kind == 0) {
-            ImGui::Checkbox(i18n::tr_lit("Placetas en el medio"), &p.refuges);
+            if (p.crossings) {
+                ImGui::SameLine();
+                marks_changed |= ImGui::Checkbox(i18n::tr_lit("Cruces elevados"), &p.raised_crossings);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", i18n::tr_lit("La senda peatonal sobre una meseta a la altura del cordón, con rampa a cada lado: "
+                                                         "el peatón cruza a nivel de la vereda y los vehículos frenan."));
+            }
+            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Placetas en el medio"), &p.refuges);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", i18n::tr_lit("Si en el medio del cruce queda mucho lugar que no usa ningún auto, pone una isla "
                                                      "con vereda y cordón donde la gente espera al cruzar."));
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!p.refuges);
+            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Isletas de giro"), &p.turn_islands);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Las isletas llegan hasta las entradas: separan el carril que dobla del resto "
+                                                     "cuando las calles están lejos (isleta canalizadora)."));
+            {
+                const char* st[3] = {i18n::tr_lit("Auto (elevada o pintada)"), i18n::tr_lit("Elevada (vereda y cordón)"),
+                                     i18n::tr_lit("Pintada (rayada)")};
+                ImGui::SetNextItemWidth(200.f);
+                marks_changed |= ImGui::Combo(i18n::tr_lit("Tipo de isleta"), &p.island_style, st, 3);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", i18n::tr_lit("Auto: elevada donde hay lugar para pararse, si no una zona pintada rayada "
+                                                         "(zona de exclusión) donde no debe circular nadie."));
+            }
+            ImGui::EndDisabled();
+            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Flechas en los carriles"), &p.lane_arrows);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Flechas pintadas en cada carril que entra (sus giros), sobre la calle antes de la boca."));
+            ImGui::SameLine();
+            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Cuadro amarillo"), &p.yellow_box);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Cuadrícula amarilla en el medio del cruce: no detenerse ahí (no bloquear el cruce)."));
+            ImGui::TextDisabled("%s", i18n::tr_lit("Ciclovía: en \"Carriles y vehículos...\" elegí el path y marcá \"Ciclovía\"."));
         }
+        if (marks_changed && junc.have) junc_generate(false, true);
         ImGui::SetNextItemWidth(160.f);
         if (p.kind == 0) {
             ImGui::SliderFloat(i18n::tr_lit("Radio de esquina (m)"), &p.corner_radius, 1.f, 30.f, "%.1f");
