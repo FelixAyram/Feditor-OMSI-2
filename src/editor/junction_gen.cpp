@@ -2847,12 +2847,9 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
             p.z = z_road(p.p);
             return p;
         };
-        // lane li of n (kerb side first) -> the ring lanes it may use / ring lane k -> the exit lanes
-        auto span = [](int i, int cnt, int to_cnt, int& lo, int& hi) {
-            lo = i * to_cnt / cnt;
-            hi = ((i + 1) * to_cnt - 1) / cnt;
-            hi = (std::max)(hi, lo);
-        };
+        // ring lane k leaves at a road with `nouts` lanes out: the outer lane always; an inner one only into a lane
+        // of its own (as many lanes out as round the ring, or more)
+        auto exits_from = [&](int k, int nouts) { return k == 0 || NL <= nouts || k < nouts; };
         // where each road joins / leaves the ring: as far round as makes the gentlest curve (a vehicle merges in
         // like on a slip road instead of turning sharp at the ring's edge), short of the next road's exit / the
         // previous road's entry
@@ -2866,6 +2863,20 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
             }
             return (std::min)(rmin, 60.f) - 0.12f * len;
         };
+        // Each lane keeps to its own when it turns: the kerb lane in to the outer ring lane, the next one in to the
+        // next ring lane... (only the last lane in fans out over the ring lanes left inside it), and ring lane k
+        // out to the k-th lane out (only the innermost ring lane fans over the lanes out left beside it) - so no
+        // link crosses another one at the mouth.
+        auto in_lanes = [&](int li, int nin, int& lo, int& hi) {
+            lo = (std::min)(li, NL - 1);
+            hi = li == nin - 1 ? NL - 1 : lo;
+        };
+        auto out_lanes = [&](int k, int nouts, int& lo, int& hi) {
+            lo = (std::min)(k, nouts - 1);
+            hi = k == NL - 1 ? nouts - 1 : lo;
+        };
+        // per arm and ring lane: where it joins / leaves the ring
+        std::vector<std::vector<float>> thin_k(static_cast<std::size_t>(n), std::vector<float>(static_cast<std::size_t>(NL), 0.f)), thout_k(static_cast<std::size_t>(n), std::vector<float>(static_cast<std::size_t>(NL), 0.f));
         for (int ia = 0; ia < n; ++ia) {
             const Arm& A = arms[static_cast<std::size_t>(ia)];
             const int nx = s > 0.f ? (ia + 1) % n : (ia - 1 + n) % n; // the next road round the ring
@@ -2904,6 +2915,57 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
                     }
                 }
             }
+            // The outer lane merges in / out gently, far round (like a slip road). An inner lane crosses the outer
+            // one(s) short and square, like a normal turn: it joins no later than the lane outside it (leaves no
+            // earlier), nested inside its curve - not a long diagonal beside the outer lane.
+            auto& tk_in = thin_k[static_cast<std::size_t>(ia)];
+            auto& tk_out = thout_k[static_cast<std::size_t>(ia)];
+            for (int k = 0; k < NL; ++k) {
+                tk_in[static_cast<std::size_t>(k)] = thin[static_cast<std::size_t>(ia)];
+                tk_out[static_cast<std::size_t>(k)] = thout[static_cast<std::size_t>(ia)];
+            }
+            auto short_score = [&](const std::vector<JunctionPath>& ps, float rcap) {
+                if (ps.empty()) return -1e9f;
+                float rmin = 1e9f, len = 0.f;
+                for (const auto& q : ps) {
+                    len += q.length;
+                    if (std::fabs(q.radius) > 0.01f) rmin = (std::min)(rmin, std::fabs(q.radius));
+                }
+                return (std::min)(rmin, rcap) - 0.3f * len;
+            };
+            const int nin = static_cast<int>(ins.size()), nouts = static_cast<int>(outs.size());
+            float e_prev = s > 0.f ? wrap_2pi(thin[static_cast<std::size_t>(ia)] - a0) : wrap_2pi(a0 - thin[static_cast<std::size_t>(ia)]);
+            if (e_prev > kPi) e_prev = 0.f;
+            for (int k = 1; k < NL && nin > 0; ++k) {
+                const Pose a = lane_pose(A, *ins[static_cast<std::size_t>((std::min)(k, nin - 1))], true);
+                const float rcap = (std::clamp)(0.45f * lane_r(k), 8.f, 18.f);
+                float best = -1e9f, eb = e_prev;
+                for (float e = 0.f; e <= e_prev + 1e-4f; e += 0.02f) {
+                    const float sc = short_score(lead_biarc(a, ring_pose(k, a0 + s * e), 2.5f, 0.f, 0, 3.f), rcap);
+                    if (sc > best + 1e-3f) {
+                        best = sc;
+                        eb = e;
+                    }
+                }
+                tk_in[static_cast<std::size_t>(k)] = wrap_2pi(a0 + s * eb);
+                e_prev = eb;
+            }
+            e_prev = s > 0.f ? wrap_2pi(b0 - thout[static_cast<std::size_t>(ia)]) : wrap_2pi(thout[static_cast<std::size_t>(ia)] - b0);
+            if (e_prev > kPi) e_prev = 0.f;
+            for (int k = 1; k < NL && k < nouts; ++k) {
+                const Pose b = lane_pose(A, *outs[static_cast<std::size_t>(k)], false);
+                const float rcap = (std::clamp)(0.45f * lane_r(k), 8.f, 18.f);
+                float best = -1e9f, eb = e_prev;
+                for (float e = 0.f; e <= e_prev + 1e-4f; e += 0.02f) {
+                    const float sc = short_score(lead_biarc(ring_pose(k, b0 - s * e), b, 0.f, 2.5f, 0, 3.f), rcap);
+                    if (sc > best + 1e-3f) {
+                        best = sc;
+                        eb = e;
+                    }
+                }
+                tk_out[static_cast<std::size_t>(k)] = wrap_2pi(b0 - s * eb);
+                e_prev = eb;
+            }
         }
         struct Node {
             float th;
@@ -2914,17 +2976,65 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
         for (int ia = 0; ia < n; ++ia) {
             const Arm& A = arms[static_cast<std::size_t>(ia)];
             const auto ins = lanes_of(A, true, 0), outs = lanes_of(A, false, 0);
-            const float th_in = thin[static_cast<std::size_t>(ia)];
-            const float th_out = thout[static_cast<std::size_t>(ia)];
             std::vector<char> used(static_cast<std::size_t>(NL), 0);
             for (int li = 0; li < static_cast<int>(ins.size()); ++li) {
                 int lo = 0, hi = 0;
-                span(li, static_cast<int>(ins.size()), NL, lo, hi);
+                in_lanes(li, static_cast<int>(ins.size()), lo, hi);
                 for (int k = lo; k <= hi; ++k) used[static_cast<std::size_t>(k)] = 1;
             }
             for (int k = 0; k < NL; ++k) {
-                if (used[static_cast<std::size_t>(k)]) nodes[static_cast<std::size_t>(k)].push_back({th_in, ia, true});
-                if (!outs.empty()) nodes[static_cast<std::size_t>(k)].push_back({th_out, ia, false});
+                if (used[static_cast<std::size_t>(k)])
+                    nodes[static_cast<std::size_t>(k)].push_back({thin_k[static_cast<std::size_t>(ia)][static_cast<std::size_t>(k)], ia, true});
+                if (!outs.empty() && exits_from(k, static_cast<int>(outs.size())))
+                    nodes[static_cast<std::size_t>(k)].push_back({thout_k[static_cast<std::size_t>(ia)][static_cast<std::size_t>(k)], ia, false});
+            }
+        }
+        // A lane that may not leave here moves out a lane before the exit (a spiral): leaving from an inner lane cut
+        // across the outer one, in front of whoever went on round it. Each inner lane's move ends a little before
+        // the next one out starts its own, all after the previous road's entry.
+        struct Shift {
+            int k;            // from ring lane k to k - 1
+            float th0, th1;   // where it leaves lane k / joins lane k - 1
+        };
+        std::vector<Shift> shifts;
+        for (int ia = 0; ia < n && NL > 1; ++ia) {
+            const auto outs = lanes_of(arms[static_cast<std::size_t>(ia)], false, 0);
+            if (outs.empty()) continue;
+            const int nouts = static_cast<int>(outs.size());
+            const int pv = s > 0.f ? (ia - 1 + n) % n : (ia + 1) % n;
+            // (the moves end before the exit of the innermost lane that may leave here)
+            const float th_out = thout_k[static_cast<std::size_t>(ia)][static_cast<std::size_t>((std::max)(1, (std::min)(nouts, NL)) - 1)];
+            int need = 0;
+            for (int k = 1; k < NL; ++k)
+                if (!exits_from(k, nouts)) ++need;
+            if (!need) continue;
+            // room back to the previous road's entry (so whoever comes in there may still leave here); where that
+            // is too short for a gentle move (a big ring whose exits and entries run long), back to the previous
+            // road's exit: once past the exit before one's own, move out - who came in there on an inner lane
+            // is going further round
+            auto back_to = [&](float th) {
+                const float r_ = s > 0.f ? wrap_2pi(th_out - th) : wrap_2pi(th - th_out);
+                return r_ < 1e-3f ? 2.f * kPi : r_;
+            };
+            const float want_len = (std::max)(6.f, 2.6f * lw);
+            float room = back_to(thin[static_cast<std::size_t>(pv)]);
+            if ((0.9f * room - 0.04f) / static_cast<float>(need) * lane_r(NL - 1) < 0.6f * want_len)
+                room = (std::max)(room, back_to(thout[static_cast<std::size_t>(pv)]));
+            // each move its own stretch of the room (the one nearest the exit for the lane next to the outer one),
+            // as long as a gentle lane change wants (2.6 lane widths), shorter only where the roads are close
+            const float lead = (std::min)(0.04f, 0.1f * room);
+            const float win = (0.9f * room - lead) / static_cast<float>(need);
+            int slot = 0;
+            for (int k = 1; k < NL; ++k) {
+                if (exits_from(k, nouts)) continue;
+                const float want = want_len / lane_r(k);
+                const float dl = (std::min)(0.9f * win, want);
+                const float th1 = th_out - s * (lead + static_cast<float>(slot) * win);
+                const float th0 = th1 - s * dl;
+                shifts.push_back({k, wrap_2pi(th0), wrap_2pi(th1)});
+                nodes[static_cast<std::size_t>(k)].push_back({wrap_2pi(th0), ia, false});
+                nodes[static_cast<std::size_t>(k - 1)].push_back({wrap_2pi(th1), ia, true});
+                ++slot;
             }
         }
         for (int k = 0; k < NL; ++k) {
@@ -2952,29 +3062,55 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
                 add_paths({p}, 0);
             }
         }
+        // (a spiral: the radius eases from one lane to the next all along the stretch, in short arcs)
+        for (const auto& sh : shifts) {
+            const float dl = s > 0.f ? wrap_2pi(sh.th1 - sh.th0) : wrap_2pi(sh.th0 - sh.th1);
+            const float r0 = lane_r(sh.k), dr = lane_r(sh.k - 1) - r0;
+            const int ns = (std::clamp)(static_cast<int>(dl * r0 / 2.5f), 3, 12);
+            auto pose_at = [&](float u) {
+                const float th = sh.th0 + s * dl * u;
+                const float sm = u * u * (3.f - 2.f * u), dsm = 6.f * u * (1.f - u);
+                const float rr = r0 + dr * sm;
+                Pose q;
+                q.p = C + polar(th) * rr;
+                q.t = unit(polar(th + kPi * 0.5f) * (rr * s * dl) + polar(th) * (dr * dsm));
+                q.z = z_road(q.p);
+                return q;
+            };
+            std::vector<JunctionPath> pcs;
+            for (int i = 0; i < ns; ++i) {
+                const auto seg = lead_biarc(pose_at(static_cast<float>(i) / ns), pose_at(static_cast<float>(i + 1) / ns), 0.f, 0.f, 0,
+                                            (std::max)(2.5f, lw - 0.4f));
+                pcs.insert(pcs.end(), seg.begin(), seg.end());
+            }
+            const Pose a = pose_at(0.f), b = pose_at(1.f);
+            add_paths(pcs, turn_blinker(a.t, b.t));
+        }
         for (int ia = 0; ia < n; ++ia) {
             const Arm& A = arms[static_cast<std::size_t>(ia)];
             const auto ins = lanes_of(A, true, 0), outs = lanes_of(A, false, 0);
-            const float th_in = thin[static_cast<std::size_t>(ia)];
-            const float th_out = thout[static_cast<std::size_t>(ia)];
+            const auto& tk_in = thin_k[static_cast<std::size_t>(ia)];
+            const auto& tk_out = thout_k[static_cast<std::size_t>(ia)];
             for (int li = 0; li < static_cast<int>(ins.size()); ++li) {
                 int lo = 0, hi = 0;
-                span(li, static_cast<int>(ins.size()), NL, lo, hi);
+                in_lanes(li, static_cast<int>(ins.size()), lo, hi);
                 const LaneDesc* l = ins[static_cast<std::size_t>(li)];
                 const Pose a = lane_pose(A, *l, true);
                 for (int k = lo; k <= hi; ++k) {
                     LinkTag tg;
                     tg.fa = &A;
                     tg.fl = l;
-                    add_paths(lead_biarc(a, ring_pose(k, th_in), 2.5f, 0.f, l->typ, l->width), 0, tg);
+                    add_paths(lead_biarc(a, ring_pose(k, tk_in[static_cast<std::size_t>(k)]), 2.5f, 0.f, l->typ, l->width), 0, tg);
                     ++res.car_links;
                 }
             }
             if (outs.empty()) continue;
             for (int k = 0; k < NL; ++k) {
+                const int nouts = static_cast<int>(outs.size());
+                if (!exits_from(k, nouts)) continue;
                 int lo = 0, hi = 0;
-                span(k, NL, static_cast<int>(outs.size()), lo, hi);
-                const Pose rp = ring_pose(k, th_out);
+                out_lanes(k, nouts, lo, hi);
+                const Pose rp = ring_pose(k, tk_out[static_cast<std::size_t>(k)]);
                 for (int o = lo; o <= hi; ++o) {
                     const LaneDesc* l = outs[static_cast<std::size_t>(o)];
                     const Pose b = lane_pose(A, *l, false);

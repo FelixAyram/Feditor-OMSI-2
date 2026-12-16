@@ -533,6 +533,47 @@ int extra_checks(const editor::JunctionResult& r, const editor::JunctionParams& 
                     twice, conflicts);
         bad += unused_in + unused_out + twice + conflicts;
     }
+    // 4b. roundabout with lanes: nobody leaves from an inner lane across the outer one (only into a lane of its own)
+    if (ring && prm.ring_lanes > 1 && r.ring_radius_used > 0.f) {
+        const int NL = (std::clamp)(prm.ring_lanes, 1, 3);
+        const float Ro = r.ring_radius_used, lw = prm.ring_width / static_cast<float>(NL);
+        int across = 0, shifts = 0;
+        auto lane_at = [&](float rr) {
+            for (int k = 0; k < NL; ++k)
+                if (std::fabs(rr - (Ro - lw * (static_cast<float>(k) + 0.5f))) < 0.3f) return k;
+            return -1;
+        };
+        for (std::size_t pi = 0; pi < r.paths.size(); ++pi) {
+            const auto& p = r.paths[pi];
+            if (p.typ != 0) continue;
+            const float r0 = std::hypot(p.x, p.y);
+            const int k0 = lane_at(r0);
+            if (k0 < 0) continue;
+            // (the link leaving the ring lane here: this piece and the ones after it, joined end to start, until it
+            // is on a ring lane again or off the ring)
+            std::size_t last = pi;
+            End e = path_end(p, 0.f, 0.f, 0.f);
+            if (lane_at(std::hypot(e.x, e.y)) == k0) continue; // (a stretch round the ring)
+            while (lane_at(std::hypot(e.x, e.y)) < 0 && std::hypot(e.x, e.y) < Ro + 0.3f && last + 1 < r.paths.size()) {
+                const auto& q = r.paths[last + 1];
+                if (q.typ != 0 || std::fabs(q.x - e.x) > 0.03f || std::fabs(q.y - e.y) > 0.03f) break;
+                ++last;
+                e = path_end(q, 0.f, 0.f, 0.f);
+            }
+            const float r1 = std::hypot(e.x, e.y);
+            const int k1 = lane_at(r1);
+            if (k0 >= 1 && k1 == k0 - 1) ++shifts;
+            if (k0 < 1 || r1 < Ro + 0.3f) continue; // (an exit: from the ring out past its edge)
+            int nouts = 0;
+            for (const auto& a : r.arms)
+                if (a.spline_id == r.paths[last].to_spline) nouts = a.lanes_out;
+            if (NL > nouts && k0 >= nouts) {
+                if (!across++) std::printf("    exit from ring lane %d into road %d (%d lane(s) out) at (%.1f,%.1f)\n", k0, p.to_spline, nouts, p.x, p.y);
+            }
+        }
+        std::printf("  X ring: exits across the outer lane %d  lane changes before exits %d\n", across, shifts);
+        if (across) ++bad;
+    }
     // 5. traffic lights: every car link held at its first piece
     if (!ring && prm.signals.enabled && !r.signals.lights.empty()) {
         int unlit = 0;
@@ -683,6 +724,9 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
                     near_pt(ends[i].x, ends[i].y, ends[i].z, r.paths[j].x + r.cx, r.paths[j].y + r.cy, r.paths[j].z + r.cz, tol))
                     next[i].push_back(j);
         int laps = 0;
+        // per road in: the shortest way from any of its lanes to each road out (on a roundabout with lanes, an inner
+        // lane in is for the later exits: the first one is taken from the outer lane, as the rules say)
+        std::map<int, std::map<int, float>> road_best;
         for (std::size_t i = 0; i < np; ++i) {
             const auto& p = r.paths[i];
             if (p.typ != 0) continue;
@@ -715,6 +759,11 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
                 auto it = best.find(em);
                 if (it == best.end() || dist[k] < it->second) best[em] = dist[k];
             }
+            auto& rb = road_best[sm];
+            for (const auto& [arm, d] : best)
+                if (!rb.count(arm) || d < rb[arm]) rb[arm] = d;
+        }
+        for (auto& [sm, best] : road_best) {
             const float own = best.count(sm) ? best[sm] : 1e30f;
             for (const auto& [arm, d] : best)
                 if (arm != sm && d >= own) {
