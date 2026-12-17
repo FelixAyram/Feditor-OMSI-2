@@ -41,6 +41,17 @@ struct JunctionLaneOpt {
     int flow = 0;           // 0 as the .sli says, 1 only into the junction, 2 only out of it, 3 both ways, 4 not joined
     bool bike = false;      // a bike lane: its links get a green band with white dashed edges over the junction
 };
+// A road's cross-section as the user corrects it where the automatic reading got it wrong (a sidewalk far from
+// the road behind a green strip, a painted median read as a raised one, a bus or bike way...). Widths in metres
+// from the road's centre line, measured looking out of the junction along the road (left -, right +); 0 = as read.
+struct JunctionArmOpt {
+    std::int32_t spline_id = 0;
+    int kind = 0;           // 0 a road, 1 a bike way (its lanes bike lanes), 2 a bus way (metrobus), 3 left out
+    int median = 0;         // 0 as read, 1 none (paint only), 2 a median between med_l and med_r
+    float med_l = 0.f, med_r = 0.f;
+    float road_l = 0.f, road_r = 0.f; // the carriageway's edges (kerb lines)
+    float side_l = 0.f, side_r = 0.f; // the sidewalks' outer edges
+};
 // The lanes an incoming lane is joined to on one road (picked by hand in the panel): replaces the automatic
 // choice for that lane and that road (e.g. a right turn into only the kerb lane of a two-lane street).
 struct JunctionLinkPick {
@@ -98,6 +109,7 @@ struct JunctionParams {
     bool stop_lines = true;     // a white line across the lanes coming in, where vehicles stop (before a zebra)
     bool refuges = true;        // crossing: a raised island (sidewalk + kerb) where the plate has room no car uses
     std::vector<JunctionLinkPick> link_picks; // crossing: lanes joined by hand (else automatic)
+    std::vector<JunctionArmOpt> arm_opts;     // per road: its cross-section / kind corrected by hand
     int island_style = 0;       // refuges: 0 auto (raised where there is room, painted hatching where less), 1 raised, 2 painted
     float z_offset = 0.f;       // metres: the whole junction raised (+) / lowered (-) if it came out too high or low
     bool turn_islands = true;   // islands also up to the mouths: between a turn and the other lanes (channelizing islands)
@@ -115,7 +127,10 @@ struct JunctionParams {
     bool grass = false;         // grass on the medians and the roundabout's island
     bool edge_lines = false;    // a white line along the kerbs round the corners
     bool bike_red = false;      // bike lanes red (else green)
-    bool turn_guides = false;   // dashed guide lines along the outside of each turn across the middle
+    bool turn_guides = false;
+    bool guides_yellow = false; // the turn guides yellow (else white)
+    bool trees = false;         // trees on the roundabout's island, the medians, the big islands and the wide sidewalks
+    bool lamps = false;         // street lamps round the corners / the roundabout   // dashed guide lines along the outside of each turn across the middle
     bool splitters = true;      // roundabout: an island between each road's way in and way out where there is room
 };
 
@@ -164,6 +179,12 @@ struct JunctionSignalLight {
     float green = 0.f;
     float width = 0.f;       // pedestrians: the road they cross (m)
 };
+// An object the editor puts on the map with the junction (as its child): a tree or a street lamp.
+struct JunctionProp {
+    int kind = 0;                    // 0 tree, 1 small tree (islands), 2 street lamp
+    float x = 0.f, y = 0.f, z = 0.f; // world (z: the ground it stands on)
+    float heading_deg = 0.f;         // clockwise from +y (a lamp faces the road)
+};
 struct JunctionPole {
     int kind = 0;            // 0 road, 1 turn arrow, 2 pedestrians
     int light = 0;
@@ -203,6 +224,7 @@ struct JunctionArmInfo {
     bool median = false;         // an avenue's median between its carriageways (u range, its top's height)
     float med_l = 0.f, med_r = 0.f, med_z = 0.f;
     float in_side = -1.f;        // the side (sign of u) incoming traffic keeps to
+    float side_l = 0.f, side_r = 0.f; // the sidewalks' outer edges (u), as read / corrected
     // crossing: every link from one of this road's lanes in (the panel's per lane "where to" window)
     struct Link {
         int from_sli = -1;
@@ -240,6 +262,7 @@ struct JunctionResult {
     float island_radius_used = 0.f;
     std::vector<JunctionCornerInfo> corners; // crossing: between road i and i+1
     JunctionSignalPlan signals;              // stages empty: no traffic lights
+    std::vector<JunctionProp> props;         // trees / lamps to put on the map with it
 };
 
 // The stages / lights of a result's crossing as the params ask (build_junction calls it; the panel again when

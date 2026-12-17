@@ -8,6 +8,8 @@
 #include "omsi/spline_types.hpp"
 #include "omsi/x_mesh.hpp"
 
+#include <cctype>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -92,6 +94,7 @@ float mouth_overlap(const editor::JunctionResult& r) {
     struct Pt {
         float x, y, hw;
         std::int32_t other;
+        bool mouth; // (the lane's own end at the mouth: the road's own spacing there)
     };
     auto inst = [&](const editor::JunctionPath& p) {
         sco::ScoPath sp{};
@@ -135,13 +138,19 @@ float mouth_overlap(const editor::JunctionResult& r) {
                 const auto e = spline::evaluate_spline(m, p.length * static_cast<float>(i) / 10.f);
                 const float wx = e.x + r.cx, wy = e.y + r.cy;
                 if (std::hypot(wx - a.mouth_x, wy - a.mouth_y) > zone) continue;
-                (lv ? leave : arrive).push_back({wx, wy, 0.5f * p.width, lv ? p.to_spline : p.from_spline});
+                (lv ? leave : arrive).push_back({wx, wy, 0.5f * p.width, lv ? p.to_spline : p.from_spline, lv ? i == 0 : i == 10});
             }
         }
+        // (lanes drawn wider than they lie apart on the road itself overlap at the mouth already: only more than
+        // that counts)
+        float base = 0.f;
+        for (const auto& l : leave)
+            for (const auto& q : arrive)
+                if (l.mouth && q.mouth) base = (std::max)(base, l.hw + q.hw - std::hypot(l.x - q.x, l.y - q.y));
         for (const auto& l : leave)
             for (const auto& q : arrive) {
                 if (l.other == q.other && shared.count(l.other)) continue;
-                const float ov = l.hw + q.hw - std::hypot(l.x - q.x, l.y - q.y);
+                const float ov = l.hw + q.hw - std::hypot(l.x - q.x, l.y - q.y) - base;
                 if (ov > worst) {
                     worst = ov;
                     g_sep_x = l.x;
@@ -807,6 +816,8 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
                 const float w1 = ((cx - q[0]) * (ay - q[1]) - (cy - q[1]) * (ax - q[0])) / area;
                 const float w2 = 1.f - w0 - w1;
                 if (w0 > 0.02f && w1 > 0.02f && w2 > 0.02f) {
+                    if (!over)
+                        std::printf("    first raised over a lane: material %d%s at (%.2f,%.2f)\n", t.material, yk ? " (island kerb)" : "", q[0], q[1]);
                     ++over;
                     if (t.material == 3) ++refuge_over;
                     break;
@@ -1412,6 +1423,171 @@ int scenarios_photos(const std::filesystem::path& root, const std::filesystem::p
     return fails;
 }
 
+// Every distinct hand-made crossing of a stock map (Berlin-Spandau): a .sco whose car paths meet the lanes of 3 or
+// more splines, each .sco once - those splines through our generator (crossing; a roundabout too where asked), with
+// all the details on, through check() and its strict extras.
+int map_cases(const std::filesystem::path& root, const std::filesystem::path& out, const char* mapname) {
+    const auto dir = root / "maps" / mapname;
+    if (!std::filesystem::exists(dir)) return 0;
+    std::vector<std::filesystem::path> tiles;
+    for (const auto& ent : std::filesystem::directory_iterator(dir)) {
+        const auto fn = ent.path().filename().string();
+        if (fn.rfind("tile_", 0) == 0 && ent.path().extension() == ".map") tiles.push_back(ent.path());
+    }
+    std::sort(tiles.begin(), tiles.end());
+    const int max_cases = std::getenv("JMAX") ? std::atoi(std::getenv("JMAX")) : 40;
+    const char* only = std::getenv("JCASE");
+    std::set<std::string> seen;
+    int fails = 0, idx = 0;
+    std::vector<std::string> failed;
+    for (const auto& tp : tiles) {
+        if (idx >= max_cases) break;
+        const auto td = map::load_map_tile(tp, root);
+        if (!td) continue;
+        // each spline end: its car lanes' end points
+        struct End {
+            float x, y;
+            std::size_t si;
+        };
+        std::vector<End> ends;
+        for (std::size_t si = 0; si < td->splines.size(); ++si) {
+            const auto& sp = td->splines[si];
+            const auto def = spline::load_sli_shared(sp.sli_path);
+            if (!def || sp.length < 0.5f) continue;
+            for (const auto& pth : def->paths) {
+                if (pth.typ != 0) continue;
+                for (int e = 0; e < 2; ++e) {
+                    const auto q = spline::evaluate_spline(sp, e ? sp.length : 0.f, pth.lateral, pth.height);
+                    ends.push_back({q.x, q.y, si});
+                }
+            }
+        }
+        for (const auto& o : td->objects) {
+            if (idx >= max_cases) break;
+            const auto* sco = sco::load_sco(o.sco_path);
+            if (!sco) continue;
+            const std::string stem = o.sco_path.stem().string();
+            if (seen.count(stem)) continue;
+            const float h = o.rotation_deg.x * 3.14159265f / 180.f;
+            const float cx = std::cos(h), sx = std::sin(h);
+            std::set<std::size_t> touched;
+            for (const auto& p : sco->paths) {
+                if (p.type != 0) continue;
+                sco::ScoPath spth = p;
+                auto m = sco::sco_path_to_spline_inst(spth);
+                const auto a = spline::evaluate_spline(m, 0.f), b = spline::evaluate_spline(m, p.length);
+                for (int end = 0; end < 2; ++end) {
+                    const float lx = end ? b.x : a.x, ly = end ? b.y : a.y;
+                    const float wx = o.position.x + lx * cx + ly * sx, wy = o.position.y - lx * sx + ly * cx;
+                    for (const auto& e : ends)
+                        if (std::hypot(e.x - wx, e.y - wy) < 0.35f) touched.insert(e.si);
+                }
+            }
+            if (touched.size() < 3) continue;
+            seen.insert(stem);
+            ++idx;
+            std::vector<map::SplineInst> sps;
+            for (const auto si : touched) sps.push_back(td->splines[si]);
+            std::string base = "m" + std::string(idx < 10 ? "0" : "") + std::to_string(idx) + "_" + stem;
+            for (auto& c : base)
+                if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_') c = '_';
+            if (only && base.find(only) == std::string::npos) continue;
+            std::printf("map case %s: %s tile %s, %zu splines\n", base.c_str(), o.sco_path.filename().string().c_str(),
+                        tp.filename().string().c_str(), sps.size());
+            editor::JunctionParams prm{};
+            prm.crossings = true;
+            prm.slip_lanes = true;
+            prm.island_style = 1;
+            prm.island_frames = true;
+            prm.lane_arrows = true;
+            prm.turn_guides = true;
+            prm.edge_lines = true;
+            prm.yellow_kerbs = true;
+            const int f = check(base.c_str(), sps, root, prm, out);
+            fails += f;
+            if (f) failed.push_back(base);
+            if (std::getenv("JRING")) {
+                editor::JunctionParams rp = prm;
+                rp.kind = 1;
+                const int f2 = check((base + "_ring").c_str(), sps, root, rp, out);
+                fails += f2;
+                if (f2) failed.push_back(base + "_ring");
+            }
+        }
+    }
+    std::printf("map %s junctions: %d, failed %d\n", mapname, idx, static_cast<int>(failed.size()));
+    for (const auto& s : failed) std::printf("  failed: %s\n", s.c_str());
+    return fails;
+}
+
+// Roads 0..5 m apart in height (a junction on a steep hillside, roads coming down to it): the plate one smooth
+// surface, no steps, nothing floating or sunk - as a crossing, a T, a roundabout, with all the details.
+int steep_cases(const std::filesystem::path& root, const std::filesystem::path& out) {
+    const auto ss = root / "Splines" / "ADDON_SimpleStreets";
+    const auto narrow = ss / "RQ_10,5_2spur_7,5m_Sidewalk.sli";
+    const auto wide = ss / "RQ_20_4_spur_15m_Sidewalk.sli";
+    const auto mid = ss / "RQ_15,5_2spur_11,5m_Sidewalk.sli";
+    auto graded = [](map::SplineInst s, float z, float g) {
+        s.position.z = z;
+        s.start_grad = s.end_grad = g;
+        return s;
+    };
+    // a road leaving the junction at (x, y) heading h, its mouth at height z, climbing g % away from it
+    auto arm = [&](const std::filesystem::path& sli, float d, float hdg, float z, float g, std::int32_t id, bool rev) {
+        const float a = hdg * 3.14159265f / 180.f;
+        const float dx = std::sin(a), dy = std::cos(a);
+        if (!rev) return graded(road(sli, dx * d, dy * d, hdg, 40.f, false, id), z, g);
+        float h = hdg + 180.f;
+        if (h >= 360.f) h -= 360.f;
+        return graded(road(sli, dx * (d + 40.f), dy * (d + 40.f), h, 40.f, false, id), z + g * 0.4f, -g);
+    };
+    g_slope_checks = true;
+    g_bend_max = 30.f; // (roads 5 m apart meeting at one corner: that corner is steep, whatever the surface)
+    int fails = 0;
+    struct Case {
+        const char* name;
+        std::vector<float> ang, z, g;
+        std::vector<int> w;
+        float d;
+        int kind;
+    };
+    const std::vector<Case> cs = {
+        {"st_x4_5m", {0.f, 90.f, 180.f, 270.f}, {0.f, 2.5f, 5.f, 2.5f}, {-6.f, 0.f, 6.f, 0.f}, {1, 0, 1, 0}, 20.f, 0},
+        {"st_x4_mix", {0.f, 90.f, 180.f, 270.f}, {0.f, 4.f, 1.f, 5.f}, {-3.f, 5.f, 2.f, 6.f}, {2, 1, 2, 1}, 26.f, 0},
+        {"st_t3_4m", {0.f, 90.f, 270.f}, {4.f, 0.f, 1.5f}, {5.f, -6.f, 2.f}, {0, 2, 2}, 22.f, 0},
+        {"st_y3_5m", {0.f, 120.f, 240.f}, {5.f, 0.f, 2.f}, {6.f, -4.f, 0.f}, {1, 1, 0}, 20.f, 0},
+        {"st_ring_5m", {0.f, 90.f, 180.f, 270.f}, {0.f, 2.5f, 5.f, 2.5f}, {-5.f, 0.f, 5.f, 0.f}, {0, 0, 0, 0}, 30.f, 1},
+        {"st_ring_mix", {0.f, 100.f, 200.f, 290.f}, {1.f, 4.f, 0.f, 3.f}, {2.f, 5.f, -3.f, 4.f}, {1, 0, 1, 0}, 32.f, 1},
+    };
+    const char* only = std::getenv("JCASE");
+    int id = 7000;
+    for (const auto& c : cs) {
+        if (only && std::string(c.name).find(only) == std::string::npos) continue;
+        std::vector<map::SplineInst> s;
+        for (std::size_t i = 0; i < c.ang.size(); ++i) {
+            const auto& sli = c.w[i] == 0 ? narrow : c.w[i] == 1 ? mid : wide;
+            s.push_back(arm(sli, c.d, c.ang[i], c.z[i], c.g[i], ++id, i % 2 == 1));
+        }
+        editor::JunctionParams p{};
+        p.crossings = true;
+        p.kind = c.kind;
+        p.slip_lanes = true;
+        p.island_style = 1;
+        p.island_frames = true;
+        p.turn_guides = true;
+        p.edge_lines = true;
+        if (c.kind == 1) {
+            p.ring_radius = 0.5f * c.d;
+            p.ring_lanes = 1;
+        }
+        fails += check(c.name, s, root, p, out);
+    }
+    g_slope_checks = false;
+    g_bend_max = 8.f;
+    std::printf("steep junctions: %d failed\n", fails);
+    return fails;
+}
+
 int main(int argc, char** argv) {
     const std::filesystem::path root = argc > 1 ? argv[1] : "F:/SteamLibrary/steamapps/common/OMSI 2";
     const std::filesystem::path out = argc > 2 ? argv[2] : std::filesystem::temp_directory_path() / "f4_junction_test";
@@ -1440,6 +1616,16 @@ int main(int argc, char** argv) {
     const auto narrow = ss / "RQ_10,5_2spur_7,5m_Sidewalk.sli";
     const auto wide = ss / "RQ_20_4_spur_15m_Sidewalk.sli";
     int fails = 0;
+    if (std::getenv("JSTEEP")) {
+        const int f = steep_cases(root, out);
+        std::printf(f ? "FAILED %d\n" : "ALL OK\n", f);
+        return f ? 1 : 0;
+    }
+    if (const char* mp = std::getenv("JMAP")) {
+        const int f = map_cases(root, out, mp);
+        std::printf(f ? "FAILED %d\n" : "ALL OK\n", f);
+        return f ? 1 : 0;
+    }
     if (std::getenv("JPH")) {
         const int f = scenarios_photos(root, out);
         std::printf(f ? "FAILED %d\n" : "ALL OK\n", f);
@@ -1827,6 +2013,7 @@ int main(int argc, char** argv) {
     }
     fails += scenarios60(root, out);
     fails += scenarios_photos(root, out);
+    fails += steep_cases(root, out);
     std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
     return fails ? 1 : 0;
 }
