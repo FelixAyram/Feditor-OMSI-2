@@ -19,6 +19,7 @@
 #include <map>
 #include <unordered_map>
 #include <set>
+#include <tuple>
 #include <optional>
 #include <filesystem>
 #include <string>
@@ -625,8 +626,9 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
                 r.arms.size(), r.car_links, r.ped_links, r.paths.size(), r.mesh.triangles.size(), r.right_hand ? 1 : 0,
                 r.corner_radius_used, r.ring_radius_used);
     for (const auto& a : r.arms)
-        std::printf("    arm %d %s in %d out %d ped %d road %.2f sw %.2f/%.2f\n", a.spline_id, a.sli_name.c_str(), a.lanes_in,
-                    a.lanes_out, a.peds, a.road_width, a.sidewalk_left, a.sidewalk_right);
+        std::printf("    arm %d %s in %d out %d ped %d road %.2f sw %.2f/%.2f  mouth (%.1f,%.1f) dir %.0f\n", a.spline_id, a.sli_name.c_str(),
+                    a.lanes_in, a.lanes_out, a.peds, a.road_width, a.sidewalk_left, a.sidewalk_right, a.mouth_x - r.cx, a.mouth_y - r.cy,
+                    std::atan2(a.dir_x, a.dir_y) * 57.2958f);
     const auto ms = mouths(sps);
     int bad = 0;
     auto near_pt = [](float ax, float ay, float az, float bx, float by, float bz, float tol) {
@@ -1670,6 +1672,7 @@ int signal_cases(const std::filesystem::path& root, const std::filesystem::path&
         float h;
     };
     std::vector<WObj> wobjs; // (objects with meshes and paths, or roads: for the original's picture)
+    std::set<std::tuple<std::int32_t, long long, long long>> seen_spl;
     int ntiles = 0;
     for (const auto& ent : std::filesystem::directory_iterator(dir)) {
         const auto fn = ent.path().filename().string();
@@ -1683,6 +1686,10 @@ int signal_cases(const std::filesystem::path& root, const std::filesystem::path&
         for (auto s : td->splines) {
             s.position.x = static_cast<float>(s.position.x + ox); // (re-based below, near each junction)
             s.position.y = static_cast<float>(s.position.y + oy);
+            // (a spline crossing a tile edge is listed by both tiles: one copy)
+            const auto key = std::make_tuple(s.id, static_cast<long long>(std::lround(s.position.x * 4.0)),
+                                             static_cast<long long>(std::lround(s.position.y * 4.0)));
+            if (!seen_spl.insert(key).second) continue;
             world.push_back(std::move(s));
         }
         for (const auto& o : td->objects) {
@@ -1788,10 +1795,16 @@ int signal_cases(const std::filesystem::path& root, const std::filesystem::path&
             const auto e0 = spline::evaluate_spline(s, 0.f), e1 = spline::evaluate_spline(s, s.length);
             const float d0 = std::hypot(e0.x - cx, e0.y - cy), d1 = std::hypot(e1.x - cx, e1.y - cy);
             const float dn = (std::min)(d0, d1), df = (std::max)(d0, d1);
+            if (std::getenv("JSIGDBG") && dn < R + 15.f)
+                std::printf("  cand %d %s L %.1f near %.1f far %.1f paths %zu car %d prof %zu onlyed %d\n", s.id, s.sli_path.filename().string().c_str(),
+                            s.length, dn, df, def->paths.size(),
+                            static_cast<int>(std::count_if(def->paths.begin(), def->paths.end(), [](const spline::SliPath& pa) { return pa.typ == 0; })),
+                            def->profiles.size(), def->only_editor ? 1 : 0);
             if (dn < R + 20.f || std::hypot(0.5f * (e0.x + e1.x) - cx, 0.5f * (e0.y + e1.y) - cy) < R + 20.f) near_all.push_back(s);
-            if (dn > R) {
-                // a road passing straight through (its ends far either side): cut 9 m either side of where it passes
-                // nearest - what the editor's cut gives - two roads of the junction
+            {
+                // a road passing through the junction (nearer the middle somewhere along it than at its ends - a lane
+                // spline running from one mouth across to the far side, a road not cut there): cut 9 m either side of
+                // where it passes nearest - what the editor's cut gives - the pieces running out are its roads
                 float best = 1e9f, sc = 0.f;
                 for (float a = 0.f; a <= s.length; a += 0.5f) {
                     const auto q = spline::evaluate_spline(s, a);
@@ -1802,12 +1815,13 @@ int signal_cases(const std::filesystem::path& root, const std::filesystem::path&
                     }
                 }
                 const bool cars = std::any_of(def->paths.begin(), def->paths.end(), [](const spline::SliPath& pa) { return pa.typ == 0; });
-                if (best < 12.f && cars && sc > 12.f && sc < s.length - 12.f) {
-                    sps.push_back(spline_piece(s, 0.f, sc - 9.f, s.id));
-                    sps.push_back(spline_piece(s, sc + 9.f, s.length, s.id + 50000000));
+                if (cars && best < 12.f && best < dn - 4.f) {
+                    if (sc - 9.f > 4.f) sps.push_back(spline_piece(s, 0.f, sc - 9.f, s.id));
+                    if (s.length - (sc + 9.f) > 4.f) sps.push_back(spline_piece(s, sc + 9.f, s.length, s.id + 50000000));
+                    continue;
                 }
-                continue;
             }
+            if (dn > R) continue;
             if (df < dn + 8.f) continue; // (a piece inside the junction: a turn of its own)
             const bool cars = std::any_of(def->paths.begin(), def->paths.end(), [](const spline::SliPath& pa) { return pa.typ == 0; });
             const bool drawn = !def->profiles.empty() && !def->only_editor;
@@ -1819,11 +1833,33 @@ int signal_cases(const std::filesystem::path& root, const std::filesystem::path&
             if ((in.x - ne.x) * (ne.x - cx) + (in.y - ne.y) * (ne.y - cy) < 0.f && dn > 6.f) continue;
             sps.push_back(s);
         }
+        {
+            // a road made of short pieces end to end (10 m splines): only the piece at the junction - a piece whose
+            // near end is another one's far end lies further out on the same road
+            std::vector<std::array<float, 4>> ne(sps.size()); // near x, y, far x, y
+            for (std::size_t i = 0; i < sps.size(); ++i) {
+                const auto e0 = spline::evaluate_spline(sps[i], 0.f), e1 = spline::evaluate_spline(sps[i], sps[i].length);
+                const bool st = std::hypot(e0.x - cx, e0.y - cy) <= std::hypot(e1.x - cx, e1.y - cy);
+                ne[i] = st ? std::array<float, 4>{e0.x, e0.y, e1.x, e1.y} : std::array<float, 4>{e1.x, e1.y, e0.x, e0.y};
+            }
+            std::vector<map::SplineInst> keep;
+            for (std::size_t i = 0; i < sps.size(); ++i) {
+                bool outer = false;
+                for (std::size_t j = 0; j < sps.size() && !outer; ++j)
+                    outer = j != i && std::hypot(ne[i][0] - ne[j][2], ne[i][1] - ne[j][3]) < 1.f;
+                if (!outer) keep.push_back(sps[i]);
+            }
+            sps.swap(keep);
+        }
         if (sps.size() < 3) continue;
         {
             // at least three ways out (a light at a zebra halfway along a straight road: no junction)
             std::vector<float> angs;
             for (const auto& s : sps) {
+                // (roads only: a curb, a footway or a drawn strip beside a road is no way out)
+                const auto dd0 = spline::load_sli_shared(s.sli_path);
+                if (!dd0 || std::none_of(dd0->paths.begin(), dd0->paths.end(), [](const spline::SliPath& pa) { return pa.typ == 0; }))
+                    continue;
                 const auto e0 = spline::evaluate_spline(s, 0.f), e1 = spline::evaluate_spline(s, s.length);
                 const bool st = std::hypot(e0.x - cx, e0.y - cy) <= std::hypot(e1.x - cx, e1.y - cy);
                 const auto& ne = st ? e0 : e1;
@@ -1938,7 +1974,14 @@ int map_cases(const std::filesystem::path& root, const std::filesystem::path& ou
                 for (auto sp : splines_of(tx + dx, ty + dy)) {
                     sp.position.x += 300.f * static_cast<float>(dx);
                     sp.position.y += 300.f * static_cast<float>(dy);
-                    pool.push_back(std::move(sp));
+                    // (a spline crossing a tile edge is listed by both tiles: one copy)
+                    bool dup = false;
+                    for (const auto& q : pool)
+                        if (q.id == sp.id && std::fabs(q.position.x - sp.position.x) < 0.3f && std::fabs(q.position.y - sp.position.y) < 0.3f) {
+                            dup = true;
+                            break;
+                        }
+                    if (!dup) pool.push_back(std::move(sp));
                 }
         // each spline end: its car lanes' end points
         struct End {

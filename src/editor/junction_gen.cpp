@@ -1234,6 +1234,33 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                 res.warnings.push_back(i18n::tr_lit("sin paths: ") + arms[i].sp->sli_path.filename().string());
                 arms.erase(arms.begin() + static_cast<std::ptrdiff_t>(i));
             }
+        // a road that runs on into the junction from its end (a lane spline from one mouth across to the far side, a
+        // road not cut at the crossing): no road of it - named, to be cut there
+        for (std::size_t i = arms.size(); i-- > 0;) {
+            const V2 v = C - arms[i].E;
+            const float dl = vlen(v);
+            if (dl > 3.f && dot(arms[i].d, v) / dl > 0.7f && arms.size() > 2) {
+                res.warnings.push_back(i18n::tr_lit("Una calle pasa de largo por el cruce (cortala ahí): ") +
+                                       arms[i].sp->sli_path.filename().string() + " id " + std::to_string(arms[i].sp->id));
+                arms.erase(arms.begin() + static_cast<std::ptrdiff_t>(i));
+            }
+        }
+        // a piece of a road further out than another arm on the same road (a road made of short splines end to end,
+        // two of them picked): only the one at the junction
+        for (std::size_t i = arms.size(); i-- > 0;) {
+            bool behind = false;
+            for (std::size_t j = 0; j < arms.size() && !behind; ++j) {
+                if (j == i || dot(arms[i].d, arms[j].d) < 0.9f) continue;
+                const V2 dv = arms[i].E - arms[j].E;
+                const float along = dot(dv, arms[j].d), across = dot(dv, arms[j].r);
+                behind = along > 3.f && across > arms[j].road_l - 0.5f && across < arms[j].road_r + 0.5f;
+            }
+            if (behind && arms.size() > 2) {
+                res.warnings.push_back(i18n::tr_lit("Se dejó afuera un tramo más lejano de una calle ya elegida: ") +
+                                       arms[i].sp->sli_path.filename().string() + " id " + std::to_string(arms[i].sp->id));
+                arms.erase(arms.begin() + static_cast<std::ptrdiff_t>(i));
+            }
+        }
         // a footway spline left over (no road beside it): not a road of the junction while there are two roads
         {
             auto footway = [](const Arm& a) {

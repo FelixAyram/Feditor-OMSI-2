@@ -1958,6 +1958,7 @@
                     }
                 }
                 int added = 0, through = 0;
+                std::vector<const map::SplineInst*> found;
                 for (const auto& s : edit_splines) {
                     if (s.length < 0.5f) continue;
                     const auto e0 = spline::evaluate_spline(s, 0.f), e1 = spline::evaluate_spline(s, s.length);
@@ -1980,8 +1981,26 @@
                         continue;
                     }
                     if (df < dn + 8.f) continue; // (a piece inside the junction: one of its turns)
-                    if (std::find(junc.added_ids.begin(), junc.added_ids.end(), s.id) == junc.added_ids.end()) {
-                        junc.added_ids.push_back(s.id);
+                    found.push_back(&s);
+                }
+                // (a road made of short splines end to end: only the piece at the junction)
+                auto near_far = [&](const map::SplineInst& s, bool far_end) {
+                    const auto e0 = spline::evaluate_spline(s, 0.f), e1 = spline::evaluate_spline(s, s.length);
+                    const bool st = std::hypot(e0.x - cx, e0.y - cy) <= std::hypot(e1.x - cx, e1.y - cy);
+                    const auto& e = (st != far_end) ? e0 : e1;
+                    return std::array<float, 2>{e.x, e.y};
+                };
+                for (const auto* s : found) {
+                    const auto n0 = near_far(*s, false);
+                    bool outer = false;
+                    for (const auto* q : found)
+                        if (q != s) {
+                            const auto f1 = near_far(*q, true);
+                            outer |= std::hypot(n0[0] - f1[0], n0[1] - f1[1]) < 1.f;
+                        }
+                    if (outer) continue;
+                    if (std::find(junc.added_ids.begin(), junc.added_ids.end(), s->id) == junc.added_ids.end()) {
+                        junc.added_ids.push_back(s->id);
                         ++added;
                     }
                 }
