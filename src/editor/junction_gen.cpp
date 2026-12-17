@@ -4533,6 +4533,12 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
             if (p0.typ != 0 || !p0.first || p0.move != 2) continue;
             const auto pl = link_line(k);
             if (pl.size() < 4) continue;
+            {
+                // (only over a big junction: in a small one the guides were short scraps among the turns)
+                float L = 0.f;
+                for (std::size_t j = 1; j < pl.size(); ++j) L += vlen(pl[j] - pl[j - 1]);
+                if (L < 16.f) continue;
+            }
             const V2 t0 = unit(pl[1] - pl[0]), t1 = unit(pl.back() - pl[pl.size() - 2]);
             const float side = cross(t0, t1) > 0.f ? 1.f : -1.f; // (a left turn: its outside on the right)
             const float hw = 0.5f * p0.width;
