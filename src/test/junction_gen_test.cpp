@@ -653,7 +653,74 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
                         p.length);
         }
     }
-    std::printf("  off-road car links %d\n", r.off_road_paths);
+    std::printf("  off-road car links %d%s\n", r.off_road_paths, r.off_road_paths && g_slope_checks ? "  BAD" : "");
+    if (r.off_road_paths && g_slope_checks) ++bad; // (on a real map: every car link on the asphalt)
+    {
+        // How each car link meets its road's lane at the mouth: the same heading, the same grade, no step
+        // sideways - a car must roll from the road onto the link without a kink.
+        float worst_h = 0.f, worst_g = 0.f, worst_dz = 0.f;
+        float hx = 0.f, hy = 0.f, gx = 0.f, gy = 0.f;
+        for (const auto& s : sps) {
+            const auto def = spline::load_sli_shared(s.sli_path);
+            if (!def) continue;
+            // (only the end the junction was made at: the one at its arm's mouth)
+            float used = -1.f;
+            for (const auto& ai : r.arms)
+                if (ai.spline_id == s.id) {
+                    const auto e0 = spline::evaluate_spline(s, 0.f), e1 = spline::evaluate_spline(s, s.length);
+                    used = std::hypot(e0.x - ai.mouth_x, e0.y - ai.mouth_y) <= std::hypot(e1.x - ai.mouth_x, e1.y - ai.mouth_y) ? 0.f : s.length;
+                }
+            if (used < 0.f) continue;
+            for (const float along : {used})
+                for (const auto& lp : def->paths) {
+                    if (lp.typ != 0) continue;
+                    const auto m0 = spline::evaluate_spline(s, along, lp.lateral, lp.height);
+                    const float da = along > 0.f ? -0.5f : 0.5f;
+                    const auto m1 = spline::evaluate_spline(s, along + da, lp.lateral, lp.height);
+                    float tx = m1.x - m0.x, ty = m1.y - m0.y;
+                    const float tl = std::hypot(tx, ty);
+                    if (tl < 1e-4f) continue;
+                    tx /= tl;
+                    ty /= tl;
+                    const float sg = (m1.z - m0.z) / tl; // grade going into the road from the mouth
+                    for (const auto& p : r.paths) {
+                        if (p.typ != 0) continue;
+                        const float sx = p.x + r.cx, sy = p.y + r.cy;
+                        const End e = path_end(p, r.cx, r.cy, r.cz);
+                        for (int end = 0; end < 2; ++end) {
+                            const float px = end ? e.x : sx, py = end ? e.y : sy, pz = end ? e.z : p.z + r.cz;
+                            if (std::hypot(px - m0.x, py - m0.y) > 0.05f) continue;
+                            // the path's own direction there (and its grade, along it)
+                            float h = p.heading_deg;
+                            if (end && std::fabs(p.radius) > 1e-3f) h += p.length / p.radius * 57.29578f;
+                            const float hr = h * 0.01745329f;
+                            const float dx = std::sin(hr), dy = std::cos(hr);
+                            const float g = end ? p.grad_end : p.grad_start;
+                            // (into the road = the path's direction at its end, against it at its start)
+                            const float into = end ? 1.f : -1.f;
+                            const float c = (std::clamp)((dx * tx + dy * ty) * into, -1.f, 1.f);
+                            const float ang = std::acos(c) * 57.29578f;
+                            const float gd = std::fabs(g * into - sg);
+                            if (ang > worst_h) {
+                                worst_h = ang;
+                                hx = px;
+                                hy = py;
+                            }
+                            if (gd > worst_g) {
+                                worst_g = gd;
+                                gx = px;
+                                gy = py;
+                            }
+                            worst_dz = (std::max)(worst_dz, std::fabs(pz - m0.z));
+                        }
+                    }
+                }
+        }
+        const bool ok = worst_h < 2.5f && worst_g < 0.015f && worst_dz < 0.03f;
+        std::printf("  links meet the lanes: heading %.2f deg at (%.1f,%.1f)  grade %.2f %% at (%.1f,%.1f)  height %.3f  %s\n", worst_h,
+                    hx, hy, worst_g * 100.f, gx, gy, worst_dz, ok ? "OK" : "BAD");
+        if (!ok) ++bad;
+    }
     {
         const float ov = mouth_overlap(r);
         const bool ok = ov < 0.35f;
@@ -1436,22 +1503,61 @@ int map_cases(const std::filesystem::path& root, const std::filesystem::path& ou
     }
     std::sort(tiles.begin(), tiles.end());
     const int max_cases = std::getenv("JMAX") ? std::atoi(std::getenv("JMAX")) : 40;
+    const std::size_t min_roads = std::getenv("JMIN") ? static_cast<std::size_t>(std::atoi(std::getenv("JMIN"))) : 3;
     const char* only = std::getenv("JCASE");
+    // (how near a crossing object's path must end to a road's lane: some maps leave a gap of a few metres)
+    const float touch_tol = std::getenv("JTOL") ? static_cast<float>(std::atof(std::getenv("JTOL"))) : 0.35f;
     std::set<std::string> seen;
     int fails = 0, idx = 0;
     std::vector<std::string> failed;
+    g_slope_checks = true; // (paths on the plate: never under it, never floating)
+    g_bend_max = 30.f;
+    // the splines of every tile (a junction at a tile's edge meets roads of the tile beside it: 300 m apart)
+    std::map<std::pair<int, int>, std::vector<map::SplineInst>> spl_cache;
+    auto tile_xy = [](const std::filesystem::path& tp, int& x, int& y) {
+        return std::sscanf(tp.filename().string().c_str(), "tile_%d_%d.map", &x, &y) == 2;
+    };
+    auto splines_of = [&](int x, int y) -> const std::vector<map::SplineInst>& {
+        const auto key = std::make_pair(x, y);
+        auto it = spl_cache.find(key);
+        if (it != spl_cache.end()) return it->second;
+        std::vector<map::SplineInst> v;
+        const auto tp = dir / ("tile_" + std::to_string(x) + "_" + std::to_string(y) + ".map");
+        if (std::filesystem::exists(tp))
+            if (const auto td = map::load_map_tile(tp, root)) v = td->splines;
+        return spl_cache.emplace(key, std::move(v)).first->second;
+    };
     for (const auto& tp : tiles) {
         if (idx >= max_cases) break;
+        int tx = 0, ty = 0;
+        if (!tile_xy(tp, tx, ty)) continue;
         const auto td = map::load_map_tile(tp, root);
         if (!td) continue;
+        bool any_paths = false; // (a tile without a crossing object: nothing to do)
+        for (const auto& o : td->objects)
+            if (const auto* sc = sco::load_sco(o.sco_path); sc && !sc->paths.empty() && !seen.count(o.sco_path.stem().string())) {
+                any_paths = true;
+                break;
+            }
+        if (!any_paths) continue;
+        spl_cache[{tx, ty}] = td->splines;
+        // the splines of this tile and the ones around it, in this tile's coordinates
+        std::vector<map::SplineInst> pool;
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx)
+                for (auto sp : splines_of(tx + dx, ty + dy)) {
+                    sp.position.x += 300.f * static_cast<float>(dx);
+                    sp.position.y += 300.f * static_cast<float>(dy);
+                    pool.push_back(std::move(sp));
+                }
         // each spline end: its car lanes' end points
         struct End {
             float x, y;
             std::size_t si;
         };
         std::vector<End> ends;
-        for (std::size_t si = 0; si < td->splines.size(); ++si) {
-            const auto& sp = td->splines[si];
+        for (std::size_t si = 0; si < pool.size(); ++si) {
+            const auto& sp = pool[si];
             const auto def = spline::load_sli_shared(sp.sli_path);
             if (!def || sp.length < 0.5f) continue;
             for (const auto& pth : def->paths) {
@@ -1471,6 +1577,9 @@ int map_cases(const std::filesystem::path& root, const std::filesystem::path& ou
             const float h = o.rotation_deg.x * 3.14159265f / 180.f;
             const float cx = std::cos(h), sx = std::sin(h);
             std::set<std::size_t> touched;
+            std::map<std::size_t, std::array<float, 2>> touch_at; // (where each road is touched)
+            float near_best = 1e9f;
+            int car_ends = 0;
             for (const auto& p : sco->paths) {
                 if (p.type != 0) continue;
                 sco::ScoPath spth = p;
@@ -1479,15 +1588,42 @@ int map_cases(const std::filesystem::path& root, const std::filesystem::path& ou
                 for (int end = 0; end < 2; ++end) {
                     const float lx = end ? b.x : a.x, ly = end ? b.y : a.y;
                     const float wx = o.position.x + lx * cx + ly * sx, wy = o.position.y - lx * sx + ly * cx;
-                    for (const auto& e : ends)
-                        if (std::hypot(e.x - wx, e.y - wy) < 0.35f) touched.insert(e.si);
+                    ++car_ends;
+                    for (const auto& e : ends) {
+                        const float dd = std::hypot(e.x - wx, e.y - wy);
+                        near_best = (std::min)(near_best, dd);
+                        if (dd < touch_tol) {
+                            touched.insert(e.si);
+                            touch_at[e.si] = {e.x, e.y};
+                        }
+                    }
                 }
             }
-            if (touched.size() < 3) continue;
+            if (std::getenv("JDIAG") && car_ends > 0 && seen.size() < 30 && !seen.count(stem))
+                std::printf("diag %s: car path ends %d, nearest lane end %.2f m, roads touched %zu\n", stem.c_str(), car_ends, near_best,
+                            touched.size());
+            if (touched.size() < min_roads) continue;
+            // one junction only: every road touched within 35 m of their middle (a big object spanning several
+            // junctions - a station forecourt, an interchange - is no single crossing)
+            {
+                float mx = 0.f, my = 0.f;
+                for (const auto& [si, q] : touch_at) {
+                    mx += q[0];
+                    my += q[1];
+                }
+                mx /= static_cast<float>(touch_at.size());
+                my /= static_cast<float>(touch_at.size());
+                float spread = 0.f;
+                for (const auto& [si, q] : touch_at) spread = (std::max)(spread, std::hypot(q[0] - mx, q[1] - my));
+                if (spread > 35.f) {
+                    seen.insert(stem);
+                    continue;
+                }
+            }
             seen.insert(stem);
             ++idx;
             std::vector<map::SplineInst> sps;
-            for (const auto si : touched) sps.push_back(td->splines[si]);
+            for (const auto si : touched) sps.push_back(pool[si]);
             std::string base = "m" + std::string(idx < 10 ? "0" : "") + std::to_string(idx) + "_" + stem;
             for (auto& c : base)
                 if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_') c = '_';
@@ -1503,10 +1639,22 @@ int map_cases(const std::filesystem::path& root, const std::filesystem::path& ou
             prm.turn_guides = true;
             prm.edge_lines = true;
             prm.yellow_kerbs = true;
+            // a roundabout of the map (by its object's name): made as one
+            std::string low = stem;
+            for (auto& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            const bool is_ring = low.find("kreisel") != std::string::npos || low.find("kreisverkehr") != std::string::npos ||
+                                 low.find("roundabout") != std::string::npos || low.find("rotary") != std::string::npos ||
+                                 low.find("kreis_") != std::string::npos || low.find("kv_") != std::string::npos ||
+                                 low.find("rondo") != std::string::npos;
+            if (is_ring) {
+                prm.kind = 1;
+                prm.splitters = true;
+                base += "_RING";
+            }
             const int f = check(base.c_str(), sps, root, prm, out);
             fails += f;
             if (f) failed.push_back(base);
-            if (std::getenv("JRING")) {
+            if (std::getenv("JRING") && !is_ring && sps.size() >= 4) {
                 editor::JunctionParams rp = prm;
                 rp.kind = 1;
                 const int f2 = check((base + "_ring").c_str(), sps, root, rp, out);
@@ -1515,6 +1663,8 @@ int map_cases(const std::filesystem::path& root, const std::filesystem::path& ou
             }
         }
     }
+    g_slope_checks = false;
+    g_bend_max = 8.f;
     std::printf("map %s junctions: %d, failed %d\n", mapname, idx, static_cast<int>(failed.size()));
     for (const auto& s : failed) std::printf("  failed: %s\n", s.c_str());
     return fails;
