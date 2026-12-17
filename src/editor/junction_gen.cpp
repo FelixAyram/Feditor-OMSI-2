@@ -69,6 +69,11 @@ struct LaneDesc {
     float src_lat = 0.f, src_h = 0.f, src_along = 0.f;
     int src_sli = -1;
     V2 src_d{};
+    bool bus = false; // a bus lane (a metrobus): the map keeps cars off it
+    // an extra lane made on the plate (a turn pocket, a metrobus' exit): it leaves lane pocket_src (index in the
+    // arm's lanes) just past the mouth and runs where the road's lane `closed` came in; that lane gets no links
+    int pocket_src = -1;
+    bool closed = false;
 };
 
 struct Strip {
@@ -105,6 +110,9 @@ struct Arm {
     float kerb_uv0 = 0.f, kerb_uv1 = 1.f, kerb_sv = 0.25f;
 
     bool mesh_only = false;               // a drawn road without paths of its own (its lanes from other splines)
+    bool mixed_bus = false;               // bus lanes beside lanes for everybody (a metrobus in an avenue)
+    bool bus_inner = false;               // ... the bus lanes in the middle (crossed by the turns across)
+    float pocket_t = 0.f;                 // an extra lane: where it is apart (m in from the mouth, past its taper)
     std::vector<std::int32_t> members;    // the splines that make this one road (this one first)
     float skew = 0.f; // mitre of the spline's end at the junction (the end edge is slanted like the spline's mesh)
     // the carriageway's top surface across the mouth (u, z above the spline axis), from the profile: follows a
@@ -1308,6 +1316,116 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                     ln.in = o.flow == 1 || o.flow == 3;
                     ln.out = o.flow == 2 || o.flow == 3;
                 }
+    // Bus lanes (a metrobus in the middle of an avenue or drawn as a spline of its own, a bus lane at the kerb): a lane the map keeps cars off - a
+    // [rule] trafficdensity 0 for the first AI group (the cars), or no_cars. Its links only go on straight into a bus
+    // lane (or, with none there, the road's inner lane); no car link joins it; cars do not turn across it.
+    {
+        auto ieq = [](const std::string& a, const char* b) {
+            std::size_t i = 0;
+            for (; i < a.size() && b[i]; ++i)
+                if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) return false;
+            return i == a.size() && !b[i];
+        };
+        for (auto& a : arms) {
+            bool bus = false, other = false;
+            for (auto& ln : a.lanes) {
+                if (ln.typ != 0) continue;
+                const map::SplineInst* s = ln.src ? ln.src : a.sp;
+                const int pi = ln.src ? ln.src_sli : ln.sli;
+                for (const auto& r : s->path_rules) {
+                    if (r.kill || r.path_index != pi) continue;
+                    if ((ieq(r.keyword, "trafficdensity") && r.value <= 1e-6f && r.extra == 0) || ieq(r.keyword, "no_cars")) ln.bus = true; // (0.001: a quiet lane, no bus lane)
+                }
+                for (const auto& o : prm.lane_opts)
+                    if (o.spline_id == a.sp->id && o.sli_path == ln.sli && o.bus) ln.bus = true;
+                (ln.bus ? bus : other) = true;
+            }
+            a.mixed_bus = bus;
+            if (a.mixed_bus && other) {
+                // (in the middle: every bus lane nearer the road's middle line than every other car lane)
+                float um = 0.f;
+                int nl = 0;
+                for (const auto& ln : a.lanes)
+                    if (ln.typ == 0) {
+                        um += ln.u;
+                        ++nl;
+                    }
+                um /= static_cast<float>((std::max)(1, nl));
+                float bmax = 0.f, cmin = 1e9f;
+                for (const auto& ln : a.lanes) {
+                    if (ln.typ != 0) continue;
+                    if (ln.bus) bmax = (std::max)(bmax, std::fabs(ln.u - um));
+                    else cmin = (std::min)(cmin, std::fabs(ln.u - um));
+                }
+                a.bus_inner = bmax < cmin;
+            }
+        }
+        // An extra lane at the mouth (the panel's per road setting): "2 + 2 lanes -> 1 out + 3 in", the lane next to the
+        // middle splitting into one going on and one only turning across (a turn pocket) where the inner lane out
+        // came in; or a metrobus' "1 + 1 -> 1 + 2": the bus lane splitting into the metrobus going on and an exit
+        // for the buses that turn off it, where the bus lane out came in. That lane out gets no links here.
+        for (auto& a : arms) {
+            const auto* o = arm_opt(a.sp->id);
+            if (!o || o->pocket == 0) continue;
+            const bool busx = o->pocket == 2;
+            int si = -1, ci = -1;
+            float best = 1e9f;
+            for (std::size_t i = 0; i < a.lanes.size(); ++i) {
+                const auto& li = a.lanes[i];
+                if (li.typ != 0 || !li.in || li.out || li.bus != busx) continue;
+                for (std::size_t j = 0; j < a.lanes.size(); ++j) {
+                    const auto& lo = a.lanes[j];
+                    if (lo.typ != 0 || !lo.out || lo.in || lo.bus != busx || lo.closed) continue;
+                    const float dd = std::fabs(lo.u - li.u);
+                    if (dd < best) {
+                        best = dd;
+                        si = static_cast<int>(i);
+                        ci = static_cast<int>(j);
+                    }
+                }
+            }
+            if (si < 0 || ci < 0 || best > 6.f) {
+                res.warnings.push_back(i18n::tr_lit("No hay carril al lado para el carril extra: ") + a.sp->sli_path.filename().string());
+                continue;
+            }
+            LaneDesc pk = a.lanes[static_cast<std::size_t>(si)];
+            const LaneDesc& cl = a.lanes[static_cast<std::size_t>(ci)];
+            pk.u = cl.u;
+            pk.lat_raw = cl.lat_raw;
+            pk.width = cl.width;
+            pk.h = cl.h;
+            pk.src = cl.src;
+            pk.src_lat = cl.src_lat;
+            pk.src_h = cl.src_h;
+            pk.src_along = cl.src_along;
+            pk.src_d = cl.src_d;
+            pk.sli = 100000 + a.lanes[static_cast<std::size_t>(si)].sli; // (its own key, apart from every lane's)
+            pk.src_sli = cl.src_sli;
+            pk.in = true;
+            pk.out = false;
+            pk.bus = false; // (its links turn: off the metrobus' straight lanes)
+            pk.pocket_src = si;
+            a.lanes[static_cast<std::size_t>(ci)].closed = true;
+            a.lanes.push_back(pk);
+        }
+        // (only apart while there are lanes for everybody: a junction of bus roads only is an ordinary one)
+        bool general = false;
+        for (const auto& a : arms)
+            for (const auto& ln : a.lanes) general |= ln.typ == 0 && !ln.bus;
+        if (!general)
+            for (auto& a : arms) a.mixed_bus = a.bus_inner = false;
+        // a carriageway beside a metrobus drawn as a spline of its own (the bus road running alongside, same way out):
+        // its turns across would cross the metrobus too
+        for (auto& a : arms) {
+            if (a.mixed_bus || !general) continue;
+            for (const auto& m : arms) {
+                if (&m == &a || !m.mixed_bus || dot(a.d, m.d) < 0.9f) continue;
+                bool all_bus = true;
+                for (const auto& ln : m.lanes) all_bus &= ln.typ != 0 || ln.bus;
+                if (all_bus && std::fabs(dot(m.E - a.E, a.r)) < 30.f && std::fabs(dot(m.E - a.E, a.d)) < 20.f) a.bus_inner = true;
+            }
+        }
+    }
     std::sort(arms.begin(), arms.end(), [](const Arm& x, const Arm& y) { return x.ang < y.ang; });
     // Roads nearly parallel (an avenue's two carriageways drawn as two one-way splines): by their direction alone
     // their order round the junction could come out the wrong way round (the one lying to the right after the one
@@ -2716,7 +2834,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             const Arm& A = arms[static_cast<std::size_t>(i)];
             float u0 = 1e9f, u1 = -1e9f;
             for (const auto& ln : A.lanes) {
-                if (ln.typ != 0 || !ln.in) continue;
+                if (ln.typ != 0 || !ln.in || ln.pocket_src >= 0) continue;
                 u0 = (std::min)(u0, ln.u - 0.5f * ln.width);
                 u1 = (std::max)(u1, ln.u + 0.5f * ln.width);
             }
@@ -2788,6 +2906,16 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
     };
     auto lane_pose = [&](const Arm& a, const LaneDesc& ln, bool incoming) {
         Pose p;
+        if (ln.pocket_src >= 0) {
+            const LaneDesc& s0 = a.lanes[static_cast<std::size_t>(ln.pocket_src)];
+            const auto e = s0.src ? spline::evaluate_spline(*s0.src, s0.src_along, s0.src_lat, s0.src_h)
+                                  : spline::evaluate_spline(*a.sp, a.along, s0.lat_raw, s0.h);
+            const float off = e.z - z_road(V2{e.x, e.y}); // (the lane's height over the plate, as at its mouth)
+            p.p = a.xy(ln.u) - a.d * a.pocket_t;
+            p.z = z_road(p.p) + off;
+            p.t = incoming ? a.d * -1.f : a.d;
+            return p;
+        }
         if (ln.src) {
             // (a lane of another spline of the same road: exactly where that spline ends, its own way)
             const auto s = spline::evaluate_spline(*ln.src, ln.src_along, ln.src_lat, ln.src_h);
@@ -2802,6 +2930,9 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
         p.t = incoming ? a.d * -1.f : a.d;
         return p;
     };
+    for (auto& a : arms)
+        for (const auto& ln : a.lanes)
+            if (ln.pocket_src >= 0) a.pocket_t = (std::clamp)(0.35f * vlen(a.E - C), 4.f, 12.f);
     // a car path's centre line keeps clear of the kerbs (sidewalk on their right, walked round the plate)
     // and of the island: a link that comes closer than its own ends do is counted (shown as a warning)
     std::vector<std::vector<V2>> kerb_pl;
@@ -3194,8 +3325,9 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             if (tg.fa && tg.fl) {
                 p.from_spline = tg.fa->sp->id;
                 p.from_sli = tg.fl->sli;
-                p.src_from_spline = tg.fl->src ? tg.fl->src->id : tg.fa->sp->id;
-                p.src_from_sli = tg.fl->src ? tg.fl->src_sli : tg.fl->sli;
+                const LaneDesc* rl = tg.fl->pocket_src >= 0 ? &tg.fa->lanes[static_cast<std::size_t>(tg.fl->pocket_src)] : tg.fl;
+                p.src_from_spline = rl->src ? rl->src->id : tg.fa->sp->id;
+                p.src_from_sli = rl->src ? rl->src_sli : rl->sli;
             }
             if (tg.ta && tg.tl) {
                 p.to_spline = tg.ta->sp->id;
@@ -3223,11 +3355,32 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             const bool ped = ln.typ == 1;
             if ((typ_ped != 0) != ped) continue;
             if (ln.typ >= 2) continue; // trains / trams: not joined here
+            if (!ped && ln.bus && a.mixed_bus) continue; // (an avenue's bus lanes: joined apart, straight on)
+            if (ln.closed) continue;                     // (its space taken by an extra lane in)
             if (incoming ? ln.in : ln.out) v.push_back(&ln);
         }
         std::sort(v.begin(), v.end(), [&](const LaneDesc* x, const LaneDesc* y) {
             return incoming ? (-sigma * x->u > -sigma * y->u) : (sigma * x->u > sigma * y->u);
         });
+        return v;
+    };
+    // an avenue's bus lanes (kerb side first, as lanes_of)
+    auto bus_lanes_of = [&](const Arm& a, bool incoming) {
+        std::vector<const LaneDesc*> v;
+        if (!a.mixed_bus) return v;
+        for (const auto& ln : a.lanes)
+            if (ln.typ == 0 && ln.bus && !ln.closed && (incoming ? ln.in : ln.out)) v.push_back(&ln);
+        std::sort(v.begin(), v.end(), [&](const LaneDesc* x, const LaneDesc* y) {
+            return incoming ? (-sigma * x->u > -sigma * y->u) : (sigma * x->u > sigma * y->u);
+        });
+        return v;
+    };
+    // where a bus lane goes on: the bus lanes out of the road ahead, else its inner lane (the one by the middle)
+    auto bus_targets = [&](const Arm& b) {
+        auto v = bus_lanes_of(b, false);
+        if (!v.empty()) return v;
+        const auto o = lanes_of(b, false, 0);
+        if (!o.empty()) v.push_back(o.back());
         return v;
     };
     // which road a rule belongs to (by spline id), the moves each lane got (shown in the panel)
@@ -3390,6 +3543,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             std::vector<std::pair<int, int>> pairs; // (lane in, lane out), kerb side first
             std::vector<bool> picked;
             std::vector<std::pair<int, int>> extra; // (the links added so every lane out is used)
+            bool bus = false;                       // an avenue's bus lanes: their lanes from bus_lanes_of / bus_targets
         };
         std::vector<LinkPlan> plans;
         for (int ia = 0; ia < n; ++ia) {
@@ -3474,6 +3628,23 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                 else m = psi_kerb <= psi_across ? kMoveKerb : kMoveAcross;
                 m &= possible;
                 if (!m) m = possible;
+                {
+                    const LaneDesc& lnd = *ins[static_cast<std::size_t>(li)];
+                    bool src_of_pocket = false;
+                    for (const auto& q : A.lanes)
+                        src_of_pocket |= q.pocket_src >= 0 && &A.lanes[static_cast<std::size_t>(q.pocket_src)] == &lnd;
+                    if (lnd.pocket_src >= 0) {
+                        const bool busx = A.lanes[static_cast<std::size_t>(lnd.pocket_src)].bus;
+                        const std::uint8_t want = busx ? static_cast<std::uint8_t>(kMoveKerb | kMoveAcross) : kMoveAcross;
+                        m = (possible & want) ? static_cast<std::uint8_t>(possible & want) : static_cast<std::uint8_t>(possible & ~kMoveStraight);
+                        if (!m) m = possible;
+                    } else if (src_of_pocket && (m & ~kMoveAcross)) {
+                        m = static_cast<std::uint8_t>(m & ~kMoveAcross);
+                    }
+                }
+                const bool exit_lane = ins[static_cast<std::size_t>(li)]->pocket_src >= 0;
+                if (A.bus_inner && prm.bus_no_across && !exit_lane && (m & ~kMoveAcross)) m = static_cast<std::uint8_t>(m & ~kMoveAcross);
+                else if (A.bus_inner && prm.bus_no_across && !exit_lane && (possible & ~kMoveAcross)) m = static_cast<std::uint8_t>(possible & ~kMoveAcross);
                 if (rule && static_cast<std::size_t>(li) < rule->moves.size() && rule->moves[static_cast<std::size_t>(li)] != 0) {
                     const std::uint8_t rm = rule->moves[static_cast<std::size_t>(li)];
                     const std::uint8_t u = rm & possible;
@@ -3606,12 +3777,55 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                 best->extra.emplace_back(best_li, o);
             }
         }
+        // the bus lanes: straight on into the road ahead (the straightest), lane by lane in order
+        for (int ia = 0; ia < n; ++ia) {
+            const Arm& A = arms[static_cast<std::size_t>(ia)];
+            const auto bins = bus_lanes_of(A, true);
+            if (bins.empty()) continue;
+            int best = -1;
+            float bs = 0.7f;
+            for (int ib = 0; ib < n; ++ib) {
+                if (ib == ia || twin(ia, ib)) continue;
+                const float s = -dot(A.d, arms[static_cast<std::size_t>(ib)].d);
+                if (s > bs && !bus_targets(arms[static_cast<std::size_t>(ib)]).empty()) {
+                    bs = s;
+                    best = ib;
+                }
+            }
+            const bool ahead = best >= 0; // (the metrobus going on, even round a bend: its straight on)
+            if (best < 0) {
+                // (no road straight ahead - the metrobus ends here: on into the straightest road there is, so the
+                // buses are not left at a dead end)
+                bs = -0.3f;
+                for (int ib = 0; ib < n; ++ib) {
+                    if (ib == ia || twin(ia, ib)) continue;
+                    const float s = -dot(A.d, arms[static_cast<std::size_t>(ib)].d);
+                    if (s > bs && !bus_targets(arms[static_cast<std::size_t>(ib)]).empty()) {
+                        bs = s;
+                        best = ib;
+                    }
+                }
+            }
+            if (best < 0) continue;
+            const int nout = static_cast<int>(bus_targets(arms[static_cast<std::size_t>(best)]).size());
+            const int nin = static_cast<int>(bins.size());
+            std::vector<std::pair<int, int>> pairs;
+            for (int k = 0; k < nin; ++k) pairs.emplace_back(k, (std::min)(nout - 1, k * nout / nin));
+            {
+                // (its kind of move: straight on, else the turn it is)
+                const Arm& B = arms[static_cast<std::size_t>(best)];
+                const V2 approach = A.d * -1.f;
+                const float psi = std::atan2(cross(approach, B.d), dot(approach, B.d));
+                const int cat = ahead || std::fabs(psi) <= 0.6f ? 0 : (dot(B.d, A.r * -sigma) > 0.f ? 1 : 2);
+                plans.push_back({ia, best, cat, std::move(pairs), std::vector<bool>(static_cast<std::size_t>(nin), false), {}, true});
+            }
+        }
         for (const auto& pl : plans) {
             const int ia = pl.ia;
             const Arm& A = arms[static_cast<std::size_t>(ia)];
             const Arm& B = arms[static_cast<std::size_t>(pl.b)];
-            const auto ins = lanes_of(A, true, 0);
-            const auto outs = lanes_of(B, false, 0);
+            const auto ins = pl.bus ? bus_lanes_of(A, true) : lanes_of(A, true, 0);
+            const auto outs = pl.bus ? bus_targets(B) : lanes_of(B, false, 0);
             const auto& picked_lane = pl.picked;
             struct {
                 int b, cat;
@@ -3734,6 +3948,17 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                     for (auto& p : ps) {
                         p.width = w;
                         p.typ = li_d.typ;
+                    }
+                    if (li_d.pocket_src >= 0 && !ps.empty()) {
+                        // (out of the lane it leaves at the mouth, over into its own place)
+                        const LaneDesc& s0 = A.lanes[static_cast<std::size_t>(li_d.pocket_src)];
+                        const Pose a0 = lane_pose(A, s0, true);
+                        auto taper = biarc(a0, a, li_d.typ, w, 0);
+                        for (auto& q : taper) {
+                            q.width = w;
+                            q.typ = li_d.typ;
+                        }
+                        if (!taper.empty()) ps.insert(ps.begin(), taper.begin(), taper.end());
                     }
                     LinkTag tg;
                     tg.fa = &A;
@@ -4762,8 +4987,17 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
     }
     // --- bike lanes: every link of a lane marked as one gets a green band, white dashes along its edges ---
     {
+        auto is_bus_lane = [&](std::int32_t sid, int sli) {
+            if (!prm.bus_paint) return false;
+            for (const auto& a : arms)
+                if (a.sp->id == sid)
+                    for (const auto& ln : a.lanes)
+                        if (ln.sli == sli && ln.bus) return true;
+            return false;
+        };
         auto is_bike = [&](std::int32_t sid, int sli) {
             if (const auto* ao = arm_opt(sid); ao && (ao->kind == 1 || ao->kind == 2)) return true; // (a bike / bus way: all its lanes)
+            if (is_bus_lane(sid, sli)) return true;
             for (const auto& o : prm.lane_opts)
                 if (o.spline_id == sid && o.sli_path == sli && o.bike) return true;
             return false;
@@ -4818,7 +5052,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             // (a bus way's links: red, the full lane)
             const auto* ao_f = arm_opt(p0.from_spline);
             const auto* ao_t = arm_opt(p0.to_spline);
-            const bool bus = (ao_f && ao_f->kind == 2) || (ao_t && ao_t->kind == 2);
+            const bool bus = (ao_f && ao_f->kind == 2) || (ao_t && ao_t->kind == 2) || is_bus_lane(p0.from_spline, p0.from_sli);
             const int mg_link = bus ? gen_mat("bikered") : mg;
             const float hw = bus ? 0.5f * w - 0.2f : (std::min)(0.5f * w - 0.1f, 0.9f);
             // in runs between the zebras (the green stops at a crossing: the walkers' stripes run through)
@@ -5324,9 +5558,12 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             const auto ins = lanes_of(A, true, 0);
             const auto& mv = arm_moves[static_cast<std::size_t>(ia)];
             for (std::size_t li = 0; li < ins.size() && li < mv.size(); ++li) {
-                const std::uint8_t m = mv[li];
-                if (!(m & (kMoveKerb | kMoveStraight | kMoveAcross)) || (m & kMoveNone)) continue;
+                std::uint8_t m = mv[li];
                 const LaneDesc& ln = *ins[li];
+                if (ln.pocket_src >= 0) continue; // (on the road it is still the lane it leaves: that one's arrow)
+                for (std::size_t pj = 0; pj < ins.size() && pj < mv.size(); ++pj)
+                    if (ins[pj]->pocket_src >= 0 && &A.lanes[static_cast<std::size_t>(ins[pj]->pocket_src)] == &ln) m |= mv[pj];
+                if (!(m & (kMoveKerb | kMoveStraight | kMoveAcross)) || (m & kMoveNone)) continue;
                 // local frame: x right of the way it drives, y on towards the junction; tail at y 0, 5 m long,
                 // the tip 3 m short of the mouth
                 constexpr float kTip = 3.f, kLen = 5.f;
@@ -5649,6 +5886,8 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             li.lateral = ln.lat_raw;
             li.width = ln.width;
             li.typ = ln.typ;
+            li.bus = ln.bus;
+            li.closed = ln.closed;
             li.in = ln.in;
             li.out = ln.out;
             ai.lanes.push_back(li);

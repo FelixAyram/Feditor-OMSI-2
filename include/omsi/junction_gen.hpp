@@ -40,6 +40,7 @@ struct JunctionLaneOpt {
     float speed_kmh = 0.f;  // 0: no speed limit rule
     int flow = 0;           // 0 as the .sli says, 1 only into the junction, 2 only out of it, 3 both ways, 4 not joined
     bool bike = false;      // a bike lane: its links get a green band with white dashed edges over the junction
+    bool bus = false;       // a bus lane (metrobus): straight on only, no car joins it (also read from the map's rules)
 };
 // A road's cross-section as the user corrects it where the automatic reading got it wrong (a sidewalk far from
 // the road behind a green strip, a painted median read as a raised one, a bus or bike way...). Widths in metres
@@ -52,6 +53,9 @@ struct JunctionArmOpt {
     float road_l = 0.f, road_r = 0.f; // the carriageway's edges (kerb lines)
     float side_l = 0.f, side_r = 0.f; // the sidewalks' outer edges
     float zebra_dep = 0.f;  // its zebra's centre this far in from the mouth (m); 0 automatic, < 0 none on this road
+    int pocket = 0;         // an extra lane in at the mouth: 0 none, 1 a turn pocket (2 + 2 -> 1 out + 3 in: the lane by the
+                            // middle splits, one goes on, one only turns across), 2 a metrobus exit (1 + 1 -> 1 + 2: buses
+                            // turning off it leave the bus lane there); the lane out it takes the place of gets no links
 };
 // The lanes an incoming lane is joined to on one road (picked by hand in the panel): replaces the automatic
 // choice for that lane and that road (e.g. a right turn into only the kerb lane of a two-lane street).
@@ -135,6 +139,8 @@ struct JunctionParams {
     bool trees = false;         // trees on the roundabout's island, the medians, the big islands and the wide sidewalks
     bool lamps = false;         // street lamps round the corners / the roundabout   // dashed guide lines along the outside of each turn across the middle
     bool splitters = true;      // roundabout: an island between each road's way in and way out where there is room
+    bool bus_no_across = true;  // an avenue with its bus lanes in the middle (a metrobus): no car turns across them
+    bool bus_paint = false;     // the bus lanes' links painted red over the junction
     bool zebra_islands = false; // crossing: a road's zebra moved in to run over the islands beside it (walkers wait
                                 // in their gaps) where only that road's own traffic crosses there
 };
@@ -170,6 +176,8 @@ struct JunctionLaneInfo {
     float lateral = 0.f;  // .sli lateral (m)
     float width = 0.f;    // .sli width
     int typ = 0;          // 0 car, 1 pedestrian, 2+ rail
+    bool bus = false;     // a bus lane (cars kept off it: the map's rule / the panel)
+    bool closed = false;  // a lane out whose place an extra lane in takes at the mouth: no links into it here
     bool in = false, out = false; // toward / away from the junction
 };
 

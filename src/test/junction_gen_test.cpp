@@ -477,6 +477,7 @@ int extra_checks(const editor::JunctionResult& r, const editor::JunctionParams& 
                                 a.spline_id, ln.sli);
                     continue;
                 }
+                if (!reached && reachable && ln.closed) continue; // (its place taken by an extra lane in: no links by design)
                 if (!reached && reachable) {
                     ++unused_out;
                     std::printf("  lane out never reached: road %d path %d\n", a.spline_id, ln.sli);
@@ -661,6 +662,33 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
             std::printf("  BAD path %zu typ %d start(%.2f,%.2f,%.2f)%s end(%.2f,%.2f,%.2f)%s%s R %.2f L %.2f\n", i, p.typ, sx, sy, sz,
                         ok_s ? "" : " [loose]", e.x, e.y, e.z, ok_e ? "" : " [loose]", same_arm ? " SAME ARM" : "", p.radius,
                         p.length);
+        }
+    }
+    {
+        // a metrobus: no car joins a bus lane, the bus lanes only go straight on
+        std::map<std::pair<std::int32_t, int>, bool> bus_of;
+        int nbus_lanes = 0;
+        for (const auto& a : r.arms)
+            for (const auto& l : a.lanes) {
+                bus_of[{a.spline_id, l.sli}] = l.bus;
+                nbus_lanes += l.bus ? 1 : 0;
+            }
+        if (nbus_lanes > 0) {
+            int links = 0, cars_in = 0, turning = 0;
+            for (const auto& p : r.paths) {
+                if (p.typ != 0 || !p.first) continue;
+                const bool fb = bus_of[{p.from_spline, p.from_sli}], tb = bus_of[{p.to_spline, p.to_sli}];
+                if (fb) ++links;
+                if (!fb && tb) ++cars_in;
+                if (fb && tb && p.move != 0) {
+                    ++turning; // (metrobus to metrobus: straight on; a metrobus ending may turn)
+                    std::printf("    bus turn: %d/%d -> %d/%d move %d\n", p.from_spline, p.from_sli, p.to_spline, p.to_sli, p.move);
+                }
+            }
+            const bool ok = cars_in == 0 && turning == 0;
+            std::printf("  metrobus: %d bus lanes, bus links %d, cars into it %d, buses turning %d  %s\n", nbus_lanes, links, cars_in, turning,
+                        ok ? "OK" : "BAD");
+            if (!ok) ++bad;
         }
     }
     std::printf("  off-road car links %d%s\n", r.off_road_paths, r.off_road_paths && g_slope_checks ? "  BAD" : "");
@@ -1417,7 +1445,7 @@ int scenarios_photos(const std::filesystem::path& root, const std::filesystem::p
         std::vector<float> ang;
         std::vector<int> w; // 0 narrow, 1 mid, 2 wide
         float extra;        // metres further out than the roads need (far apart)
-        int setup;          // 0 slip + raised islands, 1 + bike, 2 + raised zebras + box + lights, 3 painted
+        int setup;          // 0 slip + raised islands, 1 + bike, 2 + raised zebras + box + lights, 3 painted, 4 turn pockets
     };
     const std::vector<Photo> ph = {
         {"x4mid_slip", {0.f, 90.f, 180.f, 270.f}, {1, 1, 1, 1}, 14.f, 0},
@@ -1428,6 +1456,7 @@ int scenarios_photos(const std::filesystem::path& root, const std::filesystem::p
         {"skew_slip", {8.f, 84.f, 188.f, 262.f}, {2, 1, 2, 1}, 12.f, 0},
         {"y3_slip", {0.f, 120.f, 240.f}, {2, 2, 2}, 10.f, 3},
         {"mix_bike", {0.f, 90.f, 180.f, 270.f}, {2, 1, 2, 1}, 12.f, 1},
+        {"x4wide_pocket", {0.f, 90.f, 180.f, 270.f}, {2, 2, 2, 2}, 16.f, 4},
     };
     const float half_w[3] = {5.25f, 7.75f, 10.f};
     int fails = 0, idx = 0;
@@ -1475,6 +1504,12 @@ int scenarios_photos(const std::filesystem::path& root, const std::filesystem::p
                 sps.push_back(road(sli, dx * (d + len), dy * (d + len), h, len, false, id));
             }
         }
+        if (P.setup == 4)
+            for (const auto& sp : sps) { // (an extra lane to turn across on every road: 2 + 2 -> 1 out + 3 in)
+                editor::JunctionArmOpt o{sp.id};
+                o.pocket = 1;
+                prm.arm_opts.push_back(o);
+            }
         if (P.setup == 1)
             for (const auto& sp : sps)
                 for (int k = 0; k < 4; ++k) {
@@ -1853,6 +1888,18 @@ int signal_cases(const std::filesystem::path& root, const std::filesystem::path&
             }
             sps.swap(keep);
         }
+        if (const char* flt = std::getenv("JSIGFILTER")) {
+            // (only the junctions of one road: a spline of it among the roads, by its .sli's name)
+            std::string want = flt;
+            for (auto& c : want) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            bool has = false;
+            for (const auto& s : sps) {
+                std::string nm = s.sli_path.filename().string();
+                for (auto& c : nm) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                has |= nm.find(want) != std::string::npos;
+            }
+            if (!has) continue;
+        }
         if (sps.size() < 3) continue;
         {
             // at least three ways out (a light at a zebra halfway along a straight road: no junction)
@@ -1906,6 +1953,13 @@ int signal_cases(const std::filesystem::path& root, const std::filesystem::path&
         prm.yellow_kerbs = true;
         prm.zebra_islands = true;
         prm.signals.enabled = true;
+        prm.bus_paint = true;
+        if (const char* pk = std::getenv("JPOCKET")) // (an extra lane in on every road: 1 turn pockets, 2 metrobus exits)
+            for (const auto& s : sps) {
+                editor::JunctionArmOpt o{s.id};
+                o.pocket = std::atoi(pk);
+                prm.arm_opts.push_back(o);
+            }
         const int f = check(base.c_str(), sps, root, prm, out);
         fails += f;
         if (f) failed.push_back(base);
@@ -2059,6 +2113,23 @@ int map_cases(const std::filesystem::path& root, const std::filesystem::path& ou
             ++idx;
             std::vector<map::SplineInst> sps;
             for (const auto si : touched) sps.push_back(pool[si]);
+            if (const char* flt = std::getenv("JSIGFILTER")) {
+                // (only the crossings of one road: a spline of it among the ones touched, by its .sli's name)
+                std::string want = flt;
+                for (auto& c : want) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                std::string ost = stem;
+                for (auto& c : ost) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                bool has = ost.find(want) != std::string::npos; // (the crossing object's own name)
+                for (const auto& s : sps) {
+                    std::string nm = s.sli_path.filename().string();
+                    for (auto& c : nm) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    has |= nm.find(want) != std::string::npos;
+                }
+                if (!has) {
+                    --idx; // (not one of them: does not count)
+                    continue;
+                }
+            }
             std::string base = "m" + std::string(idx < 10 ? "0" : "") + std::to_string(idx) + "_" + stem;
             for (auto& c : base)
                 if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_') c = '_';
@@ -2075,6 +2146,13 @@ int map_cases(const std::filesystem::path& root, const std::filesystem::path& ou
             prm.edge_lines = true;
             prm.yellow_kerbs = true;
             prm.zebra_islands = true;
+            prm.bus_paint = true;
+            if (const char* pk = std::getenv("JPOCKET"))
+                for (const auto& s : sps) {
+                    editor::JunctionArmOpt o{s.id};
+                    o.pocket = std::atoi(pk);
+                    prm.arm_opts.push_back(o);
+                }
             // a roundabout of the map (by its object's name): made as one
             std::string low = stem;
             for (auto& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));

@@ -1594,6 +1594,11 @@
                 if (ImGui::Checkbox(i18n::tr_lit("Ciclovía (franja verde)"), &cur.bike)) edit = commit = true;
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", i18n::tr_lit("Carril de bicis: sus uniones por el cruce llevan una franja verde con bordes blancos discontinuos."));
+                ImGui::SameLine();
+                if (ImGui::Checkbox(i18n::tr_lit("Metrobús / solo colectivos"), &cur.bus)) edit = commit = true;
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", i18n::tr_lit("Carril exclusivo de colectivos: sigue derecho al metrobús de enfrente, ningún auto entra ni sale de él. "
+                                                         "Se detecta solo si la calle tiene la regla trafficdensity 0 para los autos."));
                 // what the road itself says for this lane (copied in Auto)
                 for (const auto& s : edit_splines) {
                     if (s.id != sa->spline_id) continue;
@@ -2086,6 +2091,7 @@
             p.edge_lines = true;
             p.splitters = true;
             p.zebra_islands = p.kind == 0;
+            p.bus_paint = true;
             marks_changed = true;
         }
         tip(i18n::tr_lit("Cruce europeo completo: cebras elevadas, desvíos con isleta, placetas, flechas, líneas de carril y de borde, "
@@ -2186,6 +2192,11 @@
             }
             marks_changed |= ImGui::Checkbox(i18n::tr_lit("Ciclovía roja"), &p.bike_red);
             tip(i18n::tr_lit("Las ciclovías pintadas de rojo en vez de verde."));
+            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Metrobús pintado"), &p.bus_paint);
+            tip(i18n::tr_lit("Los carriles exclusivos de colectivos pintados de rojo a través del cruce."));
+            ImGui::SameLine();
+            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Sin giro cruzando el metrobús"), &p.bus_no_across);
+            tip(i18n::tr_lit("En una avenida con metrobús en el medio, los autos no doblan cruzándolo (como en Juan B. Justo o 9 de Julio)."));
             ImGui::TextDisabled("%s", i18n::tr_lit("Ciclovía de un carril: en \"Carriles y vehículos...\". Calle entera (ciclovía, metrobús): en \"Corregir el perfil de cada calle\"."));
         }
         ImGui::SeparatorText(i18n::tr_lit("6 · Forma y altura"));
@@ -2459,10 +2470,23 @@
                             ImGui::TextDisabled(i18n::tr_lit("(ahora a %.1f m)"), a.zebra_dep);
                         }
                     }
+                    {
+                        // an extra lane in at the mouth: a turn pocket (2 + 2 -> 1 + 3), a metrobus exit (1 + 1 -> 1 + 2)
+                        const char* pks[3] = {i18n::tr_lit("Sin carril extra"), i18n::tr_lit("Carril extra para doblar (2+2 → 1+3)"),
+                                              i18n::tr_lit("Salida del metrobús (1+1 → 1+2)")};
+                        ImGui::SetNextItemWidth(230.f);
+                        ImGui::Combo(i18n::tr_lit("Carril extra##apk"), &cur.pocket, pks, 3);
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip("%s", i18n::tr_lit("Al entrar al cruce, el carril del medio se abre en dos: uno sigue y el otro solo dobla "
+                                                                 "cruzando, ocupando el lugar del carril de salida de al lado (que no recibe tránsito acá). "
+                                                                 "En el metrobús, el carril de colectivos se abre en el metrobús que sigue y una salida "
+                                                                 "para los colectivos que doblan."));
+                    }
                     if (ImGui::SmallButton(i18n::tr_lit("Automático##arst"))) cur = editor::JunctionArmOpt{a.spline_id};
                     const bool changed = cur.kind != before.kind || cur.median != before.median || cur.med_l != before.med_l ||
                                          cur.med_r != before.med_r || cur.road_l != before.road_l || cur.road_r != before.road_r ||
-                                         cur.side_l != before.side_l || cur.side_r != before.side_r || cur.zebra_dep != before.zebra_dep;
+                                         cur.side_l != before.side_l || cur.side_r != before.side_r || cur.zebra_dep != before.zebra_dep ||
+                                         cur.pocket != before.pocket;
                     if (changed) {
                         if (it != ops.end()) *it = cur;
                         else ops.push_back(cur);
