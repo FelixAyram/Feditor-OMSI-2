@@ -1981,6 +1981,7 @@
                         continue;
                     }
                     if (df < dn + 8.f) continue; // (a piece inside the junction: one of its turns)
+                    if (dn < 5.f && !drawn) continue;  // (a lane spline starting in the middle: one of its own lanes)
                     found.push_back(&s);
                 }
                 // (a road made of short splines end to end: only the piece at the junction)

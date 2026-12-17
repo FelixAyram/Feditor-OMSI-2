@@ -1179,6 +1179,11 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                         e.lat_raw = e.u * B0.k;
                         const float zend = spline::evaluate_spline(*M.sp, M.along, ln.lat_raw, ln.h).z;
                         e.h = zend - spline::evaluate_spline(*B0.sp, B0.along_at(e.u), e.lat_raw, 0.f).z;
+                        // (a lane already there - the same road drawn twice, a lane spline over a road's own lane: once)
+                        auto same = [&](const LaneDesc& q) {
+                            return q.typ == e.typ && q.in == e.in && q.out == e.out && std::fabs(q.u - e.u) < 0.5f * (std::min)(q.width, e.width);
+                        };
+                        if (std::any_of(B0.lanes.begin(), B0.lanes.end(), same) || std::any_of(extra.begin(), extra.end(), same)) continue;
                         extra.push_back(e);
                     }
                     ++key;

@@ -1822,6 +1822,8 @@ int signal_cases(const std::filesystem::path& root, const std::filesystem::path&
                 }
             }
             if (dn > R) continue;
+            // (a lane spline without a mesh starting in the middle of the junction: one of its own lanes, no road)
+            if (dn < 5.f && (def->profiles.empty() || def->only_editor)) continue;
             if (df < dn + 8.f) continue; // (a piece inside the junction: a turn of its own)
             const bool cars = std::any_of(def->paths.begin(), def->paths.end(), [](const spline::SliPath& pa) { return pa.typ == 0; });
             const bool drawn = !def->profiles.empty() && !def->only_editor;
