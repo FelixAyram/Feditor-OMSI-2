@@ -47,3 +47,8 @@ try {
     }
 } finally { $za.Dispose(); $fs.Dispose() }
 Write-Host "Release package: $zip"
+# no pile of old packages: the staging folder goes, and of dist's zips only the newest two stay (the older ones are
+# on their GitHub releases)
+Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+Get-ChildItem dist -Filter "Feditor-*.zip" | Sort-Object LastWriteTime -Descending | Select-Object -Skip 2 |
+    ForEach-Object { Remove-Item $_.FullName -Force; Write-Host "removed old package $($_.Name)" }

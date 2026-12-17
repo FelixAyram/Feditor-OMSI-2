@@ -51,6 +51,7 @@ struct JunctionArmOpt {
     float med_l = 0.f, med_r = 0.f;
     float road_l = 0.f, road_r = 0.f; // the carriageway's edges (kerb lines)
     float side_l = 0.f, side_r = 0.f; // the sidewalks' outer edges
+    float zebra_dep = 0.f;  // its zebra's centre this far in from the mouth (m); 0 automatic, < 0 none on this road
 };
 // The lanes an incoming lane is joined to on one road (picked by hand in the panel): replaces the automatic
 // choice for that lane and that road (e.g. a right turn into only the kerb lane of a two-lane street).
@@ -126,12 +127,16 @@ struct JunctionParams {
     bool island_frames = false; // a white frame painted round each raised island
     bool grass = false;         // grass on the medians and the roundabout's island
     bool edge_lines = false;    // a white line along the kerbs round the corners
+    bool edge_yellow = false;   // the edge lines / corner zigzags yellow (no stopping there), else white
+    bool corner_zigzag = false; // a zigzag along the kerbs round the corners (no stopping / parking), instead of the edge line
     bool bike_red = false;      // bike lanes red (else green)
     bool turn_guides = false;
     bool guides_yellow = false; // the turn guides yellow (else white)
     bool trees = false;         // trees on the roundabout's island, the medians, the big islands and the wide sidewalks
     bool lamps = false;         // street lamps round the corners / the roundabout   // dashed guide lines along the outside of each turn across the middle
     bool splitters = true;      // roundabout: an island between each road's way in and way out where there is room
+    bool zebra_islands = false; // crossing: a road's zebra moved in to run over the islands beside it (walkers wait
+                                // in their gaps) where only that road's own traffic crosses there
 };
 
 struct JunctionPath {
@@ -147,6 +152,10 @@ struct JunctionPath {
     // the lanes it joins (spline id + .sli path index); 0 / -1 where it is no road's lane (round the ring)
     std::int32_t from_spline = 0, to_spline = 0;
     int from_sli = -1, to_sli = -1;
+    // the same lanes as they lie on the map: a road made of several splines (a lane spline each) keys its lanes by
+    // its first spline (from_spline / from_sli >= 1000), these name the lane's own spline and .sli path
+    std::int32_t src_from_spline = 0, src_to_spline = 0;
+    int src_from_sli = -1, src_to_sli = -1;
     int from_arm = -1;     // index into JunctionResult::arms
     int move = -1;         // crossing car link: 0 straight, 1 kerb-side turn, 2 across
     bool first = false;    // the first piece of a link (where a vehicle stops at a red light)
@@ -155,7 +164,9 @@ struct JunctionPath {
 };
 
 struct JunctionLaneInfo {
-    int sli = -1;         // path index in the .sli
+    int sli = -1;         // path index in the .sli (a lane of another spline of the same road: a key >= 1000)
+    std::int32_t spline_id = 0; // the spline the lane is on (the road's own, or one of its lane splines)
+    int src_sli = -1;     // its path index in that spline's .sli
     float lateral = 0.f;  // .sli lateral (m)
     float width = 0.f;    // .sli width
     int typ = 0;          // 0 car, 1 pedestrian, 2+ rail
@@ -185,6 +196,11 @@ struct JunctionProp {
     float x = 0.f, y = 0.f, z = 0.f; // world (z: the ground it stands on)
     float heading_deg = 0.f;         // clockwise from +y (a lamp faces the road)
 };
+// An island of the result (world x / y round it): raised, or painted hatching.
+struct JunctionIsland {
+    std::vector<float> x, y;
+    bool raised = false;
+};
 struct JunctionPole {
     int kind = 0;            // 0 road, 1 turn arrow, 2 pedestrians
     int light = 0;
@@ -211,6 +227,7 @@ struct JunctionCornerInfo {
 
 struct JunctionArmInfo {
     std::int32_t spline_id = 0;
+    std::vector<std::int32_t> member_ids; // the splines that make this one road (spline_id first)
     std::string sli_name;
     float road_width = 0.f;
     float sidewalk_left = 0.f, sidewalk_right = 0.f;
@@ -224,6 +241,7 @@ struct JunctionArmInfo {
     bool median = false;         // an avenue's median between its carriageways (u range, its top's height)
     float med_l = 0.f, med_r = 0.f, med_z = 0.f;
     float in_side = -1.f;        // the side (sign of u) incoming traffic keeps to
+    float zebra_dep = 0.f;       // its zebra's centre this far in from the mouth (m); 0: no zebra
     float side_l = 0.f, side_r = 0.f; // the sidewalks' outer edges (u), as read / corrected
     // crossing: every link from one of this road's lanes in (the panel's per lane "where to" window)
     struct Link {
@@ -263,6 +281,7 @@ struct JunctionResult {
     std::vector<JunctionCornerInfo> corners; // crossing: between road i and i+1
     JunctionSignalPlan signals;              // stages empty: no traffic lights
     std::vector<JunctionProp> props;         // trees / lamps to put on the map with it
+    std::vector<JunctionIsland> islands;     // the islands laid on the plate
 };
 
 // The stages / lights of a result's crossing as the params ask (build_junction calls it; the panel again when

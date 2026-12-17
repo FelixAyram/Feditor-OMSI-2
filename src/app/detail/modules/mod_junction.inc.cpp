@@ -11,6 +11,7 @@
         std::vector<std::int32_t> added_ids;  // picked one by one ("Agregar la seleccionada", e.g. from the list)
         std::int32_t preview_obj = 0;
         std::filesystem::path preview_dir;
+        std::vector<std::filesystem::path> stale_dirs; // earlier previews' folders still mapped when they went: retried
         editor::JunctionResult last{};
         bool have = false;
         char name[64] = "f4_cruce";
@@ -35,6 +36,12 @@
         int lanes_sel_sli = -1;
         // view
         bool hide_model = false, show_width = false, gizmos = true;
+        // the lane splines lying on the roads picked (invisible / [onlyeditor] ones) taken in too: one road each
+        bool auto_lanes = true;
+        int auto_lanes_added = 0;
+        // a slider moved: the preview made again while it is dragged (at most every 0.3 s) and when it is let go
+        bool live_dirty = false;
+        double live_last = 0.0;
         int giz_active = -1;
         float giz_val = 0.f, giz_x = 0.f, giz_y = 0.f, giz_z = 0.f;
         int pole_menu = -1; // the pole whose kind menu is open under its handle
@@ -70,14 +77,106 @@
             const auto now = std::filesystem::file_time_type::clock::now();
             for (const auto& de : std::filesystem::directory_iterator(prev_root, ec)) {
                 const auto t = std::filesystem::last_write_time(de.path(), ec);
-                if (!ec && now - t > std::chrono::hours(6)) std::filesystem::remove_all(de.path(), ec);
+                if (!ec && now - t > std::chrono::hours(1)) std::filesystem::remove_all(de.path(), ec);
             }
         }
     }
 
+    // a road the junction can take: one with paths (drawn or invisible / [onlyeditor]), or a drawn road whose lanes
+    // are other splines laid over it
     auto junc_sli_has_paths = [](const std::filesystem::path& p) {
         const auto def = spline::load_sli_shared(p);
-        return def && !def->paths.empty();
+        return def && (!def->paths.empty() || !def->profiles.empty());
+    };
+    // The splines of the map that make one road with a picked one: a spline with paths (an invisible /
+    // [onlyeditor] lane spline, a road's other half) ending at a picked road's end at the junction, the same way,
+    // lying across it. The generator joins them into that road (its lanes from each spline).
+    auto junc_lane_splines = [&](std::vector<map::SplineInst>& pack) {
+        if (pack.size() < 2) return 0;
+        auto end_at = [](const map::SplineInst& s, bool start) { return spline::evaluate_spline(s, start ? 0.f : s.length); };
+        float cx = 0.f, cy = 0.f;
+        for (const auto& s : pack) {
+            const auto a = end_at(s, true), b = end_at(s, false);
+            cx += a.x + b.x;
+            cy += a.y + b.y;
+        }
+        cx /= 2.f * static_cast<float>(pack.size());
+        cy /= 2.f * static_cast<float>(pack.size());
+        for (int it = 0; it < 4; ++it) {
+            float ax = 0.f, ay = 0.f;
+            for (const auto& s : pack) {
+                const auto a = end_at(s, true), b = end_at(s, false);
+                const bool st = std::hypot(a.x - cx, a.y - cy) <= std::hypot(b.x - cx, b.y - cy);
+                ax += st ? a.x : b.x;
+                ay += st ? a.y : b.y;
+            }
+            cx = ax / static_cast<float>(pack.size());
+            cy = ay / static_cast<float>(pack.size());
+        }
+        struct RoadEnd {
+            float x, y, dx, dy, lo, hi;
+        };
+        std::vector<RoadEnd> ends;
+        auto road_end = [&](const map::SplineInst& s, bool st, RoadEnd& o) {
+            const auto def = spline::load_sli_shared(s.sli_path);
+            if (!def) return false;
+            const auto e = end_at(s, st);
+            const float sg = st ? 1.f : -1.f;
+            o.x = e.x;
+            o.y = e.y;
+            o.dx = std::sin(e.heading_rad) * sg;
+            o.dy = std::cos(e.heading_rad) * sg;
+            // across (right of the way out), from the .sli's paths and profiles
+            const float k = sg * (s.mirror ? -1.f : 1.f);
+            float lo = 1e9f, hi = -1e9f;
+            for (const auto& pa : def->paths) {
+                const float w = (pa.width > 0.1f ? pa.width : 3.f) * 0.5f;
+                lo = (std::min)(lo, (std::min)((pa.lateral - w) * k, (pa.lateral + w) * k));
+                hi = (std::max)(hi, (std::max)((pa.lateral - w) * k, (pa.lateral + w) * k));
+            }
+            for (const auto& pr : def->profiles)
+                for (const auto& pp : pr) {
+                    lo = (std::min)(lo, pp.x * k);
+                    hi = (std::max)(hi, pp.x * k);
+                }
+            o.lo = lo;
+            o.hi = hi;
+            return lo < hi;
+        };
+        for (const auto& s : pack) {
+            const auto a = end_at(s, true), b = end_at(s, false);
+            RoadEnd o{};
+            if (road_end(s, std::hypot(a.x - cx, a.y - cy) <= std::hypot(b.x - cx, b.y - cy), o)) ends.push_back(o);
+        }
+        int added = 0;
+        for (const auto& s : edit_splines) {
+            if (s.length < 0.05f) continue;
+            if (std::any_of(pack.begin(), pack.end(), [&](const map::SplineInst& q) { return q.id == s.id; })) continue;
+            const auto e0 = end_at(s, true), e1 = end_at(s, false);
+            const bool st = std::hypot(e0.x - cx, e0.y - cy) <= std::hypot(e1.x - cx, e1.y - cy);
+            const auto& e = st ? e0 : e1;
+            if (std::hypot(e.x - cx, e.y - cy) > 120.f) continue;
+            bool on = false;
+            for (const auto& R : ends) {
+                const float ox = e.x - R.x, oy = e.y - R.y;
+                if (std::hypot(ox, oy) > 30.f) continue;
+                const float sg = st ? 1.f : -1.f;
+                const float dx = std::sin(e.heading_rad) * sg, dy = std::cos(e.heading_rad) * sg;
+                if (dx * R.dx + dy * R.dy < 0.966f) continue;
+                if (std::fabs(ox * R.dx + oy * R.dy) > 8.f) continue;
+                const float u = ox * R.dy - oy * R.dx; // (right of the way out)
+                if (u < R.lo - 0.3f || u > R.hi + 0.3f) continue;
+                on = true;
+                break;
+            }
+            if (!on) continue;
+            const auto def = spline::load_sli_shared(s.sli_path);
+            if (!def || def->paths.empty()) continue;
+            if (std::none_of(def->paths.begin(), def->paths.end(), [](const spline::SliPath& pa) { return pa.typ != 1; })) continue;
+            pack.push_back(s);
+            ++added;
+        }
+        return added;
     };
     // the splines picked now: the group selection (Ctrl+click) plus the selected one
     auto junc_picked_ids = [&]() {
@@ -154,8 +253,17 @@
         }
         if (!junc.preview_dir.empty()) {
             std::error_code ec;
-            std::filesystem::remove_all(junc.preview_dir, ec); // (a mapped file may stay until the next start)
+            std::filesystem::remove_all(junc.preview_dir, ec); // (a mapped file may stay: retried with the next preview)
+            if (std::filesystem::exists(junc.preview_dir, ec)) junc.stale_dirs.push_back(junc.preview_dir);
             junc.preview_dir.clear();
+        }
+        // (the folders of earlier previews whose files were still in use then: gone by now - no pile of old
+        // previews while a slider regenerates it over and over)
+        for (auto it = junc.stale_dirs.begin(); it != junc.stale_dirs.end();) {
+            std::error_code ec;
+            std::filesystem::remove_all(*it, ec);
+            if (!std::filesystem::exists(*it, ec)) it = junc.stale_dirs.erase(it);
+            else ++it;
         }
     };
     // the map's AI groups, in the order the .map's trafficdensity rules count them
@@ -227,8 +335,9 @@
                 } else {
                     out.push_back({pi, false, "trafficdensity", 0.f, o->group});
                 }
-            } else if (road_rules(p.from_spline, p.from_sli, pi) == 0) {
-                road_rules(p.to_spline, p.to_sli, pi);
+            } else if (road_rules(p.src_from_spline ? p.src_from_spline : p.from_spline,
+                                  p.src_from_spline ? p.src_from_sli : p.from_sli, pi) == 0) {
+                road_rules(p.src_to_spline ? p.src_to_spline : p.to_spline, p.src_to_spline ? p.src_to_sli : p.to_sli, pi);
             }
             if (o && o->speed_kmh > 0.5f) {
                 out.erase(std::remove_if(out.begin() + static_cast<std::ptrdiff_t>(before), out.end(),
@@ -520,6 +629,7 @@
                     pack.push_back(s);
                     break;
                 }
+        junc.auto_lanes_added = junc.auto_lanes ? junc_lane_splines(pack) : 0;
         if (update) {
         } else if (regen) {
             ++junc.prm.variant;
@@ -1821,11 +1931,87 @@
             ImGui::BeginDisabled(junc.added_ids.empty());
             if (ImGui::SmallButton(i18n::tr_lit("Vaciar lista"))) junc.added_ids.clear();
             ImGui::EndDisabled();
+            // every road reaching a traffic light / a crossing object picked on the map (maps whose crossings are
+            // invisible lane splines and drawn roads without paths): their splines taken; the ones only passing by named
+            const bool can_obj = selected_object >= 0 && static_cast<std::size_t>(selected_object) < edit_objects.size();
+            ImGui::BeginDisabled(!can_obj);
+            if (ImGui::SmallButton(i18n::tr_lit("+ Calles alrededor del objeto seleccionado")) && can_obj) {
+                const auto& so = edit_objects[static_cast<std::size_t>(selected_object)];
+                auto is_light = [](const map::MapObjectInst& o) {
+                    const auto* sc = sco::load_sco(o.sco_path);
+                    return sc && (sc->special == sco::ScoSpecial::TrafficLight || sc->traffic_lights_group.has_value());
+                };
+                // (a traffic light: the junction's middle is the middle of the lights standing round it)
+                float cx = so.position.x, cy = so.position.y;
+                if (is_light(so)) {
+                    float sx = 0.f, sy = 0.f;
+                    int nl = 0;
+                    for (const auto& o : edit_objects) {
+                        if (std::hypot(o.position.x - so.position.x, o.position.y - so.position.y) > 30.f || !is_light(o)) continue;
+                        sx += o.position.x;
+                        sy += o.position.y;
+                        ++nl;
+                    }
+                    if (nl > 0) {
+                        cx = sx / static_cast<float>(nl);
+                        cy = sy / static_cast<float>(nl);
+                    }
+                }
+                int added = 0, through = 0;
+                for (const auto& s : edit_splines) {
+                    if (s.length < 0.5f) continue;
+                    const auto e0 = spline::evaluate_spline(s, 0.f), e1 = spline::evaluate_spline(s, s.length);
+                    const float d0 = std::hypot(e0.x - cx, e0.y - cy), d1 = std::hypot(e1.x - cx, e1.y - cy);
+                    const float dn = (std::min)(d0, d1), df = (std::max)(d0, d1);
+                    if (dn > 35.f && std::hypot(0.5f * (e0.x + e1.x) - cx, 0.5f * (e0.y + e1.y) - cy) > s.length) continue;
+                    const auto def = spline::load_sli_shared(s.sli_path);
+                    if (!def) continue;
+                    const bool cars = std::any_of(def->paths.begin(), def->paths.end(), [](const spline::SliPath& pa) { return pa.typ == 0; });
+                    const bool drawn = !def->profiles.empty() && !def->only_editor;
+                    if (!cars && !drawn) continue;
+                    if (dn > 35.f) {
+                        // (passing by: its nearest point in the junction)
+                        float best = 1e9f;
+                        for (float a = 0.f; a <= s.length; a += 1.f) {
+                            const auto q = spline::evaluate_spline(s, a);
+                            best = (std::min)(best, std::hypot(q.x - cx, q.y - cy));
+                        }
+                        if (best < 12.f && cars) ++through;
+                        continue;
+                    }
+                    if (df < dn + 8.f) continue; // (a piece inside the junction: one of its turns)
+                    if (std::find(junc.added_ids.begin(), junc.added_ids.end(), s.id) == junc.added_ids.end()) {
+                        junc.added_ids.push_back(s.id);
+                        ++added;
+                    }
+                }
+                char buf[256];
+                std::snprintf(buf, sizeof buf, i18n::tr_lit("Se tomaron %d calles alrededor del objeto."), added);
+                junc.msg = buf;
+                if (through > 0) {
+                    std::snprintf(buf, sizeof buf, i18n::tr_lit(" %d calles pasan de largo por el cruce: cortalas ahí para sumarlas."), through);
+                    junc.msg += buf;
+                }
+                junc.msg_err = added < 2;
+            }
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("%s", i18n::tr_lit("Seleccioná un semáforo (o el objeto de un cruce) en el mapa: se toman todas las calles que "
+                                                     "terminan a su alrededor, también las invisibles u onlyeditor con paths y las dibujadas sin paths."));
             if (!picked.empty()) {
                 std::string ids_txt;
                 for (const auto id : picked) ids_txt += (ids_txt.empty() ? "" : ", ") + std::to_string(id);
                 ImGui::TextDisabled("%s", ids_txt.c_str());
             }
+            if (ImGui::Checkbox(i18n::tr_lit("Sumar carriles sueltos (splines onlyeditor / invisibles) que van sobre esas calles"), &junc.auto_lanes) &&
+                junc.have)
+                junc_generate(false, true);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Una calle hecha de varias splines (una por carril, invisibles u onlyeditor, o una calle "
+                                                     "dibujada sin paths con los carriles encima) se toma como una sola calle del cruce. "
+                                                     "Alcanza con elegir una de ellas."));
+            if (junc.have && junc.auto_lanes_added > 0)
+                ImGui::TextDisabled(i18n::tr_lit("Se sumaron %d splines de carriles."), junc.auto_lanes_added);
         }
         // (each option with its tooltip: hover it for what it does)
         auto tip = [](const char* s) {
@@ -1855,6 +2041,7 @@
             p.edge_lines = false;
             p.yellow_box = false;
             p.splitters = true;
+            p.zebra_islands = false;
             marks_changed = true;
         }
         tip(i18n::tr_lit("Cebras, líneas de detención y placetas donde sobra lugar. Lo justo."));
@@ -1878,6 +2065,7 @@
             p.turn_guides = true;
             p.edge_lines = true;
             p.splitters = true;
+            p.zebra_islands = p.kind == 0;
             marks_changed = true;
         }
         tip(i18n::tr_lit("Cruce europeo completo: cebras elevadas, desvíos con isleta, placetas, flechas, líneas de carril y de borde, "
@@ -1896,6 +2084,10 @@
             marks_changed |= ImGui::Checkbox(i18n::tr_lit("Cruces elevados"), &p.raised_crossings);
             tip(i18n::tr_lit("La senda peatonal sobre una meseta a la altura del cordón, con rampa a cada lado: el peatón cruza a nivel "
                              "de la vereda y los vehículos frenan. Desmarcalo si la calle se ve elevada."));
+            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Cruzar por las isletas"), &p.zebra_islands);
+            tip(i18n::tr_lit("Donde las isletas de las esquinas quedan a los costados de una calle, su cebra se corre hacia adentro y pasa "
+                             "por ellas: la isleta se abre y el peatón espera en el hueco, protegido. Solo donde por ahí pasa únicamente "
+                             "el tránsito de esa calle. La posición de cada cebra también se elige a mano en \"Corregir el perfil de cada calle\"."));
         }
 
         ImGui::SeparatorText(i18n::tr_lit("4 · Isletas"));
@@ -1965,6 +2157,12 @@
                 ImGui::SameLine();
                 marks_changed |= ImGui::Checkbox(i18n::tr_lit("Cuadro amarillo"), &p.yellow_box);
                 tip(i18n::tr_lit("Cuadrícula amarilla en el medio del cruce: no detenerse ahí (no bloquear el cruce)."));
+                marks_changed |= ImGui::Checkbox(i18n::tr_lit("Zigzag en las esquinas"), &p.corner_zigzag);
+                tip(i18n::tr_lit("Línea en zigzag junto al cordón de cada esquina: prohibido detenerse o estacionar ahí (en vez de la línea de borde)."));
+                ImGui::SameLine();
+                marks_changed |= ImGui::Checkbox(i18n::tr_lit("Bordes amarillos"), &p.edge_yellow);
+                tip(i18n::tr_lit("La línea de borde y el zigzag de las esquinas en amarillo."));
+                ImGui::TextDisabled("%s", i18n::tr_lit("Las líneas nunca se pisan: una guía se corta antes de cruzar otra línea."));
             }
             marks_changed |= ImGui::Checkbox(i18n::tr_lit("Ciclovía roja"), &p.bike_red);
             tip(i18n::tr_lit("Las ciclovías pintadas de rojo en vez de verde."));
@@ -1972,20 +2170,20 @@
         }
         ImGui::SeparatorText(i18n::tr_lit("6 · Forma y altura"));
         ImGui::SetNextItemWidth(160.f);
-        marks_changed |= ImGui::SliderFloat(i18n::tr_lit("Altura del cruce (m)"), &p.z_offset, -1.f, 1.f, "%.2f");
+        junc.live_dirty |= ImGui::SliderFloat(i18n::tr_lit("Altura del cruce (m)"), &p.z_offset, -1.f, 1.f, "%.2f");
         tip(i18n::tr_lit("Sube o baja todo el cruce (calzada, marcas y paths) si quedó más alto o más bajo que las calles. Ctrl+click para escribir el valor."));
         if (marks_changed && junc.have) junc_generate(false, true);
         ImGui::SetNextItemWidth(160.f);
         if (p.kind == 0) {
-            ImGui::SliderFloat(i18n::tr_lit("Radio de esquina (m)"), &p.corner_radius, 1.f, 30.f, "%.1f");
+            junc.live_dirty |= ImGui::SliderFloat(i18n::tr_lit("Radio de esquina (m)"), &p.corner_radius, 1.f, 30.f, "%.1f");
         } else {
-            ImGui::SliderFloat(i18n::tr_lit("Radio rotonda (m)"), &p.ring_radius, 3.5f, 45.f, "%.1f");
+            junc.live_dirty |= ImGui::SliderFloat(i18n::tr_lit("Radio rotonda (m)"), &p.ring_radius, 3.5f, 45.f, "%.1f");
             ImGui::SetNextItemWidth(160.f);
-            ImGui::SliderFloat(i18n::tr_lit("Ancho del anillo (m)"), &p.ring_width, 2.5f, 14.f, "%.1f");
+            junc.live_dirty |= ImGui::SliderFloat(i18n::tr_lit("Ancho del anillo (m)"), &p.ring_width, 2.5f, 14.f, "%.1f");
             ImGui::SetNextItemWidth(160.f);
-            ImGui::SliderFloat(i18n::tr_lit("Abocinado (m)"), &p.flare, 1.f, 15.f, "%.1f");
+            junc.live_dirty |= ImGui::SliderFloat(i18n::tr_lit("Abocinado (m)"), &p.flare, 1.f, 15.f, "%.1f");
             ImGui::SetNextItemWidth(160.f);
-            ImGui::SliderInt(i18n::tr_lit("Carriles del anillo"), &p.ring_lanes, 1, 3);
+            junc.live_dirty |= ImGui::SliderInt(i18n::tr_lit("Carriles del anillo"), &p.ring_lanes, 1, 3);
             ImGui::TextDisabled(i18n::tr_lit("Carril del anillo: %.1f m   Centro: radio %.1f m"),
                                 p.ring_width / static_cast<float>((std::max)(1, p.ring_lanes)), (std::max)(1.5f, p.ring_radius - p.ring_width));
             if (ImGui::Checkbox(i18n::tr_lit("Mini rotonda (domo pintado, se puede pisar)"), &p.dome) && junc.have) junc_generate(false, true);
@@ -1997,7 +2195,7 @@
                                                      "puede salir en cualquier calle."));
         }
         ImGui::SetNextItemWidth(160.f);
-        ImGui::SliderFloat(i18n::tr_lit("Escala de textura"), &p.texture_scale, 0.25f, 4.f, "%.2f");
+        junc.live_dirty |= ImGui::SliderFloat(i18n::tr_lit("Escala de textura"), &p.texture_scale, 0.25f, 4.f, "%.2f");
         // textures of the parts: from the roads, or picked from a .sco / .sli of the map
         bool tex_changed = false;
         if (ImGui::TreeNodeEx(i18n::tr_lit("Texturas"), 0)) {
@@ -2085,6 +2283,14 @@
             }
         }
         if (tex_changed && junc.have) junc_generate(false, true);
+        // (the shape's sliders: live while dragged, at most every 0.3 s, and once more when let go)
+        if (junc.live_dirty && junc.have && (ImGui::GetTime() - junc.live_last > 0.3 || !ImGui::IsAnyItemActive())) {
+            junc.live_dirty = false;
+            junc.live_last = ImGui::GetTime();
+            junc_generate(false, true);
+        } else if (!junc.have) {
+            junc.live_dirty = false;
+        }
         if (junc.have && !junc.last.arms.empty()) {
             std::vector<std::string> names;
             for (std::size_t i = 0; i < junc.last.arms.size(); ++i)
@@ -2214,10 +2420,29 @@
                             cur.med_r = (std::max)(med[1], med[0] + 0.3f);
                         }
                     }
+                    // where its zebra goes: automatic, none, or this far in from the mouth (round the corner it may pass
+                    // over the islands; it stops short where the kerbs turn away)
+                    if (p.crossings) {
+                        int zm = cur.zebra_dep < 0.f ? 1 : cur.zebra_dep > 0.f ? 2 : 0;
+                        const char* zms[3] = {i18n::tr_lit("Automática"), i18n::tr_lit("Sin cebra"), i18n::tr_lit("A mano")};
+                        ImGui::SetNextItemWidth(130.f);
+                        if (ImGui::Combo(i18n::tr_lit("Cebra##az"), &zm, zms, 3))
+                            cur.zebra_dep = zm == 0 ? 0.f : zm == 1 ? -1.f : (a.zebra_dep > 0.f ? a.zebra_dep : 2.5f);
+                        if (zm == 2) {
+                            ImGui::SameLine();
+                            ImGui::SetNextItemWidth(150.f);
+                            float zd = cur.zebra_dep;
+                            if (ImGui::SliderFloat(i18n::tr_lit("m desde la boca##azd"), &zd, 2.4f, 18.f, "%.1f")) cur.zebra_dep = zd;
+                        }
+                        if (a.zebra_dep > 0.f) {
+                            ImGui::SameLine();
+                            ImGui::TextDisabled(i18n::tr_lit("(ahora a %.1f m)"), a.zebra_dep);
+                        }
+                    }
                     if (ImGui::SmallButton(i18n::tr_lit("Automático##arst"))) cur = editor::JunctionArmOpt{a.spline_id};
                     const bool changed = cur.kind != before.kind || cur.median != before.median || cur.med_l != before.med_l ||
                                          cur.med_r != before.med_r || cur.road_l != before.road_l || cur.road_r != before.road_r ||
-                                         cur.side_l != before.side_l || cur.side_r != before.side_r;
+                                         cur.side_l != before.side_l || cur.side_r != before.side_r || cur.zebra_dep != before.zebra_dep;
                     if (changed) {
                         if (it != ops.end()) *it = cur;
                         else ops.push_back(cur);

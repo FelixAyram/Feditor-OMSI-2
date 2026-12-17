@@ -15,7 +15,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <array>
+#include <functional>
 #include <map>
+#include <unordered_map>
 #include <set>
 #include <optional>
 #include <filesystem>
@@ -65,6 +67,9 @@ struct Mouth {
 };
 
 bool g_slope_checks = false;
+// the last junction made by check(): its centre (in the splines' frame), for the original's picture beside it
+float g_last_cx = 0.f, g_last_cy = 0.f;
+bool g_last_ok = false;
 float g_bend_max = 8.f; // (roads 4 m apart in height over 28 m: the twist off a flat mouth needs a little more)
 
 // The road plate (material 0) under (x, y) local: the highest triangle there.
@@ -598,10 +603,13 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
           editor::JunctionParams prm, const std::filesystem::path& out_dir) {
     const auto r = editor::build_junction(sps, root, prm);
     std::printf("== %s\n", name);
+    g_last_ok = r.error.empty();
     if (!r.error.empty()) {
         std::printf("  ERROR %s\n", r.error.c_str());
         return 1;
     }
+    g_last_cx = r.cx;
+    g_last_cy = r.cy;
     for (const auto& w : r.warnings) std::printf("  warn: %s\n", w.c_str());
     if (std::getenv("JDBG") && std::strstr(name, std::getenv("JDBG"))) {
         for (float y = -16.f; y <= 4.f; y += 1.f) {
@@ -666,7 +674,7 @@ int check(const char* name, const std::vector<map::SplineInst>& sps, const std::
             // (only the end the junction was made at: the one at its arm's mouth)
             float used = -1.f;
             for (const auto& ai : r.arms)
-                if (ai.spline_id == s.id) {
+                if (ai.spline_id == s.id || std::find(ai.member_ids.begin(), ai.member_ids.end(), s.id) != ai.member_ids.end()) {
                     const auto e0 = spline::evaluate_spline(s, 0.f), e1 = spline::evaluate_spline(s, s.length);
                     used = std::hypot(e0.x - ai.mouth_x, e0.y - ai.mouth_y) <= std::hypot(e1.x - ai.mouth_x, e1.y - ai.mouth_y) ? 0.f : s.length;
                 }
@@ -1447,6 +1455,9 @@ int scenarios_photos(const std::filesystem::path& root, const std::filesystem::p
         prm.lane_arrows = true;
         prm.centre_yellow = (idx % 2) == 1;
         prm.grass = (idx % 3) == 0;
+        prm.zebra_islands = P.setup == 0;
+        prm.corner_zigzag = idx == 2 || idx == 6;
+        prm.edge_yellow = idx == 6;
         std::vector<map::SplineInst> sps;
         for (std::size_t i = 0; i < n; ++i) {
             const auto& sli = P.w[i] == 0 ? narrow : P.w[i] == 1 ? mid : wide;
@@ -1493,6 +1504,385 @@ int scenarios_photos(const std::filesystem::path& root, const std::filesystem::p
 // Every distinct hand-made crossing of a stock map (Berlin-Spandau): a .sco whose car paths meet the lanes of 3 or
 // more splines, each .sco once - those splines through our generator (crossing; a roundabout too where asked), with
 // all the details on, through check() and its strict extras.
+
+// The piece s0..s1 of a spline as a spline of its own (what cutting it there in the editor gives): same arc,
+// its grade and cant where the piece starts and ends.
+map::SplineInst spline_piece(const map::SplineInst& s, float s0, float s1, std::int32_t id) {
+    map::SplineInst p = s;
+    const auto e0 = spline::evaluate_spline(s, s0);
+    p.id = id;
+    p.position.x = e0.x;
+    p.position.y = e0.y;
+    p.position.z = e0.z;
+    p.heading_deg = e0.heading_rad * 57.2957795f;
+    p.length = s1 - s0;
+    auto grade_at = [&](float a) {
+        const float d = 0.25f;
+        const float a0 = (std::max)(0.f, a - d), a1 = (std::min)(s.length, a + d);
+        return (spline::evaluate_spline(s, a1).z - spline::evaluate_spline(s, a0).z) / (std::max)(1e-3f, a1 - a0) * 100.f;
+    };
+    p.use_delta_height = false;
+    p.start_grad = grade_at(s0);
+    p.end_grad = grade_at(s1);
+    const float L = (std::max)(1e-3f, s.length);
+    p.cant_start = s.cant_start + (s.cant_end - s.cant_start) * (s0 / L);
+    p.cant_end = s.cant_start + (s.cant_end - s.cant_start) * (s1 / L);
+    p.skew_start = s0 > 1e-3f ? 0.f : s.skew_start;
+    p.skew_end = s1 < s.length - 1e-3f ? 0.f : s.skew_end;
+    p.local_length = 0.f;
+    return p;
+}
+
+// The map's own junction as it is, drawn like the generated one (same frame, centred on its centre): the drawn
+// roads' profiles as strips, every lane's path, the objects' meshes (a hand-made crossing .sco) and their paths.
+struct OrigObj {
+    std::filesystem::path sco;
+    float x, y, h_deg; // in the splines' frame
+};
+void write_orig_dump(const std::filesystem::path& out_dir, const std::string& name, const std::vector<map::SplineInst>& sps,
+                     const std::vector<OrigObj>& objs, float cx, float cy, float radius) {
+    std::filesystem::create_directories(out_dir);
+    FILE* f = std::fopen((out_dir / (name + "_dump.txt")).string().c_str(), "w");
+    if (!f) return;
+    std::fprintf(f, "K 0 -\n");
+    auto in_r = [&](float x, float y) { return std::hypot(x - cx, y - cy) < radius; };
+    auto tri = [&](float ax, float ay, float az, float bx, float by, float bz, float qx, float qy, float qz) {
+        if (!in_r((ax + bx + qx) / 3.f, (ay + by + qy) / 3.f)) return;
+        std::fprintf(f, "U 0 %.3f %.3f 0 %.3f %.3f 0 %.3f %.3f 0 %.3f %.3f\n", ax - cx, ay - cy, bx - cx, by - cy, qx - cx, qy - cy, az,
+                     (az + bz + qz) / 3.f);
+    };
+    for (const auto& s : sps) {
+        const auto def = spline::load_sli_shared(s.sli_path);
+        if (!def || s.length < 0.05f) continue;
+        const auto e0 = spline::evaluate_spline(s, 0.f), e1 = spline::evaluate_spline(s, s.length);
+        if (!in_r(e0.x, e0.y) && !in_r(e1.x, e1.y) && std::hypot(0.5f * (e0.x + e1.x) - cx, 0.5f * (e0.y + e1.y) - cy) > radius) continue;
+        const int ns = (std::max)(2, static_cast<int>(s.length / 1.5f));
+        if (!def->only_editor)
+            for (const auto& prof : def->profiles)
+                for (std::size_t j = 0; j + 1 < prof.size(); ++j)
+                    for (int k = 0; k < ns; ++k) {
+                        const float a0 = s.length * static_cast<float>(k) / static_cast<float>(ns);
+                        const float a1 = s.length * static_cast<float>(k + 1) / static_cast<float>(ns);
+                        const auto p00 = spline::evaluate_spline(s, a0, prof[j].x, prof[j].z);
+                        const auto p01 = spline::evaluate_spline(s, a0, prof[j + 1].x, prof[j + 1].z);
+                        const auto p10 = spline::evaluate_spline(s, a1, prof[j].x, prof[j].z);
+                        const auto p11 = spline::evaluate_spline(s, a1, prof[j + 1].x, prof[j + 1].z);
+                        tri(p00.x, p00.y, p00.z, p01.x, p01.y, p01.z, p11.x, p11.y, p11.z);
+                        tri(p00.x, p00.y, p00.z, p11.x, p11.y, p11.z, p10.x, p10.y, p10.z);
+                    }
+        for (const auto& pa : def->paths) {
+            std::fprintf(f, "P %d 0", pa.typ == 0 ? 0 : 1);
+            bool any = false;
+            for (int k = 0; k <= ns; ++k) {
+                const auto e = spline::evaluate_spline(s, s.length * static_cast<float>(k) / static_cast<float>(ns), pa.lateral, pa.height);
+                if (!in_r(e.x, e.y)) continue;
+                std::fprintf(f, " %.3f %.3f", e.x - cx, e.y - cy);
+                any = true;
+            }
+            if (!any) std::fprintf(f, " %.3f %.3f", 1e4f, 1e4f);
+            std::fprintf(f, "\n");
+        }
+    }
+    for (const auto& o : objs) {
+        const auto* sc = sco::load_sco(o.sco);
+        if (!sc) continue;
+        const float h = o.h_deg * 3.14159265f / 180.f, ch = std::cos(h), sh = std::sin(h);
+        auto W = [&](float lx, float ly, float& wx, float& wy) {
+            wx = o.x + lx * ch + ly * sh;
+            wy = o.y - lx * sh + ly * ch;
+        };
+        for (const auto& m : sc->meshes) {
+            auto mf = m.mesh_file;
+            if (!mf.is_absolute()) mf = o.sco.parent_path() / "model" / mf;
+            std::vector<std::array<float, 3>> vs;
+            std::vector<std::uint32_t> ix;
+            if (m.is_o3d) {
+                if (const auto b = omsi::sco::load_crossing_height_base(mf)) {
+                    vs = b->vertices;
+                    ix = b->triangle_indices;
+                }
+            } else if (const auto xf = omsi::xfile::load_x_file(mf)) {
+                for (const auto& pt : xf->parts) {
+                    const auto base = static_cast<std::uint32_t>(vs.size());
+                    for (const auto& v : pt.vertices) vs.push_back({v.position[0], v.position[1], v.position[2]});
+                    for (const auto i : pt.indices) ix.push_back(base + i);
+                }
+            }
+            if (vs.empty() || ix.size() < 3) continue;
+            // (the up axis: the flattest one of y / z - DirectX meshes stand y up)
+            float lo1 = 1e9f, hi1 = -1e9f, lo2 = 1e9f, hi2 = -1e9f;
+            for (const auto& v : vs) {
+                lo1 = (std::min)(lo1, v[1]);
+                hi1 = (std::max)(hi1, v[1]);
+                lo2 = (std::min)(lo2, v[2]);
+                hi2 = (std::max)(hi2, v[2]);
+            }
+            const bool y_up = (hi1 - lo1) < (hi2 - lo2);
+            for (std::size_t k = 0; k + 2 < ix.size(); k += 3) {
+                float P[3][3];
+                for (int c = 0; c < 3; ++c) {
+                    const auto& v = vs[ix[k + static_cast<std::size_t>(c)]];
+                    const float lx = v[0], ly = y_up ? v[2] : v[1], lz = y_up ? v[1] : v[2];
+                    W(lx, ly, P[c][0], P[c][1]);
+                    P[c][2] = lz;
+                }
+                tri(P[0][0], P[0][1], P[0][2], P[1][0], P[1][1], P[1][2], P[2][0], P[2][1], P[2][2]);
+            }
+        }
+        for (const auto& pth : sc->paths) {
+            sco::ScoPath sp = pth;
+            const auto mi = sco::sco_path_to_spline_inst(sp);
+            std::fprintf(f, "P %d 0", pth.type == 0 ? 0 : 1);
+            for (int k = 0; k <= 12; ++k) {
+                const auto e = spline::evaluate_spline(mi, pth.length * static_cast<float>(k) / 12.f);
+                float wx = 0.f, wy = 0.f;
+                W(e.x, e.y, wx, wy);
+                std::fprintf(f, " %.3f %.3f", wx - cx, wy - cy);
+            }
+            std::fprintf(f, "\n");
+        }
+    }
+    std::fclose(f);
+}
+
+// Junctions found by their traffic lights: maps whose crossings are no object but invisible lane splines and drawn
+// roads without paths (London's Pimlico, Buenos Aires' capital). The lights standing within 30 m of each other make
+// one junction; every spline with an end within 35 m of its middle that runs away from it is one of its roads
+// (lane splines, drawn roads: the generator joins the ones that make one road).
+int signal_cases(const std::filesystem::path& root, const std::filesystem::path& out, const char* mapname) {
+    const auto dir = root / "maps" / mapname;
+    if (!std::filesystem::exists(dir)) return 0;
+    const int max_cases = std::getenv("JMAX") ? std::atoi(std::getenv("JMAX")) : 40;
+    const char* only = std::getenv("JCASE");
+    g_slope_checks = true;
+    g_bend_max = 30.f;
+    std::vector<map::SplineInst> world;
+    struct Light {
+        double x, y;
+        std::int32_t id, parent; // (heads of one junction hang on one controller: [varparent])
+    };
+    // each .sco looked at once: 1 a traffic light, 2 a road-like object with a mesh (for the original's picture)
+    std::unordered_map<std::string, int> kind_of;
+    std::vector<Light> lights;
+    struct WObj {
+        std::filesystem::path sco;
+        double x, y;
+        float h;
+    };
+    std::vector<WObj> wobjs; // (objects with meshes and paths, or roads: for the original's picture)
+    int ntiles = 0;
+    for (const auto& ent : std::filesystem::directory_iterator(dir)) {
+        const auto fn = ent.path().filename().string();
+        int tx = 0, ty = 0;
+        if (fn.rfind("tile_", 0) != 0 || ent.path().extension() != ".map") continue;
+        if (std::sscanf(fn.c_str(), "tile_%d_%d.map", &tx, &ty) != 2) continue;
+        const auto td = map::load_map_tile(ent.path(), root);
+        if (!td) continue;
+        ++ntiles;
+        const double ox = 300.0 * tx, oy = 300.0 * ty;
+        for (auto s : td->splines) {
+            s.position.x = static_cast<float>(s.position.x + ox); // (re-based below, near each junction)
+            s.position.y = static_cast<float>(s.position.y + oy);
+            world.push_back(std::move(s));
+        }
+        for (const auto& o : td->objects) {
+            const std::string key = o.sco_path.string();
+            auto it = kind_of.find(key);
+            if (it == kind_of.end()) {
+                int k = 0;
+                if (const auto* sc = sco::load_sco(o.sco_path)) {
+                    std::string low = o.sco_path.filename().string();
+                    for (auto& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    const bool light = sc->special == sco::ScoSpecial::TrafficLight || sc->traffic_lights_group.has_value() ||
+                                       low.find("ampel") != std::string::npos || low.find("semaf") != std::string::npos ||
+                                       low.find("trafficlight") != std::string::npos || low.find("traffic_light") != std::string::npos ||
+                                       low.find("traffic light") != std::string::npos;
+                    const bool roadish = !sc->paths.empty() || low.find("road") != std::string::npos || low.find("street") != std::string::npos ||
+                                         low.find("kreuz") != std::string::npos || low.find("junction") != std::string::npos ||
+                                         low.find("cross") != std::string::npos || low.find("asph") != std::string::npos ||
+                                         low.find("strasse") != std::string::npos || low.find("calle") != std::string::npos;
+                    k = (light ? 1 : 0) | (roadish && !sc->meshes.empty() ? 2 : 0);
+                }
+                it = kind_of.emplace(key, k).first;
+            }
+            if (it->second & 1) lights.push_back({o.position.x + ox, o.position.y + oy, o.id, o.varparent_id});
+            if (it->second & 2) wobjs.push_back({o.sco_path, o.position.x + ox, o.position.y + oy, o.rotation_deg.x});
+        }
+    }
+    // the lights in groups: within 30 m of each other (single link)
+    const std::size_t nl = lights.size();
+    std::vector<int> grp(nl);
+    for (std::size_t i = 0; i < nl; ++i) grp[i] = static_cast<int>(i);
+    std::function<int(int)> rootf = [&](int x) { return grp[static_cast<std::size_t>(x)] == x ? x : grp[static_cast<std::size_t>(x)] = rootf(grp[static_cast<std::size_t>(x)]); };
+    for (std::size_t i = 0; i < nl; ++i)
+        for (std::size_t j = i + 1; j < nl; ++j) {
+            // (one controller's heads - [varparent] - or a head on another light: one junction, wherever they stand)
+            const bool kin = (lights[i].parent != 0 && (lights[i].parent == lights[j].parent || lights[i].parent == lights[j].id)) ||
+                             (lights[j].parent != 0 && lights[j].parent == lights[i].id);
+            if (kin || std::hypot(lights[i].x - lights[j].x, lights[i].y - lights[j].y) < 30.0) {
+                const int a = rootf(static_cast<int>(i)), b = rootf(static_cast<int>(j));
+                if (a != b) grp[static_cast<std::size_t>((std::max)(a, b))] = (std::min)(a, b);
+            }
+        }
+    std::map<int, std::vector<std::size_t>> groups;
+    for (std::size_t i = 0; i < nl; ++i) groups[rootf(static_cast<int>(i))].push_back(i);
+    // a group spanning two corners (lights of the next junction within 30 m): split round its two farthest lights
+    // until each is one junction's (22 m across at most)
+    std::map<int, std::vector<std::size_t>> clusters;
+    int next_key = 0;
+    std::function<void(const std::vector<std::size_t>&, int)> split = [&](const std::vector<std::size_t>& m, int depth) {
+        std::size_t ia = m.front(), ib = m.front();
+        double far = 0.0;
+        for (const auto i : m)
+            for (const auto j : m) {
+                const double d = std::hypot(lights[i].x - lights[j].x, lights[i].y - lights[j].y);
+                if (d > far) {
+                    far = d;
+                    ia = i;
+                    ib = j;
+                }
+            }
+        if (far <= 44.0 || depth >= 3 || m.size() < 4) {
+            clusters[next_key++] = m;
+            return;
+        }
+        std::vector<std::size_t> a, b;
+        for (const auto i : m)
+            (std::hypot(lights[i].x - lights[ia].x, lights[i].y - lights[ia].y) <= std::hypot(lights[i].x - lights[ib].x, lights[i].y - lights[ib].y) ? a : b)
+                .push_back(i);
+        split(a, depth + 1);
+        split(b, depth + 1);
+    };
+    for (const auto& [k, m] : groups) split(m, 0);
+    std::printf("map %s: %d tiles, %zu splines, %zu traffic lights in %zu groups\n", mapname, ntiles, world.size(), nl, clusters.size());
+    int fails = 0, idx = 0;
+    std::vector<std::string> failed;
+    std::vector<std::pair<double, double>> done_centres;
+    for (const auto& [rid, mem] : clusters) {
+        if (idx >= max_cases) break;
+        double mx = 0.0, my = 0.0;
+        for (const auto i : mem) {
+            mx += lights[i].x;
+            my += lights[i].y;
+        }
+        mx /= static_cast<double>(mem.size());
+        my /= static_cast<double>(mem.size());
+        double spread = 0.0;
+        for (const auto i : mem) spread = (std::max)(spread, std::hypot(lights[i].x - mx, lights[i].y - my));
+        if (spread > 45.0) continue; // (a chain of junctions: no single one)
+        bool dup = false;
+        for (const auto& c : done_centres) dup |= std::hypot(c.first - mx, c.second - my) < 20.0;
+        if (dup) continue;
+        // its frame: the tile it lies in (metres from that tile's corner: floats keep their precision)
+        const double bx = 300.0 * std::floor(mx / 300.0), by = 300.0 * std::floor(my / 300.0);
+        const float cx = static_cast<float>(mx - bx), cy = static_cast<float>(my - by);
+        const float R = 35.f;
+        std::vector<map::SplineInst> sps, near_all;
+        for (const auto& w : world) {
+            if (std::hypot(w.position.x - mx, w.position.y - my) > 600.0) continue;
+            map::SplineInst s = w;
+            s.position.x = static_cast<float>(w.position.x - bx);
+            s.position.y = static_cast<float>(w.position.y - by);
+            const auto def = spline::load_sli_shared(s.sli_path);
+            if (!def || s.length < 0.5f) continue;
+            const auto e0 = spline::evaluate_spline(s, 0.f), e1 = spline::evaluate_spline(s, s.length);
+            const float d0 = std::hypot(e0.x - cx, e0.y - cy), d1 = std::hypot(e1.x - cx, e1.y - cy);
+            const float dn = (std::min)(d0, d1), df = (std::max)(d0, d1);
+            if (dn < R + 20.f || std::hypot(0.5f * (e0.x + e1.x) - cx, 0.5f * (e0.y + e1.y) - cy) < R + 20.f) near_all.push_back(s);
+            if (dn > R) {
+                // a road passing straight through (its ends far either side): cut 9 m either side of where it passes
+                // nearest - what the editor's cut gives - two roads of the junction
+                float best = 1e9f, sc = 0.f;
+                for (float a = 0.f; a <= s.length; a += 0.5f) {
+                    const auto q = spline::evaluate_spline(s, a);
+                    const float dd = std::hypot(q.x - cx, q.y - cy);
+                    if (dd < best) {
+                        best = dd;
+                        sc = a;
+                    }
+                }
+                const bool cars = std::any_of(def->paths.begin(), def->paths.end(), [](const spline::SliPath& pa) { return pa.typ == 0; });
+                if (best < 12.f && cars && sc > 12.f && sc < s.length - 12.f) {
+                    sps.push_back(spline_piece(s, 0.f, sc - 9.f, s.id));
+                    sps.push_back(spline_piece(s, sc + 9.f, s.length, s.id + 50000000));
+                }
+                continue;
+            }
+            if (df < dn + 8.f) continue; // (a piece inside the junction: a turn of its own)
+            const bool cars = std::any_of(def->paths.begin(), def->paths.end(), [](const spline::SliPath& pa) { return pa.typ == 0; });
+            const bool drawn = !def->profiles.empty() && !def->only_editor;
+            if (!cars && !drawn) continue; // (a footway only)
+            // (it runs away from the junction from its near end)
+            const bool st = d0 <= d1;
+            const auto in = spline::evaluate_spline(s, st ? (std::min)(3.f, s.length) : (std::max)(0.f, s.length - 3.f));
+            const auto& ne = st ? e0 : e1;
+            if ((in.x - ne.x) * (ne.x - cx) + (in.y - ne.y) * (ne.y - cy) < 0.f && dn > 6.f) continue;
+            sps.push_back(s);
+        }
+        if (sps.size() < 3) continue;
+        {
+            // at least three ways out (a light at a zebra halfway along a straight road: no junction)
+            std::vector<float> angs;
+            for (const auto& s : sps) {
+                const auto e0 = spline::evaluate_spline(s, 0.f), e1 = spline::evaluate_spline(s, s.length);
+                const bool st = std::hypot(e0.x - cx, e0.y - cy) <= std::hypot(e1.x - cx, e1.y - cy);
+                const auto& ne = st ? e0 : e1;
+                const auto& fe = st ? e1 : e0;
+                const float a = std::atan2(fe.y - ne.y, fe.x - ne.x);
+                bool same = false;
+                for (const float b : angs) {
+                    float dd = std::fabs(a - b);
+                    if (dd > 3.14159265f) dd = 6.2831853f - dd;
+                    same |= dd < 0.45f;
+                }
+                if (!same) angs.push_back(a);
+            }
+            if (angs.size() < 3) continue;
+            if (angs.size() > 8) continue; // (an interchange: many ramps and roads, no single junction)
+            // (roads meeting more than 6 m apart in height: ramps and bridges of an interchange, not one junction)
+            float zlo = 1e9f, zhi = -1e9f;
+            for (const auto& s : sps) {
+                const auto e0 = spline::evaluate_spline(s, 0.f), e1 = spline::evaluate_spline(s, s.length);
+                const auto& ne = std::hypot(e0.x - cx, e0.y - cy) <= std::hypot(e1.x - cx, e1.y - cy) ? e0 : e1;
+                zlo = (std::min)(zlo, ne.z);
+                zhi = (std::max)(zhi, ne.z);
+            }
+            if (zhi - zlo > 6.f) continue;
+        }
+        done_centres.push_back({mx, my});
+        ++idx;
+        std::string base = "t" + std::string(idx < 10 ? "0" : "") + std::to_string(idx) + "_" + std::to_string(static_cast<int>(bx / 300.0)) + "_" +
+                           std::to_string(static_cast<int>(by / 300.0)) + "_" + std::to_string(static_cast<int>(cx)) + "_" + std::to_string(static_cast<int>(cy));
+        for (auto& c : base)
+            if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_') c = '_';
+        if (only && base.find(only) == std::string::npos) continue;
+        std::printf("signal case %s: %zu lights, %zu splines\n", base.c_str(), mem.size(), sps.size());
+        editor::JunctionParams prm{};
+        prm.crossings = true;
+        prm.slip_lanes = true;
+        prm.island_style = 1;
+        prm.island_frames = true;
+        prm.lane_arrows = true;
+        prm.turn_guides = true;
+        prm.edge_lines = true;
+        prm.yellow_kerbs = true;
+        prm.zebra_islands = true;
+        prm.signals.enabled = true;
+        const int f = check(base.c_str(), sps, root, prm, out);
+        fails += f;
+        if (f) failed.push_back(base);
+        std::vector<OrigObj> oo;
+        for (const auto& w : wobjs)
+            if (std::hypot(w.x - mx, w.y - my) < 80.0) oo.push_back({w.sco, static_cast<float>(w.x - bx), static_cast<float>(w.y - by), w.h});
+        write_orig_dump(out, base + "_orig", near_all, oo, g_last_ok ? g_last_cx : cx, g_last_ok ? g_last_cy : cy, 45.f);
+    }
+    g_slope_checks = false;
+    g_bend_max = 8.f;
+    std::printf("map %s junctions: %d, failed %d\n", mapname, idx, static_cast<int>(failed.size()));
+    for (const auto& s : failed) std::printf("  failed: %s\n", s.c_str());
+    return fails;
+}
+
 int map_cases(const std::filesystem::path& root, const std::filesystem::path& out, const char* mapname) {
     const auto dir = root / "maps" / mapname;
     if (!std::filesystem::exists(dir)) return 0;
@@ -1639,6 +2029,7 @@ int map_cases(const std::filesystem::path& root, const std::filesystem::path& ou
             prm.turn_guides = true;
             prm.edge_lines = true;
             prm.yellow_kerbs = true;
+            prm.zebra_islands = true;
             // a roundabout of the map (by its object's name): made as one
             std::string low = stem;
             for (auto& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -1654,6 +2045,17 @@ int map_cases(const std::filesystem::path& root, const std::filesystem::path& ou
             const int f = check(base.c_str(), sps, root, prm, out);
             fails += f;
             if (f) failed.push_back(base);
+            {
+                std::vector<OrigObj> oo{{o.sco_path, o.position.x, o.position.y, o.rotation_deg.x}};
+                float mx = 0.f, my = 0.f;
+                for (const auto& [si, q] : touch_at) {
+                    mx += q[0];
+                    my += q[1];
+                }
+                mx /= static_cast<float>(touch_at.empty() ? 1 : touch_at.size());
+                my /= static_cast<float>(touch_at.empty() ? 1 : touch_at.size());
+                write_orig_dump(out, base + "_orig", sps, oo, g_last_ok ? g_last_cx : mx, g_last_ok ? g_last_cy : my, 45.f);
+            }
             if (std::getenv("JRING") && !is_ring && sps.size() >= 4) {
                 editor::JunctionParams rp = prm;
                 rp.kind = 1;
@@ -1738,6 +2140,55 @@ int steep_cases(const std::filesystem::path& root, const std::filesystem::path& 
     return fails;
 }
 
+// Roads made of several splines: an invisible ([onlyeditor]) spline per lane, side by side (as Hamburg's
+// invis_street lanes): the generator takes each road's lane splines as one road.
+int lane_spline_cases(const std::filesystem::path& root, const std::filesystem::path& out) {
+    const auto sli = root / "Splines" / "Buenos Aires - Splines" / "Marcel" / "invis_street.sli";
+    if (!std::filesystem::exists(sli)) {
+        std::printf("lane splines: %s missing, skipped\n", sli.string().c_str());
+        return 0;
+    }
+    struct Case {
+        const char* name;
+        std::vector<float> ang;
+        std::vector<int> lanes; // per way, each road
+        float d;
+    };
+    const std::vector<Case> cs = {
+        {"c01_lanes_x4", {0.f, 90.f, 180.f, 270.f}, {1, 1, 1, 1}, 14.f},
+        {"c02_lanes_x4_wide", {0.f, 90.f, 180.f, 270.f}, {2, 1, 2, 1}, 18.f},
+        {"c03_lanes_t3", {0.f, 90.f, 270.f}, {2, 1, 2}, 16.f},
+    };
+    const char* only = std::getenv("JCASE");
+    int fails = 0, id = 8000;
+    for (const auto& c : cs) {
+        if (only && std::string(c.name).find(only) == std::string::npos) continue;
+        std::vector<map::SplineInst> s;
+        for (std::size_t i = 0; i < c.ang.size(); ++i) {
+            const float a = c.ang[i] * 3.14159265f / 180.f;
+            const float dx = std::sin(a), dy = std::cos(a), rx = std::cos(a), ry = -std::sin(a);
+            const float len = 40.f;
+            for (int k = 0; k < c.lanes[i]; ++k) {
+                const float off = 1.6f + 3.2f * static_cast<float>(k);
+                // out of the junction on the right (+r), in on the left (-r): one spline each, forward
+                s.push_back(road(sli, dx * c.d + rx * off, dy * c.d + ry * off, c.ang[i], len, false, ++id));
+                float h = c.ang[i] + 180.f;
+                if (h >= 360.f) h -= 360.f;
+                s.push_back(road(sli, dx * (c.d + len) - rx * off, dy * (c.d + len) - ry * off, h, len, false, ++id));
+            }
+        }
+        editor::JunctionParams p{};
+        p.crossings = false;
+        p.stop_lines = true;
+        p.lane_arrows = true;
+        p.lane_lines = true;
+        p.turn_guides = true;
+        fails += check(c.name, s, root, p, out);
+    }
+    std::printf("lane spline junctions: %d failed\n", fails);
+    return fails;
+}
+
 int main(int argc, char** argv) {
     const std::filesystem::path root = argc > 1 ? argv[1] : "F:/SteamLibrary/steamapps/common/OMSI 2";
     const std::filesystem::path out = argc > 2 ? argv[2] : std::filesystem::temp_directory_path() / "f4_junction_test";
@@ -1771,8 +2222,18 @@ int main(int argc, char** argv) {
         std::printf(f ? "FAILED %d\n" : "ALL OK\n", f);
         return f ? 1 : 0;
     }
+    if (const char* mp = std::getenv("JSIGMAP")) {
+        const int f = signal_cases(root, out, mp);
+        std::printf(f ? "FAILED %d\n" : "ALL OK\n", f);
+        return f ? 1 : 0;
+    }
     if (const char* mp = std::getenv("JMAP")) {
         const int f = map_cases(root, out, mp);
+        std::printf(f ? "FAILED %d\n" : "ALL OK\n", f);
+        return f ? 1 : 0;
+    }
+    if (std::getenv("JLANES")) {
+        const int f = lane_spline_cases(root, out);
         std::printf(f ? "FAILED %d\n" : "ALL OK\n", f);
         return f ? 1 : 0;
     }
@@ -2164,6 +2625,7 @@ int main(int argc, char** argv) {
     fails += scenarios60(root, out);
     fails += scenarios_photos(root, out);
     fails += steep_cases(root, out);
+    fails += lane_spline_cases(root, out);
     std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
     return fails ? 1 : 0;
 }
