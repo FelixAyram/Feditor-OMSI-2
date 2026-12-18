@@ -57,6 +57,7 @@
 #include "omsi/editor_map_workspace.hpp"
 
 #include "omsi/map_types.hpp"
+#include "omsi/map_tile_layout.hpp"
 
 #include "omsi/options.hpp"
 #include "o3d/o3d_loader.hpp"
@@ -718,6 +719,7 @@ int main(int argc, char** argv) {
     omsi::app::TileStreamRequest tile_stream{};
     omsi::map::EntryPoint stream_focus{};
     bool use_stream_focus = false;
+    std::optional<std::pair<std::int32_t, std::int32_t>> session_wc_anchor;
     bool restore_orbit = false;
     float restore_radius = 50.f;
     float restore_theta = 0.f;
@@ -782,6 +784,23 @@ int main(int argc, char** argv) {
         omsi::map::EntryPoint origin_spawn{};
         const bool spawn_at_origin = global_mut.entrypoints.empty();
         if (spawn_at_origin) origin_spawn = omsi::map::default_spawn_entrypoint();
+
+        // [worldcoordinates]: lay the tile grid out around the tile the session starts on, as OMSI lays it
+        // out around the camera's tile (rows are 2.8 cm narrower per step north; anchored on the map's
+        // westmost column, Spandau's crossings 24 columns east were 0.68 m off between rows). A tile-stream
+        // restart keeps its session's anchor: its focus is a world position on that grid.
+        if (global_mut.world_coordinates) {
+            if (use_stream_focus && session_wc_anchor) {
+                omsi::map::set_world_grid_anchor(global_mut, session_wc_anchor->first, session_wc_anchor->second);
+            } else if (!spawn_at_origin) {
+                std::int32_t agx = 0, agy = 0;
+                if (omsi::map::world_grid_anchor_for_entry(global_mut, global_mut.entrypoints[entry_index], agx,
+                                                           agy)) {
+                    omsi::map::set_world_grid_anchor(global_mut, agx, agy);
+                    session_wc_anchor = std::pair{agx, agy};
+                }
+            }
+        }
 
         omsi::map::EntryPoint ep =
             use_stream_focus ? stream_focus
@@ -903,6 +922,7 @@ int main(int argc, char** argv) {
             entry_index = switch_entry;
             prompt_entrypoint = false; // launcher already chose entrypoint
             current_ws.reset();
+            session_wc_anchor.reset();
             if (view_only) {
                 boot_progress(0.05f, omsi::ui::i18n::tr_lit("Modo solo visualización — sin copiar workspace…"));
                 omsi::log::info("VIEW-ONLY switch: no robocopy, map=" + map_cfg.string());

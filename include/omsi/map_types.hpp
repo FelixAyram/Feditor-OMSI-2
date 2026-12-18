@@ -65,6 +65,15 @@ struct GlobalMap {
     std::string name;
     std::string friendly_name;
     bool world_coordinates = false;
+    // [worldcoordinates] only: the tile the tile grid is laid out around. Each row of a world-coordinates
+    // map is as wide as its Mercator row (w(gy) = 2πR·cos(lat)/2^16, 2.8 cm less per row north at 52°), and
+    // OMSI places the tiles around the camera's tile: two tiles of the same column sit straight above each
+    // other there. A planar layout can be exact like that only near one column, so it is the tile the
+    // session starts on (set_world_grid_anchor), else the [mapcam] tile, never the map's westmost column
+    // (Spandau's 2379 put column 2403 0.68 m off between rows). Classic 300 m maps ignore it.
+    bool wc_anchor_set = false;
+    std::int32_t wc_anchor_gx = 0;
+    std::int32_t wc_anchor_gy = 0;
     MapCam mapcam{};
     std::vector<GroundTex> ground_textures;
     std::vector<MapTileRef> tiles;

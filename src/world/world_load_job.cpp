@@ -34,12 +34,21 @@ std::shared_ptr<const map::MapTileLayout> cached_tile_layout(const map::GlobalMa
     static std::filesystem::path root;
     static std::size_t tiles = static_cast<std::size_t>(-1);
     static const map::GlobalMap* owner = nullptr;
+    // [worldcoordinates] grid anchor: a layout of another anchor puts every tile elsewhere
+    static bool anchor_set = false;
+    static std::int32_t anchor_gx = 0;
+    static std::int32_t anchor_gy = 0;
     std::lock_guard<std::mutex> lk(mu);
-    if (!layout || owner != &global || tiles != global.tiles.size() || root != global.root) {
+    if (!layout || owner != &global || tiles != global.tiles.size() || root != global.root ||
+        anchor_set != global.wc_anchor_set || anchor_gx != global.wc_anchor_gx ||
+        anchor_gy != global.wc_anchor_gy) {
         layout = std::make_shared<const map::MapTileLayout>(map::build_map_tile_layout(global));
         owner = &global;
         tiles = global.tiles.size();
         root = global.root;
+        anchor_set = global.wc_anchor_set;
+        anchor_gx = global.wc_anchor_gx;
+        anchor_gy = global.wc_anchor_gy;
     }
     return layout;
 }

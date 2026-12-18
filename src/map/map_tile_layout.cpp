@@ -108,7 +108,11 @@ bool wc_cell_from_world(const MapTileLayout& layout, const f4f23ma::f32 world_x,
     if (iy < 0 || iy >= layout.wc_ny) return false;
     if (y_abs >= rows[static_cast<std::size_t>(iy)] + layout.wc_row_height[static_cast<std::size_t>(iy)])
         return false;
-    const std::size_t aidx = static_cast<std::size_t>(ay) * static_cast<std::size_t>(layout.wc_nx) +
+    // Columns are w(row) wide and counted from the anchor column in every row (wc_rect_lookup), so the
+    // point's absolute X must be taken with this row's anchor-column origin. The anchor row's (as before)
+    // was agx·(w(anchor row) − w(row)) off — tens of metres on Spandau (gx ≈ 2400) one row away, so empty
+    // cells north/south of the anchor row were never found (tile creation, camera tile, terrain cull).
+    const std::size_t aidx = static_cast<std::size_t>(iy) * static_cast<std::size_t>(layout.wc_nx) +
                              static_cast<std::size_t>(ax);
     const f4f23ma::f32 x_abs = world_x + layout.wc_col_origin_x[aidx];
     std::int32_t lo = 0;
@@ -335,15 +339,58 @@ MapTileLayout build_map_tile_layout(const GlobalMap& global) {
     probe.map_world_coordinates = global.world_coordinates;
     std::int32_t min_x = std::numeric_limits<std::int32_t>::max();
     std::int32_t min_y = std::numeric_limits<std::int32_t>::max();
+    std::int32_t max_x = std::numeric_limits<std::int32_t>::min();
+    std::int32_t max_y = std::numeric_limits<std::int32_t>::min();
     bool any = false;
     for (const auto& ref : global.tiles) {
         if (!std::filesystem::exists(ref.tile_path)) continue;
         any = true;
         min_x = std::min(min_x, ref.grid_x);
         min_y = std::min(min_y, ref.grid_y);
+        max_x = std::max(max_x, ref.grid_x);
+        max_y = std::max(max_y, ref.grid_y);
     }
     if (!any) return {};
+    if (global.world_coordinates) {
+        // The anchor must lie on the map: the WC prefix tables span the tiles and the anchor.
+        auto on_map = [&](const std::int32_t gx, const std::int32_t gy) {
+            return gx >= min_x && gx <= max_x && gy >= min_y && gy <= max_y;
+        };
+        if (global.wc_anchor_set && on_map(global.wc_anchor_gx, global.wc_anchor_gy))
+            return build_map_tile_layout(global, global.wc_anchor_gx, global.wc_anchor_gy);
+        if (global.mapcam.valid && on_map(global.mapcam.grid_x, global.mapcam.grid_y))
+            return build_map_tile_layout(global, global.mapcam.grid_x, global.mapcam.grid_y);
+    }
     return build_map_tile_layout(global, min_x, min_y);
+}
+
+bool world_grid_anchor_for_entry(const GlobalMap& global, const EntryPoint& ep, std::int32_t& grid_x,
+                                 std::int32_t& grid_y) {
+    if (!global.world_coordinates) return false;
+    // category = index into [map] (entrypoints of world-coordinates maps are tile-local)
+    if (ep.category >= 0 && static_cast<std::size_t>(ep.category) < global.tiles.size()) {
+        const auto& ref = global.tiles[static_cast<std::size_t>(ep.category)];
+        grid_x = ref.grid_x;
+        grid_y = ref.grid_y;
+        return true;
+    }
+    const auto layout = build_map_tile_layout(global);
+    if (const auto* metric = find_tile_at_world_position(layout, ep.position.x, ep.position.y)) {
+        grid_x = metric->grid_x;
+        grid_y = metric->grid_y;
+        return true;
+    }
+    return false;
+}
+
+void set_world_grid_anchor(GlobalMap& global, const std::int32_t grid_x, const std::int32_t grid_y) {
+    if (!global.world_coordinates) return;
+    global.wc_anchor_set = true;
+    global.wc_anchor_gx = grid_x;
+    global.wc_anchor_gy = grid_y;
+    // entry world positions are tile origin + local: redo them on the new grid
+    resolve_entry_world_positions(global);
+    log::info("WC grid anchor tile=(" + std::to_string(grid_x) + "," + std::to_string(grid_y) + ")");
 }
 
 std::pair<f4f23ma::f32, f4f23ma::f32> tile_origin_xy(const MapTileLayout& layout, const std::int32_t grid_x,

@@ -370,6 +370,10 @@ endif()
 add_executable(tile_stream_load_test src/test/tile_stream_load_test.cpp)
 target_link_libraries(tile_stream_load_test PRIVATE omsi_core)
 
+# [worldcoordinates] tile grid against Spandau's crossing joints (and classic 300 m maps unchanged).
+add_executable(wc_tile_grid_test src/test/wc_tile_grid_test.cpp)
+target_link_libraries(wc_tile_grid_test PRIVATE omsi_core)
+
 # OMSI .osc coverage over the installed game (Sceneryobjects + Vehicles).
 add_executable(osc_script_test src/test/osc_script_test.cpp)
 target_link_libraries(osc_script_test PRIVATE omsi_core)

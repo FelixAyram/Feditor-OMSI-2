@@ -54,7 +54,15 @@ struct MapTileLayout {
 
 // Mirrors docs/js/map_processor.js getTileOriginFromMetric + applyWorldLayout.
 // Optional keep_anchor: reuse previous origin_anchor so adding west/south tiles does not shift the map.
+// Anchor: classic maps the min grid; [worldcoordinates] maps global.wc_anchor (session tile), else the
+// [mapcam] tile, else the min grid (see GlobalMap::wc_anchor_set).
 [[nodiscard]] MapTileLayout build_map_tile_layout(const GlobalMap& global);
+// [worldcoordinates]: the tile an entrypoint lies on, to lay the grid out around it (false on classic maps).
+[[nodiscard]] bool world_grid_anchor_for_entry(const GlobalMap& global, const EntryPoint& ep,
+                                               std::int32_t& grid_x, std::int32_t& grid_y);
+// [worldcoordinates]: lay the tile grid out around tile (grid_x, grid_y) and redo the entrypoints' world
+// positions on it. No-op on classic maps.
+void set_world_grid_anchor(GlobalMap& global, std::int32_t grid_x, std::int32_t grid_y);
 [[nodiscard]] MapTileLayout build_map_tile_layout(const GlobalMap& global, std::int32_t origin_anchor_gx,
                                                   std::int32_t origin_anchor_gy);
 [[nodiscard]] f4f23ma::f32 latitude_deg_from_grid_y(std::int32_t grid_y);
