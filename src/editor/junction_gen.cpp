@@ -1583,6 +1583,111 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             }
         return v.back().second;
     };
+    // The road that runs through (the main road picked in the panel, else two roads facing each other with the same
+    // carriageway, clearly the widest pair): between its two mouths its own cross-section is carried from one
+    // mouth to the other (each lateral offset a Hermite from A's height to B's, both grades kept) - its crown,
+    // cant and kerbs stay where the splines have them. The membrane over the whole crossing averaged the roads
+    // and left a "belly" in the middle that followed none of them. The other roads then meet this corridor.
+    // OMSI_JUNC_NO_THROUGH=1 turns it off (A/B).
+    int thr_a = -1, thr_b = -1;
+    float thr_L = 0.f, thr_midA = 0.f, thr_midB = 0.f;
+    V2 thr_PA{}, thr_dir{}, thr_nrm{};
+    if (prm.kind == 0 && arms.size() >= 3 && !std::getenv("OMSI_JUNC_NO_THROUGH")) {
+        auto width = [](const Arm& a) { return a.road_r - a.road_l; };
+        if (mains_on) {
+            if (dot(arms[static_cast<std::size_t>(main_a)].d, arms[static_cast<std::size_t>(main_b)].d) < -0.8f) {
+                thr_a = main_a;
+                thr_b = main_b;
+            }
+        } else {
+            float best = 0.f, second = 0.f;
+            for (int i = 0; i < n; ++i)
+                for (int j = i + 1; j < n; ++j) {
+                    const Arm& A = arms[static_cast<std::size_t>(i)];
+                    const Arm& B = arms[static_cast<std::size_t>(j)];
+                    if (A.mesh_only || B.mesh_only || dot(A.d, B.d) > -0.92f) continue;
+                    if (std::fabs(width(A) - width(B)) > 1.2f) continue;
+                    const float w = (std::min)(width(A), width(B));
+                    if (w > best) {
+                        second = best;
+                        best = w;
+                        thr_a = i;
+                        thr_b = j;
+                    } else {
+                        second = (std::max)(second, w);
+                    }
+                }
+            // (two equal pairs - a crossing of two like roads: none goes through, the membrane as before)
+            if (thr_a >= 0 && second > 0.f && best - second < 1.f) thr_a = thr_b = -1;
+            // (the other roads must be clearly narrower too: a road as wide as the through one is no side road)
+            if (thr_a >= 0)
+                for (int i = 0; i < n; ++i)
+                    if (i != thr_a && i != thr_b && width(arms[static_cast<std::size_t>(i)]) > best + 0.5f) thr_a = thr_b = -1;
+        }
+        if (thr_a >= 0) {
+            const Arm& A = arms[static_cast<std::size_t>(thr_a)];
+            const Arm& B = arms[static_cast<std::size_t>(thr_b)];
+            thr_midA = 0.5f * (A.road_l + A.road_r);
+            thr_midB = 0.5f * (B.road_l + B.road_r);
+            thr_PA = A.xy(thr_midA);
+            const V2 PB = B.xy(thr_midB);
+            thr_L = vlen(PB - thr_PA);
+            if (thr_L < 1.f || thr_L > 120.f) {
+                thr_a = thr_b = -1;
+            } else {
+                thr_dir = (PB - thr_PA) * (1.f / thr_L);
+                thr_nrm = A.r; // (A's right: B's left, its u runs the other way)
+                log::info("junction: through road " + std::to_string(A.sp->id) + " - " + std::to_string(B.sp->id) +
+                          (mains_on ? " (main road)" : " (auto)"));
+            }
+        }
+    }
+    bool thr_on = thr_a >= 0;
+    // corridor height at p, and how much p belongs to it (1 on its carriageway, 0 at its sidewalks' outer edge)
+    auto thr_z = [&](V2 p, float& w) {
+        w = 0.f;
+        if (!thr_on) return 0.f;
+        const Arm& A = arms[static_cast<std::size_t>(thr_a)];
+        const Arm& B = arms[static_cast<std::size_t>(thr_b)];
+        const float t = dot(p - thr_PA, thr_dir) / thr_L;
+        const float l = dot(p - thr_PA, thr_nrm);
+        if (t < -0.05f || t > 1.05f) return 0.f;
+        const float uA = thr_midA + l, uB = thr_midB - l;
+        const float in_l = A.road_l - uA, in_r = uA - A.road_r; // > 0: outside the carriageway
+        const float out = (std::max)(in_l, in_r);
+        static const float kfade = std::getenv("OMSI_JUNC_FADE") ? static_cast<float>(std::atof(std::getenv("OMSI_JUNC_FADE"))) : 1.5f; // (A/B: how far past its kerb, in sidewalk widths, the through road gives way)
+        const float fade = (std::max)(1.f, kfade * (out == in_l ? A.road_l - A.side_l : A.side_r - A.road_r));
+        if (out >= fade) return 0.f;
+        const float f = out <= 0.f ? 1.f : 1.f - out / fade;
+        w = f * f * (3.f - 2.f * f);
+        const float ua = (std::clamp)(uA, A.road_l, A.road_r), ub = (std::clamp)(uB, B.road_l, B.road_r);
+        const float z0 = A.zsurf(ua), z1 = B.zsurf(ub);
+        const float m0 = -slope_at(static_cast<std::size_t>(thr_a), ua) * thr_L;
+        const float m1 = slope_at(static_cast<std::size_t>(thr_b), ub) * thr_L;
+        const float tt = (std::clamp)(t, 0.f, 1.f), t2 = tt * tt, t3 = t2 * tt;
+        return (2.f * t3 - 3.f * t2 + 1.f) * z0 + (t3 - 2.f * t2 + tt) * m0 + (-2.f * t3 + 3.f * t2) * z1 + (t3 - t2) * m1;
+    };
+    // (a side road far above / below the through road - a junction on a steep hill - would fold at the corridor's
+    // edge: the through road then gives way to the membrane as before)
+    if (thr_on) {
+        const Arm& A = arms[static_cast<std::size_t>(thr_a)];
+        for (int i = 0; i < n && thr_on; ++i) {
+            if (i == thr_a || i == thr_b) continue;
+            const Arm& S = arms[static_cast<std::size_t>(i)];
+            const V2 q = S.xy(0.5f * (S.road_l + S.road_r));
+            const float l = dot(q - thr_PA, thr_nrm);
+            const float le = (std::clamp)(l, A.road_l - thr_midA, A.road_r - thr_midA);
+            const V2 qe = q + thr_nrm * (le - l);
+            float w = 0.f;
+            const float ze = thr_z(qe, w);
+            const float grade = std::fabs(S.zsurf(0.5f * (S.road_l + S.road_r)) - ze) / (std::max)(2.f, vlen(q - qe));
+            if (w < 0.5f || grade > 0.06f) {
+                log::info("junction: through road off (side road " + std::to_string(S.sp->id) + " grade " +
+                          std::to_string(static_cast<int>(grade * 100.f)) + "%)");
+                thr_on = false;
+            }
+        }
+    }
     // A smooth surface over the whole junction (a cubic in x, y fitted to every mouth's heights and the way its
     // road climbs into the junction), each mouth's own plane blended in only near it (its crown / cant exact at
     // the cut). The distance blend alone made a terrace in front of every mouth and waves between roads at very
@@ -1705,6 +1810,16 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             }
             std::vector<char> fixed(N, 0);
             for (std::size_t c = 0; c < N; ++c) {
+                if (thr_on) { // (the through road's carriageway holds the membrane at its own heights)
+                    const int ix = static_cast<int>(c % static_cast<std::size_t>(hnx)), iy = static_cast<int>(c / static_cast<std::size_t>(hnx));
+                    float w = 0.f;
+                    const float zc = thr_z(V2{hx0 + hcell * static_cast<float>(ix), hy0 + hcell * static_cast<float>(iy)}, w);
+                    if (w >= 0.999f) {
+                        fixed[c] = 1;
+                        hz[c] = zc;
+                        continue;
+                    }
+                }
                 if (fcnt[c]) {
                     fixed[c] = 1;
                     hz[c] = fsum[c] / static_cast<float>(fcnt[c]);
@@ -1834,7 +1949,12 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             two_st(p, s, t);
             return two_zst(s, t);
         }
-        const float zp = z_base(p);
+        float zp = z_base(p);
+        float thr_w = 0.f;
+        if (thr_on) {
+            const float zc = thr_z(p, thr_w);
+            zp += (zc - zp) * thr_w; // (on the through road's carriageway: its own surface, exactly)
+        }
         constexpr std::size_t kMaxArms = 16;
         std::array<float, kMaxArms> sv{}, rv{};
         const std::size_t na = (std::min)(arms.size(), kMaxArms);
@@ -1848,6 +1968,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             if (dd >= D) continue;
             const float f = 1.f - dd / D;
             sv[ai] = f * f * (3.f - 2.f * f); // smoothstep: 1 at the mouth, 0 (flat) at D
+            if (thr_on && static_cast<int>(ai) != thr_a && static_cast<int>(ai) != thr_b) sv[ai] *= 1.f - thr_w;
             rv[ai] = a.zsurf(u) + slope_at(ai, u) * dot(p - q, a.d) - zp;
             smax = (std::max)(smax, sv[ai]);
         }

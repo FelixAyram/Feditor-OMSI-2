@@ -3,6 +3,7 @@
 // end of another junction path), ends on an outgoing lane's mouth (or the start of another), never on its own
 // arm, and the .sco it writes reads back with the same paths.
 #include "omsi/junction_gen.hpp"
+#include "omsi/map_tile_layout.hpp"
 #include "omsi/sco_types.hpp"
 #include "omsi/crossing_height_deform.hpp"
 #include "omsi/spline_types.hpp"
@@ -2312,6 +2313,83 @@ int lane_spline_cases(const std::filesystem::path& root, const std::filesystem::
     return fails;
 }
 
+// JIDS=a,b,c JMAP=<map>: a junction from those splines of the map (world positions from the tile layout), and how
+// far the plate leaves the straight line between the two widest facing mouths ("belly") at each lateral offset.
+int ids_case(const std::filesystem::path& root, const std::filesystem::path& out, const char* mapname, const char* ids) {
+    std::set<std::int32_t> want;
+    for (const char* p = ids; *p;) {
+        want.insert(std::atoi(p));
+        while (*p && *p != ',') ++p;
+        if (*p) ++p;
+    }
+    const auto gm = map::load_global_map(root / "maps" / mapname / "global.cfg");
+    if (!gm) return 1;
+    const auto lay = map::build_map_tile_layout(*gm);
+    std::vector<map::SplineInst> sps;
+    for (const auto& te : lay.catalog) {
+        if (sps.size() >= want.size()) break;
+        const auto td = map::load_map_tile(te.tile_path, root);
+        if (!td) continue;
+        for (auto sp : td->splines)
+            if (want.count(sp.id) && std::none_of(sps.begin(), sps.end(), [&](const auto& q) { return q.id == sp.id; })) {
+                sp.position.x += te.origin_x;
+                sp.position.y += te.origin_y;
+                sps.push_back(sp);
+            }
+    }
+    std::printf("found %zu of %zu splines\n", sps.size(), want.size());
+    editor::JunctionParams prm{};
+    if (const char* mr = std::getenv("JMAIN"))
+        for (const char* p = mr; *p;) {
+            prm.main_roads.push_back(std::atoi(p));
+            while (*p && *p != ',') ++p;
+            if (*p) ++p;
+        }
+    const int f = check("ids", sps, root, prm, out);
+    const auto r = editor::build_junction(sps, root, prm);
+    if (!r.error.empty()) return 1;
+    int ia = -1, ib = -1;
+    float best = 0.f;
+    for (std::size_t i = 0; i < r.arms.size(); ++i)
+        for (std::size_t j = i + 1; j < r.arms.size(); ++j) {
+            const auto &A = r.arms[i], &B = r.arms[j];
+            if (A.dir_x * B.dir_x + A.dir_y * B.dir_y > -0.8f) continue;
+            const float w = (std::min)(A.u_r - A.u_l, B.u_r - B.u_l);
+            if (w > best) {
+                best = w;
+                ia = static_cast<int>(i);
+                ib = static_cast<int>(j);
+            }
+        }
+    if (ia < 0) return f;
+    const auto &A = r.arms[static_cast<std::size_t>(ia)], &B = r.arms[static_cast<std::size_t>(ib)];
+    const float rx = A.dir_y, ry = -A.dir_x; // A's right
+    float worst = 0.f;
+    for (float u = A.u_l + 0.3f; u <= A.u_r - 0.3f; u += 1.f) {
+        const float ax = A.mouth_x + rx * u - A.dir_x * 0.3f - r.cx, ay = A.mouth_y + ry * u - A.dir_y * 0.3f - r.cy;
+        // B's mouth at the same line (A's lateral u)
+        const float bt = ((B.mouth_x - A.mouth_x) * -A.dir_x + (B.mouth_y - A.mouth_y) * -A.dir_y) - 0.6f;
+        const float bx = ax - A.dir_x * bt, by = ay - A.dir_y * bt;
+        const auto za = plate_z(r, ax, ay), zb = plate_z(r, bx, by);
+        if (!za || !zb) continue;
+        std::printf("  u %+6.1f:", u);
+        for (int k = 1; k < 10; ++k) {
+            const float t = k / 10.f;
+            const auto z = plate_z(r, ax + (bx - ax) * t, ay + (by - ay) * t);
+            if (!z) {
+                std::printf("     .");
+                continue;
+            }
+            const float dev = *z - (*za + (*zb - *za) * t);
+            worst = (std::max)(worst, std::fabs(dev));
+            std::printf(" %+5.0f", dev * 100.f);
+        }
+        std::printf("  (cm off the straight line A-B)\n");
+    }
+    std::printf("through road %d-%d: worst belly %.0f cm\n", A.spline_id, B.spline_id, worst * 100.f);
+    return f;
+}
+
 int main(int argc, char** argv) {
     const std::filesystem::path root = argc > 1 ? argv[1] : "F:/SteamLibrary/steamapps/common/OMSI 2";
     const std::filesystem::path out = argc > 2 ? argv[2] : std::filesystem::temp_directory_path() / "f4_junction_test";
@@ -2350,6 +2428,7 @@ int main(int argc, char** argv) {
         std::printf(f ? "FAILED %d\n" : "ALL OK\n", f);
         return f ? 1 : 0;
     }
+    if (const char* ids = std::getenv("JIDS"); ids && std::getenv("JMAP")) return ids_case(root, out, std::getenv("JMAP"), ids);
     if (const char* mp = std::getenv("JMAP")) {
         const int f = map_cases(root, out, mp);
         std::printf(f ? "FAILED %d\n" : "ALL OK\n", f);
