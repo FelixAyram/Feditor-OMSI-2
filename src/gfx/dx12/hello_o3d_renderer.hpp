@@ -429,6 +429,13 @@ public:
     [[nodiscard]] ID3D12Device* dx12_device() const;
     [[nodiscard]] ID3D12CommandQueue* dx12_command_queue() const;
     [[nodiscard]] std::uint32_t dx12_num_frames_in_flight() const { return kFrameCount; }
+    // OpenGL backend (gfx/gl): the picture is drawn with OpenGL in this window; D3D12 (WARP) only owns resources.
+    [[nodiscard]] bool is_opengl() const { return gl_ != nullptr; }
+    // The 3D scene is drawn at this fraction of the window (0.25..1) and stretched; the UI stays sharp.
+    // (OpenGL and D3D12; the laptop profile uses 0.75 from 900 px high unless set here or FEDITOR_RENDER_SCALE)
+    void set_render_scale(float scale);
+    [[nodiscard]] float render_scale() const;
+    struct GlState;
 
     // Public so o3d translation units (CSM, draw helpers) can name the type.
     struct Impl;
@@ -453,6 +460,7 @@ private:
     bool create_fxaa_pipeline();
     void record_fxaa_pass(ID3D12GraphicsCommandList* cmd, std::uint32_t frame_index);
     void record_msaa_resolve(ID3D12GraphicsCommandList* cmd, ID3D12Resource* dest);
+    void record_upscale_pass(ID3D12GraphicsCommandList* cmd, std::uint32_t frame_index, float sx, float sy);
     [[nodiscard]] bool scene_postfx_active() const;
     [[nodiscard]] bool scene_msaa_active() const;
     bool upload_axis_gpu();
@@ -462,6 +470,14 @@ private:
     void bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch& batch, const std::filesystem::path& texture_path,
                            std::uint8_t alpha_mode, int text_texture_index, const float* solid_rgba);
     void bind_pbr_textures(MaterialDrawBatch& batch, const ProcMeshSubrange& sub);
+
+    // OpenGL backend (o3d/gl_render.cpp)
+    bool gl_initialize(HWND__* hwnd);
+    void gl_render();
+    void gl_shutdown();
+    void gl_save_screenshot(const std::filesystem::path& path);
+    GlState* gl_ = nullptr;
+    HWND__* gl_dummy_hwnd_ = nullptr; // hidden window of the (never shown) WARP swap chain
 
     HWND__* hwnd_ = nullptr;
     std::uint32_t width_ = 0;

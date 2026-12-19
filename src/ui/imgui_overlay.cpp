@@ -1,3 +1,6 @@
+#include "third_party/imgui_gl3/imgui_impl_opengl3.h"
+#include "gfx/gl/gl_mirror.hpp"
+#include "gfx/dx12/hello_o3d_renderer.hpp"
 #include "ui/imgui_overlay.hpp"
 
 #include "gfx/dx12/hello_o3d_renderer.hpp"
@@ -577,6 +580,7 @@ struct ImGuiOverlay::State {
     Dx12UiHeap heap{};
     bool win32_backend = false;
     bool glfw_backend = false;
+    bool gl_backend = false; // OpenGL renderer: ImGui_ImplOpenGL3 instead of ImGui_ImplDX12
 };
 
 ImGuiOverlay::~ImGuiOverlay() { shutdown(); }
@@ -623,6 +627,26 @@ bool ImGuiOverlay::initialize(GLFWwindow* window, gfx::dx12::HelloO3dRenderer& r
         return false;
     }
     state->glfw_backend = true;
+
+    // (the UI's image slots stay D3D12 descriptors either way; on OpenGL the mirror maps them to GL textures)
+    gfx::gl::mirror::add_heap(state->heap.srv_cpu.ptr, state->heap.srv_gpu.ptr, kImguiSrvCapacity,
+                              state->heap.srv_stride);
+    if (renderer.is_opengl()) {
+        if (!ImGui_ImplOpenGL3_Init("#version 330 core")) {
+            log::error("imgui init: OpenGL3 backend failed");
+            ImGui_ImplGlfw_Shutdown();
+            g_srv_heap = nullptr;
+            ImGui::DestroyContext();
+            delete state;
+            return false;
+        }
+        state->gl_backend = true;
+        state_ = state;
+        active_ = true;
+        renderer.set_imgui_overlay(this);
+        log::info("Dear ImGui overlay ready (GLFW + OpenGL3)");
+        return true;
+    }
 
     ImGui_ImplDX12_InitInfo dx12_info{};
     dx12_info.Device = device;
@@ -720,7 +744,8 @@ bool ImGuiOverlay::initialize_win32(HWND__* hwnd, gfx::dx12::HelloO3dRenderer& r
 
 void ImGuiOverlay::shutdown() {
     if (!active_) return;
-    ImGui_ImplDX12_Shutdown();
+    if (state_->gl_backend) ImGui_ImplOpenGL3_Shutdown();
+    else ImGui_ImplDX12_Shutdown();
     if (state_->glfw_backend) ImGui_ImplGlfw_Shutdown();
     if (state_->win32_backend) ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
@@ -732,7 +757,8 @@ void ImGuiOverlay::shutdown() {
 
 void ImGuiOverlay::begin_frame() {
     if (!active_) return;
-    ImGui_ImplDX12_NewFrame();
+    if (state_->gl_backend) ImGui_ImplOpenGL3_NewFrame();
+    else ImGui_ImplDX12_NewFrame();
     if (state_->glfw_backend) ImGui_ImplGlfw_NewFrame();
     if (state_->win32_backend) ImGui_ImplWin32_NewFrame();
     ui_auto_frame();
@@ -778,8 +804,16 @@ bool ImGuiOverlay::alloc_srv(D3D12_CPU_DESCRIPTOR_HANDLE* out_cpu, D3D12_GPU_DES
     return true;
 }
 
+void ImGuiOverlay::render_gl() {
+    if (!active_ || !state_ || !state_->gl_backend) return;
+    auto _w = omsi::MainThreadWatchdog::active_scope("imgui.gl_render_draw_data");
+    ImDrawData* draw_data = ImGui::GetDrawData();
+    if (!draw_data || draw_data->TotalVtxCount <= 0) return;
+    ImGui_ImplOpenGL3_RenderDrawData(draw_data);
+}
+
 void ImGuiOverlay::render_dx12(ID3D12GraphicsCommandList* command_list) {
-    if (!active_ || !command_list || !state_) return;
+    if (!active_ || !command_list || !state_ || state_->gl_backend) return;
     auto _w = omsi::MainThreadWatchdog::active_scope("imgui.dx12_render_draw_data");
     ImDrawData* draw_data = ImGui::GetDrawData();
     if (!draw_data || draw_data->TotalVtxCount <= 0) return;

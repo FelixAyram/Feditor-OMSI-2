@@ -50,7 +50,7 @@ constexpr int IDC_MAP_SEARCH = 1010;
 constexpr int IDC_MAP_CLEAR = 1011;
 constexpr int IDC_ENTRY_SEARCH = 1012;
 constexpr int IDC_ENTRY_CLEAR = 1013;
-constexpr int IDC_GFX = 1014;         // "Gráficos": auto / DirectX 12 / Vulkan / WARP
+constexpr int IDC_GFX = 1014;         // "Gráficos": auto / DirectX 12 / Vulkan / WARP / OpenGL
 
 // Text read from OMSI cfg files is ANSI (system code page) or UTF-8: always keep UTF-8 in memory.
 std::string utf8_text(const std::string& s) { return omsi::is_valid_utf8(s) ? s : omsi::acp_to_utf8(s); }
@@ -513,7 +513,7 @@ LRESULT CALLBACK DialogWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         // Graphics backend (docs/GFX_BACKENDS.md): saved to gfx_backend.txt; a different one restarts the editor.
         mk(0, L"STATIC", omsi::ui::i18n::tr_litw(L"Gráficos:"), SS_NOPREFIX, 12, 474, 58, 18, 0);
         st->gfxbox = mk(0, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 72, 470, 170, 200, IDC_GFX);
-        for (int k = 0; k < 4; ++k)
+        for (int k = 0; k < 5; ++k)
             SendMessageW(st->gfxbox, CB_ADDSTRING, 0,
                          reinterpret_cast<LPARAM>(
                              to_wide(gfx::backend::label(static_cast<gfx::backend::Kind>(k))).c_str()));

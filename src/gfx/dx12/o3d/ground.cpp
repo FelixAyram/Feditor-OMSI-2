@@ -1,3 +1,4 @@
+#include "gfx/gl/gl_dx12_hooks.hpp"
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 
 #include "gfx/dx12/common/dx12_common.hpp"
@@ -108,6 +109,8 @@ bool HelloO3dRenderer::upload_ground_plane(float center_x, float center_y, float
              "ground ib");
     throw_hr(chunk.index_buffer->Map(0, nullptr, &mapped), "ground ib map");
     std::memcpy(mapped, flat_indices.data(), index_buffer_size);
+    chunk.gl_mesh = omsi::gfx::gl::mirror::make_mesh(gpu_verts.data(), vertex_buffer_size, flat_indices.data(),
+                                                     index_buffer_size);
     chunk.index_buffer->Unmap(0, nullptr);
     chunk.index_buffer_view.BufferLocation = chunk.index_buffer->GetGPUVirtualAddress();
     chunk.index_buffer_view.SizeInBytes = index_buffer_size;
@@ -177,6 +180,7 @@ bool HelloO3dRenderer::upload_terrain_mesh(const omsi::o3d::Vertex* vertices, st
     throw_hr(chunk.index_buffer->Map(0, nullptr, &mapped), "terrain ib map");
     std::memcpy(mapped, indices, index_buffer_size);
     chunk.index_buffer->Unmap(0, nullptr);
+    chunk.gl_mesh = omsi::gfx::gl::mirror::make_mesh(vertices, vertex_buffer_size, indices, index_buffer_size);
     chunk.index_buffer_view.BufferLocation = chunk.index_buffer->GetGPUVirtualAddress();
     chunk.index_buffer_view.SizeInBytes = index_buffer_size;
     chunk.index_buffer_view.Format = DXGI_FORMAT_R32_UINT;
@@ -197,7 +201,7 @@ bool HelloO3dRenderer::upload_terrain_mesh(const omsi::o3d::Vertex* vertices, st
             offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount);
         try {
             if (!try_reset_upload_allocator()) {
-                d.device->CopyDescriptorsSimple(1, dst_cpu, white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                omsi_gl_copy_descriptors(d.device, 1, dst_cpu, white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             } else {
             throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "terrain tex cmd reset");
             const auto tex = load_texture_file(d.device.Get(), d.upload_command_list.Get(), dst_cpu, dst_gpu, texture_path);
@@ -205,7 +209,7 @@ bool HelloO3dRenderer::upload_terrain_mesh(const omsi::o3d::Vertex* vertices, st
                 d.texture_by_slot[slot] = tex.resource;
                 if (tex.upload_staging) d.texture_upload_scratch.push_back(tex.upload_staging);
                 d.texture_slot_files[slot] = texture_path;
-                d.device->CopyDescriptorsSimple(
+                omsi_gl_copy_descriptors(d.device, 
                     1,
                     offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
                                       kCbvDescriptorCount + slot + 1),
@@ -220,7 +224,7 @@ bool HelloO3dRenderer::upload_terrain_mesh(const omsi::o3d::Vertex* vertices, st
                 batch.has_texture = true;
             } else {
                 throw_hr(d.upload_command_list->Close(), "terrain tex close empty");
-                d.device->CopyDescriptorsSimple(1, dst_cpu, white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                omsi_gl_copy_descriptors(d.device, 1, dst_cpu, white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
                 omsi::log::warn("terrain texture load failed: " + texture_path.string());
             }
             }

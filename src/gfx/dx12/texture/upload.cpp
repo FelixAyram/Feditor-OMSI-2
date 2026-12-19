@@ -1,3 +1,5 @@
+#include "gfx/gl/gl_dx12_hooks.hpp"
+#include <functional>
 #include "gfx/dx12/dx12_texture.hpp"
 #include "gfx/dx12/texture/internal.hpp"
 #include "gfx/dx12/common/dx12_common.hpp"
@@ -202,6 +204,41 @@ RgbaMipChain build_rgba_mip_chain(const std::uint8_t* pixels, std::uint32_t widt
     return chain;
 }
 
+namespace {
+// OpenGL backend: the picture lives in GL (gl_mirror); the D3D12 side keeps a 4x4 single-mip placeholder of the
+// same format so its descriptors, caches and lifetimes work unchanged without holding the pixels twice in RAM.
+Dx12Texture gl_placeholder(ID3D12Device* device, const D3D12_CPU_DESCRIPTOR_HANDLE srv_cpu,
+                           const D3D12_GPU_DESCRIPTOR_HANDLE srv_gpu, DXGI_FORMAT format, std::uint32_t width,
+                           std::uint32_t height, const std::function<void(ID3D12Resource*)>& reg) {
+    Dx12Texture out{};
+    D3D12_RESOURCE_DESC tex_desc{};
+    tex_desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    tex_desc.Width = 4;
+    tex_desc.Height = 4;
+    tex_desc.DepthOrArraySize = 1;
+    tex_desc.MipLevels = 1;
+    tex_desc.Format = format;
+    tex_desc.SampleDesc.Count = 1;
+    CD3DX12_HEAP_PROPERTIES default_heap(D3D12_HEAP_TYPE_DEFAULT);
+    throw_hr(device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &tex_desc,
+                                              D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr,
+                                              IID_PPV_ARGS(out.resource.GetAddressOf())),
+             "gl placeholder texture");
+    reg(out.resource.Get());
+    D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc{};
+    srv_desc.Format = format;
+    srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    srv_desc.Texture2D.MipLevels = 1;
+    omsi_gl_create_srv(device, out.resource.Get(), &srv_desc, srv_cpu);
+    out.srv_gpu = srv_gpu;
+    out.width = width;
+    out.height = height;
+    out.valid = true;
+    return out;
+}
+} // namespace
+
 Dx12Texture upload_rgba_texture(ID3D12Device* device, ID3D12GraphicsCommandList* cmd_list,
                                 const D3D12_CPU_DESCRIPTOR_HANDLE srv_cpu,
                                 const D3D12_GPU_DESCRIPTOR_HANDLE srv_gpu, const std::uint8_t* pixels,
@@ -222,6 +259,9 @@ Dx12Texture upload_rgba_mip_chain(ID3D12Device* device, ID3D12GraphicsCommandLis
     const std::uint32_t width = chain.width;
     const std::uint32_t height = chain.height;
     const UINT levels = chain.levels;
+    if (omsi::gfx::gl::mirror::enabled())
+        return gl_placeholder(device, srv_cpu, srv_gpu, DXGI_FORMAT_R8G8B8A8_UNORM, width, height,
+                              [&](ID3D12Resource* r) { omsi::gfx::gl::mirror::register_rgba(r, width, height, chain.mips, levels); });
 
     D3D12_RESOURCE_DESC tex_desc{};
     tex_desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -290,7 +330,7 @@ Dx12Texture upload_rgba_mip_chain(ID3D12Device* device, ID3D12GraphicsCommandLis
     srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
     srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     srv_desc.Texture2D.MipLevels = levels;
-    device->CreateShaderResourceView(out.resource.Get(), &srv_desc, srv_cpu);
+    omsi_gl_create_srv(device, out.resource.Get(), &srv_desc, srv_cpu);
 
     out.srv_gpu = srv_gpu;
     out.width = width;
@@ -308,6 +348,11 @@ Dx12Texture upload_bc_texture(ID3D12Device* device, ID3D12GraphicsCommandList* c
     if (!device || !cmd_list || !blocks || width == 0 || height == 0) return out;
     if (!is_block_compressed(format)) return out;
     const UINT levels = (std::max)(1u, (std::min)(mip_levels, 16u));
+    if (omsi::gfx::gl::mirror::enabled())
+        return gl_placeholder(device, srv_cpu, srv_gpu, format, width, height, [&](ID3D12Resource* r) {
+            omsi::gfx::gl::mirror::register_bc(r, static_cast<std::uint32_t>(format), width, height, blocks, levels,
+                                               bc_block_bytes(format));
+        });
 
     D3D12_RESOURCE_DESC tex_desc{};
     tex_desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -386,7 +431,7 @@ Dx12Texture upload_bc_texture(ID3D12Device* device, ID3D12GraphicsCommandList* c
                                                      D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1)
             : D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     srv_desc.Texture2D.MipLevels = levels;
-    device->CreateShaderResourceView(out.resource.Get(), &srv_desc, srv_cpu);
+    omsi_gl_create_srv(device, out.resource.Get(), &srv_desc, srv_cpu);
 
     out.srv_gpu = srv_gpu;
     out.width = width;

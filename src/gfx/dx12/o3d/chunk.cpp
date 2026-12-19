@@ -1,3 +1,4 @@
+#include "gfx/gl/gl_dx12_hooks.hpp"
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 
 #include "gfx/dx12/common/dx12_common.hpp"
@@ -263,6 +264,7 @@ void HelloO3dRenderer::release_chunk_gpu(std::size_t chunk_index) {
     chunk.vertex_buffer.Reset();
     chunk.index_buffer.Reset();
     chunk.vb_alloc.reset(); // (its arena range is reused once the frames in flight are done)
+    chunk.gl_mesh.reset();
     chunk.vertex_buffer_view = {};
     chunk.index_buffer_view = {};
     chunk.shadow_batches.clear();
@@ -531,7 +533,7 @@ bool HelloO3dRenderer::replace_chunk_albedo_rgba(std::size_t chunk_index, const 
                 if (d.srv_next + 2u > kSrvDescriptorCount) continue;
                 slot = d.srv_next;
                 d.srv_next += 2;
-                d.device->CopyDescriptorsSimple(
+                omsi_gl_copy_descriptors(d.device, 
                     1,
                     offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
                                       kCbvDescriptorCount + slot + 1),
@@ -545,7 +547,7 @@ bool HelloO3dRenderer::replace_chunk_albedo_rgba(std::size_t chunk_index, const 
             if (d.srv_next + 2u > kSrvDescriptorCount) continue;
             slot = d.srv_next;
             d.srv_next += 2;
-            d.device->CopyDescriptorsSimple(
+            omsi_gl_copy_descriptors(d.device, 
                 1,
                 offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
                                   kCbvDescriptorCount + slot + 1),
@@ -747,16 +749,16 @@ bool HelloO3dRenderer::set_chunk_freetex_variant(std::size_t chunk_index, std::s
         const D3D12_GPU_DESCRIPTOR_HANDLE gpu = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, slot);
         d.srv_next += n;
         if (target == 0) {
-            d.device->CopyDescriptorsSimple(1, cpu(slot), cpu(ts->second), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            omsi_gl_copy_descriptors(d.device, 1, cpu(slot), cpu(ts->second), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             // the rest of the table (env map, night / light map) stays the slot's own
             for (std::uint32_t k = 1; k < n; ++k)
-                d.device->CopyDescriptorsSimple(1, cpu(slot + k), cpu(b.srv_slot + k), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                omsi_gl_copy_descriptors(d.device, 1, cpu(slot + k), cpu(b.srv_slot + k), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         } else {
             // the slot's own table with the item's night / light map in the night slot (+2 = t4)
             for (std::uint32_t k = 0; k < n; ++k)
                 if (k != 2u && k < n_own)
-                    d.device->CopyDescriptorsSimple(1, cpu(slot + k), cpu(b.srv_slot + k), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-            d.device->CopyDescriptorsSimple(1, cpu(slot + 2u), cpu(ts->second), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                    omsi_gl_copy_descriptors(d.device, 1, cpu(slot + k), cpu(b.srv_slot + k), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            omsi_gl_copy_descriptors(d.device, 1, cpu(slot + 2u), cpu(ts->second), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         }
         d.freetex_variants[vk] = gpu;
         return gpu;
@@ -863,7 +865,7 @@ bool HelloO3dRenderer::replace_chunk_albedo_file(std::size_t chunk_index, const 
             if (d.srv_next + 2u > kSrvDescriptorCount) continue;
             slot = d.srv_next;
             d.srv_next += 2;
-            d.device->CopyDescriptorsSimple(
+            omsi_gl_copy_descriptors(d.device, 
                 1,
                 offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
                                   kCbvDescriptorCount + slot + 1),
@@ -1075,7 +1077,7 @@ bool HelloO3dRenderer::copy_file_texture_srv(const std::filesystem::path& path, 
     dst.ptr = static_cast<SIZE_T>(dst_cpu_ptr);
     const D3D12_CPU_DESCRIPTOR_HANDLE src = offset_cpu_handle(
         d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + slot);
-    d.device->CopyDescriptorsSimple(1, dst, src, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    omsi_gl_copy_descriptors(d.device, 1, dst, src, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     return true;
 }
 
@@ -1195,6 +1197,7 @@ bool HelloO3dRenderer::replace_textured_mesh(std::size_t chunk_index, const omsi
     chunk.index_buffer_view.BufferLocation = chunk.index_buffer->GetGPUVirtualAddress();
     chunk.index_buffer_view.SizeInBytes = index_buffer_size;
     chunk.index_buffer_view.Format = DXGI_FORMAT_R32_UINT;
+    chunk.gl_mesh = omsi::gfx::gl::mirror::make_mesh(vertices, vertex_buffer_size, indices, index_buffer_size);
 
     MaterialDrawBatch batch{};
     batch.index_start = 0;

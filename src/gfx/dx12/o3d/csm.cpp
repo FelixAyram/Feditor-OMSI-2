@@ -1,3 +1,4 @@
+#include "gfx/gl/gl_dx12_hooks.hpp"
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 #include "gfx/dx12/common/dx12_common.hpp"
 #include "gfx/dx12/o3d/internal.hpp"
@@ -260,7 +261,7 @@ bool ensure_csm_resources(HelloO3dRenderer::Impl& d) {
     const D3D12_CPU_DESCRIPTOR_HANDLE cpu =
         offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
                           kCbvDescriptorCount + d.csm_srv_slot);
-    d.device->CreateShaderResourceView(d.csm_depth.Get(), &srv, cpu);
+    omsi_gl_create_srv(d.device, d.csm_depth.Get(), &srv, cpu);
     d.csm_srv_gpu = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, d.csm_srv_slot);
 
     const CD3DX12_HEAP_PROPERTIES upload(D3D12_HEAP_TYPE_UPLOAD);

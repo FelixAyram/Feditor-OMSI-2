@@ -107,6 +107,7 @@ add_library(omsi_core
     src/gfx/dx12/o3d/device.cpp
     src/gfx/dx12/o3d/draw.cpp
     src/gfx/dx12/o3d/frame.cpp
+    src/gfx/dx12/o3d/gl_render.cpp
     src/gfx/dx12/o3d/fxaa_post.cpp
     src/gfx/dx12/o3d/ground.cpp
     src/gfx/dx12/o3d/init.cpp
@@ -162,6 +163,9 @@ add_library(omsi_core
     src/ui/ultralight_html_dialog.cpp
     src/ui/map_editor_ultralight_panel.cpp
     src/ui/detail/imgui_impl_win32.cpp
+    src/third_party/imgui_gl3/imgui_impl_opengl3.cpp
+    src/gfx/gl/gl_api.cpp
+    src/gfx/gl/gl_mirror.cpp
 )
 
 target_include_directories(omsi_core PUBLIC
@@ -178,7 +182,7 @@ target_link_libraries(omsi_core PUBLIC glfw imgui::imgui omsi_miniz)
 target_include_directories(omsi_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
 if(WIN32)
-    target_link_libraries(omsi_core PUBLIC d3d12 dxgi d3dcompiler comctl32 winhttp windowscodecs ole32 winmm dbghelp)
+    target_link_libraries(omsi_core PUBLIC d3d12 dxgi d3dcompiler opengl32 comctl32 winhttp windowscodecs ole32 winmm dbghelp)
     if(EXISTS "${OMSI_ULTRALIGHT_ROOT}/include/Ultralight/Ultralight.h")
         target_compile_definitions(omsi_core PUBLIC OMSI_ULTRALIGHT_UI=1)
         # Hot-reloadable HTML/JS UI (edit assets, press F5 — no C++ rebuild).
@@ -261,7 +265,8 @@ if(WIN32)
     # Graphics backends (docs/GFX_BACKENDS.md): d3d12.dll / dxgi.dll are delay-loaded so --gfx vulkan can
     # preload vkd3d-proton + DXVK dxgi from <exe>/vkd3d before the renderer binds to them.
     target_link_libraries(omsi_f4_viewer PRIVATE delayimp)
-    target_link_options(omsi_f4_viewer PRIVATE "/DELAYLOAD:d3d12.dll" "/DELAYLOAD:dxgi.dll")
+    # (opengl32 too: it pulls dxgi.dll in at start-up, which kept the Vulkan backend from preloading vkd3d)
+    target_link_options(omsi_f4_viewer PRIVATE "/DELAYLOAD:d3d12.dll" "/DELAYLOAD:dxgi.dll" "/DELAYLOAD:opengl32.dll")
     if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/vkd3d")
         add_custom_command(TARGET omsi_f4_viewer POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/third_party/vkd3d"

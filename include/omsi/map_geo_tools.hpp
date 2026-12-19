@@ -161,6 +161,7 @@ struct EditorUiSettings {
     bool show_onlyeditor_objects = true; // Vista > Objetos onlyeditor ([onlyeditor] .sco, entrypoints)
     float shadow_distance_m = 0.f;    // Vista > Graficos > Distancia de sombras (0 = the visual radius)
     bool vsync = true; // monitor vertical sync (Present interval 1); saved with the other editor prefs
+    bool laptop_defaults = false; // the laptop profile's cheap Vista values were set once (omsi/perf_profile.hpp)
     std::uint32_t shadow_map_size = 4096;
     bool hints_ignore = false;
     bool place_feedback = true;

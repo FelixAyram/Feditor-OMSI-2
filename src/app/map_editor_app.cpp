@@ -1,3 +1,4 @@
+#include "omsi/perf_profile.hpp"
 #include "omsi/fs_cow.hpp"
 #include "omsi/disk_stats.hpp"
 #include "omsi/path_utf8.hpp"

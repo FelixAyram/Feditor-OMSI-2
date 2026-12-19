@@ -1,3 +1,4 @@
+#include "gfx/gl/gl_dx12_hooks.hpp"
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 
 #include "gfx/dx12/common/dx12_common.hpp"
@@ -53,11 +54,23 @@ bool HelloO3dRenderer::create_device_and_swapchain(HWND__* hwnd) {
         throw_hr(D3D12CreateDevice(d.adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(d.device.GetAddressOf())),
                  "D3D12CreateDevice(WARP)");
     } else {
+        // FEDITOR_ADAPTER=<part of the name> (e.g. "vega"): that GPU instead of the first one (tests on an iGPU)
+        std::wstring want;
+        {
+            wchar_t env[128]{};
+            if (GetEnvironmentVariableW(L"FEDITOR_ADAPTER", env, 128) > 0) want = env;
+            for (auto& c : want) c = static_cast<wchar_t>(towlower(c));
+        }
         for (UINT i = 0; d.factory->EnumAdapters1(i, d.adapter.ReleaseAndGetAddressOf()) != DXGI_ERROR_NOT_FOUND;
              ++i) {
             DXGI_ADAPTER_DESC1 desc{};
             d.adapter->GetDesc1(&desc);
             if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) continue;
+            if (!want.empty()) {
+                std::wstring name = desc.Description;
+                for (auto& c : name) c = static_cast<wchar_t>(towlower(c));
+                if (name.find(want) == std::wstring::npos) continue;
+            }
             if (SUCCEEDED(D3D12CreateDevice(d.adapter.Get(), D3D_FEATURE_LEVEL_11_0,
                                             IID_PPV_ARGS(d.device.GetAddressOf()))))
                 break;
@@ -164,6 +177,10 @@ bool HelloO3dRenderer::create_device_and_swapchain(HWND__* hwnd) {
     d.cbv_heap = d.srv_heap;
     d.srv_stride = d.device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     d.srv_heap_gpu = offset_gpu_handle(d.srv_heap->GetGPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount);
+    // OpenGL backend: materials keep GPU handles into this heap; the mirror maps them back to their GL textures
+    omsi::gfx::gl::mirror::add_heap(d.srv_heap->GetCPUDescriptorHandleForHeapStart().ptr,
+                                    d.srv_heap->GetGPUDescriptorHandleForHeapStart().ptr, kHeapDescriptorCount,
+                                    d.srv_stride);
 
     const D3D12_CPU_DESCRIPTOR_HANDLE srv_cpu_white =
         offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount);
@@ -284,7 +301,7 @@ bool HelloO3dRenderer::create_device_and_swapchain(HWND__* hwnd) {
     srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
     srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     srv_desc.Texture2D.MipLevels = 1;
-    d.device->CreateShaderResourceView(d.white_texture.Get(), &srv_desc, srv_cpu_white);
+    omsi_gl_create_srv(d.device, d.white_texture.Get(), &srv_desc, srv_cpu_white);
     d.srv_next = 1;
 
     D3D12_CPU_DESCRIPTOR_HANDLE rtv_handle = d.rtv_heap->GetCPUDescriptorHandleForHeapStart();
@@ -501,6 +518,11 @@ bool HelloO3dRenderer::is_gpu_idle() const {
 }
 
 void HelloO3dRenderer::shutdown() {
+    if (gl_) gl_shutdown();
+    if (gl_dummy_hwnd_) {
+        DestroyWindow(gl_dummy_hwnd_);
+        gl_dummy_hwnd_ = nullptr;
+    }
     if (!impl_) return;
     imgui_overlay_ = nullptr;
     if (impl_->fence && impl_->queue) wait_for_previous_frame();
@@ -805,7 +827,7 @@ bool ensure_mirror_rt(HelloO3dRenderer::Impl& d, int i) {
         sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         sv.Texture2D.MipLevels = 1;
         for (std::uint32_t k = 0; k < 2; ++k)
-            d.device->CreateShaderResourceView(
+            omsi_gl_create_srv(d.device, 
                 m.tex.Get(), &sv,
                 offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + slot + k));
         m.srv_gpu = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, slot);

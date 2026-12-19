@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gfx/gl/gl_mirror.hpp"
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 #include "gfx/dx12/common/dx12_common.hpp"
 #include "gfx/dx12/o3d/csm_cache.hpp"
@@ -164,6 +165,9 @@ struct VbArenaAlloc {
 };
 
 struct GpuMeshChunk {
+    // OpenGL backend (gfx/gl/gl_mirror.hpp): this chunk's geometry in GL (null on D3D12 / Vulkan / WARP)
+    std::shared_ptr<omsi::gfx::gl::mirror::Mesh> gl_mesh;
+    std::shared_ptr<omsi::gfx::gl::mirror::Mesh> gl_detail;
     mutable std::int8_t content_mesh = -1; // cached: mesh_file is a .o3d / .x (back faces culled)
     std::shared_ptr<VbArenaAlloc> vb_alloc; // (set when the VB/IB live in a VbArenaPool arena)
     Microsoft::WRL::ComPtr<ID3D12Resource> vertex_buffer;
@@ -1651,6 +1655,11 @@ struct HelloO3dRenderer::Impl {
     ComPtr<ID3D12PipelineState> smaa_edge_pso;
     ComPtr<ID3D12PipelineState> smaa_blend_pso;
     ComPtr<ID3D12PipelineState> smaa_neighborhood_pso;
+    // Render scale (laptop profile / set_render_scale): the 3D scene in the top-left part of scene_color, then
+    // stretched to the back buffer by upscale_pso before the UI
+    ComPtr<ID3D12PipelineState> upscale_pso;
+    float render_scale = 1.f;
+    bool render_scale_auto = true;
     ComPtr<ID3D12Resource> smaa_edges;
     ComPtr<ID3D12Resource> smaa_blend;
     ComPtr<ID3D12Resource> smaa_area_tex;

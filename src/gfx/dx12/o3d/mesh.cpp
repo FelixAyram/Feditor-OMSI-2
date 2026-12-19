@@ -1,3 +1,4 @@
+#include "gfx/gl/gl_dx12_hooks.hpp"
 #include <mutex>
 #include <chrono>
 #include "gfx/dx12/hello_o3d_renderer.hpp"
@@ -277,6 +278,7 @@ void upload_vb_ib(ID3D12Device* device, ID3D12GraphicsCommandList* cmd, Slot& sl
     chunk.index_buffer_view.BufferLocation = va + ib_off;
     chunk.index_buffer_view.SizeInBytes = isize;
     chunk.index_buffer_view.Format = DXGI_FORMAT_R32_UINT;
+    chunk.gl_mesh = omsi::gfx::gl::mirror::make_mesh(vdata, vsize, idata, isize);
 }
 } // namespace
 
@@ -804,7 +806,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         if (const auto it = d.texture_slot_cache.find(key); it != d.texture_slot_cache.end()) {
             const D3D12_CPU_DESCRIPTOR_HANDLE src_cpu = offset_cpu_handle(
                 d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + it->second);
-            d.device->CopyDescriptorsSimple(1, dst_cpu, src_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            omsi_gl_copy_descriptors(d.device, 1, dst_cpu, src_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             d.texture_cache[key] = dst_gpu;
             return true;
         }
@@ -869,7 +871,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             if (!load_into_slot(base_slot, *pending.texture_path)) {
                 // (unreadable: white, as Omsi.exe draws a material whose texture failed - left unset, the
                 //  batch's empty descriptor showed whatever lay at the start of the heap: grass, leaves)
-                d.device->CopyDescriptorsSimple(
+                omsi_gl_copy_descriptors(d.device, 
                     1,
                     offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
                                       kCbvDescriptorCount + base_slot),
@@ -883,7 +885,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
                 }
             }
         } else {
-            d.device->CopyDescriptorsSimple(
+            omsi_gl_copy_descriptors(d.device, 
                 1,
                 offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
                                   kCbvDescriptorCount + base_slot),
@@ -891,7 +893,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         }
 
         auto white_into = [&](std::uint32_t slot) {
-            d.device->CopyDescriptorsSimple(
+            omsi_gl_copy_descriptors(d.device, 
                 1, offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + slot),
                 white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         };
@@ -917,7 +919,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         if (pending.nightmap_path) batch.has_nightmap = load_into_slot(base_slot + 2, *pending.nightmap_path);
         // the table is contiguous: a transmap batch without a night map still needs t4 filled
         if (pending.transmap_path && !batch.has_nightmap)
-            d.device->CopyDescriptorsSimple(
+            omsi_gl_copy_descriptors(d.device, 
                 1,
                 offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
                                   kCbvDescriptorCount + base_slot + 2),
@@ -1082,7 +1084,7 @@ int HelloO3dRenderer::pump_late_textures(int max_n) {
         if (const auto it = d.texture_slot_cache.find(key); it != d.texture_slot_cache.end()) {
             const D3D12_CPU_DESCRIPTOR_HANDLE src_cpu = offset_cpu_handle(
                 d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + it->second);
-            d.device->CopyDescriptorsSimple(1, dst_cpu, src_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            omsi_gl_copy_descriptors(d.device, 1, dst_cpu, src_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             continue;
         }
         try {
@@ -1189,7 +1191,7 @@ void HelloO3dRenderer::ensure_texture_files_resident(const std::vector<std::file
             d.texture_by_slot[slot] = tex.resource;
             if (tex.upload_staging) d.texture_upload_scratch.push_back(tex.upload_staging);
             d.texture_slot_files[slot] = texture_path;
-            d.device->CopyDescriptorsSimple(
+            omsi_gl_copy_descriptors(d.device, 
                 1,
                 offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
                                   kCbvDescriptorCount + slot + 1),
@@ -1253,12 +1255,12 @@ void HelloO3dRenderer::bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch&
     if (batch.is_text_texture && d.srv_next + 2u <= kSrvDescriptorCount) {
         const std::uint32_t slot = d.srv_next;
         d.srv_next += 2;
-        d.device->CopyDescriptorsSimple(
+        omsi_gl_copy_descriptors(d.device, 
             1,
             offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
                               kCbvDescriptorCount + slot),
             white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-        d.device->CopyDescriptorsSimple(
+        omsi_gl_copy_descriptors(d.device, 
             1,
             offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
                               kCbvDescriptorCount + slot + 1),
@@ -1281,8 +1283,8 @@ void HelloO3dRenderer::bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch&
                 if (!try_reset_upload_allocator()) {
                     // every texture upload list in flight: white in its own slot for now, the texture goes into
                     // that slot a few frames later (pump_late_textures) - it stayed white until "Recargar"
-                    d.device->CopyDescriptorsSimple(1, dst_cpu, white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-                    d.device->CopyDescriptorsSimple(
+                    omsi_gl_copy_descriptors(d.device, 1, dst_cpu, white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                    omsi_gl_copy_descriptors(d.device, 
                         1,
                         offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
                                           kCbvDescriptorCount + slot + 1),
@@ -1300,7 +1302,7 @@ void HelloO3dRenderer::bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch&
                         d.texture_by_slot[slot] = tex.resource;
                         if (tex.upload_staging) d.texture_upload_scratch.push_back(tex.upload_staging);
                         d.texture_slot_files[slot] = texture_path;
-                        d.device->CopyDescriptorsSimple(
+                        omsi_gl_copy_descriptors(d.device, 
                             1,
                             offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
                                               kCbvDescriptorCount + slot + 1),
@@ -1318,7 +1320,7 @@ void HelloO3dRenderer::bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch&
                         d.texture_cache[key] = dst_gpu;
                     } else {
                         throw_hr(d.upload_command_list->Close(), "proc tex close empty");
-                        d.device->CopyDescriptorsSimple(1, dst_cpu, white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                        omsi_gl_copy_descriptors(d.device, 1, dst_cpu, white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
                         batch.srv_gpu = white_srv_gpu;
                         batch.has_texture = true;
                     }
@@ -1379,7 +1381,7 @@ void HelloO3dRenderer::bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch&
                         if (tex.valid) {
                             d.texture_by_slot[slot] = tex.resource;
                             if (tex.upload_staging) d.texture_upload_scratch.push_back(tex.upload_staging);
-                            d.device->CopyDescriptorsSimple(
+                            omsi_gl_copy_descriptors(d.device, 
                                 1,
                                 offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
                                                   kCbvDescriptorCount + slot + 1),
@@ -1589,20 +1591,20 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
     auto cpu_at = [&](std::uint32_t s) { return offset_cpu_handle(heap_cpu, d.srv_stride, kCbvDescriptorCount + s); };
     // albedo + env from the batch's current table
     const auto src_index = static_cast<std::uint32_t>((batch.srv_gpu.ptr - d.srv_heap_gpu.ptr) / d.srv_stride);
-    d.device->CopyDescriptorsSimple(2, cpu_at(slot), cpu_at(src_index), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    omsi_gl_copy_descriptors(d.device, 2, cpu_at(slot), cpu_at(src_index), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     // t7 = opacityMap slot: white until an opacityMap is loaded into it.
-    d.device->CopyDescriptorsSimple(1, cpu_at(slot + 5u), white_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    omsi_gl_copy_descriptors(d.device, 1, cpu_at(slot + 5u), white_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     const std::filesystem::path* extra[3] = {&sub.normal_path, &sub.detail_path, &sub.detail_normal_path};
     bool list_open = false;
     for (int i = 0; i < 3; ++i) {
         const auto dst = cpu_at(slot + 2u + static_cast<std::uint32_t>(i));
         const auto& p = *extra[i];
         if (p.empty()) {
-            d.device->CopyDescriptorsSimple(1, dst, white_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            omsi_gl_copy_descriptors(d.device, 1, dst, white_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             continue;
         }
         if (const auto it = d.texture_slot_cache.find(p.string()); it != d.texture_slot_cache.end()) {
-            d.device->CopyDescriptorsSimple(1, dst, cpu_at(it->second), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            omsi_gl_copy_descriptors(d.device, 1, dst, cpu_at(it->second), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             continue;
         }
         bool ok = false;
@@ -1625,7 +1627,7 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
         } catch (...) {
         }
         if (!ok) {
-            d.device->CopyDescriptorsSimple(1, dst, white_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            omsi_gl_copy_descriptors(d.device, 1, dst, white_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             if (i == 0) flags = static_cast<float>(static_cast<int>(flags) & ~1);
             if (i == 1) flags = static_cast<float>(static_cast<int>(flags) & ~2);
             if (i == 2) flags = static_cast<float>(static_cast<int>(flags) & ~4);
@@ -1652,7 +1654,7 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
         } catch (...) {
         }
         if (!mask_ok) {
-            d.device->CopyDescriptorsSimple(1, cpu_at(slot), white_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            omsi_gl_copy_descriptors(d.device, 1, cpu_at(slot), white_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             flags = static_cast<float>(static_cast<int>(flags) & ~8);
         }
     } else if (opacity_at_t7) {
@@ -1678,7 +1680,7 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
         } catch (...) {
         }
         if (!om_ok)
-            d.device->CopyDescriptorsSimple(1, cpu_at(slot + 5u), white_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            omsi_gl_copy_descriptors(d.device, 1, cpu_at(slot + 5u), white_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     }
     // t1 = 1x1 material params (rgb = baseColorFactor, a = opacityFactor) — always in mode 5.
     bool tint_ok = false;
@@ -1699,7 +1701,7 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
     } catch (...) {
     }
     if (!tint_ok)
-        d.device->CopyDescriptorsSimple(1, cpu_at(slot + 1u), white_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        omsi_gl_copy_descriptors(d.device, 1, cpu_at(slot + 1u), white_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     if (list_open) {
         try {
             throw_hr(d.upload_command_list->Close(), "pbr tex close");
@@ -1825,6 +1827,7 @@ bool HelloO3dRenderer::set_chunk_detail_mesh(std::size_t chunk_index, const omsi
     chunk.detail_ibv.SizeInBytes = index_buffer_size;
     chunk.detail_ibv.Format = DXGI_FORMAT_R32_UINT;
     chunk.detail_batches.assign(1, batch);
+    chunk.gl_detail = omsi::gfx::gl::mirror::make_mesh(vertices, vertex_buffer_size, indices, index_buffer_size);
     chunk.detail_ready = true;
     chunk.detail_ring_max = ring_max;
     chunk.detail_active = false; // decided per frame from the camera ring
@@ -1845,6 +1848,7 @@ void HelloO3dRenderer::clear_chunk_detail(std::size_t chunk_index) {
     chunk.detail_vbv = {};
     chunk.detail_ibv = {};
     chunk.detail_batches.clear();
+    chunk.gl_detail.reset();
     chunk.detail_ready = false;
     chunk.detail_active = false;
     chunk.detail_ring_max = -1;

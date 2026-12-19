@@ -3,6 +3,7 @@
 // star field (helper\stars.dat) and horizon haze from the weather preset.
 // Water, rain and snow live in water.cpp; they share the root signature and constant layout from here.
 
+#include "gfx/gl/gl_dx12_hooks.hpp"
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 #include "gfx/dx12/common/dx12_common.hpp"
 #include "gfx/dx12/o3d/internal.hpp"
@@ -292,7 +293,7 @@ void reserve_texture_block(HelloO3dRenderer::Impl& d) {
         const D3D12_CPU_DESCRIPTOR_HANDLE dst = offset_cpu_handle(
             d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
             kCbvDescriptorCount + d.sw.tex_base_slot + i);
-        d.device->CopyDescriptorsSimple(1, dst, white, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        omsi_gl_copy_descriptors(d.device, 1, dst, white, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     }
     d.sw.tex_table = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, d.sw.tex_base_slot);
 }
@@ -319,7 +320,7 @@ void load_sky_textures(HelloO3dRenderer& r, HelloO3dRenderer::Impl& d, const std
             // Transient failures (upload allocator busy) retry on the next frame; meanwhile white.
             const D3D12_CPU_DESCRIPTOR_HANDLE white = offset_cpu_handle(
                 d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount);
-            d.device->CopyDescriptorsSimple(1, dst, white, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            omsi_gl_copy_descriptors(d.device, 1, dst, white, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         }
     }
     if (all_ok) {

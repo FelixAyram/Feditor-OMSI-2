@@ -1,3 +1,4 @@
+#include "gfx/gl/gl_dx12_hooks.hpp"
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 
 #include "gfx/dx12/common/dx12_common.hpp"
@@ -119,7 +120,7 @@ void create_tex2d_rt(ID3D12Device* device, UINT w, UINT h, DXGI_FORMAT fmt, ComP
     srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
     srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     srv.Texture2D.MipLevels = 1;
-    device->CreateShaderResourceView(out.Get(), &srv, srv_cpu);
+    omsi_gl_create_srv(device, out.Get(), &srv, srv_cpu);
     if (srv_gpu)
         *srv_gpu = offset_gpu_handle(srv_heap->GetGPUDescriptorHandleForHeapStart(), srv_stride, srv_slot);
 }
@@ -198,6 +199,54 @@ void upload_r8_texture(HelloO3dRenderer::Impl& d, ComPtr<ID3D12Resource>& tex, U
     }
 }
 
+// Render scale: scene_color's top-left (gScale.xy of it) stretched over the back buffer, bilinear plus a light
+// sharpen (4 taps) so the lower resolution reads less soft.
+void create_upscale_pso(HelloO3dRenderer::Impl& d) {
+    static const char* kSrc = R"(
+cbuffer C : register(b0) { float4 gScale; }; // xy = scaled part of the texture, zw = 1 / texture size
+Texture2D gScene : register(t0);
+SamplerState gLinear : register(s0);
+struct VO { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
+VO VSMain(uint id : SV_VertexID) {
+    VO o;
+    o.uv = float2(id == 1 ? 2.0 : 0.0, id == 2 ? 2.0 : 0.0);
+    o.pos = float4(o.uv.x * 2.0 - 1.0, 1.0 - o.uv.y * 2.0, 0.0, 1.0);
+    return o;
+}
+float4 PSMain(VO i) : SV_Target {
+    const float2 uv = min(i.uv * gScale.xy, gScale.xy - gScale.zw * 0.5);
+    const float3 c = gScene.Sample(gLinear, uv).rgb;
+    const float3 n = gScene.Sample(gLinear, uv + float2(0, -gScale.w)).rgb + gScene.Sample(gLinear, uv + float2(0, gScale.w)).rgb +
+                     gScene.Sample(gLinear, uv + float2(-gScale.z, 0)).rgb + gScene.Sample(gLinear, uv + float2(gScale.z, 0)).rgb;
+    return float4(saturate(c + (c - n * 0.25) * 0.35), 1.0);
+}
+)";
+    ComPtr<ID3DBlob> vs, ps, err;
+    if (FAILED(D3DCompile(kSrc, std::strlen(kSrc), "upscale", nullptr, nullptr, "VSMain", "vs_5_0",
+                          D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, vs.GetAddressOf(), err.ReleaseAndGetAddressOf())) ||
+        FAILED(D3DCompile(kSrc, std::strlen(kSrc), "upscale", nullptr, nullptr, "PSMain", "ps_5_0",
+                          D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, ps.GetAddressOf(), err.ReleaseAndGetAddressOf()))) {
+        omsi::log::warn(std::string("render scale: upscale shader failed: ") +
+                        (err ? static_cast<const char*>(err->GetBufferPointer()) : "?"));
+        return;
+    }
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
+    pso.pRootSignature = d.fxaa_root_signature.Get();
+    pso.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
+    pso.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    pso.DepthStencilState.DepthEnable = FALSE;
+    pso.SampleMask = UINT_MAX;
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1;
+    pso.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    pso.SampleDesc.Count = 1;
+    if (FAILED(d.device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(d.upscale_pso.ReleaseAndGetAddressOf()))))
+        omsi::log::warn("render scale: upscale PSO failed");
+}
+
 bool create_smaa_pso(HelloO3dRenderer::Impl& d, ID3D12RootSignature* rs, const std::filesystem::path& hlsl,
                      const char* vs, const char* ps, ComPtr<ID3D12PipelineState>& out, DXGI_FORMAT rtv_fmt) {
     auto vsb = compile_smaa_shader(hlsl, vs, "vs_5_1");
@@ -264,7 +313,7 @@ void HelloO3dRenderer::create_scene_color_buffers(std::uint32_t width, std::uint
         srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
         srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         srv_desc.Texture2D.MipLevels = 1;
-        d.device->CreateShaderResourceView(d.scene_color[i].Get(), &srv_desc, srv_cpu);
+        omsi_gl_create_srv(d.device, d.scene_color[i].Get(), &srv_desc, srv_cpu);
         d.scene_srv_gpu[i] = offset_gpu_handle(d.srv_heap->GetGPUDescriptorHandleForHeapStart(), d.srv_stride,
                                                srv_slot);
     }
@@ -376,6 +425,7 @@ bool HelloO3dRenderer::create_fxaa_pipeline() {
                     d.smaa_neighborhood_pso, DXGI_FORMAT_R8G8B8A8_UNORM);
     // Keep fxaa_pipeline_state as "ready" flag for scene_postfx_active().
     d.fxaa_pipeline_state = d.smaa_neighborhood_pso;
+    create_upscale_pso(d);
 
     // Upload AreaTex (R8G8) + SearchTex (R8) once.
     upload_r8_texture(d, d.smaa_area_tex, AREATEX_WIDTH, AREATEX_HEIGHT, DXGI_FORMAT_R8G8_UNORM, areaTexBytes,
@@ -388,7 +438,7 @@ bool HelloO3dRenderer::create_fxaa_pipeline() {
     area_srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
     area_srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     area_srv.Texture2D.MipLevels = 1;
-    d.device->CreateShaderResourceView(
+    omsi_gl_create_srv(d.device, 
         d.smaa_area_tex.Get(), &area_srv,
         offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kSmaaAreaSrvSlot));
 
@@ -397,7 +447,7 @@ bool HelloO3dRenderer::create_fxaa_pipeline() {
     search_srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
     search_srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     search_srv.Texture2D.MipLevels = 1;
-    d.device->CreateShaderResourceView(
+    omsi_gl_create_srv(d.device, 
         d.smaa_search_tex.Get(), &search_srv,
         offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kSmaaSearchSrvSlot));
 
@@ -500,6 +550,39 @@ void HelloO3dRenderer::record_fxaa_pass(ID3D12GraphicsCommandList* cmd, std::uin
         };
         cmd->ResourceBarrier(3, barriers);
     }
+}
+
+void HelloO3dRenderer::record_upscale_pass(ID3D12GraphicsCommandList* cmd, std::uint32_t frame_index, float sx,
+                                           float sy) {
+    auto& d = *impl_;
+    ID3D12Resource* scene = d.scene_color[frame_index].Get();
+    ID3D12Resource* back = d.render_targets[frame_index].Get();
+    D3D12_RESOURCE_BARRIER b[2] = {
+        dx12_transition_barrier(scene, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+        dx12_transition_barrier(back, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET),
+    };
+    cmd->ResourceBarrier(2, b);
+    D3D12_VIEWPORT vp{};
+    D3D12_RECT sc{};
+    scene_viewport_rect(width_, height_, vp, sc);
+    cmd->RSSetViewports(1, &vp);
+    cmd->RSSetScissorRects(1, &sc);
+    ID3D12DescriptorHeap* heaps[] = {d.srv_heap.Get()};
+    cmd->SetDescriptorHeaps(1, heaps);
+    cmd->SetGraphicsRootSignature(d.fxaa_root_signature.Get());
+    const float k[4] = {sx, sy, 1.f / static_cast<float>((std::max)(width_, 1u)),
+                        1.f / static_cast<float>((std::max)(height_, 1u))};
+    cmd->SetGraphicsRoot32BitConstants(0, 4, k, 0);
+    cmd->SetGraphicsRootDescriptorTable(1, d.scene_srv_gpu[frame_index]);
+    cmd->SetGraphicsRootDescriptorTable(2, d.smaa_aux_srv_gpu);
+    cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    D3D12_CPU_DESCRIPTOR_HANDLE back_rtv = d.rtv_heap->GetCPUDescriptorHandleForHeapStart();
+    back_rtv.ptr += static_cast<SIZE_T>(frame_index) * rtv_descriptor_size_;
+    cmd->OMSetRenderTargets(1, &back_rtv, FALSE, nullptr);
+    cmd->SetPipelineState(d.upscale_pso.Get());
+    cmd->DrawInstanced(3, 1, 0, 0);
+    b[0] = dx12_transition_barrier(scene, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    cmd->ResourceBarrier(1, b);
 }
 
 bool HelloO3dRenderer::scene_postfx_active() const {

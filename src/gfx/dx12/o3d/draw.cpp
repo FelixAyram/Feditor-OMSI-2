@@ -1,3 +1,4 @@
+#include "omsi/perf_profile.hpp"
 #include <atomic>
 #include <cctype>
 #include "gfx/dx12/hello_o3d_renderer.hpp"
@@ -311,6 +312,10 @@ inline void pack_env_globals(float out[49], float ambient_scale, int light_count
 
 void HelloO3dRenderer::render() {
     if (!impl_) return;
+    if (gl_) {
+        gl_render();
+        return;
+    }
     auto& d = *impl_;
     const auto frame_t0 = std::chrono::steady_clock::now();
 
@@ -689,11 +694,27 @@ void HelloO3dRenderer::populate_command_list() {
         const std::uint32_t slots_per_frame = kSceneCbSlotCount / kFrameCount;
         d.scene_cb_slot = frame_index_ * slots_per_frame;
     }
+    // Render scale (laptop profile: 0.75 from 900 px high): the scene in the top-left of scene_color, stretched to
+    // the back buffer before the UI (no MSAA / SMAA then: the stretch is the anti-aliasing)
+    if (d.render_scale_auto) {
+        static const float s_env = [] {
+            const char* e = std::getenv("FEDITOR_RENDER_SCALE");
+            return e && *e ? (std::clamp)(static_cast<float>(std::atof(e)), 0.25f, 1.f) : 0.f;
+        }();
+        d.render_scale = s_env > 0.f ? s_env : (omsi::perf::laptop() && height_ >= 900u) ? 0.75f : 1.f;
+    }
+    const bool scaled = d.render_scale < 0.999f && d.upscale_pso && d.scene_color[frame_index_] && !gl_;
+    if (scaled) {
+        scene_vp.Width = (std::max)(1.f, std::floor(static_cast<float>(width_) * d.render_scale));
+        scene_vp.Height = (std::max)(1.f, std::floor(static_cast<float>(height_) * d.render_scale));
+        scene_sc.right = static_cast<LONG>(scene_vp.Width);
+        scene_sc.bottom = static_cast<LONG>(scene_vp.Height);
+    }
     fr.command_list->RSSetViewports(1, &scene_vp);
     fr.command_list->RSSetScissorRects(1, &scene_sc);
 
-    const bool use_msaa = scene_msaa_active();
-    const bool use_scene_rt = scene_postfx_active();
+    const bool use_msaa = !scaled && scene_msaa_active();
+    const bool use_scene_rt = scaled || scene_postfx_active();
     ID3D12Resource* color_target = use_msaa ? d.msaa_color.Get()
                                  : use_scene_rt ? d.scene_color[frame_index_].Get()
                                                 : d.render_targets[frame_index_].Get();
@@ -2814,6 +2835,9 @@ void HelloO3dRenderer::populate_command_list() {
             fr.command_list->RSSetViewports(1, &scene_vp);
             fr.command_list->RSSetScissorRects(1, &scene_sc);
         }
+    } else if (scaled) {
+        record_upscale_pass(fr.command_list.Get(), frame_index_, scene_vp.Width / static_cast<float>(width_),
+                            scene_vp.Height / static_cast<float>(height_));
     } else if (use_scene_rt) {
         record_fxaa_pass(fr.command_list.Get(), frame_index_);
     }

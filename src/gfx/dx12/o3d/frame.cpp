@@ -1,3 +1,4 @@
+#include "gfx/gl/gl_dx12_hooks.hpp"
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 
 #include "gfx/dx12/common/dx12_common.hpp"
@@ -160,7 +161,7 @@ void HelloO3dRenderer::create_depth_buffer(std::uint32_t width, std::uint32_t he
             srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
             srv.Texture2D.MipLevels = 1;
         }
-        d.device->CreateShaderResourceView(
+        omsi_gl_create_srv(d.device, 
             d.depth_buffer.Get(), &srv,
             offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
                               kCbvDescriptorCount + kDepthSrvRelativeSlot));
@@ -270,6 +271,13 @@ void HelloO3dRenderer::set_axis_gizmo_matrices(const float view_proj_transposed[
 }
 
 void HelloO3dRenderer::resize(std::uint32_t width, std::uint32_t height) {
+    if (gl_) { // (GL draws at the window size; the WARP swap chain stays 64 x 64)
+        if (width && height) {
+            width_ = width;
+            height_ = height;
+        }
+        return;
+    }
     if (!impl_ || !impl_->swapchain || width == 0 || height == 0) return;
     if (width == width_ && height == height_) return; // (same size: the scene cache stays valid)
     scene_dirty(*impl_, "resize");

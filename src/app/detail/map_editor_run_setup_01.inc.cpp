@@ -109,6 +109,27 @@
 
     // Prefs + async tile parse start BEFORE dx12 so disk/CPU overlap GPU device init.
     map::EditorUiSettings editor_ui_settings = map::load_editor_ui_settings(cfg.global.root);
+    // Laptop profile (omsi/perf_profile.hpp): a 2-core / 4 GB PC gets the cheap Vista values once; what the user
+    // changes afterwards is kept (the flag is saved with the prefs).
+    log::info("perf profile: " + omsi::perf::describe());
+    if (omsi::perf::laptop()) {
+        auto& s = editor_ui_settings;
+        if (!s.laptop_defaults) {
+            s.laptop_defaults = true;
+            s.show_sun_shadows = false; // (also the light shafts)
+            s.tex_max_256 = true;
+            s.tex_max_256_from_file = true;
+            s.min_screen_size_pct = (std::max)(s.min_screen_size_pct, 0.25f);
+            s.editor_visual_radius_m = (std::min)(s.editor_visual_radius_m, 300.f);
+            s.editor_tile_radius = (std::min)(s.editor_tile_radius, 1);
+            s.parked_cars_on = false;
+            s.ui_animations = false;
+            s.vsync = true;
+            log::info("perf profile laptop: first run - shadows off, 256 px textures, small far objects culled, "
+                      "parked cars as boxes, no UI animations, vsync");
+        }
+        s.shadow_map_size = (std::min)(s.shadow_map_size, 1024u);
+    }
     // Chrono scenarios of this map (Vista > Cronos): the preview date saved for THIS map lays the scenarios in
     // force on it over every tile read (0 / another map = the plain map). Saving is blocked while it does.
     const std::vector<map::ChronoScenario> chrono_scenarios = map::list_chrono_scenarios(cfg.global.root);
@@ -156,7 +177,8 @@
         return 7;
     }
     boot_trace.mark("dx12_init");
-    renderer.set_vsync(editor_ui_settings.vsync); // saved preference (needs the renderer impl, so after initialize)
+    // saved preference (needs the renderer impl, so after initialize); OMSI_BENCH_NO_VSYNC=1: off (measures)
+    renderer.set_vsync(editor_ui_settings.vsync && !std::getenv("OMSI_BENCH_NO_VSYNC"));
     renderer.set_draw_shadow_decals(false); // scenery: skip shadow-decal pass (fewer draws → FPS)
 
     ui::ImGuiOverlay imgui_overlay{};
@@ -170,7 +192,7 @@
     const char* ul_opt = std::getenv("OMSI_ULTRALIGHT_PANEL");
     const bool want_ultralight = ul_opt && ul_opt[0] && ul_opt[0] != '0';
     const bool ultralight_ui =
-        want_ultralight && imgui_overlay.active() &&
+        want_ultralight && imgui_overlay.active() && !renderer.is_opengl() && // (HTML panel: D3D12 only)
         ultralight_overlay.initialize(window, renderer, &imgui_overlay, 400);
     if (want_ultralight && !ultralight_ui && imgui_overlay.active())
         log::warn("Ultralight UI unavailable — using ImGui panel");

@@ -1,3 +1,9 @@
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 #include "omsi/vfs_overlay.hpp"
 #include "ui/i18n.hpp"
 #include "omsi/world_load_job.hpp"
@@ -261,7 +267,14 @@ void AsyncWorldLoader::start(map::GlobalMap global, map::EntryPoint entry, LoadO
     }
     done_.store(false, std::memory_order_release);
 
-    thread_ = std::thread([this] { worker(); });
+    thread_ = std::thread([this] {
+#ifdef _WIN32
+        // (below the UI thread, like the JobSystem workers: on a 2-core laptop the editor keeps its frame rate
+        //  while tiles stream in)
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
+        worker();
+    });
 }
 
 void AsyncWorldLoader::request_cancel() { cancel_.store(true, std::memory_order_release); }
@@ -297,6 +310,17 @@ void AsyncWorldLoader::worker() {
 
         unsigned hw = std::thread::hardware_concurrency();
         if (hw == 0) hw = 4;
+#ifdef _WIN32
+        {
+            // (the CPUs this process may run on: a 2-core laptop, or a test run limited to 2)
+            DWORD_PTR pm = 0, sm = 0;
+            if (GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm) && pm) {
+                unsigned bits = 0;
+                for (DWORD_PTR b = pm; b; b >>= 1) bits += static_cast<unsigned>(b & 1);
+                if (bits > 0) hw = (std::min)(hw, bits);
+            }
+        }
+#endif
         const unsigned n_workers =
             tiles.empty() ? 1u
                           : (std::min)(hw, static_cast<unsigned>((std::max)(std::size_t{1}, tiles.size())));
@@ -449,6 +473,9 @@ void AsyncWorldLoader::worker() {
 
         for (unsigned w = 0; w < n_workers; ++w) {
             workers.emplace_back([&, w] {
+#ifdef _WIN32
+                SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
                 parts[w].begin_load(global_, entry_, opts_);
                 for (std::size_t i = w; i < tiles.size(); i += n_workers) {
                     if (cancel_.load(std::memory_order_acquire)) break;

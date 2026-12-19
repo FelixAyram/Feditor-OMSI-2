@@ -3077,6 +3077,7 @@
                     }
                     if (const char* d = std::getenv("OMSI_SHOT_CAM_DT")) s_cam_dt = (std::max)(1.f, static_cast<float>(std::atof(d)));
                     s_cam_t0 = 40.f;
+                    if (const char* t = std::getenv("OMSI_SHOT_CAM_T0")) s_cam_t0 = (std::max)(0.f, static_cast<float>(std::atof(t)));
                 }
             }
             if (!s_cams.empty() && elapsed >= s_cam_t0) {
@@ -3099,6 +3100,22 @@
                     camera.reset_mouse();
                     log::info("shot cam " + std::to_string(want));
                 }
+                // OMSI_SHOT_CAM_SPIN=<rad/s>: the view keeps turning (benchmarks: a still camera reuses the last
+                // frame's scene and measures nothing)
+                static const float s_cam_spin = [] {
+                    const char* e = std::getenv("OMSI_SHOT_CAM_SPIN");
+                    return e && *e ? static_cast<float>(std::atof(e)) : 0.f;
+                }();
+                static float s_cam_last = -1.f;
+                if (s_cam_spin != 0.f && s_cam_last >= 0.f) {
+                    camera.theta += s_cam_spin * (elapsed - s_cam_last);
+                    camera.reset_mouse();
+                }
+                s_cam_last = elapsed;
+                // OMSI_SHOT_CAM_QUIT=1: close once the last view had its OMSI_SHOT_CAM_DT (benchmarks)
+                static const bool s_cam_quit = std::getenv("OMSI_SHOT_CAM_QUIT") != nullptr;
+                if (s_cam_quit && elapsed >= s_cam_t0 + s_cam_dt * static_cast<float>(s_cams.size()))
+                    glfwSetWindowShouldClose(window, GLFW_TRUE);
             }
         }
         // Test tour (OMSI_SHOT_TOUR): "label:gx:gy:lx:ly:id:hour:radius:theta:phi;..." - streams the tile of each

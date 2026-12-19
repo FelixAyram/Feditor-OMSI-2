@@ -38,6 +38,7 @@ bool parse(const std::wstring& raw, Kind& out) {
     else if (s == L"d3d12" || s == L"dx12" || s == L"dx11" || s == L"d3d11") out = Kind::D3D12;
     else if (s == L"vulkan" || s == L"vk" || s == L"vkd3d") out = Kind::Vulkan;
     else if (s == L"warp" || s == L"software" || s == L"cpu") out = Kind::Warp;
+    else if (s == L"opengl" || s == L"gl" || s == L"ogl") out = Kind::OpenGL;
     else return false;
     return true;
 }
@@ -85,7 +86,7 @@ bool probe_device_impl() {
     ComPtr<IDXGIFactory4> factory;
     if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(factory.GetAddressOf())))) return false;
     ComPtr<IDXGIAdapter1> adapter;
-    if (g_active == Kind::Warp) {
+    if (g_active == Kind::Warp || g_active == Kind::OpenGL) {
         if (FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(adapter.GetAddressOf())))) return false;
         return SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), nullptr));
     }
@@ -115,21 +116,25 @@ const char* name(Kind k) {
     case Kind::D3D12: return "d3d12";
     case Kind::Vulkan: return "vulkan";
     case Kind::Warp: return "warp";
+    case Kind::OpenGL: return "opengl";
     }
     return "?";
 }
 
 Kind requested() { return g_requested; }
 Kind active() { return g_active; }
-bool use_warp() { return g_active == Kind::Warp; }
+bool use_warp() { return g_active == Kind::Warp || g_active == Kind::OpenGL; }
+bool use_opengl() { return g_active == Kind::OpenGL; }
 
 bool vulkan_available() {
     const auto dir = exe_dir() / L"vkd3d";
     std::error_code ec;
     for (const wchar_t* f : {L"dxgi.dll", L"d3d12core.dll", L"d3d12.dll"})
         if (!std::filesystem::exists(dir / f, ec)) return false;
-    static const bool loader = LoadLibraryW(L"vulkan-1.dll") != nullptr; // kept loaded: vkd3d needs it anyway
-    return loader;
+    // (only looked for, not loaded: the Vulkan loader loads the system dxgi.dll to sort the adapters, and then
+    //  vkd3d's dxgi could no longer be preloaded - the Vulkan backend always fell back)
+    wchar_t found[MAX_PATH]{};
+    return SearchPathW(nullptr, L"vulkan-1.dll", nullptr, MAX_PATH, found, nullptr) > 0;
 }
 
 void select_early() {
@@ -174,6 +179,7 @@ const char* label(Kind k) {
     case Kind::D3D12: return "DirectX 12";
     case Kind::Vulkan: return "Vulkan";
     case Kind::Warp: return "Software (WARP)";
+    case Kind::OpenGL: return "OpenGL";
     }
     return "?";
 }
@@ -221,12 +227,13 @@ bool relaunch_as(Kind k, const std::wstring& extra_args) {
 bool relaunch_next() {
     Kind next;
     switch (g_active) {
-    case Kind::D3D12: next = vulkan_available() ? Kind::Vulkan : Kind::Warp; break;
-    case Kind::Vulkan: next = Kind::Warp; break;
+    case Kind::D3D12: next = vulkan_available() ? Kind::Vulkan : Kind::OpenGL; break;
+    case Kind::Vulkan: next = Kind::OpenGL; break;
+    case Kind::OpenGL: next = Kind::Warp; break;
     default:
-        omsi::log::error("GFX_BACKEND: every backend failed (d3d12, vulkan, warp)");
+        omsi::log::error("GFX_BACKEND: every backend failed (d3d12, vulkan, opengl, warp)");
         MessageBoxW(nullptr,
-                    L"No se pudo inicializar ningún backend gráfico (D3D12, Vulkan, WARP).\n"
+                    L"No se pudo inicializar ningún backend gráfico (D3D12, Vulkan, OpenGL, WARP).\n"
                     L"Actualizá el driver de la placa de video. Detalles en el log.",
                     L"Feditor", MB_OK | MB_ICONERROR);
         return false;
@@ -235,7 +242,7 @@ bool relaunch_next() {
     GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
     std::wstring cmd = GetCommandLineW();
     cmd += L" --gfx ";
-    cmd += (next == Kind::Vulkan) ? L"vulkan" : L"warp";
+    cmd += (next == Kind::Vulkan) ? L"vulkan" : (next == Kind::OpenGL) ? L"opengl" : L"warp";
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};

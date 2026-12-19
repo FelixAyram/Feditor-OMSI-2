@@ -47,6 +47,7 @@ public:
     void end_frame_and_build();
     void set_build_fn(BuildFn fn);
     void render_dx12(ID3D12GraphicsCommandList* command_list);
+    void render_gl(); // OpenGL backend (the current GL context draws the UI)
     bool alloc_srv(D3D12_CPU_DESCRIPTOR_HANDLE* cpu, D3D12_GPU_DESCRIPTOR_HANDLE* gpu);
 
     [[nodiscard]] bool active() const { return active_; }

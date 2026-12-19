@@ -624,6 +624,7 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         }
     }
     else if (key == "vsync") s.vsync = parse_cfg_bool(val, s.vsync);
+    else if (key == "laptop_defaults") s.laptop_defaults = parse_cfg_bool(val, s.laptop_defaults);
     else if (key == "world_sound_enabled") s.world_sound_enabled = parse_cfg_bool(val, s.world_sound_enabled);
     else if (key == "world_sound_volume") {
         try {
@@ -709,6 +710,7 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "world_sound_enabled=" << (ui.world_sound_enabled ? "1" : "0") << "\r\n";
     out << "world_sound_volume=" << ui.world_sound_volume << "\r\n";
     out << "shadow_map_size=" << ui.shadow_map_size << "\r\n";
+    out << "laptop_defaults=" << (ui.laptop_defaults ? "1" : "0") << "\r\n";
     out << "path_style=" << ui.path_style << "\r\n";
     out << "hide_onlyeditor_splines=" << (ui.hide_onlyeditor_splines ? "1" : "0") << "\r\n";
     out << "language=" << ui.language << "\r\n";
