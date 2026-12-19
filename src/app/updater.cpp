@@ -1,5 +1,6 @@
 #include "omsi/updater.hpp"
 #include "ui/i18n.hpp"
+#include "ui/loading_screen.hpp"
 
 #include "omsi/editor_version.hpp"
 #include "omsi/logger.hpp"
@@ -306,20 +307,69 @@ bool launch_installer() {
     const auto dir = exe.parent_path();
     wchar_t tmp[MAX_PATH]{};
     GetTempPathW(MAX_PATH, tmp);
-    const auto script = std::filesystem::path(tmp) / L"feditor_update.cmd";
+    const auto script = std::filesystem::path(tmp) / L"feditor_update.ps1";
     const DWORD pid = GetCurrentProcessId();
+    // A small window with a progress bar while the zip is unpacked entry by entry (.NET ZipFile, much faster
+    // than Expand-Archive), then the editor is started again. Paths go in single-quoted literals ('' escaped).
+    auto lit = [](const std::wstring& s) {
+        std::wstring o = L"'";
+        for (const wchar_t c : s) {
+            if (c == L'\'') o += L"''";
+            else o += c;
+        }
+        return o + L"'";
+    };
     {
-        std::wofstream f(script, std::ios::trunc);
+        std::ofstream f(script, std::ios::binary | std::ios::trunc);
         if (!f) return false;
-        f << L"@echo off\r\n"
-          << L":wait\r\n"
-          << L"tasklist /FI \"PID eq " << pid << L"\" | find \"" << pid << L"\" >nul && (timeout /t 1 >nul & goto wait)\r\n"
-          << L"powershell -NoProfile -ExecutionPolicy Bypass -Command \"Expand-Archive -LiteralPath '" << zip.wstring()
-          << L"' -DestinationPath '" << dir.wstring() << L"' -Force\"\r\n"
-          << L"del /q \"" << (dir / L"update_test.flag").wstring() << L"\" 2>nul\r\n"
-          << L"start \"\" \"" << exe.wstring() << L"\"\r\n";
+        const std::wstring ps =
+            L"$ErrorActionPreference='Stop'\r\n"
+            L"$zip=" + lit(zip.wstring()) + L"; $dir=" + lit(dir.wstring()) + L"; $exe=" + lit(exe.wstring()) +
+            L"; $flag=" + lit((dir / L"update_test.flag").wstring()) + L"\r\n"
+            L"Add-Type -AssemblyName System.Windows.Forms, System.Drawing, System.IO.Compression.FileSystem\r\n"
+            L"[System.Windows.Forms.Application]::EnableVisualStyles()\r\n"
+            L"trap { [void][System.Windows.Forms.MessageBox]::Show('" +
+            widen(omsi::ui::i18n::tr_lit("No se pudo instalar la actualizacion:")) +
+            L" ' + $_.Exception.Message, 'Feditor'); Start-Process -FilePath $exe -WorkingDirectory $dir; exit 1 }\r\n"
+            L"$f=New-Object System.Windows.Forms.Form; $f.Text='Feditor - " + widen(omsi::ui::i18n::tr_lit("Actualizando")) +
+            L"'; $f.Width=460; $f.Height=140; $f.StartPosition='CenterScreen'; $f.FormBorderStyle='FixedDialog';"
+            L" $f.MaximizeBox=$false; $f.MinimizeBox=$false; $f.TopMost=$true\r\n"
+            L"$l=New-Object System.Windows.Forms.Label; $l.Left=16; $l.Top=14; $l.Width=410; $l.Text='" +
+            widen(omsi::ui::i18n::tr_lit("Esperando que se cierre el editor...")) + L"'; $f.Controls.Add($l)\r\n"
+            L"$b=New-Object System.Windows.Forms.ProgressBar; $b.Left=16; $b.Top=44; $b.Width=410; $b.Height=22;"
+            L" $b.Maximum=1000; $f.Controls.Add($b)\r\n"
+            L"$f.Show(); [System.Windows.Forms.Application]::DoEvents()\r\n"
+            L"while (Get-Process -Id " + std::to_wstring(pid) + L" -ErrorAction SilentlyContinue)"
+            L" { Start-Sleep -Milliseconds 200; [System.Windows.Forms.Application]::DoEvents() }\r\n"
+            L"$l.Text='" + widen(omsi::ui::i18n::tr_lit("Instalando la version nueva...")) + L"'\r\n"
+            L"$root=[System.IO.Path]::GetFullPath($dir).TrimEnd('\\') + '\\'\r\n"
+            L"$z=[System.IO.Compression.ZipFile]::OpenRead($zip)\r\n"
+            L"try { $n=$z.Entries.Count; $i=0\r\n"
+            L" foreach ($e in $z.Entries) { $i++\r\n"
+            L"  $t=[System.IO.Path]::GetFullPath([System.IO.Path]::Combine($root, $e.FullName))\r\n"
+            L"  if (-not $t.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) { continue }\r\n"
+            L"  if ($e.FullName.EndsWith('/') -or $e.FullName.EndsWith('\\')) { [void][System.IO.Directory]::CreateDirectory($t); continue }\r\n"
+            L"  [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($t))\r\n"
+            L"  for ($r=0; $r -lt 20; $r++) { try { [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $t, $true); break }"
+            L" catch { if ($r -eq 19) { throw }; Start-Sleep -Milliseconds 250 } }\r\n"
+            L"  if (($i % 8) -eq 0 -or $i -eq $n) { $b.Value=[int](1000*$i/$n); $l.Text=('" +
+            widen(omsi::ui::i18n::tr_lit("Instalando la version nueva...")) +
+            L" {0}/{1}' -f $i,$n); [System.Windows.Forms.Application]::DoEvents() } }\r\n"
+            L"} finally { $z.Dispose() }\r\n"
+            L"Remove-Item -LiteralPath $flag -ErrorAction SilentlyContinue\r\n"
+            L"$l.Text='" + widen(omsi::ui::i18n::tr_lit("Listo, abriendo Feditor...")) +
+            L"'; [System.Windows.Forms.Application]::DoEvents()\r\n"
+            L"Start-Process -FilePath $exe -WorkingDirectory $dir\r\n"
+            L"$f.Close()\r\n";
+        // UTF-8 with BOM: Windows PowerShell 5.1 reads a BOM-less script as the ANSI code page
+        const int n = WideCharToMultiByte(CP_UTF8, 0, ps.data(), static_cast<int>(ps.size()), nullptr, 0, nullptr, nullptr);
+        std::string u8(static_cast<std::size_t>(n), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, ps.data(), static_cast<int>(ps.size()), u8.data(), n, nullptr, nullptr);
+        f << "\xEF\xBB\xBF" << u8;
+        if (!f) return false;
     }
-    std::wstring cmd = L"cmd.exe /c \"" + script.wstring() + L"\"";
+    std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" +
+                       script.wstring() + L"\"";
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
@@ -327,8 +377,62 @@ bool launch_installer() {
         return false;
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+    _putenv_s("FEDITOR_NO_CONSOLE_HOLD", "1");
     log::info("updater: installer started, closing the editor");
     return true;
+}
+
+bool run_startup_update() {
+    start_check();
+    if (status().state == State::Idle) return false; // (turned off by FEDITOR_NO_UPDATE_CHECK)
+    omsi::ui::LoadingScreen ls{};
+    // a quick answer shows no window at all; a slow network shows "buscando" (at most ~6 s, then the editor goes on)
+    const auto t0 = GetTickCount64();
+    bool shown = false;
+    while (status().state == State::Checking && GetTickCount64() - t0 < 6000) {
+        if (!shown && GetTickCount64() - t0 > 300) {
+            ls.open(omsi::ui::i18n::tr_litw(L"Feditor"));
+            ls.update(0.f, omsi::ui::i18n::tr_lit("Buscando actualizaciones..."));
+            shown = true;
+        }
+        if (shown) ls.pump_messages();
+        Sleep(30);
+    }
+    if (shown) ls.close();
+    Status st = status();
+    if (st.state != State::Available) return false;
+    std::string msg = std::string(omsi::ui::i18n::tr_lit("Hay una version nueva de Feditor:")) + " " + st.latest + "  (" +
+                      omsi::ui::i18n::tr_lit("tenes") + " " + kEditorVersion + ")\n\n";
+    if (!st.notes.empty()) msg += st.notes + "\n\n";
+    msg += omsi::ui::i18n::tr_lit("¿Actualizar ahora? Se descarga, se instala y Feditor se vuelve a abrir.");
+    if (MessageBoxW(nullptr, widen(msg).c_str(), L"Feditor", MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST) != IDYES) {
+        dismiss();
+        return false;
+    }
+    start_download_and_install();
+    ls.open(omsi::ui::i18n::tr_litw(L"Feditor — Actualizando"));
+    for (;;) {
+        st = status();
+        if (st.state != State::Downloading) break;
+        ls.update(st.progress * 0.95f, std::string(omsi::ui::i18n::tr_lit("Descargando")) + " " + st.latest + "... " +
+                                         std::to_string(static_cast<int>(st.progress * 100.f + 0.5f)) + "%");
+        ls.pump_messages();
+        Sleep(30);
+    }
+    if (st.state == State::ReadyToRestart) {
+        ls.update(0.97f, omsi::ui::i18n::tr_lit("Instalando..."));
+        if (launch_installer()) {
+            ls.close();
+            return true;
+        }
+        st.error = omsi::ui::i18n::tr_lit("no se pudo iniciar el instalador");
+    }
+    ls.close();
+    MessageBoxW(nullptr,
+                widen(std::string(omsi::ui::i18n::tr_lit("No se pudo actualizar:")) + " " + st.error).c_str(), L"Feditor",
+                MB_OK | MB_ICONWARNING | MB_TOPMOST);
+    dismiss();
+    return false;
 }
 
 void dismiss() { g_dismissed = true; }

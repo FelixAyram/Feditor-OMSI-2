@@ -25,6 +25,9 @@ void start_download_and_install();  // State::Available -> Downloading -> ReadyT
 // Runs the helper that waits for this process to exit, unpacks the downloaded release over the install
 // folder and starts the editor again. The caller closes the editor right after.
 bool launch_installer();
+// Start-up, before the map picker: checks (a window only if it takes long), asks, downloads with a progress
+// window and starts the installer. True = the installer runs: the caller exits at once.
+bool run_startup_update();
 void dismiss();                     // "not now": no more prompts this run
 [[nodiscard]] bool dismissed();
 

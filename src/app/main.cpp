@@ -69,6 +69,7 @@
 #include "ui/bus_picker.hpp"
 
 #include "ui/loading_screen.hpp"
+#include "omsi/updater.hpp"
 
 
 
@@ -634,6 +635,20 @@ int main(int argc, char** argv) {
             break;
         }
 
+#ifdef _WIN32
+        // Feditor update: checked as soon as the .exe opens, before the map picker (with a progress window)
+        {
+            static bool s_startup_update_done = false;
+            if (!s_startup_update_done) {
+                s_startup_update_done = true;
+                if (omsi::updater::run_startup_update()) {
+                    omsi::log::info("updater: installing, exiting");
+                    omsi::log::shutdown();
+                    return 0;
+                }
+            }
+        }
+#endif
         const auto last_map = omsi::options::resolve_last_map(game_opts);
         auto picked = omsi::launcher::show_launcher(omsi_root, last_map.value_or(std::filesystem::path{}),
                                                     game_opts.last_entrypoint_index);
