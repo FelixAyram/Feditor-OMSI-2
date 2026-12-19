@@ -14,6 +14,7 @@ struct StreetViewState {
     float px = 0.f, py = 0.f, pz = 0.f; // panorama spot in editor world coordinates
     float push_x = 0.f, push_y = 0.f;   // movement the user asked for since the last hop
     bool want_first = true;
+    bool leveled = false;
     std::string err;
     // coverage (Google's blue lines) over the ground
     app::streetview::CoverageLoader cov_loader;
@@ -63,6 +64,7 @@ auto draw_streetview = [&]() {
     }
     if (!st.streetview_open) {
         s_sv.want_first = true;
+        s_sv.leveled = false;
         return;
     }
     float ex = 0.f, ey = 0.f, ez = 0.f;
@@ -87,6 +89,15 @@ auto draw_streetview = [&]() {
                     if (const auto g = camera.sample_ground_xy(wx, wy)) gz = *g;
                 s_sv.pz = gz + s_sv.eye_h;
                 s_sv.push_x = s_sv.push_y = 0.f;
+                // first panorama: the view level, at eye height, as Street View opens (the editor's camera
+                // looked down at 45 degrees and only the pavement under the car showed)
+                if (s_sv.lock_camera && !s_sv.leveled) {
+                    s_sv.leveled = true;
+                    if (!camera.fly_mode) {
+                        camera.phi = 0.5f * 3.14159265f;
+                        camera.radius = (std::max)(camera.min_radius, 5.f);
+                    }
+                }
             }
         }
     }
