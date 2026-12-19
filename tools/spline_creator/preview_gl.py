@@ -123,22 +123,52 @@ class LunaCam:
 
     def frame_bounds(self, minx, miny, minz, maxx, maxy, maxz) -> None:
         self.tx = (minx + maxx) * 0.5
-        self.ty = (miny + maxy) * 0.5
+        self.ty = miny + (maxy - miny) * 0.3  # the editable cross-section is the front edge (y = min)
         self.tz = (minz + maxz) * 0.5
         dx, dy, dz = max(maxx - minx, 0.2), max(maxy - miny, 0.2), max(maxz - minz, 0.2)
         # Vereda 1 m de ancho x 12 m: no alejarse con el diagonal (queda una cinta invisible).
-        self.radius = max(dy * 0.55, dx * 6.0, dz * 8.0, 5.0)
+        self.radius = max(dy * 0.9, dx * 1.9, dz * 8.0, 6.0)
         self.phi = 0.72
         dbg(
             f"cam frame target=({self.tx:.2f},{self.ty:.2f},{self.tz:.2f}) r={self.radius:.2f} "
             f"bbox x={minx:.2f}..{maxx:.2f} y={miny:.2f}..{maxy:.2f} z={minz:.2f}..{maxz:.2f}"
         )
 
-    def mvp(self, aspect: float) -> bytes:
+    def mvp_list(self, aspect: float) -> list[float]:
         ex, ey, ez = self.eye()
         view = _look_at(ex, ey, ez, self.tx, self.ty, self.tz)
         proj = _perspective(0.25 * math.pi, aspect, 0.05, 500.0, self.mirror_x)
-        return struct.pack("16f", *_mul_col(proj, view))
+        return _mul_col(proj, view)
+
+    def mvp(self, aspect: float) -> bytes:
+        return struct.pack("16f", *self.mvp_list(aspect))
+
+    def project(self, m: list[float], x: float, y: float, z: float, w: int, h: int):
+        """World point -> pixel in the preview (top-left origin), or None behind the camera.
+        m = mvp_list(w / h), computed once per frame."""
+        cx = m[0] * x + m[4] * y + m[8] * z + m[12]
+        cy = m[1] * x + m[5] * y + m[9] * z + m[13]
+        cw = m[3] * x + m[7] * y + m[11] * z + m[15]
+        if cw <= 0.05:
+            return None
+        return ((cx / cw) * 0.5 + 0.5) * w, (0.5 - (cy / cw) * 0.5) * h
+
+    def pan(self, dx_px: float, dy_px: float, h_px: int) -> None:
+        """Move the orbit target in the screen plane (drag with the right / middle button)."""
+        ex, ey, ez = self.eye()
+        fx, fy, fz = self.tx - ex, self.ty - ey, self.tz - ez
+        fl = math.sqrt(fx * fx + fy * fy + fz * fz) or 1.0
+        fx, fy, fz = fx / fl, fy / fl, fz / fl
+        # right = f x up(z), up' = right x f
+        rx, ry, rz = fy, -fx, 0.0
+        rl = math.sqrt(rx * rx + ry * ry) or 1.0
+        rx, ry = rx / rl, ry / rl
+        ux, uy, uz = ry * fz - rz * fy, rz * fx - rx * fz, rx * fy - ry * fx
+        k = 2.0 * self.radius * math.tan(0.125 * math.pi) / max(h_px, 1)
+        sx = -1.0 if self.mirror_x else 1.0
+        self.tx += (-dx_px * rx * sx + dy_px * ux) * k
+        self.ty += (-dx_px * ry * sx + dy_px * uy) * k
+        self.tz += (dy_px * uz) * k
 
 
 class GlPreview:
@@ -146,7 +176,16 @@ class GlPreview:
         import moderngl
 
         self.mgl = moderngl
-        self.ctx = moderngl.create_standalone_context()
+        # glcontext picks its backend with platform.system(), which on Windows asks WMI (~0.3 s at startup)
+        import platform
+
+        real_system = platform.system
+        if sys.platform == "win32":
+            platform.system = lambda: "Windows"
+        try:
+            self.ctx = moderngl.create_standalone_context()
+        finally:
+            platform.system = real_system
         self.ctx.enable(moderngl.DEPTH_TEST)
         # Streets were inside-out with back-face cull; OpenGL front matches the .sli winding.
         self.ctx.enable(moderngl.CULL_FACE)
