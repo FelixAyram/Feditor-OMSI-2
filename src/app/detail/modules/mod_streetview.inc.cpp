@@ -135,6 +135,7 @@ auto draw_streetview = [&]() {
 
     // the eye stays on the panorama's spot; a push of a few metres hops to the next one that way
     if (s_sv.has_pano && s_sv.lock_camera) {
+        camera.eye_position(ex, ey, ez); // (fresh: leveling / free-fly above may have moved it this frame)
         // only what the user moved since we put the eye there last frame
         if (s_sv.placed_valid) {
             s_sv.push_x += ex - s_sv.px;
@@ -149,6 +150,7 @@ auto draw_streetview = [&]() {
             const float nx = s_sv.px + s_sv.push_x / pl * 10.f, ny = s_sv.py + s_sv.push_y / pl * 10.f;
             double lat = 0.0, lon = 0.0;
             if (sv_geo(nx, ny, lat, lon)) s_sv.loader.request(lat, lon, 12);
+            log::info("streetview hop push=(" + std::to_string(s_sv.push_x) + "," + std::to_string(s_sv.push_y) + ")");
             s_sv.push_x = s_sv.push_y = 0.f;
         }
     }
@@ -291,6 +293,7 @@ auto draw_streetview = [&]() {
         if (go >= 0 && !s_sv.loader.busy()) {
             const auto& L = s_sv.pano.links[static_cast<std::size_t>(go)];
             s_sv.loader.request(L.lat, L.lon, 5);
+            log::info("streetview arrow go=" + std::to_string(go));
         }
     }
 
