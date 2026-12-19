@@ -34,6 +34,10 @@ std::atomic<std::uint32_t> g_texture_mip_skip{0};
 void set_texture_mip_skip(std::uint32_t n) { g_texture_mip_skip.store(n); }
 std::uint32_t texture_mip_skip() { return g_texture_mip_skip.load(); }
 std::uint32_t texture_max_edge() { return g_texture_max_edge.load(); }
+namespace {
+thread_local bool t_ignore_max_edge = false;
+}
+void set_thread_ignore_texture_max_edge(bool on) { t_ignore_max_edge = on; }
 
 namespace texture_detail {
 
@@ -51,7 +55,7 @@ RgbaMipChain build_rgba_mip_chain(const std::uint8_t* pixels, std::uint32_t widt
     for (std::uint32_t y = 0; y < height; ++y)
         std::memcpy(level0.data() + y * packed_row, pixels + y * src_stride, packed_row);
 
-    const std::uint32_t max_edge = g_texture_max_edge.load();
+    const std::uint32_t max_edge = t_ignore_max_edge ? 0u : g_texture_max_edge.load();
     if (max_edge > 0 && (width > max_edge || height > max_edge)) {
         const float scale = static_cast<float>(max_edge) / static_cast<float>((std::max)(width, height));
         const std::uint32_t nw = (std::max)(1u, static_cast<std::uint32_t>(width * scale + 0.5f));

@@ -10,6 +10,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace omsi::app::streetview {
 
@@ -20,6 +21,11 @@ struct Pano {
     std::filesystem::path image; // stitched equirectangular .bmp
     int width = 0, height = 0;   // useful part of the image (older panos have black padding at the right/bottom)
     int image_w = 0, image_h = 0;
+    // neighbouring panoramas (the arrows): the nearest one per direction, 3-40 m away
+    struct Link {
+        double lat = 0.0, lon = 0.0, bearing_deg = 0.0, dist_m = 0.0;
+    };
+    std::vector<Link> links;
 };
 
 class Loader {

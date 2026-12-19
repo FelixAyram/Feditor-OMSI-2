@@ -12,6 +12,7 @@
 #pragma comment(lib, "windowscodecs.lib")
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -21,7 +22,7 @@
 namespace omsi::app::streetview {
 namespace {
 
-constexpr int kZoom = 3;    // 4096 x 2048 for a current panorama
+constexpr int kZoom = 4;    // 8192 x 4096 for a current panorama (zoom 3 was blurry on a full-screen view)
 constexpr int kTile = 512;
 
 std::wstring widen(const std::string& s) { return std::wstring(s.begin(), s.end()); }
@@ -151,6 +152,32 @@ void Loader::run(double lat, double lon, int radius_m, unsigned gen) {
             p.lat = lat;
             p.lon = lon;
         }
+        // the other panoramas the answer lists (the walk links and nearby shots): nearest per 40-degree sector
+        {
+            const std::regex re(R"(\[2,\"([A-Za-z0-9_\-]{10,})\"\],null,\[\[null,null,(-?[\d.]+),(-?[\d.]+)\])");
+            const double mlat = 111320.0, mlon = 111320.0 * std::cos(p.lat * 3.14159265358979 / 180.0);
+            for (auto it = std::sregex_iterator(body.begin(), body.end(), re); it != std::sregex_iterator(); ++it) {
+                if ((*it)[1].str() == p.id) continue;
+                Pano::Link l;
+                l.lat = std::stod((*it)[2].str());
+                l.lon = std::stod((*it)[3].str());
+                const double dx = (l.lon - p.lon) * mlon, dy = (l.lat - p.lat) * mlat;
+                l.dist_m = std::sqrt(dx * dx + dy * dy);
+                if (l.dist_m < 3.0 || l.dist_m > 40.0) continue;
+                l.bearing_deg = std::fmod(std::atan2(dx, dy) * 57.29577951 + 360.0, 360.0);
+                bool merged = false;
+                for (auto& o : p.links) {
+                    double dd = std::fabs(o.bearing_deg - l.bearing_deg);
+                    if (dd > 180.0) dd = 360.0 - dd;
+                    if (dd < 40.0) {
+                        if (l.dist_m < o.dist_m) o = l;
+                        merged = true;
+                        break;
+                    }
+                }
+                if (!merged) p.links.push_back(l);
+            }
+        }
         // full-resolution size [height,width]: the zoom-3 image is a quarter of it
         int full_w = 16384, full_h = 8192;
         if (std::regex_search(body, m, std::regex(R"(\[(\d{4,5}),(\d{4,5})\])"))) {
@@ -172,19 +199,21 @@ void Loader::run(double lat, double lon, int radius_m, unsigned gen) {
         std::error_code ec;
         if (!std::filesystem::exists(p.image, ec)) {
             std::vector<std::uint8_t> img(static_cast<std::size_t>(p.image_w) * static_cast<std::size_t>(p.image_h) * 4u, 0);
-            int got = 0;
-            for (int ty = 0; ty < rows; ++ty)
-                for (int tx = 0; tx < cols; ++tx) {
-                    if (gen != gen_.load()) {
-                        finish();
-                        return;
-                    }
-                    set_status("descargando " + std::to_string(ty * cols + tx + 1) + "/" + std::to_string(rows * cols));
-                    std::snprintf(url, sizeof url,
+            // the tiles on 8 threads (128 of them at zoom 4: one by one it took several seconds)
+            std::atomic<int> next{0}, got{0}, done{0};
+            const int total = rows * cols;
+            auto worker = [&]() {
+                (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+                for (int k = next++; k < total; k = next++) {
+                    if (gen != gen_.load()) return;
+                    const int tx = k % cols, ty = k / cols;
+                    char turl[512];
+                    std::snprintf(turl, sizeof turl,
                                   "https://streetviewpixels-pa.googleapis.com/v1/tile?cb_client=maps_sv.tactile&panoid=%s"
                                   "&x=%d&y=%d&zoom=%d&nbt=1&fover=2",
                                   p.id.c_str(), tx, ty, kZoom);
-                    const auto t = omsi::http::http_get(widen(url));
+                    const auto t = omsi::http::http_get(widen(turl));
+                    ++done;
                     if (t.status != 200 || t.body.empty()) continue;
                     std::vector<std::uint8_t> px;
                     UINT dw = 0, dh = 0;
@@ -196,12 +225,29 @@ void Loader::run(double lat, double lon, int radius_m, unsigned gen) {
                         std::memcpy(img.data() + (static_cast<std::size_t>(ty * kTile + y) * p.image_w + tx * kTile) * 4u,
                                     px.data() + static_cast<std::size_t>(y) * dw * 4u, static_cast<std::size_t>(tw) * 4u);
                 }
-            if (got == 0 || !write_bmp24(p.image, img, p.image_w, p.image_h)) {
+            };
+            {
+                std::vector<std::thread> pool;
+                for (int w = 0; w < 8; ++w) pool.emplace_back(worker);
+                while (done.load() < total && gen == gen_.load()) {
+                    set_status("descargando " + std::to_string(done.load()) + "/" + std::to_string(total));
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                }
+                for (auto& t : pool) t.join();
+            }
+            if (gen != gen_.load()) {
+                finish();
+                return;
+            }
+            if (got.load() == 0 || !write_bmp24(p.image, img, p.image_w, p.image_h)) {
                 set_status("no se pudieron bajar las imagenes");
                 finish();
                 return;
             }
         }
+        // decoded here, so the main thread only copies it to the GPU (it read the 100 MB file itself: 360 ms frames)
+        set_status("preparando imagen...");
+        gfx::dx12::prefetch_texture_cpu_full_res(p.image);
         {
             std::lock_guard<std::mutex> lk(mu_);
             if (gen == gen_.load()) {

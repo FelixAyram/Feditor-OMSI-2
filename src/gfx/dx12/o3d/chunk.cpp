@@ -1079,6 +1079,23 @@ bool HelloO3dRenderer::copy_file_texture_srv(const std::filesystem::path& path, 
     return true;
 }
 
+void HelloO3dRenderer::release_file_texture(const std::filesystem::path& path) {
+    if (!impl_ || path.empty()) return;
+    auto& d = *impl_;
+    const std::string key = tex_path_key(path);
+    if (key.empty()) return;
+    const auto it = d.texture_slot_cache.find(key);
+    if (it == d.texture_slot_cache.end()) return;
+    const std::uint32_t slot = it->second;
+    d.texture_slot_cache.erase(it);
+    d.texture_cache.erase(key + "#env#white");
+    d.texture_slot_files.erase(slot);
+    if (const auto t = d.texture_by_slot.find(slot); t != d.texture_by_slot.end()) {
+        if (t->second) d.lod_graveyard.emplace_back(d.lod_frame_counter + 8u, std::move(t->second));
+        d.texture_by_slot.erase(t);
+    }
+}
+
 bool HelloO3dRenderer::replace_textured_mesh(std::size_t chunk_index, const omsi::o3d::Vertex* vertices,
                                             std::uint32_t vertex_count, const std::uint32_t* indices,
                                             std::uint32_t index_count, const std::filesystem::path& texture_path,

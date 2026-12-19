@@ -192,6 +192,9 @@ public:
     void flush_deferred_upload_reset();
     // Copy a cached file albedo SRV into an ImGui descriptor. false = not bound yet.
     bool copy_file_texture_srv(const std::filesystem::path& path, std::uint64_t dst_cpu_ptr);
+    // Frees a texture loaded by copy_file_texture_srv once the frames in flight are done with it (big one-off
+    // images such as Street View panoramas; scenery textures stay cached). Its descriptor slot is not reused.
+    void release_file_texture(const std::filesystem::path& path);
     // Share VB/IB/SRVs of an existing chunk (same .o3d GPU mesh, new world matrix).
     [[nodiscard]] std::optional<std::size_t> clone_chunk(std::size_t src_chunk_index);
     // VB+IB present and at least one draw batch (false after release_chunk_gpu).

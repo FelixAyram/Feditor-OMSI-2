@@ -211,6 +211,19 @@ Dx12Texture load_texture_file(ID3D12Device* device, ID3D12GraphicsCommandList* c
     return load_one(path);
 }
 
+void prefetch_texture_cpu_full_res(const std::filesystem::path& path) {
+    try {
+        const auto img = load_image_cpu_rgba(path);
+        if (!img || img->rgba.empty() || img->width == 0 || img->height == 0) return;
+        set_thread_ignore_texture_max_edge(true);
+        auto chain = texture_detail::build_rgba_mip_chain(img->rgba.data(), img->width, img->height, img->width * 4u, 1u);
+        set_thread_ignore_texture_max_edge(false);
+        texture_detail::cpu_mip_cache_put(path, std::move(chain));
+    } catch (...) {
+        set_thread_ignore_texture_max_edge(false);
+    }
+}
+
 void prefetch_textures_cpu(const std::vector<std::filesystem::path>& paths_in) {
     // OMSI's night textures (the same file in a `night` folder beside it, looked for by upload_mesh_gpu for every
     // texture without a [matl_nightmap]) are read here too: the main thread read them off the disk itself while

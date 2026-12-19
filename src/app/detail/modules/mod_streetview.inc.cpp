@@ -15,6 +15,7 @@ struct StreetViewState {
     float push_x = 0.f, push_y = 0.f;   // movement the user asked for since the last hop
     bool want_first = true;
     bool leveled = false;
+    bool set_fly = false; // free-fly mode turned on by Street View (turned off when it closes)
     std::string err;
     // coverage (Google's blue lines) over the ground
     app::streetview::CoverageLoader cov_loader;
@@ -65,6 +66,15 @@ auto draw_streetview = [&]() {
     if (!st.streetview_open) {
         s_sv.want_first = true;
         s_sv.leveled = false;
+        if (!s_sv.bound.empty()) { // (its 128 MB out of VRAM)
+            renderer.release_file_texture(s_sv.bound);
+            s_sv.bound.clear();
+            s_sv.srv_ok = false;
+        }
+        if (s_sv.set_fly) { // (back to the editor's own camera)
+            s_sv.set_fly = false;
+            camera.fly_mode = false;
+        }
         return;
     }
     float ex = 0.f, ey = 0.f, ez = 0.f;
@@ -91,11 +101,17 @@ auto draw_streetview = [&]() {
                 s_sv.push_x = s_sv.push_y = 0.f;
                 // first panorama: the view level, at eye height, as Street View opens (the editor's camera
                 // looked down at 45 degrees and only the pavement under the car showed)
+                // The free-fly camera keeps the eye where it is put; the orbit camera eases its own target back
+                // every frame, so the eye never stayed on the panorama (16 m off, and that drift read as "moving"
+                // and hopped panoramas by itself).
                 if (s_sv.lock_camera && !s_sv.leveled) {
                     s_sv.leveled = true;
                     if (!camera.fly_mode) {
                         camera.phi = 0.5f * 3.14159265f;
                         camera.radius = (std::max)(camera.min_radius, 5.f);
+                        camera.fly_mode = true;
+                        camera.sync_fly_from_orbit();
+                        s_sv.set_fly = true;
                     }
                 }
             }
@@ -135,7 +151,13 @@ auto draw_streetview = [&]() {
                 s_sv.srv_gpu = static_cast<std::uint64_t>(gpu.ptr);
             }
         }
-        if (s_sv.srv_cpu && renderer.copy_file_texture_srv(s_sv.pano.image, s_sv.srv_cpu)) {
+        // (full size even with "texturas max 256": at 256 px the photo was a blur)
+        gfx::dx12::set_thread_ignore_texture_max_edge(true);
+        const bool bound_ok = s_sv.srv_cpu && renderer.copy_file_texture_srv(s_sv.pano.image, s_sv.srv_cpu);
+        gfx::dx12::set_thread_ignore_texture_max_edge(false);
+        if (bound_ok) {
+            // the previous panorama out of VRAM (128 MB each at 8192 x 4096)
+            if (!s_sv.bound.empty()) renderer.release_file_texture(s_sv.bound);
             s_sv.bound = s_sv.pano.image;
             s_sv.srv_ok = true;
         }
@@ -184,6 +206,87 @@ auto draw_streetview = [&]() {
                                col);
             }
         dl->PopTextureID();
+        static double s_diag_t = 0.0;
+        if (std::getenv("OMSI_SV_TEST") && glfwGetTime() - s_diag_t > 2.0) {
+            s_diag_t = glfwGetTime();
+            int nv = 0;
+            for (auto o : ok) nv += o;
+            log::info("svdiag verts_ok=" + std::to_string(nv) + "/" + std::to_string(ok.size()) + " sp0=(" +
+                      std::to_string(sp[(kV / 2) * (kU + 1) + kU / 2].x) + "," +
+                      std::to_string(sp[(kV / 2) * (kU + 1) + kU / 2].y) + ") eye=(" + std::to_string(cx) + "," +
+                      std::to_string(cy) + "," + std::to_string(cz) + ") pano=(" + std::to_string(s_sv.px) + "," +
+                      std::to_string(s_sv.py) + ") links=" + std::to_string(pn.links.size()) + " op=" +
+                      std::to_string(s_sv.opacity) + " img=" + pn.image.filename().string() + " " +
+                      std::to_string(pn.image_w) + "x" + std::to_string(pn.image_h) + " vtx=" +
+                      std::to_string(dl->VtxBuffer.Size));
+        }
+    }
+
+    // arrows to the neighbouring panoramas, on the ground ahead of the eye like Google's: click one, or Up goes to
+    // the one most in front
+    if (s_sv.has_pano && !s_sv.pano.links.empty()) {
+        float mx_ = 0.f, my_ = 0.f, fw = 1.f, fh = 1.f;
+        input::cursor_to_framebuffer(window, mx_, my_, fw, fh);
+        const float asp = (fh > 0.f) ? fw / fh : 16.f / 9.f;
+        float wvp[16]{};
+        camera.build_world_view_proj(asp, wvp);
+        const ImVec2 disp = ImGui::GetIO().DisplaySize;
+        const float kx = disp.x / (std::max)(1.f, fw), ky = disp.y / (std::max)(1.f, fh);
+        const float gz = s_sv.pz - s_sv.eye_h + 0.15f;
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        const bool click = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::GetIO().WantCaptureMouse;
+        int go = -1, best_front = -1;
+        double best_dd = 60.0;
+        for (std::size_t li = 0; li < s_sv.pano.links.size(); ++li) {
+            const auto& L = s_sv.pano.links[li];
+            const float b = static_cast<float>(L.bearing_deg * 0.0174532925);
+            const float fx = std::sin(b), fy = std::cos(b); // forward on the ground
+            const float rx = fy, ry = -fx;                  // right
+            auto P = [&](float fwd, float side, ImVec2& out) {
+                float sx = 0.f, sy = 0.f;
+                const bool v = world_to_screen(s_sv.px + fx * fwd + rx * side, s_sv.py + fy * fwd + ry * side, gz, 0.f,
+                                               0.f, fw, fh, wvp, sx, sy);
+                out = ImVec2(sx * kx, sy * ky);
+                return v;
+            };
+            ImVec2 tip, l1, l2, n1, n2;
+            // (8 m ahead: at 4 m they fell below the bottom of a level view)
+            if (!P(9.4f, 0.f, tip) || !P(7.4f, -1.3f, l1) || !P(7.4f, 1.3f, l2) || !P(8.1f, -0.5f, n1) ||
+                !P(8.1f, 0.5f, n2))
+                continue;
+            // chevron: two triangles (tip-l1-n1, tip-n2-l2)
+            const bool hov = ImTriangleContainsPoint(tip, l1, n1, mouse) || ImTriangleContainsPoint(tip, n2, l2, mouse) ||
+                             ImTriangleContainsPoint(n1, l1, l2, mouse) || ImTriangleContainsPoint(n1, l2, n2, mouse);
+            const ImU32 fill = hov ? IM_COL32(255, 214, 80, 235) : IM_COL32(255, 255, 255, 215);
+            dl->AddTriangleFilled(tip, l1, n1, fill);
+            dl->AddTriangleFilled(tip, n2, l2, fill);
+            const ImVec2 outline[5] = {tip, l1, n1, n2, l2};
+            const ImVec2 poly[6] = {tip, l1, n1, n2, l2, tip};
+            (void)outline;
+            dl->AddPolyline(poly, 6, IM_COL32(20, 20, 20, 200), ImDrawFlags_None, 2.f);
+            if (hov && click) go = static_cast<int>(li);
+            double dd = std::fabs(L.bearing_deg - heading);
+            if (dd > 180.0) dd = 360.0 - dd;
+            if (dd < best_dd) {
+                best_dd = dd;
+                best_front = static_cast<int>(li);
+            }
+        }
+        if (go < 0 && best_front >= 0 && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_UpArrow, false))
+            go = best_front;
+        if (go >= 0 && !s_sv.loader.busy()) {
+            const auto& L = s_sv.pano.links[static_cast<std::size_t>(go)];
+            s_sv.loader.request(L.lat, L.lon, 5);
+        }
+    }
+
+    // test (OMSI_SV_TEST): no UI, the panorama at 100% and 0% in turns of 8 s, to compare it with the 3D
+    static const bool s_sv_test = std::getenv("OMSI_SV_TEST") != nullptr;
+    if (s_sv_test && s_sv.srv_ok) {
+        const float want = (std::fmod(glfwGetTime(), 16.0) < 8.0) ? 1.f : 0.f;
+        if (want != s_sv.opacity) log::info(want > 0.5f ? "svtest phase pano" : "svtest phase 3d");
+        s_sv.opacity = want;
     }
 
     // coverage: the 3x3 block around the camera, again when the camera leaves its centre tile
@@ -262,6 +365,7 @@ auto draw_streetview = [&]() {
         }
     }
 
+    if (s_sv_test) return;
     ImGui::SetNextWindowSize(ImVec2(300.f, 0.f), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f - 150.f, 80.f), ImGuiCond_FirstUseEver);
     if (ImGui::Begin(omsi::ui::i18n::tr_lit("Street View"), &st.streetview_open)) {

@@ -110,6 +110,11 @@ struct CpuRgbaImage {
 
 // Decode TGA/WIC on worker threads so mesh upload only does GPU copy.
 void prefetch_textures_cpu(const std::vector<std::filesystem::path>& paths);
+// Textures built on this thread ignore set_texture_max_edge while on (photos shown as they are, as Street View's
+// panoramas: at 256 px they were a blur).
+void set_thread_ignore_texture_max_edge(bool on);
+// Decode one image on the calling thread at full size, one mip, for the next load of that path.
+void prefetch_texture_cpu_full_res(const std::filesystem::path& path);
 
 
 
