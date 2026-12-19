@@ -13,6 +13,7 @@ from pathlib import Path
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame
+from pygame import gfxdraw
 
 from mesh import PREVIEW_LEN, build_meshes
 from preview_gl import LunaCam, dbg, try_create
@@ -60,15 +61,166 @@ def tex_kind(name: str) -> str:
         return "metrobus"
     if any(k in n for k in ("gras", "pasto", "cesped", "rasen", "cantero", "green", "tierra")):
         return "pasto"
-    if any(k in n for k in ("cordon", "bord", "curb", "kerb", "canaleta", "separador")):
+    if any(k in n for k in ("cordon", "curb", "kerb", "canaleta", "separador")):
         return "cordon"
     if any(k in n for k in ("vereda", "baldosa", "gehweg", "sidewalk", "walk", "plaza", "parque", "ped", "betonplatten")):
         return "vereda"
     if any(k in n for k in ("asf", "asph", "str_", "autopista", "1c_", "2c_", "3c_", "concreto", "carril", "linea",
                             "adoquin", "kopf", "road", "lane", "empedr", "street", "senda", "cruce")):
         return "calzada"
+    if "bord" in n:
+        return "cordon"
     return "otro"
 
+
+# ---------- themes (dark by default, light, café like the editor) ----------
+THEMES = {
+    "oscuro": dict(
+        bg=(24, 27, 33), panel=(31, 35, 43), deep=(18, 20, 25), line=(50, 56, 68), btn=(46, 52, 64), btn_hi=(60, 68, 84),
+        muted2=(105, 114, 128), muted=(146, 155, 170), text2=(192, 199, 210), text=(226, 231, 238), bright=(245, 247, 250),
+        accent=(96, 165, 250), active=(36, 84, 140), multi=(55, 48, 120), sel=(96, 165, 250),
+        tip_bg=(38, 43, 54), tip_text=(236, 240, 245), field=(44, 50, 62), field_hi=(64, 74, 92), field_off=(32, 36, 44),
+        cv_bg=(27, 30, 37), cv_grid=(34, 38, 46), cv_grid2=(42, 47, 57), cv_axis=(78, 86, 100), cv_text=(214, 220, 230),
+        cv_text2=(160, 168, 182), cv_muted=(112, 120, 135), cv_node=(170, 180, 196), cv_ink=(12, 14, 18), cv_hover=(62, 70, 86),
+        bg3d=(21, 23, 30), green=(34, 140, 80), red=(190, 60, 60), yellow=(176, 122, 30), purple=(112, 64, 200), blue=(37, 99, 200),
+        calzada=(118, 128, 146),
+    ),
+    "claro": dict(
+        bg=(232, 236, 241), panel=(222, 227, 234), deep=(250, 251, 253), line=(196, 203, 213), btn=(206, 213, 223), btn_hi=(186, 196, 210),
+        muted2=(128, 137, 150), muted=(98, 108, 122), text2=(64, 74, 90), text=(28, 34, 44), bright=(18, 22, 30),
+        accent=(37, 99, 235), active=(147, 197, 253), multi=(199, 210, 254), sel=(37, 99, 235),
+        tip_bg=(255, 251, 222), tip_text=(28, 34, 44), field=(255, 255, 255), field_hi=(254, 243, 199), field_off=(226, 230, 236),
+        cv_bg=(255, 255, 255), cv_grid=(241, 243, 246), cv_grid2=(226, 230, 236), cv_axis=(165, 172, 184), cv_text=(45, 55, 72),
+        cv_text2=(71, 85, 105), cv_muted=(125, 135, 150), cv_node=(71, 85, 105), cv_ink=(255, 255, 255), cv_hover=(215, 223, 234),
+        bg3d=(150, 160, 174), green=(22, 150, 74), red=(214, 48, 48), yellow=(202, 138, 4), purple=(124, 58, 237), blue=(37, 99, 235),
+        calzada=(84, 96, 116),
+    ),
+    "café": dict(
+        bg=(33, 29, 25), panel=(26, 23, 20), deep=(20, 17, 15), line=(62, 54, 46), btn=(42, 37, 32), btn_hi=(56, 48, 41),
+        muted2=(111, 100, 89), muted=(168, 154, 139), text2=(205, 194, 181), text=(237, 228, 216), bright=(247, 240, 230),
+        accent=(216, 166, 87), active=(104, 80, 46), multi=(72, 86, 60), sel=(230, 185, 110),
+        tip_bg=(44, 38, 33), tip_text=(237, 228, 216), field=(53, 46, 40), field_hi=(84, 68, 48), field_off=(36, 32, 28),
+        cv_bg=(29, 26, 23), cv_grid=(37, 33, 29), cv_grid2=(47, 42, 37), cv_axis=(104, 92, 80), cv_text=(237, 228, 216),
+        cv_text2=(196, 184, 170), cv_muted=(146, 133, 119), cv_node=(205, 190, 172), cv_ink=(14, 12, 10), cv_hover=(70, 60, 50),
+        bg3d=(28, 25, 22), green=(104, 136, 84), red=(176, 88, 80), yellow=(196, 148, 63), purple=(132, 104, 156), blue=(86, 124, 146),
+        calzada=(132, 126, 120),
+    ),
+}
+THEME_NAMES = {"oscuro": "Oscuro", "claro": "Claro (blanco)", "café": "Café (como el editor)"}
+C: dict = {}
+
+
+def set_theme(name: str) -> None:
+    t = THEMES.get(name) or THEMES["oscuro"]
+    C.clear()
+    C.update(t)
+    g = globals()
+    g.update(SLATE=t["bg"], SLATE2=t["panel"], WHITE=t["bright"], TXT=t["text"], ACCENT=t["accent"], BTN=t["btn"],
+             GREEN=t["green"], RED=t["red"], YELLOW=t["yellow"])
+    KIND_COLORS["calzada"] = t["calzada"]
+
+
+def ink(bg) -> tuple:
+    """Readable text colour on top of bg."""
+    lum = 0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2]
+    return (20, 24, 32) if lum > 150 else (246, 248, 250)
+
+
+def mix(a, b, t: float) -> tuple:
+    return tuple(int(a[k] + (b[k] - a[k]) * t) for k in range(3))
+
+
+# ---------- antialiased drawing ----------
+def aa_disc(surf, col, c, r) -> None:
+    x, y, r = int(round(c[0])), int(round(c[1])), max(1, int(round(r)))
+    gfxdraw.aacircle(surf, x, y, r, col)
+    gfxdraw.filled_circle(surf, x, y, r, col)
+
+
+def aa_ring(surf, col, c, r, width=2) -> None:
+    x, y = int(round(c[0])), int(round(c[1]))
+    for k in range(max(1, width)):
+        if r - k > 0:
+            gfxdraw.aacircle(surf, x, y, int(r - k), col)
+
+
+def aa_line(surf, col, a, b, w=1.0) -> None:
+    if w <= 1.5:
+        pygame.draw.aaline(surf, col, a, b)
+        return
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    ln = math.hypot(dx, dy)
+    if ln < 0.5:
+        aa_disc(surf, col, a, w / 2)
+        return
+    nx, ny = -dy / ln * w / 2, dx / ln * w / 2
+    pts = [(a[0] + nx, a[1] + ny), (b[0] + nx, b[1] + ny), (b[0] - nx, b[1] - ny), (a[0] - nx, a[1] - ny)]
+    ip = [(int(round(x)), int(round(y))) for x, y in pts]
+    gfxdraw.aapolygon(surf, ip, col)
+    gfxdraw.filled_polygon(surf, ip, col)
+
+
+def aa_polyline(surf, col, pts, w=1.0) -> None:
+    for a, b in zip(pts, pts[1:]):
+        aa_line(surf, col, a, b, w)
+    if w > 2.5:
+        for p in pts:
+            aa_disc(surf, col, p, w / 2 - 0.5)
+
+
+# ---------- sounds (synthesised, no files) ----------
+class Sfx:
+    RATE = 22050
+
+    def __init__(self) -> None:
+        self.ok = False
+        self.sounds: dict = {}
+        self.enabled = True
+
+    def init(self) -> None:
+        try:
+            pygame.mixer.pre_init(self.RATE, -16, 1, 256)
+            pygame.mixer.init()
+            self.sounds = {k: self._make(v) for k, v in self.SPEC.items()}
+            self.ok = True
+        except Exception as e:  # no audio device: stay silent
+            print("[sfx] sin audio:", e)
+
+    # (freq Hz start, freq end, ms, volume) per note
+    SPEC = {
+        "click": [(1400, 1300, 18, 0.18)],
+        "select": [(1050, 1150, 26, 0.14)],
+        "drop": [(620, 520, 34, 0.22)],
+        "ok": [(660, 660, 60, 0.20), (990, 990, 90, 0.20)],
+        "save": [(523, 523, 60, 0.20), (659, 659, 60, 0.20), (784, 784, 120, 0.22)],
+        "delete": [(520, 260, 120, 0.22)],
+        "undo": [(700, 520, 60, 0.18)],
+        "magic": [(784, 784, 45, 0.16), (988, 988, 45, 0.16), (1175, 1175, 45, 0.16), (1568, 1568, 110, 0.16)],
+        "error": [(196, 180, 160, 0.22)],
+        "toggle": [(880, 990, 30, 0.15)],
+    }
+
+    def _make(self, notes):
+        import array
+        buf = array.array("h")
+        for f0, f1, ms, vol in notes:
+            n = int(self.RATE * ms / 1000)
+            ph = 0.0
+            for i in range(n):
+                t = i / max(1, n - 1)
+                f = f0 + (f1 - f0) * t
+                ph += 2 * math.pi * f / self.RATE
+                env = min(1.0, i / (self.RATE * 0.004)) * (1.0 - t) ** 1.6  # quick attack, soft decay
+                v = math.sin(ph) * 0.85 + math.sin(2 * ph) * 0.15
+                buf.append(int(v * env * vol * 32767))
+        return pygame.mixer.Sound(buffer=buf.tobytes())
+
+    def play(self, name: str) -> None:
+        if self.ok and self.enabled and name in self.sounds:
+            self.sounds[name].play()
+
+
+set_theme("oscuro")
 
 SETTINGS_PATH = Path(os.environ.get("APPDATA") or Path.home()) / "Feditor" / "spline_creator.json"
 DEFAULT_OPTS = {
@@ -84,6 +236,8 @@ DEFAULT_OPTS = {
     "new_path_height": 0.1,
     "new_path_dir": 2,
     "import_place": "original",  # "original" | "derecha"
+    "theme": "oscuro",  # "oscuro" | "claro" | "café"
+    "sounds": True,
 }
 
 
@@ -361,6 +515,15 @@ class App:
         self.omsi = omsi
         self.status = status
         self.opts = load_opts()
+        set_theme(self.opts.get("theme", "oscuro"))
+        self.sfx = Sfx()
+        self.sfx.enabled = bool(self.opts.get("sounds", True))
+        self._sfx_pending = None
+        self.lscroll: dict = {}
+        self._list_seen: dict = {}
+        self.list_boxes: dict = {}
+        self.list_drag = None
+        self.thumbs_small: dict = {}
         self.copy_tex = self.opts["copy_tex"]
         self.d = load_sli(sli) if sli else None
         self.pristine = self.d is None  # untouched default street: a first import replaces it
@@ -506,12 +669,14 @@ class App:
 
     def do_undo(self) -> None:
         if self.undo:
+            self.sound("undo")
             self.redo.append(copy.deepcopy(self.d))
             self.d = self.undo.pop()
             self.dirty3d = True
 
     def do_redo(self) -> None:
         if self.redo:
+            self.sound("undo")
             self.undo.append(copy.deepcopy(self.d))
             self.d = self.redo.pop()
             self.dirty3d = True
@@ -802,6 +967,7 @@ class App:
                     d = {0: 1, 1: 0}.get(p.direction, p.direction)
                     self.d.paths.append(SliPath(p.typ, -p.lateral, p.height, p.width, d, p.secondary))
             self.select_whole_profile(created[-1])
+            self.sound("magic")
             self.dirty3d = True
 
     def flip(self) -> None:
@@ -853,6 +1019,7 @@ class App:
         self.dirty3d = True
 
     def del_pt(self) -> None:
+        self.sound("delete")
         if self.sel_paths and not self.sel_multi:
             self.path_del()
             return
@@ -888,6 +1055,7 @@ class App:
     def tex_del(self) -> None:
         if not self.d.textures or self.sel_tex < 0:
             return
+        self.sound("delete")
         self.push_undo()
         i = min(max(self.sel_tex, 0), len(self.d.textures) - 1)
         for strip in self.d.profiles:
@@ -930,6 +1098,7 @@ class App:
     def path_del(self) -> None:
         if not self.d.paths:
             return
+        self.sound("delete")
         self.push_undo()
         doomed = sorted((i for i in self.sel_paths if 0 <= i < len(self.d.paths)), reverse=True)
         if not doomed:
@@ -1072,6 +1241,7 @@ class App:
         if bad:
             msg += " | no se pudo leer: " + ", ".join(bad)
         self.toast(msg, 9000)
+        self.sound("ok")
 
     def new_dialog(self) -> None:
         if self.tk is None:
@@ -1119,7 +1289,7 @@ class App:
         o = self.opts
         win = tk.Toplevel()
         win.title("Opciones por defecto del creador de splines")
-        win.geometry("580x690")
+        win.geometry("580x700")
         frm = tk.Frame(win, padx=12, pady=8)
         frm.pack(fill="both", expand=True)
         tk.Label(frm, text="Se guardan para la próxima vez.", fg="#475569").pack(anchor="w")
@@ -1140,6 +1310,13 @@ class App:
             vars_[key] = (v, {lab: k for k, lab in options.items()})
             tk.OptionMenu(frm, v, *options.values()).pack(anchor="w")
 
+        top = tk.Frame(frm)
+        top.pack(fill="x", pady=(6, 0))
+        tk.Label(top, text="Colores", font=("Segoe UI", 9, "bold")).pack(side="left")
+        theme_v = tk.StringVar(value=THEME_NAMES.get(o.get("theme", "oscuro"), THEME_NAMES["oscuro"]))
+        tk.OptionMenu(top, theme_v, *THEME_NAMES.values()).pack(side="left", padx=6)
+        snd_v = tk.BooleanVar(value=bool(o.get("sounds", True)))
+        tk.Checkbutton(top, text="Sonidos al hacer acciones", variable=snd_v).pack(side="left", padx=12)
         num("new_profile_width", "Ancho de un perfil nuevo (m)", "Botón Agregar del panel de perfiles.")
         num("new_profile_z", "Altura Z de un perfil nuevo (m)", "0.1 = altura típica de calzada.")
         num("new_tiling", "Repetición V nueva (1/m)", "0.167 ≈ la textura se repite cada 6 m.")
@@ -1162,6 +1339,9 @@ class App:
                 except (tk.TclError, ValueError):
                     pass
             self.snap_i = SNAP_LABELS.index(snap_v.get())
+            o["sounds"] = bool(snd_v.get())
+            self.sfx.enabled = o["sounds"]
+            self.apply_theme({v: k for k, v in THEME_NAMES.items()}.get(theme_v.get(), "oscuro"))
             self.save_opts_now()
             win.destroy()
             self.toast("Opciones guardadas")
@@ -1173,6 +1353,8 @@ class App:
             self.copy_tex = DEFAULT_OPTS["copy_tex"]
             self.draw_tex = DEFAULT_OPTS["draw_tex"]
             self.draw_path = DEFAULT_OPTS["draw_path"]
+            self.sfx.enabled = True
+            self.apply_theme("oscuro")
             self.save_opts_now()
             win.destroy()
             self.toast("Opciones restauradas a las de fábrica")
@@ -1296,6 +1478,7 @@ class App:
             self.d.sli_path = path
             self.modified = False
         except OSError as e:
+            self.sound("error")
             messagebox.showerror("guardar .sli", str(e))
             return
         if warns:
@@ -1305,6 +1488,7 @@ class App:
             )
         else:
             self.toast(f"Guardado: {path}")
+            self.sound("save")
 
     def wrap_dialog(self) -> None:
         if self.tk is None or not self.d.profiles:
@@ -1769,6 +1953,8 @@ class App:
             self.show_sli = not self.show_sli
         elif c == "lanes":
             self.lanes_dialog()
+        elif c == "auto":
+            self.auto_dialog()
 
     def hit_pt(self, canv, mx, my):
         best, who = float(HIT_PT), None
@@ -1895,168 +2081,677 @@ class App:
     def add_btn(self, r, cmd, extra="", tip=""):
         self.buttons.append((r, cmd, extra, tip))
 
-    def draw_btn(self, r: pygame.Rect, label: str, on=False, color=BTN, icon=None):
+    def draw_btn(self, r: pygame.Rect, label: str, on=False, color=None, icon=None):
         hover = r.collidepoint(self.last_mouse)
-        base = ACCENT if on else color
+        base = C["accent"] if on else (color or C["btn"])
         if hover:
-            base = tuple(min(255, c + 22) for c in base)
-        pygame.draw.rect(self.screen, base, r, border_radius=4)
-        pygame.draw.rect(self.screen, (203, 213, 225) if hover else (148, 163, 184), r, 1, border_radius=4)
+            base = mix(base, (255, 255, 255), 0.12) if sum(base) < 450 else mix(base, (0, 0, 0), 0.08)
+        pygame.draw.rect(self.screen, base, r, border_radius=6)
+        if color is None and not on:
+            pygame.draw.rect(self.screen, C["muted2"] if hover else C["line"], r, 1, border_radius=6)
+        fg = ink(base)
         if icon and icon in self.icons and label:
             ic = self.icons[icon]
             self.screen.blit(ic, ic.get_rect(midleft=(r.x + 3, r.centery)))
-            t = self.font_s.render(label, True, WHITE)
+            t = self.font_s.render(label, True, fg)
             self.screen.blit(t, t.get_rect(midleft=(r.x + 31, r.centery)))
         elif icon and icon in self.icons:
             ic = self.icons[icon]
             self.screen.blit(ic, ic.get_rect(center=r.center))
         elif label:
-            t = self.font_s.render(label, True, WHITE)
+            t = self.font_s.render(label, True, fg)
             if t.get_width() > r.w - 6:
                 t = pygame.transform.smoothscale(t, (r.w - 6, t.get_height()))
             self.screen.blit(t, t.get_rect(center=r.center))
 
-    def btn(self, r, label, cmd, tip, extra="", on=False, color=BTN, icon=None):
+    def btn(self, r, label, cmd, tip, extra="", on=False, color=None, icon=None):
         self.draw_btn(r, label, on=on, color=color, icon=icon)
         self.add_btn(r, cmd, extra, tip)
 
-    def draw_side_panel(self, side: pygame.Rect) -> None:
-        pygame.draw.rect(self.screen, SLATE2, side)
-        footer_top = side.bottom - SIDE_FOOTER_H
-        area_top = side.y + 8
-        area_h = max(0, footer_top - area_top)
-        old_clip = self.screen.get_clip()
-        self.screen.set_clip(pygame.Rect(side.x, area_top, side.w, area_h))
-        x0, fw = side.x + 8, side.w - 16
-        third = (fw - 8) // 3
+    # ---------- sound ----------
+    SFX_PRIO = {"click": 1, "select": 2, "toggle": 2, "drop": 3, "undo": 4, "ok": 5, "delete": 5, "magic": 5, "save": 6, "error": 7}
 
-        def sy(vy: int) -> int:
-            return area_top + vy - self.side_scroll
+    def sound(self, name: str) -> None:
+        """Ask for a sound this frame; the most important one wins (no stacked clicks)."""
+        if self.SFX_PRIO.get(name, 0) >= self.SFX_PRIO.get(self._sfx_pending or "", -1):
+            self._sfx_pending = name
 
-        def header(vy: int, title: str, hint: str) -> int:
-            self.screen.blit(self.font.render(title, True, TXT), (x0, sy(vy)))
-            self.screen.blit(self.font_s.render(hint, True, (148, 163, 184)), (x0, sy(vy) + 19))
-            return vy + 38
+    def flush_sound(self) -> None:
+        if self._sfx_pending:
+            self.sfx.play(self._sfx_pending)
+            self._sfx_pending = None
 
-        vy = header(0, "Perfiles (franjas de la calle)", "clic: elegir · Ctrl+clic: varios · doble clic: textura")
-        for i, strip in enumerate(self.d.profiles):
-            miss = "" if self.profile_has_tex(strip) else "  · sin textura"
-            multi = i in self.sel_profiles
-            active = i == self.sel_profile
-            bg = (14, 116, 144) if active else ((30, 64, 175) if multi else BTN)
-            r = pygame.Rect(x0, sy(vy), fw, 22)
+    def apply_theme(self, name: str) -> None:
+        set_theme(name)
+        self.opts["theme"] = name
+        if self.gl:
+            self.gl.clear_color = tuple(c / 255.0 for c in C["bg3d"])
+            self.dirty3d = True
+
+    # ---------- side panel: three compact scrollable lists ----------
+    def _alloc_lists(self, avail: int, wants: list[int], weights: list[float], mins: list[int]) -> list[int]:
+        if sum(wants) <= avail:
+            return list(wants)
+        out = [0] * len(wants)
+        free = list(range(len(wants)))
+        left = avail
+        while free:
+            wsum = sum(weights[i] for i in free)
+            fixed = [i for i in free if wants[i] <= left * weights[i] / wsum]
+            if not fixed:
+                for i in free:
+                    out[i] = max(mins[i], int(left * weights[i] / wsum))
+                break
+            for i in fixed:
+                out[i] = wants[i]
+                left -= wants[i]
+                free.remove(i)
+        return out
+
+    def _list_box(self, key: str, r: pygame.Rect, n: int, rowh: int, draw_row, ensure: int | None) -> None:
+        content = n * rowh
+        maxs = max(0, content - r.h + 4)
+        sc = self.lscroll.get(key, 0)
+        if ensure is not None and ensure != self._list_seen.get(key) and 0 <= ensure < n:
+            top, bot = ensure * rowh, ensure * rowh + rowh
+            if top < sc:
+                sc = top
+            elif bot > sc + r.h - 4:
+                sc = bot - r.h + 4
+        self._list_seen[key] = ensure
+        sc = max(0, min(sc, maxs))
+        self.lscroll[key] = sc
+        pygame.draw.rect(self.screen, C["deep"], r, border_radius=5)
+        old = self.screen.get_clip()
+        inner = r.inflate(-4, -4)
+        self.screen.set_clip(inner)
+        first = sc // rowh
+        for i in range(first, min(n, first + r.h // rowh + 2)):
+            rr = pygame.Rect(inner.x, inner.y + i * rowh - sc, inner.w - (8 if maxs else 0), rowh - 2)
+            draw_row(i, rr)
+        self.screen.set_clip(old)
+        if n == 0:
+            t = self.font_s.render("(vacío)", True, C["muted2"])
+            self.screen.blit(t, (r.x + 8, r.y + 5))
+        if maxs:
+            track = pygame.Rect(r.right - 8, r.y + 3, 5, r.h - 6)
+            pygame.draw.rect(self.screen, C["line"], track, border_radius=3)
+            bh = max(18, int(track.h * r.h / max(content, 1)))
+            by = track.y + int((track.h - bh) * sc / maxs)
+            pygame.draw.rect(self.screen, C["muted"], (track.x, by, 5, bh), border_radius=3)
+            self.add_btn(track.inflate(6, 0), "listScroll", key, tip="Arrastrá o usá la rueda para desplazar la lista")
+        self.list_boxes[key] = (r, maxs, rowh)
+
+    def _row_bg(self, r, active=False, multi=False):
+        hover = r.collidepoint(self.last_mouse)
+        bg = C["active"] if active else (C["multi"] if multi else (C["btn_hi"] if hover else None))
+        if bg:
             pygame.draw.rect(self.screen, bg, r, border_radius=3)
-            if multi:
-                pygame.draw.rect(self.screen, (96, 165, 250), r, 2, border_radius=3)
-            mark = "• " if multi else ""
+        return ink(bg) if bg else C["text"]
+
+    def _section_head(self, x, y, w, title, count, extra=None) -> None:
+        t = self.font_b.render(title, True, C["text"])
+        self.screen.blit(t, (x, y))
+        c = self.font_s.render(str(count), True, C["muted"])
+        cr = pygame.Rect(x + t.get_width() + 8, y + 2, c.get_width() + 10, 16)
+        pygame.draw.rect(self.screen, C["line"], cr, border_radius=8)
+        self.screen.blit(c, (cr.x + 5, cr.y + 1))
+        if extra:
+            lab, cmd, tip, on = extra
+            bw = self.font_s.size(lab)[0] + 16
+            self.btn(pygame.Rect(x + w - bw, y - 1, bw, 20), lab, cmd, tip, on=on)
+
+    def _btn_row(self, x, y, w, items) -> None:
+        n = len(items)
+        bw = (w - 4 * (n - 1)) // n
+        for k, it in enumerate(items):
+            lab, cmd, tip = it[:3]
+            col = it[3] if len(it) > 3 else None
+            self.btn(pygame.Rect(x + k * (bw + 4), y, bw, 22), lab, cmd, tip, color=col)
+
+    def draw_side_panel(self, side: pygame.Rect) -> None:
+        pygame.draw.rect(self.screen, C["panel"], side, border_radius=6)
+        self.list_boxes = {}
+        x0, fw = side.x + 8, side.w - 16
+        footer_top = side.bottom - SIDE_FOOTER_H
+        head_h, btn_h, gap = 22, 26, 10
+        avail = footer_top - side.y - 8 - 3 * (head_h + btn_h + gap)
+        np_, nt, nq = len(self.d.profiles), len(self.d.textures), len(self.d.paths)
+        hp, ht, hq = self._alloc_lists(avail, [max(1, np_) * 21 + 6, max(1, nt) * 31 + 6, max(1, nq) * 21 + 6],
+                                       [0.5, 0.22, 0.28], [21 * 3 + 6, 31 * 2 + 6, 21 * 3 + 6])
+        y = side.y + 8
+        # profiles
+        n_multi = len(self.sel_profiles)
+        self._section_head(x0, y, fw, "Perfiles", np_,
+                           ("Todos" if n_multi <= 1 else f"{n_multi} elegidos", "selProfAll",
+                            "Elegir todos los perfiles (otra vez: solo el activo).\nCon varios elegidos, Aplicar textura reparte la U 0→1.", n_multi > 1))
+        y += head_h
+
+        def prof_row(i, r):
+            strip = self.d.profiles[i]
+            fg = self._row_bg(r, active=i == self.sel_profile, multi=i in self.sel_profiles)
+            pygame.draw.rect(self.screen, KIND_COLORS[self.strip_kind(strip)], (r.x + 4, r.y + 4, 4, r.h - 8), border_radius=2)
             wid = (max(q.x for q in strip) - min(q.x for q in strip)) if strip else 0.0
             hgt = (max(q.z for q in strip) - min(q.z for q in strip)) if strip else 0.0
             txt = f"{wid:.2f} m" if wid >= 0.01 or hgt < 0.01 else f"alto {hgt:.2f}"
-            right = self.font_s.render(txt, True, (203, 213, 225))
-            self.screen.blit(right, (r.right - right.get_width() - 5, r.y + 3))
-            pygame.draw.rect(self.screen, KIND_COLORS[self.strip_kind(strip)], (r.x + 4, r.y + 5, 5, 12), border_radius=1)
-            name = self.font_s.render(f"{mark}P{i+1} {self.profile_name(i)}{miss}", True, (254, 202, 202) if miss else WHITE)
-            room = r.w - right.get_width() - 22
-            self.screen.blit(name, (r.x + 13, r.y + 3), pygame.Rect(0, 0, room, name.get_height()))
+            right = self.font_s.render(txt, True, fg if fg != C["text"] else C["muted"])
+            self.screen.blit(right, (r.right - right.get_width() - 6, r.y + 2))
+            num = self.font_s.render(f"{i+1}", True, fg if fg != C["text"] else C["muted"])
+            self.screen.blit(num, (r.x + 13, r.y + 2))
+            miss = not self.profile_has_tex(strip)
+            name = self.font_s.render(self.profile_name(i) + ("  · sin textura" if miss else ""), True, C["red"] if miss and fg == C["text"] else fg)
+            room = r.w - right.get_width() - 50
+            self.screen.blit(name, (r.x + 38, r.y + 2), pygame.Rect(0, 0, room, name.get_height()))
             self.add_btn(r, "selProf", str(i), tip=self.profile_tip(i))
-            vy += 24
-        vy += 4
-        n_multi = len(self.sel_profiles)
-        self.btn(pygame.Rect(x0, sy(vy), fw, 24),
-                 f"Todos los perfiles ({n_multi} elegidos)" if n_multi > 1 else "Elegir todos los perfiles",
-                 "selProfAll", "Elegir TODOS los perfiles (otra vez: solo el activo).\n"
-                 "Con varios elegidos, Aplicar textura reparte la U 0→1 entre ellos.", on=n_multi > 1)
-        vy += 28
-        for k, (lab, cmd, tip) in enumerate([
-            ("Borrar", "wrapDel", "Borrar los nodos elegidos, o el perfil entero\nsi están todos elegidos (Supr)"),
-            ("Renombrar", "wrapEdit", "Ponerle nombre al perfil activo\n(solo en el editor, no cambia el .sli en OMSI)"),
+
+        self._list_box("prof", pygame.Rect(x0, y, fw, hp), np_, 21, prof_row, self.sel_profile)
+        y += hp + 4
+        self._btn_row(x0, y, fw, [
             ("Agregar", "wrapAdd", "Agregar un perfil a la derecha del último.\nAncho y altura: ver Opciones…"),
-        ]):
-            self.btn(pygame.Rect(x0 + k * (third + 4), sy(vy), third, 24), lab, cmd, tip)
-        vy += 30
-        self.btn(pygame.Rect(x0, sy(vy), fw, 24), "Clonar al otro lado (espejo)", "wrapClone",
-                 "Copia los perfiles elegidos a X negativo, espejados,\ny también los paths (como hace OMSI)")
-        vy += 30
-        half = (fw - 4) // 2
-        self.btn(pygame.Rect(x0, sy(vy), half, 26), "Editar textura…", "wrapOpen",
-                 "Ventana del perfil: textura, recorte U, posición,\nrepetición y transparencia (doble clic en el perfil)")
-        self.btn(pygame.Rect(x0 + half + 4, sy(vy), half, 26), "Aplicar textura", "applyTex",
-                 "Pone la textura elegida abajo en el/los perfil(es) elegido(s)", color=(37, 99, 235))
-        vy += 38
-        vy = header(vy, "Texturas", "clic: elegir y aplicar al perfil activo")
-        for i, name in enumerate(self.d.textures):
-            r = pygame.Rect(x0, sy(vy), fw, 60)
-            sel = i == self.sel_tex and self.sel_tex >= 0
-            pygame.draw.rect(self.screen, (14, 116, 144) if sel else (30, 41, 59), r, 2 if sel else 1)
-            if name in self.thumbs:
-                self.screen.blit(self.thumbs[name], (r.x + 4, r.y + 2))
+            ("Nombre", "wrapEdit", "Ponerle nombre al perfil activo\n(solo en el editor)"),
+            ("Textura…", "wrapOpen", "Textura, recorte U, posición, repetición\ny transparencia del perfil (doble clic en él)"),
+            ("Borrar", "wrapDel", "Borrar los nodos elegidos, o el perfil entero\nsi están todos elegidos (Supr)"),
+        ])
+        y += btn_h + gap
+        # textures
+        self._section_head(x0, y, fw, "Texturas", nt)
+        y += head_h
+
+        def tex_row(i, r):
+            name = self.d.textures[i]
+            fg = self._row_bg(r, active=i == self.sel_tex and self.sel_tex >= 0)
+            th = self.thumbs_small.get(name)
+            if th is None and name in self.thumbs:
+                th = self.thumbs_small[name] = pygame.transform.smoothscale(self.thumbs[name], (24, 24))
+            if th:
+                self.screen.blit(th, (r.x + 3, r.y + 2))
             else:
-                pygame.draw.rect(self.screen, (51, 65, 85), (r.x + 4, r.y + 2, 56, 56))
-                self.screen.blit(self.font_s.render("no está", True, (248, 113, 113)), (r.x + 8, r.y + 22))
-            self.screen.blit(self.font_s.render(name[:30], True, WHITE), (r.x + 66, r.y + 12))
-            alpha = self.d.texture_alpha[i] if i < len(self.d.texture_alpha) else 0
+                pygame.draw.rect(self.screen, C["red"], (r.x + 3, r.y + 2, 24, 24), 1, border_radius=3)
             used = sum(1 for st in self.d.profiles if st and st[0].material_id == i)
-            self.screen.blit(self.font_s.render(f"usada en {used} perfil(es) · alpha {alpha}", True, (148, 163, 184)), (r.x + 66, r.y + 30))
+            u = self.font_s.render(f"×{used}" if th else "no está", True, fg if fg != C["text"] else C["muted"])
+            self.screen.blit(u, (r.right - u.get_width() - 6, r.y + 7))
+            t = self.font_s.render(name, True, fg)
+            self.screen.blit(t, (r.x + 34, r.y + 7), pygame.Rect(0, 0, r.w - 44 - u.get_width(), 20))
             src = self.d.tex_sources.get(name)
-            self.add_btn(r, "selTex", str(i), tip=f"{name}\n" + (f"Archivo: {src}\n" if src else "") +
-                         "Clic: elegirla y aplicarla al perfil activo")
-            vy += 62
-        vy += 4
-        for k, (lab, cmd, tip) in enumerate([
-            ("Borrar", "texDel", "Quitar la textura elegida de la lista\n(los perfiles que la usan quedan sin textura)"),
-            ("Pegar ruta", "texPaste", "Agregar la textura cuya ruta copiaste\n(en el Explorador: Shift+clic der. › Copiar como ruta)"),
+            alpha = self.d.texture_alpha[i] if i < len(self.d.texture_alpha) else 0
+            self.add_btn(r, "selTex", str(i), tip=f"{name}\nUsada en {used} perfil(es) · alpha {alpha}\n" + (f"Archivo: {src}\n" if src else "") +
+                         "Clic: elegirla y aplicarla a los perfiles elegidos")
+
+        self._list_box("tex", pygame.Rect(x0, y, fw, ht), nt, 31, tex_row, self.sel_tex)
+        y += ht + 4
+        self._btn_row(x0, y, fw, [
             ("Agregar…", "texAdd", "Elegir un archivo de textura (.bmp .tga .png .jpg .dds)\ny aplicarlo al perfil activo"),
-        ]):
-            self.btn(pygame.Rect(x0 + k * (third + 4), sy(vy), third, 24), lab, cmd, tip)
-        vy += 36
-        vy = header(vy, "Paths (carriles de tráfico / peatones)", "clic: elegir · Ctrl+clic: varios · doble clic: editar")
-        for i, pth in enumerate(self.d.paths):
-            r = pygame.Rect(x0, sy(vy), fw, 20)
-            pygame.draw.rect(self.screen, (14, 116, 144) if i in self.sel_paths else BTN, r, border_radius=3)
-            self.screen.blit(self.font_s.render(path_label(i, pth), True, WHITE), (r.x + 4, r.y + 2))
-            self.add_btn(r, "selPath", str(i), tip=path_tip(i, pth))
-            vy += 22
-        vy += 6
-        for k, (lab, cmd, tip) in enumerate([
-            ("Borrar", "pathDel", "Borrar los paths elegidos (Supr)"),
-            ("Colocar en 2D", "pathCreate", "Después hacé clic en la vista 2D donde va el centro del path"),
+            ("Pegar ruta", "texPaste", "Agregar la textura cuya ruta copiaste\n(en el Explorador: Shift+clic der. › Copiar como ruta)"),
+            ("Aplicar", "applyTex", "Poner la textura elegida en los perfiles elegidos"),
+            ("Quitar", "texDel", "Quitar la textura elegida de la lista\n(los perfiles que la usan quedan sin textura)"),
+        ])
+        y += btn_h + gap
+        # paths
+        self._section_head(x0, y, fw, "Paths (carriles)", nq)
+        y += head_h
+
+        def path_row(i, r):
+            p = self.d.paths[i]
+            fg = self._row_bg(r, active=i in self.sel_paths)
+            col = PATH_TYP_COLORS.get(p.typ, C["muted"])
+            aa_disc(self.screen, col, (r.x + 9, r.centery), 4)
+            t = self.font_s.render(f"{i+1}  {PATH_TYP_NAMES.get(p.typ, p.typ)} {PATH_DIR_SHORT.get(p.direction, '')}", True, fg)
+            self.screen.blit(t, (r.x + 19, r.y + 2))
+            v = self.font_s.render(f"X {p.lateral:+.2f}  ·  {p.width:.2f} m", True, fg if fg != C["text"] else C["muted"])
+            self.screen.blit(v, (r.right - v.get_width() - 6, r.y + 2))
+            self.add_btn(r, "selPath", str(i), tip=path_tip(i, p))
+
+        first_path = min(self.sel_paths) if self.sel_paths else None
+        self._list_box("path", pygame.Rect(x0, y, fw, hq), nq, 21, path_row, first_path)
+        y += hq + 4
+        self._btn_row(x0, y, fw, [
             ("Agregar", "pathAdd", "Agregar un path con los valores por defecto (Opciones…)"),
-        ]):
-            self.btn(pygame.Rect(x0 + k * (third + 4), sy(vy), third, 24), lab, cmd, tip)
-        vy += 30
-        self.btn(pygame.Rect(x0, sy(vy), fw, 24), "Editar path…", "pathConfig",
-                 "Tipo (autos / peatones / riel), sentido, posición, alto y ancho del path elegido")
-        vy += 36
-
-        self.side_max_scroll = max(0, vy - area_h)
-        self.side_scroll = max(0, min(self.side_scroll, self.side_max_scroll))
-        self.screen.set_clip(old_clip)
-        if self.side_max_scroll > 0:
-            bar_h = max(30, int(area_h * area_h / max(vy, 1)))
-            by = area_top + int((area_h - bar_h) * self.side_scroll / self.side_max_scroll)
-            pygame.draw.rect(self.screen, (100, 116, 139), (side.right - 5, by, 3, bar_h), border_radius=2)
-
+            ("Colocar", "pathCreate", "Después hacé clic en la vista 2D donde va el centro del path"),
+            ("Carriles…", "lanes", "Repartir N carriles sobre los perfiles elegidos"),
+            ("Borrar", "pathDel", "Borrar los paths elegidos (Supr)"),
+        ])
+        # footer
         fy = footer_top + 4
+        pygame.draw.line(self.screen, C["line"], (x0, fy - 4), (x0 + fw, fy - 4))
         half = (fw - 6) // 2
-        self.btn(pygame.Rect(x0, fy, half, 30), "Nueva…", "newSli", "Empezar una spline nueva desde una plantilla (Ctrl+N)")
-        self.btn(pygame.Rect(x0 + half + 6, fy, half, 30), "Abrir .sli…", "openSli",
-                 "Abrir otro .sli REEMPLAZANDO lo que hay (Ctrl+O).\nPara sumar varias splines usá Importar y unir.", color=YELLOW)
-        fy += 36
+        self.btn(pygame.Rect(x0, fy + 2, half, 30), "Nueva…", "newSli", "Empezar una spline nueva desde una plantilla (Ctrl+N)")
+        self.btn(pygame.Rect(x0 + half + 6, fy + 2, half, 30), "Abrir .sli…", "openSli",
+                 "Abrir otro .sli REEMPLAZANDO lo que hay (Ctrl+O).\nPara sumar varias splines usá Importar y unir.")
+        fy += 38
         self.btn(pygame.Rect(x0, fy, fw, 30), "Importar y unir .sli… (varios)", "importSli",
                  "Sumar uno o varios .sli a esta spline (Ctrl+I, o arrastrá los\narchivos a la ventana). Perfiles, texturas y paths se agregan\n"
-                 "y quedan elegidos para ubicarlos con el mouse, G o flechas.", color=(124, 58, 237))
+                 "y quedan elegidos para ubicarlos con el mouse, G o flechas.", color=C["purple"])
         fy += 36
-        self.btn(pygame.Rect(x0, fy, half, 30), "Guardar .sli", "save", "Guardar el .sli (Ctrl+S)", color=GREEN)
-        self.btn(pygame.Rect(x0 + half + 6, fy, half, 30), "Cerrar", "cancel", "Cerrar el creador (pregunta si hay cambios sin guardar)", color=RED)
+        self.btn(pygame.Rect(x0, fy, half, 30), "Guardar .sli", "save", "Guardar el .sli (Ctrl+S)", color=C["green"])
+        self.btn(pygame.Rect(x0 + half + 6, fy, half, 30), "Cerrar", "cancel", "Cerrar el creador (pregunta si hay cambios sin guardar)", color=C["red"])
         fy += 38
-        r = pygame.Rect(x0, fy, 20, 20)
-        pygame.draw.rect(self.screen, GREEN if self.copy_tex else BTN, r, border_radius=3)
+        r = pygame.Rect(x0, fy, 18, 18)
+        pygame.draw.rect(self.screen, C["green"] if self.copy_tex else C["btn"], r, border_radius=4)
         if self.copy_tex:
-            pygame.draw.lines(self.screen, WHITE, False, [(r.x + 4, r.y + 10), (r.x + 8, r.y + 15), (r.x + 16, r.y + 5)], 2)
-        tl = self.font_s.render("Copiar texturas junto al .sli al guardar", True, TXT)
-        self.screen.blit(tl, (r.x + 28, r.y + 2))
+            pygame.draw.lines(self.screen, ink(C["green"]), False, [(r.x + 4, r.y + 9), (r.x + 7, r.y + 13), (r.x + 14, r.y + 5)], 2)
+        tl = self.font_s.render("Copiar texturas junto al .sli al guardar", True, C["text"])
+        self.screen.blit(tl, (r.x + 26, r.y + 1))
         self.add_btn(pygame.Rect(r.x, r.y, 30 + tl.get_width(), 20), "copyTex",
                      tip="Al guardar, copia las texturas a la carpeta texture\\ del .sli\npara que OMSI las encuentre")
+
+    def scroll_list_to(self, key: str, my: int) -> None:
+        if key not in self.list_boxes:
+            return
+        r, maxs, _rowh = self.list_boxes[key]
+        f = (my - r.y) / max(1, r.h)
+        self.lscroll[key] = int(max(0.0, min(1.0, f)) * maxs)
+
+    def wheel_list(self, pos, dy) -> bool:
+        for key, (r, maxs, rowh) in self.list_boxes.items():
+            if r.collidepoint(pos):
+                self.lscroll[key] = max(0, min(maxs, self.lscroll.get(key, 0) - dy * rowh * 3))
+                return True
+        return False
+
+    # ---------- 2D cross-section ----------
+    def draw_path_symbol(self, c, direction, col, r=7) -> None:
+        """Cross-section notation: circle with a cross = runs away from you (forward), with a dot = comes towards you."""
+        bg = C["cv_bg"]
+
+        def one(cx, kind):
+            p = (cx, c[1])
+            aa_disc(self.screen, bg, p, r)
+            aa_ring(self.screen, col, p, r, 2 if r >= 5 else 1)
+            if kind == "x":
+                k = r * 0.5
+                w = 1.8 if r >= 5 else 1.0
+                aa_line(self.screen, col, (cx - k, c[1] - k), (cx + k, c[1] + k), w)
+                aa_line(self.screen, col, (cx - k, c[1] + k), (cx + k, c[1] - k), w)
+            else:
+                aa_disc(self.screen, col, p, max(1.5, r / 3))
+        if direction == 0:
+            one(c[0], "x")
+        elif direction == 1:
+            one(c[0], "o")
+        else:
+            one(c[0] - r - 1, "x")
+            one(c[0] + r + 1, "o")
+
+    def draw_2d(self, canv) -> None:
+        pygame.draw.rect(self.screen, C["cv_bg"], canv, border_radius=6)
+        self.screen.set_clip(canv)
+        self.auto_zx()
+        zx = self.view.zx
+        gm = self.grid_m()
+        while gm * self.view.scale < 14:
+            gm *= 10 if gm * self.view.scale * 5 < 14 else 5
+        wx0, wz0 = self.view.s2w(canv, canv.left, canv.bottom)
+        wx1, wz1 = self.view.s2w(canv, canv.right, canv.top)
+        major = gm * 5
+        ix = math.floor(wx0 / gm)
+        while ix * gm <= wx1:
+            sx, _ = self.view.w2s(canv, ix * gm, 0)
+            is_major = abs((ix * gm) / major - round((ix * gm) / major)) < 1e-6
+            pygame.draw.line(self.screen, C["cv_grid2"] if is_major else C["cv_grid"], (sx, canv.top), (sx, canv.bottom))
+            ix += 1
+        gz = gm
+        while gz * self.view.scale * zx < 14:
+            gz *= 5
+        iz = math.floor(wz0 / gz)
+        while iz * gz <= wz1:
+            _, sy = self.view.w2s(canv, 0, iz * gz)
+            pygame.draw.line(self.screen, C["cv_grid"], (canv.left, sy), (canv.right, sy))
+            iz += 1
+        ax, ay = self.view.w2s(canv, 0, 0)
+        pygame.draw.line(self.screen, C["cv_axis"], (ax, canv.top), (ax, canv.bottom))
+        t = self.font_s.render("eje", True, C["cv_muted"])
+        self.screen.blit(t, (ax + 4, canv.bottom - 38))
+        over = canv.collidepoint(self.last_mouse)
+        hover_pt = self.hit_pt(canv, *self.last_mouse) if over else None
+        hover_prof = self.hit_profile(canv, *self.last_mouse) if over and hover_pt is None else None
+        thick = max(3.0, min(7.0, self.view.scale * 0.12 + 2))
+        for pi, strip in enumerate(self.d.profiles):
+            pts = [self.view.w2s(canv, p.x, p.z) for p in strip]
+            if len(pts) < 2:
+                continue
+            kind = self.strip_kind(strip)
+            sel = pi in self.sel_profiles or pi == self.sel_profile and bool(self.sel_pts)
+            if sel:
+                aa_polyline(self.screen, C["sel"], pts, thick + 6)
+            elif pi == hover_prof:
+                aa_polyline(self.screen, C["cv_hover"], pts, thick + 6)
+            aa_polyline(self.screen, KIND_COLORS[kind], pts, thick)
+        # nodes: only where they matter (selected / active / hovered profile), so big streets stay clean
+        show = set(self.sel_profiles) | {pi for pi, _ in self.sel_multi}
+        if hover_prof is not None:
+            show.add(hover_prof)
+        if hover_pt is not None:
+            show.add(hover_pt[0])
+        for pi in show:
+            if not (0 <= pi < len(self.d.profiles)):
+                continue
+            for i, p in enumerate(self.d.profiles[pi]):
+                pt = self.view.w2s(canv, p.x, p.z)
+                if not canv.collidepoint(pt):
+                    continue
+                if (pi, i) in self.sel_multi:
+                    aa_disc(self.screen, C["cv_ink"], pt, 6)
+                    aa_disc(self.screen, (34, 197, 94), pt, 4.5)
+                elif hover_pt == (pi, i):
+                    aa_disc(self.screen, C["cv_ink"], pt, 6)
+                    aa_disc(self.screen, (250, 204, 21), pt, 4.5)
+                else:
+                    aa_disc(self.screen, C["cv_node"], pt, 3)
+        if self.paste_place and self.paste_ghost:
+            mx, my = pygame.mouse.get_pos()
+            if canv.collidepoint((mx, my)):
+                wx, wz = self.view.s2w(canv, mx, my)
+                for strip in self._paste_ghost_at(wx, wz):
+                    pts = [self.view.w2s(canv, p.x, p.z) for p in strip]
+                    if len(pts) >= 2:
+                        aa_polyline(self.screen, (250, 204, 21), pts, 4)
+        if self.pencil_drag:
+            aa_line(self.screen, (234, 88, 12), self.view.w2s(canv, self.px0, self.pz0), self.view.w2s(canv, self.px1, self.pz1), 3)
+        if self.draw_path:
+            hover_path = self.hit_path(canv, *self.last_mouse) if over else None
+            for i, p in enumerate(self.d.paths):
+                col = PATH_TYP_COLORS.get(p.typ, C["cv_muted"])
+                sel = i in self.sel_paths
+                c = self.path_symbol_pos(canv, p)
+                r = max(3, min(7, int(p.width * self.view.scale * 0.22)))
+                if sel or i == hover_path:
+                    a = self.view.w2s(canv, p.lateral - p.width * 0.5, p.height)
+                    b = self.view.w2s(canv, p.lateral + p.width * 0.5, p.height)
+                    yb = c[1] + 9
+                    aa_line(self.screen, col, (a[0], yb), (b[0], yb), 2.2)
+                    for q in (a[0], b[0]):
+                        aa_line(self.screen, col, (q, yb - 4), (q, yb + 4), 2)
+                        if sel:
+                            aa_disc(self.screen, col, (q, yb), 5)
+                            aa_disc(self.screen, C["cv_bg"], (q, yb), 2.5)
+                if sel:
+                    aa_ring(self.screen, C["sel"], c, (r + 6) if p.direction != 2 else (2 * r + 7), 2)
+                self.draw_path_symbol(c, p.direction, col, r=r)
+        if self.marquee_drag:
+            r = pygame.Rect(min(self.mx0, self.mx1), min(self.my0, self.my1), abs(self.mx1 - self.mx0), abs(self.my1 - self.my0))
+            box = pygame.Surface((max(1, r.w), max(1, r.h)), pygame.SRCALPHA)
+            box.fill((*C["sel"], 40))
+            self.screen.blit(box, r.topleft)
+            pygame.draw.rect(self.screen, C["sel"], r, 1)
+        # header: title + compact legend (only what this street uses)
+        title = "Corte (2D)" + (f"  ·  alturas ×{zx:g}" if zx > 1 else "")
+        self.screen.blit(self.font_b.render(title, True, C["cv_text"]), (canv.x + 10, canv.y + 7))
+        kinds = []
+        for st in self.d.profiles:
+            k = self.strip_kind(st)
+            if k not in kinds:
+                kinds.append(k)
+        items = [("k", k) for k in KIND_ORDER if k in kinds]
+        if self.d.paths and self.draw_path:
+            items += [("t", ty) for ty in sorted({p.typ for p in self.d.paths})]
+        lx, ly = canv.x + 10, canv.y + 27
+        for kind, v in items:
+            lab = KIND_NAMES[v] if kind == "k" else PATH_TYP_NAMES.get(v, f"typ {v}")
+            w = self.font_s.size(lab)[0] + 22
+            if lx + w > canv.right - 8:
+                lx, ly = canv.x + 10, ly + 16
+            if kind == "k":
+                aa_line(self.screen, KIND_COLORS[v], (lx + 1, ly + 8), (lx + 12, ly + 8), 4)
+            else:
+                self.draw_path_symbol((lx + 6, ly + 8), 0, PATH_TYP_COLORS.get(v, C["cv_muted"]), r=5)
+            self.screen.blit(self.font_s.render(lab, True, C["cv_text2"]), (lx + 17, ly + 1))
+            lx += w
+        rm = self.nice_ruler()
+        rx, ry = canv.x + 12, canv.bottom - 14
+        x2 = rx + rm * self.view.scale
+        aa_line(self.screen, C["cv_text2"], (rx, ry), (x2, ry), 2)
+        for q in (rx, x2):
+            aa_line(self.screen, C["cv_text2"], (q, ry - 4), (q, ry + 4), 2)
+        self.screen.blit(self.font_s.render(f"{rm:g} m", True, C["cv_text2"]), (x2 + 6, ry - 8))
+        if over:
+            wx, wz = self.view.s2w(canv, *self.last_mouse)
+            t = self.font_s.render(f"X {wx:+.2f}   Z {wz:+.2f} m", True, C["cv_muted"])
+            self.screen.blit(t, (canv.right - t.get_width() - 10, canv.bottom - 20))
+        self.screen.set_clip(None)
+        pygame.draw.rect(self.screen, C["line"], canv, 1, border_radius=6)
+        if self.path_place:
+            hint = "COLOCAR PATH: clic donde va el centro del carril  ·  Esc cancela"
+        elif self.path_resize:
+            hint = "ANCHO DEL PATH: arrastrá el extremo  ·  soltá para fijar"
+        elif self.grab and not self.drag_mouse:
+            hint = "MOVER: mové el mouse  ·  clic confirma  ·  Esc cancela"
+        elif self.pencil:
+            hint = "DIBUJAR PERFIL: arrastrá de un punto a otro  ·  Esc vuelve a Elegir"
+        elif self.marquee:
+            hint = "SELECCIÓN CON CAJA: arrastrá  ·  Esc"
+        elif self.paste_place:
+            hint = "PEGAR: clic donde van los perfiles copiados  ·  Esc"
+        else:
+            hint = "Clic: elegir · arrastrar: mover · vacío: caja · rueda: zoom · clic medio: desplazar · F1: ayuda"
+        self.screen.blit(self.font_s.render(hint, True, C["muted"]), (canv.x + 4, canv.bottom + 4))
+
+    # ---------- automations ----------
+    def street_sides(self, axis: float):
+        """For each side (+1 right, -1 left): (inner road edge X, outer edge X, sidewalk profile ids) or None."""
+        out = {}
+        for side in (1, -1):
+            road = [pi for pi, st in enumerate(self.d.profiles) if st and self.strip_kind(st) in ("calzada", "metrobus")
+                    and (sum(q.x for q in st) / len(st) - axis) * side > 0]
+            allx = [q.x for st in self.d.profiles for q in st if (q.x - axis) * side > 0]
+            if not road or not allx:
+                out[side] = None
+                continue
+            edge = max(((q.x - axis) * side for pi in road for q in self.d.profiles[pi])) * side + axis
+            outer = max((x - axis) * side for x in allx) * side + axis
+            run = [pi for pi, st in enumerate(self.d.profiles) if st and min((q.x - axis) * side for q in st) >= (edge - axis) * side - 1e-3]
+            out[side] = (edge, outer, run) if abs(outer - edge) > 0.05 else None
+        return out
+
+    def auto_equal_sidewalks(self, width: float | None, mode: str, axis: float) -> str:
+        sides = self.street_sides(axis)
+        if not sides.get(1) or not sides.get(-1):
+            return "No encontré calzada y vereda a los dos lados (las veredas se detectan afuera de la última calzada)."
+        cur = {s: abs(sides[s][1] - sides[s][0]) for s in (1, -1)}
+        w = width if width and width > 0.1 else max(cur.values())
+        self.push_undo()
+        for s in (1, -1):
+            edge, outer, run = sides[s]
+            k = w / cur[s]
+            for pi in run:
+                for q in self.d.profiles[pi]:
+                    q.x = edge + (q.x - edge) * k
+            lo, hi = sorted((edge, edge + s * w))
+            top = max((q.z for pi in run for q in self.d.profiles[pi]), default=0.25)
+            old_lo, old_hi = sorted((edge, outer))
+            on_walk = [i for i, p in enumerate(self.d.paths) if p.typ == 1 and old_lo - 1e-3 <= p.lateral <= old_hi + 1e-3]
+            for i, p in enumerate(self.d.paths):  # other paths that were on the sidewalk scale with it
+                if i not in on_walk and old_lo - 1e-3 <= p.lateral <= old_hi + 1e-3:
+                    p.lateral = edge + (p.lateral - edge) * k
+            if mode == "con":
+                pw = max(1.0, min(w - 0.5, w * 0.7))
+                if on_walk:
+                    keep = self.d.paths[on_walk[0]]
+                    keep.lateral, keep.height, keep.width = (lo + hi) / 2, top, pw
+                    drop = on_walk[1:]
+                else:
+                    self.d.paths.append(SliPath(1, (lo + hi) / 2, top, pw, 2))
+                    drop = []
+            elif mode == "sin":
+                drop = on_walk
+            else:
+                for i in on_walk:
+                    self.d.paths[i].lateral = edge + (self.d.paths[i].lateral - edge) * k
+                drop = []
+            for i in sorted(drop, reverse=True):
+                del self.d.paths[i]
+        self.sel_paths = set()
+        self.dirty3d = True
+        extra = {"con": " con un path peatonal en cada una", "sin": " sin paths peatonales", "igual": ""}[mode]
+        return f"Veredas igualadas a {w:.2f} m{extra} (antes: der {cur[1]:.2f} · izq {cur[-1]:.2f})"
+
+    def auto_symmetrize(self, model: int, axis: float, flip_dirs: bool) -> str:
+        """Rebuild the other side as a mirror of the model side (+1 right, -1 left)."""
+        model_p = [pi for pi, st in enumerate(self.d.profiles) if st and min((q.x - axis) * model for q in st) >= -1e-3]
+        other_p = [pi for pi, st in enumerate(self.d.profiles) if st and max((q.x - axis) * model for q in st) <= 1e-3]
+        if not model_p:
+            return "No hay perfiles del lado modelo."
+        self.push_undo()
+        self.ensure_comments()
+        keep_model = [(list(self.d.profiles[pi]), self.d.profile_comments[pi]) for pi in model_p]
+        for pi in sorted(other_p, reverse=True):
+            del self.d.profiles[pi]
+            del self.d.profile_comments[pi]
+        for st, cmt in keep_model:
+            mir = [ProfilePoint(2 * axis - q.x, q.z, q.uv_x, q.y_tiling, q.material_id) for q in st]
+            mir.reverse()
+            self.d.profiles.append(mir)
+            self.d.profile_comments.append((cmt or "Perfil") + " (espejo)")
+        self.d.paths = [p for p in self.d.paths if (p.lateral - axis) * model >= -1e-3]
+        for p in list(self.d.paths):
+            if abs(p.lateral - axis) > 1e-3:
+                d = {0: 1, 1: 0}.get(p.direction, p.direction) if flip_dirs else p.direction
+                self.d.paths.append(SliPath(p.typ, 2 * axis - p.lateral, p.height, p.width, d, p.secondary))
+        self.clear_selection()
+        self.dirty3d = True
+        return f"Calle simétrica: {len(model_p)} perfiles copiados al otro lado ({len(other_p)} reemplazados)"
+
+    def auto_sort_names(self) -> str:
+        self.push_undo()
+        self.ensure_comments()
+        order = sorted(range(len(self.d.profiles)), key=lambda pi: (min((q.x for q in self.d.profiles[pi]), default=0),
+                                                                    min((q.z for q in self.d.profiles[pi]), default=0)))
+        profs = [self.d.profiles[pi] for pi in order]
+        self.d.profiles = profs
+        count: dict = {}
+        names = []
+        for st in profs:
+            k = KIND_NAMES[self.strip_kind(st)].split(" /")[0].capitalize()
+            xs = [q.x for q in st]
+            if max(xs) - min(xs) < 0.01:
+                k = "Cordón" if self.strip_kind(st) != "pasto" else "Borde pasto"
+            side = "izq" if sum(xs) / len(xs) < -1e-3 else ("der" if sum(xs) / len(xs) > 1e-3 else "centro")
+            count[(k, side)] = count.get((k, side), 0) + 1
+            names.append(f"{k} {side} {count[(k, side)]}")
+        self.d.profile_comments = names
+        self.clear_selection()
+        return f"{len(profs)} perfiles ordenados de izquierda a derecha y renombrados"
+
+    def auto_weld(self, tol: float = 0.05) -> str:
+        pts = [q for st in self.d.profiles for q in st]
+        moved = 0
+        self.push_undo()
+        for i, a in enumerate(pts):
+            for b in pts[i + 1:]:
+                if b is not a and 1e-6 < math.hypot(a.x - b.x, a.z - b.z) <= tol:
+                    b.x, b.z = a.x, a.z
+                    moved += 1
+        self.dirty3d = True
+        return f"{moved} nodos soldados (estaban a menos de {tol * 100:.0f} cm)" if moved else "No había nodos casi pegados"
+
+    def auto_lanes_all(self, per_side: int, typ: int) -> str:
+        """Lanes over every roadway: right side forward, left side backwards (like a two-way street)."""
+        roads = [pi for pi, st in enumerate(self.d.profiles) if st and self.strip_kind(st) in ("calzada", "metrobus")
+                 and max(q.x for q in st) - min(q.x for q in st) > 0.5]
+        if not roads:
+            return "No encontré perfiles de calzada (textura de asfalto / carril)."
+        # join touching roadway profiles into continuous carriageways
+        spans = sorted([(min(q.x for q in self.d.profiles[pi]), max(q.x for q in self.d.profiles[pi]),
+                         max(q.z for q in self.d.profiles[pi])) for pi in roads])
+        ways = []
+        for a, b, z in spans:
+            if ways and a <= ways[-1][1] + 0.05:
+                ways[-1] = (ways[-1][0], max(b, ways[-1][1]), max(z, ways[-1][2]))
+            else:
+                ways.append((a, b, z))
+        self.push_undo()
+        self.d.paths = [p for p in self.d.paths if not (p.typ == typ and any(a - 1e-3 <= p.lateral <= b + 1e-3 for a, b, _z in ways))]
+        n = 0
+        for a, b, z in ways:
+            lanes = max(1, round((b - a) / 3.3)) if per_side <= 0 else per_side
+            w = (b - a) / lanes
+            d = 0 if (a + b) / 2 >= 0 else 1
+            for k in range(lanes):
+                self.d.paths.append(SliPath(typ, a + w * (k + 0.5), z, w, d))
+                n += 1
+        self.dirty3d = True
+        return f"{n} carriles en {len(ways)} calzada(s): lado derecho hacia adelante, izquierdo al revés"
+
+    def auto_dialog(self) -> None:
+        if self.tk is None:
+            return
+        xs = [q.x for st in self.d.profiles for q in st]
+        win = tk.Toplevel()
+        win.title("Automatizar")
+        win.geometry("660x560")
+        frm = tk.Frame(win, padx=12, pady=8)
+        frm.pack(fill="both", expand=True)
+        axis_v = tk.StringVar(value="X = 0 (eje de la spline)")
+        axes = {"X = 0 (eje de la spline)": 0.0, "centro de la calle": ((min(xs) + max(xs)) / 2) if xs else 0.0}
+        r = tk.Frame(frm)
+        r.pack(fill="x")
+        tk.Label(r, text="Eje de simetría:", font=("Segoe UI", 9, "bold")).pack(side="left")
+        tk.OptionMenu(r, axis_v, *axes).pack(side="left", padx=6)
+        res = {"msg": None}
+
+        def run(fn):
+            def go():
+                try:
+                    res["msg"] = fn()
+                except Exception as e:  # keep the editor alive
+                    res["msg"] = f"No se pudo: {e}"
+                win.destroy()
+            return go
+
+        def box(title, desc):
+            f = tk.LabelFrame(frm, text=title, font=("Segoe UI", 9, "bold"), padx=8, pady=4)
+            f.pack(fill="x", pady=5)
+            tk.Label(f, text=desc, fg="#475569", wraplength=600, justify="left").pack(anchor="w")
+            return f
+
+        f = box("Igualar veredas", "Las dos veredas (lo que está afuera de la última calzada) quedan del mismo ancho.")
+        rr = tk.Frame(f)
+        rr.pack(fill="x", pady=2)
+        tk.Label(rr, text="Ancho (m, vacío = la más ancha)").pack(side="left")
+        wv = tk.StringVar(value="")
+        tk.Entry(rr, textvariable=wv, width=7).pack(side="left", padx=4)
+        mv = tk.StringVar(value="con")
+        for lab, val in (("con path peatonal", "con"), ("sin path", "sin"), ("paths como están", "igual")):
+            tk.Radiobutton(rr, text=lab, variable=mv, value=val).pack(side="left")
+
+        def eq():
+            try:
+                w = float(wv.get().replace(",", ".")) if wv.get().strip() else None
+            except ValueError:
+                w = None
+            return self.auto_equal_sidewalks(w, mv.get(), axes[axis_v.get()])
+        tk.Button(f, text="Igualar veredas", command=run(eq)).pack(anchor="e")
+
+        f = box("Simetrizar calle", "Rehace un lado como espejo exacto del otro (perfiles y paths).")
+        rr = tk.Frame(f)
+        rr.pack(fill="x", pady=2)
+        side_v = tk.StringVar(value="der")
+        tk.Radiobutton(rr, text="copiar el lado derecho", variable=side_v, value="der").pack(side="left")
+        tk.Radiobutton(rr, text="copiar el izquierdo", variable=side_v, value="izq").pack(side="left")
+        flip_v = tk.BooleanVar(value=True)
+        tk.Checkbutton(rr, text="el otro lado circula al revés", variable=flip_v).pack(side="left", padx=6)
+        tk.Button(f, text="Simetrizar", command=run(lambda: self.auto_symmetrize(1 if side_v.get() == "der" else -1, axes[axis_v.get()], flip_v.get()))).pack(anchor="e")
+
+        f = box("Carriles en todas las calzadas", "Pone carriles en cada calzada: derecha hacia adelante, izquierda al revés.")
+        rr = tk.Frame(f)
+        rr.pack(fill="x", pady=2)
+        tk.Label(rr, text="Carriles por calzada (0 = según el ancho, ~3.3 m)").pack(side="left")
+        nv = tk.IntVar(value=0)
+        tk.Spinbox(rr, from_=0, to=8, textvariable=nv, width=4).pack(side="left", padx=4)
+        tk.Button(f, text="Crear carriles", command=run(lambda: self.auto_lanes_all(int(nv.get()), 0))).pack(anchor="e")
+
+        f = box("Ordenar", "Ordena la lista de perfiles de izquierda a derecha y les pone nombre según el tipo.\n"
+                           "Soldar: une nodos que quedaron a menos de 5 cm (típico al unir piezas).")
+        rr = tk.Frame(f)
+        rr.pack(fill="x", pady=2)
+        tk.Button(rr, text="Ordenar y renombrar perfiles", command=run(self.auto_sort_names)).pack(side="left")
+        tk.Button(rr, text="Soldar nodos cercanos", command=run(self.auto_weld)).pack(side="left", padx=6)
+        tk.Button(win, text="Cerrar", command=win.destroy).pack(side="bottom", anchor="e", padx=12, pady=8)
+        win.grab_set()
+        win.wait_window()
+        if res["msg"]:
+            ok = not res["msg"].startswith(("No ", "No se"))
+            self.toast(res["msg"])
+            self.sound("magic" if ok else "error")
 
     def draw_3d_overlay(self, prev: pygame.Rect) -> None:
         """Nodes and paths drawn on the 3D view (front edge y = 0): they can be clicked and dragged there."""
@@ -2070,25 +2765,41 @@ class App:
 
         old = self.screen.get_clip()
         self.screen.set_clip(prev)
+        mx, my = self.last_mouse
+        n_nodes = sum(len(st) for st in self.d.profiles)
+        busy = n_nodes + len(self.d.paths) > 30
+
+        def near(q):
+            return abs(q[0] - mx) < 80 and abs(q[1] - my) < 80
+
         if self.draw_path:
             for i, p in enumerate(self.d.paths):
                 sel = i in self.sel_paths
                 col = (110, 231, 183) if sel else (16, 185, 129)
-                a = pr(p.lateral - p.width * 0.5, 0.0, p.height + 0.02)
-                b = pr(p.lateral + p.width * 0.5, 0.0, p.height + 0.02)
-                c0 = pr(p.lateral, 0.0, p.height + 0.02)
-                c1 = pr(p.lateral, self.prev_len, p.height + 0.02)
+                z = p.height + 0.02
+                c0 = pr(p.lateral, 0.0, z)
+                c1 = pr(p.lateral, self.prev_len, z)
                 if c0 and c1:
-                    pygame.draw.line(self.screen, col, c0, c1, 3 if sel else 2)
-                    if p.direction in (0, 2):
-                        self._arrow(pr(p.lateral, self.prev_len * 0.55, p.height + 0.02), pr(p.lateral, self.prev_len * 0.7, p.height + 0.02), col)
-                    if p.direction in (1, 2):
-                        self._arrow(pr(p.lateral, self.prev_len * 0.45, p.height + 0.02), pr(p.lateral, self.prev_len * 0.3, p.height + 0.02), col)
-                if a and b:
-                    pygame.draw.line(self.screen, col, a, b, 4 if sel else 2)
+                    if sel:
+                        aa_line(self.screen, col, c0, c1, 2.5)
+                    elif not busy or near(c0):
+                        pygame.draw.aaline(self.screen, col, c0, c1)
+                    if sel or not busy:
+                        if p.direction in (0, 2):
+                            self._arrow(pr(p.lateral, self.prev_len * 0.55, z), pr(p.lateral, self.prev_len * 0.7, z), col)
+                        if p.direction in (1, 2):
+                            self._arrow(pr(p.lateral, self.prev_len * 0.45, z), pr(p.lateral, self.prev_len * 0.3, z), col)
+                if sel:
+                    a = pr(p.lateral - p.width * 0.5, 0.0, z)
+                    b = pr(p.lateral + p.width * 0.5, 0.0, z)
+                    if a and b:
+                        aa_line(self.screen, col, a, b, 3)
                 if c0:
-                    pygame.draw.circle(self.screen, (6, 95, 70), c0, 8)
-                    pygame.draw.circle(self.screen, col, c0, 6)
+                    if sel or not busy or near(c0):
+                        aa_disc(self.screen, (6, 95, 70), c0, 7)
+                        aa_disc(self.screen, col, c0, 5)
+                    else:
+                        aa_disc(self.screen, col, c0, 2.5)
                     self.handles3d.append((c0[0], c0[1], "path", i, 0))
         drawn: list[tuple[float, float]] = []
         for pi, strip in enumerate(self.d.profiles):
@@ -2100,10 +2811,12 @@ class App:
                 if not selected and any(abs(q[0] - a) < 9 and abs(q[1] - b) < 9 for a, b in drawn):
                     continue  # joined / too close: one handle is enough (zoom in for the rest)
                 drawn.append(q)
-                col = (34, 197, 94) if selected else ((239, 68, 68) if pi == self.sel_profile else (203, 213, 225))
-                pygame.draw.circle(self.screen, (15, 23, 42), q, 7)
-                pygame.draw.circle(self.screen, col, q, 5)
                 self.handles3d.append((q[0], q[1], "node", pi, i))
+                if busy and not selected and pi not in self.sel_profiles and not near(q):
+                    continue  # big streets: handles appear near the mouse
+                col = (34, 197, 94) if selected else ((239, 68, 68) if pi == self.sel_profile else (226, 232, 240))
+                aa_disc(self.screen, (12, 14, 18), q, 6)
+                aa_disc(self.screen, col, q, 4.5)
         self.screen.set_clip(old)
 
     def _arrow(self, a, b, col) -> None:
@@ -2132,8 +2845,8 @@ class App:
     def draw_tip(self, text: str, mx: int, my: int) -> None:
         lines = text.split("\n")
         bold = len(lines) > 1 and len(lines[0]) <= 48
-        surfs = [(self.font_b if bold else self.font_s).render(lines[0], True, (15, 23, 42))]
-        surfs += [self.font_s.render(t, True, (30, 41, 59)) for t in lines[1:]]
+        surfs = [(self.font_b if bold else self.font_s).render(lines[0], True, C["tip_text"])]
+        surfs += [self.font_s.render(t, True, mix(C["tip_text"], C["tip_bg"], 0.2)) for t in lines[1:]]
         w = max(s.get_width() for s in surfs) + 14
         h = sum(s.get_height() for s in surfs) + 10
         pad = pygame.Rect(mx + 16, my + 18, w, h)
@@ -2141,8 +2854,8 @@ class App:
             pad.x = mx - pad.w - 10
         if pad.bottom > self.screen.get_height() - 4:
             pad.y = my - pad.h - 10
-        pygame.draw.rect(self.screen, (254, 249, 195), pad, border_radius=5)
-        pygame.draw.rect(self.screen, (202, 138, 4), pad, 1, border_radius=5)
+        pygame.draw.rect(self.screen, C["tip_bg"], pad, border_radius=6)
+        pygame.draw.rect(self.screen, C["accent"], pad, 1, border_radius=6)
         y = pad.y + 5
         for s in surfs:
             self.screen.blit(s, (pad.x + 7, y))
@@ -2160,6 +2873,8 @@ class App:
         ("Colores de los perfiles", "calzada, vereda, cordón, pasto… (según la textura)"),
         ("Panel de abajo", "valores de lo elegido: clic en un valor para cambiarlo"),
         ("Carriles…", "repartir N carriles sobre los perfiles elegidos"),
+        ("Automatizar…", "igualar veredas, simetrizar, carriles en todo, ordenar"),
+        ("Opciones…", "colores (oscuro / claro / café) y sonidos"),
         ("Vista 3D", ""),
         ("Arrastrar un punto (nodo o path)", "moverlo en el corte, igual que en 2D"),
         ("Arrastrar en vacío / clic der. o medio", "girar la cámara / desplazarla · rueda: zoom"),
@@ -2183,7 +2898,7 @@ class App:
         shade = pygame.Surface((W, H), pygame.SRCALPHA)
         shade.fill((0, 0, 0, 140))
         self.screen.blit(shade, (0, 0))
-        pygame.draw.rect(self.screen, (15, 23, 42), r, border_radius=8)
+        pygame.draw.rect(self.screen, C["deep"], r, border_radius=8)
         pygame.draw.rect(self.screen, ACCENT, r, 2, border_radius=8)
         self.screen.blit(self.font.render("Controles del creador de splines", True, WHITE), (r.x + 18, r.y + 14))
         y = r.y + 44
@@ -2196,7 +2911,7 @@ class App:
             self.screen.blit(self.font_s.render(a, True, (253, 224, 71)), (r.x + 28, y))
             self.screen.blit(self.font_s.render(b, True, TXT), (r.x + 300, y))
             y += 18
-        t = self.font_s.render("F1, Esc o clic para cerrar", True, (148, 163, 184))
+        t = self.font_s.render("F1, Esc o clic para cerrar", True, C["muted"])
         self.screen.blit(t, (r.right - t.get_width() - 16, r.bottom - 24))
 
     # ---------- 2D cross-section ----------
@@ -2208,25 +2923,6 @@ class App:
             return "sin"
         return tex_kind(self.d.textures[m])
 
-    def draw_path_symbol(self, c, direction, col, r=7) -> None:
-        """Cross-section notation: ⊗ = runs away from you (forward), ⊙ = comes towards you."""
-        def one(cx, kind):
-            pygame.draw.circle(self.screen, WHITE, (cx, c[1]), r)
-            pygame.draw.circle(self.screen, col, (cx, c[1]), r, 2)
-            if kind == "x":
-                k = int(r * 0.55)
-                pygame.draw.line(self.screen, col, (cx - k, c[1] - k), (cx + k, c[1] + k), 2)
-                pygame.draw.line(self.screen, col, (cx - k, c[1] + k), (cx + k, c[1] - k), 2)
-            else:
-                pygame.draw.circle(self.screen, col, (cx, c[1]), max(2, r // 3))
-        if direction == 0:
-            one(c[0], "x")
-        elif direction == 1:
-            one(c[0], "o")
-        else:
-            one(c[0] - r - 1, "x")
-            one(c[0] + r + 1, "o")
-
     def path_symbol_pos(self, canv, p):
         sx, sy = self.view.w2s(canv, p.lateral, p.height)
         return sx, sy - 18
@@ -2237,173 +2933,8 @@ class App:
                 return m
         return 200
 
-    def draw_2d(self, canv) -> None:
-        pygame.draw.rect(self.screen, WHITE, canv)
-        self.screen.set_clip(canv)
-        self.auto_zx()
-        zx = self.view.zx
-        gm = self.grid_m()
-        while gm * self.view.scale < 10:
-            gm *= 10
-        wx0, wz0 = self.view.s2w(canv, canv.left, canv.bottom)
-        wx1, wz1 = self.view.s2w(canv, canv.right, canv.top)
-        ix = math.floor(wx0 / gm)
-        while ix * gm <= wx1:
-            sx, _ = self.view.w2s(canv, ix * gm, 0)
-            pygame.draw.line(self.screen, (238, 240, 244), (sx, canv.top), (sx, canv.bottom))
-            ix += 1
-        gz = gm
-        while gz * self.view.scale * zx < 10:
-            gz *= 10
-        iz = math.floor(wz0 / gz)
-        while iz * gz <= wz1:
-            _, sy = self.view.w2s(canv, 0, iz * gz)
-            pygame.draw.line(self.screen, (238, 240, 244), (canv.left, sy), (canv.right, sy))
-            iz += 1
-        ax, ay = self.view.w2s(canv, 0, 0)
-        pygame.draw.line(self.screen, (170, 175, 185), (canv.left, ay), (canv.right, ay))
-        pygame.draw.line(self.screen, (170, 175, 185), (ax, canv.top), (ax, canv.bottom))
-        t = self.font_s.render("eje", True, (150, 155, 165))
-        self.screen.blit(t, (ax + 4, canv.bottom - 36))
-        hover_pt = self.hit_pt(canv, *self.last_mouse) if canv.collidepoint(self.last_mouse) else None
-        hover_prof = None
-        if canv.collidepoint(self.last_mouse) and hover_pt is None:
-            hover_prof = self.hit_profile(canv, *self.last_mouse)
-        many = sum(len(s) for s in self.d.profiles) > 60 and self.view.scale < 60
-        for pi, strip in enumerate(self.d.profiles):
-            pts = [self.view.w2s(canv, p.x, p.z) for p in strip]
-            if len(pts) < 2:
-                continue
-            kind = self.strip_kind(strip)
-            col = KIND_COLORS[kind]
-            sel = pi in self.sel_profiles or pi == self.sel_profile and bool(self.sel_pts)
-            if sel:
-                pygame.draw.lines(self.screen, (96, 165, 250), False, pts, 13)
-            elif pi == hover_prof:
-                pygame.draw.lines(self.screen, (203, 213, 225), False, pts, 12)
-            pygame.draw.lines(self.screen, col, False, pts, 7)
-            if kind == "sin":
-                for a, b in zip(pts, pts[1:]):
-                    pygame.draw.line(self.screen, WHITE, a, b, 1)
-        for pi, strip in enumerate(self.d.profiles):
-            active = pi == self.sel_profile
-            for i, p in enumerate(strip):
-                pt = self.view.w2s(canv, p.x, p.z)
-                if not canv.collidepoint(pt):
-                    continue
-                chosen = (pi, i) in self.sel_multi
-                if chosen:
-                    pygame.draw.circle(self.screen, (15, 23, 42), pt, 6)
-                    pygame.draw.circle(self.screen, (34, 197, 94), pt, 5)
-                elif hover_pt == (pi, i):
-                    pygame.draw.circle(self.screen, (15, 23, 42), pt, 6)
-                    pygame.draw.circle(self.screen, (250, 204, 21), pt, 5)
-                elif not many or active:
-                    pygame.draw.circle(self.screen, (71, 85, 105), pt, 3)
-        if self.paste_place and self.paste_ghost:
-            mx, my = pygame.mouse.get_pos()
-            if canv.collidepoint((mx, my)):
-                wx, wz = self.view.s2w(canv, mx, my)
-                for strip in self._paste_ghost_at(wx, wz):
-                    pts = [self.view.w2s(canv, p.x, p.z) for p in strip]
-                    if len(pts) >= 2:
-                        pygame.draw.lines(self.screen, (250, 204, 21), False, pts, 4)
-        if self.pencil_drag:
-            pygame.draw.line(self.screen, (220, 80, 40),
-                             self.view.w2s(canv, self.px0, self.pz0), self.view.w2s(canv, self.px1, self.pz1), 3)
-        if self.draw_path:
-            hover_path = self.hit_path(canv, *self.last_mouse) if canv.collidepoint(self.last_mouse) else None
-            for i, p in enumerate(self.d.paths):
-                col = PATH_TYP_COLORS.get(p.typ, (100, 116, 139))
-                sel = i in self.sel_paths
-                a = self.view.w2s(canv, p.lateral - p.width * 0.5, p.height)
-                b = self.view.w2s(canv, p.lateral + p.width * 0.5, p.height)
-                c = self.path_symbol_pos(canv, p)
-                yb = c[1] + 9
-                if sel or i == hover_path:
-                    pygame.draw.line(self.screen, col, (a[0], yb), (b[0], yb), 3)
-                    for q in (a[0], b[0]):
-                        pygame.draw.line(self.screen, col, (q, yb - 5), (q, yb + 5), 2)
-                    if sel:
-                        for q in (a[0], b[0]):
-                            pygame.draw.circle(self.screen, col, (q, yb), 5)
-                            pygame.draw.circle(self.screen, WHITE, (q, yb), 3)
-                else:
-                    pygame.draw.line(self.screen, col, (a[0] + 2, yb), (b[0] - 2, yb), 1)
-                if sel:
-                    pygame.draw.circle(self.screen, (96, 165, 250), c, 13 if p.direction != 2 else 20, 3)
-                self.draw_path_symbol(c, p.direction, col, r=max(3, min(7, int(p.width * self.view.scale * 0.22))))
-        if self.marquee_drag:
-            r = pygame.Rect(min(self.mx0, self.mx1), min(self.my0, self.my1), abs(self.mx1 - self.mx0), abs(self.my1 - self.my0))
-            box = pygame.Surface((max(1, r.w), max(1, r.h)), pygame.SRCALPHA)
-            box.fill((59, 130, 246, 40))
-            self.screen.blit(box, r.topleft)
-            pygame.draw.rect(self.screen, (60, 120, 200), r, 1)
-        # title, legend, ruler, mouse position
-        title = "Corte de la calle (2D)" + (f"   ·   alturas ×{zx:g}" if zx > 1 else "")
-        self.screen.blit(self.font_b.render(title, True, (51, 65, 85)), (canv.x + 8, canv.y + 6))
-        kinds = []
-        for st in self.d.profiles:
-            k = self.strip_kind(st)
-            if k not in kinds:
-                kinds.append(k)
-        lx = canv.x + 8
-        ly = canv.y + 26
-        def wrap(need):
-            nonlocal lx, ly
-            if lx + need > canv.right - 8:
-                lx, ly = canv.x + 8, ly + 18
-        for k in [k for k in KIND_ORDER if k in kinds]:
-            wrap(18 + self.font_s.size(KIND_NAMES[k])[0])
-            pygame.draw.rect(self.screen, KIND_COLORS[k], (lx, ly + 3, 14, 8), border_radius=2)
-            t = self.font_s.render(KIND_NAMES[k], True, (71, 85, 105))
-            self.screen.blit(t, (lx + 18, ly))
-            lx += t.get_width() + 30
-        if self.d.paths and self.draw_path:
-            typs = sorted({p.typ for p in self.d.paths})
-            for ty in typs:
-                wrap(16 + self.font_s.size(PATH_TYP_NAMES.get(ty, ""))[0])
-                col = PATH_TYP_COLORS.get(ty, (100, 116, 139))
-                self.draw_path_symbol((lx + 6, ly + 7), 0, col, r=6)
-                t = self.font_s.render(PATH_TYP_NAMES.get(ty, f"typ {ty}"), True, (71, 85, 105))
-                self.screen.blit(t, (lx + 16, ly))
-                lx += t.get_width() + 30
-            wrap(130 + 60)
-            self.draw_path_symbol((lx + 6, ly + 7), 0, (100, 116, 139), r=6)
-            self.screen.blit(self.font_s.render("va hacia adelante", True, (100, 116, 139)), (lx + 16, ly))
-            lx += 130
-            self.draw_path_symbol((lx + 6, ly + 7), 1, (100, 116, 139), r=6)
-            self.screen.blit(self.font_s.render("viene", True, (100, 116, 139)), (lx + 16, ly))
-        rm = self.nice_ruler()
-        rx, ry = canv.x + 10, canv.bottom - 14
-        pygame.draw.line(self.screen, (51, 65, 85), (rx, ry), (rx + rm * self.view.scale, ry), 2)
-        for q in (rx, rx + rm * self.view.scale):
-            pygame.draw.line(self.screen, (51, 65, 85), (q, ry - 4), (q, ry + 4), 2)
-        self.screen.blit(self.font_s.render(f"{rm:g} m", True, (51, 65, 85)), (rx + rm * self.view.scale + 6, ry - 8))
-        if canv.collidepoint(self.last_mouse):
-            wx, wz = self.view.s2w(canv, *self.last_mouse)
-            t = self.font_s.render(f"X {wx:+.2f} m   Z {wz:+.2f} m", True, (100, 116, 139))
-            self.screen.blit(t, (canv.right - t.get_width() - 8, canv.bottom - 20))
-        self.screen.set_clip(None)
-        pygame.draw.rect(self.screen, (100, 116, 139), canv, 1)
-        if self.path_place:
-            hint = "COLOCAR PATH: clic donde va el centro del carril  ·  Esc cancela"
-        elif self.path_resize:
-            hint = "ANCHO DEL PATH: arrastrá el extremo  ·  soltá para fijar"
-        elif self.grab and not self.drag_mouse:
-            hint = "MOVER: mové el mouse  ·  clic confirma  ·  Esc cancela"
-        elif self.pencil:
-            hint = "DIBUJAR PERFIL: arrastrá de un punto a otro  ·  Esc vuelve a Elegir"
-        elif self.marquee:
-            hint = "SELECCIÓN CON CAJA: arrastrá  ·  Esc"
-        elif self.paste_place:
-            hint = "PEGAR: clic donde van los perfiles copiados  ·  Esc"
-        else:
-            hint = "Clic: elegir · arrastrar: mover · arrastrar en vacío: caja · rueda: zoom · clic medio: desplazar · F1: ayuda"
-        self.screen.blit(self.font_s.render(hint, True, TXT), (canv.x + 4, canv.bottom + 4))
-
     def draw_3d(self, prev) -> None:
-        pygame.draw.rect(self.screen, (41, 43, 51), prev)
+        pygame.draw.rect(self.screen, C["bg3d"], prev)
         if self.gl_state == "pending":
             msg = self.font.render("Cargando vista 3D…", True, TXT)
             self.screen.blit(msg, msg.get_rect(center=prev.center))
@@ -2416,11 +2947,11 @@ class App:
             else:
                 msg = self.font.render("Vista 3D no disponible (OpenGL 3.3)", True, (248, 113, 113))
                 self.screen.blit(msg, msg.get_rect(center=prev.center))
-        pygame.draw.rect(self.screen, (100, 116, 139), prev, 1)
+        pygame.draw.rect(self.screen, C["muted2"], prev, 1)
         lab = self.font_b.render("Vista 3D", True, TXT)
-        sub = self.font_s.render("arrastrar punto: mover · vacío: girar · clic der.: desplazar · rueda: zoom", True, (148, 163, 184))
+        sub = self.font_s.render("arrastrar punto: mover · vacío: girar · clic der.: desplazar · rueda: zoom", True, C["muted"])
         bg = pygame.Rect(prev.x + 6, prev.y + 5, max(lab.get_width(), sub.get_width()) + 12, 36)
-        pygame.draw.rect(self.screen, (15, 23, 42), bg, border_radius=4)
+        pygame.draw.rect(self.screen, C["deep"], bg, border_radius=4)
         self.screen.blit(lab, (bg.x + 6, bg.y + 2))
         self.screen.blit(sub, (bg.x + 6, bg.y + 18))
         self.btn(pygame.Rect(prev.right - 96, prev.bottom - 30, 90, 24), "Encuadrar", "frame3d",
@@ -2432,9 +2963,10 @@ class App:
         x0, y = chrome.x + 8, chrome.y + 4
 
         def caption(x, text):
-            self.screen.blit(self.font_s.render(text, True, (148, 163, 184)), (x, y))
+            self.screen.blit(self.font_s.render(text, True, C["muted"]), (x, y))
 
         mode = "path" if self.path_place else ("pencil" if self.pencil else "select")
+        tw = 92 if chrome.w < 1000 else 108
         caption(x0, "Herramienta")
         x = x0
         for key, lab, cmd, tip in [
@@ -2442,18 +2974,19 @@ class App:
             ("pencil", "Dibujar perfil", "pencil", "Arrastrá en el corte de un punto a otro para crear un perfil nuevo"),
             ("path", "Colocar path", "pathCreate", "Clic en el corte donde va el centro de un carril nuevo"),
         ]:
-            self.btn(pygame.Rect(x, y + 16, 108, 30), lab, cmd, tip, on=mode == key)
-            x += 112
-        x += 14
+            self.btn(pygame.Rect(x, y + 16, tw, 30), lab, cmd, tip, on=mode == key)
+            x += tw + 4
+        x += 8 if chrome.w < 1000 else 14
         caption(x, "Editar lo elegido")
         edit = [
             ("Desplazar…", "moveDlg", "Mover lo elegido una distancia exacta en metros"),
             ("Espejar", "espejar", "Copiar los perfiles elegidos al otro lado del eje (X negativo),\ncon sus paths"),
             ("Invertir", "flip", "Invertir el orden de los nodos del perfil\n(da vuelta la cara y la textura)"),
             ("Carriles…", "lanes", "Repartir carriles (paths) sobre los perfiles elegidos:\ncuántos, sentido y tipo"),
+            ("Automatizar…", "auto", "Igualar veredas (con o sin path), simetrizar la calle,\ncarriles en todas las calzadas, ordenar y soldar nodos"),
             ("Borrar", "delPt", "Borrar lo elegido: nodos, perfiles o paths (Supr)"),
         ]
-        bw = max(70, min(100, (chrome.right - 8 - x) // len(edit) - 4))
+        bw = max(56, min(100, (chrome.right - 8 - x) // len(edit) - 4))
         for lab, cmd, tip in edit:
             self.btn(pygame.Rect(x, y + 16, bw, 30), lab, cmd, tip)
             x += bw + 4
@@ -2461,7 +2994,7 @@ class App:
         x = x0
         compact = chrome.w < 1000
         if not compact:
-            self.screen.blit(self.font_s.render("Vista:", True, (148, 163, 184)), (x, y2 + 7))
+            self.screen.blit(self.font_s.render("Vista:", True, C["muted"]), (x, y2 + 7))
             x += 40
         for lab, cmd, tip, on in [
             ("Centrar", "centerView", "Encuadrar todo el corte en la vista 2D", False),
@@ -2482,34 +3015,34 @@ class App:
         for lab, cmd, tip, col in [
             ("Ver .sli" if not self.show_sli else "Ver valores", "toggleSli", "Cambiar el panel de abajo entre los valores de lo elegido\ny el texto del .sli que se va a guardar", BTN),
             ("Opciones…", "options", "Valores por defecto: perfiles y paths nuevos, snap,\ndónde se ubica lo importado…", BTN),
-            ("Ayuda (F1)", "help", "Todos los controles y atajos", (14, 116, 144)),
+            ("Ayuda (F1)", "help", "Todos los controles y atajos", C["active"]),
         ]:
             w = max(60, min(96, (chrome.right - 8 - x) // 3 - 4))
             self.btn(pygame.Rect(x, y2, w, 28), lab, cmd, tip, color=col)
             x += w + 4
         panel = pygame.Rect(chrome.x + 8, y2 + 34, chrome.w - 16, chrome.bottom - y2 - 40)
-        pygame.draw.rect(self.screen, (15, 23, 42), panel, border_radius=4)
+        pygame.draw.rect(self.screen, C["deep"], panel, border_radius=4)
         if self.show_sli:
             lines = format_sli(self.d).splitlines()
             nfit = max(1, (panel.h - 8) // 14)
             for i, line in enumerate(lines[:nfit]):
-                self.screen.blit(self.font_s.render(line[:120], True, (148, 163, 184)), (panel.x + 6, panel.y + 4 + i * 14))
+                self.screen.blit(self.font_s.render(line[:120], True, C["muted"]), (panel.x + 6, panel.y + 4 + i * 14))
             return
         title, fields = self.prop_fields()
         self.screen.blit(self.font_b.render(title, True, WHITE), (panel.x + 8, panel.y + 5))
         fx, fy = panel.x + 8, panel.y + 24
         for lab, val, key, tip in fields:
-            vs = self.font.render(val, True, (15, 23, 42))
+            vs = self.font.render(val, True, C["bright"] if key else C["muted"])
             w = max(86, min(220, vs.get_width() + 16, ))
             if fx + w > panel.right - 6:
                 fx = panel.x + 8
                 fy += 42
             if fy + 38 > panel.bottom:
                 break
-            self.screen.blit(self.font_s.render(lab, True, (148, 163, 184)), (fx, fy))
+            self.screen.blit(self.font_s.render(lab, True, C["muted"]), (fx, fy))
             r = pygame.Rect(fx, fy + 15, w, 22)
             hover = r.collidepoint(self.last_mouse) and key
-            pygame.draw.rect(self.screen, (254, 249, 195) if hover else ((226, 232, 240) if key else (100, 116, 139)), r, border_radius=3)
+            pygame.draw.rect(self.screen, C["field_hi"] if hover else (C["field"] if key else C["field_off"]), r, border_radius=4)
             self.screen.blit(vs, (r.x + 6, r.y + 2), pygame.Rect(0, 0, r.w - 10, 22))
             if key:
                 self.add_btn(r, "prop", key, tip + "\nClic para cambiar")
@@ -2804,6 +3337,7 @@ class App:
         self.sel_multi, self.sel_pts, self.sel_profiles = [], [], set()
         self.dirty3d = True
         self.toast(f"{count} carriles de {w:.2f} m creados (quedan elegidos)")
+        self.sound("magic")
 
     def draw(self) -> None:
         self.screen.fill(SLATE)
@@ -2815,13 +3349,13 @@ class App:
         self.draw_side_panel(side)
         now = pygame.time.get_ticks()
         if self.toast_msg and now < self.toast_until:
-            t = self.font.render(self.toast_msg, True, WHITE)
+            t = self.font.render(self.toast_msg, True, C["tip_text"])
             if t.get_width() > canv.w + prev.w - 40:
-                t = self.font_s.render(self.toast_msg, True, WHITE)
+                t = self.font_s.render(self.toast_msg, True, C["tip_text"])
             r = pygame.Rect(0, 0, t.get_width() + 24, t.get_height() + 12)
             r.midbottom = ((canv.x + prev.right) // 2, canv.bottom - 26)
-            pygame.draw.rect(self.screen, (30, 41, 59), r, border_radius=6)
-            pygame.draw.rect(self.screen, ACCENT, r, 1, border_radius=6)
+            pygame.draw.rect(self.screen, C["tip_bg"], r, border_radius=8)
+            pygame.draw.rect(self.screen, C["accent"], r, 1, border_radius=8)
             self.screen.blit(t, (r.x + 12, r.y + 6))
         if self.show_help:
             self.draw_help()
@@ -2891,6 +3425,12 @@ class App:
             return
         for r, cmd, extra, _tip in reversed(self.buttons):
             if r.collidepoint(pos):
+                if cmd == "listScroll":
+                    self.list_drag = extra
+                    self.scroll_list_to(extra, my)
+                    return
+                self.sound("select" if cmd in ("selProf", "selPath", "selTex") else
+                           ("toggle" if cmd in ("zx", "drawPath", "toolSelect", "pencil", "pathCreate", "snap", "toggleSli") else "click"))
                 if cmd == "selProf":
                     additive = bool(pygame.key.get_mods() & pygame.KMOD_CTRL)
                     self.select_whole_profile(int(extra), additive=additive)
@@ -3190,7 +3730,7 @@ class App:
                 pos = pygame.mouse.get_pos()
                 _, _, side_r, _ = self.layout()
                 if side_r.collidepoint(pos):
-                    self.side_scroll = max(0, min(self.side_max_scroll, self.side_scroll - e.y * 28))
+                    self.wheel_list(pos, e.y)
                 elif canv.collidepoint(pos):
                     wx, wz = self.view.s2w(canv, *pos)
                     self.view.scale *= 1.12 ** e.y
@@ -3229,6 +3769,9 @@ class App:
                         self.marquee_drag = False
                         self.finish_marquee(canv, getattr(self, "marquee_additive", False))
                         self.marquee_additive = False
+                    if (self.drag_mouse and getattr(self, "grab_undo", False)) or self.drag3d:
+                        self.sound("drop")
+                    self.list_drag = None
                     self.end_mouse_drag()
                     self.path_resize = None
                     self.path_drag = False
@@ -3240,6 +3783,8 @@ class App:
             elif e.type == pygame.MOUSEMOTION:
                 self.last_mouse = e.pos
                 self.update_hover(e.pos)
+                if self.list_drag and e.buttons[0]:
+                    self.scroll_list_to(self.list_drag, e.pos[1])
                 dx, dy = e.rel
                 if self.panning:
                     self.view.pan_x -= dx / self.view.scale
@@ -3296,9 +3841,13 @@ class App:
         self.tick_nudge_hold()
         self.draw()
         pygame.display.flip()
+        self.flush_sound()
         if self.gl_state == "pending":
             self.gl = try_create()
             self.gl_state = "ready" if self.gl else "failed"
+            if self.gl:
+                self.gl.clear_color = tuple(c / 255.0 for c in C["bg3d"])
+            self.sfx.init()
             self.dirty3d = True
         return running
 

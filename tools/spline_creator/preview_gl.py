@@ -264,7 +264,7 @@ class GlPreview:
         self.ctx.front_face = "ccw" if cam.mirror_x else "cw"
         self.ctx.enable(self.mgl.CULL_FACE)
         self.ctx.cull_face = "front"
-        self.ctx.clear(0.08, 0.09, 0.12, 1.0)
+        self.ctx.clear(*getattr(self, "clear_color", (0.08, 0.09, 0.12)), 1.0)
         self.prog["mvp"].write(cam.mvp(w / max(h, 1)))
         opaque = [it for it in self.vaos if it[-1] != 2]
         blend = [it for it in self.vaos if it[-1] == 2]
