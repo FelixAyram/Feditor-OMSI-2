@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Feditor OMSI 2 — editor de mapas para OMSI 2 gratis (OMSI 2 Map Editor)</title>
 <meta name="description" content="Feditor es un editor de mapas para OMSI 2 gratis y de código abierto: abre tiles .map, splines .sli y objetos .sco, render DirectX 12 a 60 fps, modo peatón, bus con física openOMSI y edición cooperativa. Descarga directa, sin instalar nada más.">
-<meta name="keywords" content="OMSI 2 map editor, editor de mapas OMSI 2, OMSI editor, OMSI 2 editor gratis, OMSI editor free, editor OMSI gratis, OMSI 2 Karteneditor, openOMSI, Feditor, OMSI 2 herramientas, modding OMSI 2">
+<meta name="keywords" content="OMSI 2 map editor, editor de mapas OMSI 2, nEditor, alternativa a nEditor, creador de splines OMSI, OMSI 2 notebook, OMSI editor, OMSI 2 editor gratis, OMSI editor free, editor OMSI gratis, OMSI 2 Karteneditor, openOMSI, Feditor, OMSI 2 herramientas, modding OMSI 2">
 <meta name="author" content="Felix Ayram">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <link rel="alternate" hreflang="es" href="https://felixayram.github.io/Feditor-OMSI-2/">
@@ -85,6 +85,20 @@ footer a{color:var(--dim)}
 .shots{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:18px 0}
 .shots figure{margin:0}.shots img{width:100%;height:auto;border-radius:8px;border:1px solid var(--line);display:block}
 .shots figcaption{color:var(--dim);font-size:.86rem;margin-top:5px;line-height:1.4}
+
+.hero{background:radial-gradient(1200px 380px at 20% -10%,rgba(47,129,247,.18),transparent 70%),radial-gradient(900px 300px at 90% 0,rgba(232,163,61,.12),transparent 70%)}
+.req-hl{border:1px solid #e8a33d;background:linear-gradient(180deg,#1f1a10,#161b22);border-radius:12px;padding:16px 20px;margin:20px 0}
+.req-hl strong{color:#f5c56b}
+table.req{display:table}
+table.req th:nth-child(2),table.req td:nth-child(2){background:#1f1a10}
+table.req thead th:nth-child(2){color:#f5c56b}
+.story{background:var(--panel);border:1px solid var(--line);border-left:4px solid #e8a33d;border-radius:0 12px 12px 0;padding:6px 22px;margin:20px 0}
+.story p{color:#d4dde7}
+.thanks li{margin:.7em 0}
+.contact{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin:20px 0}
+.contact a{display:block;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;text-decoration:none;color:var(--txt);transition:border-color .15s,transform .15s}
+.contact a:hover{border-color:var(--acc);transform:translateY(-2px)}
+.contact span{display:block;color:var(--dim);font-size:.86rem;margin-top:2px;word-break:break-all}
 </style>
 </head>
 <body>
@@ -95,6 +109,9 @@ footer a{color:var(--dim)}
     <nav>
       <a href="#descargar">Descargar</a>
       <a href="#funciones">Funciones</a>
+      <a href="#requisitos">Requisitos</a>
+      <a href="#historia">Historia</a>
+      <a href="#contacto">Contacto</a>
       <a href="#comparativa">Comparativa</a>
       <a href="#guias">Guías</a>
       <a href="#faq">FAQ</a>
@@ -113,7 +130,7 @@ footer a{color:var(--dim)}
     (<em>OMSI 2 map editor</em>) <strong>100 % gratis</strong>, sin publicidad y sin cuentas.
     Abre los mapas de OMSI 2 tal como son —tiles <code>.map</code>, splines <code>.sli</code>,
     objetos <code>.sco</code>, terreno, texturas, entrypoints y tráfico— los muestra con un
-    renderer <strong>DirectX 12</strong> pensado para <strong>60 fps</strong> y te deja editarlos,
+    renderer <strong>DirectX 12</strong>, Vulkan u OpenGL pensado para <strong>60 fps</strong> (incluso en una notebook de 2 núcleos) y te deja editarlos,
     recorrerlos a pie, manejar un bus con la simulación de
     <a href="https://github.com/openOMSI-org/openOMSI" rel="noopener">openOMSI</a> y
     <strong>construir mapas en cooperativo con amigos</strong>.
@@ -128,7 +145,8 @@ footer a{color:var(--dim)}
     <li>Gratis para siempre</li>
     <li>AGPL-3.0</li>
     <li>Windows 10 / 11 64 bits</li>
-    <li>DirectX 12 · Vulkan · WARP</li>
+    <li>DirectX 12 · Vulkan · OpenGL</li>
+    <li>Anda en notebooks de 4 GB</li>
     <li>Español e inglés</li>
   </ul>
 
@@ -144,6 +162,8 @@ footer a{color:var(--dim)}
 <p>Lo que ninguna otra herramienta de OMSI hace: <strong>manejar un bus de verdad por el mapa mientras el editor sigue abierto</strong>, con tráfico IA, espejos y cámaras de la cabina. Movés una calle y la recorrés al segundo; arreglás un cruce y ves al tráfico usarlo.</p>
 <figure class="shot"><a href="assets/screens/drive-while-editing.jpg"><img src="assets/screens/drive-while-editing.jpg" alt="Manejá un bus mientras editás: la calle bajo el bus está seleccionada en el editor, con tráfico IA alrededor." loading="lazy"></a><figcaption>Manejá un bus mientras editás: la calle bajo el bus está seleccionada en el editor, con tráfico IA alrededor.</figcaption></figure>
 <div class="shots">
+<figure><a href="assets/screens/spline-creator.jpg"><img src="assets/screens/spline-creator.jpg" alt="Creador de splines: perfil en 2D, vista 3D en vivo, texturas, carriles y guías de altura." loading="lazy"></a><figcaption>Creador de splines: perfil en 2D, vista 3D en vivo, texturas, carriles y guías de altura.</figcaption></figure>
+<figure><a href="assets/screens/google-3d.jpg"><img src="assets/screens/google-3d.jpg" alt="Google 3D como referencia: edificios y terreno reales alineados con las splines del mapa." loading="lazy"></a><figcaption>Google 3D como referencia: edificios y terreno reales alineados con las splines del mapa.</figcaption></figure>
 <figure><a href="assets/screens/cab-mirrors-traffic.jpg"><img src="assets/screens/cab-mirrors-traffic.jpg" alt="Cámaras de la cabina como OMSI y espejos que funcionan, en el tráfico." loading="lazy"></a><figcaption>Cámaras de la cabina como OMSI y espejos que funcionan, en el tráfico.</figcaption></figure>
 <figure><a href="assets/screens/spline-editing.jpg"><img src="assets/screens/spline-editing.jpg" alt="Splines de calles con gizmos, flechas de carriles y su geometría." loading="lazy"></a><figcaption>Splines de calles con gizmos, flechas de carriles y su geometría.</figcaption></figure>
 <figure><a href="assets/screens/object-selection.jpg"><img src="assets/screens/object-selection.jpg" alt="Seleccioná cualquier objeto para moverlo y ver sus mallas y texturas." loading="lazy"></a><figcaption>Seleccioná cualquier objeto para moverlo y ver sus mallas y texturas.</figcaption></figure>
@@ -190,15 +210,32 @@ footer a{color:var(--dim)}
   firma digital paga).
 </p>
 
-<h3>Requisitos</h3>
+
+<h2 id="requisitos">💻 Requisitos del sistema</h2>
+<div class="req-hl">
+  <strong>Feditor anda en PCs modestas.</strong> Se diseñó y simuló para una notebook de <strong>2 núcleos y
+  4 GB de RAM</strong> con gráficos integrados (AMD A6-9220C / Radeon R5). En PCs así activa solo el
+  <strong>modo laptop</strong>: sin sombras, texturas de 256 px, hasta 300 m de vista y el 3D al 75 % de la
+  resolución con la interfaz nítida.
+</div>
+<table class="req">
+  <thead><tr><th></th><th>Mínimo (modo laptop)</th><th>Recomendado</th><th>Ideal</th></tr></thead>
+  <tbody>
+    <tr><td>Sistema</td><td>Windows 10 de 64 bits</td><td>Windows 10 / 11 de 64 bits</td><td>Windows 11 de 64 bits</td></tr>
+    <tr><td>Procesador</td><td>2 núcleos, 1,6 GHz (AMD A6, Celeron, Pentium)</td><td>4 núcleos (Ryzen 3 / Core i3 8.ª gen.)</td><td>6+ núcleos (Ryzen 5 / Core i5)</td></tr>
+    <tr><td>RAM</td><td>4 GB</td><td>8 GB</td><td>16 GB</td></tr>
+    <tr><td>Placa de video</td><td>Integrada clase DirectX 11 u OpenGL 3.3 (Radeon R5, Intel HD 4400+)</td><td>Vega 8–11 / Iris Xe / GTX 750 Ti</td><td>GTX 1060 / RX 570 o mejor</td></tr>
+    <tr><td>Disco</td><td>300 MB + tu OMSI 2</td><td>SSD</td><td>SSD</td></tr>
+    <tr><td>Pantalla</td><td>1366×768</td><td>1920×1080</td><td>1920×1080 o más</td></tr>
+    <tr><td>Qué esperar</td><td>~60 fps, 300 m de vista, sin sombras</td><td>60 fps con sombras, 1–2 km</td><td>más de 60 fps con todo</td></tr>
+  </tbody>
+</table>
 <ul>
-  <li><strong>Windows 10 u 11 de 64 bits.</strong></li>
-  <li>Placa de video de clase <strong>DirectX 11</strong> o más nueva con driver de Windows 10/11
-      (NVIDIA GTX 400+, AMD HD 7000 / RX, Intel HD 4400+). Feditor elige solo el backend:
-      <strong>DirectX 12</strong> → <strong>Vulkan</strong> (vkd3d-proton) → <strong>WARP</strong>
-      (por software, sin placa).</li>
-  <li><strong>OMSI 2</strong> instalado (Steam u otra versión).</li>
-  <li>Recomendado: 8 GB de RAM, SSD, 4 núcleos o más.</li>
+  <li><strong>OMSI 2</strong> instalado (Steam u otra versión). Feditor no incluye archivos de OMSI 2.</li>
+  <li>Backends gráficos, elegidos solos: <strong>DirectX 12</strong> → <strong>Vulkan</strong> →
+      <strong>OpenGL 3.3+</strong> → <strong>WARP</strong> (por software). Forzá uno con
+      <code>--gfx d3d12|vulkan|opengl|warp</code> o con el combo <strong>Gráficos</strong> del launcher.</li>
+  <li>Los números del mínimo salen de una simulación (Vega 11 limitada a 2 núcleos), no de un A6 real.</li>
 </ul>
 
 <h2 id="funciones">Funciones principales</h2>
@@ -256,7 +293,7 @@ footer a{color:var(--dim)}
   <thead><tr><th></th><th>Feditor</th><th>Editor original de OMSI 2</th></tr></thead>
   <tbody>
     <tr><td>Precio</td><td><strong>Gratis</strong></td><td>Incluido con el juego</td></tr>
-    <tr><td>Gráficos</td><td>DirectX 12, sombras en cascada, SMAA, niebla, cielo y hora del día</td><td>DirectX 9</td></tr>
+    <tr><td>Gráficos</td><td>DirectX 12, Vulkan u OpenGL; sombras en cascada, SMAA, niebla, cielo y hora del día</td><td>DirectX 9</td></tr>
     <tr><td>Rendimiento</td><td>Multihilo, streaming, objetivo 60 fps</td><td>Un hilo</td></tr>
     <tr><td>Cooperativo</td><td><strong>Sí</strong>: varias personas editan el mismo mapa</td><td>No</td></tr>
     <tr><td>Caminar por el mapa</td><td>Sí, y editar caminando</td><td>No</td></tr>
@@ -332,7 +369,7 @@ footer a{color:var(--dim)}
 <details>
   <summary>¿Funciona en placas que solo tienen DirectX 11?</summary>
   <p>Sí: el renderer pide DirectX 12 a feature level 11_0, que soporta toda placa DX11 con driver de
-  Windows 10/11. Si DirectX 12 falla, Feditor se reinicia solo con Vulkan (vkd3d-proton) y, si tampoco
+  Windows 10/11. Si DirectX 12 falla, Feditor se reinicia solo con Vulkan (vkd3d-proton), después con OpenGL y, si tampoco
   hay, con WARP por software.</p>
 </details>
 <details>
@@ -355,6 +392,49 @@ footer a{color:var(--dim)}
     <tr><td>Mi amigo no se puede unir</td><td>Usá “Online (internet)” si no están en la misma red y revisá que los dos aceptaron el permiso de red.</td></tr>
   </tbody>
 </table>
+
+<h2 id="historia">❤️ La historia detrás de Feditor</h2>
+<div class="story">
+<p>Soy <strong>Felix</strong>, de <strong>Argentina</strong> 🇦🇷.</p>
+<p>OMSI me acompañó gran parte de mi vida. En los momentos difíciles, subirme a la cabina y hacer un recorrido de
+noche con la lluvia en el parabrisas, frenando en cada parada, era lo que me dejaba despejar la cabeza y respirar.
+Para mí nunca fue “solo un juego”: fue un lugar al que volver.</p>
+<p>Y mientras manejaba, siempre quise lo mismo: <strong>crear mis propios mapas</strong>. Las calles de mi ciudad,
+las líneas que me sé de memoria. Pero hacer mapas para OMSI es difícil: el editor oficial es viejo, lento, y no
+podés probar lo que construís sin cerrarlo y abrir el juego. Mucha gente con ideas buenísimas abandona antes de
+terminar su primera calle.</p>
+<p><strong>Feditor es mi forma de devolverle a OMSI lo que me dio</strong>: una herramienta para que crear mapas sea
+más fácil, más rápido y más divertido, para cualquiera. Si ayuda a una persona más a terminar el mapa que soñó,
+valió la pena.</p>
+</div>
+
+<h2 id="agradecimientos">🙏 Agradecimientos e inspiración</h2>
+<ul class="thanks">
+  <li><a href="https://neditor.eu/en" rel="noopener"><strong>nEditor</strong></a> de <strong>mmiki26</strong>: un editor
+      de mapas moderno para OMSI 2 y <strong>mi mayor inspiración</strong>. Admiro totalmente el trabajo que hay
+      detrás. Si buscás editores de mapas para OMSI 2, mirá también nEditor (Feditor es un proyecto independiente,
+      sin relación con él).</li>
+  <li><a href="https://www.omnibussimulator.de/" rel="noopener"><strong>MR Software</strong></a> (Marcel Kuhnt y
+      Rüdiger Hülsmann), por crear OMSI y mantenerlo abierto a los mods tantos años.</li>
+  <li><a href="https://github.com/openOMSI-org/openOMSI" rel="noopener"><strong>openOMSI</strong></a>, la simulación de
+      vehículos que usa Feditor para manejar buses y mover el tráfico.</li>
+  <li>La comunidad de Blender y herramientas:
+      <a href="https://github.com/space928/Blender-O3D-IO-Public" rel="noopener">Blender-O3D-IO</a> (space928),
+      <a href="https://github.com/Road-hog123/Blender-OMSI-Exporter" rel="noopener">Blender-OMSI-Exporter</a> (Road-hog123),
+      el O3D Model Exporter de MichauSto y
+      <a href="https://github.com/pietr26/OMSI-Tools" rel="noopener">OMSI-Tools</a> (pietr26).</li>
+  <li>Cada mapeador, modder, repintor y tester de la comunidad de OMSI: gracias a ustedes OMSI sigue vivo.</li>
+</ul>
+
+<h2 id="contacto">💬 Contacto y sugerencias</h2>
+<p>Ideas, sugerencias, una función que te falta o simplemente para saludar: leo todo. También está en el editor,
+en <strong>Ayuda → Sugerencias y contacto</strong>.</p>
+<div class="contact">
+  <a href="mailto:felixayram33@gmail.com">📧 Correo<span>felixayram33@gmail.com</span></a>
+  <a href="https://www.instagram.com/feeliix.exe/" rel="noopener">📸 Instagram<span>@feeliix.exe</span></a>
+  <a href="https://www.linkedin.com/in/felix-ayram-597a9642b/" rel="noopener">💼 LinkedIn<span>Felix Ayram</span></a>
+  <a href="https://github.com/FelixAyram/Feditor-OMSI-2/issues" rel="noopener">🐞 Reportar un error<span>GitHub Issues</span></a>
+</div>
 
 <h2 id="enlaces">Enlaces</h2>
 <ul>
@@ -391,9 +471,10 @@ footer a{color:var(--dim)}
     <li>Run <code>omsi_f4_viewer.exe</code>.</li>
   </ol>
   <p>
-    Requirements: Windows 10/11 64-bit, any <strong>DirectX 11-class or newer</strong> GPU (the editor
-    picks DirectX 12, then Vulkan through vkd3d-proton, then WARP software rendering; force one with
-    <code>--gfx d3d12|vulkan|warp</code>) and an <strong>OMSI 2</strong> installation (no OMSI files are
+    Requirements: Windows 10/11 64-bit; <strong>runs on a 2-core laptop with 4 GB of RAM</strong> and
+    integrated graphics (laptop mode, ~60 fps with a 300 m view); any DirectX 11-class or OpenGL 3.3 GPU
+    (the editor picks DirectX 12, then Vulkan, then OpenGL, then WARP; force one with
+    <code>--gfx d3d12|vulkan|opengl|warp</code>; full table in the <a href="en/#requirements">English page</a>) and an <strong>OMSI 2</strong> installation (no OMSI files are
     included). The UI follows your Windows language (English or Spanish).
   </p>
   <h3>Highlights</h3>
@@ -418,6 +499,9 @@ footer a{color:var(--dim)}
     <li><strong>Is it related to openOMSI?</strong> It uses openOMSI's vehicle simulation to drive
         buses; they are separate projects.</li>
   </ul>
+  <p>Made in Argentina by Felix Ayram, inspired by <a href="https://neditor.eu/en" rel="noopener">nEditor</a>.
+  Suggestions: <a href="mailto:felixayram33@gmail.com">felixayram33@gmail.com</a> · <a href="https://www.instagram.com/feeliix.exe/" rel="noopener">Instagram @feeliix.exe</a> ·
+  <a href="https://www.linkedin.com/in/felix-ayram-597a9642b/" rel="noopener">LinkedIn</a>. <a href="en/#story">Read the story →</a></p>
 </section>
 
 </main>
@@ -430,10 +514,10 @@ footer a{color:var(--dim)}
       aprobado ni patrocinado por ellos.
     </p>
     <p>
-      Hecho por <strong>Felix</strong> (<a href="https://github.com/FelixAyram">@FelixAyram</a>) ·
+      Hecho con ❤️ en Argentina por <strong>Felix Ayram</strong> (<a href="https://github.com/FelixAyram">@FelixAyram</a>) ·
       <a href="https://github.com/FelixAyram/Feditor-OMSI-2">GitHub</a> ·
       <a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases">Releases</a> ·
-      <a href="https://github.com/FelixAyram/Feditor-OMSI-2/issues">Issues</a>
+      <a href="https://github.com/FelixAyram/Feditor-OMSI-2/issues">Issues</a> · <a href="https://www.instagram.com/feeliix.exe/" rel="noopener">Instagram</a> · <a href="https://www.linkedin.com/in/felix-ayram-597a9642b/" rel="noopener">LinkedIn</a> · <a href="mailto:felixayram33@gmail.com">felixayram33@gmail.com</a>
     </p>
   </div>
 </footer>
@@ -459,7 +543,7 @@ footer a{color:var(--dim)}
   "applicationCategory": "DesignApplication",
   "applicationSubCategory": "Map editor",
   "operatingSystem": "Windows 10, Windows 11",
-  "softwareVersion": "0.87",
+  "softwareVersion": "1.15",
   "fileFormat": ["application/zip"],
   "inLanguage": ["es", "en"],
   "license": "https://www.gnu.org/licenses/agpl-3.0.html",

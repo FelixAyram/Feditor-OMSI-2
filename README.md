@@ -1,21 +1,40 @@
-# Feditor OMSI 2 — the free map editor where you can drive a bus while you edit
+<div align="center">
+
+<img src="docs/icon-192.png" width="96" alt="Feditor logo">
+
+# Feditor OMSI 2
+
+**The free map editor for OMSI 2 where you can drive a bus while you edit.**
+
+[![Latest release](https://img.shields.io/github/v/release/FelixAyram/Feditor-OMSI-2?label=download&color=e8a33d)](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/FelixAyram/Feditor-OMSI-2/total?color=4c9a6a)](https://github.com/FelixAyram/Feditor-OMSI-2/releases)
+[![Stars](https://img.shields.io/github/stars/FelixAyram/Feditor-OMSI-2?style=flat&color=f5c542)](https://github.com/FelixAyram/Feditor-OMSI-2/stargazers)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
+![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d6)
+![DirectX 12 · Vulkan · OpenGL](https://img.shields.io/badge/graphics-DX12%20%C2%B7%20Vulkan%20%C2%B7%20OpenGL-6c4ab6)
+
+**[⬇️ Download](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)** ·
+**[🌐 Website](https://felixayram.github.io/Feditor-OMSI-2/)** ·
+[✨ Features](#what-you-can-do) ·
+[💻 Requirements](#-system-requirements) ·
+[❓ FAQ](#faq) ·
+[💬 Contact](#-contact-and-suggestions)
+
+English · **[Español](README.es.md)**
+
+</div>
 
 **Feditor OMSI 2** is a **free, open-source map editor and 3D viewer for OMSI 2**. Open any OMSI 2 map as it
-is, edit it with a modern **DirectX 12** renderer aiming at **60 fps**, and — this is the part no other
-OMSI tool does — **spawn a real bus and drive it through the map while the editor stays open**, with AI
-traffic flowing around you, working mirrors, the cab cameras and the openOMSI vehicle simulation.
+is, edit it with a modern renderer (**DirectX 12**, Vulkan or OpenGL) aiming at **60 fps** — even on a
+2-core laptop — and, the part no other OMSI tool does, **spawn a real bus and drive it through the map while
+the editor stays open**, with AI traffic around you, working mirrors, the cab cameras and the openOMSI vehicle
+simulation.
 
 Move a road, drive over it a second later. Fix a junction, watch the AI traffic use it. Tune a bus's
 cameras and suspension live, then write the values back to its `.bus`.
 
 > 💸 **Feditor is free and always will be.** No ads, no account, no paid edition. The only official
 > download is on the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
-
-English · **[Español](README.es.md)**
-
-**[⬇️ Download the latest version](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)** ·
-**[🌐 Official site](https://felixayram.github.io/Feditor-OMSI-2/)** ·
-[Features](#what-you-can-do) · [Install](#download-and-install-30-seconds) · [FAQ](#faq)
 
 ![Driving a bus through Berlin-Spandau with the editor open: the road under the bus is selected in the editor, AI traffic all around](docs/assets/screens/drive-while-editing.jpg)
 
@@ -104,11 +123,29 @@ Several people edit **the same map at the same time**, each on their own PC, ove
 (automatic Cloudflare tunnel, no port forwarding). Side panel → **Session** → **Create room** →
 **Invite** → copy the code; friends paste it in **Join with a code**.
 
+### ✏️ Spline creator (build your own roads)
+
+A separate tool (**Tools → Spline creator**) to make new `.sli` road splines from scratch or from an existing
+one: draw the cross-section in 2D, see the road in 3D as you build it, assign textures, lanes and paths, and
+use the height guides (kerb, pavement) so the profile matches OMSI. It stays smooth with hundreds of profiles
+and heavy 4K textures (they load in the background), and has dark, light and coffee themes.
+
+![Spline creator: 2D cross-section, 3D preview and profile list](docs/assets/screens/spline-creator.jpg)
+
+### 🌍 Google 3D as a reference
+
+Download the 3D buildings, trees and terrain of the real place (like Google Earth) and show them aligned with
+the tile, so you can trace real streets and buildings while you map. Opacity and height adjustable, removed
+with one click; nothing is written to the map.
+
+![Google 3D buildings over Berlin-Spandau, aligned with the map's splines](docs/assets/screens/google-3d.jpg)
+
 ### 🧰 And more
 
 - **Walk mode** (**F7**): walk the map, and edit on foot with a crosshair.
 - **Map packer**: zip a map with everything it uses, optionally leaving out the base game and Steam DLC.
 - **Spline creator** with 3D preview, `.o3d` mesh editor, SLI → `.sco` bake.
+- **DirectX 12, Vulkan or OpenGL**, and a **laptop mode** for 2-core / 4 GB PCs.
 - Sky, weather, seasons, fog, cascaded shadows, SMAA; the interface is **100 % in English and Spanish**
   (View → Language); **auto-update**.
 
@@ -121,7 +158,8 @@ Several people edit **the same map at the same time**, each on their own PC, ove
 | Price | **Free** | Included with the game |
 | Drive a bus while editing | **Yes**, openOMSI simulation, cab cameras, mirrors | No (only in the game) |
 | AI traffic while editing | **Yes**: cars, parked cars, timetable buses | No |
-| Graphics | DirectX 12, cascaded shadows, SMAA, fog, sky and time of day | DirectX 9 |
+| Graphics | DirectX 12, Vulkan or OpenGL; cascaded shadows, SMAA, fog, sky and time of day | DirectX 9 |
+| Low-end laptops | **Laptop mode**: 60 fps target on a 2-core / 4 GB PC | — |
 | Performance | Multithreaded streaming, 60 fps target with several tiles in view | Single thread |
 | Co-op editing | **Yes** (LAN or internet) | No |
 | Walk the map / edit on foot | Yes | No |
@@ -141,15 +179,6 @@ the map packer with their own Python. Your OMSI 2 installation is not touched un
 If Windows SmartScreen says "Windows protected your PC", click **More info → Run anyway** (it happens with
 any new program that isn't signed with a paid certificate).
 
-### Requirements
-
-- **Windows 10 or 11, 64-bit.**
-- Any **DirectX 11-class or newer** GPU with a Windows 10/11 driver (NVIDIA GTX 400+, AMD HD 7000 / RX,
-  Intel HD 4400+). Feditor picks the backend by itself: **DirectX 12** → **Vulkan** (vkd3d-proton) →
-  **WARP** (software, no GPU needed).
-- **OMSI 2** installed (Steam or another edition). No OMSI 2 files are included.
-- Recommended: 8 GB RAM, an SSD, 4+ cores.
-
 ### First start
 
 1. Pick your **OMSI 2 folder** (the one with `Omsi.exe`). It is remembered.
@@ -157,6 +186,34 @@ any new program that isn't signed with a paid certificate).
 3. Choose **edit** or **view only**. Save with **Ctrl+S**.
 
 Tip: before editing a map you care about, copy its folder in `OMSI 2\maps`.
+
+## 💻 System requirements
+
+> [!IMPORTANT]
+> **Feditor runs on modest PCs.** It was designed and simulated for a 2-core laptop with 4 GB of RAM and
+> integrated graphics (AMD A6-9220C / Radeon R5). On PCs like that it turns on **laptop mode** by itself.
+
+| | **Minimum** (laptop mode) | **Recommended** | **Ideal** (big maps, driving, co-op) |
+|---|---|---|---|
+| **OS** | Windows 10 64-bit | Windows 10 / 11 64-bit | Windows 11 64-bit |
+| **CPU** | 2 cores, 1.6 GHz (AMD A6 / Intel Celeron / Pentium) | 4 cores (Ryzen 3 / Core i3 8th gen) | 6+ cores (Ryzen 5 / Core i5) |
+| **RAM** | 4 GB | 8 GB | 16 GB |
+| **GPU** | Integrated with DirectX 11-class driver or OpenGL 3.3 (Radeon R5, Intel HD 4400+) | Vega 8–11 / Intel Iris Xe / GTX 750 Ti | GTX 1060 / RX 570 or better |
+| **VRAM** | Shared | 1 GB | 4 GB |
+| **Disk** | 300 MB free + your OMSI 2 | SSD | SSD |
+| **Screen** | 1366×768 | 1920×1080 | 1920×1080 or more |
+| **Expected** | ~60 fps with a 300 m view, no shadows | 60 fps with shadows, 1–2 km view | 60+ fps with everything on |
+
+- **OMSI 2 installed** (Steam or another edition) is always required: no OMSI 2 files are included.
+- **Graphics backends** — Feditor picks one by itself and falls back if it fails:
+  **DirectX 12** (any DirectX 11-class GPU: NVIDIA GTX 400+, AMD HD 7000 / RX, Intel HD 4400+) →
+  **Vulkan** (vkd3d-proton, Vulkan 1.3 drivers) → **OpenGL 3.3+** → **WARP** (software, no GPU needed).
+  Force one with `--gfx d3d12|vulkan|opengl|warp` or the **Graphics** combo in the launcher.
+- **Laptop mode** turns on with ≤ 2 cores or ≤ 4.5 GB of RAM (or `FEDITOR_PERF=laptop`): no shadows,
+  256 px textures, view radius up to 300 m, the 3D drawn at 75 % resolution with a sharp UI. Change anything
+  afterwards and it stays as you set it. The minimum-spec numbers come from a simulation (Vega 11 limited to
+  2 cores), not from a real A6: see [docs/GFX_BACKENDS.md](docs/GFX_BACKENDS.md).
+- Internet is only needed for co-op over the internet, Google 3D and the update check.
 
 ## Controls
 
@@ -201,10 +258,13 @@ content.
 [openOMSI](https://github.com/openOMSI-org/openOMSI) vehicle simulation (AGPL-3.0) to drive buses and run
 the AI traffic. They are separate projects.
 
-**Linux / Mac?** Not officially (DirectX 12). On Linux it may run with Proton/Wine + VKD3D, no guarantees.
+**Will it run on my old laptop?** Probably: see [System requirements](#-system-requirements). Laptop mode
+turns on by itself on 2-core / 4 GB PCs.
+
+**Linux / Mac?** Not officially (Windows only). On Linux it may run with Proton/Wine + VKD3D, no guarantees.
 
 **My GPU has no DirectX 12.** DirectX 11-class cards work. If DirectX 12 fails, Feditor restarts with
-Vulkan, then WARP. Force one with `omsi_f4_viewer.exe --gfx d3d12|vulkan|warp`, `FEDITOR_GFX`, or a
+Vulkan, then OpenGL, then WARP. Force one with `omsi_f4_viewer.exe --gfx d3d12|vulkan|opengl|warp`, `FEDITOR_GFX`, or a
 `gfx_backend.txt` next to the exe.
 
 **Does it have a virus?** No. The whole source is here and the zip is built from it. Some antivirus
@@ -242,7 +302,53 @@ build.bat
 The program ends up in `build\Release\omsi_f4_viewer.exe`. For a release run `build_tools.ps1`, then
 `package_release.ps1` (builds `dist\Feditor-<version>.zip`).
 
-## License and credits
+## ❤️ The story behind Feditor
+
+I'm **Felix**, from **Argentina** 🇦🇷.
+
+OMSI has been with me for a big part of my life. In the hard moments, getting into the cab, driving a route
+at night with the rain on the windscreen, stopping at every stop, was what let me clear my head and breathe.
+It was never "just a game" for me: it was a place to come back to.
+
+And while I drove, I always wanted the same thing: **to build my own maps**. The streets of my city, the
+lines I know by heart. But making maps for OMSI is hard — the official editor is old, slow, and you can't
+test what you build without closing it and opening the game. A lot of people with great ideas give up
+before finishing their first street.
+
+**Feditor is my way of giving back what OMSI gave me**: a tool to make creating maps easier, faster and
+more fun, for anyone — from someone opening the editor for the first time to the veteran map makers who
+already gave us so much. If it helps one more person finish the map they dreamed of, it was worth it.
+
+## 🙏 Thanks and inspiration
+
+- **[nEditor](https://neditor.eu/en)** by **mmiki26** — a modern map editor for OMSI 2 and **my biggest
+  inspiration**. I totally admire the work behind it: it showed that OMSI mapping could feel modern again.
+  If you are looking for OMSI 2 map editors, check out nEditor too. Feditor is an independent project, not
+  related to it.
+- **[MR Software](https://www.omnibussimulator.de/)** (Marcel Kuhnt and Rüdiger Hülsmann) — for creating OMSI
+  and keeping it open to modding for so many years.
+- **[openOMSI](https://github.com/openOMSI-org/openOMSI)** — the open vehicle simulation Feditor uses to drive
+  buses and run the AI traffic.
+- **The Blender and tools community**, who made it possible for thousands of people to create content:
+  **[Blender-O3D-IO](https://github.com/space928/Blender-O3D-IO-Public)** (space928, import/export of `.o3d`,
+  `.sco` and `.cfg`), **[Blender-OMSI-Exporter](https://github.com/Road-hog123/Blender-OMSI-Exporter)**
+  (Road-hog123), the **O3D Model Exporter** by **MichauSto**, and **[OMSI-Tools](https://github.com/pietr26/OMSI-Tools)**
+  (pietr26).
+- **Every map maker, modder, repainter and tester** of the OMSI community (OMSI WebDisk, strefa-omsi, Steam
+  Workshop, the Spanish-speaking community and many more): you are the reason OMSI is still alive.
+
+## 💬 Contact and suggestions
+
+Ideas, suggestions, a feature you are missing, or just to say hi — I read everything:
+
+- 📧 **Email:** [felixayram33@gmail.com](mailto:felixayram33@gmail.com) (also in the editor: **Help → Suggestions and contact**)
+- 📸 **Instagram:** [@feeliix.exe](https://www.instagram.com/feeliix.exe/)
+- 💼 **LinkedIn:** [Felix Ayram](https://www.linkedin.com/in/felix-ayram-597a9642b/)
+- 🐞 **Bugs:** open an [issue]({R}/issues) with `logfile.log` attached.
+
+If Feditor is useful to you, **leave a ⭐ on GitHub** — it helps more of the OMSI community find it.
+
+## License
 
 Feditor is **free software** under the **GNU Affero General Public License v3.0** (see `LICENSE`). It
 uses openOMSI (AGPL-3.0) as a submodule; third-party components and their licenses are listed in
@@ -251,18 +357,19 @@ uses openOMSI (AGPL-3.0) as a submodule; third-party components and their licens
 OMSI and OMSI 2 are trademarks of MR Software / Aerosoft. Feditor is an independent community project,
 not affiliated with or endorsed by them.
 
-Made by **Felix** ([@FelixAyram](https://github.com/FelixAyram)). If it's useful to you, leave a ⭐ — it
-helps more of the OMSI community find it.
+<div align="center">
 
-- **Official site:** <https://felixayram.github.io/Feditor-OMSI-2/>
-- **Downloads:** <https://github.com/FelixAyram/Feditor-OMSI-2/releases>
-- **Issues:** <https://github.com/FelixAyram/Feditor-OMSI-2/issues>
-- **openOMSI:** <https://github.com/openOMSI-org/openOMSI>
+Made with ❤️ in Argentina by **Felix Ayram** ([@FelixAyram](https://github.com/FelixAyram))
+
+[Website](https://felixayram.github.io/Feditor-OMSI-2/) · [Downloads]({R}/releases) · [Issues]({R}/issues) · [Instagram](https://www.instagram.com/feeliix.exe/) · [LinkedIn](https://www.linkedin.com/in/felix-ayram-597a9642b/)
+
+</div>
 
 ---
 
 **Español:** la guía completa en español está en [README.es.md](README.es.md).
 
-<!-- keywords: OMSI 2 map editor, OMSI editor, OMSI 2 editor, drive bus while editing, OMSI 2 AI traffic,
-editor de mapas OMSI 2, editor OMSI gratis, OMSI 2 Karteneditor, OMSI Map Editor free, openOMSI,
-OMSI bus simulator, OMSI 2 tools, OMSI modding, OMSI 2 mapping, splines sli, sco objects, Feditor OMSI 2 -->
+<!-- keywords: OMSI 2 map editor, OMSI editor, OMSI 2 editor, nEditor alternative, nEditor OMSI, drive bus while editing,
+OMSI 2 AI traffic, editor de mapas OMSI 2, editor OMSI gratis, OMSI 2 Karteneditor, OMSI Map Editor free, openOMSI,
+OMSI bus simulator, OMSI 2 tools, OMSI modding, OMSI 2 mapping, splines sli, sco objects, spline creator,
+OMSI 2 low end laptop, OMSI 2 OpenGL, Feditor OMSI 2, Felix Ayram -->

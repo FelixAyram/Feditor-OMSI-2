@@ -24,6 +24,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <Windows.h>
+#include <shellapi.h>
 #include <commdlg.h>
 #include "editor_map_text_editor.hpp"
 
@@ -7649,6 +7650,58 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     ImGui::EndMenu();
                 }
                 ImGui::EndMenu();
+            }
+            // Help: suggestions and contact (the author's email and socials), official site, bug reports
+            static bool s_contact_open = false;
+            if (ImGui::BeginMenu(i18n::tr_lit("Ayuda"))) {
+                if (ImGui::MenuItem(i18n::tr_lit("Sugerencias y contacto..."))) s_contact_open = true;
+                ImGui::Separator();
+                if (ImGui::MenuItem(i18n::tr_lit("Página oficial")))
+                    ShellExecuteW(nullptr, L"open", L"https://felixayram.github.io/Feditor-OMSI-2/", nullptr, nullptr, SW_SHOWNORMAL);
+                if (ImGui::MenuItem(i18n::tr_lit("Reportar un error (GitHub)")))
+                    ShellExecuteW(nullptr, L"open", L"https://github.com/FelixAyram/Feditor-OMSI-2/issues", nullptr, nullptr, SW_SHOWNORMAL);
+                ImGui::EndMenu();
+            }
+            if (s_contact_open) {
+                const ImGuiViewport* cvp = ImGui::GetMainViewport();
+                ImGui::SetNextWindowPos(ImVec2(cvp->WorkPos.x + cvp->WorkSize.x * 0.5f, cvp->WorkPos.y + cvp->WorkSize.y * 0.5f),
+                                        ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+                ImGui::SetNextWindowSize(ImVec2(470.f, 0.f), ImGuiCond_Appearing);
+                if (ImGui::Begin((std::string(i18n::tr_lit("Sugerencias y contacto")) + "###feditor_contact").c_str(), &s_contact_open,
+                                 ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
+                    ImGui::PushTextWrapPos(440.f);
+                    ImGui::TextUnformatted(i18n::tr_lit("¿Tenés una idea, una sugerencia o te falta algo en el editor? Escribime, leo todo."));
+                    ImGui::Spacing();
+                    ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
+                    ImGui::TextUnformatted(i18n::tr_lit("Feditor es gratis y lo hago desde Argentina, inspirado en nEditor, para que crear mapas de OMSI sea más fácil para todos."));
+                    ImGui::PopStyleColor();
+                    ImGui::PopTextWrapPos();
+                    ImGui::Separator();
+                    struct ContactRow { const char* label; const char* text; const wchar_t* url; };
+                    const ContactRow rows[] = {
+                        {i18n::tr_lit("Correo"), "felixayram33@gmail.com", L"mailto:felixayram33@gmail.com?subject=Feditor"},
+                        {"Instagram", "@feeliix.exe", L"https://www.instagram.com/feeliix.exe/"},
+                        {"LinkedIn", "Felix Ayram", L"https://www.linkedin.com/in/felix-ayram-597a9642b/"},
+                    };
+                    for (const ContactRow& r : rows) {
+                        ImGui::PushID(r.label);
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::TextUnformatted(r.label);
+                        ImGui::SameLine(110.f);
+                        ImGui::TextColored(theme::rgb(theme::accent), "%s", r.text);
+                        ImGui::SameLine(320.f);
+                        if (ImGui::SmallButton(i18n::tr_lit("Abrir"))) ShellExecuteW(nullptr, L"open", r.url, nullptr, nullptr, SW_SHOWNORMAL);
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton(i18n::tr_lit("Copiar"))) ImGui::SetClipboardText(r.text);
+                        ImGui::PopID();
+                    }
+                    ImGui::Separator();
+                    if (ImGui::Button(i18n::tr_lit("Reportar un error (GitHub)")))
+                        ShellExecuteW(nullptr, L"open", L"https://github.com/FelixAyram/Feditor-OMSI-2/issues", nullptr, nullptr, SW_SHOWNORMAL);
+                    ImGui::SameLine();
+                    if (ImGui::Button(i18n::tr_lit("Cerrar"))) s_contact_open = false;
+                }
+                ImGui::End();
             }
             {
                 // Hide UI editor: the panels, inspector, docks and status bar go away (a clean 3D view); the
