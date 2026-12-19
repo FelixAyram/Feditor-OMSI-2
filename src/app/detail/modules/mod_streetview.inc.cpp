@@ -15,7 +15,8 @@ struct StreetViewState {
     float push_x = 0.f, push_y = 0.f;   // movement the user asked for since the last hop
     bool want_first = true;
     bool leveled = false;
-    bool set_fly = false; // free-fly mode turned on by Street View (turned off when it closes)
+    bool set_fly = false;
+    bool placed_valid = false; // the eye was put on the panorama last frame (its drift since then = user movement)
     std::string err;
     // coverage (Google's blue lines) over the ground
     app::streetview::CoverageLoader cov_loader;
@@ -99,6 +100,7 @@ auto draw_streetview = [&]() {
                     if (const auto g = camera.sample_ground_xy(wx, wy)) gz = *g;
                 s_sv.pz = gz + s_sv.eye_h;
                 s_sv.push_x = s_sv.push_y = 0.f;
+                s_sv.placed_valid = false; // (the snap onto the new spot is not the user moving)
                 // first panorama: the view level, at eye height, as Street View opens (the editor's camera
                 // looked down at 45 degrees and only the pavement under the car showed)
                 // The free-fly camera keeps the eye where it is put; the orbit camera eases its own target back
@@ -112,6 +114,13 @@ auto draw_streetview = [&]() {
                         camera.fly_mode = true;
                         camera.sync_fly_from_orbit();
                         s_sv.set_fly = true;
+                        // (test: looking along the first link, slightly down, so its arrow is in the capture)
+                        if (std::getenv("OMSI_SV_TEST") && !np.links.empty()) {
+                            const double h = np.links[0].bearing_deg * 0.0174532925;
+                            camera.set_fly_look(static_cast<float>(std::atan2(std::cos(h), std::sin(h))), -0.15f);
+                            log::info("svtest look link0=" + std::to_string(np.links[0].bearing_deg) +
+                                      " fly=" + std::to_string(camera.fly_mode));
+                        }
                     }
                 }
             }
@@ -126,9 +135,12 @@ auto draw_streetview = [&]() {
 
     // the eye stays on the panorama's spot; a push of a few metres hops to the next one that way
     if (s_sv.has_pano && s_sv.lock_camera) {
-        const float mx = ex - s_sv.px, my = ey - s_sv.py;
-        s_sv.push_x += mx;
-        s_sv.push_y += my;
+        // only what the user moved since we put the eye there last frame
+        if (s_sv.placed_valid) {
+            s_sv.push_x += ex - s_sv.px;
+            s_sv.push_y += ey - s_sv.py;
+        }
+        s_sv.placed_valid = true;
         camera.target_x -= ex - s_sv.px;
         camera.target_y -= ey - s_sv.py;
         camera.target_z -= ez - s_sv.pz;
@@ -218,7 +230,8 @@ auto draw_streetview = [&]() {
                       std::to_string(s_sv.py) + ") links=" + std::to_string(pn.links.size()) + " op=" +
                       std::to_string(s_sv.opacity) + " img=" + pn.image.filename().string() + " " +
                       std::to_string(pn.image_w) + "x" + std::to_string(pn.image_h) + " vtx=" +
-                      std::to_string(dl->VtxBuffer.Size));
+                      std::to_string(dl->VtxBuffer.Size) + " heading=" + std::to_string(heading) +
+                      (pn.links.empty() ? std::string() : " link0=" + std::to_string(pn.links[0].bearing_deg)));
         }
     }
 
@@ -363,6 +376,40 @@ auto draw_streetview = [&]() {
                 }
             dl->PopTextureID();
         }
+    }
+
+    // Left / Right held: turn smoothly (90 degrees a second), as Google's arrow keys
+    if (camera.fly_mode && !ImGui::GetIO().WantTextInput) {
+        const float dir = (ImGui::IsKeyDown(ImGuiKey_RightArrow) ? 1.f : 0.f) - (ImGui::IsKeyDown(ImGuiKey_LeftArrow) ? 1.f : 0.f);
+        if (dir != 0.f) {
+            const float yaw = std::atan2(fdy, fdx), pt = static_cast<float>(pitch * 0.0174532925);
+            camera.set_fly_look(yaw - dir * 1.5708f * ImGui::GetIO().DeltaTime, pt);
+        }
+    }
+
+    // the way out, always in sight: a bar on top of the 3D view, and Esc
+    if (!s_sv_test) {
+        const ImVec2 disp = ImGui::GetIO().DisplaySize;
+        ImGui::SetNextWindowPos(ImVec2(disp.x * 0.5f, 118.f), ImGuiCond_Always, ImVec2(0.5f, 0.f));
+        ImGui::SetNextWindowBgAlpha(0.82f);
+        const ImGuiWindowFlags fl = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                                    ImGuiWindowFlags_NoNav;
+        if (ImGui::Begin("##sv_exit_bar", nullptr, fl)) {
+            ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(200, 60, 50, 255));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(230, 80, 66, 255));
+            const bool out = ImGui::Button(omsi::ui::i18n::tr_lit("X  Salir de Street View (Esc)"));
+            ImGui::PopStyleColor(2);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(130.f);
+            ImGui::SliderFloat("##sv_op", &s_sv.opacity, 0.f, 1.f, "Foto %.2f");
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("Clic der. + arrastrar: mirar  |  flechas / clic en flecha: avanzar  |  <- ->: girar"));
+            if (out) st.streetview_open = false;
+        }
+        ImGui::End();
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
+            st.streetview_open = false;
     }
 
     if (s_sv_test) return;

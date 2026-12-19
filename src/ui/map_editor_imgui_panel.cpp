@@ -7414,6 +7414,8 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", i18n::tr_lit("F7: peaton editor (la mira selecciona y coloca), otra vez F7: "
                                                          "solo peaton, otra vez: salir. E: cursor para la interfaz."));
+                ImGui::MenuItem(i18n::tr_lit("Google 3D del tile (edificios, como Google Earth)"), nullptr,
+                                &st.google3d_open);
                 ImGui::Separator();
                 if (ImGui::BeginMenu(i18n::tr_lit("Ayudas del editor"))) {
                     auto vsec = [](const char* t) {

@@ -82,6 +82,8 @@ struct LunaCamera {
     float fly_pivot_z = 0.f;
     // Seed eye/yaw/pitch from the current orbit pose (call when F11 turns fly mode on).
     void sync_fly_from_orbit();
+    // Free-flight only: look along yaw (radians, atan2(dy, dx)) and pitch, the eye kept where it is.
+    void set_fly_look(float yaw, float pitch);
     // The app drains the wheel for the brush tools; while flying it forwards the ticks here instead.
     void add_fly_wheel(float delta);
 

@@ -154,6 +154,23 @@ void fly_forward(float yaw, float pitch, float out[3]) {
 
 void LunaCamera::add_fly_wheel(float delta) { fly_wheel_pending_ += delta; }
 
+void LunaCamera::set_fly_look(float yaw, float pitch) {
+    if (!fly_mode) return;
+    fly_yaw_ = yaw;
+    fly_pitch_ = (std::clamp)(pitch, -kFlyPitchLimit, kFlyPitchLimit);
+    float fwd[3]{};
+    fly_forward(fly_yaw_, fly_pitch_, fwd);
+    radius = kFlyRadius;
+    target_x = fly_eye_x_ + fwd[0] * radius;
+    target_y = fly_eye_y_ + fwd[1] * radius;
+    target_z = fly_eye_z_ + fwd[2] * radius;
+    theta = fly_yaw_ + DirectX::XM_PI;
+    phi = 0.5f * DirectX::XM_PI + fly_pitch_;
+    fly_target_x_ = target_x;
+    fly_target_y_ = target_y;
+    fly_target_z_ = target_z;
+}
+
 void LunaCamera::sync_fly_from_orbit() {
     // BeamNG is Z-up; theta/phi are rebuilt from yaw/pitch with the same convention every frame.
     z_up = true;

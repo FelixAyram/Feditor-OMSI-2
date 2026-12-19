@@ -32,6 +32,7 @@
 #include "omsi/map_packager.hpp"
 #include "omsi/updater.hpp"
 #include "app/streetview.hpp"
+#include "app/earth3d.hpp"
 #include "omsi/editor_version.hpp"
 #include <thread>
 #include "omsi/fps_detector.hpp"
