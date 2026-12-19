@@ -18,5 +18,7 @@ struct HttpResponse {
 // Optional extra request headers (e.g. L"Range: bytes=0-1023\r\n").
 [[nodiscard]] HttpResponse http_get(const std::wstring& url, const std::wstring& extra_headers);
 [[nodiscard]] HttpResponse http_post_json(const std::wstring& url, const std::string& json_body);
+// POST with headers of the caller's own (a "Content-Type: ...\r\n" there replaces application/json).
+[[nodiscard]] HttpResponse http_post(const std::wstring& url, const std::string& body, const std::wstring& extra_headers);
 
 } // namespace omsi::http

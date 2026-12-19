@@ -92,7 +92,9 @@ HttpResponse request(const std::wstring& method, const std::wstring& url, const 
     LPCWSTR headers = WINHTTP_NO_ADDITIONAL_HEADERS;
     DWORD hdr_len = 0;
     if (json_body) {
-        hdr_owned = L"Content-Type: application/json\r\n";
+        // (a Content-Type of the caller's own replaces the default one)
+        if (!extra_headers || extra_headers->find(L"Content-Type:") == std::wstring::npos)
+            hdr_owned = L"Content-Type: application/json\r\n";
         if (extra_headers && !extra_headers->empty()) hdr_owned += *extra_headers;
         headers = hdr_owned.c_str();
         hdr_len = static_cast<DWORD>(-1);
@@ -177,6 +179,10 @@ HttpResponse http_get(const std::wstring& url, const std::wstring& extra_headers
 
 HttpResponse http_post_json(const std::wstring& url, const std::string& json_body) {
     return request(L"POST", url, &json_body, nullptr);
+}
+
+HttpResponse http_post(const std::wstring& url, const std::string& body, const std::wstring& extra_headers) {
+    return request(L"POST", url, &body, &extra_headers);
 }
 
 } // namespace omsi::http

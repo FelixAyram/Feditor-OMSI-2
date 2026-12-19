@@ -492,6 +492,7 @@ struct EditorSidePanelImGuiState {
     bool pack_dialog_open = false; // Archivo > Empaquetar mapa (the app opens its modal)
     bool coop_window_open = false; // Ver > Sesion cooperativa
     bool walk_toggle_request = false; // Vista > Modo peaton (F7)
+    bool streetview_open = false;     // Vista > Street View (fondo traslucido + abrir en Google)
     bool walk_active_ui = false;      // written by the app (menu check mark)
     bool arrows_3d = false;  // Vista: one translucent 3D arrow instead of path + spline arrows
     bool hide_nodes = false; // Vista: spline/path nodes hidden and not pickable

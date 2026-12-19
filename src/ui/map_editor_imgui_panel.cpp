@@ -7410,6 +7410,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 bool vista_changed = false;
                 if (ImGui::MenuItem(i18n::tr_lit("Modo peaton (primera persona)"), "F7", st.walk_active_ui))
                     st.walk_toggle_request = true;
+                ImGui::MenuItem(i18n::tr_lit("Street View (fondo y Google Maps)"), nullptr, &st.streetview_open);
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", i18n::tr_lit("F7: peaton editor (la mira selecciona y coloca), otra vez F7: "
                                                          "solo peaton, otra vez: salir. E: cursor para la interfaz."));

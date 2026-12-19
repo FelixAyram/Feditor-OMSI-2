@@ -74,6 +74,7 @@
     };
 
 #include "detail/map_editor_run_mod_tile.inc.cpp"
+#include "detail/modules/mod_streetview.inc.cpp"
 
     // ImGui panel (default): step buttons, drag-scrub inputs, saved prefs.
     // OMSI_ULTRALIGHT_PANEL=1 â†’ experimental HTML UI.
@@ -589,6 +590,7 @@
             const double hud_bake_ms = hud_ms(t1);
             t1 = HudClock::now();
             draw_bottom_left_huds();
+            draw_streetview();
             const double hud_bl_ms = hud_ms(t1);
             t1 = HudClock::now();
             draw_sco_origin_marker();
@@ -624,6 +626,7 @@
             ui::draw_map_editor_ultralight_panel(ui_args);
             draw_sli_bake_hud();
             draw_bottom_left_huds();
+            draw_streetview();
             draw_sco_origin_marker();
             draw_extra_ui();
             ui::MapEditorImGuiArgs picker_args{};

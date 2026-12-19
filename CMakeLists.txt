@@ -210,6 +210,7 @@ add_executable(omsi_f4_viewer
     src/app/spline_creator_app.cpp
     src/app/seh_invoke.cpp
     src/app/updater.cpp
+    src/app/streetview.cpp
 )
 target_link_libraries(omsi_f4_viewer PRIVATE omsi_core)
 if(MSVC)
@@ -279,6 +280,9 @@ endif()
 if(MSVC)
     target_compile_options(omsi_core PRIVATE /W4 "/permissive-" /utf-8 /MP /Zc:inline)
     target_compile_options(omsi_f4_viewer PRIVATE /W4 "/permissive-" /utf-8 /MP /Zc:inline)
+# map_editor_app.cpp is one huge function (every .inc.cpp module): /MP cannot split it, so the optimizer and code
+# generator get 8 threads inside that file instead of the default 4
+target_compile_options(omsi_f4_viewer PRIVATE $<$<CONFIG:Release>:/cgthreads8>)
     target_compile_options(omsi_spline_creator PRIVATE /W4 "/permissive-" /utf-8 /MP /Zc:inline)
     # Release had no debug info, so omsi_f4_viewer.pdb was stale and crash_report.txt / minidumps named the
     # wrong functions and lines. /Z7 embeds symbols in the objects (safe with /MP) and does not change codegen.
