@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import argparse
 import copy
+import functools
 import json
 import math
 import os
 import shutil
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame
 from pygame import gfxdraw
 
-from mesh import PREVIEW_LEN, build_meshes
+from mesh import PREVIEW_LEN, build_strip_local
 from preview_gl import LunaCam, dbg, try_create
 from sli_io import HeightProfile, ProfilePoint, SliPath, SplineDefinition, empty_def, format_sli, load_sli, write_sli
 
@@ -54,6 +56,7 @@ KIND_COLORS = {"calzada": (71, 85, 105), "metrobus": (220, 38, 38), "vereda": (2
                "pasto": (34, 160, 70), "otro": (96, 140, 200), "sin": (244, 63, 94)}
 
 
+@functools.lru_cache(maxsize=4096)
 def tex_kind(name: str) -> str:
     """Colour family of a texture, for the 2D cross-section (no images there)."""
     n = name.lower()
@@ -440,6 +443,37 @@ def load_rgba(path: Path, max_edge: int = 1024) -> tuple[int, int, bytes] | None
         return None
 
 
+class CachedFont:
+    """Font wrapper: the same text in the same color is rendered once and reused every frame."""
+
+    def __init__(self, font) -> None:
+        self.f = font
+        self.cache: dict = {}
+
+    def render(self, text, aa=True, color=(255, 255, 255), bg=None):
+        key = (text, aa, tuple(color), tuple(bg) if bg is not None else None)
+        surf = self.cache.get(key)
+        if surf is None:
+            if len(self.cache) > 3000:
+                self.cache.clear()
+            surf = self.cache[key] = self.f.render(text, aa, color, bg) if bg is not None else self.f.render(text, aa, color)
+        return surf
+
+    def __getattr__(self, name):
+        return getattr(self.f, name)
+
+
+def _decode_tex(gen: int, name: str, path: Path):
+    """Worker thread: decode + thumbnail with PIL only (no pygame / GL here)."""
+    t = load_rgba(path)
+    if not t:
+        dbg("tex decode FAIL", name, path)
+        return None
+    w, h, px = t
+    thumb = Image.frombytes("RGBA", (w, h), px).resize((56, 56), Image.Resampling.BILINEAR).tobytes()
+    return gen, name, t, thumb
+
+
 def load_icon_file(cmd: str, size: int) -> pygame.Surface | None:
     name = ICON_FILES.get(cmd)
     if not name:
@@ -542,9 +576,9 @@ class App:
             pass
         self.screen = pygame.display.set_mode((max(1100, sw), max(700, sh)), pygame.RESIZABLE)
         self.clock = pygame.time.Clock()
-        self.font = pygame.font.SysFont("Segoe UI", 14)
-        self.font_s = pygame.font.SysFont("Segoe UI", 12)
-        self.font_b = pygame.font.SysFont("Segoe UI", 12, bold=True)
+        self.font = CachedFont(pygame.font.SysFont("Segoe UI", 14))
+        self.font_s = CachedFont(pygame.font.SysFont("Segoe UI", 12))
+        self.font_b = CachedFont(pygame.font.SysFont("Segoe UI", 12, bold=True))
         self.omsi = omsi
         self.status = status
         self.opts = load_opts()
@@ -608,6 +642,7 @@ class App:
         self.toast_until = 0
         self.show_help = False
         self.show_sli = False
+        self._need_draw = True
         self.ss = 1
         self.zx_auto = False
         self.prev_len = PREVIEW_LEN
@@ -796,27 +831,54 @@ class App:
         self.nudge_once(self.nudge_active, new_stroke=False)
 
     def reload_tex(self) -> None:
+        """Textures decode in background threads (big .dds/.png never freeze the window);
+        finished ones are picked up in step() and uploaded to the GPU one per frame."""
+        self._tex_gen = getattr(self, "_tex_gen", 0) + 1
+        gen = self._tex_gen
         self.texels.clear()
         self.thumbs.clear()
-        for name in self.d.textures:
+        self.thumbs_small.clear()
+        if self.gl:
+            self.gl.drop_textures()
+        if getattr(self, "_tex_pool", None) is None:
+            self._tex_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="tex")
+        self._tex_futs = []
+        for name in dict.fromkeys(self.d.textures):
             p = resolve_tex(self.d, name, self.omsi)
             if not p:
+                dbg("tex missing", name)
                 continue
-            t = load_rgba(p)
-            if t:
-                self.texels[name] = t
-                w, h, px = t
-                im = pygame.image.frombuffer(px, (w, h), "RGBA")
-                self.thumbs[name] = pygame.transform.smoothscale(im, (56, 56))
-                dbg("tex ok", name, "->", p, f"{w}x{h}")
-            else:
-                dbg("tex decode FAIL", name, p)
-        for name in self.d.textures:
-            if name not in self.texels:
-                p = resolve_tex(self.d, name, self.omsi)
-                dbg("tex missing", name, "resolved", p)
+            self._tex_futs.append(self._tex_pool.submit(_decode_tex, gen, name, p))
         self._mesh_sig = None
         self.dirty3d = True
+
+    def poll_textures(self) -> bool:
+        """Take decoded textures from the worker threads. True if something arrived."""
+        futs = getattr(self, "_tex_futs", None)
+        if not futs:
+            return False
+        got = False
+        rest = []
+        for f in futs:
+            if not f.done():
+                rest.append(f)
+                continue
+            res = f.result()
+            if res and res[0] == self._tex_gen:
+                _g, name, t, thumb = res
+                self.texels[name] = t
+                self.thumbs[name] = pygame.image.frombuffer(thumb, (56, 56), "RGBA").convert_alpha()
+                self.thumbs_small.pop(name, None)
+                got = True
+        self._tex_futs = rest
+        if got:
+            self.dirty3d = True
+        return got
+
+    def wait_textures(self) -> None:
+        for f in list(getattr(self, "_tex_futs", []) or []):
+            f.result()
+        self.poll_textures()
 
     def layout(self):
         w, h = self.screen.get_size()
@@ -863,21 +925,43 @@ class App:
         if abs(want - self.prev_len) > 0.25 * self.prev_len:
             self.prev_len = want
             self._framed = False
-        meshes = build_meshes(self.d, self.prev_len)
-        # Vertex counts stay the same while dragging; always upload so 2D edits show in 3D.
-        self.gl.set_meshes(meshes, self.texels)
-        xs, ys, zs = [], [], []
-        for m in meshes:
-            xs += [v.x for v in m.vertices]
-            ys += [v.y for v in m.vertices]
-            zs += [v.z for v in m.vertices]
-        if xs and not self._framed:
-            self.cam.frame_bounds(min(xs), min(ys), min(zs), max(xs), max(ys), max(zs))
+        items = []
+        ln = self.prev_len
+        # while moving, profiles that move whole (or not at all) keep their shape: reuse last frame's key
+        old_keys = getattr(self, "_shape_keys", {})
+        reuse = set()
+        if self.drag_group and (self.grab or self.drag_mouse or self.drag3d):
+            cnt: dict[int, int] = {}
+            for pi, _i, _x, _z in self.drag_group:
+                cnt[pi] = cnt.get(pi, 0) + 1
+            reuse = {pi for pi in range(len(self.d.profiles)) if cnt.get(pi, 0) in (0, len(self.d.profiles[pi]))}
+        keys = {}
+        for pi, strip in enumerate(self.d.profiles):
+            if len(strip) < 2:
+                continue
+            x0, z0 = strip[0].x, strip[0].z
+            old = old_keys.get(pi)
+            if pi in reuse and old is not None and old[0] is strip:
+                key = old[1]
+            else:
+                key = (ln, tuple((round(q.x - x0, 4), round(q.z - z0, 4), q.uv_x, q.y_tiling) for q in strip))
+            keys[pi] = (strip, key)
+            mat = strip[0].material_id
+            tex = self.d.textures[mat] if 0 <= mat < len(self.d.textures) else ""
+            alpha = max(0, min(2, int(self.d.texture_alpha[mat]))) if 0 <= mat < len(self.d.texture_alpha) else 0
+            items.append((key, (x0, z0), tex, alpha, (lambda st=strip: build_strip_local(st, ln))))
+        self._shape_keys = keys
+        self.gl.sync_profiles(items, self.texels)
+        pts = [q for st in self.d.profiles if len(st) >= 2 for q in st]
+        if pts and not self._framed:
+            xs = [q.x for q in pts]
+            zs = [q.z for q in pts]
+            self.cam.frame_bounds(min(xs), 0.0, min(zs), max(xs), ln, max(zs))
             self._framed = True
         rgb = self.gl.render(self.cam)
         surf = pygame.image.frombuffer(rgb, self.gl.size, "RGB").convert()
         self.preview_surf = pygame.transform.flip(surf, False, True)
-        self.dirty3d = False
+        self.dirty3d = bool(getattr(self.gl, "pending_upload", False))
 
     def add_profile_strip(self, x0, z0, x1, z1) -> None:
         x0, z0 = self.snap_pencil(x0), self.snap_pencil(z0)
@@ -2413,24 +2497,50 @@ class App:
         hover_pt = self.hit_pt(canv, *self.last_mouse) if over else None
         hover_prof = self.hit_profile(canv, *self.last_mouse) if over and hover_pt is None else None
         hover_path = self.hit_path(canv, *self.last_mouse) if over and self.draw_path else None
-        ghost = []
+        sel_set = set(self.sel_profiles) | {pi for pi, _ in self.sel_multi}
+        if self.sel_pts and 0 <= self.sel_profile < len(self.d.profiles):
+            sel_set.add(self.sel_profile)
+        sel_paths = {i for i in self.sel_paths if 0 <= i < len(self.d.paths)} if self.draw_path else set()
+        self.screen.blit(self._static_layer(canv, zx, sel_set, sel_paths), canv)
+        self.screen.set_clip(canv)
+        lay = self._selection_layer(canv, zx, sel_set, sel_paths)
+        if lay:
+            surf, off = lay
+            self.screen.blit(surf, (canv.x + off[0], canv.y + off[1]))
+        # cheap per-frame extras at 1x (antialiased): hover, guides, ghost, pencil
+        thick = max(3.0, min(7.0, self.view.scale * 0.12 + 2))
+        if hover_prof is not None and hover_prof not in sel_set and 0 <= hover_prof < len(self.d.profiles):
+            st = self.d.profiles[hover_prof]
+            pts = [self.view.w2s(canv, q.x, q.z) for q in st]
+            if len(pts) >= 2:
+                aa_polyline(self.screen, C["cv_hover"], pts, thick + 6)
+                aa_polyline(self.screen, KIND_COLORS[self.strip_kind(st)], pts, thick)
+            for q in st:
+                aa_disc(self.screen, C["cv_node"], self.view.w2s(canv, q.x, q.z), 3)
+        if hover_pt is not None:
+            pi, i = hover_pt
+            if 0 <= pi < len(self.d.profiles) and 0 <= i < len(self.d.profiles[pi]):
+                q = self.d.profiles[pi][i]
+                pt = self.view.w2s(canv, q.x, q.z)
+                aa_disc(self.screen, C["cv_ink"], pt, 6)
+                aa_disc(self.screen, (250, 204, 21), pt, 4.5)
+        if hover_path is not None and hover_path not in sel_paths:
+            p = self.d.paths[hover_path]
+            col = PATH_TYP_COLORS.get(p.typ, C["cv_muted"])
+            c = self.path_symbol_pos(canv, p)
+            a = self.view.w2s(canv, p.lateral - p.width * 0.5, p.height)
+            b = self.view.w2s(canv, p.lateral + p.width * 0.5, p.height)
+            aa_line(self.screen, col, (a[0], c[1] + 9), (b[0], c[1] + 9), 2.2)
+        self._draw_height_guides(canv)
         if self.paste_place and self.paste_ghost:
             mx, my = pygame.mouse.get_pos()
             if canv.collidepoint((mx, my)):
-                ghost = self._paste_ghost_at(*self.view.s2w(canv, mx, my))
-        # geometry is drawn at 2x and scaled down (supersampling): smooth edges everywhere
-        k = SS_2D
-        size = (canv.w * k, canv.h * k)
-        if getattr(self, "_ss_surf", None) is None or self._ss_surf.get_size() != size:
-            self._ss_surf = pygame.Surface(size).convert()
-        screen, scale = self.screen, self.view.scale
-        self.screen, self.view.scale, self.ss = self._ss_surf, scale * k, k
-        try:
-            self._draw_2d_geom(self._ss_surf.get_rect(), zx, hover_pt, hover_prof, hover_path, ghost)
-        finally:
-            self.screen, self.view.scale, self.ss = screen, scale, 1
-        self.screen.blit(pygame.transform.smoothscale(self._ss_surf, canv.size), canv)
-        self.screen.set_clip(canv)
+                for strip in self._paste_ghost_at(*self.view.s2w(canv, mx, my)):
+                    pts = [self.view.w2s(canv, p.x, p.z) for p in strip]
+                    if len(pts) >= 2:
+                        aa_polyline(self.screen, (250, 204, 21), pts, 4)
+        if self.pencil_drag:
+            aa_line(self.screen, (234, 88, 12), self.view.w2s(canv, self.px0, self.pz0), self.view.w2s(canv, self.px1, self.pz1), 3)
         ax, _ay = self.view.w2s(canv, 0, 0)
         self.screen.blit(self.font_s.render("eje", True, C["cv_muted"]), (ax + 4, canv.bottom - 38))
         self.draw_height_labels(canv)
@@ -2441,6 +2551,160 @@ class App:
             self.screen.blit(box, r.topleft)
             pygame.draw.rect(self.screen, C["sel"], r, 1)
         self._draw_2d_overlay(canv, zx, over)
+
+    # --- cached layers: drawn at 2x (supersampled) only when something they show changes ---
+    def _view_key(self, canv, zx):
+        return (self.opts.get("theme"), canv.size, round(self.view.scale, 6), zx, self.draw_path)
+
+    def _render_ss(self, canv, alpha: bool, fn) -> pygame.Surface:
+        k = SS_2D
+        size = (canv.w * k, canv.h * k)
+        surf = pygame.Surface(size, pygame.SRCALPHA) if alpha else pygame.Surface(size)
+        surf.fill((*C["cv_bg"], 0) if alpha else C["cv_bg"])
+        screen, scale = self.screen, self.view.scale
+        self.screen, self.view.scale, self.ss = surf, scale * k, k
+        try:
+            fn(surf.get_rect())
+        finally:
+            self.screen, self.view.scale, self.ss = screen, scale, 1
+        out = pygame.transform.smoothscale(surf, canv.size)
+        return out.convert_alpha() if alpha else out.convert()
+
+    def _static_layer(self, canv, zx, sel_set, sel_paths) -> pygame.Surface:
+        sig = (self._view_key(canv, zx),
+               tuple((pi, tuple((q.x, q.z) for q in st), st[0].material_id if st else -1)
+                     for pi, st in enumerate(self.d.profiles) if pi not in sel_set),
+               tuple((p.lateral, p.height, p.width, p.typ, p.direction) for i, p in enumerate(self.d.paths) if i not in sel_paths)
+               if self.draw_path else ())
+        pan = (self.view.pan_x, self.view.pan_z)
+        cache = getattr(self, "_lay_static", None)
+        busy = any(pygame.mouse.get_pressed())
+        if cache and cache[0] == sig and (cache[1] == pan or busy):
+            if cache[1] == pan:
+                return cache[2]
+            # panning: slide the old picture now, redraw it sharp when the mouse is released
+            dx = (cache[1][0] - pan[0]) * self.view.scale
+            dz = (pan[1] - cache[1][1]) * self.view.scale * zx
+            tmp = pygame.Surface(canv.size).convert()
+            tmp.fill(C["cv_bg"])
+            tmp.blit(cache[2], (round(dx), round(dz)))
+            return tmp
+
+        def paint(cv):
+            self._paint_grid(cv, zx)
+            k = self.ss
+            thick = max(3.0, min(7.0, self.view.scale / k * 0.12 + 2)) * k
+            for pi, st in enumerate(self.d.profiles):
+                if pi in sel_set or len(st) < 2:
+                    continue
+                aa_polyline(self.screen, KIND_COLORS[self.strip_kind(st)], [self.view.w2s(cv, q.x, q.z) for q in st], thick)
+            if self.draw_path:
+                for i, p in enumerate(self.d.paths):
+                    if i not in sel_paths:
+                        self._paint_path(cv, p, False)
+        surf = self._render_ss(canv, False, paint)
+        self._lay_static = (sig, pan, surf)
+        return surf
+
+    def _selection_layer(self, canv, zx, sel_set, sel_paths):
+        """Selected profiles / nodes / paths in their own transparent layer. Its key is their shape RELATIVE
+        to an anchor, so moving the selection (G, mouse, arrows, 3D) only slides the cached picture."""
+        if not sel_set and not sel_paths:
+            return None
+        anchor = None
+        for pi in sorted(sel_set):
+            if self.d.profiles[pi]:
+                q = self.d.profiles[pi][0]
+                anchor = (q.x, q.z)
+                break
+        if anchor is None:
+            p = self.d.paths[min(sel_paths)]
+            anchor = (p.lateral, p.height)
+        ax, az = anchor
+        sel_nodes = frozenset(self.sel_multi)
+        kx = self.view.scale * 2.0  # compare in half-pixels: snapping drift below that does not repaint
+        kz = kx * zx
+        sig = (self._view_key(canv, zx), sel_nodes, self.sel_profile,
+               tuple((pi, tuple((round((q.x - ax) * kx), round((q.z - az) * kz)) for q in self.d.profiles[pi]), self.d.profiles[pi][0].material_id if self.d.profiles[pi] else -1)
+                     for pi in sorted(sel_set)),
+               tuple((i, round((self.d.paths[i].lateral - ax) * kx), round((self.d.paths[i].height - az) * kz), self.d.paths[i].width, self.d.paths[i].typ,
+                      self.d.paths[i].direction) for i in sorted(sel_paths)))
+        apx = self.view.w2s(canv, ax, az)
+        cache = getattr(self, "_lay_sel", None)
+        moving = self.grab or self.drag3d or self.drag_mouse or self.nudge_active
+        if cache and moving and cache[0][:3] == sig[:3] and len(cache[0][3]) == len(sig[3]) and len(cache[0][4]) == len(sig[4]):
+            # moving the same selection: slide the cached picture; repainted sharp on release
+            _s, apx0, surf = cache
+            return surf, (apx[0] - apx0[0], apx[1] - apx0[1])
+        if cache and cache[0] == sig:
+            _s, apx0, surf = cache
+            return surf, (apx[0] - apx0[0], apx[1] - apx0[1])
+
+        def paint(cv):
+            k = self.ss
+            thick = max(3.0, min(7.0, self.view.scale / k * 0.12 + 2)) * k
+            for pi in sorted(sel_set):
+                st = self.d.profiles[pi]
+                pts = [self.view.w2s(cv, q.x, q.z) for q in st]
+                if len(pts) >= 2:
+                    aa_polyline(self.screen, C["sel"], pts, thick + 6 * k)
+                    aa_polyline(self.screen, KIND_COLORS[self.strip_kind(st)], pts, thick)
+            for pi in sorted(sel_set):
+                for i, q in enumerate(self.d.profiles[pi]):
+                    pt = self.view.w2s(cv, q.x, q.z)
+                    if (pi, i) in sel_nodes:
+                        aa_disc(self.screen, C["cv_ink"], pt, 6 * k)
+                        aa_disc(self.screen, (34, 197, 94), pt, 4.5 * k)
+                    else:
+                        aa_disc(self.screen, C["cv_node"], pt, 3 * k)
+            for i in sorted(sel_paths):
+                self._paint_path(cv, self.d.paths[i], True)
+        surf = self._render_ss(canv, True, paint)
+        cv_anchor = self.view.w2s(canv, ax, az)
+        self._lay_sel = (sig, cv_anchor, surf)
+        return surf, (0, 0)
+
+    def _paint_grid(self, cv, zx) -> None:
+        k = self.ss
+        gm = self.grid_m()
+        while gm * self.view.scale < 14 * k:
+            gm *= 10 if gm * self.view.scale * 5 < 14 * k else 5
+        wx0, wz0 = self.view.s2w(cv, cv.left, cv.bottom)
+        wx1, wz1 = self.view.s2w(cv, cv.right, cv.top)
+        major = gm * 5
+        ix = math.floor(wx0 / gm)
+        while ix * gm <= wx1:
+            sx, _ = self.view.w2s(cv, ix * gm, 0)
+            is_major = abs((ix * gm) / major - round((ix * gm) / major)) < 1e-6
+            pygame.draw.line(self.screen, C["cv_grid2"] if is_major else C["cv_grid"], (sx, cv.top), (sx, cv.bottom), k if is_major else 1)
+            ix += 1
+        gz = gm
+        while gz * self.view.scale * zx < 14 * k:
+            gz *= 5
+        iz = math.floor(wz0 / gz)
+        while iz * gz <= wz1:
+            _, sy = self.view.w2s(cv, 0, iz * gz)
+            pygame.draw.line(self.screen, C["cv_grid"], (cv.left, sy), (cv.right, sy), 1)
+            iz += 1
+        ax, _ay = self.view.w2s(cv, 0, 0)
+        pygame.draw.line(self.screen, C["cv_axis"], (ax, cv.top), (ax, cv.bottom), k)
+
+    def _paint_path(self, cv, p, sel: bool) -> None:
+        k = self.ss
+        col = PATH_TYP_COLORS.get(p.typ, C["cv_muted"])
+        c = self.path_symbol_pos(cv, p)
+        r = max(3, min(7, int(p.width * self.view.scale / k * 0.22))) * k
+        if sel:
+            a = self.view.w2s(cv, p.lateral - p.width * 0.5, p.height)
+            b = self.view.w2s(cv, p.lateral + p.width * 0.5, p.height)
+            yb = c[1] + 9 * k
+            aa_line(self.screen, col, (a[0], yb), (b[0], yb), 2.2 * k)
+            for q in (a[0], b[0]):
+                aa_line(self.screen, col, (q, yb - 4 * k), (q, yb + 4 * k), 2 * k)
+                aa_disc(self.screen, col, (q, yb), 5 * k)
+                aa_disc(self.screen, C["cv_bg"], (q, yb), 2.5 * k)
+            aa_ring(self.screen, C["sel"], c, (r + 6 * k) if p.direction != 2 else (2 * r + 7 * k), 2 * k)
+        self.draw_path_symbol(c, p.direction, col, r=r)
 
     def height_profiles(self) -> list[int]:
         """Profiles that get height guides: the selected ones (a few), else the one under a selected node."""
@@ -2514,91 +2778,6 @@ class App:
             pygame.draw.rect(self.screen, bg, r, border_radius=4)
             pygame.draw.rect(self.screen, mix(col, C["cv_bg"], 0.5), r, 1, border_radius=4)
             self.screen.blit(t, (r.x + 5, r.y + 1))
-
-    def _draw_2d_geom(self, cv, zx, hover_pt, hover_prof, hover_path, ghost) -> None:
-        k = self.ss
-        self.screen.fill(C["cv_bg"])
-        gm = self.grid_m()
-        while gm * self.view.scale < 14 * k:
-            gm *= 10 if gm * self.view.scale * 5 < 14 * k else 5
-        wx0, wz0 = self.view.s2w(cv, cv.left, cv.bottom)
-        wx1, wz1 = self.view.s2w(cv, cv.right, cv.top)
-        major = gm * 5
-        ix = math.floor(wx0 / gm)
-        while ix * gm <= wx1:
-            sx, _ = self.view.w2s(cv, ix * gm, 0)
-            is_major = abs((ix * gm) / major - round((ix * gm) / major)) < 1e-6
-            pygame.draw.line(self.screen, C["cv_grid2"] if is_major else C["cv_grid"], (sx, cv.top), (sx, cv.bottom), k if is_major else 1)
-            ix += 1
-        gz = gm
-        while gz * self.view.scale * zx < 14 * k:
-            gz *= 5
-        iz = math.floor(wz0 / gz)
-        while iz * gz <= wz1:
-            _, sy = self.view.w2s(cv, 0, iz * gz)
-            pygame.draw.line(self.screen, C["cv_grid"], (cv.left, sy), (cv.right, sy), 1)
-            iz += 1
-        ax, _ay = self.view.w2s(cv, 0, 0)
-        pygame.draw.line(self.screen, C["cv_axis"], (ax, cv.top), (ax, cv.bottom), k)
-        self._draw_height_guides(cv)
-        thick = max(3.0, min(7.0, self.view.scale / k * 0.12 + 2)) * k
-        for pi, strip in enumerate(self.d.profiles):
-            pts = [self.view.w2s(cv, p.x, p.z) for p in strip]
-            if len(pts) < 2:
-                continue
-            kind = self.strip_kind(strip)
-            sel = pi in self.sel_profiles or pi == self.sel_profile and bool(self.sel_pts)
-            if sel:
-                aa_polyline(self.screen, C["sel"], pts, thick + 6 * k)
-            elif pi == hover_prof:
-                aa_polyline(self.screen, C["cv_hover"], pts, thick + 6 * k)
-            aa_polyline(self.screen, KIND_COLORS[kind], pts, thick)
-        # nodes: only where they matter (selected / hovered profile), so big streets stay clean
-        show = set(self.sel_profiles) | {pi for pi, _ in self.sel_multi}
-        if hover_prof is not None:
-            show.add(hover_prof)
-        if hover_pt is not None:
-            show.add(hover_pt[0])
-        for pi in show:
-            if not (0 <= pi < len(self.d.profiles)):
-                continue
-            for i, p in enumerate(self.d.profiles[pi]):
-                pt = self.view.w2s(cv, p.x, p.z)
-                if not cv.collidepoint(pt):
-                    continue
-                if (pi, i) in self.sel_multi:
-                    aa_disc(self.screen, C["cv_ink"], pt, 6 * k)
-                    aa_disc(self.screen, (34, 197, 94), pt, 4.5 * k)
-                elif hover_pt == (pi, i):
-                    aa_disc(self.screen, C["cv_ink"], pt, 6 * k)
-                    aa_disc(self.screen, (250, 204, 21), pt, 4.5 * k)
-                else:
-                    aa_disc(self.screen, C["cv_node"], pt, 3 * k)
-        for strip in ghost:
-            pts = [self.view.w2s(cv, p.x, p.z) for p in strip]
-            if len(pts) >= 2:
-                aa_polyline(self.screen, (250, 204, 21), pts, 4 * k)
-        if self.pencil_drag:
-            aa_line(self.screen, (234, 88, 12), self.view.w2s(cv, self.px0, self.pz0), self.view.w2s(cv, self.px1, self.pz1), 3 * k)
-        if self.draw_path:
-            for i, p in enumerate(self.d.paths):
-                col = PATH_TYP_COLORS.get(p.typ, C["cv_muted"])
-                sel = i in self.sel_paths
-                c = self.path_symbol_pos(cv, p)
-                r = max(3, min(7, int(p.width * self.view.scale / k * 0.22))) * k
-                if sel or i == hover_path:
-                    a = self.view.w2s(cv, p.lateral - p.width * 0.5, p.height)
-                    b = self.view.w2s(cv, p.lateral + p.width * 0.5, p.height)
-                    yb = c[1] + 9 * k
-                    aa_line(self.screen, col, (a[0], yb), (b[0], yb), 2.2 * k)
-                    for q in (a[0], b[0]):
-                        aa_line(self.screen, col, (q, yb - 4 * k), (q, yb + 4 * k), 2 * k)
-                        if sel:
-                            aa_disc(self.screen, col, (q, yb), 5 * k)
-                            aa_disc(self.screen, C["cv_bg"], (q, yb), 2.5 * k)
-                if sel:
-                    aa_ring(self.screen, C["sel"], c, (r + 6 * k) if p.direction != 2 else (2 * r + 7 * k), 2 * k)
-                self.draw_path_symbol(c, p.direction, col, r=r)
 
     def _draw_2d_overlay(self, canv, zx, over) -> None:
         # header: title + compact legend (only what this street uses)
@@ -2896,6 +3075,8 @@ class App:
         mx, my = self.last_mouse
         n_nodes = sum(len(st) for st in self.d.profiles)
         busy = n_nodes + len(self.d.paths) > 30
+        crowd = len(self.sel_multi) + len(self.sel_paths) > 60  # moving a big selection: light handles
+        sel_nodes = set(self.sel_multi)
 
         def near(q):
             return abs(q[0] - mx) < 80 and abs(q[1] - my) < 80
@@ -2908,41 +3089,45 @@ class App:
                 c0 = pr(p.lateral, 0.0, z)
                 c1 = pr(p.lateral, self.prev_len, z)
                 if c0 and c1:
-                    if sel:
+                    if sel and not crowd:
                         aa_line(self.screen, col, c0, c1, 2.5)
-                    elif not busy or near(c0):
+                    elif sel or not busy or near(c0):
                         pygame.draw.aaline(self.screen, col, c0, c1)
-                    if sel or not busy:
+                    if (sel and not crowd) or not busy:
                         if p.direction in (0, 2):
                             self._arrow(pr(p.lateral, self.prev_len * 0.55, z), pr(p.lateral, self.prev_len * 0.7, z), col)
                         if p.direction in (1, 2):
                             self._arrow(pr(p.lateral, self.prev_len * 0.45, z), pr(p.lateral, self.prev_len * 0.3, z), col)
-                if sel:
+                if sel and not crowd:
                     a = pr(p.lateral - p.width * 0.5, 0.0, z)
                     b = pr(p.lateral + p.width * 0.5, 0.0, z)
                     if a and b:
                         aa_line(self.screen, col, a, b, 3)
                 if c0:
-                    if sel or not busy or near(c0):
+                    if (sel and not crowd) or not busy or near(c0):
                         aa_disc(self.screen, (6, 95, 70), c0, 7)
                         aa_disc(self.screen, col, c0, 5)
                     else:
                         aa_disc(self.screen, col, c0, 2.5)
                     self.handles3d.append((c0[0], c0[1], "path", i, 0))
-        drawn: list[tuple[float, float]] = []
+        drawn: set = set()
         for pi, strip in enumerate(self.d.profiles):
             for i, pt in enumerate(strip):
                 q = pr(pt.x, 0.0, pt.z)
                 if not q:
                     continue
-                selected = (pi, i) in self.sel_multi or (pi == self.sel_profile and i in self.sel_pts)
-                if not selected and any(abs(q[0] - a) < 9 and abs(q[1] - b) < 9 for a, b in drawn):
+                selected = (pi, i) in sel_nodes or (pi == self.sel_profile and i in self.sel_pts)
+                cell = (int(q[0] // 9), int(q[1] // 9))
+                if (not selected or crowd) and cell in drawn:
                     continue  # joined / too close: one handle is enough (zoom in for the rest)
-                drawn.append(q)
+                drawn.add(cell)
                 self.handles3d.append((q[0], q[1], "node", pi, i))
                 if busy and not selected and pi not in self.sel_profiles and not near(q):
                     continue  # big streets: handles appear near the mouse
                 col = (34, 197, 94) if selected else ((239, 68, 68) if pi == self.sel_profile else (226, 232, 240))
+                if crowd and not near(q):
+                    aa_disc(self.screen, col, q, 3)
+                    continue
                 aa_disc(self.screen, (12, 14, 18), q, 6)
                 aa_disc(self.screen, col, q, 4.5)
         self.screen.set_clip(old)
@@ -3187,7 +3372,8 @@ class App:
         """(title, [(label, value, key or '', tip)]) for the properties panel."""
         paths = [i for i in sorted(self.sel_paths) if 0 <= i < len(self.d.paths)]
         profs = self.sel_profile_set()
-        whole = [pi for pi in profs if all((pi, k) in self.sel_multi for k in range(len(self.d.profiles[pi])))]
+        _sn = set(self.sel_multi)
+        whole = [pi for pi in profs if all((pi, k) in _sn for k in range(len(self.d.profiles[pi])))]
         f = []
         if len(self.sel_multi) == 1 and not paths:
             pi, i = self.sel_multi[0]
@@ -3844,6 +4030,7 @@ class App:
         running = True
         drops: list[Path] = []
         for e in pygame.event.get():
+            self._need_draw = True
             if e.type == pygame.QUIT:
                 if self.request_quit():
                     running = False
@@ -3967,8 +4154,18 @@ class App:
             for p in imgs:
                 self.add_texture_file(p)
         self.tick_nudge_hold()
-        self.draw()
-        pygame.display.flip()
+        if self.poll_textures():
+            self._need_draw = True
+        now = pygame.time.get_ticks()
+        anim = (self.toast_msg and now < self.toast_until + 100) or (self.hover_tip and now - self.hover_since < TIP_DELAY_MS + 200) \
+            or self.dirty3d or self.gl_state == "pending" or bool(getattr(self, "_tex_futs", None)) or self.nudge_active \
+            or (self.gl is not None and getattr(self.gl, "pending_upload", False))
+        # idle with nothing changing: no redraw (0% GPU); still refresh 4x per second as a safety net
+        if self._need_draw or anim or not getattr(self, "lazy_redraw", True) or now - getattr(self, "_last_draw", 0) > 250:
+            self.draw()
+            pygame.display.flip()
+            self._need_draw = False
+            self._last_draw = now
         self.flush_sound()
         if self.gl_state == "pending":
             self.gl = try_create()

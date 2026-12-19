@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import struct
+import time
 import sys
 
 from mesh import SplineMesh
@@ -18,12 +19,14 @@ VS = """
 in vec3 in_pos;
 in vec2 in_uv;
 uniform mat4 mvp;
+uniform vec2 u_off;
 out vec2 v_uv;
 out vec3 v_pos;
 void main() {
+    vec3 p = in_pos + vec3(u_off.x, 0.0, u_off.y);
     v_uv = in_uv;
-    v_pos = in_pos;
-    gl_Position = mvp * vec4(in_pos, 1.0);
+    v_pos = p;
+    gl_Position = mvp * vec4(p, 1.0);
 }
 """
 
@@ -275,6 +278,63 @@ class GlPreview:
                 f"x={min(xs):.2f}..{max(xs):.2f} y={min(ys):.2f}..{max(ys):.2f} z={min(zs):.2f}..{max(zs):.2f}"
             )
 
+    def drop_textures(self) -> None:
+        for t in self.tex_objs.values():
+            t.release()
+        self.tex_objs.clear()
+
+    def _texture_for(self, name: str, texels: dict):
+        if name and name in texels:
+            if name not in self.tex_objs:
+                if self._uploaded and time.perf_counter() > self._upload_until:
+                    self.pending_upload = True  # frame budget used: the next frame uploads the rest
+                    return self.white, 0
+                self._uploaded += 1
+                tw, th, px = texels[name]
+                self.tex_objs[name] = self._tex(px, tw, th)
+            return self.tex_objs[name], 1
+        return self.white, 0
+
+    def sync_profiles(self, items, texels: dict) -> int:
+        """items: [(key, (off_x, off_z), texture, alpha, builder)]. GPU buffers are cached by shape key:
+        only new shapes are built and uploaded; moved profiles just get a new offset. Returns #built."""
+        cache = getattr(self, "shape_cache", None)
+        if cache is None:
+            cache = self.shape_cache = {}
+        for vao, vbo, ibo, *_r in self.vaos:  # legacy meshes from set_meshes
+            vao.release()
+            vbo.release()
+            ibo.release()
+        self.vaos.clear()
+        built = 0
+        self._uploaded = 0
+        self._upload_until = time.perf_counter() + 0.006
+        self.pending_upload = False
+        draw = []
+        used = set()
+        for key, off, texname, alpha, builder in items:
+            if key not in cache:
+                raw, idx, n = builder()
+                if not n:
+                    continue
+                vbo = self.ctx.buffer(raw)
+                ibo = self.ctx.buffer(idx)
+                vao = self.ctx.vertex_array(self.prog, [(vbo, "3f 2f", "in_pos", "in_uv")], ibo)
+                cache[key] = (vao, vbo, ibo)
+                built += 1
+            used.add(key)
+            tex, has = self._texture_for(texname, texels)
+            draw.append((cache[key][0], tex, has, int(alpha), off))
+        for key in [k for k in cache if k not in used]:
+            if len(cache) - len(used) <= 256:  # keep some recent shapes (undo / moving back)
+                break
+            vao, vbo, ibo = cache.pop(key)
+            vao.release()
+            vbo.release()
+            ibo.release()
+        self.draw_list = draw
+        return built
+
     def render(self, cam: LunaCam) -> bytes:
         w, h = self.size
         self.resize(w, h)
@@ -286,27 +346,32 @@ class GlPreview:
         self.ctx.cull_face = "front"
         self.ctx.clear(*getattr(self, "clear_color", (0.08, 0.09, 0.12)), 1.0)
         self.prog["mvp"].write(cam.mvp(w / max(h, 1)))
-        opaque = [it for it in self.vaos if it[-1] != 2]
-        blend = [it for it in self.vaos if it[-1] == 2]
+        items = [(vao, tex, has, alpha, (0.0, 0.0)) for vao, _v, _i, tex, has, _n, alpha in self.vaos]
+        items += getattr(self, "draw_list", [])
+        opaque = [it for it in items if it[3] != 2]
+        blend = [it for it in items if it[3] == 2]
         self.ctx.disable(self.mgl.BLEND)
         self.ctx.depth_mask = True
-        for item in opaque:
-            vao, _v, _i, tex, has, _n, alpha = item
-            tex.use(0)
-            self.prog["u_tex"] = 0
-            self.prog["u_has_tex"] = has
-            self.prog["u_alpha"] = alpha
+        self.prog["u_tex"] = 0
+        u_has, u_alpha, u_off = self.prog["u_has_tex"], self.prog["u_alpha"], self.prog["u_off"]
+        last = None
+        for vao, tex, has, alpha, off in opaque:
+            if last is not tex:
+                tex.use(0)
+                u_has.value = has
+                last = tex
+            u_alpha.value = alpha
+            u_off.value = off
             vao.render()
         if blend:
             self.ctx.enable(self.mgl.BLEND)
             self.ctx.blend_func = (self.mgl.SRC_ALPHA, self.mgl.ONE_MINUS_SRC_ALPHA)
             self.ctx.depth_mask = False
-            for item in blend:
-                vao, _v, _i, tex, has, _n, alpha = item
+            for vao, tex, has, alpha, off in blend:
                 tex.use(0)
-                self.prog["u_tex"] = 0
                 self.prog["u_has_tex"] = has
                 self.prog["u_alpha"] = alpha
+                self.prog["u_off"] = off
                 vao.render()
             self.ctx.depth_mask = True
             self.ctx.disable(self.mgl.BLEND)

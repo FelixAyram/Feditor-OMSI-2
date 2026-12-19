@@ -163,3 +163,32 @@ def build_meshes(d: SplineDefinition, length: float = PREVIEW_LEN) -> list[Splin
         if mesh.vertices and mesh.indices:
             out.append(mesh)
     return out
+
+
+def preview_segments(length: float = PREVIEW_LEN) -> int:
+    return max(omis_teile(Inst(length=length)), 8)
+
+
+def build_strip_local(strip, length: float = PREVIEW_LEN) -> tuple[bytes, bytes, int]:
+    """Fast path for the straight preview: one profile's mesh in coordinates relative to its first node
+    (x - x0, along, z - z0) as packed float32 x,y,z,u,v + uint32 indices. Moving the profile only changes
+    the offset given to the shader, so dragging never rebuilds it."""
+    from array import array
+    segs = preview_segments(length)
+    x0, z0 = strip[0].x, strip[0].z
+    n_pt = len(strip)
+    vb = array("f")
+    for s in range(segs + 1):
+        along = (s / segs) * length
+        for pp in strip:
+            tiling = pp.y_tiling if pp.y_tiling != 0.0 else 1.0
+            vb.extend((pp.x - x0, along, pp.z - z0, pp.uv_x, along * tiling))
+    ib = array("I")
+    for s in range(segs):
+        for p in range(n_pt - 1):
+            i0 = s * n_pt + p
+            i1 = i0 + 1
+            i2 = i0 + n_pt
+            i3 = i2 + 1
+            ib.extend((i0, i3, i2, i1, i3, i0))
+    return vb.tobytes(), ib.tobytes(), len(ib)
