@@ -205,7 +205,12 @@ class GlPreview:
 
     def _tex(self, rgba: bytes, w: int, h: int):
         t = self.ctx.texture((w, h), 4, rgba)
-        t.filter = (self.mgl.LINEAR, self.mgl.LINEAR)
+        try:  # mipmaps + anisotropy: no shimmering stripes when the street is seen from far / at an angle
+            t.build_mipmaps()
+            t.filter = (self.mgl.LINEAR_MIPMAP_LINEAR, self.mgl.LINEAR)
+            t.anisotropy = 8.0
+        except Exception:
+            t.filter = (self.mgl.LINEAR, self.mgl.LINEAR)
         t.repeat_x = True
         t.repeat_y = True
         return t
@@ -217,10 +222,24 @@ class GlPreview:
         self.size = (w, h)
         if self.fbo:
             self.fbo.release()
+        if getattr(self, "msfbo", None):
+            self.msfbo.release()
+            self.msfbo = None
         self.fbo = self.ctx.framebuffer(
             color_attachments=[self.ctx.texture((w, h), 4)],
             depth_attachment=self.ctx.depth_texture((w, h)),
         )
+        samples = min(8, int(self.ctx.info.get("GL_MAX_SAMPLES", 0) or 0))
+        if samples >= 2:  # multisampled target, resolved into self.fbo before reading
+            try:
+                self.msfbo = self.ctx.framebuffer(
+                    color_attachments=[self.ctx.renderbuffer((w, h), 4, samples=samples)],
+                    depth_attachment=self.ctx.depth_renderbuffer((w, h), samples=samples),
+                )
+                self.samples = samples
+            except Exception as e:
+                dbg("sin MSAA:", e)
+                self.msfbo = None
         dbg(f"fbo resize {w}x{h}")
 
     def set_meshes(self, meshes: list[SplineMesh], texels: dict[str, tuple[int, int, bytes]]) -> None:
@@ -259,7 +278,8 @@ class GlPreview:
     def render(self, cam: LunaCam) -> bytes:
         w, h = self.size
         self.resize(w, h)
-        self.fbo.use()
+        target = getattr(self, "msfbo", None) or self.fbo
+        target.use()
         self.ctx.viewport = (0, 0, w, h)
         self.ctx.front_face = "ccw" if cam.mirror_x else "cw"
         self.ctx.enable(self.mgl.CULL_FACE)
@@ -290,6 +310,8 @@ class GlPreview:
                 vao.render()
             self.ctx.depth_mask = True
             self.ctx.disable(self.mgl.BLEND)
+        if target is not self.fbo:
+            self.ctx.copy_framebuffer(self.fbo, target)
         rgb = self.fbo.read(components=3, alignment=1)
         if self._dbg_n < 4 and rgb:
             n = max(len(rgb) // 3, 1)

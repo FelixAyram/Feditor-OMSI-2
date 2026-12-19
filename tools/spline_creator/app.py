@@ -83,7 +83,7 @@ THEMES = {
         cv_bg=(27, 30, 37), cv_grid=(34, 38, 46), cv_grid2=(42, 47, 57), cv_axis=(78, 86, 100), cv_text=(214, 220, 230),
         cv_text2=(160, 168, 182), cv_muted=(112, 120, 135), cv_node=(170, 180, 196), cv_ink=(12, 14, 18), cv_hover=(62, 70, 86),
         bg3d=(21, 23, 30), green=(34, 140, 80), red=(190, 60, 60), yellow=(176, 122, 30), purple=(112, 64, 200), blue=(37, 99, 200),
-        calzada=(118, 128, 146),
+        calzada=(118, 128, 146), measure=(132, 168, 186),
     ),
     "claro": dict(
         bg=(232, 236, 241), panel=(222, 227, 234), deep=(250, 251, 253), line=(196, 203, 213), btn=(206, 213, 223), btn_hi=(186, 196, 210),
@@ -93,7 +93,7 @@ THEMES = {
         cv_bg=(255, 255, 255), cv_grid=(241, 243, 246), cv_grid2=(226, 230, 236), cv_axis=(165, 172, 184), cv_text=(45, 55, 72),
         cv_text2=(71, 85, 105), cv_muted=(125, 135, 150), cv_node=(71, 85, 105), cv_ink=(255, 255, 255), cv_hover=(215, 223, 234),
         bg3d=(150, 160, 174), green=(22, 150, 74), red=(214, 48, 48), yellow=(202, 138, 4), purple=(124, 58, 237), blue=(37, 99, 235),
-        calzada=(84, 96, 116),
+        calzada=(84, 96, 116), measure=(78, 112, 136),
     ),
     "café": dict(
         bg=(33, 29, 25), panel=(26, 23, 20), deep=(20, 17, 15), line=(62, 54, 46), btn=(42, 37, 32), btn_hi=(56, 48, 41),
@@ -103,7 +103,7 @@ THEMES = {
         cv_bg=(29, 26, 23), cv_grid=(37, 33, 29), cv_grid2=(47, 42, 37), cv_axis=(104, 92, 80), cv_text=(237, 228, 216),
         cv_text2=(196, 184, 170), cv_muted=(146, 133, 119), cv_node=(205, 190, 172), cv_ink=(14, 12, 10), cv_hover=(70, 60, 50),
         bg3d=(28, 25, 22), green=(104, 136, 84), red=(176, 88, 80), yellow=(196, 148, 63), purple=(132, 104, 156), blue=(86, 124, 146),
-        calzada=(132, 126, 120),
+        calzada=(132, 126, 120), measure=(186, 168, 136),
     ),
 }
 THEME_NAMES = {"oscuro": "Oscuro", "claro": "Claro (blanco)", "café": "Café (como el editor)"}
@@ -131,13 +131,22 @@ def mix(a, b, t: float) -> tuple:
 
 
 # ---------- antialiased drawing ----------
+def _far(surf, x, y, m) -> bool:
+    w, h = surf.get_size()
+    return x < -m or y < -m or x > w + m or y > h + m
+
+
 def aa_disc(surf, col, c, r) -> None:
+    if _far(surf, c[0], c[1], r + 2):
+        return  # gfxdraw takes 16-bit coordinates: skip what is off screen
     x, y, r = int(round(c[0])), int(round(c[1])), max(1, int(round(r)))
     gfxdraw.aacircle(surf, x, y, r, col)
     gfxdraw.filled_circle(surf, x, y, r, col)
 
 
 def aa_ring(surf, col, c, r, width=2) -> None:
+    if _far(surf, c[0], c[1], r + 2):
+        return
     x, y = int(round(c[0])), int(round(c[1]))
     for k in range(max(1, width)):
         if r - k > 0:
@@ -145,6 +154,14 @@ def aa_ring(surf, col, c, r, width=2) -> None:
 
 
 def aa_line(surf, col, a, b, w=1.0) -> None:
+    if _far(surf, a[0], a[1], w + 2) or _far(surf, b[0], b[1], w + 2):
+        sw, sh = surf.get_size()
+        m = int(w) + 4
+        clip = pygame.Rect(-m, -m, sw + 2 * m, sh + 2 * m).clipline(
+            (max(-1e7, min(1e7, a[0])), max(-1e7, min(1e7, a[1]))), (max(-1e7, min(1e7, b[0])), max(-1e7, min(1e7, b[1]))))
+        if not clip:
+            return
+        a, b = clip
     if w <= 1.5:
         pygame.draw.aaline(surf, col, a, b)
         return
@@ -158,6 +175,22 @@ def aa_line(surf, col, a, b, w=1.0) -> None:
     ip = [(int(round(x)), int(round(y))) for x, y in pts]
     gfxdraw.aapolygon(surf, ip, col)
     gfxdraw.filled_polygon(surf, ip, col)
+
+
+def dashed_line(surf, col, a, b, dash=6.0, gap=4.0, w=1.0) -> None:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    ln = math.hypot(dx, dy)
+    if ln < 1:
+        return
+    ux, uy = dx / ln, dy / ln
+    t = 0.0
+    while t < ln:
+        e = min(ln, t + dash)
+        aa_line(surf, col, (a[0] + ux * t, a[1] + uy * t), (a[0] + ux * e, a[1] + uy * e), w)
+        t = e + gap
+
+
+SS_2D = 2  # 2D view supersampling factor
 
 
 def aa_polyline(surf, col, pts, w=1.0) -> None:
@@ -575,6 +608,7 @@ class App:
         self.toast_until = 0
         self.show_help = False
         self.show_sli = False
+        self.ss = 1
         self.zx_auto = False
         self.prev_len = PREVIEW_LEN
         self.handles3d: list[tuple[float, float, str, int, int]] = []  # (sx, sy, kind, a, b) in preview px
@@ -2005,7 +2039,7 @@ class App:
             if not (0 <= i < len(self.d.paths)):
                 continue
             p = self.d.paths[i]
-            yb = self.path_symbol_pos(canv, p)[1] + 9
+            yb = self.path_symbol_pos(canv, p)[1] + 9 * self.ss
             for side in (-1, 1):
                 sx, _ = self.view.w2s(canv, p.lateral + side * p.width * 0.5, p.height)
                 d = math.hypot(sx - mx, yb - my)
@@ -2356,10 +2390,10 @@ class App:
         def one(cx, kind):
             p = (cx, c[1])
             aa_disc(self.screen, bg, p, r)
-            aa_ring(self.screen, col, p, r, 2 if r >= 5 else 1)
+            aa_ring(self.screen, col, p, r, max(1, int(r / 3.2)))
             if kind == "x":
                 k = r * 0.5
-                w = 1.8 if r >= 5 else 1.0
+                w = max(1.0, r * 0.26)
                 aa_line(self.screen, col, (cx - k, c[1] - k), (cx + k, c[1] + k), w)
                 aa_line(self.screen, col, (cx - k, c[1] + k), (cx + k, c[1] - k), w)
             else:
@@ -2373,50 +2407,153 @@ class App:
             one(c[0] + r + 1, "o")
 
     def draw_2d(self, canv) -> None:
-        pygame.draw.rect(self.screen, C["cv_bg"], canv, border_radius=6)
-        self.screen.set_clip(canv)
         self.auto_zx()
         zx = self.view.zx
-        gm = self.grid_m()
-        while gm * self.view.scale < 14:
-            gm *= 10 if gm * self.view.scale * 5 < 14 else 5
-        wx0, wz0 = self.view.s2w(canv, canv.left, canv.bottom)
-        wx1, wz1 = self.view.s2w(canv, canv.right, canv.top)
-        major = gm * 5
-        ix = math.floor(wx0 / gm)
-        while ix * gm <= wx1:
-            sx, _ = self.view.w2s(canv, ix * gm, 0)
-            is_major = abs((ix * gm) / major - round((ix * gm) / major)) < 1e-6
-            pygame.draw.line(self.screen, C["cv_grid2"] if is_major else C["cv_grid"], (sx, canv.top), (sx, canv.bottom))
-            ix += 1
-        gz = gm
-        while gz * self.view.scale * zx < 14:
-            gz *= 5
-        iz = math.floor(wz0 / gz)
-        while iz * gz <= wz1:
-            _, sy = self.view.w2s(canv, 0, iz * gz)
-            pygame.draw.line(self.screen, C["cv_grid"], (canv.left, sy), (canv.right, sy))
-            iz += 1
-        ax, ay = self.view.w2s(canv, 0, 0)
-        pygame.draw.line(self.screen, C["cv_axis"], (ax, canv.top), (ax, canv.bottom))
-        t = self.font_s.render("eje", True, C["cv_muted"])
-        self.screen.blit(t, (ax + 4, canv.bottom - 38))
         over = canv.collidepoint(self.last_mouse)
         hover_pt = self.hit_pt(canv, *self.last_mouse) if over else None
         hover_prof = self.hit_profile(canv, *self.last_mouse) if over and hover_pt is None else None
-        thick = max(3.0, min(7.0, self.view.scale * 0.12 + 2))
+        hover_path = self.hit_path(canv, *self.last_mouse) if over and self.draw_path else None
+        ghost = []
+        if self.paste_place and self.paste_ghost:
+            mx, my = pygame.mouse.get_pos()
+            if canv.collidepoint((mx, my)):
+                ghost = self._paste_ghost_at(*self.view.s2w(canv, mx, my))
+        # geometry is drawn at 2x and scaled down (supersampling): smooth edges everywhere
+        k = SS_2D
+        size = (canv.w * k, canv.h * k)
+        if getattr(self, "_ss_surf", None) is None or self._ss_surf.get_size() != size:
+            self._ss_surf = pygame.Surface(size).convert()
+        screen, scale = self.screen, self.view.scale
+        self.screen, self.view.scale, self.ss = self._ss_surf, scale * k, k
+        try:
+            self._draw_2d_geom(self._ss_surf.get_rect(), zx, hover_pt, hover_prof, hover_path, ghost)
+        finally:
+            self.screen, self.view.scale, self.ss = screen, scale, 1
+        self.screen.blit(pygame.transform.smoothscale(self._ss_surf, canv.size), canv)
+        self.screen.set_clip(canv)
+        ax, _ay = self.view.w2s(canv, 0, 0)
+        self.screen.blit(self.font_s.render("eje", True, C["cv_muted"]), (ax + 4, canv.bottom - 38))
+        self.draw_height_labels(canv)
+        if self.marquee_drag:
+            r = pygame.Rect(min(self.mx0, self.mx1), min(self.my0, self.my1), abs(self.mx1 - self.mx0), abs(self.my1 - self.my0))
+            box = pygame.Surface((max(1, r.w), max(1, r.h)), pygame.SRCALPHA)
+            box.fill((*C["sel"], 40))
+            self.screen.blit(box, r.topleft)
+            pygame.draw.rect(self.screen, C["sel"], r, 1)
+        self._draw_2d_overlay(canv, zx, over)
+
+    def height_profiles(self) -> list[int]:
+        """Profiles that get height guides: the selected ones (a few), else the one under a selected node."""
+        ids = sorted(set(self.sel_profiles) | {pi for pi, _ in self.sel_multi})
+        return [pi for pi in ids if 0 <= pi < len(self.d.profiles)][:8]
+
+    def height_marks(self, canv):
+        """Height dimensions for the selected profile(s): [(z, sx, sy, s0y, off_px)].
+        Only where the height changes, so a long flat run gets one label; nodes stacked on a
+        vertical face (kerbs) get their dimension lines on opposite sides."""
+        pts = sorted({(round(q.x, 3), round(q.z, 3)) for pi in self.height_profiles() for q in self.d.profiles[pi]})
+        out = []
+        prev_z = None
+        k = self.ss
+        for i, (x, z) in enumerate(pts):
+            if prev_z is not None and abs(z - prev_z) < 1e-3:
+                continue
+            prev_z = z
+            sx, sy = self.view.w2s(canv, x, z)
+            _, s0y = self.view.w2s(canv, x, 0.0)
+            same_x = [j for j, (x2, _z2) in enumerate(pts) if abs(x2 - x) < 1e-3]
+            side = -1 if (len(same_x) > 1 and i == same_x[0]) or i == 0 else 1
+            out.append((z, sx, sy, s0y, side * 16 * k))
+        return out
+
+    def _draw_height_guides(self, cv) -> None:
+        """CAD-like dimension lines from Z = 0 to each height change of the selected profile(s)."""
+        marks = self.height_marks(cv)
+        if not marks:
+            return
+        k = self.ss
+        col = mix(C["measure"], C["cv_bg"], 0.15)
+        _, y0 = self.view.w2s(cv, 0, 0.0)
+        xs = [m[1] for m in marks]
+        dashed_line(self.screen, col, (min(xs) - 40 * k, y0), (max(xs) + 40 * k, y0), 7 * k, 5 * k, 1.2 * k)
+        for _z, sx, sy, s0y, off in marks:
+            if abs(sy - s0y) < 3 * k:
+                continue
+            dx = sx + off
+            dashed_line(self.screen, col, (sx, sy), (dx + (4 * k if off > 0 else -4 * k), sy), 3 * k, 3 * k, 1.1 * k)  # extension line
+            aa_line(self.screen, col, (dx, s0y), (dx, sy), 1.4 * k)
+            for yy, d in ((sy, 1 if sy < s0y else -1), (s0y, -1 if sy < s0y else 1)):
+                aa_line(self.screen, col, (dx, yy), (dx - 3.5 * k, yy + d * 7 * k), 1.4 * k)
+                aa_line(self.screen, col, (dx, yy), (dx + 3.5 * k, yy + d * 7 * k), 1.4 * k)
+
+    def draw_height_labels(self, canv) -> None:
+        """Height values in a strip BELOW the Z 0 line, away from the profiles, in the calm measure colour."""
+        marks = self.height_marks(canv)
+        if not marks:
+            return
+        col = C["measure"]
+        _, y0 = self.view.w2s(canv, 0, 0.0)
+        xs = [m[1] for m in marks]
+        z0 = self.font_s.render("Z 0", True, col)
+        self.screen.blit(z0, (max(canv.x + 4, min(xs) - 40 - z0.get_width() - 4), y0 - 8))
+        lowest = max([y0] + [max(m[2], m[3]) for m in marks])
+        base = lowest + 14
+        bg = mix(C["cv_bg"], col, 0.12)
+        placed: list[pygame.Rect] = []
+        for z, sx, sy, s0y, off in marks:
+            dx = sx + (off if abs(sy - s0y) >= 3 else 0)
+            t = self.font_s.render(f"{z:+.2f} m", True, col)
+            r = pygame.Rect(0, base, t.get_width() + 10, 17)
+            r.centerx = dx
+            while any(r.colliderect(o.inflate(6, 2)) for o in placed):
+                r.y += 19
+            if r.bottom > canv.bottom - 24:
+                continue
+            placed.append(r)
+            pygame.draw.line(self.screen, mix(col, C["cv_bg"], 0.55), (dx, y0 + 3), (dx, r.y), 1)  # thin leader
+            pygame.draw.rect(self.screen, bg, r, border_radius=4)
+            pygame.draw.rect(self.screen, mix(col, C["cv_bg"], 0.5), r, 1, border_radius=4)
+            self.screen.blit(t, (r.x + 5, r.y + 1))
+
+    def _draw_2d_geom(self, cv, zx, hover_pt, hover_prof, hover_path, ghost) -> None:
+        k = self.ss
+        self.screen.fill(C["cv_bg"])
+        gm = self.grid_m()
+        while gm * self.view.scale < 14 * k:
+            gm *= 10 if gm * self.view.scale * 5 < 14 * k else 5
+        wx0, wz0 = self.view.s2w(cv, cv.left, cv.bottom)
+        wx1, wz1 = self.view.s2w(cv, cv.right, cv.top)
+        major = gm * 5
+        ix = math.floor(wx0 / gm)
+        while ix * gm <= wx1:
+            sx, _ = self.view.w2s(cv, ix * gm, 0)
+            is_major = abs((ix * gm) / major - round((ix * gm) / major)) < 1e-6
+            pygame.draw.line(self.screen, C["cv_grid2"] if is_major else C["cv_grid"], (sx, cv.top), (sx, cv.bottom), k if is_major else 1)
+            ix += 1
+        gz = gm
+        while gz * self.view.scale * zx < 14 * k:
+            gz *= 5
+        iz = math.floor(wz0 / gz)
+        while iz * gz <= wz1:
+            _, sy = self.view.w2s(cv, 0, iz * gz)
+            pygame.draw.line(self.screen, C["cv_grid"], (cv.left, sy), (cv.right, sy), 1)
+            iz += 1
+        ax, _ay = self.view.w2s(cv, 0, 0)
+        pygame.draw.line(self.screen, C["cv_axis"], (ax, cv.top), (ax, cv.bottom), k)
+        self._draw_height_guides(cv)
+        thick = max(3.0, min(7.0, self.view.scale / k * 0.12 + 2)) * k
         for pi, strip in enumerate(self.d.profiles):
-            pts = [self.view.w2s(canv, p.x, p.z) for p in strip]
+            pts = [self.view.w2s(cv, p.x, p.z) for p in strip]
             if len(pts) < 2:
                 continue
             kind = self.strip_kind(strip)
             sel = pi in self.sel_profiles or pi == self.sel_profile and bool(self.sel_pts)
             if sel:
-                aa_polyline(self.screen, C["sel"], pts, thick + 6)
+                aa_polyline(self.screen, C["sel"], pts, thick + 6 * k)
             elif pi == hover_prof:
-                aa_polyline(self.screen, C["cv_hover"], pts, thick + 6)
+                aa_polyline(self.screen, C["cv_hover"], pts, thick + 6 * k)
             aa_polyline(self.screen, KIND_COLORS[kind], pts, thick)
-        # nodes: only where they matter (selected / active / hovered profile), so big streets stay clean
+        # nodes: only where they matter (selected / hovered profile), so big streets stay clean
         show = set(self.sel_profiles) | {pi for pi, _ in self.sel_multi}
         if hover_prof is not None:
             show.add(hover_prof)
@@ -2426,53 +2563,44 @@ class App:
             if not (0 <= pi < len(self.d.profiles)):
                 continue
             for i, p in enumerate(self.d.profiles[pi]):
-                pt = self.view.w2s(canv, p.x, p.z)
-                if not canv.collidepoint(pt):
+                pt = self.view.w2s(cv, p.x, p.z)
+                if not cv.collidepoint(pt):
                     continue
                 if (pi, i) in self.sel_multi:
-                    aa_disc(self.screen, C["cv_ink"], pt, 6)
-                    aa_disc(self.screen, (34, 197, 94), pt, 4.5)
+                    aa_disc(self.screen, C["cv_ink"], pt, 6 * k)
+                    aa_disc(self.screen, (34, 197, 94), pt, 4.5 * k)
                 elif hover_pt == (pi, i):
-                    aa_disc(self.screen, C["cv_ink"], pt, 6)
-                    aa_disc(self.screen, (250, 204, 21), pt, 4.5)
+                    aa_disc(self.screen, C["cv_ink"], pt, 6 * k)
+                    aa_disc(self.screen, (250, 204, 21), pt, 4.5 * k)
                 else:
-                    aa_disc(self.screen, C["cv_node"], pt, 3)
-        if self.paste_place and self.paste_ghost:
-            mx, my = pygame.mouse.get_pos()
-            if canv.collidepoint((mx, my)):
-                wx, wz = self.view.s2w(canv, mx, my)
-                for strip in self._paste_ghost_at(wx, wz):
-                    pts = [self.view.w2s(canv, p.x, p.z) for p in strip]
-                    if len(pts) >= 2:
-                        aa_polyline(self.screen, (250, 204, 21), pts, 4)
+                    aa_disc(self.screen, C["cv_node"], pt, 3 * k)
+        for strip in ghost:
+            pts = [self.view.w2s(cv, p.x, p.z) for p in strip]
+            if len(pts) >= 2:
+                aa_polyline(self.screen, (250, 204, 21), pts, 4 * k)
         if self.pencil_drag:
-            aa_line(self.screen, (234, 88, 12), self.view.w2s(canv, self.px0, self.pz0), self.view.w2s(canv, self.px1, self.pz1), 3)
+            aa_line(self.screen, (234, 88, 12), self.view.w2s(cv, self.px0, self.pz0), self.view.w2s(cv, self.px1, self.pz1), 3 * k)
         if self.draw_path:
-            hover_path = self.hit_path(canv, *self.last_mouse) if over else None
             for i, p in enumerate(self.d.paths):
                 col = PATH_TYP_COLORS.get(p.typ, C["cv_muted"])
                 sel = i in self.sel_paths
-                c = self.path_symbol_pos(canv, p)
-                r = max(3, min(7, int(p.width * self.view.scale * 0.22)))
+                c = self.path_symbol_pos(cv, p)
+                r = max(3, min(7, int(p.width * self.view.scale / k * 0.22))) * k
                 if sel or i == hover_path:
-                    a = self.view.w2s(canv, p.lateral - p.width * 0.5, p.height)
-                    b = self.view.w2s(canv, p.lateral + p.width * 0.5, p.height)
-                    yb = c[1] + 9
-                    aa_line(self.screen, col, (a[0], yb), (b[0], yb), 2.2)
+                    a = self.view.w2s(cv, p.lateral - p.width * 0.5, p.height)
+                    b = self.view.w2s(cv, p.lateral + p.width * 0.5, p.height)
+                    yb = c[1] + 9 * k
+                    aa_line(self.screen, col, (a[0], yb), (b[0], yb), 2.2 * k)
                     for q in (a[0], b[0]):
-                        aa_line(self.screen, col, (q, yb - 4), (q, yb + 4), 2)
+                        aa_line(self.screen, col, (q, yb - 4 * k), (q, yb + 4 * k), 2 * k)
                         if sel:
-                            aa_disc(self.screen, col, (q, yb), 5)
-                            aa_disc(self.screen, C["cv_bg"], (q, yb), 2.5)
+                            aa_disc(self.screen, col, (q, yb), 5 * k)
+                            aa_disc(self.screen, C["cv_bg"], (q, yb), 2.5 * k)
                 if sel:
-                    aa_ring(self.screen, C["sel"], c, (r + 6) if p.direction != 2 else (2 * r + 7), 2)
+                    aa_ring(self.screen, C["sel"], c, (r + 6 * k) if p.direction != 2 else (2 * r + 7 * k), 2 * k)
                 self.draw_path_symbol(c, p.direction, col, r=r)
-        if self.marquee_drag:
-            r = pygame.Rect(min(self.mx0, self.mx1), min(self.my0, self.my1), abs(self.mx1 - self.mx0), abs(self.my1 - self.my0))
-            box = pygame.Surface((max(1, r.w), max(1, r.h)), pygame.SRCALPHA)
-            box.fill((*C["sel"], 40))
-            self.screen.blit(box, r.topleft)
-            pygame.draw.rect(self.screen, C["sel"], r, 1)
+
+    def _draw_2d_overlay(self, canv, zx, over) -> None:
         # header: title + compact legend (only what this street uses)
         title = "Corte (2D)" + (f"  ·  alturas ×{zx:g}" if zx > 1 else "")
         self.screen.blit(self.font_b.render(title, True, C["cv_text"]), (canv.x + 10, canv.y + 7))
@@ -2508,7 +2636,7 @@ class App:
             t = self.font_s.render(f"X {wx:+.2f}   Z {wz:+.2f} m", True, C["cv_muted"])
             self.screen.blit(t, (canv.right - t.get_width() - 10, canv.bottom - 20))
         self.screen.set_clip(None)
-        pygame.draw.rect(self.screen, C["line"], canv, 1, border_radius=6)
+        pygame.draw.rect(self.screen, C["line"], canv, 1)
         if self.path_place:
             hint = "COLOCAR PATH: clic donde va el centro del carril  ·  Esc cancela"
         elif self.path_resize:
@@ -2925,7 +3053,7 @@ class App:
 
     def path_symbol_pos(self, canv, p):
         sx, sy = self.view.w2s(canv, p.lateral, p.height)
-        return sx, sy - 18
+        return sx, sy - 18 * self.ss
 
     def nice_ruler(self) -> float:
         for m in (0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100):
@@ -3033,7 +3161,7 @@ class App:
         fx, fy = panel.x + 8, panel.y + 24
         for lab, val, key, tip in fields:
             vs = self.font.render(val, True, C["bright"] if key else C["muted"])
-            w = max(86, min(220, vs.get_width() + 16, ))
+            w = max(86, min(220, max(vs.get_width() + 16, self.font_s.size(lab)[0] + 6)))
             if fx + w > panel.right - 6:
                 fx = panel.x + 8
                 fy += 42
