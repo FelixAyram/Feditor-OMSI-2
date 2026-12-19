@@ -7680,6 +7680,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     struct ContactRow { const char* label; const char* text; const wchar_t* url; };
                     const ContactRow rows[] = {
                         {i18n::tr_lit("Correo"), "felixayram33@gmail.com", L"mailto:felixayram33@gmail.com?subject=Feditor"},
+                        {"Discord", "discord.gg/9TWQfXzUXG", L"https://discord.gg/9TWQfXzUXG"},
                         {"Instagram", "@feeliix.exe", L"https://www.instagram.com/feeliix.exe/"},
                         {"LinkedIn", "Felix Ayram", L"https://www.linkedin.com/in/felix-ayram-597a9642b/"},
                     };

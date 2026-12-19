@@ -11,6 +11,7 @@
 [![Estrellas](https://img.shields.io/github/stars/FelixAyram/Feditor-OMSI-2?style=flat&label=estrellas&color=f5c542)](https://github.com/FelixAyram/Feditor-OMSI-2/stargazers)
 [![Licencia: AGPL-3.0](https://img.shields.io/badge/licencia-AGPL--3.0-blue)](LICENSE)
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d6)
+[![Discord](https://img.shields.io/badge/Discord-unite-5865F2?logo=discord&logoColor=white)](https://discord.gg/9TWQfXzUXG)
 ![DirectX 12 · Vulkan · OpenGL](https://img.shields.io/badge/gr%C3%A1ficos-DX12%20%C2%B7%20Vulkan%20%C2%B7%20OpenGL-6c4ab6)
 
 **[⬇️ Descargar](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)** ·
@@ -18,7 +19,8 @@
 [✨ Funciones](#qué-podés-hacer) ·
 [💻 Requisitos](#-requisitos-del-sistema) ·
 [❓ Preguntas](#preguntas-frecuentes) ·
-[💬 Contacto](#-contacto-y-sugerencias)
+[💬 Contacto](#-contacto-y-sugerencias) ·
+**[🎮 Discord](https://discord.gg/9TWQfXzUXG)**
 
 **[English](README.md)** · Español
 
@@ -333,6 +335,7 @@ veteranos que ya nos dieron tanto. Si ayuda a una persona más a terminar el map
 
 Ideas, sugerencias, una función que te falta o simplemente para saludar — leo todo:
 
+- 🎮 **Discord:** [unite al servidor de Feditor](https://discord.gg/9TWQfXzUXG): anuncios, ayuda, sugerencias y tus mapas
 - 📧 **Correo:** [felixayram33@gmail.com](mailto:felixayram33@gmail.com) (también en el editor: **Ayuda → Sugerencias y contacto**)
 - 📸 **Instagram:** [@feeliix.exe](https://www.instagram.com/feeliix.exe/)
 - 💼 **LinkedIn:** [Felix Ayram](https://www.linkedin.com/in/felix-ayram-597a9642b/)
@@ -352,6 +355,6 @@ ni aprobado por ellos.
 
 Hecho con ❤️ en Argentina por **Felix Ayram** ([@FelixAyram](https://github.com/FelixAyram))
 
-[Página](https://felixayram.github.io/Feditor-OMSI-2/) · [Descargas](https://github.com/FelixAyram/Feditor-OMSI-2/releases) · [Problemas](https://github.com/FelixAyram/Feditor-OMSI-2/issues) · [Instagram](https://www.instagram.com/feeliix.exe/) · [LinkedIn](https://www.linkedin.com/in/felix-ayram-597a9642b/)
+[Página](https://felixayram.github.io/Feditor-OMSI-2/) · [Descargas](https://github.com/FelixAyram/Feditor-OMSI-2/releases) · [Problemas](https://github.com/FelixAyram/Feditor-OMSI-2/issues) · [Discord](https://discord.gg/9TWQfXzUXG) · [Instagram](https://www.instagram.com/feeliix.exe/) · [LinkedIn](https://www.linkedin.com/in/felix-ayram-597a9642b/)
 
 </div>

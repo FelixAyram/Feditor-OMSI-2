@@ -11,6 +11,7 @@
 [![Stars](https://img.shields.io/github/stars/FelixAyram/Feditor-OMSI-2?style=flat&color=f5c542)](https://github.com/FelixAyram/Feditor-OMSI-2/stargazers)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d6)
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/9TWQfXzUXG)
 ![DirectX 12 · Vulkan · OpenGL](https://img.shields.io/badge/graphics-DX12%20%C2%B7%20Vulkan%20%C2%B7%20OpenGL-6c4ab6)
 
 **[⬇️ Download](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)** ·
@@ -18,7 +19,8 @@
 [✨ Features](#what-you-can-do) ·
 [💻 Requirements](#-system-requirements) ·
 [❓ FAQ](#faq) ·
-[💬 Contact](#-contact-and-suggestions)
+[💬 Contact](#-contact-and-suggestions) ·
+**[🎮 Discord](https://discord.gg/9TWQfXzUXG)**
 
 English · **[Español](README.es.md)**
 
@@ -341,6 +343,7 @@ already gave us so much. If it helps one more person finish the map they dreamed
 
 Ideas, suggestions, a feature you are missing, or just to say hi — I read everything:
 
+- 🎮 **Discord:** [join the Feditor server](https://discord.gg/9TWQfXzUXG) — announcements, help, suggestions and your maps
 - 📧 **Email:** [felixayram33@gmail.com](mailto:felixayram33@gmail.com) (also in the editor: **Help → Suggestions and contact**)
 - 📸 **Instagram:** [@feeliix.exe](https://www.instagram.com/feeliix.exe/)
 - 💼 **LinkedIn:** [Felix Ayram](https://www.linkedin.com/in/felix-ayram-597a9642b/)
@@ -361,7 +364,7 @@ not affiliated with or endorsed by them.
 
 Made with ❤️ in Argentina by **Felix Ayram** ([@FelixAyram](https://github.com/FelixAyram))
 
-[Website](https://felixayram.github.io/Feditor-OMSI-2/) · [Downloads]({R}/releases) · [Issues]({R}/issues) · [Instagram](https://www.instagram.com/feeliix.exe/) · [LinkedIn](https://www.linkedin.com/in/felix-ayram-597a9642b/)
+[Website](https://felixayram.github.io/Feditor-OMSI-2/) · [Downloads]({R}/releases) · [Issues]({R}/issues) · [Discord](https://discord.gg/9TWQfXzUXG) · [Instagram](https://www.instagram.com/feeliix.exe/) · [LinkedIn](https://www.linkedin.com/in/felix-ayram-597a9642b/)
 
 </div>
 
