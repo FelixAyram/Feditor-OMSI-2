@@ -1142,8 +1142,8 @@ bool HelloO3dRenderer::append_o3d(const MappedO3D& source, const ModelCfgMeshEnt
 }
 
 void HelloO3dRenderer::ensure_texture_files_resident(const std::vector<std::filesystem::path>& paths) {
-    if (impl_) scene_dirty(*impl_, "ensure_texture_files_resident");
-    if (!impl_ || paths.empty()) return;
+    if (!impl_ || paths.empty()) return; // (nothing asked: the scene cache stays valid)
+    scene_dirty(*impl_, "ensure_texture_files_resident");
     auto& d = *impl_;
     if (!d.device || !d.queue) return;
 

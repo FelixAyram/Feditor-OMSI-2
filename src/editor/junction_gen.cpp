@@ -154,6 +154,54 @@ struct Arm {
     }
 };
 
+// A raised strip between the carriageways (an avenue's median, a grass verge with or without kerbs): its top is no
+// road. Read as road (a flat strip over the lanes' range), the junction's surface was held at the strip's height
+// across that part of every mouth and the middle of the crossing came out raised for nothing - a grass median a
+// few decimetres up lifted the whole plate. The road surface runs across at the carriageways' level instead (the
+// median itself is laid by the junction at road + med_h). Gaps: the median as read / set by hand, and any 1 m+
+// between car lanes.
+void level_surf_between_lanes(Arm& a) {
+    if (a.surf.size() < 2) return;
+    static const bool s_off = [] { // (A/B: OMSI_JUNC_KEEP_MEDIAN_TOP=1 reads the strip's top as road, as before)
+        const char* e = std::getenv("OMSI_JUNC_KEEP_MEDIAN_TOP");
+        return e && *e && *e != '0';
+    }();
+    if (s_off) return;
+    std::vector<std::pair<float, float>> ce;
+    for (const auto& ln : a.lanes)
+        if (ln.typ == 0) ce.push_back({ln.u - 0.5f * ln.width, ln.u + 0.5f * ln.width});
+    std::sort(ce.begin(), ce.end());
+    std::vector<std::pair<float, float>> merged;
+    for (const auto& iv : ce) {
+        if (!merged.empty() && iv.first <= merged.back().second) merged.back().second = (std::max)(merged.back().second, iv.second);
+        else merged.push_back(iv);
+    }
+    // (a gap between lanes is a raised strip only where it stands well over the lanes: a crowned road between two
+    // wide-apart lanes rises a few centimetres and stays road - 8 cm; a median read as such, 3 cm)
+    struct Gap {
+        float lo, hi, rise;
+    };
+    std::vector<Gap> gaps;
+    for (std::size_t i = 1; i < merged.size(); ++i)
+        if (merged[i].first - merged[i - 1].second >= 1.f) gaps.push_back({merged[i - 1].second, merged[i].first, 0.08f});
+    if (a.median && a.med_r - a.med_l > 0.3f) gaps.push_back({a.med_l, a.med_r, 0.03f});
+    if (gaps.empty()) return;
+    std::vector<std::pair<float, float>> keep;
+    keep.reserve(a.surf.size());
+    for (const auto& q : a.surf) {
+        bool drop = false;
+        for (const auto& g : gaps) {
+            if (q.first <= g.lo + 0.01f || q.first >= g.hi - 0.01f) continue;
+            // the road's level either side (a little into the lanes: past a kerb's foot)
+            const float zl = a.surf_z(g.lo - 0.25f), zr = a.surf_z(g.hi + 0.25f);
+            const float zi = zl + (zr - zl) * (q.first - g.lo) / (std::max)(g.hi - g.lo, 1e-3f);
+            if (q.second > zi + g.rise) drop = true;
+        }
+        if (!drop) keep.push_back(q);
+    }
+    if (keep.size() >= 2 && keep.size() < a.surf.size()) a.surf.swap(keep);
+}
+
 struct Corner {
     std::vector<V2> a, c, b; // straight along A, curve, straight along B (A -> B)
     bool fillet = false;
@@ -774,6 +822,7 @@ bool build_arm(Arm& a, const std::vector<LaneDesc>* extra = nullptr) {
             }
         }
     }
+    level_surf_between_lanes(a); // (a median's / grass strip's top is no road: the plate keeps the road's level)
     if (def.only_editor) a.mat_road = a.mat_side = a.mat_kerb = -1; // (its textures: the editor's helper strips)
     // a track (rails only, no car lanes): its profile is ballast, sleepers and rail heads - the "road" read off it
     // was the ballast's top, under the rails, its edges the ballast's foot. The plate meets the rails flush (a
@@ -1306,6 +1355,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             a.med_l = o->med_l;
             a.med_r = o->med_r;
             if (a.med_h < 0.05f) a.med_h = 0.15f;
+            level_surf_between_lanes(a); // (the median set by hand: its top is no road either)
         }
     }
     // the panel's direction per lane (a one-way road placed the other way round, lanes only to come back by...)
@@ -1440,6 +1490,26 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             if (dot(mb - ma, A.r) > 0.f) std::swap(A, B); // (B to A's right: B goes first)
         }
     const int n = static_cast<int>(arms.size());
+    // the main road picked in the panel: its two roads (by any spline of each)
+    std::vector<char> is_main(static_cast<std::size_t>(n), 0);
+    int main_a = -1, main_b = -1;
+    if (prm.kind == 0 && !prm.main_roads.empty()) {
+        for (int i = 0; i < n; ++i) {
+            const Arm& a = arms[static_cast<std::size_t>(i)];
+            bool hit = std::find(prm.main_roads.begin(), prm.main_roads.end(), a.sp->id) != prm.main_roads.end();
+            for (const auto m : a.members) hit = hit || std::find(prm.main_roads.begin(), prm.main_roads.end(), m) != prm.main_roads.end();
+            if (!hit) continue;
+            if (main_a < 0) main_a = i;
+            else if (main_b < 0) main_b = i;
+        }
+        if (main_a >= 0 && main_b >= 0) {
+            is_main[static_cast<std::size_t>(main_a)] = is_main[static_cast<std::size_t>(main_b)] = 1;
+        } else {
+            main_a = main_b = -1; // (one road alone is no main road)
+            res.warnings.push_back(i18n::tr_lit("Calle principal: elegí dos calles del cruce (se ignoró)."));
+        }
+    }
+    const bool mains_on = main_a >= 0;
     // centre: where the arms' axes meet (least squares), else the mean of the mouths
     {
         float a11 = 0.f, a12 = 0.f, a22 = 0.f, b1 = 0.f, b2 = 0.f;
@@ -1643,7 +1713,10 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                     hz[c] = z_poly(V2{hx0 + hcell * static_cast<float>(ix), hy0 + hcell * static_cast<float>(iy)});
                 }
             }
-            // relaxation (over-relaxed Gauss-Seidel); the grid's own edge free (no slope across it)
+            // relaxation (over-relaxed Gauss-Seidel); the grid's own edge free (no slope across it). The factor is
+            // the optimum for the grid's size (2 / (1 + sin(pi / n))): 1.85 took about a thousand sweeps of a big
+            // crossing's grid, on the editor's frame, to the same few millimetres.
+            const float omega = 2.f / (1.f + std::sin(kPi / static_cast<float>((std::max)(8, (std::max)(hnx, hny)))));
             for (int it = 0; it < 4000; ++it) {
                 float md = 0.f;
                 for (int iy = 0; iy < hny; ++iy)
@@ -1656,13 +1729,25 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                         if (ix + 1 < hnx) { s += hz[c + 1]; ++k; }
                         if (iy > 0) { s += hz[c - static_cast<std::size_t>(hnx)]; ++k; }
                         if (iy + 1 < hny) { s += hz[c + static_cast<std::size_t>(hnx)]; ++k; }
-                        const float nv = hz[c] + 1.85f * (s / static_cast<float>(k) - hz[c]);
+                        const float nv = hz[c] + omega * (s / static_cast<float>(k) - hz[c]);
                         md = (std::max)(md, std::fabs(nv - hz[c]));
                         hz[c] = nv;
                     }
-                if (md < 2e-5f) break;
+                if (md < 1.5e-4f) break; // (left error ~ md / (1 - rate): a few mm, as the old 2e-5 at 1.85)
             }
             harm_on = true;
+            {
+                // (diagnostics: how far the surface's highest point stands over the highest lane at the mouths - a
+                // raised median read as road held the middle up by its height)
+                float lane_max = -1e9f;
+                for (const auto& a : arms)
+                    for (const auto& ln : a.lanes)
+                        if (ln.typ == 0) lane_max = (std::max)(lane_max, a.zsurf(ln.u));
+                const float peak = *std::max_element(hz.begin(), hz.end());
+                if (lane_max > -1e8f)
+                    log::info("junction: surface peak " + std::to_string(static_cast<int>(std::lround((peak - lane_max) * 100.f))) +
+                              " cm over the highest lane");
+            }
         }
     }
     auto z_base = [&](V2 p) {
@@ -1908,6 +1993,59 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
     auto push_b = [&](V2 p) {
         if (bnd.empty() || vlen(p - bnd.back()) > 0.03f) bnd.push_back(p);
     };
+    // The main road picked in the panel: its kerb lines from one of its mouths to the other, a smooth curve along each
+    // edge (its width kept all the way). [0]: from main_a's left edge round to main_b's right edge (anticlockwise, the
+    // side of the roads between them), [1]: from main_b's left edge to main_a's right edge. Its interior lies left of
+    // the way it is drawn. A corner on that side is kept outside it; the corner between the two (no side road there)
+    // is that line itself.
+    std::vector<V2> main_edge[2];
+    if (mains_on && !ring) {
+        auto edge = [&](const Arm& from, const Arm& to) {
+            const Pose pa{from.xy(from.road_l), from.d * -1.f, 0.f}, pb{to.xy(to.road_r), to.d, 0.f};
+            auto pts = sample_paths(biarc(pa, pb, 0, 0.1f, 0));
+            if (pts.size() < 2) pts = {pa.p, pb.p};
+            pts.front() = pa.p;
+            pts.back() = pb.p;
+            return pts;
+        };
+        main_edge[0] = edge(arms[static_cast<std::size_t>(main_a)], arms[static_cast<std::size_t>(main_b)]);
+        main_edge[1] = edge(arms[static_cast<std::size_t>(main_b)], arms[static_cast<std::size_t>(main_a)]);
+    }
+    // the side of the main road corner i (between road i and i + 1) is on
+    auto main_side = [&](int i) {
+        for (int k = main_a; k != main_b; k = (k + 1) % n)
+            if (k == i) return 0;
+        return 1;
+    };
+    // points inside the main road (left of its kerb line, between its mouths) moved out onto that line
+    auto keep_off_main = [&](std::vector<V2>& pts, const std::vector<V2>& E) {
+        float L = 0.f;
+        for (std::size_t j = 1; j < E.size(); ++j) L += vlen(E[j] - E[j - 1]);
+        bool changed = false;
+        for (auto& p : pts) {
+            float best = 1e9f, s_at = 0.f, acc = 0.f;
+            V2 q{}, t{1.f, 0.f};
+            for (std::size_t j = 1; j < E.size(); ++j) {
+                const V2 a = E[j - 1], ab = E[j] - E[j - 1];
+                const float l2 = dot(ab, ab), l = std::sqrt(l2);
+                const float tt = l2 > 1e-8f ? (std::clamp)(dot(p - a, ab) / l2, 0.f, 1.f) : 0.f;
+                const V2 X = a + ab * tt;
+                const float dd = vlen(p - X);
+                if (dd < best) {
+                    best = dd;
+                    q = X;
+                    t = l > 1e-6f ? ab * (1.f / l) : t;
+                    s_at = acc + tt * l;
+                }
+                acc += l;
+            }
+            if (s_at < 0.3f || s_at > L - 0.3f || best > 40.f) continue; // (past its mouths: none of its business)
+            if (cross(t, p - q) <= 0.f) continue;                        // (outside already)
+            p = q - V2{-t.y, t.x} * 0.02f;
+            changed = true;
+        }
+        return changed;
+    };
     float rmin_used = 1e9f;
     for (int i = 0; i < n; ++i) {
         const Arm& A = arms[static_cast<std::size_t>(i)];
@@ -2026,6 +2164,26 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                         c.a = {Pa, Pa};
                         c.b = {Pb, Pb};
                     }
+                }
+            }
+        }
+        if (mains_on && !ring && !twin_here) {
+            const int side = main_side(i);
+            const auto& E = main_edge[side];
+            if (is_main[static_cast<std::size_t>(i)] && is_main[static_cast<std::size_t>((i + 1) % n)]) {
+                // the two main roads next to each other: the kerb between them is the main road's own edge
+                c = Corner{};
+                c.c = E;
+                c.a = {Pa, Pa};
+                c.b = {Pb, Pb};
+                c.fillet = false;
+            } else if (E.size() >= 2) {
+                auto pl = polyline_of(c);
+                if (keep_off_main(pl, E)) {
+                    c.c = pl;
+                    c.a = {Pa, Pa};
+                    c.b = {Pb, Pb};
+                    c.fillet = false;
                 }
             }
         }
@@ -3568,7 +3726,12 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                 if (lanes_of(B, false, 0).empty()) continue;
                 const float psi = std::atan2(cross(approach, B.d), dot(approach, B.d));
                 int cat = 0;
-                if (std::fabs(psi) > 0.6f) cat = dot(B.d, kerb_side) > 0.f ? 1 : 2;
+                if (mains_on && is_main[static_cast<std::size_t>(ia)] && is_main[static_cast<std::size_t>(ib)])
+                    cat = 0; // (the main road goes straight on, bend or not)
+                else if (mains_on && is_main[static_cast<std::size_t>(ia)])
+                    cat = dot(B.d, kerb_side) > 0.f ? 1 : 2; // (off the main road: a turn, however slight)
+                else if (std::fabs(psi) > 0.6f)
+                    cat = dot(B.d, kerb_side) > 0.f ? 1 : 2;
                 possible |= kBit[cat];
                 if (cat == 1) psi_kerb = (std::min)(psi_kerb, std::fabs(psi));
                 if (cat == 2) psi_across = (std::min)(psi_across, std::fabs(psi));
@@ -3816,7 +3979,8 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                 const Arm& B = arms[static_cast<std::size_t>(best)];
                 const V2 approach = A.d * -1.f;
                 const float psi = std::atan2(cross(approach, B.d), dot(approach, B.d));
-                const int cat = ahead || std::fabs(psi) <= 0.6f ? 0 : (dot(B.d, A.r * -sigma) > 0.f ? 1 : 2);
+                const bool main_on = mains_on && is_main[static_cast<std::size_t>(ia)] && is_main[static_cast<std::size_t>(best)];
+                const int cat = ahead || main_on || std::fabs(psi) <= 0.6f ? 0 : (dot(B.d, A.r * -sigma) > 0.f ? 1 : 2);
                 plans.push_back({ia, best, cat, std::move(pairs), std::vector<bool>(static_cast<std::size_t>(nin), false), {}, true});
             }
         }
@@ -4591,6 +4755,41 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             path_points(w, pts);
             for (const auto& q : pts) cars.push_back({q, 0.5f * jp.width});
         }
+        // the car samples in buckets of a few metres: "clear of every car link" asks only the buckets round the point
+        // (every free test went through all the samples of all the links - a big crossing's island grid made the
+        // generator take hundreds of milliseconds on the editor's frame)
+        constexpr float kCarBucket = 3.f;
+        float cb_x0 = 1e9f, cb_y0 = 1e9f, cb_x1 = -1e9f, cb_y1 = -1e9f, car_hw_max = 0.f;
+        for (const auto& s : cars) {
+            cb_x0 = (std::min)(cb_x0, s.p.x);
+            cb_y0 = (std::min)(cb_y0, s.p.y);
+            cb_x1 = (std::max)(cb_x1, s.p.x);
+            cb_y1 = (std::max)(cb_y1, s.p.y);
+            car_hw_max = (std::max)(car_hw_max, s.hw);
+        }
+        const int cb_w = cars.empty() ? 0 : static_cast<int>((cb_x1 - cb_x0) / kCarBucket) + 1;
+        const int cb_h = cars.empty() ? 0 : static_cast<int>((cb_y1 - cb_y0) / kCarBucket) + 1;
+        std::vector<std::vector<std::uint32_t>> car_buckets(static_cast<std::size_t>(cb_w) * static_cast<std::size_t>(cb_h));
+        for (std::size_t k = 0; k < cars.size(); ++k) {
+            const int bx = static_cast<int>((cars[k].p.x - cb_x0) / kCarBucket), by = static_cast<int>((cars[k].p.y - cb_y0) / kCarBucket);
+            car_buckets[static_cast<std::size_t>(by) * static_cast<std::size_t>(cb_w) + static_cast<std::size_t>(bx)].push_back(
+                static_cast<std::uint32_t>(k));
+        }
+        auto near_car = [&](V2 q, float car_margin) {
+            if (cars.empty()) return false;
+            const float reach = car_hw_max + car_margin;
+            const int bx0 = (std::max)(0, static_cast<int>(std::floor((q.x - reach - cb_x0) / kCarBucket)));
+            const int by0 = (std::max)(0, static_cast<int>(std::floor((q.y - reach - cb_y0) / kCarBucket)));
+            const int bx1 = (std::min)(cb_w - 1, static_cast<int>(std::floor((q.x + reach - cb_x0) / kCarBucket)));
+            const int by1 = (std::min)(cb_h - 1, static_cast<int>(std::floor((q.y + reach - cb_y0) / kCarBucket)));
+            for (int by = by0; by <= by1; ++by)
+                for (int bx = bx0; bx <= bx1; ++bx)
+                    for (const auto k : car_buckets[static_cast<std::size_t>(by) * static_cast<std::size_t>(cb_w) + static_cast<std::size_t>(bx)]) {
+                        const auto& s = cars[k];
+                        if (vlen(q - s.p) < s.hw + car_margin) return true;
+                    }
+            return false;
+        };
         // free: well inside the plate, clear of every car link, and past the zebras / stop lines of each mouth
         // how far in from each mouth an island may start: past the zebra (its ramp) / the stop line
         std::vector<float> keep_out(static_cast<std::size_t>(n), 6.f);
@@ -4614,10 +4813,13 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             return in || dm < 0.7f;
         };
         auto free_at = [&](V2 q, float car_margin, float kerb_margin) {
-            if (clearance(q) < kerb_margin) return false;
-            if (in_zebra(q, 0.35f, false)) return false; // (a zebra over the islands runs over them)
+            // (the same tests as always, cheapest first: the kerb distance walks every kerb segment, so it comes last)
             if (ring && vlen(q - C) < Ro + 1.2f) return false; // (a roundabout: only out in the mouths, a splitter)
-            if (in_box(q)) return false;
+            for (int i = 0; i < n; ++i) {
+                const Arm& A = arms[static_cast<std::size_t>(i)];
+                const float u = dot(q - A.E, A.r), dep = -dot(q - A.E, A.d);
+                if (u > A.road_l - 1.f && u < A.road_r + 1.f && dep < keep_out[static_cast<std::size_t>(i)]) return false;
+            }
             for (int i = 0; i < n; ++i) {
                 // (off a median run on into the junction)
                 const Arm& A = arms[static_cast<std::size_t>(i)];
@@ -4625,13 +4827,10 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                 const float u = dot(q - A.E, A.r), dep = -dot(q - A.E, A.d);
                 if (u > A.med_l - 1.f && u < A.med_r + 1.f && dep < med_end[static_cast<std::size_t>(i)] + 1.f) return false;
             }
-            for (const auto& s : cars)
-                if (vlen(q - s.p) < s.hw + car_margin) return false;
-            for (int i = 0; i < n; ++i) {
-                const Arm& A = arms[static_cast<std::size_t>(i)];
-                const float u = dot(q - A.E, A.r), dep = -dot(q - A.E, A.d);
-                if (u > A.road_l - 1.f && u < A.road_r + 1.f && dep < keep_out[static_cast<std::size_t>(i)]) return false;
-            }
+            if (near_car(q, car_margin)) return false;
+            if (in_box(q)) return false;
+            if (in_zebra(q, 0.35f, false)) return false; // (a zebra over the islands runs over them)
+            if (clearance(q) < kerb_margin) return false;
             return true;
         };
         // (painted islands may be smaller and come closer to the lanes)

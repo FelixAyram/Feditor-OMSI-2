@@ -1446,6 +1446,13 @@
             }
             auto _pp = frame_profiler.scope(MapEditorFrameProfiler::ParkedCars);
             parked_frame();
+        } else if (sim_paused) {
+            // the drive pause (P / Shift+F7): the bus, the traffic and the parked cars stand still - nothing ticks;
+            // in the cab the view still turns (the bus's camera from its pose as it stopped)
+            if (bus_drive_active) {
+                bus_camera_keys();
+                apply_bus_camera(*omsi_bus);
+            }
         } else {
             static double bus_ms_sum = 0.0, bus_ms_max = 0.0, bus_win = 0.0;
             static int bus_n = 0;

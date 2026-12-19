@@ -270,9 +270,9 @@ void HelloO3dRenderer::set_axis_gizmo_matrices(const float view_proj_transposed[
 }
 
 void HelloO3dRenderer::resize(std::uint32_t width, std::uint32_t height) {
-    if (impl_) scene_dirty(*impl_, "resize");
     if (!impl_ || !impl_->swapchain || width == 0 || height == 0) return;
-    if (width == width_ && height == height_) return;
+    if (width == width_ && height == height_) return; // (same size: the scene cache stays valid)
+    scene_dirty(*impl_, "resize");
 
     wait_for_previous_frame();
     for (std::uint32_t i = 0; i < kFrameCount; ++i) {

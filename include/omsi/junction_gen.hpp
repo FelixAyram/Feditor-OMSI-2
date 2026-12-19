@@ -143,6 +143,10 @@ struct JunctionParams {
     bool bus_paint = false;     // the bus lanes' links painted red over the junction
     bool zebra_islands = false; // crossing: a road's zebra moved in to run over the islands beside it (walkers wait
                                 // in their gaps) where only that road's own traffic crosses there
+    // crossing: the main road (spline ids of its two roads, picked in the panel; else none): it keeps its width from
+    // one mouth to the other - its kerbs run on along its edges, the corners to the side roads stay off it - and
+    // its lanes go straight on from one to the other even where it bends
+    std::vector<std::int32_t> main_roads;
 };
 
 struct JunctionPath {

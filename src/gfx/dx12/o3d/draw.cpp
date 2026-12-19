@@ -64,29 +64,41 @@ thread_local int t_mirror_pass = 0; // recording a bus mirror's picture (its own
 // Above-normal priority: a frame's parts run ahead of background loading.
 class RenderPool {
 public:
-    static constexpr int kHelpers = 3;
+    static constexpr int kHelpers = 3; // (the most helpers; the parts the callers cut their work in: kHelpers + 1)
     static RenderPool& get() {
         static RenderPool pool;
         return pool;
     }
-    // fn(part) for part in [0, parts): the caller runs part 0, the helpers the rest; returns when all are done
+    // helpers really running: one less than the CPU's logical cores, at most kHelpers (0 on a one-core PC)
+    [[nodiscard]] int helpers() const { return helpers_; }
+    // fn(part) for every part in [0, parts): the helpers take parts 1..helpers, the caller part 0 and any beyond
+    // (none is ever dropped: on a PC with fewer cores the caller runs more of them); returns when all are done
     void run(int parts, const std::function<void(int)>& fn) {
-        if (parts <= 1) {
-            if (parts == 1) fn(0);
+        if (parts <= 0) return;
+        const int on_helpers = (std::min)(parts - 1, helpers_);
+        if (on_helpers <= 0) {
+            for (int p = 0; p < parts; ++p) {
+                try {
+                    fn(p);
+                } catch (...) {
+                }
+            }
             return;
         }
-        parts = (std::min)(parts, kHelpers + 1);
         {
             std::lock_guard<std::mutex> lk(mu_);
             job_ = &fn;
-            parts_ = parts;
-            pending_ = parts - 1;
+            parts_ = on_helpers + 1;
+            pending_ = on_helpers;
             ++gen_;
         }
         cv_.notify_all();
-        try {
-            fn(0);
-        } catch (...) {
+        for (int p = 0; p < parts; ++p) {
+            if (p >= 1 && p <= on_helpers) continue; // (a helper's)
+            try {
+                fn(p);
+            } catch (...) {
+            }
         }
         std::unique_lock<std::mutex> lk(mu_);
         done_cv_.wait(lk, [&] { return pending_ == 0; });
@@ -104,11 +116,29 @@ public:
 
 private:
     RenderPool() {
-        for (int i = 0; i < kHelpers; ++i) threads_.emplace_back([this, i] { loop(i + 1); });
+        // One helper per logical core beyond the frame's own thread (at most kHelpers). On a one- or two-core PC three
+        // helpers above normal priority only fought the frame thread for the CPU - the parts ran one after another
+        // anyway, plus the switches. OMSI_RENDER_HELPERS=n sets it (0 = all on the frame thread).
+        unsigned logical = std::thread::hardware_concurrency();
+#ifdef _WIN32
+        DWORD_PTR pm = 0, sm = 0;
+        if (GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm) && pm) {
+            unsigned bits = 0;
+            for (DWORD_PTR b = pm; b; b >>= 1) bits += static_cast<unsigned>(b & 1);
+            if (bits > 0) logical = bits;
+        }
+#endif
+        if (logical == 0) logical = 1;
+        helpers_ = (std::clamp)(static_cast<int>(logical) - 1, 0, kHelpers);
+        if (const char* e = std::getenv("OMSI_RENDER_HELPERS"); e && *e) helpers_ = (std::clamp)(std::atoi(e), 0, kHelpers);
+        omsi::log::info("render pool: " + std::to_string(helpers_) + " helper threads (" + std::to_string(logical) +
+                        " logical CPUs)");
+        for (int i = 0; i < helpers_; ++i) threads_.emplace_back([this, i] { loop(i + 1); });
     }
     void loop(int part) {
 #ifdef _WIN32
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+        // (above normal only with cores to spare: on two cores the one helper stays at normal next to the frame)
+        SetThreadPriority(GetCurrentThread(), helpers_ >= 2 ? THREAD_PRIORITY_ABOVE_NORMAL : THREAD_PRIORITY_NORMAL);
 #endif
         std::uint64_t seen = 0;
         for (;;) {
@@ -138,6 +168,7 @@ private:
     int pending_ = 0;
     std::uint64_t gen_ = 0;
     bool stop_ = false;
+    int helpers_ = 0;
     std::vector<std::thread> threads_;
 };
 
@@ -1759,7 +1790,8 @@ void HelloO3dRenderer::populate_command_list() {
     // serial pass below. 0 = skipped (not visible/no VB), 1 = tested and culled, 2 = tested and kept.
     static thread_local std::vector<std::uint8_t> cull_state;
     const std::size_t cull_n = d.mesh_chunks.size();
-    const bool cull_parallel = cull_n >= 4096;
+    // (with no helper thread - a one-core PC - the serial pass is the cheaper one)
+    const bool cull_parallel = cull_n >= 4096 && RenderPool::get().helpers() > 0;
     if (cull_parallel) {
         cull_state.assign(cull_n, 0);
         std::uint8_t* const st = cull_state.data(); // plain pointer: cull_state is thread_local
@@ -2061,7 +2093,8 @@ void HelloO3dRenderer::populate_command_list() {
         static const bool s_mt_off = std::getenv("OMSI_NO_MT_RECORD") != nullptr; // (A/B test switch)
         const auto& ops = lists.surface_opaque;
         constexpr int kW = HelloO3dRenderer::Impl::kRecWorkers;
-        bool parallel = !s_mt_off && ops.size() >= 1200;
+        // (four lists recorded one after another on a PC without helper threads cost more than one list)
+        bool parallel = !s_mt_off && ops.size() >= 1200 && RenderPool::get().helpers() > 0;
         const std::uint32_t fi = frame_index_;
         // worker lists / allocators and the tail list (made once)
         for (int w = 0; parallel && w < kW; ++w) {

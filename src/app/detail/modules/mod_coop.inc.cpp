@@ -1059,7 +1059,58 @@
                 return std::fabs(lx) < b.doc.bbox_half_x + 2.5f && std::fabs(ly) < b.doc.bbox_half_y + 2.5f &&
                        std::fabs(walk.z - b.z) < 4.f;
             };
-            const bool f7_edge = (f7 && !f7_was) || stp.walk_toggle_request;
+            const bool shift_held = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
+                                    glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+            const bool online = coop.role() != omsi::coop::Role::None;
+            // Shift+F7: driving -> the editor, the world paused round the bus; again: back in the bus, the same view
+            const bool shift_f7_edge = f7 && !f7_was && shift_held;
+            if (shift_f7_edge) {
+                namespace i18n = omsi::ui::i18n;
+                if (bus_drive_active && omsi_bus) {
+                    if (online) {
+                        panel.set_status(i18n::tr_lit("En línea no se puede pausar (el mundo sigue para los demás). Esc vuelve al editor sin pausar."));
+                    } else {
+                        drive_resume.valid = true;
+                        drive_resume.cam_mode = bus_cam_mode;
+                        drive_resume.driver_idx = bus_cam_driver_idx;
+                        set_sim_paused(true);
+                        exit_bus_drive();
+                        panel.set_status(i18n::tr_lit("Pausa: el tránsito, el reloj y la física están detenidos. Editá lo que quieras; "
+                                                      "Shift+F7 vuelve al bus donde estabas."));
+                    }
+                } else if (drive_resume.valid && omsi_bus && !coop_walk_active) {
+                    drive_resume.valid = false;
+                    bus_drive_active = true;
+                    camera.editor_nav = false;
+                    bus_cam_mode = drive_resume.cam_mode;
+                    bus_cam_driver_idx = drive_resume.driver_idx;
+                    bus_cam_need_snap = true;
+                    apply_bus_camera(*omsi_bus);
+                    set_sim_paused(false);
+                    panel.set_status(i18n::tr_lit("De vuelta al volante: la simulación sigue."));
+                } else if (omsi_bus) {
+                    panel.set_status(i18n::tr_lit("Shift+F7: manejando, pausa y pasa al editor; otra vez, vuelve al bus."));
+                }
+            }
+            // P in the cab: pause / go on, as OMSI's own pause key (off line only)
+            {
+                static bool p_was = false;
+                const bool p_down = bus_drive_active && omsi_bus && !ImGui::GetIO().WantTextInput &&
+                                    glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS;
+                if (p_down && !p_was) {
+                    namespace i18n = omsi::ui::i18n;
+                    if (online) {
+                        panel.set_status(i18n::tr_lit("En línea no se puede pausar."));
+                    } else {
+                        set_sim_paused(!sim_paused);
+                        drive_resume.valid = false;
+                        panel.set_status(sim_paused ? i18n::tr_lit("PAUSA (P para seguir, Shift+F7 para editar mientras tanto)")
+                                                    : i18n::tr_lit("Simulación en marcha"));
+                    }
+                }
+                p_was = p_down;
+            }
+            const bool f7_edge = (f7 && !f7_was && !shift_held) || stp.walk_toggle_request;
             if (f7_edge && bus_drive_active && omsi_bus) {
                 stp.walk_toggle_request = false;
                 if (bus_kmh() >= 5.f) {
@@ -1069,6 +1120,8 @@
                     const auto& b = *omsi_bus;
                     const float h = b.heading_deg * 3.14159265f / 180.f;
                     const float side = b.doc.bbox_half_x + 0.9f;
+                    set_sim_paused(false); // (walking: the world goes on)
+                    drive_resume.valid = false;
                     exit_bus_drive();
                     coop_walk_enter();
                     if (coop_walk_active) {
@@ -1108,6 +1161,27 @@
             }
             f7_was = f7;
             stp.walk_active_ui = coop_walk_active;
+        }
+        {
+            // the driving keys as a hint (like the multi-spline one): when driving starts, and again every 20 minutes
+            // at the wheel - "Ignorar avisos" turns it off with the others
+            static bool drive_was = false;
+            static double last_hint_t = -1.e9;
+            auto& st = panel.imgui_state();
+            const double now_t = glfwGetTime();
+            const bool due = (bus_drive_active && !drive_was && now_t - last_hint_t > 120.0) ||
+                             (bus_drive_active && now_t - last_hint_t > 1200.0);
+            if (due && !st.hints_ignore && !(st.hint_visible && st.hint_id == 2)) {
+                last_hint_t = now_t;
+                st.hint_id = 2;
+                st.hint_visible = true;
+                st.hint_play_sound = true;
+                st.hint_anim = 0.f;
+                st.hint_text = omsi::ui::i18n::tr_lit(
+                    "Manejando: P pausa · Shift+F7 pausa y pasa al editor (otra vez Shift+F7 vuelve al bus donde estabas) · "
+                    "F7 con el bus detenido: bajarte a pie y volver a subir · Esc: editor sin pausar. En línea no hay pausa.");
+            }
+            drive_was = bus_drive_active;
         }
         coop_walk_tick(dt);
         // a version choice may need another map folder

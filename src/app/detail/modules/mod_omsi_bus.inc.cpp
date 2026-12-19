@@ -734,6 +734,23 @@
         log::info("omsi bus exit drive");
     };
 
+    // Driving paused (only off line: a co-op room's world goes on for the others). The bus's physics, the AI
+    // traffic, the parked cars and the clock stand still and the sound goes quiet. P while driving: pause / go on in
+    // the cab. Shift+F7 while driving: paused and the editor in front (edit round the bus); Shift+F7 again: back
+    // in the bus where it was, the same view, and on.
+    bool sim_paused = false;
+    struct DriveResume {
+        bool valid = false;  // Shift+F7 left the bus paused: Shift+F7 takes the player back in
+        int cam_mode = 1;
+        int driver_idx = 0;
+    } drive_resume;
+    auto set_sim_paused = [&](bool on) {
+        if (sim_paused == on) return;
+        sim_paused = on;
+        omsi::sound::set_app_session_mute(on);
+        log::info(std::string("drive pause ") + (on ? "on" : "off"));
+    };
+
     // Entrypoint picked while driving (Herramientas > Entrypoint lleva el bus que manejo): only the bus the
     // player is in goes there, facing the entrypoint's heading; it waits for the tiles, then sits on the ground
     std::optional<std::array<float, 3>> bus_ep_pending; // x, y, heading: put on the ground once streamed
@@ -762,6 +779,8 @@
         for (const auto ch : omsi_bus->sec_chunks)
             if (ch != kNoChunk) renderer.release_chunk_gpu(ch);
         if (bus_drive_active) exit_bus_drive();
+        set_sim_paused(false); // (no bus: nothing to pause)
+        drive_resume.valid = false;
         renderer.set_mirror_views(nullptr, 0, -1); // (its mirrors go with it)
         omsi_bus.reset();
         panel.set_status("OMSI bus: despawn");

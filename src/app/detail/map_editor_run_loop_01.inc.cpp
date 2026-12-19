@@ -121,7 +121,8 @@
         static float s_script_acc = 0.f; // real time since the scripts last ran
         // Cap only real stalls (loading): at 1 GHz three frames easily pass 0.25 s and the
         // old cap made the traffic-light clock run at half speed.
-        s_script_acc = (std::min)(s_script_acc + script_dt, 1.0f);
+        // (the drive pause: the scenery's scripts and traffic lights stand still with the rest)
+        s_script_acc = (std::min)(s_script_acc + (sim_paused ? 0.f : script_dt), 1.0f);
         if (++s_tick_frame < 3) {
             // Still need to advance traffic light controllers
             scenery_scripts.set_traffic_time_scale(panel.imgui_state().traffic_light_x5 ? 5.f : 1.f);
@@ -3794,7 +3795,15 @@
         };
 
         if (bus_drive_active && glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
-            if (!esc_was) exit_bus_drive();
+            if (!esc_was) {
+                if (sim_paused) {
+                    // (out of a paused cab: Shift+F7 takes the player back in, as from Shift+F7's own pause)
+                    drive_resume.valid = true;
+                    drive_resume.cam_mode = bus_cam_mode;
+                    drive_resume.driver_idx = bus_cam_driver_idx;
+                }
+                exit_bus_drive();
+            }
             esc_was = true;
         } else if (editor_keys_live && glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
             if (!esc_was) {

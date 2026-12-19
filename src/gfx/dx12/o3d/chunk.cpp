@@ -65,8 +65,9 @@ void HelloO3dRenderer::set_chunk_world_matrix(std::size_t chunk_index, const flo
 }
 
 void HelloO3dRenderer::translate_chunk(std::size_t chunk_index, float dx, float dy, float dz) {
-    if (impl_) scene_dirty(*impl_, "translate_chunk");
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
+    if (dx == 0.f && dy == 0.f && dz == 0.f) return; // (no move: the scene cache stays valid)
+    scene_dirty(*impl_, "translate_chunk");
     auto& chunk = impl_->mesh_chunks[chunk_index];
     const DirectX::XMMATRIX wt = DirectX::XMLoadFloat4x4(&chunk.local_world_transposed);
     const DirectX::XMMATRIX w = DirectX::XMMatrixTranspose(wt);
@@ -76,6 +77,7 @@ void HelloO3dRenderer::translate_chunk(std::size_t chunk_index, float dx, float 
 
 void HelloO3dRenderer::set_chunk_split_blend(std::size_t chunk_index, bool on) {
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
+    if (impl_->mesh_chunks[chunk_index].split_blend == on) return;
     impl_->mesh_chunks[chunk_index].split_blend = on;
     scene_dirty(*impl_, "split_blend");
 }
@@ -213,9 +215,10 @@ void HelloO3dRenderer::set_chunk_terrain(std::size_t chunk_index, bool on) {
 }
 
 void HelloO3dRenderer::set_chunk_lod_capable(std::size_t chunk_index, bool capable) {
-    if (impl_) scene_dirty(*impl_, "set_chunk_lod_capable");
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
     auto& chunk = impl_->mesh_chunks[chunk_index];
+    if (chunk.lod_capable == capable && (capable ? chunk.lod_listed : chunk.lod_level == 0)) return; // (unchanged)
+    scene_dirty(*impl_, "set_chunk_lod_capable");
     chunk.lod_capable = capable;
     if (!capable) {
         // Drop the cluster LODs requested so far: the chunk is drawn at full detail from now on.
@@ -239,8 +242,9 @@ void HelloO3dRenderer::set_chunk_size_cull_scale(std::size_t chunk_index, float 
 }
 
 void HelloO3dRenderer::set_chunk_no_size_cull(std::size_t chunk_index, bool exempt) {
-    if (impl_) scene_dirty(*impl_, "set_chunk_no_size_cull");
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
+    if (impl_->mesh_chunks[chunk_index].no_size_cull == exempt) return;
+    scene_dirty(*impl_, "set_chunk_no_size_cull");
     impl_->mesh_chunks[chunk_index].no_size_cull = exempt;
 }
 
@@ -270,9 +274,16 @@ void HelloO3dRenderer::release_chunk_gpu(std::size_t chunk_index) {
 }
 
 void HelloO3dRenderer::set_chunk_presurface(std::size_t chunk_index, bool enabled) {
-    if (impl_) scene_dirty(*impl_, "set_chunk_presurface");
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
     auto& chunk = impl_->mesh_chunks[chunk_index];
+    {
+        bool same = chunk.is_presurface == enabled;
+        for (const auto* list : {&chunk.opaque_batches, &chunk.alpha_batches, &chunk.alpha_nozwrite_batches})
+            for (const auto& b : *list)
+                same = same && b.is_presurface == enabled && (!enabled || (!b.no_zcheck && !b.no_zwrite));
+        if (same) return; // (unchanged: the scene cache stays valid)
+    }
+    scene_dirty(*impl_, "set_chunk_presurface");
     chunk.is_presurface = enabled;
     auto mark = [enabled](MaterialDrawBatch& b) {
         b.is_presurface = enabled;
@@ -290,9 +301,23 @@ void HelloO3dRenderer::set_chunk_presurface(std::size_t chunk_index, bool enable
 
 void HelloO3dRenderer::set_chunk_render_phase(std::size_t chunk_index, WorldRenderPhase phase, bool surface_bias,
                                               bool decal) {
-    if (impl_) scene_dirty(*impl_, "set_chunk_render_phase");
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
     auto& chunk = impl_->mesh_chunks[chunk_index];
+    {
+        // Nothing to change: no scene_dirty. The editor sets the path rails' phase every frame; dirtying the scene each
+        // time turned the scene cache off for good while paths were shown (~300 fps of a still view -> ~70).
+        const bool pre = phase == WorldRenderPhase::PreSurface;
+        const bool on_surface = decal || phase == WorldRenderPhase::OnSurface;
+        bool same = chunk.render_phase == phase && chunk.surface_bias == surface_bias && chunk.decal == decal &&
+                    chunk.is_presurface == pre;
+        auto same_b = [&](const MaterialDrawBatch& b) {
+            return b.is_presurface == pre && b.is_on_surface == on_surface && (!pre || (!b.no_zcheck && !b.no_zwrite));
+        };
+        for (const auto* list : {&chunk.opaque_batches, &chunk.alpha_batches, &chunk.alpha_nozwrite_batches})
+            for (const auto& b : *list) same = same && same_b(b);
+        if (same) return;
+    }
+    scene_dirty(*impl_, "set_chunk_render_phase");
     chunk.render_phase = phase;
     chunk.surface_bias = surface_bias;
     chunk.decal = decal;
@@ -317,8 +342,8 @@ void HelloO3dRenderer::set_shadow_updates_paused(bool paused) {
 }
 
 void HelloO3dRenderer::set_draw_shadow_decals(bool enabled) {
-    if (impl_) scene_dirty(*impl_, "set_draw_shadow_decals");
-    if (!impl_) return;
+    if (!impl_ || impl_->draw_shadow_decals == enabled) return;
+    scene_dirty(*impl_, "set_draw_shadow_decals");
     impl_->draw_shadow_decals = enabled;
 }
 
@@ -383,15 +408,16 @@ void HelloO3dRenderer::set_chunk_wireframe(std::size_t chunk_index, bool wirefra
 }
 
 void HelloO3dRenderer::set_chunk_path_rail(std::size_t chunk_index, bool rail) {
-    if (impl_) scene_dirty(*impl_, "set_chunk_path_rail");
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
+    if (impl_->mesh_chunks[chunk_index].path_rail == rail) return; // (unchanged: the scene cache stays valid)
+    scene_dirty(*impl_, "set_chunk_path_rail");
     impl_->mesh_chunks[chunk_index].path_rail = rail;
 }
 
 void HelloO3dRenderer::set_chunk_fixed_lit(std::size_t chunk_index, bool fixed_lit) {
-    if (impl_) scene_dirty(*impl_, "set_chunk_fixed_lit");
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
     auto& chunk = impl_->mesh_chunks[chunk_index];
+    if (chunk.fixed_lit != fixed_lit) scene_dirty(*impl_, "set_chunk_fixed_lit");
     chunk.fixed_lit = fixed_lit;
     if (!fixed_lit) return;
     auto mark = [&](const std::vector<MaterialDrawBatch>& batches) {

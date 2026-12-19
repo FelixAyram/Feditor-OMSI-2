@@ -159,9 +159,61 @@ int restore_app_session_volume() {
     return fixed;
 }
 
+int set_app_session_mute(const bool mute) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool co_owned = SUCCEEDED(co);
+    int set = 0;
+    IMMDeviceEnumerator* en = nullptr;
+    IMMDeviceCollection* devs = nullptr;
+    if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+                                   reinterpret_cast<void**>(&en))) &&
+        SUCCEEDED(en->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &devs))) {
+        UINT count = 0;
+        devs->GetCount(&count);
+        const DWORD me = GetCurrentProcessId();
+        for (UINT d = 0; d < count; ++d) {
+            IMMDevice* dev = nullptr;
+            IAudioSessionManager2* mgr = nullptr;
+            IAudioSessionEnumerator* sessions = nullptr;
+            if (FAILED(devs->Item(d, &dev))) continue;
+            if (SUCCEEDED(dev->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&mgr))) &&
+                SUCCEEDED(mgr->GetSessionEnumerator(&sessions))) {
+                int n = 0;
+                sessions->GetCount(&n);
+                for (int i = 0; i < n; ++i) {
+                    IAudioSessionControl* ctl = nullptr;
+                    IAudioSessionControl2* ctl2 = nullptr;
+                    ISimpleAudioVolume* vol = nullptr;
+                    if (SUCCEEDED(sessions->GetSession(i, &ctl)) &&
+                        SUCCEEDED(ctl->QueryInterface(__uuidof(IAudioSessionControl2), reinterpret_cast<void**>(&ctl2)))) {
+                        DWORD pid = 0;
+                        ctl2->GetProcessId(&pid);
+                        if (pid == me &&
+                            SUCCEEDED(ctl->QueryInterface(__uuidof(ISimpleAudioVolume), reinterpret_cast<void**>(&vol))) &&
+                            SUCCEEDED(vol->SetMute(mute ? TRUE : FALSE, nullptr)))
+                            ++set;
+                    }
+                    release(vol);
+                    release(ctl2);
+                    release(ctl);
+                }
+            }
+            release(sessions);
+            release(mgr);
+            release(dev);
+        }
+    }
+    release(devs);
+    release(en);
+    if (co_owned) CoUninitialize();
+    omsi::log::info(std::string("audio session ") + (mute ? "muted" : "unmuted") + " (" + std::to_string(set) + " sessions)");
+    return set;
+}
+
 } // namespace omsi::sound
 #else
 namespace omsi::sound {
 int restore_app_session_volume() { return 0; }
+int set_app_session_mute(bool) { return 0; }
 } // namespace omsi::sound
 #endif

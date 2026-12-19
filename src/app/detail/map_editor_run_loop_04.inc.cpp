@@ -4903,6 +4903,26 @@
                         ImGui::End();
                     }
                 }
+                // the drive pause: a banner while it lasts (in the cab and in the editor round the paused bus)
+                if (sim_paused && omsi_bus) {
+                    ImDrawList* fg = ImGui::GetForegroundDrawList();
+                    const ImGuiViewport* vp = ImGui::GetMainViewport();
+                    const char* big = omsi::ui::i18n::tr_lit("PAUSA");
+                    // ("small" is a macro of the Windows headers: sub_line)
+                    const char* sub_line = bus_drive_active
+                                               ? omsi::ui::i18n::tr_lit("P seguir  |  Shift+F7 editar con la simulación detenida  |  F7 bajarse")
+                                               : omsi::ui::i18n::tr_lit("Simulación detenida  |  Shift+F7 volver al bus donde estabas");
+                    const float scale = 2.2f;
+                    ImFont* font = ImGui::GetFont();
+                    const ImVec2 bs = ImVec2(ImGui::CalcTextSize(big).x * scale, ImGui::GetFontSize() * scale);
+                    const ImVec2 ss = ImGui::CalcTextSize(sub_line);
+                    const float cx = vp->Pos.x + vp->Size.x * 0.5f, top = vp->Pos.y + 70.f;
+                    const float w = (std::max)(bs.x, ss.x) + 28.f;
+                    fg->AddRectFilled(ImVec2(cx - w * 0.5f, top - 8.f), ImVec2(cx + w * 0.5f, top + bs.y + ss.y + 14.f),
+                                      IM_COL32(0, 0, 0, 160), 8.f);
+                    fg->AddText(font, ImGui::GetFontSize() * scale, ImVec2(cx - bs.x * 0.5f, top), IM_COL32(255, 210, 60, 255), big);
+                    fg->AddText(ImVec2(cx - ss.x * 0.5f, top + bs.y + 4.f), IM_COL32(255, 255, 255, 230), sub_line);
+                }
                 // walk mode: the controls as text at the bottom, and the crosshair of walk-edit
                 if (coop_walk_active) {
                     ImDrawList* fg = ImGui::GetForegroundDrawList();
@@ -5315,7 +5335,7 @@
                     double clock_dt = clock_now - s_clock_last;
                     s_clock_last = clock_now;
                     if (!(clock_dt > 0.0) || clock_dt > 0.5) clock_dt = 0.0;
-                    if (stw.time_running && clock_dt > 0.0) {
+                    if (stw.time_running && clock_dt > 0.0 && !sim_paused) { // (the drive pause stops the clock too)
                         stw.sim_hour += static_cast<float>(clock_dt * static_cast<double>(stw.time_speed) / 3600.0);
                         while (stw.sim_hour >= 24.f) {
                             stw.sim_hour -= 24.f;

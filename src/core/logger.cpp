@@ -7,12 +7,14 @@
 #include <shlobj.h>
 
 #include <chrono>
+#include <condition_variable>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -92,18 +94,119 @@ bool file_only(std::string_view msg) {
     return false;
 }
 
-void write_line(const char* level, std::string_view msg) {
-    const std::string line = "[" + timestamp() + "] [" + level + "] " + std::string(msg);
-    std::lock_guard lock(g_mutex);
-
+// One line to the console and the file (g_mutex held). Returns whether it asks for a flush now.
+bool emit_unlocked(char level, const std::string& line, std::string_view msg) {
     if (!file_only(msg) && console_allow(msg))
         std::cerr << line << '\n';
-
     if (g_file.is_open()) {
         g_file << line << '\n';
         g_dirty = true;
-        flush_file_unlocked(level[0] == 'E' || level[0] == 'W' || msg_needs_immediate_flush(msg));
     }
+    return level == 'E' || level == 'W' || msg_needs_immediate_flush(msg);
+}
+
+// The lines are written by a thread of their own: the caller only queues the text. Console output (std::cerr to a
+// console window) and the file write took milliseconds on the editor's frame whenever a module logged a burst - the
+// junction generator logs a line per car link near a kerb on every rebuild. Errors still go out at once, in order
+// (the queue is drained first), so the last line before a crash is on disk.
+struct QueuedLine {
+    std::string line;
+    std::size_t msg_off = 0;
+    char level = 'I';
+};
+// (never destroyed: the writer thread is detached and may still wait on these while the process's statics go)
+struct WriterQueue {
+    std::mutex mu;
+    std::condition_variable cv;
+    std::condition_variable drained;
+    std::vector<QueuedLine> queue;
+    std::uint64_t pushed = 0, written = 0;
+    bool running = false; // the writer thread is up
+    bool stop = false;    // shutdown(): the writer ends once the queue is empty; later lines are written directly
+};
+WriterQueue& wq() {
+    static WriterQueue* q = new WriterQueue();
+    return *q;
+}
+
+void writer_loop() {
+    auto& q = wq();
+    std::vector<QueuedLine> batch;
+    for (;;) {
+        {
+            std::unique_lock lk(q.mu);
+            // (sleeps until there are lines: no wake-ups of its own that could touch the file while the process ends)
+            q.cv.wait(lk, [&] { return !q.queue.empty() || q.stop; });
+            if (q.queue.empty() && q.stop) {
+                q.running = false;
+                q.drained.notify_all();
+                return;
+            }
+            batch.swap(q.queue);
+        }
+        {
+            std::lock_guard lock(g_mutex);
+            bool force = false;
+            for (const auto& l : batch)
+                force |= emit_unlocked(l.level, l.line, std::string_view(l.line).substr(l.msg_off));
+            flush_file_unlocked(force); // (else at most once a second, as before; the rest at shutdown / exit)
+        }
+        {
+            std::lock_guard lk(q.mu);
+            q.written += batch.size();
+        }
+        q.drained.notify_all();
+        batch.clear();
+    }
+}
+
+// Wait until every queued line is written (bounded: a stuck disk must not hang the caller forever).
+void drain(std::chrono::milliseconds limit) {
+    auto& q = wq();
+    std::unique_lock lk(q.mu);
+    if (!q.running) return;
+    const std::uint64_t target = q.pushed;
+    q.cv.notify_one();
+    q.drained.wait_for(lk, limit, [&] { return q.written >= target || !q.running; });
+}
+
+// Drain and end the writer (shutdown): from then on lines are written on the caller's thread.
+void stop_writer(std::chrono::milliseconds limit) {
+    drain(limit);
+    auto& q = wq();
+    std::unique_lock lk(q.mu);
+    q.stop = true;
+    q.cv.notify_all();
+    q.drained.wait_for(lk, limit, [&] { return !q.running; });
+}
+
+void write_line(const char* level, std::string_view msg) {
+    std::string line = "[" + timestamp() + "] [" + level + "] ";
+    const std::size_t off = line.size();
+    line.append(msg.data(), msg.size());
+    auto& q = wq();
+    bool direct = level[0] == 'E';
+    {
+        std::lock_guard lk(q.mu);
+        if (q.stop) direct = true; // (after shutdown: no writer any more)
+        if (!direct) {
+            if (!q.running) {
+                q.running = true;
+                std::thread(writer_loop).detach(); // (lives as long as the process or until shutdown())
+            }
+            q.queue.push_back(QueuedLine{std::move(line), off, level[0]});
+            ++q.pushed;
+        }
+    }
+    if (!direct) {
+        q.cv.notify_one();
+        return;
+    }
+    // errors (and anything after shutdown): everything queued before them first, then this one, flushed - now
+    drain(std::chrono::milliseconds(2000));
+    std::lock_guard lock(g_mutex);
+    emit_unlocked(level[0], line, msg);
+    flush_file_unlocked(true);
 }
 
 std::filesystem::path exe_dir() {
@@ -152,6 +255,12 @@ bool try_open(const std::filesystem::path& path) {
 } // namespace
 
 void init(const std::filesystem::path& log_path) {
+    {
+        // (opened again after a shutdown: lines go through the writer thread again)
+        auto& q = wq();
+        std::lock_guard lk(q.mu);
+        if (!q.running) q.stop = false;
+    }
     std::lock_guard lock(g_mutex);
     g_last_flush = {};
     g_dirty = false;
@@ -206,6 +315,7 @@ void init(const std::filesystem::path& log_path) {
 }
 
 void shutdown() {
+    stop_writer(std::chrono::milliseconds(3000)); // (the queued lines first, then the writer ends)
     std::lock_guard lock(g_mutex);
     if (g_file.is_open()) {
         if (g_console_suppressed > 0)
@@ -223,6 +333,7 @@ void warn(std::string_view msg) { write_line("WARN", msg); }
 void error(std::string_view msg) { write_line("ERROR", msg); }
 
 void flush() {
+    drain(std::chrono::milliseconds(2000));
     std::lock_guard lock(g_mutex);
     flush_file_unlocked(true);
 }
