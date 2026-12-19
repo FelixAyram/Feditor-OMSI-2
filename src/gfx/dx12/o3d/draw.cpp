@@ -1588,15 +1588,17 @@ void HelloO3dRenderer::populate_command_list() {
     // ---- Terrain tile LOD: pick a level per heavy tile by ring distance to the camera tile -------------
     // ring 0 (tile under the camera) = original mesh, ring 1 = level 2, ring 2 = level 3, ring >= 3 = level 4.
     // Heights (heightfield / object placement) never read this mesh, so lowering it changes only the picture.
+    // Replaced buffers (LODs, detail meshes, re-uploaded meshes) freed once the GPU is certainly done with them -
+    // every frame: only with terrain LOD on they were never freed otherwise. Signed: an entry queued as "now + 8"
+    // looked 2^64 frames old to the unsigned test and went the very next frame.
+    ++d.lod_frame_counter;
+    for (std::size_t g = 0; g < d.lod_graveyard.size();) {
+        if (static_cast<std::int64_t>(d.lod_frame_counter - d.lod_graveyard[g].first) > 8) {
+            d.lod_graveyard[g] = std::move(d.lod_graveyard.back());
+            d.lod_graveyard.pop_back();
+        } else ++g;
+    }
     if (d.terrain_lod_enabled && !d.lod_chunks.empty()) {
-        ++d.lod_frame_counter;
-        // free replaced index buffers once the GPU is certainly done with them
-        for (std::size_t g = 0; g < d.lod_graveyard.size();) {
-            if (d.lod_frame_counter - d.lod_graveyard[g].first > 8u) {
-                d.lod_graveyard[g] = std::move(d.lod_graveyard.back());
-                d.lod_graveyard.pop_back();
-            } else ++g;
-        }
         // 1) adopt ONE finished job per frame (creates tiny upload-heap index buffers)
         HelloO3dRenderer::Impl::LodJobResult done;
         bool have_done = false;
@@ -1755,7 +1757,10 @@ void HelloO3dRenderer::populate_command_list() {
                     auto& D = *dd;
                     throw_hr(D.csm_alloc[fi]->Reset(), "csm alloc reset");
                     throw_hr(D.csm_list[fi]->Reset(D.csm_alloc[fi].Get(), nullptr), "csm list reset");
-                    render_csm_pass(D, D.csm_list[fi].Get(), fi, ci, false, ci2); // (its caster pass in parallel: the caller helps, no wait-lock)
+                    // (its caster pass on this thread alone: the pool helpers are below normal and pinned to a core - while
+                    //  tiles streamed in, one preempted holding a slice made this thread, and the frame, wait a whole
+                    //  scheduler quantum: csm_wait 16-23 ms)
+                    render_csm_pass(D, D.csm_list[fi].Get(), fi, ci, true, ci2);
                     throw_hr(D.csm_list[fi]->Close(), "csm list close");
                     result = 1;
                 } catch (...) {
@@ -2093,6 +2098,31 @@ void HelloO3dRenderer::populate_command_list() {
         };
         static const bool s_mt_off = std::getenv("OMSI_NO_MT_RECORD") != nullptr; // (A/B test switch)
         const auto& ops = lists.surface_opaque;
+        static std::uint32_t s_diag_frames = 0;
+    // OMSI_DRAW_DIAG: which meshes the opaque list is made of (by file) and how many vertex buffers they really use
+    if ((s_diag_frames++ % 300u) == 0u && std::getenv("OMSI_DRAW_DIAG")) {
+        std::unordered_map<std::string, std::pair<int, std::unordered_set<std::uint64_t>>> by;
+        std::unordered_set<std::uint64_t> vbs;
+        for (const std::size_t i : ops) {
+            const auto& c = d.mesh_chunks[i];
+            auto& e = by[c.meta.mesh_file];
+            ++e.first;
+            e.second.insert(c.vertex_buffer_view.BufferLocation);
+            vbs.insert(c.vertex_buffer_view.BufferLocation);
+        }
+        std::vector<std::pair<int, std::string>> top;
+        for (const auto& [k, v] : by)
+            top.emplace_back(v.first, k + " vb=" + std::to_string(v.second.size()));
+        std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        std::string s = "DRAWDIAG visible=" + std::to_string(visible_chunks.size()) + " pre_o=" + std::to_string(lists.presurface_opaque.size()) +
+                        " terrain=" + std::to_string(lists.terrain.size()) + " s_alpha=" + std::to_string(lists.surface_alpha.size()) +
+                        " nozw=" + std::to_string(lists.alpha_nozwrite.size()) + " shadow=" + std::to_string(lists.shadow.size()) +
+                        " ghost=" + std::to_string(lists.ghost.size()) + " rails=" + std::to_string(lists.rails.size()) +
+                        " wire=" + std::to_string(lists.wireframe.size()) + " opaque=" + std::to_string(ops.size()) +
+                        " distinct_vb=" + std::to_string(vbs.size()) + " files=" + std::to_string(by.size()) + " top:";
+        for (std::size_t t = 0; t < top.size() && t < 25; ++t) s += " [" + std::to_string(top[t].first) + " " + top[t].second + "]";
+        omsi::log::info(s);
+    }
         constexpr int kW = HelloO3dRenderer::Impl::kRecWorkers;
         // (four lists recorded one after another on a PC without helper threads cost more than one list)
         bool parallel = !s_mt_off && ops.size() >= 1200 && RenderPool::get().helpers() > 0;
@@ -2245,7 +2275,244 @@ void HelloO3dRenderer::populate_command_list() {
     }
     for (std::size_t i : lists.alpha_nozwrite)
         draw_chunk_batches(d.mesh_chunks[i], d.mesh_chunks[i].alpha_nozwrite_batches, false);
+    // [PERF] Path rails merged: every rail was its own mesh and its own draw (1500 of the 1550 draws of a
+    // 2000 m view with paths on). Rails with their vertices on the CPU (set_chunk_merge_vertices) that look the
+    // same - texture, colour, opacity, phase - and lie in the same 256 m cell are drawn as ONE mesh; a cell is
+    // rebuilt only when its members or their look change (a hovered rail moves to its own group). All of them, not
+    // only those in the frustum: the GPU clips the rest, and the groups do not change as the camera turns.
+    // Anything else (no CPU vertices, several batches, a world matrix) is drawn one by one as before.
+    // OMSI_RAIL_MERGE=0 turns it off.
+    static const bool s_rail_merge = [] {
+        const char* e = std::getenv("OMSI_RAIL_MERGE");
+        return !(e && *e == '0');
+    }();
+    static std::vector<std::uint8_t> rail_merged; // (per chunk: drawn in a merged cell this frame)
+    rail_merged.assign(d.mesh_chunks.size(), 0);
+    bool any_rail_merged = false;
+    if (s_rail_merge && !d.rail_cpu_verts.empty() && !t_mirror_pass) {
+        static const DirectX::XMFLOAT4X4 kIdT = [] {
+            DirectX::XMFLOAT4X4 m;
+            DirectX::XMStoreFloat4x4(&m, DirectX::XMMatrixIdentity());
+            return m;
+        }();
+        auto mixh = [](std::uint64_t h, std::uint64_t v) { return (h ^ (v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2))) * 1099511628211ull; };
+        auto fbits = [](float f) {
+            std::uint32_t u;
+            std::memcpy(&u, &f, 4);
+            return static_cast<std::uint64_t>(u);
+        };
+        struct Cand {
+            std::uint64_t key;
+            std::size_t chunk;
+        };
+        // (the classification only changes with the scene - every look / visibility change moves scene_epoch -
+        //  or with a rail's vertices: while neither moved, last frame's groups are this frame's, nothing walked)
+        static std::vector<Cand> cands;
+        static std::uint64_t s_c_epoch = 0, s_c_gen = ~std::uint64_t{0};
+        static std::size_t s_c_chunks = 0, s_c_n = 0;
+        const bool reuse = s_c_epoch == d.scene_epoch && s_c_gen == d.rail_cpu_gen && s_c_chunks == d.mesh_chunks.size() &&
+                           s_c_n == d.rail_cpu_verts.size();
+        if (!reuse) cands.clear();
+        if (!reuse) cands.reserve(d.rail_cpu_verts.size());
+        for (auto it = d.rail_cpu_verts.begin(); !reuse && it != d.rail_cpu_verts.end();) {
+            const std::size_t ci = it->first;
+            if (ci >= d.mesh_chunks.size()) {
+                it = d.rail_cpu_verts.erase(it);
+                continue;
+            }
+            const auto& c = d.mesh_chunks[ci];
+            const auto& rv = it->second;
+            ++it;
+            if (!c.path_rail || !c.meta.visible || c.invert_color || c.wireframe || c.screen_space || !d.pipeline_state_path_rail)
+                continue;
+            const int kinds = (c.opaque_batches.empty() ? 0 : 1) + (c.alpha_batches.empty() ? 0 : 1) +
+                              (c.alpha_nozwrite_batches.empty() ? 0 : 1);
+            if (kinds != 1) continue;
+            const int kind = !c.opaque_batches.empty() ? 0 : (!c.alpha_batches.empty() ? 1 : 2);
+            const auto& bl = kind == 0 ? c.opaque_batches : (kind == 1 ? c.alpha_batches : c.alpha_nozwrite_batches);
+            if (bl.size() != 1) continue;
+            const auto& b = bl.front();
+            if (b.index_start != 0 || b.index_count != c.pick_indices.size() || rv.verts.size() != c.pick_positions.size() ||
+                rv.verts.empty() || b.mirror_index >= 0 || c.lod_level != 0 || c.detail_active)
+                continue;
+            if (std::memcmp(&c.local_world_transposed, &kIdT, sizeof kIdT) != 0) continue;
+            const auto& p0 = rv.verts.front().position;
+            const auto cx = static_cast<std::int64_t>(std::floor(p0[0] / 256.f));
+            const auto cy = static_cast<std::int64_t>(std::floor(p0[1] / 256.f));
+            std::uint64_t k = 1469598103934665603ull;
+            k = mixh(k, static_cast<std::uint64_t>(cx));
+            k = mixh(k, static_cast<std::uint64_t>(cy));
+            k = mixh(k, static_cast<std::uint64_t>(kind));
+            k = mixh(k, b.srv_gpu.ptr);
+            k = mixh(k, (b.has_texture ? 1u : 0u) | (b.no_zwrite ? 2u : 0u) | (b.no_zcheck ? 4u : 0u) |
+                            (b.is_presurface ? 8u : 0u) | (b.is_on_surface ? 16u : 0u) | (b.double_sided ? 32u : 0u) |
+                            (b.is_shadow ? 64u : 0u) | (b.is_text_texture ? 128u : 0u) |
+                            (static_cast<std::uint64_t>(static_cast<int>(b.alpha_mode)) << 8));
+            k = mixh(k, fbits(b.uv_off_x) | (fbits(b.uv_off_y) << 32));
+            k = mixh(k, fbits(b.alpha_scale) | (fbits(b.alpha_ref) << 32));
+            k = mixh(k, fbits(c.highlight) | (fbits(c.highlight_r) << 32));
+            k = mixh(k, fbits(c.highlight_g) | (fbits(c.highlight_b) << 32));
+            k = mixh(k, fbits(c.opacity) | (static_cast<std::uint64_t>(static_cast<int>(c.render_phase)) << 32));
+            k = mixh(k, (c.surface_bias ? 1u : 0u) | (c.decal ? 2u : 0u) | (c.fixed_lit ? 4u : 0u) |
+                            (c.is_presurface ? 8u : 0u) | (c.wind_sway ? 16u : 0u));
+            cands.push_back({k, ci});
+        }
+        if (!reuse) {
+            std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) {
+                return a.key != b.key ? a.key < b.key : a.chunk < b.chunk;
+            });
+            s_c_epoch = d.scene_epoch;
+            s_c_gen = d.rail_cpu_gen;
+            s_c_chunks = d.mesh_chunks.size();
+            s_c_n = d.rail_cpu_verts.size();
+        }
+        const std::uint64_t frame_no = d.lod_frame_counter;
+        static std::uint64_t s_rm_frames = 0, s_rm_rebuilds = 0, s_rm_groups = 0, s_rm_cands = 0;
+        static double s_rm_ms = 0.0;
+        const auto rm_t0 = std::chrono::steady_clock::now();
+        for (std::size_t g0 = 0; g0 < cands.size();) {
+            std::size_t g1 = g0;
+            std::uint64_t sig = 1469598103934665603ull;
+            while (g1 < cands.size() && cands[g1].key == cands[g0].key) {
+                if (!reuse) {
+                    sig = mixh(sig, cands[g1].chunk);
+                    sig = mixh(sig, d.rail_cpu_verts[cands[g1].chunk].gen);
+                }
+                ++g1;
+            }
+            auto& grp = d.rail_groups[cands[g0].key];
+            if (reuse) sig = grp.sig;
+            grp.last_frame = frame_no;
+            bool ok = grp.buf != nullptr && grp.sig == sig;
+            ++s_rm_groups;
+            if (!ok) {
+                ++s_rm_rebuilds;
+                // (re)build the cell's merged mesh: the members' vertices one after another, their indices moved on
+                std::size_t nv = 0, ni = 0;
+                for (std::size_t g = g0; g < g1; ++g) {
+                    nv += d.rail_cpu_verts[cands[g].chunk].verts.size();
+                    ni += d.mesh_chunks[cands[g].chunk].pick_indices.size();
+                }
+                const UINT64 vbytes = static_cast<UINT64>(nv) * sizeof(omsi::o3d::Vertex);
+                const UINT64 ioff = (vbytes + 255ull) & ~255ull;
+                const UINT64 total = ioff + static_cast<UINT64>(ni) * sizeof(std::uint32_t);
+                Microsoft::WRL::ComPtr<ID3D12Resource> buf;
+                const CD3DX12_HEAP_PROPERTIES upload_heap(D3D12_HEAP_TYPE_UPLOAD);
+                const CD3DX12_RESOURCE_DESC desc = CD3DX12_RESOURCE_DESC::Buffer(total);
+                void* mapped = nullptr;
+                if (nv > 0 && nv < 0xFFFFFFFFull && SUCCEEDED(d.device->CreateCommittedResource(
+                                    &upload_heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                    nullptr, IID_PPV_ARGS(buf.GetAddressOf()))) &&
+                    SUCCEEDED(buf->Map(0, nullptr, &mapped))) {
+                    auto* vdst = static_cast<omsi::o3d::Vertex*>(mapped);
+                    auto* idst = reinterpret_cast<std::uint32_t*>(static_cast<std::uint8_t*>(mapped) + ioff);
+                    std::uint32_t base = 0;
+                    float bmn[3] = {1.e30f, 1.e30f, 1.e30f}, bmx[3] = {-1.e30f, -1.e30f, -1.e30f};
+                    grp.members.clear();
+                    for (std::size_t g = g0; g < g1; ++g) {
+                        const auto& vv = d.rail_cpu_verts[cands[g].chunk].verts;
+                        const auto& ii = d.mesh_chunks[cands[g].chunk].pick_indices;
+                        std::memcpy(vdst, vv.data(), vv.size() * sizeof(omsi::o3d::Vertex));
+                        vdst += vv.size();
+                        for (const auto& v : vv)
+                            for (int a = 0; a < 3; ++a) {
+                                bmn[a] = (std::min)(bmn[a], v.position[a]);
+                                bmx[a] = (std::max)(bmx[a], v.position[a]);
+                            }
+                        for (const std::uint32_t x : ii) *idst++ = x + base;
+                        base += static_cast<std::uint32_t>(vv.size());
+                        grp.members.push_back(cands[g].chunk);
+                    }
+                    buf->Unmap(0, nullptr);
+                    // into video memory once (the GPU read the upload heap over the bus every frame): a copy on
+                    // this frame's list, the staging buffer freed when the frames in flight are done
+                    {
+                        Microsoft::WRL::ComPtr<ID3D12Resource> vram;
+                        const CD3DX12_HEAP_PROPERTIES default_heap(D3D12_HEAP_TYPE_DEFAULT);
+                        if (SUCCEEDED(d.device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                                        D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                                        IID_PPV_ARGS(vram.GetAddressOf())))) {
+                            t_rc->cl->CopyBufferRegion(vram.Get(), 0, buf.Get(), 0, total);
+                            D3D12_RESOURCE_BARRIER rb = dx12_transition_barrier(
+                                vram.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                                D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER);
+                            t_rc->cl->ResourceBarrier(1, &rb);
+                            d.lod_graveyard.emplace_back(d.lod_frame_counter + 8u, std::move(buf));
+                            buf = vram;
+                        }
+                    }
+                    if (grp.buf) d.lod_graveyard.emplace_back(d.lod_frame_counter + 8u, std::move(grp.buf));
+                    grp.buf = buf;
+                    grp.sig = sig;
+                    const auto& rep = d.mesh_chunks[cands[g0].chunk];
+                    grp.proxy = rep;
+                    auto& px = grp.proxy;
+                    px.pick_positions.clear();
+                    px.pick_indices.clear();
+                    px.shadow_batches.clear();
+                    px.detail_batches.clear();
+                    px.vb_alloc.reset();
+                    px.vertex_buffer = buf;
+                    px.index_buffer = buf;
+                    px.vertex_buffer_view.BufferLocation = buf->GetGPUVirtualAddress();
+                    px.vertex_buffer_view.StrideInBytes = sizeof(omsi::o3d::Vertex);
+                    px.vertex_buffer_view.SizeInBytes = static_cast<UINT>(vbytes);
+                    px.index_buffer_view.BufferLocation = buf->GetGPUVirtualAddress() + ioff;
+                    px.index_buffer_view.SizeInBytes = static_cast<UINT>(ni * sizeof(std::uint32_t));
+                    px.index_buffer_view.Format = DXGI_FORMAT_R32_UINT;
+                    for (int a = 0; a < 3; ++a) {
+                        px.meta.bbox_min[a] = bmn[a];
+                        px.meta.bbox_max[a] = bmx[a];
+                    }
+                    for (auto* bl : {&px.opaque_batches, &px.alpha_batches, &px.alpha_nozwrite_batches})
+                        for (auto& b : *bl) {
+                            b.index_start = 0;
+                            b.index_count = static_cast<std::uint32_t>(ni);
+                        }
+                    ok = true;
+                }
+            }
+            // (a cell out of view: its rails stay merged - nothing drawn; 2 m margin for the rails' lift)
+            if (ok && have_frustum &&
+                !omsi::aabb_in_frustum(cull_frustum, grp.proxy.meta.bbox_min[0] - 2.f, grp.proxy.meta.bbox_min[1] - 2.f,
+                                       grp.proxy.meta.bbox_min[2] - 2.f, grp.proxy.meta.bbox_max[0] + 2.f,
+                                       grp.proxy.meta.bbox_max[1] + 2.f, grp.proxy.meta.bbox_max[2] + 2.f)) {
+                for (std::size_t g = g0; g < g1; ++g) rail_merged[cands[g].chunk] = 1;
+                any_rail_merged = true;
+                g0 = g1;
+                continue;
+            }
+            if (ok) {
+                const auto& px = grp.proxy;
+                if (!px.opaque_batches.empty()) draw_chunk_batches(px, px.opaque_batches, false);
+                if (!px.alpha_batches.empty()) draw_chunk_batches(px, px.alpha_batches, false);
+                if (!px.alpha_nozwrite_batches.empty()) draw_chunk_batches(px, px.alpha_nozwrite_batches, false);
+                for (std::size_t g = g0; g < g1; ++g) rail_merged[cands[g].chunk] = 1;
+                any_rail_merged = true;
+            }
+            g0 = g1;
+        }
+        s_rm_cands += cands.size();
+        s_rm_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - rm_t0).count();
+        if (++s_rm_frames % 300u == 0u) {
+            omsi::log::info("rail merge: per frame groups=" + std::to_string(s_rm_groups / 300u) + " rails=" +
+                            std::to_string(s_rm_cands / 300u) + " rebuilds=" + std::to_string(s_rm_rebuilds) +
+                            "/300f ms=" + std::to_string(s_rm_ms / 300.0));
+            s_rm_rebuilds = s_rm_groups = s_rm_cands = 0;
+            s_rm_ms = 0.0;
+        }
+        // groups no rail is in any more: their buffer goes once the frames in flight are done
+        for (auto it = d.rail_groups.begin(); it != d.rail_groups.end();) {
+            if (it->second.last_frame != frame_no) {
+                if (it->second.buf) d.lod_graveyard.emplace_back(d.lod_frame_counter + 8u, std::move(it->second.buf));
+                it = d.rail_groups.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
     for (std::size_t i : lists.rails) {
+        if (any_rail_merged && rail_merged[i]) continue; // (drawn in its cell's merged mesh)
         const auto& c = d.mesh_chunks[i];
         if (!c.opaque_batches.empty()) draw_chunk_batches(c, c.opaque_batches, false);
         if (!c.alpha_batches.empty()) draw_chunk_batches(c, c.alpha_batches, false);

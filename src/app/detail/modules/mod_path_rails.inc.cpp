@@ -168,7 +168,7 @@
         panel.show_path_rule(view);
         panel.set_selection_text(label);
     };
-    auto resolve_path_tex = [&](int typ, int dir) {
+    auto resolve_path_tex_uncached = [&](int typ, int dir) {
         const char* family = "cars";
         switch (typ) {
         case 1: family = "hum"; break;
@@ -188,6 +188,18 @@
             if (std::filesystem::exists(cand)) return cand;
         }
         return std::filesystem::path{};
+    };
+    // (looked up once per kind and direction: every rail asked the disk up to 8 times while tiles streamed in)
+    auto resolve_path_tex = [&](int typ, int dir) -> std::filesystem::path {
+        static std::filesystem::path s_root;
+        static std::unordered_map<int, std::filesystem::path> s_tex;
+        if (s_root != cfg.omsi_root) {
+            s_tex.clear();
+            s_root = cfg.omsi_root;
+        }
+        const int key = typ * 8 + (dir == 2 ? 1 : 0);
+        if (const auto it = s_tex.find(key); it != s_tex.end()) return it->second;
+        return s_tex[key] = resolve_path_tex_uncached(typ, dir);
     };
     // OMSI editor visual filter (Unit84 TPathRule_Road + map editor brush mode):
     // Only the ACTIVE brush category is coloured. Other rule types stay invisible (original tex).
@@ -1221,6 +1233,8 @@
             if (ok) chunk = renderer.chunk_count() - 1;
         }
         if (!ok) return;
+        // (its vertices to the renderer too: rails that look the same are drawn as one mesh per cell)
+        renderer.set_chunk_merge_vertices(chunk, verts.data(), static_cast<std::uint32_t>(verts.size()));
         PathRail rail{};
         rail.chunk = chunk;
         rail.owner_id = owner;

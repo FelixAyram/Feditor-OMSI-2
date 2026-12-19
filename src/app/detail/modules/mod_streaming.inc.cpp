@@ -3236,6 +3236,57 @@
                 }
                 bool assets_pending = false;
                 if (const sco::SceneryObject* sco = cached_sco(obj->sco_path); sco && !sco->tree.valid) {
+                    // The [matl] maps of the .sco too (envmap, nightmap, transmap, lightmap, a diffuse of its own):
+                    // only the .o3d's own textures were decoded ahead, these were read and decoded on the main
+                    // thread while the object was created (load_texture_file from upload_mesh_gpu)
+                    if (!sco->materials.empty()) {
+                        const std::string mk = "m:" + obj->sco_path.lexically_normal().string();
+                        if (!other_assets_ready(mk)) {
+                            std::filesystem::path base;
+                            for (const auto& mr : sco->meshes)
+                                if (mr.is_o3d && !mr.mesh_file.empty()) {
+                                    base = mr.mesh_file;
+                                    break;
+                                }
+                            std::vector<std::string> names;
+                            for (const auto& m : sco->materials) {
+                                if (!m.diffuse_texture.empty() && m.diffuse_texture.find("xxxxxxxxxx") == std::string::npos)
+                                    names.push_back(m.diffuse_texture);
+                                for (const auto* o : {&m.envmap_texture, &m.nightmap_texture, &m.transmap_texture,
+                                                      &m.lightmap_texture, &m.item_nightmap_texture,
+                                                      &m.item_lightmap_texture})
+                                    if (*o && !(*o)->empty()) names.push_back(**o);
+                            }
+                            if (base.empty() || names.empty()) {
+                                std::lock_guard<std::mutex> lk(s_o3d_assets.mu);
+                                s_o3d_assets.ready.insert(mk);
+                            } else {
+                                bool fresh = false;
+                                {
+                                    std::lock_guard<std::mutex> lk(s_o3d_assets.mu);
+                                    fresh = s_o3d_assets.inflight.insert(mk).second;
+                                }
+                                if (fresh)
+                                    omsi::JobSystem::global().submit(
+                                        [mk, base, names = std::move(names), root = o3d_assets_root]() {
+                                            try {
+                                                std::vector<std::filesystem::path> tex;
+                                                for (const auto& n : names)
+                                                    if (const auto t = gfx::dx12::resolve_texture_path(base, n, root))
+                                                        tex.push_back(*t);
+                                                if (!tex.empty()) gfx::dx12::prefetch_textures_cpu(tex);
+                                            } catch (...) {
+                                            }
+                                            // ready even when it failed: the main thread loads (and reports) it
+                                            std::lock_guard<std::mutex> lk(s_o3d_assets.mu);
+                                            s_o3d_assets.inflight.erase(mk);
+                                            s_o3d_assets.ready.insert(mk);
+                                        },
+                                        omsi::JobSystem::Priority::High);
+                                assets_pending = true;
+                            }
+                        }
+                    }
                     for (const auto& mesh_ref : sco->meshes) {
                         if (mesh_ref.mesh_file.empty()) continue;
                         if (mesh_ref.is_o3d) {

@@ -147,6 +147,9 @@ public:
     void set_fog_scale(float scale);
     void set_chunk_fixed_lit(std::size_t chunk_index, bool fixed_lit);
     void set_chunk_path_rail(std::size_t chunk_index, bool rail);
+    // A path rail's vertices kept on the CPU (its indices are the pick copy): rails that look the same are then
+    // drawn merged, a few draws per 256 m cell instead of one per rail. Dropped when the mesh is replaced.
+    void set_chunk_merge_vertices(std::size_t chunk_index, const omsi::o3d::Vertex* vertices, std::uint32_t count);
     void mark_texture_slot_ignore_season(std::uint32_t slot);
     // Coarse frustum bins: WC row size (not 300 m). Origin is editor-space SW of the cell at (0,0).
     void set_tile_cull_cell(float origin_x, float origin_y, float width_m, float height_m);

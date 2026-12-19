@@ -226,7 +226,9 @@
     // shown, the camera moving on across tiles), FPS windows to the log, then the editor closes
     const double bench_fly_secs = std::getenv("OMSI_BENCH_FLY") ? std::atof(std::getenv("OMSI_BENCH_FLY")) : 0.0;
     if (bench_fly_secs > 0.0) {
-        editor_tile_radius = 1;
+        // (OMSI_BENCH_TILES: the tile radius of the test, 1 = 3x3, 2 = 5x5)
+        const char* bt = std::getenv("OMSI_BENCH_TILES");
+        editor_tile_radius = (bt && *bt) ? (std::max)(1, std::atoi(bt)) : 1;
         editor_visual_radius_m = 2000.f;
         editor_cpu_radius_m = 2000.f;
     }
@@ -2624,19 +2626,31 @@
                 auto& cached = texttex_raster_cache[item.rkey];
                 if (cached.rgba.empty()) cached = std::move(item.img);
                 ++n_bake_apply;
-                if (texttex_chunk_place.empty()) {
+                // (kept while the dynamic object list is the same: rebuilt over every dynamic object each frame a
+                //  text was ready, it ate the frame's budget, the text was put back for lack of it, and the next
+                //  frame did it all again - 2.3 ms a frame for good. A stale entry is caught by the checks below.)
+                static const void* s_ttp_data = nullptr;
+                static std::size_t s_ttp_n = ~std::size_t{0}, s_ttp_places = ~std::size_t{0};
+                if (s_ttp_data != sco_dynamic_scene_refs.data() || s_ttp_n != sco_dynamic_scene_refs.size() ||
+                    s_ttp_places != scene_places.size() || texttex_chunk_place.empty()) {
+                    texttex_chunk_place.clear();
                     for (const auto& dref : sco_dynamic_scene_refs)
                         if (dref.scene_index < scene_places.size())
                             texttex_chunk_place[scene_places[dref.scene_index].chunk] = dref.scene_index;
+                    s_ttp_data = sco_dynamic_scene_refs.data();
+                    s_ttp_n = sco_dynamic_scene_refs.size();
+                    s_ttp_places = scene_places.size();
                 }
                 static const bool trace_ready = std::getenv("OMSI_TRACE_TEXTTEX") != nullptr;
                 const auto pit = texttex_chunk_place.find(item.chunk);
                 if (pit == texttex_chunk_place.end() || pit->second >= scene_places.size()) {
+                    s_ttp_n = ~std::size_t{0}; // (rebuilt on the next text: the place may be new)
                     if (trace_ready) log::info("texttex ready: no place for chunk " + std::to_string(item.chunk) + " obj " + std::to_string(item.obj_id));
                     continue;
                 }
                 auto& tsp = scene_places[pit->second];
                 if (!tsp.alive || tsp.chunk != item.chunk || tsp.object_id != item.obj_id) {
+                    s_ttp_n = ~std::size_t{0};
                     if (trace_ready) log::info("texttex ready: place mismatch obj " + std::to_string(item.obj_id) + " vs " + std::to_string(tsp.object_id));
                     continue;
                 }
@@ -2661,7 +2675,6 @@
                     log::info("texttex ready: replace failed obj " + std::to_string(item.obj_id) + " ti " + std::to_string(item.ti));
                 }
             }
-            texttex_chunk_place.clear();
             ms_texttex += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         }
 

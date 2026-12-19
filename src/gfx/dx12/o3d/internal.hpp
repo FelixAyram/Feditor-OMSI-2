@@ -1730,6 +1730,22 @@ struct HelloO3dRenderer::Impl {
     std::uint64_t lod_frame_counter = 0;
     // Replaced LOD index buffers stay alive a few frames (GPU may still be reading them).
     std::vector<std::pair<std::uint64_t, Microsoft::WRL::ComPtr<ID3D12Resource>>> lod_graveyard;
+    // Path rails drawn merged (set_chunk_merge_vertices): their CPU vertices, stamped so a group knows when a
+    // member's mesh changed; and the merged groups (one per look and 256 m cell), rebuilt when their members change.
+    struct RailCpuVerts {
+        std::vector<omsi::o3d::Vertex> verts;
+        std::uint64_t gen = 0;
+    };
+    std::unordered_map<std::size_t, RailCpuVerts> rail_cpu_verts;
+    std::uint64_t rail_cpu_gen = 0;
+    struct RailMergeGroup {
+        std::uint64_t sig = 0;
+        std::uint64_t last_frame = 0;
+        GpuMeshChunk proxy;           // the first member's state, the merged buffer, one batch over it all
+        Microsoft::WRL::ComPtr<ID3D12Resource> buf;
+        std::vector<std::size_t> members;
+    };
+    std::unordered_map<std::uint64_t, RailMergeGroup> rail_groups;
     // Cascaded shadow maps (3 cascades, Texture2DArray D32).
     static constexpr int kCsmCascades = 3;
     ComPtr<ID3D12Resource> csm_depth;

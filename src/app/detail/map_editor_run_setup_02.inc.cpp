@@ -1751,16 +1751,15 @@
                 // Their textures are read by the pool meanwhile (prefetch_textures_cpu skips what is in RAM).
                 std::unordered_set<std::string> tex_sent;
                 std::vector<std::filesystem::path> tex_queue;
+                // (decoded here, on this thread, before the meshes that use them are handed over: queued on the
+                //  pool they raced the meshes, and the main thread found them not decoded yet and read and decoded
+                //  them itself while uploading the strip - a frame stall per new texture while tiles streamed in)
                 auto flush_tex = [&]() {
                     if (tex_queue.empty()) return;
-                    omsi::JobSystem::global().submit(
-                        [texs = std::move(tex_queue)]() {
-                            try {
-                                gfx::dx12::prefetch_textures_cpu(texs);
-                            } catch (...) {
-                            }
-                        },
-                        omsi::JobSystem::Priority::Normal);
+                    try {
+                        gfx::dx12::prefetch_textures_cpu(tex_queue);
+                    } catch (...) {
+                    }
                     tex_queue.clear();
                 };
                 std::vector<AsyncRemeshResult> out;

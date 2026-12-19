@@ -599,13 +599,19 @@
         // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y also while walking (walk-only mode has the other editor keys off)
         const bool walk_undo_live = coop_walk_active && !bus_drive_active && !typing_ui &&
                                     GetForegroundWindow() == glfw_hwnd;
+        // (each key asked of Windows once per frame: the shortcuts asked GetAsyncKeyState dozens of times a frame)
+        std::array<signed char, 256> key_memo;
+        key_memo.fill(-1);
         auto hotkey_down = [&](int /*glfw_key*/, int vk) -> bool {
             if (!editor_keys_live) return false;
             // (walking: W A S D, E, space and shift are the walker's)
             if (coop_walk_active && (vk == 'W' || vk == 'A' || vk == 'S' || vk == 'D' || vk == 'E' || vk == VK_SPACE ||
                                      vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT))
                 return false;
-            return (GetAsyncKeyState(vk) & 0x8000) != 0;
+            if (vk < 0 || vk > 255) return (GetAsyncKeyState(vk) & 0x8000) != 0;
+            auto& m = key_memo[static_cast<std::size_t>(vk)];
+            if (m < 0) m = (GetAsyncKeyState(vk) & 0x8000) != 0 ? 1 : 0;
+            return m != 0;
         };
         // the key the user assigned to an editor action (Herramientas > Atajos), the default when unset
         auto sc_vk = [&](ui::EditorAction a, int def_vk) -> int {
@@ -4013,7 +4019,7 @@
         path_rails_forced_by_tool = ev.tool == ui::EditorTool::TrafficRules ||
                                     ev.tool == ui::EditorTool::TracksTrips ||
                                     ev.tool == ui::EditorTool::StationLinks;
-        show_path_rails = ev.show_path_rails || path_rails_forced_by_tool || bus_ai_paths_visible || bench_fly_secs > 0.0;
+        show_path_rails = ev.show_path_rails || path_rails_forced_by_tool || bus_ai_paths_visible || (bench_fly_secs > 0.0 && !std::getenv("OMSI_BENCH_NO_PATHS"));
         if (show_path_rails) {
             // Only rebuild when turning ON or user toggles markers — NOT every frame while
             // uploads are still empty (!any_alive). That was re-kicking CPU forever.

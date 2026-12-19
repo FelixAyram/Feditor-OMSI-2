@@ -298,7 +298,37 @@ void restore_editor_cfg_from_live(const std::filesystem::path& actual_dir,
     if (!ec) log::info("editor geo cfg restored into actual from " + src.string());
 }
 
+// child relative to root by the text alone when it is plainly inside it (same drive, root's folders first, compared
+// case-insensitively as Windows does): std::filesystem::relative opened every file to resolve its real path, and
+// saving a tile asked that for every object and spline (most of a save's time). Empty when not plainly inside.
+std::filesystem::path lexical_rel_under(const std::filesystem::path& child, const std::filesystem::path& root) {
+    if (child.empty() || root.empty() || !child.is_absolute()) return {};
+    const auto c = child.lexically_normal();
+    auto r = root.lexically_normal();
+    auto ci = c.begin();
+    for (auto ri = r.begin(); ri != r.end(); ++ri) {
+        if (ri->empty()) continue; // (a trailing separator)
+        if (ci == c.end()) return {};
+        const auto& a = ci->native();
+        const auto& b = ri->native();
+        if (a.size() != b.size() || _wcsnicmp(a.c_str(), b.c_str(), a.size()) != 0) return {};
+        ++ci;
+    }
+    std::filesystem::path out;
+    for (; ci != c.end(); ++ci) {
+        if (*ci == "..") return {};
+        out /= *ci;
+    }
+    return out;
+}
+
 std::string rel_omsi(const std::filesystem::path& abs, const std::filesystem::path& omsi_root) {
+    if (auto lex = lexical_rel_under(abs, omsi_root); !lex.empty()) {
+        auto s = lex.generic_string();
+        for (char& c : s)
+            if (c == '/') c = '\\';
+        return s;
+    }
     std::error_code ec;
     auto rel = std::filesystem::relative(abs, omsi_root, ec);
     if (ec) return abs.generic_string();
@@ -694,6 +724,10 @@ namespace {
 bool path_under(const std::filesystem::path& child, const std::filesystem::path& root, std::filesystem::path& rel_out) {
     std::error_code ec;
     if (child.empty() || root.empty()) return false;
+    if (auto lex = lexical_rel_under(child, root); !lex.empty()) {
+        rel_out = std::move(lex);
+        return true;
+    }
     rel_out = std::filesystem::relative(child.lexically_normal(), root.lexically_normal(), ec);
     if (ec || rel_out.empty()) return false;
     if (rel_out.begin()->string() == "..") return false;

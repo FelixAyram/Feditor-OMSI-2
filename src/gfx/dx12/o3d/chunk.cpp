@@ -422,6 +422,18 @@ void HelloO3dRenderer::set_chunk_path_rail(std::size_t chunk_index, bool rail) {
     impl_->mesh_chunks[chunk_index].path_rail = rail;
 }
 
+void HelloO3dRenderer::set_chunk_merge_vertices(std::size_t chunk_index, const omsi::o3d::Vertex* vertices,
+                                                std::uint32_t count) {
+    if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
+    auto& e = impl_->rail_cpu_verts[chunk_index];
+    if (!vertices || count == 0) {
+        impl_->rail_cpu_verts.erase(chunk_index);
+        return;
+    }
+    e.verts.assign(vertices, vertices + count);
+    e.gen = ++impl_->rail_cpu_gen;
+}
+
 void HelloO3dRenderer::set_chunk_fixed_lit(std::size_t chunk_index, bool fixed_lit) {
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
     auto& chunk = impl_->mesh_chunks[chunk_index];
@@ -1137,6 +1149,10 @@ bool HelloO3dRenderer::replace_textured_mesh(std::size_t chunk_index, const omsi
     const CD3DX12_RESOURCE_DESC vb_desc = CD3DX12_RESOURCE_DESC::Buffer(vertex_buffer_size);
     const CD3DX12_RESOURCE_DESC ib_desc = CD3DX12_RESOURCE_DESC::Buffer(index_buffer_size);
 
+    d.rail_cpu_verts.erase(chunk_index); // (new geometry: the caller hands its vertices again if it is a rail)
+    // (the old buffers may still be read by the frames in flight: kept until those are done, as the LODs)
+    if (chunk.vertex_buffer) d.lod_graveyard.emplace_back(d.lod_frame_counter + 8u, std::move(chunk.vertex_buffer));
+    if (chunk.index_buffer) d.lod_graveyard.emplace_back(d.lod_frame_counter + 8u, std::move(chunk.index_buffer));
     chunk.vertex_buffer.Reset();
     chunk.index_buffer.Reset();
     chunk.vb_alloc.reset();
@@ -1181,12 +1197,30 @@ bool HelloO3dRenderer::replace_textured_mesh(std::size_t chunk_index, const omsi
     std::filesystem::file_time_type tex_mt{};
     bool tex_id_ok = false;
     if (!texture_path.empty()) {
-        std::error_code tec;
-        tex_sz = std::filesystem::file_size(texture_path, tec);
-        if (!tec) {
-            tex_mt = std::filesystem::last_write_time(texture_path, tec);
-            tex_id_ok = !tec;
+        // (size and date of the file, asked of the disk again at most every 2 s per texture: the path rails of a
+        // tile coming in all share a few helper textures and each asked twice)
+        struct TexStat {
+            std::uintmax_t size = 0;
+            std::filesystem::file_time_type mt{};
+            bool ok = false;
+            ULONGLONG at = 0;
+        };
+        static std::unordered_map<std::wstring, TexStat> s_stat;
+        const ULONGLONG now = GetTickCount64();
+        auto& st = s_stat[texture_path.native()];
+        if (st.at == 0 || now - st.at > 2000) {
+            std::error_code tec;
+            st.ok = false;
+            st.size = std::filesystem::file_size(texture_path, tec);
+            if (!tec) {
+                st.mt = std::filesystem::last_write_time(texture_path, tec);
+                st.ok = !tec;
+            }
+            st.at = now;
         }
+        tex_sz = st.size;
+        tex_mt = st.mt;
+        tex_id_ok = st.ok;
     }
     const bool same_tex = !force_tex && tex_id_ok && texture_path == chunk.bound_tex &&
                           tex_sz == chunk.bound_tex_size && tex_mt == chunk.bound_tex_mtime;
