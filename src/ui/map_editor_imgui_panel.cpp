@@ -2301,7 +2301,7 @@ void draw_instance_list(EditorSidePanel& panel, const std::vector<EditorListItem
         ImGui::EndTable();
     }
 }
-std::filesystem::path catalog_initial_dir(const std::filesystem::path& omsi_root, const bool for_spline) {
+std::filesystem::path catalog_initial_dir_uncached(const std::filesystem::path& omsi_root, const bool for_spline) {
     if (!omsi_root.empty()) {
         const auto d = omsi_root / (for_spline ? "Splines" : "Sceneryobjects");
         std::error_code ec;
@@ -2310,6 +2310,19 @@ std::filesystem::path catalog_initial_dir(const std::filesystem::path& omsi_root
     }
     std::error_code ec;
     return std::filesystem::current_path(ec);
+}
+
+// (the panel asks every frame: the folders are looked up once per root / kind, not on each frame)
+std::filesystem::path catalog_initial_dir(const std::filesystem::path& omsi_root, const bool for_spline) {
+    static std::filesystem::path s_root[2], s_dir[2];
+    static bool s_have[2] = {false, false};
+    const int k = for_spline ? 1 : 0;
+    if (!s_have[k] || s_root[k] != omsi_root) {
+        s_dir[k] = catalog_initial_dir_uncached(omsi_root, for_spline);
+        s_root[k] = omsi_root;
+        s_have[k] = true;
+    }
+    return s_dir[k];
 }
 
 void draw_catalog_actions(EditorSidePanel& panel, const bool spline_tool, const std::filesystem::path& omsi_root) {

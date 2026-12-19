@@ -219,6 +219,9 @@ struct GpuMeshChunk {
     bool fixed_lit = false;    // path rails / UI: ignore sun/season lighting (constant day shade)
     bool is_presurface = false; // [rendertype] presurface — TMap pass 0, before terrain+splines
     WorldRenderPhase render_phase = WorldRenderPhase::Normal;
+    // set_chunk_render_phase's last call when its batches were marked for it (0: not since they changed): the
+    // editor sets every path rail's phase every frame and the check over all batches was a cache miss each
+    std::uint32_t phase_applied = 0;
     bool surface_bias = false;
     bool decal = false;
     bool has_uv_vars = false; // cached: any batch uses script-driven UV offset variables

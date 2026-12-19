@@ -219,8 +219,9 @@
         auto last_rule = [&](const char* kw, int group) -> const map::PathRuleEntry* {
             const map::PathRuleEntry* last = nullptr;
             if (!rules) return nullptr;
+            const std::size_t kw_len = std::strlen(kw); // (a length check first: most keywords differ in it)
             for (const auto& e : *rules) {
-                if (e.path_index != pi || !rule_ieq(e.keyword, kw)) continue;
+                if (e.path_index != pi || e.keyword.size() != kw_len || !rule_ieq(e.keyword, kw)) continue;
                 if (group >= 0 && e.extra != group) continue;
                 last = &e;
             }
@@ -1601,11 +1602,32 @@
         if (path_rails_rebuild) return;
         if (path_rails_cpu_started && !path_rails_cpu_done.load(std::memory_order_acquire)) return;
         static float last_cx = 1.e30f, last_cy = 1.e30f;
+        // the scan of every spline and object is spread over several calls (a slice each): all at once it was a
+        // 15 ms hitch every few frames while the camera moved over a big map
+        static std::size_t scan_s = 0, scan_o = 0;
+        static bool scanning = false;
         const float ddx = camera.target_x - last_cx;
         const float ddy = camera.target_y - last_cy;
-        if (ddx * ddx + ddy * ddy < 64.f) return;
-        last_cx = camera.target_x;
-        last_cy = camera.target_y;
+        if (ddx * ddx + ddy * ddy >= 64.f) {
+            last_cx = camera.target_x;
+            last_cy = camera.target_y;
+            scan_s = scan_o = 0;
+            scanning = true;
+        }
+        if (!scanning) return;
+        // (whether an object's .sco has paths at all, kept per object while its file is the same)
+        struct HasPaths {
+            std::filesystem::path sco;
+            signed char has = -1;
+        };
+        static std::unordered_map<std::int32_t, HasPaths> has_paths;
+        static std::uint64_t has_paths_ver = ~std::uint64_t{0};
+        if (has_paths_ver != sco::sco_cache_version()) {
+            has_paths.clear();
+            has_paths_ver = sco::sco_cache_version();
+        }
+        constexpr std::size_t kSlice = 2500; // (splines + objects looked at per call)
+        std::size_t budget = kSlice;
         // [PERF] Previously iterated ALL edit_splines + ALL edit_objects here (~20ms/frame on
         // large maps), calling path_rail_in_visual_radius (O(N) lookup) and
         // owner_path_rails_complete (O(N) scan) for each — O(N²) total per camera move.
@@ -1613,19 +1635,29 @@
         // The count cache inside owner_path_rails_complete makes repeated calls O(1).
         constexpr std::size_t kMaxDirtyPerMove = 64; // limit dirty additions per checkpoint
         std::size_t added = 0;
-        for (const auto& s : edit_splines) {
-            if (added >= kMaxDirtyPerMove) break;
+        for (; scan_s < edit_splines.size() && budget > 0; ++scan_s, --budget) {
+            if (added >= kMaxDirtyPerMove) return; // (the rest next call, from here)
+            const auto& s = edit_splines[scan_s];
             if (!path_rail_in_radius_at(s.id, false, s.position.x, s.position.y)) continue;
             if (owner_path_rails_complete(s.id, false)) continue;
             path_rails_dirty.insert(PathRailOwnerKey{s.id, false});
             ++added;
         }
-        for (const auto& o : edit_objects) {
-            if (added >= kMaxDirtyPerMove) break;
+        for (; scan_s >= edit_splines.size() && scan_o < edit_objects.size() && budget > 0; ++scan_o, --budget) {
+            if (added >= kMaxDirtyPerMove) return;
+            const auto& o = edit_objects[scan_o];
             if (!path_rail_in_radius_at(o.id, true, o.position.x, o.position.y)) continue;
-            if (const auto* sco = sco::peek_sco(o.sco_path); sco && sco->paths.empty()) continue;
+            auto& hp = has_paths[o.id];
+            if (hp.has < 0 || hp.sco != o.sco_path) {
+                const auto* sco = sco::peek_sco(o.sco_path);
+                hp.sco = o.sco_path;
+                hp.has = (sco && sco->paths.empty()) ? 0 : 1; // (not loaded yet: maybe - looked at as before)
+                if (!sco) hp.has = -1;
+            }
+            if (hp.has == 0) continue;
             if (owner_path_rails_complete(o.id, true)) continue;
             path_rails_dirty.insert(PathRailOwnerKey{o.id, true});
             ++added;
         }
+        if (scan_s >= edit_splines.size() && scan_o >= edit_objects.size()) scanning = false;
     };

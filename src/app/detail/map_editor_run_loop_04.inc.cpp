@@ -2205,7 +2205,11 @@
                 renderer.set_chunk_render_phase(rail.chunk, omsi::gfx::dx12::WorldRenderPhase::Normal,
                                                /*surface_bias=*/!modern_paths, /*decal=*/false);
                 const bool traffic_paint = in_traffic || sco_path_edit.active;
-                const auto tint = rail_tint_for(rail.from_object, rail.owner_id, rail.path_index, rail.path_typ);
+                // (the rule colour is only looked at while painting traffic, or in the classic look: modern rails
+                //  outside the traffic tool are drawn in their kind's colour - the rule scan per rail was wasted)
+                const auto tint = (traffic_paint || !modern_paths)
+                                      ? rail_tint_for(rail.from_object, rail.owner_id, rail.path_index, rail.path_typ)
+                                      : std::array<float, 4>{1.f, 1.f, 1.f, 0.f};
                 const bool hovered = traffic_paint && (hover_path_rail == static_cast<int>(ri));
                 const bool in_chain = traffic_paint && rail_in_traffic_chain(static_cast<int>(ri));
                 const int kk = (rail.path_typ >= 0 && rail.path_typ < 4) ? rail.path_typ : 0;

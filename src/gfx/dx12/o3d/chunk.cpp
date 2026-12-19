@@ -269,6 +269,7 @@ void HelloO3dRenderer::release_chunk_gpu(std::size_t chunk_index) {
     chunk.opaque_batches.clear();
     chunk.alpha_batches.clear();
     chunk.alpha_nozwrite_batches.clear();
+    chunk.phase_applied = 0;
     clear_chunk_detail(chunk_index);
     // Textures stay in texture_cache (shared); VB/IB was the bulk of RAM growth.
 }
@@ -277,6 +278,7 @@ void HelloO3dRenderer::set_chunk_presurface(std::size_t chunk_index, bool enable
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
     auto& chunk = impl_->mesh_chunks[chunk_index];
     {
+        chunk.phase_applied = 0; // (its batches may change below; checked again on the next set_chunk_render_phase)
         bool same = chunk.is_presurface == enabled;
         for (const auto* list : {&chunk.opaque_batches, &chunk.alpha_batches, &chunk.alpha_nozwrite_batches})
             for (const auto& b : *list)
@@ -303,6 +305,8 @@ void HelloO3dRenderer::set_chunk_render_phase(std::size_t chunk_index, WorldRend
                                               bool decal) {
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
     auto& chunk = impl_->mesh_chunks[chunk_index];
+    const std::uint32_t want = 1u + static_cast<std::uint32_t>(phase) * 4u + (surface_bias ? 1u : 0u) + (decal ? 2u : 0u);
+    if (chunk.phase_applied == want) return;
     {
         // Nothing to change: no scene_dirty. The editor sets the path rails' phase every frame; dirtying the scene each
         // time turned the scene cache off for good while paths were shown (~300 fps of a still view -> ~70).
@@ -315,7 +319,10 @@ void HelloO3dRenderer::set_chunk_render_phase(std::size_t chunk_index, WorldRend
         };
         for (const auto* list : {&chunk.opaque_batches, &chunk.alpha_batches, &chunk.alpha_nozwrite_batches})
             for (const auto& b : *list) same = same && same_b(b);
-        if (same) return;
+        if (same) {
+            chunk.phase_applied = want;
+            return;
+        }
     }
     scene_dirty(*impl_, "set_chunk_render_phase");
     chunk.render_phase = phase;
@@ -333,6 +340,7 @@ void HelloO3dRenderer::set_chunk_render_phase(std::size_t chunk_index, WorldRend
     for (auto& b : chunk.opaque_batches) mark(b);
     for (auto& b : chunk.alpha_batches) mark(b);
     for (auto& b : chunk.alpha_nozwrite_batches) mark(b);
+    chunk.phase_applied = want;
 }
 
 void HelloO3dRenderer::set_shadow_updates_paused(bool paused) {
@@ -1278,6 +1286,7 @@ bool HelloO3dRenderer::replace_textured_mesh(std::size_t chunk_index, const omsi
     chunk.opaque_batches.clear();
     chunk.alpha_batches.clear();
     chunk.alpha_nozwrite_batches.clear();
+    chunk.phase_applied = 0;
     chunk.shadow_batches.clear();
     if (batch.alpha_mode == MatlAlphaMode::alpha_blend || batch.alpha_mode == MatlAlphaMode::alpha_test)
         chunk.alpha_batches.push_back(batch);

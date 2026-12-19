@@ -1784,10 +1784,18 @@ void Session::kick(int user_id) {
         d_->sys_msg(p->name + omsi::ui::i18n::tr_lit(" fue expulsado"));
     }
 }
+// (asked every frame by the UI: the flag file is looked at again at most every 2 s, not on each call)
+static ULONGLONG s_consent_at = 0;
+static bool s_consent_ok = false;
 bool Session::network_consent() {
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
-    std::error_code ec;
-    return std::filesystem::exists(d_->dir / "coop_network_ok.flag", ec);
+    const ULONGLONG now = GetTickCount64();
+    if (s_consent_at == 0 || now - s_consent_at > 2000) {
+        std::error_code ec;
+        s_consent_ok = std::filesystem::exists(d_->dir / "coop_network_ok.flag", ec);
+        s_consent_at = now;
+    }
+    return s_consent_ok;
 }
 void Session::give_network_consent() {
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
@@ -1795,6 +1803,7 @@ void Session::give_network_consent() {
         std::ofstream f(d_->dir / "coop_network_ok.flag", std::ios::trunc);
         f << "1\n";
     }
+    s_consent_at = 0; // (read again at once)
     if (d_->udp_s == INVALID_SOCKET) d_->open_lan();
 }
 std::string Session::invite_code(const std::string& address) {

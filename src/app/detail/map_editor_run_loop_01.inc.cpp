@@ -4013,7 +4013,7 @@
         path_rails_forced_by_tool = ev.tool == ui::EditorTool::TrafficRules ||
                                     ev.tool == ui::EditorTool::TracksTrips ||
                                     ev.tool == ui::EditorTool::StationLinks;
-        show_path_rails = ev.show_path_rails || path_rails_forced_by_tool || bus_ai_paths_visible;
+        show_path_rails = ev.show_path_rails || path_rails_forced_by_tool || bus_ai_paths_visible || bench_fly_secs > 0.0;
         if (show_path_rails) {
             // Only rebuild when turning ON or user toggles markers — NOT every frame while
             // uploads are still empty (!any_alive). That was re-kicking CPU forever.

@@ -23,5 +23,7 @@ void log_stack(void* exception_pointers, const char* tag);
 // Suspends `thread`, walks its stack (x64 unwind data), resumes it, and writes the frames as
 // "exe+rva" / "module.dll+off" separated by spaces. Empty on failure.
 void sample_thread_stack(void* thread, char* out, std::size_t cap);
+// the OMSI_SAMPLE_PROF sampler records only while this is on (the bench flight turns it on)
+bool& sample_prof_on();
 
 } // namespace omsi::crash_report

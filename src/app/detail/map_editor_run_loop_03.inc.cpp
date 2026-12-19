@@ -1669,6 +1669,64 @@
                 log::info("LOAD_GOV " + load_gov.summary());
             }
         }
+        // OMSI_BENCH_FLY: the camera flies a circle of 450 m round where it started (across tiles, ~30 m/s) once
+        // the first load is done; FPS per 5 s window and for the whole flight to the log ("BENCHFLY ...")
+        if (bench_fly_secs > 0.0) {
+            static double bf_t0 = -1.0, bf_last = 0.0, bf_win_t = 0.0;
+            static float bf_cx = 0.f, bf_cy = 0.f;
+            static std::vector<float> bf_all, bf_win;
+            static int bf_wait = 0;
+            const double now_b = glfwGetTime();
+            auto bf_stats = [&](std::vector<float> v, const char* tag) {
+                if (v.empty()) return;
+                double sum = 0.0;
+                for (const float x : v) sum += x;
+                std::sort(v.begin(), v.end(), std::greater<float>());
+                const std::size_t n1 = (std::max)(std::size_t{1}, v.size() / 100);
+                double s1 = 0.0;
+                for (std::size_t i = 0; i < n1; ++i) s1 += v[i];
+                char line[256];
+                std::snprintf(line, sizeof(line), "BENCHFLY %s t=%.0fs frames=%zu avg_fps=%.1f low1=%.1f worst_ms=%.1f tiles=%zu", tag,
+                              now_b - bf_t0, v.size(), 1000.0 * static_cast<double>(v.size()) / sum, 1000.0 / (s1 / static_cast<double>(n1)),
+                              static_cast<double>(v.front()), world.tiles().size());
+                log::info(line);
+            };
+            if (bf_t0 < 0.0) {
+                if (!stream_busy() && ++bf_wait > 120) {
+                    renderer.set_vsync(false);
+                    bf_cx = camera.target_x;
+                    bf_cy = camera.target_y;
+                    bf_t0 = bf_last = bf_win_t = now_b;
+                    omsi::crash_report::sample_prof_on() = true;
+                    log::info("BENCHFLY start secs=" + std::to_string(static_cast<int>(bench_fly_secs)));
+                }
+            } else {
+                const float ms = static_cast<float>((now_b - bf_last) * 1000.0);
+                bf_last = now_b;
+                bf_all.push_back(ms);
+                bf_win.push_back(ms);
+                static const double bf_speed = [] {
+                    const char* e = std::getenv("OMSI_BENCH_SPEED"); // (m/s; 0 = the camera stays: the picture alone)
+                    return (e && *e) ? std::atof(e) : 30.0;
+                }();
+                const double ang = (now_b - bf_t0) * bf_speed / 450.0;
+                camera.target_x = bf_cx + 450.f * static_cast<float>(std::cos(ang)) - 450.f;
+                camera.target_y = bf_cy + 450.f * static_cast<float>(std::sin(ang));
+                if (const auto z = sample_terrain_editor_xy_opt(camera.target_x, camera.target_y)) {
+                    camera.target_z = *z;
+                    camera.ground_z = *z;
+                }
+                if (now_b - bf_win_t >= 5.0) {
+                    bf_stats(bf_win, "win");
+                    bf_win.clear();
+                    bf_win_t = now_b;
+                }
+                if (now_b - bf_t0 >= bench_fly_secs) {
+                    bf_stats(bf_all, "TOTAL");
+                    glfwSetWindowShouldClose(window, GLFW_TRUE);
+                }
+            }
+        }
         if ((panel.random_tile_stress_enabled() || stream_stress_left > 0) && !stream_busy() &&
             edit_mode == EditMode::None && !cfg.global.tiles.empty()) {
             if (--random_hop_cd <= 0) {

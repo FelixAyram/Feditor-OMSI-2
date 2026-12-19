@@ -398,6 +398,11 @@ void* open_current_thread() {
 #endif
 }
 
+bool& sample_prof_on() {
+    static bool on = false;
+    return on;
+}
+
 void sample_thread_stack(void* thread, char* out, std::size_t cap) {
     if (!out || cap == 0) return;
     out[0] = 0;

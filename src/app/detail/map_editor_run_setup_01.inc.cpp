@@ -5,6 +5,22 @@
     g_main_watchdog = &main_watchdog;
     main_watchdog.set_stack_sampler(&omsi::crash_report::sample_thread_stack,
                                     omsi::crash_report::open_current_thread());
+    // OMSI_SAMPLE_PROF=<file>: a sampling profiler of the main thread (every ~1 ms, its stack as module+offset per
+    // line) - where the frame's time really goes, symbolized afterwards with the .pdb
+    if (const char* sp = std::getenv("OMSI_SAMPLE_PROF"); sp && *sp) {
+        std::thread([th = omsi::crash_report::open_current_thread(), path = std::string(sp)] {
+            std::FILE* f = std::fopen(path.c_str(), "wb");
+            if (!f) return;
+            timeBeginPeriod(1);
+            char buf[1600];
+            for (;;) {
+                Sleep(1);
+                omsi::crash_report::sample_thread_stack(th, buf, sizeof(buf));
+                std::fputs(buf, f);
+                std::fputc('\n', f);
+            }
+        }).detach();
+    }
     // VIEW-ONLY: no workspace, no mutations (place/move/delete/save/undo/autofill/trim/creator…).
     // Selection, camera, rails, catalog, "Ver en .map" (read) remain enabled.
     const bool view_only = cfg.view_only;
@@ -206,6 +222,14 @@
     if (editor_visual_radius_m > 0.f && editor_visual_radius_m < 50.f) editor_visual_radius_m = 50.f;
     if (editor_visual_radius_m > 2000.f) editor_visual_radius_m = 2000.f;
     float editor_cpu_radius_m = editor_visual_radius_m > 0.f ? editor_visual_radius_m : 0.f;
+    // OMSI_BENCH_FLY=<seconds>: a measured flight (vsync off, 1 tile ring = 3x3, 2000 m visual radius, path rails
+    // shown, the camera moving on across tiles), FPS windows to the log, then the editor closes
+    const double bench_fly_secs = std::getenv("OMSI_BENCH_FLY") ? std::atof(std::getenv("OMSI_BENCH_FLY")) : 0.0;
+    if (bench_fly_secs > 0.0) {
+        editor_tile_radius = 1;
+        editor_visual_radius_m = 2000.f;
+        editor_cpu_radius_m = 2000.f;
+    }
     float cpu_focus_x = 0.f, cpu_focus_y = 0.f; // updated each frame from camera.target
 
     ui::EditorSidePanel panel{};

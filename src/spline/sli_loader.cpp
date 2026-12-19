@@ -600,7 +600,11 @@ std::uint32_t sli_file_generation(const std::filesystem::path& sli_path) {
     return (g_sli_gen_epoch << 20) + (it != g_sli_gen.end() ? it->second : 0u);
 }
 
+static std::atomic<std::uint64_t> g_sli_cache_version{0};
+std::uint64_t sli_cache_version() { return g_sli_cache_version.load(); }
+
 void invalidate_sli_cache(const std::filesystem::path& sli_path) {
+    g_sli_cache_version.fetch_add(1);
     {
         std::lock_guard glock(g_sli_gen_mu);
         if (sli_path.empty())

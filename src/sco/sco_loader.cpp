@@ -1,5 +1,7 @@
 #include "omsi/vfs_overlay.hpp"
 #include "omsi/sco_types.hpp"
+
+#include <atomic>
 #include "omsi/path_utf8.hpp"
 
 #include "omsi/cfg_document.hpp"
@@ -85,7 +87,11 @@ std::atomic<std::uint32_t> g_sco_epoch{0};
 std::atomic<bool> g_sco_gen_any{false};
 } // namespace
 
+static std::atomic<std::uint64_t> g_sco_cache_version{0};
+std::uint64_t sco_cache_version() { return g_sco_cache_version.load(); }
+
 void invalidate_sco_cache(const std::filesystem::path& sco_path) {
+    g_sco_cache_version.fetch_add(1);
     {
         std::lock_guard glock(g_sco_gen_mu);
         if (sco_path.empty())

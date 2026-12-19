@@ -100,8 +100,9 @@ public:
             } catch (...) {
             }
         }
+
         std::unique_lock<std::mutex> lk(mu_);
-        done_cv_.wait(lk, [&] { return pending_ == 0; });
+        done_cv_.wait(lk, [&] { return pending_.load() == 0; });
         job_ = nullptr;
     }
     ~RenderPool() {
@@ -130,6 +131,7 @@ private:
 #endif
         if (logical == 0) logical = 1;
         helpers_ = (std::clamp)(static_cast<int>(logical) - 1, 0, kHelpers);
+
         if (const char* e = std::getenv("OMSI_RENDER_HELPERS"); e && *e) helpers_ = (std::clamp)(std::atoi(e), 0, kHelpers);
         omsi::log::info("render pool: " + std::to_string(helpers_) + " helper threads (" + std::to_string(logical) +
                         " logical CPUs)");
@@ -144,6 +146,7 @@ private:
         for (;;) {
             const std::function<void(int)>* job = nullptr;
             int parts = 0;
+
             {
                 std::unique_lock<std::mutex> lk(mu_);
                 cv_.wait(lk, [&] { return stop_ || gen_ != seen; });
@@ -158,16 +161,16 @@ private:
             } catch (...) {
             }
             std::lock_guard<std::mutex> lk(mu_);
-            if (--pending_ == 0) done_cv_.notify_all();
+            if (pending_.fetch_sub(1) == 1) done_cv_.notify_all();
         }
     }
     std::mutex mu_;
     std::condition_variable cv_, done_cv_;
     const std::function<void(int)>* job_ = nullptr;
     int parts_ = 0;
-    int pending_ = 0;
-    std::uint64_t gen_ = 0;
-    bool stop_ = false;
+    std::atomic<int> pending_{0};
+    std::atomic<std::uint64_t> gen_{0};
+    std::atomic<bool> stop_{false};
     int helpers_ = 0;
     std::vector<std::thread> threads_;
 };
@@ -1077,19 +1080,17 @@ void HelloO3dRenderer::populate_command_list() {
         }
         d.perf_cb_slots_used = slot - frame_index_ * (kSceneCbSlotCount / kFrameCount) + 1u;
         auto* cb = reinterpret_cast<SceneConstantBuffer*>(d.cb_ring_cpu + slot * kConstantBufferSize);
-        if (d.has_view_proj_) {
-            if (chunk.screen_space) {
-                DirectX::XMStoreFloat4x4(&cb->world_view_proj, DirectX::XMMatrixIdentity());
-            } else {
-                const DirectX::XMMATRIX world_t = DirectX::XMLoadFloat4x4(&chunk.local_world_transposed);
-                const DirectX::XMMATRIX vp_t = DirectX::XMLoadFloat4x4(&d.view_proj_transposed_);
-                const DirectX::XMMATRIX world = DirectX::XMMatrixTranspose(world_t);
-                const DirectX::XMMATRIX view_proj = DirectX::XMMatrixTranspose(vp_t);
-                DirectX::XMStoreFloat4x4(&cb->world_view_proj, DirectX::XMMatrixTranspose(world * view_proj));
-            }
+        // (built here and only WRITTEN to the upload ring: the ring is write-combined memory - reading it back for
+        // the instance copy below cost an uncached round trip on every draw). transpose(W * VP) = VP^T * W^T.
+        DirectX::XMFLOAT4X4 wvp_local;
+        if (d.has_view_proj_ && !chunk.screen_space) {
+            const DirectX::XMMATRIX world_t = DirectX::XMLoadFloat4x4(&chunk.local_world_transposed);
+            const DirectX::XMMATRIX vp_t = DirectX::XMLoadFloat4x4(&d.view_proj_transposed_);
+            DirectX::XMStoreFloat4x4(&wvp_local, DirectX::XMMatrixMultiply(vp_t, world_t));
         } else {
-            DirectX::XMStoreFloat4x4(&cb->world_view_proj, DirectX::XMMatrixIdentity());
+            DirectX::XMStoreFloat4x4(&wvp_local, DirectX::XMMatrixIdentity());
         }
+        cb->world_view_proj = wvp_local;
         const D3D12_GPU_VIRTUAL_ADDRESS cbv =
             d.scene_cb_gpu_base + static_cast<D3D12_GPU_VIRTUAL_ADDRESS>(slot) * kConstantBufferSize;
 
@@ -1132,7 +1133,7 @@ void HelloO3dRenderer::populate_command_list() {
                 const std::uint32_t inst_slot = base + cur_i;
                 auto* dst = reinterpret_cast<HelloO3dRenderer::Impl::InstanceMatrices*>(
                     d.instance_buffer_cpu + inst_slot * HelloO3dRenderer::Impl::kInstanceStride);
-                dst->wvp = cb->world_view_proj;
+                dst->wvp = wvp_local;
                 dst->world = chunk.local_world_transposed;
                 const D3D12_GPU_VIRTUAL_ADDRESS inst_gpu =
                     d.instance_buffer->GetGPUVirtualAddress() +
@@ -2119,10 +2120,17 @@ void HelloO3dRenderer::populate_command_list() {
             draw_list_instanced(ops, opaque_getter);
         } else {
             // parts cut where the vertex buffer changes (an instanced group stays whole)
+            // (cut by work, not by count: a chunk costs about one draw per material - equal counts left one
+            // part with the many-material buildings and the frame waited for it)
+            std::vector<std::uint32_t> wsum(ops.size() + 1, 0u);
+            for (std::size_t k = 0; k < ops.size(); ++k)
+                wsum[k + 1] = wsum[k] + 1u + static_cast<std::uint32_t>(opaque_getter(d.mesh_chunks[ops[k]]).size());
             std::size_t cuts[kW + 1]{};
             cuts[kW] = ops.size();
             for (int w = 1; w < kW; ++w) {
-                std::size_t k = (std::max)(cuts[w - 1], ops.size() * static_cast<std::size_t>(w) / kW);
+                const std::uint32_t target = static_cast<std::uint32_t>(static_cast<std::uint64_t>(wsum.back()) * w / kW);
+                const std::size_t by_work = static_cast<std::size_t>(std::lower_bound(wsum.begin(), wsum.end(), target) - wsum.begin());
+                std::size_t k = (std::max)(cuts[w - 1], (std::min)(by_work, ops.size()));
                 while (k > 0 && k < ops.size() &&
                        d.mesh_chunks[ops[k]].vertex_buffer_view.BufferLocation ==
                            d.mesh_chunks[ops[k - 1]].vertex_buffer_view.BufferLocation)

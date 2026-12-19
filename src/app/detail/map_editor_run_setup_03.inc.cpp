@@ -68,24 +68,111 @@
 
     auto sync_all_end_markers = [&](std::size_t begin = 0, std::optional<std::size_t> end_exclusive = std::nullopt) {
         const std::size_t end_i = end_exclusive ? *end_exclusive : end_markers.size();
-        std::unordered_map<std::int32_t, const map::SplineInst*> spl_by_id;
-        std::unordered_map<std::int32_t, const map::MapObjectInst*> obj_by_id;
-        spl_by_id.reserve(edit_splines.size() * 2);
-        obj_by_id.reserve(edit_objects.size() * 2);
-        for (const auto& s : edit_splines) spl_by_id[s.id] = &s;
-        for (const auto& o : edit_objects) obj_by_id[o.id] = &o;
+        // (the id maps are kept between calls - the Spline tool syncs every frame and rebuilding them over every
+        // object of the map was most of its cost; rebuilt when the vectors move or change size)
+        static std::unordered_map<std::int32_t, const map::SplineInst*> spl_by_id;
+        static std::unordered_map<std::int32_t, const map::MapObjectInst*> obj_by_id;
+        static const void* s_spl_data = nullptr;
+        static const void* s_obj_data = nullptr;
+        static std::size_t s_spl_n = ~std::size_t{0}, s_obj_n = ~std::size_t{0};
+        if (s_spl_data != edit_splines.data() || s_spl_n != edit_splines.size()) {
+            spl_by_id.clear();
+            spl_by_id.reserve(edit_splines.size() * 2);
+            for (const auto& s : edit_splines) spl_by_id[s.id] = &s;
+            s_spl_data = edit_splines.data();
+            s_spl_n = edit_splines.size();
+        }
+        if (s_obj_data != edit_objects.data() || s_obj_n != edit_objects.size()) {
+            obj_by_id.clear();
+            obj_by_id.reserve(edit_objects.size() * 2);
+            for (const auto& o : edit_objects) obj_by_id[o.id] = &o;
+            s_obj_data = edit_objects.data();
+            s_obj_n = edit_objects.size();
+        }
+        // (each object's .sco, kept between calls while its path is the same: load_sco normalizes the path each time)
+        struct ScoOf {
+            std::filesystem::path path;
+            const sco::SceneryObject* sco = nullptr;
+        };
+        static std::unordered_map<std::int32_t, ScoOf> sco_of;
+        static std::uint64_t sco_of_ver = 0;
+        if (sco_of_ver != sco::sco_cache_version()) {
+            sco_of.clear();
+            sco_of_ver = sco::sco_cache_version();
+        }
+        // (each spline's .sli the same way: load_sli_shared normalized the path for every marker every frame)
+        struct SliOf {
+            std::filesystem::path path;
+            decltype(spline::load_sli_shared(std::filesystem::path{})) def{};
+        };
+        static std::unordered_map<std::int32_t, SliOf> sli_of;
+        static std::uint64_t sli_of_ver = ~std::uint64_t{0};
+        if (sli_of_ver != spline::sli_cache_version()) {
+            sli_of.clear();
+            sli_of_ver = spline::sli_cache_version();
+        }
+        // A marker whose inputs are the same as when it was last placed is left where it is: every marker was
+        // evaluated (spline maths, .sco path) and its matrix uploaded again every frame.
+        auto mix = [](std::uint64_t h, const void* p, std::size_t n) {
+            const auto* b = static_cast<const unsigned char*>(p);
+            std::size_t i = 0;
+            for (; i + 4 <= n; i += 4) {
+                std::uint32_t w;
+                std::memcpy(&w, b + i, 4);
+                h = (h ^ w) * 1099511628211ull;
+            }
+            for (; i < n; ++i) h = (h ^ b[i]) * 1099511628211ull;
+            return h;
+        };
+        static std::vector<std::uint64_t> placed_sig;
+        if (placed_sig.size() < end_markers.size()) placed_sig.resize(end_markers.size(), 0);
+        // (a 64th of them placed again anyway each call: a chunk slot the renderer handed out again after a tile
+        // went away is back in place within a moment even if nothing else told us)
+        static std::size_t refresh_turn = 0;
+        ++refresh_turn;
         for (std::size_t mi = begin; mi < end_i && mi < end_markers.size(); ++mi) {
             auto& mk = end_markers[mi];
             if (!mk.alive) continue;
+            std::uint64_t sig = 1469598103934665603ull;
+            {
+                const std::size_t chunk_v = static_cast<std::size_t>(mk.chunk);
+                const float sc = mk.scale;
+                const int flags = (mk.from_object ? 1 : 0) | (mk.is_path ? 2 : 0) | (mk.is_start ? 4 : 0);
+                sig = mix(sig, &chunk_v, sizeof chunk_v);
+                sig = mix(sig, &mk.owner_id, sizeof mk.owner_id);
+                sig = mix(sig, &mk.path_index, sizeof mk.path_index);
+                sig = mix(sig, &sc, sizeof sc);
+                sig = mix(sig, &flags, sizeof flags);
+            }
+            if (((mi + refresh_turn) & 63u) == 0) placed_sig[mi] = 0;
             float x = 0.f, y = 0.f, z = 0.f;
             bool ok = false;
             if (!mk.from_object) {
-                const auto sit = spl_by_id.find(mk.owner_id);
+                auto sit = spl_by_id.find(mk.owner_id);
+                if (sit == spl_by_id.end() || sit->second->id != mk.owner_id) { // (stale: the map rebuilt once)
+                    spl_by_id.clear();
+                    for (const auto& s2 : edit_splines) spl_by_id[s2.id] = &s2;
+                    sit = spl_by_id.find(mk.owner_id);
+                }
                 const map::SplineInst* sp = sit != spl_by_id.end() ? sit->second : nullptr;
                 if (!sp) {
                     mk.alive = false;
                     renderer.set_chunk_visible(mk.chunk, false);
                     continue;
+                }
+                {
+                    const float f[14] = {sp->position.x, sp->position.y, sp->position.z, sp->heading_deg, sp->length,
+                                         sp->radius, sp->start_grad, sp->end_grad, sp->delta_height, sp->cant_start,
+                                         sp->cant_end, sp->skew_start, sp->skew_end, sp->local_length};
+                    const int b = (sp->is_spline_h ? 1 : 0) | (sp->use_delta_height ? 2 : 0) | (sp->mirror ? 4 : 0);
+                    sig = mix(sig, f, sizeof f);
+                    sig = mix(sig, &b, sizeof b);
+                    // (the path by where its text is and its length: a new .sli for the spline is a new string)
+                    const auto& sn = sp->sli_path.native();
+                    const std::uintptr_t sp_txt[2] = {reinterpret_cast<std::uintptr_t>(sn.data()), sn.size()};
+                    sig = mix(sig, sp_txt, sizeof sp_txt);
+                    sig = mix(sig, &sli_of_ver, sizeof sli_of_ver);
+                    if (sig == placed_sig[mi]) continue; // (where it is already)
                 }
                 if (!mk.is_path) {
                     const auto samp = spline::evaluate_spline(*sp, mk.is_start ? 0.f : sp->length);
@@ -95,9 +182,15 @@
                     const auto wt = store_world_transposed(
                         arrow_world_matrix(x, y, z, samp.heading_rad, mk.scale));
                     renderer.set_chunk_world_matrix(mk.chunk, wt.data());
+                    placed_sig[mi] = sig;
                     continue;
                 }
-                if (const auto def = spline::load_sli(sp->sli_path)) {
+                auto& so = sli_of[sp->id];
+                if (!so.def || so.path.native() != sp->sli_path.native()) {
+                    so.path = sp->sli_path;
+                    so.def = spline::load_sli_shared(sp->sli_path);
+                }
+                if (const auto& def = so.def) {
                     if (mk.path_index >= 0 && static_cast<std::size_t>(mk.path_index) < def->paths.size()) {
                         const auto& pp = def->paths[static_cast<std::size_t>(mk.path_index)];
                         const auto samp = spline::evaluate_spline(*sp, mk.is_start ? 0.f : sp->length,
@@ -109,14 +202,38 @@
                     }
                 }
             } else {
-                const auto oit = obj_by_id.find(mk.owner_id);
+                auto oit = obj_by_id.find(mk.owner_id);
+                if (oit == obj_by_id.end() || oit->second->id != mk.owner_id) {
+                    obj_by_id.clear();
+                    for (const auto& o2 : edit_objects) obj_by_id[o2.id] = &o2;
+                    oit = obj_by_id.find(mk.owner_id);
+                }
                 const map::MapObjectInst* ob = oit != obj_by_id.end() ? oit->second : nullptr;
                 if (!ob) {
                     mk.alive = false;
                     renderer.set_chunk_visible(mk.chunk, false);
                     continue;
                 }
-                const auto sco = sco::load_sco(ob->sco_path);
+                auto& so = sco_of[ob->id];
+                if (!so.sco || so.path.native() != ob->sco_path.native()) {
+                    so.path = ob->sco_path;
+                    so.sco = sco::load_sco(ob->sco_path);
+                }
+                const auto sco = so.sco;
+                const bool abs_z = sco && sco::skip_terrain_add(*sco);
+                const float th = terrain_add(abs_z, ob->position.x, ob->position.y);
+                const bool live_edit = sco_path_edit.active && sco_path_edit.object_id == ob->id;
+                {
+                    const float f[7] = {ob->position.x, ob->position.y, ob->position.z, ob->rotation_deg.x,
+                                        ob->rotation_deg.y, ob->rotation_deg.z, th};
+                    const int ob_b[2] = {ob->flags, ob->align_terrain ? 1 : 0};
+                    sig = mix(sig, f, sizeof f);
+                    sig = mix(sig, ob_b, sizeof ob_b);
+                    sig = mix(sig, &sco, sizeof sco);
+                    sig = mix(sig, &sco_of_ver, sizeof sco_of_ver);
+                    if (!live_edit && sig == placed_sig[mi]) continue; // (where it is already)
+                    if (live_edit) sig = 0;                           // (its paths are being edited: every time)
+                }
                 const std::vector<sco::ScoPath>* live = nullptr;
                 if (sco_path_edit.active && sco_path_edit.object_id == ob->id)
                     live = &sco_path_edit.paths;
@@ -132,8 +249,6 @@
                 mini.heading_deg = path.heading_deg;
                 mini.radius = path.radius;
                 mini.length = (std::max)(0.05f, std::abs(path.length));
-                const bool abs_z = sco && sco::skip_terrain_add(*sco);
-                const float th = terrain_add(abs_z, ob->position.x, ob->position.y);
                 const XMMATRIX world_m = sco_world_matrix(*ob, nullptr, th, 0.f, 0.f);
                 const auto local = spline::evaluate_spline(mini, mk.is_start ? 0.f : mini.length);
                 DirectX::XMFLOAT3 w{};
@@ -150,6 +265,7 @@
             const auto wt = store_world_transposed(DirectX::XMMatrixScaling(mk.scale, mk.scale, mk.scale) *
                                                   XMMatrixTranslation(x, y, z));
             renderer.set_chunk_world_matrix(mk.chunk, wt.data());
+            placed_sig[mi] = sig;
         }
     };
     // Recreate/revive red end pegs after tile stream kills GPU owners.
@@ -794,10 +910,27 @@
             std::optional<float> chain_z;
             if (const auto cz_it = spline_start_z.find(s.id); cz_it != spline_start_z.end())
                 chain_z = cz_it->second;
-            const int segs = (std::max)(6, spline::omis_teile(s, chain_z));
-            for (int si = 0; si <= segs; ++si) {
-                const float along = s.length * (static_cast<float>(si) / static_cast<float>(segs));
-                const auto p = spline::evaluate_spline(s, along, 0.f, 0.f, chain_z);
+            // (the centre line's points are kept per spline while its shape is the same: only projected each
+            // frame - evaluating every spline of the map each frame was the hover's whole cost while the camera moved)
+            struct PickPts {
+                float key[9];
+                std::vector<DirectX::XMFLOAT3> pts;
+            };
+            static std::unordered_map<std::int32_t, PickPts> s_pick_pts;
+            const float key[9] = {s.position.x, s.position.y, s.position.z, s.heading_deg, s.length, s.radius,
+                                  s.start_grad, s.end_grad, chain_z ? *chain_z : -1.e30f};
+            auto& pc = s_pick_pts[s.id];
+            if (pc.pts.empty() || std::memcmp(pc.key, key, sizeof(key)) != 0) {
+                std::memcpy(pc.key, key, sizeof(key));
+                pc.pts.clear();
+                const int segs = (std::max)(6, spline::omis_teile(s, chain_z));
+                for (int si = 0; si <= segs; ++si) {
+                    const float along = s.length * (static_cast<float>(si) / static_cast<float>(segs));
+                    const auto p = spline::evaluate_spline(s, along, 0.f, 0.f, chain_z);
+                    pc.pts.push_back({p.x, p.y, p.z});
+                }
+            }
+            for (const auto& p : pc.pts) {
                 const float d2 = screen_dist2(p.x, p.y, p.z, mx, my, fw, fh, wvp_t);
                 if (d2 < best_d2) {
                     best_d2 = d2;
