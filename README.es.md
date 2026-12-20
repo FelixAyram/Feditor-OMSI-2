@@ -1,42 +1,34 @@
 <div align="center">
 
-<img src="docs/icon-192.png" width="96" alt="Logo de Feditor">
+<img src="docs/assets/banner.png" alt="Feditor, editor de mapas para OMSI 2" width="100%">
 
 # Feditor OMSI 2
 
-**El editor de mapas gratis para OMSI 2 donde manejás un bus mientras editás.**
+**Editá un mapa de OMSI 2 y manejá un bus por él, al mismo tiempo.**
 
-[![Última versión](https://img.shields.io/github/v/release/FelixAyram/Feditor-OMSI-2?label=descargar&color=e8a33d)](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)
-[![Descargas](https://img.shields.io/github/downloads/FelixAyram/Feditor-OMSI-2/total?label=descargas&color=4c9a6a)](https://github.com/FelixAyram/Feditor-OMSI-2/releases)
-[![Estrellas](https://img.shields.io/github/stars/FelixAyram/Feditor-OMSI-2?style=flat&label=estrellas&color=f5c542)](https://github.com/FelixAyram/Feditor-OMSI-2/stargazers)
-[![Licencia: AGPL-3.0](https://img.shields.io/badge/licencia-AGPL--3.0-blue)](LICENSE)
-![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d6)
-[![Discord](https://img.shields.io/badge/Discord-unite-5865F2?logo=discord&logoColor=white)](https://discord.gg/9TWQfXzUXG)
-![DirectX 12 · Vulkan · OpenGL](https://img.shields.io/badge/gr%C3%A1ficos-DX12%20%C2%B7%20Vulkan%20%C2%B7%20OpenGL-6c4ab6)
+Abrí cualquier mapa de OMSI 2, mové calles y objetos con un motor gráfico moderno, y después poné un bus
+real y manejá por lo que acabás de construir, con tráfico de IA alrededor. Gratis y de código abierto.
 
-**[⬇️ Descargar](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)** ·
-**[🌐 Página](https://felixayram.github.io/Feditor-OMSI-2/)** ·
-[✨ Funciones](#qué-podés-hacer) ·
-[💻 Requisitos](#-requisitos-del-sistema) ·
-[❓ Preguntas](#preguntas-frecuentes) ·
-[💬 Contacto](#-contacto-y-sugerencias) ·
-**[🎮 Discord](https://discord.gg/9TWQfXzUXG)**
+[![versión](https://img.shields.io/github/v/release/FelixAyram/Feditor-OMSI-2?style=flat-square&label=versión&color=e8a33d)](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest) [![descargas](https://img.shields.io/github/downloads/FelixAyram/Feditor-OMSI-2/total?style=flat-square&label=descargas&color=4c9a6a)](https://github.com/FelixAyram/Feditor-OMSI-2/releases) [![licencia](https://img.shields.io/badge/licencia-AGPL--3.0-2f6fb5?style=flat-square)](LICENSE) ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-555?style=flat-square)
 
-**[English](README.md)** · Español
+[English](README.md) · **Español**
+
+<a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest"><img src="https://img.shields.io/badge/DESCARGAR-e8a33d?style=for-the-badge&logo=github&logoColor=1a120a&labelColor=e8a33d" alt="DESCARGAR" height="36"></a>&nbsp;<a href="https://discord.gg/9TWQfXzUXG"><img src="https://img.shields.io/badge/UNITE%20AL%20DISCORD-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" height="36"></a>&nbsp;<a href="https://felixayram.github.io/Feditor-OMSI-2/"><img src="https://img.shields.io/badge/P%C3%81GINA%20WEB-24292f?style=for-the-badge&logo=googlechrome&logoColor=white" alt="P%C3%81GINA%20WEB" height="36"></a>
 
 </div>
 
-**Feditor OMSI 2** es un **editor de mapas y visor 3D para OMSI 2, gratis y de código abierto**. Abre cualquier mapa
-de OMSI 2 tal como es, lo edita con un renderer moderno (**DirectX 12**, Vulkan u OpenGL) pensado para **60 fps** —
-incluso en una notebook de 2 núcleos — y, lo que ninguna otra herramienta de OMSI hace: **podés poner un bus de
-verdad y manejarlo por el mapa sin cerrar el editor**, con tráfico IA alrededor, espejos que funcionan, las cámaras
-de la cabina y la simulación de vehículos de openOMSI.
+<br>
 
-Movés una calle y la recorrés al segundo. Arreglás un cruce y ves al tráfico IA usarlo. Ajustás las cámaras y la
+Feditor abre los mapas de OMSI 2 tal como están y los guarda en sus formatos originales. Dibuja con
+DirectX 12, Vulkan u OpenGL y apunta a 60 fps, también en notebooks de 2 núcleos. Con el editor abierto podés
+poner un bus de tu instalación y manejarlo con la simulación de [openOMSI](https://github.com/openOMSI-org/openOMSI):
+cámaras de cabina, espejos que funcionan y tráfico de IA incluidos.
+
+Movés una calle y la recorrés al segundo. Arreglás un cruce y ves al tráfico usarlo. Ajustás las cámaras y la
 suspensión de un bus en vivo y después guardás los valores en su `.bus`.
 
-> 💸 **Feditor es gratis y siempre lo va a ser.** Sin publicidad, sin cuentas, sin versión paga. La única descarga
-> oficial está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
+Feditor es gratis, sin publicidad, sin cuentas y sin versión paga. La única descarga oficial está en
+[Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
 ![Manejando un bus por Berlin-Spandau con el editor abierto: la calle bajo el bus está seleccionada en el editor, con tráfico IA alrededor](docs/assets/screens/drive-while-editing.jpg)
 
@@ -44,7 +36,7 @@ suspensión de un bus en vivo y después guardás los valores en su `.bus`.
 
 ## Qué podés hacer
 
-### 🚌 Manejar un bus dentro del editor
+### Manejar un bus dentro del editor
 
 Elegí cualquier bus de tu OMSI 2, ponelo en el mapa y manejalo: motor, caja, sonidos, física y scripts vienen de la
 simulación de [openOMSI](https://github.com/openOMSI-org/openOMSI). El editor nunca se cierra: podés seleccionar una
@@ -64,13 +56,13 @@ spline, mover un objeto o cambiar la hora del día con el bus andando.
 <img src="docs/assets/screens/night-city.jpg" width="49%" alt="El bus de noche junto a una estación de servicio iluminada">
 </p>
 
-### 🚦 Ver el flujo del tráfico
+### Ver el flujo del tráfico
 
 Los autos IA y los buses IA con horario circulan con el editor abierto: ves al instante si un cruce, un carril o un
 programa de semáforos funciona. Hacé click en un auto IA para verlo o borrarlo, click en un auto estacionado para
 elegir su car park, y seguí o manejá cualquier bus con horario desde **Herramientas → Buses IA (horario)**.
 
-### 🛣️ Editar calles, objetos y paths
+### Editar calles, objetos y paths
 
 - **Splines (`.sli`)**: mover, rotar, encadenar y reajustar calles con gizmos; pendiente, peralte y skew en cada
   extremo; los carriles de autos y peatones se dibujan encima.
@@ -88,7 +80,7 @@ elegir su car park, y seguí o manejá cualquier bus con horario desde **Herrami
 <img src="docs/assets/screens/timetable-tracks.jpg" width="49%" alt="El panel de recorridos y horarios">
 </p>
 
-### 🔧 Editar un bus en vivo (Herramientas → Editar bus)
+### Editar un bus en vivo (Herramientas → Editar bus)
 
 Con un bus en el mapa, abrí la pestaña **Bus** y ajustalo mientras anda:
 
@@ -105,20 +97,20 @@ Con un bus en el mapa, abrí la pestaña **Bus** y ajustalo mientras anda:
 <img src="docs/assets/screens/bus-camera-edit.jpg" width="49%" alt="Mirando por una cámara de conductor mientras se edita">
 </p>
 
-### 🎨 Elegir bus con vista previa
+### Elegir bus con vista previa
 
 Recorré todos tus buses con una vista previa 3D hecha por openOMSI, con los repaints agrupados como en el juego,
 articulados incluidos.
 
 ![Elegir bus con vista previa 3D y la lista de repaints](docs/assets/screens/bus-picker.jpg)
 
-### 🤝 Construir mapas en cooperativo
+### Construir mapas en cooperativo
 
 Varias personas editan **el mismo mapa al mismo tiempo**, cada una en su PC, por red local o por internet (túnel de
 Cloudflare automático, sin abrir puertos). Panel lateral → **Sesión** → **Crear sala** → **Invitar** → copiá el
 código; tus amigos lo pegan en **Unirse con un código**.
 
-### ✏️ Creador de splines (hacé tus propias calles)
+### Creador de splines (hacé tus propias calles)
 
 Una herramienta aparte (**Herramientas → Creador de splines**) para hacer splines de calle `.sli` nuevas, de cero o
 a partir de una existente: dibujás el perfil en 2D, ves la calle en 3D mientras la armás, asignás texturas, carriles
@@ -127,7 +119,7 @@ de perfiles y texturas pesadas de 4K (se cargan en segundo plano), y tiene temas
 
 ![Creador de splines: perfil en 2D, vista 3D y lista de perfiles](docs/assets/screens/spline-creator.jpg)
 
-### 🌍 Google 3D como referencia
+### Google 3D como referencia
 
 Bajá los edificios, árboles y terreno en 3D del lugar real (como Google Earth) y mostralos alineados con el tile,
 para calcar calles y edificios reales mientras mapeás. Opacidad y altura ajustables, se borra con un clic; no se
@@ -135,7 +127,7 @@ escribe nada en el mapa.
 
 ![Edificios de Google 3D sobre Berlin-Spandau, alineados con las splines del mapa](docs/assets/screens/google-3d.jpg)
 
-### 🧰 Y más
+### Y más
 
 - **Modo peatón** (**F7**): caminá por el mapa y editá a pie con una mira.
 - **Empaquetador de mapas**: arma un `.zip` con el mapa y todo lo que usa, opcionalmente sin el contenido original ni
@@ -162,7 +154,7 @@ escribe nada en el mapa.
 | Empaquetar un mapa con sus dependencias | Sí, sin contenido del juego base / DLC | No |
 | Código abierto | Sí (AGPL-3.0) | No |
 
-## Descargar e instalar (30 segundos)
+## Descargar e instalar
 
 1. Bajá `Feditor-<versión>.zip` de **[Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)**
    (no "Source code").
@@ -184,7 +176,7 @@ cualquier programa nuevo sin un certificado pago).
 
 Consejo: antes de editar un mapa que te importa, hacé una copia de su carpeta en `OMSI 2\maps`.
 
-## 💻 Requisitos del sistema
+## Requisitos del sistema
 
 > [!IMPORTANT]
 > **Feditor anda en PCs modestas.** Se diseñó y simuló para una notebook de 2 núcleos con 4 GB de RAM y gráficos
@@ -254,7 +246,7 @@ sus archivos y se vuelve a abrir. Tus ajustes y mapas no se tocan. Para desactiv
 [openOMSI](https://github.com/openOMSI-org/openOMSI) (AGPL-3.0) para manejar buses y mover el tráfico IA. Son
 proyectos distintos.
 
-**¿Anda en mi notebook vieja?** Probablemente: mirá los [requisitos](#-requisitos-del-sistema). El modo laptop
+**¿Anda en mi notebook vieja?** Probablemente: mirá los [requisitos](#requisitos-del-sistema). El modo laptop
 se activa solo en PCs de 2 núcleos / 4 GB.
 
 **¿Linux / Mac?** No oficialmente (solo Windows). En Linux puede andar con Proton/Wine + VKD3D, sin garantías.
@@ -296,9 +288,9 @@ build.bat
 El programa queda en `build\Release\omsi_f4_viewer.exe`. Para un release: `build_tools.ps1` y después
 `package_release.ps1` (arma `dist\Feditor-<versión>.zip`).
 
-## ❤️ La historia detrás de Feditor
+## La historia detrás de Feditor
 
-Soy **Felix**, de **Argentina** 🇦🇷.
+Soy **Felix**, de **Argentina**.
 
 OMSI me acompañó gran parte de mi vida. En los momentos difíciles, subirme a la cabina y hacer un recorrido de
 noche con la lluvia en el parabrisas, frenando en cada parada, era lo que me dejaba despejar la cabeza y respirar.
@@ -313,7 +305,7 @@ calle.
 rápido y más divertido, para cualquiera — desde quien abre un editor por primera vez hasta los mapeadores
 veteranos que ya nos dieron tanto. Si ayuda a una persona más a terminar el mapa que soñó, valió la pena.
 
-## 🙏 Agradecimientos e inspiración
+## Agradecimientos e inspiración
 
 - **[nEditor](https://neditor.eu/en)** de **mmiki26** — un editor de mapas moderno para OMSI 2 y **mi mayor
   inspiración**. Admiro totalmente el trabajo que hay detrás: demostró que mapear para OMSI podía sentirse moderno
@@ -331,17 +323,17 @@ veteranos que ya nos dieron tanto. Si ayuda a una persona más a terminar el map
 - **Cada mapeador, modder, repintor y tester** de la comunidad de OMSI (OMSI WebDisk, strefa-omsi, el Workshop de
   Steam, la comunidad hispanohablante y muchas más): gracias a ustedes OMSI sigue vivo.
 
-## 💬 Contacto y sugerencias
+## Contacto y sugerencias
 
 Ideas, sugerencias, una función que te falta o simplemente para saludar — leo todo:
 
-- 🎮 **Discord:** [unite al servidor de Feditor](https://discord.gg/9TWQfXzUXG): anuncios, ayuda, sugerencias y tus mapas
-- 📧 **Correo:** [felixayram33@gmail.com](mailto:felixayram33@gmail.com) (también en el editor: **Ayuda → Sugerencias y contacto**)
-- 📸 **Instagram:** [@feeliix.exe](https://www.instagram.com/feeliix.exe/)
-- 💼 **LinkedIn:** [Felix Ayram](https://www.linkedin.com/in/felix-ayram-597a9642b/)
-- 🐞 **Errores:** abrí un [issue](https://github.com/FelixAyram/Feditor-OMSI-2/issues) con el `logfile.log` adjunto.
+- **Discord:** [unite al servidor de Feditor](https://discord.gg/9TWQfXzUXG): anuncios, ayuda, sugerencias y tus mapas
+- **Correo:** [felixayram33@gmail.com](mailto:felixayram33@gmail.com) (también en el editor: **Ayuda → Sugerencias y contacto**)
+- **Instagram:** [@feeliix.exe](https://www.instagram.com/feeliix.exe/)
+- **LinkedIn:** [Felix Ayram](https://www.linkedin.com/in/felix-ayram-597a9642b/)
+- **Errores:** abrí un [issue](https://github.com/FelixAyram/Feditor-OMSI-2/issues) con el `logfile.log` adjunto.
 
-Si Feditor te sirve, **dejale una ⭐ en GitHub**: ayuda a que más gente de la comunidad de OMSI lo encuentre.
+Si Feditor te sirve, una estrella en GitHub ayuda a que más gente de la comunidad de OMSI lo encuentre.
 
 ## Licencia
 
@@ -353,7 +345,7 @@ ni aprobado por ellos.
 
 <div align="center">
 
-Hecho con ❤️ en Argentina por **Felix Ayram** ([@FelixAyram](https://github.com/FelixAyram))
+Hecho en Argentina por **Felix Ayram** ([@FelixAyram](https://github.com/FelixAyram))
 
 [Página](https://felixayram.github.io/Feditor-OMSI-2/) · [Descargas](https://github.com/FelixAyram/Feditor-OMSI-2/releases) · [Problemas](https://github.com/FelixAyram/Feditor-OMSI-2/issues) · [Discord](https://discord.gg/9TWQfXzUXG) · [Instagram](https://www.instagram.com/feeliix.exe/) · [LinkedIn](https://www.linkedin.com/in/felix-ayram-597a9642b/)
 
