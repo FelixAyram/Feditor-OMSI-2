@@ -238,7 +238,7 @@
                     marquee = {};
                     panel.set_status(omsi::ui::i18n::tr_lit("Colocado — selección conservada"));
                     log::info("editor marquee/paste placed (selection kept)");
-                } else if (marquee.phase == MarqueePhase::None && ddx * ddx + ddy * ddy < 36.f) {
+                } else if ((marquee.phase == MarqueePhase::None || (marquee.phase == MarqueePhase::Select && !marquee.dragging)) && ddx * ddx + ddy * ddy < 36.f) {
                     const float aspect_sc =
                         (fw > 0.f && fh > 0.f) ? fw / fh : 16.f / 9.f;
                     float wvp_sc[16]{};
@@ -6097,7 +6097,10 @@
         editor_ui_settings.vsync = renderer.vsync();
         map::save_editor_ui_settings(cfg.global.root, editor_ui_settings);
     }
-    persist_all_loaded_tiles();
+    // only tiles with edits: rewriting every loaded tile changed files nobody touched, and the edit copy is
+    // compared with the map on exit to offer saving what really changed
+    for (auto& tile : world.tiles_mut())
+        if (dirty_tile_keys.count(tile_dirty_key(tile.grid_x, tile.grid_y))) sync_and_write_tile(tile);
     {
         std::scoped_lock lock(spline_env_job.mutex);
         spline_env_job.running = false;

@@ -7,6 +7,7 @@
 #include "omsi/editor_omsi_tools.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/map_geo_tools.hpp"
+#include "omsi/map_restore_points.hpp"
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -621,9 +622,33 @@ std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesys
     if (global_cfg.empty() || !std::filesystem::exists(global_cfg)) return std::nullopt;
     EditorMapWorkspace ws{};
     const auto map_dir = global_cfg.parent_path();
+    if (progress) progress(0.02f, omsi::ui::i18n::tr_lit("Preparando copia de edición…"));
+    {
+        // The edit copy is temporary and lives outside maps\ (<OMSI>\.feditor\<Name>_actual), so OMSI never
+        // lists it as a map. It is built from links to the live map (no disk space); Ctrl+S publishes what
+        // changed into the live map and records a restore point (map_restore_points). No *_original copy:
+        // the live map itself is the source, and the restore store keeps its earlier versions.
+        auto live = live_map_dir_from_folder(map_dir);
+        std::error_code lec;
+        if (!std::filesystem::exists(live / "global.cfg", lec)) live = map_dir;
+        const auto omsi_root = live.parent_path().parent_path();
+        ws.original_dir = live;
+        ws.actual_dir = feditor_data_dir(omsi_root) / (live.filename().wstring() + L"_actual");
+        copy_dir_recursive(live, ws.actual_dir, true, progress, 0.05f, 0.52f,
+                           omsi::ui::i18n::tr_lit("Preparando copia de trabajo"), true);
+        restore_editor_cfg_from_live(ws.actual_dir, live);
+        ws.actual_global_cfg = ws.actual_dir / "global.cfg";
+        if (!std::filesystem::exists(ws.actual_global_cfg, lec)) {
+            log::warn("editor workspace missing global.cfg in " + ws.actual_dir.string());
+            return std::nullopt;
+        }
+        if (progress) progress(0.54f, omsi::ui::i18n::tr_lit("Workspace listo"));
+        ensure_global_cfg_utf16(ws.actual_dir);
+        log::info("editor workspace live=" + ws_u8(live) + " edit copy=" + ws_u8(ws.actual_dir));
+        return ws;
+    }
     const auto parent = map_dir.parent_path();
     const std::string name = map_dir.filename().string();
-    if (progress) progress(0.02f, omsi::ui::i18n::tr_lit("Preparando copia de edición…"));
 
     if (ends_with_ci(name, "_actual")) {
         ws.actual_dir = map_dir;
@@ -756,7 +781,10 @@ std::filesystem::path live_map_dir_from_folder(const std::filesystem::path& map_
     if (ends_with_ci(name, "_actual")) name = name.substr(0, name.size() - 7);
     else if (ends_with_ci(name, "_original")) name = name.substr(0, name.size() - 9);
     if (name.empty()) return map_dir;
-    return map_dir.parent_path() / name;
+    // the edit copy lives in <OMSI>/.feditor/<Name>_actual: its map is <OMSI>/maps/<Name>
+    const auto parent = map_dir.parent_path();
+    if (_wcsicmp(parent.filename().c_str(), L".feditor") == 0) return parent.parent_path() / "maps" / name;
+    return parent / name;
 }
 
 std::filesystem::path workspace_live_map_dir(const EditorMapWorkspace& ws) {
@@ -1500,6 +1528,11 @@ bool commit_editor_workspace(EditorMapWorkspace& ws) {
 
 bool discard_editor_workspace(const EditorMapWorkspace& ws) {
     if (ws.actual_dir.empty() || !std::filesystem::exists(ws.actual_dir)) return true;
+    // only ever an edit copy (<Name>_actual), never a live map
+    if (!ends_with_ci(ws.actual_dir.filename().string(), "_actual")) {
+        log::warn("discard_editor_workspace refused: not an edit copy " + ws_u8(ws.actual_dir));
+        return false;
+    }
     // Never delete original snapshot.
     if (!ws.original_dir.empty()) {
         std::error_code ec;
@@ -1517,6 +1550,160 @@ bool discard_editor_workspace(const EditorMapWorkspace& ws) {
     log::info("discard editor workspace removed=" + ws.actual_dir.string() + " entries=" +
               std::to_string(static_cast<std::uint64_t>(n)));
     return true;
+}
+
+namespace {
+
+bool same_bytes(const std::filesystem::path& a, const std::filesystem::path& b) {
+    std::ifstream fa(a, std::ios::binary), fb(b, std::ios::binary);
+    if (!fa || !fb) return false;
+    std::vector<char> ba(1 << 16), bb(1 << 16);
+    for (;;) {
+        fa.read(ba.data(), static_cast<std::streamsize>(ba.size()));
+        fb.read(bb.data(), static_cast<std::streamsize>(bb.size()));
+        const auto na = fa.gcount(), nb = fb.gcount();
+        if (na != nb || std::memcmp(ba.data(), bb.data(), static_cast<std::size_t>(na)) != 0) return false;
+        if (na == 0 || !fa) return !fb || fb.peek() == EOF;
+    }
+}
+
+struct PublishPlan {
+    std::vector<std::filesystem::path> changed; // relative paths written in the edit copy
+    std::vector<std::filesystem::path> removed; // tiles the edit copy no longer has
+};
+
+PublishPlan plan_publish(const EditorMapWorkspace& ws, const std::filesystem::path& live) {
+    PublishPlan plan;
+    std::error_code ec;
+    if (ws.actual_dir.empty() || live.empty() || ws.actual_dir == live) return plan;
+    for (const auto& e : std::filesystem::recursive_directory_iterator(ws.actual_dir, ec)) {
+        if (ec) break;
+        if (!e.is_regular_file(ec)) continue;
+        if (e.path().extension() == L".cow_tmp") continue;
+        const auto rel = lexical_rel_under(e.path(), ws.actual_dir);
+        if (rel.empty()) continue;
+        const auto lf = live / rel;
+        std::error_code e2;
+        bool changed = !std::filesystem::is_regular_file(lf, e2);
+        if (!changed && !omsi::fsutil::same_file(e.path(), lf)) {
+            // not the same file any more (the editor rewrote it): changed only when the bytes differ. A file
+            // rewritten with the same bytes shares the live file again, so the next check is cheap.
+            changed = std::filesystem::file_size(e.path(), e2) != std::filesystem::file_size(lf, e2) ||
+                      !same_bytes(e.path(), lf);
+            if (!changed) (void)omsi::fsutil::link_or_copy(lf, e.path());
+            // global.cfg is re-encoded UTF-16 (and [version] 14) when the copy is made: the same text in
+            // another encoding is not a change of the user's
+            else if (_wcsicmp(rel.c_str(), L"global.cfg") == 0)
+                changed = cfg::read_cfg_lines(e.path()) != ensure_map_file_version_14(cfg::read_cfg_lines(lf));
+        }
+        if (changed) plan.changed.push_back(rel);
+    }
+    // tiles deleted in the editor (only tile files, and only while the copy has its global.cfg)
+    if (std::filesystem::exists(ws.actual_dir / "global.cfg", ec)) {
+        for (const auto& e : std::filesystem::directory_iterator(live, ec)) {
+            if (ec) break;
+            if (!e.is_regular_file(ec)) continue;
+            const auto name = ws_u8(e.path().filename());
+            const auto low = ascii_lower(name);
+            if (low.rfind("tile_", 0) != 0 || !is_omsi_map_workspace_root_file(name)) continue;
+            std::error_code e2;
+            if (!std::filesystem::exists(ws.actual_dir / e.path().filename(), e2)) plan.removed.push_back(e.path().filename());
+        }
+    }
+    return plan;
+}
+
+} // namespace
+
+std::size_t workspace_pending_changes(const EditorMapWorkspace& ws) {
+    const auto plan = plan_publish(ws, workspace_live_map_dir(ws));
+    std::string list;
+    for (std::size_t i = 0; i < plan.changed.size() && i < 24; ++i) list += " " + ws_u8(plan.changed[i]);
+    for (std::size_t i = 0; i < plan.removed.size() && i < 8; ++i) list += " -" + ws_u8(plan.removed[i]);
+    if (!list.empty()) log::info("edit copy pending:" + list);
+    return plan.changed.size() + plan.removed.size();
+}
+
+std::size_t publish_workspace_to_live(const EditorMapWorkspace& ws, const std::string& point_label,
+                                      bool* ok_out) {
+    if (ok_out) *ok_out = true;
+    const auto live = workspace_live_map_dir(ws);
+    const auto plan = plan_publish(ws, live);
+    std::size_t n = 0;
+    bool ok = true;
+    for (const auto& rel : plan.changed) {
+        const auto src = ws.actual_dir / rel;
+        const auto dst = live / rel;
+        omsi::map::restore_track_before_write(live, rel);
+        std::error_code ec;
+        std::filesystem::create_directories(dst.parent_path(), ec);
+#ifdef _WIN32
+        SetFileAttributesW(dst.wstring().c_str(), FILE_ATTRIBUTE_NORMAL);
+        DeleteFileW(dst.wstring().c_str()); // drop only this entry: never write through a link
+        if (!CopyFileW(src.wstring().c_str(), dst.wstring().c_str(), FALSE)) {
+#else
+        std::filesystem::remove(dst, ec);
+        if (!std::filesystem::copy_file(src, dst, ec)) {
+#endif
+            log::warn("publish: copy failed " + ws_u8(dst));
+            ok = false;
+            continue;
+        }
+        (void)omsi::fsutil::link_or_copy(dst, src); // the edit copy shares the published file again
+        ++n;
+    }
+    for (const auto& rel : plan.removed) {
+        omsi::map::restore_track_before_write(live, rel);
+        std::error_code ec;
+        const auto dst = live / rel;
+#ifdef _WIN32
+        SetFileAttributesW(dst.wstring().c_str(), FILE_ATTRIBUTE_NORMAL);
+#endif
+        if (std::filesystem::remove(dst, ec)) ++n;
+    }
+    if (n > 0) omsi::map::restore_create_point(live, point_label, false);
+    log::info("publish edit copy -> " + ws_u8(live) + " files=" + std::to_string(n) + (ok ? "" : " (with errors)"));
+    if (ok_out) *ok_out = ok;
+    return n;
+}
+
+std::size_t migrate_legacy_workspaces(const std::filesystem::path& omsi_root) {
+    // Old versions kept maps\<Name>_actual, maps\<Name>_original and maps\<Name> cambios next to the map,
+    // and OMSI listed them as maps. Move (never delete) them to <OMSI>\.feditor\legacy.
+    std::size_t moved = 0;
+    std::error_code ec;
+    const auto maps = omsi_root / "maps";
+    std::vector<std::filesystem::path> todo;
+    for (const auto& e : std::filesystem::directory_iterator(maps, ec)) {
+        if (ec) break;
+        if (!e.is_directory(ec)) continue;
+        const auto name = ws_u8(e.path().filename());
+        std::string base;
+        if (ends_with_ci(name, "_actual")) base = name.substr(0, name.size() - 7);
+        else if (ends_with_ci(name, "_original")) base = name.substr(0, name.size() - 9);
+        else if (ends_with_ci(name, " cambios")) base = name.substr(0, name.size() - 8);
+        if (base.empty()) continue;
+        std::error_code e2;
+        const auto base_dir = maps / std::filesystem::path(std::u8string(base.begin(), base.end()));
+        if (std::filesystem::exists(base_dir / "global.cfg", e2)) todo.push_back(e.path());
+    }
+    if (todo.empty()) return 0;
+    const auto legacy = feditor_data_dir(omsi_root) / "legacy";
+    std::filesystem::create_directories(legacy, ec);
+    for (const auto& src : todo) {
+        auto dst = legacy / src.filename();
+        for (int k = 2; std::filesystem::exists(dst, ec); ++k)
+            dst = legacy / (src.filename().wstring() + L"-" + std::to_wstring(k));
+        std::error_code e2;
+        std::filesystem::rename(src, dst, e2);
+        if (e2) {
+            log::warn("legacy workspace move failed " + ws_u8(src) + ": " + e2.message());
+            continue;
+        }
+        ++moved;
+        log::info("legacy workspace moved " + ws_u8(src) + " -> " + ws_u8(dst));
+    }
+    return moved;
 }
 
 } // namespace omsi::map

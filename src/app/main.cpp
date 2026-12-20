@@ -55,6 +55,9 @@
 #include "omsi/o3d_format.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/editor_map_workspace.hpp"
+#include <fstream>
+#include "omsi/map_restore_points.hpp"
+#include "omsi/fs_cow.hpp"
 
 #include "omsi/map_types.hpp"
 #include "omsi/map_tile_layout.hpp"
@@ -241,6 +244,67 @@ std::filesystem::path path_from_utf8(const std::string& utf8) { return std::file
 
 
 
+// --selftest-restore <maps\Name\global.cfg> <report.txt>: edit copy -> publish -> restore points round trip on a
+// throwaway map (writes its first tile). Exit code 0 when every step matched.
+static int selftest_restore_points(const std::filesystem::path& cfg, const std::filesystem::path& report) {
+    std::ofstream rep(report, std::ios::trunc);
+    int fails = 0;
+    auto check = [&](bool ok, const std::string& what) {
+        rep << (ok ? "OK   " : "FAIL ") << what << "\n";
+        if (!ok) ++fails;
+    };
+    auto read_all = [](const std::filesystem::path& p) {
+        std::ifstream in(p, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    auto ws = omsi::map::ensure_editor_map_workspace(cfg);
+    check(ws.has_value(), "edit copy created");
+    if (!ws) return 1;
+    const auto live = omsi::map::workspace_live_map_dir(*ws);
+    check(ws->actual_dir.parent_path().filename() == ".feditor", "edit copy outside maps\\: " + ws->actual_dir.string());
+    rep << "pending at open: " << omsi::map::workspace_pending_changes(*ws) << "\n";
+    std::filesystem::path tile;
+    for (const auto& e : std::filesystem::directory_iterator(live))
+        if (e.path().extension() == ".map") { tile = e.path().filename(); break; }
+    check(!tile.empty(), "tile found " + tile.string());
+    const std::string v0 = read_all(live / tile);
+    auto edit = [&](const std::string& tag) {
+        const auto p = ws->actual_dir / tile;
+        omsi::fsutil::break_link(p);
+        std::ofstream o(p, std::ios::binary | std::ios::app);
+        o << "\r\n" << tag << "\r\n";
+    };
+    edit("v1");
+    check(omsi::map::workspace_pending_changes(*ws) >= 1, "edit seen as pending");
+    check(read_all(live / tile) == v0, "live map untouched before save");
+    check(omsi::map::publish_workspace_to_live(*ws, "Guardado") >= 1, "save published");
+    const std::string v1 = read_all(live / tile);
+    check(v1 != v0 && v1.find("v1") != std::string::npos, "live has v1");
+    check(omsi::map::workspace_pending_changes(*ws) == 0, "nothing pending after save");
+    const auto key = omsi::map::restore_create_point(live, "clave v1", true);
+    check(!key.empty(), "key point " + key);
+    edit("v2");
+    omsi::map::publish_workspace_to_live(*ws, "Guardado");
+    check(read_all(live / tile).find("v2") != std::string::npos, "live has v2");
+    std::size_t n = 0;
+    check(omsi::map::restore_apply_point(live, key, &n) && read_all(live / tile) == v1, "restore key point -> v1");
+    check(omsi::map::restore_apply_point(live, omsi::map::kBaselinePointId, &n) && read_all(live / tile) == v0,
+          "restore original -> v0");
+    const auto pts = omsi::map::restore_list_points(live);
+    std::string undo_id;
+    for (const auto& p : pts)
+        if (p.label == "Antes de restaurar") { undo_id = p.id; break; }
+    check(!undo_id.empty() && omsi::map::restore_apply_point(live, undo_id, &n) && read_all(live / tile) == v1,
+          "undo the restore -> v1");
+    for (const auto& p : omsi::map::restore_list_points(live))
+        rep << "point " << p.id << " | " << p.label << " | key=" << p.key << " files=" << p.files << "\n";
+    rep << "store bytes: " << omsi::map::restore_store_bytes(live) << "\n";
+    (void)omsi::map::discard_editor_workspace(*ws);
+    check(!std::filesystem::exists(ws->actual_dir), "edit copy removed");
+    rep << (fails ? "FAILED " : "PASSED ") << fails << "\n";
+    return fails ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
 #ifdef _WIN32
     // Before any HWND: PerMonitorV2 so 4K@200% does not bitmap-scale and desync clicks
@@ -305,6 +369,8 @@ int main(int argc, char** argv) {
     if (wcmd.argv) {
         for (int i = 1; i < wcmd.argc; ++i) {
             const wchar_t* arg = wcmd.argv[i];
+            if (warg_is(arg, L"--selftest-restore") && i + 2 < wcmd.argc)
+                return selftest_restore_points(wcmd.argv[i + 1], wcmd.argv[i + 2]);
             if (warg_is(arg, L"--omsi") && i + 1 < wcmd.argc) {
                 omsi_root = std::filesystem::path(wcmd.argv[++i]);
                 omsi_from_cli = true;
@@ -707,6 +773,14 @@ int main(int argc, char** argv) {
     }
     std::filesystem::path map_cfg = selection->global_cfg;
     std::optional<omsi::map::EditorMapWorkspace> current_ws;
+    // edit copies of older versions sat in maps\ (OMSI listed them as maps): move them to .feditor\legacy
+    if (!omsi_root.empty()) {
+        if (const auto moved = omsi::map::migrate_legacy_workspaces(omsi_root))
+            omsi::log::info("moved " + std::to_string(moved) + " old edit copies out of maps\\ (.feditor\\legacy)");
+        // a map picked from an old copy (maps\X_actual) opens its live map
+        const auto live = omsi::map::live_map_dir_from_folder(map_cfg.parent_path());
+        if (!std::filesystem::exists(map_cfg) && std::filesystem::exists(live / "global.cfg")) map_cfg = live / "global.cfg";
+    }
     bool view_only = selection->view_only || cli_view_only;
     if (view_only) {
 #ifdef _WIN32
@@ -783,16 +857,8 @@ int main(int argc, char** argv) {
         // Remember live map + entry (not *_actual / *_original).
         {
             std::filesystem::path session_map = map_cfg;
-            if (current_ws && !current_ws->actual_dir.empty()) {
-                const auto actual_name = current_ws->actual_dir.filename().string();
-                if (actual_name.size() > 7) {
-                    const std::string suf = actual_name.substr(actual_name.size() - 7);
-                    if (_stricmp(suf.c_str(), "_actual") == 0) {
-                        const std::string base = actual_name.substr(0, actual_name.size() - 7);
-                        session_map = current_ws->actual_dir.parent_path() / base / "global.cfg";
-                    }
-                }
-            }
+            if (current_ws && !current_ws->actual_dir.empty())
+                session_map = omsi::map::workspace_live_map_dir(*current_ws) / "global.cfg";
             omsi::options::save_editor_session(omsi_root, session_map, entry_index);
         }
 
@@ -905,26 +971,29 @@ int main(int argc, char** argv) {
                             std::to_string(stream_focus.position.y) + ")");
             continue;
         }
-        // Keep/discard *_actual only when really quitting (not tile-stream 101, not load-other-map 100).
-        if (rc != 100 && rc != 101 && current_ws && !view_only && !editor_verify && !test_spline_creator &&
-            !sa_entry_hop_test && (ctrl_s_saved || had_map_edits)) {
-            // a scripted UI run (OMSI_UI_SCRIPT) must not stop on a dialog nobody can answer: *_actual stays as is
+        // Leaving this map (quit or load another; not a tile-stream restart): the edit copy is temporary.
+        // Changes Ctrl+S did not publish yet are offered once, then the copy in .feditor is removed.
+        if (rc != 101 && current_ws && !view_only && !editor_verify && !test_spline_creator && !sa_entry_hop_test) {
             wchar_t ui_script[8]{};
             const bool scripted = GetEnvironmentVariableW(L"OMSI_UI_SCRIPT", ui_script, 8) > 0 ||
                                   GetEnvironmentVariableW(L"OMSI_TEST_CONFORM", ui_script, 8) > 0 ||
                                   GetEnvironmentVariableW(L"OMSI_TEST_JUNCTION", ui_script, 8) > 0;
-            if (scripted) omsi::log::info("ui script run: exit without the keep-*_actual prompt (workspace left as is)");
-            const int ans = scripted ? 0 :
-                MessageBoxW(nullptr,
-                            omsi::ui::i18n::tr_litw(L"¿Conservar la carpeta *_actual?\n\n"
-                            L"Ctrl+S ya escribió los .map en *_actual (y en el original o en «… cambios» si lo elegiste).\n\n"
-                            L"Sí = dejar *_actual y poner el nombre «… - edit» en global.cfg\n"
-                            L"No = borrar *_actual (se pierden los .map de esa carpeta; no borra el original ni «… cambios»)"),
-                            omsi::ui::i18n::tr_litw(L"Feditor — Salir del editor"),
-                            MB_YESNO | MB_ICONQUESTION | MB_TOPMOST |
-                                (ctrl_s_saved ? MB_DEFBUTTON1 : MB_DEFBUTTON2));
-            if (ans == IDYES) omsi::map::commit_editor_workspace(*current_ws);
-            else if (ans == IDNO) omsi::map::discard_editor_workspace(*current_ws);
+            const std::size_t pending =
+                omsi::map::g_workspace_discard_on_exit ? 0 : omsi::map::workspace_pending_changes(*current_ws);
+            omsi::map::g_workspace_discard_on_exit = false;
+            if (pending > 0 && !scripted) {
+                const int ans = MessageBoxW(
+                    nullptr,
+                    omsi::ui::i18n::tr_litw(L"Hay cambios que todavía no están en el mapa.\n\n"
+                                            L"Sí = guardarlos en el mapa (se crea un punto de restauración)\n"
+                                            L"No = descartarlos"),
+                    omsi::ui::i18n::tr_litw(L"Feditor — Salir del mapa"),
+                    MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_DEFBUTTON1);
+                if (ans == IDYES) (void)omsi::map::publish_workspace_to_live(*current_ws, "Guardado al salir");
+            } else if (pending > 0) {
+                omsi::log::info("ui script run: " + std::to_string(pending) + " unpublished files discarded");
+            }
+            (void)omsi::map::discard_editor_workspace(*current_ws);
         }
         if (rc == 100 && !switch_map.empty()) {
             if (!switch_omsi.empty() && omsi::options::is_valid_omsi_root(switch_omsi)) {

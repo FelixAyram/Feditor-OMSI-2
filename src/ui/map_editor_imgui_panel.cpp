@@ -19,6 +19,7 @@
 #include "ui/i18n.hpp"
 #include "ui/imgui_overlay.hpp"
 #include "ui/theme.hpp"
+#include "ui/map_hub.hpp"
 #include "omsi/main_thread_watchdog.hpp"
 
 #include <imgui.h>
@@ -5925,9 +5926,22 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
     auto row_w = [&](int idx) {
         return (std::max)(40.f, ImGui::GetContentRegionAvail().x - (idx == cur_active ? row_btn_w : 0.f));
     };
+    // list rows are as tall as the rename/clone/delete buttons (26 px) with the name centred, so the active
+    // row and its buttons line up instead of the buttons hanging below a short highlight
+    auto list_row = [&](const char* label, bool selected, int idx) {
+        // (the highlight grows by the item spacing: ask for 26 minus it so the row is exactly 26 px tall)
+        const float sp = ImGui::GetStyle().ItemSpacing.y;
+        ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.f, 0.5f));
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 6.f);
+        const bool r = ImGui::Selectable(label, selected, ImGuiSelectableFlags_None,
+                                         ImVec2((std::max)(40.f, row_w(idx) - 6.f), (std::max)(14.f, 26.f - sp)));
+        ImGui::PopStyleVar();
+        return r;
+    };
     auto row_actions = [&](int idx) {
         if (idx != cur_active) return;
         ImGui::SameLine(0, 4);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y * 0.5f); // flush with the row
         if (dock_icon_button("rename", 3)) {
             st.docks_edit_list_kind = cur_kind;
             st.docks_edit_list_index = cur_active;
@@ -5935,9 +5949,11 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
         }
         tt(omsi::ui::i18n::tr_lit("Renombrar la lista seleccionada."));
         ImGui::SameLine(0, 3);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y * 0.5f);
         if (dock_icon_button("clone", 5) && cur_clone) cur_clone();
         tt(omsi::ui::i18n::tr_lit("Duplicar la lista seleccionada con todo su contenido."));
         ImGui::SameLine(0, 3);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y * 0.5f);
         if (dock_icon_button("del", 4) && cur_can_del && cur_del) cur_del();
         tt(omsi::ui::i18n::tr_lit("Borrar la lista seleccionada (siempre queda al menos una)."));
     };
@@ -5969,7 +5985,7 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
                     const std::string& nm = st.fav_cats[(size_t)i].name;
                     char trunc[56];
                     std::snprintf(trunc, sizeof(trunc), "%.34s%s  (%zu)", nm.c_str(), nm.size() > 34 ? "…" : "", st.fav_cats[(size_t)i].items.size());
-                    if (ImGui::Selectable(trunc, st.fav_active_cat == i, ImGuiSelectableFlags_None, ImVec2(row_w(i), 0))) st.fav_active_cat = i;
+                    if (list_row(trunc, st.fav_active_cat == i, i)) st.fav_active_cat = i;
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("%s\nArrastra aqui un favorito para moverlo a esta lista."), nm.c_str());
                     if (ImGui::BeginDragDropTarget()) {
                         if (auto* pl = ImGui::AcceptDragDropPayload("FAV_MOVE"); pl && pl->DataSize == (int)sizeof(FavDrag)) {
@@ -6074,7 +6090,7 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
                     char lab[96];
                     std::snprintf(lab, sizeof(lab), "%.34s  (%d)##pl%d", st.preset_lists[(size_t)i].c_str(), n, i);
                     ImGui::PushID(2000 + i);
-                    if (ImGui::Selectable(lab, st.preset_active_list == i, ImGuiSelectableFlags_None, ImVec2(row_w(i), 0))) st.preset_active_list = i;
+                    if (list_row(lab, st.preset_active_list == i, i)) st.preset_active_list = i;
                     row_actions(i);
                     ImGui::PopID();
                 }
@@ -7229,6 +7245,16 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 }
                 ImGui::EndMenu();
             }
+            if (ImGui::BeginMenu(i18n::tr_lit("Mapas"))) {
+                if (ImGui::MenuItem(i18n::tr_lit("Explorar mapas…"))) map_hub::open_browser();
+                if (ImGui::MenuItem(i18n::tr_lit("Crear mapa nuevo…"))) map_hub::open_new_map();
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", i18n::tr_lit("Desde la plantilla que trae OMSI (template\\NewMap), ficticio o en un lugar real."));
+                if (ImGui::MenuItem(i18n::tr_lit("Coordenadas a WorldCoordinates…"))) map_hub::open_coords();
+                ImGui::Separator();
+                if (ImGui::MenuItem(i18n::tr_lit("Puntos de restauración…"))) map_hub::open_restore_points();
+                ImGui::EndMenu();
+            }
             if (panel.imgui_state().open_menu_req == 1) {
                 ImGui::OpenPopup(i18n::tr_lit("Herramientas")); // F1 (same id BeginMenu uses in the menu bar)
                 panel.imgui_state().open_menu_req = 0;
@@ -7731,6 +7757,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
             }
             ImGui::EndMainMenuBar();
         }
+    if (!g_hide_editor_ui) map_hub::draw(); // Mapas: browser, new map, coordinates, restore points
     if (g_hide_editor_ui) return; // Hide UI editor
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x, vp->WorkPos.y + kLayToolbarH));

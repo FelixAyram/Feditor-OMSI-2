@@ -3836,6 +3836,8 @@
                     try_exit_sco_path_edit();
                 } else if (edit_mode == EditMode::Mesh) {
                     try_exit_mesh();
+                } else if (marquee.phase == MarqueePhase::Select && edit_mode != EditMode::None && !marquee.dragging) {
+                    cancel_edit(); // G / R while Recuadro / Lazo / Círculo is armed: Esc cancels the move first
                 } else if (marquee.phase == MarqueePhase::Select) {
                     // Recuadro / Lazo / Circulo: Esc goes back to Pick simple (the selection stays)
                     marquee.phase = MarqueePhase::None;

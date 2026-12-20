@@ -58,6 +58,8 @@
 #include "omsi/map_tile_layout.hpp"
 #include "omsi/map_tile_editor.hpp"
 #include "omsi/map_geo_tools.hpp"
+#include "omsi/map_restore_points.hpp"
+#include "ui/map_hub.hpp"
 #include "omsi/map_attachment.hpp"
 #include "omsi/o3d_format.hpp"
 #include "o3d/o3d_loader.hpp"

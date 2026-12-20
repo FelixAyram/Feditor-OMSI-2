@@ -58,6 +58,20 @@ using WorkspaceProgressFn = std::function<void(float fraction, const std::string
 // Delete the edit copy (_actual). Next open re-copies from original/source.
 [[nodiscard]] bool discard_editor_workspace(const EditorMapWorkspace& ws);
 
+// Set when the editor already replaced the live map's files (restore point): the edit copy is stale and is
+// dropped on exit without offering to publish it. main() resets it.
+inline bool g_workspace_discard_on_exit = false;
+
+// Files of the edit copy that differ from the live map (written, new, or tiles removed).
+[[nodiscard]] std::size_t workspace_pending_changes(const EditorMapWorkspace& ws);
+// Copy what changed in the edit copy into the live map (maps\<Name>), recording the previous versions and a
+// restore point named point_label (see map_restore_points.hpp). Returns the number of files published.
+std::size_t publish_workspace_to_live(const EditorMapWorkspace& ws, const std::string& point_label,
+                                      bool* ok_out = nullptr);
+// Move edit copies of older versions (maps\<Name>_actual / _original / " cambios") out of maps\ into
+// <OMSI>\.feditor\legacy so OMSI stops listing them. Nothing is deleted. Returns how many were moved.
+std::size_t migrate_legacy_workspaces(const std::filesystem::path& omsi_root);
+
 // Restore objects_from_file_order after entity vectors were rebuilt (match Object/Attach/SA by id).
 void remap_objects_from_file_order(MapTileData& tile, const MapTileData& before_sync);
 

@@ -447,7 +447,7 @@ std::filesystem::path editor_cfg_live_map_root(const std::filesystem::path& map_
     if (map_root.empty()) return map_root;
     const std::string name = map_root.filename().string();
     if (editor_cfg_ends_with_ci(name, "_actual") && name.size() > 7)
-        return map_root.parent_path() / name.substr(0, name.size() - 7);
+        return live_map_dir_from_folder(map_root); // (<OMSI>\.feditor\<Name>_actual -> maps\<Name>)
     if (editor_cfg_ends_with_ci(name, "_original") && name.size() > 9)
         return map_root.parent_path() / name.substr(0, name.size() - 9);
     return map_root;

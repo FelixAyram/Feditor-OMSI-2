@@ -2591,6 +2591,16 @@
     // Terrain edits live in memory (GPU is refreshed from the height field); the .terrain files are written on Save.
     std::unordered_set<std::int64_t> terrain_dirty_tiles;
     std::function<void()> flush_terrain_for_save;
+    // after a save: copy what changed in the edit copy into maps\<Name> + restore point
+    auto publish_saved_map = [&]() -> std::string {
+        if (!cfg.workspace || cfg.workspace->actual_dir.empty()) return {};
+        bool pub_ok = true;
+        const auto n = map::publish_workspace_to_live(*cfg.workspace, "Guardado", &pub_ok);
+        if (!pub_ok) return omsi::ui::i18n::tr_lit(" — ERROR copiando al mapa (ver logfile)");
+        if (n == 0) return {};
+        return omsi::ui::i18n::tr_lit(" — en el mapa (") + std::to_string(n) +
+               omsi::ui::i18n::tr_lit(" archivos) + punto de restauración");
+    };
     auto begin_save_job = [&]() -> bool {
         if (view_only) {
             panel.set_status(omsi::ui::i18n::tr_lit("Modo solo visualización — guardar bloqueado"));
@@ -2617,61 +2627,29 @@
                 save_job_queue.push_back(&tile);
         }
         if (save_job_queue.empty()) {
+            // no tile in memory is dirty, but the edit copy may hold changes written right away (terrain,
+            // global.cfg, textures, TTData): those still go into the map
+            flush_entrypoints_to_disk_if_dirty();
+            if (cfg.workspace && map::workspace_pending_changes(*cfg.workspace) > 0) {
+                if (cfg.ctrl_s_saved_out) *cfg.ctrl_s_saved_out = true;
+                panel.set_status(omsi::ui::i18n::tr_lit("Guardado") + publish_saved_map());
+                return false;
+            }
             panel.set_status(omsi::ui::i18n::tr_lit("Nada que guardar"));
             return false;
         }
-#ifdef _WIN32
-        const HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
-        const int ans = MessageBoxW(
-            owner,
-            omsi::ui::i18n::tr_litw(L"¿Dónde guardar los .map?\n\n"
-            L"Sí = mapa ORIGINAL (maps\\Nombre\\). Antes copia cada .map a .bak+fecha.\n"
-            L"No = carpeta «Nombre cambios» (tenés que copiar a mano al mapa de OMSI).\n"
-            L"Cancelar = no guardar nada.\n\n"
-            L"Siempre se escribe también en *_actual."),
-            omsi::ui::i18n::tr_litw(L"Feditor — Guardar mapa"), MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON1);
-        if (ans == IDCANCEL) {
-            panel.set_status(omsi::ui::i18n::tr_lit("Guardar cancelado"));
-            save_job_queue.clear();
-            return false;
-        }
-        save_overwrite_original = (ans == IDYES);
-#else
+        // Save = write the tiles into the edit copy, then publish what changed into the live map with a restore
+        // point (Mapas > Puntos de restauracion). No more "original or cambios folder" question, no .bak files.
         save_overwrite_original = false;
-#endif
-        const auto live_dir = cfg.workspace && !cfg.workspace->actual_dir.empty()
-                                  ? map::workspace_live_map_dir(*cfg.workspace)
-                                  : map::live_map_dir_from_folder(cfg.global.root);
-        save_live_dir = live_dir;
-        const auto base_name = live_dir.empty() ? cfg.global.root.filename().string() : live_dir.filename().string();
-        if (base_name.empty()) {
-            panel.set_status(omsi::ui::i18n::tr_lit("No se pudo determinar nombre del mapa"));
-            save_job_queue.clear();
-            return false;
-        }
         save_cambios_dir.clear();
-        if (!save_overwrite_original) {
-            if (!cfg.omsi_root.empty())
-                save_cambios_dir = cfg.omsi_root / "maps" / (base_name + " cambios");
-            else
-                save_cambios_dir = live_dir.parent_path() / (base_name + " cambios");
-            std::error_code ec;
-            std::filesystem::create_directories(save_cambios_dir, ec);
-            if (ec) {
-                panel.set_status(omsi::ui::i18n::tr_lit("Error creando carpeta de cambios"));
-                log::warn("save cambios mkdir failed: " + save_cambios_dir.string());
-                save_job_queue.clear();
-                return false;
-            }
-        }
+        save_live_dir = cfg.workspace && !cfg.workspace->actual_dir.empty()
+                            ? map::workspace_live_map_dir(*cfg.workspace)
+                            : map::live_map_dir_from_folder(cfg.global.root);
         save_job_active = true;
         save_job_i = 0;
         save_job_n = save_job_queue.size();
-        const std::string dest_label = save_overwrite_original ? std::string("original + *_actual")
-                                                               : save_cambios_dir.filename().string() + " + *_actual";
-        panel.set_status(omsi::ui::i18n::tr_lit("Guardando ") + std::to_string(save_job_n) + " .map (" + dest_label + ")...");
-        editor_log::event("KEY_CTRL_S", std::string(save_overwrite_original ? "save_overwrite_start" : "save_cambios_start") +
-                                            " n=" + std::to_string(save_job_n));
+        panel.set_status(omsi::ui::i18n::tr_lit("Guardando ") + std::to_string(save_job_n) + " .map...");
+        editor_log::event("KEY_CTRL_S", "save_start n=" + std::to_string(save_job_n));
         return true;
     };
     auto pump_save_job = [&]() {
@@ -2693,10 +2671,9 @@
             }
             flush_entrypoints_to_disk_if_dirty();
 
-            std::string msg = omsi::ui::i18n::tr_lit("Guardado *_actual (") + std::to_string(save_job_n) + " .map)";
-            if (save_overwrite_original) msg += omsi::ui::i18n::tr_lit(" y originales (.bak previo)");
-            else if (!save_cambios_dir.empty()) msg += " y " + save_cambios_dir.string();
+            std::string msg = omsi::ui::i18n::tr_lit("Guardado (") + std::to_string(save_job_n) + " .map)";
             if (omsi::tt::global_tt_man().loaded) msg += " + TTData";
+            msg += publish_saved_map();
             panel.set_status(msg);
             log::info("editor Ctrl+S " + msg);
             editor_log::event("KEY_CTRL_S", "save_done n=" + std::to_string(save_job_n));
@@ -2716,10 +2693,10 @@
             omsi::tt::global_tt_man().save();
             mirror_tt_to_destination();
         }
-        std::string msg = omsi::ui::i18n::tr_lit("Guardado *_actual (") + std::to_string(save_job_n) + " .map)";
-        if (save_overwrite_original) msg += omsi::ui::i18n::tr_lit(" y originales (.bak previo)");
-        else if (!save_cambios_dir.empty()) msg += " y " + save_cambios_dir.string();
+        flush_entrypoints_to_disk_if_dirty();
+        std::string msg = omsi::ui::i18n::tr_lit("Guardado (") + std::to_string(save_job_n) + " .map)";
         if (omsi::tt::global_tt_man().loaded) msg += " + TTData";
+        msg += publish_saved_map();
         panel.set_status(msg);
         log::info("editor save flush " + msg);
     };

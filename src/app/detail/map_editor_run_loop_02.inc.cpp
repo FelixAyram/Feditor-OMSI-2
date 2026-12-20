@@ -70,7 +70,7 @@
                 ans = MessageBoxW(
                     owner,
                     omsi::ui::i18n::tr_litw(L"¿Guardar este mapa antes de cargar otro?\n\n"
-                    L"Sí = te pregunta dónde (original o carpeta cambios) y después el launcher\n"
+                    L"Sí = guardar en el mapa (con punto de restauración) y después el launcher\n"
                     L"No = launcher sin guardar\n"
                     L"Cancelar = seguir en este mapa"),
                     omsi::ui::i18n::tr_litw(L"Load map"), MB_YESNOCANCEL | MB_ICONQUESTION);
@@ -97,6 +97,54 @@
                               " omsi=" + sel->omsi_root.string() +
                               " entry=" + std::to_string(sel->entrypoint_index) +
                               (sel->view_only ? " [VIEW-ONLY]" : " [EDIT]"));
+                    glfwSetWindowShouldClose(window, GLFW_TRUE);
+                }
+            }
+        }
+        // Mapas menu (map_hub): open a map from the browser / new-map wizard, go back to a restore point
+        if (!cfg.beamng) {
+            const auto live_now = cfg.workspace && !cfg.workspace->actual_dir.empty()
+                                      ? map::workspace_live_map_dir(*cfg.workspace)
+                                      : map::live_map_dir_from_folder(cfg.global.root);
+            omsi::ui::map_hub::set_context(cfg.omsi_root, cfg.view_only ? std::filesystem::path{} : live_now);
+            const auto hub = omsi::ui::map_hub::take_request();
+            HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
+            if (hub.kind == omsi::ui::map_hub::Request::Kind::OpenMap && !hub.global_cfg.empty()) {
+                int ans = IDNO;
+                if (!cfg.view_only && !dirty_tile_keys.empty())
+                    ans = MessageBoxW(owner,
+                                      omsi::ui::i18n::tr_litw(L"¿Guardar este mapa antes de abrir otro?\n\n"
+                                                              L"Sí = guardar en el mapa (con punto de restauración)\n"
+                                                              L"No = abrir sin guardar\n"
+                                                              L"Cancelar = seguir en este mapa"),
+                                      omsi::ui::i18n::tr_litw(L"Feditor — Abrir mapa"), MB_YESNOCANCEL | MB_ICONQUESTION);
+                bool go = (ans != IDCANCEL);
+                if (ans == IDYES && !cfg.view_only) {
+                    if (begin_save_job()) finish_save_job();
+                }
+                if (go) {
+                    if (cfg.switch_map_out) *cfg.switch_map_out = hub.global_cfg;
+                    if (cfg.switch_omsi_out) *cfg.switch_omsi_out = cfg.omsi_root;
+                    if (cfg.switch_entry_out) *cfg.switch_entry_out = 0;
+                    if (cfg.switch_view_only_out) *cfg.switch_view_only_out = false;
+                    log::info("editor open map (Mapas) -> " + hub.global_cfg.string());
+                    glfwSetWindowShouldClose(window, GLFW_TRUE);
+                }
+            } else if (hub.kind == omsi::ui::map_hub::Request::Kind::RestorePoint && !live_now.empty()) {
+                std::size_t n = 0;
+                std::string err;
+                const bool ok = map::restore_apply_point(live_now, hub.point_id, &n, &err);
+                if (!ok && n == 0) {
+                    omsi::ui::map_hub::set_status(omsi::ui::i18n::tr_lit("No se pudo restaurar: ") + err);
+                } else {
+                    // the live map changed under the edit copy: reload it from the map (unsaved edits are dropped)
+                    map::g_workspace_discard_on_exit = true;
+                    dirty_tile_keys.clear();
+                    if (cfg.switch_map_out) *cfg.switch_map_out = live_now / "global.cfg";
+                    if (cfg.switch_omsi_out) *cfg.switch_omsi_out = cfg.omsi_root;
+                    if (cfg.switch_entry_out) *cfg.switch_entry_out = cfg.entry_index;
+                    if (cfg.switch_view_only_out) *cfg.switch_view_only_out = false;
+                    log::info("restore point " + hub.point_id + " applied (" + std::to_string(n) + " files), reloading");
                     glfwSetWindowShouldClose(window, GLFW_TRUE);
                 }
             }
@@ -1187,7 +1235,7 @@
                     const bool ok = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0 ? tm.redo() : tm.undo();
                     panel.set_status(ok ? omsi::ui::i18n::tr_lit("TT: deshacer / rehacer") : omsi::ui::i18n::tr_lit("TT: nada que deshacer / rehacer"));
                     if (ok) panel.set_tt_from_man();
-                } else if (edit_mode != EditMode::None || marquee.phase != MarqueePhase::None ||
+                } else if (edit_mode != EditMode::None || !(marquee.phase == MarqueePhase::None || (marquee.phase == MarqueePhase::Select && !marquee.dragging)) ||
                     group_settle_busy() || async_remesh_backlog() > 24) {
                     // backlog > 24: many rapid undo/redo steps queued more remeshes than the worker finished;
                     // applying another snapshot on top is what corrupted the GPU upload (crash in memcpy).
@@ -1377,7 +1425,7 @@ fill_temp_ids.clear();
                     const bool ok = tm.redo();
                     panel.set_status(ok ? omsi::ui::i18n::tr_lit("TT: rehacer") : omsi::ui::i18n::tr_lit("TT: nada que rehacer"));
                     if (ok) panel.set_tt_from_man();
-                } else if (edit_mode != EditMode::None || marquee.phase != MarqueePhase::None ||
+                } else if (edit_mode != EditMode::None || !(marquee.phase == MarqueePhase::None || (marquee.phase == MarqueePhase::Select && !marquee.dragging)) ||
                            group_settle_busy() || async_remesh_backlog() > 24) {
                     panel.set_status(group_settle_busy() ? omsi::ui::i18n::tr_lit("Redo bloqueado (asentando grupo async)")
                                                          : (async_remesh_backlog() > 24
@@ -1782,7 +1830,7 @@ fill_temp_ids.clear();
                 }
             } else if (d_now && !d_was && sco_path_edit.active && !shift_d && edit_mode == EditMode::None) {
                 sco_clone_sel_path();
-            } else if (d_now && !d_was && shift_d && edit_mode == EditMode::None && marquee.phase == MarqueePhase::None &&
+            } else if (d_now && !d_was && shift_d && edit_mode == EditMode::None && (marquee.phase == MarqueePhase::None || (marquee.phase == MarqueePhase::Select && !marquee.dragging)) &&
                 !over_ui) {
                 marquee.phase = MarqueePhase::Select;
                 marquee.intent = MarqueeIntent::Clone;
@@ -2581,7 +2629,7 @@ fill_temp_ids.clear();
                                                           : omsi::ui::i18n::tr_lit("Circulo OFF"));
                 }
             } else if (((c_now && !c_was) || (del_now && !del_was)) && edit_mode == EditMode::None &&
-                marquee.phase == MarqueePhase::None) {
+                (marquee.phase == MarqueePhase::None || (marquee.phase == MarqueePhase::Select && !marquee.dragging))) {
                 if (view_only) {
                     panel.set_status(omsi::ui::i18n::tr_lit("Modo solo visualización — C/Delete bloqueado"));
                     editor_log::event("VIEW_ONLY_BLOCK", "C/Delete");

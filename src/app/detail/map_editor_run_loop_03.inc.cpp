@@ -29,7 +29,7 @@
                 sco_path_arm_live();
                 panel.set_status(omsi::ui::i18n::tr_lit("Pegar paths — mouse coloca (z local .sco), LMB asienta"));
             } else if (v_now && !v_was && ctrl_v && edit_mode == EditMode::None &&
-                marquee.phase == MarqueePhase::None && clipboard.valid &&
+                (marquee.phase == MarqueePhase::None || (marquee.phase == MarqueePhase::Select && !marquee.dragging)) && clipboard.valid &&
                 (!clipboard.objects.empty() || !clipboard.splines.empty())) {
                 push_undo("paste_clipboard");
                 float paste_x = clipboard.pivot_x;
@@ -3020,7 +3020,9 @@
                                           (ctrl_log ? "1" : "0") + " over_ui=" + (over_ui ? "1" : "0") + " | " +
                                           session_state());
                 }
-                if (marquee.phase == MarqueePhase::Select) {
+                // Recuadro / Lazo / Círculo stay armed: while G / R / height is running the click confirms it
+                // (release below), it must not start another box
+                if (marquee.phase == MarqueePhase::Select && edit_mode == EditMode::None) {
                     marquee.dragging = true;
                     marquee.sx0 = mx;
                     marquee.sy0 = my;

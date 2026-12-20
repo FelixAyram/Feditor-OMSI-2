@@ -893,7 +893,7 @@
     // ONLY entry point for runtime 9×9 reload (boot uses AsyncWorldLoader in setup).
     auto request_tile_stream_on_rmb = [&](float editor_x, float editor_y, float editor_z) -> bool {
         if (cfg.verify_mode) return false;
-        if (edit_mode != EditMode::None || marquee.phase != MarqueePhase::None ||
+        if (edit_mode != EditMode::None || !(marquee.phase == MarqueePhase::None || (marquee.phase == MarqueePhase::Select && !marquee.dragging)) ||
             group_grab_active || shift_s_move.active || group_settle_busy()) {
             editor_log::event("TILE_STREAM_BLOCKED", session_state());
             return false;
