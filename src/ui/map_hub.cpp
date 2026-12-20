@@ -196,6 +196,26 @@ void draw_browser() {
             dl->AddText(ImVec2(c.x - s1.x * 0.5f, p0.y + img_h + 10.f), col(theme::text), t1);
             dl->AddText(ImVec2(c.x - s2.x * 0.5f, p0.y + img_h + 32.f), col(theme::muted), t2);
         }
+        // "Unir mapas" card
+        {
+            place();
+            const ImVec2 p0 = ImGui::GetCursorScreenPos();
+            ImGui::InvisibleButton("##merge", ImVec2(card_w, card_h));
+            const bool hov = ImGui::IsItemHovered();
+            if (ImGui::IsItemClicked()) open_merge();
+            const ImVec2 p1(p0.x + card_w, p0.y + card_h);
+            dl->AddRectFilled(p0, p1, col(hov ? theme::surface_hi : theme::mantle), 12.f);
+            dl->AddRect(p0, p1, col(theme::info, hov ? 1.f : 0.55f), 12.f, 0, 2.f);
+            const ImVec2 c(p0.x + card_w * 0.5f, p0.y + img_h * 0.5f + 6.f);
+            dl->AddRectFilled(ImVec2(c.x - 52.f, c.y - 22.f), ImVec2(c.x - 8.f, c.y + 22.f), col(theme::info, hov ? 0.9f : 0.7f), 6.f);
+            dl->AddRectFilled(ImVec2(c.x + 8.f, c.y - 30.f), ImVec2(c.x + 52.f, c.y + 14.f), col(theme::accent, hov ? 0.9f : 0.7f), 6.f);
+            dl->AddLine(ImVec2(c.x - 10.f, c.y), ImVec2(c.x + 10.f, c.y - 8.f), col(theme::success), 4.f);
+            const char* t1 = tr_lit("Unir mapas");
+            const char* t2 = tr_lit("dos mapas en uno nuevo");
+            const ImVec2 s1 = ImGui::CalcTextSize(t1), s2 = ImGui::CalcTextSize(t2);
+            dl->AddText(ImVec2(c.x - s1.x * 0.5f, p0.y + img_h + 10.f), col(theme::text), t1);
+            dl->AddText(ImVec2(c.x - s2.x * 0.5f, p0.y + img_h + 32.f), col(theme::muted), t2);
+        }
         for (const auto& m : s.maps) {
             if (!needle.empty() && lower(m.friendly).find(needle) == std::string::npos &&
                 lower(m.folder).find(needle) == std::string::npos)
@@ -493,8 +513,19 @@ void open_restore_points() {
     refresh_points();
 }
 
+fs::path omsi_root_for_merge() { return st().omsi_root; }
+void request_open_map(const fs::path& global_cfg) {
+    st().request.kind = Request::Kind::OpenMap;
+    st().request.global_cfg = global_cfg;
+    st().browser = false;
+}
+
 void draw() {
     auto& s = st();
+    if (merge_is_open()) {
+        draw_merge(); // full screen, on top of everything else
+        return;
+    }
     if (s.browser) draw_browser();
     if (s.new_map) draw_new_map();
     if (s.coords_win) draw_coords_window();

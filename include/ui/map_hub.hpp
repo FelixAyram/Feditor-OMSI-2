@@ -17,6 +17,13 @@ void open_browser();
 void open_new_map();
 void open_coords();
 void open_restore_points();
+// "Unir mapas": two maps into a new one (map_merge_ui.cpp)
+void open_merge();
+void draw_merge();
+[[nodiscard]] bool merge_is_open();
+// for map_merge_ui.cpp
+[[nodiscard]] std::filesystem::path omsi_root_for_merge();
+void request_open_map(const std::filesystem::path& global_cfg);
 
 // Draw whatever is open. Call inside an ImGui frame.
 void draw();

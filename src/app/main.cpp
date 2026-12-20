@@ -56,6 +56,7 @@
 #include "omsi/logger.hpp"
 #include "omsi/editor_map_workspace.hpp"
 #include <fstream>
+#include "omsi/map_merge.hpp"
 #include "omsi/map_restore_points.hpp"
 #include "omsi/fs_cow.hpp"
 
@@ -244,6 +245,43 @@ std::filesystem::path path_from_utf8(const std::string& utf8) { return std::file
 
 
 
+// --selftest-merge <omsi root> <map A folder> <map B folder> <new folder> <report.txt> [rot_deg] [gap_tiles]:
+// places B east of A, joins them with bridge tiles and builds maps\<new folder> (map union, no UI).
+static int selftest_merge(const std::filesystem::path& root, const std::wstring& a, const std::wstring& b,
+                          const std::wstring& folder, const std::filesystem::path& report, double rot, int gap) {
+    namespace mg = omsi::map::merge;
+    std::ofstream rep(report, std::ios::trunc);
+    const auto pa = mg::load_preview(root, root / "maps" / a);
+    const auto pb = mg::load_preview(root, root / "maps" / b);
+    if (!pa->error.empty() || !pb->error.empty()) {
+        rep << "FAIL preview " << pa->error << " " << pb->error << "\n";
+        return 1;
+    }
+    mg::Plan plan;
+    plan.omsi_root = root;
+    plan.a_dir = root / "maps" / a;
+    plan.b_dir = root / "maps" / b;
+    plan.folder = omsi::wide_to_utf8(folder);
+    plan.friendly = plan.folder;
+    plan.pb.rot_deg = rot;
+    plan.pb.tx = (pa->max_x + gap * mg::kCell + (pb->max_x - pb->min_x) * 0.5) - pb->pivot_x;
+    plan.pb.ty = pa->pivot_y - pb->pivot_y;
+    plan.pb.dz = mg::matching_dz(*pa, plan.pa, *pb, plan.pb);
+    const auto ca = mg::covered_cells(*pa, plan.pa), cb = mg::covered_cells(*pb, plan.pb);
+    plan.bridge = mg::auto_bridge(ca, cb);
+    rep << "A tiles " << pa->tiles.size() << " cells " << ca.size() << " splines " << pa->splines << " objects " << pa->objects << "\n";
+    rep << "B tiles " << pb->tiles.size() << " cells " << cb.size() << " splines " << pb->splines << " objects " << pb->objects << "\n";
+    rep << "gap m " << mg::footprint_gap(*pa, plan.pa, *pb, plan.pb) << " bridge " << plan.bridge.size()
+        << " connected " << mg::cells_connected(ca, cb, plan.bridge) << " dz " << plan.pb.dz << "\n";
+    mg::Progress pr;
+    const auto t0 = std::chrono::steady_clock::now();
+    mg::run_merge(plan, pr);
+    rep << "seconds " << std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() << "\n";
+    for (const auto& l : pr.report) rep << "  " << l << "\n";
+    rep << (pr.ok ? "OK" : "FAIL " + pr.error) << "\n";
+    return pr.ok ? 0 : 1;
+}
+
 // --selftest-restore <maps\Name\global.cfg> <report.txt>: edit copy -> publish -> restore points round trip on a
 // throwaway map (writes its first tile). Exit code 0 when every step matched.
 static int selftest_restore_points(const std::filesystem::path& cfg, const std::filesystem::path& report) {
@@ -369,6 +407,10 @@ int main(int argc, char** argv) {
     if (wcmd.argv) {
         for (int i = 1; i < wcmd.argc; ++i) {
             const wchar_t* arg = wcmd.argv[i];
+            if (warg_is(arg, L"--selftest-merge") && i + 5 < wcmd.argc)
+                return selftest_merge(wcmd.argv[i + 1], wcmd.argv[i + 2], wcmd.argv[i + 3], wcmd.argv[i + 4],
+                                      wcmd.argv[i + 5], i + 6 < wcmd.argc ? _wtof(wcmd.argv[i + 6]) : 0.0,
+                                      i + 7 < wcmd.argc ? _wtoi(wcmd.argv[i + 7]) : 1);
             if (warg_is(arg, L"--selftest-restore") && i + 2 < wcmd.argc)
                 return selftest_restore_points(wcmd.argv[i + 1], wcmd.argv[i + 2]);
             if (warg_is(arg, L"--omsi") && i + 1 < wcmd.argc) {

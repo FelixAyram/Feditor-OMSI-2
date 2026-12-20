@@ -36,6 +36,7 @@ add_library(omsi_core
     src/map/editor_map_workspace.cpp
     src/map/map_restore_points.cpp
     src/map/map_create.cpp
+    src/map/map_merge.cpp
     src/tt/tt_loader.cpp
     src/tt/tt_man.cpp
     src/tt/tt_editor_ui.cpp
@@ -159,6 +160,7 @@ add_library(omsi_core
     src/ui/editor_side_panel_imgui.cpp
     src/ui/map_editor_imgui_panel.cpp
     src/ui/map_hub.cpp
+    src/ui/map_merge_ui.cpp
     src/ui/path_editor_panel.cpp
     src/ui/win32_dark.cpp
     src/ui/editor_shortcuts.cpp
