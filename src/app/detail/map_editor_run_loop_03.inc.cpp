@@ -1740,9 +1740,11 @@
                 return (e && *e) ? std::atof(e) : 25.0;
             }();
             static double tr_last = -1.0;
+            static int spk_frames = 0;
+            if (spike_prof && ++spk_frames == 300) spike_prof->armed = true;
             const double now_t = glfwGetTime();
             const double fr_ms = tr_last > 0.0 ? (now_t - tr_last) * 1000.0 : 0.0;
-            if (spike_prof && fr_ms > spike_ms && tr_last > 0.0) {
+            if (spike_prof && spike_prof->armed && fr_ms > spike_ms && tr_last > 0.0) {
                 spike_dump(tr_last, now_t);
                 log::info("SPIKE ms=" + std::to_string(static_cast<int>(fr_ms)) + " tile=(" + std::to_string(tile_gx) +
                           "," + std::to_string(tile_gy) + ") busy=" + (stream_busy() ? "1" : "0"));

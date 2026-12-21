@@ -31,6 +31,8 @@
         int head = 0;
         std::FILE* f = nullptr;
         std::atomic<bool> stop{false}; // (set on exit: a sampler suspending the exiting main thread hung the close)
+        std::atomic<bool> armed{false}; // (from frame 300: suspending the main thread inside the driver's shader
+                                       //  compiler at start-up deadlocked the two)
     };
     std::shared_ptr<SpikeProf> spike_prof;
     if (const char* sp = std::getenv("OMSI_SPIKE_PROF"); sp && *sp) {
@@ -41,6 +43,7 @@
             char buf[1200];
             while (!p->stop.load()) {
                 Sleep(1);
+                if (!p->armed.load()) continue;
                 omsi::crash_report::sample_thread_stack(th, buf, sizeof(buf));
                 const double now = glfwGetTime();
                 std::lock_guard<std::mutex> lk(p->mu);
