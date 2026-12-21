@@ -277,7 +277,8 @@ inline void pack_env_object(float out[16], float env_strength, float material_mo
 // 45 floats covering EnvCB indices 11..55 (out[i] maps to cbuffer index 11 + i).
 inline void pack_env_globals(float out[49], float ambient_scale, int light_count, const float lights[4][8],
                              const float sun_dir[3], const float sun_color[3], float sun_shadow_enable,
-                             float night_blend, float wind_x, float wind_y, float time_s) {
+                             float night_blend, float wind_x, float wind_y, float time_s,
+                             float wetness = 0.f) {
     for (int i = 0; i < 49; ++i) out[i] = 0.f;
     out[45] = night_blend; // idx 56
     out[46] = wind_x;      // idx 57
@@ -305,7 +306,7 @@ inline void pack_env_globals(float out[49], float ambient_scale, int light_count
     out[41] = sun_color[0];
     out[42] = sun_color[1];
     out[43] = sun_color[2];
-    out[44] = 0.f;
+    out[44] = wetness; // idx 55 gSunPad: rain wetness for the wet_ok batches
 }
 
 } // namespace
@@ -756,7 +757,7 @@ void HelloO3dRenderer::populate_command_list() {
         const float time_s = std::chrono::duration<float>(std::chrono::steady_clock::now() - s_t0).count();
         float env_globals[49];
         pack_env_globals(env_globals, d.ambient_scale, d.scene_light_count, d.scene_lights, d.sun_dir,
-                         d.sun_color, d.sun_shadow_enable, d.night_blend, d.wind_x, d.wind_y, time_s);
+                         d.sun_color, d.sun_shadow_enable, d.night_blend, d.wind_x, d.wind_y, time_s, d.rain_wetness);
         fr.command_list->SetGraphicsRoot32BitConstants(2, 45, env_globals, 11);
         std::memcpy(env_globals_frame, env_globals, sizeof(env_globals_frame));
         // night/wind/time live in ShadowCB.gEnvExtra (byte 256): root constants are at the 64-DWORD limit.
@@ -1331,7 +1332,7 @@ void HelloO3dRenderer::populate_command_list() {
                             chunk.highlight_g, chunk.highlight_b, batch.uv_off_x, batch.uv_off_y,
                             alpha_mode_f, point_sample, chunk.opacity * batch.alpha_scale, d.ambient_scale,
                             static_cast<float>(d.scene_light_count), batch.alpha_ref,
-                            (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (chunk.wind_sway ? 8.f : 0.f) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + ((!pbr_draw && batch.env_alpha_mask) ? 32.f : 0.f) + ((!pbr_draw && batch.has_transmap) ? 32768.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (chunk.interior ? 131072.f : 0.f) + (chunk.vehicle_self ? 262144.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
+                            (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (chunk.wind_sway ? 8.f : 0.f) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + ((!pbr_draw && batch.env_alpha_mask) ? 32.f : 0.f) + ((!pbr_draw && batch.has_transmap) ? 32768.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (chunk.interior ? 131072.f : 0.f) + (chunk.vehicle_self ? 262144.f : 0.f) + (batch.wet_ok ? 524288.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
             t_rc->cl->SetGraphicsRoot32BitConstants(2, 16, obj_consts, 0);
 
             if (mirror_tex) t_rc->cl->SetGraphicsRootDescriptorTable(1, d.mirrors[mi].srv_gpu);
@@ -1508,7 +1509,7 @@ void HelloO3dRenderer::populate_command_list() {
                                     static_cast<float>(static_cast<int>(batch.alpha_mode)),
                                     pbr_draw ? batch.pbr_flags : (batch.is_text_texture ? 1.f : 0.f), proto.opacity * batch.alpha_scale,
                                     d.ambient_scale, static_cast<float>(d.scene_light_count), batch.alpha_ref,
-                                    (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (proto.wind_sway ? 8.f : 0.f) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + ((!pbr_draw && batch.env_alpha_mask) ? 32.f : 0.f) + ((!pbr_draw && batch.has_transmap) ? 32768.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (proto.interior ? 131072.f : 0.f) + (proto.vehicle_self ? 262144.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
+                                    (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (proto.wind_sway ? 8.f : 0.f) + (batch.wet_ok ? 524288.f : 0.f) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + ((!pbr_draw && batch.env_alpha_mask) ? 32.f : 0.f) + ((!pbr_draw && batch.has_transmap) ? 32768.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (proto.interior ? 131072.f : 0.f) + (proto.vehicle_self ? 262144.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
                     t_rc->cl->SetGraphicsRoot32BitConstants(2, 16, obj_consts, 0);
                     if (batch.has_texture) t_rc->cl->SetGraphicsRootDescriptorTable(1, batch.srv_gpu);
                     else t_rc->cl->SetGraphicsRootDescriptorTable(1, d.srv_heap_gpu);

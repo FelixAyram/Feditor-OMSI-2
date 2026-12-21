@@ -259,6 +259,7 @@ struct EditorSidePanelState {
     bool spline_align_end = false;
     bool adapt_spline_gradient_terrain = false;
     bool adapt_spline_clearance = false;
+    bool adapt_spline_surface = false; // Inspector: whole body laid on the surface under it (fit_heights)
     int spline_clearance_quality = 5;
     bool toggle_spline_multi_pick = false;
     bool toggle_object_multi_pick = false;
@@ -482,6 +483,8 @@ struct EditorSidePanelImGuiState {
     int weather_id = 0;
     bool show_sun_shadows = true;
     bool shaft_plus = false;
+    bool wet_roads = true; // Graficos > Calle mojada con lluvia
+    int quality_preset = -1; // Graficos > Calidad (-1 custom, 0 low .. 3 ultra)
     bool fog_enabled = true;          // Vista > Graficos > Niebla
     float shadow_distance_m = 0.f;    // Vista > Graficos > Distancia de sombras (0 = the visual radius)
     std::uint32_t shadow_map_size = 4096;
@@ -497,6 +500,8 @@ struct EditorSidePanelImGuiState {
     bool walk_active_ui = false;      // written by the app (menu check mark)
     bool arrows_3d = false;  // Vista: one translucent 3D arrow instead of path + spline arrows
     bool hide_nodes = false; // Vista: spline/path nodes hidden and not pickable
+    bool grab_snap = true;   // Inspector: Ctrl+Alt while moving (G) snaps to the vertex / edge / face under the mouse
+    int grab_snap_mode = 0;  // 0 auto, 1 vertex, 2 edge, 3 face
     bool xyz_gizmo = true;   // Vista: X/Y/Z move arrows on the selected .sco / .sli
     bool xyz_gizmo_local = false;
     bool spawn_end_on_mesh = false; // "End in mesh": spline end node -> ground height via delta H

@@ -611,6 +611,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             pending.texture_path = resolve_texture_path(base_file, texture_name);
         else if (material_id < materials.size() && !materials[material_id].texture.empty())
             pending.texture_path = resolve_texture_path(base_file, materials[material_id].texture);
+        if (pending.texture_path) pending.batch.wet_ok = wet_texture_name(*pending.texture_path);
 
         if (pending.batch.has_envmap && cfg_mat && cfg_mat->envmap_texture)
             pending.envmap_path = resolve_texture_path(base_file, *cfg_mat->envmap_texture);
@@ -1247,6 +1248,7 @@ void HelloO3dRenderer::bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch&
     if (!impl_) return;
     auto& d = *impl_;
     set_proc_batch_alpha(batch, alpha_mode, text_texture_index);
+    batch.wet_ok = wet_texture_name(texture_path); // (rain: wet-road sheen on asphalt / cobbles)
 
     const D3D12_CPU_DESCRIPTOR_HANDLE white_srv_cpu = offset_cpu_handle(
         d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount);

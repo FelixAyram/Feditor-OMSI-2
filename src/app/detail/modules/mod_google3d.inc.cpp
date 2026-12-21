@@ -10,6 +10,7 @@ struct Google3dState {
     bool visible = true;
     float opacity = 1.f;
     float nudge_z = 0.f;
+    float nudge_x = 0.f, nudge_y = 0.f; // manual east / north shift (aerial vs 3D misalignment)
     // frame of the vertices: anchor in editor xy, heights relative to href
     bool has_anchor = false;
     float ax = 0.f, ay = 0.f;
@@ -24,7 +25,7 @@ static Google3dState s_g3;
 
 auto g3_apply_matrices = [&]() {
     const float z = static_cast<float>(s_g3.href + s_g3.offset) + s_g3.nudge_z;
-    const auto wt = store_world_transposed(XMMatrixTranslation(s_g3.ax, s_g3.ay, z));
+    const auto wt = store_world_transposed(XMMatrixTranslation(s_g3.ax + s_g3.nudge_x, s_g3.ay + s_g3.nudge_y, z));
     for (const auto ch : s_g3.chunks) {
         renderer.set_chunk_world_matrix(ch, wt.data());
         renderer.set_chunk_visible(ch, s_g3.visible);
@@ -43,6 +44,12 @@ auto g3_clear = [&]() {
 };
 
 auto g3_request = [&](float wx, float wy, float radius_m) {
+    // classic map with no place on Earth yet: ask first (else it downloads lat/lon 0,0)
+    if (map::detect_map_coord_kind(cfg.global) == map::MapCoordKind::Classic &&
+        std::fabs(geo_settings.ref_lat) < 1e-4 && std::fabs(geo_settings.ref_lon) < 1e-4) {
+        omsi::ui::map_hub::open_geo_ref(omsi::ui::map_hub::kGeoThenGoogle3d);
+        return false;
+    }
     double lat = 0.0, lon = 0.0;
     if (!sv_geo(wx, wy, lat, lon)) return false;
     g3_clear();
@@ -111,8 +118,14 @@ auto draw_google3d = [&]() {
                                 std::to_string(ground_h) + " gz=" + std::to_string(gz));
             }
         }
+        // [PERF] at most ~3 ms of uploads a frame (6 parts with their textures took 60-400 ms: the camera stutter
+        // while the Google 3D streams in); at least one part so it always progresses
+        const auto g3_t0 = std::chrono::steady_clock::now();
         int budget = 6;
-        while (lin && s_g3.has_offset && budget-- > 0 && !s_g3.pending.empty()) {
+        auto g3_over = [&]() {
+            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g3_t0).count() > 3.0;
+        };
+        while (lin && s_g3.has_offset && budget-- > 0 && !s_g3.pending.empty() && (budget == 5 || !g3_over())) {
             app::earth3d::NodeMesh p = std::move(s_g3.pending.back());
             s_g3.pending.pop_back();
             const std::size_t n = p.llh.size() / 3;
@@ -168,7 +181,8 @@ auto draw_google3d = [&]() {
             s_g3.chunks.push_back(ch);
             ++s_g3.parts;
             const float z = static_cast<float>(s_g3.href + s_g3.offset) + s_g3.nudge_z;
-            const auto wt = store_world_transposed(XMMatrixTranslation(s_g3.ax, s_g3.ay, z));
+            const auto wt =
+                store_world_transposed(XMMatrixTranslation(s_g3.ax + s_g3.nudge_x, s_g3.ay + s_g3.nudge_y, z));
             renderer.set_chunk_world_matrix(ch, wt.data());
             renderer.set_chunk_visible(ch, s_g3.visible);
             if (s_g3.opacity < 0.999f) renderer.set_chunk_opacity(ch, s_g3.opacity);
@@ -182,6 +196,7 @@ auto draw_google3d = [&]() {
     const auto to = map::tile_origin_xy(world.tile_layout(), active.grid_x, active.grid_y);
     const float tcx = to.first + tsize * 0.5f, tcy = to.second + tsize * 0.5f;
 
+    if (omsi::ui::map_hub::take_geo_redo(omsi::ui::map_hub::kGeoThenGoogle3d)) g3_request(tcx, tcy, tsize * 0.75f);
     if (s_env_req && !s_g3.loader.busy()) {
         s_env_req = false;
         g3_request(tcx, tcy, tsize * 0.75f);
@@ -198,8 +213,14 @@ auto draw_google3d = [&]() {
 
     if (!st.google3d_open) return;
     ImGui::SetNextWindowSize(ImVec2(340.f, 0.f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f + 170.f, 80.f), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin(omsi::ui::i18n::tr_lit("Google 3D (como Google Earth)"), &st.google3d_open)) {
+    {
+        // on the left, next to the side panel: the Inspector lives on the right
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 390.f, vp->WorkPos.y + 56.f), ImGuiCond_FirstUseEver);
+    }
+    // (###: the window keeps its place across languages and the old position saved over the Inspector is dropped)
+    if (ImGui::Begin((std::string(omsi::ui::i18n::tr_lit("Google 3D (como Google Earth)")) + "###feditor_g3d").c_str(),
+                     &st.google3d_open)) {
         ImGui::TextWrapped("%s", omsi::ui::i18n::tr_lit("Baja los edificios, arboles y terreno 3D de Google Earth y los pone "
                                                         "en la escena, alineados con el tile."));
         static const char* kLv[] = {"17 (rapido, ~150 m por bloque)", "18", "19 (recomendado)", "20 (maximo detalle)"};
@@ -220,6 +241,29 @@ auto draw_google3d = [&]() {
         if (ImGui::SliderFloat(omsi::ui::i18n::tr_lit("Opacidad##g3"), &s_g3.opacity, 0.1f, 1.f, "%.2f")) g3_apply_matrices();
         if (ImGui::SliderFloat(omsi::ui::i18n::tr_lit("Ajuste de altura"), &s_g3.nudge_z, -30.f, 30.f, "%.1f m"))
             g3_apply_matrices();
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("Altura a 0"))) {
+            s_g3.nudge_z = 0.f;
+            g3_apply_matrices();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", omsi::ui::i18n::tr_lit("Saca el ajuste manual de altura (vuelve a la altura medida sobre el terreno)."));
+        ImGui::SameLine();
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("Altura absoluta 0"))) {
+            // the mesh's own ground at z = 0 of the map (no matching to the terrain)
+            s_g3.nudge_z = static_cast<float>(-s_g3.offset);
+            g3_apply_matrices();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", omsi::ui::i18n::tr_lit("Pone el 3D de Google a su altura real sobre el nivel del mar (Z = 0 del mapa)."));
+        ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("Desfase (mover el 3D para que coincida con la ortofoto):"));
+        bool moved = false;
+        moved |= ImGui::DragFloat(omsi::ui::i18n::tr_lit("Este##g3x"), &s_g3.nudge_x, 0.05f, -60.f, 60.f, "%.2f m");
+        moved |= ImGui::DragFloat(omsi::ui::i18n::tr_lit("Norte##g3y"), &s_g3.nudge_y, 0.05f, -60.f, 60.f, "%.2f m");
+        if (moved) g3_apply_matrices();
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("Desfase a 0"))) {
+            s_g3.nudge_x = s_g3.nudge_y = 0.f;
+            g3_apply_matrices();
+        }
         if (ImGui::Button(omsi::ui::i18n::tr_lit("Borrar el 3D de Google"))) g3_clear();
         const std::string s = s_g3.loader.status();
         if (!s.empty()) ImGui::TextDisabled("%s", s.c_str());

@@ -408,3 +408,78 @@ std::optional<float> HelloO3dRenderer::pick_surface_hit_z(float ox, float oy, fl
 }
 
 } // namespace omsi::gfx::dx12
+
+namespace omsi::gfx::dx12 {
+
+// Like pick_surface_hit_z, plus the triangle that was hit, in world space (snap to vertex / edge / face).
+std::optional<float> HelloO3dRenderer::pick_surface_hit_tri(float ox, float oy, float oz, float dx, float dy, float dz,
+                                                            const std::size_t* exclude_chunks, std::size_t exclude_count,
+                                                            float out_tri[9], float* out_t) const {
+    if (!impl_ || !out_tri) return std::nullopt;
+    float t = 0.f;
+    // nearest hit first (cheap: blocks / cached inverses), then the one triangle of that chunk
+    if (!pick_surface_hit_z(ox, oy, oz, dx, dy, dz, exclude_chunks, exclude_count, &t)) return std::nullopt;
+    const float hx = ox + dx * t, hy = oy + dy * t, hz = oz + dz * t;
+    const GpuMeshChunk* best_chunk = nullptr;
+    float best = 1e9f;
+    std::uint32_t bi[3]{};
+    const GpuMeshChunk* best_src = nullptr;
+    for (std::size_t i = 0; i < impl_->mesh_chunks.size(); ++i) {
+        const auto& chunk = impl_->mesh_chunks[i];
+        if (!chunk.meta.visible || chunk.screen_space) continue;
+        bool ex = false;
+        for (std::size_t n = 0; exclude_chunks && n < exclude_count; ++n)
+            if (exclude_chunks[n] == i) {
+                ex = true;
+                break;
+            }
+        if (ex) continue;
+        float tb = 0.f;
+        if (!ray_hits_chunk_world_aabb(ox, oy, oz, dx, dy, dz, chunk, tb) || tb > t + 0.01f) continue;
+        const GpuMeshChunk* src = &chunk;
+        if (chunk.pick_positions.empty() && chunk.pick_src < impl_->mesh_chunks.size())
+            src = &impl_->mesh_chunks[chunk.pick_src];
+        if (src->pick_positions.empty() || src->pick_indices.size() < 3) continue;
+        const ChunkInvCache& cc = chunk_inv_cache(chunk);
+        if (cc.singular) continue;
+        const DirectX::XMMATRIX inv = DirectX::XMLoadFloat4x4(&cc.inv);
+        DirectX::XMFLOAT3 lo{}, ld{};
+        DirectX::XMStoreFloat3(&lo, DirectX::XMVector3Transform(DirectX::XMVectorSet(ox, oy, oz, 1.f), inv));
+        DirectX::XMStoreFloat3(&ld, DirectX::XMVector3TransformNormal(DirectX::XMVectorSet(dx, dy, dz, 0.f), inv));
+        for (std::size_t k = 0; k + 2 < src->pick_indices.size(); k += 3) {
+            const auto& ia = src->pick_positions[src->pick_indices[k]];
+            const auto& ib = src->pick_positions[src->pick_indices[k + 1]];
+            const auto& ic = src->pick_positions[src->pick_indices[k + 2]];
+            const DirectX::XMFLOAT3 wa{ia.x, ia.y, ia.z}, wb{ib.x, ib.y, ib.z}, wc{ic.x, ic.y, ic.z};
+            float tt = 0.f;
+            if (!ray_hits_triangle(lo.x, lo.y, lo.z, ld.x, ld.y, ld.z, wa, wb, wc, tt)) continue;
+            if (tt < best) {
+                best = tt;
+                best_chunk = &chunk;
+                best_src = src;
+                bi[0] = src->pick_indices[k];
+                bi[1] = src->pick_indices[k + 1];
+                bi[2] = src->pick_indices[k + 2];
+            }
+        }
+        if (best_chunk && best <= t + 1e-3f) break; // (the chunk of the nearest hit)
+    }
+    if (!best_chunk || !best_src) return std::nullopt;
+    DirectX::XMFLOAT4X4 wt{};
+    std::memcpy(&wt, &best_chunk->local_world_transposed, sizeof(wt));
+    const DirectX::XMMATRIX w = DirectX::XMMatrixTranspose(DirectX::XMLoadFloat4x4(&wt));
+    for (int v = 0; v < 3; ++v) {
+        const auto& p = best_src->pick_positions[bi[v]];
+        DirectX::XMFLOAT3 o{};
+        DirectX::XMStoreFloat3(&o, DirectX::XMVector3Transform(DirectX::XMVectorSet(p.x, p.y, p.z, 1.f), w));
+        out_tri[v * 3] = o.x;
+        out_tri[v * 3 + 1] = o.y;
+        out_tri[v * 3 + 2] = o.z;
+    }
+    (void)hx;
+    (void)hy;
+    if (out_t) *out_t = best;
+    return hz;
+}
+
+} // namespace omsi::gfx::dx12

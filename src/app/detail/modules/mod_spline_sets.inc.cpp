@@ -146,6 +146,59 @@
         }
         return false;
     };
+    // What "Alinear a la spline de abajo" sees: the cursor's ray down to the deck it met and the edges of that road
+    // spline (cyan), so it is clear which spline it is laying on. Drawn the frame it is worked out.
+    auto conform_viz_draw = [&](const omsi::editor::SurfaceHit& h, float ox, float oy, float oz) {
+        if (!ImGui::GetCurrentContext() || !h.base) return;
+        float mx_ = 0.f, my_ = 0.f, fw_ = 1.f, fh_ = 1.f;
+        input::cursor_to_framebuffer(window, mx_, my_, fw_, fh_);
+        const float asp_ = (fh_ > 0.f) ? fw_ / fh_ : 16.f / 9.f;
+        float wvp_[16]{};
+        camera.build_world_view_proj(asp_, wvp_);
+        const ImVec2 disp_ = ImGui::GetIO().DisplaySize;
+        const float kx_ = disp_.x / (std::max)(1.f, fw_), ky_ = disp_.y / (std::max)(1.f, fh_);
+        auto scr = [&](float x, float y, float z, ImVec2& out) -> bool {
+            float sx = 0.f, sy = 0.f;
+            if (!world_to_screen(x, y, z, 0.f, 0.f, fw_, fh_, wvp_, sx, sy)) return false;
+            out = ImVec2(sx * kx_, sy * ky_);
+            return true;
+        };
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        const auto& B = h.base->sp;
+        const float L = (std::max)(B.length, 0.05f);
+        const int n = (std::clamp)(static_cast<int>(L / 1.5f) + 2, 2, 96);
+        const float edges[2] = {h.base->umin, h.base->umax};
+        for (float u : edges) {
+            if (B.mirror) u = -u;
+            std::vector<ImVec2> pts;
+            pts.reserve(static_cast<std::size_t>(n));
+            for (int i = 0; i < n; ++i) {
+                const float a = L * static_cast<float>(i) / static_cast<float>(n - 1);
+                const auto e = spline::evaluate_spline(B, a, u, 0.f, std::nullopt, false);
+                ImVec2 p;
+                if (std::isfinite(e.z) && scr(e.x, e.y, e.z + 0.05f, p)) pts.push_back(p);
+            }
+            if (pts.size() >= 2) {
+                dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), IM_COL32(0, 0, 0, 150), 0, 4.f);
+                dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), IM_COL32(60, 230, 255, 240), 0, 2.2f);
+            }
+        }
+        const auto at = spline::evaluate_spline(B, h.along, h.lat_world, 0.f, std::nullopt, false);
+        ImVec2 ph, po;
+        if (scr(at.x, at.y, h.z, ph)) {
+            // the ray: from a little towards the camera down to the hit
+            const float dx = ox - at.x, dy = oy - at.y, dz = oz - h.z;
+            const float l = std::sqrt(dx * dx + dy * dy + dz * dz);
+            const float k = l > 1.e-3f ? (std::min)(6.f, l * 0.5f) / l : 0.f;
+            if (scr(at.x + dx * k, at.y + dy * k, h.z + dz * k, po)) {
+                dl->AddLine(po, ph, IM_COL32(0, 0, 0, 160), 3.5f);
+                dl->AddLine(po, ph, IM_COL32(255, 235, 90, 240), 1.8f);
+            }
+            dl->AddCircleFilled(ph, 5.f, IM_COL32(255, 235, 90, 240));
+            dl->AddCircle(ph, 5.f, IM_COL32(0, 0, 0, 200), 0, 1.5f);
+        }
+    };
+    std::int32_t conform_prev_base = 0; // the road laid on last frame (its prev / next are preferred at a joint)
     auto conform_drag_apply = [&](map::SplineInst& s, float mx, float my, float fw, float fh, float gx,
                                   float gy) -> bool {
         const auto ti = conform_top_for(s);
@@ -156,14 +209,38 @@
         // (the ray may meet a deck far from the ground point when the camera looks flat: a wide search)
         conform_scene_fill(sc, gx, gy, (std::max)(s.length, 10.f) + 60.f);
         if (sc.list.empty()) return conform_fail("no hay splines con calzada cerca");
+        // detected again every frame from the cursor's ray (never stuck to the first road it met)
         std::optional<omsi::editor::SurfaceHit> hit;
+        float rox = gx, roy = gy, roz = 0.f;
         if (const auto ray = camera.make_pick_ray(mx, my, fw, fh)) {
+            rox = ray->origin.x;
+            roy = ray->origin.y;
+            roz = ray->origin.z;
             hit = omsi::editor::ray_surface_hit(ray->origin.x, ray->origin.y, ray->origin.z, ray->dir.x, ray->dir.y,
                                                 ray->dir.z, gx, gy, sc.w);
         } else {
             hit = omsi::editor::surface_under(gx, gy, sc.w);
         }
-        if (!hit) return conform_fail("ninguna spline debajo del cursor");
+        if (!hit) {
+            conform_prev_base = 0;
+            return conform_fail("ninguna spline debajo del cursor");
+        }
+        // at a joint (two decks at the same height under the cursor) keep to the chain of the road it was on:
+        // the same spline or its prev / next - no flicker between the two ends of the joint
+        if (conform_prev_base != 0 && hit->base->sp.id != conform_prev_base) {
+            if (const auto* pb = sc.w.by_id(conform_prev_base)) {
+                const auto& P = pb->sp;
+                const bool chained = hit->base->sp.id == P.prev_id || hit->base->sp.id == P.next_id;
+                const float pa = omsi::editor::project_along(P, gx, gy);
+                if (chained && pa >= -0.3f && pa <= P.length + 0.3f) {
+                    if (const auto h2 = omsi::editor::surface_under(gx, gy, sc.w);
+                        h2 && h2->base == pb && std::fabs(h2->z - hit->z) < 0.05f)
+                        hit = h2;
+                }
+            }
+        }
+        conform_prev_base = hit->base->sp.id;
+        conform_viz_draw(*hit, rox, roy, roz);
         const auto at = spline::evaluate_spline(hit->base->sp, hit->along, hit->lat_world, 0.f, std::nullopt, false);
         auto opt = conform_opts_ui();
         omsi::editor::ConformReport rep;
@@ -289,6 +366,173 @@
         (void)omsi::editor::fit_heights(s, *ti, fast, ho);
     };
 
+    // ---- Inspector "Adaptar a la superficie de abajo": the whole body laid on what is under it (terrain, 3D objects,
+    // the decks of other splines) with the same least-squares fit as "Alinear a la spline de abajo" - one cubic for
+    // the heights plus an even cant, never into the surface, so it follows it without the old wobble. A chained
+    // start keeps its height and the gradient of the spline before it.
+    auto surface_adapt_apply = [&](map::SplineInst& s) -> bool {
+        if (!(s.length > 0.05f)) return false;
+        const auto ti = conform_top_for(s);
+        const omsi::editor::ConformTop top = ti ? *ti : omsi::editor::ConformTop{};
+        ConformScene sc;
+        sc.excl_id = s.id;
+        sc.excl_set = s.set_id;
+        const auto mid = spline::evaluate_spline(s, s.length * 0.5f);
+        conform_scene_fill(sc, mid.x, mid.y, s.length * 0.5f + 10.f);
+        // each sample point asked once (rays for the 3D objects are the costly part)
+        std::unordered_map<std::uint64_t, float> memo;
+        auto surface = [&](float x, float y) -> std::optional<float> {
+            std::uint32_t ux = 0, uy = 0;
+            std::memcpy(&ux, &x, 4);
+            std::memcpy(&uy, &y, 4);
+            const std::uint64_t key = (static_cast<std::uint64_t>(ux) << 32) | uy;
+            if (const auto it = memo.find(key); it != memo.end()) return it->second;
+            float z = sample_place_world_z_ex(x, y, 0, s.id, true);
+            if (!std::isfinite(z)) z = sample_terrain_editor_xy(x, y);
+            if (const auto h = omsi::editor::surface_under(x, y, sc.w)) z = (std::max)(z, h->z);
+            memo.emplace(key, z);
+            return z;
+        };
+        const bool chained = chained_start_grad(s).has_value();
+        omsi::editor::HeightFitOptions ho;
+        ho.keep_start_z = chained;
+        ho.fixed_start_grad = chained_start_grad(s);
+        ho.fit_cant = true;
+        ho.clearance = 0.01f;
+        ho.noise = 0.01f; // (ray samples over meshes are a little rough: a smooth body over them)
+        ho.samples_per_m = (std::clamp)(static_cast<int>(120.f / (std::max)(s.length, 1.f)), 1, 4);
+        map::SplineInst t = s;
+        if (!omsi::editor::fit_heights(t, top, surface, ho)) return false;
+        s = t;
+        return true;
+    };
+
+    // ---- grab snap (Ctrl+Alt while G / an arrow moves a .sco / .sli): vertex / edge / face under the mouse ----
+    struct GrabSnap {
+        bool hit = false;
+        char kind = 'F'; // V / E / F
+        float tx = 0.f, ty = 0.f, tz = 0.f;
+        float tri[9]{};
+        float ea[3]{}, eb[3]{};
+        double t = 0.0;
+        float mx = -1.e9f, my = -1.e9f;
+    } grab_snap{};
+    // Mouse ray against the visible 3D (the moved item excluded); fills grab_snap. Light: reused while the mouse
+    // stays within 1 px for 50 ms (the triangle query walks the chunk once more after the nearest hit).
+    auto grab_snap_update = [&](float mx, float my, float fw, float fh, std::int32_t oid, std::int32_t sid) -> bool {
+        const double now = glfwGetTime();
+        if (std::fabs(mx - grab_snap.mx) + std::fabs(my - grab_snap.my) < 1.f && now - grab_snap.t < 0.05)
+            return grab_snap.hit;
+        grab_snap.mx = mx;
+        grab_snap.my = my;
+        grab_snap.t = now;
+        grab_snap.hit = false;
+        const auto ray = camera.make_pick_ray(mx, my, fw, fh);
+        if (!ray) return false;
+        static std::vector<std::size_t> excl;
+        exclude_chunks_for_place(oid, sid, excl);
+        float tri[9]{};
+        float t = 0.f;
+        if (!renderer.pick_surface_hit_tri(ray->origin.x, ray->origin.y, ray->origin.z, ray->dir.x, ray->dir.y,
+                                           ray->dir.z, excl.empty() ? nullptr : excl.data(), excl.size(), tri, &t))
+            return false;
+        const float hx = ray->origin.x + ray->dir.x * t, hy = ray->origin.y + ray->dir.y * t,
+                    hz = ray->origin.z + ray->dir.z * t;
+        const float asp = (fh > 0.f) ? fw / fh : 16.f / 9.f;
+        float wvp[16]{};
+        camera.build_world_view_proj(asp, wvp);
+        auto sd2 = [&](float x, float y, float z) -> float {
+            float sx = 0.f, sy = 0.f;
+            if (!world_to_screen(x, y, z, 0.f, 0.f, fw, fh, wvp, sx, sy)) return 1.e12f;
+            return (sx - mx) * (sx - mx) + (sy - my) * (sy - my);
+        };
+        // nearest corner, nearest point on an edge
+        int bv = 0;
+        float bv_d = 1.e12f;
+        for (int v = 0; v < 3; ++v) {
+            const float d = sd2(tri[v * 3], tri[v * 3 + 1], tri[v * 3 + 2]);
+            if (d < bv_d) {
+                bv_d = d;
+                bv = v;
+            }
+        }
+        int be = 0;
+        float be_d = 1.e12f, bp[3]{};
+        for (int e = 0; e < 3; ++e) {
+            const float* a = &tri[e * 3];
+            const float* b = &tri[((e + 1) % 3) * 3];
+            const float abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
+            const float l2 = abx * abx + aby * aby + abz * abz;
+            const float u = l2 > 1.e-9f
+                                ? (std::clamp)(((hx - a[0]) * abx + (hy - a[1]) * aby + (hz - a[2]) * abz) / l2, 0.f, 1.f)
+                                : 0.f;
+            const float p[3] = {a[0] + abx * u, a[1] + aby * u, a[2] + abz * u};
+            const float d = sd2(p[0], p[1], p[2]);
+            if (d < be_d) {
+                be_d = d;
+                be = e;
+                bp[0] = p[0];
+                bp[1] = p[1];
+                bp[2] = p[2];
+            }
+        }
+        const int mode = panel.imgui_state().grab_snap_mode;
+        char kind = 'F';
+        if (mode == 1) kind = 'V';
+        else if (mode == 2) kind = 'E';
+        else if (mode == 0) kind = bv_d < 16.f * 16.f ? 'V' : (be_d < 11.f * 11.f ? 'E' : 'F');
+        std::memcpy(grab_snap.tri, tri, sizeof(tri));
+        grab_snap.kind = kind;
+        if (kind == 'V') {
+            grab_snap.tx = tri[bv * 3];
+            grab_snap.ty = tri[bv * 3 + 1];
+            grab_snap.tz = tri[bv * 3 + 2];
+        } else if (kind == 'E') {
+            grab_snap.tx = bp[0];
+            grab_snap.ty = bp[1];
+            grab_snap.tz = bp[2];
+            std::memcpy(grab_snap.ea, &tri[be * 3], sizeof(float) * 3);
+            std::memcpy(grab_snap.eb, &tri[((be + 1) % 3) * 3], sizeof(float) * 3);
+        } else {
+            grab_snap.tx = hx;
+            grab_snap.ty = hy;
+            grab_snap.tz = hz;
+        }
+        grab_snap.hit = true;
+        return true;
+    };
+    // Marker like the mesh editor's snap (cyan): dot / thick edge / filled triangle. Drawn in the ImGui pass.
+    auto grab_snap_draw = [&](float fw, float fh, const float* wvp) {
+        if (!grab_snap.hit || glfwGetTime() - grab_snap.t > 0.25) return;
+        if (!ImGui::GetCurrentContext()) return;
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        const float ox = vp ? vp->Pos.x : 0.f, oy = vp ? vp->Pos.y : 0.f;
+        auto w2s = [&](float x, float y, float z, ImVec2& o) -> bool {
+            float sx = 0.f, sy = 0.f;
+            if (!world_to_screen(x, y, z, 0.f, 0.f, fw, fh, wvp, sx, sy)) return false;
+            o = ImVec2(sx + ox, sy + oy);
+            return true;
+        };
+        const ImU32 col = IM_COL32(40, 220, 255, 255);
+        ImVec2 a, b, c;
+        if (w2s(grab_snap.tri[0], grab_snap.tri[1], grab_snap.tri[2], a) &&
+            w2s(grab_snap.tri[3], grab_snap.tri[4], grab_snap.tri[5], b) &&
+            w2s(grab_snap.tri[6], grab_snap.tri[7], grab_snap.tri[8], c)) {
+            if (grab_snap.kind == 'F') dl->AddTriangleFilled(a, b, c, IM_COL32(40, 220, 255, 70));
+            dl->AddTriangle(a, b, c, grab_snap.kind == 'F' ? col : IM_COL32(40, 220, 255, 110),
+                            grab_snap.kind == 'F' ? 3.f : 1.5f);
+        }
+        if (grab_snap.kind == 'E' && w2s(grab_snap.ea[0], grab_snap.ea[1], grab_snap.ea[2], a) &&
+            w2s(grab_snap.eb[0], grab_snap.eb[1], grab_snap.eb[2], b))
+            dl->AddLine(a, b, col, 4.f);
+        if (w2s(grab_snap.tx, grab_snap.ty, grab_snap.tz, a)) {
+            dl->AddCircleFilled(a, grab_snap.kind == 'V' ? 8.f : 5.f, col);
+            dl->AddCircle(a, grab_snap.kind == 'V' ? 9.4f : 6.4f, IM_COL32(0, 0, 0, 200), 14, 1.4f);
+            const char* lbl = grab_snap.kind == 'V' ? "V" : (grab_snap.kind == 'E' ? "E" : "F");
+            dl->AddText(ImVec2(a.x + 11.f, a.y - 18.f), col, lbl);
+        }
+    };
     // ---- sets --------------------------------------------------------------------------------------------------
     auto spline_set_new_id = [&]() -> std::uint64_t {
         static std::mt19937_64 rng{std::random_device{}() ^

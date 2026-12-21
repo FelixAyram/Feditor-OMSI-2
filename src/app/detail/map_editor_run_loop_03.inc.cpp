@@ -1934,6 +1934,28 @@
                                    h->y = walk_aim[1];
                                    h->z = walk_aim[2];
                                }
+                               // Inspector "Snap con Ctrl+Alt": the vertex / edge / face under the mouse
+                               if (edit_mode == EditMode::Grab && panel.imgui_state().grab_snap &&
+                                   (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_MENU) & 0x8000) &&
+                                   (selected_object >= 0 || selected_spline >= 0) && !group_grab_active &&
+                                   !shift_s_move.active) {
+                                   const std::int32_t s_oid =
+                                       (selected_object >= 0 && static_cast<std::size_t>(selected_object) < edit_objects.size())
+                                           ? edit_objects[static_cast<std::size_t>(selected_object)].id
+                                           : 0;
+                                   const std::int32_t s_sid =
+                                       (selected_spline >= 0 && static_cast<std::size_t>(selected_spline) < edit_splines.size())
+                                           ? edit_splines[static_cast<std::size_t>(selected_spline)].id
+                                           : 0;
+                                   if (grab_snap_update(mx, my, fw, fh, s_oid, s_sid)) {
+                                       if (!h) h.emplace();
+                                       h->x = grab_snap.tx;
+                                       h->y = grab_snap.ty;
+                                       h->z = grab_snap.tz;
+                                   }
+                               } else {
+                                   grab_snap.hit = false;
+                               }
                                return h;
                            }()) {
                 if ((sco_path_edit.moving || sco_path_edit.following || sco_path_edit.placing) &&
@@ -1941,14 +1963,33 @@
                     sco_path_edit.sel >= 0) {
                     apply_sco_path_hit(hit->x, hit->y, hit->z);
                 } else if (edit_mode == EditMode::Grab) {
-                    const bool ctrl_grab = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+                    const bool ctrl_grab = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 &&
+                                           !((GetAsyncKeyState(VK_MENU) & 0x8000) && panel.imgui_state().grab_snap);
                     static bool path_align_undo_armed = false;
                     bool path_align_this_frame = false;
                     if (ctrl_grab && (selected_spline >= 0 || selected_object >= 0)) {
                         const float aspect = (fw > 0.f && fh > 0.f) ? fw / fh : 16.f / 9.f;
                         float wvp_align[16]{};
                         camera.build_world_view_proj(aspect, wvp_align);
-                        const auto pp = pick_path_endpoint_near_mouse(mx, my, fw, fh, wvp_align);
+                        // [PERF] the scan over every path end of the scene: again only when the mouse moved
+                        // or the camera did, at most every 60 ms (it ran every frame while Ctrl was held)
+                        static PathEndpointPick s_pp_cache{};
+                        static float s_pp_mx = -1.e9f, s_pp_my = -1.e9f, s_pp_cam = 0.f;
+                        static double s_pp_t = 0.0;
+                        const double pp_now = glfwGetTime();
+                        const float cam_sig = camera.target_x * 0.37f + camera.target_y * 0.61f + camera.radius +
+                                              camera.theta * 13.f + camera.phi * 7.f;
+                        if (std::fabs(mx - s_pp_mx) + std::fabs(my - s_pp_my) > 1.5f || cam_sig != s_pp_cam ||
+                            pp_now - s_pp_t > 0.25) {
+                            if (pp_now - s_pp_t >= 0.06 || !s_pp_cache.valid) {
+                                s_pp_cache = pick_path_endpoint_near_mouse(mx, my, fw, fh, wvp_align);
+                                s_pp_mx = mx;
+                                s_pp_my = my;
+                                s_pp_cam = cam_sig;
+                                s_pp_t = pp_now;
+                            }
+                        }
+                        const auto pp = s_pp_cache;
                         if (pp.valid) {
                             static PathEndpointPick last_align_pick{};
                             static auto last_align_remesh = std::chrono::steady_clock::time_point{};

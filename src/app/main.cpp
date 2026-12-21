@@ -70,6 +70,7 @@
 #include "omsi/world_load_job.hpp"
 
 #include "ui/launcher.hpp"
+#include "ui/map_hub.hpp"
 #include "ui/bus_picker.hpp"
 
 #include "ui/loading_screen.hpp"
@@ -343,12 +344,42 @@ static int selftest_restore_points(const std::filesystem::path& cfg, const std::
     return fails ? 1 : 0;
 }
 
+#ifdef _WIN32
+// A tidy install folder: the editor's DLLs, data folders and docs get the Hidden attribute, so Explorer shows the
+// .exe (and the user's own files) only. Nothing moves: the updater and the program find everything as before.
+// Not in a build tree (a CMakeCache.txt one folder up).
+static void hide_install_payload() {
+    std::error_code ec;
+    wchar_t buf[MAX_PATH]{};
+    if (!GetModuleFileNameW(nullptr, buf, MAX_PATH)) return;
+    const std::filesystem::path exe(buf);
+    const auto dir = exe.parent_path();
+    if (std::filesystem::exists(dir.parent_path() / "CMakeCache.txt", ec)) return;
+    static const wchar_t* kDirs[] = {L"assets", L"tools", L"shaders", L"third_party", L"vkd3d"};
+    static const wchar_t* kFiles[] = {L"LICENSE", L"NOTICE.md", L"README.md"};
+    auto hide = [](const std::filesystem::path& p) {
+        const DWORD a = GetFileAttributesW(p.c_str());
+        if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_HIDDEN))
+            SetFileAttributesW(p.c_str(), a | FILE_ATTRIBUTE_HIDDEN);
+    };
+    for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+        const auto& p = e.path();
+        std::wstring ext = p.extension().wstring();
+        for (auto& c : ext) c = static_cast<wchar_t>(towlower(c));
+        if (e.is_regular_file(ec) && (ext == L".dll" || ext == L".pdb" || (ext == L".exe" && p != exe))) hide(p);
+    }
+    for (const auto* d : kDirs) hide(dir / d);
+    for (const auto* f : kFiles) hide(dir / f);
+}
+#endif
+
 int main(int argc, char** argv) {
 #ifdef _WIN32
     // Before any HWND: PerMonitorV2 so 4K@200% does not bitmap-scale and desync clicks
     // (GLFW #845/#2530). Manifest also declares this; call is belt-and-suspenders.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     omsi::crash_report::install();
+    hide_install_payload();
 #endif
 
     omsi::log::init();
@@ -758,6 +789,30 @@ int main(int argc, char** argv) {
         }
 #endif
         const auto last_map = omsi::options::resolve_last_map(game_opts);
+#ifdef _WIN32
+        // Normal start: straight into the editor with the last map and the map explorer (thumbnails) open on top,
+        // instead of the old list window. Shift held while opening (or no last map yet) = the classic launcher.
+        {
+            static bool s_first_pick = true;
+            const bool shift_held = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+            const bool classic = std::getenv("FEDITOR_CLASSIC_LAUNCHER") != nullptr;
+            if (s_first_pick && !shift_held && !classic && last_map && std::filesystem::exists(*last_map)) {
+                s_first_pick = false;
+                omsi::launcher::LaunchSelection sel{};
+                sel.omsi_root = omsi_root;
+                sel.global_cfg = *last_map;
+                sel.entrypoint_index = game_opts.last_entrypoint_index;
+                sel.confirmed = true;
+                selection = sel;
+                save_game_pref("omsi");
+                omsi::ui::map_hub::set_context(omsi_root, {});
+                omsi::ui::map_hub::open_browser();
+                omsi::log::info("start: last map + map explorer: " + last_map->string());
+                break;
+            }
+            s_first_pick = false;
+        }
+#endif
         auto picked = omsi::launcher::show_launcher(omsi_root, last_map.value_or(std::filesystem::path{}),
                                                     game_opts.last_entrypoint_index);
         if (picked && picked->switch_to_beamng) {

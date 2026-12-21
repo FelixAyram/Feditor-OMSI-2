@@ -156,6 +156,7 @@ struct EditorUiSettings {
     int weather_id = 0;
     bool show_sun_shadows = true;
     bool shaft_plus = false;          // light shafts: false = Normal (cheap), true = Plus (more steps, stronger)
+    bool wet_roads = true;            // rain: road textures darken and mirror sky, sun and lamps
     bool fog_enabled = true;          // Vista > Graficos > Niebla
     bool parked_cars_on = true;       // Vista > Car park real (off: the helper boxes)
     bool show_onlyeditor_objects = true; // Vista > Objetos onlyeditor ([onlyeditor] .sco, entrypoints)

@@ -221,6 +221,7 @@ add_executable(omsi_f4_viewer
     src/app/updater.cpp
     src/app/streetview.cpp
     src/app/earth3d.cpp
+    res/feditor.rc
 )
 target_link_libraries(omsi_f4_viewer PRIVATE omsi_core)
 if(MSVC)

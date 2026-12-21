@@ -127,6 +127,10 @@ public:
     [[nodiscard]] std::optional<float> pick_surface_hit_z(float ox, float oy, float oz, float dx, float dy,
                                                           float dz, const std::size_t* exclude_chunks = nullptr,
                                                           std::size_t exclude_count = 0, float* out_t = nullptr) const;
+    // Same, plus the hit triangle's three corners in world space (x,y,z ×3): snap to vertex / edge / face.
+    [[nodiscard]] std::optional<float> pick_surface_hit_tri(float ox, float oy, float oz, float dx, float dy, float dz,
+                                                            const std::size_t* exclude_chunks, std::size_t exclude_count,
+                                                            float out_tri[9], float* out_t = nullptr) const;
     void set_world_view_proj(const float world_view_proj_transposed[16]);
     void set_camera_world_pos(float x, float y, float z);
     // Render-only distance cull (metres; 0 = disabled). Terrain is never distance-culled.
@@ -367,6 +371,10 @@ public:
         float shelter_c[3] = {0.f, 0.f, 0.f};    // box centre (world)
         float shelter_half[3] = {0.f, 0.f, 0.f}; // half sizes: across, along, up
         float shelter_fwd[2] = {0.f, 1.f};       // its length's direction (xy, unit)
+        // editor orbit view: the rain / snow column round this point (the one looked at), not round the eye
+        bool precip_center_on = false;
+        float precip_center[3] = {0.f, 0.f, 0.f};
+        float precip_radius = 40.f;
         float cloud_brightness = 1.f;
         float god_ray_strength = 0.f;       // 0 = off; light shafts need sun shadows (CSM) enabled
         bool shaft_plus = false;            // false = Normal (8 steps), true = Plus (32 steps, stronger scatter)
@@ -374,6 +382,8 @@ public:
         bool shaft_debug = false;           // OMSI_SHAFT_DEBUG=1: output raw shadow visibility instead of scatter
     };
     void set_sky_environment(const SkyEnvironment& env);
+    // Rain on the roads: 0 dry .. 1 soaked (the road textures darken and mirror sky, sun and lamps).
+    void set_rain_wetness(float wetness);
 
     /// Water tiles (OMSI TFileWater): one quad per tile, world-space origin and size, corner heights in
     /// file order (x0,y0)(x1,y0)(x0,y1)(x1,y1). Rebuilt only when called (call on change).

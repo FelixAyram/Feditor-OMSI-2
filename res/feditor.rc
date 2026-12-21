@@ -1,0 +1,2 @@
+// Feditor: the .exe icon (Explorer, taskbar, Alt+Tab)
+GLFW_ICON ICON "feditor.ico"

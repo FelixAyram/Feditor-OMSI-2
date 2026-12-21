@@ -748,7 +748,10 @@
             if (selected_spline >= 0 && static_cast<std::size_t>(selected_spline) < edit_splines.size() &&
                 edit_splines[static_cast<std::size_t>(selected_spline)].id == s.id)
                 continue;
-            const auto def = spline::load_sli(s.sli_path);
+            // [PERF] Ctrl held while moving (G) ran this every frame over every spline of the map, parsing each
+            // .sli again: only the ones in view range, with the cached profile
+            if (!visual_in_radius_spline(s)) continue;
+            const auto def = spline::load_sli_shared(s.sli_path);
             const int npath = def ? static_cast<int>(def->paths.size()) : 1;
             for (int pi = 0; pi < npath; ++pi) {
                 float lat = 0.f, ht = 0.f;

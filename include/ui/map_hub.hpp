@@ -29,11 +29,21 @@ void request_open_map(const std::filesystem::path& global_cfg);
 void draw();
 
 struct Request {
-    enum class Kind { None, OpenMap, RestorePoint } kind = Kind::None;
+    enum class Kind { None, OpenMap, RestorePoint, SetGeoRef } kind = Kind::None;
     std::filesystem::path global_cfg; // OpenMap
     std::string point_id;             // RestorePoint
+    double lat = 0.0, lon = 0.0;      // SetGeoRef: the spot under the camera
+    int then = 0;                     // SetGeoRef: what to run after (GeoThen)
 };
 [[nodiscard]] Request take_request();
+
+// Classic (non [worldcoordinates]) maps have no place on Earth until the user gives one: asked before any aerial /
+// Google download. The answer comes back as Request::Kind::SetGeoRef; "then" is what to run once it is set.
+enum GeoThen { kGeoThenNone = 0, kGeoThenAerial = 1, kGeoThenGoogle3d = 2 };
+void open_geo_ref(int then);
+// Set by the editor after it stored the coordinates: one consumer per action (returns true once).
+void set_geo_redo(int then);
+[[nodiscard]] bool take_geo_redo(int then);
 
 // Shown in the restore window after the editor applied a point / created one.
 void set_status(const std::string& utf8);

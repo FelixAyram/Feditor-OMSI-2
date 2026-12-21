@@ -3013,17 +3013,29 @@ void draw_tile_tab(EditorSidePanel& panel, const EditorTilePageInfo& info, const
 
     // ── Origen geografico y mapas (aerial + DEM) ──────────────────────────────────────────────────────────
     if (ImGui::CollapsingHeader(i18n::tr_lit("Origen geografico y mapas"))) {
-        ImGui::TextWrapped("%s", omsi::ui::i18n::tr_lit("World: bounds del tile. Mapa classic: pone lat/lon global (obligatorio para "
-                                 "descargas)."));
-        ImGui::Spacing();
-        float ref_lat = static_cast<float>(geo.ref_lat);
-        float ref_lon = static_cast<float>(geo.ref_lon);
-        row(i18n::tr_lit("Ref lat"));
-        if (ImGui::DragFloat("##ref_lat", &ref_lat, 0.0001f, -90.f, 90.f, "%.4f")) geo.ref_lat = ref_lat;
-        if (ImGui::IsItemDeactivatedAfterEdit()) save_geo();
-        row(i18n::tr_lit("Ref lon"));
-        if (ImGui::DragFloat("##ref_lon", &ref_lon, 0.0001f, -180.f, 180.f, "%.4f")) geo.ref_lon = ref_lon;
-        if (ImGui::IsItemDeactivatedAfterEdit()) save_geo();
+        if (info.coord_kind != map::MapCoordKind::Classic) {
+            // world coordinates / lat-coded tiles: the place comes from the map itself, no reference to type
+            ImGui::TextWrapped("%s", omsi::ui::i18n::tr_lit("Este mapa ya tiene coordenadas reales: la ubicacion sale de cada tile."));
+            row(i18n::tr_lit("Tile actual"));
+            ImGui::TextUnformatted(info.wgs84_summary.empty() ? "-" : info.wgs84_summary.c_str());
+        } else {
+            ImGui::TextWrapped("%s", omsi::ui::i18n::tr_lit("Mapa normal: decile al editor donde esta (obligatorio para bajar la "
+                                                            "imagen aerea o el 3D de Google)."));
+            ImGui::Spacing();
+            // (double: a float drifts ~1 m at these magnitudes)
+            row(i18n::tr_lit("Ref lat"));
+            if (ImGui::InputDouble("##ref_lat", &geo.ref_lat, 0.0, 0.0, "%.6f")) geo.ref_lat = std::clamp(geo.ref_lat, -90.0, 90.0);
+            if (ImGui::IsItemDeactivatedAfterEdit()) save_geo();
+            row(i18n::tr_lit("Ref lon"));
+            if (ImGui::InputDouble("##ref_lon", &geo.ref_lon, 0.0, 0.0, "%.6f")) geo.ref_lon = std::clamp(geo.ref_lon, -180.0, 180.0);
+            if (ImGui::IsItemDeactivatedAfterEdit()) save_geo();
+            if (ImGui::Button(i18n::tr_lit("Pegar ubicacion de la camara..."), ImVec2(-FLT_MIN, 0.f)))
+                omsi::ui::map_hub::open_geo_ref(omsi::ui::map_hub::kGeoThenNone);
+            if (std::fabs(geo.ref_lat) < 1e-4 && std::fabs(geo.ref_lon) < 1e-4)
+                ImGui::TextColored(ImVec4(1.f, 0.7f, 0.3f, 1.f), "%s", i18n::tr_lit("Sin ubicacion: se pide antes de descargar."));
+            else if (!info.wgs84_summary.empty())
+                ImGui::TextDisabled("%s", info.wgs84_summary.c_str());
+        }
 
         ImGui::Separator();
         row(i18n::tr_lit("Satelite"));
@@ -4491,25 +4503,52 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
             ImGui::TextWrapped("%s", i18n::tr_lit("Tambien funciona manteniendo Alt mientras mueves con G."));
             ImGui::PopStyleColor();
         }
+        ImGui::Spacing();
+        if (ImGui::Button(i18n::tr_lit("Adaptar a la superficie de abajo"), ImVec2(-FLT_MIN, 0.f))) {
+            EditorSidePanelState ev{};
+            ev.adapt_spline_surface = true;
+            fire(panel, ev);
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::tr_lit("La spline seleccionada (o el grupo) se apoya entera sobre lo que tenga debajo:\n"
+                              "terreno, objetos 3D y otras splines. Ajusta altura, gradientes, delta H y peralte\n"
+                              "de una sola vez, sin ondas. Si esta encadenada, el inicio no se mueve."));
     }
     if (insp_header(i18n::tr_lit("Colocacion"), kColGeom)) {
-        spawn_changed |= insp_switch(i18n::tr_lit("Apoyar inicio sobre 3D"), &st.spawn_on_meshes);
+        // A .sco has no start / end: only its height follows the 3D below.
+        spawn_changed |= insp_switch(tool == EditorTool::Object ? i18n::tr_lit("Alinear altura al 3D")
+                                                                : i18n::tr_lit("Apoyar inicio sobre 3D"),
+                                     &st.spawn_on_meshes);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Spawn mesh: al colocar (N) el objeto/spline se apoya sobre otras mallas\n"
                               "(edificios, puentes) y no solo sobre el terreno.\n"
                               "Desactivalo para colocar siempre a la altura del terreno."));
-        spawn_changed |= insp_switch(i18n::tr_lit("Apoyar final sobre 3D"), &st.spawn_end_on_mesh);
-        if (ImGui::IsItemHovered())
+        if (tool != EditorTool::Object &&
+            (spawn_changed |= insp_switch(i18n::tr_lit("Apoyar final sobre 3D"), &st.spawn_end_on_mesh), true) &&
+            ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", i18n::tr_lit("Al colocar o editar una spline, su nodo FINAL baja / sube solo a la altura\n"
                               "de lo que haya debajo (terreno, objetos 3D u otras splines) con delta H.\n"
                               "El inicio queda donde esta."));
-        if (st.spawn_end_on_mesh) {
+        if (tool != EditorTool::Object && st.spawn_end_on_mesh) {
             ImGui::Indent(14.f);
             spawn_changed |= insp_switch(i18n::tr_lit("Alinear gradientes"), &st.end_align_grad);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", i18n::tr_lit("Ademas del final, ajusta gradientes y delta H para que ninguna parte de la\n"
                                   "spline atraviese lo que tiene debajo, con el cuerpo lo mas pegado posible\n"
                                   "a esa superficie. Se calcula al soltar, sin congelar."));
+            ImGui::Unindent(14.f);
+        }
+        insp_switch(i18n::tr_lit("Snap con Ctrl+Alt"), &st.grab_snap);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::tr_lit("Mientras movés (G) o arrastrás una flecha X/Y/Z, mantené Ctrl+Alt:\n"
+                              "se marca el vertice, la arista o la cara 3D mas cercana al mouse\n"
+                              "y el objeto / spline se pega ahi (respeta el eje elegido)."));
+        if (st.grab_snap) {
+            ImGui::Indent(14.f);
+            const char* kSnapModes[] = {i18n::tr_lit("Auto"), i18n::tr_lit("Vertice"), i18n::tr_lit("Arista"),
+                                        i18n::tr_lit("Cara")};
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::Combo("##grab_snap_mode", &st.grab_snap_mode, kSnapModes, 4);
             ImGui::Unindent(14.f);
         }
         if (tool == EditorTool::Object) {
@@ -7580,6 +7619,40 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 }
                 if (ImGui::BeginMenu(i18n::tr_lit("Graficos"))) {
                     auto gsec = [](const char* t) { ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted)); ImGui::SeparatorText(t); ImGui::PopStyleColor(); };
+                    gsec(i18n::tr_lit("Calidad"));
+                    {
+                        // one click sets every graphics option below to a level that fits the PC
+                        const char* kQ[] = {i18n::tr_lit("Baja"), i18n::tr_lit("Media"), i18n::tr_lit("Alta"),
+                                            i18n::tr_lit("Ultra")};
+                        for (int q = 0; q < 4; ++q) {
+                            if (q > 0) ImGui::SameLine();
+                            const bool on = st.quality_preset == q;
+                            if (on) ImGui::PushStyleColor(ImGuiCol_Button, theme::rgb(theme::accent));
+                            if (ImGui::Button(kQ[q], ImVec2(64.f, 0.f))) {
+                                st.quality_preset = q;
+                                st.show_sun_shadows = q >= 1;
+                                st.shadow_distance_m = q == 1 ? 350.f : (q == 2 ? 800.f : 0.f);
+                                st.shaft_plus = q >= 3;
+                                st.fog_enabled = q >= 1;
+                                st.wet_roads = q >= 1;
+                                const bool tex256 = q == 0;
+                                if (tex256 != st.tex_max_256) {
+                                    st.tex_max_256 = tex256;
+                                    EditorSidePanelState ev{};
+                                    ev.reload_file_textures = true;
+                                    ev.save_ui_settings = true;
+                                    fire(panel, ev);
+                                }
+                                vista_changed = true;
+                            }
+                            if (on) ImGui::PopStyleColor();
+                        }
+                        if (ImGui::IsItemHovered() || ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
+                            ImGui::SetTooltip("%s", i18n::tr_lit("Baja: sin sombras ni niebla, texturas a 256 px (PCs viejas).\n"
+                                                                 "Media: sombras cortas, calle mojada.\n"
+                                                                 "Alta: sombras lejanas.\n"
+                                                                 "Ultra: sombras hasta el radio visual y rayos de luz Plus."));
+                    }
                     gsec(i18n::tr_lit("Luz y sombras"));
                     vista_changed |= ImGui::MenuItem(i18n::tr_lit("Sombras solares"), nullptr, &st.show_sun_shadows);
                     vista_changed |= ImGui::MenuItem(i18n::tr_lit("Rayos de luz Plus (mas costoso)"), nullptr, &st.shaft_plus);
@@ -7597,6 +7670,11 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     }
                     gsec(i18n::tr_lit("Ambiente y rendimiento"));
                     vista_changed |= ImGui::MenuItem(i18n::tr_lit("Niebla"), nullptr, &st.fog_enabled);
+                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Calle mojada con lluvia"), nullptr, &st.wet_roads);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", i18n::tr_lit("Cuando llueve (Clima), el asfalto, los adoquines y las veredas se\n"
+                                                             "oscurecen y reflejan el cielo, el sol y los faroles. Solo esas texturas\n"
+                                                             "(por el nombre); se mojan y secan de a poco. Casi no cuesta rendimiento."));
                     if (ImGui::MenuItem(i18n::tr_lit("Límite texturas 256px"), nullptr, &st.tex_max_256)) {
                         EditorSidePanelState ev{};
                         ev.reload_file_textures = true;

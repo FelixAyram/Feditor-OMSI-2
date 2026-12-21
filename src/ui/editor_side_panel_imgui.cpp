@@ -189,6 +189,7 @@ void EditorSidePanel::imgui_merge_pending(const EditorSidePanelState& ev) {
     merge_flag(pending_.spline_align_end, ev.spline_align_end);
     merge_flag(pending_.adapt_spline_gradient_terrain, ev.adapt_spline_gradient_terrain);
     merge_flag(pending_.adapt_spline_clearance, ev.adapt_spline_clearance);
+    merge_flag(pending_.adapt_spline_surface, ev.adapt_spline_surface);
     if (ev.adapt_spline_clearance && ev.spline_clearance_quality > 0)
         pending_.spline_clearance_quality = ev.spline_clearance_quality;
     merge_flag(pending_.toggle_spline_multi_pick, ev.toggle_spline_multi_pick);

@@ -2369,6 +2369,28 @@
                 panel.set_status(omsi::ui::i18n::tr_lit("Gradiente adaptado al terreno (") + std::to_string(n) + " spl)");
             }
         }
+        if (ev.adapt_spline_surface && !view_only) {
+            std::vector<int> targets = group_sel_spl;
+            if (targets.empty() && selected_spline >= 0) targets.push_back(selected_spline);
+            int done = 0;
+            if (!targets.empty()) {
+                push_undo("adapt_spline_surface");
+                // along the chain order: each start then sits on the end of the one before
+                std::sort(targets.begin(), targets.end());
+                for (const int gi : targets) {
+                    if (gi < 0 || static_cast<std::size_t>(gi) >= edit_splines.size()) continue;
+                    auto& s = edit_splines[static_cast<std::size_t>(gi)];
+                    if (!surface_adapt_apply(s)) continue;
+                    remesh_spline(s, false);
+                    if (auto* t = find_tile_mut_xy(s.position.x, s.position.y)) mark_tile_dirty(t->grid_x, t->grid_y);
+                    ++done;
+                }
+                if (selected_spline >= 0 && static_cast<std::size_t>(selected_spline) < edit_splines.size())
+                    show_spline_at(static_cast<std::size_t>(selected_spline));
+            }
+            panel.set_status(done > 0 ? omsi::ui::i18n::tr_lit("Spline adaptada a la superficie (") + std::to_string(done) + ")"
+                                      : std::string(omsi::ui::i18n::tr_lit("Adaptar a la superficie: selecciona una spline")));
+        }
         if (ev.adapt_spline_clearance) {
             const int quality = (std::clamp)(ev.spline_clearance_quality, 1, 10);
             bool env_running = false;
@@ -3369,7 +3391,17 @@
             }
         }
         main_watchdog.mark("M.L01_2971");
-        if (ev.download_tile_aerial) {
+        // A classic map (no [worldcoordinates], no lat-coded tile names) sits nowhere on Earth until the user says
+        // where: ask before downloading, else the "aerial" is of lat/lon 0,0 (open sea) and looks like a failure.
+        const bool geo_classic_unset = map::detect_map_coord_kind(cfg.global) == map::MapCoordKind::Classic &&
+                                       std::fabs(geo_settings.ref_lat) < 1e-4 && std::fabs(geo_settings.ref_lon) < 1e-4;
+        bool want_aerial = ev.download_tile_aerial || omsi::ui::map_hub::take_geo_redo(omsi::ui::map_hub::kGeoThenAerial);
+        if (want_aerial && geo_classic_unset) {
+            omsi::ui::map_hub::open_geo_ref(omsi::ui::map_hub::kGeoThenAerial);
+            panel.set_status(omsi::ui::i18n::tr_lit("Aerial: primero decime dónde está el mapa (coordenadas)"));
+            want_aerial = false;
+        }
+        if (want_aerial) {
             if (aerial_job && !aerial_job->finished.load()) {
                 panel.set_status(omsi::ui::i18n::tr_lit("Aerial: descargando en segundo plano..."));
             } else {
@@ -3870,7 +3902,10 @@
                     panel.set_status(omsi::ui::i18n::tr_lit("Autofill cancelado (Esc)"));
                     log::info("editor autofill cancelled (Esc)");
                     editor_log::event("KEY_ESC", "autofill_cancel | " + session_state());
-                } else if (!group_sel_obj.empty() || !group_sel_spl.empty()) {
+                } else if (!group_sel_obj.empty() || !group_sel_spl.empty() || selected_object >= 0 ||
+                           selected_spline >= 0) {
+                    // one Esc leaves the edit: the group AND the single .sco / .sli selection (it kept the
+                    // Inspector open and asked for more Esc presses that did nothing)
                     group_sel_obj.clear();
                     group_sel_spl.clear();
                     group_sel_obj_ids.clear();
@@ -3878,8 +3913,11 @@
                     sli_bake_pick = false;
                     sli_bake_ready = false;
                     panel.imgui_state().spline_multi_pick = false;
+                    selected_object = -1;
+                    selected_spline = -1;
+                    panel.clear_selection_props();
                     panel.set_selection_text("(none)");
-                    panel.set_status(omsi::ui::i18n::tr_lit("Grupo deseleccionado"));
+                    panel.set_status(omsi::ui::i18n::tr_lit("Seleccion borrada (Esc)"));
                     dismiss_adjust_hud();
                 }
             }

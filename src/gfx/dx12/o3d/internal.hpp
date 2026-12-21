@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cctype>
 #include <memory>
 #include <mutex>
 #include <chrono>
@@ -39,7 +40,30 @@
 
 namespace omsi::gfx::dx12 {
 
+// Rain: which textures get wet (road surfaces - asphalt, cobbles, pavements), by the file name. OpenOMSI-like:
+// only those shine when it rains; grass, walls, buildings stay as they are.
+inline bool wet_texture_name(const std::filesystem::path& p) {
+    if (p.empty()) return false;
+    std::string n = p.filename().string();
+    for (auto& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    static const char* kWet[] = {"asph", "asfal", "strasse", "strase", "street", "road", "fahrbahn", "pflaster",
+                                 "cobble", "kopfstein", "gehweg", "sidewalk", "pavement", "bordstein", "curb",
+                                 "kerb", "tarmac", "beton", "concrete", "parkplatz", "parking", "bus_stop",
+                                 "haltestelle", "calle", "vereda", "adoquin", "teer", "bitumen", "crossing",
+                                 "zebra", "marking", "markier", "linie", "fussweg", "radweg", "kreuzung", "platten",
+                                 "granit", "bitum", "road_", "_road", "gehsteig", "line", "cimento", "cemento", "pflast"};
+    static const char* kDry[] = {"gras", "gruen", "grun", "verge", "rasen", "lawn", "moos", "laub", "tree", "baum"};
+    for (const char* k : kDry)
+        if (n.find(k) != std::string::npos) return false;
+    // OMSI names most road textures str_* (Strasse) and pavements gw_* (Gehweg)
+    if (n.rfind("str_", 0) == 0 || n.rfind("str-", 0) == 0 || n.rfind("gw_", 0) == 0) return true;
+    for (const char* k : kWet)
+        if (n.find(k) != std::string::npos) return true;
+    return false;
+}
+
 struct MaterialDrawBatch {
+    bool wet_ok = false; // the texture is a road surface: it shines when wet (rain)
     std::uint32_t index_start = 0;
     std::uint32_t index_count = 0;
     D3D12_GPU_DESCRIPTOR_HANDLE srv_gpu{};
@@ -894,6 +918,34 @@ R"(
         }
         lit = lerp(lit, env, k);
     }
+)"
+R"(
+    // Rain (Graficos > Calle mojada): road textures (wet_ok, flag bit 2^19) get dark and glossy on their flat
+    // parts - the sky by Fresnel, the sun and the street lamps as streaks - openOMSI-like. gSunPad = wetness.
+    if (gSunPad > 0.001 && gMaterialMode < 0.5 && ((((int)(gOpacityMapOn + 0.5)) >> 19) & 1) != 0) {
+        const float3 Nw = normalize(Ngeom);
+        const float wgt = gSunPad * saturate((Nw.z - 0.55) / 0.35);
+        if (wgt > 0.001) {
+            const float3 ev = normalize(pin.worldPos - gCamPos.xyz);
+            const float3 rw = reflect(ev, float3(0.0, 0.0, 1.0));
+            const float nvw = saturate(-ev.z);
+            const float fw = 1.0 - nvw;
+            const float fres = 0.03 + 0.97 * fw * fw * fw * fw * fw;
+            const float dayw = saturate(gAmbientScale + 0.05);
+            float3 spec = lerp(float3(0.40, 0.45, 0.52), float3(0.62, 0.69, 0.80), saturate(rw.z)) * dayw * fres;
+            const float3 Ls = normalize(gSunDir);
+            spec += gSunColor * pow(saturate(dot(rw, Ls)), 220.0) * 3.0 * saturate(Ls.z * 4.0);
+            const int nl = (int)(gLightCount + 0.5);
+            [loop] for (int li = 0; li < nl && li < 4; ++li) {
+                const float3 tl = gLightPosRange[li].xyz - pin.worldPos;
+                const float dl = length(tl);
+                const float rg = max(gLightPosRange[li].w, 1.0);
+                const float at = saturate(1.0 - dl / (rg * 2.5));
+                spec += gLightColorInt[li].rgb * gLightColorInt[li].w * pow(saturate(dot(rw, tl / max(dl, 1e-3))), 40.0) * at * 1.5;
+            }
+            lit = lit * (1.0 - 0.45 * wgt) + spec * wgt;
+        }
+    }
     // Quilez squared fog: cool→warm by sunAmount.
     {
         float dist = length(pin.worldPos - gCamPos.xyz);
@@ -1320,6 +1372,34 @@ float4 ps_main(VSOut pin) : SV_TARGET {
             k = min(0.04 + 0.96 * f * f * f * f * f, 0.45) * daylight;
         }
         lit = lerp(lit, env, k);
+    }
+)"
+R"(
+    // Rain (Graficos > Calle mojada): road textures (wet_ok, flag bit 2^19) get dark and glossy on their flat
+    // parts - the sky by Fresnel, the sun and the street lamps as streaks - openOMSI-like. gSunPad = wetness.
+    if (gSunPad > 0.001 && gMaterialMode < 0.5 && ((((int)(gOpacityMapOn + 0.5)) >> 19) & 1) != 0) {
+        const float3 Nw = normalize(Ngeom);
+        const float wgt = gSunPad * saturate((Nw.z - 0.55) / 0.35);
+        if (wgt > 0.001) {
+            const float3 ev = normalize(pin.worldPos - gCamPos.xyz);
+            const float3 rw = reflect(ev, float3(0.0, 0.0, 1.0));
+            const float nvw = saturate(-ev.z);
+            const float fw = 1.0 - nvw;
+            const float fres = 0.03 + 0.97 * fw * fw * fw * fw * fw;
+            const float dayw = saturate(gAmbientScale + 0.05);
+            float3 spec = lerp(float3(0.40, 0.45, 0.52), float3(0.62, 0.69, 0.80), saturate(rw.z)) * dayw * fres;
+            const float3 Ls = normalize(gSunDir);
+            spec += gSunColor * pow(saturate(dot(rw, Ls)), 220.0) * 3.0 * saturate(Ls.z * 4.0);
+            const int nl = (int)(gLightCount + 0.5);
+            [loop] for (int li = 0; li < nl && li < 4; ++li) {
+                const float3 tl = gLightPosRange[li].xyz - pin.worldPos;
+                const float dl = length(tl);
+                const float rg = max(gLightPosRange[li].w, 1.0);
+                const float at = saturate(1.0 - dl / (rg * 2.5));
+                spec += gLightColorInt[li].rgb * gLightColorInt[li].w * pow(saturate(dot(rw, tl / max(dl, 1e-3))), 40.0) * at * 1.5;
+            }
+            lit = lit * (1.0 - 0.45 * wgt) + spec * wgt;
+        }
     }
     {
         float dist = length(pin.worldPos - gCamPos.xyz);
@@ -1770,6 +1850,7 @@ struct HelloO3dRenderer::Impl {
     // matrices moved - the clock running). Each frame starts from the previous frame's copy.
     static constexpr UINT kShadowCbFrameBytes = 65536;
     float fog_scale = 1.f; // scene fog (Vista > Niebla), written to the shadow CB's gCamForward.w
+    float rain_wetness = 0.f; // 0..1: wet-road sheen on the wet_ok batches (EnvCB gSunPad); 0 = off
     static constexpr std::uint32_t kFramesInFlight = HelloO3dRenderer::kFrameCount;
     std::uint8_t* shadow_cb_base_cpu = nullptr;
     D3D12_GPU_VIRTUAL_ADDRESS shadow_cb_base_gpu = 0;

@@ -584,3 +584,10 @@ void HelloO3dRenderer::set_sky_environment(const SkyEnvironment& env) {
 }
 
 } // namespace omsi::gfx::dx12
+
+namespace omsi::gfx::dx12 {
+void HelloO3dRenderer::set_rain_wetness(float wetness) {
+    if (!impl_) return;
+    impl_->rain_wetness = (std::clamp)(wetness, 0.f, 1.f);
+}
+} // namespace omsi::gfx::dx12

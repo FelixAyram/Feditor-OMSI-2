@@ -134,9 +134,33 @@ with one click; nothing is written to the map.
 
 ![Google 3D buildings over Berlin-Spandau, aligned with the map's splines](docs/assets/screens/google-3d.jpg)
 
+### Map browser and merging maps
+
+The editor opens straight into the **map browser**: every installed map with its picture, tile count and
+whether it uses WorldCoordinates. From there you create a new map from OMSI's template or **merge two maps
+into a new one** (**Maps → Merge maps…**): drag and rotate the second map over a tile preview with its roads
+and rails, see the distance and the overlapping tiles, pick the bridge tiles (automatic or by clicking) and
+match the heights. Objects, splines, terrain, entry points, lines, tours, trips and stops are merged; the
+original maps are not touched.
+
+![The map browser: every installed map, plus Create map and Merge maps](docs/assets/screens/map-browser.jpg)
+
+![Merge maps: the second map dragged and rotated next to the first, bridge tiles and height controls](docs/assets/screens/merge-maps.jpg)
+
+### Graphics presets and wet roads
+
+**View → Graphics → Quality** sets every graphics option at once (Low, Medium, High, Ultra). With rain on,
+asphalt, cobbles and pavements get darker and mirror the sky, the sun and the street lamps, and they dry
+slowly when it stops (**Wet roads in the rain**, can be turned off).
+
+![View → Graphics: quality presets, shadows, fog and wet roads](docs/assets/screens/graphics-menu.jpg)
+
 ### And more
 
 - **Walk mode** (**F7**): walk the map, and edit on foot with a crosshair.
+- **Snap with Ctrl+Alt** while moving (G): the object or spline snaps to the nearest 3D vertex, edge or face.
+- **Align to the spline below** and **Fit to the surface below** for splines laid over bridges or other roads.
+- **Aerial** photo and Google 3D for classic maps too: the editor asks where the map is the first time.
 - **Map packer**: zip a map with everything it uses, optionally leaving out the base game and Steam DLC.
 - **Spline creator** with 3D preview, `.o3d` mesh editor, SLI → `.sco` bake.
 - **DirectX 12, Vulkan or OpenGL**, and a **laptop mode** for 2-core / 4 GB PCs.

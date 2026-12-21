@@ -5941,6 +5941,16 @@
                         env.precip_intensity = wp.precip_intensity;
                         bus_weather_type = static_cast<float>(wp.precip);
                         bus_weather_rate = wp.precip != 0 ? wp.precip_intensity : 0.f;
+                        // orbit view from up high: the rain falls round the point looked at (on the ground), a
+                        // wider column the farther the camera; close / walking / driving: round the eye as before
+                        env.precip_center_on = false;
+                        if (!camera.fly_mode && !omsi_bus && camera.radius > 25.f) {
+                            env.precip_center_on = true;
+                            env.precip_center[0] = camera.target_x;
+                            env.precip_center[1] = camera.target_y;
+                            env.precip_center[2] = camera.target_z;
+                            env.precip_radius = (std::clamp)(camera.radius * 0.6f, 25.f, 120.f);
+                        }
                         // the player's bus keeps the rain out (it fell through the roof onto the dashboard)
                         env.shelter_on = false;
                         if (omsi_bus) {
@@ -5984,6 +5994,18 @@
                             env.ground_z = eye_gz ? *eye_gz : gz_e - 2.f;
                         }
                         renderer.set_sky_environment(env);
+                        {
+                            // wet roads: soaked in ~20 s of rain, dry in ~90 s after it stops (per frame, no work)
+                            static float s_wet = 0.f;
+                            static double s_wet_t = glfwGetTime();
+                            const double now_w = glfwGetTime();
+                            const float dtw = static_cast<float>((std::min)(0.5, (std::max)(0.0, now_w - s_wet_t)));
+                            s_wet_t = now_w;
+                            const float goal = (st.wet_roads && env.precip_type == 1) ? (std::clamp)(env.precip_intensity * 1.4f, 0.f, 1.f) : 0.f;
+                            s_wet = goal > s_wet ? (std::min)(goal, s_wet + dtw / 20.f) : (std::max)(goal, s_wet - dtw / 90.f);
+                            if (!st.wet_roads) s_wet = 0.f;
+                            renderer.set_rain_wetness(s_wet);
+                        }
                     }
                 }
                 renderer.render();

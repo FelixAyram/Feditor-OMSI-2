@@ -78,11 +78,16 @@ PrPS vs_precip(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     if (type <= 0 || inten <= 0.0) return o;
     if (swHash(iid * 7u + 5u) > inten) return o;
     float speed = (type == 1) ? 9.0 : 1.1;
-    float bx = (swHash(iid * 3u) * 2.0 - 1.0) * 22.0;
-    float by = (swHash(iid * 3u + 1u) * 2.0 - 1.0) * 22.0;
+    // the column: round the eye, or (editor orbit view: gCorona[3].w = its radius) round the point looked at -
+    // round a high orbit eye the rain hung in the air in front of the camera, away from the scene
+    const bool far_view = gCorona[3].w > 0.5;
+    const float rad = far_view ? gCorona[3].w : 22.0;
+    const float3 cc = far_view ? gCorona[3].xyz : gCam.xyz;
+    float bx = (swHash(iid * 3u) * 2.0 - 1.0) * rad;
+    float by = (swHash(iid * 3u + 1u) * 2.0 - 1.0) * rad;
     // (the drop's way down the 28 m column: + time - with - the column ran upwards and the rain rose)
     float fall = frac(swHash(iid * 3u + 2u) + gCam.w * speed / 28.0);
-    float3 p = float3(gCam.x + bx, gCam.y + by, gCam.z + 14.0 - fall * 28.0);
+    float3 p = float3(cc.x + bx, cc.y + by, cc.z + 14.0 - fall * 28.0);
     if (type == 2) {
         p.x += sin(gCam.w * 1.3 + float(iid)) * 0.35;
         p.y += cos(gCam.w * 1.1 + float(iid) * 0.7) * 0.35;
@@ -482,9 +487,11 @@ void draw_precip_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd,
         const std::uint32_t slot = (frame % static_cast<std::uint32_t>(std::size(d.frames))) * kSwPassCount + kSwPassPrecip;
         float* s = reinterpret_cast<float*>(sw.cb_cpu + static_cast<std::uint64_t>(slot) * kSwCbStride + sizeof(SwCbCpu));
         const auto& e = sw.env;
-        const float v[12] = {e.shelter_c[0], e.shelter_c[1], e.shelter_c[2], e.shelter_on ? 1.f : 0.f,
+        const float v[16] = {e.shelter_c[0], e.shelter_c[1], e.shelter_c[2], e.shelter_on ? 1.f : 0.f,
                              e.shelter_half[0], e.shelter_half[1], e.shelter_half[2], 0.f,
-                             e.shelter_fwd[0], e.shelter_fwd[1], 0.f, 0.f};
+                             e.shelter_fwd[0], e.shelter_fwd[1], 0.f, 0.f,
+                             e.precip_center[0], e.precip_center[1], e.precip_center[2],
+                             e.precip_center_on ? e.precip_radius : 0.f};
         std::memcpy(s, v, sizeof(v));
     }
     cmd->SetGraphicsRootSignature(sw.root.Get());

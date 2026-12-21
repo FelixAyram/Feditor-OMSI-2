@@ -9856,6 +9856,7 @@
         }
         draw_mesh_overlay(fw, fh, wvp);
         draw_sco_path_overlay();
+        grab_snap_draw(fw, fh, wvp);
         // Terrain overlays: draped on the terrain (sampled Z per point) and on the BACKGROUND
         // draw list so ImGui panels/menus cover them instead of floating on screen.
         if (panel.current_tool() == ui::EditorTool::Terrain && edit_mode == EditMode::None) {

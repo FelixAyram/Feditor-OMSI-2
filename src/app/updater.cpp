@@ -350,6 +350,8 @@ bool launch_installer() {
             L"  if (-not $t.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) { continue }\r\n"
             L"  if ($e.FullName.EndsWith('/') -or $e.FullName.EndsWith('\\')) { [void][System.IO.Directory]::CreateDirectory($t); continue }\r\n"
             L"  [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($t))\r\n"
+            // (the editor hides its DLLs / docs: an overwrite of a hidden file is refused)
+            L"  if ([System.IO.File]::Exists($t)) { [System.IO.File]::SetAttributes($t, 'Normal') }\r\n"
             L"  for ($r=0; $r -lt 20; $r++) { try { [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $t, $true); break }"
             L" catch { if ($r -eq 19) { throw }; Start-Sleep -Milliseconds 250 } }\r\n"
             L"  if (($i % 8) -eq 0 -or $i -eq $n) { $b.Value=[int](1000*$i/$n); $l.Text=('" +

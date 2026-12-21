@@ -109,7 +109,23 @@
             omsi::ui::map_hub::set_context(cfg.omsi_root, cfg.view_only ? std::filesystem::path{} : live_now);
             const auto hub = omsi::ui::map_hub::take_request();
             HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
-            if (hub.kind == omsi::ui::map_hub::Request::Kind::OpenMap && !hub.global_cfg.empty()) {
+            if (hub.kind == omsi::ui::map_hub::Request::Kind::SetGeoRef) {
+                // the pasted spot is the camera's: ref lat/lon = SW corner of tile_0_0 (classic grid, flat earth)
+                const auto o00 = map::tile_origin_xy(world.tile_layout(), 0, 0);
+                const double dx = static_cast<double>(camera.target_x - o00.first);
+                const double dy = static_cast<double>(camera.target_y - o00.second);
+                constexpr double kMLat = 111132.92, kMLon = 111412.84, kDeg = 3.14159265358979323846 / 180.0;
+                const double rlat = hub.lat - dy / kMLat;
+                const double mlon = kMLon * std::cos(rlat * kDeg);
+                geo_settings.ref_lat = rlat;
+                geo_settings.ref_lon = mlon > 1.0 ? hub.lon - dx / mlon : hub.lon;
+                panel.set_tile_page(imgui_tile_info, geo_settings);
+                map::save_editor_geo_settings(cfg.global.root, geo_settings);
+                log::info("editor geo ref set from camera: ref_lat=" + std::to_string(geo_settings.ref_lat) +
+                          " ref_lon=" + std::to_string(geo_settings.ref_lon));
+                panel.set_status(omsi::ui::i18n::tr_lit("Ubicación del mapa guardada"));
+                omsi::ui::map_hub::set_geo_redo(hub.then);
+            } else if (hub.kind == omsi::ui::map_hub::Request::Kind::OpenMap && !hub.global_cfg.empty()) {
                 int ans = IDNO;
                 if (!cfg.view_only && !dirty_tile_keys.empty())
                     ans = MessageBoxW(owner,

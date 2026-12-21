@@ -44,6 +44,12 @@ struct State {
     bool coords_win = false;
     char conv[256]{};
 
+    bool geo_win = false;
+    bool geo_focus = false;
+    int geo_then = 0;
+    int geo_redo = 0;
+    char geo[256]{};
+
     bool restore = false;
     std::vector<map::RestorePoint> points;
     char key_name[96]{};
@@ -401,6 +407,47 @@ void draw_coords_window() {
     ImGui::End();
 }
 
+// Classic map: where on Earth is it? Asked before the first aerial / Google download.
+void draw_geo_ref() {
+    auto& s = st();
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.4f),
+                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(560.f, 0.f), ImGuiCond_Appearing);
+    if (s.geo_focus) {
+        ImGui::SetNextWindowFocus();
+        s.geo_focus = false;
+    }
+    if (!ImGui::Begin(tr_lit("¿Dónde está este mapa?###feditor_georef"), &s.geo_win,
+                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::End();
+        return;
+    }
+    ImGui::TextWrapped("%s", tr_lit("Este mapa no tiene coordenadas reales (no es [worldcoordinates]). Para bajar la "
+                                    "imagen aérea o el 3D de Google hace falta saber dónde está.\n"
+                                    "Pegá las coordenadas del lugar que está ahora en el centro de la cámara (lat/lon, "
+                                    "grados°minutos'segundos\" o un link de Google Maps)."));
+    ImGui::SetNextItemWidth(-1.f);
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    ImGui::InputTextWithHint("##geo", tr_lit("Pegá coordenadas o un link de Google Maps"), s.geo, sizeof(s.geo));
+    double lat = 0, lon = 0;
+    const bool ok = map::parse_lat_lon(s.geo, lat, lon);
+    if (s.geo[0] && !ok) ImGui::TextColored(theme::rgb(theme::danger), "%s", tr_lit("No entiendo esas coordenadas"));
+    if (ok) ImGui::TextDisabled("%.6f, %.6f", lat, lon);
+    ImGui::BeginDisabled(!ok);
+    if (ImGui::Button(tr_lit("Guardar ubicación"))) {
+        s.request.kind = Request::Kind::SetGeoRef;
+        s.request.lat = lat;
+        s.request.lon = lon;
+        s.request.then = s.geo_then;
+        s.geo_win = false;
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button(tr_lit("Cancelar"))) s.geo_win = false;
+    ImGui::End();
+}
+
 void draw_restore() {
     auto& s = st();
     ImGui::SetNextWindowSize(ImVec2(620.f, 460.f), ImGuiCond_Appearing);
@@ -507,6 +554,17 @@ void open_new_map() {
     st().create_error.clear();
 }
 void open_coords() { st().coords_win = true; }
+void open_geo_ref(int then) {
+    st().geo_win = true;
+    st().geo_focus = true;
+    st().geo_then = then;
+}
+void set_geo_redo(int then) { st().geo_redo = then; }
+bool take_geo_redo(int then) {
+    if (then == 0 || st().geo_redo != then) return false;
+    st().geo_redo = 0;
+    return true;
+}
 void open_restore_points() {
     st().restore = true;
     st().status.clear();
@@ -529,6 +587,7 @@ void draw() {
     if (s.browser) draw_browser();
     if (s.new_map) draw_new_map();
     if (s.coords_win) draw_coords_window();
+    if (s.geo_win) draw_geo_ref();
     if (s.restore) draw_restore();
 }
 
