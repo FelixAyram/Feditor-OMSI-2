@@ -233,8 +233,14 @@ std::optional<LocalTerrainTile> build_local_terrain_tile(const std::filesystem::
     }
     const int max_layer = static_cast<int>(tex_list.size());
     const auto paint_bmp = ground_paint_bmp_path(map_path);
-    const bool has_masks = tile_has_omsi_ground_masks(map_path, max_layer);
-    if (has_masks) {
+    // An aerial picked for this tile wins over the painted ground: it never showed on a tile with ground masks
+    // (every tile of a real map) - downloaded fine, then the paint composite was used instead.
+    const bool want_aerial = groundtex.diffuse.filename().string().find(".aerial.") != std::string::npos &&
+                             std::filesystem::exists(groundtex.diffuse);
+    if (want_aerial) out.texture_path = groundtex.diffuse;
+    const bool has_masks = !want_aerial && tile_has_omsi_ground_masks(map_path, max_layer);
+    if (want_aerial) {
+    } else if (has_masks) {
         bool stale = !omsi::vfs::exists(paint_bmp);
         if (!stale) {
             std::error_code ec;

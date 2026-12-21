@@ -254,7 +254,7 @@
         // walk the object list a slice a frame: spaces near the view get their car
         const double now = glfwGetTime();
         const std::size_t n = edit_objects.size();
-        if (n > 0 && now - parked_scan_t > 0.2) {
+        if (n > 0 && now - parked_scan_t > 0.03) { // (was 0.2 s and 3 cars: ~15 cars/s, they popped in slowly; a car of a type already up is a cheap clone)
             parked_scan_t = now;
             if (parked_scan_i >= n) parked_scan_i = 0;
             int placed = 0;
@@ -281,7 +281,7 @@
                     if (r != 1) parked_none.emplace(o.id, std::array<float, 2>{o.position.x, o.position.y});
                     if (rt != parked_retry.end()) parked_retry.erase(rt);
                 }
-                if (++placed >= 3 || spent() > 2.5) break;
+                if (++placed >= 24 || spent() > 2.0) break;
             }
         }
         // far ones come down (and a space far away is looked at again when the view comes back)
@@ -304,7 +304,7 @@
                         (void)renderer.set_chunk_freetex_variant(ch, key, file);
                         all = all && renderer.chunk_freetex_variant_ready(ch, key, file);
                     }
-                pc.painted = all || now - pc.placed_t > 4.0;
+                pc.painted = all || now - pc.placed_t > 0.8; // (was 4 s hidden waiting for the paint)
                 if (!pc.painted) continue;
                 pc.shown_lod = -1;
             }

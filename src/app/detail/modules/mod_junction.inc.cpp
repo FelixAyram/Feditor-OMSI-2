@@ -2591,6 +2591,23 @@
         ImGui::SetNextItemWidth(160.f);
         if (p.kind == 0) {
             junc.live_dirty |= ImGui::SliderFloat(i18n::tr_lit("Radio de esquina (m)"), &p.corner_radius, 1.f, 30.f, "%.1f");
+            if (junc.have && !junc.last.corners.empty() && ImGui::TreeNode(i18n::tr_lit("Radio de cada esquina"))) {
+                const std::size_t nc = junc.last.corners.size();
+                if (p.corner_radii.size() < nc) p.corner_radii.resize(nc, 0.f);
+                for (std::size_t ci = 0; ci < nc; ++ci) {
+                    ImGui::PushID(static_cast<int>(ci));
+                    float v = p.corner_radii[ci] > 0.f ? p.corner_radii[ci] : p.corner_radius;
+                    ImGui::SetNextItemWidth(140.f);
+                    char lbl[64];
+                    std::snprintf(lbl, sizeof(lbl), i18n::tr_lit("Esquina %d (m)"), static_cast<int>(ci + 1));
+                    if (ImGui::SliderFloat(lbl, &v, 1.f, 30.f, "%.1f")) {
+                        p.corner_radii[ci] = v;
+                        junc.live_dirty = true;
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::TreePop();
+            }
         } else {
             junc.live_dirty |= ImGui::SliderFloat(i18n::tr_lit("Radio rotonda (m)"), &p.ring_radius, 3.5f, 45.f, "%.1f");
             ImGui::SetNextItemWidth(160.f);

@@ -419,6 +419,7 @@
                     map::save_editor_geo_settings(cfg.global.root, geo_settings);
                 }
                 invalidate_aerial_thumb(done->grid_x, done->grid_y);
+                renderer.invalidate_texture_path(done->out_jpg); // (a re-download keeps the path: the old picture stayed)
                 reload_terrain_gpu_tile(done->grid_x, done->grid_y);
                 panel.set_status(done->result.message + " → " + done->out_jpg.filename().string());
                 log::info("editor aerial " + done->out_jpg.string());

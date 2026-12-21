@@ -1770,6 +1770,12 @@
                     const bool moved = std::abs(pmx - s_hov_mx) > 2.f || std::abs(pmy - s_hov_my) > 2.f;
                     const bool ctx_changed = key != s_hov_key || hid_n != s_hov_hid_n;
                     if (!moved && !ctx_changed && ++s_hov_age < 4) return s_hov_result;
+                    // (moving: a full ray/triangle pass every frame took ~400 fps down to ~110 just moving the mouse;
+                    //  hover at ~30 Hz looks the same)
+                    static auto s_hov_t = std::chrono::steady_clock::time_point{};
+                    if (!ctx_changed && std::chrono::steady_clock::now() - s_hov_t < std::chrono::milliseconds(33))
+                        return s_hov_result;
+                    s_hov_t = std::chrono::steady_clock::now();
                     s_hov_age = 0;
                     s_hov_mx = pmx;
                     s_hov_my = pmy;
@@ -1842,7 +1848,19 @@
                         // (AA path autofill: only path ends hover - no spline / node hover)
                         // Attach-to-spline must hover real [spline]/[spline_h], not SCO attachments.
                         if (!cam_drag)
-                            hover_spline = pick_spline_index(mx, my, fw, fh, wvp_pick);
+                        {
+                            // same 30 Hz limit as the object hover (it ran a full spline pick every frame)
+                            static auto s_hs_t = std::chrono::steady_clock::time_point{};
+                            static int s_hs_res = -1;
+                            static std::size_t s_hs_n = 0;
+                            const auto now_hs = std::chrono::steady_clock::now();
+                            if (now_hs - s_hs_t >= std::chrono::milliseconds(33) || s_hs_n != edit_splines.size()) {
+                                s_hs_t = now_hs;
+                                s_hs_n = edit_splines.size();
+                                s_hs_res = pick_spline_index(mx, my, fw, fh, wvp_pick);
+                            }
+                            hover_spline = (s_hs_res >= 0 && static_cast<std::size_t>(s_hs_res) < edit_splines.size()) ? s_hs_res : -1;
+                        }
                         if (edit_mode == EditMode::AttachPickSpline && hover_spline >= 0 && hand_cursor)
                             glfwSetCursor(window, hand_cursor);
 } else if (edit_mode == EditMode::AttachPickParent ||

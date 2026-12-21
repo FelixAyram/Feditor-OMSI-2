@@ -6,6 +6,7 @@
 
 #include "omsi/vfs_overlay.hpp"
 #include "ui/i18n.hpp"
+#include "omsi/map_geo_tools.hpp"
 #include "omsi/utf8_win32.hpp"
 #include <cstdio>
 #include <GLFW/glfw3.h>
@@ -386,6 +387,13 @@ int main(int argc, char** argv) {
     omsi::log::init();
 
     omsi::log::info("omsi_f4_viewer start");
+    // The saved interface language before the first window (loading DirectX 12, updates): it was only applied
+    // once the editor panel came up, so every start-up dialog was in Spanish.
+    try {
+        omsi::ui::i18n::set_language(omsi::map::load_editor_ui_settings({}).language == 1 ? omsi::ui::i18n::Lang::En
+                                                                                         : omsi::ui::i18n::Lang::Es);
+    } catch (...) {
+    }
 #ifdef _WIN32
     // Before anything loads d3d12.dll/dxgi.dll (delay-loaded): pick d3d12 / vulkan (vkd3d) / warp, and
     // relaunch with the next backend at once if no device can be created (docs/GFX_BACKENDS.md).

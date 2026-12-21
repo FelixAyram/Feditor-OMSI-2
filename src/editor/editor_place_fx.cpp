@@ -66,7 +66,7 @@ void PlaceFxSystem::spawn(PlaceFxKind kind, float x, float y, float z, float rad
     e.x = x;
     e.y = y;
     e.z = z;
-    e.radius = (std::max)(0.35f, radius);
+    e.radius = std::clamp(radius, 0.35f, 25.f);
     e.object_id = object_id;
     e.age = 0.f;
     e.duration = default_duration(kind);
@@ -116,6 +116,15 @@ void PlaceFxSystem::draw_imgui(const ProjectFn& project) const {
         const float t = std::clamp(e.age / e.duration, 0.f, 1.f);
         const float eo = ease_out_quad(t);
         const int n = dust_count(e.kind);
+        // size from the real on-screen size of the object (was a fixed pixel size: huge on a far or small .sco / .sli)
+        float pix_r = 40.f;
+        {
+            float ex2 = 0.f, ey2 = 0.f;
+            if (project(e.x + e.radius, e.y, e.z + 0.05f * e.radius, ex2, ey2))
+                pix_r = std::sqrt((ex2 - sx) * (ex2 - sx) + (ey2 - sy) * (ey2 - sy));
+        }
+        pix_r = std::clamp(pix_r, 6.f, 160.f);
+        const float dot_k = std::clamp(pix_r / 40.f, 0.45f, 1.6f);
         const std::uint32_t seed =
             static_cast<std::uint32_t>(e.object_id) * 2654435761u +
             static_cast<std::uint32_t>(e.kind) * 97u + 0xA17Fu;
@@ -125,7 +134,7 @@ void PlaceFxSystem::draw_imgui(const ProjectFn& project) const {
             const float u = hash01(seed + static_cast<std::uint32_t>(i) * 17u);
             const float v = hash01(seed + static_cast<std::uint32_t>(i) * 31u + 3u);
             const float w = hash01(seed + static_cast<std::uint32_t>(i) * 53u + 7u);
-            const float pix = std::clamp(e.radius * 6.5f, 10.f, 120.f);
+            const float pix = pix_r;
             float cx = 0.f, cy = 0.f, size = 1.6f;
             if (e.kind == PlaceFxKind::SplineStripe) {
                 // Horizontal ribbon pulse — distinct from SCO radial puff.
@@ -133,16 +142,16 @@ void PlaceFxSystem::draw_imgui(const ProjectFn& project) const {
                 const float side = (v - 0.5f) * pix * 0.35f;
                 cx = sx + along;
                 cy = sy + side - eo * 4.f * w;
-                size = 1.4f + 1.8f * (1.f - eo);
+                size = 1.4f + 1.8f * (1.f - eo) * dot_k;
             } else {
                 const float ang = u * 6.2831853f;
                 const float radial = (0.15f + 0.85f * v) * e.radius * (0.55f + 0.9f * eo);
                 const float lift = (0.2f + w * 0.9f) * e.radius * eo;
                 cx = sx + std::cos(ang) * radial * (pix / (std::max)(0.35f, e.radius));
                 cy = sy - std::sin(ang) * radial * 0.55f * (pix / (std::max)(0.35f, e.radius)) -
-                     lift * 7.f - eo * 6.f * w;
+                     lift * (pix / (std::max)(0.35f, e.radius)) * 0.6f - eo * 6.f * w * dot_k;
                 size = (1.6f + 2.4f * (1.f - eo) * (0.4f + v)) *
-                       (e.kind == PlaceFxKind::RotateChips ? 1.15f : 1.f);
+                       (e.kind == PlaceFxKind::RotateChips ? 1.15f : 1.f) * dot_k;
             }
             float alpha = (1.f - eo) * (e.kind == PlaceFxKind::SoftPuff ? 0.58f : 0.72f);
             if (e.kind == PlaceFxKind::DeleteShrink) alpha *= 0.85f;

@@ -686,6 +686,12 @@
         return false;
     };
     auto path_rail_owner_xy = [&](const std::int32_t owner_id, const bool from_obj, float& ox, float& oy) -> bool {
+        // Last place each owner was seen: while a tile stream has the object/spline lists out on its worker
+        // (they are empty for those frames) every rail lost its owner and was hidden - all paths blinked on each
+        // tile change. (Owners that really left are dropped with their rails by sync_path_rails_after_stream.)
+        static std::unordered_map<std::uint64_t, std::pair<float, float>> last_xy;
+        const std::uint64_t lk = (static_cast<std::uint64_t>(static_cast<std::uint32_t>(owner_id)) << 1) | (from_obj ? 1u : 0u);
+        auto lookup = [&]() -> bool {
         if (from_obj) {
             const auto i = rail_owner_find(rail_obj_index, edit_objects, owner_id);
             if (i < 0) return false;
@@ -700,6 +706,17 @@
         ox = s.position.x;
         oy = s.position.y;
         return true;
+        };
+        if (lookup()) {
+            last_xy[lk] = {ox, oy};
+            return true;
+        }
+        if (const auto it = last_xy.find(lk); it != last_xy.end()) {
+            ox = it->second.first;
+            oy = it->second.second;
+            return true;
+        }
+        return false;
     };
     auto path_rail_in_visual_radius = [&](const std::int32_t owner_id, const bool from_obj) -> bool {
         // While editing a .sco, its own rails must never be culled by the visual radius (they
