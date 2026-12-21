@@ -273,6 +273,7 @@ bool create_smaa_pso(HelloO3dRenderer::Impl& d, ID3D12RootSignature* rs, const s
 
 void HelloO3dRenderer::create_scene_color_buffers(std::uint32_t width, std::uint32_t height) {
     auto& d = *impl_;
+    d.ssr_prev = -1;
     if (!d.device || width == 0 || height == 0) return;
     for (std::uint32_t i = 0; i < kFrameCount; ++i) {
         d.scene_color[i].Reset();

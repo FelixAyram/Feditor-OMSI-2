@@ -84,6 +84,10 @@ struct EditorGeoSettings {
     int custom_aerial_preset = 0;
     bool tile_aerial_visible = false;
     int aerial_resolution_pos = 1; // TrackBar: 0..5 → 256..8192 px
+    // manual alignment, per map: Google 3D (east / north / height m, turn deg) and Street View (east / north m,
+    // turn of the photo deg) - [feditor_offsets]
+    float g3_off_e = 0.f, g3_off_n = 0.f, g3_off_z = 0.f, g3_rot_deg = 0.f;
+    float sv_off_e = 0.f, sv_off_n = 0.f, sv_rot_deg = 0.f;
 };
 
 // Global editor UI prefs — next to exe as omsi_f4_editor.cfg ([ui]/[vista]/[menu_steps]).

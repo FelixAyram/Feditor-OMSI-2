@@ -511,7 +511,12 @@ void update_csm_matrices(HelloO3dRenderer::Impl& d, int only_cascade) {
     cb->bias[0] = 0.00009f;
     cb->bias[1] = 0.025f;
     cb->bias[2] = 1.f / static_cast<float>(res);
-    cb->bias[3] = 0.f;
+    // w: the wet-road mirror's projection - round(render scale * 1000) + tan(fov_y / 2) / 10
+    {
+        const float fy = d.camera_fov_y > 0.05f ? d.camera_fov_y : 0.25f * 3.14159265f;
+        const float rs = (d.render_scale > 0.05f && d.render_scale < 0.999f) ? d.render_scale : 1.f;
+        cb->bias[3] = std::round(rs * 1000.f) + (std::min)(std::tan(fy * 0.5f), 9.99f) * 0.1f;
+    }
     cb->cam_forward[0] = d.camera_forward[0];
     cb->cam_forward[1] = d.camera_forward[1];
     cb->cam_forward[2] = d.camera_forward[2];

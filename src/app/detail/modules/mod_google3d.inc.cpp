@@ -9,8 +9,6 @@ struct Google3dState {
     float radius = 0.f; // 0 = the tile
     bool visible = true;
     float opacity = 1.f;
-    float nudge_z = 0.f;
-    float nudge_x = 0.f, nudge_y = 0.f; // manual east / north shift (aerial vs 3D misalignment)
     // frame of the vertices: anchor in editor xy, heights relative to href
     bool has_anchor = false;
     float ax = 0.f, ay = 0.f;
@@ -23,9 +21,16 @@ struct Google3dState {
 };
 static Google3dState s_g3;
 
+// the mesh's place: the measured anchor plus the map's own manual alignment (geo_settings.g3_*, saved per map: each
+// user lines it up with their aerial once), turned about the anchor
+auto g3_world = [&]() {
+    const float z = static_cast<float>(s_g3.href + s_g3.offset) + geo_settings.g3_off_z;
+    return store_world_transposed(XMMatrixRotationZ(geo_settings.g3_rot_deg * 0.0174532925f) *
+                                  XMMatrixTranslation(s_g3.ax + geo_settings.g3_off_e, s_g3.ay + geo_settings.g3_off_n, z));
+};
+
 auto g3_apply_matrices = [&]() {
-    const float z = static_cast<float>(s_g3.href + s_g3.offset) + s_g3.nudge_z;
-    const auto wt = store_world_transposed(XMMatrixTranslation(s_g3.ax + s_g3.nudge_x, s_g3.ay + s_g3.nudge_y, z));
+    const auto wt = g3_world();
     for (const auto ch : s_g3.chunks) {
         renderer.set_chunk_world_matrix(ch, wt.data());
         renderer.set_chunk_visible(ch, s_g3.visible);
@@ -180,9 +185,7 @@ auto draw_google3d = [&]() {
             renderer.set_chunk_no_size_cull(ch, true);
             s_g3.chunks.push_back(ch);
             ++s_g3.parts;
-            const float z = static_cast<float>(s_g3.href + s_g3.offset) + s_g3.nudge_z;
-            const auto wt =
-                store_world_transposed(XMMatrixTranslation(s_g3.ax + s_g3.nudge_x, s_g3.ay + s_g3.nudge_y, z));
+            const auto wt = g3_world();
             renderer.set_chunk_world_matrix(ch, wt.data());
             renderer.set_chunk_visible(ch, s_g3.visible);
             if (s_g3.opacity < 0.999f) renderer.set_chunk_opacity(ch, s_g3.opacity);
@@ -239,31 +242,44 @@ auto draw_google3d = [&]() {
         if (ImGui::Checkbox(omsi::ui::i18n::tr_lit("Mostrar"), &s_g3.visible)) g3_apply_matrices();
         ImGui::SameLine();
         if (ImGui::SliderFloat(omsi::ui::i18n::tr_lit("Opacidad##g3"), &s_g3.opacity, 0.1f, 1.f, "%.2f")) g3_apply_matrices();
-        if (ImGui::SliderFloat(omsi::ui::i18n::tr_lit("Ajuste de altura"), &s_g3.nudge_z, -30.f, 30.f, "%.1f m"))
+        if (ImGui::SliderFloat(omsi::ui::i18n::tr_lit("Ajuste de altura"), &geo_settings.g3_off_z, -30.f, 30.f, "%.1f m"))
             g3_apply_matrices();
+        if (ImGui::IsItemDeactivatedAfterEdit()) geo_offsets_save();
         if (ImGui::Button(omsi::ui::i18n::tr_lit("Altura a 0"))) {
-            s_g3.nudge_z = 0.f;
+            geo_settings.g3_off_z = 0.f;
             g3_apply_matrices();
+            geo_offsets_save();
         }
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", omsi::ui::i18n::tr_lit("Saca el ajuste manual de altura (vuelve a la altura medida sobre el terreno)."));
         ImGui::SameLine();
         if (ImGui::Button(omsi::ui::i18n::tr_lit("Altura absoluta 0"))) {
             // the mesh's own ground at z = 0 of the map (no matching to the terrain)
-            s_g3.nudge_z = static_cast<float>(-s_g3.offset);
+            geo_settings.g3_off_z = static_cast<float>(-s_g3.offset);
             g3_apply_matrices();
+            geo_offsets_save();
         }
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", omsi::ui::i18n::tr_lit("Pone el 3D de Google a su altura real sobre el nivel del mar (Z = 0 del mapa)."));
         ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("Desfase (mover el 3D para que coincida con la ortofoto):"));
-        bool moved = false;
-        moved |= ImGui::DragFloat(omsi::ui::i18n::tr_lit("Este##g3x"), &s_g3.nudge_x, 0.05f, -60.f, 60.f, "%.2f m");
-        moved |= ImGui::DragFloat(omsi::ui::i18n::tr_lit("Norte##g3y"), &s_g3.nudge_y, 0.05f, -60.f, 60.f, "%.2f m");
+        bool moved = false, done = false;
+        moved |= ImGui::DragFloat(omsi::ui::i18n::tr_lit("Este##g3x"), &geo_settings.g3_off_e, 0.02f, -80.f, 80.f, "%.2f m");
+        done |= ImGui::IsItemDeactivatedAfterEdit();
+        moved |= ImGui::DragFloat(omsi::ui::i18n::tr_lit("Norte##g3y"), &geo_settings.g3_off_n, 0.02f, -80.f, 80.f, "%.2f m");
+        done |= ImGui::IsItemDeactivatedAfterEdit();
+        moved |= ImGui::DragFloat(omsi::ui::i18n::tr_lit("Giro##g3r"), &geo_settings.g3_rot_deg, 0.02f, -20.f, 20.f, "%.2f grados");
+        done |= ImGui::IsItemDeactivatedAfterEdit();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", omsi::ui::i18n::tr_lit("Gira el 3D alrededor del punto pedido (si las calles quedan en angulo con la ortofoto)."));
         if (moved) g3_apply_matrices();
         if (ImGui::Button(omsi::ui::i18n::tr_lit("Desfase a 0"))) {
-            s_g3.nudge_x = s_g3.nudge_y = 0.f;
+            geo_settings.g3_off_e = geo_settings.g3_off_n = geo_settings.g3_rot_deg = 0.f;
             g3_apply_matrices();
+            done = true;
         }
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("(se guarda en el mapa)"));
+        if (done) geo_offsets_save();
         if (ImGui::Button(omsi::ui::i18n::tr_lit("Borrar el 3D de Google"))) g3_clear();
         const std::string s = s_g3.loader.status();
         if (!s.empty()) ImGui::TextDisabled("%s", s.c_str());

@@ -431,6 +431,23 @@
         if (!ray) return false;
         static std::vector<std::size_t> excl;
         exclude_chunks_for_place(oid, sid, excl);
+        // what moves with the grab is no target either (it "snapped onto itself"): the splines re-meshed live by this
+        // drag (a node's two splines, the chain that follows) and what hangs from the moved object
+        for (const auto pid : spline_preview_ids)
+            if (pid != sid)
+                if (auto* g = find_spline_gpu(pid))
+                    for (const auto c : g->chunks) excl.push_back(c);
+        if (oid != 0) {
+            static std::vector<std::int32_t> kids;
+            kids.clear();
+            for (const auto& o : edit_objects)
+                if (o.varparent_id == oid) kids.push_back(o.id);
+            for (const auto& sp : scene_places) {
+                if (!sp.alive) continue;
+                if (sp.parent_id == oid || (!kids.empty() && std::find(kids.begin(), kids.end(), sp.object_id) != kids.end()))
+                    excl.push_back(sp.chunk);
+            }
+        }
         float tri[9]{};
         float t = 0.f;
         if (!renderer.pick_surface_hit_tri(ray->origin.x, ray->origin.y, ray->origin.z, ray->dir.x, ray->dir.y,

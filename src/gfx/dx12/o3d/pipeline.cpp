@@ -54,10 +54,17 @@ bool HelloO3dRenderer::create_pipeline() {
     srv_ranges[1].BaseShaderRegister = 4;
     srv_ranges[1].OffsetInDescriptorsFromTableStart = 2;
 
-    D3D12_DESCRIPTOR_RANGE shadow_srv_range{};
-    shadow_srv_range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-    shadow_srv_range.NumDescriptors = 1;
-    shadow_srv_range.BaseShaderRegister = 3;
+    // t3 shadow map, then t8..t10: the scene images, which sit right after it in the heap (the wet-road
+    // mirror reads last frame's picture; the root signature is at its 64-DWORD limit, so no table of its own)
+    D3D12_DESCRIPTOR_RANGE shadow_srv_ranges[2]{};
+    shadow_srv_ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    shadow_srv_ranges[0].NumDescriptors = 1;
+    shadow_srv_ranges[0].BaseShaderRegister = 3;
+    shadow_srv_ranges[0].OffsetInDescriptorsFromTableStart = 0;
+    shadow_srv_ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    shadow_srv_ranges[1].NumDescriptors = HelloO3dRenderer::kSwapchainBuffers;
+    shadow_srv_ranges[1].BaseShaderRegister = 8;
+    shadow_srv_ranges[1].OffsetInDescriptorsFromTableStart = 1;
 
     D3D12_ROOT_PARAMETER root_params[6]{};
     // Root CBV kept for legacy; WVP for draws comes from instance StructuredBuffer (t2).
@@ -92,8 +99,8 @@ bool HelloO3dRenderer::create_pipeline() {
 
     // gShadowMap Texture2DArray : register(t3)
     root_params[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-    root_params[5].DescriptorTable.NumDescriptorRanges = 1;
-    root_params[5].DescriptorTable.pDescriptorRanges = &shadow_srv_range;
+    root_params[5].DescriptorTable.NumDescriptorRanges = 2;
+    root_params[5].DescriptorTable.pDescriptorRanges = shadow_srv_ranges;
     root_params[5].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 
     D3D12_STATIC_SAMPLER_DESC samplers[4]{};

@@ -1501,6 +1501,7 @@
     bool shot0 = false;
     bool lmb_was = false;
     bool spray_owns_lmb = false; // aerosol armed: LMB belongs to the spray, not to picking
+    bool sv_owns_lmb = false;    // Street View open with the eye on the photo: LMB drags the view around
     double lmb_down_x = 0.0, lmb_down_y = 0.0;
     bool g_was = false;
     bool r_was = false;

@@ -734,6 +734,16 @@ void HelloO3dRenderer::populate_command_list() {
                                                     rtv_descriptor_size_, frame_index_);
     fr.command_list->OMSetRenderTargets(1, &rtv_handle, FALSE, &d.dsv_cpu);
     d.main_rtv_cpu = rtv_handle; // light shafts rebind this RTV with the read-only depth view
+    // wet-road mirror: last frame's finished scene image is read this frame (needs the shadow table bound, it
+    // carries t8..t10); back to render target at the frame's end
+    d.ssr_bound = -1;
+    if (d.rain_wetness > 0.001f && d.csm_ready && d.shadow_cb_gpu && d.ssr_prev >= 0 &&
+        d.ssr_prev != static_cast<int>(frame_index_) && d.scene_color[d.ssr_prev] && use_scene_rt) {
+        d.ssr_bound = d.ssr_prev;
+        const D3D12_RESOURCE_BARRIER sb = dx12_transition_barrier(
+            d.scene_color[d.ssr_bound].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        fr.command_list->ResourceBarrier(1, &sb);
+    }
 
     const float clear_color[] = {d.clear_rgb[0], d.clear_rgb[1], d.clear_rgb[2], 1.f};
     fr.command_list->ClearRenderTargetView(rtv_handle, clear_color, 0, nullptr);
@@ -757,7 +767,8 @@ void HelloO3dRenderer::populate_command_list() {
         const float time_s = std::chrono::duration<float>(std::chrono::steady_clock::now() - s_t0).count();
         float env_globals[49];
         pack_env_globals(env_globals, d.ambient_scale, d.scene_light_count, d.scene_lights, d.sun_dir,
-                         d.sun_color, d.sun_shadow_enable, d.night_blend, d.wind_x, d.wind_y, time_s, d.rain_wetness);
+                         d.sun_color, d.sun_shadow_enable, d.night_blend, d.wind_x, d.wind_y, time_s,
+                         d.rain_wetness + (d.ssr_bound >= 0 ? 10.f * static_cast<float>(d.ssr_bound + 1) : 0.f));
         fr.command_list->SetGraphicsRoot32BitConstants(2, 45, env_globals, 11);
         std::memcpy(env_globals_frame, env_globals, sizeof(env_globals_frame));
         // night/wind/time live in ShadowCB.gEnvExtra (byte 256): root constants are at the 64-DWORD limit.
@@ -2929,6 +2940,13 @@ void HelloO3dRenderer::populate_command_list() {
         }
         d.csm_job.reset();
     }
+    if (d.ssr_bound >= 0) {
+        const D3D12_RESOURCE_BARRIER sb = dx12_transition_barrier(
+            d.scene_color[d.ssr_bound].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        fr.command_list->ResourceBarrier(1, &sb);
+        d.ssr_bound = -1;
+    }
+    d.ssr_prev = use_scene_rt ? static_cast<int>(frame_index_) : -1;
     throw_hr(fr.command_list->Close(), "cmd close");
     const double pop_total =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pop_t0).count();

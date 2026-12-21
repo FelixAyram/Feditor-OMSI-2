@@ -17,6 +17,8 @@ struct StreetViewState {
     bool leveled = false;
     bool set_fly = false;
     bool placed_valid = false; // the eye was put on the panorama last frame (its drift since then = user movement)
+    bool drag = false, drag_moved = false; // left drag on the view = look around (Google's grab-the-photo)
+    float drag_x = 0.f, drag_y = 0.f, drag_sum = 0.f;
     std::string err;
     // coverage (Google's blue lines) over the ground
     app::streetview::CoverageLoader cov_loader;
@@ -57,7 +59,22 @@ auto sv_world = [&](double lat, double lon, float& wx, float& wy) -> bool {
     return true;
 };
 
+// the manual alignment of Street View / Google 3D is the map's: kept with its geo settings (and the panel's copy, so
+// a later save from the Tile tab does not put the old values back)
+auto geo_offsets_save = [&]() {
+    auto& tg = panel.imgui_state().tile_geo;
+    tg.g3_off_e = geo_settings.g3_off_e;
+    tg.g3_off_n = geo_settings.g3_off_n;
+    tg.g3_off_z = geo_settings.g3_off_z;
+    tg.g3_rot_deg = geo_settings.g3_rot_deg;
+    tg.sv_off_e = geo_settings.sv_off_e;
+    tg.sv_off_n = geo_settings.sv_off_n;
+    tg.sv_rot_deg = geo_settings.sv_rot_deg;
+    map::save_editor_geo_settings(cfg.global.root, geo_settings);
+};
+
 auto draw_streetview = [&]() {
+    sv_owns_lmb = false;
     auto& st = panel.imgui_state();
     static bool s_env_open = std::getenv("OMSI_STREETVIEW") != nullptr; // (test: open on start)
     if (s_env_open) {
@@ -80,6 +97,7 @@ auto draw_streetview = [&]() {
     }
     float ex = 0.f, ey = 0.f, ez = 0.f;
     camera.eye_position(ex, ey, ez);
+    sv_owns_lmb = s_sv.lock_camera; // (the left button looks around, it does not pick objects)
     const float fdx = camera.target_x - ex, fdy = camera.target_y - ey, fdz = camera.target_z - ez;
     const float flen = (std::max)(1.e-4f, std::sqrt(fdx * fdx + fdy * fdy + fdz * fdz));
     const double heading = std::fmod(std::atan2(fdx, fdy) * 57.29577951 + 360.0, 360.0);
@@ -91,6 +109,8 @@ auto draw_streetview = [&]() {
         if (s_sv.loader.take(np)) {
             float wx = 0.f, wy = 0.f;
             if (sv_world(np.lat, np.lon, wx, wy)) {
+                wx += geo_settings.sv_off_e;
+                wy += geo_settings.sv_off_n;
                 s_sv.pano = np;
                 s_sv.has_pano = true;
                 s_sv.px = wx;
@@ -129,7 +149,7 @@ auto draw_streetview = [&]() {
     if (s_sv.want_first && !s_sv.loader.busy()) {
         s_sv.want_first = false;
         double lat = 0.0, lon = 0.0;
-        if (sv_geo(ex, ey, lat, lon)) s_sv.loader.request(lat, lon, 50);
+        if (sv_geo(ex - geo_settings.sv_off_e, ey - geo_settings.sv_off_n, lat, lon)) s_sv.loader.request(lat, lon, 50);
         else s_sv.err = "el mapa no tiene coordenadas reales (Tile > geo: lat/lon de referencia)";
     }
 
@@ -149,7 +169,7 @@ auto draw_streetview = [&]() {
         if (pl > 1.5f && !s_sv.loader.busy()) {
             const float nx = s_sv.px + s_sv.push_x / pl * 10.f, ny = s_sv.py + s_sv.push_y / pl * 10.f;
             double lat = 0.0, lon = 0.0;
-            if (sv_geo(nx, ny, lat, lon)) s_sv.loader.request(lat, lon, 12);
+            if (sv_geo(nx - geo_settings.sv_off_e, ny - geo_settings.sv_off_n, lat, lon)) s_sv.loader.request(lat, lon, 12);
             log::info("streetview hop push=(" + std::to_string(s_sv.push_x) + "," + std::to_string(s_sv.push_y) + ")");
             s_sv.push_x = s_sv.push_y = 0.f;
         }
@@ -198,7 +218,7 @@ auto draw_streetview = [&]() {
         for (int j = 0; j <= kV; ++j)
             for (int i = 0; i <= kU; ++i) {
                 const float u = static_cast<float>(i) / kU, v = static_cast<float>(j) / kV;
-                const float hd = static_cast<float>((pn.heading_deg + (u - 0.5) * 360.0) * 0.0174532925);
+                const float hd = static_cast<float>((pn.heading_deg + geo_settings.sv_rot_deg + (u - 0.5) * 360.0) * 0.0174532925);
                 const float pt = (0.5f - v) * 3.14159265f;
                 const float dx = std::sin(hd) * std::cos(pt), dy = std::cos(hd) * std::cos(pt), dz = std::sin(pt);
                 float sx = 0.f, sy = 0.f;
@@ -237,6 +257,37 @@ auto draw_streetview = [&]() {
         }
     }
 
+    // look around like Google Street View: hold the left button on the view and drag the photo (drag right turns the
+    // view left, drag down looks up); a click without a drag still takes an arrow
+    if (s_sv.lock_camera && camera.fly_mode) {
+        const ImGuiIO& io = ImGui::GetIO();
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.WantCaptureMouse) {
+            s_sv.drag = true;
+            s_sv.drag_moved = false;
+            s_sv.drag_sum = 0.f;
+            s_sv.drag_x = io.MousePos.x;
+            s_sv.drag_y = io.MousePos.y;
+        }
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) s_sv.drag = false;
+        if (s_sv.drag) {
+            const float mdx = io.MousePos.x - s_sv.drag_x, mdy = io.MousePos.y - s_sv.drag_y;
+            s_sv.drag_x = io.MousePos.x;
+            s_sv.drag_y = io.MousePos.y;
+            s_sv.drag_sum += std::fabs(mdx) + std::fabs(mdy);
+            if (s_sv.drag_sum > 4.f) s_sv.drag_moved = true;
+            if (mdx != 0.f || mdy != 0.f) {
+                // one pixel = one pixel of the photo: the field of view over the window height
+                const float k = camera.fov_y_rad / (std::max)(1.f, io.DisplaySize.y);
+                float cx0 = 0.f, cy0 = 0.f, cz0 = 0.f;
+                camera.eye_position(cx0, cy0, cz0);
+                const float gx = camera.target_x - cx0, gy = camera.target_y - cy0, gz = camera.target_z - cz0;
+                const float gl = (std::max)(1.e-4f, std::sqrt(gx * gx + gy * gy + gz * gz));
+                const float yaw = std::atan2(gy, gx), pt = std::asin((std::clamp)(gz / gl, -1.f, 1.f));
+                camera.set_fly_look(yaw + mdx * k, (std::clamp)(pt + mdy * k, -1.45f, 1.45f));
+            }
+        }
+    }
+
     // arrows to the neighbouring panoramas, on the ground ahead of the eye like Google's: click one, or Up goes to
     // the one most in front
     if (s_sv.has_pano && !s_sv.pano.links.empty()) {
@@ -250,12 +301,12 @@ auto draw_streetview = [&]() {
         const float gz = s_sv.pz - s_sv.eye_h + 0.15f;
         ImDrawList* dl = ImGui::GetBackgroundDrawList();
         const ImVec2 mouse = ImGui::GetIO().MousePos;
-        const bool click = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::GetIO().WantCaptureMouse;
+        const bool click = ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !s_sv.drag_moved && !ImGui::GetIO().WantCaptureMouse;
         int go = -1, best_front = -1;
         double best_dd = 60.0;
         for (std::size_t li = 0; li < s_sv.pano.links.size(); ++li) {
             const auto& L = s_sv.pano.links[li];
-            const float b = static_cast<float>(L.bearing_deg * 0.0174532925);
+            const float b = static_cast<float>((L.bearing_deg + geo_settings.sv_rot_deg) * 0.0174532925);
             const float fx = std::sin(b), fy = std::cos(b); // forward on the ground
             const float rx = fy, ry = -fx;                  // right
             auto P = [&](float fwd, float side, ImVec2& out) {
@@ -281,7 +332,7 @@ auto draw_streetview = [&]() {
             (void)outline;
             dl->AddPolyline(poly, 6, IM_COL32(20, 20, 20, 200), ImDrawFlags_None, 2.f);
             if (hov && click) go = static_cast<int>(li);
-            double dd = std::fabs(L.bearing_deg - heading);
+            double dd = std::fabs(std::fmod(L.bearing_deg + geo_settings.sv_rot_deg + 720.0, 360.0) - heading);
             if (dd > 180.0) dd = 360.0 - dd;
             if (dd < best_dd) {
                 best_dd = dd;
@@ -309,7 +360,7 @@ auto draw_streetview = [&]() {
     constexpr int kCovG = 24; // grid cells per side
     if (s_sv.show_cov) {
         double lat = 0.0, lon = 0.0;
-        if (sv_geo(ex, ey, lat, lon)) {
+        if (sv_geo(ex - geo_settings.sv_off_e, ey - geo_settings.sv_off_n, lat, lon)) {
             double tx = 0, ty = 0;
             app::streetview::tile_from_latlon(lat, lon, s_sv.cov.z, tx, ty);
             const bool inside = s_sv.has_cov && static_cast<int>(std::floor(tx)) == s_sv.cov.x0 + 1 &&
@@ -328,6 +379,8 @@ auto draw_streetview = [&]() {
                                                       nc.y0 + nc.n * static_cast<double>(j) / kCovG, nc.z, la, lo);
                     float wx = 0.f, wy = 0.f;
                     sv_world(la, lo, wx, wy);
+                    wx += geo_settings.sv_off_e;
+                    wy += geo_settings.sv_off_n;
                     float gz = ez - 2.f;
                     if (camera.sample_ground_xy)
                         if (const auto g = camera.sample_ground_xy(wx, wy)) gz = *g;
@@ -407,7 +460,7 @@ auto draw_streetview = [&]() {
             ImGui::SetNextItemWidth(130.f);
             ImGui::SliderFloat("##sv_op", &s_sv.opacity, 0.f, 1.f, "Foto %.2f");
             ImGui::SameLine();
-            ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("Clic der. + arrastrar: mirar  |  flechas / clic en flecha: avanzar  |  <- ->: girar"));
+            ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("Arrastrar: mirar  |  clic en flecha / Arriba: avanzar  |  <- ->: girar"));
             if (out) st.streetview_open = false;
         }
         ImGui::End();
@@ -427,14 +480,39 @@ auto draw_streetview = [&]() {
         ImGui::Checkbox(omsi::ui::i18n::tr_lit("Lineas azules (donde hay Street View)"), &s_sv.show_cov);
         ImGui::SliderFloat(omsi::ui::i18n::tr_lit("Opacidad lineas"), &s_sv.cov_opacity, 0.f, 1.f, "%.2f");
         ImGui::SliderFloat(omsi::ui::i18n::tr_lit("Altura del ojo"), &s_sv.eye_h, 1.f, 4.f, "%.1f m");
+        ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Corregir posicion (se guarda en el mapa)"));
+        bool svd = false, svm = false;
+        svm |= ImGui::DragFloat(omsi::ui::i18n::tr_lit("Este##sve"), &geo_settings.sv_off_e, 0.02f, -80.f, 80.f, "%.2f m");
+        svd |= ImGui::IsItemDeactivatedAfterEdit();
+        svm |= ImGui::DragFloat(omsi::ui::i18n::tr_lit("Norte##svn"), &geo_settings.sv_off_n, 0.02f, -80.f, 80.f, "%.2f m");
+        svd |= ImGui::IsItemDeactivatedAfterEdit();
+        ImGui::DragFloat(omsi::ui::i18n::tr_lit("Giro de la foto##svr"), &geo_settings.sv_rot_deg, 0.05f, -180.f, 180.f, "%.1f grados");
+        svd |= ImGui::IsItemDeactivatedAfterEdit();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", omsi::ui::i18n::tr_lit("Si las calles de la foto no caen sobre las del mapa: Este / Norte mueven el punto "
+                                                           "de la foto, Giro la rota. Cada mapa guarda su ajuste."));
+        if (ImGui::Button(omsi::ui::i18n::tr_lit("Ajuste a 0##sv0"))) {
+            geo_settings.sv_off_e = geo_settings.sv_off_n = geo_settings.sv_rot_deg = 0.f;
+            svm = svd = true;
+        }
+        if (svm && s_sv.has_pano) { // (the eye moves with the photo's spot now, not at the next hop)
+            float wx = 0.f, wy = 0.f;
+            if (sv_world(s_sv.pano.lat, s_sv.pano.lon, wx, wy)) {
+                s_sv.px = wx + geo_settings.sv_off_e;
+                s_sv.py = wy + geo_settings.sv_off_n;
+                s_sv.placed_valid = false;
+                s_sv.has_cov = false;
+            }
+        }
+        if (svd) geo_offsets_save();
         if (ImGui::Button(omsi::ui::i18n::tr_lit("Buscar aca"))) {
             double lat = 0.0, lon = 0.0;
-            if (sv_geo(ex, ey, lat, lon)) s_sv.loader.request(lat, lon, 50);
+            if (sv_geo(ex - geo_settings.sv_off_e, ey - geo_settings.sv_off_n, lat, lon)) s_sv.loader.request(lat, lon, 50);
         }
         ImGui::SameLine();
         if (ImGui::Button(omsi::ui::i18n::tr_lit("Abrir en Google Maps"))) {
             double lat = 0.0, lon = 0.0;
-            if (sv_geo(ex, ey, lat, lon)) app::streetview::open_in_browser(lat, lon, heading, pitch);
+            if (sv_geo(ex - geo_settings.sv_off_e, ey - geo_settings.sv_off_n, lat, lon)) app::streetview::open_in_browser(lat, lon, heading, pitch);
         }
         const std::string s = s_sv.loader.busy() || s_sv.err.empty() ? s_sv.loader.status() : s_sv.err;
         if (!s.empty()) ImGui::TextDisabled("%s", s.c_str());

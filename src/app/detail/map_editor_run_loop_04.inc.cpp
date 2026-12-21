@@ -5781,8 +5781,20 @@
                                                   static_cast<int>(s_all_lights.size()), sky.ambient_scale);
                     }
                     // Intensity tracks solar elevation so hour/sun angle changes shading.
+                    // rain weather (openOMSI-like): the light goes grey and soft, the air thick - eased in over ~15 s
+                    static float s_rain_k = 0.f;
+                    {
+                        static double s_rain_t = glfwGetTime();
+                        const double nr = glfwGetTime();
+                        const float dtr = static_cast<float>((std::min)(0.5, (std::max)(0.0, nr - s_rain_t)));
+                        s_rain_t = nr;
+                        const auto& wpr = omsi::sky::weather_preset(st.weather_id);
+                        const float goal = wpr.precip == 1 ? (std::clamp)(0.4f + 0.6f * wpr.precip_intensity, 0.f, 1.f) : 0.f;
+                        s_rain_k = goal > s_rain_k ? (std::min)(goal, s_rain_k + dtr / 15.f) : (std::max)(goal, s_rain_k - dtr / 30.f);
+                    }
+                    const float rain_k = s_rain_k;
                     const float elev = (std::max)(0.f, sky.elevation_deg);
-                    const float sun_str =
+                    const float sun_str = (1.f - 0.6f * rain_k) *
                         (std::min)(0.95f, elev / 18.f) * (std::max)(0.05f, 1.f - sky.night_blend * 0.92f);
                     float cam_x = 0.f, cam_y = 0.f, cam_z = 20.f;
                     camera.eye_position(cam_x, cam_y, cam_z);
@@ -5880,7 +5892,7 @@
                                                   ? st.shadow_distance_m
                                                   : (editor_visual_radius_m > 0.f ? editor_visual_radius_m : 300.f);
                         renderer.set_csm_far_distance(csm_far);
-                        renderer.set_fog_scale(st.fog_enabled ? 1.f : 0.f);
+                        renderer.set_fog_scale(st.fog_enabled ? 1.f + 2.5f * rain_k : 0.f); // (rain: denser air)
                     }
                     renderer.set_clear_color(sky.sky_r, sky.sky_g, sky.sky_b);
                     // OpenOMSI-style gradient dome: zenith from sky RGB, warmer/brighter horizon + sun disk.
@@ -5892,9 +5904,20 @@
                     const float hor_r = (std::min)(1.f, sky.sky_r * 1.15f + 0.35f * dusk + 0.08f * night);
                     const float hor_g = (std::min)(1.f, sky.sky_g * 1.05f + 0.18f * dusk + 0.06f * night);
                     const float hor_b = (std::min)(1.f, sky.sky_b * 0.95f + 0.05f * dusk + 0.12f * night);
+                    // rain: zenith and horizon go to a darker grey (the cloud deck)
+                    auto rain_grey = [&](float r, float g, float b, float* o) {
+                        const float l = 0.3f * r + 0.59f * g + 0.11f * b;
+                        const float m = 0.7f * rain_k, dk = 1.f - 0.25f * rain_k;
+                        o[0] = (r + (l - r) * m) * dk;
+                        o[1] = (g + (l - g) * m) * dk;
+                        o[2] = (b + (l - b) * m) * dk;
+                    };
+                    float zen_rg[3], hor_rg[3];
+                    rain_grey(zen_r, zen_g, zen_b, zen_rg);
+                    rain_grey(hor_r, hor_g, hor_b, hor_rg);
                     const float sun_i =
                         (std::max)(0.05f, sun_str * (1.f - night * 0.85f) + dusk * 0.55f);
-                    renderer.set_sky_visuals(zen_r, zen_g, zen_b, hor_r, hor_g, hor_b, sky.sun_x, sky.sun_y,
+                    renderer.set_sky_visuals(zen_rg[0], zen_rg[1], zen_rg[2], hor_rg[0], hor_rg[1], hor_rg[2], sky.sun_x, sky.sun_y,
                                              sky.sun_z, 1.f, 0.92f + 0.08f * dusk, 0.65f + 0.2f * dusk, sun_i,
                                              true);
                     {
@@ -5931,12 +5954,14 @@
                         env.cloud_wind_speed = wp.wind_mps;
                         const float lit = (std::max)(0.f, (std::min)(1.f, (sky.elevation_deg + 6.f) / 16.f));
                         env.cloud_brightness = (0.2f + 0.8f * lit) * (wp.precip != 0 ? 0.75f : 1.f);
-                        env.fog_rgb[0] = hor_r;
-                        env.fog_rgb[1] = hor_g;
-                        env.fog_rgb[2] = hor_b;
+                        env.fog_rgb[0] = hor_rg[0];
+                        env.fog_rgb[1] = hor_rg[1];
+                        env.fog_rgb[2] = hor_rg[2];
                         const float fog_k = panel.imgui_state().fog_enabled ? 1.f : 0.f; // (Vista > Niebla)
                         env.fog_density = fog_k * 3.f / (std::max)(1.f, wp.fog_range_m);
                         env.haze = fog_k * (std::min)(0.6f, 150.f / (std::max)(1.f, wp.fog_range_m));
+                        env.fog_density *= 1.f + 1.5f * rain_k;
+                        env.haze = (std::min)(0.75f, env.haze + fog_k * 0.25f * rain_k);
                         env.precip_type = wp.precip;
                         env.precip_intensity = wp.precip_intensity;
                         bus_weather_type = static_cast<float>(wp.precip);
@@ -6008,6 +6033,20 @@
                         }
                     }
                 }
+                // the drag's deferred preview remeshes (chain tail) catch up within this frame's budget, then reset
+                if (!preview_remesh_deferred.empty()) {
+                    const std::vector<std::int32_t> ids(preview_remesh_deferred.begin(), preview_remesh_deferred.end());
+                    for (const auto id : ids) {
+                        if (preview_remesh_n >= 2 && preview_remesh_ms > 5.0) break;
+                        map::SplineInst* sp = nullptr;
+                        for (auto& x : edit_splines)
+                            if (x.id == id) { sp = &x; break; }
+                        if (sp) (void)remesh_spline_one(*sp, true, false);
+                        else preview_remesh_deferred.erase(id);
+                    }
+                }
+                preview_remesh_ms = 0.0;
+                preview_remesh_n = 0;
                 renderer.render();
             } catch (const std::exception& ex) {
                 log::error(std::string("renderer.render: ") + ex.what());
@@ -6159,6 +6198,10 @@
     renderer.shutdown();
     glfwDestroyWindow(window);
     glfwTerminate();
+    if (spike_prof) {
+        spike_prof->stop = true;
+        Sleep(10);
+    }
     log::info("editor exit ok frames=" + std::to_string(frames) + (switch_map ? " switch_map" : ""));
     if (cfg.test_spline_creator || !cfg.spline_creator_test_ok) return cfg.spline_creator_test_ok ? 0 : 102;
     return switch_map ? 100 : 0;

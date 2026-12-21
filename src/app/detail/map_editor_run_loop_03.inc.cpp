@@ -1727,6 +1727,132 @@
                 }
             }
         }
+        // OMSI_BENCH_TOUR=<m/s>: the camera flies over EVERY tile of the map, row by row (serpentine), with the
+        // user's own settings (tile ring, radius, vsync); each slow frame is logged (SPIKE, with the tile) and, with
+        // OMSI_SPIKE_PROF, the main thread's stacks of that frame are written out. OMSI_BENCH_TOUR_SECS caps it.
+        {
+            static const double tour_speed = [] {
+                const char* e = std::getenv("OMSI_BENCH_TOUR");
+                return (e && *e) ? std::atof(e) : 0.0;
+            }();
+            static const double spike_ms = [] {
+                const char* e = std::getenv("OMSI_SPIKE_MS");
+                return (e && *e) ? std::atof(e) : 25.0;
+            }();
+            static double tr_last = -1.0;
+            const double now_t = glfwGetTime();
+            const double fr_ms = tr_last > 0.0 ? (now_t - tr_last) * 1000.0 : 0.0;
+            if (spike_prof && fr_ms > spike_ms && tr_last > 0.0) {
+                spike_dump(tr_last, now_t);
+                log::info("SPIKE ms=" + std::to_string(static_cast<int>(fr_ms)) + " tile=(" + std::to_string(tile_gx) +
+                          "," + std::to_string(tile_gy) + ") busy=" + (stream_busy() ? "1" : "0"));
+            }
+            tr_last = now_t;
+            if (tour_speed > 0.0 && !cfg.global.tiles.empty()) {
+                static std::vector<std::pair<double, double>> wps; // world xy of every tile centre
+                static double tr_t0 = -1.0, tr_prev = 0.0, tr_win_t = 0.0, tr_dist = 0.0;
+                static std::size_t tr_seg = 0;
+                static int tr_wait = 0;
+                static std::vector<float> tr_all, tr_win;
+                static const double tr_cap = [] {
+                    const char* e = std::getenv("OMSI_BENCH_TOUR_SECS");
+                    return (e && *e) ? std::atof(e) : 1e9;
+                }();
+                auto stats = [&](std::vector<float> v, const char* tag) {
+                    if (v.empty()) return;
+                    double sum = 0.0;
+                    int n33 = 0, n50 = 0, n100 = 0;
+                    for (const float x : v) {
+                        sum += x;
+                        n33 += x > 33.f;
+                        n50 += x > 50.f;
+                        n100 += x > 100.f;
+                    }
+                    std::sort(v.begin(), v.end(), std::greater<float>());
+                    const std::size_t n1 = (std::max)(std::size_t{1}, v.size() / 100);
+                    double s1 = 0.0;
+                    for (std::size_t i = 0; i < n1; ++i) s1 += v[i];
+                    char line[480];
+                    std::snprintf(line, sizeof(line),
+                                  "BENCHTOUR %s t=%.0fs frames=%zu avg_fps=%.1f low1=%.1f worst_ms=%.1f over33=%d over50=%d "
+                                  "over100=%d tile=(%d,%d) seg=%zu/%zu cam=(%.0f,%.0f) wp=(%.0f,%.0f) loaded=%zu",
+                                  tag, now_t - tr_t0, v.size(), 1000.0 * static_cast<double>(v.size()) / sum,
+                                  1000.0 / (s1 / static_cast<double>(n1)), static_cast<double>(v.front()), n33, n50, n100,
+                                  static_cast<int>(tile_gx), static_cast<int>(tile_gy), tr_seg, wps.size(),
+                                  camera.target_x, camera.target_y, tr_seg < wps.size() ? wps[tr_seg].first : 0.0,
+                                  tr_seg < wps.size() ? wps[tr_seg].second : 0.0, world.tiles().size());
+                    log::info(line);
+                };
+                if (tr_t0 < 0.0) {
+                    if (!stream_busy() && ++tr_wait > 120) {
+                        std::vector<std::pair<int, int>> g;
+                        for (const auto& t : cfg.global.tiles) g.emplace_back(t.grid_y, t.grid_x);
+                        std::sort(g.begin(), g.end());
+                        g.erase(std::unique(g.begin(), g.end()), g.end());
+                        // serpentine: even rows left to right, odd rows back
+                        std::vector<std::pair<int, int>> order;
+                        for (std::size_t i = 0; i < g.size();) {
+                            std::size_t j = i;
+                            while (j < g.size() && g[j].first == g[i].first) ++j;
+                            if (((g[i].first % 2) + 2) % 2) std::reverse(g.begin() + static_cast<std::ptrdiff_t>(i),
+                                                                         g.begin() + static_cast<std::ptrdiff_t>(j));
+                            order.insert(order.end(), g.begin() + static_cast<std::ptrdiff_t>(i),
+                                         g.begin() + static_cast<std::ptrdiff_t>(j));
+                            i = j;
+                        }
+                        // (the whole map's layout, as the streaming finds tiles by: the loaded one knows only the 9x9 and
+                        //  put the rest ~16 km off, where nothing ever streamed in)
+                        const auto layout = map::build_map_tile_layout(cfg.global);
+                        for (const auto& [gy, gx] : order) {
+                            const auto o = map::tile_origin_xy(layout, gx, gy);
+                            const float s = map::tile_size_meters_at_grid(cfg.global, layout, gx, gy);
+                            wps.emplace_back(o.first + s * 0.5 - tile_ox, o.second + s * 0.5 - tile_oy);
+                        }
+                        tr_t0 = tr_prev = tr_win_t = now_t;
+                        log::info("BENCHTOUR start tiles=" + std::to_string(wps.size()) + " speed=" +
+                                  std::to_string(static_cast<int>(tour_speed)));
+                    }
+                } else {
+                    const float ms = static_cast<float>((now_t - tr_prev) * 1000.0);
+                    tr_prev = now_t;
+                    tr_all.push_back(ms);
+                    tr_win.push_back(ms);
+                    tr_dist += tour_speed * (std::min)(0.1, static_cast<double>(ms) / 1000.0);
+                    // walk the polyline by distance
+                    double wx = wps.front().first, wy = wps.front().second;
+                    while (tr_seg + 1 < wps.size()) {
+                        const double ax = wps[tr_seg].first, ay = wps[tr_seg].second;
+                        const double bx = wps[tr_seg + 1].first, by = wps[tr_seg + 1].second;
+                        const double len = std::hypot(bx - ax, by - ay);
+                        if (tr_dist <= len) {
+                            const double u = len > 0.0 ? tr_dist / len : 1.0;
+                            wx = ax + (bx - ax) * u;
+                            wy = ay + (by - ay) * u;
+                            break;
+                        }
+                        tr_dist -= len;
+                        ++tr_seg;
+                        wx = bx;
+                        wy = by;
+                    }
+                    camera.target_x = static_cast<float>(wx - tile_ox);
+                    camera.target_y = static_cast<float>(wy - tile_oy);
+                    if (const auto z = sample_terrain_editor_xy_opt(camera.target_x, camera.target_y)) {
+                        camera.target_z = *z;
+                        camera.ground_z = *z;
+                    }
+                    if (now_t - tr_win_t >= 5.0) {
+                        stats(tr_win, "win");
+                        tr_win.clear();
+                        tr_win_t = now_t;
+                    }
+                    if (tr_seg + 1 >= wps.size() || now_t - tr_t0 >= tr_cap) {
+                        stats(tr_all, "TOTAL");
+                        glfwSetWindowShouldClose(window, GLFW_TRUE);
+                    }
+                }
+            }
+        }
         if ((panel.random_tile_stress_enabled() || stream_stress_left > 0) && !stream_busy() &&
             edit_mode == EditMode::None && !cfg.global.tiles.empty()) {
             if (--random_hop_cd <= 0) {
@@ -1822,7 +1948,32 @@
             camera.ground_z = camera.target_z;
             if (edit_mode == EditMode::GrabHeight) {
                 const float my_v = (coop_walk_active && coop_walk_edit) ? -walk.pitch * 400.f : my;
-                const float dz = (grab_height_my0 - my_v) * 0.025f;
+                float dz = (grab_height_my0 - my_v) * 0.025f;
+                // Snap (Ctrl+Alt) in G+Z too: the height of the vertex / edge / face under the mouse (G+Z ignored it)
+                if (panel.imgui_state().grab_snap && (GetAsyncKeyState(VK_CONTROL) & 0x8000) &&
+                    (GetAsyncKeyState(VK_MENU) & 0x8000) && !shift_s_move.active) {
+                    const bool node_h = node_height_mode && grab_spline_id != 0;
+                    const std::int32_t h_oid =
+                        (!node_h && selected_object >= 0 && static_cast<std::size_t>(selected_object) < edit_objects.size())
+                            ? edit_objects[static_cast<std::size_t>(selected_object)].id
+                            : 0;
+                    const std::int32_t h_sid =
+                        node_h ? grab_spline_id
+                               : ((selected_spline >= 0 && static_cast<std::size_t>(selected_spline) < edit_splines.size())
+                                      ? edit_splines[static_cast<std::size_t>(selected_spline)].id
+                                      : 0);
+                    if ((h_oid != 0 || h_sid != 0) && grab_snap_update(mx, my, fw, fh, h_oid, h_sid)) {
+                        if (!node_h) {
+                            dz = grab_snap.tz - grab_start_z;
+                        } else if (spline_grab_target == 4) { // (the node's height before this drag)
+                            dz = grab_snap.tz - node_grab_snap_primary.position.z;
+                        } else if (spline_grab_target == 3) {
+                            dz = grab_snap.tz - spline::evaluate_spline(node_grab_snap_primary, node_grab_snap_primary.length).z;
+                        }
+                    }
+                } else {
+                    grab_snap.hit = false;
+                }
                 if (node_height_mode && grab_spline_id != 0) {
                     auto* sp = find_spline_by_id(grab_spline_id);
                     if (sp) {
@@ -3043,7 +3194,7 @@
 
         // LMB short-click: place (grab/rotate) or pick (MMB orbits; coords → framebuffer for HiDPI).
         {
-            const bool lmb = !over_ui && !bus_drive_active && !spray_owns_lmb && !bng_ter_owns_lmb && !bus_ed_owns_lmb &&
+            const bool lmb = !over_ui && !bus_drive_active && !spray_owns_lmb && !sv_owns_lmb && !bng_ter_owns_lmb && !bus_ed_owns_lmb &&
                              !(camera.fly_mode && (GetAsyncKeyState(VK_MENU) & 0x8000) != 0 && edit_mode != EditMode::Mesh) &&
                              glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
             float mx = 0.f, my = 0.f, fw = 1.f, fh = 1.f;

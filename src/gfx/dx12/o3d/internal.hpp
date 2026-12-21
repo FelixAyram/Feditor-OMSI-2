@@ -520,6 +520,7 @@ Texture2D gDetailMap : register(t5);
 Texture2D gDetailNormal : register(t6);
 Texture2D gOpacityMap : register(t7); // BeamNG opacityMap (mask in alpha and/or luminance)
 Texture2DArray gShadowMap : register(t3);
+Texture2D gScenePrev[3] : register(t8); // last frame's finished picture (wet-road mirror)
 SamplerState gSampler : register(s0);
 SamplerState gSamplerPoint : register(s1);
 SamplerState gSamplerClamp : register(s2);
@@ -558,6 +559,15 @@ struct InstanceData {
 };
 StructuredBuffer<InstanceData> gInstance : register(t2);
 // Interleaved gradient noise (Jimenez) — breaks fog / tonemap banding at distance.
+float WetNoise(float2 p) {
+    const float2 i = floor(p), f = frac(p);
+    const float2 u = f * f * (3.0 - 2.0 * f);
+    const float a = frac(sin(dot(i, float2(127.1, 311.7))) * 43758.5453);
+    const float b = frac(sin(dot(i + float2(1, 0), float2(127.1, 311.7))) * 43758.5453);
+    const float c = frac(sin(dot(i + float2(0, 1), float2(127.1, 311.7))) * 43758.5453);
+    const float d = frac(sin(dot(i + float2(1, 1), float2(127.1, 311.7))) * 43758.5453);
+    return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+}
 float IgnNoise(float2 p) {
     return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
 }
@@ -922,9 +932,13 @@ R"(
 R"(
     // Rain (Graficos > Calle mojada): road textures (wet_ok, flag bit 2^19) get dark and glossy on their flat
     // parts - the sky by Fresnel, the sun and the street lamps as streaks - openOMSI-like. gSunPad = wetness.
-    if (gSunPad > 0.001 && gMaterialMode < 0.5 && ((((int)(gOpacityMapOn + 0.5)) >> 19) & 1) != 0) {
+    const float wetIdx = floor(gSunPad / 10.0);
+    const float wetv = gSunPad - wetIdx * 10.0;
+    float ssrW = 0.0, ssrD = 0.0;
+    float3 ssrR = float3(0.0, 0.0, 1.0);
+    if (wetv > 0.001 && gMaterialMode < 0.5 && ((((int)(gOpacityMapOn + 0.5)) >> 19) & 1) != 0) {
         const float3 Nw = normalize(Ngeom);
-        const float wgt = gSunPad * saturate((Nw.z - 0.55) / 0.35);
+        const float wgt = wetv * saturate((Nw.z - 0.55) / 0.35);
         if (wgt > 0.001) {
             const float3 ev = normalize(pin.worldPos - gCamPos.xyz);
             const float3 rw = reflect(ev, float3(0.0, 0.0, 1.0));
@@ -943,6 +957,16 @@ R"(
                 const float at = saturate(1.0 - dl / (rg * 2.5));
                 spec += gLightColorInt[li].rgb * gLightColorInt[li].w * pow(saturate(dot(rw, tl / max(dl, 1e-3))), 40.0) * at * 1.5;
             }
+            // puddles: world-space noise patches that fill as the rain goes on - darker and a near-perfect mirror
+            const float pn = WetNoise(pin.worldPos.xy * 0.16) * 0.65 + WetNoise(pin.worldPos.xy * 0.63) * 0.35;
+            const float pud = smoothstep(0.50, 0.60, pn) * saturate(wetv * 1.6 - 0.45);
+            lit *= 1.0 - 0.25 * pud * wgt;
+            // rain ripples: the mirror direction shivers a little (less in the puddles' still middle)
+            const float2 rp = pin.worldPos.xy * 2.3;
+            const float2 rip = float2(WetNoise(rp + gTime * 1.7), WetNoise(rp.yx - gTime * 1.3)) - 0.5;
+            ssrR = normalize(rw + float3(rip * (0.05 - 0.03 * pud), 0.0));
+            ssrD = clamp(length(pin.worldPos - gCamPos.xyz), 6.0, 140.0);
+            ssrW = wgt * lerp(0.10 + 0.75 * fres, 0.55 + 0.40 * fw, pud);
             lit = lit * (1.0 - 0.45 * wgt) + spec * wgt;
         }
     }
@@ -992,6 +1016,37 @@ R"(
     // (after the tone map: OMSI's D3D9 shows an emissive lens at exactly its texture's colour, day and night;
     //  through AgX a red lens came out a dull brown-red, as if switched off)
     lit = max(lit, emis_floor);
+    if (ssrW > 0.001 && wetIdx > 0.5) {
+        float tw, th;
+        gScenePrev[0].GetDimensions(tw, th);
+        const float rsc = floor(gShadowBias.w) / 1000.0;   // render scale (the scene fills rsc of the image)
+        const float tanH = frac(gShadowBias.w) * 10.0;     // tan(fov_y / 2)
+        const float asp = tw / max(th, 1.0);
+        const float3 F = normalize(gCamForward.xyz);
+        const float3 Rt = normalize(cross(F, float3(0.0, 0.0, 1.0)));
+        const float3 Up = cross(Rt, F);
+        const float3 Q = pin.worldPos + ssrR * ssrD - gCamPos.xyz;
+        const float3 P = pin.worldPos - gCamPos.xyz;
+        const float zq = dot(Q, F), zp = max(dot(P, F), 0.05);
+        if (zq > 0.5 && rsc > 0.05 && tanH > 0.01) {
+            float2 uv = float2(0.5 + 0.5 * dot(Q, Rt) / (zq * tanH * asp), 0.5 - 0.5 * dot(Q, Up) / (zq * tanH));
+            // the handedness check: this pixel's own projection must land where the pixel is
+            const float2 uvp = float2(0.5 + 0.5 * dot(P, Rt) / (zp * tanH * asp), 0.5 - 0.5 * dot(P, Up) / (zp * tanH));
+            const float2 uvs = pin.pos.xy / (float2(tw, th) * rsc);
+            if (abs(uvp.x - uvs.x) > abs((1.0 - uvp.x) - uvs.x)) uv.x = 1.0 - uv.x;
+            if (abs(uvp.y - uvs.y) > abs((1.0 - uvp.y) - uvs.y)) uv.y = 1.0 - uv.y;
+            const float edge = saturate(min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) * 10.0);
+            if (edge > 0.0) {
+                const int si = (int)(wetIdx + 0.5) - 1;
+                const float2 tuv = uv * rsc;
+                float3 rc;
+                if (si == 0) rc = gScenePrev[0].SampleLevel(gSamplerClamp, tuv, 0).rgb;
+                else if (si == 1) rc = gScenePrev[1].SampleLevel(gSamplerClamp, tuv, 0).rgb;
+                else rc = gScenePrev[2].SampleLevel(gSamplerClamp, tuv, 0).rgb;
+                lit = lerp(lit, rc * 0.92, saturate(ssrW * edge));
+            }
+        }
+    }
     // [matl_alpha] 2: blend with the texture's alpha (OMSI glass, rain overlays). gOpacity carries the
     // editor ghost opacity times [alphascale].
     const float cov = gAlphaMode > 1.5 ? saturate(albedo.a) : 1.0;
@@ -1037,6 +1092,7 @@ Texture2D gDetailMap : register(t5);
 Texture2D gDetailNormal : register(t6);
 Texture2D gOpacityMap : register(t7); // BeamNG opacityMap (mask in alpha and/or luminance)
 Texture2DArray gShadowMap : register(t3);
+Texture2D gScenePrev[3] : register(t8); // last frame's finished picture (wet-road mirror)
 SamplerState gSampler : register(s0);
 SamplerState gSamplerPoint : register(s1);
 SamplerState gSamplerClamp : register(s2);
@@ -1075,6 +1131,15 @@ struct InstanceData {
 };
 StructuredBuffer<InstanceData> gInstance : register(t2);
 // Interleaved gradient noise (Jimenez) — breaks fog / tonemap banding at distance.
+float WetNoise(float2 p) {
+    const float2 i = floor(p), f = frac(p);
+    const float2 u = f * f * (3.0 - 2.0 * f);
+    const float a = frac(sin(dot(i, float2(127.1, 311.7))) * 43758.5453);
+    const float b = frac(sin(dot(i + float2(1, 0), float2(127.1, 311.7))) * 43758.5453);
+    const float c = frac(sin(dot(i + float2(0, 1), float2(127.1, 311.7))) * 43758.5453);
+    const float d = frac(sin(dot(i + float2(1, 1), float2(127.1, 311.7))) * 43758.5453);
+    return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+}
 float IgnNoise(float2 p) {
     return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
 }
@@ -1377,9 +1442,13 @@ float4 ps_main(VSOut pin) : SV_TARGET {
 R"(
     // Rain (Graficos > Calle mojada): road textures (wet_ok, flag bit 2^19) get dark and glossy on their flat
     // parts - the sky by Fresnel, the sun and the street lamps as streaks - openOMSI-like. gSunPad = wetness.
-    if (gSunPad > 0.001 && gMaterialMode < 0.5 && ((((int)(gOpacityMapOn + 0.5)) >> 19) & 1) != 0) {
+    const float wetIdx = floor(gSunPad / 10.0);
+    const float wetv = gSunPad - wetIdx * 10.0;
+    float ssrW = 0.0, ssrD = 0.0;
+    float3 ssrR = float3(0.0, 0.0, 1.0);
+    if (wetv > 0.001 && gMaterialMode < 0.5 && ((((int)(gOpacityMapOn + 0.5)) >> 19) & 1) != 0) {
         const float3 Nw = normalize(Ngeom);
-        const float wgt = gSunPad * saturate((Nw.z - 0.55) / 0.35);
+        const float wgt = wetv * saturate((Nw.z - 0.55) / 0.35);
         if (wgt > 0.001) {
             const float3 ev = normalize(pin.worldPos - gCamPos.xyz);
             const float3 rw = reflect(ev, float3(0.0, 0.0, 1.0));
@@ -1398,6 +1467,16 @@ R"(
                 const float at = saturate(1.0 - dl / (rg * 2.5));
                 spec += gLightColorInt[li].rgb * gLightColorInt[li].w * pow(saturate(dot(rw, tl / max(dl, 1e-3))), 40.0) * at * 1.5;
             }
+            // puddles: world-space noise patches that fill as the rain goes on - darker and a near-perfect mirror
+            const float pn = WetNoise(pin.worldPos.xy * 0.16) * 0.65 + WetNoise(pin.worldPos.xy * 0.63) * 0.35;
+            const float pud = smoothstep(0.50, 0.60, pn) * saturate(wetv * 1.6 - 0.45);
+            lit *= 1.0 - 0.25 * pud * wgt;
+            // rain ripples: the mirror direction shivers a little (less in the puddles' still middle)
+            const float2 rp = pin.worldPos.xy * 2.3;
+            const float2 rip = float2(WetNoise(rp + gTime * 1.7), WetNoise(rp.yx - gTime * 1.3)) - 0.5;
+            ssrR = normalize(rw + float3(rip * (0.05 - 0.03 * pud), 0.0));
+            ssrD = clamp(length(pin.worldPos - gCamPos.xyz), 6.0, 140.0);
+            ssrW = wgt * lerp(0.10 + 0.75 * fres, 0.55 + 0.40 * fw, pud);
             lit = lit * (1.0 - 0.45 * wgt) + spec * wgt;
         }
     }
@@ -1446,6 +1525,37 @@ R"(
     // (after the tone map: OMSI's D3D9 shows an emissive lens at exactly its texture's colour, day and night;
     //  through AgX a red lens came out a dull brown-red, as if switched off)
     lit = max(lit, emis_floor);
+    if (ssrW > 0.001 && wetIdx > 0.5) {
+        float tw, th;
+        gScenePrev[0].GetDimensions(tw, th);
+        const float rsc = floor(gShadowBias.w) / 1000.0;   // render scale (the scene fills rsc of the image)
+        const float tanH = frac(gShadowBias.w) * 10.0;     // tan(fov_y / 2)
+        const float asp = tw / max(th, 1.0);
+        const float3 F = normalize(gCamForward.xyz);
+        const float3 Rt = normalize(cross(F, float3(0.0, 0.0, 1.0)));
+        const float3 Up = cross(Rt, F);
+        const float3 Q = pin.worldPos + ssrR * ssrD - gCamPos.xyz;
+        const float3 P = pin.worldPos - gCamPos.xyz;
+        const float zq = dot(Q, F), zp = max(dot(P, F), 0.05);
+        if (zq > 0.5 && rsc > 0.05 && tanH > 0.01) {
+            float2 uv = float2(0.5 + 0.5 * dot(Q, Rt) / (zq * tanH * asp), 0.5 - 0.5 * dot(Q, Up) / (zq * tanH));
+            // the handedness check: this pixel's own projection must land where the pixel is
+            const float2 uvp = float2(0.5 + 0.5 * dot(P, Rt) / (zp * tanH * asp), 0.5 - 0.5 * dot(P, Up) / (zp * tanH));
+            const float2 uvs = pin.pos.xy / (float2(tw, th) * rsc);
+            if (abs(uvp.x - uvs.x) > abs((1.0 - uvp.x) - uvs.x)) uv.x = 1.0 - uv.x;
+            if (abs(uvp.y - uvs.y) > abs((1.0 - uvp.y) - uvs.y)) uv.y = 1.0 - uv.y;
+            const float edge = saturate(min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) * 10.0);
+            if (edge > 0.0) {
+                const int si = (int)(wetIdx + 0.5) - 1;
+                const float2 tuv = uv * rsc;
+                float3 rc;
+                if (si == 0) rc = gScenePrev[0].SampleLevel(gSamplerClamp, tuv, 0).rgb;
+                else if (si == 1) rc = gScenePrev[1].SampleLevel(gSamplerClamp, tuv, 0).rgb;
+                else rc = gScenePrev[2].SampleLevel(gSamplerClamp, tuv, 0).rgb;
+                lit = lerp(lit, rc * 0.92, saturate(ssrW * edge));
+            }
+        }
+    }
     float cov = 1.0;
     if (gAlphaMode > 1.5) cov = saturate(albedo.a);
     if (veg) cov = saturate(albedo.a); // vegetation: alpha-to-coverage edges (MSAA)
@@ -1851,6 +1961,8 @@ struct HelloO3dRenderer::Impl {
     static constexpr UINT kShadowCbFrameBytes = 65536;
     float fog_scale = 1.f; // scene fog (Vista > Niebla), written to the shadow CB's gCamForward.w
     float rain_wetness = 0.f; // 0..1: wet-road sheen on the wet_ok batches (EnvCB gSunPad); 0 = off
+    int ssr_prev = -1;      // scene image of the last frame drawn into scene_color (-1 = none usable)
+    int ssr_bound = -1;     // this frame: the image the wet-road mirror reads (PIXEL_SHADER_RESOURCE till the end)
     static constexpr std::uint32_t kFramesInFlight = HelloO3dRenderer::kFrameCount;
     std::uint8_t* shadow_cb_base_cpu = nullptr;
     D3D12_GPU_VIRTUAL_ADDRESS shadow_cb_base_gpu = 0;

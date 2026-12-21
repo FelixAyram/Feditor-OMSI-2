@@ -21,6 +21,45 @@
             }
         }).detach();
     }
+    // OMSI_SPIKE_PROF=<file>: the same sampler, but kept in a 1 s ring; the main loop writes out only the samples
+    // of frames slower than OMSI_SPIKE_MS (default 25 ms) - what the main thread did during each stutter
+    struct SpikeProf {
+        std::mutex mu;
+        enum { kN = 1024 };
+        double t[kN]{};
+        char st[kN][1200]{};
+        int head = 0;
+        std::FILE* f = nullptr;
+        std::atomic<bool> stop{false}; // (set on exit: a sampler suspending the exiting main thread hung the close)
+    };
+    std::shared_ptr<SpikeProf> spike_prof;
+    if (const char* sp = std::getenv("OMSI_SPIKE_PROF"); sp && *sp) {
+        spike_prof = std::make_shared<SpikeProf>();
+        spike_prof->f = std::fopen(sp, "wb");
+        std::thread([th = omsi::crash_report::open_current_thread(), p = spike_prof] {
+            timeBeginPeriod(1);
+            char buf[1200];
+            while (!p->stop.load()) {
+                Sleep(1);
+                omsi::crash_report::sample_thread_stack(th, buf, sizeof(buf));
+                const double now = glfwGetTime();
+                std::lock_guard<std::mutex> lk(p->mu);
+                p->t[p->head] = now;
+                std::memcpy(p->st[p->head], buf, sizeof(buf));
+                p->head = (p->head + 1) % SpikeProf::kN;
+            }
+        }).detach();
+    }
+    auto spike_dump = [&](double t0, double t1) {
+        if (!spike_prof || !spike_prof->f) return;
+        std::lock_guard<std::mutex> lk(spike_prof->mu);
+        for (int i = 0; i < SpikeProf::kN; ++i)
+            if (spike_prof->t[i] >= t0 && spike_prof->t[i] <= t1 && spike_prof->st[i][0]) {
+                std::fputs(spike_prof->st[i], spike_prof->f);
+                std::fputc('\n', spike_prof->f);
+            }
+        std::fflush(spike_prof->f);
+    };
     // VIEW-ONLY: no workspace, no mutations (place/move/delete/save/undo/autofill/trim/creator…).
     // Selection, camera, rails, catalog, "Ver en .map" (read) remain enabled.
     const bool view_only = cfg.view_only;

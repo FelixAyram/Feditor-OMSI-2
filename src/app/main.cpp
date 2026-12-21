@@ -57,6 +57,7 @@
 #include "omsi/editor_map_workspace.hpp"
 #include <fstream>
 #include "omsi/map_merge.hpp"
+#include "omsi/map_create.hpp"
 #include "omsi/map_restore_points.hpp"
 #include "omsi/fs_cow.hpp"
 
@@ -803,6 +804,14 @@ int main(int argc, char** argv) {
                 sel.global_cfg = *last_map;
                 sel.entrypoint_index = game_opts.last_entrypoint_index;
                 sel.confirmed = true;
+                // no map is loaded before one is picked: OMSI's own empty template (one blank tile, view-only, never
+                // remembered as the last map) stands behind the explorer until a map is chosen there
+                if (const auto tmpl = omsi::map::omsi_new_map_template(omsi_root) / "global.cfg";
+                    std::getenv("FEDITOR_START_LAST_MAP") == nullptr && std::filesystem::exists(tmpl)) {
+                    sel.global_cfg = tmpl;
+                    sel.entrypoint_index = 0;
+                    sel.view_only = true;
+                }
                 selection = sel;
                 save_game_pref("omsi");
                 omsi::ui::map_hub::set_context(omsi_root, {});
@@ -956,7 +965,10 @@ int main(int argc, char** argv) {
             std::filesystem::path session_map = map_cfg;
             if (current_ws && !current_ws->actual_dir.empty())
                 session_map = omsi::map::workspace_live_map_dir(*current_ws) / "global.cfg";
-            omsi::options::save_editor_session(omsi_root, session_map, entry_index);
+            std::error_code tec;
+            const bool is_template = std::filesystem::equivalent(
+                session_map.parent_path(), omsi::map::omsi_new_map_template(omsi_root), tec);
+            if (!is_template) omsi::options::save_editor_session(omsi_root, session_map, entry_index);
         }
 
         omsi::map::EntryPoint origin_spawn{};

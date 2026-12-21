@@ -400,6 +400,16 @@ static EditorGeoSettings load_editor_geo_settings_raw(const std::filesystem::pat
             }
         }
     }
+    if (doc->contains("[feditor_offsets]") && !cfg::cfg_section(*doc, "[feditor_offsets]").empty()) {
+        const auto& v = cfg::cfg_section(*doc, "[feditor_offsets]")[0];
+        float* dst[7] = {&s.g3_off_e, &s.g3_off_n, &s.g3_off_z, &s.g3_rot_deg, &s.sv_off_e, &s.sv_off_n, &s.sv_rot_deg};
+        for (std::size_t i = 0; i < 7 && i < v.size(); ++i) {
+            try {
+                *dst[i] = std::stof(v[i]);
+            } catch (...) {
+            }
+        }
+    }
     return s;
 }
 
@@ -647,8 +657,11 @@ bool write_editor_geo_cfg(const std::filesystem::path& map_root, const EditorGeo
     std::filesystem::create_directories(map_root, ec);
     const auto path = map_root / ".omsi_f4_editor.cfg";
     omsi::fsutil::break_link(path); // copy-on-write workspace: never write through a link
-    std::ofstream out(path, std::ios::trunc);
+    std::ofstream out(path, std::ios::trunc | std::ios::binary); // (binary: "\r\n" was written as "\r\r\n")
     if (!out) return false;
+    // (full precision: with the stream's default 6 digits ref lat 52.534581 was saved as 52.5346 - the map,
+    //  its aerial and the Google 3D / Street View came back up to ~5 m off after every reload)
+    out.precision(12);
     out << "[geo]\r\n";
     out << static_cast<int>(geo.satellite_provider) << "\r\n";
     out << static_cast<int>(geo.elevation_provider) << "\r\n";
@@ -668,6 +681,9 @@ bool write_editor_geo_cfg(const std::filesystem::path& map_root, const EditorGeo
     out << "\r\n[aerial]\r\n";
     out << (geo.tile_aerial_visible ? "1" : "0") << "\r\n";
     out << geo.aerial_resolution_pos << "\r\n";
+    out << "\r\n[feditor_offsets]\r\n";
+    out << geo.g3_off_e << "\r\n" << geo.g3_off_n << "\r\n" << geo.g3_off_z << "\r\n" << geo.g3_rot_deg << "\r\n";
+    out << geo.sv_off_e << "\r\n" << geo.sv_off_n << "\r\n" << geo.sv_rot_deg << "\r\n";
     return static_cast<bool>(out);
 }
 

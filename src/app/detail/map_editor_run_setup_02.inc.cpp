@@ -1976,8 +1976,15 @@
     std::unordered_set<std::int32_t> spline_pending_place;
     bool spline_place_committing = false;
     double spline_last_preview_t = 0.0; // last wireframe preview (auto place waits until edits go quiet)
+    // live drag (G / R / RR / nodes): the synchronous preview remeshes get ~5 ms a frame (at least 2 of them);
+    // the rest of a long chain catches up on the next frames instead of freezing the mouse (each is a full
+    // mesh build + upload on the main thread - a wide 6-lane .sli chain cost 20-100 ms a frame)
+    double preview_remesh_ms = 0.0;
+    int preview_remesh_n = 0;
+    std::unordered_set<std::int32_t> preview_remesh_deferred;
     auto remesh_spline_one = [&](map::SplineInst& s, bool preview_only, bool stream_upload) -> bool {
         // Interactive full remesh: CPU off main thread. Preview + stream stay sync.
+        if (!preview_only) preview_remesh_deferred.erase(s.id);
         if (!preview_only && !stream_upload) {
             if (!spline_place_committing && spline_preview_ids.count(s.id)) {
                 spline_pending_place.insert(s.id);
@@ -1992,6 +1999,20 @@
             spline_preview_ids.insert(s.id);
             spline_last_preview_t = glfwGetTime();
         }
+        if (preview_only && !stream_upload && preview_remesh_n >= 2 && preview_remesh_ms > 5.0) {
+            preview_remesh_deferred.insert(s.id);
+            return true;
+        }
+        preview_remesh_deferred.erase(s.id);
+        const auto prm_t0 = std::chrono::steady_clock::now();
+        struct PrmAcc {
+            double& ms; int& n; bool on; std::chrono::steady_clock::time_point t0;
+            ~PrmAcc() {
+                if (!on) return;
+                ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                ++n;
+            }
+        } prm_acc{preview_remesh_ms, preview_remesh_n, preview_only && !stream_upload, prm_t0};
         if (stream_upload) {
             spline_preview_ids.erase(s.id);
             spline_pending_place.erase(s.id);
