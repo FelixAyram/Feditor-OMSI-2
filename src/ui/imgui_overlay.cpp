@@ -20,6 +20,9 @@
 #include <cstdlib>
 #include <string>
 #include <fstream>
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include <memory>
 #include <vector>
 #include <imgui_impl_dx12.h>
@@ -41,6 +44,39 @@ void pin_imgui_ini_next_to_exe() {
     static std::string s_ini_path;
     s_ini_path = (omsi::options::editor_ui_prefs_path().parent_path() / "imgui.ini").string();
     ImGui::GetIO().IniFilename = s_ini_path.c_str();
+}
+
+// imgui.ini is written off the UI thread: ImGui wrote it from NewFrame 5 s after any window or table changed
+// size, and with the side panel changing as the camera crossed tiles that was a file open + flush on the frame
+// (35 % of the tile-crossing spikes). ImGui still reads it from disk once; after that we own the writes.
+std::string g_ini_disk;
+std::atomic<bool> g_ini_busy{false};
+void ini_write_now(const std::string& path, const std::string& data) {
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    if (f) f.write(data.data(), static_cast<std::streamsize>(data.size()));
+}
+void ini_after_new_frame() {
+    ImGuiIO& io = ImGui::GetIO();
+    if (io.IniFilename && GImGui && GImGui->SettingsLoaded) {
+        g_ini_disk = io.IniFilename;
+        io.IniFilename = nullptr;
+    }
+    if (!io.WantSaveIniSettings || g_ini_disk.empty() || g_ini_busy.load()) return;
+    std::size_t n = 0;
+    const char* d = ImGui::SaveIniSettingsToMemory(&n);
+    io.WantSaveIniSettings = false;
+    g_ini_busy = true;
+    std::thread([path = g_ini_disk, data = std::string(d, n)] {
+        ini_write_now(path, data);
+        g_ini_busy = false;
+    }).detach();
+}
+void ini_flush_on_shutdown() {
+    if (g_ini_disk.empty() || !ImGui::GetCurrentContext()) return;
+    for (int i = 0; i < 200 && g_ini_busy.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    std::size_t n = 0;
+    const char* d = ImGui::SaveIniSettingsToMemory(&n);
+    ini_write_now(g_ini_disk, std::string(d, n));
 }
 
 using Microsoft::WRL::ComPtr;
@@ -744,6 +780,7 @@ bool ImGuiOverlay::initialize_win32(HWND__* hwnd, gfx::dx12::HelloO3dRenderer& r
 
 void ImGuiOverlay::shutdown() {
     if (!active_) return;
+    ini_flush_on_shutdown();
     if (state_->gl_backend) ImGui_ImplOpenGL3_Shutdown();
     else ImGui_ImplDX12_Shutdown();
     if (state_->glfw_backend) ImGui_ImplGlfw_Shutdown();
@@ -763,6 +800,7 @@ void ImGuiOverlay::begin_frame() {
     if (state_->win32_backend) ImGui_ImplWin32_NewFrame();
     ui_auto_frame();
     ImGui::NewFrame();
+    ini_after_new_frame();
 }
 
 void ImGuiOverlay::end_frame_and_build() {

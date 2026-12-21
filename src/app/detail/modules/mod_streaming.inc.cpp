@@ -1945,6 +1945,11 @@
                 while (stream_shift_i < stream_remove_grids.size() &&
                        std::chrono::steady_clock::now() < budget_end) {
                     const auto g = stream_remove_grids[stream_shift_i++];
+                    // Only edited tiles are written. (Every unloaded tile was re-serialized into the edit copy: a
+                    // tile never touched then differed from the map by its bytes, so leaving the map asked to
+                    // "save changes" after just flying around - and a Yes rewrote untouched tiles of the map. An
+                    // edited tile is not unloaded anyway: see the dirty checks in the diff.)
+                    if (!dirty_tile_keys.count(tile_dirty_key(g.first, g.second))) continue;
                     for (auto& tile : world.tiles_mut()) {
                         if (tile.grid_x != g.first || tile.grid_y != g.second) continue;
                         sync_tile_lists_only(tile);

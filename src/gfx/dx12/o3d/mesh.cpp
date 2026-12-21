@@ -32,6 +32,9 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <condition_variable>
+#include <deque>
+#include <thread>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -279,6 +282,63 @@ void upload_vb_ib(ID3D12Device* device, ID3D12GraphicsCommandList* cmd, Slot& sl
     chunk.index_buffer_view.SizeInBytes = isize;
     chunk.index_buffer_view.Format = DXGI_FORMAT_R32_UINT;
     chunk.gl_mesh = omsi::gfx::gl::mirror::make_mesh(vdata, vsize, idata, isize);
+}
+// Tile crossings: every new texture of the tile coming in was opened, sniffed and read on the UI thread in the
+// frame its mesh arrived (21 % of the spikes). Spend at most ~4 ms of each frame on that; the rest go white for a
+// few frames, into late_textures, and one reader thread pulls their files into the OS cache meanwhile, so the
+// load from pump_late_textures does no real disk work.
+struct TexBudget {
+    std::chrono::steady_clock::time_point win{};
+    double spent_ms = 0.0;
+};
+TexBudget& tex_budget() {
+    static TexBudget b;
+    return b;
+}
+bool tex_budget_left() {
+    auto& b = tex_budget();
+    const auto now = std::chrono::steady_clock::now();
+    if (now - b.win > std::chrono::milliseconds(12)) {
+        b.win = now;
+        b.spent_ms = 0.0;
+    }
+    return b.spent_ms < 4.0;
+}
+void tex_budget_spend(const std::chrono::steady_clock::time_point t0) {
+    tex_budget().spent_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+void tex_prefetch(const std::filesystem::path& p) {
+    static std::mutex mu;
+    static std::condition_variable cv;
+    static std::deque<std::filesystem::path> q;
+    static bool started = false;
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        if (q.size() > 4096) return;
+        q.push_back(p);
+        if (!started) {
+            started = true;
+            std::thread([] {
+                SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                std::vector<char> buf(1 << 20);
+                for (;;) {
+                    std::filesystem::path cur;
+                    {
+                        std::unique_lock<std::mutex> lk2(mu);
+                        cv.wait(lk2, [] { return !q.empty(); });
+                        cur = std::move(q.front());
+                        q.pop_front();
+                    }
+                    if (is_virtual_path(cur)) continue;
+                    (void)texture_detail::sniff_texture_format(cur);
+                    std::ifstream f(cur, std::ios::binary);
+                    while (f && f.read(buf.data(), static_cast<std::streamsize>(buf.size()))) {
+                    }
+                }
+            }).detach();
+        }
+    }
+    cv.notify_one();
 }
 } // namespace
 
@@ -797,7 +857,9 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
     const D3D12_CPU_DESCRIPTOR_HANDLE white_srv_cpu =
         offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount);
 
+    bool last_deferred = false; // (load_into_slot left it for pump_late_textures: over this frame's budget)
     auto load_into_slot = [&](std::uint32_t slot, const std::filesystem::path& path) -> bool {
+        last_deferred = false;
         const std::string key = path.string();
         const D3D12_CPU_DESCRIPTOR_HANDLE dst_cpu = offset_cpu_handle(
             d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + slot);
@@ -813,8 +875,15 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         }
 
         if (!needs_tex_upload) return false;
+        if (!tex_budget_left() && !is_virtual_path(path)) {
+            tex_prefetch(path);
+            last_deferred = true;
+            return false;
+        }
         try {
+            const auto tex_t0 = std::chrono::steady_clock::now();
             const auto tex = load_texture_file(d.device.Get(), d.upload_command_list.Get(), dst_cpu, dst_gpu, path);
+            tex_budget_spend(tex_t0);
             if (!tex.valid) return false;
             d.texture_by_slot[slot] = tex.resource;
             if (tex.upload_staging) d.texture_upload_scratch.push_back(tex.upload_staging);
@@ -877,7 +946,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
                     offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
                                       kCbvDescriptorCount + base_slot),
                     white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-                if (!needs_tex_upload) {
+                if (!needs_tex_upload || last_deferred) {
                     // (every texture upload list was in flight: not unreadable, just not now - it went white
                     //  for good; it is loaded into this slot by pump_late_textures)
                     d.late_textures.push_back({base_slot, *pending.texture_path});
@@ -904,7 +973,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         auto load_or_defer = [&](std::uint32_t slot, const std::filesystem::path& path) -> bool {
             if (load_into_slot(slot, path)) return true;
             white_into(slot);
-            if (!needs_tex_upload) {
+            if (!needs_tex_upload || last_deferred) {
                 d.late_textures.push_back({slot, path});
                 return true;
             }
@@ -1073,9 +1142,11 @@ int HelloO3dRenderer::pump_late_textures(int max_n) {
     if (!try_reset_upload_allocator()) return 0;
     if (!d.upload_command_list || !d.upload_allocator) return 0;
     if (FAILED(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr))) return 0;
+    const auto pump_t0 = std::chrono::steady_clock::now();
     int done = 0, uploaded = 0;
     std::size_t i = 0;
     for (; i < d.late_textures.size() && done < max_n; ++i) {
+        if (done > 0 && std::chrono::steady_clock::now() - pump_t0 > std::chrono::milliseconds(3)) break;
         const auto& lt = d.late_textures[i];
         ++done;
         const std::string key = lt.path.string();
@@ -1282,7 +1353,10 @@ void HelloO3dRenderer::bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch&
                 d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + slot);
             const D3D12_GPU_DESCRIPTOR_HANDLE dst_gpu = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, slot);
             try {
-                if (!try_reset_upload_allocator()) {
+                const bool over_budget = !tex_budget_left() && !is_virtual_path(texture_path);
+                if (over_budget) tex_prefetch(texture_path);
+                const auto tex_t0 = std::chrono::steady_clock::now();
+                if (over_budget || !try_reset_upload_allocator()) {
                     // every texture upload list in flight: white in its own slot for now, the texture goes into
                     // that slot a few frames later (pump_late_textures) - it stayed white until "Recargar"
                     omsi_gl_copy_descriptors(d.device, 1, dst_cpu, white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -1300,6 +1374,7 @@ void HelloO3dRenderer::bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch&
                     throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "proc tex cmd reset");
                     const auto tex =
                         load_texture_file(d.device.Get(), d.upload_command_list.Get(), dst_cpu, dst_gpu, texture_path);
+                    tex_budget_spend(tex_t0);
                     if (tex.valid) {
                         d.texture_by_slot[slot] = tex.resource;
                         if (tex.upload_staging) d.texture_upload_scratch.push_back(tex.upload_staging);

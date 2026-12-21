@@ -680,6 +680,22 @@ void fire_apply_object(EditorSidePanel& panel, bool arm_undo = true) {
     fire(panel, ev);
 }
 
+// New catalog thumbnails (built from .sli / .sco + their textures) were made all at once on the frame a list
+// changed - with the tile panel following the camera that was 11 % of the tile-crossing spikes. At least one a
+// frame, more only while the frame has spent under 3 ms on them; the rest wait a frame or two.
+bool thumb_budget_ok() {
+    static int fr = -1;
+    static std::chrono::steady_clock::time_point t0{};
+    static int n = 0;
+    const auto now = std::chrono::steady_clock::now();
+    if (ImGui::GetFrameCount() != fr) {
+        fr = ImGui::GetFrameCount();
+        t0 = now;
+        n = 0;
+    }
+    return ++n == 1 || now - t0 < std::chrono::milliseconds(3);
+}
+
 void draw_sli_topdown_preview(const std::filesystem::path& sli, float length, float radius, bool missing,
                              const std::filesystem::path& omsi_root, bool paint = true) {
     constexpr int kPx = 56;
@@ -742,6 +758,7 @@ void draw_sli_topdown_preview(const std::filesystem::path& sli, float length, fl
         return &ins->second;
     };
     if (g_thumb_pix.find(key) == g_thumb_pix.end()) {
+        if (!thumb_budget_ok()) return;
         std::vector<ImU32> px;
         if (load_thumb_tga(sli, kPx, px)) {
             g_thumb_pix.emplace(key, std::move(px));
@@ -986,6 +1003,7 @@ void fill_sco_thumb_view(const std::filesystem::path& sco_path, const std::files
     constexpr int kPx = 56;
     const std::string key = "sco5|" + omsi::path_text(sco_path) + "|" + std::to_string(view);
     if (g_thumb_pix.find(key) != g_thumb_pix.end()) return;
+    if (!thumb_budget_ok()) return;
     std::vector<ImU32> px;
     px.assign(static_cast<std::size_t>(kPx * kPx), IM_COL32(22, 24, 28, 255));
     std::vector<float> zbuf(static_cast<std::size_t>(kPx * kPx), -1.e9f);

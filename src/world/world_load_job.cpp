@@ -19,6 +19,8 @@
 #include <memory>
 #include <mutex>
 #include <atomic>
+#include <chrono>
+#include <unordered_map>
 #include <cmath>
 #include <cstdlib>
 #include <execution>
@@ -45,7 +47,10 @@ std::shared_ptr<const map::MapTileLayout> cached_tile_layout(const map::GlobalMa
     static std::int32_t anchor_gx = 0;
     static std::int32_t anchor_gy = 0;
     std::lock_guard<std::mutex> lk(mu);
-    if (!layout || owner != &global || tiles != global.tiles.size() || root != global.root ||
+    // (not keyed by the GlobalMap's address: the stream worker and the UI hold separate copies of the same map,
+    //  and alternating callers rebuilt the whole 369-tile layout on almost every call - 4 % of the tile-crossing spikes)
+    (void)owner;
+    if (!layout || tiles != global.tiles.size() || root != global.root ||
         anchor_set != global.wc_anchor_set || anchor_gx != global.wc_anchor_gx ||
         anchor_gy != global.wc_anchor_gy) {
         layout = std::make_shared<const map::MapTileLayout>(map::build_map_tile_layout(global));
@@ -70,7 +75,28 @@ std::optional<map::MapTileRef> find_tile(const map::GlobalMap& global, const std
         if (tile_ref.grid_x == gx && tile_ref.grid_y == gy) return tile_ref;
     }
     const auto path = global.root / ("tile_" + std::to_string(gx) + "_" + std::to_string(gy) + ".map");
-    if (omsi::vfs::exists(path)) return map::MapTileRef{gx, gy, path};
+    // Neighbours past the map edge were asked of the disk on every frame while moving (8 % of the spikes).
+    // Remembered for 3 s, so a tile created by the editor still shows up almost at once.
+    static std::mutex ex_mu;
+    static std::unordered_map<std::wstring, std::pair<bool, std::chrono::steady_clock::time_point>> ex_cache;
+    const auto now = std::chrono::steady_clock::now();
+    bool exists_now = false;
+    {
+        std::lock_guard<std::mutex> lk(ex_mu);
+        const auto it = ex_cache.find(path.native());
+        if (it != ex_cache.end() && now - it->second.second < std::chrono::seconds(3)) {
+            exists_now = it->second.first;
+            if (!exists_now) return std::nullopt;
+            return map::MapTileRef{gx, gy, path};
+        }
+    }
+    exists_now = omsi::vfs::exists(path);
+    {
+        std::lock_guard<std::mutex> lk(ex_mu);
+        if (ex_cache.size() > 20000) ex_cache.clear();
+        ex_cache[path.native()] = {exists_now, now};
+    }
+    if (exists_now) return map::MapTileRef{gx, gy, path};
     return std::nullopt;
 }
 

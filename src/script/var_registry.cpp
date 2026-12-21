@@ -9,6 +9,11 @@
 #include <filesystem>
 #include <sstream>
 #include <unordered_set>
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
+#include <vector>
 
 namespace omsi::script {
 namespace {
@@ -34,15 +39,45 @@ std::string VarRegistry::upper_key(std::string_view name) {
 }
 
 bool VarRegistry::append_varlist_file(const std::filesystem::path& path, bool is_string) {
-    std::ifstream in(path);
-    if (!in) {
+    // The lines of each varlist file, read once and kept for 60 s: every scripted object of a tile coming in
+    // merged the same bus lists again, opening and reading them on the UI thread (17 % of the tile-crossing
+    // spikes). (60 s so an edited varlist is still picked up.)
+    struct Cached {
+        std::shared_ptr<const std::vector<std::string>> lines;
+        std::chrono::steady_clock::time_point t;
+    };
+    static std::mutex cache_mu;
+    static std::unordered_map<std::wstring, Cached> cache;
+    std::shared_ptr<const std::vector<std::string>> lines;
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard<std::mutex> lk(cache_mu);
+        if (const auto it = cache.find(path.native()); it != cache.end() && now - it->second.t < std::chrono::seconds(60))
+            lines = it->second.lines;
+    }
+    if (!lines) {
+        std::ifstream in(path);
+        if (!in) {
+            std::lock_guard<std::mutex> lk(cache_mu);
+            cache.erase(path.native());
+        }
+        if (in) {
+            auto v = std::make_shared<std::vector<std::string>>();
+            std::string l;
+            while (std::getline(in, l)) v->push_back(std::move(l));
+            lines = v;
+            std::lock_guard<std::mutex> lk(cache_mu);
+            if (cache.size() > 4096) cache.clear();
+            cache[path.native()] = {lines, now};
+        }
+    }
+    if (!lines) {
         omsi::log::error("OMSI varlist: could not open '" + omsi::path_utf8(path) + "'");
         return false;
     }
 
-    std::string line;
     int added = 0;
-    while (std::getline(in, line)) {
+    for (const std::string& line : *lines) {
         const auto name = trim(line);
         if (name.empty() || is_comment_line(name)) continue;
 

@@ -5467,7 +5467,7 @@
                         renderer.begin_season_texture_rebind();
                     }
                     (void)renderer.pump_season_texture_rebinds(3);
-                    (void)renderer.pump_late_textures(4);
+                    (void)renderer.pump_late_textures(16); // (3 ms cap inside)
                     // Night map fade (OMSI night blend) + vegetation wind. Wind direction/strength live in the
                     // shared omsi::wind state; the weather id picks the default strength (m/s).
                     {

@@ -1754,6 +1754,7 @@
                 static std::vector<std::pair<double, double>> wps; // world xy of every tile centre
                 static double tr_t0 = -1.0, tr_prev = 0.0, tr_win_t = 0.0, tr_dist = 0.0;
                 static std::size_t tr_seg = 0;
+                static int tr_hits[3] = {0, 0, 0};
                 static int tr_wait = 0;
                 static std::vector<float> tr_all, tr_win;
                 static const double tr_cap = [] {
@@ -1784,6 +1785,9 @@
                                   camera.target_x, camera.target_y, tr_seg < wps.size() ? wps[tr_seg].first : 0.0,
                                   tr_seg < wps.size() ? wps[tr_seg].second : 0.0, world.tiles().size());
                     log::info(line);
+                    const auto ft = world::find_existing_tile_at_world(cfg.global, camera.target_x + tile_ox, camera.target_y + tile_oy);
+                    log::info(std::string("BENCHTOUR dbg find=") + (ft ? std::to_string(ft->grid_x) + "," + std::to_string(ft->grid_y) : "none") +
+                              " busy=" + (stream_busy() ? "1" : "0"));
                 };
                 if (tr_t0 < 0.0) {
                     if (!stream_busy() && ++tr_wait > 120) {
@@ -1805,11 +1809,31 @@
                         // (the whole map's layout, as the streaming finds tiles by: the loaded one knows only the 9x9 and
                         //  put the rest ~16 km off, where nothing ever streamed in)
                         const auto layout = map::build_map_tile_layout(cfg.global);
+                        {
+                            const auto a = map::tile_origin_xy(layout, tile_gx, tile_gy);
+                            const auto b = map::tile_origin_xy(world.tile_layout(), tile_gx, tile_gy);
+                            log::info("BENCHTOUR frame full=(" + std::to_string(a.first) + "," + std::to_string(a.second) +
+                                      ") loaded=(" + std::to_string(b.first) + "," + std::to_string(b.second) + ")");
+                        }
                         for (const auto& [gy, gx] : order) {
                             const auto o = map::tile_origin_xy(layout, gx, gy);
                             const float s = map::tile_size_meters_at_grid(cfg.global, layout, gx, gy);
-                            wps.emplace_back(o.first + s * 0.5 - tile_ox, o.second + s * 0.5 - tile_oy);
+                            // the streaming's own lookup decides: the first guess it maps back to this very tile
+                            const double cand[3][2] = {{o.first + s * 0.5 - tile_ox, o.second + s * 0.5 - tile_oy},
+                                                       {(gx - tile_gx + 0.5) * s, (gy - tile_gy + 0.5) * s},
+                                                       {(gx - tile_gx + 0.5) * s, (tile_gy - gy + 0.5) * s}};
+                            for (int k = 0; k < 3; ++k) {
+                                const auto ft = world::find_existing_tile_at_world(
+                                    cfg.global, static_cast<float>(cand[k][0]) + tile_ox, static_cast<float>(cand[k][1]) + tile_oy);
+                                if (ft && ft->grid_x == gx && ft->grid_y == gy) {
+                                    wps.emplace_back(cand[k][0], cand[k][1]);
+                                    ++tr_hits[k];
+                                    break;
+                                }
+                            }
                         }
+                        log::info("BENCHTOUR wp_found full=" + std::to_string(tr_hits[0]) + " rel=" + std::to_string(tr_hits[1]) +
+                                  " rel_flip=" + std::to_string(tr_hits[2]) + " of " + std::to_string(order.size()));
                         tr_t0 = tr_prev = tr_win_t = now_t;
                         log::info("BENCHTOUR start tiles=" + std::to_string(wps.size()) + " speed=" +
                                   std::to_string(static_cast<int>(tour_speed)));
