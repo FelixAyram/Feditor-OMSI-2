@@ -267,7 +267,6 @@ void EditorSidePanel::imgui_merge_pending(const EditorSidePanelState& ev) {
     if (ev.sl_mode >= 0) pending_.sl_mode = ev.sl_mode;
     merge_flag(pending_.tt_train_reversed, ev.tt_train_reversed);
 
-    if (ev.options_tile_radius >= 0) pending_.options_tile_radius = ev.options_tile_radius;
     if (ev.attach_point >= 0) pending_.attach_point = ev.attach_point;
     if (ev.parent_id != 0) pending_.parent_id = ev.parent_id;
     if (ev.ground_layer_sel >= 0) pending_.ground_layer_sel = ev.ground_layer_sel;

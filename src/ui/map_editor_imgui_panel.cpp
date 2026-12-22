@@ -1,3 +1,4 @@
+#include "ui/win32_dark.hpp"
 #include "omsi/logger.hpp"
 #include <chrono>
 #include <condition_variable>
@@ -15,6 +16,7 @@
 #include "omsi/x_mesh.hpp"
 #include "omsi/options.hpp"
 #include "omsi/spline_types.hpp"
+#include "ui/asset_search.hpp"
 #include "ui/editor_shortcuts.hpp"
 #include "ui/i18n.hpp"
 #include "ui/imgui_overlay.hpp"
@@ -303,17 +305,49 @@ const char* kTrafficRules[] = {"Velocidad max",     "No adelantar", "No programa
                                "Autobuses/taxis"};
 constexpr int kTrafficRuleCount = static_cast<int>(sizeof(kTrafficRules) / sizeof(kTrafficRules[0]));
 
+// (asked for every item: no strings are made)
 bool item_matches_filter(const char* filter, const EditorListItem& it) {
     if (!filter || filter[0] == '\0') return true;
-    std::string hay = it.label + " " + omsi::path_text(it.path);
-    std::string needle(filter);
-    const auto lower = [](std::string& s) {
-        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    };
-    lower(hay);
-    lower(needle);
-    return hay.find(needle) != std::string::npos;
+    static std::string s_src, s_n;
+    static std::wstring s_w;
+    if (s_src != filter) {
+        s_src = s_n = filter;
+        for (char& c : s_n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        s_w = omsi::utf8_to_wide(s_n);
+        for (wchar_t& c : s_w)
+            if (c == L'/') c = L'\\';
+    }
+    const auto low = [](auto c) { return c >= 'A' && c <= 'Z' ? static_cast<decltype(c)>(c + 32) : c; };
+    const auto& l = it.label;
+    if (std::search(l.begin(), l.end(), s_n.begin(), s_n.end(), [&](char a, char b) { return low(a) == b; }) != l.end()) return true;
+    const auto& p = it.path.native();
+    return std::search(p.begin(), p.end(), s_w.begin(), s_w.end(),
+                       [&](wchar_t a, wchar_t b) { return (a == L'/' ? L'\\' : low(a)) == b; }) != p.end();
 }
+
+// The items a filter leaves, kept until the list or the filter changes (looked at again twice a second: an item
+// can be renamed in place).
+struct FilteredList {
+    std::string filter;
+    const EditorListItem* data = nullptr;
+    std::size_t size = 0;
+    double at = -1.0;
+    unsigned rev = 0;
+    std::vector<int> visible;
+    bool update(const char* f, const std::vector<EditorListItem>& items) {
+        const double now = ImGui::GetTime();
+        if (at >= 0.0 && data == items.data() && size == items.size() && filter == f && now - at < 0.5) return false;
+        filter = f;
+        data = items.data();
+        size = items.size();
+        at = now;
+        ++rev;
+        visible.clear();
+        for (std::size_t i = 0; i < items.size(); ++i)
+            if (item_matches_filter(f, items[i])) visible.push_back(static_cast<int>(i));
+        return true;
+    }
+};
 
 void fire(EditorSidePanel& panel, EditorSidePanelState ev) { panel.imgui_merge_pending(ev); }
 
@@ -2102,23 +2136,28 @@ void draw_catalog_list(EditorSidePanel& panel, const std::vector<EditorListItem>
         }
     }
     const int cur_sel = spline_tool ? panel.catalog_spline_sel() : panel.catalog_object_sel();
-    std::vector<int> visible;
-    visible.reserve(items.size());
-    for (int i = 0; i < static_cast<int>(items.size()); ++i) {
-        if (item_matches_filter(st.catalog_filter, items[static_cast<std::size_t>(i)])) visible.push_back(i);
-    }
+    static FilteredList s_filtered[2];
+    auto& filtered = s_filtered[spline_tool ? 1 : 0];
+    const bool list_changed = filtered.update(st.catalog_filter, items);
+    const std::vector<int>& visible = filtered.visible;
     auto item_group_name = [&](const EditorListItem& it) -> std::string {
         if (!it.group.empty()) return it.group;
         const auto parent = omsi::path_text(it.path.parent_path().filename());
         return parent.empty() ? "(raiz)" : parent;
     };
     if (st.catalog_groups_tree) {
-        std::map<std::string, std::vector<int>> by_group;
-        for (int i : visible) by_group[item_group_name(items[static_cast<std::size_t>(i)])].push_back(i);
-        for (auto& kv : by_group) {
-            std::sort(kv.second.begin(), kv.second.end(), [&](int a, int b) {
-                return items[static_cast<std::size_t>(a)].label < items[static_cast<std::size_t>(b)].label;
-            });
+        static std::map<std::string, std::vector<int>> s_groups[2];
+        static unsigned s_groups_rev[2] = {0, 0};
+        auto& by_group = s_groups[spline_tool ? 1 : 0];
+        if (list_changed || s_groups_rev[spline_tool ? 1 : 0] != filtered.rev) {
+            s_groups_rev[spline_tool ? 1 : 0] = filtered.rev;
+            by_group.clear();
+            for (int i : visible) by_group[item_group_name(items[static_cast<std::size_t>(i)])].push_back(i);
+            for (auto& kv : by_group) {
+                std::sort(kv.second.begin(), kv.second.end(), [&](int a, int b) {
+                    return items[static_cast<std::size_t>(a)].label < items[static_cast<std::size_t>(b)].label;
+                });
+            }
         }
         // Groups: text-only + clipper (no thumbs — avoids freeze after folder scan).
         ImGui::BeginChild("##cat_groups", ImVec2(-FLT_MIN, cat_h), true);
@@ -2301,8 +2340,9 @@ void draw_instance_list(EditorSidePanel& panel, const std::vector<EditorListItem
     auto& st = panel.imgui_state();
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##inst_f", i18n::tr_lit("Buscar instancia por nombre/SCO/SLI…"), st.instance_filter, IM_ARRAYSIZE(st.instance_filter));
-    const auto visible_for=[&](){ std::vector<int> v; for(int i=0;i<(int)items.size();++i) if(item_matches_filter(st.instance_filter,items[(size_t)i])) v.push_back(i); return v; };
-    auto visible=visible_for();
+    static FilteredList s_inst[2];
+    s_inst[spline_tool ? 1 : 0].update(st.instance_filter, items);
+    const std::vector<int>& visible = s_inst[spline_tool ? 1 : 0].visible;
     const std::int32_t selected_id = spline_tool ? (panel.imgui_spline_edit().valid ? panel.imgui_spline_edit().id : 0) :
         (panel.imgui_object_edit().valid ? panel.imgui_object_edit().id : 0);
     int inst_scroll_row = -1;
@@ -3163,7 +3203,7 @@ void draw_tile_tab(EditorSidePanel& panel, const EditorTilePageInfo& info, const
         }
         if (ImGui::BeginTable("##bake_grid", 2, ImGuiTableFlags_SizingStretchSame)) {
             grid_button(i18n::tr_lit("Bake in .o3d"), can_edit && !busy && !has_o3d, nullptr, [&]() {
-                const int ans = MessageBoxW(nullptr,
+                const int ans = omsi::ui::dark::message_box(nullptr,
                     L"Bakear este tile a .o3d/.sco?\r\nSe escribira en Sceneryobjects\\bake_tiles\\<mapa>\\",
                     L"Tile bake O3D", MB_YESNOCANCEL | MB_ICONQUESTION);
                 if (ans == IDYES) {
@@ -3179,7 +3219,7 @@ void draw_tile_tab(EditorSidePanel& panel, const EditorTilePageInfo& info, const
                 fire(panel, ev);
             });
             grid_button(i18n::tr_lit("Clean bake .o3d"), can_edit && !busy && has_o3d, nullptr, [&]() {
-                const int ans = MessageBoxW(nullptr,
+                const int ans = omsi::ui::dark::message_box(nullptr,
                     omsi::ui::i18n::tr_litw(L"Borrar el bake .o3d/.sco de este tile?\r\nNo deshace el Replace en el .map."),
                     omsi::ui::i18n::tr_litw(L"Clean bake O3D"), MB_YESNOCANCEL | MB_ICONWARNING);
                 if (ans == IDYES) {
@@ -3189,7 +3229,7 @@ void draw_tile_tab(EditorSidePanel& panel, const EditorTilePageInfo& info, const
                 }
             });
             grid_button(i18n::tr_lit("Bake in .fbx"), can_edit && !busy && !has_fbx, nullptr, [&]() {
-                const int ans = MessageBoxW(nullptr,
+                const int ans = omsi::ui::dark::message_box(nullptr,
                     L"Exportar bake FBX de este tile?\r\nCarpeta: Sceneryobjects\\bake_tiles\\<mapa>\\fbx\\",
                     L"Tile bake FBX", MB_YESNOCANCEL | MB_ICONQUESTION);
                 if (ans == IDYES) {
@@ -3200,7 +3240,7 @@ void draw_tile_tab(EditorSidePanel& panel, const EditorTilePageInfo& info, const
                 }
             });
             grid_button(i18n::tr_lit("Clean .fbx"), can_edit && !busy && has_fbx, nullptr, [&]() {
-                const int ans = MessageBoxW(nullptr, omsi::ui::i18n::tr_litw(L"Borrar la carpeta FBX de este tile?"), omsi::ui::i18n::tr_litw(L"Clean FBX"),
+                const int ans = omsi::ui::dark::message_box(nullptr, omsi::ui::i18n::tr_litw(L"Borrar la carpeta FBX de este tile?"), omsi::ui::i18n::tr_litw(L"Clean FBX"),
                                             MB_YESNOCANCEL | MB_ICONWARNING);
                 if (ans == IDYES) {
                     EditorSidePanelState ev{};
@@ -4996,187 +5036,7 @@ void save_ui_prefs_now(const MapEditorImGuiArgs& args) {
     (void)map::save_editor_ui_settings({}, *args.editor_ui_settings);
 }
 
-// "Opciones del editor".
-//  * Live settings (min screen %, union ball %, grad circle %, path style, VSync) apply while dragging and are
-//    saved when the control is released.
-//  * Tile radius / visual radius need a re-stream: they are drafts, applied + saved on Aceptar.
-//  * Cancelar / X / Esc revert the live settings to the values the dialog opened with (VSync included).
-void draw_options_editor(const MapEditorImGuiArgs& args) {
-    if (!args.panel) return;
-    auto& st = args.panel->imgui_state();
-    auto* ui = args.editor_ui_settings;
-    if (!st.options_editor_open) {
-        st.options_editor_seeded = false;
-        return;
-    }
-    if (!st.options_editor_seeded) {
-        st.options_draft_tile_radius =
-            args.options_tile_radius < 1 ? 1 : (args.options_tile_radius > 20 ? 20 : args.options_tile_radius);
-        int vis = static_cast<int>(std::lround(args.options_visual_radius_m));
-        if (vis < 0) vis = 0;
-        if (vis > 2000) vis = 2000;
-        st.options_draft_visual_m = vis;
-        st.options_draft_union_pct = ui ? ui->union_ball_screen_pct : args.options_union_pct;
-        st.options_draft_grad_pct = ui ? ui->grad_circle_screen_pct : args.options_grad_pct;
-        if (ui) {
-            st.options_draft_min_screen_pct = ui->min_screen_size_pct;
-            st.options_draft_vsync = ui->vsync;
-        }
-        st.options_snap_min_screen_pct = st.options_draft_min_screen_pct;
-        st.options_snap_tile_radius = st.options_draft_tile_radius;
-        st.options_snap_visual_m = st.options_draft_visual_m;
-        st.options_snap_union_pct = st.options_draft_union_pct;
-        st.options_snap_grad_pct = st.options_draft_grad_pct;
-        st.options_snap_vsync = st.options_draft_vsync;
-        st.options_snap_path_style = st.path_style;
-        st.options_editor_seeded = true;
-    }
-    // Push the live drafts into the runtime prefs (renderer / handles read them every frame).
-    auto apply_live = [&]() {
-        if (!ui) return;
-        ui->min_screen_size_pct = st.options_draft_min_screen_pct;
-        ui->union_ball_screen_pct = st.options_draft_union_pct;
-        ui->grad_circle_screen_pct = st.options_draft_grad_pct;
-    };
-    auto fire_vsync = [&](bool on) {
-        if (ui) ui->vsync = on;
-        EditorSidePanelState ev{};
-        ev.options_vsync = on;
-        ev.options_vsync_set = true;
-        fire(*args.panel, ev);
-    };
-    auto revert = [&]() {
-        st.options_draft_min_screen_pct = st.options_snap_min_screen_pct;
-        st.options_draft_union_pct = st.options_snap_union_pct;
-        st.options_draft_grad_pct = st.options_snap_grad_pct;
-        st.path_style = st.options_snap_path_style;
-        if (ui) {
-            ui->editor_tile_radius = st.options_snap_tile_radius;
-            ui->editor_visual_radius_m = static_cast<float>(st.options_snap_visual_m);
-        }
-        apply_live();
-        if (st.options_draft_vsync != st.options_snap_vsync) {
-            st.options_draft_vsync = st.options_snap_vsync;
-            fire_vsync(st.options_snap_vsync);
-        }
-        save_ui_prefs_now(args);
-        st.options_editor_open = false;
-        st.options_editor_seeded = false;
-    };
-
-    const char* title = i18n::tr_lit("Opciones del editor");
-    ImGui::OpenPopup(title);
-    ImGui::SetNextWindowSize(ImVec2(480.f, 0.f), ImGuiCond_Appearing);
-    bool keep_open = true;
-    if (!ImGui::BeginPopupModal(title, &keep_open, ImGuiWindowFlags_AlwaysAutoResize)) {
-        if (!keep_open) revert(); // closed with the X: same as Cancelar
-        return;
-    }
-    if (!keep_open) {
-        revert();
-        ImGui::EndPopup();
-        return;
-    }
-    const float lbl_w = 200.f;
-    const float ctl_w = 240.f;
-    // Label column + control column: every row uses the same x so nothing overlaps.
-    auto row_label = [&](const char* text) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(text);
-        ImGui::SameLine(lbl_w);
-        ImGui::SetNextItemWidth(ctl_w);
-    };
-
-    ImGui::SeparatorText(i18n::tr_lit("Carga de tiles (se aplica con Aceptar)"));
-    row_label(i18n::tr_lit("Radio de tiles"));
-    ImGui::SliderInt("##opt_tile_r", &st.options_draft_tile_radius, 1, 20);
-    {
-        const int side = 2 * st.options_draft_tile_radius + 1;
-        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("R=%d -> %dx%d = %d tiles (Chebyshev, como OMSI Neighbour)"), st.options_draft_tile_radius,
-                            side, side, side * side);
-    }
-    row_label(i18n::tr_lit("Radio visual / CPU"));
-    if (ImGui::SliderInt("##opt_vis_r", &st.options_draft_visual_m, 0, 2000,
-                         st.options_draft_visual_m <= 0 ? omsi::ui::i18n::tr_lit("sin limite") : "%d m")) {
-        if (st.options_draft_visual_m > 0 && st.options_draft_visual_m < 50) st.options_draft_visual_m = 50;
-    }
-    if (ImGui::IsItemDeactivatedAfterEdit() && st.options_draft_visual_m > 0)
-        st.options_draft_visual_m = (std::max)(50, (st.options_draft_visual_m / 50) * 50);
-
-    ImGui::SeparatorText(i18n::tr_lit("Dibujo (se aplica al instante)"));
-    row_label(i18n::tr_lit("Tamano min. en pantalla"));
-    if (ImGui::SliderFloat("##opt_min_scr", &st.options_draft_min_screen_pct, 0.f, 5.f,
-                           st.options_draft_min_screen_pct <= 0.f ? omsi::ui::i18n::tr_lit("desactivado") : "%.2f %%"))
-        apply_live();
-    if (ImGui::IsItemDeactivatedAfterEdit()) save_ui_prefs_now(args);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s", i18n::tr_lit("SCO/SLI cuyo tamano proyectado sea menor a este % del alto de pantalla "
-                                             "no se dibujan. 0 = desactivado."));
-    float union_pct100 = st.options_draft_union_pct * 100.f;
-    row_label(i18n::tr_lit("Bola de union (spline)"));
-    if (ImGui::SliderFloat("##opt_union", &union_pct100, 0.5f, 10.f, "%.1f %%")) {
-        st.options_draft_union_pct = union_pct100 * 0.01f;
-        apply_live();
-    }
-    if (ImGui::IsItemDeactivatedAfterEdit()) save_ui_prefs_now(args);
-    float grad_pct100 = st.options_draft_grad_pct * 100.f;
-    row_label(i18n::tr_lit("Circulo de gradiente"));
-    if (ImGui::SliderFloat("##opt_grad", &grad_pct100, 0.5f, 10.f, "%.1f %%")) {
-        st.options_draft_grad_pct = grad_pct100 * 0.01f;
-        apply_live();
-    }
-    if (ImGui::IsItemDeactivatedAfterEdit()) save_ui_prefs_now(args);
-    row_label(i18n::tr("paths.style"));
-    {
-        const char* styles[2] = {i18n::tr("paths.style.original"), i18n::tr("paths.style.modern")};
-        if (ImGui::Combo("##path_style_opt", &st.path_style, styles, 2)) save_ui_prefs_now(args);
-    }
-
-    ImGui::SeparatorText(i18n::tr_lit("Pantalla"));
-    if (ImGui::Checkbox(i18n::tr_lit("Sincronizacion vertical (VSync)"), &st.options_draft_vsync)) {
-        fire_vsync(st.options_draft_vsync); // the run loop applies it to the swapchain and saves
-    }
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", i18n::tr_lit("(limita FPS al Hz del monitor)"));
-
-    if (g_options_sound) {
-        // the world sound (was the floating "Sonido 3D" window); applied and saved at once
-        ImGui::SeparatorText(i18n::tr_lit("Sonido"));
-        g_options_sound();
-    }
-
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::TextDisabled("%s", i18n::tr_lit("Se guarda en omsi_f4_editor.cfg (junto al exe, igual para todos los mapas)."));
-    const float bw = 120.f;
-    ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - (bw * 2.f + ImGui::GetStyle().ItemSpacing.x));
-    if (primary_button(i18n::tr_lit("Aceptar"), ImVec2(bw, 0.f))) {
-        apply_live();
-        if (ui) {
-            ui->editor_tile_radius = st.options_draft_tile_radius;
-            ui->editor_visual_radius_m = static_cast<float>(st.options_draft_visual_m);
-            ui->vsync = st.options_draft_vsync;
-        }
-        EditorSidePanelState ev{};
-        ev.apply_editor_options = true; // run loop: applies radii (re-stream), VSync, and saves
-        ev.options_tile_radius = st.options_draft_tile_radius;
-        ev.options_visual_radius_m = st.options_draft_visual_m;
-        ev.options_union_pct = st.options_draft_union_pct;
-        ev.options_grad_pct = st.options_draft_grad_pct;
-        ev.options_vsync = st.options_draft_vsync;
-        ev.options_vsync_set = true;
-        fire(*args.panel, ev);
-        st.options_editor_open = false;
-        st.options_editor_seeded = false;
-        ImGui::CloseCurrentPopup();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button(i18n::tr_lit("Cancelar"), ImVec2(bw, 0.f))) {
-        revert();
-        ImGui::CloseCurrentPopup();
-    }
-    ImGui::EndPopup();
-}
+#include "detail/editor_settings_window.inc.cpp"
 
 void draw_shortcuts_editor(const MapEditorImGuiArgs& args) {
     if (!args.panel || !args.shortcuts) return;
@@ -6540,12 +6400,22 @@ bool browser_dir_has_match(const std::filesystem::path& dir, std::string_view fi
     if (!idx || !idx->ready.load()) return false;
     const std::wstring dir_n = dir.lexically_normal().native();
     if (!native_is_under(dir_n, idx->root_native) && dir_n != idx->root_native) return false;
+    static std::shared_ptr<BrowserIndex> s_idx;
+    static std::string s_filt;
+    static std::unordered_map<std::wstring, bool> s_known; // (asked for every folder on every frame)
+    if (s_idx != idx || s_filt != filt_lower) {
+        s_idx = idx;
+        s_filt = filt_lower;
+        s_known.clear();
+    }
+    if (const auto k = s_known.find(dir_n); k != s_known.end()) return k->second;
+    bool& known = s_known[dir_n];
+    known = false;
     for (const auto& e : idx->ents) {
         if (!native_is_under(e.full, dir_n)) continue;
         if (e.full == dir_n) continue;
-        if (!browser_name_matches(e.name_lower, filt_lower)) continue;
-        if (e.is_dir) return true;
-        if (!file_ok || file_ok(std::filesystem::path(e.full))) return true;
+        if (e.name_lower.find(filt_lower) == std::string::npos) continue;
+        if (e.is_dir || !file_ok || file_ok(std::filesystem::path(e.full))) return known = true;
     }
     return false;
 }
@@ -6561,320 +6431,19 @@ std::filesystem::path catalog_browser_start_dir(const std::filesystem::path& oms
     return std::filesystem::current_path(ec);
 }
 
-void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorImGuiArgs& args) {
-    if (!st.catalog_browser_open) return;
-    const char* ext = st.catalog_browser_spline ? ".sli" : ".sco";
-    const char* title = st.catalog_browser_scan_dir ? omsi::ui::i18n::tr_lit("Escanear carpeta de tipos") : omsi::ui::i18n::tr_lit("Abrir .sco / .sli");
-
-    ImGui::OpenPopup("CatalogBrowser");
-    ImGui::SetNextWindowSize(ImVec2(1040.f, 600.f), ImGuiCond_Appearing);
-    if (!ImGui::BeginPopupModal("CatalogBrowser", &st.catalog_browser_open, ImGuiWindowFlags_NoCollapse)) return;
-    constexpr float kCb3dW = 400.f;
-    ImGui::BeginChild("##cb_main", ImVec2(-kCb3dW - 10.f, 0.f), ImGuiChildFlags_None);
-
-    ImGui::TextUnformatted(title);
-    ImGui::Separator();
-
+// every .sco under a folder (the search index has them; not covered by it: read now)
+static std::vector<std::filesystem::path> catalog_sco_under(const std::filesystem::path& dir, std::size_t max) {
+    std::vector<std::filesystem::path> out;
+    if (dir.empty() || asset_search::files_under(dir, false, max, out)) return out;
     std::error_code ec;
-    if (st.catalog_browser_cwd.empty() || !std::filesystem::is_directory(st.catalog_browser_cwd, ec))
-        st.catalog_browser_cwd = catalog_browser_start_dir(args.omsi_root, st.catalog_browser_spline);
-
-    const auto index_root = catalog_browser_start_dir(args.omsi_root, st.catalog_browser_spline);
-    std::filesystem::path want_root = index_root;
-    {
-        const auto cwd_n = st.catalog_browser_cwd.lexically_normal();
-        const auto root_n = index_root.lexically_normal();
-        if (!native_is_under(cwd_n.native(), root_n.native()) && cwd_n.native() != root_n.native())
-            want_root = cwd_n;
-    }
-    browser_index_ensure(want_root);
-
-    char cwd_buf[512]{};
-    const std::string cwd_utf8 = path_utf8(st.catalog_browser_cwd);
-    std::snprintf(cwd_buf, sizeof(cwd_buf), "%s", cwd_utf8.c_str());
-    ImGui::SetNextItemWidth(-1.f);
-    if (ImGui::InputText(i18n::tr_lit("Ruta"), cwd_buf, sizeof(cwd_buf), ImGuiInputTextFlags_EnterReturnsTrue)) {
-        const std::filesystem::path p = cwd_buf;
-        if (std::filesystem::is_directory(p, ec)) st.catalog_browser_cwd = p.lexically_normal();
-    }
-    if (ImGui::Button(i18n::tr_lit("Ir"))) {
-        const std::filesystem::path p = cwd_buf;
-        if (std::filesystem::is_directory(p, ec)) st.catalog_browser_cwd = p.lexically_normal();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("..") && st.catalog_browser_cwd.has_parent_path())
-        st.catalog_browser_cwd = st.catalog_browser_cwd.parent_path();
-
-    struct Row {
-        bool dir = false;
-        std::filesystem::path path;
-        std::string label;
-        std::uintmax_t size = 0;
-        std::filesystem::file_time_type mtime{};
-    };
-    std::vector<Row> rows;
-    rows.reserve(128);
-    {
-        std::error_code lec;
-        std::filesystem::directory_iterator it(
-            st.catalog_browser_cwd, std::filesystem::directory_options::skip_permission_denied, lec);
-        const std::filesystem::directory_iterator end;
-        for (; it != end; it.increment(lec)) {
-            if (lec) {
-                lec.clear();
-                continue;
-            }
-            try {
-                Row r;
-                r.path = it->path();
-                r.label = path_utf8(r.path.filename());
-                std::error_code iec;
-                if (it->is_directory(iec) && !iec) {
-                    r.dir = true;
-                    r.mtime = std::filesystem::last_write_time(r.path, iec);
-                    rows.push_back(std::move(r));
-                } else if (it->is_regular_file(iec) && !iec && catalog_path_ext_ci(r.path, ext)) {
-                    r.size = std::filesystem::file_size(r.path, iec);
-                    r.mtime = std::filesystem::last_write_time(r.path, iec);
-                    rows.push_back(std::move(r));
-                }
-            } catch (const std::filesystem::filesystem_error&) {
-                continue;
-            }
-        }
-    }
-    std::sort(rows.begin(), rows.end(), [&](const Row& a, const Row& b) {
-        if (a.dir != b.dir) return a.dir > b.dir;
-        int cmp = 0;
-        if (st.catalog_browser_sort == 1) {
-            cmp = a.mtime < b.mtime ? -1 : (a.mtime > b.mtime ? 1 : 0);
-        } else if (st.catalog_browser_sort == 2) {
-            cmp = a.size < b.size ? -1 : (a.size > b.size ? 1 : 0);
-        } else {
-            cmp = a.label < b.label ? -1 : (a.label > b.label ? 1 : 0);
-        }
-        if (cmp == 0) cmp = a.label < b.label ? -1 : (a.label > b.label ? 1 : 0);
-        return st.catalog_browser_sort_desc ? cmp > 0 : cmp < 0;
-    });
-
-    ImGui::SetNextItemWidth(-1.f);
-    ImGui::InputTextWithHint("##cfil", i18n::tr_lit("Buscar por nombre..."), st.catalog_browser_filter,
-                             IM_ARRAYSIZE(st.catalog_browser_filter));
-    if (browser_index_busy() || !browser_index_ready(want_root))
-        ImGui::TextUnformatted(i18n::tr_lit("Indexando…"));
-    const char* sort_labs[] = {i18n::tr_lit("Nombre"), omsi::ui::i18n::tr_lit("Fecha"), omsi::ui::i18n::tr_lit("Tamano")};
-    ImGui::SetNextItemWidth(140.f);
-    ImGui::Combo(i18n::tr_lit("Orden"), &st.catalog_browser_sort, sort_labs, 3);
-    ImGui::SameLine();
-    ImGui::Checkbox(i18n::tr_lit("Invertir"), &st.catalog_browser_sort_desc);
-
-    std::vector<int> shown;
-    shown.reserve(rows.size());
-    const std::string filt = st.catalog_browser_filter;
-    auto filt_l = filt;
-    for (char& c : filt_l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    int match_budget = 0;
-    auto file_ok = [&](const std::filesystem::path& p) { return catalog_path_ext_ci(p, ext); };
-    const bool idx_ready = browser_index_ready(want_root);
-    for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
-        const auto& row = rows[static_cast<std::size_t>(i)];
-        if (filt_l.empty() || browser_name_matches(row.label, filt_l)) {
-            shown.push_back(i);
-            continue;
-        }
-        if (row.dir && idx_ready && browser_dir_has_match(row.path, filt_l, file_ok, 0, match_budget))
-            shown.push_back(i);
-    }
-
-    if (ImGui::BeginChild("cat_rows", ImVec2(-1.f, -ImGui::GetFrameHeightWithSpacing() - 4.f), true)) { // fills down to the buttons
-        ImGuiListClipper clipper;
-        clipper.Begin(static_cast<int>(shown.size()));
-        while (clipper.Step()) {
-            for (int si = clipper.DisplayStart; si < clipper.DisplayEnd; ++si) {
-                const auto& row = rows[static_cast<std::size_t>(shown[static_cast<std::size_t>(si)])];
-                const bool sel = row.path == st.catalog_browser_selected;
-                const std::string line = (row.dir ? "[DIR] " : "      ") + row.label;
-                if (ImGui::Selectable(line.c_str(), sel)) {
-                    st.catalog_browser_selected = row.path;
-                    if (row.dir) {
-                        st.catalog_browser_cwd = row.path;
-                        st.catalog_browser_selected.clear();
-                    }
-                }
-                if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                    if (row.dir) {
-                        st.catalog_browser_cwd = row.path;
-                        st.catalog_browser_selected.clear();
-                    } else if (!st.catalog_browser_scan_dir) {
-                        if (st.catalog_browser_to_spray) {
-                            if (st.spray_categories.empty()) st.spray_categories.push_back({omsi::ui::i18n::tr_lit("Pasto"), {}, true, false});
-                            const int ci = (std::clamp)(st.spray_active_category, 0,
-                                                        static_cast<int>(st.spray_categories.size()) - 1);
-                            auto& cat = st.spray_categories[static_cast<std::size_t>(ci)];
-                            if (row.path.extension() == ".sco") {
-                                bool dup = false;
-                                for (const auto& it : cat.items)
-                                    if (it.path == row.path) dup = true;
-                                if (!dup) cat.items.push_back({row.path, omsi::path_text(row.path.filename()), true, 1.f});
-                                save_editor_docks(st);
-                            }
-                            st.catalog_browser_to_spray = false;
-                            st.catalog_browser_open = false;
-                            ImGui::CloseCurrentPopup();
-                        } else if (st.catalog_browser_to_replace) {
-                            if (row.path.extension() == ".sco" || row.path.extension() == ".sli") {
-                                EditorSidePanelState rev{};
-                                rev.group_replace_apply = true;
-                                rev.group_replace_path = row.path;
-                                rev.group_replace_spline = row.path.extension() == ".sli";
-                                fire(*args.panel, rev);
-                                st.catalog_browser_to_replace = false;
-                                st.catalog_browser_open = false;
-                                ImGui::CloseCurrentPopup();
-                            }
-                        } else if (args.catalog_on_file_picked) {
-                            args.catalog_on_file_picked(row.path, st.catalog_browser_spline);
-                            st.catalog_browser_open = false;
-                            ImGui::CloseCurrentPopup();
-                        }
-                    }
-                }
-            }
-        }
-    }
-    ImGui::EndChild();
-
-    const bool file_sel =
-        !st.catalog_browser_selected.empty() && std::filesystem::is_regular_file(st.catalog_browser_selected, ec);
-
-    bool close = false;
-    if (st.catalog_browser_scan_dir) {
-        if (ImGui::Button(i18n::tr_lit("Escanear esta carpeta"))) {
-            if (st.catalog_browser_to_spawn_random) {
-                st.spawn_random_folder = st.catalog_browser_cwd;
-                rebuild_spawn_random_folder_pool(st);
-                st.spawn_random = true;
-                st.spawn_random_mode = 2;
-                if (args.panel) {
-                    args.panel->set_status(omsi::ui::i18n::tr_lit("Generar al azar: ") +
-                                           std::to_string(st.spawn_random_folder_pool.size()) +
-                                           omsi::ui::i18n::tr_lit(" SCO en carpeta"));
-                    EditorSidePanelState ev{};
-                    ev.save_ui_settings = true;
-                    fire(*args.panel, ev);
-                }
-                st.catalog_browser_to_spawn_random = false;
-                close = true;
-            } else if (st.catalog_browser_to_spray) {
-                if (st.spray_categories.empty()) st.spray_categories.push_back({omsi::ui::i18n::tr_lit("Pasto"), {}, true, false});
-                const int ci = (std::clamp)(st.spray_active_category, 0,
-                                            static_cast<int>(st.spray_categories.size()) - 1);
-                auto& cat = st.spray_categories[static_cast<std::size_t>(ci)];
-                int added = 0;
-                std::error_code rec;
-                for (std::filesystem::recursive_directory_iterator it(
-                         st.catalog_browser_cwd,
-                         std::filesystem::directory_options::skip_permission_denied, rec),
-                     end;
-                     it != end; it.increment(rec)) {
-                    if (rec) {
-                        rec.clear();
-                        continue;
-                    }
-                    if (!it->is_regular_file(rec)) continue;
-                    if (it->path().extension() != ".sco") continue;
-                    bool dup = false;
-                    for (const auto& e : cat.items)
-                        if (e.path == it->path()) {
-                            dup = true;
-                            break;
-                        }
-                    if (dup) continue;
-                    cat.items.push_back({it->path(), omsi::path_text(it->path().filename()), true, 1.f});
-                    ++added;
-                    if (added >= 5000) break;
-                }
-                save_editor_docks(st);
-                if (args.panel)
-                    args.panel->set_status(omsi::ui::i18n::tr_lit("Aerosol: +") + std::to_string(added) + omsi::ui::i18n::tr_lit(" SCO desde carpeta"));
-                st.catalog_browser_to_spray = false;
-                close = true;
-            } else if (args.catalog_on_dir_picked) {
-                args.catalog_on_dir_picked(st.catalog_browser_cwd, st.catalog_browser_spline);
-                close = true;
-            }
-        }
-    } else if (ImGui::Button(i18n::tr_lit("Abrir"))) {
-        std::filesystem::path pick = st.catalog_browser_selected;
-        if (!pick.empty() && std::filesystem::is_regular_file(pick, ec)) {
-            if (st.catalog_browser_to_spray) {
-                if (st.spray_categories.empty()) st.spray_categories.push_back({omsi::ui::i18n::tr_lit("Pasto"), {}, true, false});
-                const int ci = (std::clamp)(st.spray_active_category, 0,
-                                            static_cast<int>(st.spray_categories.size()) - 1);
-                auto& cat = st.spray_categories[static_cast<std::size_t>(ci)];
-                if (pick.extension() == ".sco") {
-                    bool dup = false;
-                    for (const auto& it : cat.items)
-                        if (it.path == pick) dup = true;
-                    if (!dup) cat.items.push_back({pick, omsi::path_text(pick.filename()), true, 1.f});
-                    save_editor_docks(st);
-                }
-                st.catalog_browser_to_spray = false;
-                close = true;
-            } else if (st.catalog_browser_to_replace) {
-                EditorSidePanelState rev{};
-                rev.group_replace_apply = true;
-                rev.group_replace_path = pick;
-                rev.group_replace_spline = pick.extension() == ".sli";
-                fire(*args.panel, rev);
-                st.catalog_browser_to_replace = false;
-                close = true;
-            } else if (args.catalog_on_file_picked) {
-                args.catalog_on_file_picked(pick, st.catalog_browser_spline);
-                close = true;
-            }
-        } else if (args.panel) {
-            args.panel->set_status(std::string(omsi::ui::i18n::tr_lit("Selecciona un")) + ext + omsi::ui::i18n::tr_lit(" en la lista"));
-        }
-    }
-    ImGui::SameLine();
-    if (ImGui::Button(i18n::tr_lit("Cancelar"))) {
-        st.catalog_browser_to_spray = false;
-        st.catalog_browser_to_spawn_random = false;
-        st.catalog_browser_to_replace = false;
-        close = true;
-    }
-    if (close) {
-        st.catalog_browser_open = false;
-        ImGui::CloseCurrentPopup();
-    }
-    ImGui::EndChild();
-    // right column: the selected .sco / .sli in live 3D (drag to orbit, wheel to zoom)
-    ImGui::SameLine(0.f, 10.f);
-    ImGui::BeginChild("##cb_3d", ImVec2(0.f, 0.f), ImGuiChildFlags_Borders);
-    if (file_sel && !st.catalog_browser_scan_dir) {
-        if (ImFont* tf = ui_font_strong()) ImGui::PushFont(tf);
-        ImGui::TextUnformatted(omsi::path_text(st.catalog_browser_selected.filename()).c_str());
-        if (ui_font_strong()) ImGui::PopFont();
-        Preview3DItem pi{};
-        pi.path = st.catalog_browser_selected;
-        pi.spline = st.catalog_browser_spline;
-        pi.length = st.catalog_browser_spline ? 24.f : 20.f;
-        preview3d_set(g_p3d_browser, omsi::path_text(pi.path.filename()), {pi});
-        const ImVec2 av = ImGui::GetContentRegionAvail();
-        preview3d_canvas(g_p3d_browser, args.omsi_root, ImVec2(av.x, av.y - ImGui::GetTextLineHeightWithSpacing()));
-        ImGui::TextDisabled("%d tris  -  %s", g_p3d_browser.ntris, i18n::tr_lit("arrastrar: girar  rueda: zoom  der: mover"));
-    } else {
-        const ImVec2 av = ImGui::GetContentRegionAvail();
-        const char* msg = st.catalog_browser_scan_dir ? i18n::tr_lit("Elegi una carpeta para escanear")
-                                                      : i18n::tr_lit("Elegi un archivo para verlo en 3D");
-        const ImVec2 ts = ImGui::CalcTextSize(msg);
-        ImGui::SetCursorPos(ImVec2((std::max)(8.f, (av.x - ts.x) * 0.5f), av.y * 0.45f));
-        ImGui::TextDisabled("%s", msg);
-    }
-    ImGui::EndChild();
-    ImGui::EndPopup();
+    std::filesystem::recursive_directory_iterator it(dir, std::filesystem::directory_options::skip_permission_denied, ec);
+    const std::filesystem::recursive_directory_iterator end;
+    for (; !ec && it != end && out.size() < max; it.increment(ec))
+        if (catalog_path_ext_ci(it->path(), ".sco")) out.push_back(it->path());
+    return out;
 }
+
+#include "ui/detail/catalog_browser.inc.cpp"
 
 void catalog_browser_open(EditorSidePanelImGuiState& st, const std::filesystem::path& start_dir, const bool for_spline,
                           const bool pick_directory) {
@@ -6886,28 +6455,13 @@ void catalog_browser_open(EditorSidePanelImGuiState& st, const std::filesystem::
     std::error_code ec;
     if (st.catalog_browser_cwd.empty() || !std::filesystem::is_directory(st.catalog_browser_cwd, ec))
         st.catalog_browser_cwd = std::filesystem::current_path(ec);
-    browser_index_ensure(st.catalog_browser_cwd);
+    st.catalog_browser_filter[0] = '\0';
 }
 
 void rebuild_spawn_random_folder_pool(EditorSidePanelImGuiState& st) {
     st.spawn_random_folder_pool.clear();
     if (st.spawn_random_folder.empty()) return;
-    std::error_code ec;
-    if (!std::filesystem::is_directory(st.spawn_random_folder, ec)) return;
-    std::error_code rec;
-    for (std::filesystem::recursive_directory_iterator it(
-             st.spawn_random_folder, std::filesystem::directory_options::skip_permission_denied, rec),
-         end;
-         it != end; it.increment(rec)) {
-        if (rec) {
-            rec.clear();
-            continue;
-        }
-        if (!it->is_regular_file(rec)) continue;
-        if (it->path().extension() != ".sco") continue;
-        st.spawn_random_folder_pool.push_back(it->path());
-        if (st.spawn_random_folder_pool.size() >= 5000) break;
-    }
+    st.spawn_random_folder_pool = catalog_sco_under(st.spawn_random_folder, 5000);
 }
 
 void set_thumb_texture_provider(std::function<std::uint64_t(const std::filesystem::path&)> fn) {
@@ -7255,6 +6809,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
         hud_part_t = now;
     };
     if (!args.panel || g_hide_all_ui) return;
+    ImGui::GetStyle().FontScaleMain = args.panel->imgui_state().gfx.text_scale;
     auto _w_ui = omsi::MainThreadWatchdog::active_scope("imgui.build_editor_panel_ui");
     draw_map_text_editor(); // (Open .map: the .map editor window)
     EditorSidePanel& panel = *args.panel;
@@ -7336,13 +6891,6 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     EditorSidePanelState ev{};
                     ev.open_entrypoint_picker = true;
                     fire(panel, ev);
-                }
-                ImGui::MenuItem(i18n::tr_lit("Entrypoint lleva el bus que manejo"), nullptr, &panel.imgui_state().ep_move_bus);
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("%s", i18n::tr_lit("Conduciendo: al elegir otro entrypoint, el bus en el que vas subido "
-                                                         "se teletransporta ahi (solo ese bus, no los demas)."));
-                if (ImGui::MenuItem(i18n::tr_lit("Opciones editor…"))) {
-                    panel.imgui_state().options_editor_open = true;
                 }
                 // the timetable buses under way (AI traffic): Seguir / Conducir per bus
                 if (ImGui::MenuItem(i18n::tr_lit("Buses IA (horario)…"), nullptr, panel.imgui_state().show_ai_bus_list))
@@ -7452,7 +7000,6 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                         fire(panel, ev);
                     }
                 }
-                ImGui::MenuItem(i18n::tr_lit("Semaforos x5"), nullptr, &hst.traffic_light_x5);
                 if (ImGui::MenuItem(i18n::tr_lit("Creador de splines…"))) {
                     EditorSidePanelState ev{};
                     ev.open_spline_creator = true;
@@ -7502,54 +7049,6 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 ImGui::MenuItem(i18n::tr_lit("Google 3D del tile (edificios, como Google Earth)"), nullptr,
                                 &st.google3d_open);
                 ImGui::Separator();
-                if (ImGui::BeginMenu(i18n::tr_lit("Ayudas del editor"))) {
-                    auto vsec = [](const char* t) {
-                        ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
-                        ImGui::SeparatorText(t);
-                        ImGui::PopStyleColor();
-                    };
-                    vsec(i18n::tr_lit("Flechas y nodos"));
-                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Flechas spline"), nullptr, &st.show_spline_ends);
-                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Flechas 3D (path + spline)"), nullptr, &st.arrows_3d);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("Una sola flecha 3D translucida en cada extremo, en vez de "
-                                                             "la flecha de spline y las esferas de path por separado."));
-                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Flechas XYZ (mover)"), nullptr, &st.xyz_gizmo);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("Flechas X (rojo), Y (verde), Z (azul) sobre el .sco / .sli "
-                                                             "seleccionado: arrastra una flecha para moverlo en ese eje."));
-                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Ocultar nodos"), nullptr, &st.hide_nodes);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("Sin nodos de spline ni de path: no se dibujan ni se pueden "
-                                                             "seleccionar o arrastrar."));
-                    vsec(i18n::tr_lit("Splines y paths"));
-                    if (ImGui::MenuItem(i18n::tr_lit("Paths modernos"), nullptr, st.path_style == 1)) {
-                        st.path_style = st.path_style == 1 ? 0 : 1;
-                        vista_changed = true;
-                    }
-                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Rails path"), nullptr, &st.show_path_rails);
-                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Ocultar splines [onlyeditor] (malla)"), nullptr,
-                                                     &st.hide_onlyeditor_splines);
-                    vsec(i18n::tr_lit("Objetos"));
-                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Punto en el origen del .sco seleccionado"), nullptr,
-                                                     &st.show_sco_origin);
-                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Objetos onlyeditor"), nullptr, &st.show_onlyeditor_objects);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("Los objetos [onlyeditor] (entrypoints, ayudas del editor). "
-                                                             "No afecta a los autos del car park real."));
-                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Car park real"), nullptr, &st.parked_cars_on);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("Activado: un auto real de la parklist en cada [carpark_p], "
-                                                             "como OMSI. Desactivado: las cajas comunes del editor."));
-                    vsec(i18n::tr_lit("Interfaz"));
-                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Animaciones de interfaz"), nullptr, &st.ui_animations);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("Ventanas y menus aparecen con fundido suave, sombras y onda al hacer click."));
-                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Sonidos de interfaz"), nullptr, &st.ui_sounds);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("Click suave al usar botones, pestanas, casillas y al abrir menus\n(usa el volumen de los sonidos del editor)."));
-                    ImGui::EndMenu();
-                }
                 if (ImGui::BeginMenu(i18n::tr_lit("Cielo y tiempo"))) {
                 auto msec = [](const char* t) { ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted)); ImGui::SeparatorText(t); ImGui::PopStyleColor(); };
                 msec(i18n::tr_lit("Fecha y hora"));
@@ -7635,145 +7134,21 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     ImGui::TextUnformatted(omsi::sky::weather_preset(st.weather_id).name);
                     ImGui::EndMenu();
                 }
-                if (ImGui::BeginMenu(i18n::tr_lit("Graficos"))) {
-                    auto gsec = [](const char* t) { ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted)); ImGui::SeparatorText(t); ImGui::PopStyleColor(); };
-                    gsec(i18n::tr_lit("Calidad"));
-                    {
-                        // one click sets every graphics option below to a level that fits the PC
-                        const char* kQ[] = {i18n::tr_lit("Baja"), i18n::tr_lit("Media"), i18n::tr_lit("Alta"),
-                                            i18n::tr_lit("Ultra")};
-                        for (int q = 0; q < 4; ++q) {
-                            if (q > 0) ImGui::SameLine();
-                            const bool on = st.quality_preset == q;
-                            if (on) ImGui::PushStyleColor(ImGuiCol_Button, theme::rgb(theme::accent));
-                            if (ImGui::Button(kQ[q], ImVec2(64.f, 0.f))) {
-                                st.quality_preset = q;
-                                st.show_sun_shadows = q >= 1;
-                                st.shadow_distance_m = q == 1 ? 350.f : (q == 2 ? 800.f : 0.f);
-                                st.shaft_plus = q >= 3;
-                                st.fog_enabled = q >= 1;
-                                st.wet_roads = q >= 1;
-                                const bool tex256 = q == 0;
-                                if (tex256 != st.tex_max_256) {
-                                    st.tex_max_256 = tex256;
-                                    EditorSidePanelState ev{};
-                                    ev.reload_file_textures = true;
-                                    ev.save_ui_settings = true;
-                                    fire(panel, ev);
-                                }
-                                vista_changed = true;
-                            }
-                            if (on) ImGui::PopStyleColor();
-                        }
-                        if (ImGui::IsItemHovered() || ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
-                            ImGui::SetTooltip("%s", i18n::tr_lit("Baja: sin sombras ni niebla, texturas a 256 px (PCs viejas).\n"
-                                                                 "Media: sombras cortas, calle mojada.\n"
-                                                                 "Alta: sombras lejanas.\n"
-                                                                 "Ultra: sombras hasta el radio visual y rayos de luz Plus."));
-                    }
-                    gsec(i18n::tr_lit("Luz y sombras"));
-                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Sombras solares"), nullptr, &st.show_sun_shadows);
-                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Rayos de luz Plus (mas costoso)"), nullptr, &st.shaft_plus);
-                    {
-                        // 0 = as far as the visual radius
-                        float dist = st.shadow_distance_m > 0.f ? st.shadow_distance_m : 0.f;
-                        ImGui::SetNextItemWidth(200.f);
-                        ImGui::SliderFloat(i18n::tr_lit("Distancia de sombras"), &dist, 0.f, 3000.f,
-                                           dist > 0.f ? "%.0f m" : omsi::ui::i18n::tr_lit("radio visual"));
-                        st.shadow_distance_m = dist;
-                        vista_changed |= ImGui::IsItemDeactivatedAfterEdit();
-                        if (ImGui::IsItemHovered())
-                            ImGui::SetTooltip("%s", i18n::tr_lit("Hasta donde llegan las sombras (0 = el radio visual). "
-                                                                 "Mas lejos = sombras mas gruesas cerca."));
-                    }
-                    gsec(i18n::tr_lit("Ambiente y rendimiento"));
-                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Niebla"), nullptr, &st.fog_enabled);
-                    vista_changed |= ImGui::MenuItem(i18n::tr_lit("Calle mojada con lluvia"), nullptr, &st.wet_roads);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("Cuando llueve (Clima), el asfalto, los adoquines y las veredas se\n"
-                                                             "oscurecen y reflejan el cielo, el sol y los faroles. Solo esas texturas\n"
-                                                             "(por el nombre); se mojan y secan de a poco. Casi no cuesta rendimiento."));
-                    if (ImGui::MenuItem(i18n::tr_lit("Límite texturas 256px"), nullptr, &st.tex_max_256)) {
-                        EditorSidePanelState ev{};
-                        ev.reload_file_textures = true;
-                        ev.save_ui_settings = true;
-                        fire(panel, ev);
-                    }
-                    ImGui::EndMenu();
-                }
-                if (ImGui::BeginMenu(i18n::tr_lit("Trafico"))) {
-                    auto tsec = [](const char* t) { ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted)); ImGui::SeparatorText(t); ImGui::PopStyleColor(); };
-                    tsec(i18n::tr_lit("Trafico IA"));
-                    ImGui::Checkbox(i18n::tr_lit("Trafico IA"), &st.ai_traffic_on);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("Trafico aleatorio del mapa (ailists.cfg) con la IA de openOMSI: "
-                                                             "autos reales con sus scripts y animaciones, semaforos y prioridades."));
-                    ImGui::SetNextItemWidth(180.f);
-                    ImGui::SliderInt("##ai_cars", &st.ai_traffic_cars, 5, 400, omsi::ui::i18n::tr_lit("%d autos"));
-                    tsec(i18n::tr_lit("Estacionamientos y ayudas"));
-                    vista_changed |= ImGui::Checkbox(i18n::tr_lit("Car park real"), &st.parked_cars_on);
-                    vista_changed |= ImGui::Checkbox(i18n::tr_lit("Show carpark"), &st.show_carpark_helpers);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("Las cajas de ayuda de los estacionamientos [carpark_p] junto a los autos reales."));
-                    vista_changed |= ImGui::Checkbox(i18n::tr_lit("Objetos onlyeditor"), &st.show_onlyeditor_objects);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("Los objetos [onlyeditor] (entrypoints, ayudas del editor). "
-                                                             "No afecta a los autos del car park real."));
-                    tsec(i18n::tr_lit("Camara"));
-                    ImGui::Checkbox(i18n::tr_lit("Seguir bus IA"), &st.follow_ai_bus);
-                    tsec(i18n::tr_lit("Colisiones"));
-                    ImGui::Checkbox(i18n::tr_lit("Bus con objetos"), &st.col_bus_objects);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("El bus choca con los objetos [fixed] del mapa (collision_mesh o boundingbox)."));
-                    ImGui::Checkbox(i18n::tr_lit("Bus con IA (autos)"), &st.col_bus_ai);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("El bus choca con los autos de la IA."));
-                    ImGui::Checkbox(i18n::tr_lit("Ruedas chocan con cordones y escalones"), &st.col_bus_wheel_walls);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("Apagado: las ruedas suben / pasan por encima de cordones, bordes de splines y escalones\n"
-                                                             "en vez de frenar el bus como una pared."));
-                    ImGui::Checkbox(i18n::tr_lit("Peaton con objetos (F7)"), &st.col_walk);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("Caminando (modo peaton) no se atraviesan paredes ni objetos."));
-                    ImGui::Checkbox(i18n::tr_lit("Ver colisiones (wireframe)"), &st.show_collisions);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("Dibuja las cajas de colision de cada objeto cercano, semitransparentes:\n"
-                                                             "naranja = collision_mesh, verde = boundingbox, rojo = poste (crashmode_pole).\n"
-                                                             "Sirve para ver objetos que chocan donde no deberian."));
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("La camara sigue a un bus de servicio al azar (horario del mapa)."));
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", i18n::tr_lit("Activado: un auto real de la parklist en cada [carpark_p], "
-                                                             "como OMSI. Desactivado: las cajas comunes del editor."));
-                    ImGui::EndMenu();
-                }
+                ImGui::Separator();
+                // the switches used while editing; everything else is in Ajustes
+                vista_changed |= ImGui::MenuItem(i18n::tr_lit("Rails path"), nullptr, &st.show_path_rails);
+                vista_changed |= ImGui::MenuItem(i18n::tr_lit("Ocultar nodos"), nullptr, &st.hide_nodes);
+                vista_changed |= ImGui::MenuItem(i18n::tr_lit("Sombras solares"), nullptr, &st.show_sun_shadows);
+                ImGui::MenuItem(i18n::tr_lit("Trafico IA"), nullptr, &st.ai_traffic_on);
                 if (vista_changed) {
                     EditorSidePanelState ev{};
                     ev.toggled_markers = true;
                     ev.save_ui_settings = true;
                     fire(panel, ev);
                 }
-                ImGui::Separator();
-                if (ImGui::BeginMenu(i18n::tr("menu.language"))) {
-                    const bool es = i18n::language() == i18n::Lang::Es;
-                    bool lang_changed = false;
-                    if (ImGui::MenuItem(i18n::tr("menu.spanish"), nullptr, es)) {
-                        i18n::set_language(i18n::Lang::Es);
-                        lang_changed = true;
-                    }
-                    if (ImGui::MenuItem(i18n::tr("menu.english"), nullptr, !es)) {
-                        i18n::set_language(i18n::Lang::En);
-                        lang_changed = true;
-                    }
-                    if (lang_changed) { // persisted with the other UI prefs (was lost on restart)
-                        EditorSidePanelState ev{};
-                        ev.save_ui_settings = true;
-                        fire(panel, ev);
-                    }
-                    ImGui::EndMenu();
-                }
                 ImGui::EndMenu();
             }
+            if (ImGui::MenuItem(i18n::tr_lit("Ajustes"))) panel.imgui_state().options_editor_open = true;
             // Help: suggestions and contact (the author's email and socials), official site, bug reports
             static bool s_contact_open = false;
             if (ImGui::BeginMenu(i18n::tr_lit("Ayuda"))) {

@@ -1,6 +1,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "ui/win32_dark.hpp"
 #include "editor_prop_dialogs.hpp"
 #include "ui/i18n.hpp"
 #include "omsi/utf8_win32.hpp"
@@ -166,7 +167,7 @@ void ensure_class() {
     wc.lpfnWndProc = modal_proc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = L"OmsiF4PropDlg";
-    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_3DFACE + 1);
+    wc.hbrBackground = omsi::ui::dark::bg_brush();
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     RegisterClassW(&wc);
     reg = true;
@@ -333,7 +334,7 @@ bool run_extra_lines_dialog(HWND owner, EditorObjectProps& io) {
 int run_entrypoint_picker_dialog(HWND owner, const map::GlobalMap& global,
                                  const std::vector<map::EntryPoint>& entries, int current_sel) {
     if (entries.empty()) {
-        MessageBoxW(owner, omsi::ui::i18n::tr_litw(L"No hay entrypoints en global.cfg"), L"Entrypoints", MB_OK | MB_ICONINFORMATION);
+        omsi::ui::dark::message_box(owner, omsi::ui::i18n::tr_litw(L"No hay entrypoints en global.cfg"), L"Entrypoints", MB_OK | MB_ICONINFORMATION);
         return -1;
     }
     static bool reg = false;
@@ -342,7 +343,7 @@ int run_entrypoint_picker_dialog(HWND owner, const map::GlobalMap& global,
         wc.lpfnWndProc = modal_proc;
         wc.hInstance = GetModuleHandleW(nullptr);
         wc.lpszClassName = L"OmsiF4EntrypointDlg";
-        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_3DFACE + 1);
+        wc.hbrBackground = omsi::ui::dark::bg_brush();
         wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
         RegisterClassW(&wc);
         reg = true;

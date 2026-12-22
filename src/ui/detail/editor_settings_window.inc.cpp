@@ -1,0 +1,531 @@
+// "Ajustes del editor": every option of the editor in one window, by page. Included by map_editor_imgui_panel.cpp.
+// Everything applies at once and is saved with the other preferences (omsi_f4_editor.cfg); the tile radius and the
+// texture limit, which reload things, apply when the control is released.
+
+namespace settings_ui {
+
+constexpr float kLabelW = 230.f;
+constexpr float kCtlW = 250.f;
+
+inline void section(const char* t) {
+    ImGui::Spacing();
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
+    ImGui::SeparatorText(t);
+    ImGui::PopStyleColor();
+}
+
+inline void help(const char* t) {
+    if (t && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::BeginTooltip();
+        ImGui::PushTextWrapPos(380.f);
+        ImGui::TextUnformatted(t);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+}
+
+inline void label(const char* t, const char* tip = nullptr) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(t);
+    help(tip);
+    ImGui::SameLine(kLabelW);
+    ImGui::SetNextItemWidth(kCtlW);
+}
+
+inline bool check(const char* t, bool* v, const char* tip = nullptr) {
+    ImGui::PushID(t);
+    label(t, tip);
+    const bool c = ImGui::Checkbox("##v", v);
+    help(tip);
+    ImGui::PopID();
+    return c;
+}
+
+// the chosen button: accent with dark text
+inline void push_on() {
+    ImGui::PushStyleColor(ImGuiCol_Button, theme::rgb(theme::accent));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, theme::rgb(theme::accent));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.08f, 0.06f, 1.f));
+}
+
+// a row of buttons, one of them on
+inline bool segmented(const char* t, int* v, const int* values, const char* const* names, int n, const char* tip = nullptr) {
+    ImGui::PushID(t);
+    label(t, tip);
+    bool changed = false;
+    const float gap = 3.f, w = (kCtlW + 40.f - gap * static_cast<float>(n - 1)) / static_cast<float>(n);
+    for (int i = 0; i < n; ++i) {
+        if (i) ImGui::SameLine(0.f, gap);
+        const bool on = *v == values[i];
+        if (on) push_on();
+        if (ImGui::Button(names[i], ImVec2(w, 0.f)) && !on) {
+            *v = values[i];
+            changed = true;
+        }
+        if (on) ImGui::PopStyleColor(3);
+        help(tip);
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+// live = applied while dragging; true once released (time to save)
+inline bool slider(const char* t, float* v, float lo, float hi, const char* fmt, const char* tip = nullptr) {
+    ImGui::PushID(t);
+    label(t, tip);
+    ImGui::SliderFloat("##v", v, lo, hi, fmt, ImGuiSliderFlags_AlwaysClamp);
+    const bool done = ImGui::IsItemDeactivatedAfterEdit();
+    help(tip);
+    ImGui::PopID();
+    return done;
+}
+
+// 0..1 shown as a percentage, 0 = off
+inline bool percent(const char* t, float* v, const char* tip = nullptr) {
+    float p = *v * 100.f;
+    const bool done = slider(t, &p, 0.f, 100.f, p < 0.5f ? i18n::tr_lit("apagado") : "%.0f %%", tip);
+    *v = p * 0.01f;
+    return done;
+}
+
+inline bool near_eq(float a, float b) { return std::fabs(a - b) < 0.006f; }
+
+} // namespace settings_ui
+
+// Tile radius / visual radius: the run loop applies them (re-stream) and saves.
+void fire_radii(const MapEditorImGuiArgs& args, int tiles, float visual_m) {
+    auto* ui = args.editor_ui_settings;
+    if (!ui) return;
+    ui->editor_tile_radius = tiles;
+    ui->editor_visual_radius_m = visual_m;
+    EditorSidePanelState ev{};
+    ev.apply_editor_options = true;
+    ev.options_tile_radius = tiles;
+    ev.options_visual_radius_m = visual_m;
+    ev.options_union_pct = ui->union_ball_screen_pct;
+    ev.options_grad_pct = ui->grad_circle_screen_pct;
+    ev.options_vsync = ui->vsync;
+    ev.options_vsync_set = false;
+    fire(*args.panel, ev);
+}
+
+void set_texture_limit(const MapEditorImGuiArgs& args, bool on) {
+    auto& st = args.panel->imgui_state();
+    if (st.tex_max_256 == on) return;
+    st.tex_max_256 = on;
+    EditorSidePanelState ev{};
+    ev.reload_file_textures = true;
+    ev.save_ui_settings = true;
+    fire(*args.panel, ev);
+}
+
+void apply_quality_preset(const MapEditorImGuiArgs& args, int q) {
+    auto& st = args.panel->imgui_state();
+    const omsi::QualityPreset p = omsi::quality_preset(q);
+    st.gfx.msaa = p.msaa;
+    st.gfx.post_aa = p.post_aa;
+    st.gfx.still_aa = p.still_aa;
+    st.gfx.render_scale = p.render_scale;
+    st.gfx.aniso = p.aniso;
+    st.gfx.ao = p.ao;
+    st.gfx.bloom = p.bloom;
+    st.gfx.sharpen = p.sharpen;
+    st.show_sun_shadows = p.shadows;
+    st.shadow_map_size = static_cast<std::uint32_t>(p.shadow_size);
+    st.shadow_distance_m = p.shadow_distance_m;
+    st.shaft_plus = p.shaft_plus;
+    st.fog_enabled = p.fog;
+    st.gfx.edge_fog = p.fog;
+    st.wet_roads = p.wet_roads;
+    st.parked_cars_on = p.parked_cars;
+    st.ui_animations = p.ui_animations;
+    st.ai_traffic_cars = p.ai_cars;
+    if (args.editor_ui_settings) args.editor_ui_settings->min_screen_size_pct = p.min_screen_pct;
+    set_texture_limit(args, p.tex_256);
+    fire_radii(args, p.tile_radius, p.visual_radius_m);
+}
+
+// The preset the settings are at now, -1 = none (changed by hand).
+int current_quality_preset(const MapEditorImGuiArgs& args) {
+    using settings_ui::near_eq;
+    const auto& st = args.panel->imgui_state();
+    const auto* ui = args.editor_ui_settings;
+    if (!ui) return -1;
+    for (int q = 0; q < omsi::kQualityPresetCount; ++q) {
+        const omsi::QualityPreset p = omsi::quality_preset(q);
+        if (st.gfx.msaa == p.msaa && st.gfx.post_aa == p.post_aa && st.gfx.still_aa == p.still_aa &&
+            near_eq(st.gfx.render_scale, p.render_scale) && st.gfx.aniso == p.aniso && near_eq(st.gfx.ao, p.ao) &&
+            near_eq(st.gfx.bloom, p.bloom) && near_eq(st.gfx.sharpen, p.sharpen) && st.tex_max_256 == p.tex_256 &&
+            st.show_sun_shadows == p.shadows && st.shadow_map_size == static_cast<std::uint32_t>(p.shadow_size) &&
+            near_eq(st.shadow_distance_m, p.shadow_distance_m) && st.shaft_plus == p.shaft_plus && st.fog_enabled == p.fog &&
+            st.wet_roads == p.wet_roads && near_eq(ui->editor_visual_radius_m, p.visual_radius_m) &&
+            ui->editor_tile_radius == p.tile_radius && near_eq(ui->min_screen_size_pct, p.min_screen_pct) &&
+            st.parked_cars_on == p.parked_cars)
+            return q;
+    }
+    return -1;
+}
+
+void draw_options_editor(const MapEditorImGuiArgs& args) {
+    using namespace settings_ui;
+    if (!args.panel || !args.editor_ui_settings) return;
+    auto& panel = *args.panel;
+    auto& st = panel.imgui_state();
+    auto& ui = *args.editor_ui_settings;
+    if (!st.options_editor_open) {
+        st.options_editor_seeded = false;
+        return;
+    }
+    static int s_tiles = 1, s_visual = 300;
+    static float s_scale = 1.f;
+    static bool s_drag = false; // a reloading slider is held: do not read the live value back
+    if (!s_drag) {
+        s_tiles = (std::clamp)(ui.editor_tile_radius, 1, 20);
+        s_visual = static_cast<int>(std::lround((std::clamp)(ui.editor_visual_radius_m, 0.f, 2000.f)));
+        s_scale = st.gfx.render_scale;
+    }
+    s_drag = false;
+
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(760.f, (std::min)(620.f, vp->WorkSize.y - 40.f)), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(720.f, 320.f), ImVec2(1200.f, 1600.f));
+    const std::string title = std::string(i18n::tr_lit("Ajustes del editor")) + "###feditor_settings";
+    if (!ImGui::Begin(title.c_str(), &st.options_editor_open, ImGuiWindowFlags_NoCollapse)) {
+        ImGui::End();
+        return;
+    }
+
+    static int s_page = 0;
+    const char* pages[] = {i18n::tr_lit("Gráficos"), i18n::tr_lit("Distancia y carga"), i18n::tr_lit("Ayudas visuales"),
+                           i18n::tr_lit("Interfaz"), i18n::tr_lit("Sonido"), i18n::tr_lit("Tráfico y bus")};
+    ImGui::BeginChild("##set_nav", ImVec2(160.f, 0.f), ImGuiChildFlags_None);
+    ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.f, 0.5f));
+    for (int i = 0; i < IM_ARRAYSIZE(pages); ++i)
+        if (ImGui::Selectable((std::string("   ") + pages[i]).c_str(), s_page == i, 0, ImVec2(0.f, 28.f))) s_page = i;
+    ImGui::PopStyleVar();
+    ImGui::EndChild();
+    ImGui::SameLine();
+    ImGui::BeginChild("##set_page", ImVec2(0.f, 0.f), ImGuiChildFlags_Borders);
+
+    bool changed = false; // panel state changed: markers rebuilt, preferences saved
+    auto reset_button = [&]() {
+        ImGui::Spacing();
+        ImGui::Separator();
+        return ImGui::Button(i18n::tr_lit("Restablecer esta página"));
+    };
+
+    if (s_page == 0) {
+        auto& g = st.gfx;
+        section(i18n::tr_lit("Calidad general"));
+        {
+            const char* names[] = {i18n::tr_lit("Muy baja"), i18n::tr_lit("Baja"), i18n::tr_lit("Media"), i18n::tr_lit("Alta"),
+                                   i18n::tr_lit("Ultra")};
+            const int now = current_quality_preset(args);
+            const float w = (ImGui::GetContentRegionAvail().x - 4.f * 4.f) / 5.f;
+            for (int q = 0; q < omsi::kQualityPresetCount; ++q) {
+                if (q) ImGui::SameLine(0.f, 4.f);
+                if (q == now) push_on();
+                if (ImGui::Button(names[q], ImVec2(w, 30.f))) {
+                    apply_quality_preset(args, q);
+                    s_scale = g.render_scale; // (or the slider below puts the old one back)
+                    changed = true;
+                }
+                if (q == now) ImGui::PopStyleColor(3);
+                const omsi::QualityPreset p = omsi::quality_preset(q);
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                    ImGui::SetTooltip(i18n::tr_lit("MSAA x%d, escala %d %%, texturas %s\nSombras %s, radio visual %d m, %d x %d tiles"), p.msaa,
+                                      static_cast<int>(p.render_scale * 100.f + 0.5f),
+                                      p.tex_256 ? "256 px" : i18n::tr_lit("completas"),
+                                      p.shadows ? std::to_string(p.shadow_size).c_str() : i18n::tr_lit("no"),
+                                      static_cast<int>(p.visual_radius_m), 2 * p.tile_radius + 1, 2 * p.tile_radius + 1);
+                }
+            }
+            ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
+            ImGui::TextUnformatted(now < 0 ? i18n::tr_lit("Personalizado: cambiaste algo respecto de los presets.")
+                                           : i18n::tr_lit("Cambia todo lo de abajo, la distancia y la carga de tiles."));
+            ImGui::PopStyleColor();
+        }
+        section(i18n::tr_lit("Estilo de la imagen"));
+        {
+            const int v[] = {0, 1, 2, 3, 4};
+            const char* n[] = {"OMSI", i18n::tr_lit("Natural"), i18n::tr_lit("Cálido"), i18n::tr_lit("Suave"), i18n::tr_lit("Vivo")};
+            changed |= segmented(i18n::tr_lit("Estilo"), &g.style, v, n, 5,
+                                 i18n::tr_lit("Colores y contraste de la vista 3D. No cambia el mapa.\nOMSI: tal cual. Suave: sombras abiertas y "
+                                              "poco contraste, descansa la vista en sesiones largas."));
+        }
+        changed |= slider(i18n::tr_lit("Brillo"), &g.brightness, -1.f, 1.f, "%.2f");
+        changed |= percent(i18n::tr_lit("Sombras de contacto"), &g.ao,
+                           i18n::tr_lit("Oscurece suave donde los objetos tocan el suelo y las paredes: dejan de parecer flotando."));
+        changed |= percent(i18n::tr_lit("Resplandor de luces"), &g.bloom);
+        changed |= percent(i18n::tr_lit("Nitidez"), &g.sharpen);
+
+        section(i18n::tr_lit("Bordes suaves (antialiasing)"));
+        {
+            const int v[] = {1, 2, 4, 8};
+            const char* n[] = {i18n::tr_lit("No"), "x2", "x4", "x8"};
+            changed |= segmented("MSAA", &g.msaa, v, n, 4,
+                                 i18n::tr_lit("Suaviza los bordes de edificios, postes y árboles. x4 es el mejor equilibrio."));
+            const int v2[] = {0, 1, 2};
+            const char* n2[] = {i18n::tr_lit("No"), "FXAA", "SMAA"};
+            changed |= segmented(i18n::tr_lit("Filtro final"), &g.post_aa, v2, n2, 3,
+                                 i18n::tr_lit("Se suma al MSAA. FXAA: casi gratis, un poco más borroso. SMAA: más nítido."));
+        }
+        changed |= check(i18n::tr_lit("Refinar con la cámara quieta"), &g.still_aa,
+                         i18n::tr_lit("Al soltar la cámara junta 16 imágenes en una: bordes casi perfectos sin costo al moverse."));
+        {
+            float pct = s_scale * 100.f;
+            const bool done = slider(i18n::tr_lit("Escala de render"), &pct, 50.f, 200.f, "%.0f %%",
+                                     i18n::tr_lit("Menos de 100 %: más FPS, menos detalle. Más de 100 %: la imagen se calcula más grande y se reduce "
+                                                  "(el mejor antialiasing y el más caro)."));
+            pct = std::round(pct / 5.f) * 5.f;
+            s_scale = pct * 0.01f;
+            if (done) {
+                g.render_scale = s_scale;
+                changed = true;
+            } else if (!near_eq(s_scale, g.render_scale)) {
+                s_drag = true;
+            }
+        }
+        section(i18n::tr_lit("Texturas"));
+        {
+            const int v[] = {1, 2, 4, 8, 16};
+            const char* n[] = {i18n::tr_lit("No"), "x2", "x4", "x8", "x16"};
+            changed |= segmented(i18n::tr_lit("Filtro anisotrópico"), &g.aniso, v, n, 5,
+                                 i18n::tr_lit("Calles y pisos nítidos vistos de costado."));
+            bool lim = st.tex_max_256;
+            if (check(i18n::tr_lit("Límite texturas 256px"), &lim, i18n::tr_lit("Ahorra memoria de video en placas chicas, se ve más borroso.")))
+                set_texture_limit(args, lim);
+        }
+        section(i18n::tr_lit("Luz y sombras"));
+        changed |= check(i18n::tr_lit("Sombras solares"), &st.show_sun_shadows);
+        ImGui::BeginDisabled(!st.show_sun_shadows);
+        {
+            int size = static_cast<int>(st.shadow_map_size);
+            const int v[] = {1024, 2048, 4096};
+            const char* n[] = {i18n::tr_lit("Baja"), i18n::tr_lit("Media"), i18n::tr_lit("Alta")};
+            if (segmented(i18n::tr_lit("Calidad de sombras"), &size, v, n, 3)) {
+                st.shadow_map_size = static_cast<std::uint32_t>(size);
+                changed = true;
+            }
+            changed |= slider(i18n::tr_lit("Distancia de sombras"), &st.shadow_distance_m, 0.f, 3000.f,
+                              st.shadow_distance_m > 0.f ? "%.0f m" : i18n::tr_lit("radio visual"),
+                              i18n::tr_lit("Hasta donde llegan las sombras (0 = el radio visual). Mas lejos = sombras mas gruesas cerca."));
+            changed |= check(i18n::tr_lit("Rayos de luz Plus (mas costoso)"), &st.shaft_plus);
+        }
+        ImGui::EndDisabled();
+        section(i18n::tr_lit("Ambiente"));
+        changed |= check(i18n::tr_lit("Niebla"), &st.fog_enabled);
+        ImGui::BeginDisabled(!st.fog_enabled);
+        changed |= check(i18n::tr_lit("Fundir el borde cargado"), &g.edge_fog,
+                         i18n::tr_lit("Lo más lejano se disuelve en el horizonte en vez de cortarse de golpe."));
+        ImGui::EndDisabled();
+        changed |= check(i18n::tr_lit("Calle mojada con lluvia"), &st.wet_roads,
+                         i18n::tr_lit("Cuando llueve (Clima), el asfalto, los adoquines y las veredas se\n"
+                                      "oscurecen y reflejan el cielo, el sol y los faroles. Solo esas texturas\n"
+                                      "(por el nombre); se mojan y secan de a poco. Casi no cuesta rendimiento."));
+        section(i18n::tr_lit("Pantalla"));
+        {
+            bool v = ui.vsync;
+            if (check(i18n::tr_lit("Sincronizacion vertical (VSync)"), &v, i18n::tr_lit("(limita FPS al Hz del monitor)"))) {
+                ui.vsync = v;
+                EditorSidePanelState ev{};
+                ev.options_vsync = v;
+                ev.options_vsync_set = true;
+                fire(panel, ev);
+            }
+        }
+        if (reset_button()) {
+            const bool ed = g.edge_fog;
+            g = {};
+            g.edge_fog = ed;
+            apply_quality_preset(args, 3);
+            changed = true;
+        }
+    } else if (s_page == 1) {
+        section(i18n::tr_lit("Carga de tiles"));
+        ImGui::PushID("tiles");
+        label(i18n::tr_lit("Radio de tiles"), i18n::tr_lit("Cuántos tiles se cargan alrededor de la cámara. Más tiles usan más memoria y tardan más."));
+        {
+            const int side = 2 * s_tiles + 1;
+            char f[48];
+            std::snprintf(f, sizeof f, "%%d  (%d x %d)", side, side);
+            ImGui::SliderInt("##v", &s_tiles, 1, 20, f, ImGuiSliderFlags_AlwaysClamp);
+        }
+        const bool tiles_done = ImGui::IsItemDeactivatedAfterEdit();
+        if (ImGui::IsItemActive()) s_drag = true;
+        ImGui::PopID();
+        ImGui::PushID("vis");
+        label(i18n::tr_lit("Radio visual"), i18n::tr_lit("Hasta dónde se dibujan los objetos."));
+        ImGui::SliderInt("##v", &s_visual, 0, 2000, s_visual <= 0 ? i18n::tr_lit("sin limite") : "%d m", ImGuiSliderFlags_AlwaysClamp);
+        const bool vis_done = ImGui::IsItemDeactivatedAfterEdit();
+        if (ImGui::IsItemActive()) s_drag = true;
+        ImGui::PopID();
+        if (tiles_done || vis_done) {
+            if (s_visual > 0) s_visual = (std::max)(50, (s_visual / 50) * 50);
+            fire_radii(args, s_tiles, static_cast<float>(s_visual));
+        }
+        if (s_visual > 0 && s_visual > s_tiles * 300 + 150) {
+            ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
+            ImGui::TextWrapped(i18n::tr_lit("El radio visual pasa lo que se carga: para ver más lejos subí también el radio de tiles (%d m por tile)."), 300);
+            ImGui::PopStyleColor();
+        }
+        section(i18n::tr_lit("Objetos chicos y lejanos"));
+        if (slider(i18n::tr_lit("Tamano min. en pantalla"), &ui.min_screen_size_pct, 0.f, 5.f,
+                   ui.min_screen_size_pct <= 0.f ? i18n::tr_lit("desactivado") : "%.2f %%",
+                   i18n::tr_lit("SCO/SLI cuyo tamano proyectado sea menor a este % del alto de pantalla no se dibujan. 0 = desactivado.")))
+            save_ui_prefs_now(args);
+        if (reset_button()) {
+            const omsi::QualityPreset p = omsi::quality_preset(3);
+            ui.min_screen_size_pct = p.min_screen_pct;
+            fire_radii(args, p.tile_radius, p.visual_radius_m);
+        }
+    } else if (s_page == 2) {
+        section(i18n::tr_lit("Flechas y nodos"));
+        changed |= check(i18n::tr_lit("Flechas spline"), &st.show_spline_ends);
+        changed |= check(i18n::tr_lit("Flechas 3D (path + spline)"), &st.arrows_3d,
+                         i18n::tr_lit("Una sola flecha 3D translucida en cada extremo, en vez de "
+                                      "la flecha de spline y las esferas de path por separado."));
+        changed |= check(i18n::tr_lit("Flechas XYZ (mover)"), &st.xyz_gizmo,
+                         i18n::tr_lit("Flechas X (rojo), Y (verde), Z (azul) sobre el .sco / .sli "
+                                      "seleccionado: arrastra una flecha para moverlo en ese eje."));
+        changed |= check(i18n::tr_lit("Ocultar nodos"), &st.hide_nodes,
+                         i18n::tr_lit("Sin nodos de spline ni de path: no se dibujan ni se pueden "
+                                      "seleccionar o arrastrar."));
+        float u = ui.union_ball_screen_pct * 100.f, c = ui.grad_circle_screen_pct * 100.f;
+        bool save = slider(i18n::tr_lit("Bola de union (spline)"), &u, 0.5f, 10.f, "%.1f %%");
+        save |= slider(i18n::tr_lit("Circulo de gradiente"), &c, 0.5f, 10.f, "%.1f %%");
+        ui.union_ball_screen_pct = u * 0.01f;
+        ui.grad_circle_screen_pct = c * 0.01f;
+        section(i18n::tr_lit("Splines y paths"));
+        {
+            const int v[] = {0, 1};
+            const char* n[] = {i18n::tr("paths.style.original"), i18n::tr("paths.style.modern")};
+            changed |= segmented(i18n::tr("paths.style"), &st.path_style, v, n, 2);
+        }
+        changed |= check(i18n::tr_lit("Rails path"), &st.show_path_rails);
+        changed |= check(i18n::tr_lit("Ocultar splines [onlyeditor] (malla)"), &st.hide_onlyeditor_splines);
+        section(i18n::tr_lit("Objetos"));
+        changed |= check(i18n::tr_lit("Punto en el origen del .sco seleccionado"), &st.show_sco_origin);
+        changed |= check(i18n::tr_lit("Objetos onlyeditor"), &st.show_onlyeditor_objects,
+                         i18n::tr_lit("Los objetos [onlyeditor] (entrypoints, ayudas del editor). "
+                                      "No afecta a los autos del car park real."));
+        changed |= check(i18n::tr_lit("Show carpark"), &st.show_carpark_helpers,
+                         i18n::tr_lit("Las cajas de ayuda de los estacionamientos [carpark_p] junto a los autos reales."));
+        changed |= check(i18n::tr_lit("Ver colisiones (wireframe)"), &st.show_collisions,
+                         i18n::tr_lit("Dibuja las cajas de colision de cada objeto cercano, semitransparentes:\n"
+                                      "naranja = collision_mesh, verde = boundingbox, rojo = poste (crashmode_pole).\n"
+                                      "Sirve para ver objetos que chocan donde no deberian."));
+        changed |= check(i18n::tr_lit("Semaforos x5"), &st.traffic_light_x5);
+        if (save) save_ui_prefs_now(args);
+        if (reset_button()) {
+            const map::EditorUiSettings def{};
+            st.show_spline_ends = def.show_spline_ends;
+            st.arrows_3d = def.arrows_3d;
+            st.xyz_gizmo = def.xyz_gizmo;
+            st.hide_nodes = def.hide_nodes;
+            st.path_style = def.path_style;
+            st.show_path_rails = def.show_path_rails;
+            st.hide_onlyeditor_splines = def.hide_onlyeditor_splines;
+            st.show_sco_origin = def.show_sco_origin;
+            st.show_onlyeditor_objects = def.show_onlyeditor_objects;
+            st.show_carpark_helpers = st.show_collisions = st.traffic_light_x5 = false;
+            ui.union_ball_screen_pct = def.union_ball_screen_pct;
+            ui.grad_circle_screen_pct = def.grad_circle_screen_pct;
+            changed = true;
+        }
+    } else if (s_page == 3) {
+        auto& g = st.gfx;
+        section(i18n::tr_lit("Interfaz"));
+        {
+            label(i18n::tr("menu.language"));
+            const int cur = static_cast<int>(i18n::language());
+            if (ImGui::BeginCombo("##lang", i18n::lang_name(cur))) {
+                for (int l = 0; l < i18n::kLangCount; ++l) {
+                    if (ImGui::Selectable(i18n::lang_name(l), l == cur) && l != cur) {
+                        i18n::set_language(i18n::lang_from_int(l));
+                        changed = true;
+                    }
+                }
+                ImGui::EndCombo();
+            }
+        }
+        changed |= check(i18n::tr_lit("Animaciones de interfaz"), &st.ui_animations,
+                         i18n::tr_lit("Ventanas y menus aparecen con fundido suave, sombras y onda al hacer click."));
+        section(i18n::tr_lit("Accesibilidad"));
+        {
+            label(i18n::tr_lit("Filtro para daltonismo"),
+                  i18n::tr_lit("Cambia los colores de la vista 3D para distinguir lo que se confunde. No cambia el mapa."));
+            const char* f[] = {i18n::tr_lit("No"), i18n::tr_lit("Deuteranopia (verde)"), i18n::tr_lit("Protanopia (rojo)"),
+                               i18n::tr_lit("Tritanopia (azul)"), i18n::tr_lit("Escala de grises")};
+            changed |= ImGui::Combo("##cbf", &g.color_filter, f, 5);
+            ImGui::BeginDisabled(g.color_filter == 0);
+            changed |= percent(i18n::tr_lit("Intensidad del filtro"), &g.color_filter_amount);
+            ImGui::EndDisabled();
+            static float s_text = 0.f; // (applied once released: the slider would move under the mouse)
+            static bool s_text_held = false;
+            if (!s_text_held) s_text = g.text_scale * 100.f;
+            if (slider(i18n::tr_lit("Tamaño del texto"), &s_text, 90.f, 140.f, "%.0f %%")) {
+                g.text_scale = std::round(s_text / 5.f) * 0.05f;
+                changed = true;
+                s_text_held = false;
+            } else {
+                s_text_held = std::fabs(s_text - g.text_scale * 100.f) > 0.5f && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+            }
+        }
+        section(i18n::tr_lit("Teclado"));
+
+        if (ImGui::Button(i18n::tr_lit("Atajos…"))) {
+            EditorSidePanelState ev{};
+            ev.show_shortcuts_dialog = true;
+            fire(panel, ev);
+        }
+    } else if (s_page == 4) {
+        section(i18n::tr_lit("Sonidos del editor"));
+        changed |= check(i18n::tr_lit("Sonidos al colocar y borrar"), &st.place_feedback);
+        changed |= slider(i18n::tr_lit("Volumen"), &st.place_feedback_volume, 0.f, 100.f, "%.0f %%");
+        changed |= check(i18n::tr_lit("Sonidos de interfaz"), &st.ui_sounds,
+                         i18n::tr_lit("Click suave al usar botones, pestanas, casillas y al abrir menus\n(usa el volumen de los sonidos del editor)."));
+        if (g_options_sound) {
+            section(i18n::tr_lit("Sonido del mapa"));
+            g_options_sound();
+        }
+    } else {
+        section(i18n::tr_lit("Trafico IA"));
+        check(i18n::tr_lit("Trafico IA"), &st.ai_traffic_on,
+              i18n::tr_lit("Trafico aleatorio del mapa (ailists.cfg) con la IA de openOMSI: "
+                           "autos reales con sus scripts y animaciones, semaforos y prioridades."));
+        ImGui::PushID("cars");
+        label(i18n::tr_lit("Cantidad de autos"));
+        ImGui::SliderInt("##v", &st.ai_traffic_cars, 5, 400, i18n::tr_lit("%d autos"), ImGuiSliderFlags_AlwaysClamp);
+        ImGui::PopID();
+        changed |= check(i18n::tr_lit("Car park real"), &st.parked_cars_on,
+                         i18n::tr_lit("Activado: un auto real de la parklist en cada [carpark_p], "
+                                      "como OMSI. Desactivado: las cajas comunes del editor."));
+        section(i18n::tr_lit("Bus"));
+        check(i18n::tr_lit("Seguir bus IA"), &st.follow_ai_bus,
+              i18n::tr_lit("La camara sigue a un bus de servicio al azar (horario del mapa)."));
+        check(i18n::tr_lit("Entrypoint lleva el bus que manejo"), &st.ep_move_bus,
+              i18n::tr_lit("Conduciendo: al elegir otro entrypoint, el bus en el que vas subido "
+                           "se teletransporta ahi (solo ese bus, no los demas)."));
+        section(i18n::tr_lit("Colisiones"));
+        check(i18n::tr_lit("Bus con objetos"), &st.col_bus_objects,
+              i18n::tr_lit("El bus choca con los objetos [fixed] del mapa (collision_mesh o boundingbox)."));
+        check(i18n::tr_lit("Bus con IA (autos)"), &st.col_bus_ai, i18n::tr_lit("El bus choca con los autos de la IA."));
+        check(i18n::tr_lit("Ruedas chocan con cordones"), &st.col_bus_wheel_walls,
+              i18n::tr_lit("Apagado: las ruedas suben / pasan por encima de cordones, bordes de splines y escalones\n"
+                           "en vez de frenar el bus como una pared."));
+        check(i18n::tr_lit("Peaton con objetos (F7)"), &st.col_walk,
+              i18n::tr_lit("Caminando (modo peaton) no se atraviesan paredes ni objetos."));
+    }
+
+    ImGui::EndChild();
+    ImGui::End();
+    if (changed) {
+        EditorSidePanelState ev{};
+        ev.toggled_markers = true;
+        ev.save_ui_settings = true;
+        fire(panel, ev);
+    }
+}

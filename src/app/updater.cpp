@@ -1,3 +1,4 @@
+#include "ui/win32_dark.hpp"
 #include "omsi/updater.hpp"
 #include "ui/i18n.hpp"
 #include "ui/loading_screen.hpp"
@@ -333,11 +334,11 @@ bool launch_installer() {
             L" ' + $_.Exception.Message, 'Feditor'); Start-Process -FilePath $exe -WorkingDirectory $dir; exit 1 }\r\n"
             L"$f=New-Object System.Windows.Forms.Form; $f.Text='Feditor - " + widen(omsi::ui::i18n::tr_lit("Actualizando")) +
             L"'; $f.Width=460; $f.Height=140; $f.StartPosition='CenterScreen'; $f.FormBorderStyle='FixedDialog';"
-            L" $f.MaximizeBox=$false; $f.MinimizeBox=$false; $f.TopMost=$true\r\n"
+            L" $f.MaximizeBox=$false; $f.MinimizeBox=$false; $f.TopMost=$true; $f.BackColor='#211D19'; $f.ForeColor='#EDE4D8'\r\n"
             L"$l=New-Object System.Windows.Forms.Label; $l.Left=16; $l.Top=14; $l.Width=410; $l.Text='" +
             widen(omsi::ui::i18n::tr_lit("Esperando que se cierre el editor...")) + L"'; $f.Controls.Add($l)\r\n"
-            L"$b=New-Object System.Windows.Forms.ProgressBar; $b.Left=16; $b.Top=44; $b.Width=410; $b.Height=22;"
-            L" $b.Maximum=1000; $f.Controls.Add($b)\r\n"
+            L"$b=New-Object System.Windows.Forms.Panel; $b.BackColor='#3E362E'; $b.Left=16; $b.Top=44; $b.Width=410; $b.Height=8;"
+            L" $bi=New-Object System.Windows.Forms.Panel; $bi.BackColor='#D8A657'; $bi.Height=8; $bi.Width=0; $b.Controls.Add($bi); $f.Controls.Add($b)\r\n"
             L"$f.Show(); [System.Windows.Forms.Application]::DoEvents()\r\n"
             L"while (Get-Process -Id " + std::to_wstring(pid) + L" -ErrorAction SilentlyContinue)"
             L" { Start-Sleep -Milliseconds 200; [System.Windows.Forms.Application]::DoEvents() }\r\n"
@@ -354,7 +355,7 @@ bool launch_installer() {
             L"  if ([System.IO.File]::Exists($t)) { [System.IO.File]::SetAttributes($t, 'Normal') }\r\n"
             L"  for ($r=0; $r -lt 20; $r++) { try { [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $t, $true); break }"
             L" catch { if ($r -eq 19) { throw }; Start-Sleep -Milliseconds 250 } }\r\n"
-            L"  if (($i % 8) -eq 0 -or $i -eq $n) { $b.Value=[int](1000*$i/$n); $l.Text=('" +
+            L"  if (($i % 8) -eq 0 -or $i -eq $n) { $bi.Width=[int](410*$i/$n); $l.Text=('" +
             widen(omsi::ui::i18n::tr_lit("Instalando la version nueva...")) +
             L" {0}/{1}' -f $i,$n); [System.Windows.Forms.Application]::DoEvents() } }\r\n"
             L"} finally { $z.Dispose() }\r\n"
@@ -407,7 +408,7 @@ bool run_startup_update() {
                       omsi::ui::i18n::tr_lit("tenes") + " " + kEditorVersion + ")\n\n";
     if (!st.notes.empty()) msg += st.notes + "\n\n";
     msg += omsi::ui::i18n::tr_lit("¿Actualizar ahora? Se descarga, se instala y Feditor se vuelve a abrir.");
-    if (MessageBoxW(nullptr, widen(msg).c_str(), L"Feditor", MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST) != IDYES) {
+    if (omsi::ui::dark::message_box(nullptr, widen(msg).c_str(), L"Feditor", MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST) != IDYES) {
         dismiss();
         return false;
     }
@@ -430,7 +431,7 @@ bool run_startup_update() {
         st.error = omsi::ui::i18n::tr_lit("no se pudo iniciar el instalador");
     }
     ls.close();
-    MessageBoxW(nullptr,
+    omsi::ui::dark::message_box(nullptr,
                 widen(std::string(omsi::ui::i18n::tr_lit("No se pudo actualizar:")) + " " + st.error).c_str(), L"Feditor",
                 MB_OK | MB_ICONWARNING | MB_TOPMOST);
     dismiss();

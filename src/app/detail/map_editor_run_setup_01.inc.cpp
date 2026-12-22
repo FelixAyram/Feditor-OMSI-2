@@ -130,23 +130,23 @@
     report_boot(0.64f, omsi::ui::i18n::tr_lit("Iniciando GLFW / DirectX…"));
     if (!glfwInit()) return 5;
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     const int editor_win_w = 1600;
     GLFWwindow* window = glfwCreateWindow(editor_win_w, 900,
                                           view_only ? omsi::ui::i18n::tr_lit("Feditor (solo visualización)") : "Feditor",
                                           nullptr, nullptr);
     if (!window) return 6;
 #ifdef _WIN32
-    // Black window from the very first paint (Windows paints the class brush = white until DX12 presents).
+    // The window stays cloaked (real, sized, drawable, not on the desktop) until its first frame is presented: before
+    // that Windows showed it white for a second or more. The loading card is what the user sees meanwhile.
     if (HWND hwnd_boot = glfwGetWin32Window(window)) {
-        SetClassLongPtrW(hwnd_boot, GCLP_HBRBACKGROUND, reinterpret_cast<LONG_PTR>(GetStockObject(BLACK_BRUSH)));
-        if (HDC dc = GetDC(hwnd_boot)) {
-            RECT rc{};
-            GetClientRect(hwnd_boot, &rc);
-            FillRect(dc, &rc, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
-            ReleaseDC(hwnd_boot, dc);
-        }
+        SetClassLongPtrW(hwnd_boot, GCLP_HBRBACKGROUND, reinterpret_cast<LONG_PTR>(omsi::ui::dark::bg_brush()));
+        omsi::ui::dark::apply(hwnd_boot);
+        omsi::ui::dark::cloak(hwnd_boot, true);
     }
 #endif
+    glfwShowWindow(window);
+    int boot_cloak_frames = 3; // main-loop frames left before it is shown
     boot_trace.mark("glfw_window");
 
     // Prefs + async tile parse start BEFORE dx12 so disk/CPU overlap GPU device init.
@@ -167,6 +167,12 @@
             s.parked_cars_on = false;
             s.ui_animations = false;
             s.vsync = true;
+            s.gfx.msaa = 1;
+            s.gfx.post_aa = 1;
+            s.gfx.render_scale = 0.75f;
+            s.gfx.aniso = 4;
+            s.gfx.ao = 0.f;
+            s.gfx.bloom = 0.f;
             log::info("perf profile laptop: first run - shadows off, 256 px textures, small far objects culled, "
                       "parked cars as boxes, no UI animations, vsync");
         }
@@ -325,18 +331,6 @@
     if (!editor_ui_settings.tex_max_256_from_file)
         editor_ui_settings.tex_max_256 = cfg.game_opts.tex_max_256;
     panel.apply_ui_settings(editor_ui_settings);
-    if (omsi::visual_quality_native_textures() && editor_ui_settings.tex_max_256) {
-        editor_ui_settings.tex_max_256 = false;
-        editor_ui_settings.tex_max_256_from_file = true;
-        panel.apply_ui_settings(editor_ui_settings);
-        pending_visual_texture_reload = true;
-        log::info("visual_quality: texmax256=0 (nativo+mipmaps)");
-    }
-    if (omsi::visual_quality_enabled()) {
-        log::info("visual_quality: MSAA=" + std::to_string(omsi::visual_quality_msaa_samples()) +
-                  " AF=16 mip_bias=" + std::to_string(omsi::visual_quality_mip_lod_bias()) +
-                  " FXAA=" + (omsi::visual_quality_fxaa_enabled() ? "1" : "0"));
-    }
     gfx::dx12::set_texture_max_edge(editor_ui_settings.tex_max_256 ? 256u : 0u);
     log::info(std::string("texmax256=") + (editor_ui_settings.tex_max_256 ? "1" : "0") +
               (editor_ui_settings.tex_max_256_from_file ? " (editor Vista)" : " (options.cfg)"));
@@ -442,9 +436,8 @@
         report_boot(0.97f, omsi::ui::i18n::tr_lit("Cargando geometría…"));
         pump_boot_ui();
     }
-    // Hand off to ImGui busy toast — close Win32 loading dialog so it does not cover the editor.
-    report_boot(1.f, omsi::ui::i18n::tr_lit("Listo"));
-    cfg.boot_progress = {};
+    // (the card closes when the window is shown, after the first frames of the main loop)
+    report_boot(0.98f, omsi::ui::i18n::tr_lit("Preparando la primera imagen…"));
 
     object_count = 0;
     spline_count = 0;

@@ -45,11 +45,15 @@ void HelloO3dRenderer::pick_msaa_quality() {
     d.msaa_samples = 1;
     d.msaa_quality = 0;
     if (!d.device) return;
-    unsigned want = omsi::visual_quality_msaa_samples();
+    static const int env = [] {
+        const char* e = std::getenv("OMSI_MSAA");
+        return e && *e ? std::atoi(e) : 0;
+    }();
+    const unsigned want = static_cast<unsigned>((std::clamp)(env > 0 ? env : d.gfx.msaa, 1, 8));
     if (want <= 1) return;
-    const UINT candidates[] = {want, 8u, 4u, 2u};
+    const UINT candidates[] = {8u, 4u, 2u};
     for (UINT c : candidates) {
-        if (c <= 1) continue;
+        if (c > want) continue;
         D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS q{};
         q.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
         q.SampleCount = c;
@@ -303,13 +307,73 @@ void HelloO3dRenderer::resize(std::uint32_t width, std::uint32_t height) {
         rtv_handle.ptr += static_cast<SIZE_T>(rtv_descriptor_size_);
     }
 
-    create_msaa_color_buffer(width_, height_);
-    create_depth_buffer(width_, height_);
-    create_scene_color_buffers(width_, height_);
+    create_scene_targets();
 
     impl_->viewport.Width = static_cast<float>(width);
     impl_->viewport.Height = static_cast<float>(height);
     scene_viewport_rect(width_, height_, impl_->viewport, impl_->scissor);
+}
+
+// Everything the 3D scene is drawn into, at the window's size times the render scale.
+void HelloO3dRenderer::create_scene_targets() {
+    auto& d = *impl_;
+    static const float s_env = [] {
+        const char* e = std::getenv("FEDITOR_RENDER_SCALE");
+        return e && *e ? static_cast<float>(std::atof(e)) : 0.f;
+    }();
+    d.render_scale = d.look.ready_to_scale() ? (std::clamp)(s_env > 0.f ? s_env : d.gfx.render_scale, 0.25f, 2.f) : 1.f;
+    // (a 4K window at 2x is 132 megapixels with 8x MSAA: hold the scene at 5120 px wide over the window's size)
+    if (d.render_scale > 1.f && width_ > 0)
+        d.render_scale = (std::max)(1.f, (std::min)(d.render_scale, 5120.f / static_cast<float>(width_)));
+    d.scene_w = (std::max)(1u, static_cast<UINT>(std::lround(static_cast<float>(width_) * d.render_scale)));
+    d.scene_h = (std::max)(1u, static_cast<UINT>(std::lround(static_cast<float>(height_) * d.render_scale)));
+    create_msaa_color_buffer(d.scene_w, d.scene_h);
+    create_depth_buffer(d.scene_w, d.scene_h);
+    create_scene_color_buffers(d.scene_w, d.scene_h);
+    ID3D12Resource* scenes[kFrameCount]{};
+    for (std::uint32_t i = 0; i < kFrameCount; ++i) scenes[i] = d.scene_color[i].Get();
+    if (d.look.ready_to_scale() && !gl_)
+        (void)d.look.create_targets(scenes, kFrameCount, d.depth_buffer.Get(), (std::max)(1u, d.msaa_samples), d.scene_w, d.scene_h,
+                                    width_, height_);
+    d.still_frames = 0;
+    d.scene_cache_valid = false;
+}
+
+void HelloO3dRenderer::set_graphics_settings(const omsi::GraphicsSettings& g) {
+    graphics_ = g;
+    if (gl_) set_render_scale((std::min)(1.f, g.render_scale));
+    if (!impl_ || impl_->gfx == g) return;
+    auto& d = *impl_;
+    const omsi::GraphicsSettings old = d.gfx;
+    d.gfx = g;
+    scene_dirty(d, "graphics settings");
+    d.still_frames = 0;
+    if (gl_ || !d.device || !d.depth_buffer) return;
+    const bool pipes = old.msaa != g.msaa || old.aniso != g.aniso;
+    const bool shadows = old.shadow_size != g.shadow_size && d.csm_depth;
+    if (!pipes && !shadows && old.render_scale == g.render_scale) return;
+    wait_gpu_idle_for_upload("graphics settings");
+    if (shadows) { // (made again at the new size by the next frame)
+        d.sun_shadow_map_size = static_cast<UINT>((std::clamp)(g.shadow_size, 512, 4096));
+        d.csm_ready = false;
+        d.csm_depth.Reset();
+        d.shadow_dir_dirty = true;
+        d.xlight_dirty = true;
+        if (!pipes && old.render_scale == g.render_scale) return;
+    }
+    if (pipes) {
+        const UINT samples_before = d.msaa_samples;
+        pick_msaa_quality();
+        if (samples_before != d.msaa_samples || old.aniso != g.aniso) {
+            release_scene_pipelines(d);
+            if (!create_pipeline() || !create_axis_pipeline()) omsi::log::error("graphics settings: pipelines failed");
+            if (!ensure_sky_resources(d)) omsi::log::warn("graphics settings: sky pipelines failed");
+            for (auto& m : d.mirrors) m = {};
+        }
+    }
+    create_scene_targets();
+    omsi::log::info("graphics settings: msaa=" + std::to_string(d.msaa_samples) + " aniso=" + std::to_string(g.aniso) +
+                    " scene=" + std::to_string(d.scene_w) + "x" + std::to_string(d.scene_h));
 }
 
 void HelloO3dRenderer::set_pending_screenshot(const std::filesystem::path& path) {

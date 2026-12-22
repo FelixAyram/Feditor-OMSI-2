@@ -7,10 +7,20 @@
 
 namespace omsi::ui::dark {
 
-// Dark title bar (DWM immersive dark mode) for a Win32 window.
+// Dark mode for every native window of the process (title bars, menus, file dialogs, the old Win32 dialogs) and no
+// white "not responding" ghost over a busy window. Call once, on the UI thread, before the first window.
+void enable_process();
+
+// Dark title bar in the editor's own colours (DWM) for a Win32 window.
 void apply(HWND hwnd);
+void round_corners(HWND hwnd);
 // Center the window on the work area of its monitor.
 void center(HWND hwnd);
+// A cloaked window exists, has a size and can be drawn to, but the desktop does not show it yet.
+void cloak(HWND hwnd, bool on);
+
+// MessageBoxW in the editor's palette: same arguments, same return values.
+int message_box(HWND owner, const wchar_t* text, const wchar_t* title, UINT type);
 
 // Paint handlers to call from a WndProc. Return true when handled.
 bool handle_ctlcolor(UINT msg, WPARAM wp, LRESULT& out);

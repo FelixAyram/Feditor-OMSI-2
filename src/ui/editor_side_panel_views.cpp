@@ -314,6 +314,7 @@ void EditorSidePanel::apply_ui_settings(const map::EditorUiSettings& ui) {
     imgui_state_.show_onlyeditor_objects = ui.show_onlyeditor_objects;
     imgui_state_.shadow_distance_m = ui.shadow_distance_m;
     imgui_state_.shadow_map_size = ui.shadow_map_size;
+    imgui_state_.gfx = ui.gfx;
     imgui_state_.path_style = ui.path_style == 1 ? 1 : 0;
     imgui_state_.hide_onlyeditor_splines = ui.hide_onlyeditor_splines;
     imgui_state_.hints_ignore = ui.hints_ignore;
@@ -334,7 +335,7 @@ void EditorSidePanel::apply_ui_settings(const map::EditorUiSettings& ui) {
     imgui_state_.spline_set_mode = ui.spline_set_mode;
     imgui_state_.ui_animations = ui.ui_animations;
     imgui_state_.ui_sounds = ui.ui_sounds;
-    i18n::set_language(ui.language == 1 ? i18n::Lang::En : i18n::Lang::Es);
+    i18n::set_language(i18n::lang_from_int(ui.language));
     if (s_chk_ends_)
         SendMessageW(s_chk_ends_, BM_SETCHECK, ui.show_spline_ends ? BST_CHECKED : BST_UNCHECKED, 0);
     if (s_chk_path_ends_)
@@ -466,6 +467,7 @@ void EditorSidePanel::collect_ui_settings(map::EditorUiSettings& out) const {
         out.show_onlyeditor_objects = imgui_state_.show_onlyeditor_objects;
         out.shadow_distance_m = imgui_state_.shadow_distance_m;
         out.shadow_map_size = imgui_state_.shadow_map_size;
+        out.gfx = imgui_state_.gfx;
         out.path_style = imgui_state_.path_style == 1 ? 1 : 0;
         out.hide_onlyeditor_splines = imgui_state_.hide_onlyeditor_splines;
         out.hints_ignore = imgui_state_.hints_ignore;
@@ -486,7 +488,7 @@ void EditorSidePanel::collect_ui_settings(map::EditorUiSettings& out) const {
         out.spline_set_mode = imgui_state_.spline_set_mode;
         out.ui_animations = imgui_state_.ui_animations;
         out.ui_sounds = imgui_state_.ui_sounds;
-        out.language = i18n::language() == i18n::Lang::En ? 1 : 0;
+        out.language = static_cast<int>(i18n::language());
         return;
     }
     out.show_spline_ends =

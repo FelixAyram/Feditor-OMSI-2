@@ -2229,7 +2229,7 @@
         const auto sco_path = dir / (stem + ".sco");
         HWND owner = glfwGetWin32Window(window);
         if (std::filesystem::exists(o3d_path, ec) || std::filesystem::exists(sco_path, ec)) {
-            const int ans = MessageBoxW(owner, omsi::ui::i18n::tr_litw(L"El .sco/.o3d ya existe. ¿Sobrescribir?"), L"Bake .sco",
+            const int ans = omsi::ui::dark::message_box(owner, omsi::ui::i18n::tr_litw(L"El .sco/.o3d ya existe. ¿Sobrescribir?"), L"Bake .sco",
                                         MB_YESNO | MB_ICONWARNING);
             if (ans != IDYES) return;
         }
@@ -7943,7 +7943,7 @@
             return true;
         }
         HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
-        const int ans = MessageBoxW(
+        const int ans = omsi::ui::dark::message_box(
             owner,
             omsi::ui::i18n::tr_litw(L"¿Salir de Mesh?\n\nSí = quedarse\nNo = descartar malla y salir\nCancelar = seguir"),
             L"Bake mesh", MB_YESNOCANCEL | MB_ICONQUESTION);
@@ -7955,7 +7955,7 @@
     };
     [[maybe_unused]] auto mesh_cancel_creation = [&]() {
         HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
-        const int ans = MessageBoxW(owner, omsi::ui::i18n::tr_litw(L"¿Borrar toda la malla en edición?"), omsi::ui::i18n::tr_litw(L"Cancelar creación"),
+        const int ans = omsi::ui::dark::message_box(owner, omsi::ui::i18n::tr_litw(L"¿Borrar toda la malla en edición?"), omsi::ui::i18n::tr_litw(L"Cancelar creación"),
                                     MB_YESNO | MB_ICONQUESTION);
         if (ans != IDYES) return;
         mesh_clear_buffer();
@@ -8710,7 +8710,7 @@
             return true;
         }
         HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
-        const int ans = MessageBoxW(
+        const int ans = omsi::ui::dark::message_box(
             owner,
             omsi::ui::i18n::tr_litw(L"¿Guardar los paths del .sco?\n\nSí = escribir .sco\nNo = descartar cambios\nCancelar = seguir editando"),
             omsi::ui::i18n::tr_litw(L"Editar paths .sco"), MB_YESNOCANCEL | MB_ICONQUESTION);

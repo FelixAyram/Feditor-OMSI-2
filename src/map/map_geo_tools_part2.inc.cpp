@@ -521,7 +521,7 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
     }
     else if (key == "language") {
         try {
-            s.language = std::stoi(val) == 1 ? 1 : 0;
+            s.language = (std::clamp)(std::stoi(val), 0, 6);
         } catch (...) {
         }
     } else if (key == "show_sco_origin") s.show_sco_origin = parse_cfg_bool(val, s.show_sco_origin);
@@ -643,6 +643,32 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         } catch (...) {
         }
     }
+    else if (key.rfind("gfx_", 0) == 0) {
+        float v = 0.f;
+        try {
+            v = std::stof(val);
+        } catch (...) {
+            return;
+        }
+        if (!std::isfinite(v)) return;
+        auto in = [&](float lo, float hi) { return (std::clamp)(v, lo, hi); };
+        const int i = static_cast<int>(in(0.f, 100.f));
+        auto& g = s.gfx;
+        if (key == "gfx_msaa") g.msaa = i >= 8 ? 8 : i >= 4 ? 4 : i >= 2 ? 2 : 1;
+        else if (key == "gfx_post_aa") g.post_aa = (std::min)(i, 2);
+        else if (key == "gfx_still_aa") g.still_aa = i != 0;
+        else if (key == "gfx_scale") g.render_scale = in(0.5f, 2.f);
+        else if (key == "gfx_aniso") g.aniso = i >= 16 ? 16 : i >= 8 ? 8 : i >= 4 ? 4 : i >= 2 ? 2 : 1;
+        else if (key == "gfx_ao") g.ao = in(0.f, 1.f);
+        else if (key == "gfx_bloom") g.bloom = in(0.f, 1.f);
+        else if (key == "gfx_sharpen") g.sharpen = in(0.f, 1.f);
+        else if (key == "gfx_style") g.style = (std::min)(i, omsi::kPictureStyleCount - 1);
+        else if (key == "gfx_brightness") g.brightness = in(-1.f, 1.f);
+        else if (key == "gfx_edge_fog") g.edge_fog = i != 0;
+        else if (key == "gfx_color_filter") g.color_filter = (std::min)(i, 4);
+        else if (key == "gfx_color_filter_amount") g.color_filter_amount = in(0.f, 1.f);
+        else if (key == "gfx_text_scale") g.text_scale = in(0.9f, 1.4f);
+    }
     else if (key == "shadow_map_size") {
         try {
             s.shadow_map_size = static_cast<std::uint32_t>(std::stoul(val));
@@ -728,6 +754,20 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "world_sound_enabled=" << (ui.world_sound_enabled ? "1" : "0") << "\r\n";
     out << "world_sound_volume=" << ui.world_sound_volume << "\r\n";
     out << "shadow_map_size=" << ui.shadow_map_size << "\r\n";
+    out << "gfx_msaa=" << ui.gfx.msaa << "\r\n";
+    out << "gfx_post_aa=" << ui.gfx.post_aa << "\r\n";
+    out << "gfx_still_aa=" << (ui.gfx.still_aa ? 1 : 0) << "\r\n";
+    out << "gfx_scale=" << ui.gfx.render_scale << "\r\n";
+    out << "gfx_aniso=" << ui.gfx.aniso << "\r\n";
+    out << "gfx_ao=" << ui.gfx.ao << "\r\n";
+    out << "gfx_bloom=" << ui.gfx.bloom << "\r\n";
+    out << "gfx_sharpen=" << ui.gfx.sharpen << "\r\n";
+    out << "gfx_style=" << ui.gfx.style << "\r\n";
+    out << "gfx_color_filter=" << ui.gfx.color_filter << "\r\n";
+    out << "gfx_color_filter_amount=" << ui.gfx.color_filter_amount << "\r\n";
+    out << "gfx_text_scale=" << ui.gfx.text_scale << "\r\n";
+    out << "gfx_brightness=" << ui.gfx.brightness << "\r\n";
+    out << "gfx_edge_fog=" << (ui.gfx.edge_fog ? 1 : 0) << "\r\n";
     out << "laptop_defaults=" << (ui.laptop_defaults ? "1" : "0") << "\r\n";
     out << "path_style=" << ui.path_style << "\r\n";
     out << "hide_onlyeditor_splines=" << (ui.hide_onlyeditor_splines ? "1" : "0") << "\r\n";
@@ -810,9 +850,17 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     return true;
 }
 
-// The interface language until the user picks one: Spanish when Windows is in Spanish, English otherwise.
+// The interface language until the user picks one: the one of Windows when the editor has it, English otherwise.
 static int default_ui_language() {
-    return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_SPANISH ? 0 : 1;
+    switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
+    case LANG_SPANISH: return 0;
+    case LANG_GERMAN: return 2;
+    case LANG_FRENCH: return 3;
+    case LANG_PORTUGUESE: return 4;
+    case LANG_RUSSIAN: return 5;
+    case LANG_CHINESE: return 6;
+    default: return 1;
+    }
 }
 
 EditorUiSettings parse_editor_ui_doc(const cfg::CfgDocument& doc) {

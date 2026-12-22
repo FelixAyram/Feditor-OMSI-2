@@ -231,7 +231,6 @@ void HelloO3dRenderer::set_render_scale(float scale) {
     }
     if (impl_) {
         impl_->render_scale = s;
-        impl_->render_scale_auto = false;
     }
 }
 

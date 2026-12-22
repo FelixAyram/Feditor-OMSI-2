@@ -69,6 +69,10 @@ float4 ps_sky(SkyPSIn pin) : SV_TARGET {
     float3 col = day * gDayW.x + dusk * gDayW.y + night * gDayW.z;
     // Horizon haze from the weather preset (fog range).
     float hz = gStarCfg.w * (1.0 - saturate(d.z * 4.0));
+    if (gFog.w > 0.0) {
+        const float low = 1.0 - saturate(d.z * 9.0);
+        hz = max(hz, low * low * 0.96);
+    }
     col = lerp(col, gFog.rgb, hz);
     // Sun: hard disc + soft glow (intensity 0 when the sun is below the horizon).
     float sd = saturate(dot(d, gSunDir.xyz));

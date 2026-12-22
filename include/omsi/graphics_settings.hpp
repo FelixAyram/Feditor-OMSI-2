@@ -1,0 +1,86 @@
+#pragma once
+
+// The renderer's runtime graphics settings (Ajustes > Graficos), the picture styles and the quality presets.
+// Independent of how the editor was started (environment variables only override them for tests).
+
+namespace omsi {
+
+enum class PostAa : int { None = 0, Fxaa = 1, Smaa = 2 };
+
+struct PictureStyle {
+    float exposure = 1.f;    // gain
+    float contrast = 1.f;    // round mid grey
+    float saturation = 1.f;
+    float warmth = 0.f;      // -1 cold .. 1 warm
+    float lift = 0.f;        // opens the shadows (0..1)
+    float vignette = 0.f;    // 0..1
+};
+
+inline constexpr int kPictureStyleCount = 5;
+// 0 OMSI (the picture as it comes), 1 Natural, 2 Calido, 3 Suave (ASMR), 4 Vivo
+inline PictureStyle picture_style(int id) {
+    switch (id) {
+    case 1: return {1.03f, 1.02f, 1.08f, 0.04f, 0.30f, 0.06f};
+    case 2: return {1.04f, 0.99f, 1.08f, 0.32f, 0.38f, 0.12f};
+    case 3: return {1.05f, 0.90f, 0.96f, 0.18f, 0.55f, 0.16f};
+    case 4: return {1.04f, 1.09f, 1.28f, 0.06f, 0.25f, 0.06f};
+    default: return {};
+    }
+}
+
+struct GraphicsSettings {
+    int msaa = 4;               // 1 (off), 2, 4, 8
+    int post_aa = 2;            // PostAa
+    bool still_aa = true;       // camera still: 16 sub-pixel shifted frames averaged
+    float render_scale = 1.f;   // 0.5 .. 2 (over 1: supersampling)
+    int aniso = 16;             // 1, 2, 4, 8, 16
+    float ao = 0.7f;            // contact shadows, 0 = off
+    float bloom = 0.25f;        // glow, 0 = off
+    float sharpen = 0.2f;       // 0..1
+    int style = 1;              // picture_style()
+    int shadow_size = 4096;     // px of a sun shadow cascade
+    float brightness = 0.f;     // -1..1 on top of the style
+    bool edge_fog = true;       // the loaded edge dissolves in the horizon
+    int color_filter = 0;       // colour blindness: 0 off, 1 deuteranopia, 2 protanopia, 3 tritanopia, 4 greys
+    float color_filter_amount = 1.f;
+    float text_scale = 1.f;     // of the interface
+
+    bool operator==(const GraphicsSettings& o) const {
+        return msaa == o.msaa && post_aa == o.post_aa && still_aa == o.still_aa && render_scale == o.render_scale &&
+               aniso == o.aniso && ao == o.ao && bloom == o.bloom && sharpen == o.sharpen && style == o.style &&
+               brightness == o.brightness && shadow_size == o.shadow_size && edge_fog == o.edge_fog &&
+               color_filter == o.color_filter && color_filter_amount == o.color_filter_amount && text_scale == o.text_scale;
+    }
+    bool operator!=(const GraphicsSettings& o) const { return !(*this == o); }
+};
+
+// What one quality button sets: everything that costs time.
+struct QualityPreset {
+    int msaa, post_aa;
+    bool still_aa;
+    float render_scale;
+    int aniso;
+    float ao, bloom, sharpen;
+    bool tex_256, shadows;
+    int shadow_size;
+    float shadow_distance_m; // 0 = the visual radius
+    bool shaft_plus, fog, wet_roads;
+    int tile_radius;
+    float visual_radius_m, min_screen_pct;
+    bool parked_cars, ui_animations;
+    int ai_cars; // at most
+};
+
+inline constexpr int kQualityPresetCount = 5;
+inline QualityPreset quality_preset(int q) {
+    switch (q) {
+    //     msaa post still scale af  ao   bloom sharp t256  shadows size dist   plus   fog    wet   tiles vis  min%   cars   anim   ai
+    case 0: return {1, 0, false, 0.75f, 2, 0.f, 0.f, 0.3f, true, false, 1024, 150.f, false, true, false, 1, 300.f, 1.0f, false, false, 20};
+    case 1: return {1, 1, true, 1.f, 4, 0.f, 0.f, 0.2f, false, true, 2048, 300.f, false, true, true, 1, 450.f, 0.6f, true, true, 60};
+    case 2: return {2, 2, true, 1.f, 8, 0.6f, 0.2f, 0.2f, false, true, 2048, 500.f, false, true, true, 2, 600.f, 0.35f, true, true, 120};
+    case 3: return {4, 2, true, 1.f, 16, 0.7f, 0.25f, 0.2f, false, true, 4096, 900.f, false, true, true, 3, 900.f, 0.2f, true, true, 200};
+    default: return {8, 2, true, 1.f, 16, 0.8f, 0.3f, 0.15f, false, true, 4096, 0.f, true, true, true, 5, 1500.f, 0.f, true, true, 400};
+    }
+}
+
+} // namespace omsi

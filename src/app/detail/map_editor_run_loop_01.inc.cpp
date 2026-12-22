@@ -426,7 +426,7 @@
             } else if (!done->result.message.empty() && done->result.message != "world coords required") {
                 const std::wstring msg = omsi::ui::i18n::tr_litw(L"Satellite download failed:\n") +
                                          std::wstring(done->result.message.begin(), done->result.message.end());
-                MessageBoxW(glfwGetWin32Window(window), msg.c_str(), omsi::ui::i18n::tr_litw(L"Warning"), MB_OK | MB_ICONWARNING);
+                omsi::ui::dark::message_box(glfwGetWin32Window(window), msg.c_str(), omsi::ui::i18n::tr_litw(L"Warning"), MB_OK | MB_ICONWARNING);
                 panel.set_status(omsi::ui::i18n::tr_lit("Aerial: ") + done->result.message);
             }
         }
@@ -739,7 +739,7 @@
             geo_settings.aerial_resolution_pos = ev.aerial_resolution_pos;
             map::save_editor_geo_settings(cfg.global.root, geo_settings);
             if (cfg.global.world_coordinates) {
-                MessageBoxW(glfw_hwnd, omsi::ui::i18n::tr_litw(L"Map has already world coordinates!"), omsi::ui::i18n::tr_litw(L"Informationen"),
+                omsi::ui::dark::message_box(glfw_hwnd, omsi::ui::i18n::tr_litw(L"Map has already world coordinates!"), omsi::ui::i18n::tr_litw(L"Informationen"),
                             MB_OK | MB_ICONINFORMATION);
             } else {
                 bool ok = true;
@@ -2440,6 +2440,8 @@
                 } else {
                     sco::invalidate_sco_cache(baked.sco_path);
                     sli_bake_sco = baked.sco_path;
+                    sli_bake_helper_sco = baked.helper_sco_path;
+                    if (!sli_bake_helper_sco.empty()) sco::invalidate_sco_cache(sli_bake_helper_sco);
                     sli_bake_cx = baked.cx;
                     sli_bake_cy = baked.cy;
                     sli_bake_cz = baked.cz;
@@ -2480,6 +2482,18 @@
             group_sel_spl.clear();
             group_sel_spl_ids.clear();
             selected_spline = -1;
+            // (the strips of its invisible splines first: seen in the editor only)
+            if (!sli_bake_helper_sco.empty()) {
+                map::MapObjectInst ho{};
+                ho.id = next_object_id();
+                ho.sco_path = sli_bake_helper_sco;
+                ho.position.x = sli_bake_cx;
+                ho.position.y = sli_bake_cy;
+                ho.position.z = sli_bake_cz;
+                fill_sco_map_extras(ho);
+                edit_objects.push_back(ho);
+                spawn_editor_object_gpu(edit_objects.back());
+            }
             map::MapObjectInst o{};
             o.id = next_object_id();
             o.sco_path = sli_bake_sco;
@@ -3172,7 +3186,7 @@
         main_watchdog.mark("M.L01_2750");
         if (ev.do_whole_map) {
             const int ans =
-                MessageBoxW(glfw_hwnd,
+                omsi::ui::dark::message_box(glfw_hwnd,
                             omsi::ui::i18n::tr_litw(L"Do with whole map?\n\nYes = lightmaps + validate attach + zero-length splines\n"
                             L"No = cancel\n\n(Use Aerial bulk buttons for satellite batch)"),
                             omsi::ui::i18n::tr_litw(L"Do with whole map"), MB_YESNO | MB_ICONQUESTION);

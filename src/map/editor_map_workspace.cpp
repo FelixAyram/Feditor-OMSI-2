@@ -1621,7 +1621,14 @@ std::size_t workspace_pending_changes(const EditorMapWorkspace& ws) {
     for (std::size_t i = 0; i < plan.changed.size() && i < 24; ++i) list += " " + ws_u8(plan.changed[i]);
     for (std::size_t i = 0; i < plan.removed.size() && i < 8; ++i) list += " -" + ws_u8(plan.removed[i]);
     if (!list.empty()) log::info("edit copy pending:" + list);
-    return plan.changed.size() + plan.removed.size();
+    // (the baked ground preview *.ground_paint.bmp is a cache the editor writes when a tile is first seen: not a
+    //  change of the user's - it asked "Salir del mapa" after only flying over tiles)
+    std::size_t n = plan.removed.size();
+    for (const auto& c : plan.changed) {
+        const auto low = ascii_lower(ws_u8(c.filename()));
+        if (low.size() < 17 || low.compare(low.size() - 17, 17, ".ground_paint.bmp") != 0) ++n;
+    }
+    return n;
 }
 
 std::size_t publish_workspace_to_live(const EditorMapWorkspace& ws, const std::string& point_label,

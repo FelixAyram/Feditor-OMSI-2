@@ -1,5 +1,7 @@
 #pragma once
 
+#include "omsi/graphics_settings.hpp"
+
 #include <cstdint>
 #include <filesystem>
 
@@ -147,7 +149,7 @@ public:
     void set_camera_view(float fwd_x, float fwd_y, float fwd_z, float aspect, float fov_y_rad);
     /// PSSM cascade far (meters). Recomputes 3 splits with λ=0.5; default ~300 m when visual radius unset.
     void set_csm_far_distance(float far_m);
-    // Scene fog strength (1 = the default distance fog, 0 = none): Vista > Graficos > Niebla.
+    // Scene fog strength (1 = the default distance fog, 0 = none): Ajustes > Graficos > Niebla.
     void set_fog_scale(float scale);
     void set_chunk_fixed_lit(std::size_t chunk_index, bool fixed_lit);
     void set_chunk_path_rail(std::size_t chunk_index, bool rail);
@@ -444,6 +446,9 @@ public:
     // The 3D scene is drawn at this fraction of the window (0.25..1) and stretched; the UI stays sharp.
     // (OpenGL and D3D12; the laptop profile uses 0.75 from 900 px high unless set here or FEDITOR_RENDER_SCALE)
     void set_render_scale(float scale);
+    // Ajustes > Graficos: anti-aliasing, scale, filtering and the picture passes; at once, before init too
+    void set_graphics_settings(const omsi::GraphicsSettings& g);
+    [[nodiscard]] const omsi::GraphicsSettings& graphics_settings() const { return graphics_; }
     [[nodiscard]] float render_scale() const;
     struct GlState;
 
@@ -467,10 +472,12 @@ private:
     void create_scene_color_buffers(std::uint32_t width, std::uint32_t height);
     void create_msaa_color_buffer(std::uint32_t width, std::uint32_t height);
     void pick_msaa_quality();
+    void create_scene_targets();
     bool create_fxaa_pipeline();
-    void record_fxaa_pass(ID3D12GraphicsCommandList* cmd, std::uint32_t frame_index);
+    // to_look: into the picture passes' target instead of the back buffer
+    void record_fxaa_pass(ID3D12GraphicsCommandList* cmd, std::uint32_t frame_index, bool to_look);
+    omsi::GraphicsSettings graphics_;
     void record_msaa_resolve(ID3D12GraphicsCommandList* cmd, ID3D12Resource* dest);
-    void record_upscale_pass(ID3D12GraphicsCommandList* cmd, std::uint32_t frame_index, float sx, float sy);
     [[nodiscard]] bool scene_postfx_active() const;
     [[nodiscard]] bool scene_msaa_active() const;
     bool upload_axis_gpu();

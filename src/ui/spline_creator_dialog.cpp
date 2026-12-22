@@ -1,6 +1,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "ui/win32_dark.hpp"
 #include "ui/spline_creator_dialog.hpp"
 #include "ui/i18n.hpp"
 
@@ -2718,7 +2719,7 @@ LRESULT CALLBACK dlg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 std::wstring warn_msg = L"Advertencias:\n";
                 for (const auto& w : warns) warn_msg += utf8_to_wide(w) + L"\n";
                 warn_msg += omsi::ui::i18n::tr_litw(L"\n\u00BFGuardar igual?");
-                if (MessageBoxW(hwnd, warn_msg.c_str(), L"Validador .sli", MB_YESNO | MB_ICONWARNING) != IDYES)
+                if (omsi::ui::dark::message_box(hwnd, warn_msg.c_str(), L"Validador .sli", MB_YESNO | MB_ICONWARNING) != IDYES)
                     return 0;
             }
             wchar_t file[MAX_PATH]{L"nueva_spline.sli"};
@@ -2742,7 +2743,7 @@ LRESULT CALLBACK dlg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                      ? spline::export_sli_with_textures(st->def, file, st->omsi_root, st->tex_sources)
                                      : spline::write_sli(st->def, file);
             if (!ok_save) {
-                MessageBoxW(hwnd, omsi::ui::i18n::tr_litw(L"No se pudo escribir el archivo."), L"Error", MB_OK | MB_ICONERROR);
+                omsi::ui::dark::message_box(hwnd, omsi::ui::i18n::tr_litw(L"No se pudo escribir el archivo."), L"Error", MB_OK | MB_ICONERROR);
                 return 0;
             }
             st->save_path = file;
@@ -2766,7 +2767,7 @@ void ensure_subclass(const wchar_t* cls, WNDPROC proc, LPCWSTR cursor = reinterp
     wc.lpfnWndProc = proc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = cls;
-    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    wc.hbrBackground = omsi::ui::dark::bg_brush();
     wc.hCursor = LoadCursorW(nullptr, cursor);
     RegisterClassW(&wc);
 }
@@ -3295,12 +3296,12 @@ bool run_spline_creator_dialog(HWND owner, const std::filesystem::path& omsi_roo
     } catch (const std::exception& ex) {
         log::error(std::string("spline creator: ") + ex.what());
         g_st = nullptr;
-        MessageBoxW(owner, omsi::ui::i18n::tr_litw(L"Error al abrir el editor de spline."), L"Crear .sli", MB_OK | MB_ICONERROR);
+        omsi::ui::dark::message_box(owner, omsi::ui::i18n::tr_litw(L"Error al abrir el editor de spline."), L"Crear .sli", MB_OK | MB_ICONERROR);
         return false;
     } catch (...) {
         log::error("spline creator: unknown exception");
         g_st = nullptr;
-        MessageBoxW(owner, omsi::ui::i18n::tr_litw(L"Error al abrir el editor de spline."), L"Crear .sli", MB_OK | MB_ICONERROR);
+        omsi::ui::dark::message_box(owner, omsi::ui::i18n::tr_litw(L"Error al abrir el editor de spline."), L"Crear .sli", MB_OK | MB_ICONERROR);
         return false;
     }
 }

@@ -231,7 +231,7 @@ void read_texture_flags_ui(CreatorState* st) {
 void import_sli_into(CreatorState* st, const std::filesystem::path& path) {
     const auto loaded = spline::load_sli(path);
     if (!loaded) {
-        MessageBoxW(st->dlg, omsi::ui::i18n::tr_litw(L"No se pudo leer el .sli."), omsi::ui::i18n::tr_litw(L"Abrir spline"), MB_OK | MB_ICONERROR);
+        omsi::ui::dark::message_box(st->dlg, omsi::ui::i18n::tr_litw(L"No se pudo leer el .sli."), omsi::ui::i18n::tr_litw(L"Abrir spline"), MB_OK | MB_ICONERROR);
         return;
     }
     push_undo(st);

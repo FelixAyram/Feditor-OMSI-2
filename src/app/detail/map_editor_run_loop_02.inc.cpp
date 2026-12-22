@@ -67,7 +67,7 @@
             HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
             int ans = IDNO;
             if (!cfg.view_only && !dirty_tile_keys.empty()) {
-                ans = MessageBoxW(
+                ans = omsi::ui::dark::message_box(
                     owner,
                     omsi::ui::i18n::tr_litw(L"¿Guardar este mapa antes de cargar otro?\n\n"
                     L"Sí = guardar en el mapa (con punto de restauración) y después el launcher\n"
@@ -128,7 +128,7 @@
             } else if (hub.kind == omsi::ui::map_hub::Request::Kind::OpenMap && !hub.global_cfg.empty()) {
                 int ans = IDNO;
                 if (!cfg.view_only && !dirty_tile_keys.empty())
-                    ans = MessageBoxW(owner,
+                    ans = omsi::ui::dark::message_box(owner,
                                       omsi::ui::i18n::tr_litw(L"¿Guardar este mapa antes de abrir otro?\n\n"
                                                               L"Sí = guardar en el mapa (con punto de restauración)\n"
                                                               L"No = abrir sin guardar\n"

@@ -4,6 +4,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "ui/win32_dark.hpp"
 #include "app/beamng_main.hpp"
 #include "ui/i18n.hpp"
 
@@ -126,7 +127,7 @@ int run_beamng_flow(const BeamngFlowArgs& args, BeamngFlowResult& out) {
         if (l.name == sel->level) session->info = l;
     if (session->info.name.empty()) {
         loading.close();
-        MessageBoxW(nullptr, omsi::ui::i18n::tr_litw(L"No se encontro el nivel elegido."), L"BeamNG.drive", MB_OK | MB_ICONERROR);
+        omsi::ui::dark::message_box(nullptr, omsi::ui::i18n::tr_litw(L"No se encontro el nivel elegido."), L"BeamNG.drive", MB_OK | MB_ICONERROR);
         out.rc = 2;
         return 2;
     }
@@ -146,7 +147,7 @@ int run_beamng_flow(const BeamngFlowArgs& args, BeamngFlowResult& out) {
     auto lvl = fut.get();
     if (!lvl) {
         loading.close();
-        MessageBoxW(nullptr, omsi::ui::i18n::tr_litw(L"No se pudo leer el nivel."), L"BeamNG.drive", MB_OK | MB_ICONERROR);
+        omsi::ui::dark::message_box(nullptr, omsi::ui::i18n::tr_litw(L"No se pudo leer el nivel."), L"BeamNG.drive", MB_OK | MB_ICONERROR);
         out.rc = 2;
         return 2;
     }

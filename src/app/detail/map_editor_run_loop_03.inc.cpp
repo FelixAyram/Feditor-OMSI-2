@@ -1757,6 +1757,13 @@
                 static int tr_hits[3] = {0, 0, 0};
                 static int tr_wait = 0;
                 static std::vector<float> tr_all, tr_win;
+                // OMSI_BENCH_TOUR_PAUSE=<s>: stop on every tile centre until the stream is idle and <s> have passed
+                static const double tr_pause = [] {
+                    const char* e = std::getenv("OMSI_BENCH_TOUR_PAUSE");
+                    return (e && *e) ? std::atof(e) : 0.0;
+                }();
+                static double tr_hold_t0 = -1.0;
+                static std::vector<float> tr_move, tr_hold;
                 static const double tr_cap = [] {
                     const char* e = std::getenv("OMSI_BENCH_TOUR_SECS");
                     return (e && *e) ? std::atof(e) : 1e9;
@@ -1843,6 +1850,20 @@
                     tr_prev = now_t;
                     tr_all.push_back(ms);
                     tr_win.push_back(ms);
+                    if (tr_hold_t0 >= 0.0) {
+                        tr_hold.push_back(ms);
+                        const bool idle = !stream_busy();
+                        if ((idle && now_t - tr_hold_t0 >= tr_pause) || now_t - tr_hold_t0 > 20.0) {
+                            stats(tr_move, "move");
+                            stats(tr_hold, idle ? "hold" : "hold_timeout");
+                            tr_move.clear();
+                            tr_hold.clear();
+                            tr_hold_t0 = -1.0;
+                        }
+                    } else {
+                        tr_move.push_back(ms);
+                    }
+                    if (tr_hold_t0 < 0.0)
                     tr_dist += tour_speed * (std::min)(0.1, static_cast<double>(ms) / 1000.0);
                     // walk the polyline by distance
                     double wx = wps.front().first, wy = wps.front().second;
@@ -1860,6 +1881,11 @@
                         ++tr_seg;
                         wx = bx;
                         wy = by;
+                        if (tr_pause > 0.0) { // (arrived at this tile centre: hold here)
+                            tr_dist = 0.0;
+                            tr_hold_t0 = now_t;
+                            break;
+                        }
                     }
                     camera.target_x = static_cast<float>(wx - tile_ox);
                     camera.target_y = static_cast<float>(wy - tile_oy);
@@ -3338,7 +3364,7 @@
                         bool have = false;
                         for (int k = 0; k <= stt; ++k) {
                             const float along = sp->length * static_cast<float>(k) / static_cast<float>(stt);
-                            const auto c = spline::evaluate_spline(*sp, along, pp.lateral, pp.height);
+                            const auto c = spline::evaluate_spline(*sp, along, pp.lateral, spline::path_shown_height(*def, pp));
                             float sx = 0.f, sy = 0.f;
                             if (!world_to_screen(c.x, c.y, c.z + 0.06f, 0.f, 0.f, fw, fh, wvp, sx, sy)) { have = false; continue; }
                             if (have) {

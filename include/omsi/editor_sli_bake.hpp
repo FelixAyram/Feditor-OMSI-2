@@ -11,6 +11,7 @@ namespace omsi::editor {
 
 struct SliBakeResult {
     std::filesystem::path sco_path;
+    std::filesystem::path helper_sco_path; // [onlyeditor] .sco with the strips of the invisible splines (empty: none)
     std::filesystem::path o3d_path;
     float cx = 0.f;
     float cy = 0.f;

@@ -9,7 +9,18 @@
 
 namespace omsi::ui::i18n {
 
-enum class Lang { Es = 0, En = 1 };
+// (saved by number: add at the end)
+enum class Lang { Es = 0, En = 1, De = 2, Fr = 3, Pt = 4, Ru = 5, Zh = 6 };
+inline constexpr int kLangCount = 7;
+inline Lang lang_from_int(int i) { return i >= 0 && i < kLangCount ? static_cast<Lang>(i) : Lang::En; }
+// each language by its own name
+inline const char* lang_name(int i) {
+    static const char* const n[kLangCount] = {"Español", "English", "Deutsch", "Français", "Português", "Русский", "中文"};
+    return i >= 0 && i < kLangCount ? n[i] : n[1];
+}
+// The languages after English go through the English text (i18n_more.cpp); a text without a translation stays in
+// English.
+const char* from_english(Lang l, const char* en);
 
 inline Lang& state() {
     static Lang lang = Lang::Es;
@@ -17,7 +28,16 @@ inline Lang& state() {
 }
 inline void set_language(Lang l) { state() = l; }
 inline Lang language() { return state(); }
-inline const char* language_code() { return state() == Lang::En ? "en" : "es"; }
+inline const char* language_code() {
+    static const char* const c[kLangCount] = {"es", "en", "de", "fr", "pt", "ru", "zh"};
+    return c[static_cast<int>(state())];
+}
+inline const char* pick(const char* es, const char* en) {
+    if (state() == Lang::Es) return es;
+    if (state() == Lang::En || !en) return en;
+    return from_english(state(), en);
+}
+
 
 struct Entry {
     const char* key;
@@ -149,13 +169,16 @@ inline const Entry* table(std::size_t& count) {
 // Translate with an explicit Spanish default (for keys not in the table yet).
 inline const char* tr(const char* key, const char* es_default) {
     if (!key) return "";
-    std::size_t n = 0;
-    const Entry* t = table(n);
-    for (std::size_t i = 0; i < n; ++i) {
-        if (std::strcmp(t[i].key, key) != 0) continue;
-        if (state() == Lang::En && t[i].en) return t[i].en;
-        if (t[i].es) return t[i].es;
-        break;
+    static const std::unordered_map<std::string_view, const Entry*> m = [] {
+        std::unordered_map<std::string_view, const Entry*> r;
+        std::size_t n = 0;
+        const Entry* t = table(n);
+        for (std::size_t i = 0; i < n; ++i) r.emplace(t[i].key, &t[i]);
+        return r;
+    }();
+    if (const auto it = m.find(std::string_view(key)); it != m.end()) {
+        if (const char* t = pick(it->second->es, it->second->en)) return t;
+        if (it->second->es) return it->second->es;
     }
     return es_default ? es_default : key;
 }
@@ -506,7 +529,7 @@ inline const char* tr_lit(const char* src) {
     const auto& m = lit_map();
     const auto it = m.find(std::string_view(src));
     if (it == m.end()) return src;
-    const char* t = state() == Lang::En ? it->second.second : it->second.first;
+    const char* t = pick(it->second.first, it->second.second);
     return t ? t : src;
 }
 
@@ -561,7 +584,7 @@ inline const wchar_t* tr_litw(const wchar_t* src) {
     const auto& m = lit_map();
     const auto it = m.find(std::string_view(u8));
     if (it == m.end()) return src;
-    const char* t = state() == Lang::En ? it->second.second : it->second.first;
+    const char* t = pick(it->second.first, it->second.second);
     if (!t) return src;
     static std::unordered_map<std::string, std::wstring> cache;
     auto c = cache.find(t);

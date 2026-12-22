@@ -28,6 +28,7 @@
 #include <optional>
 #include <stdexcept>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #pragma comment(lib, "d3d12.lib")
@@ -72,6 +73,8 @@ bool write_bmp_bgra8(const std::filesystem::path& path, const std::uint8_t* bgra
     for (std::uint32_t y = 0; y < height; ++y) {
         const std::uint8_t* src_row = bgra + static_cast<std::size_t>(height - 1u - y) * row_pitch;
         std::memcpy(dst + static_cast<std::size_t>(y) * row_bytes, src_row, row_bytes);
+        // (the back buffer is RGBA, a BMP is BGRA)
+        for (std::uint8_t* p = dst + static_cast<std::size_t>(y) * row_bytes, *e = p + row_bytes; p < e; p += 4) std::swap(p[0], p[2]);
     }
 
     std::ofstream out(path, std::ios::binary);

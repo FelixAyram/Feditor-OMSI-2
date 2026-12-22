@@ -4,6 +4,7 @@
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 #include "gfx/dx12/common/dx12_common.hpp"
 #include "gfx/dx12/o3d/csm_cache.hpp"
+#include "gfx/dx12/o3d/look_post.hpp"
 #include "gfx/dx12/o3d/sky_weather.hpp"
 #include "gfx/dx12/o3d/terrain_lod.hpp"
 
@@ -39,6 +40,21 @@
 #include <vector>
 
 namespace omsi::gfx::dx12 {
+
+// ---- GPU buffer pool (draw.cpp) -------------------------------------------------------------------------------
+// Creating / destroying a committed buffer goes down to the kernel and the driver (1-5 ms on the slow frames while
+// tiles stream). Retired buffers go back to a pool by size class and are handed out again instead.
+// acquire: a buffer of at least `size` bytes on `heap`. `final_state` is the state the caller leaves it in once
+// its copy is done (it is in that state when retired). *cur_state: the state it is in now (barrier from it).
+Microsoft::WRL::ComPtr<ID3D12Resource> pool_acquire_buffer(ID3D12Device* device, D3D12_HEAP_TYPE heap, UINT64 size,
+                                                          D3D12_RESOURCE_STATES create_state,
+                                                          D3D12_RESOURCE_STATES final_state,
+                                                          D3D12_RESOURCE_STATES* cur_state);
+// The GPU is done with it: back to the pool when nobody else holds it, else just dropped. A buffer not from the
+// pool is released on a background thread.
+void pool_retire_buffer(Microsoft::WRL::ComPtr<ID3D12Resource>&& r);
+// Final Release() on a background thread.
+void gpu_release_later(Microsoft::WRL::ComPtr<ID3D12Resource>&& r);
 
 // Rain: which textures get wet (road surfaces - asphalt, cobbles, pavements), by the file name. OpenOMSI-like:
 // only those shine when it rains; grass, walls, buildings stay as they are.
@@ -527,9 +543,9 @@ SamplerState gSamplerClamp : register(s2);
 SamplerComparisonState gShadowSampler : register(s3);
 cbuffer ShadowCB : register(b3) {
     float4x4 gLightVP[3];
-    float4 gCascadeSplits; // x,y,z far distances; w = texel size near
+    float4 gCascadeSplits; // x,y,z far distances; w = fog red
     float4 gCamPos;        // xyz camera world, w = shadow enable
-    float4 gShadowBias;    // x=const bias, y=normal offset, z=pcf texel, w unused
+    float4 gShadowBias;    // xy = fog green, blue; z = pcf texel; w = tan(fov_y / 2) for the wet-road mirror
     float4 gCamForward;    // xyz unit look dir (camera → target), w = fog scale (0 = no fog)
     float4 gEnvExtra;      // x = night blend, y/z = wind m/s world XY, w = time s (written per frame)
     float4 gXLightInfo;    // x = scenery light count, yz = light grid origin (world XY), w = grid cell (m)
@@ -597,11 +613,30 @@ float SampleShadowCascade(float3 worldPos, float3 N, int ci) {
     // depth bias in metres along the light (z scale = 1 / depth range): 1.5 cm in every cascade
     float depth = ndc.z - 0.015 * length(zs);
     float dx = gShadowBias.z;
+#ifdef PCF_TAPS9
     float sh = 0.0;
     [unroll] for (int y = -1; y <= 1; ++y)
         [unroll] for (int x = -1; x <= 1; ++x)
             sh += gShadowMap.SampleCmpLevelZero(gShadowSampler, float3(uv + float2(x, y) * dx, (float)ci), depth);
     return sh / 9.0;
+#else
+    // The same 3x3 bilinear taps (4x4 texels, weights 1-f 1 1 f on each axis) read with 4 gathers instead of 9.
+    const float2 st = uv / dx - 0.5;
+    const float2 bs = floor(st);
+    const float2 f1 = st - bs;
+    const float2 f0 = 1.0 - f1;
+    const float2 c0 = bs * dx;         // texel corners: the middle of each 2x2 quad
+    const float2 c1 = (bs + 2.0) * dx;
+    const float ca = (float)ci;
+    // (gather order, u then v: x = 0 1, y = 1 1, z = 1 0, w = 0 0)
+    const float4 q00 = gShadowMap.GatherCmp(gShadowSampler, float3(c0.x, c0.y, ca), depth);
+    const float4 q10 = gShadowMap.GatherCmp(gShadowSampler, float3(c1.x, c0.y, ca), depth);
+    const float4 q01 = gShadowMap.GatherCmp(gShadowSampler, float3(c0.x, c1.y, ca), depth);
+    const float4 q11 = gShadowMap.GatherCmp(gShadowSampler, float3(c1.x, c1.y, ca), depth);
+    const float sh = dot(q00, float4(f0.x, 1.0, f0.y, f0.x * f0.y)) + dot(q10, float4(1.0, f1.x, f1.x * f0.y, f0.y)) +
+                     dot(q01, float4(f0.x * f1.y, f1.y, 1.0, f0.x)) + dot(q11, float4(f1.y, f1.x * f1.y, f1.x, 1.0));
+    return sh / 9.0;
+#endif
 }
 float SampleShadowCSM(float3 worldPos, float3 N, float viewZ) {
     if (gCamPos.w < 0.5) return 1.0;
@@ -970,16 +1005,21 @@ R"(
             lit = lit * (1.0 - 0.45 * wgt) + spec * wgt;
         }
     }
-    // Quilez squared fog: cool→warm by sunAmount.
+    float fogAmt = 0.0;
+    float3 fogRgb = 0.0;
     {
         float dist = length(pin.worldPos - gCamPos.xyz);
-        float fog = 1.0 - exp(-1.1e-6 * gCamForward.w * dist * dist); // (w: Vista > Niebla, 0 = off)
-        fog = saturate(fog);
+        // w = fog amount + 10 x the drawn radius (m): past half of it things fade into the horizon, seen
+        // sideways only (looking down at the ground from high up stays clear)
+        const float fogR = floor(gCamForward.w * 0.1), fogS = gCamForward.w - fogR * 10.0;
+        fogAmt = saturate(1.0 - exp(-1.1e-6 * fogS * dist * dist));
         float3 viewDir = normalize(pin.worldPos - gCamPos.xyz);
-        float sunAmount = saturate(dot(viewDir, normalize(gSunDir)));
-        float3 fogRgb = lerp(float3(0.55, 0.64, 0.78), float3(1.0, 0.9, 0.7), pow(sunAmount, 8.0));
-        fogRgb *= saturate(0.35 + gAmbientScale);
-        lit = lerp(lit, fogRgb, fog);
+        if (fogR > 1.0) {
+            const float fe = saturate((dist / fogR - 0.5) * 2.0);
+            fogAmt = max(fogAmt, fe * fe * (3.0 - 2.0 * fe) * (1.0 - smoothstep(0.12, 0.42, abs(viewDir.z))) * 0.97);
+        }
+        const float sunAmount = pow(saturate(dot(viewDir, normalize(gSunDir))), 8.0);
+        fogRgb = saturate(float3(gCascadeSplits.w, gShadowBias.xy) * lerp(float3(1.0, 1.0, 1.0), float3(1.25, 1.1, 0.9), sunAmount));
         lit += (IgnNoise(pin.pos.xy) - 0.5) * (1.0 / 255.0);
     }
     // OMSI night map (matl_nightmap -> t4 for non-PBR batches, gOpacityMapOn bit 4). Emissive, fades in at night.
@@ -1049,6 +1089,7 @@ R"(
     }
     // [matl_alpha] 2: blend with the texture's alpha (OMSI glass, rain overlays). gOpacity carries the
     // editor ghost opacity times [alphascale].
+    lit = lerp(lit, fogRgb, fogAmt); // (after the tone map: the colour the sky has there)
     const float cov = gAlphaMode > 1.5 ? saturate(albedo.a) : 1.0;
     return float4(lit, cov * saturate(gOpacity));
 }
@@ -1169,11 +1210,30 @@ float SampleShadowCascade(float3 worldPos, float3 N, int ci) {
     // depth bias in metres along the light (z scale = 1 / depth range): 1.5 cm in every cascade
     float depth = ndc.z - 0.015 * length(zs);
     float dx = gShadowBias.z;
+#ifdef PCF_TAPS9
     float sh = 0.0;
     [unroll] for (int y = -1; y <= 1; ++y)
         [unroll] for (int x = -1; x <= 1; ++x)
             sh += gShadowMap.SampleCmpLevelZero(gShadowSampler, float3(uv + float2(x, y) * dx, (float)ci), depth);
     return sh / 9.0;
+#else
+    // The same 3x3 bilinear taps (4x4 texels, weights 1-f 1 1 f on each axis) read with 4 gathers instead of 9.
+    const float2 st = uv / dx - 0.5;
+    const float2 bs = floor(st);
+    const float2 f1 = st - bs;
+    const float2 f0 = 1.0 - f1;
+    const float2 c0 = bs * dx;         // texel corners: the middle of each 2x2 quad
+    const float2 c1 = (bs + 2.0) * dx;
+    const float ca = (float)ci;
+    // (gather order, u then v: x = 0 1, y = 1 1, z = 1 0, w = 0 0)
+    const float4 q00 = gShadowMap.GatherCmp(gShadowSampler, float3(c0.x, c0.y, ca), depth);
+    const float4 q10 = gShadowMap.GatherCmp(gShadowSampler, float3(c1.x, c0.y, ca), depth);
+    const float4 q01 = gShadowMap.GatherCmp(gShadowSampler, float3(c0.x, c1.y, ca), depth);
+    const float4 q11 = gShadowMap.GatherCmp(gShadowSampler, float3(c1.x, c1.y, ca), depth);
+    const float sh = dot(q00, float4(f0.x, 1.0, f0.y, f0.x * f0.y)) + dot(q10, float4(1.0, f1.x, f1.x * f0.y, f0.y)) +
+                     dot(q01, float4(f0.x * f1.y, f1.y, 1.0, f0.x)) + dot(q11, float4(f1.y, f1.x * f1.y, f1.x, 1.0));
+    return sh / 9.0;
+#endif
 }
 float SampleShadowCSM(float3 worldPos, float3 N, float viewZ) {
     if (gCamPos.w < 0.5) return 1.0;
@@ -1480,15 +1540,21 @@ R"(
             lit = lit * (1.0 - 0.45 * wgt) + spec * wgt;
         }
     }
+    float fogAmt = 0.0;
+    float3 fogRgb = 0.0;
     {
         float dist = length(pin.worldPos - gCamPos.xyz);
-        float fog = 1.0 - exp(-1.1e-6 * gCamForward.w * dist * dist); // (w: Vista > Niebla, 0 = off)
-        fog = saturate(fog);
+        // w = fog amount + 10 x the drawn radius (m): past half of it things fade into the horizon, seen
+        // sideways only (looking down at the ground from high up stays clear)
+        const float fogR = floor(gCamForward.w * 0.1), fogS = gCamForward.w - fogR * 10.0;
+        fogAmt = saturate(1.0 - exp(-1.1e-6 * fogS * dist * dist));
         float3 viewDir = normalize(pin.worldPos - gCamPos.xyz);
-        float sunAmount = saturate(dot(viewDir, normalize(gSunDir)));
-        float3 fogRgb = lerp(float3(0.55, 0.64, 0.78), float3(1.0, 0.9, 0.7), pow(sunAmount, 8.0));
-        fogRgb *= saturate(0.35 + gAmbientScale);
-        lit = lerp(lit, fogRgb, fog);
+        if (fogR > 1.0) {
+            const float fe = saturate((dist / fogR - 0.5) * 2.0);
+            fogAmt = max(fogAmt, fe * fe * (3.0 - 2.0 * fe) * (1.0 - smoothstep(0.12, 0.42, abs(viewDir.z))) * 0.97);
+        }
+        const float sunAmount = pow(saturate(dot(viewDir, normalize(gSunDir))), 8.0);
+        fogRgb = saturate(float3(gCascadeSplits.w, gShadowBias.xy) * lerp(float3(1.0, 1.0, 1.0), float3(1.25, 1.1, 0.9), sunAmount));
         lit += (IgnNoise(pin.pos.xy) - 0.5) * (1.0 / 255.0);
     }
     // OMSI night map (matl_nightmap -> t4 for non-PBR batches, gOpacityMapOn bit 4). Emissive, fades in at night.
@@ -1556,6 +1622,7 @@ R"(
             }
         }
     }
+    lit = lerp(lit, fogRgb, fogAmt); // (after the tone map: the colour the sky has there)
     float cov = 1.0;
     if (gAlphaMode > 1.5) cov = saturate(albedo.a);
     if (veg) cov = saturate(albedo.a); // vegetation: alpha-to-coverage edges (MSAA)
@@ -1621,6 +1688,7 @@ float4 ps_main(VSOut pin) : SV_TARGET {
 using Microsoft::WRL::ComPtr;
 
 struct HelloO3dRenderer::Impl {
+    static constexpr int kStillFrames = 16;
     ComPtr<IDXGIFactory6> factory;
     ComPtr<IDXGIAdapter1> adapter;
     ComPtr<ID3D12Device> device;
@@ -1661,6 +1729,10 @@ struct HelloO3dRenderer::Impl {
     // Their own PSOs: alpha_nozwrite stays the real [matl_noZwrite] materials'.
     ComPtr<ID3D12PipelineState> pipeline_state_fade_depth[2];
     ComPtr<ID3D12PipelineState> pipeline_state_fade_color[2];
+    // [PERF] depth-only twins for the prepass of the big opaque meshes (draw.cpp z_prepass_pso):
+    // 0 pipeline_state, 1 double_sided, 2 surface_bias, 3 surface_bias_cull, 4 spline_bias
+    static constexpr int kZPre = 5;
+    ComPtr<ID3D12PipelineState> pipeline_state_zpre[kZPre];
     ComPtr<ID3D12PipelineState> pipeline_state_on_surface_cull;
     // scenery [maplight]s (up to kMaxXLights): x, y, z, core, r, g, b (x intensity), cut-off
     std::vector<float> xlights;
@@ -1845,11 +1917,14 @@ struct HelloO3dRenderer::Impl {
     ComPtr<ID3D12PipelineState> smaa_edge_pso;
     ComPtr<ID3D12PipelineState> smaa_blend_pso;
     ComPtr<ID3D12PipelineState> smaa_neighborhood_pso;
-    // Render scale (laptop profile / set_render_scale): the 3D scene in the top-left part of scene_color, then
-    // stretched to the back buffer by upscale_pso before the UI
-    ComPtr<ID3D12PipelineState> upscale_pso;
+    // Runtime graphics settings (set_graphics_settings): the scene targets are scene_w x scene_h, the picture
+    // passes (LookPost) bring them to the window
+    omsi::GraphicsSettings gfx;
+    int applied_aniso = -1; // what the pipelines / targets were built with
     float render_scale = 1.f;
-    bool render_scale_auto = true;
+    UINT scene_w = 0, scene_h = 0;
+    LookPost look;
+    int still_frames = 0; // frames averaged since the camera and the scene stand still
     ComPtr<ID3D12Resource> smaa_edges;
     ComPtr<ID3D12Resource> smaa_blend;
     ComPtr<ID3D12Resource> smaa_area_tex;
@@ -1959,6 +2034,10 @@ struct HelloO3dRenderer::Impl {
     // old shadow map with the cascade matrices of the new frame (black patches flickering whenever the
     // matrices moved - the clock running). Each frame starts from the previous frame's copy.
     static constexpr UINT kShadowCbFrameBytes = 65536;
+    [[nodiscard]] float fog_cb() const {
+        const float r = gfx.edge_fog && fog_scale > 0.f ? (std::min)(20000.f, std::floor(cull_max_distance)) : 0.f;
+        return (std::min)(fog_scale, 9.9f) + r * 10.f;
+    }
     float fog_scale = 1.f; // scene fog (Vista > Niebla), written to the shadow CB's gCamForward.w
     float rain_wetness = 0.f; // 0..1: wet-road sheen on the wet_ok batches (EnvCB gSunPad); 0 = off
     int ssr_prev = -1;      // scene image of the last frame drawn into scene_color (-1 = none usable)
@@ -2148,6 +2227,7 @@ void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
                      int only_cascade = -1, bool serial = false, int also_cascade = -1);
 void csm_end_frame_barrier(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd);
 bool ensure_sky_resources(HelloO3dRenderer::Impl& d);
+void release_scene_pipelines(HelloO3dRenderer::Impl& d); // (GPU idle) everything built for one MSAA / aniso setting
 void draw_sky_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, float vp_w,
                    float vp_h);
 void draw_water_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, float vp_w,

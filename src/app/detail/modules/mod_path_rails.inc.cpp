@@ -1029,7 +1029,7 @@
                     Job j{};
                     j.parent = s.inst;
                     j.lat = pp.lateral;
-                    j.h = pp.height;
+                    j.h = spline::path_shown_height(*def, pp);
                     j.owner = s.inst.id;
                     j.ox = s.inst.position.x;
                     j.oy = s.inst.position.y;
@@ -1352,7 +1352,7 @@
                 }
                 for (int pi = 0; pi < static_cast<int>(def->paths.size()); ++pi) {
                     const auto& pp = def->paths[static_cast<std::size_t>(pi)];
-                    auto [verts, inds] = build_owner_path_geometry(s, pp.lateral, pp.height);
+                    auto [verts, inds] = build_owner_path_geometry(s, pp.lateral, spline::path_shown_height(*def, pp));
                     upload_path_rail_mesh(verts, inds, s.id, pi, false, sgx, sgy, pp.typ, pp.direction);
                 }
                 path_rail_sigs[prs_key(s.id, false)] = spline_rail_sig(s);

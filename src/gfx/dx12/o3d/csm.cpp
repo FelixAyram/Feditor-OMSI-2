@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -150,6 +151,11 @@ struct ShadowCaster {
     const GpuMeshChunk* chunk = nullptr;
     float c[3]{};
     float r = 0.f;
+    std::uint32_t id = 0;     // 0 = ground plane, else chunk index + 1
+    std::uint8_t mask = 0;    // cascades of this frame it can land in (0 = no caster)
+    bool in_view = false;     // near enough to the camera's view to matter now
+    bool in_wide = false;     // the same with room for the camera to turn (drawn ahead, see render_csm_pass)
+    std::uint64_t hash = 0;
 };
 
 inline bool chunk_can_cast_shadow(const GpuMeshChunk& chunk) {
@@ -188,17 +194,22 @@ inline bool chunk_can_cast_shadow(const GpuMeshChunk& chunk) {
 }
 
 inline void shadow_hash_caster(std::uint64_t& h, const GpuMeshChunk& c) {
-    csm_mix_floats(h, &c.local_world_transposed._11, 16);
-    csm_mix_ptr(h, c.vertex_buffer.Get());
-    csm_mix_ptr(h, c.index_buffer.Get());
-    csm_mix(h, c.vertex_buffer_view.BufferLocation); // (arena-shared buffers: the address tells the meshes apart)
-    if (c.detail_ready && c.detail_active) csm_mix_ptr(h, c.detail_ib.Get());
-    csm_mix(h, (static_cast<std::uint64_t>(c.opaque_batches.size()) << 32) | c.alpha_batches.size());
-    for (const auto& b : c.opaque_batches) csm_mix(h, (static_cast<std::uint64_t>(b.index_count) << 32) | b.index_start);
+    std::uint64_t m[8];
+    static_assert(sizeof(m) == sizeof(XMFLOAT4X4), "a 4x4 float matrix");
+    std::memcpy(m, &c.local_world_transposed, sizeof(m));
+    for (const std::uint64_t v : m) csm_mix_word(h, v);
+    csm_mix_word(h, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(c.vertex_buffer.Get())));
+    csm_mix_word(h, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(c.index_buffer.Get())));
+    csm_mix_word(h, c.vertex_buffer_view.BufferLocation); // (arena-shared buffers: the address tells the meshes apart)
+    if (c.detail_ready && c.detail_active)
+        csm_mix_word(h, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(c.detail_ib.Get())));
+    csm_mix_word(h, (static_cast<std::uint64_t>(c.opaque_batches.size()) << 32) | c.alpha_batches.size());
+    for (const auto& b : c.opaque_batches)
+        csm_mix_word(h, (static_cast<std::uint64_t>(b.index_count) << 32) | b.index_start);
     for (const auto& b : c.alpha_batches) {
-        csm_mix(h, (static_cast<std::uint64_t>(b.index_count) << 32) | b.index_start);
-        csm_mix(h, (static_cast<std::uint64_t>(static_cast<std::uint32_t>(b.alpha_mode)) << 1) | (b.has_texture ? 1u : 0u));
-        csm_mix(h, static_cast<std::uint64_t>(b.srv_gpu.ptr));
+        csm_mix_word(h, (static_cast<std::uint64_t>(b.index_count) << 32) | b.index_start);
+        csm_mix_word(h, (static_cast<std::uint64_t>(static_cast<std::uint32_t>(b.alpha_mode)) << 1) | (b.has_texture ? 1u : 0u));
+        csm_mix_word(h, static_cast<std::uint64_t>(b.srv_gpu.ptr));
     }
 }
 
@@ -500,7 +511,7 @@ void update_csm_matrices(HelloO3dRenderer::Impl& d, int only_cascade) {
     cb->splits[0] = splits[0];
     cb->splits[1] = splits[1];
     cb->splits[2] = splits[2];
-    cb->splits[3] = 1.f / static_cast<float>(res);
+    cb->splits[3] = d.sky_horizon[0]; // fog colour
     cb->cam_pos[0] = d.camera_world_pos[0];
     cb->cam_pos[1] = d.camera_world_pos[1];
     cb->cam_pos[2] = d.camera_world_pos[2];
@@ -508,19 +519,19 @@ void update_csm_matrices(HelloO3dRenderer::Impl& d, int only_cascade) {
     // (depth bias in the light's depth range of 2r + 160 m: 0.001 was 18-36 cm, so a shadow began that far
     //  off the foot of whatever cast it - a gap at every contact, objects floating from afar. ~3-5 cm now;
     //  acne is held off by the per-cascade normal offset in SampleShadowCascade instead)
-    cb->bias[0] = 0.00009f;
-    cb->bias[1] = 0.025f;
+    // (the constants are in the shader; these two carry the fog colour)
+    cb->bias[0] = d.sky_horizon[1];
+    cb->bias[1] = d.sky_horizon[2];
     cb->bias[2] = 1.f / static_cast<float>(res);
     // w: the wet-road mirror's projection - round(render scale * 1000) + tan(fov_y / 2) / 10
     {
         const float fy = d.camera_fov_y > 0.05f ? d.camera_fov_y : 0.25f * 3.14159265f;
-        const float rs = (d.render_scale > 0.05f && d.render_scale < 0.999f) ? d.render_scale : 1.f;
-        cb->bias[3] = std::round(rs * 1000.f) + (std::min)(std::tan(fy * 0.5f), 9.99f) * 0.1f;
+        cb->bias[3] = 1000.f + (std::min)(std::tan(fy * 0.5f), 9.99f) * 0.1f;
     }
     cb->cam_forward[0] = d.camera_forward[0];
     cb->cam_forward[1] = d.camera_forward[1];
     cb->cam_forward[2] = d.camera_forward[2];
-    cb->cam_forward[3] = d.fog_scale;
+    cb->cam_forward[3] = d.fog_cb();
 }
 
 void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame_index,
@@ -538,20 +549,27 @@ void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
     if (also_cascade >= 0) update_csm_matrices(d, also_cascade);
 
     // Candidate casters with world-space bounding spheres (one cheap pass; reused by all cascades).
+    // [PERF] A slice is kept while its matrix holds, everything drawn in it is still there unchanged, and it has
+    // every caster the camera needs now. It used to be redrawn whenever the set of casters in view changed: with
+    // the camera turning, on every one of its turns. So that a turn does not ask for a new caster each frame, a
+    // redraw also takes in those a little outside the view. OMSI_CSM_REUSE=0: redraw on every change of the set.
+    static const bool s_reuse = [] {
+        const char* e = std::getenv("OMSI_CSM_REUSE");
+        return !(e && *e == '0');
+    }();
     static thread_local std::vector<ShadowCaster> casters;
-    static thread_local std::vector<std::uint64_t> caster_hash;
     static thread_local std::vector<std::uint32_t> per_cascade[HelloO3dRenderer::Impl::kCsmCascades];
     // Per-chunk result of the parallel collection pass (index == mesh_chunks index).
-    struct CasterSlot {
-        ShadowCaster sc;
-        std::uint64_t hash = 0;
-        bool ok = false;
-    };
-    static thread_local std::vector<CasterSlot> slots;
+    static thread_local std::vector<ShadowCaster> slots;
     casters.clear();
-    caster_hash.clear();
     casters.reserve(d.mesh_chunks.size() + 1);
-    caster_hash.reserve(d.mesh_chunks.size() + 1);
+    const float* right = d.csm_light_axes;
+    const float* up = d.csm_light_axes + 3;
+    const float* dir = d.csm_light_axes + 6;
+    const float csm_res = d.csm_depth ? static_cast<float>(d.csm_depth->GetDesc().Width) : 1024.f;
+    bool active[HelloO3dRenderer::Impl::kCsmCascades]{}; // drawn this frame when stale (the others: slice stays)
+    for (int ci = 0; ci < HelloO3dRenderer::Impl::kCsmCascades; ++ci)
+        active[ci] = only_cascade < 0 || ci == only_cascade || ci == also_cascade;
     // Camera frustum + render distance: do NOT rasterize shadow casters the camera cannot see.
     // (Shadow maps are rendered from the light, so without this every off-screen chunk within the
     // load radius was still being drawn into the cascades.) A margin keeps shadows near screen edges.
@@ -564,11 +582,11 @@ void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
     }
     const float cam_cull = d.cull_max_distance > 0.f ? d.cull_max_distance : 1.0e9f;
     // Thread-safe per chunk: only writes that chunk's own mutable sphere cache and the given slot.
-    auto eval_caster = [&](const GpuMeshChunk& chunk, CasterSlot& out) {
-        out.ok = false;
+    auto eval_caster = [&](const GpuMeshChunk& chunk, std::uint32_t id, ShadowCaster& sc) {
+        sc.mask = 0;
         if (!chunk_can_cast_shadow(chunk)) return;
-        ShadowCaster& sc = out.sc;
         sc.chunk = &chunk;
+        sc.id = id;
         float bbox[6] = {chunk.meta.bbox_min[0], chunk.meta.bbox_min[1], chunk.meta.bbox_min[2],
                          chunk.meta.bbox_max[0], chunk.meta.bbox_max[1], chunk.meta.bbox_max[2]};
         if (chunk.csm_sphere_valid &&
@@ -589,84 +607,116 @@ void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
             chunk.csm_sphere_r = sc.r;
             chunk.csm_sphere_valid = true;
         }
+        unsigned mask = 0;
+        for (int ci = 0; ci < HelloO3dRenderer::Impl::kCsmCascades; ++ci) {
+            if (!active[ci]) continue;
+            const auto& cs = d.csm_cascade[ci];
+            // a caster under ~1.5 texels of this cascade's map casts no shadow anyone can see there
+            if (sc.r < 0.75f * (2.f * cs.radius / csm_res)) continue;
+            // trees cast into the near and middle cascades only: in the far one their shadow is a blob of a few
+            // pixels, and the thousands of alpha-tested foliage quads there were most of the shadow cost (43 vs
+            // 67 fps on a 100 km/h drive through Thuringer Wald)
+            if (ci == HelloO3dRenderer::Impl::kCsmCascades - 1 && chunk.wind_sway) continue;
+            // Only chunks that can land in THIS cascade's depth map matter: for comparing and for drawing.
+            if (!csm_sphere_in_light_volume(sc.c, sc.r, cs.center, cs.radius, right, up, dir, 80.f)) continue;
+            mask |= 1u << ci;
+        }
+        if (mask == 0) return;
+        sc.in_view = true;
+        sc.in_wide = true;
         if (cam_frustum_ok) {
             const float dx = sc.c[0] - d.camera_world_pos[0];
             const float dy = sc.c[1] - d.camera_world_pos[1];
             const float dz = sc.c[2] - d.camera_world_pos[2];
+            const float dist2 = dx * dx + dy * dy + dz * dz;
             const float lim = cam_cull + sc.r;
-            if (dx * dx + dy * dy + dz * dz > lim * lim) return;
+            const float lim_wide = cam_cull * 1.1f + sc.r;
+            if (dist2 > lim * lim) sc.in_view = false;
+            if (dist2 > lim_wide * lim_wide) sc.in_wide = false;
             const float margin = sc.r + 25.f; // keep casters just outside the frame
+            const float margin_wide = margin + 0.3f * std::sqrt(dist2); // (about 17 degrees more on each side)
             for (const auto& p : cam_frustum.planes) {
-                if (p.a * sc.c[0] + p.b * sc.c[1] + p.c * sc.c[2] + p.d < -margin) return;
+                const float side = p.a * sc.c[0] + p.b * sc.c[1] + p.c * sc.c[2] + p.d;
+                if (side < -margin) sc.in_view = false;
+                if (side < -margin_wide) sc.in_wide = false;
             }
         }
-        // Hashed once per caster (was once per caster PER cascade, serially).
+        if (!s_reuse && !sc.in_view) return;
         std::uint64_t h = 1469598103934665603ull;
         shadow_hash_caster(h, chunk);
-        out.hash = h;
-        out.ok = true;
+        sc.hash = h;
+        sc.mask = static_cast<std::uint8_t>(mask);
     };
     if (d.has_ground_plane) {
-        CasterSlot gs;
-        eval_caster(d.ground_chunk, gs);
-        if (gs.ok) {
-            casters.push_back(gs.sc);
-            caster_hash.push_back(gs.hash);
-        }
+        ShadowCaster gs;
+        eval_caster(d.ground_chunk, 0u, gs);
+        if (gs.mask) casters.push_back(gs);
     }
     {
         const std::size_t n_chunks = d.mesh_chunks.size();
         slots.resize(n_chunks);
         // Capture a plain pointer: `slots` is thread_local and workers would otherwise see their own copy.
-        CasterSlot* const slot_ptr = slots.data();
-        auto eval_i = [&, slot_ptr](std::size_t i) { eval_caster(d.mesh_chunks[i], slot_ptr[i]); };
+        ShadowCaster* const slot_ptr = slots.data();
+        auto eval_i = [&, slot_ptr](std::size_t i) {
+            eval_caster(d.mesh_chunks[i], static_cast<std::uint32_t>(i) + 1u, slot_ptr[i]);
+        };
         // Tens of thousands of chunks: split across the pool (small scenes stay serial).
         // (serial when this runs on a pool worker itself - see draw.cpp - a nested parallel_for there could
         //  wait behind the main thread's own)
         if (n_chunks >= 2048 && !serial) omsi::JobSystem::global().parallel_for(0, n_chunks, eval_i, 1024);
         else for (std::size_t i = 0; i < n_chunks; ++i) eval_i(i);
         for (std::size_t i = 0; i < n_chunks; ++i) {
-            if (!slots[i].ok) continue;
-            casters.push_back(slots[i].sc);
-            caster_hash.push_back(slots[i].hash);
+            if (slots[i].mask) casters.push_back(slots[i]);
         }
     }
 
-    const float* right = d.csm_light_axes;
-    const float* up = d.csm_light_axes + 3;
-    const float* dir = d.csm_light_axes + 6;
-
     bool stale[HelloO3dRenderer::Impl::kCsmCascades]{};
     bool any_stale = false;
-    const float csm_res = d.csm_depth ? static_cast<float>(d.csm_depth->GetDesc().Width) : 1024.f;
     for (int ci = 0; ci < HelloO3dRenderer::Impl::kCsmCascades; ++ci) {
         auto& cs = d.csm_cascade[ci];
         auto& list = per_cascade[ci];
         list.clear();
-        if (only_cascade >= 0 && ci != only_cascade && ci != also_cascade) continue; // (not this frame's: its slice stays)
-        // a caster under ~1.5 texels of this cascade's map casts no shadow anyone can see there
-        const float min_r = 0.75f * (2.f * cs.radius / csm_res);
-        std::uint64_t scene_hash = 1469598103934665603ull;
-        for (std::uint32_t i = 0; i < casters.size(); ++i) {
-            const auto& sc = casters[i];
-            if (sc.r < min_r) continue;
-            // trees cast into the near and middle cascades only: in the far one their shadow is a blob of a few
-            // pixels, and the thousands of alpha-tested foliage quads there were most of the shadow cost (43 vs
-            // 67 fps on a 100 km/h drive through Thuringer Wald)
-            if (ci == HelloO3dRenderer::Impl::kCsmCascades - 1 && sc.chunk && sc.chunk->wind_sway) continue;
-            // Only chunks that can land in THIS cascade's depth map matter: for hashing and for drawing.
-            if (!csm_sphere_in_light_volume(sc.c, sc.r, cs.center, cs.radius, right, up, dir, 80.f)) continue;
-            list.push_back(i);
-            csm_mix(scene_hash, caster_hash[i]);
-        }
-        csm_mix(scene_hash, list.size());
+        if (!active[ci]) continue; // (not this frame's: its slice stays)
+        const unsigned bit = 1u << ci;
         std::uint64_t matrix_hash = 1469598103934665603ull;
         csm_mix_floats(matrix_hash, &d.csm_light_vp[ci]._11, 16);
-        stale[ci] = !cs.shadow_valid || matrix_hash != cs.cached_matrix_hash || scene_hash != cs.cached_scene_hash;
-        if (stale[ci]) {
-            cs.cached_matrix_hash = matrix_hash;
-            cs.cached_scene_hash = scene_hash;
-            any_stale = true;
+        const bool same_matrix = cs.shadow_valid && matrix_hash == cs.cached_matrix_hash;
+        bool changed = false; // something in the slice moved, changed or went
+        bool missing = false; // something in view is not in the slice
+        if (same_matrix) {
+            // (both lists go by ascending id)
+            std::size_t k = 0;
+            for (const auto& sc : casters) {
+                if (!(sc.mask & bit)) continue;
+                if (k < cs.drawn.size() && cs.drawn[k].id < sc.id) {
+                    changed = true;
+                    break;
+                }
+                if (k < cs.drawn.size() && cs.drawn[k].id == sc.id) {
+                    if (cs.drawn[k].hash != sc.hash) {
+                        changed = true;
+                        break;
+                    }
+                    ++k;
+                } else if (sc.in_view) {
+                    missing = true;
+                }
+            }
+            if (!changed && k < cs.drawn.size()) changed = true;
+        }
+        if (changed) cs.churn = 30;
+        else if (cs.churn > 0) --cs.churn;
+        stale[ci] = !same_matrix || changed || missing;
+        if (!stale[ci]) continue;
+        any_stale = true;
+        cs.cached_matrix_hash = matrix_hash;
+        cs.drawn.clear();
+        const bool wide = s_reuse && cs.churn == 0;
+        for (std::uint32_t i = 0; i < casters.size(); ++i) {
+            const auto& sc = casters[i];
+            if (!(sc.mask & bit) || !(sc.in_view || (wide && sc.in_wide))) continue;
+            list.push_back(i);
+            cs.drawn.push_back(CsmDrawnCaster{sc.id, sc.hash});
         }
     }
 

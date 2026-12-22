@@ -12,16 +12,25 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <vector>
 
 namespace omsi::gfx::dx12 {
 
+// A caster drawn into a cascade's depth slice: its chunk (0 = ground plane, else chunk index + 1) and the hash
+// of what was drawn.
+struct CsmDrawnCaster {
+    std::uint32_t id = 0;
+    std::uint64_t hash = 0;
+};
+
 struct CsmCascadeState {
     bool volume_valid = false;  // center/radius describe the volume csm_light_vp[i] was built from
-    bool shadow_valid = false;  // depth slice holds a render of cached_matrix_hash / cached_scene_hash
+    bool shadow_valid = false;  // depth slice holds a render of cached_matrix_hash / drawn
     float center[3]{};
     float radius = 0.f;
     std::uint64_t cached_matrix_hash = 0;
-    std::uint64_t cached_scene_hash = 0;
+    std::vector<CsmDrawnCaster> drawn; // what the slice holds, by ascending id
+    int churn = 0; // > 0: casters in it moved lately (traffic), it is redrawn anyway - with no spare casters
 };
 
 // ---- FNV-1a mixing -------------------------------------------------------------------------------------
@@ -30,6 +39,11 @@ inline void csm_mix(std::uint64_t& h, std::uint64_t v) {
         h ^= (v >> (i * 8)) & 0xffu;
         h *= 1099511628211ull;
     }
+}
+// Word at a time (the per-caster hash: byte by byte it was most of the caster pass).
+inline void csm_mix_word(std::uint64_t& h, std::uint64_t v) {
+    h = (h ^ v) * 0x9E3779B97F4A7C15ull;
+    h ^= h >> 32;
 }
 inline void csm_mix_float(std::uint64_t& h, float f) {
     if (f == 0.f) f = 0.f; // fold -0.0 into +0.0

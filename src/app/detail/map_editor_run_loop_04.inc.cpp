@@ -3136,6 +3136,47 @@
                     glfwSetWindowShouldClose(window, GLFW_TRUE);
             }
         }
+        // Test hook (OMSI_TEST_SLI_BAKE="folder|id,id,..."): bakes those splines there once their tile is loaded and
+        // puts the result next to them (6 m to the side) - on screen only, nothing is saved.
+        {
+            static int s_bake_test = std::getenv("OMSI_TEST_SLI_BAKE") ? 1 : 0;
+            if (s_bake_test == 1 && elapsed > 20.f) {
+                const std::string all = std::getenv("OMSI_TEST_SLI_BAKE");
+                const auto bar = all.find('|');
+                std::vector<map::SplineInst> pack;
+                std::size_t want = 0;
+                std::stringstream ids(bar == std::string::npos ? std::string{} : all.substr(bar + 1));
+                for (std::string one; std::getline(ids, one, ',');) {
+                    ++want;
+                    const int id = std::atoi(one.c_str());
+                    for (const auto& s : edit_splines)
+                        if (s.id == id) {
+                            pack.push_back(s);
+                            break;
+                        }
+                }
+                if (want > 0 && pack.size() == want) {
+                    s_bake_test = 2;
+                    const auto baked = editor::bake_splines_to_sco(pack, cfg.omsi_root, all.substr(0, bar), "bake_test");
+                    log::info("sli_bake_test sco=" + baked.sco_path.string() + " helper=" + baked.helper_sco_path.string() +
+                              " paths=" + std::to_string(baked.path_count) + " verts=" + std::to_string(baked.vertex_count) +
+                              " error=" + baked.error);
+                    for (const auto& sco_file : {baked.helper_sco_path, baked.sco_path}) {
+                        if (sco_file.empty()) continue;
+                        map::MapObjectInst o{};
+                        o.id = next_object_id();
+                        o.sco_path = sco_file;
+                        o.position.x = baked.cx + 6.f;
+                        o.position.y = baked.cy;
+                        o.position.z = baked.cz;
+                        fill_sco_map_extras(o);
+                        edit_objects.push_back(o);
+                        spawn_editor_object_gpu(edit_objects.back());
+                        mark_path_rails_dirty(o.id, true);
+                    }
+                }
+            }
+        }
         // Test tour (OMSI_SHOT_TOUR): "label:gx:gy:lx:ly:id:hour:radius:theta:phi;..." - streams the tile of each
         // object, frames it, sets the hour, and writes shots/<label>.bmp; closes the editor at the end.
         {
@@ -5892,6 +5933,11 @@
                     }
                     const std::uint32_t shadows_size =
                         s_shadow_env > 0 ? static_cast<std::uint32_t>(s_shadow_env) : st.shadow_map_size;
+                    {
+                        omsi::GraphicsSettings gs = st.gfx;
+                        gs.shadow_size = static_cast<int>(shadows_size);
+                        renderer.set_graphics_settings(gs); // (rebuilds only what changed)
+                    }
                     if (moon_str > sun_str) {
                         renderer.set_sun_lighting(moon_x, moon_y, moon_z, moon_str * 0.62f, moon_str * 0.72f,
                                                   moon_str * 0.95f, shadows_on, shadows_size);
@@ -5904,7 +5950,7 @@
                                                   sun_str * (0.88f - 0.58f * k), shadows_on, shadows_size);
                     }
                     {
-                        // Vista > Graficos > Distancia de sombras (0 = the visual radius)
+                        // Ajustes > Graficos > Distancia de sombras (0 = the visual radius)
                         const float csm_far = cfg.beamng ? bng_shadow_distance
                                               : st.shadow_distance_m > 0.f
                                                   ? st.shadow_distance_m
@@ -6066,6 +6112,12 @@
                 preview_remesh_ms = 0.0;
                 preview_remesh_n = 0;
                 renderer.render();
+                if (boot_cloak_frames > 0 && --boot_cloak_frames == 0) {
+                    omsi::ui::dark::cloak(glfwGetWin32Window(window), false);
+                    SetForegroundWindow(glfwGetWin32Window(window));
+                    report_boot(1.f, omsi::ui::i18n::tr_lit("Listo"));
+                    cfg.boot_progress = {};
+                }
             } catch (const std::exception& ex) {
                 log::error(std::string("renderer.render: ") + ex.what());
             } catch (...) {

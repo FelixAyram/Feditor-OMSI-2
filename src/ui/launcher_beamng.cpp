@@ -316,7 +316,7 @@ void remount(BngDialog* d) {
 void finish(BngDialog* d, bool ok, bool view_only) {
     if (ok && d->loading) return;
     if (ok && (d->sel_level < 0 || d->levels.empty())) {
-        MessageBoxW(d->hwnd, omsi::ui::i18n::tr_litw(L"Elegi un nivel."), L"BeamNG.drive", MB_OK | MB_ICONINFORMATION);
+        omsi::ui::dark::message_box(d->hwnd, omsi::ui::i18n::tr_litw(L"Elegi un nivel."), L"BeamNG.drive", MB_OK | MB_ICONINFORMATION);
         return;
     }
     wchar_t buf[32]{};
@@ -387,7 +387,7 @@ LRESULT CALLBACK BngWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (id == IDB_INSTALL) {
             if (auto p = pick_folder(hwnd, omsi::ui::i18n::tr_litw(L"Carpeta de instalacion de BeamNG.drive"))) {
                 if (!valid_install(*p)) {
-                    MessageBoxW(hwnd, L"La carpeta no parece BeamNG.drive (falta gameengine.zip / content\\levels).", omsi::ui::i18n::tr_litw(L"Ruta invalida"),
+                    omsi::ui::dark::message_box(hwnd, L"La carpeta no parece BeamNG.drive (falta gameengine.zip / content\\levels).", omsi::ui::i18n::tr_litw(L"Ruta invalida"),
                                 MB_OK | MB_ICONWARNING);
                     return 0;
                 }
@@ -411,7 +411,7 @@ LRESULT CALLBACK BngWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (s2 == CB_ERR || s2 <= 0 || static_cast<std::size_t>(s2) >= rows.size()) return 0;
             const auto pick = rows[static_cast<std::size_t>(s2)];
             if (inst && !valid_install(pick)) {
-                MessageBoxW(hwnd, omsi::ui::i18n::tr_litw(L"Esa carpeta ya no parece BeamNG.drive."), omsi::ui::i18n::tr_litw(L"Ruta invalida"), MB_OK | MB_ICONWARNING);
+                omsi::ui::dark::message_box(hwnd, omsi::ui::i18n::tr_litw(L"Esa carpeta ya no parece BeamNG.drive."), omsi::ui::i18n::tr_litw(L"Ruta invalida"), MB_OK | MB_ICONWARNING);
                 fill_path_combo(d->install_label, d->install_rows, d->prefs.install, d->prefs.recent_installs);
                 return 0;
             }

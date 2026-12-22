@@ -47,7 +47,6 @@ inline unsigned visual_quality_msaa_samples() {
 /// Small positive bias picks a slightly blurrier mip far away → less shimmer/noise on roads.
 /// Negative bias sharpens but moirés lane markings. Override: OMSI_MIP_LOD_BIAS.
 inline float visual_quality_mip_lod_bias() {
-    if (!visual_quality_enabled()) return 0.f;
     const char* e = std::getenv("OMSI_MIP_LOD_BIAS");
     if (e && e[0]) {
         const double v = std::atof(e);

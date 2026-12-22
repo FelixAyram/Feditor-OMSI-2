@@ -112,6 +112,7 @@ add_library(omsi_core
     src/gfx/dx12/o3d/frame.cpp
     src/gfx/dx12/o3d/gl_render.cpp
     src/gfx/dx12/o3d/fxaa_post.cpp
+    src/gfx/dx12/o3d/look_post.cpp
     src/gfx/dx12/o3d/ground.cpp
     src/gfx/dx12/o3d/init.cpp
     src/gfx/dx12/o3d/mesh.cpp
@@ -146,6 +147,8 @@ add_library(omsi_core
     src/ui/launcher.cpp
     src/ui/launcher_beamng.cpp
     src/ui/bus_picker.cpp
+    src/ui/asset_search.cpp
+    src/ui/i18n_more.cpp
     src/ui/loading_screen.cpp
     src/ui/editor_side_panel_build.cpp
     src/ui/editor_side_panel_views.cpp
@@ -272,6 +275,8 @@ if(WIN32)
     # preload vkd3d-proton + DXVK dxgi from <exe>/vkd3d before the renderer binds to them.
     target_link_libraries(omsi_f4_viewer PRIVATE delayimp)
     # (opengl32 too: it pulls dxgi.dll in at start-up, which kept the Vulkan backend from preloading vkd3d)
+    # no console window behind the editor (main() stays the entry; see open_console in main.cpp)
+    target_link_options(omsi_f4_viewer PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
     target_link_options(omsi_f4_viewer PRIVATE "/DELAYLOAD:d3d12.dll" "/DELAYLOAD:dxgi.dll" "/DELAYLOAD:opengl32.dll")
     if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/vkd3d")
         add_custom_command(TARGET omsi_f4_viewer POST_BUILD

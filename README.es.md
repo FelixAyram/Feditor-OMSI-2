@@ -1,38 +1,87 @@
 <div align="center">
 
-<img src="docs/assets/banner.png" alt="Feditor, editor de mapas para OMSI 2" width="100%">
+<img src="docs/assets/logo.svg" alt="Logo de Feditor" width="96">
 
 # Feditor OMSI 2
 
 **Editá un mapa de OMSI 2 y manejá un bus por él, al mismo tiempo.**
 
-Abrí cualquier mapa de OMSI 2, mové calles y objetos con un motor gráfico moderno, y después poné un bus
-real y manejá por lo que acabás de construir, con tráfico de IA alrededor. Gratis y de código abierto.
-
-[![versión](https://img.shields.io/github/v/release/FelixAyram/Feditor-OMSI-2?style=flat-square&label=versión&color=e8a33d)](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest) [![descargas](https://img.shields.io/github/downloads/FelixAyram/Feditor-OMSI-2/total?style=flat-square&label=descargas&color=4c9a6a)](https://github.com/FelixAyram/Feditor-OMSI-2/releases) [![licencia](https://img.shields.io/badge/licencia-AGPL--3.0-2f6fb5?style=flat-square)](LICENSE) ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-555?style=flat-square)
+[![versión](https://img.shields.io/github/v/release/FelixAyram/Feditor-OMSI-2?style=flat-square&label=versión&color=D9A650)](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest) [![descargas](https://img.shields.io/github/downloads/FelixAyram/Feditor-OMSI-2/total?style=flat-square&label=descargas&color=4c9a6a)](https://github.com/FelixAyram/Feditor-OMSI-2/releases) [![licencia](https://img.shields.io/badge/licencia-AGPL--3.0-2f6fb5?style=flat-square)](LICENSE) ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-555?style=flat-square)
 
 [English](README.md) · **Español**
 
-<a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest"><img src="https://img.shields.io/badge/DESCARGAR-e8a33d?style=for-the-badge&logo=github&logoColor=1a120a&labelColor=e8a33d" alt="DESCARGAR" height="36"></a>&nbsp;<a href="https://discord.gg/9TWQfXzUXG"><img src="https://img.shields.io/badge/UNITE%20AL%20DISCORD-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" height="36"></a>&nbsp;<a href="https://felixayram.github.io/Feditor-OMSI-2/"><img src="https://img.shields.io/badge/P%C3%81GINA%20WEB-24292f?style=for-the-badge&logo=googlechrome&logoColor=white" alt="P%C3%81GINA%20WEB" height="36"></a>
+### [Descargar para Windows](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)
+
+[Página web](https://felixayram.github.io/Feditor-OMSI-2/) · [Discord](https://discord.gg/9TWQfXzUXG) · [Guías](https://felixayram.github.io/Feditor-OMSI-2/#guias) · [Reportar un error](https://github.com/FelixAyram/Feditor-OMSI-2/issues)
+
+<img src="docs/assets/screens/hero.jpg" alt="La ventana de Feditor: una ciudad de OMSI 2 en la vista 3D con los paneles de edición alrededor" width="100%">
 
 </div>
 
-<br>
+Feditor es un editor de mapas para OMSI 2, gratis y de código abierto. Abre tus mapas tal como están y los guarda en sus
+formatos originales. Con el editor abierto podés poner un bus de tu instalación y manejarlo con la simulación de
+vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una calle y la recorrés al segundo.
 
-Feditor abre los mapas de OMSI 2 tal como están y los guarda en sus formatos originales. Dibuja con
-DirectX 12, Vulkan u OpenGL y apunta a 60 fps, también en notebooks de 2 núcleos. Con el editor abierto podés
-poner un bus de tu instalación y manejarlo con la simulación de [openOMSI](https://github.com/openOMSI-org/openOMSI):
-cámaras de cabina, espejos que funcionan y tráfico de IA incluidos.
+Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
+está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-Movés una calle y la recorrés al segundo. Arreglás un cruce y ves al tráfico usarlo. Ajustás las cámaras y la
-suspensión de un bus en vivo y después guardás los valores en su `.bus`.
-
-Feditor es gratis, sin publicidad, sin cuentas y sin versión paga. La única descarga oficial está en
-[Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
-
-![Manejando un bus por Berlin-Spandau con el editor abierto: la calle bajo el bus está seleccionada en el editor, con tráfico IA alrededor](docs/assets/screens/drive-while-editing.jpg)
+**En esta página:** [Novedades de la 1.22](#novedades-de-la-122) · [Qué podés hacer](#qué-podés-hacer) ·
+[Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
+[Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.22
+
+### Una sola ventana de ajustes
+
+Todas las opciones están ahora en **Ajustes**, por página: gráficos, distancia y carga, ayudas visuales, interfaz, sonido,
+tráfico y bus. Un botón de calidad cambia de una vez todo lo de gráficos, distancia y carga, y después podés ajustar cada
+opción.
+
+![La ventana de Ajustes en la página Gráficos, con los presets de calidad y el antialiasing](docs/assets/screens/settings.jpg)
+
+| Preset | Antialiasing | Sombras del sol | Objetos hasta | Tiles alrededor de la cámara | fps* |
+|---|---|---|---|---|---:|
+| **Muy baja** | ninguno, render al 75 % | no | 300 m | 1 | 275 |
+| **Baja** | FXAA | 300 m | 450 m | 1 | 230 |
+| **Media** | MSAA x2 + SMAA | 500 m | 600 m | 2 | 190 |
+| **Alta** | MSAA x4 + SMAA | 900 m | 900 m | 3 | 152 |
+| **Ultra** | MSAA x8 + SMAA | 1500 m | 1500 m | 5 | 82 |
+
+<sub>* Cámara girando, Radeon RX 570, 1600×900. Es una sola PC y una sola prueba: tus números dependen del mapa, la placa de
+video y el tráfico.</sub>
+
+- **Bordes suaves**: MSAA x2, x4 o x8, FXAA o SMAA, y un refinado que junta 16 imágenes cuando la cámara se queda quieta.
+- **Escala de render** de 50 % (más fps) a 200 % (más nítido).
+- **Imagen**: sombras de contacto, resplandor de luces, nitidez, brillo y cinco estilos (OMSI, Natural, Cálido, Suave, Vivo).
+- **Horizonte**: el borde del mapa cargado se funde con el cielo en vez de cortarse de golpe.
+
+<p>
+<img src="docs/assets/screens/city-day.jpg" width="32%" alt="Calle de la ciudad de día">
+<img src="docs/assets/screens/city-sunset.jpg" width="32%" alt="La misma ciudad al atardecer">
+<img src="docs/assets/screens/night-lights.jpg" width="32%" alt="La ciudad de noche con los faroles encendidos">
+</p>
+
+### Un buscador que sigue tu ritmo
+
+Al agregar un objeto o una calle, el buscador mira solo archivos `.sco` y `.sli` y trabaja en segundo plano, así que
+escribir no congela el editor. Encuentra archivos y carpetas por nombre y pone primero las carpetas que más usás.
+
+![El buscador con una palabra escrita y las carpetas, objetos y splines que coinciden](docs/assets/screens/search.jpg)
+
+### Siete idiomas y filtros para daltonismo
+
+La interfaz está en **español, inglés, alemán, francés, portugués, ruso y chino** (**Ajustes → Interfaz**). En la misma
+página hay filtros para deuteranopia, protanopia y tritanopia con intensidad ajustable, una vista en grises y un tamaño de
+texto de hasta 140 %.
+
+<p>
+<img src="docs/assets/screens/languages.jpg" width="49%" alt="La lista de idiomas en la ventana de Ajustes">
+<img src="docs/assets/screens/colorblind.jpg" width="49%" alt="La vista 3D con un filtro para daltonismo activado">
+</p>
+
+El editor también arranca en oscuro, sin ventanas blancas.
 
 ## Qué podés hacer
 
@@ -73,7 +122,7 @@ elegir su car park, y seguí o manejá cualquier bus con horario desde **Herrami
 - Tiles, terreno, entrypoints, recorridos y horarios, estaciones, señales, car parks; deshacer (**Ctrl+Z**) y guardar
   (**Ctrl+S**) en los formatos originales de OMSI 2.
 
-![Editando una spline de calle: gizmo, flechas de carriles y la geometría de la spline en el panel](docs/assets/screens/spline-editing.jpg)
+![Editando una spline de calle: gizmo, flechas de carriles y la geometría de la spline en el panel](docs/assets/screens/spline-edit.jpg)
 
 <p>
 <img src="docs/assets/screens/object-selection.jpg" width="49%" alt="Un edificio seleccionado en el editor">
@@ -88,9 +137,15 @@ Con un bus en el mapa, abrí la pestaña **Bus** y ajustalo mientras anda:
   través de ella mientras la cambiás.
 - **Bounding box** y **suspensión**: tamaño y centro, masa, centro de gravedad, cada eje (muelles, amortiguadores,
   tamaño de rueda, eje motriz). La caja, las cámaras y las ruedas se dibujan sobre el bus en 3D.
-- **Luces**: todas las luces del modelo, marcadas en 3D y con un botón para probarlas.
+- **Gizmos**: hacé click en una cámara o una luz en 3D (o en la lista) y arrastrá sus flechas X/Y/Z para moverla.
+- **Agregar** cámaras de conductor, pasajero y espejos, y **duplicar** luces (la copia va al otro lado).
+- **Luces**: todas las luces del modelo, marcadas en 3D y con un botón para probarlas; las movidas y las nuevas se
+  escriben en el `model.cfg` (con un `.bak`).
+- **Repaint**: cambiá la pintura del bus desde la lista.
 - Al salir pregunta si actualizar el `.bus`: primero crea un `.bak`, respeta la codificación y los saltos de línea del
   archivo y solo reescribe los números que cambiaron.
+
+![Modo editar bus sobre el mapa: bounding box, ejes, cámaras y todas las luces del modelo marcadas en 3D](docs/assets/screens/bus-editor-gizmos.jpg)
 
 <p>
 <img src="docs/assets/screens/bus-edit-mode.jpg" width="49%" alt="Modo editar bus: lista de cámaras, bounding box y suspensión">
@@ -127,15 +182,32 @@ escribe nada en el mapa.
 
 ![Edificios de Google 3D sobre Berlin-Spandau, alineados con las splines del mapa](docs/assets/screens/google-3d.jpg)
 
+### Explorador de mapas y unión de mapas
+
+El editor abre directo en el **explorador de mapas**: todos los mapas instalados con su imagen, la cantidad de tiles y si
+usan WorldCoordinates. Desde ahí creás un mapa nuevo con la plantilla de OMSI o **unís dos mapas en uno nuevo**
+(**Mapas → Unir mapas…**): arrastrás y rotás el segundo sobre una vista de tiles con sus calles y vías, ves la distancia y
+los tiles que se pisan, elegís los tiles de unión (automático o con clicks) y ajustás las alturas. Se unen objetos,
+splines, terreno, entrypoints, líneas, tours, viajes y paradas; los mapas originales no se tocan.
+
+![El explorador de mapas: todos los mapas instalados, más Crear mapa y Unir mapas](docs/assets/screens/map-browser.jpg)
+
+![Unir mapas: el segundo mapa arrastrado y rotado junto al primero, tiles de unión y alturas](docs/assets/screens/merge-maps.jpg)
+
 ### Y más
 
 - **Modo peatón** (**F7**): caminá por el mapa y editá a pie con una mira.
+- **Snap con Ctrl+Alt** al mover (G): el objeto o la spline se pega al vértice, borde o cara 3D más cercano.
+- **Alinear a la spline de abajo** y **Adaptar a la superficie de abajo** para splines sobre puentes u otras calles.
+- **Aerial** (foto aérea) y Google 3D también en mapas clásicos: el editor pregunta dónde está el mapa la primera vez.
 - **Empaquetador de mapas**: arma un `.zip` con el mapa y todo lo que usa, opcionalmente sin el contenido original ni
   los DLC de Steam.
 - **Creador de splines** con vista 3D, editor de mallas `.o3d`, bake de SLI a `.sco`.
 - **DirectX 12, Vulkan u OpenGL**, y un **modo laptop** para PCs de 2 núcleos / 4 GB.
-- Cielo, clima, estaciones, niebla, sombras en cascada, SMAA; interfaz **100 % en español y en inglés**;
-  **actualizaciones automáticas**.
+- **Calle mojada**: con lluvia, el asfalto, los adoquines y las veredas se oscurecen y reflejan el cielo, el sol y los
+  faroles, y se secan de a poco cuando para.
+- **Street View** dentro del editor.
+- Cielo, clima, estaciones, niebla y sombras en cascada; **actualizaciones automáticas**.
 
 ![El menú Herramientas](docs/assets/screens/tools-menu.jpg)
 
@@ -146,7 +218,7 @@ escribe nada en el mapa.
 | Precio | **Gratis** | Incluido con el juego |
 | Manejar un bus mientras editás | **Sí**, simulación openOMSI, cámaras de cabina, espejos | No (solo en el juego) |
 | Tráfico IA mientras editás | **Sí**: autos, autos estacionados, buses con horario | No |
-| Gráficos | DirectX 12, Vulkan u OpenGL; sombras en cascada, SMAA, niebla, cielo y hora del día | DirectX 9 |
+| Gráficos | DirectX 12, Vulkan u OpenGL; sombras en cascada, MSAA, SMAA, niebla, cielo y hora del día | DirectX 9 |
 | Notebooks de pocos recursos | **Modo laptop**: objetivo de 60 fps en una PC de 2 núcleos / 4 GB | — |
 | Rendimiento | Streaming multihilo, objetivo 60 fps con varios tiles a la vista | Un hilo |
 | Edición cooperativa | **Sí** (red local o internet) | No |
@@ -172,7 +244,7 @@ cualquier programa nuevo sin un certificado pago).
 1. Elegí la **carpeta de OMSI 2** (la que tiene `Omsi.exe`). Se guarda.
 2. Elegí un **mapa** y un **entrypoint**.
 3. Elegí **editar** o **solo ver**. Guardá con **Ctrl+S**.
-4. El idioma se cambia en **Vista → Idioma**.
+4. El idioma se cambia en **Ajustes → Interfaz**.
 
 Consejo: antes de editar un mapa que te importa, hacé una copia de su carpeta en `OMSI 2\maps`.
 
@@ -221,9 +293,11 @@ Consejo: antes de editar un mapa que te importa, hacé una copia de su carpeta e
 
 ## Rendimiento: cómo llegar a 60 fps
 
-En *Vista → Gráficos* y *Herramientas → Opciones del editor…*: bajá la **distancia de tiles** (1–2 para editar, 3–4
-para manejar), subí el **tamaño mínimo en pantalla**, bajá la **distancia de sombras**, usá el **límite de texturas
-256 px** en placas con poca VRAM y poné menos autos IA.
+Elegí una calidad más baja en **Ajustes → Gráficos**: cambia todo de una vez ([tabla](#una-sola-ventana-de-ajustes)). Para
+ajustar más fino, en **Ajustes → Distancia y carga** bajá el **radio de tiles** (1–2 para editar, 3–4 para manejar) y subí
+el **tamaño mínimo en pantalla**; en **Ajustes → Gráficos** bajá la **escala de render** y la **distancia de sombras**, y
+usá el **límite de texturas 256 px** en placas con poca memoria de video. También ayuda poner menos autos IA
+(**Ajustes → Tráfico y bus**).
 
 ## Actualizaciones automáticas
 
@@ -285,6 +359,8 @@ set VCPKG_ROOT=C:\ruta\a\vcpkg
 build.bat
 ```
 
+`build.bat` aplica los cambios de Feditor a openOMSI (`patches/openOMSI-feditor.patch`, ver
+[patches/README.md](patches/README.md)); la DLL compilada sin ellos mueve el tráfico IA de otra manera.
 El programa queda en `build\Release\omsi_f4_viewer.exe`. Para un release: `build_tools.ps1` y después
 `package_release.ps1` (arma `dist\Feditor-<versión>.zip`).
 

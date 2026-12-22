@@ -311,10 +311,10 @@ bool HelloO3dRenderer::create_device_and_swapchain(HWND__* hwnd) {
         rtv_handle.ptr += static_cast<SIZE_T>(rtv_descriptor_size_);
     }
 
+    d.gfx = graphics_;
     pick_msaa_quality();
-    create_msaa_color_buffer(width_, height_);
-    create_depth_buffer(width_, height_);
-    create_scene_color_buffers(width_, height_);
+    if (!gl_ && !d.look.init(d.device.Get())) omsi::log::warn("picture passes off: their shaders are not available");
+    create_scene_targets();
 
     throw_hr(d.upload_allocator->Reset(), "upload allocator reset after white");
     d.tex_slots[0].allocator = d.upload_allocator;

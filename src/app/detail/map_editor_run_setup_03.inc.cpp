@@ -539,7 +539,7 @@
                 bool have = false;
                 for (int k = 0; k <= stt; ++k) {
                     const float along = sp->length * static_cast<float>(k) / static_cast<float>(stt);
-                    const auto c = spline::evaluate_spline(*sp, along, pp.lateral, pp.height);
+                    const auto c = spline::evaluate_spline(*sp, along, pp.lateral, spline::path_shown_height(*def, pp));
                     float sx = 0.f, sy = 0.f;
                     if (!proj(c.x, c.y, c.z + 0.06f, sx, sy)) { have = false; continue; }
                     if (have) {
@@ -1664,7 +1664,7 @@
     };
     bool sli_bake_pick = false;
     bool sli_bake_ready = false;
-    std::filesystem::path sli_bake_sco;
+    std::filesystem::path sli_bake_sco, sli_bake_helper_sco; // (the second: its [onlyeditor] strips, may be empty)
     float sli_bake_cx = 0.f, sli_bake_cy = 0.f, sli_bake_cz = 0.f;
     // --- Shift+S group XY/Z move: dedicated state (does NOT share group_grab_* / rotate) ---
     struct ShiftSMoveItem {

@@ -1,3 +1,4 @@
+#include "ui/win32_dark.hpp"
 #include "ui/bus_picker.hpp"
 #include "ui/i18n.hpp"
 
@@ -191,7 +192,7 @@ LRESULT CALLBACK BusPickerWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (id == IDC_OK) {
             if (try_accept_selection(st)) DestroyWindow(hwnd);
             else
-                MessageBoxW(hwnd, omsi::ui::i18n::tr_litw(L"Elegí un bus (hoja del árbol: variante / carpeta)."), L"Bus",
+                omsi::ui::dark::message_box(hwnd, omsi::ui::i18n::tr_litw(L"Elegí un bus (hoja del árbol: variante / carpeta)."), L"Bus",
                             MB_OK | MB_ICONINFORMATION);
             return 0;
         }
@@ -251,7 +252,7 @@ std::optional<std::filesystem::path> show_bus_picker(const std::filesystem::path
     PickerState st{};
     st.entries = omsi::bus_catalog::scan_vehicles(omsi_root);
     if (st.entries.empty()) {
-        MessageBoxW(nullptr, L"No se encontraron .bus en Vehicles\\{carpeta}\\*.bus", L"Bus", MB_OK | MB_ICONWARNING);
+        omsi::ui::dark::message_box(nullptr, L"No se encontraron .bus en Vehicles\\{carpeta}\\*.bus", L"Bus", MB_OK | MB_ICONWARNING);
         return std::nullopt;
     }
 
@@ -260,7 +261,7 @@ std::optional<std::filesystem::path> show_bus_picker(const std::filesystem::path
     wc.lpfnWndProc = BusPickerWndProc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
-    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    wc.hbrBackground = omsi::ui::dark::bg_brush();
     wc.lpszClassName = L"OmsiF4BusPicker";
     RegisterClassExW(&wc);
 

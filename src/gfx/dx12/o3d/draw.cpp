@@ -54,9 +54,141 @@
 
 namespace omsi::gfx::dx12 {
 namespace {
+// Final Release() of retired GPU buffers on a low-priority worker: destroying a resource goes down to the kernel
+// and the driver (D3DKMTDestroyAllocation) and, done on the render thread, was the largest part of the slow frames
+// while tiles stream in and out. D3D12 objects are free-threaded; the GPU is long done with these (8+ frames).
+struct ReleaseQ {
+    std::mutex mu;
+    std::condition_variable cv;
+    std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>> items;
+};
+ReleaseQ* release_q() {
+    static ReleaseQ* q = [] {
+        auto* nq = new ReleaseQ();
+        std::thread([nq] {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>> batch;
+            for (;;) {
+                {
+                    std::unique_lock<std::mutex> lk(nq->mu);
+                    nq->cv.wait(lk, [&] { return !nq->items.empty(); });
+                    batch.swap(nq->items);
+                }
+                batch.clear();
+            }
+        }).detach();
+        return nq;
+    }();
+    return q;
+}
+// {6F1C2A4E-8B3D-4E59-9A71-2C5D0E7B3F18}: marks a pooled buffer (its heap, size class and retire state)
+const GUID kPoolTag = {0x6f1c2a4e, 0x8b3d, 0x4e59, {0x9a, 0x71, 0x2c, 0x5d, 0x0e, 0x7b, 0x3f, 0x18}};
+struct PoolTag {
+    std::uint32_t heap = 0;
+    std::uint32_t state = 0;
+    UINT64 cls = 0;
+};
+struct PoolEntry {
+    Microsoft::WRL::ComPtr<ID3D12Resource> res;
+    D3D12_RESOURCE_STATES state{};
+};
+struct BufferPool {
+    std::mutex mu;
+    std::unordered_map<UINT64, std::vector<PoolEntry>> free; // key: class bytes | heap in the low bits
+    UINT64 free_bytes = 0;
+    std::uint64_t hits = 0, misses = 0;
+};
+BufferPool& buffer_pool() {
+    static BufferPool* p = new BufferPool();
+    return *p;
+}
+constexpr UINT64 kPoolMaxFreeBytes = 384ull << 20;
+UINT64 pool_class(UINT64 size) {
+    UINT64 c = 64ull << 10;
+    while (c < size) c <<= 1;
+    return c;
+}
+} // namespace
+
+void gpu_release_later(Microsoft::WRL::ComPtr<ID3D12Resource>&& r) {
+    if (!r) return;
+    auto* q = release_q();
+    {
+        std::lock_guard<std::mutex> lk(q->mu);
+        q->items.push_back(std::move(r));
+    }
+    q->cv.notify_one();
+}
+
+Microsoft::WRL::ComPtr<ID3D12Resource> pool_acquire_buffer(ID3D12Device* device, D3D12_HEAP_TYPE heap, UINT64 size,
+                                                          D3D12_RESOURCE_STATES create_state,
+                                                          D3D12_RESOURCE_STATES final_state,
+                                                          D3D12_RESOURCE_STATES* cur_state) {
+    const UINT64 cls = pool_class(size);
+    auto& p = buffer_pool();
+    // (the final state is part of the key: a buffer only goes back to a user of the same kind - a VB/IB-state
+    //  buffer handed to the copy queue made its list invalid)
+    const UINT64 key = cls | static_cast<UINT64>(heap) | (static_cast<UINT64>(final_state) << 40);
+    {
+        std::lock_guard<std::mutex> lk(p.mu);
+        auto it = p.free.find(key);
+        if (it != p.free.end() && !it->second.empty()) {
+            PoolEntry e = std::move(it->second.back());
+            it->second.pop_back();
+            p.free_bytes -= cls;
+            ++p.hits;
+            PoolTag tag{static_cast<std::uint32_t>(heap), static_cast<std::uint32_t>(final_state), cls};
+            e.res->SetPrivateData(kPoolTag, sizeof(tag), &tag);
+            if (cur_state) *cur_state = e.state;
+            return std::move(e.res);
+        }
+        ++p.misses;
+    }
+    Microsoft::WRL::ComPtr<ID3D12Resource> r;
+    const CD3DX12_HEAP_PROPERTIES hp(heap);
+    const CD3DX12_RESOURCE_DESC desc = CD3DX12_RESOURCE_DESC::Buffer(cls);
+    if (FAILED(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &desc, create_state, nullptr,
+                                               IID_PPV_ARGS(r.GetAddressOf()))))
+        return nullptr;
+    PoolTag tag{static_cast<std::uint32_t>(heap), static_cast<std::uint32_t>(final_state), cls};
+    r->SetPrivateData(kPoolTag, sizeof(tag), &tag);
+    if (cur_state) *cur_state = create_state;
+    return r;
+}
+
+void pool_retire_buffer(Microsoft::WRL::ComPtr<ID3D12Resource>&& r) {
+    if (!r) return;
+    PoolTag tag{};
+    UINT sz = sizeof(tag);
+    if (FAILED(r->GetPrivateData(kPoolTag, &sz, &tag)) || sz != sizeof(tag)) {
+        gpu_release_later(std::move(r));
+        return;
+    }
+    // (shared - a clone's mesh, a chunk still drawing it: not ours to hand out again)
+    r->AddRef();
+    if (r->Release() > 1) {
+        r.Reset();
+        return;
+    }
+    auto& p = buffer_pool();
+    {
+        std::lock_guard<std::mutex> lk(p.mu);
+        if (p.free_bytes + tag.cls <= kPoolMaxFreeBytes) {
+            p.free[tag.cls | tag.heap | (static_cast<UINT64>(tag.state) << 40)].push_back({std::move(r), static_cast<D3D12_RESOURCE_STATES>(tag.state)});
+            p.free_bytes += tag.cls;
+            return;
+        }
+    }
+    gpu_release_later(std::move(r));
+}
+
+namespace {
+} // namespace
+namespace {
 // the editor-opacity ("fade") pass the recording thread is drawing the see-through chunks in: 0 none (the old
 // single blended pass), 1 their depth prepass, 2 their colour where that depth is (see the ghost list below)
 thread_local int t_fade_pass = 0;
+thread_local bool t_z_prepass = false; // recording the depth prepass (see z_prepass_pso)
 thread_local int t_mirror_pass = 0; // recording a bus mirror's picture (its own mirror meshes are left out)
 
 // [PERF] Threads of the render's own for its parallel parts (frustum cull, opaque-pass recording). On the
@@ -388,7 +520,7 @@ void HelloO3dRenderer::render() {
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - submit_t0).count();
 
     if (!d.pending_screenshot_path.empty()) {
-        // Screenshots need the GPU finished; rare path — full wait is OK here.
+        // Screenshots need the GPU finished; rare path â€” full wait is OK here.
         if (d.fence->GetCompletedValue() < draw_fence) {
             throw_hr(d.fence->SetEventOnCompletion(draw_fence, d.fence_event), "screenshot fence");
             WaitForSingleObject(d.fence_event, INFINITE);
@@ -572,8 +704,16 @@ void HelloO3dRenderer::populate_command_list() {
     static const bool trace_cache = std::getenv("OMSI_TRACE_SCENE_CACHE") != nullptr;
     const bool same_view = std::memcmp(&d.scene_cache_vp, &d.view_proj_transposed_, sizeof(XMFLOAT4X4)) == 0 &&
                            std::memcmp(d.scene_cache_cam, d.camera_world_pos, sizeof d.scene_cache_cam) == 0;
+    // Nothing moves (camera, scene, wind, water, rain): the next frames are drawn shifted by parts of a pixel and
+    // averaged - finer than any MSAA - then the finished picture is kept.
+    const bool moving_content = (d.frame_drew_sway && (d.wind_x * d.wind_x + d.wind_y * d.wind_y) > 0.0025f) || d.frame_drew_water ||
+                                (d.sw.env_set && d.sw.env.precip_type > 0 && d.sw.env.precip_intensity > 0.f);
+    const bool still = d.gfx.still_aa && d.look.ready() && !cache_off && same_view && d.scene_prev_epoch == d.scene_epoch &&
+                       std::memcmp(&d.scene_prev_vp, &d.view_proj_transposed_, sizeof(XMFLOAT4X4)) == 0 && !moving_content;
+    if (!still) d.still_frames = 0;
+    const bool still_more = still && d.still_frames < HelloO3dRenderer::Impl::kStillFrames;
     bool reuse = false;
-    if (!cache_off && d.scene_cache_valid && d.scene_cache && d.pending_screenshot_path.empty() &&
+    if (!still_more && !cache_off && d.scene_cache_valid && d.scene_cache && d.pending_screenshot_path.empty() &&
         d.scene_cache_w == static_cast<UINT>(bb_desc.Width) && d.scene_cache_h == bb_desc.Height &&
         d.scene_cache_epoch == d.scene_epoch && same_view) {
         // Time-animated content keeps a reduced redraw rate; a static scene only the 500 ms refresh.
@@ -637,6 +777,33 @@ void HelloO3dRenderer::populate_command_list() {
     std::memcpy(&d.scene_cache_vp, &d.view_proj_transposed_, sizeof(XMFLOAT4X4));
     std::memcpy(d.scene_cache_cam, d.camera_world_pos, sizeof d.scene_cache_cam);
     const std::uint64_t frame_epoch = d.scene_epoch;
+    struct RestoreVp { // the camera's own matrix again when the frame is recorded
+        XMFLOAT4X4& m;
+        XMFLOAT4X4 keep;
+        ~RestoreVp() { m = keep; }
+    } restore_vp{d.view_proj_transposed_, d.view_proj_transposed_};
+    int accum = 0;
+    if (still) {
+        accum = (std::min)(++d.still_frames, HelloO3dRenderer::Impl::kStillFrames);
+        if (d.scene_w > 0 && d.scene_h > 0) {
+            auto halton = [](int i, int b) {
+                float f = 1.f, r = 0.f;
+                for (; i > 0; i /= b) {
+                    f /= static_cast<float>(b);
+                    r += f * static_cast<float>(i % b);
+                }
+                return r;
+            };
+            const int n = d.still_frames % HelloO3dRenderer::Impl::kStillFrames;
+            const float jx = (halton(n + 1, 2) - 0.5f) * 2.f / static_cast<float>(d.scene_w);
+            const float jy = (halton(n + 1, 3) - 0.5f) * 2.f / static_cast<float>(d.scene_h);
+            auto& m = d.view_proj_transposed_.m;
+            for (int c = 0; c < 4; ++c) {
+                m[0][c] += jx * m[3][c];
+                m[1][c] += jy * m[3][c];
+            }
+        }
+    }
     d.scene_last_full_ns = now_ns;
     d.frame_drew_sway = false;
     d.frame_drew_water = d.sw.water_index_count > 0;
@@ -657,7 +824,7 @@ void HelloO3dRenderer::populate_command_list() {
     } else if (d.csm_ready && d.sun_shadow_enable > 0.5f) {
         // Re-render shadow cascades every OTHER frame. The shadow map + light matrices stay
         // consistent between frames (both skipped together), so sampling is valid; shadows lag
-        // one frame, which is imperceptible while moving but halves the shadow GPU cost — the
+        // one frame, which is imperceptible while moving but halves the shadow GPU cost â€” the
         // single largest GPU cost at high refresh.
         static std::uint32_t s_csm_tick = 0;
         // One cascade a frame: the near one every second frame, the middle and far ones by turns on the
@@ -695,27 +862,15 @@ void HelloO3dRenderer::populate_command_list() {
         const std::uint32_t slots_per_frame = kSceneCbSlotCount / kFrameCount;
         d.scene_cb_slot = frame_index_ * slots_per_frame;
     }
-    // Render scale (laptop profile: 0.75 from 900 px high): the scene in the top-left of scene_color, stretched to
-    // the back buffer before the UI (no MSAA / SMAA then: the stretch is the anti-aliasing)
-    if (d.render_scale_auto) {
-        static const float s_env = [] {
-            const char* e = std::getenv("FEDITOR_RENDER_SCALE");
-            return e && *e ? (std::clamp)(static_cast<float>(std::atof(e)), 0.25f, 1.f) : 0.f;
-        }();
-        d.render_scale = s_env > 0.f ? s_env : (omsi::perf::laptop() && height_ >= 900u) ? 0.75f : 1.f;
-    }
-    const bool scaled = d.render_scale < 0.999f && d.upscale_pso && d.scene_color[frame_index_] && !gl_;
-    if (scaled) {
-        scene_vp.Width = (std::max)(1.f, std::floor(static_cast<float>(width_) * d.render_scale));
-        scene_vp.Height = (std::max)(1.f, std::floor(static_cast<float>(height_) * d.render_scale));
-        scene_sc.right = static_cast<LONG>(scene_vp.Width);
-        scene_sc.bottom = static_cast<LONG>(scene_vp.Height);
-    }
+    // The scene at its own size (Escala de render); the picture passes bring it to the window before the UI.
+    const bool use_look = d.look.ready() && d.scene_color[frame_index_];
+    scene_viewport_rect(d.scene_w, d.scene_h, scene_vp, scene_sc);
     fr.command_list->RSSetViewports(1, &scene_vp);
     fr.command_list->RSSetScissorRects(1, &scene_sc);
 
-    const bool use_msaa = !scaled && scene_msaa_active();
-    const bool use_scene_rt = scaled || scene_postfx_active();
+    const bool use_msaa = scene_msaa_active();
+    const bool use_smaa = scene_postfx_active() && (!use_look || d.gfx.post_aa == static_cast<int>(omsi::PostAa::Smaa));
+    const bool use_scene_rt = use_look || use_smaa;
     ID3D12Resource* color_target = use_msaa ? d.msaa_color.Get()
                                  : use_scene_rt ? d.scene_color[frame_index_].Get()
                                                 : d.render_targets[frame_index_].Get();
@@ -747,7 +902,7 @@ void HelloO3dRenderer::populate_command_list() {
 
     const float clear_color[] = {d.clear_rgb[0], d.clear_rgb[1], d.clear_rgb[2], 1.f};
     fr.command_list->ClearRenderTargetView(rtv_handle, clear_color, 0, nullptr);
-    // Reverse-Z: clear to far (0). Scene PSOs use GREATER_EQUAL (near≈1).
+    // Reverse-Z: clear to far (0). Scene PSOs use GREATER_EQUAL (nearâ‰ˆ1).
     fr.command_list->ClearDepthStencilView(d.dsv_cpu, D3D12_CLEAR_FLAG_DEPTH, 0.f, 0, 0, nullptr);
 
     // OpenOMSI-style sky dome (after clear, before scene geometry).
@@ -760,7 +915,7 @@ void HelloO3dRenderer::populate_command_list() {
     }
 
     float env_globals_frame[45]{}; // (the same state is set again on the parallel / tail lists)
-    // EnvCB global half (sun/lights/ambient) — set ONCE per frame. Root signature is the scene
+    // EnvCB global half (sun/lights/ambient) â€” set ONCE per frame. Root signature is the scene
     // signature here (sky restored it). Per draw we only write [0..10].
     {
         static const auto s_t0 = std::chrono::steady_clock::now();
@@ -773,7 +928,12 @@ void HelloO3dRenderer::populate_command_list() {
         std::memcpy(env_globals_frame, env_globals, sizeof(env_globals_frame));
         // night/wind/time live in ShadowCB.gEnvExtra (byte 256): root constants are at the 64-DWORD limit.
         if (d.shadow_cb_cpu) std::memcpy(d.shadow_cb_cpu + 256, env_globals + 45, 4 * sizeof(float));
-        if (d.shadow_cb_cpu) std::memcpy(d.shadow_cb_cpu + 252, &d.fog_scale, sizeof(float)); // gCamForward.w
+        const float fog_w = d.fog_cb();
+        if (d.shadow_cb_cpu) std::memcpy(d.shadow_cb_cpu + 252, &fog_w, sizeof(float)); // gCamForward.w
+        if (d.shadow_cb_cpu) {
+            std::memcpy(d.shadow_cb_cpu + 204, &d.sky_horizon[0], sizeof(float));     // gCascadeSplits.w
+            std::memcpy(d.shadow_cb_cpu + 224, &d.sky_horizon[1], 2 * sizeof(float)); // gShadowBias.xy
+        }
         if (d.shadow_cb_cpu && (d.xlight_dirty || d.xlight_cb_written != d.shadow_cb_cpu)) {
             if (d.xlight_blob.empty()) {
                 const float info[4] = {0.f, 0.f, 0.f, 1.f};
@@ -850,7 +1010,7 @@ void HelloO3dRenderer::populate_command_list() {
         }
     }
 
-    // Gribb–Hartmann + p-vertex (DirectX NDC z∈[0,1], Near=row3). Terrain / flat tiles stay visible.
+    // Gribbâ€“Hartmann + p-vertex (DirectX NDC zâˆˆ[0,1], Near=row3). Terrain / flat tiles stay visible.
     // Screen-size cull: projected diameter / visible height = r / (dist * tan(fov/2)). Compared in squared form
     // (r^2 < k^2 * dist^2), so there is no sqrt and no extra transform - it reuses the world AABB below.
     // NOTE: path rails / decals / surfaces are size-exempt below, so .sco paths never vanish because of it.
@@ -1002,7 +1162,7 @@ void HelloO3dRenderer::populate_command_list() {
     // Auto-instancing support: clone_chunk already shares VB/IB (same GPU buffers, unique
     // world matrix + chunk index for picks/IDs). Below we (1) skip redundant VB/IB binds when
     // consecutive draws share the same buffers, and (2) optionally sort opaque draws by
-    // shared mesh pointer so clones of the same .o3d cluster together → fewer state changes.
+    // shared mesh pointer so clones of the same .o3d cluster together â†’ fewer state changes.
     // Object/spline map IDs are untouched; we never merge logical instances into one mesh.
     // (VB/IB keyed by GPU address, not by resource: meshes share the 64 MB arenas of VbArenaPool)
     struct DrawBindCache {
@@ -1092,11 +1252,23 @@ void HelloO3dRenderer::populate_command_list() {
     // surface alpha phase: 1 = leave out the depth-written [matl_alpha] 2 batches (drawn after, in file order),
     // 2 = only those; the alpha-test parts of the same chunks stay instanced
     int blend_filter = 0;
+    // [PERF] The depth-only twin of the PSO a batch is drawn with, or null when the batch is left out of the
+    // prepass (it may discard texels, writes no depth, or moves in the wind). See pipeline.cpp pipeline_state_zpre.
+    auto z_prepass_pso = [&](ID3D12PipelineState* pso, const GpuMeshChunk& c,
+                             const MaterialDrawBatch& b) -> ID3D12PipelineState* {
+        if (b.alpha_mode != MatlAlphaMode::opaque || c.wind_sway) return nullptr;
+        if (pso == d.pipeline_state.Get()) return d.pipeline_state_zpre[0].Get();
+        if (pso == d.pipeline_state_double_sided.Get()) return d.pipeline_state_zpre[1].Get();
+        if (pso == d.pipeline_state_surface_bias.Get()) return d.pipeline_state_zpre[2].Get();
+        if (pso == d.pipeline_state_surface_bias_cull.Get()) return d.pipeline_state_zpre[3].Get();
+        if (pso == d.pipeline_state_spline_bias.Get()) return d.pipeline_state_zpre[4].Get();
+        return nullptr;
+    };
     auto draw_chunk_batches = [&](const GpuMeshChunk& chunk, const std::vector<MaterialDrawBatch>& batches,
                                   bool shadow_pass, bool invert_pass = false, bool wireframe_pass = false,
                                   bool detail_pass = false) {
         if (batches.empty()) return;
-        // One CB slot per chunk (not per material) — avoids matrix stomping when batch count > ring.
+        // One CB slot per chunk (not per material) â€” avoids matrix stomping when batch count > ring.
         const std::uint32_t slot = std::atomic_ref<std::uint32_t>(d.scene_cb_slot).fetch_add(1u);
         {
             const std::uint32_t slots_per_frame = kSceneCbSlotCount / kFrameCount;
@@ -1150,9 +1322,9 @@ void HelloO3dRenderer::populate_command_list() {
         }
         t_rc->cl->SetGraphicsRootConstantBufferView(0, cbv);
         // v22.09.34 unified: write WVP into StructuredBuffer + bind SRV root[3]
-        // (same as .17 — without this, VS reads zeros → nothing on screen).
+        // (same as .17 â€” without this, VS reads zeros â†’ nothing on screen).
         if (!d.instance_buffer || !d.instance_buffer_cpu) {
-            omsi::log::error("instance_buffer not created — geometry will be invisible");
+            omsi::log::error("instance_buffer not created â€” geometry will be invisible");
         } else {
             const std::uint32_t base = frame_index_ * HelloO3dRenderer::Impl::kMaxInstancesPerDraw;
             // Lower half for color; upper half reserved for CSM casters when shadows on.
@@ -1160,7 +1332,7 @@ void HelloO3dRenderer::populate_command_list() {
                                               ? (HelloO3dRenderer::Impl::kMaxInstancesPerDraw / 2)
                                               : HelloO3dRenderer::Impl::kMaxInstancesPerDraw;
             d.perf_instance_cap = inst_cap;
-            // NEVER wrap mid-frame — that overwrites WVP of draws already recorded → ghosts / scale jump.
+            // NEVER wrap mid-frame â€” that overwrites WVP of draws already recorded â†’ ghosts / scale jump.
             const std::uint32_t cur_i = std::atomic_ref<std::uint32_t>(d.instance_write_cursor).fetch_add(1u);
             if (cur_i < inst_cap) {
                 const std::uint32_t inst_slot = base + cur_i;
@@ -1175,7 +1347,7 @@ void HelloO3dRenderer::populate_command_list() {
             } else {
                 // Overflow: SKIP this draw instead of reusing the last bound matrix.
                 // Reusing it drew many objects at one position/scale (huge / shifted / not
-                // clickable). Skipping only omits an object for this frame — never corrupts others.
+                // clickable). Skipping only omits an object for this frame â€” never corrupts others.
                 ++d.perf_instance_overflow;
                 static std::uint32_t s_ovf = 0;
                 if ((++s_ovf % 120u) == 1u)
@@ -1313,6 +1485,19 @@ void HelloO3dRenderer::populate_command_list() {
                 pso = cull_content(pso, chunk, batch, wireframe_pass || invert_pass || shadow_pass);
                 pso = apply_double_sided(pso, batch);
             }
+            if (t_z_prepass) {
+                ID3D12PipelineState* const zp = z_prepass_pso(pso, chunk, batch);
+                if (!zp) continue;
+                if (t_rc->bc.pso != zp) {
+                    t_rc->cl->SetPipelineState(zp);
+                    t_rc->bc.pso = zp;
+                }
+                if (chunk.lod_level > 0 && chunk.lod_ib[chunk.lod_level - 1].buffer && batch.index_start == 0)
+                    t_rc->cl->DrawIndexedInstanced(chunk.lod_ib[chunk.lod_level - 1].index_count, 1, 0, 0, 0);
+                else
+                    t_rc->cl->DrawIndexedInstanced(batch.index_count, 1, batch.index_start, 0, 0);
+                continue;
+            }
             if (t_rc->bc.pso != pso) {
                 t_rc->cl->SetPipelineState(pso);
                 t_rc->bc.pso = pso;
@@ -1398,7 +1583,7 @@ void HelloO3dRenderer::populate_command_list() {
                     const auto& a = cb[q];
                     const auto& b = head_batches[q];
                     if (a.srv_gpu.ptr != b.srv_gpu.ptr || a.uv_off_x != b.uv_off_x || a.uv_off_y != b.uv_off_y ||
-                        a.alpha_scale != b.alpha_scale)
+                        a.alpha_scale != b.alpha_scale || a.alpha_mode != b.alpha_mode || a.double_sided != b.double_sided)
                         return false;
                 }
                 return true;
@@ -1500,6 +1685,17 @@ void HelloO3dRenderer::populate_command_list() {
                     }
                     pso = cull_content(pso, proto, batch, wireframe_pass || invert_pass || shadow_pass);
                     pso = apply_double_sided(pso, batch);
+                    if (t_z_prepass) {
+                        ID3D12PipelineState* const zp = z_prepass_pso(pso, proto, batch);
+                        if (!zp) continue;
+                        if (t_rc->bc.pso != zp) {
+                            t_rc->cl->SetPipelineState(zp);
+                            t_rc->bc.pso = zp;
+                        }
+                        t_rc->cl->DrawIndexedInstanced(batch.index_count, static_cast<UINT>(n), batch.index_start, 0, 0);
+                        ++t_rc->bc.draws;
+                        continue;
+                    }
                     if (t_rc->bc.pso != pso) {
                         t_rc->cl->SetPipelineState(pso);
                         t_rc->bc.pso = pso;
@@ -1535,14 +1731,14 @@ void HelloO3dRenderer::populate_command_list() {
         }
     };
 
-    // Only [rendertype] presurface (sco priority) draws before terrain — not matl.presurface on mesh upload.
+    // Only [rendertype] presurface (sco priority) draws before terrain â€” not matl.presurface on mesh upload.
     auto skip_presurface = [](const GpuMeshChunk& chunk) {
         return chunk.render_phase == WorldRenderPhase::PreSurface;
     };
 
     // ---- P3/P4/P5: one frustum pass + tile coarse cull + single VB sort ----
     // Cell size is the active map row (300 m classic, ~380 m WC at Vaals). Origin is
-    // editor-space SW of the (0,0) bin — set_tile_cull_cell from the editor.
+    // editor-space SW of the (0,0) bin â€” set_tile_cull_cell from the editor.
     const float kTileW = d.tile_cull_w > 1.f ? d.tile_cull_w : 300.f;
     const float kTileH = d.tile_cull_h > 1.f ? d.tile_cull_h : 300.f;
     const float kTileOx = d.tile_cull_ox;
@@ -1604,7 +1800,7 @@ void HelloO3dRenderer::populate_command_list() {
                         any = true;
                 }
         if (all_neg) return false;
-        return any || !all_pos; // straddling near plane → keep
+        return any || !all_pos; // straddling near plane â†’ keep
     };
 
     // P5: which tiles survive coarse frustum.
@@ -1627,9 +1823,16 @@ void HelloO3dRenderer::populate_command_list() {
     ++d.lod_frame_counter;
     for (std::size_t g = 0; g < d.lod_graveyard.size();) {
         if (static_cast<std::int64_t>(d.lod_frame_counter - d.lod_graveyard[g].first) > 8) {
+            pool_retire_buffer(std::move(d.lod_graveyard[g].second));
             d.lod_graveyard[g] = std::move(d.lod_graveyard.back());
             d.lod_graveyard.pop_back();
         } else ++g;
+    }
+    if ((d.lod_frame_counter % 1200u) == 0u) {
+        auto& bp = buffer_pool();
+        std::lock_guard<std::mutex> lk(bp.mu);
+        omsi::log::info("gpu buffer pool hits=" + std::to_string(bp.hits) + " misses=" + std::to_string(bp.misses) +
+                        " free_MB=" + std::to_string(bp.free_bytes >> 20));
     }
     if (d.terrain_lod_enabled && !d.lod_chunks.empty()) {
         // 1) adopt ONE finished job per frame (creates tiny upload-heap index buffers)
@@ -1898,7 +2101,7 @@ void HelloO3dRenderer::populate_command_list() {
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cull_t0).count();
 
     // Count the amount of geometry/material work represented by visible chunks.
-    // Report frame only (see above) — this loops every visible chunk.
+    // Report frame only (see above) â€” this loops every visible chunk.
     if (cull_report_frame) {
         for (const std::size_t i : visible_chunks) {
             const auto& c = d.mesh_chunks[i];
@@ -1995,21 +2198,30 @@ void HelloO3dRenderer::populate_command_list() {
     };
     // P4: sort once by shared VB for bind sharing, then classify into draw lists.
     const auto sort_t0 = std::chrono::steady_clock::now();
-    std::stable_sort(visible_chunks.begin(), visible_chunks.end(), [&](std::size_t a, std::size_t b) {
-        const auto va = d.mesh_chunks[a].vertex_buffer_view.BufferLocation;
-        const auto vb = d.mesh_chunks[b].vertex_buffer_view.BufferLocation;
-        if (va != vb) return va < vb;
-        // (clones that look the same side by side: an instanced group takes only those - see draw_list_instanced)
-        auto look = [&](std::size_t c) -> std::uint64_t {
-            const auto& ch = d.mesh_chunks[c];
-            if (!ch.opaque_batches.empty()) return ch.opaque_batches.front().srv_gpu.ptr;
-            if (!ch.alpha_batches.empty()) return ch.alpha_batches.front().srv_gpu.ptr;
-            return 0;
+    // (the keys read once: compared through the chunks, every comparison was several cache misses)
+    {
+        struct SortKey {
+            std::uint64_t vb;
+            std::uint64_t look; // clones that look the same side by side: an instanced group takes only those
+            std::size_t idx;    // (see draw_list_instanced)
         };
-        const auto la = look(a), lb = look(b);
-        if (la != lb) return la < lb;
-        return a < b;
-    });
+        static thread_local std::vector<SortKey> keys;
+        keys.clear();
+        keys.reserve(visible_chunks.size());
+        for (const std::size_t i : visible_chunks) {
+            const auto& ch = d.mesh_chunks[i];
+            std::uint64_t look = 0;
+            if (!ch.opaque_batches.empty()) look = ch.opaque_batches.front().srv_gpu.ptr;
+            else if (!ch.alpha_batches.empty()) look = ch.alpha_batches.front().srv_gpu.ptr;
+            keys.push_back(SortKey{ch.vertex_buffer_view.BufferLocation, look, i});
+        }
+        std::sort(keys.begin(), keys.end(), [](const SortKey& a, const SortKey& b) {
+            if (a.vb != b.vb) return a.vb < b.vb;
+            if (a.look != b.look) return a.look < b.look;
+            return a.idx < b.idx;
+        });
+        for (std::size_t i = 0; i < keys.size(); ++i) visible_chunks[i] = keys[i].idx;
+    }
     d.perf_sort_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - sort_t0).count();
 
@@ -2076,8 +2288,8 @@ void HelloO3dRenderer::populate_command_list() {
     d.perf_classify_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - classify_t0).count();
 
-    // OMSI TMap.Render order: PreSurfaces → ground → terrain → surface opaque → surface alpha
-    // → shadow decals → wireframe → alpha_nozwrite → invert.
+    // OMSI TMap.Render order: PreSurfaces â†’ ground â†’ terrain â†’ surface opaque â†’ surface alpha
+    // â†’ shadow decals â†’ wireframe â†’ alpha_nozwrite â†’ invert.
     const auto record_t0 = std::chrono::steady_clock::now();
     // (REC_PASS: ms per pass of the record, logged with the draw stats - where the 10 ms go)
     double rec_ms[8]{};
@@ -2089,6 +2301,76 @@ void HelloO3dRenderer::populate_command_list() {
         rec_n[k] += n;
         rec_lap_t = t;
     };
+    // [PERF] Depth prepass of the big opaque meshes (buildings, roads, vehicles near by). The pixel shader is the
+    // dear part of the picture (filtered shadows, 16x anisotropic, lights) and the opaque list goes by vertex
+    // buffer, the terrain first of all: ground and walls behind other walls were shaded in full and then covered.
+    // With the depth laid first the GPU rejects them before shading. The colour passes are the same draws with the
+    // same depth test and writes, so the picture is the same. OMSI_ZPREPASS=0 turns it off.
+    static const bool s_zpre = [] {
+        const char* e = std::getenv("OMSI_ZPREPASS");
+        return !(e && *e == '0');
+    }();
+    // Only where shading is what costs: with a light scene (low presets) it was draw calls for nothing. Off again well
+    // under the level that turned it on, so it does not flip from frame to frame.
+    static bool s_zpre_worth = false;
+    if (d.perf_last_gpu_scene_ms > 4.5) s_zpre_worth = true;
+    else if (d.perf_last_gpu_scene_ms > 0.0 && d.perf_last_gpu_scene_ms < 2.0) s_zpre_worth = false;
+    bool z_prepass = s_zpre && s_zpre_worth && have_frustum && d.pipeline_state_zpre[HelloO3dRenderer::Impl::kZPre - 1].Get() != nullptr;
+    if (z_prepass) {
+        // (it takes instance slots of its own: only while all the frame's draws fit in the ring with it - a colour
+        //  draw left out for want of a slot would show a hole where its depth is)
+        const std::size_t cap = (d.csm_ready && d.sun_shadow_enable > 0.5f)
+                                    ? HelloO3dRenderer::Impl::kMaxInstancesPerDraw / 2
+                                    : HelloO3dRenderer::Impl::kMaxInstancesPerDraw;
+        const std::size_t need =
+            2 * lists.surface_opaque.size() + 3 * lists.presurface_opaque.size() + 3 * lists.terrain.size() +
+            2 * lists.surface_alpha.size() + lists.ground_cores.size() + 2 * lists.vehicle_cores.size() +
+            lists.shadow.size() + lists.alpha_nozwrite.size() + 2 * lists.wireframe.size() + 2 * lists.invert.size() +
+            3 * lists.rails.size() + 6 * lists.ghost.size() + std::size_t{512} +
+            (d.mirror_draw >= 0 ? std::size_t{10000} : std::size_t{0});
+        z_prepass = need < cap;
+    }
+    if (z_prepass) {
+        static thread_local std::vector<std::size_t> zlist;
+        zlist.clear();
+        const float px_per_unit = 0.5f * scene_vp.Height / (std::max)(std::tan(d.camera_fov_y * 0.5f), 1.e-3f);
+        for (const std::size_t i : lists.surface_opaque) {
+            const auto& c = d.mesh_chunks[i];
+            if (c.screen_space || c.wind_sway || c.decal || c.render_phase == WorldRenderPhase::OnSurface ||
+                !c.aabb_cache_valid)
+                continue;
+            float dist2 = 0.f, rad2 = 0.f;
+            for (int k = 0; k < 3; ++k) {
+                const float half = 0.5f * (c.aabb_cache_max[k] - c.aabb_cache_min[k]);
+                const float off = 0.5f * (c.aabb_cache_max[k] + c.aabb_cache_min[k]) - d.camera_world_pos[k];
+                rad2 += half * half;
+                dist2 += off * off;
+            }
+            if (dist2 > rad2) {
+                // worth its vertices: at least ~14 px in radius, and not a mesh of tiny triangles
+                const float r_px2 = rad2 / dist2 * px_per_unit * px_per_unit;
+                if (r_px2 < 200.f) continue;
+                const UINT istride = c.index_buffer_view.Format == DXGI_FORMAT_R16_UINT ? 2u : 4u;
+                const float tris = static_cast<float>(c.index_buffer_view.SizeInBytes / istride) / 3.f;
+                if (tris * 6.f > r_px2 * 3.14f) continue;
+            }
+            zlist.push_back(i);
+        }
+        if (!zlist.empty()) {
+            auto* cl = fr.command_list.Get();
+            cl->OMSetRenderTargets(0, nullptr, FALSE, &d.dsv_cpu);
+            const float zero_obj[16]{}; // (the vertex shader reads the sway flag: no draw has set it yet)
+            cl->SetGraphicsRoot32BitConstants(2, 11, zero_obj, 0);
+            cl->SetGraphicsRoot32BitConstants(2, 3, zero_obj, 13);
+            t_z_prepass = true;
+            draw_list_instanced(zlist, [](const GpuMeshChunk& c) -> const std::vector<MaterialDrawBatch>& {
+                return c.opaque_batches;
+            });
+            t_z_prepass = false;
+            cl->OMSetRenderTargets(1, &rtv_handle, FALSE, &d.dsv_cpu);
+        }
+        rec_lap(7, zlist.size());
+    }
     draw_list_instanced(lists.presurface_opaque, [](const GpuMeshChunk& c) -> const std::vector<MaterialDrawBatch>& {
         return c.opaque_batches;
     });
@@ -2098,18 +2380,19 @@ void HelloO3dRenderer::populate_command_list() {
     for (std::size_t i : lists.presurface_alpha)
         draw_chunk_batches(d.mesh_chunks[i], d.mesh_chunks[i].alpha_nozwrite_batches, false);
     if (d.has_ground_plane) draw_chunk_batches(d.ground_chunk, d.ground_chunk.opaque_batches, false);
-    for (std::size_t i : lists.terrain) {
-        draw_chunk_batches(d.mesh_chunks[i], d.mesh_chunks[i].opaque_batches, false);
-        draw_chunk_batches(d.mesh_chunks[i], d.mesh_chunks[i].alpha_batches, false);
-    }
     // Cut detail meshes of nearby terrain tiles (their uncut base is drawn behind them as an underlay).
+    // (the detail first: the underlay lies 40 cm below it and was shaded in full only to be covered)
     for (std::size_t i : visible_chunks) {
         const auto& dc = d.mesh_chunks[i];
         if (dc.detail_ready && dc.detail_active && !dc.detail_batches.empty())
             draw_chunk_batches(dc, dc.detail_batches, false, false, false, true);
     }
+    for (std::size_t i : lists.terrain) {
+        draw_chunk_batches(d.mesh_chunks[i], d.mesh_chunks[i].opaque_batches, false);
+        draw_chunk_batches(d.mesh_chunks[i], d.mesh_chunks[i].alpha_batches, false);
+    }
     rec_lap(0, lists.presurface_opaque.size() + lists.presurface_alpha.size() + lists.terrain.size());
-    // Trees + repeated SCOs (same VB after sort) → one DrawIndexedInstanced.
+    // Trees + repeated SCOs (same VB after sort) â†’ one DrawIndexedInstanced.
     {
         auto opaque_getter = [](const GpuMeshChunk& c) -> const std::vector<MaterialDrawBatch>& {
             return c.opaque_batches;
@@ -2433,9 +2716,9 @@ void HelloO3dRenderer::populate_command_list() {
                 const CD3DX12_HEAP_PROPERTIES upload_heap(D3D12_HEAP_TYPE_UPLOAD);
                 const CD3DX12_RESOURCE_DESC desc = CD3DX12_RESOURCE_DESC::Buffer(total);
                 void* mapped = nullptr;
-                if (nv > 0 && nv < 0xFFFFFFFFull && SUCCEEDED(d.device->CreateCommittedResource(
-                                    &upload_heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ,
-                                    nullptr, IID_PPV_ARGS(buf.GetAddressOf()))) &&
+                if (nv > 0 && nv < 0xFFFFFFFFull &&
+                    (buf = pool_acquire_buffer(d.device.Get(), D3D12_HEAP_TYPE_UPLOAD, total, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                               D3D12_RESOURCE_STATE_GENERIC_READ, nullptr)) &&
                     SUCCEEDED(buf->Map(0, nullptr, &mapped))) {
                     auto* vdst = static_cast<omsi::o3d::Vertex*>(mapped);
                     auto* idst = reinterpret_cast<std::uint32_t*>(static_cast<std::uint8_t*>(mapped) + ioff);
@@ -2460,11 +2743,17 @@ void HelloO3dRenderer::populate_command_list() {
                     // into video memory once (the GPU read the upload heap over the bus every frame): a copy on
                     // this frame's list, the staging buffer freed when the frames in flight are done
                     {
-                        Microsoft::WRL::ComPtr<ID3D12Resource> vram;
-                        const CD3DX12_HEAP_PROPERTIES default_heap(D3D12_HEAP_TYPE_DEFAULT);
-                        if (SUCCEEDED(d.device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &desc,
-                                                                        D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                                                        IID_PPV_ARGS(vram.GetAddressOf())))) {
+                        constexpr D3D12_RESOURCE_STATES kVbIb =
+                            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER;
+                        D3D12_RESOURCE_STATES vs = D3D12_RESOURCE_STATE_COPY_DEST;
+                        Microsoft::WRL::ComPtr<ID3D12Resource> vram = pool_acquire_buffer(
+                            d.device.Get(), D3D12_HEAP_TYPE_DEFAULT, total, D3D12_RESOURCE_STATE_COPY_DEST, kVbIb, &vs);
+                        if (vram) {
+                            if (vs != D3D12_RESOURCE_STATE_COPY_DEST) {
+                                D3D12_RESOURCE_BARRIER pb =
+                                    dx12_transition_barrier(vram.Get(), vs, D3D12_RESOURCE_STATE_COPY_DEST);
+                                t_rc->cl->ResourceBarrier(1, &pb);
+                            }
                             t_rc->cl->CopyBufferRegion(vram.Get(), 0, buf.Get(), 0, total);
                             D3D12_RESOURCE_BARRIER rb = dx12_transition_barrier(
                                 vram.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
@@ -2776,10 +3065,10 @@ void HelloO3dRenderer::populate_command_list() {
             char b[400];
             std::snprintf(b, sizeof(b),
                           "REC_PASS avg_ms pre+terrain=%.2f(%zu) opaque=%.2f(%zu) cores=%.2f alpha=%.2f(%zu) zblend=%.2f(%zu) "
-                          "decal/rails/ghost=%.2f(%zu) water/fx=%.2f",
+                          "decal/rails/ghost=%.2f(%zu) water/fx=%.2f zpre=%.2f(%zu)",
                           s_ms[0] / s_frames, s_n[0] / s_frames, s_ms[1] / s_frames, s_n[1] / s_frames, s_ms[2] / s_frames,
                           s_ms[3] / s_frames, s_n[3] / s_frames, s_ms[4] / s_frames, s_n[4] / s_frames, s_ms[5] / s_frames,
-                          s_n[5] / s_frames, s_ms[6] / s_frames);
+                          s_n[5] / s_frames, s_ms[6] / s_frames, s_ms[7] / s_frames, s_n[7] / s_frames);
             omsi::log::info(b);
             for (int k = 0; k < 8; ++k) {
                 s_ms[k] = 0.0;
@@ -2828,14 +3117,12 @@ void HelloO3dRenderer::populate_command_list() {
         const UINT q1 = frame_index_ * HelloO3dRenderer::kGpuStampCount + 1u;
         fr.command_list->EndQuery(d.timestamp_query_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, q1);
     }
-    // Flip swapchain is 1×: resolve MSAA → scene (SMAA 1x) or backbuffer, then UI on backbuffer.
+    // Flip swapchain is 1Ã—: resolve MSAA â†’ scene (SMAA 1x) or backbuffer, then UI on backbuffer.
     if (use_msaa) {
         ID3D12Resource* resolve_dest =
             use_scene_rt ? d.scene_color[frame_index_].Get() : d.render_targets[frame_index_].Get();
         record_msaa_resolve(fr.command_list.Get(), resolve_dest);
-        if (use_scene_rt) {
-            record_fxaa_pass(fr.command_list.Get(), frame_index_);
-        } else {
+        if (!use_scene_rt) {
             barrier = dx12_transition_barrier(d.render_targets[frame_index_].Get(),
                                               D3D12_RESOURCE_STATE_RESOLVE_DEST,
                                               D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -2847,11 +3134,26 @@ void HelloO3dRenderer::populate_command_list() {
             fr.command_list->RSSetViewports(1, &scene_vp);
             fr.command_list->RSSetScissorRects(1, &scene_sc);
         }
-    } else if (scaled) {
-        record_upscale_pass(fr.command_list.Get(), frame_index_, scene_vp.Width / static_cast<float>(width_),
-                            scene_vp.Height / static_cast<float>(height_));
-    } else if (use_scene_rt) {
-        record_fxaa_pass(fr.command_list.Get(), frame_index_);
+    }
+    if (use_smaa) record_fxaa_pass(fr.command_list.Get(), frame_index_, use_look);
+    if (use_look) {
+        LookPost::Frame lf{};
+        lf.cmd = fr.command_list.Get();
+        lf.scene = d.scene_color[frame_index_].Get();
+        lf.scene_index = frame_index_;
+        lf.depth = d.depth_buffer.Get();
+        lf.back = d.render_targets[frame_index_].Get();
+        lf.back_rtv = offset_cpu_handle(d.rtv_heap->GetCPUDescriptorHandleForHeapStart(), rtv_descriptor_size_, frame_index_);
+        lf.view_proj_transposed = d.view_proj_transposed_;
+        lf.perspective = d.has_view_proj_;
+        lf.smaa_done = use_smaa;
+        lf.accum = accum;
+        d.look.record(lf, d.gfx);
+        // the interface draws over the back buffer with the renderer's own heap
+        fr.command_list->SetDescriptorHeaps(1, heaps);
+        scene_viewport_rect(width_, height_, scene_vp, scene_sc);
+        fr.command_list->RSSetViewports(1, &scene_vp);
+        fr.command_list->RSSetScissorRects(1, &scene_sc);
     }
 
     // Scene cache: keep the finished 3D image (before the UI) for the frames that do not change.

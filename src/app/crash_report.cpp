@@ -350,7 +350,7 @@ void on_purecall() {
 
 void console_hold_on_exit() {
     if (g_abnormal_exit.load()) return;
-    if (GetConsoleWindow() == nullptr) return;
+    if (GetConsoleWindow() == nullptr || std::wcsstr(GetCommandLineW(), L"--console") == nullptr) return;
     // (an update is installing: the installer waits for this process to end, so no "press Enter")
     if (const char* e = std::getenv("FEDITOR_NO_CONSOLE_HOLD"); e && *e == '1') return;
     std::fprintf(stderr, "\n[omsi_f4_viewer] fin. Enter para cerrar la consola...\n");

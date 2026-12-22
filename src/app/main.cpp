@@ -4,6 +4,7 @@
 #endif
 #endif
 
+#include "ui/win32_dark.hpp"
 #include "omsi/vfs_overlay.hpp"
 #include "ui/i18n.hpp"
 #include "omsi/map_geo_tools.hpp"
@@ -375,12 +376,30 @@ static void hide_install_payload() {
 }
 #endif
 
+#ifdef _WIN32
+// The editor opens no console. Started from a terminal its messages go there; --console opens one for them.
+static void open_console(int argc, char** argv) {
+    bool own = false;
+    for (int i = 1; i < argc; ++i) own = own || std::strcmp(argv[i], "--console") == 0;
+    const DWORD t = GetFileType(GetStdHandle(STD_OUTPUT_HANDLE));
+    if (!own && (t == FILE_TYPE_DISK || t == FILE_TYPE_PIPE)) return; // redirected: already going somewhere
+    if (!(own ? AllocConsole() : AttachConsole(ATTACH_PARENT_PROCESS))) return;
+    FILE* f = nullptr;
+    freopen_s(&f, "CONOUT$", "w", stdout);
+    freopen_s(&f, "CONOUT$", "w", stderr);
+    if (own) freopen_s(&f, "CONIN$", "r", stdin);
+    SetConsoleOutputCP(CP_UTF8);
+}
+#endif
+
 int main(int argc, char** argv) {
 #ifdef _WIN32
+    open_console(argc, argv);
     // Before any HWND: PerMonitorV2 so 4K@200% does not bitmap-scale and desync clicks
     // (GLFW #845/#2530). Manifest also declares this; call is belt-and-suspenders.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     omsi::crash_report::install();
+    omsi::ui::dark::enable_process();
     hide_install_payload();
 #endif
 
@@ -390,8 +409,7 @@ int main(int argc, char** argv) {
     // The saved interface language before the first window (loading DirectX 12, updates): it was only applied
     // once the editor panel came up, so every start-up dialog was in Spanish.
     try {
-        omsi::ui::i18n::set_language(omsi::map::load_editor_ui_settings({}).language == 1 ? omsi::ui::i18n::Lang::En
-                                                                                         : omsi::ui::i18n::Lang::Es);
+        omsi::ui::i18n::set_language(omsi::ui::i18n::lang_from_int(omsi::map::load_editor_ui_settings({}).language));
     } catch (...) {
     }
 #ifdef _WIN32
@@ -1099,7 +1117,7 @@ int main(int argc, char** argv) {
                 omsi::map::g_workspace_discard_on_exit ? 0 : omsi::map::workspace_pending_changes(*current_ws);
             omsi::map::g_workspace_discard_on_exit = false;
             if (pending > 0 && !scripted) {
-                const int ans = MessageBoxW(
+                const int ans = omsi::ui::dark::message_box(
                     nullptr,
                     omsi::ui::i18n::tr_litw(L"Hay cambios que todavía no están en el mapa.\n\n"
                                             L"Sí = guardarlos en el mapa (se crea un punto de restauración)\n"

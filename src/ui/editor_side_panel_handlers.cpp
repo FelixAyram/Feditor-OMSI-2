@@ -1,6 +1,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "ui/win32_dark.hpp"
 #include "ui/editor_side_panel.hpp"
 #include "ui/i18n.hpp"
 #include "ui/editor_side_panel_ids.hpp"
@@ -870,13 +871,13 @@ LRESULT CALLBACK EditorSidePanel::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARA
             } else if (id == IDC_T_BAKE_O3D) {
                 const int sel = static_cast<int>(SendMessageW(self->t_bake_parts_, CB_GETCURSEL, 0, 0));
                 self->pending_.tile_bake_parts = (sel >= 0 && sel < 5) ? (sel + 1) : 1;
-                const int conf = MessageBoxW(
+                const int conf = omsi::ui::dark::message_box(
                     self->hwnd_,
                     omsi::ui::i18n::tr_litw(L"Bake tile to O3D/SCO (grid parts)?\r\nRuns in background."),
                     L"Tile bake O3D", MB_YESNOCANCEL | MB_ICONQUESTION);
                 if (conf == IDYES) self->pending_.tile_bake_run = true;
             } else if (id == IDC_T_BAKE_REPLACE) {
-                const int conf = MessageBoxW(
+                const int conf = omsi::ui::dark::message_box(
                     self->hwnd_,
                     omsi::ui::i18n::tr_litw(L"Replace tile contents with last bake?\r\nUndoable."),
                     L"Tile bake replace", MB_YESNOCANCEL | MB_ICONWARNING);
@@ -884,7 +885,7 @@ LRESULT CALLBACK EditorSidePanel::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARA
             } else if (id == IDC_T_BAKE_FBX) {
                 const int sel = static_cast<int>(SendMessageW(self->t_bake_parts_, CB_GETCURSEL, 0, 0));
                 self->pending_.tile_bake_parts = (sel >= 0 && sel < 5) ? (sel + 1) : 1;
-                const int conf = MessageBoxW(
+                const int conf = omsi::ui::dark::message_box(
                     self->hwnd_,
                     omsi::ui::i18n::tr_litw(L"Export tile bake to FBX + textures?\r\n(Independent of O3D bake)"),
                     L"Tile bake FBX", MB_YESNOCANCEL | MB_ICONQUESTION);

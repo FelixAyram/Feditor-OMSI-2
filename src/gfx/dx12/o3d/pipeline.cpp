@@ -21,6 +21,8 @@
 
 #include <fstream>
 #include <cstring>
+#include <cstdlib>
+#include <string>
 #include <algorithm>
 #include <array>
 #include <filesystem>
@@ -37,6 +39,47 @@
 #pragma comment(lib, "ole32.lib")
 
 namespace omsi::gfx::dx12 {
+
+void release_scene_pipelines(HelloO3dRenderer::Impl& d) {
+    ComPtr<ID3D12PipelineState>* all[] = {
+        &d.pipeline_state,
+        &d.pipeline_state_alpha,
+        &d.pipeline_state_alpha_cull,
+        &d.pipeline_state_alpha_nozcheck,
+        &d.pipeline_state_alpha_nozwrite,
+        &d.pipeline_state_alpha_nozwrite_cull,
+        &d.pipeline_state_alpha_shadow,
+        &d.pipeline_state_double_sided,
+        &d.pipeline_state_double_sided_cutout,
+        &d.pipeline_state_fade_color[0], &d.pipeline_state_fade_color[1],
+        &d.pipeline_state_fade_depth[0], &d.pipeline_state_fade_depth[1],
+        &d.pipeline_state_zpre[0], &d.pipeline_state_zpre[1], &d.pipeline_state_zpre[2],
+        &d.pipeline_state_zpre[3], &d.pipeline_state_zpre[4],
+        &d.pipeline_state_ghost_spline,
+        &d.pipeline_state_ghost_surface,
+        &d.pipeline_state_ghost_surface_cull,
+        &d.pipeline_state_invert,
+        &d.pipeline_state_on_surface,
+        &d.pipeline_state_on_surface_cull,
+        &d.pipeline_state_path_rail,
+        &d.pipeline_state_presurface,
+        &d.pipeline_state_presurface_alpha,
+        &d.pipeline_state_spline_bias,
+        &d.pipeline_state_surface_bias,
+        &d.pipeline_state_surface_bias_cull,
+        &d.pipeline_state_surface_depth,
+        &d.pipeline_state_terrain_bias,
+        &d.pipeline_state_terrain_underlay,
+        &d.pipeline_state_text_cull,
+        &d.pipeline_state_veg_cutout,
+        &d.pipeline_state_wireframe,
+        &d.sw.sky_pso, &d.sw.stars_pso, &d.sw.water_pso, &d.sw.precip_pso, &d.sw.corona_pso, &d.sw.shaft_pso,
+        &d.sw.shaft_pso_ms, &d.sw.shaft_debug_pso_ms, &d.sw.shaft_debug_pso,
+    };
+    for (auto* p : all) p->Reset();
+    d.root_signature.Reset();
+    d.axis_root_signature.Reset();
+}
 
 bool HelloO3dRenderer::create_pipeline() {
     auto& d = *impl_;
@@ -110,7 +153,7 @@ bool HelloO3dRenderer::create_pipeline() {
     samplers[0].AddressV = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
     samplers[0].AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
     samplers[0].MipLODBias = omsi::visual_quality_mip_lod_bias();
-    samplers[0].MaxAnisotropy = 16;
+    samplers[0].MaxAnisotropy = static_cast<UINT>((std::clamp)(d.gfx.aniso, 1, 16));
     samplers[0].ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
     samplers[0].MinLOD = 0.f;
     samplers[0].MaxLOD = D3D12_FLOAT32_MAX;
@@ -167,7 +210,12 @@ bool HelloO3dRenderer::create_pipeline() {
              "CreateRootSignature");
 
     auto vs = compile_shader(kShaderSource, "vs_main", "vs_5_1");
-    auto ps = compile_shader(kShaderSource, "ps_main", "ps_5_1");
+    // (OMSI_PCF_GATHER=0: the shadow filter with its 9 separate taps, for A/B)
+    static const char* const kPcfPrefix = [] {
+        const char* e = std::getenv("OMSI_PCF_GATHER");
+        return e && e[0] == '0' ? "#define PCF_TAPS9 1\n" : "";
+    }();
+    auto ps = compile_shader((std::string(kPcfPrefix) + kShaderSource).c_str(), "ps_main", "ps_5_1");
     auto vs_surface = compile_shader(kShaderSource, "vs_surface", "vs_5_1");
     auto vs_text = compile_shader(kShaderSource, "vs_text", "vs_5_1");
     auto vs_spline = compile_shader(kShaderSource, "vs_spline", "vs_5_1");
@@ -197,11 +245,9 @@ bool HelloO3dRenderer::create_pipeline() {
     pso.RasterizerState.AntialiasedLineEnable = d.msaa_samples > 1 ? TRUE : FALSE;
     // Reverse-Z: positive bias is closer to camera (near=1/far=0, GREATER_EQUAL).
     // Give ordinary SCO meshes a tiny tie-break over terrain on almost-coplanar triangles.
-    if (omsi::visual_quality_enabled()) {
         pso.RasterizerState.DepthBias = 0;          // (no angle-dependent bias anywhere: layers are fixed offsets)
         pso.RasterizerState.SlopeScaledDepthBias = 0.f;
         pso.RasterizerState.DepthBiasClamp = 0.f;
-    }
     pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     pso.DepthStencilState.DepthEnable = TRUE;
     pso.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
@@ -225,7 +271,38 @@ bool HelloO3dRenderer::create_pipeline() {
                  "CreateDoubleSidedPSO");
     }
 
-    auto ps_alpha = compile_shader(kShaderSourceAlpha, "ps_main", "ps_5_1");
+    // Depth prepass twins: the colour PSO's vertex shader and culling, no pixel shader. The depth is written a few
+    // float steps FARTHER than the mesh really is, so the colour pass always passes over its own prepass depth
+    // whatever the driver does with the vertex shader, and what is really nearest is decided as without a prepass.
+    {
+        struct ZPre {
+            ID3DBlob* vs;
+            D3D12_CULL_MODE cull;
+        };
+        const ZPre kinds[HelloO3dRenderer::Impl::kZPre] = {{vs.Get(), D3D12_CULL_MODE_BACK},
+                                                           {vs.Get(), D3D12_CULL_MODE_NONE},
+                                                           {vs_surface.Get(), D3D12_CULL_MODE_NONE},
+                                                           {vs_surface.Get(), D3D12_CULL_MODE_BACK},
+                                                           {vs_spline.Get(), D3D12_CULL_MODE_BACK}};
+        for (int k = 0; k < HelloO3dRenderer::Impl::kZPre; ++k) {
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC z = pso;
+            z.VS = {kinds[k].vs->GetBufferPointer(), kinds[k].vs->GetBufferSize()};
+            z.PS = {nullptr, 0};
+            z.RasterizerState.CullMode = kinds[k].cull;
+            z.RasterizerState.DepthBias = -16; // (reverse-Z: farther)
+            z.BlendState.RenderTarget[0].RenderTargetWriteMask = 0;
+            z.NumRenderTargets = 0;
+            z.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
+            if (FAILED(d.device->CreateGraphicsPipelineState(
+                    &z, IID_PPV_ARGS(d.pipeline_state_zpre[k].ReleaseAndGetAddressOf())))) {
+                omsi::log::warn("depth prepass PSO failed: prepass off");
+                for (auto& p : d.pipeline_state_zpre) p.Reset();
+                break;
+            }
+        }
+    }
+
+    auto ps_alpha = compile_shader((std::string(kPcfPrefix) + kShaderSourceAlpha).c_str(), "ps_main", "ps_5_1");
     // Alpha-test + doubleSided: alpha PS (1-bit punch, no blend) with CULL_NONE and depth write ON.
     {
         D3D12_GRAPHICS_PIPELINE_STATE_DESC ds_cut = pso;

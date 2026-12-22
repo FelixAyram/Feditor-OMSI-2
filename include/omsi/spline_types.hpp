@@ -84,6 +84,21 @@ struct SplineDefinition {
     bool only_editor = false;
 };
 
+// The height a path is shown at (and baked with). Some invisible splines keep it far under their own strip - the
+// stock Splines\invis_sidewalk.sli of Grundorf has its walkers' path 2 m below - where the ground hides it: such a
+// path goes just over the strip.
+[[nodiscard]] inline f4f23ma::f32 path_shown_height(const SplineDefinition& def, const SliPath& p) {
+    if (!def.only_editor) return p.height;
+    bool any = false;
+    f4f23ma::f32 lo = 0.f;
+    for (const auto& pr : def.profiles)
+        for (const auto& pt : pr) {
+            lo = any ? (pt.z < lo ? pt.z : lo) : pt.z;
+            any = true;
+        }
+    return any && p.height < lo - 0.5f ? lo + 0.04f : p.height;
+}
+
 struct SplineSample {
     f4f23ma::f32 x = 0.f;
     f4f23ma::f32 y = 0.f;

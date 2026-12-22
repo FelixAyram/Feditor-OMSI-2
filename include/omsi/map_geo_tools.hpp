@@ -1,6 +1,6 @@
 #pragma once
 
-#include <filesystem>
+#include "omsi/graphics_settings.hpp"
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -130,7 +130,7 @@ struct EditorUiSettings {
     bool sim_hour_from_file = false; // [vista] sim_hour present: the user's hour wins over a BeamNG level's TimeOfDay
     int path_style = 0;               // 0 = classic, 1 = modern path rails
     bool hide_onlyeditor_splines = false;
-    int language = 0;                 // 0 = español, 1 = english
+    int language = 0;                 // ui::i18n::Lang: 0 es, 1 en, 2 de, 3 fr, 4 pt, 5 ru, 6 zh
     bool show_sco_origin = false;     // Vista: 2D marker at the selected .sco origin
     bool arrows_3d = false;           // Vista: path + spline arrows as one translucent 3D arrow
     bool hide_nodes = false;          // Vista: no spline/path nodes (not drawn, not pickable)
@@ -161,13 +161,14 @@ struct EditorUiSettings {
     bool show_sun_shadows = true;
     bool shaft_plus = false;          // light shafts: false = Normal (cheap), true = Plus (more steps, stronger)
     bool wet_roads = true;            // rain: road textures darken and mirror sky, sun and lamps
-    bool fog_enabled = true;          // Vista > Graficos > Niebla
+    bool fog_enabled = true;          // Ajustes > Graficos > Niebla
     bool parked_cars_on = true;       // Vista > Car park real (off: the helper boxes)
     bool show_onlyeditor_objects = true; // Vista > Objetos onlyeditor ([onlyeditor] .sco, entrypoints)
-    float shadow_distance_m = 0.f;    // Vista > Graficos > Distancia de sombras (0 = the visual radius)
+    float shadow_distance_m = 0.f;    // Ajustes > Graficos > Distancia de sombras (0 = the visual radius)
     bool vsync = true; // monitor vertical sync (Present interval 1); saved with the other editor prefs
     bool laptop_defaults = false; // the laptop profile's cheap Vista values were set once (omsi/perf_profile.hpp)
     std::uint32_t shadow_map_size = 4096;
+    omsi::GraphicsSettings gfx; // Ajustes > Graficos
     bool hints_ignore = false;
     bool place_feedback = true;
     float place_feedback_volume = 70.f;

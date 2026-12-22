@@ -1,3 +1,4 @@
+#include "ui/win32_dark.hpp"
 #include "omsi/perf_profile.hpp"
 #include "omsi/fs_cow.hpp"
 #include "omsi/disk_stats.hpp"
@@ -11,7 +12,9 @@
 #include "app/map_editor_math.hpp"
 
 #include "app/map_editor/editor_types.hpp"
+#include "ui/asset_search.hpp"
 #include "ui/i18n.hpp"
+#include "ui/theme.hpp"
 
 #include "editor/editor_ground.hpp"
 #include "editor/terrain_polycut.hpp"

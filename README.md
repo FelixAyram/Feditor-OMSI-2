@@ -1,38 +1,87 @@
 <div align="center">
 
-<img src="docs/assets/banner.png" alt="Feditor, map editor for OMSI 2" width="100%">
+<img src="docs/assets/logo.svg" alt="Feditor logo" width="96">
 
 # Feditor OMSI 2
 
 **Edit an OMSI 2 map and drive a bus through it, at the same time.**
 
-Open any OMSI 2 map, move roads and objects with a modern renderer, then spawn a real bus and drive over
-what you just built, with AI traffic around you. Free and open source.
-
-[![release](https://img.shields.io/github/v/release/FelixAyram/Feditor-OMSI-2?style=flat-square&label=release&color=e8a33d)](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest) [![downloads](https://img.shields.io/github/downloads/FelixAyram/Feditor-OMSI-2/total?style=flat-square&label=downloads&color=4c9a6a)](https://github.com/FelixAyram/Feditor-OMSI-2/releases) [![license](https://img.shields.io/badge/license-AGPL--3.0-2f6fb5?style=flat-square)](LICENSE) ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-555?style=flat-square)
+[![release](https://img.shields.io/github/v/release/FelixAyram/Feditor-OMSI-2?style=flat-square&label=release&color=D9A650)](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest) [![downloads](https://img.shields.io/github/downloads/FelixAyram/Feditor-OMSI-2/total?style=flat-square&label=downloads&color=4c9a6a)](https://github.com/FelixAyram/Feditor-OMSI-2/releases) [![license](https://img.shields.io/badge/license-AGPL--3.0-2f6fb5?style=flat-square)](LICENSE) ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-555?style=flat-square)
 
 **English** · [Español](README.es.md)
 
-<a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest"><img src="https://img.shields.io/badge/DOWNLOAD-e8a33d?style=for-the-badge&logo=github&logoColor=1a120a&labelColor=e8a33d" alt="DOWNLOAD" height="36"></a>&nbsp;<a href="https://discord.gg/9TWQfXzUXG"><img src="https://img.shields.io/badge/JOIN%20US%20ON%20DISCORD-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" height="36"></a>&nbsp;<a href="https://felixayram.github.io/Feditor-OMSI-2/"><img src="https://img.shields.io/badge/WEBSITE-24292f?style=for-the-badge&logo=googlechrome&logoColor=white" alt="WEBSITE" height="36"></a>
+### [Download for Windows](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)
+
+[Website](https://felixayram.github.io/Feditor-OMSI-2/en/) · [Discord](https://discord.gg/9TWQfXzUXG) · [Guides](https://felixayram.github.io/Feditor-OMSI-2/en/#guides) · [Report a bug](https://github.com/FelixAyram/Feditor-OMSI-2/issues)
+
+<img src="docs/assets/screens/hero.jpg" alt="The Feditor window: an OMSI 2 city in the 3D view with the editing panels around it" width="100%">
 
 </div>
 
-<br>
+Feditor is a free, open-source map editor for OMSI 2. It opens your maps as they are and saves them back in the
+original formats. While the editor is open you can spawn a bus from your installation and drive it with the
+[openOMSI](https://github.com/openOMSI-org/openOMSI) vehicle simulation: move a road and drive over it a second later.
 
-Feditor opens OMSI 2 maps as they are and saves them back in the original formats. It renders with
-DirectX 12, Vulkan or OpenGL and targets 60 fps, including on 2-core laptops. While the editor is open you
-can spawn a bus from your installation and drive it with the [openOMSI](https://github.com/openOMSI-org/openOMSI)
-simulation: cab cameras, working mirrors and AI traffic included.
+No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
+is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-Move a road and drive over it a second later. Fix a junction and watch the traffic use it. Tune a bus's
-cameras and suspension live, then write the values back to its `.bus`.
-
-Feditor is free, with no ads, accounts or paid edition. The only official download is the
-[Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
-
-![Driving a bus through Berlin-Spandau with the editor open: the road under the bus is selected in the editor, AI traffic all around](docs/assets/screens/drive-while-editing.jpg)
+**On this page:** [New in 1.22](#new-in-122) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+[Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
+[Build](#building-from-source)
 
 ---
+
+## New in 1.22
+
+### One settings window
+
+Every option is now under **Settings**, by page: graphics, distance and loading, visual aids, interface, sound, traffic
+and bus. One quality button changes all the graphics, distance and loading options at once, and you can adjust each one
+afterwards.
+
+![The Settings window on the Graphics page, with the quality presets and the antialiasing options](docs/assets/screens/settings.jpg)
+
+| Preset | Antialiasing | Sun shadows | Objects drawn up to | Tiles around the camera | fps* |
+|---|---|---|---|---|---:|
+| **Very low** | none, 75 % render scale | off | 300 m | 1 | 275 |
+| **Low** | FXAA | 300 m | 450 m | 1 | 230 |
+| **Medium** | MSAA x2 + SMAA | 500 m | 600 m | 2 | 190 |
+| **High** | MSAA x4 + SMAA | 900 m | 900 m | 3 | 152 |
+| **Ultra** | MSAA x8 + SMAA | 1500 m | 1500 m | 5 | 82 |
+
+<sub>* Camera turning, Radeon RX 570, 1600×900. One PC and one test: your numbers depend on the map, the graphics card and
+the traffic.</sub>
+
+- **Smooth edges**: MSAA x2, x4 or x8, FXAA or SMAA, and a refine pass that joins 16 frames when the camera stops.
+- **Render scale** from 50 % (more fps) to 200 % (sharper).
+- **Picture**: contact shadows, light glow, sharpness, brightness and five styles (OMSI, Natural, Warm, Soft, Vivid).
+- **Horizon**: the edge of the loaded map blends into the sky instead of ending in a hard line.
+
+<p>
+<img src="docs/assets/screens/city-day.jpg" width="32%" alt="City street in daylight">
+<img src="docs/assets/screens/city-sunset.jpg" width="32%" alt="The same city at sunset">
+<img src="docs/assets/screens/night-lights.jpg" width="32%" alt="The city at night with lit street lamps">
+</p>
+
+### Search that keeps up with your typing
+
+When you add an object or a road, the search looks only at `.sco` and `.sli` files and runs in the background, so typing
+does not freeze the editor. It finds files by name and folders by name, and puts the folders you use most first.
+
+![The search box with a word typed in it and the matching folders, objects and splines](docs/assets/screens/search.jpg)
+
+### Seven languages and colour-blind filters
+
+The interface is in **Spanish, English, German, French, Portuguese, Russian and Chinese** (**Settings → Interface**).
+The same page has filters for deuteranopia, protanopia and tritanopia with adjustable strength, a greyscale view, and a
+text size of up to 140 %.
+
+<p>
+<img src="docs/assets/screens/languages.jpg" width="49%" alt="The language list in the Settings window">
+<img src="docs/assets/screens/colorblind.jpg" width="49%" alt="The 3D view with a colour-blind filter turned on">
+</p>
+
+The editor also starts dark now, with no white windows.
 
 ## What you can do
 
@@ -74,7 +123,7 @@ parked car to select its car park, follow or take over any timetable bus from **
 - Tiles, terrain, entrypoints, tracks and timetables, stations, signals, car parks; undo (**Ctrl+Z**) and
   save (**Ctrl+S**) in the original OMSI 2 formats.
 
-![Editing a road spline: gizmo, lane arrows and the spline's geometry in the side panel](docs/assets/screens/spline-editing.jpg)
+![Editing a road spline: gizmo, lane arrows and the spline's geometry in the side panel](docs/assets/screens/spline-edit.jpg)
 
 <p>
 <img src="docs/assets/screens/object-selection.jpg" width="49%" alt="A building selected in the editor">
@@ -94,10 +143,10 @@ With a bus on the map, open the **Bus** tab and adjust it while it runs:
 - **Lights**: all the lights of the model, marked in 3D and switchable to test them; moved and new lights
   are written to the `model.cfg` (with a `.bak`) and the bus is put back where it stands to show them.
 - **Repaint**: switch the bus's skin from the list; it is put back in place with the new paint.
-
-![Bus edit mode on the map: bounding box, axles, cameras and every light of the model marked in 3D](docs/assets/screens/bus-editor-gizmos.jpg)
 - When you leave, it asks whether to update the `.bus`: a `.bak` is made first, the file keeps its
   encoding and line endings, and only the changed numbers are rewritten.
+
+![Bus edit mode on the map: bounding box, axles, cameras and every light of the model marked in 3D](docs/assets/screens/bus-editor-gizmos.jpg)
 
 <p>
 <img src="docs/assets/screens/bus-edit-mode.jpg" width="49%" alt="Bus edit mode: camera list, bounding box and suspension">
@@ -147,14 +196,6 @@ original maps are not touched.
 
 ![Merge maps: the second map dragged and rotated next to the first, bridge tiles and height controls](docs/assets/screens/merge-maps.jpg)
 
-### Graphics presets and wet roads
-
-**View → Graphics → Quality** sets every graphics option at once (Low, Medium, High, Ultra). With rain on,
-asphalt, cobbles and pavements get darker and mirror the sky, the sun and the street lamps, and they dry
-slowly when it stops (**Wet roads in the rain**, can be turned off).
-
-![View → Graphics: quality presets, shadows, fog and wet roads](docs/assets/screens/graphics-menu.jpg)
-
 ### And more
 
 - **Walk mode** (**F7**): walk the map, and edit on foot with a crosshair.
@@ -164,8 +205,10 @@ slowly when it stops (**Wet roads in the rain**, can be turned off).
 - **Map packer**: zip a map with everything it uses, optionally leaving out the base game and Steam DLC.
 - **Spline creator** with 3D preview, `.o3d` mesh editor, SLI → `.sco` bake.
 - **DirectX 12, Vulkan or OpenGL**, and a **laptop mode** for 2-core / 4 GB PCs.
-- Sky, weather, seasons, fog, cascaded shadows, SMAA; the interface is **100 % in English and Spanish**
-  (View → Language); **auto-update**.
+- **Wet roads**: with rain on, asphalt, cobbles and pavements get darker and mirror the sky, the sun and the street
+  lamps, and they dry slowly when it stops.
+- **Street View** inside the editor.
+- Sky, weather, seasons, fog and cascaded shadows; **auto-update**.
 
 ![The Tools menu](docs/assets/screens/tools-menu.jpg)
 
@@ -176,7 +219,7 @@ slowly when it stops (**Wet roads in the rain**, can be turned off).
 | Price | **Free** | Included with the game |
 | Drive a bus while editing | **Yes**, openOMSI simulation, cab cameras, mirrors | No (only in the game) |
 | AI traffic while editing | **Yes**: cars, parked cars, timetable buses | No |
-| Graphics | DirectX 12, Vulkan or OpenGL; cascaded shadows, SMAA, fog, sky and time of day | DirectX 9 |
+| Graphics | DirectX 12, Vulkan or OpenGL; cascaded shadows, MSAA, SMAA, fog, sky and time of day | DirectX 9 |
 | Low-end laptops | **Laptop mode**: 60 fps target on a 2-core / 4 GB PC | — |
 | Performance | Multithreaded streaming, 60 fps target with several tiles in view | Single thread |
 | Co-op editing | **Yes** (LAN or internet) | No |
@@ -250,9 +293,10 @@ Tip: before editing a map you care about, copy its folder in `OMSI 2\maps`.
 
 ## Performance: reaching 60 fps
 
-In *View → Graphics* and *Tools → Editor options…*: lower the **tile distance** (1–2 to edit, 3–4 to
-drive), raise the **minimum on-screen size**, lower the **shadow distance**, use the **256 px texture
-limit** on low-VRAM cards, and use fewer AI cars.
+Pick a lower quality in **Settings → Graphics**: it changes everything at once ([table](#one-settings-window)). To fine-tune,
+in **Settings → Distance and loading** lower the **tile radius** (1–2 to edit, 3–4 to drive) and raise the **minimum
+on-screen size**; in **Settings → Graphics** lower the **render scale** and the **shadow distance**, and use the **256 px
+texture limit** on cards with little video memory. Fewer AI cars also help (**Settings → Traffic and bus**).
 
 ## Auto-update
 

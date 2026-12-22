@@ -261,6 +261,10 @@ void HelloO3dRenderer::release_chunk_gpu(std::size_t chunk_index) {
                 b.text_slot_pooled = false;
             }
     chunk.meta.visible = false;
+    // (freed later, off the render thread: destroying a buffer goes down to the kernel / driver and was a large
+    //  part of the slow frames when tiles unload)
+    if (chunk.vertex_buffer) impl_->lod_graveyard.emplace_back(impl_->lod_frame_counter + 8u, std::move(chunk.vertex_buffer));
+    if (chunk.index_buffer) impl_->lod_graveyard.emplace_back(impl_->lod_frame_counter + 8u, std::move(chunk.index_buffer));
     chunk.vertex_buffer.Reset();
     chunk.index_buffer.Reset();
     chunk.vb_alloc.reset(); // (its arena range is reused once the frames in flight are done)
@@ -1175,10 +1179,10 @@ bool HelloO3dRenderer::replace_textured_mesh(std::size_t chunk_index, const omsi
     chunk.vertex_buffer.Reset();
     chunk.index_buffer.Reset();
     chunk.vb_alloc.reset();
-    throw_hr(d.device->CreateCommittedResource(
-                 &upload_heap, D3D12_HEAP_FLAG_NONE, &vb_desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-                 IID_PPV_ARGS(chunk.vertex_buffer.GetAddressOf())),
-             "replace vb");
+    // (pooled: a terrain tile re-uploaded on every stream step created and destroyed two buffers in the driver)
+    chunk.vertex_buffer = pool_acquire_buffer(d.device.Get(), D3D12_HEAP_TYPE_UPLOAD, vertex_buffer_size,
+                                              D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr);
+    if (!chunk.vertex_buffer) throw_hr(E_OUTOFMEMORY, "replace vb");
     void* mapped = nullptr;
     throw_hr(chunk.vertex_buffer->Map(0, nullptr, &mapped), "replace vb map");
     std::memcpy(mapped, vertices, vertex_buffer_size);
@@ -1187,10 +1191,9 @@ bool HelloO3dRenderer::replace_textured_mesh(std::size_t chunk_index, const omsi
     chunk.vertex_buffer_view.StrideInBytes = sizeof(omsi::o3d::Vertex);
     chunk.vertex_buffer_view.SizeInBytes = vertex_buffer_size;
 
-    throw_hr(d.device->CreateCommittedResource(
-                 &upload_heap, D3D12_HEAP_FLAG_NONE, &ib_desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-                 IID_PPV_ARGS(chunk.index_buffer.GetAddressOf())),
-             "replace ib");
+    chunk.index_buffer = pool_acquire_buffer(d.device.Get(), D3D12_HEAP_TYPE_UPLOAD, index_buffer_size,
+                                             D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr);
+    if (!chunk.index_buffer) throw_hr(E_OUTOFMEMORY, "replace ib");
     throw_hr(chunk.index_buffer->Map(0, nullptr, &mapped), "replace ib map");
     std::memcpy(mapped, indices, index_buffer_size);
     chunk.index_buffer->Unmap(0, nullptr);

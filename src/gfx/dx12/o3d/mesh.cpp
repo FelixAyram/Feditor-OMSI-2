@@ -134,14 +134,20 @@ void create_default_buffer(ID3D12Device* device, ID3D12GraphicsCommandList* cmd,
     const CD3DX12_HEAP_PROPERTIES default_heap(D3D12_HEAP_TYPE_DEFAULT);
     const CD3DX12_HEAP_PROPERTIES upload_heap(D3D12_HEAP_TYPE_UPLOAD);
     const CD3DX12_RESOURCE_DESC desc = CD3DX12_RESOURCE_DESC::Buffer(size);
-    throw_hr(device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &desc,
-                                             D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                             IID_PPV_ARGS(out_default.GetAddressOf())),
-             "default buffer");
-    throw_hr(device->CreateCommittedResource(&upload_heap, D3D12_HEAP_FLAG_NONE, &desc,
-                                             D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-                                             IID_PPV_ARGS(out_staging.GetAddressOf())),
-             "staging buffer");
+    (void)default_heap;
+    (void)upload_heap;
+    (void)desc;
+    // (both pooled: created and destroyed per terrain detail mesh, in the driver, on the slow frames)
+    D3D12_RESOURCE_STATES ds = D3D12_RESOURCE_STATE_COPY_DEST;
+    out_default = pool_acquire_buffer(device, D3D12_HEAP_TYPE_DEFAULT, size, D3D12_RESOURCE_STATE_COPY_DEST, final_state, &ds);
+    if (!out_default) throw_hr(E_OUTOFMEMORY, "default buffer");
+    if (ds != D3D12_RESOURCE_STATE_COPY_DEST && ds != D3D12_RESOURCE_STATE_COMMON) { // (COMMON: implicit promotion)
+        D3D12_RESOURCE_BARRIER pb = dx12_transition_barrier(out_default.Get(), ds, D3D12_RESOURCE_STATE_COPY_DEST);
+        cmd->ResourceBarrier(1, &pb);
+    }
+    out_staging = pool_acquire_buffer(device, D3D12_HEAP_TYPE_UPLOAD, size, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                      D3D12_RESOURCE_STATE_GENERIC_READ, nullptr);
+    if (!out_staging) throw_hr(E_OUTOFMEMORY, "staging buffer");
     void* mapped = nullptr;
     throw_hr(out_staging->Map(0, nullptr, &mapped), "staging map");
     parallel_memcpy(mapped, data, static_cast<size_t>(size));
@@ -1118,6 +1124,8 @@ bool HelloO3dRenderer::begin_proc_upload() {
                                                   IID_PPV_ARGS(slot.allocator.GetAddressOf())),
                  "proc batch allocator");
     }
+    // (fence passed: pooled staging buffers go back to the pool, the rest released off this thread)
+    for (auto& k : slot.keep_alive) pool_retire_buffer(std::move(k));
     slot.keep_alive.clear();
     slot.ring_off = 0; // fence passed: the GPU finished reading this slot's ring
     throw_hr(slot.allocator->Reset(), "proc batch alloc reset");

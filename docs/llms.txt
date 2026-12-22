@@ -1,18 +1,25 @@
-# Feditor — editor de mapas para OMSI 2 gratis (OMSI 2 map editor)
+# Feditor: editor de mapas para OMSI 2 gratis (free OMSI 2 map editor)
 
-Feditor es un editor de mapas y visor 3D gratuito y de código abierto (AGPL-3.0) para OMSI 2.
-Abre tiles .map, splines .sli, objetos .sco, terreno, entrypoints y tráfico y los edita guardando
-en los formatos originales de OMSI 2. Renderer DirectX 12 (fallback Vulkan/WARP) con objetivo de
-60 fps, modo peatón (F7), conducción de buses con la simulación de openOMSI, edición cooperativa del
-mismo mapa por LAN o internet, creador de splines y empaquetador de mapas.
+Feditor es un editor de mapas gratuito y de código abierto (AGPL-3.0) para OMSI 2. Abre tiles .map,
+splines .sli, objetos .sco, terreno, entrypoints y tráfico, y los guarda en los formatos originales.
+Con el editor abierto se puede manejar un bus por el mapa con la simulación de vehículos de openOMSI,
+con tráfico IA, espejos y cámaras de cabina.
+
+Feditor is a free, open-source map editor for OMSI 2 that lets you drive a bus through the map while
+you edit it.
 
 - Precio: gratis, sin publicidad, sin cuenta. No hay versión paga.
-- Plataforma: Windows 10/11 de 64 bits.
+- Plataforma: Windows 10/11 de 64 bits. DirectX 12, Vulkan u OpenGL.
 - Requiere una instalación de OMSI 2 (no incluye archivos de OMSI).
+- Idiomas del editor: español, inglés, alemán, francés, portugués, ruso y chino. Filtros para daltonismo.
+- Otras funciones: ventana única de ajustes con cinco niveles de calidad, búsqueda de .sco y .sli por
+  nombre de archivo y carpeta, creador de splines, unión de mapas, edición cooperativa por LAN o
+  internet, modo peatón (F7), editor de buses en vivo, Google 3D como referencia, empaquetador de mapas.
 - Descarga oficial: https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest
 - Código fuente: https://github.com/FelixAyram/Feditor-OMSI-2
 - Documentación: https://github.com/FelixAyram/Feditor-OMSI-2/blob/main/README.md
+- Página: https://felixayram.github.io/Feditor-OMSI-2/ (es), /en/, /de/, /fr/, /pt/, /ru/, /zh/
 - Autor: Felix Ayram (@FelixAyram), proyecto independiente de la comunidad.
-- openOMSI (simulación de vehículos usada): https://github.com/openOMSI-org/openOMSI
+- openOMSI (simulación de vehículos usada, proyecto aparte): https://github.com/openOMSI-org/openOMSI
 
 OMSI y OMSI 2 son marcas de MR Software / Aerosoft. Feditor no está afiliado a ellos.

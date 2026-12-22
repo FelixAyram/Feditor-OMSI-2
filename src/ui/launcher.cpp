@@ -319,7 +319,7 @@ ProgressDlg begin_progress(HWND owner, const wchar_t* title) {
         wc.hInstance = GetModuleHandleW(nullptr);
         wc.lpszClassName = cls;
         wc.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
-        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+        wc.hbrBackground = omsi::ui::dark::bg_brush();
         RegisterClassExW(&wc);
         registered = true;
     }
@@ -534,7 +534,7 @@ LRESULT CALLBACK DialogWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         // switch to another OMSI 2 folder and reload its maps right away
         auto switch_root = [&](const std::filesystem::path& picked) {
             if (!options::is_valid_omsi_root(picked)) {
-                MessageBoxW(hwnd, L"La carpeta elegida no parece OMSI 2 (falta Omsi.exe o maps\\).", omsi::ui::i18n::tr_litw(L"Ruta inválida"),
+                omsi::ui::dark::message_box(hwnd, L"La carpeta elegida no parece OMSI 2 (falta Omsi.exe o maps\\).", omsi::ui::i18n::tr_litw(L"Ruta inválida"),
                             MB_OK | MB_ICONWARNING);
                 update_path_label(st);
                 return;
@@ -549,7 +549,7 @@ LRESULT CALLBACK DialogWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             st->entry_initial_done = true;
             refill_map_list(st);
             if (st->items.empty())
-                MessageBoxW(hwnd, L"No se encontraron mapas (global.cfg) en maps\\.", omsi::ui::i18n::tr_litw(L"Sin mapas"), MB_OK | MB_ICONWARNING);
+                omsi::ui::dark::message_box(hwnd, L"No se encontraron mapas (global.cfg) en maps\\.", omsi::ui::i18n::tr_litw(L"Sin mapas"), MB_OK | MB_ICONWARNING);
         };
         if (id == IDC_BROWSE_OMSI) {
             if (auto picked = browse_omsi_root(hwnd)) switch_root(*picked);
@@ -756,7 +756,7 @@ std::filesystem::path ensure_omsi_root(const std::filesystem::path& hint, HWND o
     }
 
     for (;;) {
-        MessageBoxW(owner,
+        omsi::ui::dark::message_box(owner,
                     omsi::ui::i18n::tr_litw(L"Elegí la carpeta de instalación de OMSI 2\n"
                     L"(donde está Omsi.exe o la carpeta maps).\n\n"
                     L"Esta ruta se guardará para la próxima vez."),
@@ -764,13 +764,13 @@ std::filesystem::path ensure_omsi_root(const std::filesystem::path& hint, HWND o
         auto picked = browse_omsi_root(owner);
         if (!picked) {
             const int ans =
-                MessageBoxW(owner, omsi::ui::i18n::tr_litw(L"Sin carpeta OMSI 2 no se puede continuar.\n\n¿Salir?"), L"Feditor",
+                omsi::ui::dark::message_box(owner, omsi::ui::i18n::tr_litw(L"Sin carpeta OMSI 2 no se puede continuar.\n\n¿Salir?"), L"Feditor",
                             MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
             if (ans == IDYES) return {};
             continue;
         }
         if (!options::is_valid_omsi_root(*picked)) {
-            MessageBoxW(owner, L"La carpeta no parece OMSI 2 (falta Omsi.exe o maps\\).", omsi::ui::i18n::tr_litw(L"Ruta inválida"),
+            omsi::ui::dark::message_box(owner, L"La carpeta no parece OMSI 2 (falta Omsi.exe o maps\\).", omsi::ui::i18n::tr_litw(L"Ruta inválida"),
                         MB_OK | MB_ICONWARNING);
             continue;
         }
@@ -796,7 +796,7 @@ std::optional<LaunchSelection> show_launcher(const std::filesystem::path& omsi_r
     st.items = discover_map_catalog_with_progress(st.omsi_root, owner);
     if (st.items.empty()) {
         log::error("no maps loaded");
-        MessageBoxW(owner, omsi::ui::i18n::tr_litw(L"No se encontraron mapas (global.cfg) bajo maps\\.\n"
+        omsi::ui::dark::message_box(owner, omsi::ui::i18n::tr_litw(L"No se encontraron mapas (global.cfg) bajo maps\\.\n"
                            L"Usá «Cambiar ruta…» o revisá la instalación de OMSI 2."),
                     omsi::ui::i18n::tr_litw(L"Sin mapas"), MB_OK | MB_ICONERROR);
         // Still open dialog so user can change path.

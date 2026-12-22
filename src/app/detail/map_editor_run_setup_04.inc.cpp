@@ -831,11 +831,17 @@
         panel.set_status(omsi::ui::i18n::tr_lit("Escaneando ") + dir.filename().string() + omsi::ui::i18n::tr_lit(" (fondo)…"));
         log::info(std::string("editor catalog scan start async ext=") + ext + " dir=" + dir.string());
         std::thread([&, dir, for_spline, ext = std::string(ext)]() {
-            auto scan = map::scan_catalog_files(dir, ext.c_str());
-            for (auto& p : scan.paths) {
-                std::error_code ec;
-                auto n = std::filesystem::weakly_canonical(p, ec);
-                if (!ec) p = std::move(n);
+            map::CatalogScanResult scan;
+            // (the picker's index knows them already: nothing to read)
+            if (ui::asset_search::files_under(dir, for_spline, 100000, scan.paths)) {
+                std::sort(scan.paths.begin(), scan.paths.end());
+            } else {
+                scan = map::scan_catalog_files(dir, ext.c_str());
+                for (auto& p : scan.paths) {
+                    std::error_code ec;
+                    auto n = std::filesystem::weakly_canonical(p, ec);
+                    if (!ec) p = std::move(n);
+                }
             }
             const std::size_t found = scan.paths.size();
             const std::size_t walked = scan.entries_walked;

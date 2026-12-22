@@ -17,6 +17,7 @@
 #include "omsi/spline_types.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -110,42 +111,89 @@ SliBakeResult bake_splines_to_sco(const std::vector<map::SplineInst>& splines,
     std::filesystem::create_directories(model_dir, ec);
     std::filesystem::create_directories(texture_dir, ec);
 
-    o3d::WritableMesh mesh;
-    std::unordered_map<std::string, std::uint16_t> mat_of;
+    // Two meshes: what the game shows, and the strips the editor draws for the invisible ([onlyeditor]) splines -
+    // those go to a .sco of their own tagged [onlyeditor], so they are seen here and never in the game.
+    struct Baked {
+        o3d::WritableMesh mesh;
+        std::unordered_map<std::string, std::uint16_t> mat_of;
+    } vis, help;
     std::unordered_set<std::string> copied_tex;
     float xmin = 1.e30f, ymin = 1.e30f, zmin = 1.e30f;
     float xmax = -1.e30f, ymax = -1.e30f, zmax = -1.e30f;
-    bool any_vert = false;
+    bool any_path = false;
+    auto material = [](Baked& b, const std::string& tex_ref) {
+        auto it = b.mat_of.find(tex_ref);
+        if (it == b.mat_of.end()) {
+            o3d::Material m{};
+            m.fixed.diffuse[0] = m.fixed.diffuse[1] = m.fixed.diffuse[2] = m.fixed.diffuse[3] = 1.f;
+            m.fixed.power = 10.f;
+            m.texture = tex_ref;
+            it = b.mat_of.emplace(tex_ref, static_cast<std::uint16_t>(b.mesh.materials.size())).first;
+            b.mesh.materials.push_back(std::move(m));
+        }
+        return it->second;
+    };
+    auto grow = [&](float x, float y, float z) {
+        xmin = (std::min)(xmin, x);
+        ymin = (std::min)(ymin, y);
+        zmin = (std::min)(zmin, z);
+        xmax = (std::max)(xmax, x);
+        ymax = (std::max)(ymax, y);
+        zmax = (std::max)(zmax, z);
+    };
+    auto helper_texture = [](const spline::SplineDefinition& def) {
+        const int typ = def.paths.empty() ? 0 : def.paths.front().typ;
+        const bool both = !def.paths.empty() && def.paths.front().direction == 2;
+        return std::string("helper_path_") + (typ == 1 ? "hum" : typ == 2 ? "rail" : typ == 3 ? "air" : "cars") +
+               (both ? "_2.bmp" : "_1.bmp");
+    };
+    // a marker where a spline has nothing to draw: a box of 0.5 m, outward faces, each with its own normal and the
+    // whole helper texture
+    auto add_box = [&](Baked& b, float x, float y, float z, const std::string& tex) {
+        const auto mat = material(b, tex);
+        constexpr float h = 0.25f;
+        // per face: normal, right, up (right x up = normal: counter-clockwise from outside, as the splines' meshes)
+        constexpr float f[6][9] = {{1, 0, 0, 0, 1, 0, 0, 0, 1},  {-1, 0, 0, 0, -1, 0, 0, 0, 1}, {0, 1, 0, -1, 0, 0, 0, 0, 1},
+                                   {0, -1, 0, 1, 0, 0, 0, 0, 1}, {0, 0, 1, 1, 0, 0, 0, 1, 0},  {0, 0, -1, 1, 0, 0, 0, -1, 0}};
+        for (const auto& q : f) {
+            const auto base = static_cast<std::uint32_t>(b.mesh.vertices.size());
+            for (int k = 0; k < 4; ++k) {
+                const float u = (k == 1 || k == 2) ? 1.f : -1.f, w = k >= 2 ? 1.f : -1.f;
+                o3d::Vertex v{};
+                const float at[3] = {x, y, z + h};
+                for (int c = 0; c < 3; ++c) {
+                    v.position[c] = at[c] + h * (q[c] + u * q[3 + c] + w * q[6 + c]);
+                    v.normal[c] = q[c];
+                }
+                v.uv[0] = 0.5f * (u + 1.f);
+                v.uv[1] = 0.5f * (1.f - w);
+                b.mesh.vertices.push_back(v);
+                grow(v.position[0], v.position[1], v.position[2]);
+            }
+            for (const auto& t3 : {std::array<std::uint32_t, 3>{0, 1, 2}, std::array<std::uint32_t, 3>{0, 2, 3}}) {
+                o3d::TriangleU32 t{};
+                t.i0 = base + t3[0];
+                t.i1 = base + t3[1];
+                t.i2 = base + t3[2];
+                t.material = mat;
+                b.mesh.triangles.push_back(t);
+            }
+        }
+    };
 
     for (const auto& sp : splines) {
         const auto def = spline::load_sli(sp.sli_path);
         if (!def) continue;
-        // [onlyeditor] SLI: no mesh (paths written below)
-        if (def->only_editor) continue;
+        any_path |= !def->paths.empty();
+        Baked& b = def->only_editor ? help : vis;
         const auto parts = spline::build_spline_meshes(sp, *def, omsi_root, 0.f, std::nullopt);
         for (const auto& part : parts) {
-            copy_bake_texture(sp.sli_path, part.texture_path, omsi_root, out_dir, copied_tex);
-            const std::string tex_ref = sco_texture_ref(part.texture_path);
-            auto it = mat_of.find(tex_ref);
-            if (it == mat_of.end()) {
-                o3d::Material m{};
-                m.fixed.diffuse[0] = m.fixed.diffuse[1] = m.fixed.diffuse[2] = m.fixed.diffuse[3] = 1.f;
-                m.fixed.power = 10.f;
-                m.texture = tex_ref;
-                it = mat_of.emplace(tex_ref, static_cast<std::uint16_t>(mesh.materials.size())).first;
-                mesh.materials.push_back(std::move(m));
-            }
-            const auto mat = it->second;
-            const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
+            const std::string copied = copy_bake_texture(sp.sli_path, part.texture_path, omsi_root, out_dir, copied_tex);
+            const auto mat = material(b, copied.empty() ? sco_texture_ref(part.texture_path) : copied);
+            const auto base = static_cast<std::uint32_t>(b.mesh.vertices.size());
             for (const auto& v : part.vertices) {
-                mesh.vertices.push_back(v);
-                xmin = (std::min)(xmin, v.position[0]);
-                ymin = (std::min)(ymin, v.position[1]);
-                zmin = (std::min)(zmin, v.position[2]);
-                xmax = (std::max)(xmax, v.position[0]);
-                ymax = (std::max)(ymax, v.position[1]);
-                zmax = (std::max)(zmax, v.position[2]);
-                any_vert = true;
+                b.mesh.vertices.push_back(v);
+                grow(v.position[0], v.position[1], v.position[2]);
             }
             for (std::size_t i = 0; i + 2 < part.indices.size(); i += 3) {
                 o3d::TriangleU32 t{};
@@ -153,78 +201,48 @@ SliBakeResult bake_splines_to_sco(const std::vector<map::SplineInst>& splines,
                 t.i1 = base + part.indices[i + 1];
                 t.i2 = base + part.indices[i + 2];
                 t.material = mat;
-                mesh.triangles.push_back(t);
+                b.mesh.triangles.push_back(t);
             }
         }
+        if (parts.empty() && !def->paths.empty()) {
+            const std::string tex = helper_texture(*def);
+            copy_bake_texture(sp.sli_path, tex, omsi_root, out_dir, copied_tex);
+            const auto mid = spline::evaluate_spline(sp, 0.5f * sp.length);
+            add_box(help, mid.x, mid.y, mid.z, tex);
+        }
     }
-        bool any_path = false;
-    for (const auto& sp2 : splines) {
-        const auto d2 = spline::load_sli(sp2.sli_path);
-        if (d2 && !d2->paths.empty()) { any_path = true; break; }
-    }
-    if (!any_vert && !any_path) {
+    const bool any_vis = !vis.mesh.triangles.empty(), any_help = !help.mesh.triangles.empty();
+    if (!any_vis && !any_help && !any_path) {
         r.error = omsi::ui::i18n::tr_lit("malla vacia");
         return r;
     }
-    if (!any_vert) {
-        xmin = ymin = zmin = 1.e30f;
-        xmax = ymax = zmax = -1.e30f;
-        for (const auto& sp : splines) {
-            xmin = (std::min)(xmin, sp.position.x);
-            ymin = (std::min)(ymin, sp.position.y);
-            zmin = (std::min)(zmin, sp.position.z);
-            xmax = (std::max)(xmax, sp.position.x);
-            ymax = (std::max)(ymax, sp.position.y);
-            zmax = (std::max)(zmax, sp.position.z);
-            if (sp.length > 0.05f) {
-                const auto e = spline::evaluate_spline(sp, sp.length);
-                xmin = (std::min)(xmin, e.x);
-                ymin = (std::min)(ymin, e.y);
-                zmin = (std::min)(zmin, e.z);
-                xmax = (std::max)(xmax, e.x);
-                ymax = (std::max)(ymax, e.y);
-                zmax = (std::max)(zmax, e.z);
-            }
-        }
-        r.cx = 0.5f * (xmin + xmax);
-        r.cy = 0.5f * (ymin + ymax);
-        r.cz = 0.5f * (zmin + zmax);
-        o3d::Material m{};
-        m.fixed.diffuse[0] = m.fixed.diffuse[1] = m.fixed.diffuse[2] = m.fixed.diffuse[3] = 1.f;
-        m.fixed.power = 10.f;
-        m.texture = "white.bmp";
-        mesh.materials.push_back(m);
-        const float h = 0.25f;
-        const float p[8][3] = {{-h, -h, -h}, {h, -h, -h}, {h, h, -h}, {-h, h, -h},
-                               {-h, -h, h},  {h, -h, h},  {h, h, h},  {-h, h, h}};
-        for (int i = 0; i < 8; ++i) {
-            o3d::Vertex v{};
-            v.position[0] = p[i][0];
-            v.position[1] = p[i][1];
-            v.position[2] = p[i][2];
-            v.normal[2] = 1.f;
-            mesh.vertices.push_back(v);
-        }
-        const std::uint32_t faces[][3] = {{0, 1, 2}, {0, 2, 3}, {4, 6, 5}, {4, 7, 6}, {0, 4, 5}, {0, 5, 1},
-                                          {3, 2, 6}, {3, 6, 7}, {0, 3, 7}, {0, 7, 4}, {1, 5, 6}, {1, 6, 2}};
-        for (const auto& f : faces) {
-            o3d::TriangleU32 t{};
-            t.i0 = f[0];
-            t.i1 = f[1];
-            t.i2 = f[2];
-            t.material = 0;
-            mesh.triangles.push_back(t);
-        }
-        any_vert = true;
-    } else {
-        r.cx = 0.5f * (xmin + xmax);
-        r.cy = 0.5f * (ymin + ymax);
-        r.cz = 0.5f * (zmin + zmax);
-        for (auto& v : mesh.vertices) {
+    r.cx = 0.5f * (xmin + xmax);
+    r.cy = 0.5f * (ymin + ymax);
+    r.cz = 0.5f * (zmin + zmax);
+    for (Baked* b : {&vis, &help})
+        for (auto& v : b->mesh.vertices) {
             v.position[0] -= r.cx;
             v.position[1] -= r.cy;
             v.position[2] -= r.cz;
         }
+    // only invisible splines: the game's .sco carries the paths alone, with a speck no one can see for a mesh
+    // (a visible box used to be left in the map there)
+    if (!any_vis) {
+        const std::string tex = any_help ? help.mesh.materials.front().texture : std::string("helper_path_cars_1.bmp");
+        const auto mat = material(vis, tex);
+        for (int k = 0; k < 3; ++k) {
+            o3d::Vertex v{};
+            v.position[0] = k == 1 ? 0.001f : 0.f;
+            v.position[1] = k == 2 ? 0.001f : 0.f;
+            v.position[2] = zmin - r.cz - 1.f;
+            v.normal[2] = 1.f;
+            vis.mesh.vertices.push_back(v);
+        }
+        o3d::TriangleU32 t{};
+        t.i1 = 1;
+        t.i2 = 2;
+        t.material = mat;
+        vis.mesh.triangles.push_back(t);
     }
     std::string use_stem = stem.empty() ? "bake_sli" : stem;
     for (int n = 0; n < 100000; ++n) {
@@ -232,7 +250,8 @@ SliBakeResult bake_splines_to_sco(const std::vector<map::SplineInst>& splines,
         std::error_code fec;
         const auto o3d_c = out_dir / "model" / (cand + ".o3d");
         const auto sco_c = out_dir / (cand + ".sco");
-        if (!std::filesystem::exists(o3d_c, fec) && !std::filesystem::exists(sco_c, fec)) {
+        const auto help_c = out_dir / (cand + "_onlyeditor.sco");
+        if (!std::filesystem::exists(o3d_c, fec) && !std::filesystem::exists(sco_c, fec) && !std::filesystem::exists(help_c, fec)) {
             use_stem = cand;
             break;
         }
@@ -240,7 +259,7 @@ SliBakeResult bake_splines_to_sco(const std::vector<map::SplineInst>& splines,
     const std::string mesh_rel = "model\\" + use_stem + ".o3d";
     r.o3d_path = out_dir / sco_relative_path(mesh_rel);
     r.sco_path = out_dir / (use_stem + ".sco");
-    if (!o3d::write_o3d_file(r.o3d_path, mesh)) {
+    if (!o3d::write_o3d_file(r.o3d_path, vis.mesh)) {
         r.error = omsi::ui::i18n::tr_lit("no se pudo escribir o3d");
         return r;
     }
@@ -258,17 +277,19 @@ SliBakeResult bake_splines_to_sco(const std::vector<map::SplineInst>& splines,
         const auto def = spline::load_sli(sp.sli_path);
         if (!def || def->paths.empty()) continue;
         for (const auto& p : def->paths) {
-            // Parallel curve at lateral offset: R' = R - lateral, L' = L * |R'|/|R|.
+            // Parallel curve at lateral offset: R' = R - lateral, L' = L * |R'|/|R| (a mirrored spline: the other side).
+            const float lat = sp.mirror ? -p.lateral : p.lateral;
+            const float path_h = spline::path_shown_height(*def, p);
             // Example: R=20, L=20, lateral=-5 → R'=25, L'=25 (outer circumference).
             float path_r = sp.radius;
             float path_len = (std::max)(sp.length, 0.05f);
             if (std::fabs(sp.radius) > 1e-4f) {
-                path_r = sp.radius - p.lateral;
+                path_r = sp.radius - lat;
                 const float scale = std::fabs(path_r) / std::fabs(sp.radius);
                 path_len = (std::max)(0.05f, sp.length * scale);
             }
             // Path anchor at spline start (along=0); length/radius adjusted for offset.
-            const auto s0 = spline::evaluate_spline(sp, 0.f, p.lateral, p.height);
+            const auto s0 = spline::evaluate_spline(sp, 0.f, p.lateral, path_h);
             sco << (p.secondary ? "[path_2]\n" : "[path]\n");
             sco << (s0.x - r.cx) << "\n" << (s0.y - r.cy) << "\n" << (s0.z - r.cz) << "\n";
             sco << (s0.heading_rad * kRad2Deg) << "\n";
@@ -280,7 +301,20 @@ SliBakeResult bake_splines_to_sco(const std::vector<map::SplineInst>& splines,
             ++r.path_count;
         }
     }
-    r.vertex_count = static_cast<int>(mesh.vertices.size());
+    r.vertex_count = static_cast<int>(vis.mesh.vertices.size() + help.mesh.vertices.size());
+    if (any_help) {
+        const std::string help_rel = "model\\" + use_stem + "_onlyeditor.o3d";
+        const auto help_sco = out_dir / (use_stem + "_onlyeditor.sco");
+        std::ofstream hs;
+        if (o3d::write_o3d_file(out_dir / sco_relative_path(help_rel), help.mesh)) hs.open(help_sco, std::ios::trunc);
+        if (!hs) {
+            r.error = omsi::ui::i18n::tr_lit("no se pudo escribir sco");
+            return r;
+        }
+        hs << "[friendlyname]\nF4 bake " << splines.size() << " sli (editor)\n\n[onlyeditor]\n\n[mesh]\n" << help_rel
+           << "\n\n[absheight]\n\n";
+        r.helper_sco_path = help_sco;
+    }
     return r;
 }
 

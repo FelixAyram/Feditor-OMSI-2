@@ -4,208 +4,145 @@
 <meta charset="utf-8">
 <meta name="google-site-verification" content="_cTkTItu7Si0RsCekziqVrLXtm7klqIt7kRZKYPOr30">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Feditor OMSI 2 — editor de mapas para OMSI 2 gratis (OMSI 2 Map Editor)</title>
-<meta name="description" content="Feditor es un editor de mapas para OMSI 2 gratis y de código abierto: abre tiles .map, splines .sli y objetos .sco, render DirectX 12 a 60 fps, modo peatón, bus con física openOMSI y edición cooperativa. Descarga directa, sin instalar nada más.">
+<title>Feditor OMSI 2: editor de mapas para OMSI 2 gratis (OMSI 2 Map Editor)</title>
+<meta name="description" content="Feditor es un editor de mapas para OMSI 2 gratis y de código abierto. Editá tiles .map, splines .sli y objetos .sco y manejá un bus por el mapa al mismo tiempo, con tráfico IA. Windows, DirectX 12, Vulkan u OpenGL, siete idiomas.">
 <meta name="keywords" content="OMSI 2 map editor, editor de mapas OMSI 2, nEditor, alternativa a nEditor, creador de splines OMSI, OMSI 2 notebook, OMSI editor, OMSI 2 editor gratis, OMSI editor free, editor OMSI gratis, OMSI 2 Karteneditor, openOMSI, Feditor, OMSI 2 herramientas, modding OMSI 2">
 <meta name="author" content="Felix Ayram">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <link rel="alternate" hreflang="es" href="https://felixayram.github.io/Feditor-OMSI-2/">
 <link rel="alternate" hreflang="en" href="https://felixayram.github.io/Feditor-OMSI-2/en/">
+<link rel="alternate" hreflang="de" href="https://felixayram.github.io/Feditor-OMSI-2/de/">
+<link rel="alternate" hreflang="fr" href="https://felixayram.github.io/Feditor-OMSI-2/fr/">
+<link rel="alternate" hreflang="pt" href="https://felixayram.github.io/Feditor-OMSI-2/pt/">
+<link rel="alternate" hreflang="ru" href="https://felixayram.github.io/Feditor-OMSI-2/ru/">
+<link rel="alternate" hreflang="zh" href="https://felixayram.github.io/Feditor-OMSI-2/zh/">
 <link rel="alternate" hreflang="x-default" href="https://felixayram.github.io/Feditor-OMSI-2/">
-<link rel="alternate" type="application/atom+xml" title="Feditor — versiones" href="feed.xml">
+<link rel="alternate" type="application/atom+xml" title="Feditor" href="feed.xml">
 <link rel="canonical" href="https://felixayram.github.io/Feditor-OMSI-2/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Feditor OMSI 2">
-<meta property="og:title" content="Feditor — editor de mapas para OMSI 2 gratis">
-<meta property="og:description" content="Editor de mapas OMSI 2 gratis y open source: DirectX 12 a 60 fps, modo peatón, bus openOMSI y edición cooperativa del mismo mapa.">
+<meta property="og:title" content="Feditor: editor de mapas para OMSI 2 gratis">
+<meta property="og:description" content="Editá un mapa de OMSI 2 y manejá un bus por él, al mismo tiempo. Gratis y de código abierto.">
 <meta property="og:url" content="https://felixayram.github.io/Feditor-OMSI-2/">
 <meta property="og:locale" content="es_ES">
 <meta property="og:locale:alternate" content="en_US">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Feditor — editor de mapas para OMSI 2 gratis">
-<meta name="twitter:description" content="Editor de mapas OMSI 2 gratis y open source: DirectX 12, 60 fps, modo peatón, bus openOMSI, cooperativo.">
+<meta property="og:locale:alternate" content="de_DE">
+<meta property="og:locale:alternate" content="fr_FR">
+<meta property="og:locale:alternate" content="pt_BR">
+<meta property="og:locale:alternate" content="ru_RU">
+<meta property="og:locale:alternate" content="zh_CN">
 <meta property="og:image" content="https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Feditor: editor de mapas para OMSI 2 gratis y de código abierto">
+<meta property="og:image:alt" content="Feditor: editor de mapas para OMSI 2 gratis">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Feditor: editor de mapas para OMSI 2 gratis">
+<meta name="twitter:description" content="Editá un mapa de OMSI 2 y manejá un bus por él, al mismo tiempo. Gratis y de código abierto.">
 <meta name="twitter:image" content="https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg">
 <meta name="twitter:image:alt" content="Feditor: editor de mapas para OMSI 2 gratis">
-<meta name="theme-color" content="#0d1117">
+<meta name="theme-color" content="#14100c">
 <link rel="icon" href="/Feditor-OMSI-2/favicon.ico" sizes="any">
+<link rel="icon" type="image/svg+xml" href="/Feditor-OMSI-2/assets/logo.svg">
 <link rel="icon" type="image/png" sizes="192x192" href="/Feditor-OMSI-2/icon-192.png">
 <link rel="apple-touch-icon" href="/Feditor-OMSI-2/apple-touch-icon.png">
-<style>
-:root{--bg:#0d1117;--panel:#161b22;--line:#30363d;--txt:#e6edf3;--dim:#9aa7b4;--acc:#2f81f7;--ok:#3fb950}
-*{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-.wrap{max-width:980px;margin:0 auto;padding:0 20px}
-header{border-bottom:1px solid var(--line);background:rgba(13,17,23,.92);position:sticky;top:0;z-index:9;backdrop-filter:blur(8px)}
-header .wrap{display:flex;align-items:center;gap:18px;height:58px}
-.brand{font-weight:700;font-size:1.15rem;letter-spacing:.2px}
-.brand span{color:var(--acc)}
-nav{margin-left:auto;display:flex;gap:16px;flex-wrap:wrap}
-nav a{color:var(--dim);text-decoration:none;font-size:.92rem}
-nav a:hover{color:var(--txt)}
-h1{font-size:clamp(1.9rem,5vw,2.9rem);line-height:1.15;margin:.2em 0 .3em}
-h2{margin-top:2.2em;font-size:1.5rem;border-bottom:1px solid var(--line);padding-bottom:.3em}
-h3{margin-top:1.6em;font-size:1.12rem}
-a{color:var(--acc)}
-.lead{font-size:1.12rem;color:#c9d4e0}
-.hero{padding:56px 0 8px}
-.cta{display:flex;gap:12px;flex-wrap:wrap;margin:26px 0 10px}
-.btn{display:inline-block;padding:13px 22px;border-radius:8px;font-weight:600;text-decoration:none;border:1px solid var(--line)}
-.btn-main{background:var(--acc);color:#fff;border-color:var(--acc)}
-.btn-main:hover{background:#4a92f8}
-.btn-alt{color:var(--txt)}
-.btn-alt:hover{border-color:var(--dim)}
-.badges{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0 0;padding:0;list-style:none}
-.badges li{font-size:.82rem;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:4px 12px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px;margin:22px 0}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px}
-.card h3{margin:0 0 6px}
-.card p{margin:0;color:var(--dim);font-size:.95rem}
-table{width:100%;border-collapse:collapse;margin:20px 0;font-size:.94rem;display:block;overflow-x:auto}
-th,td{border:1px solid var(--line);padding:9px 12px;text-align:left;vertical-align:top}
-th{background:#1c2330}
-td:first-child{color:var(--dim);white-space:nowrap}
-ol,ul{padding-left:22px}
-ol li,ul li{margin:.4em 0}
-pre{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;overflow-x:auto;font-size:.88rem}
-code{background:#1c2330;padding:2px 6px;border-radius:5px;font-size:.9em}
-details{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin:10px 0}
-details summary{cursor:pointer;font-weight:600}
-details p{color:var(--dim);margin:.7em 0 0}
-.en{border-top:1px solid var(--line);margin-top:56px;padding-top:10px}
-footer{border-top:1px solid var(--line);margin-top:56px;padding:26px 0 46px;color:var(--dim);font-size:.88rem}
-footer a{color:var(--dim)}
-.note{border-left:3px solid var(--ok);padding:10px 16px;background:#0f1f14;border-radius:0 8px 8px 0;margin:22px 0}
-.shot{margin:22px 0}.shot img{width:100%;height:auto;border-radius:10px;border:1px solid var(--line);display:block}
-.shot figcaption{color:var(--dim);font-size:.9rem;margin-top:6px}
-.shots{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:18px 0}
-.shots figure{margin:0}.shots img{width:100%;height:auto;border-radius:8px;border:1px solid var(--line);display:block}
-.shots figcaption{color:var(--dim);font-size:.86rem;margin-top:5px;line-height:1.4}
-
-.hero{background:radial-gradient(1200px 380px at 20% -10%,rgba(47,129,247,.18),transparent 70%),radial-gradient(900px 300px at 90% 0,rgba(232,163,61,.12),transparent 70%)}
-.req-hl{border:1px solid #e8a33d;background:linear-gradient(180deg,#1f1a10,#161b22);border-radius:12px;padding:16px 20px;margin:20px 0}
-.req-hl strong{color:#f5c56b}
-table.req{display:table}
-table.req th:nth-child(2),table.req td:nth-child(2){background:#1f1a10}
-table.req thead th:nth-child(2){color:#f5c56b}
-.story{background:var(--panel);border:1px solid var(--line);border-left:4px solid #e8a33d;border-radius:0 12px 12px 0;padding:6px 22px;margin:20px 0}
-.story p{color:#d4dde7}
-.thanks li{margin:.7em 0}
-.contact{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin:20px 0}
-.contact a{display:block;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;text-decoration:none;color:var(--txt);transition:border-color .15s,transform .15s}
-.contact a:hover{border-color:var(--acc);transform:translateY(-2px)}
-.contact span{display:block;color:var(--dim);font-size:.86rem;margin-top:2px;word-break:break-all}
-@media (max-width:1000px){
-header .wrap{height:auto;flex-wrap:wrap;gap:0;padding-top:10px}
-header nav{margin:0 -20px;padding:6px 20px 10px;width:calc(100% + 40px);flex-wrap:nowrap;overflow-x:auto;gap:8px;scrollbar-width:none;-webkit-overflow-scrolling:touch;mask-image:linear-gradient(90deg,#000 88%,transparent)}
-header nav::-webkit-scrollbar{display:none}
-header nav a{flex:0 0 auto;padding:5px 12px;border:1px solid var(--line);border-radius:999px;font-size:.85rem;white-space:nowrap}
-}
-@media (max-width:720px){
-header nav{margin:0 -16px;padding-left:16px;padding-right:16px;width:calc(100% + 32px)}
-.wrap{padding:0 16px}
-.hero{padding:28px 0 4px}
-h1{font-size:1.75rem}
-h2{font-size:1.3rem}
-.lead{font-size:1.02rem}
-.cta .btn{flex:1 1 100%;text-align:center}
-table,table.req{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch;font-size:.88rem}
-th,td{padding:8px 10px}
-td:first-child{white-space:normal;min-width:104px}
-table.req th,table.req td{min-width:140px}
-table.req td:first-child{min-width:96px}
-.grid,.shots,.contact{grid-template-columns:1fr}
-.story{padding:4px 16px}
-pre{font-size:.8rem}
-code{word-break:break-word}
-}
-</style>
+<link rel="stylesheet" href="site.css">
 </head>
-<body>
-
-<header>
-  <div class="wrap">
-    <div class="brand">F<span>editor</span></div>
-    <nav>
-      <a href="#descargar">Descargar</a>
-      <a href="#funciones">Funciones</a>
-      <a href="#requisitos">Requisitos</a>
-      <a href="#historia">Historia</a>
-      <a href="#contacto">Contacto</a>
-      <a href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a>
-      <a href="#comparativa">Comparativa</a>
-      <a href="#guias">Guías</a>
-      <a href="#faq">FAQ</a>
-      <a href="#english" hreflang="en">English</a>
-      <a href="https://github.com/FelixAyram/Feditor-OMSI-2" rel="noopener">GitHub</a>
-    </nav>
-  </div>
-</header>
+<body class="home">
+<header><div class="wrap">
+<a class="brand" href="./">Feditor</a>
+<nav><a href="#funciones">Funciones</a><a href="#rendimiento">Rendimiento</a><a href="#requisitos">Requisitos</a><a href="#guias">Guías</a><a href="#descargar">Descargar</a><a href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a><a href="https://github.com/FelixAyram/Feditor-OMSI-2">GitHub</a></nav>
+<details class="lang"><summary aria-label="Idioma: Español">Español</summary><ul><li><a href="./" hreflang="es" lang="es" aria-current="page">Español</a></li><li><a href="en/" hreflang="en" lang="en">English</a></li><li><a href="de/" hreflang="de" lang="de">Deutsch</a></li><li><a href="fr/" hreflang="fr" lang="fr">Français</a></li><li><a href="pt/" hreflang="pt" lang="pt-BR">Português</a></li><li><a href="ru/" hreflang="ru" lang="ru">Русский</a></li><li><a href="zh/" hreflang="zh" lang="zh-CN">中文</a></li></ul></details>
+</div></header>
 
 <main class="wrap">
-
 <section class="hero">
-  <h1>Feditor OMSI 2: el <strong>editor de mapas para OMSI 2</strong> gratis donde manejás un bus mientras editás</h1>
-  <p class="lead">
-    <strong>Feditor</strong> es un <strong>editor de mapas de OMSI 2</strong> y visor 3D
-    (<em>OMSI 2 map editor</em>) <strong>100 % gratis</strong>, sin publicidad y sin cuentas.
-    Abre los mapas de OMSI 2 tal como son —tiles <code>.map</code>, splines <code>.sli</code>,
-    objetos <code>.sco</code>, terreno, texturas, entrypoints y tráfico— los muestra con un
-    renderer <strong>DirectX 12</strong>, Vulkan u OpenGL pensado para <strong>60 fps</strong> (incluso en una notebook de 2 núcleos) y te deja editarlos,
-    recorrerlos a pie, manejar un bus con la simulación de
-    <a href="https://github.com/openOMSI-org/openOMSI" rel="noopener">openOMSI</a> y
-    <strong>construir mapas en cooperativo con amigos</strong>.
-  </p>
-
-  <div class="cta">
-    <a class="btn btn-main" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">⬇️ Descargar la última versión</a>
-    <a class="btn btn-alt" href="https://github.com/FelixAyram/Feditor-OMSI-2">Ver el código en GitHub</a>
-    <a class="btn btn-alt" href="https://discord.gg/9TWQfXzUXG" rel="noopener">🎮 Unite al Discord</a>
-  </div>
-
-  <ul class="badges">
-    <li>Gratis para siempre</li>
-    <li>AGPL-3.0</li>
-    <li>Windows 10 / 11 64 bits</li>
-    <li>DirectX 12 · Vulkan · OpenGL</li>
-    <li>Anda en notebooks de 4 GB</li>
-    <li>Español e inglés</li>
-  </ul>
-
-  <p class="note">
-    💸 <strong>Feditor es gratis y siempre lo va a ser.</strong> Si alguien te lo vende, te están
-    estafando: la única descarga oficial está en
-    <a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Releases</a>.
-  </p>
+<h1><span>Editá un mapa de OMSI 2.</span> <span>Manejá un bus por él.</span> <span>Al mismo tiempo.</span></h1>
+<p class="lead">Feditor es un editor de mapas para OMSI 2, gratis y de código abierto. Movés una calle y la recorrés al segundo, con tráfico IA alrededor.</p>
+<div class="btns"><a class="btn btn-main" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Descargar para Windows</a><a class="btn btn-alt" href="https://github.com/FelixAyram/Feditor-OMSI-2">Código fuente</a></div>
+<p class="fact">Gratis, sin publicidad y sin cuenta. Necesita Windows 10 u 11 y tu propio OMSI 2.</p>
+<figure id="capturas"><a href="assets/screens/hero.jpg"><img src="assets/screens/hero.jpg" width="1600" height="900" alt="La ventana de Feditor: una ciudad de OMSI 2 en la vista 3D con los paneles de edición alrededor" fetchpriority="high" decoding="async"></a></figure>
 </section>
 
+<section id="funciones">
+<h2>Probá la calle mientras la construís</h2>
+<p>Elegí cualquier bus de tu carpeta de OMSI 2 y manejalo con el editor abierto. Tenés las cámaras de cabina del bus, espejos que funcionan, día y noche, y autos IA y buses con horario usando el cruce que acabás de cambiar.</p>
+<p class="dim">La simulación de vehículos es de openOMSI, un proyecto de código abierto aparte.</p>
+<figure class="wide"><a href="assets/screens/drive-while-editing.jpg"><img src="assets/screens/drive-while-editing.jpg" width="1600" height="900" alt="Un bus azul circula por una calle seleccionada en el editor, con autos IA en los otros carriles" loading="lazy" decoding="async"></a></figure>
+</section>
 
-<h2 id="capturas">Capturas</h2>
-<p>Lo que ninguna otra herramienta de OMSI hace: <strong>manejar un bus de verdad por el mapa mientras el editor sigue abierto</strong>, con tráfico IA, espejos y cámaras de la cabina. Movés una calle y la recorrés al segundo; arreglás un cruce y ves al tráfico usarlo.</p>
-<figure class="shot"><a href="assets/screens/drive-while-editing.jpg"><img src="assets/screens/drive-while-editing.jpg" alt="Manejá un bus mientras editás: la calle bajo el bus está seleccionada en el editor, con tráfico IA alrededor." loading="lazy"></a><figcaption>Manejá un bus mientras editás: la calle bajo el bus está seleccionada en el editor, con tráfico IA alrededor.</figcaption></figure>
-<div class="shots">
-<figure><a href="assets/screens/map-browser.jpg"><img src="assets/screens/map-browser.jpg" alt="Explorador de mapas: todos los mapas instalados, crear mapa nuevo y unir mapas." loading="lazy"></a><figcaption>Explorador de mapas: todos tus mapas, crear uno nuevo y unir mapas.</figcaption></figure>
-<figure><a href="assets/screens/merge-maps.jpg"><img src="assets/screens/merge-maps.jpg" alt="Unir mapas: arrastrás y rotás el segundo mapa, elegís los tiles de unión y ajustás las alturas." loading="lazy"></a><figcaption>Unir mapas: arrastrás y rotás el segundo mapa, elegís los tiles de unión y las alturas.</figcaption></figure>
-<figure><a href="assets/screens/graphics-menu.jpg"><img src="assets/screens/graphics-menu.jpg" alt="Gráficos: presets de calidad, sombras, niebla y calle mojada con lluvia." loading="lazy"></a><figcaption>Gráficos: presets de calidad (Baja a Ultra) y calle mojada con lluvia.</figcaption></figure>
-<figure><a href="assets/screens/spline-creator.jpg"><img src="assets/screens/spline-creator.jpg" alt="Creador de splines: perfil en 2D, vista 3D en vivo, texturas, carriles y guías de altura." loading="lazy"></a><figcaption>Creador de splines: perfil en 2D, vista 3D en vivo, texturas, carriles y guías de altura.</figcaption></figure>
-<figure><a href="assets/screens/google-3d.jpg"><img src="assets/screens/google-3d.jpg" alt="Google 3D como referencia: edificios y terreno reales alineados con las splines del mapa." loading="lazy"></a><figcaption>Google 3D como referencia: edificios y terreno reales alineados con las splines del mapa.</figcaption></figure>
-<figure><a href="assets/screens/cab-mirrors-traffic.jpg"><img src="assets/screens/cab-mirrors-traffic.jpg" alt="Cámaras de la cabina como OMSI y espejos que funcionan, en el tráfico." loading="lazy"></a><figcaption>Cámaras de la cabina como OMSI y espejos que funcionan, en el tráfico.</figcaption></figure>
-<figure><a href="assets/screens/spline-editing.jpg"><img src="assets/screens/spline-editing.jpg" alt="Splines de calles con gizmos, flechas de carriles y su geometría." loading="lazy"></a><figcaption>Splines de calles con gizmos, flechas de carriles y su geometría.</figcaption></figure>
-<figure><a href="assets/screens/object-selection.jpg"><img src="assets/screens/object-selection.jpg" alt="Seleccioná cualquier objeto para moverlo y ver sus mallas y texturas." loading="lazy"></a><figcaption>Seleccioná cualquier objeto para moverlo y ver sus mallas y texturas.</figcaption></figure>
-<figure><a href="assets/screens/bus-editor-gizmos.jpg"><img src="assets/screens/bus-editor-gizmos.jpg" alt="Editar bus sobre el mapa: bounding box, ejes, cámaras y todas las luces del modelo marcadas en 3D." loading="lazy"></a><figcaption>Editar bus sobre el mapa: bounding box, ejes, cámaras y todas las luces del modelo marcadas en 3D.</figcaption></figure>
-<figure><a href="assets/screens/bus-edit-mode.jpg"><img src="assets/screens/bus-edit-mode.jpg" alt="Herramientas → Editar bus: cámaras, espejos, bounding box, suspensión y luces, en vivo." loading="lazy"></a><figcaption>Herramientas → Editar bus: cámaras, espejos, bounding box, suspensión y luces, en vivo.</figcaption></figure>
-<figure><a href="assets/screens/bus-camera-edit.jpg"><img src="assets/screens/bus-camera-edit.jpg" alt="Mirá a través de una cámara de la cabina mientras la ajustás." loading="lazy"></a><figcaption>Mirá a través de una cámara de la cabina mientras la ajustás.</figcaption></figure>
-<figure><a href="assets/screens/bus-picker.jpg"><img src="assets/screens/bus-picker.jpg" alt="Elegir bus con vista previa 3D y los repaints." loading="lazy"></a><figcaption>Elegir bus con vista previa 3D y los repaints.</figcaption></figure>
-<figure><a href="assets/screens/timetable-tracks.jpg"><img src="assets/screens/timetable-tracks.jpg" alt="Recorridos, viajes y horarios." loading="lazy"></a><figcaption>Recorridos, viajes y horarios.</figcaption></figure>
-<figure><a href="assets/screens/night-city.jpg"><img src="assets/screens/night-city.jpg" alt="Día y noche, con las luces de la ciudad." loading="lazy"></a><figcaption>Día y noche, con las luces de la ciudad.</figcaption></figure>
-<figure><a href="assets/screens/cab-night.jpg"><img src="assets/screens/cab-night.jpg" alt="Manejando de noche." loading="lazy"></a><figcaption>Manejando de noche.</figcaption></figure>
-<figure><a href="assets/screens/tools-menu.jpg"><img src="assets/screens/tools-menu.jpg" alt="Todo lo del menú Herramientas." loading="lazy"></a><figcaption>Todo lo del menú Herramientas.</figcaption></figure>
+<section id="new">
+<h2>Novedades de la versión 1.22</h2>
+<div class="pair"><div><h3>Todas las opciones en una ventana</h3><p>Gráficos, distancia, ayudas visuales, interfaz, sonido y tráfico están ahora en Ajustes. Un botón de calidad, de Muy baja a Ultra, cambia todo de una vez, y después podés ajustar cada opción.</p><ul><li>MSAA x2, x4 o x8, FXAA y SMAA</li><li>Un refinado que suaviza los bordes cuando la cámara se queda quieta</li><li>Escala de render de 50 a 200 %</li><li>Sombras de contacto, resplandor de luces y cinco estilos de imagen</li></ul></div><figure><a href="assets/screens/settings.jpg"><img src="assets/screens/settings.jpg" width="1600" height="900" alt="La ventana de Ajustes en la página Gráficos, con los presets de calidad y el antialiasing" loading="lazy" decoding="async"></a></figure></div>
+<div class="pair flip"><div><h3>Encontrá cualquier objeto o calle mientras escribís</h3><p>El buscador mira solo archivos .sco y .sli y trabaja en segundo plano, así que escribir no congela el editor. Poné parte de un nombre y ves los archivos que coinciden y las carpetas que se llaman así. Las carpetas que más usás aparecen primero.</p></div><figure><a href="assets/screens/search.jpg"><img src="assets/screens/search.jpg" width="1600" height="900" alt="El buscador con una palabra escrita y la lista de carpetas, objetos y splines que coinciden" loading="lazy" decoding="async"></a></figure></div>
+</section>
+
+<section>
+<h2>Mejor luz, del mediodía a la noche</h2>
+<p>El borde del mapa cargado ahora se funde con el cielo en vez de cortarse de golpe. Los faroles tienen resplandor, los objetos se apoyan en el suelo con sombras de contacto y las calles se mojan y reflejan cuando llueve.</p>
+<div class="trio"><figure><a href="assets/screens/city-day.jpg"><img src="assets/screens/city-day.jpg" width="1600" height="900" alt="Calle de la ciudad de día en la vista 3D" loading="lazy" decoding="async"></a><figcaption>Día</figcaption></figure><figure><a href="assets/screens/city-sunset.jpg"><img src="assets/screens/city-sunset.jpg" width="1600" height="900" alt="La misma ciudad al atardecer" loading="lazy" decoding="async"></a><figcaption>Atardecer</figcaption></figure><figure><a href="assets/screens/night-lights.jpg"><img src="assets/screens/night-lights.jpg" width="1600" height="900" alt="La ciudad de noche con faroles y ventanas encendidos" loading="lazy" decoding="async"></a><figcaption>Noche</figcaption></figure></div>
+</section>
+
+<section id="rendimiento">
+<h2>Qué tan rápido anda</h2>
+<p>Cuadros por segundo con la cámara girando, en una Radeon RX 570 a 1600×900. Cada preset también define hasta dónde ves y cuántos tiles se cargan.</p>
+<!-- fps per preset: change both --v and the number in <b> -->
+<ul class="fps">
+<li style="--v:275"><span>Muy baja</span><i></i><b>275</b></li>
+<li style="--v:230"><span>Baja</span><i></i><b>230</b></li>
+<li style="--v:190"><span>Media</span><i></i><b>190</b></li>
+<li style="--v:152"><span>Alta</span><i></i><b>152</b></li>
+<li style="--v:82"><span>Ultra</span><i></i><b>82</b></li>
+</ul>
+<p class="dim">Es una sola PC y una sola prueba. Tus números dependen del mapa, la placa de video y la cantidad de tráfico. En PCs de 2 núcleos o 4 GB de RAM, el modo laptop se activa solo.</p>
+</section>
+
+<section id="accesibilidad">
+<h2>Pensado para más gente</h2>
+<div class="duo"><div><figure><a href="assets/screens/languages.jpg"><img src="assets/screens/languages.jpg" width="1600" height="900" alt="La lista de idiomas en la ventana de Ajustes" loading="lazy" decoding="async"></a></figure><h3>Siete idiomas</h3><p>El editor está en español, inglés, alemán, francés, portugués, ruso y chino.</p></div><div><figure><a href="assets/screens/colorblind.jpg"><img src="assets/screens/colorblind.jpg" width="1600" height="900" alt="La vista 3D con un filtro para daltonismo activado" loading="lazy" decoding="async"></a></figure><h3>Filtros para daltonismo</h3><p>Tres filtros, para deuteranopia, protanopia y tritanopia, cambian los colores de la vista 3D para distinguir mejor carriles, flechas y selecciones. Vos elegís la intensidad. El texto de la interfaz también se puede agrandar hasta 140 %.</p></div></div>
+</section>
+
+<section id="tools">
+<h2>El resto de las herramientas</h2>
+<div class="tools">
+<div><figure><a href="assets/screens/spline-edit.jpg"><img src="assets/screens/spline-edit.jpg" width="1600" height="900" alt="Una spline de calle seleccionada en el editor, con sus flechas y los valores de su geometría" loading="lazy" decoding="async"></a></figure><h3>Editá calles</h3><p>Mové, rotá y encadená splines con gizmos. Ajustá pendiente, peralte y skew en cada extremo, con los carriles dibujados encima.</p></div>
+<div><figure><a href="assets/screens/spline-creator.jpg"><img src="assets/screens/spline-creator.jpg" width="1440" height="860" alt="El creador de splines con el perfil en 2D y la vista previa 3D" loading="lazy" decoding="async"></a></figure><h3>Creá tus propias calles</h3><p>Dibujá el perfil en 2D y mirá la calle en 3D. Se guarda como un .sli nuevo.</p></div>
+<div><figure><a href="assets/screens/merge-maps.jpg"><img src="assets/screens/merge-maps.jpg" width="1456" height="819" alt="Dos mapas mostrados como tiles en la pantalla de unión" loading="lazy" decoding="async"></a></figure><h3>Uní dos mapas</h3><p>Arrastrá y rotá el segundo mapa, elegí los tiles de unión y ajustá las alturas. Los originales no se tocan.</p></div>
+<div><figure><a href="assets/screens/bus-editor-gizmos.jpg"><img src="assets/screens/bus-editor-gizmos.jpg" width="1920" height="1032" alt="Un bus con su bounding box, ejes, cámaras y luces marcados en 3D" loading="lazy" decoding="async"></a></figure><h3>Ajustá un bus</h3><p>Mové cámaras, luces y ejes en 3D con el bus andando y guardá en su .bus, con copia de respaldo.</p></div>
+<div><figure><a href="assets/screens/google-3d.jpg"><img src="assets/screens/google-3d.jpg" width="1594" height="858" alt="Edificios 3D de Google alineados con las splines del mapa" loading="lazy" decoding="async"></a></figure><h3>Calcá el lugar real</h3><p>Mostrá los edificios y el terreno 3D de Google sobre el tile como referencia. No se escribe nada en el mapa.</p></div>
+<div><figure><a href="assets/screens/cab-mirrors-traffic.jpg"><img src="assets/screens/cab-mirrors-traffic.jpg" width="1600" height="870" alt="Vista desde el asiento del conductor en el tráfico, con el espejo izquierdo mostrando la calle de atrás" loading="lazy" decoding="async"></a></figure><h3>Mirá desde la cabina</h3><p>Usá las cámaras de cabina de cada bus, con espejos que funcionan y la cabeza que girás con el mouse.</p></div>
 </div>
+<ul class="also"><li>Editá el mismo mapa con amigos por LAN o internet</li><li>Caminá el mapa y editá a pie (F7)</li><li>Snap a vértices, bordes y caras con Ctrl+Alt</li><li>Street View dentro del editor</li><li>Empaquetá un mapa con todo lo que usa en un .zip</li><li>DirectX 12, Vulkan u OpenGL, elegido solo</li><li>Arranque oscuro, sin ventanas blancas</li><li>Actualizaciones automáticas que preguntan antes</li></ul>
+</section>
 
+<section id="descargar"><div class="get">
+<h2>Descargá y empezá</h2>
+<ol><li>Bajá <code>Feditor-&lt;versión&gt;.zip</code> de Releases. No hace falta “Source code”.</li><li>Descomprimilo en una carpeta tuya, por ejemplo <code>C:\Juegos\Feditor</code>.</li><li>Abrí <code>omsi_f4_viewer.exe</code>, elegí tu carpeta de OMSI 2 y abrí un mapa.</li></ol>
+<p>No hay que instalar nada más. Si Windows SmartScreen muestra un aviso, tocá <strong>Más información → Ejecutar de todas formas</strong>: el programa no tiene un certificado pago. Copiá la carpeta de tu mapa antes de editarlo.</p>
+<div class="btns"><a class="btn btn-main" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Descargar para Windows</a><a class="btn btn-alt" href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a></div>
+</div></section>
+
+<section id="faq" class="faq">
+<h2>Preguntas frecuentes</h2>
+<details><summary>¿Feditor es gratis?</summary><p>Sí. Gratis, sin publicidad, sin cuenta y de código abierto (AGPL-3.0). No hay versión paga: si
+  alguien te lo vende, es una estafa.</p></details>
+<details><summary>¿Necesito OMSI 2 para usarlo?</summary><p>Sí: Feditor usa los archivos de tu instalación de OMSI 2. No incluye ni descarga contenido de OMSI.</p></details>
+<details><summary>¿Los mapas que edito siguen funcionando en OMSI 2?</summary><p>Sí, guarda en los mismos formatos de OMSI 2: <code>.map</code>, <code>.sli</code>,
+  <code>.sco</code>, <code>global.cfg</code>.</p></details>
+<details><summary>¿Reemplaza al editor de OMSI 2?</summary><p>Lo complementa: podés usar los dos sobre el mismo mapa.</p></details>
+<details><summary>¿Qué tiene que ver con openOMSI?</summary><p>Feditor usa la simulación de vehículos de
+  <a href="https://github.com/openOMSI-org/openOMSI" rel="noopener">openOMSI</a> (AGPL-3.0) para manejar
+  buses dentro del editor. Son proyectos distintos.</p></details>
+<details><summary>¿Funciona en Linux o Mac?</summary><p>No de forma oficial (usa DirectX 12). En Linux puede andar con Proton/Wine + VKD3D, sin garantías.</p></details>
+<details><summary>¿Funciona en placas que solo tienen DirectX 11?</summary><p>Sí: el renderer pide DirectX 12 a feature level 11_0, que soporta toda placa DX11 con driver de
+  Windows 10/11. Si DirectX 12 falla, Feditor se reinicia solo con Vulkan (vkd3d-proton), después con OpenGL y, si tampoco
+  hay, con WARP por software.</p></details>
+<details><summary>¿Tiene virus?</summary><p>No. El código está completo en
+  <a href="https://github.com/FelixAyram/Feditor-OMSI-2">GitHub</a> y el <code>.zip</code> se arma desde ese
+  mismo código. Algunos antivirus desconfían de programas nuevos sin firma; podés subir el
+  <code>.zip</code> a <a href="https://www.virustotal.com/" rel="noopener">VirusTotal</a>.</p></details>
+</section>
+
+<div class="more"><section>
 <h2 id="que-es">¿Qué es Feditor?</h2>
 <p>
   Feditor es una herramienta de la comunidad para <strong>editar y recorrer mapas de OMSI 2</strong>.
@@ -219,28 +156,9 @@ code{word-break:break-word}
   <strong>ver un mapa de OMSI 2 en 3D</strong> con gráficos modernos, o una herramienta para
   <strong>hacer mapas de OMSI 2 con amigos</strong> al mismo tiempo.
 </p>
-
-<h2 id="descargar">Descargar e instalar (30 segundos)</h2>
-<ol>
-  <li>Entrá a <a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Releases</a> y bajá
-      <code>Feditor-&lt;versión&gt;.zip</code> (no hace falta bajar “Source code”).</li>
-  <li>Descomprimilo en una carpeta tuya, por ejemplo <code>C:\Juegos\Feditor</code>
-      (evitá <code>Archivos de programa</code>).</li>
-  <li>Abrí <code>omsi_f4_viewer.exe</code>.</li>
-</ol>
-<p>
-  <strong>No hay que instalar nada más</strong>: el <code>.zip</code> ya trae el runtime de Visual C++,
-  los shaders, las fuentes, el creador de splines y el empaquetador con su propio Python. No toca el
-  registro ni tu instalación de OMSI 2 hasta que guardes cambios en un mapa.
-</p>
-<p>
-  Si Windows SmartScreen muestra “Windows protegió su PC”, tocá
-  <strong>Más información → Ejecutar de todas formas</strong> (pasa con cualquier programa nuevo sin
-  firma digital paga).
-</p>
-
-
-<h2 id="requisitos">💻 Requisitos del sistema</h2>
+</section>
+<section>
+<h2 id="requisitos">Requisitos del sistema</h2>
 <div class="req-hl">
   <strong>Feditor anda en PCs modestas.</strong> Se diseñó y simuló para una notebook de <strong>2 núcleos y
   4 GB de RAM</strong> con gráficos integrados (AMD A6-9220C / Radeon R5). En PCs así activa solo el
@@ -266,57 +184,8 @@ code{word-break:break-word}
       <code>--gfx d3d12|vulkan|opengl|warp</code> o con el combo <strong>Gráficos</strong> del launcher.</li>
   <li>Los números del mínimo salen de una simulación (Vega 11 limitada a 2 núcleos), no de un A6 real.</li>
 </ul>
-
-<h2 id="funciones">Funciones principales</h2>
-<div class="grid">
-  <div class="card">
-    <h3>Editor de mapas completo</h3>
-    <p>Mover, rotar, copiar, borrar y crear objetos <code>.sco</code> y splines <code>.sli</code>;
-    editar tiles, terreno, entrypoints, paths, semáforos y car parks. Deshacer con <strong>Ctrl+Z</strong>
-    y guardar con <strong>Ctrl+S</strong>.</p>
-  </div>
-  <div class="card">
-    <h3>Visor 3D rápido</h3>
-    <p>Carga por streaming en segundo plano, LODs, recorte por tamaño en pantalla y texturas que suben
-    a la GPU sin congelar el editor. Objetivo: 60 fps con varios tiles a la vista.</p>
-  </div>
-  <div class="card">
-    <h3>Modo peatón (F7)</h3>
-    <p>Caminá el mapa con WASD, corré con Shift y saltá con Espacio. En modo edición la mira del centro
-    selecciona y lleva objetos: editá caminando.</p>
-  </div>
-  <div class="card">
-    <h3>Manejar el bus</h3>
-    <p>Elegí un bus de tu OMSI 2 y aparecelo en el mapa; la física, motor, caja y sonidos son los de
-    openOMSI. Bajate con F7 con el bus detenido y volvé a subirte al lado.</p>
-  </div>
-  <div class="card">
-    <h3>Cooperativo</h3>
-    <p>Varias personas editan el mismo mapa a la vez, por LAN o por internet con un túnel automático de
-    Cloudflare (sin abrir puertos). Se comparte un código de sala.</p>
-  </div>
-  <div class="card">
-    <h3>Tráfico y ambiente</h3>
-    <p>Tráfico IA y autos estacionados, hora del día, estaciones, niebla, sombras en cascada y SMAA.
-    Click en un auto IA para ver sus detalles o borrarlo.</p>
-  </div>
-  <div class="card">
-    <h3>Creador de splines</h3>
-    <p>Perfil, texturas y vista previa 3D de un <code>.sli</code> nuevo o existente; al guardar aparece
-    en el catálogo del editor.</p>
-  </div>
-  <div class="card">
-    <h3>Empaquetar mapas</h3>
-    <p>Junta el mapa y todo lo que usa (objetos, mallas, texturas, scripts, sonidos, splines, vehículos
-    IA) en un <code>.zip</code>, pudiendo excluir el contenido original y los DLC de Steam.</p>
-  </div>
-  <div class="card">
-    <h3>Se actualiza solo</h3>
-    <p>Al abrirlo te avisa si hay versión nueva, la descarga, se cierra, reemplaza sus archivos y vuelve
-    a abrirse. Tus ajustes y mapas no se tocan.</p>
-  </div>
-</div>
-
+</section>
+<section>
 <h2 id="comparativa">Feditor vs. el editor original de OMSI 2</h2>
 <table>
   <thead><tr><th></th><th>Feditor</th><th>Editor original de OMSI 2</th></tr></thead>
@@ -331,7 +200,8 @@ code{word-break:break-word}
     <tr><td>Código abierto</td><td>Sí (AGPL-3.0)</td><td>No</td></tr>
   </tbody>
 </table>
-
+</section>
+<section>
 <h2 id="controles">Controles básicos</h2>
 <table>
   <tbody>
@@ -345,70 +215,9 @@ code{word-break:break-word}
     <tr><td>Todos los atajos</td><td>Menú Herramientas → Atajos…</td></tr>
   </tbody>
 </table>
-
-<h2 id="guias">Guías paso a paso</h2>
-<div class="grid">
-  <a class="card" href="guia-instalacion.html" style="text-decoration:none;color:inherit">
-    <h3>Instalar Feditor</h3>
-    <p>Descargar el zip, descomprimirlo, abrir <code>omsi_f4_viewer.exe</code> y elegir la carpeta de
-    OMSI 2. Requisitos y errores típicos de instalación.</p>
-  </a>
-  <a class="card" href="editar-mapa-omsi-2.html" style="text-decoration:none;color:inherit">
-    <h3>Editar un mapa de OMSI 2</h3>
-    <p>Abrir el mapa, mover y rotar objetos <code>.sco</code>, editar splines <code>.sli</code>,
-    entrypoints y car parks, guardar con Ctrl+S y empaquetar el mapa.</p>
-  </a>
-  <a class="card" href="cooperativo.html" style="text-decoration:none;color:inherit">
-    <h3>Construir con amigos</h3>
-    <p>Crear una sala cooperativa, invitar por red local o por internet (sin abrir puertos) y unirse
-    con un código para editar el mismo mapa en vivo.</p>
-  </a>
-</div>
-
-<h2 id="faq">Preguntas frecuentes</h2>
-
-<details open>
-  <summary>¿Feditor es gratis?</summary>
-  <p>Sí. Gratis, sin publicidad, sin cuenta y de código abierto (AGPL-3.0). No hay versión paga: si
-  alguien te lo vende, es una estafa.</p>
-</details>
-<details>
-  <summary>¿Necesito OMSI 2 para usarlo?</summary>
-  <p>Sí: Feditor usa los archivos de tu instalación de OMSI 2. No incluye ni descarga contenido de OMSI.</p>
-</details>
-<details>
-  <summary>¿Los mapas que edito siguen funcionando en OMSI 2?</summary>
-  <p>Sí, guarda en los mismos formatos de OMSI 2: <code>.map</code>, <code>.sli</code>,
-  <code>.sco</code>, <code>global.cfg</code>.</p>
-</details>
-<details>
-  <summary>¿Reemplaza al editor de OMSI 2?</summary>
-  <p>Lo complementa: podés usar los dos sobre el mismo mapa.</p>
-</details>
-<details>
-  <summary>¿Qué tiene que ver con openOMSI?</summary>
-  <p>Feditor usa la simulación de vehículos de
-  <a href="https://github.com/openOMSI-org/openOMSI" rel="noopener">openOMSI</a> (AGPL-3.0) para manejar
-  buses dentro del editor. Son proyectos distintos.</p>
-</details>
-<details>
-  <summary>¿Funciona en Linux o Mac?</summary>
-  <p>No de forma oficial (usa DirectX 12). En Linux puede andar con Proton/Wine + VKD3D, sin garantías.</p>
-</details>
-<details>
-  <summary>¿Funciona en placas que solo tienen DirectX 11?</summary>
-  <p>Sí: el renderer pide DirectX 12 a feature level 11_0, que soporta toda placa DX11 con driver de
-  Windows 10/11. Si DirectX 12 falla, Feditor se reinicia solo con Vulkan (vkd3d-proton), después con OpenGL y, si tampoco
-  hay, con WARP por software.</p>
-</details>
-<details>
-  <summary>¿Tiene virus?</summary>
-  <p>No. El código está completo en
-  <a href="https://github.com/FelixAyram/Feditor-OMSI-2">GitHub</a> y el <code>.zip</code> se arma desde ese
-  mismo código. Algunos antivirus desconfían de programas nuevos sin firma; podés subir el
-  <code>.zip</code> a <a href="https://www.virustotal.com/" rel="noopener">VirusTotal</a>.</p>
-</details>
-
+</section>
+<section id="guias"><h2>Guías paso a paso</h2><ul id="enlaces"><li><a href="guia-instalacion.html">Instalar Feditor</a>: requisitos, primer inicio y errores típicos.</li><li><a href="editar-mapa-omsi-2.html">Editar un mapa de OMSI 2</a>: objetos, splines, entrypoints y car parks.</li><li><a href="cooperativo.html">Construir con amigos</a>: crear una sala e invitar, sin abrir puertos.</li><li><a href="https://github.com/FelixAyram/Feditor-OMSI-2/blob/main/README.es.md">Documentación completa</a></li></ul></section>
+<section>
 <h2 id="problemas">Problemas comunes</h2>
 <table>
   <thead><tr><th>Problema</th><th>Solución</th></tr></thead>
@@ -421,10 +230,12 @@ code{word-break:break-word}
     <tr><td>Mi amigo no se puede unir</td><td>Usá “Online (internet)” si no están en la misma red y revisá que los dos aceptaron el permiso de red.</td></tr>
   </tbody>
 </table>
-
-<h2 id="historia">❤️ La historia detrás de Feditor</h2>
+</section>
+</div><section><h2>Más capturas</h2><div class="thumbs"><figure><a href="assets/screens/map-browser.jpg"><img src="assets/screens/map-browser.jpg" width="1456" height="819" alt="Explorador de mapas con todos los mapas instalados" loading="lazy" decoding="async"></a></figure><figure><a href="assets/screens/object-selection.jpg"><img src="assets/screens/object-selection.jpg" width="1600" height="841" alt="Un edificio seleccionado en el editor" loading="lazy" decoding="async"></a></figure><figure><a href="assets/screens/bus-picker.jpg"><img src="assets/screens/bus-picker.jpg" width="1600" height="900" alt="Elegir bus con vista previa 3D y los repaints" loading="lazy" decoding="async"></a></figure><figure><a href="assets/screens/bus-edit-mode.jpg"><img src="assets/screens/bus-edit-mode.jpg" width="1600" height="900" alt="Modo editar bus: cámaras, bounding box y suspensión" loading="lazy" decoding="async"></a></figure><figure><a href="assets/screens/bus-camera-edit.jpg"><img src="assets/screens/bus-camera-edit.jpg" width="1600" height="900" alt="Mirando por una cámara de conductor mientras se edita" loading="lazy" decoding="async"></a></figure><figure><a href="assets/screens/timetable-tracks.jpg"><img src="assets/screens/timetable-tracks.jpg" width="1600" height="841" alt="Panel de recorridos y horarios" loading="lazy" decoding="async"></a></figure><figure><a href="assets/screens/night-city.jpg"><img src="assets/screens/night-city.jpg" width="1600" height="900" alt="El bus de noche junto a una estación de servicio iluminada" loading="lazy" decoding="async"></a></figure><figure><a href="assets/screens/cab-night.jpg"><img src="assets/screens/cab-night.jpg" width="1600" height="900" alt="La cabina de noche" loading="lazy" decoding="async"></a></figure></div></section>
+<div class="more"><section>
+<h2 id="historia">La historia detrás de Feditor</h2>
 <div class="story">
-<p>Soy <strong>Felix</strong>, de <strong>Argentina</strong> 🇦🇷.</p>
+<p>Soy <strong>Felix</strong>, de <strong>Argentina</strong>.</p>
 <p>OMSI me acompañó gran parte de mi vida. En los momentos difíciles, subirme a la cabina y hacer un recorrido de
 noche con la lluvia en el parabrisas, frenando en cada parada, era lo que me dejaba despejar la cabeza y respirar.
 Para mí nunca fue “solo un juego”: fue un lugar al que volver.</p>
@@ -436,8 +247,9 @@ terminar su primera calle.</p>
 más fácil, más rápido y más divertido, para cualquiera. Si ayuda a una persona más a terminar el mapa que soñó,
 valió la pena.</p>
 </div>
-
-<h2 id="agradecimientos">🙏 Agradecimientos e inspiración</h2>
+</section>
+<section>
+<h2 id="agradecimientos">Agradecimientos e inspiración</h2>
 <ul class="thanks">
   <li><a href="https://neditor.eu/en" rel="noopener"><strong>nEditor</strong></a> de <strong>mmiki26</strong>: un editor
       de mapas moderno para OMSI 2 y <strong>mi mayor inspiración</strong>. Admiro totalmente el trabajo que hay
@@ -454,145 +266,49 @@ valió la pena.</p>
       <a href="https://github.com/pietr26/OMSI-Tools" rel="noopener">OMSI-Tools</a> (pietr26).</li>
   <li>Cada mapeador, modder, repintor y tester de la comunidad de OMSI: gracias a ustedes OMSI sigue vivo.</li>
 </ul>
-
-<h2 id="contacto">💬 Contacto y sugerencias</h2>
+</section>
+<section>
+<h2 id="contacto">Contacto y sugerencias</h2>
 <p>Ideas, sugerencias, una función que te falta o simplemente para saludar: leo todo. También está en el editor,
 en <strong>Ayuda → Sugerencias y contacto</strong>.</p>
 <div class="contact">
-  <a href="https://discord.gg/9TWQfXzUXG" rel="noopener">🎮 Discord<span>Unite al servidor de Feditor</span></a>
-  <a href="mailto:felixayram33@gmail.com">📧 Correo<span>felixayram33@gmail.com</span></a>
-  <a href="https://www.instagram.com/feeliix.exe/" rel="noopener">📸 Instagram<span>@feeliix.exe</span></a>
-  <a href="https://www.linkedin.com/in/felix-ayram-597a9642b/" rel="noopener">💼 LinkedIn<span>Felix Ayram</span></a>
-  <a href="https://github.com/FelixAyram/Feditor-OMSI-2/issues" rel="noopener">🐞 Reportar un error<span>GitHub Issues</span></a>
+  <a href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord<span>Unite al servidor de Feditor</span></a>
+  <a href="mailto:felixayram33@gmail.com">Correo<span>felixayram33@gmail.com</span></a>
+  <a href="https://www.instagram.com/feeliix.exe/" rel="noopener">Instagram<span>@feeliix.exe</span></a>
+  <a href="https://www.linkedin.com/in/felix-ayram-597a9642b/" rel="noopener">LinkedIn<span>Felix Ayram</span></a>
+  <a href="https://github.com/FelixAyram/Feditor-OMSI-2/issues" rel="noopener">Reportar un error<span>GitHub Issues</span></a>
 </div>
-
-<h2 id="enlaces">Enlaces</h2>
-<ul>
-  <li><a href="https://github.com/FelixAyram/Feditor-OMSI-2">Código fuente en GitHub</a></li>
-  <li><a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases">Descargas (Releases)</a></li>
-  <li><a href="https://github.com/FelixAyram/Feditor-OMSI-2/issues">Reportar un error</a></li>
-  <li><a href="https://github.com/FelixAyram/Feditor-OMSI-2/blob/main/README.md">Documentación completa (README)</a></li>
-  <li><a href="guia-instalacion.html">Guía de instalación</a> ·
-      <a href="editar-mapa-omsi-2.html">Editar un mapa</a> ·
-      <a href="cooperativo.html">Cooperativo</a></li>
-  <li><a href="https://github.com/openOMSI-org/openOMSI">openOMSI</a></li>
-</ul>
-
-<section class="en" id="english" lang="en">
-  <h2>Feditor — free OMSI 2 map editor (English)</h2>
-  <p>
-    <strong>Feditor is a free, open-source map editor and 3D viewer for OMSI 2</strong>
-    (<em>OMSI 2 map editor</em>, <em>OMSI editor</em>, <em>OMSI 2 Karteneditor</em>). It opens OMSI 2
-    maps as they are — <code>.map</code> tiles, <code>.sli</code> splines, <code>.sco</code> objects,
-    terrain, entrypoints, traffic — with a modern <strong>DirectX 12</strong> renderer aiming at
-    <strong>60 fps</strong>. Edit and save them, walk around and edit on foot, drive a bus with the
-    <a href="https://github.com/openOMSI-org/openOMSI" rel="noopener">openOMSI</a> vehicle simulation,
-    and <strong>build maps together with friends in co-op</strong>.
-  </p>
-  <p>
-    <strong>Free and always will be.</strong> No ads, no account, no paid edition. The only official
-    download is on <a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Releases</a>.
-  </p>
-  <h3>Download</h3>
-  <ol>
-    <li>Get <code>Feditor-&lt;version&gt;.zip</code> from
-        <a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Releases</a>.</li>
-    <li>Unzip it anywhere you can write to (e.g. <code>C:\Games\Feditor</code>).</li>
-    <li>Run <code>omsi_f4_viewer.exe</code>.</li>
-  </ol>
-  <p>
-    Requirements: Windows 10/11 64-bit; <strong>runs on a 2-core laptop with 4 GB of RAM</strong> and
-    integrated graphics (laptop mode, ~60 fps with a 300 m view); any DirectX 11-class or OpenGL 3.3 GPU
-    (the editor picks DirectX 12, then Vulkan, then OpenGL, then WARP; force one with
-    <code>--gfx d3d12|vulkan|opengl|warp</code>; full table in the <a href="en/#requirements">English page</a>) and an <strong>OMSI 2</strong> installation (no OMSI files are
-    included). The UI follows your Windows language (English or Spanish).
-  </p>
-  <h3>Highlights</h3>
-  <ul>
-    <li>Full OMSI 2 map editing: objects, splines, tiles, terrain, entrypoints, paths, traffic lights,
-        car parks; undo (<strong>Ctrl+Z</strong>) and save (<strong>Ctrl+S</strong>).</li>
-    <li>Fast multithreaded streaming renderer: cascaded shadows, SMAA, fog, sky and time of day.</li>
-    <li><strong>Co-op building</strong>: several people edit the same map at once over LAN or the
-        internet (automatic Cloudflare tunnel, no port forwarding).</li>
-    <li><strong>Walk mode</strong> (<strong>F7</strong>): WASD, Shift to run, Space to jump; in
-        walk-edit the crosshair picks and carries objects.</li>
-    <li><strong>Drive a bus</strong> with openOMSI physics; AI traffic and parked cars included.</li>
-    <li><strong>Map packer</strong>: zips a map with all its dependencies.</li>
-    <li><strong>Auto-update</strong>: asks on start when a new version is out.</li>
-  </ul>
-  <h3>FAQ</h3>
-  <ul>
-    <li><strong>Is it free?</strong> Yes — free, open source (AGPL-3.0), no ads.</li>
-    <li><strong>Do I need OMSI 2?</strong> Yes, Feditor reads your OMSI 2 installation.</li>
-    <li><strong>Do edited maps still work in OMSI 2?</strong> Yes, it saves the original OMSI 2 file
-        formats.</li>
-    <li><strong>Is it related to openOMSI?</strong> It uses openOMSI's vehicle simulation to drive
-        buses; they are separate projects.</li>
-  </ul>
-  <p>Made in Argentina by Felix Ayram, inspired by <a href="https://neditor.eu/en" rel="noopener">nEditor</a>.
-  Suggestions: <a href="mailto:felixayram33@gmail.com">felixayram33@gmail.com</a> · <a href="https://www.instagram.com/feeliix.exe/" rel="noopener">Instagram @feeliix.exe</a> ·
-  <a href="https://www.linkedin.com/in/felix-ayram-597a9642b/" rel="noopener">LinkedIn</a>. <a href="en/#story">Read the story →</a></p>
 </section>
-
+<p id="english" lang="en" class="dim" style="margin-top:40px">Looking for the English page? <a href="en/" hreflang="en">Feditor, free OMSI 2 map editor</a>.</p></div>
 </main>
 
-<footer>
-  <div class="wrap">
-    <p>
-      Feditor es software libre bajo <strong>GNU AGPL-3.0</strong>. OMSI y OMSI 2 son marcas de
-      MR Software / Aerosoft; Feditor es un proyecto independiente de la comunidad y no está afiliado,
-      aprobado ni patrocinado por ellos.
-    </p>
-    <p>
-      Hecho con ❤️ en Argentina por <strong>Felix Ayram</strong> (<a href="https://github.com/FelixAyram">@FelixAyram</a>) ·
-      <a href="https://github.com/FelixAyram/Feditor-OMSI-2">GitHub</a> ·
-      <a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases">Releases</a> ·
-      <a href="https://github.com/FelixAyram/Feditor-OMSI-2/issues">Issues</a> · <a href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a> · <a href="https://www.instagram.com/feeliix.exe/" rel="noopener">Instagram</a> · <a href="https://www.linkedin.com/in/felix-ayram-597a9642b/" rel="noopener">LinkedIn</a> · <a href="mailto:felixayram33@gmail.com">felixayram33@gmail.com</a>
-    </p>
-  </div>
-</footer>
-
+<footer><div class="wrap">
+<p>Feditor es software libre bajo GNU AGPL-3.0. OMSI y OMSI 2 son marcas de MR Software / Aerosoft. Feditor es un proyecto independiente de la comunidad, no afiliado, aprobado ni patrocinado por ellos. openOMSI es un proyecto aparte.</p>
+<p><a href="https://github.com/FelixAyram">@FelixAyram</a> · <a href="https://github.com/FelixAyram/Feditor-OMSI-2">GitHub</a> · <a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases">Releases</a> · <a href="https://github.com/FelixAyram/Feditor-OMSI-2/issues">Issues</a> · <a href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a> · <a href="https://github.com/openOMSI-org/openOMSI" rel="noopener">openOMSI</a></p>
+</div></footer>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "Feditor OMSI 2",
-  "alternateName": [
-    "Feditor OMSI 2 map editor",
-    "Editor de mapas OMSI 2",
-    "OMSI 2 Map Editor",
-    "OMSI Editor",
-    "OMSI 2 Karteneditor"
-  ],
-  "description": "Editor de mapas y visor 3D gratuito y de código abierto para OMSI 2: abre tiles .map, splines .sli y objetos .sco, render DirectX 12 a 60 fps, modo peatón, bus con física openOMSI, edición cooperativa y empaquetador de mapas.",
+  "alternateName": ["Feditor", "OMSI 2 map editor", "OMSI editor", "Editor de mapas OMSI 2", "OMSI 2 Karteneditor"],
+  "description": "Feditor es un editor de mapas para OMSI 2 gratis y de código abierto. Editá tiles .map, splines .sli y objetos .sco y manejá un bus por el mapa al mismo tiempo, con tráfico IA. Windows, DirectX 12, Vulkan u OpenGL, siete idiomas.",
   "url": "https://felixayram.github.io/Feditor-OMSI-2/",
   "image": "https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg",
-  "screenshot": ["https://felixayram.github.io/Feditor-OMSI-2/assets/screens/drive-while-editing.jpg", "https://felixayram.github.io/Feditor-OMSI-2/assets/screens/spline-editing.jpg", "https://felixayram.github.io/Feditor-OMSI-2/assets/screens/cab-mirrors-traffic.jpg"],
+  "screenshot": ["https://felixayram.github.io/Feditor-OMSI-2/assets/screens/hero.jpg", "https://felixayram.github.io/Feditor-OMSI-2/assets/screens/drive-while-editing.jpg", "https://felixayram.github.io/Feditor-OMSI-2/assets/screens/spline-edit.jpg"],
   "downloadUrl": "https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest",
   "codeRepository": "https://github.com/FelixAyram/Feditor-OMSI-2",
   "applicationCategory": "DesignApplication",
   "applicationSubCategory": "Map editor",
   "operatingSystem": "Windows 10, Windows 11",
-  "softwareVersion": "1.15",
-  "fileFormat": ["application/zip"],
-  "inLanguage": ["es", "en"],
+  "softwareVersion": "1.22",
+  "inLanguage": ["es", "en", "de", "fr", "pt", "ru", "zh"],
   "license": "https://www.gnu.org/licenses/agpl-3.0.html",
   "isAccessibleForFree": true,
-  "offers": {
-    "@type": "Offer",
-    "price": "0",
-    "priceCurrency": "EUR",
-    "availability": "https://schema.org/InStock"
-  },
-  "author": {
-    "@type": "Person",
-    "name": "Felix Ayram",
-    "url": "https://github.com/FelixAyram"
-  },
-  "sameAs": [
-    "https://github.com/FelixAyram/Feditor-OMSI-2"
-  ],
-  "keywords": "OMSI 2 map editor, editor de mapas OMSI 2, OMSI editor, OMSI 2 editor gratis, openOMSI, OMSI 2 tools, OMSI modding"
+  "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR", "availability": "https://schema.org/InStock"},
+  "author": {"@type": "Person", "name": "Felix Ayram", "url": "https://github.com/FelixAyram"},
+  "sameAs": ["https://github.com/FelixAyram/Feditor-OMSI-2"],
+  "keywords": "OMSI 2 map editor, editor de mapas OMSI 2, nEditor, alternativa a nEditor, creador de splines OMSI, OMSI 2 notebook, OMSI editor, OMSI 2 editor gratis, OMSI editor free, editor OMSI gratis, OMSI 2 Karteneditor, openOMSI, Feditor, OMSI 2 herramientas, modding OMSI 2"
 }
 </script>
 <script type="application/ld+json">
@@ -600,62 +316,14 @@ en <strong>Ayuda → Sugerencias y contacto</strong>.</p>
   "@context": "https://schema.org",
   "@type": "FAQPage",
   "mainEntity": [
-    {
-      "@type": "Question",
-      "name": "¿Feditor es gratis?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Sí. Feditor es gratis, sin publicidad, sin cuenta y de código abierto (AGPL-3.0). No hay versión paga."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "¿Necesito OMSI 2 para usar Feditor?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Sí: Feditor usa los archivos de tu instalación de OMSI 2 y no incluye ni descarga contenido de OMSI."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "¿Los mapas editados con Feditor siguen funcionando en OMSI 2?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Sí. Feditor guarda en los mismos formatos de OMSI 2: .map, .sli, .sco y global.cfg, por lo que los mapas siguen funcionando en el juego."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "¿Feditor reemplaza al editor original de OMSI 2?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Lo complementa: se pueden usar los dos editores sobre el mismo mapa."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "¿Qué relación tiene Feditor con openOMSI?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Feditor usa la simulación de vehículos de openOMSI (AGPL-3.0) para manejar buses dentro del editor. Son proyectos distintos."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "¿Feditor funciona en Linux o Mac?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "No de forma oficial, porque usa DirectX 12. En Linux puede funcionar con Proton/Wine y VKD3D, sin garantías."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "¿Feditor tiene virus?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "No. El código fuente completo está en GitHub y el zip se genera desde ese mismo código. Algunos antivirus desconfían de programas nuevos sin firma digital."
-      }
-    }
+{"@type": "Question", "name": "¿Feditor es gratis?", "acceptedAnswer": {"@type": "Answer", "text": "Sí. Gratis, sin publicidad, sin cuenta y de código abierto (AGPL-3.0). No hay versión paga: si alguien te lo vende, es una estafa."}},
+{"@type": "Question", "name": "¿Necesito OMSI 2 para usarlo?", "acceptedAnswer": {"@type": "Answer", "text": "Sí: Feditor usa los archivos de tu instalación de OMSI 2. No incluye ni descarga contenido de OMSI."}},
+{"@type": "Question", "name": "¿Los mapas que edito siguen funcionando en OMSI 2?", "acceptedAnswer": {"@type": "Answer", "text": "Sí, guarda en los mismos formatos de OMSI 2: .map, .sli, .sco, global.cfg."}},
+{"@type": "Question", "name": "¿Reemplaza al editor de OMSI 2?", "acceptedAnswer": {"@type": "Answer", "text": "Lo complementa: podés usar los dos sobre el mismo mapa."}},
+{"@type": "Question", "name": "¿Qué tiene que ver con openOMSI?", "acceptedAnswer": {"@type": "Answer", "text": "Feditor usa la simulación de vehículos de openOMSI (AGPL-3.0) para manejar buses dentro del editor. Son proyectos distintos."}},
+{"@type": "Question", "name": "¿Funciona en Linux o Mac?", "acceptedAnswer": {"@type": "Answer", "text": "No de forma oficial (usa DirectX 12). En Linux puede andar con Proton/Wine + VKD3D, sin garantías."}},
+{"@type": "Question", "name": "¿Funciona en placas que solo tienen DirectX 11?", "acceptedAnswer": {"@type": "Answer", "text": "Sí: el renderer pide DirectX 12 a feature level 11_0, que soporta toda placa DX11 con driver de Windows 10/11. Si DirectX 12 falla, Feditor se reinicia solo con Vulkan (vkd3d-proton), después con OpenGL y, si tampoco hay, con WARP por software."}},
+{"@type": "Question", "name": "¿Tiene virus?", "acceptedAnswer": {"@type": "Answer", "text": "No. El código está completo en GitHub y el .zip se arma desde ese mismo código. Algunos antivirus desconfían de programas nuevos sin firma; podés subir el .zip a VirusTotal."}}
   ]
 }
 </script>

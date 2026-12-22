@@ -484,9 +484,9 @@ struct EditorSidePanelImGuiState {
     bool show_sun_shadows = true;
     bool shaft_plus = false;
     bool wet_roads = true; // Graficos > Calle mojada con lluvia
-    int quality_preset = -1; // Graficos > Calidad (-1 custom, 0 low .. 3 ultra)
-    bool fog_enabled = true;          // Vista > Graficos > Niebla
-    float shadow_distance_m = 0.f;    // Vista > Graficos > Distancia de sombras (0 = the visual radius)
+    omsi::GraphicsSettings gfx; // Ajustes > Graficos
+    bool fog_enabled = true;          // Ajustes > Graficos > Niebla
+    float shadow_distance_m = 0.f;    // Ajustes > Graficos > Distancia de sombras (0 = the visual radius)
     std::uint32_t shadow_map_size = 4096;
     bool hints_ignore = false;
     // Vista: draw a 2D ImGui marker at the selected .sco's world origin (projected every frame).
@@ -756,19 +756,6 @@ struct EditorSidePanelImGuiState {
     bool shortcuts_editor_open = false;
     bool options_editor_open = false;
     bool options_editor_seeded = false;
-    bool options_draft_vsync = false; // monitor vertical sync (Present interval 1)
-    int options_draft_tile_radius = 1;
-    int options_draft_visual_m = 300;
-    float options_draft_min_screen_pct = 0.6f;
-    float options_draft_union_pct = 0.02f;
-    float options_draft_grad_pct = 0.01f;
-    int options_snap_tile_radius = 1;
-    int options_snap_visual_m = 300;
-    float options_snap_min_screen_pct = 0.f;
-    float options_snap_union_pct = 0.02f;
-    float options_snap_grad_pct = 0.01f;
-    bool options_snap_vsync = true;
-    int options_snap_path_style = 0;
 };
 
 class EditorSidePanel {
