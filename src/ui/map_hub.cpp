@@ -222,6 +222,30 @@ void draw_browser() {
             dl->AddText(ImVec2(c.x - s1.x * 0.5f, p0.y + img_h + 10.f), col(theme::text), t1);
             dl->AddText(ImVec2(c.x - s2.x * 0.5f, p0.y + img_h + 32.f), col(theme::muted), t2);
         }
+        // a map out of a bus line
+        {
+            place();
+            const ImVec2 p0 = ImGui::GetCursorScreenPos();
+            ImGui::InvisibleButton("##route", ImVec2(card_w, card_h));
+            const bool hov = ImGui::IsItemHovered();
+            if (ImGui::IsItemClicked()) open_route_import();
+            const ImVec2 p1(p0.x + card_w, p0.y + card_h);
+            dl->AddRectFilled(p0, p1, col(hov ? theme::surface_hi : theme::mantle), 12.f);
+            dl->AddRect(p0, p1, col(theme::success, hov ? 1.f : 0.55f), 12.f, 0, 2.f);
+            const ImVec2 c(p0.x + card_w * 0.5f, p0.y + img_h * 0.5f + 6.f);
+            const ImU32 g = col(theme::success, hov ? 1.f : 0.85f);
+            const ImVec2 way[4] = {ImVec2(c.x - 62.f, c.y + 26.f), ImVec2(c.x - 22.f, c.y - 18.f), ImVec2(c.x + 20.f, c.y + 14.f), ImVec2(c.x + 62.f, c.y - 28.f)};
+            dl->AddPolyline(way, 4, g, 0, 6.f);
+            for (const auto& q : way) {
+                dl->AddCircleFilled(q, 9.f, g, 24);
+                dl->AddCircleFilled(q, 4.5f, col(theme::crust), 20);
+            }
+            const char* t1 = tr_lit("Desde una línea de colectivo");
+            const char* t2 = tr_lit("calles, casas, paradas y horarios");
+            const ImVec2 s1 = ImGui::CalcTextSize(t1), s2 = ImGui::CalcTextSize(t2);
+            dl->AddText(ImVec2(c.x - s1.x * 0.5f, p0.y + img_h + 10.f), col(theme::text), t1);
+            dl->AddText(ImVec2(c.x - s2.x * 0.5f, p0.y + img_h + 32.f), col(theme::muted), t2);
+        }
         for (const auto& m : s.maps) {
             if (!needle.empty() && lower(m.friendly).find(needle) == std::string::npos &&
                 lower(m.folder).find(needle) == std::string::npos)
@@ -336,6 +360,10 @@ void draw_new_map() {
     ImGui::Spacing();
     ImGui::RadioButton(tr_lit("Mapa ficticio (empieza en el tile 0,0)"), &s.kind, 0);
     ImGui::RadioButton(tr_lit("Lugar real (WorldCoordinates)"), &s.kind, 1);
+    if (ImGui::RadioButton(tr_lit("Desde una línea de colectivo (se genera solo)"), false)) {
+        s.new_map = false;
+        open_route_import();
+    }
     double lat = 0, lon = 0;
     bool coords_ok = true;
     if (s.kind == 1) {
@@ -572,6 +600,11 @@ void open_restore_points() {
 }
 
 fs::path omsi_root_for_merge() { return st().omsi_root; }
+fs::path live_map_dir() { return st().live_map; }
+void request_set_bus(const std::string& bus) {
+    st().request.kind = Request::Kind::SetBus;
+    st().request.bus = bus;
+}
 void request_open_map(const fs::path& global_cfg) {
     st().request.kind = Request::Kind::OpenMap;
     st().request.global_cfg = global_cfg;
@@ -586,6 +619,7 @@ void draw() {
     }
     if (s.browser) draw_browser();
     if (s.new_map) draw_new_map();
+    draw_route_import();
     if (s.coords_win) draw_coords_window();
     if (s.geo_win) draw_geo_ref();
     if (s.restore) draw_restore();

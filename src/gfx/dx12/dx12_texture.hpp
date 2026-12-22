@@ -108,6 +108,11 @@ struct CpuRgbaImage {
 // CPU decode for UI thumbnails / GDI preview (BMP/PNG/JPG via WIC, DXT via software decode).
 [[nodiscard]] std::optional<CpuRgbaImage> load_image_cpu_rgba(const std::filesystem::path& path);
 
+// A texture's name for the relief list: file name without folder and ending, lower case.
+[[nodiscard]] std::string relief_texture_key(const std::filesystem::path& p);
+// Normal map (OpenGL style, green up) out of a texture's light and dark; tiles as the texture does. strength 1..7.
+bool write_normal_map_png(const std::filesystem::path& src, const std::filesystem::path& dst, float strength);
+
 // Decode TGA/WIC on worker threads so mesh upload only does GPU copy.
 void prefetch_textures_cpu(const std::vector<std::filesystem::path>& paths);
 // Textures built on this thread ignore set_texture_max_edge while on (photos shown as they are, as Street View's

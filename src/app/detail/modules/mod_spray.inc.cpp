@@ -407,25 +407,10 @@
                 draw_ground_ring(hit->x, hit->y, 0.6f, false, IM_COL32(80, 200, 255, 235), IM_COL32(80, 200, 255, 90));
         }
         if (sp.spray_shape == SprayShape::Lasso && sp.spray_lasso_points.size() >= 2) {
-            const float aspect = (fh > 0.f) ? fw / fh : 16.f / 9.f;
-            float wvp[16]{};
-            camera.build_world_view_proj(aspect, wvp);
-            const ImVec2 disp = ImGui::GetIO().DisplaySize;
-            const float kx = disp.x / (std::max)(1.f, fw), ky = disp.y / (std::max)(1.f, fh);
-            ImDrawList* fg = ImGui::GetForegroundDrawList();
-            std::vector<ImVec2> pts;
-            pts.reserve(sp.spray_lasso_points.size());
-            for (const auto& p : sp.spray_lasso_points) {
-                float sx = 0.f, sy = 0.f;
-                if (world_to_screen(p.x, p.y, camera.ground_z + 0.05f, 0.f, 0.f, fw, fh, wvp, sx, sy))
-                    pts.emplace_back(sx * kx, sy * ky);
-            }
-            if (pts.size() >= 2) {
-                if (pts.size() >= 3) fg->AddConvexPolyFilled(pts.data(), static_cast<int>(pts.size()), IM_COL32(80, 200, 255, 22));
-                fg->AddPolyline(pts.data(), static_cast<int>(pts.size()), IM_COL32(0, 0, 0, 150), ImDrawFlags_None, 4.f);
-                fg->AddPolyline(pts.data(), static_cast<int>(pts.size()), IM_COL32(80, 200, 255, 245), ImDrawFlags_None, 2.2f);
-                fg->AddLine(pts.back(), pts.front(), IM_COL32(80, 200, 255, 140), 1.4f); // closing edge
-            }
+            std::vector<std::pair<float, float>> loop;
+            loop.reserve(sp.spray_lasso_points.size());
+            for (const auto& p : sp.spray_lasso_points) loop.emplace_back(p.x, p.y);
+            draw_ground_poly(loop, true, IM_COL32(80, 200, 255, 245), IM_COL32(80, 200, 255, 28));
         }
     }
     if (spray_owns_lmb && !over_ui) {

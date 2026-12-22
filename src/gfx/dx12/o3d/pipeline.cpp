@@ -74,7 +74,7 @@ void release_scene_pipelines(HelloO3dRenderer::Impl& d) {
         &d.pipeline_state_veg_cutout,
         &d.pipeline_state_wireframe,
         &d.sw.sky_pso, &d.sw.stars_pso, &d.sw.water_pso, &d.sw.precip_pso, &d.sw.corona_pso, &d.sw.shaft_pso,
-        &d.sw.shaft_pso_ms, &d.sw.shaft_debug_pso_ms, &d.sw.shaft_debug_pso,
+        &d.sw.shaft_pso_ms, &d.sw.shaft_debug_pso_ms, &d.sw.shaft_debug_pso, &d.sw.shaft_half_pso, &d.sw.shaft_up_pso,
     };
     for (auto* p : all) p->Reset();
     d.root_signature.Reset();

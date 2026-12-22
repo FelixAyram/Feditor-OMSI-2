@@ -16,6 +16,8 @@ void cursor_to_framebuffer(GLFWwindow* window, float& out_x, float& out_y, float
 // Walk-edit mode (F7): the editor's cursor is the centre of the view (the crosshair) - picking, hover and
 // placement aim where the walker looks.
 void set_cursor_center_override(bool on);
+// The UI test script's pointer (window coordinates) in place of the real one; x < 0 = the real mouse.
+void set_test_cursor(float x, float y);
 [[nodiscard]] bool cursor_center_override();
 
 // If filter returns true, wheel is consumed (e.g. UI panel) and not applied to camera zoom.

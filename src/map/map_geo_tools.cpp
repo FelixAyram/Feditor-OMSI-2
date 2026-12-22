@@ -22,9 +22,13 @@
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <sstream>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #pragma comment(lib, "windowscodecs.lib")
@@ -928,6 +932,9 @@ std::optional<std::filesystem::path> find_tile_aerial_jpg(const std::filesystem:
         map_root / "aerials" / filename,
         tile_path.parent_path() / "aerials" / filename,
     };
+    // the editor works on a copy called <map>_actual: the photos kept under the map's own name serve it too
+    if (const auto name = map_root.filename().string(); !omsi_root.empty() && name.size() > 7 && name.compare(name.size() - 7, 7, "_actual") == 0)
+        candidates.push_back(omsi_root / "maps" / "aerials" / name.substr(0, name.size() - 7) / filename);
     if (!omsi_root.empty()) {
         std::string subdir;
         const auto parent = tile_path.parent_path().generic_string();

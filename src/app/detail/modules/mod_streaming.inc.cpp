@@ -3153,6 +3153,12 @@
             by_id.reserve(edit_objects.size() * 2 + 8);
             for (auto& o : edit_objects) by_id[o.id] = &o;
             std::size_t rotated = 0;
+            // when an object last went in (restarted with each load)
+            static std::chrono::steady_clock::time_point s_sco_progress{}, s_sco_call{};
+            if (const auto now = std::chrono::steady_clock::now(); true) {
+                if (now - s_sco_call > std::chrono::seconds(2)) s_sco_progress = now;
+                s_sco_call = now;
+            }
             while (stream_i < stream_new_objects.size()) {
                 const auto& no = stream_new_objects[stream_i];
                 if (no.tile_gx != -2000000000 && !stream_tile_wanted(no.tile_gx, no.tile_gy)) {
@@ -3321,7 +3327,10 @@
                 if (assets_pending) {
                     const std::size_t left = stream_new_objects.size() - stream_i;
                     if (rotated >= left) {
-                        // Full rotate still pending assets — skip this object so the phase advances.
+                        // Everything left is still being read: wait for the disk. (It used to drop them right here:
+                        // on a cold start whole blocks of houses never appeared.) Only a file that nobody finishes
+                        // reading in 20 s without anything else advancing is given up.
+                        if (n > 0 || std::chrono::steady_clock::now() - s_sco_progress < std::chrono::seconds(20)) break;
                         log::warn("stream UploadScenery skip-pending-assets id=" +
                                   std::to_string(no.id) + " " + obj->sco_path.filename().string());
                         ++stream_i;
@@ -3398,7 +3407,11 @@
                         }
                         if (waiting) {
                             const std::size_t left = stream_new_objects.size() - stream_i;
-                            if (rotated >= left) {
+                            if (rotated >= left && std::chrono::steady_clock::now() - s_sco_progress < std::chrono::seconds(20)) {
+                                --stream_i;
+                                --n;
+                                break; // still being read: next frame
+                            } else if (rotated >= left) {
                                 // Assets never became ready after a full rotate — skip so
                                 // UploadScenery can finish and clear the overlay.
                                 log::warn("stream UploadScenery skip-unready id=" +
@@ -3418,9 +3431,11 @@
                             }
                         } else {
                             alive_ids.insert(no.id);
+                            s_sco_progress = item_t0;
                         }
                     } else {
                         alive_ids.insert(no.id);
+                        s_sco_progress = item_t0;
                     }
                 } catch (const std::exception& ex) {
                     log::warn("stream UploadScenery exception id=" + std::to_string(no.id) + " " +

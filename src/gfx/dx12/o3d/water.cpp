@@ -10,6 +10,7 @@
 #include "omsi/logger.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -20,6 +21,12 @@ namespace {
 const char* const kWaterBody = R"(
 struct WaVS { float3 pos : POSITION; float2 uv : TEXCOORD0; };
 struct WaPS { float4 pos : SV_POSITION; float3 wpos : TEXCOORD0; float2 uv : TEXCOORD1; };
+Texture2D gPrevScene : register(t11); // last frame's finished picture (gExtra.w = 1: bound)
+#if SHAFT_MS
+Texture2DMS<float> gSceneDepth : register(t12);
+#else
+Texture2D<float> gSceneDepth : register(t12);
+#endif
 WaPS vs_water(WaVS v) {
     WaPS o;
     o.wpos = v.pos;
@@ -27,43 +34,188 @@ WaPS vs_water(WaVS v) {
     o.pos = mul(float4(v.pos, 1.0), gViewProj);
     return o;
 }
-float wBump(float2 uv) { return gTex[8].SampleLevel(gSamp, uv, 0).r; }
+// scene depth at a viewport pixel (reverse-Z, 0 = nothing there)
+float waDepth(float2 px) {
+    const int2 p = (int2)clamp(px, float2(0.0, 0.0), gStar.zw - 1.0);
+#if SHAFT_MS
+    return gSceneDepth.Load(p, 0);
+#else
+    return gSceneDepth.Load(int3(p, 0));
+#endif
+}
+float4 waCloud(int ti, float2 uv) {
+    if (ti == 4) return gTex[4].SampleLevel(gSamp, uv, 1);
+    if (ti == 5) return gTex[5].SampleLevel(gSamp, uv, 1);
+    if (ti == 6) return gTex[6].SampleLevel(gSamp, uv, 1);
+    return gTex[3].SampleLevel(gSamp, uv, 1);
+}
+// The very sky the dome shows (OMSI's himmel pictures, haze, clouds), seen along r.
+float3 waSky(float3 r, float3 from) {
+    const float e = asin(clamp(r.z, 0.0, 1.0));
+    const float2 uv = float2(atan2(r.y, r.x) / 6.2831853 + 0.5, 1.0 - (0.0167 + 0.9596 * (e / 1.5707963)));
+    float3 col = gTex[0].SampleLevel(gSamp, uv, 2).rgb * gDayW.x + gTex[1].SampleLevel(gSamp, uv, 2).rgb * gDayW.y +
+                 gTex[2].SampleLevel(gSamp, uv, 2).rgb * gDayW.z;
+    float hz = gStarCfg.w * (1.0 - saturate(r.z * 4.0));
+    if (gFog.w > 0.0) {
+        const float low = 1.0 - saturate(r.z * 9.0);
+        hz = max(hz, low * low * 0.96);
+    }
+    col = lerp(col, gFog.rgb, hz);
+    const float cover = gCloud0.x, h = gCloud0.y - from.z;
+    if (cover > 0.001 && r.z > 0.02 && h > 0.0) {
+        const float t = h / r.z;
+        const float2 cuv = (from.xy + r.xy * t + gCloudWind.xy * gCloudWind.z * gCam.w) / gCloud0.z;
+        const float4 cs = waCloud((int)gCloud0.w, cuv);
+        const float dens = (gExtra.x > 0.5) ? cs.a : cs.r;
+        const float a = saturate((dens - (1.0 - cover)) * 3.0) * saturate(1.0 - t / 25000.0) * saturate(r.z * 6.0);
+        const float lit = saturate((gDayW.w + 6.0) / 16.0);
+        col = lerp(col, lerp(float3(0.30, 0.32, 0.36), gSunColor.rgb, lit) * gCloudWind.w, a);
+    }
+    return col;
+}
+float2 waGrad(float2 uv, float2 dx, float2 dy) {
+    const float e = 1.0 / 256.0;
+    return float2(gTex[8].SampleGrad(gSamp, uv + float2(e, 0), dx, dy).r - gTex[8].SampleGrad(gSamp, uv - float2(e, 0), dx, dy).r,
+                  gTex[8].SampleGrad(gSamp, uv + float2(0, e), dx, dy).r - gTex[8].SampleGrad(gSamp, uv - float2(0, e), dx, dy).r);
+}
+// Waves of our own over the bump map's: many maps' water has a flat one, and the sun lay on it as a white disc.
+float waH(float2 p) {
+    p = frac(p * float2(0.1031, 0.1130));
+    p += dot(p, p.yx + 33.33);
+    return frac((p.x + p.y) * p.x * 7.13);
+}
+float waN(float2 p) {
+    const float2 c = floor(p), f = frac(p), u = f * f * (3.0 - 2.0 * f);
+    return lerp(lerp(waH(c), waH(c + float2(1, 0)), u.x), lerp(waH(c + float2(0, 1)), waH(c + float2(1, 1)), u.x), u.y);
+}
+float2 waSlope(float2 p, float len, float foot) { // foot: metres a pixel covers
+    const float keep = saturate(1.25 - foot * 1.5 / len);
+    if (keep <= 0.0) return float2(0.0, 0.0);
+    const float2 q = p / len + 517.0;
+    const float e = 0.2;
+    return float2(waN(q + float2(e, 0)) - waN(q - float2(e, 0)), waN(q + float2(0, e)) - waN(q - float2(0, e))) / (2.0 * e) * keep;
+}
 float4 ps_water(WaPS i) : SV_TARGET {
-    float t = gCam.w;
-    float2 wd = gCloudWind.xy;                 // direction the wind pushes the waves
-    float spd = 0.6 + gCloudWind.z * 0.15;
-    float2 p = i.wpos.xy;
-    // Two scrolling layers of OMSI water_bump (large slow swell + small fast chop).
-    float2 uvA = p / 18.0 + wd * t * 0.020 * spd;
-    float2 uvB = p / 7.0 + float2(-wd.y, wd.x) * t * 0.035 * spd + 0.37;
-    float e = 1.0 / 256.0;
-    float2 gA = float2(wBump(uvA + float2(e, 0)) - wBump(uvA - float2(e, 0)),
-                       wBump(uvA + float2(0, e)) - wBump(uvA - float2(0, e)));
-    float2 gB = float2(wBump(uvB + float2(e, 0)) - wBump(uvB - float2(e, 0)),
-                       wBump(uvB + float2(0, e)) - wBump(uvB - float2(0, e)));
-    float S = 20.0 * (0.6 + 0.4 * saturate(gCloudWind.z * 0.2));
-    float3 n = normalize(float3(-(gA + gB * 0.6) * S, 1.0));
+    const float t = gCam.w;
+    const float2 wd = gCloudWind.xy;                 // direction the wind pushes the waves
+    const float2 wp = float2(-wd.y, wd.x);
+    const float spd = 0.6 + gCloudWind.z * 0.15;
+    const float2 p = i.wpos.xy;
+    const float2 px = ddx(p), py = ddy(p);
+    const float3 toEye = gCam.xyz - i.wpos;
+    const float dist = length(toEye);
+    const float3 v = toEye / max(dist, 1e-3);
+    // Four sizes of OMSI's water_bump, each its own way and pace: swell, waves, chop, ripples. The derivatives go
+    // with them, so far away the small ones fade into the mips instead of glittering.
+    float2 g = waGrad(p / 37.0 + wd * t * 0.014 * spd, px / 37.0, py / 37.0);
+    g += waGrad(p / 15.0 + (wd * 0.8 + wp * 0.45) * t * 0.026 * spd + 0.37, px / 15.0, py / 15.0) * 0.8;
+    g += waGrad(p / 6.1 + (wd * 0.6 - wp * 0.7) * t * 0.050 * spd + 0.71, px / 6.1, py / 6.1) * 0.55;
+    g += waGrad(p / 2.3 + (wd + wp * 0.3) * t * 0.110 * spd + 0.13, px / 2.3, py / 2.3) * 0.32;
+    const float S = 15.0 * (0.55 + 0.45 * saturate(gCloudWind.z * 0.2));
+    const float foot = max(length(px), length(py));
+    const float2 q = float2(dot(p, wd) * 1.5, dot(p, wp)); // (crests lie across the wind)
+    float2 w = waSlope(q + float2(-t * 1.6, 0.0), 8.5, foot) * 0.045;
+    w += waSlope(q + float2(-t * 1.1, t * 0.35), 3.4, foot) * 0.055;
+    w += waSlope(q + float2(-t * 0.8, -t * 0.30), 1.45, foot) * 0.050;
+    w += waSlope(q + float2(-t * 0.6, t * 0.15), 0.62, foot) * 0.040;
+    const float2 w2 = (wd * w.x * 1.5 + wp * w.y) * (0.6 + 0.4 * saturate(gCloudWind.z * 0.2));
+    const float3 n = normalize(float3(-g * S - w2, 1.0));
 
-    float3 v = normalize(gCam.xyz - i.wpos);
-    float ndv = saturate(dot(n, v));
-    float fres = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+    // ---- how deep: the ground seen through this pixel ----
+    const float4 c0 = mul(float4(i.wpos, 1.0), gViewProj);
+    const float3 q1 = gCam.xyz - v * (dist + 10.0);
+    const float4 c1 = mul(float4(q1, 1.0), gViewProj);
+    // z / w = a + b / w (the projection's own two numbers, read off two points of the ray)
+    const float zb = (c0.z / c0.w - c1.z / c1.w) / (1.0 / c0.w - 1.0 / c1.w);
+    const float za = c0.z / c0.w - zb / c0.w;
+    const float sz = waDepth(i.pos.xy);
+    const float sw = sz > 0.0 ? zb / max(sz - za, 1e-9) : 1e6;
+    const float thick = max(0.0, (sw - c0.w) / c0.w * dist); // metres of water along the line of sight
+    const float deep = thick * abs(v.z);                       // straight down
+
+    const float daylight = saturate(gSunDir.z * 1.2 + 0.15) * (1.0 - 0.7 * gDayW.z);
+    const float ndv = saturate(dot(n, v));
+    const float f1 = 1.0 - ndv;
+    const float fres = 0.02 + 0.98 * f1 * f1 * f1 * f1 * f1;
+
+    // ---- the mirror: sky, clouds, and what stands on the banks (last frame's picture, marched in depth) ----
     float3 r = reflect(-v, n);
-    // Sky reflection: same zenith/horizon gradient as the dome, modulated by OMSI envmap.
-    float3 sky = lerp(gHorizon.rgb, gZenith.rgb, pow(saturate(r.z), 0.6));
-    float3 env = gTex[9].SampleLevel(gSamp, r.xy * 0.5 + 0.5, 0).rgb;
-    sky *= lerp(float3(1.0, 1.0, 1.0), env * 1.6, 0.35);
-    float sp = pow(saturate(dot(r, gSunDir.xyz)), 350.0) * gSunDir.w;
-    sky += gSunColor.rgb * sp * 4.0;
-    // Body colour: OMSI water.tga tinted; darker at night and when the sun is low.
-    float3 base = gTex[7].SampleLevel(gSamp, p / 24.0 + wd * t * 0.005, 0).rgb;
-    float light = saturate(gSunDir.z * 1.2 + 0.15) * (1.0 - 0.7 * gDayW.z);
-    float3 body = lerp(float3(0.02, 0.10, 0.13), base * 1.6, 0.5) * (0.25 + 0.75 * light);
-    float3 col = lerp(body, sky, saturate(fres + 0.06));
+    r.z = abs(r.z) + 0.01;
+    r = normalize(r);
+    float3 mirror = waSky(r, i.wpos);
+    if (gExtra.w > 0.5) {
+        const float3 ns = normalize(float3(n.xy * 0.35, 1.0)); // calmer than the sparkle, so shapes stay readable
+        float3 rs = reflect(-v, ns);
+        rs.z = max(rs.z, 0.015);
+        rs = normalize(rs);
+        const float jit = frac(52.9829189 * frac(dot(i.pos.xy, float2(0.06711056, 0.00583715))));
+        float lo = 0.0, hi = 0.0;
+        float2 huv = float2(0.0, 0.0);
+        bool hit = false;
+        float s = 0.6 + 0.5 * jit;
+        [loop] for (int k = 0; k < 22; ++k) {
+            const float4 c = mul(float4(i.wpos + rs * s, 1.0), gViewProj);
+            if (c.w < 0.1) break;
+            const float2 uv = float2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
+            if (any(uv < 0.0) || any(uv > 1.0)) break;
+            const float dz = waDepth(uv * gStar.zw);
+            const float dw = dz > 0.0 ? zb / max(dz - za, 1e-9) : 1e6;
+            if (c.w > dw && c.w - dw < 2.0 + s * 0.35) {
+                hit = true;
+                hi = s;
+                break;
+            }
+            lo = s;
+            s = s * 1.26 + 0.25;
+        }
+        if (hit) {
+            [loop] for (int b = 0; b < 5; ++b) {
+                const float m = 0.5 * (lo + hi);
+                const float4 c = mul(float4(i.wpos + rs * m, 1.0), gViewProj);
+                const float2 uv = float2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
+                const float dz = waDepth(uv * gStar.zw);
+                const float dw = dz > 0.0 ? zb / max(dz - za, 1e-9) : 1e6;
+                if (c.w > dw) hi = m;
+                else lo = m;
+                huv = uv;
+            }
+            float tw, th;
+            gPrevScene.GetDimensions(tw, th);
+            const float edge = saturate(min(min(huv.x, 1.0 - huv.x), min(huv.y, 1.0 - huv.y)) * 9.0);
+            const float3 rc = gPrevScene.SampleLevel(gSamp, huv * gStar.zw / float2(tw, th), 0).rgb;
+            mirror = lerp(mirror, rc, edge * 0.92);
+        }
+    }
+    // the sun on it: a sharp sparkle in a wide glitter path
+    const float rs2 = saturate(dot(r, gSunDir.xyz));
+    mirror += gSunColor.rgb * gSunDir.w * (pow(rs2, lerp(420.0, 110.0, saturate(foot * 0.7))) * lerp(4.0, 1.2, saturate(foot * 0.7)) + pow(rs2, 42.0) * 0.16);
+
+    // ---- the water itself: green-blue, darker the deeper; the wave backs let the light through ----
+    const float3 tint = gTex[7].SampleLevel(gSamp, p / 24.0 + wd * t * 0.005, 3).rgb;
+    const float3 shallow = lerp(float3(0.10, 0.30, 0.28), tint * 1.3, 0.35);
+    const float3 abyss = lerp(float3(0.012, 0.070, 0.095), tint * 0.5, 0.20);
+    float3 body = lerp(shallow, abyss, 1.0 - exp(-deep * 0.55)) * (0.18 + 0.82 * daylight);
+    body += float3(0.05, 0.16, 0.13) * saturate(-dot(n.xy, v.xy) * 2.2 + 0.05) * daylight;
+
+    // ---- shore: clear at the edge, a thin line of foam that comes and goes ----
+    const float murk = 1.0 - exp(-deep * 1.5 - thick * 0.10);
+    const float fn = gTex[8].SampleGrad(gSamp, p / 3.1 + wd * t * 0.03, px / 3.1, py / 3.1).r * 0.6 +
+                     gTex[8].SampleGrad(gSamp, p / 1.1 - wd * t * 0.05, px / 1.1, py / 1.1).r * 0.4;
+    const float lap = 0.16 + 0.07 * sin(t * 0.9 + p.x * 0.35 + p.y * 0.27);
+    const float foam = saturate((1.0 - deep / lap) * 1.6) * smoothstep(0.38, 0.62, fn) * saturate(1.0 - dist / 260.0) * 0.75;
+
+    const float cover = 1.0 - (1.0 - saturate(fres)) * (1.0 - murk);
+    float3 col = (mirror * fres + body * (1.0 - fres) * murk) / max(cover, 1e-3);
+    float alpha = cover;
+    const float3 foamCol = float3(0.90, 0.93, 0.94) * (0.15 + 0.85 * daylight);
+    col = lerp(col, foamCol, foam);
+    alpha = max(alpha, foam);
+    // the very edge melts into the bank
+    alpha *= saturate(thick * 12.0);
     // Distance fog from the weather preset.
-    float dist = length(gCam.xyz - i.wpos);
-    col = lerp(col, gFog.rgb, saturate(1.0 - exp(-gFog.w * dist)));
-    float alpha = saturate(0.62 + 0.38 * fres);
-    return float4(col, alpha);
+    const float fogA = saturate(1.0 - exp(-gFog.w * dist));
+    col = lerp(col, gFog.rgb, fogA);
+    return float4(col, saturate(alpha));
 }
 )";
 
@@ -238,6 +390,12 @@ float shaftSurfaceDist(float2 ndc, float3 dir) {
     return dot(ws - gCam.xyz, dir);
 }
 float4 ps_shaft(ShVS pin) : SV_TARGET {
+#if SHAFT_HALF
+    {
+        const float2 fp = floor(pin.pos.xy) * 2.0 + 1.5;
+        pin.ndc = float2(fp.x / gStar.z * 2.0 - 1.0, 1.0 - fp.y / gStar.w * 2.0);
+    }
+#endif
     float strength = gExtra.w;
     if (strength <= 0.001) return float4(0.0, 0.0, 0.0, 0.0);
     float4 wp = mul(float4(pin.ndc, 0.5, 1.0), gInvViewProj);
@@ -327,6 +485,45 @@ float4 ps_shaft(ShVS pin) : SV_TARGET {
 }
 )";
 
+// Half-size shafts back over the scene: of the four nearest half pixels only those at this pixel's own depth
+// count, so beams stop at trunks and poles as sharply as when every pixel was marched.
+const char* const kShaftUpBody = R"(
+Texture2D gHalf : register(t11);
+#if SHAFT_MS
+Texture2DMS<float> gSceneDepth : register(t12);
+float upDepth(int2 p) { return gSceneDepth.Load(p, 0); }
+#else
+Texture2D<float> gSceneDepth : register(t12);
+float upDepth(int2 p) { return gSceneDepth.Load(int3(p, 0)); }
+#endif
+float4 vs_up(uint vid : SV_VertexID) : SV_POSITION {
+    const float2 p = float2((vid << 1) & 2, vid & 2);
+    return float4(p * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+}
+float4 ps_up(float4 pos : SV_POSITION) : SV_TARGET {
+    const int2 full = (int2)gStar.zw;
+    const int2 half2 = max(full / 2, int2(1, 1));
+    const float zc = max(upDepth((int2)pos.xy), 1e-7);
+    // (half pixel h was marched for the full pixel 2h + 1)
+    const float2 hp = (pos.xy - 1.5) * 0.5;
+    const int2 b = (int2)floor(hp);
+    const float2 f = hp - floor(hp);
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float ws = 0.0;
+    [unroll] for (int y = -1; y <= 2; ++y)
+        [unroll] for (int x = -1; x <= 2; ++x) {
+            const int2 h = clamp(b + int2(x, y), int2(0, 0), half2 - 1);
+            const float z = max(upDepth(min(h * 2 + 1, full - 1)), 1e-7);
+            const float2 dd = abs(float2(x, y) - f);
+            // a 4x4 tent also smooths the march's per-pixel jitter
+            const float w = max(2.0 - dd.x, 0.0) * max(2.0 - dd.y, 0.0) / (1.0 + 40.0 * abs(z - zc) / max(z, zc) * 4.0) + 1e-5;
+            sum += gHalf.Load(int3(h, 0)).rgb * w;
+            ws += w;
+        }
+    return float4(sum / ws, 1.0);
+}
+)";
+
 struct WaterVertex {
     float x, y, z;
     float u, v;
@@ -356,7 +553,8 @@ bool sw_create_water_precip_pipelines(HelloO3dRenderer::Impl& d) {
     sw_default_pso_desc(d, wp);
     wp.InputLayout = {kWaterLayout, 2};
     set_blend_alpha(wp);
-    d.sw.water_pso = sw_make_pso(d, kWaterBody, "vs_water", "ps_water", wp);
+    const std::string water_src = std::string(d.msaa_samples > 1 ? "#define SHAFT_MS 1\n" : "") + kWaterBody;
+    d.sw.water_pso = sw_make_pso(d, water_src.c_str(), "vs_water", "ps_water", wp);
 
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pp{};
     sw_default_pso_desc(d, pp);
@@ -399,6 +597,18 @@ bool sw_create_water_precip_pipelines(HelloO3dRenderer::Impl& d) {
     const std::string shaft_ms = std::string("#define SHAFT_MS 1\n") + kShaftBody;
     d.sw.shaft_pso_ms = sw_make_pso(d, shaft_ms.c_str(), "vs_shaft", "ps_shaft", sp);
     d.sw.shaft_debug_pso_ms = sw_make_pso(d, shaft_ms.c_str(), "vs_shaft", "ps_shaft", sdp);
+    {
+        const char* ms_def = d.msaa_samples > 1 ? "#define SHAFT_MS 1\n" : "";
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC hp = sdp; // into the half picture: no blending, no MSAA, no depth
+        hp.RTVFormats[0] = DXGI_FORMAT_R11G11B10_FLOAT;
+        hp.DSVFormat = DXGI_FORMAT_UNKNOWN;
+        hp.SampleDesc = {1, 0};
+        hp.RasterizerState.MultisampleEnable = FALSE;
+        const std::string half_src = std::string(ms_def) + "#define SHAFT_HALF 1\n" + kShaftBody;
+        d.sw.shaft_half_pso = sw_make_pso(d, half_src.c_str(), "vs_shaft", "ps_shaft", hp);
+        const std::string up_src = std::string(ms_def) + kShaftUpBody;
+        d.sw.shaft_up_pso = sw_make_pso(d, up_src.c_str(), "vs_up", "ps_up", sp);
+    }
     return d.sw.water_pso && d.sw.precip_pso;
 }
 
@@ -464,15 +674,39 @@ void draw_water_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
                      float vp_h) {
     auto& sw = d.sw;
     if (!cmd || !d.has_view_proj_ || !sw.water_pso || !sw.water_vb || sw.water_index_count == 0) return;
+    if (!d.depth_buffer || d.depth_srv_gpu.ptr == 0 || d.depth_ro_dsv_cpu.ptr == 0 || d.main_rtv_cpu.ptr == 0 ||
+        d.csm_srv_gpu.ptr == 0)
+        return;
     const D3D12_GPU_VIRTUAL_ADDRESS cb = sw_bind_common(d, frame, kSwPassWater, vp_w, vp_h);
+    // (the scene images sit right after the shadow map in the heap: t8..t10 of the scene's own table)
+    const bool mirror = d.ssr_bound >= 0;
+    {
+        const std::uint32_t slot = (frame % static_cast<std::uint32_t>(std::size(d.frames))) * kSwPassCount + kSwPassWater;
+        reinterpret_cast<SwCbCpu*>(sw.cb_cpu + static_cast<std::uint64_t>(slot) * kSwCbStride)->extra[3] = mirror ? 1.f : 0.f;
+    }
+    const D3D12_GPU_DESCRIPTOR_HANDLE prev =
+        mirror ? offset_gpu_handle(d.csm_srv_gpu, d.srv_stride, 1u + static_cast<std::uint32_t>(d.ssr_bound)) : sw.tex_table;
+    // the depth is read (how deep, what stands on the bank) while it is also tested: read-only view
+    const D3D12_RESOURCE_BARRIER to_read = dx12_transition_barrier(
+        d.depth_buffer.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE,
+        D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    cmd->ResourceBarrier(1, &to_read);
+    cmd->OMSetRenderTargets(1, &d.main_rtv_cpu, FALSE, &d.depth_ro_dsv_cpu);
     cmd->SetGraphicsRootSignature(sw.root.Get());
     cmd->SetPipelineState(sw.water_pso.Get());
     cmd->SetGraphicsRootConstantBufferView(0, cb);
     cmd->SetGraphicsRootDescriptorTable(1, sw.tex_table);
+    cmd->SetGraphicsRootDescriptorTable(3, prev);
+    cmd->SetGraphicsRootDescriptorTable(4, d.depth_srv_gpu);
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cmd->IASetVertexBuffers(0, 1, &sw.water_vbv);
     cmd->IASetIndexBuffer(&sw.water_ibv);
     cmd->DrawIndexedInstanced(sw.water_index_count, 1, 0, 0, 0);
+    cmd->OMSetRenderTargets(1, &d.main_rtv_cpu, FALSE, &d.dsv_cpu);
+    const D3D12_RESOURCE_BARRIER to_write = dx12_transition_barrier(
+        d.depth_buffer.Get(), D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+        D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    cmd->ResourceBarrier(1, &to_write);
     if (d.root_signature) cmd->SetGraphicsRootSignature(d.root_signature.Get());
 }
 
@@ -527,6 +761,60 @@ void draw_corona_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd,
 } // namespace omsi::gfx::dx12
 
 namespace omsi::gfx::dx12 {
+namespace {
+constexpr std::uint32_t kShaftSrvRelativeSlot = kSrvDescriptorCount - 64u; // (below every reserved slot)
+// The half-size picture for this viewport; false = not available (the full-size pass draws instead).
+bool shaft_half_target(HelloO3dRenderer::Impl& d, std::uint32_t w, std::uint32_t h) {
+    auto& sw = d.sw;
+    if (!sw.shaft_half_pso || !sw.shaft_up_pso || w == 0 || h == 0) return false;
+    if (sw.shaft_tex && sw.shaft_w == w && sw.shaft_h == h) return true;
+    if (sw.shaft_tex) {
+        sw.shaft_retired.push_back(sw.shaft_tex); // (frames in flight may still read it)
+        while (sw.shaft_retired.size() > 6) sw.shaft_retired.pop_front();
+        sw.shaft_tex.Reset();
+        // the descriptor slot below is shared by those frames too: a resize is rare, let them finish
+        if (d.queue && d.fence) {
+            const UINT64 v = d.fence_value++;
+            if (SUCCEEDED(d.queue->Signal(d.fence.Get(), v)) && d.fence->GetCompletedValue() < v)
+                d.fence->SetEventOnCompletion(v, nullptr);
+        }
+    }
+    if (!sw.shaft_rtv_heap) {
+        D3D12_DESCRIPTOR_HEAP_DESC hd{};
+        hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        hd.NumDescriptors = 1;
+        if (FAILED(d.device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(sw.shaft_rtv_heap.GetAddressOf())))) return false;
+    }
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    rd.Width = w;
+    rd.Height = h;
+    rd.DepthOrArraySize = 1;
+    rd.MipLevels = 1;
+    rd.Format = DXGI_FORMAT_R11G11B10_FLOAT;
+    rd.SampleDesc.Count = 1;
+    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    D3D12_CLEAR_VALUE cv{};
+    cv.Format = rd.Format;
+    if (FAILED(d.device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                                 &cv, IID_PPV_ARGS(sw.shaft_tex.GetAddressOf()))))
+        return false;
+    d.device->CreateRenderTargetView(sw.shaft_tex.Get(), nullptr, sw.shaft_rtv_heap->GetCPUDescriptorHandleForHeapStart());
+    D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+    srv.Format = rd.Format;
+    srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    srv.Texture2D.MipLevels = 1;
+    d.device->CreateShaderResourceView(sw.shaft_tex.Get(), &srv,
+                                       offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
+                                                         kCbvDescriptorCount + kShaftSrvRelativeSlot));
+    sw.shaft_w = w;
+    sw.shaft_h = h;
+    return true;
+}
+} // namespace
 // Light shafts. Needs the CSM (sun shadows on): the cascade depth SRV and ShadowCB are bound directly.
 void draw_shaft_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, float vp_w,
                      float vp_h) {
@@ -550,9 +838,26 @@ void draw_shaft_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
     const D3D12_GPU_VIRTUAL_ADDRESS cb = sw_bind_common(d, frame, kSwPassShafts, vp_w, vp_h);
     // The scene depth is sampled while bound read-only: DEPTH_READ state plus the read-only DSV (no write hazard).
     const D3D12_RESOURCE_BARRIER to_read = dx12_transition_barrier(
-        d.depth_buffer.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_DEPTH_READ);
+        d.depth_buffer.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE,
+        D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     cmd->ResourceBarrier(1, &to_read);
-    cmd->OMSetRenderTargets(1, &d.main_rtv_cpu, FALSE, &d.depth_ro_dsv_cpu);
+    static const bool s_full = [] { const char* e = std::getenv("OMSI_SHAFT_FULL"); return e && e[0] == '1'; }();
+    const std::uint32_t hw = static_cast<std::uint32_t>(vp_w) / 2u, hh = static_cast<std::uint32_t>(vp_h) / 2u;
+    const bool half = !dbg && !s_full && shaft_half_target(d, hw, hh);
+    if (half) {
+        const D3D12_RESOURCE_BARRIER to_rt = dx12_transition_barrier(
+            sw.shaft_tex.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        cmd->ResourceBarrier(1, &to_rt);
+        const auto rtv = sw.shaft_rtv_heap->GetCPUDescriptorHandleForHeapStart();
+        cmd->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+        const D3D12_VIEWPORT hv{0.f, 0.f, static_cast<float>(hw), static_cast<float>(hh), 0.f, 1.f};
+        const D3D12_RECT hs{0, 0, static_cast<LONG>(hw), static_cast<LONG>(hh)};
+        cmd->RSSetViewports(1, &hv);
+        cmd->RSSetScissorRects(1, &hs);
+        pso = sw.shaft_half_pso.Get();
+    } else {
+        cmd->OMSetRenderTargets(1, &d.main_rtv_cpu, FALSE, &d.depth_ro_dsv_cpu);
+    }
     cmd->SetGraphicsRootSignature(sw.root.Get());
     cmd->SetPipelineState(pso);
     cmd->SetGraphicsRootConstantBufferView(0, cb);
@@ -562,10 +867,24 @@ void draw_shaft_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
     cmd->SetGraphicsRootDescriptorTable(4, d.depth_srv_gpu);
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cmd->DrawInstanced(3, 1, 0, 0);
+    if (half) {
+        const D3D12_RESOURCE_BARRIER to_srv = dx12_transition_barrier(
+            sw.shaft_tex.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        cmd->ResourceBarrier(1, &to_srv);
+        cmd->OMSetRenderTargets(1, &d.main_rtv_cpu, FALSE, &d.depth_ro_dsv_cpu);
+        const D3D12_VIEWPORT fv{0.f, 0.f, vp_w, vp_h, 0.f, 1.f};
+        const D3D12_RECT fs{0, 0, static_cast<LONG>(vp_w), static_cast<LONG>(vp_h)};
+        cmd->RSSetViewports(1, &fv);
+        cmd->RSSetScissorRects(1, &fs);
+        cmd->SetPipelineState(sw.shaft_up_pso.Get());
+        cmd->SetGraphicsRootDescriptorTable(3, offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, kShaftSrvRelativeSlot));
+        cmd->DrawInstanced(3, 1, 0, 0);
+    }
     // Writable DSV and DEPTH_WRITE again: later passes and the next frame's depth clear need them.
     cmd->OMSetRenderTargets(1, &d.main_rtv_cpu, FALSE, &d.dsv_cpu);
     const D3D12_RESOURCE_BARRIER to_write = dx12_transition_barrier(
-        d.depth_buffer.Get(), D3D12_RESOURCE_STATE_DEPTH_READ, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        d.depth_buffer.Get(), D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+        D3D12_RESOURCE_STATE_DEPTH_WRITE);
     cmd->ResourceBarrier(1, &to_write);
     if (d.root_signature) cmd->SetGraphicsRootSignature(d.root_signature.Get());
 }

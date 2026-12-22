@@ -811,6 +811,40 @@
         tip(i18n::tr_lit("Sube o baja todo el cruce (calzada, marcas y paths) si quedó más alto o más bajo que las calles. Ctrl+click para escribir el valor."));
         ImGui::SetNextItemWidth(160.f);
         if (p.kind == 0) {
+            if (ImGui::Checkbox(i18n::tr_lit("Esquinas según la foto aérea"), &junc.aerial)) {
+                junc.aerial_none = false;
+                if (!junc.aerial) p.corner_radii.clear();
+                else if (junc.have) junc.aerial_none = !junc_read_aerial(junc.last);
+                if (junc.have && !junc.aerial_none) junc_generate(false, true);
+            }
+            tip(i18n::tr_lit("Lee el radio de cada esquina en la foto aérea del tile, o en la foto de cerca de este cruce si la bajás acá."));
+            if (junc.have) {
+                const auto called = [](map::SatelliteProvider s) {
+                    return s == map::SatelliteProvider::GoogleMtSatellite ? i18n::tr_lit("Google Maps / Google Earth (no oficial)") : "Esri World Imagery";
+                };
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::BeginCombo("##jphoto", called(junc.photo_from))) {
+                    for (const auto s : {map::SatelliteProvider::EsriWorldImagery, map::SatelliteProvider::GoogleMtSatellite})
+                        if (ImGui::Selectable(called(s), s == junc.photo_from)) junc.photo_from = s;
+                    ImGui::EndCombo();
+                }
+                if (junc.photo_from == map::SatelliteProvider::GoogleMtSatellite)
+                    tip(i18n::tr_lit("Acceso no oficial: los términos de Google no lo permiten. Usalo bajo tu responsabilidad."));
+                const bool busy = junc.photo && junc.photo->st == 0;
+                ImGui::BeginDisabled(busy);
+                if (ImGui::Button(busy ? i18n::tr_lit("Bajando la foto...") : i18n::tr_lit("Bajar foto de cerca y ajustar"), ImVec2(-FLT_MIN, 0.f)))
+                    junc.aerial_none = !junc_get_photo();
+                ImGui::EndDisabled();
+                if (junc.photo && junc.photo_new && junc.photo->st != 0) {
+                    junc.photo_new = false;
+                    junc.aerial = true;
+                    junc.aerial_none = junc.photo->st == 2 || !junc_read_aerial(junc.last);
+                    if (!junc.aerial_none) junc_generate(false, true);
+                }
+            }
+            if (junc.aerial_none)
+                ImGui::TextDisabled("%s", i18n::tr_lit("No hay foto aérea acá, o no se distinguen las esquinas."));
+            ImGui::SetNextItemWidth(160.f);
             junc.live_dirty |= ImGui::SliderFloat(i18n::tr_lit("Radio de esquina (m)"), &p.corner_radius, 1.f, 30.f, "%.1f");
             if (junc.have && !junc.last.corners.empty() && ImGui::TreeNode(i18n::tr_lit("Radio de cada esquina"))) {
                 const std::size_t nc = junc.last.corners.size();

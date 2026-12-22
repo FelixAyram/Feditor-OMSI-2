@@ -133,6 +133,10 @@ public:
     [[nodiscard]] std::optional<float> pick_surface_hit_tri(float ox, float oy, float oz, float dx, float dy, float dz,
                                                             const std::size_t* exclude_chunks, std::size_t exclude_count,
                                                             float out_tri[9], float* out_t = nullptr) const;
+    // The texture file drawn at the point the ray hits first (eyedropper); empty = nothing there or no texture.
+    [[nodiscard]] std::filesystem::path pick_surface_texture(float ox, float oy, float oz, float dx, float dy, float dz,
+                                                             const std::size_t* exclude_chunks, std::size_t exclude_count,
+                                                             std::size_t* out_chunk = nullptr) const;
     void set_world_view_proj(const float world_view_proj_transposed[16]);
     void set_camera_world_pos(float x, float y, float z);
     // Render-only distance cull (metres; 0 = disabled). Terrain is never distance-culled.
@@ -386,6 +390,8 @@ public:
     void set_sky_environment(const SkyEnvironment& env);
     // Rain on the roads: 0 dry .. 1 soaked (the road textures darken and mirror sky, sun and lamps).
     void set_rain_wetness(float wetness);
+    // Relief of single textures (relief_texture_key -> 0..7), over Ajustes > Graficos > Relieve.
+    void set_relief_textures(const std::vector<std::pair<std::string, int>>& levels);
 
     /// Water tiles (OMSI TFileWater): one quad per tile, world-space origin and size, corner heights in
     /// file order (x0,y0)(x1,y0)(x0,y1)(x1,y1). Rebuilt only when called (call on change).
@@ -412,7 +418,8 @@ public:
 
     // GPU timestamps (EndQuery, resolved after the slot's fence — no extra CPU stall).
     // Stamps: 0=scene start, 1=after geometry, 2=after ImGui/Ultralight (before Present).
-    static constexpr std::uint32_t kGpuStampCount = 3;
+    // 3.. = after the depth prepass, terrain, opaque, alpha, decals + rails, water + effects, resolve; 10, 11 = shadow maps.
+    static constexpr std::uint32_t kGpuStampCount = 12;
     struct GpuTiming {
         double gpu_scene_ms = 0.0;
         double gpu_ui_ms = 0.0;

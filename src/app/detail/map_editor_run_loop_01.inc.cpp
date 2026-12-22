@@ -3862,6 +3862,8 @@
             if (!esc_was) {
                 if (mesh_xform.active) {
                     mesh_xform_cancel();
+                } else if (edit_mode == EditMode::Mesh && mesh_trace.on) {
+                    mesh_trace_cancel();
                 } else if (mesh_edit.loopcut_on) {
                     mesh_loopcut_cancel();
                     panel.set_status(omsi::ui::i18n::tr_lit("Loop cut cancel"));
@@ -3958,8 +3960,8 @@
             // Blender numpad views (editor and mesh .o3d mode): 7 top / Ctrl+7 bottom, 1 front / Ctrl+1 back,
             // 3 right / Ctrl+3 left, 9 opposite side, 5 ortho/persp, 2/8 orbit down/up, 4/6 orbit left/right.
             static bool kp_was[10] = {};
-            const bool nav_ok = (edit_mode == EditMode::None || edit_mode == EditMode::Mesh) && !over_ui &&
-                                !bus_drive_active && !ImGui::GetIO().WantTextInput;
+            const bool nav_ok = (edit_mode == EditMode::None || edit_mode == EditMode::Mesh) && !over_ui && !mesh_xform.active &&
+                                !mesh_trace.on && !bus_drive_active && !ImGui::GetIO().WantTextInput;
             const bool kctrl = glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS ||
                                glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS;
             constexpr float kPi = 3.14159265f;

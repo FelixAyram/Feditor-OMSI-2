@@ -1,0 +1,136 @@
+#pragma once
+
+// A new map from a real bus line: the line's route and stops (OpenStreetMap, or a GTFS file of any city), the
+// streets, buildings and trees round it (OpenStreetMap), the ground's height and the aerial picture. Streets
+// become .sli splines, crossings are made by the editor's own junction generator, buildings .sco / .o3d, every
+// stop a bus stop with its waiting people, and the timetable files (tracks, trips, line, bus stops, AI list) are
+// written, so the line can be driven. Runs on its own thread, tile by tile along the route: the map can be opened
+// as soon as the first tile is written, and the editor adds the others as they come.
+//
+// Data (c) OpenStreetMap contributors, ODbL. Moovit's own data may not be collected by programs (its terms), so
+// the same lines are read from OpenStreetMap / GTFS.
+
+#include <atomic>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "omsi/map_geo_tools.hpp"
+
+namespace omsi::routegen {
+
+// One direction / variant of a line, as listed after a search.
+struct LineVariant {
+    std::int64_t osm_id = 0; // relation id (0: from a GTFS file)
+    std::string ref, name, from, to, op, network;
+    std::string gtfs_shape;  // GTFS: "<trip_id>" that represents it
+};
+
+struct Options {
+    std::filesystem::path omsi_root;
+    std::string folder, friendly;
+    std::vector<LineVariant> lines;      // usually the way there and the way back
+    std::filesystem::path gtfs_zip;      // the variants' GTFS file ("" = OpenStreetMap)
+    float corridor_m = 180.f;            // streets and buildings this far from the route
+    int max_tiles = 0;                   // 0 = all
+    bool buildings = true;
+    bool fill_houses = true;             // streets with no buildings mapped: houses along them where it is built up
+    bool trees = true;
+    bool lamps = true;
+    bool signals = true;
+    bool aerials = true;                 // keep the aerial of each tile for the editor
+    bool nearby_lines = false;           // the other lines on these streets, as AI traffic
+    int max_nearby = 12;
+    int aerial_px = 2048;
+    map::SatelliteProvider satellite = map::SatelliteProvider::EsriWorldImagery;
+    bool aerial_crossings = true;        // the crossings' corners as the photo shows them
+    map::ElevationProvider elevation = map::ElevationProvider::Terrarium;
+    int headway_min = 15;                // a bus every n minutes
+    int first_hour = 5, last_hour = 23;
+    std::string bus = "Vehicles\\MAN_NL_NG\\MAN_GN92_main.bus"; // Grundorf's
+    std::filesystem::path cache_dir;     // downloads ("" = <OMSI>\.feditor\osm)
+};
+
+struct Snapshot {
+    bool running = false, done = false, failed = false, cancelled = false;
+    bool openable = false;               // the first tile (with its streets and houses) is on disk
+    std::string stage;                   // what it is doing (already translated)
+    std::string error;
+    std::vector<std::string> notes;
+    int tiles_done = 0, tiles_total = 0;
+    int streets = 0, crossings = 0, houses = 0, trees = 0, stops = 0, lines = 0;
+    float route_km = 0.f;
+    std::filesystem::path global_cfg;
+};
+
+struct ReadyTile {
+    std::int32_t grid_x = 0, grid_y = 0;
+    std::string file;
+};
+
+// "39", "Buenos Aires" -> its directions. A pasted OpenStreetMap relation link / number works too (line empty or
+// not). Blocking: call it from a worker.
+[[nodiscard]] std::vector<LineVariant> search_lines(const std::string& city, const std::string& line, std::string& err);
+// The lines of a GTFS .zip whose short name matches (empty: all, at most 400).
+[[nodiscard]] std::vector<LineVariant> search_gtfs(const std::filesystem::path& zip, const std::string& line,
+                                                   std::string& err);
+
+// The timetables transport agencies publish themselves (GTFS, the same files they hand to Google Maps), listed by the
+// Mobility Database: the ones that cover a city.
+struct Feed {
+    std::string id, provider, place; // "Colectivos Buenos Aires", "Buenos Aires, AR"
+    std::string url, license;
+    bool old = false;                // no longer updated by the agency
+    double area = 0;                 // square degrees covered: the smaller, the more local
+};
+[[nodiscard]] std::vector<Feed> find_feeds(const std::string& city, const std::filesystem::path& cache, std::string& err);
+// Downloads it to the cache (once). progress: bytes so far; stop: ends it. "" + err when it failed.
+[[nodiscard]] std::filesystem::path download_feed(const Feed& f, const std::filesystem::path& cache, std::string& err,
+                                                  std::atomic<std::uint64_t>& progress, const std::atomic<bool>& stop);
+
+class Job {
+public:
+    ~Job();
+    bool start(const Options& opt);
+    void cancel() { cancel_ = true; }
+    [[nodiscard]] bool running() const { return running_; }
+    [[nodiscard]] Snapshot snapshot() const;
+    // Tiles written since the last call (the open editor adds them to its session).
+    [[nodiscard]] std::vector<ReadyTile> take_ready();
+    [[nodiscard]] const Options& options() const { return opt_; }
+
+    // (used by the generator itself)
+    void set(const std::string& stage);
+    void note(const std::string& n);
+    [[nodiscard]] bool cancelled() const { return cancel_; }
+    template <class F> void edit(F&& f) {
+        std::lock_guard<std::mutex> lk(mu_);
+        f(snap_);
+    }
+    void push_ready(const ReadyTile& t) {
+        std::lock_guard<std::mutex> lk(mu_);
+        ready_.push_back(t);
+    }
+
+private:
+    Options opt_;
+    std::thread th_;
+    std::atomic<bool> running_{false}, cancel_{false};
+    mutable std::mutex mu_;
+    Snapshot snap_;
+    std::vector<ReadyTile> ready_;
+};
+
+// The one job of the program (the window and the editor's loop share it).
+Job& global_job();
+// Runs the whole generation on the calling thread (Job::start's worker; the console test).
+// The bus the timetable's depot uses (ailists.cfg, first vehicle of [aigroup_depot_typgroup_2]).
+[[nodiscard]] bool set_depot_bus(const std::filesystem::path& ailists_cfg, const std::string& bus);
+
+void run_generation(const Options& opt, Job& job);
+
+} // namespace omsi::routegen

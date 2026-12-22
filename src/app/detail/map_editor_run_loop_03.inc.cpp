@@ -99,7 +99,10 @@
                 panel.set_status(omsi::ui::i18n::tr_lit("Modo solo visualización — A (autofill) bloqueado"));
                 editor_log::event("VIEW_ONLY_BLOCK", "A autofill");
             } else if (a_now && !a_was && edit_mode == EditMode::Mesh) {
-                if (!ImGui::GetIO().WantTextInput) mesh_toggle_select_all();
+                if (!ImGui::GetIO().WantTextInput) {
+                    if ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) shape_menu_req = !mesh_xform.active; // Shift+A: add a shape
+                    else mesh_toggle_select_all();
+                }
             } else if (a_now && !a_was && sco_path_edit.active && edit_mode == EditMode::None) {
                 const double now = glfwGetTime();
                 if (now - last_a_time < 0.45 || sco_path_edit.req_aa_toggle) {
@@ -3404,8 +3407,7 @@
             else lmb_was_paint = true;
             // Terrain vertex edit: click/drag a vertex handle to raise/lower it precisely.
             if (ev.tool == ui::EditorTool::Terrain && edit_mode == EditMode::None && !view_only &&
-                panel.imgui_state().terrain_vertex_edit && !panel.imgui_state().terrain_lasso &&
-                panel.imgui_state().terrain_active_sub == 0) {
+                panel.imgui_state().terrain_vertex_edit && panel.imgui_state().terrain_active_sub == 0) {
                 static bool vwas = false;
                 terrain_vertex.hover_field = -1;
                 if (const auto vhit = camera.hit_ground_xy(mx, my, fw, fh)) {
@@ -3464,7 +3466,8 @@
                             if (lx >= 0.f && ly >= 0.f && lx <= tf.size_m && ly <= tf.size_m) { vf = static_cast<int>(fi); break; }
                         }
                     }
-                    if (vf >= 0) {
+                    if (vf >= 0) early_draws.push_back([&, vf, fw, fh] {
+                        if (vf >= static_cast<int>(terrain_fields.size())) return;
                         const auto& tf = terrain_fields[static_cast<std::size_t>(vf)];
                         const auto& hs = tf.heights.size() == static_cast<std::size_t>(61 * 61) ? tf.heights : tf.heights_base;
                         if (hs.size() == static_cast<std::size_t>(61 * 61)) {
@@ -3507,7 +3510,7 @@
                             if (terrain_vertex.hover_field == vf) mark(terrain_vertex.hover_ix, terrain_vertex.hover_iy, IM_COL32(255, 235, 60, 255), 6.f);
                             if (terrain_vertex.dragging && terrain_vertex.field == vf) mark(terrain_vertex.ix, terrain_vertex.iy, IM_COL32(255, 70, 50, 255), 7.f);
                         }
-                    }
+                    });
                 }
                 vwas = lmb;
             }
@@ -3515,7 +3518,10 @@
             if (ev.tool == ui::EditorTool::Terrain && edit_mode == EditMode::None && !view_only &&
                 panel.imgui_state().terrain_lasso && panel.imgui_state().terrain_active_sub == 2) {
                 static bool lasso_was = false;
+                camera.ground_z = camera.target_z;
                 const auto hit = camera.hit_ground_xy(mx, my, fw, fh);
+                if (hit && !terrain_lasso_drawing && !over_ui)
+                    draw_ground_ring(hit->x, hit->y, 0.6f, false, IM_COL32(120, 220, 255, 240), IM_COL32(120, 220, 255, 90));
                 if (lmb && !lasso_was) {
                     terrain_lasso_pts.clear();
                     terrain_lasso_drawing = true;
@@ -3578,7 +3584,7 @@
                 static bool s_fit_lmb_was = false;
                 auto& tst = panel.imgui_state();
                 const bool terr_tool = !over_ui && ev.tool == ui::EditorTool::Terrain && edit_mode == EditMode::None &&
-                                       !view_only && !tst.terrain_lasso && !tst.terrain_vertex_edit &&
+                                       !view_only && !tst.terrain_vertex_edit &&
                                        tst.terrain_active_sub == 0;
                 const bool fit_mode = terr_tool && tst.terrain_brush.mode == ui::TerrainBrushModeUi::FitMesh &&
                                       !tst.terrain_pick_height;
@@ -3757,13 +3763,14 @@
                         if (world_to_screen(ph->x, ph->y, gz, 0.f, 0.f, fw, fh, wvp_fit, sx, sy)) {
                             const ImGuiIO& eio = ImGui::GetIO();
                             const float kx = fw > 1.f ? eio.DisplaySize.x / fw : 1.f, ky = fh > 1.f ? eio.DisplaySize.y / fh : 1.f;
-                            if (ImDrawList* fg = ImGui::GetForegroundDrawList()) {
+                            early_draws.push_back([sx, sy, kx, ky, gz] {
+                                ImDrawList* fg = ImGui::GetForegroundDrawList();
                                 fg->AddCircleFilled(ImVec2(sx * kx, sy * ky), 6.f, IM_COL32(240, 40, 30, 255));
                                 fg->AddCircle(ImVec2(sx * kx, sy * ky), 7.5f, IM_COL32(0, 0, 0, 200), 16, 1.5f);
                                 char hb[32];
                                 std::snprintf(hb, sizeof(hb), "%.2f m", gz);
                                 fg->AddText(ImVec2(sx * kx + 12.f, sy * ky - 8.f), IM_COL32(255, 255, 255, 240), hb);
-                            }
+                            });
                         }
                         if (click) {
                             tst.terrain_brush.set_height = gz;
@@ -3774,41 +3781,44 @@
                     }
                 }
             }
+            // (the lasso belongs to the Layers tab, the vertices and the eyedropper to the Terrain tab: left switched on
+            //  in one tab they used to turn the brush and its ring off in the other)
+            const bool terr_brush_on = [&] {
+                const auto& ts = panel.imgui_state();
+                if (ts.spray_enabled) return false; // (the spray has the mouse: one ring, its own)
+                const bool layer_mode = ts.terrain_brush.mode == ui::TerrainBrushModeUi::PaintLayer ||
+                                        ts.terrain_brush.mode == ui::TerrainBrushModeUi::RubberLayer;
+                if (ts.terrain_active_sub == 2) return layer_mode && !ts.terrain_lasso;
+                return ts.terrain_active_sub == 0 && !layer_mode && !ts.terrain_vertex_edit && !ts.terrain_pick_height &&
+                       ts.terrain_brush.mode != ui::TerrainBrushModeUi::FitMesh;
+            }();
             // Brush cursor: ring draped on the terrain with the brush radius.
             if (!over_ui && ev.tool == ui::EditorTool::Terrain && edit_mode == EditMode::None && !view_only &&
-                panel.imgui_state().terrain_brush.mode != ui::TerrainBrushModeUi::FitMesh &&
-                !panel.imgui_state().terrain_pick_height &&
-                !panel.imgui_state().terrain_lasso && !panel.imgui_state().terrain_vertex_edit &&
-                panel.imgui_state().terrain_active_sub == ((panel.imgui_state().terrain_brush.mode == ui::TerrainBrushModeUi::PaintLayer || panel.imgui_state().terrain_brush.mode == ui::TerrainBrushModeUi::RubberLayer) ? 2 : 0)) {
+                terr_brush_on) {
                 ui::TerrainBrushUi ring_brush{};
                 if (panel.terrain_paint_brush(ring_brush)) {
                     camera.ground_z = camera.target_z;
                     if (const auto rh = camera.hit_ground_xy(mx, my, fw, fh))
-                        draw_ground_ring(rh->x, rh->y, ring_brush.brush_size_m, false, IM_COL32(255, 235, 120, 230),
+                        draw_ground_ring(rh->x, rh->y, ring_brush.brush_size_m, ring_brush.square, IM_COL32(255, 235, 120, 230),
                                          IM_COL32(255, 235, 120, 24));
                 }
             }
             // Terrain brush (heights + OMSI ground-layer paint/rubber -> texture/map/*.map.N.dds).
             // Only the brush of the sub-section that is open acts: heights in Terreno, layer paint in Capas.
             if (lmb && ev.tool == ui::EditorTool::Terrain && edit_mode == EditMode::None && !view_only &&
-                panel.imgui_state().terrain_brush.mode != ui::TerrainBrushModeUi::FitMesh && // (click on an entity above)
-                !panel.imgui_state().terrain_pick_height &&
-                !panel.imgui_state().terrain_lasso && !panel.imgui_state().terrain_vertex_edit &&
-                panel.imgui_state().terrain_active_sub == ((panel.imgui_state().terrain_brush.mode == ui::TerrainBrushModeUi::PaintLayer || panel.imgui_state().terrain_brush.mode == ui::TerrainBrushModeUi::RubberLayer) ? 2 : 0)) {
+                terr_brush_on) {
                 ui::TerrainBrushUi brush{};
                 if (panel.terrain_paint_brush(brush)) {
                     camera.ground_z = camera.target_z;
                     if (const auto hit = camera.hit_ground_xy(mx, my, fw, fh)) {
-                        TerrainHeightField* field = nullptr;
-                        for (auto& tf : terrain_fields) {
-                            const float lx = hit->x - tf.rel_x;
-                            const float ly = hit->y - tf.rel_y;
-                            if (lx >= 0.f && ly >= 0.f && lx <= tf.size_m && ly <= tf.size_m) {
-                                field = &tf;
-                                break;
-                            }
-                        }
-                        if (field && (!field->heights.empty() || !field->heights_base.empty())) {
+                        // every tile the brush reaches: at a border only the one under the mouse changed, a step
+                        const float reach_b = (std::max)(1.f, brush.brush_size_m);
+                        for (auto& tf_b : terrain_fields) {
+                            TerrainHeightField* field = &tf_b;
+                            const float bx = hit->x - tf_b.rel_x, by = hit->y - tf_b.rel_y;
+                            if (bx < -reach_b || by < -reach_b || bx > tf_b.size_m + reach_b || by > tf_b.size_m + reach_b)
+                                continue;
+                            if (field->heights.empty() && field->heights_base.empty()) continue;
                             const float lx = hit->x - field->rel_x;
                             const float ly = hit->y - field->rel_y;
                             auto map_path = find_tile_path(field->grid_x, field->grid_y);
@@ -3823,7 +3833,8 @@
                                             omsi::ui::i18n::tr_lit("Pintar capa: elegi capa >=1 (capa 0 = pasto base OMSI)"));
                                     } else if (editor::paint_omsi_ground_layer_mask(
                                                    map_path, layer, field->size_m, lx, ly, brush.brush_size_m,
-                                                   brush.mode == ui::TerrainBrushModeUi::RubberLayer)) {
+                                                   brush.mode == ui::TerrainBrushModeUi::RubberLayer,
+                                                   editor::kGroundMaskDefaultPx, 0.5f, 1.f, brush.square)) {
                                         const auto paint = editor::bake_ground_layer_paint_bmp(
                                             map_path, cfg.global.ground_textures, cfg.omsi_root, field->size_m,
                                             512);
@@ -3927,7 +3938,7 @@
                                 const float amount = (std::max)(0.01f, brush.speed) * dt_s;
                                 if (editor::paint_terrain_brush(heights, field->size_m, lx, ly,
                                                                 brush.brush_size_m, mode, amount,
-                                                                brush.set_height)) {
+                                                                brush.set_height, brush.square)) {
                                     field->heights_base = heights;
                                     restamp_terrain_field(*field);
                                     {

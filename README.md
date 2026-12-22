@@ -25,11 +25,28 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.22](#new-in-122) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.23](#new-in-123) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.23
+
+### A map from a bus line
+
+**Maps → Map from a bus line.** Pick a city and a line, and Feditor builds the map in the background: roads with their
+lanes, crossings, bridges, motorways, traffic lights, houses, trees, stops, routes and timetables. You can start editing
+once the first tile is ready.
+
+![An avenue of the generated map passing under a motorway](docs/assets/screens/busline.jpg)
+
+- **Where the routes come from**: OpenStreetMap, a GTFS file of yours, or the worldwide catalogue of transport companies
+  (GTFS, the format companies hand to Google Maps).
+- **Modelling in Make mesh .o3d**: ready-made shapes (cube, plane, circle, sphere and more), snapping, a satellite photo
+  underneath, a texture browser and an eyedropper.
+- **Materials**: normal map, height, occlusion, roughness, metal and ORM made from the textures of a .sco or .sli.
+- **Brushes**: the circle, square and lasso show on the ground.
 
 ## New in 1.22
 

@@ -1,0 +1,76 @@
+#pragma once
+// Generated textures, street splines and houses of the route map generator (route_map_gen.hpp).
+#include <cstdint>
+#include <filesystem>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "omsi/o3d_writer.hpp"
+#include "omsi/spline_types.hpp"
+#include "routegen/graph.hpp"
+
+namespace omsi::routegen {
+
+struct Rgb {
+    float r = 0, g = 0, b = 0; // 0..255
+};
+struct Image {
+    int w = 0, h = 0;
+    std::vector<std::uint8_t> bgr;
+    [[nodiscard]] bool ok() const { return w > 0; }
+    [[nodiscard]] Rgb at(int x, int y) const {
+        x = x < 0 ? 0 : x >= w ? w - 1 : x;
+        y = y < 0 ? 0 : y >= h ? h - 1 : y;
+        const auto* p = &bgr[(static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x)) * 3];
+        return {static_cast<float>(p[2]), static_cast<float>(p[1]), static_cast<float>(p[0])};
+    }
+};
+[[nodiscard]] Image load_image(const std::filesystem::path& p);
+[[nodiscard]] Image half_image(Image im, int most = 1024); // half as wide and high, until no wider than that
+
+struct Palette {
+    Rgb asphalt{92, 92, 94};
+    Rgb sidewalk{168, 164, 156};
+    bool yellow_centre = false; // the double line between the two ways
+};
+
+struct SliLane {
+    int typ = 0; // 0 car, 1 people
+    double x = 0, w = 3;
+    int dir = 0; // 0 along, 1 against, 2 both
+};
+// The [path]s of a class, in the .sli's order.
+[[nodiscard]] std::vector<SliLane> lanes_of(const RoadClass& c, bool left_hand);
+// What Piece::kind adds to the .sli's name.
+[[nodiscard]] std::string kind_suffix(int kind);
+// <dir>\<stem><suffix>.sli of every kind, and their texture (texture\<stem>.bmp). False when one could not be written.
+bool write_road(const std::filesystem::path& dir, const RoadClass& c, const std::set<int>& kinds, const Palette& pal, bool left_hand);
+// <dir>\pilar.sco: a round column, its top at the object's height
+bool write_pillar_sco(const std::filesystem::path& dir);
+// The textures every street shares: f4_asfalto.bmp, f4_vereda.bmp, f4_cordon.bmp, f4_hormigon.bmp
+bool write_road_base(const std::filesystem::path& dir, const Palette& pal);
+
+constexpr int kFacades = 8;
+constexpr int kRoofs = 16;
+bool write_house_textures(const std::filesystem::path& texture_dir);
+[[nodiscard]] int nearest_roof(Rgb c); // the roof swatch for a colour seen on the aerial
+
+struct House {
+    std::vector<V2d> poly; // any turn; closed by itself
+    double base = 0;       // ground height under it (relative to the cell's)
+    double height = 3;     // up to the eaves
+    int floors = 1;
+    int facade = 0;
+    int roof = 0;
+    bool gable = false;    // (4 corners only)
+    int plain_mask = 0;    // bit i: wall i without windows
+    unsigned seed = 0;
+};
+// Adds a house to a cell's mesh (z up, the cell's own coordinates). Materials: 0..kFacades-1 facades, then the roofs.
+void add_house(o3d::WritableMesh& m, const House& h);
+void house_materials(o3d::WritableMesh& m);
+// <dir>\<stem>.sco with its model
+bool write_house_sco(const std::filesystem::path& dir, const std::string& stem, o3d::WritableMesh mesh);
+
+} // namespace omsi::routegen

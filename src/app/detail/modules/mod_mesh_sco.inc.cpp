@@ -54,6 +54,7 @@
         bool local = false;
         float basis[3][3] = {{1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f, 1.f}};
         bool sel_was = false;
+        std::string num; // typed amount: metres, degrees or times
         bool snap_hit = false;
         char snap_kind = 'V';
         float snap_tx = 0.f, snap_ty = 0.f, snap_tz = 0.f;
@@ -86,7 +87,9 @@
         int hover_v = -1;
         int hover_e = -1;
         int hover_f = -1;
-        int snap_mode = 0;
+        int snap_mode = 1;      // 0 no, 1 vertex, 2 edge, 3 face, 4 grid
+        bool snap_on = false;   // the magnet (Shift+Tab): snaps without Ctrl, which then turns it off
+        float grid_m = 0.5f;
         int tex_sel = 0;
         std::vector<std::filesystem::path> tex_list;
         // Material slots: every face created while a slot is active goes into it; giving the slot a
@@ -220,7 +223,8 @@
         bool o3d_obj_was_hidden = false;
         std::unordered_map<int, o3d::Material> o3d_mats;
         // Pick texture from .sco/.sli (window with checkboxes).
-        int tex_pick_kind = 0; // 0 off, 1 .sco, 2 .sli
+        int tex_pick_kind = 0; // 0 off, 1 .sco, 2 .sli, 3 eyedropper
+        std::filesystem::path eye_file; // eyedropper: the texture under the mouse
         bool tex_pick_choose = false;
         bool tex_pick_list_open = false;
         std::string tex_pick_src;
@@ -294,12 +298,14 @@
 
     auto mesh_tex_browse = [&]() {
         mesh_edit.tex_browser_open = true;
+        mesh_edit.tex_pick_slot = mesh_edit.active_slot;
         mesh_edit.tex_browser_filter[0] = 0;
         std::error_code ec;
         auto d = cfg.omsi_root / "Sceneryobjects";
         if (!std::filesystem::is_directory(d, ec)) d = cfg.omsi_root;
-        mesh_edit.tex_browser_cwd = d;
-        ui::browser_index_ensure(d);
+        if (mesh_edit.tex_browser_cwd.empty() || !std::filesystem::is_directory(mesh_edit.tex_browser_cwd, ec))
+            mesh_edit.tex_browser_cwd = d;
+        omsi::editor::texture_index_start(cfg.omsi_root);
     };
 
     auto mesh_tex_path = [&]() -> std::filesystem::path {
@@ -2208,6 +2214,11 @@
             return editor::unique_sli_bake_dir(parent, stem);
         };
         std::filesystem::path dir = picked_dir;
+        // saved straight into Sceneryobjects: a folder of its own there (its model\ and texture\ lay loose among the add-ons)
+        if (!dir.empty() && (dir.lexically_normal() == (cfg.omsi_root / "Sceneryobjects").lexically_normal() ||
+                             dir.lexically_normal() == cfg.omsi_root.lexically_normal())) {
+            dir = cfg.omsi_root / "Sceneryobjects" / "Feditor" / omsi::utf8_to_wide(stem);
+        }
         if (dir.empty() && !mesh_edit.session_bake_dir.empty())
             dir = mesh_edit.session_bake_dir;
         else if (dir.empty())
@@ -2264,19 +2275,27 @@
             mat.texture = "white.bmp";
             mesh.materials.push_back(mat);
         }
+        if (std::any_of(mesh.materials.begin(), mesh.materials.end(), [](const auto& m) { return m.texture == "white.bmp"; }) &&
+            !std::filesystem::exists(dir / "texture" / "white.bmp", ec)) {
+            // faces without a texture: a plain white one goes with the object (OMSI has none of that name)
+            std::array<unsigned char, 54 + 48> bmp{};
+            const unsigned char head[] = {'B', 'M', 102, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 1, 0, 24, 0};
+            std::copy(std::begin(head), std::end(head), bmp.begin());
+            std::fill(bmp.begin() + 54, bmp.end(), static_cast<unsigned char>(255));
+            std::ofstream(dir / "texture" / "white.bmp", std::ios::binary).write(reinterpret_cast<const char*>(bmp.data()), static_cast<std::streamsize>(bmp.size()));
+        }
         const int nmat = static_cast<int>(mesh.materials.size());
         float cx = 0.f, cy = 0.f, cz = 0.f;
         int nv = 0;
         for (const auto& v : mesh_edit.verts) {
             cx += v.x;
             cy += v.y;
-            cz += v.z;
+            cz = nv ? (std::min)(cz, v.z) : v.z; // (the origin at its foot: put again it stands on the ground, not half in it)
             ++nv;
         }
         if (nv > 0) {
             cx /= static_cast<float>(nv);
             cy /= static_cast<float>(nv);
-            cz /= static_cast<float>(nv);
         }
         for (const auto& f : mesh_edit.faces) {
             if (f.i0 < 0 || f.i1 < 0 || f.i2 < 0) continue;
@@ -2340,7 +2359,7 @@
             return;
         }
         std::ofstream sco(sco_path);
-        sco << "[friendlyname]\n" << stem << "\n\n[mesh]\nmodel\\" << stem << ".o3d\n";
+        sco << "[friendlyname]\n" << stem << "\n\n[groups]\n1\nFeditor\n\n[mesh]\nmodel\\" << stem << ".o3d\n";
         for (const auto& [tex_ref, mode] : matl_alpha) // the slots' alpha ([matl] texture / index, [matl_alpha])
             sco << "\n[matl]\n" << tex_ref << "\n0\n\n[matl_alpha]\n" << mode << "\n";
         sco << "\n[absheight]\n";
@@ -4714,6 +4733,7 @@
         mesh_xform.mode = mode;
         mesh_xform.axis = -1;
         mesh_xform.scale_mask = 7;
+        mesh_xform.num.clear();
         mesh_xform.original.clear();
         for (int i : mesh_xform.affected)
             mesh_xform.original.push_back(mesh_edit.verts[static_cast<std::size_t>(i)]);
@@ -4779,9 +4799,12 @@
         dz = -dmy * 0.02f;
         const float mouse_delta = (std::fabs(dmy) > std::fabs(dmx)) ? -dmy : dmx;
         (void)mouse_delta;
-        const bool xform_ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-        // snap only while Ctrl is held during the move
-        if (mesh_edit.snap_mode > 0 && xform_ctrl && mesh_xform.mode == 0) mesh_src_sync(mx, my, fw, fh, wvp);
+        const bool typed = !mesh_xform.num.empty() && mesh_xform.num != "-";
+        const float typed_v = typed ? static_cast<float>(std::atof(mesh_xform.num.c_str())) : 0.f;
+        // snap while Ctrl is held during the move, or always with the magnet on (Ctrl turns it off then)
+        const bool xform_ctrl = !typed && ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) != mesh_edit.snap_on;
+        const bool snap_geo = mesh_edit.snap_mode >= 1 && mesh_edit.snap_mode <= 3;
+        if (snap_geo && xform_ctrl && mesh_xform.mode == 0) mesh_src_sync(mx, my, fw, fh, wvp);
         mesh_xform.snap_hit = false;
         if (mesh_xform.mode == 0) {
             if (mesh_xform.local && mesh_xform.axis >= 0) {
@@ -4820,7 +4843,21 @@
             }
             float sdx = 0.f, sdy = 0.f, sdz = 0.f;
             mesh_xform.snap_hit = false;
-            if (mesh_edit.snap_mode > 0 && xform_ctrl && !mesh_xform.affected.empty()) {
+            if (mesh_edit.snap_mode == 4 && xform_ctrl && mesh_edit.grid_m > 1e-4f) {
+                const float g = mesh_edit.grid_m;
+                dx = std::round(dx / g) * g;
+                dy = std::round(dy / g) * g;
+                dz = std::round(dz / g) * g;
+            }
+            if (typed) {
+                // Blender: G X 3 Enter. Without an axis the amount goes along X
+                const int k = mesh_xform.axis < 0 ? 0 : mesh_xform.axis;
+                const bool lc = mesh_xform.local;
+                dx = (lc ? mesh_xform.basis[k][0] : (k == 0 ? 1.f : 0.f)) * typed_v;
+                dy = (lc ? mesh_xform.basis[k][1] : (k == 1 ? 1.f : 0.f)) * typed_v;
+                dz = (lc ? mesh_xform.basis[k][2] : (k == 2 ? 1.f : 0.f)) * typed_v;
+            }
+            if (snap_geo && xform_ctrl && !mesh_xform.affected.empty()) {
                 std::unordered_set<int> aff(mesh_xform.affected.begin(), mesh_xform.affected.end());
                 int cursor_i = 0;
                 float best_cd = 1.e30f;
@@ -5059,9 +5096,10 @@
             while (ang > pi) ang -= 2.f * pi;
             while (ang < -pi) ang += 2.f * pi;
             if (xform_ctrl) {
-                const float q = pi * 0.5f;
+                const float q = pi / 12.f; // 15 degrees
                 ang = std::round(ang / q) * q;
             }
+            if (typed) ang = typed_v * (pi / 180.f);
             mesh_xform.disp_angle = ang * (180.f / pi);
             float kx = 0.f, ky = 0.f, kz = 1.f;
             if (mesh_xform.local && mesh_xform.axis >= 0) {
@@ -5113,6 +5151,7 @@
             float sc = d1 / d0;
             if (xform_ctrl) sc = std::round(sc * 10.f) / 10.f;
             sc = (std::max)(0.01f, sc);
+            if (typed && typed_v != 0.f) sc = typed_v;
             mesh_xform.disp_scale = sc;
             const int sm = mesh_xform.scale_mask;
             for (std::size_t i = 0; i < mesh_xform.affected.size(); ++i) {
@@ -5157,6 +5196,7 @@
             float thick = signed_px * (std::max)(0.0005f, dist * 0.0012f);
             if (thick < 0.f) thick = 0.f;
             if (xform_ctrl) thick = std::round(thick / 0.05f) * 0.05f;
+            if (typed) thick = (std::max)(0.f, typed_v);
             if (thick > 25.f) thick = 25.f;
             mesh_xform.inset_thick = thick;
             mesh_xform.disp_x = thick;
@@ -9186,12 +9226,31 @@
 
     // Pick texture from a map .sco / .sli (Textura / UV → "Pick textura"): same hover (yellow) /
     // select (red) picking as the Objects / Splines tabs, then a window lists its textures.
+    // Kind 3 = eyedropper: the texture of the exact surface under the mouse, no list and no .sco / .sli question.
+    auto mesh_eyedrop = [&](float mx, float my, float fw, float fh) -> std::filesystem::path {
+        const auto ray = camera.make_pick_ray(mx, my, fw, fh);
+        if (!ray) return {};
+        auto p = renderer.pick_surface_texture(ray->origin.x, ray->origin.y, ray->origin.z, ray->dir.x, ray->dir.y, ray->dir.z,
+                                               mesh_edit.preview_chunks.data(), mesh_edit.preview_chunks.size());
+        std::error_code ec;
+        if (!p.empty() && p.is_relative()) p = cfg.omsi_root / p;
+        return std::filesystem::exists(p, ec) ? p : std::filesystem::path{};
+    };
     auto mesh_tex_pick_hover = [&](float mx, float my, float fw, float fh, const float* wvp) {
+        if (mesh_edit.tex_pick_kind == 3) {
+            mesh_edit.tex_pick_hover = -1;
+            static double s_t = -1.0;
+            if (glfwGetTime() - s_t > 0.06) {
+                s_t = glfwGetTime();
+                mesh_edit.eye_file = mesh_eyedrop(mx, my, fw, fh);
+            }
+            return;
+        }
         if (mesh_edit.tex_pick_kind == 1) mesh_edit.tex_pick_hover = pick_object_index(mx, my, fw, fh, wvp);
         else if (mesh_edit.tex_pick_kind == 2) mesh_edit.tex_pick_hover = pick_spline_index(mx, my, fw, fh, wvp);
         else mesh_edit.tex_pick_hover = -1;
     };
-    auto mesh_tex_pick_collect = [&](bool obj, int idx) {
+    auto mesh_collect_textures = [&](bool obj, int idx) {
         std::vector<std::filesystem::path> out;
         std::unordered_set<std::string> seen;
         auto add = [&](const std::filesystem::path& from, const std::string& name) {
@@ -9202,8 +9261,6 @@
         };
         if (obj) {
             const auto& o = edit_objects[static_cast<std::size_t>(idx)];
-            mesh_edit.tex_pick_src = o.sco_path.filename().string();
-            mesh_edit.tex_pick_sel_id = o.id;
             if (const auto* sco = sco::load_sco(o.sco_path)) {
                 if (sco->tree.valid) add(o.sco_path, sco->tree.texture);
                 for (const auto& ref : sco->meshes) {
@@ -9217,17 +9274,50 @@
             }
         } else {
             const auto& s = edit_splines[static_cast<std::size_t>(idx)];
-            mesh_edit.tex_pick_src = s.sli_path.filename().string();
-            mesh_edit.tex_pick_sel_id = s.id;
             if (const auto def = spline::load_sli(s.sli_path))
                 for (const auto& t : def->textures) add(s.sli_path, t);
         }
+        return out;
+    };
+    auto mesh_tex_pick_collect = [&](bool obj, int idx) {
+        const auto i = static_cast<std::size_t>(idx);
+        mesh_edit.tex_pick_src = obj ? edit_objects[i].sco_path.filename().string() : edit_splines[i].sli_path.filename().string();
+        mesh_edit.tex_pick_sel_id = obj ? edit_objects[i].id : edit_splines[i].id;
         mesh_edit.tex_pick_sel_obj = obj;
-        mesh_edit.tex_pick_list = std::move(out);
+        mesh_edit.tex_pick_list = mesh_collect_textures(obj, idx);
         mesh_edit.tex_pick_on.assign(mesh_edit.tex_pick_list.size(), 0);
         mesh_edit.tex_pick_list_open = true;
     };
+    // A texture chosen anywhere (eyedropper, browser): to the chosen faces, else to the active slot.
+    auto mesh_take_texture = [&](const std::filesystem::path& p) {
+        if (!mesh_tex_append_path(p)) return;
+        const int tex = mesh_edit.tex_sel;
+        if (!mesh_edit.sel_faces.empty()) {
+            mesh_edit.active_slot = mesh_slot_for_tex(tex, 0);
+            mesh_slot_assign_sel(mesh_edit.active_slot);
+            return;
+        }
+        const int si = mesh_slot_valid(mesh_edit.tex_pick_slot) ? mesh_edit.tex_pick_slot : mesh_edit.active_slot;
+        if (mesh_slot_valid(si)) {
+            mesh_slot_set_tex(si, tex);
+            auto& sl = mesh_edit.slots[static_cast<std::size_t>(si)];
+            if (sl.name.empty() || sl.name == omsi::ui::i18n::tr_lit("Sin textura") || sl.name.rfind("Slot", 0) == 0)
+                sl.name = p.filename().string();
+        } else {
+            mesh_edit.active_slot = mesh_slot_for_tex(tex, 0);
+        }
+    };
     auto mesh_tex_pick_click = [&](float mx, float my, float fw, float fh, const float* wvp) {
+        if (mesh_edit.tex_pick_kind == 3) {
+            const auto p = mesh_eyedrop(mx, my, fw, fh);
+            if (p.empty()) {
+                panel.set_status(omsi::ui::i18n::tr_lit("Ahí no hay ninguna textura: hacé clic en una pared, un techo o una calle"));
+                return;
+            }
+            mesh_take_texture(p);
+            mesh_edit.tex_pick_kind = 0;
+            return;
+        }
         mesh_tex_pick_hover(mx, my, fw, fh, wvp);
         const int idx = mesh_edit.tex_pick_hover;
         const bool obj = mesh_edit.tex_pick_kind == 1;
@@ -9259,7 +9349,87 @@
         if (mesh_edit.tex_pick_list_open && mesh_edit.tex_pick_sel_id != 0)
             tint_owner(mesh_edit.tex_pick_sel_obj, mesh_edit.tex_pick_sel_id, 1.f, 0.15f, 0.1f, 0.6f);
     };
+    // ---- Relieve (normal map from the textures of a .sco / .sli) ----
+    // Per texture (by name, so every object that uses it changes at once), kept in feditor_relief.txt beside the
+    // editor's settings; also written out as a normal map .png for Blender or another program.
+    std::vector<std::pair<std::string, int>> relief_levels;
+    auto relief_file = [&]() { return options::editor_ui_prefs_path().parent_path() / "feditor_relief.txt"; };
+    auto relief_push = [&]() { renderer.set_relief_textures(relief_levels); };
+    auto relief_save = [&]() {
+        std::ofstream f(relief_file(), std::ios::binary | std::ios::trunc);
+        for (const auto& [n, l] : relief_levels) f << l << ' ' << n << '\n';
+    };
+    {
+        std::ifstream f(relief_file(), std::ios::binary);
+        std::string line;
+        while (std::getline(f, line)) {
+            while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+            if (line.size() < 3 || line[0] < '0' || line[0] > '7' || line[1] != ' ') continue;
+            relief_levels.emplace_back(line.substr(2), line[0] - '0');
+        }
+        if (!relief_levels.empty()) relief_push();
+    }
+    auto draw_relief_window = [&]() {
+        using omsi::ui::i18n::tr_lit;
+        auto& st = panel.imgui_state();
+        static std::string s_key, s_name;
+        static std::vector<std::filesystem::path> s_tex;
+        const bool obj_ok = selected_object >= 0 && static_cast<std::size_t>(selected_object) < edit_objects.size();
+        const bool spl_ok = selected_spline >= 0 && static_cast<std::size_t>(selected_spline) < edit_splines.size();
+        if (st.relief_win_open && (obj_ok || spl_ok)) {
+            const auto& p = obj_ok ? edit_objects[static_cast<std::size_t>(selected_object)].sco_path
+                                   : edit_splines[static_cast<std::size_t>(selected_spline)].sli_path;
+            std::string key = path_utf8(p);
+            if (key != s_key) {
+                s_key = std::move(key);
+                s_tex = mesh_collect_textures(obj_ok, obj_ok ? selected_object : selected_spline);
+                s_name = path_utf8(p.filename());
+            }
+        }
+        auto level_of = [&](const std::string& n) {
+            for (const auto& [k, l] : relief_levels)
+                if (k == n) return l;
+            return static_cast<int>(std::lround(st.gfx.relief * 7.f));
+        };
+        auto set_level = [&](const std::string& n, int l) {
+            for (auto& [k, v] : relief_levels)
+                if (k == n) {
+                    v = l;
+                    return;
+                }
+            relief_levels.emplace_back(n, l);
+        };
+        ui::PbrWindowIn w;
+        w.open = &st.relief_win_open;
+        w.key = s_key;
+        w.name = s_name;
+        w.textures = s_tex;
+        // (asked once: this runs every frame, and both go to the disk / the window list)
+        static const auto s_temp_dir = std::filesystem::temp_directory_path() / "feditor_materiales";
+        static const HWND s_owner = FindWindowW(L"GLFW30", nullptr);
+        w.temp_dir = s_temp_dir;
+        w.owner = s_owner;
+        w.thumb = mesh_tex_thumb;
+        w.relief = [&](const std::filesystem::path& t) { return level_of(gfx::dx12::relief_texture_key(t)); };
+        w.set_relief = [&](const std::filesystem::path& t, int l) {
+            set_level(gfx::dx12::relief_texture_key(t), l);
+            relief_push();
+        };
+        w.relief_commit = relief_save;
+        w.status = [&](const std::string& m) { panel.set_status(m); };
+        ui::draw_pbr_window(w);
+    };
     auto draw_tex_pick_window = [&]() {
+        if (mesh_edit.tex_pick_kind == 3 && !mesh_edit.eye_file.empty() && !ImGui::GetIO().WantCaptureMouse) {
+            if (ImGui::BeginTooltip()) {
+                if (const auto gpu = mesh_tex_thumb(mesh_edit.eye_file)) {
+                    ImGui::Image(static_cast<ImTextureID>(gpu), ImVec2(72.f, 72.f));
+                    ImGui::SameLine();
+                }
+                ImGui::TextUnformatted(path_utf8(mesh_edit.eye_file.filename()).c_str());
+                ImGui::EndTooltip();
+            }
+        }
         if (!mesh_edit.tex_pick_list_open) return;
         ImGui::SetNextWindowSize(ImVec2(360.f, 420.f), ImGuiCond_FirstUseEver);
         bool open = true;
@@ -9808,6 +9978,7 @@
         }
     };
 
+#include "mod_mesh_shapes.inc.cpp"
     auto draw_bottom_left_huds = [&]() {
         int pw = 1, ph = 1;
         glfwGetFramebufferSize(window, &pw, &ph);
@@ -9823,13 +9994,28 @@
                 mesh_xform_tick(mx, my, fw, fh, wvp);
             else if (mesh_edit.tex_pick_kind != 0)
                 mesh_tex_pick_hover(mx, my, fw, fh, wvp);
-            else if (!imgui_overlay.wants_capture_mouse()) {
+            else if (!imgui_overlay.wants_capture_mouse() && !mesh_trace.on) {
                 mesh_update_hover(mx, my, fw, fh, wvp);
                 const bool ctrl_h = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
                 mesh_path_preview_update(mx, my, fw, fh, wvp, ctrl_h && !typing);
                 if (mesh_edit.knife_on) mesh_knife_hover(mx, my, fw, fh, wvp);
             }
             mesh_tex_pick_highlight();
+            draw_mesh_trace(mx, my, fw, fh, wvp);
+            draw_mesh_shape_menu(mx, my, fw, fh);
+            {
+                // what is being typed, next to the mouse
+                const std::string& nb = mesh_trace.on ? mesh_trace.num : mesh_xform.num;
+                if (!nb.empty() && (mesh_trace.on || mesh_xform.active)) {
+                    const char* ax = mesh_trace.on || mesh_xform.axis < 0 ? "" : mesh_xform.axis == 0 ? "X " : mesh_xform.axis == 1 ? "Y " : "Z ";
+                    const char* un = mesh_trace.on || mesh_xform.mode == 0 || mesh_xform.mode == 3 ? " m" : mesh_xform.mode == 1 ? "\xC2\xB0" : " x";
+                    const std::string t = ax + nb + un;
+                    const ImVec2 o = ImGui::GetMainViewport()->Pos, ts = ImGui::CalcTextSize(t.c_str());
+                    auto* fd = ImGui::GetForegroundDrawList();
+                    fd->AddRectFilled(ImVec2(o.x + mx + 16.f, o.y + my + 40.f), ImVec2(o.x + mx + 32.f + ts.x, o.y + my + 50.f + ts.y), IM_COL32(20, 24, 30, 235), 6.f);
+                    fd->AddText(ImVec2(o.x + mx + 24.f, o.y + my + 45.f), IM_COL32(255, 210, 90, 255), t.c_str());
+                }
+            }
             if (mesh_edit.loopcut_on && !typing && !mesh_edit.circle_sel) {
                 if (!imgui_overlay.wants_capture_mouse()) mesh_loopcut_pick(mx, my, fw, fh, wvp);
                 const float wheel = ImGui::GetIO().MouseWheel;
@@ -9860,60 +10046,10 @@
         // Terrain overlays: draped on the terrain (sampled Z per point) and on the BACKGROUND
         // draw list so ImGui panels/menus cover them instead of floating on screen.
         if (panel.current_tool() == ui::EditorTool::Terrain && edit_mode == EditMode::None) {
-            ui::TerrainBrushUi brush{};
-            if (panel.terrain_paint_brush(brush) && brush.brush_size_m > 0.f) {
-                float bmx = 0.f, bmy = 0.f, bfw = fw, bfh = fh;
-                input::cursor_to_framebuffer(window, bmx, bmy, bfw, bfh);
-                if (const auto hit = camera.hit_ground_xy(bmx, bmy, fw, fh)) {
-                    if (ImDrawList* dl = ImGui::GetBackgroundDrawList()) {
-                        constexpr int kSeg = 64;
-                        ImVec2 rim[kSeg];
-                        bool ok = true;
-                        for (int i = 0; i < kSeg; ++i) {
-                            const float a = (2.f * 3.14159265f * static_cast<float>(i)) / kSeg;
-                            const float wx = hit->x + std::cos(a) * brush.brush_size_m;
-                            const float wy = hit->y + std::sin(a) * brush.brush_size_m;
-                            const float wz = sample_terrain_editor_xy(wx, wy) + 0.06f;
-                            float sx = 0.f, sy = 0.f;
-                            if (!world_xy_to_screen(wx, wy, wz, fw, fh, wvp, sx, sy)) {
-                                ok = false;
-                                break;
-                            }
-                            rim[i] = ImVec2(sx, sy);
-                        }
-                        if (ok) {
-                            dl->AddConvexPolyFilled(rim, kSeg, IM_COL32(216, 166, 87, 40));
-                            for (int i = 0; i < kSeg; ++i)
-                                dl->AddLine(rim[i], rim[(i + 1) % kSeg], IM_COL32(230, 185, 110, 210), 1.8f);
-                        }
-                    }
-                }
-            }
-            // Lasso preview (draped over the terrain).
-            if (panel.imgui_state().terrain_lasso && terrain_lasso_pts.size() >= 2) {
-                if (ImDrawList* dl = ImGui::GetBackgroundDrawList()) {
-                    ImVec2 prev{};
-                    bool have = false;
-                    for (const auto& p : terrain_lasso_pts) {
-                        const float wz = sample_terrain_editor_xy(p.first, p.second) + 0.06f;
-                        float sx = 0.f, sy = 0.f;
-                        if (!world_xy_to_screen(p.first, p.second, wz, fw, fh, wvp, sx, sy)) {
-                            have = false;
-                            continue;
-                        }
-                        if (have) dl->AddLine(prev, ImVec2(sx, sy), IM_COL32(120, 220, 255, 220), 2.f);
-                        prev = ImVec2(sx, sy);
-                        have = true;
-                    }
-                    if (have && terrain_lasso_pts.size() >= 3) {
-                        const auto& p0 = terrain_lasso_pts.front();
-                        const float wz = sample_terrain_editor_xy(p0.first, p0.second) + 0.06f;
-                        float sx0 = 0.f, sy0 = 0.f;
-                        if (world_xy_to_screen(p0.first, p0.second, wz, fw, fh, wvp, sx0, sy0))
-                            dl->AddLine(prev, ImVec2(sx0, sy0), IM_COL32(120, 220, 255, 140), 1.5f);
-                    }
-                }
-            }
+            // Lasso preview (draped over the terrain; the brush ring is drawn with the brush itself).
+            if (panel.imgui_state().terrain_lasso && panel.imgui_state().terrain_active_sub == 2 &&
+                terrain_lasso_pts.size() >= 2)
+                draw_ground_poly(terrain_lasso_pts, true, IM_COL32(120, 220, 255, 240), IM_COL32(120, 220, 255, 28));
         }
         // Terrain vertex edit: drape small handles on the heightfield + ▲/▼ arrows on hover.
         if (panel.current_tool() == ui::EditorTool::Terrain && edit_mode == EditMode::None &&
@@ -9990,6 +10126,7 @@
             }
             ImGui::End();
         }
+        draw_relief_window();
         if (edit_mode == EditMode::Mesh) draw_tex_pick_window();
         const ImGuiViewport* vp = ImGui::GetMainViewport();
         float y_off = 12.f;
@@ -10002,8 +10139,10 @@
             // Only touches module state (captured from run_map_editor_app), so the side panel's
             // "Mesh .o3d" tab can call it from its own place in the frame.
             auto mesh_body = [&]() {
-                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.f);
-                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.f, 4.f));
+                using omsi::ui::i18n::tr_lit;
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.f);
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.f, 6.f));
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.f, 6.f));
                 // ---- layout helpers: n equal-width buttons per row, tooltip with the shortcut ----
                 const float sp_x = ImGui::GetStyle().ItemSpacing.x;
                 auto bw = [&](int n) {
@@ -10014,168 +10153,43 @@
                     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", t);
                 };
                 // toggle button: lit when active
-                auto toggle_btn = [&](const char* label, bool active, float w) {
+                auto toggle_btn = [&](const char* label, bool active, float w, float h = 0.f) {
                     if (active) {
                         ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
                         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
                     }
-                    const bool hit = ImGui::Button(label, ImVec2(w, 0.f));
+                    const bool hit = ImGui::Button(label, ImVec2(w, h));
                     if (active) ImGui::PopStyleColor(2);
                     return hit;
                 };
-                {
-                    const float w3 = bw(3);
-                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Salir mesh"), ImVec2(w3, 0.f))) try_exit_mesh();
-                    tip(omsi::ui::i18n::tr_lit("Esc: salir del modo mesh"));
-                    ImGui::SameLine();
-                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Undo"), ImVec2(w3, 0.f))) {
-                        if (mesh_xform.active) mesh_xform_cancel();
-                        else mesh_undo_face();
+                // a tool: its name, its key at the right in grey, what it does in the tooltip
+                auto tool_btn = [&](const char* label, const char* key, const char* what, float w, bool on = false,
+                                    bool enabled = true) {
+                    if (!enabled) ImGui::BeginDisabled();
+                    ImGui::PushID(label);
+                    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.f, 0.5f));
+                    const bool hit = toggle_btn(label, on, w, 30.f);
+                    ImGui::PopStyleVar();
+                    if (key && key[0]) {
+                        const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+                        const ImVec2 ks = ImGui::CalcTextSize(key);
+                        if (ImGui::CalcTextSize(label).x + ks.x + 26.f < b.x - a.x)
+                            ImGui::GetWindowDrawList()->AddText(ImVec2(b.x - ks.x - 8.f, (a.y + b.y - ks.y) * 0.5f),
+                                                                ImGui::GetColorU32(ImGuiCol_TextDisabled), key);
                     }
-                    tip("Ctrl+Z");
-                    ImGui::SameLine();
-                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Redo"), ImVec2(w3, 0.f))) mesh_redo_face();
-                    tip("Ctrl+Shift+Z / Ctrl+Y");
-                }
-                ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Modo"));
-                {
-                    const float w3 = bw(3);
-                    if (toggle_btn("Vertices  1", mesh_edit.pick == MeshEdit::Pick::Verts, w3)) {
-                        mesh_edit.pick = MeshEdit::Pick::Verts;
-                        mesh_hover_clear();
+                    if (what && what[0] && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                        if (key && key[0]) ImGui::SetTooltip("%s\n[%s]", what, key);
+                        else ImGui::SetTooltip("%s", what);
                     }
-                    tip(omsi::ui::i18n::tr_lit("1 / V: seleccionar vertices"));
-                    ImGui::SameLine();
-                    if (toggle_btn("Edges  2", mesh_edit.pick == MeshEdit::Pick::Edges, w3)) {
-                        mesh_edit.pick = MeshEdit::Pick::Edges;
-                        mesh_hover_clear();
-                    }
-                    tip(omsi::ui::i18n::tr_lit("2: seleccionar edges"));
-                    ImGui::SameLine();
-                    if (toggle_btn("Caras  3", mesh_edit.pick == MeshEdit::Pick::Faces, w3)) {
-                        mesh_edit.pick = MeshEdit::Pick::Faces;
-                        mesh_hover_clear();
-                    }
-                    tip(omsi::ui::i18n::tr_lit("3 / F: seleccionar caras"));
-                }
-                ImGui::TextDisabled("V:%d  E:%d  F:%d   sel %d/%d/%d", static_cast<int>(mesh_edit.verts.size()),
-                                    static_cast<int>(mesh_edit.edges.size()),
-                                    static_cast<int>(mesh_edit.faces.size()),
-                                    static_cast<int>(mesh_edit.sel_verts.size()),
-                                    static_cast<int>(mesh_edit.sel_edges.size()),
-                                    static_cast<int>(mesh_edit.sel_faces.size()));
-                {
-                    // Viewport shading / snap as dropdowns
-                    const float w2 = bw(2);
-                    const char* kShade[] = {"Solid", "Wireframe", omsi::ui::i18n::tr_lit("Render (texturas)")};
-                    ImGui::SetNextItemWidth(w2);
-                    int shade = mesh_edit.shading;
-                    if (ImGui::Combo("##mesh_shading", &shade, kShade, IM_ARRAYSIZE(kShade)) && shade != mesh_edit.shading) {
-                        mesh_edit.shading = shade;
-                        mesh_refresh_preview();
-                    }
-                    tip(omsi::ui::i18n::tr_lit("Vista: Z cambia Render > Solid > Wireframe, Shift+Z alterna wireframe"));
-                    ImGui::SameLine();
-                    static const char* kSnap[] = {"Snap: off", "Snap: vertice", "Snap: edge", "Snap: cara"};
-                    ImGui::SetNextItemWidth(w2);
-                    int snap = (std::clamp)(mesh_edit.snap_mode, 0, 3);
-                    if (ImGui::Combo("##mesh_snap", &snap, kSnap, IM_ARRAYSIZE(kSnap))) mesh_edit.snap_mode = snap;
-                    tip(omsi::ui::i18n::tr_lit("Snap: mientras movés (G) mantené Ctrl para pegar al vertice, edge o cara mas cercano"));
-                }
-                ImGui::SetNextItemWidth(bw(2));
-                ImGui::DragFloat(omsi::ui::i18n::tr_lit("Weld"), &mesh_edit.weld_m, 0.001f, 0.001f, 0.5f, "%.3f m");
-                tip(omsi::ui::i18n::tr_lit("Distancia a la que dos vertices se consideran el mismo"));
-
-                ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Selección"));
-                const bool can_desel = !mesh_edit.sel_verts.empty() || !mesh_edit.sel_edges.empty() ||
-                                       !mesh_edit.sel_faces.empty() || !mesh_edit.sel_uv.empty();
-                if (!can_desel) ImGui::BeginDisabled();
-                const float ws4 = bw(4);
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Desel"), ImVec2(ws4, 0.f))) {
-                    mesh_deselect_all();
-                    panel.set_status(omsi::ui::i18n::tr_lit("Deseleccionado"));
-                }
-                tip(omsi::ui::i18n::tr_lit("A: seleccionar todo / nada"));
-                if (!can_desel) ImGui::EndDisabled();
-                ImGui::SameLine();
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Más"), ImVec2(ws4, 0.f))) mesh_select_more();
-                tip(omsi::ui::i18n::tr_lit("Ctrl + +: agrandar seleccion"));
-                ImGui::SameLine();
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Menos"), ImVec2(ws4, 0.f))) mesh_select_less();
-                tip(omsi::ui::i18n::tr_lit("Ctrl + -: achicar seleccion"));
-                ImGui::SameLine();
-                if (toggle_btn(omsi::ui::i18n::tr_lit("Círculo"), mesh_edit.circle_sel, ws4)) {
-                    mesh_edit.circle_sel = !mesh_edit.circle_sel;
-                    mesh_edit.circle_stroke_cap = false;
-                    panel.set_status(mesh_edit.circle_sel ? omsi::ui::i18n::tr_lit("Circulo: LMB pinta, rueda radio, C sale")
-                                                          : omsi::ui::i18n::tr_lit("Circulo OFF"));
-                }
-                tip(omsi::ui::i18n::tr_lit("C: seleccion con circulo (rueda = radio)"));
-                ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("Ctrl+clic: camino mas corto  |  Shift+clic: sumar  |  L: enlazado"));
-
-                ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Cortar"));
-                if (toggle_btn(omsi::ui::i18n::tr_lit("Loop cut"), mesh_edit.loopcut_on, bw(2))) {
-                    mesh_knife_cancel();
-                    mesh_edit.loopcut_on = !mesh_edit.loopcut_on;
-                    panel.set_status(mesh_edit.loopcut_on ? omsi::ui::i18n::tr_lit("Loop cut: rueda cortes, LMB aplica") : omsi::ui::i18n::tr_lit("Loop cut OFF"));
-                }
-                tip(omsi::ui::i18n::tr_lit("Ctrl+R: loop cut (rueda = cantidad de cortes)"));
-                ImGui::SameLine();
-                ImGui::SetNextItemWidth((std::max)(60.f, ImGui::GetContentRegionAvail().x - 60.f));
-                ImGui::PushButtonRepeat(true);
-                if (ImGui::InputInt(omsi::ui::i18n::tr_lit("Cortes"), &mesh_edit.cut_n, 1, 1)) {
-                    if (mesh_edit.cut_n < 1) mesh_edit.cut_n = 1;
-                    if (mesh_edit.cut_n > 16) mesh_edit.cut_n = 16;
-                }
-                ImGui::PopButtonRepeat();
-                if (toggle_btn(omsi::ui::i18n::tr_lit("Knife"), mesh_edit.knife_on, bw(2))) {
-                    mesh_loopcut_cancel();
-                    mesh_edit.knife_on = !mesh_edit.knife_on;
-                    if (!mesh_edit.knife_on) mesh_knife_cancel();
-                    else {
-                        mesh_edit.knife_axis = -1;
-                        mesh_edit.knife_pts.clear();
-                    }
-                    panel.set_status(mesh_edit.knife_on ? omsi::ui::i18n::tr_lit("Knife: click, X/Y/Z, Enter") : omsi::ui::i18n::tr_lit("Knife OFF"));
-                }
-                tip(omsi::ui::i18n::tr_lit("K: cuchillo (clic puntos, X/Y/Z bloquea eje, Enter corta)"));
-                ImGui::SameLine();
-                if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("eje View"))) mesh_edit.knife_axis = -1;
-                ImGui::SameLine();
-                if (ImGui::SmallButton("X")) mesh_edit.knife_axis = 0;
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Y")) mesh_edit.knife_axis = 1;
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Z")) mesh_edit.knife_axis = 2;
-                if (mesh_edit.knife_on && mesh_edit.knife_pts.size() >= 2) {
-                    ImGui::SameLine();
-                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Aplicar knife"))) mesh_knife_confirm();
-                }
-
-                ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Geometría"));
-                const char* sub_lab = mesh_edit.pick == MeshEdit::Pick::Edges ? omsi::ui::i18n::tr_lit("Subdividir edges") : omsi::ui::i18n::tr_lit("Subdividir faces");
-                if (ImGui::Button(sub_lab)) mesh_subdivide_sel();
-                ImGui::SameLine();
-                ImGui::SetNextItemWidth(72.f);
-                ImGui::PushButtonRepeat(true);
-                if (ImGui::InputInt(omsi::ui::i18n::tr_lit("Pasos"), &mesh_edit.subdiv_n, 1, 1)) {
-                    if (mesh_edit.subdiv_n < 1) mesh_edit.subdiv_n = 1;
-                    if (mesh_edit.subdiv_n > 8) mesh_edit.subdiv_n = 8;
-                }
-                ImGui::PopButtonRepeat();
-                const float wg4 = bw(4);
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Extrude"), ImVec2(wg4, 0.f))) mesh_extrude_region();
-                tip("E: extruir");
-                ImGui::SameLine();
-                const bool has_faces = !mesh_edit.sel_faces.empty();
-                if (!has_faces) ImGui::BeginDisabled();
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Inset"), ImVec2(wg4, 0.f)) && !mesh_xform.active) mesh_inset();
-                tip(omsi::ui::i18n::tr_lit("I: inset (caras)"));
-                if (!has_faces) ImGui::EndDisabled();
-                ImGui::SameLine();
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Separar"), ImVec2(wg4, 0.f))) mesh_split_sel();
-                tip(omsi::ui::i18n::tr_lit("Y: separar la seleccion"));
-                ImGui::SameLine();
+                    ImGui::PopID();
+                    if (!enabled) ImGui::EndDisabled();
+                    return hit && enabled;
+                };
+                const int n_sv = static_cast<int>(mesh_edit.sel_verts.size());
+                const int n_se = static_cast<int>(mesh_edit.sel_edges.size());
+                const int n_sf = static_cast<int>(mesh_edit.sel_faces.size());
+                const bool has_faces = n_sf > 0;
+                const bool has_sel = n_sv > 0 || n_se > 0 || n_sf > 0 || !mesh_edit.src_sel.empty();
                 // the selection may still be on the source (a spline / object not in the mesh yet): it counts too,
                 // mesh_bake_face() brings it into the mesh first
                 std::size_t src_v = 0, src_e = 0;
@@ -10184,322 +10198,549 @@
                     else if (it.kind == 1) ++src_e;
                 }
                 const bool can_face = mesh_edit.sel_verts.size() + src_v >= 3 || mesh_edit.sel_edges.size() + src_e >= 2;
-                if (!can_face) ImGui::BeginDisabled();
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Hacer cara"), ImVec2(wg4, 0.f))) mesh_bake_face();
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip(omsi::ui::i18n::tr_lit("F: hace la cara con lo seleccionado (n-gon triangulado)"));
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Fill (Alt+F)"), ImVec2(wg4, 0.f))) mesh_fill_alt();
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Alt+F: rellena los loops cerrados de aristas (un loop dentro de otro = hueco).\n"
-                                      "Con caras seleccionadas: Beautify (recalcula sus diagonales)."));
-                tip(omsi::ui::i18n::tr_lit("Crea una cara con los vertices / edges seleccionados"));
-                if (!can_face) ImGui::EndDisabled();
 
-                ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Caras"));
-                const float wf3 = bw(3);
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Borrar sel"), ImVec2(wf3, 0.f))) mesh_delete_sel();
-                tip(omsi::ui::i18n::tr_lit("Supr: borrar la seleccion"));
-                ImGui::SameLine();
-                if (!has_faces) ImGui::BeginDisabled();
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Flip normal"), ImVec2(wf3, 0.f)))
-                    mesh_flip_faces();
-                tip(omsi::ui::i18n::tr_lit("Invertir la normal de las caras seleccionadas"));
-                if (!has_faces) ImGui::EndDisabled();
-                ImGui::SameLine();
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Recalc normales"), ImVec2(wf3, 0.f))) mesh_recalc_n();
-                tip(omsi::ui::i18n::tr_lit("Shift+N: normales hacia afuera"));
-
-                // Materials as in Blender: the slot list (texture thumbnail, name, faces), + / - on its side,
-                // Asignar / Seleccionar / Deseleccionar under it, and the chosen slot's material below. Every face
-                // is in exactly one slot (mesh_slots_normalize) and takes the slot's texture.
-                ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Materiales"));
+                // ---- always in sight: undo, save, leave ----
                 {
-                    mesh_slots_normalize();
-                    // a texture picked with "Buscar..." of a slot goes to that slot
-                    if (mesh_edit.tex_browse_slot >= 0 && !mesh_edit.tex_browser_open) {
-                        if (mesh_edit.tex_sel != mesh_edit.tex_browse_sel0 && mesh_slot_valid(mesh_edit.tex_browse_slot))
-                            mesh_slot_set_tex(mesh_edit.tex_browse_slot, mesh_edit.tex_sel);
-                        mesh_edit.tex_browse_slot = -1;
+                    const float w4 = bw(4);
+                    if (ImGui::Button(tr_lit("Undo"), ImVec2(w4, 0.f))) {
+                        if (mesh_xform.active) mesh_xform_cancel();
+                        else mesh_undo_face();
                     }
-                    if (mesh_edit.active_slot < 0 && !mesh_edit.slots.empty()) mesh_edit.active_slot = 0;
-                    std::vector<int> slot_n(mesh_edit.slots.size(), 0);
-                    for (const auto& f : mesh_edit.faces)
-                        if (f.slot >= 0 && static_cast<std::size_t>(f.slot) < slot_n.size()) ++slot_n[static_cast<std::size_t>(f.slot)];
-                    constexpr float kRowH = 26.f, kSideW = 30.f;
-                    const float list_h =
-                        std::clamp(static_cast<float>(mesh_edit.slots.size()) * (kRowH + 2.f) + 10.f, 64.f, 220.f);
-                    const float list_w = ImGui::GetContentRegionAvail().x - kSideW - ImGui::GetStyle().ItemSpacing.x;
-                    if (ImGui::BeginChild("##mat_slots", ImVec2(list_w, list_h), ImGuiChildFlags_Borders)) {
-                        if (mesh_edit.slots.empty()) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Sin materiales: + agrega uno"));
-                        for (int si = 0; si < static_cast<int>(mesh_edit.slots.size()); ++si) {
-                            const auto& sl = mesh_edit.slots[static_cast<std::size_t>(si)];
-                            ImGui::PushID(7100 + si);
-                            const auto tp = mesh_tex_path_at(sl.tex);
-                            const std::uint64_t th = tp.empty() ? 0 : mesh_tex_thumb(tp);
-                            if (th != 0) {
-                                ImGui::Image(static_cast<ImTextureID>(th), ImVec2(kRowH - 4.f, kRowH - 4.f));
-                            } else {
-                                const ImVec2 p0 = ImGui::GetCursorScreenPos();
-                                ImGui::GetWindowDrawList()->AddRectFilled(
-                                    p0, ImVec2(p0.x + kRowH - 4.f, p0.y + kRowH - 4.f),
-                                    IM_COL32(static_cast<int>(sl.fixed.diffuse[0] * 255.f),
-                                             static_cast<int>(sl.fixed.diffuse[1] * 255.f),
-                                             static_cast<int>(sl.fixed.diffuse[2] * 255.f), 255),
-                                    3.f);
-                                ImGui::Dummy(ImVec2(kRowH - 4.f, kRowH - 4.f));
-                            }
-                            ImGui::SameLine();
-                            char lab[160]{};
-                            std::snprintf(lab, sizeof(lab), "%s%s", sl.name.c_str(), sl.alpha == 1 ? "  [alpha]" : (sl.alpha == 2 ? "  [blend]" : ""));
-                            if (ImGui::Selectable(lab, mesh_edit.active_slot == si, 0, ImVec2(0.f, kRowH - 4.f)))
-                                mesh_edit.active_slot = si;
-                            if (ImGui::IsItemHovered())
-                                ImGui::SetTooltip(omsi::ui::i18n::tr_lit("%s\n%d caras"), tp.empty() ? omsi::ui::i18n::tr_lit("(sin textura)") : tp.filename().string().c_str(),
-                                                  slot_n[static_cast<std::size_t>(si)]);
-                            ImGui::SameLine(list_w - 52.f);
-                            ImGui::TextDisabled("%5d", slot_n[static_cast<std::size_t>(si)]);
-                            ImGui::PopID();
+                    tip("Ctrl+Z");
+                    ImGui::SameLine();
+                    if (ImGui::Button(tr_lit("Redo"), ImVec2(w4, 0.f))) mesh_redo_face();
+                    tip("Ctrl+Shift+Z / Ctrl+Y");
+                    ImGui::SameLine();
+                    const bool can_save = !mesh_edit.faces.empty();
+                    if (!can_save) ImGui::BeginDisabled();
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.45f, 0.30f, 1.f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.56f, 0.38f, 1.f));
+                    if (ImGui::Button(tr_lit("Guardar##mesh"), ImVec2(w4, 0.f))) {
+                        if (!mesh_edit.o3d_edit_path.empty()) mesh_save_o3d();
+                        else mesh_bake_sco();
+                    }
+                    ImGui::PopStyleColor(2);
+                    if (!can_save) ImGui::EndDisabled();
+                    tip(!can_save ? tr_lit("Todavía no hay caras para guardar")
+                        : mesh_edit.o3d_edit_path.empty() ? tr_lit("Crea el .sco con su .o3d (elegís la carpeta)")
+                                                          : tr_lit("Guarda los cambios en el .o3d abierto"));
+                    ImGui::SameLine();
+                    if (ImGui::Button(tr_lit("Salir##mesh"), ImVec2(w4, 0.f))) try_exit_mesh();
+                    tip(tr_lit("Esc: salir del modo mesh"));
+                }
+                // ---- what a click picks ----
+                {
+                    const float w3 = bw(3);
+                    auto pick_btn = [&](const char* label, MeshEdit::Pick p, const char* t) {
+                        if (toggle_btn(label, mesh_edit.pick == p, w3, 34.f)) {
+                            mesh_edit.pick = p;
+                            mesh_hover_clear();
                         }
+                        tip(t);
+                    };
+                    pick_btn(tr_lit("Vértices  1"), MeshEdit::Pick::Verts, tr_lit("1 / V: seleccionar vertices"));
+                    ImGui::SameLine();
+                    pick_btn(tr_lit("Aristas  2"), MeshEdit::Pick::Edges, tr_lit("2: seleccionar edges"));
+                    ImGui::SameLine();
+                    pick_btn(tr_lit("Caras  3"), MeshEdit::Pick::Faces, tr_lit("3 / F: seleccionar caras"));
+                }
+                // ---- one line saying what is picked and what to do next ----
+                {
+                    const char* next = nullptr;
+                    if (mesh_trace.on) next = tr_lit("Contorno: clic en cada esquina (número = largo del lado, Alt = ángulo libre, Retroceso = borrar la última); la primera o Enter lo cierra");
+                    else if (mesh_edit.tex_pick_kind == 3) next = tr_lit("Cuentagotas: clic en la superficie que tiene la textura que querés; Esc cancela");
+                    else if (mesh_edit.knife_on) next = tr_lit("Cuchillo: clic en cada punto del corte, Enter corta, Esc cancela");
+                    else if (mesh_edit.loopcut_on) next = tr_lit("Loop cut: rueda cambia la cantidad, clic corta, Esc cancela");
+                    else if (mesh_edit.circle_sel) next = tr_lit("Círculo: pintá con el clic, rueda cambia el radio, C termina");
+                    else if (mesh_xform.active) next = tr_lit("Mové el mouse o escribí la medida; X/Y/Z fija el eje, clic o Enter confirma, Esc cancela");
+                    else if (mesh_edit.faces.empty() && !can_face)
+                        next = tr_lit("Shift+A agrega una figura, P traza un contorno sobre la foto satelital, o marcá 3 vértices de un .sli o .sco y tocá «Crear cara»");
+                    else if (can_face && !has_faces) next = tr_lit("Listo para «Crear cara» (F)");
+                    else if (has_faces) next = tr_lit("G mueve, R rota, S escala, E extruye, Supr borra");
+                    else next = tr_lit("Clic elige, Shift+clic suma, Ctrl+clic el camino más corto, L lo conectado");
+                    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.12f, 0.20f, 0.30f, 0.55f));
+                    // (always three lines high: the buttons below must not move when the text changes)
+                    const float next_h = ImGui::GetTextLineHeight() * 3.f + ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().WindowPadding.y * 2.f + 4.f;
+                    if (ImGui::BeginChild("##mesh_next", ImVec2(0.f, next_h), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar)) {
+                        ImGui::PushTextWrapPos(0.f);
+                        ImGui::TextUnformatted(next);
+                        ImGui::PopTextWrapPos();
+                        ImGui::TextDisabled(tr_lit("Elegido: %d vért., %d aristas, %d caras   (total %d / %d / %d)"), n_sv, n_se, n_sf,
+                                            static_cast<int>(mesh_edit.verts.size()), static_cast<int>(mesh_edit.edges.size()),
+                                            static_cast<int>(mesh_edit.faces.size()));
                     }
                     ImGui::EndChild();
-                    ImGui::SameLine();
-                    ImGui::BeginGroup();
-                    if (ImGui::Button("+##slot_add", ImVec2(kSideW, kRowH))) mesh_slot_add();
-                    tip(omsi::ui::i18n::tr_lit("Nuevo slot de material (queda activo: las caras nuevas van ahi)"));
-                    const bool act_ok = mesh_slot_valid(mesh_edit.active_slot);
-                    if (!act_ok) ImGui::BeginDisabled();
-                    if (ImGui::Button("-##slot_del", ImVec2(kSideW, kRowH))) mesh_slot_delete(mesh_edit.active_slot);
-                    tip(omsi::ui::i18n::tr_lit("Quitar el slot activo (sus caras pasan al slot anterior)"));
-                    if (!act_ok) ImGui::EndDisabled();
-                    ImGui::EndGroup();
-
-                    const float w3 = bw(3);
-                    if (!act_ok || !has_faces) ImGui::BeginDisabled();
-                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Asignar"), ImVec2(w3, 0.f))) mesh_slot_assign_sel(mesh_edit.active_slot);
-                    tip(omsi::ui::i18n::tr_lit("Las caras seleccionadas pasan al slot activo (y toman su material)"));
-                    if (!act_ok || !has_faces) ImGui::EndDisabled();
-                    ImGui::SameLine();
-                    if (!act_ok) ImGui::BeginDisabled();
-                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Seleccionar"), ImVec2(w3, 0.f))) mesh_slot_select(mesh_edit.active_slot, true);
-                    tip(omsi::ui::i18n::tr_lit("Agrega a la seleccion las caras del slot activo"));
-                    ImGui::SameLine();
-                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Deseleccionar"), ImVec2(w3, 0.f))) mesh_slot_deselect(mesh_edit.active_slot);
-                    tip(omsi::ui::i18n::tr_lit("Quita de la seleccion las caras del slot activo"));
-                    if (!act_ok) ImGui::EndDisabled();
-
-                    if (act_ok) {
-                        auto& sl = mesh_edit.slots[static_cast<std::size_t>(mesh_edit.active_slot)];
-                        ImGui::PushID("slot_edit");
-                        char nbuf[96]{};
-                        std::snprintf(nbuf, sizeof(nbuf), "%s", sl.name.c_str());
-                        if (ImGui::InputText(omsi::ui::i18n::tr_lit("Nombre"), nbuf, sizeof(nbuf))) sl.name = nbuf;
-                        const auto tp = mesh_tex_path_at(sl.tex);
-                        const std::string tlab = tp.empty() ? std::string(omsi::ui::i18n::tr_lit("(sin textura)")) : tp.filename().string();
-                        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 150.f);
-                        if (ImGui::BeginCombo("##tex", tlab.c_str())) {
-                            for (int i = 0; i < static_cast<int>(mesh_edit.tex_list.size()); ++i) {
-                                ImGui::PushID(i);
-                                const auto& ip = mesh_edit.tex_list[static_cast<std::size_t>(i)];
-                                if (const std::uint64_t t2 = mesh_tex_thumb(ip)) {
-                                    ImGui::Image(static_cast<ImTextureID>(t2), ImVec2(18.f, 18.f));
-                                    ImGui::SameLine();
+                    ImGui::PopStyleColor();
+                }
+                if (!ImGui::BeginTabBar("##mesh_tabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
+                    ImGui::PopStyleVar(3);
+                    return;
+                }
+                if (ImGui::BeginTabItem(tr_lit("Modelar"))) {
+                    ImGui::SeparatorText(tr_lit("Agregar  (Shift+A)"));
+                    if (tool_btn(tr_lit("Contorno sobre el terreno"), "P",
+                                 tr_lit("Marcá las esquinas de una casa sobre la foto satelital: los lados salen a escuadra (Alt = libre),\npodés escribir el largo de cada uno, y al cerrar elegís la altura de las paredes."),
+                                 bw(1), mesh_trace.on)) {
+                        if (mesh_trace.on) mesh_trace_cancel();
+                        else mesh_trace_start();
+                    }
+                    draw_mesh_shape_panel(bw(1));
+                    ImGui::SeparatorText(tr_lit("Crear"));
+                    {
+                        const float w2 = bw(2);
+                        if (tool_btn(tr_lit("Crear cara"), "F", tr_lit("F: hace la cara con lo seleccionado (n-gon triangulado)"), w2, false, can_face))
+                            mesh_bake_face();
+                        ImGui::SameLine();
+                        if (tool_btn(tr_lit("Rellenar"), "Alt+F",
+                                     tr_lit("Alt+F: rellena los loops cerrados de aristas (un loop dentro de otro = hueco).\n"
+                                            "Con caras seleccionadas: Beautify (recalcula sus diagonales)."),
+                                     w2, false, can_face || has_faces))
+                            mesh_fill_alt();
+                        if (tool_btn(tr_lit("Extruir"), "E", tr_lit("Saca una pared desde lo elegido"), w2, false, has_sel))
+                            mesh_extrude_region();
+                        ImGui::SameLine();
+                        if (tool_btn(tr_lit("Inset"), "I", tr_lit("I: inset (caras)"), w2, false, has_faces) && !mesh_xform.active)
+                            mesh_inset();
+                        if (tool_btn(tr_lit("Duplicar"), "Shift+D", tr_lit("Copia lo elegido y la deja lista para mover"), w2, false,
+                                     has_sel) && !mesh_xform.active)
+                            mesh_duplicate(false);
+                        ImGui::SameLine();
+                        if (tool_btn(tr_lit("Separar"), "Y", tr_lit("Y: separar la seleccion"), w2, false, has_sel)) mesh_split_sel();
+                    }
+                    ImGui::SeparatorText(tr_lit("Transformar"));
+                    {
+                        const float w3 = bw(3);
+                        const bool tr_ok = has_sel && !mesh_xform.active;
+                        if (tool_btn(tr_lit("Mover"), "G", tr_lit("Mueve lo elegido con el mouse; X/Y/Z fija el eje, Ctrl pega"), w3,
+                                     mesh_xform.active && mesh_xform.mode == 0, tr_ok))
+                            mesh_xform_begin(0);
+                        ImGui::SameLine();
+                        if (tool_btn(tr_lit("Rotar"), "R", tr_lit("Rota lo elegido; Ctrl va por pasos"), w3,
+                                     mesh_xform.active && mesh_xform.mode == 1, tr_ok))
+                            mesh_xform_begin(1);
+                        ImGui::SameLine();
+                        if (tool_btn(tr_lit("Escalar"), "S", tr_lit("Escala lo elegido; X/Y/Z fija el eje"), w3,
+                                     mesh_xform.active && mesh_xform.mode == 2, tr_ok))
+                            mesh_xform_begin(2);
+                        // the middle of the selection, to type an exact place
+                        const auto aff = mesh_collect_affected();
+                        float lo[3] = {0.f, 0.f, 0.f};
+                        if (!aff.empty()) {
+                            static thread_local std::vector<float> ax[3];
+                            for (auto& a : ax) a.clear();
+                            for (int i : aff) {
+                                const auto& v = mesh_edit.verts[static_cast<std::size_t>(i)];
+                                ax[0].push_back(v.x);
+                                ax[1].push_back(v.y);
+                                ax[2].push_back(v.z);
+                            }
+                            for (int k = 0; k < 3; ++k) {
+                                auto mid = ax[k].begin() + static_cast<std::ptrdiff_t>(ax[k].size() / 2);
+                                std::nth_element(ax[k].begin(), mid, ax[k].end());
+                                lo[k] = *mid;
+                            }
+                        }
+                        float loc[3] = {lo[0], lo[1], lo[2]};
+                        static bool loc_cap = false;
+                        if (aff.empty()) ImGui::BeginDisabled();
+                        ImGui::SetNextItemWidth(-1.f);
+                        if (ImGui::DragFloat3("##mesh_loc", loc, 0.01f, 0.f, 0.f, "%.3f m") && !aff.empty() && !mesh_xform.active) {
+                            if (!loc_cap) {
+                                mesh_geo_cap();
+                                loc_cap = true;
+                            }
+                            for (int i : aff) {
+                                auto& v = mesh_edit.verts[static_cast<std::size_t>(i)];
+                                v.x += loc[0] - lo[0];
+                                v.y += loc[1] - lo[1];
+                                v.z += loc[2] - lo[2];
+                            }
+                            mesh_refresh_preview();
+                        }
+                        if (!ImGui::IsItemActive()) loc_cap = false;
+                        tip(tr_lit("Posición X, Y, Z de lo elegido (arrastrá, o doble clic para escribirla)"));
+                        if (aff.empty()) ImGui::EndDisabled();
+                        if (mesh_xform.active && mesh_xform.mode == 1) ImGui::Text("%.1f°", static_cast<double>(mesh_xform.disp_angle));
+                        if (mesh_xform.active && mesh_xform.mode == 2) ImGui::Text("x %.3f", static_cast<double>(mesh_xform.disp_scale));
+                        if (mesh_xform.active && mesh_xform.mode == 3) ImGui::Text("Inset  %.3f m", static_cast<double>(mesh_xform.inset_thick));
+                        const char* kSnap[] = {tr_lit("No"), tr_lit("Vértice"), tr_lit("Arista"), tr_lit("Cara"), tr_lit("Grilla")};
+                        if (toggle_btn(mesh_edit.snap_on ? tr_lit("Imán: sí") : tr_lit("Imán: no"), mesh_edit.snap_on, 84.f)) mesh_edit.snap_on = !mesh_edit.snap_on;
+                        tip(tr_lit("Shift+Tab: pega siempre al mover (sin imán, solo con Ctrl apretado)"));
+                        ImGui::SameLine();
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::TextUnformatted(tr_lit("Pegar a"));
+                        ImGui::SameLine();
+                        ImGui::SetNextItemWidth(mesh_edit.snap_mode == 4 ? -84.f : -1.f);
+                        int snap = (std::clamp)(mesh_edit.snap_mode, 0, 4);
+                        if (ImGui::Combo("##mesh_snap", &snap, kSnap, IM_ARRAYSIZE(kSnap))) mesh_edit.snap_mode = snap;
+                        tip(tr_lit("Snap: mientras movés (G) mantené Ctrl para pegar al vertice, edge o cara mas cercano"));
+                        if (mesh_edit.snap_mode == 4) {
+                            ImGui::SameLine();
+                            ImGui::SetNextItemWidth(-1.f);
+                            ImGui::DragFloat("##mesh_grid", &mesh_edit.grid_m, 0.01f, 0.01f, 10.f, "%.2f m");
+                        }
+                    }
+                    ImGui::SeparatorText(tr_lit("Cortar"));
+                    {
+                        const float w2 = bw(2);
+                        if (tool_btn(tr_lit("Loop cut"), "Ctrl+R", tr_lit("Ctrl+R: loop cut (rueda = cantidad de cortes)"), w2,
+                                     mesh_edit.loopcut_on)) {
+                            mesh_knife_cancel();
+                            mesh_edit.loopcut_on = !mesh_edit.loopcut_on;
+                        }
+                        ImGui::SameLine();
+                        if (tool_btn(tr_lit("Cuchillo"), "K", tr_lit("K: cuchillo (clic puntos, X/Y/Z bloquea eje, Enter corta)"), w2,
+                                     mesh_edit.knife_on)) {
+                            mesh_loopcut_cancel();
+                            mesh_edit.knife_on = !mesh_edit.knife_on;
+                            if (!mesh_edit.knife_on) mesh_knife_cancel();
+                            else {
+                                mesh_edit.knife_axis = -1;
+                                mesh_edit.knife_pts.clear();
+                            }
+                        }
+                        if (mesh_edit.loopcut_on) {
+                            ImGui::SetNextItemWidth(-90.f);
+                            ImGui::SliderInt(tr_lit("Cortes"), &mesh_edit.cut_n, 1, 16, "%d", ImGuiSliderFlags_AlwaysClamp);
+                        }
+                        if (mesh_edit.knife_on) {
+                            ImGui::AlignTextToFramePadding();
+                            ImGui::TextUnformatted(tr_lit("Eje"));
+                            const char* ax_lab[] = {tr_lit("Libre"), "X", "Y", "Z"};
+                            for (int k = 0; k < 4; ++k) {
+                                ImGui::SameLine();
+                                if (toggle_btn(ax_lab[k], mesh_edit.knife_axis == k - 1, k == 0 ? 60.f : 32.f)) mesh_edit.knife_axis = k - 1;
+                            }
+                            if (mesh_edit.knife_pts.size() < 2) ImGui::BeginDisabled();
+                            const bool cut_ready = mesh_edit.knife_pts.size() >= 2;
+                            if (ImGui::Button(tr_lit("Aplicar knife"), ImVec2(-1.f, 0.f))) mesh_knife_confirm();
+                            if (!cut_ready) ImGui::EndDisabled();
+                        }
+                        if (tool_btn(tr_lit("Subdividir"), "", tr_lit("Parte lo elegido en piezas iguales"), w2, false, n_se > 0 || has_faces))
+                            mesh_subdivide_sel();
+                        ImGui::SameLine();
+                        ImGui::SetNextItemWidth(w2);
+                        ImGui::SliderInt("##mesh_subdiv", &mesh_edit.subdiv_n, 1, 8, tr_lit("%d pasos"), ImGuiSliderFlags_AlwaysClamp);
+                    }
+                    ImGui::SeparatorText(tr_lit("Selección"));
+                    {
+                        const float w4 = bw(4);
+                        if (ImGui::Button(tr_lit("Todo"), ImVec2(w4, 0.f))) mesh_toggle_select_all();
+                        tip(tr_lit("A: seleccionar todo / nada"));
+                        ImGui::SameLine();
+                        if (ImGui::Button(tr_lit("Más"), ImVec2(w4, 0.f))) mesh_select_more();
+                        tip(tr_lit("Ctrl + +: agrandar seleccion"));
+                        ImGui::SameLine();
+                        if (ImGui::Button(tr_lit("Menos"), ImVec2(w4, 0.f))) mesh_select_less();
+                        tip(tr_lit("Ctrl + -: achicar seleccion"));
+                        ImGui::SameLine();
+                        if (toggle_btn(tr_lit("Círculo"), mesh_edit.circle_sel, w4)) {
+                            mesh_edit.circle_sel = !mesh_edit.circle_sel;
+                            mesh_edit.circle_stroke_cap = false;
+                        }
+                        tip(tr_lit("C: seleccion con circulo (rueda = radio)"));
+                    }
+                    ImGui::SeparatorText(tr_lit("Corregir"));
+                    {
+                        const float w2 = bw(2);
+                        if (tool_btn(tr_lit("Borrar"), tr_lit("Supr"), tr_lit("Supr: borrar la seleccion"), w2, false, has_sel)) mesh_delete_sel();
+                        ImGui::SameLine();
+                        if (tool_btn(tr_lit("Dar vuelta"), "", tr_lit("Invertir la normal de las caras seleccionadas"), w2, false, has_faces))
+                            mesh_flip_faces();
+                        if (tool_btn(tr_lit("Normales afuera"), "Shift+N", tr_lit("Shift+N: normales hacia afuera"), w2)) mesh_recalc_n();
+                        ImGui::SameLine();
+                        ImGui::SetNextItemWidth(w2);
+                        ImGui::DragFloat("##mesh_weld", &mesh_edit.weld_m, 0.001f, 0.001f, 0.5f, tr_lit("Unir a %.3f m"));
+                        tip(tr_lit("Distancia a la que dos vertices se consideran el mismo"));
+                    }
+                    ImGui::EndTabItem();
+                }
+                if (ImGui::BeginTabItem(tr_lit("Materiales"))) {
+                    // Materials as in Blender: the slot list (texture thumbnail, name, faces), + / - on its side,
+                    // Asignar / Seleccionar / Deseleccionar under it, and the chosen slot's material below. Every face
+                    // is in exactly one slot (mesh_slots_normalize) and takes the slot's texture.
+                    {
+                        mesh_slots_normalize();
+                        // a texture picked with "Buscar..." of a slot goes to that slot
+                        if (mesh_edit.tex_browse_slot >= 0 && !mesh_edit.tex_browser_open) {
+                            if (mesh_edit.tex_sel != mesh_edit.tex_browse_sel0 && mesh_slot_valid(mesh_edit.tex_browse_slot))
+                                mesh_slot_set_tex(mesh_edit.tex_browse_slot, mesh_edit.tex_sel);
+                            mesh_edit.tex_browse_slot = -1;
+                        }
+                        if (mesh_edit.active_slot < 0 && !mesh_edit.slots.empty()) mesh_edit.active_slot = 0;
+                        std::vector<int> slot_n(mesh_edit.slots.size(), 0);
+                        for (const auto& f : mesh_edit.faces)
+                            if (f.slot >= 0 && static_cast<std::size_t>(f.slot) < slot_n.size()) ++slot_n[static_cast<std::size_t>(f.slot)];
+                        constexpr float kRowH = 26.f, kSideW = 30.f;
+                        const float list_h =
+                            std::clamp(static_cast<float>(mesh_edit.slots.size()) * (kRowH + ImGui::GetStyle().ItemSpacing.y) + 22.f, 64.f, 240.f);
+                        const float list_w = ImGui::GetContentRegionAvail().x - kSideW - ImGui::GetStyle().ItemSpacing.x;
+                        if (ImGui::BeginChild("##mat_slots", ImVec2(list_w, list_h), ImGuiChildFlags_Borders)) {
+                            if (mesh_edit.slots.empty()) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Sin materiales: + agrega uno"));
+                            for (int si = 0; si < static_cast<int>(mesh_edit.slots.size()); ++si) {
+                                const auto& sl = mesh_edit.slots[static_cast<std::size_t>(si)];
+                                ImGui::PushID(7100 + si);
+                                const auto tp = mesh_tex_path_at(sl.tex);
+                                const std::uint64_t th = tp.empty() ? 0 : mesh_tex_thumb(tp);
+                                if (th != 0) {
+                                    ImGui::Image(static_cast<ImTextureID>(th), ImVec2(kRowH - 4.f, kRowH - 4.f));
+                                } else {
+                                    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+                                    ImGui::GetWindowDrawList()->AddRectFilled(
+                                        p0, ImVec2(p0.x + kRowH - 4.f, p0.y + kRowH - 4.f),
+                                        IM_COL32(static_cast<int>(sl.fixed.diffuse[0] * 255.f),
+                                                 static_cast<int>(sl.fixed.diffuse[1] * 255.f),
+                                                 static_cast<int>(sl.fixed.diffuse[2] * 255.f), 255),
+                                        3.f);
+                                    ImGui::Dummy(ImVec2(kRowH - 4.f, kRowH - 4.f));
                                 }
-                                if (ImGui::Selectable(ip.filename().string().c_str(), i == sl.tex)) mesh_slot_set_tex(mesh_edit.active_slot, i);
+                                ImGui::SameLine();
+                                char lab[160]{};
+                                std::snprintf(lab, sizeof(lab), "%s%s", sl.name.c_str(), sl.alpha == 1 ? "  [alpha]" : (sl.alpha == 2 ? "  [blend]" : ""));
+                                if (ImGui::Selectable(lab, mesh_edit.active_slot == si, 0, ImVec2(0.f, kRowH - 4.f)))
+                                    mesh_edit.active_slot = si;
+                                if (ImGui::IsItemHovered())
+                                    ImGui::SetTooltip(omsi::ui::i18n::tr_lit("%s\n%d caras"), tp.empty() ? omsi::ui::i18n::tr_lit("(sin textura)") : tp.filename().string().c_str(),
+                                                      slot_n[static_cast<std::size_t>(si)]);
+                                ImGui::SameLine(list_w - 52.f);
+                                ImGui::TextDisabled("%5d", slot_n[static_cast<std::size_t>(si)]);
                                 ImGui::PopID();
                             }
-                            if (mesh_edit.tex_list.empty()) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Sin texturas: usá Buscar..."));
-                            ImGui::EndCombo();
                         }
-                        tip(omsi::ui::i18n::tr_lit("Textura difusa del slot: la toman todas sus caras"));
+                        ImGui::EndChild();
                         ImGui::SameLine();
-                        if (ImGui::Button(omsi::ui::i18n::tr_lit("Buscar..."))) {
-                            mesh_edit.tex_browse_slot = mesh_edit.active_slot;
-                            mesh_edit.tex_browse_sel0 = mesh_edit.tex_sel;
-                            mesh_tex_browse();
-                        }
+                        ImGui::BeginGroup();
+                        if (ImGui::Button("+##slot_add", ImVec2(kSideW, kRowH))) mesh_slot_add();
+                        tip(omsi::ui::i18n::tr_lit("Nuevo slot de material (queda activo: las caras nuevas van ahi)"));
+                        const bool act_ok = mesh_slot_valid(mesh_edit.active_slot);
+                        if (!act_ok) ImGui::BeginDisabled();
+                        if (ImGui::Button("-##slot_del", ImVec2(kSideW, kRowH))) mesh_slot_delete(mesh_edit.active_slot);
+                        tip(omsi::ui::i18n::tr_lit("Quitar el slot activo (sus caras pasan al slot anterior)"));
+                        if (!act_ok) ImGui::EndDisabled();
+                        ImGui::EndGroup();
+
+                        const float w3 = bw(3);
+                        if (!act_ok || !has_faces) ImGui::BeginDisabled();
+                        if (ImGui::Button(omsi::ui::i18n::tr_lit("Asignar"), ImVec2(w3, 0.f))) mesh_slot_assign_sel(mesh_edit.active_slot);
+                        tip(omsi::ui::i18n::tr_lit("Las caras seleccionadas pasan al slot activo (y toman su material)"));
+                        if (!act_ok || !has_faces) ImGui::EndDisabled();
                         ImGui::SameLine();
-                        if (ImGui::Button(mesh_edit.tex_pick_kind ? "Pick [ON]" : "Pick .sco/.sli")) {
-                            if (mesh_edit.tex_pick_kind) {
-                                mesh_edit.tex_pick_kind = 0;
-                            } else {
+                        if (!act_ok) ImGui::BeginDisabled();
+                        if (ImGui::Button(omsi::ui::i18n::tr_lit("Seleccionar"), ImVec2(w3, 0.f))) mesh_slot_select(mesh_edit.active_slot, true);
+                        tip(omsi::ui::i18n::tr_lit("Agrega a la seleccion las caras del slot activo"));
+                        ImGui::SameLine();
+                        if (ImGui::Button(omsi::ui::i18n::tr_lit("Deseleccionar"), ImVec2(w3, 0.f))) mesh_slot_deselect(mesh_edit.active_slot);
+                        tip(omsi::ui::i18n::tr_lit("Quita de la seleccion las caras del slot activo"));
+                        if (!act_ok) ImGui::EndDisabled();
+
+                        if (act_ok) {
+                            auto& sl = mesh_edit.slots[static_cast<std::size_t>(mesh_edit.active_slot)];
+                            ImGui::PushID("slot_edit");
+                            char nbuf[96]{};
+                            std::snprintf(nbuf, sizeof(nbuf), "%s", sl.name.c_str());
+                            if (ImGui::InputText(omsi::ui::i18n::tr_lit("Nombre"), nbuf, sizeof(nbuf))) sl.name = nbuf;
+                            const auto tp = mesh_tex_path_at(sl.tex);
+                            const std::string tlab = tp.empty() ? std::string(omsi::ui::i18n::tr_lit("(sin textura)")) : tp.filename().string();
+                            ImGui::SetNextItemWidth(-1.f);
+                            if (ImGui::BeginCombo("##tex", tlab.c_str())) {
+                                for (int i = 0; i < static_cast<int>(mesh_edit.tex_list.size()); ++i) {
+                                    ImGui::PushID(i);
+                                    const auto& ip = mesh_edit.tex_list[static_cast<std::size_t>(i)];
+                                    if (const std::uint64_t t2 = mesh_tex_thumb(ip)) {
+                                        ImGui::Image(static_cast<ImTextureID>(t2), ImVec2(18.f, 18.f));
+                                        ImGui::SameLine();
+                                    }
+                                    if (ImGui::Selectable(ip.filename().string().c_str(), i == sl.tex)) mesh_slot_set_tex(mesh_edit.active_slot, i);
+                                    ImGui::PopID();
+                                }
+                                if (mesh_edit.tex_list.empty()) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Sin texturas: usá Buscar..."));
+                                ImGui::EndCombo();
+                            }
+                            tip(omsi::ui::i18n::tr_lit("Textura difusa del slot: la toman todas sus caras"));
+                            const float w2b = bw(2);
+                            if (ImGui::Button(omsi::ui::i18n::tr_lit("Buscar..."), ImVec2(w2b, 0.f))) {
+                                mesh_edit.tex_browse_slot = mesh_edit.active_slot;
+                                mesh_edit.tex_browse_sel0 = mesh_edit.tex_sel;
+                                mesh_tex_browse();
+                            }
+                            ImGui::SameLine();
+                            if (toggle_btn(tr_lit("Tomar del mapa"), mesh_edit.tex_pick_kind != 0, w2b)) {
+                                if (mesh_edit.tex_pick_kind) {
+                                    mesh_edit.tex_pick_kind = 0;
+                                } else {
+                                    mesh_edit.tex_pick_slot = mesh_edit.active_slot;
+                                    mesh_edit.tex_pick_kind = 3;
+                                }
+                            }
+                            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
                                 mesh_edit.tex_pick_slot = mesh_edit.active_slot;
                                 ImGui::OpenPopup("##tex_pick_kind_slot");
                             }
-                        }
-                        tip(omsi::ui::i18n::tr_lit("Tomar la textura de un .sco / .sli de la escena y ponerla en ESTE slot"));
-                        if (ImGui::BeginPopup("##tex_pick_kind_slot")) {
-                            ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Elegir texturas de:"));
-                            if (ImGui::Selectable(omsi::ui::i18n::tr_lit(".sco  (objeto)"))) {
-                                mesh_edit.tex_pick_kind = 1;
-                                panel.set_status(omsi::ui::i18n::tr_lit("Pick textura: click sobre un .sco (Esc cancela)"));
+                            tip(omsi::ui::i18n::tr_lit("Cuentagotas: clic en una pared, un techo o una calle del mapa y las caras elegidas toman esa textura.\nClic derecho: ver todas las texturas de un .sco o .sli"));
+                            if (ImGui::BeginPopup("##tex_pick_kind_slot")) {
+                                ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Elegir texturas de:"));
+                                if (ImGui::Selectable(omsi::ui::i18n::tr_lit(".sco  (objeto)"))) {
+                                    mesh_edit.tex_pick_kind = 1;
+                                    panel.set_status(omsi::ui::i18n::tr_lit("Pick textura: click sobre un .sco (Esc cancela)"));
+                                }
+                                if (ImGui::Selectable(".sli  (spline)")) {
+                                    mesh_edit.tex_pick_kind = 2;
+                                    panel.set_status(omsi::ui::i18n::tr_lit("Pick textura: click sobre un .sli (Esc cancela)"));
+                                }
+                                ImGui::EndPopup();
                             }
-                            if (ImGui::Selectable(".sli  (spline)")) {
-                                mesh_edit.tex_pick_kind = 2;
-                                panel.set_status(omsi::ui::i18n::tr_lit("Pick textura: click sobre un .sli (Esc cancela)"));
+                            const char* alpha_names[3] = {omsi::ui::i18n::tr_lit("Opaco"), "Alpha test (matl_alpha 1)", "Alpha blend (matl_alpha 2)"};
+                            if (ImGui::Combo("Alpha", &sl.alpha, alpha_names, 3)) {
+                                mesh_edit.dirty = true;
+                                mesh_refresh_preview();
                             }
-                            ImGui::EndPopup();
+                            tip(omsi::ui::i18n::tr_lit("[matl_alpha] del material (se escribe en el .sco al hornear)"));
+                            bool mchg = false;
+                            mchg |= ImGui::ColorEdit4(omsi::ui::i18n::tr_lit("Diffuse"), sl.fixed.diffuse, ImGuiColorEditFlags_Float);
+                            mchg |= ImGui::ColorEdit3(omsi::ui::i18n::tr_lit("Specular"), sl.fixed.specular, ImGuiColorEditFlags_Float);
+                            mchg |= ImGui::ColorEdit3(omsi::ui::i18n::tr_lit("Emissive"), sl.fixed.emission, ImGuiColorEditFlags_Float);
+                            mchg |= ImGui::DragFloat(omsi::ui::i18n::tr_lit("Power"), &sl.fixed.power, 0.5f, 0.f, 256.f, "%.1f");
+                            tip(omsi::ui::i18n::tr_lit("Valores [matl] del .o3d: color difuso, especular, emisivo y brillo (power)"));
+                            if (mchg) mesh_edit.dirty = true;
+                            ImGui::PopID();
                         }
+                    }
+
+                    {
+                        const float w2 = bw(2);
+                        if (ImGui::Button(tr_lit("Agregar textura…"), ImVec2(w2, 0.f))) mesh_tex_browse();
+                        tip(tr_lit("Suma un archivo de textura a la lista"));
                         ImGui::SameLine();
-                        ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Difusa"));
-                        const char* alpha_names[3] = {omsi::ui::i18n::tr_lit("Opaco"), "Alpha test (matl_alpha 1)", "Alpha blend (matl_alpha 2)"};
-                        if (ImGui::Combo("Alpha", &sl.alpha, alpha_names, 3)) {
-                            mesh_edit.dirty = true;
+                        if (ImGui::Button(tr_lit("Recargar texturas"), ImVec2(w2, 0.f))) {
+                            for (int m = 0; m < static_cast<int>(mesh_edit.tex_list.size()); ++m)
+                                renderer.invalidate_texture_path(mesh_tex_path_at(m));
+                            mesh_edit.force_tex = true;
+                            mesh_edit.uv_srv_ok = false;
                             mesh_refresh_preview();
                         }
-                        tip(omsi::ui::i18n::tr_lit("[matl_alpha] del material (se escribe en el .sco al hornear)"));
-                        bool mchg = false;
-                        mchg |= ImGui::ColorEdit4(omsi::ui::i18n::tr_lit("Diffuse"), sl.fixed.diffuse, ImGuiColorEditFlags_Float);
-                        mchg |= ImGui::ColorEdit3(omsi::ui::i18n::tr_lit("Specular"), sl.fixed.specular, ImGuiColorEditFlags_Float);
-                        mchg |= ImGui::ColorEdit3(omsi::ui::i18n::tr_lit("Emissive"), sl.fixed.emission, ImGuiColorEditFlags_Float);
-                        mchg |= ImGui::DragFloat(omsi::ui::i18n::tr_lit("Power"), &sl.fixed.power, 0.5f, 0.f, 256.f, "%.1f");
-                        tip(omsi::ui::i18n::tr_lit("Valores [matl] del .o3d: color difuso, especular, emisivo y brillo (power)"));
-                        if (mchg) mesh_edit.dirty = true;
-                        ImGui::PopID();
+                        tip(tr_lit("Vuelve a leer las imágenes del disco"));
                     }
+                    ImGui::EndTabItem();
                 }
-
-                ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Textura / UV"));
-                if (!mesh_edit.tex_list.empty()) {
-                    int shown_mat = mesh_edit.tex_sel;
-                    bool mixed = false;
-                    if (has_faces) {
-                        shown_mat = -1;
-                        for (int fi : mesh_edit.sel_faces) {
-                            if (fi < 0 || static_cast<std::size_t>(fi) >= mesh_edit.faces.size()) continue;
-                            const int m = mesh_edit.faces[static_cast<std::size_t>(fi)].mat;
-                            if (shown_mat < 0) shown_mat = m;
-                            else if (m != shown_mat) mixed = true;
-                        }
-                        if (shown_mat < 0) shown_mat = mesh_edit.tex_sel;
-                    }
-                    std::string preview = mixed ? "(varias)" : "";
-                    if (!mixed) {
-                        if (shown_mat >= 0 && static_cast<std::size_t>(shown_mat) < mesh_edit.tex_list.size())
-                            preview = mesh_edit.tex_list[static_cast<std::size_t>(shown_mat)].filename().string();
-                        else
-                            preview = omsi::ui::i18n::tr_lit("(sin tex)");
-                    }
-                    if (ImGui::BeginCombo(omsi::ui::i18n::tr_lit("Tex"), preview.c_str())) {
-                        for (int i = 0; i < static_cast<int>(mesh_edit.tex_list.size()); ++i) {
-                            const bool sel = i == mesh_edit.tex_sel;
-                            const std::string lab = std::to_string(i) + "  " +
-                                                    mesh_edit.tex_list[static_cast<std::size_t>(i)].filename().string();
-                            if (ImGui::Selectable(lab.c_str(), sel)) mesh_assign_sel_mat(i);
-                        }
-                        ImGui::EndCombo();
-                    }
-                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Assign"))) mesh_assign_sel_mat(mesh_edit.tex_sel);
-                    ImGui::SameLine();
-                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Select"))) {
-                        mesh_sel_cap();
-                        mesh_edit.pick = MeshEdit::Pick::Faces;
-                        for (int fi = 0; fi < static_cast<int>(mesh_edit.faces.size()); ++fi)
-                            if (mesh_edit.faces[static_cast<std::size_t>(fi)].mat == mesh_edit.tex_sel)
-                                mesh_edit.sel_faces.insert(fi);
-                        mesh_uv_sync_from_3d();
-                    }
-                    ImGui::SameLine();
-                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Deselect"))) {
-                        mesh_sel_cap();
-                        for (auto it = mesh_edit.sel_faces.begin(); it != mesh_edit.sel_faces.end();) {
-                            const int fi = *it;
-                            if (fi >= 0 && static_cast<std::size_t>(fi) < mesh_edit.faces.size() &&
-                                mesh_edit.faces[static_cast<std::size_t>(fi)].mat == mesh_edit.tex_sel)
-                                it = mesh_edit.sel_faces.erase(it);
-                            else
-                                ++it;
-                        }
-                        mesh_uv_sync_from_3d();
-                    }
-                    if (has_faces && !mixed)
-                        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("cara: %s"), preview.c_str());
-                    else if (has_faces)
-                        ImGui::TextDisabled(omsi::ui::i18n::tr_lit("cara: varias texturas"));
-                } else {
-                    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("sin texturas"));
-                }
-                // UV Editor / add texture / reload on their own row (the UV Editor button used to sit after a long
-                // hint on the same line and ended up past the panel's right edge, out of sight)
-                const float w3t = bw(3); // (before any SameLine: bw() measures what is left of the row)
-                {
-                    const bool uv_on = mesh_edit.uv_editor_open;
-                    if (uv_on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-                    if (ImGui::Button(uv_on ? omsi::ui::i18n::tr_lit("Cerrar UV") : omsi::ui::i18n::tr_lit("UV Editor"), ImVec2(w3t, 0.f)))
+                if (ImGui::BeginTabItem("UV")) {
+                    if (toggle_btn(mesh_edit.uv_editor_open ? tr_lit("Cerrar UV") : tr_lit("Abrir el editor de UV"), mesh_edit.uv_editor_open,
+                                   -1.f, 34.f))
                         mesh_edit.uv_editor_open = !mesh_edit.uv_editor_open;
-                    if (uv_on) ImGui::PopStyleColor();
-                    ImGui::SameLine();
-                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Agregar textura…"), ImVec2(w3t, 0.f))) mesh_tex_browse();
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", omsi::ui::i18n::tr_lit("(Pick .sco/.sli: en el slot, junto a Buscar...)"));
-                    ImGui::SameLine();
+                    if (!has_faces) {
+                        ImGui::PushTextWrapPos(0.f);
+                        ImGui::TextDisabled("%s", tr_lit("Elegí caras (3) para mover su textura."));
+                        ImGui::PopTextWrapPos();
+                        ImGui::BeginDisabled();
+                    }
+                    auto uv_do = [&](const char* label, float w, const char* t, auto&& fn) {
+                        if (ImGui::Button(label, ImVec2(w, 30.f))) {
+                            fn();
+                            mesh_refresh_preview();
+                        }
+                        tip(t);
+                    };
+                    ImGui::SeparatorText(tr_lit("Mover la textura"));
+                    {
+                        static int s_step = 1; // 1 %, 5 %, 25 %
+                        const float steps[] = {0.01f, 0.05f, 0.25f};
+                        const float st = steps[(std::clamp)(s_step, 0, 2)];
+                        const float w3 = bw(3);
+                        ImGui::Dummy(ImVec2(w3, 30.f));
+                        ImGui::SameLine();
+                        uv_do(tr_lit("Arriba"), w3, tr_lit("Corre la textura de las caras elegidas"), [&] { mesh_uv_nudge(0.f, -st); });
+                        uv_do(tr_lit("Izq"), w3, tr_lit("Corre la textura de las caras elegidas"), [&] { mesh_uv_nudge(-st, 0.f); });
+                        ImGui::SameLine();
+                        uv_do(tr_lit("Centrar"), w3, tr_lit("Centra la textura en las caras elegidas"), [&] { mesh_uv_center(); });
+                        ImGui::SameLine();
+                        uv_do(tr_lit("Der"), w3, tr_lit("Corre la textura de las caras elegidas"), [&] { mesh_uv_nudge(st, 0.f); });
+                        ImGui::Dummy(ImVec2(w3, 30.f));
+                        ImGui::SameLine();
+                        uv_do(tr_lit("Abajo"), w3, tr_lit("Corre la textura de las caras elegidas"), [&] { mesh_uv_nudge(0.f, st); });
+                        const char* sl[] = {"1 %", "5 %", "25 %"};
+                        for (int k = 0; k < 3; ++k) {
+                            if (k) ImGui::SameLine();
+                            if (toggle_btn(sl[k], s_step == k, w3)) s_step = k;
+                            tip(tr_lit("Cuánto corre cada clic"));
+                        }
+                    }
+                    ImGui::SeparatorText(tr_lit("Tamaño y proyección"));
+                    {
+                        const float w2 = bw(2);
+                        uv_do(tr_lit("Más grande##uv"), w2, tr_lit("La textura se ve más grande"), [&] { mesh_uv_zoom(1.f / 1.1f); });
+                        ImGui::SameLine();
+                        uv_do(tr_lit("Más chica##uv"), w2, tr_lit("La textura se ve más chica"), [&] { mesh_uv_zoom(1.1f); });
+                        uv_do(tr_lit("Espejo horizontal"), w2, tr_lit("Da vuelta la textura de izquierda a derecha"), [&] { mesh_uv_flip(true, false); });
+                        ImGui::SameLine();
+                        uv_do(tr_lit("Espejo vertical"), w2, tr_lit("Da vuelta la textura de arriba a abajo"), [&] { mesh_uv_flip(false, true); });
+                        uv_do(tr_lit("Proyección en cubo"), -1.f, tr_lit("Vuelve a poner la textura desde afuera, a escala pareja"),
+                              [&] { mesh_cube_uv_sel(); });
+                    }
+                    if (!has_faces) ImGui::EndDisabled();
+                    ImGui::EndTabItem();
                 }
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Reload"), ImVec2(w3t, 0.f))) {
-                    for (int m = 0; m < static_cast<int>(mesh_edit.tex_list.size()); ++m)
-                        renderer.invalidate_texture_path(mesh_tex_path_at(m));
-                    mesh_edit.force_tex = true;
-                    mesh_edit.uv_srv_ok = false;
-                    mesh_refresh_preview();
+                if (ImGui::BeginTabItem(tr_lit("Guardar##mtab"))) {
+                    if (!mesh_edit.o3d_edit_path.empty()) {
+                        ImGui::TextUnformatted(tr_lit("Archivo abierto"));
+                        ImGui::TextDisabled("%s", mesh_edit.o3d_edit_path.filename().string().c_str());
+                        if (ImGui::Button(tr_lit("Guardar .o3d"), ImVec2(-1.f, 34.f))) mesh_save_o3d();
+                        ImGui::Separator();
+                    }
+                    ImGui::TextUnformatted(tr_lit("Nombre del objeto nuevo"));
+                    ImGui::SetNextItemWidth(-1.f);
+                    ImGui::InputText("##mesh_bake_name", mesh_edit.bake_name, IM_ARRAYSIZE(mesh_edit.bake_name));
+                    const bool can_sco = !mesh_edit.faces.empty();
+                    if (!can_sco) ImGui::BeginDisabled();
+                    if (ImGui::Button(tr_lit("Crear .sco con su .o3d"), ImVec2(-1.f, 34.f))) mesh_bake_sco();
+                    if (!can_sco) ImGui::EndDisabled();
+                    ImGui::PushTextWrapPos(0.f);
+                    ImGui::TextDisabled("%s", can_sco ? tr_lit("Elegís la carpeta; copia las texturas y lo podés poner en el mapa.")
+                                                      : tr_lit("Todavía no hay caras para guardar"));
+                    ImGui::PopTextWrapPos();
+                    ImGui::EndTabItem();
                 }
-                if (!has_faces) ImGui::BeginDisabled();
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Izq"))) {
-                    mesh_uv_nudge(-0.05f, 0.f);
-                    mesh_refresh_preview();
+                if (ImGui::BeginTabItem(tr_lit("Vista##mtab"))) {
+                    const char* kShade[] = {tr_lit("Con texturas"), tr_lit("Sólido"), tr_lit("Alambre")};
+                    const int kShadeV[] = {2, 0, 1};
+                    const float w3 = bw(3);
+                    for (int k = 0; k < 3; ++k) {
+                        if (k) ImGui::SameLine();
+                        if (toggle_btn(kShade[k], mesh_edit.shading == kShadeV[k], w3, 32.f) && mesh_edit.shading != kShadeV[k]) {
+                            mesh_edit.shading = kShadeV[k];
+                            mesh_refresh_preview();
+                        }
+                        tip(tr_lit("Vista: Z cambia Render > Solid > Wireframe, Shift+Z alterna wireframe"));
+                    }
+                    ImGui::SeparatorText(tr_lit("Atajos"));
+                    if (ImGui::BeginTable("##mesh_keys", 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+                        const struct { const char* k; const char* d; } keys[] = {
+                            {"1  2  3", tr_lit("Vértices, aristas, caras")},
+                            {"A", tr_lit("Todo / nada")},
+                            {"Shift / Ctrl", tr_lit("Sumar / camino más corto")},
+                            {"L", tr_lit("Lo conectado")},
+                            {"C", tr_lit("Seleccionar con círculo")},
+                            {"G  R  S", tr_lit("Mover, rotar, escalar")},
+                            {"X  Y  Z", tr_lit("Fijar el eje")},
+                            {"E  I", tr_lit("Extruir, inset")},
+                            {"F  Alt+F", tr_lit("Crear cara, rellenar")},
+                            {"Ctrl+R  K", tr_lit("Loop cut, cuchillo")},
+                            {"Y  Shift+D", tr_lit("Separar, duplicar")},
+                            {"Z", tr_lit("Cambiar la vista")},
+                            {"Num 1 3 7 5", tr_lit("Frente, costado, arriba, orto")},
+                            {"Esc", tr_lit("Cancelar / salir")},
+                        };
+                        for (const auto& r : keys) {
+                            ImGui::TableNextRow();
+                            ImGui::TableNextColumn();
+                            ImGui::TextDisabled("%s", r.k);
+                            ImGui::TableNextColumn();
+                            ImGui::TextUnformatted(r.d);
+                        }
+                        ImGui::EndTable();
+                    }
+                    ImGui::EndTabItem();
                 }
-                ImGui::SameLine();
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Der"))) {
-                    mesh_uv_nudge(0.05f, 0.f);
-                    mesh_refresh_preview();
-                }
-                ImGui::SameLine();
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Arriba"))) {
-                    mesh_uv_nudge(0.f, -0.05f);
-                    mesh_refresh_preview();
-                }
-                ImGui::SameLine();
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Abajo"))) {
-                    mesh_uv_nudge(0.f, 0.05f);
-                    mesh_refresh_preview();
-                }
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Centrar"))) {
-                    mesh_uv_center();
-                    mesh_refresh_preview();
-                }
-                ImGui::SameLine();
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Zoom+"))) {
-                    mesh_uv_zoom(1.1f);
-                    mesh_refresh_preview();
-                }
-                ImGui::SameLine();
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Zoom-"))) {
-                    mesh_uv_zoom(1.f / 1.1f);
-                    mesh_refresh_preview();
-                }
-                ImGui::SameLine();
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("UV Cube"))) mesh_cube_uv_sel();
-                ImGui::SameLine();
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Flip X"))) {
-                    mesh_uv_flip(true, false);
-                    mesh_refresh_preview();
-                }
-                ImGui::SameLine();
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Flip Y"))) {
-                    mesh_uv_flip(false, true);
-                    mesh_refresh_preview();
-                }
-                if (!has_faces) ImGui::EndDisabled();
-
-                ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Export"));
-                ImGui::SetNextItemWidth(140.f);
-                ImGui::InputText(omsi::ui::i18n::tr_lit("Nombre bake"), mesh_edit.bake_name, IM_ARRAYSIZE(mesh_edit.bake_name));
-                const bool can_sco = !mesh_edit.faces.empty();
-                if (!can_sco) ImGui::BeginDisabled();
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Bake .sco"))) mesh_bake_sco();
-                if (!can_sco) ImGui::EndDisabled();
-                if (!mesh_edit.o3d_edit_path.empty()) {
-                    ImGui::SameLine();
-                    if (ImGui::Button(omsi::ui::i18n::tr_lit("Guardar .o3d"))) mesh_save_o3d();
-                    ImGui::TextDisabled("%s", mesh_edit.o3d_edit_path.filename().string().c_str());
-                }
-                ImGui::PopStyleVar(2);
+                ImGui::EndTabBar();
+                ImGui::PopStyleVar(3);
             };
             mesh_edit_body_fn = mesh_body;
             if (!mesh_tab_hosted) {
@@ -10752,256 +10993,111 @@
             } else if (mesh_edit.uv_g) {
                 mesh_uv_g_end(true);
             }
-            {
-                const auto aff = mesh_collect_affected();
-                float lx = 0.f, ly = 0.f, lz = 0.f;
-                if (!aff.empty()) {
-                    std::vector<float> xs, ys, zs;
-                    xs.reserve(aff.size());
-                    ys.reserve(aff.size());
-                    zs.reserve(aff.size());
-                    for (int i : aff) {
-                        const auto& v = mesh_edit.verts[static_cast<std::size_t>(i)];
-                        xs.push_back(v.x);
-                        ys.push_back(v.y);
-                        zs.push_back(v.z);
-                    }
-                    auto mid = [](std::vector<float>& a) {
-                        std::sort(a.begin(), a.end());
-                        return a[a.size() / 2];
-                    };
-                    lx = mid(xs);
-                    ly = mid(ys);
-                    lz = mid(zs);
-                }
-                (void)vp;
-                ui::float_slot_begin("mesh_item", 15); // docked with the other small windows
-                ImGui::SetNextWindowSize(ImVec2(256.f, 210.f), ImGuiCond_Always);
-                const bool item_drawn = ImGui::Begin(omsi::ui::i18n::tr_lit("Item"), nullptr,
-                                                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoNav |
-                                                         ImGuiWindowFlags_NoSavedSettings);
-                ui::float_slot_end();
-                if (item_drawn) {
-                    ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Transform  (median sel)"));
-                    float loc[3] = {lx, ly, lz};
-                    static bool loc_cap = false;
-                    if (ImGui::DragFloat3(omsi::ui::i18n::tr_lit("Location"), loc, 0.01f) && !aff.empty() && !mesh_xform.active) {
-                        if (!loc_cap) {
-                            mesh_geo_cap();
-                            loc_cap = true;
-                        }
-                        const float dx = loc[0] - lx, dy = loc[1] - ly, dz = loc[2] - lz;
-                        for (int i : aff) {
-                            auto& v = mesh_edit.verts[static_cast<std::size_t>(i)];
-                            v.x += dx;
-                            v.y += dy;
-                            v.z += dz;
-                        }
-                        mesh_refresh_preview();
-                    }
-                    if (!ImGui::IsItemActive()) loc_cap = false;
-                    float rot[3] = {0.f, 0.f, 0.f};
-                    if (mesh_xform.active && mesh_xform.mode == 1) {
-                        if (mesh_xform.axis == 0) rot[0] = mesh_xform.disp_angle;
-                        else if (mesh_xform.axis == 1) rot[1] = mesh_xform.disp_angle;
-                        else if (mesh_xform.axis == 2) rot[2] = mesh_xform.disp_angle;
-                        else rot[2] = mesh_xform.disp_angle;
-                    }
-                    ImGui::BeginDisabled(true);
-                    ImGui::DragFloat3(omsi::ui::i18n::tr_lit("Rotation"), rot, 0.1f);
-                    ImGui::EndDisabled();
-                    float scv[3] = {1.f, 1.f, 1.f};
-                    if (mesh_xform.active && mesh_xform.mode == 2) {
-                        if (mesh_xform.axis == 0) scv[0] = mesh_xform.disp_scale;
-                        else if (mesh_xform.axis == 1) scv[1] = mesh_xform.disp_scale;
-                        else if (mesh_xform.axis == 2) scv[2] = mesh_xform.disp_scale;
-                        else scv[0] = scv[1] = scv[2] = mesh_xform.disp_scale;
-                    }
-                    ImGui::BeginDisabled(true);
-                    ImGui::DragFloat3(omsi::ui::i18n::tr_lit("Scale"), scv, 0.01f);
-                    ImGui::EndDisabled();
-                    if (mesh_xform.active && mesh_xform.mode == 3)
-                        ImGui::Text("Inset  %.3f m", mesh_xform.inset_thick);
-                    ImGui::TextDisabled(omsi::ui::i18n::tr_lit("R/S: Ctrl=paso  X/Y/Z eje"));
-                }
-                ImGui::End();
-            }
-            {
-                // docked with the other small windows (it used to sit on top of the left panel, hiding Undo/Redo
-                // and the Vertices/Edges/Faces buttons); starts collapsed
-                const float h = mesh_edit.shortcuts_collapsed ? 32.f : 196.f;
-                ui::float_slot_begin("mesh_shortcuts", 16);
-                ImGui::SetNextWindowSize(ImVec2(300.f, h), ImGuiCond_Always);
-                if (ImGui::Begin(omsi::ui::i18n::tr_lit("Atajos mesh"), nullptr,
-                                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
-                                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav |
-                                     ImGuiWindowFlags_NoFocusOnAppearing)) {
-                    if (ImGui::SmallButton(mesh_edit.shortcuts_collapsed ? omsi::ui::i18n::tr_lit("Atajos mesh  [+]") : "[-]"))
-                        mesh_edit.shortcuts_collapsed = !mesh_edit.shortcuts_collapsed;
-                    if (!mesh_edit.shortcuts_collapsed) {
-                        ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("1/2/3 vertices/edges/caras  Ctrl+clic camino"));
-                        ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Z vista Render/Solid/Wire  Shift+Z wireframe"));
-                        ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Numpad 1/3/7 (+Ctrl) vistas  5 orto  9 opuesto  2/4/6/8 girar"));
-                        ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("A sel (UV: solo esta tex)  C circulo"));
-                        ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("V/E/F pick+snap UV  Ctrl G: borde tex"));
-                        ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("G/R/S  R eje bbox  Ctrl+R 90  Shift+rueda zoom"));
-                        ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Rueda pan UV  Esc cancela G/R/S"));
-                        ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Y split caras  Shift+D dup (edges)"));
-                    }
-                }
-                ImGui::End();
-            }
             if (mesh_edit.tex_browser_open) {
-                ImGui::OpenPopup("MeshTexBrowser");
-                ImGui::SetNextWindowSize(ImVec2(620.f, 520.f), ImGuiCond_FirstUseEver);
-            }
-            if (ImGui::BeginPopupModal("MeshTexBrowser", &mesh_edit.tex_browser_open, ImGuiWindowFlags_NoCollapse)) {
-                ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Agregar textura"));
-                ImGui::Separator();
-                std::error_code ec;
-                if (mesh_edit.tex_browser_cwd.empty() ||
-                    !std::filesystem::is_directory(mesh_edit.tex_browser_cwd, ec))
-                    mesh_edit.tex_browser_cwd = cfg.omsi_root / "Sceneryobjects";
-                auto path_u8 = [](const std::filesystem::path& p) -> std::string {
-                    try {
-                        const auto u8 = p.u8string();
-                        return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
-                    } catch (const std::filesystem::filesystem_error&) {
-                        return {};
+                using omsi::ui::i18n::tr_lit;
+                static std::vector<omsi::editor::TextureEntry> s_files;
+                static std::vector<std::filesystem::path> s_dirs;
+                static std::string s_shown; // what s_files / s_dirs were made for
+                const std::string title = std::string(tr_lit("Elegir textura")) + "###mesh_tex_browser";
+                ImGui::OpenPopup(title.c_str());
+                const ImVec2 vp = ImGui::GetMainViewport()->Size;
+                ImGui::SetNextWindowSize(ImVec2((std::min)(860.f, vp.x * 0.9f), (std::min)(640.f, vp.y * 0.85f)), ImGuiCond_Appearing);
+                ImGui::SetNextWindowPos(ImVec2(vp.x * 0.5f, vp.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+                if (ImGui::BeginPopupModal(title.c_str(), &mesh_edit.tex_browser_open, ImGuiWindowFlags_NoCollapse)) {
+                    if (ImGui::IsWindowAppearing()) {
+                        ImGui::SetKeyboardFocusHere();
+                        s_shown.clear();
                     }
-                };
-                std::filesystem::path want_root = cfg.omsi_root / "Sceneryobjects";
-                {
-                    std::error_code iec;
-                    if (!std::filesystem::is_directory(want_root, iec)) want_root = mesh_edit.tex_browser_cwd;
-                    const auto cwd_n = mesh_edit.tex_browser_cwd.lexically_normal();
-                    const auto root_n = want_root.lexically_normal();
-                    auto under = [](const std::wstring& child, const std::wstring& root) {
-                        if (root.empty() || child.size() < root.size()) return false;
-                        if (child.compare(0, root.size(), root) != 0) return false;
-                        if (child.size() == root.size()) return true;
-                        const wchar_t sep = child[root.size()];
-                        return sep == L'\\' || sep == L'/';
-                    };
-                    if (!under(cwd_n.native(), root_n.native()) && cwd_n.native() != root_n.native())
-                        want_root = cwd_n;
-                }
-                ui::browser_index_ensure(want_root);
-                char cwd_buf[512]{};
-                const std::string cwd_utf8 = path_u8(mesh_edit.tex_browser_cwd);
-                std::snprintf(cwd_buf, sizeof(cwd_buf), "%s", cwd_utf8.c_str());
-                ImGui::SetNextItemWidth(-1.f);
-                if (ImGui::InputText(omsi::ui::i18n::tr_lit("Ruta"), cwd_buf, sizeof(cwd_buf), ImGuiInputTextFlags_EnterReturnsTrue)) {
-                    const std::filesystem::path p = cwd_buf;
-                    if (std::filesystem::is_directory(p, ec)) mesh_edit.tex_browser_cwd = p.lexically_normal();
-                }
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Ir"))) {
-                    const std::filesystem::path p = cwd_buf;
-                    if (std::filesystem::is_directory(p, ec)) mesh_edit.tex_browser_cwd = p.lexically_normal();
-                }
-                ImGui::SameLine();
-                if (ImGui::Button("..") && mesh_edit.tex_browser_cwd.has_parent_path())
-                    mesh_edit.tex_browser_cwd = mesh_edit.tex_browser_cwd.parent_path();
-                ImGui::SameLine();
-                if (ImGui::Button(omsi::ui::i18n::tr_lit("Cancelar"))) {
-                    mesh_edit.tex_browser_open = false;
-                    ImGui::CloseCurrentPopup();
-                }
-                struct TexRow {
-                    bool dir = false;
-                    std::filesystem::path path;
-                    std::string label;
-                };
-                std::vector<TexRow> rows;
-                {
-                    std::error_code lec;
-                    std::filesystem::directory_iterator it(
-                        mesh_edit.tex_browser_cwd, std::filesystem::directory_options::skip_permission_denied, lec);
-                    const std::filesystem::directory_iterator end;
-                    for (; it != end; it.increment(lec)) {
-                        if (lec) {
-                            lec.clear();
-                            continue;
+                    ImGui::SetNextItemWidth(-1.f);
+                    ImGui::InputTextWithHint("##texfil", tr_lit("Buscar en todas las texturas de OMSI: techo, brick, asphalt..."),
+                                             mesh_edit.tex_browser_filter, IM_ARRAYSIZE(mesh_edit.tex_browser_filter));
+                    const std::string filt = mesh_edit.tex_browser_filter;
+                    const bool ready = omsi::editor::texture_index_ready();
+                    static unsigned texture_gen_shown = 0;
+                    static double s_gen_t = 0.0;
+                    if (ImGui::GetTime() - s_gen_t > 0.5) {
+                        s_gen_t = ImGui::GetTime();
+                        texture_gen_shown = omsi::editor::texture_index_generation() + 1u;
+                    }
+                    const std::string want = filt.empty() ? "d" + path_utf8(mesh_edit.tex_browser_cwd) : "s" + std::to_string(ready ? 0u : texture_gen_shown) + filt;
+                    if (want != s_shown) {
+                        s_shown = want;
+                        s_dirs.clear();
+                        if (filt.empty()) omsi::editor::texture_index_list(mesh_edit.tex_browser_cwd, s_dirs, s_files);
+                        else s_files = omsi::editor::texture_index_search(filt, 400);
+                    }
+                    if (!filt.empty()) {
+                        ImGui::TextDisabled(tr_lit("%d texturas"), static_cast<int>(s_files.size()));
+                        if (!ready) {
+                            ImGui::SameLine();
+                            ImGui::TextDisabled(tr_lit("(leyendo las carpetas...)"));
                         }
-                        try {
-                            TexRow r;
-                            r.path = it->path();
-                            r.label = path_u8(r.path.filename());
-                            std::error_code iec;
-                            if (it->is_directory(iec) && !iec) {
-                                r.dir = true;
-                                rows.push_back(std::move(r));
-                            } else if (it->is_regular_file(iec) && !iec && mesh_tex_ext_ok(r.path)) {
-                                rows.push_back(std::move(r));
+                    } else {
+                        for (const char* sub : {"Texture", "Sceneryobjects", "Splines"}) {
+                            if (ImGui::SmallButton(sub)) mesh_edit.tex_browser_cwd = cfg.omsi_root / sub;
+                            ImGui::SameLine();
+                        }
+                        ImGui::TextDisabled("%s", path_utf8(mesh_edit.tex_browser_cwd.lexically_relative(cfg.omsi_root)).c_str());
+                    }
+                    std::filesystem::path go, chosen;
+                    if (ImGui::BeginChild("mesh_tex_grid", ImVec2(0.f, 0.f), ImGuiChildFlags_Borders)) {
+                        const float gap = ImGui::GetStyle().ItemSpacing.x;
+                        const float avail = ImGui::GetContentRegionAvail().x;
+                        if (filt.empty()) { // folders: compact, three per row
+                            const float wd = (avail - gap * 2.f) / 3.f;
+                            int n = 0;
+                            if (mesh_edit.tex_browser_cwd != cfg.omsi_root && ImGui::Button(tr_lit("Subir una carpeta"), ImVec2(wd, 0.f)))
+                                go = mesh_edit.tex_browser_cwd.parent_path();
+                            ++n;
+                            ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.f, 0.5f));
+                            for (const auto& d : s_dirs) {
+                                if (n++ % 3) ImGui::SameLine();
+                                const std::string lab = path_utf8(d.filename());
+                                ImGui::PushID(lab.c_str());
+                                if (ImGui::Button((lab + "/").c_str(), ImVec2(wd, 0.f))) go = d;
+                                ImGui::PopID();
                             }
-                        } catch (const std::filesystem::filesystem_error&) {
-                            continue;
+                            ImGui::PopStyleVar();
                         }
-                    }
-                }
-                std::sort(rows.begin(), rows.end(), [](const TexRow& a, const TexRow& b) {
-                    if (a.dir != b.dir) return a.dir > b.dir;
-                    return a.label < b.label;
-                });
-                ImGui::SetNextItemWidth(-1.f);
-                ImGui::InputTextWithHint("##texfil", omsi::ui::i18n::tr_lit("Buscar por nombre..."), mesh_edit.tex_browser_filter,
-                                         IM_ARRAYSIZE(mesh_edit.tex_browser_filter));
-                if (ui::browser_index_busy() || !ui::browser_index_ready(want_root))
-                    ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Indexando…"));
-                std::string filt = mesh_edit.tex_browser_filter;
-                for (char& c : filt) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                int match_budget = 0;
-                auto tex_ok = [&](const std::filesystem::path& p) { return mesh_tex_ext_ok(p); };
-                const bool idx_ready = ui::browser_index_ready(want_root);
-                ++mesh_edit.tex_thumb_clock;
-                mesh_edit.tex_thumb_loads = 0;
-                if (ImGui::BeginChild("mesh_tex_rows", ImVec2(-1.f, 340.f), true)) {
-                    for (const auto& r : rows) {
-                        if (!filt.empty() && !ui::browser_name_matches(r.label, filt)) {
-                            if (!(r.dir && idx_ready &&
-                                  ui::browser_dir_has_match(r.path, filt, tex_ok, 0, match_budget)))
-                                continue;
-                        }
-                        ImGui::PushID(path_u8(r.path).c_str());
-                        const float thumb = 56.f;
-                        if (!r.dir) {
-                            const ImVec2 tp = ImGui::GetCursorScreenPos();
-                            std::uint64_t gpu = 0;
-                            if (ImGui::IsRectVisible(tp, ImVec2(tp.x + thumb, tp.y + thumb)))
-                                gpu = mesh_tex_thumb(r.path);
-                            if (gpu)
-                                ImGui::Image(static_cast<ImTextureID>(gpu), ImVec2(thumb, thumb));
-                            else
-                                ImGui::Dummy(ImVec2(thumb, thumb));
-                            ImGui::GetWindowDrawList()->AddRect(tp, ImVec2(tp.x + thumb, tp.y + thumb),
-                                                                IM_COL32(90, 90, 98, 255));
-                            ImGui::SameLine();
-                        } else {
-                            ImGui::Dummy(ImVec2(thumb, thumb));
-                            ImGui::SameLine();
-                        }
-                        const std::string lab = r.dir ? ("[dir] " + r.label) : r.label;
-                        if (ImGui::Selectable(lab.c_str(), false, 0, ImVec2(0.f, thumb))) {
-                            if (r.dir) {
-                                mesh_edit.tex_browser_cwd = r.path.lexically_normal();
-                            } else {
-                                const std::size_t before = mesh_edit.tex_list.size();
-                                if (mesh_tex_append_path(r.path)) {
-                                    if (before == 0) {
-                                        mesh_geo_cap();
-                                        for (auto& f : mesh_edit.faces) f.mat = -1;
-                                    }
-                                    mesh_assign_sel_mat(mesh_edit.tex_sel);
+                        const float cell_w = 112.f;
+                        const int cols = (std::max)(1, static_cast<int>((avail + gap) / (cell_w + gap)));
+                        const float th = 96.f, cell_h = th + ImGui::GetTextLineHeight() + 8.f;
+                        const int nrow = (static_cast<int>(s_files.size()) + cols - 1) / cols;
+                        ImGuiListClipper clip;
+                        clip.Begin(nrow, cell_h + ImGui::GetStyle().ItemSpacing.y);
+                        while (clip.Step())
+                            for (int row = clip.DisplayStart; row < clip.DisplayEnd; ++row)
+                                for (int c = 0; c < cols; ++c) {
+                                    const std::size_t i = static_cast<std::size_t>(row) * static_cast<std::size_t>(cols) + static_cast<std::size_t>(c);
+                                    if (i >= s_files.size()) break;
+                                    const auto& t = s_files[i];
+                                    if (c) ImGui::SameLine();
+                                    ImGui::PushID(static_cast<int>(i));
+                                    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+                                    if (ImGui::InvisibleButton("##t", ImVec2(cell_w, cell_h))) chosen = t.path;
+                                    const bool hov = ImGui::IsItemHovered();
+                                    auto* dl = ImGui::GetWindowDrawList();
+                                    const ImVec2 a(p0.x + (cell_w - th) * 0.5f, p0.y + 2.f), b(a.x + th, a.y + th);
+                                    if (const auto gpu = mesh_tex_thumb(t.path)) dl->AddImage(static_cast<ImTextureID>(gpu), a, b);
+                                    else dl->AddRectFilled(a, b, IM_COL32(60, 58, 54, 255), 4.f);
+                                    dl->AddRect(a, b, hov ? IM_COL32(230, 175, 80, 255) : IM_COL32(90, 90, 98, 255), 0.f, 0, hov ? 2.f : 1.f);
+                                    dl->PushClipRect(ImVec2(p0.x, b.y), ImVec2(p0.x + cell_w, p0.y + cell_h), true);
+                                    dl->AddText(ImVec2(p0.x + 4.f, b.y + 3.f), ImGui::GetColorU32(hov ? ImGuiCol_Text : ImGuiCol_TextDisabled), t.label.c_str());
+                                    dl->PopClipRect();
+                                    if (hov) ImGui::SetTooltip("%s", path_utf8(t.path.lexically_relative(cfg.omsi_root)).c_str());
+                                    ImGui::PopID();
                                 }
-                                mesh_edit.tex_browser_open = false;
-                                ImGui::CloseCurrentPopup();
-                            }
-                        }
-                        ImGui::PopID();
                     }
+                    ImGui::EndChild();
+                    if (!go.empty()) mesh_edit.tex_browser_cwd = go.lexically_normal();
+                    if (!chosen.empty()) {
+                        mesh_take_texture(chosen);
+                        mesh_edit.tex_browser_open = false;
+                    }
+                    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) mesh_edit.tex_browser_open = false;
+                    if (!mesh_edit.tex_browser_open) ImGui::CloseCurrentPopup();
+                    ImGui::EndPopup();
                 }
-                ImGui::EndChild();
-                ImGui::EndPopup();
             }
         }
     };

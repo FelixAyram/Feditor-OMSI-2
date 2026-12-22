@@ -21,6 +21,11 @@ void open_restore_points();
 void open_merge();
 void draw_merge();
 [[nodiscard]] bool merge_is_open();
+// A new map out of a bus line (route_import_window.cpp)
+void open_route_import();
+void draw_route_import();
+[[nodiscard]] std::filesystem::path live_map_dir();
+void request_set_bus(const std::string& bus);
 // for map_merge_ui.cpp
 [[nodiscard]] std::filesystem::path omsi_root_for_merge();
 void request_open_map(const std::filesystem::path& global_cfg);
@@ -29,9 +34,10 @@ void request_open_map(const std::filesystem::path& global_cfg);
 void draw();
 
 struct Request {
-    enum class Kind { None, OpenMap, RestorePoint, SetGeoRef } kind = Kind::None;
+    enum class Kind { None, OpenMap, RestorePoint, SetGeoRef, SetBus } kind = Kind::None;
     std::filesystem::path global_cfg; // OpenMap
     std::string point_id;             // RestorePoint
+    std::string bus;                  // SetBus: the .bus of the open map's timetable
     double lat = 0.0, lon = 0.0;      // SetGeoRef: the spot under the camera
     int then = 0;                     // SetGeoRef: what to run after (GeoThen)
 };

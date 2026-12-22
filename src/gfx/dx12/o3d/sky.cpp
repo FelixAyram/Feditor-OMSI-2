@@ -590,6 +590,13 @@ void HelloO3dRenderer::set_sky_environment(const SkyEnvironment& env) {
 } // namespace omsi::gfx::dx12
 
 namespace omsi::gfx::dx12 {
+void HelloO3dRenderer::set_relief_textures(const std::vector<std::pair<std::string, int>>& levels) {
+    if (!impl_) return;
+    impl_->relief_tex.clear();
+    for (const auto& [key, level] : levels)
+        impl_->relief_tex[relief_key_hash(key)] = static_cast<std::uint8_t>((std::clamp)(level, 0, 7));
+    scene_dirty(*impl_, "set_relief_textures");
+}
 void HelloO3dRenderer::set_rain_wetness(float wetness) {
     if (!impl_) return;
     impl_->rain_wetness = (std::clamp)(wetness, 0.f, 1.f);

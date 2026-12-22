@@ -365,7 +365,7 @@ std::vector<float> make_flat_terrain_heights(const float height) {
 
 bool paint_terrain_brush(std::vector<float>& heights, const float size_meters, const float local_x,
                          const float local_y, const float radius_m, const TerrainBrushMode mode,
-                         const float amount, const float set_height) {
+                         const float amount, const float set_height, const bool square) {
     if (heights.size() < static_cast<std::size_t>(kTerrainDim * kTerrainDim)) return false;
     const float size = size_meters > 0.01f ? size_meters : map::kStandardTileMeters;
     const float step = size / static_cast<float>(kTerrainDim - 1);
@@ -378,7 +378,8 @@ bool paint_terrain_brush(std::vector<float>& heights, const float size_meters, c
             const float py = static_cast<float>(yi) * step;
             const float dx = px - local_x;
             const float dy = py - local_y;
-            const float d2 = dx * dx + dy * dy;
+            const float side = std::fmax(std::fabs(dx), std::fabs(dy));
+            const float d2 = square ? side * side : dx * dx + dy * dy;
             if (d2 > brush_r2) continue;
             const float t = 1.f - std::sqrt(d2) / brush_r; // 1 at center → 0 at edge
             const float w = t * t;
@@ -579,7 +580,7 @@ bool write_bmp24(const std::filesystem::path& path, const int w, const int h, co
 bool paint_omsi_ground_layer_mask(const std::filesystem::path& map_path, const int layer_index,
                                   const float size_meters, const float local_x, const float local_y,
                                   const float radius_m, const bool rubber, const int mask_px,
-                                  const float hardness, const float strength) {
+                                  const float hardness, const float strength, const bool square) {
     if (map_path.empty() || layer_index < 1 || mask_px < 8) return false;
     const auto path = ground_layer_mask_path(map_path, layer_index);
     std::vector<std::uint8_t> a8;
@@ -605,8 +606,10 @@ bool paint_omsi_ground_layer_mask(const std::filesystem::path& map_path, const i
             const float wy = (static_cast<float>(yi) + 0.5f) / static_cast<float>(h) * size;
             const float dx = wx - local_x;
             const float dy = wy - paint_y;
-            if (dx * dx + dy * dy > brush_r2) continue;
-            float t = 1.f - std::sqrt(dx * dx + dy * dy) / brush_r;
+            const float side = std::fmax(std::fabs(dx), std::fabs(dy));
+            const float d2 = square ? side * side : dx * dx + dy * dy;
+            if (d2 > brush_r2) continue;
+            float t = 1.f - std::sqrt(d2) / brush_r;
             if (t < 0.02f) continue;
             if (hard > 0.85f) {
                 // hard edge: keep full strength until near rim

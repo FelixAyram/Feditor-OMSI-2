@@ -493,4 +493,65 @@ std::optional<float> HelloO3dRenderer::pick_surface_hit_tri(float ox, float oy, 
     return hz;
 }
 
+std::filesystem::path HelloO3dRenderer::pick_surface_texture(float ox, float oy, float oz, float dx, float dy, float dz,
+                                                             const std::size_t* exclude_chunks, std::size_t exclude_count,
+                                                             std::size_t* out_chunk) const {
+    if (out_chunk) *out_chunk = static_cast<std::size_t>(-1);
+    if (!impl_ || impl_->srv_stride == 0) return {};
+    std::size_t best_i = static_cast<std::size_t>(-1);
+    float best_t = 1e9f;
+    for (std::size_t i = 0; i < impl_->mesh_chunks.size(); ++i) {
+        const auto& chunk = impl_->mesh_chunks[i];
+        if (!chunk.meta.visible || chunk.screen_space) continue;
+        float t_box = 0.f;
+        if (!ray_hits_chunk_world_aabb(ox, oy, oz, dx, dy, dz, chunk, t_box) || t_box > best_t) continue;
+        if (exclude_chunks && std::find(exclude_chunks, exclude_chunks + exclude_count, i) != exclude_chunks + exclude_count) continue;
+        float t = 0.f;
+        if (!ray_hits_chunk_triangles(ox, oy, oz, dx, dy, dz, chunk, impl_->mesh_chunks, t) || t >= best_t) continue;
+        best_t = t;
+        best_i = i;
+    }
+    if (best_i == static_cast<std::size_t>(-1)) return {};
+    if (out_chunk) *out_chunk = best_i;
+    const GpuMeshChunk& chunk = impl_->mesh_chunks[best_i];
+    const GpuMeshChunk* src = &chunk;
+    if (chunk.pick_positions.empty() && chunk.pick_src < impl_->mesh_chunks.size()) src = &impl_->mesh_chunks[chunk.pick_src];
+    std::size_t hit_k = static_cast<std::size_t>(-1);
+    const ChunkInvCache& cc = chunk_inv_cache(chunk);
+    if (!cc.singular && !src->pick_positions.empty()) {
+        const DirectX::XMMATRIX inv = DirectX::XMLoadFloat4x4(&cc.inv);
+        DirectX::XMFLOAT3 lo{}, ld{};
+        DirectX::XMStoreFloat3(&lo, DirectX::XMVector3Transform(DirectX::XMVectorSet(ox, oy, oz, 1.f), inv));
+        DirectX::XMStoreFloat3(&ld, DirectX::XMVector3TransformNormal(DirectX::XMVectorSet(dx, dy, dz, 0.f), inv));
+        float best = 1e9f;
+        for (std::size_t k = 0; k + 2 < src->pick_indices.size(); k += 3) {
+            const auto& a = src->pick_positions[src->pick_indices[k]];
+            const auto& b = src->pick_positions[src->pick_indices[k + 1]];
+            const auto& c = src->pick_positions[src->pick_indices[k + 2]];
+            float tt = 0.f;
+            if (!ray_hits_triangle(lo.x, lo.y, lo.z, ld.x, ld.y, ld.z, {a.x, a.y, a.z}, {b.x, b.y, b.z}, {c.x, c.y, c.z}, tt)) continue;
+            if (tt < best) {
+                best = tt;
+                hit_k = k;
+            }
+        }
+    }
+    auto file_of = [&](const MaterialDrawBatch& b) -> std::filesystem::path {
+        if (!b.has_texture || b.srv_gpu.ptr < impl_->srv_heap_gpu.ptr) return {};
+        const auto slot = static_cast<std::uint32_t>((b.srv_gpu.ptr - impl_->srv_heap_gpu.ptr) / impl_->srv_stride);
+        const auto it = impl_->texture_slot_files.find(slot);
+        return it == impl_->texture_slot_files.end() ? std::filesystem::path{} : it->second;
+    };
+    const std::vector<MaterialDrawBatch>* lists[3] = {&chunk.opaque_batches, &chunk.alpha_batches, &chunk.alpha_nozwrite_batches};
+    if (hit_k != static_cast<std::size_t>(-1))
+        for (const auto* l : lists)
+            for (const auto& b : *l)
+                if (hit_k >= b.index_start && hit_k < static_cast<std::size_t>(b.index_start) + b.index_count)
+                    if (auto p = file_of(b); !p.empty()) return p;
+    for (const auto* l : lists) // no triangle to go by: the mesh's first texture
+        for (const auto& b : *l)
+            if (auto p = file_of(b); !p.empty()) return p;
+    return {};
+}
+
 } // namespace omsi::gfx::dx12

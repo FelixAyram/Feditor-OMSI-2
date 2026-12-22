@@ -13,6 +13,10 @@
 
 #include "app/map_editor/editor_types.hpp"
 #include "ui/asset_search.hpp"
+#include "ui/pbr_window.hpp"
+#include "editor/mesh_shapes.hpp"
+#include "editor/texture_index.hpp"
+#include "omsi/route_map_gen.hpp"
 #include "ui/i18n.hpp"
 #include "ui/theme.hpp"
 
@@ -84,6 +88,7 @@
 #include "ui/map_editor_imgui_panel.hpp"
 #include "ui/imgui_folder_picker.hpp"
 #include "omsi/junction_gen.hpp"
+#include "routegen/aerial_cross.hpp"
 #include "omsi/spline_conform.hpp"
 #include "ui/editor_shortcuts.hpp"
 #include "ui/launcher.hpp"

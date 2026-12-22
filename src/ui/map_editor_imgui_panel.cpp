@@ -2504,6 +2504,9 @@ void draw_object_props_single(EditorSidePanel& panel) {
         ImGui::EndTable();
     }
 
+    if (ImGui::Button(i18n::tr_lit("Materiales (normal, relieve, PBR)"), ImVec2(-1.f, 0.f))) st.relief_win_open = true;
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", i18n::tr_lit("Genera el normal map desde las texturas del .sco o .sli elegido, así tienen profundidad."));
     prop_group(i18n::tr_lit("Vinculos"), kColLink);
     float parent_f = static_cast<float>(st.parent_id_field);
     float attach_f = static_cast<float>(st.attach_point_field);
@@ -2818,6 +2821,9 @@ void draw_spline_props_single(EditorSidePanel& panel, std::size_t spline_group_c
         ImGui::EndTable();
     }
 
+    if (ImGui::Button(i18n::tr_lit("Materiales (normal, relieve, PBR)"), ImVec2(-1.f, 0.f))) st.relief_win_open = true;
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", i18n::tr_lit("Genera el normal map desde las texturas del .sco o .sli elegido, así tienen profundidad."));
     prop_group(i18n::tr_lit("Terreno"), kColTerrain);
     if (prop_rows_begin("##spl_terr", 0.30f)) {
         // Must sit before the dirty→fire gate so combo changes reach edit_splines / .map patch.
@@ -3320,6 +3326,12 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
         ImGui::TextColored(ImVec4(1.f, 0.62f, 0.3f, 1.f), "%s",
                            i18n::tr_lit("Solo visualizacion: el terreno no se puede editar."));
     }
+    auto shape_row = [&] {
+        row(omsi::ui::i18n::tr_lit("Forma"));
+        const char* shapes[2] = {i18n::tr_lit("Círculo"), i18n::tr_lit("Cuadrado")};
+        int si = brush.square ? 1 : 0;
+        if (ImGui::Combo("##brush_shape", &si, shapes, 2)) brush.square = si == 1;
+    };
     // Each sub-section sets terrain_active_sub while it is drawn; the 3D brush only acts for its own section.
     st.terrain_active_sub = -1;
     if (!ImGui::BeginTabBar("##terrain_sub")) return;
@@ -3355,6 +3367,7 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
         }
 
         sec(omsi::ui::i18n::tr_lit("Pincel"));
+        shape_row();
         row(omsi::ui::i18n::tr_lit("Tamano (m)"));
         ImGui::DragFloat("##brush_sz", &brush.brush_size_m, 0.5f, 1.f, 500.f, "%.1f m");
         tip(omsi::ui::i18n::tr_lit("Radio de influencia del pincel en metros."));
@@ -3453,7 +3466,7 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
         sec(omsi::ui::i18n::tr_lit("Pincel de capa"));
         if (ImGui::RadioButton(omsi::ui::i18n::tr_lit("Pintar capa"), brush.mode == TerrainBrushModeUi::PaintLayer))
             brush.mode = TerrainBrushModeUi::PaintLayer;
-        tip(omsi::ui::i18n::tr_lit("Pinta la capa activa sobre el terreno con el pincel (tamano y velocidad de la pestana Terreno no aplican)."));
+        tip(omsi::ui::i18n::tr_lit("Pinta la capa activa sobre el terreno con el pincel."));
         ImGui::SameLine();
         if (ImGui::RadioButton(omsi::ui::i18n::tr_lit("Goma capa"), brush.mode == TerrainBrushModeUi::RubberLayer))
             brush.mode = TerrainBrushModeUi::RubberLayer;
@@ -3465,6 +3478,13 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
             ImGui::SameLine();
             ImGui::SetNextItemWidth(160.f);
             ImGui::Combo("##lasso_action", &st.terrain_lasso_action, actions, 2);
+        }
+
+        if (!st.terrain_lasso) {
+            shape_row();
+            row(omsi::ui::i18n::tr_lit("Tamano (m)"));
+            ImGui::DragFloat("##layer_brush_sz", &brush.brush_size_m, 0.5f, 1.f, 500.f, "%.1f m");
+            tip(omsi::ui::i18n::tr_lit("Radio de influencia del pincel en metros."));
         }
 
         sec(omsi::ui::i18n::tr_lit("Capas de suelo"));
@@ -4515,7 +4535,9 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
 
     bool spawn_changed = false;
     bool markers_changed = false;
-    if (tool == EditorTool::Spline && insp_header(i18n::tr_lit("Encadenado de splines"), kColLink)) {
+    // Make mesh (it runs over the Spline tool): nothing of splines, only what moving with snap uses
+    const bool mesh_on = g_mesh_tab_active && g_mesh_tab_active();
+    if (!mesh_on && tool == EditorTool::Spline && insp_header(i18n::tr_lit("Encadenado de splines"), kColLink)) {
         markers_changed |= insp_switch(i18n::tr_lit("Pegar cadena"), &st.spline_stick_chain);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Pegar cadena: al mover o editar una spline, las conectadas (anterior y siguiente)\n"
@@ -4527,7 +4549,7 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
                               "hasta el vecino en vez de dejar la union rota.\n"
                               "Usalo al arrastrar un nodo lejos de su posicion original."));
     }
-    if (tool == EditorTool::Spline && insp_header(i18n::tr_lit("Alinear spline a la de abajo"), kColGeom)) {
+    if (!mesh_on && tool == EditorTool::Spline && insp_header(i18n::tr_lit("Alinear spline a la de abajo"), kColGeom)) {
         spawn_changed |= insp_switch(i18n::tr_lit("Alinear a la spline de abajo"), &st.conform_enabled);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", i18n::tr_lit("Al mover una spline con G sobre otra (o manteniendo Alt mientras la mueves),\n"
@@ -4573,6 +4595,7 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
                               "de una sola vez, sin ondas. Si esta encadenada, el inicio no se mueve."));
     }
     if (insp_header(i18n::tr_lit("Colocacion"), kColGeom)) {
+        if (!mesh_on) {
         // A .sco has no start / end: only its height follows the 3D below.
         spawn_changed |= insp_switch(tool == EditorTool::Object ? i18n::tr_lit("Alinear altura al 3D")
                                                                 : i18n::tr_lit("Apoyar inicio sobre 3D"),
@@ -4595,6 +4618,7 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
                                   "spline atraviese lo que tiene debajo, con el cuerpo lo mas pegado posible\n"
                                   "a esa superficie. Se calcula al soltar, sin congelar."));
             ImGui::Unindent(14.f);
+        }
         }
         insp_switch(i18n::tr_lit("Snap con Ctrl+Alt"), &st.grab_snap);
         if (ImGui::IsItemHovered())
@@ -5775,7 +5799,11 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
     // docked bottom panel of the centre zone (between the side panel and the inspector), like a project browser
     const float w=rest+10.f;
     const float avail_h=vp->WorkSize.y-kLayToolbarH-kLayStatusH;
-    const float h=st.docks_size_mode==2?avail_h*.70f:(st.docks_size_mode==1?40.f:(std::clamp)(avail_h*.30f,200.f,320.f));
+    // (Make mesh: the library stays folded so the model has the whole height, unless opened there)
+    const bool mesh_on=g_mesh_tab_active&&g_mesh_tab_active();
+    static int s_mesh_mode=1;
+    int& size_mode=mesh_on?s_mesh_mode:st.docks_size_mode;
+    const float h=size_mode==2?avail_h*.70f:(size_mode==1?40.f:(std::clamp)(avail_h*.30f,200.f,320.f));
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x+left,vp->WorkPos.y+vp->WorkSize.y-kLayStatusH),ImGuiCond_Always,ImVec2(0,1));
     ImGui::SetNextWindowSize(ImVec2(w,h),ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(1.f);
@@ -5790,10 +5818,10 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
     if (ui_font_strong()) ImGui::PopFont();
     const float controls_w = 3.f*30.f + 2.f*3.f;
     ImGui::SameLine((std::max)(8.f,ImGui::GetWindowContentRegionMax().x-controls_w));
-    if(dock_icon_button("dock_min",0)) st.docks_size_mode=1; if(ImGui::IsItemHovered())ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Minimizar la biblioteca")); ImGui::SameLine(0,3);
-    if(dock_icon_button("dock_restore",1)) st.docks_size_mode=0; if(ImGui::IsItemHovered())ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Tamano normal")); ImGui::SameLine(0,3);
-    if(dock_icon_button("dock_max",2)) st.docks_size_mode=2; if(ImGui::IsItemHovered())ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Maximizar la biblioteca"));
-    if(st.docks_size_mode!=1){
+    if(dock_icon_button("dock_min",0)) size_mode=1; if(ImGui::IsItemHovered())ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Minimizar la biblioteca")); ImGui::SameLine(0,3);
+    if(dock_icon_button("dock_restore",1)) size_mode=0; if(ImGui::IsItemHovered())ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Tamano normal")); ImGui::SameLine(0,3);
+    if(dock_icon_button("dock_max",2)) size_mode=2; if(ImGui::IsItemHovered())ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Maximizar la biblioteca"));
+    if(size_mode!=1){
         ImGui::Separator();
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::InputTextWithHint("##dock_search",i18n::tr_lit("Buscar SCO/SLI…"),st.docks_search,sizeof(st.docks_search));
@@ -5820,7 +5848,7 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
         for(int i=0;i<(int)st.fav_cats.size();++i){if(ImGui::Selectable(st.fav_cats[(size_t)i].name.c_str(),st.fav_active_cat==i)){auto& c=st.fav_cats[(size_t)i];bool dup=false;for(auto&q:c.items)if(q.path==st.docks_pending_item&&q.spline==st.docks_pending_item_spline)dup=true;if(!dup&&!st.docks_pending_item.empty())c.items.push_back({st.docks_pending_item_spline,st.docks_pending_item,omsi::path_utf8(st.docks_pending_item.filename())});st.fav_active_cat=i;st.docks_pending_item.clear();save_editor_docks(st);ImGui::CloseCurrentPopup();}}
         if(ImGui::Button(i18n::tr_lit("Cancelar"))){st.docks_pending_item.clear();ImGui::CloseCurrentPopup();} ImGui::EndPopup();
     }
-    if (st.docks_size_mode == 1) { ImGui::End(); return; }
+    if (size_mode == 1) { ImGui::End(); return; }
 
     // Same layout in every tab: [lists column: toolbar on top, then the lists] | [content column: action bar on top, then items].
     auto tt = [](const char* t) { if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", t); };
@@ -6860,6 +6888,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
             if (ImGui::BeginMenu(i18n::tr_lit("Mapas"))) {
                 if (ImGui::MenuItem(i18n::tr_lit("Explorar mapas…"))) map_hub::open_browser();
                 if (ImGui::MenuItem(i18n::tr_lit("Crear mapa nuevo…"))) map_hub::open_new_map();
+                if (ImGui::MenuItem(i18n::tr_lit("Mapa desde una línea de colectivo…"))) map_hub::open_route_import();
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", i18n::tr_lit("Desde la plantilla que trae OMSI (template\\NewMap), ficticio o en un lugar real."));
                 if (ImGui::MenuItem(i18n::tr_lit("Coordenadas a WorldCoordinates…"))) map_hub::open_coords();
@@ -6929,7 +6958,10 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                         ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Cambia todas las apariciones de la pieza actual por otra del catalogo (con miniaturas).\nQueda en memoria hasta Save y se puede deshacer."));
                 }
                 menu_section(i18n::tr_lit("Mallas y splines"));
-                if (ImGui::MenuItem(i18n::tr_lit("Bake mesh .o3d"))) {
+                if (ImGui::MenuItem(i18n::tr_lit("Materiales (normal, relieve, PBR)"), nullptr, hst.relief_win_open)) hst.relief_win_open = !hst.relief_win_open;
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", i18n::tr_lit("Genera el normal map desde las texturas del .sco o .sli elegido, así tienen profundidad."));
+                if (ImGui::MenuItem(i18n::tr_lit("Crear mesh .o3d"))) {
                     EditorSidePanelState ev{};
                     ev.enter_mesh_edit = true;
                     fire(panel, ev);
@@ -7589,7 +7621,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
             const ImU32 c_acc = ImGui::GetColorU32(theme::rgb(theme::accent));
             const ImU32 c_info = ImGui::GetColorU32(theme::rgb(theme::info));
             const ImU32 c_sel = ImGui::GetColorU32(theme::rgb(theme::selection));
-            chip(i18n::tr_lit("Herramienta"), i18n::tr(kToolKeys[static_cast<int>(panel.current_tool())]), c_acc);
+            chip(i18n::tr_lit("Herramienta"), g_mesh_tab_active && g_mesh_tab_active() ? "Mesh .o3d" : i18n::tr(kToolKeys[static_cast<int>(panel.current_tool())]), c_acc);
             if (args.beamng_mode) {
                 chip("BeamNG", args.map_name ? args.map_name : "", c_info);
                 chip("", args.bng_status, c_info);

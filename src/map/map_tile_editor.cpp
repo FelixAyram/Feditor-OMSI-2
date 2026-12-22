@@ -13,6 +13,7 @@
 #include "omsi/editor_omsi_tools.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/map_geo_tools.hpp"
+#include "omsi/utf8_win32.hpp"
 
 namespace omsi::map {
 namespace {
@@ -83,12 +84,9 @@ bool write_text_lines_utf16_aware(const std::filesystem::path& path, const std::
         const unsigned char bom[2] = {0xFF, 0xFE};
         f.write(reinterpret_cast<const char*>(bom), 2);
         for (const auto& line : lines) {
-            for (unsigned char c : line) {
-                const wchar_t wc = static_cast<wchar_t>(c);
-                f.write(reinterpret_cast<const char*>(&wc), sizeof(wchar_t));
-            }
-            const wchar_t nl = L'\n';
-            f.write(reinterpret_cast<const char*>(&nl), sizeof(wchar_t));
+            const auto b = omsi::utf16le_bytes(line);
+            f.write(b.data(), static_cast<std::streamsize>(b.size()));
+            f.write("\r\0\n\0", 4); // (OMSI only ends a line at the CR)
         }
         return f.good();
     }

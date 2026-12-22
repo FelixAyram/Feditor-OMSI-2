@@ -5,10 +5,17 @@
   <link rel="alternate" href="https://felixayram.github.io/Feditor-OMSI-2/"/>
   <link rel="self" href="https://felixayram.github.io/Feditor-OMSI-2/feed.xml"/>
   <id>https://felixayram.github.io/Feditor-OMSI-2/</id>
-  <updated>2026-12-22T04:40:00Z</updated>
+  <updated>2026-12-22T16:00:00Z</updated>
   <author><name>Felix Ayram</name><uri>https://github.com/FelixAyram</uri></author>
   <rights>AGPL-3.0</rights>
   <icon>https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg</icon>
+  <entry>
+    <title>Feditor 1.23</title>
+    <link rel="alternate" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.23"/>
+    <id>https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.23</id>
+    <updated>2026-12-22T16:00:00Z</updated>
+    <summary>Mapas completos desde una línea de colectivo, con puentes, autopistas y semáforos; materiales PBR, figuras en Make mesh y pinceles visibles.</summary>
+  </entry>
   <entry>
     <title>Feditor 1.22</title>
     <link rel="alternate" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.22"/>

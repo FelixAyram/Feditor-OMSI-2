@@ -25,11 +25,28 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.22](#novedades-de-la-122) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.23](#novedades-de-la-123) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.23
+
+### Un mapa desde una línea de colectivo
+
+**Mapas → Mapa desde una línea de colectivo.** Elegís ciudad y línea, y Feditor arma el mapa en segundo plano: calles con
+sus carriles, cruces, puentes, autopistas, semáforos, casas, árboles, paradas, rutas y horarios. Podés entrar a editar
+cuando está listo el primer tile.
+
+![Una avenida del mapa generado que pasa por debajo de una autopista](docs/assets/screens/busline.jpg)
+
+- **De dónde salen los recorridos**: OpenStreetMap, un archivo GTFS tuyo, o el catálogo mundial de empresas de transporte
+  (GTFS, el formato que las empresas le entregan a Google Maps).
+- **Modelar en Make mesh .o3d**: figuras listas (cubo, plano, círculo, esfera y más), imán, foto satelital de fondo,
+  buscador de texturas y cuentagotas.
+- **Materiales**: genera normal map, altura, oclusión, rugosidad, metal y ORM desde las texturas de un .sco o .sli.
+- **Pinceles**: el círculo, el cuadrado y el lazo se ven sobre el terreno.
 
 ## Novedades de la 1.22
 

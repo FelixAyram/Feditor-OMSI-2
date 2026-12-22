@@ -260,6 +260,9 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
                            i18n::tr_lit("Oscurece suave donde los objetos tocan el suelo y las paredes: dejan de parecer flotando."));
         changed |= percent(i18n::tr_lit("Resplandor de luces"), &g.bloom);
         changed |= percent(i18n::tr_lit("Nitidez"), &g.sharpen);
+        changed |= percent(i18n::tr_lit("Relieve de las texturas"), &g.relief,
+                           i18n::tr_lit("Saca un normal map de cada textura: ladrillos, adoquines y juntas toman la luz.\n"
+                                        "Para elegirlo por .sco o .sli: Herramientas > Relieve (normal map)."));
 
         section(i18n::tr_lit("Bordes suaves (antialiasing)"));
         {

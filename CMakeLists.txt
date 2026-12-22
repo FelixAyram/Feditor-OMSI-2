@@ -37,6 +37,15 @@ add_library(omsi_core
     src/map/map_restore_points.cpp
     src/map/map_create.cpp
     src/map/map_merge.cpp
+    src/routegen/osm_data.cpp
+    src/routegen/graph.cpp
+    src/routegen/levels.cpp
+    src/routegen/turns.cpp
+    src/routegen/aerial_cross.cpp
+    src/routegen/art.cpp
+    src/routegen/route_map_gen.cpp
+    src/material/pbr_maps.cpp
+    src/ui/pbr_window.cpp
     src/tt/tt_loader.cpp
     src/tt/tt_man.cpp
     src/tt/tt_editor_ui.cpp
@@ -85,6 +94,8 @@ add_library(omsi_core
     src/input/omsi_view_input_bindings.cpp
     src/editor/editor_sli_bake.cpp
     src/editor/junction_gen.cpp
+    src/editor/mesh_shapes.cpp
+    src/editor/texture_index.cpp
     src/editor/spline_conform.cpp
     src/editor/editor_ground.cpp
     src/editor/editor_place_fx.cpp
@@ -163,6 +174,7 @@ add_library(omsi_core
     src/ui/editor_side_panel_imgui.cpp
     src/ui/map_editor_imgui_panel.cpp
     src/ui/map_hub.cpp
+    src/ui/route_import_window.cpp
     src/ui/map_merge_ui.cpp
     src/ui/path_editor_panel.cpp
     src/ui/win32_dark.cpp
@@ -370,6 +382,12 @@ if(MSVC)
 else()
     target_compile_options(autofill_path_geometry_test PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+
+# one crossing against its aerial, made again in a second: for trying how it is read (OMSI_CROSS_DUMP writes them)
+add_executable(cross_sim src/test/cross_sim.cpp)
+target_link_libraries(cross_sim PRIVATE omsi_core gdiplus)
+add_executable(route_map_gen_test src/test/route_map_gen_test.cpp)
+target_link_libraries(route_map_gen_test PRIVATE omsi_core)
 
 add_executable(junction_gen_test src/test/junction_gen_test.cpp)
 target_link_libraries(junction_gen_test PRIVATE omsi_core)

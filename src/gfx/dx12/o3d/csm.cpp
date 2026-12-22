@@ -58,12 +58,21 @@ VSOut vs_main(VSIn vin, uint iid : SV_InstanceID) {
 const char* kCsmPsCutout = R"(
 Texture2D gAlbedo : register(t0);
 SamplerState gSampler : register(s0);
-cbuffer CutCB : register(b2) { float gAlphaMode; float3 gPad; };
+cbuffer CutCB : register(b2) { float gAlphaMode; float gLeaves; float2 gPad; };
 struct PSIn { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
 void ps_main(PSIn pin) {
     if (gAlphaMode > 0.5) {
         float a = gAlbedo.Sample(gSampler, pin.uv).a;
         if (a < 0.5) discard;
+        // A crown is not a sheet: light falls through between the leaves. The flat picture gets gaps of a hand's
+        // size where the crown is (not on the trunk), so the ground under it is dappled instead of a black cut-out.
+        if (gLeaves > 0.5) {
+            const float2 q = pin.uv;
+            const float gap = sin(q.x * 71.0 + 1.9 * sin(q.y * 43.0)) * sin(q.y * 59.0 + 1.7 * sin(q.x * 37.0)) +
+                              0.5 * sin(q.x * 163.0 + q.y * 31.0) * sin(q.y * 149.0 - q.x * 23.0);
+            const bool trunk = abs(q.x - 0.5) < 0.05;
+            if (gap > 0.42 && !trunk) discard;
+        }
     }
 }
 )";
@@ -123,7 +132,7 @@ void draw_chunk_shadow(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd
         cmd->SetPipelineState(cutout ? d.csm_pso_cutout.Get() : d.csm_pso_opaque.Get());
         for (const auto& b : batches) {
             if (b.index_count == 0) continue;
-            float consts[4]{cutout ? 1.f : 0.f, 0.f, 0.f, 0.f};
+            float consts[4]{cutout ? 1.f : 0.f, cutout && chunk.wind_sway ? 1.f : 0.f, 0.f, 0.f};
             cmd->SetGraphicsRoot32BitConstants(2, 4, consts, 0);
             if (cutout && b.has_texture)
                 cmd->SetGraphicsRootDescriptorTable(1, b.srv_gpu);

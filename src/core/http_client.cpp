@@ -6,6 +6,10 @@
 #include <windows.h>
 #include <winhttp.h>
 
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <mutex>
 #include <vector>
 
 #pragma comment(lib, "winhttp.lib")
@@ -43,8 +47,37 @@ bool crack_url(const std::wstring& url, std::wstring& host, std::wstring& path, 
     return true;
 }
 
+HINTERNET shared_session(bool slow) {
+    // slow: large files (DEM ranges of ~14 MiB, GTFS .zip) need a longer receive window and arrive as they are
+    static std::mutex mx;
+    static HINTERNET ses[2]{};
+    std::lock_guard lk(mx);
+    HINTERNET& s = ses[slow ? 1 : 0];
+    if (s) return s;
+    s = WinHttpOpen(L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) omsi-f4-engine/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!s) return nullptr;
+    WinHttpSetTimeouts(s, 8000, 8000, slow ? 60000 : 15000, slow ? 180000 : 30000);
+    // S3 / modern APIs need TLS 1.2+ (WinHTTP default can omit it on older stacks).
+    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+#ifdef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
+    protocols |= WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+#endif
+    WinHttpSetOption(s, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
+#ifdef WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL
+    DWORD h2 = WINHTTP_PROTOCOL_FLAG_HTTP2;
+    WinHttpSetOption(s, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, &h2, sizeof(h2));
+#endif
+    if (!slow) {
+        DWORD zip = WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
+        WinHttpSetOption(s, WINHTTP_OPTION_DECOMPRESSION, &zip, sizeof(zip));
+    }
+    return s;
+}
+
 HttpResponse request(const std::wstring& method, const std::wstring& url, const std::string* json_body,
-                     const std::wstring* extra_headers = nullptr) {
+                     const std::wstring* extra_headers = nullptr, std::ofstream* to_file = nullptr,
+                     const std::function<bool(std::uint64_t, std::uint64_t)>* progress = nullptr) {
     HttpResponse out{};
     std::wstring host, path;
     INTERNET_PORT port = 0;
@@ -54,26 +87,17 @@ HttpResponse request(const std::wstring& method, const std::wstring& url, const 
         return out;
     }
 
-    HINTERNET session = WinHttpOpen(L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) omsi-f4-engine/1.0",
-                                    WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
-                                    WINHTTP_NO_PROXY_BYPASS, 0);
+    // One session for the whole program: its connections stay open, so the hundreds of small pictures of a map do not
+    // greet the server (DNS, TCP, TLS) one by one, and big answers come compressed.
+    const bool dem_range = extra_headers && extra_headers->find(L"Range:") != std::wstring::npos;
+    HINTERNET session = shared_session(dem_range || to_file);
     if (!session) {
         out.error = "WinHttpOpen failed";
         return out;
     }
-    // Aerial tiles are tiny; DEM Range extracts (FABDEM ~14 MiB) need a longer receive window.
-    const bool dem_range = extra_headers && extra_headers->find(L"Range:") != std::wstring::npos;
-    WinHttpSetTimeouts(session, 8000, 8000, dem_range ? 60000 : 15000, dem_range ? 180000 : 30000);
-    // S3 / modern APIs need TLS 1.2+ (WinHTTP default can omit it on older stacks).
-    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
-#ifdef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
-    protocols |= WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
-#endif
-    WinHttpSetOption(session, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
 
     HINTERNET connect = WinHttpConnect(session, host.c_str(), port, 0);
     if (!connect) {
-        WinHttpCloseHandle(session);
         out.error = "WinHttpConnect failed";
         return out;
     }
@@ -83,7 +107,6 @@ HttpResponse request(const std::wstring& method, const std::wstring& url, const 
                                        WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
     if (!req) {
         WinHttpCloseHandle(connect);
-        WinHttpCloseHandle(session);
         out.error = "WinHttpOpenRequest failed";
         return out;
     }
@@ -109,14 +132,12 @@ HttpResponse request(const std::wstring& method, const std::wstring& url, const 
     if (!WinHttpSendRequest(req, headers, hdr_len, const_cast<void*>(body_ptr), body_len, body_len, 0)) {
         WinHttpCloseHandle(req);
         WinHttpCloseHandle(connect);
-        WinHttpCloseHandle(session);
         out.error = "WinHttpSendRequest failed";
         return out;
     }
     if (!WinHttpReceiveResponse(req, nullptr)) {
         WinHttpCloseHandle(req);
         WinHttpCloseHandle(connect);
-        WinHttpCloseHandle(session);
         out.error = "WinHttpReceiveResponse failed";
         return out;
     }
@@ -150,9 +171,30 @@ HttpResponse request(const std::wstring& method, const std::wstring& url, const 
 
     // Cap body for Range probes / runaway servers (48 MiB — FABDEM 1° store member ~14 MiB).
     constexpr std::size_t kMaxBody = 48u * 1024u * 1024u;
+    std::uint64_t filed = 0;
     for (;;) {
         DWORD avail = 0;
-        if (!WinHttpQueryDataAvailable(req, &avail) || avail == 0) break;
+        if (!WinHttpQueryDataAvailable(req, &avail)) {
+            if (to_file) out.error = "connection lost";
+            break;
+        }
+        if (avail == 0) break;
+        if (to_file) { // straight to disk
+            out.body.resize(avail);
+            DWORD got = 0;
+            if (!WinHttpReadData(req, out.body.data(), avail, &got)) {
+                out.error = "connection lost";
+                break;
+            }
+            if (got == 0) break;
+            to_file->write(reinterpret_cast<const char*>(out.body.data()), got);
+            filed += got;
+            if (progress && !(*progress)(filed, out.content_length)) {
+                out.error = "cancelled";
+                break;
+            }
+            continue;
+        }
         if (out.body.size() >= kMaxBody) break;
         if (out.body.size() + avail > kMaxBody) avail = static_cast<DWORD>(kMaxBody - out.body.size());
         const std::size_t off = out.body.size();
@@ -165,13 +207,30 @@ HttpResponse request(const std::wstring& method, const std::wstring& url, const 
 
     WinHttpCloseHandle(req);
     WinHttpCloseHandle(connect);
-    WinHttpCloseHandle(session);
     return out;
 }
 
 } // namespace
 
 HttpResponse http_get(const std::wstring& url) { return request(L"GET", url, nullptr, nullptr); }
+
+HttpResponse http_get_file(const std::wstring& url, const std::filesystem::path& file,
+                           const std::function<bool(std::uint64_t, std::uint64_t)>& progress) {
+    auto part = file;
+    part += L".part";
+    HttpResponse r;
+    {
+        std::ofstream f(part, std::ios::binary | std::ios::trunc);
+        r = request(L"GET", url, nullptr, nullptr, &f, progress ? &progress : nullptr);
+        if (!f && r.error.empty()) r.error = "write failed";
+    }
+    r.body.clear();
+    std::error_code ec;
+    if (r.status == 200 && r.error.empty()) std::filesystem::rename(part, file, ec);
+    else std::filesystem::remove(part, ec);
+    if (ec && r.error.empty()) r.error = ec.message();
+    return r;
+}
 
 HttpResponse http_get(const std::wstring& url, const std::wstring& extra_headers) {
     return request(L"GET", url, nullptr, &extra_headers);

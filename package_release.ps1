@@ -8,7 +8,7 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Path $stage | Out-Null
 # the program, its DLLs and data folders - never logs, crash dumps or a user's settings
 Get-ChildItem $BuildDir -File | Where-Object {
-    ($_.Extension -in ".exe", ".dll") -and ($_.Name -notlike "*.locked_*") -and ($_.Name -notlike "*_test.exe")
+    ($_.Extension -in ".exe", ".dll") -and ($_.Name -notlike "*.locked_*") -and ($_.Name -notlike "*_test.exe") -and ($_.Name -notlike "*_sim.exe")
 } | Copy-Item -Destination $stage
 foreach ($d in "assets", "tools", "shaders", "third_party", "vkd3d") {
     $p = Join-Path $BuildDir $d

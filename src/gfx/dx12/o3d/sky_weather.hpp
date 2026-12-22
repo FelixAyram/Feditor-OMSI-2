@@ -104,6 +104,14 @@ struct SkyWeatherGpu {
     ComPtr<ID3D12PipelineState> shaft_pso_ms;        // MSAA scene depth (Texture2DMS, sample 0)
     ComPtr<ID3D12PipelineState> shaft_debug_pso_ms;
     ComPtr<ID3D12PipelineState> shaft_debug_pso; // same shader, no blending (debug readouts)
+    // The march is drawn into a half-size picture and laid over the scene with an edge-aware upsample: a quarter
+    // of the rays, the same beams (full size it was 4.6 of the 11 ms of an Ultra frame).
+    ComPtr<ID3D12PipelineState> shaft_half_pso;
+    ComPtr<ID3D12PipelineState> shaft_up_pso;
+    ComPtr<ID3D12Resource> shaft_tex;
+    ComPtr<ID3D12DescriptorHeap> shaft_rtv_heap;
+    std::deque<ComPtr<ID3D12Resource>> shaft_retired;
+    std::uint32_t shaft_w = 0, shaft_h = 0;
     bool pipelines_ready = false;
 
     ComPtr<ID3D12Resource> cb_ring; // kFrameCount * kSwPassCount * kSwCbStride

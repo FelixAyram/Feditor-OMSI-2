@@ -541,7 +541,9 @@
         const bool u16 = raw.size() >= 2 && static_cast<unsigned char>(raw[0]) == 0xFF && static_cast<unsigned char>(raw[1]) == 0xFE;
         std::string text;
         if (u16) {
-            for (std::size_t i = 2; i + 1 < raw.size(); i += 2) text.push_back(raw[i]); // ASCII subset is enough for tags
+            std::wstring wide((raw.size() - 2) / 2, L'\0');
+            std::memcpy(wide.data(), raw.data() + 2, wide.size() * sizeof(wchar_t));
+            text = omsi::wide_to_utf8(wide);
         } else {
             text = raw;
         }
@@ -586,7 +588,8 @@
         if (u16) {
             out.put(static_cast<char>(0xFF));
             out.put(static_cast<char>(0xFE));
-            for (char c : outtext) { out.put(c); out.put('\0'); }
+            const auto b = omsi::utf16le_bytes(outtext);
+            out.write(b.data(), static_cast<std::streamsize>(b.size()));
         } else {
             out << outtext;
         }

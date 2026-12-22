@@ -1922,17 +1922,63 @@
         sy = (1.f - (clip.y / clip.w * 0.5f + 0.5f)) * fh;
         return true;
     };
-    // Ring / square draped on the terrain (follows the relief, like the terrain brush cursor).
-    auto draw_ground_ring = [&](float cx, float cy, float radius, bool square, ImU32 col, ImU32 fill) {
+    // Line through world points draped on the terrain, drawn under the panels. Pieces behind the camera are left
+    // out one by one (a big brush close to the eye used to vanish whole).
+    // (kept until the interface's frame is open: the tools run before ImGui::NewFrame(), which empties the background
+    //  list - the brush rings were drawn there and never reached the screen)
+    struct GroundPoly {
+        std::vector<std::pair<float, float>> w;
+        bool closed;
+        ImU32 col, fill;
+    };
+    std::vector<GroundPoly> ground_polys;
+    auto draw_ground_poly = [&](const std::vector<std::pair<float, float>>& w, bool closed, ImU32 col, ImU32 fill) {
+        if (w.size() >= 2 && ground_polys.size() < 64) ground_polys.push_back({w, closed, col, fill});
+    };
+    std::vector<std::function<void()>> early_draws; // the same for anything else drawn over the map that early
+    auto flush_ground_polys = [&] {
+        for (const auto& f : early_draws) f();
+        early_draws.clear();
+        for (const auto& [w, closed, col, fill] : ground_polys) {
         float mx_ = 0.f, my_ = 0.f, fw_ = 1.f, fh_ = 1.f;
         input::cursor_to_framebuffer(window, mx_, my_, fw_, fh_);
-        const float asp_ = (fh_ > 0.f) ? fw_ / fh_ : 16.f / 9.f;
         float wvp_[16]{};
-        camera.build_world_view_proj(asp_, wvp_);
+        camera.build_world_view_proj((fh_ > 0.f) ? fw_ / fh_ : 16.f / 9.f, wvp_);
         const ImVec2 disp_ = ImGui::GetIO().DisplaySize;
         const float kx_ = disp_.x / (std::max)(1.f, fw_), ky_ = disp_.y / (std::max)(1.f, fh_);
+        static std::vector<ImVec2> pts;
+        static std::vector<char> vis;
+        pts.assign(w.size(), ImVec2(0.f, 0.f));
+        vis.assign(w.size(), 0);
+        bool all = true;
+        for (std::size_t i = 0; i < w.size(); ++i) {
+            float sx = 0.f, sy = 0.f;
+            if (world_to_screen(w[i].first, w[i].second, sample_terrain_editor_xy(w[i].first, w[i].second) + 0.12f, 0.f,
+                                0.f, fw_, fh_, wvp_, sx, sy) &&
+                std::fabs(sx) < 20000.f && std::fabs(sy) < 20000.f) {
+                pts[i] = ImVec2(sx * kx_, sy * ky_);
+                vis[i] = 1;
+            } else {
+                all = false;
+            }
+        }
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        if (all && closed && w.size() >= 3 && (fill & 0xFF000000u) != 0u && w.size() < 600)
+            dl->AddConcavePolyFilled(pts.data(), static_cast<int>(pts.size()), fill);
+        const std::size_t n = closed ? w.size() : w.size() - 1;
+        for (int pass = 0; pass < 2; ++pass)
+            for (std::size_t i = 0; i < n; ++i) {
+                const std::size_t j = (i + 1) % w.size();
+                if (vis[i] && vis[j]) dl->AddLine(pts[i], pts[j], pass ? col : IM_COL32(0, 0, 0, 150), pass ? 2.f : 4.f);
+            }
+        }
+        ground_polys.clear();
+    };
+    // Ring / square draped on the terrain (follows the relief, like the terrain brush cursor).
+    auto draw_ground_ring = [&](float cx, float cy, float radius, bool square, ImU32 col, ImU32 fill) {
         constexpr int kSeg = 72;
-        ImVec2 pts[kSeg];
+        static std::vector<std::pair<float, float>> pts;
+        pts.clear();
         for (int i = 0; i < kSeg; ++i) {
             const float t = static_cast<float>(i) / static_cast<float>(kSeg);
             float ox, oy;
@@ -1951,15 +1997,9 @@
                 ox = std::cos(t * 6.2831853f) * radius;
                 oy = std::sin(t * 6.2831853f) * radius;
             }
-            const float wx = cx + ox, wy = cy + oy;
-            float sx = 0.f, sy = 0.f;
-            if (!world_to_screen(wx, wy, sample_terrain_editor_xy(wx, wy) + 0.12f, 0.f, 0.f, fw_, fh_, wvp_, sx, sy)) return;
-            pts[i] = ImVec2(sx * kx_, sy * ky_);
+            pts.emplace_back(cx + ox, cy + oy);
         }
-        ImDrawList* fg = ImGui::GetForegroundDrawList();
-        if (fill & 0xFF000000u) fg->AddConvexPolyFilled(pts, kSeg, fill);
-        fg->AddPolyline(pts, kSeg, IM_COL32(0, 0, 0, 150), ImDrawFlags_Closed, 3.2f);
-        fg->AddPolyline(pts, kSeg, col, ImDrawFlags_Closed, 1.8f);
+        draw_ground_poly(pts, true, col, fill);
     };
     auto update_marquee_box = [&](float fw, float fh, const float* /*wvp_t*/) {
         if (marquee.phase != MarqueePhase::Select || !marquee.dragging) {

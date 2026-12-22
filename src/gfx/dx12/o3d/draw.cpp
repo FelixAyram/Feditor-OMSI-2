@@ -741,6 +741,7 @@ void HelloO3dRenderer::populate_command_list() {
             d.scene_cache_state = D3D12_RESOURCE_STATE_COPY_SOURCE;
         }
         fr.command_list->ResourceBarrier(nb, b);
+        d.stamps_full[frame_index_] = d.stamps_csm[frame_index_] = false;
         const UINT q0 = frame_index_ * HelloO3dRenderer::kGpuStampCount;
         if (d.timestamp_query_heap) fr.command_list->EndQuery(d.timestamp_query_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, q0);
         fr.command_list->CopyResource(backbuffer, d.scene_cache.Get());
@@ -892,7 +893,7 @@ void HelloO3dRenderer::populate_command_list() {
     // wet-road mirror: last frame's finished scene image is read this frame (needs the shadow table bound, it
     // carries t8..t10); back to render target at the frame's end
     d.ssr_bound = -1;
-    if (d.rain_wetness > 0.001f && d.csm_ready && d.shadow_cb_gpu && d.ssr_prev >= 0 &&
+    if ((d.rain_wetness > 0.001f || d.sw.water_index_count > 0) && d.csm_ready && d.shadow_cb_gpu && d.ssr_prev >= 0 &&
         d.ssr_prev != static_cast<int>(frame_index_) && d.scene_color[d.ssr_prev] && use_scene_rt) {
         d.ssr_bound = d.ssr_prev;
         const D3D12_RESOURCE_BARRIER sb = dx12_transition_barrier(
@@ -1528,7 +1529,7 @@ void HelloO3dRenderer::populate_command_list() {
                             chunk.highlight_g, chunk.highlight_b, batch.uv_off_x, batch.uv_off_y,
                             alpha_mode_f, point_sample, chunk.opacity * batch.alpha_scale, d.ambient_scale,
                             static_cast<float>(d.scene_light_count), batch.alpha_ref,
-                            (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (chunk.wind_sway ? 8.f : 0.f) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + ((!pbr_draw && batch.env_alpha_mask) ? 32.f : 0.f) + ((!pbr_draw && batch.has_transmap) ? 32768.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (chunk.interior ? 131072.f : 0.f) + (chunk.vehicle_self ? 262144.f : 0.f) + (batch.wet_ok ? 524288.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
+                            (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (chunk.wind_sway ? 8.f : 0.f) + d.relief_flag(batch, chunk.wind_sway) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + ((!pbr_draw && batch.env_alpha_mask) ? 32.f : 0.f) + ((!pbr_draw && batch.has_transmap) ? 32768.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (chunk.interior ? 131072.f : 0.f) + (chunk.vehicle_self ? 262144.f : 0.f) + (batch.wet_ok ? 524288.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
             t_rc->cl->SetGraphicsRoot32BitConstants(2, 16, obj_consts, 0);
 
             if (mirror_tex) t_rc->cl->SetGraphicsRootDescriptorTable(1, d.mirrors[mi].srv_gpu);
@@ -1716,7 +1717,7 @@ void HelloO3dRenderer::populate_command_list() {
                                     static_cast<float>(static_cast<int>(batch.alpha_mode)),
                                     pbr_draw ? batch.pbr_flags : (batch.is_text_texture ? 1.f : 0.f), proto.opacity * batch.alpha_scale,
                                     d.ambient_scale, static_cast<float>(d.scene_light_count), batch.alpha_ref,
-                                    (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (proto.wind_sway ? 8.f : 0.f) + (batch.wet_ok ? 524288.f : 0.f) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + ((!pbr_draw && batch.env_alpha_mask) ? 32.f : 0.f) + ((!pbr_draw && batch.has_transmap) ? 32768.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (proto.interior ? 131072.f : 0.f) + (proto.vehicle_self ? 262144.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
+                                    (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (proto.wind_sway ? 8.f : 0.f) + d.relief_flag(batch, proto.wind_sway) + (batch.wet_ok ? 524288.f : 0.f) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + ((!pbr_draw && batch.env_alpha_mask) ? 32.f : 0.f) + ((!pbr_draw && batch.has_transmap) ? 32768.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (proto.interior ? 131072.f : 0.f) + (proto.vehicle_self ? 262144.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
                     t_rc->cl->SetGraphicsRoot32BitConstants(2, 16, obj_consts, 0);
                     if (batch.has_texture) t_rc->cl->SetGraphicsRootDescriptorTable(1, batch.srv_gpu);
                     else t_rc->cl->SetGraphicsRootDescriptorTable(1, d.srv_heap_gpu);
@@ -1996,7 +1997,12 @@ void HelloO3dRenderer::populate_command_list() {
                     // (its caster pass on this thread alone: the pool helpers are below normal and pinned to a core - while
                     //  tiles streamed in, one preempted holding a slice made this thread, and the frame, wait a whole
                     //  scheduler quantum: csm_wait 16-23 ms)
+                    const UINT qs = fi * HelloO3dRenderer::kGpuStampCount;
+                    if (D.timestamp_query_heap)
+                        D.csm_list[fi]->EndQuery(D.timestamp_query_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qs + 10u);
                     render_csm_pass(D, D.csm_list[fi].Get(), fi, ci, true, ci2);
+                    if (D.timestamp_query_heap)
+                        D.csm_list[fi]->EndQuery(D.timestamp_query_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qs + 11u);
                     throw_hr(D.csm_list[fi]->Close(), "csm list close");
                     result = 1;
                 } catch (...) {
@@ -2205,22 +2211,51 @@ void HelloO3dRenderer::populate_command_list() {
             std::uint64_t look; // clones that look the same side by side: an instanced group takes only those
             std::size_t idx;    // (see draw_list_instanced)
         };
-        static thread_local std::vector<SortKey> keys;
-        keys.clear();
-        keys.reserve(visible_chunks.size());
-        for (const std::size_t i : visible_chunks) {
-            const auto& ch = d.mesh_chunks[i];
-            std::uint64_t look = 0;
-            if (!ch.opaque_batches.empty()) look = ch.opaque_batches.front().srv_gpu.ptr;
-            else if (!ch.alpha_batches.empty()) look = ch.alpha_batches.front().srv_gpu.ptr;
-            keys.push_back(SortKey{ch.vertex_buffer_view.BufferLocation, look, i});
-        }
-        std::sort(keys.begin(), keys.end(), [](const SortKey& a, const SortKey& b) {
+        const auto less = [](const SortKey& a, const SortKey& b) {
             if (a.vb != b.vb) return a.vb < b.vb;
             if (a.look != b.look) return a.look < b.look;
             return a.idx < b.idx;
-        });
-        for (std::size_t i = 0; i < keys.size(); ++i) visible_chunks[i] = keys[i].idx;
+        };
+        // (a quarter each on the frame's helpers, then merged; the path rails - half of what is seen with the paths
+        //  on - are drawn from their merged cells: they go last, unsorted)
+        constexpr int kSortParts = RenderPool::kHelpers + 1;
+        static std::vector<SortKey> part_keys[kSortParts], merged[2], all;
+        static std::vector<std::size_t> part_rails[kSortParts];
+        const auto sort_part = [&](int p) {
+            auto& keys = part_keys[p];
+            auto& rails = part_rails[p];
+            keys.clear();
+            rails.clear();
+            const std::size_t a = visible_chunks.size() * static_cast<std::size_t>(p) / kSortParts;
+            const std::size_t b = visible_chunks.size() * static_cast<std::size_t>(p + 1) / kSortParts;
+            for (std::size_t n = a; n < b; ++n) {
+                const std::size_t i = visible_chunks[n];
+                const auto& ch = d.mesh_chunks[i];
+                if (ch.path_rail) {
+                    rails.push_back(i);
+                    continue;
+                }
+                std::uint64_t look = 0;
+                if (!ch.opaque_batches.empty()) look = ch.opaque_batches.front().srv_gpu.ptr;
+                else if (!ch.alpha_batches.empty()) look = ch.alpha_batches.front().srv_gpu.ptr;
+                keys.push_back(SortKey{ch.vertex_buffer_view.BufferLocation, look, i});
+            }
+            std::sort(keys.begin(), keys.end(), less);
+        };
+        if (visible_chunks.size() > 512) RenderPool::get().run(kSortParts, sort_part);
+        else for (int p = 0; p < kSortParts; ++p) sort_part(p);
+        static_assert(kSortParts == 4);
+        for (int m = 0; m < 2; ++m) {
+            merged[m].resize(part_keys[m * 2].size() + part_keys[m * 2 + 1].size());
+            std::merge(part_keys[m * 2].begin(), part_keys[m * 2].end(), part_keys[m * 2 + 1].begin(),
+                       part_keys[m * 2 + 1].end(), merged[m].begin(), less);
+        }
+        all.resize(merged[0].size() + merged[1].size());
+        std::merge(merged[0].begin(), merged[0].end(), merged[1].begin(), merged[1].end(), all.begin(), less);
+        std::size_t out = 0;
+        for (const auto& k : all) visible_chunks[out++] = k.idx;
+        for (const auto& r : part_rails)
+            for (const std::size_t i : r) visible_chunks[out++] = i;
     }
     d.perf_sort_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - sort_t0).count();
@@ -2291,6 +2326,12 @@ void HelloO3dRenderer::populate_command_list() {
     // OMSI TMap.Render order: PreSurfaces â†’ ground â†’ terrain â†’ surface opaque â†’ surface alpha
     // â†’ shadow decals â†’ wireframe â†’ alpha_nozwrite â†’ invert.
     const auto record_t0 = std::chrono::steady_clock::now();
+    const auto gstamp = [&](UINT k) {
+        if (d.timestamp_query_heap)
+            fr.command_list->EndQuery(d.timestamp_query_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
+                                      frame_index_ * HelloO3dRenderer::kGpuStampCount + k);
+    };
+    d.stamps_full[frame_index_] = d.timestamp_query_heap != nullptr;
     // (REC_PASS: ms per pass of the record, logged with the draw stats - where the 10 ms go)
     double rec_ms[8]{};
     std::size_t rec_n[8]{};
@@ -2371,6 +2412,7 @@ void HelloO3dRenderer::populate_command_list() {
         }
         rec_lap(7, zlist.size());
     }
+    gstamp(3);
     draw_list_instanced(lists.presurface_opaque, [](const GpuMeshChunk& c) -> const std::vector<MaterialDrawBatch>& {
         return c.opaque_batches;
     });
@@ -2391,6 +2433,7 @@ void HelloO3dRenderer::populate_command_list() {
         draw_chunk_batches(d.mesh_chunks[i], d.mesh_chunks[i].opaque_batches, false);
         draw_chunk_batches(d.mesh_chunks[i], d.mesh_chunks[i].alpha_batches, false);
     }
+    gstamp(4);
     rec_lap(0, lists.presurface_opaque.size() + lists.presurface_alpha.size() + lists.terrain.size());
     // Trees + repeated SCOs (same VB after sort) â†’ one DrawIndexedInstanced.
     {
@@ -2527,6 +2570,7 @@ void HelloO3dRenderer::populate_command_list() {
             main_rc.bc.srv_valid = false;
         }
     }
+    gstamp(5);
     rec_lap(1, lists.surface_opaque.size());
     // opaque cores of the ground layers' alpha-2 materials, with depth (see ground_kind)
     ground_core_pass = true;
@@ -2577,6 +2621,7 @@ void HelloO3dRenderer::populate_command_list() {
         for (const auto& [k, i] : keyed) draw_chunk_batches(d.mesh_chunks[i], d.mesh_chunks[i].alpha_batches, false);
         blend_filter = 0;
     }
+    gstamp(6);
     rec_lap(4, zblend_chunks.size());
     if (d.draw_shadow_decals) {
         for (std::size_t i : lists.shadow)
@@ -2628,30 +2673,48 @@ void HelloO3dRenderer::populate_command_list() {
         static std::size_t s_c_chunks = 0, s_c_n = 0;
         const bool reuse = s_c_epoch == d.scene_epoch && s_c_gen == d.rail_cpu_gen && s_c_chunks == d.mesh_chunks.size() &&
                            s_c_n == d.rail_cpu_verts.size();
-        if (!reuse) cands.clear();
-        if (!reuse) cands.reserve(d.rail_cpu_verts.size());
-        for (auto it = d.rail_cpu_verts.begin(); !reuse && it != d.rail_cpu_verts.end();) {
-            const std::size_t ci = it->first;
-            if (ci >= d.mesh_chunks.size()) {
-                it = d.rail_cpu_verts.erase(it);
-                continue;
+        // (while the camera turns the scene epoch moves every frame, though the rails themselves stay: their keys are
+        //  worked out on the frame's helpers and, when none changed, last frame's groups serve again unsorted)
+        struct RailRef {
+            std::size_t chunk;
+            const HelloO3dRenderer::Impl::RailCpuVerts* rv;
+        };
+        static std::vector<RailRef> refs;
+        static std::vector<std::uint64_t> ref_keys, ref_prev;
+        static std::uint64_t s_r_gen = ~std::uint64_t{0};
+        static std::size_t s_r_n = ~std::size_t{0}, s_r_chunks = 0;
+        const bool same_refs = s_r_gen == d.rail_cpu_gen && s_r_n == d.rail_cpu_verts.size() && s_r_chunks == d.mesh_chunks.size();
+        if (!same_refs) {
+            refs.clear();
+            refs.reserve(d.rail_cpu_verts.size());
+            for (auto it = d.rail_cpu_verts.begin(); it != d.rail_cpu_verts.end();) {
+                if (it->first >= d.mesh_chunks.size()) {
+                    it = d.rail_cpu_verts.erase(it);
+                    continue;
+                }
+                refs.push_back({it->first, &it->second}); // (a node of the map: stays put until it is erased)
+                ++it;
             }
-            const auto& c = d.mesh_chunks[ci];
-            const auto& rv = it->second;
-            ++it;
+            s_r_gen = d.rail_cpu_gen;
+            s_r_n = d.rail_cpu_verts.size();
+            s_r_chunks = d.mesh_chunks.size();
+        }
+        const auto rail_key = [&](const RailRef& ref) -> std::uint64_t { // 0 = drawn on its own
+            const auto& c = d.mesh_chunks[ref.chunk];
+            const auto& rv = *ref.rv;
             if (!c.path_rail || !c.meta.visible || c.invert_color || c.wireframe || c.screen_space || !d.pipeline_state_path_rail)
-                continue;
+                return 0;
             const int kinds = (c.opaque_batches.empty() ? 0 : 1) + (c.alpha_batches.empty() ? 0 : 1) +
                               (c.alpha_nozwrite_batches.empty() ? 0 : 1);
-            if (kinds != 1) continue;
+            if (kinds != 1) return 0;
             const int kind = !c.opaque_batches.empty() ? 0 : (!c.alpha_batches.empty() ? 1 : 2);
             const auto& bl = kind == 0 ? c.opaque_batches : (kind == 1 ? c.alpha_batches : c.alpha_nozwrite_batches);
-            if (bl.size() != 1) continue;
+            if (bl.size() != 1) return 0;
             const auto& b = bl.front();
             if (b.index_start != 0 || b.index_count != c.pick_indices.size() || rv.verts.size() != c.pick_positions.size() ||
                 rv.verts.empty() || b.mirror_index >= 0 || c.lod_level != 0 || c.detail_active)
-                continue;
-            if (std::memcmp(&c.local_world_transposed, &kIdT, sizeof kIdT) != 0) continue;
+                return 0;
+            if (std::memcmp(&c.local_world_transposed, &kIdT, sizeof kIdT) != 0) return 0;
             const auto& p0 = rv.verts.front().position;
             const auto cx = static_cast<std::int64_t>(std::floor(p0[0] / 256.f));
             const auto cy = static_cast<std::int64_t>(std::floor(p0[1] / 256.f));
@@ -2671,12 +2734,33 @@ void HelloO3dRenderer::populate_command_list() {
             k = mixh(k, fbits(c.opacity) | (static_cast<std::uint64_t>(static_cast<int>(c.render_phase)) << 32));
             k = mixh(k, (c.surface_bias ? 1u : 0u) | (c.decal ? 2u : 0u) | (c.fixed_lit ? 4u : 0u) |
                             (c.is_presurface ? 8u : 0u) | (c.wind_sway ? 16u : 0u));
-            cands.push_back({k, ci});
-        }
+            return k ? k : 1;
+        };
+        bool same_keys = reuse;
         if (!reuse) {
+            ref_keys.assign(refs.size(), 0);
+            constexpr int kRailParts = RenderPool::kHelpers + 1;
+            const auto part_of = [&](int part) {
+                const std::size_t a = refs.size() * static_cast<std::size_t>(part) / kRailParts;
+                const std::size_t b = refs.size() * static_cast<std::size_t>(part + 1) / kRailParts;
+                for (std::size_t i = a; i < b; ++i) ref_keys[i] = rail_key(refs[i]);
+            };
+            if (refs.size() > 256) RenderPool::get().run(kRailParts, part_of);
+            else for (int p = 0; p < kRailParts; ++p) part_of(p);
+            same_keys = same_refs && ref_keys == ref_prev;
+            if (!same_keys) {
+                cands.clear();
+                for (std::size_t i = 0; i < refs.size(); ++i)
+                    if (ref_keys[i]) cands.push_back({ref_keys[i], refs[i].chunk});
+                ref_prev = ref_keys;
+            }
+        }
+        if (!same_keys) {
             std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) {
                 return a.key != b.key ? a.key < b.key : a.chunk < b.chunk;
             });
+        }
+        if (!reuse) {
             s_c_epoch = d.scene_epoch;
             s_c_gen = d.rail_cpu_gen;
             s_c_chunks = d.mesh_chunks.size();
@@ -2690,14 +2774,14 @@ void HelloO3dRenderer::populate_command_list() {
             std::size_t g1 = g0;
             std::uint64_t sig = 1469598103934665603ull;
             while (g1 < cands.size() && cands[g1].key == cands[g0].key) {
-                if (!reuse) {
+                if (!same_keys) {
                     sig = mixh(sig, cands[g1].chunk);
                     sig = mixh(sig, d.rail_cpu_verts[cands[g1].chunk].gen);
                 }
                 ++g1;
             }
             auto& grp = d.rail_groups[cands[g0].key];
-            if (reuse) sig = grp.sig;
+            if (same_keys) sig = grp.sig;
             grp.last_frame = frame_no;
             bool ok = grp.buf != nullptr && grp.sig == sig;
             ++s_rm_groups;
@@ -2870,6 +2954,7 @@ void HelloO3dRenderer::populate_command_list() {
         }
         t_fade_pass = 0;
     }
+    gstamp(7);
     rec_lap(5, lists.shadow.size() + lists.wireframe.size() + lists.alpha_nozwrite.size() + lists.rails.size() +
                    lists.ghost.size());
     for (std::size_t i : lists.invert)
@@ -2886,6 +2971,7 @@ void HelloO3dRenderer::populate_command_list() {
     draw_shaft_pass(d, fr.command_list.Get(), frame_index_, static_cast<float>(scene_vp.Width),
                     static_cast<float>(scene_vp.Height));
 
+    gstamp(8);
     // ---- Bus mirrors (openOMSI): ONE mirror a frame (round robin, as OMSI takes turns) drawn into its small
     // render target from its [add_camera_reflexion] camera - the opaque then the alpha batches of what lies within
     // its range and its frustum, no sky dome / water / effects, the shadow maps as the window last drew them. The
@@ -3135,6 +3221,7 @@ void HelloO3dRenderer::populate_command_list() {
             fr.command_list->RSSetScissorRects(1, &scene_sc);
         }
     }
+    gstamp(9);
     if (use_smaa) record_fxaa_pass(fr.command_list.Get(), frame_index_, use_look);
     if (use_look) {
         LookPost::Frame lf{};
@@ -3242,6 +3329,7 @@ void HelloO3dRenderer::populate_command_list() {
         }
         d.csm_job.reset();
     }
+    d.stamps_csm[frame_index_] = d.csm_list_this_frame && d.timestamp_query_heap;
     if (d.ssr_bound >= 0) {
         const D3D12_RESOURCE_BARRIER sb = dx12_transition_barrier(
             d.scene_color[d.ssr_bound].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);

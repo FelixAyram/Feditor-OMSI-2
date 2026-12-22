@@ -405,6 +405,7 @@ struct TerrainBrushUi {
     float speed = 3.f;       // m/s raise/lower
     float set_height = 0.f;  // absolute Z for Set Height
     int ground_layer = 0;
+    bool square = false;     // the brush covers a square instead of a circle
 };
 
 // Cached UI state when Dear ImGui replaces the Win32 side panel.
@@ -755,6 +756,7 @@ struct EditorSidePanelImGuiState {
     bool map_names_seeded = false;
     bool shortcuts_editor_open = false;
     bool options_editor_open = false;
+    bool relief_win_open = false; // Relieve (normal map) of the selected .sco / .sli
     bool options_editor_seeded = false;
 };
 

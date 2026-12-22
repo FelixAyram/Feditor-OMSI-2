@@ -119,6 +119,21 @@ GeoJobResult download_tile_aerial_satellite(const SatelliteProvider provider, co
     std::atomic<int> got{0};
     std::vector<std::thread> pool;
     pool.reserve(n_workers);
+    // Esri answers a flat grey square ("Map data not yet available") where it has no photo that close: the level
+    // above, enlarged, takes its place
+    struct Upper {
+        std::vector<std::uint8_t> rgb;
+        UINT w = 0, h = 0;
+    };
+    std::mutex upper_mu;
+    std::map<std::tuple<int, int, int>, std::shared_ptr<const Upper>> uppers;
+    std::atomic<int> coarse{0};
+    const auto blank = [](const std::vector<std::uint8_t>& p) {
+        std::size_t grey = 0, n = 0;
+        for (std::size_t i = 0; i + 2 < p.size(); i += 3 * 7, ++n)
+            grey += std::abs(p[i] - 204) < 6 && std::abs(p[i + 1] - 204) < 6 && std::abs(p[i + 2] - 204) < 6;
+        return n > 0 && grey * 10 > n * 7;
+    };
     for (unsigned wi = 0; wi < n_workers; ++wi) {
         pool.emplace_back([&, provider, z, api_key, custom_url_template, google_mt_scale]() {
             const HRESULT whr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -131,8 +146,53 @@ GeoJobResult download_tile_aerial_satellite(const SatelliteProvider provider, co
                                                            custom_url_template, google_mt_scale);
                 if (url.empty()) continue;
                 const auto resp = http::http_get(url);
-                if (resp.status != 200 || resp.body.empty()) continue;
-                if (!decode_image_rgb(resp.body, job.rgb, job.w, job.h)) continue;
+                const bool here = resp.status == 200 && !resp.body.empty() && decode_image_rgb(resp.body, job.rgb, job.w, job.h);
+                if (provider == SatelliteProvider::EsriWorldImagery && (!here || blank(job.rgb))) {
+                    for (int up = 1; up <= 5; ++up) {
+                        const std::tuple<int, int, int> k{z - up, job.tx >> up, job.ty >> up};
+                        std::shared_ptr<const Upper> pic;
+                        {
+                            std::lock_guard<std::mutex> lk(upper_mu);
+                            if (const auto it = uppers.find(k); it != uppers.end()) pic = it->second;
+                        }
+                        if (!pic) {
+                            auto got_up = std::make_shared<Upper>();
+                            const auto ru = http::http_get(satellite_tile_url(provider, z - up, job.tx >> up, job.ty >> up, api_key,
+                                                                              custom_url_template, google_mt_scale));
+                            if (ru.status != 200 || ru.body.empty() || !decode_image_rgb(ru.body, got_up->rgb, got_up->w, got_up->h) || blank(got_up->rgb))
+                                got_up->w = 0;
+                            pic = got_up;
+                            std::lock_guard<std::mutex> lk(upper_mu);
+                            uppers[k] = pic;
+                        }
+                        if (pic->w == 0 || pic->h == 0) continue;
+                        const int side = 1 << up;
+                        const float sw = static_cast<float>(pic->w) / static_cast<float>(side), sh = static_cast<float>(pic->h) / static_cast<float>(side);
+                        const float ox = static_cast<float>(job.tx & (side - 1)) * sw, oy = static_cast<float>(job.ty & (side - 1)) * sh;
+                        job.w = job.h = static_cast<UINT>(tile_px);
+                        job.rgb.resize(static_cast<std::size_t>(tile_px) * tile_px * 3);
+                        const auto px = [&](int x, int y, int c) {
+                            x = (std::clamp)(x, 0, static_cast<int>(pic->w) - 1), y = (std::clamp)(y, 0, static_cast<int>(pic->h) - 1);
+                            return static_cast<float>(pic->rgb[(static_cast<std::size_t>(y) * pic->w + static_cast<std::size_t>(x)) * 3 + static_cast<std::size_t>(c)]);
+                        };
+                        for (int y = 0; y < tile_px; ++y)
+                            for (int x = 0; x < tile_px; ++x) {
+                                const float fx = ox + (static_cast<float>(x) + 0.5f) * sw / static_cast<float>(tile_px) - 0.5f;
+                                const float fy = oy + (static_cast<float>(y) + 0.5f) * sh / static_cast<float>(tile_px) - 0.5f;
+                                const int ix = static_cast<int>(std::floor(fx)), iy = static_cast<int>(std::floor(fy));
+                                const float u = fx - static_cast<float>(ix), v = fy - static_cast<float>(iy);
+                                for (int c = 0; c < 3; ++c)
+                                    job.rgb[(static_cast<std::size_t>(y) * tile_px + static_cast<std::size_t>(x)) * 3 + static_cast<std::size_t>(c)] = static_cast<std::uint8_t>(
+                                        (px(ix, iy, c) * (1 - u) + px(ix + 1, iy, c) * u) * (1 - v) + (px(ix, iy + 1, c) * (1 - u) + px(ix + 1, iy + 1, c) * u) * v + 0.5f);
+                            }
+                        job.ok = true;
+                        coarse.fetch_add(1, std::memory_order_relaxed);
+                        got.fetch_add(1, std::memory_order_relaxed);
+                        break;
+                    }
+                    continue;
+                }
+                if (!here) continue;
                 job.ok = true;
                 got.fetch_add(1, std::memory_order_relaxed);
             }
@@ -176,7 +236,7 @@ GeoJobResult download_tile_aerial_satellite(const SatelliteProvider provider, co
         msg << satellite_provider_label(provider) << " z=" << z;
         if (google_mt_scale > 1) msg << " scale=" << google_mt_scale << "(" << tile_px << "px)";
         msg << ' ' << output_px << "px tiles=" << got.load() << "/" << jobs.size()
-            << " workers=" << n_workers << " size=" << std::fixed << std::setprecision(1) << size_m << "m"
+            << " enlarged=" << coarse.load() << " workers=" << n_workers << " size=" << std::fixed << std::setprecision(1) << size_m << "m"
             << " crop=" << crop_w << "x" << crop_h;
         r.message = msg.str();
     }
@@ -661,6 +721,7 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         else if (key == "gfx_aniso") g.aniso = i >= 16 ? 16 : i >= 8 ? 8 : i >= 4 ? 4 : i >= 2 ? 2 : 1;
         else if (key == "gfx_ao") g.ao = in(0.f, 1.f);
         else if (key == "gfx_bloom") g.bloom = in(0.f, 1.f);
+        else if (key == "gfx_relief") g.relief = in(0.f, 1.f);
         else if (key == "gfx_sharpen") g.sharpen = in(0.f, 1.f);
         else if (key == "gfx_style") g.style = (std::min)(i, omsi::kPictureStyleCount - 1);
         else if (key == "gfx_brightness") g.brightness = in(-1.f, 1.f);
@@ -761,6 +822,7 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "gfx_aniso=" << ui.gfx.aniso << "\r\n";
     out << "gfx_ao=" << ui.gfx.ao << "\r\n";
     out << "gfx_bloom=" << ui.gfx.bloom << "\r\n";
+    out << "gfx_relief=" << ui.gfx.relief << "\r\n";
     out << "gfx_sharpen=" << ui.gfx.sharpen << "\r\n";
     out << "gfx_style=" << ui.gfx.style << "\r\n";
     out << "gfx_color_filter=" << ui.gfx.color_filter << "\r\n";
@@ -1578,7 +1640,7 @@ GeoJobResult download_tile_dtm_terrarium(const TileWgs84Bounds& bounds, const in
     }
     out_heights.assign(static_cast<std::size_t>(dim * dim), 0.f);
     for (int y = 0; y < dim; ++y) {
-        const double fy = static_cast<double>(y) / static_cast<double>(dim - 1);
+        const double fy = 1.0 - static_cast<double>(y) / static_cast<double>(dim - 1); // (row 0 = south, as .terrain; the picture is north up)
         const int sy = (std::min)(crop_h - 1, static_cast<int>(fy * (crop_h - 1) + 0.5));
         for (int x = 0; x < dim; ++x) {
             const double fx = static_cast<double>(x) / static_cast<double>(dim - 1);
@@ -1669,7 +1731,7 @@ GeoJobResult download_tile_dtm_mapterhorn(const TileWgs84Bounds& bounds, const i
     }
     out_heights.assign(static_cast<std::size_t>(dim * dim), 0.f);
     for (int y = 0; y < dim; ++y) {
-        const double fy = static_cast<double>(y) / static_cast<double>(dim - 1);
+        const double fy = 1.0 - static_cast<double>(y) / static_cast<double>(dim - 1); // (row 0 = south, as .terrain; the picture is north up)
         const int sy = (std::min)(crop_h - 1, static_cast<int>(fy * (crop_h - 1) + 0.5));
         for (int x = 0; x < dim; ++x) {
             const double fx = static_cast<double>(x) / static_cast<double>(dim - 1);

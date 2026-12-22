@@ -1680,10 +1680,8 @@ bool save_global_entrypoints(const std::filesystem::path& global_cfg,
         f.put(static_cast<char>(0xFF));
         f.put(static_cast<char>(0xFE));
         for (const auto& line : out) {
-            for (unsigned char c : line) {
-                f.put(static_cast<char>(c));
-                f.put('\0');
-            }
+            const auto b = omsi::utf16le_bytes(line);
+            f.write(b.data(), static_cast<std::streamsize>(b.size()));
             f.put('\r');
             f.put('\0');
             f.put('\n');

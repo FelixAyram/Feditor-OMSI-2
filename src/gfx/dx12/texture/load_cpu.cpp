@@ -5,8 +5,11 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <fstream>
+#include <string>
 #include <vector>
 
 #pragma comment(lib, "windowscodecs.lib")
@@ -149,6 +152,78 @@ std::optional<CpuRgbaImage> load_bmp32_alpha_cpu(const std::filesystem::path& pa
     return out;
 }
 } // namespace texture_detail
+
+std::string relief_texture_key(const std::filesystem::path& p) {
+    std::string n;
+    try {
+        const auto u8 = p.stem().u8string();
+        n.assign(reinterpret_cast<const char*>(u8.data()), u8.size());
+    } catch (const std::exception&) {
+        return {};
+    }
+    for (auto& c : n)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return n;
+}
+
+bool write_normal_map_png(const std::filesystem::path& src, const std::filesystem::path& dst, float strength) {
+    const auto img = load_image_cpu_rgba(src);
+    if (!img || img->width < 2 || img->height < 2 || img->rgba.size() < static_cast<std::size_t>(img->width) * img->height * 4u)
+        return false;
+    const int w = static_cast<int>(img->width), h = static_cast<int>(img->height);
+    std::vector<float> lum(static_cast<std::size_t>(w) * h);
+    for (std::size_t i = 0; i < lum.size(); ++i)
+        lum[i] = (0.30f * img->rgba[i * 4] + 0.59f * img->rgba[i * 4 + 1] + 0.11f * img->rgba[i * 4 + 2]) / 255.f;
+    // the shapes: the same picture blurred (5 x 5 tent), its slope added to the grain's
+    std::vector<float> tmp(lum.size()), soft(lum.size());
+    auto wrap = [](int v, int n) { return v < 0 ? v + n : v >= n ? v - n : v; };
+    const float kw[5] = {1.f / 9.f, 2.f / 9.f, 3.f / 9.f, 2.f / 9.f, 1.f / 9.f};
+    const int rx = w >= 5 ? 2 : 0, ry = h >= 5 ? 2 : 0;
+    auto at = [&](const std::vector<float>& a, int x, int y) { return a[static_cast<std::size_t>(wrap(y, h)) * w + wrap(x, w)]; };
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            float s = 0.f;
+            for (int k = -2; k <= 2; ++k) s += kw[k + 2] * at(lum, x + (rx ? k : 0), y);
+            tmp[static_cast<std::size_t>(y) * w + x] = s;
+        }
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            float s = 0.f;
+            for (int k = -2; k <= 2; ++k) s += kw[k + 2] * at(tmp, x, y + (ry ? k : 0));
+            soft[static_cast<std::size_t>(y) * w + x] = s;
+        }
+    const float k = (std::max)(0.1f, strength) * 0.55f * 3.f;
+    const int st = (w >= 8 && h >= 8) ? 2 : 1;
+    std::vector<std::uint8_t> out(lum.size() * 4u);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const float gx = 0.5f * (at(lum, x + 1, y) - at(lum, x - 1, y)) + 0.7f * (at(soft, x + st, y) - at(soft, x - st, y));
+            const float gy = 0.5f * (at(lum, x, y + 1) - at(lum, x, y - 1)) + 0.7f * (at(soft, x, y + st) - at(soft, x, y - st));
+            const float nx = -gx * k, ny = gy * k; // (green up: the picture's rows run down)
+            const float inv = 1.f / std::sqrt(nx * nx + ny * ny + 1.f);
+            auto* px = &out[(static_cast<std::size_t>(y) * w + x) * 4u];
+            auto enc = [](float v) { return static_cast<std::uint8_t>((std::clamp)(v * 127.5f + 127.5f, 0.f, 255.f) + 0.5f); };
+            px[0] = enc(inv); // BGRA
+            px[1] = enc(ny * inv);
+            px[2] = enc(nx * inv);
+            px[3] = 255;
+        }
+    (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    Microsoft::WRL::ComPtr<IWICImagingFactory> f;
+    Microsoft::WRL::ComPtr<IWICStream> s;
+    Microsoft::WRL::ComPtr<IWICBitmapEncoder> enc;
+    Microsoft::WRL::ComPtr<IWICBitmapFrameEncode> fr;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(f.GetAddressOf()))) ||
+        FAILED(f->CreateStream(s.GetAddressOf())) || FAILED(s->InitializeFromFilename(dst.c_str(), GENERIC_WRITE)) ||
+        FAILED(f->CreateEncoder(GUID_ContainerFormatPng, nullptr, enc.GetAddressOf())) ||
+        FAILED(enc->Initialize(s.Get(), WICBitmapEncoderNoCache)) || FAILED(enc->CreateNewFrame(fr.GetAddressOf(), nullptr)) ||
+        FAILED(fr->Initialize(nullptr)) || FAILED(fr->SetSize(img->width, img->height)))
+        return false;
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+    if (FAILED(fr->SetPixelFormat(&fmt)) || fmt != GUID_WICPixelFormat32bppBGRA) return false;
+    return SUCCEEDED(fr->WritePixels(img->height, img->width * 4u, static_cast<UINT>(out.size()), out.data())) &&
+           SUCCEEDED(fr->Commit()) && SUCCEEDED(enc->Commit());
+}
 
 std::optional<CpuRgbaImage> load_image_cpu_rgba(const std::filesystem::path& path) {
     if (!is_virtual_path(path)) {

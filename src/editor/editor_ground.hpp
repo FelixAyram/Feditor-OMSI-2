@@ -58,7 +58,7 @@ enum class TerrainBrushMode { Higher = 0, Lower = 1, SetHeight = 2 };
 
 // Paint into a 61×61 heightfield. local_x/y in tile meters. Returns true if any sample changed.
 bool paint_terrain_brush(std::vector<float>& heights, float size_meters, float local_x, float local_y,
-                         float radius_m, TerrainBrushMode mode, float amount, float set_height);
+                         float radius_m, TerrainBrushMode mode, float amount, float set_height, bool square = false);
 
 // OMSI 2 parity: maps/<map>/texture/map/<tile.map>.<N>.dds — 8-bit alpha mask (layer N≥1).
 // TMapKachel.GetGroundTexPath: ExtractFilePath + "texture\\map\\" + FileName + "." + N + ".dds".
@@ -70,7 +70,7 @@ bool paint_terrain_brush(std::vector<float>& heights, float size_meters, float l
 bool paint_omsi_ground_layer_mask(const std::filesystem::path& map_path, int layer_index, float size_meters,
                                   float local_x, float local_y, float radius_m, bool rubber,
                                   int mask_px = kGroundMaskDefaultPx, float hardness = 0.5f,
-                                  float strength = 1.f);
+                                  float strength = 1.f, bool square = false);
 
 // Paint / rubber an arbitrary polygon (tile-local XY meters) into OMSI mask DDS for layer_index.
 // Loads the mask once, rasterizes the polygon, writes once (fast lasso fill).

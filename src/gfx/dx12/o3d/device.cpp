@@ -441,6 +441,26 @@ void HelloO3dRenderer::wait_for_previous_frame() {
             impl_->perf_last_gpu_scene_ms = ms_between(t0, t1);
             impl_->perf_last_gpu_ui_ms = ms_between(t1, t2);
             impl_->perf_last_gpu_ms = ms_between(t0, t2);
+            impl_->perf_last_gpu_csm_ms = impl_->stamps_csm[frame_index_] ? ms_between(ts[10], ts[11]) : 0.0;
+            if (impl_->stamps_full[frame_index_]) {
+                // GPU_PASS: where the picture's time goes, averaged
+                static double s_p[10]{};
+                static int s_n = 0;
+                const UINT64 seq[11] = {ts[0], ts[3], ts[4], ts[5], ts[6], ts[7], ts[8], ts[1], ts[9], ts[2], 0};
+                for (int k = 0; k < 9; ++k) s_p[k] += ms_between(seq[k], seq[k + 1]);
+                s_p[9] += impl_->perf_last_gpu_csm_ms;
+                if (++s_n >= 300) {
+                    char b[320];
+                    std::snprintf(b, sizeof(b),
+                                  "GPU_PASS avg_ms shadows=%.2f zpre=%.2f terrain=%.2f opaque=%.2f alpha=%.2f decal/rails=%.2f "
+                                  "water/fx=%.2f gizmo=%.2f resolve=%.2f look+ui=%.2f",
+                                  s_p[9] / s_n, s_p[0] / s_n, s_p[1] / s_n, s_p[2] / s_n, s_p[3] / s_n, s_p[4] / s_n, s_p[5] / s_n,
+                                  s_p[6] / s_n, s_p[7] / s_n, s_p[8] / s_n);
+                    omsi::log::info(b);
+                    for (double& v : s_p) v = 0.0;
+                    s_n = 0;
+                }
+            }
             impl_->frames[frame_index_].timestamp_readback->Unmap(0, nullptr);
         }
     }

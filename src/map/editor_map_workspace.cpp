@@ -8,6 +8,7 @@
 #include "omsi/logger.hpp"
 #include "omsi/map_geo_tools.hpp"
 #include "omsi/map_restore_points.hpp"
+#include "omsi/utf8_win32.hpp"
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -382,10 +383,8 @@ bool write_text_lines(const std::filesystem::path& path, const std::vector<std::
         f.put(static_cast<char>(0xFF));
         f.put(static_cast<char>(0xFE));
         for (const auto& line : lines) {
-            for (unsigned char c : line) {
-                f.put(static_cast<char>(c));
-                f.put('\0');
-            }
+            const auto b = omsi::utf16le_bytes(line);
+            f.write(b.data(), static_cast<std::streamsize>(b.size()));
             f.put('\r');
             f.put('\0');
             f.put('\n');

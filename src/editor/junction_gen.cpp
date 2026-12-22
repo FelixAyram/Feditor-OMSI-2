@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <set>
 #include <tuple>
 #include <unordered_map>
@@ -1637,7 +1638,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             } else {
                 thr_dir = (PB - thr_PA) * (1.f / thr_L);
                 thr_nrm = A.r; // (A's right: B's left, its u runs the other way)
-                log::info("junction: through road " + std::to_string(A.sp->id) + " - " + std::to_string(B.sp->id) +
+                if (!prm.quiet) log::info("junction: through road " + std::to_string(A.sp->id) + " - " + std::to_string(B.sp->id) +
                           (mains_on ? " (main road)" : " (auto)"));
             }
         }
@@ -1682,7 +1683,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             const float ze = thr_z(qe, w);
             const float grade = std::fabs(S.zsurf(0.5f * (S.road_l + S.road_r)) - ze) / (std::max)(2.f, vlen(q - qe));
             if (w < 0.5f || grade > 0.06f) {
-                log::info("junction: through road off (side road " + std::to_string(S.sp->id) + " grade " +
+                if (!prm.quiet) log::info("junction: through road off (side road " + std::to_string(S.sp->id) + " grade " +
                           std::to_string(static_cast<int>(grade * 100.f)) + "%)");
                 thr_on = false;
             }
@@ -1860,7 +1861,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                         if (ln.typ == 0) lane_max = (std::max)(lane_max, a.zsurf(ln.u));
                 const float peak = *std::max_element(hz.begin(), hz.end());
                 if (lane_max > -1e8f)
-                    log::info("junction: surface peak " + std::to_string(static_cast<int>(std::lround((peak - lane_max) * 100.f))) +
+                    if (!prm.quiet) log::info("junction: surface peak " + std::to_string(static_cast<int>(std::lround((peak - lane_max) * 100.f))) +
                               " cm over the highest lane");
             }
         }
@@ -3268,7 +3269,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             }
         }
         if (worst < need - 0.05f) {
-            log::info("junction: car link near the kerb: clearance " + std::to_string(worst) + " at (" +
+            if (!prm.quiet) log::info("junction: car link near the kerb: clearance " + std::to_string(worst) + " at (" +
                       std::to_string(wp.x - C.x) + "," + std::to_string(wp.y - C.y) + ") ends " + std::to_string(c0) + " / " +
                       std::to_string(c1) + " start (" + std::to_string(pts.front().x - C.x) + "," +
                       std::to_string(pts.front().y - C.y) + ")");
@@ -6595,6 +6596,16 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
         err = i18n::tr_lit("no se pudo crear la carpeta");
         return {};
     }
+    // many crossings may share the folder (a generated map's): a texture already there is not written again
+    static std::mutex tex_mu;
+    const auto bring = [&](const std::filesystem::path& from, const std::filesystem::path& to) {
+        std::lock_guard<std::mutex> lk(tex_mu);
+        std::error_code a, b;
+        if (std::filesystem::file_size(to, a) == std::filesystem::file_size(from, b) && !a && !b &&
+            std::filesystem::last_write_time(to, a) == std::filesystem::last_write_time(from, b) && !a && !b)
+            return;
+        std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing, a);
+    };
     o3d::WritableMesh mesh = r.mesh;
     mesh.z_up = true; // (OMSI reads .o3d Y-up)
     mesh.materials.clear();
@@ -6623,8 +6634,9 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
             for (const auto& k : kPaints)
                 if (m.generated == k.kind) pt = &k;
             const std::string zname = std::string("f4_") + pt->kind + ".tga";
-            std::ofstream tf(dir / "texture" / zname, std::ios::binary | std::ios::trunc);
             constexpr int W = 64, H = 16;
+            std::lock_guard<std::mutex> lk(tex_mu);
+            std::ofstream tf(dir / "texture" / zname, std::ios::binary | std::ios::trunc);
             unsigned char hdr[18] = {};
             hdr[2] = 2; // uncompressed true colour
             hdr[12] = W & 0xff;
@@ -6650,7 +6662,7 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
                                              : gfx::dx12::resolve_texture_path(m.sli, m.token, omsi_root);
             if (src && std::filesystem::exists(*src, ec)) {
                 const auto name = src->filename();
-                std::filesystem::copy_file(*src, dir / "texture" / name, std::filesystem::copy_options::overwrite_existing, ec);
+                bring(*src, dir / "texture" / name);
                 mat.texture = name.string();
                 // the texture's own .cfg / .surf (surface, night map) travel with it
                 for (const char* ext : {".cfg", ".surf"}) {
@@ -6659,7 +6671,7 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
                     if (std::filesystem::exists(side, ec)) {
                         auto dst = dir / "texture" / name;
                         dst += ext;
-                        std::filesystem::copy_file(side, dst, std::filesystem::copy_options::overwrite_existing, ec);
+                        bring(side, dst);
                     }
                 }
             } else {

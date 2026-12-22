@@ -37,6 +37,17 @@
         // view
         bool hide_model = false, show_width = false, gizmos = true;
         // the lane splines lying on the roads picked (invisible / [onlyeditor] ones) taken in too: one road each
+        // its corners as the aerial shows them
+        bool aerial = false, aerial_none = false;
+        // a photo of just this crossing, close up (downloaded from the panel; the tile's own is left alone)
+        struct Photo {
+            std::atomic<int> st{0}; // 0 on its way, 1 here, 2 failed
+            routegen::Image im;
+            float x0 = 0.f, y0 = 0.f, size = 0.f;
+        };
+        std::shared_ptr<Photo> photo;
+        bool photo_new = false;
+        map::SatelliteProvider photo_from = map::SatelliteProvider::EsriWorldImagery;
         bool auto_lanes = true;
         int auto_lanes_added = 0;
         // a slider moved: the preview made again while it is dragged (at most every 0.3 s) and when it is let go
@@ -702,6 +713,71 @@
         if (junc_job_poll) junc_job_poll();
     };
     // update: the same arms, size and view again with changed options (the lane turn toggles)
+    // The kerb radius of each corner as the tile's aerial shows it; false: no photo there, or nothing to be read in it.
+    auto junc_read_aerial = [&](const editor::JunctionResult& r) -> bool {
+        std::map<std::pair<std::int32_t, std::int32_t>, routegen::Image> pics;
+        bool any = false;
+        const auto seen = [&](routegen::V2d p) -> routegen::Rgb {
+            if (junc.photo && junc.photo->st == 1) {
+                const auto& h = *junc.photo;
+                const double u = (p.x - h.x0) / h.size, v = (p.y - h.y0) / h.size;
+                if (u >= 0 && u < 1 && v >= 0 && v < 1) {
+                    any = true;
+                    return h.im.at(static_cast<int>(u * h.im.w), static_cast<int>((1.0 - v) * h.im.h));
+                }
+            }
+            const auto* t = find_tile_mut_xy(static_cast<float>(p.x), static_cast<float>(p.y));
+            if (!t) return {};
+            auto it = pics.find({t->grid_x, t->grid_y});
+            if (it == pics.end()) {
+                const auto jpg = map::find_tile_aerial_jpg(cfg.omsi_root, cfg.global.root, t->path);
+                it = pics.emplace(std::pair{t->grid_x, t->grid_y}, jpg ? routegen::load_image(*jpg) : routegen::Image{}).first;
+            }
+            const auto& im = it->second;
+            if (!im.ok()) return {};
+            any = true;
+            const auto o = tile_rel(t->grid_x, t->grid_y);
+            const double size = tile_size_at(t->grid_x, t->grid_y);
+            return im.at(static_cast<int>((p.x - o.first) / size * im.w), static_cast<int>((1.0 - (p.y - o.second) / size) * im.h));
+        };
+        const auto a = routegen::read_aerial_cross(r.arms, seen, junc.prm.corner_radius);
+        if (!any || a.told == 0) return false;
+        junc.prm.corner_radii = a.radii;
+        return true;
+    };
+    auto junc_get_photo = [&]() -> bool {
+        const auto& r = junc.last;
+        if (r.arms.empty()) return false;
+        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+        for (const auto& a : r.arms) {
+            x0 = (std::min)(x0, a.mouth_x), x1 = (std::max)(x1, a.mouth_x);
+            y0 = (std::min)(y0, a.mouth_y), y1 = (std::max)(y1, a.mouth_y);
+        }
+        const float cx = 0.5f * (x0 + x1), cy = 0.5f * (y0 + y1), half = (std::clamp)(0.5f * (std::max)(x1 - x0, y1 - y0) + 25.f, 50.f, 130.f);
+        const auto* t = find_tile_mut_xy(cx, cy);
+        if (!t) return false;
+        const auto b = map::tile_wgs84_bounds(cfg.global, world.tile_layout(), t->grid_x, t->grid_y, geo_settings.ref_lat, geo_settings.ref_lon);
+        if (!b) return false;
+        const auto o = tile_rel(t->grid_x, t->grid_y);
+        const double size = tile_size_at(t->grid_x, t->grid_y);
+        map::TileWgs84Bounds q = *b;
+        q.west = b->west + (cx - half - o.first) / size * (b->east - b->west);
+        q.east = b->west + (cx + half - o.first) / size * (b->east - b->west);
+        q.south = b->south + (cy - half - o.second) / size * (b->north - b->south);
+        q.north = b->south + (cy + half - o.second) / size * (b->north - b->south);
+        auto h = std::make_shared<std::decay_t<decltype(*junc.photo)>>();
+        h->x0 = cx - half, h->y0 = cy - half, h->size = 2.f * half;
+        junc.photo = h;
+        junc.photo_new = true;
+        std::thread([h, q, from = junc.photo_from] {
+            std::error_code ec;
+            const auto jpg = std::filesystem::temp_directory_path(ec) / ("feditor_cruce_" + std::to_string(GetTickCount64()) + ".jpg");
+            if (map::download_tile_aerial_satellite(from, q, h->size, 2048, jpg).ok) h->im = routegen::load_image(jpg);
+            std::filesystem::remove(jpg, ec);
+            h->st = h->im.ok() ? 1 : 2;
+        }).detach();
+        return true;
+    };
     auto junc_generate = [&](bool regen, bool update = false) {
         namespace i18n = omsi::ui::i18n;
         auto ids = junc_picked_ids();
@@ -729,6 +805,7 @@
         if (!update && !regen && ids != junc.spline_ids) {
             // other roads: the last junction's dragged centre / corners / main road don't belong to this one
             junc.prm.ring_dx = junc.prm.ring_dy = 0.f;
+            junc.photo.reset();
             junc.prm.corner_radii.clear();
             junc.prm.pole_opts.clear();
             junc.prm.main_roads.clear();
@@ -742,6 +819,14 @@
         }
         junc_job_drop(); // (Generate / Regenerate: a background update still running is out of date)
         auto res = editor::build_junction(pack, cfg.omsi_root, junc.prm);
+        if (junc.aerial && junc.prm.kind == 0 && !regen && res.error.empty()) {
+            junc.aerial_none = !junc_read_aerial(res);
+            if (!junc.aerial_none) {
+                auto res2 = editor::build_junction(pack, cfg.omsi_root, junc.prm);
+                if (res2.error.empty() && res2.off_road_paths <= res.off_road_paths) res = std::move(res2);
+                else junc.prm.corner_radii.clear();
+            }
+        }
         junc_apply_result(std::move(res), junc.prm, ids, regen, update, {}, {});
     };
     junc_apply_result = [&](editor::JunctionResult res, const editor::JunctionParams& used,

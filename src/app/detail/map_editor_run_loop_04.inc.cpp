@@ -338,6 +338,8 @@
                         } else if (!imgui_overlay.wants_capture_mouse()) {
                             if (mesh_xform.active)
                                 mesh_xform_confirm();
+                            else if (mesh_trace.on)
+                                mesh_trace_click(static_cast<float>(lmb_down_x), static_cast<float>(lmb_down_y), fw, fh, wvp_m);
                             else if (mesh_edit.tex_pick_kind != 0)
                                 mesh_tex_pick_click(static_cast<float>(lmb_down_x), static_cast<float>(lmb_down_y), fw,
                                                     fh, wvp_m);
@@ -992,6 +994,8 @@
                             } else if (!imgui_overlay.wants_capture_mouse()) {
                                 if (mesh_xform.active)
                                     mesh_xform_confirm();
+                                else if (mesh_trace.on)
+                                    mesh_trace_click(static_cast<float>(lmb_down_x), static_cast<float>(lmb_down_y), fw, fh, wvp_pick);
                                 else if (mesh_edit.tex_pick_kind != 0)
                                     mesh_tex_pick_click(static_cast<float>(lmb_down_x), static_cast<float>(lmb_down_y),
                                                         fw, fh, wvp_pick);
@@ -5310,6 +5314,7 @@
             {
                 auto _w_hud = main_watchdog.phase("imgui.end_frame_and_build");
                 auto _perf_hud = frame_profiler.scope(MapEditorFrameProfiler::HudBuild);
+                flush_ground_polys();
                 imgui_overlay.end_frame_and_build();
             }
             {

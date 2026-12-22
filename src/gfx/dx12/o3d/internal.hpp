@@ -78,7 +78,16 @@ inline bool wet_texture_name(const std::filesystem::path& p) {
     return false;
 }
 
+// Relief per texture: textures are told apart by name without folder and ending (.dds / .bmp of one picture count
+// as one), the way OMSI itself finds them.
+inline std::uint32_t relief_key_hash(const std::string& key) {
+    std::uint32_t h = 2166136261u;
+    for (const char c : key) h = (h ^ static_cast<std::uint8_t>(c)) * 16777619u;
+    return h ? h : 1u;
+}
+
 struct MaterialDrawBatch {
+    std::uint32_t relief_key = 0; // hash of the texture's name (relief per texture), 0 = none
     bool wet_ok = false; // the texture is a road surface: it shines when wet (rain)
     std::uint32_t index_start = 0;
     std::uint32_t index_count = 0;
@@ -756,6 +765,103 @@ VSOut vs_rail(VSIn vin, uint iid : SV_InstanceID) { return vs_core(vin, iid, 0.0
 // noZcheck; the depth test stays on here so walls and kerbs in front still cover it).
 VSOut vs_vehshadow(VSIn vin, uint iid : SV_InstanceID) { return vs_core(vin, iid, 0.05); }
 // openOMSI tex_address: pass UVs through; hardware WRAP (s0) / CLAMP (s2) does addressing.
+)"
+R"(
+// Relief out of the texture itself: its light and dark read as height (what a "normal map generator" does), so
+// cobbles, bricks, joints and tiles catch the sun without any extra file. Two scales: the grain and the shapes.
+float ReliefH(float2 uv, float lod) {
+    return dot(gAlbedo.SampleLevel(gSampler, uv, lod).rgb, float3(0.30, 0.59, 0.11));
+}
+// Parallax occlusion: the picture slides with the view as if its light parts stood out (relief 5..7, near only).
+float2 ParallaxUv(float2 uv, float3 N, float3 wp, float viewZ, float k) {
+    const float2 dx = ddx(uv), dy = ddy(uv);
+    const float fade = saturate((22.0 - viewZ) / 10.0);
+    const float3 dp1 = ddx(wp), dp2 = ddy(wp);
+    float2 outUv = uv;
+    [branch] if (fade > 0.0) {
+        const float3 r1 = cross(dp2, N), r2 = cross(N, dp1);
+        const float det = dot(dp1, r1);
+        const float3 V = normalize(gCamPos.xyz - wp);
+        const float nv = max(abs(dot(N, V)), 0.25);
+        // metres of slide per metre of depth -> texture coordinates
+        const float2 slide = (abs(det) > 1e-12) ? (dx * dot(V, r1) + dy * dot(V, r2)) / det : float2(0.0, 0.0);
+        const float2 total = clamp(slide / nv * (0.012 * k * fade), -0.03, 0.03);
+        float tw, th, tl;
+        gAlbedo.GetDimensions(0, tw, th, tl);
+        const float2 a = dx * float2(tw, th), b = dy * float2(tw, th);
+        const float lod = max(0.0, 0.25 * log2(max(dot(a, a) * dot(b, b), 1e-12)));
+        const float mean = ReliefH(uv, lod + 5.0);
+        float depth = 0.0, prevGap = 0.0;
+        float2 p = uv;
+        [loop] for (int i = 0; i <= 8; ++i) {
+            depth = i / 8.0;
+            p = uv - total * (depth - 0.5);
+            const float d = saturate(0.5 - 1.6 * (ReliefH(p, lod) - mean));
+            const float gap = d - depth;
+            if (gap <= 0.0) {
+                const float t = i > 0 ? saturate(-gap / max(prevGap - gap, 1e-4)) : 0.0;
+                p += total * (t / 8.0);
+                break;
+            }
+            prevGap = gap;
+        }
+        outUv = p;
+    }
+    return outUv;
+}
+float3 ReliefNormal(float3 N, float3 wp, float2 uv, float viewZ, float k) {
+
+    const float3 dp1 = ddx(wp), dp2 = ddy(wp);
+    const float2 duv1 = ddx(uv), duv2 = ddy(uv);
+    const float fade = saturate((75.0 - viewZ) / 35.0);
+    float3 outN = N;
+    [branch] if (fade > 0.0) {
+        float tw, th, tl;
+        gAlbedo.GetDimensions(0, tw, th, tl);
+        const float2 sz = float2(tw, th);
+        const float2 a = duv1 * sz, b = duv2 * sz;
+        const float lod = max(0.0, 0.25 * log2(max(dot(a, a) * dot(b, b), 1e-12)));
+        const float2 e = exp2(lod) / sz;
+        const float h0 = ReliefH(uv, lod);
+        float2 g = float2(ReliefH(uv + float2(e.x, 0.0), lod), ReliefH(uv + float2(0.0, e.y), lod)) - h0;
+        const float2 e2 = e * 4.0;
+        const float c0 = ReliefH(uv, lod + 2.0);
+        g += 1.4 * (float2(ReliefH(uv + float2(e2.x, 0.0), lod + 2.0), ReliefH(uv + float2(0.0, e2.y), lod + 2.0)) - c0);
+        const float3 dp2perp = cross(dp2, N), dp1perp = cross(N, dp1);
+        const float3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+        const float3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+        const float invmax = rsqrt(max(max(dot(T, T), dot(B, B)), 1e-20));
+        const float2 s = clamp(g * (k * 3.0 * fade), -1.5, 1.5);
+        outN = normalize(N - (T * s.x + B * s.y) * invmax);
+    }
+    return outN;
+}
+// A flat tree picture lit as the round crown it shows: the normal turns with the place in the picture, the side
+// away from the sun and the heart of the crown lie in the leaves' own shade. The unit billboard's uv spans it.
+float3 CrownNormal(float3 Ng, float3 wp, float2 uv, out float sun, out float ao, out float edge) {
+    float3 side = cross(Ng, float3(0.0, 0.0, 1.0));
+    side = dot(side, side) > 1e-6 ? normalize(side) : float3(1.0, 0.0, 0.0);
+    const float3 dx = ddx(wp), dy = ddy(wp);
+    const float2 ux = ddx(uv), uy = ddy(uv);
+    const float su = (ux.x * dot(dx, side) + uy.x * dot(dy, side)) >= 0.0 ? 1.0 : -1.0;
+    const float sv = (ux.y * dx.z + uy.y * dy.z) >= 0.0 ? 1.0 : -1.0;
+    const float2 fuv = saturate(uv);
+    const float cu = (fuv.x * 2.0 - 1.0) * su;
+    const float h = sv > 0.0 ? fuv.y : 1.0 - fuv.y; // 0 root .. 1 top
+    const float3 toCam = gCamPos.xyz - wp;
+    const float3 Nf = dot(Ng, toCam) < 0.0 ? -Ng : Ng;
+    const float ch = (h - 0.58) * 1.9;
+    const float r = saturate(sqrt(cu * cu + ch * ch));
+    const float3 from_c = normalize(side * cu + float3(0.0, 0.0, 1.0) * ch + Nf * (0.35 + 0.5 * (1.0 - r)));
+    const float3 L = normalize(gSunDir);
+    const float through = saturate(0.5 - 0.5 * dot(from_c, L));
+    sun = exp(-1.5 * through) * 1.12;
+    edge = r * r;
+    ao = lerp(0.74, 1.05, saturate(0.55 * r * r + 0.55 * h));
+    return normalize(from_c * 0.75 + float3(0.0, 0.0, 0.62));
+}
+)"
+R"(
 float4 ps_main(VSOut pin) : SV_TARGET {
     if (gMaterialMode > 3.5 && gMaterialMode < 4.5) {
         // Path rails fixed_lit:
@@ -776,6 +882,8 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     const bool cutout = (gAlphaMode > 0.5 && gAlphaMode < 1.5);
     float2 uv = pin.uv;
     const bool uv_unit = all(uv >= 0.0) && all(uv <= 1.0);
+    const int reliefP = (((int)(gOpacityMapOn + 0.5)) >> 20) & 7;
+    if (reliefP >= 5 && gMaterialMode < 0.5 && gAlphaMode < 0.5) uv = ParallaxUv(uv, normalize(pin.normal), pin.worldPos, pin.viewZ, (float)(reliefP - 4));
     float4 albedo = (gPointSample > 0.5 && gMaterialMode < 4.5) ? gAlbedo.Sample(gSamplerPoint, uv)
                   : (cutout && uv_unit) ? gAlbedo.Sample(gSamplerClamp, uv)
                                         : gAlbedo.Sample(gSampler, uv);
@@ -842,6 +950,9 @@ float4 ps_main(VSOut pin) : SV_TARGET {
             Nw = normalize(T * invmax * nt.x - B * invmax * nt.y + Nw * nt.z);
         }
     }
+    // Relief (Graficos > Relieve): bits 20..22 = strength 1..7
+    const int reliefQ = (((int)(gOpacityMapOn + 0.5)) >> 20) & 7;
+    if (reliefQ > 0 && gMaterialMode < 4.5) Nw = ReliefNormal(Nw, pin.worldPos, uv, pin.viewZ, (float)reliefQ * 0.55);
     float3 base = albedo.rgb;
     if (gAlphaMode < 0.5 && albedo.a < 0.05 && dot(base, float3(1, 1, 1)) < 0.001)
         base = float3(0.15, 0.15, 0.18);
@@ -854,7 +965,12 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     const float3 Ngeom = N;
     // Flat billboards: tilt the lighting normal toward up so leaves catch sun/sky like foliage.
     // A vertical quad has N.z = 0 (no sun term, dark crowns); both faces get the same tilt (two-sided).
-    if (veg) N = normalize(lerp(N, float3(0.0, 0.0, 1.0), 0.55));
+    float crownSun = 1.0, crownEdge = 0.0;
+    if (veg) {
+        float crownAo;
+        N = CrownNormal(Ngeom, pin.worldPos, uv, crownSun, crownAo, crownEdge);
+        base *= crownAo;
+    }
     // Warm cozy hemi + underside bounce (Quilez-ish) before AgX.
     float hemi_t = saturate(N.z * 0.5 + 0.5);
     float3 hemi = lerp(float3(0.22, 0.16, 0.12), float3(0.42, 0.50, 0.62), hemi_t);
@@ -917,9 +1033,21 @@ R"(
         float3 L = normalize(gSunDir);
         float ndl = saturate(dot(N, L));
         float sh = SampleShadowCSM(pin.worldPos, N, pin.viewZ);
-        lit += base * gSunColor * ndl * sh;
+        lit += base * gSunColor * ndl * sh * crownSun;
+        if (reliefQ > 0) {
+            // grain catches the light: a faint, wide highlight that follows the relief
+            const float3 H = normalize(L + normalize(gCamPos.xyz - pin.worldPos));
+            const float nh = saturate(dot(N, H)), nh2 = nh * nh, nh4 = nh2 * nh2, nh8 = nh4 * nh4;
+            lit += gSunColor * (nh8 * nh8 * 0.05) * ndl * sh;
+        }
         // Translucency: sun through the far side of a leaf (back-lit foliage glows).
-        if (veg) lit += base * gSunColor * saturate(dot(-Ngeom, L)) * 0.5 * sh;
+        // Looking towards the sun through the crown the thin outer leaves shine yellow-green, the heart stays dark.
+        if (veg) {
+            const float3 ev = normalize(pin.worldPos - gCamPos.xyz);
+            const float fw = saturate(dot(ev, L));
+            const float back = 0.28 * (1.0 - ndl) + 1.1 * fw * fw * fw;
+            lit += base * float3(1.15, 1.22, 0.62) * gSunColor * back * (0.25 + 0.75 * crownEdge) * (0.35 + 0.65 * sh);
+        }
         // Soft floor in shadow so AgX does not crush blacks.
         lit += base * float3(0.04, 0.035, 0.03) * (1.0 - sh) * max(gAmbientScale, 0.12);
     }
@@ -1283,6 +1411,103 @@ VSOut vs_main(VSIn vin, uint iid : SV_InstanceID) {
 }
 )"
 R"(
+)"
+R"(
+// Relief out of the texture itself: its light and dark read as height (what a "normal map generator" does), so
+// cobbles, bricks, joints and tiles catch the sun without any extra file. Two scales: the grain and the shapes.
+float ReliefH(float2 uv, float lod) {
+    return dot(gAlbedo.SampleLevel(gSampler, uv, lod).rgb, float3(0.30, 0.59, 0.11));
+}
+// Parallax occlusion: the picture slides with the view as if its light parts stood out (relief 5..7, near only).
+float2 ParallaxUv(float2 uv, float3 N, float3 wp, float viewZ, float k) {
+    const float2 dx = ddx(uv), dy = ddy(uv);
+    const float fade = saturate((22.0 - viewZ) / 10.0);
+    const float3 dp1 = ddx(wp), dp2 = ddy(wp);
+    float2 outUv = uv;
+    [branch] if (fade > 0.0) {
+        const float3 r1 = cross(dp2, N), r2 = cross(N, dp1);
+        const float det = dot(dp1, r1);
+        const float3 V = normalize(gCamPos.xyz - wp);
+        const float nv = max(abs(dot(N, V)), 0.25);
+        // metres of slide per metre of depth -> texture coordinates
+        const float2 slide = (abs(det) > 1e-12) ? (dx * dot(V, r1) + dy * dot(V, r2)) / det : float2(0.0, 0.0);
+        const float2 total = clamp(slide / nv * (0.012 * k * fade), -0.03, 0.03);
+        float tw, th, tl;
+        gAlbedo.GetDimensions(0, tw, th, tl);
+        const float2 a = dx * float2(tw, th), b = dy * float2(tw, th);
+        const float lod = max(0.0, 0.25 * log2(max(dot(a, a) * dot(b, b), 1e-12)));
+        const float mean = ReliefH(uv, lod + 5.0);
+        float depth = 0.0, prevGap = 0.0;
+        float2 p = uv;
+        [loop] for (int i = 0; i <= 8; ++i) {
+            depth = i / 8.0;
+            p = uv - total * (depth - 0.5);
+            const float d = saturate(0.5 - 1.6 * (ReliefH(p, lod) - mean));
+            const float gap = d - depth;
+            if (gap <= 0.0) {
+                const float t = i > 0 ? saturate(-gap / max(prevGap - gap, 1e-4)) : 0.0;
+                p += total * (t / 8.0);
+                break;
+            }
+            prevGap = gap;
+        }
+        outUv = p;
+    }
+    return outUv;
+}
+float3 ReliefNormal(float3 N, float3 wp, float2 uv, float viewZ, float k) {
+
+    const float3 dp1 = ddx(wp), dp2 = ddy(wp);
+    const float2 duv1 = ddx(uv), duv2 = ddy(uv);
+    const float fade = saturate((75.0 - viewZ) / 35.0);
+    float3 outN = N;
+    [branch] if (fade > 0.0) {
+        float tw, th, tl;
+        gAlbedo.GetDimensions(0, tw, th, tl);
+        const float2 sz = float2(tw, th);
+        const float2 a = duv1 * sz, b = duv2 * sz;
+        const float lod = max(0.0, 0.25 * log2(max(dot(a, a) * dot(b, b), 1e-12)));
+        const float2 e = exp2(lod) / sz;
+        const float h0 = ReliefH(uv, lod);
+        float2 g = float2(ReliefH(uv + float2(e.x, 0.0), lod), ReliefH(uv + float2(0.0, e.y), lod)) - h0;
+        const float2 e2 = e * 4.0;
+        const float c0 = ReliefH(uv, lod + 2.0);
+        g += 1.4 * (float2(ReliefH(uv + float2(e2.x, 0.0), lod + 2.0), ReliefH(uv + float2(0.0, e2.y), lod + 2.0)) - c0);
+        const float3 dp2perp = cross(dp2, N), dp1perp = cross(N, dp1);
+        const float3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+        const float3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+        const float invmax = rsqrt(max(max(dot(T, T), dot(B, B)), 1e-20));
+        const float2 s = clamp(g * (k * 3.0 * fade), -1.5, 1.5);
+        outN = normalize(N - (T * s.x + B * s.y) * invmax);
+    }
+    return outN;
+}
+// A flat tree picture lit as the round crown it shows: the normal turns with the place in the picture, the side
+// away from the sun and the heart of the crown lie in the leaves' own shade. The unit billboard's uv spans it.
+float3 CrownNormal(float3 Ng, float3 wp, float2 uv, out float sun, out float ao, out float edge) {
+    float3 side = cross(Ng, float3(0.0, 0.0, 1.0));
+    side = dot(side, side) > 1e-6 ? normalize(side) : float3(1.0, 0.0, 0.0);
+    const float3 dx = ddx(wp), dy = ddy(wp);
+    const float2 ux = ddx(uv), uy = ddy(uv);
+    const float su = (ux.x * dot(dx, side) + uy.x * dot(dy, side)) >= 0.0 ? 1.0 : -1.0;
+    const float sv = (ux.y * dx.z + uy.y * dy.z) >= 0.0 ? 1.0 : -1.0;
+    const float2 fuv = saturate(uv);
+    const float cu = (fuv.x * 2.0 - 1.0) * su;
+    const float h = sv > 0.0 ? fuv.y : 1.0 - fuv.y; // 0 root .. 1 top
+    const float3 toCam = gCamPos.xyz - wp;
+    const float3 Nf = dot(Ng, toCam) < 0.0 ? -Ng : Ng;
+    const float ch = (h - 0.58) * 1.9;
+    const float r = saturate(sqrt(cu * cu + ch * ch));
+    const float3 from_c = normalize(side * cu + float3(0.0, 0.0, 1.0) * ch + Nf * (0.35 + 0.5 * (1.0 - r)));
+    const float3 L = normalize(gSunDir);
+    const float through = saturate(0.5 - 0.5 * dot(from_c, L));
+    sun = exp(-1.5 * through) * 1.12;
+    edge = r * r;
+    ao = lerp(0.74, 1.05, saturate(0.55 * r * r + 0.55 * h));
+    return normalize(from_c * 0.75 + float3(0.0, 0.0, 0.62));
+}
+)"
+R"(
 float4 ps_main(VSOut pin) : SV_TARGET {
     if (gMaterialMode > 3.5 && gMaterialMode < 4.5) {
         // Same as opaque fixed_lit: multiply wash unless solid (amt>=0.99).
@@ -1301,6 +1526,8 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     const bool cutout = (gAlphaMode > 0.5 && gAlphaMode < 1.5);
     float2 uv = pin.uv;
     const bool uv_unit = all(uv >= 0.0) && all(uv <= 1.0);
+    const int reliefP = (((int)(gOpacityMapOn + 0.5)) >> 20) & 7;
+    if (reliefP >= 5 && gMaterialMode < 0.5 && gAlphaMode < 0.5) uv = ParallaxUv(uv, normalize(pin.normal), pin.worldPos, pin.viewZ, (float)(reliefP - 4));
     float4 albedo = (gPointSample > 0.5 && gMaterialMode < 4.5) ? gAlbedo.Sample(gSamplerPoint, uv)
                   : (cutout && uv_unit) ? gAlbedo.Sample(gSamplerClamp, uv)
                                         : gAlbedo.Sample(gSampler, uv);
@@ -1383,6 +1610,9 @@ float4 ps_main(VSOut pin) : SV_TARGET {
             Nw = normalize(T * invmax * nt.x - B * invmax * nt.y + Nw * nt.z);
         }
     }
+    // Relief (Graficos > Relieve): bits 20..22 = strength 1..7
+    const int reliefQ = (((int)(gOpacityMapOn + 0.5)) >> 20) & 7;
+    if (reliefQ > 0 && gMaterialMode < 4.5) Nw = ReliefNormal(Nw, pin.worldPos, uv, pin.viewZ, (float)reliefQ * 0.55);
     float3 base = albedo.rgb;
     if (gHighlightAmount > 0.001) {
         const float3 tint = float3(gHighlightR, gHighlightG, gHighlightB);
@@ -1393,7 +1623,12 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     const float3 Ngeom = N;
     // Flat billboards: tilt the lighting normal toward up so leaves catch sun/sky like foliage.
     // A vertical quad has N.z = 0 (no sun term, dark crowns); both faces get the same tilt (two-sided).
-    if (veg) N = normalize(lerp(N, float3(0.0, 0.0, 1.0), 0.55));
+    float crownSun = 1.0, crownEdge = 0.0;
+    if (veg) {
+        float crownAo;
+        N = CrownNormal(Ngeom, pin.worldPos, uv, crownSun, crownAo, crownEdge);
+        base *= crownAo;
+    }
     float hemi_t = saturate(N.z * 0.5 + 0.5);
     float3 hemi = lerp(float3(0.22, 0.16, 0.12), float3(0.42, 0.50, 0.62), hemi_t);
     float3 lit = base * hemi * max(gAmbientScale, 0.12);
@@ -1453,9 +1688,21 @@ float4 ps_main(VSOut pin) : SV_TARGET {
         float3 L = normalize(gSunDir);
         float ndl = saturate(dot(N, L));
         float sh = SampleShadowCSM(pin.worldPos, N, pin.viewZ);
-        lit += base * gSunColor * ndl * sh;
+        lit += base * gSunColor * ndl * sh * crownSun;
+        if (reliefQ > 0) {
+            // grain catches the light: a faint, wide highlight that follows the relief
+            const float3 H = normalize(L + normalize(gCamPos.xyz - pin.worldPos));
+            const float nh = saturate(dot(N, H)), nh2 = nh * nh, nh4 = nh2 * nh2, nh8 = nh4 * nh4;
+            lit += gSunColor * (nh8 * nh8 * 0.05) * ndl * sh;
+        }
         // Translucency: sun through the far side of a leaf (back-lit foliage glows).
-        if (veg) lit += base * gSunColor * saturate(dot(-Ngeom, L)) * 0.5 * sh;
+        // Looking towards the sun through the crown the thin outer leaves shine yellow-green, the heart stays dark.
+        if (veg) {
+            const float3 ev = normalize(pin.worldPos - gCamPos.xyz);
+            const float fw = saturate(dot(ev, L));
+            const float back = 0.28 * (1.0 - ndl) + 1.1 * fw * fw * fw;
+            lit += base * float3(1.15, 1.22, 0.62) * gSunColor * back * (0.25 + 0.75 * crownEdge) * (0.35 + 0.65 * sh);
+        }
         lit += base * float3(0.04, 0.035, 0.03) * (1.0 - sh) * max(gAmbientScale, 0.12);
     }
     // moonlight: a cool, faint light from high up at night (openOMSI lights the street with the moon as a
@@ -2039,6 +2286,15 @@ struct HelloO3dRenderer::Impl {
         return (std::min)(fog_scale, 9.9f) + r * 10.f;
     }
     float fog_scale = 1.f; // scene fog (Vista > Niebla), written to the shadow CB's gCamForward.w
+    std::unordered_map<std::uint32_t, std::uint8_t> relief_tex; // relief_key -> 0..7, over the general level
+    // gOpacityMapOn bits 20..22 of a batch: its relief strength
+    [[nodiscard]] float relief_flag(const MaterialDrawBatch& b, bool foliage) const {
+        if (foliage || b.pbr || !b.has_texture || b.is_text_texture || b.relief_key == 0) return 0.f;
+        int q = (std::clamp)(static_cast<int>(gfx.relief * 7.f + 0.5f), 0, 7);
+        if (!relief_tex.empty())
+            if (const auto it = relief_tex.find(b.relief_key); it != relief_tex.end()) q = it->second;
+        return static_cast<float>(q) * 1048576.f;
+    }
     float rain_wetness = 0.f; // 0..1: wet-road sheen on the wet_ok batches (EnvCB gSunPad); 0 = off
     int ssr_prev = -1;      // scene image of the last frame drawn into scene_color (-1 = none usable)
     int ssr_bound = -1;     // this frame: the image the wet-road mirror reads (PIXEL_SHADER_RESOURCE till the end)
@@ -2125,6 +2381,9 @@ struct HelloO3dRenderer::Impl {
     double perf_last_gpu_ms = 0.0;
     double perf_last_gpu_scene_ms = 0.0;
     double perf_last_gpu_ui_ms = 0.0;
+    double perf_last_gpu_csm_ms = 0.0; // (shadow maps: their own list before the picture, not in perf_last_gpu_ms)
+    bool stamps_full[HelloO3dRenderer::kFrameCount]{}; // this slot's pass stamps were written (not a cached picture)
+    bool stamps_csm[HelloO3dRenderer::kFrameCount]{};
 
     // CPU/render diagnostics. Values are for the current frame; draw.cpp
     // accumulates and periodically emits a compact report.

@@ -67,6 +67,22 @@ namespace omsi {
     return out;
 }
 
+// A line of a map file (UTF-8 as read from a UTF-16 file, or ANSI) as UTF-16 LE bytes. Writing its bytes one by one as
+// 16-bit units turned every accent into two characters, again on each save.
+[[nodiscard]] inline std::string utf16le_bytes(const std::string& s) {
+    std::string o;
+    bool ascii = true;
+    for (const char c : s) ascii = ascii && static_cast<unsigned char>(c) < 0x80;
+    if (ascii) {
+        o.reserve(s.size() * 2);
+        for (const char c : s) o += c, o += '\0';
+        return o;
+    }
+    const std::wstring w = utf8_to_wide(s);
+    o.assign(reinterpret_cast<const char*>(w.data()), w.size() * sizeof(wchar_t));
+    return o;
+}
+
 // Non-throwing replacement for std::filesystem::path::string(). path::string() converts to the ANSI code page and
 // THROWS std::system_error when a character has no mapping (Cyrillic/CJK/... file names in OMSI installs) — on a
 // std::thread or outside a try that closes the editor. Returns ACP text when every character fits (same bytes as

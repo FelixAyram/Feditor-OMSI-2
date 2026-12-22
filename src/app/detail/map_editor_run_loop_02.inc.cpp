@@ -108,6 +108,61 @@
                                       : map::live_map_dir_from_folder(cfg.global.root);
             omsi::ui::map_hub::set_context(cfg.omsi_root, cfg.view_only ? std::filesystem::path{} : live_now);
             const auto hub = omsi::ui::map_hub::take_request();
+            // tiles of a map being generated right now: they join the open map as they come
+            if (!cfg.view_only && !live_now.empty()) {
+                auto& job = omsi::routegen::global_job();
+                static std::filesystem::path s_done_for;
+                static double s_next = 0.0;
+                const double now_s = glfwGetTime();
+                if (now_s >= s_next && !stream_busy()) {
+                    s_next = now_s + 0.5;
+                    const auto snap = job.snapshot();
+                    std::error_code ec;
+                    if (!snap.global_cfg.empty() && std::filesystem::equivalent(snap.global_cfg.parent_path(), live_now, ec)) {
+                        const auto dir = cfg.global.root;
+                        const auto bring = [&](const std::filesystem::path& from, const std::filesystem::path& to) {
+                            std::error_code e;
+                            if (!std::filesystem::exists(from, e) || std::filesystem::equivalent(from, to, e)) return;
+                            omsi::fsutil::break_link(to);
+                            std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing, e);
+                        };
+                        int added = 0;
+                        for (const auto& rt : job.take_ready()) {
+                            if (map::get_kachel_index_with_coord(cfg.global, rt.grid_x, rt.grid_y) >= 0) continue;
+                            if (cfg.workspace && map::workspace_prepare_global_cfg_for_write(*cfg.workspace))
+                                cfg.global.global_cfg_path = cfg.workspace->actual_global_cfg;
+                            if (!map::create_new_tile(cfg.global, rt.grid_x, rt.grid_y, cfg.omsi_root, 0.f)) continue;
+                            const auto dst = cfg.global.tiles.back().tile_path;
+                            for (const char* sx : {"", ".terrain", ".LM.bmp"}) bring(live_now / (rt.file + sx), dst.string() + sx);
+                            const auto a0 = map::tile_aerial_jpg_path(cfg.omsi_root, live_now, live_now / rt.file);
+                            const auto a1 = map::tile_aerial_jpg_path(cfg.omsi_root, dir, dst);
+                            if (a0 != a1) {
+                                std::filesystem::create_directories(a1.parent_path(), ec);
+                                bring(a0, a1);
+                            }
+                            map::invalidate_map_tile_cache(dst);
+                            ++added;
+                        }
+                        if (added) {
+                            world.refresh_tile_layout(cfg.global);
+                            tile_frame_empty_pool_dirty = true;
+                            (void)request_tile_stream_follow(camera.target_x, camera.target_y, camera.target_z);
+                            log::info("routegen: " + std::to_string(added) + " tiles joined the open map");
+                        }
+                        if (snap.done && s_done_for != snap.global_cfg) {
+                            s_done_for = snap.global_cfg;
+                            std::filesystem::create_directories(dir / "TTData", ec);
+                            for (const auto& f : std::filesystem::directory_iterator(live_now / "TTData", ec))
+                                bring(f.path(), dir / "TTData" / f.path().filename());
+                            if (auto g = map::load_global_map(live_now / "global.cfg"); g && !g->entrypoints.empty()) {
+                                cfg.global.entrypoints = g->entrypoints;
+                                (void)map::save_global_entrypoints(dir / "global.cfg", cfg.global.entrypoints);
+                            }
+                            panel.set_status(omsi::ui::i18n::tr_lit("Mapa terminado: recorridos y horarios listos"));
+                        }
+                    }
+                }
+            }
             HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
             if (hub.kind == omsi::ui::map_hub::Request::Kind::SetGeoRef) {
                 // the pasted spot is the camera's: ref lat/lon = SW corner of tile_0_0 (classic grid, flat earth)
@@ -146,6 +201,10 @@
                     log::info("editor open map (Mapas) -> " + hub.global_cfg.string());
                     glfwSetWindowShouldClose(window, GLFW_TRUE);
                 }
+            } else if (hub.kind == omsi::ui::map_hub::Request::Kind::SetBus) {
+                const bool ok = omsi::routegen::set_depot_bus(cfg.global.root / "ailists.cfg", hub.bus);
+                panel.set_status(ok ? omsi::ui::i18n::tr_lit("Bus cambiado: se aplica al guardar el mapa")
+                                    : omsi::ui::i18n::tr_lit("Este mapa no tiene un depósito de buses en ailists.cfg"));
             } else if (hub.kind == omsi::ui::map_hub::Request::Kind::RestorePoint && !live_now.empty()) {
                 std::size_t n = 0;
                 std::string err;
@@ -1958,6 +2017,60 @@ fill_temp_ids.clear();
                 }
                 if (l_now && !l_was && !uv_hot) mesh_select_linked();
                 {
+                    // typed amounts (G X 3 Enter, a side of the outline), P = outline, Shift+Tab = magnet
+                    static std::uint32_t was = 0;
+                    static const struct {
+                        int vk;
+                        char c;
+                    } kKeys[] = {{'0', '0'}, {'1', '1'}, {'2', '2'}, {'3', '3'}, {'4', '4'}, {'5', '5'}, {'6', '6'}, {'7', '7'}, {'8', '8'}, {'9', '9'},
+                                 {VK_NUMPAD0, '0'}, {VK_NUMPAD1, '1'}, {VK_NUMPAD2, '2'}, {VK_NUMPAD3, '3'}, {VK_NUMPAD4, '4'}, {VK_NUMPAD5, '5'},
+                                 {VK_NUMPAD6, '6'}, {VK_NUMPAD7, '7'}, {VK_NUMPAD8, '8'}, {VK_NUMPAD9, '9'}, {VK_OEM_PERIOD, '.'}, {VK_OEM_COMMA, '.'},
+                                 {VK_DECIMAL, '.'}, {VK_OEM_MINUS, '-'}, {VK_SUBTRACT, '-'}, {VK_BACK, 'b'}, {VK_RETURN, 'e'}, {'P', 'p'}, {VK_TAB, 't'}};
+                    const bool typing_ok = mesh_xform.active || mesh_trace.on;
+                    std::string& nb = mesh_trace.on ? mesh_trace.num : mesh_xform.num;
+                    for (std::size_t i = 0; i < std::size(kKeys); ++i) {
+                        const bool down = hotkey_down(0, kKeys[i].vk);
+                        const bool hit = down && !((was >> i) & 1u);
+                        was = down ? was | (1u << i) : was & ~(1u << i);
+                        if (!hit || uv_hot) continue;
+                        const char c = kKeys[i].c;
+                        if (c == 't') {
+                            if (!shift) continue;
+                            mesh_edit.snap_on = !mesh_edit.snap_on;
+                            panel.set_status(mesh_edit.snap_on ? omsi::ui::i18n::tr_lit("Imán: sí") : omsi::ui::i18n::tr_lit("Imán: no"));
+                        } else if (c == 'p') {
+                            if (ctrl || mesh_xform.active) continue;
+                            if (mesh_trace.on) mesh_trace_cancel();
+                            else mesh_trace_start();
+                        } else if (!typing_ok || ctrl) {
+                            continue;
+                        } else if (c == 'e') {
+                            if (mesh_xform.active) {
+                                float emx = 0.f, emy = 0.f, efw = 1.f, efh = 1.f, ewvp[16]{};
+                                input::cursor_to_framebuffer(window, emx, emy, efw, efh);
+                                camera.build_world_view_proj(efw / (std::max)(1.f, efh), ewvp);
+                                mesh_xform_tick(emx, emy, efw, efh, ewvp); // (what was typed in this very frame counts)
+                                mesh_xform_confirm();
+                            } else if (!nb.empty()) {
+                                float emx = 0.f, emy = 0.f, efw = 1.f, efh = 1.f, ewvp[16]{};
+                                input::cursor_to_framebuffer(window, emx, emy, efw, efh);
+                                camera.build_world_view_proj(efw / (std::max)(1.f, efh), ewvp);
+                                mesh_trace_click(emx, emy, efw, efh, ewvp); // the side of that length, towards the mouse
+                            } else {
+                                mesh_trace_finish();
+                            }
+                        } else if (c == 'b') {
+                            if (!nb.empty()) nb.pop_back();
+                            else if (mesh_trace.on && !mesh_trace.pts.empty()) mesh_trace.pts.pop_back();
+                        } else if (c == '-') {
+                            if (!nb.empty() && nb[0] == '-') nb.erase(0, 1);
+                            else nb.insert(nb.begin(), '-');
+                        } else if (nb.size() < 10 && !(c == '.' && nb.find('.') != std::string::npos)) {
+                            nb += c;
+                        }
+                    }
+                }
+                {
                     // Blender: 1 / 2 / 3 = vertex / edge / face select mode (top-row digits, not numpad).
                     static bool d1_was = false, d2_was = false, d3_was = false, zs_was = false;
                     const bool d1 = hotkey_down(GLFW_KEY_1, '1'), d2 = hotkey_down(GLFW_KEY_2, '2'),
@@ -1968,7 +2081,7 @@ fill_temp_ids.clear();
                         mesh_hover_clear();
                         panel.set_status(name);
                     };
-                    if (!ctrl && !alt && !mesh_xform.active) {
+                    if (!ctrl && !alt && !mesh_xform.active && !mesh_trace.on) {
                         if (d1 && !d1_was) set_pick(MeshEdit::Pick::Verts, "1: vertices");
                         if (d2 && !d2_was) set_pick(MeshEdit::Pick::Edges, "2: edges");
                         if (d3 && !d3_was) set_pick(MeshEdit::Pick::Faces, "3: caras");

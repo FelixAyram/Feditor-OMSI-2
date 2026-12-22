@@ -147,6 +147,7 @@ struct JunctionParams {
     // one mouth to the other - its kerbs run on along its edges, the corners to the side roads stay off it - and
     // its lanes go straight on from one to the other even where it bends
     std::vector<std::int32_t> main_roads;
+    bool quiet = false;         // nothing in the log (a trial among many)
 };
 
 struct JunctionPath {

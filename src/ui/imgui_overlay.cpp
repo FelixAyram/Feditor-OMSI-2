@@ -29,6 +29,7 @@
 #include <imgui_impl_glfw.h>
 #include "ui/detail/imgui_impl_win32.h"
 #include "ui/theme.hpp"
+#include "input/luna_camera.hpp"
 
 #include <d3d12.h>
 #include <wrl/client.h>
@@ -307,6 +308,7 @@ void ui_polish_frame() {
 // without touching the desktop. The real mouse is ignored while a script runs. Script, one command per line:
 //   wait <sec> | waitwin <window name> [timeout] | move [@Window] x y | click [@Window] x y | rclick [@Window] x y
 //   dblclick [@Window] x y | scroll [@Window] x y dy | key <Escape|Enter|Tab|Up|Down|Left|Right|F1..F12|A..Z>
+//   down x y | up x y | wander x y sec |
 //   type <text> | shot <label> | dump <file> | quit        (# = comment; @Window: coords relative to that window)
 struct UiAutoStep {
     std::string op, win, text;
@@ -322,6 +324,15 @@ ImVec2 g_auto_mouse(-1.f, -1.f);
 std::filesystem::path g_auto_dir = "ui_shots";
 std::function<void(const std::filesystem::path&)> g_auto_shot_hook;
 std::function<void()> g_auto_quit_hook;
+HWND g_auto_hwnd = nullptr;
+// The 3D view reads its buttons from GLFW: give its window the same press / release the script gives ImGui.
+void ui_auto_view_button(int btn, bool down) {
+    if (!g_auto_hwnd) g_auto_hwnd = static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw);
+    if (!g_auto_hwnd) return;
+    const LPARAM lp = MAKELPARAM(static_cast<int>(g_auto_mouse.x), static_cast<int>(g_auto_mouse.y));
+    if (btn == 1) PostMessageW(g_auto_hwnd, down ? WM_RBUTTONDOWN : WM_RBUTTONUP, down ? MK_RBUTTON : 0, lp);
+    else PostMessageW(g_auto_hwnd, down ? WM_LBUTTONDOWN : WM_LBUTTONUP, down ? MK_LBUTTON : 0, lp);
+}
 
 void ui_auto_load() {
     g_auto_init = true;
@@ -339,7 +350,7 @@ void ui_auto_load() {
         const std::size_t sp1 = line.find(' ');
         s.op = line.substr(0, sp1);
         std::string rest = sp1 == std::string::npos ? std::string() : line.substr(sp1 + 1);
-        if (s.op == "type" || s.op == "shot" || s.op == "dump" || s.op == "key") {
+        if (s.op == "type" || s.op == "shot" || s.op == "dump" || s.op == "key" || s.op.compare(0, 2, "vk") == 0) {
             s.text = rest;
         } else if (s.op == "waitwin") {
             // name may contain spaces; optional trailing timeout number
@@ -436,7 +447,10 @@ void ui_auto_frame() {
             g.InputEventsQueue.erase(g.InputEventsQueue.Data + i);
     }
     io.AddFocusEvent(true);
-    if (g_auto_mouse.x >= 0.f) io.AddMousePosEvent(g_auto_mouse.x, g_auto_mouse.y);
+    if (g_auto_mouse.x >= 0.f) {
+        io.AddMousePosEvent(g_auto_mouse.x, g_auto_mouse.y);
+        input::set_test_cursor(g_auto_mouse.x, g_auto_mouse.y);
+    }
     if (g_auto_i >= g_auto.size()) return;
     const double now = ImGui::GetTime();
     const UiAutoStep& s = g_auto[g_auto_i];
@@ -469,16 +483,64 @@ void ui_auto_frame() {
             if (g_auto_phase > 4) next();
         } else {
             ++g_auto_phase;
-            if (g_auto_phase == 3 || (s.op == "dblclick" && g_auto_phase == 5)) io.AddMouseButtonEvent(btn, true);
-            if (g_auto_phase == 4 || (s.op == "dblclick" && g_auto_phase == 6)) io.AddMouseButtonEvent(btn, false);
+            if (g_auto_phase == 3 || (s.op == "dblclick" && g_auto_phase == 5)) io.AddMouseButtonEvent(btn, true), ui_auto_view_button(btn, true);
+            if (g_auto_phase == 4 || (s.op == "dblclick" && g_auto_phase == 6)) io.AddMouseButtonEvent(btn, false), ui_auto_view_button(btn, false);
             if (g_auto_phase > (s.op == "dblclick" ? 7 : 5)) next();
         }
+    } else if (s.op == "down" || s.op == "up") { // press and hold / let go at a point (drags: down, move..., up)
+        ImVec2 p;
+        if (!ui_auto_point(s, p)) return next();
+        g_auto_mouse = p;
+        io.AddMousePosEvent(p.x, p.y);
+        if (++g_auto_phase == 3) io.AddMouseButtonEvent(0, s.op == "down"), ui_auto_view_button(0, s.op == "down");
+        if (g_auto_phase > 4) next();
+    } else if (s.op == "wander") { // wander x y sec: the pointer circles the point (hover cost)
+        const float a = static_cast<float>(el) * 0.9f;
+        const float r = 90.f + 160.f * std::abs(std::sin(static_cast<float>(el) * 0.37f));
+        g_auto_mouse = ImVec2(s.x + std::cos(a) * r * 1.6f, s.y + std::sin(a) * r);
+        if (el >= s.v) next();
     } else if (s.op == "key") {
         const ImGuiKey k = ui_auto_key(s.text);
         ++g_auto_phase;
         if (g_auto_phase == 1 && k != ImGuiKey_None) io.AddKeyEvent(k, true);
         if (g_auto_phase == 2 && k != ImGuiKey_None) io.AddKeyEvent(k, false);
         if (g_auto_phase > 3) next();
+    } else if (s.op == "vk" || s.op == "vkdown" || s.op == "vkup") {
+        // real Windows keys ("vk shift+A", "vk 3", "vkdown ctrl"): the 3D shortcuts read GetAsyncKeyState. Only ever
+        // sent to this process's own window.
+        DWORD pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+        if (pid != GetCurrentProcessId()) {
+            if (el > 5.0) log::warn("UI automation: '" + s.op + " " + s.text + "' skipped, the window is not in front"), next();
+            return;
+        }
+        std::vector<BYTE> keys;
+        std::string part;
+        for (const char c : s.text + "+") {
+            if (c != '+') {
+                part += c;
+                continue;
+            }
+            BYTE k = 0;
+            if (part == "shift") k = VK_SHIFT;
+            else if (part == "ctrl") k = VK_CONTROL;
+            else if (part == "alt") k = VK_MENU;
+            else if (part == "tab") k = VK_TAB;
+            else if (part == "enter") k = VK_RETURN;
+            else if (part == "esc") k = VK_ESCAPE;
+            else if (part == "back") k = VK_BACK;
+            else if (part == "del") k = VK_DELETE;
+            else if (part == ".") k = VK_OEM_PERIOD;
+            else if (part == "-") k = VK_OEM_MINUS;
+            else if (part.size() == 1) k = static_cast<BYTE>(std::toupper(static_cast<unsigned char>(part[0])));
+            if (k) keys.push_back(k);
+            part.clear();
+        }
+        ++g_auto_phase;
+        const auto send = [](BYTE k, bool up) { keybd_event(k, static_cast<BYTE>(MapVirtualKeyW(k, MAPVK_VK_TO_VSC)), up ? KEYEVENTF_KEYUP : 0, 0); };
+        if (g_auto_phase == 1 && s.op != "vkup") for (const BYTE k : keys) send(k, false);
+        if (g_auto_phase == 6 && s.op != "vkdown") for (auto it = keys.rbegin(); it != keys.rend(); ++it) send(*it, true);
+        if (g_auto_phase > 9) next();
     } else if (s.op == "type") {
         io.AddInputCharactersUTF8(s.text.c_str());
         next();
@@ -713,6 +775,7 @@ bool ImGuiOverlay::initialize(GLFWwindow* window, gfx::dx12::HelloO3dRenderer& r
 bool ImGuiOverlay::initialize_win32(HWND__* hwnd, gfx::dx12::HelloO3dRenderer& renderer) {
     shutdown();
     if (!hwnd) return false;
+    g_auto_hwnd = hwnd;
 
     ID3D12Device* device = renderer.dx12_device();
     ID3D12CommandQueue* queue = renderer.dx12_command_queue();

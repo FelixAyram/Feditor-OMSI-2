@@ -1,0 +1,698 @@
+#include "omsi/route_map_gen.hpp"
+
+#include "omsi/editor_map_workspace.hpp"
+#include "omsi/editor_omsi_tools.hpp"
+#include "omsi/fs_cow.hpp"
+#include "omsi/http_client.hpp"
+#include "omsi/junction_gen.hpp"
+#include "omsi/logger.hpp"
+#include "omsi/map_create.hpp"
+#include "omsi/map_tile_editor.hpp"
+#include "omsi/path_utf8.hpp"
+#include "omsi/sco_types.hpp"
+#include "omsi/tt_loader.hpp"
+#include "routegen/aerial_cross.hpp"
+#include "routegen/art.hpp"
+#include "routegen/graph.hpp"
+#include "ui/i18n.hpp"
+
+#define NOMINMAX
+#include <windows.h>
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <deque>
+#include <fstream>
+#include <functional>
+#include <future>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <unordered_map>
+
+namespace omsi::routegen {
+
+namespace fs = std::filesystem;
+using omsi::ui::i18n::tr_lit;
+
+// ---- the job ----
+
+Job& global_job() {
+    static Job j;
+    return j;
+}
+Job::~Job() {
+    cancel_ = true;
+    if (th_.joinable()) th_.join();
+}
+bool Job::start(const Options& opt) {
+    if (running_) return false;
+    if (th_.joinable()) th_.join();
+    cancel_ = false;
+    opt_ = opt;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        snap_ = {};
+        snap_.running = true;
+        ready_.clear();
+    }
+    running_ = true;
+    th_ = std::thread([this] {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        try {
+            run_generation(opt_, *this);
+        } catch (const std::exception& e) {
+            edit([&](Snapshot& s) {
+                s.failed = true;
+                s.error = e.what();
+            });
+        }
+        if (SUCCEEDED(co)) CoUninitialize();
+        edit([&](Snapshot& s) {
+            s.running = false;
+            s.cancelled = cancel_ && !s.done;
+        });
+        running_ = false;
+    });
+    return true;
+}
+Snapshot Job::snapshot() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return snap_;
+}
+std::vector<ReadyTile> Job::take_ready() {
+    std::lock_guard<std::mutex> lk(mu_);
+    std::vector<ReadyTile> r;
+    r.swap(ready_);
+    return r;
+}
+void Job::set(const std::string& stage) {
+    log::info("routegen: " + stage);
+    edit([&](Snapshot& s) { s.stage = stage; });
+}
+void Job::note(const std::string& n) {
+    log::info("routegen note: " + n);
+    edit([&](Snapshot& s) {
+        if (s.notes.size() < 40) s.notes.push_back(n);
+    });
+}
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+unsigned hash_of(std::int64_t a, std::int64_t b = 0) {
+    std::uint64_t x = static_cast<std::uint64_t>(a) * 0x9E3779B97F4A7C15ull ^ (static_cast<std::uint64_t>(b) + 0x7F4A7C15ull) * 0xBF58476D1CE4E5B9ull;
+    x ^= x >> 31;
+    x *= 0x94D049BB133111EBull;
+    return static_cast<unsigned>(x ^ (x >> 29));
+}
+
+std::string to_ansi(const std::string& u8) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, u8.data(), static_cast<int>(u8.size()), nullptr, 0);
+    std::wstring w(static_cast<std::size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, u8.data(), static_cast<int>(u8.size()), w.data(), n);
+    const int m = WideCharToMultiByte(1252, 0, w.data(), n, nullptr, 0, "?", nullptr);
+    std::string o(static_cast<std::size_t>(m), '\0');
+    WideCharToMultiByte(1252, 0, w.data(), n, o.data(), m, "?", nullptr);
+    for (char& c : o)
+        if (c == '\r' || c == '\n') c = ' ';
+    return o;
+}
+// a file name out of any text
+std::string file_stem(const std::string& u8, std::size_t max = 40) {
+    std::string o;
+    for (const unsigned char c : to_ansi(u8)) {
+        if (std::isalnum(c) && c < 128) o += static_cast<char>(c);
+        else if (!o.empty() && o.back() != '_') o += '_';
+        if (o.size() >= max) break;
+    }
+    while (!o.empty() && o.back() == '_') o.pop_back();
+    return o.empty() ? "x" : o;
+}
+
+template <class F> void parallel(int n, int threads, const Job& job, F&& f) {
+    std::atomic<int> next{0};
+    std::vector<std::thread> v;
+    for (int t = 0; t < (std::min)(n, threads); ++t)
+        v.emplace_back([&] {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            for (int i; (i = next++) < n && !job.cancelled();) {
+                try {
+                    f(i);
+                } catch (const std::exception& e) {
+                    log::warn(std::string("routegen: ") + e.what());
+                }
+            }
+            if (SUCCEEDED(co)) CoUninitialize();
+        });
+    for (auto& t : v) t.join();
+}
+
+// ---- the ground: AWS / Mapzen "terrarium" pictures (free, the whole world), read point by point ----
+class Dem {
+public:
+    explicit Dem(fs::path cache) : dir_(std::move(cache)) {}
+    void need(double lat, double lon) {
+        double fx = 0, fy = 0;
+        want_.insert(key(lat, lon, fx, fy));
+        want_.insert(key(lat + 0.002, lon + 0.002, fx, fy));
+        want_.insert(key(lat - 0.002, lon - 0.002, fx, fy));
+    }
+    int load(Job& job) {
+        std::vector<std::pair<int, int>> v(want_.begin(), want_.end());
+        for (const auto& k : v) img_[k];
+        std::atomic<int> ok{0};
+        std::error_code ec;
+        fs::create_directories(dir_, ec);
+        parallel(static_cast<int>(v.size()), 8, job, [&](int i) {
+            const auto [x, y] = v[static_cast<std::size_t>(i)];
+            const std::string name = std::to_string(kZ) + "_" + std::to_string(x) + "_" + std::to_string(y) + ".png";
+            const fs::path f = dir_ / name;
+            std::error_code e2;
+            if (!fs::exists(f, e2)) {
+                const std::string u = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/" + std::to_string(kZ) + "/" +
+                                      std::to_string(x) + "/" + std::to_string(y) + ".png";
+                for (int k = 0; k < 3; ++k) {
+                    const auto r = http::http_get(std::wstring(u.begin(), u.end()));
+                    if (r.status != 200 || r.body.empty()) continue;
+                    std::ofstream(f, std::ios::binary).write(reinterpret_cast<const char*>(r.body.data()), static_cast<std::streamsize>(r.body.size()));
+                    break;
+                }
+            }
+            Image im = load_image(f);
+            if (im.ok()) ++ok;
+            img_[{x, y}] = std::move(im); // (the slots exist already: no rehash between threads)
+        });
+        return ok;
+    }
+    [[nodiscard]] double at(double lat, double lon) const {
+        double fx = 0, fy = 0;
+        const auto k = key(lat, lon, fx, fy);
+        const double px = fx * 256 - 0.5, py = fy * 256 - 0.5;
+        const int x0 = static_cast<int>(std::floor(px)), y0 = static_cast<int>(std::floor(py));
+        const double ax = px - x0, ay = py - y0;
+        const double a = raw(k, x0, y0), b = raw(k, x0 + 1, y0), c = raw(k, x0, y0 + 1), d = raw(k, x0 + 1, y0 + 1);
+        return (a * (1 - ax) + b * ax) * (1 - ay) + (c * (1 - ax) + d * ax) * ay;
+    }
+
+private:
+    static constexpr int kZ = 14;
+    static std::pair<int, int> key(double lat, double lon, double& fx, double& fy) {
+        const double n = 1 << kZ, r = lat * kPi / 180.0;
+        const double x = (lon + 180.0) / 360.0 * n, y = (1.0 - std::asinh(std::tan(r)) / kPi) / 2.0 * n;
+        fx = x - std::floor(x);
+        fy = y - std::floor(y);
+        return {static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y))};
+    }
+    [[nodiscard]] double raw(std::pair<int, int> k, int x, int y) const {
+        if (x < 0) --k.first, x += 256;
+        if (y < 0) --k.second, y += 256;
+        if (x > 255) ++k.first, x -= 256;
+        if (y > 255) ++k.second, y -= 256;
+        const auto it = img_.find(k);
+        if (it == img_.end() || !it->second.ok()) return 0.0;
+        const Rgb c = it->second.at(x, y);
+        return (std::max)(-20.0, c.r * 256.0 + c.g + c.b / 256.0 - 32768.0);
+    }
+    fs::path dir_;
+    std::set<std::pair<int, int>> want_;
+    std::map<std::pair<int, int>, Image> img_;
+};
+
+using TileKey = std::pair<std::int32_t, std::int32_t>;
+
+int workers() { return (std::max)(2, static_cast<int>(std::thread::hardware_concurrency())); }
+
+// a crossing's car paths, kept to find the way through it
+struct Hop {
+    std::int32_t from_spline = 0, to_spline = 0;
+    int from_sli = -1, to_sli = -1;
+    bool first = false;
+    float len = 0;
+    V2d a, b; // its ends
+    int index = 0; // of the .sco's [path]s
+};
+struct Made {
+    std::int32_t object = 0;
+    TileKey tile{};
+    std::vector<Hop> hops;
+};
+
+struct Stop {
+    std::string name;
+    V2d p;
+    int edge = -1;
+    bool fwd = true;
+    double s = 0;            // along the driving direction, on the laid part of the edge
+    std::int32_t id = 0;     // the bus_stop object
+    TileKey tile{};
+};
+
+struct Route {
+    LineVariant v;
+    std::vector<std::int64_t> nodes;
+    std::vector<std::pair<std::string, V2d>> raw_stops;
+    std::vector<Step> steps;
+    std::vector<std::pair<int, int>> stops; // (step, index into Gen::stops)
+    bool nearby = false;
+};
+
+struct Gen {
+    const Options& opt;
+    Job& job;
+    Frame fr;
+    OsmData osm;
+    Network net;
+    Palette pal;
+    bool left_hand = false;
+    std::vector<Route> routes;
+    std::vector<TileKey> tiles; // in the route's order
+    std::map<TileKey, int> tile_order;
+    map::GlobalMap global;
+    std::map<TileKey, Image> aerial;
+    std::unique_ptr<Dem> dem;
+    std::map<TileKey, std::vector<float>> ground; // final heights, 61 x 61, row 0 the south
+    std::atomic<std::int32_t> next_id{1};
+    std::vector<Made> made; // by cluster
+    std::vector<Stop> stops;
+    fs::path lib_dir, map_dir; // Splines\feditor_<map>, maps\<map>
+    fs::path sco_dir;          // Sceneryobjects\feditor_<map>
+    std::map<std::string, bool> sco_abs; // .sco -> its height is absolute
+    std::mutex abs_mu;
+    struct TreeKind {
+        fs::path sco;
+        std::string tex;
+    };
+    std::vector<TreeKind> trees;
+    // the streets as points: for levelling the ground and keeping houses off them
+    struct Rs {
+        V2d p;
+        double z, half;
+        int edge;
+        int lv = 0; // 0: the ground follows it, 1: up on a bridge or a ramp, -1: sunk
+        V2d d{};    // along the street
+    };
+    std::vector<Rs> rs;
+    std::map<std::pair<int, int>, std::vector<int>> rs_grid;
+    struct Area {
+        std::vector<V2d> p;
+        V2d lo, hi;
+        int kind; // 0 building, 1 water, 2 park / wood, 3 field, 4 wood
+        const Tags* tags;
+        std::int64_t id;
+    };
+    std::vector<Area> areas;
+    std::map<std::pair<int, int>, std::vector<int>> area_grid;
+    std::map<std::size_t, std::vector<std::pair<double, double>>> gtfs_shapes; // route -> its line, until it is matched
+    std::atomic<int> bad_crossings{0};
+    std::map<int, std::set<std::pair<std::int32_t, std::int32_t>>> needs; // crossing -> (spline in, spline out) a line drives
+    std::atomic<long long> t_cross{0}, t_house{0}, t_green{0}, t_write{0}; // ms, all threads together
+    static constexpr std::int32_t id_ceiling = 5000000; // the editor numbers its own objects from here on meanwhile
+
+    Gen(const Options& o, Job& j) : opt(o), job(j) {}
+
+    [[nodiscard]] double raw_height(V2d p) const {
+        double la = 0, lo = 0;
+        fr.to_latlon(p, la, lo);
+        return dem->at(la, lo);
+    }
+    // the smoothed ground on a grid of 14 m, in blocks of 32 x 32: worked out once, read everywhere
+    static constexpr double kHs = 14.0;
+    static constexpr int kHb = 32;
+    std::unordered_map<std::int64_t, std::vector<float>> hblocks;
+    static std::int64_t hkey(int bx, int by) { return (static_cast<std::int64_t>(bx) << 32) ^ static_cast<std::uint32_t>(by); }
+    static int down(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+    void prepare_heights() {
+        std::set<std::pair<int, int>> want;
+        for (const auto& k : tiles) {
+            const V2d o = fr.tile_origin(k.first, k.second);
+            const double m = 60;
+            const int x0 = down(static_cast<int>(std::floor((o.x - m) / kHs)), kHb), x1 = down(static_cast<int>(std::ceil((o.x + fr.tile_span() + m) / kHs)) + 1, kHb);
+            const int y0 = down(static_cast<int>(std::floor((o.y - m) / kHs)), kHb), y1 = down(static_cast<int>(std::ceil((o.y + fr.tile_span() + m) / kHs)) + 1, kHb);
+            for (int x = x0; x <= x1; ++x)
+                for (int y = y0; y <= y1; ++y) want.insert({x, y});
+        }
+        const std::vector<std::pair<int, int>> v(want.begin(), want.end());
+        std::vector<std::vector<float>*> slot;
+        for (const auto& b : v) slot.push_back(&hblocks[hkey(b.first, b.second)]);
+        double kern[7], ks = 0;
+        for (int i = 0; i < 7; ++i) kern[i] = std::exp(-0.16 * (i - 3) * (i - 3)), ks += kern[i];
+        parallel(static_cast<int>(v.size()), workers(), job, [&](int i) {
+            constexpr int M = 6, W = kHb + 2 * M; // (the smoothing reaches 3 x 28 m)
+            std::vector<double> raw(W * W), mid(W * W);
+            const int gx = v[static_cast<std::size_t>(i)].first * kHb - M, gy = v[static_cast<std::size_t>(i)].second * kHb - M;
+            for (int y = 0; y < W; ++y)
+                for (int x = 0; x < W; ++x) raw[static_cast<std::size_t>(y * W + x)] = raw_height({(gx + x) * kHs, (gy + y) * kHs});
+            for (int y = 0; y < W; ++y)
+                for (int x = M; x < W - M; ++x) {
+                    double s = 0;
+                    for (int q = 0; q < 7; ++q) s += kern[q] * raw[static_cast<std::size_t>(y * W + x + (q - 3) * 2)];
+                    mid[static_cast<std::size_t>(y * W + x)] = s / ks;
+                }
+            std::vector<float> out(kHb * kHb);
+            for (int y = 0; y < kHb; ++y)
+                for (int x = 0; x < kHb; ++x) {
+                    double s = 0;
+                    for (int q = 0; q < 7; ++q) s += kern[q] * mid[static_cast<std::size_t>((y + M + (q - 3) * 2) * W + x + M)];
+                    out[static_cast<std::size_t>(y * kHb + x)] = static_cast<float>(s / ks);
+                }
+            *slot[static_cast<std::size_t>(i)] = std::move(out);
+        });
+    }
+    // the ground without its bumps (30 m data: roofs and trees are in it)
+    [[nodiscard]] double height(V2d p) const {
+        const double fx = p.x / kHs, fy = p.y / kHs;
+        const int ix = static_cast<int>(std::floor(fx)), iy = static_cast<int>(std::floor(fy));
+        double g[4];
+        bool ok = !hblocks.empty();
+        const std::vector<float>* b = nullptr;
+        std::int64_t bk = 0;
+        for (int i = 0; i < 4 && ok; ++i) {
+            const int x = ix + (i & 1), y = iy + (i >> 1), bx = down(x, kHb), by = down(y, kHb);
+            if (const auto k = hkey(bx, by); !b || k != bk) {
+                const auto it = hblocks.find(k);
+                b = it == hblocks.end() || it->second.empty() ? nullptr : &it->second;
+                bk = k;
+            }
+            if (!b) ok = false;
+            else g[i] = (*b)[static_cast<std::size_t>((y - by * kHb) * kHb + x - bx * kHb)];
+        }
+        if (ok) {
+            const double ax = fx - ix, ay = fy - iy;
+            return (g[0] * (1 - ax) + g[1] * ax) * (1 - ay) + (g[2] * (1 - ax) + g[3] * ax) * ay;
+        }
+        double s = 0, w = 0;
+        for (int y = -3; y <= 3; ++y)
+            for (int x = -3; x <= 3; ++x) {
+                const double k = std::exp(-0.16 * (x * x + y * y));
+                s += k * raw_height({p.x + x * 28.0, p.y + y * 28.0});
+                w += k;
+            }
+        return s / w;
+    }
+    [[nodiscard]] Rgb color(V2d p, int r = 1) const {
+        TileKey k;
+        double lx = 0, ly = 0;
+        fr.tile_of(p, k.first, k.second, &lx, &ly);
+        const auto it = aerial.find(k);
+        if (it == aerial.end() || !it->second.ok()) return {0, 0, 0};
+        const Image& im = it->second;
+        const double sz = fr.tile_span() * fr.scale(k.second);
+        const int x = static_cast<int>(lx / sz * im.w), y = static_cast<int>((1.0 - ly / sz) * im.h);
+        Rgb c;
+        for (int a = -r; a <= r; ++a)
+            for (int b = -r; b <= r; ++b) {
+                const Rgb q = im.at(x + a, y + b);
+                c.r += q.r;
+                c.g += q.g;
+                c.b += q.b;
+            }
+        const float n = static_cast<float>((2 * r + 1) * (2 * r + 1));
+        return {c.r / n, c.g / n, c.b / n};
+    }
+    static bool green(Rgb c) { return c.g > c.r * 1.04f && c.g > c.b * 1.08f && c.r < 150.f; }
+    [[nodiscard]] bool has_aerial(V2d p) const {
+        TileKey k;
+        fr.tile_of(p, k.first, k.second);
+        const auto it = aerial.find(k);
+        return it != aerial.end() && it->second.ok();
+    }
+
+    static std::pair<int, int> cell(V2d p, double s = 40) {
+        return {static_cast<int>(std::floor(p.x / s)), static_cast<int>(std::floor(p.y / s))};
+    }
+    // nearest street edge: how far outside its sidewalk (negative: on it)
+    // level: only the streets the ground follows. sunk: the gap to one in a cutting, and its height
+    double road_gap(V2d p, int skip = -1, double* zr = nullptr, double* wsum = nullptr, bool level = false, double* sunk = nullptr, double* zsunk = nullptr) const {
+        double best = 1e9, zs = 0, ws = 0;
+        if (sunk) *sunk = 1e9;
+        const auto c = cell(p);
+        for (int a = -1; a <= 1; ++a)
+            for (int b = -1; b <= 1; ++b) {
+                const auto it = rs_grid.find({c.first + a, c.second + b});
+                if (it == rs_grid.end()) continue;
+                for (const int i : it->second) {
+                    const auto& r = rs[static_cast<std::size_t>(i)];
+                    if (r.edge == skip && skip >= 0) continue;
+                    const double d = len(p - r.p);
+                    if (sunk && r.lv < 0 && d - r.half < *sunk) *sunk = d - r.half, *zsunk = r.z;
+                    if (level && r.lv != 0) continue;
+                    best = (std::min)(best, d - r.half);
+                    if (zr) {
+                        const double w = 1.0 / (d * d * d + 0.5);
+                        zs += w * r.z;
+                        ws += w;
+                    }
+                }
+            }
+        if (zr) *zr = ws > 0 ? zs / ws : 0;
+        if (wsum) *wsum = ws;
+        return best;
+    }
+    void make_ground(TileKey k) {
+        std::vector<float> h(61 * 61);
+        const V2d o = fr.tile_origin(k.first, k.second);
+        const double st = fr.tile_span() / 60.0;
+        for (int y = 0; y < 61; ++y)
+            for (int x = 0; x < 61; ++x) {
+                const V2d p{o.x + x * st, o.y + y * st};
+                double z = height(p), zr = 0, ws = 0, gs = 0, zs = 0;
+                const double g = road_gap(p, -1, &zr, &ws, true, &gs, &zs);
+                if (ws > 0 && g < 22) {
+                    double t = (std::clamp)((g - 5.0) / 17.0, 0.0, 1.0);
+                    t = t * t * (3 - 2 * t);
+                    z = zr * (1 - t) + z * t;
+                    if (g < 0) z -= 0.05;
+                }
+                if (gs < 5.2) z = (std::min)(z, zs - 0.15); // (a grid step off the street: its walls and paving cover the rest)
+                h[static_cast<std::size_t>(y * 61 + x)] = static_cast<float>(z);
+            }
+        ground.find(k)->second = std::move(h); // (the slots exist already)
+    }
+    // No grass over the asphalt: wherever the ground between its points still comes through a street or a crossing,
+    // those points go down as much as it takes.
+    void press_ground() {
+        const double st = fr.tile_span() / 60.0;
+        const auto at = [&](std::int32_t gx, std::int32_t gy, int x, int y) -> float* {
+            const auto it = ground.find({gx, gy});
+            return it == ground.end() || it->second.empty() ? nullptr : &it->second[static_cast<std::size_t>(y * 61 + x)];
+        };
+        const auto lower = [&](TileKey k, int x, int y, float by) { // (a point on a tile's edge is in its neighbours too)
+            for (int a = x == 0 ? -1 : 0; a <= (x == 60 ? 1 : 0); ++a)
+                for (int b = y == 0 ? -1 : 0; b <= (y == 60 ? 1 : 0); ++b)
+                    if (float* h = at(k.first + a, k.second + b, x - a * 60, y - b * 60)) *h -= by;
+        };
+        for (int pass = 0; pass < 4; ++pass) {
+            int hit = 0;
+            for (const auto& r : rs) {
+                const V2d side = right_of(r.d);
+                const double m = r.edge < 0 ? 0.12 : 0.06;
+                const int n = (std::max)(1, static_cast<int>(std::ceil(r.half / 2.5)));
+                for (int q = -n; q <= n; ++q) {
+                    const V2d p = r.p + side * (r.half * q / n);
+                    TileKey k;
+                    fr.tile_of(p, k.first, k.second);
+                    const auto it = ground.find(k);
+                    if (it == ground.end() || it->second.empty()) continue;
+                    const V2d o = fr.tile_origin(k.first, k.second);
+                    const double fx = (std::clamp)((p.x - o.x) / st, 0.0, 59.999), fy = (std::clamp)((p.y - o.y) / st, 0.0, 59.999);
+                    const int x = static_cast<int>(fx), y = static_cast<int>(fy);
+                    const double u = fx - x, v = fy - y;
+                    const auto& h = it->second;
+                    const double a = h[static_cast<std::size_t>(y * 61 + x)], b = h[static_cast<std::size_t>(y * 61 + x + 1)];
+                    const double c = h[static_cast<std::size_t>(y * 61 + 61 + x)], d = h[static_cast<std::size_t>(y * 61 + 62 + x)];
+                    // (whichever way the square is cut into two triangles)
+                    const double t1 = u >= v ? a + (b - a) * u + (d - b) * v : a + (d - c) * u + (c - a) * v;
+                    const double t2 = u + v <= 1 ? a + (b - a) * u + (c - a) * v : d + (c - d) * (1 - u) + (b - d) * (1 - v);
+                    const double over = (std::max)(t1, t2) - (r.z - m);
+                    if (over <= 0) continue;
+                    ++hit;
+                    const double w[4] = {(1 - u) * (1 - v), u * (1 - v), (1 - u) * v, u * v};
+                    for (int i = 0; i < 4; ++i)
+                        if (w[i] > 0.02) lower(k, x + (i & 1), y + (i >> 1), static_cast<float>(over * (std::min)(1.0, w[i] * 2.2)));
+                }
+            }
+            if (!hit) break;
+            if (pass == 0) log::info("routegen: ground pressed under " + std::to_string(hit) + " street points");
+        }
+    }
+    [[nodiscard]] double terrain(V2d p) const {
+        TileKey k;
+        fr.tile_of(p, k.first, k.second);
+        const auto it = ground.find(k);
+        if (it == ground.end() || it->second.empty()) return height(p);
+        const V2d o = fr.tile_origin(k.first, k.second);
+        const double st = fr.tile_span() / 60.0;
+        const double fx = (std::clamp)((p.x - o.x) / st, 0.0, 59.999), fy = (std::clamp)((p.y - o.y) / st, 0.0, 59.999);
+        const int x = static_cast<int>(fx), y = static_cast<int>(fy);
+        const double ax = fx - x, ay = fy - y;
+        const auto& h = it->second;
+        auto g = [&](int a, int b) { return static_cast<double>(h[static_cast<std::size_t>(b * 61 + a)]); };
+        return (g(x, y) * (1 - ax) + g(x + 1, y) * ax) * (1 - ay) + (g(x, y + 1) * (1 - ax) + g(x + 1, y + 1) * ax) * ay;
+    }
+
+    // ---- placing ----
+    bool is_abs(const fs::path& sco) {
+        const auto k = path_utf8(sco);
+        std::lock_guard<std::mutex> lk(abs_mu);
+        const auto it = sco_abs.find(k);
+        if (it != sco_abs.end()) return it->second;
+        const auto d = sco::load_sco(sco);
+        return sco_abs[k] = d && sco::skip_terrain_add(*d);
+    }
+    // z: height over the ground (or the world height with abs_z)
+    std::int32_t put(map::MapTileData& t, const fs::path& sco, V2d p, double z, double heading, std::vector<std::string> strings = {},
+                     std::int32_t parent = 0, bool abs_z = false, std::int32_t id = 0) {
+        map::MapObjectInst o{};
+        o.id = id ? id : next_id++;
+        o.sco_path = sco;
+        const V2d org = fr.tile_origin(t.grid_x, t.grid_y);
+        const double k = fr.scale(t.grid_y);
+        o.position.x = static_cast<float>((p.x - org.x) * k);
+        o.position.y = static_cast<float>((p.y - org.y) * k);
+        const bool file_abs = is_abs(sco);
+        o.position.z = static_cast<float>(file_abs == abs_z ? z : abs_z ? z - terrain(p) : z + terrain(p));
+        double h = std::fmod(heading, 360.0);
+        if (h < 0) h += 360.0;
+        o.rotation_deg.x = static_cast<float>(h);
+        o.strings = std::move(strings);
+        o.varparent_id = parent;
+        t.objects.push_back(std::move(o));
+        return t.objects.back().id;
+    }
+
+    void put_tree(map::MapTileData& t, V2d p, double height_m, unsigned h) {
+        if (trees.empty()) return;
+        const auto& k = trees[h % trees.size()];
+        put(t, k.sco, p, 0, h % 360);
+        auto& o = t.objects.back();
+        const double ratio = 1.0 + 0.01 * ((h >> 9) % 25);
+        char a[32], b[32];
+        std::snprintf(a, sizeof(a), "%.3f", height_m);
+        std::snprintf(b, sizeof(b), "%.3f", ratio);
+        o.strings = {k.tex, a, b};
+        o.obj_type = 4;
+        o.tree_texture = k.tex;
+        o.tree_height = static_cast<float>(height_m);
+        o.tree_aspect = static_cast<float>(ratio);
+    }
+
+    // the place q metres along an edge: its direction, the surface's height, the kind of piece
+    struct Spot {
+        V2d p, d;
+        double z = 0;
+        int kind = 0;
+    };
+    [[nodiscard]] static Spot spot(const Edge& e, double q) {
+        const Piece* pc = &e.pieces.front();
+        for (const auto& k : e.pieces)
+            if (k.s0 <= q) pc = &k;
+        Spot o;
+        const double x = q - pc->s0, L = pc->length, t = L > 0 ? (std::clamp)(x / L, 0.0, 1.0) : 0.0;
+        o.d = dir_of_heading(pc->heading);
+        o.p = pc->p + o.d * x;
+        if (pc->radius != 0) {
+            const V2d c = pc->p + right_of(o.d) * pc->radius, u = pc->p - c;
+            const double a = -x / pc->radius, ca = std::cos(a), sa = std::sin(a);
+            o.p = c + V2d{u.x * ca - u.y * sa, u.x * sa + u.y * ca};
+            o.d = {o.d.x * ca - o.d.y * sa, o.d.x * sa + o.d.y * ca};
+        }
+        const double m0 = pc->g0 * L, m1 = pc->g1 * L, dz = pc->z1 - pc->z;
+        o.z = pc->z + m0 * t + (3 * dz - 2 * m0 - m1) * t * t + (m0 + m1 - 2 * dz) * t * t * t;
+        o.kind = pc->kind;
+        return o;
+    }
+
+    map::SplineInst inst(const Edge& e, std::size_t i, V2d origin, double k) const {
+        const Piece& pc = e.pieces[i];
+        map::SplineInst s{};
+        s.sli_path = lib_dir / (e.cls.stem() + kind_suffix(pc.kind) + ".sli");
+        s.id = pc.id;
+        s.prev_id = i > 0 ? e.pieces[i - 1].id : 0;
+        s.next_id = i + 1 < e.pieces.size() ? e.pieces[i + 1].id : 0;
+        s.position.x = static_cast<float>((pc.p.x - origin.x) * k);
+        s.position.y = static_cast<float>((pc.p.y - origin.y) * k);
+        s.position.z = static_cast<float>(pc.z);
+        double h = std::fmod(pc.heading, 360.0);
+        if (h < 0) h += 360.0;
+        s.heading_deg = static_cast<float>(h);
+        s.length = static_cast<float>(pc.length * k);
+        s.radius = static_cast<float>(pc.radius * k);
+        s.is_spline_h = true;
+        s.use_delta_height = true;
+        s.start_grad = static_cast<float>(pc.g0 * 100.0);
+        s.end_grad = static_cast<float>(pc.g1 * 100.0);
+        s.delta_height = static_cast<float>(pc.z1 - pc.z);
+        s.local_length = static_cast<float>(pc.s0 * k);
+        if (e.cls.bus_lane) {
+            const auto ln = lanes_of(e.cls, left_hand);
+            for (std::size_t q = 0; q < ln.size(); ++q)
+                if (ln[q].typ == 0) s.path_rules.push_back({static_cast<std::int32_t>(q), false, "trafficdensity", 0.f, 0});
+        }
+        return s;
+    }
+
+    bool load_routes();
+    bool match_gtfs();
+    std::vector<const Hop*> through(int cluster, std::int32_t from, int lane, std::int32_t to, int* to_lane) const;
+    void find_country();
+    void plan_tiles();
+    void load_areas();
+    [[nodiscard]] int area_at(V2d p, unsigned kinds) const; // kinds: bits of Area::kind
+    void index_roads();
+    double measure(const Edge& e) const;
+    void sample_palette();
+    void write_library();
+    void number_all();
+    void list_needs();
+    struct Deck { V2d p, d; double half = 0, len = 0, z = 0; };
+    std::vector<Deck> decks; // the stretches of road on a bridge or a ramp
+    [[nodiscard]] bool below_deck(V2d p, double z) const { // something this high would stick through a bridge
+        for (const auto& k : decks)
+            if (k.z > z + 1.5 && k.z < z + 11 && std::fabs(cross(k.d, p - k.p)) < k.half + 1 && std::fabs(dot(k.d, p - k.p)) < k.len) return true;
+        return false;
+    }
+    [[nodiscard]] std::vector<std::pair<std::int32_t, std::int32_t>> missing_ways(int cluster) const;
+    TurnRules turns;
+    std::vector<std::vector<int>> inner; // by crossing: the streets inside it
+    std::set<std::pair<std::int64_t, std::int64_t>> apart;
+    std::atomic<int> n_cut{0}, n_added{0}, n_lost{0}, n_off{0}, n_taper{0};
+    struct Plan {
+        bool ok = false;
+        std::vector<editor::JunctionLaneRule> rules;
+        std::vector<editor::JunctionLinkPick> picks;
+        int off = 0, cut = 0, added = 0, lost = 0; // lanes over a kerb, ways taken out, put in, not possible
+        float radius = 0;                          // the corners that left the fewest lanes over a kerb
+        std::vector<std::int32_t> ids;             // the streets' splines it speaks of
+        std::vector<editor::JunctionArmInfo> arms; // its mouths
+    };
+    std::map<std::uint64_t, Plan> plans; // the crossings already judged, by what they are made of
+    std::mutex plans_mu;
+    [[nodiscard]] Plan plan_of(int ci, const std::vector<map::SplineInst>& arms, const editor::JunctionParams& p);
+    [[nodiscard]] std::vector<map::SplineInst> arms_of(int ci) const;
+    [[nodiscard]] Plan plan_crossing(int ci, const std::vector<map::SplineInst>& arms, editor::JunctionParams p) const;
+    void split_crossings(const std::function<void()>& make);
+    std::atomic<int> n_corner{0}, n_seen{0};
+    void add_crossing(map::MapTileData& t, int ci, const Image& fine);
+    void add_houses(map::MapTileData& t);
+    void add_green(map::MapTileData& t);
+    void add_lamps(map::MapTileData& t);
+    void add_pillars(map::MapTileData& t);
+    void place_stops();
+    void add_stops(map::MapTileData& t);
+    void nearby_lines();
+    void write_timetable();
+    void write_ai();
+    void patch_global();
+    bool run();
+};
+
+#include "routegen/route_map_gen_build.inc.cpp"
+

@@ -95,8 +95,13 @@ f4f23ma::ma4 xm_to_ma4(const DirectX::XMMATRIX& m) {
 
 namespace {
 bool g_cursor_center = false;
+float g_test_cursor[2] = {-1.f, -1.f};
 }
 void set_cursor_center_override(bool on) { g_cursor_center = on; }
+void set_test_cursor(float x, float y) {
+    g_test_cursor[0] = x;
+    g_test_cursor[1] = y;
+}
 bool cursor_center_override() { return g_cursor_center; }
 
 void cursor_to_framebuffer(GLFWwindow* window, float& out_x, float& out_y, float& out_fb_w,
@@ -110,6 +115,7 @@ void cursor_to_framebuffer(GLFWwindow* window, float& out_x, float& out_y, float
     fb_h = (std::max)(fb_h, 1);
     double cx = 0.0, cy = 0.0;
     glfwGetCursorPos(window, &cx, &cy);
+    if (g_test_cursor[0] >= 0.f) cx = g_test_cursor[0], cy = g_test_cursor[1];
     // GLFW cursor = screen coords; Unproject / DX12 viewport = framebuffer pixels.
     out_x = static_cast<float>(cx) * (static_cast<float>(fb_w) / static_cast<float>(win_w));
     out_y = static_cast<float>(cy) * (static_cast<float>(fb_h) / static_cast<float>(win_h));
@@ -392,10 +398,12 @@ std::optional<LunaCamera::PickRay> LunaCamera::make_pick_ray(float mouse_x, floa
     const DirectX::XMMATRIX proj = (g_luna_fov = fov_y_rad, luna_proj_matrix(aspect, orthographic, radius, mirror_x));
 
     const DirectX::XMMATRIX world = DirectX::XMMatrixIdentity();
+    // Reverse-Z: depth 1 is the near plane. (Taking 0 as near sent the ray from the horizon back to the eye, and
+    // whatever asked for the first surface got the far side of it, or the ground under an object.)
     const DirectX::XMVECTOR near_p = DirectX::XMVector3Unproject(
-        DirectX::XMVectorSet(mouse_x, mouse_y, 0.f, 0.f), 0.f, 0.f, width, height, 0.f, 1.f, proj, view, world);
-    const DirectX::XMVECTOR far_p = DirectX::XMVector3Unproject(
         DirectX::XMVectorSet(mouse_x, mouse_y, 1.f, 0.f), 0.f, 0.f, width, height, 0.f, 1.f, proj, view, world);
+    const DirectX::XMVECTOR far_p = DirectX::XMVector3Unproject(
+        DirectX::XMVectorSet(mouse_x, mouse_y, 0.f, 0.f), 0.f, 0.f, width, height, 0.f, 1.f, proj, view, world);
 
     DirectX::XMFLOAT3 n{}, f{};
     DirectX::XMStoreFloat3(&n, near_p);
@@ -411,6 +419,39 @@ std::optional<f4f23ma::f4> LunaCamera::hit_ground_xy(float mouse_x, float mouse_
                                                      float height) const {
     const auto ray = make_pick_ray(mouse_x, mouse_y, width, height);
     if (!ray) return std::nullopt;
+    // Walk the ray over the terrain: steps as long as the height above it allows, then a bisection. The plane
+    // iteration below alone jumped past hills and missed at low angles, so brushes drew away from the mouse.
+    if (ground_follow && sample_ground_xy) {
+        const auto above = [&](float t) -> std::optional<float> {
+            const auto p = ray->origin + ray->dir * t;
+            const auto h = sample_ground_xy(p.x, p.y);
+            if (!h) return std::nullopt;
+            return p.z - *h;
+        };
+        const float horiz = std::sqrt(ray->dir.x * ray->dir.x + ray->dir.y * ray->dir.y);
+        const float closing = (std::max)(0.05f, horiz * 1.2f - ray->dir.z); // ground rising at up to 50 degrees
+        float t0 = 0.f;
+        auto h0 = above(0.f);
+        if (h0 && *h0 > 0.f) {
+            for (int i = 0; i < 160 && t0 < 6000.f; ++i) {
+                const float t1 = t0 + (std::max)(0.3f + t0 * 0.004f, *h0 / closing);
+                const auto h1 = above(t1);
+                if (!h1) break;
+                if (*h1 <= 0.f) {
+                    float lo = t0, hi = t1;
+                    for (int k = 0; k < 14; ++k) {
+                        const float mid = 0.5f * (lo + hi);
+                        const auto hm = above(mid);
+                        if (hm && *hm <= 0.f) hi = mid;
+                        else lo = mid;
+                    }
+                    return ray->origin + ray->dir * hi;
+                }
+                t0 = t1;
+                h0 = h1;
+            }
+        }
+    }
     if (std::fabs(ray->dir.z) < 1e-6f) return std::nullopt;
     float plane_z = ground_z;
     f4f23ma::f4 hit{};
@@ -447,6 +488,7 @@ void LunaCamera::update(GLFWwindow* window) {
     double x = 0.0;
     double y = 0.0;
     glfwGetCursorPos(window, &x, &y);
+    if (g_test_cursor[0] >= 0.f) x = g_test_cursor[0], y = g_test_cursor[1];
     float fb_x = 0.f, fb_y = 0.f, fb_w = 1.f, fb_h = 1.f;
     cursor_to_framebuffer(window, fb_x, fb_y, fb_w, fb_h);
 
