@@ -46,6 +46,8 @@ add_library(omsi_core
     src/routegen/aerial_cross.cpp
     src/routegen/cross_case.cpp
     src/routegen/art.cpp
+    src/routegen/route_edits.cpp
+    src/routegen/route_preview.cpp
     src/routegen/route_map_gen.cpp
     src/material/pbr_maps.cpp
     src/ui/pbr_window.cpp
@@ -182,6 +184,7 @@ add_library(omsi_core
     src/ui/map_editor_imgui_panel.cpp
     src/ui/map_hub.cpp
     src/ui/route_import_window.cpp
+    src/ui/route_preview_window.cpp
     src/ui/map_merge_ui.cpp
     src/ui/path_editor_panel.cpp
     src/ui/win32_dark.cpp

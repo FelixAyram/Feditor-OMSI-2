@@ -6,7 +6,12 @@
 // (open a map, restore a point) come back through take_request().
 
 #include <filesystem>
+#include <functional>
 #include <string>
+
+namespace omsi::routegen {
+struct Options;
+}
 
 namespace omsi::ui::map_hub {
 
@@ -24,6 +29,16 @@ void draw_merge();
 // A new map out of a bus line (route_import_window.cpp)
 void open_route_import();
 void draw_route_import();
+void set_route_import_folder(const std::string& folder); // (the name already typed for the map)
+// The preview for a map of a place, without a line: its streets that many metres round.
+void open_place_preview(const std::string& folder, const std::string& friendly, double lat, double lon, int around);
+// The full-screen preview of what a line's map will have (route_preview_window.cpp). start: called with the options and
+// the changes made there once the user confirms; the import window calls open, map_hub::draw draws it.
+void open_route_preview(const omsi::routegen::Options& opt, std::function<void(const omsi::routegen::Options&)> start);
+void draw_route_preview();
+[[nodiscard]] bool route_preview_is_open();
+// a combo with the installed .bus files (route_import_window.cpp); true when another one was chosen
+bool route_bus_combo(const char* id, std::string& bus);
 [[nodiscard]] std::filesystem::path live_map_dir();
 void request_set_bus(const std::string& bus);
 // for map_merge_ui.cpp

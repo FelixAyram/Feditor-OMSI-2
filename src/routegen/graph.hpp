@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "omsi/route_edits.hpp"
 #include "routegen/osm_data.hpp"
 
 namespace omsi::routegen {
@@ -59,8 +60,10 @@ struct RoadClass {
     bool bus_lane = false;     // buses only: a Metrobus' / BRT's own carriageway
     bool bus_f = false, bus_b = false; // a bus lane painted at the kerb, along / against
     int surf = 0;              // what it is paved with: 0 asphalt, 1 setts, 2 concrete, 3 nothing (earth, gravel)
+    int cyc_l_dm = 0, cyc_r_dm = 0; // bike lanes, at the kerb (outside the parking strip)
+    bool bike = false;         // a bike path of its own: nothing else on it (it is never part of a Network of streets)
     bool operator<(const RoadClass& o) const;
-    [[nodiscard]] double road_half() const { return 0.05 * ((fwd + back) * lane_dm + park_l_dm + park_r_dm); }
+    [[nodiscard]] double road_half() const { return 0.05 * ((fwd + back) * lane_dm + park_l_dm + park_r_dm + cyc_l_dm + cyc_r_dm); }
     [[nodiscard]] int side_dm() const { return side_l_dm > side_r_dm ? side_l_dm : side_r_dm; }
     [[nodiscard]] double half() const { return road_half() + 0.1 * side_dm(); }
     [[nodiscard]] double half_at(int side) const { return road_half() + 0.1 * (side < 0 ? side_l_dm : side_r_dm); } // < 0: left
@@ -151,7 +154,8 @@ struct Network {
 Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::vector<std::int64_t>>& routes, double corridor,
                       bool left_hand, const std::function<double(const Edge&)>& measure,
                       const std::set<std::pair<std::int64_t, std::int64_t>>& apart = {}, // (short streets, by their end nodes, that keep their two crossings)
-                      const std::function<bool(V2d)>& also = {}); // (streets wanted however far from the route: the map's tiles)
+                      const std::function<bool(V2d)>& also = {},  // (streets wanted however far from the route: the map's tiles)
+                      const RouteEdits* edits = nullptr);         // (add / drop: what the preview changed)
 // Turns forbidden or prescribed (OSM restriction relations).
 struct TurnRules {
     struct Rule {
@@ -178,6 +182,17 @@ std::vector<Step> steps_of(const Network& n, const std::vector<std::int64_t>& ro
 std::vector<std::int64_t> route_nodes(const OsmData& d, const ORelation& r);
 // A GTFS shape laid over the streets: the OSM nodes it runs along.
 std::vector<std::int64_t> match_shape(const OsmData& d, const Frame& fr, const std::vector<std::pair<double, double>>& shape);
+// The street nearest to a place, some 150 m of it each way (a map without a line begins there).
+std::vector<std::int64_t> street_by(const OsmData& d, const Frame& fr, double lat, double lon);
+// The tiles with a part less than r from p, the nearest first.
+std::vector<std::pair<int, int>> tiles_round(const Frame& fr, V2d p, double r);
 bool drivable(const Tags& t);
+// The cross-section of a plain way with these tags (after apply_edits). As build_network draws it: along its nodes, or
+// against them where oneway=-1.
+RoadClass classify_way(const Tags& t, bool left_hand);
+// A bike path of its own, no street: highway=cycleway, or a path / footway signed for bikes.
+bool bike_path(const Tags& t);
+// The bike paths among edits.add: one edge per run of segments, without crossings. The streets know nothing of them.
+std::vector<Edge> bike_paths(const OsmData& d, const Frame& fr, const RouteEdits& edits);
 
 } // namespace omsi::routegen

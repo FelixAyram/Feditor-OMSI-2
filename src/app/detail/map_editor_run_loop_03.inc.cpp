@@ -3440,6 +3440,7 @@
                         if (lmb && !vwas) {
                             auto& heights = !tf.heights_base.empty() ? tf.heights_base : tf.heights;
                             if (heights.size() == static_cast<std::size_t>(61 * 61)) {
+                                push_terrain_undo("terrain_vertex");
                                 terrain_vertex.field = (int)fi;
                                 terrain_vertex.ix = ix;
                                 terrain_vertex.iy = iy;
@@ -3558,6 +3559,7 @@
                         } else {
                             const bool rubber = panel.imgui_state().terrain_lasso_action == 1;
                             int tiles_done = 0;
+                            bool lasso_undo = false;
                             for (auto& tf : terrain_fields) {
                                 std::vector<std::pair<float, float>> local;
                                 local.reserve(terrain_lasso_pts.size());
@@ -3573,6 +3575,9 @@
                                 if (cfg.workspace)
                                     map_path = map::workspace_tile_map_for_read(&*cfg.workspace, map_path);
                                 if (map_path.empty()) continue;
+                                if (!lasso_undo) push_undo("terrain_layer_lasso");
+                                lasso_undo = true;
+                                keep_layer_file(tf.grid_x, tf.grid_y, map_path, layer);
                                 if (!editor::paint_omsi_ground_layer_mask_polygon(map_path, layer, tf.size_m, local,
                                                                                   rubber))
                                     continue;
@@ -3715,7 +3720,7 @@
                         }
                     }
                     if (!pts.empty()) {
-                        push_undo("terrain_fit_entity");
+                        push_terrain_undo("terrain_fit_entity");
                         float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
                         for (const auto& p : pts) {
                             x0 = (std::min)(x0, p[0]);
@@ -3819,6 +3824,8 @@
                                          IM_COL32(255, 235, 120, 24));
                 }
             }
+            static bool s_terr_stroke = false; // one undo step for each stroke
+            if (!(lmb && ev.tool == ui::EditorTool::Terrain)) s_terr_stroke = false;
             // Terrain brush (heights + OMSI ground-layer paint/rubber -> texture/map/*.map.N.dds).
             // Only the brush of the sub-section that is open acts: heights in Terreno, layer paint in Capas.
             if (lmb && ev.tool == ui::EditorTool::Terrain && edit_mode == EditMode::None && !view_only &&
@@ -3827,6 +3834,13 @@
                 if (panel.terrain_paint_brush(brush)) {
                     camera.ground_z = camera.target_z;
                     if (const auto hit = camera.hit_ground_xy(mx, my, fw, fh)) {
+                        if (!s_terr_stroke) {
+                            s_terr_stroke = true;
+                            if (brush.mode == ui::TerrainBrushModeUi::PaintLayer || brush.mode == ui::TerrainBrushModeUi::RubberLayer)
+                                push_undo("terrain_layer");
+                            else
+                                push_terrain_undo("terrain_brush");
+                        }
                         // every tile the brush reaches: at a border only the one under the mouse changed, a step
                         const float reach_b = (std::max)(1.f, brush.brush_size_m);
                         for (auto& tf_b : terrain_fields) {
@@ -3844,6 +3858,7 @@
                                 brush.mode == ui::TerrainBrushModeUi::RubberLayer) {
                                 if (!map_path.empty()) {
                                     const int layer = brush.ground_layer;
+                                    if (layer >= 1) keep_layer_file(field->grid_x, field->grid_y, map_path, layer);
                                     if (layer < 1) {
                                         panel.set_status(
                                             omsi::ui::i18n::tr_lit("Pintar capa: elegi capa >=1 (capa 0 = pasto base OMSI)"));

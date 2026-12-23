@@ -397,6 +397,67 @@
         }
         return false;
     };
+    // ── Undo of the ground (heights and painted layers) ─────────────────────────────────────────────────
+    auto terrain_undo_heights = [&](EditorSnapshot& snap) {
+        snap.terrain.clear();
+        for (const auto& tf : terrain_fields) {
+            const auto& h = !tf.heights_base.empty() ? tf.heights_base : tf.heights;
+            if (!h.empty()) snap.terrain.push_back({tf.grid_x, tf.grid_y, h});
+        }
+    };
+    auto terrain_undo_file = [&](EditorSnapshot& snap, std::int32_t gx, std::int32_t gy, const std::filesystem::path& map,
+                                 const std::filesystem::path& file) {
+        for (const auto& l : snap.layers)
+            if (l.file == file) return;
+        EditorSnapshot::LayerFile l{gx, gy, map, file, false, {}};
+        if (std::ifstream f(file, std::ios::binary); f) {
+            l.existed = true;
+            l.bytes.assign(std::istreambuf_iterator<char>(f), {});
+        }
+        snap.layers.push_back(std::move(l));
+    };
+    auto push_terrain_undo = [&](const char* reason) {
+        push_undo(reason);
+        terrain_undo_heights(undo_stack.back());
+    };
+    // before a layer file is painted: what it held goes with the step just pushed
+    auto keep_layer_file = [&](std::int32_t gx, std::int32_t gy, const std::filesystem::path& map, int layer) {
+        if (!undo_stack.empty() && undo_stack.back().action.rfind("terrain_layer", 0) == 0)
+            terrain_undo_file(undo_stack.back(), gx, gy, map, editor::ground_layer_mask_path(map, layer));
+    };
+    // The ground of `snap` back in place; `other` (the step the other way) gets what was there.
+    auto terrain_undo_apply = [&](const EditorSnapshot& snap, EditorSnapshot& other) {
+        if (!snap.terrain.empty()) terrain_undo_heights(other);
+        for (const auto& l : snap.layers) terrain_undo_file(other, l.gx, l.gy, l.map, l.file);
+        for (const auto& t : snap.terrain)
+            for (auto& tf : terrain_fields) {
+                if (tf.grid_x != t.gx || tf.grid_y != t.gy) continue;
+                const auto& now = !tf.heights_base.empty() ? tf.heights_base : tf.heights;
+                if (now == t.h) break;
+                tf.heights_base = t.h;
+                restamp_terrain_field(tf);
+                terrain_dirty_tiles.insert(tile_key(tf.grid_x, tf.grid_y));
+                mark_tile_dirty(tf.grid_x, tf.grid_y);
+                refresh_terrain_gpu_from_memory(tf);
+                break;
+            }
+        for (const auto& l : snap.layers) {
+            std::error_code ec;
+            if (l.existed) {
+                std::ofstream f(l.file, std::ios::binary | std::ios::trunc);
+                f.write(l.bytes.data(), static_cast<std::streamsize>(l.bytes.size()));
+            } else {
+                std::filesystem::remove(l.file, ec); // (the brush had made it)
+            }
+            const TerrainHeightField* tf = nullptr;
+            for (const auto& f : terrain_fields)
+                if (f.grid_x == l.gx && f.grid_y == l.gy) tf = &f;
+            const auto paint = editor::bake_ground_layer_paint_bmp(l.map, cfg.global.ground_textures, cfg.omsi_root,
+                                                                   tf ? tf->size_m : 300.f, 512);
+            if (!paint.empty()) renderer.invalidate_texture_path(paint);
+            if (tf) reload_terrain_gpu_tile(l.gx, l.gy);
+        }
+    };
     // ── Water: one quad per tile (OMSI TFileWater: int32 version=1 + 4 float corner heights) ────────────
     struct WaterTile {
         std::int32_t gx = 0, gy = 0;

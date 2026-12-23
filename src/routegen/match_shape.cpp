@@ -38,6 +38,64 @@ bool against(const Tags& t) {
 
 } // namespace
 
+std::vector<std::int64_t> street_by(const OsmData& d, const Frame& fr, double lat, double lon) {
+    const V2d c = fr.to_plane(lat, lon);
+    double best = 1e18;
+    const OWay* way = nullptr;
+    std::size_t at = 0;
+    for (const auto& [id, w] : d.ways) {
+        const auto& hw = tag(w.tags, "highway");
+        if (!drivable(w.tags) || hw.rfind("motorway", 0) == 0 || hw.rfind("trunk", 0) == 0 || !tag(w.tags, "tunnel").empty()) continue;
+        const double dear = hw == "service" || hw == "track" ? 60 : 0;
+        V2d a{};
+        bool had = false;
+        for (std::size_t i = 0; i < w.nodes.size(); ++i) {
+            const auto n = d.nodes.find(w.nodes[i]);
+            if (n == d.nodes.end()) {
+                had = false;
+                continue;
+            }
+            const V2d b = fr.to_plane(n->second.lat, n->second.lon);
+            if (had) {
+                const V2d s = b - a;
+                const double l2 = s.x * s.x + s.y * s.y;
+                const double t = l2 > 0 ? (std::clamp)(((c.x - a.x) * s.x + (c.y - a.y) * s.y) / l2, 0.0, 1.0) : 0.0;
+                if (const double q = len(c - (a + s * t)) + dear; q < best || (q == best && way && w.id < way->id)) best = q, way = &w, at = i;
+            }
+            a = b, had = true;
+        }
+    }
+    if (!way) return {};
+    const auto away = [&](std::size_t i) {
+        const auto n = d.nodes.find(way->nodes[i]);
+        return n == d.nodes.end() || len(fr.to_plane(n->second.lat, n->second.lon) - c) > 150;
+    };
+    std::size_t lo = at - 1, hi = at;
+    while (lo > 0 && !away(lo) && d.nodes.count(way->nodes[lo - 1])) --lo;
+    while (hi + 1 < way->nodes.size() && !away(hi) && d.nodes.count(way->nodes[hi + 1])) ++hi;
+    std::vector<std::int64_t> out(way->nodes.begin() + static_cast<std::ptrdiff_t>(lo), way->nodes.begin() + static_cast<std::ptrdiff_t>(hi) + 1);
+    if (tag(way->tags, "oneway") == "-1") std::reverse(out.begin(), out.end());
+    return out;
+}
+
+std::vector<std::pair<int, int>> tiles_round(const Frame& fr, V2d p, double r) {
+    std::int32_t x = 0, y = 0;
+    fr.tile_of(p, x, y);
+    const double span = fr.tile_span();
+    const int m = static_cast<int>(std::ceil(r / span));
+    std::vector<std::pair<double, std::pair<int, int>>> v;
+    for (int a = -m; a <= m; ++a)
+        for (int b = -m; b <= m; ++b) {
+            const V2d o = fr.tile_origin(x + a, y + b);
+            const double dx = (std::max)({o.x - p.x, 0.0, p.x - o.x - span}), dy = (std::max)({o.y - p.y, 0.0, p.y - o.y - span});
+            if (const double q = std::hypot(dx, dy); q < r) v.push_back({q, {x + a, y + b}});
+        }
+    std::sort(v.begin(), v.end());
+    std::vector<std::pair<int, int>> out;
+    for (const auto& q : v) out.push_back(q.second);
+    return out;
+}
+
 std::vector<std::int64_t> match_shape(const OsmData& d, const Frame& fr, const std::vector<std::pair<double, double>>& shape) {
     std::vector<V2d> sp;
     for (const auto& s : shape) {

@@ -25,11 +25,34 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.26](#novedades-de-la-126) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.27](#novedades-de-la-127) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.27
+
+**Un mapa de OMSI 2 desde una línea de colectivo real, en pocos clics.**
+
+1. **Buscá la línea:** escribí la ciudad y el número. Cada resultado dice desde dónde y hasta dónde va, y ya no se mezclan líneas de otros países que se llaman igual.
+2. **Mirá el recorrido:** toda la línea aparece en pantalla completa sobre la cuadrícula de tiles, con las calles que se van a generar en color.
+3. **Ajustalo:** sumá o sacá calles, extendelas hasta el borde del tile, cambiá carriles y ciclovías, decidí dónde hay casas y elegí el bus. El metrobus, las autopistas, las avenidas y las ciclovías cercanas se suman con un clic cada uno. También podés deshacer.
+4. **Generá:** Feditor arma calles, cruces, semáforos, casas, árboles, paradas y horarios en segundo plano. En nuestra prueba, una zona de 4 tiles tardó unos 80 segundos (Ryzen 5 3400G); las líneas largas tardan más.
+
+![Vista previa del recorrido de la línea 84 de Buenos Aires](docs/assets/screens/route-preview-es.jpg)
+
+| Buscar la línea | Ajustar calles, carriles y casas | Horarios reales |
+|---|---|---|
+| ![Búsqueda de la línea 84 de Buenos Aires con los dos sentidos](docs/assets/screens/route-search-es.jpg) | ![Una calle elegida en la vista previa con sus carriles, ciclovía y casas](docs/assets/screens/route-street-es.jpg) | ![Salidas de un día hábil, hora por hora](docs/assets/screens/route-timetable-es.jpg) |
+
+- **Horarios reales:** donde la ciudad publica sus horarios en un archivo GTFS, el mapa los usa, con días hábiles, sábados y domingos por separado. La vista previa los muestra en una tabla.
+- **Crear mapa nuevo** ahora pregunta cómo querés empezar: con una línea, con las calles de un lugar real, vacío en un lugar real o vacío y ficticio.
+- **Editar un cruce después:** hacé clic en un cruce hecho con Feditor y elegí "Editar cruce". Ves la lista de sus calles, podés sacarlas o agregar otras, y el cambio se ve al instante en el mapa.
+- **Fotos aéreas:** se fueron los servidores que ya no responden, la resolución sigue lo que cada servidor tiene de verdad y tus claves se prueban con un clic.
+- **Tráfico IA:** los embotellamientos en los cruces se vuelven a destrabar.
+
+**Para tener en cuenta:** los horarios son tan recientes como el archivo publicado; el de Buenos Aires, por ejemplo, es de 2019. Algún cruce puede necesitar un retoque. Probamos los mapas generados en Feditor y openOMSI, no dentro de OMSI 2.
 
 ## Novedades de la 1.26
 

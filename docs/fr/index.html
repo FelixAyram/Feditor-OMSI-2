@@ -63,6 +63,14 @@
 <figure id="screenshots"><a href="../assets/screens/hero.jpg"><img src="../assets/screens/hero.jpg" width="1600" height="900" alt="La fenêtre de Feditor : une ville d’OMSI 2 dans la vue 3D, entourée des panneaux d’édition" fetchpriority="high" decoding="async"></a></figure>
 </section>
 
+<section id="maps">
+<h2>Une carte à partir d’une ligne de bus, en quelques clics</h2>
+<p>Saisissez la ville et le numéro de la ligne. Feditor affiche tout le trajet en plein écran, vous choisissez rues, voies, maisons et bus, et vous obtenez une carte OMSI 2 à modifier et à parcourir.</p>
+<figure class="wide"><a href="../assets/screens/route-preview-en.jpg"><img src="../assets/screens/route-preview-en.jpg" width="1600" height="900" alt="L’aperçu du trajet en plein écran : les deux sens de la ligne sur les tuiles de la carte" loading="lazy" decoding="async"></a></figure>
+<div class="trio"><figure><a href="../assets/screens/route-search-en.jpg"><img src="../assets/screens/route-search-en.jpg" width="1600" height="900" alt="La recherche d’une ligne avec le départ et l’arrivée de chaque sens" loading="lazy" decoding="async"></a><figcaption><strong>1. Chercher la ligne.</strong> Chaque résultat indique le départ et l’arrivée. Les lignes viennent d’OpenStreetMap et des données officielles GTFS de transporteurs du monde entier.</figcaption></figure><figure><a href="../assets/screens/route-street-en.jpg"><img src="../assets/screens/route-street-en.jpg" width="1600" height="900" alt="Une rue choisie dans l’aperçu, avec ses voies, sa piste cyclable et ses maisons" loading="lazy" decoding="async"></a><figcaption><strong>2. Ajuster le trajet.</strong> Ajoutez des rues, retirez-les ou prolongez-les jusqu’au bord de la tuile, changez voies et pistes cyclables et décidez où il y a des maisons.</figcaption></figure><figure><a href="../assets/screens/route-map-1.jpg"><img src="../assets/screens/route-map-1.jpg" width="1600" height="900" alt="Une rue de la carte générée dans la vue 3D" loading="lazy" decoding="async"></a><figcaption><strong>3. Générer et rouler.</strong> Rues, carrefours, feux, maisons, arbres, arrêts et horaires sont créés en arrière-plan, avec les vrais départs là où la ville les publie.</figcaption></figure></div>
+<p class="dim">Les horaires sont aussi récents que le fichier publié, et certains carrefours peuvent demander une retouche. Nous avons testé les cartes générées dans Feditor et openOMSI, pas dans OMSI 2 même.</p>
+</section>
+
 <section id="features">
 <h2>Testez la rue pendant que vous la construisez</h2>
 <p>Choisissez n’importe quel bus de votre dossier OMSI 2 et conduisez-le sans fermer l’éditeur. Vous avez les caméras de cabine du bus, des rétroviseurs qui fonctionnent, le jour et la nuit. Les voitures IA et les bus à horaire utilisent le carrefour que vous venez de modifier.</p>
@@ -71,9 +79,8 @@
 </section>
 
 <section id="new">
-<h2>Nouveautés de la version 1.26</h2>
-<ul><li>Bien plus rapide sur les grandes cartes avec du trafic : de 38 à 125 fps en Ultra lors de notre test</li><li>En survolant la carte : de 34 à 100 fps</li><li>Le trafic et les ombres ne ralentissent plus l’image</li><li>Afficher des milliers de chemins coûte bien moins</li><li>Tous les départs du jour par ligne : placer un bus tout de suite ou aller à son heure</li></ul>
-<div class="pair flip"><div><h3>Une carte entière à partir d’une ligne de bus</h3><p>Choisissez une ville et une ligne, et Feditor construit la carte : routes avec leurs voies, carrefours, ponts et autoroutes, feux, maisons, arbres, arrêts et horaires prêts à rouler. Tout se fait en arrière-plan, et vous pouvez commencer à modifier dès que la première tuile est là.</p><ul><li>Lignes d’OpenStreetMap et données officielles GTFS de transporteurs du monde entier</li><li>Vraie photo satellite et vrai relief</li><li>D’autres lignes qui passent à côté, si vous le souhaitez</li></ul></div><figure><a href="../assets/screens/busline.jpg"><img src="../assets/screens/busline.jpg" width="1600" height="900" alt="Une avenue de la carte générée passant sous une autoroute" loading="lazy" decoding="async"></a></figure></div>
+<h2>Nouveautés de la version 1.27</h2>
+<ul><li>Voir tout le trajet en plein écran et l’ajuster avant de créer la carte</li><li>Vrais départs, en semaine, le samedi et le dimanche, là où la ville les publie</li><li>Recherche avec départ et arrivée, sans les lignes de même nom d’autres pays</li><li>« Créer une nouvelle carte » avec quatre façons de commencer</li><li>Rouvrir les carrefours faits avec Feditor, retirer ou ajouter des rues</li></ul>
 <div class="pair"><div><h3>Toutes les options dans une seule fenêtre</h3><p>Graphismes, distance, aides visuelles, interface, son et trafic se trouvent maintenant dans les réglages. Un seul bouton de qualité, de « Très bas » à « Ultra », change tout d’un coup. Vous pouvez ensuite ajuster chaque option.</p><ul><li>MSAA x2, x4 ou x8, FXAA et SMAA</li><li>Un affinage qui lisse les bords quand la caméra s’arrête</li><li>Échelle de rendu de 50 à 200 %</li><li>Ombres de contact, halo des lumières et cinq styles d’image</li></ul></div><figure><a href="../assets/screens/settings.jpg"><img src="../assets/screens/settings.jpg" width="1600" height="900" alt="La fenêtre des réglages, page des graphismes, avec les niveaux de qualité et l’anticrénelage" loading="lazy" decoding="async"></a></figure></div>
 <div class="pair flip"><div><h3>Trouvez un objet ou une route en tapant</h3><p>La recherche ne regarde que les fichiers .sco et .sli et travaille en arrière-plan : la saisie ne bloque pas l’éditeur. Tapez une partie du nom et vous voyez les fichiers et les dossiers correspondants. Vos dossiers les plus utilisés passent en premier.</p></div><figure><a href="../assets/screens/search.jpg"><img src="../assets/screens/search.jpg" width="1600" height="900" alt="Le champ de recherche avec un mot saisi et la liste des dossiers, objets et splines trouvés" loading="lazy" decoding="async"></a></figure></div>
 </section>
@@ -121,6 +128,7 @@
 <ol><li>Téléchargez <code>Feditor-&lt;version&gt;.zip</code> depuis la page Releases. « Source code » n’est pas nécessaire.</li><li>Décompressez tout dans un dossier à vous, par exemple <code>C:\Jeux\Feditor</code>.</li><li>Lancez <code>omsi_f4_viewer.exe</code>, choisissez votre dossier OMSI 2 et ouvrez une carte.</li></ol>
 <p>Il n’y a rien d’autre à installer. Si Windows SmartScreen affiche un avertissement, choisissez <strong>Informations complémentaires → Exécuter quand même</strong> : le programme n’a pas de certificat payant. Copiez le dossier de votre carte avant de la modifier.</p>
 <div class="btns"><a class="btn btn-main" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Télécharger pour Windows</a><a class="btn btn-alt" href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a></div>
+<p class="dim">Vous aimez Feditor ? <a href="https://github.com/FelixAyram/Feditor-OMSI-2">Une étoile sur GitHub</a> aide les autres à le trouver.</p>
 </div></section>
 
 <section id="faq" class="faq">
@@ -155,7 +163,7 @@
   "applicationCategory": "DesignApplication",
   "applicationSubCategory": "Map editor",
   "operatingSystem": "Windows 10, Windows 11",
-  "softwareVersion": "1.26",
+  "softwareVersion": "1.27",
   "inLanguage": ["es", "en", "de", "fr", "pt", "ru", "zh"],
   "license": "https://www.gnu.org/licenses/agpl-3.0.html",
   "isAccessibleForFree": true,

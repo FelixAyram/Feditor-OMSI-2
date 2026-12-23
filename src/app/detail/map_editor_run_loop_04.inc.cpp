@@ -130,7 +130,7 @@
                         "SHIFT_S_DRAG_END",
                         "dx=" + std::to_string(static_cast<int>(ddx)) + " dy=" +
                             std::to_string(static_cast<int>(ddy)) + " | " + session_state());
-                    if (stream_busy()) {
+                    if (stream_removing()) {
                         clear_marquee_box();
                         marquee.dragging = false;
                         marquee.phase = MarqueePhase::None;
@@ -2321,6 +2321,7 @@
                 mix(bits(editor_visual_radius_m));
                 if (sig == 0) sig = 1;
                 const bool simple = !traffic_paint && !any_chain && !sco_path_edit.active;
+                if (junc.edit_obj != 0) sig = (sig ^ static_cast<std::uint64_t>(static_cast<std::uint32_t>(junc.edit_obj)) ^ (junc.edit_hidden.empty() ? 0ull : 1ull << 40)) * 1099511628211ull;
                 rails_steady = simple && sig == s_rails_sig;
                 s_rails_sig = simple ? sig : 0;
             }
@@ -2348,7 +2349,8 @@
                                          panel.imgui_state().sco_path_hide_visual &&
                                          rail.from_object && rail.owner_id == sco_path_edit.object_id &&
                                          !rail_sel;
-                const bool rail_show = !rail_hidden && path_rail_shown(rail);
+                const bool rail_replaced = rail.from_object && junc.edit_obj != 0 && rail.owner_id == junc.edit_obj && !junc.edit_hidden.empty(); // (its preview has its own)
+                const bool rail_show = !rail_hidden && !rail_replaced && path_rail_shown(rail);
                 renderer.set_chunk_visible(rail.chunk, rail_show);
                 if (!rail_show) {
                     renderer.set_chunk_highlight(rail.chunk, 0.f, 1.f, 1.f, 1.f);
@@ -5192,6 +5194,43 @@
                         ImGui::End();
                     }
                 }
+                // after an update, once per version: what is new, a star, a reaction. In the corner over the inspector (the "loading" box has its place under it),
+                // takes no focus, stays under any other window; not while driving
+                {
+                    static bool s_news = false;
+                    if (!s_news && !bus_drive_active && !panel.imgui_state().busy_overlay && omsi::updater::news_pending()) {
+                        s_news = true;
+                        omsi::updater::news_seen();
+                    }
+                    if (s_news && !bus_drive_active) {
+                        namespace i18n = omsi::ui::i18n;
+                        const ImGuiViewport* vp = ImGui::GetMainViewport();
+                        const float fs = ImGui::GetFontSize(), w = (std::min)(fs * 19.f, vp->Size.x * 0.4f);
+                        ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x - 10.f, vp->Pos.y + vp->Size.y - fs * 2.6f - 116.f), ImGuiCond_Always, ImVec2(1.f, 1.f));
+                        ImGui::SetNextWindowSizeConstraints(ImVec2(w, 0.f), ImVec2(w, vp->Size.y));
+                        ImGui::SetNextWindowBgAlpha(0.97f);
+                        const std::string title = std::string("Feditor ") + omsi::kEditorVersion + "###feditor_news";
+                        if (ImGui::Begin(title.c_str(), &s_news,
+                                         ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
+                                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav)) {
+                            const auto go = [&](const std::string& tail) {
+                                const std::string u = std::string("https://github.com/") + omsi::updater::kRepo + tail;
+                                ShellExecuteW(nullptr, L"open", std::wstring(u.begin(), u.end()).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                            };
+                            ImGui::TextWrapped("%s", i18n::tr_lit("Nuevo: antes de generar un mapa ves todo el recorrido y elegís calles, carriles, casas y buses. Con los horarios que publica cada ciudad."));
+                            ImGui::Spacing();
+                            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                            ImGui::TextWrapped("%s", i18n::tr_lit("¿Te sirve Feditor? Una estrella o una reacción en GitHub ayuda a que otros lo encuentren."));
+                            ImGui::PopStyleColor();
+                            ImGui::Spacing();
+                            if (ImGui::Button(i18n::tr_lit("Dar una estrella"), ImVec2(-1.f, 0.f))) go("");
+                            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr_lit("Abre la página del proyecto en GitHub."));
+                            if (ImGui::Button(i18n::tr_lit("Reaccionar a esta versión"), ImVec2(-1.f, 0.f))) go(std::string("/releases/tag/v") + omsi::kEditorVersion);
+                            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr_lit("Abre la página de esta versión: la carita está abajo de todo."));
+                        }
+                        ImGui::End();
+                    }
+                }
                 // the drive pause: a banner while it lasts (in the cab and in the editor round the paused bus)
                 if (sim_paused && omsi_bus) {
                     ImDrawList* fg = ImGui::GetForegroundDrawList();
@@ -6467,7 +6506,7 @@
                 if (texttex_bake_inflight.empty()) break;
             }
             if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(10)) {
-                log::warn("editor exit: text-texture bakes still running after 10 s");
+                log::warn("editor exit: text-texture bakes still running after 10 s: " + omsi::JobSystem::global().busy_report());
                 break;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(5));

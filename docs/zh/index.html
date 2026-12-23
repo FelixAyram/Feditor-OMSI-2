@@ -63,6 +63,14 @@
 <figure id="screenshots"><a href="../assets/screens/hero.jpg"><img src="../assets/screens/hero.jpg" width="1600" height="900" alt="Feditor 窗口：3D 视图中的 OMSI 2 城市，四周是编辑面板" fetchpriority="high" decoding="async"></a></figure>
 </section>
 
+<section id="maps">
+<h2>只需点击几下，用一条公交线路生成地图</h2>
+<p>输入城市和线路编号。Feditor 会全屏显示整条线路，由你选择街道、车道、房屋和车辆，然后生成可编辑、可驾驶的 OMSI 2 地图。</p>
+<figure class="wide"><a href="../assets/screens/route-preview-en.jpg"><img src="../assets/screens/route-preview-en.jpg" width="1600" height="900" alt="全屏线路预览：地图区块上的线路双向走向" loading="lazy" decoding="async"></a></figure>
+<div class="trio"><figure><a href="../assets/screens/route-search-en.jpg"><img src="../assets/screens/route-search-en.jpg" width="1600" height="900" alt="公交线路搜索，显示每个方向的起点和终点" loading="lazy" decoding="async"></a><figcaption><strong>1. 搜索线路.</strong> 每个结果都会显示起点和终点。线路来自 OpenStreetMap 和世界各地运输公司的官方 GTFS 数据。</figcaption></figure><figure><a href="../assets/screens/route-street-en.jpg"><img src="../assets/screens/route-street-en.jpg" width="1600" height="900" alt="在预览中选中的街道及其车道、自行车道和房屋" loading="lazy" decoding="async"></a><figcaption><strong>2. 调整线路.</strong> 添加或去掉街道，或将其延伸到区块边缘，修改车道和自行车道，并决定哪里有房屋。</figcaption></figure><figure><a href="../assets/screens/route-map-1.jpg"><img src="../assets/screens/route-map-1.jpg" width="1600" height="900" alt="生成的地图中的一条街道（3D 视图）" loading="lazy" decoding="async"></a><figcaption><strong>3. 生成并驾驶.</strong> 街道、路口、红绿灯、房屋、树木、车站和时刻表在后台生成；城市公布时刻表时，使用真实的发车时间。</figcaption></figure></div>
+<p class="dim">时刻表的新旧取决于公布的文件，个别路口可能需要手动修整。生成的地图已在 Feditor 和 openOMSI 中测试，尚未在 OMSI 2 本体中测试。</p>
+</section>
+
 <section id="features">
 <h2>边修路，边试车</h2>
 <p>从您的 OMSI 2 文件夹中任选一辆巴士，在编辑器打开的状态下驾驶。您可以使用该车的驾驶室视角、可用的后视镜以及昼夜变化。AI 汽车和按时刻表运行的巴士会驶过您刚改好的路口。</p>
@@ -71,9 +79,8 @@
 </section>
 
 <section id="new">
-<h2>1.26 版新功能</h2>
-<ul><li>带交通的大地图快得多：测试中 Ultra 画质从 38 帧提升到 125 帧</li><li>在地图上空飞行：从 34 帧提升到 100 帧</li><li>交通和阴影不再拖慢画面</li><li>显示成千上万条路径的开销大幅降低</li><li>按线路列出全天所有班次：可立即放置公交车，或跳到其发车时间</li></ul>
-<div class="pair flip"><div><h3>用一条公交线路生成整张地图</h3><p>选择城市和线路，Feditor 就会生成地图：带车道的道路、路口、桥梁和高速公路、红绿灯、房屋、树木、车站，以及可直接驾驶的时刻表。生成在后台进行，第一个区块完成后即可开始编辑。</p><ul><li>线路来自 OpenStreetMap 和世界各地运输公司的官方 GTFS 数据</li><li>真实的卫星照片和地形高度</li><li>也可以加入附近经过的其他线路</li></ul></div><figure><a href="../assets/screens/busline.jpg"><img src="../assets/screens/busline.jpg" width="1600" height="900" alt="生成的地图中一条从高速公路下穿过的大道" loading="lazy" decoding="async"></a></figure></div>
+<h2>1.27 版新功能</h2>
+<ul><li>生成地图前可全屏查看并调整整条线路</li><li>在城市公布时刻表的地方使用真实发车时间，区分工作日、周六和周日</li><li>搜索结果显示起点和终点，不再混入其他国家的同名线路</li><li>“新建地图”提供四种开始方式</li><li>可重新打开用 Feditor 制作的路口，并删除或添加街道</li></ul>
 <div class="pair"><div><h3>所有选项集中在一个窗口</h3><p>画面、距离、辅助显示、界面、声音和交通现在都在设置窗口中。一个画质按钮，从“极低”到“超高”，可一次更改全部选项，之后还能逐项调整。</p><ul><li>MSAA x2、x4、x8，以及 FXAA 和 SMAA</li><li>镜头静止时进一步平滑边缘</li><li>渲染比例 50% 到 200%</li><li>接触阴影、灯光辉光和五种画面风格</li></ul></div><figure><a href="../assets/screens/settings.jpg"><img src="../assets/screens/settings.jpg" width="1600" height="900" alt="设置窗口的画面页，显示画质预设和抗锯齿选项" loading="lazy" decoding="async"></a></figure></div>
 <div class="pair flip"><div><h3>边输入，边找到物体和道路</h3><p>搜索只查找 .sco 和 .sli 文件，并在后台运行，输入时编辑器不会卡住。输入名称的一部分，即可看到匹配的文件和文件夹。最常用的文件夹排在最前。</p></div><figure><a href="../assets/screens/search.jpg"><img src="../assets/screens/search.jpg" width="1600" height="900" alt="搜索框中输入了一个词，下方列出匹配的文件夹、物体和样条" loading="lazy" decoding="async"></a></figure></div>
 </section>
@@ -121,6 +128,7 @@
 <ol><li>从 Releases 页面下载 <code>Feditor-&lt;版本&gt;.zip</code>。不需要下载“Source code”。</li><li>全部解压到您自己的文件夹，例如 <code>C:\Games\Feditor</code>。</li><li>运行 <code>omsi_f4_viewer.exe</code>，选择 OMSI 2 文件夹并打开一张地图。</li></ol>
 <p>无需安装其他软件。如果 Windows SmartScreen 显示警告，请选择<strong>更多信息 → 仍要运行</strong>，因为程序没有付费证书。编辑前请先备份地图文件夹。</p>
 <div class="btns"><a class="btn btn-main" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">下载 Windows 版</a><a class="btn btn-alt" href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a></div>
+<p class="dim">喜欢 Feditor 吗？<a href="https://github.com/FelixAyram/Feditor-OMSI-2">在 GitHub 上点个星标</a>，能让更多人发现它。</p>
 </div></section>
 
 <section id="faq" class="faq">
@@ -155,7 +163,7 @@
   "applicationCategory": "DesignApplication",
   "applicationSubCategory": "Map editor",
   "operatingSystem": "Windows 10, Windows 11",
-  "softwareVersion": "1.26",
+  "softwareVersion": "1.27",
   "inLanguage": ["es", "en", "de", "fr", "pt", "ru", "zh"],
   "license": "https://www.gnu.org/licenses/agpl-3.0.html",
   "isAccessibleForFree": true,

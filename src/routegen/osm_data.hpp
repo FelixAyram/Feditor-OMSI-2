@@ -1,8 +1,11 @@
 #pragma once
 // OpenStreetMap / GTFS reading for the route map generator (route_map_gen.hpp).
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -47,11 +50,46 @@ struct Box {
 bool parse_osm_json(const std::string& text, OsmData& d);
 // One Overpass query, tried on several servers with growing pauses. "" + err when none answered.
 [[nodiscard]] std::string overpass(const std::string& query, std::string& err, const Job* job, int rounds = 4);
+// The answers to searches (a city, a line) are kept in this folder.
+void keep_answers_in(const std::filesystem::path& dir);
+// overpass() for something being waited for: several servers at a time, answers kept a week.
+[[nodiscard]] std::string overpass_quick(const std::string& query, std::string& err);
 // A route relation with its ways and nodes (OpenStreetMap API, Overpass as the spare).
 [[nodiscard]] bool fetch_relation(std::int64_t id, OsmData& d, std::string& err, const Job* job);
 // Streets, buildings, trees, water... inside the boxes. cache: reply files kept there.
 [[nodiscard]] bool fetch_features(const std::vector<Box>& boxes, OsmData& d, const std::filesystem::path& cache,
                                   std::string& err, Job& job, const std::function<void(int, int)>& progress);
+
+// The places a city's name may mean (one per country and region, the best known first).
+struct CityHit {
+    std::string name; // "Córdoba, Argentina"
+    double s = 0, w = 0, n = 0, e = 0;
+    std::string cc;   // "AR"
+    std::string country;
+    double lat = 0, lon = 0; // its middle
+};
+[[nodiscard]] std::vector<CityHit> find_cities(const std::string& city, std::string& err);
+[[nodiscard]] std::vector<LineVariant> search_lines(const CityHit& city, const std::string& line, std::string& err);
+[[nodiscard]] std::vector<Feed> find_feeds(const CityHit& city, const std::filesystem::path& cache, std::string& err);
+// near: only that city's, where the file covers more (null: all of them)
+[[nodiscard]] std::vector<LineVariant> search_gtfs(const std::filesystem::path& zip, const std::string& line, const CityHit* near_, std::string& err);
+// Everything there is about a line in a city: the files of all its agencies (GTFS, fetched when they are not here yet) and
+// OpenStreetMap, at the same time. The lines come into `lines` as they are found.
+struct Sweep {
+    std::mutex mu; // of what follows
+    std::vector<LineVariant> lines;
+    std::string now, error; // the agency being fetched; what went wrong
+    int done = 0, total = 0;
+    int version = 0;
+    std::atomic<std::uint64_t> bytes{0};
+    std::atomic<bool> stop{false};
+};
+void search_everywhere(const CityHit& city, const std::string& line, const std::filesystem::path& gtfs_cache, const std::shared_ptr<Sweep>& s);
+// How well a line fits what was typed ("8a", "505 r4"): 0 the very one, 1 a branch of it, 2 its name says that branch,
+// 3 only its number is the same, 9 not at all.
+[[nodiscard]] int line_rank(const LineVariant& v, const std::string& line);
+// A pasted OpenStreetMap relation (its link or number); 0: it is not one.
+[[nodiscard]] std::int64_t pasted_relation(const std::string& s);
 
 struct GtfsStop {
     std::string name;
@@ -66,9 +104,15 @@ struct GtfsTrip {
 struct GtfsNear {
     std::string ref, name, to;
     std::vector<std::pair<double, double>> shape;
+    std::filesystem::path zip;
+    std::string trip;             // one that runs it, for its departures (gtfs_times)
+    double before = 0, whole = 0; // metres of its way before this stretch, and of all of it
     double metres = 0;
 };
 [[nodiscard]] std::vector<GtfsNear> gtfs_near(const std::filesystem::path& zip, const std::function<bool(double, double)>& here, double least);
 [[nodiscard]] bool gtfs_trip(const std::filesystem::path& zip, const std::string& trip_id, GtfsTrip& out, std::string& err);
+[[nodiscard]] std::vector<std::filesystem::path> gtfs_files(const Options& o); // every one its lines and the ones nearby come from
+[[nodiscard]] std::vector<GtfsNear> gtfs_near(const Options& o, const std::function<bool(double, double)>& here, double least);
+[[nodiscard]] bool line_trip(const Options& o, const LineVariant& v, GtfsTrip& out, std::string& err); // of a GTFS line or a place
 
 } // namespace omsi::routegen

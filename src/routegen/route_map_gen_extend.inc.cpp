@@ -37,7 +37,7 @@ void put_edge(std::ostream& o, const Edge& e, int first_cluster) {
     for (const auto n : e.osm) o << ' ' << n;
     o << ' ' << e.pieces.size();
     for (const auto& p : e.pieces) o << ' ' << p.id << ' ' << p.kind;
-    o << ' ' << k.surf; // (last: maps made before it do not have it)
+    o << ' ' << k.surf << ' ' << k.cyc_l_dm << ' ' << k.cyc_r_dm; // (last: maps made before them do not have them)
     o << '\n';
 }
 
@@ -48,7 +48,7 @@ bool read_recipe(const fs::path& f, Recipe& r) {
     std::istringstream all(r.text);
     std::string line;
     if (!std::getline(all, line) || line.rfind("feditor_recorrido 1", 0) != 0) return false;
-    bool origin = false;
+    bool origin = false, bike_lanes = false;
     while (std::getline(all, line)) {
         std::istringstream s(line);
         s.imbue(std::locale::classic());
@@ -99,8 +99,14 @@ bool read_recipe(const fs::path& f, Recipe& r) {
             s >> m;
             for (Piece p; m > 0 && s >> p.id >> p.kind; --m) e.pieces.push_back(p);
             if (int v = 0; s >> v && v >= 0 && v <= 3) c.surf = v;
+            if (int l = 0, q = 0; s >> l >> q && l >= 0 && l <= 60 && q >= 0 && q <= 60) c.cyc_l_dm = l, c.cyc_r_dm = q, bike_lanes = true;
             if (!e.pieces.empty()) r.edges.push_back(std::move(e));
         }
+    }
+    {
+        std::istringstream again(r.text);
+        read_edits(again, r.opt.edits); // (the preview's changes hold for the new tiles too)
+        if (!bike_lanes) r.opt.edits.cycleways = false; // (a map made before there were any: its streets go on as they are)
     }
     return origin && !r.lib.empty() && !r.edges.empty();
 }
@@ -150,6 +156,7 @@ RoadClass turned(RoadClass c) { // the same street, looked at the other way
     std::swap(c.fwd, c.back);
     std::swap(c.park_l_dm, c.park_r_dm);
     std::swap(c.side_l_dm, c.side_r_dm);
+    std::swap(c.cyc_l_dm, c.cyc_r_dm);
     std::swap(c.bus_f, c.bus_b);
     return c;
 }
@@ -250,6 +257,7 @@ bool Gen::write_recipe() const {
         o << '\n';
     }
     for (const auto& [a, b] : apart) o << "separadas " << a << ' ' << b << '\n';
+    write_edits(o, opt.edits);
     put_network(o, 0);
     return write_bytes(map_dir / kRecipe, o.str());
 }
@@ -863,7 +871,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         const auto side = static_cast<float>(fr.tile_span() * fr.scale(k.second));
         if (!fs::exists(kept, e2))
             for (int n = 0; n < 2; ++n)
-                if (map::download_tile_aerial_satellite(opt.satellite, {b.s, b.w, b.n, b.e}, side, opt.aerial_px, kept).ok) break;
+                if (map::download_tile_aerial_satellite(opt.satellite, {b.s, b.w, b.n, b.e}, side, opt.aerial_px, kept, photo_key).ok) break;
         if (!fs::exists(kept, e2)) return;
         auto& im = aerial.find(k)->second;
         im = half_image(load_image(kept));
@@ -878,6 +886,8 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     log::info("routegen: enlarging: data " + secs());
 
     job.set(tr_lit("Armando la red de calles"));
+    apply_edits(osm, opt.edits, left_hand);
+    find_under();
     turns = read_turn_rules(osm);
     std::map<std::pair<std::int64_t, std::int64_t>, double> wide;
     const auto near_data = [&](V2d p) { // on or beside the new tiles and the ones round them, as the map itself was made
@@ -903,8 +913,8 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
             const auto [it, fresh] = wide.try_emplace({e.osm.front(), e.osm.back()}, 0.0);
             if (fresh) it->second = measure(e);
             return it->second;
-        }, apart, near_data);
-        solve_levels(net, [&](V2d p) { return height(p); }, rails);
+        }, apart, near_data, &opt.edits);
+        solve_levels(net, [&](V2d p) { return height(p); }, to_pass_over(rails));
         lay_pieces(net, [&](V2d p) { return height(p); });
         fit_to_old();
     };
@@ -937,6 +947,8 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     number_all();
     list_needs();
     made.resize(net.clusters.size());
+    lay_bikes();
+    for (auto& f : write_bike_road()) added.push_back(std::move(f));
     job.edit([&](Snapshot& s) {
         for (const auto& e : net.edges) s.streets += !e.old && !e.pieces.empty();
     });
@@ -986,6 +998,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         const V2d o = fr.tile_origin(k.first, k.second);
         if (const auto it = sp_of.find(k); it != sp_of.end())
             for (const auto& [e, i] : it->second) t.splines.push_back(inst(net.edges[static_cast<std::size_t>(e)], static_cast<std::size_t>(i), o, fr.scale(k.second)));
+        put_bikes(t);
         for (const int c : cl_of[ti]) {
             if (job.cancelled()) return;
             add_crossing(t, c);

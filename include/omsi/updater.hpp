@@ -28,6 +28,11 @@ bool launch_installer();
 // Start-up, before the map picker: checks (a window only if it takes long), asks, downloads with a progress
 // window and starts the installer. True = the installer runs: the caller exits at once.
 bool run_startup_update();
+// Once after an update (never on a first install, never twice): a small notice may say what is new in kNewsVersion.
+// The version seen last is kept beside the .exe (feditor_version.txt).
+inline constexpr const char* kNewsVersion = "1.27";
+[[nodiscard]] bool news_pending();
+void news_seen();                   // it is on the screen: not again for this version
 void dismiss();                     // "not now": no more prompts this run
 [[nodiscard]] bool dismissed();
 

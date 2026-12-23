@@ -17,6 +17,8 @@
 #include <atomic>
 #include <cmath>
 #include <cctype>
+#include <chrono>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -671,7 +673,7 @@ int aerial_resolution_label_px(const int trackbar_pos) {
 }
 
 int effective_aerial_download_px(const SatelliteProvider provider, const int resolution_pos,
-                                 const std::string& link_aerial) {
+                                 const std::string& link_aerial, const double lat, const double tile_m) {
     const int res_pos = (std::max)(0, (std::min)(5, resolution_pos));
     if (provider == SatelliteProvider::OmsiLinkAerial || provider == SatelliteProvider::GcmodsBing ||
         provider == SatelliteProvider::GcmodsGoogle) {
@@ -682,7 +684,7 @@ int effective_aerial_download_px(const SatelliteProvider provider, const int res
         const int use_pos = google_hres ? 0 : res_pos;
         return (1 << use_pos) * 256;
     }
-    return aerial_resolution_label_px(res_pos);
+    return aerial_fit_px(provider, aerial_resolution_label_px(res_pos), lat, tile_m);
 }
 
 std::optional<std::pair<int, int>> read_jpeg_dimensions(const std::filesystem::path& jpg_path) {
@@ -745,37 +747,37 @@ void remove_tile_aerial_files(const std::filesystem::path& omsi_root, const std:
 const char* satellite_provider_label(const SatelliteProvider p) {
     switch (p) {
     case SatelliteProvider::EsriWorldImagery:
-        return omsi::ui::i18n::tr_lit("Esri World Imagery (free)");
+        return "Esri World Imagery";
     case SatelliteProvider::EoxSentinel2:
         return omsi::ui::i18n::tr_lit("EOX Sentinel-2 (free)");
     case SatelliteProvider::OmsiLinkAerial:
-        return "OMSI Editor_LinkAerial";
+        return omsi::ui::i18n::tr_lit("Enlace de OMSI (Editor_LinkAerial, pide clave)");
     case SatelliteProvider::MapTiler:
-        return omsi::ui::i18n::tr_lit("MapTiler satellite (free key)");
+        return omsi::ui::i18n::tr_lit("MapTiler (pide clave, gratis)");
     case SatelliteProvider::GoogleMapTiles:
-        return omsi::ui::i18n::tr_lit("Google Map Tiles (paid)");
+        return omsi::ui::i18n::tr_lit("Google Map Tiles (pide clave)");
     case SatelliteProvider::OpenStreetMap:
         return omsi::ui::i18n::tr_lit("OpenStreetMap (street map, free)");
     case SatelliteProvider::BingAerial:
-        return omsi::ui::i18n::tr_lit("Bing Maps aerial (free Azure key)");
+        return omsi::ui::i18n::tr_lit("Bing Maps (no oficial)");
     case SatelliteProvider::GoogleStaticMaps:
-        return omsi::ui::i18n::tr_lit("Google Static Maps satellite (API key)");
+        return omsi::ui::i18n::tr_lit("Google Static Maps (pide clave)");
     case SatelliteProvider::GeoportalPlOrto:
         return omsi::ui::i18n::tr_lit("Geoportal PL orthophoto (Poland)");
     case SatelliteProvider::GeoportalPlOrtoHiRes:
         return omsi::ui::i18n::tr_lit("Geoportal PL orthophoto hi-res (Poland)");
     case SatelliteProvider::CustomAerialUrl:
-        return omsi::ui::i18n::tr_lit("Custom URL template (presets)");
+        return omsi::ui::i18n::tr_lit("Otra dirección ({z}/{x}/{y})");
     case SatelliteProvider::GcbaAerial2017:
-        return omsi::ui::i18n::tr_lit("GCBA CABA orthophoto 2017 (free, TMS)");
+        return omsi::ui::i18n::tr_lit("Ciudad de Buenos Aires 2017");
     case SatelliteProvider::IgnArgentinaVant:
         return omsi::ui::i18n::tr_lit("IGN Argentina VANT orthophoto (free, TMS)");
     case SatelliteProvider::GcmodsBing:
         return "GCMods Bing satellite (OMSI Editor_LinkAerial)";
     case SatelliteProvider::GcmodsGoogle:
-        return "GCMods Google satellite (OMSI, 256px)";
+        return omsi::ui::i18n::tr_lit("GCMods Google, 256 px (pide clave)");
     case SatelliteProvider::GoogleMtSatellite:
-        return omsi::ui::i18n::tr_lit("Google mt* satellite scale=2/4 (experimental, no key)");
+        return omsi::ui::i18n::tr_lit("Google Maps / Google Earth (no oficial)");
     }
     return "Unknown";
 }
@@ -826,9 +828,8 @@ std::wstring satellite_tile_url(const SatelliteProvider provider, const int z, c
         q << "https://tile.openstreetmap.org/" << z << '/' << x << '/' << y << ".png";
         break;
     case SatelliteProvider::BingAerial:
-        if (api_key.empty()) return L"";
-        q << "https://t" << ((x + y) % 4) << ".tiles.virtualearth.net/tiles/a"
-          << tile_xy_to_quadkey(x, y, z) << ".jpeg?key=" << api_key;
+        // (n=z: an empty answer where it has no photo, not a drawing that says so)
+        q << "https://t" << ((x + y) % 4) << ".tiles.virtualearth.net/tiles/a" << tile_xy_to_quadkey(x, y, z) << ".jpeg?g=1&n=z";
         break;
     case SatelliteProvider::GeoportalPlOrto:
         q << "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMTS/StandardResolution?"
@@ -863,9 +864,9 @@ std::wstring satellite_tile_url(const SatelliteProvider provider, const int z, c
           << "&scale=" << sc;
         break;
     }
-    case SatelliteProvider::GoogleMapTiles:
-    case SatelliteProvider::GoogleStaticMaps:
-        return L"";
+    case SatelliteProvider::GoogleMapTiles: // (api_key: the session and the key)
+        q << "https://tile.googleapis.com/v1/2dtiles/" << z << '/' << x << '/' << y << "?session=" << api_key;
+        break;
     default:
         return L"";
     }
@@ -1101,6 +1102,7 @@ GeoJobResult download_tile_aerial_omsi(const std::string& link_template, const s
     return r;
 }
 
+#include "map/map_aerial_sources.inc.cpp"
 #include "map/map_geo_tools_part2.inc.cpp"
 } // namespace omsi::map
 

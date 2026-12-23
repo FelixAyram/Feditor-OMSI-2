@@ -26,6 +26,9 @@ namespace {
 
 std::mutex g_mu;
 Status g_status;
+std::string g_notes_raw;            // the whole release text; Status::notes is the part in the user's language
+int g_notes_lang = -1;
+bool g_news = false;
 std::string g_zip_url;
 std::filesystem::path g_zip_path;
 std::atomic<bool> g_started{false};
@@ -218,11 +221,77 @@ std::string local_version() {
     return kEditorVersion;
 }
 
+// The release text has one "## <language>" part per language: the user's, else English, else all of it. Bold marks and
+// images go; cut at the end of a line where it can be, never inside a letter.
+std::string notes_for(const std::string& all, omsi::ui::i18n::Lang lang) {
+    const auto part = [&](const char* name) -> std::string {
+        const std::string h = std::string("## ") + name;
+        std::size_t p = all.rfind(h, 0) == 0 ? 0 : all.find("\n" + h);
+        if (p == std::string::npos) return {};
+        p = all.find('\n', p + 1);
+        if (p == std::string::npos) return {};
+        std::size_t e = all.find("\n## ", p);
+        return all.substr(p + 1, e == std::string::npos ? e : e - p - 1);
+    };
+    std::string t;
+    if (lang == omsi::ui::i18n::Lang::De) t = part("Deutsch");
+    else if (lang == omsi::ui::i18n::Lang::Es) t = part("Español");
+    if (t.empty()) t = part("English");
+    if (t.empty()) t = all;
+    std::string out;
+    for (std::size_t i = 0; i < t.size();) {
+        std::size_t e = t.find('\n', i);
+        if (e == std::string::npos) e = t.size();
+        std::string l = t.substr(i, e - i);
+        i = e + 1;
+        while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back();
+        if (l.rfind("![", 0) == 0 || l.rfind("<", 0) == 0) continue;
+        for (std::size_t b; (b = l.find("**")) != std::string::npos;) l.erase(b, 2);
+        if (l.empty() && (out.empty() || out.back() != '\n')) continue;
+        out += l + "\n";
+    }
+    while (!out.empty() && out.back() == '\n') out.pop_back();
+    constexpr std::size_t kMax = 600;
+    if (out.size() <= kMax) return out;
+    std::size_t cut = out.rfind('\n', kMax);
+    if (cut == std::string::npos || cut < kMax / 2) {
+        cut = kMax;
+        while (cut > 0 && (static_cast<unsigned char>(out[cut]) & 0xC0) == 0x80) --cut;
+    }
+    return out.substr(0, cut) + "\n...";
+}
+
+// Is this the first run of a new version over an older one? The first version with this file has no older one to read:
+// settings beside the .exe say that the editor was used before.
+void look_for_news() {
+    std::error_code ec;
+    const auto dir = exe_path().parent_path();
+    std::string had;
+    if (std::ifstream f(dir / L"feditor_version.txt"); f) std::getline(f, had);
+    while (!had.empty() && (had.back() == '\r' || had.back() == ' ')) had.pop_back();
+    if (had == kEditorVersion) return;
+    const bool used = !had.empty() ? newer(kEditorVersion, had) : std::filesystem::exists(dir / L"omsi_f4_editor.cfg", ec);
+    if (used && std::string(kNewsVersion) == kEditorVersion) {
+        g_news = true; // (written down when it is shown)
+        return;
+    }
+    std::ofstream(dir / L"feditor_version.txt", std::ios::trunc) << kEditorVersion << "\n";
+}
+
 } // namespace
+
+bool news_pending() { return g_news; }
+
+void news_seen() {
+    if (!g_news) return;
+    g_news = false;
+    std::ofstream(exe_path().parent_path() / L"feditor_version.txt", std::ios::trunc) << kEditorVersion << "\n";
+}
 
 void start_check() {
     if (g_started.exchange(true)) return;
     if (const char* e = std::getenv("FEDITOR_NO_UPDATE_CHECK"); e && *e && *e != '0') return;
+    look_for_news();
     set_state(State::Checking);
     std::thread([] {
         std::string body;
@@ -257,10 +326,10 @@ void start_check() {
             pos = at + 1;
         }
         std::string notes = json_str(body, "body");
-        if (notes.size() > 600) notes = notes.substr(0, 600) + "...";
         std::lock_guard<std::mutex> lk(g_mu);
         g_status.latest = (!tag.empty() && (tag[0] == 'v' || tag[0] == 'V')) ? tag.substr(1) : tag;
-        g_status.notes = notes;
+        g_notes_raw = std::move(notes);
+        g_notes_lang = -1;
         g_zip_url = zip;
         const std::string mine = local_version();
         g_status.state = (!tag.empty() && !zip.empty() && newer(tag, mine)) ? State::Available : State::UpToDate;
@@ -271,6 +340,10 @@ void start_check() {
 
 Status status() {
     std::lock_guard<std::mutex> lk(g_mu);
+    if (const int l = static_cast<int>(omsi::ui::i18n::language()); l != g_notes_lang) {
+        g_notes_lang = l;
+        g_status.notes = notes_for(g_notes_raw, omsi::ui::i18n::language());
+    }
     return g_status;
 }
 

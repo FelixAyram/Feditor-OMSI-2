@@ -1,6 +1,7 @@
 // Part of route_map_gen.cpp: the generator's steps.
 
 bool Gen::load_routes() {
+    bool origin = false;
     for (const auto& v : opt.lines) {
         if (job.cancelled()) return false;
         Route r;
@@ -13,26 +14,29 @@ bool Gen::load_routes() {
                 continue;
             }
             r.nodes = route_nodes(osm, osm.rels.at(v.osm_id));
+            if (r.nodes.size() < 2) continue; // (an OSM route without drivable ways is of no use)
         } else {
             GtfsTrip g;
-            job.set(std::string(tr_lit("Leyendo el recorrido del GTFS: ")) + v.name);
-            if (!gtfs_trip(opt.gtfs_zip, v.gtfs_shape, g, err)) {
+            if (!is_place(v)) job.set(std::string(tr_lit("Leyendo el recorrido del GTFS: ")) + v.name);
+            if (!line_trip(opt, v, g, err)) {
                 job.note(v.name + ": " + err);
                 continue;
             }
-            if (routes.empty()) fr.set_origin(g.shape[g.shape.size() / 2].first, g.shape[g.shape.size() / 2].second);
+            if (!std::exchange(origin, true)) fr.set_origin(g.shape[g.shape.size() / 2].first, g.shape[g.shape.size() / 2].second);
             for (const auto& s : g.stops) r.raw_stops.push_back({s.name, fr.to_plane(s.lat, s.lon)});
+            for (std::size_t i = 1; i < g.shape.size(); ++i) r.whole += len(fr.to_plane(g.shape[i].first, g.shape[i].second) - fr.to_plane(g.shape[i - 1].first, g.shape[i - 1].second));
             gtfs_shapes[routes.size()] = std::move(g.shape);
         }
         routes.push_back(std::move(r));
     }
-    // (an OSM route without drivable ways is of no use)
-    if (gtfs_shapes.empty()) {
-        std::erase_if(routes, [](const Route& r) { return r.nodes.size() < 2; });
-        if (routes.empty()) return false;
+    if (routes.empty()) return false;
+    if (!origin) {
         const auto& n = osm.nodes.at(routes[0].nodes[routes[0].nodes.size() / 2]);
         fr.set_origin(n.lat, n.lon);
+    }
+    {
         for (auto& r : routes) {
+            if (!r.v.osm_id) continue;
             const auto& rel = osm.rels.at(r.v.osm_id);
             // stops: the platforms (where people wait) or the places the bus halts at, one of each pair
             std::vector<std::pair<std::string, V2d>> halts, plats;
@@ -68,7 +72,8 @@ bool Gen::load_routes() {
 
 bool Gen::match_gtfs() {
     for (auto& [i, shape] : gtfs_shapes) {
-        routes[i].nodes = match_shape(osm, fr, shape);
+        const auto& v = routes[i].v;
+        routes[i].nodes = is_place(v) ? street_by(osm, fr, v.lat, v.lon) : match_shape(osm, fr, shape);
         if (routes[i].nodes.size() < 2) job.note(routes[i].v.name + ": " + tr_lit("no se pudo ubicar sobre las calles"));
     }
     std::erase_if(routes, [](const Route& r) { return r.nodes.size() < 2; });
@@ -233,6 +238,16 @@ void Gen::trim_to_map() {
 void Gen::note_bus_roads() {
     double own = 0, lane = 0, on = 0;
     std::set<std::string> names;
+    double cyc = 0, paths = 0;
+    for (const auto& e : net.edges)
+        if (!e.inner && !e.pieces.empty() && (e.cls.cyc_l_dm || e.cls.cyc_r_dm)) cyc += e.length;
+    for (const auto& e : bikes.edges)
+        for (const auto& pc : e.pieces) paths += pc.length;
+    if (cyc > 0 || paths > 0) {
+        char b[160];
+        std::snprintf(b, sizeof(b), tr_lit("Ciclovías: %.1f km sobre las calles · %.1f km por camino propio"), cyc / 1000, paths / 1000);
+        job.note(b);
+    }
     for (const auto& e : net.edges) {
         if (e.inner || e.pieces.empty()) continue;
         if (e.cls.bus_lane) own += e.length, on += e.on_route ? e.length : 0, names.insert(e.name);
@@ -261,6 +276,7 @@ void Gen::plan_tiles() {
         tiles.push_back(k);
     };
     // along the first direction; the others only add what is new
+    std::set<TileKey> own; // the ones a line runs on
     auto walk = [&](const std::vector<V2d>& pts) {
         for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
             const double l = len(pts[i + 1] - pts[i]);
@@ -268,12 +284,25 @@ void Gen::plan_tiles() {
             for (double s = 0; s <= l; s += 25) {
                 const V2d p = pts[i] + d * s;
                 add(p);
+                TileKey k;
+                fr.tile_of(p, k.first, k.second);
+                own.insert(k);
                 add(p + rt * 45.0);
                 add(p - rt * 45.0);
             }
         }
     };
     for (std::size_t i = 0; i < routes.size(); ++i) {
+        if (const auto& v = routes[i].v; is_place(v)) {
+            const auto round = tiles_round(fr, fr.to_plane(v.lat, v.lon), v.around);
+            own.insert(round[0]);
+            for (const auto& k : round) {
+                if (tile_order.count(k)) continue;
+                tile_order[k] = static_cast<int>(tiles.size());
+                tiles.push_back(k);
+            }
+            continue;
+        }
         std::vector<V2d> pts;
         if (const auto g = gtfs_shapes.find(i); g != gtfs_shapes.end()) {
             for (const auto& q : g->second) pts.push_back(fr.to_plane(q.first, q.second));
@@ -286,6 +315,13 @@ void Gen::plan_tiles() {
         for (std::size_t k = 0; k + 1 < pts.size(); ++k) km += len(pts[k + 1] - pts[k]) * 0.001;
         job.edit([&](Snapshot& s) { s.route_km += static_cast<float>(km); });
     }
+    // as the preview was left: tiles taken out (never one a line runs on), then the added ones
+    std::erase_if(tiles, [&](const TileKey& k) { return opt.edits.drop_tiles.count(k) > 0 && !own.count(k); });
+    if (!tiles.empty())
+        for (const auto& k : opt.edits.add_tiles)
+            if (std::find(tiles.begin(), tiles.end(), TileKey{k.first, k.second}) == tiles.end()) tiles.push_back({k.first, k.second});
+    tile_order.clear();
+    for (std::size_t i = 0; i < tiles.size(); ++i) tile_order[tiles[i]] = static_cast<int>(i);
 }
 
 void Gen::load_areas() {
@@ -1549,7 +1585,7 @@ std::vector<const Hop*> Gen::through(int cluster, std::int32_t from, int lane, s
         }
         if (more) {
             if (prev[static_cast<std::size_t>(i) + 1] == -2) prev[static_cast<std::size_t>(i) + 1] = i, q.push_back(i + 1);
-            continue;
+            if (h.to_spline != 0 || h.from_spline != 0) continue; // (a ring: its ways out begin here as well)
         }
         if (h.to_spline != 0) continue;
         for (std::size_t j = 0; j < hs.size(); ++j)
@@ -1655,6 +1691,15 @@ void Gen::place_stops() {
                     break;
                 }
         }
+        const bool place = is_place(r.v);
+        if (place) { // (where the bus is put at first: no stop, the middle of the longest street)
+            cand.clear();
+            std::size_t most = r.steps.size();
+            const auto size_of = [&](std::size_t k) { return net.edges[static_cast<std::size_t>(r.steps[k].edge)].length; };
+            for (std::size_t k = 0; k < r.steps.size(); ++k)
+                if (usable(k) && (most == r.steps.size() || size_of(k) > size_of(most))) most = k;
+            if (most < r.steps.size()) cand.push_back({most, size_of(most) * 0.5, {}});
+        }
         double last = -1e9, run = 0;
         std::size_t ks = 0;
         for (auto& c : cand) {
@@ -1692,16 +1737,19 @@ void Gen::place_stops() {
                 if (!tile_order.count(s.tile)) continue;
                 s.id = next_id++;
                 s.bare = r.crossing;
+                s.start_only = place;
                 id = static_cast<int>(stops.size());
                 stops.push_back(std::move(s));
             }
             stops[static_cast<std::size_t>(id)].bare &= r.crossing;
+            stops[static_cast<std::size_t>(id)].start_only &= place;
             r.stops.push_back({static_cast<int>(c.step), id});
         }
     }
-    if (made_up)
+    if (made_up && !is_place(routes[0].v))
         job.note(std::string(tr_lit("Esta línea no tiene sus paradas en OpenStreetMap: puse una cada ~350 m, con el nombre de la esquina. Se mueven en el editor.")));
-    job.edit([&](Snapshot& s) { s.stops = static_cast<int>(stops.size()); });
+    const auto real = std::count_if(stops.begin(), stops.end(), [](const Stop& s) { return !s.start_only; });
+    job.edit([&](Snapshot& s) { s.stops = static_cast<int>(real); });
 }
 
 void Gen::add_stops(map::MapTileData& t) {
@@ -1711,7 +1759,7 @@ void Gen::add_stops(map::MapTileData& t) {
     const bool have_sign = fs::exists(rue / "Busstop_Name_Timetable_1.sco", ec), have_shelter = fs::exists(shelter, ec);
     const double kerb = left_hand ? -1.0 : 1.0;
     for (auto& s : stops) {
-        if (s.tile != TileKey{t.grid_x, t.grid_y}) continue;
+        if (s.start_only || s.tile != TileKey{t.grid_x, t.grid_y}) continue;
         const auto& e = net.edges[static_cast<std::size_t>(s.edge)];
         const double q = s.fwd ? s.s : e.length - s.s;
         const Piece* pc = &e.pieces.front();
@@ -1771,6 +1819,7 @@ void Gen::nearby_lines() {
         while (s.size() > 1 && !std::isdigit(static_cast<unsigned char>(s.back())) && std::isdigit(static_cast<unsigned char>(s[0]))) s.pop_back();
         return s;
     };
+    const auto unwanted = [&](const std::string& ref) { return opt.edits.ai_skip.count(ref) || opt.edits.ai_skip.count(number(ref)); }; // (taken out in the preview)
     std::vector<Route> more;
     std::set<std::pair<std::string, std::vector<int>>> ran; // (a line's branches over the same streets are one)
     // a way over the streets: every stretch of them, be it only from one side of a corner to the other
@@ -1807,14 +1856,14 @@ void Gen::nearby_lines() {
         }
     };
     std::set<std::string> listed; // the lines the city's own timetable has: not taken again from OpenStreetMap
-    if (!opt.gtfs_zip.empty()) {
+    if (!gtfs_files(opt).empty()) {
         const auto here = [&](double la, double lo) {
             TileKey k;
             fr.tile_of(fr.to_plane(la, lo), k.first, k.second);
             return tile_order.count(k) > 0;
         };
-        auto all = gtfs_near(opt.gtfs_zip, here, 50);
-        std::erase_if(all, [&](const GtfsNear& g) { return own_ref.count(number(g.ref)) || own_ref.count(g.ref); });
+        auto all = gtfs_near(opt, here, 50);
+        std::erase_if(all, [&](const GtfsNear& g) { return own_ref.count(number(g.ref)) || own_ref.count(g.ref) || unwanted(g.ref); });
         std::vector<std::vector<std::int64_t>> over(all.size());
         parallel(static_cast<int>(all.size()), workers(), job, [&](int i) { over[static_cast<std::size_t>(i)] = match_shape(osm, fr, all[static_cast<std::size_t>(i)].shape); });
         if (job.cancelled()) return;
@@ -1822,7 +1871,22 @@ void Gen::nearby_lines() {
             const std::size_t had = more.size();
             LineVariant v;
             v.ref = all[i].ref, v.name = all[i].name, v.to = all[i].to;
+            v.gtfs_zip = all[i].zip, v.gtfs_shape = all[i].trip;
             offer(over[i], v);
+            for (std::size_t k = had; k < more.size(); ++k) { // how far along its way each stretch begins
+                auto& r = more[k];
+                const auto& e = net.edges[static_cast<std::size_t>(r.steps.front().edge)];
+                const V2d at = net.clusters[static_cast<std::size_t>(r.steps.front().fwd ? e.a : e.b)].c;
+                double s = 0, best = 1e18;
+                V2d was{};
+                for (std::size_t q = 0; q < all[i].shape.size(); ++q) {
+                    const V2d p = fr.to_plane(all[i].shape[q].first, all[i].shape[q].second);
+                    if (q) s += len(p - was);
+                    was = p;
+                    if (const double d = len(p - at); d < best) best = d, r.before = all[i].before + s;
+                }
+                r.whole = all[i].whole;
+            }
             if (more.size() > had) listed.insert(number(v.ref));
         }
     }
@@ -1830,7 +1894,7 @@ void Gen::nearby_lines() {
         const std::string& kind = tag(rel.tags, "route");
         if (kind != "bus" && kind != "trolleybus" && kind != "minibus") continue;
         const std::string& ref = tag(rel.tags, "ref");
-        if (own.count(id) || own_ref.count(ref) || listed.count(number(ref))) continue;
+        if (own.count(id) || own_ref.count(ref) || listed.count(number(ref)) || unwanted(ref)) continue;
         LineVariant v;
         v.osm_id = id;
         v.ref = ref, v.name = tag(rel.tags, "name"), v.to = tag(rel.tags, "to");
@@ -1856,9 +1920,29 @@ void Gen::write_timetable() {
     fs::create_directories(d.root, ec);
     std::map<std::string, std::vector<int>> trips_of; // line -> trips
     std::map<std::string, bool> line_nearby;
+    std::map<std::string, std::string> line_depot;
     std::map<std::string, std::vector<double>> minutes;
     std::set<std::string> names;
-    int broken = 0;
+    // the real departures, one reading per file
+    std::map<std::string, LineTimes> times;
+    if (opt.real_times) {
+        std::map<fs::path, std::vector<std::string>> ask;
+        for (const auto& r : routes)
+            if (!is_place(r.v) && !r.v.gtfs_shape.empty() && r.stops.size() >= 2) ask[r.v.gtfs_zip.empty() ? opt.gtfs_zip : r.v.gtfs_zip].push_back(r.v.gtfs_shape);
+        for (const auto& [zip, trips] : ask) {
+            auto t = gtfs_times(zip, trips, [&] { return job.cancelled(); });
+            for (auto& [id, l] : t) times[path_utf8(zip) + "|" + id] = std::move(l);
+        }
+        if (job.cancelled()) return;
+        job.set(tr_lit("Escribiendo recorridos, viajes y horarios"));
+    }
+    struct Real { // a trip's departures, at the map's first stop of it
+        LineTimes t;
+        V2d a, b;   // where it begins and ends
+        std::vector<int> minutes; // of its profiles
+    };
+    std::map<int, Real> real; // trip ->
+    std::set<int> broken; // crossings
     for (auto& r : routes) {
         if (r.stops.size() < 2) continue;
         // the lane of every street of the route, so that each crossing has a way from one to the next: fewest changes,
@@ -1964,8 +2048,16 @@ void Gen::write_timetable() {
                         }
                 }
             if (!any) {
-                ++broken;
-                log::warn("routegen: no way at crossing " + std::to_string(cl) + " (" + edge(k - 1).name + " -> " + edge(k).name + ") of " + r.v.name + " at " + std::to_string(net.clusters[static_cast<std::size_t>(cl)].c.x) + "," + std::to_string(net.clusters[static_cast<std::size_t>(cl)].c.y) + " kept apart " + std::to_string(cl != pc));
+                broken.insert(cl);
+                std::string why = " [from " + std::to_string(end_id(k - 1, true)) + " lanes";
+                for (const int q : lanes[k - 1]) why += " " + std::to_string(q);
+                why += " to " + std::to_string(end_id(k, false)) + " lanes";
+                for (const int q : lanes[k]) why += " " + std::to_string(q);
+                why += " links";
+                for (const auto& h : made[static_cast<std::size_t>(cl)].hops)
+                    if ((h.first && h.from_spline == end_id(k - 1, true)) || h.to_spline == end_id(k, false))
+                        why += " " + std::to_string(h.from_spline) + ":" + std::to_string(h.from_sli) + ">" + std::to_string(h.to_spline) + ":" + std::to_string(h.to_sli);
+                log::warn("routegen: no way at crossing " + std::to_string(cl) + " (" + edge(k - 1).name + " -> " + edge(k).name + ")" + why + "] of " + r.v.name + " at " + std::to_string(net.clusters[static_cast<std::size_t>(cl)].c.x) + "," + std::to_string(net.clusters[static_cast<std::size_t>(cl)].c.y) + " kept apart " + std::to_string(cl != pc));
 
                 close(k0, k);
                 start(k);
@@ -2054,12 +2146,56 @@ void Gen::write_timetable() {
         tp.profiles.push_back(pf);
         trips_of[line].push_back(static_cast<int>(d.trips.size()));
         minutes[line].push_back(mins);
+        if (const auto t = times.find(path_utf8(r.v.gtfs_zip.empty() ? opt.gtfs_zip : r.v.gtfs_zip) + "|" + r.v.gtfs_shape); t != times.end() && !t->second.v.empty() && !r.v.gtfs_shape.empty()) {
+            Real q;
+            q.t = t->second;
+            q.a = net.clusters[static_cast<std::size_t>(r.steps[best->a].fwd ? edge(best->a).a : edge(best->a).b)].c;
+            q.b = net.clusters[static_cast<std::size_t>(r.steps[best->b - 1].fwd ? edge(best->b - 1).b : edge(best->b - 1).a)].c;
+            double before = r.before;
+            for (std::size_t k = 0; k < best->a; ++k)
+                if (r.steps[k].edge >= 0) before += edge(k).length;
+            const double whole = (std::max)({r.whole, before + total, 1.0});
+            const double part = total / whole > 0.93 ? 1.0 : total / whole, lead = part == 1.0 ? 0.0 : before / whole;
+            for (auto& x : q.t.v) {
+                x.at += static_cast<int>(x.run * lead);
+                for (; x.at >= 86400; x.at -= 86400) x.days = ((x.days << 1) | (x.days >> 6)) & 0x7F;
+                x.run = (std::max)(60, static_cast<int>(x.run * part));
+            }
+            std::sort(q.t.v.begin(), q.t.v.end(), [](const Departure& x, const Departure& y) { return std::tie(x.at, x.run, x.days) < std::tie(y.at, y.run, y.days); });
+            if (r.crossing) { // (a corner crossed: not each of the hundreds of buses of the day)
+                std::array<int, 7> had;
+                had.fill(-100000);
+                for (auto& x : q.t.v)
+                    for (int d = 0; d < 7; ++d)
+                        if (x.days >> d & 1) (x.at - had[static_cast<std::size_t>(d)] < 600 ? x.days &= ~(1 << d) : had[static_cast<std::size_t>(d)] = x.at);
+                std::erase_if(q.t.v, [](const Departure& x) { return !x.days; });
+            }
+            // how long it takes changes along the day: a profile for each, some ten of them
+            int lo = INT_MAX, hi = 0;
+            for (const auto& x : q.t.v) lo = (std::min)(lo, x.run), hi = (std::max)(hi, x.run);
+            const int step = (std::max)(60, (hi - lo) / 10 / 60 * 60);
+            tp.profiles.clear();
+            for (auto& x : q.t.v) {
+                const int m = (std::max)(1, (x.run + step / 2) / step * step / 60);
+                if (std::find(q.minutes.begin(), q.minutes.end(), m) == q.minutes.end()) {
+                    q.minutes.push_back(m);
+                    tt::TripProfile p;
+                    p.name = q.minutes.size() == 1 ? "standard" : std::to_string(m) + "min";
+                    p.minutes = static_cast<float>(m);
+                    tp.profiles.push_back(p);
+                }
+                x.run = m * 60;
+            }
+            real.emplace(static_cast<int>(d.trips.size()), std::move(q));
+        }
         line_nearby[line] = r.nearby;
+        line_depot[line] = depot_of(r.v.ref);
         d.tracks.push_back(std::move(tr));
         d.trips.push_back(std::move(tp));
     }
     std::set<std::int32_t> listed;
     for (const auto& s : stops) {
+        if (s.start_only) continue;
         tt::BusstopListEntry b;
         b.name = to_ansi(s.name);
         b.tile_index = tile_index_of(s.id) >= 0 ? tile_index_of(s.id) : tile_order[s.tile];
@@ -2073,10 +2209,44 @@ void Gen::write_timetable() {
         l.user_allowed = true;
         l.priority = 1;
         const int hw = (std::max)(3, line_nearby[line] ? (std::max)(20, opt.headway_min) : opt.headway_min);
+        std::vector<int> timed, rest;
+        for (const int t : trips) (real.count(t) ? timed : rest).push_back(t);
+        int num = 1;
+        if (!timed.empty()) {
+            std::vector<const LineTimes*> of;
+            for (const int t : timed) of.push_back(&real.at(t).t);
+            const auto near_ = [&](int a, int b) { return len(real.at(timed[static_cast<std::size_t>(a)]).b - real.at(timed[static_cast<std::size_t>(b)]).a) < 500; };
+            const auto follows = [&](int a, int b) {
+                if (near_(a, b)) return true;
+                if (a != b) return false;
+                for (std::size_t c = 0; c < timed.size(); ++c)
+                    if (near_(a, static_cast<int>(c))) return false;
+                return true; // (nothing goes back from there on this map: the same way again)
+            };
+            for (const int days : day_kinds(of)) {
+                const int mask = (days & 0x7F) | (days & 0x40 ? 0x80 : 0) | 0x300; // (holidays as Sundays)
+                for (const auto& bus : plan_tours(of, std::countr_zero(static_cast<unsigned>(days)), follows, line_nearby[line] ? 86400 : 5400)) {
+                    tt::Tour t;
+                    t.number = std::to_string(num++);
+                    t.depot_name = line_depot[line];
+                    t.day_mask = mask;
+                    for (const auto& leg : bus) {
+                        const auto& q = real.at(timed[static_cast<std::size_t>(leg.trip)]);
+                        const auto& x = q.t.v[static_cast<std::size_t>(leg.departure)];
+                        const auto prof = std::find(q.minutes.begin(), q.minutes.end(), x.run / 60) - q.minutes.begin();
+                        t.trips.push_back({d.trips[static_cast<std::size_t>(timed[static_cast<std::size_t>(leg.trip)])].name, static_cast<std::int32_t>(prof), static_cast<float>(x.at / 60)});
+                    }
+                    l.tours.push_back(std::move(t));
+                }
+            }
+            if (rest.empty()) {
+                d.lines.push_back(std::move(l));
+                continue;
+            }
+        }
         const auto& mm = minutes[line];
         const double from = opt.first_hour * 60.0, to = opt.last_hour * 60.0;
-        int num = 1;
-        const bool pair = trips.size() >= 2 && !line_nearby[line]; // (another line's stretches do not follow one on another)
+        const bool pair = timed.empty() && trips.size() >= 2 && !line_nearby[line]; // (another line's stretches do not follow one on another)
         if (pair) {
             // there and back again, 5 minutes at each end
             const double lap = mm[0] + mm[1] + 10.0;
@@ -2085,7 +2255,7 @@ void Gen::write_timetable() {
             for (int b = 0; b < buses; ++b) {
                 tt::Tour t;
                 t.number = std::to_string(num++);
-                t.depot_name = "Busses";
+                t.depot_name = line_depot[line];
                 for (double at = from + b * hw; at < to; at += real) {
                     t.trips.push_back({d.trips[static_cast<std::size_t>(trips[0])].name, 0, static_cast<float>(std::floor(at))});
                     t.trips.push_back({d.trips[static_cast<std::size_t>(trips[1])].name, 0, static_cast<float>(std::floor(at + mm[0] + 5.0))});
@@ -2094,12 +2264,13 @@ void Gen::write_timetable() {
             }
         }
         for (std::size_t i = pair ? 2 : 0; i < trips.size(); ++i) {
+            if (real.count(trips[i])) continue;
             const double off = line_nearby[line] ? static_cast<double>(hash_of(static_cast<std::int64_t>(trips[i])) % static_cast<unsigned>(hw)) : 0.0; // (not all at once)
             const int buses = (std::max)(1, static_cast<int>(std::ceil((mm[i] + 8.0) / hw)));
             for (int b = 0; b < buses; ++b) {
                 tt::Tour t;
                 t.number = std::to_string(num++);
-                t.depot_name = "Busses";
+                t.depot_name = line_depot[line];
                 for (double at = from + off + b * hw; at < to; at += buses * static_cast<double>(hw))
                     t.trips.push_back({d.trips[static_cast<std::size_t>(trips[i])].name, 0, static_cast<float>(at)});
                 l.tours.push_back(std::move(t));
@@ -2107,22 +2278,34 @@ void Gen::write_timetable() {
         }
         d.lines.push_back(std::move(l));
     }
+    // which hours they are: a line of the notes for each way chosen
+    for (const auto& r : routes) {
+        if (r.nearby || r.v.gtfs_shape.empty() || is_place(r.v)) continue;
+        const auto t = times.find(path_utf8(r.v.gtfs_zip.empty() ? opt.gtfs_zip : r.v.gtfs_zip) + "|" + r.v.gtfs_shape);
+        if (t == times.end() || t->second.v.empty()) continue;
+        int n[7]{};
+        for (const auto& x : t->second.v)
+            for (int k = 0; k < 7; ++k) n[k] += x.days >> k & 1;
+        char b[240];
+        std::snprintf(b, sizeof(b), tr_lit("%s: %d salidas reales un día hábil, %d el sábado, %d el domingo"), r.v.name.c_str(), n[1], n[5], n[6]);
+        std::string s = b;
+        if (t->second.to.size() >= 6) s += " (" + t->second.from.substr(4, 2) + "/" + t->second.from.substr(0, 4) + ")";
+        job.note(s);
+    }
     if (!tt::save_ttdata(d)) job.note(tr_lit("No se pudieron escribir los horarios (TTData)"));
-    if (broken) {
+    if (!broken.empty()) {
         char b[200];
-        std::snprintf(b, sizeof(b), tr_lit("En %d cruces la línea no encontró por dónde seguir: el viaje usa el tramo más largo."), broken);
+        std::snprintf(b, sizeof(b), tr_lit("En %d cruces la línea no encontró por dónde seguir: el viaje usa el tramo más largo."), static_cast<int>(broken.size()));
         job.note(b);
     }
     const int nl = static_cast<int>(d.lines.size());
     job.edit([&](Snapshot& s) { s.lines = nl; });
     log::info("routegen timetable: tracks " + std::to_string(d.tracks.size()) + " trips " + std::to_string(d.trips.size()) + " lines " +
-              std::to_string(nl) + " broken " + std::to_string(broken));
+              std::to_string(nl) + " broken " + std::to_string(broken.size()));
 }
 
 void Gen::write_ai() {
     std::ofstream f(map_dir / "ailists.cfg", std::ios::binary | std::ios::trunc);
-    std::string bus = opt.bus;
-    std::replace(bus.begin(), bus.end(), '/', '\\');
     std::error_code ec;
     f << "[aigroup_2]\r\nNormalCars\r\n\r\n";
     static const std::pair<const char*, int> kCars[] = {{"vehicles\\VW_Golf_2\\AI_VW_Golf_2.bus", 70}, {"vehicles\\MB_W123_230E\\AI_mb_w123_230e.bus", 50},
@@ -2132,9 +2315,14 @@ void Gen::write_ai() {
                                                         {"vehicles\\MB_T1\\ai_mb_t1_kasten.ovh", 10}};
     for (const auto& [p, n] : kCars)
         if (fs::exists(opt.omsi_root / p, ec)) f << p << "\t" << n << "\r\n";
-    f << "[end]\r\n\r\n\r\n[aigroup_depot]\r\nBusses\r\nGrundorf\r\n\r\n\r\n[aigroup_depot_typgroup_2]\r\n" << bus << "\r\n";
-    for (int i = 0; i < 24; ++i) f << 2530 + i << "\tGRN-V " << 30 + i << "\r\n";
     f << "[end]\r\n\r\n";
+    // one depot per kind of bus; every tour of the timetable names its line's
+    int fleet = 0;
+    for (const auto& d : depots()) {
+        f << "\r\n[aigroup_depot]\r\n" << d.name << "\r\nGrundorf\r\n\r\n\r\n[aigroup_depot_typgroup_2]\r\n" << to_ansi(d.bus) << "\r\n";
+        for (int i = 0; i < 24; ++i, ++fleet) f << 2530 + fleet << "\tGRN-V " << 30 + fleet << "\r\n";
+        f << "[end]\r\n\r\n";
+    }
     std::ofstream g(map_dir / "unsched_vehgroups.txt", std::ios::binary | std::ios::trunc);
     g << "\tUnscheduled Vehicle Group (UVG)\r\n\r\n[group]\r\nNormalCars\r\n1\r\n\r\n";
     // How much traffic by the hour. A city's network has many times the lanes of Grundorf's: its curve (1.5 at the
@@ -2321,7 +2509,7 @@ bool Gen::run() {
             const auto side = static_cast<float>(fr.tile_span() * fr.scale(k.second));
             if (!fs::exists(kept, ec))
                 for (int n = 0; n < 2; ++n)
-                    if (map::download_tile_aerial_satellite(opt.satellite, b, side, opt.aerial_px, kept).ok) break;
+                    if (map::download_tile_aerial_satellite(opt.satellite, b, side, opt.aerial_px, kept, photo_key).ok) break;
             if (fs::exists(kept, ec)) {
                 auto& im = aerial.find(k)->second;
                 im = half_image(load_image(kept)); // (whole again, a tile at a time, for its crossings)
@@ -2339,6 +2527,8 @@ bool Gen::run() {
     if (!streets_ok) return fail(err.empty() ? tr_lit("OpenStreetMap no respondió; probá de nuevo en un rato") : err);
     if (!gtfs_shapes.empty() && !match_gtfs()) return fail(tr_lit("El recorrido no coincide con las calles del mapa"));
     log::info("routegen: data " + std::to_string(secs()) + " s");
+    apply_edits(osm, opt.edits, left_hand); // (once: from here on the streets are as the preview showed them)
+    find_under();
 
     // the map itself, every tile already in it (the editor and OMSI can open it from the first one on)
     job.set(tr_lit("Creando el mapa"));
@@ -2381,7 +2571,7 @@ bool Gen::run() {
                 const auto [it, fresh] = wide.try_emplace({e.osm.front(), e.osm.back()}, 0.0);
                 if (fresh) it->second = measure(e);
                 return it->second;
-            }, apart, [&](V2d p) { return tile_near(p, nullptr, 20); });
+            }, apart, [&](V2d p) { return tile_near(p, nullptr, 20); }, &opt.edits);
             level_net();
         };
     }
@@ -2397,7 +2587,7 @@ bool Gen::run() {
         std::sort(rails.begin(), rails.end(), [](const auto& a, const auto& b) { return std::tie(a[0].x, a[0].y) < std::tie(b[0].x, b[0].y); });
     }
     level_net = [&] {
-        solve_levels(net, [&](V2d p) { return height(p); }, rails);
+        solve_levels(net, [&](V2d p) { return height(p); }, to_pass_over(rails));
         lay_pieces(net, [&](V2d p) { return height(p); });
         trim_to_map();
     };
@@ -2465,6 +2655,9 @@ bool Gen::run() {
     list_needs();
     made.resize(net.clusters.size());
     place_stops();
+    if (!cross_only) lay_bikes(), (void)write_bike_road();
+    std::future<void> picture; // the map chooser's: there before the map can be opened
+    if (!cross_only) picture = std::async(std::launch::async, [this] { write_picture(); });
     log::info("routegen: network " + std::to_string(net.edges.size()) + " edges, " + std::to_string(net.clusters.size()) + " crossings, " +
               std::to_string(secs()) + " s");
     // the neighbours' heights are needed for what lies over an edge
@@ -2499,6 +2692,7 @@ bool Gen::run() {
         job.edit([&](Snapshot& s) { s.done = true; });
         return true;
     }
+    if (picture.valid()) picture.get();
     std::vector<map::EntryPoint> eps;
     std::mutex map_mu; // global.cfg, the entry points
     std::atomic<int> tiles_done{0};
@@ -2524,6 +2718,7 @@ bool Gen::run() {
         if (mine != sp_of.end())
             for (const auto& [e, i] : mine->second)
             t.splines.push_back(inst(net.edges[static_cast<std::size_t>(e)], static_cast<std::size_t>(i), o, fr.scale(k.second)));
+        put_bikes(t);
         auto t1 = std::chrono::steady_clock::now();
         auto lap = [&](std::atomic<long long>& to) {
             const auto now = std::chrono::steady_clock::now();

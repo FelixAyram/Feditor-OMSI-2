@@ -2,6 +2,9 @@
 //   route_map_gen_test search "<city>" "<line>"
 //   route_map_gen_test gtfs <zip> "<line>"
 //   route_map_gen_test gen <omsi root> <map folder> <max tiles> <nearby 0/1> <relation id>...
+//     (GEN_EDITS=<file>: the changes of a preview, "ed ..." lines)
+//   route_map_gen_test preview <radius> <only route 0/1> <relation id>...   (what the preview window shows; generates nothing)
+//     (GEN_GTFS=<zip>: "<line>#<n>" instead of ids, as in "gen"; PREVIEW_CACHE=<folder>)
 //   route_map_gen_test extend <omsi root> <map folder> <gx> <gy> [<gx> <gy>...]   (add tiles to a map made by "gen")
 #include "omsi/route_map_gen.hpp"
 
@@ -10,9 +13,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <map>
+#include <sstream>
 #include <thread>
 
 #include "routegen/extend.hpp"
+#include "routegen/route_preview.hpp"
 
 using namespace omsi::routegen;
 
@@ -31,10 +38,183 @@ static int wait_and_report(Job& j) {
     return s.done ? 0 : 2;
 }
 
+static std::vector<LineVariant> chosen_lines(int argc, char** argv, int from, const std::filesystem::path& gtfs) {
+    std::vector<LineVariant> v;
+    for (int i = from; i < argc; ++i) {
+        std::string err;
+        if (argv[i][0] == '@') { // "@<lat>,<lon>,<metres>": a place, no line
+            LineVariant p;
+            if (std::sscanf(argv[i] + 1, "%lf,%lf,%lf", &p.lat, &p.lon, &p.around) == 3) p.name = "Lugar", v.push_back(p);
+            continue;
+        }
+        if (!gtfs.empty()) { // "<line>#<n>": the n-th way of it (see "gtfs")
+            const std::string a = argv[i];
+            const auto p = a.find('#');
+            const auto all = search_gtfs(gtfs, a.substr(0, p), err);
+            if (p == std::string::npos) continue;
+            if (const auto k = static_cast<std::size_t>(std::atoi(a.substr(p + 1).c_str())); k < all.size()) v.push_back(all[k]);
+            continue;
+        }
+        for (auto& l : search_lines(argv[i], "", err)) v.push_back(l);
+        if (!err.empty()) std::printf("%s\n", err.c_str());
+    }
+    return v;
+}
+
+// As the window searches: every agency's file of the city (kept in the folder SEARCH_ALL) and OpenStreetMap.
+static std::vector<LineVariant> everywhere(const char* city, const char* line, std::string& err) {
+    const std::filesystem::path dir = std::getenv("SEARCH_ALL");
+    keep_answers_in(dir / "busquedas");
+    const auto c = find_cities(city, err);
+    if (c.empty()) return {};
+    const auto s = std::make_shared<Sweep>();
+    search_everywhere(c[0], line, dir, s);
+    std::printf("%s: %d of %d sources\n", c[0].name.c_str(), s->done, s->total);
+    err = s->error;
+    return s->lines;
+}
+
+static int preview_test(int argc, char** argv) {
+    using clk = std::chrono::steady_clock;
+    const auto t0 = clk::now();
+    const auto secs = [&] { return std::chrono::duration<double>(clk::now() - t0).count(); };
+    Options o;
+    const char* cache = std::getenv("PREVIEW_CACHE");
+    o.cache_dir = cache ? std::filesystem::path(cache) : std::filesystem::temp_directory_path() / "feditor_preview";
+    o.only_route = std::atoi(argv[3]) != 0;
+    if (const char* v = std::getenv("PREVIEW_TILES")) o.max_tiles = std::atoi(v);
+    if (const char* v = std::getenv("GEN_GTFS")) o.gtfs_zip = v;
+    o.lines = chosen_lines(argc, argv, 4, o.gtfs_zip);
+    if (o.lines.empty()) return 1;
+    if (is_place(o.lines[0])) o.only_route = false, o.corridor_m = static_cast<float>(o.lines[0].around);
+    auto& j = preview_job();
+    const int radius = std::atoi(argv[2]);
+    j.open(o, radius, {});
+    std::string last;
+    std::shared_ptr<const Preview> had;
+    const auto wait = [&](std::uint64_t no) {
+        for (;;) {
+            const auto p = j.get();
+            if (const auto s = j.stage(); s != last && !s.empty()) std::printf("%6.1f s  %s\n", secs(), (last = s).c_str());
+            if (p && p != had) std::printf("%6.1f s  shown: %zu streets, %zu of %zu tiles loaded\n", secs(), p->streets.size(), p->loaded.size(), p->tiles.size());
+            had = p;
+            std::fflush(stdout);
+            if (!j.busy() && (!p || p->edits_no >= no)) return p;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    };
+    const auto on_segs = [](const Preview& p) {
+        std::map<EditSeg, int> m;
+        for (const auto& st : p.streets)
+            for (std::size_t i = 0; i < st.on.size(); ++i)
+                if (st.on[i]) m[edit_seg(st.nodes[i], st.nodes[i + 1])] = st.on[i];
+        return m;
+    };
+    const auto tell = [&](const Preview& p) {
+        int cycle = 0, paths = 0, line = 0;
+        for (const auto& st : p.streets) cycle += st.cycle > 0, paths += st.path;
+        const auto m = on_segs(p);
+        for (const auto& [k, v] : m) line += v == 2;
+        std::printf("streets %zu | generated segments %zu (%d of the lines) %.1f km | crossings %d | tiles %zu (route %zu, loaded %zu) | bike lanes %d, bike paths %d | left-hand %d\n",
+                    p.streets.size(), m.size(), line, p.street_km, p.crossings, p.tiles.size(), p.route_tiles.size(), p.loaded.size(), cycle, paths, p.left_hand);
+    };
+    const auto p = wait(0);
+    if (const auto e = j.error(); !e.empty()) std::printf("error: %s\n", e.c_str());
+    if (!p) return 2;
+    std::printf("ready after %.1f s\n", secs());
+    for (const auto& l : p->lines) std::printf("line %s | %s | %.1f km | %zu points | %zu stops | %s\n", l.v.ref.c_str(), l.v.name.c_str(), l.km, l.pts.size(), l.stops.size(), l.error.c_str());
+    tell(*p);
+    std::printf("other lines (%zu):", p->nearby.size());
+    for (const auto& n : p->nearby) std::printf(" %s (%.0f m)", n.ref.c_str(), n.metres);
+    std::printf("\n");
+
+    // a street more, another with other lanes
+    RouteEdits e;
+    for (const char* kind : {"motorway", "busway", "primary", "residential"}) {
+        for (std::size_t i = 0; i < p->streets.size() && e.add.empty(); ++i) {
+            const auto& st = p->streets[i];
+            if (st.highway != kind || st.tunnel) continue;
+            const auto v = whole_street(*p, i);
+            const auto edge = to_tile_edge(*p, i, 0);
+            const auto have = on_segs(*p);
+            int fresh = 0;
+            for (const auto& s : v) fresh += !have.count(s);
+            if (!fresh) continue;
+            e.add.insert(v.begin(), v.end());
+            std::printf("add: %s \"%s\" (way %lld): %zu segments, %d of them new; to its tile's edge %zu\n", kind, st.name.c_str(), static_cast<long long>(st.way), v.size(), fresh, edge.size());
+        }
+        if (!e.add.empty()) break;
+    }
+    std::int64_t way = 0;
+    for (const auto& st : p->streets)
+        if (st.on[0] == 2 && st.cls.rank < 3 && !st.path) {
+            way = st.way;
+            e.lanes[way] = {3, 2, 3};
+            std::printf("lanes: \"%s\" (way %lld) %d + %d -> 3 + 2, bike lanes on both sides\n", st.name.c_str(), static_cast<long long>(way), st.cls.fwd, st.cls.back);
+            break;
+        }
+    for (int k = 0; k < 4; ++k) std::printf("all of kind %d: %zu segments\n", k, all_of_kind(*p, k).size());
+    if (!p->route_tiles.empty()) std::printf("streets of the first tile: %zu segments\n", streets_of_tile(*p, *p->route_tiles.begin()).size());
+    if (const char* v = std::getenv("PREVIEW_OUT")) { // Metrobus, motorways and bike paths too, for "gen" with GEN_EDITS
+        for (int k = 0; k < 3; ++k)
+            for (const auto& s : all_of_kind(*p, k)) e.add.insert(s);
+        std::ofstream g(v);
+        write_edits(g, e);
+        std::printf("%zu segments added, written\n", e.add.size());
+    }
+    std::stringstream f;
+    write_edits(f, e);
+    RouteEdits back;
+    read_edits(f, back);
+    std::printf("edits written and read again: %s\n", back == e ? "the same" : "NOT THE SAME");
+    const auto t1 = clk::now();
+    const auto q = wait(j.set_edits(e));
+    if (!q) return 2;
+    std::printf("with the edits after %.0f ms\n", std::chrono::duration<double, std::milli>(clk::now() - t1).count());
+    tell(*q);
+    const auto a = on_segs(*p), b = on_segs(*q);
+    int more = 0, less = 0;
+    for (const auto& [k, v] : b) more += !a.count(k);
+    for (const auto& [k, v] : a) less += !b.count(k);
+    std::printf("segments: %d more, %d less\n", more, less);
+    for (const auto& st : q->streets)
+        if (st.way == way) {
+            std::printf("way %lld: %d + %d lanes, bike %d, %.1f m of road\n", static_cast<long long>(way), st.cls.fwd, st.cls.back, st.cycle, 2 * st.cls.road_half());
+            break;
+        }
+    return back == e ? 0 : 3;
+}
+
 int main(int argc, char** argv) {
+    if (argc >= 4 && !std::strcmp(argv[1], "times")) { // <zip> <line>: the departures of each of its ways
+        std::string err;
+        const auto v = search_gtfs(argv[2], argv[3], err);
+        std::vector<std::string> t;
+        for (const auto& l : v) t.push_back(l.gtfs_shape);
+        const auto m = gtfs_times(argv[2], t);
+        for (const auto& l : v) {
+            const auto i = m.find(l.gtfs_shape);
+            std::printf("%s | %s -> %s\n", l.name.c_str(), l.from.c_str(), l.to.c_str());
+            if (i == m.end()) continue;
+            std::printf("  %s..%s\n", i->second.from.c_str(), i->second.to.c_str());
+            for (const int k : day_kinds({&i->second})) {
+                std::string s;
+                int n = 0;
+                for (const auto& d : i->second.v)
+                    if (d.days & k) {
+                        char b[24];
+                        std::snprintf(b, sizeof(b), " %02d:%02d+%d", d.at / 3600, d.at / 60 % 60, d.run / 60);
+                        if (++n <= 400) s += b;
+                    }
+                std::printf("  days %02x: %d departures:%s\n", k, n, s.c_str());
+            }
+        }
+        return 0;
+    }
+    if (argc >= 5 && !std::strcmp(argv[1], "preview")) return preview_test(argc, argv);
     if (argc >= 4 && (!std::strcmp(argv[1], "search") || !std::strcmp(argv[1], "gtfs"))) {
         std::string err;
-        const auto v = !std::strcmp(argv[1], "gtfs") ? search_gtfs(argv[2], argv[3], err) : search_lines(argv[2], argv[3], err);
+        const auto v = !std::strcmp(argv[1], "gtfs") ? search_gtfs(argv[2], argv[3], err) : std::getenv("SEARCH_ALL") ? everywhere(argv[2], argv[3], err) : search_lines(argv[2], argv[3], err);
         int k = 0;
         for (const auto& l : v) std::printf("#%d %lld | %s | %s | %s -> %s | %s | %s\n", k++, static_cast<long long>(l.osm_id), l.ref.c_str(), l.name.c_str(), l.from.c_str(), l.to.c_str(), l.op.c_str(), l.gtfs_shape.c_str());
         std::printf("%zu lines %s\n", v.size(), err.c_str());
@@ -73,19 +253,12 @@ int main(int argc, char** argv) {
     o.max_tiles = std::atoi(argv[4]);
     o.nearby_lines = std::atoi(argv[5]) != 0;
     if (const char* v = std::getenv("GEN_GTFS")) o.gtfs_zip = v;
-    for (int i = 6; i < argc; ++i) {
-        std::string err;
-        if (!o.gtfs_zip.empty()) { // "<line>#<n>": the n-th way of it (see "gtfs")
-            const std::string a = argv[i];
-            const auto p = a.find('#');
-            const auto all = search_gtfs(o.gtfs_zip, a.substr(0, p), err);
-            const auto k = static_cast<std::size_t>(std::atoi(a.substr(p + 1).c_str()));
-            if (p != std::string::npos && k < all.size()) o.lines.push_back(all[k]);
-            continue;
-        }
-        for (auto& l : search_lines(argv[i], "", err)) o.lines.push_back(l);
-        if (!err.empty()) std::printf("%s\n", err.c_str());
+    if (const char* v = std::getenv("GEN_EDITS")) {
+        std::ifstream f(v, std::ios::binary);
+        read_edits(f, o.edits);
     }
+    o.lines = chosen_lines(argc, argv, 6, o.gtfs_zip);
+    if (!o.lines.empty() && is_place(o.lines[0])) o.only_route = false, o.corridor_m = static_cast<float>(o.lines[0].around);
     Job& j = global_job();
     j.start(o);
     return wait_and_report(j);

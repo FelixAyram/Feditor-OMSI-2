@@ -28,6 +28,10 @@ struct Image {
 };
 [[nodiscard]] Image load_image(const std::filesystem::path& p);
 [[nodiscard]] Image half_image(Image im, int most = 1024); // half as wide and high, until no wider than that
+bool save_jpeg(const std::filesystem::path& p, const Image& im);
+// Text on an image, in Segoe UI: from x (its width comes back), centred up and down on y, cut with "..." at x1.
+// With no colour (null) it is only measured.
+int draw_text(Image& im, const std::string& utf8, int x, int y, int x1, int px, bool bold, const Rgb* col);
 
 struct Palette {
     Rgb asphalt{92, 92, 94};

@@ -3,14 +3,18 @@
 
 #include "gfx/dx12/dx12_texture.hpp"
 #include "omsi/logger.hpp"
+#include "omsi/path_utf8.hpp"
 #include "omsi/spline_types.hpp"
 #include "omsi/crossing_height_deform.hpp"
 #include "ui/i18n.hpp"
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <fstream>
+#include <locale>
+#include <sstream>
 #include <memory>
 #include <cstdio>
 #include <cstdlib>
@@ -19,6 +23,7 @@
 #include <mutex>
 #include <set>
 #include <tuple>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -1023,8 +1028,24 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
 // (walkers wait in the gap, the island either side), the zebra reaching the kerbs round the corners.
 static JunctionResult build_on_ground(const std::vector<map::SplineInst>& splines, const std::filesystem::path& omsi_root,
                                       const JunctionParams& prm);
+static JunctionResult build_junction_any(const std::vector<map::SplineInst>& splines, const std::filesystem::path& omsi_root,
+                                         const JunctionParams& prm);
+
 JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const std::filesystem::path& omsi_root,
                               const JunctionParams& prm) {
+    JunctionResult r = build_junction_any(splines, omsi_root, prm);
+    if (!r.error.empty() || prm.links_only) return r;
+    auto n = std::make_shared<JunctionNote>();
+    n->prm = prm;
+    n->prm.green_at = {}; // (it may look at what is gone by then)
+    n->streets = splines;
+    for (const auto& a : r.arms) n->arm_ang.push_back(std::atan2(a.dir_y, a.dir_x));
+    r.src = std::move(n);
+    return r;
+}
+
+static JunctionResult build_junction_any(const std::vector<map::SplineInst>& splines, const std::filesystem::path& omsi_root,
+                                         const JunctionParams& prm) {
     if (prm.kind == 0 && !prm.ways.empty()) return build_on_ground(splines, omsi_root, prm);
     if (prm.kind == 1 && prm.ring_at && !prm.dome && !prm.ways.empty()) {
         // a real roundabout: its own ground, with room where a way in or out still runs over a kerb (not over its island)
@@ -7047,6 +7068,11 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
 void plan_junction_signals(JunctionResult& r, const JunctionSignalParams& sp) {
     namespace i18n = omsi::ui::i18n;
     r.signals = {};
+    if (r.src) { // (planned again by the panel: the note says so too)
+        auto n = std::make_shared<JunctionNote>(*r.src);
+        n->prm.signals = sp;
+        r.src = std::move(n);
+    }
     for (auto& p : r.paths) p.tl = -1;
     const int n = static_cast<int>(r.arms.size());
     if (!sp.enabled || n < 2 || r.ring_radius_used > 0.f) return;
@@ -7557,6 +7583,432 @@ void plan_junction_signals(JunctionResult& r, const JunctionSignalParams& sp) {
     }
 }
 
+// ---- the note at the end of a crossing's .sco: the options and streets it was made from ----
+// One "#fed <what> <values>" per line, numbers as the classic locale writes them; a line or a field an older or newer
+// version does not know is skipped. Positions are relative to the object (its middle, not turned).
+namespace {
+
+template <class P, class F>
+void note_scalars(P& p, F&& f) {
+    f("kind", p.kind);
+    f("pedestrians", p.pedestrians);
+    f("sidewalks", p.sidewalks);
+    f("crossings", p.crossings);
+    f("corner_radius", p.corner_radius);
+    f("ring_radius", p.ring_radius);
+    f("ring_width", p.ring_width);
+    f("flare", p.flare);
+    f("ring_lanes", p.ring_lanes);
+    f("texture_arm", p.texture_arm);
+    f("texture_scale", p.texture_scale);
+    f("variant", p.variant);
+    f("ring_dx", p.ring_dx);
+    f("ring_dy", p.ring_dy);
+    f("ring_at", p.ring_at);
+    f("dome", p.dome);
+    f("stop_lines", p.stop_lines);
+    f("refuges", p.refuges);
+    f("island_style", p.island_style);
+    f("z_offset", p.z_offset);
+    f("turn_islands", p.turn_islands);
+    f("slip_lanes", p.slip_lanes);
+    f("raised_crossings", p.raised_crossings);
+    f("lane_arrows", p.lane_arrows);
+    f("yellow_box", p.yellow_box);
+    f("yellow_kerbs", p.yellow_kerbs);
+    f("median_ext", p.median_ext);
+    f("lane_lines", p.lane_lines);
+    f("centre_yellow", p.centre_yellow);
+    f("give_way_marks", p.give_way_marks);
+    f("island_frames", p.island_frames);
+    f("grass", p.grass);
+    f("edge_lines", p.edge_lines);
+    f("edge_yellow", p.edge_yellow);
+    f("corner_zigzag", p.corner_zigzag);
+    f("bike_red", p.bike_red);
+    f("turn_guides", p.turn_guides);
+    f("guides_yellow", p.guides_yellow);
+    f("trees", p.trees);
+    f("lamps", p.lamps);
+    f("splitters", p.splitters);
+    f("bus_no_across", p.bus_no_across);
+    f("bus_paint", p.bus_paint);
+    f("zebra_islands", p.zebra_islands);
+    f("ways_first", p.ways_first);
+    auto& s = p.signals;
+    f("sig.enabled", s.enabled);
+    f("sig.far_side", s.far_side);
+    f("sig.clear_poles", s.clear_poles);
+    f("sig.poles", s.poles);
+    f("sig.pair_opposite", s.pair_opposite);
+    f("sig.by_axis", s.by_axis);
+    f("sig.turn_arrows", s.turn_arrows);
+    f("sig.ped", s.ped);
+    f("sig.cycle_max", s.cycle_max);
+    f("sig.yellow", s.yellow);
+    f("sig.red_yellow", s.red_yellow);
+    f("sig.all_red", s.all_red);
+    f("sig.min_green", s.min_green);
+    f("sig.min_turn", s.min_turn);
+    f("sig.ped_speed", s.ped_speed);
+}
+
+template <class P, class F>
+void note_textures(P& p, F&& f) {
+    f("road", p.tex_road);
+    f("side", p.tex_side);
+    f("kerb", p.tex_kerb);
+    f("island", p.tex_island);
+}
+
+// a file under the OMSI folder by its way from there (the map may be on another PC)
+std::string note_path(const std::filesystem::path& p, const std::filesystem::path& root) {
+    if (!root.empty()) {
+        const auto rel = p.lexically_normal().lexically_relative(root.lexically_normal());
+        if (!rel.empty() && *rel.begin() != "..") return omsi::path_utf8(rel);
+    }
+    return omsi::path_utf8(p);
+}
+std::filesystem::path note_file(const std::string& s, const std::filesystem::path& root) {
+    const std::filesystem::path p(std::u8string(s.begin(), s.end()));
+    return p.empty() || p.is_absolute() || root.empty() ? p : root / p;
+}
+
+std::string junction_note_text(const JunctionResult& r, const std::filesystem::path& root) {
+    std::ostringstream o;
+    o.imbue(std::locale::classic());
+    o.precision(7);
+    const auto num = [](float v) { return std::isfinite(v) ? v : 0.f; };
+    const auto& p = r.src->prm;
+    o << "\n#fed v " << r.src->version << "\n";
+    note_scalars(p, [&](const char* name, const auto& v) {
+        o << "#fed p " << name << ' ';
+        if constexpr (std::is_same_v<std::decay_t<decltype(v)>, float>) o << num(v);
+        else o << static_cast<int>(v);
+        o << '\n';
+    });
+    if (p.ring_at) o << "#fed ring " << num(p.ring_x - r.cx) << ' ' << num(p.ring_y - r.cy) << '\n';
+    note_textures(p, [&](const char* name, const std::filesystem::path& f) {
+        if (!f.empty()) o << "#fed tex " << name << ' ' << note_path(f, root) << '\n';
+    });
+    if (!r.src->arm_ang.empty()) {
+        o << "#fed arms";
+        for (const float a : r.src->arm_ang) o << ' ' << num(a);
+        o << '\n';
+    }
+    if (!p.corner_radii.empty()) {
+        o << "#fed corners";
+        for (const float c : p.corner_radii) o << ' ' << num(c);
+        o << '\n';
+    }
+    if (!p.main_roads.empty()) {
+        o << "#fed main";
+        for (const auto id : p.main_roads) o << ' ' << id;
+        o << '\n';
+    }
+    for (const auto& u : p.lane_rules) {
+        o << "#fed rule " << u.spline_id;
+        for (const auto m : u.moves) o << ' ' << static_cast<int>(m);
+        o << '\n';
+    }
+    for (const auto& l : p.lane_opts)
+        o << "#fed lane " << l.spline_id << ' ' << l.sli_path << ' ' << num(l.width) << ' ' << l.group << ' ' << l.mode << ' ' << num(l.speed_kmh) << ' '
+          << l.flow << ' ' << (l.bike ? 1 : 0) << ' ' << (l.bus ? 1 : 0) << '\n';
+    for (const auto& a : p.arm_opts)
+        o << "#fed arm " << a.spline_id << ' ' << a.kind << ' ' << a.median << ' ' << num(a.med_l) << ' ' << num(a.med_r) << ' ' << num(a.road_l) << ' '
+          << num(a.road_r) << ' ' << num(a.side_l) << ' ' << num(a.side_r) << ' ' << num(a.zebra_dep) << ' ' << a.pocket << '\n';
+    for (const auto& k : p.link_picks) {
+        o << "#fed link " << k.from_spline << ' ' << k.from_sli << ' ' << k.to_spline;
+        for (const int s : k.to_sli) o << ' ' << s;
+        o << '\n';
+    }
+    for (const auto& q : p.pole_opts) {
+        const bool m = q.moved;
+        o << "#fed pole " << (m ? 1 : 0) << ' ' << num(m ? q.x - r.cx : 0.f) << ' ' << num(m ? q.y - r.cy : 0.f) << ' ' << num(m ? q.z - r.cz : 0.f) << ' '
+          << q.style << '\n';
+    }
+    if (!p.signals.shares.empty()) {
+        o << "#fed shares";
+        for (const float s : p.signals.shares) o << ' ' << num(s);
+        o << '\n';
+    }
+    if (!p.signals.no_arrow.empty()) {
+        o << "#fed noarrow";
+        for (const auto id : p.signals.no_arrow) o << ' ' << id;
+        o << '\n';
+    }
+    for (const auto& m : p.signals.manual) {
+        o << "#fed light " << m.spline_id << ' ' << m.kind;
+        for (const auto& [s, l] : m.greens) o << ' ' << num(s) << ' ' << num(l);
+        o << '\n';
+    }
+    const auto pts = [&](const std::vector<float>& x, const std::vector<float>& y) {
+        const std::size_t n = (std::min)(x.size(), y.size());
+        o << ' ' << n;
+        for (std::size_t i = 0; i < n; ++i) o << ' ' << num(x[i] - r.cx) << ' ' << num(y[i] - r.cy);
+    };
+    for (const auto& w : p.ways) {
+        o << "#fed way " << num(w.half) << ' ' << (w.oneway ? 1 : 0) << ' ' << (w.loose ? 1 : 0);
+        pts(w.x, w.y);
+        o << '\n';
+    }
+    for (const auto& t : p.routes) {
+        o << "#fed route " << t.from_spline << ' ' << t.to_spline;
+        pts(t.x, t.y);
+        for (std::size_t i = 0; i < t.half.size() && i < t.oneway.size(); ++i) o << ' ' << num(t.half[i]) << ' ' << (t.oneway[i] ? 1 : 0);
+        o << '\n';
+    }
+    for (const auto& s : r.src->streets)
+        o << "#fed street " << s.id << ' ' << num(s.position.x - r.cx) << ' ' << num(s.position.y - r.cy) << ' ' << num(s.position.z - r.cz) << ' '
+          << num(s.heading_deg) << ' ' << num(s.length) << ' ' << num(s.radius) << ' ' << num(s.start_grad) << ' ' << num(s.end_grad) << ' '
+          << (s.is_spline_h ? 1 : 0) << ' ' << (s.use_delta_height ? 1 : 0) << ' ' << num(s.delta_height) << ' ' << num(s.cant_start) << ' '
+          << num(s.cant_end) << ' ' << num(s.skew_start) << ' ' << num(s.skew_end) << ' ' << (s.mirror ? 1 : 0) << ' ' << note_path(s.sli_path, root)
+          << '\n';
+    return o.str();
+}
+
+} // namespace
+
+bool read_junction_note(const std::filesystem::path& sco, const std::filesystem::path& omsi_root, JunctionNote& out) {
+    out = {};
+    std::ifstream f(sco, std::ios::binary);
+    if (!f) return false;
+    bool any = false;
+    std::string line;
+    while (std::getline(f, line)) {
+        if (line.rfind("#fed ", 0) != 0) continue;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        std::istringstream s(line.substr(5));
+        s.imbue(std::locale::classic());
+        std::string k;
+        s >> k;
+        auto& p = out.prm;
+        const auto yes = [&]() {
+            int v = 0;
+            s >> v;
+            return v != 0;
+        };
+        const auto rest = [&]() {
+            std::string t;
+            std::getline(s >> std::ws, t);
+            return t;
+        };
+        const auto pts = [&](std::vector<float>& x, std::vector<float>& y) {
+            std::size_t n = 0;
+            s >> n;
+            for (std::size_t i = 0; i < n && s; ++i) {
+                float a = 0.f, b = 0.f;
+                if (s >> a >> b) x.push_back(a), y.push_back(b);
+            }
+        };
+        if (k == "v") {
+            any = static_cast<bool>(s >> out.version);
+        } else if (k == "p") {
+            std::string name;
+            s >> name;
+            note_scalars(p, [&](const char* n, auto& v) {
+                if (name != n) return;
+                std::decay_t<decltype(v)> t = v;
+                if constexpr (std::is_same_v<std::decay_t<decltype(v)>, bool>) {
+                    int b = 0;
+                    if (s >> b) t = b != 0;
+                } else {
+                    if (!(s >> t)) t = v;
+                }
+                v = t;
+            });
+        } else if (k == "ring") {
+            s >> p.ring_x >> p.ring_y;
+        } else if (k == "tex") {
+            std::string name;
+            s >> name;
+            const auto file = note_file(rest(), omsi_root);
+            note_textures(p, [&](const char* n, std::filesystem::path& t) {
+                if (name == n) t = file;
+            });
+        } else if (k == "arms") {
+            for (float v = 0.f; s >> v;) out.arm_ang.push_back(v);
+        } else if (k == "corners") {
+            for (float v = 0.f; s >> v;) p.corner_radii.push_back(v);
+        } else if (k == "main") {
+            for (std::int32_t v = 0; s >> v;) p.main_roads.push_back(v);
+        } else if (k == "rule") {
+            JunctionLaneRule u;
+            s >> u.spline_id;
+            for (int v = 0; s >> v;) u.moves.push_back(static_cast<std::uint8_t>(v));
+            p.lane_rules.push_back(std::move(u));
+        } else if (k == "lane") {
+            JunctionLaneOpt l;
+            s >> l.spline_id >> l.sli_path >> l.width >> l.group >> l.mode >> l.speed_kmh >> l.flow;
+            l.bike = yes();
+            l.bus = yes();
+            p.lane_opts.push_back(l);
+        } else if (k == "arm") {
+            JunctionArmOpt a;
+            s >> a.spline_id >> a.kind >> a.median >> a.med_l >> a.med_r >> a.road_l >> a.road_r >> a.side_l >> a.side_r >> a.zebra_dep >> a.pocket;
+            p.arm_opts.push_back(a);
+        } else if (k == "link") {
+            JunctionLinkPick l;
+            s >> l.from_spline >> l.from_sli >> l.to_spline;
+            for (int v = 0; s >> v;) l.to_sli.push_back(v);
+            p.link_picks.push_back(std::move(l));
+        } else if (k == "pole") {
+            JunctionParams::PoleOpt q;
+            q.moved = yes();
+            s >> q.x >> q.y >> q.z >> q.style;
+            p.pole_opts.push_back(q);
+        } else if (k == "shares") {
+            for (float v = 0.f; s >> v;) p.signals.shares.push_back(v);
+        } else if (k == "noarrow") {
+            for (std::int32_t v = 0; s >> v;) p.signals.no_arrow.push_back(v);
+        } else if (k == "light") {
+            JunctionSignalManual m;
+            s >> m.spline_id >> m.kind;
+            for (float a = 0.f, b = 0.f; s >> a >> b;) m.greens.push_back({a, b});
+            p.signals.manual.push_back(std::move(m));
+        } else if (k == "way") {
+            JunctionWay w;
+            s >> w.half;
+            w.oneway = yes();
+            w.loose = yes();
+            pts(w.x, w.y);
+            if (w.x.size() >= 2) p.ways.push_back(std::move(w));
+        } else if (k == "route") {
+            JunctionRoute t;
+            s >> t.from_spline >> t.to_spline;
+            pts(t.x, t.y);
+            for (float h = 0.f; s >> h;) {
+                t.half.push_back(h);
+                t.oneway.push_back(yes() ? 1 : 0);
+            }
+            if (t.x.size() >= 2 && t.half.size() + 1 == t.x.size()) p.routes.push_back(std::move(t));
+        } else if (k == "street") {
+            map::SplineInst a{};
+            float v[8]{};
+            s >> a.id;
+            for (float& x : v) s >> x;
+            a.position.x = v[0], a.position.y = v[1], a.position.z = v[2];
+            a.heading_deg = v[3], a.length = v[4], a.radius = v[5], a.start_grad = v[6], a.end_grad = v[7];
+            a.is_spline_h = yes();
+            a.use_delta_height = yes();
+            float d = 0.f, c0 = 0.f, c1 = 0.f, k0 = 0.f, k1 = 0.f;
+            s >> d >> c0 >> c1 >> k0 >> k1;
+            a.delta_height = d, a.cant_start = c0, a.cant_end = c1, a.skew_start = k0, a.skew_end = k1;
+            a.mirror = yes();
+            a.sli_path = note_file(rest(), omsi_root);
+            if (a.length > 0.f) out.streets.push_back(std::move(a));
+        }
+    }
+    return any && !out.streets.empty();
+}
+
+void place_junction_note(JunctionNote& n, float x, float y, float z, float heading_deg) {
+    const float h = heading_deg * (kPi / 180.f), ch = std::cos(h), sh = std::sin(h);
+    const auto turn = [&](float& px, float& py) {
+        const float a = px * ch + py * sh, b = py * ch - px * sh;
+        px = a, py = b;
+    };
+    const auto at = [&](float& px, float& py) {
+        turn(px, py);
+        px += x, py += y;
+    };
+    for (auto& s : n.streets) {
+        at(s.position.x, s.position.y);
+        s.position.z += z;
+        s.heading_deg += heading_deg;
+        while (s.heading_deg > 180.f) s.heading_deg -= 360.f;
+        while (s.heading_deg <= -180.f) s.heading_deg += 360.f;
+    }
+    auto& p = n.prm;
+    turn(p.ring_dx, p.ring_dy);
+    if (p.ring_at) at(p.ring_x, p.ring_y);
+    for (auto& q : p.pole_opts)
+        if (q.moved) {
+            at(q.x, q.y);
+            q.z += z;
+        }
+    for (auto& w : p.ways)
+        for (std::size_t i = 0; i < w.x.size(); ++i) at(w.x[i], w.y[i]);
+    for (auto& t : p.routes)
+        for (std::size_t i = 0; i < t.x.size(); ++i) at(t.x[i], t.y[i]);
+    // (the roads are counted by angle from -180 degrees: turned, the count may begin at another one)
+    const std::size_t k = n.arm_ang.size();
+    if (k >= 2 && std::fabs(h) > 1e-4f) {
+        std::vector<std::size_t> ord(k);
+        for (std::size_t i = 0; i < k; ++i) {
+            ord[i] = i;
+            const float a = n.arm_ang[i] - h;
+            n.arm_ang[i] = std::atan2(std::sin(a), std::cos(a));
+        }
+        std::sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return n.arm_ang[a] < n.arm_ang[b]; });
+        if (p.corner_radii.size() == k) {
+            const auto was = p.corner_radii;
+            for (std::size_t i = 0; i < k; ++i) p.corner_radii[i] = was[ord[i]];
+        }
+        for (std::size_t i = 0; i < k; ++i)
+            if (static_cast<int>(ord[i]) == p.texture_arm) {
+                p.texture_arm = static_cast<int>(i);
+                break;
+            }
+        std::sort(n.arm_ang.begin(), n.arm_ang.end());
+        // (these are counted along the roads too, in ways not worth following: the poles where the generator puts them)
+        if (ord[0] != 0) {
+            p.pole_opts.clear();
+            p.signals.shares.clear();
+        }
+    }
+}
+
+bool is_feditor_junction(const std::filesystem::path& sco) {
+    struct Seen {
+        std::filesystem::file_time_type t{};
+        std::chrono::steady_clock::time_point at{};
+        bool yes = false;
+    };
+    static std::mutex mu;
+    static std::unordered_map<std::wstring, Seen> seen;
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lk(mu);
+    const auto it = seen.find(sco.wstring());
+    if (it != seen.end() && now - it->second.at < std::chrono::seconds(1)) return it->second.yes; // (asked every frame)
+    std::error_code ec;
+    const auto t = std::filesystem::last_write_time(sco, ec);
+    if (ec) return false;
+    if (it != seen.end() && it->second.t == t) {
+        it->second.at = now;
+        return it->second.yes;
+    }
+    Seen s;
+    s.t = t;
+    s.at = now;
+    std::ifstream f(sco, std::ios::binary);
+    std::string line;
+    while (!s.yes && std::getline(f, line)) s.yes = line.rfind("#fed ", 0) == 0 || line.rfind("Feditor junction:", 0) == 0;
+    seen[sco.wstring()] = s;
+    return s.yes;
+}
+
+void remap_junction_ids(JunctionParams& p, const std::function<std::int32_t(std::int32_t)>& to) {
+    const auto one = [&](std::int32_t& id) {
+        id = id != 0 ? to(id) : 0;
+        return id == 0; // (gone)
+    };
+    std::erase_if(p.lane_rules, [&](JunctionLaneRule& u) { return one(u.spline_id); });
+    std::erase_if(p.lane_opts, [&](JunctionLaneOpt& l) { return one(l.spline_id); });
+    std::erase_if(p.arm_opts, [&](JunctionArmOpt& a) { return one(a.spline_id); });
+    std::erase_if(p.link_picks, [&](JunctionLinkPick& l) {
+        const bool a = one(l.from_spline), b = one(l.to_spline);
+        return a || b;
+    });
+    std::erase_if(p.signals.no_arrow, [&](std::int32_t& id) { return one(id); });
+    std::erase_if(p.signals.manual, [&](JunctionSignalManual& m) { return one(m.spline_id); });
+    std::erase_if(p.main_roads, [&](std::int32_t& id) { return one(id); });
+    std::erase_if(p.routes, [&](JunctionRoute& t) {
+        const bool a = one(t.from_spline), b = one(t.to_spline);
+        return a || b;
+    });
+}
+
 std::filesystem::path write_junction_sco(const JunctionResult& r, const std::filesystem::path& dir, const std::string& stem,
                                          const std::filesystem::path& omsi_root, std::string& err) {
     namespace i18n = omsi::ui::i18n;
@@ -7705,6 +8157,7 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
         }
         sco << "\n";
     }
+    if (r.src) sco << junction_note_text(r, omsi_root); // (last: after it nothing the game reads)
     if (!sco) {
         err = i18n::tr_lit("no se pudo escribir sco");
         return {};

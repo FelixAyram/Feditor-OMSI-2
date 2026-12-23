@@ -25,11 +25,34 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.26](#new-in-126) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.27](#new-in-127) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.27
+
+**An OMSI 2 map from a real bus line, in a few clicks.**
+
+1. **Search the line:** type the city and the number. Each result shows where the line runs from and to, and lines with the same name in other countries no longer get mixed in.
+2. **See the route:** the whole line appears full screen over the tile grid, with the streets that will be generated in colour.
+3. **Adjust it:** add or leave out streets, extend them to the edge of the tile, change lanes and cycle lanes, decide where there are houses, and pick the bus. Busways, motorways, avenues and cycle paths nearby are added with one click each. You can undo, too.
+4. **Generate:** Feditor builds streets, crossings, traffic lights, houses, trees, stops and timetables in the background. In our test a 4-tile area took about 80 seconds (Ryzen 5 3400G); long lines take longer.
+
+![Preview of the route of Buenos Aires line 84](docs/assets/screens/route-preview-en.jpg)
+
+| Search the line | Adjust streets, lanes and houses | Real timetable |
+|---|---|---|
+| ![Search for line 84 of Buenos Aires with both directions](docs/assets/screens/route-search-en.jpg) | ![A street picked in the preview with its lanes, cycle lane and houses](docs/assets/screens/route-street-en.jpg) | ![Departure times of a weekday, hour by hour](docs/assets/screens/route-timetable-en.jpg) |
+
+- **Real departure times:** where the city publishes its timetable as a GTFS file, the map uses it, with separate weekdays, Saturdays and Sundays. The preview shows it as a table.
+- **Create new map** now asks how you want to start: with a bus line, with the streets of a real place, empty at a real place, or empty and fictional.
+- **Edit a crossing later:** click a crossing made with Feditor and choose "Edit crossing". You see the list of its streets, can remove them or add others, and the change shows on the map right away.
+- **Aerial photos:** servers that no longer answer are gone, the resolution follows what each server really has, and your own keys can be checked with one click.
+- **AI traffic:** jams at crossings clear again.
+
+**Good to know:** the timetable is as recent as the published file; the one for Buenos Aires, for example, is from 2019. A few crossings may need touching up. We tested the generated maps in Feditor and openOMSI, not inside OMSI 2 itself.
 
 ## New in 1.26
 

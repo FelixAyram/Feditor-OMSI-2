@@ -2,6 +2,7 @@
 #include "omsi/logger.hpp"
 #include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <DirectXMath.h>
 #include "omsi/path_utf8.hpp"
 #include "ui/map_editor_imgui_panel.hpp"
@@ -212,6 +213,8 @@ std::function<void()> g_bus_tab_draw;
 std::function<bool()> g_junc_tab_active;
 std::function<void(bool)> g_junc_tab_set;
 std::function<void()> g_junc_tab_draw;
+std::function<bool()> g_junc_edit_can;
+std::function<void()> g_junc_edit;
 std::function<void()> g_extra_tools_menu;
 // "Opciones del editor" > Sonido: drawn by the app (the world sound lives there)
 std::function<void()> g_options_sound;
@@ -292,11 +295,6 @@ const char* kToolKeys[] = {"tool.tile",    "tool.object", "tool.spline", "tool.t
                            "tool.tracks",  "tool.station", "tool.splineexp", "tool.signals"};
 constexpr int kToolCount = static_cast<int>(sizeof(kToolKeys) / sizeof(kToolKeys[0]));
 
-// Aerial: full provider set (v326 UI defaults Google MT). DEM: v326 keyless chain.
-const char* kSatProviders[] = {"Esri World",       "EOX Sentinel-2", "OMSI Link",      "MapTiler",
-                               "Google Tiles",     "OpenStreetMap",  omsi::ui::i18n::tr_lit("Bing Aerial"),    "Google Static",
-                               "Geoportal PL",     "Geoportal PL HR", omsi::ui::i18n::tr_lit("Custom URL"),    "GCBA 2017",
-                               "IGN Argentina",    "GCMods Bing",    "GCMods Google",  "Google MT (exp)"};
 const char* kDtmProviders[] = {"FABDEM V1-2 ★", "Copernicus GLO-30", "Open-Meteo GLO-90", "OpenTopo ASTER",
                                "NASA SRTM30", "Terrarium XYZ", "Open-Elevation", "Mapterhorn Terrarium"};
 
@@ -882,7 +880,8 @@ void draw_sli_topdown_preview(const std::filesystem::path& sli, float length, fl
 
 const gfx::dx12::CpuRgbaImage* thumb_load_tex(const std::filesystem::path& from_file, const std::string& tex,
                                               const std::filesystem::path& sco_path,
-                                              const std::filesystem::path& omsi_root) {
+                                              const std::filesystem::path& omsi_root,
+                                              std::unordered_map<std::string, gfx::dx12::CpuRgbaImage>& cache = g_thumb_tex) {
     if (tex.empty()) return nullptr;
     auto resolved = gfx::dx12::resolve_texture_path_day(from_file, tex, omsi_root);
     if (!resolved) resolved = gfx::dx12::resolve_texture_path_day(sco_path, tex, omsi_root);
@@ -893,9 +892,9 @@ const gfx::dx12::CpuRgbaImage* thumb_load_tex(const std::filesystem::path& from_
     }
     if (!resolved) return nullptr;
     const std::string tk = resolved->string();
-    if (const auto it = g_thumb_tex.find(tk); it != g_thumb_tex.end()) return &it->second;
+    if (const auto it = cache.find(tk); it != cache.end()) return &it->second;
     if (auto img = gfx::dx12::load_image_cpu_rgba(*resolved)) {
-        const auto [ins, ok] = g_thumb_tex.emplace(tk, std::move(*img));
+        const auto [ins, ok] = cache.emplace(tk, std::move(*img));
         return &ins->second;
     }
     return nullptr;
@@ -1042,11 +1041,10 @@ void blit_billboard_tex(std::vector<ImU32>& px, int kPx, const gfx::dx12::CpuRgb
     }
 }
 
-void fill_sco_thumb_view(const std::filesystem::path& sco_path, const std::filesystem::path& omsi_root, int view) {
+// (on the thumbnails' own thread: a crossing's mesh and textures took 100 - 260 ms each on the editor's frame)
+std::vector<ImU32> make_sco_thumb(const std::filesystem::path& sco_path, const std::filesystem::path& omsi_root, int view) {
     constexpr int kPx = 56;
-    const std::string key = "sco5|" + omsi::path_text(sco_path) + "|" + std::to_string(view);
-    if (g_thumb_pix.find(key) != g_thumb_pix.end()) return;
-    if (!thumb_budget_ok()) return;
+    std::unordered_map<std::string, gfx::dx12::CpuRgbaImage> tex_cache;
     std::vector<ImU32> px;
     px.assign(static_cast<std::size_t>(kPx * kPx), IM_COL32(22, 24, 28, 255));
     std::vector<float> zbuf(static_cast<std::size_t>(kPx * kPx), -1.e9f);
@@ -1071,16 +1069,13 @@ void fill_sco_thumb_view(const std::filesystem::path& sco_path, const std::files
         bool blank = true;
         for (const ImU32 cpx : px)
             if (cpx != IM_COL32(22, 24, 28, 255)) { blank = false; break; }
-        if (!blank) {
-            g_thumb_pix.emplace(key, std::move(px));
-            return;
-        }
+        if (!blank) return px;
         px.assign(static_cast<std::size_t>(kPx * kPx), IM_COL32(22, 24, 28, 255));
     }
     const float yaw = view == 0 ? 0.f : 3.14159265f;
     bool done = false;
     if (is_tree) {
-        if (const auto* tex = thumb_load_tex(sco_path, def->tree.texture, sco_path, omsi_root)) {
+        if (const auto* tex = thumb_load_tex(sco_path, def->tree.texture, sco_path, omsi_root, tex_cache)) {
             blit_billboard_tex(px, kPx, *tex, view != 0);
             done = true;
         }
@@ -1111,7 +1106,7 @@ void fill_sco_thumb_view(const std::filesystem::path& sco_path, const std::files
                 const std::uint16_t base_m = static_cast<std::uint16_t>(mat_tex.size());
                 verts.insert(verts.end(), mv.begin(), mv.end());
                 for (std::size_t mi = 0; mi < mats.size(); ++mi)
-                    mat_tex.push_back(thumb_load_tex(m.mesh_file, mats[mi].texture, sco_path, omsi_root));
+                    mat_tex.push_back(thumb_load_tex(m.mesh_file, mats[mi].texture, sco_path, omsi_root, tex_cache));
                 if (mats.empty()) mat_tex.push_back(nullptr);
                 auto push = [&](std::uint32_t i0, std::uint32_t i1, std::uint32_t i2, std::uint16_t mat) {
                     if (i0 >= mv.size() || i1 >= mv.size() || i2 >= mv.size()) return;
@@ -1145,7 +1140,7 @@ void fill_sco_thumb_view(const std::filesystem::path& sco_path, const std::files
                     const std::uint32_t base_v = static_cast<std::uint32_t>(verts.size());
                     const std::uint16_t mat = static_cast<std::uint16_t>(mat_tex.size());
                     verts.insert(verts.end(), part.vertices.begin(), part.vertices.end());
-                    mat_tex.push_back(thumb_load_tex(x_path, part.texture_filename, sco_path, omsi_root));
+                    mat_tex.push_back(thumb_load_tex(x_path, part.texture_filename, sco_path, omsi_root, tex_cache));
                     for (std::size_t k = 0; k + 2 < part.indices.size(); k += 3) {
                         a.push_back(base_v + part.indices[k]);
                         b.push_back(base_v + part.indices[k + 1]);
@@ -1189,8 +1184,64 @@ void fill_sco_thumb_view(const std::filesystem::path& sco_path, const std::files
         }
     }
     if (!(is_tree && !done)) write_thumb_tga(catalog_thumb_tga(sco_path, view), px, kPx);
-    if (g_thumb_pix.size() > 2048) g_thumb_pix.clear();
-    g_thumb_pix.emplace(key, std::move(px));
+    return px;
+}
+
+struct ScoThumbJobs {
+    struct Ask {
+        std::string key;
+        std::filesystem::path sco, root;
+        int view = 0;
+    };
+    std::mutex mu;
+    std::deque<Ask> todo; // the last asked for first: what is in view now
+    std::unordered_set<std::string> waiting;
+    std::vector<std::pair<std::string, std::vector<ImU32>>> done;
+    bool running = false;
+};
+void fill_sco_thumb_view(const std::filesystem::path& sco_path, const std::filesystem::path& omsi_root, int view) {
+    static const auto jobs = std::make_shared<ScoThumbJobs>();
+    const std::string key = "sco5|" + omsi::path_text(sco_path) + "|" + std::to_string(view);
+    std::lock_guard<std::mutex> lk(jobs->mu);
+    for (auto& [k, px] : jobs->done) {
+        if (g_thumb_pix.size() > 2048) g_thumb_pix.clear();
+        g_thumb_pix.insert_or_assign(k, std::move(px));
+    }
+    jobs->done.clear();
+    if (g_thumb_pix.find(key) != g_thumb_pix.end() || !jobs->waiting.insert(key).second) return;
+    jobs->todo.push_front({key, sco_path, omsi_root, view});
+    while (jobs->todo.size() > 200) { // (scrolled past long ago: asked for again when it comes back)
+        jobs->waiting.erase(jobs->todo.back().key);
+        jobs->todo.pop_back();
+    }
+    if (jobs->running) return;
+    jobs->running = true;
+    std::thread([j = jobs] {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        for (;;) {
+            ScoThumbJobs::Ask a;
+            {
+                std::lock_guard<std::mutex> lk2(j->mu);
+                if (j->todo.empty()) {
+                    j->running = false;
+                    break;
+                }
+                a = std::move(j->todo.front());
+                j->todo.pop_front();
+            }
+            std::vector<ImU32> px;
+            try {
+                px = make_sco_thumb(a.sco, a.root, a.view);
+            } catch (...) {
+                px.assign(56u * 56u, IM_COL32(22, 24, 28, 255));
+            }
+            std::lock_guard<std::mutex> lk2(j->mu);
+            j->waiting.erase(a.key);
+            j->done.emplace_back(a.key, std::move(px));
+        }
+        CoUninitialize();
+    }).detach();
 }
 
 void draw_sco_iso_preview(const std::filesystem::path& sco_path, bool missing, const std::filesystem::path& omsi_root) {
@@ -2710,6 +2761,13 @@ void draw_object_props_single(EditorSidePanel& panel) {
         g_spin_gesture_began = false;
         if (g_spin_gesture_ended) g_spin_gesture_ended = false;
     }
+    // a crossing of the creator (or of a generated map): back to the creator with its streets
+    if (g_junc_edit && g_junc_edit_can && g_junc_edit_can()) {
+        ImGui::Spacing();
+        const bool edit = ImGui::Button(i18n::tr_lit("Editar cruce"), ImVec2(-FLT_MIN, 0.f));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr_lit("Abre el creador con las calles de este cruce."));
+        if (edit) g_junc_edit(); // (last: it clears the selection)
+    }
 }
 
 void draw_spline_props_single(EditorSidePanel& panel, std::size_t spline_group_count) {
@@ -3118,29 +3176,102 @@ void draw_tile_tab(EditorSidePanel& panel, const EditorTilePageInfo& info, const
         }
 
         ImGui::Separator();
+        const bool world_tiles = info.coord_kind == map::MapCoordKind::WorldCoordinates;
+        const int most_pos = map::aerial_max_pos(geo.satellite_provider, geo.ref_lat, world_tiles ? 0. : 300.); // (more would only be the same photo enlarged)
         row(i18n::tr_lit("Satelite"));
-        {
-            int sat = static_cast<int>(geo.satellite_provider);
-            if (ImGui::Combo("##sat", &sat, kSatProviders, IM_ARRAYSIZE(kSatProviders))) {
-                geo.satellite_provider = static_cast<map::SatelliteProvider>(sat);
-                save_geo();
-            }
+        if (ImGui::BeginCombo("##sat", map::satellite_provider_label(geo.satellite_provider), ImGuiComboFlags_HeightLarge)) {
+            for (const auto& s : map::aerial_sources())
+                if (ImGui::Selectable(map::satellite_provider_label(s.id), s.id == geo.satellite_provider)) {
+                    geo.satellite_provider = s.id;
+                    st.aerial_resolution_pos = (std::min)(st.aerial_resolution_pos, map::aerial_max_pos(s.id, geo.ref_lat, world_tiles ? 0. : 300.));
+                    save_geo();
+                }
+            ImGui::EndCombo();
         }
-        char api[512]{};
-        std::snprintf(api, sizeof(api), "%s", geo.google_api_key.c_str());
-        row(i18n::tr_lit("Google API key"));
-        if (ImGui::InputText("##gkey", api, sizeof(api), ImGuiInputTextFlags_Password)) geo.google_api_key = api;
-        if (ImGui::IsItemDeactivatedAfterEdit()) save_geo();
-        char bing[256]{};
-        std::snprintf(bing, sizeof(bing), "%s", geo.bing_api_key.c_str());
-        row(i18n::tr_lit("Bing API key"));
-        if (ImGui::InputText("##bkey", bing, sizeof(bing), ImGuiInputTextFlags_Password)) geo.bing_api_key = bing;
-        if (ImGui::IsItemDeactivatedAfterEdit()) save_geo();
-        char mt[256]{};
-        std::snprintf(mt, sizeof(mt), "%s", geo.maptiler_api_key.c_str());
-        row(i18n::tr_lit("MapTiler key"));
-        if (ImGui::InputText("##mkey", mt, sizeof(mt), ImGuiInputTextFlags_Password)) geo.maptiler_api_key = mt;
-        if (ImGui::IsItemDeactivatedAfterEdit()) save_geo();
+        const auto* source = map::aerial_source(geo.satellite_provider);
+        ImGui::PushTextWrapPos(0.f);
+        if (source && source->unofficial)
+            ImGui::TextDisabled("%s", i18n::tr_lit("Acceso no oficial: los términos de su dueño no lo permiten. Usalo bajo tu responsabilidad."));
+        if (geo.satellite_provider == map::SatelliteProvider::GcbaAerial2017)
+            ImGui::TextDisabled("%s", i18n::tr_lit("Sólo tiene fotos de la Ciudad de Buenos Aires."));
+        if (geo.satellite_provider == map::SatelliteProvider::OpenStreetMap)
+            ImGui::TextDisabled("%s", i18n::tr_lit("Es el mapa de calles, no una foto."));
+        if (source && (source->key == map::AerialKey::MapTiler || source->key == map::AerialKey::Google) && map::aerial_key_of(geo, geo.satellite_provider).empty())
+            ImGui::TextColored(theme::rgb(theme::danger), "%s", i18n::tr_lit("Falta la clave: cargala acá abajo."));
+        ImGui::PopTextWrapPos();
+        if (source && source->key == map::AerialKey::Link) { // an address of one's own
+            std::string& to = source->id == map::SatelliteProvider::OmsiLinkAerial ? geo.editor_link_aerial : geo.custom_aerial_url;
+            char url[1024]{};
+            std::snprintf(url, sizeof(url), "%s", to.c_str());
+            row(i18n::tr_lit("Dirección"));
+            if (ImGui::InputTextWithHint("##saturl", "https://.../{z}/{x}/{y}.jpg", url, sizeof(url))) to = url;
+            if (ImGui::IsItemDeactivatedAfterEdit()) save_geo();
+        }
+        // A key, the button that tries it (asking the server on a thread of its own) and the page that gives it.
+        const auto key_row = [&](const char* label, const char* id, map::AerialKey kind, std::string& key, const wchar_t* page, const char* help) {
+            struct Try {
+                std::mutex mu;
+                bool running = false;
+                std::string of; // the key it was
+                map::GeoJobResult got;
+            };
+            static std::map<int, std::shared_ptr<Try>> s_tries;
+            auto& t = s_tries[static_cast<int>(kind)];
+            if (!t) t = std::make_shared<Try>();
+            ImGui::PushID(id);
+            const auto& sty = ImGui::GetStyle();
+            const char* try_text = i18n::tr_lit("Probar");
+            const float try_w = ImGui::CalcTextSize(try_text).x + sty.FramePadding.x * 2.f, help_w = ImGui::GetFrameHeight();
+            char typed[512]{};
+            std::snprintf(typed, sizeof(typed), "%s", key.c_str());
+            row(label);
+            ImGui::SetNextItemWidth(-(try_w + help_w + sty.ItemSpacing.x * 2.f));
+            if (ImGui::InputText("##key", typed, sizeof(typed), ImGuiInputTextFlags_Password)) key = typed;
+            if (ImGui::IsItemDeactivatedAfterEdit()) save_geo();
+            bool running = false;
+            map::GeoJobResult got;
+            {
+                std::lock_guard<std::mutex> lk(t->mu);
+                running = t->running;
+                if (!running && t->of == key) got = t->got;
+            }
+            ImGui::SameLine();
+            ImGui::BeginDisabled(running || key.empty());
+            if (ImGui::Button(try_text)) {
+                {
+                    std::lock_guard<std::mutex> lk(t->mu);
+                    t->running = true, t->of = key, t->got = {};
+                }
+                std::thread([t = t, kind, key = key] {
+                    map::GeoJobResult r;
+                    try {
+                        r = map::test_aerial_key(kind, key);
+                    } catch (...) {
+                        r.ok = false, r.message = i18n::tr_lit("Sin conexión: no se pudo probar");
+                    }
+                    std::lock_guard<std::mutex> lk(t->mu);
+                    t->got = std::move(r), t->running = false;
+                }).detach();
+            }
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", i18n::tr_lit("Baja una foto con esta clave y dice si anda"));
+            ImGui::SameLine();
+            if (ImGui::Button("?", ImVec2(help_w, 0.f))) ShellExecuteW(nullptr, L"open", page, nullptr, nullptr, SW_SHOWNORMAL);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s", help, i18n::tr_lit("Clic: abre la página que la da"));
+            if (running) ImGui::TextDisabled("%s", i18n::tr_lit("Probando la clave..."));
+            else if (!got.message.empty()) {
+                ImGui::PushTextWrapPos(0.f);
+                ImGui::TextColored(theme::rgb(got.ok ? theme::success : theme::danger), "%s", got.message.c_str());
+                ImGui::PopTextWrapPos();
+            }
+            ImGui::PopID();
+        };
+        key_row(i18n::tr_lit("MapTiler key"), "mkey", map::AerialKey::MapTiler, geo.maptiler_api_key, L"https://cloud.maptiler.com/account/keys/",
+                i18n::tr_lit("MapTiler la da al momento, con una cuenta gratis y sin tarjeta."));
+        key_row(i18n::tr_lit("Google API key"), "gkey", map::AerialKey::Google, geo.google_api_key, L"https://console.cloud.google.com/google/maps-apis/credentials",
+                i18n::tr_lit("Google pide una cuenta de facturación con tarjeta. Hay que habilitar Map Tiles API o Maps Static API.\nPara Google Maps (no oficial) no hace falta clave."));
+        key_row(i18n::tr_lit("Bing API key"), "bkey", map::AerialKey::Link, geo.bing_api_key, L"https://www.bingmapsportal.com/",
+                i18n::tr_lit("Sólo cuentas Enterprise: las claves gratuitas dejaron de andar el 30/06/2025.\nLa usa el enlace de OMSI; Bing Maps (no oficial) no pide clave."));
 
         ImGui::Separator();
         row(i18n::tr_lit("Aerial en tile"));
@@ -3149,9 +3280,14 @@ void draw_tile_tab(EditorSidePanel& panel, const EditorTilePageInfo& info, const
         ImGui::TextDisabled("%s", i18n::tr_lit("(mostrar ortofoto en el terreno)"));
         {
             char ar[64]{};
-            std::snprintf(ar, sizeof(ar), "%d px", map::aerial_resolution_label_px(st.aerial_resolution_pos));
+            int pos = (std::min)(st.aerial_resolution_pos, most_pos);
+            std::snprintf(ar, sizeof(ar), "%d px", map::aerial_resolution_label_px(pos));
             row(i18n::tr_lit("Resolucion aerial"));
-            if (ImGui::SliderInt("##aerial_res", &st.aerial_resolution_pos, 0, 5, ar)) save_geo();
+            if (ImGui::SliderInt("##aerial_res", &pos, 0, (std::max)(1, most_pos), ar, ImGuiSliderFlags_AlwaysClamp)) {
+                st.aerial_resolution_pos = (std::min)(pos, most_pos);
+                save_geo();
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(i18n::tr_lit("Hasta %d px: es todo el detalle que tiene esta fuente en un tile."), map::aerial_resolution_label_px(most_pos));
         }
         ImGui::BeginDisabled(!can_edit);
         if (ImGui::Button(i18n::tr("btn.download_aerial"), ImVec2(-FLT_MIN, 0.f))) {
@@ -6728,7 +6864,7 @@ void float_slot_end() {
     g_float_cur = -1;
 }
 
-TexturePreview texture_preview(const std::filesystem::path& tex) {
+TexturePreview texture_preview(const std::filesystem::path& tex, int max_px) {
     // A texture's preview: decoded and shrunk to 128 px on a worker thread (a 2048 px .dds took tens of ms on
     // the UI thread), written as a small TGA in the thumb folder, then shown through the thumb SRV provider.
     struct Entry {
@@ -6746,7 +6882,7 @@ TexturePreview texture_preview(const std::filesystem::path& tex) {
     std::shared_ptr<Entry> e;
     {
         std::lock_guard<std::mutex> lk(s_mu);
-        auto& slot = s_prev[tex.native()];
+        auto& slot = s_prev[max_px == 128 ? tex.native() : tex.native() + L"|" + std::to_wstring(max_px)];
         if (!slot) {
             slot = std::make_shared<Entry>();
             std::uint64_t hs = 1469598103934665603ull;
@@ -6754,17 +6890,18 @@ TexturePreview texture_preview(const std::filesystem::path& tex) {
                 hs ^= static_cast<std::uint64_t>(c);
                 hs *= 1099511628211ull;
             }
-            char buf[48]{};
-            std::snprintf(buf, sizeof(buf), "texprev_%016llx.tga", static_cast<unsigned long long>(hs));
+            char buf[64]{};
+            if (max_px == 128) std::snprintf(buf, sizeof(buf), "texprev_%016llx.tga", static_cast<unsigned long long>(hs));
+            else std::snprintf(buf, sizeof(buf), "texprev_%016llx_%d.tga", static_cast<unsigned long long>(hs), max_px);
             slot->tga = catalog_thumbs_dir() / buf;
-            std::thread([e2 = slot, src = tex]() {
+            std::thread([e2 = slot, src = tex, max_px]() {
                 const auto img = omsi::gfx::dx12::load_image_cpu_rgba(src);
                 if (!img || img->width == 0 || img->height == 0 ||
                     img->rgba.size() < static_cast<std::size_t>(img->width) * img->height * 4u) {
                     e2->state.store(2);
                     return;
                 }
-                const float k = 128.f / static_cast<float>((std::max)(img->width, img->height));
+                const float k = static_cast<float>(max_px) / static_cast<float>((std::max)(img->width, img->height));
                 const int w = (std::max)(1, static_cast<int>(static_cast<float>(img->width) * (std::min)(1.f, k)));
                 const int h = (std::max)(1, static_cast<int>(static_cast<float>(img->height) * (std::min)(1.f, k)));
                 std::vector<ImU32> px(static_cast<std::size_t>(w * h));
@@ -6828,6 +6965,10 @@ void set_junction_tab(std::function<bool()> active, std::function<void(bool)> se
     g_junc_tab_active = std::move(active);
     g_junc_tab_set = std::move(set_active);
     g_junc_tab_draw = std::move(draw);
+}
+void set_junction_edit(std::function<bool()> can, std::function<void()> edit) {
+    g_junc_edit_can = std::move(can);
+    g_junc_edit = std::move(edit);
 }
 
 void set_bus_edit_tab(std::function<bool()> available, std::function<bool()> active,

@@ -515,22 +515,8 @@ void EditorSidePanel::build_tile_page(HWND page) {
     t_sat_lbl_ = mk_static(page, omsi::ui::i18n::tr_litw(L"Satellite source:"), 8, y, 160, 16);
     y += 16;
     t_sat_provider_ = mk_combo(page, IDC_T_SATPROV, 8, y, 260, 180);
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Esri World Imagery (free)")));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"EOX Sentinel-2 (free)")));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"OMSI Editor_LinkAerial"));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"MapTiler (free key)")));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Google Map Tiles (paid)")));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"OpenStreetMap (street, free)"));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Bing Maps aerial (Azure key)")));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Google Static Maps (API key)")));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Geoportal PL orthophoto")));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Geoportal PL orthophoto hi-res")));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Custom URL (presets)")));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"GCBA CABA orthophoto 2017 (free)")));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"IGN Argentina VANT (free)")));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"GCMods Bing (OMSI Editor_LinkAerial)"));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"GCMods Google (OMSI, 256px)"));
-    SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Google satellite mt* (test, no key)")));
+    for (const auto& s : map::aerial_sources())
+        SendMessageW(t_sat_provider_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(to_wide(map::satellite_provider_label(s.id)).c_str()));
     SendMessageW(t_sat_provider_, CB_SETCURSEL, 0, 0);
     y += 28;
     t_custom_preset_lbl_ = mk_static(page, omsi::ui::i18n::tr_litw(L"URL preset:"), 8, y, 120, 16);

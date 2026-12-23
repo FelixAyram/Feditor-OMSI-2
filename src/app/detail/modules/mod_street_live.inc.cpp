@@ -271,6 +271,13 @@
         }
         return e.ids.size() >= 2;
     };
+    lc_old_note = [&](const std::filesystem::path& sco, editor::JunctionParams& prm, std::vector<std::int32_t>& ids) {
+        LiveCross::Entry e;
+        if (!lc_read_note(sco, e)) return false;
+        prm = e.prm;
+        ids = e.ids;
+        return true;
+    };
     auto lc_reach = [](const editor::JunctionResult& r) {
         float m = 5.f;
         for (const auto& a : r.arms) m = (std::max)(m, std::hypot(a.mouth_x - r.cx, a.mouth_y - r.cy));
@@ -280,7 +287,7 @@
     auto lc_objects = [&]() {
         for (int n = 0; n < 600 && lc.objs_at < edit_objects.size(); ++n, ++lc.objs_at) {
             const auto& o = edit_objects[lc.objs_at];
-            if (o.id == junc.preview_obj) continue;
+            if (o.id == junc.preview_obj || o.id == junc.edit_obj) continue; // (the creator has them)
             const auto& nat = o.sco_path.native();
             const bool ours = nat.find(L"f4_cruces") != std::wstring::npos;
             if (!ours && std::find(lc.from_tool.begin(), lc.from_tool.end(), nat) == lc.from_tool.end()) continue;
@@ -288,11 +295,27 @@
             if (!lc.by_path.count(key)) {
                 if (!ours || lc.none.count(key)) continue;
                 LiveCross::Entry e;
-                if (!lc_read_note(o.sco_path, e)) {
-                    lc.none.insert(key);
-                    continue;
+                e.simple = lc_read_note(o.sco_path, e);
+                if (!e.simple) {
+                    // (saved from the creator there: its own note, with all its options)
+                    static std::unordered_map<std::string, double> again; // (its streets not loaded yet: every few seconds)
+                    if (const auto w = again.find(key); w != again.end() && glfwGetTime() < w->second) continue;
+                    e = {};
+                    int lost = 0;
+                    if (!junc_note_of(o, e.prm, e.ids, lost)) {
+                        lc.none.insert(key);
+                        continue;
+                    }
+                    if (lost > 0 || e.ids.size() < 2) {
+                        again[key] = glfwGetTime() + 5.0;
+                        continue;
+                    }
+                    for (const auto& s : edit_splines)
+                        if (std::find(e.ids.begin(), e.ids.end(), s.id) != e.ids.end()) {
+                            const auto e0 = spline::evaluate_spline(s, 0.f), e1 = spline::evaluate_spline(s, s.length);
+                            e.reach = (std::max)(e.reach, (std::min)(std::hypot(e0.x - o.position.x, e0.y - o.position.y), std::hypot(e1.x - o.position.x, e1.y - o.position.y)));
+                        }
                 }
-                e.simple = true;
                 e.prm.quiet = true;
                 if (!lc_sig(e.ids, e.sig)) continue; // (its streets are not all loaded yet)
                 lc.by_path[key] = std::move(e);

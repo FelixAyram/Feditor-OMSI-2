@@ -3,11 +3,14 @@
 #include "../../third_party/miniz/miniz.h"
 #include "omsi/http_client.hpp"
 #include "omsi/logger.hpp"
+#include "omsi/path_utf8.hpp"
 #include "ui/i18n.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <climits>
+#include <condition_variable>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -15,9 +18,16 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
+#include <bit>
+#include <sstream>
+#include <string_view>
+#include <unordered_map>
+#include "routegen/gtfs_times.hpp"
 #include <thread>
+#include <tuple>
 
 namespace omsi::routegen {
 
@@ -263,6 +273,103 @@ bool parse_osm_json(const std::string& text, OsmData& d) {
     return any && !r.bad;
 }
 
+namespace {
+std::mutex g_answers_mu;
+std::filesystem::path g_answers;
+
+// A small answer kept on disk. days: older ones do not count.
+std::filesystem::path answer_file(const std::string& what) {
+    std::lock_guard<std::mutex> lk(g_answers_mu);
+    if (g_answers.empty()) return {};
+    std::uint64_t h = 1469598103934665603ull;
+    for (const char c : what) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+    char n[32];
+    std::snprintf(n, sizeof(n), "%016llx.json", static_cast<unsigned long long>(h));
+    return g_answers / n;
+}
+// What a server said instead of an answer, in a few words.
+std::string why_not(const std::string& t) {
+    const auto k = t.find("runtime error");
+    std::string s = k == std::string::npos ? "(" + std::to_string(t.size()) + " bytes) " + t.substr(0, 80) : t.substr(k, 120);
+    for (auto& c : s)
+        if (static_cast<unsigned char>(c) < 32) c = ' ';
+    return s;
+}
+std::string kept_answer(const std::string& what, int days) {
+    const auto p = answer_file(what);
+    std::error_code ec;
+    const auto t = std::filesystem::last_write_time(p, ec);
+    if (p.empty() || ec || std::filesystem::file_time_type::clock::now() - t > std::chrono::hours(24 * days)) return {};
+    std::ifstream in(p, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+void keep_answer(const std::string& what, const std::string& t) {
+    const auto p = answer_file(what);
+    if (p.empty()) return;
+    std::error_code ec;
+    std::filesystem::create_directories(p.parent_path(), ec);
+    auto part = p;
+    part += ".part";
+    {
+        std::ofstream out(part, std::ios::binary);
+        out.write(t.data(), static_cast<std::streamsize>(t.size()));
+        if (!out) return;
+    }
+    std::filesystem::rename(part, p, ec);
+}
+} // namespace
+
+void keep_answers_in(const std::filesystem::path& dir) {
+    std::lock_guard<std::mutex> lk(g_answers_mu);
+    g_answers = dir;
+}
+
+// The same question to a second server when the first is slow: the first good answer counts. Not known for a week: asked again,
+// and the old one serves when nobody answers.
+std::string overpass_quick(const std::string& query, std::string& err) {
+    if (auto t = kept_answer(query, 7); !t.empty()) return t;
+    struct Race {
+        std::mutex mu;
+        std::condition_variable cv;
+        std::string text, err;
+        int ended = 0;
+    };
+    const auto r = std::make_shared<Race>();
+    int begun = 0;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(75);
+    std::unique_lock<std::mutex> lk(r->mu);
+    while (r->text.empty() && std::chrono::steady_clock::now() < until) {
+        if (begun < 3) {
+            ++begun;
+            std::thread([r, query] {
+                std::string e, t = overpass(query, e, nullptr, 2);
+                std::lock_guard<std::mutex> l(r->mu);
+                if (r->text.empty()) r->text = std::move(t);
+                if (!e.empty()) r->err = e;
+                ++r->ended;
+                r->cv.notify_all();
+            }).detach();
+        }
+        if (begun < 3) r->cv.wait_for(lk, std::chrono::seconds(5), [&] { return !r->text.empty() || r->ended == begun; });
+        else {
+            r->cv.wait_until(lk, until, [&] { return !r->text.empty() || r->ended == begun; });
+            break;
+        }
+    }
+    if (!r->text.empty()) {
+        const std::string t = r->text;
+        lk.unlock();
+        keep_answer(query, t);
+        err.clear();
+        return t;
+    }
+    err = r->err.empty() ? std::string(tr_lit("Los servidores de OpenStreetMap no responden")) : r->err;
+    lk.unlock();
+    auto old = kept_answer(query, 3650);
+    if (!old.empty()) err.clear();
+    return old;
+}
+
 std::string overpass(const std::string& query, std::string& err, const Job* job, int rounds) {
     static const char* kHosts[] = {"https://overpass-api.de/api/interpreter",
                                    "https://overpass.kumi.systems/api/interpreter",
@@ -311,7 +418,7 @@ std::string overpass(const std::string& query, std::string& err, const Job* job,
             }
             err = std::string(tr_lit("Los servidores de OpenStreetMap no responden")) + " (" +
                   (resp.status ? std::to_string(resp.status) : resp.error) + ")";
-            log::info(std::string("overpass ") + kHosts[h] + " -> " + std::to_string(resp.status) + " " + resp.error);
+            log::info(std::string("overpass ") + kHosts[h] + " -> " + std::to_string(resp.status) + " " + resp.error + " " + why_not(t));
         }
         if (round + 1 < rounds && !pause(wait, job)) return {};
         wait *= 2;
@@ -467,82 +574,318 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
     return good;
 }
 
-std::vector<LineVariant> search_lines(const std::string& city, const std::string& line, std::string& err) {
-    std::vector<LineVariant> out;
-    err.clear();
-    auto from_rel = [](const ORelation& r) {
-        LineVariant v;
-        v.osm_id = r.id;
-        v.ref = tag(r.tags, "ref");
-        v.name = tag(r.tags, "name");
-        v.from = tag(r.tags, "from");
-        v.to = tag(r.tags, "to");
-        v.op = tag(r.tags, "operator");
-        v.network = tag(r.tags, "network");
-        return v;
-    };
-    // a relation link or number
-    for (const auto* s : {&city, &line}) {
-        const auto at = s->find("relation/");
-        std::int64_t id = 0;
-        if (at != std::string::npos) id = std::strtoll(s->c_str() + at + 9, nullptr, 10);
-        else if (s->size() >= 6 && std::all_of(s->begin(), s->end(), [](unsigned char c) { return std::isdigit(c); }))
-            id = std::strtoll(s->c_str(), nullptr, 10);
-        if (id <= 0) continue;
-        OsmData d;
-        if (!fetch_relation(id, d, err, nullptr)) return out;
-        const auto& r = d.rels.at(id);
-        if (tag(r.tags, "type") == "route_master") {
-            std::string q = "[out:json][timeout:40];relation(id:";
-            for (std::size_t i = 0; i < r.members.size(); ++i) q += (i ? "," : "") + std::to_string(r.members[i].ref);
-            const auto t = overpass(q + ");out tags;", err, nullptr);
-            OsmData m;
-            if (!t.empty()) parse_osm_json(t, m);
-            for (const auto& [k, x] : m.rels) out.push_back(from_rel(x));
+// ---- what the user typed against a line's number ----
+namespace {
+
+std::string no_accents(const std::string& s) { // lower case too
+    std::string o;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const auto c = static_cast<unsigned char>(s[i]);
+        if (c == 0xC3 && i + 1 < s.size()) {
+            const auto d = static_cast<unsigned char>(static_cast<unsigned char>(s[++i]) | 0x20); // (capital -> small)
+            if (d >= 0xA0 && d <= 0xA5) o += 'a';
+            else if (d >= 0xA8 && d <= 0xAB) o += 'e';
+            else if (d >= 0xAC && d <= 0xAF) o += 'i';
+            else if (d == 0xB1) o += 'n';
+            else if (d >= 0xB2 && d <= 0xB6) o += 'o';
+            else if (d >= 0xB9 && d <= 0xBC) o += 'u';
+            else o += static_cast<char>(c), o += s[i];
         } else {
-            out.push_back(from_rel(r));
+            o += static_cast<char>(c < 0x80 ? std::tolower(c) : c);
         }
+    }
+    return o;
+}
+
+bool is_digit(char c) { return c >= '0' && c <= '9'; }
+bool is_letter(char c) { return (c >= 'a' && c <= 'z') || static_cast<unsigned char>(c) >= 0x80; }
+
+// Runs of letters and of digits: "Línea 505-R4" -> 505 r 4. The words that say nothing are left out.
+std::vector<std::string> tokens(const std::string& text) {
+    std::vector<std::string> v;
+    const std::string s = no_accents(text);
+    for (std::size_t i = 0; i < s.size();) {
+        if (!is_digit(s[i]) && !is_letter(s[i])) {
+            ++i;
+            continue;
+        }
+        std::size_t k = i;
+        while (k < s.size() && (is_digit(s[i]) ? is_digit(s[k]) : is_letter(s[k]))) ++k;
+        std::string w = s.substr(i, k - i);
+        i = k;
+        if (w == "linea" || w == "line" || w == "linha" || w == "ligne" || w == "linie" || w == "bus" || w == "colectivo" || w == "interno") continue;
+        if (w == "ramal" || w == "ram") w = "r";
+        v.push_back(std::move(w));
+    }
+    return v;
+}
+
+// "505 Ramal 4", "505R4", "505/4" -> "505r4"; "8 A" -> "8a"
+std::string ref_key(const std::string& ref) {
+    std::string o;
+    for (const auto& w : tokens(ref)) {
+        if (!o.empty() && is_digit(o.back()) && is_digit(w[0])) o += 'r';
+        o += w;
+    }
+    return o;
+}
+
+// The number a line's branches share: "505r4" -> "505"; "m10" (nothing but its own name) stays.
+std::string base_of(const std::string& key) {
+    if (key.empty() || !is_digit(key[0])) return key;
+    std::size_t n = 0;
+    while (n < key.size() && is_digit(key[n])) ++n;
+    return key.substr(0, n);
+}
+
+// does the text name the branch (what the key has after its number: "a", "r4")?
+bool names_branch(const std::string& text, const std::string& branch) {
+    std::string b = branch;
+    if (b.size() > 1 && b[0] == 'r' && is_digit(b[1])) b.erase(0, 1);
+    const auto v = tokens(text);
+    for (std::size_t i = 1; i < v.size(); ++i)
+        if (v[i] == b && (v[i - 1] == "r" || (is_letter(b[0]) && is_digit(v[i - 1][0])))) return true;
+    return false;
+}
+
+// 0 the very line, 1 a branch of it, 2 its number is, and its name says that branch, 3 only its number is, 9 another line
+int rank_of(const std::string& ref, const std::string& text, const std::string& want) {
+    if (want.empty()) return 1;
+    const std::string key = ref_key(ref);
+    if (key.empty()) return 9;
+    if (key == want) return 0;
+    if (key.size() > want.size() && key.compare(0, want.size(), want) == 0) {
+        const char last = want.back(), next = key[want.size()];
+        if (is_digit(last) ? !is_digit(next) : is_digit(next) || next == 'r') return 1;
+    }
+    const std::string base = base_of(want);
+    if (base == want || base_of(key) != base) return 9;
+    return names_branch(text, want.substr(base.size())) ? 2 : 3;
+}
+
+double metres(double la, double lo, double la2, double lo2) {
+    return std::hypot((la2 - la) * 111195.0, (lo2 - lo) * 111195.0 * std::cos(la * 0.0174533));
+}
+
+// one place of a Nominatim reply
+struct Place {
+    std::string cls, name, town, state, country, cc;
+    double la = 0, lo = 0, bb[4]{};
+};
+Place read_place(Reader& r) {
+    Place p;
+    std::map<std::string, std::string> a;
+    r.object([&](const std::string& k) {
+        if (k == "class" || k == "category") p.cls = r.str();
+        else if (k == "name") p.name = r.str();
+        else if (k == "lat") p.la = std::strtod(r.str().c_str(), nullptr);
+        else if (k == "lon") p.lo = std::strtod(r.str().c_str(), nullptr);
+        else if (k == "boundingbox") {
+            int i = 0;
+            r.array([&] {
+                const double v = std::strtod(r.str().c_str(), nullptr);
+                if (i < 4) p.bb[i++] = v;
+            });
+        } else if (k == "address") r.object([&](const std::string& ak) { a[ak] = r.str(); });
+        else r.skip();
+    });
+    for (const char* k : {"city", "town", "village", "municipality", "county", "state_district", "state"})
+        if (p.town.empty() && !a[k].empty()) p.town = a[k];
+    p.state = a["state"].empty() ? a["province"] : a["state"];
+    p.country = a["country"];
+    p.cc = a["country_code"];
+    for (auto& c : p.cc) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return p;
+}
+
+// (its rules: no more than one request a second)
+http::HttpResponse nominatim(const std::string& what) {
+    if (const auto t = kept_answer(what, 90); !t.empty()) {
+        http::HttpResponse k;
+        k.status = 200;
+        k.body.assign(t.begin(), t.end());
+        return k;
+    }
+    static std::mutex mu;
+    static std::chrono::steady_clock::time_point last{};
+    std::lock_guard<std::mutex> lk(mu);
+    const auto next = last + std::chrono::milliseconds(1100);
+    if (std::chrono::steady_clock::now() < next) std::this_thread::sleep_until(next);
+    auto r = http::http_get(widen("https://nominatim.openstreetmap.org/" + what), kUa);
+    last = std::chrono::steady_clock::now();
+    if (r.status == 200 && r.body.size() > 2) keep_answer(what, std::string(r.body.begin(), r.body.end()));
+    return r;
+}
+
+LineVariant variant_of(const ORelation& r) {
+    LineVariant v;
+    v.osm_id = r.id;
+    v.ref = tag(r.tags, "ref");
+    v.name = tag(r.tags, "name");
+    v.from = tag(r.tags, "from");
+    v.to = tag(r.tags, "to");
+    v.op = tag(r.tags, "operator");
+    v.network = tag(r.tags, "network");
+    v.km = std::strtod(tag(r.tags, "distance").c_str(), nullptr);
+    if (v.km < 0 || v.km > 2000) v.km = 0;
+    int stop = 0, platform = 0;
+    for (const auto& m : r.members) stop += m.role.rfind("stop", 0) == 0, platform += m.role.rfind("platform", 0) == 0;
+    v.stops = (std::max)(stop, platform);
+    if (v.from.empty() || v.to.empty()) { // "Línea 8: La Boca → Liniers"
+        std::string s = v.name;
+        if (const auto c = s.find(": "); c != std::string::npos) s = s.substr(c + 2);
+        for (const char* sep : {"=>", "→", "->"}) {
+            const auto a = s.find(sep), b = s.rfind(sep);
+            if (a == std::string::npos) continue;
+            const auto trim = [](std::string t) {
+                while (!t.empty() && t.front() == ' ') t.erase(0, 1);
+                while (!t.empty() && t.back() == ' ') t.pop_back();
+                return t;
+            };
+            if (v.from.empty()) v.from = trim(s.substr(0, a));
+            if (v.to.empty()) v.to = trim(s.substr(b + std::strlen(sep)));
+            break;
+        }
+    }
+    return v;
+}
+
+// From where to where, for the ones that do not say it: their first and last stop, else street. And the town each
+// company's line is in, where the search found more than one.
+void fill_ends(std::vector<LineVariant>& v, const OsmData& d, const std::string& place) {
+    std::map<std::int64_t, std::pair<OMember, OMember>> ends; // relation -> first, last
+    std::set<std::int64_t> nodes, ways;
+    for (const auto& l : v) {
+        const auto it = d.rels.find(l.osm_id);
+        if (it == d.rels.end() || ends.size() >= 120) continue;
+        std::vector<const OMember*> of[3]; // stops, platforms, streets
+        for (const auto& m : it->second.members) {
+            if (m.role.rfind("stop", 0) == 0 && m.type == 'n') of[0].push_back(&m);
+            else if (m.role.rfind("platform", 0) == 0 && m.type == 'n') of[1].push_back(&m);
+            else if (m.type == 'w' && m.role.rfind("platform", 0) != 0) of[2].push_back(&m);
+        }
+        for (const auto& s : of)
+            if (!s.empty()) {
+                ends[l.osm_id] = {*s.front(), *s.back()};
+                for (const auto* m : {s.front(), s.back()}) (m->type == 'n' ? nodes : ways).insert(m->ref);
+                break;
+            }
+    }
+    std::set<std::string> who;
+    for (const auto& l : v) who.insert(no_accents(l.op.empty() ? l.network : l.op));
+    const bool lacks = std::any_of(v.begin(), v.end(), [](const auto& l) { return l.from.empty() || l.to.empty(); });
+    OsmData e;
+    if (!ends.empty() && (lacks || who.size() > 1)) {
+        const auto list = [](const std::set<std::int64_t>& s) {
+            std::string o;
+            for (const auto id : s) o += (o.empty() ? "" : ",") + std::to_string(id);
+            return o;
+        };
+        std::string err, q = "[out:json][timeout:30];(";
+        if (!nodes.empty()) q += "node(id:" + list(nodes) + ");";
+        if (!ways.empty()) q += "way(id:" + list(ways) + ");";
+        const auto t = overpass_quick(q + ");out body;", err);
+        if (!t.empty()) (void)parse_osm_json(t, e);
+    }
+    const auto name_of = [&](const OMember& m) -> std::string {
+        if (m.type == 'n') {
+            const auto it = e.nodes.find(m.ref);
+            return it == e.nodes.end() ? std::string() : tag(it->second.tags, "name");
+        }
+        const auto it = e.ways.find(m.ref);
+        return it == e.ways.end() ? std::string() : tag(it->second.tags, "name");
+    };
+    std::map<std::string, std::string> town; // of each company
+    for (auto& l : v) {
+        l.place = place;
+        const auto it = ends.find(l.osm_id);
+        if (it == ends.end()) continue;
+        if (l.from.empty()) l.from = name_of(it->second.first);
+        if (l.to.empty()) l.to = name_of(it->second.second);
+        if (who.size() < 2) continue;
+        const std::string k = no_accents(l.op.empty() ? l.network : l.op);
+        auto at = town.find(k);
+        if (at == town.end()) {
+            const auto n = e.nodes.find(it->second.first.ref);
+            if (it->second.first.type != 'n' || n == e.nodes.end() || town.size() >= 5) continue;
+            char u[160];
+            std::snprintf(u, sizeof(u), "reverse?format=json&zoom=10&addressdetails=1&lat=%.4f&lon=%.4f", n->second.lat, n->second.lon);
+            const auto r = nominatim(u);
+            const std::string t(r.body.begin(), r.body.end());
+            std::string name;
+            if (r.status == 200) {
+                Reader rd{t.data(), t.data() + t.size()};
+                const Place p = read_place(rd);
+                if (!p.town.empty()) name = p.town + (p.country.empty() ? "" : ", " + p.country);
+            }
+            at = town.emplace(k, name).first;
+        }
+        if (!at->second.empty()) l.place = at->second;
+    }
+}
+
+} // namespace
+
+int line_rank(const LineVariant& v, const std::string& line) { return rank_of(v.ref, v.name, ref_key(line)); }
+
+std::vector<CityHit> find_cities(const std::string& city, std::string& err) {
+    std::vector<CityHit> out;
+    err.clear();
+    const auto g = nominatim("search?format=json&addressdetails=1&limit=8&q=" + url_escape(city));
+    if (g.status != 200) {
+        err = tr_lit("No se pudo buscar la ciudad (sin conexión?)");
         return out;
     }
-    if (city.empty() || line.empty()) {
+    const std::string gt(g.body.begin(), g.body.end());
+    Reader r{gt.data(), gt.data() + gt.size()};
+    std::vector<Place> all;
+    r.array([&] { all.push_back(read_place(r)); });
+    // (a street or a shop called like it only counts where no town is)
+    const bool towns = std::any_of(all.begin(), all.end(), [](const Place& p) { return p.cls == "boundary" || p.cls == "place"; });
+    for (const auto& p : all) {
+        if (towns && p.cls != "boundary" && p.cls != "place") continue;
+        if (p.bb[1] <= p.bb[0] || p.bb[3] <= p.bb[2]) continue;
+        CityHit h;
+        const std::string own = p.name.empty() ? p.town : p.name;
+        h.name = own;
+        if (!p.state.empty() && no_accents(p.state) != no_accents(own)) h.name += ", " + p.state;
+        if (!p.country.empty() && p.country != own) h.name += ", " + p.country;
+        h.country = p.country, h.cc = p.cc;
+        h.lat = p.la, h.lon = p.lo;
+        h.s = p.bb[0], h.n = p.bb[1], h.w = p.bb[2], h.e = p.bb[3];
+        // (the town, its district and its province come one by one: the first of them is enough)
+        const bool had = std::any_of(out.begin(), out.end(), [&](const CityHit& o) {
+            return o.cc == h.cc && (o.name == h.name || metres(o.lat, o.lon, h.lat, h.lon) < 40000 ||
+                                    (o.lat > h.s && o.lat < h.n && o.lon > h.w && o.lon < h.e));
+        });
+        if (!had) out.push_back(std::move(h));
+    }
+    if (out.empty()) err = tr_lit("No encuentro esa ciudad");
+    return out;
+}
+
+std::vector<LineVariant> search_lines(const CityHit& city, const std::string& line, std::string& err) {
+    std::vector<LineVariant> out;
+    err.clear();
+    const std::string want = ref_key(line), base = base_of(want);
+    if (want.empty()) {
         err = tr_lit("Poné la ciudad y la línea");
         return out;
     }
-    // where is the city (Nominatim: one request per search, as its rules ask)
-    const auto g = http::http_get(
-        widen("https://nominatim.openstreetmap.org/search?format=json&limit=1&q=" + url_escape(city)), kUa);
-    const std::string gt(g.body.begin(), g.body.end());
-    double bb[4] = {0, 0, 0, 0};
-    const auto b = gt.find("\"boundingbox\":[");
-    if (g.status != 200 || b == std::string::npos) {
-        err = g.status == 200 ? tr_lit("No encuentro esa ciudad") : tr_lit("No se pudo buscar la ciudad (sin conexión?)");
-        return out;
+    // (a province or a country is too large to look through: ~60 km round its middle)
+    const double cla = (city.s + city.n) * 0.5, clo = (city.w + city.e) * 0.5;
+    const double hla = (std::clamp)((city.n - city.s) * 0.5, 0.04, 0.30), hlo = (std::clamp)((city.e - city.w) * 0.5, 0.05, 0.38);
+    std::string re; // the line's number with anything but a digit round it; a name ("M10", "Expreso A") with its gaps free
+    if (is_digit(base[0])) re = "(^|[^0-9])" + base + "([^0-9]|$)";
+    else {
+        re = "^[^0-9]*";
+        const auto w = tokens(line);
+        for (std::size_t i = 0; i < w.size(); ++i) re += (i ? "[^0-9A-Za-z]*" : "") + w[i];
     }
-    {
-        const char* p = gt.c_str() + b + 15;
-        for (double& v : bb) {
-            while (*p && *p != '"') ++p;
-            if (*p) ++p;
-            v = std::strtod(p, nullptr);
-            while (*p && *p != '"') ++p;
-            if (*p) ++p;
-        }
-    }
-    // (a province or a country is too large to look through: its middle ~60 km)
-    const double cla = (bb[0] + bb[1]) * 0.5, clo = (bb[2] + bb[3]) * 0.5;
-    const double hla = (std::clamp)((bb[1] - bb[0]) * 0.5, 0.04, 0.30), hlo = (std::clamp)((bb[3] - bb[2]) * 0.5, 0.05, 0.38);
-    std::string re;
-    for (char c : line) {
-        if (std::strchr(".^$|()[]{}*+?\\\"", c)) {
-            if (c != '"') re += std::string("\\\\") + c;
-        } else re += c;
-    }
-    char q[768];
-    std::snprintf(q, sizeof(q),
-                  "[out:json][timeout:40];relation[type=route][route~\"^(bus|trolleybus|minibus)$\"][ref~\"^(L[ií]nea )?%s([ -]?[A-Z]?)([ (/-].*)?$\",i]"
-                  "(%.4f,%.4f,%.4f,%.4f);out tags;",
-                  re.c_str(), cla - hla, clo - hlo, cla + hla, clo + hlo);
-    const auto t = overpass(q, err, nullptr, 3);
+    char box[96];
+    std::snprintf(box, sizeof(box), "(%.4f,%.4f,%.4f,%.4f)", cla - hla, clo - hlo, cla + hla, clo + hlo);
+    const std::string kind = "relation[type=route][route~\"^(bus|trolleybus|minibus)$\"]";
+    const auto t = overpass_quick("[out:json][timeout:40];(" + kind + "[ref~\"" + re + "\",i]" + box + ";" + kind + "[!ref][name~\"" + re + "\",i]" + box + ";);out body;", err);
     if (t.empty()) return out;
     OsmData d;
     if (!parse_osm_json(t, d)) {
@@ -550,12 +893,66 @@ std::vector<LineVariant> search_lines(const std::string& city, const std::string
         return out;
     }
     err.clear();
-    for (const auto& [id, r] : d.rels) out.push_back(from_rel(r));
-    std::sort(out.begin(), out.end(), [](const LineVariant& a, const LineVariant& c) {
-        return std::tie(a.ref, a.name, a.osm_id) < std::tie(c.ref, c.name, c.osm_id);
+    std::vector<std::pair<int, LineVariant>> all;
+    int best = 9;
+    for (const auto& [id, r] : d.rels) {
+        auto v = variant_of(r);
+        if (v.ref.empty()) { // (its number is in its name)
+            const auto w = tokens(v.name.substr(0, v.name.find(':')));
+            v.ref = is_digit(base[0]) && std::find(w.begin(), w.end(), base) != w.end() ? base : v.name.substr(0, v.name.find(':'));
+        }
+        const int k = rank_of(v.ref, v.name + " " + tag(r.tags, "description") + " " + tag(r.tags, "local_ref"), want);
+        if (k > 3) continue;
+        best = (std::min)(best, k);
+        all.emplace_back(k, std::move(v));
+    }
+    if (best < 3) std::erase_if(all, [](const auto& a) { return a.first == 3; }); // (other branches: only where that one is not there)
+    std::sort(all.begin(), all.end(), [](const auto& a, const auto& c) {
+        return std::tie(a.first, a.second.op, a.second.ref, a.second.name, a.second.osm_id) < std::tie(c.first, c.second.op, c.second.ref, c.second.name, c.second.osm_id);
     });
+    std::set<std::string> had; // (the same way drawn twice)
+    for (auto& [k, v] : all)
+        if (had.insert(no_accents(ref_key(v.ref) + "|" + v.op + "|" + v.from + "|" + v.to + "|" + v.name)).second) out.push_back(std::move(v));
+    fill_ends(out, d, city.name);
     if (out.empty()) err = tr_lit("OpenStreetMap no tiene esa línea ahí; probá con un archivo GTFS de la ciudad");
     return out;
+}
+
+std::int64_t pasted_relation(const std::string& s) {
+    const auto at = s.find("relation/");
+    if (at != std::string::npos) return std::strtoll(s.c_str() + at + 9, nullptr, 10);
+    if (s.size() >= 6 && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); })) return std::strtoll(s.c_str(), nullptr, 10);
+    return 0;
+}
+
+std::vector<LineVariant> search_lines(const std::string& city, const std::string& line, std::string& err) {
+    std::vector<LineVariant> out;
+    err.clear();
+    // a relation link or number
+    for (const auto* s : {&city, &line}) {
+        const std::int64_t id = pasted_relation(*s);
+        if (id <= 0) continue;
+        OsmData d;
+        if (!fetch_relation(id, d, err, nullptr)) return out;
+        const auto& r = d.rels.at(id);
+        if (tag(r.tags, "type") == "route_master") {
+            std::string q = "[out:json][timeout:40];relation(id:";
+            for (std::size_t i = 0; i < r.members.size(); ++i) q += (i ? "," : "") + std::to_string(r.members[i].ref);
+            const auto t = overpass(q + ");out body;", err, nullptr);
+            OsmData m;
+            if (!t.empty()) parse_osm_json(t, m);
+            for (const auto& [k, x] : m.rels) out.push_back(variant_of(x));
+        } else {
+            out.push_back(variant_of(r));
+        }
+        return out;
+    }
+    if (city.empty() || line.empty()) {
+        err = tr_lit("Poné la ciudad y la línea");
+        return out;
+    }
+    const auto hits = find_cities(city, err);
+    return hits.empty() ? out : search_lines(hits[0], line, err);
 }
 
 // ---- GTFS (.zip of .txt tables) ----
@@ -599,9 +996,7 @@ struct Zip {
         if (file) std::fclose(file);
     }
     FILE* file = nullptr;
-    // rows of a table through a callback: columns by name (missing = "")
-    bool table(const char* name, const std::vector<std::string>& cols,
-               const std::function<bool(const std::vector<std::string>&)>& f) {
+    int find(const char* name) {
         int idx = -1;
         for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&z); ++i) {
             char fn[512];
@@ -611,6 +1006,72 @@ struct Zip {
                                                                           std::string("/") + name) == 0))
                 idx = static_cast<int>(i);
         }
+        return idx;
+    }
+    std::uint64_t size_of(const char* name) { // unpacked
+        const int i = find(name);
+        mz_zip_archive_file_stat st{};
+        return i >= 0 && mz_zip_reader_file_stat(&z, static_cast<mz_uint>(i), &st) ? st.m_uncomp_size : 0;
+    }
+    // The wanted columns of a big table, as they stand in the file. Rows with a comma inside quotes before the last of them
+    // are not for this.
+    bool lines(const char* name, const std::vector<std::string>& cols, const std::function<bool(const std::string_view*)>& f) {
+        const int idx = find(name);
+        if (idx < 0) return false;
+        auto* it = mz_zip_reader_extract_iter_new(&z, static_cast<mz_uint>(idx), 0);
+        if (!it) return false;
+        std::string buf;
+        std::vector<int> want;
+        std::vector<std::string_view> v(cols.size());
+        std::size_t last = 0; // the last column wanted
+        bool go = true;
+        for (std::size_t keep = 0; go;) {
+            buf.erase(0, buf.size() - keep);
+            buf.resize(keep + (1u << 20));
+            const std::size_t got = mz_zip_reader_extract_iter_read(it, buf.data() + keep, 1u << 20);
+            buf.resize(keep + got);
+            if (!got) buf += '\n';
+            const char *p = buf.data(), *e = p + buf.size();
+            while (go && p < e) {
+                const char* n = static_cast<const char*>(std::memchr(p, '\n', static_cast<std::size_t>(e - p)));
+                if (!n) break;
+                const char* a = p;
+                p = n + 1;
+                if (want.empty()) {
+                    if (n - a >= 3 && std::memcmp(a, "\xEF\xBB\xBF", 3) == 0) a += 3;
+                    const char* q = a;
+                    for (auto h : csv_row(q, n)) {
+                        while (!h.empty() && (h.back() == ' ' || h.back() == '\r')) h.pop_back();
+                        const auto k = std::find(cols.begin(), cols.end(), h);
+                        want.push_back(k == cols.end() ? -1 : static_cast<int>(k - cols.begin()));
+                        if (want.back() >= 0) last = want.size() - 1;
+                    }
+                    continue;
+                }
+                for (auto& s : v) s = {};
+                for (std::size_t c = 0; c <= last && a <= n; ++c) {
+                    const char* m = static_cast<const char*>(std::memchr(a, ',', static_cast<std::size_t>(n - a)));
+                    const char* z1 = m ? m : n;
+                    if (want[c] >= 0) {
+                        const char *x = a, *y = z1;
+                        while (y > x && (y[-1] == '\r' || y[-1] == '"' || y[-1] == ' ')) --y;
+                        while (x < y && (*x == '"' || *x == ' ')) ++x;
+                        v[static_cast<std::size_t>(want[c])] = {x, static_cast<std::size_t>(y - x)};
+                    }
+                    a = z1 + 1;
+                }
+                go = v[0].empty() || f(v.data());
+            }
+            if (!got) break;
+            keep = static_cast<std::size_t>(e - p);
+        }
+        mz_zip_reader_extract_iter_free(it);
+        return true;
+    }
+    // rows of a table through a callback: columns by name (missing = "")
+    bool table(const char* name, const std::vector<std::string>& cols,
+               const std::function<bool(const std::vector<std::string>&)>& f) {
+        const int idx = find(name);
         if (idx < 0) return false;
         // read as it unpacks: a city's stop_times.txt has more than a gigabyte
         auto* it = mz_zip_reader_extract_iter_new(&z, static_cast<mz_uint>(idx), 0);
@@ -684,22 +1145,15 @@ struct Zip {
 } // namespace
 
 std::vector<Feed> find_feeds(const std::string& city, const fs::path& cache, std::string& err) {
+    const auto hits = find_cities(city, err);
+    return hits.empty() ? std::vector<Feed>{} : find_feeds(hits[0], cache, err);
+}
+
+std::vector<Feed> find_feeds(const CityHit& city, const fs::path& cache, std::string& err) {
     std::vector<Feed> out;
     err.clear();
-    const auto g = http::http_get(widen("https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=1&q=" + url_escape(city)), kUa);
-    const std::string gt(g.body.begin(), g.body.end());
-    std::string cc;
-    if (const auto i = gt.find("\"country_code\":\""); i != std::string::npos) cc = gt.substr(i + 16, 2);
-    for (auto& ch : cc) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-    auto num = [&](const char* k) {
-        const auto at = gt.find(k);
-        return at == std::string::npos ? 1e9 : std::strtod(gt.c_str() + at + std::strlen(k), nullptr);
-    };
-    const double la = num("\"lat\":\""), lo = num("\"lon\":\"");
-    if (g.status != 200 || la > 1e8 || lo > 1e8) {
-        err = g.status == 200 ? tr_lit("No encuentro esa ciudad") : tr_lit("No se pudo buscar la ciudad (sin conexión?)");
-        return out;
-    }
+    const double la = city.lat, lo = city.lon;
+    const std::string& cc = city.cc;
     std::error_code ec;
     fs::create_directories(cache, ec);
     const fs::path file = cache / "feeds_v2.csv";
@@ -729,13 +1183,15 @@ std::vector<Feed> find_feeds(const std::string& city, const fs::path& cache, std
         const double s = std::strtod(at(c_s).c_str(), nullptr), n = std::strtod(at(c_n).c_str(), nullptr), w = std::strtod(at(c_w).c_str(), nullptr),
                      o = std::strtod(at(c_e).c_str(), nullptr);
         if (la < s || la > n || lo < w || lo > o) continue;
-        // (a stray stop at 0, 0 makes a small town's box span half the world: a big one only counts in its own country)
-        if ((n - s) * (o - w) > 60.0 && !cc.empty() && at(c_cc) != cc) continue;
+        // (another country's: a stray stop at 0, 0 makes a small town's box span half the world)
+        if (!cc.empty() && !at(c_cc).empty() && at(c_cc) != cc) continue;
+        if (at(c_cc).empty() && (n - s) * (o - w) > 60.0) continue;
         Feed f;
         f.id = at(c_id);
         f.provider = at(c_prov) + (at(c_name).empty() ? "" : " (" + at(c_name) + ")");
-        for (const auto i : {c_mun, c_sub, c_cc})
-            if (!at(i).empty()) f.place += (f.place.empty() ? "" : ", ") + at(i);
+        for (const auto i : {c_mun, c_sub})
+            if (!at(i).empty() && f.place != at(i)) f.place += (f.place.empty() ? "" : ", ") + at(i);
+        if (const auto& where = city.country.empty() ? at(c_cc) : city.country; !where.empty()) f.place += (f.place.empty() ? "" : ", ") + where;
         const auto auth = at(c_auth);
         f.url = !at(c_latest).empty() ? at(c_latest) : auth.empty() || auth == "0" ? at(c_direct) : std::string();
         f.license = at(c_lic);
@@ -765,7 +1221,74 @@ fs::path download_feed(const Feed& f, const fs::path& cache, std::string& err, s
     return {};
 }
 
-std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& line, std::string& err) {
+void search_everywhere(const CityHit& city, const std::string& line, const fs::path& cache, const std::shared_ptr<Sweep>& s) {
+    // (the official ones first: OpenStreetMap's only for the lines they do not have)
+    const auto add = [line](Sweep& w, std::vector<LineVariant> v) {
+        std::lock_guard<std::mutex> lk(w.mu);
+        std::set<std::string> had; // (a second file with the same line of the same company adds nothing)
+        const auto key = [](const LineVariant& l) { return ref_key(l.ref) + "|" + no_accents(l.op); };
+        for (const auto& l : w.lines)
+            if (!l.gtfs_zip.empty()) had.insert(key(l));
+        for (auto& l : v)
+            if (l.gtfs_zip.empty() || !had.count(key(l))) w.lines.push_back(std::move(l));
+        std::set<std::string> official;
+        int top = 9;
+        for (const auto& l : w.lines) {
+            if (!l.gtfs_zip.empty()) official.insert(base_of(ref_key(l.ref))); // (the 84A is a branch of the 84)
+            top = (std::min)(top, line_rank(l, line));
+        }
+        std::erase_if(w.lines, [&](const LineVariant& l) { return (l.gtfs_zip.empty() && official.count(base_of(ref_key(l.ref)))) || (top < 3 && line_rank(l, line) >= 3); });
+        ++w.done;
+        ++w.version;
+    };
+    {
+        std::lock_guard<std::mutex> lk(s->mu);
+        s->total = 1;
+    }
+    const auto osm_in = std::make_shared<std::atomic<bool>>(false);
+    std::thread([s, city, line, add, osm_in] { // (not waited for when the search is stopped)
+        std::string e;
+        auto v = search_lines(city, line, e);
+        if (!e.empty()) {
+            std::lock_guard<std::mutex> lk(s->mu);
+            s->error = e;
+        }
+        add(*s, std::move(v));
+        *osm_in = true;
+    }).detach();
+    std::string e;
+    auto feeds = find_feeds(city, cache, e);
+    std::stable_partition(feeds.begin(), feeds.end(), [](const Feed& f) { return !f.old; }); // (an old one may be all there is of a line)
+    if (feeds.size() > 12) feeds.resize(12); // (from the city's own to the country's)
+    {
+        std::lock_guard<std::mutex> lk(s->mu);
+        s->total += static_cast<int>(feeds.size());
+        ++s->version;
+    }
+    std::atomic<std::size_t> next{0};
+    std::vector<std::thread> crew;
+    for (int k = 0; k < 3; ++k)
+        crew.emplace_back([&] {
+            for (std::size_t i; !s->stop && (i = next++) < feeds.size();) {
+                const auto& f = feeds[i];
+                {
+                    std::lock_guard<std::mutex> lk(s->mu);
+                    s->now = f.provider;
+                }
+                std::string err;
+                std::atomic<std::uint64_t> got{0};
+                const auto zip = download_feed(f, cache, err, got, s->stop);
+                s->bytes += got.load();
+                add(*s, zip.empty() || s->stop ? std::vector<LineVariant>{} : search_gtfs(zip, line, &city, err));
+            }
+        });
+    for (auto& t : crew) t.join();
+    while (!*osm_in && !s->stop) std::this_thread::sleep_for(std::chrono::milliseconds(60));
+}
+
+std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& line, std::string& err) { return search_gtfs(zip, line, nullptr, err); }
+
+std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& line, const CityHit* near_, std::string& err) {
     std::vector<LineVariant> out;
     err.clear();
     Zip z(zip);
@@ -774,53 +1297,157 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
         return out;
     }
     struct Route {
-        std::string shorty, longy;
+        std::string shorty, longy, agency;
+        int rank = 9;
     };
     std::map<std::string, Route> routes;
-    const std::string want = lower(line);
-    const bool has = z.table("routes.txt", {"route_id", "route_short_name", "route_long_name", "route_type"}, [&](const auto& r) {
+    const std::string want = ref_key(line);
+    int top = 9;
+    const bool has = z.table("routes.txt", {"route_id", "route_short_name", "route_long_name", "route_type", "agency_id", "route_desc"}, [&](const auto& r) {
         if (!r[3].empty()) {
             const int t = std::atoi(r[3].c_str());
             if (!(t == 3 || t == 11 || (t >= 700 && t < 800))) return true; // buses
         }
-        const auto s = lower(r[1]);
-        const bool m = want.empty() || s == want ||
-                       (s.size() > want.size() && s.compare(0, want.size(), want) == 0 &&
-                        !std::isdigit(static_cast<unsigned char>(s[want.size()])));
-        if (m) routes[r[0]] = {r[1], r[2]};
+        const int k = rank_of(r[1].empty() ? r[2] : r[1], r[1] + " " + r[2] + " " + r[5], want);
+        if (k > 3) return true;
+        top = (std::min)(top, k);
+        const bool code = r[2].find(' ') == std::string::npos && !r[5].empty(); // ("JNAMBA084": its name is in the description)
+        routes[r[0]] = {r[1], code ? r[5] : r[2], r[4], k};
         return true;
     });
     if (!has) {
         err = tr_lit("Ese .zip no es un GTFS (falta routes.txt)");
         return out;
     }
-    // one trip per route, direction and shape: the most used shape first
+    if (top < 3) std::erase_if(routes, [](const auto& r) { return r.second.rank == 3; });
+    if (routes.empty()) {
+        err = tr_lit("Ese GTFS no tiene esa línea");
+        return out;
+    }
+    std::map<std::string, std::string> agency; // (one alone may go without an id)
+    z.table("agency.txt", {"agency_id", "agency_name"}, [&](const auto& r) {
+        agency[r[0]] = r[1];
+        return true;
+    });
+    // one trip per route and direction: its most used shape
     struct Pick {
-        std::string trip, head;
+        std::string trip, head, shape;
         int n = 0;
     };
     std::map<std::tuple<std::string, std::string, std::string>, Pick> picks;
     z.table("trips.txt", {"route_id", "trip_id", "trip_headsign", "direction_id", "shape_id"}, [&](const auto& r) {
         if (!routes.count(r[0])) return true;
         auto& p = picks[{r[0], r[3], r[4].empty() ? r[2] : r[4]}];
-        if (p.n++ == 0) p.trip = r[1], p.head = r[2];
+        if (p.n++ == 0) p.trip = r[1], p.head = r[2], p.shape = r[4];
         return true;
     });
     std::map<std::pair<std::string, std::string>, const Pick*> best;
-    std::map<std::pair<std::string, std::string>, std::string> best_route;
     for (const auto& [k, p] : picks) {
         auto& b = best[{std::get<0>(k), std::get<1>(k)}];
         if (!b || p.n > b->n) b = &p;
     }
-    for (const auto& [k, p] : best) {
+    // where each one starts and ends: its shape's ends (a city's stop_times.txt has over a gigabyte; its shapes a few MB)
+    struct Way {
+        std::vector<std::tuple<int, double, double>> pts;
+        std::string first, last; // stop ids
+        int lo = INT_MAX, hi = INT_MIN, stops = 0;
+    };
+    std::map<std::string, Way> shapes, trips;
+    for (const auto& [k, p] : best)
+        if (!p->shape.empty()) shapes[p->shape];
+    if (!shapes.empty())
+        z.table("shapes.txt", {"shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"}, [&](const auto& r) {
+            if (const auto i = shapes.find(r[0]); i != shapes.end())
+                i->second.pts.emplace_back(std::atoi(r[3].c_str()), std::strtod(r[1].c_str(), nullptr), std::strtod(r[2].c_str(), nullptr));
+            return true;
+        });
+    const auto shape_of = [&](const Pick& p) -> Way* {
+        const auto i = p.shape.empty() ? shapes.end() : shapes.find(p.shape);
+        return i == shapes.end() || i->second.pts.size() < 2 ? nullptr : &i->second;
+    };
+    const bool small_ = z.size_of("stop_times.txt") < (300ull << 20);
+    std::set<std::string> left;
+    for (const auto& [k, p] : best)
+        if (small_ || !shape_of(*p)) trips[p->trip], left.insert(p->trip);
+    if (!trips.empty()) {
+        std::size_t since = 0; // (a trip's stops stand together)
+        z.table("stop_times.txt", {"trip_id", "stop_id", "stop_sequence"}, [&](const auto& r) {
+            if (const auto i = trips.find(r[0]); i != trips.end()) {
+                auto& w = i->second;
+                const int q = std::atoi(r[2].c_str());
+                if (q < w.lo) w.lo = q, w.first = r[1];
+                if (q > w.hi) w.hi = q, w.last = r[1];
+                if (w.stops++ == 0) left.erase(r[0]);
+                since = 0;
+            }
+            return !left.empty() || ++since < 200000;
+        });
+    }
+    std::map<std::string, GtfsStop> stops;
+    z.table("stops.txt", {"stop_id", "stop_name", "stop_lat", "stop_lon"}, [&](const auto& r) {
+        stops[r[0]] = {r[1], std::strtod(r[2].c_str(), nullptr), std::strtod(r[3].c_str(), nullptr)};
+        return true;
+    });
+    const auto nearest = [&](double la, double lo) -> std::string {
+        const std::string* b = nullptr;
+        double bd = 400;
+        for (const auto& [id, s] : stops)
+            if (std::fabs(s.lat - la) < 0.004)
+                if (const double m = metres(la, lo, s.lat, s.lon); m < bd) bd = m, b = &s.name;
+        return b ? *b : std::string();
+    };
+    const auto inside = [&](double la, double lo) {
+        // (some way out of town still counts: a suburb's line)
+        const double a = (std::max)(0.05, (near_->n - near_->s) * 0.25), b = (std::max)(0.05, (near_->e - near_->w) * 0.25);
+        return la > near_->s - a && la < near_->n + a && lo > near_->w - b && lo < near_->e + b;
+    };
+    struct Row {
+        int rank;
+        bool here;
         LineVariant v;
+        std::string dir;
+    };
+    std::vector<Row> rows;
+    for (const auto& [k, p] : best) {
         const auto& r = routes[k.first];
+        Row row{r.rank, near_ == nullptr, {}, k.second};
+        auto& v = row.v;
         v.ref = r.shorty.empty() ? r.longy : r.shorty;
         v.name = r.shorty.empty() ? p->head : r.shorty + (p->head.empty() ? (r.longy.empty() ? "" : ": " + r.longy) : " -> " + p->head);
-        v.to = p->head;
         v.gtfs_shape = p->trip;
-        out.push_back(std::move(v));
+        v.gtfs_zip = zip;
+        if (const auto a = agency.find(r.agency); a != agency.end()) v.op = a->second;
+        else if (agency.size() == 1) v.op = agency.begin()->second;
+        if (const auto t = trips.find(p->trip); t != trips.end() && t->second.stops) {
+            v.stops = t->second.stops;
+            for (const bool first : {true, false})
+                if (const auto s = stops.find(first ? t->second.first : t->second.last); s != stops.end()) {
+                    (first ? v.from : v.to) = s->second.name;
+                    row.here = row.here || inside(s->second.lat, s->second.lon);
+                }
+        }
+        if (Way* w = shape_of(*p)) {
+            auto& q = w->pts;
+            std::sort(q.begin(), q.end());
+            double m = 0;
+            for (std::size_t i = 0; i + 1 < q.size(); ++i) m += metres(std::get<1>(q[i]), std::get<2>(q[i]), std::get<1>(q[i + 1]), std::get<2>(q[i + 1]));
+            v.km = m / 1000;
+            if (v.from.empty()) v.from = nearest(std::get<1>(q.front()), std::get<2>(q.front()));
+            if (v.to.empty()) v.to = nearest(std::get<1>(q.back()), std::get<2>(q.back()));
+            for (std::size_t i = 0; i < q.size() && !row.here; ++i) row.here = inside(std::get<1>(q[i]), std::get<2>(q[i]));
+        }
+        if (v.to.empty()) v.to = p->head;
+        if (near_) v.place = near_->name;
+        rows.push_back(std::move(row));
+    }
+    // (a whole country's file has an "8" in every town: the ones of this city, if it has any)
+    if (std::any_of(rows.begin(), rows.end(), [](const Row& r) { return r.here; })) std::erase_if(rows, [](const Row& r) { return !r.here; });
+    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+        return std::tie(a.rank, a.v.op, a.v.ref, a.dir, a.v.gtfs_shape) < std::tie(b.rank, b.v.op, b.v.ref, b.dir, b.v.gtfs_shape);
+    });
+    for (auto& r : rows) {
         if (out.size() >= 400) break;
+        out.push_back(std::move(r.v));
     }
     if (out.empty()) err = tr_lit("Ese GTFS no tiene esa línea");
     return out;
@@ -837,10 +1464,11 @@ std::vector<GtfsNear> gtfs_near(const fs::path& zip, const std::function<bool(do
         return true;
     });
     std::map<std::tuple<std::string, std::string, std::string>, std::pair<int, std::string>> used; // route, direction, shape
-    z.table("trips.txt", {"route_id", "trip_headsign", "direction_id", "shape_id"}, [&](const auto& r) {
+    std::map<std::tuple<std::string, std::string, std::string>, std::string> stands; // -> a trip of it
+    z.table("trips.txt", {"route_id", "trip_headsign", "direction_id", "shape_id", "trip_id"}, [&](const auto& r) {
         if (r[3].empty() || !lines.count(r[0])) return true;
         auto& u = used[{r[0], r[2], r[3]}];
-        if (u.first++ == 0) u.second = r[1];
+        if (u.first++ == 0) u.second = r[1], stands[{r[0], r[2], r[3]}] = r[4];
         return true;
     });
     std::map<std::pair<std::string, std::string>, std::pair<int, std::string>> best; // route, direction -> its usual shape
@@ -859,7 +1487,9 @@ std::vector<GtfsNear> gtfs_near(const fs::path& zip, const std::function<bool(do
         auto& p = pts[b.second];
         std::sort(p.begin(), p.end());
         std::vector<std::pair<double, double>> run;
-        double l = 0;
+        double l = 0, seen = 0, whole = 0; // metres: of this stretch, up to here, of all of it
+        for (std::size_t i = 1; i < p.size(); ++i) whole += metres(std::get<1>(p[i - 1]), std::get<2>(p[i - 1]), std::get<1>(p[i]), std::get<2>(p[i]));
+        const std::tuple<int, double, double>* was = nullptr;
         const auto end = [&] {
             if (l >= least) {
                 GtfsNear n;
@@ -868,16 +1498,25 @@ std::vector<GtfsNear> gtfs_near(const fs::path& zip, const std::function<bool(do
                 n.ref = lines[k.first].first;
                 n.to = used[{k.first, k.second, b.second}].second;
                 n.name = n.ref + (n.to.empty() ? "" : " -> " + n.to);
+                n.zip = zip;
+                n.trip = stands[{k.first, k.second, b.second}];
+                n.before = seen - l;
+                n.whole = whole;
                 out.push_back(std::move(n));
             }
             run.clear();
             l = 0;
         };
-        for (const auto& [q, la, lo] : p) {
+        for (const auto& pt : p) {
+            const auto& [q, la, lo] = pt;
+            const double leg = was ? metres(std::get<1>(*was), std::get<2>(*was), la, lo) : 0.0;
+            was = &pt;
             if (!here(la, lo)) {
                 end();
+                seen += leg;
                 continue;
             }
+            seen += leg;
             if (!run.empty()) l += std::hypot((la - run.back().first) * 111195.0, (lo - run.back().second) * 111195.0 * std::cos(la * 0.0174533));
             run.emplace_back(la, lo);
         }
@@ -885,6 +1524,40 @@ std::vector<GtfsNear> gtfs_near(const fs::path& zip, const std::function<bool(do
     }
     std::sort(out.begin(), out.end(), [](const GtfsNear& a, const GtfsNear& b) { return a.metres > b.metres; });
     return out;
+}
+
+std::vector<fs::path> gtfs_files(const Options& o) {
+    std::vector<fs::path> v;
+    const auto add = [&](const fs::path& p) {
+        if (!p.empty() && std::find(v.begin(), v.end(), p) == v.end()) v.push_back(p);
+    };
+    add(o.gtfs_zip);
+    for (const auto& l : o.lines) add(l.gtfs_zip);
+    for (const auto& p : o.gtfs_more) add(p);
+    return v;
+}
+
+std::vector<GtfsNear> gtfs_near(const Options& o, const std::function<bool(double, double)>& here, double least) {
+    std::vector<GtfsNear> out;
+    std::set<std::string> had; // (two files with the same city: each line from the first that has it)
+    for (const auto& z : gtfs_files(o)) {
+        auto v = gtfs_near(z, here, least);
+        std::set<std::string> refs;
+        for (auto& n : v) {
+            if (had.count(n.ref)) continue;
+            refs.insert(n.ref);
+            out.push_back(std::move(n));
+        }
+        had.insert(refs.begin(), refs.end());
+    }
+    std::stable_sort(out.begin(), out.end(), [](const GtfsNear& a, const GtfsNear& b) { return a.metres > b.metres; });
+    return out;
+}
+
+bool line_trip(const Options& o, const LineVariant& v, GtfsTrip& out, std::string& err) {
+    if (!is_place(v)) return gtfs_trip(v.gtfs_zip.empty() ? o.gtfs_zip : v.gtfs_zip, v.gtfs_shape, out, err);
+    out.shape = {{v.lat, v.lon - 0.0002}, {v.lat, v.lon + 0.0002}}; // (only until the streets are here: see street_by)
+    return true;
 }
 
 bool gtfs_trip(const fs::path& zip, const std::string& trip_id, GtfsTrip& out, std::string& err) {
@@ -933,5 +1606,8 @@ bool gtfs_trip(const fs::path& zip, const std::string& trip_id, GtfsTrip& out, s
     }
     return true;
 }
+
+
+#include "gtfs_times.inc.cpp"
 
 } // namespace omsi::routegen

@@ -1,8 +1,9 @@
 GeoJobResult download_tile_aerial_satellite(const SatelliteProvider provider, const TileWgs84Bounds& bounds,
                                             const float tile_size_m, const int output_px,
-                                            const std::filesystem::path& out_jpg, const std::string& api_key,
+                                            const std::filesystem::path& out_jpg, const std::string& key,
                                             const std::string& custom_url_template) {
     GeoJobResult r{};
+    std::string api_key = key;
     const HRESULT co_hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     struct CoScope {
         bool active = false;
@@ -20,12 +21,9 @@ GeoJobResult download_tile_aerial_satellite(const SatelliteProvider provider, co
         r.message = omsi::ui::i18n::tr_lit("Bounds WGS84 invalidos — revisa ref lat/lon");
         return r;
     }
-    if (provider == SatelliteProvider::MapTiler && api_key.empty()) {
-        r.message = omsi::ui::i18n::tr_lit("MapTiler: clave gratis en maptiler.com");
-        return r;
-    }
-    if (provider == SatelliteProvider::BingAerial && api_key.empty()) {
-        r.message = omsi::ui::i18n::tr_lit("Bing: clave gratis en portal.azure.com (Bing Maps)");
+    const auto* source = aerial_source(provider);
+    if (source && api_key.empty() && (source->key == AerialKey::MapTiler || source->key == AerialKey::Google)) {
+        r.message = aerial_key_missing(provider);
         return r;
     }
     if (provider == SatelliteProvider::GeoportalPlOrto || provider == SatelliteProvider::GeoportalPlOrtoHiRes) {
@@ -47,8 +45,13 @@ GeoJobResult download_tile_aerial_satellite(const SatelliteProvider provider, co
         return r;
     }
     if (provider == SatelliteProvider::GoogleMapTiles) {
-        r.message = omsi::ui::i18n::tr_lit("Usa download_tile_aerial_bmp para Google Map Tiles");
-        return r;
+        int status = 0;
+        const auto session = google_tiles_session(api_key, status);
+        if (session.empty()) {
+            r.message = aerial_refusal(provider, status == 200 ? 403 : status);
+            return r;
+        }
+        api_key = session + "&key=" + api_key;
     }
     if (provider == SatelliteProvider::GoogleStaticMaps) {
         r.message = omsi::ui::i18n::tr_lit("Usa download_tile_aerial_google_static");
@@ -64,13 +67,15 @@ GeoJobResult download_tile_aerial_satellite(const SatelliteProvider provider, co
     // Always size zoom from the WGS84 footprint (611.5·cos(lat) for world tiles), not a stale 300 m.
     float size_m = tile_metric_size_from_bounds(bounds);
     if (size_m < 1.f) size_m = tile_size_m > 1.f ? tile_size_m : kWorldEquatorTileMeters;
-    // Google mt*: scale=2/4 serves 512/1024 px per XYZ tile (real detail, not upscale).
+    // Google mt*: scale=2/4 serves 512/1024 px per XYZ tile (real detail, not upscale). MapTiler: always 512.
     const int google_mt_scale =
-        (provider == SatelliteProvider::GoogleMtSatellite) ? ((output_px >= 4096) ? 4 : 2) : 1;
+        (provider == SatelliteProvider::GoogleMtSatellite) ? ((output_px >= 4096) ? 4 : 2) : provider == SatelliteProvider::MapTiler ? 2 : 1;
+    const int closer = google_mt_scale == 4 ? 2 : google_mt_scale == 2 ? 1 : 0; // (levels a tile that dense stands for)
     const int tile_px = 256 * google_mt_scale;
-    int z = pick_zoom_for_tile(size_m, lat_mid, output_px);
+    const int z_max = (source ? source->max_zoom : 22) - closer; // (closer than this there is nothing)
+    int z = (std::min)(z_max, (std::max)(0, pick_zoom_for_tile(size_m, lat_mid, output_px) - closer));
     // Guarantee crop has enough *image* pixels before resize (account for hi-DPI tiles).
-    for (; z < 22; ++z) {
+    for (; z < z_max; ++z) {
         const double span_px = std::abs(mercator_pixel_x(bounds.east, z) - mercator_pixel_x(bounds.west, z));
         if (span_px * static_cast<double>(google_mt_scale) >= static_cast<double>(output_px) * 0.98) break;
     }
@@ -119,8 +124,8 @@ GeoJobResult download_tile_aerial_satellite(const SatelliteProvider provider, co
     std::atomic<int> got{0};
     std::vector<std::thread> pool;
     pool.reserve(n_workers);
-    // Esri answers a flat grey square ("Map data not yet available") where it has no photo that close: the level
-    // above, enlarged, takes its place
+    // Where there is no photo that close, the level above, enlarged, takes its place. Esri answers a flat grey square
+    // there ("Map data not yet available"), Bing nothing at all, Google an error; the city of Buenos Aires, one colour.
     struct Upper {
         std::vector<std::uint8_t> rgb;
         UINT w = 0, h = 0;
@@ -128,7 +133,16 @@ GeoJobResult download_tile_aerial_satellite(const SatelliteProvider provider, co
     std::mutex upper_mu;
     std::map<std::tuple<int, int, int>, std::shared_ptr<const Upper>> uppers;
     std::atomic<int> coarse{0};
-    const auto blank = [](const std::vector<std::uint8_t>& p) {
+    std::atomic<int> last_bad{200}, silent{0};
+    std::atomic<int> refused{0}; // the answer to a bad key, or to too many downloads: no use in asking for the rest
+    std::atomic<bool> dead{false}; // (nor of a server that never answers)
+    const auto blank = [provider](const std::vector<std::uint8_t>& p) {
+        if (provider == SatelliteProvider::GcbaAerial2017) {
+            for (std::size_t i = 3; i + 2 < p.size(); i += 3)
+                if (p[i] != p[0] || p[i + 1] != p[1] || p[i + 2] != p[2]) return false;
+            return true;
+        }
+        if (provider != SatelliteProvider::EsriWorldImagery) return false;
         std::size_t grey = 0, n = 0;
         for (std::size_t i = 0; i + 2 < p.size(); i += 3 * 7, ++n)
             grey += std::abs(p[i] - 204) < 6 && std::abs(p[i + 1] - 204) < 6 && std::abs(p[i + 2] - 204) < 6;
@@ -138,17 +152,27 @@ GeoJobResult download_tile_aerial_satellite(const SatelliteProvider provider, co
         pool.emplace_back([&, provider, z, api_key, custom_url_template, google_mt_scale]() {
             const HRESULT whr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
             const bool co_own = SUCCEEDED(whr);
-            for (;;) {
+            // (a server that drops one answer of a hundred gets a second chance)
+            const auto ask = [&](const std::wstring& u) {
+                auto a = http::http_get(u);
+                if (a.status == 0 || a.status >= 500) a = http::http_get(u);
+                if (a.status == 401 || a.status == 403 || a.status == 429) refused = a.status;
+                if (a.status != 200) last_bad = a.status;
+                if (a.status == 0 && ++silent > 24 && got == 0) dead = true;
+                return a;
+            };
+            while (!refused && !dead) {
                 const std::size_t i = next_job.fetch_add(1, std::memory_order_relaxed);
                 if (i >= jobs.size()) break;
                 auto& job = jobs[i];
                 const std::wstring url = satellite_tile_url(provider, z, job.tx, job.ty, api_key,
                                                            custom_url_template, google_mt_scale);
                 if (url.empty()) continue;
-                const auto resp = http::http_get(url);
+                const auto resp = ask(url);
+                if (refused) break;
                 const bool here = resp.status == 200 && !resp.body.empty() && decode_image_rgb(resp.body, job.rgb, job.w, job.h);
-                if (provider == SatelliteProvider::EsriWorldImagery && (!here || blank(job.rgb))) {
-                    for (int up = 1; up <= 5; ++up) {
+                if (!here || blank(job.rgb)) {
+                    for (int up = 1; up <= (std::min)(5, z) && !refused && !dead; ++up) {
                         const std::tuple<int, int, int> k{z - up, job.tx >> up, job.ty >> up};
                         std::shared_ptr<const Upper> pic;
                         {
@@ -157,8 +181,8 @@ GeoJobResult download_tile_aerial_satellite(const SatelliteProvider provider, co
                         }
                         if (!pic) {
                             auto got_up = std::make_shared<Upper>();
-                            const auto ru = http::http_get(satellite_tile_url(provider, z - up, job.tx >> up, job.ty >> up, api_key,
-                                                                              custom_url_template, google_mt_scale));
+                            const auto ru = ask(satellite_tile_url(provider, z - up, job.tx >> up, job.ty >> up, api_key,
+                                                                   custom_url_template, google_mt_scale));
                             if (ru.status != 200 || ru.body.empty() || !decode_image_rgb(ru.body, got_up->rgb, got_up->w, got_up->h) || blank(got_up->rgb))
                                 got_up->w = 0;
                             pic = got_up;
@@ -192,7 +216,12 @@ GeoJobResult download_tile_aerial_satellite(const SatelliteProvider provider, co
                     }
                     continue;
                 }
-                if (!here) continue;
+                if (static_cast<int>(job.w) != tile_px || static_cast<int>(job.h) != tile_px) { // (denser or coarser than expected)
+                    std::vector<std::uint8_t> fit;
+                    resize_bilinear_bgr(job.rgb, static_cast<int>(job.w), static_cast<int>(job.h), fit, tile_px, tile_px);
+                    job.rgb = std::move(fit);
+                    job.w = job.h = static_cast<UINT>(tile_px);
+                }
                 job.ok = true;
                 got.fetch_add(1, std::memory_order_relaxed);
             }
@@ -207,8 +236,14 @@ GeoJobResult download_tile_aerial_satellite(const SatelliteProvider provider, co
                  static_cast<int>(job.w), static_cast<int>(job.h));
     }
 
-    if (got.load() == 0) {
-        r.message = omsi::ui::i18n::tr_lit("Sin tiles — revisa conexion o proveedor");
+    // (OpenStreetMap turns a program away with the same drawing for every tile, and says all is well)
+    if (provider == SatelliteProvider::OpenStreetMap && jobs.size() > 3 &&
+        std::all_of(jobs.begin(), jobs.end(), [&](const TileJob& j) { return j.ok && j.rgb == jobs[0].rgb; }))
+        refused = 403;
+    const auto holes = std::count_if(jobs.begin(), jobs.end(), [](const TileJob& j) { return !j.ok; });
+    const bool cut = holes * 20 > static_cast<std::ptrdiff_t>(jobs.size()) && (last_bad == 0 || last_bad >= 500); // (it would be kept with holes)
+    if (got == 0 || refused || cut) {
+        r.message = aerial_refusal(provider, refused ? refused.load() : last_bad == 200 ? 404 : last_bad.load());
         return r;
     }
 
@@ -382,6 +417,14 @@ std::optional<TileWgs84Bounds> tile_wgs84_bounds(const GlobalMap& global, const 
     return b;
 }
 
+// (the reader drops empty lines: an empty value moved all the ones after it one place up - a key ended as the reference
+// longitude. Empty is written "-" now; what is left of that, numbers in the place of a key, is no key)
+static std::string stored_key(const std::string& v) {
+    const auto k = clean_aerial_key(v);
+    return k.size() >= 8 && std::any_of(k.begin(), k.end(), [](char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; }) ? k : std::string{};
+}
+static std::string or_dash(const std::string& v) { return v.empty() ? "-" : v; }
+
 static EditorGeoSettings load_editor_geo_settings_raw(const std::filesystem::path& map_root, bool* found) {
     EditorGeoSettings s{};
     const auto path = map_root / ".omsi_f4_editor.cfg";
@@ -392,7 +435,10 @@ static EditorGeoSettings load_editor_geo_settings_raw(const std::filesystem::pat
         const auto& v = cfg::cfg_section(*doc, "[geo]")[0];
         if (!v.empty()) {
             try {
-                s.satellite_provider = static_cast<SatelliteProvider>(std::stoi(v[0]));
+                s.satellite_provider = aerial_or_default(static_cast<SatelliteProvider>(std::stoi(v[0])));
+                // Esri was the usual one before the mark was written: whoever picks it now, with the mark, keeps it
+                if (s.satellite_provider == SatelliteProvider::EsriWorldImagery && !(v.size() > 9 && v[9] == "fuentes2"))
+                    s.satellite_provider = SatelliteProvider::GoogleMtSatellite;
             } catch (...) {
             }
         }
@@ -402,7 +448,7 @@ static EditorGeoSettings load_editor_geo_settings_raw(const std::filesystem::pat
             } catch (...) {
             }
         }
-        if (v.size() > 2) s.maptiler_api_key = v[2];
+        if (v.size() > 2) s.maptiler_api_key = stored_key(v[2]);
         if (v.size() > 3) {
             try {
                 s.ref_lat = std::stod(v[3]);
@@ -415,9 +461,9 @@ static EditorGeoSettings load_editor_geo_settings_raw(const std::filesystem::pat
             } catch (...) {
             }
         }
-        if (v.size() > 5) s.google_api_key = v[5];
-        if (v.size() > 6) s.bing_api_key = v[6];
-        if (v.size() > 7) s.custom_aerial_url = v[7];
+        if (v.size() > 5) s.google_api_key = stored_key(v[5]);
+        if (v.size() > 6) s.bing_api_key = stored_key(v[6]);
+        if (v.size() > 7) s.custom_aerial_url = v[7].find("://") != std::string::npos ? v[7] : std::string{};
         if (v.size() > 8) {
             try {
                 s.custom_aerial_preset = std::stoi(v[8]);
@@ -427,7 +473,7 @@ static EditorGeoSettings load_editor_geo_settings_raw(const std::filesystem::pat
     }
     if (doc->contains("[google]") && !cfg::cfg_section(*doc, "[google]").empty()) {
         const auto& v = cfg::cfg_section(*doc, "[google]")[0];
-        if (!v.empty()) s.google_api_key = v[0];
+        if (!v.empty()) s.google_api_key = stored_key(v[0]);
         if (v.size() > 1) {
             try {
                 s.ref_lat = std::stod(v[1]);
@@ -498,6 +544,13 @@ EditorGeoSettings load_editor_geo_settings(const std::filesystem::path& map_root
     if (s.google_api_key.empty()) s.google_api_key = g.google_api_key;
     if (s.custom_aerial_url.empty()) s.custom_aerial_url = g.custom_aerial_url;
     return s;
+}
+
+std::string aerial_key_saved(const SatelliteProvider p) {
+    const auto* src = aerial_source(p);
+    if (!src || src->key == AerialKey::None) return {};
+    const auto root = editor_geo_global_root();
+    return root.empty() ? std::string{} : clean_aerial_key(aerial_key_of(load_editor_geo_settings_raw(root, nullptr), p));
 }
 
 namespace {
@@ -754,15 +807,16 @@ bool write_editor_geo_cfg(const std::filesystem::path& map_root, const EditorGeo
     out << "[geo]\r\n";
     out << static_cast<int>(geo.satellite_provider) << "\r\n";
     out << static_cast<int>(geo.elevation_provider) << "\r\n";
-    out << geo.maptiler_api_key << "\r\n";
+    out << or_dash(geo.maptiler_api_key) << "\r\n";
     out << geo.ref_lat << "\r\n";
     out << geo.ref_lon << "\r\n";
-    out << geo.google_api_key << "\r\n";
-    out << geo.bing_api_key << "\r\n";
-    out << geo.custom_aerial_url << "\r\n";
+    out << or_dash(geo.google_api_key) << "\r\n";
+    out << or_dash(geo.bing_api_key) << "\r\n";
+    out << or_dash(geo.custom_aerial_url) << "\r\n";
     out << geo.custom_aerial_preset << "\r\n";
+    out << "fuentes2\r\n";
     out << "\r\n[google]\r\n";
-    out << geo.google_api_key << "\r\n";
+    out << or_dash(geo.google_api_key) << "\r\n";
     out << geo.ref_lat << "\r\n";
     out << geo.ref_lon << "\r\n";
     out << "\r\n[Editor_LinkAerial]\r\n";
@@ -1252,77 +1306,6 @@ bool delete_global_groundtex_at(const std::filesystem::path& global_cfg, const i
     return false;
 }
 
-GeoJobResult download_tile_aerial_bmp(const std::string& api_key, const TileWgs84Bounds& bounds,
-                                      const float tile_size_m, const std::filesystem::path& out_bmp) {
-    GeoJobResult r{};
-    if (api_key.empty()) {
-        r.message = omsi::ui::i18n::tr_lit("API key vacia");
-        return r;
-    }
-
-    const double lat_mid = (bounds.south + bounds.north) * 0.5;
-    const int z = pick_zoom_for_tile(tile_size_m, lat_mid);
-    const TileXY t0 = latlon_to_tile(bounds.south, bounds.west, z);
-    const TileXY t1 = latlon_to_tile(bounds.north, bounds.east, z);
-    const int x0 = (std::min)(t0.x, t1.x);
-    const int x1 = (std::max)(t0.x, t1.x);
-    const int y0 = (std::min)(t0.y, t1.y);
-    const int y1 = (std::max)(t0.y, t1.y);
-
-    const std::string session_body = R"({"mapType":"satellite","language":"en-US","region":"US"})";
-    const std::wstring session_url = L"https://tile.googleapis.com/v1/createSession?key=" +
-                                     std::wstring(api_key.begin(), api_key.end());
-    const auto session_resp = http::http_post_json(session_url, session_body);
-    if (session_resp.status != 200) {
-        r.message = "createSession HTTP " + std::to_string(session_resp.status);
-        return r;
-    }
-    const auto session = json_string_field(body_to_string(session_resp.body), "session");
-    if (!session || session->empty()) {
-        r.message = omsi::ui::i18n::tr_lit("createSession sin token (revisa billing/API Map Tiles)");
-        return r;
-    }
-
-    const int tw = (x1 - x0 + 1) * 256;
-    const int th = (y1 - y0 + 1) * 256;
-    std::vector<std::uint8_t> mosaic(static_cast<std::size_t>(tw) * static_cast<std::size_t>(th) * 3, 40);
-
-    int got = 0;
-    for (int ty = y0; ty <= y1; ++ty) {
-        for (int tx = x0; tx <= x1; ++tx) {
-            std::ostringstream q;
-            q << "https://tile.googleapis.com/v1/2dtiles/" << z << "/" << tx << "/" << ty << "?session="
-              << *session << "&key=" << api_key;
-            const std::wstring url(q.str().begin(), q.str().end());
-            const auto resp = http::http_get(url);
-            if (resp.status != 200 || resp.body.empty()) continue;
-            std::vector<std::uint8_t> rgb;
-            UINT w = 0, h = 0;
-            if (!decode_image_rgb(resp.body, rgb, w, h)) continue;
-            blit_bgr(mosaic, tw, th, (tx - x0) * 256, (ty - y0) * 256, rgb, static_cast<int>(w), static_cast<int>(h));
-            ++got;
-        }
-    }
-
-    if (got == 0) {
-        r.message = omsi::ui::i18n::tr_lit("No se descargaron tiles (API/quota)");
-        return r;
-    }
-
-    std::vector<std::uint8_t> out512;
-    resize_nearest_bgr(mosaic, tw, th, out512, 512, 512);
-    std::filesystem::create_directories(out_bmp.parent_path());
-    if (!write_bmp24(out_bmp, 512, 512, out512)) {
-        r.message = omsi::ui::i18n::tr_lit("Error escribiendo BMP");
-        return r;
-    }
-
-    r.ok = true;
-    r.output_path = out_bmp;
-    r.message = "Aerial OK z=" + std::to_string(z) + " tiles=" + std::to_string(got);
-    return r;
-}
-
 GeoJobResult download_tile_dtm(const std::string& api_key, const TileWgs84Bounds& bounds, const int dim,
                                std::vector<float>& out_heights) {
     GeoJobResult r{};
@@ -1390,24 +1373,29 @@ GeoJobResult download_tile_aerial_google_static(const std::string& api_key, cons
                                                 const int output_px, const std::filesystem::path& out_jpg) {
     GeoJobResult r{};
     if (api_key.empty()) {
-        r.message = omsi::ui::i18n::tr_lit("Google Static Maps: API key vacia");
+        r.message = aerial_key_missing(SatelliteProvider::GoogleStaticMaps);
         return r;
     }
     if (!wgs84_bounds_sane(bounds)) {
         r.message = omsi::ui::i18n::tr_lit("Bounds WGS84 invalidos");
         return r;
     }
-    const int scale = output_px > 640 ? 2 : 1;
-    const int side = (std::min)(640, (output_px + scale - 1) / scale);
+    // the closest level whose square of this tile still fits one picture (640 px, twice as dense): that square, no more
+    const double lon = (bounds.west + bounds.east) * 0.5;
+    int z = 21;
+    double span = 0.;
+    for (; z > 1; --z)
+        if (span = std::abs(mercator_pixel_x(bounds.east, z) - mercator_pixel_x(bounds.west, z)); span <= 640.5) break;
+    const int side = (std::max)(16, static_cast<int>(std::lround(span)));
+    const double mid_y = (mercator_pixel_y(bounds.south, 0) + mercator_pixel_y(bounds.north, 0)) * 0.5 / 256.0;
+    const double lat = std::atan(std::sinh(kPi * (1.0 - 2.0 * mid_y))) * 180.0 / kPi;
     std::ostringstream q;
-    q << std::fixed;
-    q << "https://maps.googleapis.com/maps/api/staticmap?maptype=satellite&scale=" << scale << "&size=" << side
-      << "x" << side << "&visible=" << bounds.south << "," << bounds.west << "|" << bounds.north << "," << bounds.east
-      << "&key=" << api_key;
-    const std::wstring url(q.str().begin(), q.str().end());
-    const auto resp = http::http_get(url);
+    q << std::fixed << std::setprecision(7);
+    q << "https://maps.googleapis.com/maps/api/staticmap?maptype=satellite&scale=2&size=" << side << "x" << side << "&center=" << lat << "," << lon
+      << "&zoom=" << z << "&key=" << api_key;
+    const auto resp = http::http_get(omsi::utf8_to_wide(q.str()));
     if (resp.status != 200 || resp.body.empty()) {
-        r.message = "Google Static HTTP " + std::to_string(resp.status);
+        r.message = aerial_refusal(SatelliteProvider::GoogleStaticMaps, resp.status);
         return r;
     }
     std::vector<std::uint8_t> rgb;
@@ -1417,7 +1405,7 @@ GeoJobResult download_tile_aerial_google_static(const std::string& api_key, cons
         return r;
     }
     std::vector<std::uint8_t> out_rgb;
-    resize_nearest_bgr(rgb, static_cast<int>(w), static_cast<int>(h), out_rgb, output_px, output_px);
+    resize_bilinear_bgr(rgb, static_cast<int>(w), static_cast<int>(h), out_rgb, output_px, output_px);
     std::filesystem::create_directories(out_jpg.parent_path());
     if (!write_jpeg_rgb(out_jpg, output_px, output_px, out_rgb)) {
         r.message = omsi::ui::i18n::tr_lit("Error escribiendo JPEG");
@@ -1425,8 +1413,33 @@ GeoJobResult download_tile_aerial_google_static(const std::string& api_key, cons
     }
     r.ok = true;
     r.output_path = out_jpg;
-    r.message = "Google Static Maps " + std::to_string(output_px) + "px scale=" + std::to_string(scale);
+    r.message = "Google Static Maps " + std::to_string(output_px) + "px z=" + std::to_string(z);
     return r;
+}
+
+GeoJobResult download_tile_aerial(const EditorGeoSettings& geo, const bool world_coordinates, const std::int32_t grid_x, const std::int32_t grid_y,
+                                  const TileWgs84Bounds& bounds, const float tile_size_m, const std::filesystem::path& out_jpg) {
+    struct Com { // (it runs on a thread of its own, and reading pictures needs it)
+        bool on = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+        ~Com() {
+            if (on) CoUninitialize();
+        }
+    } com;
+    const auto p = aerial_or_default(geo.satellite_provider);
+    const std::string key = clean_aerial_key(aerial_key_of(geo, p));
+    const int px = effective_aerial_download_px(p, geo.aerial_resolution_pos, geo.editor_link_aerial, (bounds.south + bounds.north) * 0.5, tile_metric_size_from_bounds(bounds));
+    if (p == SatelliteProvider::OmsiLinkAerial || p == SatelliteProvider::GcmodsGoogle) {
+        if (!world_coordinates) {
+            GeoJobResult r{};
+            r.message = omsi::ui::i18n::tr_lit("Ese enlace sólo sirve en mapas con coordenadas reales");
+            return r;
+        }
+        std::string link = p == SatelliteProvider::GcmodsGoogle ? gcmods_google_satellite_link() : geo.editor_link_aerial;
+        if (link.empty()) link = gcmods_bing_satellite_link();
+        return download_tile_aerial_omsi(link, grid_x, grid_y, geo.aerial_resolution_pos, out_jpg, key);
+    }
+    if (p == SatelliteProvider::GoogleStaticMaps) return download_tile_aerial_google_static(key, bounds, px, out_jpg);
+    return download_tile_aerial_satellite(p, bounds, tile_size_m, px, out_jpg, key, geo.custom_aerial_url);
 }
 
 namespace {

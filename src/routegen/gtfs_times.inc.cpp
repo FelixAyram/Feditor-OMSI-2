@@ -1,0 +1,200 @@
+// Part of osm_data.cpp: a line's real departures (gtfs_times.hpp).
+
+namespace {
+
+int day_of(const std::string& ymd) { // 0 Monday .. 6 Sunday
+    if (ymd.size() < 8) return -1;
+    const int y = std::atoi(ymd.substr(0, 4).c_str()), m = std::atoi(ymd.substr(4, 2).c_str()), d = std::atoi(ymd.substr(6, 2).c_str());
+    if (y < 1980 || m < 1 || m > 12 || d < 1 || d > 31) return -1;
+    const std::chrono::sys_days s = std::chrono::year{y} / m / d;
+    return static_cast<int>(std::chrono::weekday{s}.iso_encoding()) - 1;
+}
+
+int seconds_of(const char* p, const char* e) { // "25:10:00" (past midnight), " 5:07:00"
+    int v[3]{}, k = 0;
+    bool any = false;
+    for (; p < e; ++p) {
+        if (*p >= '0' && *p <= '9') v[k] = v[k] * 10 + (*p - '0'), any = true;
+        else if (*p == ':' && k < 2) ++k;
+    }
+    return any && k ? v[0] * 3600 + v[1] * 60 + v[2] : -1;
+}
+
+struct Service {
+    int days = 0;
+    std::string from, to;
+};
+
+std::map<std::string, Service> services_of(Zip& z) {
+    std::map<std::string, Service> out;
+    z.table("calendar.txt", {"service_id", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "start_date", "end_date"}, [&](const auto& r) {
+        auto& s = out[r[0]];
+        for (int i = 0; i < 7; ++i)
+            if (r[static_cast<std::size_t>(i) + 1] == "1") s.days |= 1 << i;
+        s.from = r[8], s.to = r[9];
+        return true;
+    });
+    // (some agencies only list the dates: the days of the week most of which it runs on)
+    std::map<std::string, std::set<std::string>> dates;
+    std::set<std::string> all;
+    z.table("calendar_dates.txt", {"service_id", "date", "exception_type"}, [&](const auto& r) {
+        if (r[2] == "1" && day_of(r[1]) >= 0) dates[r[0]].insert(r[1]), all.insert(r[1]);
+        return true;
+    });
+    int there[7]{};
+    for (const auto& d : all) ++there[day_of(d)];
+    for (const auto& [id, v] : dates) {
+        auto& s = out[id];
+        if (s.days) continue; // (exceptions to its week)
+        int n[7]{};
+        for (const auto& d : v) ++n[day_of(d)];
+        for (int i = 0; i < 7; ++i)
+            if (n[i] && n[i] * 2 >= there[i]) s.days |= 1 << i;
+        if (!s.days && v.size() >= 5) // (never the most of any: the days it runs at all)
+            for (int i = 0; i < 7; ++i)
+                if (n[i]) s.days |= 1 << i;
+        s.from = *v.begin(), s.to = *v.rbegin();
+    }
+    return out;
+}
+
+} // namespace
+
+std::map<std::string, LineTimes> gtfs_times(const fs::path& zip, const std::vector<std::string>& trips, const std::function<bool()>& stop) {
+    std::map<std::string, LineTimes> out;
+    std::error_code ec;
+    const std::string file = "salidas1|" + path_utf8(zip.filename()) + "|" + std::to_string(fs::file_size(zip, ec)) + "|";
+    std::set<std::string> want;
+    for (const auto& t : trips) {
+        const auto k = kept_answer(file + t, 3650);
+        if (k.empty()) {
+            want.insert(t);
+            continue;
+        }
+        std::istringstream in(k);
+        LineTimes l;
+        std::string head;
+        std::getline(in, head);
+        if (const auto c = head.find(' '); c != std::string::npos) l.from = head.substr(0, c), l.to = head.substr(c + 1);
+        for (Departure d; in >> d.at >> d.run >> d.days;) l.v.push_back(d);
+        out[t] = std::move(l);
+    }
+    if (want.empty()) return out;
+    const auto t0 = std::chrono::steady_clock::now();
+    Zip z(zip);
+    if (!z.ok) return out;
+    const auto services = services_of(z);
+    // the way each one stands for: its route, direction and shape
+    using Way = std::tuple<std::string, std::string, std::string>;
+    std::map<Way, std::vector<std::string>> ways; // -> the trips asked for
+    const std::vector<std::string> cols = {"trip_id", "route_id", "direction_id", "shape_id", "trip_headsign", "service_id"};
+    const auto way_of = [](const std::vector<std::string>& r) { return Way{r[1], r[2], r[3].empty() ? r[4] : r[3]}; };
+    z.table("trips.txt", cols, [&](const auto& r) {
+        if (want.count(r[0])) ways[way_of(r)].push_back(r[0]);
+        return true;
+    });
+    struct Run {
+        const Way* way;
+        const Service* s;
+        int lo = INT_MAX, hi = INT_MIN;
+    };
+    std::unordered_map<std::string, Run> runs;
+    z.table("trips.txt", cols, [&](const auto& r) {
+        const auto w = ways.find(way_of(r));
+        const auto s = services.find(r[5]);
+        if (w != ways.end() && s != services.end() && s->second.days) runs[r[0]] = {&w->first, &s->second};
+        return true;
+    });
+    if (stop && stop()) return out;
+    // (a city's stop_times.txt has over a gigabyte: only the two columns wanted, without taking the rows apart)
+    std::string last;
+    Run* on = nullptr;
+    z.lines("stop_times.txt", {"trip_id", "departure_time", "arrival_time"}, [&](const std::string_view* f) {
+        if (f[0] != last) {
+            last = f[0];
+            const auto i = runs.find(last);
+            on = i == runs.end() ? nullptr : &i->second;
+        }
+        if (on) {
+            const auto& t = f[1].empty() ? f[2] : f[1];
+            if (const int s = seconds_of(t.data(), t.data() + t.size()); s >= 0) on->lo = (std::min)(on->lo, s), on->hi = (std::max)(on->hi, s);
+        }
+        return !stop || !stop();
+    });
+    if (stop && stop()) return out;
+    std::map<Way, LineTimes> found;
+    const auto add = [&](const Run& r, int at) {
+        auto& l = found[*r.way];
+        Departure d{at, (std::max)(60, r.hi - r.lo), r.s->days};
+        for (; d.at >= 86400; d.at -= 86400) d.days = ((d.days << 1) | (d.days >> 6)) & 0x7F; // (the night after belongs to the next day)
+        l.v.push_back(d);
+        if (!r.s->from.empty() && (l.from.empty() || r.s->from < l.from)) l.from = r.s->from;
+        if (r.s->to > l.to) l.to = r.s->to;
+    };
+    std::set<std::string> often; // the ones given as "every n minutes"
+    z.table("frequencies.txt", {"trip_id", "start_time", "end_time", "headway_secs"}, [&](const auto& r) {
+        const auto i = runs.find(r[0]);
+        if (i == runs.end() || i->second.hi < i->second.lo) return true;
+        const int a = seconds_of(r[1].data(), r[1].data() + r[1].size()), b = seconds_of(r[2].data(), r[2].data() + r[2].size()), h = std::atoi(r[3].c_str());
+        if (a < 0 || h < 30) return true;
+        often.insert(r[0]);
+        for (int t = a; t < b; t += h) add(i->second, t);
+        return true;
+    });
+    for (const auto& [id, r] : runs)
+        if (r.hi >= r.lo && !often.count(id)) add(r, r.lo);
+    for (auto& [w, l] : found) {
+        // (the same bus listed for several services is one)
+        std::map<std::pair<int, int>, int> one;
+        for (const auto& d : l.v) one[{d.at / 60, d.run / 60}] |= d.days;
+        l.v.clear();
+        for (const auto& [k, days] : one) l.v.push_back({k.first * 60, k.second * 60, days});
+        std::string t = l.from + " " + l.to + "\n";
+        for (const auto& d : l.v) t += std::to_string(d.at) + " " + std::to_string(d.run) + " " + std::to_string(d.days) + "\n";
+        for (const auto& id : ways[w]) {
+            keep_answer(file + id, t);
+            out[id] = l;
+        }
+    }
+    log::info("gtfs: departures of " + std::to_string(want.size()) + " ways, " + std::to_string(runs.size()) + " trips, " +
+              std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()) + " s");
+    return out;
+}
+
+std::vector<int> day_kinds(const std::vector<const LineTimes*>& of) {
+    std::map<std::vector<int>, int> by; // what runs on a day -> the days
+    std::vector<int> order;
+    for (int b = 0; b < 7; ++b) {
+        std::vector<int> k;
+        for (std::size_t i = 0; i < of.size(); ++i)
+            for (std::size_t j = 0; j < of[i]->v.size(); ++j)
+                if (of[i]->v[j].days >> b & 1) k.push_back(static_cast<int>(i * 100000 + j));
+        by[k] |= 1 << b;
+    }
+    for (const auto& [k, m] : by)
+        if (!k.empty()) order.push_back(m);
+    std::sort(order.begin(), order.end(), [](int a, int b) { return std::countr_zero(static_cast<unsigned>(a)) < std::countr_zero(static_cast<unsigned>(b)); });
+    return order;
+}
+
+std::vector<std::vector<TourLeg>> plan_tours(const std::vector<const LineTimes*>& ways, int day_bit, const std::function<bool(int, int)>& follows, int longest) {
+    std::vector<TourLeg> all;
+    for (std::size_t i = 0; i < ways.size(); ++i)
+        for (std::size_t j = 0; j < ways[i]->v.size(); ++j)
+            if (ways[i]->v[j].days >> day_bit & 1) all.push_back({static_cast<int>(i), static_cast<int>(j)});
+    const auto dep = [&](const TourLeg& l) -> const Departure& { return ways[static_cast<std::size_t>(l.trip)]->v[static_cast<std::size_t>(l.departure)]; };
+    std::stable_sort(all.begin(), all.end(), [&](const TourLeg& a, const TourLeg& b) { return dep(a).at < dep(b).at; });
+    std::vector<std::vector<TourLeg>> out;
+    std::vector<int> free; // when each bus has ended its last way
+    for (const auto& l : all) {
+        const int at = dep(l).at;
+        int best = -1; // the one that has waited longest
+        for (std::size_t b = 0; b < out.size(); ++b)
+            if (free[b] + 120 <= at && at - free[b] <= longest && (best < 0 || free[b] < free[static_cast<std::size_t>(best)]) && follows(out[b].back().trip, l.trip))
+                best = static_cast<int>(b);
+        if (best < 0) best = static_cast<int>(out.size()), out.emplace_back(), free.push_back(0);
+        out[static_cast<std::size_t>(best)].push_back(l);
+        free[static_cast<std::size_t>(best)] = at + dep(l).run;
+    }
+    return out;
+}

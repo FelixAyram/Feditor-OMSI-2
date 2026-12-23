@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "omsi/map_geo_tools.hpp"
+#include "omsi/route_edits.hpp"
 
 namespace omsi::routegen {
 
@@ -28,13 +29,21 @@ struct LineVariant {
     std::int64_t osm_id = 0; // relation id (0: from a GTFS file)
     std::string ref, name, from, to, op, network;
     std::string gtfs_shape;  // GTFS: "<trip_id>" that represents it
+    std::string place;       // "Buenos Aires, Argentina": the town / region it is in ("" when not known)
+    int stops = 0;           // how many it has (0 not known)
+    double km = 0;           // its length (0 not known)
+    std::filesystem::path gtfs_zip; // the file it was found in ("": Options::gtfs_zip)
+    // around > 0: not a line but a place, for a map without one: the streets this many metres round lat, lon
+    double lat = 0, lon = 0, around = 0;
 };
+[[nodiscard]] inline bool is_place(const LineVariant& v) { return v.around > 0; }
 
 struct Options {
     std::filesystem::path omsi_root;
     std::string folder, friendly;
     std::vector<LineVariant> lines;      // usually the way there and the way back
-    std::filesystem::path gtfs_zip;      // the variants' GTFS file ("" = OpenStreetMap)
+    std::filesystem::path gtfs_zip;      // the variants' GTFS file, for those that do not say theirs ("" = OpenStreetMap)
+    std::vector<std::filesystem::path> gtfs_more; // other files to take the lines nearby from (the city's agencies)
     float corridor_m = 180.f;            // streets and buildings this far from the route
     bool only_route = true;              // only the streets the bus runs along, and the first metres of the ones that meet them
     int max_tiles = 0;                   // 0 = all
@@ -48,14 +57,16 @@ struct Options {
     bool nearby_lines = true;            // the other lines on these streets, as AI traffic
     int max_nearby = 1000; // (stretches: a line that only crosses has one at every corner)
     int aerial_px = 2048;
-    map::SatelliteProvider satellite = map::SatelliteProvider::EsriWorldImagery;
+    map::SatelliteProvider satellite = map::SatelliteProvider::GoogleMtSatellite;
     bool aerial_crossings = true;        // the crossings' corners as the photo shows them
     map::ElevationProvider elevation = map::ElevationProvider::Terrarium;
-    int headway_min = 15;                // a bus every n minutes
+    bool real_times = true;              // the departures of the agency's file, for the lines that come from one
+    int headway_min = 15;                // a bus every n minutes (the lines without their own)
     int first_hour = 5, last_hour = 23;
     // (a solo one: openOMSI looks up the road under every section of an articulated bus, for each of them all the time)
     std::string bus = "Vehicles\\MAN_NL_NG\\MAN_EN92_main.bus";
     std::filesystem::path cache_dir;     // downloads ("" = <OMSI>\.feditor\osm)
+    RouteEdits edits;                    // what was changed in the preview
 };
 
 struct Snapshot {

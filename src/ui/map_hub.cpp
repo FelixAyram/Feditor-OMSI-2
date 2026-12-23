@@ -37,7 +37,8 @@ struct State {
     char folder[128]{};
     char friendly[128]{};
     char description[512]{};
-    int kind = 0; // 0 classic, 1 world coordinates
+    int kind = 3; // 0 classic, 1 world coordinates, 2 a real place with its streets, 3 out of a bus line
+    int around = 300; // kind 2: metres
     char coords[256]{};
     std::string create_error;
 
@@ -268,7 +269,7 @@ void draw_browser() {
             dl->AddRectFilled(p0, p1, col(hov ? theme::surface_hi : theme::base), 12.f);
             bool drew = false;
             if (!m.picture.empty()) {
-                const auto pv = texture_preview(m.picture);
+                const auto pv = texture_preview(m.picture, 400);
                 if (pv.id != 0 && pv.w > 0 && pv.h > 0) {
                     // cover the 16:9 box: crop the picture's longer side
                     const float box = card_w / img_h, pic = static_cast<float>(pv.w) / static_cast<float>(pv.h);
@@ -344,6 +345,12 @@ void draw_new_map() {
     const auto tmpl = map::omsi_new_map_template(s.omsi_root);
     std::error_code ec;
     const bool have_tmpl = fs::exists(tmpl / "global.cfg", ec);
+    ImGui::SeparatorText(tr_lit("¿Cómo empieza el mapa?"));
+    ImGui::RadioButton(tr_lit("Con una línea de colectivo: su recorrido, calles, casas y paradas"), &s.kind, 3);
+    ImGui::RadioButton(tr_lit("Con las calles de un lugar real, sin línea"), &s.kind, 2);
+    ImGui::RadioButton(tr_lit("Vacío, en un lugar real (WorldCoordinates)"), &s.kind, 1);
+    ImGui::RadioButton(tr_lit("Vacío y ficticio (empieza en el tile 0,0)"), &s.kind, 0);
+    ImGui::Spacing();
     ImGui::TextColored(theme::rgb(theme::muted), "%s", tr_lit("Usa la plantilla que trae OMSI (la misma de su editor):"));
     ImGui::TextColored(theme::rgb(have_tmpl ? theme::success : theme::danger), "%s%s", u8(tmpl).c_str(),
                        have_tmpl ? "" : tr_lit("  (no está)"));
@@ -357,33 +364,37 @@ void draw_new_map() {
         const ImVec2 r = ImGui::GetItemRectMin();
         ImGui::GetWindowDrawList()->AddText(ImVec2(r.x + 8.f, r.y + 6.f), col(theme::disabled), tr_lit("Descripción (opcional)"));
     }
-    ImGui::Spacing();
-    ImGui::RadioButton(tr_lit("Mapa ficticio (empieza en el tile 0,0)"), &s.kind, 0);
-    ImGui::RadioButton(tr_lit("Lugar real (WorldCoordinates)"), &s.kind, 1);
-    if (ImGui::RadioButton(tr_lit("Desde una línea de colectivo (se genera solo)"), false)) {
-        s.new_map = false;
-        open_route_import();
-    }
     double lat = 0, lon = 0;
     bool coords_ok = true;
-    if (s.kind == 1) {
+    if (s.kind == 1 || s.kind == 2) {
         ImGui::Indent();
         ImGui::SetNextItemWidth(-1.f);
         ImGui::InputTextWithHint("##coords", tr_lit("Pegá coordenadas o un link de Google Maps"), s.coords, sizeof(s.coords));
         draw_coords_result(s.coords, false);
         coords_ok = map::parse_lat_lon(s.coords, lat, lon);
+        if (s.kind == 2) {
+            ImGui::SetNextItemWidth(-1.f);
+            if (ImGui::SliderInt("##around", &s.around, 50, 1000, tr_lit("calles hasta a %d m de ahí"))) s.around = (s.around + 25) / 50 * 50;
+        }
         ImGui::Unindent();
     }
     const auto why = map::invalid_map_folder_reason(s.omsi_root, s.folder);
     ImGui::Spacing();
     if (!why.empty() && s.folder[0] != '\0') ImGui::TextColored(theme::rgb(theme::warning), "%s", tr_lit(why.c_str()));
     if (!s.create_error.empty()) ImGui::TextColored(theme::rgb(theme::danger), "%s", s.create_error.c_str());
-    const bool can = have_tmpl && why.empty() && coords_ok;
+    const bool can = have_tmpl && coords_ok && (why.empty() || (s.kind == 3 && !s.folder[0])); // (a line gives the map its name)
     ImGui::BeginDisabled(!can);
     ImGui::PushStyleColor(ImGuiCol_Button, theme::rgb(theme::accent_lo));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, theme::rgb(theme::accent_hi));
     ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::crust));
-    if (ImGui::Button(tr_lit("Crear y abrir"), ImVec2(160.f, 0.f))) {
+    if (s.kind >= 2) {
+        const char* t = s.kind == 3 ? tr_lit("Elegir la línea") : tr_lit("Ver las calles");
+        if (ImGui::Button(t, ImVec2((std::max)(160.f, ImGui::CalcTextSize(t).x + 24.f), 0.f))) {
+            s.new_map = false;
+            if (s.kind == 3) set_route_import_folder(s.folder), open_route_import();
+            else open_place_preview(s.folder, s.friendly, lat, lon, s.around);
+        }
+    } else if (ImGui::Button(tr_lit("Crear y abrir"), ImVec2(160.f, 0.f))) {
         map::NewMapOptions o;
         o.folder = s.folder;
         o.friendly = s.friendly;
@@ -619,7 +630,8 @@ void draw() {
     }
     if (s.browser) draw_browser();
     if (s.new_map) draw_new_map();
-    draw_route_import();
+    if (route_preview_is_open()) draw_route_preview();
+    else draw_route_import();
     if (s.coords_win) draw_coords_window();
     if (s.geo_win) draw_geo_ref();
     if (s.restore) draw_restore();

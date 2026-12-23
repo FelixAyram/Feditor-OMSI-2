@@ -352,6 +352,7 @@
                              [&](bool on) { bus_ed_set_active(on); }, [&]() { bus_ed_draw_tab(); });
         ui::set_junction_tab([&]() { return junc.active; }, [&](bool on) { junc_set_active(on); },
                              [&]() { junc_draw_tab(); });
+        ui::set_junction_edit([&]() { return junc_edit_can(); }, [&]() { junc_edit_start(); });
         ui::set_mesh_edit_tab([&]() { return edit_mode == EditMode::Mesh; },
                               [&]() {
                                   if (mesh_edit_body_fn) mesh_edit_body_fn();

@@ -143,6 +143,21 @@ public:
 
     [[nodiscard]] unsigned worker_count() const { return static_cast<unsigned>(workers_.size()); }
     [[nodiscard]] std::uint64_t pending_count() const { return pending_.load(std::memory_order_relaxed); }
+    /// The jobs that have run longer than `least_ms`, one per worker (the lambda's type says where it was made), and how
+    /// many wait: for the log when something does not get done.
+    [[nodiscard]] std::string busy_report(double least_ms = 1000.0) const {
+        const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+        std::string s = std::to_string(pending_count()) + " jobs pending";
+        for (unsigned i = 0; i < kTrack && i < workers_.size(); ++i) {
+            const auto t0 = run_t0_[i].load(std::memory_order_acquire);
+            const char* name = run_name_[i].load(std::memory_order_acquire);
+            if (t0 == 0 || !name) continue;
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::duration(now - t0)).count();
+            if (ms < least_ms) continue;
+            s += " | w" + std::to_string(i) + " " + std::to_string(static_cast<long long>(ms)) + " ms " + std::string(name).substr(0, 220);
+        }
+        return s;
+    }
 
     void submit(Job job, Priority prio = Priority::Normal) {
         if (!job) return;
@@ -326,7 +341,13 @@ private:
         Job job;
         for (;;) {
             if (try_pop(self, job) || try_steal(self, job)) {
+                if (self < kTrack) {
+                    run_name_[self].store(job.target_type().name(), std::memory_order_release);
+                    run_t0_[self].store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_release);
+                }
                 execute_job(job);
+                job = nullptr; // (what it holds goes now, not with the next job)
+                if (self < kTrack) run_t0_[self].store(0, std::memory_order_release);
                 pending_.fetch_sub(1, std::memory_order_acq_rel);
                 continue;
             }
@@ -347,6 +368,9 @@ private:
     std::condition_variable cv_;
     std::atomic<std::uint64_t> pending_{0};
     std::atomic<bool> stop_{false};
+    static constexpr unsigned kTrack = 64;
+    std::atomic<std::int64_t> run_t0_[kTrack]{};
+    std::atomic<const char*> run_name_[kTrack]{};
 };
 
 } // namespace omsi

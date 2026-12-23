@@ -246,6 +246,11 @@
                                [](const map::MapObjectInst& o) { return o.id; });
         remap_indices_from_ids(group_sel_spl, group_sel_spl_ids, edit_splines,
                                [](const map::SplineInst& s) { return s.id; });
+        // (those that went with their tile leave the group: ids and indices stay side by side)
+        group_sel_obj_ids.clear();
+        for (const int i : group_sel_obj) group_sel_obj_ids.push_back(edit_objects[static_cast<std::size_t>(i)].id);
+        group_sel_spl_ids.clear();
+        for (const int i : group_sel_spl) group_sel_spl_ids.push_back(edit_splines[static_cast<std::size_t>(i)].id);
         if (group_grab_active || group_rotate_active) {
             // Remap grab/rotate indices from ids â€” keep mode alive across tile stream.
             std::vector<int> new_kind, new_index;

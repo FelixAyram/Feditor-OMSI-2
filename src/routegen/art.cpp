@@ -190,6 +190,76 @@ Image load_image(const fs::path& p) {
     return im;
 }
 
+bool save_jpeg(const fs::path& p, const Image& im) {
+    if (!im.ok()) return false;
+    bool ok = false;
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    IWICImagingFactory* f = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f)))) {
+        IWICStream* s = nullptr;
+        IWICBitmapEncoder* e = nullptr;
+        IWICBitmapFrameEncode* fr = nullptr;
+        WICPixelFormatGUID px = GUID_WICPixelFormat24bppBGR;
+        const UINT w = static_cast<UINT>(im.w), h = static_cast<UINT>(im.h);
+        std::vector<std::uint8_t> bytes = im.bgr; // (WritePixels takes them without const)
+        ok = SUCCEEDED(f->CreateStream(&s)) && SUCCEEDED(s->InitializeFromFilename(p.c_str(), GENERIC_WRITE)) &&
+             SUCCEEDED(f->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &e)) && SUCCEEDED(e->Initialize(s, WICBitmapEncoderNoCache)) &&
+             SUCCEEDED(e->CreateNewFrame(&fr, nullptr)) && SUCCEEDED(fr->Initialize(nullptr)) && SUCCEEDED(fr->SetSize(w, h)) &&
+             SUCCEEDED(fr->SetPixelFormat(&px)) && IsEqualGUID(px, GUID_WICPixelFormat24bppBGR) &&
+             SUCCEEDED(fr->WritePixels(h, w * 3, static_cast<UINT>(bytes.size()), bytes.data())) && SUCCEEDED(fr->Commit()) && SUCCEEDED(e->Commit());
+        if (fr) fr->Release();
+        if (e) e->Release();
+        if (s) s->Release();
+        f->Release();
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+    return ok;
+}
+
+int draw_text(Image& im, const std::string& utf8, int x, int y, int x1, int px, bool bold, const Rgb* col) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    if (n <= 0 || !im.ok()) return 0;
+    std::wstring s(static_cast<std::size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), s.data(), n);
+    int wide = 0;
+    const HDC dc = CreateCompatibleDC(nullptr);
+    if (!dc) return 0;
+    const HFONT font = CreateFontW(-px, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                   ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    const HGDIOBJ old_font = font ? SelectObject(dc, font) : nullptr;
+    SIZE sz{};
+    GetTextExtentPoint32W(dc, s.c_str(), n, &sz);
+    wide = (std::min)(static_cast<int>(sz.cx), (std::max)(0, x1 - x));
+    if (col && wide > 0) {
+        BITMAPINFO bi{};
+        bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+        bi.bmiHeader.biWidth = im.w;
+        bi.bmiHeader.biHeight = -im.h; // (from the top)
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 24;
+        bi.bmiHeader.biCompression = BI_RGB;
+        void* bits = nullptr;
+        if (const HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0); bm && bits) {
+            const std::size_t row = static_cast<std::size_t>(im.w) * 3, stride = (row + 3) & ~static_cast<std::size_t>(3);
+            auto* b = static_cast<std::uint8_t*>(bits);
+            for (int q = 0; q < im.h; ++q) std::copy_n(&im.bgr[static_cast<std::size_t>(q) * row], row, b + static_cast<std::size_t>(q) * stride);
+            const HGDIOBJ old = SelectObject(dc, bm);
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, RGB(static_cast<int>(col->r), static_cast<int>(col->g), static_cast<int>(col->b)));
+            RECT rc{x, y - px, (std::max)(x1, x + wide), y + px};
+            DrawTextW(dc, s.c_str(), n, &rc, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
+            GdiFlush();
+            for (int q = 0; q < im.h; ++q) std::copy_n(b + static_cast<std::size_t>(q) * stride, row, &im.bgr[static_cast<std::size_t>(q) * row]);
+            SelectObject(dc, old);
+            DeleteObject(bm);
+        }
+    }
+    if (old_font) SelectObject(dc, old_font);
+    if (font) DeleteObject(font);
+    DeleteDC(dc);
+    return wide;
+}
+
 std::vector<int> bus_paths(const RoadClass& c, bool left_hand) {
     const auto ln = lanes_of(c, left_hand);
     std::vector<int> out(ln.size(), 0);
@@ -206,10 +276,11 @@ std::vector<int> bus_paths(const RoadClass& c, bool left_hand) {
 
 std::vector<SliLane> lanes_of(const RoadClass& c, bool left_hand) {
     std::vector<SliLane> v;
+    if (c.bike) return v; // (nothing of the game's drives on it: no path)
     const double rh = c.road_half(), lw = c.lane_dm * 0.1;
     const double sl = c.side_l_dm * 0.1, sr = c.side_r_dm * 0.1; // (nobody walks along a narrow median)
     if (sl >= 2) v.push_back({1, -rh - sl * 0.5, (std::min)(2.0, sl * 0.7), 2});
-    double x = -rh + c.park_l_dm * 0.1;
+    double x = -rh + (c.cyc_l_dm + c.park_l_dm) * 0.1; // (bike lanes have no path either)
     for (int i = 0; i < c.fwd + c.back; ++i) {
         const bool against = left_hand ? i >= c.fwd : i < c.back;
         v.push_back({0, x + lw * 0.5, lw, against ? 1 : 0});
@@ -343,13 +414,28 @@ std::string kind_suffix(int kind) {
     return {};
 }
 
+constexpr Rgb kBikeGreen{84, 112, 82};
+
+// the painted bicycle: is there ink at u (0..1 across, from its left), v (0..1 down from its top)?
+bool bike_ink(double u, double v) {
+    for (const double cx : {0.21, 0.79}) {
+        const double a = (u - cx) / 0.19, b = (v - 0.70) / 0.24, r = std::sqrt(a * a + b * b);
+        if (r < 1.12 && r > 0.78) return true;
+    }
+    constexpr V2d hub{0.21, 0.70}, crank{0.48, 0.72}, seat{0.38, 0.34}, head{0.68, 0.34}, fork{0.79, 0.70};
+    const std::pair<V2d, V2d> bars[] = {{hub, seat}, {hub, crank}, {crank, {0.35, 0.24}}, {seat, head}, {crank, head}, {{0.65, 0.18}, fork},
+                                        {{0.27, 0.22}, {0.44, 0.22}}, {{0.56, 0.16}, {0.70, 0.16}}};
+    return std::any_of(std::begin(bars), std::end(bars), [&](const auto& b) { return seg_dist({u, v}, b.first, b.second) < 0.035; });
+}
+
 bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& kinds, const Palette& pal, bool left_hand, bool paint) {
     const bool words = c.bus_lane || c.bus_f || c.bus_b; // ("SOLO BUS" every 24 m)
-    const double rh = c.road_half(), w = rh * 2, vlen = words ? 24.0 : 12.0;
-    const int W = w > 9 ? 1024 : 512, H = words ? 2048 : 1024;
+    const bool bikes = c.bike || c.cyc_l_dm || c.cyc_r_dm; // (and a bicycle)
+    const double rh = c.road_half(), w = rh * 2, vlen = words || bikes ? 24.0 : 12.0;
+    const int W = w > 9 ? 1024 : 512, H = words || bikes ? 2048 : 1024;
     const int surf = c.bus_lane ? 0 : c.surf;
     // (a Metrobus is cast in concrete, lighter than the street)
-    Canvas t(W, H, c.bus_lane ? Rgb{146, 142, 134} : surf == 1 ? kSett : surf == 2 ? kConcrete : surf == 3 ? kEarth : pal.asphalt);
+    Canvas t(W, H, c.bus_lane ? Rgb{146, 142, 134} : c.bike ? kBikeGreen : surf == 1 ? kSett : surf == 2 ? kConcrete : surf == 3 ? kEarth : pal.asphalt);
     const auto seed = static_cast<unsigned>(c.fwd * 7 + c.back * 31 + c.lane_dm);
     if (surf == 1) setts(t, w, vlen, seed);
     else if (surf == 2) slabs(t, w, vlen, 4, false, seed);
@@ -399,12 +485,48 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
             word(l.x, ag, ag ? 4.0 : 8.0, "BUS");
         }
     }
+    // bikes: a green strip at the kerb with its bicycles, and what keeps the cars off it. As wide as for both ways: a
+    // broken line down its middle.
+    const auto bicycle = [&](double cx, double wide, bool against, double y0) {
+        const double tall = wide * 1.5;
+        for (int y = static_cast<int>(y0 * py); y < static_cast<int>((y0 + tall) * py); ++y)
+            for (int xx = X(cx - wide / 2); xx < X(cx + wide / 2); ++xx) {
+                const double u = (xx / px - rh - (cx - wide / 2)) / wide, v = 1 - (y / py - y0) / tall;
+                if (bike_ink(against ? 1 - u : u, against ? 1 - v : v)) t.mix(xx, y, white, 0.85f);
+            }
+    };
+    const auto bike_strip = [&](double x0, double x1, bool against) {
+        if (!c.bike) t.rect(X(x0), 0, X(x1), H, kBikeGreen, surf == 1 || surf == 3 ? 0.45f : 0.62f);
+        const double wide = x1 - x0, mid = (x0 + x1) * 0.5;
+        if (wide > 2.2) {
+            for (double y = 0; y < vlen; y += 3) stripe(mid - 0.04, mid + 0.04, y, y + 1.5, white);
+            const double q = wide * 0.25;
+            bicycle(mid + (left_hand ? -q : q), 0.85, false, 5.0);
+            bicycle(mid + (left_hand ? q : -q), 0.85, true, 17.0);
+        } else {
+            bicycle(mid, 1.0, against, 11.0);
+        }
+    };
+    if (c.bike) {
+        bike_strip(-rh, rh, false);
+        stripe(-rh + 0.06, -rh + 0.14, 0, vlen, white), stripe(rh - 0.14, rh - 0.06, 0, vlen, white);
+    }
+    for (const int side : {-1, 1}) {
+        const double wide = 0.1 * (side < 0 ? c.cyc_l_dm : c.cyc_r_dm);
+        if (wide <= 0 || c.bike) continue;
+        const bool against = c.back > 0 && c.fwd > 0 ? (side < 0) != left_hand : c.fwd == 0;
+        const double in = side * (rh - wide); // its inner edge
+        bike_strip((std::min)(in, side * rh), (std::max)(in, side * rh), against);
+        const double a = in - 0.12, b = in + 0.12;
+        if (pal.yellow_centre) for (double y = 0; y < vlen; y += 2) stripe(a, b, y, y + 0.95, yellow), stripe(a, b, y + 1, y + 1.95, white); // (kerb blocks, one after another)
+        else stripe(a + 0.04, b - 0.04, 0, vlen, white);
+    }
     const bool quiet = c.rank == 0 && c.fwd + c.back <= 2 && !c.bus_lane;
-    double x = -rh + c.park_l_dm * 0.1;
+    double x = -rh + (c.cyc_l_dm + c.park_l_dm) * 0.1;
     if (c.bus_lane) stripe(-rh + 0.12, -rh + 0.27, 0, vlen, yellow), stripe(rh - 0.27, rh - 0.12, 0, vlen, yellow);
     const bool lines = surf == 1 ? c.rank >= 2 || words : surf != 3; // (nobody paints a cobbled side street, or earth)
-    if (lines && c.rank >= 2 && c.park_l_dm == 0) stripe(-rh + 0.25, -rh + 0.37, 0, vlen, white);
-    if (lines && c.rank >= 2 && c.park_r_dm == 0) stripe(rh - 0.37, rh - 0.25, 0, vlen, white);
+    if (lines && c.rank >= 2 && c.park_l_dm + c.cyc_l_dm == 0) stripe(-rh + 0.25, -rh + 0.37, 0, vlen, white);
+    if (lines && c.rank >= 2 && c.park_r_dm + c.cyc_r_dm == 0) stripe(rh - 0.37, rh - 0.25, 0, vlen, white);
     const int first = left_hand ? c.fwd : c.back;
     for (int i = 1; lines && i < c.fwd + c.back; ++i) {
         const double at = x + lw * i;

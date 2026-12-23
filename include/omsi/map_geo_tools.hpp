@@ -21,7 +21,7 @@ enum class SatelliteProvider {
     MapTiler = 3,          // MapTiler satellite (free tier key)
     GoogleMapTiles = 4,    // Google Map Tiles API (paid, session tiles)
     OpenStreetMap = 5,     // OSM street map (not satellite)
-    BingAerial = 6,        // Bing Maps aerial (Azure key)
+    BingAerial = 6,        // Bing Maps aerial tiles (they ask for no key)
     GoogleStaticMaps = 7,  // Google Maps Static API satellite (your API key)
     GeoportalPlOrto = 8,   // Geoportal.gov.pl orthophoto WMTS standard (Poland)
     GeoportalPlOrtoHiRes = 9, // Geoportal.gov.pl orthophoto WMTS hi-res (Poland)
@@ -33,7 +33,7 @@ enum class SatelliteProvider {
     GcmodsGoogle = 14,     // aerial.gcmods.de Google satellite hres=1 (Google key; 256 px)
     // Experimental: unofficial Google Maps satellite (mt*.google.com lyrs=s&scale=2/4) — no API key.
     // scale=2/4 yields 512/1024 px tiles (sharper than upscaling 256). Violates ToS; local test only.
-    GoogleMtSatellite = 15,
+    GoogleMtSatellite = 15, // (the usual one)
 };
 
 enum class ElevationProvider {
@@ -70,7 +70,7 @@ struct TileWgs84Bounds {
 };
 
 struct EditorGeoSettings {
-    SatelliteProvider satellite_provider = SatelliteProvider::EsriWorldImagery;
+    SatelliteProvider satellite_provider = SatelliteProvider::GoogleMtSatellite;
     ElevationProvider elevation_provider = ElevationProvider::OpenTopoData;
     std::string maptiler_api_key;
     std::string bing_api_key;
@@ -199,7 +199,28 @@ struct GeoJobResult {
 [[nodiscard]] int aerial_resolution_label_px(int trackbar_pos);
 // Output square size for a provider + trackbar pos (matches download_tile_aerial_* writers).
 [[nodiscard]] int effective_aerial_download_px(SatelliteProvider provider, int resolution_pos,
-                                               const std::string& link_aerial = {});
+                                               const std::string& link_aerial = {}, double lat = 0., double tile_m = 0.);
+
+// The servers of aerial photos the menus offer, in their order (map_aerial_sources.inc.cpp). The other values of
+// SatelliteProvider answer no more: aerial_or_default turns them into the usual one.
+enum class AerialKey { None, MapTiler, Google, Link };
+struct AerialSource {
+    SatelliteProvider id;
+    int max_zoom;    // the closest level with photos, counted in 256 px squares
+    AerialKey key;   // what it asks for
+    bool whole_maps; // good for a generated map: a photo, anywhere, tile by tile
+    bool unofficial; // no permission from its owner
+};
+[[nodiscard]] const std::vector<AerialSource>& aerial_sources();
+[[nodiscard]] const AerialSource* aerial_source(SatelliteProvider p); // null: not offered any more
+[[nodiscard]] SatelliteProvider aerial_or_default(SatelliteProvider p);
+// The largest picture (256..8192) of a tile it has real detail for. tile_m 0: a tile of a world map.
+[[nodiscard]] int aerial_max_px(SatelliteProvider p, double lat = 0., double tile_m = 0.);
+[[nodiscard]] int aerial_fit_px(SatelliteProvider p, int px, double lat = 0., double tile_m = 0.);
+[[nodiscard]] int aerial_max_pos(SatelliteProvider p, double lat = 0., double tile_m = 0.); // the same, as the slider's position
+[[nodiscard]] std::string aerial_key_of(const EditorGeoSettings& g, SatelliteProvider p);
+[[nodiscard]] std::string aerial_key_saved(SatelliteProvider p); // the one kept beside the program
+[[nodiscard]] std::string clean_aerial_key(const std::string& typed);
 [[nodiscard]] std::optional<std::pair<int, int>> read_jpeg_dimensions(const std::filesystem::path& jpg_path);
 void remove_tile_aerial_files(const std::filesystem::path& omsi_root, const std::filesystem::path& map_root,
                               const std::filesystem::path& tile_path);
@@ -225,12 +246,18 @@ void remove_tile_aerial_files(const std::filesystem::path& omsi_root, const std:
                                                      const std::filesystem::path& out_jpg,
                                                      const std::string& api_key = {});
 
-// WGS84 satellite mosaic → .aerial.jpg (Esri / EOX / MapTiler / Google).
+// WGS84 satellite mosaic → .aerial.jpg (every tile server; not the OMSI links nor Google Static).
 [[nodiscard]] GeoJobResult download_tile_aerial_satellite(SatelliteProvider provider, const TileWgs84Bounds& bounds,
                                                           float tile_size_m, int output_px,
                                                           const std::filesystem::path& out_jpg,
                                                           const std::string& api_key = {},
                                                           const std::string& custom_url_template = {});
+
+// Any of them, with the keys and links of the settings.
+[[nodiscard]] GeoJobResult download_tile_aerial(const EditorGeoSettings& geo, bool world_coordinates, std::int32_t grid_x, std::int32_t grid_y,
+                                                const TileWgs84Bounds& bounds, float tile_size_m, const std::filesystem::path& out_jpg);
+// Asks the server for one tile with that key: ok, and in words what came of it. Slow: not on the window's thread.
+[[nodiscard]] GeoJobResult test_aerial_key(AerialKey kind, const std::string& key);
 
 [[nodiscard]] const char* satellite_provider_label(SatelliteProvider p);
 [[nodiscard]] const char* elevation_provider_label(ElevationProvider p);
@@ -272,8 +299,6 @@ void remove_tile_aerial_files(const std::filesystem::path& omsi_root, const std:
 [[nodiscard]] bool delete_global_groundtex_at(const std::filesystem::path& global_cfg, int index);
 
 // Google Map Tiles API (satellite) → 512×512 BMP beside map texture folder.
-[[nodiscard]] GeoJobResult download_tile_aerial_bmp(const std::string& api_key, const TileWgs84Bounds& bounds,
-                                                    float tile_size_m, const std::filesystem::path& out_bmp);
 
 // Google Maps Static API (satellite, visible=bounds) → JPEG.
 [[nodiscard]] GeoJobResult download_tile_aerial_google_static(const std::string& api_key,

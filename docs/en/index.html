@@ -63,6 +63,14 @@
 <figure id="screenshots"><a href="../assets/screens/hero.jpg"><img src="../assets/screens/hero.jpg" width="1600" height="900" alt="The Feditor window: an OMSI 2 city in the 3D view with the editing panels around it" fetchpriority="high" decoding="async"></a></figure>
 </section>
 
+<section id="maps">
+<h2>A map from a bus line, in a few clicks</h2>
+<p>Type the city and the line number. Feditor shows you the whole route full screen, you choose streets, lanes, houses and the bus, and it becomes an OMSI 2 map you can edit and drive.</p>
+<figure class="wide"><a href="../assets/screens/route-preview-en.jpg"><img src="../assets/screens/route-preview-en.jpg" width="1600" height="900" alt="The full-screen route preview: both directions of the line over the tiles of the map" loading="lazy" decoding="async"></a></figure>
+<div class="trio"><figure><a href="../assets/screens/route-search-en.jpg"><img src="../assets/screens/route-search-en.jpg" width="1600" height="900" alt="The search for a bus line, with where each direction starts and ends" loading="lazy" decoding="async"></a><figcaption><strong>1. Search the line.</strong> Each result shows where the line runs from and to. Lines come from OpenStreetMap and from official GTFS data of transport companies worldwide.</figcaption></figure><figure><a href="../assets/screens/route-street-en.jpg"><img src="../assets/screens/route-street-en.jpg" width="1600" height="900" alt="A street picked in the preview, with its lanes, cycle lane and houses" loading="lazy" decoding="async"></a><figcaption><strong>2. Adjust the route.</strong> Add streets, leave them out or extend them to the edge of the tile, change lanes and cycle lanes, and decide where there are houses.</figcaption></figure><figure><a href="../assets/screens/route-map-1.jpg"><img src="../assets/screens/route-map-1.jpg" width="1600" height="900" alt="A street of the generated map in the 3D view" loading="lazy" decoding="async"></a><figcaption><strong>3. Generate and drive.</strong> Streets, crossings, traffic lights, houses, trees, stops and timetables are built in the background, with the real departure times where the city publishes them.</figcaption></figure></div>
+<p class="dim">The timetable is as recent as the published file, and a few crossings may need touching up. We tested the generated maps in Feditor and openOMSI, not inside OMSI 2 itself.</p>
+</section>
+
 <section id="features">
 <h2>Test the street while you build it</h2>
 <p>Pick any bus from your OMSI 2 folder and drive it with the editor open. You get the cab cameras of the bus, working mirrors, day and night, and AI cars and timetable buses using the junction you just changed.</p>
@@ -71,9 +79,8 @@
 </section>
 
 <section id="new">
-<h2>New in version 1.26</h2>
-<ul><li>Much faster on big maps with traffic: from 38 to 125 fps in Ultra in our test</li><li>Flying over the map: from 34 to 100 fps</li><li>Traffic and shadows no longer hold up the picture</li><li>Showing thousands of paths costs far less</li><li>Every departure of the day by line: put a bus now or go to its hour</li></ul>
-<div class="pair flip"><div><h3>A whole map from a bus line</h3><p>Pick a city and a line, and Feditor builds the map: roads with their lanes, crossings, bridges and motorways, traffic lights, houses, trees, stops and timetables ready to drive. It works in the background, and you can start editing as soon as the first tile is there.</p><ul><li>Routes from OpenStreetMap and official GTFS data from transport companies worldwide</li><li>Real satellite photo and terrain heights</li><li>Other lines that pass nearby, if you want them</li></ul></div><figure><a href="../assets/screens/busline.jpg"><img src="../assets/screens/busline.jpg" width="1600" height="900" alt="An avenue of the generated map passing under a motorway" loading="lazy" decoding="async"></a></figure></div>
+<h2>New in version 1.27</h2>
+<ul><li>See the whole route full screen and adjust it before the map is made</li><li>Real departure times, with separate weekdays, Saturdays and Sundays, where the city publishes them</li><li>Line search with from and to, without lines of the same name from other countries</li><li>“Create new map” with four ways to start</li><li>Reopen crossings made with Feditor and remove or add streets</li></ul>
 <div class="pair"><div><h3>Every option in one window</h3><p>Graphics, distance, visual aids, interface, sound and traffic now live under Settings. One quality button, from Very low to Ultra, changes everything at once, and you can adjust each option afterwards.</p><ul><li>MSAA x2, x4 or x8, FXAA and SMAA</li><li>A refine pass that smooths edges when the camera stops</li><li>Render scale from 50 to 200 %</li><li>Contact shadows, light glow and five picture styles</li></ul></div><figure><a href="../assets/screens/settings.jpg"><img src="../assets/screens/settings.jpg" width="1600" height="900" alt="The Settings window on the Graphics page, with the quality presets and the antialiasing options" loading="lazy" decoding="async"></a></figure></div>
 <div class="pair flip"><div><h3>Find any object or road as you type</h3><p>The search looks only at .sco and .sli files and runs in the background, so typing does not freeze the editor. Write part of a name and you see the files that match and the folders with that name. The folders you use most come first.</p></div><figure><a href="../assets/screens/search.jpg"><img src="../assets/screens/search.jpg" width="1600" height="900" alt="The search box with a word typed in it and a list of matching folders, objects and splines" loading="lazy" decoding="async"></a></figure></div>
 </section>
@@ -121,6 +128,7 @@
 <ol><li>Download <code>Feditor-&lt;version&gt;.zip</code> from Releases. You do not need “Source code”.</li><li>Unzip it into a folder of yours, such as <code>C:\Games\Feditor</code>.</li><li>Run <code>omsi_f4_viewer.exe</code>, choose your OMSI 2 folder and open a map.</li></ol>
 <p>There is nothing else to install. If Windows SmartScreen shows a warning, choose <strong>More info → Run anyway</strong>: the program is not signed with a paid certificate. Copy your map folder before you edit it.</p>
 <div class="btns"><a class="btn btn-main" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Download for Windows</a><a class="btn btn-alt" href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a></div>
+<p class="dim">Do you like Feditor? <a href="https://github.com/FelixAyram/Feditor-OMSI-2">A star on GitHub</a> helps others find it.</p>
 </div></section>
 
 <section id="faq" class="faq">
@@ -249,7 +257,7 @@ and more fun, for anyone. If it helps one more person finish the map they dreame
   "applicationCategory": "DesignApplication",
   "applicationSubCategory": "Map editor",
   "operatingSystem": "Windows 10, Windows 11",
-  "softwareVersion": "1.26",
+  "softwareVersion": "1.27",
   "inLanguage": ["es", "en", "de", "fr", "pt", "ru", "zh"],
   "license": "https://www.gnu.org/licenses/agpl-3.0.html",
   "isAccessibleForFree": true,

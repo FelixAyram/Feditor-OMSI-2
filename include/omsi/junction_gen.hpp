@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include <functional>
+#include <memory>
 
 #include "omsi/map_types.hpp"
 #include "omsi/o3d_writer.hpp"
@@ -187,6 +188,15 @@ struct JunctionParams {
     std::function<bool(float, float)> green_at; // is the ground there (world) grass? (an island's top)
 };
 
+// What a crossing was made from: its streets and options. Every .sco the generator writes ends with it, in lines that
+// start with "#fed " (no keyword of the game: OMSI and openOMSI skip them), so the crossing can be edited again.
+struct JunctionNote {
+    int version = 1;
+    JunctionParams prm;                    // (without green_at)
+    std::vector<map::SplineInst> streets;  // of a result: as they lie on the map; as read: relative to the object, not turned
+    std::vector<float> arm_ang;            // each road's way out in the result's order (rad, counterclockwise from +x)
+};
+
 struct JunctionPath {
     float x = 0.f, y = 0.f, z = 0.f; // object-local (x east, y north, z up)
     float heading_deg = 0.f;         // clockwise from +y
@@ -352,6 +362,7 @@ struct JunctionResult {
     JunctionSignalPlan signals;              // stages empty: no traffic lights
     std::vector<JunctionProp> props;         // trees / lamps to put on the map with it
     std::vector<JunctionIsland> islands;     // the islands laid on the plate
+    std::shared_ptr<const JunctionNote> src; // the streets and options it was made from (null after an error)
 };
 
 // The stages / lights of a result's crossing as the params ask (build_junction calls it; the panel again when
@@ -371,5 +382,14 @@ void junction_find_clashes(JunctionResult& r);
 [[nodiscard]] std::filesystem::path write_junction_sco(const JunctionResult& r, const std::filesystem::path& dir,
                                                        const std::string& stem, const std::filesystem::path& omsi_root,
                                                        std::string& err);
+
+// The note at the end of a crossing's .sco. False: none there (not the generator's, or an older version's).
+[[nodiscard]] bool read_junction_note(const std::filesystem::path& sco, const std::filesystem::path& omsi_root, JunctionNote& out);
+// A note as read, for the object at (x, y, z) turned by heading_deg (clockwise): streets and options in map coordinates.
+void place_junction_note(JunctionNote& n, float x, float y, float z, float heading_deg);
+// Is this .sco a crossing of the generator (of any version)? Cheap: remembered per file until it changes.
+[[nodiscard]] bool is_feditor_junction(const std::filesystem::path& sco);
+// Every spline id in the options through `to`; what belongs to a street that comes out as 0 is dropped.
+void remap_junction_ids(JunctionParams& p, const std::function<std::int32_t(std::int32_t)>& to);
 
 } // namespace omsi::editor

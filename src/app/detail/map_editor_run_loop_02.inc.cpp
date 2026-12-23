@@ -1350,6 +1350,7 @@
                                                   snap_brief(undo_stack.back()));
                             auto next = std::move(redo_stack.back());
                             redo_stack.pop_back();
+                            terrain_undo_apply(next, undo_stack.back());
                             // Rellenar cadena: soltar tracking de temps antes del snapshot
                             // (GPU de ids removidos lo limpia apply_editor_snapshot).
                             fill_temp_ids.clear();
@@ -1416,6 +1417,7 @@
                                               session_state());
                         auto prev = std::move(undo_stack.back());
                         undo_stack.pop_back();
+                        terrain_undo_apply(prev, redo_stack.back());
 fill_temp_ids.clear();
                         fill_temp_pool.clear();
                         if (edit_mode == EditMode::Grab || edit_mode == EditMode::GrabHeight) {
@@ -1520,6 +1522,7 @@ fill_temp_ids.clear();
                     if (kMaxUndo > 0 && undo_stack.size() > kMaxUndo) undo_stack.erase(undo_stack.begin());
                     auto next = std::move(redo_stack.back());
                     redo_stack.pop_back();
+                    terrain_undo_apply(next, undo_stack.back());
                     fill_temp_ids.clear();
                     fill_temp_pool.clear();
                     if (edit_mode == EditMode::Grab || edit_mode == EditMode::GrabHeight) {

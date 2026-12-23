@@ -20,7 +20,7 @@
         bool msg_err = false;
         int gen_counter = 0;
         // texture Pick from a .sco / .sli of the map (like Make mesh): slot 0 road, 1 sidewalk, 2 kerb, 3 island
-        int tex_pick_kind = 0; // 0 off, 1 .sco, 2 .sli
+        int tex_pick_kind = 0; // 0 off, 1 .sco, 2 .sli, 3 no texture: a street to add to the crossing
         int tex_pick_slot = 0;
         int tex_pick_hover = -1;
         bool tex_list_open = false;
@@ -47,7 +47,7 @@
         };
         std::shared_ptr<Photo> photo;
         bool photo_new = false;
-        map::SatelliteProvider photo_from = map::SatelliteProvider::EsriWorldImagery;
+        map::SatelliteProvider photo_from = map::SatelliteProvider::GoogleMtSatellite;
         bool auto_lanes = true;
         int auto_lanes_added = 0;
         // a slider moved: the preview made again while it is dragged (at most every 0.3 s) and when it is let go
@@ -65,6 +65,16 @@
         int pick_hov_arm = -1, pick_hov_sli = -1;
         // "Calle principal": the road under the mouse in that row (outlined on the map with its number)
         int main_hov_arm = -1;
+        // "Calles del cruce": the street under the mouse in the list, all of them tinted while it is open; the ones taken
+        // out by hand (their lanes are not added again by themselves)
+        std::int32_t hov_street = 0;
+        bool streets_open = false;
+        std::vector<std::int32_t> out_ids;
+        // "Editar cruce": the crossing of the map being made again (hidden meanwhile, with its poles / trees), and the
+        // options the creator had before
+        std::int32_t edit_obj = 0;
+        std::vector<std::int32_t> edit_hidden;
+        editor::JunctionParams edit_prm{};
         // the traffic lights' timeline: the second its play head is held at (< 0: the clock runs), the bar being dragged
         float sig_head = -1.f;
         struct SigDrag {
@@ -94,6 +104,7 @@
         std::vector<std::int32_t> spline_ids;
         editor::JunctionResult last{};
         bool have = false;
+        std::vector<std::int32_t> out_ids;
     };
     std::vector<JunctionSnap> junc_hist;
     int junc_hist_pos = -1;
@@ -223,6 +234,176 @@
             for (std::size_t i = 0; i < edit_splines.size(); ++i)
                 if (edit_splines[i].id == id) add(static_cast<int>(i));
         return ids;
+    };
+    // The streets that end round a place (within 35 m), a road made of short splines only by its piece there;
+    // through: how many run past it without ending.
+    auto junc_streets_round = [&](float cx, float cy, int& through) {
+        std::vector<const map::SplineInst*> found;
+        through = 0;
+        for (const auto& s : edit_splines) {
+            if (s.length < 0.5f) continue;
+            const auto e0 = spline::evaluate_spline(s, 0.f), e1 = spline::evaluate_spline(s, s.length);
+            const float d0 = std::hypot(e0.x - cx, e0.y - cy), d1 = std::hypot(e1.x - cx, e1.y - cy);
+            const float dn = (std::min)(d0, d1), df = (std::max)(d0, d1);
+            if (dn > 35.f && std::hypot(0.5f * (e0.x + e1.x) - cx, 0.5f * (e0.y + e1.y) - cy) > s.length) continue;
+            const auto def = spline::load_sli_shared(s.sli_path);
+            if (!def) continue;
+            const bool cars = std::any_of(def->paths.begin(), def->paths.end(), [](const spline::SliPath& pa) { return pa.typ == 0; });
+            const bool drawn = !def->profiles.empty() && !def->only_editor;
+            if (!cars && !drawn) continue;
+            if (dn > 35.f) {
+                // (passing by: its nearest point in the junction)
+                float best = 1e9f;
+                for (float a = 0.f; a <= s.length; a += 1.f) {
+                    const auto q = spline::evaluate_spline(s, a);
+                    best = (std::min)(best, std::hypot(q.x - cx, q.y - cy));
+                }
+                if (best < 12.f && cars) ++through;
+                continue;
+            }
+            if (df < dn + 8.f) continue; // (a piece inside the junction: one of its turns)
+            if (dn < 5.f && !drawn) continue;  // (a lane spline starting in the middle: one of its own lanes)
+            found.push_back(&s);
+        }
+        // (a road made of short splines end to end: only the piece at the junction)
+        auto near_far = [&](const map::SplineInst& s, bool far_end) {
+            const auto e0 = spline::evaluate_spline(s, 0.f), e1 = spline::evaluate_spline(s, s.length);
+            const bool st = std::hypot(e0.x - cx, e0.y - cy) <= std::hypot(e1.x - cx, e1.y - cy);
+            const auto& e = (st != far_end) ? e0 : e1;
+            return std::array<float, 2>{e.x, e.y};
+        };
+        std::vector<std::int32_t> out;
+        for (const auto* s : found) {
+            const auto n0 = near_far(*s, false);
+            bool outer = false;
+            for (const auto* q : found)
+                if (q != s) {
+                    const auto f1 = near_far(*q, true);
+                    outer |= std::hypot(n0[0] - f1[0], n0[1] - f1[1]) < 1.f;
+                }
+            if (!outer) out.push_back(s->id);
+        }
+        return out;
+    };
+    // The streets whose lanes a crossing's own [path]s start or end on (one without a note in its .sco).
+    auto junc_streets_on_paths = [&](const map::MapObjectInst& o) {
+        std::vector<std::int32_t> out;
+        const auto sc = sco::load_sco(o.sco_path);
+        if (!sc) return out;
+        const float h = o.rotation_deg.x * 0.0174532925f, ch = std::cos(h), sh = std::sin(h);
+        std::vector<std::array<float, 2>> ends;
+        float reach = 0.f;
+        for (const auto& p : sc->paths) {
+            if (p.type != 0) continue;
+            const auto mini = sco::sco_path_to_spline_inst(p);
+            for (const float a : {0.f, mini.length}) {
+                const auto e = spline::evaluate_spline(mini, a);
+                ends.push_back({o.position.x + e.x * ch + e.y * sh, o.position.y + e.y * ch - e.x * sh});
+                reach = (std::max)(reach, std::hypot(e.x, e.y));
+            }
+        }
+        for (const auto& s : edit_splines) {
+            if (s.length < 0.5f || std::hypot(s.position.x - o.position.x, s.position.y - o.position.y) > reach + s.length + 20.f) continue;
+            const auto def = spline::load_sli_shared(s.sli_path);
+            if (!def) continue;
+            bool on = false;
+            for (const float a : {0.f, s.length})
+                for (const auto& pa : def->paths) {
+                    if (on || pa.typ != 0) continue;
+                    const auto e = spline::evaluate_spline(s, a, pa.lateral, pa.height);
+                    for (const auto& q : ends) on |= std::hypot(e.x - q[0], e.y - q[1]) < 0.8f;
+                }
+            if (on) out.push_back(s.id);
+        }
+        return out;
+    };
+    // The streets of a crossing's note on the map as it is now (n placed at the object): found by where they come into
+    // the crossing - many crossings may share one .sco, ids alone would name another one's - the id only to choose.
+    // The options' ids are changed for the ones found; lost: streets not there any more.
+    auto junc_note_streets = [&](editor::JunctionNote& n, float ox, float oy, int& lost) {
+        struct End {
+            float x = 0.f, y = 0.f, dx = 0.f, dy = 0.f;
+        };
+        const auto end_of = [](const map::SplineInst& s, bool start) {
+            const auto e = spline::evaluate_spline(s, start ? 0.f : s.length);
+            const float sg = start ? 1.f : -1.f;
+            return End{e.x, e.y, std::sin(e.heading_rad) * sg, std::cos(e.heading_rad) * sg};
+        };
+        struct Cand {
+            float score = 0.f;
+            std::size_t street = 0;
+            std::int32_t id = 0;
+        };
+        std::vector<Cand> cand;
+        for (std::size_t i = 0; i < n.streets.size(); ++i) {
+            const auto& q = n.streets[i];
+            const End a = end_of(q, true), b = end_of(q, false);
+            const End m = std::hypot(a.x - ox, a.y - oy) <= std::hypot(b.x - ox, b.y - oy) ? a : b;
+            const auto sli = q.sli_path.filename().wstring();
+            for (const auto& s : edit_splines) {
+                if (s.length < 0.05f || std::fabs(s.position.x - m.x) > s.length + 40.f || std::fabs(s.position.y - m.y) > s.length + 40.f) continue;
+                const bool same_id = s.id == q.id, same_sli = _wcsicmp(s.sli_path.filename().wstring().c_str(), sli.c_str()) == 0;
+                for (const bool st : {true, false}) {
+                    const End e = end_of(s, st);
+                    const float vx = e.x - m.x, vy = e.y - m.y, d = std::hypot(vx, vy), c = e.dx * m.dx + e.dy * m.dy;
+                    const float along = vx * m.dx + vy * m.dy, across = std::fabs(vx * m.dy - vy * m.dx);
+                    float score = -1.f;
+                    if (c > 0.9945f && d < 1.5f) score = 1.f + d + (same_sli ? 0.f : 2.f) - (same_id ? 0.3f : 0.f);
+                    else if (c > 0.9945f && same_sli && across < 1.f && std::fabs(along) < 12.f) score = 5.f + std::fabs(along); // (cut back or drawn on since)
+                    else if (same_id && same_sli && c > 0.5f && d < 40.f) score = 20.f + d; // (moved)
+                    if (score >= 0.f) cand.push_back({score, i, s.id});
+                }
+            }
+        }
+        std::sort(cand.begin(), cand.end(), [](const Cand& x, const Cand& y) { return x.score < y.score; });
+        std::vector<std::int32_t> at(n.streets.size(), 0);
+        for (const auto& c : cand)
+            if (at[c.street] == 0 && std::find(at.begin(), at.end(), c.id) == at.end()) at[c.street] = c.id;
+        std::vector<std::int32_t> ids;
+        for (const auto id : at)
+            if (id != 0) ids.push_back(id);
+        lost = static_cast<int>(at.size() - ids.size());
+        editor::remap_junction_ids(n.prm, [&](std::int32_t id) {
+            for (std::size_t i = 0; i < at.size(); ++i)
+                if (n.streets[i].id == id) return at[i];
+            return std::int32_t{0};
+        });
+        if (lost > 0) { // (these are counted along the roads: not the same ones any more)
+            n.prm.corner_radii.clear();
+            n.prm.pole_opts.clear();
+            n.prm.texture_arm = 0;
+        }
+        return ids;
+    };
+    // an object's note, its streets found on the map; false: its .sco has none
+    auto junc_note_of = [&](const map::MapObjectInst& o, editor::JunctionParams& prm, std::vector<std::int32_t>& ids, int& lost) {
+        editor::JunctionNote n;
+        if (!editor::read_junction_note(o.sco_path, cfg.omsi_root, n)) return false;
+        editor::place_junction_note(n, o.position.x, o.position.y, o.position.z, o.rotation_deg.x);
+        ids = junc_note_streets(n, o.position.x, o.position.y, lost);
+        prm = std::move(n.prm);
+        return true;
+    };
+    // The crossing being edited (junc.edit_obj) and what came with it (poles, trees, lamps) out of sight while its
+    // preview stands there; and back, only what was hidden here.
+    auto junc_edit_chunks = [&](bool show) {
+        if (junc.edit_hidden.empty()) return;
+        const std::unordered_set<std::int32_t> ids(junc.edit_hidden.begin(), junc.edit_hidden.end());
+        for (auto& sp : scene_places)
+            if (sp.alive && ids.count(sp.object_id)) renderer.set_chunk_visible(sp.chunk, show);
+    };
+    auto junc_edit_hide = [&]() {
+        if (junc.edit_obj == 0) return;
+        auto& hid = panel.imgui_state().hidden_object_ids;
+        for (const auto& o : edit_objects)
+            if ((o.id == junc.edit_obj || o.varparent_id == junc.edit_obj) && hid.insert(o.id).second) junc.edit_hidden.push_back(o.id);
+        junc_edit_chunks(false);
+    };
+    auto junc_edit_show = [&]() {
+        auto& hid = panel.imgui_state().hidden_object_ids;
+        for (const auto id : junc.edit_hidden) hid.erase(id);
+        junc_edit_chunks(true);
+        junc.edit_hidden.clear();
     };
     // an object of the tool off the map (preview, its poles)
     auto junc_remove_obj = [&](std::int32_t oid) {
@@ -394,6 +575,7 @@
         edit_objects.push_back(o);
         transient_objects.push_back(o);
         spawn_editor_object_gpu(edit_objects.back());
+        mark_path_rails_dirty(o.id, true); // (its lanes, with the paths shown)
         if (saved) persist_editor_xy(x, y); // (a preview is not an edit: no tile write, no "keep *_actual?" on exit)
         refresh_editor_lists();
         return o.id;
@@ -664,6 +846,7 @@
         junc.preview_poles = junc_spawn_poles(res, junc.preview_obj, false);
         junc.preview_props = junc_spawn_props(res, junc.preview_obj, false);
         junc_apply_hide();
+        junc_edit_hide(); // (the one being edited: the preview stands in its place)
         junc_ai_now(res.cx, res.cy);
         return true;
     };
@@ -718,9 +901,10 @@
     };
     // wait for a running update and put it on the map (Save keeps what the panel shows)
     auto junc_job_finish = [&]() {
-        while (junc_job && !junc_job->done.load(std::memory_order_acquire)) std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        junc_job_again = false;
-        if (junc_job_poll) junc_job_poll();
+        while (junc_job && junc_job_poll) { // (one asked for meanwhile too: the newest options)
+            while (!junc_job->done.load(std::memory_order_acquire)) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            junc_job_poll();
+        }
     };
     // update: the same arms, size and view again with changed options (the lane turn toggles)
     // The kerb radius of each corner as the tile's aerial shows it; false: no photo there, or nothing to be read in it.
@@ -782,22 +966,14 @@
         std::thread([h, q, from = junc.photo_from] {
             std::error_code ec;
             const auto jpg = std::filesystem::temp_directory_path(ec) / ("feditor_cruce_" + std::to_string(GetTickCount64()) + ".jpg");
-            if (map::download_tile_aerial_satellite(from, q, h->size, 2048, jpg).ok) h->im = routegen::load_image(jpg);
+            if (map::download_tile_aerial_satellite(from, q, h->size, 2048, jpg, map::aerial_key_saved(from)).ok) h->im = routegen::load_image(jpg);
             std::filesystem::remove(jpg, ec);
             h->st = h->im.ok() ? 1 : 2;
         }).detach();
         return true;
     };
-    auto junc_generate = [&](bool regen, bool update = false) {
-        namespace i18n = omsi::ui::i18n;
-        auto ids = junc_picked_ids();
-        if (update && junc.spline_ids.size() >= 2) ids = junc.spline_ids;
-        if (ids.size() < 2 && regen) ids = junc.spline_ids; // Regenerate keeps the arms it had
-        if (ids.size() < 2) {
-            junc.msg = i18n::tr_lit("Elegí al menos 2 calles con paths (Ctrl+clic en cada una).");
-            junc.msg_err = true;
-            return;
-        }
+    // the streets of these ids, and the lane splines that go with them (but the ones taken out by hand)
+    auto junc_pack = [&](const std::vector<std::int32_t>& ids) {
         std::vector<map::SplineInst> pack;
         for (const auto id : ids)
             for (const auto& s : edit_splines)
@@ -805,7 +981,31 @@
                     pack.push_back(s);
                     break;
                 }
-        junc.auto_lanes_added = junc.auto_lanes ? junc_lane_splines(pack) : 0;
+        const auto own = static_cast<std::ptrdiff_t>(pack.size());
+        if (junc.auto_lanes) {
+            junc_lane_splines(pack);
+            pack.erase(std::remove_if(pack.begin() + own, pack.end(),
+                                      [&](const map::SplineInst& s) {
+                                          return std::find(junc.out_ids.begin(), junc.out_ids.end(), s.id) != junc.out_ids.end();
+                                      }),
+                       pack.end());
+        }
+        junc.auto_lanes_added = static_cast<int>(static_cast<std::ptrdiff_t>(pack.size()) - own);
+        return pack;
+    };
+    auto junc_generate = [&](bool regen, bool update = false) {
+        namespace i18n = omsi::ui::i18n;
+        auto ids = junc_picked_ids();
+        // (once there is a crossing its streets are the ones in its list)
+        if ((update || (regen && junc.have)) && junc.spline_ids.size() >= 2) ids = junc.spline_ids;
+        if (ids.size() < 2 && regen) ids = junc.spline_ids; // Regenerate keeps the arms it had
+        if (ids.size() < 2) {
+            junc.msg = i18n::tr_lit("Elegí al menos 2 calles con paths (Ctrl+clic en cada una).");
+            junc.msg_err = true;
+            return;
+        }
+        if (!update && !regen) junc.out_ids.clear();
+        auto pack = junc_pack(ids);
         if (update) {
         } else if (regen) {
             ++junc.prm.variant;
@@ -850,9 +1050,19 @@
                 std::error_code ec;
                 std::filesystem::remove_all(written_dir, ec);
             }
+            // (a street added / taken out that gives no crossing: the streets of the one shown stay)
+            if (update && junc_hist_pos >= 0 && static_cast<std::size_t>(junc_hist_pos) < junc_hist.size()) {
+                const auto& h = junc_hist[static_cast<std::size_t>(junc_hist_pos)];
+                if (h.have && h.spline_ids != junc.spline_ids) {
+                    junc.prm = h.prm;
+                    junc.spline_ids = h.spline_ids;
+                    junc.out_ids = h.out_ids;
+                    panel.set_status(junc.msg); // (why)
+                }
+            }
             return;
         }
-        if (junc_hist.empty()) junc_hist.push_back({junc.prm, junc.spline_ids, junc.last, junc.have}); // (the start)
+        if (junc_hist.empty()) junc_hist.push_back({junc.prm, junc.spline_ids, junc.last, junc.have, junc.out_ids}); // (the start)
         if (!junc_put_preview(res, written_sco, written_dir)) return;
         if (!regen && !update) {
             // the preview has to be seen: aim the camera at the junction (Regenerate leaves the view alone)
@@ -872,7 +1082,7 @@
         junc.have = true;
         if (junc_hist_pos + 1 < static_cast<int>(junc_hist.size()))
             junc_hist.erase(junc_hist.begin() + (junc_hist_pos + 1), junc_hist.end());
-        junc_hist.push_back({used, junc.spline_ids, junc.last, true});
+        junc_hist.push_back({used, junc.spline_ids, junc.last, true, junc.out_ids});
         constexpr std::size_t kMaxHist = 40;
         if (junc_hist.size() > kMaxHist) junc_hist.erase(junc_hist.begin(), junc_hist.end() - kMaxHist);
         junc_hist_pos = static_cast<int>(junc_hist.size()) - 1;
@@ -907,6 +1117,63 @@
     // a crossing saved follows its streets (mod_street_live)
     std::function<void(const std::filesystem::path&, const std::vector<std::int32_t>&, const editor::JunctionParams&, const editor::JunctionResult&)>
         lc_remember;
+    // the few options / ids kept beside a one-click crossing of an older version (mod_street_live)
+    std::function<bool(const std::filesystem::path&, editor::JunctionParams&, std::vector<std::int32_t>&)> lc_old_note;
+    std::function<void(bool)> junc_activate; // (junc_set_active, further down)
+    // editing is over: the crossing shown again if it is still there, the creator as it was before
+    auto junc_edit_end = [&]() {
+        if (junc.edit_obj == 0) return;
+        junc_edit_show();
+        junc.edit_obj = 0;
+        junc.prm = junc.edit_prm;
+        junc.spline_ids.clear();
+        junc.added_ids.clear();
+        junc.out_ids.clear();
+    };
+    // the note says what the poles are like now (moved by hand: no new result)
+    auto junc_note_now = [&]() {
+        if (!junc.last.src) return;
+        auto n = std::make_shared<editor::JunctionNote>(*junc.last.src);
+        n->prm.pole_opts = junc.prm.pole_opts;
+        junc.last.src = std::move(n);
+    };
+    // the result shown put on the map for good from its .sco, one undo step; the crossing being edited goes
+    auto junc_place_saved = [&](const std::filesystem::path& sco_path) {
+        namespace i18n = omsi::ui::i18n;
+        const float x = junc.last.cx, y = junc.last.cy, z = junc.last.cz;
+        const std::int32_t was = junc.edit_obj;
+        junc_remove_preview();
+        junc_edit_show(); // (undone, it is seen again)
+        push_undo(was != 0 ? "junction_edit" : "junction_save");
+        if (was != 0) {
+            std::vector<std::int32_t> gone;
+            for (const auto& o : edit_objects)
+                if (o.id == was || o.varparent_id == was) {
+                    gone.push_back(o.id);
+                    persist_editor_xy(o.position.x, o.position.y);
+                }
+            for (const auto id : gone) junc_remove_obj(id);
+        }
+        const std::int32_t jid = junc_spawn(sco_path, x, y, z, true, junc_rules(junc.last));
+        junc_spawn_poles(junc.last, jid, true);
+        junc_spawn_props(junc.last, jid, true);
+        if (was != 0) scenery_scripts.sync(edit_objects, cfg.omsi_root);
+        if (lc_remember) lc_remember(sco_path, junc.spline_ids, junc.prm, junc.last);
+        junc_ai_now(x, y);
+        panel.remember_catalog_path(sco_path);
+        junc.have = false;
+        junc_hist.clear();
+        junc_hist_pos = -1;
+        junc.msg = i18n::tr_lit("Guardado: ") + omsi::path_utf8(sco_path);
+        junc.msg_err = false;
+        log::info("junction saved " + omsi::path_utf8(sco_path) + " replaces " + std::to_string(was));
+        const std::string said = junc.msg;
+        if (was != 0) {
+            junc_edit_end();
+            if (junc_activate) junc_activate(false);
+        }
+        panel.set_status(said);
+    };
     auto junc_save_to = [&](const std::filesystem::path& picked_dir) {
         namespace i18n = omsi::ui::i18n;
         junc_job_finish(); // (an option changed a moment ago: save what the panel shows)
@@ -928,28 +1195,112 @@
                 return;
         }
         std::string err;
+        junc_note_now();
         const auto sco_path = editor::write_junction_sco(junc.last, *picked, stem, cfg.omsi_root, err);
         if (sco_path.empty()) {
             junc.msg = i18n::tr_lit("No se pudo guardar: ") + err;
             junc.msg_err = true;
             return;
         }
-        const float x = junc.last.cx, y = junc.last.cy, z = junc.last.cz;
-        junc_remove_preview();
-        push_undo("junction_save");
-        const std::int32_t jid = junc_spawn(sco_path, x, y, z, true, junc_rules(junc.last));
-        junc_spawn_poles(junc.last, jid, true);
-        junc_spawn_props(junc.last, jid, true);
-        if (lc_remember) lc_remember(sco_path, junc.spline_ids, junc.prm, junc.last);
-        junc_ai_now(x, y);
-        panel.remember_catalog_path(sco_path);
-        junc.have = false;
-        junc_hist.clear();
-        junc_hist_pos = -1;
-        junc.msg = i18n::tr_lit("Guardado: ") + omsi::path_utf8(sco_path);
-        junc.msg_err = false;
-        panel.set_status(junc.msg);
-        log::info("junction saved " + omsi::path_utf8(sco_path));
+        junc_place_saved(sco_path);
+    };
+    // "Guardar cambios": the crossing being edited replaced where it stands. A new file beside its own: that one may be
+    // other crossings' too, and an undone step finds it as it was.
+    auto junc_save_edit = [&]() {
+        namespace i18n = omsi::ui::i18n;
+        junc_job_finish();
+        if (!junc.have || junc.edit_obj == 0) return;
+        const map::MapObjectInst* o = nullptr;
+        for (const auto& q : edit_objects)
+            if (q.id == junc.edit_obj) o = &q;
+        if (!o) {
+            junc.msg = i18n::tr_lit("El cruce que estabas editando ya no está en el mapa: usá Guardar en el mapa...");
+            junc.msg_err = true;
+            return;
+        }
+        const auto dir = o->sco_path.parent_path();
+        std::wstring stem = o->sco_path.stem().wstring();
+        if (const auto at = stem.rfind(L"_ed"); at != std::wstring::npos && at > 0 && at + 3 < stem.size() &&
+                                                stem.find_first_not_of(L"0123456789", at + 3) == std::wstring::npos)
+            stem.resize(at);
+        std::error_code ec;
+        std::filesystem::path name;
+        for (int k = 1;; ++k) {
+            name = stem + L"_ed" + std::to_wstring(k);
+            if (!std::filesystem::exists(dir / (name.wstring() + L".sco"), ec) && !std::filesystem::exists(dir / "model" / (name.wstring() + L".o3d"), ec)) break;
+        }
+        std::string err;
+        junc_note_now();
+        const auto sco_path = editor::write_junction_sco(junc.last, dir, name.string(), cfg.omsi_root, err);
+        if (sco_path.empty()) {
+            junc.msg = i18n::tr_lit("No se pudo guardar: ") + err;
+            junc.msg_err = true;
+            return;
+        }
+        junc_place_saved(sco_path);
+    };
+    // --- the streets of the crossing shown, one by one: each change makes it again at once and is a step of its undo ---
+    auto junc_street_out = [&](std::int32_t id) {
+        if (!junc.have) { // (nothing made yet: out of what is picked)
+            std::erase(junc.added_ids, id);
+            for (std::size_t i = 0; i < edit_splines.size(); ++i)
+                if (edit_splines[i].id == id) {
+                    std::erase(group_sel_spl, static_cast<int>(i));
+                    if (selected_spline == static_cast<int>(i)) selected_spline = -1;
+                }
+            std::erase(group_sel_spl_ids, id);
+            return;
+        }
+        auto ids = junc.spline_ids;
+        std::erase(ids, id);
+        if (ids.size() < 2 || ids.size() == junc.spline_ids.size()) return;
+        junc_job_drop(); // (an update running still has it)
+        junc.spline_ids = std::move(ids);
+        junc.out_ids.push_back(id);
+        editor::remap_junction_ids(junc.prm, [&](std::int32_t q) { return q == id ? 0 : q; });
+        junc.prm.corner_radii.clear(); // (counted along the roads)
+        junc.prm.pole_opts.clear();
+        junc.prm.texture_arm = 0;
+        junc_generate(false, true);
+    };
+    auto junc_street_in = [&](std::int32_t id) {
+        namespace i18n = omsi::ui::i18n;
+        const map::SplineInst* s = nullptr;
+        for (const auto& q : edit_splines)
+            if (q.id == id) s = &q;
+        if (!s) return false;
+        if (!junc_sli_has_paths(s->sli_path)) {
+            panel.set_status(i18n::tr_lit("Esa spline no tiene calle ni carriles para unir."));
+            return false;
+        }
+        const auto now = junc.have ? junc.spline_ids : junc_picked_ids();
+        if (std::find(now.begin(), now.end(), id) != now.end()) {
+            panel.set_status(i18n::tr_lit("Esa calle ya está en el cruce."));
+            return false;
+        }
+        if (!junc.have) {
+            junc.added_ids.push_back(id);
+            return true;
+        }
+        junc_job_drop();
+        junc.spline_ids.push_back(id);
+        std::erase(junc.out_ids, id);
+        junc.prm.corner_radii.clear();
+        junc.prm.pole_opts.clear();
+        junc.prm.texture_arm = 0;
+        junc_generate(false, true);
+        return true;
+    };
+    // "+ Agregar una calle": the next click on a street of the map (Esc: no)
+    auto junc_street_pick = [&](bool on) {
+        namespace i18n = omsi::ui::i18n;
+        junc.tex_pick_kind = on ? 3 : 0;
+        junc.tex_pick_hover = -1;
+        if (!on) return;
+        if (!junc.have) // (the picks of the map stay picked whatever is clicked)
+            for (const auto id : junc_picked_ids())
+                if (std::find(junc.added_ids.begin(), junc.added_ids.end(), id) == junc.added_ids.end()) junc.added_ids.push_back(id);
+        panel.set_status(i18n::tr_lit("Hacé clic en la calle que querés agregar (Esc cancela)"));
     };
     auto junc_step = [&](int dir) {
         namespace i18n = omsi::ui::i18n;
@@ -966,6 +1317,7 @@
         const JunctionSnap s = junc_hist[static_cast<std::size_t>(to)];
         junc.prm = s.prm;
         junc.spline_ids = s.spline_ids;
+        junc.out_ids = s.out_ids;
         if (s.have) {
             if (!junc_put_preview(s.last)) return;
             junc.last = s.last;
@@ -996,6 +1348,15 @@
     // the textures of the .sco / .sli under the click (same list as Make mesh's Pick)
     auto junc_tex_pick_click = [&](float mx, float my, float fw, float fh, const float* wvp) {
         namespace i18n = omsi::ui::i18n;
+        if (junc.tex_pick_kind == 3) { // (a street for the crossing)
+            const int si = pick_spline_index(mx, my, fw, fh, wvp);
+            if (si < 0 || static_cast<std::size_t>(si) >= edit_splines.size()) {
+                panel.set_status(i18n::tr_lit("Hacé clic en la calle que querés agregar (Esc cancela)"));
+                return;
+            }
+            if (junc_street_in(edit_splines[static_cast<std::size_t>(si)].id)) junc_street_pick(false);
+            return;
+        }
         const bool obj = junc.tex_pick_kind == 1;
         const int idx = obj ? pick_object_index(mx, my, fw, fh, wvp) : pick_spline_index(mx, my, fw, fh, wvp);
         if (idx < 0 || (obj && static_cast<std::size_t>(idx) >= edit_objects.size()) ||
@@ -1052,9 +1413,103 @@
             junc.have = false;
             junc_hist.clear();
             junc_hist_pos = -1;
+            junc_edit_end(); // (not saved: the crossing as it was)
         } else {
             junc.msg.clear();
         }
+        junc.hov_street = 0;
+        junc.streets_open = false;
+    };
+    junc_activate = [&](bool on) { junc_set_active(on); };
+    // --- "Editar cruce": a crossing of the map, made with this tool or by a generated map, back in the creator ---
+    auto junc_edit_can = [&]() {
+        if (junc.edit_obj != 0 || junc.have || selected_object < 0 || static_cast<std::size_t>(selected_object) >= edit_objects.size()) return false;
+        if (group_sel_obj.size() + group_sel_spl.size() > 1) return false;
+        const auto& o = edit_objects[static_cast<std::size_t>(selected_object)];
+        return o.id != junc.preview_obj && editor::is_feditor_junction(o.sco_path);
+    };
+    auto junc_edit_start = [&]() {
+        namespace i18n = omsi::ui::i18n;
+        if (!junc_edit_can()) return;
+        const map::MapObjectInst o = edit_objects[static_cast<std::size_t>(selected_object)];
+        editor::JunctionParams prm{};
+        std::vector<std::int32_t> ids;
+        int lost = 0;
+        if (!junc_note_of(o, prm, ids, lost)) {
+            // (made by an older version: its streets by what is there, its options as far as they can be told)
+            const auto there = [&](std::int32_t id) {
+                return std::any_of(edit_splines.begin(), edit_splines.end(), [&](const auto& s) { return s.id == id; });
+            };
+            const bool kept = lc_old_note && lc_old_note(o.sco_path, prm, ids);
+            std::erase_if(ids, [&](std::int32_t id) { return !there(id); });
+            if (ids.size() < 2) ids = junc_streets_on_paths(o);
+            int through = 0;
+            if (ids.size() < 2) ids = junc_streets_round(o.position.x, o.position.y, through);
+            if (!kept)
+                if (const auto sc = sco::load_sco(o.sco_path)) prm.signals.enabled = sc->traffic_lights_group.has_value();
+        }
+        if (ids.size() < 2) {
+            panel.set_status(i18n::tr_lit("Las calles de este cruce ya no están en el mapa: no se puede editar."));
+            return;
+        }
+        // (the lamps it stands with: which kind is not among the options)
+        int lamp = -1;
+        for (const auto& c : edit_objects) {
+            if (c.varparent_id != o.id || lamp >= 0) continue;
+            const auto f = c.sco_path.filename().wstring();
+            if (f.rfind(L"Gaslight", 0) == 0) lamp = 2;
+            else if (f.rfind(L"strlt_str", 0) == 0) lamp = 1;
+            else if (f.rfind(L"strlt_gwg", 0) == 0) lamp = 0;
+        }
+        junc_set_active(false);
+        junc.edit_prm = junc.prm;
+        junc_set_active(true);
+        junc.edit_obj = o.id;
+        junc.prm = std::move(prm);
+        junc.prm.quiet = false;
+        junc.spline_ids = ids;
+        junc.added_ids = ids;
+        junc.out_ids.clear();
+        junc.photo.reset();
+        if (lamp >= 0) junc.lamp_style = lamp;
+        std::snprintf(junc.name, sizeof junc.name, "%s", omsi::path_utf8(o.sco_path.stem()).c_str());
+        selected_object = selected_spline = -1;
+        group_sel_obj.clear();
+        group_sel_obj_ids.clear();
+        group_sel_spl.clear();
+        group_sel_spl_ids.clear();
+        panel.clear_selection_props();
+        // (here, not on the worker: the crossing on the map goes the moment its preview is there; the camera only moves when it is not looking at it)
+        auto res = editor::build_junction(junc_pack(ids), cfg.omsi_root, junc.prm);
+        junc_apply_result(std::move(res), junc.prm, ids, false, true, {}, {});
+        if (junc.have) {
+            // the lane splines that come along by themselves are no streets of the list
+            std::vector<std::int32_t> roads;
+            for (const auto id : ids)
+                if (std::any_of(junc.last.arms.begin(), junc.last.arms.end(), [&](const auto& a) { return a.spline_id == id; })) roads.push_back(id);
+            if (roads.size() >= 2 && roads.size() < ids.size()) {
+                std::set<std::int32_t> all;
+                for (const auto& s : junc_pack(roads)) all.insert(s.id);
+                if (std::all_of(ids.begin(), ids.end(), [&](std::int32_t id) { return all.count(id) != 0; })) junc.spline_ids = roads;
+            }
+            // a view of the whole of it, unless it is already looked at from above
+            if (camera.phi > 0.95f || camera.radius < 25.f || camera.radius > 160.f || std::hypot(camera.target_x - junc.last.cx, camera.target_y - junc.last.cy) > 40.f) {
+                camera.target_x = junc.last.cx, camera.target_y = junc.last.cy, camera.target_z = junc.last.cz;
+                camera.ground_z = camera.target_z;
+                camera.radius = 60.f;
+                camera.phi = 0.6f;
+                camera.reset_mouse();
+            }
+            junc_hist.clear(); // (undo goes back to the crossing as it was, no further)
+            junc_hist.push_back({junc.prm, junc.spline_ids, junc.last, true, junc.out_ids});
+            junc_hist_pos = 0;
+            junc.msg = lost > 0 ? i18n::tr_lit("Faltan calles que este cruce tenía: agregalas o guardalo sin ellas.")
+                                : i18n::tr_lit("Editando el cruce: lo que cambies se ve en el mapa y se guarda con Guardar cambios.");
+            junc.msg_err = lost > 0;
+        }
+        panel.set_status(junc.msg);
+        log::info("junction edit " + omsi::path_utf8(o.sco_path) + " streets " + std::to_string(ids.size()) + " lost " + std::to_string(lost) +
+                  (junc.have ? "" : " FAILED " + junc.msg));
     };
 
     // --- the view of the preview: its paths as wide as they are (lit by their traffic light), handles to drag ---
@@ -1185,6 +1640,76 @@
             if (at_mouth) {
                 dl->AddLine(last_c, pc, IM_COL32(255, 255, 255, 220), 2.f);
                 junc_arrow_head(dl, last_c, pc, IM_COL32(255, 255, 255, 240));
+            }
+        }
+    };
+    // the crossing's streets tinted on the map, each with its number (the one under the mouse in the list brighter)
+    auto junc_draw_streets = [&](const std::vector<std::int32_t>& ids) {
+        if (ids.empty() || (junc.edit_obj == 0 && !junc.streets_open && junc.hov_street == 0)) return;
+        float fw = 1.f, fh = 1.f, sx = 1.f, sy = 1.f, wvp[16]{};
+        junc_screen(fw, fh, wvp, sx, sy);
+        auto proj = [&](float x, float y, float z, ImVec2& out) {
+            float a = 0.f, b = 0.f;
+            if (!world_to_screen(x, y, z, 0.f, 0.f, fw, fh, wvp, a, b)) return false;
+            out = ImVec2(a * sx, b * sy);
+            return true;
+        };
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        if (!dl) return;
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+            const map::SplineInst* s = nullptr;
+            for (const auto& q : edit_splines)
+                if (q.id == ids[i]) {
+                    s = &q;
+                    break;
+                }
+            const auto def = s ? spline::load_sli_shared(s->sli_path) : nullptr;
+            if (!def) continue;
+            float lo = 1e9f, hi = -1e9f;
+            for (const auto& pr : def->profiles)
+                for (const auto& pp : pr) lo = (std::min)(lo, pp.x), hi = (std::max)(hi, pp.x);
+            if (lo > hi)
+                for (const auto& pa : def->paths) lo = (std::min)(lo, pa.lateral - 0.5f * pa.width), hi = (std::max)(hi, pa.lateral + 0.5f * pa.width);
+            if (lo > hi) continue;
+            const bool hot = junc.hov_street == s->id;
+            const ImU32 fill = hot ? IM_COL32(255, 160, 40, 110) : IM_COL32(70, 140, 255, 60), edge = hot ? IM_COL32(255, 190, 80, 255) : IM_COL32(120, 180, 255, 210);
+            const int n = (std::clamp)(static_cast<int>(s->length / 3.f), 1, 60);
+            ImVec2 pl{}, pr{};
+            bool have = false;
+            for (int k = 0; k <= n; ++k) {
+                const float a = s->length * static_cast<float>(k) / static_cast<float>(n);
+                const auto l = spline::evaluate_spline(*s, a, lo, 0.1f), r = spline::evaluate_spline(*s, a, hi, 0.1f);
+                ImVec2 ql{}, qr{};
+                const bool ok = proj(l.x, l.y, l.z, ql) && proj(r.x, r.y, r.z, qr);
+                if (ok && have) {
+                    dl->AddQuadFilled(pl, pr, qr, ql, fill);
+                    dl->AddLine(pl, ql, edge, hot ? 3.f : 1.5f);
+                    dl->AddLine(pr, qr, edge, hot ? 3.f : 1.5f);
+                }
+                pl = ql, pr = qr, have = ok;
+            }
+            // its number, a few metres out of the crossing (as the other windows count the roads)
+            int no = static_cast<int>(i) + 1;
+            float a = 0.5f * s->length;
+            if (junc.have) {
+                no = 0;
+                for (std::size_t k = 0; k < junc.last.arms.size(); ++k) {
+                    const auto& m = junc.last.arms[k];
+                    if (m.spline_id == s->id || std::find(m.member_ids.begin(), m.member_ids.end(), s->id) != m.member_ids.end()) no = static_cast<int>(k) + 1;
+                }
+                const auto e0 = spline::evaluate_spline(*s, 0.f), e1 = spline::evaluate_spline(*s, s->length);
+                const bool st = std::hypot(e0.x - junc.last.cx, e0.y - junc.last.cy) <= std::hypot(e1.x - junc.last.cx, e1.y - junc.last.cy);
+                const float in = (std::min)(5.f, 0.5f * s->length);
+                a = st ? in : s->length - in;
+            }
+            const auto c = spline::evaluate_spline(*s, a);
+            ImVec2 m{};
+            if (no > 0 && proj(c.x, c.y, c.z + 1.f, m)) {
+                char t[8];
+                std::snprintf(t, sizeof t, "%d", no);
+                const ImVec2 ts = ImGui::CalcTextSize(t);
+                dl->AddCircleFilled(m, 11.f, IM_COL32(30, 30, 30, 210));
+                dl->AddText(ImVec2(m.x - 0.5f * ts.x, m.y - 0.5f * ts.y), edge, t);
             }
         }
     };
@@ -2120,6 +2645,7 @@
     // running), the rules; results in the log ("junction_test"), then the editor closes. Nothing is saved.
     auto junc_test_tick = [&]() {
         junc_job_poll(); // (every frame: a background update that is done goes on the map)
+        if (junc.active && junc.tex_pick_kind == 3 && glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) junc_street_pick(false);
         static const bool on = [] {
             const char* e = std::getenv("OMSI_TEST_JUNCTION");
             return e && *e && *e != '0';

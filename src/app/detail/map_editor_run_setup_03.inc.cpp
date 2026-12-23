@@ -2117,6 +2117,19 @@
         bool sco_has_tl = false;
         int sco_path_sel = -1;
         int sco_tl_sel = 0;
+        // only of a change to the ground: the heights of the loaded tiles, the painted layer files as they were
+        struct TerrainTile {
+            std::int32_t gx = 0, gy = 0;
+            std::vector<float> h;
+        };
+        struct LayerFile {
+            std::int32_t gx = 0, gy = 0;
+            std::filesystem::path map, file;
+            bool existed = false;
+            std::string bytes;
+        };
+        std::vector<TerrainTile> terrain;
+        std::vector<LayerFile> layers;
     };
     std::int32_t grad_slider_undo_id = 0;
     auto capture_editor_snapshot = [&]() -> EditorSnapshot {

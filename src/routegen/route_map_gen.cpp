@@ -18,6 +18,8 @@
 #include "routegen/extend.hpp"
 #include "editor/editor_ground.hpp"
 #include "routegen/graph.hpp"
+#include "routegen/gtfs_times.hpp"
+#include "routegen/route_edits.hpp"
 #include "routegen/smooth.hpp"
 #include "o3d/o3d_loader.hpp"
 #include "ui/i18n.hpp"
@@ -27,6 +29,8 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <climits>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -263,6 +267,7 @@ struct Stop {
     double s = 0;            // along the driving direction, on the laid part of the edge
     std::int32_t id = 0;     // the bus_stop object
     bool bare = false;       // no sign nor shelter: where a line that only crosses begins or ends
+    bool start_only = false; // not a stop: where a map without a line puts the player's bus
     TileKey tile{};
 };
 
@@ -272,6 +277,7 @@ struct Route {
     std::vector<std::pair<std::string, V2d>> raw_stops;
     std::vector<Step> steps;
     std::vector<std::pair<int, int>> stops; // (step, index into Gen::stops)
+    double before = 0, whole = 0; // metres of its real way before what the map has of it, and of all of it (0 not known)
     bool nearby = false;
     bool crossing = false; // (a line that only crosses the streets there are)
 };
@@ -279,7 +285,7 @@ struct Route {
 struct Recipe; // (route_map_gen_extend.inc.cpp)
 
 struct Gen {
-    const Options& opt;
+    Options opt; // (its own: sane_photo puts it right)
     Job& job;
     Frame fr;
     OsmData osm;
@@ -399,7 +405,13 @@ struct Gen {
     std::atomic<long long> t_cross{0}, t_house{0}, t_green{0}, t_write{0}; // ms, all threads together
     static constexpr std::int32_t id_ceiling = 5000000; // the editor numbers its own objects from here on meanwhile
 
-    Gen(const Options& o, Job& j) : opt(o), job(j) {}
+    Gen(const Options& o, Job& j) : opt(o), job(j) { sane_photo(); }
+    void sane_photo() { // a server that still answers, and no more pixels than it has
+        opt.satellite = map::aerial_or_default(opt.satellite);
+        opt.aerial_px = map::aerial_fit_px(opt.satellite, opt.aerial_px);
+        photo_key = map::aerial_key_saved(opt.satellite);
+    }
+    std::string photo_key; // (never written to the map's files)
 
     [[nodiscard]] double raw_height(V2d p) const {
         double la = 0, lo = 0;
@@ -860,6 +872,33 @@ struct Gen {
     void find_country();
     void city_lights(const fs::path& cache);
     void plan_tiles();
+    // (route_map_gen_edits.inc.cpp) what was changed in the preview
+    struct Under { // a street that is not generated, where an added bridge passes over it
+        std::int64_t a = 0, b = 0;
+        std::vector<V2d> line;
+    };
+    std::vector<Under> unders;
+    void find_under();
+    [[nodiscard]] std::vector<std::vector<V2d>> to_pass_over(const std::vector<std::vector<V2d>>& rails) const;
+    Network bikes; // the bike paths of their own: only edges, their pieces on the map's tiles
+    void lay_bikes();
+    std::vector<fs::path> write_bike_road() const; // its spline, where the map has none yet: the files made
+    void put_bikes(map::MapTileData& t) const;
+    std::map<std::pair<int, int>, std::vector<std::pair<V2d, V2d>>> bare_at, lived_at; // stretches without / with houses, by 60 m
+    void index_bare();
+    [[nodiscard]] bool may_build(const std::vector<V2d>& poly) const;
+    [[nodiscard]] static std::string line_number(std::string ref) { // "124B" is a branch of the 124
+        while (ref.size() > 1 && !std::isdigit(static_cast<unsigned char>(ref.back())) && std::isdigit(static_cast<unsigned char>(ref[0]))) ref.pop_back();
+        return ref;
+    }
+    struct Depot { // a group of ailists.cfg
+        std::string name, bus;
+    };
+    [[nodiscard]] std::string bus_of(const std::string& ref) const;
+    [[nodiscard]] std::vector<Depot> depots() const; // the first one: the line's own
+    [[nodiscard]] std::string depot_of(const std::string& ref) const;
+    void write_picture() const; // (route_map_gen_picture.inc.cpp) maps\<map>\picture.jpg
+    void draw_picture() const;
     void load_areas();
     [[nodiscard]] int area_at(V2d p, unsigned kinds) const; // kinds: bits of Area::kind
     [[nodiscard]] static bool in_area(const Area& a, V2d p);
@@ -1002,5 +1041,7 @@ struct Gen {
 #include "routegen/route_map_gen_green.inc.cpp"
 #include "routegen/route_map_gen_ground.inc.cpp"
 #include "routegen/route_map_gen_houses.inc.cpp"
+#include "routegen/route_map_gen_edits.inc.cpp"
+#include "routegen/route_map_gen_picture.inc.cpp"
 #include "routegen/route_map_gen_build.inc.cpp"
 

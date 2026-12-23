@@ -1,0 +1,1626 @@
+// What a bus line's map will have, before it is generated: the lines, the streets round them (only the ones that will be
+// made in colour), the tiles and the aerial photo. Streets, lanes, bike lanes, tiles, houses, AI lines and buses are
+// chosen here (omsi::routegen::RouteEdits); nothing is written until "Generar mapa".
+#include "omsi/map_geo_tools.hpp"
+#include "omsi/route_map_gen.hpp"
+#include "routegen/route_preview.hpp"
+#include "ui/i18n.hpp"
+#include "ui/imgui_overlay.hpp"
+#include "ui/map_editor_imgui_panel.hpp"
+#include "ui/map_hub.hpp"
+#include "ui/theme.hpp"
+
+#include <imgui.h>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cfloat>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+namespace omsi::ui::map_hub {
+
+namespace fs = std::filesystem;
+namespace rg = omsi::routegen;
+using i18n::tr_lit;
+using rg::EditSeg;
+using rg::edit_seg;
+using rg::TileXY;
+using rg::V2d;
+
+namespace {
+
+constexpr std::uint32_t kStreet = theme::accent, kMotorway = 0x6FA8FF, kMetrobus = 0xE8705F, kBike = 0x7ED98B, kOther = 0xB794E8;
+constexpr std::uint32_t kLines[] = {0x4FC3F7, 0xFF8A65, 0xBA9BFF, 0xF06292, 0xFFD54F, 0x4DD0C1, 0xFFAB91, 0x90CAF9};
+
+ImU32 col(std::uint32_t hex, float a = 1.f) { return ImGui::ColorConvertFloat4ToU32(theme::rgb(hex, a)); }
+
+// a segment's state now (what the job said, with the changes since): bits
+enum : std::uint8_t { kGen = 1, kRoute = 2, kAdded = 4, kDropped = 8, kNoHouse = 16 };
+
+struct SegHash {
+    std::size_t operator()(const EditSeg& s) const {
+        return static_cast<std::size_t>(static_cast<std::uint64_t>(s.first) * 0x9E3779B97F4A7C15ull ^ static_cast<std::uint64_t>(s.second));
+    }
+};
+struct SegAt {
+    std::uint32_t street = 0, seg = 0;
+};
+struct TileHash {
+    std::size_t operator()(const TileXY& t) const { return static_cast<std::size_t>(static_cast<std::uint32_t>(t.first)) * 1000003u ^ static_cast<std::uint32_t>(t.second); }
+};
+
+// the photos of the tiles: at most 3 downloads at a time, shared with their threads
+struct Photos {
+    std::mutex mu;
+    std::map<TileXY, int> state; // 1 on its way, 2 there, 3 none
+    int running = 0;
+};
+
+struct LineUi {
+    rg::LineVariant v;
+    bool show = true;
+    int color = 0;
+    int slot = 0; // how far to the side it is drawn
+};
+
+struct Kept { // what was changed, for the same lines opened again
+    rg::RouteEdits edits;
+    int radius = 200;
+};
+
+struct PreviewState {
+    bool open = false, focus = false, fitted = false;
+    rg::Options opt;
+    std::function<void(const rg::Options&)> start;
+    std::vector<LineUi> lines;
+    std::string key; // of the lines it was opened with
+    std::map<std::string, Kept> kept;
+    int radius = 200;
+
+    std::shared_ptr<const rg::Preview> pv;
+    rg::RouteEdits edits, opened_with;
+    std::map<std::uint64_t, rg::RouteEdits> sent; // by the job's number
+    std::uint64_t last_no = 0;
+    std::vector<rg::RouteEdits> undo, redo;
+
+    // worked out from pv and edits
+    bool dirty = true;
+    std::vector<std::vector<std::uint8_t>> eff;
+    std::unordered_map<EditSeg, SegAt, SegHash> seg_at;
+    std::unordered_map<EditSeg, SegAt, SegHash> stub_at; // (the first metres of a crossing street: made, the rest of the block not)
+    std::unordered_map<std::int64_t, std::uint32_t> way_at;
+    std::unordered_map<std::int64_t, std::array<int, 3>> orig; // way -> lanes along, against, bike lane as the map has them
+    std::set<TileXY> tiles;
+
+    // view: the plane's point at the canvas' centre, pixels a metre
+    double vx = 0, vy = 0, z = 0.05;
+    ImVec2 canvas{800.f, 600.f};
+
+    int tool = 0;  // 0 streets, 1 tiles, 2 houses
+    int scope = 0; // 0 the stretches picked, 1 the whole street, 2 as far as the tile's edge
+    std::vector<EditSeg> sel, target;
+    bool target_dirty = true;
+    bool until = false; // the next click says how far the houses go
+    TileXY tile{0, 0};
+    bool tile_on = false;
+    bool painting = false, paint_houses = false;
+    ImVec2 press{};
+    bool l_photo = true, l_tiles = true, l_off = true, l_bike = true, l_other = false, l_stops = true, l_legend = true;
+    char ai_filter[64]{};
+    std::string ai_hover;
+    std::string say;
+    double say_until = 0;
+    std::shared_ptr<Photos> photos = std::make_shared<Photos>();
+    std::set<std::pair<TileXY, int>> tex_asked;
+};
+PreviewState& ps() {
+    static PreviewState s;
+    return s;
+}
+
+std::string lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+void say(const char* t) {
+    ps().say = t;
+    ps().say_until = ImGui::GetTime() + 3.5;
+}
+
+std::string line_key(const rg::LineVariant& v) {
+    if (rg::is_place(v)) return "@" + std::to_string(v.lat) + "," + std::to_string(v.lon);
+    return std::to_string(v.osm_id) + "|" + v.gtfs_shape;
+}
+
+std::string lines_key(const std::vector<rg::LineVariant>& l) {
+    std::set<std::string> k;
+    for (const auto& v : l) k.insert(line_key(v));
+    std::string s;
+    for (const auto& q : k) s += q + "\n";
+    return s;
+}
+
+const rg::PreviewLine* find_line(const rg::Preview& p, const rg::LineVariant& v) {
+    for (const auto& l : p.lines)
+        if (l.v.osm_id == v.osm_id && l.v.gtfs_shape == v.gtfs_shape) return &l;
+    return nullptr;
+}
+
+std::size_t segs_of(const rg::PreviewStreet& st) {
+    const std::size_t n = (std::min)(st.nodes.size(), st.pts.size());
+    return n < 2 ? 0 : (std::min)(n - 1, st.on.size());
+}
+
+TileXY tile_at(const rg::Preview& p, V2d q) {
+    std::int32_t x = 0, y = 0;
+    p.fr.tile_of(q, x, y);
+    return {x, y};
+}
+
+const char* kind_name(const rg::PreviewStreet& st) {
+    const auto& h = st.highway;
+    if (st.path || h == "cycleway") return tr_lit("Ciclovía separada");
+    if (st.cls.bus_lane || h == "busway") return tr_lit("Metrobus");
+    if (h.size() > 5 && h.compare(h.size() - 5, 5, "_link") == 0) return tr_lit("Rama de acceso");
+    if (st.cls.rank >= 3) return tr_lit("Autopista");
+    if (st.cls.rank == 2) return tr_lit("Avenida");
+    if (h == "service") return tr_lit("Calle de servicio");
+    return tr_lit("Calle");
+}
+std::uint32_t kind_color(const rg::PreviewStreet& st) {
+    if (st.path || st.highway == "cycleway") return kBike;
+    if (st.cls.bus_lane || st.highway == "busway") return kMetrobus;
+    return st.cls.rank >= 3 ? kMotorway : kStreet;
+}
+bool may_have_houses(const rg::PreviewStreet& st) { return !st.path && !st.cls.bus_lane && st.cls.rank < 3; }
+
+std::array<int, 3> lanes_now(const rg::PreviewStreet& st) {
+    std::array<int, 3> r{st.cls.fwd, st.cls.back, st.cycle};
+    const auto& s = ps();
+    if (const auto o = s.orig.find(st.way); o != s.orig.end()) r = o->second;
+    if (const auto e = s.edits.lanes.find(st.way); e != s.edits.lanes.end()) {
+        if (e->second.fwd >= 0) r[0] = e->second.fwd;
+        if (e->second.back >= 0) r[1] = e->second.back;
+        if (e->second.cycle >= 0) r[2] = e->second.cycle;
+    }
+    return r;
+}
+
+// ---- changes ----
+bool streets_differ(const rg::RouteEdits& a, const rg::RouteEdits& b) { // (the rest needs no work of the job's)
+    return a.add != b.add || a.drop != b.drop || a.lanes != b.lanes || a.add_tiles != b.add_tiles || a.drop_tiles != b.drop_tiles || a.cycleways != b.cycleways;
+}
+void send_edits() {
+    auto& s = ps();
+    const auto it = s.sent.find(s.last_no);
+    if (!streets_differ(it == s.sent.end() ? s.opened_with : it->second, s.edits)) return;
+    s.last_no = rg::preview_job().set_edits(s.edits);
+    s.sent[s.last_no] = s.edits;
+}
+// one step of undo; hold: more of the same step is to come (painting), sent when it ends
+template <class F> void change(F&& f, bool hold = false, bool same_step = false) {
+    auto& s = ps();
+    rg::RouteEdits before = s.edits;
+    f(s.edits);
+    if (before == s.edits) return;
+    if (!same_step) {
+        s.undo.push_back(std::move(before));
+        if (s.undo.size() > 100) s.undo.erase(s.undo.begin());
+    }
+    s.redo.clear();
+    s.dirty = true;
+    if (!hold) send_edits();
+}
+void step_back(bool forward) {
+    auto& s = ps();
+    auto &from = forward ? s.redo : s.undo, &to = forward ? s.undo : s.redo;
+    if (from.empty()) return;
+    to.push_back(std::move(s.edits));
+    s.edits = std::move(from.back());
+    from.pop_back();
+    s.dirty = true;
+    send_edits();
+}
+
+void refresh() {
+    auto& s = ps();
+    auto now = rg::preview_job().get();
+    if (now != s.pv) {
+        s.pv = std::move(now);
+        s.dirty = s.target_dirty = true;
+        s.seg_at.clear();
+        s.stub_at.clear();
+        s.way_at.clear();
+        if (s.pv) {
+            const auto& p = *s.pv;
+            std::erase_if(s.sent, [&](const auto& q) { return q.first < p.edits_no && q.first != s.last_no; });
+            const auto it = s.sent.find(p.edits_no);
+            const auto& had = it == s.sent.end() ? s.opened_with : it->second;
+            std::size_t n = 0;
+            for (const auto& st : p.streets) n += segs_of(st);
+            s.seg_at.reserve(n);
+            s.way_at.reserve(p.streets.size());
+            for (std::size_t i = 0; i < p.streets.size(); ++i) {
+                const auto& st = p.streets[i];
+                s.way_at.emplace(st.way, static_cast<std::uint32_t>(i));
+                for (std::size_t k = 0; k < segs_of(st); ++k) {
+                    const EditSeg q = edit_seg(st.nodes[k], st.nodes[k + 1]);
+                    const SegAt at{static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(k)};
+                    if (!s.seg_at.emplace(q, at).second) s.stub_at.emplace(q, at);
+                }
+                if (!had.lanes.count(st.way)) s.orig[st.way] = {st.cls.fwd, st.cls.back, had.cycleways || st.cycle ? st.cycle : (s.orig.count(st.way) ? s.orig[st.way][2] : 0)};
+            }
+            std::erase_if(s.sel, [&](const EditSeg& q) { return !s.seg_at.count(q); });
+        }
+    }
+    if (!s.pv || !s.dirty) return;
+    s.dirty = false;
+    const auto& p = *s.pv;
+    const bool stale = p.edits_no < s.last_no;
+    const auto it = s.sent.find(p.edits_no);
+    const auto& had = it == s.sent.end() ? s.opened_with : it->second;
+    s.tiles = p.route_tiles;
+    s.tiles.insert(s.edits.add_tiles.begin(), s.edits.add_tiles.end());
+    for (const auto& t : s.edits.drop_tiles)
+        if (!p.route_tiles.count(t)) s.tiles.erase(t);
+    s.eff.resize(p.streets.size());
+    for (std::size_t i = 0; i < p.streets.size(); ++i) {
+        const auto& st = p.streets[i];
+        auto& e = s.eff[i];
+        e.assign(segs_of(st), 0);
+        for (std::size_t k = 0; k < e.size(); ++k) {
+            const EditSeg q = edit_seg(st.nodes[k], st.nodes[k + 1]);
+            std::uint8_t f = st.on[k] == 2 ? kGen | kRoute : st.on[k] ? kGen : 0;
+            if (!(f & kRoute)) {
+                const bool add = !s.edits.add.empty() && s.edits.add.count(q), drop = !s.edits.drop.empty() && s.edits.drop.count(q);
+                if (stale) { // (its colour right away: the job's word comes in a moment)
+                    if (!add && !had.add.empty() && had.add.count(q)) f = 0;
+                    if (!drop && !had.drop.empty() && had.drop.count(q)) f = kGen;
+                    if (add) f = kGen;
+                }
+                if (add) f |= kAdded;
+                if (drop) f = kDropped;
+            }
+            if (!s.edits.no_house.empty() && s.edits.no_house.count(q)) f |= kNoHouse;
+            e[k] = f;
+        }
+    }
+}
+
+std::uint8_t state_of(const EditSeg& q) {
+    const auto& s = ps();
+    const auto it = s.seg_at.find(q);
+    return it == s.seg_at.end() ? 0 : s.eff[it->second.street][it->second.seg];
+}
+
+// made, be it only its first metres
+bool some_made(const EditSeg& q) {
+    const auto& s = ps();
+    if (state_of(q) & kGen) return true;
+    const auto it = s.stub_at.find(q);
+    return it != s.stub_at.end() && (s.eff[it->second.street][it->second.seg] & kGen);
+}
+
+// on: made (the tile they lie on joins the map); off: not made
+void set_made(const std::vector<EditSeg>& q, bool on) {
+    auto& s = ps();
+    if (!s.pv || q.empty()) return;
+    int route = 0, n = 0;
+    change([&](rg::RouteEdits& e) {
+        for (const auto& k : q) {
+            const auto f = state_of(k);
+            if (f & kRoute) {
+                ++route;
+                continue;
+            }
+            const auto at = s.seg_at.find(k);
+            if (at == s.seg_at.end()) continue;
+            ++n;
+            if (on) {
+                if (!e.drop.erase(k) && !(f & kGen)) e.add.insert(k);
+                const auto& st = s.pv->streets[at->second.street];
+                const TileXY t = tile_at(*s.pv, (st.pts[at->second.seg] + st.pts[at->second.seg + 1]) * 0.5);
+                if (!s.tiles.count(t)) e.add_tiles.insert(t), e.drop_tiles.erase(t);
+            } else if (!e.add.erase(k) && some_made(k)) {
+                e.drop.insert(k);
+            }
+        }
+    });
+    if (!on && route && !n) say(tr_lit("Por acá pasa la línea: no se puede sacar."));
+}
+
+void add_kind(int kind) {
+    auto& s = ps();
+    if (!s.pv) return;
+    auto q = rg::all_of_kind(*s.pv, kind);
+    std::erase_if(q, [](const EditSeg& k) { return (state_of(k) & kGen) != 0; });
+    if (q.empty()) return say(tr_lit("No hay más en los tiles del mapa. Probá agrandar la zona."));
+    set_made(q, true);
+}
+
+const std::vector<EditSeg>& targets() {
+    auto& s = ps();
+    if (!s.target_dirty) return s.target;
+    s.target_dirty = false;
+    std::set<EditSeg> all;
+    if (s.pv)
+        for (const auto& q : s.sel) {
+            const auto it = s.seg_at.find(q);
+            if (it == s.seg_at.end()) continue;
+            all.insert(q);
+            if (s.scope == 0) continue;
+            const auto more = s.scope == 1 ? rg::whole_street(*s.pv, it->second.street) : rg::to_tile_edge(*s.pv, it->second.street, it->second.seg);
+            all.insert(more.begin(), more.end());
+        }
+    s.target.assign(all.begin(), all.end());
+    return s.target;
+}
+std::set<std::int64_t> target_ways() {
+    std::set<std::int64_t> w;
+    auto& s = ps();
+    for (const auto& q : targets())
+        if (const auto it = s.seg_at.find(q); it != s.seg_at.end()) w.insert(s.pv->streets[it->second.street].way);
+    return w;
+}
+
+V2d mid_of(const EditSeg& q) {
+    const auto& s = ps();
+    const auto it = s.seg_at.find(q);
+    if (it == s.seg_at.end()) return {1e12, 1e12};
+    const auto& st = s.pv->streets[it->second.street];
+    return (st.pts[it->second.seg] + st.pts[it->second.seg + 1]) * 0.5;
+}
+
+// Houses from the line's side of the street up to the block at `at`; none on the rest of it.
+void houses_until(V2d at) {
+    auto& s = ps();
+    s.until = false;
+    if (!s.pv || s.sel.empty()) return;
+    std::vector<EditSeg> chain = targets();
+    if (chain.size() < 2) // (one block picked: its street within the tile)
+        if (const auto it = s.seg_at.find(s.sel.back()); it != s.seg_at.end()) chain = rg::to_tile_edge(*s.pv, it->second.street, it->second.seg);
+    if (chain.empty()) return;
+    std::size_t cut = 0;
+    double best = 1e18;
+    for (std::size_t i = 0; i < chain.size(); ++i)
+        if (const auto it = s.seg_at.find(chain[i]); it != s.seg_at.end()) {
+            const auto& st = s.pv->streets[it->second.street];
+            if (const double d = rg::seg_dist(at, st.pts[it->second.seg], st.pts[it->second.seg + 1]); d < best) best = d, cut = i;
+        }
+    std::multimap<std::int64_t, std::size_t> by_node;
+    for (std::size_t i = 0; i < chain.size(); ++i) by_node.emplace(chain[i].first, i), by_node.emplace(chain[i].second, i);
+    std::vector<int> side(chain.size(), -1);
+    side[cut] = 2;
+    const auto walk = [&](std::int64_t from, int which) {
+        std::vector<std::int64_t> todo{from};
+        while (!todo.empty()) {
+            const auto n = todo.back();
+            todo.pop_back();
+            for (auto [a, b] = by_node.equal_range(n); a != b; ++a)
+                if (side[a->second] < 0) {
+                    side[a->second] = which;
+                    todo.push_back(chain[a->second].first == n ? chain[a->second].second : chain[a->second].first);
+                }
+        }
+    };
+    walk(chain[cut].first, 0);
+    walk(chain[cut].second, 1);
+    // which half is the line's?
+    double near_[2] = {1e18, 1e18};
+    for (std::size_t i = 0; i < chain.size(); ++i) {
+        if (side[i] != 0 && side[i] != 1) continue;
+        const V2d m = mid_of(chain[i]);
+        for (const auto& l : s.pv->lines)
+            for (std::size_t k = 0; k + 1 < l.pts.size(); ++k) near_[side[i]] = (std::min)(near_[side[i]], rg::seg_dist(m, l.pts[k], l.pts[k + 1]));
+    }
+    const int keep = near_[0] <= near_[1] ? 0 : 1;
+    std::vector<int> what = side;
+    for (std::size_t i = 0; i < chain.size(); ++i) { // (the other carriageway, joined to neither: as the nearest block)
+        if (side[i] >= 0) continue;
+        double d0 = 1e18;
+        const V2d m = mid_of(chain[i]);
+        for (std::size_t k = 0; k < chain.size(); ++k)
+            if (side[k] >= 0)
+                if (const double d = rg::len(mid_of(chain[k]) - m); d < d0) d0 = d, what[i] = side[k];
+    }
+    change([&](rg::RouteEdits& e) {
+        for (std::size_t i = 0; i < chain.size(); ++i) {
+            if (what[i] == 2 || what[i] == keep) e.no_house.erase(chain[i]);
+            else e.no_house.insert(chain[i]);
+        }
+    });
+}
+
+// ---- drawing ----
+struct View {
+    ImVec2 c;
+    double x, y, z;
+    [[nodiscard]] ImVec2 at(V2d p) const { return {c.x + static_cast<float>((p.x - x) * z), c.y - static_cast<float>((p.y - y) * z)}; }
+    [[nodiscard]] V2d world(ImVec2 p) const { return {x + (p.x - c.x) / z, y - (p.y - c.y) / z}; }
+};
+
+// points a..b on the screen, `off` metres to the right of their direction; what is under a pixel and a half is skipped
+void trace(const View& v, const std::vector<V2d>& p, std::size_t a, std::size_t b, double off, std::vector<ImVec2>& out) {
+    out.clear();
+    b = (std::min)(b, p.size() - 1);
+    for (std::size_t i = a; i <= b; ++i) {
+        V2d q = p[i];
+        if (off != 0) {
+            const V2d u = i > a ? rg::norm(p[i] - p[i - 1]) : rg::norm(p[i + 1] - p[i]);
+            const V2d w = i < b ? rg::norm(p[i + 1] - p[i]) : u;
+            const V2d n = rg::norm(rg::right_of(u) + rg::right_of(w));
+            q = q + n * (off / (std::max)(0.5, rg::dot(n, rg::right_of(u))));
+        }
+        const ImVec2 s = v.at(q);
+        if (!out.empty() && i < b) {
+            const float dx = s.x - out.back().x, dy = s.y - out.back().y;
+            if (dx * dx + dy * dy < 2.3f) continue;
+        }
+        out.push_back(s);
+    }
+}
+void line_of(ImDrawList* dl, const std::vector<ImVec2>& p, ImU32 c, float th) {
+    if (p.size() >= 2) dl->AddPolyline(p.data(), static_cast<int>(p.size()), c, 0, th);
+}
+void dashes(ImDrawList* dl, const std::vector<ImVec2>& p, ImU32 c, float th, float on, float off) {
+    const ImVec2 lo = dl->GetClipRectMin(), hi = dl->GetClipRectMax();
+    float t = 0; // along the pattern
+    for (std::size_t i = 0; i + 1 < p.size(); ++i) {
+        const float dx = p[i + 1].x - p[i].x, dy = p[i + 1].y - p[i].y, l = std::sqrt(dx * dx + dy * dy);
+        if (l < 0.01f) continue;
+        if ((std::max)(p[i].x, p[i + 1].x) < lo.x || (std::min)(p[i].x, p[i + 1].x) > hi.x || (std::max)(p[i].y, p[i + 1].y) < lo.y ||
+            (std::min)(p[i].y, p[i + 1].y) > hi.y) {
+            t = std::fmod(t + l, on + off);
+            continue;
+        }
+        for (float s = -t; s < l; s += on + off) {
+            const float s0 = (std::max)(0.f, s), s1 = (std::min)(l, s + on);
+            if (s1 > s0) dl->AddLine(ImVec2(p[i].x + dx * s0 / l, p[i].y + dy * s0 / l), ImVec2(p[i].x + dx * s1 / l, p[i].y + dy * s1 / l), c, th);
+        }
+        t = std::fmod(t + l, on + off);
+    }
+}
+void arrow(ImDrawList* dl, ImVec2 at, ImVec2 d, float r, ImU32 c) { // d: a unit vector
+    const ImVec2 n(-d.y, d.x);
+    dl->AddTriangleFilled(ImVec2(at.x + d.x * r, at.y + d.y * r), ImVec2(at.x - d.x * r * 0.7f + n.x * r * 0.62f, at.y - d.y * r * 0.7f + n.y * r * 0.62f),
+                          ImVec2(at.x - d.x * r * 0.7f - n.x * r * 0.62f, at.y - d.y * r * 0.7f - n.y * r * 0.62f), c);
+}
+
+// is it drawn at all at this distance?
+bool visible_kind(const rg::PreviewStreet& st, bool made, double z) {
+    const auto& s = ps();
+    if (made) return true;
+    if (st.path) return s.l_bike && z > 0.12;
+    if (!s.l_off) return false;
+    return z > 0.18 || (st.cls.rank >= 1 && z > 0.08) || st.cls.rank >= 2;
+}
+
+void fit() {
+    auto& s = ps();
+    if (!s.pv) return;
+    V2d lo = s.pv->lo, hi = s.pv->hi;
+    if (hi.x <= lo.x && hi.y <= lo.y) return;
+    s.vx = (lo.x + hi.x) * 0.5;
+    s.vy = (lo.y + hi.y) * 0.5;
+    s.z = (std::clamp)(0.9 * (std::min)(s.canvas.x / (std::max)(100.0, hi.x - lo.x), s.canvas.y / (std::max)(100.0, hi.y - lo.y)), 0.025, 10.0);
+}
+
+fs::path photo_dir() {
+    const auto& o = ps().opt;
+    return (o.cache_dir.empty() ? o.omsi_root / ".feditor" / "osm" : o.cache_dir) / "preview";
+}
+
+fs::path photo_path(TileXY t) { // (each server's photos apart)
+    return photo_dir() / (std::to_string(t.first) + "_" + std::to_string(t.second) + "_" + std::to_string(static_cast<int>(map::aerial_or_default(ps().opt.satellite))) + ".jpg");
+}
+
+// 2: the file is there
+int photo_state(const rg::Frame& fr, TileXY t) {
+    auto& s = ps();
+    const fs::path file = photo_path(t);
+    std::lock_guard<std::mutex> lk(s.photos->mu);
+    if (const auto it = s.photos->state.find(t); it != s.photos->state.end()) return it->second;
+    std::error_code ec;
+    if (fs::exists(file, ec)) return s.photos->state[t] = 2;
+    if (s.photos->running >= 3) return 0;
+    ++s.photos->running;
+    s.photos->state[t] = 1;
+    std::thread([ph = s.photos, fr, t, file, from = map::aerial_or_default(s.opt.satellite)] {
+        std::error_code e;
+        bool ok = false;
+        try {
+            fs::create_directories(file.parent_path(), e);
+            const V2d o = fr.tile_origin(t.first, t.second);
+            map::TileWgs84Bounds b;
+            fr.to_latlon(o, b.south, b.west);
+            fr.to_latlon({o.x + fr.tile_span(), o.y + fr.tile_span()}, b.north, b.east);
+            fs::path part = file;
+            part.replace_extension(".part.jpg");
+            const auto side = static_cast<float>(fr.tile_span() * fr.scale(t.second));
+            if (map::download_tile_aerial_satellite(from, b, side, 512, part, map::aerial_key_saved(from)).ok) {
+                fs::rename(part, file, e);
+                ok = !e;
+            }
+            fs::remove(part, e);
+        } catch (...) {
+        }
+        std::lock_guard<std::mutex> lk2(ph->mu);
+        ph->state[t] = ok ? 2 : 3;
+        --ph->running;
+    }).detach();
+    return 1;
+}
+
+std::uint64_t photo_texture(TileXY t, int px, int& waiting) {
+    auto& s = ps();
+    const std::pair<TileXY, int> k{t, px};
+    if (!s.tex_asked.count(k)) {
+        if (waiting >= 4) return 0; // (each one is decoded on a thread of its own)
+        s.tex_asked.insert(k);
+    }
+    const auto q = texture_preview(photo_path(t), px);
+    if (q.w == 0 && !q.failed) ++waiting;
+    return q.id;
+}
+
+void draw_tiles(ImDrawList* dl, const View& v, V2d lo, V2d hi) {
+    auto& s = ps();
+    const auto& p = *s.pv;
+    const double span = p.fr.tile_span();
+    const float px = static_cast<float>(span * v.z);
+    const TileXY a = tile_at(p, lo), b = tile_at(p, hi);
+    const int x0 = (std::min)(a.first, b.first), x1 = (std::max)(a.first, b.first), y0 = (std::min)(a.second, b.second), y1 = (std::max)(a.second, b.second);
+    if (x1 - x0 > 400 || y1 - y0 > 400) return;
+    const auto rect = [&](TileXY t, ImVec2& r0, ImVec2& r1) {
+        const V2d o = p.fr.tile_origin(t.first, t.second);
+        r0 = v.at({o.x, o.y + span}), r1 = v.at({o.x + span, o.y});
+    };
+    std::vector<TileXY> seen;
+    for (int x = x0; x <= x1; ++x)
+        for (int y = y0; y <= y1; ++y)
+            if (s.tiles.count({x, y}) || p.loaded.count({x, y})) seen.push_back({x, y});
+    ImVec2 r0, r1;
+    if (s.l_photo && px >= 20.f && seen.size() <= 260) {
+        int waiting = 0;
+        for (const auto& t : seen) {
+            rect(t, r0, r1);
+            std::uint64_t id = 0;
+            if (photo_state(p.fr, t) == 2) {
+                if (px > 330.f && seen.size() <= 30) id = photo_texture(t, 512, waiting);
+                if (!id) id = photo_texture(t, px > 100.f ? 256 : 128, waiting);
+            }
+            const bool ours = s.tiles.count(t) > 0;
+            if (id) dl->AddImage(static_cast<ImTextureID>(id), r0, r1, ImVec2(0, 0), ImVec2(1, 1), ours ? IM_COL32(200, 200, 200, 255) : IM_COL32(95, 95, 95, 255));
+            else dl->AddRectFilled(r0, r1, col(theme::base, ours ? 0.9f : 0.5f));
+        }
+    } else {
+        for (const auto& t : seen)
+            if (s.tiles.count(t)) rect(t, r0, r1), dl->AddRectFilled(r0, r1, col(theme::surface, 0.75f));
+    }
+    if (s.tool == 1 && px > 6.f)
+        for (int x = x0; x <= x1; ++x)
+            for (int y = y0; y <= y1; ++y)
+                if (!s.tiles.count({x, y})) rect({x, y}, r0, r1), dl->AddRect(r0, r1, col(theme::muted, 0.22f));
+    if (!s.l_tiles && s.tool != 1) return;
+    if (s.tool != 1)
+        for (const auto& t : seen)
+            if (!s.tiles.count(t) && px > 24.f) rect(t, r0, r1), dl->AddRect(r0, r1, col(theme::muted, 0.22f));
+    for (const auto& t : seen) {
+        if (!s.tiles.count(t)) continue;
+        rect(t, r0, r1);
+        const bool extra = s.edits.add_tiles.count(t) && !p.route_tiles.count(t);
+        dl->AddRect(r0, r1, col(extra ? theme::success : theme::text, px > 40.f ? 0.85f : 0.45f), 0.f, 0, px > 40.f ? 2.f : 1.f);
+        if (px > 220.f) {
+            char l[48];
+            std::snprintf(l, sizeof(l), "%d, %d", t.first, t.second);
+            dl->AddText(ImVec2(r0.x + 7.f, r0.y + 5.f), col(theme::text, 0.8f), l);
+        }
+    }
+    if (s.tile_on) {
+        rect(s.tile, r0, r1);
+        dl->AddRect(r0, r1, col(theme::accent_hi), 0.f, 0, 3.f);
+    }
+}
+
+void draw_street(ImDrawList* dl, const View& v, std::size_t i, std::vector<ImVec2>& buf) {
+    auto& s = ps();
+    const auto& st = s.pv->streets[i];
+    const auto& e = s.eff[i];
+    const auto n = lanes_now(st);
+    const double lane = st.cls.lane_dm * 0.1;
+    // (its width with the lanes as they are now, before the job has said so)
+    const double half = st.path ? 1.2 : (std::max)(1.5, st.cls.road_half() + (n[0] + n[1] - st.cls.fwd - st.cls.back) * lane * 0.5);
+    const bool near_ = v.z > 1.1;
+    const std::uint32_t tint = kind_color(st);
+    for (std::size_t a = 0; a < e.size();) {
+        std::size_t b = a + 1;
+        while (b < e.size() && (e[b] & ~kNoHouse) == (e[a] & ~kNoHouse)) ++b;
+        const std::uint8_t f = e[a];
+        const float w = static_cast<float>(2 * half * v.z);
+        trace(v, st.pts, a, b, 0, buf);
+        if (st.path) {
+            if (s.l_bike || (f & kGen)) dashes(dl, buf, col(f & kGen ? kBike : theme::disabled, f & kGen ? 1.f : 0.8f), f & kGen ? (std::max)(2.5f, w) : 1.5f, 7.f, 5.f);
+        } else if (!(f & kGen)) {
+            line_of(dl, buf, col(theme::muted, st.tunnel ? 0.3f : 0.55f), near_ ? 2.f : 1.f);
+        } else {
+            const float line = (std::max)(st.cls.rank >= 3 ? 4.f : st.cls.rank == 2 || st.cls.bus_lane ? 3.f : 2.f, near_ ? w + 4.f : w);
+            if (f & kAdded) line_of(dl, buf, col(0xFFFFFF, 0.9f), line + 3.f); // (added by hand: a white rim)
+            line_of(dl, buf, col(tint, 0.95f), line);
+            if (near_) line_of(dl, buf, col(0x2B2B2F), w);
+        }
+        if (f & kDropped) dashes(dl, buf, col(theme::danger, 0.95f), 2.5f, 4.f, 7.f);
+        if ((f & kGen) && !st.path && near_ && v.z > 1.8) {
+            // from the left: bike lane, parking, lanes against (or along, where one drives on the left), parking, bike lane
+            const double left = -half + (st.cls.cyc_l_dm + st.cls.park_l_dm) * 0.1;
+            const int all = n[0] + n[1], first = s.pv->left_hand ? n[0] : n[1];
+            for (int k = 1; k < all; ++k) {
+                trace(v, st.pts, a, b, left + k * lane, buf);
+                if (k == first) line_of(dl, buf, col(0xE8C547, 0.9f), 1.5f);
+                else dashes(dl, buf, col(0xFFFFFF, 0.55f), 1.2f, static_cast<float>(3 * v.z), static_cast<float>(5 * v.z));
+            }
+            if (v.z > 2.6)
+                for (std::size_t k = a; k < b; ++k) {
+                    const V2d d = st.pts[k + 1] - st.pts[k];
+                    if (rg::len(d) < 14) continue;
+                    const V2d u = rg::norm(d), m = (st.pts[k] + st.pts[k + 1]) * 0.5;
+                    for (int q = 0; q < all; ++q) {
+                        const bool along = s.pv->left_hand ? q < n[0] : q >= n[1];
+                        const ImVec2 dir(static_cast<float>(along ? u.x : -u.x), static_cast<float>(along ? -u.y : u.y));
+                        arrow(dl, v.at(m + rg::right_of(u) * (left + (q + 0.5) * lane)), dir, (std::min)(9.f, static_cast<float>(1.1 * v.z)), col(0xFFFFFF, 0.75f));
+                    }
+                }
+        }
+        if (n[2] && !st.path && s.l_bike && (f & kGen))
+            for (const int side : {1, 2})
+                if (n[2] & side) {
+                    const double o = (std::max)(half - 0.9, (std::max)(3.0, near_ ? 0.0 : w * 0.5 + 3.0) / v.z * (near_ ? 0.0 : 1.0));
+                    trace(v, st.pts, a, b, side == 1 ? -o : o, buf);
+                    dashes(dl, buf, col(kBike), near_ ? (std::max)(2.f, static_cast<float>(1.3 * v.z)) : 2.f, 7.f, 4.f);
+                }
+        a = b;
+    }
+    if (s.tool == 2 && may_have_houses(st) && v.z > 0.15) // houses along it: a full line on both sides, none: dashes
+        for (std::size_t a = 0; a < e.size(); ++a) {
+            if (!(e[a] & kGen)) continue;
+            const bool none = (e[a] & kNoHouse) || ((e[a] & kAdded) && !s.edits.side_houses);
+            for (const double side : {-1.0, 1.0}) {
+                trace(v, st.pts, a, a + 1, side * (half + 5.0 / (std::max)(0.6, v.z)), buf);
+                if (none) dashes(dl, buf, col(theme::danger, 0.85f), 2.f, 3.f, 5.f);
+                else line_of(dl, buf, col(theme::success, 0.95f), 3.f);
+            }
+        }
+}
+
+struct Hit {
+    bool ok = false;
+    std::uint32_t street = 0, seg = 0;
+};
+Hit pick(const View& v, V2d m) {
+    const auto& s = ps();
+    Hit h;
+    double best = 1e18;
+    const double slack = 7.0 / v.z;
+    for (std::size_t i = 0; i < s.pv->streets.size(); ++i) {
+        const auto& st = s.pv->streets[i];
+        const double tol = slack + st.cls.half();
+        if (m.x < st.lo.x - tol || m.y < st.lo.y - tol || m.x > st.hi.x + tol || m.y > st.hi.y + tol) continue;
+        for (std::size_t k = 0; k < s.eff[i].size(); ++k) {
+            const bool made = (s.eff[i][k] & kGen) != 0;
+            if (!visible_kind(st, made || (s.eff[i][k] & kDropped), v.z)) continue;
+            const double w = st.path ? 1.0 : st.cls.road_half();
+            const double d = rg::seg_dist(m, st.pts[k], st.pts[k + 1]);
+            if (d > w + slack) continue;
+            const double score = (std::max)(0.0, d - w) + d * 0.01 - (made ? 0.4 * slack : 0.0);
+            if (score < best) best = score, h = {true, static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(k)};
+        }
+    }
+    return h;
+}
+
+void draw_segs(ImDrawList* dl, const View& v, const std::vector<EditSeg>& q, ImU32 c, float th, std::vector<ImVec2>& buf) {
+    const auto& s = ps();
+    for (const auto& k : q)
+        if (const auto it = s.seg_at.find(k); it != s.seg_at.end()) {
+            trace(v, s.pv->streets[it->second.street].pts, it->second.seg, it->second.seg + 1, 0, buf);
+            line_of(dl, buf, c, th);
+        }
+}
+
+void legend(ImDrawList* dl, ImVec2 corner) { // corner: its bottom left
+    struct Row {
+        const char* text;
+        std::uint32_t c;
+        int how; // 0 line, 1 thick, 2 dashes, 3 thin, 4 white rim, 5 red dashes, 6 tile
+    };
+    const Row rows[] = {{tr_lit("Líneas elegidas"), kLines[0], 1},   {tr_lit("Calle que se genera"), kStreet, 0}, {tr_lit("Autopista"), kMotorway, 1},
+                        {tr_lit("Metrobus"), kMetrobus, 0},          {tr_lit("Ciclovía"), kBike, 2},              {tr_lit("Agregada por vos"), kStreet, 4},
+                        {tr_lit("Sacada por vos"), theme::danger, 5}, {tr_lit("No se genera"), theme::muted, 3},   {tr_lit("Tile del mapa"), theme::text, 6}};
+    const float h = ImGui::GetTextLineHeight() + 4.f;
+    float w = 0;
+    for (const auto& r : rows) w = (std::max)(w, ImGui::CalcTextSize(r.text).x);
+    const ImVec2 a(corner.x, corner.y - h * IM_ARRAYSIZE(rows) - 14.f);
+    dl->AddRectFilled(a, ImVec2(a.x + w + 58.f, corner.y), col(theme::crust, 0.85f), 8.f);
+    float y = a.y + 7.f;
+    for (const auto& r : rows) {
+        const float m = y + h * 0.5f - 1.f;
+        const std::vector<ImVec2> l{ImVec2(a.x + 10.f, m), ImVec2(a.x + 40.f, m)};
+        if (r.how == 4) line_of(dl, l, col(0xFFFFFF), 6.f);
+        if (r.how == 5) line_of(dl, l, col(theme::muted, 0.6f), 1.f);
+        if (r.how == 2 || r.how == 5) dashes(dl, l, col(r.c), 2.5f, r.how == 2 ? 7.f : 4.f, 5.f);
+        else if (r.how == 6) dl->AddRect(ImVec2(a.x + 17.f, m - 7.f), ImVec2(a.x + 31.f, m + 7.f), col(r.c), 0.f, 0, 2.f);
+        else line_of(dl, l, col(r.c), r.how == 1 ? 5.f : r.how == 3 ? 1.f : 3.f);
+        dl->AddText(ImVec2(a.x + 48.f, y), col(theme::text), r.text);
+        y += h;
+    }
+}
+
+void hover_tip(const Hit& h) {
+    const auto& s = ps();
+    const auto& st = s.pv->streets[h.street];
+    const auto f = s.eff[h.street][h.seg];
+    const auto n = lanes_now(st);
+    ImGui::BeginTooltip();
+    ImGui::TextUnformatted(st.name.empty() ? kind_name(st) : st.name.c_str());
+    if (!st.name.empty()) ImGui::TextDisabled("%s", kind_name(st));
+    if (!st.path) {
+        if (n[0] == 0 || n[1] == 0) ImGui::Text(tr_lit("%d carriles, mano única"), n[0] + n[1]);
+        else ImGui::Text(tr_lit("%d + %d carriles"), n[0], n[1]);
+        if (n[2]) ImGui::TextColored(theme::rgb(kBike), "%s", tr_lit("Con ciclovía"));
+    }
+    if (f & kRoute) ImGui::TextUnformatted(tr_lit("Se genera: pasa la línea"));
+    else if ((f & kAdded) && !(f & kGen)) ImGui::TextColored(theme::rgb(theme::warning), "%s", tr_lit("Agregada, pero no entra en los tiles del mapa"));
+    else ImGui::TextUnformatted(f & kGen ? tr_lit("Se genera") : tr_lit("No se genera"));
+    if ((f & kGen) && may_have_houses(st) && ((f & kNoHouse) || ((f & kAdded) && !s.edits.side_houses))) ImGui::TextDisabled("%s", tr_lit("Sin casas"));
+    ImGui::EndTooltip();
+}
+
+void draw_canvas(ImVec2 size) {
+    auto& s = ps();
+    size.x = (std::max)(size.x, 100.f), size.y = (std::max)(size.y, 100.f);
+    s.canvas = size;
+    const ImVec2 p0 = ImGui::GetCursorScreenPos(), p1(p0.x + size.x, p0.y + size.y);
+    ImGui::InvisibleButton("##canvas", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+    const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+    const bool pressed = ImGui::IsItemActivated();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p0, p1, col(theme::mantle), 8.f);
+    if (!s.pv) {
+        const std::string e = rg::preview_job().error(), g = rg::preview_job().stage();
+        const std::string t = !e.empty() ? e : g.empty() ? std::string(tr_lit("Cargando el recorrido...")) : g;
+        const float wrap = size.x * 0.8f;
+        const ImVec2 ts = ImGui::CalcTextSize(t.c_str(), nullptr, false, wrap);
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2((p0.x + p1.x - ts.x) * 0.5f, (p0.y + p1.y - ts.y) * 0.5f), col(e.empty() ? theme::muted : theme::danger), t.c_str(), nullptr, wrap);
+        return;
+    }
+    const auto& p = *s.pv;
+    if (!s.fitted) fit(), s.fitted = true;
+    ImGuiIO& io = ImGui::GetIO();
+    View v{ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f), s.vx, s.vy, s.z};
+    if (hov && io.MouseWheel != 0.f) {
+        const V2d m = v.world(io.MousePos);
+        s.z = (std::clamp)(s.z * std::pow(1.22, static_cast<double>(io.MouseWheel)), 0.025, 10.0);
+        s.vx = m.x - (io.MousePos.x - v.c.x) / s.z;
+        s.vy = m.y + (io.MousePos.y - v.c.y) / s.z;
+    }
+    if (pressed) s.press = io.MousePos;
+    // a click is a press that hardly moved
+    const float mx = io.MousePos.x - s.press.x, my = io.MousePos.y - s.press.y;
+    bool dragged = false;
+    for (const int b : {0, 1, 2}) dragged |= io.MouseDragMaxDistanceSqr[b] > 25.f && (ImGui::IsMouseDown(b) || ImGui::IsMouseReleased(b));
+    const bool paint_tool = s.tool == 2 && !s.until;
+    if (act && dragged && (ImGui::IsMouseDown(1) || ImGui::IsMouseDown(2) || (ImGui::IsMouseDown(0) && !paint_tool))) {
+        s.vx -= io.MouseDelta.x / s.z;
+        s.vy += io.MouseDelta.y / s.z;
+    }
+    v = View{v.c, s.vx, s.vy, s.z};
+    const V2d m = v.world(io.MousePos), lo = v.world(ImVec2(p0.x, p1.y)), hi = v.world(ImVec2(p1.x, p0.y));
+    const bool click = hov && ImGui::IsMouseReleased(0) && !dragged && mx * mx + my * my < 26.f;
+    const bool rclick = hov && ImGui::IsMouseReleased(1) && !dragged && mx * mx + my * my < 26.f;
+    Hit h;
+    if (hov && !(act && dragged && !paint_tool) && s.tool != 1) h = pick(v, m);
+    const auto seg_of = [&](const Hit& q) {
+        const auto& st = p.streets[q.street];
+        return edit_seg(st.nodes[q.seg], st.nodes[q.seg + 1]);
+    };
+
+    // what the mouse does
+    if (s.until) {
+        if (click) houses_until(m);
+    } else if (s.tool == 0) {
+        if (click) {
+            s.tile_on = false;
+            if (!io.KeyCtrl) s.sel.clear();
+            if (h.ok) {
+                const auto q = seg_of(h);
+                if (const auto it = std::find(s.sel.begin(), s.sel.end(), q); it != s.sel.end()) s.sel.erase(it);
+                else s.sel.push_back(q);
+            }
+            s.target_dirty = true;
+        }
+    } else if (s.tool == 1) {
+        if (click) {
+            const TileXY t = tile_at(p, m);
+            s.tile = t;
+            s.tile_on = true;
+            s.sel.clear();
+            s.target_dirty = true;
+            if (p.route_tiles.count(t)) say(tr_lit("Por este tile pasa la línea: no se puede sacar."));
+            else
+                change([&](rg::RouteEdits& e) {
+                    if (s.tiles.count(t)) {
+                        if (!e.add_tiles.erase(t)) e.drop_tiles.insert(t);
+                    } else {
+                        if (!e.drop_tiles.erase(t)) e.add_tiles.insert(t);
+                    }
+                });
+        }
+    } else if (s.tool == 2) {
+        if (ImGui::IsMouseDown(0) && act && h.ok) {
+            const auto q = seg_of(h);
+            const auto f = s.eff[h.street][h.seg];
+            if ((f & kGen) && may_have_houses(p.streets[h.street])) {
+                const bool begin = !s.painting;
+                if (begin) s.painting = true, s.paint_houses = (f & kNoHouse) != 0;
+                static bool s_step = false; // (one step of undo for the whole stroke)
+                if (begin) s_step = false;
+                if (((f & kNoHouse) == 0) != s.paint_houses) {
+                    change([&](rg::RouteEdits& e) { s.paint_houses ? static_cast<void>(e.no_house.erase(q)) : static_cast<void>(e.no_house.insert(q)); }, true, s_step);
+                    s_step = true;
+                }
+            }
+        }
+    }
+    if (s.painting && !ImGui::IsMouseDown(0)) s.painting = false;
+    if (rclick && h.ok && !s.until) set_made({seg_of(h)}, !(s.eff[h.street][h.seg] & kGen));
+    refresh();
+
+    dl->PushClipRect(p0, p1, true);
+    draw_tiles(dl, v, lo, hi);
+    static std::vector<ImVec2> buf;
+    const double rim = 30;
+    const auto in_view = [&](const rg::PreviewStreet& st) { return st.hi.x > lo.x - rim && st.lo.x < hi.x + rim && st.hi.y > lo.y - rim && st.lo.y < hi.y + rim; };
+    // the ones not made first, then small to big
+    for (int pass = 0; pass < 3; ++pass)
+        for (std::size_t i = 0; i < p.streets.size(); ++i) {
+            const auto& st = p.streets[i];
+            if (!in_view(st)) continue;
+            const bool any = std::any_of(s.eff[i].begin(), s.eff[i].end(), [](std::uint8_t f) { return (f & (kGen | kDropped)) != 0; });
+            const int when = !any ? 0 : st.cls.rank >= 2 || st.path ? 2 : 1;
+            if (when != pass || !visible_kind(st, any, v.z)) continue;
+            draw_street(dl, v, i, buf);
+        }
+    // other lines there
+    for (const auto& l : p.nearby) {
+        const bool lit = l.ref == s.ai_hover;
+        if (!lit && (!s.l_other || s.edits.ai_skip.count(l.ref))) continue;
+        for (const auto& w : l.ways) {
+            if (w.size() < 2) continue;
+            trace(v, w, 0, w.size() - 1, 0, buf);
+            if (lit) line_of(dl, buf, col(kOther), 6.f);
+            else dashes(dl, buf, col(kOther, 0.8f), 2.f, 2.f, 5.f);
+        }
+    }
+    // the chosen lines, each to its own side so the way there and the way back do not hide each other
+    const float th = v.z > 1.1 ? 5.f : v.z > 0.12 ? 4.5f : 3.5f;
+    for (const auto& l : s.lines) {
+        const auto* q = l.show ? find_line(p, l.v) : nullptr;
+        if (!q || q->pts.size() < 2 || rg::is_place(l.v)) continue;
+        const double off = (p.left_hand ? -1 : 1) * (0.5 + l.slot) * (th + 0.5) / v.z;
+        trace(v, q->pts, 0, q->pts.size() - 1, off, buf);
+        line_of(dl, buf, col(theme::crust, 0.8f), th + 2.f);
+        line_of(dl, buf, col(kLines[l.color % IM_ARRAYSIZE(kLines)]), th);
+        if (v.z > 0.25) { // which way it runs
+            float since = 60.f;
+            for (std::size_t k = 0; k + 1 < buf.size(); ++k) {
+                const float dx = buf[k + 1].x - buf[k].x, dy = buf[k + 1].y - buf[k].y, len_ = std::sqrt(dx * dx + dy * dy);
+                since += len_;
+                if (len_ < 14.f || since < 120.f) continue;
+                since = 0;
+                arrow(dl, ImVec2(buf[k].x + dx * 0.5f, buf[k].y + dy * 0.5f), ImVec2(dx / len_, dy / len_), 5.5f, col(theme::crust));
+            }
+        }
+        if (s.l_stops && v.z > 0.14)
+            for (const auto& t : q->stops) {
+                const ImVec2 c = v.at(t);
+                if (c.x < p0.x || c.y < p0.y || c.x > p1.x || c.y > p1.y) continue;
+                const float r = v.z > 0.8 ? 6.f : 4.f;
+                dl->AddCircleFilled(c, r, col(0xFFFFFF), 14);
+                dl->AddCircle(c, r, col(kLines[l.color % IM_ARRAYSIZE(kLines)]), 14, 2.f);
+            }
+    }
+    if (!s.sel.empty()) {
+        draw_segs(dl, v, targets(), col(0xFFFFFF, 0.55f), (std::max)(7.f, static_cast<float>(6 * v.z)), buf);
+        draw_segs(dl, v, s.sel, col(theme::accent_hi), 4.f, buf);
+    }
+    if (h.ok) {
+        const auto q = seg_of(h);
+        draw_segs(dl, v, {q}, col(0xFFFFFF, 0.45f), (std::max)(9.f, static_cast<float>(8 * v.z)), buf);
+    }
+    if (s.tool == 1 && hov) {
+        const TileXY t = tile_at(p, m);
+        const V2d o = p.fr.tile_origin(t.first, t.second);
+        const bool fixed = p.route_tiles.count(t) > 0;
+        dl->AddRectFilled(v.at({o.x, o.y + p.fr.tile_span()}), v.at({o.x + p.fr.tile_span(), o.y}), col(fixed ? theme::muted : s.tiles.count(t) ? theme::danger : theme::success, 0.18f));
+    }
+    if (h.ok && !(act && dragged)) hover_tip(h);
+
+    // over the map
+    const auto box = [&](const std::string& t, ImVec2 at, std::uint32_t c, float wrap) {
+        const ImVec2 z = ImGui::CalcTextSize(t.c_str(), nullptr, false, wrap);
+        dl->AddRectFilled(at, ImVec2(at.x + z.x + 16.f, at.y + z.y + 10.f), col(theme::crust, 0.88f), 8.f);
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(at.x + 8.f, at.y + 5.f), col(c), t.c_str(), nullptr, wrap);
+        return z.y + 16.f;
+    };
+    const float wrap = size.x - 40.f;
+    float y = p0.y + 10.f;
+    const char* help = s.until       ? tr_lit("Clic en el punto hasta donde van las casas · Esc: cancelar")
+                       : s.tool == 1 ? tr_lit("Clic: agregar o sacar un tile · Arrastrar: mover · Rueda: zoom")
+                       : s.tool == 2 ? tr_lit("Clic o arrastrar: con o sin casas · Botón derecho: mover · Rueda: zoom")
+                                     : tr_lit("Clic: elegir · Ctrl+clic: sumar · Clic derecho: generar o no · Rueda: zoom");
+    y += box(help, ImVec2(p0.x + 10.f, y), s.until ? theme::accent : theme::muted, wrap);
+    if (ImGui::GetTime() < s.say_until) box(s.say, ImVec2(p0.x + 10.f, y), theme::warning, wrap);
+    if (s.l_legend && size.y > ImGui::GetTextLineHeight() * 18.f) legend(dl, ImVec2(p0.x + 10.f, p1.y - 10.f));
+    { // a scale: 100 m, 1 km...
+        double len_ = 10;
+        while (len_ * v.z < 60) len_ *= len_ * v.z * 2 >= 60 ? 2 : len_ * v.z * 5 >= 60 ? 5 : 10;
+        char l[32];
+        if (len_ >= 1000) std::snprintf(l, sizeof(l), "%g km", len_ / 1000);
+        else std::snprintf(l, sizeof(l), "%g m", len_);
+        const float w = static_cast<float>(len_ * v.z), x = p1.x - w - 16.f, b = p1.y - 14.f;
+        const ImVec2 z = ImGui::CalcTextSize(l);
+        dl->AddRectFilled(ImVec2(p1.x - (std::max)(w, z.x) - 24.f, b - z.y - 12.f), ImVec2(p1.x - 8.f, p1.y - 6.f), col(theme::crust, 0.8f), 6.f);
+        dl->AddLine(ImVec2(x, b), ImVec2(p1.x - 16.f, b), col(theme::text), 2.f);
+        dl->AddText(ImVec2(p1.x - 16.f - z.x, b - z.y - 5.f), col(theme::text), l);
+    }
+    dl->PopClipRect();
+}
+
+// ---- the columns ----
+// text cut to the width left, whole in its tooltip
+void short_text(const std::string& t, float w, ImU32 c) {
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float h = ImGui::GetTextLineHeight();
+    ImGui::Dummy(ImVec2((std::max)(w, 1.f), h));
+    const ImVec4 clip(at.x, at.y, at.x + w, at.y + h + 2.f);
+    ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), ImGui::GetFontSize(), at, c, t.c_str(), nullptr, 0.f, &clip);
+    if (ImGui::IsItemHovered() && ImGui::CalcTextSize(t.c_str()).x > w) ImGui::SetTooltip("%s", t.c_str());
+}
+void note(const char* t) {
+    ImGui::PushTextWrapPos(0.f);
+    ImGui::TextColored(theme::rgb(theme::muted), "%s", t);
+    ImGui::PopTextWrapPos();
+}
+std::string bus_name(const std::string& b) {
+    const auto p = b.find_last_of("\\/");
+    return p == std::string::npos ? b : b.substr(p + 1);
+}
+// the bus of a line: a small button with its popup
+// The line's departures, hour by hour, as at the stop: a day of each kind.
+void times_popup(const rg::LineVariant& v) {
+    const auto t = rg::preview_job().times(v);
+    if (!t || t->v.empty()) {
+        if (rg::preview_job().times_busy() && !v.gtfs_shape.empty()) ImGui::TextDisabled("%s", tr_lit("Leyendo los horarios..."));
+        return;
+    }
+    int n[7]{};
+    for (const auto& d : t->v)
+        for (int k = 0; k < 7; ++k) n[k] += d.days >> k & 1;
+    if (ImGui::SmallButton((std::string(tr_lit("Horarios")) + "###times").c_str())) ImGui::OpenPopup("##hours");
+    ImGui::SameLine();
+    ImGui::TextDisabled(tr_lit("hábil %d · sáb %d · dom %d"), n[1], n[5], n[6]);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(ImGui::GetFontSize() * 26.f, 0.f), ImVec2(ImGui::GetFontSize() * 40.f, ImGui::GetMainViewport()->Size.y * 0.8f));
+    if (!ImGui::BeginPopup("##hours")) return;
+    static int s_day = 1;
+    ImGui::TextUnformatted(v.name.c_str());
+    if (t->to.size() >= 8)
+        ImGui::TextDisabled(tr_lit("Horarios oficiales del %s/%s al %s/%s"), t->from.substr(4, 2).c_str(), t->from.substr(0, 4).c_str(), t->to.substr(4, 2).c_str(), t->to.substr(0, 4).c_str());
+    ImGui::RadioButton(tr_lit("Día hábil"), &s_day, 1);
+    ImGui::SameLine();
+    ImGui::RadioButton(tr_lit("Sábado"), &s_day, 5);
+    ImGui::SameLine();
+    ImGui::RadioButton(tr_lit("Domingo"), &s_day, 6);
+    ImGui::Separator();
+    if (ImGui::BeginTable("##h", 2, ImGuiTableFlags_RowBg)) {
+        ImGui::TableSetupColumn("h", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 2.f);
+        ImGui::TableSetupColumn("m", ImGuiTableColumnFlags_WidthStretch);
+        for (int h = 0; h < 24; ++h) {
+            std::string m;
+            for (const auto& d : t->v)
+                if (d.at / 3600 == h && (d.days >> s_day & 1)) {
+                    char b[8];
+                    std::snprintf(b, sizeof(b), "%02d  ", d.at / 60 % 60);
+                    m += b;
+                }
+            if (m.empty()) continue;
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextColored(theme::rgb(theme::accent), "%02d", h);
+            ImGui::TableNextColumn();
+            ImGui::TextWrapped("%s", m.c_str());
+        }
+        ImGui::EndTable();
+    }
+    ImGui::EndPopup();
+}
+
+void bus_button(const std::string& ref, float w) {
+    auto& s = ps();
+    const auto it = s.edits.line_bus.find(ref);
+    const bool own = it != s.edits.line_bus.end();
+    const std::string l = own ? bus_name(it->second) : std::string(tr_lit("Bus"));
+    if (own) ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::accent));
+    if (ImGui::Button((l + "###bus").c_str(), ImVec2(w, 0.f))) ImGui::OpenPopup("##busof");
+    if (own) ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", own ? it->second.c_str() : tr_lit("Elegir un bus sólo para esta línea"));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(ImGui::GetFontSize() * 24.f, 0.f), ImVec2(FLT_MAX, FLT_MAX));
+    if (ImGui::BeginPopup("##busof")) {
+        ImGui::Text("%s %s", tr_lit("Bus de la línea"), ref.c_str());
+        std::string b = own ? it->second : s.opt.bus;
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 24.f);
+        if (route_bus_combo("##pick", b)) change([&](rg::RouteEdits& e) { e.line_bus[ref] = b; });
+        ImGui::BeginDisabled(!own);
+        if (ImGui::Button(tr_lit("Usar el de todas"))) {
+            change([&](rg::RouteEdits& e) { e.line_bus.erase(ref); });
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndDisabled();
+        ImGui::EndPopup();
+    }
+}
+bool edits_box(const char* label, bool rg::RouteEdits::*m) {
+    bool b = ps().edits.*m;
+    if (!ImGui::Checkbox(label, &b)) return false;
+    change([&](rg::RouteEdits& e) { e.*m = b; });
+    return true;
+}
+
+bool is_place_map() { return !ps().lines.empty() && rg::is_place(ps().lines[0].v); }
+
+void draw_left() {
+    auto& s = ps();
+    const float full = ImGui::GetContentRegionAvail().x, gap = ImGui::GetStyle().ItemSpacing.x;
+    const bool place = is_place_map();
+    ImGui::SeparatorText(place ? tr_lit("Lugar") : tr_lit("Líneas"));
+    int gone = -1;
+    if (place) ImGui::TextWrapped("%s", s.lines[0].v.name.c_str());
+    for (std::size_t i = 0; i < s.lines.size() && !place; ++i) {
+        auto& l = s.lines[i];
+        ImGui::PushID(static_cast<int>(i));
+        const auto* q = s.pv ? find_line(*s.pv, l.v) : nullptr;
+        ImGui::Checkbox("##show", &l.show);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Mostrarla en el mapa"));
+        ImGui::SameLine();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float fh = ImGui::GetFrameHeight();
+        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x, at.y + fh * 0.32f), ImVec2(at.x + 18.f, at.y + fh * 0.68f), col(kLines[l.color % IM_ARRAYSIZE(kLines)]), 3.f);
+        ImGui::Dummy(ImVec2(18.f, fh));
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        std::string head = l.v.ref.empty() ? l.v.name : l.v.ref;
+        if (q && q->km > 0) {
+            char b[32];
+            std::snprintf(b, sizeof(b), "  %.1f km", q->km);
+            head += b;
+        }
+        const float bus_w = ImGui::GetFontSize() * 4.6f, x_w = fh;
+        short_text(head, (std::max)(20.f, full - ImGui::GetCursorPosX() - bus_w - x_w - gap * 2), col(theme::text));
+        ImGui::SameLine(full - bus_w - x_w - gap);
+        bus_button(l.v.ref, bus_w);
+        ImGui::SameLine(full - x_w);
+        ImGui::BeginDisabled(s.lines.size() < 2);
+        if (ImGui::Button("x", ImVec2(x_w, 0.f))) gone = static_cast<int>(i);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", s.lines.size() < 2 ? tr_lit("Tiene que quedar al menos una") : tr_lit("Sacarla: no se genera"));
+        if (const auto k = l.v.osm_id ? std::string::npos : l.v.name.find(" -> "); k != std::string::npos) ImGui::TextWrapped("%s", l.v.name.c_str() + k + 4);
+        const std::string ways = l.v.from.empty() && l.v.to.empty() ? l.v.name : l.v.from + " → " + l.v.to;
+        ImGui::PushTextWrapPos(0.f);
+        if (!ways.empty()) ImGui::TextColored(theme::rgb(theme::muted), "%s", ways.c_str());
+        if (q && !q->error.empty()) ImGui::TextColored(theme::rgb(theme::danger), "%s", q->error.c_str());
+        ImGui::PopTextWrapPos();
+        times_popup(l.v);
+        ImGui::PopID();
+    }
+    const auto again = [&] { // with other lines, or another size of the place
+        s.opt.lines.clear();
+        for (const auto& l : s.lines) s.opt.lines.push_back(l.v);
+        s.sent.clear();
+        s.opened_with = s.edits;
+        s.last_no = 0;
+        rg::preview_job().open(s.opt, s.radius, s.edits);
+    };
+    if (gone >= 0) {
+        s.lines.erase(s.lines.begin() + gone);
+        again();
+    }
+
+    ImGui::SeparatorText(tr_lit("Zona"));
+    int r = s.radius;
+    ImGui::SetNextItemWidth(-1.f);
+    if (ImGui::SliderInt("##zone", &r, 50, 1000, place ? tr_lit("calles hasta a %d m de ahí") : tr_lit("hasta a %d m de la línea"))) s.radius = (std::clamp)((r + 25) / 50 * 50, 50, 1000);
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        if (place) s.lines[0].v.around = s.radius, s.opt.corridor_m = static_cast<float>(s.radius), again();
+        else rg::preview_job().set_radius(s.radius);
+    }
+    note(place ? tr_lit("Es el tamaño del mapa: después sumás o sacás calles y tiles a mano.") : tr_lit("Trae las calles de esa zona sólo a esta vista: no genera nada."));
+
+    ImGui::SeparatorText(tr_lit("Ver"));
+    if (ImGui::BeginTable("##layers", 2)) {
+        const auto box = [](const char* t, bool* b) {
+            ImGui::TableNextColumn();
+            ImGui::Checkbox(t, b);
+        };
+        box(tr_lit("Foto"), &s.l_photo);
+        box(tr_lit("Tiles"), &s.l_tiles);
+        box(tr_lit("Sin generar"), &s.l_off);
+        box(tr_lit("Ciclovías"), &s.l_bike);
+        box(tr_lit("Otras líneas"), &s.l_other);
+        box(tr_lit("Paradas"), &s.l_stops);
+        box(tr_lit("Referencias"), &s.l_legend);
+        ImGui::EndTable();
+    }
+
+    ImGui::SeparatorText(tr_lit("Agregar al mapa"));
+    ImGui::BeginDisabled(!s.pv);
+    const float half = (full - gap) * 0.5f;
+    const std::pair<const char*, int> adds[] = {{tr_lit("Metrobus"), 0}, {tr_lit("Autopistas"), 1}, {tr_lit("Avenidas"), 3}, {tr_lit("Ciclovías separadas"), 2}};
+    float x = 0;
+    for (const auto& [t, k] : adds) {
+        const bool wide = ImGui::CalcTextSize(t).x + ImGui::GetStyle().FramePadding.x * 2 > half;
+        if (x > 0 && !wide) ImGui::SameLine();
+        else x = 0;
+        ImGui::PushID(k);
+        if (ImGui::Button(t, ImVec2(wide ? full : half, 0.f))) add_kind(k);
+        ImGui::PopID();
+        x = wide || x > 0 ? 0.f : half;
+    }
+    TileXY t{};
+    bool have_tile = s.tile_on;
+    if (have_tile) t = s.tile;
+    else if (!s.sel.empty() && s.pv) t = tile_at(*s.pv, mid_of(s.sel.back())), have_tile = true;
+    ImGui::BeginDisabled(!have_tile);
+    if (ImGui::Button(tr_lit("Todas las calles del tile"), ImVec2(-1.f, 0.f))) set_made(rg::streets_of_tile(*s.pv, t), true);
+    ImGui::EndDisabled();
+    if (!have_tile && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr_lit("Primero elegí un tile o una calle"));
+    ImGui::EndDisabled();
+    edits_box(tr_lit("Casas en las calles agregadas"), &rg::RouteEdits::side_houses);
+    edits_box(tr_lit("Ciclovías automáticas"), &rg::RouteEdits::cycleways);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Las calles que tienen ciclovía en OpenStreetMap salen con ella."));
+
+    ImGui::SeparatorText(tr_lit("Qué se genera"));
+    ImGui::Checkbox(tr_lit("Edificios"), &s.opt.buildings);
+    ImGui::Checkbox(tr_lit("Completar casas donde faltan"), &s.opt.fill_houses);
+    ImGui::Checkbox(tr_lit("Árboles"), &s.opt.trees);
+    ImGui::Checkbox(tr_lit("Faroles"), &s.opt.lamps);
+    ImGui::Checkbox(tr_lit("Semáforos"), &s.opt.signals);
+    ImGui::Checkbox(tr_lit("Autos estacionados"), &s.opt.parked);
+
+    ImGui::SeparatorText(tr_lit("Buses"));
+    ImGui::SetNextItemWidth(-1.f);
+    (void)route_bus_combo("##bus_all", s.opt.bus);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("El bus de todas las líneas que no tengan uno propio"));
+    ImGui::Checkbox(tr_lit("Horarios reales (GTFS)"), &s.opt.real_times);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Cada línea sale a la hora que publica su empresa, con días hábiles, sábados y domingos. Las que no los tienen usan la frecuencia de abajo."));
+    ImGui::SetNextItemWidth(-1.f);
+    ImGui::SliderInt("##hw", &s.opt.headway_min, 3, 60, tr_lit("un bus cada %d min"));
+
+    ImGui::SeparatorText(tr_lit("Líneas de la IA"));
+    s.ai_hover.clear();
+    ImGui::Checkbox(tr_lit("Otras líneas como tránsito"), &s.opt.nearby_lines);
+    if (!s.opt.nearby_lines) return;
+    if (!s.pv || s.pv->nearby.empty()) {
+        note(!s.pv || rg::preview_job().busy() ? tr_lit("Buscándolas...") : tr_lit("No pasa ninguna otra línea por acá."));
+        return;
+    }
+    const auto& all = s.pv->nearby;
+    ImGui::SetNextItemWidth(-1.f);
+    ImGui::InputTextWithHint("##aif", tr_lit("Filtrar (número o nombre)"), s.ai_filter, sizeof(s.ai_filter));
+    const std::string need = lower(s.ai_filter);
+    std::vector<const rg::PreviewNearby*> list;
+    for (const auto& l : all)
+        if (need.empty() || lower(l.ref).find(need) != std::string::npos || lower(l.name).find(need) != std::string::npos) list.push_back(&l);
+    const auto set_all = [&](bool on) {
+        change([&](rg::RouteEdits& e) {
+            for (const auto* l : list) on ? static_cast<void>(e.ai_skip.erase(l->ref)) : static_cast<void>(e.ai_skip.insert(l->ref));
+        });
+    };
+    if (ImGui::Button(tr_lit("Todas"))) set_all(true);
+    ImGui::SameLine();
+    if (ImGui::Button(tr_lit("Ninguna"))) set_all(false);
+    ImGui::SameLine();
+    int on = 0;
+    for (const auto& l : all) on += s.edits.ai_skip.count(l.ref) ? 0 : 1;
+    ImGui::TextDisabled(tr_lit("%d de %d"), on, static_cast<int>(all.size()));
+    const float row = ImGui::GetFrameHeightWithSpacing();
+    if (ImGui::BeginChild("##ai", ImVec2(0.f, (std::min)(row * 9.f, row * static_cast<float>(list.size()) + 14.f)), ImGuiChildFlags_Borders)) {
+        ImGuiListClipper clip;
+        clip.Begin(static_cast<int>(list.size()), row);
+        while (clip.Step())
+            for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+                const auto& l = *list[static_cast<std::size_t>(i)];
+                ImGui::PushID(l.ref.c_str());
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                const float w = ImGui::GetContentRegionAvail().x, x0 = ImGui::GetCursorPosX();
+                bool in = !s.edits.ai_skip.count(l.ref);
+                if (ImGui::Checkbox("##in", &in))
+                    change([&](rg::RouteEdits& e) { in ? static_cast<void>(e.ai_skip.erase(l.ref)) : static_cast<void>(e.ai_skip.insert(l.ref)); });
+                ImGui::SameLine();
+                ImGui::AlignTextToFramePadding();
+                char km[32];
+                std::snprintf(km, sizeof(km), "%.1f km", l.metres / 1000);
+                const float bus_w = ImGui::GetFontSize() * 3.8f;
+                short_text(l.ref + "  " + km + (l.name.empty() || l.name == l.ref ? "" : "  " + l.name), (std::max)(20.f, x0 + w - bus_w - gap - ImGui::GetCursorPosX()),
+                           col(in ? theme::text : theme::disabled));
+                ImGui::SameLine(x0 + w - bus_w);
+                bus_button(l.ref, bus_w);
+                if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(at, ImVec2(at.x + w, at.y + row - 1.f))) s.ai_hover = l.ref;
+                ImGui::PopID();
+            }
+    }
+    ImGui::EndChild();
+}
+
+void draw_right_tile() {
+    auto& s = ps();
+    const bool in = s.tiles.count(s.tile) > 0, fixed = s.pv->route_tiles.count(s.tile) > 0;
+    ImGui::TextColored(theme::rgb(theme::accent), "Tile %d, %d", s.tile.first, s.tile.second);
+    note(fixed ? tr_lit("Es del mapa: por acá pasa la línea.") : in ? tr_lit("Es del mapa: lo agregaste vos.") : tr_lit("No está en el mapa."));
+    ImGui::Spacing();
+    if (!fixed && ImGui::Button(in ? tr_lit("Sacar el tile") : tr_lit("Agregar el tile"), ImVec2(-1.f, 0.f)))
+        change([&](rg::RouteEdits& e) {
+            if (in) {
+                if (!e.add_tiles.erase(s.tile)) e.drop_tiles.insert(s.tile);
+            } else if (!e.drop_tiles.erase(s.tile)) {
+                e.add_tiles.insert(s.tile);
+            }
+        });
+    const auto q = rg::streets_of_tile(*s.pv, s.tile);
+    ImGui::BeginDisabled(q.empty());
+    if (ImGui::Button(tr_lit("Generar todas sus calles"), ImVec2(-1.f, 0.f))) set_made(q, true);
+    if (ImGui::Button(tr_lit("Dejar sólo la línea"), ImVec2(-1.f, 0.f))) set_made(q, false);
+    ImGui::EndDisabled();
+    if (q.empty()) note(tr_lit("Sus calles no están cargadas: agrandá la zona."));
+}
+
+void draw_right_street() {
+    auto& s = ps();
+    const auto at = s.seg_at.find(s.sel.back());
+    if (at == s.seg_at.end()) return;
+    const auto& st = s.pv->streets[at->second.street];
+    ImGui::PushTextWrapPos(0.f);
+    ImGui::TextColored(theme::rgb(theme::accent), "%s", st.name.empty() ? tr_lit("Calle sin nombre") : st.name.c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::TextDisabled("%s", kind_name(st));
+    if (s.sel.size() > 1) ImGui::TextDisabled(tr_lit("%d tramos elegidos"), static_cast<int>(s.sel.size()));
+
+    ImGui::SeparatorText(tr_lit("Aplicar a"));
+    const char* scopes[] = {tr_lit("Este tramo"), tr_lit("Toda la calle"), tr_lit("Hasta el borde del tile")};
+    for (int i = 0; i < 3; ++i)
+        if (ImGui::RadioButton(scopes[i], &s.scope, i)) s.target_dirty = true;
+    const auto& q = targets();
+    int made = 0, fixed = 0, bare = 0, some = 0;
+    for (const auto& k : q) {
+        const auto f = state_of(k);
+        made += f & kGen ? 1 : 0;
+        some += some_made(k) ? 1 : 0;
+        fixed += f & kRoute ? 1 : 0;
+        bare += f & kNoHouse ? 1 : 0;
+    }
+    const int n = static_cast<int>(q.size());
+
+    ImGui::SeparatorText(tr_lit("Generar"));
+    if (fixed == n) note(tr_lit("Se genera siempre: por acá pasa la línea."));
+    else {
+        ImGui::BeginDisabled(made == n);
+        if (ImGui::Button(tr_lit("Generar"), ImVec2(-1.f, 0.f))) set_made(std::vector<EditSeg>(q), true);
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(some == fixed);
+        if (ImGui::Button(tr_lit("No generar"), ImVec2(-1.f, 0.f))) set_made(std::vector<EditSeg>(q), false);
+        ImGui::EndDisabled();
+        if (made && made < n) ImGui::TextDisabled(tr_lit("Se generan %d de %d tramos"), made, n);
+    }
+    if (st.path) return;
+
+    ImGui::SeparatorText(tr_lit("Carriles"));
+    const auto now = lanes_now(st);
+    const auto orig = s.orig.find(st.way);
+    const V2d d = rg::norm(st.pts[at->second.seg + 1] - st.pts[at->second.seg]);
+    const auto set_lanes = [&](int which, int value) {
+        const auto ways = target_ways();
+        change([&](rg::RouteEdits& e) {
+            for (const auto w : ways) {
+                const auto i = s.way_at.find(w);
+                if (i == s.way_at.end() || s.pv->streets[i->second].path) continue;
+                // (a street of two carriageways: each one is a way of its own, one-way as it is)
+                const auto had = lanes_now(s.pv->streets[i->second]);
+                const bool one = had[0] == 0 || had[1] == 0, one_now = now[0] == 0 || now[1] == 0;
+                if (which != 2 && w != st.way && one != one_now && (which == 1 || had[0] == 0)) continue;
+                // (a stretch drawn the other way round: its lanes and sides are the other ones)
+                const auto& o_st = s.pv->streets[i->second];
+                const bool turned = one != one_now ? false : one ? (had[0] == 0) != (now[0] == 0) : rg::dot(o_st.pts.back() - o_st.pts.front(), d) < 0 && w != st.way;
+                auto& l = e.lanes[w];
+                if (which == 2) l.cycle = turned && (value == 1 || value == 2) ? 3 - value : value;
+                else if ((which == 0) != turned) l.fwd = value, l.back = had[1];
+                else l.fwd = had[0], l.back = value;
+                if (which != 2 && l.fwd + l.back < 1) l.fwd = had[0], l.back = had[1];
+                if (const auto o = s.orig.find(w); o != s.orig.end()) {
+                    if (l.fwd == o->second[0] && l.back == o->second[1]) l.fwd = l.back = -1;
+                    if (l.cycle == o->second[2] && s.edits.cycleways) l.cycle = -1;
+                }
+                if (l.empty()) e.lanes.erase(w);
+            }
+        });
+    };
+    for (int k = 0; k < 2; ++k) {
+        ImGui::PushID(k);
+        const float fh = ImGui::GetFrameHeight();
+        const ImVec2 c = ImGui::GetCursorScreenPos(); // which way: as it lies on the map
+        arrow(ImGui::GetWindowDrawList(), ImVec2(c.x + fh * 0.5f, c.y + fh * 0.5f), ImVec2(static_cast<float>(k ? -d.x : d.x), static_cast<float>(k ? d.y : -d.y)), fh * 0.38f, col(theme::text));
+        ImGui::Dummy(ImVec2(fh, fh));
+        ImGui::SameLine();
+        ImGui::BeginDisabled(now[static_cast<std::size_t>(k)] <= (now[static_cast<std::size_t>(1 - k)] > 0 ? 0 : 1));
+        if (ImGui::Button("-", ImVec2(fh * 1.3f, 0.f))) set_lanes(k, now[static_cast<std::size_t>(k)] - 1);
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%d", now[static_cast<std::size_t>(k)]);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(now[static_cast<std::size_t>(k)] >= 6);
+        if (ImGui::Button("+", ImVec2(fh * 1.3f, 0.f))) set_lanes(k, now[static_cast<std::size_t>(k)] + 1);
+        ImGui::EndDisabled();
+        if (orig != s.orig.end()) {
+            ImGui::SameLine();
+            char o[64];
+            std::snprintf(o, sizeof(o), "OpenStreetMap: %d", orig->second[static_cast<std::size_t>(k)]);
+            short_text(o, ImGui::GetContentRegionAvail().x, col(theme::muted));
+        }
+        ImGui::PopID();
+    }
+    if (now[0] == 0 || now[1] == 0) note(tr_lit("Mano única. Si le sumás carriles al otro sentido, pasa a doble mano."));
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(tr_lit("Ciclovía"));
+    const char* sides[] = {tr_lit("No"), tr_lit("Izquierda"), tr_lit("Derecha"), tr_lit("Los dos lados")};
+    int cyc = (std::clamp)(now[2], 0, 3);
+    ImGui::SetNextItemWidth(-1.f);
+    if (ImGui::Combo("##cyc", &cyc, sides, 4)) set_lanes(2, cyc);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Mirando hacia donde apunta la primera flecha"));
+    const auto ways = target_ways();
+    const bool touched = std::any_of(ways.begin(), ways.end(), [&](std::int64_t w) { return s.edits.lanes.count(w) > 0; });
+    ImGui::BeginDisabled(!touched);
+    if (ImGui::Button(tr_lit("Volver a como estaba"), ImVec2(-1.f, 0.f)))
+        change([&](rg::RouteEdits& e) {
+            for (const auto w : ways) e.lanes.erase(w);
+        });
+    ImGui::EndDisabled();
+
+    if (!may_have_houses(st)) return;
+    ImGui::SeparatorText(tr_lit("Casas"));
+    bool houses = bare == 0;
+    if (ImGui::Checkbox(tr_lit("Con casas"), &houses)) {
+        const std::vector<EditSeg> list = q;
+        change([&](rg::RouteEdits& e) {
+            for (const auto& k : list) houses ? static_cast<void>(e.no_house.erase(k)) : static_cast<void>(e.no_house.insert(k));
+        });
+    }
+    if (bare && bare < n) ImGui::TextDisabled(tr_lit("%d de %d tramos sin casas"), bare, n);
+    if (ImGui::Button(s.until ? tr_lit("Cancelar") : tr_lit("Casas hasta acá..."), ImVec2(-1.f, 0.f))) s.until = !s.until;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Marcás un punto en el mapa: desde la línea hasta ahí hay casas, más allá no."));
+}
+
+void close(bool generate) {
+    auto& s = ps();
+    s.kept[s.key] = {s.edits, s.radius};
+    s.open = false;
+    if (generate) {
+        rg::Options go = s.opt;
+        go.edits = s.edits;
+        go.lines.clear();
+        for (const auto& l : s.lines) go.lines.push_back(l.v);
+        const auto f = s.start;
+        if (f) f(go);
+    }
+    rg::preview_job().close();
+    s.pv.reset();
+    s.eff.clear();
+    s.seg_at.clear();
+    s.stub_at.clear();
+    s.way_at.clear();
+    s.start = {};
+}
+
+void draw_bottom(float w) {
+    auto& s = ps();
+    const float h = ImGui::GetFrameHeight() * 1.3f, pad = ImGui::GetStyle().FramePadding.x * 2 + 18.f, gap = ImGui::GetStyle().ItemSpacing.x;
+    const char *back = tr_lit("Volver"), *go = tr_lit("Generar mapa");
+    const float wb = ImGui::CalcTextSize(back).x + pad, wg = ImGui::CalcTextSize(go).x + pad;
+    const float x0 = ImGui::GetCursorPosX(), y0 = ImGui::GetCursorPosY(), room = (std::max)(50.f, w - wb - wg - gap * 3);
+    // what there is, what it is doing
+    auto& job = rg::preview_job();
+    std::string a, b = job.error();
+    std::uint32_t cb = theme::danger;
+    if (s.pv) {
+        char t[200];
+        std::snprintf(t, sizeof(t), tr_lit("%d tiles · %.1f km de calles · %d cruces"), static_cast<int>(s.tiles.size()), s.pv->street_km, s.pv->crossings);
+        a = t;
+    }
+    if (b.empty() && s.tiles.size() > 150 && s.pv) b = tr_lit("Son muchos tiles: va a tardar y el mapa va a pesar."), cb = theme::warning;
+    const bool busy = job.busy();
+    if (busy) {
+        const ImVec2 c0 = ImGui::GetCursorScreenPos();
+        const float r = ImGui::GetTextLineHeight() * 0.38f, t = static_cast<float>(ImGui::GetTime() * 6.0);
+        const ImVec2 c(c0.x + r + 1.f, c0.y + ImGui::GetTextLineHeight() * 0.5f);
+        ImGui::GetWindowDrawList()->PathArcTo(c, r, t, t + 4.4f, 16);
+        ImGui::GetWindowDrawList()->PathStroke(col(theme::accent), 0, 2.5f);
+        const auto g = job.stage();
+        if (!g.empty()) a += (a.empty() ? "" : "   ·   ") + g;
+    }
+    const float in = busy ? ImGui::GetTextLineHeight() + 6.f : 0.f;
+    ImGui::SetCursorPosX(x0 + in);
+    short_text(a, room - in, col(theme::text));
+    ImGui::SetCursorPosX(x0);
+    if (!b.empty()) short_text(b, room, col(cb));
+    ImGui::SetCursorPos(ImVec2(x0 + w - wb - wg - gap, y0));
+    if (ImGui::Button(back, ImVec2(wb, h))) {
+        if (is_place_map()) open_new_map(); // (it came from there: its fields are as they were)
+        return close(false);
+    }
+    ImGui::SameLine();
+    const bool can = s.pv != nullptr && !rg::global_job().running();
+    ImGui::BeginDisabled(!can);
+    ImGui::PushStyleColor(ImGuiCol_Button, theme::rgb(theme::accent, can ? 0.95f : 0.35f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, theme::rgb(theme::accent_hi));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, theme::rgb(theme::accent_lo));
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(can ? theme::crust : theme::muted));
+    const bool start = ImGui::Button(go, ImVec2(wg, h));
+    ImGui::PopStyleColor(4);
+    ImGui::EndDisabled();
+    if (start) close(true);
+}
+
+void draw_tools(float w) {
+    auto& s = ps();
+    float x = 0;
+    const float gap = ImGui::GetStyle().ItemSpacing.x;
+    const auto button = [&](const char* t, bool lit, bool enabled = true) { // (on the next line when it does not fit)
+        const float bw = ImGui::CalcTextSize(t).x + ImGui::GetStyle().FramePadding.x * 2;
+        if (x > 0 && x + bw <= w) ImGui::SameLine();
+        else x = 0;
+        x += bw + gap;
+        if (lit) {
+            ImGui::PushStyleColor(ImGuiCol_Button, theme::rgb(theme::accent, 0.9f));
+            ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::crust));
+        }
+        ImGui::BeginDisabled(!enabled);
+        const bool r = ImGui::Button(t);
+        ImGui::EndDisabled();
+        if (lit) ImGui::PopStyleColor(2);
+        return r;
+    };
+    const char* tools[] = {tr_lit("Elegir calles"), tr_lit("Tiles"), tr_lit("Casas")};
+    for (int i = 0; i < 3; ++i) {
+        ImGui::PushID(i);
+        if (button(tools[i], s.tool == i)) s.tool = i, s.until = false;
+        ImGui::PopID();
+    }
+    if (button(tr_lit("Deshacer"), false, !s.undo.empty())) step_back(false);
+    if (button(tr_lit("Rehacer"), false, !s.redo.empty())) step_back(true);
+    if (button(tr_lit("Ver todo"), false, s.pv != nullptr)) fit();
+}
+
+} // namespace
+
+bool route_preview_is_open() { return ps().open; }
+
+void open_route_preview(const rg::Options& opt, std::function<void(const rg::Options&)> start) {
+    auto& s = ps();
+    s.open = s.focus = true;
+    s.fitted = false;
+    s.opt = opt;
+    s.start = std::move(start);
+    s.lines.clear();
+    std::vector<std::string> refs;
+    std::map<std::string, int> of_ref;
+    for (const auto& v : opt.lines) {
+        LineUi l;
+        l.v = v;
+        l.color = static_cast<int>(s.lines.size());
+        auto r = std::find(refs.begin(), refs.end(), v.ref);
+        if (r == refs.end()) refs.push_back(v.ref), r = refs.end() - 1;
+        l.slot = static_cast<int>(r - refs.begin()) + of_ref[v.ref]++ / 2; // (there and back share one: they run opposite ways)
+        s.lines.push_back(std::move(l));
+    }
+    s.key = lines_key(opt.lines);
+    const auto k = s.kept.find(s.key);
+    s.edits = k != s.kept.end() ? k->second.edits : opt.edits;
+    if (k != s.kept.end()) s.radius = k->second.radius;
+    if (is_place_map()) s.radius = static_cast<int>(opt.lines[0].around);
+    s.opened_with = s.edits;
+    s.sent.clear();
+    s.last_no = 0;
+    s.undo.clear();
+    s.redo.clear();
+    s.sel.clear();
+    s.target_dirty = s.dirty = true;
+    s.tile_on = s.until = s.painting = false;
+    s.tool = 0;
+    s.pv.reset();
+    s.orig.clear();
+    s.say_until = 0;
+    if (static map::SatelliteProvider s_from{}; s_from != s.opt.satellite) s_from = s.opt.satellite, s.photos = std::make_shared<Photos>(); // (from another server)
+    {   // (photos that failed are tried again)
+        std::lock_guard<std::mutex> lk(s.photos->mu);
+        std::erase_if(s.photos->state, [](const auto& q) { return q.second == 3; });
+    }
+    rg::preview_job().open(s.opt, s.radius, s.edits);
+}
+
+void draw_route_preview() {
+    auto& s = ps();
+    if (!s.open) return;
+    refresh();
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(vp->Pos);
+    ImGui::SetNextWindowSize(vp->Size);
+    if (s.focus) ImGui::SetNextWindowFocus(), s.focus = false;
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, theme::rgb(theme::crust, 1.f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.f, 10.f));
+    const ImGuiWindowFlags fl = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings;
+    if (ImGui::Begin("##feditor_route_preview", nullptr, fl)) {
+        const ImGuiIO& io = ImGui::GetIO();
+        if (!io.WantTextInput && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+                if (s.until) s.until = false;
+                else s.sel.clear(), s.tile_on = false, s.target_dirty = true;
+            }
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z)) step_back(io.KeyShift);
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y)) step_back(true);
+            refresh();
+        }
+        const ImVec2 all = ImGui::GetContentRegionAvail();
+        const float gap = 10.f, foot = (std::max)(ImGui::GetFrameHeight() * 1.3f, ImGui::GetTextLineHeightWithSpacing() * 2.f) + 6.f;
+        const float left = (std::clamp)(ImGui::GetFontSize() * 21.f, 320.f, all.x * 0.32f);
+        const bool side = s.pv && (s.tile_on || !s.sel.empty());
+        const float right = side ? (std::clamp)(ImGui::GetFontSize() * 18.f, 280.f, all.x * 0.27f) : 0.f;
+        const float high = all.y - foot - gap;
+        ImGui::BeginChild("##left", ImVec2(left, high));
+        if (ImFont* tf = ui_font_title()) ImGui::PushFont(tf);
+        ImGui::PushTextWrapPos(0.f);
+        ImGui::TextColored(theme::rgb(theme::accent), "%s", tr_lit("Vista previa del recorrido"));
+        ImGui::PopTextWrapPos();
+        if (ui_font_title()) ImGui::PopFont();
+        draw_left();
+        ImGui::EndChild();
+        ImGui::SameLine(0.f, gap);
+        const float mid = all.x - left - gap - (side ? right + gap : 0.f);
+        ImGui::BeginChild("##mid", ImVec2(mid, high), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        draw_tools(mid);
+        draw_canvas(ImGui::GetContentRegionAvail());
+        ImGui::EndChild();
+        if (side) {
+            ImGui::SameLine(0.f, gap);
+            ImGui::BeginChild("##right", ImVec2(right, high));
+            if (s.pv && s.tile_on) draw_right_tile();
+            else if (s.pv && !s.sel.empty()) draw_right_street();
+            ImGui::EndChild();
+        }
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.f);
+        draw_bottom(all.x);
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+}
+
+} // namespace omsi::ui::map_hub

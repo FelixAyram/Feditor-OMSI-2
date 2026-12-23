@@ -602,8 +602,9 @@ void EditorSidePanel::set_tile_page(const EditorTilePageInfo& info, const map::E
         SetWindowTextW(t_aerial_res_lbl_, buf);
     }
     if (t_sat_provider_ && GetFocus() != t_sat_provider_) {
-        const int sel = static_cast<int>(geo.satellite_provider);
-        if (sel >= 0 && sel < 16) SendMessageW(t_sat_provider_, CB_SETCURSEL, sel, 0);
+        const auto& all = map::aerial_sources();
+        for (std::size_t i = 0; i < all.size(); ++i)
+            if (all[i].id == geo.satellite_provider) SendMessageW(t_sat_provider_, CB_SETCURSEL, i, 0);
     }
     if (t_custom_preset_ && GetFocus() != t_custom_preset_) {
         const int sel = geo.custom_aerial_preset;
@@ -659,7 +660,7 @@ void EditorSidePanel::read_tile_page_edits(map::EditorGeoSettings& out) const {
     }
     if (t_sat_provider_) {
         const int sel = static_cast<int>(SendMessageW(t_sat_provider_, CB_GETCURSEL, 0, 0));
-        if (sel >= 0 && sel <= 15) out.satellite_provider = static_cast<map::SatelliteProvider>(sel);
+        if (sel >= 0 && sel < static_cast<int>(map::aerial_sources().size())) out.satellite_provider = map::aerial_sources()[static_cast<std::size_t>(sel)].id;
     }
     if (t_custom_preset_) {
         const int sel = static_cast<int>(SendMessageW(t_custom_preset_, CB_GETCURSEL, 0, 0));

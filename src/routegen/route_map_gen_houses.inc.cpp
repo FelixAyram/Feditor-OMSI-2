@@ -168,6 +168,7 @@ bool Gen::roofs_there(const std::vector<V2d>& q, Rgb street) const {
 // All the houses of the map, before the first tile is written: a lot must know its neighbours over a tile's edge too.
 void Gen::plan_houses() {
     load_stock();
+    index_bare();
     area_out.assign(areas.size(), 0);
     std::map<std::pair<int, int>, std::pair<double, int>> storeys; // per 60 m: the mapped houses' floors, how many
     int n_map = 0, n_far = 0, n_own = 0, n_stock = 0;
@@ -190,7 +191,7 @@ void Gen::plan_houses() {
         // on the street: the street wins (the map's outlines are a few metres off here and there)
         int on = 0;
         for (const auto& p : a.p) on += road_gap(p) < -1.2;
-        if (area < 12 || road_gap(c) < 0 || on * 3 > static_cast<int>(a.p.size())) {
+        if (area < 12 || road_gap(c) < 0 || on * 3 > static_cast<int>(a.p.size()) || !may_build(a.p)) {
             area_out[ai] = 1;
             continue;
         }
@@ -357,7 +358,7 @@ void Gen::plan_houses() {
                             TileKey ck;
                             fr.tile_of(c, ck.first, ck.second);
                             if (stock_in[ck] >= 60) continue; // (each is an object of its own)
-                            if (len(q[1] - q[0]) < b.width / k || !clear(q, ei)) continue;
+                            if (len(q[1] - q[0]) < b.width / k || !may_build(q) || !clear(q, ei)) continue;
                             double lo = 1e9, hi = -1e9;
                             for (const auto& p : q) lo = (std::min)(lo, natural(p)), hi = (std::max)(hi, natural(p));
                             if (hi - lo > 1.6 || (has_aerial(c) && !roofs_there(q, tone))) continue;
@@ -394,7 +395,7 @@ void Gen::plan_houses() {
                         continue;
                     }
                     const V2d c = (q[0] + q[2]) * 0.5;
-                    if (has_aerial(c) && !roofs_there(q, tone)) {
+                    if (!may_build(q) || (has_aerial(c) && !roofs_there(q, tone))) {
                         s += w * 0.5;
                         continue;
                     }

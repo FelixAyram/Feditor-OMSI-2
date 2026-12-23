@@ -161,7 +161,8 @@ struct TexturePreview {
     int w = 0, h = 0;
     bool failed = false;
 };
-[[nodiscard]] TexturePreview texture_preview(const std::filesystem::path& tex);
+// px: its longer side at most (each size is a texture of its own; there is room for some 128 at a time)
+[[nodiscard]] TexturePreview texture_preview(const std::filesystem::path& tex, int px = 128);
 // Test captures: draw no editor UI at all while set.
 void set_hide_all_ui(bool hide);
 // Extra "Mesh .o3d" tab next to the tool tabs, only while active() (Bake / Edit mesh tool).
@@ -172,6 +173,8 @@ void set_mesh_edit_tab(std::function<bool()> active, std::function<void()> draw)
 // Herramientas: more entries after "Crear cruce / rotonda" (drawn by the app's modules)
 void set_extra_tools_menu(std::function<void()> draw);
 void set_junction_tab(std::function<bool()> active, std::function<void(bool)> set_active, std::function<void()> draw);
+// "Editar cruce" under an object's properties: shown while can() (one of the creator's crossings is selected)
+void set_junction_edit(std::function<bool()> can, std::function<void()> edit);
 void set_bus_edit_tab(std::function<bool()> available, std::function<bool()> active,
                       std::function<void(bool)> set_active, std::function<void()> draw);
 // co-op session tab ("Sesion", shown between Tile and Objeto while Ver > Sesion cooperativa is on)

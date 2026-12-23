@@ -56,8 +56,15 @@
                     if (ids.size() > w) ids.resize(w);
                 }
             };
-            trim_group(group_sel_obj, group_sel_obj_ids, edit_objects.size());
-            trim_group(group_sel_spl, group_sel_spl_ids, edit_splines.size());
+            if (stream_phase == StreamPhase::PrepLists) {
+                // (the lists are out with the loading worker, or just back in another order: no index holds, the ids
+                // do - remap_marquee_and_group_after_stream finds them again. Trimmed here, the group was lost)
+                group_sel_obj.clear();
+                group_sel_spl.clear();
+            } else {
+                trim_group(group_sel_obj, group_sel_obj_ids, edit_objects.size());
+                trim_group(group_sel_spl, group_sel_spl_ids, edit_splines.size());
+            }
         }
         {
             // "Alinear gradientes" rays, conform commit, "Conjunto de spline" (mod_spline_sets)
@@ -427,9 +434,8 @@
                 reload_terrain_gpu_tile(done->grid_x, done->grid_y);
                 panel.set_status(done->result.message + " → " + done->out_jpg.filename().string());
                 log::info("editor aerial " + done->out_jpg.string());
-            } else if (!done->result.message.empty() && done->result.message != "world coords required") {
-                const std::wstring msg = omsi::ui::i18n::tr_litw(L"Satellite download failed:\n") +
-                                         std::wstring(done->result.message.begin(), done->result.message.end());
+            } else if (!done->result.message.empty()) {
+                const std::wstring msg = omsi::ui::i18n::tr_litw(L"Satellite download failed:\n") + omsi::utf8_to_wide(done->result.message);
                 omsi::ui::dark::message_box(glfwGetWin32Window(window), msg.c_str(), omsi::ui::i18n::tr_litw(L"Warning"), MB_OK | MB_ICONWARNING);
                 panel.set_status(omsi::ui::i18n::tr_lit("Aerial: ") + done->result.message);
             }
@@ -589,6 +595,7 @@
         const HWND glfw_hwnd = glfwGetWin32Window(window);
         const bool editor_keys_live = [&]() {
             if (bus_drive_active) return false;
+            if (omsi::ui::map_hub::route_preview_is_open()) return false; // (Ctrl+Z, Esc... are that window's)
             // pedestrian mode owns WASD / space; walk-edit (F7) keeps the rest of the editor's keys
             if (coop_walk_active && !(coop_walk_edit && !coop_walk_cursor)) return false;
             if (typing_ui && edit_mode == EditMode::None) return false;
@@ -3219,13 +3226,7 @@
             int n = 0;
             int skip = 0;
             const auto& layout = world.tile_layout();
-            const int out_px = map::aerial_resolution_label_px(geo_settings.aerial_resolution_pos);
-            std::string api_key = geo_settings.bing_api_key;
-            if (!geo_settings.google_api_key.empty()) api_key = geo_settings.google_api_key;
-            if (!geo_settings.maptiler_api_key.empty() &&
-                geo_settings.satellite_provider == map::SatelliteProvider::MapTiler)
-                api_key = geo_settings.maptiler_api_key;
-            const std::string custom_url = geo_settings.custom_aerial_url;
+            std::string why; // (of the last one that did not come)
             for (const auto& ref : cfg.global.tiles) {
                 const auto out_jpg =
                     map::tile_aerial_jpg_path(cfg.omsi_root, cfg.global.root, ref.tile_path);
@@ -3237,12 +3238,12 @@
                                                                geo_settings.ref_lat, geo_settings.ref_lon);
                 if (!bounds_opt) continue;
                 const float size_m = tile_size_at(ref.grid_x, ref.grid_y);
-                auto r = map::download_tile_aerial_satellite(geo_settings.satellite_provider, *bounds_opt, size_m,
-                                                            out_px, out_jpg, api_key, custom_url);
+                const auto r = map::download_tile_aerial(geo_settings, cfg.global.world_coordinates, ref.grid_x, ref.grid_y, *bounds_opt, size_m, out_jpg);
                 if (r.ok) ++n;
+                else why = " · " + r.message;
             }
             panel.set_status(std::string(ev.aerial_all ? omsi::ui::i18n::tr_lit("Aerial all: ") : omsi::ui::i18n::tr_lit("Aerial missing: ")) + std::to_string(n) +
-                             omsi::ui::i18n::tr_lit(" ok, skipped ") + std::to_string(skip));
+                             omsi::ui::i18n::tr_lit(" ok, skipped ") + std::to_string(skip) + why);
         }
         if (ev.chrono_plus || ev.chrono_minus || ev.chrono_remove) {
             const int csel = ev.chrono_sel >= 0 ? ev.chrono_sel : panel.chrono_sel();
@@ -3450,17 +3451,11 @@
                         auto out_jpg = map::tile_aerial_jpg_path(cfg.omsi_root, cfg.global.root, map_path);
                         const int out_px = map::effective_aerial_download_px(
                             geo_settings.satellite_provider, geo_settings.aerial_resolution_pos,
-                            geo_settings.editor_link_aerial);
+                            geo_settings.editor_link_aerial, (bounds.south + bounds.north) * 0.5, cfg.global.world_coordinates ? 0. : active.size_meters);
                         const auto provider = geo_settings.satellite_provider;
-                        map::remove_tile_aerial_files(cfg.omsi_root, cfg.global.root, map_path);
                         const auto bmp_path = cfg.global.root / "texture" /
                                               ("aerial_" + std::to_string(active.grid_x) + "_" +
                                                std::to_string(active.grid_y) + ".bmp");
-                        if (std::filesystem::exists(bmp_path)) {
-                            std::error_code ec;
-                            std::filesystem::remove(bmp_path, ec);
-                        }
-                        invalidate_aerial_thumb(active.grid_x, active.grid_y);
                         const int label_px =
                             map::aerial_resolution_label_px(geo_settings.aerial_resolution_pos);
                         if (out_px < label_px) {
@@ -3470,13 +3465,6 @@
                                 std::to_string(label_px) + "px)");
                         }
                         const auto world_coords = cfg.global.world_coordinates;
-                        const auto link_aerial = geo_settings.editor_link_aerial;
-                        const auto bing_key = geo_settings.bing_api_key;
-                        const auto google_key = geo_settings.google_api_key;
-                        const auto maptiler_key = geo_settings.maptiler_api_key;
-                        const auto custom_url = geo_settings.custom_aerial_url;
-                        const auto res_pos = geo_settings.aerial_resolution_pos;
-                        const auto map_root = cfg.global.root;
                         const auto gx = active.grid_x;
                         const auto gy = active.grid_y;
 
@@ -3485,56 +3473,23 @@
                         job->grid_y = gy;
                         job->out_jpg = out_jpg;
                         EditorAerialJob* raw = job.get();
-                        raw->thread = std::thread([raw, bounds, size_m, out_jpg, out_px, provider, world_coords,
-                                                   link_aerial, bing_key, google_key, maptiler_key, custom_url,
-                                                   res_pos, map_root, gx, gy]() {
+                        raw->thread = std::thread([raw, bounds, size_m, out_jpg, world_coords, gx, gy, geo = geo_settings, bmp_path, map_path, omsi_root = cfg.omsi_root, map_root = cfg.global.root]() {
                             try {
-                                const bool is_omsi_link =
-                                    provider == map::SatelliteProvider::OmsiLinkAerial ||
-                                    provider == map::SatelliteProvider::GcmodsBing ||
-                                    provider == map::SatelliteProvider::GcmodsGoogle;
-                                if (is_omsi_link) {
-                                    if (!world_coords) {
-                                        raw->result.message = "world coords required";
-                                    } else {
-                                        std::string link = link_aerial;
-                                        std::string key = bing_key;
-                                        if (provider == map::SatelliteProvider::GcmodsBing) {
-                                            link = map::gcmods_bing_satellite_link();
-                                            key = bing_key;
-                                        } else if (provider == map::SatelliteProvider::GcmodsGoogle) {
-                                            link = map::gcmods_google_satellite_link();
-                                            key = google_key;
-                                        } else if (link.find("service=google") != std::string::npos) {
-                                            key = google_key.empty() ? bing_key : google_key;
-                                        }
-                                        if (link.empty()) link = map::gcmods_bing_satellite_link();
-                                        raw->result =
-                                            map::download_tile_aerial_omsi(link, gx, gy, res_pos, out_jpg, key);
-                                    }
-                                } else if (provider == map::SatelliteProvider::GoogleStaticMaps) {
-                                    if (google_key.empty())
-                                        raw->result.message = omsi::ui::i18n::tr_lit("Google Static: ingresa API key");
-                                    else
-                                        raw->result =
-                                            map::download_tile_aerial_google_static(google_key, bounds, out_px, out_jpg);
-                                } else if (provider == map::SatelliteProvider::GoogleMapTiles) {
-                                    if (google_key.empty()) {
-                                        raw->result.message = omsi::ui::i18n::tr_lit("Google: ingresa API key");
-                                    } else {
-                                        const auto out_bmp =
-                                            map_root / "texture" /
-                                            ("aerial_" + std::to_string(gx) + "_" + std::to_string(gy) + ".bmp");
-                                        raw->result =
-                                            map::download_tile_aerial_bmp(google_key, bounds, size_m, out_bmp);
-                                        if (raw->result.ok) raw->result.output_path = out_jpg;
-                                    }
+                                // (beside the old photo, which goes only when the new one is there)
+                                auto fresh = out_jpg;
+                                fresh.replace_extension(".new.jpg");
+                                raw->result = map::download_tile_aerial(geo, world_coords, gx, gy, bounds, size_m, fresh);
+                                std::error_code ec;
+                                const auto note = [](std::filesystem::path p) { return p += ".meta.txt"; };
+                                if (raw->result.ok) {
+                                    map::remove_tile_aerial_files(omsi_root, map_root, map_path);
+                                    std::filesystem::remove(bmp_path, ec);
+                                    std::filesystem::rename(fresh, out_jpg, ec);
+                                    if (ec) raw->result.ok = false, raw->result.message = ec.message();
+                                    if (std::filesystem::exists(note(fresh), ec)) std::filesystem::rename(note(fresh), note(out_jpg), ec);
                                 } else {
-                                    std::string key;
-                                    if (provider == map::SatelliteProvider::MapTiler) key = maptiler_key;
-                                    else if (provider == map::SatelliteProvider::BingAerial) key = bing_key;
-                                    raw->result = map::download_tile_aerial_satellite(
-                                        provider, bounds, size_m, out_px, out_jpg, key, custom_url);
+                                    std::filesystem::remove(fresh, ec);
+                                    std::filesystem::remove(note(fresh), ec);
                                 }
                             } catch (const std::exception& ex) {
                                 raw->result.message = std::string("excepcion: ") + ex.what();

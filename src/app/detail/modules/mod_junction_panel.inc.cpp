@@ -9,6 +9,8 @@
         const auto picked = junc_picked_ids();
         const bool enough = picked.size() >= 2;
         junc.main_hov_arm = -1;
+        junc.hov_street = 0;
+        junc.streets_open = !junc.have;
         junc.turns_open = false;
         junc.hl_arm = junc.hl_li = -1;
         junc.hl_bit = 0;
@@ -112,29 +114,63 @@
             }
             return c;
         };
-        // the roads picked, one per line; and the ways of adding one without Ctrl+click
-        auto roads_picker = [&]() {
-            if (!picked.empty() && ImGui::BeginChild("##junc_roads", ImVec2(0.f, 0.f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY)) {
+        // the crossing's streets, one per line with its x (under the mouse: outlined on the map), and "+" for one more
+        auto streets_list = [&](const std::vector<std::int32_t> ids) {
+            std::int32_t out = 0;
+            if (!ids.empty()) ImGui::SetNextWindowSizeConstraints(ImVec2(0.f, 0.f), ImVec2(FLT_MAX, ImGui::GetFrameHeightWithSpacing() * 8.f));
+            if (!ids.empty() && ImGui::BeginChild("##junc_roads", ImVec2(0.f, 0.f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY)) {
                 int n = 0;
-                for (const auto id : picked) {
+                const bool over = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+                for (const auto id : ids) {
                     const map::SplineInst* s = nullptr;
                     for (const auto& q : edit_splines)
-                        if (q.id == id) s = &q;
-                    if (!s) continue;
+                        if (q.id == id) {
+                            s = &q;
+                            break;
+                        }
+                    ++n;
                     ImGui::PushID(id);
-                    const auto added = std::find(junc.added_ids.begin(), junc.added_ids.end(), id);
-                    ImGui::TextColored(th::rgb(th::accent), "%d", ++n);
-                    ImGui::SameLine(28.f);
-                    ImGui::TextUnformatted(s->sli_path.stem().string().c_str());
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nid %d", s->sli_path.string().c_str(), id);
-                    if (added != junc.added_ids.end()) {
-                        ImGui::SameLine(ImGui::GetWindowWidth() - 34.f);
-                        if (ImGui::SmallButton("x")) junc.added_ids.erase(added);
+                    int no = n; // (once there is a crossing: as the map and the other lists count its roads)
+                    if (junc.have) {
+                        no = 0;
+                        for (std::size_t k = 0; k < junc.last.arms.size(); ++k) {
+                            const auto& a = junc.last.arms[k];
+                            if (a.spline_id == id || std::find(a.member_ids.begin(), a.member_ids.end(), id) != a.member_ids.end()) no = static_cast<int>(k) + 1;
+                        }
                     }
+                    const ImVec2 at = ImGui::GetCursorScreenPos();
+                    const float wide = ImGui::GetContentRegionAvail().x, bx = ImGui::GetCursorPosX() + wide - ImGui::GetFrameHeight();
+                    if (over && ImGui::IsMouseHoveringRect(at, ImVec2(at.x + wide, at.y + ImGui::GetTextLineHeightWithSpacing()))) {
+                        junc.hov_street = id;
+                        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x - 3.f, at.y - 1.f), ImVec2(at.x + wide + 3.f, at.y + ImGui::GetTextLineHeight() + 2.f),
+                                                                  ImGui::GetColorU32(th::rgb(th::surface_hi)), 4.f);
+                    }
+                    if (no > 0) ImGui::TextColored(th::rgb(th::accent), "%d", no);
+                    else ImGui::TextDisabled("-");
+                    ImGui::SameLine(32.f);
+                    ImGui::PushClipRect(at, ImVec2(at.x + wide - ImGui::GetFrameHeight() - 6.f, at.y + ImGui::GetTextLineHeightWithSpacing()), true);
+                    if (s) ImGui::TextUnformatted(omsi::path_utf8(s->sli_path.stem()).c_str());
+                    else ImGui::TextDisabled("%s", i18n::tr_lit("(ya no está en el mapa)"));
+                    ImGui::PopClipRect();
+                    if (s && ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nid %d", omsi::path_utf8(s->sli_path).c_str(), id);
+                    ImGui::SameLine(bx);
+                    ImGui::BeginDisabled(junc.have && ids.size() <= 2);
+                    if (ImGui::SmallButton("x")) out = id;
+                    ImGui::EndDisabled();
+                    tip(junc.have && ids.size() <= 2 ? i18n::tr_lit("Un cruce necesita al menos 2 calles.") : i18n::tr_lit("Sacar esta calle del cruce"));
                     ImGui::PopID();
                 }
             }
-            if (!picked.empty()) ImGui::EndChild();
+            if (!ids.empty()) ImGui::EndChild();
+            const bool on = junc.tex_pick_kind == 3;
+            if (ImGui::Button(on ? i18n::tr_lit("Hacé clic en una calle del mapa...") : i18n::tr_lit("+ Agregar una calle"), ImVec2(-FLT_MIN, 0.f)))
+                junc_street_pick(!on);
+            tip(i18n::tr_lit("Después hacé clic en una calle del mapa y se suma al cruce. Esc cancela."));
+            if (out != 0) junc_street_out(out);
+        };
+        // the roads picked; and the ways of adding one without Ctrl+click
+        auto roads_picker = [&]() {
+            streets_list(picked);
             if (picked.size() < 2) {
                 ImGui::PushStyleColor(ImGuiCol_Text, th::rgb(th::warning));
                 ImGui::TextWrapped("%s", picked.empty() ? i18n::tr_lit("Todavía no elegiste ninguna calle.")
@@ -176,53 +212,11 @@
                     }
                 }
                 int added = 0, through = 0;
-                std::vector<const map::SplineInst*> found;
-                for (const auto& s : edit_splines) {
-                    if (s.length < 0.5f) continue;
-                    const auto e0 = spline::evaluate_spline(s, 0.f), e1 = spline::evaluate_spline(s, s.length);
-                    const float d0 = std::hypot(e0.x - cx, e0.y - cy), d1 = std::hypot(e1.x - cx, e1.y - cy);
-                    const float dn = (std::min)(d0, d1), df = (std::max)(d0, d1);
-                    if (dn > 35.f && std::hypot(0.5f * (e0.x + e1.x) - cx, 0.5f * (e0.y + e1.y) - cy) > s.length) continue;
-                    const auto def = spline::load_sli_shared(s.sli_path);
-                    if (!def) continue;
-                    const bool cars = std::any_of(def->paths.begin(), def->paths.end(), [](const spline::SliPath& pa) { return pa.typ == 0; });
-                    const bool drawn = !def->profiles.empty() && !def->only_editor;
-                    if (!cars && !drawn) continue;
-                    if (dn > 35.f) {
-                        // (passing by: its nearest point in the junction)
-                        float best = 1e9f;
-                        for (float a = 0.f; a <= s.length; a += 1.f) {
-                            const auto q = spline::evaluate_spline(s, a);
-                            best = (std::min)(best, std::hypot(q.x - cx, q.y - cy));
-                        }
-                        if (best < 12.f && cars) ++through;
-                        continue;
-                    }
-                    if (df < dn + 8.f) continue; // (a piece inside the junction: one of its turns)
-                    if (dn < 5.f && !drawn) continue;  // (a lane spline starting in the middle: one of its own lanes)
-                    found.push_back(&s);
-                }
-                // (a road made of short splines end to end: only the piece at the junction)
-                auto near_far = [&](const map::SplineInst& s, bool far_end) {
-                    const auto e0 = spline::evaluate_spline(s, 0.f), e1 = spline::evaluate_spline(s, s.length);
-                    const bool st = std::hypot(e0.x - cx, e0.y - cy) <= std::hypot(e1.x - cx, e1.y - cy);
-                    const auto& e = (st != far_end) ? e0 : e1;
-                    return std::array<float, 2>{e.x, e.y};
-                };
-                for (const auto* s : found) {
-                    const auto n0 = near_far(*s, false);
-                    bool outer = false;
-                    for (const auto* q : found)
-                        if (q != s) {
-                            const auto f1 = near_far(*q, true);
-                            outer |= std::hypot(n0[0] - f1[0], n0[1] - f1[1]) < 1.f;
-                        }
-                    if (outer) continue;
-                    if (std::find(junc.added_ids.begin(), junc.added_ids.end(), s->id) == junc.added_ids.end()) {
-                        junc.added_ids.push_back(s->id);
+                for (const auto id : junc_streets_round(cx, cy, through))
+                    if (std::find(junc.added_ids.begin(), junc.added_ids.end(), id) == junc.added_ids.end()) {
+                        junc.added_ids.push_back(id);
                         ++added;
                     }
-                }
                 char buf[256];
                 std::snprintf(buf, sizeof buf, i18n::tr_lit("Se tomaron %d calles alrededor del objeto."), added);
                 junc.msg = buf;
@@ -313,8 +307,27 @@
                 if (ImGui::Button(i18n::tr_lit("Otra versión"), ImVec2(w, 0.f))) junc_generate(true);
                 tip(i18n::tr_lit("Otro intento con las opciones de ahora (cambia el radio de las esquinas / la rotonda)."));
             }
+            // ---- its streets: any of them out, others in, and it is made again at once ----
+            {
+                char head[96];
+                std::snprintf(head, sizeof head, "%s (%d)###%s", i18n::tr_lit("Calles del cruce"), static_cast<int>(junc.spline_ids.size()),
+                              junc.edit_obj != 0 ? "jstreets_edit" : "jstreets");
+                junc.streets_open = ImGui::CollapsingHeader(head, junc.edit_obj != 0 ? ImGuiTreeNodeFlags_DefaultOpen : 0);
+                if (junc.streets_open) {
+                    streets_list(junc.spline_ids);
+                    const bool can_add = selected_spline >= 0 && static_cast<std::size_t>(selected_spline) < edit_splines.size() &&
+                                         std::find(junc.spline_ids.begin(), junc.spline_ids.end(), edit_splines[static_cast<std::size_t>(selected_spline)].id) ==
+                                             junc.spline_ids.end();
+                    if (can_add && ImGui::Button(i18n::tr_lit("+ Fijar la calle seleccionada"), ImVec2(-FLT_MIN, 0.f)))
+                        junc_street_in(edit_splines[static_cast<std::size_t>(selected_spline)].id);
+                    if (ImGui::Checkbox(i18n::tr_lit("Sumar también los carriles invisibles"), &junc.auto_lanes)) junc_generate(false, true);
+                    tip(i18n::tr_lit("Una calle hecha de varias splines (una por carril, invisibles u onlyeditor, o una calle "
+                                     "dibujada sin paths con los carriles encima) se toma como una sola calle del cruce. "
+                                     "Alcanza con elegir una de ellas."));
+                }
+            }
             // ---- the options, in tabs; the bottom is for saving ----
-            const float foot = ImGui::GetFrameHeightWithSpacing() * 2.f + 40.f + ImGui::GetTextLineHeightWithSpacing() * 2.f;
+            const float foot = ImGui::GetFrameHeightWithSpacing() * (junc.edit_obj != 0 ? 3.f : 2.f) + 40.f + ImGui::GetTextLineHeightWithSpacing() * 2.f;
             const float body = (std::max)(160.f, ImGui::GetContentRegionAvail().y - foot);
             if (ImGui::BeginChild("##junc_body", ImVec2(0.f, body), ImGuiChildFlags_None)) {
                 if (ImGui::BeginTabBar("##junc_tabs", ImGuiTabBarFlags_FittingPolicyShrink)) {
@@ -687,12 +700,6 @@
                 ImGui::TreePop();
                 if (arm_changed) junc_generate(false, true);
             }
-                        if (ImGui::CollapsingHeader(i18n::tr_lit("Cambiar las calles del cruce"))) {
-                            roads_picker();
-                            ImGui::BeginDisabled(!enough);
-                            if (primary(i18n::tr_lit("Rehacer con estas calles"), ImVec2(-FLT_MIN, 0.f))) junc_generate(false);
-                            ImGui::EndDisabled();
-                        }
                     });
                     tab(i18n::tr_lit("Carriles"), "jlanes", [&]() {
                         bool any_moves = false;
@@ -819,17 +826,14 @@
             }
             tip(i18n::tr_lit("Lee el radio de cada esquina en la foto aérea del tile, o en la foto de cerca de este cruce si la bajás acá."));
             if (junc.have) {
-                const auto called = [](map::SatelliteProvider s) {
-                    return s == map::SatelliteProvider::GoogleMtSatellite ? i18n::tr_lit("Google Maps / Google Earth (no oficial)") : "Esri World Imagery";
-                };
                 ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::BeginCombo("##jphoto", called(junc.photo_from))) {
-                    for (const auto s : {map::SatelliteProvider::EsriWorldImagery, map::SatelliteProvider::GoogleMtSatellite})
-                        if (ImGui::Selectable(called(s), s == junc.photo_from)) junc.photo_from = s;
+                if (ImGui::BeginCombo("##jphoto", map::satellite_provider_label(junc.photo_from))) {
+                    for (const auto& s : map::aerial_sources())
+                        if (s.whole_maps && ImGui::Selectable(map::satellite_provider_label(s.id), s.id == junc.photo_from)) junc.photo_from = s.id;
                     ImGui::EndCombo();
                 }
-                if (junc.photo_from == map::SatelliteProvider::GoogleMtSatellite)
-                    tip(i18n::tr_lit("Acceso no oficial: los términos de Google no lo permiten. Usalo bajo tu responsabilidad."));
+                if (const auto* s = map::aerial_source(junc.photo_from); s && s->unofficial)
+                    tip(i18n::tr_lit("Acceso no oficial: los términos de su dueño no lo permiten. Usalo bajo tu responsabilidad."));
                 const bool busy = junc.photo && junc.photo->st == 0;
                 ImGui::BeginDisabled(busy);
                 if (ImGui::Button(busy ? i18n::tr_lit("Bajando la foto...") : i18n::tr_lit("Bajar foto de cerca y ajustar"), ImVec2(-FLT_MIN, 0.f)))
@@ -1027,9 +1031,20 @@
             if (!r.tight.empty()) note(i18n::tr_lit("El cruce necesita más lugar: alejá esas calles del centro o achicá el radio de la esquina."));
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.62f);
             ImGui::InputText(i18n::tr_lit("Nombre"), junc.name, IM_ARRAYSIZE(junc.name));
-            if (primary(i18n::tr_lit("Guardar en el mapa..."), ImVec2(-FLT_MIN, 36.f))) junc_save();
+            const bool editing = junc.edit_obj != 0;
+            if (editing) {
+                if (primary(i18n::tr_lit("Guardar cambios"), ImVec2(-FLT_MIN, 36.f))) junc_save_edit();
+                tip(i18n::tr_lit("El cruce del mapa se reemplaza por este, en el mismo lugar (Ctrl+Z lo deshace). Se escribe un .sco nuevo al lado del "
+                                 "suyo: otros cruces iguales no cambian."));
+                if (ImGui::Button(i18n::tr_lit("Guardar en el mapa..."), ImVec2(-FLT_MIN, 0.f))) junc_save();
+            } else if (primary(i18n::tr_lit("Guardar en el mapa..."), ImVec2(-FLT_MIN, 36.f))) {
+                junc_save();
+            }
             tip(i18n::tr_lit("Elegís la carpeta del .sco y el cruce queda puesto en el mapa."));
-            if (ImGui::SmallButton(i18n::tr_lit("Descartar y empezar de nuevo"))) {
+            if (editing) {
+                if (ImGui::SmallButton(i18n::tr_lit("Descartar cambios"))) junc_set_active(false);
+                tip(i18n::tr_lit("Cierra el creador y deja el cruce como estaba."));
+            } else if (ImGui::SmallButton(i18n::tr_lit("Descartar y empezar de nuevo"))) {
                 junc_set_active(false);
                 junc_set_active(true);
                 junc.added_ids.clear();
@@ -1055,7 +1070,7 @@
                 if (junc.tex_pick_kind == 1 && h < edit_objects.size()) {
                     for (const auto& sp : scene_places)
                         if (sp.alive && sp.object_id == edit_objects[h].id) renderer.set_chunk_highlight(sp.chunk, 0.55f, 1.f, 0.9f, 0.15f);
-                } else if (junc.tex_pick_kind == 2 && h < edit_splines.size()) {
+                } else if (junc.tex_pick_kind >= 2 && h < edit_splines.size()) {
                     if (const auto* gs = find_spline_gpu(edit_splines[h].id))
                         for (const auto c : gs->chunks) renderer.set_chunk_highlight(c, 0.55f, 1.f, 0.9f, 0.15f);
                 }
@@ -1070,6 +1085,7 @@
         } else if (!junc.have) {
             junc.live_dirty = false;
         }
+        junc_draw_streets(junc.have ? junc.spline_ids : picked);
         junc_draw_view();
         junc_draw_lanes_window();
         junc_draw_pick_window();

@@ -43,6 +43,19 @@
     // (the same fingerprint two checks running): the traffic drives the road as it is now.
     std::unordered_map<std::int64_t, std::uint64_t> ai_traffic_sent_fp, ai_traffic_seen_fp;
     double ai_traffic_live_t = 0.0;
+    std::unordered_set<std::int64_t> ai_traffic_away;          // sent, their tile streamed out: their lanes stay
+    std::unordered_map<std::int64_t, double> ai_traffic_hold;  // changed under a timetable bus: since when it waits
+    bool ai_stream_seen = false;                               // the map streamed since the last look at the owners
+    // cars that wait for each other at a crossing (ai_jam_check): how long each one has given way, where one was
+    // taken off last
+    std::unordered_map<std::uint64_t, double> ai_jam_since; // (seconds given way)
+    struct AiJamSpot {
+        float x = 0.f, y = 0.f;
+        double t = 0.0;
+    };
+    std::vector<AiJamSpot> ai_jam_spots;
+    double ai_jam_clock = 0.0, ai_jam_check_t = 0.0; // (seconds of traffic, not of the wall)
+    int ai_jams_broken = 0;
     std::unordered_set<std::int32_t> ai_traffic_light_objs;
     struct AiServiceBus {
         std::uint64_t id = 0;
@@ -344,6 +357,10 @@
         ai_traffic_owners_sent.clear();
         ai_traffic_sent_fp.clear();
         ai_traffic_seen_fp.clear();
+        ai_traffic_away.clear();
+        ai_traffic_hold.clear();
+        ai_jam_since.clear();
+        ai_jam_spots.clear();
         ai_traffic_fed_cells.clear();
         ai_traffic_light_objs.clear();
         ai_service_buses.clear();
@@ -571,12 +588,55 @@
     // the owners edited / deleted since their lanes went over: lanes out, the new ones in (see ai_traffic_sent_fp)
     auto ai_traffic_live_refresh = [&]() {
         if (!ai_traffic || ai_traffic_sent_fp.empty()) return;
+        // (while the streaming works its lists out on a thread they are empty here: every road read as deleted, its
+        //  lanes were replaced and the buses on them went)
+        if (stream_lists_job) return;
+        const bool streamed = ai_stream_seen || stream_busy();
+        ai_stream_seen = stream_busy();
         ensure_edit_obj_index();
         std::unordered_map<std::int32_t, const map::SplineInst*> spl_by_id;
         spl_by_id.reserve(edit_splines.size());
         for (const auto& sp : edit_splines) spl_by_id.emplace(sp.id, &sp);
         std::vector<std::int64_t> redo;
         std::vector<std::pair<float, float>> where;
+        const double t_now = glfwGetTime();
+        int n_gone = 0, n_held = 0;
+        // the timetable buses that may not lose their road now: just put down, or the map still loading
+        std::vector<std::array<float, 2>> keep_at;
+        bool keep_read = false;
+        const std::int32_t sel_spl = selected_spline >= 0 && static_cast<std::size_t>(selected_spline) < edit_splines.size()
+                                         ? edit_splines[static_cast<std::size_t>(selected_spline)].id : -1;
+        const std::int32_t sel_obj = selected_object >= 0 && static_cast<std::size_t>(selected_object) < edit_objects.size()
+                                         ? edit_objects[static_cast<std::size_t>(selected_object)].id : -1;
+        const auto under_bus = [&](std::int64_t ok, std::int32_t oid, float x, float y) {
+            if (!keep_read) {
+                keep_read = true;
+                const int nc = ai_service_buses.empty() ? 0 : oo_traffic_car_count(ai_traffic);
+                for (int i = 0; i < nc; ++i) {
+                    std::uint64_t cid = 0;
+                    int mc = 0;
+                    float m[16]{};
+                    if (!oo_traffic_car(ai_traffic, i, &cid, &mc)) continue;
+                    for (const auto& b : ai_service_buses)
+                        if (b.id == cid && (stream_busy() || t_now - b.born < 20.0) && oo_traffic_car_body(ai_traffic, i, m))
+                            keep_at.push_back({m[12], m[13]});
+                }
+            }
+            const map::SplineInst* s = nullptr;
+            if (!(ok & 1))
+                if (const auto it = spl_by_id.find(oid); it != spl_by_id.end()) s = it->second;
+            for (const auto& b : keep_at) {
+                if (!s) {
+                    if (std::hypot(x - b[0], y - b[1]) < 90.f) return true;
+                    continue;
+                }
+                for (int q = 0; q <= 4; ++q) {
+                    const auto c = spline::evaluate_spline(*s, s->length * 0.25f * static_cast<float>(q));
+                    if (std::hypot(c.x - b[0], c.y - b[1]) < 70.f) return true;
+                }
+            }
+            return false;
+        };
         for (const auto& [ok, sent] : ai_traffic_sent_fp) {
             const std::int32_t oid = static_cast<std::int32_t>(ok >> 1);
             std::uint64_t now_fp = 0;
@@ -596,7 +656,18 @@
                 x = it->second->position.x;
                 y = it->second->position.y;
             }
-            if (exists && now_fp == sent) continue;
+            if (exists) ai_traffic_away.erase(ok);
+            if (exists && now_fp == sent) {
+                ai_traffic_hold.erase(ok);
+                ai_traffic_seen_fp.erase(ok);
+                continue;
+            }
+            // (its tile streamed out, not deleted: the lanes are right as they are, and there when it comes back)
+            if (!exists && !((ok & 1) ? editor_deleted_object_ids.count(oid) : editor_deleted_spline_ids.count(oid)) &&
+                (streamed || ai_traffic_away.count(ok))) {
+                ai_traffic_away.insert(ok);
+                continue;
+            }
             if (exists) {
                 // still being dragged: wait until it stays put for one check
                 auto [sit, fresh] = ai_traffic_seen_fp.try_emplace(ok, now_fp);
@@ -604,9 +675,26 @@
                     sit->second = now_fp;
                     continue;
                 }
+                // (the loading map set a value of it: not under a bus that was just put there. What the user edits goes on)
+                if (oid != ((ok & 1) ? sel_obj : sel_spl) && under_bus(ok, oid, x, y)) {
+                    const double since = ai_traffic_hold.try_emplace(ok, t_now).first->second;
+                    if (t_now - since < 30.0) {
+                        ++n_held;
+                        continue;
+                    }
+                }
                 where.emplace_back(x, y);
+            } else {
+                ++n_gone;
             }
             redo.push_back(ok);
+        }
+        if (n_held > 0) {
+            static double s_held_log_t = -100.0;
+            if (t_now - s_held_log_t > 10.0) {
+                s_held_log_t = t_now;
+                log::info("ai traffic: " + std::to_string(n_held) + " changed roads / crossings wait for a timetable bus on them");
+            }
         }
         if (redo.empty()) return;
         int retired = 0;
@@ -618,6 +706,8 @@
             ai_path_cache.erase(ok);
             ai_traffic_sent_fp.erase(ok);
             ai_traffic_seen_fp.erase(ok);
+            ai_traffic_hold.erase(ok);
+            ai_traffic_away.erase(ok);
         }
         // their lanes again (and those of anything new around), right away where they are
         std::unordered_set<std::int64_t> cells;
@@ -631,7 +721,8 @@
         ai_traffic_fed_cells.clear(); // (the ring feeds the rest again)
         ai_net.cx = 1e9f;             // (the bus autopilot's network too)
         log::info("ai traffic: live update, " + std::to_string(redo.size()) + " edited roads / crossings, " +
-                  std::to_string(retired) + " lanes replaced");
+                  std::to_string(retired) + " lanes replaced (" + std::to_string(n_gone) + " deleted, first " +
+                  std::to_string(redo.front() >> 1) + ((redo.front() & 1) ? " .sco)" : " .sli)"));
     };
     // Timetable buses: the map's trips (TTData) served by its AI buses, as Omsi.exe runs the timetable. A trip
     // whose track starts near the view gets a bus now and then (OMSI_AI_SERVICE=<n>, default 4 at once); it drives
@@ -678,7 +769,15 @@
     std::size_t ai_pick_di = 0;
     bool ai_pick_start = false, ai_pick_shown = false;
     int ai_pick_again = 0;
-    double ai_pick_t0 = 0.0, ai_pick_placed_t = 0.0, ai_pick_check_t = 0.0;
+    double ai_pick_t0 = 0.0, ai_pick_placed_t = 0.0;
+    double ai_pick_base = 0.0;                 // the clock (minutes) its stop times count from, when put at its start
+    float ai_pick_x = 0.f, ai_pick_y = 0.f;    // where it was last
+    // the picked bus went with its road: back to where it was, the camera left alone (else: as picked in the list)
+    struct AiPickResume {
+        bool on = false, followed = false;
+        float x = 0.f, y = 0.f;
+        double base = 0.0, t = 0.0;
+    } ai_resume;
     // where the camera is to go (editor space): handled in the run loop by teleport_camera_to_entrypoint, which the
     // streaming follows (setting the camera target alone did not bring the bus's tiles in)
     std::optional<std::array<float, 2>> ai_goto_request;
@@ -789,7 +888,7 @@
     };
     // The camera to where the picked bus goes (the streaming follows it).
     auto ai_pending_go = [&](float x, float y, double now) {
-        if (now - ai_pending_goto_t < 0.3) return false;
+        if (ai_resume.on || now - ai_pending_goto_t < 0.3) return false;
         ai_pending_goto_t = now;
         stream_near_first = true;
         ai_goto_request = std::array<float, 2>{x, y};
@@ -829,11 +928,14 @@
         auto& tm = omsi::tt::global_tt_man();
         const auto& d = ai_departures[di];
         const auto& tr = tm.data.trips[d.trip];
-        const double base_min = at_start ? clock_min : d.dep_min; // its stop times count from here
+        const bool resume = pick && ai_resume.on; // (to where it was a moment ago)
+        const double base_min = !at_start ? d.dep_min : resume ? ai_resume.base : clock_min; // its stop times count from here
         const float near_m = 420.f;
         std::size_t k = 0; // the station it left last
         if (!at_start)
             while (k + 1 < d.times.size() && d.times[k + 1] <= rel) ++k;
+        else if (resume)
+            for (const double el = std::fmod(clock_min - base_min + 1440.0, 1440.0); k + 1 < d.times.size() && d.times[k + 1] <= el;) ++k;
         // the stations still ahead, at their times (seconds of the day)
         std::vector<double> stops;
         std::vector<std::array<float, 2>> stop_at;
@@ -861,7 +963,7 @@
         };
         auto far_off = [&](float x, float y) {
             const float dist = pick ? std::hypot(x - camera.target_x, y - camera.target_y) : std::hypot(x - ex, y - ey);
-            if (dist <= near_m) return false;
+            if (dist <= near_m || resume) return false;
             if (pick) (void)ai_pending_go(x, y, now); // (loaded: to where it is)
             return true;
         };
@@ -882,7 +984,8 @@
             ++cnt.loaded;
             const double span = (std::max)(0.01f, d.times[k + 1] - d.times[k]);
             const float f = static_cast<float>(at_start ? 0.0 : std::clamp((rel - d.times[k]) / span, 0.0, 1.0));
-            const std::array<float, 2> here = ha && hb ? std::array<float, 2>{pa[0] + (pb[0] - pa[0]) * f, pa[1] + (pb[1] - pa[1]) * f}
+            const std::array<float, 2> here = resume   ? std::array<float, 2>{ai_resume.x, ai_resume.y}
+                                              : ha && hb ? std::array<float, 2>{pa[0] + (pb[0] - pa[0]) * f, pa[1] + (pb[1] - pa[1]) * f}
                                               : ha     ? std::array<float, 2>{pa[0], pa[1]}
                                                        : std::array<float, 2>{pb[0], pb[1]};
             if (far_off(here[0], here[1])) return 0;
@@ -896,7 +999,7 @@
                 std::vector<std::array<float, 2>> along;
                 along.push_back(here);
                 for (const auto& s : stop_at)
-                    if (along.size() < 6 && std::hypot(s[0] - along.back()[0], s[1] - along.back()[1]) > 250.f) along.push_back(s);
+                    if (along.size() < (resume ? 2u : 6u) && std::hypot(s[0] - along.back()[0], s[1] - along.back()[1]) > 250.f) along.push_back(s);
                 if (!ai_pending_feed(along)) return 0;
             }
             std::uint64_t id = oo_traffic_service_bus_stations(ai_traffic, "", here[0], here[1], stops.data(), stops.size() / 4,
@@ -938,6 +1041,27 @@
             return std::nullopt;
         };
         std::vector<std::array<float, 3>> pts;
+        if (resume) { // the entry that begins nearest to where it was
+            float best = 200.f;
+            std::size_t bq = entries.size();
+            std::vector<std::array<float, 3>> q_pts;
+            for (std::size_t q = 0; q < entries.size(); ++q) {
+                const auto at = owner_at(entries[q].id);
+                if (!at || std::hypot((*at)[0] - ai_resume.x, (*at)[1] - ai_resume.y) > 400.f) continue;
+                q_pts.clear();
+                if (!track_entry_points(entries[q], nullptr, q_pts) || q_pts.empty()) continue;
+                // (a road driven twice: the pass nearest to where the clock has it)
+                const float far_by = q > ke ? static_cast<float>(q - ke) : static_cast<float>(ke - q);
+                const float dist = std::hypot(q_pts.front()[0] - ai_resume.x, q_pts.front()[1] - ai_resume.y) + 0.2f * far_by;
+                if (dist < best) best = dist, bq = q;
+            }
+            if (bq < entries.size()) {
+                ke = (std::min)(entries.size() - 1, bq + static_cast<std::size_t>(ai_pending_skip));
+                k = 0; // the stops it has passed by then
+                while (k + 1 < d.station_entry.size() && k + 1 < tr.stations.size() && d.station_entry[k + 1] >= 0 &&
+                       d.station_entry[k + 1] <= static_cast<int>(ke)) ++k;
+            }
+        }
         if ((pick && !owner_at(entries[ke].id)) || !track_entry_points(entries[ke], nullptr, pts) || pts.empty()) {
             if (!pick) return 0; // (not loaded: not here)
             // the picked bus: the nearest entry of its stretch between the two stations that is loaded; none: the camera
@@ -970,7 +1094,7 @@
             // (its route ends where the lanes the traffic knows end: those of what is loaded of it first)
             std::vector<std::array<float, 2>> along;
             along.push_back({pts[0][0], pts[0][1]});
-            for (std::size_t q = ke + 1; q < entries.size() && along.size() < 6; ++q) {
+            for (std::size_t q = ke + 1; q < entries.size() && along.size() < (resume ? 2u : 6u); ++q) {
                 const auto at = owner_at(entries[q].id);
                 if (!at) break;
                 if (std::hypot((*at)[0] - along.back()[0], (*at)[1] - along.back()[1]) > 380.f) along.push_back(*at);
@@ -1134,6 +1258,7 @@
         ai_follow_sticky = false;
         ai_follow_env_off = true;
         ai_pending_follow = static_cast<std::size_t>(-1);
+        ai_resume = {};
         panel.imgui_state().follow_ai_bus = false;
         ai_follow_release_cam();
         ai_follow_cam = 0;
@@ -1189,6 +1314,7 @@
         };
         int fi = ai_follow_id ? find_i(ai_follow_id) : -1;
         if (fi < 0) {
+            if (ai_follow_sticky && ai_resume.on && ai_resume.followed) return; // (back in a moment, where it was)
             if (ai_follow_sticky) {
                 log::info("ai traffic: followed vehicle " + std::to_string(ai_follow_id) + " gone");
                 ai_follow_id = 0;
@@ -1332,6 +1458,7 @@
         ai_pending_fed = ai_pending_fed_map = 0;
         ai_pick_again = 0;
         ai_picked_id = 0;
+        ai_resume = {};
     };
     auto ai_pick_departure = [&](std::size_t di, bool drive, bool start, bool to_its_hour) {
         if (di >= ai_departures.size()) return;
@@ -1387,11 +1514,10 @@
             }
         }
         // the one just put: its road's lanes can still be replaced while the map settles, and it goes with them
-        if (ai_picked_id != 0 && now - ai_pick_check_t > 0.25) {
-            ai_pick_check_t = now;
+        if (ai_picked_id != 0) {
             const auto bus = std::find_if(ai_service_buses.begin(), ai_service_buses.end(),
                                           [&](const AiServiceBus& b) { return b.id == ai_picked_id; });
-            if (bus == ai_service_buses.end() || now - ai_pick_placed_t > 15.0) {
+            if (bus == ai_service_buses.end() || (now - ai_pick_placed_t > 30.0 && !stream_busy()) || now - ai_pick_placed_t > 120.0) {
                 ai_picked_id = 0; // (settled, or taken off by the timetable)
             } else {
                 bool there = false;
@@ -1399,19 +1525,30 @@
                 for (int i = 0; i < nc && !there; ++i) {
                     std::uint64_t cid = 0;
                     int mc = 0;
-                    there = oo_traffic_car(ai_traffic, i, &cid, &mc) && cid == ai_picked_id;
+                    if (!oo_traffic_car(ai_traffic, i, &cid, &mc) || cid != ai_picked_id) continue;
+                    float m16[16]{};
+                    if (!oo_traffic_car_body(ai_traffic, i, m16)) {
+                        there = true;
+                        break;
+                    }
+                    if (m16[14] < -50000.f) break; // (on a replaced lane, far down)
+                    there = true;
+                    ai_pick_x = m16[12], ai_pick_y = m16[13];
                 }
                 if (!there) {
+                    (void)oo_traffic_remove_car(ai_traffic, ai_picked_id);
+                    const bool followed = ai_follow_id == ai_picked_id;
                     ai_service_buses.erase(bus);
                     const int again = ai_pick_again + 1;
                     const double t0 = ai_pick_t0;
                     ai_picked_id = 0;
                     log::info("ai pick: gone again after " + std::to_string(static_cast<int>((now - ai_pick_placed_t) * 1000.0)) + " ms" +
-                              (again <= 3 ? ", put once more" : ""));
+                              (again <= 3 ? ", put back at " + std::to_string(ai_pick_x) + "," + std::to_string(ai_pick_y) : ""));
                     if (again <= 3 && ai_pending_follow == kNone && ai_pending_drive == kNone) {
                         ai_pending_set(ai_pick_di, false, ai_pick_start);
                         ai_pending_t0 = t0;
                         ai_pick_again = again;
+                        ai_resume = {true, followed, ai_pick_x, ai_pick_y, ai_pick_base, now};
                     }
                 }
             }
@@ -1450,7 +1587,16 @@
                 }
                 return;
             }
-        const double waited = now - ai_pending_t0;
+        if (ai_resume.on && now - ai_resume.t > 8.0) { // (its road does not come back: as picked in the list)
+            const bool followed = ai_resume.followed;
+            ai_resume = {};
+            if (followed && ai_follow_id != 0) {
+                ai_follow_id = 0;
+                ai_follow_sticky = false;
+                ai_follow_release_cam();
+            }
+        }
+        const double waited = now - (ai_resume.on ? ai_resume.t : ai_pending_t0);
         static double s_pend_log_t = 0.0;
         if (waited > 2.0 && now - s_pend_log_t > 10.0) {
             s_pend_log_t = now;
@@ -1488,8 +1634,11 @@
         ai_pick_start = ai_pending_start;
         ai_pick_shown = false;
         ai_pick_t0 = ai_pending_t0;
-        ai_pick_placed_t = ai_pick_check_t = now;
-        ai_follow_pick = id;
+        ai_pick_placed_t = now;
+        ai_pick_base = ai_resume.on ? ai_resume.base : clock_min;
+        if (!ai_resume.on) ai_follow_pick = id;
+        else if (ai_resume.followed) ai_follow_id = id; // (the camera stays with it, no jump)
+        ai_resume = {};
         *pend = kNone;
     };
     // Herramientas > Buses IA (horario): every departure of the day by line. One under way: Seguir / Conducir; any
@@ -1720,7 +1869,119 @@
         }
         s_flag_was = stv.drive_ai_bus;
     };
+    // Cars that wait for each other at a crossing: openOMSI lets a driver go after 10-30 s of giving way, but with more
+    // cars behind each of them the same ones are held again, up to a minute and a half. Once a second (the traffic at
+    // rest): whoever has given way for long, and whom it waits for in the end. A circle, or one that gives way to
+    // nobody who moves: one car of it goes, out of sight if there is one; the traffic puts another in somewhere else.
+    // Queues at a red light, at a stop or behind the player are left alone.
+    auto ai_jam_check = [&](float dt, float ex, float ey, float ez) {
+        ai_jam_clock += dt;
+        if (ai_jam_clock - ai_jam_check_t < 1.0) return;
+        const double jam_step = (std::min)(ai_jam_clock - ai_jam_check_t, 5.0);
+        ai_jam_check_t = ai_jam_clock;
+        struct Seen {
+            std::uint64_t id = 0;
+            float x = 0.f, y = 0.f, z = 0.f;
+            OoCarState s{};
+            bool standing = false, yields = false, spare = false; // spare: may be taken off
+            double held = 0.0;
+        };
+        std::vector<Seen> cars;
+        std::unordered_map<std::uint64_t, std::size_t> at;
+        const int nc = oo_traffic_car_count(ai_traffic);
+        cars.reserve(static_cast<std::size_t>((std::max)(0, nc)));
+        for (int i = 0; i < nc; ++i) {
+            Seen c;
+            int mc = 0;
+            float m[16]{};
+            if (!oo_traffic_car(ai_traffic, i, &c.id, &mc) || !oo_traffic_car_body(ai_traffic, i, m) ||
+                !oo_traffic_car_state(ai_traffic, c.id, &c.s))
+                continue;
+            c.x = m[12], c.y = m[13], c.z = m[14];
+            c.standing = std::fabs(c.s.speed_kmh) < 2.f;
+            const auto why = [&](const char* w) { return std::strncmp(c.s.why, w, sizeof(c.s.why)) == 0; };
+            c.yields = c.standing && (c.s.action == 5 || c.s.action == 9 ||
+                                      (c.s.action == 10 && (why("yield") || why("merge") || why("keep_back"))));
+            c.spare = c.s.phase[0] == 0 && c.s.action != 11 && c.id != ai_follow_id && c.id != ai_selected_id && c.id != ai_picked_id &&
+                      c.id != ai_follow_pick && c.id != ai_drive_request &&
+                      std::none_of(ai_service_buses.begin(), ai_service_buses.end(), [&](const AiServiceBus& b) { return b.id == c.id; });
+            // (a red light in between does not count, nor does it start the count again: one stood through three greens)
+            if (c.yields) c.held = ai_jam_since[c.id] += jam_step;
+            else if (!c.standing || c.s.action == 6) ai_jam_since.erase(c.id);
+            at.emplace(c.id, cars.size());
+            cars.push_back(c);
+        }
+        std::erase_if(ai_jam_since, [&](const auto& e) { return !at.count(e.first); });
+        std::erase_if(ai_jam_spots, [&](const AiJamSpot& s) { return ai_jam_clock - s.t > 5.0; });
+        float vx = camera.target_x - ex, vy = camera.target_y - ey, vz = camera.target_z - ez;
+        if (const float l = std::sqrt(vx * vx + vy * vy + vz * vz); l > 1e-4f) vx /= l, vy /= l, vz /= l;
+        const auto dist_of = [&](const Seen& c) { return std::sqrt((c.x - ex) * (c.x - ex) + (c.y - ey) * (c.y - ey) + (c.z - ez) * (c.z - ez)); };
+        const auto in_view = [&](const Seen& c) {
+            const float d = dist_of(c);
+            return d < 15.f || (d < 350.f && ((c.x - ex) * vx + (c.y - ey) * vy + (c.z - ez) * vz) / d > 0.72f);
+        };
+        std::unordered_set<std::uint64_t> done;
+        for (std::size_t i = 0; i < cars.size(); ++i) {
+            if (!cars[i].yields || cars[i].held < 25.0 || done.count(cars[i].id)) continue;
+            // from one to the one it waits for
+            std::vector<std::size_t> chain{i};
+            std::size_t ring = cars.size(); // where in the chain a circle begins
+            while (chain.size() < 24) {
+                const std::uint64_t next = cars[chain.back()].s.waits_on;
+                const auto it = next ? at.find(next) : at.end();
+                if (it == at.end()) break;
+                if (const auto had = std::find(chain.begin(), chain.end(), it->second); had != chain.end()) {
+                    ring = static_cast<std::size_t>(had - chain.begin());
+                    break;
+                }
+                chain.push_back(it->second);
+                const Seen& n = cars[it->second];
+                if (!n.standing || (!n.yields && n.s.action != 3)) break; // (it drives, or something else holds it)
+            }
+            std::vector<std::size_t> of; // any of these gets it going
+            bool passing = false;        // it gives way to cars that go by
+            if (ring < cars.size()) {
+                of.assign(chain.begin() + static_cast<std::ptrdiff_t>(ring), chain.end());
+            } else {
+                const Seen& root = cars[chain.back()];
+                if (root.yields) {
+                    of.push_back(chain.back());
+                    // (it waits for something that is not a car of the traffic: the player's bus)
+                    passing = root.s.waits_on != 0;
+                } else if (!root.standing) {
+                    of.push_back(i);
+                    passing = true;
+                } else {
+                    continue; // a red light, a stop, people, a siren
+                }
+            }
+            const double held = cars[i].held;
+            std::size_t pick = cars.size();
+            float best = -1.f;
+            for (const std::size_t q : of) {
+                const Seen& c = cars[q];
+                if (!c.spare || !c.standing) continue;
+                const bool seen = in_view(c);
+                if (held < (passing ? 45.0 : 25.0) + (seen ? 20.0 : 0.0)) continue;
+                const float score = dist_of(c) + (seen ? 0.f : 10000.f);
+                if (score > best) best = score, pick = q;
+            }
+            if (pick >= cars.size()) continue;
+            const Seen& c = cars[pick];
+            if (std::any_of(ai_jam_spots.begin(), ai_jam_spots.end(), [&](const AiJamSpot& s) { return std::hypot(s.x - c.x, s.y - c.y) < 40.f; }))
+                continue;
+            ai_jam_spots.push_back({c.x, c.y, ai_jam_clock});
+            for (const std::size_t q : chain) done.insert(cars[q].id);
+            ++ai_jams_broken;
+            log::info("ai traffic: jam at " + std::to_string(static_cast<int>(c.x)) + "," + std::to_string(static_cast<int>(c.y)) + " broken: car " +
+                      std::to_string(c.id) + " taken off (" + (ring < cars.size() ? "circle of " + std::to_string(of.size()) : passing ? std::string("passing traffic") : std::string("nobody moves")) +
+                      ", gave way " + std::to_string(static_cast<int>(held)) + " s, why " + c.s.why + (in_view(c) ? ", in view)" : ")"));
+            ai_jam_since.erase(c.id);
+            (void)oo_traffic_remove_car(ai_traffic, c.id);
+        }
+    };
     auto ai_traffic_frame = [&](float dt) {
+        if (stream_busy()) ai_stream_seen = true;
         ai_drive_bus_sync();
         static const int env_target = [] {
             const char* e = std::getenv("OMSI_AI_TRAFFIC");
@@ -1884,6 +2145,7 @@
             }
             s_bus_seen = bus_now;
         }
+        ai_jam_check(dt, ex, ey, ez);
         ai_service_frame(ex, ey, now);
         ai_pick_frame(ex, ey, now);
         ai_take_over();
@@ -2222,7 +2484,7 @@
                 std::string acts;
                 for (int a = 0; a < 12; ++a) acts += " " + std::to_string(by_action[a]);
                 log::info(std::string("ai test: ") + tag + " cars within 150 m=" + std::to_string(n_near) + " standing=" +
-                          std::to_string(standing) + " stood>45s=" + std::to_string(stuck) + " actions[0..11]=" + acts + lines);
+                          std::to_string(standing) + " stood>45s=" + std::to_string(stuck) + " jams broken=" + std::to_string(ai_jams_broken) + " actions[0..11]=" + acts + lines);
             };
             if (s_step == 0 && t > 25.0 && !ai_traffic_light_objs.empty()) {
                 // the crossing with lights nearest the view

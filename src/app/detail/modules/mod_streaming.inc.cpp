@@ -207,6 +207,9 @@
     int stream_cooldown_frames = 0;
     bool stream_sa_touched = false;
     auto stream_busy = [&]() { return stream_phase != StreamPhase::Idle; };
+    // the lists of objects and splines are being changed (or are out with the worker): no index into them holds
+    auto stream_removing = [&]() { return stream_phase >= StreamPhase::PersistTiles && stream_phase <= StreamPhase::PrepLists; };
+    double stream_terrain_wait_t = 0.0; // since when the terrain phase only waits for its last tiles
     auto set_stream_progress = [&](float f) {
         stream_progress_frac = (std::min)(1.f, (std::max)(0.f, f));
     };
@@ -2420,6 +2423,7 @@
             // Only leave this phase once every add-tile is handled and CPU publish finished.
             if (stream_i >= stream_add_tiles.size() && terrain_cpu_done && stream_terrain_q->pending.load() == 0) {
                 stream_i = 0;
+                stream_terrain_wait_t = 0.0;
                 if (!stream_add_meshes.empty()) {
                     {
                         const auto [fx, fy] = stream_sort_focus_xy();
@@ -2431,6 +2435,14 @@
                     log::info("stream UploadMeshes begin n=" + std::to_string(stream_add_meshes.size()));
                 } else {
                     stream_goto_after_upload_meshes();
+                }
+            } else if (stream_i >= stream_add_tiles.size()) { // (every tile sent off: say what holds them if it takes long)
+                const double now_w = glfwGetTime();
+                if (stream_terrain_wait_t <= 0.0) stream_terrain_wait_t = now_w;
+                else if (now_w - stream_terrain_wait_t > 4.0) {
+                    stream_terrain_wait_t = now_w;
+                    log::warn("stream UploadTerrain waits: tiles pending=" + std::to_string(stream_terrain_q->pending.load()) + " cpu_done=" +
+                              std::to_string(terrain_cpu_done) + ", " + omsi::JobSystem::global().busy_report());
                 }
             }
             return;
