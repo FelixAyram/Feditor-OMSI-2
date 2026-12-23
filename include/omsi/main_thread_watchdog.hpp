@@ -288,7 +288,10 @@ private:
                            level, static_cast<unsigned long long>(frame),
                            static_cast<long long>(stall_ms), static_cast<long long>(dead_ms),
                            phase ? phase : "unknown");
-                if (StackSampler fn = sampler_.load(std::memory_order_acquire)) {
+                // (not while the map loads or the editor closes: the main thread stopped inside the driver or the DLL
+                //  loader holds the lock that walking its stack needs, and the two waited for each other for ever)
+                const bool settled = frame >= 300 && phase && std::strcmp(phase, "startup") != 0;
+                if (StackSampler fn = settled ? sampler_.load(std::memory_order_acquire) : nullptr) {
                     char stack[1600];
                     stack[0] = 0;
                     fn(sample_thread_.load(std::memory_order_relaxed), stack, sizeof(stack));

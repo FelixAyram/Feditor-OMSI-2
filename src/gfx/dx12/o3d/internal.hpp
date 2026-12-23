@@ -2400,7 +2400,34 @@ struct HelloO3dRenderer::Impl {
     std::uint64_t scene_reused_frames = 0, scene_full_frames = 0;
     // set_chunk_visible changes of this frame: value before the first change (netted in populate)
     std::vector<std::pair<std::size_t, bool>> vis_before;
-    std::unordered_set<std::size_t> vis_touched;
+    std::vector<std::uint32_t> vis_stamp; // per chunk: the vis_round it last entered vis_before in
+    std::uint32_t vis_round = 1;
+    // ---- Cull data: what the frustum / distance / size tests read of a chunk, packed (the chunk structs are
+    // several cache misses each, 29k of them a frame). Entries are read again when their chunk is marked:
+    // scene_dirty_chunk one, scene_dirty all; a slice of them every frame besides, against a setter that forgot.
+    struct CullHot {
+        float mn[3]{}, mx[3]{};
+        float size_scale = 1.f;
+        std::uint32_t flags = 0;
+    };
+    enum : std::uint32_t {
+        kHotLive = 1u,       // visible, with a vertex buffer
+        kHotAlways = 2u,     // no test at all
+        kHotDistance = 4u,   // the tests it takes
+        kHotFrustum = 8u,
+        kHotSize = 16u,
+        kHotRail = 32u,      // path_rail (set for hidden ones too)
+        kHotRailPlain = 64u, // ... drawn in the rail list
+        kHotNoShadow = 128u, // never a shadow caster (see chunk_can_cast_shadow)
+    };
+    std::vector<CullHot> cull_hot;
+    std::vector<std::size_t> cull_touched;
+    std::uint64_t cull_epoch = 1, cull_seen_epoch = 0; // (moved by every change not tied to known chunks)
+    std::size_t cull_sweep = 0;
+    std::uint64_t cull_full_count = 0, cull_stale_count = 0;
+    std::uint64_t rail_epoch = 1; // moves when a path rail may look different (see the merged rails)
+    std::int64_t rail_check_ns = 0;
+    std::uint64_t highlight_hash = 0; // sum over the highlighted chunks, kept by the setters
     // Bus mirrors (set_mirror_views): one small render target per [add_camera_reflexion] camera
     struct MirrorRt {
         ComPtr<ID3D12Resource> color; // render target (multisampled when the scene is)
@@ -2741,7 +2768,29 @@ struct HelloO3dRenderer::Impl {
 // ---- Scene cache dirty marking (see HelloO3dRenderer::Impl::scene_epoch) ----------------------------
 inline void scene_dirty(HelloO3dRenderer::Impl& d, const char* why) {
     ++d.scene_epoch;
+    ++d.cull_epoch;
     d.scene_dirty_why = why;
+}
+// only this chunk changed (its matrix, visibility, look): the others' cull data stays
+inline void scene_dirty_chunk(HelloO3dRenderer::Impl& d, std::size_t chunk, const char* why) {
+    ++d.scene_epoch;
+    d.scene_dirty_why = why;
+    if (d.cull_touched.size() >= 16384u) { // (all of them then; also the bound when nobody reads the list)
+        d.cull_touched.clear();
+        ++d.cull_epoch;
+    }
+    d.cull_touched.push_back(chunk);
+}
+inline std::uint64_t highlight_term(std::size_t chunk, const GpuMeshChunk& c) {
+    std::uint32_t w[4];
+    std::memcpy(w, &c.highlight, 4);
+    std::memcpy(w + 1, &c.highlight_r, 4);
+    std::memcpy(w + 2, &c.highlight_g, 4);
+    std::memcpy(w + 3, &c.highlight_b, 4);
+    std::uint64_t h = (static_cast<std::uint64_t>(chunk) + 1ull) * 0x9E3779B97F4A7C15ull;
+    h = (h ^ (h >> 29) ^ w[0] ^ (static_cast<std::uint64_t>(w[1]) << 32)) * 0xBF58476D1CE4E5B9ull;
+    h = (h ^ (h >> 32) ^ w[2] ^ (static_cast<std::uint64_t>(w[3]) << 32)) * 0x94D049BB133111EBull;
+    return h ^ (h >> 31);
 }
 inline std::uint64_t scene_hash_bytes(const void* p, std::size_t n, std::uint64_t h = 1469598103934665603ull) {
     const auto* b = static_cast<const unsigned char*>(p);
@@ -2756,10 +2805,12 @@ inline std::uint64_t scene_hash_floats_q(const float* v, std::size_t n, std::uin
     }
     return h;
 }
+// For values of the whole frame (light, sky, camera ...): no chunk changes with them, the cull data stays.
 inline void scene_dirty_if(HelloO3dRenderer::Impl& d, std::uint64_t& last, std::uint64_t h, const char* why) {
     if (h == last) return;
     last = h;
-    scene_dirty(d, why);
+    ++d.scene_epoch;
+    d.scene_dirty_why = why;
 }
 
 bool ensure_csm_resources(HelloO3dRenderer::Impl& d);
@@ -2771,6 +2822,7 @@ void draw_road_mirror_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList*
                            float vp_w, float vp_h);
 void update_csm_matrices(HelloO3dRenderer::Impl& d, int only_cascade = -1);
 // only_cascade >= 0: that cascade alone this frame (the others keep their slice and matrix); -1 all stale ones
+bool chunk_can_cast_shadow(const GpuMeshChunk& chunk);
 void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame_index,
                      int only_cascade = -1, bool serial = false, int also_cascade = -1);
 void csm_end_frame_barrier(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd);
@@ -2784,6 +2836,9 @@ void draw_precip_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd,
                       float vp_h);
 void draw_shaft_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, float vp_w,
                      float vp_h);
+bool shafts_after_resolve(const HelloO3dRenderer::Impl& d);
+bool draw_shaft_pass_resolved(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, float vp_w,
+                              float vp_h, D3D12_CPU_DESCRIPTOR_HANDLE rtv);
 bool sw_create_water_precip_pipelines(HelloO3dRenderer::Impl& d);
 void draw_corona_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, float vp_w,
                       float vp_h);

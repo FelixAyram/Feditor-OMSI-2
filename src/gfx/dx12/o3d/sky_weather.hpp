@@ -108,6 +108,7 @@ struct SkyWeatherGpu {
     // of the rays, the same beams (full size it was 4.6 of the 11 ms of an Ultra frame).
     ComPtr<ID3D12PipelineState> shaft_half_pso;
     ComPtr<ID3D12PipelineState> shaft_up_pso;
+    ComPtr<ID3D12PipelineState> shaft_up_1x_pso; // the same over the resolved picture
     ComPtr<ID3D12Resource> shaft_tex;
     ComPtr<ID3D12DescriptorHeap> shaft_rtv_heap;
     std::deque<ComPtr<ID3D12Resource>> shaft_retired;

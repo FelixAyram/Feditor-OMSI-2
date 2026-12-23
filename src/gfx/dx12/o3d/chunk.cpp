@@ -49,6 +49,7 @@ void HelloO3dRenderer::clear_meshes() {
     wait_gpu_idle_for_upload("clear_meshes");
     impl_->mesh_chunks.clear();
     impl_->highlighted_chunks.clear();
+    impl_->highlight_hash = 0;
     // Free GPU textures + reclaim SRV slots so stream reload does not keep growing/whitening.
     impl_->texture_resources.clear();
     impl_->texture_cache.clear();
@@ -63,13 +64,13 @@ void HelloO3dRenderer::set_chunk_world_matrix(std::size_t chunk_index, const flo
     auto& w = impl_->mesh_chunks[chunk_index].local_world_transposed;
     if (std::memcmp(&w, world_transposed, sizeof(XMFLOAT4X4)) == 0) return;
     std::memcpy(&w, world_transposed, sizeof(XMFLOAT4X4));
-    scene_dirty(*impl_, "world_matrix");
+    scene_dirty_chunk(*impl_, chunk_index, "world_matrix");
 }
 
 void HelloO3dRenderer::translate_chunk(std::size_t chunk_index, float dx, float dy, float dz) {
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
     if (dx == 0.f && dy == 0.f && dz == 0.f) return; // (no move: the scene cache stays valid)
-    scene_dirty(*impl_, "translate_chunk");
+    scene_dirty_chunk(*impl_, chunk_index, "translate_chunk");
     auto& chunk = impl_->mesh_chunks[chunk_index];
     const DirectX::XMMATRIX wt = DirectX::XMLoadFloat4x4(&chunk.local_world_transposed);
     const DirectX::XMMATRIX w = DirectX::XMMatrixTranspose(wt);
@@ -144,7 +145,7 @@ bool HelloO3dRenderer::update_chunk_skin(std::size_t chunk_index, const float* p
     c.vertex_buffer_view.BufferLocation = sk.buf[slot]->GetGPUVirtualAddress();
     c.vertex_buffer_view.StrideInBytes = sizeof(omsi::o3d::Vertex);
     c.vertex_buffer_view.SizeInBytes = bytes;
-    scene_dirty(d, "skin");
+    scene_dirty_chunk(d, chunk_index, "skin");
     return true;
 }
 
@@ -198,7 +199,12 @@ void HelloO3dRenderer::set_chunk_visible(std::size_t chunk_index, bool visible) 
     if (chunk.editor_helper & ~impl_->editor_helper_mask) visible = false;
     if (chunk.meta.visible == visible) return;
     // Netted per frame (populate): editor passes hide and show the same chunk within one frame.
-    if (impl_->vis_touched.insert(chunk_index).second) impl_->vis_before.emplace_back(chunk_index, !visible);
+    auto& stamp = impl_->vis_stamp;
+    if (stamp.size() <= chunk_index) stamp.resize(impl_->mesh_chunks.size(), 0u);
+    if (stamp[chunk_index] != impl_->vis_round) {
+        stamp[chunk_index] = impl_->vis_round;
+        impl_->vis_before.emplace_back(chunk_index, !visible);
+    }
     chunk.meta.visible = visible;
 }
 
@@ -240,7 +246,10 @@ void HelloO3dRenderer::set_chunk_lod_capable(std::size_t chunk_index, bool capab
 
 void HelloO3dRenderer::set_chunk_size_cull_scale(std::size_t chunk_index, float scale) {
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
-    impl_->mesh_chunks[chunk_index].size_cull_scale = scale > 0.f ? scale : 1.f;
+    const float next = scale > 0.f ? scale : 1.f;
+    if (impl_->mesh_chunks[chunk_index].size_cull_scale == next) return;
+    impl_->mesh_chunks[chunk_index].size_cull_scale = next;
+    impl_->cull_touched.push_back(chunk_index);
 }
 
 void HelloO3dRenderer::set_chunk_no_size_cull(std::size_t chunk_index, bool exempt) {
@@ -370,10 +379,14 @@ void HelloO3dRenderer::set_chunk_highlight(std::size_t chunk_index, float amount
     const float next = (std::max)(0.f, (std::min)(amount, 1.f));
     if (prev == next && (next <= 0.001f || (chunk.highlight_r == r && chunk.highlight_g == g && chunk.highlight_b == b)))
         return;
-    chunk.highlight = next; // the scene cache compares the final highlight set per frame
+    // the scene cache compares the final highlight set per frame (highlight_hash)
+    if (prev > 0.001f) impl_->highlight_hash -= highlight_term(chunk_index, chunk);
+    chunk.highlight = next;
     chunk.highlight_r = r;
     chunk.highlight_g = g;
     chunk.highlight_b = b;
+    if (next > 0.001f) impl_->highlight_hash += highlight_term(chunk_index, chunk);
+    if (chunk.path_rail) return; // (rails keep their colour from frame to frame: clear_chunk_highlights leaves them)
     auto& stack = impl_->highlighted_chunks;
     if (chunk.highlight > 0.001f) {
         if (prev <= 0.001f) stack.push_back(chunk_index);
@@ -388,7 +401,7 @@ void HelloO3dRenderer::set_chunk_opacity(std::size_t chunk_index, float opacity)
     const float clamped = (std::max)(0.f, (std::min)(opacity, 1.f));
     if (chunk.opacity == clamped) return;
     chunk.opacity = clamped;
-    scene_dirty(*impl_, "opacity");
+    scene_dirty_chunk(*impl_, chunk_index, "opacity");
 }
 
 void HelloO3dRenderer::clear_chunk_highlights() {
@@ -397,6 +410,8 @@ void HelloO3dRenderer::clear_chunk_highlights() {
     for (const std::size_t ci : stack) {
         if (ci >= impl_->mesh_chunks.size()) continue;
         auto& chunk = impl_->mesh_chunks[ci];
+        if (chunk.path_rail) continue;
+        if (chunk.highlight > 0.001f) impl_->highlight_hash -= highlight_term(ci, chunk);
         chunk.highlight = 0.f;
         chunk.highlight_r = 1.f;
         chunk.highlight_g = 0.95f;
@@ -491,7 +506,7 @@ void HelloO3dRenderer::apply_chunk_uv_vars(std::size_t chunk_index,
     apply(chunk.alpha_batches);
     apply(chunk.alpha_nozwrite_batches);
     apply(chunk.shadow_batches);
-    if (changed) scene_dirty(*impl_, "uv_vars");
+    if (changed) scene_dirty_chunk(*impl_, chunk_index, "uv_vars");
 }
 
 bool HelloO3dRenderer::replace_chunk_albedo_rgba(std::size_t chunk_index, const std::uint8_t* rgba,
@@ -822,7 +837,7 @@ bool HelloO3dRenderer::set_chunk_freetex_variant(std::size_t chunk_index, std::s
         throw_hr(d.queue->Signal(d.fence.Get(), upload_fence), "variant Signal");
         d.pending_tex_upload_fence = upload_fence;
     }
-    if (changed) scene_dirty(d, "freetex_variant");
+    if (changed) scene_dirty_chunk(d, chunk_index, "freetex_variant");
     return changed;
 }
 
@@ -916,6 +931,8 @@ void HelloO3dRenderer::set_screen_rect_overlay(float fb_x0, float fb_y0, float f
     if (!impl_) return;
     auto& d = *impl_;
     d.screen_rect_enabled = enabled;
+    if (d.screen_rect_chunk < d.mesh_chunks.size() && d.mesh_chunks[d.screen_rect_chunk].meta.visible)
+        d.cull_touched.push_back(d.screen_rect_chunk);
     if (!enabled) {
         if (d.screen_rect_chunk != static_cast<std::size_t>(-1) && d.screen_rect_chunk < d.mesh_chunks.size())
             d.mesh_chunks[d.screen_rect_chunk].meta.visible = false;
@@ -1367,8 +1384,8 @@ bool HelloO3dRenderer::replace_textured_mesh(std::size_t chunk_index, const omsi
 }
 
 std::optional<std::size_t> HelloO3dRenderer::clone_chunk(std::size_t src_chunk_index) {
-    if (impl_) scene_dirty(*impl_, "clone_chunk");
     if (!impl_ || src_chunk_index >= impl_->mesh_chunks.size()) return std::nullopt;
+    scene_dirty_chunk(*impl_, impl_->mesh_chunks.size(), "clone_chunk"); // (the one it appends)
     // Released source (stream unload) has no VB/IB/batches: a clone would be pickable but never drawn.
     if (!chunk_has_gpu(src_chunk_index)) return std::nullopt;
     GpuMeshChunk clone = impl_->mesh_chunks[src_chunk_index]; // ComPtr share VB/IB

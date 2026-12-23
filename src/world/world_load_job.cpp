@@ -376,6 +376,12 @@ void AsyncWorldLoader::worker() {
                                std::to_string(tiles.size()) + ")";
         }
         world_.begin_load(global_, entry_, opts_);
+        const auto load_t0 = std::chrono::steady_clock::now();
+        auto ms_since = [&load_t0] {
+            return std::to_string(
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - load_t0).count());
+        };
+        std::string ms_parse, ms_sco, ms_sli;
 
         std::vector<std::optional<map::MapTileData>> parsed(tiles.size());
         std::atomic<std::size_t> parsed_n{0};
@@ -448,7 +454,9 @@ void AsyncWorldLoader::worker() {
             const char* hdd_env = std::getenv("OMSI_HDD_LOAD");
             if (!hdd_env || !hdd_env[0]) hdd_env = std::getenv("OMSI_LOAD_HDD");
             const bool hdd_mode = hdd_env && hdd_env[0] && hdd_env[0] != '0';
+            ms_parse = ms_since();
             sco::preload_scos(scos, hdd_mode);
+            ms_sco = ms_since();
             if (slis.size() >= 1) {
                 std::sort(slis.begin(), slis.end());
                 if (hdd_mode || slis.size() == 1) {
@@ -462,6 +470,7 @@ void AsyncWorldLoader::worker() {
                     });
                 }
             }
+            ms_sli = ms_since();
             std::vector<std::filesystem::path> o3ds;
             std::unordered_set<std::string> seen_o3d;
             for (const auto& p : scos) {
@@ -489,7 +498,8 @@ void AsyncWorldLoader::worker() {
             }
             log::info(std::string("async load prefetch sco=") + std::to_string(scos.size()) +
                       " sli=" + std::to_string(slis.size()) + " o3d=" + std::to_string(o3ds.size()) +
-                      (hdd_mode ? " mode=HDD(seq)" : " mode=SSD(par)"));
+                      (hdd_mode ? " mode=HDD(seq)" : " mode=SSD(par)") + " at ms: tiles=" + ms_parse +
+                      " sco=" + ms_sco + " sli=" + ms_sli + " o3d=" + ms_since());
         }
 
         std::atomic<std::size_t> done_count{0};

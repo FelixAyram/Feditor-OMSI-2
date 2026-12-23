@@ -106,9 +106,18 @@ bool cursor_center_override() { return g_cursor_center; }
 
 void cursor_to_framebuffer(GLFWwindow* window, float& out_x, float& out_y, float& out_fb_w,
                            float& out_fb_h) {
-    int win_w = 1, win_h = 1, fb_w = 1, fb_h = 1;
-    glfwGetWindowSize(window, &win_w, &win_h);
-    glfwGetFramebufferSize(window, &fb_w, &fb_h);
+    // (asked a dozen times a frame, three calls into Windows each: the sizes are kept for 5 ms, the cursor is always new)
+    static GLFWwindow* s_win = nullptr;
+    static double s_t = -1.0;
+    static int s_size[4] = {1, 1, 1, 1};
+    const double now = glfwGetTime();
+    if (window != s_win || now - s_t > 0.005 || now < s_t) {
+        s_win = window;
+        s_t = now;
+        glfwGetWindowSize(window, &s_size[0], &s_size[1]);
+        glfwGetFramebufferSize(window, &s_size[2], &s_size[3]);
+    }
+    int win_w = s_size[0], win_h = s_size[1], fb_w = s_size[2], fb_h = s_size[3];
     win_w = (std::max)(win_w, 1);
     win_h = (std::max)(win_h, 1);
     fb_w = (std::max)(fb_w, 1);

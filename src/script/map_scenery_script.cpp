@@ -34,10 +34,16 @@ std::string lower_copy(std::string s) {
 // Train/barrier lights are demand-driven in OMSI (idle until a train). Looping them
 // starts on phase 0 = "crossing active" → Schranke closes. Street lights still cycle.
 bool is_demand_traffic_light(std::string_view name) {
-    const auto n = lower_copy(std::string(name));
-    return n.find("rail") != std::string::npos || n.find("bahn") != std::string::npos ||
-           n.find("zug") != std::string::npos || n.find("bue") != std::string::npos ||
-           n.find("schranke") != std::string::npos;
+    // (asked for every light of every crossing on each tick: no copies)
+    auto has = [name](std::string_view w) {
+        for (std::size_t i = 0; i + w.size() <= name.size(); ++i) {
+            std::size_t k = 0;
+            while (k < w.size() && std::tolower(static_cast<unsigned char>(name[i + k])) == w[k]) ++k;
+            if (k == w.size()) return true;
+        }
+        return false;
+    };
+    return has("rail") || has("bahn") || has("zug") || has("bue") || has("schranke");
 }
 
 int idle_traffic_phase(const sco::ScoTrafficLight& tl) {
@@ -567,7 +573,7 @@ void MapSceneryScriptHost::tick(float dt_sec) {
                 s.floats.resize(s.vars.float_var_count(), 0.f);
         };
         ensure_ryg(inst);
-        ensure_ryg(*store);
+        if (store != &inst) ensure_ryg(*store);
         const auto ctl_it = controllers_.find(inst.var_owner_id);
         if (ctl_it != controllers_.end() && !ctl_it->second.group.lights.empty()) {
             const auto& lights = ctl_it->second.group.lights;
@@ -588,11 +594,13 @@ void MapSceneryScriptHost::tick(float dt_sec) {
             set_inst_var(inst, "Yellow", y);
             set_inst_var(inst, "Green", g);
             // Parent: OSC (L.L.TrafficLightPhase) with myvarparent — set just before this frame
-            set_inst_var(*store, "TrafficLightPhase", static_cast<float>(phase));
-            set_inst_var(*store, "TrafficLightApproach", 0.f);
-            set_inst_var(*store, "Red", r);
-            set_inst_var(*store, "Yellow", y);
-            set_inst_var(*store, "Green", g);
+            if (store != &inst) {
+                set_inst_var(*store, "TrafficLightPhase", static_cast<float>(phase));
+                set_inst_var(*store, "TrafficLightApproach", 0.f);
+                set_inst_var(*store, "Red", r);
+                set_inst_var(*store, "Yellow", y);
+                set_inst_var(*store, "Green", g);
+            }
         }
 
         if (!inst.loaded) continue;
@@ -624,8 +632,10 @@ bool MapSceneryScriptHost::mesh_visible(const map::MapObjectInst& obj, int sco_m
     auto vis_from = [&](std::int32_t id) -> std::optional<bool> {
         const auto* inst = instance(id);
         if (!inst) return std::nullopt;
-        if (!inst->vars.float_index(link->var_name)) return std::nullopt;
-        return inst_var(*inst, link->var_name) == link->value;
+        const auto idx = inst->vars.float_index(link->var_name);
+        if (!idx) return std::nullopt;
+        const auto fi = static_cast<std::size_t>(*idx);
+        return (fi < inst->floats.size() ? inst->floats[fi] : 0.f) == link->value;
     };
     // Prefer this Ampel's own vars (per traffic_light_index). Parent is shared across Main/Side
     // — reading parent first made every light show the last written Red/Yellow/Green.
@@ -647,8 +657,10 @@ float MapSceneryScriptHost::float_var(std::int32_t object_id, std::string_view n
     auto from = [&](std::int32_t id) -> std::optional<float> {
         const auto* inst = instance(id);
         if (!inst) return std::nullopt;
-        if (!inst->vars.float_index(std::string(name))) return std::nullopt;
-        return inst_var(*inst, name);
+        const auto idx = inst->vars.float_index(std::string(name));
+        if (!idx) return std::nullopt;
+        const auto fi = static_cast<std::size_t>(*idx);
+        return fi < inst->floats.size() ? inst->floats[fi] : 0.f;
     };
     if (auto v = from(object_id)) return *v;
     const auto owner = var_owner_of(object_id);
@@ -714,7 +726,8 @@ void MapSceneryScriptHost::tick_near(float dt_sec, float cam_x, float cam_y, flo
     }
     // Always advance all controllers (cycle clocks); only run OSC for near instances.
     for (auto& [_, ctl] : controllers_) advance_controller(ctl, dt_sec);
-    if (std::getenv("OMSI_TRACE_TL_CLOCK")) {
+    static const bool trace_tl_clock = std::getenv("OMSI_TRACE_TL_CLOCK") != nullptr;
+    if (trace_tl_clock) {
         static double sim_sum = 0.0;
         static auto wall0 = std::chrono::steady_clock::now();
         static int calls = 0;
@@ -749,7 +762,17 @@ void MapSceneryScriptHost::tick_near(float dt_sec, float cam_x, float cam_y, flo
     sys.day_of_year = static_cast<float>(local.tm_yday + 1);
 
     for (auto& [id, inst] : scripts_) {
-        if (!near_ids.count(id) && !near_ids.count(inst.var_owner_id)) continue;
+        if (near_ids.count(id) || near_ids.count(inst.var_owner_id)) {
+            inst.far_phase = -1000;
+        } else {
+            // Out of the script radius: only a traffic light, and only when its phase changes (they stood still for
+            // ever there, while their crossing's clock and the traffic went on).
+            const auto far_ctl = controllers_.find(inst.var_owner_id);
+            if (far_ctl == controllers_.end() || far_ctl->second.group.lights.empty()) continue;
+            const int now_phase = traffic_light_phase(inst.var_owner_id, inst.traffic_light_index);
+            if (now_phase == inst.far_phase) continue;
+            inst.far_phase = now_phase;
+        }
         // openOMSI / Omsi.exe RefreshAmpelParenting: every object runs its script on its OWN
         // variables; the [varparent] crossing only hands it TrafficLightPhase/Approach. Binding
         // the lamps' VMs to the crossing's store made them overwrite each other's lamp vars
@@ -768,7 +791,7 @@ void MapSceneryScriptHost::tick_near(float dt_sec, float cam_x, float cam_y, flo
                 s.floats.resize(s.vars.float_var_count(), 0.f);
         };
         ensure_ryg(inst);
-        ensure_ryg(*store);
+        if (store != &inst) ensure_ryg(*store);
         const auto ctl_it = controllers_.find(inst.var_owner_id);
         if (ctl_it != controllers_.end() && !ctl_it->second.group.lights.empty()) {
             const auto& lights = ctl_it->second.group.lights;
@@ -789,11 +812,13 @@ void MapSceneryScriptHost::tick_near(float dt_sec, float cam_x, float cam_y, flo
             set_inst_var(inst, "Yellow", y);
             set_inst_var(inst, "Green", g);
             // Parent: OSC (L.L.TrafficLightPhase) with myvarparent — set just before this frame
-            set_inst_var(*store, "TrafficLightPhase", static_cast<float>(phase));
-            set_inst_var(*store, "TrafficLightApproach", 0.f);
-            set_inst_var(*store, "Red", r);
-            set_inst_var(*store, "Yellow", y);
-            set_inst_var(*store, "Green", g);
+            if (store != &inst) {
+                set_inst_var(*store, "TrafficLightPhase", static_cast<float>(phase));
+                set_inst_var(*store, "TrafficLightApproach", 0.f);
+                set_inst_var(*store, "Red", r);
+                set_inst_var(*store, "Yellow", y);
+                set_inst_var(*store, "Green", g);
+            }
         }
 
         if (!inst.loaded) continue;

@@ -48,6 +48,7 @@
         std::uint64_t id = 0;
         std::size_t trip = 0; // index into ai_departures
         double born = 0.0;
+        bool own_time = false; // put at the start of its route from the list: its stop times count from then
     };
     std::vector<AiServiceBus> ai_service_buses;   // crossings whose light program the traffic has
     // lanes go over around a ring of points (the view, the bus and 8 points 380 m out) one a quarter second,
@@ -56,52 +57,248 @@
     std::unordered_map<std::int64_t, std::size_t> ai_traffic_fed_cells; // cell -> map size when fed
     int ai_traffic_ring_i = 0;
     double ai_traffic_feed_t = -1.0, ai_traffic_log_t = 0.0;
-    struct AiGroundCell {
-        float h = 0.f;
-        std::atomic<std::uint32_t> gen{0};
-        AiGroundCell(float h_, std::uint32_t g) : h(h_), gen(g) {}
+    // Ground heights under the AI cars, a 0.5 m grid cell each: a flat two-way table read without a lock (openOMSI
+    // steps the cars on several threads); only the main thread or a holder of ai_traffic_ground_query_mu writes.
+    constexpr std::int64_t kAiNoCell = (std::numeric_limits<std::int64_t>::min)();
+    struct AiGroundTable {
+        enum : std::size_t { kSize = std::size_t{1} << 18 };
+        struct Slot {
+            Slot() : key((std::numeric_limits<std::int64_t>::min)()), val(0) {}
+            std::atomic<std::int64_t> key;
+            std::atomic<std::uint64_t> val; // height bits << 32 | surface_gen << 1 | read by a car
+        };
+        std::vector<Slot> slots = std::vector<Slot>(kSize);
+        static std::uint64_t pack(float h, std::uint32_t gen, bool used) {
+            std::uint32_t b = 0;
+            std::memcpy(&b, &h, sizeof(b));
+            return (static_cast<std::uint64_t>(b) << 32) | (gen << 1) | (used ? 1u : 0u);
+        }
+        static float height(std::uint64_t v) {
+            const auto b = static_cast<std::uint32_t>(v >> 32);
+            float h = 0.f;
+            std::memcpy(&h, &b, sizeof(h));
+            return h;
+        }
+        static std::uint32_t gen(std::uint64_t v) { return static_cast<std::uint32_t>(v) >> 1; }
+        static std::size_t home(std::int64_t key) {
+            return static_cast<std::size_t>((static_cast<std::uint64_t>(key) * 0x9E3779B97F4A7C15ull) >> 46);
+        }
+        Slot* find(std::int64_t key, std::uint64_t& v) {
+            const std::size_t h = home(key);
+            for (std::size_t w = 0; w < 2; ++w) {
+                Slot& s = slots[h ^ w];
+                if (s.key.load() != key) continue;
+                v = s.val.load();
+                if (s.key.load() == key) return &s; // (not replaced between the two reads)
+            }
+            return nullptr;
+        }
+        void put(std::int64_t key, std::uint64_t v) {
+            const std::size_t h = home(key);
+            Slot* to = nullptr;
+            for (std::size_t w = 0; w < 2 && !to; ++w)
+                if (slots[h ^ w].key.load() == key) to = &slots[h ^ w];
+            for (std::size_t w = 0; w < 2 && !to; ++w)
+                if (slots[h ^ w].key.load() == kAiNoCell) to = &slots[h ^ w];
+            if (!to) to = &slots[h ^ (evict++ & 1u)];
+            to->key.store(kAiNoCell);
+            to->val.store(v);
+            to->key.store(key);
+        }
+        std::size_t evict = 0;
     };
-    std::unordered_map<std::int64_t, AiGroundCell> ai_traffic_ground_cache; // height, surface_gen
-    // the ground under the AI cars: the editor's surface height (roads, objects, terrain) on a 0.5 m grid
-    // (openOMSI steps the cars on several threads at once: cache hits are read side by side under a shared lock;
-    //  the editor's height query - which keeps caches of its own - runs one caller at a time under a lock of its
-    //  own, so a car finding its cell never waits behind another car's query - the main thread did, 5-20 ms)
-    std::shared_mutex ai_traffic_ground_mu;
+    AiGroundTable ai_traffic_ground_table;
+    // what surface_cache_valid looks at, copied while no tick runs: the cars' threads never read the live lists
+    struct AiGroundSnap {
+        std::uint32_t gen = 0, full_gen = 0;
+        std::vector<SurfDirty> dirty;
+    } ai_ground_snap;
+    auto ai_ground_valid = [&ai_ground_snap](std::uint32_t gen, float x, float y) {
+        if (gen >= ai_ground_snap.gen) return true;
+        if (gen < ai_ground_snap.full_gen) return false;
+        for (const auto& r : ai_ground_snap.dirty)
+            if (r.gen > gen && x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1) return false;
+        return true;
+    };
+    constexpr float kAiGroundCell = 0.5f;
+    const auto ai_ground_key = [](int ix, int iy) {
+        return (static_cast<std::int64_t>(ix) << 32) ^ static_cast<std::uint32_t>(iy);
+    };
     std::mutex ai_traffic_ground_query_mu;
     std::atomic<std::uint64_t> ai_ground_hits{0}, ai_ground_misses{0}, ai_ground_miss_us{0}; // (AI_SLOW)
-    std::function<float(float, float)> ai_traffic_ground_fn = [&](float gx, float gy) {
-        constexpr float kCell = 0.5f;
-        const int ix = static_cast<int>(std::floor(gx / kCell)), iy = static_cast<int>(std::floor(gy / kCell));
-        const std::int64_t key = (static_cast<std::int64_t>(ix) << 32) ^ static_cast<std::uint32_t>(iy);
-        const float cx = (ix + 0.5f) * kCell, cy = (iy + 0.5f) * kCell;
-        {
-            std::shared_lock<std::shared_mutex> lk(ai_traffic_ground_mu);
-            if (const auto it = ai_traffic_ground_cache.find(key); it != ai_traffic_ground_cache.end()) {
-                // (still good unless a [surface] object - crossing plate, square - came or went over this cell)
-                if (surface_cache_valid(it->second.gen.load(std::memory_order_relaxed), cx, cy)) {
-                    ai_ground_hits.fetch_add(1, std::memory_order_relaxed);
-                    it->second.gen.store(surface_gen, std::memory_order_relaxed);
-                    return it->second.h;
-                }
-            }
-        }
-        float h = 0.f;
-        {
-            const auto q0 = std::chrono::steady_clock::now();
-            std::lock_guard<std::mutex> q(ai_traffic_ground_query_mu);
-            h = bus_ground(cx, cy, camera.target_z + 40.f);
-            ai_ground_misses.fetch_add(1, std::memory_order_relaxed);
-            ai_ground_miss_us.fetch_add(static_cast<std::uint64_t>(
-                std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - q0).count()),
-                std::memory_order_relaxed);
-        }
-        std::unique_lock<std::shared_mutex> lk(ai_traffic_ground_mu);
-        if (ai_traffic_ground_cache.size() > 600000) ai_traffic_ground_cache.clear();
-        ai_traffic_ground_cache.erase(key);
-        ai_traffic_ground_cache.try_emplace(key, h, surface_gen);
+    // the editor's own surface height (roads, objects, terrain); its lists belong to the main thread
+    auto ai_ground_query = [&](std::int64_t key, bool used) {
+        const auto q0 = std::chrono::steady_clock::now();
+        const float cx = (static_cast<int>(key >> 32) + 0.5f) * kAiGroundCell;
+        const float cy = (static_cast<std::int32_t>(static_cast<std::uint32_t>(key)) + 0.5f) * kAiGroundCell;
+        std::lock_guard<std::mutex> q(ai_traffic_ground_query_mu);
+        const float h = bus_ground(cx, cy, camera.target_z + 40.f);
+        ai_traffic_ground_table.put(key, AiGroundTable::pack(h, ai_ground_snap.gen, used));
+        ai_ground_misses.fetch_add(1, std::memory_order_relaxed);
+        ai_ground_miss_us.fetch_add(static_cast<std::uint64_t>(
+            std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - q0).count()),
+            std::memory_order_relaxed);
         return h;
     };
+    // The traffic's tick on a thread of its own, beside the main thread's editor logic: join() waits for it. A cell the
+    // table does not hold is asked of the main thread, which answers inside join() (the editor's lists change
+    // between frames, so no other thread may read them).
+    struct AiTickThread {
+        struct Ask {
+            std::int64_t key;
+            float h = 0.f;
+            bool done = false;
+        };
+        std::mutex mu;
+        std::condition_variable cv_work, cv_main, cv_answer;
+        std::function<void()> job;
+        std::deque<Ask*> asks;
+        std::function<float(std::int64_t)> answer; // main thread
+        bool busy = false, quit = false;
+        bool in_flight = false;            // main thread only
+        std::atomic<bool> off_main{false}; // the running tick is not on the main thread
+        std::thread th;
+        void start(std::function<void()> j) {
+            if (!th.joinable()) th = std::thread([this] { run(); });
+            in_flight = true;
+            off_main.store(true);
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                job = std::move(j);
+                busy = true;
+            }
+            cv_work.notify_one();
+        }
+        void run() {
+            std::unique_lock<std::mutex> lk(mu);
+            for (;;) {
+                cv_work.wait(lk, [&] { return busy || quit; });
+                if (quit) return;
+                lk.unlock();
+                job();
+                lk.lock();
+                busy = false;
+                cv_main.notify_one();
+            }
+        }
+        float ask(std::int64_t key) {
+            Ask a{key};
+            std::unique_lock<std::mutex> lk(mu);
+            asks.push_back(&a);
+            cv_main.notify_one();
+            cv_answer.wait(lk, [&] { return a.done; });
+            return a.h;
+        }
+        void join() {
+            if (!in_flight) return;
+            std::unique_lock<std::mutex> lk(mu);
+            for (;;) {
+                cv_main.wait(lk, [&] { return !busy || !asks.empty(); });
+                if (asks.empty()) break;
+                Ask* a = asks.front();
+                asks.pop_front();
+                lk.unlock();
+                const float h = answer(a->key);
+                lk.lock();
+                a->h = h;
+                a->done = true;
+                cv_answer.notify_all();
+            }
+            in_flight = false;
+            off_main.store(false);
+        }
+        // Without waiting: whether no tick is under way any more. (One that asks for ground is seen through: it
+        // stands still until the main thread answers.)
+        bool settled() {
+            if (!in_flight) return true;
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                if (asks.empty() && busy) return false;
+            }
+            join();
+            return true;
+        }
+        ~AiTickThread() {
+            if (!th.joinable()) return;
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                quit = true;
+            }
+            cv_work.notify_one();
+            th.join();
+        }
+    } ai_tick;
+    ai_tick.answer = [&](std::int64_t key) {
+        std::uint64_t v = 0;
+        const float cx = (static_cast<int>(key >> 32) + 0.5f) * kAiGroundCell;
+        const float cy = (static_cast<std::int32_t>(static_cast<std::uint32_t>(key)) + 0.5f) * kAiGroundCell;
+        // (two wheels asked for the same cell)
+        if (ai_traffic_ground_table.find(key, v) && ai_ground_valid(AiGroundTable::gen(v), cx, cy))
+            return AiGroundTable::height(v);
+        return ai_ground_query(key, true);
+    };
+    // cells a car read for the first time: the main thread fills the ones around them ahead of the wheels
+    std::mutex ai_ground_edge_mu;
+    std::vector<std::int64_t> ai_ground_edge;
+    std::deque<std::int64_t> ai_ground_ahead; // main thread
+    std::function<float(float, float)> ai_traffic_ground_fn = [&](float gx, float gy) {
+        const int ix = static_cast<int>(std::floor(gx / kAiGroundCell)), iy = static_cast<int>(std::floor(gy / kAiGroundCell));
+        const std::int64_t key = ai_ground_key(ix, iy);
+        std::uint64_t v = 0;
+        auto* slot = ai_traffic_ground_table.find(key, v);
+        const bool hit = slot && ai_ground_valid(AiGroundTable::gen(v), (ix + 0.5f) * kAiGroundCell, (iy + 0.5f) * kAiGroundCell);
+        if (hit && (v & 1u) && AiGroundTable::gen(v) == ai_ground_snap.gen) return AiGroundTable::height(v);
+        if (!hit || !(v & 1u)) {
+            std::lock_guard<std::mutex> lk(ai_ground_edge_mu);
+            ai_ground_edge.push_back(key);
+        }
+        if (hit) {
+            const float h = AiGroundTable::height(v);
+            slot->val.compare_exchange_strong(v, AiGroundTable::pack(h, ai_ground_snap.gen, true));
+            return h;
+        }
+        return ai_tick.off_main.load() ? ai_tick.ask(key) : ai_ground_query(key, true);
+    };
+    auto ai_ground_fill_ahead = [&](double budget_ms) {
+        ai_ground_ahead.insert(ai_ground_ahead.end(), ai_ground_edge.begin(), ai_ground_edge.end());
+        ai_ground_edge.clear();
+        while (ai_ground_ahead.size() > 4000) ai_ground_ahead.pop_front(); // (long passed by)
+        const auto t0 = std::chrono::steady_clock::now();
+        while (!ai_ground_ahead.empty()) {
+            const std::int64_t key = ai_ground_ahead.front();
+            ai_ground_ahead.pop_front();
+            const int ix = static_cast<int>(key >> 32), iy = static_cast<std::int32_t>(static_cast<std::uint32_t>(key));
+            for (int dy = -2; dy <= 2; ++dy)
+                for (int dx = -2; dx <= 2; ++dx) {
+                    std::uint64_t v = 0;
+                    const std::int64_t k = ai_ground_key(ix + dx, iy + dy);
+                    if (ai_traffic_ground_table.find(k, v) &&
+                        ai_ground_valid(AiGroundTable::gen(v), (ix + dx + 0.5f) * kAiGroundCell, (iy + dy + 0.5f) * kAiGroundCell))
+                        continue;
+                    (void)ai_ground_query(k, false);
+                }
+            if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > budget_ms) break;
+        }
+    };
+    // (leaving the editor with a tick under way: it ends before anything it uses goes)
+    struct AiTickJoin {
+        AiTickThread& t;
+        ~AiTickJoin() { t.join(); }
+    } ai_tick_join{ai_tick};
+    // From here on `ai_traffic` waits for the tick under way first: every use of the traffic by the rest of the main
+    // loop is safe without knowing about the thread. Main thread only.
+    auto ai_traffic_joined = [&]() -> OoTraffic*& {
+        ai_tick.join();
+        return ai_traffic;
+    };
+#define ai_traffic (ai_traffic_joined())
 
+    bool ai_traffic_night = false;
+    // the AI cars' lit lamps (10 floats each), read before the tick starts: the coronas and the night lamps of the
+    // rest of the frame take them from here - asking the traffic there waited for the whole tick
+    std::vector<float> ai_lamps;
+    std::size_t ai_lamps_n = 0;
+    constexpr std::size_t kAiLampCap = 240;
     // the AI car picked with a click (0: none): its details / delete window (map_editor_run_loop_04)
     std::uint64_t ai_selected_id = 0;
     ai_pick_hook = [&](float mx, float my, float fw, float fh, const float* wvp, float* t_out,
@@ -356,6 +553,21 @@
             ai_traffic_seen_fp.erase(ok);
         }
     };
+    // A timetable bus put on a replaced lane: those stay in the network's list, 100 km down, and a trip's track finds
+    // them by their owner. Such a bus is taken off again (true: it was one).
+    auto ai_bus_on_retired_lane = [&](std::uint64_t id) {
+        const std::int32_t n = oo_traffic_car_count(ai_traffic);
+        for (std::int32_t i = n - 1; i >= 0; --i) {
+            std::uint64_t cid = 0;
+            std::int32_t mc = 0;
+            float m[16]{};
+            if (!oo_traffic_car(ai_traffic, i, &cid, &mc) || cid != id) continue;
+            if (!oo_traffic_car_body(ai_traffic, i, m) || m[14] > -50000.f) return false;
+            (void)oo_traffic_remove_car(ai_traffic, id);
+            return true;
+        }
+        return false;
+    };
     // the owners edited / deleted since their lanes went over: lanes out, the new ones in (see ai_traffic_sent_fp)
     auto ai_traffic_live_refresh = [&]() {
         if (!ai_traffic || ai_traffic_sent_fp.empty()) return;
@@ -439,24 +651,34 @@
         std::vector<int> station_entry; // track entry index per station (-1 unknown)
     };
     std::vector<AiDeparture> ai_departures;
-    // Herramientas > Buses IA: every departure under way on the whole map (worked out from the clock, seen or not)
-    struct AiBusRow {
-        std::size_t di = 0;
-        std::string line, trip, terminus;
-        int rel_min = 0, dur_min = 0;
-        bool has_pos = false; // where it is (its stations loaded), else where its next station's tile is
-        float x = 0.f, y = 0.f;
+    // Herramientas > Buses IA: every departure of the day by line (made with the departures, by their time of day)
+    struct AiLineGroup {
+        std::string line;
+        std::vector<std::size_t> deps; // indices into ai_departures
+        bool open = false;
     };
-    std::vector<AiBusRow> ai_bus_rows;
+    std::vector<AiLineGroup> ai_line_groups;
+    int ai_buses_running = 0; // departures under way now on the whole map, seen or not
     std::uint64_t ai_drive_request = 0;
     std::uint64_t ai_follow_id = 0, ai_follow_pick = 0;
+    // The bus picked in the list (Seguir / Conducir / Poner ahora / Ir a su hora), until it is on the road. It is
+    // looked after every frame (ai_pick_frame), not at the timetable's own pace of every two seconds.
     std::size_t ai_pending_follow = static_cast<std::size_t>(-1), ai_pending_drive = static_cast<std::size_t>(-1);
-    bool ai_pending_exact = false; // the camera is on the pending bus's exact place (its stations loaded)
+    bool ai_pending_start = false; // where its route begins, its stop times counted from now (else where the clock has it)
     // why the pending bus is not on the map yet (shown in the list, logged every 10 s), since when it waits, and
     // the station tile the camera was sent to for it
     std::string ai_pending_why;
-    double ai_pending_t0 = 0.0;
+    double ai_pending_t0 = 0.0, ai_pending_try_t = -100.0, ai_pending_goto_t = -100.0;
     int ai_pending_tile = -1;
+    int ai_pending_skip = 0;           // route entries passed over: something stands where it would start
+    std::size_t ai_pending_fed = 0;    // points along its route whose lanes went over, for the map size below
+    std::size_t ai_pending_fed_map = 0;
+    // the picked bus once on the road: put again if its lane is replaced under it while the map settles
+    std::uint64_t ai_picked_id = 0;
+    std::size_t ai_pick_di = 0;
+    bool ai_pick_start = false, ai_pick_shown = false;
+    int ai_pick_again = 0;
+    double ai_pick_t0 = 0.0, ai_pick_placed_t = 0.0, ai_pick_check_t = 0.0;
     // where the camera is to go (editor space): handled in the run loop by teleport_camera_to_entrypoint, which the
     // streaming follows (setting the camera target alone did not bring the bus's tiles in)
     std::optional<std::array<float, 2>> ai_goto_request;
@@ -490,6 +712,41 @@
                     for (const auto& stn : tm.data.trips[d.trip].stations) d.station_entry.push_back(stn.typ2 ? -1 : stn.track_entry_index);
                     ai_departures.push_back(std::move(d));
                 }
+        // by line for the list: the lines in natural order (9 before 84 before 84A), each one's departures by time of day
+        ai_line_groups.clear();
+        std::unordered_map<std::string, std::size_t> group_of;
+        for (std::size_t di = 0; di < ai_departures.size(); ++di) {
+            const std::string& ln = tm.data.trips[ai_departures[di].trip].line;
+            const auto [git, fresh] = group_of.try_emplace(ln, ai_line_groups.size());
+            if (fresh) {
+                ai_line_groups.emplace_back();
+                ai_line_groups.back().line = ln;
+            }
+            ai_line_groups[git->second].deps.push_back(di);
+        }
+        for (auto& g : ai_line_groups)
+            std::stable_sort(g.deps.begin(), g.deps.end(), [&](std::size_t a, std::size_t b) {
+                return std::fmod(ai_departures[a].dep_min, 1440.0) < std::fmod(ai_departures[b].dep_min, 1440.0);
+            });
+        std::sort(ai_line_groups.begin(), ai_line_groups.end(), [](const AiLineGroup& a, const AiLineGroup& b) {
+            const auto digit = [](char c) { return c >= '0' && c <= '9'; };
+            std::size_t i = 0, j = 0;
+            while (i < a.line.size() && j < b.line.size()) {
+                if (digit(a.line[i]) && digit(b.line[j])) {
+                    std::uint64_t na = 0, nb = 0;
+                    for (; i < a.line.size() && digit(a.line[i]); ++i) na = na * 10 + static_cast<std::uint64_t>(a.line[i] - '0');
+                    for (; j < b.line.size() && digit(b.line[j]); ++j) nb = nb * 10 + static_cast<std::uint64_t>(b.line[j] - '0');
+                    if (na != nb) return na < nb;
+                    continue;
+                }
+                const int ca = std::tolower(static_cast<unsigned char>(a.line[i])), cb = std::tolower(static_cast<unsigned char>(b.line[j]));
+                if (ca != cb) return ca < cb;
+                ++i;
+                ++j;
+            }
+            const std::size_t ra = a.line.size() - i, rb = b.line.size() - j;
+            return ra != rb ? ra < rb : a.line < b.line;
+        });
         log::info("ai traffic: timetable " + std::to_string(ai_departures.size()) + " departures in " +
                   std::to_string(tm.data.lines.size()) + " lines");
     };
@@ -512,6 +769,242 @@
         }
         oo_traffic_stop_side(ai_traffic, id, side);
     };
+    // Minutes into departure `d` at the clock's `clock_min` (past midnight counted on); from its duration on: not under way.
+    auto ai_departure_rel = [](const AiDeparture& d, double clock_min) {
+        double rel = clock_min - d.dep_min;
+        while (rel < 0.0) rel += 1440.0;
+        return rel;
+    };
+    // A stop of a trip, if its object is loaded (as trip_stop_position with `exact`, by the object index: that one
+    // walks every object of the map per stop).
+    auto ai_stop_pos = [&](std::int32_t id, std::array<float, 3>& out) {
+        ensure_edit_obj_index();
+        const auto it = edit_obj_by_id.find(id);
+        if (it == edit_obj_by_id.end() || !it->second) return false;
+        const auto& ob = *it->second;
+        const auto* sco = sco::load_sco(ob.sco_path);
+        const float tz = (sco && sco::skip_terrain_add(*sco)) ? 0.f : sample_terrain_editor_xy(ob.position.x, ob.position.y);
+        out = {ob.position.x, ob.position.y, ob.position.z + tz};
+        return true;
+    };
+    // The camera to where the picked bus goes (the streaming follows it).
+    auto ai_pending_go = [&](float x, float y, double now) {
+        if (now - ai_pending_goto_t < 0.3) return false;
+        ai_pending_goto_t = now;
+        stream_near_first = true;
+        ai_goto_request = std::array<float, 2>{x, y};
+        return true;
+    };
+    auto ai_pending_go_station = [&](const omsi::tt::Trip& tr, std::size_t q, double now) {
+        const int ti = q < tr.stations.size() ? tr.stations[q].tile_index : -1;
+        if (ti < 0 || ti >= static_cast<int>(cfg.global.tiles.size()) || ti == ai_pending_tile) return;
+        const auto& tl = cfg.global.tiles[static_cast<std::size_t>(ti)];
+        const auto [wx, wy] = world_from_tile_local(150.f, 150.f, tl.grid_x, tl.grid_y);
+        if (ai_pending_go(wx - tile_ox, wy - tile_oy, now)) ai_pending_tile = ti;
+    };
+    // The picked bus's lanes to the traffic right away, one point of its route a frame (a feed reaches 450 m; the
+    // ring round the view took up to 2.5 s to come by). True once all went over; the map grown: again.
+    auto ai_pending_feed = [&](const std::vector<std::array<float, 2>>& along) {
+        const std::size_t map_n = edit_splines.size() + edit_objects.size();
+        if (ai_pending_fed_map != map_n) {
+            ai_pending_fed_map = map_n;
+            ai_pending_fed = 0;
+        }
+        if (ai_pending_fed < along.size()) {
+            ai_traffic_feed(along[ai_pending_fed][0], along[ai_pending_fed][1]);
+            ++ai_pending_fed;
+            ai_pending_try_t = -100.0; // (on with it next frame)
+        }
+        return ai_pending_fed >= along.size();
+    };
+    struct AiPutCount {
+        int run = 0, track = 0, loaded = 0, close = 0, fail = 0;
+        int retired = 0; // buses that came out on a replaced lane
+    };
+    // Departure `di` on the road, `rel` minutes into its trip. pick: the one chosen in the list - the camera goes to
+    // it, its lanes go over first, and why it has to wait is told. at_start: where its route begins, its stop times
+    // counted from now. The car's id, 0 when it could not be put (yet).
+    auto ai_put_departure = [&](std::size_t di, double rel, bool pick, bool at_start, double clock_min, float ex, float ey,
+                                double now, AiPutCount& cnt) -> std::uint64_t {
+        auto& tm = omsi::tt::global_tt_man();
+        const auto& d = ai_departures[di];
+        const auto& tr = tm.data.trips[d.trip];
+        const double base_min = at_start ? clock_min : d.dep_min; // its stop times count from here
+        const float near_m = 420.f;
+        std::size_t k = 0; // the station it left last
+        if (!at_start)
+            while (k + 1 < d.times.size() && d.times[k + 1] <= rel) ++k;
+        // the stations still ahead, at their times (seconds of the day)
+        std::vector<double> stops;
+        std::vector<std::array<float, 2>> stop_at;
+        auto stops_ahead = [&](bool skip_missing) {
+            for (std::size_t q = k + 1; q < tr.stations.size(); ++q) {
+                const std::int32_t sid = tr.stations[q].object_id;
+                std::array<float, 3> sp{};
+                if (!ai_stop_pos(sid, sp)) {
+                    if (skip_missing) continue;
+                    break; // (the rest is not loaded yet)
+                }
+                const double dep = (base_min + (q < d.times.size() ? d.times[q] : d.dur_min)) * 60.0;
+                ai_stop_side(sid);
+                stops.insert(stops.end(), {static_cast<double>(sp[0]), static_cast<double>(sp[1]), static_cast<double>(sid), std::fmod(dep, 86400.0)});
+                stop_at.push_back({sp[0], sp[1]});
+            }
+        };
+        auto failed = [&](const std::string& no_reason) {
+            ++cnt.fail;
+            if (!pick) return;
+            // (openOMSI says why: no bus type, the track not in the lanes yet, something standing there)
+            char eb[256]{};
+            oo_traffic_last_error(ai_traffic, eb, sizeof(eb));
+            ai_pending_why = eb[0] ? std::string(omsi::ui::i18n::tr_lit("no se pudo poner: ")) + eb : no_reason;
+        };
+        auto far_off = [&](float x, float y) {
+            const float dist = pick ? std::hypot(x - camera.target_x, y - camera.target_y) : std::hypot(x - ex, y - ey);
+            if (dist <= near_m) return false;
+            if (pick) (void)ai_pending_go(x, y, now); // (loaded: to where it is)
+            return true;
+        };
+        int tk = tr.track_index;
+        if (tk == omsi::tt::Trip::kUnresolved) tk = tm.find_track_by_name(tr.track_name);
+        if (tk < 0 || tk >= static_cast<int>(tm.data.tracks.size())) {
+            // a trip with stations only (OMSI type 2): between the station it left and the next, by time
+            if (k + 1 >= tr.stations.size()) return 0;
+            std::array<float, 3> pa{}, pb{};
+            const bool ha = ai_stop_pos(tr.stations[k].object_id, pa), hb = ai_stop_pos(tr.stations[k + 1].object_id, pb);
+            if (!ha && (!hb || (pick && at_start))) {
+                if (pick) {
+                    ai_pending_go_station(tr, k, now);
+                    ai_pending_why = omsi::ui::i18n::tr_lit("sus paradas aun no estan cargadas");
+                }
+                return 0;
+            }
+            ++cnt.loaded;
+            const double span = (std::max)(0.01f, d.times[k + 1] - d.times[k]);
+            const float f = static_cast<float>(at_start ? 0.0 : std::clamp((rel - d.times[k]) / span, 0.0, 1.0));
+            const std::array<float, 2> here = ha && hb ? std::array<float, 2>{pa[0] + (pb[0] - pa[0]) * f, pa[1] + (pb[1] - pa[1]) * f}
+                                              : ha     ? std::array<float, 2>{pa[0], pa[1]}
+                                                       : std::array<float, 2>{pb[0], pb[1]};
+            if (far_off(here[0], here[1])) return 0;
+            ++cnt.close;
+            stops_ahead(false);
+            if (stops.empty()) {
+                if (pick) ai_pending_why = omsi::ui::i18n::tr_lit("sus paradas aun no estan cargadas");
+                return 0;
+            }
+            if (pick) {
+                std::vector<std::array<float, 2>> along;
+                along.push_back(here);
+                for (const auto& s : stop_at)
+                    if (along.size() < 6 && std::hypot(s[0] - along.back()[0], s[1] - along.back()[1]) > 250.f) along.push_back(s);
+                if (!ai_pending_feed(along)) return 0;
+            }
+            std::uint64_t id = oo_traffic_service_bus_stations(ai_traffic, "", here[0], here[1], stops.data(), stops.size() / 4,
+                                                               tr.line.c_str(), tr.terminus.c_str());
+            if (id && ai_bus_on_retired_lane(id)) id = 0;
+            if (!id) {
+                failed(std::string(omsi::ui::i18n::tr_lit("no se pudo poner: ")) + "?");
+                return 0;
+            }
+            log::info("ai traffic: timetable bus '" + tr.name + "' (line " + tr.line + ", stations only) " +
+                      std::to_string(static_cast<int>(rel)) + " min under way, " +
+                      std::to_string(static_cast<int>(std::hypot(here[0] - ex, here[1] - ey))) + " m from the view, " +
+                      std::to_string(stops.size() / 4) + " stops ahead");
+            return id;
+        }
+        const auto& entries = tm.data.tracks[static_cast<std::size_t>(tk)].entries;
+        if (entries.size() < 2) return 0;
+        ++cnt.track;
+        // where it is now: between the station it left and the next, by the share of that stretch's time
+        int e0 = k < d.station_entry.size() ? d.station_entry[k] : -1;
+        int e1 = k + 1 < d.station_entry.size() ? d.station_entry[k + 1] : -1;
+        if (e0 < 0) e0 = 0;
+        if (e1 < e0) e1 = static_cast<int>(entries.size()) - 1;
+        const double span = k + 1 < d.times.size() ? (std::max)(0.01f, d.times[k + 1] - d.times[k]) : 1.0;
+        const double f = at_start || k >= d.times.size() ? 0.0 : std::clamp((rel - d.times[k]) / span, 0.0, 1.0);
+        std::size_t ke = (std::min)(entries.size() - 1, static_cast<std::size_t>(e0 + (e1 - e0) * f));
+        if (pick) ke = (std::min)(entries.size() - 1, ke + static_cast<std::size_t>(ai_pending_skip));
+        // the picked bus: which of its route's owners are loaded, and where (asked for many entries at a time)
+        std::unordered_map<std::int32_t, std::array<float, 2>> spl_at;
+        if (pick) {
+            ensure_edit_obj_index();
+            spl_at.reserve(edit_splines.size());
+            for (const auto& sp : edit_splines) spl_at.emplace(sp.id, std::array<float, 2>{sp.position.x, sp.position.y});
+        }
+        auto owner_at = [&](std::int32_t oid) -> std::optional<std::array<float, 2>> {
+            if (const auto s = spl_at.find(oid); s != spl_at.end()) return s->second;
+            if (const auto o = edit_obj_by_id.find(oid); o != edit_obj_by_id.end() && o->second)
+                return std::array<float, 2>{o->second->position.x, o->second->position.y};
+            return std::nullopt;
+        };
+        std::vector<std::array<float, 3>> pts;
+        if ((pick && !owner_at(entries[ke].id)) || !track_entry_points(entries[ke], nullptr, pts) || pts.empty()) {
+            if (!pick) return 0; // (not loaded: not here)
+            // the picked bus: the nearest entry of its stretch between the two stations that is loaded; none: the camera
+            // to the tile of the station it is nearer to (the entry where the timetable has it could lie on a tile that
+            // never streamed in, and it waited for ever)
+            bool found = false;
+            // (at its start: once the tile of its first station is in, the entry nearest to it)
+            std::array<float, 3> first_at{};
+            if (!at_start || !stream_busy() || (k < tr.stations.size() && ai_stop_pos(tr.stations[k].object_id, first_at)))
+                for (int dq = 1; dq <= 40 && !found; ++dq)
+                    for (const int q : {static_cast<int>(ke) + dq, static_cast<int>(ke) - dq})
+                        if (q >= e0 && q <= e1 && q < static_cast<int>(entries.size()) &&
+                            owner_at(entries[static_cast<std::size_t>(q)].id) &&
+                            track_entry_points(entries[static_cast<std::size_t>(q)], nullptr, pts) && !pts.empty()) {
+                            ke = static_cast<std::size_t>(q);
+                            found = true;
+                            break;
+                        }
+            if (!found) {
+                ai_pending_go_station(tr, f < 0.5 || tr.stations.empty() ? k : (std::min)(k + 1, tr.stations.size() - 1), now);
+                ai_pending_why = omsi::ui::i18n::tr_lit("su recorrido entre '") + (k < tr.stations.size() ? tr.stations[k].name : std::string("?")) +
+                                 omsi::ui::i18n::tr_lit("' y la siguiente parada aun no esta cargado");
+                return 0;
+            }
+        }
+        ++cnt.loaded;
+        if (far_off(pts[0][0], pts[0][1])) return 0;
+        ++cnt.close;
+        if (pick) {
+            // (its route ends where the lanes the traffic knows end: those of what is loaded of it first)
+            std::vector<std::array<float, 2>> along;
+            along.push_back({pts[0][0], pts[0][1]});
+            for (std::size_t q = ke + 1; q < entries.size() && along.size() < 6; ++q) {
+                const auto at = owner_at(entries[q].id);
+                if (!at) break;
+                if (std::hypot((*at)[0] - along.back()[0], (*at)[1] - along.back()[1]) > 380.f) along.push_back(*at);
+            }
+            if (!ai_pending_feed(along)) return 0;
+        }
+        std::vector<std::int64_t> ent;
+        for (std::size_t q = ke; q < entries.size(); ++q)
+            ent.insert(ent.end(), {static_cast<std::int64_t>(entries[q].id), static_cast<std::int64_t>(entries[q].path_index)});
+        stops_ahead(true);
+        std::uint64_t id = oo_traffic_service_bus(ai_traffic, "", ent.data(), ent.size() / 2, stops.data(), stops.size() / 4,
+                                                  tr.line.c_str(), tr.terminus.c_str());
+        if (id && ai_bus_on_retired_lane(id)) {
+            // (by where it is instead: from station to station over the lanes in use. One of the timetable's own only as
+            //  far as it is seen: the way through all of a line's stops took 0.1-0.2 s to look for)
+            ++cnt.retired;
+            const std::size_t n_st = pick ? stops.size() / 4 : (std::min)(stops.size() / 4, std::size_t{4});
+            id = stops.empty() ? 0
+                               : oo_traffic_service_bus_stations(ai_traffic, "", pts[0][0], pts[0][1], stops.data(), n_st,
+                                                                 tr.line.c_str(), tr.terminus.c_str());
+            if (id && ai_bus_on_retired_lane(id)) id = 0;
+            log::info(std::string("ai traffic: timetable bus on a replaced lane, ") + (id ? "put by position" : "not placed"));
+        }
+        if (!id) {
+            failed(omsi::ui::i18n::tr_lit("sus carriles aun no estan en la red del trafico (") + std::to_string(ent.size() / 2) + " tramos)");
+            return 0;
+        }
+        log::info("ai traffic: timetable bus '" + tr.name + "' (line " + tr.line + ") dep " +
+                  std::to_string(static_cast<int>(d.dep_min / 60)) + ":" + std::to_string(static_cast<int>(std::fmod(d.dep_min, 60.0))) +
+                  ", " + std::to_string(static_cast<int>(rel)) + " min under way, at entry " + std::to_string(ke) + "/" +
+                  std::to_string(entries.size()) + ", " + std::to_string(static_cast<int>(std::hypot(pts[0][0] - ex, pts[0][1] - ey))) +
+                  " m from the view, " + std::to_string(stops.size() / 4) + " stops ahead");
+        return id;
+    };
     auto ai_service_frame = [&](float ex, float ey, double now) {
         static const int env_n = [] {
             const char* e = std::getenv("OMSI_AI_SERVICE");
@@ -519,19 +1012,20 @@
         }();
         const int cap = env_n >= 0 ? env_n : 16;
         if (cap <= 0) return;
-        // (every half second while a bus picked in the list waits to be placed: it shows as soon as its place loads)
-        const bool waiting_pick = ai_pending_follow != static_cast<std::size_t>(-1) || ai_pending_drive != static_cast<std::size_t>(-1);
-        if (now - ai_service_t < (waiting_pick ? 0.5 : 2.0)) return;
+        if (now - ai_service_t < 2.0) return;
         const double dt_wall = ai_service_t < 0.0 ? 0.0 : now - ai_service_t;
         ai_service_t = now;
         if (!ai_departures_built) ai_service_build();
-        auto& tm = omsi::tt::global_tt_man();
         const double clock_min = static_cast<double>(panel.imgui_state().sim_hour) * 60.0;
         // the clock jumped (set by hand, not run): every bus to where the new time has it
         const bool jumped = ai_service_clock >= 0.0 && std::fabs(clock_min - ai_service_clock) > 3.0 + dt_wall * 0.5 &&
                             std::fabs(std::fabs(clock_min - ai_service_clock) - 1440.0) > 3.0;
         ai_service_clock = clock_min;
-        if (jumped) ai_departures_done.clear();
+        static std::unordered_map<std::size_t, double> s_retry_at; // departures that came out on a replaced lane
+        if (jumped) {
+            ai_departures_done.clear();
+            s_retry_at.clear();
+        }
         // buses gone (trip done, taken off) or gone_far from the view
         std::unordered_map<std::uint64_t, std::array<float, 2>> pos_of;
         {
@@ -545,292 +1039,56 @@
             }
         }
         for (auto it = ai_service_buses.begin(); it != ai_service_buses.end();) {
-            bool gone_far = jumped;
-            if (const auto pp = pos_of.find(it->id); pp != pos_of.end())
+            // (one put at the start of its route from the list runs by its own times: the clock's jumps leave it alone)
+            const bool moved = jumped && !it->own_time;
+            bool gone_far = moved;
+            if (const auto pp = pos_of.find(it->id); pp != pos_of.end() && (!it->own_time || now - it->born > 5.0))
                 gone_far = gone_far || std::hypot(pp->second[0] - ex, pp->second[1] - ey) > 650.f;
             if (gone_far) (void)oo_traffic_remove_car(ai_traffic, it->id);
             const bool vanished = !pos_of.count(it->id) && now - it->born > 6.0;
-            if (vanished && !jumped) ai_departures_done.insert(it->trip);
+            // (nor does the timetable send one that ran ahead of it out a second time)
+            if ((vanished && !moved) || (gone_far && it->own_time)) ai_departures_done.insert(it->trip);
             if (gone_far || vanished) {
                 log::info(std::string("ai traffic: timetable bus ") + std::to_string(it->id) + " off: " +
-                          (jumped ? "clock moved" : gone_far ? "far from the view" : "trip done / taken off"));
+                          (moved ? "clock moved" : gone_far ? "far from the view" : "trip done / taken off"));
                 it = ai_service_buses.erase(it);
             }
             else ++it;
         }
-        // (the list is made at the cap too: it went stale once the map had its buses)
-        const bool at_cap = static_cast<int>(ai_service_buses.size()) >= cap;
-        std::vector<std::array<float, 3>> pts;
-        int placed = 0, c_run = 0, c_track = 0, c_loaded = 0, c_near = 0, c_fail = 0;
-        // the list: every departure under way now
-        ai_bus_rows.clear();
-        for (std::size_t di = 0; di < ai_departures.size() && ai_bus_rows.size() < 400; ++di) {
-            const auto& d = ai_departures[di];
-            double rel = clock_min - d.dep_min;
-            if (rel < 0.0) rel += 1440.0;
-            if (rel < 0.0 || rel >= d.dur_min) continue;
-            const auto& tr = tm.data.trips[d.trip];
-            AiBusRow r;
-            r.di = di;
-            r.line = tr.line;
-            r.trip = tr.name;
-            r.terminus = tr.terminus;
-            r.rel_min = static_cast<int>(rel);
-            r.dur_min = static_cast<int>(d.dur_min);
-            std::size_t k = 0;
-            while (k + 1 < d.times.size() && d.times[k + 1] <= rel) ++k;
-            for (std::size_t q = k; q < tr.stations.size() && q <= k + 1; ++q) {
-                AiTrip::Stop s2;
-                s2.id = tr.stations[q].object_id;
-                std::array<float, 3> sp{};
-                bool exact = false;
-                if (trip_stop_position(s2, sp, exact) && exact) {
-                    r.has_pos = true;
-                    r.x = sp[0];
-                    r.y = sp[1];
-                    break;
-                }
-            }
-            if (!r.has_pos && k + 1 < tr.stations.size()) {
-                // (not loaded: the middle of its next station's tile)
-                const int ti = tr.stations[k + 1].tile_index;
-                if (ti >= 0 && ti < static_cast<int>(cfg.global.tiles.size())) {
-                    const auto& tl = cfg.global.tiles[static_cast<std::size_t>(ti)];
-                    const auto [wx, wy] = world_from_tile_local(150.f, 150.f, tl.grid_x, tl.grid_y);
-                    r.x = wx - tile_ox;
-                    r.y = wy - tile_oy;
-                }
-            }
-            ai_bus_rows.push_back(std::move(r));
-        }
-        // Seguir / Conducir on a bus not on the map yet: the camera went to it; it is placed first, over the cap
-        // and from farther off, and the camera goes to its exact place once its stations are loaded
+        ai_buses_running = 0;
+        for (const auto& d : ai_departures) ai_buses_running += ai_departure_rel(d, clock_min) < d.dur_min ? 1 : 0;
+        // (a bus picked in the list comes first: the others not in its way, nor in its time)
         constexpr std::size_t kNone = static_cast<std::size_t>(-1);
-        for (std::size_t* pend : {&ai_pending_follow, &ai_pending_drive}) {
-            if (*pend == kNone) continue;
-            ai_departures_done.erase(*pend);
-            const AiBusRow* row = nullptr;
-            for (const auto& r : ai_bus_rows)
-                if (r.di == *pend) row = &r;
-            if (!row) {
-                *pend = kNone;
-                panel.set_status(omsi::ui::i18n::tr_lit("Bus IA: ese viaje ya termino"));
-                continue;
-            }
-            bool on_map = false;
-            for (const auto& b : ai_service_buses)
-                if (b.trip == *pend) {
-                    on_map = true;
-                    if (pend == &ai_pending_follow) {
-                        ai_follow_pick = b.id;
-                        *pend = kNone;
-                    }
-                }
-            if (!on_map && row->has_pos && !ai_pending_exact) {
-                ai_pending_exact = true;
-                ai_goto_request = std::array<float, 2>{row->x, row->y};
-            }
-            if (!on_map) {
-                const double waited = now - ai_pending_t0;
-                static double s_pend_log_t = 0.0;
-                if (now - s_pend_log_t > 10.0) {
-                    s_pend_log_t = now;
-                    log::info("ai traffic: list bus '" + row->trip + "' (line " + row->line + ") not placed after " +
-                              std::to_string(static_cast<int>(waited)) + " s: " +
-                              (ai_pending_why.empty() ? std::string("waiting for its place to load") : ai_pending_why));
-                }
-                if (waited > 90.0) {
-                    panel.set_status(omsi::ui::i18n::tr_lit("Bus IA: no se pudo colocar '") + row->trip + "': " +
-                                     (ai_pending_why.empty() ? std::string(omsi::ui::i18n::tr_lit("su zona no cargo")) : ai_pending_why));
-                    log::warn("ai traffic: list bus '" + row->trip + "' given up after 90 s: " + ai_pending_why);
-                    *pend = kNone;
-                }
-            }
-        }
-        const bool any_pending = ai_pending_follow != kNone || ai_pending_drive != kNone;
-        if (at_cap && !any_pending) return;
-        std::vector<std::size_t> order;
-        order.reserve(ai_departures.size() + 2);
-        for (const std::size_t pd : {ai_pending_follow, ai_pending_drive})
-            if (pd != kNone && pd < ai_departures.size()) order.push_back(pd);
-        const std::size_t n_first = order.size();
-        for (std::size_t di = 0; di < ai_departures.size(); ++di)
-            if (di != ai_pending_follow && di != ai_pending_drive) order.push_back(di);
-        for (std::size_t oi = 0; oi < order.size(); ++oi) {
-            const std::size_t di = order[oi];
-            const bool pend = oi < n_first;
-            if (!pend && (placed >= 2 || at_cap)) break;
-            const float near_m = pend ? 900.f : 420.f;
-            const auto& d = ai_departures[di];
-            double rel = clock_min - d.dep_min;
-            if (rel < 0.0) rel += 1440.0;
-            if (rel < 0.0 || rel >= d.dur_min) continue; // not under way now
-            ++c_run;
+        if (ai_pending_follow != kNone || ai_pending_drive != kNone) return;
+        if (static_cast<int>(ai_service_buses.size()) >= cap) return;
+        int placed = 0;
+        AiPutCount cnt;
+        for (std::size_t di = 0; di < ai_departures.size() && placed < 2; ++di) {
+            const double rel = ai_departure_rel(ai_departures[di], clock_min);
+            if (rel >= ai_departures[di].dur_min) continue; // not under way now
+            ++cnt.run;
             bool active = ai_departures_done.count(di) != 0;
             for (const auto& b : ai_service_buses) active |= b.trip == di;
             if (active) continue;
-            const auto& tr = tm.data.trips[d.trip];
-            int tk = tr.track_index;
-            if (tk == omsi::tt::Trip::kUnresolved) tk = tm.find_track_by_name(tr.track_name);
-            if (tk < 0 || tk >= static_cast<int>(tm.data.tracks.size())) {
-                // a trip with stations only (OMSI type 2): between the station it left and the next, by time
-                std::size_t k = 0;
-                while (k + 1 < d.times.size() && d.times[k + 1] <= rel) ++k;
-                if (k + 1 >= tr.stations.size()) continue;
-                AiTrip::Stop a2, b2;
-                a2.id = tr.stations[k].object_id;
-                b2.id = tr.stations[k + 1].object_id;
-                std::array<float, 3> pa{}, pb{};
-                bool ea = false, eb = false;
-                const bool ha = trip_stop_position(a2, pa, ea) && ea, hb = trip_stop_position(b2, pb, eb) && eb;
-                if (!ha && !hb) continue;
-                ++c_loaded;
-                const double span = (std::max)(0.01f, d.times[k + 1] - d.times[k]);
-                const double f = std::clamp((rel - d.times[k]) / span, 0.0, 1.0);
-                std::array<float, 3> here = ha && hb ? std::array<float, 3>{static_cast<float>(pa[0] + (pb[0] - pa[0]) * f),
-                                                                           static_cast<float>(pa[1] + (pb[1] - pa[1]) * f), 0.f}
-                                                     : (ha ? pa : pb);
-                const float dist = std::hypot(here[0] - ex, here[1] - ey);
-                if (dist > near_m) {
-                    if (pend) ai_goto_request = std::array<float, 2>{here[0], here[1]}; // (loaded: to where it is now)
-                    continue;
-                }
-                ++c_near;
-                std::vector<double> stops;
-                for (std::size_t q = k + 1; q < tr.stations.size(); ++q) {
-                    AiTrip::Stop s2;
-                    s2.id = tr.stations[q].object_id;
-                    std::array<float, 3> sp{};
-                    bool exact = false;
-                    if (!trip_stop_position(s2, sp, exact) || !exact) break; // (the rest is not loaded yet)
-                    const double dep = (d.dep_min + (q < d.times.size() ? d.times[q] : d.dur_min)) * 60.0;
-                    ai_stop_side(s2.id);
-                stops.insert(stops.end(), {sp[0], sp[1], static_cast<double>(s2.id), std::fmod(dep, 86400.0)});
-                }
-                if (stops.empty()) {
-                    if (pend) ai_pending_why = omsi::ui::i18n::tr_lit("sus paradas aun no estan cargadas");
-                    continue;
-                }
-                const std::uint64_t id = oo_traffic_service_bus_stations(ai_traffic, "", here[0], here[1], stops.data(),
-                                                                         stops.size() / 4, tr.line.c_str(), tr.terminus.c_str());
-                if (!id) {
-                    ++c_fail;
-                    if (pend) {
-                        char eb[256]{};
-                        oo_traffic_last_error(ai_traffic, eb, sizeof(eb));
-                        ai_pending_why = std::string(omsi::ui::i18n::tr_lit("no se pudo poner: ")) + (eb[0] ? eb : "?");
-                    }
-                    continue;
-                }
-                ai_service_buses.push_back({id, di, now});
-                if (di == ai_pending_follow) {
-                    ai_follow_pick = id;
-                    ai_pending_follow = static_cast<std::size_t>(-1);
-                }
-                ++placed;
-                log::info("ai traffic: timetable bus '" + tr.name + "' (line " + tr.line + ", stations only) " +
-                          std::to_string(static_cast<int>(rel)) + " min under way, " + std::to_string(static_cast<int>(dist)) +
-                          " m from the view, " + std::to_string(stops.size() / 4) + " stops ahead");
-                if (static_cast<int>(ai_service_buses.size()) >= cap) break;
-                continue;
-            }
-            const auto& entries = tm.data.tracks[static_cast<std::size_t>(tk)].entries;
-            if (entries.size() < 2) continue;
-            ++c_track;
-            // where it is now: between the station it left and the next, by the share of that stretch's time
-            std::size_t k = 0;
-            while (k + 1 < d.times.size() && d.times[k + 1] <= rel) ++k;
-            int e0 = k < d.station_entry.size() ? d.station_entry[k] : -1;
-            int e1 = k + 1 < d.station_entry.size() ? d.station_entry[k + 1] : -1;
-            if (e0 < 0) e0 = 0;
-            if (e1 < e0) e1 = static_cast<int>(entries.size()) - 1;
-            const double span = k + 1 < d.times.size() ? (std::max)(0.01f, d.times[k + 1] - d.times[k]) : 1.0;
-            const double f = std::clamp((rel - d.times[k]) / span, 0.0, 1.0);
-            std::size_t ke = (std::min)(entries.size() - 1, static_cast<std::size_t>(e0 + (e1 - e0) * f));
-            if (!track_entry_points(entries[ke], nullptr, pts) || pts.empty()) {
-                // (not loaded: not here) - a bus picked in the list: the nearest entry of its stretch between the two
-                // stations that is loaded; none: the camera to the tile of the station it is nearer to (the entry where
-                // the timetable has it could lie on a tile that never streamed in, and it waited for ever)
-                bool found = false;
-                if (pend) {
-                    for (int dq = 1; dq <= 40 && !found; ++dq)
-                        for (const int q : {static_cast<int>(ke) + dq, static_cast<int>(ke) - dq})
-                            if (q >= e0 && q <= e1 && q < static_cast<int>(entries.size()) &&
-                                track_entry_points(entries[static_cast<std::size_t>(q)], nullptr, pts) && !pts.empty()) {
-                                ke = static_cast<std::size_t>(q);
-                                found = true;
-                                break;
-                            }
-                    if (!found) {
-                        const std::size_t sq = f < 0.5 ? k : (std::min)(k + 1, tr.stations.size() - 1);
-                        const int ti = sq < tr.stations.size() ? tr.stations[sq].tile_index : -1;
-                        if (ti >= 0 && ti < static_cast<int>(cfg.global.tiles.size()) && ti != ai_pending_tile) {
-                            ai_pending_tile = ti;
-                            const auto& tl = cfg.global.tiles[static_cast<std::size_t>(ti)];
-                            const auto [wx, wy] = world_from_tile_local(150.f, 150.f, tl.grid_x, tl.grid_y);
-                            ai_goto_request = std::array<float, 2>{wx - tile_ox, wy - tile_oy};
-                        }
-                        ai_pending_why = omsi::ui::i18n::tr_lit("su recorrido entre '") + (k < tr.stations.size() ? tr.stations[k].name : std::string("?")) +
-                                         omsi::ui::i18n::tr_lit("' y la siguiente parada aun no esta cargado");
-                    }
-                }
-                if (!found) continue;
-            }
-            ++c_loaded;
-            const float dist = std::hypot(pts[0][0] - ex, pts[0][1] - ey);
-            if (dist > near_m) {
-                if (pend) ai_goto_request = std::array<float, 2>{pts[0][0], pts[0][1]}; // (loaded: to where it is now)
-                continue;
-            }
-            ++c_near;
-            std::vector<std::int64_t> ent;
-            for (std::size_t q = ke; q < entries.size(); ++q)
-                ent.insert(ent.end(), {static_cast<std::int64_t>(entries[q].id), static_cast<std::int64_t>(entries[q].path_index)});
-            // the stations still ahead, at their timetable times (seconds of the day)
-            std::vector<double> stops;
-            for (std::size_t q = k + 1; q < tr.stations.size(); ++q) {
-                AiTrip::Stop s2;
-                s2.id = tr.stations[q].object_id;
-                std::array<float, 3> sp{};
-                bool exact = false;
-                if (!trip_stop_position(s2, sp, exact) || !exact) continue;
-                const double dep = (d.dep_min + (q < d.times.size() ? d.times[q] : d.dur_min)) * 60.0;
-                ai_stop_side(s2.id);
-                stops.insert(stops.end(), {sp[0], sp[1], static_cast<double>(s2.id), std::fmod(dep, 86400.0)});
-            }
-            const std::uint64_t id = oo_traffic_service_bus(ai_traffic, "", ent.data(), ent.size() / 2, stops.data(),
-                                                            stops.size() / 4, tr.line.c_str(), tr.terminus.c_str());
+            if (const auto r = s_retry_at.find(di); r != s_retry_at.end() && now < r->second) continue;
+            const std::uint64_t id = ai_put_departure(di, rel, false, false, clock_min, ex, ey, now, cnt);
             if (!id) {
-                ++c_fail;
-                if (pend) {
-                    // (openOMSI says why: no bus type, the track not in the lanes yet, something standing there)
-                    char eb[256]{};
-                    oo_traffic_last_error(ai_traffic, eb, sizeof(eb));
-                    ai_pending_why = eb[0] ? std::string(omsi::ui::i18n::tr_lit("no se pudo poner: ")) + eb
-                                           : omsi::ui::i18n::tr_lit("sus carriles aun no estan en la red del trafico (") + std::to_string(ent.size() / 2) + " tramos)";
-                }
-                continue;
+                if (cnt.retired == 0) continue;
+                s_retry_at[di] = now + 30.0;
+                break; // (one of those a pass: each costs a search)
             }
-            ai_service_buses.push_back({id, di, now});
-            if (di == ai_pending_follow) {
-                ai_follow_pick = id;
-                ai_pending_follow = static_cast<std::size_t>(-1);
-            }
+            ai_service_buses.push_back({id, di, now, false});
             ++placed;
-            log::info("ai traffic: timetable bus '" + tr.name + "' (line " + tr.line + ") dep " +
-                      std::to_string(static_cast<int>(d.dep_min / 60)) + ":" + std::to_string(static_cast<int>(std::fmod(d.dep_min, 60.0))) +
-                      ", " + std::to_string(static_cast<int>(rel)) + " min under way, at entry " + std::to_string(ke) + "/" +
-                      std::to_string(entries.size()) + ", " + std::to_string(static_cast<int>(dist)) + " m from the view, " +
-                      std::to_string(stops.size() / 4) + " stops ahead");
+            if (cnt.retired > 0) break;
             if (static_cast<int>(ai_service_buses.size()) >= cap) break;
         }
         static double s_diag_t = 0.0;
         if (now - s_diag_t > 10.0) {
             s_diag_t = now;
             log::info("ai traffic: timetable at " + std::to_string(static_cast<int>(clock_min / 60)) + "h: " +
-                      std::to_string(c_run) + " under way, " + std::to_string(c_track) + " with a track, " +
-                      std::to_string(c_loaded) + " where the map is loaded, " + std::to_string(c_near) + " near the view, " +
-                      std::to_string(c_fail) + " not placed, " + std::to_string(ai_service_buses.size()) + " buses on the road");
+                      std::to_string(cnt.run) + " under way, " + std::to_string(cnt.track) + " with a track, " +
+                      std::to_string(cnt.loaded) + " where the map is loaded, " + std::to_string(cnt.close) + " near the view, " +
+                      std::to_string(cnt.fail) + " not placed, " + std::to_string(ai_service_buses.size()) + " buses on the road");
             for (const auto& b : ai_service_buses) {
                 char dbg[512];
                 if (oo_traffic_car_debug(ai_traffic, b.id, dbg, sizeof(dbg)))
@@ -1060,79 +1318,305 @@
         set_angles(std::atan2(-fwd.y, -fwd.x), 1.2f); // turns with it
         ai_follow_snap = false;
     };
-    // Herramientas > Buses IA (horario): the timetable buses under way on the whole map, Seguir / Conducir per bus
+    // A departure picked in the list. start: from the start of its route (its hour or not), else where the clock has it.
+    auto ai_pending_set = [&](std::size_t di, bool drive, bool start) {
+        constexpr std::size_t kNone = static_cast<std::size_t>(-1);
+        ai_pending_follow = drive ? kNone : di;
+        ai_pending_drive = drive ? di : kNone;
+        ai_pending_start = start;
+        ai_pending_why.clear();
+        ai_pending_t0 = glfwGetTime();
+        ai_pending_try_t = ai_pending_goto_t = -100.0;
+        ai_pending_tile = -1;
+        ai_pending_skip = 0;
+        ai_pending_fed = ai_pending_fed_map = 0;
+        ai_pick_again = 0;
+        ai_picked_id = 0;
+    };
+    auto ai_pick_departure = [&](std::size_t di, bool drive, bool start, bool to_its_hour) {
+        if (di >= ai_departures.size()) return;
+        // (a vehicle followed, or the player's bus driven, held the camera and brought it back from the new place)
+        if (bus_drive_active) exit_bus_drive();
+        if (ai_follow_id != 0) {
+            ai_follow_id = 0;
+            ai_follow_sticky = false;
+            ai_follow_release_cam();
+        }
+        panel.imgui_state().follow_ai_bus = false;
+        if (to_its_hour) {
+            // (a few seconds past it: exactly on it, rounding left the trip a day away)
+            panel.imgui_state().sim_hour = static_cast<float>(std::fmod(ai_departures[di].dep_min + 0.1, 1440.0) / 60.0);
+            ai_service_t = -100.0; // (the other buses to where that hour has them, at once)
+        }
+        ai_pending_set(di, drive, start);
+        const auto& tr = omsi::tt::global_tt_man().data.trips[ai_departures[di].trip];
+        log::info("ai pick: '" + tr.name + "' (line " + tr.line + ")" + (to_its_hour ? ", at its hour" : start ? ", from its start now" : ", where it is now"));
+    };
+    // Every frame of the traffic (its cars at rest): the picked bus on the road as soon as its place allows it.
+    auto ai_pick_frame = [&](float ex, float ey, double now) {
+        constexpr std::size_t kNone = static_cast<std::size_t>(-1);
+        const double clock_min = static_cast<double>(panel.imgui_state().sim_hour) * 60.0;
+        // OMSI_AI_TEST_PICK=now|hour: 5 s after the map came up, a departure that has not left yet, starting on a part
+        // of the map that is not loaded if there is one
+        {
+            static const char* const s_test = std::getenv("OMSI_AI_TEST_PICK");
+            static bool s_tested = false;
+            static double s_ready_t = -1.0;
+            if (s_test && *s_test && !s_tested && !ai_departures.empty() && !stream_busy()) {
+                if (s_ready_t < 0.0) s_ready_t = now;
+                if (now - s_ready_t > 5.0) {
+                    s_tested = true;
+                    std::size_t best = kNone;
+                    double best_score = 1e30;
+                    for (std::size_t di = 0; di < ai_departures.size(); ++di) {
+                        const auto& d = ai_departures[di];
+                        const auto& tr = omsi::tt::global_tt_man().data.trips[d.trip];
+                        if (tr.stations.size() < 4 || ai_departure_rel(d, clock_min) < d.dur_min) continue;
+                        double wait = std::fmod(d.dep_min, 1440.0) - clock_min;
+                        if (wait < 10.0) wait += 1440.0;
+                        std::array<float, 3> at{};
+                        const double score = wait + (ai_stop_pos(tr.stations[0].object_id, at) ? 10000.0 : 0.0);
+                        if (score < best_score) {
+                            best_score = score;
+                            best = di;
+                        }
+                    }
+                    if (best == kNone) log::warn("ai pick: test found no departure to pick");
+                    else ai_pick_departure(best, false, true, std::strcmp(s_test, "hour") == 0);
+                }
+            }
+        }
+        // the one just put: its road's lanes can still be replaced while the map settles, and it goes with them
+        if (ai_picked_id != 0 && now - ai_pick_check_t > 0.25) {
+            ai_pick_check_t = now;
+            const auto bus = std::find_if(ai_service_buses.begin(), ai_service_buses.end(),
+                                          [&](const AiServiceBus& b) { return b.id == ai_picked_id; });
+            if (bus == ai_service_buses.end() || now - ai_pick_placed_t > 15.0) {
+                ai_picked_id = 0; // (settled, or taken off by the timetable)
+            } else {
+                bool there = false;
+                const int nc = oo_traffic_car_count(ai_traffic);
+                for (int i = 0; i < nc && !there; ++i) {
+                    std::uint64_t cid = 0;
+                    int mc = 0;
+                    there = oo_traffic_car(ai_traffic, i, &cid, &mc) && cid == ai_picked_id;
+                }
+                if (!there) {
+                    ai_service_buses.erase(bus);
+                    const int again = ai_pick_again + 1;
+                    const double t0 = ai_pick_t0;
+                    ai_picked_id = 0;
+                    log::info("ai pick: gone again after " + std::to_string(static_cast<int>((now - ai_pick_placed_t) * 1000.0)) + " ms" +
+                              (again <= 3 ? ", put once more" : ""));
+                    if (again <= 3 && ai_pending_follow == kNone && ai_pending_drive == kNone) {
+                        ai_pending_set(ai_pick_di, false, ai_pick_start);
+                        ai_pending_t0 = t0;
+                        ai_pick_again = again;
+                    }
+                }
+            }
+        }
+        std::size_t* const pend = ai_pending_follow != kNone ? &ai_pending_follow : ai_pending_drive != kNone ? &ai_pending_drive : nullptr;
+        if (!pend) return;
+        const std::size_t di = *pend;
+        if (di >= ai_departures.size()) {
+            *pend = kNone;
+            return;
+        }
+        const bool drive = pend == &ai_pending_drive;
+        const auto& d = ai_departures[di];
+        const auto& tr = omsi::tt::global_tt_man().data.trips[d.trip];
+        auto tell_placed = [&](std::uint64_t id) {
+            float m16[16]{};
+            const int nc = oo_traffic_car_count(ai_traffic);
+            for (int i = nc - 1; i >= 0; --i) {
+                std::uint64_t cid = 0;
+                int mc = 0;
+                if (!oo_traffic_car(ai_traffic, i, &cid, &mc) || cid != id) continue;
+                (void)oo_traffic_car_body(ai_traffic, i, m16);
+                break;
+            }
+            log::info("ai pick: placed after " + std::to_string(static_cast<int>((now - ai_pending_t0) * 1000.0)) + " ms: line " + tr.line +
+                      " '" + tr.name + "' at " + std::to_string(m16[12]) + "," + std::to_string(m16[13]) + "," + std::to_string(m16[14]) +
+                      ", car " + std::to_string(id));
+        };
+        ai_departures_done.erase(di);
+        for (const auto& b : ai_service_buses)
+            if (b.trip == di) {
+                tell_placed(b.id);
+                if (!drive) { // (Conducir: ai_take_over, right after this)
+                    ai_follow_pick = b.id;
+                    *pend = kNone;
+                }
+                return;
+            }
+        const double waited = now - ai_pending_t0;
+        static double s_pend_log_t = 0.0;
+        if (waited > 2.0 && now - s_pend_log_t > 10.0) {
+            s_pend_log_t = now;
+            log::info("ai traffic: list bus '" + tr.name + "' (line " + tr.line + ") not placed after " +
+                      std::to_string(static_cast<int>(waited)) + " s: " +
+                      (ai_pending_why.empty() ? std::string("waiting for its place to load") : ai_pending_why));
+        }
+        if (waited > 90.0) {
+            panel.set_status(omsi::ui::i18n::tr_lit("Bus IA: no se pudo colocar '") + tr.name + "': " +
+                             (ai_pending_why.empty() ? std::string(omsi::ui::i18n::tr_lit("su zona no cargo")) : ai_pending_why));
+            log::warn("ai traffic: list bus '" + tr.name + "' given up after 90 s: " + ai_pending_why);
+            *pend = kNone;
+            return;
+        }
+        const double rel = ai_pending_start ? 0.0 : ai_departure_rel(d, clock_min);
+        if (!ai_pending_start && rel >= d.dur_min) {
+            *pend = kNone;
+            panel.set_status(omsi::ui::i18n::tr_lit("Bus IA: ese viaje ya termino"));
+            return;
+        }
+        if (now - ai_pending_try_t < 0.1) return;
+        ai_pending_try_t = now;
+        AiPutCount cnt;
+        const std::uint64_t id = ai_put_departure(di, rel, true, ai_pending_start, clock_min, ex, ey, now, cnt);
+        if (!id) {
+            // (something it cannot push aside stands there - a parked car, the player's bus: a little further on)
+            if (cnt.fail > 0 && !stream_busy()) ai_pending_skip = (ai_pending_skip + 1) % 6;
+            return;
+        }
+        ai_service_buses.push_back({id, di, now, ai_pending_start});
+        tell_placed(id);
+        if (drive) return; // (ai_take_over, right after this)
+        ai_picked_id = id;
+        ai_pick_di = di;
+        ai_pick_start = ai_pending_start;
+        ai_pick_shown = false;
+        ai_pick_t0 = ai_pending_t0;
+        ai_pick_placed_t = ai_pick_check_t = now;
+        ai_follow_pick = id;
+        *pend = kNone;
+    };
+    // Herramientas > Buses IA (horario): every departure of the day by line. One under way: Seguir / Conducir; any
+    // other: put now where its route begins, or the clock to its hour.
     auto ai_bus_list_window = [&]() {
         auto& stv = panel.imgui_state();
+        constexpr std::size_t kNone = static_cast<std::size_t>(-1);
         // (the 90 s limit of a bus picked in the list also from here: it held even if the timetable pass did not run)
-        if ((ai_pending_follow != static_cast<std::size_t>(-1) || ai_pending_drive != static_cast<std::size_t>(-1)) &&
-            glfwGetTime() - ai_pending_t0 > 95.0) {
+        if ((ai_pending_follow != kNone || ai_pending_drive != kNone) && glfwGetTime() - ai_pending_t0 > 95.0) {
             panel.set_status(omsi::ui::i18n::tr_lit("Bus IA: no se pudo colocar el bus: ") + (ai_pending_why.empty() ? std::string(omsi::ui::i18n::tr_lit("su zona no cargo")) : ai_pending_why));
             log::warn("ai traffic: list bus given up after 95 s (window): " + ai_pending_why);
-            ai_pending_follow = ai_pending_drive = static_cast<std::size_t>(-1);
+            ai_pending_follow = ai_pending_drive = kNone;
         }
         if (!stv.show_ai_bus_list) return;
-        ImGui::SetNextWindowSize(ImVec2(520.f, 420.f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(620.f, 460.f), ImGuiCond_FirstUseEver);
         if (!ImGui::Begin(omsi::ui::i18n::tr_lit("Buses IA (horario)##ai_bus_list"), &stv.show_ai_bus_list)) {
             ImGui::End();
             return;
         }
         if (!ai_traffic) ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Activa Trafico IA (Vista) para ver los buses."));
-        ImGui::Text(omsi::ui::i18n::tr_lit("%d en servicio ahora, %d en el mapa"), static_cast<int>(ai_bus_rows.size()),
-                    static_cast<int>(ai_service_buses.size()));
+        ImGui::Text(omsi::ui::i18n::tr_lit("%d en servicio ahora, %d en el mapa"), ai_buses_running, static_cast<int>(ai_service_buses.size()));
         if (ai_follow_id) ai_follow_cam_buttons();
-        else if (ai_pending_follow != static_cast<std::size_t>(-1))
+        else if (ai_pending_follow != kNone)
             ImGui::TextColored(ImVec4(1.f, 0.85f, 0.3f, 1.f), omsi::ui::i18n::tr_lit("cargando... %s (%.0f s, Esc cancela)"),
                                ai_pending_why.empty() ? omsi::ui::i18n::tr_lit("la zona del bus") : ai_pending_why.c_str(), glfwGetTime() - ai_pending_t0);
-        if (ImGui::BeginTable("##aibl", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Borders)) {
-            ImGui::TableSetupColumn(omsi::ui::i18n::tr_lit("Linea"));
-            ImGui::TableSetupColumn(omsi::ui::i18n::tr_lit("Destino"));
-            ImGui::TableSetupColumn("min");
-            ImGui::TableSetupColumn(omsi::ui::i18n::tr_lit("Estado"));
-            ImGui::TableSetupColumn("");
+        static char s_filter[48] = "";
+        ImGui::SetNextItemWidth(-1.f);
+        const bool filter_edited = ImGui::InputTextWithHint("##ai_bus_filter", omsi::ui::i18n::tr_lit("Filtrar por linea"), s_filter, sizeof(s_filter));
+        // the rows shown (a line, or one of an open line's departures: line index, departure in it or -1), made again
+        // only when the timetable, the filter or an open line changes
+        static std::vector<std::pair<int, int>> s_rows;
+        static bool s_rows_stale = true;
+        static std::size_t s_rows_of = 0;
+        if (s_rows_stale || filter_edited || s_rows_of != ai_departures.size()) {
+            s_rows_stale = false;
+            s_rows_of = ai_departures.size();
+            auto lower = [](std::string s) {
+                for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                return s;
+            };
+            const std::string want = lower(s_filter);
+            std::vector<int> hits;
+            for (std::size_t g = 0; g < ai_line_groups.size(); ++g)
+                if (want.empty() || lower(ai_line_groups[g].line).find(want) != std::string::npos) hits.push_back(static_cast<int>(g));
+            if (filter_edited && !want.empty() && hits.size() == 1) ai_line_groups[static_cast<std::size_t>(hits[0])].open = true;
+            s_rows.clear();
+            for (const int g : hits) {
+                s_rows.emplace_back(g, -1);
+                const auto& grp = ai_line_groups[static_cast<std::size_t>(g)];
+                if (!grp.open) continue;
+                for (std::size_t q = 0; q < grp.deps.size(); ++q) s_rows.emplace_back(g, static_cast<int>(q));
+            }
+        }
+        if (ai_departures_built && ai_departures.empty())
+            ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("Este mapa no tiene horarios de colectivos"));
+        else if (s_rows.empty() && s_filter[0])
+            ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("Ninguna linea con ese nombre"));
+        const double clock_min = static_cast<double>(stv.sim_hour) * 60.0;
+        if (ImGui::BeginTable("##aibl", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_BordersOuter)) {
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableSetupColumn(omsi::ui::i18n::tr_lit("Hora"), ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("00:00").x + ImGui::GetFontSize());
+            ImGui::TableSetupColumn(omsi::ui::i18n::tr_lit("Destino"), ImGuiTableColumnFlags_WidthStretch, 1.4f);
+            ImGui::TableSetupColumn(omsi::ui::i18n::tr_lit("Estado"), ImGuiTableColumnFlags_WidthStretch, 1.f);
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch, 1.4f);
             ImGui::TableHeadersRow();
-            for (std::size_t i = 0; i < ai_bus_rows.size(); ++i) {
-                const auto& r = ai_bus_rows[i];
-                std::uint64_t id = 0;
-                for (const auto& b : ai_service_buses)
-                    if (b.trip == r.di) id = b.id;
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(r.line.c_str());
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(r.terminus.empty() ? r.trip.c_str() : r.terminus.c_str());
-                ImGui::TableNextColumn();
-                ImGui::Text("%d/%d", r.rel_min, r.dur_min);
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(id ? omsi::ui::i18n::tr_lit("en el mapa")
-                                          : (r.di == ai_pending_follow || r.di == ai_pending_drive) ? omsi::ui::i18n::tr_lit("cargando...")
-                                          : (r.has_pos ? omsi::ui::i18n::tr_lit("cerca") : omsi::ui::i18n::tr_lit("lejos")));
-                ImGui::TableNextColumn();
-                ImGui::PushID(static_cast<int>(i));
-                auto go_there = [&]() { ai_goto_request = std::array<float, 2>{r.x, r.y}; };
-                if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("Seguir"))) {
-                    if (id) ai_follow_pick = id;
-                    else {
-                        go_there();
-                        ai_pending_follow = r.di;
-                        ai_pending_exact = r.has_pos;
-                        ai_pending_why.clear();
-                        ai_pending_t0 = glfwGetTime();
-                        ai_pending_tile = -1;
+            ImGuiListClipper clip;
+            clip.Begin(static_cast<int>(s_rows.size()));
+            while (clip.Step()) {
+                for (int ri = clip.DisplayStart; ri < clip.DisplayEnd; ++ri) {
+                    const auto [gi, qi] = s_rows[static_cast<std::size_t>(ri)];
+                    auto& grp = ai_line_groups[static_cast<std::size_t>(gi)];
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    if (qi < 0) {
+                        int on_way = 0;
+                        for (const std::size_t di : grp.deps) on_way += ai_departure_rel(ai_departures[di], clock_min) < ai_departures[di].dur_min ? 1 : 0;
+                        char head[256];
+                        std::snprintf(head, sizeof(head), omsi::ui::i18n::tr_lit("%s: %d salidas, %d en camino"), grp.line.empty() ? "?" : grp.line.c_str(),
+                                      static_cast<int>(grp.deps.size()), on_way);
+                        // (the text in the wide column: a label in this one is cut at its edge)
+                        const std::string label = std::string(grp.open ? "-" : "+") + "###ai_line" + std::to_string(gi);
+                        if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_SpanAllColumns)) {
+                            grp.open = !grp.open;
+                            s_rows_stale = true; // (the rows of this frame stay as they are)
+                        }
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(head);
+                        continue;
                     }
-                }
-                ImGui::SameLine();
-                if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("Conducir"))) {
-                    if (id) ai_drive_request = id;
-                    else {
-                        go_there();
-                        ai_pending_drive = r.di;
-                        ai_pending_exact = r.has_pos;
-                        ai_pending_why.clear();
-                        ai_pending_t0 = glfwGetTime();
-                        ai_pending_tile = -1;
+                    const std::size_t di = grp.deps[static_cast<std::size_t>(qi)];
+                    const auto& d = ai_departures[di];
+                    const auto& tr = omsi::tt::global_tt_man().data.trips[d.trip];
+                    const double rel = ai_departure_rel(d, clock_min);
+                    const bool under_way = rel < d.dur_min;
+                    const double dep_day = std::fmod(d.dep_min, 1440.0);
+                    const int dep_i = static_cast<int>(dep_day);
+                    bool on_map = false;
+                    for (const auto& b : ai_service_buses) on_map |= b.trip == di;
+                    const bool waits = di == ai_pending_follow || di == ai_pending_drive;
+                    ImGui::Text("%02d:%02d", dep_i / 60, dep_i % 60);
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(tr.terminus.empty() ? tr.name.c_str() : tr.terminus.c_str());
+                    ImGui::TableNextColumn();
+                    if (on_map) ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("en el mapa"));
+                    else if (waits) ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("cargando..."));
+                    else if (under_way) ImGui::Text(omsi::ui::i18n::tr_lit("en camino, %d de %d min"), static_cast<int>(rel), static_cast<int>(d.dur_min));
+                    else if (dep_day > clock_min) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("sale a las %02d:%02d"), dep_i / 60, dep_i % 60);
+                    else ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("ya termino"));
+                    ImGui::TableNextColumn();
+                    ImGui::PushID(static_cast<int>(di));
+                    ImGui::BeginDisabled(!ai_traffic);
+                    if (on_map || under_way) {
+                        if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("Seguir"))) ai_pick_departure(di, false, false, false);
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("Conducir"))) ai_pick_departure(di, true, false, false);
+                    } else {
+                        if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("Poner ahora"))) ai_pick_departure(di, false, true, false);
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip("%s", omsi::ui::i18n::tr_lit("Sale ya desde el principio de su recorrido, sin cambiar la hora"));
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton(omsi::ui::i18n::tr_lit("Ir a su hora"))) ai_pick_departure(di, false, true, true);
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip("%s", omsi::ui::i18n::tr_lit("Pone el reloj a la hora en que sale y lo muestra al principio de su recorrido"));
                     }
+                    ImGui::EndDisabled();
+                    ImGui::PopID();
                 }
-                ImGui::PopID();
             }
             ImGui::EndTable();
         }
@@ -1161,6 +1645,7 @@
                 return;
             const float heading = std::atan2(m16[4], m16[5]) * 57.2957795f;
             (void)oo_traffic_remove_car(ai_traffic, want);
+            if (want == ai_picked_id) ai_picked_id = 0; // (not gone: taken over)
             bus_spawn_at = std::array<float, 3>{m16[12], m16[13], heading};
             log::info(std::string("ai traffic: driving timetable bus ") + std::to_string(want) + " (" + file + ")");
             request_spawn_omsi_bus(std::string(file));
@@ -1244,6 +1729,7 @@
         const auto& stv = panel.imgui_state();
         const int want = env_target > 0 ? env_target : (stv.ai_traffic_on ? stv.ai_traffic_cars : 0);
         if (want <= 0) {
+            ai_lamps_n = 0;
             if (ai_traffic) ai_traffic_stop();
             return;
         }
@@ -1279,7 +1765,25 @@
         };
         static float s_ai_slow_t = 0.f;
         AiSlowLog ai_slow_log{ai_ms, &s_ai_slow_t, &ai_ground_hits, &ai_ground_misses, &ai_ground_miss_us};
+        // The pictures below show the tick started before. One still under way is left alone and its time goes into
+        // the next one: with many cars a tick takes longer than the rest of a frame. Never for long, and not with a
+        // bus of your own or a car followed or selected (they move in step with the picture).
+        static float s_owed_dt = 0.f;
+        s_owed_dt = (std::min)(s_owed_dt + dt, 0.1f);
+        // Steps of a 60th of a second or longer, whatever the frame rate (openOMSI's own are 0.02 s): in those of a
+        // 200 fps frame a standing car never gathered the speed to move off, and queues stood through green lights.
+        if (s_owed_dt < 0.0155f) return;
+        if (!omsi_bus && ai_follow_id == 0 && ai_selected_id == 0 && s_owed_dt < 0.03f && !ai_tick.settled()) return;
+        ai_tick.join();
+        dt = s_owed_dt;
+        s_owed_dt = 0.f;
         refresh_surface_index(); // the cars stand on every [surface] object, bus or no bus
+        if (ai_ground_snap.gen != surface_gen) {
+            ai_ground_snap.gen = surface_gen;
+            ai_ground_snap.full_gen = surface_full_gen;
+            ai_ground_snap.dirty.assign(surface_dirty.begin(), surface_dirty.end());
+        }
+        ai_ground_fill_ahead(0.3);
         ai_lap(0);
         if (!ai_traffic) {
             // (made on a worker: it reads the map's ailists and loads every AI vehicle type - a third of a second
@@ -1381,6 +1885,7 @@
             s_bus_seen = bus_now;
         }
         ai_service_frame(ex, ey, now);
+        ai_pick_frame(ex, ey, now);
         ai_take_over();
         // the lights as the editor shows them (the crossing's or its [varparent]'s program, on the editor's
         // clock and time scale): the traffic ran a program of its own, out of step with the lamps on screen
@@ -1397,7 +1902,11 @@
             oo_traffic_set_view(ai_traffic, camera.target_x - ex, camera.target_y - ey, camera.target_z - ez, 45.f,
                                 fbh > 0 ? static_cast<float>(fbw) / static_cast<float>(fbh) : 1.78f);
         }
-        oo_traffic_tick(ai_traffic, dt, ex, ey, ez, fx, fy, nullptr, panel.imgui_state().sim_hour);
+        // (with a bus of your own the tick stays here, in step with the bus)
+        oo_traffic_set_night(ai_traffic, ai_traffic_night ? 1 : 0);
+        const bool tick_aside = omsi_bus == nullptr;
+        const float tick_hour = panel.imgui_state().sim_hour;
+        if (!tick_aside) oo_traffic_tick(ai_traffic, dt, ex, ey, ez, fx, fy, nullptr, tick_hour);
         // the view cone for the pictures below: a car well out of it is posed every 6th frame only
         float vfx = camera.target_x - ex, vfy = camera.target_y - ey, vfz = camera.target_z - ez;
         {
@@ -1411,12 +1920,13 @@
         static std::uint32_t s_pose_frame = 0;
         ++s_pose_frame;
         ai_lap(2);
-        ai_traffic_pump_protos(3.0);
+        ai_traffic_pump_protos(ai_picked_id != 0 && !ai_pick_shown ? 10.0 : 3.0);
         ai_lap(3);
         // pictures: clones of each type's model, posed by openOMSI
         for (auto& [id, car] : ai_traffic_cars) car.seen = false;
         const int n = oo_traffic_car_count(ai_traffic);
         char buf[1024];
+        bool dressed_one = false; // (one new car's meshes a frame: a few milliseconds each)
         for (int i = 0; i < n; ++i) {
             std::uint64_t id = 0;
             int mc = 0;
@@ -1425,6 +1935,7 @@
             car.seen = true;
             ai_lap(5);
             if (car.chunks.empty() && mc > 0) {
+                if (dressed_one && id != ai_picked_id) continue; // (the picked bus not behind every car of its new place)
                 bool parts_ready = true;
                 for (int k = 0; k < mc && parts_ready; ++k)
                     if (oo_traffic_car_part_file(ai_traffic, i, k, buf, sizeof(buf))) {
@@ -1432,6 +1943,11 @@
                         parts_ready = stt == 3 || stt == -1;
                     }
                 if (!parts_ready) continue; // (its model is still being read: it shows once that is done)
+                dressed_one = true;
+                if (id == ai_picked_id && !ai_pick_shown) {
+                    ai_pick_shown = true;
+                    log::info("ai pick: shown after " + std::to_string(static_cast<int>((now - ai_pick_t0) * 1000.0)) + " ms");
+                }
                 car.chunks.assign(static_cast<std::size_t>(mc), kNoChunk);
                 car.changes.assign(static_cast<std::size_t>(mc), nullptr);
                 car.mc_state.assign(static_cast<std::size_t>(mc), {});
@@ -1441,8 +1957,13 @@
                     const std::string part(buf);
                     auto& pr = ai_traffic_proto(part);
                     if (!pr.ok || !oo_traffic_car_mesh_file(ai_traffic, i, k, buf, sizeof(buf))) continue;
-                    const auto canon = std::filesystem::weakly_canonical(std::filesystem::u8path(buf)).u8string();
-                    const std::string file = ai_traffic_lower(std::string(canon.begin(), canon.end()));
+                    static std::unordered_map<std::string, std::string> s_canon; // (opens the file: once each)
+                    auto [cit, unknown] = s_canon.try_emplace(buf);
+                    if (unknown) {
+                        const auto canon = std::filesystem::weakly_canonical(std::filesystem::u8path(buf)).u8string();
+                        cit->second = ai_traffic_lower(std::string(canon.begin(), canon.end()));
+                    }
+                    const std::string& file = cit->second;
                     const auto it = pr.by_file.find(file);
                     if (it == pr.by_file.end()) {
                         static std::unordered_set<std::string> s_logged_miss;
@@ -1542,12 +2063,15 @@
             if (lamps && !car.texttex.empty()) {
                 static std::uint64_t s_tt_frame = ~0ull;
                 static int s_tt_sub = 0;
+                static bool s_tt_up = false; // (one baked display goes up to the GPU a frame)
                 if (s_tt_frame != s_pose_frame) {
                     s_tt_frame = s_pose_frame;
                     s_tt_sub = 0;
+                    s_tt_up = false;
                 }
                 for (auto& e : car.texttex) {
-                    if (e.job && e.job->done.load(std::memory_order_acquire)) {
+                    if (!s_tt_up && e.job && e.job->done.load(std::memory_order_acquire)) {
+                        s_tt_up = true;
                         const auto& img = e.job->img;
                         if (img && !img->rgba.empty()) {
                             renderer.replace_chunk_albedo_rgba(e.chunk, img->rgba.data(), img->width, img->height, e.ti);
@@ -1683,8 +2207,17 @@
                         if (stuck <= 8)
                             lines += " [" + std::to_string(cid) + " act=" + std::to_string(cs.action) + " why=" + cs.why + " " +
                                      std::to_string(static_cast<int>(cs.why_dist)) + "m stood=" +
-                                     std::to_string(static_cast<int>(cs.stopped_s)) + "s waits_on=" + std::to_string(cs.waits_on) + "]";
+                                     std::to_string(static_cast<int>(cs.stopped_s)) + "s waits_on=" + std::to_string(cs.waits_on) + " at " + std::to_string(static_cast<int>(m16[12])) + "," +
+                                     std::to_string(static_cast<int>(m16[13])) + "," + std::to_string(static_cast<int>(m16[14])) + "]";
                     }
+                }
+                for (const auto obj : ai_traffic_light_objs) {
+                    const auto oit = edit_obj_by_id.find(obj);
+                    if (oit == edit_obj_by_id.end() || !oit->second) continue;
+                    if (std::hypot(oit->second->position.x - s_jx, oit->second->position.y - s_jy) > 150.f) continue;
+                    lines += " {lights " + std::to_string(obj) + " t=" + std::to_string(static_cast<int>(scenery_scripts.traffic_light_elapsed(obj)));
+                    for (int li = 0; li < 8; ++li) lines += " " + std::to_string(scenery_scripts.traffic_light_phase(obj, li));
+                    lines += "}";
                 }
                 std::string acts;
                 for (int a = 0; a < 12; ++a) acts += " " + std::to_string(by_action[a]);
@@ -1774,4 +2307,27 @@
                 s_step = 10;
             }
         }
+        {
+            // (the near ones each time; the far ones, a pixel or two of movement, every other time)
+            constexpr double kLampNear = 80.0;
+            static std::vector<float> s_far;
+            static std::size_t s_far_n = 0;
+            static std::uint32_t s_far_turn = 0;
+            ai_lamps.resize(kAiLampCap * 10);
+            if (++s_far_turn & 1u) {
+                ai_lamps_n = oo_traffic_lamps(ai_traffic, ex, ey, 260.0, ai_lamps.data(), kAiLampCap);
+                s_far.assign(ai_lamps.begin(), ai_lamps.begin() + static_cast<std::ptrdiff_t>(ai_lamps_n * 10));
+                s_far_n = ai_lamps_n;
+            } else {
+                ai_lamps_n = oo_traffic_lamps(ai_traffic, ex, ey, kLampNear, ai_lamps.data(), kAiLampCap);
+                for (std::size_t i = 0; i < s_far_n && ai_lamps_n < kAiLampCap; ++i) {
+                    const float* q = &s_far[i * 10];
+                    if (std::hypot(q[0] - ex, q[1] - ey) <= kLampNear) continue;
+                    std::memcpy(&ai_lamps[ai_lamps_n * 10], q, 10 * sizeof(float));
+                    ++ai_lamps_n;
+                }
+            }
+        }
+        if (OoTraffic* const sim = ai_traffic; tick_aside && sim)
+            ai_tick.start([=] { oo_traffic_tick(sim, dt, ex, ey, ez, fx, fy, nullptr, tick_hour); });
     };

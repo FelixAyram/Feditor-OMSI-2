@@ -355,20 +355,19 @@ ShVS vs_shaft(uint vid : SV_VertexID) {
 }
 // Returns (visibility, coverage). Samples outside the shadow map footprint are NOT counted as lit: the
 // old code treated them as sun, which filled every far / sideways ray with uniform glow and hid the
-// canopy shadows. They are dropped from the integral instead.
-float2 shaftShadow(float3 p, float viewZ) {
-    if (viewZ > gSplits.z || viewZ < 0.0) return float2(0.0, 0.0);
-    int ci = 2;
-    if (viewZ < gSplits.x) ci = 0;
-    else if (viewZ < gSplits.y) ci = 1;
-    float4 lp = mul(float4(p, 1.0), gLightVP[ci]);
-    float3 ndc = lp.xyz / max(lp.w, 1e-5);
+// canopy shadows. They are dropped from the integral instead. ndc = the point in the light's own space.
+float2 shaftShadow(float3 ndc, int ci) {
     float2 uv = float2(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
     if (any(uv < 0.0) || any(uv > 1.0) || ndc.z < 0.0 || ndc.z > 1.0) return float2(0.0, 0.0);
     float vis = gShadowSw.SampleCmpLevelZero(gShCmp, float3(uv, (float)ci), ndc.z - gShBias.x);
     return float2(vis, 1.0);
 }
-float shaftHash(float2 c) { return frac(sin(dot(c, float2(127.1, 311.7))) * 43758.5453); }
+// (no sine: four of them a step were a good part of the march)
+float shaftHash(float2 c) {
+    float3 q = frac(c.xyx * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return frac((q.x + q.y) * q.z);
+}
 float shaftNoise(float2 p) {
     float2 i = floor(p);
     float2 f = frac(p);
@@ -382,19 +381,21 @@ float shaftNoise(float2 p) {
 // Distance along the view ray to this pixel's nearest opaque surface (metres). Reverse-Z: the cleared value is
 // 0 where nothing was drawn (sky), which means "no limit". Beams stop there, so trees and poles stay dark in
 // front of the light instead of being washed out by the haze behind them.
-float shaftSurfaceDist(float2 ndc, float3 dir) {
+float shaftSceneDepth(float2 ndc) {
     float2 uv = float2(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
 #if SHAFT_MS
     uint dw = 0, dh = 0, dn = 0;
     gSceneDepth.GetDimensions(dw, dh, dn);
     int2 px = (int2)clamp(uv * float2(dw, dh), float2(0.0, 0.0), float2(dw, dh) - 1.0);
-    float z = gSceneDepth.Load(px, 0);
+    return gSceneDepth.Load(px, 0);
 #else
     uint dw = 0, dh = 0;
     gSceneDepth.GetDimensions(dw, dh);
     int2 px = (int2)clamp(uv * float2(dw, dh), float2(0.0, 0.0), float2(dw, dh) - 1.0);
-    float z = gSceneDepth.Load(int3(px, 0));
+    return gSceneDepth.Load(int3(px, 0));
 #endif
+}
+float shaftSurfaceDist(float2 ndc, float3 dir, float z) {
     if (z <= 0.0) return 1e9;
     float4 wp = mul(float4(ndc.x, ndc.y, z, 1.0), gInvViewProj);
     float3 ws = wp.xyz / max(wp.w, 1e-6);
@@ -407,16 +408,23 @@ float4 ps_shaft(ShVS pin) : SV_TARGET {
         pin.ndc = float2(fp.x / gStar.z * 2.0 - 1.0, 1.0 - fp.y / gStar.w * 2.0);
     }
 #endif
+    const float sceneZ = shaftSceneDepth(pin.ndc);
+#if SHAFT_HALF
+    // the depth this ray stopped at goes along with it, for the way back to full size (x 64: clear of the half
+    // float's denormals)
+    const float4 none = float4(0.0, 0.0, 0.0, sceneZ * 64.0);
+#else
+    const float4 none = float4(0.0, 0.0, 0.0, 0.0);
+#endif
     float strength = gExtra.w;
-    if (strength <= 0.001) return float4(0.0, 0.0, 0.0, 0.0);
+    if (strength <= 0.001) return none;
     float4 wp = mul(float4(pin.ndc, 0.5, 1.0), gInvViewProj);
     float3 wpos = wp.xyz / max(wp.w, 1e-6);
     float3 dir = normalize(wpos - gCam.xyz);
     // Beams fade toward the horizon instead of ending on a hard line at dir.z = 0.
     const float horizonFade = smoothstep(0.0, 0.2, abs(dir.z));
-    if (horizonFade <= 0.0) return float4(0.0, 0.0, 0.0, 0.0);
+    if (horizonFade <= 0.0) return none;
     const float maxT = gShaftCfg.z;
-    const int steps = (int)gShaftCfg.x;
     float tmin = 0.0;
     float tmax = maxT;
     // Near cascades only (view depth < gSplits.y): the far cascades are too coarse for beams between trunks.
@@ -425,9 +433,11 @@ float4 ps_shaft(ShVS pin) : SV_TARGET {
     // Downward rays end at the ground under the camera. Below it the terrain is in the CSM and would read as shadow.
     if (dir.z < -1e-3) tmax = min(tmax, max(0.0, (gShaftCfg3.x + 0.2 - gCam.z) / dir.z));
     // Scene depth: stop just in front of this pixel's first opaque surface.
-    tmax = min(tmax, shaftSurfaceDist(pin.ndc, dir) - 0.3);
-    if (tmax <= tmin) return float4(0.0, 0.0, 0.0, 0.0);
+    tmax = min(tmax, shaftSurfaceDist(pin.ndc, dir, sceneZ) - 0.3);
+    if (tmax <= tmin) return none;
     float L = tmax - tmin;
+    // a short ray does not need its 32 steps closer than a metre
+    const int steps = clamp((int)ceil(L), min((int)gShaftCfg.x, 8), (int)gShaftCfg.x);
     float stepLen = L / (float)steps;
     float jit = frac(52.9829189 * frac(dot(pin.pos.xy, float2(0.06711056, 0.00583715))));
     float cs = dot(dir, gSunDir.xyz);
@@ -436,6 +446,16 @@ float4 ps_shaft(ShVS pin) : SV_TARGET {
     // Phase capped: the forward peak near the sun was blooming instead of reading as beams.
     float phase = min((1.0 - g2) / (4.0 * 3.14159265 * pow(1.0 + g2 - 2.0 * g * cs, 1.5)), 0.8);
     phase += gShaftCfg2.x;   // side visibility floor (Plus)
+    // High sun (noon): almost off.
+    const float density = 0.010 * strength * gShaftCfg.y;
+    const float sunScale = 1.0 - 0.85 * smoothstep(35.0, 65.0, gDayW.w);
+    const float3 gain = gSunColor.rgb * gSunDir.w * 0.5 * sunScale * horizonFade;
+    // The most this ray can add (every sample lit, or the best split of lit and shadowed): under half a step of the
+    // 8-bit picture nothing would change, so it is not marched.
+    if (gShaftCfg2.w <= 0.5 && max(gain.r, max(gain.g, gain.b)) * (1.0 - exp(-phase * density * L * 0.45)) < 0.45 / 255.0) return none;
+    // (the light's projection is parallel: a ray is a straight line in its space, no matrix per step)
+    const float3 lo0 = mul(float4(gCam.xyz, 1.0), gLightVP[0]).xyz, ld0 = mul(float4(dir, 0.0), gLightVP[0]).xyz;
+    const float3 lo1 = mul(float4(gCam.xyz, 1.0), gLightVP[1]).xyz, ld1 = mul(float4(dir, 0.0), gLightVP[1]).xyz;
     float vis[32];           // per-step visibility (dust-modulated), for the contrast pass
     float cov[32];           // per-step shadow-map coverage
     float visSum = 0.0;      // sum of visibility over covered samples
@@ -450,7 +470,9 @@ float4 ps_shaft(ShVS pin) : SV_TARGET {
             float2 drift = gCloudWind.xy * gCam.w * gShaftCfg2.z;
             dust = 1.0 - gShaftCfg2.y * shaftNoise(p.xy * 0.03 + drift);
         }
-        float2 sv = shaftShadow(p, dot(p - gCam.xyz, gCamFwd.xyz));
+        const float viewZ = t * cosF;
+        const bool near0 = viewZ < gSplits.x;
+        float2 sv = viewZ < 0.0 ? float2(0.0, 0.0) : shaftShadow(near0 ? lo0 + ld0 * t : lo1 + ld1 * t, near0 ? 0 : 1);
         vis[i] = sv.x * sv.y * dust;
         cov[i] = sv.y;
         visSum += vis[i];
@@ -487,12 +509,14 @@ float4 ps_shaft(ShVS pin) : SV_TARGET {
         if (j >= steps) break;
         hp += cov[j] * max(vis[j] - avg, 0.0);
     }
-    // Soft clamp 1 - exp(-x): bounded per pixel, so it cannot white out the frame. High sun (noon): almost off.
-    const float density = 0.010 * strength * gShaftCfg.y;
+    // Soft clamp 1 - exp(-x): bounded per pixel, so it cannot white out the frame.
     const float x = phase * density * stepLen * (0.2 * visSum + hp);
-    const float sunScale = 1.0 - 0.85 * smoothstep(35.0, 65.0, gDayW.w);
-    float3 scat = gSunColor.rgb * gSunDir.w * (1.0 - exp(-x)) * 0.5 * sunScale * horizonFade;
+    const float3 scat = gain * (1.0 - exp(-x));
+#if SHAFT_HALF
+    return float4(scat, sceneZ * 64.0);
+#else
     return float4(scat, 1.0);
+#endif
 }
 )";
 
@@ -524,11 +548,12 @@ float4 ps_up(float4 pos : SV_POSITION) : SV_TARGET {
     [unroll] for (int y = -1; y <= 2; ++y)
         [unroll] for (int x = -1; x <= 2; ++x) {
             const int2 h = clamp(b + int2(x, y), int2(0, 0), half2 - 1);
-            const float z = max(upDepth(min(h * 2 + 1, full - 1)), 1e-7);
+            const float4 s = gHalf.Load(int3(h, 0));
+            const float z = max(s.a * (1.0 / 64.0), 1e-7);
             const float2 dd = abs(float2(x, y) - f);
             // a 4x4 tent also smooths the march's per-pixel jitter
             const float w = max(2.0 - dd.x, 0.0) * max(2.0 - dd.y, 0.0) / (1.0 + 40.0 * abs(z - zc) / max(z, zc) * 4.0) + 1e-5;
-            sum += gHalf.Load(int3(h, 0)).rgb * w;
+            sum += s.rgb * w;
             ws += w;
         }
     return float4(sum / ws, 1.0);
@@ -611,7 +636,7 @@ bool sw_create_water_precip_pipelines(HelloO3dRenderer::Impl& d) {
     {
         const char* ms_def = d.msaa_samples > 1 ? "#define SHAFT_MS 1\n" : "";
         D3D12_GRAPHICS_PIPELINE_STATE_DESC hp = sdp; // into the half picture: no blending, no MSAA, no depth
-        hp.RTVFormats[0] = DXGI_FORMAT_R11G11B10_FLOAT;
+        hp.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_FLOAT;
         hp.DSVFormat = DXGI_FORMAT_UNKNOWN;
         hp.SampleDesc = {1, 0};
         hp.RasterizerState.MultisampleEnable = FALSE;
@@ -619,6 +644,11 @@ bool sw_create_water_precip_pipelines(HelloO3dRenderer::Impl& d) {
         d.sw.shaft_half_pso = sw_make_pso(d, half_src.c_str(), "vs_shaft", "ps_shaft", hp);
         const std::string up_src = std::string(ms_def) + kShaftUpBody;
         d.sw.shaft_up_pso = sw_make_pso(d, up_src.c_str(), "vs_up", "ps_up", sp);
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC up1 = sp; // over the resolved picture
+        up1.DSVFormat = DXGI_FORMAT_UNKNOWN;
+        up1.SampleDesc = {1, 0};
+        up1.RasterizerState.MultisampleEnable = FALSE;
+        d.sw.shaft_up_1x_pso = sw_make_pso(d, up_src.c_str(), "vs_up", "ps_up", up1);
     }
     return d.sw.water_pso && d.sw.precip_pso;
 }
@@ -804,7 +834,7 @@ bool shaft_half_target(HelloO3dRenderer::Impl& d, std::uint32_t w, std::uint32_t
     rd.Height = h;
     rd.DepthOrArraySize = 1;
     rd.MipLevels = 1;
-    rd.Format = DXGI_FORMAT_R11G11B10_FLOAT;
+    rd.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; // (rgb = light, a = the depth its ray stopped at)
     rd.SampleDesc.Count = 1;
     rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
     D3D12_CLEAR_VALUE cv{};
@@ -825,21 +855,31 @@ bool shaft_half_target(HelloO3dRenderer::Impl& d, std::uint32_t w, std::uint32_t
     sw.shaft_h = h;
     return true;
 }
-} // namespace
-// Light shafts. Needs the CSM (sun shadows on): the cascade depth SRV and ShadowCB are bound directly.
-void draw_shaft_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, float vp_w,
-                     float vp_h) {
+// Full size with every sample shaded one by one: a diagnostic.
+bool shaft_full_size() {
+    static const bool on = [] {
+        const char* e = std::getenv("OMSI_SHAFT_FULL");
+        return e && e[0] == '1';
+    }();
+    return on;
+}
+// resolved_rtv: null = into the scene's own targets; else over the resolved single-sample picture (only when the
+// half-size path can run: see shafts_after_resolve). True = the depth was left readable, not DEPTH_WRITE.
+bool shaft_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, float vp_w, float vp_h,
+                const D3D12_CPU_DESCRIPTOR_HANDLE* resolved_rtv) {
     auto& sw = d.sw;
-    if (!cmd || !d.has_view_proj_ || !sw.shaft_pso || !sw.env_set) return;
-    if (sw.env.god_ray_strength <= 0.001f || !d.csm_ready || !d.shadow_cb_gpu) return;
-    if (d.sun_shadow_enable < 0.5f || d.csm_srv_gpu.ptr == 0) return;
-    if (!d.depth_buffer || d.depth_srv_gpu.ptr == 0 || d.depth_ro_dsv_cpu.ptr == 0 || d.main_rtv_cpu.ptr == 0) return;
+    if (!cmd || !d.has_view_proj_ || !sw.shaft_pso || !sw.env_set) return false;
+    if (sw.env.god_ray_strength <= 0.001f || !d.csm_ready || !d.shadow_cb_gpu) return false;
+    if (d.sun_shadow_enable < 0.5f || d.csm_srv_gpu.ptr == 0) return false;
+    if (!d.depth_buffer || d.depth_srv_gpu.ptr == 0 || d.depth_ro_dsv_cpu.ptr == 0 || d.main_rtv_cpu.ptr == 0) return false;
+    // no light to add at all (night, or the sun hidden): the march would write black
+    if (sw.env.sun_intensity <= 0.f && !sw.env.shaft_debug) return false;
     const bool ms = d.msaa_samples > 1;
     const bool dbg = sw.env.shaft_debug;
     ID3D12PipelineState* pso = nullptr;
     if (ms) pso = (dbg && sw.shaft_debug_pso_ms) ? sw.shaft_debug_pso_ms.Get() : sw.shaft_pso_ms.Get();
     else pso = (dbg && sw.shaft_debug_pso) ? sw.shaft_debug_pso.Get() : sw.shaft_pso.Get();
-    if (!pso) return;
+    if (!pso) return false;
     static bool s_logged = false;
     if (!s_logged) {
         s_logged = true;
@@ -847,14 +887,14 @@ void draw_shaft_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
                         ", strength=" + std::to_string(sw.env.god_ray_strength) + ")");
     }
     const D3D12_GPU_VIRTUAL_ADDRESS cb = sw_bind_common(d, frame, kSwPassShafts, vp_w, vp_h);
+    const std::uint32_t hw = static_cast<std::uint32_t>(vp_w) / 2u, hh = static_cast<std::uint32_t>(vp_h) / 2u;
+    const bool half = !dbg && !shaft_full_size() && shaft_half_target(d, hw, hh);
+    if (resolved_rtv && !half) return false;
     // The scene depth is sampled while bound read-only: DEPTH_READ state plus the read-only DSV (no write hazard).
     const D3D12_RESOURCE_BARRIER to_read = dx12_transition_barrier(
         d.depth_buffer.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE,
         D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     cmd->ResourceBarrier(1, &to_read);
-    static const bool s_full = [] { const char* e = std::getenv("OMSI_SHAFT_FULL"); return e && e[0] == '1'; }();
-    const std::uint32_t hw = static_cast<std::uint32_t>(vp_w) / 2u, hh = static_cast<std::uint32_t>(vp_h) / 2u;
-    const bool half = !dbg && !s_full && shaft_half_target(d, hw, hh);
     if (half) {
         const D3D12_RESOURCE_BARRIER to_rt = dx12_transition_barrier(
             sw.shaft_tex.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -882,21 +922,41 @@ void draw_shaft_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
         const D3D12_RESOURCE_BARRIER to_srv = dx12_transition_barrier(
             sw.shaft_tex.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         cmd->ResourceBarrier(1, &to_srv);
-        cmd->OMSetRenderTargets(1, &d.main_rtv_cpu, FALSE, &d.depth_ro_dsv_cpu);
+        if (resolved_rtv) cmd->OMSetRenderTargets(1, resolved_rtv, FALSE, nullptr);
+        else cmd->OMSetRenderTargets(1, &d.main_rtv_cpu, FALSE, &d.depth_ro_dsv_cpu);
         const D3D12_VIEWPORT fv{0.f, 0.f, vp_w, vp_h, 0.f, 1.f};
         const D3D12_RECT fs{0, 0, static_cast<LONG>(vp_w), static_cast<LONG>(vp_h)};
         cmd->RSSetViewports(1, &fv);
         cmd->RSSetScissorRects(1, &fs);
-        cmd->SetPipelineState(sw.shaft_up_pso.Get());
+        cmd->SetPipelineState(resolved_rtv ? sw.shaft_up_1x_pso.Get() : sw.shaft_up_pso.Get());
         cmd->SetGraphicsRootDescriptorTable(3, offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, kShaftSrvRelativeSlot));
         cmd->DrawInstanced(3, 1, 0, 0);
     }
+    if (d.root_signature) cmd->SetGraphicsRootSignature(d.root_signature.Get());
+    if (resolved_rtv) return true;
     // Writable DSV and DEPTH_WRITE again: later passes and the next frame's depth clear need them.
     cmd->OMSetRenderTargets(1, &d.main_rtv_cpu, FALSE, &d.dsv_cpu);
     const D3D12_RESOURCE_BARRIER to_write = dx12_transition_barrier(
         d.depth_buffer.Get(), D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
         D3D12_RESOURCE_STATE_DEPTH_WRITE);
     cmd->ResourceBarrier(1, &to_write);
-    if (d.root_signature) cmd->SetGraphicsRootSignature(d.root_signature.Get());
+    return false;
+}
+} // namespace
+// Light shafts. Needs the CSM (sun shadows on): the cascade depth SRV and ShadowCB are bound directly.
+void draw_shaft_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, float vp_w,
+                     float vp_h) {
+    (void)shaft_pass(d, cmd, frame, vp_w, vp_h, nullptr);
+}
+// With MSAA the shafts go over the resolved picture: the light is the same for all the samples of a pixel, and
+// blending it into 8 of them cost several times more.
+bool shafts_after_resolve(const HelloO3dRenderer::Impl& d) {
+    return d.msaa_samples > 1 && d.sw.shaft_up_1x_pso && d.sw.shaft_half_pso && !d.sw.env.shaft_debug && !shaft_full_size();
+}
+// rtv: the resolved scene, RENDER_TARGET in and out. True = the depth stays DEPTH_READ | PIXEL_SHADER_RESOURCE for
+// the passes that follow, which put DEPTH_WRITE back (LookPost::Frame::depth_readable).
+bool draw_shaft_pass_resolved(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, float vp_w,
+                              float vp_h, D3D12_CPU_DESCRIPTOR_HANDLE rtv) {
+    return shaft_pass(d, cmd, frame, vp_w, vp_h, &rtv);
 }
 } // namespace omsi::gfx::dx12

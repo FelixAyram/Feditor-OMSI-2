@@ -278,7 +278,7 @@
     };
     // the crossings on the map that follow their streets (looked for again when objects come or go)
     auto lc_objects = [&]() {
-        for (int n = 0; n < 3000 && lc.objs_at < edit_objects.size(); ++n, ++lc.objs_at) {
+        for (int n = 0; n < 600 && lc.objs_at < edit_objects.size(); ++n, ++lc.objs_at) {
             const auto& o = edit_objects[lc.objs_at];
             if (o.id == junc.preview_obj) continue;
             const auto& nat = o.sco_path.native();

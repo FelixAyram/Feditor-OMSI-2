@@ -117,13 +117,14 @@
                 x5_was = x5;
             }
         }
+        static double s_tick_t = 0.0; // (at most 30 times a second: every 3rd frame alone meant 70 at 200 fps)
         static int s_tick_frame = 0;
         static float s_script_acc = 0.f; // real time since the scripts last ran
         // Cap only real stalls (loading): at 1 GHz three frames easily pass 0.25 s and the
         // old cap made the traffic-light clock run at half speed.
         // (the drive pause: the scenery's scripts and traffic lights stand still with the rest)
         s_script_acc = (std::min)(s_script_acc + (sim_paused ? 0.f : script_dt), 1.0f);
-        if (++s_tick_frame < 3) {
+        if (++s_tick_frame < 3 || glfwGetTime() - s_tick_t < 0.032) {
             // Still need to advance traffic light controllers
             scenery_scripts.set_traffic_time_scale(panel.imgui_state().traffic_light_x5 ? 5.f : 1.f);
             // CPU focus = camera target; radius linked to UI visual (editor_cpu_radius_m).
@@ -131,6 +132,7 @@
             cpu_focus_y = camera.target_y;
         } else {
             s_tick_frame = 0;
+            s_tick_t = glfwGetTime();
             scenery_scripts.set_traffic_time_scale(panel.imgui_state().traffic_light_x5 ? 5.f : 1.f);
             // CPU focus = camera target; radius linked to UI visual (editor_cpu_radius_m).
             cpu_focus_x = camera.target_x;
@@ -200,9 +202,11 @@
         sco_anim_dt = (std::min)(script_dt, 0.05f);
         // path_rails_visual_radius: run at max 10 Hz (every 6 frames)
         static int s_pr_frame = 0;
-        if (++s_pr_frame < 6) {
+        static double s_pr_t = 0.0;
+        if (++s_pr_frame < 6 || glfwGetTime() - s_pr_t < 0.1) {
         } else {
             s_pr_frame = 0;
+            s_pr_t = glfwGetTime();
             {
                 auto _watch = main_watchdog.phase("path_rails_visual_radius");
                 auto _perf = frame_profiler.scope(MapEditorFrameProfiler::PathRails);
@@ -923,8 +927,10 @@
             // TTData undo tracking hashes the whole timetable: 4 times a second is enough (edits made
             // within 250 ms become one undo step); every frame it was ~0.2 ms of idle CPU.
             static int s_tt_tick = 0;
-            if (++s_tt_tick >= 15) {
+            static double s_tt_t = 0.0;
+            if (++s_tt_tick >= 15 && glfwGetTime() - s_tt_t >= 0.25) {
                 s_tt_tick = 0;
+                s_tt_t = glfwGetTime();
                 // (read on a worker thread: the lists are refreshed once it has arrived)
                 static bool s_tt_was_loaded = false;
                 omsi::tt::global_tt_man().ensure_loaded(cfg.global.root);

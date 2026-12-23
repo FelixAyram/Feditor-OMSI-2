@@ -25,11 +25,25 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.25](#new-in-125) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.26](#new-in-126) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.26
+
+- **Much faster on big maps with traffic:** in our test, the map of lines 84 and 59 together, in Ultra with traffic at its maximum, went from 38 to 125 fps with the camera still and from 34 to 100 flying over the map (Ryzen 5 3400G and RX 570).
+- **Fewer stutters:** traffic is worked out on the side and no longer holds up the picture.
+- **Shadows and sun shafts** cost far less, with the same picture.
+- **Visible paths:** showing thousands of them barely lowers the fps now.
+- **Distant traffic lights:** those more than 300 metres from the camera stayed frozen; now they all change, also while the map loads.
+- **Cars that did not move off:** at high fps, cars standing at a traffic light could stay put on green. Fixed.
+- **Timetable buses:** some started below the ground after a street or crossing was edited. Fixed.
+- **Choosing a bus:** the timetable bus window lists every departure of the day by line; one that has not left yet can be put right away where its route begins, or you can go to its hour. The chosen one also appears sooner.
+- **Freeze while loading:** the editor could sometimes hang while opening a map. Fixed.
+
+Results depend on the PC, the map and the settings.
 
 ## New in 1.25
 

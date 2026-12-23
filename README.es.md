@@ -25,11 +25,25 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.25](#novedades-de-la-125) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.26](#novedades-de-la-126) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.26
+
+- **Mucho más rápido con mapas grandes y tráfico:** en nuestra prueba, el mapa de las líneas 84 y 59 juntas, en Ultra y con el tráfico al máximo, pasó de 38 a 125 fps con la cámara quieta y de 34 a 100 volando sobre el mapa (Ryzen 5 3400G y RX 570).
+- **Menos tirones:** el tráfico se calcula aparte y ya no frena la imagen.
+- **Sombras y rayos de sol** que cuestan mucho menos, con la misma imagen.
+- **Paths visibles:** mostrar miles de rieles ya casi no baja los fps.
+- **Semáforos lejanos:** los que estaban a más de 300 metros de la cámara quedaban fijos; ahora cambian todos, también mientras carga el mapa.
+- **Autos que no arrancaban:** con muchos fps, los autos parados en un semáforo podían quedarse quietos con la luz en verde. Corregido.
+- **Colectivos de línea:** algunos arrancaban bajo tierra después de editar una calle o un cruce. Corregido.
+- **Elegir un colectivo:** "Buses IA (horario)" muestra todas las salidas del día por línea; al que todavía no salió lo podés poner ya donde empieza su recorrido o ir a su hora. Y el elegido aparece antes.
+- **Congelamiento al cargar:** a veces el editor podía quedar colgado mientras abría un mapa. Corregido.
+
+El resultado depende de la PC, del mapa y de los ajustes.
 
 ## Novedades de la 1.25
 

@@ -2081,6 +2081,7 @@
                  tt_path_vis) &&
                 edit_mode != EditMode::Mesh;
             static bool rails_were_vis = false;
+            static std::uint64_t s_rails_sig = 0; // what the look of every rail depended on last frame (0: do them all)
             if (!rails_vis && rails_were_vis) {
                 for (const auto& rail : path_rails) {
                     if (rail.alive) {
@@ -2091,6 +2092,7 @@
                 }
             }
             rails_were_vis = rails_vis;
+            if (!rails_vis) s_rails_sig = 0;
             if (rails_vis) {
             int sco_active_rail = selected_path_rail;
             if (sco_path_edit.active) {
@@ -2294,11 +2296,43 @@
             follow_path_rail_centre();
             static std::uint32_t s_rail_turn = 0;
             ++s_rail_turn;
+            // per rail: its chunk + 1 and the style last given (0 hidden, 1 classic, 2 modern)
+            static std::vector<std::pair<std::size_t, int>> s_rail_style;
+            s_rail_style.resize(path_rails.size());
+            // Nothing they depend on changed: only the new rails and this frame's 32nd are worked out again.
+            bool rails_steady = false;
+            {
+                std::uint64_t sig = tint_sig;
+                auto mix = [&sig](std::uint64_t v) { sig = (sig ^ v) * 1099511628211ull; };
+                auto bits = [](float f) {
+                    std::uint32_t u = 0;
+                    std::memcpy(&u, &f, sizeof u);
+                    return static_cast<std::uint64_t>(u);
+                };
+                mix(path_rails.size());
+                mix((modern_paths ? 1u : 0u) | (tt_color_active ? 2u : 0u) | (tt_paths_mode ? 4u : 0u) |
+                    (tt_have_sel_entry ? 8u : 0u) | (tt_have_sel_stn ? 16u : 0u));
+                mix(s_tt_gen);
+                mix(tt_sel_entry_key);
+                mix(tt_sel_stn_key);
+                mix(static_cast<std::uint32_t>(hover_path_rail));
+                mix(bits(path_rail_cx));
+                mix(bits(path_rail_cy));
+                mix(bits(editor_visual_radius_m));
+                if (sig == 0) sig = 1;
+                const bool simple = !traffic_paint && !any_chain && !sco_path_edit.active;
+                rails_steady = simple && sig == s_rails_sig;
+                s_rails_sig = simple ? sig : 0;
+            }
             for (std::size_t ri = 0; ri < path_rails.size(); ++ri) {
                 auto& rail = path_rails[ri];
                 if (!rail.alive) continue;
-                // A 16th of the rails each frame: where the owner is now, and its rule colour worked out again.
-                if (((ri + s_rail_turn) & 15u) == 0) {
+                auto& style = s_rail_style[ri];
+                if (style.first != rail.chunk + 1) style = {rail.chunk + 1, -1};
+                // A 32nd of the rails each frame: where the owner is now, and its rule colour worked out again.
+                const bool rail_turn = ((ri + s_rail_turn) & 31u) == 0;
+                if (rails_steady && !rail_turn && style.second >= 0) continue;
+                if (rail_turn) {
                     float ox = 0.f, oy = 0.f;
                     if (path_rail_owner_xy(rail.owner_id, rail.from_object, ox, oy)) {
                         rail.ox = ox;
@@ -2318,15 +2352,21 @@
                 renderer.set_chunk_visible(rail.chunk, rail_show);
                 if (!rail_show) {
                     renderer.set_chunk_highlight(rail.chunk, 0.f, 1.f, 1.f, 1.f);
-                    renderer.set_chunk_wireframe(rail.chunk, false);
+                    if (rail_turn || style.second != 0) renderer.set_chunk_wireframe(rail.chunk, false);
+                    style.second = 0;
                     continue;
                 }
+                // (off once hidden or shown again, or on its turn: thousands of rails each frame for a value that stays)
+                const bool rail_style = rail_turn || style.second != (modern_paths ? 2 : 1);
+                if (rail_style) {
+                style.second = modern_paths ? 2 : 1;
                 renderer.set_chunk_wireframe(rail.chunk, false);
                 // classic: surface bias (its path.sli ribbon has its own height). Modern: the flat 6 cm strip
                 // lay in the road's plane and sank / was cut by it; without the surface bias the renderer
                 // draws it with the path-rail pipeline (vs_rail: +6 cm toward the eye, after the scene).
                 renderer.set_chunk_render_phase(rail.chunk, omsi::gfx::dx12::WorldRenderPhase::Normal,
                                                /*surface_bias=*/!modern_paths, /*decal=*/false);
+                }
                 // (the rule colour is only looked at while painting traffic, or in the classic look: modern rails
                 //  outside the traffic tool are drawn in their kind's colour - the rule scan per rail was wasted.
                 //  Outside the traffic tool nobody edits rules: the rail's own copy serves until its turn above)
@@ -2964,9 +3004,15 @@
                     // Traffic-light / script visibility only needs ~30 Hz, not every frame; it
                     // iterates every alive place (2+ ms on large maps). Run every 4th frame.
                     static int s_sco_vis_tick = 0;
-                    const bool sco_vis_tick = ((++s_sco_vis_tick & 3) == 1);
+                    static double s_sco_vis_t = 0.0;
+                    // (while tiles stream in, a few times a second: never, the lights froze for as long as it lasted)
+                    const bool sco_vis_tick = ++s_sco_vis_tick >= 4 && glfwGetTime() - s_sco_vis_t >= (stream_busy() ? 0.25 : 0.032);
+                    if (sco_vis_tick) {
+                        s_sco_vis_tick = 0;
+                        s_sco_vis_t = glfwGetTime();
+                    }
                     try {
-                        if (!stream_busy() && g_editor_frame_id > 3 && sco_vis_tick)
+                        if (g_editor_frame_id > 3 && sco_vis_tick)
                             apply_sco_script_visibility();
                     } catch (const std::exception& ex) {
                         log::error(std::string("apply_sco_script_visibility: ") + ex.what());
@@ -3055,8 +3101,10 @@
         // Status line + window title at 10 Hz (ostringstream, ground ray and SetWindowText every frame
         // were idle CPU for text nobody reads at 60 Hz); the title is only set when it changed.
         static int s_status_tick = 0;
-        if (++s_status_tick >= 6) {
+        static double s_status_t = 0.0;
+        if (++s_status_tick >= 6 && glfwGetTime() - s_status_t >= 0.1) {
             s_status_tick = 0;
+            s_status_t = glfwGetTime();
             auto _watch = main_watchdog.phase("frame_status_hud");
             std::ostringstream st;
             float mmx = 0.f, mmy = 0.f, mfw = 1.f, mfh = 1.f;
@@ -5049,6 +5097,7 @@
                             }
                             if (ImGui::Button(omsi::ui::i18n::tr_lit("Borrar auto"))) {
                                 oo_traffic_remove_car(ai_traffic, ai_selected_id);
+                                if (ai_selected_id == ai_picked_id) ai_picked_id = 0; // (deleted by hand: not put again)
                                 panel.set_status(omsi::ui::i18n::tr_lit("Auto IA borrado"));
                                 open = false;
                             }
@@ -5075,6 +5124,7 @@
                             clear_hl();
                         } else if (!ImGui::GetIO().WantCaptureKeyboard && ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
                             oo_traffic_remove_car(ai_traffic, ai_selected_id);
+                            if (ai_selected_id == ai_picked_id) ai_picked_id = 0; // (deleted by hand: not put again)
                             panel.set_status(omsi::ui::i18n::tr_lit("Auto IA borrado"));
                             ai_selected_id = 0;
                             clear_hl();
@@ -5701,7 +5751,7 @@
                         renderer.set_scene_night_wind(sky.night_blend, w.dir_x * w.strength_ms, w.dir_y * w.strength_ms);
                         // (the AI traffic switches its cars' lights on with the street lights: openOMSI's `night`,
                         //  its AI_Light - at dusk already, as openOMSI does below 3/4 of the daylight)
-                        if (ai_traffic) oo_traffic_set_night(ai_traffic, sky.night_blend > 0.25f ? 1 : 0);
+                        ai_traffic_night = sky.night_blend > 0.25f; // (handed over before its next tick)
                     }
                     {
                         // Scenery lights at night: the [maplight]s of the placed objects (openOMSI lights the
@@ -5872,16 +5922,9 @@
                         }
                         // coronas ([light_enh] / [light_enh_2] glows, by day as well, dimmer): the bus's and the AI
                         // cars' lit lamps, drawn as glows at the lamps (OMSI's light textures - they light nothing)
-                        // (the AI cars' lit lamps, asked once a frame: the coronas and the night lamps share them)
-                        static std::vector<float> s_ai_lamps;
-                        std::size_t n_ai_lamps = 0;
-                        {
-                            constexpr std::size_t kAiLampCap = 240;
-                            s_ai_lamps.resize(kAiLampCap * 10);
-                            float cex = 0.f, cey = 0.f, cez = 0.f;
-                            camera.eye_position(cex, cey, cez);
-                            if (ai_traffic) n_ai_lamps = oo_traffic_lamps(ai_traffic, cex, cey, 260.0, s_ai_lamps.data(), kAiLampCap);
-                        }
+                        // (the AI cars' lit lamps: read by the traffic's frame, see ai_lamps)
+                        const std::vector<float>& s_ai_lamps = ai_lamps;
+                        const std::size_t n_ai_lamps = ai_lamps_n;
                         {
                             static std::vector<float> s_corona_buf;
                             constexpr std::size_t kCoronaCap = 96;
@@ -6231,9 +6274,9 @@
                         // Light shafts sample the CSM, so they follow the sun-shadow toggle.
                         env.god_ray_strength = st.show_sun_shadows ? sun_str : 0.f;
                         // OMSI_SHAFT_PLUS=1 forces Plus for testing without changing the saved cfg.
-                        const char* shaft_env = std::getenv("OMSI_SHAFT_PLUS");
+                        static const char* const shaft_env = std::getenv("OMSI_SHAFT_PLUS");
                         env.shaft_plus = st.shaft_plus || (shaft_env && shaft_env[0] == '1');
-                        const char* shaft_dbg = std::getenv("OMSI_SHAFT_DEBUG");
+                        static const char* const shaft_dbg = std::getenv("OMSI_SHAFT_DEBUG");
                         env.shaft_debug = shaft_dbg && shaft_dbg[0] == '1';
                         {
                             // the terrain under the EYE (the camera's ground_z is the look target's)

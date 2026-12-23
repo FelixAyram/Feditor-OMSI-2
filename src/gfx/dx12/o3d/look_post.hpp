@@ -23,6 +23,7 @@ public:
         ID3D12Resource* scene = nullptr; // resolved scene, RENDER_TARGET in and out
         UINT scene_index = 0;
         ID3D12Resource* depth = nullptr; // DEPTH_WRITE in and out
+        bool depth_readable = false;     // comes in as DEPTH_READ | PIXEL_SHADER_RESOURCE instead (goes out DEPTH_WRITE)
         ID3D12Resource* back = nullptr;  // PRESENT in, RENDER_TARGET out
         D3D12_CPU_DESCRIPTOR_HANDLE back_rtv{};
         DirectX::XMFLOAT4X4 view_proj_transposed{};

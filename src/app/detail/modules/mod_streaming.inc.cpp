@@ -33,6 +33,9 @@
         Finish // substeps via stream_finish_pass
     };
     StreamPhase stream_phase = StreamPhase::Idle;
+    // The next load in two goes: the tiles right round the focus first, the rest right after (a bus picked in the list
+    // waited for all of them, 11 s of reading, to stand on a road of the middle one).
+    bool stream_near_first = false;
     // g_stream_last_render_ms is declared in setup_02 (before rails/remesh pumps).
     omsi::FrameBudget g_stream_budget{};
     bool g_stream_budget_inited = false;
@@ -868,6 +871,22 @@
             return;
         }
 
+        if (stream_near_first) {
+            stream_near_first = false;
+            if (const auto origin =
+                    world::find_existing_tile_at_world(cfg.global, focus.position.x, focus.position.y)) {
+                std::vector<map::MapTileRef> close;
+                for (const auto& t : to_add)
+                    if ((std::max)(std::abs(t.grid_x - origin->grid_x), std::abs(t.grid_y - origin->grid_y)) <= 1)
+                        close.push_back(t);
+                if (!close.empty() && close.size() < to_add.size()) {
+                    log::info("stream near first: " + std::to_string(close.size()) + " of " +
+                              std::to_string(to_add.size()) + " tiles");
+                    to_add = std::move(close);
+                    if (!stream_queued_focus) stream_queued_focus = focus; // (the rest, once these are in)
+                }
+            }
+        }
         stream_job = std::make_unique<world::AsyncWorldLoader>();
         stream_job->start(cfg.global, focus, load_opts, std::move(to_add));
         stream_phase = StreamPhase::Loading;

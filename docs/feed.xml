@@ -5,10 +5,17 @@
   <link rel="alternate" href="https://felixayram.github.io/Feditor-OMSI-2/"/>
   <link rel="self" href="https://felixayram.github.io/Feditor-OMSI-2/feed.xml"/>
   <id>https://felixayram.github.io/Feditor-OMSI-2/</id>
-  <updated>2026-12-23T04:42:00Z</updated>
+  <updated>2026-12-23T06:09:00Z</updated>
   <author><name>Felix Ayram</name><uri>https://github.com/FelixAyram</uri></author>
   <rights>AGPL-3.0</rights>
   <icon>https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg</icon>
+  <entry>
+    <title>Feditor 1.26</title>
+    <link rel="alternate" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.26"/>
+    <id>https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.26</id>
+    <updated>2026-12-23T06:09:00Z</updated>
+    <summary>Mucho más rápido en mapas grandes con tráfico: de 38 a 125 fps en Ultra en la prueba con las líneas 84 y 59 juntas.</summary>
+  </entry>
   <entry>
     <title>Feditor 1.25</title>
     <link rel="alternate" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.25"/>

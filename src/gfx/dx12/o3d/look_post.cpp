@@ -103,9 +103,11 @@ float PSAo(VO i) : SV_Target {
     const float a0 = Ign(i.pos.xy) * 6.2831853;
     const float bias = 0.012 + z * 0.0022;
     float occ = 0.0;
+    float sa, ca;
+    sincos(a0, sa, ca);
     [unroll] for (int s = 0; s < 12; ++s) {
-        const float t = (s + 0.5) / 12.0, a = a0 + t * 6.2831853 * 5.0;
-        const float2 uv = i.uv + float2(cos(a), sin(a)) * (t * rpx) * k0.zw;
+        const float t = (s + 0.5) / 12.0, a = t * 6.2831853 * 5.0; // (constants: only their turn by a0 is worked out)
+        const float2 uv = i.uv + float2(cos(a) * ca - sin(a) * sa, sin(a) * ca + cos(a) * sa) * (t * rpx) * k0.zw;
         const float3 v = ViewPos(uv, tA.SampleLevel(sP, uv, 0).r) - p;
         const float vv = dot(v, v), vn = dot(v, n) - bias;
         const float f = max(radius * radius - vv, 0.0);
@@ -116,9 +118,10 @@ float PSAo(VO i) : SV_Target {
     const float ao = max(0.0, 1.0 - occ);
     return lerp(ao, 1.0, saturate((z - k1.z) / (k1.w - k1.z)));
 }
-// depth-aware blur: tA = ao, tB = linear depth, k0.xy = step
+// depth-aware blur: tA = ao, tB = linear depth, k0.xy = step, k0.z = where the shadows have faded out (m)
 float PSAoBlur(VO i) : SV_Target {
     const float z = tB.SampleLevel(sP, i.uv, 0).r;
+    if (z > k0.z) return 1.0;
     float sum = 0.0, w = 0.0;
     [unroll] for (int s = -4; s <= 4; ++s) {
         const float2 uv = i.uv + k0.xy * s;
@@ -438,6 +441,8 @@ void LookPost::record(const Frame& f, const GraphicsSettings& g) {
     using namespace DirectX;
     constexpr auto RT = D3D12_RESOURCE_STATE_RENDER_TARGET;
     constexpr auto SR = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    constexpr auto DR = D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    bool depth_read = f.depth_readable;
     ID3D12GraphicsCommandList* c = f.cmd;
     ID3D12DescriptorHeap* heaps[] = {srv_heap_.Get()};
     c->SetDescriptorHeaps(1, heaps);
@@ -480,24 +485,27 @@ void LookPost::record(const Frame& f, const GraphicsSettings& g) {
         if (ao) {
             const UINT w = w_[kLinZ], h = h_[kLinZ];
             const float kz[20] = {static_cast<float>(scene_w_) / w, static_cast<float>(scene_h_) / h, wb - wa, wa};
-            to(c, f.depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, SR);
+            if (!depth_read) to(c, f.depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, SR);
             pass(c, samples_ > 1 ? pLinZMs : pLinZ, rtv(kLinZ), w, h, src, kTexCount, kB0, kz);
-            to(c, f.depth, SR, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+            to(c, f.depth, depth_read ? DR : SR, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+            depth_read = false;
             to(c, tex_[kLinZ].Get(), RT, SR);
             const float ka[20] = {tx, ty, 1.f / w, 1.f / h, 1.1f, 0.5f * h / ty, 220.f, 420.f};
             pass(c, pAo, rtv(kAoA), w, h, kLinZ, kLinZ, kB0, ka);
             to(c, tex_[kAoA].Get(), RT, SR);
-            const float kh[20] = {1.f / w, 0.f};
+            const float kh[20] = {1.f / w, 0.f, 420.f};
             pass(c, pAoBlur, rtv(kAoB), w, h, kAoA, kLinZ, kB0, kh);
             to(c, tex_[kAoA].Get(), SR, RT);
             to(c, tex_[kAoB].Get(), RT, SR);
-            const float kv[20] = {0.f, 1.f / h};
+            const float kv[20] = {0.f, 1.f / h, 420.f};
             pass(c, pAoBlur, rtv(kAoA), w, h, kAoB, kLinZ, kB0, kv);
             to(c, tex_[kAoB].Get(), SR, RT);
             to(c, tex_[kAoA].Get(), RT, SR);
             to(c, tex_[kLinZ].Get(), SR, RT);
         }
     }
+
+    if (depth_read) to(c, f.depth, DR, D3D12_RESOURCE_STATE_DEPTH_WRITE);
 
     const bool bloom = g.bloom > 0.001f;
     if (bloom) {

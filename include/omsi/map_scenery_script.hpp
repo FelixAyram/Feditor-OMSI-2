@@ -80,6 +80,7 @@ private:
         std::int32_t object_id = 0;
         std::int32_t var_owner_id = 0;
         int traffic_light_index = 0;
+        int far_phase = -1000; // the phase its lamps were last set to while out of the script radius
         script::VarRegistry vars;
         std::vector<float> floats;
         std::vector<std::string> strings;

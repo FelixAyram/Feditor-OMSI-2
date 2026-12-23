@@ -167,7 +167,9 @@ struct ShadowCaster {
     std::uint64_t hash = 0;
 };
 
-inline bool chunk_can_cast_shadow(const GpuMeshChunk& chunk) {
+} // namespace
+
+bool chunk_can_cast_shadow(const GpuMeshChunk& chunk) {
     if (!chunk.meta.visible || chunk.screen_space || chunk.fixed_lit || chunk.path_rail) return false;
     if (!chunk.vertex_buffer || !chunk.index_buffer) return false;
     if (chunk.opaque_batches.empty() && chunk.alpha_batches.empty()) return false;
@@ -201,6 +203,8 @@ inline bool chunk_can_cast_shadow(const GpuMeshChunk& chunk) {
     }
     return true;
 }
+
+namespace {
 
 inline void shadow_hash_caster(std::uint64_t& h, const GpuMeshChunk& c) {
     std::uint64_t m[8];
@@ -666,7 +670,28 @@ void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
         slots.resize(n_chunks);
         // Capture a plain pointer: `slots` is thread_local and workers would otherwise see their own copy.
         ShadowCaster* const slot_ptr = slots.data();
-        auto eval_i = [&, slot_ptr](std::size_t i) {
+        // The packed cull entries (draw.cpp, up to date when this starts) drop most chunks without reading them.
+        using RI = HelloO3dRenderer::Impl;
+        const RI::CullHot* const hot = d.cull_hot.size() == n_chunks ? d.cull_hot.data() : nullptr;
+        auto eval_i = [&, slot_ptr, hot](std::size_t i) {
+            if (hot) {
+                const RI::CullHot& h = hot[i];
+                bool out = !(h.flags & RI::kHotLive) || (h.flags & RI::kHotNoShadow);
+                if (!out && !(h.flags & RI::kHotAlways) && h.mn[0] <= h.mx[0]) {
+                    const float c[3] = {(h.mn[0] + h.mx[0]) * 0.5f, (h.mn[1] + h.mx[1]) * 0.5f, (h.mn[2] + h.mx[2]) * 0.5f};
+                    const float hx = h.mx[0] - c[0], hy = h.mx[1] - c[1], hz = h.mx[2] - c[2];
+                    const float r = std::sqrt(hx * hx + hy * hy + hz * hz) + 0.01f;
+                    out = true;
+                    for (int ci = 0; ci < RI::kCsmCascades && out; ++ci)
+                        if (active[ci] && csm_sphere_in_light_volume(c, r, d.csm_cascade[ci].center, d.csm_cascade[ci].radius,
+                                                                     right, up, dir, 80.f))
+                            out = false;
+                }
+                if (out) {
+                    slot_ptr[i].mask = 0;
+                    return;
+                }
+            }
             eval_caster(d.mesh_chunks[i], static_cast<std::uint32_t>(i) + 1u, slot_ptr[i]);
         };
         // Tens of thousands of chunks: split across the pool (small scenes stay serial).

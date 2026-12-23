@@ -890,6 +890,12 @@
         float mx = 0.f, my = 0.f;
         float wvp[16]{};
         int result = -1;
+        double t = -1.0;
+        std::size_t n = 0;
+        // hover only (no button down): a pick at most 30 times a second while the cursor stays within 2 px
+        bool recent(float x, float y, std::size_t count, double now) const {
+            return t >= 0.0 && now - t < 0.033 && n == count && std::fabs(mx - x) <= 2.f && std::fabs(my - y) <= 2.f;
+        }
         bool hit(std::uint64_t fid, float x, float y, const float* w) const {
             return frame == fid && mx == x && my == y && std::memcmp(wvp, w, sizeof(wvp)) == 0;
         }
@@ -988,6 +994,16 @@
     };
     auto pick_spline_index = [&](float mx, float my, float fw, float fh, const float* wvp_t) -> int {
         if (spline_pick_memo.hit(g_editor_frame_id, mx, my, wvp_t)) return spline_pick_memo.result;
+        const double now_p = glfwGetTime();
+        const bool pressed = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS ||
+                             glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
+        // (a click's own pick, on press or release, is never a kept one)
+        static double s_press_t = -1.0;
+        if (pressed) s_press_t = now_p;
+        if (now_p - s_press_t > 0.1 && spline_pick_memo.recent(mx, my, edit_splines.size(), now_p))
+            return spline_pick_memo.result;
+        spline_pick_memo.t = now_p;
+        spline_pick_memo.n = edit_splines.size();
         return spline_pick_memo.store(g_editor_frame_id, mx, my, wvp_t, pick_spline_index_raw(mx, my, fw, fh, wvp_t));
     };
     // -- Tree click silhouette ------------------------------------------------------------------------------

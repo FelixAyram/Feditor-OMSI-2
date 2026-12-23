@@ -15,6 +15,7 @@
             char buf[1600];
             for (;;) {
                 Sleep(1);
+                if (!omsi::crash_report::sample_prof_on()) continue; // (only during the flight: see the watchdog)
                 omsi::crash_report::sample_thread_stack(th, buf, sizeof(buf));
                 std::fputs(buf, f);
                 std::fputc('\n', f);

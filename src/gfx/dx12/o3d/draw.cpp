@@ -204,39 +204,31 @@ public:
     }
     // helpers really running: one less than the CPU's logical cores, at most kHelpers (0 on a one-core PC)
     [[nodiscard]] int helpers() const { return helpers_; }
-    // fn(part) for every part in [0, parts): the helpers take parts 1..helpers, the caller part 0 and any beyond
-    // (none is ever dropped: on a PC with fewer cores the caller runs more of them); returns when all are done
+    // fn(part) for every part in [0, parts), each on whichever thread is free: helpers and caller take the next part
+    // until none is left. A helper that wakes up late (every core busy) costs nothing: the caller has done its parts
+    // meanwhile, and only waits for those already begun. Returns when all are done.
     void run(int parts, const std::function<void(int)>& fn) {
         if (parts <= 0) return;
-        const int on_helpers = (std::min)(parts - 1, helpers_);
-        if (on_helpers <= 0) {
-            for (int p = 0; p < parts; ++p) {
-                try {
-                    fn(p);
-                } catch (...) {
-                }
-            }
+        if (parts == 1 || helpers_ <= 0) {
+            for (int p = 0; p < parts; ++p) call(fn, p);
             return;
         }
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            job_ = &fn;
-            parts_ = on_helpers + 1;
-            pending_ = on_helpers;
-            ++gen_;
-        }
-        cv_.notify_all();
-        for (int p = 0; p < parts; ++p) {
-            if (p >= 1 && p <= on_helpers) continue; // (a helper's)
-            try {
-                fn(p);
-            } catch (...) {
-            }
-        }
-
         std::unique_lock<std::mutex> lk(mu_);
-        done_cv_.wait(lk, [&] { return pending_.load() == 0; });
+        job_ = &fn;
+        parts_ = parts;
+        next_ = 0;
+        lk.unlock();
+        for (int i = (std::min)(parts - 1, helpers_); i > 0; --i) cv_.notify_one();
+        lk.lock();
+        while (next_ < parts_) {
+            const int p = next_++;
+            lk.unlock();
+            call(fn, p);
+            lk.lock();
+        }
+        done_cv_.wait(lk, [&] { return running_ == 0; });
         job_ = nullptr;
+        parts_ = next_ = 0;
     }
     ~RenderPool() {
         {
@@ -268,42 +260,38 @@ private:
         if (const char* e = std::getenv("OMSI_RENDER_HELPERS"); e && *e) helpers_ = (std::clamp)(std::atoi(e), 0, kHelpers);
         omsi::log::info("render pool: " + std::to_string(helpers_) + " helper threads (" + std::to_string(logical) +
                         " logical CPUs)");
-        for (int i = 0; i < helpers_; ++i) threads_.emplace_back([this, i] { loop(i + 1); });
+        for (int i = 0; i < helpers_; ++i) threads_.emplace_back([this] { loop(); });
     }
-    void loop(int part) {
+    static void call(const std::function<void(int)>& fn, int part) {
+        try {
+            fn(part);
+        } catch (...) {
+        }
+    }
+    void loop() {
 #ifdef _WIN32
         // (above normal only with cores to spare: on two cores the one helper stays at normal next to the frame)
         SetThreadPriority(GetCurrentThread(), helpers_ >= 2 ? THREAD_PRIORITY_ABOVE_NORMAL : THREAD_PRIORITY_NORMAL);
 #endif
-        std::uint64_t seen = 0;
+        std::unique_lock<std::mutex> lk(mu_);
         for (;;) {
-            const std::function<void(int)>* job = nullptr;
-            int parts = 0;
-
-            {
-                std::unique_lock<std::mutex> lk(mu_);
-                cv_.wait(lk, [&] { return stop_ || gen_ != seen; });
-                if (stop_) return;
-                seen = gen_;
-                job = job_;
-                parts = parts_;
-            }
-            if (part >= parts || !job) continue;
-            try {
-                (*job)(part);
-            } catch (...) {
-            }
-            std::lock_guard<std::mutex> lk(mu_);
-            if (pending_.fetch_sub(1) == 1) done_cv_.notify_all();
+            cv_.wait(lk, [&] { return stop_ || next_ < parts_; });
+            if (stop_) return;
+            // (claimed and counted under the lock: the caller cannot leave run() while a part of it goes on)
+            const int p = next_++;
+            const auto* job = job_;
+            ++running_;
+            lk.unlock();
+            call(*job, p);
+            lk.lock();
+            if (--running_ == 0 && next_ >= parts_) done_cv_.notify_all();
         }
     }
     std::mutex mu_;
     std::condition_variable cv_, done_cv_;
     const std::function<void(int)>* job_ = nullptr;
-    int parts_ = 0;
-    std::atomic<int> pending_{0};
-    std::atomic<std::uint64_t> gen_{0};
-    std::atomic<bool> stop_{false};
+    int parts_ = 0, next_ = 0, running_ = 0; // (under mu_, as stop_)
+    bool stop_ = false;
     int helpers_ = 0;
     std::vector<std::thread> threads_;
 };
@@ -668,14 +656,10 @@ void HelloO3dRenderer::populate_command_list() {
     }
     {
         // Highlights are cleared and set again every frame by the editor: compare the final set.
-        std::uint64_t h = 1469598103934665603ull ^ d.highlighted_chunks.size();
-        for (const std::size_t ci : d.highlighted_chunks) {
-            if (ci >= d.mesh_chunks.size()) continue;
-            const auto& c = d.mesh_chunks[ci];
-            const float v[5] = {static_cast<float>(ci), c.highlight, c.highlight_r, c.highlight_g, c.highlight_b};
-            h = scene_hash_bytes(v, sizeof v, h);
-        }
+        // (the setters keep the sum: thousands of path rails are highlighted, walking them was 0.4 ms)
+        const std::uint64_t h = d.highlight_hash;
         static std::uint64_t s_hl = 0;
+        if (h != s_hl) ++d.rail_epoch;
         scene_dirty_if(d, s_hl, h, "highlight");
     }
     {
@@ -683,15 +667,14 @@ void HelloO3dRenderer::populate_command_list() {
         static std::uint64_t s_net = 0;
         for (const auto& [ci, before] : d.vis_before) {
             if (ci >= d.mesh_chunks.size() || d.mesh_chunks[ci].meta.visible == before) continue;
-            scene_dirty(d, "visible");
+            scene_dirty_chunk(d, ci, "visible");
             if (trace_vis && (++s_net % 100u) == 1u)
                 omsi::log::info("scene dirty visible chunk=" + std::to_string(ci) + " -> " +
                                 (d.mesh_chunks[ci].meta.visible ? "1 " : "0 ") + d.mesh_chunks[ci].meta.mesh_file +
                                 " (net changes " + std::to_string(s_net) + ")");
-            if (!trace_vis) break;
         }
         d.vis_before.clear();
-        d.vis_touched.clear();
+        ++d.vis_round;
     }
     const std::int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                                     std::chrono::steady_clock::now().time_since_epoch())
@@ -1018,11 +1001,23 @@ void HelloO3dRenderer::populate_command_list() {
                                           : DirectX::XMMatrixIdentity();
     const float size_aspect = d.camera_aspect > 0.1f ? d.camera_aspect : 1.6f;
     const float size_frac = d.min_screen_size_pct * 0.01f;
-    auto chunk_in_frustum = [&](const GpuMeshChunk& chunk) -> bool {
-        if (chunk.screen_space) return true;
-        if (!have_frustum) return true;
-        {
-            if (chunk.meta.mesh_file == "__terrain_tile__") return true;
+    using CullHot = HelloO3dRenderer::Impl::CullHot;
+    using RI = HelloO3dRenderer::Impl;
+    const auto cull_read = [](const GpuMeshChunk& chunk) -> CullHot {
+        CullHot h;
+        if (chunk.path_rail) {
+            h.flags |= RI::kHotRail;
+            if (!chunk.invert_color && !chunk.wireframe && !chunk.is_terrain && chunk.meta.mesh_file != "__terrain_tile__" &&
+                chunk.meta.mesh_file != "__oo_terrain__")
+                h.flags |= RI::kHotRailPlain;
+        }
+        if (!chunk.meta.visible || !chunk.vertex_buffer) return h;
+        h.flags |= RI::kHotLive;
+        if (!chunk_can_cast_shadow(chunk)) h.flags |= RI::kHotNoShadow;
+        h.size_scale = chunk.size_cull_scale;
+        if (chunk.screen_space || chunk.meta.mesh_file == "__terrain_tile__") {
+            h.flags |= RI::kHotAlways;
+            return h;
         }
         float wminx, wminy, wminz, wmaxx, wmaxy, wmaxz;
         if (chunk.aabb_cache_valid &&
@@ -1073,31 +1068,14 @@ void HelloO3dRenderer::populate_command_list() {
         // even though the app-side visual radius keeps them "visible".
         // Huge meshes (>300 m on any axis: city blocks, road systems, one-piece TStatic sceneries)
         // are exempt too: their centre can be far while a big part of the mesh is still in view.
-        if (d.cull_max_distance > 0.f && !huge_aabb && !chunk.is_terrain &&
-            chunk.meta.mesh_file != "__oo_terrain__" && !chunk.surface_bias &&
-            chunk.render_phase != WorldRenderPhase::Spline &&
-            chunk.render_phase != WorldRenderPhase::Surface) {
-            const float cx = 0.5f * (wminx + wmaxx) - d.camera_world_pos[0];
-            const float cy = 0.5f * (wminy + wmaxy) - d.camera_world_pos[1];
-            const float cz = 0.5f * (wminz + wmaxz) - d.camera_world_pos[2];
-            const float ex = wmaxx - wminx, ey = wmaxy - wminy, ez = wmaxz - wminz;
-            const float r2 = 0.25f * (ex * ex + ey * ey + ez * ez);
-            const float lim = d.cull_max_distance * 1.1f + std::sqrt(r2) + 10.f; // margin: no edge popping
-            if (cx * cx + cy * cy + cz * cz > lim * lim) return false;
-        }
+        if (!huge_aabb && !chunk.is_terrain && chunk.meta.mesh_file != "__oo_terrain__" && !chunk.surface_bias &&
+            chunk.render_phase != WorldRenderPhase::Spline && chunk.render_phase != WorldRenderPhase::Surface)
+            h.flags |= RI::kHotDistance;
         // Surface-bias chunks (path rails) and spline surfaces skip the frustum test: their AABB
         // is the whole road and rotating the camera could clip them out. Distance-cull is
         // already exempted for surface_bias above.
-        if (!chunk.surface_bias && chunk.render_phase != WorldRenderPhase::Spline) {
-            // Margin around the box: edges of objects popped out at the screen border (bbox from the
-            // rest pose, animated parts / thin overhangs outside it, cached AABB of a moved chunk).
-            const float ext = (std::max)({wmaxx - wminx, wmaxy - wminy, wmaxz - wminz});
-            const float m = (std::min)(2.f + 0.15f * ext, 30.f);
-            if (!omsi::aabb_in_frustum(cull_frustum, wminx - m, wminy - m, wminz - m, wmaxx + m, wmaxy + m,
-                                       wmaxz + m))
-                return false;
-        }
-        if (size_k2 > 0.f && !huge_aabb) {
+        if (!chunk.surface_bias && chunk.render_phase != WorldRenderPhase::Spline) h.flags |= RI::kHotFrustum;
+        if (!huge_aabb) {
             const std::string& mf = chunk.meta.mesh_file;
             // Never size-culled: terrain tiles, splines/roads/decals (long + flat), path rails and every
             // surface layer. Those are limited ONLY by the visual radius (app side), as before.
@@ -1109,14 +1087,43 @@ void HelloO3dRenderer::populate_command_list() {
                 chunk.render_phase == WorldRenderPhase::Surface || chunk.render_phase == WorldRenderPhase::OnSurface ||
                 chunk.render_phase == WorldRenderPhase::PreSurface || mf == "__oo_terrain__" ||
                 mf == "__terrain_tile__" || mf == "__spline__" || mf == "__spline_merged__";
-            if (!size_exempt) {
+            if (!size_exempt) h.flags |= RI::kHotSize;
+        }
+        h.mn[0] = wminx, h.mn[1] = wminy, h.mn[2] = wminz;
+        h.mx[0] = wmaxx, h.mx[1] = wmaxy, h.mx[2] = wmaxz;
+        return h;
+    };
+    const auto hot_in_view = [&](const CullHot& h) -> bool {
+        if ((h.flags & RI::kHotAlways) || !have_frustum) return true;
+        const float wminx = h.mn[0], wminy = h.mn[1], wminz = h.mn[2];
+        const float wmaxx = h.mx[0], wmaxy = h.mx[1], wmaxz = h.mx[2];
+        if (d.cull_max_distance > 0.f && (h.flags & RI::kHotDistance)) {
+            const float cx = 0.5f * (wminx + wmaxx) - d.camera_world_pos[0];
+            const float cy = 0.5f * (wminy + wmaxy) - d.camera_world_pos[1];
+            const float cz = 0.5f * (wminz + wmaxz) - d.camera_world_pos[2];
+            const float ex = wmaxx - wminx, ey = wmaxy - wminy, ez = wmaxz - wminz;
+            const float r2 = 0.25f * (ex * ex + ey * ey + ez * ez);
+            const float lim = d.cull_max_distance * 1.1f + std::sqrt(r2) + 10.f; // margin: no edge popping
+            if (cx * cx + cy * cy + cz * cz > lim * lim) return false;
+        }
+        if (h.flags & RI::kHotFrustum) {
+            // Margin around the box: edges of objects popped out at the screen border (bbox from the
+            // rest pose, animated parts / thin overhangs outside it, cached AABB of a moved chunk).
+            const float ext = (std::max)({wmaxx - wminx, wmaxy - wminy, wmaxz - wminz});
+            const float m = (std::min)(2.f + 0.15f * ext, 30.f);
+            if (!omsi::aabb_in_frustum(cull_frustum, wminx - m, wminy - m, wminz - m, wmaxx + m, wmaxy + m,
+                                       wmaxz + m))
+                return false;
+        }
+        if (size_k2 > 0.f && (h.flags & RI::kHotSize)) {
+            {
                 const float ex = wmaxx - wminx, ey = wmaxy - wminy, ez = wmaxz - wminz;
                 const float r2 = 0.25f * (ex * ex + ey * ey + ez * ez); // bounding-sphere radius^2
                 const float cx = 0.5f * (wminx + wmaxx) - d.camera_world_pos[0];
                 const float cy = 0.5f * (wminy + wmaxy) - d.camera_world_pos[1];
                 const float cz = 0.5f * (wminz + wmaxz) - d.camera_world_pos[2];
                 const float dist2 = cx * cx + cy * cy + cz * cz;
-                const float sm = chunk.size_cull_scale;
+                const float sm = h.size_scale;
                 if (dist2 > r2 && r2 < size_k2 * sm * sm * dist2) {
                     // Sphere says "small". Confirm with the real projected AABB: an object is only hidden when
                     // its LARGEST on-screen extent (height or width) is under the threshold. A long/flat thing
@@ -1968,150 +1975,166 @@ void HelloO3dRenderer::populate_command_list() {
         }
     }
 
-    // The shadow cascades: recorded on a worker into their own command list while this thread records the
-    // picture (they only read the chunks - the terrain LOD and detail meshes are decided above - and write the
-    // upper half of the instance ring). Submitted before the main list (see the frame's ExecuteCommandLists).
-    // On the main thread they were 8-13 ms of every cascade frame with the AI traffic moving.
-    if (csm_pending) {
-        const std::uint32_t fi = frame_index_;
-        bool ready = true;
-        if (!d.csm_alloc[fi]) {
-            ready = SUCCEEDED(d.device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
-                                                               IID_PPV_ARGS(d.csm_alloc[fi].GetAddressOf()))) &&
-                    SUCCEEDED(d.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, d.csm_alloc[fi].Get(), nullptr,
-                                                          IID_PPV_ARGS(d.csm_list[fi].GetAddressOf()))) &&
-                    SUCCEEDED(d.csm_list[fi]->Close());
-        }
-        if (ready) {
-            auto job = std::make_shared<std::atomic<int>>(0);
-            d.csm_job = job;
-            auto* dd = &d;
-            const int ci = csm_cascade_now, ci2 = csm_cascade_also;
-            auto body = [dd, fi, ci, ci2, job]() {
-                int expect = 0;
-                if (!job->compare_exchange_strong(expect, 3)) return; // (the other side has it)
-                int result = 2;
-                try {
-                    auto& D = *dd;
-                    throw_hr(D.csm_alloc[fi]->Reset(), "csm alloc reset");
-                    throw_hr(D.csm_list[fi]->Reset(D.csm_alloc[fi].Get(), nullptr), "csm list reset");
-                    // (its caster pass on this thread alone: the pool helpers are below normal and pinned to a core - while
-                    //  tiles streamed in, one preempted holding a slice made this thread, and the frame, wait a whole
-                    //  scheduler quantum: csm_wait 16-23 ms)
-                    const UINT qs = fi * HelloO3dRenderer::kGpuStampCount;
-                    if (D.timestamp_query_heap)
-                        D.csm_list[fi]->EndQuery(D.timestamp_query_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qs + 10u);
-                    render_csm_pass(D, D.csm_list[fi].Get(), fi, ci, true, ci2);
-                    if (D.timestamp_query_heap)
-                        D.csm_list[fi]->EndQuery(D.timestamp_query_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qs + 11u);
-                    throw_hr(D.csm_list[fi]->Close(), "csm list close");
-                    result = 1;
-                } catch (...) {
-                }
-                job->store(result, std::memory_order_release);
-            };
-            d.csm_job_body = body;
-            ShadowThread::get().submit(body);
-        } else {
-            render_csm_pass(d, fr.command_list.Get(), frame_index_, csm_cascade_now, false, csm_cascade_also); // (no list: as before)
-        }
-    }
-
     // P3: single candidate list after tile + chunk frustum (once).
-    std::vector<std::size_t> visible_chunks;
-    visible_chunks.reserve(d.mesh_chunks.size() / 4 + 16);
-
-    const auto cull_t0 = std::chrono::steady_clock::now();
-    std::unordered_set<TileKey, TileKeyHash> tiles_tested;
-    std::unordered_set<TileKey, TileKeyHash> tiles_visible;
-    tiles_tested.reserve(128);
-    tiles_visible.reserve(128);
-
-    // Diagnostic-only per-tile/geometry stats are expensive: one full world-matrix transform
-    // (chunk_world_center) + hash inserts PER VISIBLE CHUNK, EVERY FRAME. They are consumed only
-    // by the 60-frame report, so compute them on that frame only. On very large chunk counts this
-    // was dominating CPU regardless of how much was actually drawn, which is why lowering the
-    // visual/screen cull did not raise FPS (the cull work still ran, only draws were skipped).
-    const bool cull_report_frame = (d.perf_report_frames == 59u);
-
-    // Frustum/distance/size tests are independent per chunk (chunk_in_frustum only writes that chunk's own
-    // mutable AABB cache), so on large scenes run them across the job pool and keep the original order in the
-    // serial pass below. 0 = skipped (not visible/no VB), 1 = tested and culled, 2 = tested and kept.
-    static thread_local std::vector<std::uint8_t> cull_state;
+    // (the path rails apart: thousands of them, none needs sorting or its chunk read to be put in its list)
+    std::vector<std::size_t> visible_chunks, visible_rails, odd_rails;
     const std::size_t cull_n = d.mesh_chunks.size();
-    // (with no helper thread - a one-core PC - the serial pass is the cheaper one)
-    const bool cull_parallel = cull_n >= 4096 && RenderPool::get().helpers() > 0;
-    if (cull_parallel) {
-        cull_state.assign(cull_n, 0);
-        std::uint8_t* const st = cull_state.data(); // plain pointer: cull_state is thread_local
-        // (on the render's own threads: the job pool's workers were busy loading, the main thread culled alone)
-        {
-            constexpr int kParts = RenderPool::kHelpers + 1;
-            RenderPool::get().run(kParts, [&, st](int part) {
-                const std::size_t a = cull_n * static_cast<std::size_t>(part) / kParts;
-                const std::size_t b = cull_n * static_cast<std::size_t>(part + 1) / kParts;
-                for (std::size_t i = a; i < b; ++i) {
-                    const auto& c = d.mesh_chunks[i];
-                    if (!c.meta.visible || !c.vertex_buffer) continue;
-                    st[i] = (c.screen_space || chunk_in_frustum(c)) ? 2 : 1;
-                }
+    const auto cull_t0 = std::chrono::steady_clock::now();
+    {
+        auto& hot = d.cull_hot;
+        const std::uint64_t epoch = d.cull_epoch;
+        const auto refresh = [&](std::size_t i) {
+            const CullHot next = cull_read(d.mesh_chunks[i]);
+            if ((hot[i].flags | next.flags) & RI::kHotRail) ++d.rail_epoch;
+            hot[i] = next;
+        };
+        if (d.cull_seen_epoch != epoch || hot.size() > cull_n || d.cull_touched.size() > cull_n / 2) {
+            hot.resize(cull_n);
+            const int parts = cull_n >= 2048 ? 16 : 1;
+            RenderPool::get().run(parts, [&](int part) {
+                const std::size_t a = cull_n * static_cast<std::size_t>(part) / static_cast<std::size_t>(parts);
+                const std::size_t b = cull_n * static_cast<std::size_t>(part + 1) / static_cast<std::size_t>(parts);
+                for (std::size_t i = a; i < b; ++i) hot[i] = cull_read(d.mesh_chunks[i]);
             });
-        }
-    }
-
-    // (parallel: the state array says it all - the serial pass only reads one byte per chunk instead of
-    //  walking ~90k chunk structs again, 3-4 ms of cache misses a frame)
-    if (cull_parallel && !cull_report_frame) {
-        const std::uint8_t* const st = cull_state.data();
-        for (std::size_t i = 0; i < cull_n; ++i) {
-            if (st[i] == 0) continue;
-            ++d.perf_chunks_tested;
-            if (st[i] == 2) visible_chunks.push_back(i);
-            else ++d.perf_chunks_culled;
-        }
-    }
-    for (std::size_t i = 0; i < d.mesh_chunks.size() && !(cull_parallel && !cull_report_frame); ++i) {
-        const auto& chunk = d.mesh_chunks[i];
-        if (!chunk.meta.visible || !chunk.vertex_buffer) continue;
-        ++d.perf_chunks_tested;
-
-        if (chunk.screen_space) {
-            visible_chunks.push_back(i);
-            if (cull_report_frame) {
-                const auto center = chunk_world_center(chunk);
-                const TileKey tk = tile_key_from_world(center.x, center.y);
-                tiles_tested.insert(tk);
-                tiles_visible.insert(tk);
+            ++d.rail_epoch;
+            ++d.cull_full_count;
+            d.cull_seen_epoch = epoch;
+        } else {
+            const std::size_t old_n = hot.size();
+            hot.resize(cull_n);
+            for (std::size_t i = old_n; i < cull_n; ++i) refresh(i); // (appended since)
+            for (const std::size_t i : d.cull_touched)
+                if (i < old_n) refresh(i);
+            // the slice of the sweep: an entry that differs belongs to a change nobody marked
+            const std::size_t slice = (std::min)(cull_n, cull_n / 128u + 1u);
+            for (std::size_t k = 0; k < slice; ++k) {
+                if (d.cull_sweep >= cull_n) d.cull_sweep = 0;
+                const std::size_t i = d.cull_sweep++;
+                const CullHot next = cull_read(d.mesh_chunks[i]);
+                if (std::memcmp(&next, &hot[i], sizeof next) == 0) continue;
+                ++d.cull_stale_count;
+                refresh(i);
             }
-            continue;
+        }
+        d.cull_touched.clear();
+        if (now_ns - d.rail_check_ns > 500000000ll) { // (the rails' look: read again twice a second at least)
+            d.rail_check_ns = now_ns;
+            ++d.rail_epoch;
         }
 
-        // Tile pre-cull is advisory; keep the existing correctness behavior.
-        if (cull_parallel ? cull_state[i] != 2 : !chunk_in_frustum(chunk)) {
-            ++d.perf_chunks_culled;
-            continue;
+        // (after the refresh: it reads the packed entries, which stay as they are until the next frame)
+        // The shadow cascades: recorded on a worker into their own command list while this thread records the
+        // picture (they only read the chunks - the terrain LOD and detail meshes are decided above - and write the
+        // upper half of the instance ring). Submitted before the main list (see the frame's ExecuteCommandLists).
+        // On the main thread they were 8-13 ms of every cascade frame with the AI traffic moving.
+        if (csm_pending) {
+            const std::uint32_t fi = frame_index_;
+            bool ready = true;
+            if (!d.csm_alloc[fi]) {
+                ready = SUCCEEDED(d.device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                                   IID_PPV_ARGS(d.csm_alloc[fi].GetAddressOf()))) &&
+                        SUCCEEDED(d.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, d.csm_alloc[fi].Get(), nullptr,
+                                                              IID_PPV_ARGS(d.csm_list[fi].GetAddressOf()))) &&
+                        SUCCEEDED(d.csm_list[fi]->Close());
+            }
+            if (ready) {
+                auto job = std::make_shared<std::atomic<int>>(0);
+                d.csm_job = job;
+                auto* dd = &d;
+                const int ci = csm_cascade_now, ci2 = csm_cascade_also;
+                auto body = [dd, fi, ci, ci2, job]() {
+                    int expect = 0;
+                    if (!job->compare_exchange_strong(expect, 3)) return; // (the other side has it)
+                    int result = 2;
+                    try {
+                        auto& D = *dd;
+                        throw_hr(D.csm_alloc[fi]->Reset(), "csm alloc reset");
+                        throw_hr(D.csm_list[fi]->Reset(D.csm_alloc[fi].Get(), nullptr), "csm list reset");
+                        // (its caster pass on this thread alone: the pool helpers are below normal and pinned to a core - while
+                        //  tiles streamed in, one preempted holding a slice made this thread, and the frame, wait a whole
+                        //  scheduler quantum: csm_wait 16-23 ms)
+                        const UINT qs = fi * HelloO3dRenderer::kGpuStampCount;
+                        if (D.timestamp_query_heap)
+                            D.csm_list[fi]->EndQuery(D.timestamp_query_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qs + 10u);
+                        render_csm_pass(D, D.csm_list[fi].Get(), fi, ci, true, ci2);
+                        if (D.timestamp_query_heap)
+                            D.csm_list[fi]->EndQuery(D.timestamp_query_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qs + 11u);
+                        throw_hr(D.csm_list[fi]->Close(), "csm list close");
+                        result = 1;
+                    } catch (...) {
+                    }
+                    job->store(result, std::memory_order_release);
+                };
+                d.csm_job_body = body;
+                ShadowThread::get().submit(body);
+            } else {
+                render_csm_pass(d, fr.command_list.Get(), frame_index_, csm_cascade_now, false, csm_cascade_also); // (no list: as before)
+            }
         }
-        visible_chunks.push_back(i);
-        if (cull_report_frame) {
-            const auto center = chunk_world_center(chunk);
-            const TileKey tk = tile_key_from_world(center.x, center.y);
-            tiles_tested.insert(tk);
-            tiles_visible.insert(tk);
+
+        struct CullPart {
+            std::vector<std::size_t> seen, rails, odd;
+            std::size_t tested = 0, culled = 0;
+        };
+        static CullPart cull_parts[RenderPool::kHelpers + 1];
+        CullPart* const cp = cull_parts;
+        const bool rails_apart = d.pipeline_state_path_rail != nullptr;
+        // (packed, one thread does 30k chunks in less time than it takes to wake the others)
+        const int parts = cull_n >= 60000 ? RenderPool::kHelpers + 1 : 1;
+        const CullHot* const hp = hot.data();
+        RenderPool::get().run(parts, [&](int part) {
+            CullPart& out = cp[part];
+            out.seen.clear();
+            out.rails.clear();
+            out.odd.clear();
+            std::size_t tested = 0, culled = 0;
+            const std::size_t a = cull_n * static_cast<std::size_t>(part) / static_cast<std::size_t>(parts);
+            const std::size_t b = cull_n * static_cast<std::size_t>(part + 1) / static_cast<std::size_t>(parts);
+            for (std::size_t i = a; i < b; ++i) {
+                const CullHot& h = hp[i];
+                if (!(h.flags & RI::kHotLive)) continue;
+                ++tested;
+                if (!hot_in_view(h)) ++culled;
+                else if (!(h.flags & RI::kHotRail)) out.seen.push_back(i);
+                else if (rails_apart && (h.flags & RI::kHotRailPlain)) out.rails.push_back(i);
+                else out.odd.push_back(i);
+            }
+            out.tested = tested;
+            out.culled = culled;
+        });
+        std::size_t ns = 0, nr = 0;
+        for (int p = 0; p < parts; ++p) {
+            ns += cp[p].seen.size() + cp[p].odd.size();
+            nr += cp[p].rails.size();
+        }
+        visible_chunks.reserve(ns);
+        visible_rails.reserve(nr);
+        for (int p = 0; p < parts; ++p) {
+            visible_chunks.insert(visible_chunks.end(), cp[p].seen.begin(), cp[p].seen.end());
+            visible_rails.insert(visible_rails.end(), cp[p].rails.begin(), cp[p].rails.end());
+            odd_rails.insert(odd_rails.end(), cp[p].odd.begin(), cp[p].odd.end());
+            d.perf_chunks_tested += cp[p].tested;
+            d.perf_chunks_culled += cp[p].culled;
         }
     }
-    d.perf_chunks_visible = visible_chunks.size();
-    d.perf_visible_objects_est = visible_chunks.size();
-    d.perf_tiles_seen = tiles_tested.size();
-    d.perf_tiles_visible = tiles_visible.size();
-
+    const std::size_t visible_n = visible_chunks.size() + visible_rails.size() + odd_rails.size();
+    d.perf_chunks_visible = visible_n;
+    d.perf_visible_objects_est = visible_n;
     d.perf_cull_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cull_t0).count();
 
-    // Count the amount of geometry/material work represented by visible chunks.
-    // Report frame only (see above) â€” this loops every visible chunk.
+    // Per-tile and geometry statistics: every visible chunk is read, so only on the 60-frame report's frame.
+    const bool cull_report_frame = (d.perf_report_frames == 59u);
+    std::vector<std::size_t> report_chunks;
+    std::unordered_set<TileKey, TileKeyHash> tiles_visible;
     if (cull_report_frame) {
-        for (const std::size_t i : visible_chunks) {
+        report_chunks = visible_chunks;
+        report_chunks.insert(report_chunks.end(), visible_rails.begin(), visible_rails.end());
+        report_chunks.insert(report_chunks.end(), odd_rails.begin(), odd_rails.end());
+        for (const std::size_t i : report_chunks) {
             const auto& c = d.mesh_chunks[i];
+            const auto center = chunk_world_center(c);
+            tiles_visible.insert(tile_key_from_world(center.x, center.y));
             const std::uint64_t vb = c.vertex_buffer_view.SizeInBytes;
             const std::uint64_t ib = c.index_buffer_view.SizeInBytes;
             d.perf_geometry_bytes_visible += vb + ib;
@@ -2125,6 +2148,8 @@ void HelloO3dRenderer::populate_command_list() {
                                        c.alpha_nozwrite_batches.size() + c.shadow_batches.size();
         }
     }
+    d.perf_tiles_seen = tiles_visible.size(); // (the tiles seen are those with something visible, as before)
+    d.perf_tiles_visible = tiles_visible.size();
 
     // On the report frame only, identify the spatial/asset hotspots. This is the
     // "exact zone" diagnostic: 300 m buckets approximate the map tile grid, and
@@ -2141,7 +2166,7 @@ void HelloO3dRenderer::populate_command_list() {
         hot_tiles.reserve(128);
         hot_meshes.reserve(256);
 
-        for (const std::size_t i : visible_chunks) {
+        for (const std::size_t i : report_chunks) {
             const auto& c = d.mesh_chunks[i];
             const std::uint64_t bytes =
                 static_cast<std::uint64_t>(c.vertex_buffer_view.SizeInBytes) +
@@ -2217,25 +2242,18 @@ void HelloO3dRenderer::populate_command_list() {
             if (a.look != b.look) return a.look < b.look;
             return a.idx < b.idx;
         };
-        // (a quarter each on the frame's helpers, then merged; the path rails - half of what is seen with the paths
-        //  on - are drawn from their merged cells: they go last, unsorted)
+        // (a quarter each on the frame's helpers, then merged; the path rails are not among them, the few that take
+        //  another list than the rails' go last, unsorted)
         constexpr int kSortParts = RenderPool::kHelpers + 1;
         static std::vector<SortKey> part_keys[kSortParts], merged[2], all;
-        static std::vector<std::size_t> part_rails[kSortParts];
         const auto sort_part = [&](int p) {
             auto& keys = part_keys[p];
-            auto& rails = part_rails[p];
             keys.clear();
-            rails.clear();
             const std::size_t a = visible_chunks.size() * static_cast<std::size_t>(p) / kSortParts;
             const std::size_t b = visible_chunks.size() * static_cast<std::size_t>(p + 1) / kSortParts;
             for (std::size_t n = a; n < b; ++n) {
                 const std::size_t i = visible_chunks[n];
                 const auto& ch = d.mesh_chunks[i];
-                if (ch.path_rail) {
-                    rails.push_back(i);
-                    continue;
-                }
                 std::uint64_t look = 0;
                 if (!ch.opaque_batches.empty()) look = ch.opaque_batches.front().srv_gpu.ptr;
                 else if (!ch.alpha_batches.empty()) look = ch.alpha_batches.front().srv_gpu.ptr;
@@ -2243,7 +2261,7 @@ void HelloO3dRenderer::populate_command_list() {
             }
             std::sort(keys.begin(), keys.end(), less);
         };
-        if (visible_chunks.size() > 512) RenderPool::get().run(kSortParts, sort_part);
+        if (visible_chunks.size() > 1024) RenderPool::get().run(kSortParts, sort_part);
         else for (int p = 0; p < kSortParts; ++p) sort_part(p);
         static_assert(kSortParts == 4);
         for (int m = 0; m < 2; ++m) {
@@ -2255,8 +2273,7 @@ void HelloO3dRenderer::populate_command_list() {
         std::merge(merged[0].begin(), merged[0].end(), merged[1].begin(), merged[1].end(), all.begin(), less);
         std::size_t out = 0;
         for (const auto& k : all) visible_chunks[out++] = k.idx;
-        for (const auto& r : part_rails)
-            for (const std::size_t i : r) visible_chunks[out++] = i;
+        visible_chunks.insert(visible_chunks.end(), odd_rails.begin(), odd_rails.end());
     }
     d.perf_sort_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - sort_t0).count();
@@ -2276,6 +2293,7 @@ void HelloO3dRenderer::populate_command_list() {
         std::vector<std::size_t> ground_cores;  // surface chunks with ground alpha-2 batches (their opaque cores)
         std::vector<std::size_t> vehicle_cores; // split_blend chunks (vehicles' alpha-2 cores)
     } lists;
+    lists.rails = std::move(visible_rails);
     lists.presurface_opaque.reserve(visible_chunks.size() / 8 + 4);
     lists.surface_opaque.reserve(visible_chunks.size() / 2 + 4);
 
@@ -2292,10 +2310,6 @@ void HelloO3dRenderer::populate_command_list() {
         }
         if (is_terrain_chunk(chunk)) {
             lists.terrain.push_back(i);
-            continue;
-        }
-        if (chunk.path_rail && d.pipeline_state_path_rail) {
-            lists.rails.push_back(i);
             continue;
         }
         if (chunk.opacity < 0.995f) {
@@ -2425,7 +2439,7 @@ void HelloO3dRenderer::populate_command_list() {
     if (d.has_ground_plane) draw_chunk_batches(d.ground_chunk, d.ground_chunk.opaque_batches, false);
     // Cut detail meshes of nearby terrain tiles (their uncut base is drawn behind them as an underlay).
     // (the detail first: the underlay lies 40 cm below it and was shaded in full only to be covered)
-    for (std::size_t i : visible_chunks) {
+    if (!d.detail_chunks.empty()) for (std::size_t i : visible_chunks) {
         const auto& dc = d.mesh_chunks[i];
         if (dc.detail_ready && dc.detail_active && !dc.detail_batches.empty())
             draw_chunk_batches(dc, dc.detail_batches, false, false, false, true);
@@ -2669,14 +2683,14 @@ void HelloO3dRenderer::populate_command_list() {
             std::uint64_t key;
             std::size_t chunk;
         };
-        // (the classification only changes with the scene - every look / visibility change moves scene_epoch -
-        //  or with a rail's vertices: while neither moved, last frame's groups are this frame's, nothing walked)
+        // (the classification only changes with a rail - its look or visibility moves rail_epoch - or with its
+        //  vertices: while neither moved, last frame's groups are this frame's, nothing walked)
         static std::vector<Cand> cands;
         static std::uint64_t s_c_epoch = 0, s_c_gen = ~std::uint64_t{0};
         static std::size_t s_c_chunks = 0, s_c_n = 0;
-        const bool reuse = s_c_epoch == d.scene_epoch && s_c_gen == d.rail_cpu_gen && s_c_chunks == d.mesh_chunks.size() &&
+        const bool reuse = s_c_epoch == d.rail_epoch && s_c_gen == d.rail_cpu_gen && s_c_chunks == d.mesh_chunks.size() &&
                            s_c_n == d.rail_cpu_verts.size();
-        // (while the camera turns the scene epoch moves every frame, though the rails themselves stay: their keys are
+        // (a change that names no chunk moves the rails' epoch too, though the rails themselves stay: their keys are
         //  worked out on the frame's helpers and, when none changed, last frame's groups serve again unsorted)
         struct RailRef {
             std::size_t chunk;
@@ -2764,7 +2778,7 @@ void HelloO3dRenderer::populate_command_list() {
             });
         }
         if (!reuse) {
-            s_c_epoch = d.scene_epoch;
+            s_c_epoch = d.rail_epoch;
             s_c_gen = d.rail_cpu_gen;
             s_c_chunks = d.mesh_chunks.size();
             s_c_n = d.rail_cpu_verts.size();
@@ -2987,8 +3001,10 @@ void HelloO3dRenderer::populate_command_list() {
     draw_precip_pass(d, fr.command_list.Get(), frame_index_, static_cast<float>(scene_vp.Width),
                      static_cast<float>(scene_vp.Height));
     // Volumetric light shafts: raymarch the CSM from the camera (additive, after the scene).
-    draw_shaft_pass(d, fr.command_list.Get(), frame_index_, static_cast<float>(scene_vp.Width),
-                    static_cast<float>(scene_vp.Height));
+    const bool shafts_late = use_msaa && use_scene_rt && shafts_after_resolve(d);
+    if (!shafts_late)
+        draw_shaft_pass(d, fr.command_list.Get(), frame_index_, static_cast<float>(scene_vp.Width),
+                        static_cast<float>(scene_vp.Height));
 
     gstamp(8);
     // ---- Bus mirrors (openOMSI): ONE mirror a frame (round robin, as OMSI takes turns) drawn into its small
@@ -3240,6 +3256,16 @@ void HelloO3dRenderer::populate_command_list() {
             fr.command_list->RSSetScissorRects(1, &scene_sc);
         }
     }
+    bool depth_readable = false;
+    if (shafts_late)
+        depth_readable = draw_shaft_pass_resolved(d, fr.command_list.Get(), frame_index_, static_cast<float>(scene_vp.Width),
+                                                  static_cast<float>(scene_vp.Height), d.scene_rtv_cpu[frame_index_]);
+    if (depth_readable && !use_look) {
+        const auto db = dx12_transition_barrier(
+            d.depth_buffer.Get(), D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+            D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        fr.command_list->ResourceBarrier(1, &db);
+    }
     gstamp(9);
     if (use_smaa) record_fxaa_pass(fr.command_list.Get(), frame_index_, use_look);
     if (use_look) {
@@ -3248,6 +3274,7 @@ void HelloO3dRenderer::populate_command_list() {
         lf.scene = d.scene_color[frame_index_].Get();
         lf.scene_index = frame_index_;
         lf.depth = d.depth_buffer.Get();
+        lf.depth_readable = depth_readable;
         lf.back = d.render_targets[frame_index_].Get();
         lf.back_rtv = offset_cpu_handle(d.rtv_heap->GetCPUDescriptorHandleForHeapStart(), rtv_descriptor_size_, frame_index_);
         lf.view_proj_transposed = d.view_proj_transposed_;
@@ -3323,7 +3350,8 @@ void HelloO3dRenderer::populate_command_list() {
                         std::to_string(d.perf_cb_slots_cap) +
                         " shadows=" + std::string((d.csm_ready && d.sun_shadow_enable > 0.5f) ? "on" : "off") +
                         " culled=" + std::to_string(d.perf_chunks_culled) +
-                        " cull_ms=" + std::to_string(d.perf_cull_ms) +
+                        " cull_full=" + std::to_string(d.cull_full_count) + " cull_stale=" +
+                        std::to_string(d.cull_stale_count) + " cull_ms=" + std::to_string(d.perf_cull_ms) +
                         " record_ms=" + std::to_string(d.perf_record_ms) +
                         " sortcls_ms=" + std::to_string(d.perf_sort_ms + d.perf_classify_ms) +
                         " (split: cull vs record vs sort)");
