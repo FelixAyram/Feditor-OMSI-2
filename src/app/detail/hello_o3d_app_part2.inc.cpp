@@ -225,6 +225,7 @@ int run_hello_model_cfg_app(const std::filesystem::path& model_cfg_path, const s
         return 5;
     }
     glfwShowWindow(window);
+    omsi::ui::dark::paint_now(glfwGetWin32Window(window)); // (dark, not white, until its first frame)
 
     int fbw = 0;
     int fbh = 0;
@@ -400,6 +401,7 @@ int run_hello_bus_app(const std::filesystem::path& bus_path, const std::filesyst
         return 5;
     }
     glfwShowWindow(window);
+    omsi::ui::dark::paint_now(glfwGetWin32Window(window)); // (dark, not white, until its first frame)
 
     int fbw = 0;
     int fbh = 0;

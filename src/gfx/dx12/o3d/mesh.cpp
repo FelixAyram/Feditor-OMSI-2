@@ -1016,6 +1016,8 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         batch.srv_slot = base_slot;
         pending.srv_slot = base_slot;
         if (!unique_srv && !key.empty()) d.texture_cache[key] = batch.srv_gpu;
+        // (the texture cache tells the material maps about every other table)
+        else if (!batch.is_text_texture && pending.texture_path) d.surf.note(base_slot, nslots, *pending.texture_path);
     };
 
     for (auto& pending : pending_batches) {
@@ -1099,6 +1101,7 @@ bool HelloO3dRenderer::load_o3d(const MappedO3D& source, const ModelCfgMeshEntry
         impl_->texture_cache.clear();
         impl_->texture_slot_cache.clear();
         impl_->srv_next = 1;
+        surface_maps_reset(*impl_);
         return upload_mesh_gpu(source, cfg_mesh);
     } catch (const std::exception& ex) {
         omsi::log::error(std::string("load_o3d failed: ") + ex.what());
@@ -1807,6 +1810,17 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
     finish(gpu);
 }
 
+// New geometry for a chunk that exists already, sent as append_textured_mesh does (a range of an arena, through the
+// ring of the batch that is open): begin_proc_upload() goes first. For replace_textured_mesh (chunk.cpp).
+void proc_upload_into_chunk(HelloO3dRenderer::Impl& d, GpuMeshChunk& chunk, const omsi::o3d::Vertex* vertices,
+                            std::uint32_t vertex_count, const std::uint32_t* indices, std::uint32_t index_count) {
+    std::lock_guard<std::mutex> upload_lock(g_o3d_upload_mutex);
+    upload_vb_ib(d.device.Get(), d.proc_command_list.Get(), d.proc_slots[d.proc_slot_i], vertices,
+                 static_cast<UINT>(vertex_count * sizeof(omsi::o3d::Vertex)), indices,
+                 static_cast<UINT>(index_count * sizeof(std::uint32_t)), chunk, d.vb_pool);
+    ++d.proc_pending;
+}
+
 bool HelloO3dRenderer::append_textured_mesh(const omsi::o3d::Vertex* vertices, std::uint32_t vertex_count,
                                             const std::uint32_t* indices, std::uint32_t index_count,
                                             const std::filesystem::path& texture_path, std::uint8_t alpha_mode,
@@ -1976,6 +1990,7 @@ bool HelloO3dRenderer::load_model_cfg(const ModelCfgDocument& cfg) {
         impl_->texture_cache.clear();
         impl_->texture_slot_cache.clear();
         impl_->srv_next = 1;
+        surface_maps_reset(*impl_);
 
         const auto* lod = omsi::model_cfg::primary_lod(cfg);
         if (!lod) return false;

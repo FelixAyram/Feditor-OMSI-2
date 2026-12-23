@@ -606,31 +606,71 @@ struct Zip {
                 idx = static_cast<int>(i);
         }
         if (idx < 0) return false;
-        std::size_t n = 0;
-        void* mem = mz_zip_reader_extract_to_heap(&z, static_cast<mz_uint>(idx), &n, 0);
-        if (!mem) return false;
-        const char* p = static_cast<const char*>(mem);
-        const char* e = p + n;
-        if (n > 3 && std::memcmp(p, "\xEF\xBB\xBF", 3) == 0) p += 3;
-        const auto head = csv_row(p, e);
-        std::vector<int> at;
-        for (const auto& c : cols) {
-            int k = -1;
-            for (std::size_t i = 0; i < head.size(); ++i) {
-                std::string h = head[i];
-                while (!h.empty() && h.back() == ' ') h.pop_back();
-                if (h == c) k = static_cast<int>(i);
-            }
-            at.push_back(k);
-        }
+        // read as it unpacks: a city's stop_times.txt has more than a gigabyte
+        auto* it = mz_zip_reader_extract_iter_new(&z, static_cast<mz_uint>(idx), 0);
+        if (!it) return false;
+        std::string buf;
+        std::vector<int> want; // the table's column -> the wanted one
         std::vector<std::string> v(cols.size());
-        while (p < e) {
-            auto row = csv_row(p, e);
-            for (std::size_t i = 0; i < cols.size(); ++i)
-                v[i] = at[i] >= 0 && at[i] < static_cast<int>(row.size()) ? row[static_cast<std::size_t>(at[i])] : std::string();
-            if (!f(v)) break;
+        bool first = true, more = true, go = true;
+        std::size_t at = 0;
+        while (go) {
+            // up to the last whole line there is
+            std::size_t end = more ? std::string::npos : buf.size();
+            if (more) {
+                buf.erase(0, at);
+                at = 0;
+                const std::size_t had = buf.size();
+                buf.resize(had + (1u << 20));
+                const std::size_t got = mz_zip_reader_extract_iter_read(it, buf.data() + had, 1u << 20);
+                buf.resize(had + got);
+                more = got > 0;
+                if (first && buf.size() >= 3 && std::memcmp(buf.data(), "\xEF\xBB\xBF", 3) == 0) at = 3;
+                bool q = false;
+                for (std::size_t i = at; i < buf.size(); ++i) {
+                    if (buf[i] == '"') q = !q;
+                    else if (buf[i] == '\n' && !q) end = i + 1;
+                }
+                if (!more) end = buf.size();
+                if (end == std::string::npos) continue;
+            }
+            const char *p = buf.data() + at, *e = buf.data() + end;
+            if (first && p < e) {
+                first = false;
+                for (auto h : csv_row(p, e)) {
+                    while (!h.empty() && h.back() == ' ') h.pop_back();
+                    const auto k = std::find(cols.begin(), cols.end(), h);
+                    want.push_back(k == cols.end() ? -1 : static_cast<int>(k - cols.begin()));
+                }
+            }
+            while (p < e && go) {
+                for (auto& s : v) s.clear();
+                std::size_t c = 0;
+                bool q = false;
+                for (; p < e; ++p) {
+                    const char ch = *p;
+                    std::string* to = c < want.size() && want[c] >= 0 ? &v[static_cast<std::size_t>(want[c])] : nullptr;
+                    if (q) {
+                        if (ch != '"') {
+                            if (to) *to += ch;
+                        } else if (p + 1 < e && p[1] == '"') {
+                            if (to) *to += '"';
+                            ++p;
+                        } else {
+                            q = false;
+                        }
+                    } else if (ch == '"') q = true;
+                    else if (ch == ',') ++c;
+                    else if (ch == '\n') break;
+                    else if (ch != '\r' && to) *to += ch;
+                }
+                if (p < e) ++p;
+                go = f(v);
+            }
+            at = end;
+            if (!more) break;
         }
-        mz_free(mem);
+        mz_zip_reader_extract_iter_free(it);
         return true;
     }
 };
@@ -793,9 +833,10 @@ bool gtfs_trip(const fs::path& zip, const std::string& trip_id, GtfsTrip& out, s
         return false;
     });
     std::vector<std::pair<int, std::string>> seq;
+    std::size_t since = 0; // (a trip's stops stand together: no need to read the other millions)
     z.table("stop_times.txt", {"trip_id", "stop_id", "stop_sequence"}, [&](const auto& r) {
-        if (r[0] == trip_id) seq.emplace_back(std::atoi(r[2].c_str()), r[1]);
-        return true;
+        if (r[0] == trip_id) seq.emplace_back(std::atoi(r[2].c_str()), r[1]), since = 0;
+        return seq.empty() || ++since < 200000;
     });
     std::sort(seq.begin(), seq.end());
     std::map<std::string, GtfsStop> stops;

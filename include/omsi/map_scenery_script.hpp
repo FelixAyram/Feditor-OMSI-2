@@ -44,6 +44,10 @@ public:
     [[nodiscard]] int traffic_light_phase(std::int32_t object_id, int light_index) const;
     // seconds into the cycle of an object's traffic light group (its own clock, x5 included); < 0: none
     [[nodiscard]] float traffic_light_elapsed(std::int32_t object_id) const;
+    // hold that clock at a time of the cycle (the timeline's play head); called every frame while it is held
+    void hold_traffic_light(std::int32_t object_id, float elapsed) {
+        if (const auto it = controllers_.find(object_id); it != controllers_.end() && it->second.started) it->second.elapsed = elapsed;
+    }
     // OMSI-like: only advance scripts near the player/camera (skip far tiles).
     void tick_near(float dt_sec, float cam_x, float cam_y, float max_dist_m,
                    const std::vector<map::MapObjectInst>& objects);

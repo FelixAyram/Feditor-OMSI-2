@@ -137,16 +137,15 @@
                                           nullptr, nullptr);
     if (!window) return 6;
 #ifdef _WIN32
-    // The window stays cloaked (real, sized, drawable, not on the desktop) until its first frame is presented: before
-    // that Windows showed it white for a second or more. The loading card is what the user sees meanwhile.
+    // The window stays hidden (it has its size and can be drawn to) until its first frames are presented: shown
+    // before that it was white, and cloaked it still had a button in the taskbar with a white preview. The loading
+    // card is what the user sees meanwhile. The main loop shows it (boot_hidden_frames).
     if (HWND hwnd_boot = glfwGetWin32Window(window)) {
         SetClassLongPtrW(hwnd_boot, GCLP_HBRBACKGROUND, reinterpret_cast<LONG_PTR>(omsi::ui::dark::bg_brush()));
         omsi::ui::dark::apply(hwnd_boot);
-        omsi::ui::dark::cloak(hwnd_boot, true);
     }
 #endif
-    glfwShowWindow(window);
-    int boot_cloak_frames = 3; // main-loop frames left before it is shown
+    int boot_hidden_frames = 4; // main-loop frames left before it is seen
     boot_trace.mark("glfw_window");
 
     // Prefs + async tile parse start BEFORE dx12 so disk/CPU overlap GPU device init.
@@ -173,10 +172,18 @@
             s.gfx.aniso = 4;
             s.gfx.ao = 0.f;
             s.gfx.bloom = 0.f;
+            s.gfx.relief = 0.f;
             log::info("perf profile laptop: first run - shadows off, 256 px textures, small far objects culled, "
                       "parked cars as boxes, no UI animations, vsync");
         }
         s.shadow_map_size = (std::min)(s.shadow_map_size, 1024u);
+    }
+    // Relief of the textures: on, once, where it was never chosen (until now it was saved as 0 for everybody). Not on
+    // a laptop, where the material maps stay off too until somebody makes some.
+    if (auto& s = editor_ui_settings; !s.relief_default_set) {
+        s.relief_default_set = true;
+        if (omsi::perf::laptop()) s.gfx.material_maps = false;
+        else if (s.gfx.relief <= 0.f) s.gfx.relief = omsi::GraphicsSettings{}.relief;
     }
     // Chrono scenarios of this map (Vista > Cronos): the preview date saved for THIS map lays the scenarios in
     // force on it over every tile read (0 / another map = the plain map). Saving is blocked while it does.

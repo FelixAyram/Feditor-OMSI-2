@@ -158,7 +158,7 @@ public:
     void set_chunk_fixed_lit(std::size_t chunk_index, bool fixed_lit);
     void set_chunk_path_rail(std::size_t chunk_index, bool rail);
     // A path rail's vertices kept on the CPU (its indices are the pick copy): rails that look the same are then
-    // drawn merged, a few draws per 256 m cell instead of one per rail. Dropped when the mesh is replaced.
+    // drawn merged, a few draws per 128 m cell instead of one per rail. Dropped when the mesh is replaced.
     void set_chunk_merge_vertices(std::size_t chunk_index, const omsi::o3d::Vertex* vertices, std::uint32_t count);
     void mark_texture_slot_ignore_season(std::uint32_t slot);
     // Coarse frustum bins: WC row size (not 300 m). Origin is editor-space SW of the cell at (0,0).
@@ -393,6 +393,22 @@ public:
     // Relief of single textures (relief_texture_key -> 0..7), over Ajustes > Graficos > Relieve.
     void set_relief_textures(const std::vector<std::pair<std::string, int>>& levels);
 
+    // Material maps of the textures (o3d/surface_maps.cpp): <texture>_nn, _height, _orm ... beside the texture, or in
+    // the given folders, are found by themselves; these are for what just changed.
+    struct MaterialMapFiles {
+        std::filesystem::path normal, height, orm;           // orm: occlusion, roughness, metal in r, g, b
+        std::filesystem::path occlusion, roughness, metal; // each on its own, when there is no orm
+    };
+    // Maps shown before they are saved (texture, its files); an empty list goes back to the saved ones.
+    void set_material_map_preview(const std::vector<std::pair<std::filesystem::path, MaterialMapFiles>>& maps);
+    // Looks for the maps of these textures again (empty: of all).
+    void reload_material_maps(const std::vector<std::filesystem::path>& textures);
+    void set_material_map_folders(std::vector<std::filesystem::path> folders); // before the first texture is loaded
+    // 0 the scene shows none for this texture, 1 on their way, 2 shown
+    [[nodiscard]] int material_map_state(const std::filesystem::path& texture) const;
+    // the relief level (0..7) its maps were made with, -1 without maps
+    [[nodiscard]] int material_map_level(const std::filesystem::path& texture) const;
+
     /// Water tiles (OMSI TFileWater): one quad per tile, world-space origin and size, corner heights in
     /// file order (x0,y0)(x1,y0)(x0,y1)(x1,y1). Rebuilt only when called (call on change).
     struct WaterQuad {
@@ -470,6 +486,7 @@ private:
     bool try_reset_upload_allocator();
     bool begin_proc_upload();
     void flush_proc_uploads();
+    void pump_surface_maps();
     void populate_command_list();
     bool create_device_and_swapchain(HWND__* hwnd);
     bool create_pipeline();

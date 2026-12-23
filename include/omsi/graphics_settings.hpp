@@ -40,7 +40,8 @@ struct GraphicsSettings {
     int style = 1;              // picture_style()
     int shadow_size = 4096;     // px of a sun shadow cascade
     float brightness = 0.f;     // -1..1 on top of the style
-    float relief = 0.f;         // relief read out of every texture (normal map on the fly), 0 = off
+    float relief = 0.3f;        // relief read out of every texture (normal map on the fly), 0 = off
+    bool material_maps = true;  // the _nn / _height / _orm ... files of the textures that have them are drawn
     bool edge_fog = true;       // the loaded edge dissolves in the horizon
     int color_filter = 0;       // colour blindness: 0 off, 1 deuteranopia, 2 protanopia, 3 tritanopia, 4 greys
     float color_filter_amount = 1.f;
@@ -50,7 +51,7 @@ struct GraphicsSettings {
         return msaa == o.msaa && post_aa == o.post_aa && still_aa == o.still_aa && render_scale == o.render_scale &&
                aniso == o.aniso && ao == o.ao && bloom == o.bloom && sharpen == o.sharpen && style == o.style &&
                brightness == o.brightness && shadow_size == o.shadow_size && edge_fog == o.edge_fog &&
-               relief == o.relief && color_filter == o.color_filter && color_filter_amount == o.color_filter_amount && text_scale == o.text_scale;
+               relief == o.relief && material_maps == o.material_maps && color_filter == o.color_filter && color_filter_amount == o.color_filter_amount && text_scale == o.text_scale;
     }
     bool operator!=(const GraphicsSettings& o) const { return !(*this == o); }
 };

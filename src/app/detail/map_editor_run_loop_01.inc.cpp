@@ -567,6 +567,7 @@
                              (ultralight_ui && ultralight_overlay.pointer_over_panel(ul_vx, ul_vy)) ||
                              (coop_walk_active && !coop_walk_edit);
 #include "modules/mod_spray.inc.cpp"
+        if (lc_owns_click()) spray_owns_lmb = true; // (the click makes the crossing shown, it does not select)
 #include "modules/mod_beamng_frame.inc.cpp"
         // Only block editor hotkeys when a text field is actively being typed into.
         // WantCaptureKeyboard alone stays true after ImGui spins and was locking G/R/Z/undo

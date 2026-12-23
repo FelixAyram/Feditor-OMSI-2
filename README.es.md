@@ -25,11 +25,23 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.23](#novedades-de-la-123) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.24](#novedades-de-la-124) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.24
+
+- **Cruces de un clic:** Herramientas → Cruces de un clic (viene apagado). Pasás el mouse donde se juntan calles, hacés clic y el cruce queda hecho. Si después movés una calle, el cruce se adapta solo. Ctrl+Z lo deshace. Es la primera versión: para un cruce más trabajado conviene el creador de cruces.
+- **Tiempos de los semáforos:** el creador de cruces muestra una barra por calle y por senda peatonal. Arrastrás los verdes, ves el cruce en cualquier segundo y te avisa si dos verdes se cruzan.
+- **Ampliar un mapa generado:** en la ventana Mapa desde una línea de colectivo elegís tiles vecinos y se suman con sus calles y casas, unidos a lo que ya hay. Tus tiles no se tocan. Solo para mapas generados desde esta versión.
+- **Objetos en fila:** Herramientas → Objetos en fila al costado pone luces, árboles o conos cada tantos metros junto a las calles elegidas.
+- **Splines más fáciles:** las miniaturas de los .sli muestran la forma y los carriles, y con Ctrl la calle nueva se engancha a un carril.
+- **Los materiales se ven en el editor:** relieve, profundidad, brillo y metal de los mapas que generás con el botón Materiales. Se apaga en Ajustes → Gráficos.
+- **Lluvia:** el asfalto mojado refleja la escena y el reflejo ya no parpadea.
+- **Mapas desde una línea:** calles que siguen mejor su curva real, puentes y túneles con más altura libre, casas a la altura de la calle, y cruces y calles iguales que se reutilizan en lugar de repetir archivos.
+- **Rendimiento:** Tracks ya no frena al moverte con una ruta elegida, y al saltar lejos las calles aparecen primero (13 segundos en lugar de 34 en la prueba).
 
 ## Novedades de la 1.23
 

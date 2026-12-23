@@ -65,6 +65,16 @@
         int pick_hov_arm = -1, pick_hov_sli = -1;
         // "Calle principal": the road under the mouse in that row (outlined on the map with its number)
         int main_hov_arm = -1;
+        // the traffic lights' timeline: the second its play head is held at (< 0: the clock runs), the bar being dragged
+        float sig_head = -1.f;
+        struct SigDrag {
+            std::int32_t id = 0;
+            int kind = -1, span = -1, part = 0;
+            float t0 = 0.f, s0 = 0.f, l0 = 0.f;
+            bool moved = false, fresh = false;
+        } sig_drag;
+        int sig_edit_span = -1;
+        bool sig_replan = false;
         // street lamps: 0 street light pole, 1 tall pole (avenues), 2 gas lamp, 3 the object picked by the user
         int lamp_style = 0;
         bool lamp_flip = false;
@@ -894,6 +904,9 @@
             junc_generate(false, true); // (with the options as they are now)
         }
     };
+    // a crossing saved follows its streets (mod_street_live)
+    std::function<void(const std::filesystem::path&, const std::vector<std::int32_t>&, const editor::JunctionParams&, const editor::JunctionResult&)>
+        lc_remember;
     auto junc_save_to = [&](const std::filesystem::path& picked_dir) {
         namespace i18n = omsi::ui::i18n;
         junc_job_finish(); // (an option changed a moment ago: save what the panel shows)
@@ -927,6 +940,7 @@
         const std::int32_t jid = junc_spawn(sco_path, x, y, z, true, junc_rules(junc.last));
         junc_spawn_poles(junc.last, jid, true);
         junc_spawn_props(junc.last, jid, true);
+        if (lc_remember) lc_remember(sco_path, junc.spline_ids, junc.prm, junc.last);
         junc_ai_now(x, y);
         panel.remember_catalog_path(sco_path);
         junc.have = false;
@@ -1030,6 +1044,8 @@
         junc.tex_pick_kind = 0;
         junc.tex_list_open = false;
         junc.main_hov_arm = junc.pick_hov_arm = -1; // (no hover outline left over)
+        junc.sig_head = -1.f;
+        junc.sig_drag = {};
         if (!on) {
             junc_job_drop();       // (a background update must not bring the preview back)
             junc_remove_preview(); // (not saved: the preview goes)
@@ -1078,6 +1094,11 @@
     // colour change with the lights on the map; the editor's own until the controller is up
     auto junc_clock = [&](float cycle) {
         if (cycle <= 0.f) return 0.f;
+        if (junc.sig_head >= 0.f) {
+            const float t = (std::min)(junc.sig_head, cycle - 0.01f);
+            if (junc.preview_obj != 0) scenery_scripts.hold_traffic_light(junc.preview_obj, t); // (the lamps on the map too)
+            return t;
+        }
         if (junc.preview_obj != 0) {
             const float e = scenery_scripts.traffic_light_elapsed(junc.preview_obj);
             if (e >= 0.f) return std::fmod(e, cycle);
@@ -1186,7 +1207,7 @@
                 ImU32 col = p.typ == 1 ? IM_COL32(90, 220, 120, 95) : IM_COL32(80, 160, 255, 95);
                 if (p.tl >= 0 && static_cast<std::size_t>(p.tl) < r.signals.lights.size()) {
                     // (the pole's own light when the crossing's controller runs: exactly what the map shows)
-                    int ph = junc.preview_obj != 0 ? scenery_scripts.traffic_light_phase(junc.preview_obj, p.tl) : -1;
+                    int ph = junc.preview_obj != 0 && junc.sig_head < 0.f ? scenery_scripts.traffic_light_phase(junc.preview_obj, p.tl) : -1;
                     if (ph < 0) ph = junc_phase_now(r.signals.lights[static_cast<std::size_t>(p.tl)], r.signals.cycle);
                     col = ph == 6 ? IM_COL32(60, 230, 60, 150) : ph == 9 ? IM_COL32(250, 210, 40, 150)
                         : ph == 3 ? IM_COL32(250, 140, 40, 150) : IM_COL32(240, 50, 50, 150);
@@ -1978,6 +1999,7 @@
         ImGui::End();
         if (changed) junc_generate(false, true);
     };
+#include "mod_junction_signals.inc.cpp"
     // traffic lights: stages, their green shares (the others make room), yellow / all red, pedestrians
     auto junc_draw_signals = [&]() {
         namespace i18n = omsi::ui::i18n;
@@ -2051,6 +2073,7 @@
                 sp.shares.clear();
                 regen = true;
             }
+            junc_draw_timeline();
             for (const auto& l : r.signals.lights)
                 if (l.kind == 2)
                     ImGui::TextDisabled(i18n::tr_lit("Peatones calle %d: %.1f s de verde (cruzan %.1f m)"), l.arm + 1, l.green, l.width);
@@ -2088,14 +2111,8 @@
         }
         if (regen) {
             junc_generate(false, true);
-        } else if (replan && junc.have) {
-            // timing only: the same junction written again with the new group (no rebuild)
-            if (junc_job) junc_job_again = true; // (an update running has the old timing: made again after it)
-            editor::plan_junction_signals(r, sp);
-            if (junc_put_preview(r) && junc_hist_pos >= 0 && static_cast<std::size_t>(junc_hist_pos) < junc_hist.size()) {
-                junc_hist[static_cast<std::size_t>(junc_hist_pos)].prm = junc.prm;
-                junc_hist[static_cast<std::size_t>(junc_hist_pos)].last = r;
-            }
+        } else if (replan) {
+            junc_replan();
         }
     };
     // Test hook (OMSI_TEST_JUNCTION=1, with --map): four roads round a gap next to the camera, a crossing with traffic
@@ -2217,6 +2234,27 @@
             junc.prm.signals.shares = {0.7f, 0.3f};
             editor::plan_junction_signals(junc.last, junc.prm.signals);
             if (!junc_put_preview(junc.last)) return fail("replan preview");
+            // the first two lights green at the user's own times, at once: kept over a rebuild, and told as crossing
+            {
+                auto& man = junc.prm.signals.manual;
+                const auto& L = junc.last.signals.lights;
+                int other = -1;
+                for (std::size_t k = 1; k < L.size(); ++k) {
+                    const auto &A = junc.last.arms[static_cast<std::size_t>(L[0].arm)], &B = junc.last.arms[static_cast<std::size_t>(L[k].arm)];
+                    if (L[k].kind == 0 && std::fabs(A.dir_x * B.dir_x + A.dir_y * B.dir_y) < 0.5f) other = static_cast<int>(k);
+                }
+                if (other < 0) return fail("no crossing road's light");
+                for (const int k : {0, other}) man.push_back({junc.last.arms[static_cast<std::size_t>(L[static_cast<std::size_t>(k)].arm)].spline_id, 0, {{2.f, 6.f}}});
+                junc_generate(false, true);
+                junc_job_finish();
+                const auto& S = junc.last.signals;
+                const auto g = editor::junction_greens(S.lights[0], S.cycle);
+                log::info("junction_test timeline: cycle " + std::to_string(S.cycle) + " greens " + std::to_string(g.size()) + " clashes " +
+                          std::to_string(S.clashes.size()));
+                if (!S.lights[0].manual || g.size() != 1 || std::fabs(g[0].first - 2.f) > 0.05f || std::fabs(g[0].second - 6.f) > 0.05f) return fail("the user's green was not kept");
+                if (S.clashes.empty()) return fail("two crossing greens at once not told");
+                man.clear();
+            }
             junc.prm.dome = false;
             junc.prm.kind = 1;
             junc.prm.dome = true;

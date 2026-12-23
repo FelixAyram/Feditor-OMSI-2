@@ -6,6 +6,7 @@
 #include "gfx/dx12/o3d/csm_cache.hpp"
 #include "gfx/dx12/o3d/look_post.hpp"
 #include "gfx/dx12/o3d/sky_weather.hpp"
+#include "gfx/dx12/o3d/surface_maps.hpp"
 #include "gfx/dx12/o3d/terrain_lod.hpp"
 
 #include "omsi/model_cfg_types.hpp"
@@ -360,6 +361,10 @@ constexpr std::uint32_t kCbvDescriptorCount = 2;
 constexpr float kAxisGizmoScreenFraction = 0.20f;
 constexpr float kAxisGizmoMarginFraction = 0.015f;
 constexpr std::uint32_t kHeapDescriptorCount = kCbvDescriptorCount + kSrvDescriptorCount;
+// Reserved block of the SRV heap: the shadow map (t3) and right after it the mirror of the wet road (t8, t9), which
+// share one root table; then the views the mirror is made from (wet_mirror.cpp).
+constexpr std::uint32_t kMirrorSrvSlot = kSrvDescriptorCount - 48u;
+constexpr std::uint32_t kMirCbOffset = 65440; // gMirVP in the ShadowCB (its last 96 bytes)
 
 // O3D native vertex (32 B): position + normal + uv — UV at byte 24.
 static_assert(sizeof(omsi::o3d::Vertex) == 32);
@@ -545,7 +550,8 @@ Texture2D gDetailMap : register(t5);
 Texture2D gDetailNormal : register(t6);
 Texture2D gOpacityMap : register(t7); // BeamNG opacityMap (mask in alpha and/or luminance)
 Texture2DArray gShadowMap : register(t3);
-Texture2D gScenePrev[3] : register(t8); // last frame's finished picture (wet-road mirror)
+Texture2D gMirror : register(t8);         // wet-road mirror: the last drawn scene, half size, with mips (wet_mirror.cpp)
+Texture2D<float> gMirrorZ : register(t9); // its depth in metres
 SamplerState gSampler : register(s0);
 SamplerState gSamplerPoint : register(s1);
 SamplerState gSamplerClamp : register(s2);
@@ -560,7 +566,10 @@ cbuffer ShadowCB : register(b3) {
     float4 gXLightInfo;    // x = scenery light count, yz = light grid origin (world XY), w = grid cell (m)
     float4 gXLight[1024];  // 512 lights: (xyz, core m), (rgb x intensity, cut-off m)
     uint4 gXCell[576];     // 48 x 48 world grid cells, 4 per entry: (index offset << 10) | light count
-    uint4 gXIdx[2478];     // the cells' light indices, 16 bit, 8 per entry (ends at 64 KB)
+    uint4 gXIdx[2472];     // the cells' light indices, 16 bit, 8 per entry
+    float4x4 gMirVP;       // (byte 65440, kMirCbOffset) the view-projection gMirror was drawn with
+    float4 gMirCfg;        // xy = its size, z = its pixels per radian, w = its mips (0 = there is none)
+    float4 gMirCfg2;       // x = rain falling 0..1 (ripples), y = radians a pixel of the scene covers (ends at 64 KB)
 };
 #define gNightBlend gEnvExtra.x
 #define gWindX gEnvExtra.y
@@ -577,6 +586,7 @@ struct VSOut {
     float2 uv : TEXCOORD1;
     float3 worldPos : TEXCOORD2;
     float viewZ : TEXCOORD3;
+    float3 rel : TEXCOORD4; // from the eye: its derivatives stay exact kilometres away from the map's origin
 };
 struct InstanceData {
     float4x4 wvp;
@@ -592,6 +602,99 @@ float WetNoise(float2 p) {
     const float c = frac(sin(dot(i + float2(0, 1), float2(127.1, 311.7))) * 43758.5453);
     const float d = frac(sin(dot(i + float2(1, 1), float2(127.1, 311.7))) * 43758.5453);
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+}
+)"
+R"(
+// The wet road's mirror. gMirror is the last fully drawn scene (taken before the rain and the interface are drawn
+// over it) and gMirrorZ its depth; both are read with the camera THEY were drawn with, so what is mirrored does not
+// slide or jump while the view moves. The mirrored ray is followed through that depth to the thing it meets.
+float3 MirrorTap(float2 uv, float spread) { // spread: how many of its pixels the reflection is blurred over
+    const float lod = clamp(log2(max(spread, 1.0)), 0.0, gMirCfg.w - 1.0);
+    const float dy = 0.9 * exp2(lod) / gMirCfg.y; // (wet asphalt smears what it mirrors up and down)
+    return gMirror.SampleLevel(gSamplerClamp, uv, lod).rgb * 0.5 +
+           gMirror.SampleLevel(gSamplerClamp, uv + float2(0.0, dy), lod).rgb * 0.25 +
+           gMirror.SampleLevel(gSamplerClamp, uv - float2(0.0, dy), lod).rgb * 0.25;
+}
+float2 MirrorUv(float4 c) { return float2(0.5 + 0.5 * c.x / c.w, 0.5 - 0.5 * c.y / c.w); }
+float MirrorZ(float2 uv) { return gMirrorZ.Load(int3(uv * gMirCfg.xy, 0)); }
+// How surely a ray at depth w meets what is drawn at uv: 1 on its face, softly 0 where the ray passes behind it and
+// towards its outline (yes or no there drew the mirror's edges as stairs that crawled with the view).
+float MirrorHit(float2 uv, float w, float s) {
+    const float2 f = uv * gMirCfg.xy - 0.5;
+    const int2 lim = (int2)gMirCfg.xy - 1;
+    const int2 p0 = clamp((int2)floor(f), int2(0, 0), lim), p1 = min(p0 + 1, lim);
+    const float2 t = saturate(f - floor(f));
+    const float4 z = float4(gMirrorZ.Load(int3(p0, 0)), gMirrorZ.Load(int3(p1.x, p0.y, 0)),
+                            gMirrorZ.Load(int3(p0.x, p1.y, 0)), gMirrorZ.Load(int3(p1, 0)));
+    const float4 gap = w - z;
+    const float4 on = saturate(1.0 - (gap - (0.4 + 0.05 * s)) / (2.0 + 0.25 * s)) * saturate(1.0 + gap / (0.4 + 0.06 * w));
+    const float2 row = lerp(on.xz, on.yw, t.x);
+    return saturate(2.0 * lerp(row.x, row.y, t.y) - 1.0);
+}
+// 1 inside the picture, softly 0 at its border (at the bottom only just: the road before the eye mirrors from there)
+float MirrorEdge(float2 uv) {
+    const float e = saturate(min(min(uv.x, 1.0 - uv.x) * 8.0, min(uv.y * 8.0, (1.0 - uv.y) * 40.0)));
+    return e * e * (3.0 - 2.0 * e);
+}
+// foot: metres of road a pixel covers along the view; cone: how wide the surface spreads the reflection.
+// rgb = what is mirrored, a = how sure (0 = nothing found: the caller shows the sky's colour).
+float4 WetMirror(float3 P, float3 R, float foot, float cone) {
+    float3 col = float3(0.0, 0.0, 0.0);
+    float a = 0.0;
+    [branch] if (gMirCfg.w > 0.5) {
+        const float4 c0 = mul(float4(P, 1.0), gMirVP);
+        const float4 cd = mul(float4(R, 0.0), gMirVP);
+        const float blur = cone * gMirCfg.z;
+        float lo = 2.0 * foot; // (closer than that the road's own pixels look like something in the way)
+        float s = lo * 1.18 + 0.15;
+        bool behind = false;
+        [loop] for (int k = 0; k < 32; ++k) {
+            const float4 c = c0 + cd * s;
+            if (c.w < 0.1) break;
+            const float2 uv = MirrorUv(c);
+            if (any(uv < 0.0) || any(uv > 1.0)) break;
+            const bool inside = c.w > MirrorZ(uv);
+            // it went behind something: found where, and laid over what was met before by how sure it is. Not (quite)
+            // sure: the ray goes on, to what stands further back
+            [branch] if (inside && !behind) {
+                float l = lo, h = s;
+                float4 ch = c;
+                float2 uh = uv;
+                [loop] for (int b = 0; b < 5; ++b) {
+                    const float m = 0.5 * (l + h);
+                    const float4 cm = c0 + cd * m;
+                    const float2 um = MirrorUv(cm);
+                    if (cm.w > MirrorZ(um)) {
+                        h = m;
+                        ch = cm;
+                        uh = um;
+                    } else {
+                        l = m;
+                    }
+                }
+                const float hw = (1.0 - a) * MirrorHit(uh, ch.w, h) * MirrorEdge(uh);
+                [branch] if (hw > 0.004) {
+                    col += MirrorTap(uh, blur * h / ch.w) * hw;
+                    a += hw;
+                }
+                if (a > 0.98) break;
+            }
+            behind = inside;
+            lo = s;
+            s = s * 1.18 + 0.15;
+        }
+        col /= max(a, 1e-3);
+        // nothing on the way: what lies far off in that direction - the sky, hills, the end of the street
+        [branch] if (a < 0.99 && cd.w > 0.02) {
+            const float2 ui = MirrorUv(cd);
+            if (all(ui > 0.0) && all(ui < 1.0)) {
+                const float fa = saturate((MirrorZ(ui) - 40.0) / 80.0) * MirrorEdge(ui) * (1.0 - a);
+                col = (col * a + MirrorTap(ui, blur) * fa) / max(a + fa, 1e-3);
+                a += fa;
+            }
+        }
+    }
+    return float4(col, a);
 }
 float IgnNoise(float2 p) {
     return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
@@ -702,7 +805,8 @@ VSOut vs_core(VSIn vin, uint iid, float dz) {
     o.worldPos = mul(float4(lp, 1.0f), inst.world).xyz;
     o.normal = normalize(mul(vin.normal, (float3x3)inst.world));
     o.uv = vin.uv + float2(gUvOffX, gUvOffY);
-    o.viewZ = max(0.0, dot(o.worldPos - gCamPos.xyz, gCamForward.xyz));
+    o.rel = o.worldPos - gCamPos.xyz;
+    o.viewZ = max(0.0, dot(o.rel, gCamForward.xyz));
     return o;
 }
 VSOut vs_main(VSIn vin, uint iid : SV_InstanceID) { return vs_core(vin, iid, 0.0); }
@@ -772,6 +876,8 @@ R"(
 float ReliefH(float2 uv, float lod) {
     return dot(gAlbedo.SampleLevel(gSampler, uv, lod).rgb, float3(0.30, 0.59, 0.11));
 }
+// (white paint on asphalt is no bar standing on it: nothing stands out more than a little over what lies around it)
+float ReliefTop(float2 uv, float lod, float top) { return min(ReliefH(uv, lod), top); }
 // Parallax occlusion: the picture slides with the view as if its light parts stood out (relief 5..7, near only).
 float2 ParallaxUv(float2 uv, float3 N, float3 wp, float viewZ, float k) {
     const float2 dx = ddx(uv), dy = ddy(uv);
@@ -796,7 +902,7 @@ float2 ParallaxUv(float2 uv, float3 N, float3 wp, float viewZ, float k) {
         [loop] for (int i = 0; i <= 8; ++i) {
             depth = i / 8.0;
             p = uv - total * (depth - 0.5);
-            const float d = saturate(0.5 - 1.6 * (ReliefH(p, lod) - mean));
+            const float d = saturate(0.5 - 1.6 * (ReliefTop(p, lod, mean + 0.02) - mean));
             const float gap = d - depth;
             if (gap <= 0.0) {
                 const float t = i > 0 ? saturate(-gap / max(prevGap - gap, 1e-4)) : 0.0;
@@ -822,15 +928,24 @@ float3 ReliefNormal(float3 N, float3 wp, float2 uv, float viewZ, float k) {
         const float2 a = duv1 * sz, b = duv2 * sz;
         const float lod = max(0.0, 0.25 * log2(max(dot(a, a) * dot(b, b), 1e-12)));
         const float2 e = exp2(lod) / sz;
-        const float h0 = ReliefH(uv, lod);
-        float2 g = float2(ReliefH(uv + float2(e.x, 0.0), lod), ReliefH(uv + float2(0.0, e.y), lod)) - h0;
+        const float mean = ReliefH(uv, lod + 5.0), top = max(mean, ReliefH(uv, lod + 7.0)) + 0.012;
         const float2 e2 = e * 4.0;
-        const float c0 = ReliefH(uv, lod + 2.0);
-        g += 1.4 * (float2(ReliefH(uv + float2(e2.x, 0.0), lod + 2.0), ReliefH(uv + float2(0.0, e2.y), lod + 2.0)) - c0);
+        const float3 f = float3(ReliefH(uv, lod), ReliefH(uv + float2(e.x, 0.0), lod), ReliefH(uv + float2(0.0, e.y), lod));
+        const float3 c = float3(ReliefH(uv, lod + 2.0), ReliefH(uv + float2(e2.x, 0.0), lod + 2.0), ReliefH(uv + float2(0.0, e2.y), lod + 2.0));
+        const float3 ft = min(f, top), ct = min(c, top);
+        float2 g = (ft.yz - ft.x) + 1.4 * (ct.yz - ct.x);
+        // Paint lies flat: it is far lighter than what lies around it, more than any stone over its joints. Looked for as
+        // far as the wide samples reach, or the asphalt beside a line still sloped up to it and the line stood as a bar.
+        const float2 e3 = e * 4.5;
+        const float4 r = float4(ReliefH(uv + float2(e3.x, 0.0), lod + 1.7), ReliefH(uv - float2(e3.x, 0.0), lod + 1.7),
+                                ReliefH(uv + float2(0.0, e3.y), lod + 1.7), ReliefH(uv - float2(0.0, e3.y), lod + 1.7));
+        const float hi = max(max(f.x, max(f.y, f.z)), max(max(r.x, r.y), max(r.z, r.w)));
+        g *= 1.0 - saturate((max(hi, max(c.x, max(c.y, c.z))) - mean - 0.05) * 14.0);
         const float3 dp2perp = cross(dp2, N), dp1perp = cross(N, dp1);
         const float3 T = dp2perp * duv1.x + dp1perp * duv2.x;
         const float3 B = dp2perp * duv1.y + dp1perp * duv2.y;
-        const float invmax = rsqrt(max(max(dot(T, T), dot(B, B)), 1e-20));
+        // (T and B still carry the sign of the determinant: without it the relief came out sunken instead of raised)
+        const float invmax = (dot(dp1, dp2perp) < 0.0 ? -1.0 : 1.0) * rsqrt(max(max(dot(T, T), dot(B, B)), 1e-20));
         const float2 s = clamp(g * (k * 3.0 * fade), -1.5, 1.5);
         outN = normalize(N - (T * s.x + B * s.y) * invmax);
     }
@@ -861,6 +976,7 @@ float3 CrownNormal(float3 Ng, float3 wp, float2 uv, out float sun, out float ao,
     return normalize(from_c * 0.75 + float3(0.0, 0.0, 0.62));
 }
 )"
+#include "gfx/dx12/o3d/surface_hlsl.inc"
 R"(
 float4 ps_main(VSOut pin) : SV_TARGET {
     if (gMaterialMode > 3.5 && gMaterialMode < 4.5) {
@@ -882,9 +998,20 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     const bool cutout = (gAlphaMode > 0.5 && gAlphaMode < 1.5);
     float2 uv = pin.uv;
     const bool uv_unit = all(uv >= 0.0) && all(uv <= 1.0);
-    const int reliefP = (((int)(gOpacityMapOn + 0.5)) >> 20) & 7;
+    // Material maps of this texture (surface_hlsl.inc): 0 = none
+    const int mapBits = (gMaterialMode < 0.5 && gPointSample < -0.5) ? (int)(0.5 - gPointSample) : 0;
+    const float2 uvDx = ddx(uv), uvDy = ddy(uv);
+    float3 mapT = float3(0.0, 0.0, 0.0), mapB = float3(0.0, 0.0, 0.0);
+    [branch] if (mapBits != 0) {
+        UvFrame(normalize(pin.normal), ddx(pin.rel), ddy(pin.rel), uvDx, uvDy, mapT, mapB);
+        if ((mapBits & 2) != 0 && gAlphaMode < 0.5)
+            uv = MapParallax(mapBits, uv, uvDx, uvDy, normalize(pin.normal), mapT, mapB, pin.rel, pin.viewZ);
+    }
+    const int reliefP = mapBits != 0 ? 0 : (((int)(gOpacityMapOn + 0.5)) >> 20) & 7;
     if (reliefP >= 5 && gMaterialMode < 0.5 && gAlphaMode < 0.5) uv = ParallaxUv(uv, normalize(pin.normal), pin.worldPos, pin.viewZ, (float)(reliefP - 4));
-    float4 albedo = (gPointSample > 0.5 && gMaterialMode < 4.5) ? gAlbedo.Sample(gSamplerPoint, uv)
+    float4 albedo;
+    [branch] if (mapBits != 0 && !cutout) albedo = gAlbedo.SampleGrad(gSampler, uv, uvDx, uvDy);
+    else albedo = (gPointSample > 0.5 && gMaterialMode < 4.5) ? gAlbedo.Sample(gSamplerPoint, uv)
                   : (cutout && uv_unit) ? gAlbedo.Sample(gSamplerClamp, uv)
                                         : gAlbedo.Sample(gSampler, uv);
     // [matl_transmap] (Omsi.exe material setter 0x7fd9b0 sets gMatlTransMapOn; OMSI SDK: the transmap's alpha
@@ -951,8 +1078,13 @@ float4 ps_main(VSOut pin) : SV_TARGET {
         }
     }
     // Relief (Graficos > Relieve): bits 20..22 = strength 1..7
-    const int reliefQ = (((int)(gOpacityMapOn + 0.5)) >> 20) & 7;
-    if (reliefQ > 0 && gMaterialMode < 4.5) Nw = ReliefNormal(Nw, pin.worldPos, uv, pin.viewZ, (float)reliefQ * 0.55);
+    const int reliefQ = mapBits != 0 ? 0 : (((int)(gOpacityMapOn + 0.5)) >> 20) & 7;
+    if (reliefQ > 0 && gMaterialMode < 4.5) Nw = ReliefNormal(Nw, pin.rel, uv, pin.viewZ, (float)reliefQ * 0.55);
+    MapSurf ms = MapNone(Nw);
+    [branch] if (mapBits != 0) {
+        ms = MapRead(mapBits, uv, uvDx, uvDy, Nw, mapT, mapB, pin.rel);
+        Nw = ms.N;
+    }
     float3 base = albedo.rgb;
     if (gAlphaMode < 0.5 && albedo.a < 0.05 && dot(base, float3(1, 1, 1)) < 0.001)
         base = float3(0.15, 0.15, 0.18);
@@ -960,9 +1092,11 @@ float4 ps_main(VSOut pin) : SV_TARGET {
         const float3 tint = float3(gHighlightR, gHighlightG, gHighlightB);
         base = lerp(base, tint, saturate(gHighlightAmount) * 0.65);
     }
+    if (mapBits != 0) base = MapBase(ms, base);
     float3 N = Nw;
     const bool veg = (((int)(gOpacityMapOn + 0.5)) & 8) != 0;
-    const float3 Ngeom = N;
+    // (the mesh's own normal: a wet road or a pane mirrors flat, whatever relief its texture has)
+    const float3 Ngeom = (mapBits != 0 || reliefQ > 0) ? normalize(pin.normal) : N;
     // Flat billboards: tilt the lighting normal toward up so leaves catch sun/sky like foliage.
     // A vertical quad has N.z = 0 (no sun term, dark crowns); both faces get the same tilt (two-sided).
     float crownSun = 1.0, crownEdge = 0.0;
@@ -976,6 +1110,11 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     float3 hemi = lerp(float3(0.22, 0.16, 0.12), float3(0.42, 0.50, 0.62), hemi_t);
     float3 lit = base * hemi * max(gAmbientScale, 0.12);
     lit += base * float3(0.40, 0.28, 0.20) * saturate(-N.z) * 0.35 * max(gAmbientScale, 0.12);
+    float3 mapSpec = float3(0.0, 0.0, 0.0); // what the mapped material mirrors: sky, lamps, sun
+    if (mapBits != 0) {
+        lit *= ms.ao;
+        mapSpec = MapSky(ms);
+    }
     const int lc = (int)gLightCount;
     for (int i = 0; i < 4; ++i) {
         if (i >= lc) break;
@@ -989,6 +1128,7 @@ float4 ps_main(VSOut pin) : SV_TARGET {
         float ndl = saturate(dot(N, Ldir));
         float3 col = gLightColorInt[i].rgb * gLightColorInt[i].a;
         lit += base * col * att * ndl;
+        if (mapBits != 0) mapSpec += col * att * MapSpec(ms, Ldir);
     }
 )"
 R"(
@@ -1027,13 +1167,15 @@ R"(
             // (x3 at night: openOMSI's eye adapts to the dark - its night exposure makes the same lamp
             //  pools read bright; at our fixed exposure a 2.5 m lamp 5 m up left a dim smudge)
             lit += base * cc.rgb * att * (0.2 + 0.8 * ndl) * (1.0 + 2.0 * gNightBlend);
+            if (mapBits != 0) mapSpec += cc.rgb * att * (1.0 + 2.0 * gNightBlend) * MapSpec(ms, toL / max(dist, 1e-4));
         }
     }
     {
         float3 L = normalize(gSunDir);
         float ndl = saturate(dot(N, L));
-        float sh = SampleShadowCSM(pin.worldPos, N, pin.viewZ);
+        float sh = SampleShadowCSM(pin.worldPos, mapBits != 0 ? Ngeom : N, pin.viewZ);
         lit += base * gSunColor * ndl * sh * crownSun;
+        if (mapBits != 0) lit += gSunColor * sh * MapSpec(ms, L) + mapSpec;
         if (reliefQ > 0) {
             // grain catches the light: a faint, wide highlight that follows the relief
             const float3 H = normalize(L + normalize(gCamPos.xyz - pin.worldPos));
@@ -1054,7 +1196,7 @@ R"(
     // moonlight: a cool, faint light from high up at night (openOMSI lights the street with the moon as a
     // directional light of its own); without it the unlit streets were black
     if (gNightBlend > 0.001)
-        lit += base * float3(0.12, 0.14, 0.19) * gNightBlend * (0.30 + 0.20 * saturate(N.z)); // sky fill (the moon is the directional light, with shadows)
+        lit += base * float3(0.12, 0.14, 0.19) * gNightBlend * (0.30 + 0.20 * saturate(N.z)) * ms.ao; // sky fill (the moon is the directional light, with shadows)
     // [matl_envmap] (openOMSI / Omsi.exe environment stage): a sphere map looked up by the reflection in
     // the camera's frame (D3DTSS_TCI_SPHEREMAP) and laid over the lit texture (D3DTOP_LERP) by the
     // material's factor times the light the object stands in - glass and paint mirror the sky by day
@@ -1065,11 +1207,16 @@ R"(
         rgt = dot(rgt, rgt) > 1e-6 ? normalize(rgt) : float3(1.0, 0.0, 0.0);
         const float3 upv = cross(rgt, fwd);
         const float3 e = normalize(pin.worldPos - gCamPos.xyz);
-        const float3 r = reflect(e, normalize(Ngeom));
+        const float3 r = reflect(e, mapBits != 0 ? N : normalize(Ngeom));
         const float3 rv = float3(dot(r, rgt), dot(r, upv), -dot(r, fwd));
         const float m = 2.0 * sqrt(rv.x * rv.x + rv.y * rv.y + (rv.z + 1.0) * (rv.z + 1.0));
         const float2 envUV = float2(rv.x / max(m, 1e-4) + 0.5, -rv.y / max(m, 1e-4) + 0.5);
-        const float3 env = gEnvmap.Sample(gSamplerClamp, envUV).rgb;
+        float3 env = gEnvmap.Sample(gSamplerClamp, envUV).rgb;
+        if (mapBits != 0) { // (a rough surface mirrors a blurred picture)
+            float ew, eh, el;
+            gEnvmap.GetDimensions(0, ew, eh, el);
+            env = gEnvmap.SampleLevel(gSamplerClamp, envUV, ms.rough * max(el - 2.0, 0.0)).rgb;
+        }
         // (with a [matl_transmap] / [matl_envmap_mask] the stage blends by the texture's alpha times the
         //  light alone - D3DTOP_BLENDCURRENTALPHA; without, by the material's factor. Unmasked, 3_ggr_7's
         //  walls mirrored the sky wall to wall: chrome)
@@ -1094,22 +1241,26 @@ R"(
 )"
 R"(
     // Rain (Graficos > Calle mojada): road textures (wet_ok, flag bit 2^19) get dark and glossy on their flat
-    // parts - the sky by Fresnel, the sun and the street lamps as streaks - openOMSI-like. gSunPad = wetness.
-    const float wetIdx = floor(gSunPad / 10.0);
-    const float wetv = gSunPad - wetIdx * 10.0;
-    float ssrW = 0.0, ssrD = 0.0;
-    float3 ssrR = float3(0.0, 0.0, 1.0);
+    // parts - the street and the sky by Fresnel, the sun and the street lamps as streaks - openOMSI-like.
+    // gSunPad = wetness. The mirror itself is laid over after the tone map (its picture is a finished one).
+    const float wetv = saturate(gSunPad);
+    float wetW = 0.0, wetFoot = 0.0, wetCone = 0.0; // how much it mirrors, metres a pixel covers, blur (rad)
+    float3 wetR = float3(0.0, 0.0, 1.0), wetSpec = float3(0.0, 0.0, 0.0);
     if (wetv > 0.001 && gMaterialMode < 0.5 && ((((int)(gOpacityMapOn + 0.5)) >> 19) & 1) != 0) {
         const float3 Nw = normalize(Ngeom);
         const float wgt = wetv * saturate((Nw.z - 0.55) / 0.35);
         if (wgt > 0.001) {
-            const float3 ev = normalize(pin.worldPos - gCamPos.xyz);
-            const float3 rw = reflect(ev, float3(0.0, 0.0, 1.0));
-            const float nvw = saturate(-ev.z);
+            const float3 toEye = gCamPos.xyz - pin.worldPos;
+            const float eyeD = max(length(toEye), 0.01);
+            const float3 ev = -toEye / eyeD;
+            // (a sloping road mirrors along its slope; the bent normals of a kerb count as flat)
+            const float3 Nr = normalize(lerp(float3(0.0, 0.0, 1.0), Nw, saturate((Nw.z - 0.9) / 0.08)));
+            const float3 rw = reflect(ev, Nr);
+            const float nvw = saturate(-dot(ev, Nr));
             const float fw = 1.0 - nvw;
             const float fres = 0.03 + 0.97 * fw * fw * fw * fw * fw;
-            const float dayw = saturate(gAmbientScale + 0.05);
-            float3 spec = lerp(float3(0.40, 0.45, 0.52), float3(0.62, 0.69, 0.80), saturate(rw.z)) * dayw * fres;
+            wetFoot = eyeD * gMirCfg2.y / max(nvw, 0.02);
+            float3 spec = float3(0.0, 0.0, 0.0);
             const float3 Ls = normalize(gSunDir);
             spec += gSunColor * pow(saturate(dot(rw, Ls)), 220.0) * 3.0 * saturate(Ls.z * 4.0);
             const int nl = (int)(gLightCount + 0.5);
@@ -1121,16 +1272,24 @@ R"(
                 spec += gLightColorInt[li].rgb * gLightColorInt[li].w * pow(saturate(dot(rw, tl / max(dl, 1e-3))), 40.0) * at * 1.5;
             }
             // puddles: world-space noise patches that fill as the rain goes on - darker and a near-perfect mirror
-            const float pn = WetNoise(pin.worldPos.xy * 0.16) * 0.65 + WetNoise(pin.worldPos.xy * 0.63) * 0.35;
-            const float pud = smoothstep(0.50, 0.60, pn) * saturate(wetv * 1.6 - 0.45);
+            // (each noise fades to its mean before its cells get smaller than a pixel: no shimmer far away)
+            const float pn = lerp(WetNoise(pin.worldPos.xy * 0.16), 0.5, saturate(wetFoot * 0.16 - 0.25)) * 0.65 +
+                             lerp(WetNoise(pin.worldPos.xy * 0.63), 0.5, saturate(wetFoot * 0.63 - 0.25)) * 0.35;
+            const float pe = 0.05 + min(0.10 * wetFoot, 0.25);
+            const float pud = smoothstep(0.55 - pe, 0.55 + pe, pn) * saturate(wetv * 1.6 - 0.45);
             lit *= 1.0 - 0.25 * pud * wgt;
-            // rain ripples: the mirror direction shivers a little (less in the puddles' still middle)
-            const float2 rp = pin.worldPos.xy * 2.3;
-            const float2 rip = float2(WetNoise(rp + gTime * 1.7), WetNoise(rp.yx - gTime * 1.3)) - 0.5;
-            ssrR = normalize(rw + float3(rip * (0.05 - 0.03 * pud), 0.0));
-            ssrD = clamp(length(pin.worldPos - gCamPos.xyz), 6.0, 140.0);
-            ssrW = wgt * lerp(0.10 + 0.75 * fres, 0.55 + 0.40 * fw, pud);
-            lit = lit * (1.0 - 0.45 * wgt) + spec * wgt;
+            // rain ripples: while it rains the mirror shivers a little, near the eye only
+            const float ripA = gMirCfg2.x * saturate(1.25 - wetFoot * 6.0) * (0.022 - 0.010 * pud);
+            float2 rip = float2(0.0, 0.0);
+            if (ripA > 0.0005) {
+                const float2 rp = pin.worldPos.xy * 2.3;
+                rip = (float2(WetNoise(rp + gTime * 0.9), WetNoise(rp.yx - gTime * 0.7)) - 0.5) * ripA;
+            }
+            wetR = normalize(rw + float3(rip, 0.0));
+            wetCone = lerp(0.045, 0.006, pud);
+            wetW = wgt * lerp(0.10 + 0.75 * fres, 0.55 + 0.40 * fw, pud);
+            wetSpec = spec * wgt;
+            lit *= 1.0 - 0.45 * wgt;
         }
     }
     float fogAmt = 0.0;
@@ -1184,36 +1343,13 @@ R"(
     // (after the tone map: OMSI's D3D9 shows an emissive lens at exactly its texture's colour, day and night;
     //  through AgX a red lens came out a dull brown-red, as if switched off)
     lit = max(lit, emis_floor);
-    if (ssrW > 0.001 && wetIdx > 0.5) {
-        float tw, th;
-        gScenePrev[0].GetDimensions(tw, th);
-        const float rsc = floor(gShadowBias.w) / 1000.0;   // render scale (the scene fills rsc of the image)
-        const float tanH = frac(gShadowBias.w) * 10.0;     // tan(fov_y / 2)
-        const float asp = tw / max(th, 1.0);
-        const float3 F = normalize(gCamForward.xyz);
-        const float3 Rt = normalize(cross(F, float3(0.0, 0.0, 1.0)));
-        const float3 Up = cross(Rt, F);
-        const float3 Q = pin.worldPos + ssrR * ssrD - gCamPos.xyz;
-        const float3 P = pin.worldPos - gCamPos.xyz;
-        const float zq = dot(Q, F), zp = max(dot(P, F), 0.05);
-        if (zq > 0.5 && rsc > 0.05 && tanH > 0.01) {
-            float2 uv = float2(0.5 + 0.5 * dot(Q, Rt) / (zq * tanH * asp), 0.5 - 0.5 * dot(Q, Up) / (zq * tanH));
-            // the handedness check: this pixel's own projection must land where the pixel is
-            const float2 uvp = float2(0.5 + 0.5 * dot(P, Rt) / (zp * tanH * asp), 0.5 - 0.5 * dot(P, Up) / (zp * tanH));
-            const float2 uvs = pin.pos.xy / (float2(tw, th) * rsc);
-            if (abs(uvp.x - uvs.x) > abs((1.0 - uvp.x) - uvs.x)) uv.x = 1.0 - uv.x;
-            if (abs(uvp.y - uvs.y) > abs((1.0 - uvp.y) - uvs.y)) uv.y = 1.0 - uv.y;
-            const float edge = saturate(min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) * 10.0);
-            if (edge > 0.0) {
-                const int si = (int)(wetIdx + 0.5) - 1;
-                const float2 tuv = uv * rsc;
-                float3 rc;
-                if (si == 0) rc = gScenePrev[0].SampleLevel(gSamplerClamp, tuv, 0).rgb;
-                else if (si == 1) rc = gScenePrev[1].SampleLevel(gSamplerClamp, tuv, 0).rgb;
-                else rc = gScenePrev[2].SampleLevel(gSamplerClamp, tuv, 0).rgb;
-                lit = lerp(lit, rc * 0.92, saturate(ssrW * edge));
-            }
-        }
+    [branch] if (wetW > 0.001) {
+        // (always the same weight: where nothing is found, or there is no picture yet, the sky's colour stands in)
+        const float3 skyc = float3(gCascadeSplits.w, gShadowBias.xy) * (1.0 - 0.12 * saturate(wetR.z * 1.5));
+        const float4 mir = WetMirror(pin.worldPos, wetR, wetFoot, wetCone);
+        lit = lerp(lit, lerp(skyc, mir.rgb, mir.a) * 0.92, saturate(wetW));
+        const float3 glint = TonemapAgX(wetSpec * 2.0) * (1.0 - 0.6 * mir.a);
+        lit += glint * saturate(1.0 - lit);
     }
     // [matl_alpha] 2: blend with the texture's alpha (OMSI glass, rain overlays). gOpacity carries the
     // editor ghost opacity times [alphascale].
@@ -1261,7 +1397,8 @@ Texture2D gDetailMap : register(t5);
 Texture2D gDetailNormal : register(t6);
 Texture2D gOpacityMap : register(t7); // BeamNG opacityMap (mask in alpha and/or luminance)
 Texture2DArray gShadowMap : register(t3);
-Texture2D gScenePrev[3] : register(t8); // last frame's finished picture (wet-road mirror)
+Texture2D gMirror : register(t8);         // wet-road mirror: the last drawn scene, half size, with mips (wet_mirror.cpp)
+Texture2D<float> gMirrorZ : register(t9); // its depth in metres
 SamplerState gSampler : register(s0);
 SamplerState gSamplerPoint : register(s1);
 SamplerState gSamplerClamp : register(s2);
@@ -1276,7 +1413,10 @@ cbuffer ShadowCB : register(b3) {
     float4 gXLightInfo;    // x = scenery light count, yz = light grid origin (world XY), w = grid cell (m)
     float4 gXLight[1024];  // 512 lights: (xyz, core m), (rgb x intensity, cut-off m)
     uint4 gXCell[576];     // 48 x 48 world grid cells, 4 per entry: (index offset << 10) | light count
-    uint4 gXIdx[2478];     // the cells' light indices, 16 bit, 8 per entry (ends at 64 KB)
+    uint4 gXIdx[2472];     // the cells' light indices, 16 bit, 8 per entry
+    float4x4 gMirVP;       // (byte 65440, kMirCbOffset) the view-projection gMirror was drawn with
+    float4 gMirCfg;        // xy = its size, z = its pixels per radian, w = its mips (0 = there is none)
+    float4 gMirCfg2;       // x = rain falling 0..1 (ripples), y = radians a pixel of the scene covers (ends at 64 KB)
 };
 #define gNightBlend gEnvExtra.x
 #define gWindX gEnvExtra.y
@@ -1293,6 +1433,7 @@ struct VSOut {
     float2 uv : TEXCOORD1;
     float3 worldPos : TEXCOORD2;
     float viewZ : TEXCOORD3;
+    float3 rel : TEXCOORD4; // from the eye: its derivatives stay exact kilometres away from the map's origin
 };
 struct InstanceData {
     float4x4 wvp;
@@ -1308,6 +1449,99 @@ float WetNoise(float2 p) {
     const float c = frac(sin(dot(i + float2(0, 1), float2(127.1, 311.7))) * 43758.5453);
     const float d = frac(sin(dot(i + float2(1, 1), float2(127.1, 311.7))) * 43758.5453);
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+}
+)"
+R"(
+// The wet road's mirror. gMirror is the last fully drawn scene (taken before the rain and the interface are drawn
+// over it) and gMirrorZ its depth; both are read with the camera THEY were drawn with, so what is mirrored does not
+// slide or jump while the view moves. The mirrored ray is followed through that depth to the thing it meets.
+float3 MirrorTap(float2 uv, float spread) { // spread: how many of its pixels the reflection is blurred over
+    const float lod = clamp(log2(max(spread, 1.0)), 0.0, gMirCfg.w - 1.0);
+    const float dy = 0.9 * exp2(lod) / gMirCfg.y; // (wet asphalt smears what it mirrors up and down)
+    return gMirror.SampleLevel(gSamplerClamp, uv, lod).rgb * 0.5 +
+           gMirror.SampleLevel(gSamplerClamp, uv + float2(0.0, dy), lod).rgb * 0.25 +
+           gMirror.SampleLevel(gSamplerClamp, uv - float2(0.0, dy), lod).rgb * 0.25;
+}
+float2 MirrorUv(float4 c) { return float2(0.5 + 0.5 * c.x / c.w, 0.5 - 0.5 * c.y / c.w); }
+float MirrorZ(float2 uv) { return gMirrorZ.Load(int3(uv * gMirCfg.xy, 0)); }
+// How surely a ray at depth w meets what is drawn at uv: 1 on its face, softly 0 where the ray passes behind it and
+// towards its outline (yes or no there drew the mirror's edges as stairs that crawled with the view).
+float MirrorHit(float2 uv, float w, float s) {
+    const float2 f = uv * gMirCfg.xy - 0.5;
+    const int2 lim = (int2)gMirCfg.xy - 1;
+    const int2 p0 = clamp((int2)floor(f), int2(0, 0), lim), p1 = min(p0 + 1, lim);
+    const float2 t = saturate(f - floor(f));
+    const float4 z = float4(gMirrorZ.Load(int3(p0, 0)), gMirrorZ.Load(int3(p1.x, p0.y, 0)),
+                            gMirrorZ.Load(int3(p0.x, p1.y, 0)), gMirrorZ.Load(int3(p1, 0)));
+    const float4 gap = w - z;
+    const float4 on = saturate(1.0 - (gap - (0.4 + 0.05 * s)) / (2.0 + 0.25 * s)) * saturate(1.0 + gap / (0.4 + 0.06 * w));
+    const float2 row = lerp(on.xz, on.yw, t.x);
+    return saturate(2.0 * lerp(row.x, row.y, t.y) - 1.0);
+}
+// 1 inside the picture, softly 0 at its border (at the bottom only just: the road before the eye mirrors from there)
+float MirrorEdge(float2 uv) {
+    const float e = saturate(min(min(uv.x, 1.0 - uv.x) * 8.0, min(uv.y * 8.0, (1.0 - uv.y) * 40.0)));
+    return e * e * (3.0 - 2.0 * e);
+}
+// foot: metres of road a pixel covers along the view; cone: how wide the surface spreads the reflection.
+// rgb = what is mirrored, a = how sure (0 = nothing found: the caller shows the sky's colour).
+float4 WetMirror(float3 P, float3 R, float foot, float cone) {
+    float3 col = float3(0.0, 0.0, 0.0);
+    float a = 0.0;
+    [branch] if (gMirCfg.w > 0.5) {
+        const float4 c0 = mul(float4(P, 1.0), gMirVP);
+        const float4 cd = mul(float4(R, 0.0), gMirVP);
+        const float blur = cone * gMirCfg.z;
+        float lo = 2.0 * foot; // (closer than that the road's own pixels look like something in the way)
+        float s = lo * 1.18 + 0.15;
+        bool behind = false;
+        [loop] for (int k = 0; k < 32; ++k) {
+            const float4 c = c0 + cd * s;
+            if (c.w < 0.1) break;
+            const float2 uv = MirrorUv(c);
+            if (any(uv < 0.0) || any(uv > 1.0)) break;
+            const bool inside = c.w > MirrorZ(uv);
+            // it went behind something: found where, and laid over what was met before by how sure it is. Not (quite)
+            // sure: the ray goes on, to what stands further back
+            [branch] if (inside && !behind) {
+                float l = lo, h = s;
+                float4 ch = c;
+                float2 uh = uv;
+                [loop] for (int b = 0; b < 5; ++b) {
+                    const float m = 0.5 * (l + h);
+                    const float4 cm = c0 + cd * m;
+                    const float2 um = MirrorUv(cm);
+                    if (cm.w > MirrorZ(um)) {
+                        h = m;
+                        ch = cm;
+                        uh = um;
+                    } else {
+                        l = m;
+                    }
+                }
+                const float hw = (1.0 - a) * MirrorHit(uh, ch.w, h) * MirrorEdge(uh);
+                [branch] if (hw > 0.004) {
+                    col += MirrorTap(uh, blur * h / ch.w) * hw;
+                    a += hw;
+                }
+                if (a > 0.98) break;
+            }
+            behind = inside;
+            lo = s;
+            s = s * 1.18 + 0.15;
+        }
+        col /= max(a, 1e-3);
+        // nothing on the way: what lies far off in that direction - the sky, hills, the end of the street
+        [branch] if (a < 0.99 && cd.w > 0.02) {
+            const float2 ui = MirrorUv(cd);
+            if (all(ui > 0.0) && all(ui < 1.0)) {
+                const float fa = saturate((MirrorZ(ui) - 40.0) / 80.0) * MirrorEdge(ui) * (1.0 - a);
+                col = (col * a + MirrorTap(ui, blur) * fa) / max(a + fa, 1e-3);
+                a += fa;
+            }
+        }
+    }
+    return float4(col, a);
 }
 float IgnNoise(float2 p) {
     return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
@@ -1406,7 +1640,8 @@ VSOut vs_main(VSIn vin, uint iid : SV_InstanceID) {
     o.worldPos = mul(float4(lp, 1.0f), inst.world).xyz;
     o.normal = normalize(mul(vin.normal, (float3x3)inst.world));
     o.uv = vin.uv + float2(gUvOffX, gUvOffY);
-    o.viewZ = max(0.0, dot(o.worldPos - gCamPos.xyz, gCamForward.xyz));
+    o.rel = o.worldPos - gCamPos.xyz;
+    o.viewZ = max(0.0, dot(o.rel, gCamForward.xyz));
     return o;
 }
 )"
@@ -1418,6 +1653,8 @@ R"(
 float ReliefH(float2 uv, float lod) {
     return dot(gAlbedo.SampleLevel(gSampler, uv, lod).rgb, float3(0.30, 0.59, 0.11));
 }
+// (white paint on asphalt is no bar standing on it: nothing stands out more than a little over what lies around it)
+float ReliefTop(float2 uv, float lod, float top) { return min(ReliefH(uv, lod), top); }
 // Parallax occlusion: the picture slides with the view as if its light parts stood out (relief 5..7, near only).
 float2 ParallaxUv(float2 uv, float3 N, float3 wp, float viewZ, float k) {
     const float2 dx = ddx(uv), dy = ddy(uv);
@@ -1442,7 +1679,7 @@ float2 ParallaxUv(float2 uv, float3 N, float3 wp, float viewZ, float k) {
         [loop] for (int i = 0; i <= 8; ++i) {
             depth = i / 8.0;
             p = uv - total * (depth - 0.5);
-            const float d = saturate(0.5 - 1.6 * (ReliefH(p, lod) - mean));
+            const float d = saturate(0.5 - 1.6 * (ReliefTop(p, lod, mean + 0.02) - mean));
             const float gap = d - depth;
             if (gap <= 0.0) {
                 const float t = i > 0 ? saturate(-gap / max(prevGap - gap, 1e-4)) : 0.0;
@@ -1468,15 +1705,24 @@ float3 ReliefNormal(float3 N, float3 wp, float2 uv, float viewZ, float k) {
         const float2 a = duv1 * sz, b = duv2 * sz;
         const float lod = max(0.0, 0.25 * log2(max(dot(a, a) * dot(b, b), 1e-12)));
         const float2 e = exp2(lod) / sz;
-        const float h0 = ReliefH(uv, lod);
-        float2 g = float2(ReliefH(uv + float2(e.x, 0.0), lod), ReliefH(uv + float2(0.0, e.y), lod)) - h0;
+        const float mean = ReliefH(uv, lod + 5.0), top = max(mean, ReliefH(uv, lod + 7.0)) + 0.012;
         const float2 e2 = e * 4.0;
-        const float c0 = ReliefH(uv, lod + 2.0);
-        g += 1.4 * (float2(ReliefH(uv + float2(e2.x, 0.0), lod + 2.0), ReliefH(uv + float2(0.0, e2.y), lod + 2.0)) - c0);
+        const float3 f = float3(ReliefH(uv, lod), ReliefH(uv + float2(e.x, 0.0), lod), ReliefH(uv + float2(0.0, e.y), lod));
+        const float3 c = float3(ReliefH(uv, lod + 2.0), ReliefH(uv + float2(e2.x, 0.0), lod + 2.0), ReliefH(uv + float2(0.0, e2.y), lod + 2.0));
+        const float3 ft = min(f, top), ct = min(c, top);
+        float2 g = (ft.yz - ft.x) + 1.4 * (ct.yz - ct.x);
+        // Paint lies flat: it is far lighter than what lies around it, more than any stone over its joints. Looked for as
+        // far as the wide samples reach, or the asphalt beside a line still sloped up to it and the line stood as a bar.
+        const float2 e3 = e * 4.5;
+        const float4 r = float4(ReliefH(uv + float2(e3.x, 0.0), lod + 1.7), ReliefH(uv - float2(e3.x, 0.0), lod + 1.7),
+                                ReliefH(uv + float2(0.0, e3.y), lod + 1.7), ReliefH(uv - float2(0.0, e3.y), lod + 1.7));
+        const float hi = max(max(f.x, max(f.y, f.z)), max(max(r.x, r.y), max(r.z, r.w)));
+        g *= 1.0 - saturate((max(hi, max(c.x, max(c.y, c.z))) - mean - 0.05) * 14.0);
         const float3 dp2perp = cross(dp2, N), dp1perp = cross(N, dp1);
         const float3 T = dp2perp * duv1.x + dp1perp * duv2.x;
         const float3 B = dp2perp * duv1.y + dp1perp * duv2.y;
-        const float invmax = rsqrt(max(max(dot(T, T), dot(B, B)), 1e-20));
+        // (T and B still carry the sign of the determinant: without it the relief came out sunken instead of raised)
+        const float invmax = (dot(dp1, dp2perp) < 0.0 ? -1.0 : 1.0) * rsqrt(max(max(dot(T, T), dot(B, B)), 1e-20));
         const float2 s = clamp(g * (k * 3.0 * fade), -1.5, 1.5);
         outN = normalize(N - (T * s.x + B * s.y) * invmax);
     }
@@ -1507,6 +1753,7 @@ float3 CrownNormal(float3 Ng, float3 wp, float2 uv, out float sun, out float ao,
     return normalize(from_c * 0.75 + float3(0.0, 0.0, 0.62));
 }
 )"
+#include "gfx/dx12/o3d/surface_hlsl.inc"
 R"(
 float4 ps_main(VSOut pin) : SV_TARGET {
     if (gMaterialMode > 3.5 && gMaterialMode < 4.5) {
@@ -1526,9 +1773,20 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     const bool cutout = (gAlphaMode > 0.5 && gAlphaMode < 1.5);
     float2 uv = pin.uv;
     const bool uv_unit = all(uv >= 0.0) && all(uv <= 1.0);
-    const int reliefP = (((int)(gOpacityMapOn + 0.5)) >> 20) & 7;
+    // Material maps of this texture (surface_hlsl.inc): 0 = none
+    const int mapBits = (gMaterialMode < 0.5 && gPointSample < -0.5) ? (int)(0.5 - gPointSample) : 0;
+    const float2 uvDx = ddx(uv), uvDy = ddy(uv);
+    float3 mapT = float3(0.0, 0.0, 0.0), mapB = float3(0.0, 0.0, 0.0);
+    [branch] if (mapBits != 0) {
+        UvFrame(normalize(pin.normal), ddx(pin.rel), ddy(pin.rel), uvDx, uvDy, mapT, mapB);
+        if ((mapBits & 2) != 0 && gAlphaMode < 0.5)
+            uv = MapParallax(mapBits, uv, uvDx, uvDy, normalize(pin.normal), mapT, mapB, pin.rel, pin.viewZ);
+    }
+    const int reliefP = mapBits != 0 ? 0 : (((int)(gOpacityMapOn + 0.5)) >> 20) & 7;
     if (reliefP >= 5 && gMaterialMode < 0.5 && gAlphaMode < 0.5) uv = ParallaxUv(uv, normalize(pin.normal), pin.worldPos, pin.viewZ, (float)(reliefP - 4));
-    float4 albedo = (gPointSample > 0.5 && gMaterialMode < 4.5) ? gAlbedo.Sample(gSamplerPoint, uv)
+    float4 albedo;
+    [branch] if (mapBits != 0 && !cutout) albedo = gAlbedo.SampleGrad(gSampler, uv, uvDx, uvDy);
+    else albedo = (gPointSample > 0.5 && gMaterialMode < 4.5) ? gAlbedo.Sample(gSamplerPoint, uv)
                   : (cutout && uv_unit) ? gAlbedo.Sample(gSamplerClamp, uv)
                                         : gAlbedo.Sample(gSampler, uv);
     // [matl_transmap] (Omsi.exe material setter 0x7fd9b0 sets gMatlTransMapOn; OMSI SDK: the transmap's alpha
@@ -1611,16 +1869,23 @@ float4 ps_main(VSOut pin) : SV_TARGET {
         }
     }
     // Relief (Graficos > Relieve): bits 20..22 = strength 1..7
-    const int reliefQ = (((int)(gOpacityMapOn + 0.5)) >> 20) & 7;
-    if (reliefQ > 0 && gMaterialMode < 4.5) Nw = ReliefNormal(Nw, pin.worldPos, uv, pin.viewZ, (float)reliefQ * 0.55);
+    const int reliefQ = mapBits != 0 ? 0 : (((int)(gOpacityMapOn + 0.5)) >> 20) & 7;
+    if (reliefQ > 0 && gMaterialMode < 4.5) Nw = ReliefNormal(Nw, pin.rel, uv, pin.viewZ, (float)reliefQ * 0.55);
+    MapSurf ms = MapNone(Nw);
+    [branch] if (mapBits != 0) {
+        ms = MapRead(mapBits, uv, uvDx, uvDy, Nw, mapT, mapB, pin.rel);
+        Nw = ms.N;
+    }
     float3 base = albedo.rgb;
     if (gHighlightAmount > 0.001) {
         const float3 tint = float3(gHighlightR, gHighlightG, gHighlightB);
         base = lerp(base, tint, saturate(gHighlightAmount) * 0.65);
     }
+    if (mapBits != 0) base = MapBase(ms, base);
     float3 N = Nw;
     const bool veg = (((int)(gOpacityMapOn + 0.5)) & 8) != 0;
-    const float3 Ngeom = N;
+    // (the mesh's own normal: a wet road or a pane mirrors flat, whatever relief its texture has)
+    const float3 Ngeom = (mapBits != 0 || reliefQ > 0) ? normalize(pin.normal) : N;
     // Flat billboards: tilt the lighting normal toward up so leaves catch sun/sky like foliage.
     // A vertical quad has N.z = 0 (no sun term, dark crowns); both faces get the same tilt (two-sided).
     float crownSun = 1.0, crownEdge = 0.0;
@@ -1633,6 +1898,11 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     float3 hemi = lerp(float3(0.22, 0.16, 0.12), float3(0.42, 0.50, 0.62), hemi_t);
     float3 lit = base * hemi * max(gAmbientScale, 0.12);
     lit += base * float3(0.40, 0.28, 0.20) * saturate(-N.z) * 0.35 * max(gAmbientScale, 0.12);
+    float3 mapSpec = float3(0.0, 0.0, 0.0); // what the mapped material mirrors: sky, lamps, sun
+    if (mapBits != 0) {
+        lit *= ms.ao;
+        mapSpec = MapSky(ms);
+    }
     const int lc = (int)gLightCount;
     for (int i = 0; i < 4; ++i) {
         if (i >= lc) break;
@@ -1646,7 +1916,10 @@ float4 ps_main(VSOut pin) : SV_TARGET {
         float ndl = saturate(dot(N, Ldir));
         float3 col = gLightColorInt[i].rgb * gLightColorInt[i].a;
         lit += base * col * att * ndl;
+        if (mapBits != 0) mapSpec += col * att * MapSpec(ms, Ldir);
     }
+)"
+R"(
     // Scenery [maplight]s (openOMSI): full colour within the core, inverse-square beyond, cut off at six
     // times the core. Lights terrain, splines, objects alike (they all shade here).
     {
@@ -1682,13 +1955,15 @@ float4 ps_main(VSOut pin) : SV_TARGET {
             // (x3 at night: openOMSI's eye adapts to the dark - its night exposure makes the same lamp
             //  pools read bright; at our fixed exposure a 2.5 m lamp 5 m up left a dim smudge)
             lit += base * cc.rgb * att * (0.2 + 0.8 * ndl) * (1.0 + 2.0 * gNightBlend);
+            if (mapBits != 0) mapSpec += cc.rgb * att * (1.0 + 2.0 * gNightBlend) * MapSpec(ms, toL / max(dist, 1e-4));
         }
     }
     {
         float3 L = normalize(gSunDir);
         float ndl = saturate(dot(N, L));
-        float sh = SampleShadowCSM(pin.worldPos, N, pin.viewZ);
+        float sh = SampleShadowCSM(pin.worldPos, mapBits != 0 ? Ngeom : N, pin.viewZ);
         lit += base * gSunColor * ndl * sh * crownSun;
+        if (mapBits != 0) lit += gSunColor * sh * MapSpec(ms, L) + mapSpec;
         if (reliefQ > 0) {
             // grain catches the light: a faint, wide highlight that follows the relief
             const float3 H = normalize(L + normalize(gCamPos.xyz - pin.worldPos));
@@ -1708,7 +1983,7 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     // moonlight: a cool, faint light from high up at night (openOMSI lights the street with the moon as a
     // directional light of its own); without it the unlit streets were black
     if (gNightBlend > 0.001)
-        lit += base * float3(0.12, 0.14, 0.19) * gNightBlend * (0.30 + 0.20 * saturate(N.z)); // sky fill (the moon is the directional light, with shadows)
+        lit += base * float3(0.12, 0.14, 0.19) * gNightBlend * (0.30 + 0.20 * saturate(N.z)) * ms.ao; // sky fill (the moon is the directional light, with shadows)
     // [matl_envmap] (openOMSI / Omsi.exe environment stage): a sphere map looked up by the reflection in
     // the camera's frame (D3DTSS_TCI_SPHEREMAP) and laid over the lit texture (D3DTOP_LERP) by the
     // material's factor times the light the object stands in - glass and paint mirror the sky by day
@@ -1719,11 +1994,16 @@ float4 ps_main(VSOut pin) : SV_TARGET {
         rgt = dot(rgt, rgt) > 1e-6 ? normalize(rgt) : float3(1.0, 0.0, 0.0);
         const float3 upv = cross(rgt, fwd);
         const float3 e = normalize(pin.worldPos - gCamPos.xyz);
-        const float3 r = reflect(e, normalize(Ngeom));
+        const float3 r = reflect(e, mapBits != 0 ? N : normalize(Ngeom));
         const float3 rv = float3(dot(r, rgt), dot(r, upv), -dot(r, fwd));
         const float m = 2.0 * sqrt(rv.x * rv.x + rv.y * rv.y + (rv.z + 1.0) * (rv.z + 1.0));
         const float2 envUV = float2(rv.x / max(m, 1e-4) + 0.5, -rv.y / max(m, 1e-4) + 0.5);
-        const float3 env = gEnvmap.Sample(gSamplerClamp, envUV).rgb;
+        float3 env = gEnvmap.Sample(gSamplerClamp, envUV).rgb;
+        if (mapBits != 0) { // (a rough surface mirrors a blurred picture)
+            float ew, eh, el;
+            gEnvmap.GetDimensions(0, ew, eh, el);
+            env = gEnvmap.SampleLevel(gSamplerClamp, envUV, ms.rough * max(el - 2.0, 0.0)).rgb;
+        }
         // (with a [matl_transmap] / [matl_envmap_mask] the stage blends by the texture's alpha times the
         //  light alone - D3DTOP_BLENDCURRENTALPHA; without, by the material's factor. Unmasked, 3_ggr_7's
         //  walls mirrored the sky wall to wall: chrome)
@@ -1748,22 +2028,26 @@ float4 ps_main(VSOut pin) : SV_TARGET {
 )"
 R"(
     // Rain (Graficos > Calle mojada): road textures (wet_ok, flag bit 2^19) get dark and glossy on their flat
-    // parts - the sky by Fresnel, the sun and the street lamps as streaks - openOMSI-like. gSunPad = wetness.
-    const float wetIdx = floor(gSunPad / 10.0);
-    const float wetv = gSunPad - wetIdx * 10.0;
-    float ssrW = 0.0, ssrD = 0.0;
-    float3 ssrR = float3(0.0, 0.0, 1.0);
+    // parts - the street and the sky by Fresnel, the sun and the street lamps as streaks - openOMSI-like.
+    // gSunPad = wetness. The mirror itself is laid over after the tone map (its picture is a finished one).
+    const float wetv = saturate(gSunPad);
+    float wetW = 0.0, wetFoot = 0.0, wetCone = 0.0; // how much it mirrors, metres a pixel covers, blur (rad)
+    float3 wetR = float3(0.0, 0.0, 1.0), wetSpec = float3(0.0, 0.0, 0.0);
     if (wetv > 0.001 && gMaterialMode < 0.5 && ((((int)(gOpacityMapOn + 0.5)) >> 19) & 1) != 0) {
         const float3 Nw = normalize(Ngeom);
         const float wgt = wetv * saturate((Nw.z - 0.55) / 0.35);
         if (wgt > 0.001) {
-            const float3 ev = normalize(pin.worldPos - gCamPos.xyz);
-            const float3 rw = reflect(ev, float3(0.0, 0.0, 1.0));
-            const float nvw = saturate(-ev.z);
+            const float3 toEye = gCamPos.xyz - pin.worldPos;
+            const float eyeD = max(length(toEye), 0.01);
+            const float3 ev = -toEye / eyeD;
+            // (a sloping road mirrors along its slope; the bent normals of a kerb count as flat)
+            const float3 Nr = normalize(lerp(float3(0.0, 0.0, 1.0), Nw, saturate((Nw.z - 0.9) / 0.08)));
+            const float3 rw = reflect(ev, Nr);
+            const float nvw = saturate(-dot(ev, Nr));
             const float fw = 1.0 - nvw;
             const float fres = 0.03 + 0.97 * fw * fw * fw * fw * fw;
-            const float dayw = saturate(gAmbientScale + 0.05);
-            float3 spec = lerp(float3(0.40, 0.45, 0.52), float3(0.62, 0.69, 0.80), saturate(rw.z)) * dayw * fres;
+            wetFoot = eyeD * gMirCfg2.y / max(nvw, 0.02);
+            float3 spec = float3(0.0, 0.0, 0.0);
             const float3 Ls = normalize(gSunDir);
             spec += gSunColor * pow(saturate(dot(rw, Ls)), 220.0) * 3.0 * saturate(Ls.z * 4.0);
             const int nl = (int)(gLightCount + 0.5);
@@ -1775,16 +2059,24 @@ R"(
                 spec += gLightColorInt[li].rgb * gLightColorInt[li].w * pow(saturate(dot(rw, tl / max(dl, 1e-3))), 40.0) * at * 1.5;
             }
             // puddles: world-space noise patches that fill as the rain goes on - darker and a near-perfect mirror
-            const float pn = WetNoise(pin.worldPos.xy * 0.16) * 0.65 + WetNoise(pin.worldPos.xy * 0.63) * 0.35;
-            const float pud = smoothstep(0.50, 0.60, pn) * saturate(wetv * 1.6 - 0.45);
+            // (each noise fades to its mean before its cells get smaller than a pixel: no shimmer far away)
+            const float pn = lerp(WetNoise(pin.worldPos.xy * 0.16), 0.5, saturate(wetFoot * 0.16 - 0.25)) * 0.65 +
+                             lerp(WetNoise(pin.worldPos.xy * 0.63), 0.5, saturate(wetFoot * 0.63 - 0.25)) * 0.35;
+            const float pe = 0.05 + min(0.10 * wetFoot, 0.25);
+            const float pud = smoothstep(0.55 - pe, 0.55 + pe, pn) * saturate(wetv * 1.6 - 0.45);
             lit *= 1.0 - 0.25 * pud * wgt;
-            // rain ripples: the mirror direction shivers a little (less in the puddles' still middle)
-            const float2 rp = pin.worldPos.xy * 2.3;
-            const float2 rip = float2(WetNoise(rp + gTime * 1.7), WetNoise(rp.yx - gTime * 1.3)) - 0.5;
-            ssrR = normalize(rw + float3(rip * (0.05 - 0.03 * pud), 0.0));
-            ssrD = clamp(length(pin.worldPos - gCamPos.xyz), 6.0, 140.0);
-            ssrW = wgt * lerp(0.10 + 0.75 * fres, 0.55 + 0.40 * fw, pud);
-            lit = lit * (1.0 - 0.45 * wgt) + spec * wgt;
+            // rain ripples: while it rains the mirror shivers a little, near the eye only
+            const float ripA = gMirCfg2.x * saturate(1.25 - wetFoot * 6.0) * (0.022 - 0.010 * pud);
+            float2 rip = float2(0.0, 0.0);
+            if (ripA > 0.0005) {
+                const float2 rp = pin.worldPos.xy * 2.3;
+                rip = (float2(WetNoise(rp + gTime * 0.9), WetNoise(rp.yx - gTime * 0.7)) - 0.5) * ripA;
+            }
+            wetR = normalize(rw + float3(rip, 0.0));
+            wetCone = lerp(0.045, 0.006, pud);
+            wetW = wgt * lerp(0.10 + 0.75 * fres, 0.55 + 0.40 * fw, pud);
+            wetSpec = spec * wgt;
+            lit *= 1.0 - 0.45 * wgt;
         }
     }
     float fogAmt = 0.0;
@@ -1838,36 +2130,13 @@ R"(
     // (after the tone map: OMSI's D3D9 shows an emissive lens at exactly its texture's colour, day and night;
     //  through AgX a red lens came out a dull brown-red, as if switched off)
     lit = max(lit, emis_floor);
-    if (ssrW > 0.001 && wetIdx > 0.5) {
-        float tw, th;
-        gScenePrev[0].GetDimensions(tw, th);
-        const float rsc = floor(gShadowBias.w) / 1000.0;   // render scale (the scene fills rsc of the image)
-        const float tanH = frac(gShadowBias.w) * 10.0;     // tan(fov_y / 2)
-        const float asp = tw / max(th, 1.0);
-        const float3 F = normalize(gCamForward.xyz);
-        const float3 Rt = normalize(cross(F, float3(0.0, 0.0, 1.0)));
-        const float3 Up = cross(Rt, F);
-        const float3 Q = pin.worldPos + ssrR * ssrD - gCamPos.xyz;
-        const float3 P = pin.worldPos - gCamPos.xyz;
-        const float zq = dot(Q, F), zp = max(dot(P, F), 0.05);
-        if (zq > 0.5 && rsc > 0.05 && tanH > 0.01) {
-            float2 uv = float2(0.5 + 0.5 * dot(Q, Rt) / (zq * tanH * asp), 0.5 - 0.5 * dot(Q, Up) / (zq * tanH));
-            // the handedness check: this pixel's own projection must land where the pixel is
-            const float2 uvp = float2(0.5 + 0.5 * dot(P, Rt) / (zp * tanH * asp), 0.5 - 0.5 * dot(P, Up) / (zp * tanH));
-            const float2 uvs = pin.pos.xy / (float2(tw, th) * rsc);
-            if (abs(uvp.x - uvs.x) > abs((1.0 - uvp.x) - uvs.x)) uv.x = 1.0 - uv.x;
-            if (abs(uvp.y - uvs.y) > abs((1.0 - uvp.y) - uvs.y)) uv.y = 1.0 - uv.y;
-            const float edge = saturate(min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) * 10.0);
-            if (edge > 0.0) {
-                const int si = (int)(wetIdx + 0.5) - 1;
-                const float2 tuv = uv * rsc;
-                float3 rc;
-                if (si == 0) rc = gScenePrev[0].SampleLevel(gSamplerClamp, tuv, 0).rgb;
-                else if (si == 1) rc = gScenePrev[1].SampleLevel(gSamplerClamp, tuv, 0).rgb;
-                else rc = gScenePrev[2].SampleLevel(gSamplerClamp, tuv, 0).rgb;
-                lit = lerp(lit, rc * 0.92, saturate(ssrW * edge));
-            }
-        }
+    [branch] if (wetW > 0.001) {
+        // (always the same weight: where nothing is found, or there is no picture yet, the sky's colour stands in)
+        const float3 skyc = float3(gCascadeSplits.w, gShadowBias.xy) * (1.0 - 0.12 * saturate(wetR.z * 1.5));
+        const float4 mir = WetMirror(pin.worldPos, wetR, wetFoot, wetCone);
+        lit = lerp(lit, lerp(skyc, mir.rgb, mir.a) * 0.92, saturate(wetW));
+        const float3 glint = TonemapAgX(wetSpec * 2.0) * (1.0 - 0.6 * mir.a);
+        lit += glint * saturate(1.0 - lit);
     }
     lit = lerp(lit, fogRgb, fogAmt); // (after the tone map: the colour the sky has there)
     float cov = 1.0;
@@ -2252,7 +2521,7 @@ struct HelloO3dRenderer::Impl {
     // Replaced LOD index buffers stay alive a few frames (GPU may still be reading them).
     std::vector<std::pair<std::uint64_t, Microsoft::WRL::ComPtr<ID3D12Resource>>> lod_graveyard;
     // Path rails drawn merged (set_chunk_merge_vertices): their CPU vertices, stamped so a group knows when a
-    // member's mesh changed; and the merged groups (one per look and 256 m cell), rebuilt when their members change.
+    // member's mesh changed; and the merged groups (one per look and 128 m cell), rebuilt when their members change.
     struct RailCpuVerts {
         std::vector<omsi::o3d::Vertex> verts;
         std::uint64_t gen = 0;
@@ -2296,8 +2565,21 @@ struct HelloO3dRenderer::Impl {
         return static_cast<float>(q) * 1048576.f;
     }
     float rain_wetness = 0.f; // 0..1: wet-road sheen on the wet_ok batches (EnvCB gSunPad); 0 = off
-    int ssr_prev = -1;      // scene image of the last frame drawn into scene_color (-1 = none usable)
-    int ssr_bound = -1;     // this frame: the image the wet-road mirror reads (PIXEL_SHADER_RESOURCE till the end)
+    // What the wet road and the water mirror: the last drawn scene at half size, its depth and its own matrix. One
+    // copy for every frame (rests in PIXEL_SHADER_RESOURCE), see wet_mirror.cpp.
+    struct RoadMirror {
+        static constexpr UINT kMaxMips = 6;
+        ComPtr<ID3D12Resource> color, depth;
+        ComPtr<ID3D12DescriptorHeap> rtv_heap;
+        ComPtr<ID3D12RootSignature> root;
+        ComPtr<ID3D12PipelineState> grab_pso, down_pso;
+        XMFLOAT4X4 vp_t{};          // the (transposed) view-projection it was drawn with
+        UINT w = 0, h = 0, mips = 0;
+        UINT rtv_stride = 0;
+        UINT pso_samples = 0;       // MSAA the grab pipeline was made for
+        bool valid = false;         // there is a picture from the last full frame
+        bool failed = false;
+    } road_mirror;
     static constexpr std::uint32_t kFramesInFlight = HelloO3dRenderer::kFrameCount;
     std::uint8_t* shadow_cb_base_cpu = nullptr;
     D3D12_GPU_VIRTUAL_ADDRESS shadow_cb_base_gpu = 0;
@@ -2348,6 +2630,7 @@ struct HelloO3dRenderer::Impl {
     std::map<std::string, std::uint32_t> texture_slot_cache;
     // set_chunk_freetex_variant: "<base slot>|<texture>" -> its descriptor table
     std::unordered_map<std::string, D3D12_GPU_DESCRIPTOR_HANDLE> freetex_variants;
+    SurfaceMaps surf; // normal / height / roughness maps of the textures (surface_maps.cpp)
     std::uint8_t editor_helper_mask = 0xFF; // helper kinds shown (Vista > objetos onlyeditor / Show carpark)
     // a variant texture: the slot it went up to (~0u: none to read), and the ones a worker still decodes
     std::unordered_map<std::string, std::uint32_t> variant_tex_slot;
@@ -2480,6 +2763,12 @@ inline void scene_dirty_if(HelloO3dRenderer::Impl& d, std::uint64_t& last, std::
 }
 
 bool ensure_csm_resources(HelloO3dRenderer::Impl& d);
+void create_road_mirror(HelloO3dRenderer::Impl& d); // (GPU idle) with the scene's render targets
+void write_road_mirror_cb(HelloO3dRenderer::Impl& d); // each full frame, into its ShadowCB copy
+void surface_maps_reset(HelloO3dRenderer::Impl& d);   // the SRV slots start again (every texture is dropped)
+void surface_maps_reload(HelloO3dRenderer::Impl& d);  // the texture quality changed: all maps read again
+void draw_road_mirror_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, bool scene_rt,
+                           float vp_w, float vp_h);
 void update_csm_matrices(HelloO3dRenderer::Impl& d, int only_cascade = -1);
 // only_cascade >= 0: that cascade alone this frame (the others keep their slice and matrix); -1 all stale ones
 void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame_index,

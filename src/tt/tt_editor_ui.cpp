@@ -212,14 +212,20 @@ void TtEditorUi::draw_tracks_tab(TimeTableMan& man, const Host& host, int& mode)
     }
     ImGui::BeginChild("##tt_track_entries", ImVec2(0.f, 100.f), true);
     {
-        const auto rows = man.track_entry_list_strings();
-        for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
-            if (ImGui::Selectable(rows[static_cast<std::size_t>(i)].c_str(), man.selected_track_entry + 1 == i)) {
-                man.on_track_entry_list_click(i);
-                if (host.camera_jump) host.camera_jump();
+        // (only the rows in view are written and drawn: the track of a long line has 1700 of them)
+        const int rows_n = man.track_entry_list_count();
+        ImGuiListClipper clip;
+        clip.Begin(rows_n);
+        while (clip.Step()) {
+            for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+                const std::string row = man.track_entry_list_row(i);
+                if (ImGui::Selectable(row.c_str(), man.selected_track_entry + 1 == i)) {
+                    man.on_track_entry_list_click(i);
+                    if (host.camera_jump) host.camera_jump();
+                }
             }
         }
-        if (rows.size() <= 1) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("(empty — Add Trackentry + click path)"));
+        if (rows_n <= 1) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("(empty — Add Trackentry + click path)"));
     }
     ImGui::EndChild();
     if (ImGui::Button(omsi::ui::i18n::tr_lit("Delete act. Track Entry"))) {

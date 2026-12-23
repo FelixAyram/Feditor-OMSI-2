@@ -55,6 +55,7 @@ void HelloO3dRenderer::clear_meshes() {
     impl_->texture_slot_cache.clear();
     impl_->srv_next = 1;
     impl_->srv_exhausted_logged = false;
+    surface_maps_reset(*impl_);
 }
 
 void HelloO3dRenderer::set_chunk_world_matrix(std::size_t chunk_index, const float world_transposed[16]) {
@@ -1102,6 +1103,9 @@ void HelloO3dRenderer::release_file_texture(const std::filesystem::path& path) {
     }
 }
 
+void proc_upload_into_chunk(HelloO3dRenderer::Impl& d, GpuMeshChunk& chunk, const omsi::o3d::Vertex* vertices,
+                            std::uint32_t vertex_count, const std::uint32_t* indices, std::uint32_t index_count); // mesh.cpp
+
 bool HelloO3dRenderer::replace_textured_mesh(std::size_t chunk_index, const omsi::o3d::Vertex* vertices,
                                             std::uint32_t vertex_count, const std::uint32_t* indices,
                                             std::uint32_t index_count, const std::filesystem::path& texture_path,
@@ -1179,6 +1183,13 @@ bool HelloO3dRenderer::replace_textured_mesh(std::size_t chunk_index, const omsi
     chunk.vertex_buffer.Reset();
     chunk.index_buffer.Reset();
     chunk.vb_alloc.reset();
+    // (path rails, thousands of them when tiles come and go: as the new ones go up. Two buffers of their own made in
+    //  the driver took 2 ms a rail, 15 times what the first upload does, and the camera moved in jerks meanwhile)
+    const bool rail_in_batch = chunk.path_rail && begin_proc_upload();
+    if (rail_in_batch) {
+        proc_upload_into_chunk(d, chunk, vertices, vertex_count, indices, index_count);
+        if (d.proc_pending >= 192u) flush_proc_uploads();
+    } else {
     // (pooled: a terrain tile re-uploaded on every stream step created and destroyed two buffers in the driver)
     chunk.vertex_buffer = pool_acquire_buffer(d.device.Get(), D3D12_HEAP_TYPE_UPLOAD, vertex_buffer_size,
                                               D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr);
@@ -1201,6 +1212,7 @@ bool HelloO3dRenderer::replace_textured_mesh(std::size_t chunk_index, const omsi
     chunk.index_buffer_view.SizeInBytes = index_buffer_size;
     chunk.index_buffer_view.Format = DXGI_FORMAT_R32_UINT;
     chunk.gl_mesh = omsi::gfx::gl::mirror::make_mesh(vertices, vertex_buffer_size, indices, index_buffer_size);
+    }
 
     MaterialDrawBatch batch{};
     batch.index_start = 0;
@@ -1529,6 +1541,7 @@ bool HelloO3dRenderer::reload_file_textures() {
     wait_gpu_idle_for_upload("reload_file_textures_after");
     omsi::log::info("reload_file_textures ok=" + std::to_string(ok) + "/" + std::to_string(jobs.size()) +
                     " max_edge=" + std::to_string(texture_max_edge()));
+    surface_maps_reload(d);
     return ok > 0;
 }
 

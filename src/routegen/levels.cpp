@@ -4,12 +4,19 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <map>
 #include <queue>
+#include <set>
+#include <tuple>
+#include <utility>
 
 namespace omsi::routegen {
 namespace {
 
 constexpr double kClear = 6.0;  // from the lower road's surface to the upper one's: 5 m free and the deck
+constexpr double kLeast = 4.7;  // and never less than that, however steep it gets: 3.8 m free
+constexpr double kSpare = 0.15; // (what a laid spline may stray from the heights worked out here)
 constexpr double kStep = 10.0;  // a height every so many metres
 
 double line_len(const std::vector<V2d>& p) {
@@ -31,10 +38,7 @@ struct Seg {
     V2d a, b;
     double s;
 };
-struct Over { // the edge `up` passes over `low` (-1: a railway)
-    int up, low;
-    double su, sl;
-};
+using Over = Pass;
 
 } // namespace
 
@@ -52,6 +56,11 @@ double Edge::lift_at(double s) const {
 
 void solve_levels(Network& n, const std::function<double(V2d)>& ground, const std::vector<std::vector<V2d>>& rails) {
     const int E = static_cast<int>(n.edges.size()), C = static_cast<int>(n.clusters.size());
+    n.passes.clear();
+    std::vector<double> span_of; // every street's length
+    for (auto& e : n.edges) e.over.clear(), e.under.clear(), span_of.push_back(line_len(e.pts));
+    const auto edge = [&](int i) -> Edge& { return n.edges[static_cast<std::size_t>(i)]; };
+    const auto long_of = [&](int i) { return span_of[static_cast<std::size_t>(i)]; };
     // ---- who passes over whom ----
     std::map<std::pair<int, int>, std::vector<Seg>> grid;
     const double cs = 60;
@@ -74,25 +83,125 @@ void solve_levels(Network& n, const std::function<double(V2d)>& ground, const st
     }
     if (!any) return;
     for (std::size_t i = 0; i < rails.size(); ++i) lay(-1 - static_cast<int>(i), rails[i]);
+    // the way by street from a place on one to a place on another, as far as it matters: where two part from a crossing
+    // or run into it, they are at one height there, whatever their layers say
+    constexpr double kMeet = 40.0, kPart = 120.0;
+    std::map<int, std::map<int, double>> reach; // crossing -> the ones within kPart of it
+    const auto around = [&](int c) -> const std::map<int, double>& {
+        const auto [it, fresh] = reach.try_emplace(c);
+        auto& r = it->second;
+        if (!fresh) return r;
+        std::priority_queue<std::pair<double, int>, std::vector<std::pair<double, int>>, std::greater<>> q;
+        r[c] = 0;
+        q.push({0.0, c});
+        while (!q.empty()) {
+            const std::pair<double, int> t = q.top();
+            q.pop();
+            if (t.first > r[t.second]) continue;
+            for (const int ei : n.clusters[static_cast<std::size_t>(t.second)].edges) {
+                const int o = edge(ei).a == t.second ? edge(ei).b : edge(ei).a;
+                const double d = t.first + long_of(ei);
+                if (o < 0 || d > kPart) continue;
+                if (const auto was = r.find(o); was != r.end() && was->second <= d) continue;
+                r[o] = d;
+                q.push({d, o});
+            }
+        }
+        return r;
+    };
+    const auto way = [&](int e, double s, int f, double t) {
+        double best = 1e9;
+        for (const auto& [c, d] : {std::pair{edge(e).a, s}, std::pair{edge(e).b, long_of(e) - s}}) {
+            if (c < 0 || d > kPart) continue;
+            const auto& r = around(c);
+            for (const auto& [k, g] : {std::pair{edge(f).a, t}, std::pair{edge(f).b, long_of(f) - t}})
+                if (const auto it = r.find(k); it != r.end()) best = (std::min)(best, d + it->second + g);
+        }
+        return best;
+    };
+    // on one level by the map: a bridge over what is none, a tunnel under it; else the bigger road, or the longer one,
+    // keeps its level and the other goes over
+    const auto above = [&](int a, int b) {
+        const auto &ea = edge(a), &eb = edge(b);
+        const int ka = ea.layer * 4 + (ea.bridge ? 1 : 0) - (ea.tunnel ? 1 : 0), kb = eb.layer * 4 + (eb.bridge ? 1 : 0) - (eb.tunnel ? 1 : 0);
+        if (ka != kb) return ka > kb;
+        return std::make_tuple(ea.cls.rank, long_of(a), a) < std::make_tuple(eb.cls.rank, long_of(b), b);
+    };
     std::vector<Over> overs;
     std::set<std::tuple<int, int, int>> seen;
+    const auto note = [&](Over o) {
+        if (seen.insert({o.up, o.low, static_cast<int>(o.su / 5)}).second) overs.push_back(o);
+    };
     for (const auto& [c, v] : grid)
         for (std::size_t i = 0; i < v.size(); ++i)
             for (std::size_t j = i + 1; j < v.size(); ++j) {
                 const Seg &a = v[i], &b = v[j];
                 if (a.e == b.e || (a.e < 0 && b.e < 0)) continue;
-                const int la = a.e < 0 ? 0 : n.edges[static_cast<std::size_t>(a.e)].layer, lb = b.e < 0 ? 0 : n.edges[static_cast<std::size_t>(b.e)].layer;
-                if (la == lb) continue;
+                const int la = a.e < 0 ? 0 : edge(a.e).layer, lb = b.e < 0 ? 0 : edge(b.e).layer;
+                // (both on layer 0: neither is a bridge or a tunnel, those have a layer: a crossing drawn without its node)
+                if (la == lb && (la == 0 || a.e < 0 || b.e < 0)) continue;
                 const V2d da = a.b - a.a, db = b.b - b.a, w = b.a - a.a;
                 const double den = cross(da, db);
                 if (std::fabs(den) < 1e-9) continue;
                 const double t = cross(w, db) / den, u = cross(w, da) / den;
                 if (t < 0 || t > 1 || u < 0 || u > 1) continue;
                 Over o{a.e, b.e, a.s + t * len(da), b.s + u * len(db)};
-                if (la < lb) std::swap(o.up, o.low), std::swap(o.su, o.sl);
+                const bool rail = a.e < 0 || b.e < 0;
+                if (rail ? la < lb : !above(a.e, b.e)) std::swap(o.up, o.low), std::swap(o.su, o.sl);
                 if (o.up < 0) continue; // (a railway bridge: the street stays where it is)
-                if (seen.insert({o.up, o.low, static_cast<int>(o.su / 5)}).second) overs.push_back(o);
+                if (!rail && way(o.up, o.su, o.low, o.sl) < kMeet) continue;
+                o.wu = rail ? 5.0 : edge(o.low).cls.half() + 2.0;
+                o.wl = rail ? 0.0 : edge(o.up).cls.half() + 2.0;
+                note(o);
             }
+    // one along the other, or over its side only: their carriageways lie on each other and the middle lines never cross
+    for (int i = 0; i < E; ++i) {
+        const auto& e = edge(i);
+        if (e.inner || e.layer == 0) continue;
+        const double L = long_of(i), he = e.cls.road_half(), R = he + 15.0;
+        const int k = (std::max)(1, static_cast<int>(std::ceil(L / 5.0)));
+        for (int q = 0; q <= k; ++q) {
+            const double s = L * q / k;
+            const V2d p = point_at(e.pts, s), d = norm(point_at(e.pts, (std::min)(L, s + 1)) - point_at(e.pts, (std::max)(0.0, s - 1)));
+            struct Hit {
+                double g = 1e9, s = 0;
+                V2d d;
+            };
+            std::map<int, Hit> hit;
+            for (int x = static_cast<int>(std::floor((p.x - R) / cs)); x <= static_cast<int>(std::floor((p.x + R) / cs)); ++x)
+                for (int y = static_cast<int>(std::floor((p.y - R) / cs)); y <= static_cast<int>(std::floor((p.y + R) / cs)); ++y) {
+                    const auto cell = grid.find({x, y});
+                    if (cell == grid.end()) continue;
+                    for (const auto& g : cell->second) {
+                        if (g.e < 0 || g.e == i) continue;
+                        const auto& f = edge(g.e);
+                        if (f.layer == e.layer && f.bridge == e.bridge && f.tunnel == e.tunnel) continue;
+                        if (f.layer != 0 && g.e < i) continue; // (seen from the other one)
+                        double t = 0;
+                        const double z = seg_dist(p, g.a, g.b, &t);
+                        auto& h = hit[g.e];
+                        if (z < h.g) h.g = z, h.s = g.s + t * len(g.b - g.a), h.d = norm(g.b - g.a);
+                    }
+                }
+            for (const auto& [f, h] : hit) {
+                const double hf = edge(f).cls.road_half();
+                double most = he + hf - 1.0;
+                // an avenue's two halves are drawn close, their widths are guesses: one has to lie on the other's middle
+                if (e.oneway && edge(f).oneway && std::fabs(dot(d, h.d)) > 0.8) most = (std::max)(he, hf);
+                if (h.s < 0.01 || h.s > long_of(f) - 0.01) most = (std::min)(most, he); // (past its end)
+                if (h.g >= most || way(i, s, f, h.s) < kPart) continue;
+                Over o{i, f, s, h.s};
+                if (!above(i, f)) std::swap(o.up, o.low), std::swap(o.su, o.sl);
+                o.wu = o.wl = 5.0; // (the next one is that far on)
+                note(o);
+            }
+        }
+    }
+    std::sort(overs.begin(), overs.end(), [](const Over& a, const Over& b) { return std::tie(a.up, a.low, a.su, a.sl) < std::tie(b.up, b.low, b.su, b.sl); });
+    for (std::size_t i = 1; i < overs.size(); ++i) {
+        const auto& p = overs[i - 1];
+        overs[i].place = p.place + (p.up != overs[i].up || p.low != overs[i].low || overs[i].su - p.su > 40);
+    }
 
     // ---- the ground a bridge starts from: straight between its two ends, whatever is under it ----
     std::vector<double> zb(static_cast<std::size_t>(C));
@@ -111,7 +220,7 @@ void solve_levels(Network& n, const std::function<double(V2d)>& ground, const st
             for (const int ei : n.clusters[static_cast<std::size_t>(c)].edges) {
                 const auto& e = n.edges[static_cast<std::size_t>(ei)];
                 const int o = e.a == c ? e.b : e.a;
-                const double k = 1.0 / (std::max)(1.0, e.length);
+                const double k = 1.0 / (std::max)(1.0, long_of(ei));
                 s += k * zb[static_cast<std::size_t>(o)];
                 w += k;
             }
@@ -155,7 +264,7 @@ void solve_levels(Network& n, const std::function<double(V2d)>& ground, const st
             adj[static_cast<std::size_t>(b)].push_back({a, f});
         }
     }
-    auto spread = [&](std::vector<double>& v) { // every point at least its neighbour's height less the slope between
+    auto spread = [&](std::vector<double>& v, double steep) { // every point at least its neighbour's height less the slope between
         std::priority_queue<std::pair<double, int>> q;
         for (int i = 0; i < N; ++i)
             if (v[static_cast<std::size_t>(i)] > 0) q.push({v[static_cast<std::size_t>(i)], i});
@@ -164,7 +273,19 @@ void solve_levels(Network& n, const std::function<double(V2d)>& ground, const st
             q.pop();
             if (z < v[static_cast<std::size_t>(i)]) continue;
             for (const auto& l : adj[static_cast<std::size_t>(i)])
-                if (const double w = z - l.fall; w > v[static_cast<std::size_t>(l.to)] + 1e-6) v[static_cast<std::size_t>(l.to)] = w, q.push({w, l.to});
+                if (const double w = z - l.fall * steep; w > v[static_cast<std::size_t>(l.to)] + 1e-6) v[static_cast<std::size_t>(l.to)] = w, q.push({w, l.to});
+        }
+    };
+    auto limit = [&](std::vector<double>& v, double steep) { // and at most that and the slope between (1e9: free)
+        std::priority_queue<std::pair<double, int>, std::vector<std::pair<double, int>>, std::greater<>> q;
+        for (int i = 0; i < N; ++i)
+            if (v[static_cast<std::size_t>(i)] < 1e8) q.push({v[static_cast<std::size_t>(i)], i});
+        while (!q.empty()) {
+            const auto [z, i] = q.top();
+            q.pop();
+            if (z > v[static_cast<std::size_t>(i)]) continue;
+            for (const auto& l : adj[static_cast<std::size_t>(i)])
+                if (const double w = z + l.fall * steep; w < v[static_cast<std::size_t>(l.to)] - 1e-6) v[static_cast<std::size_t>(l.to)] = w, q.push({w, l.to});
         }
     };
     auto index_at = [&](int e, double s) {
@@ -179,20 +300,29 @@ void solve_levels(Network& n, const std::function<double(V2d)>& ground, const st
             for (int k = 0; k <= cnt[static_cast<std::size_t>(i)]; ++k) e.lift.push_back(v[static_cast<std::size_t>(id_of(i, k))]);
         }
     };
-    // underpasses: sunk under a street that stays on the ground
-    std::vector<double> down(static_cast<std::size_t>(N), 0.0), keep(static_cast<std::size_t>(N), 0.0);
-    for (const auto& o : overs) {
-        if (o.low < 0) continue;
-        auto &u = n.edges[static_cast<std::size_t>(o.up)], &l = n.edges[static_cast<std::size_t>(o.low)];
-        if (l.layer >= 0 || u.layer > 0) continue;
-        const int k = index_at(o.low, o.sl);
-        for (int j = k - 1; j <= k + 1; ++j)
-            if (j > 0 && j < cnt[static_cast<std::size_t>(o.low)]) down[static_cast<std::size_t>(id_of(o.low, j))] = kClear;
-        if (cnt[static_cast<std::size_t>(o.low)] < 2) continue;
-        u.over.push_back({o.su, l.cls.half() + 9.0});
-        l.under.push_back({o.sl, u.cls.half() + 2.0});
+    // underpasses: sunk under a street that stays on the ground, and deeper under one that is sunk itself
+    std::vector<double> down(static_cast<std::size_t>(N), 0.0);
+    for (int round = 0; round < 3; ++round) {
+        for (const auto& o : overs) {
+            if (o.low < 0) continue;
+            const auto &u = edge(o.up), &l = edge(o.low);
+            if (l.layer >= 0 || u.layer > 0) continue;
+            const double z = kClear + (u.layer < 0 ? down[static_cast<std::size_t>(id_of(o.up, index_at(o.up, o.su)))] : 0.0);
+            const int k = index_at(o.low, o.sl);
+            for (int j = k - 1; j <= k + 1; ++j)
+                if (j > 0 && j < cnt[static_cast<std::size_t>(o.low)]) {
+                    double& q = down[static_cast<std::size_t>(id_of(o.low, j))];
+                    q = (std::max)(q, z);
+                }
+        }
+        spread(down, 1.0);
+        // (and the street on the ground does not go down with the ramps beside it)
+        std::vector<double> cap(static_cast<std::size_t>(N), 1e9);
+        for (const auto& o : overs)
+            if (o.low >= 0 && edge(o.low).layer < 0 && edge(o.up).layer == 0) cap[static_cast<std::size_t>(id_of(o.up, index_at(o.up, o.su)))] = 0;
+        limit(cap, 1.9);
+        for (std::size_t i = 0; i < down.size(); ++i) down[i] = (std::min)(down[i], cap[i]);
     }
-    spread(down);
     // bridges, from the lowest layer up (three rounds: one over another over another)
     std::vector<double> up(static_cast<std::size_t>(N), 0.0), v(static_cast<std::size_t>(N), 0.0);
     // viaducts: bridges that follow each other share one height between their first and last crossing
@@ -256,31 +386,85 @@ void solve_levels(Network& n, const std::function<double(V2d)>& ground, const st
                         set(k, m[i].second + (m[i + 1].second - m[i].second) * (k - m[i].first) / (m[i + 1].first - m[i].first));
             }
         }
-        spread(up);
+        spread(up, 1.0);
         // what is passed over stays down, and what leads to it comes down in time (steeper than a ramp is built: only
         // where there is no other way)
         std::vector<double> cap(static_cast<std::size_t>(N), 1e9);
-        std::priority_queue<std::pair<double, int>, std::vector<std::pair<double, int>>, std::greater<>> q;
-        for (const auto& o : overs) {
-            if (o.low < 0 || n.edges[static_cast<std::size_t>(o.low)].layer > 0) continue;
-            const int id = id_of(o.low, index_at(o.low, o.sl));
-            cap[static_cast<std::size_t>(id)] = 0;
-            q.push({0, id});
-        }
-        while (!q.empty()) {
-            const auto [z, i] = q.top();
-            q.pop();
-            if (z > cap[static_cast<std::size_t>(i)]) continue;
-            for (const auto& l : adj[static_cast<std::size_t>(i)])
-                if (const double w = z + l.fall * 1.9; w < cap[static_cast<std::size_t>(l.to)] - 1e-6) cap[static_cast<std::size_t>(l.to)] = w, q.push({w, l.to});
-        }
-        for (int i = 0; i < N; ++i) {
-            const auto k = static_cast<std::size_t>(i);
-            v[k] = (std::min)(up[k], cap[k]) - (up[k] > 0.05 ? 0.0 : down[k]);
+        for (const auto& o : overs)
+            if (o.low >= 0 && edge(o.low).layer <= 0) cap[static_cast<std::size_t>(id_of(o.low, index_at(o.low, o.sl)))] = 0;
+        limit(cap, 1.9);
+        for (std::size_t k = 0; k < v.size(); ++k) {
+            const double z = (std::min)(up[k], cap[k]);
+            v[k] = z - (std::max)(0.0, down[k] - z); // (from a ramp into an underpass without a step)
         }
         fill(v);
     }
+    // ---- where a ramp was too short for all that: steeper, but the free height is there ----
+    // Every turn moves the upper streets up or the lower ones down, never both, and holds the other street of every
+    // overlap: no turn takes height from any of them.
+    {
+        std::vector<double> give(static_cast<std::size_t>(N)), hold(static_cast<std::size_t>(N));
+        const auto each = [&](int e, double at, double half, const auto& f) { // the points of a street round a place
+            const double L = (std::max)(long_of(e), 1e-6), m = cnt[static_cast<std::size_t>(e)];
+            const int k0 = static_cast<int>(std::floor((at - half) / L * m)), k1 = static_cast<int>(std::ceil((at + half) / L * m));
+            for (int k = (std::max)(k0, 0); k <= (std::min)(k1, static_cast<int>(m)); ++k) f(static_cast<std::size_t>(id_of(e, k)));
+        };
+        const auto lack_of = [&](const Over& o) { // both over the width of the other
+            const auto& u = edge(o.up);
+            double top = -1e9, bottom = 1e9;
+            for (int k = -4; k <= 4; ++k) {
+                const double a = (std::clamp)(o.su + k * 0.25 * o.wu, 0.0, long_of(o.up));
+                bottom = (std::min)(bottom, u.base_at(a, ground) + u.lift_at(a));
+                if (o.low < 0) continue;
+                const auto& l = edge(o.low);
+                const double b = (std::clamp)(o.sl + k * 0.25 * o.wl, 0.0, long_of(o.low));
+                top = (std::max)(top, l.base_at(b, ground) + l.lift_at(b));
+            }
+            if (o.low < 0) top = ground(point_at(u.pts, o.su)) + 0.5;
+            return kLeast + kSpare - (bottom - top);
+        };
+        int idle = 0;
+        for (int turn = 0; turn < 12 && idle < 2; ++turn) {
+            const bool raise = turn % 2 == 0;
+            std::fill(give.begin(), give.end(), 0.0);
+            std::fill(hold.begin(), hold.end(), 1e9);
+            bool short_of = false;
+            for (const auto& o : overs) {
+                if (!raise) each(o.up, o.su, o.wu, [&](std::size_t i) { hold[i] = 0; });
+                else if (o.low >= 0) each(o.low, o.sl, o.wl, [&](std::size_t i) { hold[i] = 0; });
+                const double lack = lack_of(o);
+                if (lack <= 0.02) continue;
+                short_of = true;
+                // first each the way it is built: a bridge goes up, an underpass goes down
+                if (turn < 2 && (edge(o.up).layer > 0) != raise) continue;
+                if (raise) each(o.up, o.su, o.wu, [&](std::size_t i) { give[i] = (std::max)(give[i], lack); });
+                else if (o.low >= 0) each(o.low, o.sl, o.wl, [&](std::size_t i) { give[i] = (std::max)(give[i], lack); });
+            }
+            if (!short_of) break;
+            // spread out with the slope it may have, and nothing where the other one passes
+            spread(give, 1.2);
+            limit(hold, 1.6);
+            double moved = 0;
+            for (std::size_t i = 0; i < v.size(); ++i) {
+                const double z = (std::min)(give[i], hold[i]);
+                moved = (std::max)(moved, z);
+                v[i] += raise ? z : -z;
+            }
+            if (turn >= 2) idle = moved > 0.01 ? 0 : idle + 1;
+            fill(v);
+        }
+    }
+    // decks and cuttings, from the heights as they came out: whatever is over a street is a deck, never a walled ramp;
+    // what was sunk for it has its walls end below that
+    for (const auto& o : overs) {
+        auto& u = edge(o.up);
+        const bool sunk = o.low >= 0 && edge(o.low).lift_at(o.sl) < -0.5;
+        if (!sunk && u.lift_at(o.su) <= 0.5) continue;
+        u.over.push_back({o.su, o.wu + (sunk ? 7.0 : 0.0)});
+        if (sunk) edge(o.low).under.push_back({o.sl, o.wl});
+    }
     for (int c = 0; c < C; ++c) n.clusters[static_cast<std::size_t>(c)].lift = v[static_cast<std::size_t>(c)];
+    n.passes = std::move(overs);
 }
 
 } // namespace omsi::routegen

@@ -236,6 +236,7 @@
         draw_map_pack_dialog();
         draw_coop_ui();
         folder_picker.draw();
+        junx_draw_ui();
     };
     if (imgui_overlay.active()) {
         // Panel thumbnails -> ImGui SRV slots (LRU, never evicts one drawn in the last 3 frames: GPU may

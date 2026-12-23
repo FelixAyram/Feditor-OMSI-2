@@ -45,9 +45,13 @@ struct SliLane {
 // What Piece::kind adds to the .sli's name.
 [[nodiscard]] std::string kind_suffix(int kind);
 // <dir>\<stem><suffix>.sli of every kind, and their texture (texture\<stem>.bmp). False when one could not be written.
-bool write_road(const std::filesystem::path& dir, const RoadClass& c, const std::set<int>& kinds, const Palette& pal, bool left_hand);
+bool write_road(const std::filesystem::path& dir, const RoadClass& c, const std::set<int>& kinds, const Palette& pal, bool left_hand,
+                bool paint = true); // paint: its asphalt's texture too (one for all that differ only in their sidewalks)
 // <dir>\pilar.sco: a round column, its top at the object's height
 bool write_pillar_sco(const std::filesystem::path& dir);
+// <dir>\parada_metrobus_<dm>.sco: a Metrobus / BRT station, dm wide: its platform along y, the kerb the buses halt at on the left
+bool write_station_sco(const std::filesystem::path& dir, int dm);
+constexpr double kStationLen = 24, kStationTop = 0.30;
 // The textures every street shares: f4_asfalto.bmp, f4_vereda.bmp, f4_cordon.bmp, f4_hormigon.bmp
 bool write_road_base(const std::filesystem::path& dir, const Palette& pal);
 
@@ -58,8 +62,9 @@ bool write_house_textures(const std::filesystem::path& texture_dir);
 
 struct House {
     std::vector<V2d> poly; // any turn; closed by itself
-    double base = 0;       // ground height under it (relative to the cell's)
+    double base = 0;       // its ground floor's height (relative to the cell's)
     double height = 3;     // up to the eaves
+    double deep = 1.5;     // how far its plinth goes on below that
     int floors = 1;
     int facade = 0;
     int roof = 0;
@@ -71,6 +76,6 @@ struct House {
 void add_house(o3d::WritableMesh& m, const House& h);
 void house_materials(o3d::WritableMesh& m);
 // <dir>\<stem>.sco with its model
-bool write_house_sco(const std::filesystem::path& dir, const std::string& stem, o3d::WritableMesh mesh);
+bool write_house_sco(const std::filesystem::path& dir, const std::string& stem, o3d::WritableMesh mesh, bool abs_height = false);
 
 } // namespace omsi::routegen

@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+#include <functional>
 
 #include "omsi/map_types.hpp"
 #include "omsi/o3d_writer.hpp"
@@ -65,6 +66,13 @@ struct JunctionLinkPick {
     std::int32_t to_spline = 0;
     std::vector<int> to_sli;     // the lanes out it joins (path indices in the other road's .sli); empty = none
 };
+// A light whose greens the user set on the timeline: each green's start and length (s in the cycle; it may run past the
+// cycle's end into its beginning). Yellow and red-yellow go round it as in the automatic plan.
+struct JunctionSignalManual {
+    std::int32_t spline_id = 0; // the road
+    int kind = 0;               // 0 road, 1 turn arrow, 2 pedestrians (JunctionSignalLight::kind)
+    std::vector<std::pair<float, float>> greens;
+};
 // Traffic lights of a crossing: stages run one after another (one road each, or two opposite roads together),
 // each: red-yellow, green, yellow, all red. A turn arrow is its own (protected) stage after its road's stage.
 struct JunctionSignalParams {
@@ -82,6 +90,22 @@ struct JunctionSignalParams {
     float ped_speed = 1.2f;     // m/s: a pedestrian green ends this long before the road gets green again
     std::vector<float> shares;  // green share of each stage (plan order), empty / wrong size: equal
     std::vector<std::int32_t> no_arrow; // roads (spline ids) whose turn arrow is off
+    std::vector<JunctionSignalManual> manual; // lights whose times are the user's (the others stay automatic)
+};
+// A stretch of street inside the crossing, as the map has it: its middle line (world x / y) and half its carriageway.
+struct JunctionWay {
+    std::vector<float> x, y;
+    float half = 3.f;
+    bool oneway = false;
+    bool loose = false;         // (room a vehicle needs, no street of its own)
+};
+// The way from one road to another through those streets (world x / y from node to node, the first and the last where
+// the two roads' own middle lines come in), each stretch's half width and whether both ways share it.
+struct JunctionRoute {
+    std::int32_t from_spline = 0, to_spline = 0;
+    std::vector<float> x, y;
+    std::vector<float> half;    // of the stretch from point i to i + 1
+    std::vector<char> oneway;
 };
 struct JunctionParams {
     int kind = 0;               // 0 crossing, 1 roundabout
@@ -103,6 +127,8 @@ struct JunctionParams {
     JunctionSignalParams signals;
     std::vector<float> corner_radii; // crossing: per corner (between road i and i+1 of the result), 0 = corner_radius
     float ring_dx = 0.f, ring_dy = 0.f; // roundabout: its centre moved this far from where the roads meet (m)
+    bool ring_at = false;       // roundabout: its centre is known (a real one): ring_x, ring_y
+    float ring_x = 0.f, ring_y = 0.f;
     // the editor's own per traffic light pole (index into signals.poles): moved by hand, its kind of pole
     struct PoleOpt {
         bool moved = false;
@@ -148,6 +174,14 @@ struct JunctionParams {
     // its lanes go straight on from one to the other even where it bends
     std::vector<std::int32_t> main_roads;
     bool quiet = false;         // nothing in the log (a trial among many)
+    // crossing: the streets' real ground inside it (a map made from real streets): the asphalt is where they run and
+    // where the links need it, what lies between them a median or an island - instead of one plate from corner to corner.
+    // ways_first: from the start; else only when a link of the plain crossing would leave the asphalt.
+    std::vector<JunctionWay> ways;
+    std::vector<JunctionRoute> routes;
+    bool ways_first = false;
+    bool links_only = false;    // stop once the links are known (roads, links, off_road_paths; no mesh): a trial
+    std::function<bool(float, float)> green_at; // is the ground there (world) grass? (an island's top)
 };
 
 struct JunctionPath {
@@ -202,6 +236,7 @@ struct JunctionSignalLight {
     std::vector<std::pair<int, float>> phases; // OMSI phase (0 red, 3 red-yellow, 6 green, 9 yellow), seconds
     float green = 0.f;
     float width = 0.f;       // pedestrians: the road they cross (m)
+    bool manual = false;     // its times are the user's
 };
 // An object the editor puts on the map with the junction (as its child): a tree or a street lamp.
 struct JunctionProp {
@@ -230,6 +265,12 @@ struct JunctionSignalPlan {
     std::vector<JunctionPole> poles;
     float cycle = 0.f;
     bool cycle_grew = false; // the minimum greens did not fit in cycle_max
+    // two lights green at once whose movements cross, and for how long (the user's own times)
+    struct Clash {
+        int a = 0, b = 0;
+        float seconds = 0.f;
+    };
+    std::vector<Clash> clashes;
 };
 struct JunctionCornerInfo {
     float x = 0.f, y = 0.f;   // world: the kerb's middle (a handle to drag)
@@ -288,6 +329,17 @@ struct JunctionResult {
     int painted_islands = 0, raised_crossings = 0, bike_links = 0, arrows = 0, lane_lines = 0, give_ways = 0;
     bool yellow_box = false;
     int off_road_paths = 0; // car paths whose centre line leaves the road plate (onto a sidewalk)
+    std::vector<JunctionWay> off_lines; // those paths' lines
+    // those links: from which lane to which road, and the metres they lack to keep clear of the kerb
+    struct TightLink {
+        int from_arm = -1, from_sli = -1, to_arm = -1, to_sli = -1;
+        float lack = 0.f;
+    };
+    std::vector<TightLink> tight;
+    int two_curve_links = 0; // links laid as a curve at each end joined by a straight (one curve ran over a kerb)
+    std::vector<char> move_cross; // (arm * 3 + move) x the same: do those movements meet? (made with the signals)
+    bool from_ways = false; // its asphalt follows JunctionParams::ways
+    std::string ways_note;  // why it does not, or how it went (tests)
     bool right_hand = true;
     float ring_radius_used = 0.f, corner_radius_used = 0.f;
     float island_radius_used = 0.f;
@@ -300,6 +352,12 @@ struct JunctionResult {
 // The stages / lights of a result's crossing as the params ask (build_junction calls it; the panel again when
 // a slider moves, then write_junction_sco writes the new group). Sets the paths' tl.
 void plan_junction_signals(JunctionResult& r, const JunctionSignalParams& sp);
+// A light's greens (start, length) as its phases have them; and the phases for greens, a cycle and the changes' times.
+[[nodiscard]] std::vector<std::pair<float, float>> junction_greens(const JunctionSignalLight& l, float cycle);
+[[nodiscard]] std::vector<std::pair<int, float>> junction_phases(const std::vector<std::pair<float, float>>& greens, float cycle,
+                                                                 float red_yellow, float yellow);
+// Fills r.signals.clashes (and r.move_cross the first time).
+void junction_find_clashes(JunctionResult& r);
 
 [[nodiscard]] JunctionResult build_junction(const std::vector<map::SplineInst>& splines,
                                             const std::filesystem::path& omsi_root, const JunctionParams& prm);

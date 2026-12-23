@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 
@@ -262,8 +263,17 @@ void PbrJob::start(std::vector<Item> items, std::array<bool, kMapCount> maps, co
         tmp_ = temp_dir / ("m" + std::to_string(GetTickCount64())); // (a new folder: the previews are cached by path)
     }
     std::error_code ec;
+    // (what earlier runs left: closed without an answer, or a picture that could not be deleted. An hour old at least,
+    //  another editor may be showing its own)
+    for (fs::directory_iterator it(temp_dir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e2;
+        const auto t = fs::last_write_time(it->path(), e2);
+        if (!e2 && fs::file_time_type::clock::now() - t > std::chrono::hours(1)) fs::remove_all(it->path(), e2);
+    }
+    ec.clear();
     fs::create_directories(tmp_, ec);
-    total_ = static_cast<int>(items_.size());
+    total_ =
+ static_cast<int>(items_.size());
     done_ = 0;
     running_ = true;
     th_ = std::thread([this, maps] {

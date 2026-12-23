@@ -25,11 +25,23 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.23](#new-in-123) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.24](#new-in-124) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.24
+
+- **One-click crossings:** Tools → One-click crossings (off by default). Point at where streets meet, click, and the crossing is made. Move a street later and the crossing adapts by itself. Ctrl+Z undoes it. This is a first version: for a finer crossing, use the junction creator.
+- **Traffic light times:** the junction creator shows a bar for each road and pedestrian crossing. Drag the greens, look at the crossing at any second, and get a warning if two greens clash.
+- **Enlarge a generated map:** in the Map from a bus line window, pick neighbouring tiles and they are added with their streets and houses, joined to what is there. Your tiles are not touched. Only for maps generated from this version on.
+- **Objects in a row:** Tools → Objects in a row alongside places lamps, trees or cones every so many metres along the selected streets.
+- **Easier splines:** .sli thumbnails show the shape and lanes, and holding Ctrl hooks a new street to a lane.
+- **Materials show in the editor:** relief, depth, shine and metal from the maps you make with the Materials button. Turn it off in Settings → Graphics.
+- **Rain:** wet asphalt reflects the scene, and the reflection no longer flickers.
+- **Maps from a bus line:** streets follow their real curve more closely, bridges and tunnels have more headroom, houses sit at street height, and matching crossings and streets are reused instead of repeating files.
+- **Performance:** Tracks no longer slows down when you move with a route selected, and after a long jump the streets appear first (13 seconds instead of 34 in the test).
 
 ## New in 1.23
 

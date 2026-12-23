@@ -42,8 +42,10 @@ std::vector<std::vector<int>> inner_edges(const Network& n) {
     return v;
 }
 
-std::set<std::pair<int, int>> allowed_turns(const Network& n, int ci, const std::vector<int>& inner, const TurnRules& t) {
+std::set<std::pair<int, int>> allowed_turns(const Network& n, int ci, const std::vector<int>& inner, const TurnRules& t,
+                                            std::map<std::pair<int, int>, std::vector<int>>* via) {
     std::set<std::pair<int, int>> out;
+    std::map<std::pair<int, int>, double> dist;
     const auto& c = n.clusters[static_cast<std::size_t>(ci)];
     struct End { // an edge's end at the crossing
         int edge;
@@ -79,14 +81,20 @@ std::set<std::pair<int, int>> allowed_turns(const Network& n, int ci, const std:
         if (!s.in) continue;
         struct At {
             std::int64_t node, way, before;
-            std::vector<int> used;
+            std::vector<int> used, way_used;
+            double len = 0;
         };
-        std::vector<At> q{{s.node, s.way, 0, {}}};
+        std::vector<At> q{{s.node, s.way, 0, {}, {}, 0}};
         for (std::size_t k = 0; k < q.size() && k < 400; ++k) {
             const At at = q[k];
             for (const auto& o : ends) {
-                if (!o.out || o.node != at.node || (o.edge == s.edge && o.b == s.b)) continue;
-                if (!denied(at.before, at.way, at.node, o.way)) out.insert({s.edge * 2 + s.b, o.edge * 2 + o.b});
+                // (back into the same street only round a loop at its end)
+                if (!o.out || o.node != at.node || (o.edge == s.edge && o.b == s.b && (ends.size() > 1 || at.used.empty()))) continue;
+                if (denied(at.before, at.way, at.node, o.way)) continue;
+                const std::pair<int, int> k{s.edge * 2 + s.b, o.edge * 2 + o.b};
+                out.insert(k);
+                if (!via) continue;
+                if (const auto [it, fresh] = dist.try_emplace(k, at.len); fresh || at.len < it->second) it->second = at.len, (*via)[k] = at.way_used;
             }
             if (at.used.size() >= 8) continue;
             for (const int ii : inner) {
@@ -96,8 +104,9 @@ std::set<std::pair<int, int>> allowed_turns(const Network& n, int ci, const std:
                     if ((rev ? e.osm.back() : e.osm.front()) != at.node) continue;
                     const std::int64_t w0 = rev ? e.way_b : e.way_a, w1 = rev ? e.way_a : e.way_b;
                     if (denied(at.before, at.way, at.node, w0)) continue;
-                    At nx{rev ? e.osm.front() : e.osm.back(), w1, w0 == w1 ? at.way : 0, at.used};
+                    At nx{rev ? e.osm.front() : e.osm.back(), w1, w0 == w1 ? at.way : 0, at.used, at.way_used, at.len + e.length};
                     nx.used.push_back(ii);
+                    nx.way_used.push_back(ii * 2 + rev);
                     q.push_back(std::move(nx));
                 }
             }

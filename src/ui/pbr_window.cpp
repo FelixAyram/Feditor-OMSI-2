@@ -9,6 +9,7 @@
 #include <shobjidl.h>
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 
 namespace omsi::ui {
@@ -49,7 +50,27 @@ struct State {
     std::array<bool, mt::kMapCount> maps{true, true, false, false, false, false, false, true};
     int view = 0;
     bool asked = false, replace = false;
+    bool fresh = false, previewed = false; // results the 3D view has not got yet / it shows unsaved ones
+    std::vector<fs::path> raised;          // textures without relief that got some to be generated: undone if discarded
 };
+
+// What the generator starts with: the relief the slider shows; no relief at all makes no sense for a relief map.
+void take_levels(State& s, const PbrWindowIn& in) {
+    const bool relief = s.maps[mt::kNormal] || s.maps[mt::kHeight] || s.maps[mt::kDisplacement];
+    bool set = false;
+    for (auto& i : s.items) {
+        const int own = i.on && in.own_relief ? in.own_relief(i.texture) : -1;
+        if (own > 0) i.prm.relief = static_cast<float>(own);
+        else if (own == 0 && relief) {
+            if (i.prm.relief < 0.5f) i.prm.relief = mt::guess(i.texture).relief;
+            if (!in.set_relief) continue;
+            in.set_relief(i.texture, (std::clamp)(static_cast<int>(std::lround(i.prm.relief)), 1, 7));
+            s.raised.push_back(i.texture);
+            set = true;
+        }
+    }
+    if (set && in.relief_commit) in.relief_commit();
+}
 
 } // namespace
 
@@ -88,10 +109,12 @@ void draw_pbr_window(const PbrWindowIn& in) {
                     ImGui::PushID(m);
                     ImGui::Checkbox(names[m], &s.maps[static_cast<std::size_t>(m)]);
                     if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("<%s>%s.png\n%s", tr_lit("textura"), mt::map_suffix(m),
+                        ImGui::SetTooltip("<%s>%s.png\n%s%s%s", tr_lit("textura"), mt::map_suffix(m),
                                           m == mt::kHeight || m == mt::kDisplacement || m == mt::kAlbedo
                                               ? tr_lit("Para Blender y otros programas; openOMSI no lo lee.")
-                                              : tr_lit("openOMSI lo usa solo con estar al lado de la textura (gráficos Enhanced)."));
+                                              : tr_lit("openOMSI lo usa solo con estar al lado de la textura (gráficos Enhanced)."),
+                                          m != mt::kAlbedo ? "\n" : "",
+                                          m != mt::kAlbedo ? tr_lit("El editor lo muestra en el mapa.") : "");
                     if (m % 2 == 0) ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.52f);
                     ImGui::PopID();
                 }
@@ -106,6 +129,9 @@ void draw_pbr_window(const PbrWindowIn& in) {
                     ImGui::BeginDisabled(!any);
                     if (ImGui::Button(tr_lit("Generar mapas"), ImVec2(-1.f, 30.f))) {
                         s.asked = false;
+                        s.fresh = true;
+                        take_levels(s, in);
+                        if (in.show_maps) in.show_maps();
                         s.job.start(s.items, s.maps, in.temp_dir);
                     }
                     ImGui::EndDisabled();
@@ -139,6 +165,8 @@ void draw_pbr_window(const PbrWindowIn& in) {
                         ImGui::SameLine();
                         ImGui::BeginGroup();
                         ImGui::Checkbox(path_utf8(it.texture.filename()).c_str(), &it.on);
+                        if (const int ms = in.map_state ? in.map_state(it.texture) : 0; ms != 0)
+                            ImGui::TextDisabled("%s", ms == 1 ? tr_lit("Cargando en el mapa...") : tr_lit("Se ve en el mapa con sus mapas"));
                         const float w = (std::max)(80.f, ImGui::GetContentRegionAvail().x - 86.f);
                         ImGui::SetNextItemWidth(w);
                         int lv = in.relief ? in.relief(it.texture) : 0;
@@ -167,7 +195,21 @@ void draw_pbr_window(const PbrWindowIn& in) {
         }
         ImGui::End();
     }
-    // finished: ask before anything is written beside the game's files
+    // finished: on the map at once, before it is saved; thrown away or cancelled: back to what the files say
+    if (s.job.pending() && s.fresh) {
+        s.fresh = false;
+        s.previewed = true;
+        if (in.preview) in.preview(s.job.items());
+    } else if (!s.job.pending() && !s.job.running() && (s.previewed || !s.raised.empty())) {
+        s.previewed = false;
+        if (in.preview) in.preview({});
+        if (!s.raised.empty() && in.set_relief) {
+            for (const auto& t : s.raised) in.set_relief(t, 0);
+            if (in.relief_commit) in.relief_commit();
+        }
+        s.raised.clear();
+    }
+    // and ask before anything is written beside the game's files
     const char* title = tr_lit("Guardar texturas nuevas");
     const std::string pid = std::string(title) + "###pbr_save";
     if (s.job.pending() && !s.asked) {
@@ -179,6 +221,7 @@ void draw_pbr_window(const PbrWindowIn& in) {
     if (ImGui::BeginPopupModal(pid.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::Text(tr_lit("Se generaron %d texturas nuevas. ¿Dónde las guardo?"), s.job.file_count());
         ImGui::TextDisabled("%s", tr_lit("Las originales no se tocan. OMSI 2 ignora las nuevas; openOMSI las usa solo."));
+        ImGui::TextDisabled("%s", tr_lit("En el mapa del editor ya se ven."));
         const int old = s.job.existing({});
         if (old > 0) {
             char b[200];
@@ -187,7 +230,16 @@ void draw_pbr_window(const PbrWindowIn& in) {
         }
         auto finish = [&](const fs::path& dir) {
             int bad = 0;
+            std::vector<fs::path> made;
+            for (const auto& i : s.job.items())
+                if (i.on && !i.failed) made.push_back(i.texture);
             const int n = s.job.save(dir, s.replace, bad);
+            if (!s.job.pending()) { // (something could not be written: the unsaved ones stay on the map)
+                s.previewed = false;
+                s.raised.clear();
+                if (in.preview) in.preview({});
+            }
+            if (in.saved) in.saved(made, dir);
             std::string m = std::string(tr_lit("Texturas guardadas: ")) + std::to_string(n);
             if (bad) m += std::string(" | ") + tr_lit("no se pudieron escribir: ") + std::to_string(bad);
             if (in.status) in.status(m);

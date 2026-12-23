@@ -1,5 +1,5 @@
 // cross_sim <folder of OMSI_CROSS_DUMP> <out.png> <crossing>...: each crossing made again on its own and drawn beside
-// its aerial, in a second and with no map: for trying how the photo is read. "worst <n>" / "some <n>" pick them.
+// its aerial, in a second and with no map. "worst <n> [from]" / "some <n> [from]" pick them; "all" only measures.
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -10,142 +10,201 @@ using std::max;
 using std::min;
 #include <gdiplus.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
-#include <cstring>
-#include <fstream>
+#include <cstdlib>
 #include <map>
-#include <sstream>
+#include <thread>
 
 #include "omsi/path_utf8.hpp"
-#include "routegen/aerial_cross.hpp"
+#include "routegen/cross_case.hpp"
 
 using namespace omsi;
 using namespace omsi::routegen;
 namespace fs = std::filesystem;
 
 namespace {
-struct Case {
-    editor::JunctionParams p;
-    std::vector<map::SplineInst> arms;
-    std::vector<unsigned char> bgr;
-    [[nodiscard]] Rgb at(V2d q) const {
-        const int x = std::clamp(static_cast<int>(std::floor(q.x / 0.25 + 240)), 0, 479), y = std::clamp(static_cast<int>(std::floor(240 - q.y / 0.25)), 0, 479);
-        const auto* c = &bgr[static_cast<std::size_t>(y * 480 + x) * 3];
-        return {static_cast<float>(c[2]), static_cast<float>(c[1]), static_cast<float>(c[0])};
-    }
+struct Out {
+    CrossCase c;
+    editor::JunctionResult r;
+    CrossFlaws f;
+    double ms = 0;
+    std::string note;
+    int vtx = 0;
 };
-bool load(const fs::path& dir, const std::string& id, Case& c) {
-    std::ifstream f(dir / ("c" + id + ".txt"), std::ios::binary);
-    std::string l;
-    while (std::getline(f, l)) {
-        std::istringstream s(l);
-        char k = 0;
-        s >> k;
-        std::size_t n = 0;
-        if (k == 'p') s >> c.p.corner_radius >> c.p.sidewalks >> c.p.crossings >> c.p.centre_yellow;
-        if (k == 'r') {
-            editor::JunctionLaneRule r;
-            s >> r.spline_id >> n;
-            for (int v; n-- && s >> v;) r.moves.push_back(static_cast<std::uint8_t>(v));
-            c.p.lane_rules.push_back(r);
-        }
-        if (k == 'k') {
-            editor::JunctionLinkPick r;
-            s >> r.from_spline >> r.from_sli >> r.to_spline >> n;
-            for (int v; n-- && s >> v;) r.to_sli.push_back(v);
-            c.p.link_picks.push_back(r);
-        }
-        if (k == 'a') {
-            map::SplineInst a{};
-            float v[8]{};
-            int dh = 0, sh = 0;
-            s >> a.id;
-            for (int i = 0; i < 8; ++i) s >> v[i];
-            a.position.x = v[0], a.position.y = v[1], a.position.z = v[2];
-            a.heading_deg = v[3], a.length = v[4], a.radius = v[5], a.start_grad = v[6], a.end_grad = v[7];
-            float d = 0;
-            s >> dh >> d >> sh;
-            a.use_delta_height = dh != 0, a.delta_height = d, a.is_spline_h = sh != 0;
-            std::string path;
-            std::getline(s >> std::ws, path);
-            a.sli_path = fs::path(std::u8string(path.begin(), path.end()));
-            c.arms.push_back(a);
+// as the generator does it: the corners off the photo, unless that leaves less room for the lanes
+void make(Out& o) {
+    const auto t0 = std::chrono::steady_clock::now();
+    auto& p = o.c.p;
+    if (std::getenv("SIM_LOG")) p.quiet = false;
+    if (std::getenv("SIM_KIND")) p.kind = std::atoi(std::getenv("SIM_KIND")), p.ways_first = true;
+    if (!o.c.bgr.empty()) o.c.p.green_at = [&o](float x, float y) { const Rgb k = o.c.at({x, y}); return 2 * k.g - k.r - k.b > 14 && k.g > k.r - 10; };
+    o.r = editor::build_junction(o.c.arms, {}, p);
+    if (!o.r.error.empty() && p.kind == 1) {
+        p.kind = 0;
+        o.r = editor::build_junction(o.c.arms, {}, p);
+    }
+    if (p.kind == 0 && !o.c.bgr.empty() && o.r.error.empty()) {
+        const auto seen = read_aerial_cross(o.r.arms, [&](V2d q) { return o.c.at(q); }, p.corner_radius);
+        if (seen.told) {
+            auto q = p;
+            q.corner_radii = seen.radii;
+            auto r2 = editor::build_junction(o.c.arms, {}, q);
+            if (r2.error.empty() && r2.off_road_paths <= o.r.off_road_paths) o.r = std::move(r2), p = q;
         }
     }
-    std::ifstream b(dir / ("c" + id + ".bgr"), std::ios::binary);
-    c.bgr.assign(std::istreambuf_iterator<char>(b), {});
-    if (!c.arms.empty()) {
-        const auto t = c.arms[0].sli_path.parent_path() / "texture";
-        c.p.tex_road = t / "f4_asfalto.bmp", c.p.tex_side = t / "f4_vereda.bmp", c.p.tex_kerb = t / "f4_cordon.bmp";
-    }
-    c.p.quiet = true;
-    return c.arms.size() >= 2 && c.bgr.size() == 480 * 480 * 3;
+    o.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    o.f = flaws_of(o.r, p, o.c.near_);
+    o.vtx = static_cast<int>(o.r.mesh.vertices.size());
+    o.note = o.r.error.empty() ? o.r.ways_note : "error";
+    if (o.note.empty()) o.note = o.r.from_ways ? "ground" : "plain";
 }
 } // namespace
 
 int main(int argc, char** argv) {
     if (argc < 4) return 1;
     const fs::path dir = argv[1];
-    std::vector<std::string> ids(argv + 3, argv + argc);
-    if (ids[0] == "some" || ids[0] == "worst") {
-        const auto n = static_cast<std::size_t>(argc > 4 ? std::atoi(argv[4]) : 12), from = static_cast<std::size_t>(argc > 5 ? std::atoi(argv[5]) : 0);
-        std::vector<std::string> all;
+    std::vector<int> ids;
+    const std::string mode = argv[3];
+    const auto n = static_cast<std::size_t>(argc > 4 ? std::atoi(argv[4]) : 12), from = static_cast<std::size_t>(argc > 5 ? std::atoi(argv[5]) : 0);
+    const bool pick = mode == "some" || mode == "worst" || mode == "all";
+    if (pick) {
         for (const auto& e : fs::directory_iterator(dir))
-            if (e.path().extension() == ".txt") all.push_back(e.path().stem().string().substr(1));
-        std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return std::atoi(a.c_str()) < std::atoi(b.c_str()); });
-        ids.clear();
-        for (std::size_t i = from; i < all.size() && ids.size() < n; i += (std::max)(std::size_t{1}, all.size() / n)) ids.push_back(all[i]);
+            if (e.path().extension() == ".txt") ids.push_back(std::atoi(e.path().stem().string().c_str() + 1));
+        std::sort(ids.begin(), ids.end());
+        if (mode == "some") {
+            std::vector<int> v;
+            for (std::size_t i = from; i < ids.size() && v.size() < n; i += (std::max)(std::size_t{1}, ids.size() / n)) v.push_back(ids[i]);
+            ids = v;
+        }
+    } else {
+        for (int i = 3; i < argc; ++i) ids.push_back(std::atoi(argv[i]));
+    }
+    std::vector<Out> v(ids.size());
+    {
+        std::atomic<std::size_t> at{0};
+        std::vector<std::thread> th;
+        for (unsigned k = 0; k < (std::max)(1u, std::thread::hardware_concurrency()); ++k)
+            th.emplace_back([&] {
+                for (std::size_t i; (i = at++) < ids.size();) {
+                    if (!load_case(dir, ids[i], v[i].c)) continue;
+                    make(v[i]);
+                    if (mode == "worst" || mode == "all") v[i].c.bgr.clear(), v[i].r = {}; // (made again below if it is drawn)
+                }
+            });
+        for (auto& t : th) t.join();
+    }
+    if (mode == "worst" || mode == "all") {
+        CrossFlaws s;
+        double ms = 0;
+        int bad = 0, off = 0, errors = 0, clean = 0;
+        std::sort(v.begin(), v.end(), [](const Out& a, const Out& b) { return a.f.score() > b.f.score(); });
+        for (const auto& o : v) {
+            s.off += o.f.off, s.lane += o.f.lane, s.hole += o.f.hole, s.street += o.f.street, s.lost += o.f.lost, s.extra += o.f.extra, s.tight += o.f.tight, s.kink += o.f.kink, s.none += o.f.none;
+            ms += o.ms, off += o.f.off > 0, errors += o.f.error, bad += o.f.score() > 25, clean += o.f.score() < 8;
+        }
+        std::printf("%zu crossings: clean %d, bad %d, errors %d, with a lane over a kerb %d; %.0f ms of work\nsum: %s\n", v.size(), clean, bad, errors, off, ms, s.text().c_str());
+        const auto show = [&](const char* what, auto get) {
+            auto w = v;
+            std::sort(w.begin(), w.end(), [&](const Out& a, const Out& b) { return get(a) > get(b); });
+            std::printf("%s:", what);
+            for (std::size_t i = 0; i < w.size() && i < 14 && get(w[i]) > 0; ++i) std::printf(" %d(%.0f)", w[i].c.id, static_cast<double>(get(w[i])));
+            std::printf("\n");
+        };
+        show("off", [](const Out& o) { return o.f.off; });
+        show("lane", [](const Out& o) { return o.f.lane; });
+        show("hole", [](const Out& o) { return o.f.hole; });
+        show("street", [](const Out& o) { return o.f.street; });
+        show("lost", [](const Out& o) { return o.f.lost; });
+        show("extra", [](const Out& o) { return o.f.extra; });
+        show("tight", [](const Out& o) { return o.f.tight; });
+        show("kink", [](const Out& o) { return o.f.kink; });
+        show("none", [](const Out& o) { return o.f.none; });
+        show("slow", [](const Out& o) { return o.ms; });
+        show("vertices", [](const Out& o) { return o.vtx; });
+        std::map<std::string, std::vector<int>> why;
+        for (const auto& o : v) why[o.note].push_back(o.c.id);
+        for (const auto& [k, l] : why) {
+            std::printf("%s: %zu |", k.c_str(), l.size());
+            for (std::size_t i = 0; i < l.size() && i < 16; ++i) std::printf(" %d", l[i]);
+            std::printf("\n");
+        }
+        if (mode == "all") return 0;
+        if (from < v.size()) v.erase(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(from));
+        if (v.size() > n) v.resize(n);
+        for (auto& o : v) {
+            const int id = o.c.id;
+            load_case(dir, id, o.c);
+            make(o);
+        }
     }
     ULONG_PTR tok = 0;
     Gdiplus::GdiplusStartupInput in;
     Gdiplus::GdiplusStartup(&tok, &in, nullptr);
     {
-        constexpr int S = 480, kCols = 2; // px of a panel (80 m), crossings in a row
-        const int rows = (static_cast<int>(ids.size()) + kCols - 1) / kCols;
+        const char* env = std::getenv("SIM_M");
+        const double span = env ? std::atof(env) : 90.0; // metres across a panel
+        constexpr int S = 480, kCols = 2;
+        const int rows = (static_cast<int>(v.size()) + kCols - 1) / kCols;
         Gdiplus::Bitmap bmp(S * 2 * kCols, S * rows, PixelFormat32bppRGB);
         Gdiplus::Graphics g(&bmp);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        const double k = S / 80.0;
-        int told = 0, corners = 0;
-        for (std::size_t q = 0; q < ids.size(); ++q) {
-            Case c;
-            if (!load(dir, ids[q], c)) {
-                std::printf("%s: not there\n", ids[q].c_str());
-                continue;
-            }
-            auto r = editor::build_junction(c.arms, {}, c.p);
-            const int off0 = r.off_road_paths;
-            const auto seen = read_aerial_cross(r.arms, [&](V2d p) { return c.at(p); }, c.p.corner_radius);
-            auto p = c.p;
-            p.corner_radii = seen.radii;
-            const auto r2 = seen.told ? editor::build_junction(c.arms, {}, p) : r;
-            const bool took = seen.told && r2.error.empty() && r2.off_road_paths <= off0;
-            if (took) r = r2;
-            told += seen.told, corners += static_cast<int>(seen.radii.size());
-            std::printf("%s: %zu streets, off %d -> %d%s, photo off %.0f,%.0f, corners", ids[q].c_str(), r.arms.size(), off0, r2.off_road_paths, took ? "" : " (not taken)", seen.shift.x,
-                        seen.shift.y);
-            for (const float x : seen.radii) std::printf(" %.1f", x);
-            std::printf(" %s\n", r.error.c_str());
+        const double k = S / span;
+        for (std::size_t q = 0; q < v.size(); ++q) {
+            auto& o = v[q];
+            const auto& r = o.r;
+            std::printf("%d: %s [%s] | %s %s\n", o.c.id, o.f.text().c_str(), o.note.c_str(), o.c.note.c_str(), r.error.c_str());
             const int X = static_cast<int>(q % kCols) * S * 2, Y = static_cast<int>(q / kCols) * S;
             for (int pn = 0; pn < 2; ++pn) {
                 const auto P = [&](double x, double y) { return Gdiplus::PointF(static_cast<float>(X + pn * S + S / 2 + x * k), static_cast<float>(Y + S / 2 - y * k)); };
                 g.SetClip(Gdiplus::Rect(X + pn * S, Y, S - 2, S - 2));
-                if (pn == 0) {
-                    Gdiplus::Bitmap im(480, 480, 480 * 3, PixelFormat24bppRGB, c.bgr.data());
+                if (pn == 0 && !o.c.bgr.empty()) {
+                    const int side = o.c.side(), row = (side * 3 + 3) & ~3; // (a bitmap's lines are multiples of 4 bytes)
+                    std::vector<unsigned char> px(static_cast<std::size_t>(row) * static_cast<std::size_t>(side));
+                    for (int y = 0; y < side; ++y) std::copy_n(&o.c.bgr[static_cast<std::size_t>(y) * side * 3], side * 3, &px[static_cast<std::size_t>(y) * row]);
+                    Gdiplus::Bitmap im(side, side, row, PixelFormat24bppRGB, px.data());
                     g.DrawImage(&im, Gdiplus::RectF(static_cast<float>(X + S / 2 - 60 * k), static_cast<float>(Y + S / 2 - 60 * k), static_cast<float>(120 * k), static_cast<float>(120 * k)));
                 } else {
                     Gdiplus::SolidBrush b(Gdiplus::Color(96, 122, 72));
-                    g.FillRectangle(&b, X + S, Y, S, S);
+                    g.FillRectangle(&b, X + pn * S, Y, S, S);
                 }
+                const auto way = [&](const editor::JunctionWay& w, Gdiplus::Color col, double half) {
+                    Gdiplus::Pen pen(col, static_cast<float>(half * 2 * k));
+                    std::vector<Gdiplus::PointF> pt;
+                    for (std::size_t i = 0; i < w.x.size(); ++i) pt.push_back(P(w.x[i], w.y[i]));
+                    pen.SetLineJoin(Gdiplus::LineJoinRound);
+                    g.DrawLines(&pen, pt.data(), static_cast<int>(pt.size()));
+                };
+                if (pn)
+                    for (const auto& w : o.c.near_) way(w, Gdiplus::Color(70, 80, 100), w.half);
                 // the streets themselves
                 Gdiplus::Pen cy(Gdiplus::Color(200, 0, 230, 255), 1.4f);
                 Gdiplus::SolidBrush as(Gdiplus::Color(92, 92, 96));
-                for (const auto& a : r.arms) {
-                    const V2d d{a.dir_x, a.dir_y}, s = right_of(d), m{a.mouth_x, a.mouth_y};
-                    const V2d l0 = m + s * a.u_l, r0 = m + s * a.u_r, l1 = l0 + d * 40, r1 = r0 + d * 40;
+                if (!o.c.own.empty()) { // as they are really laid
                     if (pn) {
-                        const Gdiplus::PointF v[4] = {P(l0.x, l0.y), P(r0.x, r0.y), P(r1.x, r1.y), P(l1.x, l1.y)};
-                        g.FillPolygon(&as, v, 4);
+                        for (const auto& w : o.c.own) way(w, Gdiplus::Color(92, 92, 96), w.half);
+                        for (const auto& w : o.c.near_) way(w, Gdiplus::Color(70, 80, 100), w.half);
+                    } else {
+                        for (const auto& w : o.c.own)
+                            for (const float sd : {-1.f, 1.f}) {
+                                std::vector<Gdiplus::PointF> pt;
+                                for (std::size_t i = 0; i < w.x.size(); ++i) {
+                                    const std::size_t a = i ? i - 1 : 0, b = (std::min)(i + 1, w.x.size() - 1);
+                                    const V2d s = right_of(norm(V2d{w.x[b], w.y[b]} - V2d{w.x[a], w.y[a]})) * (sd * w.half);
+                                    pt.push_back(P(w.x[i] + s.x, w.y[i] + s.y));
+                                }
+                                g.DrawLines(&cy, pt.data(), static_cast<int>(pt.size()));
+                            }
+                    }
+                }
+                for (const auto& a : r.arms) {
+                    if (!o.c.own.empty()) break;
+                    const V2d d{a.dir_x, a.dir_y}, s = right_of(d), m{a.mouth_x, a.mouth_y};
+                    const V2d l0 = m + s * a.u_l, r0 = m + s * a.u_r, l1 = l0 + d * 60, r1 = r0 + d * 60;
+                    if (pn) {
+                        const Gdiplus::PointF w[4] = {P(l0.x, l0.y), P(r0.x, r0.y), P(r1.x, r1.y), P(l1.x, l1.y)};
+                        g.FillPolygon(&as, w, 4);
                     } else {
                         g.DrawLine(&cy, P(l0.x, l0.y), P(l1.x, l1.y));
                         g.DrawLine(&cy, P(r0.x, r0.y), P(r1.x, r1.y));
@@ -153,14 +212,14 @@ int main(int argc, char** argv) {
                 }
                 std::map<std::pair<std::pair<int, int>, std::pair<int, int>>, int> rim;
                 const auto key = [&](std::uint32_t i) {
-                    const auto& v = r.mesh.vertices[i];
-                    return std::pair{static_cast<int>(std::lround(v.position[0] * 50)), static_cast<int>(std::lround(v.position[1] * 50))};
+                    const auto& w = r.mesh.vertices[i];
+                    return std::pair{static_cast<int>(std::lround(w.position[0] * 50)), static_cast<int>(std::lround(w.position[1] * 50))};
                 };
                 std::vector<std::pair<float, std::size_t>> order;
                 for (std::size_t t = 0; t < r.mesh.triangles.size(); ++t) {
                     const auto& tr = r.mesh.triangles[t];
                     const auto& vs = r.mesh.vertices;
-                    order.push_back({vs[tr.i0].position[2] + vs[tr.i1].position[2] + vs[tr.i2].position[2], t});
+                    order.push_back({(tr.material == 0 ? -1e4f : 0.f) + vs[tr.i0].position[2] + vs[tr.i1].position[2] + vs[tr.i2].position[2], t});
                 }
                 std::sort(order.begin(), order.end());
                 for (const auto& [z, t] : order) {
@@ -168,52 +227,49 @@ int main(int argc, char** argv) {
                     const auto& m = r.materials[tr.material];
                     const std::string file = path_utf8(m.file.filename());
                     Gdiplus::Color col(210, 235, 235, 235);
-                    const bool road = m.generated.empty() && file == "f4_asfalto.bmp";
+                    const bool road = tr.material == 0;
                     if (road) col = Gdiplus::Color(84, 84, 88);
+                    else if (m.generated == "grass") col = Gdiplus::Color(90, 150, 70);
                     else if (file == "f4_vereda.bmp") col = Gdiplus::Color(182, 180, 172);
                     else if (file == "f4_cordon.bmp") col = Gdiplus::Color(140, 140, 136);
                     else if (m.generated.find("yellow") != std::string::npos) col = Gdiplus::Color(230, 190, 40);
                     if (pn) {
-                        Gdiplus::PointF v[3];
+                        Gdiplus::PointF w[3];
                         int i = 0;
-                        for (const auto vi : {tr.i0, tr.i1, tr.i2}) v[i++] = P(r.mesh.vertices[vi].position[0] + r.cx, r.mesh.vertices[vi].position[1] + r.cy);
+                        for (const auto vi : {tr.i0, tr.i1, tr.i2}) w[i++] = P(r.mesh.vertices[vi].position[0] + r.cx, r.mesh.vertices[vi].position[1] + r.cy);
                         Gdiplus::SolidBrush b(col);
-                        g.FillPolygon(&b, v, 3);
+                        g.FillPolygon(&b, w, 3);
                     }
-                    if (road)
+                    if (road || file == "f4_cordon.bmp")
                         for (const auto& [a, b] : {std::pair{tr.i0, tr.i1}, std::pair{tr.i1, tr.i2}, std::pair{tr.i2, tr.i0}}) {
                             auto u = key(a), w = key(b);
+                            if (u == w) continue;
                             if (w < u) std::swap(u, w);
-                            ++rim[{u, w}];
+                            rim[{u, w}] += road ? 1 : 100;
                         }
                 }
                 if (pn == 0) {
                     Gdiplus::Pen ye(Gdiplus::Color(255, 255, 225, 0), 1.8f);
-                    for (const auto& [e, n] : rim)
-                        if (n == 1) g.DrawLine(&ye, P(e.first.first / 50.0 + r.cx, e.first.second / 50.0 + r.cy), P(e.second.first / 50.0 + r.cx, e.second.second / 50.0 + r.cy));
+                    for (const auto& [e, c] : rim)
+                        if (c == 1 || c >= 100) g.DrawLine(&ye, P(e.first.first / 50.0 + r.cx, e.first.second / 50.0 + r.cy), P(e.second.first / 50.0 + r.cx, e.second.second / 50.0 + r.cy));
                 } else {
+                    for (const auto& w : o.c.p.ways) way(w, Gdiplus::Color(200, 255, 120, 0), 0.12);
                     Gdiplus::Pen bl(Gdiplus::Color(170, 60, 130, 255), 1.f);
                     for (const auto& pt : r.paths) {
                         if (pt.typ != 0) continue;
-                        double h = pt.heading_deg, x = pt.x + r.cx, y = pt.y + r.cy;
-                        const int n = 12;
-                        for (int i = 0; i < n; ++i) {
-                            const double st = pt.length / n;
-                            const V2d d = dir_of_heading(h + (pt.radius != 0 ? st / 2 / pt.radius * 57.29578 : 0));
-                            g.DrawLine(&bl, P(x, y), P(x + d.x * st, y + d.y * st));
-                            x += d.x * st, y += d.y * st;
-                            if (pt.radius != 0) h += st / pt.radius * 57.29578;
-                        }
+                        const auto l = line_of(pt, {r.cx, r.cy});
+                        for (std::size_t i = 1; i < l.size(); ++i) g.DrawLine(&bl, P(l[i - 1].x, l[i - 1].y), P(l[i].x, l[i].y));
                     }
                 }
                 g.ResetClip();
             }
-            Gdiplus::Font fo(L"Segoe UI", 13);
-            Gdiplus::SolidBrush wh(Gdiplus::Color(255, 255, 255));
-            const std::wstring tx(ids[q].begin(), ids[q].end());
-            g.DrawString(tx.c_str(), -1, &fo, Gdiplus::PointF(static_cast<float>(X + 4), static_cast<float>(Y + 2)), &wh);
+            Gdiplus::Font fo(L"Segoe UI", 11);
+            Gdiplus::SolidBrush wh(Gdiplus::Color(255, 255, 255)), bk(Gdiplus::Color(150, 0, 0, 0));
+            const std::string s = std::to_string(o.c.id) + "  " + o.f.text();
+            const std::wstring tx(s.begin(), s.end());
+            g.FillRectangle(&bk, X, Y, S * 2 - 2, 20);
+            g.DrawString(tx.c_str(), -1, &fo, Gdiplus::PointF(static_cast<float>(X + 4), static_cast<float>(Y + 1)), &wh);
         }
-        std::printf("corners told %d of %d\n", told, corners);
         CLSID png;
         CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}", &png);
         bmp.Save(fs::path(argv[2]).c_str(), &png, nullptr);

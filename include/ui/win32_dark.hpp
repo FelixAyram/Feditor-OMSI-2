@@ -18,6 +18,9 @@ void round_corners(HWND hwnd);
 void center(HWND hwnd);
 // A cloaked window exists, has a size and can be drawn to, but the desktop does not show it yet.
 void cloak(HWND hwnd, bool on);
+// Fills the window with the editor's background now: until something is drawn to a new window Windows shows it white
+// (GLFW leaves WM_ERASEBKGND undone), also in the taskbar's previews.
+void paint_now(HWND hwnd);
 
 // MessageBoxW in the editor's palette: same arguments, same return values.
 int message_box(HWND owner, const wchar_t* text, const wchar_t* title, UINT type);

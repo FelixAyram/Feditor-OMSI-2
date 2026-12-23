@@ -3077,9 +3077,14 @@
                     const auto [fx, fy] = stream_sort_focus_xy();
                     sort_add_tiles_by_focus(fx, fy);
                 }
-                stream_phase = StreamPhase::UploadScenery;
-                stream_status = "GPU add scenery...";
-                log::info("stream UploadScenery begin n=" + std::to_string(stream_new_objects.size()));
+                // The streets go in before the objects: they are what one looks at first after a jump, and with
+                // thousands of houses and trees ahead of them the ground stayed bare for a quarter of a minute.
+                stream_phase = StreamPhase::UploadSplines;
+                stream_status = "GPU add splines...";
+                stream_kick_spline_cpu();
+                stream_spline_warm_kicked = false;
+                stream_spline_warm_done.store(true, std::memory_order_release);
+                log::info("stream UploadSplines begin n=" + std::to_string(stream_new_spline_ids.size()));
                 // Fan-out CPU prepare on JobSystem workers. Everything that touches disk (load_sco, .o3d
                 // vertex prep, tree texture decode) runs here, never on the main thread. Old code did an
                 // O(new*edit_objects) scan and a synchronous load_sco per object on the UI thread.
@@ -3480,17 +3485,14 @@
             stream_status = "GPU add scenery " + std::to_string(scenery_i) + "/" +
                             std::to_string(scenery_n);
             if (scenery_n > 0)
-                set_stream_progress(0.82f + 0.03f * (static_cast<float>(scenery_i) /
+                set_stream_progress(0.88f + 0.07f * (static_cast<float>(scenery_i) /
                                                      static_cast<float>(scenery_n)));
             if (stream_i >= stream_new_objects.size()) {
                 stream_i = 0;
                 o3d_defer_if_unready = false;
-                stream_phase = StreamPhase::UploadSplines;
-                stream_status = "GPU add splines...";
-                stream_kick_spline_cpu();
-                stream_spline_warm_kicked = false;
-                stream_spline_warm_done.store(true, std::memory_order_release);
-                log::info("stream UploadSplines begin n=" + std::to_string(stream_new_spline_ids.size()));
+                stream_phase = StreamPhase::Finish;
+                stream_finish_pass = 0;
+                stream_status = "Stream finish…";
             }
             return;
         }
@@ -3729,7 +3731,7 @@
             stream_status = "GPU add splines " + std::to_string(stream_i) + "/" +
                             std::to_string(stream_new_spline_ids.size());
             if (!stream_new_spline_ids.empty())
-                set_stream_progress(0.85f + 0.10f * (static_cast<float>(stream_i) /
+                set_stream_progress(0.82f + 0.06f * (static_cast<float>(stream_i) /
                                                      static_cast<float>(stream_new_spline_ids.size())));
             if (stream_i >= stream_new_spline_ids.size()) {
                 log::info("stream UploadSplines done n=" + std::to_string(stream_new_spline_ids.size()) +
@@ -3738,10 +3740,10 @@
                           std::to_string(std::chrono::duration<double, std::milli>(
                                              std::chrono::steady_clock::now() - s_upl_spl_t0)
                                              .count()));
-                stream_phase = StreamPhase::Finish;
-                stream_finish_pass = 0;
+                stream_phase = StreamPhase::UploadScenery;
                 stream_i = 0;
-                stream_status = "Stream finish…";
+                stream_status = "GPU add scenery...";
+                log::info("stream UploadScenery begin n=" + std::to_string(stream_new_objects.size()));
             }
             return;
         }

@@ -1788,6 +1788,31 @@
                     s_hov_result = pick_object_index(pmx, pmy, pfw, pfh, pwvp);
                     return s_hov_result;
                 };
+                // The path under the cursor the same way: 30 times a second while the cursor or the view moves, 4 times
+                // while both stay (rails may still be arriving). The rail found is kept by its chunk: an index means
+                // another rail once some were dropped.
+                auto pick_path_rail_throttled = [&](bool rails_on) -> int {
+                    static auto s_rh_t = std::chrono::steady_clock::time_point{};
+                    static float s_rh_in[18]{};
+                    static int s_rh_res = -1;
+                    static std::size_t s_rh_chunk = 0;
+                    if (!rails_on) return -1;
+                    float rh_in[18]{};
+                    std::memcpy(rh_in, wvp_pick, 16 * sizeof(float));
+                    rh_in[16] = mx;
+                    rh_in[17] = my;
+                    const auto now_rh = std::chrono::steady_clock::now();
+                    const bool still = std::memcmp(rh_in, s_rh_in, sizeof rh_in) == 0;
+                    const bool valid = s_rh_res < 0 || (static_cast<std::size_t>(s_rh_res) < path_rails.size() &&
+                                                        path_rails[static_cast<std::size_t>(s_rh_res)].alive &&
+                                                        path_rails[static_cast<std::size_t>(s_rh_res)].chunk == s_rh_chunk);
+                    if (valid && now_rh - s_rh_t < std::chrono::milliseconds(still ? 250 : 33)) return s_rh_res;
+                    s_rh_t = now_rh;
+                    std::memcpy(s_rh_in, rh_in, sizeof rh_in);
+                    s_rh_res = pick_path_rail(mx, my, fw, fh, wvp_pick, true);
+                    if (s_rh_res >= 0) s_rh_chunk = path_rails[static_cast<std::size_t>(s_rh_res)].chunk;
+                    return s_rh_res;
+                };
                 const bool ctrl_held = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
                 const bool cam_drag = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS ||
                                       glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS;
@@ -1827,7 +1852,7 @@
                         const bool tt_s = (ev.tool == ui::EditorTool::TracksTrips && g_omsi_tt_mode >= 1) ||
                                           (ev.tool == ui::EditorTool::StationLinks && g_omsi_sl_mode <= 1);
                         if (tt_p && !cam_drag) {
-                            hover_path_rail = pick_path_rail(mx, my, fw, fh, wvp_pick, true);
+                            hover_path_rail = pick_path_rail_throttled(true);
                             if (hover_path_rail >= 0 && hand_cursor) glfwSetCursor(window, hand_cursor);
                         } else if (tt_s && !cam_drag) {
                             const int hb = pick_object_index_throttled(mx, my, fw, fh, wvp_pick);
@@ -1840,11 +1865,11 @@
                             }
                         }
                     } else if (ev.tool == ui::EditorTool::TrafficRules) {
-                        hover_path_rail = pick_path_rail(mx, my, fw, fh, wvp_pick, show_path_rails);
+                        hover_path_rail = pick_path_rail_throttled(show_path_rails);
                         if (hover_path_rail >= 0 && hand_cursor) glfwSetCursor(window, hand_cursor);
                     } else if (sco_path_edit.active) {
                         // Native path editor: hover the rails directly.
-                        hover_path_rail = pick_path_rail(mx, my, fw, fh, wvp_pick, true);
+                        hover_path_rail = pick_path_rail_throttled(true);
                         if (hover_path_rail >= 0 && hand_cursor) glfwSetCursor(window, hand_cursor);
                     } else if (edit_mode == EditMode::AttachPickSpline ||
                                (ev.tool == ui::EditorTool::Spline && edit_mode != EditMode::Mesh &&
@@ -2132,9 +2157,27 @@
                         int found = -1;
                         if (ei >= 0) {
                             const auto& ae = atr.entries[static_cast<std::size_t>(ei)];
-                            for (std::size_t ri = 0; ri < path_rails.size(); ++ri) {
-                                const auto& r = path_rails[ri];
-                                if (r.alive && r.owner_id == ae.id && r.path_index == ae.path_index) { found = static_cast<int>(ri); break; }
+                            // (looked for again only when the rail found last is not it any more; while its tile is
+                            //  not loaded, when rails came or went and otherwise a few times a second)
+                            static int s_anchor = -1;
+                            static std::size_t s_anchor_n = 0;
+                            static std::int32_t s_anchor_id = 0, s_anchor_pi = -1;
+                            static std::uint32_t s_anchor_wait = 0;
+                            auto is_anchor = [&](const PathRail& r) {
+                                return r.alive && r.owner_id == ae.id && r.path_index == ae.path_index;
+                            };
+                            if (s_anchor >= 0 && static_cast<std::size_t>(s_anchor) < path_rails.size() &&
+                                is_anchor(path_rails[static_cast<std::size_t>(s_anchor)])) {
+                                found = s_anchor;
+                            } else if (s_anchor >= 0 || s_anchor_n != path_rails.size() || s_anchor_id != ae.id ||
+                                       s_anchor_pi != ae.path_index || ++s_anchor_wait >= 15u) {
+                                for (std::size_t ri = 0; ri < path_rails.size(); ++ri)
+                                    if (is_anchor(path_rails[ri])) { found = static_cast<int>(ri); break; }
+                                s_anchor = found;
+                                s_anchor_n = path_rails.size();
+                                s_anchor_id = ae.id;
+                                s_anchor_pi = ae.path_index;
+                                s_anchor_wait = 0;
                             }
                         }
                         traffic_anchor_rail = found;
@@ -2161,11 +2204,16 @@
             auto& tt_man = omsi::tt::global_tt_man();
             const bool tt_color_active = tt_path_vis && tt_man.loaded;
             // (The old Win32 file-list sync lived here; the ImGui combos now own the selection.)
-            // Build membership set for O(1) lookup: (owner_id << 16) ^ path_index
-            std::unordered_set<std::uint64_t> tt_track_keys;
+            // Membership sets for O(1) lookup: (owner_id << 32) | path_index. [PERF] Kept from frame to frame and
+            // filled again only when a hash over the entries says the track / link is another one or was edited
+            // (they were built anew every frame: 1700 allocations for a 16 km track). Each rail keeps the answer
+            // too, with the generation it is for, so a rail is looked up once - when it loads or the track changes.
+            static std::unordered_set<std::uint64_t> tt_track_keys;
             std::uint64_t tt_sel_entry_key = 0;
             bool tt_have_sel_entry = false;
-            std::unordered_set<std::uint64_t> tt_stn_keys;
+            static std::unordered_set<std::uint64_t> tt_stn_keys;
+            static std::uint64_t s_tt_sig = 0;
+            static std::uint32_t s_tt_gen = 0; // (0: nothing looked up yet)
             std::uint64_t tt_sel_stn_key = 0;
             bool tt_have_sel_stn = false;
             auto make_pk = [](std::int32_t oid, std::int32_t pi) -> std::uint64_t {
@@ -2173,38 +2221,92 @@
                        static_cast<std::uint32_t>(pi);
             };
             if (tt_color_active) {
+                const omsi::tt::Track* sel_track = nullptr;
+                const omsi::tt::StnLink* sel_link = nullptr;
+                std::uint64_t sig = 1469598103934665603ull;
+                auto mix_sig = [&sig](std::uint64_t v) { sig = (sig ^ v) * 1099511628211ull; };
                 if (tt_man.selected_track >= 0 &&
                     tt_man.selected_track < static_cast<int>(tt_man.data.tracks.size())) {
-                    const auto& tr = tt_man.data.tracks[static_cast<std::size_t>(tt_man.selected_track)];
-                    for (int ei = 0; ei < static_cast<int>(tr.entries.size()); ++ei) {
-                        const auto& e = tr.entries[static_cast<std::size_t>(ei)];
-                        const auto k = make_pk(e.id, e.path_index);
-                        tt_track_keys.insert(k);
-                        if (ei == tt_man.selected_track_entry) {
-                            tt_sel_entry_key = k;
-                            tt_have_sel_entry = true;
-                        }
+                    sel_track = &tt_man.data.tracks[static_cast<std::size_t>(tt_man.selected_track)];
+                    mix_sig(sel_track->entries.size() * 2u + 1u);
+                    for (const auto& e : sel_track->entries) mix_sig(make_pk(e.id, e.path_index));
+                    const int ei = tt_man.selected_track_entry;
+                    if (ei >= 0 && ei < static_cast<int>(sel_track->entries.size())) {
+                        const auto& e = sel_track->entries[static_cast<std::size_t>(ei)];
+                        tt_sel_entry_key = make_pk(e.id, e.path_index);
+                        tt_have_sel_entry = true;
                     }
                 }
                 if (panel.current_tool() == ui::EditorTool::StationLinks &&
                     tt_man.selected_stnlink >= 0 &&
                     tt_man.selected_stnlink < static_cast<int>(tt_man.data.stn_links.size())) {
-                    const auto& L = tt_man.data.stn_links[static_cast<std::size_t>(tt_man.selected_stnlink)];
-                    for (int ei = 0; ei < static_cast<int>(L.entries.size()); ++ei) {
-                        const auto& e = L.entries[static_cast<std::size_t>(ei)];
-                        const auto k = make_pk(e.id, e.path_index);
-                        tt_stn_keys.insert(k);
-                        if (ei == tt_man.selected_stnlink_entry) {
-                            tt_sel_stn_key = k;
-                            tt_have_sel_stn = true;
-                        }
+                    sel_link = &tt_man.data.stn_links[static_cast<std::size_t>(tt_man.selected_stnlink)];
+                    mix_sig(sel_link->entries.size() * 2u);
+                    for (const auto& e : sel_link->entries) mix_sig(make_pk(e.id, e.path_index));
+                    const int ei = tt_man.selected_stnlink_entry;
+                    if (ei >= 0 && ei < static_cast<int>(sel_link->entries.size())) {
+                        const auto& e = sel_link->entries[static_cast<std::size_t>(ei)];
+                        tt_sel_stn_key = make_pk(e.id, e.path_index);
+                        tt_have_sel_stn = true;
                     }
+                }
+                if (s_tt_gen == 0 || sig != s_tt_sig) {
+                    s_tt_sig = sig;
+                    if (++s_tt_gen == 0) s_tt_gen = 1;
+                    tt_track_keys.clear();
+                    tt_stn_keys.clear();
+                    if (sel_track)
+                        for (const auto& e : sel_track->entries) tt_track_keys.insert(make_pk(e.id, e.path_index));
+                    if (sel_link)
+                        for (const auto& e : sel_link->entries) tt_stn_keys.insert(make_pk(e.id, e.path_index));
                 }
             }
 
+            const bool traffic_paint = in_traffic || sco_path_edit.active;
+            float br = 1.f, bg = 1.f, bb = 0.45f;
+            const bool have_brush = traffic_paint && brush_preview_rgb(br, bg, bb);
+            // (what the rule colours depend on besides the rules: the active brush)
+            std::uint64_t tint_sig = 1469598103934665603ull;
+            {
+                const auto& brush = panel.imgui_path_rule_edit();
+                auto mix_tint = [&tint_sig](std::uint64_t v) { tint_sig = (tint_sig ^ v) * 1099511628211ull; };
+                auto float_bits = [](float f) {
+                    std::uint32_t u = 0;
+                    std::memcpy(&u, &f, sizeof u);
+                    return static_cast<std::uint64_t>(u);
+                };
+                mix_tint(static_cast<std::uint32_t>(brush.traffic_brush));
+                mix_tint((brush.crossed_out ? 1u : 0u) | (brush.has_speed ? 2u : 0u) | (brush.has_priority ? 4u : 0u) |
+                         (brush.no_cars ? 8u : 0u) | (brush.buses ? 16u : 0u) | (brush.trucks ? 32u : 0u) |
+                         (brush.no_overtake ? 64u : 0u));
+                mix_tint(float_bits(brush.speed_kmh));
+                mix_tint(float_bits(brush.priority));
+                mix_tint(static_cast<std::uint32_t>(brush.density_uvg));
+                mix_tint(static_cast<std::uint32_t>(panel.imgui_state().uvg_sel));
+            }
+            static std::vector<std::uint8_t> chain_mark; // (per rail: in the Ctrl-chain)
+            const bool any_chain = !traffic_chain_rails.empty();
+            if (any_chain) {
+                chain_mark.assign(path_rails.size(), 0);
+                for (const int ci : traffic_chain_rails)
+                    if (ci >= 0 && static_cast<std::size_t>(ci) < chain_mark.size()) chain_mark[static_cast<std::size_t>(ci)] = 1;
+            }
+            follow_path_rail_centre();
+            static std::uint32_t s_rail_turn = 0;
+            ++s_rail_turn;
             for (std::size_t ri = 0; ri < path_rails.size(); ++ri) {
-                const auto& rail = path_rails[ri];
+                auto& rail = path_rails[ri];
                 if (!rail.alive) continue;
+                // A 16th of the rails each frame: where the owner is now, and its rule colour worked out again.
+                if (((ri + s_rail_turn) & 15u) == 0) {
+                    float ox = 0.f, oy = 0.f;
+                    if (path_rail_owner_xy(rail.owner_id, rail.from_object, ox, oy)) {
+                        rail.ox = ox;
+                        rail.oy = oy;
+                        rail.has_xy = true;
+                    }
+                    rail.tint_known = false;
+                }
                 const bool rail_sel = sco_path_edit.active && rail.from_object &&
                                       rail.owner_id == sco_path_edit.object_id &&
                                       sco_path_edit.is_selected(rail.path_index);
@@ -2212,8 +2314,7 @@
                                          panel.imgui_state().sco_path_hide_visual &&
                                          rail.from_object && rail.owner_id == sco_path_edit.object_id &&
                                          !rail_sel;
-                const bool rail_show = !rail_hidden &&
-                                       path_rail_in_visual_radius(rail.owner_id, rail.from_object);
+                const bool rail_show = !rail_hidden && path_rail_shown(rail);
                 renderer.set_chunk_visible(rail.chunk, rail_show);
                 if (!rail_show) {
                     renderer.set_chunk_highlight(rail.chunk, 0.f, 1.f, 1.f, 1.f);
@@ -2226,32 +2327,41 @@
                 // draws it with the path-rail pipeline (vs_rail: +6 cm toward the eye, after the scene).
                 renderer.set_chunk_render_phase(rail.chunk, omsi::gfx::dx12::WorldRenderPhase::Normal,
                                                /*surface_bias=*/!modern_paths, /*decal=*/false);
-                const bool traffic_paint = in_traffic || sco_path_edit.active;
                 // (the rule colour is only looked at while painting traffic, or in the classic look: modern rails
-                //  outside the traffic tool are drawn in their kind's colour - the rule scan per rail was wasted)
-                const auto tint = (traffic_paint || !modern_paths)
-                                      ? rail_tint_for(rail.from_object, rail.owner_id, rail.path_index, rail.path_typ)
-                                      : std::array<float, 4>{1.f, 1.f, 1.f, 0.f};
+                //  outside the traffic tool are drawn in their kind's colour - the rule scan per rail was wasted.
+                //  Outside the traffic tool nobody edits rules: the rail's own copy serves until its turn above)
+                std::array<float, 4> tint{1.f, 1.f, 1.f, 0.f};
+                if (traffic_paint || (!modern_paths && (!rail.tint_known || rail.tint_sig != tint_sig))) {
+                    tint = rail_tint_for(rail.from_object, rail.owner_id, rail.path_index, rail.path_typ);
+                    std::copy(tint.begin(), tint.end(), rail.tint);
+                    rail.tint_sig = tint_sig;
+                    rail.tint_known = true;
+                } else if (!modern_paths) {
+                    std::copy(rail.tint, rail.tint + 4, tint.begin());
+                }
+                const bool chain_hit = any_chain && chain_mark[ri] != 0;
                 const bool hovered = traffic_paint && (hover_path_rail == static_cast<int>(ri));
-                const bool in_chain = traffic_paint && rail_in_traffic_chain(static_cast<int>(ri));
+                const bool in_chain = traffic_paint && chain_hit;
                 const int kk = (rail.path_typ >= 0 && rail.path_typ < 4) ? rail.path_typ : 0;
-                float br = 1.f, bg = 1.f, bb = 0.45f;
-                const bool have_brush = traffic_paint && brush_preview_rgb(br, bg, bb);
                 const bool hover_or_chain = (hovered || in_chain) && have_brush;
 
                 // TT membership (takes priority over neutral base, below traffic brush/hover)
                 int tt_state = 0; // 0 none, 2 member, 3 selected entry
                 if (tt_color_active) {
                     const auto pk = make_pk(rail.owner_id, rail.path_index);
+                    if (rail.tt_gen != s_tt_gen) {
+                        rail.tt_gen = s_tt_gen;
+                        rail.tt_member = static_cast<std::uint8_t>((tt_track_keys.count(pk) ? 1u : 0u) |
+                                                                   (tt_stn_keys.count(pk) ? 2u : 0u));
+                    }
                     if (tt_have_sel_entry && pk == tt_sel_entry_key) tt_state = 3;
-                    else if (tt_track_keys.count(pk)) tt_state = 2;
+                    else if (rail.tt_member & 1u) tt_state = 2;
                     if (tt_have_sel_stn && pk == tt_sel_stn_key) tt_state = 3;
-                    else if (tt_state == 0 && tt_stn_keys.count(pk)) tt_state = 2;
+                    else if (tt_state == 0 && (rail.tt_member & 2u)) tt_state = 2;
                 }
 
                 const bool tt_hov = tt_color_active && tt_paths_mode &&
-                                    (hover_path_rail == static_cast<int>(ri) ||
-                                     rail_in_traffic_chain(static_cast<int>(ri)));
+                                    (hover_path_rail == static_cast<int>(ri) || chain_hit);
                 if (tt_hov) {
                     // Hover candidate (and the Ctrl-chain preview): yellow
                     renderer.set_chunk_highlight(rail.chunk, modern_paths ? 1.f : 0.92f, 1.0f, 0.9f, 0.0f);
@@ -2340,9 +2450,11 @@
                     renderer.set_chunk_visible(ch, true);
                 };
                 for (std::size_t ri = 0; ri < path_rails.size(); ++ri) {
+                    // (no sphere left: the ends and rule colours of the other thousands of rails were for nothing)
+                    if (ni >= modern_node_chunks.size()) break;
                     const auto& rail = path_rails[ri];
                     if (!rail.alive) continue;
-                    if (!path_rail_in_visual_radius(rail.owner_id, rail.from_object)) continue;
+                    if (!path_rail_shown(rail)) continue;
                     float sx, sy, sz, ex, ey, ez;
                     if (!path_rail_endpoints(static_cast<int>(ri), sx, sy, sz, ex, ey, ez)) continue;
                     const auto tint =
@@ -2651,9 +2763,15 @@
                 // Stations: stops of the selected trip / links in red, hovered busstop in yellow,
                 // clicked busstop in bright red.
                 auto& ttm = omsi::tt::global_tt_man();
+                // [PERF] (noted here, painted together below: every stop went over all the places of the map, every frame)
+                struct StopPaint {
+                    std::int32_t oid;
+                    float amt, r, g, b;
+                };
+                static std::vector<StopPaint> stop_paint;
+                stop_paint.clear();
                 auto paint_obj = [&](std::int32_t oid, float amt, float r, float g, float b) {
-                    for (const auto& sp : scene_places)
-                        if (sp.alive && sp.object_id == oid) renderer.set_chunk_highlight(sp.chunk, amt, r, g, b);
+                    stop_paint.push_back(StopPaint{oid, amt, r, g, b});
                 };
                 if (ev.tool == ui::EditorTool::TracksTrips && ttm.loaded && ttm.selected_trip >= 0 &&
                     ttm.selected_trip < static_cast<int>(ttm.data.trips.size())) {
@@ -2667,12 +2785,49 @@
                     if (L.to_id) paint_obj(L.to_id, 0.85f, 0.85f, 0.02f, 0.02f);
                 }
                 if (selected_object >= 0 && static_cast<std::size_t>(selected_object) < edit_objects.size()) {
-                    const auto sm = sco::load_sco(edit_objects[static_cast<std::size_t>(selected_object)].sco_path);
+                    const auto* sm = rail_sco_get(edit_objects[static_cast<std::size_t>(selected_object)].sco_path, true);
                     if (sm && sm->special == sco::ScoSpecial::Busstop)
                         paint_obj(edit_objects[static_cast<std::size_t>(selected_object)].id, 0.95f, 1.f, 0.05f, 0.05f);
                 }
                 if (hover_object >= 0 && static_cast<std::size_t>(hover_object) < edit_objects.size())
                     paint_obj(edit_objects[static_cast<std::size_t>(hover_object)].id, 0.92f, 1.f, 0.9f, 0.f);
+                if (!stop_paint.empty()) {
+                    // The places of the objects asked for (object id, index in scene_places), by id. One walk over the
+                    // map's places, when the stops or the number of places change and otherwise every 15 frames (a
+                    // place that went to another object); each entry is checked again before it is painted.
+                    static std::vector<std::pair<std::int32_t, std::size_t>> stop_places;
+                    static std::vector<std::int32_t> stop_ids;
+                    static std::uint64_t stop_sig = 0;
+                    static std::uint32_t stop_age = 0;
+                    std::uint64_t sig = 1469598103934665603ull ^ scene_places.size();
+                    for (const auto& p : stop_paint)
+                        sig = (sig ^ static_cast<std::uint32_t>(p.oid)) * 1099511628211ull;
+                    if (sig != stop_sig || ++stop_age >= 15u) {
+                        stop_sig = sig;
+                        stop_age = 0;
+                        stop_ids.clear();
+                        for (const auto& p : stop_paint) stop_ids.push_back(p.oid);
+                        std::sort(stop_ids.begin(), stop_ids.end());
+                        stop_ids.erase(std::unique(stop_ids.begin(), stop_ids.end()), stop_ids.end());
+                        stop_places.clear();
+                        for (std::size_t pi = 0; pi < scene_places.size(); ++pi) {
+                            const auto& sp = scene_places[pi];
+                            if (sp.alive && std::binary_search(stop_ids.begin(), stop_ids.end(), sp.object_id))
+                                stop_places.emplace_back(sp.object_id, pi);
+                        }
+                        std::sort(stop_places.begin(), stop_places.end());
+                    }
+                    for (const auto& p : stop_paint) { // (in this order: the later colour wins)
+                        auto it = std::lower_bound(stop_places.begin(), stop_places.end(),
+                                                   std::pair<std::int32_t, std::size_t>(p.oid, std::size_t{0}));
+                        for (; it != stop_places.end() && it->first == p.oid; ++it) {
+                            if (it->second >= scene_places.size()) continue;
+                            const auto& sp = scene_places[it->second];
+                            if (sp.alive && sp.object_id == p.oid)
+                                renderer.set_chunk_highlight(sp.chunk, p.amt, p.r, p.g, p.b);
+                        }
+                    }
+                }
             }
             if ((edit_mode == EditMode::AttachPickSpline || ev.tool == ui::EditorTool::Spline ||
                  sco_path_edit.active) &&
@@ -6117,16 +6272,26 @@
                 preview_remesh_ms = 0.0;
                 preview_remesh_n = 0;
                 renderer.render();
-                if (boot_cloak_frames > 0 && --boot_cloak_frames == 0) {
-                    omsi::ui::dark::cloak(glfwGetWin32Window(window), false);
-                    SetForegroundWindow(glfwGetWin32Window(window));
-                    report_boot(1.f, omsi::ui::i18n::tr_lit("Listo"));
-                    cfg.boot_progress = {};
-                }
             } catch (const std::exception& ex) {
                 log::error(std::string("renderer.render: ") + ex.what());
             } catch (...) {
                 log::error("renderer.render: unknown exception");
+            }
+            // (outside the try: a frame that failed counts too, or the window would never appear)
+            if (boot_hidden_frames > 0) {
+                const HWND hwnd_boot = glfwGetWin32Window(window);
+                --boot_hidden_frames;
+                if (boot_hidden_frames == 1) {
+                    // shown with its picture already presented, and cloaked for one frame more: what the first
+                    // show changes (size, focus) is drawn before anybody sees it
+                    omsi::ui::dark::cloak(hwnd_boot, true);
+                    glfwShowWindow(window);
+                } else if (boot_hidden_frames == 0) {
+                    omsi::ui::dark::cloak(hwnd_boot, false);
+                    SetForegroundWindow(hwnd_boot);
+                    report_boot(1.f, omsi::ui::i18n::tr_lit("Listo"));
+                    cfg.boot_progress = {};
+                }
             }
             if (g_editor_frame_id <= 2) omsi::crash_report::note("frame load: post_render");
         }
@@ -6267,6 +6432,7 @@
     }
     if (hand_cursor) glfwDestroyCursor(hand_cursor);
     editor_log::shutdown();
+    glfwHideWindow(window); // (without its swap chain the window is blank: gone before the renderer is)
     imgui_overlay.shutdown();
     ultralight_overlay.shutdown();
     panel.close();

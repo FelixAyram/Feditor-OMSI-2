@@ -1,0 +1,23 @@
+#pragma once
+// Streets as they really bend: OpenStreetMap has a curve as a handful of points on it, joined by straight lines.
+#include <vector>
+
+#include "routegen/graph.hpp"
+
+namespace omsi::routegen {
+
+// The curve through a street's points, as a line of points close enough together to be the curve itself. Long straight
+// stretches stay straight and real corners stay corners (rounded a little). before / after: the point the street goes on
+// to past its ends (a crossing in the middle of a bend), null where it ends or turns.
+[[nodiscard]] std::vector<V2d> smooth_line(const std::vector<V2d>& p, const V2d* before, const V2d* after);
+
+struct Arc { // a stretch of road: straight (r 0) or a curve (r > 0 to the right)
+    V2d p, d;
+    double len = 0, r = 0;
+};
+// two arcs from p along t to q arriving along w
+bool biarc(V2d p, V2d t, V2d q, V2d w, Arc& a, Arc& b);
+// A line of points as few arcs that run into each other without a kink, never further than tol from it.
+[[nodiscard]] std::vector<Arc> fit_arcs(const std::vector<V2d>& line, double tol);
+
+} // namespace omsi::routegen

@@ -1,4 +1,5 @@
 #include "routegen/graph.hpp"
+#include "routegen/smooth.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -32,6 +33,8 @@ struct Uf {
     }
 };
 
+std::vector<V2d> cut_line(const std::vector<V2d>& p, double from, double to);
+
 double line_len(const std::vector<V2d>& p) {
     double l = 0;
     for (std::size_t i = 1; i < p.size(); ++i) l += len(p[i] - p[i - 1]);
@@ -53,6 +56,10 @@ std::string kind_of(const Tags& t) {
         const auto yes = [&](const char* k) { return tag(t, k) == "designated" || tag(t, k) == "yes"; };
         const bool shut = tag(t, "access") == "no" || tag(t, "motor_vehicle") == "no";
         if (tag(t, "bus") == "designated" || tag(t, "psv") == "designated" || (shut && (yes("bus") || yes("psv")))) return "busway";
+    }
+    if (h != "service" && (tag(t, "access") == "no" || tag(t, "motor_vehicle") == "no" || tag(t, "motorcar") == "no")) {
+        const auto bus = [&](const char* k) { return tag(t, k) == "designated" || tag(t, k) == "yes"; };
+        if (bus("bus") || bus("psv")) return "busway";
     }
     if (h == "trunk" || h == "trunk_link") {
         const int v = std::atoi(tag(t, "maxspeed").c_str());
@@ -93,8 +100,31 @@ RoadClass classify(const Edge& e, bool left_hand) {
         else c.fwd = (std::clamp)((lanes + 1) / 2, 1, 5), c.back = (std::clamp)(lanes / 2, 1, 5);
     }
     c.lane_dm = static_cast<int>(lw * 10 + 0.5);
+    c.lane_dm = c.lane_dm == 28 ? 27 : c.lane_dm == 29 || c.lane_dm == 31 ? 30 : c.lane_dm == 33 ? 32 : c.lane_dm == 34 ? 35 : c.lane_dm; // (10 cm nobody sees: one .sli for all of them)
+    if (e.highway == "service" && width == 0) c.lane_dm = e.oneway ? 32 : 26;
+    // bus lanes painted at the kerb (its own carriageway is a street of its own, see kind_of)
+    if (c.rank < 3 && e.highway != "busway" && !e.roundabout) {
+        const auto is = [&](const char* k, const char* v) { return tag(e.tags, k) == v; };
+        const auto count = [&](const char* k) { return std::atoi(tag(e.tags, k).c_str()) > 0; };
+        const auto listed = [&](const char* k) { // bus:lanes=yes|yes|designated: written from the left
+            const std::string& s = tag(e.tags, k);
+            const auto p = left_hand ? s.find('|') : s.rfind('|');
+            return !s.empty() && p != std::string::npos && (left_hand ? s.substr(0, p) : s.substr(p + 1)) == "designated";
+        };
+        const char *near_side = left_hand ? "busway:left" : "busway:right", *far_side = left_hand ? "busway:right" : "busway:left";
+        const bool both = is("busway", "lane") || is("busway:both", "lane");
+        c.bus_f = c.fwd > 1 && (both || is(near_side, "lane") || count("lanes:bus:forward") || count("lanes:psv:forward") || listed("bus:lanes:forward") ||
+                                listed("psv:lanes:forward") || (e.oneway && (count("lanes:bus") || count("lanes:psv") || listed("bus:lanes") || listed("psv:lanes"))));
+        c.bus_b = c.back > 1 && (both || is(far_side, "lane") || count("lanes:bus:backward") || count("lanes:psv:backward") || listed("bus:lanes:backward") ||
+                                 listed("psv:lanes:backward"));
+    }
     // parking: where the asphalt is wider than its lanes, else on quiet streets as they usually have
     const double lane_sum = (c.fwd + c.back) * lw;
+    if (e.roundabout) { // (its width as measured is the ring's and part of its island's)
+        if (std::atoi(tag(e.tags, "lanes").c_str()) <= 0) c.fwd = c.rank >= 2 ? 2 : 1;
+        c.lane_dm = c.fwd == 1 ? 55 : 40;
+        if (std::atof(tag(e.tags, "width").c_str()) >= 4) c.lane_dm = (std::clamp)(static_cast<int>(width * 10 / c.fwd), 30, 60);
+    }
     const bool can_park = c.rank < 3 && !link && e.highway != "service" && !e.roundabout;
     if (can_park) {
         const double spare = width > 0 ? width - lane_sum : (c.rank <= 1 ? 4.0 : 0.0);
@@ -106,11 +136,16 @@ RoadClass classify(const Edge& e, bool left_hand) {
         c.park_r_dm = left_hand ? 8 : 25;
     }
     const std::string& sw = tag(e.tags, "sidewalk");
-    c.side_dm = c.rank == 3 || sw == "no" || sw == "none" ? 0 : c.rank == 2 ? 35 : 30;
-    if (link && sw.empty()) c.side_dm = 0;
-    if (e.highway == "service") c.side_dm = 0;
+    int side = c.rank == 3 || sw == "no" || sw == "none" ? 0 : c.rank == 2 ? 35 : 30;
+    if (link && sw.empty()) side = 0;
+    if (e.highway == "service") side = 0;
+    c.side_l_dm = c.side_r_dm = side;
+    if (e.roundabout) (left_hand ? c.side_r_dm : c.side_l_dm) = (std::min)(side, 10); // (its island: a kerb)
     c.bus_lane = e.highway == "busway" || e.highway == "bus_guideway"; // (its lanes: no cars, see inst())
-    if (c.bus_lane) c.park_l_dm = c.park_r_dm = c.side_dm = 0;
+    if (c.bus_lane) c.park_l_dm = c.park_r_dm = c.side_l_dm = c.side_r_dm = 0;
+    if (c.bus_lane) c.side_l_dm = c.side_r_dm = 3; // (the kerb that keeps the cars out)
+    if (c.bus_f) (left_hand ? c.park_l_dm : c.park_r_dm) = 0;
+    if (c.bus_b) (left_hand ? c.park_r_dm : c.park_l_dm) = 0;
     return c;
 }
 
@@ -153,13 +188,25 @@ V2d Frame::tile_origin(std::int32_t gx, std::int32_t gy) const {
 double Frame::scale(std::int32_t gy) const { return kTileEq * std::cos(lat_of_row(32767.0 - gy + 0.5)) / s0_; }
 
 bool RoadClass::operator<(const RoadClass& o) const {
-    return std::tie(fwd, back, lane_dm, park_l_dm, park_r_dm, side_dm, rank, bus_lane) <
-           std::tie(o.fwd, o.back, o.lane_dm, o.park_l_dm, o.park_r_dm, o.side_dm, o.rank, o.bus_lane);
+    return std::tie(fwd, back, lane_dm, park_l_dm, park_r_dm, side_l_dm, side_r_dm, rank, bus_lane, bus_f, bus_b) <
+           std::tie(o.fwd, o.back, o.lane_dm, o.park_l_dm, o.park_r_dm, o.side_l_dm, o.side_r_dm, o.rank, o.bus_lane, o.bus_f, o.bus_b);
 }
 std::string RoadClass::stem() const {
-    return "calle_" + std::to_string(fwd) + "_" + std::to_string(back) + "_w" + std::to_string(lane_dm) + "_e" +
-           std::to_string(park_l_dm) + "_" + std::to_string(park_r_dm) + "_v" + std::to_string(side_dm) + "_t" +
-           std::to_string(rank) + (bus_lane ? "_b" : "");
+    return (bus_lane ? "metrobus_" : "calle_") + std::to_string(fwd) + "_" + std::to_string(back) + "_w" + std::to_string(lane_dm) + "_e" +
+           std::to_string(park_l_dm) + "_" + std::to_string(park_r_dm) + "_v" + std::to_string(side_l_dm) +
+           (side_l_dm != side_r_dm ? "-" + std::to_string(side_r_dm) : "") + "_t" + std::to_string(rank) + (bus_f || bus_b ? std::string("_bus") + (bus_f ? "i" : "") + (bus_b ? "v" : "") : "");
+}
+std::string RoadClass::road_stem() const {
+    RoadClass c = *this;
+    c.side_l_dm = c.side_r_dm = 0;
+    return c.stem();
+}
+
+// Ways that are no street anyone passes through: the lanes of a car park, a house's drive, closed ones.
+static bool side_way(const Tags& t) {
+    if (kind_of(t) != "service") return false;
+    const std::string &s = tag(t, "service"), &a = tag(t, "access"), &m = tag(t, "motor_vehicle");
+    return s == "parking_aisle" || s == "driveway" || s == "drive-through" || s == "emergency_access" || a == "private" || a == "no" || m == "private" || m == "no";
 }
 
 bool drivable(const Tags& t) {
@@ -225,106 +272,289 @@ std::vector<std::int64_t> route_nodes(const OsmData& d, const ORelation& r) {
     return out;
 }
 
-std::vector<std::int64_t> match_shape(const OsmData& d, const Frame& fr, const std::vector<std::pair<double, double>>& shape) {
-    std::vector<V2d> sp;
-    for (const auto& s : shape) sp.push_back(fr.to_plane(s.first, s.second));
-    // the streets' nodes near the shape, and the arcs between them
-    std::unordered_map<std::int64_t, V2d> pos;
-    std::unordered_map<std::int64_t, std::vector<std::pair<std::int64_t, double>>> adj;
-    std::map<std::pair<int, int>, std::vector<std::size_t>> grid;
-    auto cell = [](V2d p) { return std::pair<int, int>(static_cast<int>(std::floor(p.x / 60)), static_cast<int>(std::floor(p.y / 60))); };
-    for (std::size_t i = 0; i + 1 < sp.size(); ++i) {
-        const double l = len(sp[i + 1] - sp[i]);
-        for (double s = 0; s <= l; s += 30) {
-            const auto c = cell(sp[i] + (sp[i + 1] - sp[i]) * (l > 0 ? s / l : 0));
-            for (int a = -1; a <= 1; ++a)
-                for (int b = -1; b <= 1; ++b) {
-                    auto& g = grid[{c.first + a, c.second + b}];
-                    if (g.empty() || g.back() != i) g.push_back(i);
+// A roundabout: the streets of one ring. Mapped as a polygon of a dozen corners; made the circle it is, its streets'
+// ends moved onto it.
+struct Ring {
+    std::vector<std::size_t> edges;
+    std::set<std::int64_t> nodes; // where something joins it, or its streets change
+    V2d c;
+    double r = 0;
+    bool round = false;
+};
+// a street that ends in a small loop where one turns round
+static bool turning_loop(const std::vector<V2d>& p) {
+    double l = 0, a = 0;
+    for (std::size_t i = 1; i < p.size(); ++i) l += len(p[i] - p[i - 1]), a += 0.5 * cross(p[i - 1] - p[0], p[i] - p[0]);
+    return p.size() >= 4 && len(p.front() - p.back()) < 0.1 && l > 15 && l < 110 && 4 * kPi * std::fabs(a) > 0.66 * l * l;
+}
+// Two streets side by side (the two sides of an avenue, the service road along an underpass) are often drawn from one
+// and the same node, fanning out over the first metres. On the ground each starts at the street that crosses there, in
+// its own place: that is where it is made to start.
+static void start_beside(std::vector<Edge>& edges) {
+    struct Arm {
+        int e;
+        bool b;
+        std::vector<V2d> p; // from the node outwards
+    };
+    std::unordered_map<std::int64_t, std::vector<Arm>> at;
+    for (int i = 0; i < static_cast<int>(edges.size()); ++i) {
+        const auto& e = edges[static_cast<std::size_t>(i)];
+        if (e.roundabout || e.pts.size() < 2 || e.osm.front() == e.osm.back()) continue;
+        at[e.osm.front()].push_back({i, false, e.pts});
+        at[e.osm.back()].push_back({i, true, {e.pts.rbegin(), e.pts.rend()}});
+    }
+    const auto dir_at = [](const std::vector<V2d>& p, std::size_t k, double run) { // from its point k on, over `run` metres
+        V2d q = p[k];
+        double l = 0;
+        for (std::size_t i = k + 1; i < p.size() && l < run; ++i) l += len(p[i] - p[i - 1]), q = p[i];
+        return norm(q - p[k]);
+    };
+    for (const auto& [node, arms] : at) {
+        if (arms.size() < 3) continue;
+        for (std::size_t i = 0; i < arms.size(); ++i) {
+            const Arm& a = arms[i];
+            const V2d o = a.p[0];
+            double run = 0;
+            for (std::size_t k = 1; k + 1 < a.p.size() && run < 45; ++k) {
+                run += len(a.p[k] - a.p[k - 1]);
+                if (run > 45 || run < 3) continue;
+                const V2d d1 = norm(a.p[k] - o), d2 = dir_at(a.p, k, 12);
+                const double turn = std::acos(std::clamp(dot(d1, d2), -1.0, 1.0)) * 180 / kPi, off = cross(d2, a.p[k] - o);
+                if (turn < 4 || turn > 65 || std::fabs(off) < 1.5 || std::fabs(off) > 25) continue;
+                // what it runs beside
+                bool beside = false;
+                for (std::size_t j = 0; j < arms.size() && !beside; ++j) {
+                    if (j == i) continue;
+                    double l = 0;
+                    for (std::size_t m = 1; m < arms[j].p.size() && l < 90; ++m) {
+                        const V2d u = norm(arms[j].p[m] - arms[j].p[m - 1]);
+                        l += len(arms[j].p[m] - arms[j].p[m - 1]);
+                        if (dot(u, d2) > 0.978 && seg_dist(a.p[k] + d2 * 4.0, arms[j].p[m - 1], arms[j].p[m]) < std::fabs(off) * 2 + 6) beside = true;
+                    }
                 }
-        }
-    }
-    auto dist = [&](V2d p) {
-        const auto it = grid.find(cell(p));
-        double best = 1e9;
-        if (it != grid.end())
-            for (const auto i : it->second) best = (std::min)(best, seg_dist(p, sp[i], sp[i + 1]));
-        return best;
-    };
-    for (const auto& [id, w] : d.ways) {
-        if (!drivable(w.tags)) continue;
-        const std::string& ow = tag(w.tags, "oneway");
-        const bool fwd = ow != "-1", back = !(ow == "yes" || ow == "1" || tag(w.tags, "junction") == "roundabout");
-        for (std::size_t i = 0; i + 1 < w.nodes.size(); ++i) {
-            const auto a = d.nodes.find(w.nodes[i]), b = d.nodes.find(w.nodes[i + 1]);
-            if (a == d.nodes.end() || b == d.nodes.end()) continue;
-            const V2d pa = fr.to_plane(a->second.lat, a->second.lon), pb = fr.to_plane(b->second.lat, b->second.lon);
-            const double dm = dist((pa + pb) * 0.5);
-            if (dm > 60) continue;
-            const double c = len(pb - pa) * (1.0 + dm * dm / 60.0);
-            pos[w.nodes[i]] = pa;
-            pos[w.nodes[i + 1]] = pb;
-            if (fwd) adj[w.nodes[i]].push_back({w.nodes[i + 1], c});
-            if (back) adj[w.nodes[i + 1]].push_back({w.nodes[i], c});
-        }
-    }
-    if (pos.empty()) return {};
-    auto nearest = [&](V2d p) {
-        std::int64_t best = 0;
-        double bd = 1e18;
-        for (const auto& [id, q] : pos)
-            if (const double k = len(q - p); k < bd && adj.count(id)) bd = k, best = id;
-        return best;
-    };
-    // legs of ~250 m along the shape, so a route that passes a street twice keeps both passes
-    std::vector<V2d> way;
-    double acc = 1e9;
-    for (std::size_t i = 0; i < sp.size(); ++i) {
-        if (i) acc += len(sp[i] - sp[i - 1]);
-        if (acc >= 250 || i + 1 == sp.size()) way.push_back(sp[i]), acc = 0;
-    }
-    std::vector<std::int64_t> out;
-    std::int64_t from = nearest(way.front());
-    out.push_back(from);
-    for (std::size_t k = 1; k < way.size(); ++k) {
-        const std::int64_t to = nearest(way[k]);
-        if (to == from) continue;
-        std::unordered_map<std::int64_t, std::pair<double, std::int64_t>> best;
-        using Q = std::pair<double, std::int64_t>;
-        std::priority_queue<Q, std::vector<Q>, std::greater<Q>> q;
-        q.push({0, from});
-        best[from] = {0, 0};
-        bool ok = false;
-        while (!q.empty()) {
-            const auto [c, n] = q.top();
-            q.pop();
-            if (n == to) {
-                ok = true;
+                if (!beside) continue;
+                // the street it starts at: on its own side, or the one across carried on
+                double best = 0;
+                V2d x;
+                for (std::size_t j = 0; j < arms.size(); ++j) {
+                    if (j == i) continue;
+                    V2d g = dir_at(arms[j].p, 0, 10);
+                    const double s = cross(d2, g);
+                    if (std::fabs(s) < 0.75) continue;
+                    const bool mine = (s > 0) == (off > 0);
+                    if (!mine && std::fabs(off) > 12) continue;
+                    if (!mine) g = g * -1.0;
+                    const double t = off / cross(d2, g); // along it from the node: as far aside as the street is
+                    if (t <= 0 || t > 40 || (mine && t > line_len(arms[j].p) * 0.6)) continue;
+                    const V2d q = o + g * t;
+                    if (const double w = std::fabs(s) + (mine ? 1 : 0); w > best && dot(a.p[k] - q, d2) > 1) best = w, x = q;
+                }
+                if (best == 0) continue;
+                auto& e = edges[static_cast<std::size_t>(a.e)];
+                std::vector<V2d> p = e.pts; // (its other end may have been moved already)
+                if (a.b) std::reverse(p.begin(), p.end());
+                std::size_t n = 1;
+                while (n < p.size() && len(p[n] - a.p[k]) > 0.01) ++n;
+                if (n + 1 >= p.size()) break;
+                p.erase(p.begin(), p.begin() + static_cast<std::ptrdiff_t>(n));
+                p.insert(p.begin(), x);
+                if (a.b) std::reverse(p.begin(), p.end());
+                e.pts = std::move(p);
                 break;
             }
-            if (c > best[n].first || c > 6000) continue;
-            for (const auto& [m, w] : adj[n]) {
-                const auto it = best.find(m);
-                if (it == best.end() || c + w < it->second.first) best[m] = {c + w, n}, q.push({c + w, m});
+        }
+    }
+}
+
+static std::vector<Ring> find_rings(std::vector<Edge>& edges, bool left_hand) {
+    std::vector<Ring> out;
+    for (auto& e : edges) {
+        if (e.roundabout || e.bridge || e.tunnel || !turning_loop(e.pts)) continue;
+        double a = 0;
+        for (std::size_t i = 1; i < e.pts.size(); ++i) a += cross(e.pts[i - 1] - e.pts[0], e.pts[i] - e.pts[0]);
+        if (!e.oneway && (a < 0) != left_hand) {
+            if (e.on_route) continue; // (a line may go round it the other way)
+            std::reverse(e.osm.begin(), e.osm.end());
+            std::reverse(e.pts.begin(), e.pts.end());
+        }
+        e.roundabout = e.oneway = true;
+        V2d m{};
+        for (std::size_t i = 1; i < e.pts.size(); ++i) m = m + e.pts[i];
+        m = m * (1.0 / static_cast<double>(e.pts.size() - 1));
+        const double r = line_len(e.pts) / (2 * kPi);
+        const V2d c = e.pts[0] + norm(m - e.pts[0]) * r, s = e.pts[0] - c;
+        double turn = 0;
+        for (std::size_t i = 1; i < e.pts.size(); ++i) turn += std::atan2(cross(e.pts[i - 1] - m, e.pts[i] - m), dot(e.pts[i - 1] - m, e.pts[i] - m));
+        const double a0 = std::atan2(s.y, s.x);
+        for (std::size_t i = 0, n = e.pts.size() - 1; i <= n; ++i) {
+            const double t = a0 + (turn < 0 ? -2 : 2) * kPi * static_cast<double>(i) / static_cast<double>(n);
+            e.pts[i] = c + V2d{std::cos(t), std::sin(t)} * r;
+        }
+    }
+    std::vector<int> of(edges.size(), -1);
+    for (std::size_t i = 0; i < edges.size(); ++i) {
+        if (!edges[i].roundabout || of[i] >= 0) continue;
+        Ring g;
+        std::vector<std::size_t> todo{i};
+        of[i] = static_cast<int>(out.size());
+        while (!todo.empty()) {
+            const std::size_t k = todo.back();
+            todo.pop_back();
+            g.edges.push_back(k);
+            for (const auto n : {edges[k].osm.front(), edges[k].osm.back()}) {
+                if (!g.nodes.insert(n).second) continue;
+                for (std::size_t j = 0; j < edges.size(); ++j)
+                    if (edges[j].roundabout && of[j] < 0 && (edges[j].osm.front() == n || edges[j].osm.back() == n)) of[j] = of[i], todo.push_back(j);
             }
         }
-        if (!ok) continue; // (the next leg tries from the same place)
-        std::vector<std::int64_t> leg;
-        for (std::int64_t n = to; n != from; n = best[n].second) leg.push_back(n);
-        std::reverse(leg.begin(), leg.end());
-        // a waypoint a few metres past a turn made it go there and back: undo it
-        for (const auto n : leg) {
-            if (out.size() >= 2 && out[out.size() - 2] == n) out.pop_back();
-            else out.push_back(n);
+        // the circle through its points
+        V2d m{};
+        double w = 0;
+        for (const auto k : g.edges)
+            for (const auto& p : edges[k].pts) m = m + p, w += 1;
+        m = m * (1.0 / w);
+        double xx = 0, xy = 0, yy = 0, xz = 0, yz = 0;
+        for (const auto k : g.edges)
+            for (const auto& p : edges[k].pts) {
+                const V2d q = p - m;
+                const double z = dot(q, q);
+                xx += q.x * q.x, xy += q.x * q.y, yy += q.y * q.y, xz += q.x * z, yz += q.y * z;
+            }
+        g.c = m;
+        if (const double det = xx * yy - xy * xy; det > 1e-3) g.c = m + V2d{(xz * yy - yz * xy) / det * 0.5, (yz * xx - xz * xy) / det * 0.5};
+        double lo = 1e9, hi = 0, sum = 0, turn = 0;
+        for (const auto k : g.edges)
+            for (std::size_t j = 0; j < edges[k].pts.size(); ++j) {
+                const V2d q = edges[k].pts[j] - g.c;
+                const double d = len(q);
+                lo = (std::min)(lo, d), hi = (std::max)(hi, d), sum += d;
+                if (j) {
+                    const V2d b = edges[k].pts[j - 1] - g.c;
+                    turn += std::atan2(cross(b, q), dot(b, q));
+                }
+            }
+        g.r = sum / w;
+        g.round = g.r >= 3 && g.r < 120 && std::fabs(std::fabs(turn) - 2 * kPi) < 0.2 && hi - lo < (std::max)(1.6, 0.16 * g.r);
+        if (!g.round) {
+            g.c = m, g.r = 0;
+            for (const auto k : g.edges)
+                for (const auto& p : edges[k].pts) g.r = (std::max)(g.r, len(p - m));
+        } else {
+            const auto onto = [&](V2d p) { return g.c + norm(p - g.c) * g.r; };
+            for (const auto k : g.edges) {
+                auto& e = edges[k];
+                double sw = 0;
+                for (std::size_t j = 1; j < e.pts.size(); ++j) {
+                    const V2d a = e.pts[j - 1] - g.c, b = e.pts[j] - g.c;
+                    sw += std::atan2(cross(a, b), dot(a, b));
+                }
+                const V2d s = e.pts.front() - g.c;
+                const double a0 = std::atan2(s.y, s.x);
+                const int n = (std::max)(static_cast<int>(e.osm.size()) - 1, static_cast<int>(std::ceil(std::fabs(sw) * g.r / 2.0)));
+                std::vector<V2d> v;
+                for (int j = 0; j <= n; ++j) v.push_back(g.c + V2d{std::cos(a0 + sw * j / n), std::sin(a0 + sw * j / n)} * g.r);
+                e.pts = std::move(v);
+            }
+            for (auto& e : edges) {
+                if (e.roundabout) continue;
+                if (g.nodes.count(e.osm.front())) e.pts.front() = onto(e.pts.front());
+                if (g.nodes.count(e.osm.back())) e.pts.back() = onto(e.pts.back());
+            }
         }
-        from = to;
+        out.push_back(std::move(g));
     }
     return out;
 }
 
-Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::vector<std::int64_t>>& routes, double corridor,
+// An avenue's two halves, a bus road between them, a service road beside: where another street runs along close by, the
+// sidewalk between the two is the median that is really there - half of it each - instead of lying on the other's lanes.
+static void fit_sidewalks(Network& net) {
+
+    constexpr double kCell = 30;
+    std::map<std::pair<int, int>, std::vector<std::pair<int, int>>> grid; // -> (edge, stretch)
+    const auto cell = [&](V2d p) { return std::pair{static_cast<int>(std::floor(p.x / kCell)), static_cast<int>(std::floor(p.y / kCell))}; };
+    for (int i = 0; i < static_cast<int>(net.edges.size()); ++i) {
+        const auto& p = net.edges[static_cast<std::size_t>(i)].pts;
+        for (int k = 1; k < static_cast<int>(p.size()); ++k) {
+            const V2d a = p[static_cast<std::size_t>(k - 1)], b = p[static_cast<std::size_t>(k)];
+            const int n = static_cast<int>(len(b - a) / (kCell * 0.5)) + 1;
+            for (int j = 0; j <= n; ++j) {
+                auto& v = grid[cell(a + (b - a) * (static_cast<double>(j) / n))];
+                if (v.empty() || v.back() != std::pair{i, k}) v.push_back({i, k});
+            }
+        }
+    }
+    std::vector<std::pair<int, int>> fit(net.edges.size());
+    std::vector<double> tight(net.edges.size(), 0.0); // how much of its width another street's asphalt takes
+    for (int i = 0; i < static_cast<int>(net.edges.size()); ++i) {
+        const auto& e = net.edges[static_cast<std::size_t>(i)];
+        fit[static_cast<std::size_t>(i)] = {e.cls.side_l_dm, e.cls.side_r_dm};
+        std::vector<double> gap[2], raw;
+        const double l = line_len(e.pts), step = (std::max)(2.0, l / 60);
+        double at = 0;
+        std::size_t k = 1;
+        const double rh = e.cls.road_half();
+        for (double s = step * 0.5; s < l; s += step) {
+            while (k + 1 < e.pts.size() && s - at > len(e.pts[k] - e.pts[k - 1])) at += len(e.pts[k] - e.pts[k - 1]), ++k;
+            const V2d d = norm(e.pts[k] - e.pts[k - 1]), p = e.pts[k - 1] + d * (s - at);
+            double g[2] = {1e9, 1e9}, least = 0;
+            const auto c = cell(p);
+            for (int a = -1; a <= 1; ++a)
+                for (int b = -1; b <= 1; ++b) {
+                    const auto it = grid.find({c.first + a, c.second + b});
+                    if (it == grid.end()) continue;
+                    for (const auto& [oi, ok] : it->second) {
+                        if (oi == i) continue;
+                        const auto& o = net.edges[static_cast<std::size_t>(oi)];
+                        const V2d q0 = o.pts[static_cast<std::size_t>(ok - 1)], q1 = o.pts[static_cast<std::size_t>(ok)];
+                        if (std::fabs(dot(norm(q1 - q0), d)) < 0.94 || tag(o.tags, "layer") != tag(e.tags, "layer")) continue;
+                        double t = 0;
+                        const double dist = seg_dist(p, q0, q1, &t);
+                        if (t <= 0 || t >= 1) continue;
+                        const int side = cross(d, q0 + (q1 - q0) * t - p) > 0 ? 0 : 1; // left, right
+                        const double free = dist - rh - o.cls.road_half();
+                        if (free < -rh) continue; // (the same street mapped twice)
+                        if (o.oneway && e.oneway) least = (std::min)(least, free * rh / (rh + o.cls.road_half()));
+                        g[side] = (std::min)(g[side], o.cls.side_dm() > 0 ? free * 0.5 : free);
+                    }
+                }
+            for (int side = 0; side < 2; ++side) gap[side].push_back(g[side]);
+            raw.push_back(least);
+        }
+        if (!raw.empty()) {
+            std::sort(raw.begin(), raw.end());
+            tight[static_cast<std::size_t>(i)] = -raw[raw.size() / 3]; // (along a third of it at least)
+        }
+        if (e.cls.side_dm() == 0) continue;
+        for (int side = 0; side < 2; ++side) {
+            auto& v = gap[side];
+            if (v.empty()) continue;
+            const auto near_n = std::count_if(v.begin(), v.end(), [](double x) { return x < 6.0; });
+            if (near_n * 4 < static_cast<std::ptrdiff_t>(v.size())) continue; // (only passes close by at one end)
+            std::sort(v.begin(), v.end());
+            const double room = v[static_cast<std::size_t>(near_n) / 8]; // (nearly all along, a pinch or two aside)
+            int& w = side == 0 ? fit[static_cast<std::size_t>(i)].first : fit[static_cast<std::size_t>(i)].second;
+            // (a wide median: its kerb and a strip of paving, the ground between)
+            const int dm = room > 2.6 ? 10 : static_cast<int>(room * 2.0 + 0.02) * 5;
+            w = (std::min)(w, (std::max)(0, dm));
+        }
+    }
+    for (std::size_t i = 0; i < net.edges.size(); ++i) {
+        auto& c = net.edges[i].cls;
+        c.side_l_dm = fit[i].first, c.side_r_dm = fit[i].second;
+        // two carriageways drawn wider than the ground between their middle lines: no parking there, then narrower lanes
+        double over = tight[i];
+        if (over < 0.25) continue;
+        for (int* park : {&c.park_l_dm, &c.park_r_dm})
+            if (over > 0.6 && *park > 0) over -= *park * 0.05, *park = 0;
+        if (over > 0.1) c.lane_dm = (std::max)((std::min)(27, c.lane_dm), c.lane_dm - static_cast<int>(std::ceil(over * 20.0 / (c.fwd + c.back))));
+    }
+}
+
+Network build_network(const OsmData& d,
+ const Frame& fr, const std::vector<std::vector<std::int64_t>>& routes, double corridor,
                       bool left_hand, const std::function<double(const Edge&)>& measure,
-                      const std::set<std::pair<std::int64_t, std::int64_t>>& apart) {
+                      const std::set<std::pair<std::int64_t, std::int64_t>>& apart, const std::function<bool(V2d)>& also) {
     Network net;
     net.left_hand = left_hand;
     std::set<std::pair<std::int64_t, std::int64_t>> on_route;
@@ -376,7 +606,7 @@ Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::
     std::sort(ways.begin(), ways.end(), [](const OWay* a, const OWay* b) { return a->id < b->id; });
     for (const OWay* w : ways) {
         if (!drivable(w->tags) || w->nodes.size() < 2) continue;
-        const bool minor = kind_of(w->tags) == "service"; // (driveways and car parks only when the bus uses them)
+        const bool minor = side_way(w->tags); // (only when the bus uses them)
         if (tag(w->tags, "tunnel") == "yes") {
             bool any = false;
             for (std::size_t i = 0; i + 1 < w->nodes.size(); ++i)
@@ -395,7 +625,8 @@ Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::
             V2d a, b;
             const bool ok = pos(w->nodes[i], a) && pos(w->nodes[i + 1], b);
             const bool rt = on_route.count({(std::min)(w->nodes[i], w->nodes[i + 1]), (std::max)(w->nodes[i], w->nodes[i + 1])}) > 0;
-            const bool keep = ok && (rt || (!minor && near_route((a + b) * 0.5, reach) && (near_route(a, reach) || near_route(b, reach))));
+            const bool keep = ok && (rt || (!minor && ((also && (also(a) || also(b) || also((a + b) * 0.5))) ||
+                                              (near_route((a + b) * 0.5, reach) && (near_route(a, reach) || near_route(b, reach))))));
             if (!keep || (!cur.n.empty() && rt != cur.route)) flush();
             if (!keep) continue;
             if (cur.n.empty()) cur.n.push_back(w->nodes[i]), cur.p.push_back(a), cur.route = rt;
@@ -403,6 +634,61 @@ Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::
             cur.p.push_back(b);
         }
         flush();
+    }
+    // At a crossing every street that is there, the ones that lead away from the line too: a short piece of them. Without
+    // them a crossing at the map's edge was a bend, or two one-ways that meet with no way on.
+    {
+        std::unordered_map<std::int64_t, int> n_at;
+        std::set<std::pair<std::int64_t, std::int64_t>> have;
+        const auto pair_of = [](std::int64_t a, std::int64_t b) { return std::pair{(std::min)(a, b), (std::max)(a, b)}; };
+        for (const auto& r : runs)
+            for (std::size_t i = 0; i < r.n.size(); ++i) {
+                n_at[r.n[i]] += i == 0 || i + 1 == r.n.size() ? 1 : 2;
+                if (i) have.insert(pair_of(r.n[i - 1], r.n[i]));
+            }
+        std::int64_t made = 0;
+        std::vector<Run> more;
+        for (const OWay* w : ways) {
+            if (!drivable(w->tags) || w->nodes.size() < 2 || side_way(w->tags) || tag(w->tags, "tunnel") == "yes") continue;
+            for (std::size_t i = 0; i < w->nodes.size(); ++i) {
+                const auto it = n_at.find(w->nodes[i]);
+                if (it == n_at.end() || it->second < 2) continue;
+                for (const int step : {-1, 1}) {
+                    Run r{w, {w->nodes[i]}, {}, false};
+                    V2d p;
+                    if (!pos(w->nodes[i], p)) continue;
+                    r.p.push_back(p);
+                    double l = 0;
+                    bool to_other = false;
+                    for (std::ptrdiff_t k = static_cast<std::ptrdiff_t>(i) + step; k >= 0 && k < static_cast<std::ptrdiff_t>(w->nodes.size()) && l < 110 && !to_other; k += step) {
+                        const auto id = w->nodes[static_cast<std::size_t>(k)];
+                        if (have.count(pair_of(r.n.back(), id)) || !pos(id, p)) break;
+                        l += len(p - r.p.back());
+                        r.n.push_back(id), r.p.push_back(p);
+                        to_other = n_at.count(id) > 0;
+                    }
+                    if (r.n.size() < 2) continue;
+                    constexpr double kStub = 45;
+                    if (!(to_other && l < 110)) {
+                        double s = 0;
+                        for (std::size_t k = 1; k < r.p.size(); ++k) {
+                            const double d = len(r.p[k] - r.p[k - 1]);
+                            if (s + d > kStub) {
+                                r.p[k] = r.p[k - 1] + (r.p[k] - r.p[k - 1]) * ((kStub - s) / d);
+                                r.n[k] = -(++made); // (no node of the map's)
+                                r.n.resize(k + 1), r.p.resize(k + 1);
+                                break;
+                            }
+                            s += d;
+                        }
+                    }
+                    for (std::size_t k = 1; k < r.n.size(); ++k) have.insert(pair_of(r.n[k - 1], r.n[k]));
+                    if (step < 0) std::reverse(r.n.begin(), r.n.end()), std::reverse(r.p.begin(), r.p.end());
+                    more.push_back(std::move(r));
+                }
+            }
+        }
+        runs.insert(runs.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
     }
     // how many pieces of street meet at each node
     for (const auto& r : runs) {
@@ -475,7 +761,11 @@ Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::
             if (ne.osm.back() != n) flip(ne);
             if (nb.osm.front() != n) flip(nb);
         }
-        if (ne.osm.front() == nb.osm.back()) continue; // (a closed ring stays two halves)
+        if (ne.osm.front() == nb.osm.back()) { // (a closed ring stays two halves, a loop to turn round in is one)
+            auto p = ne.pts;
+            p.insert(p.end(), nb.pts.begin() + 1, nb.pts.end());
+            if (ne.roundabout || !turning_loop(p)) continue;
+        }
         if (ne.name.empty()) ne.name = nb.name;
         ne.way_b = nb.way_b;
         ne.osm.insert(ne.osm.end(), nb.osm.begin() + 1, nb.osm.end());
@@ -490,12 +780,62 @@ Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::
     }
     for (std::size_t i = 0; i < raw.size(); ++i)
         if (!dead[i] && line_len(raw[i].pts) > 0.5) net.edges.push_back(std::move(raw[i]));
+    const auto rings = find_rings(net.edges, left_hand);
+    start_beside(net.edges);
+    // every street the curve it is, on through the crossings in the middle of a bend
+    {
+        std::unordered_map<std::int64_t, std::vector<std::pair<int, bool>>> ends;
+        std::vector<std::vector<V2d>> was(net.edges.size());
+        for (int i = 0; i < static_cast<int>(net.edges.size()); ++i) {
+            const auto& e = net.edges[static_cast<std::size_t>(i)];
+            was[static_cast<std::size_t>(i)] = e.pts;
+            ends[e.osm.front()].push_back({i, false});
+            ends[e.osm.back()].push_back({i, true});
+        }
+        const auto next_of = [&](int i, bool b) { // the point after the first one of edge i's end
+            const auto& p = was[static_cast<std::size_t>(i)];
+            for (std::size_t k = 1; k + 1 < p.size(); ++k)
+                if (const V2d q = b ? p[p.size() - 1 - k] : p[k]; len(q - (b ? p.back() : p.front())) > 4) return q;
+            return b ? p.front() : p.back();
+        };
+        const auto on = [&](int i, bool b, V2d& q) { // where the street goes on to past that end
+            const auto& e = net.edges[static_cast<std::size_t>(i)];
+            const V2d p = b ? e.pts.back() : e.pts.front(), d = norm(p - next_of(i, b));
+            double best = 0.93;
+            bool any = false;
+            for (const auto& [j, jb] : ends[b ? e.osm.back() : e.osm.front()]) {
+                const auto& o = net.edges[static_cast<std::size_t>(j)];
+                if ((j == i && jb == b) || o.roundabout || (e.oneway && o.oneway && b == jb)) continue;
+                const V2d n = next_of(j, jb);
+                if (const double c = dot(d, norm(n - p)) + (o.name == e.name ? 0.02 : 0); c > best) best = c, q = n, any = true;
+            }
+            return any;
+        };
+        std::vector<std::vector<V2d>> now(net.edges.size());
+        for (int i = 0; i < static_cast<int>(net.edges.size()); ++i) {
+            const auto& e = net.edges[static_cast<std::size_t>(i)];
+            if (e.roundabout) continue;
+            V2d a, b;
+            const bool ha = on(i, false, a), hb = on(i, true, b);
+            now[static_cast<std::size_t>(i)] = smooth_line(e.pts, ha ? &a : nullptr, hb ? &b : nullptr);
+        }
+        for (std::size_t i = 0; i < now.size(); ++i)
+            if (now[i].size() >= 2) net.edges[i].pts = std::move(now[i]);
+    }
     for (auto& e : net.edges) {
         const std::string& lt = tag(e.tags, "lanes");
         if (lt.empty() && tag(e.tags, "width").empty() && measure) e.measured = measure(e);
         e.cls = classify(e, left_hand);
         e.length = line_len(e.pts);
     }
+    for (const auto& g : rings) { // (one width all the way round)
+        const RoadClass* k = nullptr;
+        for (const auto i : g.edges)
+            if (const auto& c = net.edges[i].cls; !k || c.fwd > k->fwd || (c.fwd == k->fwd && c.rank > k->rank)) k = &c;
+        const RoadClass c = *k;
+        for (const auto i : g.edges) net.edges[i].cls = c;
+    }
+    fit_sidewalks(net);
 
     // crossings: end nodes, the near ones made one
     std::unordered_map<std::int64_t, int> idx;
@@ -511,34 +851,25 @@ Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::
     for (auto& e : net.edges) e.a = node(e.osm.front(), e.pts.front()), e.b = node(e.osm.back(), e.pts.back());
     const int N = static_cast<int>(ids.size());
     Uf uf(N);
-    std::vector<bool> ring(static_cast<std::size_t>(N), false);
-    std::vector<double> ring_r(static_cast<std::size_t>(N), 0.0);
-    // small roundabouts: every node of the ring one crossing
-    std::map<int, std::vector<const Edge*>> rings; // by a union of touching roundabout edges
-    {
-        Uf ru(N);
-        for (const auto& e : net.edges)
-            if (e.roundabout) ru.join(e.a, e.b);
-        for (const auto& e : net.edges)
-            if (e.roundabout) rings[ru.find(e.a)].push_back(&e);
-        for (const auto& [root, es] : rings) {
-            V2d c{};
-            double w = 0;
-            for (const auto* e : es)
-                for (const auto& p : e->pts) c = c + p, w += 1;
-            c = c * (1.0 / w);
-            double r = 0;
-            for (const auto* e : es)
-                for (const auto& p : e->pts) r = (std::max)(r, len(p - c));
-            if (r > 26) continue; // (a large one: its ring is laid as streets)
-            for (const auto* e : es) {
-                uf.join(e->a, e->b);
-                ring[static_cast<std::size_t>(e->a)] = ring[static_cast<std::size_t>(e->b)] = true;
-                ring_r[static_cast<std::size_t>(e->a)] = ring_r[static_cast<std::size_t>(e->b)] = r;
-            }
+    std::vector<int> ring(static_cast<std::size_t>(N), -1); // small roundabouts: every node of the ring one crossing
+    std::map<int, const Edge*> mini;
+    for (std::size_t g = 0; g < rings.size(); ++g) {
+        const auto& R = rings[g];
+        if (R.r > 26) continue; // (a large one: its ring is laid as streets)
+        const int first = idx.at(*R.nodes.begin());
+        for (const auto n : R.nodes) uf.join(first, idx.at(n)), ring[static_cast<std::size_t>(idx.at(n))] = static_cast<int>(g);
+        // a road's way in and its way out, round an island at the mouth: as far as where they part
+        std::map<int, int> meet;
+        for (const auto& e : net.edges) {
+            if (e.roundabout || !e.oneway || e.length > 45) continue;
+            const bool a = R.nodes.count(e.osm.front()) > 0, b = R.nodes.count(e.osm.back()) > 0;
+            if (a != b) meet[a ? e.b : e.a] |= a ? 1 : 2;
         }
+        for (const auto& [n, k] : meet)
+            if (k == 3 && deg[static_cast<std::size_t>(n)] <= 4 && len(np[static_cast<std::size_t>(n)] - R.c) < R.r + 40) uf.join(first, n), ring[static_cast<std::size_t>(n)] = static_cast<int>(g);
     }
-    auto trim_at = [&](const std::vector<std::vector<std::pair<int, V2d>>>& arms, int c, const Edge& e, V2d dir) {
+    auto trim_at = 
+[&](const std::vector<std::vector<std::pair<int, V2d>>>& arms, int c, const Edge& e, V2d dir) {
         // how far from the middle this street must stop so that its kerbs meet its neighbours' with a round corner
         const double w = e.cls.half();
         double t = 6.0;
@@ -574,7 +905,7 @@ Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::
         for (int i = 0; i < static_cast<int>(net.edges.size()); ++i) {
             auto& e = net.edges[static_cast<std::size_t>(i)];
             const int ca = uf.find(e.a), cb = uf.find(e.b);
-            e.inner = ca == cb && (e.length < 60 || ring[static_cast<std::size_t>(e.a)]);
+            e.inner = ca == cb && (e.length < 60 || ring[static_cast<std::size_t>(e.a)] >= 0);
             if (e.inner) continue;
             arms[static_cast<std::size_t>(ca)].push_back({i, norm(e.pts[1] - e.pts[0])});
             arms[static_cast<std::size_t>(cb)].push_back({i, norm(e.pts[e.pts.size() - 2] - e.pts.back())});
@@ -588,6 +919,8 @@ Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::
             if (ca == cb || e.bridge || e.tunnel) continue;
             const bool ja = arms[static_cast<std::size_t>(ca)].size() >= 3, jb = arms[static_cast<std::size_t>(cb)].size() >= 3;
             if (!ja || !jb) continue;
+            // (the next crossing after a roundabout is a crossing of its own)
+            if (e.length > 14 && (ring[static_cast<std::size_t>(e.a)] >= 0 || ring[static_cast<std::size_t>(e.b)] >= 0)) continue;
             if (!apart.empty() && apart.count({(std::min)(e.osm.front(), e.osm.back()), (std::max)(e.osm.front(), e.osm.back())})) continue;
             const double ta = trim_at(arms, ca, e, norm(e.pts[1] - e.pts[0])) + crad[static_cast<std::size_t>(ca)] * 0.5;
             const double tb = trim_at(arms, cb, e, norm(e.pts[e.pts.size() - 2] - e.pts.back())) + crad[static_cast<std::size_t>(cb)] * 0.5;
@@ -612,7 +945,15 @@ Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::
         }
         auto& c = net.clusters[static_cast<std::size_t>(it->second)];
         c.nodes.push_back(ids[static_cast<std::size_t>(i)]);
-        if (ring[static_cast<std::size_t>(i)]) c.roundabout = true, c.ring_r = (std::max)(c.ring_r, ring_r[static_cast<std::size_t>(i)]);
+        if (const int g = ring[static_cast<std::size_t>(i)]; g >= 0) {
+            const auto& R = rings[static_cast<std::size_t>(g)];
+            c.round = c.roundabout ? c.round && c.c.x == R.c.x && c.c.y == R.c.y : R.round; // (two in one: no)
+            c.roundabout = true;
+            c.ring_r = R.r;
+            c.ring_w = 2 * net.edges[R.edges.front()].cls.road_half();
+            c.ring_lanes = net.edges[R.edges.front()].cls.fwd;
+            if (R.round) c.c = R.c;
+        }
         net.node_cluster[ids[static_cast<std::size_t>(i)]] = it->second;
     }
     for (int i = 0; i < static_cast<int>(net.edges.size()); ++i) {
@@ -627,6 +968,16 @@ Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::
         net.clusters[static_cast<std::size_t>(e.a)].edges.push_back(i);
         net.clusters[static_cast<std::size_t>(e.b)].edges.push_back(i);
     }
+    for (auto& c : net.clusters) {
+        if (c.roundabout || c.nodes.size() != 1 || c.edges.size() < 3) continue;
+        const auto it = d.nodes.find(c.nodes[0]);
+        if (it == d.nodes.end() || tag(it->second.tags, "highway") != "mini_roundabout") continue;
+        c.roundabout = c.round = c.mini = true;
+        c.ring_r = 4.5, c.ring_w = 5;
+    }
+    std::map<int, std::vector<int>> inside_of; // crossing -> the streets inside it
+    for (int i = 0; i < static_cast<int>(net.edges.size()); ++i)
+        if (net.edges[static_cast<std::size_t>(i)].inner) inside_of[net.edges[static_cast<std::size_t>(i)].a].push_back(i);
     const auto lit = [](const Tags& t) {
         return tag(t, "highway") == "traffic_signals" || tag(t, "crossing") == "traffic_signals" || tag(t, "crossing:signals") == "yes";
     };
@@ -643,12 +994,13 @@ Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::
             const double shift = (p.cls.road_half() - 0.1 * p.cls.park_l_dm) - (B.road_half() - 0.1 * pl); // of its lanes, sideways
             taper = (p.cls.fwd != f || p.cls.back != k || std::fabs(shift) > 0.45 || std::fabs(p.cls.half() - B.half()) > 0.6) && !p.cls.bus_lane && !B.bus_lane;
             c.joint = !taper;
+            // two streets that leave it the same way: where the map's edge cut the third one off, no crossing to make
+            const V2d pd = p.a == me ? norm(p.pts[1] - p.pts[0]) : norm(p.pts[p.pts.size() - 2] - p.pts.back());
+            const V2d qd = q.a == me ? norm(q.pts[1] - q.pts[0]) : norm(q.pts[q.pts.size() - 2] - q.pts.back());
+            if (dot(pd, qd) > 0.7) c.joint = true, taper = false;
         }
-        const auto c_rank = [&](const Cluster& k) {
-            int r = 0;
-            for (const int x : k.edges) r = (std::max)(r, net.edges[static_cast<std::size_t>(x)].cls.rank);
-            return r;
-        };
+        std::vector<int> within;
+        if (const auto it = inside_of.find(static_cast<int>(&c - net.clusters.data())); it != inside_of.end()) within = it->second;
         // the cuts, and the traffic lights (mapped on the crossing's node, or on each way just before it)
         for (const int ei : c.edges) {
             auto& e = net.edges[static_cast<std::size_t>(ei)];
@@ -658,7 +1010,7 @@ Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::
                 std::vector<V2d> p = e.pts;
                 if (side) std::reverse(p.begin(), p.end());
                 double cut = 0;
-                if (c.edges.size() >= 2 && !c.joint) {
+                if ((c.edges.size() >= 2 || c.round) && !c.joint) {
                     std::vector<std::vector<std::pair<int, V2d>>> one(1);
                     for (const int oi : c.edges) {
                         const auto& o = net.edges[static_cast<std::size_t>(oi)];
@@ -666,50 +1018,76 @@ Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::
                         if (o.b == ci) one[0].push_back({oi, norm(o.pts[o.pts.size() - 2] - o.pts.back())});
                     }
                     double want = trim_at(one, 0, e, norm(p[1] - p[0]));
-                    if (c.roundabout) want = (std::max)(want, c.ring_r + 10.0);
+                    if (c.round) want = (std::max)(want, c.ring_r + c.ring_w * 0.5 + (c.mini ? 4.0 : 7.0));
                     if (taper) {
                         const auto &x = net.edges[static_cast<std::size_t>(c.edges[0])].cls, &y = net.edges[static_cast<std::size_t>(c.edges[1])].cls;
                         want = (std::clamp)(4.0 + 3.0 * std::fabs(x.road_half() - y.road_half()), 6.0, 16.0) * (e.cls.rank >= 2 ? 1.5 : 1.0);
                     }
-                    // counted from the crossing's middle, along the street
-                    double s = 0, l = line_len(p);
-                    while (s < l && [&] {
-                        double k = s;
-                        for (std::size_t i = 1; i < p.size(); ++i) {
-                            const double sl = len(p[i] - p[i - 1]);
-                            if (k <= sl) return len(p[i - 1] + (p[i] - p[i - 1]) * (sl > 0 ? k / sl : 0) - c.c) < want;
-                            k -= sl;
-                        }
-                        return false;
-                    }())
-                        s += 0.5;
-                    // not cut inside another street's own ground: of an avenue's two halves (and its bus lanes) the far one
-                    // is off the crossing's middle, and a side street cut short there pinched the avenue's kerb
-                    if (!c.roundabout && !taper && c.nodes.size() > 1) {
-                        const double round = c_rank(c) >= 2 ? 6.0 : 4.0;
+                    double s = 0;
+                    const double l = line_len(p);
+                    if (c.round || taper) {
+                        // counted from the crossing's middle, along the street
+                        while (s < l && [&] {
+                            double k = s;
+                            for (std::size_t i = 1; i < p.size(); ++i) {
+                                const double sl = len(p[i] - p[i - 1]);
+                                if (k <= sl) return len(p[i - 1] + (p[i] - p[i - 1]) * (sl > 0 ? k / sl : 0) - c.c) < want;
+                                k -= sl;
+                            }
+                            return false;
+                        }())
+                            s += 0.5;
+                    }
+                    if (!taper && !c.mini) {
+                        // as far as either of its sides still lies on another street of the crossing (or its sidewalk), and
+                        // the corner's round
+                        struct Other {
+                            std::vector<V2d> p;
+                            double l = 0, r = 0;
+                        };
+                        std::vector<Other> os;
                         for (const int oi : c.edges) {
-                            if (oi == ei) continue;
                             const auto& o = net.edges[static_cast<std::size_t>(oi)];
-                            for (int os = 0; os < 2; ++os) {
-                                if ((os == 0 ? o.a : o.b) != ci) continue;
-                                const V2d o0 = os ? o.pts.back() : o.pts.front(), od = norm((os ? o.pts[o.pts.size() - 2] : o.pts[1]) - o0);
-                                const V2d ed = norm(p[1] - p[0]);
-                                if (std::fabs(cross(od, ed)) < 0.6) continue;
-                                const double need = o.cls.road_half() + e.cls.road_half() * std::fabs(dot(od, ed)) + round, top = (std::min)(45.0, l * 0.42);
-                                double at = 0, clear = -1;
-                                std::size_t i = 1;
-                                for (double k = 0; k < top; k += 1) {
-                                    while (i + 1 < p.size() && k - at > len(p[i] - p[i - 1])) at += len(p[i] - p[i - 1]), ++i;
-                                    const V2d x = p[i - 1] + norm(p[i] - p[i - 1]) * (k - at);
-                                    const double along = dot(x - o0, od), off = std::fabs(cross(od, x - o0));
-                                    if (off < need && along > -30 && along < 30) clear = k + 1;
-                                }
-                                if (clear > s && clear < top) s = clear;
+                            for (int k = 0; k < 2; ++k) {
+                                if ((k == 0 ? o.a : o.b) != ci || (oi == ei && k == side)) continue;
+                                Other q{o.pts, o.cls.half_at(k ? 1 : -1), o.cls.half_at(k ? -1 : 1)};
+                                if (k) std::reverse(q.p.begin(), q.p.end());
+                                if (oi == ei) q.p = cut_line(q.p, 0, l * 0.45); // (a street that comes back to where it left)
+                                os.push_back(std::move(q));
                             }
                         }
+                        for (const int oi : within) {
+                            const auto& o = net.edges[static_cast<std::size_t>(oi)];
+                            os.push_back({o.pts, o.cls.half_at(-1), o.cls.half_at(1)});
+                        }
+                        const double hl = e.cls.half_at(side ? 1 : -1), hr = e.cls.half_at(side ? -1 : 1), top = (std::min)(60.0, e.a == e.b ? l * 0.45 : l);
+                        double at = 0, last = 0;
+                        std::size_t i = 1;
+                        for (double k = 0; k <= top; k += 0.5) {
+                            while (i + 1 < p.size() && k - at > len(p[i] - p[i - 1])) at += len(p[i] - p[i - 1]), ++i;
+                            const V2d d = norm(p[i] - p[i - 1]), x = p[i - 1] + d * (k - at);
+                            for (const V2d q : {x - right_of(d) * hl, x + right_of(d) * hr}) {
+                                for (const auto& o : os) {
+                                    double best = 1e9, run = 0;
+                                    bool on = false;
+                                    for (std::size_t j = 1; j < o.p.size() && run < 90; ++j) {
+                                        double t = 0;
+                                        const double g = seg_dist(q, o.p[j - 1], o.p[j], &t);
+                                        run += len(o.p[j] - o.p[j - 1]);
+                                        if (g >= best) continue;
+                                        best = g;
+                                        const bool left = cross(o.p[j] - o.p[j - 1], q - o.p[j - 1]) > 0;
+                                        on = g < (left ? o.l : o.r) && !(t <= 0 && j == 1) && !(t >= 1 && j + 1 == o.p.size());
+                                    }
+                                    if (on) last = k;
+                                }
+                            }
+                        }
+                        // (round a ring: no use where the two never part before the street's other end)
+                        if (!c.round || last + 4.0 < 0.45 * l) s = (std::max)({s, 6.0, last + 4.0});
                     }
                     // a slip road, a fork: the two go side by side for a long way before each has its own ground
-                    if (!c.roundabout && !taper)
+                    if (!taper)
                         for (const int oi : c.edges) {
                             if (oi == ei) continue;
                             const auto& o = net.edges[static_cast<std::size_t>(oi)];
@@ -718,8 +1096,8 @@ Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::
                                 std::vector<V2d> op = o.pts;
                                 if (os) std::reverse(op.begin(), op.end());
                                 if (len(op[0] - p[0]) > 3.0 || dot(norm(op[1] - op[0]), norm(p[1] - p[0])) < 0.75) continue;
-                                const double need = o.cls.half() + e.cls.half() + 0.5, top = (std::min)(130.0, l * 0.42);
-                                double at = 0, clear = -1;
+                                const double need = o.cls.half() + e.cls.half() + 0.5, top = (std::min)(130.0, l * 0.8);
+                                double at = 0, clear = -1, wide = 0;
                                 std::size_t i = 1;
                                 for (double k = 2; k < top; k += 2) {
                                     while (i + 1 < p.size() && k - at > len(p[i] - p[i - 1])) at += len(p[i] - p[i - 1]), ++i;
@@ -730,20 +1108,24 @@ Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::
                                         clear = k;
                                         break;
                                     }
+                                    if (g > wide + 0.15) wide = g, clear = k; // (never quite apart: where they are the most)
                                 }
                                 if (clear > s) s = clear;
                             }
                         }
-                    cut = (std::min)(s, l * 0.42);
+                    cut = (std::min)(s, l);
                 }
                 (side ? e.cut_b : e.cut_a) = cut;
                 double s = 0;
                 const auto& on = e.osm;
-                for (std::size_t i = 0; i < on.size() && s < 32; ++i) {
-                    const std::size_t k = side ? on.size() - 1 - i : i;
-                    if (i) s += len(p[i] - p[i - 1]);
-                    const auto it = d.nodes.find(on[k]);
-                    if (it != d.nodes.end() && lit(it->second.tags)) c.signals = true;
+                V2d was{};
+                for (std::size_t i = 0; i < on.size() && !e.roundabout && s < 32; ++i) {
+                    const auto it = d.nodes.find(on[side ? on.size() - 1 - i : i]);
+                    if (it == d.nodes.end()) continue;
+                    const V2d q = fr.to_plane(it->second.lat, it->second.lon);
+                    if (i) s += len(q - was);
+                    was = q;
+                    if (s < 32 && lit(it->second.tags)) c.signals = true;
                 }
             }
         }
@@ -759,6 +1141,12 @@ Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::
         }
         if (big.size() >= 2) c.signals = true;
         if (c.edges.size() < 3 || c.roundabout) c.signals = false;
+    }
+    // a short street between two crossings: what there is goes to each as it needs it
+    for (auto& e : net.edges) {
+        if (e.inner) continue;
+        const double l = line_len(e.pts), room = l - (std::min)(3.0, l * 0.3), both = e.cut_a + e.cut_b;
+        if (both > room) e.cut_a *= room / both, e.cut_b *= room / both;
     }
     return net;
 }
@@ -780,19 +1168,6 @@ std::vector<V2d> cut_line(const std::vector<V2d>& p, double from, double to) {
     return o;
 }
 
-void simplify(const std::vector<V2d>& p, std::size_t a, std::size_t b, double tol, std::vector<V2d>& out) {
-    double best = tol;
-    std::size_t k = 0;
-    for (std::size_t i = a + 1; i < b; ++i)
-        if (const double d = seg_dist(p[i], p[a], p[b]); d > best) best = d, k = i;
-    if (k) {
-        simplify(p, a, k, tol, out);
-        simplify(p, k, b, tol, out);
-    } else {
-        out.push_back(p[b]);
-    }
-}
-
 } // namespace
 
 void lay_pieces(Network& n, const std::function<double(V2d)>& height) {
@@ -802,41 +1177,7 @@ void lay_pieces(Network& n, const std::function<double(V2d)>& height) {
         if (e.inner) continue;
         e.line = cut_line(e.pts, e.cut_a, line_len(e.pts) - e.cut_b);
         if (e.line.size() < 2) continue;
-        std::vector<V2d> v{e.line.front()};
-        simplify(e.line, 0, e.line.size() - 1, 0.35, v);
-        // corners become arcs that touch both sides (never further than ~1.2 m from the corner)
-        struct Raw {
-            V2d p, d;
-            double len, r;
-        };
-        std::vector<Raw> raw;
-        V2d at = v.front();
-        double used = 0; // of the current side
-        for (std::size_t i = 0; i + 1 < v.size(); ++i) {
-            const V2d d = norm(v[i + 1] - v[i]);
-            const double sl = len(v[i + 1] - v[i]);
-            double t = 0, r = 0, phi = 0;
-            V2d d2{};
-            if (i + 2 < v.size()) {
-                d2 = norm(v[i + 2] - v[i + 1]);
-                phi = std::atan2(cross(d, d2), dot(d, d2)); // (+ left)
-                const double h = std::fabs(phi) * 0.5;
-                if (h > 1e-4 && h < 1.45) {
-                    const double room = (std::min)(sl, len(v[i + 2] - v[i + 1])) * 0.5;
-                    r = (std::min)(room / std::tan(h), 1.2 / (1.0 / std::cos(h) - 1.0));
-                    r = (std::min)(r, 4000.0);
-                    t = r * std::tan(h);
-                }
-            }
-            const double straight = sl - used - t;
-            if (straight > 0.02) raw.push_back({at, d, straight, 0});
-            at = at + d * (std::max)(0.0, straight);
-            if (r > 0) {
-                raw.push_back({at, d, r * std::fabs(phi), phi > 0 ? -r : r});
-                at = v[i + 1] + d2 * t;
-            }
-            used = t;
-        }
+        const auto raw = fit_arcs(e.line, 0.12);
         double s = 0;
         const bool lifted = e.span || std::any_of(e.lift.begin(), e.lift.end(), [](double z) { return std::fabs(z) > 0.05; });
         const double pmax = lifted || !e.over.empty() ? 20.0 : 60.0;
@@ -893,7 +1234,7 @@ void lay_pieces(Network& n, const std::function<double(V2d)>& height) {
             pc.lift = e.lift_at(mid);
             pc.kind = e.bridge && pc.lift > -0.5 ? 1 : pc.lift > 0.5 ? 2 : 0;
             if (pc.lift < -0.5) {
-                int n = static_cast<int>(std::lround(-pc.lift * 2.0));
+                int n = (std::min)(30, static_cast<int>(std::lround(-pc.lift * 2.0))); // (from 41 on it is the roofed kind)
                 for (const auto& [at, half] : e.under)
                     if (n > 0 && std::fabs(at - mid) < half + pc.length * 0.5) n = -(std::max)(1, n - 3); // (its walls end below the deck)
                 pc.kind = n > 0 ? 10 + n : 40 - n;

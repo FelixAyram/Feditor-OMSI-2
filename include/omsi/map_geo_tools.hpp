@@ -167,6 +167,7 @@ struct EditorUiSettings {
     float shadow_distance_m = 0.f;    // Ajustes > Graficos > Distancia de sombras (0 = the visual radius)
     bool vsync = true; // monitor vertical sync (Present interval 1); saved with the other editor prefs
     bool laptop_defaults = false; // the laptop profile's cheap Vista values were set once (omsi/perf_profile.hpp)
+    bool relief_default_set = false; // the relief was turned on once (it used to be saved as 0 for everybody)
     std::uint32_t shadow_map_size = 4096;
     omsi::GraphicsSettings gfx; // Ajustes > Graficos
     bool hints_ignore = false;

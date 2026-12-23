@@ -9369,6 +9369,19 @@
         }
         if (!relief_levels.empty()) relief_push();
     }
+    // Folders of the user's own where material maps were saved ("En otra carpeta..."), one a line: the 3D view looks
+    // for the maps of a texture beside it and then there.
+    std::vector<std::filesystem::path> material_folders;
+    auto material_folders_file = [&]() { return options::editor_ui_prefs_path().parent_path() / "feditor_material_folders.txt"; };
+    {
+        std::ifstream f(material_folders_file(), std::ios::binary);
+        std::string line;
+        while (std::getline(f, line)) {
+            while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+            if (!line.empty()) material_folders.emplace_back(std::u8string(line.begin(), line.end()));
+        }
+        if (!material_folders.empty()) renderer.set_material_map_folders(material_folders);
+    }
     auto draw_relief_window = [&]() {
         using omsi::ui::i18n::tr_lit;
         auto& st = panel.imgui_state();
@@ -9386,10 +9399,11 @@
                 s_name = path_utf8(p.filename());
             }
         }
-        auto level_of = [&](const std::string& n) {
+        auto own_level = [&](const std::filesystem::path& t) {
+            const std::string n = gfx::dx12::relief_texture_key(t);
             for (const auto& [k, l] : relief_levels)
                 if (k == n) return l;
-            return static_cast<int>(std::lround(st.gfx.relief * 7.f));
+            return -1;
         };
         auto set_level = [&](const std::string& n, int l) {
             for (auto& [k, v] : relief_levels)
@@ -9410,13 +9424,52 @@
         w.temp_dir = s_temp_dir;
         w.owner = s_owner;
         w.thumb = mesh_tex_thumb;
-        w.relief = [&](const std::filesystem::path& t) { return level_of(gfx::dx12::relief_texture_key(t)); };
+        w.own_relief = own_level;
+        w.relief = [&](const std::filesystem::path& t) { // its own, or what its maps were made with, or the general one
+            if (const int own = own_level(t); own >= 0) return own;
+            if (const int made = renderer.material_map_level(t); made >= 0) return made;
+            return static_cast<int>(std::lround(st.gfx.relief * 7.f));
+        };
         w.set_relief = [&](const std::filesystem::path& t, int l) {
             set_level(gfx::dx12::relief_texture_key(t), l);
             relief_push();
         };
         w.relief_commit = relief_save;
         w.status = [&](const std::string& m) { panel.set_status(m); };
+        w.show_maps = [&]() {
+            if (st.gfx.material_maps) return;
+            st.gfx.material_maps = true;
+            ui::EditorSidePanelState e{};
+            e.save_ui_settings = true;
+            panel.imgui_merge_pending(e);
+        };
+        w.preview = [&](const std::vector<omsi::material::Item>& items) {
+            namespace mt = omsi::material;
+            std::vector<std::pair<std::filesystem::path, gfx::dx12::HelloO3dRenderer::MaterialMapFiles>> maps;
+            for (const auto& i : items) {
+                if (!i.on || i.failed) continue;
+                gfx::dx12::HelloO3dRenderer::MaterialMapFiles f;
+                f.normal = i.temp[mt::kNormal];
+                f.height = i.temp[mt::kHeight].empty() ? i.temp[mt::kDisplacement] : i.temp[mt::kHeight];
+                f.orm = i.temp[mt::kOrm];
+                f.occlusion = i.temp[mt::kOcclusion];
+                f.roughness = i.temp[mt::kRoughness];
+                f.metal = i.temp[mt::kMetallic];
+                maps.emplace_back(i.texture, std::move(f));
+            }
+            renderer.set_material_map_preview(maps);
+        };
+        w.saved = [&](const std::vector<std::filesystem::path>& textures, const std::filesystem::path& folder) {
+            if (!folder.empty() &&
+                std::find(material_folders.begin(), material_folders.end(), folder) == material_folders.end()) {
+                material_folders.push_back(folder);
+                std::ofstream f(material_folders_file(), std::ios::binary | std::ios::trunc);
+                for (const auto& p : material_folders) f << path_utf8(p) << '\n';
+                renderer.set_material_map_folders(material_folders);
+            }
+            if (!textures.empty()) renderer.reload_material_maps(textures);
+        };
+        w.map_state = [&](const std::filesystem::path& t) { return renderer.material_map_state(t); };
         ui::draw_pbr_window(w);
     };
     auto draw_tex_pick_window = [&]() {

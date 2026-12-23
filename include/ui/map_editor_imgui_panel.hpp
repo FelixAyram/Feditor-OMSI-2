@@ -169,6 +169,8 @@ void set_mesh_edit_tab(std::function<bool()> active, std::function<void()> draw)
 // Herramientas > Editar bus: the item is enabled while available() (a bus is spawned); its "Bus" tab shows
 // while active(). set_active(false) is asked when the tab is closed (the app may ask to save first).
 // Herramientas > Crear cruce / rotonda: its tab (shown while active, closed with its x)
+// Herramientas: more entries after "Crear cruce / rotonda" (drawn by the app's modules)
+void set_extra_tools_menu(std::function<void()> draw);
 void set_junction_tab(std::function<bool()> active, std::function<void(bool)> set_active, std::function<void()> draw);
 void set_bus_edit_tab(std::function<bool()> available, std::function<bool()> active,
                       std::function<void(bool)> set_active, std::function<void()> draw);

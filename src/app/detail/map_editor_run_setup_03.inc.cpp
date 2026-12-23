@@ -3,7 +3,6 @@
         if (path_rails_rebuild && path_rails_cpu_started &&
             path_rails_cpu_done.load(std::memory_order_acquire)) {
             auto& gov = omsi::LoadGovernor::global();
-            auto rails_fb = gov.budget();
             int uploads = 0;
             std::uint64_t bytes = 0;
             // One set for the whole batch (path_rail_exists / the id-based radius test scanned every rail/owner
@@ -12,12 +11,18 @@
                 return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(id)) << 32) |
                        (static_cast<std::uint64_t>(static_cast<std::uint32_t>(pi)) << 1) | (fo ? 1ull : 0ull);
             };
-            std::unordered_set<std::uint64_t> existing_rails;
-            if (path_rails_cpu_upload_i < path_rails_cpu_slots.size()) {
+            // (kept from one call to the next while nobody else touched the rails: filling it with 10k rails took
+            //  the whole 1 ms budget, so a tile's rails went up one per call - and each one had its cell merged anew)
+            static std::unordered_set<std::uint64_t> existing_rails;
+            static std::size_t existing_n = ~std::size_t{0};
+            if (path_rails_cpu_upload_i < path_rails_cpu_slots.size() &&
+                (path_rails_cpu_upload_i == 0 || existing_n != path_rails.size())) {
+                existing_rails.clear();
                 existing_rails.reserve(path_rails.size() * 2 + path_rails_cpu_slots.size());
                 for (const auto& r : path_rails)
                     if (r.alive) existing_rails.insert(slot_key(r.owner_id, r.path_index, r.from_object));
             }
+            auto rails_fb = gov.budget(); // (its clock starts here, after the set)
             while (path_rails_cpu_upload_i < path_rails_cpu_slots.size()) {
                 const auto& slot = path_rails_cpu_slots[path_rails_cpu_upload_i];
                 if (!slot.ok || !path_rail_in_radius_at(slot.owner, slot.from_object, slot.ox, slot.oy) ||
@@ -46,6 +51,7 @@
                 ++uploads;
                 if (rails_fb.expired() || !rails_fb.time_ok()) break;
             }
+            existing_n = path_rails.size();
             if (uploads > 0)
                 log::info("path rails GPU +" + std::to_string(uploads) + " bytes=" + std::to_string(bytes) +
                           " " + rails_fb.summary());
@@ -457,34 +463,58 @@
     auto pick_path_rail = [&](float mx, float my, float fw, float fh, const float* /*wvp_t*/,
                                bool rails_on) -> int {
         if (!rails_on) return -1;
-            const float aspect = (fw > 0.f && fh > 0.f) ? fw / fh : 16.f / 9.f;
-            float wvp[16]{};
-            camera.build_world_view_proj(aspect, wvp);
-            auto proj = [&](float wx, float wy, float wz, float& sx, float& sy) -> bool {
-                DirectX::XMFLOAT4X4 m{};
-                std::memcpy(&m, wvp, sizeof(m));
-                const DirectX::XMMATRIX vp = DirectX::XMMatrixTranspose(DirectX::XMLoadFloat4x4(&m));
-                DirectX::XMFLOAT4 clip{};
-                DirectX::XMStoreFloat4(&clip, DirectX::XMVector4Transform(DirectX::XMVectorSet(wx, wy, wz, 1.f), vp));
-                if (clip.w <= 1.e-5f) return false;
-                sx = (clip.x / clip.w * 0.5f + 0.5f) * fw;
-                sy = (1.f - (clip.y / clip.w * 0.5f + 0.5f)) * fh;
-                return true;
-            };
-            float best = 16.f * 16.f;
+        if (!(fw > 0.f && fh > 0.f)) return -1;
+        // [PERF] This ran the whole spline maths of every rail of the map (owner by a scan of all objects, its .sco /
+        // .sli by path, 17 points, a matrix per point) on every frame of the Tracks & Trips tool: 60 - 300 ms a frame
+        // with 8k - 11k rails. Now a rail is first tried by the sphere around its mesh - four planes 16 px around the
+        // cursor - and only the few dozen the cursor can touch are worked out, exactly as before.
+        constexpr float kPickPx = 16.f;
+        float wvp[16]{};
+        camera.build_world_view_proj(fw / fh, wvp);
+        // (wvp holds the transposed matrix: each clip coordinate is one of its rows by (x, y, z, 1))
+        auto clip_row = [&](int row, float wx, float wy, float wz) {
+            const float* m = wvp + row * 4;
+            return m[0] * wx + m[1] * wy + m[2] * wz + m[3];
+        };
+        auto proj = [&](float wx, float wy, float wz, float& sx, float& sy) -> bool {
+            const float cw = clip_row(3, wx, wy, wz);
+            if (cw <= 1.e-5f) return false;
+            sx = (clip_row(0, wx, wy, wz) / cw * 0.5f + 0.5f) * fw;
+            sy = (1.f - (clip_row(1, wx, wy, wz) / cw * 0.5f + 0.5f)) * fh;
+            return true;
+        };
+        const float cur_x = mx / fw * 2.f - 1.f, cur_y = 1.f - my / fh * 2.f; // the cursor in clip space (over w)
+        const float tol_x = 2.f * kPickPx / fw, tol_y = 2.f * kPickPx / fh;
+        auto row_len = [](float a, float b, float c) { return std::sqrt(a * a + b * b + c * c); };
+        const float len_w = row_len(wvp[12], wvp[13], wvp[14]);
+        const float len_x = row_len(wvp[0] - cur_x * wvp[12], wvp[1] - cur_x * wvp[13], wvp[2] - cur_x * wvp[14]);
+        const float len_y = row_len(wvp[4] - cur_y * wvp[12], wvp[5] - cur_y * wvp[13], wvp[6] - cur_y * wvp[14]);
+        auto cursor_may_touch = [&](const PathRail& r) {
+            if (r.br < 0.f) return true;
+            const float cw = clip_row(3, r.bx, r.by, r.bz);
+            const float w_max = cw + len_w * r.br;
+            if (w_max <= 1.e-5f) return false; // wholly behind the eye
+            return std::abs(clip_row(0, r.bx, r.by, r.bz) - cur_x * cw) <= len_x * r.br + tol_x * w_max &&
+                   std::abs(clip_row(1, r.bx, r.by, r.bz) - cur_y * cw) <= len_y * r.br + tol_y * w_max;
+        };
+        float best = kPickPx * kPickPx;
         int best_i = -1;
+        std::int32_t attached_id = 0; // (the last object looked up among the attachments: its rails come in a row)
+        bool attached_known = false, attached = false;
         for (std::size_t ri = 0; ri < path_rails.size(); ++ri) {
             const auto& rail = path_rails[ri];
             if (!rail.alive) continue;
             if (sco_path_edit.active && !sco_path_edit.aa_mode) {
                 if (!rail.from_object || rail.owner_id != sco_path_edit.object_id) continue;
             }
+            // (the object whose paths are being edited: its rails follow the edit a moment later, never skipped)
+            if (!(sco_path_edit.active && rail.from_object && rail.owner_id == sco_path_edit.object_id) &&
+                !cursor_may_touch(rail))
+                continue;
             if (rail.from_object) {
-                const map::MapObjectInst* obj = nullptr;
-                for (const auto& o : edit_objects)
-                    if (o.id == rail.owner_id) { obj = &o; break; }
+                const map::MapObjectInst* obj = rail_owner_object(rail.owner_id);
                 if (!obj) continue;
-                const auto* sco = sco::load_sco(obj->sco_path);
+                const auto* sco = rail_sco_get(obj->sco_path, true);
                 const std::vector<sco::ScoPath>* paths = nullptr;
                 if (sco_path_edit.active && sco_path_edit.object_id == obj->id) paths = &sco_path_edit.paths;
                 else if (sco) paths = &sco->paths;
@@ -492,7 +522,16 @@
                     static_cast<std::size_t>(rail.path_index) >= paths->size())
                     continue;
                 const auto& p = (*paths)[static_cast<std::size_t>(rail.path_index)];
-                const float th = sco ? (sco::skip_terrain_add(*sco) ? 0.f : sample_terrain_editor_xy(obj->position.x, obj->position.y)) : 0.f;
+                if (!attached_known || attached_id != obj->id) {
+                    attached_known = true;
+                    attached_id = obj->id;
+                    attached = std::any_of(edit_attachments.begin(), edit_attachments.end(),
+                                           [&](const auto& a) { return a.child_id == obj->id; });
+                }
+                // (an attached object's height is absolute, as where its rails are built)
+                const float th = (sco && !attached && !sco::skip_terrain_add(*sco))
+                                     ? sample_terrain_editor_xy(obj->position.x, obj->position.y)
+                                     : 0.f;
                 const XMMATRIX world_m = sco ? sco_world_matrix(*obj, nullptr, th, 0.f, 0.f) : XMMatrixIdentity();
                 auto path_len = [](const sco::ScoPath& pp) {
                     float plen = std::abs(pp.length);
@@ -504,9 +543,9 @@
                 const int steps = 16;
                 float prev_sx = 0.f, prev_sy = 0.f;
                 bool have = false;
+                map::SplineInst mini = sco::sco_path_to_spline_inst(p);
+                mini.length = len;
                 for (int k = 0; k <= steps; ++k) {
-                    map::SplineInst mini = sco::sco_path_to_spline_inst(p);
-                    mini.length = len;
                     const auto lp = spline::evaluate_spline(mini, (std::clamp)(len * static_cast<float>(k) / static_cast<float>(steps), 0.f, len), 0.f, 0.f);
                     DirectX::XMFLOAT3 w{};
                     DirectX::XMStoreFloat3(&w, xform_point(world_m, lp.x, lp.y, lp.z));
@@ -525,11 +564,9 @@
                     prev_sx = sx; prev_sy = sy; have = true;
                 }
             } else {
-                const map::SplineInst* sp = nullptr;
-                for (const auto& s : edit_splines)
-                    if (s.id == rail.owner_id) { sp = &s; break; }
+                const map::SplineInst* sp = rail_owner_spline(rail.owner_id);
                 if (!sp) continue;
-                const auto def = spline::load_sli(sp->sli_path);
+                const auto def = rail_sli_get(sp->sli_path);
                 if (!def || rail.path_index < 0 ||
                     static_cast<std::size_t>(rail.path_index) >= def->paths.size())
                     continue;

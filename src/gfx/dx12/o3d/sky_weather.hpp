@@ -142,6 +142,7 @@ struct SkyWeatherGpu {
     D3D12_GPU_DESCRIPTOR_HANDLE tex_table{};
     bool textures_ready = false;
     std::uint32_t tex_attempts = 0;
+    std::uint32_t tex_ok = 0; // bit i: texture i of the block is the real one, not the white 1x1
 
     HelloO3dRenderer::SkyEnvironment env{};
     bool env_set = false;

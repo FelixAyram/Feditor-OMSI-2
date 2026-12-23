@@ -1071,15 +1071,23 @@ int TimeTableMan::find_trip_by_name(const std::string& name) const {
 
 // ── UI bridge (Unit134) ─────────────────────────────────────────────────────
 
-std::vector<std::string> TimeTableMan::track_entry_list_strings() const {
+int TimeTableMan::track_entry_list_count() const {
+    if (selected_track < 0 || selected_track >= static_cast<int>(data.tracks.size())) return 1;
+    return 1 + static_cast<int>(data.tracks[static_cast<std::size_t>(selected_track)].entries.size());
+}
+
+std::string TimeTableMan::track_entry_list_row(int row) const {
     // RefreshTrackentryList: first line "<  -  >", then "index: id"
-    std::vector<std::string> out;
-    out.emplace_back("<  -  >");
-    if (selected_track < 0 || selected_track >= static_cast<int>(data.tracks.size()))
-        return out;
+    if (row <= 0 || row >= track_entry_list_count()) return "<  -  >";
     const auto& tr = data.tracks[static_cast<std::size_t>(selected_track)];
-    for (std::size_t i = 0; i < tr.entries.size(); ++i)
-        out.push_back(std::to_string(i) + ": " + std::to_string(tr.entries[i].id));
+    return std::to_string(row - 1) + ": " + std::to_string(tr.entries[static_cast<std::size_t>(row - 1)].id);
+}
+
+std::vector<std::string> TimeTableMan::track_entry_list_strings() const {
+    std::vector<std::string> out;
+    const int n = track_entry_list_count();
+    out.reserve(static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i) out.push_back(track_entry_list_row(i));
     return out;
 }
 

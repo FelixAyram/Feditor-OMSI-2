@@ -263,6 +263,9 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
         changed |= percent(i18n::tr_lit("Relieve de las texturas"), &g.relief,
                            i18n::tr_lit("Saca un normal map de cada textura: ladrillos, adoquines y juntas toman la luz.\n"
                                         "Para elegirlo por .sco o .sli: Herramientas > Relieve (normal map)."));
+        changed |= check(i18n::tr_lit("Materiales PBR de las texturas"), &g.material_maps,
+                         i18n::tr_lit("Muestra los mapas que hay al lado de cada textura (_nn, _height, _orm...): relieve, "
+                                      "profundidad, brillo y metal.\nSe crean con el botón Materiales de un objeto o spline elegido."));
 
         section(i18n::tr_lit("Bordes suaves (antialiasing)"));
         {

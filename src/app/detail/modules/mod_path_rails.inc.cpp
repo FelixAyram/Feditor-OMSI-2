@@ -47,6 +47,56 @@
         }
         return nullptr;
     };
+    auto rail_owner_object = [&](std::int32_t id) -> const map::MapObjectInst* {
+        const auto i = rail_owner_find(rail_obj_index, edit_objects, id);
+        return i >= 0 ? &edit_objects[static_cast<std::size_t>(i)] : nullptr;
+    };
+    auto rail_owner_spline = [&](std::int32_t id) -> const map::SplineInst* {
+        const auto i = rail_owner_find(rail_spl_index, edit_splines, id);
+        return i >= 0 ? &edit_splines[static_cast<std::size_t>(i)] : nullptr;
+    };
+    // [PERF] .sco / .sli of the rails' owners by the path as it is written: load_sco / load_sli_shared normalise it,
+    // turn it into lower-case UTF-8 and take a lock on every call, and the path hover asked for every rail of every
+    // frame (60 - 300 ms a frame with 10k rails). Only what did load is kept; dropped when a file is invalidated.
+    // Main thread only.
+    std::unordered_map<std::filesystem::path::string_type, const sco::SceneryObject*> rail_sco_memo;
+    std::uint64_t rail_sco_memo_ver = ~std::uint64_t{0};
+    auto rail_sco_get = [&](const std::filesystem::path& p, bool may_load) -> const sco::SceneryObject* {
+        if (const std::uint64_t v = sco::sco_cache_version(); v != rail_sco_memo_ver) {
+            rail_sco_memo.clear();
+            rail_sco_memo_ver = v;
+        }
+        if (const auto it = rail_sco_memo.find(p.native()); it != rail_sco_memo.end()) return it->second;
+        const sco::SceneryObject* s = may_load ? sco::load_sco(p) : sco::peek_sco(p);
+        if (s) rail_sco_memo.emplace(p.native(), s);
+        return s;
+    };
+    std::unordered_map<std::filesystem::path::string_type, std::shared_ptr<const spline::SplineDefinition>> rail_sli_memo;
+    std::unordered_map<std::filesystem::path::string_type, int> rail_sli_paths_memo; // (number of [path]s)
+    std::uint64_t rail_sli_memo_ver = ~std::uint64_t{0};
+    auto rail_sli_memo_check = [&]() {
+        if (const std::uint64_t v = spline::sli_cache_version(); v != rail_sli_memo_ver) {
+            rail_sli_memo.clear();
+            rail_sli_paths_memo.clear();
+            rail_sli_memo_ver = v;
+        }
+    };
+    auto rail_sli_get = [&](const std::filesystem::path& p) -> std::shared_ptr<const spline::SplineDefinition> {
+        rail_sli_memo_check();
+        if (const auto it = rail_sli_memo.find(p.native()); it != rail_sli_memo.end()) return it->second;
+        auto def = spline::load_sli_shared(p);
+        if (def) rail_sli_memo.emplace(p.native(), def);
+        return def;
+    };
+    // -1: the .sli is not loaded yet.
+    auto rail_sli_path_count = [&](const std::filesystem::path& p) -> int {
+        rail_sli_memo_check();
+        if (const auto it = rail_sli_paths_memo.find(p.native()); it != rail_sli_paths_memo.end()) return it->second;
+        const auto n = spline::peek_sli_path_count(p);
+        if (!n) return -1;
+        rail_sli_paths_memo.emplace(p.native(), static_cast<int>(*n));
+        return static_cast<int>(*n);
+    };
     auto pack_path_rule_view = [&](const std::vector<map::PathRuleEntry>& rules, int pi,
                                    bool from_object, std::int32_t owner_id,
                                    const std::string& label) {
@@ -352,11 +402,9 @@
             if (!rail.alive) return false;
             auto eval_end = [&](bool is_start, float& x, float& y, float& z) -> bool {
                 if (rail.from_object) {
-                    const map::MapObjectInst* ob = nullptr;
-                    for (const auto& o : edit_objects)
-                        if (o.id == rail.owner_id) { ob = &o; break; }
+                    const map::MapObjectInst* ob = rail_owner_object(rail.owner_id);
                     if (!ob) return false;
-                    const auto sco = sco::load_sco(ob->sco_path);
+                    const auto sco = rail_sco_get(ob->sco_path, true);
                     const std::vector<sco::ScoPath>* paths = nullptr;
                     if (sco_path_edit.active && sco_path_edit.object_id == ob->id)
                         paths = &sco_path_edit.paths;
@@ -382,19 +430,17 @@
                     x = w.x; y = w.y; z = w.z;
                     return true;
                 }
-                for (const auto& s : edit_splines) {
-                    if (s.id != rail.owner_id) continue;
-                    const auto def = spline::load_sli_shared(s.sli_path);
-                    if (!def || rail.path_index < 0 ||
-                        static_cast<std::size_t>(rail.path_index) >= def->paths.size())
-                        return false;
-                    const auto& pp = def->paths[static_cast<std::size_t>(rail.path_index)];
-                    const auto samp =
-                        spline::evaluate_spline(s, is_start ? 0.f : s.length, pp.lateral, pp.height);
-                    x = samp.x; y = samp.y; z = samp.z;
-                    return true;
-                }
-                return false;
+                const map::SplineInst* s = rail_owner_spline(rail.owner_id);
+                if (!s) return false;
+                const auto def = rail_sli_get(s->sli_path);
+                if (!def || rail.path_index < 0 ||
+                    static_cast<std::size_t>(rail.path_index) >= def->paths.size())
+                    return false;
+                const auto& pp = def->paths[static_cast<std::size_t>(rail.path_index)];
+                const auto samp =
+                    spline::evaluate_spline(*s, is_start ? 0.f : s->length, pp.lateral, pp.height);
+                x = samp.x; y = samp.y; z = samp.z;
+                return true;
             };
             return eval_end(true, sx, sy, sz) && eval_end(false, ex, ey, ez);
         };
@@ -435,19 +481,33 @@
                 for (int i = 0; i < n; ++i) rail_to_node[nodes[static_cast<std::size_t>(i)].rail_i] = i;
                 if (!rail_to_node.count(anchor_i) || !rail_to_node.count(target_i)) return;
                 std::vector<std::vector<int>> adj(static_cast<std::size_t>(n));
+                // Any endpoint of A near any endpoint of B → link. (The ends sorted by x, each looked at against the
+                // ones within the tolerance after it: with 10k rails every pair was 50 million of them per hover.)
+                struct End {
+                    float x, y, z;
+                    int node;
+                };
+                std::vector<End> ends;
+                ends.reserve(nodes.size() * 2);
                 for (int i = 0; i < n; ++i) {
-                    for (int j = i + 1; j < n; ++j) {
-                        const auto& A = nodes[static_cast<std::size_t>(i)];
-                        const auto& B = nodes[static_cast<std::size_t>(j)];
-                        // Any endpoint of A near any endpoint of B → link
-                        if (near3(A.sx, A.sy, A.sz, B.sx, B.sy, B.sz) ||
-                            near3(A.sx, A.sy, A.sz, B.ex, B.ey, B.ez) ||
-                            near3(A.ex, A.ey, A.ez, B.sx, B.sy, B.sz) ||
-                            near3(A.ex, A.ey, A.ez, B.ex, B.ey, B.ez)) {
-                            adj[static_cast<std::size_t>(i)].push_back(j);
-                            adj[static_cast<std::size_t>(j)].push_back(i);
-                        }
+                    const auto& A = nodes[static_cast<std::size_t>(i)];
+                    if (std::isfinite(A.sx)) ends.push_back(End{A.sx, A.sy, A.sz, i});
+                    if (std::isfinite(A.ex)) ends.push_back(End{A.ex, A.ey, A.ez, i});
+                }
+                std::sort(ends.begin(), ends.end(), [](const End& a, const End& b) { return a.x < b.x; });
+                const float eps = kChainEpsM;
+                for (std::size_t i = 0; i < ends.size(); ++i) {
+                    const End& a = ends[i];
+                    for (std::size_t j = i + 1; j < ends.size() && ends[j].x - a.x <= eps; ++j) {
+                        const End& b = ends[j];
+                        if (a.node == b.node || !near3(a.x, a.y, a.z, b.x, b.y, b.z)) continue;
+                        adj[static_cast<std::size_t>(a.node)].push_back(b.node);
+                        adj[static_cast<std::size_t>(b.node)].push_back(a.node);
                     }
+                }
+                for (auto& links : adj) { // (in node order, each once)
+                    std::sort(links.begin(), links.end());
+                    links.erase(std::unique(links.begin(), links.end()), links.end());
                 }
                 const int src = rail_to_node[anchor_i];
                 const int dst = rail_to_node[target_i];
@@ -733,6 +793,41 @@
         if (editor_visual_radius_m <= 0.f) return true;
         return visual_in_radius(x, y);
     };
+    // The same for a rail, from the owner position kept with it. The radius is measured from a point that follows the
+    // camera in steps (2 % of the radius): from the camera itself, rails at the rim came and went on every frame of a
+    // flight, and each one has the merged mesh of its whole cell built again.
+    float path_rail_cx = 0.f, path_rail_cy = 0.f;
+    bool path_rail_c_set = false;
+    auto follow_path_rail_centre = [&]() {
+        const float step = (std::clamp)(editor_visual_radius_m * 0.02f, 2.f, 20.f);
+        const float dx = camera.target_x - path_rail_cx, dy = camera.target_y - path_rail_cy;
+        if (path_rail_c_set && dx * dx + dy * dy < step * step) return;
+        path_rail_cx = camera.target_x;
+        path_rail_cy = camera.target_y;
+        path_rail_c_set = true;
+    };
+    auto path_rail_shown = [&](const PathRail& r) -> bool {
+        if (sco_path_edit.active && r.from_object && r.owner_id == sco_path_edit.object_id) return true;
+        if (editor_visual_radius_m <= 0.f) return true;
+        if (!r.has_xy) return false; // (owner nowhere to be found, as path_rail_in_visual_radius)
+        const float dx = r.ox - path_rail_cx, dy = r.oy - path_rail_cy;
+        return dx * dx + dy * dy <= editor_visual_radius_m * editor_visual_radius_m;
+    };
+    // Drops the rails `gone` picks in one pass, the rest stays in order (an erase per rail moved all the rails
+    // behind it, for each of the hundreds a tile takes with it).
+    auto drop_path_rails = [&](auto&& gone) {
+        std::size_t keep = 0;
+        for (std::size_t i = 0; i < path_rails.size(); ++i) {
+            if (gone(static_cast<const PathRail&>(path_rails[i]))) {
+                renderer.set_chunk_visible(path_rails[i].chunk, false);
+                path_rails_free_chunks.push_back(path_rails[i].chunk);
+                continue;
+            }
+            if (keep != i) path_rails[keep] = path_rails[i];
+            ++keep;
+        }
+        path_rails.resize(keep);
+    };
     auto ensure_path_rails_mesh_cache = [&]() {
         if (path_rails_mesh_def_cache) return;
         for (const char* sub : {"helper", "Helper"}) {
@@ -793,7 +888,7 @@
             }
         };
         if (sco_path_edit.active && sco_path_edit.object_id == o.id) mix_paths(sco_path_edit.paths);
-        else if (const auto* sc = sco::peek_sco(o.sco_path)) mix_paths(sc->paths);
+        else if (const auto* sc = rail_sco_get(o.sco_path, false)) mix_paths(sc->paths);
         return h;
     };
     bool path_rails_detect_now = false; // run the full signature pass on the next pump (edit just ended / undo)
@@ -858,17 +953,23 @@
         std::unordered_set<std::int32_t> attach_children;
         for (const auto& a : edit_attachments) attach_children.insert(a.child_id);
         std::unordered_map<std::int32_t, std::pair<std::int32_t, std::int32_t>> obj_tile;
-        obj_tile.reserve(scene_places.size() * 2 + 8);
-        for (const auto& sp : scene_places)
-            if (sp.alive) obj_tile[sp.object_id] = {sp.tile_gx, sp.tile_gy};
+        bool obj_tile_ready = false; // (built for the first object that needs it: most kicks have none)
+        auto need_obj_tile = [&]() {
+            if (obj_tile_ready) return;
+            obj_tile_ready = true;
+            obj_tile.reserve(scene_places.size() * 2 + 8);
+            for (const auto& sp : scene_places)
+                if (sp.alive) obj_tile[sp.object_id] = {sp.tile_gx, sp.tile_gy};
+        };
         std::vector<ObjSnap> objects;
         for (const auto& o : edit_objects) {
             if (owners_with_rails.count(prs_key(o.id, true))) continue;
             if (!path_rail_in_radius_at(o.id, true, o.position.x, o.position.y)) continue;
             // Already-parsed .sco without [path]: never has rails, don't copy/queue it again.
-            if (const auto* sc = sco::peek_sco(o.sco_path); sc && sc->paths.empty() &&
+            if (const auto* sc = rail_sco_get(o.sco_path, false); sc && sc->paths.empty() &&
                 !(sco_path_edit.active && sco_path_edit.object_id == o.id))
                 continue;
+            need_obj_tile();
             ObjSnap sn{};
             sn.o = o;
             sn.attached = attach_children.count(o.id) != 0;
@@ -1155,23 +1256,20 @@
         std::unordered_set<std::int32_t> obj_ids;
         for (const auto& s : edit_splines) sli_ids.insert(s.id);
         for (const auto& o : edit_objects) obj_ids.insert(o.id);
-        for (auto it = path_rails.begin(); it != path_rails.end();) {
-            const bool owner_ok =
-                it->from_object ? obj_ids.count(it->owner_id) != 0 : sli_ids.count(it->owner_id) != 0;
-            if (owner_ok) {
-                ++it;
-                continue;
-            }
-            renderer.set_chunk_visible(it->chunk, false);
-            path_rails_free_chunks.push_back(it->chunk);
-            path_rails_dirty.erase(PathRailOwnerKey{it->owner_id, it->from_object});
-            it = path_rails.erase(it);
-        }
+        drop_path_rails([&](const PathRail& r) {
+            if (r.from_object ? obj_ids.count(r.owner_id) != 0 : sli_ids.count(r.owner_id) != 0) return false;
+            path_rails_dirty.erase(PathRailOwnerKey{r.owner_id, r.from_object});
+            return true;
+        });
         if (!editor_ui_settings.show_path_rails && !path_rails_forced_by_tool) return;
         std::unordered_set<std::uint64_t> have_rail;
         have_rail.reserve(path_rails.size() * 2 + 8);
         for (const auto& r : path_rails)
             if (r.alive) have_rail.insert(prs_key(r.owner_id, r.from_object));
+        // (their rails are built or on their way up already: marked here they were all dropped and built a second
+        //  time as soon as they were up - 5400 rails of the crossings after every load)
+        if (path_rails_rebuild && path_rails_cpu_started)
+            for (const auto& [k, sg] : path_rails_cpu_sigs) have_rail.insert(k);
         for (const auto& s : edit_splines) {
             if (have_rail.count(prs_key(s.id, false))) continue;
             if (!path_rail_in_radius_at(s.id, false, s.position.x, s.position.y)) continue;
@@ -1180,7 +1278,7 @@
         for (const auto& o : edit_objects) {
             if (have_rail.count(prs_key(o.id, true))) continue;
             if (!path_rail_in_radius_at(o.id, true, o.position.x, o.position.y)) continue;
-            if (const auto* sco = sco::peek_sco(o.sco_path); sco && sco->paths.empty()) continue;
+            if (const auto* sc = rail_sco_get(o.sco_path, false); sc && sc->paths.empty()) continue;
             path_rails_dirty.insert(PathRailOwnerKey{o.id, true});
         }
     };
@@ -1262,6 +1360,26 @@
         rail.tile_gx = gx;
         rail.tile_gy = gy;
         rail.alive = true;
+        rail.has_xy = path_rail_owner_xy(owner, from_obj, rail.ox, rail.oy);
+        {
+            float mn[3] = {verts.front().position[0], verts.front().position[1], verts.front().position[2]};
+            float mx[3] = {mn[0], mn[1], mn[2]};
+            for (const auto& v : verts)
+                for (int a = 0; a < 3; ++a) {
+                    mn[a] = (std::min)(mn[a], v.position[a]);
+                    mx[a] = (std::max)(mx[a], v.position[a]);
+                }
+            const float ex = mx[0] - mn[0], ey = mx[1] - mn[1], ez = mx[2] - mn[2];
+            const float r = 0.5f * std::sqrt(ex * ex + ey * ey + ez * ez);
+            if (std::isfinite(r)) {
+                rail.bx = 0.5f * (mn[0] + mx[0]);
+                rail.by = 0.5f * (mn[1] + mx[1]);
+                rail.bz = 0.5f * (mn[2] + mx[2]);
+                // (2 m: the path line bulges a little out of the mesh's chords, and follows a crossing's height
+                //  deformation by gradient where the mesh takes it per vertex)
+                rail.br = r + 2.f;
+            }
+        }
         path_rails.push_back(rail);
         const auto wt = store_world_transposed(XMMatrixIdentity());
         renderer.set_chunk_world_matrix(rail.chunk, wt.data());
@@ -1294,15 +1412,7 @@
     };
 
     auto remove_path_rails_for_owner = [&](std::int32_t owner_id, bool from_obj) {
-        for (auto it = path_rails.begin(); it != path_rails.end();) {
-            if (it->owner_id == owner_id && it->from_object == from_obj) {
-                renderer.set_chunk_visible(it->chunk, false);
-                path_rails_free_chunks.push_back(it->chunk);
-                it = path_rails.erase(it);
-            } else {
-                ++it;
-            }
-        }
+        drop_path_rails([&](const PathRail& r) { return r.owner_id == owner_id && r.from_object == from_obj; });
     };
     auto purge_path_rails_for_owner = [&](std::int32_t owner_id, bool from_obj) {
         remove_path_rails_for_owner(owner_id, from_obj);
@@ -1500,23 +1610,17 @@
 
     auto owner_path_rails_complete = [&](std::int32_t owner_id, bool from_obj) -> bool {
         int need = -1, have = 0;
+        // (by the id index and the file memos: this runs for every spline and object in the radius as the camera moves)
         if (from_obj) {
-            for (const auto& o : edit_objects) {
-                if (o.id != owner_id) continue;
-                if (sco_path_edit.active && sco_path_edit.object_id == o.id) {
+            if (const auto* o = rail_owner_object(owner_id)) {
+                if (sco_path_edit.active && sco_path_edit.object_id == o->id) {
                     need = static_cast<int>(sco_path_edit.paths.size());
-                } else if (const auto* sco = sco::peek_sco(o.sco_path)) {
-                    need = static_cast<int>(sco->paths.size());
+                } else if (const auto* sc = rail_sco_get(o->sco_path, false)) {
+                    need = static_cast<int>(sc->paths.size());
                 }
-                break;
             }
-        } else {
-            for (const auto& s : edit_splines) {
-                if (s.id != owner_id) continue;
-                if (const auto n = spline::peek_sli_path_count(s.sli_path))
-                    need = static_cast<int>(*n);
-                break;
-            }
+        } else if (const auto* s = rail_owner_spline(owner_id)) {
+            need = rail_sli_path_count(s->sli_path); // (-1: not loaded)
         }
         // [PERF] Count alive rails for this owner without scanning all path_rails linearly.
         // Build a count cache keyed by (owner_id, from_obj) that is valid for this call site.
@@ -1560,12 +1664,11 @@
         if (path_rails_detect_paused || path_rails.empty()) return;
         // Forced pass right after a G/R/height edit or an undo; otherwise a cheap slice every few frames.
         const bool full = path_rails_detect_now;
-        if (!full && (++frame % 8u) != 0u) return;
+        // (a quarter of the rails four times as often: 2500 at once was a hitch of its own)
+        if (!full && (++frame % 2u) != 0u) return;
         path_rails_detect_now = false;
-        std::unordered_map<std::int32_t, const map::SplineInst*> spl;
-        std::unordered_map<std::int32_t, const map::MapObjectInst*> obj;
         std::unordered_set<std::uint64_t> seen;
-        constexpr std::size_t kSlice = 2500; // rails inspected per non-forced pass
+        constexpr std::size_t kSlice = 625; // rails inspected per non-forced pass
         const std::size_t n = path_rails.size();
         if (path_rails_detect_cursor >= n) path_rails_detect_cursor = 0;
         const std::size_t first = full ? 0 : path_rails_detect_cursor;
@@ -1579,16 +1682,13 @@
             std::uint64_t sg = 0;
             bool have = false;
             if (!r.from_object) {
-                if (spl.empty()) { spl.reserve(edit_splines.size() * 2); for (const auto& s : edit_splines) spl.emplace(s.id, &s); }
-                const auto it = spl.find(r.owner_id);
-                if (it != spl.end()) { sg = spline_rail_sig(*it->second); have = true; }
+                if (const auto* s = rail_owner_spline(r.owner_id)) { sg = spline_rail_sig(*s); have = true; }
             } else {
-                if (obj.empty()) { obj.reserve(edit_objects.size() * 2); for (const auto& o : edit_objects) obj.emplace(o.id, &o); }
-                const auto it = obj.find(r.owner_id);
+                const auto* o = rail_owner_object(r.owner_id);
                 // (a .sco not in the cache this moment says nothing: its paths would drop out of the signature)
-                if (it != obj.end() && ((sco_path_edit.active && sco_path_edit.object_id == it->second->id) ||
-                                        sco::peek_sco(it->second->sco_path))) {
-                    sg = object_rail_sig(*it->second);
+                if (o && ((sco_path_edit.active && sco_path_edit.object_id == o->id) ||
+                          rail_sco_get(o->sco_path, false))) {
+                    sg = object_rail_sig(*o);
                     have = true;
                 }
             }
@@ -1614,16 +1714,7 @@
         if (path_rails_cpu_upload_i < path_rails_cpu_slots.size()) return;
         auto keys = std::move(path_rails_dirty);
         path_rails_dirty.clear();
-        for (auto it = path_rails.begin(); it != path_rails.end();) {
-            const PathRailOwnerKey k{it->owner_id, it->from_object};
-            if (keys.count(k)) {
-                renderer.set_chunk_visible(it->chunk, false);
-                path_rails_free_chunks.push_back(it->chunk);
-                it = path_rails.erase(it);
-            } else {
-                ++it;
-            }
-        }
+        drop_path_rails([&](const PathRail& r) { return keys.count(PathRailOwnerKey{r.owner_id, r.from_object}) != 0; });
         path_rails_rebuild = true;
         path_rails_kick_cpu();
     };
@@ -1680,10 +1771,10 @@
             if (!path_rail_in_radius_at(o.id, true, o.position.x, o.position.y)) continue;
             auto& hp = has_paths[o.id];
             if (hp.has < 0 || hp.sco != o.sco_path) {
-                const auto* sco = sco::peek_sco(o.sco_path);
+                const auto* sc = rail_sco_get(o.sco_path, false);
                 hp.sco = o.sco_path;
-                hp.has = (sco && sco->paths.empty()) ? 0 : 1; // (not loaded yet: maybe - looked at as before)
-                if (!sco) hp.has = -1;
+                hp.has = (sc && sc->paths.empty()) ? 0 : 1; // (not loaded yet: maybe - looked at as before)
+                if (!sc) hp.has = -1;
             }
             if (hp.has == 0) continue;
             if (owner_path_rails_complete(o.id, true)) continue;

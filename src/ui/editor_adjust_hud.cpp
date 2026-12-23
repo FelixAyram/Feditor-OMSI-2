@@ -4,6 +4,8 @@
 #include "editor_adjust_hud.hpp"
 #include "ui/i18n.hpp"
 
+#include "ui/win32_dark.hpp"
+
 #include <commctrl.h>
 #include <cstdio>
 #include <string>
@@ -53,6 +55,7 @@ LRESULT CALLBACK edit_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 LRESULT CALLBACK hud_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto* self = reinterpret_cast<EditorAdjustHud*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (LRESULT out = 0; omsi::ui::dark::handle_ctlcolor(msg, wp, out)) return out;
     switch (msg) {
     case WM_NCHITTEST:
         return HTCLIENT;
@@ -98,7 +101,7 @@ void ensure_class() {
     wc.lpfnWndProc = hud_proc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = L"OmsiF4AdjustHud";
-    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_3DFACE + 1);
+    wc.hbrBackground = omsi::ui::dark::bg_brush();
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     RegisterClassW(&wc);
     reg = true;

@@ -335,6 +335,7 @@ void HelloO3dRenderer::create_scene_targets() {
     if (d.look.ready_to_scale() && !gl_)
         (void)d.look.create_targets(scenes, kFrameCount, d.depth_buffer.Get(), (std::max)(1u, d.msaa_samples), d.scene_w, d.scene_h,
                                     width_, height_);
+    if (!gl_) create_road_mirror(d);
     d.still_frames = 0;
     d.scene_cache_valid = false;
 }

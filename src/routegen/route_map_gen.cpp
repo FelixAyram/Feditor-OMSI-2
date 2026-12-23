@@ -12,14 +12,19 @@
 #include "omsi/sco_types.hpp"
 #include "omsi/tt_loader.hpp"
 #include "routegen/aerial_cross.hpp"
+#include "routegen/cross_case.hpp"
 #include "routegen/art.hpp"
+#include "routegen/extend.hpp"
+#include "editor/editor_ground.hpp"
 #include "routegen/graph.hpp"
+#include "routegen/smooth.hpp"
 #include "ui/i18n.hpp"
 
 #define NOMINMAX
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -28,11 +33,14 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <locale>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace omsi::routegen {
 
@@ -264,6 +272,8 @@ struct Route {
     bool nearby = false;
 };
 
+struct Recipe; // (route_map_gen_extend.inc.cpp)
+
 struct Gen {
     const Options& opt;
     Job& job;
@@ -275,6 +285,57 @@ struct Gen {
     std::vector<Route> routes;
     std::vector<TileKey> tiles; // in the route's order
     std::map<TileKey, int> tile_order;
+    std::set<TileKey> ctx; // enlarging a map: its tiles beside the new ones (never written)
+    // the map's tile a place belongs to: the one it is on or, just past the map's edge, the one beside it
+    [[nodiscard]] bool tile_near(V2d p, TileKey* k = nullptr, double past = 30) const {
+        TileKey q;
+        for (const V2d o : {V2d{0, 0}, V2d{past, 0}, V2d{-past, 0}, V2d{0, past}, V2d{0, -past}}) {
+            fr.tile_of(p + o, q.first, q.second);
+            if (!tile_order.count(q)) continue;
+            if (k) *k = q;
+            return true;
+        }
+        return false;
+    }
+    // The tiles' photos as they were downloaded, the last few used kept in memory: a crossing at a tile's edge needs its
+    // neighbour's too.
+    using Photo = std::shared_ptr<const Image>;
+    std::function<fs::path(TileKey)> photo_file;
+    std::mutex photo_mu;
+    std::map<TileKey, std::pair<std::shared_future<Photo>, std::uint64_t>> photo_kept;
+    std::uint64_t photo_use = 0;
+    Photo close_photo(TileKey k) {
+        if (!photo_file || (!tile_order.count(k) && !ctx.count(k))) return {};
+        std::promise<Photo> made;
+        std::shared_future<Photo> f;
+        bool mine = false;
+        {
+            std::lock_guard<std::mutex> lk(photo_mu);
+            const auto it = photo_kept.find(k);
+            mine = it == photo_kept.end();
+            auto& v = mine ? photo_kept[k] : it->second;
+            if (mine) v.first = made.get_future().share();
+            v.second = ++photo_use;
+            f = v.first;
+            while (photo_kept.size() > static_cast<std::size_t>(workers()) + 6) {
+                auto old = photo_kept.begin();
+                for (auto q = photo_kept.begin(); q != photo_kept.end(); ++q)
+                    if (q->second.second < old->second.second) old = q;
+                photo_kept.erase(old);
+            }
+        }
+        if (mine) {
+            auto im = std::make_shared<Image>();
+            try {
+                *im = half_image(load_image(photo_file(k)), 4096);
+            } catch (...) { // (no memory for it: the small one does)
+            }
+            made.set_value(std::move(im));
+        }
+        return f.get();
+    }
+    void trim_to_map();
+    void note_bus_roads();
     map::GlobalMap global;
     std::map<TileKey, Image> aerial;
     std::unique_ptr<Dem> dem;
@@ -298,7 +359,13 @@ struct Gen {
         int edge;
         int lv = 0; // 0: the ground follows it, 1: up on a bridge or a ramp, -1: sunk
         V2d d{};    // along the street
+        double road = 0, wl = 0, wr = 0; // half its asphalt, its sidewalks to the left and right of d
     };
+    struct Plate { // a crossing on the ground: its middle, how far out its streets begin
+        V2d c;
+        double r = 0;
+    };
+    std::vector<Plate> plates;
     std::vector<Rs> rs;
     std::map<std::pair<int, int>, std::vector<int>> rs_grid;
     struct Area {
@@ -312,6 +379,7 @@ struct Gen {
     std::map<std::pair<int, int>, std::vector<int>> area_grid;
     std::map<std::size_t, std::vector<std::pair<double, double>>> gtfs_shapes; // route -> its line, until it is matched
     std::atomic<int> bad_crossings{0};
+    std::atomic<int> n_station{0}; // a Metrobus' stops
     std::map<int, std::set<std::pair<std::int32_t, std::int32_t>>> needs; // crossing -> (spline in, spline out) a line drives
     std::atomic<long long> t_cross{0}, t_house{0}, t_green{0}, t_write{0}; // ms, all threads together
     static constexpr std::int32_t id_ceiling = 5000000; // the editor numbers its own objects from here on meanwhile
@@ -331,7 +399,9 @@ struct Gen {
     static int down(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
     void prepare_heights() {
         std::set<std::pair<int, int>> want;
-        for (const auto& k : tiles) {
+        std::vector<TileKey> all = tiles;
+        all.insert(all.end(), ctx.begin(), ctx.end());
+        for (const auto& k : all) {
             const V2d o = fr.tile_origin(k.first, k.second);
             const double m = 60;
             const int x0 = down(static_cast<int>(std::floor((o.x - m) / kHs)), kHb), x1 = down(static_cast<int>(std::ceil((o.x + fr.tile_span() + m) / kHs)) + 1, kHb);
@@ -456,10 +526,104 @@ struct Gen {
         if (wsum) *wsum = ws;
         return best;
     }
+    // The nearest street the ground follows, as it is right beside p (between its points too): z is its splines' own
+    // height. Over that the asphalt is 0.10 and every sidewalk 0.25 (write_road; the crossings take it from there).
+    struct Beside {
+        double gap = 1e9;  // outside its paving on this side (negative: on it)
+        double side = 1e9; // outside its asphalt
+        double z = 0;
+        bool walk = false; // it has a sidewalk on this side
+        int edge = -1;     // (-1: a crossing)
+    };
+    [[nodiscard]] Beside beside(V2d p) const {
+        Beside o;
+        int at = -1;
+        const auto c = cell(p);
+        for (int a = -1; a <= 1; ++a)
+            for (int b = -1; b <= 1; ++b) {
+                const auto it = rs_grid.find({c.first + a, c.second + b});
+                if (it == rs_grid.end()) continue;
+                for (const int i : it->second) {
+                    const auto& r = rs[static_cast<std::size_t>(i)];
+                    if (r.lv != 0) continue;
+                    const double w = dot(p - r.p, right_of(r.d)) < 0 ? r.wl : r.wr;
+                    if (const double g = len(p - r.p) - r.road - w; g < o.gap) o.gap = g, at = i;
+                }
+            }
+        if (at < 0) return o;
+        const Rs& r = rs[static_cast<std::size_t>(at)];
+        const auto same = [&](int i) {
+            return i >= 0 && i < static_cast<int>(rs.size()) && rs[static_cast<std::size_t>(i)].edge == r.edge && rs[static_cast<std::size_t>(i)].lv == 0;
+        };
+        double dist = len(p - r.p);
+        o.z = r.z;
+        for (int step = -1; step <= 1; step += 2) { // towards its neighbours: they are up to 8 m apart
+            int j = at + step;
+            if (same(j) && len(rs[static_cast<std::size_t>(j)].p - r.p) < 0.05) j += step; // (where two splines meet)
+            if (!same(j)) continue;
+            const Rs& n = rs[static_cast<std::size_t>(j)];
+            const V2d v = n.p - r.p;
+            const double l = len(v);
+            if (l < 0.05 || l > 12) continue;
+            const double t = (std::clamp)(dot(p - r.p, v) / (l * l), 0.0, 1.0), d = len(p - (r.p + v * t));
+            if (d < dist) dist = d, o.z = r.z + (n.z - r.z) * t;
+        }
+        const double w = dot(p - r.p, right_of(r.d)) < 0 ? r.wl : r.wr;
+        o.side = dist - r.road;
+        o.gap = o.side - w;
+        o.walk = w > 0;
+        o.edge = r.edge;
+        return o;
+    }
+    // the ground as the streets shape it, before it is pressed under them or cut away beside a sunken one
+    [[nodiscard]] double natural(V2d p) const {
+        double zr = 0, ws = 0;
+        const double z = height(p), g = road_gap(p, -1, &zr, &ws, true);
+        if (ws <= 0 || g >= 22) return z;
+        double t = (std::clamp)((g - 5.0) / 17.0, 0.0, 1.0);
+        t = t * t * (3 - 2 * t);
+        return zr * (1 - t) + z * t;
+    }
+    // The height a house's door is at: the sidewalk's where its front is by a street, farther back its ground's.
+    [[nodiscard]] double door_level(const std::vector<V2d>& poly) const {
+        struct At {
+            double g, z;
+        };
+        std::vector<At> v;
+        double ground_z = 0, least = 1e9;
+        int all = 0;
+        for (std::size_t i = 0; i < poly.size(); ++i) {
+            const V2d a = poly[i], b = poly[(i + 1) % poly.size()];
+            const int n = (std::max)(1, static_cast<int>(len(b - a) / 6.0));
+            for (int k = 0; k < n; ++k) {
+                const V2d p = a + (b - a) * (static_cast<double>(k) / n);
+                ground_z += natural(p) + 0.15; // (a doorstep)
+                ++all;
+                const Beside by = beside(p);
+                if (by.gap > 30) continue;
+                v.push_back({by.gap, by.z + (by.walk ? 0.25 : 0.05)});
+                least = (std::min)(least, by.gap);
+            }
+        }
+        if (all > 0) ground_z /= all;
+        if (v.empty()) return ground_z;
+        double z = 0, n = 0, top = -1e9;
+        for (const auto& q : v) {
+            if (q.g < least + 1.5) z += q.z, n += 1; // (its front; on a slope the middle of it)
+            if (q.g < least + 2.5) top = (std::max)(top, q.z);
+        }
+        z = (std::max)(z / n, top - 0.6); // (a long one: no door deep under the sidewalk at its upper end)
+        double t = (std::clamp)((least - 4.0) / 14.0, 0.0, 1.0);
+        t = t * t * (3 - 2 * t);
+        return z * (1 - t) + ground_z * t;
+    }
     void make_ground(TileKey k) {
         std::vector<float> h(61 * 61);
         const V2d o = fr.tile_origin(k.first, k.second);
         const double st = fr.tile_span() / 60.0;
+        std::vector<Plate> by_here;
+        for (const auto& q : plates)
+            if (q.c.x > o.x - q.r - 5 && q.c.y > o.y - q.r - 5 && q.c.x < o.x + 60 * st + q.r + 5 && q.c.y < o.y + 60 * st + q.r + 5) by_here.push_back(q);
         for (int y = 0; y < 61; ++y)
             for (int x = 0; x < 61; ++x) {
                 const V2d p{o.x + x * st, o.y + y * st};
@@ -468,8 +632,12 @@ struct Gen {
                 if (ws > 0 && g < 22) {
                     double t = (std::clamp)((g - 5.0) / 17.0, 0.0, 1.0);
                     t = t * t * (3 - 2 * t);
-                    z = zr * (1 - t) + z * t;
-                    if (g < 0) z -= 0.05;
+                    // up to the sidewalk's edge (0.25) beside a street, a little under what is paved
+                    const Beside by = beside(p);
+                    double up = by.gap >= 0 ? (by.walk ? 0.2 : 0.0) : by.walk && by.side > 0 && by.edge >= 0 ? 0.1 : -0.05;
+                    if (up > 0)
+                        for (const auto& q : by_here) up *= (std::clamp)((len(p - q.c) - q.r + 2) / 5, 0.0, 1.0); // (asphalt may be anywhere on a crossing)
+                    z = (zr + up) * (1 - t) + z * t;
                 }
                 if (gs < 5.2) z = (std::min)(z, zs - 0.15); // (a grid step off the street: its walls and paving cover the rest)
                 h[static_cast<std::size_t>(y * 61 + x)] = static_cast<float>(z);
@@ -485,18 +653,25 @@ struct Gen {
             return it == ground.end() || it->second.empty() ? nullptr : &it->second[static_cast<std::size_t>(y * 61 + x)];
         };
         const auto lower = [&](TileKey k, int x, int y, float by) { // (a point on a tile's edge is in its neighbours too)
+            if (!ctx.empty()) // (what the map has already stays as it is)
+                for (int a = x == 0 ? -1 : 0; a <= (x == 60 ? 1 : 0); ++a)
+                    for (int b = y == 0 ? -1 : 0; b <= (y == 60 ? 1 : 0); ++b)
+                        if (ctx.count({k.first + a, k.second + b})) return;
             for (int a = x == 0 ? -1 : 0; a <= (x == 60 ? 1 : 0); ++a)
                 for (int b = y == 0 ? -1 : 0; b <= (y == 60 ? 1 : 0); ++b)
                     if (float* h = at(k.first + a, k.second + b, x - a * 60, y - b * 60)) *h -= by;
         };
-        for (int pass = 0; pass < 4; ++pass) {
+        for (int pass = 0; pass < 6; ++pass) {
             int hit = 0;
             for (const auto& r : rs) {
                 const V2d side = right_of(r.d);
-                const double m = r.edge < 0 ? 0.12 : 0.06;
-                const int n = (std::max)(1, static_cast<int>(std::ceil(r.half / 2.5)));
-                for (int q = -n; q <= n; ++q) {
-                    const V2d p = r.p + side * (r.half * q / n);
+                const double lo = -r.road - r.wl, wide = 2 * r.road + r.wl + r.wr;
+                const int n = (std::max)(2, static_cast<int>(std::ceil(wide / 2.5)));
+                for (int q = 0; q <= n + 2; ++q) { // (across it, and both edges of the asphalt)
+                    const double x_at = q <= n ? lo + wide * q / n : q == n + 1 ? -r.road : r.road;
+                    // how far its surface is kept clear: 0.10 under the asphalt, 0.08 under a sidewalk
+                    const double m = r.edge < 0 ? 0.12 : std::fabs(x_at) > r.road + 0.05 ? -0.17 : 0.0;
+                    const V2d p = r.p + side * x_at;
                     TileKey k;
                     fr.tile_of(p, k.first, k.second);
                     const auto it = ground.find(k);
@@ -571,7 +746,9 @@ struct Gen {
     void put_tree(map::MapTileData& t, V2d p, double height_m, unsigned h) {
         if (trees.empty()) return;
         const auto& k = trees[h % trees.size()];
-        put(t, k.sco, p, 0, h % 360);
+        const Beside by = beside(p); // (on a sidewalk it stands on that, not on the ground pressed down under it)
+        if (by.gap < 0) put(t, k.sco, p, by.z + (by.walk && by.side > 0 ? 0.25 : 0.1), h % 360, {}, 0, true);
+        else put(t, k.sco, p, 0, h % 360);
         auto& o = t.objects.back();
         const double ratio = 1.0 + 0.01 * ((h >> 9) % 25);
         char a[32], b[32];
@@ -663,7 +840,7 @@ struct Gen {
     TurnRules turns;
     std::vector<std::vector<int>> inner; // by crossing: the streets inside it
     std::set<std::pair<std::int64_t, std::int64_t>> apart;
-    std::atomic<int> n_cut{0}, n_added{0}, n_lost{0}, n_off{0}, n_taper{0};
+    std::atomic<int> n_cut{0}, n_added{0}, n_lost{0}, n_off{0}, n_taper{0}, n_round{0};
     struct Plan {
         bool ok = false;
         std::vector<editor::JunctionLaneRule> rules;
@@ -680,7 +857,36 @@ struct Gen {
     [[nodiscard]] Plan plan_crossing(int ci, const std::vector<map::SplineInst>& arms, editor::JunctionParams p) const;
     void split_crossings(const std::function<void()>& make);
     std::atomic<int> n_corner{0}, n_seen{0};
-    void add_crossing(map::MapTileData& t, int ci, const Image& fine);
+    void add_crossing(map::MapTileData& t, int ci);
+    bool build_crossing(int ci, editor::JunctionResult& r, V2d& at);
+    void read_hops(int ci, const editor::JunctionResult& r, V2d& at);
+    // crossings that are alike (route_map_gen_share.inc.cpp)
+    struct Group {
+        int lead = -1;  // the crossing it is made from
+        int users = 1;
+        std::vector<std::pair<int, bool>> ends; // its streets (edge, at its end b), clockwise
+        std::once_flag once;
+        bool ok = false;
+        editor::JunctionResult r;
+        V2d at;
+        fs::path sco;
+    };
+    struct Share {
+        int group = -1;
+        double rot = 0; // anticlockwise from the lead's
+        V2d t;          // its middle's place from the cluster's
+        double dz = 0;
+        std::vector<std::pair<int, bool>> ends; // in the lead's order; empty: it is the lead
+    };
+    std::deque<Group> groups;
+    std::vector<Share> share; // by cluster
+    std::atomic<int> n_reused{0};
+    bool move_end(Edge& e, bool b, V2d p, V2d dir, double z, double slope);
+    void share_crossings();
+    [[nodiscard]] editor::JunctionResult as_member(const Group& g, const Share& s) const;
+    [[nodiscard]] std::vector<editor::JunctionWay> streets_beside(int ci, bool own = false) const;
+    fs::path case_dir;       // (tests: OMSI_CROSS_DUMP, where each crossing's case goes)
+    bool cross_only = false; // (tests: OMSI_CROSS_ONLY, the crossings and nothing else, no map written)
     void add_houses(map::MapTileData& t);
     void add_green(map::MapTileData& t);
     void add_lamps(map::MapTileData& t);
@@ -692,7 +898,25 @@ struct Gen {
     void write_ai();
     void patch_global();
     bool run();
+    // the recipe a map keeps, and making it larger with that (route_map_gen_extend.inc.cpp)
+    bool write_recipe() const;
+    void put_network(std::ostream& o, int first) const;
+    std::vector<Edge> old_edges; // its streets near the new tiles, as they lie
+    std::vector<Cluster> old_clusters;
+    std::vector<char> old_made;
+    std::unordered_set<std::int64_t> old_nodes; // of the crossings it has
+    std::unordered_map<std::int64_t, std::set<int>> old_at;
+    std::map<std::pair<std::int64_t, std::int64_t>, std::set<int>> old_seg;
+    struct Fit {
+        int joined = 0, loose = 0, over = 0; // ends put to old streets, not possible, old streets that run into a new crossing
+    } fit;
+    void read_old(const std::vector<Edge>& edges, const std::map<TileKey, map::MapTileData>& from);
+    bool pin_end(Edge& e, bool b, V2d p, V2d dir, double z, double slope);
+    void fit_to_old();
+    void meet_ground();
+    bool extend(const ExtendRequest& req, const Recipe& rec);
 };
 
+#include "routegen/route_map_gen_share.inc.cpp"
 #include "routegen/route_map_gen_build.inc.cpp"
 

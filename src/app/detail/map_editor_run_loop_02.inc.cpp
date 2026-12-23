@@ -149,7 +149,10 @@
                             (void)request_tile_stream_follow(camera.target_x, camera.target_y, camera.target_z);
                             log::info("routegen: " + std::to_string(added) + " tiles joined the open map");
                         }
-                        if (snap.done && s_done_for != snap.global_cfg) {
+                        if (snap.done && omsi::routegen::last_was_extension()) {
+                            // (its timetable and entry points are the map's own: they may have unsaved changes here)
+                            if (added) panel.set_status(omsi::ui::i18n::tr_lit("Mapa ampliado: los tiles nuevos ya están"));
+                        } else if (snap.done && s_done_for != snap.global_cfg) {
                             s_done_for = snap.global_cfg;
                             std::filesystem::create_directories(dir / "TTData", ec);
                             for (const auto& f : std::filesystem::directory_iterator(live_now / "TTData", ec))
@@ -2528,7 +2531,7 @@ fill_temp_ids.clear();
                             panel.show_spline_fields(p);
                             log::info("editor N: 10m grab move — LMB place / Esc cancel");
                             panel.set_status(
-                                std::string(omsi::ui::i18n::tr_lit("N spline: sigue mouse (Ctrl=snap path/spline fin/inicio)")) +
+                                std::string(omsi::ui::i18n::tr_lit("N spline: sigue el mouse (Ctrl = enganchar a un carril o a una punta)")) +
                                 (spawn_height_mode == SpawnHeightMode::OnMeshes ? " [mallas]"
                                  : spawn_height_mode == SpawnHeightMode::Terrain ? " [terreno]" : "") +
                                 omsi::ui::i18n::tr_lit(", LMB=place"));

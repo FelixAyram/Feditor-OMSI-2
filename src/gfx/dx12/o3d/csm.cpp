@@ -30,9 +30,9 @@ using DirectX::XMFLOAT4X4;
 // 256 B shadow data + 256 B gEnvExtra (night blend / wind / time, see draw.cpp): kept out of the root
 // constants, which are at the 64-DWORD root-signature limit.
 constexpr UINT kShadowCbBytes = 65536; // + scenery lights from 272: info, 512 lights, light grid (64 KB max)
-// Permanent SRV slot just below scene-color slots (SMAA aux uses -2..-5). Relative to srv_heap_gpu.
-constexpr std::uint32_t kCsmSrvRelativeSlot =
-    kSrvDescriptorCount - HelloO3dRenderer::kSwapchainBuffers - 1u;
+// Permanent SRV slot, the first of the reserved block the scene's shadow table points at (the wet road's mirror
+// follows it, see internal.hpp). Relative to srv_heap_gpu.
+constexpr std::uint32_t kCsmSrvRelativeSlot = kMirrorSrvSlot;
 
 struct ShadowCbCpu {
     XMFLOAT4X4 light_vp[3]{};

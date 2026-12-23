@@ -39,9 +39,12 @@ add_library(omsi_core
     src/map/map_merge.cpp
     src/routegen/osm_data.cpp
     src/routegen/graph.cpp
+    src/routegen/match_shape.cpp
+    src/routegen/smooth.cpp
     src/routegen/levels.cpp
     src/routegen/turns.cpp
     src/routegen/aerial_cross.cpp
+    src/routegen/cross_case.cpp
     src/routegen/art.cpp
     src/routegen/route_map_gen.cpp
     src/material/pbr_maps.cpp
@@ -94,6 +97,8 @@ add_library(omsi_core
     src/input/omsi_view_input_bindings.cpp
     src/editor/editor_sli_bake.cpp
     src/editor/junction_gen.cpp
+    src/editor/junction_plate.cpp
+    src/editor/junction_signals.cpp
     src/editor/mesh_shapes.cpp
     src/editor/texture_index.cpp
     src/editor/spline_conform.cpp
@@ -131,7 +136,9 @@ add_library(omsi_core
     src/gfx/dx12/o3d/pipeline.cpp
     src/gfx/dx12/o3d/screenshot.cpp
     src/gfx/dx12/o3d/sky.cpp
+    src/gfx/dx12/o3d/surface_maps.cpp
     src/gfx/dx12/o3d/water.cpp
+    src/gfx/dx12/o3d/wet_mirror.cpp
     src/gfx/dx12/o3d/visibility.cpp
     src/gfx/dx12/renderer/command.cpp
     src/gfx/dx12/renderer/depth.cpp

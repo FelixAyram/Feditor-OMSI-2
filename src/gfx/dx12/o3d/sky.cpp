@@ -319,7 +319,9 @@ void load_sky_textures(HelloO3dRenderer& r, HelloO3dRenderer::Impl& d, const std
         bool ok = false;
         if (std::filesystem::is_regular_file(paths[i], ec))
             ok = r.copy_file_texture_srv(paths[i], static_cast<std::uint64_t>(dst.ptr));
-        if (!ok) {
+        if (ok) d.sw.tex_ok |= 1u << i;
+        else {
+            d.sw.tex_ok &= ~(1u << i);
             all_ok = false;
             // Transient failures (upload allocator busy) retry on the next frame; meanwhile white.
             const D3D12_CPU_DESCRIPTOR_HANDLE white = offset_cpu_handle(
@@ -330,7 +332,10 @@ void load_sky_textures(HelloO3dRenderer& r, HelloO3dRenderer::Impl& d, const std
     if (all_ok) {
         d.sw.textures_ready = true;
     } else if (d.sw.tex_attempts >= 120) {
-        omsi::log::warn("SkyWeather: some OMSI sky/water textures missing or undecodable; white fallback");
+        std::string miss;
+        for (std::uint32_t i = 0; i < kSwTexCount; ++i)
+            if (!(d.sw.tex_ok & (1u << i))) miss += " " + paths[i].filename().string();
+        omsi::log::warn("SkyWeather: OMSI sky/water textures missing or undecodable:" + miss);
         d.sw.textures_ready = true;
     }
 }
@@ -493,10 +498,23 @@ D3D12_GPU_VIRTUAL_ADDRESS sw_bind_common(HelloO3dRenderer::Impl& d, std::uint32_
     cb->day_w[2] = e.night_w;
     cb->day_w[3] = e.sun_alt_deg;
 
-    const int ctype = e.cloud_type;
+    // A cloud picture that is not there is the white 1x1: the whole sky was one pale sheet (OVC_2.tga, heavy rain).
+    // Another one stands in; none at all: no clouds.
+    int ctype = e.cloud_type;
+    const auto cloud_there = [&](int t) {
+        return t >= 1 && t <= 4 && (sw.tex_ok & (1u << (kSwTexCloudFirst + static_cast<std::uint32_t>(t) - 1u))) != 0;
+    };
+    if (ctype >= 1 && !cloud_there(ctype)) {
+        ctype = 0;
+        for (const int t : {3, 4, 1, 2})
+            if (cloud_there(t)) {
+                ctype = t;
+                break;
+            }
+    }
     const bool cloud_tga = (ctype == 1 || ctype == 2 || ctype == 4);
     const float cloud_tex_m = (ctype == 1 || ctype == 2) ? 2000.f : 1000.f; // clouds.cfg texturesize
-    cb->cloud0[0] = e.cloud_cover;
+    cb->cloud0[0] = ctype >= 1 ? e.cloud_cover : 0.f;
     cb->cloud0[1] = e.cloud_base_m;
     cb->cloud0[2] = cloud_tex_m;
     cb->cloud0[3] = ctype >= 1 && ctype <= 4 ? static_cast<float>(kSwTexCloudFirst + ctype - 1) : 0.f;
@@ -551,6 +569,13 @@ void draw_sky_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, st
                    float vp_h) {
     if (!cmd || !d.sky_enabled || !d.has_view_proj_) return;
     if (!ensure_sky_resources(d)) return;
+    {
+        // a himmel picture not loaded (the first frames, or not in this OMSI) is white, and so was the whole dome:
+        // the clear colour, already the sky's, stays instead
+        const auto& en = d.sw.env;
+        const auto blank = [&](std::uint32_t i, float w) { return w > 0.01f && !(d.sw.tex_ok & (1u << i)); };
+        if (blank(kSwTexDay, en.day_w) || blank(kSwTexDusk, en.dusk_w) || blank(kSwTexNight, en.night_w)) return;
+    }
     const D3D12_GPU_VIRTUAL_ADDRESS cb = sw_bind_common(d, frame, kSwPassSky, vp_w, vp_h);
 
     cmd->SetGraphicsRootSignature(d.sw.root.Get());
@@ -595,6 +620,7 @@ void HelloO3dRenderer::set_relief_textures(const std::vector<std::pair<std::stri
     impl_->relief_tex.clear();
     for (const auto& [key, level] : levels)
         impl_->relief_tex[relief_key_hash(key)] = static_cast<std::uint8_t>((std::clamp)(level, 0, 7));
+    impl_->surf.levels_changed = true;
     scene_dirty(*impl_, "set_relief_textures");
 }
 void HelloO3dRenderer::set_rain_wetness(float wetness) {

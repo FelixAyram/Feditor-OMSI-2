@@ -595,7 +595,7 @@ void HelloO3dRenderer::set_scene_lights(const SceneLight* lights, int count, flo
     // cell. (Was: the nearest 32, each looped by every pixel - lamps further off never lit the street.)
     constexpr int kMaxXLights = 512;
     constexpr int kGrid = 48;
-    constexpr std::size_t kBlob = 65536 - 272;
+    constexpr std::size_t kBlob = kMirCbOffset - 272; // (the last 96 bytes: the wet road's mirror)
     constexpr std::size_t kLightOff = 16;
     constexpr std::size_t kCellOff = kLightOff + static_cast<std::size_t>(kMaxXLights) * 32;
     constexpr std::size_t kIdxOff = kCellOff + static_cast<std::size_t>(kGrid * kGrid) * 4;
@@ -839,8 +839,10 @@ bool ensure_mirror_rt(HelloO3dRenderer::Impl& d, int i) {
         dsvd.Format = DXGI_FORMAT_D32_FLOAT;
         dsvd.ViewDimension = samples > 1 ? D3D12_DSV_DIMENSION_TEXTURE2DMS : D3D12_DSV_DIMENSION_TEXTURE2D;
         d.device->CreateDepthStencilView(m.depth.Get(), &dsvd, m.dsv);
-        // the material table: the last 2 * kMaxMirrors SRV slots of the heap
-        const std::uint32_t slot = kSrvDescriptorCount - 2u * Impl::kMaxMirrors + 2u * static_cast<std::uint32_t>(i);
+        // the material table: two SRV slots each, below the depth, SMAA and scene images (the last 9 slots; the 4th
+        // mirror's view was written over the scene depth's) and above the wet road's block (kMirrorSrvSlot)
+        const std::uint32_t slot = kSrvDescriptorCount - 32u + 2u * static_cast<std::uint32_t>(i);
+        static_assert(32u - 2u * Impl::kMaxMirrors >= 9u && kMirrorSrvSlot + 11u <= kSrvDescriptorCount - 32u);
         D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
         sv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
         sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;

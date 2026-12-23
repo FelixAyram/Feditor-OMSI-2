@@ -722,6 +722,8 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         else if (key == "gfx_ao") g.ao = in(0.f, 1.f);
         else if (key == "gfx_bloom") g.bloom = in(0.f, 1.f);
         else if (key == "gfx_relief") g.relief = in(0.f, 1.f);
+        else if (key == "gfx_relief_def") s.relief_default_set = i != 0;
+        else if (key == "gfx_pbr") g.material_maps = i != 0;
         else if (key == "gfx_sharpen") g.sharpen = in(0.f, 1.f);
         else if (key == "gfx_style") g.style = (std::min)(i, omsi::kPictureStyleCount - 1);
         else if (key == "gfx_brightness") g.brightness = in(-1.f, 1.f);
@@ -823,6 +825,8 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "gfx_ao=" << ui.gfx.ao << "\r\n";
     out << "gfx_bloom=" << ui.gfx.bloom << "\r\n";
     out << "gfx_relief=" << ui.gfx.relief << "\r\n";
+    out << "gfx_relief_def=" << (ui.relief_default_set ? 1 : 0) << "\r\n";
+    out << "gfx_pbr=" << (ui.gfx.material_maps ? 1 : 0) << "\r\n";
     out << "gfx_sharpen=" << ui.gfx.sharpen << "\r\n";
     out << "gfx_style=" << ui.gfx.style << "\r\n";
     out << "gfx_color_filter=" << ui.gfx.color_filter << "\r\n";

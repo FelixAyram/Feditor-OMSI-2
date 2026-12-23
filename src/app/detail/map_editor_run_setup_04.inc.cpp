@@ -1076,3 +1076,5 @@
     };
 #include "modules/mod_mesh_sco.inc.cpp"
 #include "modules/mod_junction.inc.cpp"
+#include "modules/mod_row_objects.inc.cpp"
+#include "modules/mod_street_live.inc.cpp"

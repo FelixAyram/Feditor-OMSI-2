@@ -21,7 +21,11 @@ namespace {
 const char* const kWaterBody = R"(
 struct WaVS { float3 pos : POSITION; float2 uv : TEXCOORD0; };
 struct WaPS { float4 pos : SV_POSITION; float3 wpos : TEXCOORD0; float2 uv : TEXCOORD1; };
-Texture2D gPrevScene : register(t11); // last frame's finished picture (gExtra.w = 1: bound)
+Texture2D gPrevScene : register(t11); // the last drawn scene, half size (wet_mirror.cpp; gExtra.w = 1: there is one)
+cbuffer ShadowCBWa : register(b3) {
+    float4 gWaPad[4090];
+    float4x4 gMirVP; // the view-projection it was drawn with (byte 65440)
+};
 #if SHAFT_MS
 Texture2DMS<float> gSceneDepth : register(t12);
 #else
@@ -179,10 +183,12 @@ float4 ps_water(WaPS i) : SV_TARGET {
                 else lo = m;
                 huv = uv;
             }
-            float tw, th;
-            gPrevScene.GetDimensions(tw, th);
-            const float edge = saturate(min(min(huv.x, 1.0 - huv.x), min(huv.y, 1.0 - huv.y)) * 9.0);
-            const float3 rc = gPrevScene.SampleLevel(gSamp, huv * gStar.zw / float2(tw, th), 0).rgb;
+            // (what was met, looked up in that picture with the camera it was taken with)
+            const float4 mc = mul(float4(i.wpos + rs * hi, 1.0), gMirVP);
+            const float2 muv = float2(mc.x / mc.w * 0.5 + 0.5, 0.5 - mc.y / mc.w * 0.5);
+            const float2 em = min(min(huv, 1.0 - huv), min(muv, 1.0 - muv));
+            const float edge = mc.w > 0.1 ? saturate(min(em.x, em.y) * 9.0) : 0.0;
+            const float3 rc = gPrevScene.SampleLevel(gSamp, saturate(muv), 0).rgb;
             mirror = lerp(mirror, rc, edge * 0.92);
         }
     }
@@ -191,7 +197,11 @@ float4 ps_water(WaPS i) : SV_TARGET {
     mirror += gSunColor.rgb * gSunDir.w * (pow(rs2, lerp(420.0, 110.0, saturate(foot * 0.7))) * lerp(4.0, 1.2, saturate(foot * 0.7)) + pow(rs2, 42.0) * 0.16);
 
     // ---- the water itself: green-blue, darker the deeper; the wave backs let the light through ----
-    const float3 tint = gTex[7].SampleLevel(gSamp, p / 24.0 + wd * t * 0.005, 3).rgb;
+    // (an OMSI without water.tga / water_bump.bmp has the white 1x1 there: milky water, foam without gaps)
+    uint tw, th, bw, bh;
+    gTex[7].GetDimensions(tw, th);
+    gTex[8].GetDimensions(bw, bh);
+    const float3 tint = tw > 1 ? gTex[7].SampleLevel(gSamp, p / 24.0 + wd * t * 0.005, 3).rgb : float3(0.16, 0.24, 0.24);
     const float3 shallow = lerp(float3(0.10, 0.30, 0.28), tint * 1.3, 0.35);
     const float3 abyss = lerp(float3(0.012, 0.070, 0.095), tint * 0.5, 0.20);
     float3 body = lerp(shallow, abyss, 1.0 - exp(-deep * 0.55)) * (0.18 + 0.82 * daylight);
@@ -199,8 +209,9 @@ float4 ps_water(WaPS i) : SV_TARGET {
 
     // ---- shore: clear at the edge, a thin line of foam that comes and goes ----
     const float murk = 1.0 - exp(-deep * 1.5 - thick * 0.10);
-    const float fn = gTex[8].SampleGrad(gSamp, p / 3.1 + wd * t * 0.03, px / 3.1, py / 3.1).r * 0.6 +
+    float fn = gTex[8].SampleGrad(gSamp, p / 3.1 + wd * t * 0.03, px / 3.1, py / 3.1).r * 0.6 +
                      gTex[8].SampleGrad(gSamp, p / 1.1 - wd * t * 0.05, px / 1.1, py / 1.1).r * 0.4;
+    if (bw <= 1) fn = waN(p / 0.45 + wd * t * 0.2) * 0.6 + waN(p / 0.17 - wd * t * 0.3) * 0.4;
     const float lap = 0.16 + 0.07 * sin(t * 0.9 + p.x * 0.35 + p.y * 0.27);
     const float foam = saturate((1.0 - deep / lap) * 1.6) * smoothstep(0.38, 0.62, fn) * saturate(1.0 - dist / 260.0) * 0.75;
 
@@ -675,17 +686,16 @@ void draw_water_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
     auto& sw = d.sw;
     if (!cmd || !d.has_view_proj_ || !sw.water_pso || !sw.water_vb || sw.water_index_count == 0) return;
     if (!d.depth_buffer || d.depth_srv_gpu.ptr == 0 || d.depth_ro_dsv_cpu.ptr == 0 || d.main_rtv_cpu.ptr == 0 ||
-        d.csm_srv_gpu.ptr == 0)
+        !d.shadow_cb_gpu)
         return;
     const D3D12_GPU_VIRTUAL_ADDRESS cb = sw_bind_common(d, frame, kSwPassWater, vp_w, vp_h);
-    // (the scene images sit right after the shadow map in the heap: t8..t10 of the scene's own table)
-    const bool mirror = d.ssr_bound >= 0;
+    const bool mirror = d.road_mirror.valid; // (this frame's picture is taken after the water)
     {
         const std::uint32_t slot = (frame % static_cast<std::uint32_t>(std::size(d.frames))) * kSwPassCount + kSwPassWater;
         reinterpret_cast<SwCbCpu*>(sw.cb_cpu + static_cast<std::uint64_t>(slot) * kSwCbStride)->extra[3] = mirror ? 1.f : 0.f;
     }
     const D3D12_GPU_DESCRIPTOR_HANDLE prev =
-        mirror ? offset_gpu_handle(d.csm_srv_gpu, d.srv_stride, 1u + static_cast<std::uint32_t>(d.ssr_bound)) : sw.tex_table;
+        mirror ? offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, kMirrorSrvSlot + 1u) : sw.tex_table;
     // the depth is read (how deep, what stands on the bank) while it is also tested: read-only view
     const D3D12_RESOURCE_BARRIER to_read = dx12_transition_barrier(
         d.depth_buffer.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE,
@@ -696,6 +706,7 @@ void draw_water_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
     cmd->SetPipelineState(sw.water_pso.Get());
     cmd->SetGraphicsRootConstantBufferView(0, cb);
     cmd->SetGraphicsRootDescriptorTable(1, sw.tex_table);
+    cmd->SetGraphicsRootConstantBufferView(2, d.shadow_cb_gpu);
     cmd->SetGraphicsRootDescriptorTable(3, prev);
     cmd->SetGraphicsRootDescriptorTable(4, d.depth_srv_gpu);
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

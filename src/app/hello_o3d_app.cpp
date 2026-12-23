@@ -44,6 +44,7 @@
 #include "omsi/o3d_format.hpp"
 #ifdef _WIN32
 #include <windows.h>
+#include "ui/win32_dark.hpp"
 #endif
 
 namespace {
@@ -370,6 +371,7 @@ int run_hello_o3d_app(const std::filesystem::path& o3d_path, const std::filesyst
         return 5;
     }
     glfwShowWindow(window);
+    omsi::ui::dark::paint_now(glfwGetWin32Window(window)); // (dark, not white, until its first frame)
 
     int fbw = 0;
     int fbh = 0;

@@ -212,6 +212,7 @@ std::function<void()> g_bus_tab_draw;
 std::function<bool()> g_junc_tab_active;
 std::function<void(bool)> g_junc_tab_set;
 std::function<void()> g_junc_tab_draw;
+std::function<void()> g_extra_tools_menu;
 // "Opciones del editor" > Sonido: drawn by the app (the world sound lives there)
 std::function<void()> g_options_sound;
 std::unordered_map<std::uint64_t, std::filesystem::path> g_thumb_px_tga;
@@ -503,6 +504,7 @@ static void insp_compute_rect() {
     g_insp_pos = ImVec2(vp->WorkPos.x + vp->WorkSize.x - kLayRightW, vp->WorkPos.y + kLayToolbarH);
     g_insp_size = ImVec2(kLayRightW, (std::max)(120.f, vp->WorkSize.y - kLayToolbarH - kLayStatusH));
 }
+static bool g_hide_editor_ui = false; // menu bar "Hide UI editor": only the menu bar stays (to bring it back)
 // true on the first Begin of the frame (that one places the window; later ones append)
 static bool insp_window_begin() {
     const int fr = ImGui::GetFrameCount();
@@ -517,6 +519,8 @@ static bool insp_window_begin() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.f, 12.f));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.f, 7.f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
+    // (the app adds its sections with the panels hidden too: a window with alpha 0 is not drawn and takes no clicks)
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, g_hide_editor_ui ? 0.f : ImGui::GetStyle().Alpha);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
                                    ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
                                    ImGuiWindowFlags_NoBringToFrontOnFocus;
@@ -525,7 +529,7 @@ static bool insp_window_begin() {
 }
 static void insp_window_end() {
     ImGui::End();
-    ImGui::PopStyleVar(3);
+    ImGui::PopStyleVar(4);
 }
 static bool g_spin_gesture_ended = false;
 
@@ -730,8 +734,11 @@ bool thumb_budget_ok() {
     return ++n == 1 || now - t0 < std::chrono::milliseconds(3);
 }
 
+void draw_sli_slab(const std::filesystem::path& sli, bool missing, const std::filesystem::path& omsi_root, int size); // detail/sli_thumbnail.inc.cpp
+
 void draw_sli_topdown_preview(const std::filesystem::path& sli, float length, float radius, bool missing,
                              const std::filesystem::path& omsi_root, bool paint = true) {
+    if (paint) return draw_sli_slab(sli, missing, omsi_root, 56); // (from here on: the flat one a prefab's picture is put together from)
     constexpr int kPx = 56;
     constexpr float k = static_cast<float>(kPx);
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
@@ -893,6 +900,8 @@ const gfx::dx12::CpuRgbaImage* thumb_load_tex(const std::filesystem::path& from_
     }
     return nullptr;
 }
+
+#include "detail/sli_thumbnail.inc.cpp"
 
 void sample_tex_rgba(const gfx::dx12::CpuRgbaImage& im, float u, float v, ImU32& col, int& a) {
     if (im.width == 0 || im.height == 0 || im.rgba.empty()) {
@@ -2224,6 +2233,13 @@ void draw_catalog_list(EditorSidePanel& panel, const std::vector<EditorListItem>
                 draw_sli_topdown_preview(it.path, it.preview_length, it.preview_radius, it.missing, omsi_root);
             else
                 draw_sco_iso_preview(it.path, it.missing, omsi_root);
+            if (selected) ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), ImGui::GetColorU32(theme::rgb(theme::accent)), 4.f, 0, 2.f);
+            if (spline_tool && !it.missing && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+                ImGui::BeginTooltip();
+                draw_sli_slab(it.path, false, omsi_root, 168);
+                ImGui::TextUnformatted(omsi::path_utf8(it.path.filename()).c_str());
+                ImGui::EndTooltip();
+            }
             {
                 ImGui::PushID(i + 900000);
                 if (!it.missing && preview3d_button(omsi::ui::i18n::tr_lit("View in 3D"))) {
@@ -5783,7 +5799,7 @@ void draw_hover_catalog_preview(EditorSidePanelImGuiState& st, const std::filesy
     if (now - st.hover_preview_since < 0.42) return;
     ImGui::BeginTooltip();
     ImGui::TextUnformatted(omsi::path_utf8(p.filename()).c_str());
-    if (spline) draw_sli_topdown_preview(p, 12.f, 0.f, false, omsi_root);
+    if (spline) draw_sli_slab(p, false, omsi_root, 168);
     else draw_sco_iso_preview(p, false, omsi_root);
     ImGui::EndTooltip();
 }
@@ -6343,6 +6359,8 @@ void invalidate_catalog_thumb_cache(const std::filesystem::path& src) {
     };
     evict_disk(catalog_thumb_tga(src, 0));
     evict_disk(catalog_thumb_tga(src, 1));
+    evict_disk(catalog_thumb_tga(src, 7)); // (streets: detail/sli_thumbnail.inc.cpp)
+    evict_disk(catalog_thumb_tga(src, 8));
     const auto h = std::hash<std::string>{}(norm);
     char buf[40]{};
     std::snprintf(buf, sizeof(buf), "%016llx.tga", static_cast<unsigned long long>(h));
@@ -6804,6 +6822,8 @@ void set_mesh_edit_tab(std::function<bool()> active, std::function<void()> draw)
     g_mesh_tab_draw = std::move(draw);
 }
 
+void set_extra_tools_menu(std::function<void()> draw) { g_extra_tools_menu = std::move(draw); }
+
 void set_junction_tab(std::function<bool()> active, std::function<void(bool)> set_active, std::function<void()> draw) {
     g_junc_tab_active = std::move(active);
     g_junc_tab_set = std::move(set_active);
@@ -6825,7 +6845,6 @@ void catalog_browser_draw(const MapEditorImGuiArgs& args) {
 
 static bool g_hide_all_ui = false;
 void set_hide_all_ui(bool hide) { g_hide_all_ui = hide; }
-static bool g_hide_editor_ui = false; // menu bar "Hide UI editor": only the menu bar stays (to bring it back)
 
 void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
     // (HUD_PART: a block of the panel over 20 ms - hud_build spikes of 0.2-0.9 s while driving)
@@ -6988,6 +7007,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                                                              "genera el cruce o la rotonda con veredas, cordón y paths bien conectados, "
                                                              "y lo guarda como .sco + .o3d donde elijas."));
                 }
+                if (g_extra_tools_menu) g_extra_tools_menu();
                 {
                     // the spawned bus's .bus: cameras, mirrors, lights, bounding box, axles - live, saved on demand
                     const bool bus_ok = g_bus_tab_available && g_bus_tab_available();

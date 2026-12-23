@@ -97,15 +97,15 @@ bool HelloO3dRenderer::create_pipeline() {
     srv_ranges[1].BaseShaderRegister = 4;
     srv_ranges[1].OffsetInDescriptorsFromTableStart = 2;
 
-    // t3 shadow map, then t8..t10: the scene images, which sit right after it in the heap (the wet-road
-    // mirror reads last frame's picture; the root signature is at its 64-DWORD limit, so no table of its own)
+    // t3 shadow map, then t8 and t9: the wet road's mirror and its depth, right after it in the heap (the root
+    // signature is at its 64-DWORD limit, so no table of its own)
     D3D12_DESCRIPTOR_RANGE shadow_srv_ranges[2]{};
     shadow_srv_ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
     shadow_srv_ranges[0].NumDescriptors = 1;
     shadow_srv_ranges[0].BaseShaderRegister = 3;
     shadow_srv_ranges[0].OffsetInDescriptorsFromTableStart = 0;
     shadow_srv_ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-    shadow_srv_ranges[1].NumDescriptors = HelloO3dRenderer::kSwapchainBuffers;
+    shadow_srv_ranges[1].NumDescriptors = 2;
     shadow_srv_ranges[1].BaseShaderRegister = 8;
     shadow_srv_ranges[1].OffsetInDescriptorsFromTableStart = 1;
 

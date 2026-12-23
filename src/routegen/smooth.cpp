@@ -1,0 +1,230 @@
+#include "routegen/smooth.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace omsi::routegen {
+namespace {
+
+constexpr double kStraight = 20000; // a radius nobody can tell from a straight line
+
+V2d turned(V2d v, double a) { // anticlockwise
+    const double c = std::cos(a), s = std::sin(a);
+    return {v.x * c - v.y * s, v.x * s + v.y * c};
+}
+double turn_of(V2d a, V2d b) { return std::atan2(cross(a, b), dot(a, b)); }
+
+V2d end_of(const Arc& a, double s, V2d* dir = nullptr) {
+    if (a.r == 0) {
+        if (dir) *dir = a.d;
+        return a.p + a.d * s;
+    }
+    const V2d o = a.p + right_of(a.d) * a.r;
+    if (dir) *dir = turned(a.d, -s / a.r);
+    return o + turned(a.p - o, -s / a.r);
+}
+
+// the arc that leaves p along d and passes through q
+Arc arc_to(V2d p, V2d d, V2d q) {
+    const V2d u = q - p;
+    const double h = turn_of(d, u), l = len(u);
+    if (l < 1e-9) return {p, d, 0, 0};
+    const double r = std::fabs(h) > 1e-9 ? l / (2 * std::sin(h)) : 0; // (+ left)
+    if (r == 0 || std::fabs(r) > kStraight) return {p, norm(u), l, 0};
+    return {p, d, std::fabs(2 * h * r), -r};
+}
+
+} // namespace
+
+bool biarc(V2d p, V2d t, V2d q, V2d w, Arc& a, Arc& b) {
+    // with the same reach d along both: the two points it leads to lie 2 d apart
+    const V2d v = q - p, s = t + w;
+    const double vv = dot(v, v), k = 2 * (1 - dot(t, w)), vs = dot(v, s);
+    if (k < 1e-9 && vs < 1e-6) return false;
+    const double d = k < 1e-9 ? vv / (2 * vs) : (-vs + std::sqrt(vs * vs + k * vv)) / k;
+    if (!(d > 0)) return false;
+    const V2d m = (p + t * d + q - w * d) * 0.5;
+    a = arc_to(p, t, m);
+    V2d dm = t;
+    (void)end_of(a, a.len, &dm);
+    b = arc_to(m, dm, q);
+    return true;
+}
+
+namespace {
+
+void sample(const Arc& a, std::vector<V2d>& out) {
+    int n = 1;
+    if (a.r != 0) n = (std::max)(1, static_cast<int>(std::ceil(a.len / std::clamp(std::sqrt(8 * std::fabs(a.r) * 0.02), 0.6, 15.0))));
+    for (int i = 1; i <= n; ++i) out.push_back(end_of(a, a.len * i / n));
+}
+
+double off(const Arc& a, V2d q) { // how far q is from the arc's line
+    if (a.r == 0) return seg_dist(q, a.p, a.p + a.d * a.len);
+    const V2d o = a.p + right_of(a.d) * a.r;
+    double t = turn_of(a.p - o, q - o); // (+ left)
+    if (a.r > 0) t = -t;
+    const double all = a.len / std::fabs(a.r);
+    if (t < -0.5 * (2 * 3.14159265358979 - all)) t += 2 * 3.14159265358979;
+    if (t < 0) return len(q - a.p);
+    if (t > all) return len(q - end_of(a, a.len));
+    return std::fabs(len(q - o) - std::fabs(a.r));
+}
+
+void thin(const std::vector<V2d>& p, std::size_t a, std::size_t b, double tol, std::vector<V2d>& out) {
+    double best = tol;
+    std::size_t k = 0;
+    for (std::size_t i = a + 1; i < b; ++i)
+        if (const double d = seg_dist(p[i], p[a], p[b]); d > best) best = d, k = i;
+    if (k) thin(p, a, k, tol, out), thin(p, k, b, tol, out);
+    else out.push_back(p[b]);
+}
+
+} // namespace
+
+std::vector<V2d> smooth_line(const std::vector<V2d>& in, const V2d* before, const V2d* after) {
+    if (in.size() < 2) return in;
+    std::vector<V2d> v{in.front()};
+    thin(in, 0, in.size() - 1, 0.2, v);
+    for (std::size_t i = 1; i + 1 < v.size();) // (points on top of each other)
+        if (len(v[i] - v[i - 1]) < 1.0 || len(v[i] - v[i + 1]) < 1.0) v.erase(v.begin() + static_cast<std::ptrdiff_t>(i));
+        else ++i;
+    const std::size_t n = v.size();
+    if (n < 3 && !before && !after) return in;
+    // how far a side may bow out from its straight line: a side much longer than the next one is a straight stretch
+    const auto most = [](double l, double other) { return 4 * (std::min)(0.9, 0.9 * other / l) * (std::min)(1.0, 60 / l) / l; };
+    struct Knot {
+        bool curve = false;
+        double from_a = 0, from_b = 0; // the turn there, shared between the side before and the one after
+        double phi = 0;
+    };
+    std::vector<Knot> k(n);
+    const auto knot = [&](V2d a, V2d m, V2d b) {
+        Knot o;
+        const double la = len(m - a), lb = len(b - m);
+        o.phi = turn_of(m - a, b - m);
+        const double s = o.phi < 0 ? -1 : 1, f = std::fabs(o.phi), ma = most(la, lb), mb = most(lb, la);
+        if (f > 0.75) return o;
+        double x = (std::min)(f * la / (la + lb), ma), y = f - x;
+        if (y > mb) y = mb, x = f - y;
+        if (x > ma + 1e-9) return o;
+        o.curve = true;
+        o.from_a = s * x, o.from_b = s * y;
+        return o;
+    };
+    for (std::size_t i = 1; i + 1 < n; ++i) k[i] = knot(v[i - 1], v[i], v[i + 1]);
+    if (before) k[0] = knot(*before, v[0], v[1]);
+    if (after) k[n - 1] = knot(v[n - 2], v[n - 1], *after);
+    struct At {
+        V2d p, in, out;
+        bool arc = false; // from here to the next one: a corner's round
+    };
+    std::vector<At> at;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (i > 0 && i + 1 < n && !k[i].curve) { // a corner
+            const V2d a = norm(v[i] - v[i - 1]), b = norm(v[i + 1] - v[i]);
+            const double h = std::fabs(k[i].phi) * 0.5;
+            if (h < 1e-4 || h > 1.45) {
+                at.push_back({v[i], a, b});
+                continue;
+            }
+            const double room = (std::min)(len(v[i] - v[i - 1]), len(v[i + 1] - v[i])) * 0.48;
+            const double r = (std::min)(room / std::tan(h), 1.2 / (1.0 / std::cos(h) - 1.0)), t = r * std::tan(h);
+            at.push_back({v[i] - a * t, a, a, true});
+            at.push_back({v[i] + b * t, b, b});
+            continue;
+        }
+        V2d d;
+        if (k[i].curve) d = i > 0 ? turned(norm(v[i] - v[i - 1]), k[i].from_a) : turned(norm(v[1] - v[0]), -k[0].from_b);
+        else if (i == 0) d = turned(norm(v[1] - v[0]), k[1].curve ? -k[1].from_a : 0); // (one arc to the next point)
+        else d = turned(norm(v[i] - v[i - 1]), k[i - 1].curve ? k[i - 1].from_b : 0);
+        at.push_back({v[i], d, d});
+    }
+    std::vector<V2d> out{v.front()};
+    for (std::size_t i = 1; i < at.size(); ++i) {
+        const At &a = at[i - 1], &b = at[i];
+        if (len(b.p - a.p) < 1e-3) continue;
+        if (a.arc) {
+            sample(arc_to(a.p, a.out, b.p), out);
+            continue;
+        }
+        Arc x, y;
+        const double l = len(b.p - a.p);
+        if (!biarc(a.p, a.out, b.p, b.in, x, y) || x.len + y.len > 1.3 * l) {
+            out.push_back(b.p);
+            continue;
+        }
+        sample(x, out);
+        sample(y, out);
+    }
+    out.front() = in.front(), out.back() = in.back();
+    // (nothing gained by the points along a straight stretch)
+    std::vector<V2d> t{out.front()};
+    thin(out, 0, out.size() - 1, 0.004, t);
+    return t;
+}
+
+std::vector<Arc> fit_arcs(const std::vector<V2d>& in, double tol) {
+    std::vector<V2d> v;
+    for (const auto& q : in)
+        if (v.empty() || len(q - v.back()) > 0.02) v.push_back(q);
+    std::vector<Arc> out;
+    const std::size_t n = v.size();
+    if (n < 2) return out;
+    std::vector<V2d> d(n);
+    for (std::size_t i = 1; i + 1 < n; ++i) { // (the longer side leads: it is the straight one)
+        const double a = len(v[i] - v[i - 1]), b = len(v[i + 1] - v[i]);
+        d[i] = turned(norm(v[i] - v[i - 1]), turn_of(v[i] - v[i - 1], v[i + 1] - v[i]) * b / (a + b));
+    }
+    d[0] = norm(v[1] - v[0]), d[n - 1] = norm(v[n - 1] - v[n - 2]);
+    if (n > 2 && len(v[1] - v[0]) < 16) d[0] = turned(d[0], -turn_of(v[1] - v[0], d[1]));
+    if (n > 2 && len(v[n - 1] - v[n - 2]) < 16) d[n - 1] = turned(d[n - 1], turn_of(d[n - 2], v[n - 1] - v[n - 2]));
+    const auto good = [&](std::size_t i, std::size_t j, Arc& a, Arc& b) {
+        if (!biarc(v[i], d[i], v[j], d[j], a, b)) return false;
+        if (j == i + 1) return true;
+        const double l = len(v[j] - v[i]);
+        if (a.len + b.len > 2.5 * l) return false;
+        for (std::size_t k = i + 1; k < j; ++k)
+            if ((std::min)(off(a, v[k]), off(b, v[k])) > tol) return false;
+        // (nor may the arcs wander off between two far points)
+        for (const Arc* x : {&a, &b}) {
+            const V2d m = end_of(*x, x->len * 0.5);
+            double best = 1e9;
+            for (std::size_t k = i + 1; k <= j; ++k) best = (std::min)(best, seg_dist(m, v[k - 1], v[k]));
+            if (best > tol + 0.05) return false;
+        }
+        return true;
+    };
+    for (std::size_t i = 0; i + 1 < n;) {
+        std::size_t j = i + 1;
+        Arc a, b;
+        bool ok = good(i, j, a, b);
+        for (std::size_t step = 1; ok && j + 1 < n;) { // as far as two arcs do
+            const std::size_t t = (std::min)(n - 1, j + step);
+            Arc x, y;
+            if (good(i, t, x, y)) j = t, a = x, b = y, step *= 2;
+            else if (step > 1) step = (std::max)(std::size_t{1}, step / 4);
+            else break;
+        }
+        if (!ok) a = {v[i], norm(v[j] - v[i]), len(v[j] - v[i]), 0}, b = {};
+        for (const Arc& x : {a, b}) {
+            if (x.len < 1e-3) continue;
+            if (!out.empty()) { // (one with the last where the bend stays the same)
+                Arc& l = out.back();
+                const double c0 = l.r == 0 ? 0 : 1 / l.r, c1 = x.r == 0 ? 0 : 1 / x.r, all = l.len + x.len;
+                if (std::fabs(c0 - c1) * all * all < 0.12 && dot(end_of(l, l.len) - x.p, end_of(l, l.len) - x.p) < 1e-4) {
+                    const Arc one = arc_to(l.p, l.d, end_of(x, x.len));
+                    if (std::fabs(one.len - all) < 0.02 + 0.001 * all && len(end_of(one, one.len * l.len / all) - x.p) < 0.03) {
+                        l = one;
+                        continue;
+                    }
+                }
+            }
+            out.push_back(x);
+        }
+        i = j;
+    }
+    return out;
+}
+
+} // namespace omsi::routegen

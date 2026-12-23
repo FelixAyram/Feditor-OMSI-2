@@ -315,6 +315,16 @@ void cloak(HWND hwnd, bool on) {
     dwm_attr(hwnd, 13, &v, sizeof(v)); // DWMWA_CLOAK
 }
 
+void paint_now(HWND hwnd) {
+    RECT r{};
+    if (!hwnd || !GetClientRect(hwnd, &r)) return;
+    if (HDC dc = GetDC(hwnd)) {
+        FillRect(dc, &r, bg_brush());
+        ReleaseDC(hwnd, dc);
+    }
+    GdiFlush();
+}
+
 void center(HWND hwnd) {
     if (!hwnd) return;
     RECT r{};

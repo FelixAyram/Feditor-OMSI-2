@@ -1,9 +1,11 @@
 // "Mapa desde una línea de colectivo": search a line (OpenStreetMap or a city's GTFS file), choose its directions and
 // what to generate, and follow the generation, which goes on in the background with the editor in use.
 #include "omsi/map_create.hpp"
+#include "omsi/map_tile_editor.hpp"
 #include "omsi/path_utf8.hpp"
 #include "omsi/route_map_gen.hpp"
 #include "omsi/utf8_win32.hpp"
+#include "routegen/extend.hpp"
 #include "ui/i18n.hpp"
 #include "ui/map_hub.hpp"
 #include "ui/theme.hpp"
@@ -17,8 +19,10 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <climits>
 #include <cstdio>
 #include <future>
+#include <set>
 
 namespace omsi::ui::map_hub {
 
@@ -127,8 +131,8 @@ void draw_progress(const rg::Snapshot& p, bool small_box) {
     }
     ImGui::PushTextWrapPos(small_box ? 350.f : 0.f);
     if (p.failed) ImGui::TextColored(theme::rgb(theme::danger), "%s", p.error.c_str());
-    else if (p.done) ImGui::TextColored(theme::rgb(theme::success), "%s", tr_lit("Mapa terminado"));
-    else if (p.cancelled) ImGui::TextUnformatted(tr_lit("Cancelado: queda lo que ya se generó"));
+    else if (p.done) ImGui::TextColored(theme::rgb(theme::success), "%s", rg::last_was_extension() ? tr_lit("Mapa ampliado") : tr_lit("Mapa terminado"));
+    else if (p.cancelled) ImGui::TextUnformatted(rg::last_was_extension() ? tr_lit("Cancelado: el mapa quedó como estaba") : tr_lit("Cancelado: queda lo que ya se generó"));
     else ImGui::TextUnformatted(p.stage.c_str());
     if (p.streets && !small_box)
         ImGui::TextDisabled(tr_lit("%.1f km · %d calles · %d cruces · %d casas · %d árboles · %d paradas · %d líneas"), p.route_km, p.streets,
@@ -215,6 +219,83 @@ void draw_feeds() {
     }
 }
 
+// Tiles beside the open map's, to be made with their real streets and joined to it: a click on each.
+void draw_extend(bool busy) {
+    using Key = std::pair<std::int32_t, std::int32_t>;
+    static fs::path s_map;
+    static fs::file_time_type s_time{};
+    static double s_look = -10;
+    static std::string s_why;
+    static std::set<Key> s_have, s_pick;
+    const auto dir = live_map_dir();
+    if (dir != s_map || ImGui::GetTime() - s_look > 1.0) {
+        s_look = ImGui::GetTime();
+        std::error_code ec;
+        const auto t = fs::last_write_time(dir / "global.cfg", ec);
+        if (dir != s_map) s_pick.clear();
+        if (dir != s_map || t != s_time) {
+            s_have.clear();
+            if (const auto g = map::load_global_map(dir / "global.cfg"))
+                for (const auto& k : g->tiles) s_have.insert({k.grid_x, k.grid_y});
+            std::erase_if(s_pick, [](const Key& k) { return s_have.count(k) > 0; });
+        }
+        s_map = dir;
+        s_time = t;
+        s_why = rg::extend_problem(dir);
+    }
+    if (!s_why.empty() || s_have.empty()) {
+        ImGui::TextWrapped("%s", s_why.empty() ? tr_lit("No se pudo leer el global.cfg del mapa") : s_why.c_str());
+        return;
+    }
+    ImGui::TextWrapped("%s", tr_lit("Hacé clic en los tiles que querés sumar al borde: se generan con sus calles y casas reales, unidos a lo que ya está. Lo que tiene el mapa no se toca."));
+    const auto beside = [&](Key k) {
+        for (int a = -1; a <= 1; ++a)
+            for (int b = -1; b <= 1; ++b)
+                if (s_have.count({k.first + a, k.second + b})) return true;
+        return false;
+    };
+    int x0 = INT_MAX, x1 = INT_MIN, y0 = INT_MAX, y1 = INT_MIN;
+    for (const auto& k : s_have) x0 = (std::min)(x0, k.first), x1 = (std::max)(x1, k.first), y0 = (std::min)(y0, k.second), y1 = (std::max)(y1, k.second);
+    --x0, ++x1, --y0, ++y1;
+    const int nx = x1 - x0 + 1, ny = y1 - y0 + 1;
+    const float cs = (std::clamp)((std::min)((ImGui::GetContentRegionAvail().x - 16.f) / static_cast<float>(nx), 280.f / static_cast<float>(ny)), 9.f, 26.f);
+    ImGui::BeginChild("##ext", ImVec2(0.f, (std::min)(300.f, cs * static_cast<float>(ny) + 18.f)), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##grid", ImVec2(cs * static_cast<float>(nx), cs * static_cast<float>(ny)));
+    Key over{INT_MIN, INT_MIN};
+    if (ImGui::IsItemHovered()) {
+        const ImVec2 m = ImGui::GetIO().MousePos;
+        over = {x0 + static_cast<int>((m.x - at.x) / cs), y1 - static_cast<int>((m.y - at.y) / cs)}; // (north up)
+        const bool can = !s_have.count(over) && beside(over);
+        if (can && !busy && ImGui::IsItemClicked())
+            if (!s_pick.erase(over)) s_pick.insert(over);
+        ImGui::SetTooltip("%d, %d%s%s", over.first, over.second, can ? "" : " - ", can ? "" : s_have.count(over) ? tr_lit("ya está en el mapa") : tr_lit("no está al lado del mapa"));
+    }
+    auto* dl = ImGui::GetWindowDrawList();
+    for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x) {
+            const Key k{x, y};
+            const ImVec2 a(at.x + cs * static_cast<float>(x - x0) + 1.f, at.y + cs * static_cast<float>(y1 - y) + 1.f), b(a.x + cs - 2.f, a.y + cs - 2.f);
+            if (s_have.count(k)) dl->AddRectFilled(a, b, ImGui::GetColorU32(ImGuiCol_TextDisabled), 2.f);
+            else if (s_pick.count(k)) dl->AddRectFilled(a, b, ImGui::GetColorU32(theme::rgb(theme::success)), 2.f);
+            else if (beside(k)) dl->AddRect(a, b, ImGui::GetColorU32(k == over ? ImGuiCol_Text : ImGuiCol_Border), 2.f);
+        }
+    ImGui::EndChild();
+    ImGui::TextDisabled("%s", tr_lit("Guardá el mapa antes: las calles nuevas se unen a lo que está guardado."));
+    char b[80];
+    std::snprintf(b, sizeof(b), tr_lit("Ampliar el mapa (%d tiles)"), static_cast<int>(s_pick.size()));
+    ImGui::BeginDisabled(busy || s_pick.empty());
+    if (ImGui::Button(b, ImVec2(-1.f, 30.f))) {
+        rg::ExtendRequest q;
+        q.omsi_root = omsi_root_for_merge();
+        q.map_dir = dir;
+        q.tiles.assign(s_pick.begin(), s_pick.end());
+        is().strip_closed = false;
+        if (rg::start_extension(rg::global_job(), std::move(q))) s_pick.clear();
+    }
+    ImGui::EndDisabled();
+}
+
 void draw_window() {
     auto& s = is();
     if (ready(s.search)) {
@@ -242,6 +323,7 @@ void draw_window() {
         draw_progress(p, false);
         ImGui::Separator();
     }
+    if (!live_map_dir().empty() && ImGui::CollapsingHeader(tr_lit("Ampliar el mapa abierto"))) draw_extend(p.running);
     ImGui::BeginDisabled(p.running);
     ImGui::SeparatorText(tr_lit("1. La línea"));
     ImGui::RadioButton(tr_lit("OpenStreetMap"), &s.source, 0);
@@ -413,7 +495,7 @@ void draw_route_import() {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y - 46.f), ImGuiCond_Appearing, ImVec2(0.5f, 1.f));
     bool keep = true;
-    if (ImGui::Begin((std::string(tr_lit("Generando el mapa de la línea")) + "###feditor_route_strip").c_str(), &keep,
+    if (ImGui::Begin((std::string(rg::last_was_extension() ? tr_lit("Ampliando el mapa") : tr_lit("Generando el mapa de la línea")) + "###feditor_route_strip").c_str(), &keep,
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing))
         draw_progress(p, true);
     ImGui::End();

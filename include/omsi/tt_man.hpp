@@ -199,6 +199,9 @@ public:
     // List strings match RefreshTrackentryList / RefreshTripBusstopList exactly.
     // First item is always "<  -  >" (sentinel index -1).
     std::vector<std::string> track_entry_list_strings() const;
+    // The same list row by row (a panel that draws every frame only asks for the rows in view).
+    int track_entry_list_count() const;
+    std::string track_entry_list_row(int row) const;
     std::vector<std::string> trip_station_list_strings() const;
     std::vector<std::string> track_combo_strings() const;
     std::vector<std::string> trip_combo_strings() const;

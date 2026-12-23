@@ -54,13 +54,17 @@ struct RoadClass {
     int fwd = 1, back = 1;     // lanes along / against the edge's direction
     int lane_dm = 30;          // lane width, decimetres
     int park_l_dm = 0, park_r_dm = 0; // parking strips
-    int side_dm = 30;          // sidewalks (0 none)
+    int side_l_dm = 30, side_r_dm = 30; // sidewalks (0 none), or the half of the median beside it
     int rank = 0;              // 0 residential / service, 1 collector, 2 main road, 3 motorway
-    bool bus_lane = false;
+    bool bus_lane = false;     // buses only: a Metrobus' / BRT's own carriageway
+    bool bus_f = false, bus_b = false; // a bus lane painted at the kerb, along / against
     bool operator<(const RoadClass& o) const;
     [[nodiscard]] double road_half() const { return 0.05 * ((fwd + back) * lane_dm + park_l_dm + park_r_dm); }
-    [[nodiscard]] double half() const { return road_half() + 0.1 * side_dm; }
+    [[nodiscard]] int side_dm() const { return side_l_dm > side_r_dm ? side_l_dm : side_r_dm; }
+    [[nodiscard]] double half() const { return road_half() + 0.1 * side_dm(); }
+    [[nodiscard]] double half_at(int side) const { return road_half() + 0.1 * (side < 0 ? side_l_dm : side_r_dm); } // < 0: left
     [[nodiscard]] std::string stem() const;
+    [[nodiscard]] std::string road_stem() const; // of its asphalt's texture: whatever lies beside it
 };
 
 struct Piece { // one spline of an edge
@@ -84,6 +88,7 @@ struct Edge {
     bool inner = false;                 // inside a cluster: no spline
     bool on_route = false;
     bool roundabout = false;
+    bool old = false;                   // it lies in the map already (enlarging one)
     double measured = 0;                // carriageway width seen on the aerial (0: not measured)
     RoadClass cls;
     double cut_a = 0, cut_b = 0;        // left free at its ends for the crossings
@@ -109,8 +114,13 @@ struct Cluster { // a crossing: one or more OSM nodes close together
     std::vector<int> edges;             // the ones that leave it
     bool signals = false, roundabout = false;
     bool joint = false;                 // two edges run on into each other: no crossing needed
-    double ring_r = 0;
+    double ring_r = 0;                  // roundabout: its ring's middle line
+    double ring_w = 0;                  // the ring's carriageway
+    int ring_lanes = 1;
+    bool round = false;                 // a true circle round c, nothing but its own roads in it: built as a roundabout
+    bool mini = false;                  // a painted dot in the middle of a crossing
     double lift = 0;
+    bool old = false;                   // it is in the map already (enlarging one)
 };
 
 struct Step { // a stretch of a route: an edge, in its direction or against it
@@ -118,8 +128,16 @@ struct Step { // a stretch of a route: an edge, in its direction or against it
     bool fwd = true;
 };
 
+struct Pass { // the edge `up` passes over `low` (-1 and less: a railway), at su, sl metres along their pts
+    int up = 0, low = 0;
+    double su = 0, sl = 0;
+    double wu = 0, wl = 0; // as far to each side of there
+    int place = 0;         // the same for all that belong to one overlap (one along the other has many)
+};
+
 struct Network {
     std::vector<Edge> edges;
+    std::vector<Pass> passes; // (solve_levels)
     std::vector<Cluster> clusters;
     std::unordered_map<std::int64_t, int> node_cluster;
     // OSM segment (from, to) -> edge * 2 + (1: against its direction)
@@ -130,7 +148,8 @@ struct Network {
 // The streets within `corridor` of the routes (their node sequences are always kept), as edges between crossings.
 Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::vector<std::int64_t>>& routes, double corridor,
                       bool left_hand, const std::function<double(const Edge&)>& measure,
-                      const std::set<std::pair<std::int64_t, std::int64_t>>& apart = {}); // (short streets, by their end nodes, that keep their two crossings)
+                      const std::set<std::pair<std::int64_t, std::int64_t>>& apart = {}, // (short streets, by their end nodes, that keep their two crossings)
+                      const std::function<bool(V2d)>& also = {}); // (streets wanted however far from the route: the map's tiles)
 // Turns forbidden or prescribed (OSM restriction relations).
 struct TurnRules {
     struct Rule {
@@ -143,7 +162,9 @@ struct TurnRules {
 TurnRules read_turn_rules(const OsmData& d);
 std::vector<std::vector<int>> inner_edges(const Network& n); // per crossing: the streets inside it
 // (edge * 2 + at its end b) in -> out: what may be driven through the crossing
-std::set<std::pair<int, int>> allowed_turns(const Network& n, int cluster, const std::vector<int>& inner, const TurnRules& t);
+// via: the shortest way of each, the streets inside it takes (edge * 2 + 1 where against its direction)
+std::set<std::pair<int, int>> allowed_turns(const Network& n, int cluster, const std::vector<int>& inner, const TurnRules& t,
+                                            std::map<std::pair<int, int>, std::vector<int>>* via = nullptr);
 // turn:lanes of the lanes along / against e, the kerb's first: 1 kerb side, 2 straight, 4 across; empty: not known
 std::vector<std::uint8_t> turn_lanes(const Edge& e, bool against, bool left_hand);
 // Fills the edges' heights over the ground: bridges, their ramps, underpasses. rails: only what must be passed over.

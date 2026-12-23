@@ -648,6 +648,7 @@ void HelloO3dRenderer::populate_command_list() {
     const auto pop_t0 = std::chrono::steady_clock::now();
     flush_deferred_upload_reset();
     wait_pending_texture_uploads();
+    pump_surface_maps();
     auto& fr = d.frames[frame_index_];
     // This FrameResource is free (wait_for_previous_frame already waited its fence).
     throw_hr(fr.allocator->Reset(), "allocator reset");
@@ -722,7 +723,8 @@ void HelloO3dRenderer::populate_command_list() {
         const bool fast_anim = wind || d.frame_drew_water || precip;
         const bool clouds = d.sw.env_set && d.sw.env.cloud_type >= 1 && d.sw.env.cloud_cover > 0.01f &&
                             d.sw.env.cloud_wind_speed > 0.01f;
-        const double max_age_ms = fast_anim ? 66.0 : (clouds ? 125.0 : 500.0); // 15 Hz sway/water, 8 Hz clouds
+        // 30 Hz rain (at 15 the streaks and the ripples on the road jumped), 15 Hz sway/water, 8 Hz clouds
+        const double max_age_ms = precip ? 32.0 : fast_anim ? 66.0 : (clouds ? 125.0 : 500.0);
         reuse = static_cast<double>(now_ns - d.scene_last_full_ns) / 1e6 < max_age_ms;
     }
     if (trace_cache && (d.scene_reused_frames + d.scene_full_frames) % 300u == 0u)
@@ -890,16 +892,6 @@ void HelloO3dRenderer::populate_command_list() {
                                                     rtv_descriptor_size_, frame_index_);
     fr.command_list->OMSetRenderTargets(1, &rtv_handle, FALSE, &d.dsv_cpu);
     d.main_rtv_cpu = rtv_handle; // light shafts rebind this RTV with the read-only depth view
-    // wet-road mirror: last frame's finished scene image is read this frame (needs the shadow table bound, it
-    // carries t8..t10); back to render target at the frame's end
-    d.ssr_bound = -1;
-    if ((d.rain_wetness > 0.001f || d.sw.water_index_count > 0) && d.csm_ready && d.shadow_cb_gpu && d.ssr_prev >= 0 &&
-        d.ssr_prev != static_cast<int>(frame_index_) && d.scene_color[d.ssr_prev] && use_scene_rt) {
-        d.ssr_bound = d.ssr_prev;
-        const D3D12_RESOURCE_BARRIER sb = dx12_transition_barrier(
-            d.scene_color[d.ssr_bound].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-        fr.command_list->ResourceBarrier(1, &sb);
-    }
 
     const float clear_color[] = {d.clear_rgb[0], d.clear_rgb[1], d.clear_rgb[2], 1.f};
     fr.command_list->ClearRenderTargetView(rtv_handle, clear_color, 0, nullptr);
@@ -923,8 +915,7 @@ void HelloO3dRenderer::populate_command_list() {
         const float time_s = std::chrono::duration<float>(std::chrono::steady_clock::now() - s_t0).count();
         float env_globals[49];
         pack_env_globals(env_globals, d.ambient_scale, d.scene_light_count, d.scene_lights, d.sun_dir,
-                         d.sun_color, d.sun_shadow_enable, d.night_blend, d.wind_x, d.wind_y, time_s,
-                         d.rain_wetness + (d.ssr_bound >= 0 ? 10.f * static_cast<float>(d.ssr_bound + 1) : 0.f));
+                         d.sun_color, d.sun_shadow_enable, d.night_blend, d.wind_x, d.wind_y, time_s, d.rain_wetness);
         fr.command_list->SetGraphicsRoot32BitConstants(2, 45, env_globals, 11);
         std::memcpy(env_globals_frame, env_globals, sizeof(env_globals_frame));
         // night/wind/time live in ShadowCB.gEnvExtra (byte 256): root constants are at the 64-DWORD limit.
@@ -935,6 +926,7 @@ void HelloO3dRenderer::populate_command_list() {
             std::memcpy(d.shadow_cb_cpu + 204, &d.sky_horizon[0], sizeof(float));     // gCascadeSplits.w
             std::memcpy(d.shadow_cb_cpu + 224, &d.sky_horizon[1], 2 * sizeof(float)); // gShadowBias.xy
         }
+        write_road_mirror_cb(d); // (gMirVP, gMirCfg: the picture the wet road mirrors)
         if (d.shadow_cb_cpu && (d.xlight_dirty || d.xlight_cb_written != d.shadow_cb_cpu)) {
             if (d.xlight_blob.empty()) {
                 const float info[4] = {0.f, 0.f, 0.f, 1.f};
@@ -1522,7 +1514,12 @@ void HelloO3dRenderer::populate_command_list() {
                 mirror_tex ? 0.f : (pbr_draw ? batch.pbr_detail_scale : (batch.has_envmap ? batch.envmap_strength : 0.f));
             const float alpha_mode_f = alpha_mode_override >= 0.f ? alpha_mode_override
                                                                   : static_cast<float>(static_cast<int>(batch.alpha_mode));
-            const float point_sample = pbr_draw ? batch.pbr_flags : (batch.is_text_texture ? 1.f : 0.f);
+            // (its table with the material maps, if the texture has any)
+            const SurfaceMaps::Bind* const maps =
+                material_mode == 0.f && !batch.pbr && batch.has_texture && !batch.is_text_texture && !chunk.wind_sway
+                    ? d.surf.find(batch.srv_gpu, d.srv_heap_gpu, d.srv_stride)
+                    : nullptr;
+            const float point_sample = pbr_draw ? batch.pbr_flags : maps ? maps->flags : (batch.is_text_texture ? 1.f : 0.f);
             if (chunk.wind_sway) d.frame_drew_sway = true;
             float obj_consts[16];
             pack_env_object(obj_consts, env_strength, material_mode, chunk.highlight, chunk.highlight_r,
@@ -1533,7 +1530,7 @@ void HelloO3dRenderer::populate_command_list() {
             t_rc->cl->SetGraphicsRoot32BitConstants(2, 16, obj_consts, 0);
 
             if (mirror_tex) t_rc->cl->SetGraphicsRootDescriptorTable(1, d.mirrors[mi].srv_gpu);
-            else if (batch.has_texture) t_rc->cl->SetGraphicsRootDescriptorTable(1, batch.srv_gpu);
+            else if (batch.has_texture) t_rc->cl->SetGraphicsRootDescriptorTable(1, maps ? maps->table : batch.srv_gpu);
             else t_rc->cl->SetGraphicsRootDescriptorTable(1, d.srv_heap_gpu);
             auto issue = [&]() {
                 if (!detail_pass && chunk.lod_level > 0 && chunk.lod_ib[chunk.lod_level - 1].buffer &&
@@ -1711,15 +1708,19 @@ void HelloO3dRenderer::populate_command_list() {
                     if (pbr_draw) material_mode = 5.f;
                     const float env_strength = pbr_draw ? batch.pbr_detail_scale : batch.envmap_strength;
                     if (proto.wind_sway) d.frame_drew_sway = true;
+                    const SurfaceMaps::Bind* const maps =
+                        material_mode == 0.f && !batch.pbr && batch.has_texture && !batch.is_text_texture && !proto.wind_sway
+                            ? d.surf.find(batch.srv_gpu, d.srv_heap_gpu, d.srv_stride)
+                            : nullptr;
                     float obj_consts[16];
                     pack_env_object(obj_consts, env_strength, material_mode, proto.highlight, proto.highlight_r,
                                     proto.highlight_g, proto.highlight_b, batch.uv_off_x, batch.uv_off_y,
                                     static_cast<float>(static_cast<int>(batch.alpha_mode)),
-                                    pbr_draw ? batch.pbr_flags : (batch.is_text_texture ? 1.f : 0.f), proto.opacity * batch.alpha_scale,
+                                    pbr_draw ? batch.pbr_flags : maps ? maps->flags : (batch.is_text_texture ? 1.f : 0.f), proto.opacity * batch.alpha_scale,
                                     d.ambient_scale, static_cast<float>(d.scene_light_count), batch.alpha_ref,
                                     (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (proto.wind_sway ? 8.f : 0.f) + d.relief_flag(batch, proto.wind_sway) + (batch.wet_ok ? 524288.f : 0.f) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + ((!pbr_draw && batch.env_alpha_mask) ? 32.f : 0.f) + ((!pbr_draw && batch.has_transmap) ? 32768.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (proto.interior ? 131072.f : 0.f) + (proto.vehicle_self ? 262144.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
                     t_rc->cl->SetGraphicsRoot32BitConstants(2, 16, obj_consts, 0);
-                    if (batch.has_texture) t_rc->cl->SetGraphicsRootDescriptorTable(1, batch.srv_gpu);
+                    if (batch.has_texture) t_rc->cl->SetGraphicsRootDescriptorTable(1, maps ? maps->table : batch.srv_gpu);
                     else t_rc->cl->SetGraphicsRootDescriptorTable(1, d.srv_heap_gpu);
                     t_rc->cl->DrawIndexedInstanced(batch.index_count, static_cast<UINT>(n),
                                                          batch.index_start, 0, 0);
@@ -2638,8 +2639,10 @@ void HelloO3dRenderer::populate_command_list() {
         draw_chunk_batches(d.mesh_chunks[i], d.mesh_chunks[i].alpha_nozwrite_batches, false);
     // [PERF] Path rails merged: every rail was its own mesh and its own draw (1500 of the 1550 draws of a
     // 2000 m view with paths on). Rails with their vertices on the CPU (set_chunk_merge_vertices) that look the
-    // same - texture, colour, opacity, phase - and lie in the same 256 m cell are drawn as ONE mesh; a cell is
-    // rebuilt only when its members or their look change (a hovered rail moves to its own group). All of them, not
+    // same - texture, colour, opacity, phase - and lie in the same 128 m cell are drawn as ONE mesh; a cell is
+    // rebuilt only when its members or their look change (a hovered rail moves to its own group), about 1 ms of
+    // rebuilding per frame: while moving, rails come and go in many cells at once (256 m cells, all of them at
+    // once, took 2-7 ms each); a cell left for the next frame has its rails drawn one by one. All of them, not
     // only those in the frustum: the GPU clips the rest, and the groups do not change as the camera turns.
     // Anything else (no CPU vertices, several batches, a world matrix) is drawn one by one as before.
     // OMSI_RAIL_MERGE=0 turns it off.
@@ -2716,8 +2719,8 @@ void HelloO3dRenderer::populate_command_list() {
                 return 0;
             if (std::memcmp(&c.local_world_transposed, &kIdT, sizeof kIdT) != 0) return 0;
             const auto& p0 = rv.verts.front().position;
-            const auto cx = static_cast<std::int64_t>(std::floor(p0[0] / 256.f));
-            const auto cy = static_cast<std::int64_t>(std::floor(p0[1] / 256.f));
+            const auto cx = static_cast<std::int64_t>(std::floor(p0[0] / 128.f));
+            const auto cy = static_cast<std::int64_t>(std::floor(p0[1] / 128.f));
             std::uint64_t k = 1469598103934665603ull;
             k = mixh(k, static_cast<std::uint64_t>(cx));
             k = mixh(k, static_cast<std::uint64_t>(cy));
@@ -2770,6 +2773,7 @@ void HelloO3dRenderer::populate_command_list() {
         static std::uint64_t s_rm_frames = 0, s_rm_rebuilds = 0, s_rm_groups = 0, s_rm_cands = 0;
         static double s_rm_ms = 0.0;
         const auto rm_t0 = std::chrono::steady_clock::now();
+        double rm_rebuild_ms = 0.0; // (spent on rebuilding cells this frame; the first one always goes)
         for (std::size_t g0 = 0; g0 < cands.size();) {
             std::size_t g1 = g0;
             std::uint64_t sig = 1469598103934665603ull;
@@ -2785,7 +2789,17 @@ void HelloO3dRenderer::populate_command_list() {
             grp.last_frame = frame_no;
             bool ok = grp.buf != nullptr && grp.sig == sig;
             ++s_rm_groups;
+            if (!ok && rm_rebuild_ms >= 1.0) {
+                // left for the next frame. Without its buffer it is not taken for a current one there, with this
+                // signature it is the right one even if no key changes in between
+                if (grp.buf) d.lod_graveyard.emplace_back(d.lod_frame_counter + 8u, std::move(grp.buf));
+                grp.buf.Reset();
+                grp.sig = sig;
+                g0 = g1;
+                continue;
+            }
             if (!ok) {
+                const auto rb_t0 = std::chrono::steady_clock::now();
                 ++s_rm_rebuilds;
                 // (re)build the cell's merged mesh: the members' vertices one after another, their indices moved on
                 std::size_t nv = 0, ni = 0;
@@ -2877,6 +2891,7 @@ void HelloO3dRenderer::populate_command_list() {
                         }
                     ok = true;
                 }
+                rm_rebuild_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - rb_t0).count();
             }
             // (a cell out of view: its rails stay merged - nothing drawn; 2 m margin for the rails' lift)
             if (ok && have_frustum &&
@@ -2963,9 +2978,13 @@ void HelloO3dRenderer::populate_command_list() {
     // opaque scene with the scene depth (reverse-Z, GREATER_EQUAL, no depth write).
     draw_water_pass(d, fr.command_list.Get(), frame_index_, static_cast<float>(scene_vp.Width),
                     static_cast<float>(scene_vp.Height));
-    draw_precip_pass(d, fr.command_list.Get(), frame_index_, static_cast<float>(scene_vp.Width),
-                     static_cast<float>(scene_vp.Height));
     draw_corona_pass(d, fr.command_list.Get(), frame_index_, static_cast<float>(scene_vp.Width),
+                     static_cast<float>(scene_vp.Height));
+    // The next frame's mirror for the wet road and the water, taken here: the lamps' glows are in it, the falling
+    // rain and the light shafts are not (streaks before the lens flickered on the road).
+    draw_road_mirror_pass(d, fr.command_list.Get(), frame_index_, use_scene_rt, static_cast<float>(scene_vp.Width),
+                          static_cast<float>(scene_vp.Height));
+    draw_precip_pass(d, fr.command_list.Get(), frame_index_, static_cast<float>(scene_vp.Width),
                      static_cast<float>(scene_vp.Height));
     // Volumetric light shafts: raymarch the CSM from the camera (additive, after the scene).
     draw_shaft_pass(d, fr.command_list.Get(), frame_index_, static_cast<float>(scene_vp.Width),
@@ -3330,13 +3349,6 @@ void HelloO3dRenderer::populate_command_list() {
         d.csm_job.reset();
     }
     d.stamps_csm[frame_index_] = d.csm_list_this_frame && d.timestamp_query_heap;
-    if (d.ssr_bound >= 0) {
-        const D3D12_RESOURCE_BARRIER sb = dx12_transition_barrier(
-            d.scene_color[d.ssr_bound].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        fr.command_list->ResourceBarrier(1, &sb);
-        d.ssr_bound = -1;
-    }
-    d.ssr_prev = use_scene_rt ? static_cast<int>(frame_index_) : -1;
     throw_hr(fr.command_list->Close(), "cmd close");
     const double pop_total =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pop_t0).count();

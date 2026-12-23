@@ -17,6 +17,7 @@
 #include "editor/mesh_shapes.hpp"
 #include "editor/texture_index.hpp"
 #include "omsi/route_map_gen.hpp"
+#include "routegen/extend.hpp"
 #include "ui/i18n.hpp"
 #include "ui/theme.hpp"
 

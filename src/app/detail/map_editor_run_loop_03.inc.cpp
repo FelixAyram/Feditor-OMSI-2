@@ -2862,14 +2862,23 @@
                         const float aspect = (fw > 0.f && fh > 0.f) ? fw / fh : 16.f / 9.f;
                         float wvp_spawn[16]{};
                         camera.build_world_view_proj(aspect, wvp_spawn);
-                        const auto pp = pick_path_endpoint_near_mouse(mx, my, fw, fh, wvp_spawn);
-                        if (pp.valid) {
+                        // the lane under the mouse first (its end, or anywhere along it); then the ends round about
+                        const auto lane = lane_snap_find(mx, my, fw, fh, new_spline_draft, true);
+                        const auto pp = lane.ok ? PathEndpointPick{} : pick_path_endpoint_near_mouse(mx, my, fw, fh, wvp_spawn);
+                        if (lane.ok) {
+                            lane_snap_start(new_spline_draft, lane);
+                            tx = new_spline_draft.position.x;
+                            ty = new_spline_draft.position.y;
+                            snapped = true;
+                        } else if (pp.valid) {
                             int spawn_path_idx = 0;
                             if (const auto def = spline::load_sli(new_spline_draft.sli_path))
                                 spawn_path_idx =
                                     (std::min)(path_align_path_index,
                                                static_cast<int>(def->paths.size()) - 1);
                             if (snap_spline_path_to_pick(new_spline_draft, spawn_path_idx, pp)) {
+                                tx = new_spline_draft.position.x; // (it stands where the snap put it, not under the mouse)
+                                ty = new_spline_draft.position.y;
                                 snapped = true;
                             }
                         } else {
@@ -2901,6 +2910,9 @@
                         new_spline_draft.position.x = tx;
                         new_spline_draft.position.y = ty;
                         remesh_spline(new_spline_draft, true);
+                        grab_mesh_ox = new_spline_draft.position.x; // (made where it stands: no offset on top)
+                        grab_mesh_oy = new_spline_draft.position.y;
+                        grab_mesh_oz = new_spline_draft.position.z;
                         ui::EditorSplineProps p{};
                         p.valid = true;
                         p.id = new_spline_draft.id;
@@ -3097,7 +3109,8 @@
                     float tx = hit->x;
                     float ty = hit->y;
                     const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-                    if (ctrl) {
+                    const auto lane_end = ctrl ? lane_snap_find(mx, my, fw, fh, s, false) : LaneSnap{};
+                    if (ctrl && !lane_end.ok) {
                         const float aspect = (fw > 0.f && fh > 0.f) ? fw / fh : 16.f / 9.f;
                         float wvp_snap[16]{};
                         camera.build_world_view_proj(aspect, wvp_snap);
@@ -3116,7 +3129,10 @@
                             }
                         }
                     }
-                    if ((panel.imgui_state().conform_enabled || (GetAsyncKeyState(VK_MENU) & 0x8000) != 0) &&
+                    if (lane_end.ok) {
+                        lane_snap_end(s, lane_end); // its own lane ends on that lane, at its height
+                        remesh_spline(s, true);
+                    } else if ((panel.imgui_state().conform_enabled || (GetAsyncKeyState(VK_MENU) & 0x8000) != 0) &&
                         conform_rr_apply(s, tx, ty)) {
                         set_spline_chunk_offset(s.id, 0.f, 0.f, 0.f);
                         remesh_spline_one(s, true, false);

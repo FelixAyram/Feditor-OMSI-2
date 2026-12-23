@@ -1003,6 +1003,28 @@
             } else {
                 message();
             }
+            // (the links that do not fit, by road and lane: what to give more room)
+            for (std::size_t k = 0; k < r.tight.size() && k < 3; ++k) {
+                const auto& t = r.tight[k];
+                auto lane_no = [&](int arm, int sli) { // (as the lanes window counts them: from the left of the .sli)
+                    if (arm < 0 || static_cast<std::size_t>(arm) >= r.arms.size()) return 0;
+                    int n = 0;
+                    for (const auto& l : r.arms[static_cast<std::size_t>(arm)].lanes) {
+                        n += l.typ == 0 ? 1 : 0;
+                        if (l.sli == sli) return n;
+                    }
+                    return 0;
+                };
+                ImGui::PushStyleColor(ImGuiCol_Text, th::rgb(th::warning));
+                if (t.from_arm >= 0 && t.to_arm >= 0)
+                    ImGui::TextWrapped(i18n::tr_lit("No entra: calle %d (carril %d) a calle %d. Le faltan %.1f m hasta el cordón."), t.from_arm + 1,
+                                       lane_no(t.from_arm, t.from_sli), t.to_arm + 1, t.lack);
+                else
+                    ImGui::TextWrapped(i18n::tr_lit("No entra: calle %d. Le faltan %.1f m hasta el cordón."), (std::max)(t.from_arm, t.to_arm) + 1, t.lack);
+                ImGui::PopStyleColor();
+                if (ImGui::IsItemHovered()) junc.main_hov_arm = t.from_arm >= 0 ? t.from_arm : t.to_arm; // (that road outlined)
+            }
+            if (!r.tight.empty()) note(i18n::tr_lit("El cruce necesita más lugar: alejá esas calles del centro o achicá el radio de la esquina."));
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.62f);
             ImGui::InputText(i18n::tr_lit("Nombre"), junc.name, IM_ARRAYSIZE(junc.name));
             if (primary(i18n::tr_lit("Guardar en el mapa..."), ImVec2(-FLT_MIN, 36.f))) junc_save();
