@@ -1128,7 +1128,7 @@ bool write_terrain_heights(const std::filesystem::path& map_path, const std::vec
     omsi::fsutil::break_link(path); // copy-on-write workspace: never write through a link
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out) return false;
-    const std::uint32_t header = 0;
+    const std::uint32_t header = 60; // cells a side, as Omsi.exe writes it (openOMSI refuses a terrain of 0 cells: flat ground)
     out.write(reinterpret_cast<const char*>(&header), sizeof(header));
     out.write(reinterpret_cast<const char*>(heights.data()), static_cast<std::streamsize>(heights.size() * sizeof(float)));
     return static_cast<bool>(out);

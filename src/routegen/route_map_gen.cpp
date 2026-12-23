@@ -14,10 +14,12 @@
 #include "routegen/aerial_cross.hpp"
 #include "routegen/cross_case.hpp"
 #include "routegen/art.hpp"
+#include "routegen/photo_read.hpp"
 #include "routegen/extend.hpp"
 #include "editor/editor_ground.hpp"
 #include "routegen/graph.hpp"
 #include "routegen/smooth.hpp"
+#include "o3d/o3d_loader.hpp"
 #include "ui/i18n.hpp"
 
 #define NOMINMAX
@@ -260,6 +262,7 @@ struct Stop {
     bool fwd = true;
     double s = 0;            // along the driving direction, on the laid part of the edge
     std::int32_t id = 0;     // the bus_stop object
+    bool bare = false;       // no sign nor shelter: where a line that only crosses begins or ends
     TileKey tile{};
 };
 
@@ -270,6 +273,7 @@ struct Route {
     std::vector<Step> steps;
     std::vector<std::pair<int, int>> stops; // (step, index into Gen::stops)
     bool nearby = false;
+    bool crossing = false; // (a line that only crosses the streets there are)
 };
 
 struct Recipe; // (route_map_gen_extend.inc.cpp)
@@ -282,6 +286,7 @@ struct Gen {
     Network net;
     Palette pal;
     bool left_hand = false;
+    bool far_lights = false; // the Americas: traffic lights past the crossing too
     std::vector<Route> routes;
     std::vector<TileKey> tiles; // in the route's order
     std::map<TileKey, int> tile_order;
@@ -368,18 +373,28 @@ struct Gen {
     std::vector<Plate> plates;
     std::vector<Rs> rs;
     std::map<std::pair<int, int>, std::vector<int>> rs_grid;
+    enum class Use { none, park, plaza, playground, pitch, cemetery, school, parking };
     struct Area {
         std::vector<V2d> p;
         V2d lo, hi;
-        int kind; // 0 building, 1 water, 2 park / wood, 3 field, 4 wood
+        int kind; // 0 building, 1 water, 2 park / plaza / cemetery..., 3 field, 4 wood, 5 car park, 6 school
         const Tags* tags;
         std::int64_t id;
+        Use use = Use::none;
+        std::vector<std::vector<V2d>> holes; // (relations only)
     };
+    struct Walk { // a footway, every 2 m
+        V2d p, d;
+        int n;
+    };
+    std::vector<Walk> walks;
+    std::map<std::pair<int, int>, std::vector<int>> walk_grid; // by 10 m
     std::vector<Area> areas;
     std::map<std::pair<int, int>, std::vector<int>> area_grid;
     std::map<std::size_t, std::vector<std::pair<double, double>>> gtfs_shapes; // route -> its line, until it is matched
     std::atomic<int> bad_crossings{0};
     std::atomic<int> n_station{0}; // a Metrobus' stops
+    std::atomic<int> n_parked{0};
     std::map<int, std::set<std::pair<std::int32_t, std::int32_t>>> needs; // crossing -> (spline in, spline out) a line drives
     std::atomic<long long> t_cross{0}, t_house{0}, t_green{0}, t_write{0}; // ms, all threads together
     static constexpr std::int32_t id_ceiling = 5000000; // the editor numbers its own objects from here on meanwhile
@@ -808,21 +823,51 @@ struct Gen {
         s.end_grad = static_cast<float>(pc.g1 * 100.0);
         s.delta_height = static_cast<float>(pc.z1 - pc.z);
         s.local_length = static_cast<float>(pc.s0 * k);
-        if (e.cls.bus_lane) {
-            const auto ln = lanes_of(e.cls, left_hand);
-            for (std::size_t q = 0; q < ln.size(); ++q)
-                if (ln[q].typ == 0) s.path_rules.push_back({static_cast<std::int32_t>(q), false, "trafficdensity", 0.f, 0});
+        // buses only: no cars there; and a side street carries less than an avenue
+        const auto ln = lanes_of(e.cls, left_hand);
+        const auto bus = bus_paths(e.cls, left_hand);
+        for (std::size_t q = 0; q < ln.size(); ++q) {
+            if (ln[q].typ != 0) continue;
+            const float d = bus[q] ? 0.f : e.cls.rank == 0 ? 0.25f : e.cls.rank == 1 ? 0.6f : 1.f;
+            if (d < 1.f) s.path_rules.push_back({static_cast<std::int32_t>(q), false, "trafficdensity", d, 0});
         }
         return s;
     }
 
+    // What stands on the ground must lie in its own tile (OMSI looks for the ground in that tile only, and does not
+    // show it otherwise): a crossing's lamps, trees and masts just over the edge go to the tile they are on.
+    std::mutex stray_mu;
+    std::map<TileKey, std::vector<map::MapObjectInst>> strays;
+    std::map<std::int32_t, TileKey> id_tile; // the tile each spline and object was written in (stray_mu)
+    void note_tile(const map::MapTileData& t) {
+        std::lock_guard<std::mutex> lk(stray_mu);
+        for (const auto& s : t.splines) id_tile[s.id] = {t.grid_x, t.grid_y};
+        for (const auto& o : t.objects) id_tile[o.id] = {t.grid_x, t.grid_y};
+    }
+    // its place in the global.cfg's list, as the timetables name it (-1: not on the map)
+    int tile_index_of(std::int32_t id) const {
+        const auto i = id_tile.find(id);
+        if (i == id_tile.end()) return -1;
+        const auto o = tile_order.find(i->second);
+        return o == tile_order.end() ? -1 : o->second;
+    }
+    void close_bus_ways(int ci, map::MapObjectInst& o) const;
+    void send_strays(map::MapTileData& t);
+    void place_strays(const fs::path& dir);
     bool load_routes();
     bool match_gtfs();
     std::vector<const Hop*> through(int cluster, std::int32_t from, int lane, std::int32_t to, int* to_lane) const;
     void find_country();
+    void city_lights(const fs::path& cache);
     void plan_tiles();
     void load_areas();
     [[nodiscard]] int area_at(V2d p, unsigned kinds) const; // kinds: bits of Area::kind
+    [[nodiscard]] static bool in_area(const Area& a, V2d p);
+    [[nodiscard]] static int kind_of(const Tags& t, Use& use);
+    void load_multi_areas();
+    void load_walks();
+    [[nodiscard]] const Walk* walk_near(V2d p, double within) const;
+    [[nodiscard]] bool near_street(V2d p, double within) const;
     void index_roads();
     double measure(const Edge& e) const;
     void sample_palette();
@@ -888,8 +933,36 @@ struct Gen {
     fs::path case_dir;       // (tests: OMSI_CROSS_DUMP, where each crossing's case goes)
     bool cross_only = false; // (tests: OMSI_CROSS_ONLY, the crossings and nothing else, no map written)
     void add_houses(map::MapTileData& t);
+    // (route_map_gen_houses.inc.cpp)
+    struct Stock { // one of the game's own buildings
+        fs::path sco;
+        int front = 0;                          // 0: its front looks along its own +x, 1: +y, 2: -x, 3: -y
+        double width = 0, depth = 0, height = 0; // along the street, away from it, up
+        V2d mid;                                // the middle of its outline, in its own frame
+    };
+    std::vector<Stock> stock;
+    struct Lot { // a house nobody has drawn on the map
+        House h;
+        V2d c, out;     // its middle, the way from the street to its back
+        int stock = -1; // this building instead; h is the slab it stands on then
+    };
+    std::map<TileKey, std::vector<Lot>> lots;
+    std::vector<char> area_out; // by area: a building left out (on a street, out of sight)
+    std::once_flag lots_once;
+    void load_stock();
+    void plan_houses();
+    [[nodiscard]] double street_within(V2d p, double most) const;
+    [[nodiscard]] bool house_shows(const std::vector<V2d>& poly, int floors) const;
+    struct Look { // what the photo shows on a lot: shares of its points, and how much its lightness varies
+        double green = 0, street = 0, dark = 0, light = 0, red = 0, spread = 0, edges = 0;
+    };
+    [[nodiscard]] Look look_at(const std::vector<V2d>& lot, Rgb street) const;
+    [[nodiscard]] bool roofs_there(const std::vector<V2d>& lot, Rgb street) const;
+    [[nodiscard]] Rgb street_tone(const Edge& e) const;
     void add_green(map::MapTileData& t);
+    void add_places(map::MapTileData& t); // (add_green's first step: trees keep off them)
     void add_lamps(map::MapTileData& t);
+    void add_parked(map::MapTileData& t);
     void add_pillars(map::MapTileData& t);
     void place_stops();
     void add_stops(map::MapTileData& t);
@@ -897,6 +970,14 @@ struct Gen {
     void write_timetable();
     void write_ai();
     void patch_global();
+    // the ground's textures beyond the grass (route_map_gen_ground.inc.cpp): their numbers in global.cfg, < 1: none
+    int layer_paving = -1, layer_earth = -1;
+    void ground_layers(std::string& global_cfg);  // finds them in the file's bytes, or adds them
+    void paint_ground(map::MapTileData& t);       // the masks of a tile whose file is written
+    void note_streets();
+    std::once_flag streets_once;
+    std::map<std::pair<int, int>, float> street_m; // metres of street by cells of 50 m
+    [[nodiscard]] static fs::path ground_mask(const fs::path& tile, int layer);
     bool run();
     // the recipe a map keeps, and making it larger with that (route_map_gen_extend.inc.cpp)
     bool write_recipe() const;
@@ -918,5 +999,8 @@ struct Gen {
 };
 
 #include "routegen/route_map_gen_share.inc.cpp"
+#include "routegen/route_map_gen_green.inc.cpp"
+#include "routegen/route_map_gen_ground.inc.cpp"
+#include "routegen/route_map_gen_houses.inc.cpp"
 #include "routegen/route_map_gen_build.inc.cpp"
 

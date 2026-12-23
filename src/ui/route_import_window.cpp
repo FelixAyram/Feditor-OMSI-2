@@ -44,7 +44,19 @@ struct ImportState {
     fs::path gtfs;
     std::future<Found> search;
     Found found;
-    std::vector<char> pick;
+    std::vector<rg::LineVariant> chosen; // the ways the map gets, of one line or several
+    fs::path chosen_from;                // their GTFS file ("": OpenStreetMap)
+    bool other_source = false;           // the ones chosen before came from another source and are gone
+    [[nodiscard]] int chosen_at(const rg::LineVariant& v) const {
+        for (std::size_t i = 0; i < chosen.size(); ++i)
+            if (chosen[i].osm_id == v.osm_id && chosen[i].gtfs_shape == v.gtfs_shape) return static_cast<int>(i);
+        return -1;
+    }
+    void choose(const rg::LineVariant& v, bool on) {
+        const int at = chosen_at(v);
+        if (on && at < 0) chosen.push_back(v);
+        else if (!on && at >= 0) chosen.erase(chosen.begin() + at);
+    }
     bool searched = false;
     rg::Options opt;
     bool whole = true;
@@ -300,8 +312,13 @@ void draw_window() {
     auto& s = is();
     if (ready(s.search)) {
         s.found = s.search.get();
-        s.pick.assign(s.found.lines.size(), 0);
-        for (std::size_t i = 0; i < s.pick.size() && i < 2; ++i) s.pick[i] = 1; // there and back
+        if (!s.found.lines.empty()) {
+            const fs::path from = s.source ? s.gtfs : fs::path{};
+            s.other_source = !s.chosen.empty() && from != s.chosen_from;
+            if (from != s.chosen_from) s.chosen.clear();
+            s.chosen_from = from;
+        }
+        for (std::size_t i = 0; i < s.found.lines.size() && i < 2; ++i) s.choose(s.found.lines[i], true); // there and back
         s.searched = true;
         if (!s.found.lines.empty() && !s.folder[0]) { // a name for the map, to change if wanted
             std::string n = "Linea " + std::string(s.line), base = n;
@@ -375,14 +392,29 @@ void draw_window() {
         ImGui::BeginChild("##dirs", ImVec2(0.f, h), ImGuiChildFlags_Borders);
         for (std::size_t i = 0; i < s.found.lines.size(); ++i) {
             const auto& l = s.found.lines[i];
-            bool on = s.pick[i] != 0;
+            bool on = s.chosen_at(l) >= 0;
             ImGui::PushID(static_cast<int>(i));
-            if (ImGui::Checkbox((l.name.empty() ? l.ref + ": " + l.from + " - " + l.to : l.name).c_str(), &on)) s.pick[i] = on;
+            if (ImGui::Checkbox((l.name.empty() ? l.ref + ": " + l.from + " - " + l.to : l.name).c_str(), &on)) s.choose(l, on);
             ImGui::PopID();
         }
         ImGui::EndChild();
         ImGui::TextDisabled("%s", tr_lit("Marcá la ida y la vuelta de un mismo ramal."));
     }
+    if (!s.chosen.empty()) {
+        ImGui::Text(tr_lit("El mapa lleva %d recorridos:"), static_cast<int>(s.chosen.size()));
+        int gone = -1;
+        for (std::size_t i = 0; i < s.chosen.size(); ++i) {
+            const auto& l = s.chosen[i];
+            ImGui::PushID(1000 + static_cast<int>(i));
+            if (ImGui::SmallButton("x")) gone = static_cast<int>(i);
+            ImGui::SameLine();
+            ImGui::TextUnformatted((l.name.empty() ? l.ref + ": " + l.from + " - " + l.to : l.name).c_str());
+            ImGui::PopID();
+        }
+        if (gone >= 0) s.chosen.erase(s.chosen.begin() + gone);
+        ImGui::TextDisabled("%s", tr_lit("Para sumar otra línea, buscala arriba: las ya elegidas quedan. Se pueden manejar todas."));
+    }
+    if (s.other_source) ImGui::TextColored(theme::rgb(theme::warning), "%s", tr_lit("Las líneas de un mapa salen todas de la misma fuente: saqué las que venían de otra."));
     ImGui::SeparatorText(tr_lit("2. El mapa"));
     ImGui::SetNextItemWidth(-1.f);
     ImGui::InputTextWithHint("##folder", tr_lit("Carpeta del mapa (ej. Linea 59)"), s.folder, sizeof(s.folder));
@@ -393,8 +425,13 @@ void draw_window() {
         ImGui::SliderInt("##tiles", &s.tiles, 4, 150, tr_lit("solo los primeros %d tiles"));
     }
     auto& o = s.opt;
-    ImGui::SetNextItemWidth(330.f);
-    ImGui::SliderFloat("##corridor", &o.corridor_m, 60.f, 500.f, tr_lit("calles hasta a %.0f m del recorrido"));
+    ImGui::Checkbox(tr_lit("Sólo las calles del recorrido"), &o.only_route);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", tr_lit("Las que cruzan salen sólo con sus primeros metros. El mapa se genera más rápido y anda con más fps."));
+    if (!o.only_route) {
+        ImGui::SetNextItemWidth(330.f);
+        ImGui::SliderFloat("##corridor", &o.corridor_m, 60.f, 500.f, tr_lit("calles hasta a %.0f m del recorrido"));
+    }
     if (ImGui::BeginTable("##what", 2)) {
         auto box = [](const char* t, bool* v, const char* tip = nullptr) {
             ImGui::TableNextColumn();
@@ -406,6 +443,7 @@ void draw_window() {
         box(tr_lit("Árboles"), &o.trees);
         box(tr_lit("Faroles"), &o.lamps);
         box(tr_lit("Semáforos"), &o.signals);
+        box(tr_lit("Autos estacionados junto al cordón"), &o.parked);
         box(tr_lit("Guardar la foto satelital"), &o.aerials);
         box(tr_lit("Cruces según la foto aérea"), &o.aerial_crossings, tr_lit("Las esquinas toman el radio que se ve en la foto. Las calles que se unen y los giros salen de OpenStreetMap."));
         box(tr_lit("Otras líneas que pasan cerca"), &o.nearby_lines, tr_lit("Suma como tránsito las líneas que comparten estas calles, con sus paradas."));
@@ -447,7 +485,7 @@ void draw_window() {
     ImGui::SetNextItemWidth(200.f);
     ImGui::DragIntRange2("##hours", &o.first_hour, &o.last_hour, 0.1f, 0, 24, "%d h", "%d h");
     const auto why = map::invalid_map_folder_reason(omsi_root_for_merge(), s.folder);
-    const bool any = std::any_of(s.pick.begin(), s.pick.end(), [](char c) { return c != 0; });
+    const bool any = !s.chosen.empty();
     if (!why.empty() && s.folder[0]) ImGui::TextColored(theme::rgb(theme::warning), "%s", tr_lit(why.c_str()));
     ImGui::Spacing();
     ImGui::BeginDisabled(!any || !why.empty());
@@ -455,10 +493,8 @@ void draw_window() {
         rg::Options go = o;
         go.omsi_root = omsi_root_for_merge();
         go.folder = go.friendly = s.folder;
-        go.lines.clear();
-        for (std::size_t i = 0; i < s.pick.size(); ++i)
-            if (s.pick[i]) go.lines.push_back(s.found.lines[i]);
-        if (s.source != 0) go.gtfs_zip = s.gtfs;
+        go.lines = s.chosen;
+        go.gtfs_zip = s.chosen_from;
         go.max_tiles = s.whole ? 0 : s.tiles;
         if (go.last_hour <= go.first_hour) go.last_hour = go.first_hour + 1;
         s.strip_closed = false;
@@ -468,7 +504,7 @@ void draw_window() {
     ImGui::EndDisabled();
     ImGui::TextDisabled("%s", tr_lit("Datos: © OpenStreetMap contributors (ODbL) · alturas: Terrain Tiles (AWS) · foto: Esri"));
     if (!live_map_dir().empty() && ImGui::CollapsingHeader(tr_lit("Cambiar el bus de las líneas del mapa abierto"))) {
-        static std::string s_bus = "Vehicles\\MAN_NL_NG\\MAN_GN92_main.bus";
+        static std::string s_bus = "Vehicles\\MAN_NL_NG\\MAN_EN92_main.bus";
         ImGui::SetNextItemWidth(-120.f);
         bus_combo("##openbus", s_bus);
         ImGui::SameLine();

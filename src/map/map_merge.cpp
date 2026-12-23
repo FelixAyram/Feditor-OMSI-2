@@ -298,7 +298,7 @@ bool load_heights(const fs::path& tile_map, std::vector<float>& h) {
 bool write_heights(const fs::path& tile_map, const std::vector<float>& h) {
     std::ofstream out(fs::path(tile_map.wstring() + L".terrain"), std::ios::binary | std::ios::trunc);
     if (!out) return false;
-    const std::uint32_t hdr = 0;
+    const std::uint32_t hdr = 60; // cells a side (0: openOMSI takes the tile as flat)
     out.write(reinterpret_cast<const char*>(&hdr), 4);
     out.write(reinterpret_cast<const char*>(h.data()), static_cast<std::streamsize>(h.size() * sizeof(float)));
     return static_cast<bool>(out);
@@ -1705,13 +1705,13 @@ void run_merge(const Plan& plan, Progress& pr) {
                     l.to_id = rid(m, l.to_id);
                     for (auto& e : l.entries) {
                         e.id = rid(m, e.id);
-                        e.tile_index = -1;
+                        e.tile_index = tile_index_of_id(e.id);
                     }
                 }
                 for (auto& t : D.tracks)
                     for (auto& e : t.entries) {
                         e.id = rid(m, e.id);
-                        e.tile_index = -1;
+                        e.tile_index = tile_index_of_id(e.id);
                         e.internal_path_no = -1;
                     }
                 for (auto& t : D.trips)

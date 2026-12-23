@@ -61,6 +61,14 @@ struct GtfsTrip {
     std::vector<std::pair<double, double>> shape; // lat, lon
     std::vector<GtfsStop> stops;
 };
+// The bus lines of a GTFS file that run at least `least` metres over the places `here` says yes to: each one's usual way
+// per direction (no stops), one entry for every stretch there; the longest first.
+struct GtfsNear {
+    std::string ref, name, to;
+    std::vector<std::pair<double, double>> shape;
+    double metres = 0;
+};
+[[nodiscard]] std::vector<GtfsNear> gtfs_near(const std::filesystem::path& zip, const std::function<bool(double, double)>& here, double least);
 [[nodiscard]] bool gtfs_trip(const std::filesystem::path& zip, const std::string& trip_id, GtfsTrip& out, std::string& err);
 
 } // namespace omsi::routegen

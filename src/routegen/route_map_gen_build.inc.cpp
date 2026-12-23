@@ -91,10 +91,88 @@ void Gen::find_country() {
     static const std::set<std::string> kLeft = {"gb", "ie", "au", "nz", "jp", "in", "za", "cy", "mt", "hk", "my", "sg", "th", "id",
                                                 "ke", "lk", "pk", "bd", "jm", "tt", "gy", "sr", "zw", "zm", "na", "bw", "mz", "mo"};
     left_hand = kLeft.count(cc) > 0;
+    static const std::set<std::string> kFar = {"ar", "uy", "py", "bo", "br", "cl", "pe", "ec", "co", "ve", "gy", "sr", "pa", "cr", "ni", "hn", "sv",
+                                               "gt", "bz", "mx", "us", "ca", "cu", "do", "ht", "pr", "jm", "tt"};
+    far_lights = cc.empty() ? lo < -30.0 : kFar.count(cc) > 0;
     pal.yellow_centre = cc.empty() ? lo < -30.0 : (lo < -30.0 || cc == "jp" || cc == "kr" || cc == "cn");
 }
 
 // Only what starts on the map's tiles: a street that leaves them ends there, it is not left out whole.
+// A city's own list of its traffic lights, where the user has put one in the cache folder (semaforos*.csv or signals*.csv,
+// columns lat and long): Buenos Aires publishes one, a point per crossing (data.buenosaires.gob.ar, "semaforos", CC-BY).
+// It goes before what OpenStreetMap has: each point is the light of the crossing nearest to it.
+void Gen::city_lights(const fs::path& cache) {
+    std::vector<V2d> at;
+    std::error_code ec;
+    for (const auto& f : fs::directory_iterator(cache, ec)) {
+        std::string n = path_utf8(f.path().filename());
+        for (char& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (!n.ends_with(".csv") || !(n.starts_with("semaforos") || n.starts_with("signals"))) continue;
+        std::ifstream in(f.path(), std::ios::binary);
+        std::string l;
+        int la = -1, lo = -1;
+        char sep = ',';
+        while (std::getline(in, l)) {
+            if (la < 0 && l.find(';') != std::string::npos) sep = ';';
+            std::vector<std::string> v(1);
+            for (const char c : l) {
+                if (c == sep) v.emplace_back();
+                else if (c != '\r' && c != '"') v.back() += c;
+            }
+            if (la < 0) {
+                for (std::size_t i = 0; i < v.size(); ++i) {
+                    std::string h;
+                    for (const char c : v[i])
+                        if (std::isalpha(static_cast<unsigned char>(c)) && static_cast<unsigned char>(c) < 128) h += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if (h == "lat" || h == "latitude" || h == "latitud") la = static_cast<int>(i);
+                    if (h == "long" || h == "lon" || h == "lng" || h == "longitude" || h == "longitud") lo = static_cast<int>(i);
+                }
+                if (la < 0 || lo < 0) break;
+                continue;
+            }
+            if (static_cast<int>(v.size()) <= (std::max)(la, lo)) continue;
+            const double a = std::strtod(v[static_cast<std::size_t>(la)].c_str(), nullptr), o = std::strtod(v[static_cast<std::size_t>(lo)].c_str(), nullptr);
+            if (std::fabs(a) < 0.001 || std::fabs(a) > 85 || std::fabs(o) > 180) continue;
+            const V2d p = fr.to_plane(a, o);
+            if (tile_near(p, nullptr, 400)) at.push_back(p);
+        }
+    }
+    if (at.empty()) return;
+    const auto can = [](const Cluster& c) { return !c.joint && !c.roundabout && c.edges.size() >= 3; };
+    const auto away = [&](const Cluster& c, V2d p) {
+        double d = len(c.c - p);
+        for (const auto n : c.nodes)
+            if (const auto it = osm.nodes.find(n); it != osm.nodes.end()) d = (std::min)(d, len(fr.to_plane(it->second.lat, it->second.lon) - p));
+        return d;
+    };
+    std::set<int> has;
+    for (const V2d p : at) {
+        int best = -1;
+        double bd = 35;
+        for (std::size_t i = 0; i < net.clusters.size(); ++i) {
+            const auto& c = net.clusters[i];
+            if (!can(c) || std::fabs(c.c.x - p.x) > 90 || std::fabs(c.c.y - p.y) > 90) continue;
+            if (const double d = away(c, p); d < bd) bd = d, best = static_cast<int>(i);
+        }
+        if (best >= 0) has.insert(best);
+    }
+    int on = 0, off = 0;
+    for (std::size_t i = 0; i < net.clusters.size(); ++i) {
+        auto& c = net.clusters[i];
+        if (!can(c) || c.old) continue;
+        if (has.count(static_cast<int>(i))) {
+            on += !c.signals;
+            c.signals = true;
+        } else if (c.signals) {
+            // the light is its neighbour's (with none in the list anywhere near, the list may just be older)
+            double least = 1e9;
+            for (const V2d p : at) least = (std::min)(least, away(c, p));
+            if (least < 45) c.signals = false, ++off;
+        }
+    }
+    log::info("routegen: the city's list of traffic lights: " + std::to_string(at.size()) + " near the map, " + std::to_string(on) + " crossings more, " + std::to_string(off) + " less");
+}
+
 void Gen::trim_to_map() {
     for (std::size_t c = 0; c < net.clusters.size(); ++c)
         if (TileKey k; !tile_near(net.clusters[c].c, &k, 0)) net.clusters[c].edges.clear();
@@ -213,15 +291,9 @@ void Gen::plan_tiles() {
 void Gen::load_areas() {
     for (const auto& [id, w] : osm.ways) {
         if (w.nodes.size() < 4 || w.nodes.front() != w.nodes.back()) continue;
-        const std::string &b = tag(w.tags, "building"), &n = tag(w.tags, "natural"), &l = tag(w.tags, "landuse"), &e = tag(w.tags, "leisure");
         Area a;
-        if (!b.empty() && b != "no") a.kind = 0;
-        else if (n == "water") a.kind = 1;
-        else if (n == "wood" || l == "forest") a.kind = 4;
-        else if (e == "park" || e == "garden" || l == "grass" || l == "recreation_ground" || l == "village_green" || e == "pitch" || l == "cemetery" || n == "scrub")
-            a.kind = 2;
-        else if (l == "farmland" || l == "meadow") a.kind = 3;
-        else continue;
+        a.kind = kind_of(w.tags, a.use);
+        if (a.kind < 0) continue;
         a.lo = {1e18, 1e18};
         a.hi = {-1e18, -1e18};
         for (std::size_t i = 0; i + 1 < w.nodes.size(); ++i) {
@@ -237,6 +309,8 @@ void Gen::load_areas() {
         a.id = id;
         areas.push_back(std::move(a));
     }
+    load_multi_areas();
+    load_walks();
     std::sort(areas.begin(), areas.end(), [](const Area& a, const Area& b) { return a.id < b.id; });
     for (std::size_t i = 0; i < areas.size(); ++i) {
         const auto c0 = cell(areas[i].lo, 100), c1 = cell(areas[i].hi, 100);
@@ -251,12 +325,7 @@ int Gen::area_at(V2d p, unsigned kinds) const {
     if (it == area_grid.end()) return -1;
     for (const int i : it->second) {
         const auto& a = areas[static_cast<std::size_t>(i)];
-        if (!((kinds >> a.kind) & 1u) || p.x < a.lo.x || p.y < a.lo.y || p.x > a.hi.x || p.y > a.hi.y) continue;
-        bool in = false;
-        for (std::size_t k = 0, j = a.p.size() - 1; k < a.p.size(); j = k++)
-            if ((a.p[k].y > p.y) != (a.p[j].y > p.y) && p.x < (a.p[j].x - a.p[k].x) * (p.y - a.p[k].y) / (a.p[j].y - a.p[k].y) + a.p[k].x)
-                in = !in;
-        if (in) return i;
+        if (((kinds >> a.kind) & 1u) && in_area(a, p)) return i;
     }
     return -1;
 }
@@ -364,6 +433,7 @@ void Gen::write_library() {
         if (i == 0) {
             write_house_textures(sco_dir / "texture");
             if (decks) write_pillar_sco(sco_dir);
+            if (opt.trees) write_place_scos(sco_dir);
             if (std::any_of(v.begin(), v.end(), [](const auto& c) { return c.first.bus_lane; }))
                 for (const int dm : {15, 22, 30}) write_station_sco(sco_dir, dm);
             return;
@@ -861,6 +931,36 @@ std::vector<editor::JunctionWay> Gen::streets_beside(int ci, bool own) const {
     return out;
 }
 
+// Cars stay out of a Metrobus and of the bus lanes at a kerb: the ways of a crossing that come from one or lead into
+// one get the [rule] its street's lane has.
+void Gen::close_bus_ways(int ci, map::MapObjectInst& o) const {
+    std::map<std::int32_t, std::vector<int>> bus; // a street's end -> its paths
+    for (const int ei : net.clusters[static_cast<std::size_t>(ci)].edges) {
+        const auto& e = net.edges[static_cast<std::size_t>(ei)];
+        if (e.pieces.empty()) continue;
+        const auto b = bus_paths(e.cls, left_hand);
+        bus[e.pieces.front().id] = b;
+        bus[e.pieces.back().id] = b;
+    }
+    auto of = [&](std::int32_t id, int sli) {
+        const auto i = bus.find(id);
+        return i == bus.end() || sli < 0 || sli >= static_cast<int>(i->second.size()) ? 0 : i->second[static_cast<std::size_t>(sli)];
+    };
+    const auto& hops = made[static_cast<std::size_t>(ci)].hops;
+    std::map<int, bool> shut; // (a street drawn over another: shut only if it is so for both)
+    std::map<std::pair<std::int32_t, int>, bool> way_on; // a car lane coming in: does it still lead anywhere?
+    for (const auto& h : hops) {
+        const int f = of(h.from_spline, h.from_sli), t = of(h.to_spline, h.to_sli);
+        const auto [i, isnew] = shut.try_emplace(h.index, f || t);
+        if (!isnew) i->second = i->second && (f || t);
+        if (!f) way_on[{h.from_spline, h.from_sli}] |= !t;
+    }
+    for (const auto& h : hops)
+        if (!of(h.from_spline, h.from_sli) && of(h.to_spline, h.to_sli) == 1 && !way_on[{h.from_spline, h.from_sli}]) shut[h.index] = false;
+    for (const auto& [i, s] : shut)
+        if (s) o.path_rules.push_back({i, false, "trafficdensity", 0.f, 0});
+}
+
 // The ways through a crossing, as its result has them.
 void Gen::read_hops(int ci, const editor::JunctionResult& r, V2d& at) {
     const auto& c = net.clusters[static_cast<std::size_t>(ci)];
@@ -936,7 +1036,16 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at) {
     }
     if (arms.size() < (c.round ? 1u : 2u)) return false;
     editor::JunctionParams p;
-    p.tex_road = lib_dir / "texture" / "f4_asfalto.bmp";
+    {   // paved as most of its streets are
+        int n[4] = {}, all = 0;
+        for (const int ei : c.edges)
+            if (const auto& e = net.edges[static_cast<std::size_t>(ei)]; !e.pieces.empty() && !e.cls.bus_lane) ++n[(std::clamp)(e.cls.surf, 0, 3)], ++all;
+        const char* base = "f4_asfalto.bmp";
+        if (n[1] * 2 > all) base = "f4_adoquin.bmp";
+        else if (n[2] * 2 > all) base = "f4_calle_hormigon.bmp";
+        else if (n[3] * 2 > all) base = "f4_tierra.bmp";
+        p.tex_road = lib_dir / "texture" / base;
+    }
     p.tex_side = lib_dir / "texture" / "f4_vereda.bmp";
     p.tex_kerb = lib_dir / "texture" / "f4_cordon.bmp";
     p.corner_radius = rank >= 2 ? 7.f : 5.f;
@@ -961,7 +1070,11 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at) {
     if (c.signals && opt.signals) {
         p.signals.enabled = true;
         p.signals.poles = true;
+        p.signals.far_side = far_lights;
+        p.signals.clear_poles = true;
         p.signals.min_green = 15.f;
+        p.signals.by_axis = true;
+        p.signals.turn_arrows = false; // (turning across waits for a gap: two stages leave each street a long green)
     }
     int off_max = -1;
     CrossCase kc; // (tests)
@@ -1321,254 +1434,30 @@ void Gen::add_crossing(map::MapTileData& t, int ci) {
     }
     m.tile = {t.grid_x, t.grid_y};
     m.object = put(t, sco, at, r.cz, turn, {}, 0, true);
+    close_bus_ways(ci, t.objects.back());
     // the lights: a head on a small mast behind it, as the crossing tool puts them
     const auto vz = opt.omsi_root / "Sceneryobjects" / "Verkehrszeichen_MC";
     const fs::path heads[3] = {vz / "Ampel_Kfz_1.sco", vz / "Ampel_VacArrow.sco", vz / "Ampel_Mensch_1.sco"};
-    const fs::path mast = vz / "Mast_Ampel_klein_1.sco";
+    const fs::path mast = vz / "Mast_Ampel_klein_1.sco", over = vz / "Ampel_Kfz_Oh_1.sco";
+    const fs::path beam = opt.omsi_root / "Sceneryobjects" / "Streetobjects_RUE" / "gibbet_beam.sco";
+    std::error_code ec;
+    const bool have_beam = fs::exists(beam, ec) && fs::exists(over, ec);
     for (const auto& pole : r.signals.poles) {
         const V2d w{c.c.x + pole.x, c.c.y + pole.y};
         if (below_deck(w, pole.z)) continue;
         const V2d f = dir_of_heading(pole.heading_deg);
         put(t, heads[(std::clamp)(pole.kind, 0, 2)], w, pole.z + pole.head_h, pole.heading_deg, {std::to_string(pole.light)}, m.object, true);
-        if (pole.host < 0) put(t, mast, w - f * 0.32, pole.z, pole.heading_deg, {}, m.object, true);
+        if (pole.host >= 0) continue;
+        if (pole.beam && have_beam && !below_deck(w, pole.z + 4.5)) {
+            // a gibbet beam over the road (it reaches along its -x) with the overhead head at its attachment point
+            const V2d to = right_of(f) * (pole.beam_left ? -1.0 : 1.0), foot = w - f * 0.46;
+            put(t, beam, foot, pole.z, pole.heading_deg + (pole.beam_left ? 0.0 : 180.0), {}, m.object, true);
+            put(t, over, foot + to * 4.854 + f * 0.38, pole.z + 4.982, pole.heading_deg, {std::to_string(pole.light)}, m.object, true);
+        } else {
+            put(t, mast, w - f * 0.32, pole.z, pole.heading_deg, {}, m.object, true);
+        }
     }
     job.edit([&](Snapshot& s) { ++s.crossings; });
-}
-
-void Gen::add_houses(map::MapTileData& t) {
-    const TileKey tk{t.grid_x, t.grid_y};
-    const V2d org = fr.tile_origin(tk.first, tk.second);
-    const double span = fr.tile_span();
-    const double k = fr.scale(tk.second);
-    std::map<std::pair<int, int>, std::vector<House>> cells; // 64 m: the houses of one are one object
-    auto inside = [&](V2d p) { return p.x >= org.x && p.y >= org.y && p.x < org.x + span && p.y < org.y + span; };
-    int count = 0, mapped = 0;
-    std::map<std::pair<int, int>, int> dens; // houses on the map per 60 m
-    auto add = [&](House h, V2d c) {
-        cells[{static_cast<int>((c.x - org.x) / 64.0), static_cast<int>((c.y - org.y) / 64.0)}].push_back(std::move(h));
-        ++count;
-    };
-    for (const auto& a : areas) {
-        if (a.kind != 0) continue;
-        V2d c{};
-        for (const auto& p : a.p) c = c + p;
-        c = c * (1.0 / static_cast<double>(a.p.size()));
-        const auto dc = cell(c, 60);
-        if (a.hi.x > org.x - 80 && a.hi.y > org.y - 80 && a.lo.x < org.x + span + 80 && a.lo.y < org.y + span + 80) ++dens[dc];
-        if (!inside(c)) continue;
-        double area = 0;
-        for (std::size_t i = 0; i < a.p.size(); ++i) area += cross(a.p[i], a.p[(i + 1) % a.p.size()]);
-        area = std::fabs(area) * 0.5;
-        if (area < 12) continue;
-        // on the street: the street wins (the map's outlines are a few metres off here and there)
-        int on = 0;
-        for (const auto& p : a.p) on += road_gap(p) < -1.2;
-        if (road_gap(c) < 0 || on * 3 > static_cast<int>(a.p.size())) continue;
-        House h;
-        h.poly = a.p;
-        h.seed = hash_of(a.id);
-        const std::string& kind = tag(*a.tags, "building");
-        double fl = std::atof(tag(*a.tags, "building:levels").c_str());
-        double hm = std::atof(tag(*a.tags, "height").c_str());
-        if (fl <= 0 && hm > 2) fl = (std::max)(1.0, std::floor(hm / 3.0 + 0.3));
-        if (fl <= 0) {
-            if (kind == "house" || kind == "detached" || kind == "bungalow" || kind == "semidetached_house") fl = 1 + (h.seed >> 4) % 2;
-            else if (kind == "apartments") fl = 4 + (h.seed >> 4) % 5;
-            else if (kind == "garage" || kind == "garages" || kind == "shed" || kind == "roof" || kind == "kiosk") fl = 1;
-            else if (area > 900) fl = 2;
-            else fl = 1 + ((h.seed >> 4) % 3 == 0 ? 1 : 0);
-        }
-        h.floors = (std::clamp)(static_cast<int>(fl + 0.5), 1, 60);
-        h.height = hm > 2 ? hm : h.floors * 3.0 + 0.4;
-        h.facade = static_cast<int>((h.seed >> 8) % kFacades);
-        h.roof = has_aerial(c) ? nearest_roof(color(c, 2)) : static_cast<int>(h.seed % 6);
-        const std::string& rf = tag(*a.tags, "roof:shape");
-        h.gable = h.poly.size() == 4 && h.floors <= 3 &&
-                  (rf == "gabled" || rf == "hipped" || rf == "half-hipped" || (rf.empty() && !pal.yellow_centre && area < 260 && kind != "industrial"));
-        if (h.gable && (h.roof < 4 || h.roof > 7) && rf != "gabled") h.roof = 4 + static_cast<int>(h.seed % 3);
-        add(std::move(h), c);
-        ++mapped;
-    }
-    // streets where nobody has drawn the houses yet: lots along both sides, where the aerial is not green
-    if (opt.fill_houses) {
-        std::map<std::pair<int, int>, std::vector<std::pair<V2d, double>>> taken; // (middle, radius) of the lots so far
-        for (std::size_t ei = 0; ei < net.edges.size(); ++ei) {
-            const auto& e = net.edges[ei];
-            if (e.inner || e.cls.side_dm() == 0 || e.cls.rank >= 3 || e.length < 26 || tag(e.tags, "bridge") == "yes") continue;
-            for (int side = -1; side <= 1; side += 2) {
-                if ((side < 0 ? e.cls.side_l_dm : e.cls.side_r_dm) < 20) continue; // (a median)
-                double s = 4.0;
-                unsigned n = 0;
-                while (s < e.length - 9) {
-                    const unsigned h0 = hash_of(e.way * 4 + side, static_cast<std::int64_t>(s * 10));
-                    const double w = 8.4 + 0.1 * (h0 % 32);
-                    if (s + w > e.length - 3) break;
-                    ++n;
-                    const double mid = s + w * 0.5;
-                    s += w;
-                    // the piece under it
-                    const Piece* pc = &e.pieces.front();
-                    for (const auto& q : e.pieces)
-                        if (q.s0 <= mid) pc = &q;
-                    if (pc->kind) continue; // (a bridge, a ramp or a cutting has no doors on it)
-                    const V2d d0 = dir_of_heading(pc->heading);
-                    V2d p = pc->p + d0 * (mid - pc->s0), d = d0;
-                    if (pc->radius != 0) {
-                        const V2d o = pc->p + right_of(d0) * pc->radius, u = pc->p - o;
-                        const double a = -(mid - pc->s0) / pc->radius, ca = std::cos(a), sa = std::sin(a);
-                        p = o + V2d{u.x * ca - u.y * sa, u.x * sa + u.y * ca};
-                        d = {d0.x * ca - d0.y * sa, d0.x * sa + d0.y * ca};
-                    }
-                    const V2d out = right_of(d) * side;
-                    const double depth = 11.0 + 0.1 * ((h0 >> 6) % 70);
-                    const double set = e.cls.rank >= 1 ? 0.0 : ((h0 >> 13) % 3 == 0 ? 2.5 : 0.0);
-                    const V2d front = p + out * (e.cls.half_at(side) + 0.05 + set);
-                    const V2d c = front + out * (depth * 0.5);
-                    if (!inside(c)) continue;
-                    if (const auto dc = cell(c, 60); [&] {
-                            int m = 0;
-                            for (int x = -1; x <= 1; ++x)
-                                for (int y = -1; y <= 1; ++y)
-                                    if (const auto it = dens.find({dc.first + x, dc.second + y}); it != dens.end()) m += it->second;
-                            return m >= 5;
-                        }())
-                        continue; // (drawn here: a gap is a gap)
-                    const V2d hw = d * (w * 0.5 - 0.02);
-                    House h;
-                    h.poly = {front - hw, front + hw, front + hw + out * depth, front - hw + out * depth};
-                    if (has_aerial(c)) {
-                        int gr = 0;
-                        for (const V2d q : {c, front + out * 3.0, front + out * (depth - 2)}) gr += green(color(q, 2));
-                        if (gr >= 2) continue;
-                    }
-                    bool bad = area_at(c, 0x1f) >= 0 || area_at(front + out * 2.0, 0x1f) >= 0;
-                    for (const auto& q : h.poly) bad = bad || road_gap(q, static_cast<int>(ei)) < 0.3 || area_at(q, 0x1) >= 0;
-                    bad = bad || road_gap(c, static_cast<int>(ei)) < depth * 0.35;
-                    if (bad) continue;
-                    const auto tc = cell(c, 25);
-                    for (int x = -1; x <= 1 && !bad; ++x)
-                        for (int y = -1; y <= 1 && !bad; ++y)
-                            if (const auto it = taken.find({tc.first + x, tc.second + y}); it != taken.end())
-                                for (const auto& [q, eid] : it->second)
-                                    bad = bad || len(q - c) < (eid == static_cast<double>(ei * 2 + (side > 0)) ? w * 0.7 : depth * 0.85);
-                    if (bad) continue;
-                    taken[tc].push_back({c, static_cast<double>(ei * 2 + (side > 0))});
-                    h.seed = h0;
-                    const unsigned f = (h0 >> 16) % 12;
-                    h.floors = e.cls.rank >= 2 ? (f < 4 ? 1 : f < 8 ? 2 : f < 10 ? 3 : 6) : e.cls.rank == 1 ? (f < 6 ? 1 : f < 10 ? 2 : 3) : (f < 8 ? 1 : 2);
-                    h.height = h.floors * 3.0 + 0.5;
-                    h.facade = static_cast<int>((h0 >> 20) % kFacades);
-                    h.roof = has_aerial(c) ? nearest_roof(color(c, 2)) : static_cast<int>(h0 % 6);
-                    // plain party walls (0 front, 1 and 3 the sides); the outline's turn depends on the side of the street
-                    double ar = 0;
-                    for (std::size_t i = 0; i < 4; ++i) ar += cross(h.poly[i], h.poly[(i + 1) % 4]);
-                    if (ar < 0) {
-                        std::reverse(h.poly.begin(), h.poly.end()); // back, side... : 3 is the front's own wall then
-                        h.plain_mask = (1 << 1) | (1 << 3);
-                        std::rotate(h.poly.begin(), h.poly.begin() + 2, h.poly.end());
-                    } else {
-                        h.plain_mask = (1 << 1) | (1 << 3);
-                    }
-                    add(std::move(h), c);
-                }
-                (void)n;
-            }
-        }
-    }
-    for (auto& [ck, v] : cells) {
-        const V2d c{org.x + (ck.first + 0.5) * 64.0, org.y + (ck.second + 0.5) * 64.0};
-        const double z0 = terrain(c);
-        o3d::WritableMesh m;
-        house_materials(m);
-        for (auto& h : v) {
-            double lo = 1e9;
-            const double door = door_level(h.poly);
-            for (std::size_t i = 0; i < h.poly.size(); ++i) { // (the lowest ground all along its walls)
-                const V2d a = h.poly[i], b = h.poly[(i + 1) % h.poly.size()];
-                const int n = (std::max)(1, static_cast<int>(len(b - a) / 4.0));
-                for (int q = 0; q < n; ++q) lo = (std::min)(lo, terrain(a + (b - a) * (static_cast<double>(q) / n)));
-            }
-            for (auto& p : h.poly) p = (p - c) * k;
-            h.base = door - z0;
-            h.deep = (std::max)(1.0, door - lo + 0.5); // (the slope across it: its walls go down to the ground everywhere)
-            add_house(m, h);
-        }
-        const std::string stem = "casas_" + std::to_string(tk.first) + "_" + std::to_string(tk.second) + "_" + std::to_string(ck.first) + "_" +
-                                 std::to_string(ck.second);
-        if (m.triangles.empty() || !write_house_sco(sco_dir, stem, std::move(m), true)) continue;
-        {
-            std::lock_guard<std::mutex> lk(abs_mu);
-            sco_abs[path_utf8(sco_dir / (stem + ".sco"))] = true;
-        }
-        put(t, sco_dir / (stem + ".sco"), c, z0, 0, {}, 0, true); // (at a height of its own: the ground's grid is too coarse to stand on)
-    }
-    job.edit([&](Snapshot& s) { s.houses += count; });
-}
-
-void Gen::add_green(map::MapTileData& t) {
-    const V2d org = fr.tile_origin(t.grid_x, t.grid_y);
-    const double span = fr.tile_span();
-    auto inside = [&](V2d p) { return p.x >= org.x && p.y >= org.y && p.x < org.x + span && p.y < org.y + span; };
-    std::vector<V2d> put_at;
-    std::set<std::pair<int, int>> busy;
-    auto plant = [&](V2d p, double h, unsigned seed, double gap, std::size_t max) {
-        if (!inside(p) || put_at.size() >= max || road_gap(p) < gap || area_at(p, 0x3) >= 0) return;
-        if (!busy.insert(cell(p, 4)).second) return;
-        put_at.push_back(p);
-        put_tree(t, p, h, seed);
-    };
-    for (const auto& [id, n] : osm.nodes)
-        if (!n.tags.empty() && tag(n.tags, "natural") == "tree") {
-            const V2d p = fr.to_plane(n.lat, n.lon);
-            const unsigned h = hash_of(id);
-            // (on the sidewalk is where street trees stand: only the asphalt is kept free)
-            plant(p, 7.0 + 0.1 * (h % 60), h, -2.6, 500);
-        }
-    // along the sidewalks, where the aerial shows crowns
-    for (std::size_t ei = 0; ei < net.edges.size(); ++ei) {
-        const auto& e = net.edges[ei];
-        if (e.inner || e.cls.side_dm() < 25 || e.cls.rank >= 3) continue;
-        if (e.pieces.empty()) continue;
-        // (every 9 m of the street, not of each piece: a crossing that shares its object leaves short ones at the ends)
-        for (double s = 6; s < e.length - 4; s += 9) {
-            const Spot at = spot(e, s);
-            if (at.kind) continue;
-            const V2d p = at.p, dd = at.d;
-            for (int side = -1; side <= 1; side += 2) {
-                if ((side < 0 ? e.cls.side_l_dm : e.cls.side_r_dm) < 15) continue;
-                const V2d q = p + right_of(dd) * (side * (e.cls.road_half() + 0.75));
-                if (!inside(q)) continue;
-                const unsigned h = hash_of(e.way * 2 + (side > 0), static_cast<std::int64_t>(s * 10));
-                if (!has_aerial(q) || !green(color(q + right_of(dd) * (side * 1.2), 2)) || road_gap(q, static_cast<int>(ei)) < 0.5) continue;
-                if (put_at.size() < 500 && busy.insert(cell(q, 5)).second) {
-                    put_at.push_back(q);
-                    put_tree(t, q, 6.5 + 0.1 * (h % 45), h);
-                }
-            }
-        }
-    }
-    // parks and woods
-    for (std::size_t i = 0; i < areas.size(); ++i) {
-        const auto& a = areas[i];
-        if ((a.kind != 2 && a.kind != 4) || a.hi.x < org.x || a.hi.y < org.y || a.lo.x > org.x + span || a.lo.y > org.y + span) continue;
-        const double step = a.kind == 4 ? 9.0 : 13.0;
-        const V2d lo{(std::max)(a.lo.x, org.x), (std::max)(a.lo.y, org.y)}, hi{(std::min)(a.hi.x, org.x + span), (std::min)(a.hi.y, org.y + span)};
-        for (double y = std::floor(lo.y / step) * step; y < hi.y; y += step)
-            for (double x = std::floor(lo.x / step) * step; x < hi.x; x += step) {
-                const unsigned h = hash_of(static_cast<std::int64_t>(x * 10), static_cast<std::int64_t>(y * 10));
-                const V2d p{x + 0.1 * (h % 70), y + 0.1 * ((h >> 8) % 70)};
-                if (area_at(p, 1u << a.kind) < 0) continue;
-                if (has_aerial(p)) {
-                    const Rgb c = color(p, 2);
-                    if (!green(c) || (a.kind == 2 && c.g > 105.f)) continue; // (lawn is lighter than crowns)
-                } else if (a.kind == 2 && h % 4) {
-                    continue;
-                }
-                plant(p, 9.0 + 0.1 * (h % 80), h, 1.0, 700);
-            }
-    }
-    const int n = static_cast<int>(put_at.size());
-    job.edit([&](Snapshot& s) { s.trees += n; });
 }
 
 void Gen::add_lamps(map::MapTileData& t) {
@@ -1751,16 +1640,16 @@ void Gen::place_stops() {
             for (std::size_t k = 0; k < r.steps.size(); ++k) {
                 if (!usable(k)) continue;
                 const auto& e = net.edges[static_cast<std::size_t>(r.steps[k].edge)];
-                if (e.length >= 30 && since > 300) {
+                if (e.length >= (r.crossing ? 16 : 30) && since > 300) {
                     cand.push_back({k, (std::min)(e.length * 0.5, 20.0), {}});
                     since = 0;
-                    ++made_up;
+                    made_up += !r.nearby;
                 }
                 since += e.length;
             }
             // and one at the very end
             for (std::size_t k = r.steps.size(); k-- > 0;)
-                if (usable(k) && net.edges[static_cast<std::size_t>(r.steps[k].edge)].length >= 30) {
+                if (usable(k) && net.edges[static_cast<std::size_t>(r.steps[k].edge)].length >= (r.crossing ? 16 : 30)) {
                     const double s = net.edges[static_cast<std::size_t>(r.steps[k].edge)].length - 6;
                     if (cand.empty() || cand.back().step != k) cand.push_back({k, s, {}});
                     break;
@@ -1774,7 +1663,7 @@ void Gen::place_stops() {
             for (; ks < c.step; ++ks)
                 if (usable(ks)) run += net.edges[static_cast<std::size_t>(r.steps[ks].edge)].length;
             c.s = (std::clamp)(c.s, (std::min)(13.0, e.length * 0.6), (std::max)(e.length - 3.0, e.length * 0.6));
-            if (run + c.s - last < 60) continue;
+            if (run + c.s - last < (r.crossing ? 25 : 60)) continue;
             last = run + c.s;
             int id = -1;
             for (std::size_t i = 0; i < stops.size(); ++i)
@@ -1802,9 +1691,11 @@ void Gen::place_stops() {
                 fr.tile_of(s.p, s.tile.first, s.tile.second);
                 if (!tile_order.count(s.tile)) continue;
                 s.id = next_id++;
+                s.bare = r.crossing;
                 id = static_cast<int>(stops.size());
                 stops.push_back(std::move(s));
             }
+            stops[static_cast<std::size_t>(id)].bare &= r.crossing;
             r.stops.push_back({static_cast<int>(c.step), id});
         }
     }
@@ -1834,6 +1725,7 @@ void Gen::add_stops(map::MapTileData& t) {
         const double zup = spot(e, q).z; // (from the street, not from the ground beside it)
         const bool up = true, deck = pc->kind != 0;
         put(t, gen / "bus_stop.sco", s.p, zup, hd, {nm, "0", "0", "10", "", "", ""}, 0, up, s.id);
+        if (s.bare) continue;
         const int walk_dm = ((s.fwd ? 1.0 : -1.0) * kerb > 0) ? e.cls.side_r_dm : e.cls.side_l_dm;
         // a Metrobus' station: its platform on the ground between the bus road and what runs beside it, where there is any
         int plat = 0;
@@ -1875,17 +1767,17 @@ void Gen::nearby_lines() {
         while (s.size() > 1 && std::isalpha(static_cast<unsigned char>(s.back())) && std::isdigit(static_cast<unsigned char>(s[0]))) s.pop_back();
         own_ref.insert(s);
     }
+    const auto number = [](std::string s) { // "124B" is a branch of the 124
+        while (s.size() > 1 && !std::isdigit(static_cast<unsigned char>(s.back())) && std::isdigit(static_cast<unsigned char>(s[0]))) s.pop_back();
+        return s;
+    };
     std::vector<Route> more;
-    for (const auto& [id, rel] : osm.rels) { // (they came with the streets)
-        const std::string& kind = tag(rel.tags, "route");
-        if (kind != "bus" && kind != "trolleybus" && kind != "minibus") continue;
-        if (own.count(id) || own_ref.count(tag(rel.tags, "ref"))) continue;
-        auto st = steps_of(net, route_nodes(osm, rel));
+    std::set<std::pair<std::string, std::vector<int>>> ran; // (a line's branches over the same streets are one)
+    // a way over the streets: every stretch of them, be it only from one side of a corner to the other
+    const auto offer = [&](const std::vector<std::int64_t>& nodes, const LineVariant& v) {
+        auto st = steps_of(net, nodes);
         for (auto& s : st) // (what lies off the map's tiles is no street of it)
             if (s.edge >= 0 && net.edges[static_cast<std::size_t>(s.edge)].pieces.empty()) s.edge = -1;
-        // its longest stretch over the streets there are
-        std::size_t best_a = 0, best_b = 0;
-        double best = 0;
         for (std::size_t a = 0; a < st.size();) {
             std::size_t b = a;
             double l = 0;
@@ -1899,29 +1791,61 @@ void Gen::nearby_lines() {
                 if (e.cls.rank < 3) l += e.length; // (a motorway has no stops)
                 ++b;
             }
-            if (l > best) best = l, best_a = a, best_b = b;
+            if (l >= 50 && b - a >= 2) {
+                std::vector<int> over;
+                for (std::size_t q = a; q < b; ++q) over.push_back(st[q].edge * 2 + st[q].fwd);
+                if (ran.insert({number(v.ref), over}).second) {
+                    Route r;
+                    r.nearby = true;
+                    r.crossing = l < 400;
+                    r.v = v;
+                    r.steps.assign(st.begin() + static_cast<std::ptrdiff_t>(a), st.begin() + static_cast<std::ptrdiff_t>(b));
+                    more.push_back(std::move(r));
+                }
+            }
             a = (std::max)(b, a + 1);
         }
-        if (best < 400) continue;
-        log::info("routegen nearby: " + tag(rel.tags, "ref") + " " + std::to_string(static_cast<int>(best)) + " m");
-        Route r;
-        r.nearby = true;
-        r.v.osm_id = id;
-        r.v.ref = tag(rel.tags, "ref");
-        r.v.name = tag(rel.tags, "name");
-        r.v.to = tag(rel.tags, "to");
-        r.steps.assign(st.begin() + static_cast<std::ptrdiff_t>(best_a), st.begin() + static_cast<std::ptrdiff_t>(best_b));
-        more.push_back(std::move(r));
+    };
+    std::set<std::string> listed; // the lines the city's own timetable has: not taken again from OpenStreetMap
+    if (!opt.gtfs_zip.empty()) {
+        const auto here = [&](double la, double lo) {
+            TileKey k;
+            fr.tile_of(fr.to_plane(la, lo), k.first, k.second);
+            return tile_order.count(k) > 0;
+        };
+        auto all = gtfs_near(opt.gtfs_zip, here, 50);
+        std::erase_if(all, [&](const GtfsNear& g) { return own_ref.count(number(g.ref)) || own_ref.count(g.ref); });
+        std::vector<std::vector<std::int64_t>> over(all.size());
+        parallel(static_cast<int>(all.size()), workers(), job, [&](int i) { over[static_cast<std::size_t>(i)] = match_shape(osm, fr, all[static_cast<std::size_t>(i)].shape); });
+        if (job.cancelled()) return;
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            const std::size_t had = more.size();
+            LineVariant v;
+            v.ref = all[i].ref, v.name = all[i].name, v.to = all[i].to;
+            offer(over[i], v);
+            if (more.size() > had) listed.insert(number(v.ref));
+        }
+    }
+    for (const auto& [id, rel] : osm.rels) { // (they came with the streets)
+        const std::string& kind = tag(rel.tags, "route");
+        if (kind != "bus" && kind != "trolleybus" && kind != "minibus") continue;
+        const std::string& ref = tag(rel.tags, "ref");
+        if (own.count(id) || own_ref.count(ref) || listed.count(number(ref))) continue;
+        LineVariant v;
+        v.osm_id = id;
+        v.ref = ref, v.name = tag(rel.tags, "name"), v.to = tag(rel.tags, "to");
+        offer(route_nodes(osm, rel), v);
     }
     std::sort(more.begin(), more.end(), [&](const Route& a, const Route& b) { return a.steps.size() > b.steps.size(); });
-    std::map<std::string, int> per_ref;
+    std::set<std::string> refs;
     int n = 0;
     for (auto& r : more) {
         if (n >= opt.max_nearby) break;
-        if (++per_ref[r.v.ref] > 2) continue; // (branches: two directions are enough)
+        refs.insert(number(r.v.ref));
         routes.push_back(std::move(r));
         ++n;
     }
+    log::info("routegen nearby: " + std::to_string(refs.size()) + " lines, " + std::to_string(n) + " stretches");
 }
 
 void Gen::write_timetable() {
@@ -1965,6 +1889,14 @@ void Gen::write_timetable() {
             });
             dp[k].resize(lanes[k].size());
         }
+        auto place = [&](std::size_t k, int lane) {
+            return static_cast<int>(std::find(lanes[k].begin(), lanes[k].end(), lane) - lanes[k].begin());
+        };
+        auto lanes_over = [&](std::size_t k, int a, int b) { return std::abs(place(k, a) - place(k, b)); };
+        auto next_lane = [&](std::size_t k, int at, int to) { // one lane nearer
+            const int p = place(k, at), q = place(k, to), n = static_cast<int>(lanes[k].size());
+            return p >= n || q >= n || p == q ? to : lanes[k][static_cast<std::size_t>(p < q ? p + 1 : p - 1)];
+        };
         // stretches without a gap: the longest with stops is the trip
         struct Span {
             std::size_t a, b;
@@ -2024,8 +1956,10 @@ void Gen::write_timetable() {
                     }
                     for (const int a : arrive)
                         for (std::size_t j = 0; j < lanes[k].size(); ++j) {
-                            const bool change = lanes[k][j] != a;
-                            const double cost = base + 0.2 * static_cast<double>(j) + (change ? (edge(k).pieces.size() > 1 ? 3.0 : 9.0) : 0.0);
+                            // (one lane over at each joint of its splines: the game joins no two lanes further apart)
+                            const int over = lanes_over(k, a, lanes[k][j]);
+                            const int joints = static_cast<int>(edge(k).pieces.size()) - 1;
+                            const double cost = base + 0.2 * static_cast<double>(j) + 3.0 * over + 6.0 * (std::max)(0, over - joints);
                             if (cost < dp[k][j].cost) dp[k][j] = {cost, static_cast<int>(i), a}, any = true;
                         }
                 }
@@ -2066,6 +2000,7 @@ void Gen::write_timetable() {
             tt::TrackEntry e;
             e.id = id;
             e.path_index = path;
+            e.tile_index = tile_index_of(id); // (openOMSI finds the lane by it: without one the trip has no way)
             e.length = static_cast<float>(l);
             tr.entries.push_back(e);
             total += l;
@@ -2086,10 +2021,12 @@ void Gen::write_timetable() {
             }
             double s = 0;
             const std::size_t P = e.pieces.size();
+            int at_lane = li;
             for (std::size_t i = 0; i < P; ++i) {
                 const auto& pc = e.pieces[fwd ? i : P - 1 - i];
                 const double before = total;
-                entry(pc.id, i == 0 && P > 1 ? li : ln, pc.length);
+                if (i > 0 || P == 1) at_lane = i + 1 == P ? ln : next_lane(k, at_lane, ln);
+                entry(pc.id, at_lane, pc.length);
                 while (next_stop < r.stops.size() && static_cast<std::size_t>(r.stops[next_stop].first) == k) {
                     const Stop& st = stops[static_cast<std::size_t>(r.stops[next_stop].second)];
                     if (st.s > s + pc.length + 1e-3 && i + 1 < P) break;
@@ -2097,7 +2034,7 @@ void Gen::write_timetable() {
                     ts.object_id = st.id;
                     ts.track_entry_index = static_cast<std::int32_t>(tr.entries.size()); // (counted from 1)
                     ts.name = to_ansi(st.name);
-                    ts.tile_index = tile_order[st.tile];
+                    ts.tile_index = tile_index_of(st.id) >= 0 ? tile_index_of(st.id) : tile_order[st.tile];
                     const double in = (std::clamp)(st.s - s, 0.0, pc.length);
                     ts.f1 = static_cast<float>(before + in);
                     ts.f2 = static_cast<float>(in);
@@ -2125,7 +2062,7 @@ void Gen::write_timetable() {
     for (const auto& s : stops) {
         tt::BusstopListEntry b;
         b.name = to_ansi(s.name);
-        b.tile_index = tile_order[s.tile];
+        b.tile_index = tile_index_of(s.id) >= 0 ? tile_index_of(s.id) : tile_order[s.tile];
         b.object_id = s.id;
         if (listed.insert(s.id).second) d.busstops.push_back(std::move(b));
     }
@@ -2139,7 +2076,8 @@ void Gen::write_timetable() {
         const auto& mm = minutes[line];
         const double from = opt.first_hour * 60.0, to = opt.last_hour * 60.0;
         int num = 1;
-        if (trips.size() >= 2) {
+        const bool pair = trips.size() >= 2 && !line_nearby[line]; // (another line's stretches do not follow one on another)
+        if (pair) {
             // there and back again, 5 minutes at each end
             const double lap = mm[0] + mm[1] + 10.0;
             const int buses = (std::max)(1, static_cast<int>(std::ceil(lap / hw)));
@@ -2155,13 +2093,14 @@ void Gen::write_timetable() {
                 l.tours.push_back(std::move(t));
             }
         }
-        for (std::size_t i = trips.size() >= 2 ? 2 : 0; i < trips.size(); ++i) {
+        for (std::size_t i = pair ? 2 : 0; i < trips.size(); ++i) {
+            const double off = line_nearby[line] ? static_cast<double>(hash_of(static_cast<std::int64_t>(trips[i])) % static_cast<unsigned>(hw)) : 0.0; // (not all at once)
             const int buses = (std::max)(1, static_cast<int>(std::ceil((mm[i] + 8.0) / hw)));
             for (int b = 0; b < buses; ++b) {
                 tt::Tour t;
                 t.number = std::to_string(num++);
                 t.depot_name = "Busses";
-                for (double at = from + b * hw; at < to; at += buses * static_cast<double>(hw))
+                for (double at = from + off + b * hw; at < to; at += buses * static_cast<double>(hw))
                     t.trips.push_back({d.trips[static_cast<std::size_t>(trips[i])].name, 0, static_cast<float>(at)});
                 l.tours.push_back(std::move(t));
             }
@@ -2198,6 +2137,53 @@ void Gen::write_ai() {
     f << "[end]\r\n\r\n";
     std::ofstream g(map_dir / "unsched_vehgroups.txt", std::ios::binary | std::ios::trunc);
     g << "\tUnscheduled Vehicle Group (UVG)\r\n\r\n[group]\r\nNormalCars\r\n1\r\n\r\n";
+    // How much traffic by the hour. A city's network has many times the lanes of Grundorf's: its curve (1.5 at the
+    // rush hours) filled the streets with 480 vehicles and the game with them.
+    std::ofstream d(map_dir / "unsched_trafficdens.txt", std::ios::binary | std::ios::trunc);
+    d << "\t[group]\r\n\t<aigroup-name>\r\n\t<density factor>\r\n\r\n[group]\r\nNormalCars\r\n1\r\n\r\n[set_day_of_week]\r\n0\r\n";
+    constexpr std::pair<double, double> kDay[] = {{0, 0.1}, {4, 0.05}, {6, 0.35}, {7.5, 0.6}, {9.5, 0.45}, {15, 0.45}, {17.5, 0.6}, {20, 0.35}, {24, 0.1}};
+    for (const auto& [h, v] : kDay) d << "\r\n[trafficdensity]\r\n" << h << "\r\n" << v << "\r\n";
+}
+
+void Gen::send_strays(map::MapTileData& t) {
+    const V2d org = fr.tile_origin(t.grid_x, t.grid_y);
+    const double k = fr.scale(t.grid_y), size = fr.tile_span() * k;
+    std::lock_guard<std::mutex> lk(stray_mu);
+    std::erase_if(t.objects, [&](map::MapObjectInst& o) {
+        const double x = o.position.x, y = o.position.y;
+        if ((x >= 0 && y >= 0 && x <= size && y <= size) || is_abs(o.sco_path)) return false;
+        const V2d p{org.x + x / k, org.y + y / k};
+        TileKey to;
+        fr.tile_of(p, to.first, to.second);
+        if (to == TileKey{t.grid_x, t.grid_y}) return false;
+        if (!tile_order.count(to)) return true; // (past the end of the map)
+        const V2d o2 = fr.tile_origin(to.first, to.second);
+        const double k2 = fr.scale(to.second);
+        o.position.x = static_cast<float>((p.x - o2.x) * k2);
+        o.position.y = static_cast<float>((p.y - o2.y) * k2);
+        strays[to].push_back(std::move(o));
+        return true;
+    });
+    // those that have come here by now
+    if (const auto it = strays.find({t.grid_x, t.grid_y}); it != strays.end()) {
+        for (auto& o : it->second) t.objects.push_back(std::move(o));
+        strays.erase(it);
+    }
+}
+
+// Those that came after their tile was written.
+void Gen::place_strays(const fs::path& dir) {
+    for (auto& [k, list] : strays) {
+        const auto p = dir / ("tile_" + std::to_string(k.first) + "_" + std::to_string(k.second) + ".map");
+        map::invalidate_map_tile_cache(p);
+        auto t = map::load_map_tile(p, opt.omsi_root);
+        if (!t) continue;
+        for (auto& o : list) t->objects.push_back(std::move(o));
+        note_tile(*t);
+        (void)map::write_tile_map_file(p, *t, opt.omsi_root);
+        map::invalidate_map_tile_cache(p);
+    }
+    strays.clear();
 }
 
 void Gen::patch_global() {
@@ -2205,6 +2191,7 @@ void Gen::patch_global() {
     std::ifstream in(cfg, std::ios::binary);
     std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     in.close();
+    ground_layers(raw);
     const bool u16 = raw.size() > 1 && static_cast<unsigned char>(raw[0]) == 0xFF && static_cast<unsigned char>(raw[1]) == 0xFE;
     std::wstring t;
     if (u16) t.assign(reinterpret_cast<const wchar_t*>(raw.data() + 2), (raw.size() - 2) / 2);
@@ -2390,7 +2377,7 @@ bool Gen::run() {
         for (const auto& r : routes) rn.push_back(r.nodes);
         std::map<std::pair<std::int64_t, std::int64_t>, double> wide; // (measured once: the network is made again where crossings are taken apart)
         make_net = [&, rn, wide]() mutable {
-            net = build_network(osm, fr, rn, opt.corridor_m, left_hand, [&](const Edge& e) {
+            net = build_network(osm, fr, rn, opt.only_route ? -1.0 : opt.corridor_m, left_hand, [&](const Edge& e) {
                 const auto [it, fresh] = wide.try_emplace({e.osm.front(), e.osm.back()}, 0.0);
                 if (fresh) it->second = measure(e);
                 return it->second;
@@ -2420,6 +2407,7 @@ bool Gen::run() {
     log::info("routegen: streets laid " + std::to_string(secs()) + " s");
     split_crossings(make_net);
     inner = inner_edges(net);
+    city_lights(cache);
     log::info("routegen: crossings judged " + std::to_string(secs()) + " s");
     if (job.cancelled()) return false;
     {
@@ -2579,14 +2567,18 @@ bool Gen::run() {
         if (opt.buildings) add_houses(t);
         lap(t_house);
         if (opt.lamps) add_lamps(t);
+        if (opt.parked) add_parked(t);
         add_pillars(t);
         if (opt.trees) add_green(t);
         lap(t_green);
         if (job.cancelled()) return;
+        send_strays(t);
+        note_tile(t);
         const auto& gr = ground.at(k);
         if (!map::write_tile_map_file(t.path, t, opt.omsi_root)) job.note(std::string(tr_lit("No se pudo escribir ")) + path_utf8(t.path.filename()));
         (void)map::write_terrain_heights(t.path, gr);
         (void)omsi::map::write_tile_lightmap_bmp(t.path, gr);
+        paint_ground(t);
         map::invalidate_map_tile_cache(t.path);
         lap(t_write);
         job.push_ready({k.first, k.second, path_utf8(t.path.filename())});
@@ -2598,8 +2590,10 @@ bool Gen::run() {
         if (ti == 0) log::info("routegen: first tile " + std::to_string(secs()) + " s");
     });
     if (job.cancelled()) return false;
+    place_strays(map_dir);
     log::info("routegen: tiles (thread seconds): crossings " + std::to_string(t_cross / 1000) + ", houses " + std::to_string(t_house / 1000) + ", green " +
               std::to_string(t_green / 1000) + ", files " + std::to_string(t_write / 1000));
+    log::info("routegen: parking spaces " + std::to_string(n_parked.load()));
     write_timetable();
     // the editor may have saved the map meanwhile with fewer tiles: the list is completed
     if (const auto g = map::load_global_map(map_dir / "global.cfg")) {

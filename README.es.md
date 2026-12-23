@@ -25,11 +25,26 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.24](#novedades-de-la-124) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.25](#novedades-de-la-125) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.25
+
+- **Mapas generados mucho más livianos en openOMSI:** la línea 84 de Buenos Aires completa pasó de 15 a unos 73 fps en la prueba. Los cruces y veredas usan muchos menos tramos.
+- **Sólo las calles del recorrido:** el mapa trae las calles por donde pasa el colectivo y el comienzo de las que lo cruzan, no las paralelas. Se puede apagar para tener todas.
+- **Todas las líneas que pasan:** también las que sólo cruzan una calle del recorrido.
+- **Varias líneas manejables en un mismo mapa:** elegís más de una en la ventana Mapa desde una línea de colectivo.
+- **Ruedas que apoyan:** los cruces ya no dejan caer al colectivo en openOMSI, y los objetos quedan a la altura del terreno.
+- **Rutas sin cortes:** los recorridos cambian de a un carril por vez.
+- **Metrobús y carriles sólo bus** cerrados para los autos.
+- **Más parecido a la ciudad real:** más carriles donde los hay, autos estacionados, plazas, cementerios, adoquines donde OpenStreetMap los marca, árboles ubicados según la foto aérea y frentes completos con edificios de OMSI 2.
+- **Semáforos** ubicados del lado de enfrente, como en la calle, y sin postes sobre el asfalto.
+- **Suelo pintado:** el editor respeta cuántas veces se repite cada textura.
+
+Los mapas hechos con versiones anteriores hay que generarlos de nuevo para tener estas mejoras. Se probaron en openOMSI, no dentro de OMSI 2. En avenidas muy anchas puede quedar algún cruce para retocar.
 
 ## Novedades de la 1.24
 

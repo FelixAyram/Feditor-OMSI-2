@@ -77,8 +77,11 @@ struct JunctionSignalManual {
 // each: red-yellow, green, yellow, all red. A turn arrow is its own (protected) stage after its road's stage.
 struct JunctionSignalParams {
     bool enabled = false;
+    bool far_side = false;      // as in the Americas: another head past the crossing, over the road on a street of 3+ lanes
+    bool clear_poles = false;   // a pole that would stand on asphalt moves along its sidewalk, or is left out
     bool poles = true;          // put the signal poles (Grundorf vehicle / Berlin pedestrian signals) on the map
     bool pair_opposite = true;  // opposite roads share a stage
+    bool by_axis = false;       // all parallel roads in one stage, the widest first: the same plan all along an avenue
     bool turn_arrows = true;    // a protected turn stage for a road with 2+ incoming lanes that may turn across
     bool ped = true;            // pedestrian signals on the zebra crossings
     float cycle_max = 90.f;     // the stages share this (grows when the minimum greens do not fit)
@@ -257,6 +260,8 @@ struct JunctionPole {
     int host = -1;           // its head hangs on this pole's mast (one under 3 m away): no mast of its own
     float head_h = 2.55f;    // the head's middle over the sidewalk
     int over_light = -1;     // a turn arrow hanging at the tip of this pole's beam (always a whip beam)
+    int beam = 0;            // far_side: 2 on a gibbet beam, a second head of the same light at its tip over the road
+    bool beam_left = false;  // that beam reaches to the left of where the head looks
     int arm = -1;            // the road it stands at (index into JunctionResult::arms): its beam reaches over it
 };
 struct JunctionSignalPlan {

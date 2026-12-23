@@ -4060,7 +4060,41 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             }
             i0 = i1;
         }
-        ps_in.swap(ps);
+        // The pieces of one arc put together again where one parabola keeps to their heights: every piece is a lane of
+        // its own for the game (it plans, looks ahead and counts its traffic by them), 3 m ones cost it dearly.
+        ps_in.clear();
+        for (std::size_t i = 0; i < ps.size();) {
+            JunctionPath q = ps[i];
+            std::size_t next = i + 1;
+            if ((q.typ == 0 || q.typ == 1) && q.length > 0.01f) {
+                // (a walker's feet may be further off the line than a car's wheels: nobody sees 5 cm on a kerb)
+                const float tol = q.typ == 1 ? 0.05f : 0.012f, gap = q.typ == 1 ? 0.03f : 0.004f, steep = q.typ == 1 ? 0.08f : 0.008f;
+                const float z0 = q.z, g0 = q.grad_start;
+                std::vector<std::pair<float, float>> joints; // (along, height)
+                float L = q.length, z1 = q.z + 0.5f * q.length * (q.grad_start + q.grad_end);
+                for (std::size_t j = i + 1; j < ps.size(); ++j) {
+                    const auto& a = ps[j - 1];
+                    const auto& b = ps[j];
+                    if (b.typ != q.typ || b.direction != q.direction || std::fabs(b.radius - q.radius) > 1e-3f || std::fabs(b.width - q.width) > 1e-3f) break;
+                    if (L + b.length > 60.f || std::fabs(b.z - z1) > gap) break;
+                    const V2 e = piece_end(a);
+                    if (std::fabs(e.x - b.x) > 0.01f || std::fabs(e.y - b.y) > 0.01f) break;
+                    if (dot(piece_dir(a, true), piece_dir(b, false)) < 0.99999f) break;
+                    joints.push_back({L, b.z});
+                    L += b.length;
+                    z1 = b.z + 0.5f * b.length * (b.grad_start + b.grad_end);
+                    const float g1 = 2.f * (z1 - z0) / L - g0;
+                    bool ok = std::fabs(g1 - b.grad_end) < steep;
+                    for (const auto& [s, z] : joints) ok = ok && std::fabs(z0 + g0 * s + (g1 - g0) * s * s / (2.f * L) - z) < tol;
+                    if (!ok) continue; // (a longer one may fit again)
+                    q.length = L;
+                    q.grad_end = g1;
+                    next = j + 1;
+                }
+            }
+            ps_in.push_back(q);
+            i = next;
+        }
     };
     // the lane options of the panel (width / AI vehicles) of a road's lane
     auto lane_opt = [&](const Arm* a, const LaneDesc* l) -> const JunctionLaneOpt* {
@@ -6865,8 +6899,10 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
         // nobody is held halfway), a little apart; without, one chain both ways
         auto walk_over = [&](V2 pa, V2 pb, float u0, float u1) {
             std::vector<float> us{u0};
+            // (a narrow street without lights is crossed in one go: every piece is one more path for the game to search)
+            const bool one_go = !lit && !zdeep[static_cast<std::size_t>(zb.arm)] && std::fabs(u1 - u0) <= 9.f;
             for (float c : cuts)
-                if ((c - u0) * (c - u1) < 0.f) us.push_back(c);
+                if (!one_go && (c - u0) * (c - u1) < 0.f) us.push_back(c);
             us.push_back(u1);
             if (u1 < u0) std::sort(us.begin() + 1, us.end() - 1, std::greater<float>());
             else std::sort(us.begin() + 1, us.end() - 1);
@@ -7029,12 +7065,27 @@ void plan_junction_signals(JunctionResult& r, const JunctionSignalParams& sp) {
     // stages: one road each, or two opposite roads together
     std::vector<char> used(static_cast<std::size_t>(n), 0);
     auto& st = r.signals.stages;
-    for (int a = 0; a < n; ++a) {
+    std::vector<int> turn_of(static_cast<std::size_t>(n));
+    for (int a = 0; a < n; ++a) turn_of[static_cast<std::size_t>(a)] = a;
+    if (sp.by_axis)
+        std::stable_sort(turn_of.begin(), turn_of.end(), [&](int a, int b) {
+            const auto &A = r.arms[static_cast<std::size_t>(a)], &B = r.arms[static_cast<std::size_t>(b)];
+            return A.lanes_in != B.lanes_in ? A.lanes_in > B.lanes_in : std::lround(std::fabs(A.dir_y) * 10.f) > std::lround(std::fabs(B.dir_y) * 10.f);
+        });
+    for (const int a : turn_of) {
         if (used[static_cast<std::size_t>(a)] || !has_in[static_cast<std::size_t>(a)]) continue;
         used[static_cast<std::size_t>(a)] = 1;
         JunctionSignalStage s;
         s.arms.push_back(a);
-        if (sp.pair_opposite) {
+        if (sp.by_axis) {
+            const auto& A = r.arms[static_cast<std::size_t>(a)];
+            for (int b = 0; b < n; ++b) {
+                const auto& B = r.arms[static_cast<std::size_t>(b)];
+                if (used[static_cast<std::size_t>(b)] || !has_in[static_cast<std::size_t>(b)] || std::fabs(A.dir_x * B.dir_x + A.dir_y * B.dir_y) < 0.82f) continue;
+                used[static_cast<std::size_t>(b)] = 1;
+                s.arms.push_back(b);
+            }
+        } else if (sp.pair_opposite) {
             const auto& A = r.arms[static_cast<std::size_t>(a)];
             int best = -1;
             float bd = -0.85f;
@@ -7083,6 +7134,15 @@ void plan_junction_signals(JunctionResult& r, const JunctionSignalParams& sp) {
         if (sum > 1e-4f)
             for (std::size_t i = 0; i < ns; ++i) share[i] = (std::max)(0.f, sp.shares[i]) / sum;
     }
+    if (sp.by_axis && sp.shares.empty()) {
+        float sum = 0.f;
+        for (std::size_t i = 0; i < ns; ++i) {
+            int most = 1;
+            for (const int a : st[i].arms) most = (std::max)(most, r.arms[static_cast<std::size_t>(a)].lanes_in);
+            sum += share[i] = 1.f + 0.3f * static_cast<float>(most - 1);
+        }
+        for (auto& v : share) v /= sum;
+    }
     const float avail = (std::max)(0.f, sp.cycle_max - over * static_cast<float>(ns));
     std::vector<char> fixed(ns, 0);
     std::vector<float> g(ns, 0.f);
@@ -7108,6 +7168,7 @@ void plan_junction_signals(JunctionResult& r, const JunctionSignalParams& sp) {
     float t = 0.f;
     for (std::size_t i = 0; i < ns; ++i) {
         g[i] = (std::max)(std::floor(g[i] * 2.f + 1e-3f) * 0.5f, st[i].min_green); // half seconds, not over the cycle
+        if (sp.by_axis && i + 1 == ns) g[i] += (std::max)(0.f, sp.cycle_max - (t + over + g[i])); // (all crossings in step)
         st[i].green = g[i];
         st[i].share = share[i];
         st[i].start = t;
@@ -7337,6 +7398,131 @@ void plan_junction_signals(JunctionResult& r, const JunctionSignalParams& sp) {
                 }
             }
         }
+        // what lies on top there: 0 asphalt, 1 a sidewalk or an island, -1 nothing of the crossing's
+        const auto top_at = [&](float x, float y, float* z = nullptr) {
+            const float px = x - r.cx, py = y - r.cy;
+            float zt = -1e9f;
+            int top = -1;
+            for (const auto& t : r.mesh.triangles) {
+                const auto &A = r.mesh.vertices[t.i0].position, &B = r.mesh.vertices[t.i1].position, &C = r.mesh.vertices[t.i2].position;
+                const float ar = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
+                if (std::fabs(ar) < 1e-6f) continue;
+                const float u = ((B[0] - px) * (C[1] - py) - (B[1] - py) * (C[0] - px)) / ar;
+                const float v = ((C[0] - px) * (A[1] - py) - (C[1] - py) * (A[0] - px)) / ar, w = 1.f - u - v;
+                if (u < 0.f || v < 0.f || w < 0.f) continue;
+                const float zz = u * A[2] + v * B[2] + w * C[2];
+                if (zz <= zt) continue;
+                zt = zz;
+                const std::string* gen = t.material < r.materials.size() ? &r.materials[t.material].generated : nullptr;
+                top = t.material == 0 || (gen && !gen->empty() && *gen != "grass" && *gen != "kerbyellow") ? 0 : 1;
+            }
+            if (z && top >= 0) *z = r.cz + zt;
+            return top;
+        };
+        // no room for a pole: asphalt of the crossing, or of any of its roads from the mouth on (bus lanes too)
+        const auto on_asphalt = [&](float x, float y) {
+            for (const auto& b : r.arms) {
+                const float dx = x - b.mouth_x, dy = y - b.mouth_y;
+                const float al = dx * b.dir_x + dy * b.dir_y, u = dx * b.dir_y - dy * b.dir_x;
+                if (al < -0.05f || al > 25.f || u < b.u_l - 0.2f || u > b.u_r + 0.2f) continue;
+                if (b.median && u > b.med_l + 0.2f && u < b.med_r - 0.2f) continue;
+                return true;
+            }
+            constexpr float m = 0.2f;
+            for (const auto& [ox, oy] : {std::pair{0.f, 0.f}, std::pair{m, 0.f}, std::pair{-m, 0.f}, std::pair{0.f, m}, std::pair{0.f, -m}})
+                if (top_at(x + ox, y + oy) == 0) return true;
+            return false;
+        };
+        if (sp.far_side) {
+            const std::size_t near_ones = r.signals.poles.size();
+            for (int a = 0; a < n; ++a) {
+                if (road_light[static_cast<std::size_t>(a)] < 0) continue;
+                const auto& ai = r.arms[static_cast<std::size_t>(a)];
+                // its drivers leave the crossing by the road across, if there is one
+                int o = -1;
+                float bd = -0.8f, bo = 1e9f;
+                for (int b = 0; b < n; ++b) {
+                    const auto& bi = r.arms[static_cast<std::size_t>(b)];
+                    const float d = ai.dir_x * bi.dir_x + ai.dir_y * bi.dir_y;
+                    if (b == a || bi.lanes_out == 0 || d > -0.8f) continue;
+                    const float off = std::fabs((bi.mouth_x - ai.mouth_x) * ai.dir_y - (bi.mouth_y - ai.mouth_y) * ai.dir_x); // (beside its line)
+                    if (off < bo - 1.f || (off < bo + 1.f && d < bd)) o = b, bd = d, bo = off;
+                }
+                JunctionPole p;
+                p.kind = 0;
+                p.light = road_light[static_cast<std::size_t>(a)];
+                p.heading_deg = hdg(ai.dir_x, ai.dir_y);
+                p.arm = a;
+                bool ok = false;
+                if (o >= 0) {
+                    // the sidewalk on the side they drive out on
+                    const auto& oi = r.arms[static_cast<std::size_t>(o)];
+                    const float sg = oi.in_side > 0.f ? -1.f : 1.f;
+                    const float edge = sg > 0.f ? oi.u_r : oi.u_l;
+                    const float walk = (std::max)(sg > 0.f ? oi.side_r - oi.u_r : oi.u_l - oi.side_l, sg > 0.f ? oi.sidewalk_right : oi.sidewalk_left);
+                    if (walk >= 0.9f)
+                        for (const float al : {0.f, 1.f, 2.f, 3.f, -1.f}) {
+                            p.x = oi.mouth_x + oi.dir_x * al + oi.dir_y * (edge + sg * 0.6f);
+                            p.y = oi.mouth_y + oi.dir_y * al - oi.dir_x * (edge + sg * 0.6f);
+                            p.z = sg > 0.f ? oi.z_r : oi.z_l;
+                            if ((ok = !on_asphalt(p.x, p.y))) break;
+                        }
+                    if (ai.lanes_in >= 3 && oi.u_r - oi.u_l > 5.5f) {
+                        p.beam = 2;
+                        // to the road's middle: left of the way the head looks, or right
+                        const float vx = -oi.dir_y * sg, vy = oi.dir_x * sg;
+                        p.beam_left = -vx * ai.dir_y + vy * ai.dir_x > 0.f;
+                    }
+                } else {
+                    // a street that ends here: on the sidewalk they look at
+                    const float u0 = (ai.in_side > 0.f ? ai.u_r : ai.u_l) * (ai.lanes_out > 0 ? 0.5f : 0.f) + (ai.lanes_out > 0 ? 0.f : 0.5f * (ai.u_l + ai.u_r));
+                    bool road = false;
+                    for (float s = 1.f; s < 60.f && !ok; s += 0.25f) {
+                        const float x = ai.mouth_x + ai.dir_y * u0 - ai.dir_x * s, y = ai.mouth_y - ai.dir_x * u0 - ai.dir_y * s;
+                        const int t = top_at(x, y);
+                        if (t < 0 && road) break;
+                        road |= t == 0;
+                        if (!road || t != 1 || top_at(x - ai.dir_x * 1.6f, y - ai.dir_y * 1.6f) == 0) continue;
+                        p.x = x - ai.dir_x * 0.6f, p.y = y - ai.dir_y * 0.6f;
+                        ok = top_at(p.x, p.y, &p.z) == 1 && !on_asphalt(p.x, p.y);
+                        if (!ok) break;
+                    }
+                }
+                // (an avenue's halves and its bus lanes: one head there says it for all that look the same way)
+                for (std::size_t k = near_ones; k < r.signals.poles.size() && ok; ++k) {
+                    const auto& q = r.signals.poles[k];
+                    ok = std::hypot(q.x - p.x, q.y - p.y) > 2.f || std::fabs(std::remainder(q.heading_deg - p.heading_deg, 360.f)) > 30.f;
+                }
+                if (ok) r.signals.poles.push_back(p);
+            }
+        }
+        if (sp.clear_poles) {
+            std::vector<JunctionPole> kept;
+            for (auto p : r.signals.poles) {
+                bool ok = !on_asphalt(p.x, p.y);
+                if (!ok) {
+                    // the road it is beside: along it, and away from it up to 1.2 m
+                    const JunctionArmInfo* b = nullptr;
+                    float bd = 1e9f, u = 0.f;
+                    for (const auto& q : r.arms) {
+                        const float dx = p.x - q.mouth_x, dy = p.y - q.mouth_y, uu = dx * q.dir_y - dy * q.dir_x;
+                        const float d = std::fabs(dx * q.dir_x + dy * q.dir_y) + (std::max)({0.f, uu - q.u_r, q.u_l - uu});
+                        if (d < bd) bd = d, b = &q, u = uu;
+                    }
+                    const float x0 = p.x, y0 = p.y;
+                    const float sg = b && u < 0.5f * (b->u_l + b->u_r) ? -1.f : 1.f;
+                    for (const float out : {0.f, 0.4f, 0.8f, 1.2f})
+                        for (const float al : {0.f, 0.7f, -0.7f, 1.5f, 2.5f}) {
+                            if (ok || !b) continue;
+                            const float x = x0 + b->dir_x * al + b->dir_y * out * sg, y = y0 + b->dir_y * al - b->dir_x * out * sg;
+                            if (on_asphalt(x, y)) continue;
+                            p.x = x, p.y = y, ok = true;
+                        }
+                }
+                if (ok) kept.push_back(p);
+            }
+            if (!kept.empty()) r.signals.poles = std::move(kept); // (lights with nothing to show them would stay dark)
+        }
         // one mast for the heads close together (under 3 m, the same sidewalk): the pedestrian head on the vehicle
         // signal's mast, lower, the vehicle head higher - a vehicle signal's mast first, then any pedestrian one
         auto& P = r.signals.poles;
@@ -7487,7 +7673,9 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
     sco << "[collision_mesh]\n" << stem << ".o3d\n\n";
     sco << "[mesh]\n" << stem << ".o3d\n";
     for (const auto& [tex, mode] : alpha) sco << "\n[matl]\n" << tex << "\n0\n\n[matl_alpha]\n" << mode << "\n";
-    sco << "\n[LightMapMapping]\n\n[fixed]\n\n[absheight]\n\n"; // (as Felix's crossings: OMSI needs them)
+    // (as Felix's crossings. [surface]: wheels stand on it - without it a vehicle falls through, the collision mesh
+    // is only for bumping into)
+    sco << "\n[rendertype]\nsurface\n\n[LightMapMapping]\n\n[fixed]\n\n[surface]\n\n[absheight]\n\n";
     sco.setf(std::ios::fixed);
     sco.precision(4);
     for (const auto& p : r.paths) {

@@ -190,6 +190,20 @@ Image load_image(const fs::path& p) {
     return im;
 }
 
+std::vector<int> bus_paths(const RoadClass& c, bool left_hand) {
+    const auto ln = lanes_of(c, left_hand);
+    std::vector<int> out(ln.size(), 0);
+    int i = 0;
+    for (std::size_t q = 0; q < ln.size(); ++q) {
+        if (ln[q].typ != 0) continue;
+        const bool ag = ln[q].dir == 1, first = i == 0, last = i == c.fwd + c.back - 1;
+        ++i;
+        const bool kerb = ag == left_hand ? last : first;
+        out[q] = c.bus_lane ? 2 : (ag ? kerb && c.bus_b : (left_hand ? first : last) && c.bus_f) ? 1 : 0;
+    }
+    return out;
+}
+
 std::vector<SliLane> lanes_of(const RoadClass& c, bool left_hand) {
     std::vector<SliLane> v;
     const double rh = c.road_half(), lw = c.lane_dm * 0.1;
@@ -204,6 +218,64 @@ std::vector<SliLane> lanes_of(const RoadClass& c, bool left_hand) {
     if (sr >= 2) v.push_back({1, rh + sr * 0.5, (std::min)(2.0, sr * 0.7), 2});
     return v;
 }
+
+// granite setts in rows across the street, every other row half a stone aside; mx / my: metres, and it repeats both ways
+void setts(Canvas& c, double mx, double my, unsigned seed) {
+    const int nx = (std::max)(2, static_cast<int>(std::lround(mx / 0.21))), ny = (std::max)(2, static_cast<int>(std::lround(my / 0.26)) * 2);
+    const int gx = (std::max)(1, static_cast<int>(mx / 1.5)), gy = (std::max)(1, static_cast<int>(my / 1.5));
+    const float ew = 0.012f * static_cast<float>(nx / mx), eh = 0.012f * static_cast<float>(ny / my); // (half a joint, in stones)
+    for (int y = 0; y < c.h; ++y) {
+        const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(c.h), fy = v * static_cast<float>(ny), b = fy - std::floor(fy);
+        const int row = static_cast<int>(fy);
+        const float shift = (row % 2 ? 0.5f : 0.f) + (hash01(row, 3, seed) - 0.5f) * 0.3f + 1.f, across = (std::min)(b, 1 - b) / eh;
+        for (int x = 0; x < c.w; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(c.w);
+            const float fx = u * static_cast<float>(nx) + shift;
+            const int col = static_cast<int>(fx) % nx;
+            const float a = fx - std::floor(fx);
+            const float in = (std::min)((std::min)(a, 1 - a) / ew, across); // 1 at the joint's edge
+            float n = (vnoise(u * static_cast<float>(gx), v * static_cast<float>(gy), gx, gy, seed + 1) - 0.5f) * 16.f; // worn and dirty places
+            n += (hash01(col, row, seed + 2) - 0.5f) * 34.f + (hash01(x, y, seed + 3) - 0.5f) * 14.f;
+            n += (std::clamp)((in - 1.f) * 0.5f, 0.f, 1.f) * 12.f - 6.f; // (their tops are round)
+            c.add(x, y, n);
+            if (in < 1.6f) c.mix(x, y, {62, 58, 52}, (std::min)(1.6f - in, 1.f) * 0.8f);
+        }
+    }
+}
+
+// slabs of light concrete: a joint across every `step` metres and, with `mid`, one along the middle and the left side
+void slabs(Canvas& c, double mx, double my, double step, bool mid, unsigned seed) {
+    asphalt(c, mx, my, seed);
+    const int n = (std::max)(1, static_cast<int>(std::lround(my / step)));
+    const int jy = (std::max)(2, static_cast<int>(0.03 * c.h / my)), jx = (std::max)(2, static_cast<int>(0.03 * c.w / mx));
+    for (int k = 0; k < n; ++k) {
+        const int y0 = c.h * k / n, y1 = c.h * (k + 1) / n;
+        for (int s = 0; s < 2; ++s) { // each slab a tone of its own
+            const float tone = (hash01(k, s, seed + 9) - 0.5f) * 12.f;
+            for (int y = y0; y < y1; ++y)
+                for (int x = c.w * s / 2; x < c.w * (s + 1) / 2; ++x) c.add(x, y, tone);
+        }
+        c.rect(0, y0, c.w, y0 + jy, {74, 72, 68}, 0.75f); // (sealed with tar)
+    }
+    if (mid) c.rect(0, 0, jx, c.h, {74, 72, 68}, 0.75f);
+    c.rect(c.w / 2 - jx / 2, 0, c.w / 2 - jx / 2 + jx, c.h, {74, 72, 68}, 0.75f);
+}
+
+// trodden earth with some gravel
+void earth(Canvas& c, double mx, double my, unsigned seed) {
+    const int gx = (std::max)(1, static_cast<int>(mx / 1.2)), gy = (std::max)(1, static_cast<int>(my / 1.2));
+    for (int y = 0; y < c.h; ++y)
+        for (int x = 0; x < c.w; ++x) {
+            const float u = static_cast<float>(x) / static_cast<float>(c.w), v = static_cast<float>(y) / static_cast<float>(c.h);
+            float n = (vnoise(u * static_cast<float>(gx), v * static_cast<float>(gy), gx, gy, seed) - 0.5f) * 26.f;
+            n += (vnoise(u * static_cast<float>(gx * 7), v * static_cast<float>(gy * 7), gx * 7, gy * 7, seed + 1) - 0.5f) * 16.f;
+            n += (hash01(x, y, seed + 2) - 0.5f) * 18.f;
+            c.add(x, y, n);
+            if (hash01(x / 2, y / 2, seed + 3) > 0.985f) c.mix(x, y, {176, 168, 152}, 0.5f);
+        }
+}
+
+constexpr Rgb kSett{122, 117, 111}, kConcrete{170, 167, 158}, kEarth{146, 124, 97};
 
 // cast concrete, 4 m of it: the joints of the moulds, the holes of their ties, rain stains
 bool write_concrete(const fs::path& texture_dir) {
@@ -229,6 +301,16 @@ bool write_road_base(const fs::path& dir, const Palette& pal) {
     Canvas a(512, 512, pal.asphalt);
     asphalt(a, 6, 6, 11);
     bool ok = a.save(dir / "texture" / "f4_asfalto.bmp");
+    // the other surfaces, 6 m of each as the asphalt (the crossings), and the paving of the ground between the houses
+    Canvas s1(512, 512, kSett), s2(512, 512, kConcrete), s3(512, 512, kEarth), s4(512, 512, {156, 151, 143});
+    setts(s1, 6, 6, 41);
+    slabs(s2, 6, 6, 3, true, 43);
+    earth(s3, 6, 6, 45);
+    slabs(s4, 6, 6, 1.5, true, 47);
+    ok = s1.save(dir / "texture" / "f4_adoquin.bmp") && ok;
+    ok = s2.save(dir / "texture" / "f4_calle_hormigon.bmp") && ok;
+    ok = s3.save(dir / "texture" / "f4_tierra.bmp") && ok;
+    ok = s4.save(dir / "texture" / "f4_piso.bmp") && ok;
     // paving stones of 40 cm over 3.2 m
     Canvas s(512, 512, pal.sidewalk);
     for (int y = 0; y < 512; ++y)
@@ -265,8 +347,14 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     const bool words = c.bus_lane || c.bus_f || c.bus_b; // ("SOLO BUS" every 24 m)
     const double rh = c.road_half(), w = rh * 2, vlen = words ? 24.0 : 12.0;
     const int W = w > 9 ? 1024 : 512, H = words ? 2048 : 1024;
-    Canvas t(W, H, c.bus_lane ? Rgb{146, 142, 134} : pal.asphalt); // (a Metrobus is cast in concrete, lighter than the street)
-    asphalt(t, w, vlen, static_cast<unsigned>(c.fwd * 7 + c.back * 31 + c.lane_dm));
+    const int surf = c.bus_lane ? 0 : c.surf;
+    // (a Metrobus is cast in concrete, lighter than the street)
+    Canvas t(W, H, c.bus_lane ? Rgb{146, 142, 134} : surf == 1 ? kSett : surf == 2 ? kConcrete : surf == 3 ? kEarth : pal.asphalt);
+    const auto seed = static_cast<unsigned>(c.fwd * 7 + c.back * 31 + c.lane_dm);
+    if (surf == 1) setts(t, w, vlen, seed);
+    else if (surf == 2) slabs(t, w, vlen, 4, false, seed);
+    else if (surf == 3) earth(t, w, vlen, seed);
+    else asphalt(t, w, vlen, seed);
     const double px = W / w, py = H / vlen;
     auto X = [&](double m) { return static_cast<int>(std::lround((m + rh) * px)); };
     const Rgb white{226, 226, 222}, yellow{226, 178, 48};
@@ -282,7 +370,7 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
         if (l.typ != 0) continue;
         for (int side = -1; side <= 1; side += 2)
             for (int x = X(l.x + side * 0.8 - 0.35); x < X(l.x + side * 0.8 + 0.35); ++x)
-                for (int y = 0; y < H; ++y) t.mix(x, y, {58, 58, 60}, 0.12f);
+                for (int y = 0; y < H; ++y) t.mix(x, y, {58, 58, 60}, surf == 1 || surf == 3 ? 0.07f : 0.12f);
     }
     for (int x = 0; x < X(-rh + 0.35); ++x)
         for (int y = 0; y < H; ++y) t.mix(x, y, {104, 98, 88}, 0.35f), t.mix(W - 1 - x, y, {104, 98, 88}, 0.35f);
@@ -314,10 +402,11 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     const bool quiet = c.rank == 0 && c.fwd + c.back <= 2 && !c.bus_lane;
     double x = -rh + c.park_l_dm * 0.1;
     if (c.bus_lane) stripe(-rh + 0.12, -rh + 0.27, 0, vlen, yellow), stripe(rh - 0.27, rh - 0.12, 0, vlen, yellow);
-    if (c.rank >= 2 && c.park_l_dm == 0) stripe(-rh + 0.25, -rh + 0.37, 0, vlen, white);
-    if (c.rank >= 2 && c.park_r_dm == 0) stripe(rh - 0.37, rh - 0.25, 0, vlen, white);
+    const bool lines = surf == 1 ? c.rank >= 2 || words : surf != 3; // (nobody paints a cobbled side street, or earth)
+    if (lines && c.rank >= 2 && c.park_l_dm == 0) stripe(-rh + 0.25, -rh + 0.37, 0, vlen, white);
+    if (lines && c.rank >= 2 && c.park_r_dm == 0) stripe(rh - 0.37, rh - 0.25, 0, vlen, white);
     const int first = left_hand ? c.fwd : c.back;
-    for (int i = 1; i < c.fwd + c.back; ++i) {
+    for (int i = 1; lines && i < c.fwd + c.back; ++i) {
         const double at = x + lw * i;
         if (i == first) {
             if (quiet && c.back && !pal.yellow_centre) for (double y = 0; y < vlen; y += 6) stripe(at - 0.05, at + 0.05, y, y + 3, white);
@@ -506,6 +595,97 @@ bool write_station_sco(const fs::path& dir, int dm) {
     box(0.5f, -0.72f * L - 0.05f, 2.7f, w, -0.72f * L, 3.05f, 1, 0.3f, 0.45f, 4.f);
     box(0.9f, -0.45f * L, top + 0.40f, 1.3f > w - 0.5f ? w - 0.5f : 1.3f, -0.05f * L, top + 0.46f, 1, 0.3f, 0.45f, 2.f); // a bench
     return write_house_sco(dir, "parada_metrobus_" + std::to_string(dm), std::move(m));
+}
+
+// ---- plazas ----
+
+void place_materials(o3d::WritableMesh& m) {
+    o3d::Material mt{};
+    for (float& d : mt.fixed.diffuse) d = 1.f;
+    mt.fixed.power = 5.f;
+    mt.texture = "f4_plaza.bmp";
+    m.materials.push_back(mt);
+}
+void add_block(o3d::WritableMesh& m, V2d c, V2d d, double hl, double hw, double z0, double z1, int band) {
+    const V2d l{-d.y, d.x};
+    const V2d q[4] = {c - d * hl - l * hw, c + d * hl - l * hw, c + d * hl + l * hw, c - d * hl + l * hw};
+    const V2d nn[4] = {{-l.x, -l.y}, d, l, {-d.x, -d.y}};
+    const float v0 = (static_cast<float>(band) + 0.08f) / 8.f, v1 = (static_cast<float>(band) + 0.92f) / 8.f;
+    const auto quad = [&](const V2d (&p)[4], const double (&z)[4], V2d n, float nz, double wide) {
+        const auto a = static_cast<std::uint32_t>(m.vertices.size());
+        for (int i = 0; i < 4; ++i) {
+            o3d::Vertex v{};
+            v.position[0] = static_cast<float>(p[i].x), v.position[1] = static_cast<float>(p[i].y), v.position[2] = static_cast<float>(z[i]);
+            v.normal[0] = static_cast<float>(n.x), v.normal[1] = static_cast<float>(n.y), v.normal[2] = nz;
+            v.uv[0] = (i == 1 || i == 2) ? static_cast<float>(wide / 2.0) : 0.f;
+            v.uv[1] = i >= 2 ? v0 : v1;
+            m.vertices.push_back(v);
+        }
+        m.triangles.push_back({a, a + 1, a + 2, 0});
+        m.triangles.push_back({a, a + 2, a + 3, 0});
+    };
+    for (int i = 0; i < 4; ++i) {
+        const V2d a = q[i], b = q[(i + 1) % 4];
+        quad({a, b, b, a}, {z0, z0, z1, z1}, nn[i], 0.f, len(b - a));
+    }
+    quad({q[0], q[1], q[2], q[3]}, {z1, z1, z1, z1}, {0, 0}, 1.f, 2 * hl);
+}
+bool write_place_scos(const fs::path& dir) {
+    std::error_code ec;
+    fs::create_directories(dir / "texture", ec);
+    static const Rgb band[8] = {{186, 182, 174}, {104, 104, 108}, {214, 192, 146}, {196, 52, 40}, {44, 96, 176}, {236, 190, 46}, {140, 100, 64}, {222, 218, 208}};
+    Canvas s(256, 256, {0, 0, 0});
+    for (int y = 0; y < 256; ++y)
+        for (int x = 0; x < 256; ++x) {
+            const int b = y / 32;
+            s.rect(x, y, x + 1, y + 1, band[b]);
+            s.add(x, y, (hash01(x, y, 57) - 0.5f) * (b < 3 || b == 7 ? 22.f : b == 6 ? 26.f : 6.f));
+        }
+    if (!s.save(dir / "texture" / "f4_plaza.bmp")) return false;
+    const V2d ex{1, 0}, ey{0, 1};
+    bool ok = true;
+    { // sand between boards, two swings, a slide
+        o3d::WritableMesh m;
+        place_materials(m);
+        add_block(m, {0, 0}, ey, 4.9, 3.4, -0.6, 0.06, 2);
+        for (const int i : {-1, 1}) {
+            add_block(m, {i * 3.45, 0}, ey, 5.0, 0.06, -0.6, 0.24, 6);
+            add_block(m, {0, i * 4.95}, ex, 3.5, 0.06, -0.6, 0.24, 6);
+        }
+        for (const double y : {-3.9, -1.0})
+            for (const double x : {-0.7, 0.7}) add_block(m, {x, y}, ex, 0.05, 0.05, 0, 2.3, 4);
+        for (const double y : {-3.9, -1.0}) add_block(m, {0, y}, ex, 0.75, 0.05, 2.2, 2.3, 4);
+        add_block(m, {0, -2.45}, ey, 1.5, 0.05, 2.3, 2.4, 5);
+        for (const double y : {-3.2, -1.7}) {
+            add_block(m, {0, y}, ey, 0.25, 0.12, 0.5, 0.55, 3);
+            for (const double o : {-0.22, 0.22}) add_block(m, {0, y + o}, ex, 0.015, 0.015, 0.55, 2.3, 1);
+        }
+        for (const double x : {-0.35, 0.35})
+            for (const double y : {3.2, 4.0}) add_block(m, {x, y}, ex, 0.05, 0.05, 0, y > 3.5 ? 2.2 : 1.6, 3);
+        add_block(m, {0, 3.6}, ey, 0.45, 0.4, 1.35, 1.42, 6);
+        for (int i = 0; i < 8; ++i) add_block(m, {0, 3.1 - i * 0.3}, ey, 0.17, 0.3, 1.2 - i * 0.15, 1.3 - i * 0.15, 5);
+        for (int i = 0; i < 4; ++i) add_block(m, {0, 4.15 + (3 - i) * 0.12}, ex, 0.3, 0.05, 0.28 + i * 0.3, 0.33 + i * 0.3, 1);
+        ok = write_house_sco(dir, "juegos", std::move(m)) && ok;
+    }
+    {
+        o3d::WritableMesh m;
+        place_materials(m);
+        add_block(m, {0, 0}, ey, 1.6, 1.6, -0.6, 0.2, 0);
+        add_block(m, {0, 0}, ey, 1.2, 1.2, 0.2, 0.4, 0);
+        add_block(m, {0, 0}, ey, 0.75, 0.75, 0.4, 2.2, 7);
+        add_block(m, {0, 0}, ey, 0.85, 0.85, 2.2, 2.35, 0);
+        for (int i = 0; i < 3; ++i) add_block(m, {0, 0}, ey, 0.42 - i * 0.08, 0.42 - i * 0.08, 2.35 + i * 1.3, 3.65 + i * 1.3, 1);
+        ok = write_house_sco(dir, "monumento", std::move(m)) && ok;
+    }
+    { // light blue is not among the bands: blue, white, blue
+        o3d::WritableMesh m;
+        place_materials(m);
+        add_block(m, {0, 0}, ey, 0.5, 0.5, -0.5, 0.35, 0);
+        add_block(m, {0, 0}, ey, 0.045, 0.045, 0.35, 7.5, 7);
+        for (int i = 0; i < 3; ++i) add_block(m, {0.75, 0}, ex, 0.7, 0.01, 6.3 + i * 0.35, 6.65 + i * 0.35, i == 1 ? 7 : 4);
+        ok = write_house_sco(dir, "mastil", std::move(m)) && ok;
+    }
+    return ok;
 }
 
 // ---- houses ----

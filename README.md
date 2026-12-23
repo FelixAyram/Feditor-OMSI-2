@@ -25,11 +25,26 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.24](#new-in-124) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.25](#new-in-125) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.25
+
+- **Generated maps run much lighter in openOMSI:** the whole of Buenos Aires line 84 went from 15 to about 73 fps in our test. Crossings and sidewalks use far fewer path pieces.
+- **Only the streets of the route:** the map has the streets the bus runs along and the start of those that cross them, not the parallel ones. Turn it off to get them all.
+- **Every line that passes:** including those that only cross a street of the route.
+- **Several drivable lines in one map:** pick more than one in the Map from a bus line window.
+- **Wheels on the ground:** crossings no longer let the bus fall through in openOMSI, and objects sit at terrain height.
+- **Routes without gaps:** trips change one lane at a time.
+- **Busways and bus lanes** are closed to cars.
+- **Closer to the real city:** more lanes where there are more, parked cars, squares, cemeteries, cobbles where OpenStreetMap marks them, trees placed from the aerial photo, and street fronts filled with OMSI 2 buildings.
+- **Traffic lights** on the far side, as in the street, and no poles on the asphalt.
+- **Painted ground:** the editor follows how many times each texture repeats.
+
+Maps made with earlier versions have to be generated again to get these improvements. They were tested in openOMSI, not inside OMSI 2. Very wide avenues may leave a crossing to touch up.
 
 ## New in 1.24
 

@@ -58,6 +58,7 @@ struct RoadClass {
     int rank = 0;              // 0 residential / service, 1 collector, 2 main road, 3 motorway
     bool bus_lane = false;     // buses only: a Metrobus' / BRT's own carriageway
     bool bus_f = false, bus_b = false; // a bus lane painted at the kerb, along / against
+    int surf = 0;              // what it is paved with: 0 asphalt, 1 setts, 2 concrete, 3 nothing (earth, gravel)
     bool operator<(const RoadClass& o) const;
     [[nodiscard]] double road_half() const { return 0.05 * ((fwd + back) * lane_dm + park_l_dm + park_r_dm); }
     [[nodiscard]] int side_dm() const { return side_l_dm > side_r_dm ? side_l_dm : side_r_dm; }
@@ -146,6 +147,7 @@ struct Network {
 };
 
 // The streets within `corridor` of the routes (their node sequences are always kept), as edges between crossings.
+// corridor < 0: the routes' own streets only, with the first metres of those that meet them.
 Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::vector<std::int64_t>>& routes, double corridor,
                       bool left_hand, const std::function<double(const Edge&)>& measure,
                       const std::set<std::pair<std::int64_t, std::int64_t>>& apart = {}, // (short streets, by their end nodes, that keep their two crossings)

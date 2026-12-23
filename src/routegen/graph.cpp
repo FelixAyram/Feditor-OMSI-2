@@ -1,6 +1,8 @@
 #include "routegen/graph.hpp"
 #include "routegen/smooth.hpp"
 
+#include "omsi/logger.hpp"
+
 #include <algorithm>
 #include <cstdlib>
 #include <numeric>
@@ -68,6 +70,17 @@ std::string kind_of(const Tags& t) {
     return h;
 }
 
+// OSM's surface as RoadClass::surf
+int surface_of(const Tags& t) {
+    const std::string& s = tag(t, "surface");
+    const auto starts = [&](const char* k) { return s.rfind(k, 0) == 0; }; // ("cobblestone:flattened", "concrete:plates")
+    if (starts("sett") || starts("cobblestone") || starts("unhewn_cobblestone") || starts("paving_stones") || s == "bricks" || s == "brick") return 1;
+    if (starts("concrete")) return 2;
+    for (const char* k : {"unpaved", "gravel", "fine_gravel", "pebblestone", "dirt", "ground", "earth", "compacted", "sand", "mud", "grass"})
+        if (s == k) return 3;
+    return 0;
+}
+
 RoadClass classify(const Edge& e, bool left_hand) {
     RoadClass c;
     c.rank = rank_of(e.highway);
@@ -78,12 +91,13 @@ RoadClass classify(const Edge& e, bool left_hand) {
     if (width == 0 && e.measured > 0) width = e.measured;
     const double lw = c.rank >= 3 || e.highway == "busway" ? 3.5 : c.rank == 2 ? 3.2 : 3.0;
     if (lanes <= 0 || lanes > 10) {
-        if (e.oneway) lanes = c.rank == 3 ? (link ? 1 : 3) : c.rank == 2 ? (link ? 1 : 3) : c.rank == 1 ? 2 : 1;
+        // (a one-way street is nearly always two lanes wide where somebody counted them: 74 of 85 in Buenos Aires)
+        if (e.oneway) lanes = c.rank == 3 ? (link ? 1 : 3) : c.rank == 2 ? (link ? 1 : 3) : link ? 1 : 2;
         else lanes = c.rank == 2 && !link ? 4 : 2; // (an avenue)
         if (e.highway == "service" || e.highway == "living_street") lanes = e.oneway ? 1 : 2;
         // the aerial says how wide the asphalt is: what is over the parking strips are lanes
         if (width > 0 && c.rank < 3 && !link) {
-            const double usable = width - (c.rank <= 1 ? 2.0 : 0.0);
+            const double usable = width - (c.rank <= 1 && width >= 8 ? 2.0 : 0.0);
             const int seen = (std::clamp)(static_cast<int>(usable / lw + 0.15), 1, e.oneway ? 5 : 8);
             lanes = e.oneway ? seen : (std::max)(2, seen / 2 * 2);
         }
@@ -127,9 +141,21 @@ RoadClass classify(const Edge& e, bool left_hand) {
     }
     const bool can_park = c.rank < 3 && !link && e.highway != "service" && !e.roundabout;
     if (can_park) {
-        const double spare = width > 0 ? width - lane_sum : (c.rank <= 1 ? 4.0 : 0.0);
+        const double spare = width > 0 ? width - lane_sum : (c.rank <= 1 ? (e.oneway && c.fwd > 1 ? 2.0 : 4.0) : 0.0);
         if (spare >= 3.6) c.park_l_dm = c.park_r_dm = 20;
         else if (spare >= 1.6) (left_hand ? c.park_r_dm : c.park_l_dm) = 20;
+        // what somebody wrote down about parking there goes first
+        const auto told = [&](const char* side, int& dm) {
+            for (const std::string& k : {std::string("parking:") + side, std::string("parking:both"), std::string("parking:lane:") + side, std::string("parking:lane:both")}) {
+                const std::string& v = tag(e.tags, k.c_str());
+                if (v.empty()) continue;
+                if (v == "no" || v == "none" || v == "no_parking" || v == "no_stopping" || v == "separate") dm = 0;
+                else if (v == "lane" || v == "street_side" || v == "yes" || v == "parallel") dm = 20;
+                return;
+            }
+        };
+        told("left", c.park_l_dm);
+        told("right", c.park_r_dm);
     }
     if (c.rank == 3 && !link && e.oneway) { // a hard shoulder on the slow side, a narrow one on the other
         c.park_l_dm = left_hand ? 25 : 8;
@@ -146,6 +172,7 @@ RoadClass classify(const Edge& e, bool left_hand) {
     if (c.bus_lane) c.side_l_dm = c.side_r_dm = 3; // (the kerb that keeps the cars out)
     if (c.bus_f) (left_hand ? c.park_l_dm : c.park_r_dm) = 0;
     if (c.bus_b) (left_hand ? c.park_r_dm : c.park_l_dm) = 0;
+    if (!c.bus_lane) c.surf = surface_of(e.tags);
     return c;
 }
 
@@ -188,13 +215,14 @@ V2d Frame::tile_origin(std::int32_t gx, std::int32_t gy) const {
 double Frame::scale(std::int32_t gy) const { return kTileEq * std::cos(lat_of_row(32767.0 - gy + 0.5)) / s0_; }
 
 bool RoadClass::operator<(const RoadClass& o) const {
-    return std::tie(fwd, back, lane_dm, park_l_dm, park_r_dm, side_l_dm, side_r_dm, rank, bus_lane, bus_f, bus_b) <
-           std::tie(o.fwd, o.back, o.lane_dm, o.park_l_dm, o.park_r_dm, o.side_l_dm, o.side_r_dm, o.rank, o.bus_lane, o.bus_f, o.bus_b);
+    return std::tie(fwd, back, lane_dm, park_l_dm, park_r_dm, side_l_dm, side_r_dm, rank, bus_lane, bus_f, bus_b, surf) <
+           std::tie(o.fwd, o.back, o.lane_dm, o.park_l_dm, o.park_r_dm, o.side_l_dm, o.side_r_dm, o.rank, o.bus_lane, o.bus_f, o.bus_b, o.surf);
 }
 std::string RoadClass::stem() const {
     return (bus_lane ? "metrobus_" : "calle_") + std::to_string(fwd) + "_" + std::to_string(back) + "_w" + std::to_string(lane_dm) + "_e" +
            std::to_string(park_l_dm) + "_" + std::to_string(park_r_dm) + "_v" + std::to_string(side_l_dm) +
-           (side_l_dm != side_r_dm ? "-" + std::to_string(side_r_dm) : "") + "_t" + std::to_string(rank) + (bus_f || bus_b ? std::string("_bus") + (bus_f ? "i" : "") + (bus_b ? "v" : "") : "");
+           (side_l_dm != side_r_dm ? "-" + std::to_string(side_r_dm) : "") + "_t" + std::to_string(rank) + (bus_f || bus_b ? std::string("_bus") + (bus_f ? "i" : "") + (bus_b ? "v" : "") : "") +
+           (surf == 1 ? "_adoquin" : surf == 2 ? "_hormigon" : surf == 3 ? "_tierra" : "");
 }
 std::string RoadClass::road_stem() const {
     RoadClass c = *this;
@@ -557,7 +585,11 @@ Network build_network(const OsmData& d,
                       const std::set<std::pair<std::int64_t, std::int64_t>>& apart, const std::function<bool(V2d)>& also) {
     Network net;
     net.left_hand = left_hand;
+    const bool only = corridor < 0; // the route's own streets: no parallel ones, short ends of those that cross
+    if (only) corridor = 60;
     std::set<std::pair<std::int64_t, std::int64_t>> on_route;
+    std::set<std::int64_t> route_nodes_all;
+    for (const auto& r : routes) route_nodes_all.insert(r.begin(), r.end());
     std::map<std::pair<int, int>, std::vector<std::pair<V2d, V2d>>> grid;
     const double cs = (std::max)(60.0, corridor);
     auto cell = [&](V2d p) { return std::pair<int, int>(static_cast<int>(std::floor(p.x / cs)), static_cast<int>(std::floor(p.y / cs))); };
@@ -592,6 +624,17 @@ Network build_network(const OsmData& d,
             }
         return false;
     };
+    // the other half of the route's own avenue, or the bus road in its middle: beside it and running along it
+    auto beside_route = [&](V2d a, V2d b, double within) {
+        const V2d m = (a + b) * 0.5, u = norm(b - a);
+        const auto c = cell(m);
+        for (int x = -1; x <= 1; ++x)
+            for (int y = -1; y <= 1; ++y)
+                if (const auto it = grid.find({c.first + x, c.second + y}); it != grid.end())
+                    for (const auto& s : it->second)
+                        if (std::fabs(dot(u, norm(s.second - s.first))) > 0.92 && seg_dist(m, s.first, s.second) <= within) return true;
+        return false;
+    };
     // the segments kept, per way as runs of nodes
     struct Run {
         const OWay* w;
@@ -614,6 +657,14 @@ Network build_network(const OsmData& d,
             if (!any) continue;
         }
         const double reach = rank_of(kind_of(w->tags)) >= 2 || kind_of(w->tags) == "busway" ? (std::max)(corridor * 1.5, corridor + 80.0) : corridor;
+        const std::string& junction = tag(w->tags, "junction");
+        const bool ring = (junction == "roundabout" || junction == "circular") &&
+                          std::any_of(w->nodes.begin(), w->nodes.end(), [&](std::int64_t n) { return route_nodes_all.count(n) > 0; });
+        const double own = rank_of(kind_of(w->tags)) >= 2 || kind_of(w->tags) == "busway" ? 45.0 : 22.0;
+        const auto wanted = [&](V2d a, V2d b) {
+            if (only) return ring || beside_route(a, b, own);
+            return near_route((a + b) * 0.5, reach) && (near_route(a, reach) || near_route(b, reach));
+        };
         Run cur{w, {}, {}, false};
         auto flush = [&]() {
             if (cur.n.size() >= 2) runs.push_back(cur);
@@ -625,8 +676,8 @@ Network build_network(const OsmData& d,
             V2d a, b;
             const bool ok = pos(w->nodes[i], a) && pos(w->nodes[i + 1], b);
             const bool rt = on_route.count({(std::min)(w->nodes[i], w->nodes[i + 1]), (std::max)(w->nodes[i], w->nodes[i + 1])}) > 0;
-            const bool keep = ok && (rt || (!minor && ((also && (also(a) || also(b) || also((a + b) * 0.5))) ||
-                                              (near_route((a + b) * 0.5, reach) && (near_route(a, reach) || near_route(b, reach))))));
+            const bool keep = ok && (rt || (!minor && ((!only && also && (also(a) || also(b) || also((a + b) * 0.5))) ||
+                                              wanted(a, b))));
             if (!keep || (!cur.n.empty() && rt != cur.route)) flush();
             if (!keep) continue;
             if (cur.n.empty()) cur.n.push_back(w->nodes[i]), cur.p.push_back(a), cur.route = rt;
@@ -668,7 +719,7 @@ Network build_network(const OsmData& d,
                         to_other = n_at.count(id) > 0;
                     }
                     if (r.n.size() < 2) continue;
-                    constexpr double kStub = 45;
+                    const double kStub = only ? 70 : 45;
                     if (!(to_other && l < 110)) {
                         double s = 0;
                         for (std::size_t k = 1; k < r.p.size(); ++k) {
@@ -766,6 +817,11 @@ Network build_network(const OsmData& d,
             p.insert(p.end(), nb.pts.begin() + 1, nb.pts.end());
             if (ne.roundabout || !turning_loop(p)) continue;
         }
+        if (surface_of(ne.tags) != surface_of(nb.tags) && line_len(nb.pts) > line_len(ne.pts)) { // (paved as its longer part is)
+            const std::string s = tag(nb.tags, "surface");
+            std::erase_if(ne.tags, [](const auto& q) { return q.first == "surface"; });
+            if (!s.empty()) ne.tags.emplace_back("surface", s);
+        }
         if (ne.name.empty()) ne.name = nb.name;
         ne.way_b = nb.way_b;
         ne.osm.insert(ne.osm.end(), nb.osm.begin() + 1, nb.osm.end());
@@ -811,13 +867,40 @@ Network build_network(const OsmData& d,
             }
             return any;
         };
+        // a street that goes on, comes back over itself and goes on again (two ways drawn past each other): without the fold
+        const auto unfold = [](std::vector<V2d> p) {
+            const auto cosine = [&](std::size_t x, std::size_t m, std::size_t y) { return dot(norm(p[m] - p[x]), norm(p[y] - p[m])); };
+            for (bool again = true; again;) {
+                again = false;
+                for (std::size_t x = 1; x + 2 < p.size() && !again; ++x) {
+                    if (cosine(x - 1, x, x + 1) > -0.5) continue;
+                    // it turns back at x; where does it turn forward again?
+                    for (std::size_t y = x + 1; y + 1 < p.size() && y < x + 8; ++y) {
+                        if (cosine(y - 1, y, y + 1) > -0.5) continue;
+                        const V2d on = norm(p[x] - p[x - 1]);
+                        if (dot(on, norm(p[y + 1] - p[y])) < 0.8 || len(p[x] - p[y]) > 80) break;
+                        // what lies ahead of the last place before the fold stays
+                        const V2d from = p[x - 1];
+                        std::size_t to = y;
+                        while (to + 1 < p.size() - 1 && dot(on, p[to] - from) < 2) ++to;
+                        const double at = dot(on, p[to] - from);
+                        if (at < 2) break;
+                        log::info("routegen: a street folded over " + std::to_string(static_cast<int>(len(p[x] - p[y]))) + " m straightened out");
+                        p.erase(p.begin() + static_cast<std::ptrdiff_t>(x), p.begin() + static_cast<std::ptrdiff_t>(to));
+                        again = true;
+                        break;
+                    }
+                }
+            }
+            return p;
+        };
         std::vector<std::vector<V2d>> now(net.edges.size());
         for (int i = 0; i < static_cast<int>(net.edges.size()); ++i) {
             const auto& e = net.edges[static_cast<std::size_t>(i)];
             if (e.roundabout) continue;
             V2d a, b;
             const bool ha = on(i, false, a), hb = on(i, true, b);
-            now[static_cast<std::size_t>(i)] = smooth_line(e.pts, ha ? &a : nullptr, hb ? &b : nullptr);
+            now[static_cast<std::size_t>(i)] = smooth_line(unfold(e.pts), ha ? &a : nullptr, hb ? &b : nullptr);
         }
         for (std::size_t i = 0; i < now.size(); ++i)
             if (now[i].size() >= 2) net.edges[i].pts = std::move(now[i]);

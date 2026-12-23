@@ -385,11 +385,17 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             const std::string x = bb;
             body += "way[highway]" + x + ";way[building]" + x + ";way[natural~\"^(wood|water|tree_row|scrub)$\"]" + x +
                     ";way[landuse~\"^(grass|forest|recreation_ground|village_green|residential|farmland|meadow|cemetery)$\"]" + x +
-                    ";way[leisure~\"^(park|garden|pitch)$\"]" + x + ";node[natural=tree]" + x +
+                    ";way[leisure~\"^(park|garden|pitch|playground|schoolyard)$\"]" + x + ";node[natural=tree]" + x +
+                    ";way[amenity~\"^(parking|school|grave_yard)$\"]" + x + ";way[place=square]" + x +
+                    ";node[amenity~\"^(bench|waste_basket|fountain)$\"]" + x + ";node[historic~\"^(monument|memorial)$\"]" + x +
+                    // (not the water: a river's is the whole river)
+                    ";rel[type=multipolygon][leisure~\"^(park|garden|pitch|playground)$\"]" + x +
+                    ";rel[type=multipolygon][landuse~\"^(cemetery|recreation_ground|village_green)$\"]" + x +
+                    ";rel[type=multipolygon][place=square]" + x + ";rel[type=multipolygon][amenity~\"^(parking|school|grave_yard)$\"]" + x +
                     ";way[railway~\"^(rail|light_rail)$\"]" + x + ";node[crossing=traffic_signals]" + x +
                     ";node[highway~\"^(traffic_signals|bus_stop|street_lamp|stop|give_way)$\"]" + x + ";";
         }
-        const std::size_t hash = std::hash<std::string>{}(key + "v5");
+        const std::size_t hash = std::hash<std::string>{}(key + "v6");
         char fn[64];
         std::snprintf(fn, sizeof(fn), "osm_%016zx.json", hash);
         const fs::path file = cache.empty() ? fs::path{} : cache / fn;
@@ -817,6 +823,67 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
         if (out.size() >= 400) break;
     }
     if (out.empty()) err = tr_lit("Ese GTFS no tiene esa línea");
+    return out;
+}
+
+std::vector<GtfsNear> gtfs_near(const fs::path& zip, const std::function<bool(double, double)>& here, double least) {
+    std::vector<GtfsNear> out;
+    Zip z(zip);
+    if (!z.ok) return out;
+    std::map<std::string, std::pair<std::string, std::string>> lines; // route -> its number and name
+    z.table("routes.txt", {"route_id", "route_short_name", "route_long_name", "route_type"}, [&](const auto& r) {
+        const int t = r[3].empty() ? 3 : std::atoi(r[3].c_str());
+        if (t == 3 || t == 11 || (t >= 700 && t < 800)) lines[r[0]] = {r[1].empty() ? r[2] : r[1], r[2]};
+        return true;
+    });
+    std::map<std::tuple<std::string, std::string, std::string>, std::pair<int, std::string>> used; // route, direction, shape
+    z.table("trips.txt", {"route_id", "trip_headsign", "direction_id", "shape_id"}, [&](const auto& r) {
+        if (r[3].empty() || !lines.count(r[0])) return true;
+        auto& u = used[{r[0], r[2], r[3]}];
+        if (u.first++ == 0) u.second = r[1];
+        return true;
+    });
+    std::map<std::pair<std::string, std::string>, std::pair<int, std::string>> best; // route, direction -> its usual shape
+    for (const auto& [k, u] : used) {
+        auto& b = best[{std::get<0>(k), std::get<1>(k)}];
+        if (u.first > b.first) b = {u.first, std::get<2>(k)};
+    }
+    std::map<std::string, std::vector<std::tuple<int, double, double>>> pts;
+    for (const auto& [k, b] : best) pts[b.second];
+    z.table("shapes.txt", {"shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"}, [&](const auto& r) {
+        if (const auto i = pts.find(r[0]); i != pts.end())
+            i->second.emplace_back(std::atoi(r[3].c_str()), std::strtod(r[1].c_str(), nullptr), std::strtod(r[2].c_str(), nullptr));
+        return true;
+    });
+    for (const auto& [k, b] : best) {
+        auto& p = pts[b.second];
+        std::sort(p.begin(), p.end());
+        std::vector<std::pair<double, double>> run;
+        double l = 0;
+        const auto end = [&] {
+            if (l >= least) {
+                GtfsNear n;
+                n.metres = l;
+                n.shape = run;
+                n.ref = lines[k.first].first;
+                n.to = used[{k.first, k.second, b.second}].second;
+                n.name = n.ref + (n.to.empty() ? "" : " -> " + n.to);
+                out.push_back(std::move(n));
+            }
+            run.clear();
+            l = 0;
+        };
+        for (const auto& [q, la, lo] : p) {
+            if (!here(la, lo)) {
+                end();
+                continue;
+            }
+            if (!run.empty()) l += std::hypot((la - run.back().first) * 111195.0, (lo - run.back().second) * 111195.0 * std::cos(la * 0.0174533));
+            run.emplace_back(la, lo);
+        }
+        end();
+    }
+    std::sort(out.begin(), out.end(), [](const GtfsNear& a, const GtfsNear& b) { return a.metres > b.metres; });
     return out;
 }
 

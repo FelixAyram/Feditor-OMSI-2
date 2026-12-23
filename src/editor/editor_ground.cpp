@@ -72,6 +72,7 @@ int clamp_idx(int v, int dim) {
 } // namespace
 
 std::filesystem::path ground_paint_bmp_path(const std::filesystem::path& map_path); // defined below
+constexpr char kGroundPaintMark = 2; // in a baked picture's reserved byte: how it was made
 
 std::optional<std::vector<float>> load_terrain_heights(const std::filesystem::path& map_path) {
     const auto path = std::filesystem::path(map_path.string() + ".terrain");
@@ -242,6 +243,11 @@ std::optional<LocalTerrainTile> build_local_terrain_tile(const std::filesystem::
     if (want_aerial) {
     } else if (has_masks) {
         bool stale = !omsi::vfs::exists(paint_bmp);
+        if (!stale) { // (one made before the layers' own repeats were read)
+            std::ifstream f(paint_bmp, std::ios::binary);
+            f.seekg(6);
+            if (f && f.get() != kGroundPaintMark) stale = true;
+        }
         if (!stale) {
             std::error_code ec;
             const auto paint_t = std::filesystem::last_write_time(paint_bmp, ec);
@@ -698,8 +704,30 @@ std::filesystem::path bake_ground_layer_paint_bmp(const std::filesystem::path& m
     for (std::size_t i = 0; i < ground_textures.size(); ++i) {
         const auto path =
             resolve_ground_texture(omsi_root, map_path.parent_path(), ground_textures[i].diffuse);
-        imgs[i].scale = ground_textures[i].scale > 0.01f ? ground_textures[i].scale : 60.f;
+        // (its first number: how many times it lies along the tile; the second is the detail texture's)
+        imgs[i].scale = ground_textures[i].main_rep > 1 ? size / static_cast<float>(ground_textures[i].main_rep)
+                        : ground_textures[i].scale > 0.01f ? ground_textures[i].scale
+                                                           : 60.f;
         imgs[i].ok = load_file_bgr(path, imgs[i].bgr, imgs[i].w, imgs[i].h);
+        // no finer than the picture made here, or it comes out as noise
+        auto& im = imgs[i];
+        while (im.ok && im.w >= 4 && im.h >= 4 && im.w % 2 == 0 && im.h % 2 == 0 &&
+               im.scale / static_cast<float>(im.w) < 0.6f * size / static_cast<float>(out_px)) {
+            const int nw = im.w / 2, nh = im.h / 2;
+            std::vector<std::uint8_t> half(static_cast<std::size_t>(nw) * static_cast<std::size_t>(nh) * 3);
+            for (int y = 0; y < nh; ++y)
+                for (int x = 0; x < nw; ++x)
+                    for (int c = 0; c < 3; ++c) {
+                        const auto at = [&](int xx, int yy) {
+                            return static_cast<int>(im.bgr[(static_cast<std::size_t>(yy) * static_cast<std::size_t>(im.w) + static_cast<std::size_t>(xx)) * 3 + static_cast<std::size_t>(c)]);
+                        };
+                        half[(static_cast<std::size_t>(y) * static_cast<std::size_t>(nw) + static_cast<std::size_t>(x)) * 3 + static_cast<std::size_t>(c)] =
+                            static_cast<std::uint8_t>((at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1) + 2) / 4);
+                    }
+            im.bgr.swap(half);
+            im.w = nw;
+            im.h = nh;
+        }
     }
     if (!imgs[0].ok) {
         imgs[0].w = imgs[0].h = 4;
@@ -786,6 +814,7 @@ std::filesystem::path bake_ground_layer_paint_bmp(const std::filesystem::path& m
 
     const auto out_path = ground_paint_bmp_path(map_path);
     if (!write_bmp24(out_path, out_px, out_px, out)) return {};
+    if (std::fstream f(out_path, std::ios::binary | std::ios::in | std::ios::out); f) f.seekp(6), f.put(kGroundPaintMark);
     log::info("baked ground paint " + out_path.filename().string() + " from OMSI masks");
     return out_path;
 }

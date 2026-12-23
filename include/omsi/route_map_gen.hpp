@@ -36,22 +36,25 @@ struct Options {
     std::vector<LineVariant> lines;      // usually the way there and the way back
     std::filesystem::path gtfs_zip;      // the variants' GTFS file ("" = OpenStreetMap)
     float corridor_m = 180.f;            // streets and buildings this far from the route
+    bool only_route = true;              // only the streets the bus runs along, and the first metres of the ones that meet them
     int max_tiles = 0;                   // 0 = all
     bool buildings = true;
     bool fill_houses = true;             // streets with no buildings mapped: houses along them where it is built up
     bool trees = true;
     bool lamps = true;
+    bool parked = true;                  // Generic/car_park.sco spaces along the kerbs with a parking strip
     bool signals = true;
     bool aerials = true;                 // keep the aerial of each tile for the editor
-    bool nearby_lines = false;           // the other lines on these streets, as AI traffic
-    int max_nearby = 12;
+    bool nearby_lines = true;            // the other lines on these streets, as AI traffic
+    int max_nearby = 1000; // (stretches: a line that only crosses has one at every corner)
     int aerial_px = 2048;
     map::SatelliteProvider satellite = map::SatelliteProvider::EsriWorldImagery;
     bool aerial_crossings = true;        // the crossings' corners as the photo shows them
     map::ElevationProvider elevation = map::ElevationProvider::Terrarium;
     int headway_min = 15;                // a bus every n minutes
     int first_hour = 5, last_hour = 23;
-    std::string bus = "Vehicles\\MAN_NL_NG\\MAN_GN92_main.bus"; // Grundorf's
+    // (a solo one: openOMSI looks up the road under every section of an articulated bus, for each of them all the time)
+    std::string bus = "Vehicles\\MAN_NL_NG\\MAN_EN92_main.bus";
     std::filesystem::path cache_dir;     // downloads ("" = <OMSI>\.feditor\osm)
 };
 

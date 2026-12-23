@@ -42,6 +42,8 @@ struct SliLane {
 };
 // The [path]s of a class, in the .sli's order.
 [[nodiscard]] std::vector<SliLane> lanes_of(const RoadClass& c, bool left_hand);
+// Per path of lanes_of(): 2 a Metrobus' own lane, 1 the bus lane at the kerb of a street, 0 any other.
+[[nodiscard]] std::vector<int> bus_paths(const RoadClass& c, bool left_hand);
 // What Piece::kind adds to the .sli's name.
 [[nodiscard]] std::string kind_suffix(int kind);
 // <dir>\<stem><suffix>.sli of every kind, and their texture (texture\<stem>.bmp). False when one could not be written.
@@ -52,6 +54,12 @@ bool write_pillar_sco(const std::filesystem::path& dir);
 // <dir>\parada_metrobus_<dm>.sco: a Metrobus / BRT station, dm wide: its platform along y, the kerb the buses halt at on the left
 bool write_station_sco(const std::filesystem::path& dir, int dm);
 constexpr double kStationLen = 24, kStationTop = 0.30;
+// Plain blocks of stone, wood and paint (texture f4_plaza.bmp): c the middle, d along its length, hl and hw half its length
+// and width. band: 0 light stone, 1 dark stone, 2 sand, 3 red, 4 blue, 5 yellow, 6 wood, 7 white wall
+void place_materials(o3d::WritableMesh& m);
+void add_block(o3d::WritableMesh& m, V2d c, V2d d, double hl, double hw, double z0, double z1, int band);
+// <dir>\juegos.sco (a playground, 10 x 7 m, along y), monumento.sco, mastil.sco (a flagpole), and that texture
+bool write_place_scos(const std::filesystem::path& dir);
 // The textures every street shares: f4_asfalto.bmp, f4_vereda.bmp, f4_cordon.bmp, f4_hormigon.bmp
 bool write_road_base(const std::filesystem::path& dir, const Palette& pal);
 
