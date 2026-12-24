@@ -4259,3 +4259,7 @@
 {"Next lesson", "Lecția următoare"},
 {"Dense: trees near by have a round trunk and leaves all through the crown. Very dense: those further off too.", "Dese: copacii apropiați au trunchi rotund și frunze în toată coroana. Foarte dese: și cei mai îndepărtați."},
 {"Trees near by are no longer flat: they have a round trunk and leaves all through the crown.", "Copacii apropiați nu mai sunt plați: trunchi rotund și frunze în toată coroana."},
+{"Tab: turn it round", "Tab: întoarce"},
+{"Tab: another position (%d of %d)", "Tab: altă poziție (%d din %d)"},
+{"Snapping without turning over", "Fixare fără întoarcere"},
+{"When you move a road or an object with Ctrl, it snaps the way it was already facing. Tab picks another position.", "Când muți un drum sau un obiect cu Ctrl, se fixează în sensul pe care îl avea deja. Tab alege altă poziție."},

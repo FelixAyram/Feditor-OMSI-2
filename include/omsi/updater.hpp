@@ -31,7 +31,7 @@ bool run_startup_update();
 // Once after an update (never on a first install, never twice): the window of ui/news_window.hpp says what is new in
 // kNewsVersion, the version its cards belong to (a build older than that says nothing).
 // The version seen last is kept beside the .exe (feditor_version.txt).
-inline constexpr const char* kNewsVersion = "1.32";
+inline constexpr const char* kNewsVersion = "1.33";
 [[nodiscard]] bool news_pending();
 void news_seen();                   // it is on the screen: not again for this version
 void dismiss();                     // "not now": no more prompts this run

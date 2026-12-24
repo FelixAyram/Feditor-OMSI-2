@@ -4259,3 +4259,7 @@
 {"Next lesson", "Nächst Lektioun"},
 {"Dense: trees near by have a round trunk and leaves all through the crown. Very dense: those further off too.", "Dicht: Beem an der Géigend hunn e ronne Stamm a Blieder an der ganzer Kroun. Ganz dicht: och déi méi wäit ewech."},
 {"Trees near by are no longer flat: they have a round trunk and leaves all through the crown.", "Beem an der Géigend sinn net méi flaach: ronne Stamm a Blieder an der ganzer Kroun."},
+{"Tab: turn it round", "Tab: ëmdréien"},
+{"Tab: another position (%d of %d)", "Tab: aner Positioun (%d vun %d)"},
+{"Snapping without turning over", "Aschnappen ouni Ëmdréien"},
+{"When you move a road or an object with Ctrl, it snaps the way it was already facing. Tab picks another position.", "Wann s du eng Strooss oder en Objet mat Ctrl beweegs, schnappt se an där Richtung an, déi se scho hat. Tab wielt eng aner Positioun."},

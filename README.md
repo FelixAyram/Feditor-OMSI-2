@@ -25,11 +25,18 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.32](#new-in-132) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.33](#new-in-133) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.33
+
+- **Snapping with Ctrl no longer flips:** while you move a road or an object and hold Ctrl, it joins the end under the mouse facing the way it already did. Before, a tiny mouse movement could turn it by 180°.
+- **Tab picks the position:** with Ctrl held, Tab turns the road round or goes through the positions a crossing can take. A label beside the mouse reminds you.
+- **Lanes line up by themselves:** the road you move uses the matching lane. F9 changes it by hand.
+- **Objects land in place:** .sco files with lanes ended up beside the target. Ctrl now also works while placing a new object.
 
 ## New in 1.32
 

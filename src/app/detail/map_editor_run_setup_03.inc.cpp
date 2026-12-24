@@ -696,8 +696,26 @@
         const float db = screen_dist2(b.x, b.y, b.z + kMarkFloatZ, mx, my, fw, fh, wvp_t);
         return da <= db ? a : b;
     };
+    // Ctrl while a piece is moved: what it is joined to, and the way round it lies. Kept from one picture to the next:
+    // where two streets meet there are two ends in one place, and a pixel more or less turned the piece by 180 degrees.
+    struct SnapHold {
+        bool on = false;       // joined now (`ref`: the heading it had before, given back when it comes loose)
+        float ref = 0.f;
+        PathEndpointPick at{}; // the end it is joined to
+        float d = 0.f;         // away from there
+        int turn = 0, ways = 2; // Tab: which of the ways it can lie
+        int done_turn = -1, done_path = -1;
+        bool tab = false;      // pressed in this picture
+        bool path_by_hand = false; // F9 chose the lane
+        double shown_t = -10.0;
+    } snap_hold;
+    std::int32_t pick_skip_id = 0; // (the piece itself: it hooked to its own ends and turned on and on)
+    bool pick_skip_object = false;
     auto pick_path_endpoint_near_mouse = [&](float mx, float my, float fw, float fh,
                                              const float* wvp_t) -> PathEndpointPick {
+        const auto skip = [&](std::int32_t id, bool object) {
+            return pick_skip_id != 0 && id == pick_skip_id && object == pick_skip_object;
+        };
         if (panel.imgui_state().hide_nodes) return PathEndpointPick{}; // Vista > Ocultar nodos
         if (path_rails.empty()) ensure_path_rails_build_started();
         constexpr float kPathMarkPickPx = 56.f;
@@ -716,7 +734,7 @@
             std::vector<std::size_t> cand;
             cand.reserve(end_markers.size());
             for (const auto& mk : end_markers) {
-                if (mk.alive && mk.is_path) cand.push_back(mk.chunk);
+                if (mk.alive && mk.is_path && !skip(mk.owner_id, mk.from_object)) cand.push_back(mk.chunk);
             }
             if (!cand.empty()) {
                 const auto hit =
@@ -734,7 +752,7 @@
         PathEndpointPick best{};
         float best_d2 = kPathMarkPickPx * kPathMarkPickPx;
         for (const auto& mk : end_markers) {
-            if (!mk.alive || !mk.is_path) continue;
+            if (!mk.alive || !mk.is_path || skip(mk.owner_id, mk.from_object)) continue;
             PathEndpointPick p{};
             if (!pick_from_marker(mk, p)) continue;
             const float d2 = screen_dist2(p.x, p.y, p.z + kMarkFloatZ, mx, my, fw, fh, wvp_t);
@@ -747,7 +765,7 @@
         best_d2 = kPathEndPickPx * kPathEndPickPx;
         for (std::size_t ri = 0; ri < path_rails.size(); ++ri) {
             const auto& rail = path_rails[ri];
-            if (!rail.alive) continue;
+            if (!rail.alive || skip(rail.owner_id, rail.from_object)) continue;
             PathEndpointPick a{}, b{};
             if (!path_endpoint_pose(rail, true, a) || !path_endpoint_pose(rail, false, b)) continue;
             for (const PathEndpointPick* p : {&a, &b}) {
@@ -772,7 +790,7 @@
             best_d2 = kPathMarkPickPx * kPathMarkPickPx;
         if (selected_spline >= 0 && static_cast<std::size_t>(selected_spline) < edit_splines.size()) {
             const auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
-            for (int end = 0; end < 2; ++end) {
+            for (int end = skip(s.id, false) ? 2 : 0; end < 2; ++end) {
                 const auto samp = spline::evaluate_spline(s, end ? s.length : 0.f);
                 PathEndpointPick p{};
                 p.valid = true;
@@ -793,7 +811,7 @@
                 continue;
             // [PERF] Ctrl held while moving (G) ran this every frame over every spline of the map, parsing each
             // .sli again: only the ones in view range, with the cached profile
-            if (!visual_in_radius_spline(s)) continue;
+            if (skip(s.id, false) || !visual_in_radius_spline(s)) continue;
             const auto def = spline::load_sli_shared(s.sli_path);
             const int npath = def ? static_cast<int>(def->paths.size()) : 1;
             for (int pi = 0; pi < npath; ++pi) {
@@ -821,6 +839,7 @@
         // Every .sco object with paths (the active one uses its live edit paths, others the cached
         // disk paths) so AA can join against any .sco, not only the one being edited.
         for (auto& obj : edit_objects) {
+            if (skip(obj.id, true)) continue;
             const bool is_active = sco_path_edit.active && obj.id == sco_path_edit.object_id;
             const auto* sco = sco::load_sco(obj.sco_path);
             const std::vector<sco::ScoPath>* paths = nullptr;

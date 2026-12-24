@@ -790,6 +790,7 @@ bool ImGuiOverlay::initialize(GLFWwindow* window, gfx::dx12::HelloO3dRenderer& r
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    ImGui::GetCurrentContext()->ConfigNavWindowingKeyNext = 0; // (Ctrl+Tab turns the piece being moved)
     pin_imgui_ini_next_to_exe();
     apply_editor_theme();
     try_load_editor_font();
@@ -880,6 +881,7 @@ bool ImGuiOverlay::initialize_win32(HWND__* hwnd, gfx::dx12::HelloO3dRenderer& r
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    ImGui::GetCurrentContext()->ConfigNavWindowingKeyNext = 0; // (Ctrl+Tab turns the piece being moved)
     pin_imgui_ini_next_to_exe();
     apply_editor_theme();
     try_load_editor_font();

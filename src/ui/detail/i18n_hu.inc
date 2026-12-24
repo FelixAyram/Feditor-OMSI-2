@@ -4447,3 +4447,7 @@
 {"uses the official route and timetable.", "a hivatalos útvonalat és menetrendet használja."},
 {"Dense: trees near by have a round trunk and leaves all through the crown. Very dense: those further off too.", "Sűrű: a közeli fáknak kerek törzsük és a teljes koronában levelük van. Nagyon sűrű: a távolabbiaknak is."},
 {"Trees near by are no longer flat: they have a round trunk and leaves all through the crown.", "A közeli fák már nem laposak: kerek törzs és levelek a teljes koronában."},
+{"Tab: turn it round", "Tab: megfordítás"},
+{"Tab: another position (%d of %d)", "Tab: másik helyzet (%d / %d)"},
+{"Snapping without turning over", "Illesztés megfordulás nélkül"},
+{"When you move a road or an object with Ctrl, it snaps the way it was already facing. Tab picks another position.", "Ha egy utat vagy tárgyat Ctrl-lal mozgatsz, a meglévő irányában illeszkedik. A Tab másik helyzetet választ."},

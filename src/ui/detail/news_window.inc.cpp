@@ -33,6 +33,8 @@ inline State g;
 inline std::vector<Card> cards() {
     using i18n::tr_lit;
     std::vector<Card> c = {
+        {"snap", tr_lit("Enganchar sin que se dé vuelta"),
+         tr_lit("Al mover una calle o un objeto con Ctrl, se engancha en el sentido que ya tenía. Con Tab elegís otra posición."), Try::None},
         {"tutorial", tr_lit("Tutorial guiado"),
          tr_lit("Lecciones cortas que te muestran en pantalla dónde tocar: moverte, objetos, calles, cruces, terreno, tráfico, horarios y manejar. Se repiten cuando quieras desde Ayuda."), Try::Tour},
         {"buses", tr_lit("Varios buses a la vez"),

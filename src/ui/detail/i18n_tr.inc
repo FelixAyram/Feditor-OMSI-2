@@ -4430,3 +4430,7 @@
 {"Next lesson", "Sonraki ders"},
 {"Dense: trees near by have a round trunk and leaves all through the crown. Very dense: those further off too.", "Sık: yakındaki ağaçların yuvarlak gövdesi ve tüm taçta yaprakları var. Çok sık: daha uzaktakiler de."},
 {"Trees near by are no longer flat: they have a round trunk and leaves all through the crown.", "Yakındaki ağaçlar artık düz değil: yuvarlak gövde ve tüm taçta yapraklar."},
+{"Tab: turn it round", "Tab: ters çevir"},
+{"Tab: another position (%d of %d)", "Tab: başka konum (%d / %d)"},
+{"Snapping without turning over", "Ters dönmeden yakalama"},
+{"When you move a road or an object with Ctrl, it snaps the way it was already facing. Tab picks another position.", "Bir yolu veya nesneyi Ctrl ile taşırken, zaten baktığı yönde yakalanır. Tab başka bir konum seçer."},

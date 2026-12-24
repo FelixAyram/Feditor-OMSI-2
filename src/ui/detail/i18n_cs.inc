@@ -4430,3 +4430,7 @@
 {"Next lesson", "Další lekce"},
 {"Dense: trees near by have a round trunk and leaves all through the crown. Very dense: those further off too.", "Husté: blízké stromy mají kulatý kmen a listy v celé koruně. Velmi husté: i ty vzdálenější."},
 {"Trees near by are no longer flat: they have a round trunk and leaves all through the crown.", "Blízké stromy už nejsou ploché: mají kulatý kmen a listy v celé koruně."},
+{"Tab: turn it round", "Tab: otočit"},
+{"Tab: another position (%d of %d)", "Tab: jiná poloha (%d z %d)"},
+{"Snapping without turning over", "Přichytávání bez otáčení"},
+{"When you move a road or an object with Ctrl, it snaps the way it was already facing. Tab picks another position.", "Silnice nebo objekt se při posunu s Ctrl přichytí ve směru, který už měl. Tab vybere jinou polohu."},

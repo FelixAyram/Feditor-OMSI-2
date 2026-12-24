@@ -4447,3 +4447,7 @@
 {"uses the official route and timetable.", "gebruikt de officiële route en dienstregeling."},
 {"Dense: trees near by have a round trunk and leaves all through the crown. Very dense: those further off too.", "Dicht: bomen dichtbij hebben een ronde stam en bladeren in de hele kroon. Heel dicht: ook de bomen verder weg."},
 {"Trees near by are no longer flat: they have a round trunk and leaves all through the crown.", "Bomen dichtbij zijn niet meer plat: ronde stam en bladeren in de hele kroon."},
+{"Tab: turn it round", "Tab: omdraaien"},
+{"Tab: another position (%d of %d)", "Tab: andere stand (%d van %d)"},
+{"Snapping without turning over", "Vastklikken zonder omdraaien"},
+{"When you move a road or an object with Ctrl, it snaps the way it was already facing. Tab picks another position.", "Verplaats je een weg of object met Ctrl, dan klikt het vast in de richting die het al had. Tab kiest een andere stand."},

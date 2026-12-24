@@ -4410,3 +4410,7 @@
 {"Next lesson", "下一课"},
 {"Dense: trees near by have a round trunk and leaves all through the crown. Very dense: those further off too.", "茂密：近处的树有圆树干，树冠内部布满叶子。非常茂密：较远的树也一样。"},
 {"Trees near by are no longer flat: they have a round trunk and leaves all through the crown.", "近处的树不再是平面：圆树干，树冠内部布满叶子。"},
+{"Tab: turn it round", "Tab：掉转方向"},
+{"Tab: another position (%d of %d)", "Tab：换个位置（%d / %d）"},
+{"Snapping without turning over", "吸附时不再掉头"},
+{"When you move a road or an object with Ctrl, it snaps the way it was already facing. Tab picks another position.", "按住 Ctrl 移动道路或物体时，会按原来的方向吸附。按 Tab 选择其他位置。"},

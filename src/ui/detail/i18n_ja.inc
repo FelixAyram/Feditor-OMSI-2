@@ -4259,3 +4259,7 @@
 {"Next lesson", "次のレッスン"},
 {"Dense: trees near by have a round trunk and leaves all through the crown. Very dense: those further off too.", "濃い：近くの木は丸い幹と樹冠全体の葉を持ちます。とても濃い：遠めの木も同様です。"},
 {"Trees near by are no longer flat: they have a round trunk and leaves all through the crown.", "近くの木は平面ではなくなり、丸い幹と樹冠全体の葉を持ちます。"},
+{"Tab: turn it round", "Tab: 向きを反転"},
+{"Tab: another position (%d of %d)", "Tab: 別の位置 (%d / %d)"},
+{"Snapping without turning over", "反転しないスナップ"},
+{"When you move a road or an object with Ctrl, it snaps the way it was already facing. Tab picks another position.", "Ctrlを押しながら道路や物体を動かすと、元の向きのままスナップします。Tabで別の位置を選べます。"},

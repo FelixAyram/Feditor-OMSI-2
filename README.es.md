@@ -25,11 +25,18 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.32](#novedades-de-la-132) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.33](#novedades-de-la-133) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.33
+
+- **Enganchar con Ctrl sin que se dé vuelta:** al mover una calle o un objeto y mantener Ctrl, se une al extremo que está bajo el mouse en el sentido que ya tenía. Antes podía girar 180° con mover apenas el mouse.
+- **Tab elige la posición:** con Ctrl apretado, Tab da vuelta la calle o pasa por las posiciones posibles de un cruce. Un cartel al lado del mouse lo recuerda.
+- **Los carriles se alinean solos:** la calle que movés usa el carril que corresponde. F9 lo cambia a mano.
+- **Objetos en su lugar:** los .sco con carriles quedaban corridos al engancharse. Ahora también podés usar Ctrl al colocar un objeto nuevo.
 
 ## Novedades de la 1.32
 

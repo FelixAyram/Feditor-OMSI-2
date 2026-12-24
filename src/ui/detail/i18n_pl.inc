@@ -4447,3 +4447,7 @@
 {"Try the three levels and look at the trees.", "Wypróbuj trzy poziomy i spójrz na drzewa."},
 {"Dense: trees near by have a round trunk and leaves all through the crown. Very dense: those further off too.", "Gęste: pobliskie drzewa mają okrągły pień i liście w całej koronie. Bardzo gęste: także te dalsze."},
 {"Trees near by are no longer flat: they have a round trunk and leaves all through the crown.", "Pobliskie drzewa nie są już płaskie: mają okrągły pień i liście w całej koronie."},
+{"Tab: turn it round", "Tab: obróć"},
+{"Tab: another position (%d of %d)", "Tab: inne położenie (%d z %d)"},
+{"Snapping without turning over", "Przyciąganie bez obracania"},
+{"When you move a road or an object with Ctrl, it snaps the way it was already facing. Tab picks another position.", "Droga lub obiekt przesuwany z Ctrl przyciąga się w kierunku, który już miał. Tab wybiera inne położenie."},

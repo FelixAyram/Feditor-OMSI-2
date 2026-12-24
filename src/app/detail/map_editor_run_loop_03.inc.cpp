@@ -2232,7 +2232,7 @@
                     else s.end_grad = new_g;
                     remesh_spline(s, true);
                     update_spline_panel_live(static_cast<std::size_t>(selected_spline));
-                } else if (const auto hit = [&]() {
+                } else if (auto hit = [&]() {
                                // walk-edit: the first-person camera's ground plane is at eye height; the
                                // crosshair's aim point (walk tick) is where the object goes
                                auto h = camera.hit_ground_xy(mx, my, fw, fh);
@@ -2278,11 +2278,20 @@
                     sco_path_edit.sel >= 0) {
                     apply_sco_path_hit(hit->x, hit->y, hit->z);
                 } else if (edit_mode == EditMode::Grab) {
-                    const bool ctrl_grab = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 &&
+                    const bool ctrl_grab = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 && !group_grab_active && !shift_s_move.active &&
+                                           selected_entrypoint < 0 &&
                                            !((GetAsyncKeyState(VK_MENU) & 0x8000) && panel.imgui_state().grab_snap);
                     static bool path_align_undo_armed = false;
                     bool path_align_this_frame = false;
-                    if (ctrl_grab && (selected_spline >= 0 || selected_object >= 0)) {
+                    map::SplineInst* sn_s = nullptr;
+                    map::MapObjectInst* sn_o = nullptr;
+                    if (selected_object >= 0 && static_cast<std::size_t>(selected_object) < edit_objects.size()) {
+                        sn_o = &edit_objects[static_cast<std::size_t>(selected_object)];
+                        if (spline_attach_spawn_ids.count(sn_o->id)) sn_o = nullptr; // (it follows its street)
+                    } else if (selected_spline >= 0 && static_cast<std::size_t>(selected_spline) < edit_splines.size()) {
+                        sn_s = &edit_splines[static_cast<std::size_t>(selected_spline)];
+                    }
+                    if (ctrl_grab && (sn_s || sn_o)) {
                         const float aspect = (fw > 0.f && fh > 0.f) ? fw / fh : 16.f / 9.f;
                         float wvp_align[16]{};
                         camera.build_world_view_proj(aspect, wvp_align);
@@ -2291,49 +2300,42 @@
                         static PathEndpointPick s_pp_cache{};
                         static float s_pp_mx = -1.e9f, s_pp_my = -1.e9f, s_pp_cam = 0.f;
                         static double s_pp_t = 0.0;
+                        static std::int32_t s_pp_for = 0;
                         const double pp_now = glfwGetTime();
                         const float cam_sig = camera.target_x * 0.37f + camera.target_y * 0.61f + camera.radius +
                                               camera.theta * 13.f + camera.phi * 7.f;
-                        if (std::fabs(mx - s_pp_mx) + std::fabs(my - s_pp_my) > 1.5f || cam_sig != s_pp_cam ||
-                            pp_now - s_pp_t > 0.25) {
-                            if (pp_now - s_pp_t >= 0.06 || !s_pp_cache.valid) {
-                                s_pp_cache = pick_path_endpoint_near_mouse(mx, my, fw, fh, wvp_align);
-                                s_pp_mx = mx;
-                                s_pp_my = my;
-                                s_pp_cam = cam_sig;
-                                s_pp_t = pp_now;
-                            }
+                        const std::int32_t me = sn_s ? sn_s->id : sn_o->id;
+                        if (me != s_pp_for ||
+                            ((std::fabs(mx - s_pp_mx) + std::fabs(my - s_pp_my) > 1.5f || cam_sig != s_pp_cam || pp_now - s_pp_t > 0.25) &&
+                             pp_now - s_pp_t >= 0.06)) {
+                            pick_skip_id = me;
+                            pick_skip_object = sn_o != nullptr;
+                            s_pp_cache = pick_path_endpoint_near_mouse(mx, my, fw, fh, wvp_align);
+                            pick_skip_id = 0;
+                            s_pp_for = me;
+                            s_pp_mx = mx;
+                            s_pp_my = my;
+                            s_pp_cam = cam_sig;
+                            s_pp_t = pp_now;
                         }
-                        const auto pp = s_pp_cache;
-                        if (pp.valid) {
-                            static PathEndpointPick last_align_pick{};
-                            static auto last_align_remesh = std::chrono::steady_clock::time_point{};
-                            const auto now_align = std::chrono::steady_clock::now();
-                            const bool pick_changed =
-                                !last_align_pick.valid || pp.owner_id != last_align_pick.owner_id ||
-                                pp.from_object != last_align_pick.from_object ||
-                                pp.path_index != last_align_pick.path_index || pp.is_start != last_align_pick.is_start ||
-                                std::fabs(pp.x - last_align_pick.x) > 1.e-4f ||
-                                std::fabs(pp.y - last_align_pick.y) > 1.e-4f;
-                            const bool due = last_align_remesh.time_since_epoch().count() == 0 ||
-                                             std::chrono::duration_cast<std::chrono::milliseconds>(now_align -
-                                                                                                   last_align_remesh)
-                                                     .count() >= 80;
-                            if (!path_align_undo_armed) {
+                        if (sn_s && spline_grab_target != 0) {
+                            // one of its nodes: that one goes to the end under the mouse, the street does not turn
+                            if (s_pp_cache.valid && s_pp_cache.owner_id != sn_s->prev_id && s_pp_cache.owner_id != sn_s->next_id) {
+                                float cx = 0.f, cy = 0.f, cz = 0.f, ch = 0.f;
+                                if (centerline_at_path_pick(s_pp_cache, cx, cy, cz, ch)) hit->x = cx, hit->y = cy;
+                            }
+                        } else {
+                            if (s_pp_cache.valid && !path_align_undo_armed) {
                                 push_undo("path_align_grab");
                                 path_align_undo_armed = true;
                             }
-                            if (pick_changed || due) {
-                                apply_path_align_grab(pp);
-                                last_align_pick = pp;
-                                last_align_remesh = now_align;
-                            }
-                            path_align_this_frame = true;
-                        } else {
-                            path_align_undo_armed = false;
+                            const int was = snap_hold.done_turn;
+                            path_align_this_frame = snap_piece(sn_s, sn_o, s_pp_cache);
+                            if (path_align_this_frame && was != snap_hold.done_turn) sync_all_end_markers();
                         }
                     } else {
                         path_align_undo_armed = false;
+                        snap_let_go(sn_s, sn_o);
                     }
                     if (!path_align_this_frame) {
                     if (shift_s_move.active) {
@@ -2975,35 +2977,37 @@
                         float wvp_spawn[16]{};
                         camera.build_world_view_proj(aspect, wvp_spawn);
                         // the lane under the mouse first (its end, or anywhere along it); then the ends round about
-                        const auto lane = lane_snap_find(mx, my, fw, fh, new_spline_draft, true);
+                        auto lane = lane_snap_find(mx, my, fw, fh, new_spline_draft, true);
+                        pick_skip_id = new_spline_draft.id;
+                        pick_skip_object = false;
                         const auto pp = lane.ok ? PathEndpointPick{} : pick_path_endpoint_near_mouse(mx, my, fw, fh, wvp_spawn);
+                        pick_skip_id = 0;
                         if (lane.ok) {
+                            snap_lane_hold(lane);
                             lane_snap_start(new_spline_draft, lane);
                             tx = new_spline_draft.position.x;
                             ty = new_spline_draft.position.y;
                             snapped = true;
                         } else if (pp.valid) {
-                            int spawn_path_idx = 0;
-                            if (const auto def = spline::load_sli(new_spline_draft.sli_path))
-                                spawn_path_idx =
-                                    (std::min)(path_align_path_index,
-                                               static_cast<int>(def->paths.size()) - 1);
-                            if (snap_spline_path_to_pick(new_spline_draft, spawn_path_idx, pp)) {
-                                tx = new_spline_draft.position.x; // (it stands where the snap put it, not under the mouse)
-                                ty = new_spline_draft.position.y;
-                                snapped = true;
-                            }
+                            snap_new_start(new_spline_draft, pp);
+                            tx = new_spline_draft.position.x; // (it stands where the snap put it, not under the mouse)
+                            ty = new_spline_draft.position.y;
+                            snapped = true;
                         } else {
                             const int mk = pick_spline_end_marker(mx, my, fw, fh, wvp_spawn);
                             if (mk >= 0) {
                                 float tz = 0.f, th = 0.f;
                                 const auto& marker = end_markers[static_cast<std::size_t>(mk)];
                                 if (marker_pose(marker, tx, ty, tz, th)) {
-                                    new_spline_draft.position.z = tz;
-                                    float h = th + (marker.is_start ? 180.f : 0.f);
-                                    while (h > 180.f) h -= 360.f;
-                                    while (h < -180.f) h += 360.f;
-                                    new_spline_draft.heading_deg = h;
+                                    PathEndpointPick p{};
+                                    p.valid = true;
+                                    p.owner_id = marker.owner_id;
+                                    p.path_index = -1; // (its middle: a street without lanes)
+                                    p.is_start = marker.is_start;
+                                    p.x = tx, p.y = ty, p.z = tz, p.heading_deg = th;
+                                    snap_new_start(new_spline_draft, p);
+                                    tx = new_spline_draft.position.x;
+                                    ty = new_spline_draft.position.y;
                                     snapped = true;
                                 }
                             }
@@ -3355,7 +3359,19 @@
                     if (selected_object >= 0 &&
                         static_cast<std::size_t>(selected_object) < edit_objects.size()) {
                         auto& o = edit_objects[static_cast<std::size_t>(selected_object)];
-                        if (spline_attach_obj_to_entry.count(o.id))
+                        // Ctrl: onto the end of a street or crossing under the mouse, as when it is moved later
+                        PathEndpointPick pp{};
+                        if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 && (GetAsyncKeyState(VK_MENU) & 0x8000) == 0 &&
+                            !spline_attach_obj_to_entry.count(o.id)) {
+                            float wvp_new[16]{};
+                            camera.build_world_view_proj((fw > 0.f && fh > 0.f) ? fw / fh : 16.f / 9.f, wvp_new);
+                            pick_skip_id = o.id;
+                            pick_skip_object = true;
+                            pp = pick_path_endpoint_near_mouse(mx, my, fw, fh, wvp_new);
+                            pick_skip_id = 0;
+                        }
+                        if (snap_piece(nullptr, &o, pp)) {
+                        } else if (spline_attach_obj_to_entry.count(o.id))
                             apply_spline_attach_follow_xy(o, hit->x, hit->y);
                         else
                             apply_sco_follow_xy(o, hit->x, hit->y);

@@ -3,6 +3,8 @@
     //                         crossing made as a click does, then a street moved: it has to be made again by itself
     //  OMSI_TEST_JUNX=row     the row window over a new 120 m street, the first tree / lamp of the map, placed
     //  OMSI_TEST_JUNX=lane    a new street hooked to a lane of another (its start, then its end), left tinted
+    //  OMSI_TEST_JUNX=snap    a street and a crossing moved with Ctrl to where two streets meet: neither turns over by
+    //                         itself, Tab turns them, and they lie on the end each time
     //  OMSI_TEST_JUNX=lights  the creator with a crossing with traffic lights, its timeline held at second 12
     auto street_live_test = [&]() {
         static const std::string what = [] {
@@ -96,6 +98,93 @@
                 }
                 remesh_spline(*s);
                 selected_spline = static_cast<int>(edit_splines.size()) - 1;
+            } else if (what == "snap") {
+                lay(x0 + 60.f, y0, 90.f, 60.f); // (goes on from the first one)
+                lay(x0 + 5.f, y0 + 30.f, 0.f, 25.f);
+                const auto def = spline::load_sli_shared(sli);
+                int lane = 0;
+                while (lane + 1 < static_cast<int>(def->paths.size()) && def->paths[static_cast<std::size_t>(lane)].typ != 0) ++lane;
+                const auto end_of = [&](std::int32_t id, bool start) {
+                    const auto* q = by_id(id);
+                    const auto& l = def->paths[static_cast<std::size_t>(lane)];
+                    const auto e = spline::evaluate_spline(*q, start ? 0.f : q->length, l.lateral, l.height);
+                    PathEndpointPick p;
+                    p.valid = true, p.owner_id = id, p.path_index = lane, p.is_start = start;
+                    p.x = e.x, p.y = e.y, p.z = e.z, p.heading_deg = e.heading_rad * 57.2957795f;
+                    return p;
+                };
+                const auto turned = [](float a, float b) { return std::fabs(std::remainder(a - b, 360.f)); };
+                int bad = 0;
+                for (const float h : {80.f, -100.f, 0.f}) {
+                    for (const bool curved : {false, true}) {
+                        auto* s = by_id(ids[2]);
+                        s->heading_deg = h;
+                        s->radius = curved ? 60.f : 0.f;
+                        snap_reset();
+                        snap_piece(s, nullptr, end_of(ids[0], false));
+                        const float h0 = s->heading_deg;
+                        const auto off = [&]() { // from the end it was joined to, of the lane it chose
+                            float m = 1e9f;
+                            for (const auto& l : def->paths)
+                                for (int e = 0; e < 2; ++e) {
+                                    const auto q = spline::evaluate_spline(*s, e ? s->length : 0.f, l.lateral, l.height);
+                                    m = (std::min)(m, std::hypot(q.x - snap_hold.at.x, q.y - snap_hold.at.y) + std::fabs(q.z - snap_hold.at.z));
+                                }
+                            return m;
+                        };
+                        const float o0 = off();
+                        for (int k = 0; k < 6; ++k) snap_piece(s, nullptr, end_of(ids[k & 1], (k & 1) != 0)); // (the mouse trembling at the joint)
+                        const float h1 = s->heading_deg;
+                        snap_hold.tab = true;
+                        snap_piece(s, nullptr, end_of(ids[1], true));
+                        snap_hold.tab = false;
+                        const float h2 = s->heading_deg, o2 = off();
+                        const bool ok = turned(h0, h1) < 0.1f && turned(h, h0) < (curved ? 120.f : 91.f) && std::fabs(turned(h1, h2) - 180.f) < (curved ? 30.f : 1.f) && o0 < 0.02f && o2 < 0.02f;
+                        bad += ok ? 0 : 1;
+                        log::info("snap street from " + std::to_string(h) + (curved ? " curved" : " straight") + ": " + std::to_string(h0) + ", trembling " + std::to_string(h1) +
+                                  ", Tab " + std::to_string(h2) + ", off " + std::to_string(o0) + " / " + std::to_string(o2) + (ok ? "" : "  <-- WRONG"));
+                        PathEndpointPick none;
+                        snap_piece(s, nullptr, none);
+                        if (turned(s->heading_deg, h) > 0.1f) ++bad, log::warn("snap: let go it did not get its heading back");
+                    }
+                }
+                int objects = 0;
+                for (auto& o : edit_objects) {
+                    const auto* sco = sco::load_sco(o.sco_path);
+                    if (!sco || sco->paths.empty() || objects >= 4) continue;
+                    ++objects;
+                    const auto was = o;
+                    snap_reset();
+                    snap_piece(nullptr, &o, end_of(ids[1], false));
+                    const float y1 = o.rotation_deg.x;
+                    for (int k = 0; k < 4; ++k) snap_piece(nullptr, &o, end_of(ids[1], false));
+                    std::string s = "snap object " + o.sco_path.filename().string() + " from " + std::to_string(was.rotation_deg.x) + ", " + std::to_string(snap_hold.ways) + " ways:";
+                    const int ways = snap_hold.ways;
+                    for (int k = 0; k < ways; ++k) {
+                        float m = 1e9f, ang = 0.f;
+                        for (int i = 0; i < static_cast<int>(sco->paths.size()); ++i)
+                            for (int e = 0; e < 2; ++e) {
+                                float ox = 0.f, oy = 0.f, oz = 0.f, oh = 0.f;
+                                if (!object_path_endpoint_world(o, i, e == 0, ox, oy, oz, oh)) continue;
+                                const float c = std::hypot(ox - snap_hold.at.x, oy - snap_hold.at.y) + std::fabs(oz - snap_hold.at.z);
+                                const float a = turned(oh + o.rotation_deg.x, e == 0 ? 90.f : 270.f); // (straight on from the street)
+                                if (c + a < m + ang) m = c, ang = a;
+                            }
+                        s += " " + std::to_string(o.rotation_deg.x) + " (off " + std::to_string(m) + ", " + std::to_string(ang) + " deg)";
+                        if (m > 0.05f || ang > 1.f) ++bad, s += " <-- WRONG";
+                        snap_hold.tab = true;
+                        snap_piece(nullptr, &o, end_of(ids[1], false));
+                        snap_hold.tab = false;
+                    }
+                    if (turned(o.rotation_deg.x, y1) > 0.1f) ++bad, s += " not back at the first";
+                    log::info(s);
+                    o = was;
+                    sync_object_gpu(o);
+                }
+                snap_reset();
+                say(bad == 0, std::to_string(bad) + " wrong, objects tried " + std::to_string(objects));
+                phase = 99;
+                return;
             } else if (what == "lights") {
                 edit_splines.back().length = 44.f;
                 remesh_spline(edit_splines.back());

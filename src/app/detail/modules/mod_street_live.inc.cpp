@@ -141,6 +141,23 @@
         s.position.z += t.z - e.z;
         s.start_grad = t.grad;
     };
+    snap_stand = [&](map::MapObjectInst& o, float x, float y) { apply_sco_follow_xy(o, x, y); };
+    // the way round it lies stays as it is from one lane or joint to the next; Tab turns it
+    auto snap_lane_hold = [&](LaneSnap& t) {
+        const auto turn = [&]() {
+            t.heading = street_wrap(t.heading + 180.f);
+            t.grad = -t.grad, t.u = -t.u, t.flow = -t.flow;
+        };
+        if (snap_hold.at.valid && std::hypot(t.x - snap_hold.at.x, t.y - snap_hold.at.y) < 6.f && std::fabs(street_wrap(t.heading - snap_hold.d)) > 120.f) turn();
+        if (snap_hold.tab) turn();
+        snap_hold.at = {};
+        snap_hold.at.valid = true;
+        snap_hold.at.x = t.x, snap_hold.at.y = t.y, snap_hold.at.z = t.z;
+        snap_hold.d = t.heading;
+        snap_hold.turn = 0, snap_hold.ways = 2;
+        snap_hold.shown_t = glfwGetTime();
+        lane_mark = t;
+    };
     auto lane_snap_end = [&](map::SplineInst& s, const LaneSnap& t) {
         const auto def = spline::load_sli_shared(s.sli_path);
         const auto* own = lane_snap_own(s, t);
@@ -796,6 +813,15 @@
             const float h = lane_mark.heading * 0.0174532925f;
             if (proj(lane_mark.x, lane_mark.y, lane_mark.z + 0.15f, a) && proj(lane_mark.x + std::sin(h) * 3.f, lane_mark.y + std::cos(h) * 3.f, lane_mark.z + 0.15f, b))
                 junc_arrow_head(dl, a, b, IM_COL32(255, 205, 90, 255));
+        }
+        // joined with Ctrl: what Tab does, beside the mouse
+        if (dl && now - snap_hold.shown_t < 0.15) {
+            char b[96];
+            if (snap_hold.ways > 2) std::snprintf(b, sizeof b, i18n::tr_lit("Tab: otra posición (%d de %d)"), snap_hold.turn % snap_hold.ways + 1, snap_hold.ways);
+            else std::snprintf(b, sizeof b, "%s", i18n::tr_lit("Tab: darla vuelta"));
+            const ImVec2 m = ImGui::GetMousePos(), z = ImGui::CalcTextSize(b), p(m.x + 22.f, m.y + 18.f);
+            dl->AddRectFilled(ImVec2(p.x - 7.f, p.y - 4.f), ImVec2(p.x + z.x + 7.f, p.y + z.y + 4.f), IM_COL32(18, 20, 24, 225), 5.f);
+            dl->AddText(p, IM_COL32(255, 205, 90, 255), b);
         }
         // a worker that is done
         if (lc.job && lc.job->done.load(std::memory_order_acquire)) {

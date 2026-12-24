@@ -4257,3 +4257,7 @@
 {"Probá los tres niveles y mirá los árboles.", "Probá los tres niveles y mirá los árboles.", "Try the three levels and look at the trees."},
 {"Tupidos: los árboles cercanos tienen tronco redondo y hojas en todo el volumen de la copa. Muy tupidos: también los que están más lejos.", "Tupidos: los árboles cercanos tienen tronco redondo y hojas en todo el volumen de la copa. Muy tupidos: también los que están más lejos.", "Dense: trees near by have a round trunk and leaves all through the crown. Very dense: those further off too."},
 {"Los árboles cercanos ya no son láminas: tienen tronco redondo y hojas en todo el volumen de la copa.", "Los árboles cercanos ya no son láminas: tienen tronco redondo y hojas en todo el volumen de la copa.", "Trees near by are no longer flat: they have a round trunk and leaves all through the crown."},
+{"Tab: darla vuelta", "Tab: darla vuelta", "Tab: turn it round"},
+{"Tab: otra posición (%d de %d)", "Tab: otra posición (%d de %d)", "Tab: another position (%d of %d)"},
+{"Enganchar sin que se dé vuelta", "Enganchar sin que se dé vuelta", "Snapping without turning over"},
+{"Al mover una calle o un objeto con Ctrl, se engancha en el sentido que ya tenía. Con Tab elegís otra posición.", "Al mover una calle o un objeto con Ctrl, se engancha en el sentido que ya tenía. Con Tab elegís otra posición.", "When you move a road or an object with Ctrl, it snaps the way it was already facing. Tab picks another position."},

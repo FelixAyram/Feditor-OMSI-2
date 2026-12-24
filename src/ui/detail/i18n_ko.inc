@@ -4259,3 +4259,7 @@
 {"Next lesson", "다음 수업"},
 {"Dense: trees near by have a round trunk and leaves all through the crown. Very dense: those further off too.", "빽빽함: 가까운 나무는 둥근 줄기와 수관 전체의 잎을 가집니다. 매우 빽빽함: 더 먼 나무도 포함됩니다."},
 {"Trees near by are no longer flat: they have a round trunk and leaves all through the crown.", "가까운 나무가 더 이상 평면이 아닙니다: 둥근 줄기와 수관 전체의 잎."},
+{"Tab: turn it round", "Tab: 방향 뒤집기"},
+{"Tab: another position (%d of %d)", "Tab: 다른 위치 (%d / %d)"},
+{"Snapping without turning over", "뒤집히지 않는 스냅"},
+{"When you move a road or an object with Ctrl, it snaps the way it was already facing. Tab picks another position.", "Ctrl을 누른 채 도로나 오브젝트를 옮기면 원래 방향 그대로 붙습니다. Tab으로 다른 위치를 고릅니다."},

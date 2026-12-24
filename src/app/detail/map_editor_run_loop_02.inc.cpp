@@ -1170,15 +1170,7 @@
                 const int pc = path_align_path_count();
                 if (pc > 0) {
                     path_align_path_index = (path_align_path_index + 1) % pc;
-                    if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) && !over_ui) {
-                        float mx = 0.f, my = 0.f, fw = 1.f, fh = 1.f;
-                        input::cursor_to_framebuffer(window, mx, my, fw, fh);
-                        const float aspect = (fw > 0.f && fh > 0.f) ? fw / fh : 16.f / 9.f;
-                        float wvp_pick[16]{};
-                        camera.build_world_view_proj(aspect, wvp_pick);
-                        const auto pp = pick_path_endpoint_near_mouse(mx, my, fw, fh, wvp_pick);
-                        if (pp.valid) apply_path_align_grab(pp);
-                    }
+                    snap_hold.path_by_hand = true; // (the move below joins that lane)
                     panel.set_status(omsi::ui::i18n::tr_lit("Path align ") + std::to_string(path_align_path_index) + "/" +
                                      std::to_string((std::max)(1, pc) - 1));
                 }
@@ -2595,6 +2587,10 @@
         {
             static bool tab_was = false;
             const bool tab_now = editor_keys_live && glfwGetKey(window, GLFW_KEY_TAB) == GLFW_PRESS;
+            // moving a piece with Ctrl: Tab turns it round (without Ctrl it is free again)
+            const bool snapping = edit_mode == EditMode::Grab || edit_mode == EditMode::NewGrab || edit_mode == EditMode::NewScoFollow;
+            if (!snapping) snap_reset();
+            snap_hold.tab = snapping && tab_now && !tab_was && (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
             if (tab_now && !tab_was && edit_mode == EditMode::None && !panel.keyboard_captured()) {
                 const auto cur = ev.tool;
                 const auto next = (cur == ui::EditorTool::Object) ? ui::EditorTool::Spline : ui::EditorTool::Object;

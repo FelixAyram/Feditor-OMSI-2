@@ -4447,3 +4447,7 @@
 {"Try the three levels and look at the trees.", "Спробуйте три рівні й подивіться на дерева."},
 {"Dense: trees near by have a round trunk and leaves all through the crown. Very dense: those further off too.", "Густі: ближні дерева мають круглий стовбур і листя в усьому об'ємі крони. Дуже густі: дальші теж."},
 {"Trees near by are no longer flat: they have a round trunk and leaves all through the crown.", "Ближні дерева більше не пласкі: круглий стовбур і листя в усьому об'ємі крони."},
+{"Tab: turn it round", "Tab: розвернути"},
+{"Tab: another position (%d of %d)", "Tab: інше положення (%d з %d)"},
+{"Snapping without turning over", "Прив’язка без розвороту"},
+{"When you move a road or an object with Ctrl, it snaps the way it was already facing. Tab picks another position.", "Дорога або об’єкт під час переміщення з Ctrl прив’язується у тому напрямку, який уже мав. Tab обирає інше положення."},
