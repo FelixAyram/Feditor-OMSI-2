@@ -46,12 +46,21 @@ struct GraphicsSettings {
     int color_filter = 0;       // colour blindness: 0 off, 1 deuteranopia, 2 protanopia, 3 tritanopia, 4 greys
     float color_filter_amount = 1.f;
     float text_scale = 1.f;     // of the interface
+    // the driven bus's mirrors
+    bool mirrors = true;           // off: their meshes keep their own texture
+    bool mirror_shadows = false;   // sun shadows in them
+    float mirror_distance = 150.f; // m: objects and cars further off are left out (ground and roads: 250 at least)
+    int mirror_px = 512;           // 256, 512, 1024
+    int mirror_hz = 30;            // pictures a second of each, 0 = as many as there are frames
+    int mirror_min_px = 5;         // parts smaller than this in the mirror are left out
 
     bool operator==(const GraphicsSettings& o) const {
         return msaa == o.msaa && post_aa == o.post_aa && still_aa == o.still_aa && render_scale == o.render_scale &&
                aniso == o.aniso && ao == o.ao && bloom == o.bloom && sharpen == o.sharpen && style == o.style &&
                brightness == o.brightness && shadow_size == o.shadow_size && edge_fog == o.edge_fog &&
-               relief == o.relief && material_maps == o.material_maps && color_filter == o.color_filter && color_filter_amount == o.color_filter_amount && text_scale == o.text_scale;
+               relief == o.relief && material_maps == o.material_maps && color_filter == o.color_filter && color_filter_amount == o.color_filter_amount && text_scale == o.text_scale &&
+               mirrors == o.mirrors && mirror_shadows == o.mirror_shadows && mirror_distance == o.mirror_distance &&
+               mirror_px == o.mirror_px && mirror_hz == o.mirror_hz && mirror_min_px == o.mirror_min_px;
     }
     bool operator!=(const GraphicsSettings& o) const { return !(*this == o); }
 };
@@ -71,17 +80,19 @@ struct QualityPreset {
     float visual_radius_m, min_screen_pct;
     bool parked_cars, ui_animations;
     int ai_cars; // at most
+    float mirror_distance;
+    int mirror_px, mirror_hz, mirror_min_px;
 };
 
 inline constexpr int kQualityPresetCount = 5;
 inline QualityPreset quality_preset(int q) {
     switch (q) {
-    //     msaa post still scale af  ao   bloom sharp t256  shadows size dist   plus   fog    wet   tiles vis  min%   cars   anim   ai
-    case 0: return {1, 0, false, 0.75f, 2, 0.f, 0.f, 0.3f, true, false, 1024, 150.f, false, true, false, 1, 300.f, 1.0f, false, false, 20};
-    case 1: return {1, 1, true, 1.f, 4, 0.f, 0.f, 0.2f, false, true, 2048, 300.f, false, true, true, 1, 450.f, 0.6f, true, true, 60};
-    case 2: return {2, 2, true, 1.f, 8, 0.6f, 0.2f, 0.2f, false, true, 2048, 500.f, false, true, true, 2, 600.f, 0.35f, true, true, 120};
-    case 3: return {4, 2, true, 1.f, 16, 0.7f, 0.25f, 0.2f, false, true, 4096, 900.f, false, true, true, 3, 900.f, 0.2f, true, true, 200};
-    default: return {8, 2, true, 1.f, 16, 0.8f, 0.3f, 0.15f, false, true, 4096, 0.f, true, true, true, 5, 1500.f, 0.f, true, true, 400};
+    //     msaa post still scale af  ao   bloom sharp t256  shadows size dist   plus   fog    wet   tiles vis  min%   cars   anim   ai  mirrors: dist px  hz  min px
+    case 0: return {1, 0, false, 0.75f, 2, 0.f, 0.f, 0.3f, true, false, 1024, 150.f, false, true, false, 1, 300.f, 1.0f, false, false, 20, 60.f, 256, 10, 10};
+    case 1: return {1, 1, true, 1.f, 4, 0.f, 0.f, 0.2f, false, true, 2048, 300.f, false, true, true, 1, 450.f, 0.6f, true, true, 60, 100.f, 256, 15, 8};
+    case 2: return {2, 2, true, 1.f, 8, 0.6f, 0.2f, 0.2f, false, true, 2048, 500.f, false, true, true, 2, 600.f, 0.35f, true, true, 120, 120.f, 512, 20, 5};
+    case 3: return {4, 2, true, 1.f, 16, 0.7f, 0.25f, 0.2f, false, true, 4096, 900.f, false, true, true, 3, 900.f, 0.2f, true, true, 200, 150.f, 512, 30, 5};
+    default: return {8, 2, true, 1.f, 16, 0.8f, 0.3f, 0.15f, false, true, 4096, 0.f, true, true, true, 5, 1500.f, 0.f, true, true, 400, 200.f, 512, 30, 3};
     }
 }
 

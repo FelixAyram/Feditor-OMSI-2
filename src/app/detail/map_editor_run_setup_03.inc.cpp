@@ -81,6 +81,7 @@
         static const void* s_spl_data = nullptr;
         static const void* s_obj_data = nullptr;
         static std::size_t s_spl_n = ~std::size_t{0}, s_obj_n = ~std::size_t{0};
+        static std::int32_t s_obj_last = 0;
         if (s_spl_data != edit_splines.data() || s_spl_n != edit_splines.size()) {
             spl_by_id.clear();
             spl_by_id.reserve(edit_splines.size() * 2);
@@ -88,7 +89,12 @@
             s_spl_data = edit_splines.data();
             s_spl_n = edit_splines.size();
         }
-        if (s_obj_data != edit_objects.data() || s_obj_n != edit_objects.size()) {
+        if (s_obj_data == edit_objects.data() && s_obj_n != ~std::size_t{0} && s_obj_n > 0 && edit_objects.size() > s_obj_n &&
+            edit_objects[s_obj_n - 1].id == s_obj_last) {
+            for (; s_obj_n < edit_objects.size(); ++s_obj_n) obj_by_id[edit_objects[s_obj_n].id] = &edit_objects[s_obj_n];
+            s_obj_last = edit_objects.back().id;
+        } else if (s_obj_data != edit_objects.data() || s_obj_n != edit_objects.size()) {
+            s_obj_last = edit_objects.empty() ? 0 : edit_objects.back().id;
             obj_by_id.clear();
             obj_by_id.reserve(edit_objects.size() * 2);
             for (const auto& o : edit_objects) obj_by_id[o.id] = &o;

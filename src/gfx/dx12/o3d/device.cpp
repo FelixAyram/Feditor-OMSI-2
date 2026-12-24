@@ -578,10 +578,15 @@ void HelloO3dRenderer::set_vehicle_coronas(const float* lamps10, int count, floa
     for (int i = 0; i < n; ++i) {
         const float* q = lamps10 + static_cast<std::size_t>(i) * 10u;
         const bool directional = (q[3] * q[3] + q[4] * q[4] + q[5] * q[5]) > 1e-4f;
-        const float size = (std::max)(q[9], 0.03f);
-        v.insert(v.end(), {q[0], q[1], q[2], size, q[3], q[4], q[5], directional ? 1.f : 0.f, q[6], q[7], q[8],
-                           strength});
+        // (the size carries the kind: + 200 a street lamp, + 300 a traffic light's or a sign's lamp)
+        const float plus = q[9] >= 300.f ? 300.f : q[9] >= 200.f ? 200.f : 0.f;
+        const float size = (std::clamp)(q[9] - plus, 0.03f, 20.f);
+        const float kind = plus == 300.f ? (directional ? 4.f : 3.f) : plus == 200.f ? 2.f : directional ? 1.f : 0.f;
+        v.insert(v.end(), {q[0], q[1], q[2], size, q[3], q[4], q[5], kind, q[6], q[7], q[8], strength});
     }
+    // (a lamp that goes on or off is a new picture for a camera that stands still)
+    static std::uint64_t s_seen = 0;
+    scene_dirty_if(*impl_, s_seen, scene_hash_floats_q(v.data(), v.size()), "coronas");
 }
 
 void HelloO3dRenderer::set_scene_lights(const SceneLight* lights, int count, float ambient_scale) {
@@ -783,7 +788,7 @@ bool ensure_mirror_rt(HelloO3dRenderer::Impl& d, int i) {
             hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
             throw_hr(d.device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(d.mirror_dsv_heap.GetAddressOf())), "mirror DSV heap");
         }
-        const UINT px = Impl::kMirrorPx;
+        const UINT px = d.mirror_px();
         const UINT samples = (std::max)(1u, d.msaa_samples);
         const UINT quality = samples > 1 ? d.msaa_quality : 0;
         CD3DX12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE_DEFAULT);

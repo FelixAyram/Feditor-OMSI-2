@@ -2430,6 +2430,8 @@
     std::size_t edit_obj_index_size = 0;
     const map::MapObjectInst* edit_obj_index_data = nullptr; // storage the cached pointers refer to
     std::uint64_t edit_obj_index_signature = 0;
+    std::int32_t edit_obj_index_last_id = 0;
+    std::uint32_t edit_obj_index_rebuilds = 0; // times it was made anew (the pointers in it are others)
     auto compute_edit_obj_signature = [&]() -> std::uint64_t {
         std::uint64_t h = 1469598103934665603ull;
         for (const auto& o : edit_objects) {
@@ -2443,6 +2445,24 @@
         // The map holds pointers INTO edit_objects: a same-size swap (undo/redo moves in a whole new vector)
         // left them dangling, so the storage address is part of the validity check too.
         if (edit_objects.size() == edit_obj_index_size && edit_objects.data() == edit_obj_index_data) return;
+        // (only more at the end: those alone. While a big map's attached objects go down there are some more every
+        //  picture, and 40 000 were gone through for them)
+        if (edit_obj_index_size != static_cast<std::size_t>(-1) && edit_obj_index_size > 0 &&
+            edit_objects.size() > edit_obj_index_size && edit_objects.data() == edit_obj_index_data &&
+            edit_objects[edit_obj_index_size - 1].id == edit_obj_index_last_id) {
+            std::uint64_t h = edit_obj_index_signature;
+            for (std::size_t i = edit_obj_index_size; i < edit_objects.size(); ++i) {
+                edit_obj_by_id[edit_objects[i].id] = &edit_objects[i];
+                h ^= static_cast<std::uint32_t>(edit_objects[i].id);
+                h *= 1099511628211ull;
+            }
+            edit_obj_index_size = edit_objects.size();
+            edit_obj_index_last_id = edit_objects.back().id;
+            edit_obj_index_signature = h;
+            return;
+        }
+        ++edit_obj_index_rebuilds;
+        edit_obj_index_last_id = edit_objects.empty() ? 0 : edit_objects.back().id;
         edit_obj_by_id.clear();
         edit_obj_by_id.reserve(edit_objects.size() * 2 + 1);
         for (const auto& o : edit_objects) edit_obj_by_id[o.id] = &o;
@@ -2489,6 +2509,13 @@
     std::vector<ScoDynamicSceneRef> sco_dynamic_scene_refs;
     std::size_t sco_dynamic_scene_size = static_cast<std::size_t>(-1);
     std::uint64_t sco_dynamic_obj_signature = 0;
+    std::uint32_t sco_dynamic_rebuilds = 0;     // times the list was made anew
+    std::uint32_t sco_dynamic_index_rebuilds = 0; // edit_obj_index_rebuilds it was made with
+    std::size_t sco_dynamic_last_chunk = 0;     // of the last scene place gone through
+    std::uint64_t sco_dynamic_sco_version = 0;
+    double sco_dynamic_full_t = -100.0;
+    std::unordered_map<std::filesystem::path::string_type, std::pair<const sco::SceneryObject*, ScoScriptInfo*>>
+        sco_dynamic_by_path;
 
     auto is_nightlight_var = [](const std::string& v) {
         std::string t;
@@ -2524,12 +2551,25 @@
 
     auto rebuild_sco_dynamic_scene_refs = [&]() {
         ensure_edit_obj_index();
-        sco_dynamic_scene_refs.clear();
-        sco_dynamic_scene_refs.reserve(scene_places.size() / 8 + 1);
-        std::unordered_map<std::filesystem::path::string_type, std::pair<const sco::SceneryObject*, ScoScriptInfo*>>
-            by_raw_path;
-        by_raw_path.reserve(1024);
-        for (std::size_t i = 0; i < scene_places.size(); ++i) {
+        // (more places at the end while the objects known before stayed: those places alone, all of them again every
+        //  two seconds)
+        const double now = glfwGetTime();
+        const std::size_t had = sco_dynamic_scene_size;
+        const bool more = had != static_cast<std::size_t>(-1) && had > 0 && scene_places.size() >= had &&
+                          scene_places[had - 1].chunk == sco_dynamic_last_chunk &&
+                          sco_dynamic_index_rebuilds == edit_obj_index_rebuilds &&
+                          sco_dynamic_sco_version == sco::sco_cache_version() && now - sco_dynamic_full_t < 2.0;
+        auto& by_raw_path = sco_dynamic_by_path;
+        if (!more) {
+            sco_dynamic_scene_refs.clear();
+            sco_dynamic_scene_refs.reserve(scene_places.size() / 8 + 1);
+            by_raw_path.clear();
+            sco_dynamic_index_rebuilds = edit_obj_index_rebuilds;
+            sco_dynamic_sco_version = sco::sco_cache_version();
+            sco_dynamic_full_t = now;
+            ++sco_dynamic_rebuilds;
+        }
+        for (std::size_t i = more ? had : 0; i < scene_places.size(); ++i) {
             const auto& sp = scene_places[i];
             if (!sp.alive) continue;
             const auto obj_it = edit_obj_by_id.find(sp.object_id);
@@ -2555,6 +2595,7 @@
             if (flags) sco_dynamic_scene_refs.push_back({i, flags, sco, &info});
         }
         sco_dynamic_scene_size = scene_places.size();
+        sco_dynamic_last_chunk = scene_places.empty() ? 0 : scene_places.back().chunk;
         sco_dynamic_obj_signature = edit_obj_index_signature;
     };
 
@@ -2589,9 +2630,15 @@
         ensure_edit_obj_index();
         {
             const auto t0 = std::chrono::steady_clock::now();
+            static bool s_partly = false; // (added to since it was last made whole)
+            static std::uint32_t s_made = 0;
             if (sco_dynamic_scene_size != scene_places.size() ||
-                sco_dynamic_obj_signature != edit_obj_index_signature)
+                sco_dynamic_obj_signature != edit_obj_index_signature ||
+                (s_partly && glfwGetTime() - sco_dynamic_full_t > 2.0)) {
                 rebuild_sco_dynamic_scene_refs();
+                s_partly = s_made == sco_dynamic_rebuilds;
+                s_made = sco_dynamic_rebuilds;
+            }
             ms_rebuild = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         }
         anim_ticked.clear();
@@ -2694,17 +2741,17 @@
                 // (kept while the dynamic object list is the same: rebuilt over every dynamic object each frame a
                 //  text was ready, it ate the frame's budget, the text was put back for lack of it, and the next
                 //  frame did it all again - 2.3 ms a frame for good. A stale entry is caught by the checks below.)
-                static const void* s_ttp_data = nullptr;
-                static std::size_t s_ttp_n = ~std::size_t{0}, s_ttp_places = ~std::size_t{0};
-                if (s_ttp_data != sco_dynamic_scene_refs.data() || s_ttp_n != sco_dynamic_scene_refs.size() ||
-                    s_ttp_places != scene_places.size() || texttex_chunk_place.empty()) {
+                static std::uint32_t s_ttp_made = ~std::uint32_t{0};
+                static std::size_t s_ttp_n = ~std::size_t{0};
+                if (s_ttp_made != sco_dynamic_rebuilds || s_ttp_n > sco_dynamic_scene_refs.size() || texttex_chunk_place.empty()) {
                     texttex_chunk_place.clear();
-                    for (const auto& dref : sco_dynamic_scene_refs)
-                        if (dref.scene_index < scene_places.size())
-                            texttex_chunk_place[scene_places[dref.scene_index].chunk] = dref.scene_index;
-                    s_ttp_data = sco_dynamic_scene_refs.data();
-                    s_ttp_n = sco_dynamic_scene_refs.size();
-                    s_ttp_places = scene_places.size();
+                    s_ttp_n = 0;
+                    s_ttp_made = sco_dynamic_rebuilds;
+                }
+                for (; s_ttp_n < sco_dynamic_scene_refs.size(); ++s_ttp_n) {
+                    const auto& dref = sco_dynamic_scene_refs[s_ttp_n];
+                    if (dref.scene_index < scene_places.size())
+                        texttex_chunk_place[scene_places[dref.scene_index].chunk] = dref.scene_index;
                 }
                 static const bool trace_ready = std::getenv("OMSI_TRACE_TEXTTEX") != nullptr;
                 const auto pit = texttex_chunk_place.find(item.chunk);

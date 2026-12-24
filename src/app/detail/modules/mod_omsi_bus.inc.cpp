@@ -50,6 +50,9 @@
     // One spawned bus. Heap-allocated: VehicleRuntime owns a thread and a mutex (not movable), and
     // MeshAnimator keeps pointers into `cfg`.
     OoTraffic* ai_traffic = nullptr; // the AI road traffic (mod_ai_traffic): the bus keeps its distance to it
+    // Its vehicles as its last step left them, for the bus: the traffic itself belongs to its thread while a step runs.
+    std::vector<float> ai_bodies_snap; // x, y, half length, half width of every section
+    std::vector<std::array<float, 16>> ai_body_mats_snap; // the front sections
     struct VehMatlChange {
         std::string slot_key;  // "mc:<tex>#<occurrence>" as mesh.cpp names the slot
         std::string var;
@@ -177,7 +180,9 @@
         } catch (...) {
         }
         log::info(std::string("omsi bus: openOMSI vehicle simulation ") + (oo_state > 0 ? "ready" : "NOT available"));
-        if (oo_state > 0) (void)omsi::sound::restore_app_session_volume();
+        // (on a worker: asking Windows for the audio sessions of every device froze the picture for 0.2 s)
+        if (oo_state > 0)
+            omsi::JobSystem::global().submit([] { (void)omsi::sound::restore_app_session_volume(); }, omsi::JobSystem::Priority::Low);
         return oo_state > 0;
     };
     // Bus picker preview: a throw-away openOMSI vehicle (scripts initialised, coupled sections towed) read once -
@@ -446,6 +451,9 @@
     std::size_t surface_scan_i = 0, surface_scan_n = 0;
     const void* surface_scan_data = nullptr;
     bool surface_scanning = false;
+    std::vector<std::uint64_t> surface_keys_list; // of bus_surfaces, one for one
+    std::int32_t surface_last_id = 0, surface_scan_last_id = 0; // id of the last object looked at
+    double surface_full_t = -100.0;
     auto refresh_surface_index = [&]() {
         if (!surface_scanning) {
             if (edit_objects.size() == surface_nobj && edit_objects.data() == surface_obj_data) return;
@@ -453,16 +461,31 @@
             if (now - surface_scan_t < 0.5) return; // (tiles streaming in: at most twice a second)
             surface_scan_t = now;
             surface_scanning = true;
-            surface_scan_i = 0;
-            surface_scan.clear();
-            surface_scan_keys.clear();
             surface_scan_n = edit_objects.size();
             surface_scan_data = edit_objects.data();
+            if (surface_nobj != ~std::size_t{0} && surface_nobj > 0 && surface_scan_n > surface_nobj &&
+                edit_objects[surface_nobj - 1].id == surface_last_id && now - surface_full_t < 5.0) {
+                // (only more at the end: those alone; everything again every few seconds)
+                surface_scan_i = surface_nobj;
+                surface_scan_last_id = surface_last_id;
+                surface_scan = bus_surfaces;
+                surface_scan_keys = surface_keys_list;
+            } else {
+                surface_full_t = now;
+                surface_scan_i = 0;
+                surface_scan.clear();
+                surface_scan_keys.clear();
+            }
         }
         if (edit_objects.size() != surface_scan_n || edit_objects.data() != surface_scan_data) {
-            surface_scan_i = 0; // (the list changed under the scan: from the start)
-            surface_scan.clear();
-            surface_scan_keys.clear();
+            // (more at the end, as while the attached objects go down: on with it. From the start each time it never got
+            //  through, looking up 4000 objects a picture all the while)
+            if (edit_objects.size() < surface_scan_i ||
+                (surface_scan_i > 0 && edit_objects[surface_scan_i - 1].id != surface_scan_last_id)) {
+                surface_scan_i = 0;
+                surface_scan.clear();
+                surface_scan_keys.clear();
+            }
             surface_scan_n = edit_objects.size();
             surface_scan_data = edit_objects.data();
         }
@@ -481,9 +504,11 @@
                                                              std::lround(o.position.y * 10.f) * 19349663L);
             surface_scan_keys.push_back((static_cast<std::uint64_t>(static_cast<std::uint32_t>(o.id)) << 32) ^ pos_hash);
         }
+        if (surface_scan_i > 0) surface_scan_last_id = edit_objects[surface_scan_i - 1].id;
         if (surface_scan_i < surface_scan_n) return; // (more next frame)
         surface_scanning = false;
         surface_nobj = surface_scan_n;
+        surface_last_id = surface_scan_last_id;
         surface_obj_data = surface_scan_data;
         // what came and what went
         std::unordered_map<std::uint64_t, std::array<float, 4>> keys_new;
@@ -501,6 +526,8 @@
         if (changed.empty()) return;
         surface_keys_now = std::move(keys_new);
         bus_surfaces = std::move(surface_scan);
+        surface_keys_list = std::move(surface_scan_keys);
+        surface_scan_keys = {};
         surface_scan = {};
         surface_cells.clear();
         for (std::uint32_t i = 0; i < bus_surfaces.size(); ++i) {
@@ -623,6 +650,16 @@
             const auto* sco = sco::load_sco(o.sco_path);
             if (!sco) continue;
             bus_obj_cands.push_back({i, o.id, sco});
+            // its [collision_mesh] read on a worker, 170 m ahead of the bus (it was read when the bus came near: a hitch)
+            if (!sco->collision_mesh.empty() && sco->fixed && !sco->surface && !sco->no_collision) {
+                static std::unordered_set<std::string> s_asked;
+                if (s_asked.insert(omsi::path_text(o.sco_path) + '|' + sco->collision_mesh).second)
+                    omsi::JobSystem::global().submit(
+                        [dir = o.sco_path.parent_path(), mesh = sco->collision_mesh] {
+                            (void)omsi::vehicle::load_collision_shape(sco::resolve_sco_o3d(dir, mesh));
+                        },
+                        omsi::JobSystem::Priority::Low);
+            }
         }
     };
     auto bus_ground = [&](float ex, float ey, float z_hint) {
@@ -972,7 +1009,8 @@
     // mirror a frame by turns. The renderer draws them and shows them on the "reflexionN" meshes.
     auto update_bus_mirrors = [&](const OmsiBusInst& b) {
         const auto& cams = b.doc.reflexion_cameras;
-        if (cams.empty()) {
+        const auto& mirror_gfx = panel.imgui_state().gfx;
+        if (cams.empty() || !mirror_gfx.mirrors) {
             renderer.set_mirror_views(nullptr, 0, -1);
             return;
         }
@@ -1029,7 +1067,7 @@
             v.eye[0] = e3.x;
             v.eye[1] = e3.y;
             v.eye[2] = e3.z;
-            v.range = 300.f;
+            v.range = mirror_gfx.mirror_distance;
             views.push_back(v);
         }
         static unsigned s_turn = 0;
@@ -1214,9 +1252,26 @@
         }
         // (decoded on a worker now: switched on the first time - a destination sign, the lamps - six of them
         //  read on the main thread at once froze the editor for 1.2 s)
+        // (asked for and gone on: waited for here, mesh by mesh, the first bus of a type held the picture up for 0.2 s
+        //  while driving. The same file not again within a minute)
+        static std::unordered_map<std::wstring, std::chrono::steady_clock::time_point> s_asked;
         std::vector<std::filesystem::path> pre;
-        for (const auto& c : out) pre.push_back(c.on_path);
-        if (!pre.empty()) gfx::dx12::prefetch_textures_cpu(pre);
+        const auto now = std::chrono::steady_clock::now();
+        for (const auto& c : out) {
+            auto [it, fresh] = s_asked.try_emplace(c.on_path.native(), now);
+            if (!fresh && now - it->second < std::chrono::seconds(60)) continue;
+            it->second = now;
+            pre.push_back(c.on_path);
+        }
+        if (!pre.empty())
+            omsi::JobSystem::global().submit(
+                [pre]() {
+                    try {
+                        gfx::dx12::prefetch_textures_cpu(pre);
+                    } catch (...) {
+                    }
+                },
+                omsi::JobSystem::Priority::Low);
         return out;
     };
     // set chunk `ch`'s change slots for the variables now (`state`: what each slot shows, -1 unknown)
@@ -1859,7 +1914,11 @@
             const omsi::vehicle::Vec3d pos{o.position.x, o.position.y, o.position.z + tz};
             if (sco->crash_pole) bus_poles[o.id] = {sco->crash_pole_mass_t, sco->crash_pole_load_kn};
             if (!sco->collision_mesh.empty()) {
-                const auto mesh_path = sco::resolve_sco_o3d(o.sco_path.parent_path(), sco->collision_mesh);
+                // (where its file is: looked up on the disk once per object type, not at every metre driven)
+                static std::unordered_map<std::string, std::filesystem::path> s_mesh_path;
+                auto [pit, fresh] = s_mesh_path.try_emplace(omsi::path_text(o.sco_path) + '|' + sco->collision_mesh);
+                if (fresh) pit->second = sco::resolve_sco_o3d(o.sco_path.parent_path(), sco->collision_mesh);
+                const auto& mesh_path = pit->second;
                 if (auto shape = omsi::vehicle::load_collision_shape(mesh_path)) {
                     const omsi::vehicle::MeshObstacle mo(shape, pos, o.rotation_deg.x, o.id);
                     mo.parts_near(probe_box, bus_obstacles);
@@ -2171,9 +2230,8 @@
     // its half length): a car crossing ahead or standing in the lane, not one in the next lane.
     auto traffic_gap_on_route = [&](const std::vector<std::array<float, 3>>& route, std::size_t i0, float reach) -> float {
         if (!ai_traffic || i0 + 1 >= route.size()) return 1e9f;
-        static std::vector<float> buf;
-        buf.resize(4 * 512);
-        const std::size_t n = oo_traffic_bodies(ai_traffic, buf.data(), 512);
+        const std::vector<float>& buf = ai_bodies_snap;
+        const std::size_t n = buf.size() / 4;
         if (n == 0) return 1e9f;
         const auto& o = route[i0];
         std::vector<std::size_t> close_k;
@@ -2791,6 +2849,7 @@
                     s2.tile = bs.tile_index;
                     if (s2.name.empty()) s2.name = bs.name;
                 }
+            if (s2.tile < 0) s2.tile = st.tile_index; // (a map whose stop list leaves the tile out: the trip has it)
             ai_trip.stops.push_back(s2);
         }
         ai_trip.on = !ai_trip.stops.empty();
@@ -2954,6 +3013,11 @@
             }
             ai_trip.replan_t += dt;
             const float rest_to_goal = static_cast<float>(ai_trip.goal_route_i) - static_cast<float>(ai_drive.route_i);
+            if (ai_drive.route.size() < 2 && ai_trip.replan_t < 1.f) {
+                // (no way found: once a second, not every picture - each look goes over all the roads around)
+                oo_set_analog(b.oo, 1, 0.f, 0.7f, 0.f);
+                return;
+            }
             if (ai_drive.route.size() < 2 || (ai_trip.replan_t > 3.f && (!ai_trip.exact || rest_to_goal < -5.f))) {
                 ai_trip.replan_t = 0.f;
                 if (!trip_route(b) && ai_drive.route.size() < 2) {
@@ -3265,7 +3329,10 @@
         }
         bus_lap(1);
         // paint: the scheme's textures decode on a worker; a slot shows its own until then
+        // (3 ms of them a frame: the whole bus at once was a hitch)
+        const auto paint_t0 = std::chrono::steady_clock::now();
         for (auto pit = b.paint.begin(); pit != b.paint.end();) {
+            if (std::chrono::steady_clock::now() - paint_t0 > std::chrono::milliseconds(3)) break;
             const auto& [pch, key, file] = *pit;
             renderer.set_chunk_freetex_variant(pch, key, file);
             if (renderer.chunk_freetex_variant_ready(pch, key, file)) pit = b.paint.erase(pit);
@@ -3452,14 +3519,12 @@
             static bool s_had_ai = false;
             if (panel.imgui_state().col_bus_ai && ai_traffic) {
                 static std::vector<OoBox> all;
-                static std::vector<float> bodies;
+                const std::vector<float>& bodies = ai_bodies_snap;
                 all = oo_boxes;
-                bodies.resize(4 * 512);
-                const std::size_t nb = oo_traffic_bodies(ai_traffic, bodies.data(), 512);
-                const int nc = oo_traffic_car_count(ai_traffic);
+                const std::size_t nb = bodies.size() / 4;
+                const int nc = static_cast<int>(ai_body_mats_snap.size());
                 for (int i = 0; i < nc; ++i) {
-                    float m16[16]{};
-                    if (!oo_traffic_car_body(ai_traffic, i, m16)) continue;
+                    const auto& m16 = ai_body_mats_snap[static_cast<std::size_t>(i)];
                     const double cx = m16[12], cy = m16[13], cz = m16[14];
                     if (std::fabs(cx - b.x) > 60.0 || std::fabs(cy - b.y) > 60.0) continue;
                     double hl = 2.3, hw = 0.95;
@@ -3573,7 +3638,7 @@
         }
         if (!b.session_checked && b.age > 2.f) {
             b.session_checked = true;
-            (void)omsi::sound::restore_app_session_volume();
+            omsi::JobSystem::global().submit([] { (void)omsi::sound::restore_app_session_volume(); }, omsi::JobSystem::Priority::Low);
         }
         run_autopilot(b, dt);
         bus_lap(4);

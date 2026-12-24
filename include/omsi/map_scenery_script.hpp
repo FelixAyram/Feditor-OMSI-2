@@ -74,6 +74,7 @@ private:
         sco::ScoTrafficLightsGroup group{};
         float elapsed = 0.f;
         bool started = false; // clock seeded from the time of day on the first advance
+        mutable std::int8_t demand = -1; // whether one of its lights is a level crossing's (-1: not looked at yet)
     };
 
     struct ScriptInstance {

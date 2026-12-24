@@ -284,16 +284,23 @@ PrPS vs_precip(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
 float4 ps_precip(PrPS i) : SV_TARGET { return i.col; }
 )";
 
-// [light_enh] / [light_enh_2] coronas (OMSI SDK: the glow of a vehicle's lamp - a camera-facing picture at the
-// lamp, its size in metres, its colour; a [light_enh_2] with an axis shows towards that axis only, an omni one
-// all round). They light nothing (Omsi.exe's lamps light the world with [spotlight] / [interiorlight] only).
+// The glow of a lit lamp: [light_enh] / [light_enh_2] of vehicles, traffic lights and signs, and the street lamps by
+// night. As a lens and an eye see it: a small core, almost white in the middle, in a halo of the lamp's colour that
+// falls off with the square of the distance and has no edge; a headlight looking into the eye glares, with a thin
+// streak across. They light nothing (Omsi.exe's lamps light the world with [spotlight] / [interiorlight] only).
 const char* const kCoronaBody = R"(
-struct CoPS { float4 pos : SV_POSITION; float2 q : TEXCOORD0; float4 col : COLOR0; };
+struct CoPS {
+    float4 pos : SV_POSITION;
+    float2 q : TEXCOORD0;                   // in halo radii
+    nointerpolation float4 col : COLOR0;    // rgb, w = strength
+    nointerpolation float4 shape : COLOR1;  // x width of the quad (halo radii), y streak, z how white the core burns, w core radius
+};
 CoPS vs_corona(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     CoPS o;
     o.pos = float4(0.0, 0.0, 2.0, 1.0);
     o.q = float2(0.0, 0.0);
     o.col = float4(0.0, 0.0, 0.0, 0.0);
+    o.shape = float4(1.0, 0.0, 0.0, 0.1);
     if (iid >= (uint)gExtra.w) return o;
     const float4 a = gCorona[iid * 3u];
     const float4 dr = gCorona[iid * 3u + 1u];
@@ -302,28 +309,77 @@ CoPS vs_corona(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float3 toCam = gCam.xyz - p;
     const float dist = max(length(toCam), 1e-3);
     toCam /= dist;
-    // towards its axis only (the lens of a brake light is dark from the front)
+    const bool street = dr.w > 1.5 && dr.w < 2.5;
+    const bool lampSignal = dr.w > 2.5;
+    const bool directional = (dr.w > 0.5 && dr.w < 1.5) || dr.w > 3.5;
+    const float hi = max(c.r, max(c.g, c.b));
+    if (hi <= 0.002) return o;
+    const float sat = 1.0 - min(c.r, min(c.g, c.b)) / hi;
+    // towards its axis: dark from behind, brighter and brighter towards the middle of the beam
     float k = 1.0;
-    if (dr.w > 0.5) k = smoothstep(-0.05, 0.55, dot(normalize(dr.xyz), toCam));
-    if (k <= 0.001) return o;
+    float beam = 0.0;
+    if (directional) {
+        const float d = dot(dr.xyz / max(length(dr.xyz), 1e-4), toCam);
+        k = smoothstep(-0.05, 0.6, d);
+        const float head = saturate((0.45 - sat) * 5.0) * (lampSignal ? 0.0 : 1.0); // (white: a headlight)
+        beam = head * pow(saturate(d), 20.0) * saturate(a.w * 4.0);
+        k *= lerp(1.0, 0.7 + 0.5 * beam, head);
+    }
+    // (a street lamp under a hood shines down: from above only a faint rest of it)
+    if (street && dot(dr.xyz, dr.xyz) > 1e-4) k = lerp(0.2, 1.0, smoothstep(-0.35, 0.15, dot(normalize(dr.xyz), toCam)));
+    if (k <= 0.004) return o;
+    // its size in the picture: never under a few pixels (then dimmer: a point far off), never over a tenth of it
+    const float f = length(float3(gViewProj[0][1], gViewProj[1][1], gViewProj[2][1])); // 1 / tan(fov / 2)
+    const float pxPerM = max(0.5 * gStar.w * f / dist, 1e-4);
+    const float halo = street ? 3.2 : (lampSignal ? 2.2 : 2.0);
+    const float want = a.w * halo * (1.0 + 0.6 * beam) * pxPerM;
+    const float cap = 0.10 * gStar.w;
+    const float least = lampSignal ? 5.5 : 4.5;
+    float px = cap * (1.0 - exp(-want / cap));
+    float far = 1.0;
+    if (px < least) {
+        far = max(sqrt(px / least), 0.35);
+        px = least;
+    }
+    const float haze = exp(-min(max(gFog.w, 0.0) * dist, 6.0));
+    const float day = saturate(gDayW.x);
+    k *= far * haze * lerp(1.0, lampSignal ? 0.85 : 0.6, day);
+    const float R = px / pxPerM;
+    const float wide = 1.0 + 1.4 * saturate(beam * 1.3);
     const float3 side = normalize(cross(float3(0.0, 0.0, 1.0), toCam) + float3(1e-5, 0.0, 0.0));
     const float3 up = cross(toCam, side);
     const float u = (vid == 2 || vid == 3 || vid == 5) ? 1.0 : -1.0;
     const float v = (vid == 0 || vid == 2 || vid == 3) ? -1.0 : 1.0;
-    // the glow keeps a few pixels' size far off (a lamp seen 200 m away still twinkles)
-    const float sz = max(a.w, dist * 0.0025);
-    const float3 w = p + toCam * 0.05 + side * (u * sz) + up * (v * sz);
+    // a little before the lamp: the body or the housing round it does not cut the halo with a hard line
+    const float ahead = min(dist * 0.3, directional ? 0.06 + min(R, 1.0) * 0.35 : (street ? 0.3 : 0.08));
+    const float3 w = p + toCam * ahead + (side * (u * wide) + up * v) * (R * (1.0 - ahead / dist));
     o.pos = mul(float4(w, 1.0), gViewProj);
-    o.q = float2(u, v);
+    o.q = float2(u * wide, v);
     o.col = float4(c.rgb, c.a * k);
+    // (few pixels: the core takes them all, or the point would swim between them)
+    o.shape = float4(wide, 0.30 * beam, lerp(0.85, 0.35, saturate(sat * 1.2)), lerp(0.42, street ? 0.09 : 0.13, saturate((px - 4.0) / 20.0)));
     return o;
 }
 float4 ps_corona(CoPS i) : SV_TARGET {
     const float r2 = dot(i.q, i.q);
-    if (r2 >= 1.0) discard;
-    const float g = (1.0 - r2);
-    const float core = g * g * g;
-    return float4(i.col.rgb * (core * 1.6 + g * 0.25) * i.col.a, 1.0);
+    const float ex = i.q.x / i.shape.x;
+    if (r2 >= 1.0 && i.shape.y <= 0.001) discard;
+    const float rc2 = i.shape.w * i.shape.w;
+    const float win = saturate(1.0 - r2);
+    const float haloLight = win * win * (rc2 / (rc2 + r2)); // inverse square, to nothing at its rim
+    const float core = exp(-r2 / rc2);
+    // the streak: a hair across the lens, and a fainter, shorter one up
+    const float winX = saturate(1.0 - ex * ex);
+    const float across = winX * winX * exp(-i.q.y * i.q.y * 900.0) / (1.0 + 10.0 * i.q.x * i.q.x);
+    const float upward = win * win * exp(-i.q.x * i.q.x * 1200.0) / (1.0 + 30.0 * i.q.y * i.q.y);
+    const float hi = max(i.col.r, max(i.col.g, i.col.b));
+    const float3 hot = lerp(i.col.rgb, float3(hi, hi, hi), i.shape.z);
+    float3 l = i.col.rgb * (haloLight * 0.75) + hot * (core * 1.7) + hot * ((across + upward * 0.4) * i.shape.y);
+    l = 1.0 - exp(-max(l * i.col.a, 0.0)); // (rolls off towards white, no flat clipped disc)
+    // half a step of noise: no rings in the dark
+    const float n = frac(52.9829189 * frac(dot(i.pos.xy, float2(0.06711056, 0.00583715)))) - 0.5;
+    l = saturate(l + n / 255.0 * saturate(max(l.r, max(l.g, l.b)) * 255.0));
+    return float4(l, 1.0);
 }
 )";
 
@@ -602,10 +658,10 @@ bool sw_create_water_precip_pipelines(HelloO3dRenderer::Impl& d) {
     sw_default_pso_desc(d, cp);
     cp.InputLayout = {nullptr, 0};
     {
-        auto& rt = cp.BlendState.RenderTarget[0]; // additive: a glow over what is behind it
-        rt.BlendEnable = TRUE;
+        auto& rt = cp.BlendState.RenderTarget[0]; // a glow over what is behind it, laid on as a
+        rt.BlendEnable = TRUE;                    // screen: two lamps together or a bright wall do not clip to white
         rt.SrcBlend = D3D12_BLEND_ONE;
-        rt.DestBlend = D3D12_BLEND_ONE;
+        rt.DestBlend = D3D12_BLEND_INV_SRC_COLOR;
         rt.BlendOp = D3D12_BLEND_OP_ADD;
         rt.SrcBlendAlpha = D3D12_BLEND_ZERO;
         rt.DestBlendAlpha = D3D12_BLEND_ONE;

@@ -130,6 +130,10 @@ void apply_quality_preset(const MapEditorImGuiArgs& args, int q) {
     st.gfx.ao = p.ao;
     st.gfx.bloom = p.bloom;
     st.gfx.sharpen = p.sharpen;
+    st.gfx.mirror_distance = p.mirror_distance;
+    st.gfx.mirror_px = p.mirror_px;
+    st.gfx.mirror_hz = p.mirror_hz;
+    st.gfx.mirror_min_px = p.mirror_min_px;
     st.show_sun_shadows = p.shadows;
     st.shadow_map_size = static_cast<std::uint32_t>(p.shadow_size);
     st.shadow_distance_m = p.shadow_distance_m;
@@ -319,6 +323,35 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
                               st.shadow_distance_m > 0.f ? "%.0f m" : i18n::tr_lit("radio visual"),
                               i18n::tr_lit("Hasta donde llegan las sombras (0 = el radio visual). Mas lejos = sombras mas gruesas cerca."));
             changed |= check(i18n::tr_lit("Rayos de luz Plus (mas costoso)"), &st.shaft_plus);
+        }
+        ImGui::EndDisabled();
+        section(i18n::tr_lit("Espejos del bus"));
+        changed |= check(i18n::tr_lit("Espejos con imagen"), &g.mirrors,
+                         i18n::tr_lit("Apagado: los espejos muestran su textura fija y no cuestan nada."));
+        ImGui::BeginDisabled(!g.mirrors);
+        changed |= check(i18n::tr_lit("Sombras en los espejos"), &g.mirror_shadows,
+                         i18n::tr_lit("Sin sombras los espejos se dibujan más rápido."));
+        changed |= slider(i18n::tr_lit("Distancia en los espejos"), &g.mirror_distance, 30.f, 800.f, "%.0f m",
+                          i18n::tr_lit("Hasta dónde se ven los objetos y autos en los espejos. "
+                                       "El suelo y las calles llegan siempre a 250 m por lo menos."));
+        {
+            const int v[] = {256, 512, 1024};
+            const char* n[] = {"256", "512", "1024"};
+            changed |= segmented(i18n::tr_lit("Resolución de los espejos"), &g.mirror_px, v, n, 3);
+            const int v2[] = {10, 15, 20, 30, 0};
+            const char* n2[] = {"10", "15", "20", "30", i18n::tr_lit("Todas")};
+            changed |= segmented(i18n::tr_lit("Imágenes por segundo"), &g.mirror_hz, v2, n2, 5,
+                                 i18n::tr_lit("Cuántas veces por segundo se actualiza cada espejo. "
+                                              "Se dibuja uno por cuadro como mucho, y solo los que se ven."));
+            int part = g.mirror_min_px >= 8 ? 8 : g.mirror_min_px >= 4 ? 5 : 3;
+            const int v3[] = {8, 5, 3};
+            const char* n3[] = {i18n::tr_lit("Bajo"), i18n::tr_lit("Medio"), i18n::tr_lit("Alto")};
+            if (segmented(i18n::tr_lit("Detalle en los espejos"), &part, v3, n3, 3,
+                          i18n::tr_lit("Las piezas que en el espejo quedarían más chicas que unos píxeles no se dibujan. "
+                                       "Bajo: más FPS."))) {
+                g.mirror_min_px = part;
+                changed = true;
+            }
         }
         ImGui::EndDisabled();
         section(i18n::tr_lit("Ambiente"));

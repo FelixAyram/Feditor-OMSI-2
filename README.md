@@ -25,11 +25,24 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.27](#new-in-127) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.28](#new-in-128) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.28
+
+- **Smoother driving on heavy maps:** in our test, the map of lines 84 and 59 together, in Ultra with 400 cars, went from 78 to 94 fps on average, and the longest freeze from 210 to 46 ms (Ryzen 5 3400G and RX 570).
+- **Traffic no longer holds up the picture:** it works on the side, and the picture does not wait for it. Articulated buses and parked cars no longer freeze it when they appear.
+- **Big maps fill up faster:** maps with very many objects, such as Grande Porto, finish loading them several times faster.
+- **Bus mirrors, your way:** in Settings > Graphics you choose shadows, distance, resolution, pictures per second and detail, or switch the mirrors off. Only the mirrors in view are drawn.
+- **Traffic lights you can always read:** shadows no longer darken them, they show from far away and they shine by day too.
+- **Nicer lamps:** the lights of cars, buses and street lamps look more natural.
+- **Routes start where they should:** some routes put the bus in the wrong place when the map did not say where the first stop is. Fixed.
+- **Less to draw:** tiny parts far away that nobody can see are left out.
+
+Results depend on the PC, the map and the settings.
 
 ## New in 1.27
 

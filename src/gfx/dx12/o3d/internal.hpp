@@ -59,6 +59,26 @@ void gpu_release_later(Microsoft::WRL::ComPtr<ID3D12Resource>&& r);
 
 // Rain: which textures get wet (road surfaces - asphalt, cobbles, pavements), by the file name. OpenOMSI-like:
 // only those shine when it rains; grass, walls, buildings stay as they are.
+// A traffic light's mesh by its name (Ampel_Kfz.o3d, Semaforo..., traffic_light...): 0 no, 1 its housing, 2 a lens (a mesh
+// of its own that shows while its lamp is on). Poles and the crossings named after their lights are not.
+inline int traffic_light_mesh(const std::filesystem::path& p) {
+    std::string n = p.filename().string();
+    for (auto& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const auto has = [&n](std::initializer_list<const char*> l) {
+        for (const char* k : l)
+            if (n.find(k) != std::string::npos) return true;
+        return false;
+    };
+    if (!has({"ampel", "semaf", "semaph", "traffic_light", "trafficlight", "traffic light", "lichtsignal", "stoplight", "svetofor",
+              "sygnalizator", "verkeerslicht"}))
+        return 0;
+    if (has({"mast", "pole", "poste", "pfosten", "stange", "main", "side", "cross", "kreuz", "surf", "schatten", "shadow"})) return 0;
+    return has({"_red", "_green", "_yellow", "_rot", "_gruen", "_grun", "_gelb", "_rojo", "_verde", "_amar", "_r.o3d", "_g.o3d",
+                "_y.o3d"})
+               ? 2
+               : 1;
+}
+
 inline bool wet_texture_name(const std::filesystem::path& p) {
     if (p.empty()) return false;
     std::string n = p.filename().string();
@@ -255,6 +275,13 @@ struct GpuMeshChunk {
     bool wind_sway = false;    // vegetation: VS sway + tilted lighting (tree billboards)
     bool interior = false;     // [illumination_interior] names a lamp: lit by its vehicle's [interiorlight]s
     bool vehicle_self = false; // a mesh of the player's bus: its own headlight pools leave it dark
+    // the mirrors' glasses in it (a cab's mirrors are often one mesh): which mirror each shows, its middle and radius
+    struct MirrorGlass {
+        int index = 0;
+        DirectX::XMFLOAT3 mid{};
+        float radius = 0.f;
+    };
+    std::shared_ptr<const std::vector<MirrorGlass>> mirror_glass;
     // [smoothskin]: the vertices as uploaded (their uvs) - update_chunk_skin writes the bones' pose over them
     std::shared_ptr<std::vector<omsi::o3d::Vertex>> skin_base;
     struct SkinRing {
@@ -751,7 +778,7 @@ float SampleShadowCascade(float3 worldPos, float3 N, int ci) {
 #endif
 }
 float SampleShadowCSM(float3 worldPos, float3 N, float viewZ) {
-    if (gCamPos.w < 0.5) return 1.0;
+    if (gCamPos.w < 0.5 || gSunShadowEnable < 0.5) return 1.0;
     float farEdge = gCascadeSplits.z;
     if (viewZ > farEdge) return 1.0;
     int ci = 2;
@@ -1174,6 +1201,7 @@ R"(
         float3 L = normalize(gSunDir);
         float ndl = saturate(dot(N, L));
         float sh = SampleShadowCSM(pin.worldPos, mapBits != 0 ? Ngeom : N, pin.viewZ);
+        if (gMaterialMode < 0.5 && (uint)(gDetailDistance + 0.5) == 0xA8A8A9u) sh = 1.0; // (a traffic light is read in any shade)
         lit += base * gSunColor * ndl * sh * crownSun;
         if (mapBits != 0) lit += gSunColor * sh * MapSpec(ms, L) + mapSpec;
         if (reliefQ > 0) {
@@ -1337,6 +1365,8 @@ R"(
         // (at the texture's own level, as D3D clamps emissive + light to 1: boosted, a lens glowed like a
         //  lamp by day and stood out flat from afar)
         emis_floor = albedo.rgb * em;
+        // (a traffic light's housing: less of it at night, or it stood there like a lit sign)
+        if (ep == 0xA8A8A9u) emis_floor *= 1.0 - 0.7 * gNightBlend;
     }
     lit *= 2.0; // +1 stop exposure before AgX
     lit = TonemapAgX(lit);
@@ -1598,7 +1628,7 @@ float SampleShadowCascade(float3 worldPos, float3 N, int ci) {
 #endif
 }
 float SampleShadowCSM(float3 worldPos, float3 N, float viewZ) {
-    if (gCamPos.w < 0.5) return 1.0;
+    if (gCamPos.w < 0.5 || gSunShadowEnable < 0.5) return 1.0;
     float farEdge = gCascadeSplits.z;
     if (viewZ > farEdge) return 1.0;
     int ci = 2;
@@ -1962,6 +1992,7 @@ R"(
         float3 L = normalize(gSunDir);
         float ndl = saturate(dot(N, L));
         float sh = SampleShadowCSM(pin.worldPos, mapBits != 0 ? Ngeom : N, pin.viewZ);
+        if (gMaterialMode < 0.5 && (uint)(gDetailDistance + 0.5) == 0xA8A8A9u) sh = 1.0; // (a traffic light is read in any shade)
         lit += base * gSunColor * ndl * sh * crownSun;
         if (mapBits != 0) lit += gSunColor * sh * MapSpec(ms, L) + mapSpec;
         if (reliefQ > 0) {
@@ -2124,6 +2155,8 @@ R"(
         // (at the texture's own level, as D3D clamps emissive + light to 1: boosted, a lens glowed like a
         //  lamp by day and stood out flat from afar)
         emis_floor = albedo.rgb * em;
+        // (a traffic light's housing: less of it at night, or it stood there like a lit sign)
+        if (ep == 0xA8A8A9u) emis_floor *= 1.0 - 0.7 * gNightBlend;
     }
     lit *= 2.0; // +1 stop exposure before AgX
     lit = TonemapAgX(lit);
@@ -2438,9 +2471,11 @@ struct HelloO3dRenderer::Impl {
         D3D12_RESOURCE_STATES color_state = D3D12_RESOURCE_STATE_RENDER_TARGET;
         bool ready = false;
         bool drawn = false; // has a picture (its meshes keep their own texture until then)
+        double last = 0.0;  // when it was drawn last (s, steady clock)
+        float seen_px = 0.f; // how big its glass is in this frame's picture (0: not in it)
     };
     static constexpr int kMaxMirrors = 8;
-    static constexpr UINT kMirrorPx = 512;
+    UINT mirror_px() const { return static_cast<UINT>((std::clamp)(gfx.mirror_px, 128, 1024)); }
     MirrorRt mirrors[kMaxMirrors];
     ComPtr<ID3D12DescriptorHeap> mirror_rtv_heap, mirror_dsv_heap;
     struct MirrorViewState {
@@ -2449,7 +2484,14 @@ struct HelloO3dRenderer::Impl {
         float range = 300.f;
     };
     std::vector<MirrorViewState> mirror_views;
-    int mirror_draw = -1;
+    int mirror_draw = -1; // >= 0: the mirrors are live
+    int mirror_now = -1;  // the one drawn this frame (picked by the renderer among those in the picture)
+    // the chunks near enough for a mirror, by blocks of the chunk list: two blocks are looked at again per picture (all
+    // 40000 chunks for every picture were milliseconds of cache misses)
+    std::vector<std::vector<std::uint32_t>> mirror_near;
+    std::size_t mirror_near_next = 0;
+    float mirror_near_eye[2]{};
+    float mirror_near_range = 0.f; // the range they were chosen for
     // Offscreen MSAA (flip swapchain is always 1×). Resolved to scene_color or backbuffer.
     UINT msaa_samples = 1;
     UINT msaa_quality = 0;

@@ -150,7 +150,7 @@
             std::int32_t parent_spline_id = 0;
             std::filesystem::path sco_path;
         };
-        constexpr std::size_t kSaKickBatch = 32;
+        constexpr std::size_t kSaKickBatch = 256; // (each batch takes a copy of all the splines)
         std::vector<In> ins;
         ins.reserve((std::min)(kSaKickBatch, sa_spawn_queue.size() - sa_spawn_queue_i));
         for (std::size_t i = sa_spawn_queue_i; i < sa_spawn_queue.size() && ins.size() < kSaKickBatch; ++i) {
@@ -259,6 +259,9 @@
                 }
             }
 
+            std::unordered_map<std::int32_t, const map::SplineInst*> by_id;
+            by_id.reserve(splines.size() * 2);
+            for (const auto& s : splines) by_id.emplace(s.id, &s);
             seq_for(ins.size(), [&](std::size_t i) {
                 auto& slot = *(*slots)[base + i];
                 const auto& in = ins[i];
@@ -267,12 +270,7 @@
                     return;
                 }
                 const map::SplineInst* parent = nullptr;
-                for (const auto& s : splines) {
-                    if (s.id == in.parent_spline_id) {
-                        parent = &s;
-                        break;
-                    }
-                }
+                if (const auto it = by_id.find(in.parent_spline_id); it != by_id.end()) parent = it->second;
                 if (!parent || parent->length <= 1.e-4f) {
                     slot.ready.store(true, std::memory_order_release);
                     return;
@@ -286,12 +284,7 @@
                 slot.poses.reserve(along.size());
                 for (const auto& hit : along) {
                     const map::SplineInst* pose_sp = parent;
-                    for (const auto& s : splines) {
-                        if (s.id == hit.spline_id) {
-                            pose_sp = &s;
-                            break;
-                        }
-                    }
+                    if (const auto it = by_id.find(hit.spline_id); it != by_id.end()) pose_sp = it->second;
                     SaCpuPose p{};
                     p.spline_id = hit.spline_id;
                     p.along = hit.along;
@@ -658,7 +651,13 @@
                 return;
             }
         }
-        {
+        // (the queue is gone through when tiles came or went, and twice a second)
+        static std::size_t s_prune_tiles = 0;
+        static auto s_prune_t = std::chrono::steady_clock::time_point{};
+        if (const auto now_p = std::chrono::steady_clock::now();
+            world.tiles().size() != s_prune_tiles || now_p - s_prune_t > std::chrono::milliseconds(500)) {
+            s_prune_tiles = world.tiles().size();
+            s_prune_t = now_p;
             std::unordered_set<std::int64_t> loaded;
             loaded.reserve(world.tiles().size() * 2);
             for (const auto& t : world.tiles()) {
@@ -700,7 +699,12 @@
         // Defer first pump so async remesh + DXGI settle (avoids loader pool races on frame 0).
         static std::atomic<int> s_sa_defer_pumps{1};
         if (s_sa_defer_pumps.fetch_sub(1) >= 0) return;
-        sa_kick_cpu();
+        // The next batch is read once the ones read before are down. It was read as soon as the thread was free, and
+        // nothing goes down while it works: a map with 11 000 attached objects stood without any of them for minutes.
+        const auto sa_prepared = [&](std::size_t ei) {
+            return ei >= edit_spline_attachments.size() || sa_spawned_entries.count(ei) != 0 || sa_cpu_by_entry.count(ei) != 0;
+        };
+        if (sa_spawn_queue_i >= sa_spawn_queue.size() || !sa_prepared(sa_spawn_queue[sa_spawn_queue_i])) sa_kick_cpu();
         // Do not GPU-spawn while the SA CPU prefetch thread is still loading .sco/.o3d and
         // writing sa_cpu_slots — parallel spawn_sa_entry on the UI thread caused heap races
         // (process exit 0xC0000409 right after "SA pump", often with no error line).
@@ -708,7 +712,17 @@
             o3d_defer_if_unready = false;
             return;
         }
-        sa_synth_cursor = compute_sa_synth_object_id();
+        // (over all objects and splines: again only when something else than this pump added some)
+        static std::size_t s_synth_n = 0;
+        static auto s_synth_t = std::chrono::steady_clock::time_point{};
+        const auto synth_n = [&] {
+            return edit_objects.size() + edit_splines.size() + edit_spline_attachments.size() + edit_attachments.size();
+        };
+        if (const auto now_s = std::chrono::steady_clock::now();
+            synth_n() != s_synth_n || now_s - s_synth_t > std::chrono::seconds(1)) {
+            sa_synth_cursor = compute_sa_synth_object_id();
+            s_synth_t = now_s;
+        }
         o3d_defer_if_unready = true;
         // Wall-clock only (caller derives slice from measured frame time). First entry always runs.
         const auto budget_end = std::chrono::steady_clock::now() +
@@ -722,6 +736,7 @@
         std::size_t visited = 0;
         while (visited < pass_n && sa_spawn_queue_i < sa_spawn_queue.size() &&
                ((ok + skip == 0 && defer < 48) || std::chrono::steady_clock::now() < budget_end)) {
+            if (!sa_prepared(sa_spawn_queue[sa_spawn_queue_i])) break; // (the next batch)
             ++visited;
             const std::size_t entry_i = sa_spawn_queue[sa_spawn_queue_i++];
             sa_spawn_queued.erase(entry_i);
@@ -737,6 +752,7 @@
             else
                 ++skip;
         }
+        s_synth_n = synth_n();
         sa_queue_compact();
         sa_spawn_active = !sa_spawn_queue.empty();
         if (!sa_spawn_active) sa_spawn_queued.clear();

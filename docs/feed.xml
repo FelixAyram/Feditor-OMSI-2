@@ -5,10 +5,17 @@
   <link rel="alternate" href="https://felixayram.github.io/Feditor-OMSI-2/"/>
   <link rel="self" href="https://felixayram.github.io/Feditor-OMSI-2/feed.xml"/>
   <id>https://felixayram.github.io/Feditor-OMSI-2/</id>
-  <updated>2026-12-23T21:18:00Z</updated>
+  <updated>2026-12-23T23:59:00Z</updated>
   <author><name>Felix Ayram</name><uri>https://github.com/FelixAyram</uri></author>
   <rights>AGPL-3.0</rights>
   <icon>https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg</icon>
+  <entry>
+    <title>Feditor 1.28</title>
+    <link rel="alternate" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.28"/>
+    <id>https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.28</id>
+    <updated>2026-12-23T23:59:00Z</updated>
+    <summary>Manejar es más fluido en mapas pesados: de 78 a 94 fps en Ultra con 400 autos. Además, espejos del bus configurables, semáforos que siempre se leen y luces más naturales.</summary>
+  </entry>
   <entry>
     <title>Feditor 1.27</title>
     <link rel="alternate" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.27"/>

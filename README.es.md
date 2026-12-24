@@ -25,11 +25,24 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.27](#novedades-de-la-127) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.28](#novedades-de-la-128) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.28
+
+- **Manejar es más fluido en mapas pesados:** en nuestra prueba, el mapa de las líneas 84 y 59 juntas, en Ultra y con 400 autos, pasó de 78 a 94 fps de promedio, y el tirón más largo de 210 a 46 ms (Ryzen 5 3400G y RX 570).
+- **El tráfico ya no frena la imagen:** se calcula aparte y la imagen no lo espera. Los articulados y los autos estacionados tampoco la congelan al aparecer.
+- **Los mapas grandes se completan antes:** los que tienen muchísimos objetos, como Grande Porto, terminan de cargarlos varias veces más rápido.
+- **Espejos del bus a tu gusto:** en Ajustes > Gráficos elegís sombras, distancia, resolución, imágenes por segundo y detalle, o los apagás. Sólo se dibujan los espejos que se ven.
+- **Semáforos que siempre se leen:** las sombras ya no los oscurecen, se ven desde lejos y también iluminan de día.
+- **Luces más lindas:** los faros de los autos, de los buses y de la calle se ven más naturales.
+- **Los recorridos empiezan donde deben:** algunos ponían el bus en otro lugar cuando el mapa no decía dónde está la primera parada. Corregido.
+- **Menos para dibujar:** las piezas muy chicas y lejanas que nadie llega a ver se dejan afuera.
+
+El resultado depende de la PC, del mapa y de los ajustes.
 
 ## Novedades de la 1.27
 

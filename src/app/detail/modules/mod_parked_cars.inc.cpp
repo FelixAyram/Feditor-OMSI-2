@@ -61,7 +61,37 @@
         parked_none.clear();
         parked_retry.clear();
     };
-    // the car for space `o`: 1 placed, 0 the space stays empty, -1 try again shortly
+    // a car type's meshes and textures read on a worker before its first car goes up (0.2 s of a standing picture)
+    std::unordered_map<std::wstring, std::shared_ptr<std::atomic<bool>>> parked_read;
+    auto parked_type_read = [&](const std::filesystem::path& car_path, const sco::SceneryObject& car) -> bool {
+        auto [it, fresh] = parked_read.try_emplace(car_path.native());
+        if (!fresh) return it->second->load(std::memory_order_acquire);
+        it->second = std::make_shared<std::atomic<bool>>(false);
+        std::vector<std::filesystem::path> meshes;
+        for (const auto& mr : car.meshes)
+            if (mr.is_o3d && mr.lod_index <= 1) meshes.push_back(mr.mesh_file);
+        omsi::JobSystem::global().submit(
+            [meshes, done = it->second, root = cfg.omsi_root]() {
+                try {
+                    std::vector<std::filesystem::path> texs;
+                    std::unordered_set<std::wstring> seen;
+                    for (const auto& p : meshes) {
+                        const auto m = o3d::load_mapped_shared(p);
+                        if (!m || !m->valid()) continue;
+                        for (const auto& mt : m->mesh().parse_materials())
+                            if (!mt.texture.empty())
+                                if (const auto t = gfx::dx12::resolve_texture_path(p, mt.texture, root))
+                                    if (seen.insert(t->native()).second) texs.push_back(*t);
+                    }
+                    if (!texs.empty()) gfx::dx12::prefetch_textures_cpu(texs);
+                } catch (...) {
+                }
+                done->store(true, std::memory_order_release);
+            },
+            omsi::JobSystem::Priority::Low);
+        return false;
+    };
+    // the car for space `o`: 1 placed, 0 the space stays empty, -1 try again shortly, -2 its type is being read
     auto parked_place = [&](const map::MapObjectInst& o, const sco::SceneryObject& space) -> int {
         int index = 0;
         if (!o.strings.empty()) {
@@ -77,6 +107,7 @@
         const auto car_path = cfg.omsi_root / std::filesystem::u8path(list[(h / 4) % list.size()]);
         const sco::SceneryObject* car = cached_sco(car_path);
         if (!car || car->meshes.empty()) return 0;
+        if (!parked_type_read(car_path, *car)) return -2;
         const bool abs_z = sco::skip_terrain_add(space);
         // (a carpark on a [splineAttachement]: its Z is the spline's, absolute already - as the scenery places it,
         //  sco_world_matrix(..., 0) in mod_spline_attach_spawn; with the terrain added again the car floated)
@@ -273,7 +304,9 @@
                 kind = (space && space->special == sco::ScoSpecial::Carpark) ? 1 : 2;
                 if (kind == 2) continue;
                 const int r = parked_place(o, *space);
-                if (r == -1 && (rt == parked_retry.end() || rt->second.second < 8)) {
+                if (r == -2) {
+                    parked_retry[o.id].first = now + 0.3;
+                } else if (r == -1 && (rt == parked_retry.end() || rt->second.second < 8)) {
                     auto& e = parked_retry[o.id];
                     e.first = now + 1.5;
                     ++e.second;

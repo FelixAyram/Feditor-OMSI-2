@@ -990,9 +990,11 @@ void HelloO3dRenderer::populate_command_list() {
     // Screen-size cull: projected diameter / visible height = r / (dist * tan(fov/2)). Compared in squared form
     // (r^2 < k^2 * dist^2), so there is no sqrt and no extra transform - it reuses the world AABB below.
     // NOTE: path rails / decals / surfaces are size-exempt below, so .sco paths never vanish because of it.
-    const float size_k = (d.min_screen_size_pct > 0.f)
-                             ? d.min_screen_size_pct * 0.01f * std::tan(d.camera_fov_y * 0.5f)
-                             : 0.f;
+    // (with the setting off, what would be under two pixels across - 1.2 measured on the picture - is left out all the
+    // same: nothing of it is seen, and the small parts of far buses and street furniture were half of all draws)
+    static const bool s_size_all = std::getenv("FEDITOR_DRAW_TINY") != nullptr; // (diagnostics)
+    const float size_pct = (std::max)(d.min_screen_size_pct, s_size_all || d.scene_h < 200u ? 0.f : 200.f / static_cast<float>(d.scene_h));
+    const float size_k = size_pct > 0.f ? size_pct * 0.01f * std::tan(d.camera_fov_y * 0.5f) : 0.f;
     const float size_k2 = size_k * size_k;
     // Row-vector view-projection (same convention as the WVP written in draw_chunk_batches) used to project
     // world AABB corners for the size test below.
@@ -1000,7 +1002,7 @@ void HelloO3dRenderer::populate_command_list() {
                                           ? DirectX::XMMatrixTranspose(DirectX::XMLoadFloat4x4(&d.view_proj_transposed_))
                                           : DirectX::XMMatrixIdentity();
     const float size_aspect = d.camera_aspect > 0.1f ? d.camera_aspect : 1.6f;
-    const float size_frac = d.min_screen_size_pct * 0.01f;
+    const float size_frac = size_pct * 0.01f;
     using CullHot = HelloO3dRenderer::Impl::CullHot;
     using RI = HelloO3dRenderer::Impl;
     const auto cull_read = [](const GpuMeshChunk& chunk) -> CullHot {
@@ -2298,8 +2300,29 @@ void HelloO3dRenderer::populate_command_list() {
     lists.surface_opaque.reserve(visible_chunks.size() / 2 + 4);
 
     const auto classify_t0 = std::chrono::steady_clock::now();
+    for (auto& m : d.mirrors) m.seen_px = 0.f;
+    const float mirror_px_per_unit = 0.5f * scene_vp.Height / (std::max)(std::tan(d.camera_fov_y * 0.5f), 1.e-3f);
     for (std::size_t i : visible_chunks) {
         const auto& chunk = d.mesh_chunks[i];
+        if (chunk.mirror_glass && d.mirror_draw >= 0) {
+            // mirrors' glasses: which are in the picture, and how big
+            const auto& w = chunk.local_world_transposed;
+            const auto& v = d.view_proj_transposed_;
+            for (const auto& g : *chunk.mirror_glass) {
+                const float x = w._11 * g.mid.x + w._12 * g.mid.y + w._13 * g.mid.z + w._14;
+                const float y = w._21 * g.mid.x + w._22 * g.mid.y + w._23 * g.mid.z + w._24;
+                const float z = w._31 * g.mid.x + w._32 * g.mid.y + w._33 * g.mid.z + w._34;
+                const float cx = v._11 * x + v._12 * y + v._13 * z + v._14;
+                const float cy = v._21 * x + v._22 * y + v._23 * z + v._24;
+                const float cw = v._41 * x + v._42 * y + v._43 * z + v._44;
+                if (cw < -g.radius || std::fabs(cx) > cw + g.radius * (1.f + std::hypot(v._11, v._12, v._13)) ||
+                    std::fabs(cy) > cw + g.radius * (1.f + std::hypot(v._21, v._22, v._23)))
+                    continue;
+                const float dist = std::hypot(x - d.camera_world_pos[0], y - d.camera_world_pos[1], z - d.camera_world_pos[2]);
+                auto& m = d.mirrors[g.index];
+                m.seen_px = (std::max)(m.seen_px, 2.f * g.radius / (std::max)(dist, 0.1f) * mirror_px_per_unit);
+            }
+        }
         if (chunk.invert_color) {
             lists.invert.push_back(i);
             continue;
@@ -2334,6 +2357,24 @@ void HelloO3dRenderer::populate_command_list() {
         if (!chunk.alpha_nozwrite_batches.empty()) lists.alpha_nozwrite.push_back(i);
         if (chunk.split_blend && (!chunk.alpha_batches.empty() || !chunk.alpha_nozwrite_batches.empty()))
             lists.vehicle_cores.push_back(i);
+    }
+    // Which mirror is drawn this frame: only one whose glass is in the picture (one was drawn every frame, round robin,
+    // seen or not - a quarter of the frame's GPU time), gfx.mirror_hz times a second each, a small one far off 8 times; the one
+    // waiting longest first.
+    d.mirror_now = -1;
+    if (d.mirror_draw >= 0) {
+        const double now_s = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        double most = 0.9;
+        const double hz = d.gfx.mirror_hz > 0 ? static_cast<double>(d.gfx.mirror_hz) : 1000.0; // (small far ones a quarter)
+        for (int i = 0; i < static_cast<int>(d.mirror_views.size()) && i < HelloO3dRenderer::Impl::kMaxMirrors; ++i) {
+            auto& m = d.mirrors[i];
+            if (!m.ready || m.seen_px < 6.f) continue;
+            const double late = m.drawn ? (now_s - m.last) * (m.seen_px > 70.f ? hz : (std::min)(hz, 8.0)) : 1.0e9;
+            if (late <= most) continue;
+            most = late;
+            d.mirror_now = i;
+        }
+        if (d.mirror_now >= 0) d.mirrors[d.mirror_now].last = now_s;
     }
     d.perf_classify_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - classify_t0).count();
@@ -2383,7 +2424,7 @@ void HelloO3dRenderer::populate_command_list() {
             2 * lists.surface_alpha.size() + lists.ground_cores.size() + 2 * lists.vehicle_cores.size() +
             lists.shadow.size() + lists.alpha_nozwrite.size() + 2 * lists.wireframe.size() + 2 * lists.invert.size() +
             3 * lists.rails.size() + 6 * lists.ghost.size() + std::size_t{512} +
-            (d.mirror_draw >= 0 ? std::size_t{10000} : std::size_t{0});
+            (d.mirror_now >= 0 ? std::size_t{10000} : std::size_t{0});
         z_prepass = need < cap;
     }
     if (z_prepass) {
@@ -2649,8 +2690,9 @@ void HelloO3dRenderer::populate_command_list() {
         if (!chunk.alpha_batches.empty())
             draw_chunk_batches(chunk, chunk.alpha_batches, false, false, true);
     }
+    static const bool s_no_nozw = std::getenv("FEDITOR_SKIP_NOZW") != nullptr; // (diagnostics: what the glass costs)
     for (std::size_t i : lists.alpha_nozwrite)
-        draw_chunk_batches(d.mesh_chunks[i], d.mesh_chunks[i].alpha_nozwrite_batches, false);
+        if (!s_no_nozw) draw_chunk_batches(d.mesh_chunks[i], d.mesh_chunks[i].alpha_nozwrite_batches, false);
     // [PERF] Path rails merged: every rail was its own mesh and its own draw (1500 of the 1550 draws of a
     // 2000 m view with paths on). Rails with their vertices on the CPU (set_chunk_merge_vertices) that look the
     // same - texture, colour, opacity, phase - and lie in the same 128 m cell are drawn as ONE mesh; a cell is
@@ -3011,10 +3053,9 @@ void HelloO3dRenderer::populate_command_list() {
     // render target from its [add_camera_reflexion] camera - the opaque then the alpha batches of what lies within
     // its range and its frustum, no sky dome / water / effects, the shadow maps as the window last drew them. The
     // mirror meshes sample it from the next frame on (they keep their own texture until a first picture exists).
-    if (d.mirror_draw >= 0 && d.mirror_draw < static_cast<int>(d.mirror_views.size()) &&
-        d.mirrors[d.mirror_draw].ready) {
-        auto& mr = d.mirrors[d.mirror_draw];
-        const auto& mv = d.mirror_views[static_cast<std::size_t>(d.mirror_draw)];
+    if (d.mirror_now >= 0 && d.mirror_now < static_cast<int>(d.mirror_views.size()) && d.mirrors[d.mirror_now].ready) {
+        auto& mr = d.mirrors[d.mirror_now];
+        const auto& mv = d.mirror_views[static_cast<std::size_t>(d.mirror_now)];
         ID3D12GraphicsCommandList* cl = fr.command_list.Get();
         const bool ms = d.msaa_samples > 1;
         if (mr.color_state != D3D12_RESOURCE_STATE_RENDER_TARGET) {
@@ -3026,15 +3067,18 @@ void HelloO3dRenderer::populate_command_list() {
         const float mc[] = {d.clear_rgb[0], d.clear_rgb[1], d.clear_rgb[2], 1.f};
         cl->ClearRenderTargetView(mr.rtv, mc, 0, nullptr);
         cl->ClearDepthStencilView(mr.dsv, D3D12_CLEAR_FLAG_DEPTH, 0.f, 0, 0, nullptr);
-        D3D12_VIEWPORT mvp{0.f, 0.f, static_cast<float>(HelloO3dRenderer::Impl::kMirrorPx),
-                           static_cast<float>(HelloO3dRenderer::Impl::kMirrorPx), 0.f, 1.f};
-        const D3D12_RECT msc{0, 0, static_cast<LONG>(HelloO3dRenderer::Impl::kMirrorPx),
-                             static_cast<LONG>(HelloO3dRenderer::Impl::kMirrorPx)};
+        const UINT mirror_px = d.mirror_px();
+        D3D12_VIEWPORT mvp{0.f, 0.f, static_cast<float>(mirror_px), static_cast<float>(mirror_px), 0.f, 1.f};
+        const D3D12_RECT msc{0, 0, static_cast<LONG>(mirror_px), static_cast<LONG>(mirror_px)};
         cl->RSSetViewports(1, &mvp);
         cl->RSSetScissorRects(1, &msc);
         cl->SetGraphicsRootSignature(d.root_signature.Get());
         cl->SetDescriptorHeaps(1, heaps);
         cl->SetGraphicsRoot32BitConstants(2, 45, env_globals_frame, 11);
+        if (!d.gfx.mirror_shadows) {
+            const float none = 0.f; // gSunShadowEnable
+            cl->SetGraphicsRoot32BitConstants(2, 1, &none, 11 + 40);
+        }
         if (d.csm_ready && d.shadow_cb_gpu) {
             cl->SetGraphicsRootConstantBufferView(4, d.shadow_cb_gpu);
             cl->SetGraphicsRootDescriptorTable(5, d.csm_srv_gpu);
@@ -3054,49 +3098,118 @@ void HelloO3dRenderer::populate_command_list() {
         // the mirror's frustum (left / right / bottom / top) and range
         // (the planes come from the stored, transposed matrix: the main cull's own self-test settles on it)
         const omsi::Frustum mf = omsi::extract_frustum_planes_dx(DirectX::XMLoadFloat4x4(&mv.vp_t));
-        const float r2 = mv.range * mv.range;
+        // (ground and roads further than the rest: the street did not end where the houses do)
+        const float ground_range = (std::max)(mv.range, 250.f);
+        const auto is_ground = [&](const GpuMeshChunk& c) {
+            return is_terrain_chunk(c) || c.render_phase == WorldRenderPhase::Spline;
+        };
         std::vector<std::size_t> mlist;
         mlist.reserve(1024);
-        for (std::size_t i = 0; i < d.mesh_chunks.size() && mlist.size() < 2500; ++i) {
+        // its world box: the window's cull caches it, but what lies behind the camera (what a mirror
+        // shows) the tile pre-cull may never have measured - worked out here then
+        const auto world_box = [](const GpuMeshChunk& c, float bmin[3], float bmax[3]) {
+            if (c.aabb_cache_valid &&
+                std::memcmp(&c.aabb_cache_matrix, &c.local_world_transposed, sizeof(DirectX::XMFLOAT4X4)) == 0) {
+                for (int k = 0; k < 3; ++k) {
+                    bmin[k] = c.aabb_cache_min[k];
+                    bmax[k] = c.aabb_cache_max[k];
+                }
+                return;
+            }
+            const DirectX::XMMATRIX w = DirectX::XMMatrixTranspose(DirectX::XMLoadFloat4x4(&c.local_world_transposed));
+            bmin[0] = bmin[1] = bmin[2] = 1e30f;
+            bmax[0] = bmax[1] = bmax[2] = -1e30f;
+            for (int k = 0; k < 8; ++k) {
+                DirectX::XMFLOAT3 p{};
+                DirectX::XMStoreFloat3(&p, DirectX::XMVector3Transform(
+                                               DirectX::XMVectorSet((k & 1) ? c.meta.bbox_max[0] : c.meta.bbox_min[0],
+                                                                    (k & 2) ? c.meta.bbox_max[1] : c.meta.bbox_min[1],
+                                                                    (k & 4) ? c.meta.bbox_max[2] : c.meta.bbox_min[2], 1.f),
+                                               w));
+                bmin[0] = (std::min)(bmin[0], p.x);
+                bmin[1] = (std::min)(bmin[1], p.y);
+                bmin[2] = (std::min)(bmin[2], p.z);
+                bmax[0] = (std::max)(bmax[0], p.x);
+                bmax[1] = (std::max)(bmax[1], p.y);
+                bmax[2] = (std::max)(bmax[2], p.z);
+            }
+        };
+        // The chunks near enough, block by block: all of them the first time (and after a jump), then two blocks a
+        // picture. 60 m more than the range: what moves, and the bus itself, until a block's next turn.
+        constexpr std::size_t kNearBlock = 2048;
+        {
+            const std::size_t blocks = (d.mesh_chunks.size() + kNearBlock - 1) / kNearBlock;
+            const float jx = mv.eye[0] - d.mirror_near_eye[0], jy = mv.eye[1] - d.mirror_near_eye[1];
+            const bool all = d.mirror_near.empty() || jx * jx + jy * jy > 40.f * 40.f || d.mirror_near_range != mv.range;
+            const std::size_t had = d.mirror_near.size();
+            d.mirror_near_range = mv.range;
+            d.mirror_near.resize(blocks);
+            const auto look = [&](std::size_t b) {
+                auto& near_list = d.mirror_near[b];
+                near_list.clear();
+                const std::size_t e = (std::min)(d.mesh_chunks.size(), (b + 1) * kNearBlock);
+                for (std::size_t i = b * kNearBlock; i < e; ++i) {
+                    const auto& c = d.mesh_chunks[i];
+                    if (!c.vertex_buffer || c.screen_space || c.path_rail) continue;
+                    float bmin[3], bmax[3];
+                    world_box(c, bmin, bmax);
+                    const float cx = 0.5f * (bmin[0] + bmax[0]) - mv.eye[0];
+                    const float cy = 0.5f * (bmin[1] + bmax[1]) - mv.eye[1];
+                    const float hx = 0.5f * (bmax[0] - bmin[0]);
+                    const float hy = 0.5f * (bmax[1] - bmin[1]);
+                    const float reach = (is_ground(c) ? ground_range : mv.range) + 60.f + std::sqrt(hx * hx + hy * hy);
+                    if (cx * cx + cy * cy > reach * reach) continue;
+                    near_list.push_back(static_cast<std::uint32_t>(i));
+                }
+            };
+            if (all) {
+                for (std::size_t b = 0; b < blocks; ++b) look(b);
+                d.mirror_near_eye[0] = mv.eye[0];
+                d.mirror_near_eye[1] = mv.eye[1];
+            } else {
+                for (std::size_t b = had; b < blocks; ++b) look(b); // (new chunks at the end of the list)
+                for (int n = 0; n < 2 && blocks > 0; ++n) {
+                    d.mirror_near_next %= blocks;
+                    look(d.mirror_near_next);
+                    if (++d.mirror_near_next >= blocks) {
+                        d.mirror_near_next = 0; // (once round: measured from here now)
+                        d.mirror_near_eye[0] = mv.eye[0];
+                        d.mirror_near_eye[1] = mv.eye[1];
+                    }
+                }
+            }
+        }
+        // (a point 1 m across at 1 m, in the mirror's pixels: parts under gfx.mirror_min_px of them are left out)
+        const float mirror_scale = std::sqrt(mv.vp_t._21 * mv.vp_t._21 + mv.vp_t._22 * mv.vp_t._22 + mv.vp_t._23 * mv.vp_t._23) *
+                                   0.5f * static_cast<float>(mirror_px);
+        const float min_px2 = static_cast<float>(d.gfx.mirror_min_px * d.gfx.mirror_min_px);
+        for (const auto& near_list : d.mirror_near)
+          for (const std::uint32_t i : near_list) {
+            if (mlist.size() >= 2500) break;
+            if (i >= d.mesh_chunks.size()) continue;
             const auto& c = d.mesh_chunks[i];
             if (!c.meta.visible || !c.vertex_buffer || c.screen_space || c.path_rail) continue;
             static const bool mirror_all = std::getenv("FEDITOR_MIRROR_ALL") != nullptr; // (diagnostics)
             const bool terrain = is_terrain_chunk(c);
-            if (!terrain && !mirror_all) {
-                // its world box: the window's cull caches it, but what lies behind the camera (what a mirror
-                // shows) the tile pre-cull may never have measured - worked out here then
+            if (!mirror_all) {
                 float bmin[3], bmax[3];
-                if (c.aabb_cache_valid &&
-                    std::memcmp(&c.aabb_cache_matrix, &c.local_world_transposed, sizeof(DirectX::XMFLOAT4X4)) == 0) {
-                    for (int k = 0; k < 3; ++k) {
-                        bmin[k] = c.aabb_cache_min[k];
-                        bmax[k] = c.aabb_cache_max[k];
-                    }
-                } else {
-                    const DirectX::XMMATRIX w = DirectX::XMMatrixTranspose(DirectX::XMLoadFloat4x4(&c.local_world_transposed));
-                    bmin[0] = bmin[1] = bmin[2] = 1e30f;
-                    bmax[0] = bmax[1] = bmax[2] = -1e30f;
-                    for (int k = 0; k < 8; ++k) {
-                        DirectX::XMFLOAT3 p{};
-                        DirectX::XMStoreFloat3(&p, DirectX::XMVector3Transform(
-                                                       DirectX::XMVectorSet((k & 1) ? c.meta.bbox_max[0] : c.meta.bbox_min[0],
-                                                                            (k & 2) ? c.meta.bbox_max[1] : c.meta.bbox_min[1],
-                                                                            (k & 4) ? c.meta.bbox_max[2] : c.meta.bbox_min[2], 1.f),
-                                                       w));
-                        bmin[0] = (std::min)(bmin[0], p.x);
-                        bmin[1] = (std::min)(bmin[1], p.y);
-                        bmin[2] = (std::min)(bmin[2], p.z);
-                        bmax[0] = (std::max)(bmax[0], p.x);
-                        bmax[1] = (std::max)(bmax[1], p.y);
-                        bmax[2] = (std::max)(bmax[2], p.z);
-                    }
+                world_box(c, bmin, bmax);
+                if (terrain) { // (its heights change under the tools: only where it lies counts)
+                    bmin[2] -= 60.f;
+                    bmax[2] += 60.f;
                 }
                 const float cx = 0.5f * (bmin[0] + bmax[0]) - mv.eye[0];
                 const float cy = 0.5f * (bmin[1] + bmax[1]) - mv.eye[1];
+                const float cz = 0.5f * (bmin[2] + bmax[2]) - mv.eye[2];
                 const float hx = 0.5f * (bmax[0] - bmin[0]);
                 const float hy = 0.5f * (bmax[1] - bmin[1]);
+                const float hz = 0.5f * (bmax[2] - bmin[2]);
                 const float rr = hx * hx + hy * hy;
-                if (cx * cx + cy * cy > r2 + rr + 2.f * mv.range * std::sqrt(rr)) continue;
+                const float cc = cx * cx + cy * cy;
+                const float far_m = is_ground(c) ? ground_range : mv.range;
+                if (cc > far_m * far_m + rr + 2.f * far_m * std::sqrt(rr)) continue;
+                const float seen = 2.f * mirror_scale; // (px of 1 m of radius at 1 m)
+                if ((rr + hz * hz) * seen * seen < min_px2 * (cc + cz * cz)) continue;
                 bool out = false;
                 for (int p = 0; p < 4 && !out; ++p) {
                     const auto& pl = mf.planes[p];
@@ -3108,8 +3221,9 @@ void HelloO3dRenderer::populate_command_list() {
                 if (out) continue;
             }
             mlist.push_back(i);
-        }
-        if (std::getenv("FEDITOR_MIRROR_LOG")) {
+          }
+        static const bool s_mirror_log = std::getenv("FEDITOR_MIRROR_LOG") != nullptr;
+        if (s_mirror_log) {
             static int s_ml = 0;
             if ((s_ml++ % 120) == 0) {
                 int nt = 0, ns = 0, nd = 0;
@@ -3122,7 +3236,7 @@ void HelloO3dRenderer::populate_command_list() {
                 int all_t = 0;
                 for (const auto& c : d.mesh_chunks)
                     if (is_terrain_chunk(c)) ++all_t;
-                omsi::log::info("[mirror] draw " + std::to_string(d.mirror_draw) + " chunks=" + std::to_string(mlist.size()) +
+                omsi::log::info("[mirror] draw " + std::to_string(d.mirror_now) + " chunks=" + std::to_string(mlist.size()) +
                                 " terrain=" + std::to_string(nt) + "/" + std::to_string(all_t) + " splines=" + std::to_string(ns) +
                                 " detail=" + std::to_string(nd) + " ground_plane=" + std::to_string(d.has_ground_plane ? 1 : 0));
             }

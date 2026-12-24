@@ -1908,7 +1908,7 @@
                     // Path rails: hover/pick ONLY in Traffic Rules (or native SCO path editor).
                     // Tile / Object / Spline tools must not highlight or click paths.
                 }
-                if (!cam_drag && ev.tool == ui::EditorTool::Spline && !sco_path_edit.active &&
+                if (!cam_drag && ev.tool == ui::EditorTool::Spline && !sco_path_edit.active && !bus_drive_active &&
                     edit_mode != EditMode::Mesh && !autofill_path_mode)
                     endpeg_spline = pick_spline_index(mx, my, fw, fh, wvp_pick);
                 if (autofill_path_mode) {
@@ -1922,17 +1922,25 @@
                 glfwSetCursor(window, nullptr);
             }
 
-            const bool spline_tab = (ev.tool == ui::EditorTool::Spline);
+            // (not at the wheel: the splines' end marks worked out and drawn over the road every picture)
+            const bool spline_tab = (ev.tool == ui::EditorTool::Spline) && !bus_drive_active;
             const bool path_aa = sco_path_edit.aa_mode || (autofill_path_mode && sco_path_edit.active);
             const bool markers_active = (spline_tab || path_aa) && edit_mode != EditMode::Mesh;
             const bool hide_nodes = panel.imgui_state().hide_nodes;
             const bool arrows_3d = panel.imgui_state().arrows_3d && !hide_nodes;
             // (spline id, end) -> highlight kind: 1 shown, 2 hovered, 3 selected
             std::unordered_map<std::int64_t, int> want_arrow3d;
-            if (!markers_active) {
-                for (const auto& mk : end_markers) {
-                    if (mk.alive) renderer.set_chunk_visible(mk.chunk, false);
+            {
+                static bool s_were = true;
+                static std::size_t s_n = 0;
+                static std::uint32_t s_turn = 0;
+                if (!markers_active && (s_were || s_n != end_markers.size() || (++s_turn & 63u) == 0)) {
+                    for (const auto& mk : end_markers) {
+                        if (mk.alive) renderer.set_chunk_visible(mk.chunk, false);
+                    }
                 }
+                s_were = markers_active;
+                s_n = end_markers.size();
             }
             std::int32_t hover_spline_id = -1;
             std::int32_t selected_spline_id = -1;
@@ -3668,7 +3676,8 @@
                 // AA path autofill: no spline nodes (only path ends hover / click)
                 const bool spline_tool =
                     (ev.tool == ui::EditorTool::Spline || sco_path_edit.active) && !hide_sco_nodes &&
-                    !autofill_path_mode && !sco_path_edit.aa_mode;
+                    !autofill_path_mode && !sco_path_edit.aa_mode &&
+                    !bus_drive_active; // (nor at the wheel: 6 ms a picture on a big map)
                 // __try/SEH no usable aqui (C2712 con objetos C++). Collect endurecido + logs.
                 if (spline_tool) try {
                     const int hover_idx = pick_spline_index(mx, my, fw, fh, wvp_h);
@@ -5965,14 +5974,170 @@
                         const std::vector<float>& s_ai_lamps = ai_lamps;
                         const std::size_t n_ai_lamps = ai_lamps_n;
                         {
+                            // The lit lamps of the scenery glow too: traffic lights and signs by day as well, in
+                            // their lamp's colour, street lamps by night. The places are gone through a slice a
+                            // picture, what is lit is looked at ten times a second.
+                            struct GlowL {
+                                float x, y, z, dx, dy, dz, size, r, g, b; // (size: + 200 street, + 300 signal)
+                                std::string var;                          // its switch, empty: by night
+                            };
+                            struct GlowObj {
+                                float tx = 0.f, ty = 0.f, tz = 0.f;
+                                std::uint32_t round = 0;
+                                std::vector<GlowL> v;
+                            };
+                            static std::unordered_map<std::int32_t, GlowObj> s_glow; // only objects that have lamps
+                            static std::vector<std::pair<std::int32_t, std::uint8_t>> s_glow_place; // per place: 1 none
+                            static std::vector<float> s_glow_lit; // 10 floats each, nearest first
+                            static std::size_t s_glow_i = 0;
+                            static std::uint32_t s_glow_round = 1;
+                            static std::uint64_t s_glow_sco = 0;
+                            static double s_glow_t = -1.0;
+                            const double now_g = glfwGetTime();
+                            if (now_g < s_glow_t || s_glow_sco != sco::sco_cache_version()) { // (another map, a .sco read again)
+                                s_glow.clear();
+                                s_glow_place.clear();
+                                s_glow_lit.clear();
+                                s_glow_i = 0;
+                                s_glow_t = -1.0;
+                                s_glow_sco = sco::sco_cache_version();
+                            }
+                            ensure_edit_obj_index();
+                            s_glow_place.resize(scene_places.size());
+                            int looked_up = 0;
+                            for (int step = 0; step < 1500 && looked_up < 60 && !scene_places.empty(); ++step) {
+                                if (s_glow_i >= scene_places.size()) {
+                                    s_glow_i = 0;
+                                    ++s_glow_round;
+                                    for (auto it = s_glow.begin(); it != s_glow.end();) // (gone from the map)
+                                        it = s_glow_round - it->second.round > 1u ? s_glow.erase(it) : std::next(it);
+                                    break;
+                                }
+                                const std::size_t pi = s_glow_i++;
+                                const auto& sp = scene_places[pi];
+                                if (!sp.alive || sp.is_tree) continue;
+                                auto& known = s_glow_place[pi];
+                                if (known.first == sp.object_id && known.second == 1) continue;
+                                if (auto had = s_glow.find(sp.object_id); had != s_glow.end()) {
+                                    auto& g = had->second;
+                                    if (g.tx == sp.tx && g.ty == sp.ty && g.tz == sp.tz) {
+                                        g.round = s_glow_round;
+                                        continue;
+                                    }
+                                    if (g.round == s_glow_round) continue; // (another mesh of the same object)
+                                }
+                                const auto oit = edit_obj_by_id.find(sp.object_id);
+                                if (oit == edit_obj_by_id.end() || !oit->second) continue;
+                                ++looked_up;
+                                const auto& o = *oit->second;
+                                const sco::SceneryObject* sc = cached_sco(o.sco_path);
+                                if (!sc) continue;
+                                GlowObj g;
+                                g.tx = sp.tx;
+                                g.ty = sp.ty;
+                                g.tz = sp.tz;
+                                g.round = s_glow_round;
+                                if (!sc->lights.empty() || !sc->maplights.empty()) {
+                                    const XMMATRIX wm = sco_world_matrix(o, nullptr, sp.tz - o.position.z, 0.f, 0.f);
+                                    for (const auto& le : sc->lights) {
+                                        if (g.v.size() >= 24) break;
+                                        const bool lamp = !sc->maplights.empty() || le.variable.empty() || is_nightlight_var(le.variable);
+                                        DirectX::XMFLOAT3 w{}, a{};
+                                        DirectX::XMStoreFloat3(&w, xform_point(wm, le.position.x, le.position.y, le.position.z));
+                                        if (!le.omni)
+                                            DirectX::XMStoreFloat3(&a, DirectX::XMVector3TransformNormal(
+                                                                           DirectX::XMVectorSet(le.direction.x, le.direction.y, le.direction.z, 0.f), wm));
+                                        g.v.push_back({w.x, w.y, w.z, a.x, a.y, a.z,
+                                                       lamp ? 200.f + (std::clamp)(le.size * 0.5f, 0.12f, 0.6f)
+                                                            : 300.f + (std::clamp)(le.size * 0.5f, 0.10f, 0.35f),
+                                                       le.color.x, le.color.y, le.color.z,
+                                                       lamp ? std::string{} : le.variable}); // (a lamp goes with the night: NightlightA is OMSI's own, no script has it)
+                                    }
+                                    if (sc->lights.empty()) {
+                                        // a [maplight] says where the light comes from, not that a lamp hangs there: only
+                                        // of what is called a lamp (a house's would be balls of light before its wall)
+                                        std::string name = omsi::path_text(o.sco_path);
+                                        for (char& ch : name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                                        bool is_lamp = false;
+                                        for (const char* word : {"lamp", "latern", "leucht", "licht", "light", "strlt", "farol", "lumin", "candeeir", "poste"})
+                                            is_lamp = is_lamp || name.find(word) != std::string::npos;
+                                        for (const auto& ml : sc->maplights) {
+                                            if (!is_lamp || g.v.size() >= 8) break;
+                                            if (ml.radius > 25.f || ml.position.z < 2.f) continue;
+                                            bool dup = false;
+                                            DirectX::XMFLOAT3 w{};
+                                            DirectX::XMStoreFloat3(&w, xform_point(wm, ml.position.x, ml.position.y, ml.position.z));
+                                            for (const auto& q : g.v) dup = dup || std::hypot(q.x - w.x, q.y - w.y, q.z - w.z) < 0.3f;
+                                            if (dup) continue;
+                                            g.v.push_back({w.x, w.y, w.z, 0.f, 0.f, 0.f, 200.3f, ml.color.x, ml.color.y, ml.color.z, {}});
+                                        }
+                                    }
+                                }
+                                known = {sp.object_id, static_cast<std::uint8_t>(g.v.empty() ? 1 : 2)};
+                                if (g.v.empty()) s_glow.erase(sp.object_id);
+                                else s_glow[sp.object_id] = std::move(g);
+                            }
+                            constexpr std::size_t kCoronaCap = 256;  // (kSwCoronaMax)
+                            constexpr std::size_t kGlowScenery = 80; // always room for these
+                            if (now_g - s_glow_t > 0.1) {
+                                s_glow_t = now_g;
+                                s_glow_lit.clear();
+                                float gx = 0.f, gy = 0.f, gz = 0.f;
+                                camera.eye_position(gx, gy, gz);
+                                struct Lit {
+                                    float d2;
+                                    std::array<float, 10> q;
+                                };
+                                static std::vector<Lit> s_lit;
+                                s_lit.clear();
+                                constexpr float kGlowReach = 700.f;
+                                for (const auto& [id, g] : s_glow) {
+                                    const float ox = g.tx - gx, oy = g.ty - gy;
+                                    if (ox * ox + oy * oy > kGlowReach * kGlowReach) continue;
+                                    for (const auto& l : g.v) {
+                                        const bool lamp = l.size < 300.f;
+                                        if (lamp && sky.night_blend < 0.03f) continue;
+                                        float on = lamp ? sky.night_blend : 1.f;
+                                        if (!l.var.empty()) on *= (std::clamp)(scenery_scripts.float_var(id, l.var), 0.f, 1.f);
+                                        if (!(on > 0.05f)) continue;
+                                        const float ex = l.x - gx, ey = l.y - gy, ez = l.z - gz;
+                                        s_lit.push_back({ex * ex + ey * ey + ez * ez,
+                                                         {l.x, l.y, l.z, l.dx, l.dy, l.dz, l.r * on, l.g * on, l.b * on, l.size}});
+                                    }
+                                }
+                                const auto nearer = [](const Lit& p, const Lit& q) { return p.d2 < q.d2; };
+                                if (s_lit.size() > kCoronaCap) {
+                                    std::nth_element(s_lit.begin(), s_lit.begin() + kCoronaCap, s_lit.end(), nearer);
+                                    s_lit.resize(kCoronaCap);
+                                }
+                                std::sort(s_lit.begin(), s_lit.end(), nearer);
+                                for (const auto& l : s_lit) s_glow_lit.insert(s_glow_lit.end(), l.q.begin(), l.q.end());
+                            }
                             static std::vector<float> s_corona_buf;
-                            constexpr std::size_t kCoronaCap = 96;
                             s_corona_buf.resize(kCoronaCap * 10);
                             std::size_t nco = 0;
                             if (omsi_bus && omsi_bus->oo) nco += oo_bus_coronas(omsi_bus->oo, s_corona_buf.data(), 64);
-                            const std::size_t take = (std::min)(n_ai_lamps, kCoronaCap - nco);
+                            const std::size_t glows = s_glow_lit.size() / 10;
+                            // (the vehicles first: the scenery has what they leave, 80 at least)
+                            const std::size_t take = (std::min)(n_ai_lamps, kCoronaCap - (std::min)(glows, kGlowScenery) - nco);
                             if (take > 0) std::memcpy(s_corona_buf.data() + nco * 10, s_ai_lamps.data(), take * 10 * sizeof(float));
                             nco += take;
+                            if (const std::size_t more = (std::min)(glows, kCoronaCap - nco); more > 0) {
+                                float* at = s_corona_buf.data() + nco * 10;
+                                std::memcpy(at, s_glow_lit.data(), more * 10 * sizeof(float));
+                                // (the last ones there was room for fade: none pops in as the camera moves on)
+                                const float* last = at + (more - 1) * 10;
+                                float vx = 0.f, vy = 0.f, vz = 0.f;
+                                camera.eye_position(vx, vy, vz);
+                                const float edge = more < glows ? std::hypot(last[0] - vx, last[1] - vy, last[2] - vz) : 700.f;
+                                for (std::size_t i = 0; i < more; ++i) {
+                                    float* q = at + i * 10;
+                                    const float d = std::hypot(q[0] - vx, q[1] - vy, q[2] - vz);
+                                    const float fade = (std::clamp)((edge - d) / ((std::max)(edge, 1.f) * 0.2f), 0.f, 1.f);
+                                    for (int c = 6; c < 9; ++c) q[c] *= fade;
+                                }
+                                nco += more;
+                            }
                             renderer.set_vehicle_coronas(s_corona_buf.data(), static_cast<int>(nco), 1.f); // day too
                         }
                         // (the player's headlights light the road whenever they are on - by day too, as in OMSI:

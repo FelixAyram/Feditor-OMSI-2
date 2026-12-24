@@ -352,6 +352,10 @@ void HelloO3dRenderer::set_graphics_settings(const omsi::GraphicsSettings& g) {
     if (gl_ || !d.device || !d.depth_buffer) return;
     const bool pipes = old.msaa != g.msaa || old.aniso != g.aniso;
     const bool shadows = old.shadow_size != g.shadow_size && d.csm_depth;
+    if (old.mirror_px != g.mirror_px) { // (made again at the new size)
+        wait_gpu_idle_for_upload("mirror size");
+        for (auto& m : d.mirrors) m = {};
+    }
     if (!pipes && !shadows && old.render_scale == g.render_scale) return;
     wait_gpu_idle_for_upload("graphics settings");
     if (shadows) { // (made again at the new size by the next frame)

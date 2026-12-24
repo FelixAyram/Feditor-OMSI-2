@@ -1064,8 +1064,33 @@ bool write_house_sco(const fs::path& dir, const std::string& stem, o3d::Writable
     }
     mesh.materials = std::move(used);
     if (!o3d::write_o3d_file(dir / "model" / (stem + ".o3d"), mesh)) return false;
+    // What a bus runs into is its walls alone. The flat faces (roofs, the ground of a lot) are laid along their diagonal by
+    // openOMSI and stuck out over the street: the bus stopped at nothing there.
+    o3d::WritableMesh walls;
+    walls.z_up = true;
+    std::vector<int> vmap(mesh.vertices.size(), -1);
+    for (const auto& t : mesh.triangles) {
+        const auto& a = mesh.vertices[t.i0].position;
+        const auto& b = mesh.vertices[t.i1].position;
+        const auto& c = mesh.vertices[t.i2].position;
+        const double ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+        const double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        if (nz * nz > 0.25 * (nx * nx + ny * ny + nz * nz)) continue;
+        o3d::TriangleU32 w = t;
+        w.material = 0;
+        for (auto* i : {&w.i0, &w.i1, &w.i2}) {
+            int& k = vmap[*i];
+            if (k < 0) k = static_cast<int>(walls.vertices.size()), walls.vertices.push_back(mesh.vertices[*i]);
+            *i = static_cast<std::uint32_t>(k);
+        }
+        walls.triangles.push_back(w);
+    }
+    if (!mesh.materials.empty()) walls.materials.push_back(mesh.materials.front());
+    const bool has_walls = !walls.triangles.empty() && o3d::write_o3d_file(dir / "model" / (stem + "_c.o3d"), walls);
     std::ofstream o(dir / (stem + ".sco"), std::ios::trunc);
-    o << "[friendlyname]\n" << stem << "\n\n[groups]\n2\nBuildings\nFeditor\n\n[collision_mesh]\n" << stem << ".o3d\n\n[mesh]\n"
+    o << "[friendlyname]\n" << stem << "\n\n[groups]\n2\nBuildings\nFeditor\n\n";
+    if (has_walls) o << "[collision_mesh]\n" << stem << "_c.o3d\n\n";
+    o << "[mesh]\n"
       << stem << ".o3d\n\n[fixed]\n\n" << (abs_height ? "[absheight]\n\n" : "");
     return static_cast<bool>(o);
 }

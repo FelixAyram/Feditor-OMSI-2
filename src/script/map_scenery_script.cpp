@@ -62,6 +62,13 @@ bool group_has_demand(const sco::ScoTrafficLightsGroup& group) {
     return false;
 }
 
+// (asked for every light at every tick: its names are read once)
+template <class Ctl>
+bool ctl_has_demand(const Ctl& ctl) {
+    if (ctl.demand < 0) ctl.demand = group_has_demand(ctl.group) ? 1 : 0;
+    return ctl.demand > 0;
+}
+
 int resolve_light_index(const std::vector<std::string>& strings, const std::vector<sco::ScoTrafficLight>& lights) {
     if (lights.empty()) return 0;
     if (!strings.empty() && !strings.front().empty()) {
@@ -143,7 +150,7 @@ int MapSceneryScriptHost::traffic_light_phase(std::int32_t object_id, int light_
     const auto& lights = it->second.group.lights;
     const int idx = (std::max)(0, (std::min)(light_index, static_cast<int>(lights.size()) - 1));
     const auto& tl = lights[static_cast<std::size_t>(idx)];
-    const bool demand = is_demand_traffic_light(tl.name) || group_has_demand(it->second.group);
+    const bool demand = ctl_has_demand(it->second);
     return demand ? idle_traffic_phase(tl) : phase_at(tl, it->second.elapsed, it->second.group.cycle);
 }
 
@@ -403,7 +410,7 @@ void MapSceneryScriptHost::sync(const std::vector<map::MapObjectInst>& objects,
             const auto& lights = ctl->group.lights;
             const int idx = (std::min)(inst.traffic_light_index, static_cast<int>(lights.size()) - 1);
             light_name = lights[static_cast<std::size_t>(idx)].name;
-            demand = is_demand_traffic_light(light_name) || group_has_demand(ctl->group);
+            demand = ctl_has_demand(*ctl);
             phase = idle_traffic_phase(lights[static_cast<std::size_t>(idx)]);
         }
         set_inst_var(inst, "TrafficLightPhase", static_cast<float>(phase));
@@ -580,7 +587,7 @@ void MapSceneryScriptHost::tick(float dt_sec) {
             const int idx =
                 (std::max)(0, (std::min)(inst.traffic_light_index, static_cast<int>(lights.size()) - 1));
             const auto& tl = lights[static_cast<std::size_t>(idx)];
-            const bool demand = is_demand_traffic_light(tl.name) || group_has_demand(ctl_it->second.group);
+            const bool demand = ctl_has_demand(ctl_it->second);
             const int phase =
                 demand ? idle_traffic_phase(tl) : phase_at(tl, ctl_it->second.elapsed, ctl_it->second.group.cycle);
             const int p = phase;
@@ -798,7 +805,7 @@ void MapSceneryScriptHost::tick_near(float dt_sec, float cam_x, float cam_y, flo
             const int idx =
                 (std::max)(0, (std::min)(inst.traffic_light_index, static_cast<int>(lights.size()) - 1));
             const auto& tl = lights[static_cast<std::size_t>(idx)];
-            const bool demand = is_demand_traffic_light(tl.name) || group_has_demand(ctl_it->second.group);
+            const bool demand = ctl_has_demand(ctl_it->second);
             const int phase =
                 demand ? idle_traffic_phase(tl) : phase_at(tl, ctl_it->second.elapsed, ctl_it->second.group.cycle);
             const int p = phase;

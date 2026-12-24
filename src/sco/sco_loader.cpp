@@ -71,6 +71,9 @@ bool ieq(std::string_view a, std::string_view b) {
 namespace {
 std::mutex g_sco_mu;
 std::unordered_map<std::string, std::unique_ptr<SceneryObject>> g_sco_cache;
+// the same objects by the path just as it is written: the key above (normalised, lower case) took longer to make than
+// everything else around a lookup, and the map's objects are looked up by the ten thousand
+std::unordered_map<std::filesystem::path::string_type, const SceneryObject*> g_sco_by_raw;
 
 std::string sco_key(const std::filesystem::path& p) {
     auto s = omsi::path_utf8(p.lexically_normal());
@@ -101,6 +104,7 @@ void invalidate_sco_cache(const std::filesystem::path& sco_path) {
         g_sco_gen_any = true;
     }
     std::lock_guard lock(g_sco_mu);
+    g_sco_by_raw.clear();
     if (sco_path.empty()) {
         g_sco_cache.clear();
         return;
@@ -366,6 +370,10 @@ bool rewrite_sco_header(const std::filesystem::path& sco_path, const std::string
 }
 
 const SceneryObject* peek_sco(const std::filesystem::path& sco_path) {
+    {
+        std::lock_guard lock(g_sco_mu);
+        if (const auto it = g_sco_by_raw.find(sco_path.native()); it != g_sco_by_raw.end()) return it->second;
+    }
     const auto key = sco_key(sco_path);
     std::lock_guard lock(g_sco_mu);
     const auto it = g_sco_cache.find(key);
@@ -373,10 +381,17 @@ const SceneryObject* peek_sco(const std::filesystem::path& sco_path) {
 }
 
 const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
+    {
+        std::lock_guard lock(g_sco_mu);
+        if (const auto it = g_sco_by_raw.find(sco_path.native()); it != g_sco_by_raw.end()) return it->second;
+    }
     const auto key = sco_key(sco_path);
     {
         std::lock_guard lock(g_sco_mu);
-        if (const auto it = g_sco_cache.find(key); it != g_sco_cache.end()) return it->second.get();
+        if (const auto it = g_sco_cache.find(key); it != g_sco_cache.end()) {
+            g_sco_by_raw.emplace(sco_path.native(), it->second.get());
+            return it->second.get();
+        }
     }
 
     const auto doc = cfg::load_cfg_file(sco_path);

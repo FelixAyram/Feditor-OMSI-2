@@ -42,14 +42,15 @@ struct SwCbCpu {
 };
 static_assert(sizeof(SwCbCpu) == 384, "SwCbCpu layout must match kSwCbHlsl");
 
-inline constexpr std::uint32_t kSwCbStride = 8192;  // CBV alignment 256; 8 KB: the corona pass's list (96 x 48 B) follows the common part
+inline constexpr std::uint32_t kSwCbStride = 16384; // CBV alignment 256; 16 KB: the corona pass's list (256 x 48 B) follows the common part
 inline constexpr std::uint32_t kSwPassSky = 0;
 inline constexpr std::uint32_t kSwPassWater = 1;
 inline constexpr std::uint32_t kSwPassPrecip = 2;
 inline constexpr std::uint32_t kSwPassCorona = 3;
 inline constexpr std::uint32_t kSwPassShafts = 4;
 inline constexpr std::uint32_t kSwPassCount = 5;
-inline constexpr std::uint32_t kSwCoronaMax = 96; // lit [light_enh] / [light_enh_2] glows a frame (3 float4 each)
+inline constexpr std::uint32_t kSwCoronaMax = 256; // lit lamps' glows a frame (3 float4 each): vehicles, traffic lights, street lamps
+static_assert(sizeof(SwCbCpu) + kSwCoronaMax * 48u <= kSwCbStride);
 // Shader-visible SRV table (contiguous, see sky.cpp): day, dusk, night, cumulus1, cumulus3, ovc1, ovc2,
 // water base, water bump, water envmap.
 inline constexpr std::uint32_t kSwTexCount = 10;
@@ -78,7 +79,7 @@ cbuffer SwCB : register(b0) {
     float4 gShaftCfg;   // x steps, y scatter strength, z max distance, w HG g
     float4 gShaftCfg2;  // x side floor, y dust modulation, z dust drift, w debug (raw visibility)
     float4 gShaftCfg3;  // x ground height
-    float4 gCorona[288]; // corona pass: per glow pos+size, dir (w: 1 directional), rgb+intensity
+    float4 gCorona[768]; // corona pass: per glow pos+size, dir (w: 0 omni, 1 directional, 2 street lamp, 3 / 4 signal omni / directional), rgb+intensity
 };
 Texture2D gTex[10] : register(t0);
 SamplerState gSamp : register(s0);

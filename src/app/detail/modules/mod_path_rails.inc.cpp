@@ -18,6 +18,7 @@
     struct RailOwnerIndex {
         const void* data = nullptr;
         std::size_t n = 0;
+        std::int32_t last = 0; // id of the last one looked at
         std::unordered_map<std::int32_t, std::size_t> idx;
     };
     RailOwnerIndex rail_obj_index, rail_spl_index;
@@ -28,8 +29,17 @@
             for (std::size_t i = 0; i < vec.size(); ++i) ix.idx.emplace(vec[i].id, i); // (first one, as the scan)
             ix.data = vec.data();
             ix.n = vec.size();
+            ix.last = vec.empty() ? 0 : vec.back().id;
         };
-        if (ix.data != static_cast<const void*>(vec.data()) || ix.n != vec.size()) rebuild();
+        if (ix.n > 0 && vec.size() > ix.n && vec[ix.n - 1].id == ix.last) {
+            // (more at the end: objects going down one after another had it made anew every frame)
+            for (std::size_t i = ix.n; i < vec.size(); ++i) ix.idx.emplace(vec[i].id, i);
+            ix.data = vec.data();
+            ix.n = vec.size();
+            ix.last = vec.back().id;
+        } else if (ix.data != static_cast<const void*>(vec.data()) || ix.n != vec.size()) {
+            rebuild();
+        }
         auto it = ix.idx.find(id);
         if (it != ix.idx.end() && (it->second >= vec.size() || vec[it->second].id != id)) {
             rebuild(); // (the vector changed in place)

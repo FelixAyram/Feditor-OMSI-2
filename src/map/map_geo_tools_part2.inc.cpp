@@ -784,6 +784,12 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         else if (key == "gfx_color_filter") g.color_filter = (std::min)(i, 4);
         else if (key == "gfx_color_filter_amount") g.color_filter_amount = in(0.f, 1.f);
         else if (key == "gfx_text_scale") g.text_scale = in(0.9f, 1.4f);
+        else if (key == "gfx_mirrors") g.mirrors = i != 0;
+        else if (key == "gfx_mirror_shadows") g.mirror_shadows = i != 0;
+        else if (key == "gfx_mirror_distance") g.mirror_distance = in(30.f, 800.f);
+        else if (key == "gfx_mirror_px") g.mirror_px = i >= 1024 ? 1024 : i >= 512 ? 512 : 256;
+        else if (key == "gfx_mirror_hz") g.mirror_hz = (std::clamp)(i, 0, 60);
+        else if (key == "gfx_mirror_min_px") g.mirror_min_px = (std::clamp)(i, 1, 20);
     }
     else if (key == "shadow_map_size") {
         try {
@@ -886,6 +892,12 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "gfx_color_filter=" << ui.gfx.color_filter << "\r\n";
     out << "gfx_color_filter_amount=" << ui.gfx.color_filter_amount << "\r\n";
     out << "gfx_text_scale=" << ui.gfx.text_scale << "\r\n";
+    out << "gfx_mirrors=" << (ui.gfx.mirrors ? 1 : 0) << "\r\n";
+    out << "gfx_mirror_shadows=" << (ui.gfx.mirror_shadows ? 1 : 0) << "\r\n";
+    out << "gfx_mirror_distance=" << ui.gfx.mirror_distance << "\r\n";
+    out << "gfx_mirror_px=" << ui.gfx.mirror_px << "\r\n";
+    out << "gfx_mirror_hz=" << ui.gfx.mirror_hz << "\r\n";
+    out << "gfx_mirror_min_px=" << ui.gfx.mirror_min_px << "\r\n";
     out << "gfx_brightness=" << ui.gfx.brightness << "\r\n";
     out << "gfx_edge_fog=" << (ui.gfx.edge_fog ? 1 : 0) << "\r\n";
     out << "laptop_defaults=" << (ui.laptop_defaults ? "1" : "0") << "\r\n";

@@ -407,6 +407,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
     const auto materials = mesh.parse_materials();
     const auto model_dir = source.path().parent_path();
     const auto& base_file = source.path(); // Blender find_image_path base (.o3d)
+    const int signal_mesh = traffic_light_mesh(base_file);
 
     auto tex_key = [](std::string_view s) {
         std::string out(s);
@@ -739,6 +740,10 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             const unsigned packed = q(em[0]) | (q(em[1]) << 8) | (q(em[2]) << 16);
             if (packed != 0u) pending.batch.emissive_packed = static_cast<float>(packed);
         }
+        if (signal_mesh != 0) { // (its housing shows at two thirds of its texture in any light, a lit lens as it is)
+            const unsigned least = signal_mesh == 2 ? 0xFFFFFFu : 0xA8A8A9u; // (this very value: the shader knows a housing by it)
+            pending.batch.emissive_packed = static_cast<float>(least);
+        }
 
         pending_batches.push_back(std::move(pending));
     }
@@ -789,6 +794,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
     chunk.meta.visible = true;
     if (cfg_mesh) {
         chunk.meta.mesh_file = cfg_mesh->mesh_file; chunk.content_mesh = -1;
+        if (signal_mesh != 0) chunk.size_cull_scale = 0.3f; // (a traffic light is seen from further off than its size)
         chunk.meta.visible_var = cfg_mesh->visible_var;
         chunk.meta.visible_required = cfg_mesh->visible_default;
         chunk.meta.mouseevent_var = cfg_mesh->mouseevent_var;
@@ -1044,6 +1050,29 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             }
         }
 
+        if (batch.mirror_index >= 0 && batch.mirror_index < HelloO3dRenderer::Impl::kMaxMirrors) {
+            float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+            const std::size_t e = (std::min)(chunk.pick_indices.size(), static_cast<std::size_t>(batch.index_start) + batch.index_count);
+            for (std::size_t k = batch.index_start; k < e; ++k) {
+                if (chunk.pick_indices[k] >= chunk.pick_positions.size()) continue;
+                const auto& p = chunk.pick_positions[chunk.pick_indices[k]];
+                const float v[3] = {p.x, p.y, p.z};
+                for (int a = 0; a < 3; ++a) {
+                    lo[a] = (std::min)(lo[a], v[a]);
+                    hi[a] = (std::max)(hi[a], v[a]);
+                }
+            }
+            if (lo[0] <= hi[0]) {
+                GpuMeshChunk::MirrorGlass g;
+                g.index = batch.mirror_index;
+                g.mid = {0.5f * (lo[0] + hi[0]), 0.5f * (lo[1] + hi[1]), 0.5f * (lo[2] + hi[2])};
+                g.radius = 0.5f * std::hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+                auto all = chunk.mirror_glass ? std::make_shared<std::vector<GpuMeshChunk::MirrorGlass>>(*chunk.mirror_glass)
+                                              : std::make_shared<std::vector<GpuMeshChunk::MirrorGlass>>();
+                all->push_back(g);
+                chunk.mirror_glass = std::move(all);
+            }
+        }
         if (batch.is_shadow) {
             if (batch.alpha_mode == MatlAlphaMode::opaque) batch.alpha_mode = MatlAlphaMode::alpha_blend;
             batch.no_zwrite = true;

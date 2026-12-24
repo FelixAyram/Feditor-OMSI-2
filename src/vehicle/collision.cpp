@@ -124,6 +124,21 @@ void triangle_parts(const std::array<Vec3d, 3>& t, std::vector<Obb>& out) {
         Vec2d d = edges[0];
         for (const auto& e : edges)
             if (e.dot(e) > d.dot(d)) d = e;
+        // A flat one (a roof, a yard): along a side of its squarest corner. Half a rectangle laid along its diagonal
+        // stuck out of the rectangle by metres: the yard of a house stopped the bus in the middle of the street.
+        if (z1 - z0 < 0.05 && area > 0.05) {
+            double best = 2.0;
+            for (int k = 0; k < 3; ++k) {
+                const Vec2d a = q[(k + 1) % 3] - q[k], b = q[(k + 2) % 3] - q[k];
+                const double la = a.length(), lb = b.length();
+                if (la < 1e-6 || lb < 1e-6) continue;
+                const double skew = std::fabs(a.dot(b)) / (la * lb);
+                if (skew < best) {
+                    best = skew;
+                    d = a;
+                }
+            }
+        }
         part({t[0], t[1], t[2]}, d);
         return;
     }

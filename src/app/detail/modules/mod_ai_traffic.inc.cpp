@@ -35,6 +35,13 @@
         std::vector<std::tuple<std::size_t, std::string, std::filesystem::path>> paint;
         // its displays (destination, line number, plate): [useTextTexture] slots drawn with its script's strings
         std::vector<BusTextTex> texttex;
+        // Seen from the player's bus it moves on between two ticks of the traffic (see ai_move_on): its meshes as the
+        // tick left them (_44 = 0: none), of which moment of the traffic's clock, its body's place and speed
+        std::vector<XMFLOAT4X4> base;
+        double base_at = 0.0, at = -1.0;
+        float px = 0.f, py = 0.f, pz = 0.f, vx = 0.f, vy = 0.f, vz = 0.f;
+        float ox = 0.f, oy = 0.f, oz = 0.f; // how far on it is drawn
+        bool base_new = false, has_v = false;
     };
     std::unordered_map<std::uint64_t, AiTrafficCar> ai_traffic_cars;
     std::unordered_set<std::int64_t> ai_traffic_owners_sent; // (owner << 1 | object) whose lanes went over
@@ -220,15 +227,51 @@
             in_flight = false;
             off_main.store(false);
         }
-        // Without waiting: whether no tick is under way any more. (One that asks for ground is seen through: it
-        // stands still until the main thread answers.)
-        bool settled() {
+        // Whether no tick is under way any more, waiting `ms` for it at most. What it asks of the ground is answered on
+        // the way (it stands still until then), for 2 ms a picture. (A tick that puts an articulated bus on the road
+        // reads it from the disk first: 0.1 to 0.6 s the picture must not wait for.)
+        bool settled(double ms = 0.0) {
             if (!in_flight) return true;
-            {
-                std::lock_guard<std::mutex> lk(mu);
-                if (asks.empty() && busy) return false;
+            using clock = std::chrono::steady_clock;
+            const auto t0 = clock::now();
+            auto answered = t0 - std::chrono::seconds(1);
+            const auto since = [](clock::time_point t) { return std::chrono::duration<double, std::milli>(clock::now() - t).count(); };
+            for (;;) {
+                Ask* a = nullptr;
+                {
+                    std::unique_lock<std::mutex> lk(mu);
+                    if (asks.empty() && busy && ms > 0.0) {
+                        const double left = ms - since(t0);
+                        if (left > 0.05)
+                            cv_main.wait_for(lk, std::chrono::duration<double, std::milli>(left), [&] { return !busy || !asks.empty(); });
+                    }
+                    if (!asks.empty()) {
+                        a = asks.front();
+                        asks.pop_front();
+                    } else if (!busy) {
+                        break;
+                    }
+                }
+                if (a) {
+                    const float h = answer(a->key);
+                    {
+                        std::lock_guard<std::mutex> lk(mu);
+                        a->h = h;
+                        a->done = true;
+                    }
+                    cv_answer.notify_all();
+                    answered = clock::now();
+                    if (since(t0) > (std::max)(ms, 2.0)) return false;
+                    continue;
+                }
+                if (since(answered) < 0.05) { // (its next question comes within microseconds)
+                    std::this_thread::yield();
+                    continue;
+                }
+                if (since(t0) >= ms) return false;
             }
-            join();
+            in_flight = false;
+            off_main.store(false);
             return true;
         }
         ~AiTickThread() {
@@ -311,6 +354,8 @@
     // rest of the frame take them from here - asking the traffic there waited for the whole tick
     std::vector<float> ai_lamps;
     std::size_t ai_lamps_n = 0;
+    std::vector<float> ai_lamps_base, ai_lamps_v; // as read, and the speed of the car each one is on (x, y, z)
+    double ai_lamps_at = 0.0;
     constexpr std::size_t kAiLampCap = 240;
     // the AI car picked with a click (0: none): its details / delete window (map_editor_run_loop_04)
     std::uint64_t ai_selected_id = 0;
@@ -350,6 +395,60 @@
             else it = ai_traffic_protos.erase(it);
         }
     };
+    // A timetable bus to be put on the road by the traffic's thread ahead of its next step (it is read from the disk
+    // first: a tenth of a second and more, for an articulated one two of them).
+    struct AiPutJob {
+        bool on = false, done = false; // asked for; tried
+        std::size_t di = 0;
+        std::vector<std::int64_t> ent; // the track's entries (none: by stations from x, y)
+        std::vector<double> stops;
+        std::string line, terminus, note;
+        double x = 0.0, y = 0.0;
+        std::uint64_t id = 0;
+    } ai_put_job;
+    // How many cars the traffic may have by now while each new one takes long to read (see ai_spawn_target).
+    struct AiSpawnPace {
+        double car_ms = 0.0;    // what one more car took lately
+        double wait_until = 0.0, tried_s = 0.0;
+        double density = 1.0;   // cars the traffic keeps per car asked for (the map's curve by the hour, found by trying)
+        int before = -1, sent = -1;
+        std::atomic<double> step_ms{0.0};
+        AiSpawnPace() = default;
+        AiSpawnPace& operator=(const AiSpawnPace& o) {
+            car_ms = o.car_ms, wait_until = o.wait_until, tried_s = o.tried_s, density = o.density, before = o.before, sent = o.sent;
+            step_ms.store(o.step_ms.load());
+            return *this;
+        }
+    } ai_spawn;
+    // The cars to ask of the next step, `n` being there and `dt` seconds gone by since the last. New ones come three at a
+    // time: with articulated buses that is half a second of one step, all other cars standing still meanwhile. Then one
+    // at a time, and the thread at it for a third of the time at most.
+    auto ai_spawn_target = [&](int n, int want, float dt, double now) -> int {
+        auto& p = ai_spawn;
+        const int more = p.before >= 0 ? n - p.before : 0;
+        const double ms = p.step_ms.load();
+        if (more > 0) p.car_ms = p.car_ms * 0.5 + ms / more * 0.5;
+        const bool was_slow = p.car_ms > 25.0;
+        p.before = n;
+        if (!was_slow) {
+            p.density = 1.0;
+            p.tried_s = 0.0;
+            return want;
+        }
+        if (p.sent > 0) {
+            p.tried_s += dt;
+            if (more > 0) {
+                p.wait_until = now + 0.002 * ms;
+                if (more > 1) p.density = (std::min)(2.0, p.density * 1.15);
+                p.tried_s = 0.0;
+            } else if (p.tried_s > 0.3) { // (a try is made every quarter of a second)
+                p.density = (std::max)(0.15, p.density * 0.85);
+                p.tried_s = 0.0;
+            }
+        }
+        if (now < p.wait_until) return 0; // (none; those there stay)
+        return (std::clamp)(static_cast<int>(std::ceil((n + 1) / p.density)), 1, want);
+    };
     auto ai_traffic_stop = [&]() {
         ai_traffic_release_all();
         if (ai_traffic) oo_traffic_destroy(ai_traffic);
@@ -364,6 +463,10 @@
         ai_traffic_fed_cells.clear();
         ai_traffic_light_objs.clear();
         ai_service_buses.clear();
+        ai_bodies_snap.clear();
+        ai_body_mats_snap.clear();
+        ai_put_job = {};
+        ai_spawn = {};
     };
     // a part's model (front or coupled section of a car type) on the GPU once, hidden: the cars clone it
     auto ai_traffic_proto = [&](const std::string& part_file) -> AiTrafficProto& {
@@ -923,6 +1026,8 @@
     // Departure `di` on the road, `rel` minutes into its trip. pick: the one chosen in the list - the camera goes to
     // it, its lanes go over first, and why it has to wait is told. at_start: where its route begins, its stop times
     // counted from now. The car's id, 0 when it could not be put (yet).
+    // (kAiPutQueued: ai_put_job holds it, the traffic's thread puts it down; not for a picked one)
+    static constexpr std::uint64_t kAiPutQueued = ~std::uint64_t{0};
     auto ai_put_departure = [&](std::size_t di, double rel, bool pick, bool at_start, double clock_min, float ex, float ey,
                                 double now, AiPutCount& cnt) -> std::uint64_t {
         auto& tm = omsi::tt::global_tt_man();
@@ -1001,6 +1106,20 @@
                 for (const auto& s : stop_at)
                     if (along.size() < (resume ? 2u : 6u) && std::hypot(s[0] - along.back()[0], s[1] - along.back()[1]) > 250.f) along.push_back(s);
                 if (!ai_pending_feed(along)) return 0;
+            }
+            if (!pick) {
+                ai_put_job = {};
+                ai_put_job.on = true;
+                ai_put_job.di = di;
+                ai_put_job.stops = stops;
+                ai_put_job.line = tr.line;
+                ai_put_job.terminus = tr.terminus;
+                ai_put_job.x = here[0];
+                ai_put_job.y = here[1];
+                ai_put_job.note = "timetable bus '" + tr.name + "' (line " + tr.line + ", stations only) " +
+                                  std::to_string(static_cast<int>(rel)) + " min under way, " +
+                                  std::to_string(static_cast<int>(std::hypot(here[0] - ex, here[1] - ey))) + " m from the view";
+                return kAiPutQueued;
             }
             std::uint64_t id = oo_traffic_service_bus_stations(ai_traffic, "", here[0], here[1], stops.data(), stops.size() / 4,
                                                                tr.line.c_str(), tr.terminus.c_str());
@@ -1105,6 +1224,25 @@
         for (std::size_t q = ke; q < entries.size(); ++q)
             ent.insert(ent.end(), {static_cast<std::int64_t>(entries[q].id), static_cast<std::int64_t>(entries[q].path_index)});
         stops_ahead(true);
+        if (!pick) {
+            ai_put_job = {};
+            ai_put_job.on = true;
+            ai_put_job.di = di;
+            ai_put_job.ent = std::move(ent);
+            ai_put_job.stops = stops;
+            ai_put_job.line = tr.line;
+            ai_put_job.terminus = tr.terminus;
+            ai_put_job.x = pts[0][0];
+            ai_put_job.y = pts[0][1];
+            ai_put_job.note = "timetable bus '" + tr.name + "' (line " + tr.line + ") dep " +
+                              std::to_string(static_cast<int>(d.dep_min / 60)) + ":" +
+                              std::to_string(static_cast<int>(std::fmod(d.dep_min, 60.0))) + ", " +
+                              std::to_string(static_cast<int>(rel)) + " min under way, at entry " + std::to_string(ke) + "/" +
+                              std::to_string(entries.size()) + ", " +
+                              std::to_string(static_cast<int>(std::hypot(pts[0][0] - ex, pts[0][1] - ey))) + " m from the view, " +
+                              std::to_string(stops.size() / 4) + " stops ahead";
+            return kAiPutQueued;
+        }
         std::uint64_t id = oo_traffic_service_bus(ai_traffic, "", ent.data(), ent.size() / 2, stops.data(), stops.size() / 4,
                                                   tr.line.c_str(), tr.terminus.c_str());
         if (id && ai_bus_on_retired_lane(id)) {
@@ -1136,6 +1274,32 @@
         }();
         const int cap = env_n >= 0 ? env_n : 16;
         if (cap <= 0) return;
+        static std::unordered_map<std::size_t, double> s_retry_at; // departures that could not be put: not again at once
+        if (ai_put_job.on) {
+            if (!ai_put_job.done) return; // (with the traffic's thread)
+            auto& j = ai_put_job;
+            j.on = false;
+            if (j.id != 0 && ai_bus_on_retired_lane(j.id)) {
+                j.id = 0;
+                if (!j.ent.empty() && !j.stops.empty()) {
+                    // (its track came out on a replaced lane: by where it is instead, from station to station over the
+                    //  lanes in use, and only as far as it is seen: the way through all of a line's stops took 0.1-0.2 s)
+                    j.ent.clear();
+                    j.stops.resize((std::min)(j.stops.size(), std::size_t{16}));
+                    j.note += ", by position";
+                    j.done = false;
+                    j.on = true;
+                    return;
+                }
+            }
+            if (j.id != 0) {
+                log::info("ai traffic: " + j.note);
+                ai_service_buses.push_back({j.id, j.di, now, false});
+                ai_service_t = (std::min)(ai_service_t, now - 1.6); // (the next one soon)
+            } else {
+                s_retry_at[j.di] = now + 15.0;
+            }
+        }
         if (now - ai_service_t < 2.0) return;
         const double dt_wall = ai_service_t < 0.0 ? 0.0 : now - ai_service_t;
         ai_service_t = now;
@@ -1145,7 +1309,6 @@
         const bool jumped = ai_service_clock >= 0.0 && std::fabs(clock_min - ai_service_clock) > 3.0 + dt_wall * 0.5 &&
                             std::fabs(std::fabs(clock_min - ai_service_clock) - 1440.0) > 3.0;
         ai_service_clock = clock_min;
-        static std::unordered_map<std::size_t, double> s_retry_at; // departures that came out on a replaced lane
         if (jumped) {
             ai_departures_done.clear();
             s_retry_at.clear();
@@ -1196,6 +1359,7 @@
             if (active) continue;
             if (const auto r = s_retry_at.find(di); r != s_retry_at.end() && now < r->second) continue;
             const std::uint64_t id = ai_put_departure(di, rel, false, false, clock_min, ex, ey, now, cnt);
+            if (id == kAiPutQueued) break; // (one at a time)
             if (!id) {
                 if (cnt.retired == 0) continue;
                 s_retry_at[di] = now + 30.0;
@@ -2030,12 +2194,120 @@
         // the next one: with many cars a tick takes longer than the rest of a frame. Never for long, and not with a
         // bus of your own or a car followed or selected (they move in step with the picture).
         static float s_owed_dt = 0.f;
-        s_owed_dt = (std::min)(s_owed_dt + dt, 0.1f);
+        // The traffic's clock: now, the moment the tick under way brings it to, the moment of the pictures shown.
+        static double s_clock = 0.0, s_covers = 0.0, s_shown = 0.0;
+        {
+            const float was = s_owed_dt;
+            s_owed_dt = (std::min)(s_owed_dt + dt, 0.25f);
+            s_clock += s_owed_dt - was;
+        }
+        // At the wheel of the player's bus: the picture (and the bus) moves every frame, the traffic ticks 40 to 60 times
+        // a second and its result comes a frame later. Drawn as the tick left them, the cars around jerked back and
+        // forth by up to 20 cm against the bus; every car is drawn where it is by now, along its speed.
+        const bool ai_carry = omsi_bus != nullptr && ai_follow_id == 0;
+        const auto ai_move_on = [&]() {
+            if (!ai_carry) return;
+            float mx = 0.f, my = 0.f, mz = 0.f;
+            camera.eye_position(mx, my, mz);
+            for (auto& [id, car] : ai_traffic_cars) {
+                if (car.base.empty()) continue;
+                float ox = 0.f, oy = 0.f, oz = 0.f;
+                const float dx = car.px - mx, dy = car.py - my;
+                if (car.has_v && dx * dx + dy * dy < 250.f * 250.f) {
+                    const float lag = static_cast<float>((std::clamp)(s_clock - car.base_at, 0.0, 0.3));
+                    ox = car.vx * lag;
+                    oy = car.vy * lag;
+                    oz = car.vz * lag;
+                }
+                if (!car.base_new && std::fabs(ox - car.ox) + std::fabs(oy - car.oy) + std::fabs(oz - car.oz) < 0.002f) continue;
+                car.base_new = false;
+                car.ox = ox;
+                car.oy = oy;
+                car.oz = oz;
+                for (std::size_t k = 0; k < car.base.size() && k < car.chunks.size(); ++k) {
+                    if (car.base[k]._44 == 0.f || car.chunks[k] == kNoChunk) continue;
+                    XMFLOAT4X4 m = car.base[k];
+                    m._14 += ox;
+                    m._24 += oy;
+                    m._34 += oz;
+                    renderer.set_chunk_world_matrix(car.chunks[k], &m._11);
+                }
+            }
+            // (diagnostics, FEDITOR_AI_SMOOTH: how far each picture's step of a car near by is from an even one, drawn on
+            //  along its speed and as the ticks alone would leave it)
+            static const bool s_smooth_log = std::getenv("FEDITOR_AI_SMOOTH") != nullptr;
+            if (s_smooth_log) {
+                static std::uint64_t s_id = 0;
+                static double s_last = 0.0, s_sum[2]{}, s_max[2]{};
+                static float s_was[2][2]{};
+                static int s_n = 0;
+                auto it = ai_traffic_cars.find(s_id);
+                const auto good = [&](const AiTrafficCar& c) {
+                    const float dx = c.px - mx, dy = c.py - my;
+                    return !c.base.empty() && c.base[0]._44 != 0.f && c.has_v && c.vx * c.vx + c.vy * c.vy > 9.f && dx * dx + dy * dy < 90.f * 90.f;
+                };
+                const bool same = it != ai_traffic_cars.end() && good(it->second);
+                if (!same) {
+                    s_id = 0;
+                    for (auto i = ai_traffic_cars.begin(); i != ai_traffic_cars.end(); ++i)
+                        if (good(i->second)) {
+                            s_id = i->first;
+                            it = i;
+                            break;
+                        }
+                }
+                if (s_id != 0) {
+                    const auto& c = it->second;
+                    const float at[2][2] = {{c.base[0]._14 + c.ox, c.base[0]._24 + c.oy}, {c.base[0]._14, c.base[0]._24}};
+                    const float step = static_cast<float>(s_clock - s_last);
+                    for (int k = 0; k < 2; ++k) {
+                        if (same) {
+                            const double e = std::hypot(at[k][0] - s_was[k][0] - c.vx * step, at[k][1] - s_was[k][1] - c.vy * step);
+                            s_sum[k] += e;
+                            s_max[k] = (std::max)(s_max[k], e);
+                        }
+                        s_was[k][0] = at[k][0];
+                        s_was[k][1] = at[k][1];
+                    }
+                    if (same && ++s_n >= 300) {
+                        char line[200];
+                        std::snprintf(line, sizeof(line), "AI_SMOOTH uneven cm per picture: shown avg %.2f max %.1f, ticks alone avg %.2f max %.1f",
+                                      100.0 * s_sum[0] / s_n, 100.0 * s_max[0], 100.0 * s_sum[1] / s_n, 100.0 * s_max[1]);
+                        omsi::log::info(line);
+                        s_n = 0;
+                        for (int k = 0; k < 2; ++k) s_sum[k] = s_max[k] = 0.0;
+                    }
+                }
+                s_last = s_clock;
+            }
+            const float lag = static_cast<float>((std::clamp)(s_clock - ai_lamps_at, 0.0, 0.3));
+            for (std::size_t i = 0; i < ai_lamps_n && (i + 1) * 3 <= ai_lamps_v.size() && (i + 1) * 10 <= ai_lamps_base.size(); ++i)
+                for (int a = 0; a < 3; ++a) ai_lamps[i * 10 + a] = ai_lamps_base[i * 10 + a] + ai_lamps_v[i * 3 + a] * lag;
+        };
         // Steps of a 60th of a second or longer, whatever the frame rate (openOMSI's own are 0.02 s): in those of a
         // 200 fps frame a standing car never gathered the speed to move off, and queues stood through green lights.
-        if (s_owed_dt < 0.0155f) return;
-        if (!omsi_bus && ai_follow_id == 0 && ai_selected_id == 0 && s_owed_dt < 0.03f && !ai_tick.settled()) return;
-        ai_tick.join();
+        if (s_owed_dt < 0.0155f) {
+            ai_move_on();
+            return;
+        }
+        // (a car followed or selected moves in step with the picture as far as that goes: a tick is waited for, but
+        //  not one that is long at it)
+        if (!ai_tick.settled(ai_follow_id != 0 || ai_selected_id != 0 ? 10.0 : 0.0)) {
+            ai_move_on();
+            return;
+        }
+        // what the player's bus needs of the traffic till the next step is done
+        if (ai_traffic && omsi_bus) {
+            ai_bodies_snap.resize(4 * 2048);
+            ai_bodies_snap.resize(4 * oo_traffic_bodies(ai_traffic, ai_bodies_snap.data(), 2048));
+            ai_body_mats_snap.clear();
+            for (int i = 0, nc = oo_traffic_car_count(ai_traffic); i < nc; ++i) {
+                std::array<float, 16> m{};
+                if (oo_traffic_car_body(ai_traffic, i, m.data())) ai_body_mats_snap.push_back(m);
+            }
+        }
+        s_shown = s_covers;
+        s_covers = s_clock;
         dt = s_owed_dt;
         s_owed_dt = 0.f;
         refresh_surface_index(); // the cars stand on every [surface] object, bus or no bus
@@ -2052,7 +2324,9 @@
             static std::future<OoTraffic*> s_creating;
             if (!s_creating.valid()) {
                 const auto u8 = cfg.global.root.u8string();
-                const std::string dir(u8.begin(), u8.end());
+                std::string dir(u8.begin(), u8.end());
+                // (test hook: another folder's ailists.cfg / unsched_vehgroups.txt - other vehicles on the same map)
+                if (const char* td = std::getenv("FEDITOR_TEST_AI_DIR"); td && *td) dir = td;
                 const float radius = ai_traffic_radius;
                 s_creating = std::async(std::launch::async,
                                         [dir, want, radius]() { return oo_traffic_create(dir.c_str(), want, radius, 0); });
@@ -2075,6 +2349,7 @@
         }
         if (want != ai_traffic_target) {
             ai_traffic_target = want;
+            ai_spawn.sent = want;
             oo_traffic_set_target(ai_traffic, want, ai_traffic_radius);
         }
         float ex = 0.f, ey = 0.f, ez = 0.f;
@@ -2164,11 +2439,10 @@
             oo_traffic_set_view(ai_traffic, camera.target_x - ex, camera.target_y - ey, camera.target_z - ez, 45.f,
                                 fbh > 0 ? static_cast<float>(fbw) / static_cast<float>(fbh) : 1.78f);
         }
-        // (with a bus of your own the tick stays here, in step with the bus)
+        // (on its own thread with a bus of yours too: it takes the bus's outline above and does not touch it again. Here
+        //  it held the picture up for 2 ms, in the worst frames for 13)
         oo_traffic_set_night(ai_traffic, ai_traffic_night ? 1 : 0);
-        const bool tick_aside = omsi_bus == nullptr;
         const float tick_hour = panel.imgui_state().sim_hour;
-        if (!tick_aside) oo_traffic_tick(ai_traffic, dt, ex, ey, ez, fx, fy, nullptr, tick_hour);
         // the view cone for the pictures below: a car well out of it is posed every 6th frame only
         float vfx = camera.target_x - ex, vfy = camera.target_y - ey, vfz = camera.target_z - ez;
         {
@@ -2196,6 +2470,36 @@
             auto& car = ai_traffic_cars[id];
             car.seen = true;
             ai_lap(5);
+            if (float b16[16]; ai_carry && oo_traffic_car_body(ai_traffic, i, b16)) {
+                const double since = s_shown - car.at;
+                if (car.at >= 0.0 && since > 0.004 && since < 0.3) {
+                    const float inv = static_cast<float>(1.0 / since);
+                    const float nx = (b16[12] - car.px) * inv, ny = (b16[13] - car.py) * inv, nz = (b16[14] - car.pz) * inv;
+                    if (nx * nx + ny * ny + nz * nz > 55.f * 55.f) {
+                        car.vx = car.vy = car.vz = 0.f; // (put somewhere else)
+                        car.has_v = false;
+                    } else if (!car.has_v) {
+                        car.vx = nx;
+                        car.vy = ny;
+                        car.vz = 0.f;
+                        car.has_v = true;
+                    } else {
+                        // (the springs' bobbing is not carried on: only the slope of the road)
+                        car.vx += (nx - car.vx) * 0.6f;
+                        car.vy += (ny - car.vy) * 0.6f;
+                        car.vz += (nz - car.vz) * 0.1f;
+                    }
+                } else if (since >= 0.3) {
+                    car.vx = car.vy = car.vz = 0.f;
+                    car.has_v = false;
+                }
+                if (since > 0.004) {
+                    car.at = s_shown;
+                    car.px = b16[12];
+                    car.py = b16[13];
+                    car.pz = b16[14];
+                }
+            }
             if (car.chunks.empty() && mc > 0) {
                 if (dressed_one && id != ai_picked_id) continue; // (the picked bus not behind every car of its new place)
                 bool parts_ready = true;
@@ -2376,6 +2680,13 @@
                     if (dl > 40.f && (dx * vfx + dy * vfy + dz * vfz) < 0.42f * dl) continue;
                 }
             }
+            if (ai_carry) {
+                car.base.assign(car.chunks.size(), XMFLOAT4X4{});
+                car.base_at = s_shown;
+                car.base_new = true;
+            } else if (!car.base.empty()) {
+                car.base.clear();
+            }
             for (int k = 0; k < mc && k < static_cast<int>(car.chunks.size()); ++k) {
                 const std::size_t ch = car.chunks[static_cast<std::size_t>(k)];
                 if (ch == kNoChunk) continue;
@@ -2393,7 +2704,10 @@
                 }
                 XMFLOAT4X4 m{};
                 std::memcpy(&m, m16, sizeof(m));
-                renderer.set_chunk_world_matrix(ch, store_world_transposed(XMLoadFloat4x4(&m)).data());
+                if (ai_carry)
+                    XMStoreFloat4x4(&car.base[static_cast<std::size_t>(k)], XMMatrixTranspose(XMLoadFloat4x4(&m)));
+                else
+                    renderer.set_chunk_world_matrix(ch, store_world_transposed(XMLoadFloat4x4(&m)).data());
                 // [viewpoint] by the view: the car followed from its cab or saloon (follow views driver / passenger)
                 // is seen from inside (bit 2); every other AI car - and the followed one from behind or outside - as
                 // OMSI shows AI vehicles (bit 4: simplified saloons, no cab gauges)
@@ -2590,6 +2904,50 @@
                 }
             }
         }
-        if (OoTraffic* const sim = ai_traffic; tick_aside && sim)
-            ai_tick.start([=] { oo_traffic_tick(sim, dt, ex, ey, ez, fx, fy, nullptr, tick_hour); });
+        ai_lamps_v.assign(ai_lamps_n * 3, 0.f);
+        ai_lamps_base.assign(ai_lamps.begin(), ai_lamps.begin() + static_cast<std::ptrdiff_t>(ai_lamps_n * 10));
+        ai_lamps_at = s_shown;
+        if (ai_carry && ai_lamps_n > 0) {
+            static std::vector<const AiTrafficCar*> s_moving;
+            s_moving.clear();
+            for (const auto& [cid, car] : ai_traffic_cars)
+                if (car.has_v && car.vx * car.vx + car.vy * car.vy > 0.04f && std::fabs(car.px - ex) < 250.f && std::fabs(car.py - ey) < 250.f)
+                    s_moving.push_back(&car);
+            for (std::size_t i = 0; i < ai_lamps_n; ++i) {
+                float near2 = 8.f * 8.f;
+                for (const auto* car : s_moving) {
+                    const float dx = ai_lamps[i * 10] - car->px, dy = ai_lamps[i * 10 + 1] - car->py;
+                    if (const float d2 = dx * dx + dy * dy; d2 < near2) {
+                        near2 = d2;
+                        ai_lamps_v[i * 3] = car->vx;
+                        ai_lamps_v[i * 3 + 1] = car->vy;
+                        ai_lamps_v[i * 3 + 2] = car->vz;
+                    }
+                }
+            }
+        }
+        ai_move_on();
+        if (OoTraffic* const sim = ai_traffic) {
+            if (const int t = ai_spawn_target(oo_traffic_car_count(sim), want, dt, now); t != ai_spawn.sent) {
+                ai_spawn.sent = t;
+                oo_traffic_set_target(sim, t, ai_traffic_radius);
+            }
+            AiPutJob* const put = ai_put_job.on && !ai_put_job.done ? &ai_put_job : nullptr;
+            std::atomic<double>* const took = &ai_spawn.step_ms;
+            ai_tick.start([=] {
+                if (put) {
+                    put->id = put->ent.empty()
+                                  ? oo_traffic_service_bus_stations(sim, "", put->x, put->y, put->stops.data(), put->stops.size() / 4,
+                                                                    put->line.c_str(), put->terminus.c_str())
+                                  : oo_traffic_service_bus(sim, "", put->ent.data(), put->ent.size() / 2, put->stops.data(),
+                                                           put->stops.size() / 4, put->line.c_str(), put->terminus.c_str());
+                    put->done = true;
+                }
+                const auto t0 = std::chrono::steady_clock::now();
+                // (what a long step left behind is caught up with in short ones)
+                const int steps = (std::max)(1, static_cast<int>(std::ceil(dt / 0.05f)));
+                for (int k = 0; k < steps; ++k) oo_traffic_tick(sim, dt / static_cast<float>(steps), ex, ey, ez, fx, fy, nullptr, tick_hour);
+                took->store(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            });
+        }
     };

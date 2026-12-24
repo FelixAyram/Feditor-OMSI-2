@@ -194,7 +194,10 @@
             const float adx = camera.target_x - s_att_cx, ady = camera.target_y - s_att_cy;
             const bool att_moved = adx * adx + ady * ady > 40.f * 40.f;
             const bool att_retry = attach_wait_parent && glfwGetTime() - attach_wait_t > 1.0;
-            if (!stream_busy() && (attach_pending || att_retry || att_moved)) {
+            // (each look goes over every object: twice a second while the ones attached to roads still go down, some
+            //  more every picture)
+            const bool att_wait = sa_spawn_active && glfwGetTime() - attach_wait_t < 0.5;
+            if (!stream_busy() && !att_wait && (attach_pending || att_retry || att_moved)) {
                 s_att_cx = camera.target_x;
                 s_att_cy = camera.target_y;
                 attach_wait_t = glfwGetTime();
@@ -935,7 +938,8 @@
             // within 250 ms become one undo step); every frame it was ~0.2 ms of idle CPU.
             static int s_tt_tick = 0;
             static double s_tt_t = 0.0;
-            if (++s_tt_tick >= 15 && glfwGetTime() - s_tt_t >= 0.25) {
+            // (at the wheel every 5 s: on a map with thousands of departures one look takes a millisecond or two)
+            if (++s_tt_tick >= 15 && glfwGetTime() - s_tt_t >= (omsi_bus && bus_drive_active ? 5.0 : 0.25)) {
                 s_tt_tick = 0;
                 s_tt_t = glfwGetTime();
                 // (read on a worker thread: the lists are refreshed once it has arrived)
