@@ -22,6 +22,8 @@ using CfgDocument = std::unordered_map<std::string, CfgSection>;
 
 [[nodiscard]] std::optional<CfgDocument> load_cfg_file(const std::filesystem::path& path);
 [[nodiscard]] std::vector<std::string> read_cfg_lines(const std::filesystem::path& path);
+// The document of lines already read (load_cfg_file = read_cfg_lines + this; nullopt when there are none).
+[[nodiscard]] std::optional<CfgDocument> parse_cfg_lines(const std::vector<std::string>& lines);
 [[nodiscard]] CfgFileBuffer read_cfg_file_buffer(const std::filesystem::path& path);
 // FNV-1a over raw file bytes (for .slib validation).
 [[nodiscard]] std::uint64_t fnv1a_file_bytes(const std::filesystem::path& path);

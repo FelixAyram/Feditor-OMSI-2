@@ -464,13 +464,13 @@ void attach_maps(Renderer& d, MapState& s, std::uint32_t slot) {
     b.table = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, sl.table);
     b.flags = bind_flags(d, *sl.e);
     d.surf.on = true;
-    scene_dirty(d, "material maps");
+    scene_dirty_look(d, "material maps");
 }
 
 void detach_maps(Renderer& d, std::uint32_t slot) {
     if (slot >= d.surf.bind.size() || d.surf.bind[slot].table.ptr == 0) return;
     d.surf.bind[slot].table.ptr = 0;
-    scene_dirty(d, "material maps");
+    scene_dirty_look(d, "material maps");
 }
 
 void drop_maps(Renderer& d, MapState& s, MapState::Entry& e) {
@@ -761,7 +761,7 @@ void HelloO3dRenderer::pump_surface_maps() {
         if (s.slots[slot].e && s.slots[slot].e->ready) fill_table(d, s, slot);
         if (s.refresh_left > 0 && --s.refresh_left == 0) break;
     }
-    if (refreshing) scene_dirty(d, "material maps refresh");
+    if (refreshing) scene_dirty_look(d, "material maps refresh");
 
     if (d.surf.levels_changed) {
         d.surf.levels_changed = false;

@@ -307,10 +307,9 @@ void Gen::read_old(const std::vector<Edge>& edges, const std::map<TileKey, map::
                 continue;
             }
             const auto& s = *it->second.s;
-            const V2d org = fr.tile_origin(it->second.k.first, it->second.k.second);
             const double k = fr.scale(it->second.k.second);
             Piece p = id;
-            p.p = org + V2d{s.position.x, s.position.y} * (1.0 / k);
+            p.p = fr.from_file({s.position.x, s.position.y}, it->second.k.first, it->second.k.second);
             p.heading = s.heading_deg;
             p.length = s.length / k;
             p.radius = std::fabs(s.radius) < 1e-3f ? 0.0 : s.radius / k;
@@ -908,12 +907,26 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         if (p.size() >= 2) rails.push_back(std::move(p));
     }
     std::sort(rails.begin(), rails.end(), [](const auto& a, const auto& b) { return std::tie(a[0].x, a[0].y) < std::tie(b[0].x, b[0].y); });
+    // a map with the line's own streets only: who adds a tile beside them wants that tile's streets, or it would be empty
+    RouteEdits edits = opt.edits;
+    if (opt.only_route)
+        for (const auto& [id, w] : osm.ways) {
+            if (!drivable(w.tags) || side_way(w.tags) || tag(w.tags, "tunnel") == "yes") continue;
+            for (std::size_t i = 0; i + 1 < w.nodes.size(); ++i) {
+                const auto a = osm.nodes.find(w.nodes[i]), b = osm.nodes.find(w.nodes[i + 1]);
+                if (a == osm.nodes.end() || b == osm.nodes.end()) continue;
+                const V2d p = fr.to_plane(a->second.lat, a->second.lon), q = fr.to_plane(b->second.lat, b->second.lon);
+                bool in = false;
+                for (const double s : {0.0, 0.25, 0.5, 0.75, 1.0}) in |= tile_near(p + (q - p) * s, nullptr, 0);
+                if (in) edits.add.insert(edit_seg(w.nodes[i], w.nodes[i + 1]));
+            }
+        }
     const std::function<void()> make_net = [&] {
         net = build_network(osm, fr, rec.routes, opt.only_route ? -1.0 : opt.corridor_m, left_hand, [&](const Edge& e) {
             const auto [it, fresh] = wide.try_emplace({e.osm.front(), e.osm.back()}, 0.0);
             if (fresh) it->second = measure(e);
             return it->second;
-        }, apart, near_data, &opt.edits);
+        }, apart, near_data, &edits);
         solve_levels(net, [&](V2d p) { return height(p); }, to_pass_over(rails));
         lay_pieces(net, [&](V2d p) { return height(p); });
         fit_to_old();
@@ -995,9 +1008,8 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         t.grid_y = k.second;
         t.has_terrain = true;
         t.path = stage / "map" / file_of(k);
-        const V2d o = fr.tile_origin(k.first, k.second);
         if (const auto it = sp_of.find(k); it != sp_of.end())
-            for (const auto& [e, i] : it->second) t.splines.push_back(inst(net.edges[static_cast<std::size_t>(e)], static_cast<std::size_t>(i), o, fr.scale(k.second)));
+            for (const auto& [e, i] : it->second) t.splines.push_back(inst_in(net.edges[static_cast<std::size_t>(e)], static_cast<std::size_t>(i), k));
         put_bikes(t);
         for (const int c : cl_of[ti]) {
             if (job.cancelled()) return;
@@ -1188,4 +1200,173 @@ static bool run_extension(Job& job) {
     Gen g(rec.opt, job);
     (void)g.extend(*req, rec);
     return true;
+}
+
+namespace {
+
+// A text file's lines with the place of each in its bytes, ANSI or UTF-16 LE (blanks round the text left out).
+struct RawLine {
+    std::size_t at = 0, end = 0; // bytes
+    std::string text;            // (a character outside Latin-1: ?)
+};
+struct RawText {
+    std::string bytes;
+    bool wide = false;
+    std::vector<RawLine> lines;
+    explicit RawText(std::string b) : bytes(std::move(b)) {
+        wide = bytes.size() >= 2 && bytes[0] == '\xFF' && bytes[1] == '\xFE';
+        const std::size_t w = wide ? 2 : 1;
+        RawLine l;
+        l.at = wide ? 2 : 0;
+        const auto close = [&](std::size_t end) {
+            l.end = end;
+            const auto blank = [](char c) { return c == ' ' || c == '\t' || c == '\r'; };
+            while (!l.text.empty() && blank(l.text.back())) l.text.pop_back(), l.end -= w;
+            std::size_t n = 0;
+            while (n < l.text.size() && blank(l.text[n])) ++n;
+            l.text.erase(0, n), l.at += n * w;
+            lines.push_back(std::move(l));
+            l = {};
+        };
+        for (std::size_t i = l.at; i + w <= bytes.size(); i += w) {
+            const char c = wide && bytes[i + 1] != '\0' ? '?' : bytes[i];
+            if (c != '\n') {
+                l.text += c;
+                continue;
+            }
+            close(i);
+            l.at = i + w;
+        }
+        close(l.at + l.text.size() * w);
+    }
+    [[nodiscard]] std::optional<int> number(std::size_t line) const {
+        if (line >= lines.size()) return {};
+        const std::string& t = lines[line].text;
+        const std::size_t sign = !t.empty() && t[0] == '-';
+        if (t.size() == sign || t.size() > 9 + sign || t.find_first_not_of("0123456789", sign) != std::string::npos) return {};
+        return std::atoi(t.c_str());
+    }
+};
+
+struct TileNumbers { // the files with wrong ones
+    struct File {
+        fs::path rel;
+        std::string was, is;
+    };
+    std::vector<File> files;
+    int wrong = 0;
+    bool readable = false;
+};
+
+TileNumbers find_tile_numbers(const fs::path& map_dir) {
+    TileNumbers out;
+    std::error_code ec;
+    const auto g = map::load_global_map(map_dir / "global.cfg");
+    if (!g || g->tiles.empty() || !fs::exists(map_dir / kRecipe, ec)) return out;
+    // the tile of every spline and object, by its place in the list
+    std::unordered_map<int, int> tile_of_id;
+    for (std::size_t i = 0; i < g->tiles.size(); ++i) {
+        const RawText t(read_bytes(g->tiles[i].tile_path));
+        for (std::size_t l = 0; l < t.lines.size(); ++l) {
+            const std::string& tag = t.lines[l].text;
+            if (tag != "[object]" && tag != "[spline]" && tag != "[spline_h]" && tag != "[attachObj]" && tag != "[splineAttachement]") continue;
+            if (const auto id = t.number(l + 3)) { // (after the flags and the file)
+                const auto [it, fresh] = tile_of_id.try_emplace(*id, static_cast<int>(i));
+                if (!fresh && it->second != static_cast<int>(i)) it->second = -1; // (twice on the map: which one is meant, nobody knows)
+            }
+        }
+    }
+    out.readable = !tile_of_id.empty();
+    std::vector<fs::path> tile_files;
+    for (const auto& t : g->tiles) tile_files.push_back(t.tile_path);
+    const auto first_path = tt::first_path_numbers(map_dir.parent_path().parent_path(), tile_files);
+    const auto look = [&](const fs::path& rel) {
+        const RawText t(read_bytes(map_dir / rel));
+        std::vector<std::pair<std::size_t, int>> put; // line, number
+        std::size_t version_at = 0;                   // the first [map] of a global.cfg without [version]
+        bool version = rel != fs::path("global.cfg");
+        const auto check = [&](std::size_t id_line, std::size_t tile_line) {
+            const auto id = t.number(id_line), now = t.number(tile_line);
+            if (!id || !now) return;
+            const auto it = tile_of_id.find(*id);
+            if (it != tile_of_id.end() && it->second >= 0 && it->second != *now) put.push_back({tile_line, it->second});
+        };
+        for (std::size_t l = 0; l < t.lines.size(); ++l) {
+            const std::string& tag = t.lines[l].text;
+            if (tag.empty() || tag[0] != '[') continue;
+            if (tag == "[version]") version = true;
+            if (tag == "[map]" && version_at == 0) version_at = l;
+            if (tag == "[track_entry]" || tag == "[StnLink_entry]") check(l + 1, l + 3);
+            if (tag == "[track_entry]") { // the number of its path in the tile (up to 1.29: -1, and OMSI 2 finds no way then)
+                const auto id = t.number(l + 1), path = t.number(l + 2), now = t.number(l + 4);
+                const auto it = id ? first_path.find(*id) : first_path.end();
+                const auto of = id ? tile_of_id.find(*id) : tile_of_id.end();
+                if (path && now && it != first_path.end() && of != tile_of_id.end() && of->second >= 0 && *now != it->second + *path)
+                    put.push_back({l + 4, it->second + *path});
+            }
+            if (tag == "[station]") check(l + 1, l + 4);
+            else if (tag == "[busstop]") check(l + 3, l + 2);
+            else if (tag == "[entrypoints]") // type, id, ?, place, turn, tile, name
+                for (int k = 0, n = t.number(l + 1).value_or(0); k < n; ++k) check(l + 3 + static_cast<std::size_t>(k) * 12, l + 12 + static_cast<std::size_t>(k) * 12);
+        }
+        const bool add_version = !version && version_at > 0; // (without it OMSI skips what the timetables say of tiles)
+        if (put.empty() && !add_version) return;
+        out.wrong += static_cast<int>(put.size()) + add_version;
+        std::string is;
+        std::size_t from = 0;
+        const auto type = [&](std::string_view v) {
+            for (const char c : v) {
+                is += c;
+                if (t.wide) is += '\0';
+            }
+        };
+        bool version_due = add_version;
+        const auto up_to = [&](std::size_t at) { // the file as it is, the version going in where it belongs
+            if (version_due && at >= t.lines[version_at].at) {
+                is.append(t.bytes, from, t.lines[version_at].at - from);
+                from = t.lines[version_at].at;
+                type("[version]\r\n14\r\n\r\n");
+                version_due = false;
+            }
+            is.append(t.bytes, from, at - from);
+        };
+        for (const auto& [line, v] : put) { // (in the file's order)
+            up_to(t.lines[line].at);
+            type(std::to_string(v));
+            from = t.lines[line].end;
+        }
+        up_to(t.bytes.size());
+        out.files.push_back({rel, t.bytes, std::move(is)});
+    };
+    look("global.cfg");
+    for (const auto& f : fs::directory_iterator(map_dir / "TTData", ec)) {
+        std::error_code e2;
+        const auto x = f.path().extension();
+        if (f.is_regular_file(e2) && (x == ".ttr" || x == ".ttp" || x == ".cfg")) look(fs::path("TTData") / f.path().filename());
+    }
+    return out;
+}
+
+} // namespace
+
+int wrong_tile_numbers(const fs::path& map_dir) { return find_tile_numbers(map_dir).wrong; }
+
+std::string repair_tile_numbers(const fs::path& map_dir, int* fixed) {
+    if (fixed) *fixed = 0;
+    const auto found = find_tile_numbers(map_dir);
+    if (!found.readable) return tr_lit("No se pudo leer el global.cfg del mapa");
+    if (found.files.empty()) return {};
+    for (const auto& f : found.files)
+        if (!omsi::map::restore_track_before_write(map_dir, f.rel)) return tr_lit("No se pudo guardar el punto de restauración: no se cambió nada");
+    if (omsi::map::restore_create_point(map_dir, "Antes de corregir los horarios", true).empty())
+        return tr_lit("No se pudo guardar el punto de restauración: no se cambió nada");
+    for (std::size_t i = 0; i < found.files.size(); ++i) {
+        const auto& f = found.files[i];
+        if (replace_file(map_dir / f.rel, f.is)) continue;
+        while (i-- > 0) (void)replace_file(map_dir / found.files[i].rel, found.files[i].was);
+        return std::string(tr_lit("No se pudo escribir ")) + path_utf8(f.rel);
+    }
+    if (fixed) *fixed = found.wrong;
+    log::info("routegen: " + std::to_string(found.wrong) + " tile numbers put right in " + std::to_string(found.files.size()) + " files of " + path_utf8(map_dir.filename()));
+    return {};
 }

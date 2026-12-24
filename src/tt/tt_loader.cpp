@@ -272,6 +272,30 @@ bool load_track_ttr(const std::filesystem::path& path, Track& out, std::int32_t 
     return true;
 }
 
+std::unordered_map<std::int32_t, std::int32_t> first_path_numbers(const std::filesystem::path& omsi_root,
+                                                                  const std::vector<std::filesystem::path>& tiles) {
+    std::unordered_map<std::int32_t, std::int32_t> out;
+    std::unordered_map<std::string, int> count_of; // .sli / .sco -> its paths
+    const auto paths_in = [&](const std::string& file) {
+        const auto [it, fresh] = count_of.try_emplace(file, 0);
+        if (fresh) // (one with blanks before it is only text: OMSI reads no path there)
+            for (const auto& l : cfg::read_cfg_lines(omsi_root / std::filesystem::u8path(file))) it->second += l == "[path]" || l == "[path_2]";
+        return it->second;
+    };
+    for (const auto& tile : tiles) {
+        const auto lines = cfg::read_cfg_lines(tile);
+        std::int32_t n = 0;
+        for (const bool objects : {false, true})
+            for (std::size_t i = 0; i + 3 < lines.size(); ++i) {
+                const auto& tag = lines[i];
+                if (objects ? tag != "[object]" : (tag != "[spline]" && tag != "[spline_h]")) continue;
+                out[std::atoi(lines[i + 3].c_str())] = n;
+                n += paths_in(lines[i + 2]);
+            }
+    }
+    return out;
+}
+
 bool save_track_ttr(const Track& track) {
     if (track.path.empty()) return false;
     std::vector<std::string> out;

@@ -35,6 +35,9 @@ public:
     void reset();
     // Incremental: add VMs for new IDs, drop gone IDs, do not re-init survivors.
     void sync(const std::vector<map::MapObjectInst>& objects, const std::filesystem::path& omsi_root);
+    // While attached objects are still going down: only the objects added at the end since the last call (a slice of
+    // them). Nothing else is looked at; sync() goes over everything once they are all there.
+    void sync_new(const std::vector<map::MapObjectInst>& objects, const std::filesystem::path& omsi_root);
     void refresh_traffic_indices(const std::vector<map::MapObjectInst>& objects);
     void apply_map_strings(const map::MapObjectInst& obj, const std::vector<std::string>& string_var_names);
 
@@ -88,6 +91,7 @@ private:
         script::OscVM vm;
         bool loaded = false;
         std::int32_t stop_id = 0; // the busstop its departure board shows (0: none)
+        std::unordered_set<std::wstring> merged_from; // .sco of its [varparent] children whose variables it has already
     };
     std::unordered_map<std::int32_t, std::vector<StopArrival>> schedule_; // by stop, sorted by time
     float now_sec_ = 0.f;
@@ -107,6 +111,14 @@ private:
     std::unordered_map<std::string, script::OscVM> vm_template_by_sco_;
     std::unordered_map<std::string, bool> vm_template_ok_;
     float traffic_time_scale_ = 1.f;
+    std::unordered_map<std::string, script::VarRegistry> vars_by_sco_; // merged variable layout by .sco (since the last sync)
+    std::size_t synced_n_ = 0;        // objects looked at so far, and the id of the last of them (sync_new)
+    std::int32_t synced_last_id_ = 0;
+    // Objects whose .sco has neither script nor traffic lights (nearly all of a map), with a print of its path: passed
+    // over without asking for the .sco - three look-ups by path for each of 50 000 objects were 50 ms of a frame.
+    std::unordered_map<std::int32_t, std::uint32_t> plain_;
+    void sync_part(const std::vector<map::MapObjectInst>& all, const std::filesystem::path& omsi_root, std::size_t first,
+                   std::size_t count, bool whole);
 
     [[nodiscard]] const ScriptInstance* instance(std::int32_t object_id) const;
     [[nodiscard]] float inst_var(const ScriptInstance& inst, std::string_view name) const;

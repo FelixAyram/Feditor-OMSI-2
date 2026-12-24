@@ -163,12 +163,11 @@ std::vector<fs::path> Gen::write_bike_road() const {
 }
 
 void Gen::put_bikes(map::MapTileData& t) const {
-    const V2d o = fr.tile_origin(t.grid_x, t.grid_y);
     for (const auto& e : bikes.edges)
         for (std::size_t i = 0; i < e.pieces.size(); ++i) {
             TileKey k;
             fr.tile_of(e.pieces[i].p, k.first, k.second);
-            if (k == TileKey{t.grid_x, t.grid_y}) t.splines.push_back(inst(e, i, o, fr.scale(t.grid_y)));
+            if (k == TileKey{t.grid_x, t.grid_y}) t.splines.push_back(inst_in(e, i, k));
         }
 }
 

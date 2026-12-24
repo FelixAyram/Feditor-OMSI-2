@@ -767,7 +767,9 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         auto in = [&](float lo, float hi) { return (std::clamp)(v, lo, hi); };
         const int i = static_cast<int>(in(0.f, 100.f));
         auto& g = s.gfx;
-        if (key == "gfx_msaa") g.msaa = i >= 8 ? 8 : i >= 4 ? 4 : i >= 2 ? 2 : 1;
+        // (gfx_msaa: written up to 1.29, where 8 was what the Ultra preset set: that preset has 4 now)
+        if (key == "gfx_msaa") g.msaa = i >= 4 ? 4 : i >= 2 ? 2 : 1;
+        else if (key == "gfx_samples") g.msaa = i >= 8 ? 8 : i >= 4 ? 4 : i >= 2 ? 2 : 1;
         else if (key == "gfx_post_aa") g.post_aa = (std::min)(i, 2);
         else if (key == "gfx_still_aa") g.still_aa = i != 0;
         else if (key == "gfx_scale") g.render_scale = in(0.5f, 2.f);
@@ -877,7 +879,7 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "world_sound_enabled=" << (ui.world_sound_enabled ? "1" : "0") << "\r\n";
     out << "world_sound_volume=" << ui.world_sound_volume << "\r\n";
     out << "shadow_map_size=" << ui.shadow_map_size << "\r\n";
-    out << "gfx_msaa=" << ui.gfx.msaa << "\r\n";
+    out << "gfx_samples=" << ui.gfx.msaa << "\r\n";
     out << "gfx_post_aa=" << ui.gfx.post_aa << "\r\n";
     out << "gfx_still_aa=" << (ui.gfx.still_aa ? 1 : 0) << "\r\n";
     out << "gfx_scale=" << ui.gfx.render_scale << "\r\n";

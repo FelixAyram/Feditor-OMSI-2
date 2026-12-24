@@ -11,6 +11,7 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -19,6 +20,16 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace omsi::sco {
 namespace {
@@ -167,7 +178,12 @@ std::optional<OftFont> parse_oft_meta(const std::filesystem::path& oft_path) {
 std::mutex g_oft_mu;
 std::unordered_map<std::string, std::shared_ptr<OftFont>> g_oft_by_name;
 std::unordered_set<std::string> g_oft_missing; // root|font — negative cache
+// Fonts whose .oft has another file name: name -> file. Reading it off the 2000 and more .oft of a Fonts folder took 40 s
+// from a cold hard disk, every loading thread waiting for it and the map empty meanwhile. It is made on a thread of its
+// own, and kept on disk (.feditor\fonts_index.txt) with the size and date of each file.
+std::unordered_map<std::string, std::filesystem::path> g_oft_index;
 bool g_oft_indexed = false;
+bool g_oft_indexing = false;
 
 void ensure_oft_images(OftFont& font) {
     {
@@ -286,21 +302,72 @@ void cache_font(const std::shared_ptr<OftFont>& font) {
     if (!stem_key.empty() && stem_key != name_key) g_oft_by_name.emplace(stem_key, font);
 }
 
-void index_fonts_dir(const std::filesystem::path& fonts_dir) {
-    std::error_code ec;
-    if (fonts_dir.empty() || !std::filesystem::exists(fonts_dir, ec)) return;
-    for (const auto& ent : std::filesystem::directory_iterator(fonts_dir, ec)) {
-        if (ec) break;
-        if (!ent.is_regular_file(ec)) continue;
-        auto ext = path_utf8(ent.path().extension());
-        for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (ext != ".oft") continue;
-        const auto stem_key = lower_ascii(path_utf8(ent.path().stem()));
-        if (!stem_key.empty() && g_oft_by_name.find(stem_key) != g_oft_by_name.end()) continue;
-        auto loaded = parse_oft_meta(ent.path());
-        if (!loaded) continue;
-        cache_font(std::make_shared<OftFont>(std::move(*loaded)));
+// (its own thread, no lock held while it reads)
+std::unordered_map<std::string, std::filesystem::path> index_fonts(const std::filesystem::path& omsi_root) {
+    std::unordered_map<std::string, std::filesystem::path> out;
+    const auto fonts_dir = omsi_root / "Fonts";
+    const auto kept = omsi_root / ".feditor" / "fonts_index.txt";
+    struct Known {
+        std::string stamp, name;
+    };
+    std::unordered_map<std::string, Known> known; // file -> what it said when it had that size and date
+    {
+        std::ifstream f(kept, std::ios::binary);
+        std::string file, stamp, name;
+        while (std::getline(f, file, '\t') && std::getline(f, stamp, '\t') && std::getline(f, name)) known[file] = {stamp, name};
     }
+    std::string text;
+    std::size_t files = 0, read = 0;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(fonts_dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto& ent = *it;
+        std::error_code e2;
+        if (!ent.is_regular_file(e2) || lower_ascii(path_utf8(ent.path().extension())) != ".oft") continue;
+        ++files;
+        const auto file = path_utf8(ent.path().filename());
+        const auto stamp = std::to_string(ent.file_size(e2)) + "." + std::to_string(ent.last_write_time(e2).time_since_epoch().count());
+        std::string name;
+        if (const auto k = known.find(file); k != known.end() && k->second.stamp == stamp) {
+            name = k->second.name;
+        } else {
+            ++read;
+            try {
+                if (const auto font = parse_oft_meta(ent.path())) name = font->name;
+            } catch (...) {
+            }
+            for (char& c : name)
+                if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+        }
+        text += file + '\t' + stamp + '\t' + name + '\n';
+        if (!name.empty()) out.emplace(lower_ascii(name), ent.path());
+        out.emplace(lower_ascii(path_utf8(ent.path().stem())), ent.path());
+    }
+    if (read > 0) {
+        std::filesystem::create_directories(kept.parent_path(), ec);
+        std::ofstream f(kept, std::ios::binary | std::ios::trunc);
+        f.write(text.data(), static_cast<std::streamsize>(text.size()));
+    }
+    log::info("oft index: " + std::to_string(files) + " fonts, " + std::to_string(read) + " read");
+    return out;
+}
+
+void start_font_index(const std::filesystem::path& omsi_root) { // (g_oft_mu held)
+    if (g_oft_indexed || g_oft_indexing) return;
+    g_oft_indexing = true;
+    std::thread([omsi_root] {
+#ifdef _WIN32
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
+        std::unordered_map<std::string, std::filesystem::path> ix;
+        try {
+            ix = index_fonts(omsi_root);
+        } catch (...) {
+        }
+        std::lock_guard lock(g_oft_mu);
+        g_oft_index = std::move(ix);
+        g_oft_indexed = true;
+        g_oft_indexing = false;
+    }).detach();
 }
 
 std::shared_ptr<OftFont> load_font_file(const std::filesystem::path& oft_path) {
@@ -317,7 +384,8 @@ std::shared_ptr<OftFont> load_font_file(const std::filesystem::path& oft_path) {
     return font;
 }
 
-std::shared_ptr<OftFont> find_font_impl(const std::filesystem::path& omsi_root, std::string_view name) {
+// `later`: the names inside the .oft files are still being read, ask again
+std::shared_ptr<OftFont> find_font_impl(const std::filesystem::path& omsi_root, std::string_view name, bool* later = nullptr) {
     if (name.empty()) return nullptr;
 
     const auto names = oft_lookup_names(name);
@@ -354,19 +422,24 @@ std::shared_ptr<OftFont> find_font_impl(const std::filesystem::path& omsi_root, 
     }
 
     if (!font) {
-        const auto fonts_dir = omsi_root / "Fonts";
-        std::lock_guard lock(g_oft_mu);
-        if (!g_oft_indexed) {
-            index_fonts_dir(fonts_dir);
-            g_oft_indexed = true;
-        }
-        for (const auto& try_name : names) {
-            const auto key = lower_ascii(try_name);
-            if (const auto it = g_oft_by_name.find(key); it != g_oft_by_name.end()) {
-                font = it->second;
-                if (!req_key.empty() && req_key != key) g_oft_by_name.emplace(req_key, font);
-                break;
+        std::filesystem::path file;
+        {
+            std::lock_guard lock(g_oft_mu);
+            if (!g_oft_indexed) {
+                start_font_index(omsi_root);
+                if (later) *later = true;
+                return nullptr;
             }
+            for (const auto& try_name : names)
+                if (const auto it = g_oft_index.find(lower_ascii(try_name)); it != g_oft_index.end()) {
+                    file = it->second;
+                    break;
+                }
+        }
+        if (!file.empty()) font = load_font_file(file);
+        if (font) {
+            std::lock_guard lock(g_oft_mu);
+            if (!req_key.empty()) g_oft_by_name.emplace(req_key, font);
         }
     }
 
@@ -382,8 +455,8 @@ const OftFont* find_font(const std::filesystem::path& omsi_root, std::string_vie
     return find_font_impl(omsi_root, name).get(); // cached entries are never replaced
 }
 
-std::shared_ptr<OftFont> find_font_shared(const std::filesystem::path& omsi_root, std::string_view name) {
-    return find_font_impl(omsi_root, name);
+std::shared_ptr<OftFont> find_font_shared(const std::filesystem::path& omsi_root, std::string_view name, bool* later = nullptr) {
+    return find_font_impl(omsi_root, name, later);
 }
 
 std::uint8_t sample_lum(const gfx::dx12::CpuRgbaImage& img, int x, int y) {
@@ -463,7 +536,9 @@ std::optional<TextTextureImage> rasterize_text_texture(const ScoTextTexture& tt,
     const int tw = tt.width > 8 ? tt.width : 128;
     const int th = tt.height > 8 ? tt.height : 128;
 
-    auto font_ptr = find_font_shared(omsi_root, tt.font_name);
+    bool later = false;
+    auto font_ptr = find_font_shared(omsi_root, tt.font_name, &later);
+    if (later) return std::nullopt; // (as while its picture is being read: the caller asks again)
     if (!font_ptr) {
         warn_missing_oft_once(tt.font_name, omsi_root);
         TextTextureImage out{};

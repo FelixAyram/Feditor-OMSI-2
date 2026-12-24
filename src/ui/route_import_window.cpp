@@ -366,6 +366,70 @@ void draw_feeds() {
     }
 }
 
+// A map generated up to 1.29 whose timetables name the wrong tiles: says so, and puts it right on a click. The map is
+// read on a thread of its own, once and again each time its global.cfg changes.
+void draw_tile_repair(const fs::path& dir, fs::file_time_type time, bool busy) {
+    struct Fixed {
+        std::string error;
+        int n = 0;
+    };
+    static fs::path s_of, s_reading;
+    static fs::file_time_type s_time{};
+    static std::future<int> s_look;
+    static std::future<Fixed> s_fix;
+    static int s_wrong = 0;
+    static std::string s_error;
+    const auto ready = [](const auto& f) { return f.valid() && f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; };
+    if (ready(s_look)) {
+        const int n = s_look.get();
+        if (s_reading == s_of) s_wrong = n;
+    }
+    if (ready(s_fix)) {
+        const auto r = s_fix.get();
+        s_error = r.error;
+        if (r.error.empty()) s_wrong = 0;
+        if (r.n > 0 && s_reading == dir) request_reload_map();
+    }
+    if (!s_look.valid() && !s_fix.valid() && !busy && (dir != s_of || time != s_time)) {
+        if (dir != s_of) s_error.clear();
+        s_of = s_reading = dir;
+        s_time = time;
+        s_wrong = 0;
+        s_look = std::async(std::launch::async, [dir] { return rg::wrong_tile_numbers(dir); });
+    }
+    if (dir != s_of) return;
+    if (s_fix.valid()) {
+        ImGui::TextUnformatted(tr_lit("Corrigiendo los horarios..."));
+        return;
+    }
+    if (!s_error.empty()) ImGui::TextColored(theme::rgb(theme::warning), "%s", s_error.c_str());
+    if (s_wrong <= 0) return;
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::warning));
+    ImGui::TextWrapped(tr_lit("Los horarios de este mapa nombran mal el tile de %d tramos y paradas (error de una versión anterior): ahí el tráfico con horario no encuentra su carril."), s_wrong);
+    ImGui::PopStyleColor();
+    ImGui::BeginDisabled(busy);
+    if (ImGui::Button(tr_lit("Corregir los horarios"), ImVec2(-1.f, 30.f))) ImGui::OpenPopup("##fix_tiles");
+    ImGui::EndDisabled();
+    if (ImGui::BeginPopupModal("##fix_tiles", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted(tr_lit("¿Corregir los horarios de este mapa?"));
+        ImGui::TextDisabled("%s", tr_lit("Antes se guarda un punto de restauración, y sólo cambian esos números.\nLos cambios sin guardar del editor se pierden y el mapa se recarga: guardalo antes."));
+        if (ImGui::Button(tr_lit("Sí, corregir"))) {
+            s_error.clear();
+            s_reading = dir;
+            s_fix = std::async(std::launch::async, [dir] {
+                Fixed r;
+                r.error = rg::repair_tile_numbers(dir, &r.n);
+                return r;
+            });
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(tr_lit("Cancelar"))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    ImGui::Separator();
+}
+
 // Tiles beside the open map's, to be made with their real streets and joined to it: a click on each.
 void draw_extend(bool busy) {
     using Key = std::pair<std::int32_t, std::int32_t>;
@@ -394,6 +458,7 @@ void draw_extend(bool busy) {
         ImGui::TextWrapped("%s", s_why.empty() ? tr_lit("No se pudo leer el global.cfg del mapa") : s_why.c_str());
         return;
     }
+    draw_tile_repair(dir, s_time, busy);
     ImGui::TextWrapped("%s", tr_lit("Hacé clic en los tiles que querés sumar al borde: se generan con sus calles y casas reales, unidos a lo que ya está. Lo que tiene el mapa no se toca."));
     const auto beside = [&](Key k) {
         for (int a = -1; a <= 1; ++a)

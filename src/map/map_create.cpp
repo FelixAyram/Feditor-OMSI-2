@@ -298,6 +298,14 @@ fs::path create_map_from_template(const fs::path& omsi_root, const NewMapOptions
             i += 3;
         }
     }
+    // OMSI takes a map without a version for one of an old release: it loads every tile at once and leaves out half of
+    // what the timetables say
+    if (std::find(out.begin(), out.end(), "[version]") == out.end()) {
+        out.emplace_back("");
+        out.emplace_back("[version]");
+        out.emplace_back("14");
+        out.emplace_back("");
+    }
     if (opt.world_coordinates) {
         out.emplace_back("");
         out.emplace_back("[worldcoordinates]");

@@ -2,8 +2,11 @@
 
 #include "omsi/tt_types.hpp"
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace omsi::tt {
 
@@ -26,6 +29,11 @@ namespace omsi::tt {
 [[nodiscard]] bool save_busstops_cfg(const std::filesystem::path& path, const std::vector<BusstopListEntry>& list);
 [[nodiscard]] bool save_stnlinks_cfg(const std::filesystem::path& path, const std::vector<StnLink>& links);
 [[nodiscard]] bool save_track_ttr(const Track& track);
+// Where the paths of each spline and object (by id) begin in its tile's list, as OMSI numbers them: every [path] of the
+// splines and then of the objects, in the file's order. TrackEntry::internal_path_no is this plus path_index; with a tile
+// but no such number the game leaves the entry without a way. Reads every tile, .sli and .sco: not on the main thread.
+[[nodiscard]] std::unordered_map<std::int32_t, std::int32_t> first_path_numbers(const std::filesystem::path& omsi_root,
+                                                                                const std::vector<std::filesystem::path>& tiles);
 [[nodiscard]] bool save_trip_ttp(const Trip& trip);
 [[nodiscard]] bool save_line_ttl(const Line& line);
 

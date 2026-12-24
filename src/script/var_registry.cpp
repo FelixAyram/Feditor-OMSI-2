@@ -99,7 +99,15 @@ bool VarRegistry::append_varlist_file(const std::filesystem::path& path, bool is
         ++added;
     }
 
-    if (added > 0)
+    // (once for each file: a map's objects read the same few lists hundreds of times)
+    static std::mutex told_mu;
+    static std::unordered_set<std::wstring> told;
+    bool first = false;
+    if (added > 0) {
+        std::lock_guard<std::mutex> lk(told_mu);
+        first = told.insert(path.native()).second;
+    }
+    if (first)
         omsi::log::info("OMSI varlist: +" + std::to_string(added) + " from " + omsi::path_utf8(path.filename()));
     return true;
 }
@@ -131,8 +139,6 @@ bool VarRegistry::load_scenery_lists(const std::filesystem::path& omsi_root) {
 bool VarRegistry::merge_bus_lists(const std::filesystem::path& bus_dir,
                                    const std::vector<std::filesystem::path>& varnamelist_files,
                                    const std::vector<std::filesystem::path>& stringvarnamelist_files) {
-    const auto floats_before = float_names_.size();
-    const auto strings_before = string_names_.size();
     bool ok = true;
     for (const auto& rel : varnamelist_files) {
         const auto path = bus_dir / rel;
@@ -141,10 +147,6 @@ bool VarRegistry::merge_bus_lists(const std::filesystem::path& bus_dir,
     for (const auto& rel : stringvarnamelist_files) {
         const auto path = bus_dir / rel;
         if (!append_varlist_file(path, true)) ok = false;
-    }
-    if (float_names_.size() != floats_before || string_names_.size() != strings_before) {
-        omsi::log::info("OMSI varlist: merged total floats=" + std::to_string(float_names_.size()) +
-                        " strings=" + std::to_string(string_names_.size()));
     }
     return ok;
 }

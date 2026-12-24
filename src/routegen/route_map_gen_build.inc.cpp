@@ -611,8 +611,8 @@ std::vector<map::SplineInst> Gen::arms_of(int ci) const {
     for (const int ei : c.edges) {
         const auto& e = net.edges[static_cast<std::size_t>(ei)];
         if (e.pieces.empty()) continue;
-        if (e.a == ci && seen.insert(e.pieces.front().id).second) arms.push_back(inst(e, 0, c.c, 1.0));
-        if (e.b == ci && seen.insert(e.pieces.back().id).second) arms.push_back(inst(e, e.pieces.size() - 1, c.c, 1.0));
+        if (e.a == ci && seen.insert(e.pieces.front().id).second) arms.push_back(inst(e, 0, e.pieces.front().p - c.c, 1.0));
+        if (e.b == ci && seen.insert(e.pieces.back().id).second) arms.push_back(inst(e, e.pieces.size() - 1, e.pieces.back().p - c.c, 1.0));
     }
     return arms;
 }
@@ -1131,7 +1131,7 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at) {
         fr.tile_of(q, k.first, k.second, &lx, &ly);
         for (const auto& [tk, im] : close) {
             if (tk != k) continue;
-            const double size = fr.tile_span() * fr.scale(k.second);
+            const double size = fr.tile_span();
             return im->at(static_cast<int>(lx / size * im->w), static_cast<int>((1.0 - ly / size) * im->h));
         }
         return color(q, 0);
@@ -1918,6 +1918,9 @@ void Gen::write_timetable() {
     d.root = map_dir / "TTData";
     std::error_code ec;
     fs::create_directories(d.root, ec);
+    std::vector<fs::path> tile_files;
+    for (const auto& [k, place] : cfg_place) tile_files.push_back(map_dir / ("tile_" + std::to_string(k.first) + "_" + std::to_string(k.second) + ".map"));
+    const auto first_path = tt::first_path_numbers(opt.omsi_root, tile_files);
     std::map<std::string, std::vector<int>> trips_of; // line -> trips
     std::map<std::string, bool> line_nearby;
     std::map<std::string, std::string> line_depot;
@@ -2093,6 +2096,7 @@ void Gen::write_timetable() {
             e.id = id;
             e.path_index = path;
             e.tile_index = tile_index_of(id); // (openOMSI finds the lane by it: without one the trip has no way)
+            if (const auto at = first_path.find(id); at != first_path.end()) e.internal_path_no = at->second + path;
             e.length = static_cast<float>(l);
             tr.entries.push_back(e);
             total += l;
@@ -2126,7 +2130,7 @@ void Gen::write_timetable() {
                     ts.object_id = st.id;
                     ts.track_entry_index = static_cast<std::int32_t>(tr.entries.size()); // (counted from 1)
                     ts.name = to_ansi(st.name);
-                    ts.tile_index = tile_index_of(st.id) >= 0 ? tile_index_of(st.id) : tile_order[st.tile];
+                    ts.tile_index = tile_index_of(st.id) >= 0 ? tile_index_of(st.id) : cfg_place[st.tile];
                     const double in = (std::clamp)(st.s - s, 0.0, pc.length);
                     ts.f1 = static_cast<float>(before + in);
                     ts.f2 = static_cast<float>(in);
@@ -2198,7 +2202,7 @@ void Gen::write_timetable() {
         if (s.start_only) continue;
         tt::BusstopListEntry b;
         b.name = to_ansi(s.name);
-        b.tile_index = tile_index_of(s.id) >= 0 ? tile_index_of(s.id) : tile_order[s.tile];
+        b.tile_index = tile_index_of(s.id) >= 0 ? tile_index_of(s.id) : cfg_place[s.tile];
         b.object_id = s.id;
         if (listed.insert(s.id).second) d.busstops.push_back(std::move(b));
     }
@@ -2334,21 +2338,17 @@ void Gen::write_ai() {
 }
 
 void Gen::send_strays(map::MapTileData& t) {
-    const V2d org = fr.tile_origin(t.grid_x, t.grid_y);
-    const double k = fr.scale(t.grid_y), size = fr.tile_span() * k;
     std::lock_guard<std::mutex> lk(stray_mu);
     std::erase_if(t.objects, [&](map::MapObjectInst& o) {
-        const double x = o.position.x, y = o.position.y;
-        if ((x >= 0 && y >= 0 && x <= size && y <= size) || is_abs(o.sco_path)) return false;
-        const V2d p{org.x + x / k, org.y + y / k};
+        if (is_abs(o.sco_path)) return false;
+        const V2d p = fr.from_file({o.position.x, o.position.y}, t.grid_x, t.grid_y);
         TileKey to;
         fr.tile_of(p, to.first, to.second);
         if (to == TileKey{t.grid_x, t.grid_y}) return false;
         if (!tile_order.count(to)) return true; // (past the end of the map)
-        const V2d o2 = fr.tile_origin(to.first, to.second);
-        const double k2 = fr.scale(to.second);
-        o.position.x = static_cast<float>((p.x - o2.x) * k2);
-        o.position.y = static_cast<float>((p.y - o2.y) * k2);
+        const V2d q = fr.to_file(p, to.first, to.second);
+        o.position.x = static_cast<float>(q.x);
+        o.position.y = static_cast<float>(q.y);
         strays[to].push_back(std::move(o));
         return true;
     });
@@ -2717,7 +2717,7 @@ bool Gen::run() {
         const auto mine = sp_of.find(k);
         if (mine != sp_of.end())
             for (const auto& [e, i] : mine->second)
-            t.splines.push_back(inst(net.edges[static_cast<std::size_t>(e)], static_cast<std::size_t>(i), o, fr.scale(k.second)));
+            t.splines.push_back(inst_in(net.edges[static_cast<std::size_t>(e)], static_cast<std::size_t>(i), k));
         put_bikes(t);
         auto t1 = std::chrono::steady_clock::now();
         auto lap = [&](std::atomic<long long>& to) {
@@ -2754,7 +2754,7 @@ bool Gen::run() {
             ep.position_local = {ob.position.x, ob.position.y, static_cast<float>(ez), 1.f};
             const double a = hd * kPi / 360.0;
             ep.rotation_quat = {0.f, static_cast<float>(std::sin(a)), 0.f, static_cast<float>(std::cos(a))};
-            ep.category = static_cast<std::int32_t>(ti);
+            ep.category = (std::max)(0, map::get_kachel_index_with_coord(global, k.first, k.second));
             ep.name = to_ansi((r.v.ref.empty() ? "" : r.v.ref + " ") + s.name);
             eps.push_back(ep);
             (void)map::save_global_entrypoints(map_dir / "global.cfg", eps);
@@ -2789,7 +2789,6 @@ bool Gen::run() {
     log::info("routegen: tiles (thread seconds): crossings " + std::to_string(t_cross / 1000) + ", houses " + std::to_string(t_house / 1000) + ", green " +
               std::to_string(t_green / 1000) + ", files " + std::to_string(t_write / 1000));
     log::info("routegen: parking spaces " + std::to_string(n_parked.load()));
-    write_timetable();
     // the editor may have saved the map meanwhile with fewer tiles: the list is completed
     if (const auto g = map::load_global_map(map_dir / "global.cfg")) {
         std::string add;
@@ -2807,8 +2806,18 @@ bool Gen::run() {
                 if (u16) f.put('\0');
             }
         }
-        if (g->entrypoints.size() < eps.size()) (void)map::save_global_entrypoints(map_dir / "global.cfg", eps);
     }
+    // the timetables and the entry points name a tile by its place in that list
+    cfg_place = tile_order;
+    if (const auto g = map::load_global_map(map_dir / "global.cfg")) {
+        cfg_place.clear();
+        for (std::size_t i = 0; i < g->tiles.size(); ++i) cfg_place.try_emplace({g->tiles[i].grid_x, g->tiles[i].grid_y}, static_cast<int>(i));
+        bool moved = g->entrypoints.size() < eps.size();
+        for (auto& ep : eps)
+            if (const int at = tile_index_of(ep.id); at >= 0 && at != ep.category) ep.category = at, moved = true;
+        if (moved) (void)map::save_global_entrypoints(map_dir / "global.cfg", eps);
+    }
+    write_timetable();
     if (bad_crossings) {
 
         char b[160];

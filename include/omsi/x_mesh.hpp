@@ -3,6 +3,7 @@
 #include "omsi/o3d_format.hpp"
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -27,7 +28,8 @@ struct XFile {
     std::vector<XMesh> parts;
 };
 
-[[nodiscard]] std::optional<XFile> load_x_file(const std::filesystem::path& path);
+// (the cached one itself, shared: a copy of every vertex was made for each object placed; null when there is none)
+[[nodiscard]] std::shared_ptr<const XFile> load_x_file(const std::filesystem::path& path);
 // First mesh only (entrypoint helpers). Prefer load_x_file for SCO spawn.
 [[nodiscard]] std::optional<XMesh> load_x_mesh(const std::filesystem::path& path);
 void invalidate_x_mesh_cache(const std::filesystem::path& path = {});

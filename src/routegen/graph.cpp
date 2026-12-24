@@ -231,12 +231,23 @@ void Frame::tile_of(V2d p, std::int32_t& gx, std::int32_t& gy, double* lx, doubl
     const double fx = std::floor(p.x / s0_), fy = std::floor(p.y / s0_);
     gx = static_cast<std::int32_t>(fx + xt0_ - 32768.0);
     gy = static_cast<std::int32_t>(fy + 32767.0 - yt0_);
-    const double k = scale(gy);
-    if (lx) *lx = (p.x - fx * s0_) * k;
-    if (ly) *ly = (p.y - fy * s0_) * k;
+    if (lx) *lx = p.x - fx * s0_;
+    if (ly) *ly = p.y - fy * s0_;
 }
 V2d Frame::tile_origin(std::int32_t gx, std::int32_t gy) const {
     return {(gx + 32768.0 - xt0_) * s0_, (gy - 32767.0 + yt0_) * s0_};
+}
+V2d Frame::to_file(V2d p, std::int32_t gx, std::int32_t gy) const {
+    const V2d o = tile_origin(gx, gy);
+    const double u = (p.x - o.x) / s0_, v = (p.y - o.y) / s0_;
+    const double lo = kTileEq * std::cos(lat_of_row(32768.0 - gy)), up = kTileEq * std::cos(lat_of_row(32767.0 - gy));
+    return {u * (lo + (up - lo) * v), v * up};
+}
+V2d Frame::from_file(V2d f, std::int32_t gx, std::int32_t gy) const {
+    const V2d o = tile_origin(gx, gy);
+    const double lo = kTileEq * std::cos(lat_of_row(32768.0 - gy)), up = kTileEq * std::cos(lat_of_row(32767.0 - gy));
+    const double v = f.y / up;
+    return {o.x + f.x / (lo + (up - lo) * v) * s0_, o.y + v * s0_};
 }
 double Frame::scale(std::int32_t gy) const { return kTileEq * std::cos(lat_of_row(32767.0 - gy + 0.5)) / s0_; }
 
@@ -259,7 +270,7 @@ std::string RoadClass::road_stem() const {
 }
 
 // Ways that are no street anyone passes through: the lanes of a car park, a house's drive, closed ones.
-static bool side_way(const Tags& t) {
+bool side_way(const Tags& t) {
     if (kind_of(t) != "service") return false;
     const std::string &s = tag(t, "service"), &a = tag(t, "access"), &m = tag(t, "motor_vehicle");
     return s == "parking_aisle" || s == "driveway" || s == "drive-through" || s == "emergency_access" || a == "private" || a == "no" || m == "private" || m == "no";
@@ -788,6 +799,9 @@ Network build_network(const OsmData& d,
             }
         std::int64_t made = 0;
         std::vector<Run> more;
+        // (a block both of whose ends are crossings of the line is laid whole: cut from either side, the two stubs of it lay
+        // over each other or left a few metres of nothing between them)
+        const double kStub = only ? 70 : 45, kBlock = only ? 170 : 120;
         for (const OWay* w : ways) {
             if (!drivable(w->tags) || w->nodes.size() < 2 || side_way(w->tags) || tag(w->tags, "tunnel") == "yes") continue;
             for (std::size_t i = 0; i < w->nodes.size(); ++i) {
@@ -800,7 +814,7 @@ Network build_network(const OsmData& d,
                     r.p.push_back(p);
                     double l = 0;
                     bool to_other = false;
-                    for (std::ptrdiff_t k = static_cast<std::ptrdiff_t>(i) + step; k >= 0 && k < static_cast<std::ptrdiff_t>(w->nodes.size()) && l < 110 && !to_other; k += step) {
+                    for (std::ptrdiff_t k = static_cast<std::ptrdiff_t>(i) + step; k >= 0 && k < static_cast<std::ptrdiff_t>(w->nodes.size()) && l < kBlock && !to_other; k += step) {
                         const auto id = w->nodes[static_cast<std::size_t>(k)];
                         if (have.count(pair_of(r.n.back(), id)) || dropped(r.n.back(), id) || !pos(id, p)) break;
                         l += len(p - r.p.back());
@@ -808,8 +822,7 @@ Network build_network(const OsmData& d,
                         to_other = n_at.count(id) > 0;
                     }
                     if (r.n.size() < 2) continue;
-                    const double kStub = only ? 70 : 45;
-                    if (!(to_other && l < 110)) {
+                    if (!(to_other && l < kBlock)) {
                         double s = 0;
                         for (std::size_t k = 1; k < r.p.size(); ++k) {
                             const double d = len(r.p[k] - r.p[k - 1]);
@@ -996,6 +1009,19 @@ Network build_network(const OsmData& d,
         }
         for (std::size_t i = 0; i < now.size(); ++i)
             if (now[i].size() >= 2) net.edges[i].pts = std::move(now[i]);
+        // where only two of them meet there is no crossing to hide a bend: they turn into each other
+        for (const auto& [n, v] : ends) {
+            if (v.size() != 2 || v[0].first == v[1].first) continue;
+            Edge &x = net.edges[static_cast<std::size_t>(v[0].first)], &y = net.edges[static_cast<std::size_t>(v[1].first)];
+            if (x.roundabout || y.roundabout) continue;
+            std::vector<V2d> p = x.pts, q = y.pts;
+            if (!v[0].second) std::reverse(p.begin(), p.end());
+            if (v[1].second) std::reverse(q.begin(), q.end());
+            if (!round_joint(p, q)) continue;
+            if (!v[0].second) std::reverse(p.begin(), p.end());
+            if (v[1].second) std::reverse(q.begin(), q.end());
+            x.pts = std::move(p), y.pts = std::move(q);
+        }
     }
     for (auto& e : net.edges) {
         const std::string& lt = tag(e.tags, "lanes");
@@ -1011,6 +1037,30 @@ Network build_network(const OsmData& d,
         for (const auto i : g.edges) net.edges[i].cls = c;
     }
     fit_sidewalks(net);
+    // Two streets that run on into each other with the same lanes: as wide on both sides, or every lane jumps a little
+    // sideways there. The narrower one leads (it was made so for the room there is; a Metrobus' width is only assumed).
+    {
+        std::unordered_map<std::int64_t, std::vector<std::pair<int, bool>>> ends;
+        for (int i = 0; i < static_cast<int>(net.edges.size()); ++i) {
+            const auto& e = net.edges[static_cast<std::size_t>(i)];
+            ends[e.osm.front()].push_back({i, false});
+            ends[e.osm.back()].push_back({i, true});
+        }
+        for (bool again = true; again;) {
+            again = false;
+            for (const auto& [n, v] : ends) {
+                if (v.size() != 2 || v[0].first == v[1].first) continue;
+                Edge &x = net.edges[static_cast<std::size_t>(v[0].first)], &y = net.edges[static_cast<std::size_t>(v[1].first)];
+                RoadClass &p = x.cls, &q = y.cls;
+                const bool flip = v[0].second == v[1].second; // drawn against each other
+                if (x.roundabout || y.roundabout || p.lane_dm == q.lane_dm) continue;
+                if (p.fwd != (flip ? q.back : q.fwd) || p.back != (flip ? q.fwd : q.back)) continue;
+                if (std::abs(p.lane_dm - q.lane_dm) > 3 && p.bus_lane == q.bus_lane) continue; // (a real change of width)
+                p.lane_dm = q.lane_dm = (std::min)(p.lane_dm, q.lane_dm);
+                again = true;
+            }
+        }
+    }
 
     // crossings: end nodes, the near ones made one
     std::unordered_map<std::int64_t, int> idx;
@@ -1356,8 +1406,24 @@ void lay_pieces(Network& n, const std::function<double(V2d)>& height) {
         double s = 0;
         const bool lifted = e.span || std::any_of(e.lift.begin(), e.lift.end(), [](double z) { return std::fabs(z) > 0.05; });
         const double pmax = lifted || !e.over.empty() ? 20.0 : 60.0;
+        std::vector<int> parts;
+        int joints = -1;
         for (const auto& q : raw) {
-            const int k = (std::max)(1, static_cast<int>(std::ceil(q.len / (std::min)(pmax, q.r != 0 ? 40.0 : 60.0))));
+            parts.push_back((std::max)(1, static_cast<int>(std::ceil(q.len / (std::min)(pmax, q.r != 0 ? 40.0 : 60.0)))));
+            joints += parts.back();
+        }
+        // (a bus that comes in by the kerb and leaves by the far side goes one lane over at each joint: an avenue a line
+        // takes has as many as that needs, where there is room)
+        for (const int want = e.on_route ? (std::max)(e.cls.fwd, e.cls.back) : 0; joints < want; ++joints) {
+            std::size_t big = 0;
+            for (std::size_t i = 1; i < raw.size(); ++i)
+                if (raw[i].len / parts[i] > raw[big].len / parts[big]) big = i;
+            if (raw.empty() || raw[big].len / (parts[big] + 1) < 5.0) break;
+            ++parts[big];
+        }
+        for (std::size_t ri = 0; ri < raw.size(); ++ri) {
+            const auto& q = raw[ri];
+            const int k = parts[ri];
             const double l = q.len / k;
             V2d p = q.p, d = q.d;
             for (int i = 0; i < k; ++i) {

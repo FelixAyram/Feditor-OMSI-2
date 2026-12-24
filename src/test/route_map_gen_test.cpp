@@ -235,6 +235,14 @@ int main(int argc, char** argv) {
         std::printf("%llu bytes %s\n", static_cast<unsigned long long>(n.load()), err.c_str());
         return 0;
     }
+    if (argc >= 3 && !std::strcmp(argv[1], "repair")) { // <map folder>: the tile numbers of its timetables put right
+        int fixed = 0;
+        const int before = wrong_tile_numbers(argv[2]);
+        const auto e = repair_tile_numbers(argv[2], &fixed);
+        const int after = wrong_tile_numbers(argv[2]);
+        std::printf("wrong %d, fixed %d, left %d %s\n", before, fixed, after, e.c_str());
+        return e.empty() && after == 0 && fixed == before ? 0 : 1;
+    }
     if (argc >= 6 && !std::strcmp(argv[1], "extend")) {
         ExtendRequest q;
         q.omsi_root = argv[2];

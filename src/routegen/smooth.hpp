@@ -11,6 +11,10 @@ namespace omsi::routegen {
 // to past its ends (a crossing in the middle of a bend), null where it ends or turns.
 [[nodiscard]] std::vector<V2d> smooth_line(const std::vector<V2d>& p, const V2d* before, const V2d* after);
 
+// Two streets that only meet each other, p ending where q begins: a bend right there is made a curve that takes a bit of
+// each (they meet in its middle). False when there is none, or it is a corner.
+bool round_joint(std::vector<V2d>& p, std::vector<V2d>& q);
+
 struct Arc { // a stretch of road: straight (r 0) or a curve (r > 0 to the right)
     V2d p, d;
     double len = 0, r = 0;

@@ -1647,7 +1647,7 @@
         {
             auto _watch = main_watchdog.phase("spline_attachment_spawn");
             auto _perf = frame_profiler.scope(MapEditorFrameProfiler::SceneryAttachSpawn);
-            const double sa_ms =
+            double sa_ms =
                 stream_busy()
                     ? (std::min)(2.0, omsi::FrameBudget::for_stream(false, g_stream_last_render_ms, 1000.0 / 30.0, 16.0)
                                      .cpu_ms_hard *
@@ -1655,6 +1655,7 @@
                     : (std::min)(4.0, omsi::FrameBudget::for_stream(false, g_stream_last_render_ms, 1000.0 / 60.0, 4.0)
                                      .cpu_ms_hard *
                                      0.5);
+            if (bus_drive_active) sa_ms = (std::min)(sa_ms, 1.5); // (driving: a little in every picture)
             if (g_editor_frame_id <= 2) omsi::crash_report::note("frame load: sa_spawn");
             if (stream_phase != StreamPhase::Finish)
                 pump_sa_spawn(sa_ms);
@@ -1753,6 +1754,19 @@
                           "," + std::to_string(tile_gy) + ") busy=" + (stream_busy() ? "1" : "0"));
             }
             tr_last = now_t;
+            {
+                static double s_trim_t = 0.0;
+                if (now_t - s_trim_t > 10.0) {
+                    s_trim_t = now_t;
+                    omsi::JobSystem::global().submit([] { omsi::big_blocks_trim(15000); }, omsi::JobSystem::Priority::Low);
+                }
+                // driving, the picture goes before the loading threads and other programs
+                static bool s_first = false;
+                if (s_first != static_cast<bool>(bus_drive_active)) {
+                    s_first = bus_drive_active;
+                    SetThreadPriority(GetCurrentThread(), s_first ? THREAD_PRIORITY_ABOVE_NORMAL : THREAD_PRIORITY_NORMAL);
+                }
+            }
             if (tour_speed > 0.0 && !cfg.global.tiles.empty()) {
                 static std::vector<std::pair<double, double>> wps; // world xy of every tile centre
                 static double tr_t0 = -1.0, tr_prev = 0.0, tr_win_t = 0.0, tr_dist = 0.0;

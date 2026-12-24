@@ -7,22 +7,50 @@ const map::MapObjectInst* find_object(const world::World& world, std::int32_t ob
     return nullptr;
 }
 
-model_cfg::ModelCfgMeshEntry sco_matl_cfg(const sco::SceneryObject& sco, const std::filesystem::path& mesh) {
+// Which [mesh] a file name stands for (the first of that name) and which [matl] are each one's: looked up mesh by mesh,
+// an object of hundreds of meshes compared every name with every other (40-80 ms of a frame for one object).
+struct ScoMatlIndex {
+    std::unordered_map<std::wstring, int> first;
+    std::vector<std::vector<std::uint32_t>> of_mesh; // (in the file's order, those of no known mesh with every one)
+    explicit ScoMatlIndex(const sco::SceneryObject& sco) : of_mesh(sco.meshes.size()) {
+        for (std::size_t i = 0; i < sco.meshes.size(); ++i)
+            first.try_emplace(sco.meshes[i].mesh_file.filename().native(), static_cast<int>(i));
+        for (std::uint32_t k = 0; k < sco.materials.size(); ++k) {
+            const int m = sco.materials[k].mesh_index;
+            if (m < 0)
+                for (auto& v : of_mesh) v.push_back(k);
+            else if (static_cast<std::size_t>(m) < of_mesh.size())
+                of_mesh[static_cast<std::size_t>(m)].push_back(k);
+        }
+    }
+};
+
+model_cfg::ModelCfgMeshEntry sco_matl_cfg(const sco::SceneryObject& sco, const std::filesystem::path& mesh,
+                                          const ScoMatlIndex* index = nullptr) {
     model_cfg::ModelCfgMeshEntry entry{};
     entry.mesh_file = mesh.filename().string();
     entry.on_surface = sco.render_priority == sco::ScoRenderPriority::OnSurface;
     entry.presurface = sco.render_priority == sco::ScoRenderPriority::Presurface;
     int mesh_i = -1;
     const auto want = mesh.filename();
-    for (std::size_t i = 0; i < sco.meshes.size(); ++i) {
+    if (index) {
+        if (const auto it = index->first.find(want.native()); it != index->first.end()) mesh_i = it->second;
+    }
+    for (std::size_t i = 0; !index && i < sco.meshes.size(); ++i) {
         if (sco.meshes[i].mesh_file.filename() == want) {
             mesh_i = static_cast<int>(i);
             break;
         }
     }
-    for (const auto& m : sco.materials) {
-        if (mesh_i >= 0 && m.mesh_index >= 0 && m.mesh_index != mesh_i) continue;
-        entry.materials.push_back(m);
+    if (index && mesh_i >= 0) {
+        const auto& own = index->of_mesh[static_cast<std::size_t>(mesh_i)];
+        entry.materials.reserve(own.size());
+        for (const std::uint32_t k : own) entry.materials.push_back(sco.materials[k]);
+    } else {
+        for (const auto& m : sco.materials) {
+            if (mesh_i >= 0 && m.mesh_index >= 0 && m.mesh_index != mesh_i) continue;
+            entry.materials.push_back(m);
+        }
     }
     if (!sco.ctc.empty())
         for (const auto& t : sco.ctc_textures) entry.ctc_defaults.push_back(t.second);

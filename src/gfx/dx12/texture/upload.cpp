@@ -1,6 +1,8 @@
 #include "gfx/gl/gl_dx12_hooks.hpp"
 #include <functional>
 #include "gfx/dx12/dx12_texture.hpp"
+#include "gfx/dx12/gpu_slow.hpp"
+#include "gfx/dx12/gpu_resident.hpp"
 #include "gfx/dx12/texture/internal.hpp"
 #include "gfx/dx12/texture/bc7_encode.hpp"
 #include "gfx/dx12/common/dx12_common.hpp"
@@ -77,6 +79,10 @@ struct TexBlock final : IUnknown {
 constexpr UINT64 kTexBlockBytes = 65ull << 20;
 constexpr std::size_t kOpenBlocks = 4; // (blocks with room left: a small texture fills what a big one left over)
 constexpr std::size_t kSpareBlocks = 2;
+std::atomic<bool> g_uneven_bc{false}; // the card takes packed textures of any size, not only whole blocks of 4 x 4
+std::atomic<int> g_pressure{0}; // how full the video memory is (see texture_pressure)
+// (a full card: 65 MB less lying ready)
+std::size_t spare_blocks() { return g_pressure.load() > 0 ? 1u : kSpareBlocks; }
 std::atomic<std::uint64_t> g_blocks_alive{0};
 constexpr GUID kTexBlockGuid = {0x5b1c3f0e, 0x7a0d, 0x4c52, {0x9f, 0x31, 0x6e, 0x2a, 0x84, 0xd0, 0x17, 0xc9}};
 std::mutex g_block_mu; // (never freed at exit: the maker thread may be waiting on them)
@@ -92,7 +98,8 @@ BlockStore& blocks() {
     static auto* b = new BlockStore();
     return *b;
 }
-Microsoft::WRL::ComPtr<TexBlock> make_block(ID3D12Device* device) {
+Microsoft::WRL::ComPtr<TexBlock> make_block(ID3D12Device* device, const bool ahead = false) {
+    const GpuSlow slow(ahead ? "texture block ahead" : "texture block", kTexBlockBytes);
     D3D12_HEAP_DESC hd{};
     hd.SizeInBytes = kTexBlockBytes;
     hd.Properties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
@@ -102,6 +109,15 @@ Microsoft::WRL::ComPtr<TexBlock> make_block(ID3D12Device* device) {
     g_blocks_alive.fetch_add(1);
     nb->device = device;
     // (0x1000 = CREATE_NOT_ZEROED: every texel is written; an older Windows does not know it)
+    if (ahead) {
+        hd.Flags = static_cast<D3D12_HEAP_FLAGS>(D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES | 0x1000u | kNotResident);
+        HRESULT made = E_FAIL;
+        {
+            const GpuSlow call("texture block, the call", kTexBlockBytes);
+            made = device->CreateHeap(&hd, IID_PPV_ARGS(nb->heap.ReleaseAndGetAddressOf()));
+        }
+        if (SUCCEEDED(made) && make_resident_waiting(device, nb->heap.Get())) return nb;
+    }
     for (const UINT extra : {0x1000u, 0u}) {
         hd.Flags = static_cast<D3D12_HEAP_FLAGS>(D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES | extra);
         if (SUCCEEDED(device->CreateHeap(&hd, IID_PPV_ARGS(nb->heap.ReleaseAndGetAddressOf())))) return nb;
@@ -120,12 +136,12 @@ void start_block_maker() {
                 {
                     std::unique_lock<std::mutex> lk(g_block_mu);
                     if (block_cv().wait_for(lk, std::chrono::seconds(2),
-                                            [] { return blocks().device && blocks().spare.size() < kSpareBlocks; }))
+                                            [] { return blocks().device && blocks().spare.size() < spare_blocks(); }))
                         dev = blocks().device;
                 }
                 bury_dead_heaps();
                 if (!dev) continue;
-                auto b = make_block(dev.Get());
+                auto b = make_block(dev.Get(), true);
                 const bool made = b != nullptr;
                 {
                     std::lock_guard<std::mutex> lk(g_block_mu);
@@ -156,6 +172,7 @@ ULONG TexBlock::Release() {
     return n;
 }
 void bury_dead_heaps() {
+    const GpuSlow slow("texture blocks freed");
     std::vector<DeadHeap> go; // (freed after the lock)
     std::lock_guard<std::mutex> lk(g_dead_mu);
     const auto now = std::chrono::steady_clock::now();
@@ -174,11 +191,24 @@ bool env_off(const char* name) {
     return e && *e == '0';
 }
 // (any thread) an empty texture waiting for its copy
-Microsoft::WRL::ComPtr<ID3D12Resource> make_texture(ID3D12Device* device, const D3D12_RESOURCE_DESC& desc) {
+Microsoft::WRL::ComPtr<ID3D12Resource> make_texture(ID3D12Device* device, D3D12_RESOURCE_DESC desc) {
     static const bool s_blocks = !env_off("FEDITOR_TEX_BLOCKS");
     Microsoft::WRL::ComPtr<ID3D12Resource> r;
     if (s_blocks) {
-        const D3D12_RESOURCE_ALLOCATION_INFO ai = device->GetResourceAllocationInfo(0, 1, &desc);
+        // (a texture whose largest level is at most 64 KB may lie on 4 KB steps instead of 64 KB ones)
+        static const bool s_small = !env_off("FEDITOR_TEX_SMALL");
+        const bool bc1 = desc.Format == DXGI_FORMAT_BC1_UNORM || desc.Format == DXGI_FORMAT_BC4_UNORM;
+        const UINT64 top = desc.Width * desc.Height * (desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM ? 8u : bc1 ? 1u : 2u) / 2u;
+        D3D12_RESOURCE_ALLOCATION_INFO ai{};
+        if (s_small && top <= D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT) {
+            desc.Alignment = D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT;
+            ai = device->GetResourceAllocationInfo(0, 1, &desc);
+            if (ai.Alignment != D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT || ai.SizeInBytes == 0 || ai.SizeInBytes > kTexBlockBytes)
+                desc.Alignment = 0; // (the card wants 64 KB)
+        }
+        if (desc.Alignment == 0) ai = device->GetResourceAllocationInfo(0, 1, &desc);
+        const UINT64 step = desc.Alignment != 0 ? desc.Alignment : static_cast<UINT64>(D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT);
+        const auto place = [step](UINT64 used) { return (used + step - 1) & ~(step - 1); };
         if (ai.SizeInBytes > 0 && ai.SizeInBytes <= kTexBlockBytes && ai.Alignment <= D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT) {
             Microsoft::WRL::ComPtr<TexBlock> b;
             UINT64 at = 0;
@@ -187,7 +217,7 @@ Microsoft::WRL::ComPtr<ID3D12Resource> make_texture(ID3D12Device* device, const 
                 auto& st = blocks();
                 if (st.device.Get() == device) {
                     for (auto& o : st.open)
-                        if (o->used + ai.SizeInBytes <= kTexBlockBytes) {
+                        if (place(o->used) + ai.SizeInBytes <= kTexBlockBytes) {
                             b = o;
                             break;
                         }
@@ -210,9 +240,8 @@ Microsoft::WRL::ComPtr<ID3D12Resource> make_texture(ID3D12Device* device, const 
                         }
                     }
                     if (b) {
-                        at = b->used;
-                        b->used += (ai.SizeInBytes + D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT - 1) &
-                                   ~static_cast<UINT64>(D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT - 1);
+                        at = place(b->used);
+                        b->used = at + ai.SizeInBytes;
                     }
                 }
             }
@@ -223,6 +252,7 @@ Microsoft::WRL::ComPtr<ID3D12Resource> make_texture(ID3D12Device* device, const 
             r.Reset();
         }
     }
+    desc.Alignment = 0;
     CD3DX12_HEAP_PROPERTIES default_heap(D3D12_HEAP_TYPE_DEFAULT);
     throw_hr(device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST,
                                              nullptr, IID_PPV_ARGS(r.ReleaseAndGetAddressOf())),
@@ -237,11 +267,18 @@ void set_texture_block_device(ID3D12Device* device) {
         std::swap(old, blocks());
         blocks().device = omsi::gfx::gl::mirror::enabled() || env_off("FEDITOR_TEX_BLOCKS") ? nullptr : device;
     }
-    if (device) start_block_maker();
+    if (device) {
+        BOOL any_size = FALSE; // (D3D12_FEATURE_DATA_D3D12_OPTIONS8: UnalignedBlockTexturesSupported)
+        constexpr auto kOptions8 = static_cast<D3D12_FEATURE>(36);
+        g_uneven_bc.store(SUCCEEDED(device->CheckFeatureSupport(kOptions8, &any_size, sizeof any_size)) && any_size);
+        start_block_maker();
+    }
     block_cv().notify_one();
 }
 
 TextureMemory texture_memory() {
+    static std::mutex mu;
+    std::lock_guard<std::mutex> own(mu);
     TextureMemory m;
     static ID3D12Device* s_of = nullptr; // (compared only)
     static Microsoft::WRL::ComPtr<IDXGIAdapter3> s_adapter;
@@ -267,6 +304,40 @@ TextureMemory texture_memory() {
     }
     return m;
 }
+
+namespace {
+// 0: room enough. 1: over 85 % of what Windows grants. 2: over all of it. It goes back only 10 % lower.
+int texture_pressure() {
+    static const bool s_on = !env_off("FEDITOR_TEX_BUDGET");
+    if (!s_on) return 0;
+    static std::atomic<std::int64_t> s_next{0};
+    const std::int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now().time_since_epoch()).count();
+    std::int64_t next = s_next.load();
+    if (now < next || !s_next.compare_exchange_strong(next, now + 250)) return g_pressure.load();
+    const TextureMemory m = texture_memory();
+    if (m.budget_mb == 0) return g_pressure.load();
+    const std::uint64_t pct = m.used_mb * 100u / m.budget_mb;
+    const int was = g_pressure.load();
+    int p = pct >= 100u ? 2 : pct >= 85u ? 1 : 0;
+    if (p < was) p = pct >= 90u ? 2 : pct >= 75u ? (std::min)(was, 1) : 0;
+    if (p != was) {
+        g_pressure.store(p);
+        omsi::log::info("texture budget: level " + std::to_string(p) + " used_mb=" + std::to_string(m.used_mb) +
+                        " budget_mb=" + std::to_string(m.budget_mb));
+    }
+    return p;
+}
+// Largest level left out of a texture going up now: 2048 and more on a nearly full card, 1024 too on an over-full one.
+// (never one without levels - writing, photos -, nor where the next level is no whole number of blocks)
+bool leave_top_out(std::uint32_t width, std::uint32_t height, std::uint32_t levels) {
+    if (t_ignore_max_edge || levels < 2u) return false;
+    const std::uint32_t edge = (std::max)(width, height);
+    if (edge < 1024u || (width / 2u) % 4u != 0 || (height / 2u) % 4u != 0 || width < 8u || height < 8u) return false;
+    const int p = texture_pressure();
+    return p > 0 && edge >= (p > 1 ? 1024u : 2048u);
+}
+} // namespace
 
 namespace texture_detail {
 
@@ -478,13 +549,13 @@ Dx12Texture upload_rgba_texture(ID3D12Device* device, ID3D12GraphicsCommandList*
 namespace {
 DXGI_FORMAT chain_format(const RgbaMipChain& chain) { return chain.bc7 ? DXGI_FORMAT_BC7_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM; }
 // the texture and a staging buffer with every level in it
-void make_rgba_resources(ID3D12Device* device, const RgbaMipChain& chain,
+void make_rgba_resources(ID3D12Device* device, const RgbaMipChain& chain, const std::uint32_t first,
                                   Microsoft::WRL::ComPtr<ID3D12Resource>& texture,
                                   Microsoft::WRL::ComPtr<ID3D12Resource>& staging,
                                   std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT>& footprints) {
-    const std::uint32_t width = chain.width;
-    const std::uint32_t height = chain.height;
-    const UINT levels = chain.levels;
+    const std::uint32_t width = (std::max)(1u, chain.width >> first);
+    const std::uint32_t height = (std::max)(1u, chain.height >> first);
+    const UINT levels = chain.levels - first;
 
     D3D12_RESOURCE_DESC tex_desc{};
     tex_desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -513,7 +584,7 @@ void make_rgba_resources(ID3D12Device* device, const RgbaMipChain& chain,
     for (UINT mip = 0; mip < levels; ++mip) {
         const std::uint32_t mw = (std::max)(1u, width >> mip);
         const std::uint32_t mh = (std::max)(1u, height >> mip);
-        const auto& src = chain.mips[mip];
+        const auto& src = chain.mips[mip + first];
         auto* dst = dst_base + footprints[mip].Offset;
         const UINT row_pitch = footprints[mip].Footprint.RowPitch;
         const std::size_t row = chain.bc7 ? (mw + 3u) / 4u * 16u : mw * 4u;
@@ -529,7 +600,8 @@ void compress_mip_chain(RgbaMipChain& chain) {
     if (!s_on || chain.bc7 || chain.levels == 0 || chain.mips.size() < chain.levels) return;
     if (omsi::gfx::gl::mirror::enabled()) return; // (OpenGL takes the pixels)
     // (whole blocks only at the top level; up to 128 x 128 it takes the smallest 64 KB of video memory either way)
-    if (chain.width % 4u != 0 || chain.height % 4u != 0 || chain.width * chain.height <= 128u * 128u) return;
+    // (a 2230 x 2114 photo went up as it was, four times as large, and there are dozens in a big map)
+    if ((!g_uneven_bc.load() && (chain.width % 4u != 0 || chain.height % 4u != 0)) || chain.width * chain.height <= 128u * 128u) return;
     for (std::uint32_t mip = 0; mip < chain.levels; ++mip)
         chain.mips[mip] = encode_bc7(chain.mips[mip].data(), (std::max)(1u, chain.width >> mip), (std::max)(1u, chain.height >> mip));
     chain.bc7 = true;
@@ -544,14 +616,18 @@ Dx12Texture upload_rgba_mip_chain(ID3D12Device* device, ID3D12GraphicsCommandLis
     if (!device || !cmd_list || chain.levels == 0 || chain.width == 0 || chain.height == 0 ||
         chain.mips.size() < chain.levels)
         return out;
-    const std::uint32_t width = chain.width;
-    const std::uint32_t height = chain.height;
-    const UINT levels = chain.levels;
+    std::uint32_t width = chain.width;
+    std::uint32_t height = chain.height;
+    UINT levels = chain.levels;
     if (omsi::gfx::gl::mirror::enabled())
         return gl_placeholder(device, srv_cpu, srv_gpu, DXGI_FORMAT_R8G8B8A8_UNORM, width, height,
                               [&](ID3D12Resource* r) { omsi::gfx::gl::mirror::register_rgba(r, width, height, chain.mips, levels); });
+    const std::uint32_t first = leave_top_out(width, height, levels) ? 1u : 0u;
+    width = (std::max)(1u, width >> first);
+    height = (std::max)(1u, height >> first);
+    levels -= first;
     std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints;
-    make_rgba_resources(device, chain, out.resource, out.upload_staging, footprints);
+    make_rgba_resources(device, chain, first, out.resource, out.upload_staging, footprints);
 
     for (UINT mip = 0; mip < levels; ++mip) {
         D3D12_TEXTURE_COPY_LOCATION dst_loc{};
@@ -592,12 +668,18 @@ Dx12Texture upload_bc_texture(ID3D12Device* device, ID3D12GraphicsCommandList* c
     Dx12Texture out{};
     if (!device || !cmd_list || !blocks || width == 0 || height == 0) return out;
     if (!is_block_compressed(format)) return out;
-    const UINT levels = (std::max)(1u, (std::min)(mip_levels, 16u));
+    UINT levels = (std::max)(1u, (std::min)(mip_levels, 16u));
     if (omsi::gfx::gl::mirror::enabled())
         return gl_placeholder(device, srv_cpu, srv_gpu, format, width, height, [&](ID3D12Resource* r) {
             omsi::gfx::gl::mirror::register_bc(r, static_cast<std::uint32_t>(format), width, height, blocks, levels,
                                                bc_block_bytes(format));
         });
+    if (leave_top_out(width, height, levels)) {
+        blocks += static_cast<std::size_t>((width + 3u) / 4u) * ((height + 3u) / 4u) * bc_block_bytes(format);
+        width /= 2u;
+        height /= 2u;
+        --levels;
+    }
 
     D3D12_RESOURCE_DESC tex_desc{};
     tex_desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;

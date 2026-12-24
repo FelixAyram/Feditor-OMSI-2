@@ -206,7 +206,13 @@ bool read_file(const fs::path& path, std::string& out) {
     omsi::disk_stats::Timer disk_t(omsi::disk_stats::Vfs, path);
     std::ifstream in(path, std::ios::binary);
     if (!in) return false;
-    out.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.seekg(0, std::ios::end);
+    const auto end = in.tellg();
+    if (end < 0) return false;
+    in.seekg(0, std::ios::beg);
+    out.resize(static_cast<std::size_t>(end));
+    if (!out.empty()) in.read(out.data(), static_cast<std::streamsize>(out.size()));
+    out.resize(static_cast<std::size_t>(in.gcount())); // (0 for an empty file)
     disk_t.bytes = out.size();
     return true;
 }

@@ -92,13 +92,13 @@
             gy = at->grid_y;
         }
         const auto ep_o = map::tile_origin_xy(world.tile_layout(), gx, gy);
-        const auto ep_f = map::tile_fit(cfg.global, gy);
         ep.position = o.position;
         ep.position.x += tile_ox;
         ep.position.y += tile_oy;
         ep.position_local = ep.position;
-        ep.position_local.x = static_cast<float>((ep.position.x - ep_o.first) / ep_f.kx);
-        ep.position_local.y = static_cast<float>((ep.position.y - ep_o.second) / ep_f.ky);
+        const auto ep_in = map::tile_fit(cfg.global, gy).to_file(ep.position.x - ep_o.first, ep.position.y - ep_o.second);
+        ep.position_local.x = static_cast<float>(ep_in.first);
+        ep.position_local.y = static_cast<float>(ep_in.second);
         {
             const float yaw = o.rotation_deg.x * 0.01745329251f * 0.5f;
             ep.rotation_quat.x = 0.f;
@@ -225,14 +225,14 @@
     auto tile_local_from_world = [&](const float wx, const float wy, const std::int32_t gx,
                                      const std::int32_t gy) {
         const auto o = map::tile_origin_xy(world.tile_layout(), gx, gy);
-        const auto f = map::tile_fit(cfg.global, gy); // (the numbers of the .map file)
-        return std::pair{static_cast<float>((wx - o.first) / f.kx), static_cast<float>((wy - o.second) / f.ky)};
+        const auto p = map::tile_fit(cfg.global, gy).to_file(wx - o.first, wy - o.second); // (the .map file's numbers)
+        return std::pair{static_cast<float>(p.first), static_cast<float>(p.second)};
     };
     auto world_from_tile_local = [&](const float lx, const float ly, const std::int32_t gx,
                                      const std::int32_t gy) {
         const auto o = map::tile_origin_xy(world.tile_layout(), gx, gy);
-        const auto f = map::tile_fit(cfg.global, gy);
-        return std::pair{static_cast<float>(lx * f.kx) + o.first, static_cast<float>(ly * f.ky) + o.second};
+        const auto p = map::tile_fit(cfg.global, gy).to_grid(lx, ly);
+        return std::pair{static_cast<float>(p.first) + o.first, static_cast<float>(p.second) + o.second};
     };
     auto tile_at_world_xy = [&](const float wx, const float wy) {
         if (const auto ref = world::find_existing_tile_at_world(cfg.global, wx, wy))

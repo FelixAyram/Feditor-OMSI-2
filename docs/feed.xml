@@ -5,10 +5,17 @@
   <link rel="alternate" href="https://felixayram.github.io/Feditor-OMSI-2/"/>
   <link rel="self" href="https://felixayram.github.io/Feditor-OMSI-2/feed.xml"/>
   <id>https://felixayram.github.io/Feditor-OMSI-2/</id>
-  <updated>2026-12-24T02:01:00Z</updated>
+  <updated>2026-12-24T07:18:00Z</updated>
   <author><name>Felix Ayram</name><uri>https://github.com/FelixAyram</uri></author>
   <rights>AGPL-3.0</rights>
   <icon>https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg</icon>
+  <entry>
+    <title>Feditor 1.30</title>
+    <link rel="alternate" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.30"/>
+    <id>https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.30</id>
+    <updated>2026-12-24T07:18:00Z</updated>
+    <summary>Los mapas pesados andan más o menos al doble de fps y usan menos memoria de video. Los mapas hechos desde una línea son más exactos.</summary>
+  </entry>
   <entry>
     <title>Feditor 1.29</title>
     <link rel="alternate" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.29"/>

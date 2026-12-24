@@ -116,6 +116,12 @@ bool write_normal_map_png(const std::filesystem::path& src, const std::filesyste
 // Decode TGA/WIC on worker threads so mesh upload only does GPU copy.
 // (exact: kept as plain pixels, for the smooth skies and what is no picture at all)
 void prefetch_textures_cpu(const std::vector<std::filesystem::path>& paths, bool exact = false);
+// Whether a worker has this texture in its hands. start: it is given to one, unless its data is at hand already (false:
+// loading it is only an upload now, or nobody could read it).
+[[nodiscard]] bool texture_in_work(const std::filesystem::path& path, bool start);
+
+// The same file in the `night` folder beside it, which upload_mesh_gpu puts up with it (empty: none).
+[[nodiscard]] std::filesystem::path night_picture_of(const std::filesystem::path& path);
 // The device whose texture memory blocks are kept ready ahead of time (null: it is going away).
 void set_texture_block_device(ID3D12Device* device);
 // Video memory in use and what Windows grants the program now, in MB; blocks alive and the MB handed out in them.

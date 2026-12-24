@@ -50,11 +50,11 @@ std::string texture_key(std::string_view name) {
     return out;
 }
 
-std::string trim(std::string s) {
+std::string trim(std::string_view s) {
     const auto a = s.find_first_not_of(" \t\r\n");
-    if (a == std::string::npos) return {};
+    if (a == std::string_view::npos) return {};
     const auto b = s.find_last_not_of(" \t\r\n");
-    return s.substr(a, b - a + 1);
+    return std::string(s.substr(a, b - a + 1));
 }
 
 bool ieq(std::string_view a, std::string_view b) {
@@ -394,7 +394,9 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
         }
     }
 
-    const auto doc = cfg::load_cfg_file(sco_path);
+    // (read once: the document and the line passes below use the same text)
+    std::vector<std::string> src_lines = cfg::read_cfg_lines(sco_path);
+    const auto doc = cfg::parse_cfg_lines(src_lines);
     if (!doc) return nullptr;
 
     SceneryObject obj{};
@@ -403,7 +405,6 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
     // The .sco's lines, and after them those of its [model] cfg: a vehicle's parked .sco keeps its
     // [mesh]/[matl]/lights there (Vehicles\X\X_Parked.sco -> model\X_Parked.cfg; mesh paths are
     // relative to that cfg's folder, textures to the vehicle's texture folder as for a .sco)
-    std::vector<std::string> src_lines = cfg::read_cfg_lines(sco_path);
     std::filesystem::path model_cfg_dir;
     {
         const std::size_t n0 = src_lines.size();

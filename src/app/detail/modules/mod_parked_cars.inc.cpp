@@ -62,31 +62,62 @@
         parked_retry.clear();
     };
     // a car type's meshes and textures read on a worker before its first car goes up (0.2 s of a standing picture)
-    std::unordered_map<std::wstring, std::shared_ptr<std::atomic<bool>>> parked_read;
+    struct ParkedRead {
+        std::atomic<bool> done{false};
+        std::vector<std::filesystem::path> texs; // (the worker's until done; empty again once all are at hand)
+        std::unordered_map<std::wstring, int> asked;
+    };
+    std::unordered_map<std::wstring, std::shared_ptr<ParkedRead>> parked_read;
     auto parked_type_read = [&](const std::filesystem::path& car_path, const sco::SceneryObject& car) -> bool {
         auto [it, fresh] = parked_read.try_emplace(car_path.native());
-        if (!fresh) return it->second->load(std::memory_order_acquire);
-        it->second = std::make_shared<std::atomic<bool>>(false);
+        if (!fresh) {
+            auto& r = *it->second;
+            if (!r.done.load(std::memory_order_acquire)) return false;
+            // (decoded, but thrown out again before its first car: read a second time on a worker, not here - 78 ms)
+            bool wait = false;
+            for (const auto& t : r.texs) wait |= texture_not_at_hand(r.asked, t);
+            if (!wait) r.texs.clear();
+            return !wait;
+        }
+        it->second = std::make_shared<ParkedRead>();
         std::vector<std::filesystem::path> meshes;
         for (const auto& mr : car.meshes)
             if (mr.is_o3d && mr.lod_index <= 1) meshes.push_back(mr.mesh_file);
         omsi::JobSystem::global().submit(
-            [meshes, done = it->second, root = cfg.omsi_root]() {
+            [meshes, mats = car.materials, done = it->second, root = cfg.omsi_root]() {
                 try {
                     std::vector<std::filesystem::path> texs;
                     std::unordered_set<std::wstring> seen;
+                    const auto add = [&](const std::optional<std::filesystem::path>& t) {
+                        if (!t || t->empty() || !seen.insert(t->native()).second) return;
+                        texs.push_back(*t);
+                        if (auto night = gfx::dx12::night_picture_of(*t); !night.empty()) texs.push_back(std::move(night));
+                    };
                     for (const auto& p : meshes) {
                         const auto m = o3d::load_mapped_shared(p);
                         if (!m || !m->valid()) continue;
+                        o3d::prepared_vertex_cache().ensure_path(p);
                         for (const auto& mt : m->mesh().parse_materials())
-                            if (!mt.texture.empty())
-                                if (const auto t = gfx::dx12::resolve_texture_path(p, mt.texture, root))
-                                    if (seen.insert(t->native()).second) texs.push_back(*t);
+                            if (!mt.texture.empty()) add(gfx::dx12::resolve_texture_path(p, mt.texture, root));
+                        // the .sco's own: reflection, night, light and transparency maps (as upload_mesh_gpu asks)
+                        const auto add_mesh = [&](const std::string& name) {
+                            if (!name.empty()) add(gfx::dx12::resolve_texture_path(m->path(), name));
+                        };
+                        for (const auto& mm : mats) {
+                            if (mm.is_matl_change && !mm.lightmap_texture) continue;
+                            if (!mm.is_matl_change && mm.diffuse_texture.find("xxxxxxxxxx") == std::string::npos)
+                                add_mesh(mm.diffuse_texture);
+                            if (mm.envmap_texture && mm.envmap_strength > 0.f) add_mesh(*mm.envmap_texture);
+                            if (mm.nightmap_texture) add_mesh(*mm.nightmap_texture);
+                            if (mm.transmap_texture) add_mesh(*mm.transmap_texture);
+                            if (mm.lightmap_texture) add_mesh(*mm.lightmap_texture);
+                        }
                     }
                     if (!texs.empty()) gfx::dx12::prefetch_textures_cpu(texs);
+                    done->texs = std::move(texs);
                 } catch (...) {
                 }
-                done->store(true, std::memory_order_release);
+                done->done.store(true, std::memory_order_release);
             },
             omsi::JobSystem::Priority::Low);
         return false;
@@ -175,10 +206,17 @@
                     for (char& c : key) c = c == '\\' ? '/' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                     // the scheme folder's picture (its <stem>.dds first, as the loader takes it), else the model's own
                     std::filesystem::path f = sc.dir / std::filesystem::u8path(file);
-                    std::error_code ec;
+                    // (the disk asked once for each)
+                    const auto there = [](const std::filesystem::path& p) {
+                        static std::unordered_map<std::wstring, bool> s_known;
+                        const auto [kit, fresh] = s_known.try_emplace(p.native(), false);
+                        std::error_code ec;
+                        if (fresh || (!kit->second && ai_old_way)) kit->second = std::filesystem::exists(p, ec);
+                        return kit->second;
+                    };
                     const auto dds = f.parent_path() / (f.stem().wstring() + L".dds");
-                    if (std::filesystem::exists(dds, ec)) f = dds;
-                    else if (!std::filesystem::exists(f, ec)) {
+                    if (there(dds)) f = dds;
+                    else if (!there(f)) {
                         if (const auto r = gfx::dx12::resolve_texture_path(car_path, file, cfg.omsi_root)) f = *r;
                         else continue;
                     }
@@ -294,6 +332,8 @@
                 parked_scan_i = (parked_scan_i + 1) % n;
                 const float dx = o.position.x - ex, dy = o.position.y - ey;
                 if (dx * dx + dy * dy > kParkedNear * kParkedNear) continue;
+                // (what is no parking space, nearly everything, with one look)
+                if (const auto kit = parked_kind.find(o.id); kit != parked_kind.end() && kit->second == 2) continue;
                 if (parked_cars.count(o.id) || parked_none.count(o.id)) continue;
                 const auto rt = parked_retry.find(o.id);
                 if (rt != parked_retry.end() && now < rt->second.first) continue;

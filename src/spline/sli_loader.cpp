@@ -72,10 +72,12 @@ std::atomic<std::uint64_t> g_text_load_ns{0};
 std::atomic<std::uint64_t> g_slib_hits{0};
 std::atomic<std::uint64_t> g_text_hits{0};
 
+// Off unless OMSI_SLI_SLIB=1: checking a .slib reads the whole .sli for its hash and opens a second file, while the
+// text of a .sli is a few KB.
 bool slib_cache_enabled() {
     static const bool on = [] {
         const char* e = std::getenv("OMSI_SLI_SLIB");
-        return !(e && e[0] == '0');
+        return e && e[0] == '1';
     }();
     return on;
 }
@@ -638,10 +640,16 @@ std::shared_ptr<const SplineDefinition> load_sli_shared(const std::filesystem::p
     if (sli_recently_missing(key)) return nullptr;
 
     std::error_code ec_time, ec_size;
-    const auto sli_mtime = std::filesystem::last_write_time(sli_path, ec_time);
-    const auto sli_size = std::filesystem::file_size(sli_path, ec_size);
-    const std::uint64_t sli_hash = cfg::fnv1a_file_bytes(sli_path);
-    const auto slib_path = slib_path_for(sli_path);
+    std::filesystem::file_time_type sli_mtime{};
+    std::uintmax_t sli_size = 0;
+    std::uint64_t sli_hash = 0;
+    std::filesystem::path slib_path;
+    if (slib_cache_enabled()) {
+        sli_mtime = std::filesystem::last_write_time(sli_path, ec_time);
+        sli_size = std::filesystem::file_size(sli_path, ec_size);
+        sli_hash = cfg::fnv1a_file_bytes(sli_path);
+        slib_path = slib_path_for(sli_path);
+    }
 
     const auto t0 = std::chrono::steady_clock::now();
     std::shared_ptr<const SplineDefinition> def;

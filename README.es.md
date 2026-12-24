@@ -25,11 +25,25 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.29](#novedades-de-la-129) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.30](#novedades-de-la-130) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.30
+
+- **El doble de fps en mapas pesados:** en nuestra prueba, Grande Porto en Ultra con todo el tráfico pasó de unos 35 a 70 fps, y el tirón más largo, de unos 0,7 a 0,1 segundos (Ryzen 5 3400G y RX 570, 1600×900). Lo que queda tapado por edificios ya no se dibuja, y las texturas y los modelos se preparan en segundo plano.
+- **Menos memoria:** en la misma prueba, la memoria de video bajó de 4,9 a 3,0 GB. Ultra ahora usa MSAA x4 con SMAA en lugar de x8, porque en nuestras fotos no se notó diferencia. Si tenías x8 guardado, pasa a x4 y podés volver a elegirlo en los ajustes.
+- **Tráfico y semáforos:** los autos de la IA ya no se inclinan al pasar bajo los cables del tranvía, y los semáforos se encienden aunque el mapa todavía esté cargando.
+- **Mapas hechos desde una línea, más exactos:** las calles y los carriles siguen de largo en las uniones, los tramos entre dos cruces ya no se enciman ni dejan huecos, y las curvas en las uniones son suaves.
+- **Horarios que nombran bien cada carril:** en los mapas generados, algunos tramos y paradas apuntaban a otro tile, y a todos les faltaba el número de carril que usa OMSI 2. Si ya tenés un mapa generado, abrí «Ampliar el mapa abierto» y tocá «Corregir los horarios»: antes guarda un punto de restauración.
+- **Ampliar un mapa trae las calles reales:** en los mapas con sólo las calles del recorrido, los tiles nuevos salían vacíos. Ahora vienen con sus calles, cruces, casas y árboles.
+- **Coordenadas reales como en OMSI 2:** los tiles se ubican con las mismas cuentas que usa el juego.
+- **Carga sin frenarse:** la primera vez, el mapa podía quedarse quieto mientras se leían todas las tipografías. Ahora se leen aparte.
+- **OpenGL:** los autos con textura de transparencia aparte se veían casi invisibles. Corregido.
+
+El resultado depende de la PC, del mapa y de los ajustes.
 
 ## Novedades de la 1.29
 

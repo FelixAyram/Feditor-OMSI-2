@@ -57,6 +57,7 @@
     auto spike_dump = [&](double t0, double t1) {
         if (!spike_prof || !spike_prof->f) return;
         std::lock_guard<std::mutex> lk(spike_prof->mu);
+        std::fprintf(spike_prof->f, "# %.1f ms\n", (t1 - t0) * 1000.0);
         for (int i = 0; i < SpikeProf::kN; ++i)
             if (spike_prof->t[i] >= t0 && spike_prof->t[i] <= t1 && spike_prof->st[i][0]) {
                 std::fputs(spike_prof->st[i], spike_prof->f);
@@ -1620,6 +1621,8 @@
         bool any = false;
         XMFLOAT4X4 wf{};
         DirectX::XMStoreFloat4x4(&wf, world_m);
+        std::optional<ScoMatlIndex> matl_index;
+        if (sco.meshes.size() > 8) matl_index.emplace(sco);
         for (std::size_t mesh_idx = 0; mesh_idx < sco.meshes.size(); ++mesh_idx) {
             const auto& mesh_ref = sco.meshes[mesh_idx];
             if (mesh_ref.is_o3d) {
@@ -1627,7 +1630,7 @@
                 if (stem == "empty_lod" || stem == "empty") continue;
                 auto mapped = o3d::load_mapped_shared(mesh_ref.mesh_file);
                 if (!mapped || !mapped->valid()) continue;
-                auto matl_store = sco_matl_cfg(sco, mesh_ref.mesh_file);
+                auto matl_store = sco_matl_cfg(sco, mesh_ref.mesh_file, matl_index ? &*matl_index : nullptr);
                 const model_cfg::ModelCfgMeshEntry* matl = &matl_store;
                 const auto root = o3d::o3d_unity_root_transform(mapped->mesh().object_rows());
                 const XMMATRIX mesh_world = ma4_to_xm(root) * world_m;
@@ -2147,6 +2150,15 @@
     bool attach_pending = false;
     bool attach_wait_parent = false; // children waiting for their parent's meshes: retried once a second
     double attach_wait_t = 0.0;
+    double attach_budget_ms = 8.0; // time one call may take (less while driving)
+    bool attach_cut = false;       // the last call ran out of time: the next goes on at attach_cursor
+    bool attach_cut_progress = false;
+    std::size_t attach_cursor = 0, attach_cursor_n = 0;
+    // object id -> place in edit_objects, kept between calls (made anew over 34 000 objects twice a second: 13 ms)
+    std::unordered_map<std::int32_t, std::size_t> attach_obj_index;
+    std::size_t attach_obj_index_n = 0;
+    const map::MapObjectInst* attach_obj_index_data = nullptr;
+    std::int32_t attach_obj_index_last = 0;
     // openOMSI stages a tile's [attachObj]s from the tile itself every time it is placed: the loaded
     // tiles are the source. The editor's own list lost streamed ones on the way (strsgnpN's sign was in
     // the tile and never in the list); whatever a loaded tile has and the list does not is added here.
@@ -2175,47 +2187,72 @@
         attach_sync_sig ^= edit_attachments.size() * 2654435761u;
     };
     auto spawn_edit_attachments = [&](const auto& in_radius_fn) {
-        attach_pending = false;
+        const auto spawn_t0 = std::chrono::steady_clock::now();
         sync_attachments_from_tiles();
-        // Build O(1) indices for this pass. edit_objects and scene_places may grow during spawning,
-        // but are not erased by this function; update the object map whenever we append a child.
-        std::unordered_map<std::int32_t, std::size_t> edit_obj_index;
-        edit_obj_index.reserve(edit_objects.size() * 2 + edit_attachments.size() + 8);
-        for (std::size_t i = 0; i < edit_objects.size(); ++i)
-            edit_obj_index[edit_objects[i].id] = i;
-        auto find_edit_obj = [&](std::int32_t id) -> map::MapObjectInst* {
-            const auto it = edit_obj_index.find(id);
-            return it != edit_obj_index.end() && it->second < edit_objects.size()
-                       ? &edit_objects[it->second]
-                       : nullptr;
+        // The index is added to while objects only came at the end (by the size, the storage and the last known id,
+        // as ensure_edit_obj_index), else made anew. edit_objects may grow below, but nothing is erased.
+        auto refresh_obj_index = [&](bool anew) {
+            if (anew || edit_objects.size() < attach_obj_index_n || edit_objects.data() != attach_obj_index_data ||
+                (attach_obj_index_n > 0 && edit_objects[attach_obj_index_n - 1].id != attach_obj_index_last)) {
+                attach_obj_index.clear();
+                attach_obj_index.reserve(edit_objects.size() * 2 + edit_attachments.size() + 8);
+                attach_obj_index_n = 0;
+            }
+            for (std::size_t i = attach_obj_index_n; i < edit_objects.size(); ++i)
+                attach_obj_index[edit_objects[i].id] = i;
+            attach_obj_index_n = edit_objects.size();
+            attach_obj_index_data = edit_objects.data();
+            attach_obj_index_last = edit_objects.empty() ? 0 : edit_objects.back().id;
         };
-        std::unordered_map<std::int32_t, std::pair<std::int32_t, std::int32_t>> parent_tiles;
-        parent_tiles.reserve(scene_places.size() / 2 + 8);
-        for (const auto& sp : scene_places) {
-            if (sp.alive && sp.object_id != 0)
-                parent_tiles.try_emplace(sp.object_id, sp.tile_gx, sp.tile_gy);
-        }
-        std::unordered_set<std::int32_t> attach_child_ids;
-        attach_child_ids.reserve(edit_attachments.size() * 2 + 8);
-        for (const auto& attachment : edit_attachments) attach_child_ids.insert(attachment.child_id);
+        refresh_obj_index(false);
+        auto find_edit_obj = [&](std::int32_t id) -> map::MapObjectInst* {
+            auto it = attach_obj_index.find(id);
+            if (it == attach_obj_index.end()) return nullptr;
+            if (it->second >= edit_objects.size() || edit_objects[it->second].id != id) {
+                refresh_obj_index(true); // (the list was put in another order)
+                it = attach_obj_index.find(id);
+                if (it == attach_obj_index.end()) return nullptr;
+            }
+            return &edit_objects[it->second];
+        };
 
         // [PERF] Time-budget guard: single heavy attachment can take 50-424ms.
         // Stop after the budget expires so the frame can be presented;
         // attach_spawned persists across calls so progress is never lost.
-        const auto spawn_t0 = std::chrono::steady_clock::now();
-        constexpr double kAttachBudgetMs = 8.0; // max ms per frame for attachment spawning
         auto attach_over_budget = [&]() -> bool {
             return std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - spawn_t0).count() >= kAttachBudgetMs;
+                std::chrono::steady_clock::now() - spawn_t0).count() >= attach_budget_ms;
         };
+        // out of time: the next call goes on with entry `next` of the list
+        auto attach_stop_at = [&](std::size_t next, bool progress) {
+            attach_cut = true;
+            attach_cut_progress = progress;
+            attach_cursor = next;
+            attach_cursor_n = edit_attachments.size();
+        };
+        std::size_t attach_first = 0;
+        bool attach_first_progress = false;
+        if (attach_cut && attach_cursor_n == edit_attachments.size() && attach_cursor <= edit_attachments.size()) {
+            attach_first = attach_cursor;
+            // (the start of the list was gone through before: once more over all of it if anything went up)
+            attach_first_progress = attach_cut_progress;
+        } else {
+            attach_pending = false; // (set again meanwhile: another whole look after this one)
+        }
+        attach_cut = false;
 
         // Resolve dependencies over as many passes as necessary, but stop as soon as a pass makes
         // no progress. The previous loop always executed edit_attachments.size() full passes even
         // when every child had already been spawned, producing O(N^2) work on every camera move.
         const std::size_t attach_passes = edit_attachments.size();
         for (std::size_t pass = 0; pass < attach_passes; ++pass) {
-            bool made_progress = false;
-            for (const auto& a : edit_attachments) {
+            bool made_progress = pass == 0 && attach_first_progress;
+            for (std::size_t ai = pass == 0 ? attach_first : 0; ai < edit_attachments.size(); ++ai) {
+                if ((ai & 63u) == 63u && ai != attach_first && attach_over_budget()) {
+                    attach_stop_at(ai, made_progress);
+                    return;
+                }
+                const auto& a = edit_attachments[ai];
                 if (attach_spawned.count(a.child_id)) {
                     // its meshes went with a tile that streamed out (the parent came back with the tile,
                     // the child stayed "spawned" and never appeared again): hang it on once more
@@ -2258,8 +2295,6 @@
                     made_progress = true;
                     continue;
                 }
-                // Use this pass' child-id index instead of scanning the entire attachment list
-                // for every parent. Large nested attachment sets otherwise trend toward O(N^2).
                 float pth = 0.f;
                 const auto parent_tz = parent_place_tz(parent->id);
                 if (parent_tz) {
@@ -2271,7 +2306,7 @@
                         attach_wait_parent = true; // hang it on once its parent stands in the scene
                         continue;
                     }
-                    if (!attach_child_ids.count(parent->id) && !spline_attach_spawn_ids.count(parent->id)) {
+                    if (!spline_attach_spawn_ids.count(parent->id) && !is_attach_child_id(parent->id)) {
                         const bool parent_abs = parent_sco && sco::skip_terrain_add(*parent_sco);
                         pth = terrain_add(parent_abs, parent->position.x, parent->position.y);
                     }
@@ -2285,9 +2320,15 @@
                 }
                 const XMMATRIX child_world = *child_world_opt;
                 std::int32_t agx = tile_gx, agy = tile_gy;
-                if (const auto it = parent_tiles.find(a.parent_id); it != parent_tiles.end()) {
-                    agx = it->second.first;
-                    agy = it->second.second;
+                // (the parent's tile: that of its first place in the scene; parent_place_tz brought the index up to date)
+                if (const auto it = scene_place_indices_by_object.find(a.parent_id);
+                    it != scene_place_indices_by_object.end()) {
+                    for (const std::size_t i : it->second) {
+                        if (i >= scene_places.size() || !scene_places[i].alive) continue;
+                        agx = scene_places[i].tile_gx;
+                        agy = scene_places[i].tile_gy;
+                        break;
+                    }
                 }
                 const bool spawned_any = append_sco_meshes_at(*child_sco, a.sco_path, child_world, a.child_id,
                                                               a.parent_id, agx, agy, "[attach]", true);
@@ -2321,8 +2362,10 @@
                                                       ? a.object_text_line_count
                                                       : static_cast<std::int32_t>(a.object_text_lines.size());
                         edit_objects.push_back(std::move(child));
-                        edit_obj_index[a.child_id] = edit_objects.size() - 1;
-                        parent_tiles[a.child_id] = {agx, agy};
+                        attach_obj_index[a.child_id] = edit_objects.size() - 1;
+                        attach_obj_index_n = edit_objects.size();
+                        attach_obj_index_data = edit_objects.data();
+                        attach_obj_index_last = a.child_id;
                     } else if (auto* existing = find_edit_obj(a.child_id)) {
                         if (existing->varparent_id == 0) existing->varparent_id = a.varparent_id;
                         if (a.object_text_line_count > 0 || !a.object_text_lines.empty()) {
@@ -2332,7 +2375,6 @@
                                                               : static_cast<std::int32_t>(a.object_text_lines.size());
                         }
                     }
-                    parent_tiles[a.child_id] = {agx, agy};
                     ++attach_ok;
                 } else {
                     ++attach_skip;
@@ -2342,7 +2384,7 @@
                 // [PERF] Hard time-budget: stop after this attachment if we've exceeded the
                 // per-frame budget. attach_spawned is persistent so the next call resumes.
                 if (attach_over_budget()) {
-                    attach_pending = true;
+                    attach_stop_at(ai + 1, true);
                     return;
                 }
             }
@@ -2363,10 +2405,17 @@
 
     // [splineAttachement]: along = offsetAlong - localLength (Unity / OMSI TMapKachel §060).
     // OMSI: SA → parent TFileSpline reference; file index only at save (FindFileSplIndex).
+    std::unordered_map<std::int32_t, std::size_t> sa_spline_at; // where a spline was last found (checked at each use)
     auto resolve_edit_spline_for_attach = [&](const EditSplineAttachmentEntry& e) -> const map::SplineInst* {
         if (e.parent_spline_id > 0) {
-            for (const auto& s : edit_splines) {
-                if (s.id == e.parent_spline_id) return &s;
+            if (const auto at = sa_spline_at.find(e.parent_spline_id);
+                at != sa_spline_at.end() && at->second < edit_splines.size() &&
+                edit_splines[at->second].id == e.parent_spline_id)
+                return &edit_splines[at->second];
+            for (std::size_t si = 0; si < edit_splines.size(); ++si) {
+                if (edit_splines[si].id != e.parent_spline_id) continue;
+                sa_spline_at[e.parent_spline_id] = si;
+                return &edit_splines[si];
             }
         }
         const auto ref_opt = map::resolve_spline_attachment_index(
@@ -2514,6 +2563,11 @@
     std::size_t sco_dynamic_last_chunk = 0;     // of the last scene place gone through
     std::uint64_t sco_dynamic_sco_version = 0;
     double sco_dynamic_full_t = -100.0;
+    // the list being made anew beside the one in use, a few places per call
+    std::vector<ScoDynamicSceneRef> sco_dynamic_next;
+    std::size_t sco_dynamic_next_i = 0;
+    std::uint32_t sco_dynamic_next_of = 0; // sco_dynamic_rebuilds it was begun with
+    bool sco_dynamic_next_on = false;
     std::unordered_map<std::filesystem::path::string_type, std::pair<const sco::SceneryObject*, ScoScriptInfo*>>
         sco_dynamic_by_path;
 
@@ -2549,54 +2603,83 @@
         return info;
     };
 
+    auto add_sco_dynamic_ref = [&](const std::size_t i, std::vector<ScoDynamicSceneRef>& into) {
+        const auto& sp = scene_places[i];
+        if (!sp.alive) return;
+        const auto obj_it = edit_obj_by_id.find(sp.object_id);
+        if (obj_it == edit_obj_by_id.end()) return;
+        const auto* obj = obj_it->second;
+        auto cache_it = sco_dynamic_by_path.find(obj->sco_path.native());
+        if (cache_it == sco_dynamic_by_path.end()) {
+            const auto* s = cached_sco(obj->sco_path);
+            ScoScriptInfo* inf = s ? &script_info_for(obj->sco_path, s) : nullptr;
+            cache_it = sco_dynamic_by_path.emplace(obj->sco_path.native(), std::make_pair(s, inf)).first;
+        }
+        const auto* sco = cache_it->second.first;
+        if (!sco || !cache_it->second.second) return;
+        const auto& info = *cache_it->second.second;
+        std::uint8_t flags = 0;
+        if (info.has_visible_links) flags |= kScoDynVisible;
+        if (info.has_text_textures) flags |= kScoDynTextTex;
+        if (info.has_freetex) flags |= kScoDynFreeTex;
+        if (info.has_matl_change) flags |= kScoDynMatlChange;
+        if (!sco->ctc.empty() && !sco->ctc_textures.empty()) flags |= kScoDynCtc;
+        if (info.has_mesh_anims) flags |= kScoDynMeshAnim;
+        if (renderer.chunk_has_uv_vars(sp.chunk)) flags |= kScoDynUv;
+        if (flags) into.push_back({i, flags, sco, &info});
+    };
     auto rebuild_sco_dynamic_scene_refs = [&]() {
         ensure_edit_obj_index();
-        // (more places at the end while the objects known before stayed: those places alone, all of them again every
-        //  two seconds)
+        // (more places at the end while the objects known before stayed: those places alone. All of them again after
+        //  two seconds, bit by bit: renew_sco_dynamic_scene_refs)
         const double now = glfwGetTime();
         const std::size_t had = sco_dynamic_scene_size;
         const bool more = had != static_cast<std::size_t>(-1) && had > 0 && scene_places.size() >= had &&
                           scene_places[had - 1].chunk == sco_dynamic_last_chunk &&
                           sco_dynamic_index_rebuilds == edit_obj_index_rebuilds &&
-                          sco_dynamic_sco_version == sco::sco_cache_version() && now - sco_dynamic_full_t < 2.0;
-        auto& by_raw_path = sco_dynamic_by_path;
+                          sco_dynamic_sco_version == sco::sco_cache_version();
         if (!more) {
             sco_dynamic_scene_refs.clear();
             sco_dynamic_scene_refs.reserve(scene_places.size() / 8 + 1);
-            by_raw_path.clear();
+            sco_dynamic_by_path.clear();
             sco_dynamic_index_rebuilds = edit_obj_index_rebuilds;
             sco_dynamic_sco_version = sco::sco_cache_version();
             sco_dynamic_full_t = now;
             ++sco_dynamic_rebuilds;
         }
-        for (std::size_t i = more ? had : 0; i < scene_places.size(); ++i) {
-            const auto& sp = scene_places[i];
-            if (!sp.alive) continue;
-            const auto obj_it = edit_obj_by_id.find(sp.object_id);
-            if (obj_it == edit_obj_by_id.end()) continue;
-            const auto* obj = obj_it->second;
-            auto cache_it = by_raw_path.find(obj->sco_path.native());
-            if (cache_it == by_raw_path.end()) {
-                const auto* s = cached_sco(obj->sco_path);
-                ScoScriptInfo* inf = s ? &script_info_for(obj->sco_path, s) : nullptr;
-                cache_it = by_raw_path.emplace(obj->sco_path.native(), std::make_pair(s, inf)).first;
-            }
-            const auto* sco = cache_it->second.first;
-            if (!sco || !cache_it->second.second) continue;
-            const auto& info = *cache_it->second.second;
-            std::uint8_t flags = 0;
-            if (info.has_visible_links) flags |= kScoDynVisible;
-            if (info.has_text_textures) flags |= kScoDynTextTex;
-            if (info.has_freetex) flags |= kScoDynFreeTex;
-            if (info.has_matl_change) flags |= kScoDynMatlChange;
-            if (!sco->ctc.empty() && !sco->ctc_textures.empty()) flags |= kScoDynCtc;
-            if (info.has_mesh_anims) flags |= kScoDynMeshAnim;
-            if (renderer.chunk_has_uv_vars(sp.chunk)) flags |= kScoDynUv;
-            if (flags) sco_dynamic_scene_refs.push_back({i, flags, sco, &info});
-        }
+        for (std::size_t i = more ? had : 0; i < scene_places.size(); ++i) add_sco_dynamic_ref(i, sco_dynamic_scene_refs);
         sco_dynamic_scene_size = scene_places.size();
         sco_dynamic_last_chunk = scene_places.empty() ? 0 : scene_places.back().chunk;
         sco_dynamic_obj_signature = edit_obj_index_signature;
+    };
+    // All places looked at again (gone ones out, those whose .sco was not read yet in), at most `ms` per call: at
+    // once it held one frame for 5-31 ms every two seconds. True when the new list is in use.
+    auto renew_sco_dynamic_scene_refs = [&](const double ms) -> bool {
+        if (sco_dynamic_next_on && sco_dynamic_next_of != sco_dynamic_rebuilds) sco_dynamic_next_on = false;
+        if (!sco_dynamic_next_on) {
+            sco_dynamic_next_on = true;
+            sco_dynamic_next_of = sco_dynamic_rebuilds;
+            sco_dynamic_next_i = 0;
+            sco_dynamic_next.clear();
+            for (auto it = sco_dynamic_by_path.begin(); it != sco_dynamic_by_path.end();) {
+                if (!it->second.first) it = sco_dynamic_by_path.erase(it);
+                else ++it;
+            }
+        }
+        const auto t0 = std::chrono::steady_clock::now();
+        for (; sco_dynamic_next_i < scene_places.size(); ++sco_dynamic_next_i) {
+            if ((sco_dynamic_next_i & 31u) == 31u &&
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > ms) {
+                add_sco_dynamic_ref(sco_dynamic_next_i++, sco_dynamic_next);
+                return false;
+            }
+            add_sco_dynamic_ref(sco_dynamic_next_i, sco_dynamic_next);
+        }
+        sco_dynamic_scene_refs.swap(sco_dynamic_next);
+        sco_dynamic_next.clear();
+        sco_dynamic_next_on = false;
+        sco_dynamic_full_t = glfwGetTime();
+        return true;
     };
 
     scenery_scripts.sync(edit_objects, cfg.omsi_root);
@@ -2631,14 +2714,15 @@
         {
             const auto t0 = std::chrono::steady_clock::now();
             static bool s_partly = false; // (added to since it was last made whole)
-            static std::uint32_t s_made = 0;
             if (sco_dynamic_scene_size != scene_places.size() ||
-                sco_dynamic_obj_signature != edit_obj_index_signature ||
-                (s_partly && glfwGetTime() - sco_dynamic_full_t > 2.0)) {
+                sco_dynamic_obj_signature != edit_obj_index_signature) {
+                const std::uint32_t made = sco_dynamic_rebuilds;
                 rebuild_sco_dynamic_scene_refs();
-                s_partly = s_made == sco_dynamic_rebuilds;
-                s_made = sco_dynamic_rebuilds;
+                s_partly = made == sco_dynamic_rebuilds;
             }
+            if (s_partly && glfwGetTime() - sco_dynamic_full_t > 2.0 &&
+                renew_sco_dynamic_scene_refs(loading_mode ? 3.0 : 0.4))
+                s_partly = false;
             ms_rebuild = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         }
         anim_ticked.clear();

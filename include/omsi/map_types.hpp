@@ -244,9 +244,11 @@ struct MapTileData {
     // Ids in pure .map parse order; never cleared/rebuilt by sync_tile_lists_only.
     std::vector<std::int32_t> splines_from_file_order;
     bool has_terrain = false;
-    // what the contents were scaled by to fit the map's grid (fit_tile_to_grid): write_tile_map_file undoes it
-    double fit_kx = 1.0;
-    double fit_ky = 1.0;
+    // the contents are on the map's grid (fit_tile_to_grid), whose tiles are fit_s m, and no longer in the file's own
+    // metres (its lower edge fit_lo wide, its upper one fit_up): write_tile_map_file undoes it. 0: as in the file
+    double fit_s = 0.0;
+    double fit_lo = 0.0;
+    double fit_up = 0.0;
 };
 
 // Fill length_accum when missing: sum of previous chain segment lengths via prev_id.

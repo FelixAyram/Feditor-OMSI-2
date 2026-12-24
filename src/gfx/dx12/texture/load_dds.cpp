@@ -27,6 +27,11 @@ Dx12Texture load_texture_dds(ID3D12Device* device, ID3D12GraphicsCommandList* cm
     Dx12Texture out{};
     if (!device || !cmd_list) return out;
 
+    // (what a prefetch worker made of it first: the uncompressed ones were read, filtered and sent up as plain pixels
+    //  all over again here, and the worker's compressed levels stayed in RAM)
+    if (const auto cached = texture_detail::cpu_mip_cache_take(path))
+        return texture_detail::upload_rgba_mip_chain(device, cmd_list, srv_cpu, srv_gpu, *cached);
+
     std::vector<std::uint8_t> bytes;
     if (const auto raw = texture_detail::raw_file_cache_take(path)) {
         bytes = *raw;

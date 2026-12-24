@@ -421,7 +421,7 @@ void Gen::add_green(map::MapTileData& t) {
     for (const auto& o : t.objects) {
         const auto name = path_utf8(o.sco_path.filename());
         if (name.rfind("casas_", 0) == 0 || name.rfind("tumbas_", 0) == 0 || name.rfind("car_park", 0) == 0 || name.rfind("cruce_", 0) == 0) continue;
-        block(org + V2d{o.position.x / k, o.position.y / k}, name.rfind("juegos", 0) == 0 ? 5.5 : name.rfind("fountain", 0) == 0 ? 3.5 : 1.3);
+        block(fr.from_file({o.position.x, o.position.y}, t.grid_x, t.grid_y), name.rfind("juegos", 0) == 0 ? 5.5 : name.rfind("fountain", 0) == 0 ? 3.5 : 1.3);
     }
     for (const auto& s : stops)
         if (inside(s.p)) block(s.p, 4.5);
@@ -453,7 +453,7 @@ void Gen::add_green(map::MapTileData& t) {
     std::vector<Crown> crowns;
     if (const auto it = aerial.find({t.grid_x, t.grid_y}); it != aerial.end() && it->second.ok()) {
         crowns = find_crowns(it->second, span * k);
-        for (auto& c : crowns) c.x = org.x + c.x / k, c.y = org.y + c.y / k;
+        for (auto& c : crowns) c.x = org.x + c.x / k, c.y = org.y + c.y / k; // (a square photo of the tile's square on the plane)
     }
     std::vector<char> used(crowns.size(), 0);
     const auto crown_near = [&](V2d p, double within) -> int {

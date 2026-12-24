@@ -29,9 +29,7 @@ f4f23ma::f32 tile_size_from_grid_y(const std::int32_t tile_y) {
     return kEquatorTileM * std::cos(lat_rad);
 }
 
-// Width (m) of the lower edge of Web Mercator row grid_y; its upper edge is the next row's. A tile is as wide as its
-// row at mid-height and as high as its upper edge is wide (measured on every road that crosses a tile border in
-// Berlin-Spandau and Buenos Aires: 1 cm on average).
+// Width (m) of the lower edge of Web Mercator row grid_y; its upper edge is the next row's.
 double row_edge_m(const std::int32_t grid_y) {
     constexpr double pi = 3.14159265358979323846;
     const double lat = std::atan(std::sinh(2.0 * pi * static_cast<double>(grid_y) / 65536.0));
@@ -46,15 +44,18 @@ f4f23ma::f32 scaled(const f4f23ma::f32 v, const double k, const bool undo) {
     return static_cast<f4f23ma::f32>(std::fabs(r - n) <= 2.5e-7 * std::fabs(r) ? n : r);
 }
 
-void scale_tile_contents(MapTileData& tile, const double kx, const double ky, const bool undo) {
-    const double k = (kx + ky) * 0.5;
-    for (auto& o : tile.objects) {
-        o.position.x = scaled(o.position.x, kx, undo);
-        o.position.y = scaled(o.position.y, ky, undo);
-    }
+void scale_tile_contents(MapTileData& tile, const TileFit& f, const bool undo) {
+    const double k = f.k(), ky = f.s / f.up;
+    // (the width goes with the height in the file)
+    const auto place = [&](f4f23ma::f32& x, f4f23ma::f32& y) {
+        const double kx = f.s / f.width_at(undo ? static_cast<double>(y) / ky : static_cast<double>(y));
+        x = scaled(x, kx, undo);
+        y = scaled(y, ky, undo);
+        return kx;
+    };
+    for (auto& o : tile.objects) place(o.position.x, o.position.y);
     for (auto& s : tile.splines) {
-        s.position.x = scaled(s.position.x, kx, undo);
-        s.position.y = scaled(s.position.y, ky, undo);
+        const double kx = place(s.position.x, s.position.y);
         s.set_dx = scaled(s.set_dx, kx, undo);
         s.set_dy = scaled(s.set_dy, ky, undo);
         for (f4f23ma::f32* v : {&s.length, &s.radius, &s.local_length, &s.length_accum, &s.set_length, &s.set_radius})
@@ -298,24 +299,24 @@ double world_grid_tile_m(const GlobalMap& global) {
 TileFit tile_fit(const GlobalMap& global, const std::int32_t grid_y) {
     const double s = world_grid_tile_m(global);
     if (s <= 0.0) return {};
-    const double lower = row_edge_m(grid_y), upper = row_edge_m(grid_y + 1);
-    return {s / ((lower + upper) * 0.5), s / upper};
+    return {s, row_edge_m(grid_y), row_edge_m(grid_y + 1)};
 }
 
 void fit_tile_to_grid(MapTileData& tile, const GlobalMap& global) {
     unfit_tile(tile);
     if (is_global_coordinate_tile_name(tile.path.stem().string())) return;
     const TileFit f = tile_fit(global, tile.grid_y);
-    if (f.kx == 1.0 && f.ky == 1.0) return;
-    scale_tile_contents(tile, f.kx, f.ky, false);
-    tile.fit_kx = f.kx;
-    tile.fit_ky = f.ky;
+    if (f.s <= 0.0) return;
+    scale_tile_contents(tile, f, false);
+    tile.fit_s = f.s;
+    tile.fit_lo = f.lo;
+    tile.fit_up = f.up;
 }
 
 void unfit_tile(MapTileData& tile) {
-    if (tile.fit_kx == 1.0 && tile.fit_ky == 1.0) return;
-    scale_tile_contents(tile, tile.fit_kx, tile.fit_ky, true);
-    tile.fit_kx = tile.fit_ky = 1.0;
+    if (tile.fit_s <= 0.0) return;
+    scale_tile_contents(tile, {tile.fit_s, tile.fit_lo, tile.fit_up}, true);
+    tile.fit_s = 0.0;
 }
 
 MapTileLayout build_map_tile_layout(const GlobalMap& global, const std::int32_t origin_anchor_gx,
@@ -629,10 +630,10 @@ f4f23ma::f4 resolve_entry_world_position(const GlobalMap& global, const MapTileL
     if (ep.category >= 0 && static_cast<std::size_t>(ep.category) < global.tiles.size()) {
         const auto& ref = global.tiles[static_cast<std::size_t>(ep.category)];
         const auto origin = tile_origin_xy(layout, ref.grid_x, ref.grid_y);
-        const TileFit f = tile_fit(global, ref.grid_y);
+        const auto at = tile_fit(global, ref.grid_y).to_grid(ep.position_local.x, ep.position_local.y);
         return {
-            origin.first + static_cast<f4f23ma::f32>(ep.position_local.x * f.kx),
-            origin.second + static_cast<f4f23ma::f32>(ep.position_local.y * f.ky),
+            origin.first + static_cast<f4f23ma::f32>(at.first),
+            origin.second + static_cast<f4f23ma::f32>(at.second),
             ep.position_local.z,
             1.f,
         };

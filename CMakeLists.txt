@@ -236,6 +236,7 @@ endif()
 
 add_executable(omsi_f4_viewer
     src/app/main.cpp
+    src/app/big_blocks.cpp
     src/app/crash_report.cpp
     src/app/hello_cube_app.cpp
     src/app/hello_o3d_app.cpp
@@ -421,6 +422,8 @@ add_executable(tile_stream_load_test src/test/tile_stream_load_test.cpp)
 target_link_libraries(tile_stream_load_test PRIVATE omsi_core)
 
 # [worldcoordinates] tile grid against Spandau's crossing joints (and classic 300 m maps unchanged).
+add_executable(occlusion_test src/test/occlusion_test.cpp)
+target_include_directories(occlusion_test PRIVATE src)
 add_executable(wc_tile_grid_test src/test/wc_tile_grid_test.cpp)
 target_link_libraries(wc_tile_grid_test PRIVATE omsi_core)
 

@@ -25,11 +25,25 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.29](#new-in-129) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.30](#new-in-130) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.30
+
+- **Twice the fps on heavy maps:** in our test, Grande Porto in Ultra with full traffic went from about 35 to 70 fps, and the longest freeze from about 0.7 to 0.1 seconds (Ryzen 5 3400G and RX 570, 1600×900). What stands behind buildings is no longer drawn, and textures and models are prepared in the background.
+- **Less memory:** in the same test, video memory fell from 4.9 to 3.0 GB. Ultra now uses MSAA x4 with SMAA instead of x8, because we saw no difference in our screenshots. If you had x8 saved, it becomes x4, and you can choose x8 again in the settings.
+- **Traffic and traffic lights:** AI cars no longer tip over when they pass under tram wires, and traffic lights work while the map is still loading.
+- **Maps made from a bus line are more accurate:** streets and lanes run on through the joints, blocks between two crossings no longer overlap or leave gaps, and bends at joints are smooth.
+- **Timetables name the right lane:** in generated maps some stretches and stops pointed to another tile, and all of them lacked the lane number OMSI 2 uses. If you already have a generated map, open "Enlarge the open map" and press "Repair the timetables": a restore point is saved first.
+- **Extending a map brings the real streets:** on maps with only the route's streets, new tiles came out empty. They now come with their streets, crossings, houses and trees.
+- **Real-world coordinates as in OMSI 2:** tiles are placed with the same maths the game uses.
+- **Loading without stalling:** the first time, a map could sit still while every font was read. They are now read separately.
+- **OpenGL:** cars with a separate transparency texture were almost invisible. Fixed.
+
+Results depend on the PC, the map and the settings.
 
 ## New in 1.29
 

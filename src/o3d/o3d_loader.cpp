@@ -284,8 +284,8 @@ std::shared_ptr<MappedO3D> load_mapped_shared(const std::filesystem::path& path)
     if (!loaded) return {};
     auto sp = std::make_shared<MappedO3D>(std::move(*loaded));
     std::lock_guard lock(g_mapped_mu);
-    g_mapped_cache.emplace(key, sp);
-    return sp;
+    // two workers read the same file at once: both keep the first one, the second mapping is let go
+    return g_mapped_cache.emplace(key, std::move(sp)).first->second;
 }
 
 void invalidate_mapped_cache(const std::filesystem::path& path) {

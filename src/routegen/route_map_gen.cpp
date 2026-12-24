@@ -1,5 +1,6 @@
 #include "omsi/route_map_gen.hpp"
 
+#include "omsi/cfg_document.hpp"
 #include "omsi/editor_map_workspace.hpp"
 #include "omsi/editor_omsi_tools.hpp"
 #include "omsi/fs_cow.hpp"
@@ -7,6 +8,7 @@
 #include "omsi/junction_gen.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/map_create.hpp"
+#include "omsi/map_restore_points.hpp"
 #include "omsi/map_tile_editor.hpp"
 #include "omsi/path_utf8.hpp"
 #include "omsi/sco_types.hpp"
@@ -501,7 +503,7 @@ struct Gen {
         const auto it = aerial.find(k);
         if (it == aerial.end() || !it->second.ok()) return {0, 0, 0};
         const Image& im = it->second;
-        const double sz = fr.tile_span() * fr.scale(k.second);
+        const double sz = fr.tile_span();
         const int x = static_cast<int>(lx / sz * im.w), y = static_cast<int>((1.0 - ly / sz) * im.h);
         Rgb c;
         for (int a = -r; a <= r; ++a)
@@ -755,10 +757,9 @@ struct Gen {
         map::MapObjectInst o{};
         o.id = id ? id : next_id++;
         o.sco_path = sco;
-        const V2d org = fr.tile_origin(t.grid_x, t.grid_y);
-        const double k = fr.scale(t.grid_y);
-        o.position.x = static_cast<float>((p.x - org.x) * k);
-        o.position.y = static_cast<float>((p.y - org.y) * k);
+        const V2d at = fr.to_file(p, t.grid_x, t.grid_y);
+        o.position.x = static_cast<float>(at.x);
+        o.position.y = static_cast<float>(at.y);
         const bool file_abs = is_abs(sco);
         o.position.z = static_cast<float>(file_abs == abs_z ? z : abs_z ? z - terrain(p) : z + terrain(p));
         double h = std::fmod(heading, 360.0);
@@ -814,15 +815,16 @@ struct Gen {
         return o;
     }
 
-    map::SplineInst inst(const Edge& e, std::size_t i, V2d origin, double k) const {
+    // piece i of e with `at` as its place, its lengths k times those on the plane
+    map::SplineInst inst(const Edge& e, std::size_t i, V2d at, double k) const {
         const Piece& pc = e.pieces[i];
         map::SplineInst s{};
         s.sli_path = lib_dir / (e.cls.stem() + kind_suffix(pc.kind) + ".sli");
         s.id = pc.id;
         s.prev_id = i > 0 ? e.pieces[i - 1].id : 0;
         s.next_id = i + 1 < e.pieces.size() ? e.pieces[i + 1].id : 0;
-        s.position.x = static_cast<float>((pc.p.x - origin.x) * k);
-        s.position.y = static_cast<float>((pc.p.y - origin.y) * k);
+        s.position.x = static_cast<float>(at.x);
+        s.position.y = static_cast<float>(at.y);
         s.position.z = static_cast<float>(pc.z);
         double h = std::fmod(pc.heading, 360.0);
         if (h < 0) h += 360.0;
@@ -846,6 +848,10 @@ struct Gen {
         return s;
     }
 
+    map::SplineInst inst_in(const Edge& e, std::size_t i, TileKey t) const { // as the tile's .map has it
+        return inst(e, i, fr.to_file(e.pieces[i].p, t.first, t.second), fr.scale(t.second));
+    }
+
     // What stands on the ground must lie in its own tile (OMSI looks for the ground in that tile only, and does not
     // show it otherwise): a crossing's lamps, trees and masts just over the edge go to the tile they are on.
     std::mutex stray_mu;
@@ -856,12 +862,14 @@ struct Gen {
         for (const auto& s : t.splines) id_tile[s.id] = {t.grid_x, t.grid_y};
         for (const auto& o : t.objects) id_tile[o.id] = {t.grid_x, t.grid_y};
     }
-    // its place in the global.cfg's list, as the timetables name it (-1: not on the map)
+    // its place in the global.cfg's list, as the timetables name it (-1: not on the map). Not tile_order's: the tiles are
+    // made several at a time and listed as each one begins, so a few stand in another order there
+    std::map<TileKey, int> cfg_place;
     int tile_index_of(std::int32_t id) const {
         const auto i = id_tile.find(id);
         if (i == id_tile.end()) return -1;
-        const auto o = tile_order.find(i->second);
-        return o == tile_order.end() ? -1 : o->second;
+        const auto o = cfg_place.find(i->second);
+        return o == cfg_place.end() ? -1 : o->second;
     }
     void close_bus_ways(int ci, map::MapObjectInst& o) const;
     void send_strays(map::MapTileData& t);

@@ -4,6 +4,7 @@
 #include "gfx/dx12/texture/internal.hpp"
 #include "gfx/dx12/common/dx12_common.hpp"
 #include "gfx/dx12/dx12_helpers.hpp"
+#include "omsi/job_system.hpp"
 #include "omsi/logger.hpp"
 
 #include <deque>
@@ -27,6 +28,7 @@ std::atomic<VirtualFileRead> g_vfs_read{nullptr};
 
 std::mutex g_cpu_tex_mu;
 std::unordered_set<std::string> g_reading; // files the prefetch workers have in their hands (g_cpu_tex_mu)
+std::unordered_set<std::string> g_asked;   // files given to a worker by texture_in_work (g_cpu_tex_mu)
 std::unordered_map<std::string, std::shared_ptr<CpuRgbaImage>> g_cpu_tex;
 // Full mip chains built on prefetch workers (dilate + box filter moved off the UI thread).
 std::unordered_map<std::string, std::shared_ptr<const texture_detail::RgbaMipChain>> g_mip_tex;
@@ -111,9 +113,10 @@ std::shared_ptr<const RgbaMipChain> cpu_mip_cache_take(const std::filesystem::pa
 
 bool texture_being_read(const std::filesystem::path& path) {
     std::lock_guard<std::mutex> lock(g_cpu_tex_mu);
-    if (g_reading.empty()) return false;
-    return g_reading.count(cpu_tex_key(path)) > 0 ||
-           (!iequals_ext(path, L".dds") && g_reading.count(cpu_tex_key(path.parent_path() / (path.stem().wstring() + L".dds"))) > 0);
+    if (g_reading.empty() && g_asked.empty()) return false;
+    const auto busy = [](const std::string& k) { return g_reading.count(k) > 0 || g_asked.count(k) > 0; };
+    return busy(cpu_tex_key(path)) ||
+           (!iequals_ext(path, L".dds") && busy(cpu_tex_key(path.parent_path() / (path.stem().wstring() + L".dds"))));
 }
 
 void cpu_mip_cache_put(const std::filesystem::path& path, RgbaMipChain chain) {
@@ -233,12 +236,56 @@ Dx12Texture load_texture_file(ID3D12Device* device, ID3D12GraphicsCommandList* c
         }
     };
 
+    const auto t0 = std::chrono::steady_clock::now();
     if (!texture_detail::iequals_ext(path, L".dds")) {
         const auto dds = path.parent_path() / (path.stem().wstring() + L".dds");
         out = load_one(dds);
-        if (out.valid) return out;
     }
-    return load_one(path);
+    if (!out.valid) out = load_one(path);
+    // (which textures cost a slow frame or a lot of video memory)
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (out.valid && out.resource) {
+        const auto rd = out.resource->GetDesc();
+        const double mb = static_cast<double>(rd.Width) * rd.Height * (rd.Format == DXGI_FORMAT_R8G8B8A8_UNORM ? 4.0 : 1.0) * 1.33 / 1048576.0;
+        if (ms > 6.0 || mb > 5.0) {
+            try {
+                omsi::log::info("TEXBIG ms=" + std::to_string(ms) + " mb=" + std::to_string(mb) + " " + std::to_string(rd.Width) + "x" +
+                                std::to_string(rd.Height) + " fmt=" + std::to_string(static_cast<int>(rd.Format)) + " " +
+                                path.filename().string());
+            } catch (...) {
+            }
+        }
+    }
+    return out;
+}
+
+std::filesystem::path night_picture_of(const std::filesystem::path& path) { return texture_detail::night_texture_of(path); }
+
+bool texture_in_work(const std::filesystem::path& path, const bool start) {
+    if (path.empty()) return false;
+    if (texture_detail::texture_being_read(path)) return true;
+    if (!start) return false;
+    const std::string key = cpu_tex_key(path);
+    const std::string key_dds = texture_detail::iequals_ext(path, L".dds")
+                                    ? key
+                                    : cpu_tex_key(path.parent_path() / (path.stem().wstring() + L".dds"));
+    {
+        std::lock_guard<std::mutex> lock(g_cpu_tex_mu);
+        for (const auto* k : {&key, &key_dds})
+            if (g_mip_tex.count(*k) || g_raw_tex.count(*k) || g_cpu_tex.count(*k)) return false;
+        if (!g_asked.insert(key).second) return true;
+    }
+    omsi::JobSystem::global().submit(
+        [path, key]() {
+            try {
+                prefetch_textures_cpu({path});
+            } catch (...) {
+            }
+            std::lock_guard<std::mutex> lock(g_cpu_tex_mu);
+            g_asked.erase(key);
+        },
+        omsi::JobSystem::Priority::Low);
+    return true;
 }
 
 void prefetch_texture_cpu_full_res(const std::filesystem::path& path) {

@@ -65,11 +65,11 @@ namespace {
 #endif
 }
 
-std::string trim(std::string s) {
+std::string trim(std::string_view s) {
     const auto a = s.find_first_not_of(" \t\r\n");
-    if (a == std::string::npos) return {};
+    if (a == std::string_view::npos) return {};
     const auto b = s.find_last_not_of(" \t\r\n");
-    return s.substr(a, b - a + 1);
+    return std::string(s.substr(a, b - a + 1));
 }
 
 bool is_section_header(const std::string& line) {
@@ -77,6 +77,9 @@ bool is_section_header(const std::string& line) {
 }
 
 bool is_object_nr_label(const std::string& line) {
+    if (const auto c0 = line.find_first_not_of(" \t\r\n");
+        c0 == std::string::npos || (line[c0] != 'o' && line[c0] != 'O'))
+        return false;
     const auto t = trim(line);
     if (t.size() < 9) return false;
     std::size_t j = 0;
@@ -110,51 +113,58 @@ bool looks_utf16le_raw(const std::string& bytes) {
     return pairs >= 4 && zero_odd >= pairs * 3 / 4;
 }
 
-std::vector<std::string> read_utf16le_lines(const std::string& bytes, std::size_t start) {
-    std::vector<std::string> lines;
-    std::wstring current;
+// The whole text at once, without its \r (two calls into Windows for every line added up on a map tile).
+std::string utf16le_text(const std::string& bytes, std::size_t start) {
+    std::wstring w;
+    w.reserve(bytes.size() / 2);
     for (std::size_t i = start; i + 1 < bytes.size(); i += 2) {
         const wchar_t wc = static_cast<unsigned char>(bytes[i]) |
                            (static_cast<wchar_t>(static_cast<unsigned char>(bytes[i + 1])) << 8);
-        if (wc == L'\r') continue;
-        if (wc == L'\n') {
-            lines.push_back(omsi::wide_to_utf8(current));
-            current.clear();
-        } else {
-            current.push_back(wc);
-        }
+        if (wc != L'\r') w.push_back(wc);
     }
-    if (!current.empty()) lines.push_back(omsi::wide_to_utf8(current));
+    return omsi::wide_to_utf8(w);
+}
+
+std::vector<std::string> read_utf16le_lines(const std::string& bytes, std::size_t start) {
+    const std::string text = utf16le_text(bytes, start);
+    std::vector<std::string> lines;
+    lines.reserve(static_cast<std::size_t>(std::count(text.begin(), text.end(), '\n')) + 1);
+    for (std::size_t i = 0; i < text.size();) { // (nothing after the last line break: no line)
+        const std::size_t eol = (std::min)(text.find('\n', i), text.size());
+        lines.emplace_back(text, i, eol - i);
+        i = eol + 1;
+    }
     return lines;
 }
 
 std::optional<CfgDocument> parse_lines(const std::vector<std::string>& lines) {
     CfgDocument doc;
     std::string current;
+    CfgSection* sec = nullptr; // current's (the map never moves its values)
     bool pending_instance = false;
 
     for (const auto& raw : lines) {
-        const auto line = trim(raw);
+        auto line = trim(raw);
         if (line.empty()) continue;
         if (is_object_nr_label(line)) continue;
         if (is_section_header(line)) {
             // OMSI repeats section headers (e.g. one [map] block per tile).
-            if (current == line) {
-                doc[current].push_back({});
+            if (sec && current == line) {
+                sec->push_back({});
                 pending_instance = false;
             } else {
-                current = line;
-                if (!doc.contains(current)) doc[current] = {};
+                current = std::move(line);
+                sec = &doc[current];
                 pending_instance = true;
             }
             continue;
         }
-        if (current.empty()) continue;
-        if (pending_instance || doc[current].empty()) {
-            doc[current].push_back({});
+        if (!sec) continue;
+        if (pending_instance || sec->empty()) {
+            sec->push_back({});
             pending_instance = false;
         }
-        doc[current].back().push_back(line);
+        sec->back().push_back(std::move(line));
     }
     return doc;
 }
@@ -251,7 +261,10 @@ std::vector<std::string> read_cfg_lines(const std::filesystem::path& path) {
 }
 
 std::optional<CfgDocument> load_cfg_file(const std::filesystem::path& path) {
-    const auto lines = read_cfg_lines(path);
+    return parse_cfg_lines(read_cfg_lines(path));
+}
+
+std::optional<CfgDocument> parse_cfg_lines(const std::vector<std::string>& lines) {
     if (lines.empty()) return std::nullopt;
     return parse_lines(lines);
 }

@@ -3043,7 +3043,13 @@
                         ghost || op != s_last_op || hid_o.size() != s_last_hid_o || hid_s.size() != s_last_hid_s ||
                         scene_places.size() != s_last_scene_n || spline_gpu.size() != s_last_spline_n;
                     if (opacity_dirty) {
-                        for (auto& sp : scene_places) {
+                        // (only more of them at the end and nothing else changed: those alone. While a big map's
+                        //  attached objects go down there are some more nearly every frame)
+                        const bool only_more =
+                            !ghost && op == s_last_op && hid_o.size() == s_last_hid_o && hid_s.size() == s_last_hid_s &&
+                            scene_places.size() >= s_last_scene_n && spline_gpu.size() >= s_last_spline_n;
+                        for (std::size_t oi = only_more ? s_last_scene_n : 0; oi < scene_places.size(); ++oi) {
+                            auto& sp = scene_places[oi];
                             if (!sp.alive) continue;
                             if (hid_o.count(sp.object_id)) {
                                 renderer.set_chunk_visible(sp.chunk, false);
@@ -3053,7 +3059,8 @@
                                 renderer.set_chunk_opacity(sp.chunk, ghost ? op : 1.f);
                             }
                         }
-                        for (auto& g : spline_gpu) {
+                        for (std::size_t gi = only_more ? s_last_spline_n : 0; gi < spline_gpu.size(); ++gi) {
+                            auto& g = spline_gpu[gi];
                             if (!g.alive) continue;
                             const bool hide = hid_s.count(g.id) != 0;
                             for (const auto c : g.chunks) {
@@ -6002,6 +6009,61 @@
                                 s_glow_t = -1.0;
                                 s_glow_sco = sco::sco_cache_version();
                             }
+                            // A signal head without a [light_enh] (arrows, pedestrians) could not be read from far off:
+                            // its lamps are its red / yellow / green [visible] lenses. Once per .sco.
+                            static std::unordered_map<const sco::SceneryObject*, std::vector<sco::ScoLightEnh>> s_lens;
+                            static std::uint64_t s_lens_sco = 0;
+                            if (s_lens_sco != s_glow_sco) {
+                                s_lens.clear();
+                                s_lens_sco = s_glow_sco;
+                            }
+                            const auto lens_lamps = [&](const map::MapObjectInst& o, const sco::SceneryObject& sc)
+                                -> const std::vector<sco::ScoLightEnh>& {
+                                if (!sc.lights.empty() || !sc.maplights.empty() || sc.visible_links.empty() || sc.script_files.empty())
+                                    return sc.lights;
+                                auto [it, fresh] = s_lens.try_emplace(&sc);
+                                if (!fresh) return it->second;
+                                for (const auto& link : sc.visible_links) {
+                                    std::string n = link.var_name;
+                                    for (char& ch : n) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                                    const int c = n == "red" ? 0 : n == "yellow" ? 1 : n == "green" ? 2 : -1;
+                                    if (c < 0 || link.value != 1.f || link.mesh_index < 0 ||
+                                        static_cast<std::size_t>(link.mesh_index) >= sc.meshes.size())
+                                        continue;
+                                    const auto& mr = sc.meshes[static_cast<std::size_t>(link.mesh_index)];
+                                    if (!mr.is_o3d) continue;
+                                    const auto mapped = o3d::load_mapped_shared(
+                                        sco::resolve_sco_o3d(o.sco_path.parent_path(), omsi::path_text(mr.mesh_file)));
+                                    if (!mapped || !mapped->valid()) continue;
+                                    std::vector<o3d::Vertex> verts;
+                                    o3d::prepare_o3d_mesh_vertices_for_gpu(mapped->mesh(), verts);
+                                    if (verts.empty()) continue;
+                                    float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f}, nn[3] = {0.f, 0.f, 0.f};
+                                    for (const auto& v : verts)
+                                        for (int k = 0; k < 3; ++k) {
+                                            lo[k] = (std::min)(lo[k], v.position[k]);
+                                            hi[k] = (std::max)(hi[k], v.position[k]);
+                                            nn[k] += v.normal[k] / static_cast<float>(verts.size());
+                                        }
+                                    // (a lens, not a whole lit sign)
+                                    if (hi[0] - lo[0] > 0.6f || hi[1] - lo[1] > 0.6f || hi[2] - lo[2] > 0.6f) continue;
+                                    sco::ScoLightEnh le{};
+                                    le.position.x = 0.5f * (lo[0] + hi[0]);
+                                    le.position.y = 0.5f * (lo[1] + hi[1]);
+                                    le.position.z = 0.5f * (lo[2] + hi[2]);
+                                    le.omni = std::hypot(nn[0], nn[1], nn[2]) < 0.5f;
+                                    le.direction.x = nn[0];
+                                    le.direction.y = nn[1];
+                                    le.direction.z = nn[2];
+                                    le.color.x = c == 0 ? 1.f : c == 1 ? 0.94f : 0.f;
+                                    le.color.y = c == 0 ? 0.f : c == 1 ? 0.55f : 0.78f;
+                                    le.color.z = c == 2 ? 0.59f : 0.f;
+                                    le.size = 0.2f;
+                                    le.variable = link.var_name;
+                                    it->second.push_back(std::move(le));
+                                }
+                                return it->second;
+                            };
                             ensure_edit_obj_index();
                             s_glow_place.resize(scene_places.size());
                             int looked_up = 0;
@@ -6037,9 +6099,10 @@
                                 g.ty = sp.ty;
                                 g.tz = sp.tz;
                                 g.round = s_glow_round;
-                                if (!sc->lights.empty() || !sc->maplights.empty()) {
+                                const auto& lamps = lens_lamps(o, *sc);
+                                if (!lamps.empty() || !sc->maplights.empty()) {
                                     const XMMATRIX wm = sco_world_matrix(o, nullptr, sp.tz - o.position.z, 0.f, 0.f);
-                                    for (const auto& le : sc->lights) {
+                                    for (const auto& le : lamps) {
                                         if (g.v.size() >= 24) break;
                                         const bool lamp = !sc->maplights.empty() || le.variable.empty() || is_nightlight_var(le.variable);
                                         DirectX::XMFLOAT3 w{}, a{};
@@ -6687,6 +6750,25 @@
     ultralight_overlay.shutdown();
     panel.close();
     renderer.shutdown();
+    if (switch_map) { // the meshes of the map left behind would stay in memory next to the new map's
+        const auto t0 = std::chrono::steady_clock::now();
+        for (;;) { // (a worker still reading one would call it ready after it is gone)
+            {
+                std::lock_guard<std::mutex> lk(s_o3d_assets.mu);
+                if (s_o3d_assets.inflight.empty()) {
+                    const std::size_t mb = o3d::prepared_vertex_cache().bytes() >> 20;
+                    s_o3d_assets.ready.clear();
+                    o3d::prepared_vertex_cache().clear();
+                    o3d::invalidate_mapped_cache();
+                    xfile::invalidate_x_mesh_cache();
+                    log::info("map left: " + std::to_string(mb) + " MB of meshes freed");
+                    break;
+                }
+            }
+            if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(3)) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    }
     glfwDestroyWindow(window);
     glfwTerminate();
     if (spike_prof) {

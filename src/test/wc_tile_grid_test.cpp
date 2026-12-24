@@ -80,12 +80,16 @@ Gaps spandau_gaps(const omsi::map::GlobalMap& g, const omsi::map::MapTileLayout&
     const V2 south_local = object_point(s.crossing, s.crossing_heading, {0.0, -8.5});
     // (each tile's contents on the map's grid; 1 with wc_own_rows)
     const auto f79 = omsi::map::tile_fit(g, 11279), f80 = omsi::map::tile_fit(g, 11280);
-    const V2 north{t79.origin_x + north_local.x * f79.kx, t79.origin_y + north_local.y * f79.ky};
-    const V2 south{t79.origin_x + south_local.x * f79.kx, t79.origin_y + south_local.y * f79.ky};
+    const auto at = [](const auto& rect, const omsi::map::TileFit& f, const V2& p) {
+        const auto q = f.to_grid(p.x, p.y);
+        return V2{rect.origin_x + q.first, rect.origin_y + q.second};
+    };
+    const V2 north = at(t79, f79, north_local);
+    const V2 south = at(t79, f79, south_local);
 
     const V2 e76 = spline_end(s.s76, s.s76_heading, s.s76_length, s.s76_radius);
-    const V2 end76{t80.origin_x + e76.x * f80.kx, t80.origin_y + e76.y * f80.ky};
-    const V2 start78{w79.origin_x + s.s78.x * f79.kx, w79.origin_y + s.s78.y * f79.ky};
+    const V2 end76 = at(t80, f80, e76);
+    const V2 start78 = at(w79, f79, s.s78);
 
     Gaps out{};
     out.north = std::hypot(end76.x - north.x, end76.y - north.y);
@@ -204,8 +208,8 @@ int main(int argc, char** argv) {
         const auto layout = omsi::map::build_map_tile_layout(g, ax, ay);
         const auto gaps = spandau_gaps(g, layout);
         std::cout << "one size, anchor " << ax << ": north gap " << gaps.north << " m, south gap " << gaps.south << " m\n";
-        // (one factor per tile, though its lower edge is 2.8 cm wider than its upper one: up to 6 cm on Spandau's 324
-        // joints, 1.3 cm on average; it was 93 cm)
+        // (OMSI joins a road going south with the lower edge and one going north with the upper: 2.8 cm between them.
+        // The upper one leaves 0.8 cm on average on Spandau's joints, 0.3 on Buenos Aires')
         if (gaps.north > 0.035 || gaps.south > 0.035) return fail("joint open far from the anchor");
     }
 

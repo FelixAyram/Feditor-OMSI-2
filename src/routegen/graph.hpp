@@ -34,17 +34,20 @@ inline V2d dir_of_heading(double h) { return {std::sin(h * 0.017453292519943295)
 double seg_dist(V2d p, V2d a, V2d b, double* t = nullptr);
 
 // The whole map on one plane: metres at the scale of the route's middle (Web Mercator, so angles are true). A tile
-// of another row is a hair wider or narrower: scale() turns a length here into that tile's metres.
+// of another row is a hair wider or narrower: scale() turns a length here into that tile's metres, to_file() a place
+// into the numbers its .map takes, as OMSI reads them (see map::TileFit).
 class Frame {
 public:
     void set_origin(double lat, double lon);
     [[nodiscard]] V2d to_plane(double lat, double lon) const;
     void to_latlon(V2d p, double& lat, double& lon) const;
-    // the tile under p and the place inside it, in the tile's own metres
+    // the tile under p and the place inside it, in metres of the plane
     void tile_of(V2d p, std::int32_t& gx, std::int32_t& gy, double* lx = nullptr, double* ly = nullptr) const;
     [[nodiscard]] V2d tile_origin(std::int32_t gx, std::int32_t gy) const; // its south-west corner
     [[nodiscard]] double tile_span() const { return s0_; }                 // every tile's side on the plane
     [[nodiscard]] double scale(std::int32_t gy) const;
+    [[nodiscard]] V2d to_file(V2d p, std::int32_t gx, std::int32_t gy) const;
+    [[nodiscard]] V2d from_file(V2d f, std::int32_t gx, std::int32_t gy) const;
 
 private:
     double xt0_ = 0, yt0_ = 0, s0_ = 600;
@@ -187,6 +190,7 @@ std::vector<std::int64_t> street_by(const OsmData& d, const Frame& fr, double la
 // The tiles with a part less than r from p, the nearest first.
 std::vector<std::pair<int, int>> tiles_round(const Frame& fr, V2d p, double r);
 bool drivable(const Tags& t);
+bool side_way(const Tags& t); // (a service road, a passage: only where the bus uses it)
 // The cross-section of a plain way with these tags (after apply_edits). As build_network draws it: along its nodes, or
 // against them where oneway=-1.
 RoadClass classify_way(const Tags& t, bool left_hand);

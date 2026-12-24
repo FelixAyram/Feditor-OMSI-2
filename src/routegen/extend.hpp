@@ -20,6 +20,12 @@ struct ExtendRequest {
 [[nodiscard]] std::string extend_problem(const std::filesystem::path& map_dir);
 // Runs it on the job's thread, like a generation. The map changes only at the very end, all at once.
 bool start_extension(Job& job, ExtendRequest req);
+// Maps generated up to 1.29 may name the wrong tile in their timetables and entry points (the place of a tile in
+// global.cfg's [map] list). How many such numbers there are (reads the whole map: not on the main thread).
+[[nodiscard]] int wrong_tile_numbers(const std::filesystem::path& map_dir);
+// Puts them right in maps\<map> (not the editor's working copy) and touches nothing else; a restore point is made first.
+// "" when done, or why not (translated; the files are as they were then). fixed: how many numbers were changed.
+std::string repair_tile_numbers(const std::filesystem::path& map_dir, int* fixed);
 [[nodiscard]] bool last_was_extension(); // what the job did last (its timetable and entry points are the map's own)
 
 } // namespace omsi::routegen

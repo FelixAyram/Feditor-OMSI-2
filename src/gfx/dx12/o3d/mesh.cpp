@@ -7,6 +7,8 @@
 #include "gfx/dx12/o3d/internal.hpp"
 #include "gfx/dx12/dx12_helpers.hpp"
 #include "gfx/dx12/dx12_texture.hpp"
+#include "gfx/dx12/gpu_slow.hpp"
+#include "gfx/dx12/gpu_resident.hpp"
 #include "gfx/dx12/texture/internal.hpp"
 #include "omsi/job_system.hpp"
 #include "omsi/logger.hpp"
@@ -161,10 +163,26 @@ void create_default_buffer(ID3D12Device* device, ID3D12GraphicsCommandList* cmd,
 // VB + IB in ONE default buffer (IB at a 256-byte aligned offset), staged through the slot's
 // persistently mapped ring. Was 4 CreateCommittedResource per mesh (VB, IB, 2 staging) = 4-8 ms
 // per spline / SCO on a 1 GHz CPU even for a few hundred bytes. Now 1 (2 if the ring is full).
+constexpr UINT64 kArena = 64ull << 20;
+Microsoft::WRL::ComPtr<ID3D12Resource> make_vb_arena(ID3D12Device* device, const bool ahead = false) {
+    const GpuSlow slow(ahead ? "geometry block ahead" : "geometry block", kArena);
+    Microsoft::WRL::ComPtr<ID3D12Resource> buf;
+    const CD3DX12_HEAP_PROPERTIES default_heap(D3D12_HEAP_TYPE_DEFAULT);
+    const CD3DX12_RESOURCE_DESC desc = CD3DX12_RESOURCE_DESC::Buffer(kArena);
+    if (ahead &&
+        SUCCEEDED(device->CreateCommittedResource(&default_heap, static_cast<D3D12_HEAP_FLAGS>(kNotResident), &desc,
+                                                  D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(buf.GetAddressOf()))) &&
+        make_resident_waiting(device, buf.Get()))
+        return buf;
+    buf.Reset();
+    if (FAILED(device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON,
+                                               nullptr, IID_PPV_ARGS(buf.GetAddressOf()))))
+        return nullptr;
+    return buf;
+}
 // A range of `total` bytes (256-aligned) in one of the pool's 64 MB arenas; null when it does not fit one.
 std::shared_ptr<VbArenaAlloc> vb_pool_alloc(ID3D12Device* device, const std::shared_ptr<VbArenaPool>& pool,
                                             UINT64 total) {
-    constexpr UINT64 kArena = 64ull << 20;
     const UINT64 size = (total + 255ull) & ~255ull;
     if (!pool || size > kArena / 4) return nullptr;
     std::lock_guard<std::mutex> lk(pool->mu);
@@ -172,12 +190,24 @@ std::shared_ptr<VbArenaAlloc> vb_pool_alloc(ID3D12Device* device, const std::sha
     for (std::uint32_t ai = 0;; ++ai) {
         if (ai == pool->arenas.size()) {
             VbArenaPool::Arena a;
-            const CD3DX12_HEAP_PROPERTIES default_heap(D3D12_HEAP_TYPE_DEFAULT);
-            const CD3DX12_RESOURCE_DESC desc = CD3DX12_RESOURCE_DESC::Buffer(kArena);
-            if (FAILED(device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &desc,
-                                                       D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                       IID_PPV_ARGS(a.buf.GetAddressOf()))))
-                return nullptr;
+            a.buf = std::move(pool->spare);
+            pool->spare.Reset();
+            if (!a.buf) a.buf = make_vb_arena(device);
+            if (!a.buf) return nullptr;
+            // the one after this on a thread of its own: Windows takes tens of ms to find 64 MB on a full card
+            if (!pool->making) {
+                pool->making = true;
+                try {
+                    std::thread([pool, dev = Microsoft::WRL::ComPtr<ID3D12Device>(device)] {
+                        auto buf = make_vb_arena(dev.Get(), true);
+                        std::lock_guard<std::mutex> own(pool->mu);
+                        pool->spare = std::move(buf);
+                        pool->making = false;
+                    }).detach();
+                } catch (...) {
+                    pool->making = false;
+                }
+            }
             a.cap = kArena;
             a.free_ranges[0] = kArena;
             a.max_free = kArena;
@@ -223,6 +253,7 @@ void upload_vb_ib(ID3D12Device* device, ID3D12GraphicsCommandList* cmd, Slot& sl
         std::lock_guard<std::mutex> lk(pool->mu);
         buf = pool->arenas[sub->arena].buf;
     } else {
+        const GpuSlow slow("geometry of its own", total);
         throw_hr(device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &desc,
                                                  D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                                  IID_PPV_ARGS(buf.GetAddressOf())),
@@ -255,10 +286,10 @@ void upload_vb_ib(ID3D12Device* device, ID3D12GraphicsCommandList* cmd, Slot& sl
         dst = slot.ring_ptr + ring_at;
         slot.ring_off = ring_at + total;
     } else {
-        throw_hr(device->CreateCommittedResource(&upload_heap, D3D12_HEAP_FLAG_NONE, &desc,
-                                                 D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-                                                 IID_PPV_ARGS(staging.GetAddressOf())),
-                 "vb/ib staging");
+        // (from the pool, and back to it with the slot's other buffers)
+        staging = pool_acquire_buffer(device, D3D12_HEAP_TYPE_UPLOAD, total, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                      D3D12_RESOURCE_STATE_GENERIC_READ, nullptr);
+        if (!staging) throw_hr(E_OUTOFMEMORY, "vb/ib staging");
         void* mapped = nullptr;
         throw_hr(staging->Map(0, nullptr, &mapped), "vb/ib staging map");
         dst = static_cast<std::uint8_t*>(mapped);
@@ -375,35 +406,9 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
 
     // Y↔Z draw matrix (0x79) has det < 0 → swap winding so Cull BACK shows exteriors.
     const bool flip_winding = omsi::o3d::o3d_draw_matrix_flips_winding(mesh);
-    auto push_tri = [&](std::vector<std::uint32_t>& bucket, std::uint32_t i0, std::uint32_t i1,
-                        std::uint32_t i2) {
-        bucket.push_back(i0);
-        if (flip_winding) {
-            bucket.push_back(i2);
-            bucket.push_back(i1);
-        } else {
-            bucket.push_back(i1);
-            bucket.push_back(i2);
-        }
-    };
-
-    std::map<std::uint16_t, std::vector<std::uint32_t>> indices_by_material;
-    if (mesh.long_triangle_indices) {
-        const auto tris = mesh.triangle_u32_span();
-        for (std::uint32_t t = 0; t < mesh.triangle_count; ++t) {
-            auto& bucket = indices_by_material[tris[t].material];
-            push_tri(bucket, tris[t].i0, tris[t].i1, tris[t].i2);
-        }
-    } else {
-        const auto tris = mesh.triangle_u16_span();
-        for (std::uint32_t t = 0; t < mesh.triangle_count; ++t) {
-            auto& bucket = indices_by_material[tris[t].material];
-            push_tri(bucket, tris[t].i0, tris[t].i1, tris[t].i2);
-        }
-    }
-
-    std::vector<std::uint32_t> flat_indices;
-    flat_indices.reserve(static_cast<std::size_t>(mesh.triangle_count) * 3u);
+    // (the large ones sorted by a worker already: o3d_prepared_cache.hpp)
+    auto tri_ready = omsi::o3d::prepared_vertex_cache().take_triangles(source.path(), mesh);
+    std::vector<std::uint32_t>& flat_indices = tri_ready.indices;
     const auto materials = mesh.parse_materials();
     const auto model_dir = source.path().parent_path();
     const auto& base_file = source.path(); // Blender find_image_path base (.o3d)
@@ -415,13 +420,26 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return out;
     };
+    // (each name once: for every slot, all of them were lower-cased anew against every [matl] - tens of ms for a mesh
+    //  of many materials)
+    std::vector<std::string> slot_key, cfg_key;
+    slot_key.reserve(materials.size());
+    for (const auto& m : materials) slot_key.push_back(tex_key(m.texture));
+    if (cfg_mesh) {
+        cfg_key.reserve(cfg_mesh->materials.size());
+        for (const auto& m : cfg_mesh->materials) cfg_key.push_back(tex_key(m.diffuse_texture));
+    }
+    const auto cfg_key_of = [&](const model_cfg::ModelCfgMaterial& m) -> const std::string& {
+        return cfg_key[static_cast<std::size_t>(&m - cfg_mesh->materials.data())];
+    };
+    const std::unordered_set<std::string_view> slot_names(slot_key.begin(), slot_key.end());
     // [matl] name + occurrence index among slots with that filename (not the global O3D slot).
     // routearrow_L: slot0="", slot1=Arrow.tga, slot2=text.bmp → [matl] text.bmp 0 binds slot 2.
     auto tex_occurrence = [&](std::uint16_t slot, std::string_view embedded) {
         const auto want = tex_key(embedded);
         int occ = 0;
         for (std::size_t i = 0; i < materials.size() && i < static_cast<std::size_t>(slot); ++i) {
-            if (tex_key(materials[i].texture) == want) ++occ;
+            if (slot_key[i] == want) ++occ;
         }
         return occ;
     };
@@ -433,7 +451,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         const model_cfg::ModelCfgMaterial* tex_hit = nullptr;
         for (const auto& mat : cfg_mesh->materials) {
             if (mat.is_matl_change) continue;
-            const auto cfgk = tex_key(mat.diffuse_texture);
+            const auto& cfgk = cfg_key_of(mat);
             const bool ph = cfgk.empty() || mat.diffuse_texture.find("xxxxxxxxxx") != std::string::npos;
             if (ph) {
                 if (mat.mat_id == static_cast<int>(slot) || mat.mat_id == occ) placeholder = &mat;
@@ -463,7 +481,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             const model_cfg::ModelCfgMaterial* stem_any = nullptr;
             for (const auto& mat : cfg_mesh->materials) {
                 if (mat.is_matl_change) continue;
-                const auto cfgk = tex_key(mat.diffuse_texture);
+                const auto& cfgk = cfg_key_of(mat);
                 if (cfgk.empty() || mat.diffuse_texture.find("xxxxxxxxxx") != std::string::npos) continue;
                 if (stem_of(cfgk) != want_stem) continue;
                 const int idx = mat.mat_id < 0 ? 0 : mat.mat_id;
@@ -473,8 +491,8 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             // (only when the mesh uses that texture once: [matl] tex N is the N-th use of the texture, and
             // giving every use the block of the first turned a car's body into its own glass - wreck03)
             int stem_uses = 0;
-            for (const auto& m : materials)
-                if (stem_of(tex_key(m.texture)) == want_stem) ++stem_uses;
+            for (const auto& k : slot_key)
+                if (stem_of(k) == want_stem) ++stem_uses;
             if (stem_any && !placeholder && stem_uses <= 1) return stem_any;
         }
         if (placeholder) return placeholder;
@@ -510,12 +528,11 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         return nullptr;
     };
 
-    for (const auto& [material_id, tri_indices] : indices_by_material) {
-        if (tri_indices.empty()) continue;
+    for (const auto& run : tri_ready.runs) {
+        const std::uint16_t material_id = run.material;
         PendingBatch pending{};
-        pending.batch.index_start = static_cast<std::uint32_t>(flat_indices.size());
-        flat_indices.insert(flat_indices.end(), tri_indices.begin(), tri_indices.end());
-        pending.batch.index_count = static_cast<std::uint32_t>(flat_indices.size()) - pending.batch.index_start;
+        pending.batch.index_start = run.start;
+        pending.batch.index_count = run.count;
 
         std::string_view embedded_texture;
         if (material_id < materials.size()) embedded_texture = materials[material_id].texture;
@@ -540,8 +557,8 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             pending.batch.no_zcheck = cfg_mat->no_zcheck;
             pending.batch.is_shadow = cfg_mat->is_shadow;
             for (const auto& om : cfg_mesh->materials) {
-                const bool same_tex = tex_key(om.diffuse_texture) == tex_key(cfg_mat->diffuse_texture);
                 const bool same_id = om.mat_id == cfg_mat->mat_id;
+                const bool same_tex = same_id && cfg_key_of(om) == cfg_key_of(*cfg_mat);
                 // (a repeated [matl] of the SAME slot only: matched by the index alone, one material's
                 //  [matl_noZwrite] / [matl_alpha] 2 - a car's glass, "tex 0" - reached every other "tex 0"
                 //  of the mesh and the body was drawn as glass)
@@ -606,10 +623,8 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             const auto emb_key = tex_key(embedded_texture);
             for (const auto& m : cfg_mesh->materials) {
                 if (!m.is_matl_change || m.change_var.empty()) continue;
-                const auto mkey = tex_key(m.diffuse_texture);
-                bool named_in_o3d = false;
-                for (const auto& om : materials)
-                    if (tex_key(om.texture) == mkey) named_in_o3d = true;
+                const auto& mkey = cfg_key_of(m);
+                const bool named_in_o3d = slot_names.count(mkey) != 0;
                 const bool hit = named_in_o3d ? (mkey == emb_key && m.mat_id == occ)
                                               : (m.mat_id == static_cast<int>(material_id));
                 if (!hit) continue;
@@ -664,20 +679,15 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             pending.material_id = material_id;
             pending.embedded_texture = std::string(embedded_texture);
             pending.cfg_tex = cfg_mat ? cfg_mat->diffuse_texture : "(o3d only)";
-            if (!texture_name.empty()) {
-                if (auto p = resolve_texture_path(base_file, texture_name))
-                    pending.resolved_path = p->string();
-                else
-                    pending.resolved_path = "(none)";
-            } else {
-                pending.resolved_path = "(none)";
-            }
         }
 
         if (!texture_name.empty())
             pending.texture_path = resolve_texture_path(base_file, texture_name);
         else if (material_id < materials.size() && !materials[material_id].texture.empty())
             pending.texture_path = resolve_texture_path(base_file, materials[material_id].texture);
+        if (cfg_mesh) // (for the log; it was resolved a second time)
+            pending.resolved_path =
+                (!texture_name.empty() && pending.texture_path) ? pending.texture_path->string() : "(none)";
         if (pending.texture_path) {
             pending.batch.wet_ok = wet_texture_name(*pending.texture_path);
             pending.batch.relief_key = relief_key_hash(relief_texture_key(*pending.texture_path));
@@ -705,7 +715,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             const auto emb_lm = tex_key(embedded_texture);
             for (const auto& m : cfg_mesh->materials) {
                 if (!m.is_matl_change || !m.lightmap_texture) continue;
-                if (tex_key(m.diffuse_texture) != emb_lm || (m.mat_id < 0 ? 0 : m.mat_id) != occ_lm) continue;
+                if (cfg_key_of(m) != emb_lm || (m.mat_id < 0 ? 0 : m.mat_id) != occ_lm) continue;
                 lm_mat = &m;
                 break;
             }
@@ -744,15 +754,6 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
     if (pending_batches.empty() && mesh.triangle_count > 0) {
         PendingBatch pending{};
         pending.batch.index_start = 0;
-        if (mesh.long_triangle_indices) {
-            const auto tris = mesh.triangle_u32_span();
-            for (std::uint32_t t = 0; t < mesh.triangle_count; ++t)
-                push_tri(flat_indices, tris[t].i0, tris[t].i1, tris[t].i2);
-        } else {
-            const auto tris = mesh.triangle_u16_span();
-            for (std::uint32_t t = 0; t < mesh.triangle_count; ++t)
-                push_tri(flat_indices, tris[t].i0, tris[t].i1, tris[t].i2);
-        }
         pending.batch.index_count = static_cast<std::uint32_t>(flat_indices.size());
         pending_batches.push_back(std::move(pending));
     }
@@ -760,14 +761,14 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
     if (flat_indices.empty()) return false;
 
     // Decrypt only if obfuscated; Y↔Z only if 0x79. Bbox + pick in the same pass.
-    std::vector<omsi::o3d::Vertex> gpu_verts;
-    if (vertex_override && !vertex_override->empty()) {
-        gpu_verts = *vertex_override;
-    } else if (const auto* cached = omsi::o3d::prepared_vertex_cache().try_get(source.path())) {
-        gpu_verts = *cached;
-    } else {
-        omsi::o3d::prepare_o3d_mesh_vertices_for_gpu(mesh, gpu_verts);
-        omsi::o3d::prepared_vertex_cache().store(source.path(), gpu_verts);
+    std::vector<omsi::o3d::Vertex> own_verts;
+    const std::vector<omsi::o3d::Vertex>* from =
+        vertex_override && !vertex_override->empty() ? vertex_override
+                                                     : omsi::o3d::prepared_vertex_cache().try_get(source.path());
+    const std::vector<omsi::o3d::Vertex>& gpu_verts = from ? *from : own_verts;
+    if (!from) {
+        omsi::o3d::prepare_o3d_mesh_vertices_for_gpu(mesh, own_verts);
+        omsi::o3d::prepared_vertex_cache().store(source.path(), own_verts);
         if (omsi::o3d::o3d_needs_vertex_decrypt(mesh)) {
             static std::mutex log_mu;
             static std::unordered_set<std::string> logged;
@@ -811,7 +812,6 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             chunk.pick_positions.push_back({gv.position[0], gv.position[1], gv.position[2]});
         }
     }
-    chunk.pick_indices = flat_indices;
     if (cfg_mesh && cfg_mesh->smooth_skin && !gpu_verts.empty())
         chunk.skin_base = std::make_shared<std::vector<omsi::o3d::Vertex>>(gpu_verts);
 
@@ -828,6 +828,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
                      index_buffer_size, chunk, d.vb_pool);
         ++d.proc_pending;
     }
+    chunk.pick_indices = std::move(flat_indices); // (what the mouse picks with; read no more here)
 
     // VB/IB views were set by upload_vb_ib (IB lives at an offset in the same buffer).
 
@@ -1110,6 +1111,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
     };
     chunk.has_uv_vars = batch_has_uv(chunk.opaque_batches) || batch_has_uv(chunk.alpha_batches) ||
                         batch_has_uv(chunk.alpha_nozwrite_batches) || batch_has_uv(chunk.shadow_batches);
+    d.room_for_a_chunk();
     d.mesh_chunks.push_back(std::move(chunk));
     DirectX::XMStoreFloat4x4(&d.mesh_chunks.back().local_world_transposed, DirectX::XMMatrixIdentity());
     return true;
@@ -1137,6 +1139,7 @@ bool HelloO3dRenderer::begin_proc_upload() {
     auto& d = *impl_;
     if (!d.device || !d.copy_queue || !d.copy_fence || !d.copy_fence_event) return false;
     if (d.proc_open) return true;
+    pool_warm(d.device.Get());
     std::uint32_t chosen = Impl::kProcUploadSlots;
     for (std::uint32_t n = 0; n < Impl::kProcUploadSlots; ++n) {
         const std::uint32_t i = (d.proc_slot_i + n) % Impl::kProcUploadSlots;
@@ -1226,6 +1229,40 @@ int HelloO3dRenderer::pump_late_textures(int max_n) {
     return uploaded;
 }
 
+bool HelloO3dRenderer::texture_file_resident(const std::filesystem::path& path) const {
+    if (!impl_) return true;
+    try {
+        return impl_->texture_slot_cache.count(path.string()) > 0;
+    } catch (...) { // (a name the code page cannot spell: nobody loads it)
+        return true;
+    }
+}
+
+bool HelloO3dRenderer::texture_budget_left() const { return tex_budget_left(); }
+
+bool HelloO3dRenderer::chunk_textures_late(const std::vector<std::size_t>& chunks) const {
+    if (!impl_ || impl_->late_textures.empty()) return false;
+    const auto& d = *impl_;
+    std::unordered_set<std::uint32_t> slots;
+    for (const auto& lt : d.late_textures) slots.insert(lt.slot);
+    for (const std::size_t ci : chunks) {
+        if (ci >= d.mesh_chunks.size()) continue;
+        const auto& c = d.mesh_chunks[ci];
+        for (const auto* list : {&c.opaque_batches, &c.alpha_batches, &c.alpha_nozwrite_batches})
+            for (const auto& b : *list) {
+                if (!b.has_texture) continue;
+                std::uint32_t slot = b.srv_slot;
+                if (slot == ~0u) { // (a table it shares with another mesh: by its place in the heap)
+                    if (d.srv_stride == 0 || b.srv_gpu.ptr < d.srv_heap_gpu.ptr) continue;
+                    slot = static_cast<std::uint32_t>((b.srv_gpu.ptr - d.srv_heap_gpu.ptr) / d.srv_stride);
+                }
+                for (std::uint32_t k = 0; k < 4u; ++k)
+                    if (slots.count(slot + k)) return true;
+            }
+    }
+    return false;
+}
+
 void HelloO3dRenderer::flush_proc_uploads() {
     if (!impl_) return;
     auto& d = *impl_;
@@ -1245,7 +1282,7 @@ void HelloO3dRenderer::flush_proc_uploads() {
 
 bool HelloO3dRenderer::append_o3d(const MappedO3D& source, const ModelCfgMeshEntry* cfg_mesh,
                                    const std::vector<omsi::o3d::Vertex>* vertex_override) {
-    if (impl_) scene_dirty(*impl_, "append_o3d");
+    if (impl_) scene_dirty_look(*impl_, "append_o3d"); // (the chunks appended are read as new)
     if (!impl_ || !source.valid()) return false;
     try {
         return upload_mesh_gpu(source, cfg_mesh, vertex_override);
@@ -1260,7 +1297,7 @@ bool HelloO3dRenderer::append_o3d(const MappedO3D& source, const ModelCfgMeshEnt
 
 void HelloO3dRenderer::ensure_texture_files_resident(const std::vector<std::filesystem::path>& paths) {
     if (!impl_ || paths.empty()) return; // (nothing asked: the scene cache stays valid)
-    scene_dirty(*impl_, "ensure_texture_files_resident");
+    scene_dirty_look(*impl_, "ensure_texture_files_resident");
     auto& d = *impl_;
     if (!d.device || !d.queue) return;
 
@@ -1544,7 +1581,7 @@ void HelloO3dRenderer::bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch&
 bool HelloO3dRenderer::append_textured_mesh_merged(const omsi::o3d::Vertex* vertices, std::uint32_t vertex_count,
                                                      const std::uint32_t* indices, std::uint32_t index_count,
                                                      const std::vector<ProcMeshSubrange>& subranges) {
-    if (impl_) scene_dirty(*impl_, "append_textured_mesh_merged");
+    if (impl_) scene_dirty_look(*impl_, "append_textured_mesh_merged");
     if (!impl_ || !vertices || !indices || vertex_count == 0 || index_count == 0 || subranges.empty()) return false;
     auto& d = *impl_;
     if (!d.device) return false;
@@ -1631,6 +1668,7 @@ bool HelloO3dRenderer::append_textured_mesh_merged(const omsi::o3d::Vertex* vert
     }
     if (chunk.opaque_batches.empty() && chunk.alpha_batches.empty()) return false;
     const auto tm_tex = clk_::now();
+    d.room_for_a_chunk();
     d.mesh_chunks.push_back(std::move(chunk));
     const auto tm_end = clk_::now();
     {
@@ -1855,7 +1893,7 @@ bool HelloO3dRenderer::append_textured_mesh(const omsi::o3d::Vertex* vertices, s
                                             const std::filesystem::path& texture_path, std::uint8_t alpha_mode,
                                             int text_texture_index, const float* solid_rgba,
                                             const float* emissive_rgb) {
-    if (impl_) scene_dirty(*impl_, "append_textured_mesh");
+    if (impl_) scene_dirty_look(*impl_, "append_textured_mesh");
     if (!impl_ || !vertices || !indices || vertex_count == 0 || index_count == 0) return false;
     auto& d = *impl_;
     if (!d.device) return false;
@@ -1904,6 +1942,7 @@ bool HelloO3dRenderer::append_textured_mesh(const omsi::o3d::Vertex* vertices, s
     }
     push_proc_draw_batch(chunk, batch);
     const bool lod_cap = chunk.lod_capable;
+    d.room_for_a_chunk();
     d.mesh_chunks.push_back(std::move(chunk));
     if (lod_cap) {
         d.mesh_chunks.back().lod_listed = true;
@@ -1915,7 +1954,7 @@ bool HelloO3dRenderer::append_textured_mesh(const omsi::o3d::Vertex* vertices, s
 bool HelloO3dRenderer::set_chunk_detail_mesh(std::size_t chunk_index, const omsi::o3d::Vertex* vertices,
                                              std::uint32_t vertex_count, const std::uint32_t* indices,
                                              std::uint32_t index_count, int ring_max) {
-    if (impl_) scene_dirty(*impl_, "set_chunk_detail_mesh");
+    if (impl_ && chunk_index < impl_->mesh_chunks.size()) scene_dirty_chunk(*impl_, chunk_index, "set_chunk_detail_mesh");
     if (!impl_ || !vertices || !indices || vertex_count == 0 || index_count == 0) return false;
     auto& d = *impl_;
     if (!d.device || chunk_index >= d.mesh_chunks.size()) return false;
@@ -1969,7 +2008,7 @@ bool HelloO3dRenderer::set_chunk_detail_mesh(std::size_t chunk_index, const omsi
 }
 
 void HelloO3dRenderer::clear_chunk_detail(std::size_t chunk_index) {
-    if (impl_) scene_dirty(*impl_, "clear_chunk_detail");
+    if (impl_ && chunk_index < impl_->mesh_chunks.size()) scene_dirty_chunk(*impl_, chunk_index, "clear_chunk_detail");
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
     auto& d = *impl_;
     auto& chunk = d.mesh_chunks[chunk_index];

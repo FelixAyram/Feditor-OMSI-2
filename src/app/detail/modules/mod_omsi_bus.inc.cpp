@@ -360,20 +360,21 @@
         std::unordered_map<std::int64_t, std::vector<std::uint32_t>> grid; // 4 m cells
         float reach = 0.f; // farthest face corner from the object origin (m, XY)
     };
+    // FEDITOR_AI_SYNC=1: the AI traffic's and the parked cars' one-off work on the main thread as before (to compare)
+    static const bool ai_old_way = std::getenv("FEDITOR_AI_SYNC") != nullptr;
     std::unordered_map<std::wstring, std::shared_ptr<const SurfaceShape>> surface_shapes;
-    auto surface_shape = [&](const map::MapObjectInst& o, const sco::SceneryObject& sco) -> std::shared_ptr<const SurfaceShape> {
-        const std::wstring key = o.sco_path.wstring();
-        if (const auto it = surface_shapes.find(key); it != surface_shapes.end()) return it->second;
+    // (nothing of the editor's in here: it runs on a worker)
+    const auto surface_shape_build = [](const std::filesystem::path& sco_path,
+                                        const std::filesystem::path& mesh_file) -> std::shared_ptr<const SurfaceShape> {
         auto shape = std::make_shared<SurfaceShape>();
+        if (mesh_file.empty()) return shape;
         // Omsi.exe's ground query (0x7a0814, as openOMSI cut_terrain.rs reads it) casts down only into the
         // FIRST [mesh] of a [surface] object (0x5f9218 with mesh 0); its other meshes (kerbs, buildings,
         // lamps standing on the yard) and its [collision_mesh] are no ground
-        for (const auto& mr : sco.meshes) {
-            if (&mr != &sco.meshes.front()) break;
-            if (!mr.is_o3d) continue;
-            const auto path = sco::resolve_sco_o3d(o.sco_path.parent_path(), omsi::path_text(mr.mesh_file));
+        {
+            const auto path = sco::resolve_sco_o3d(sco_path.parent_path(), omsi::path_text(mesh_file));
             const auto mapped = o3d::load_mapped_shared(path);
-            if (!mapped || !mapped->valid()) continue;
+            if (!mapped || !mapped->valid()) return shape;
             const auto& mesh = mapped->mesh();
             std::vector<o3d::Vertex> verts;
             o3d::prepare_o3d_mesh_vertices_for_gpu(mesh, verts);
@@ -406,8 +407,33 @@
             else
                 for (const auto& t : mesh.triangle_u16_span()) add(t.i0, t.i1, t.i2);
         }
-        surface_shapes.emplace(key, shape);
         return shape;
+    };
+    // The shape of a [surface] .sco; null: a worker is at it (a big crossing's faces sorted into cells here held the
+    // picture up for 5-20 ms, each new type once).
+    struct SurfaceShapeJob {
+        std::atomic<bool> done{false};
+        std::shared_ptr<const SurfaceShape> shape;
+    };
+    std::unordered_map<std::wstring, std::shared_ptr<SurfaceShapeJob>> surface_shape_jobs;
+    auto surface_shape = [&](const map::MapObjectInst& o, const sco::SceneryObject& sco) -> std::shared_ptr<const SurfaceShape> {
+        const std::wstring key = o.sco_path.wstring();
+        if (const auto it = surface_shapes.find(key); it != surface_shapes.end()) return it->second;
+        const std::filesystem::path mesh_file =
+            !sco.meshes.empty() && sco.meshes.front().is_o3d ? sco.meshes.front().mesh_file : std::filesystem::path{};
+        if (ai_old_way) return surface_shapes.emplace(key, surface_shape_build(o.sco_path, mesh_file)).first->second;
+        auto& job = surface_shape_jobs[key];
+        if (!job) {
+            job = std::make_shared<SurfaceShapeJob>();
+            omsi::JobSystem::global().submit([j = job, sco_path = o.sco_path, mesh_file, build = surface_shape_build] {
+                try {
+                    j->shape = build(sco_path, mesh_file);
+                } catch (...) {
+                }
+                j->done.store(true, std::memory_order_release);
+            });
+        }
+        return nullptr;
     };
     struct SurfaceInst {
         std::shared_ptr<const SurfaceShape> shape;
@@ -447,6 +473,7 @@
     // was a 10 ms frame every half second while streaming) and swaps the set in when it went through.
     std::vector<SurfaceInst> surface_scan;
     std::vector<std::uint64_t> surface_scan_keys;
+    std::vector<std::pair<std::size_t, std::wstring>> surface_scan_need; // in surface_scan: its shape is still being made (.sco)
     std::unordered_map<std::uint64_t, std::array<float, 4>> surface_keys_now; // key -> rect of the current set
     std::size_t surface_scan_i = 0, surface_scan_n = 0;
     const void* surface_scan_data = nullptr;
@@ -461,6 +488,7 @@
             if (now - surface_scan_t < 0.5) return; // (tiles streaming in: at most twice a second)
             surface_scan_t = now;
             surface_scanning = true;
+            surface_scan_need.clear();
             surface_scan_n = edit_objects.size();
             surface_scan_data = edit_objects.data();
             if (surface_nobj != ~std::size_t{0} && surface_nobj > 0 && surface_scan_n > surface_nobj &&
@@ -485,19 +513,25 @@
                 surface_scan_i = 0;
                 surface_scan.clear();
                 surface_scan_keys.clear();
+                surface_scan_need.clear();
             }
             surface_scan_n = edit_objects.size();
             surface_scan_data = edit_objects.data();
         }
         const std::size_t end = (std::min)(surface_scan_n, surface_scan_i + 4000);
-        for (; surface_scan_i < end; ++surface_scan_i) {
+        const auto scan_t0 = std::chrono::steady_clock::now();
+        for (std::size_t n_looked = 0; surface_scan_i < end; ++surface_scan_i) {
+            // (a share of the picture's time, however long each takes to look up)
+            if ((++n_looked & 63u) == 0 && !ai_old_way &&
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - scan_t0).count() > 0.8) break;
             const auto& o = edit_objects[surface_scan_i];
             const auto* sco = sco::load_sco(o.sco_path);
             if (!sco || !sco->surface || sco->only_editor_mesh || sco->meshes.empty()) continue;
             const float tz = sco::skip_terrain_add(*sco) ? 0.f : sample_terrain_editor_xy(o.position.x, o.position.y);
             const float yaw = o.rotation_deg.x * 3.14159265f / 180.f;
             auto shape = surface_shape(o, *sco);
-            if (!shape || shape->tris.empty()) continue;
+            if (!shape) surface_scan_need.emplace_back(surface_scan.size(), o.sco_path.wstring()); // (filled in below)
+            else if (shape->tris.empty()) continue;
             surface_scan.push_back(SurfaceInst{std::move(shape), o.position.x, o.position.y, o.position.z + tz,
                                                std::cos(yaw), std::sin(yaw)});
             const auto pos_hash = static_cast<std::uint32_t>(std::lround(o.position.x * 10.f) * 73856093L ^
@@ -506,6 +540,34 @@
         }
         if (surface_scan_i > 0) surface_scan_last_id = edit_objects[surface_scan_i - 1].id;
         if (surface_scan_i < surface_scan_n) return; // (more next frame)
+        if (!surface_scan_need.empty()) { // the shapes the workers made meanwhile
+            for (const auto& [at, key] : surface_scan_need) {
+                if (surface_shapes.count(key)) continue;
+                const auto jt = surface_shape_jobs.find(key);
+                if (jt == surface_shape_jobs.end()) { // (cannot be: no faces then)
+                    surface_shapes.emplace(key, std::make_shared<SurfaceShape>());
+                    continue;
+                }
+                if (!jt->second->done.load(std::memory_order_acquire)) return; // (looked at again next frame)
+                auto made = jt->second->shape;
+                if (!made) made = std::make_shared<SurfaceShape>();
+                surface_shapes.emplace(key, std::move(made));
+                surface_shape_jobs.erase(jt);
+            }
+            for (const auto& [at, key] : surface_scan_need) surface_scan[at].shape = surface_shapes[key];
+            surface_scan_need.clear();
+            std::size_t kept = 0;
+            for (std::size_t i = 0; i < surface_scan.size(); ++i) {
+                if (!surface_scan[i].shape || surface_scan[i].shape->tris.empty()) continue;
+                if (kept != i) {
+                    surface_scan[kept] = std::move(surface_scan[i]);
+                    surface_scan_keys[kept] = surface_scan_keys[i];
+                }
+                ++kept;
+            }
+            surface_scan.resize(kept);
+            surface_scan_keys.resize(kept);
+        }
         surface_scanning = false;
         surface_nobj = surface_scan_n;
         surface_last_id = surface_scan_last_id;
@@ -708,7 +770,7 @@
         //    upper spline's end, held flat past it, stood as a ledge over the next one going downhill);
         //  - just past a road's edge the surface slopes down to the ground over 0.6 m instead of a cliff.
         const float terrain = sample_terrain_editor_xy(ex, ey);
-        float best = terrain, best_in = -1.e9f, best_out = -1.e9f;
+        float best_in = -1.e9f, best_out = -1.e9f;
         for (const auto& c : *cands) {
             if (c.idx >= edit_splines.size()) continue; // (the list shrank since the candidates were found)
             const auto& sp = edit_splines[c.idx];
@@ -742,16 +804,18 @@
                 z = spline::evaluate_spline(sp, a, 0.f, z_off).z;
             } else if (edge_off > -1.e8f) {
                 const float ez = spline::evaluate_spline(sp, a, 0.f, edge_off).z;
-                if (ez > terrain) z = ez + (terrain - ez) * (edge_d / kShoulder); // the shoulder down to the ground
+                // the shoulder down to the ground (a kerb or a low bank only: a bridge or an overhead wire has none, it
+                //  tipped over the cars that drove along under the wire's edge)
+                if (ez > terrain && ez - terrain < 1.f) z = ez + (terrain - ez) * (edge_d / kShoulder);
             }
             if (z < -1.e8f || z > z_hint) continue;
             const bool inside = along >= 0.f && along <= sp.length;
             if (inside) best_in = (std::max)(best_in, z);
             else best_out = (std::max)(best_out, z);
         }
-        if (best_in > -1.e8f) best = (std::max)(best, best_in);
-        else if (best_out > -1.e8f) best = (std::max)(best, best_out);
-        return (std::max)(best, surface_height(ex, ey, z_hint));
+        const float top = (std::max)(best_in > -1.e8f ? best_in : best_out, surface_height(ex, ey, z_hint));
+        // (ground over the height asked about, a road under it: the road)
+        return terrain > z_hint && top > -1.e8f ? top : (std::max)(terrain, top);
     };
 
     auto bus_height = [&](float ex, float ey, float z_hint) {
@@ -1174,48 +1238,99 @@
     // Every .o3d of a model and its textures read and decoded on all cores before the meshes go up one by
     // one: the HH AGG300 (some 470 meshes over three sections) froze the editor ~7 s at spawn reading them in
     // turn on the main thread.
-    auto prefetch_model_assets = [&](const omsi::model_cfg::ModelCfgDocument& model) {
+    // What that found, by mesh of the model.cfg: its real path (lower case) and its texture files.
+    struct VehModelAssets {
+        struct Mesh {
+            std::string canon;
+            std::vector<std::filesystem::path> texs;
+        };
+        std::unordered_map<std::string, Mesh> meshes;      // by the model.cfg's name for it
+        std::unordered_map<std::string, std::string> canon; // path as written (lower case, \) -> real path
+        std::vector<std::filesystem::path> texs;           // all of them, once each
+    };
+    // (`out`: called on a worker for an AI car - the meshes one after the other on that thread, the textures left to
+    //  the caller. Nothing of the editor's in here: it may still run when the map is closed)
+    const auto read_model_assets = [](const omsi::model_cfg::ModelCfgDocument& model, const std::filesystem::path& root,
+                                      VehModelAssets* out) {
+        const auto lower_path = [](const std::filesystem::path& p) {
+            const auto u8 = p.u8string();
+            std::string s(u8.begin(), u8.end());
+            for (char& c : s) c = c == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return s;
+        };
+        std::vector<std::filesystem::path>* mine = nullptr;
         const auto* plod = omsi::model_cfg::primary_lod(model);
         if (!plod) return;
         const auto dir = model.cfg_path.parent_path();
         std::vector<std::filesystem::path> o3ds;
+        std::vector<std::string> o3d_names; // (one for one)
         std::unordered_set<std::wstring> seen;
         std::vector<std::filesystem::path> texs;
         std::unordered_set<std::wstring> seen_tex;
         auto add_tex = [&](const std::filesystem::path& base, const std::string& name) {
             if (name.empty()) return;
-            if (const auto t = gfx::dx12::resolve_texture_path(base, name, cfg.omsi_root))
+            if (const auto t = gfx::dx12::resolve_texture_path(base, name, root)) {
                 if (seen_tex.insert(t->native()).second) texs.push_back(*t);
+                if (mine) {
+                    mine->push_back(*t);
+                    if (auto night = gfx::dx12::night_picture_of(*t); !night.empty()) mine->push_back(std::move(night));
+                }
+            }
         };
         for (const auto& mesh : plod->meshes) {
             if (mesh.mesh_file.empty()) continue;
             const auto o3d_path = dir / mesh.mesh_file;
-            if (seen.insert(o3d_path.native()).second) o3ds.push_back(o3d_path);
+            if (seen.insert(o3d_path.native()).second) {
+                o3ds.push_back(o3d_path);
+                o3d_names.push_back(mesh.mesh_file);
+            }
+            if (out) mine = &out->meshes[mesh.mesh_file].texs;
             for (const auto& m : mesh.materials) {
                 add_tex(o3d_path, m.diffuse_texture);
                 if (m.nightmap_texture) add_tex(o3d_path, *m.nightmap_texture);
                 if (m.lightmap_texture) add_tex(o3d_path, *m.lightmap_texture);
                 if (m.envmap_texture) add_tex(o3d_path, *m.envmap_texture);
+                // (left out here, the window panes' 4 MB .tga were decoded on the main thread as the first pane went up)
+                if (m.transmap_texture) add_tex(o3d_path, *m.transmap_texture);
             }
         }
         std::vector<std::vector<std::string>> mats(o3ds.size());
-        std::for_each(std::execution::par, o3ds.begin(), o3ds.end(), [&](const std::filesystem::path& p) {
+        std::vector<std::string> canons(o3ds.size());
+        const auto read_one = [&](const std::filesystem::path& p) {
+            const auto i = static_cast<std::size_t>(&p - o3ds.data());
             try {
                 if (const auto m = o3d::load_mapped_shared(p); m && m->valid()) {
-                    auto& out = mats[static_cast<std::size_t>(&p - o3ds.data())];
-                    for (const auto& mt : m->mesh().parse_materials()) out.push_back(mt.texture);
+                    for (const auto& mt : m->mesh().parse_materials()) mats[i].push_back(mt.texture);
+                    o3d::prepared_vertex_cache().ensure(*m); // (decrypted and turned round: the upload only copies them)
                 }
+                if (out) canons[i] = lower_path(std::filesystem::weakly_canonical(p));
             } catch (...) {
             }
-        });
-        for (std::size_t i = 0; i < o3ds.size(); ++i)
+        };
+        if (out) std::for_each(o3ds.begin(), o3ds.end(), read_one);
+        else std::for_each(std::execution::par, o3ds.begin(), o3ds.end(), read_one);
+        for (std::size_t i = 0; i < o3ds.size(); ++i) {
+            if (out) {
+                auto& me = out->meshes[o3d_names[i]];
+                me.canon = canons[i];
+                if (!canons[i].empty()) out->canon.emplace(lower_path(o3ds[i].lexically_normal()), canons[i]);
+                mine = &me.texs;
+            }
             for (const auto& t : mats[i]) add_tex(o3ds[i], t);
+        }
+        if (out) {
+            out->texs = std::move(texs);
+            return;
+        }
         const auto t0 = std::chrono::steady_clock::now();
         gfx::dx12::prefetch_textures_cpu(texs);
         log::info("omsi bus: prefetched " + std::to_string(o3ds.size()) + " meshes, " + std::to_string(texs.size()) +
                   " textures in " +
                   std::to_string(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()) +
                   " ms");
+    };
+    auto prefetch_model_assets = [&](const omsi::model_cfg::ModelCfgDocument& model) {
+        read_model_assets(model, cfg.omsi_root, nullptr);
     };
     // meshes put on the GPU a few per frame while a bus is pending: (model.cfg path # mesh index) -> chunk, taken
     // by try_spawn_omsi_bus instead of uploading them all in one frame
@@ -2141,8 +2256,10 @@
             if (reverse) std::reverse(out.begin(), out.end());
             return true;
         }
-        for (const auto& ob : edit_objects) {
-            if (ob.id != e.id) continue;
+        // (by the index: going through every object for each departure not near held the picture up)
+        ensure_edit_obj_index();
+        if (const auto oit = edit_obj_by_id.find(e.id); oit != edit_obj_by_id.end() && oit->second) {
+            const map::MapObjectInst& ob = *oit->second;
             const auto sco = sco::load_sco(ob.sco_path);
             if (!sco || e.path_index < 0 || static_cast<std::size_t>(e.path_index) >= sco->paths.size()) return false;
             const auto& path = sco->paths[static_cast<std::size_t>(e.path_index)];
@@ -2465,7 +2582,7 @@
     };
     auto ai_fp_spline = [&](const map::SplineInst& s) {
         std::uint64_t h = 1469598103934665603ull;
-        const auto p = s.sli_path.native();
+        const auto& p = s.sli_path.native();
         ai_fp_mix(h, p.data(), p.size() * sizeof(wchar_t));
         ai_fp_mix(h, &s.next_id, sizeof(s.next_id));
         ai_fp_mix(h, &s.prev_id, sizeof(s.prev_id));
@@ -2480,7 +2597,7 @@
     };
     auto ai_fp_object = [&](const map::MapObjectInst& o) {
         std::uint64_t h = 1469598103934665603ull;
-        const auto p = o.sco_path.native();
+        const auto& p = o.sco_path.native();
         ai_fp_mix(h, p.data(), p.size() * sizeof(wchar_t));
         ai_fp_mix(h, &o.position, sizeof(o.position));
         ai_fp_mix(h, &o.rotation_deg, sizeof(o.rotation_deg));
@@ -2492,6 +2609,29 @@
     };
     std::unordered_map<std::int64_t, std::uint64_t> ai_path_cache_fp; // owner -> fingerprint its cached paths had
     bool ai_build_quiet = false; // (the AI traffic's lane feed calls it every few seconds: no log line)
+    // owners (as the cache's keys) left out: the AI traffic's lane feed has handed theirs over already
+    const std::unordered_set<std::int64_t>* ai_build_skip = nullptr;
+    // How much new it may work out in one go (0: all of it), and whether something was left for the next: 1 for an
+    // object looked up, more for the paths of a road or a crossing. A new part of a town took it 10-30 ms.
+    std::size_t ai_build_most = 0;
+    bool ai_build_more = false;
+    // Objects without a path for vehicles - most: houses, trees, signs -, by id with their .sco. Their fingerprints alone
+    // were most of a build, every one of them again each time.
+    std::unordered_map<std::int32_t, std::uint64_t> ai_no_paths;
+    std::uint64_t ai_no_paths_ver = 0; // (a .sco written meanwhile: looked up again)
+    const auto ai_path_hash = [](const std::filesystem::path& path) {
+        const auto& s = path.native();
+        const auto* b = reinterpret_cast<const unsigned char*>(s.data());
+        const std::size_t n = s.size() * sizeof(wchar_t);
+        std::uint64_t h = 1469598103934665603ull ^ n;
+        for (std::size_t i = 0; i < n; i += 8) {
+            std::uint64_t w = 0;
+            std::memcpy(&w, b + i, (std::min)(n - i, std::size_t{8}));
+            h = (h ^ w) * 0x9E3779B97F4A7C15ull;
+            h ^= h >> 32;
+        }
+        return h;
+    };
     auto ai_build = [&](float cx, float cy) {
         AiNet old = std::move(ai_net);
         ai_net = AiNet{};
@@ -2500,6 +2640,17 @@
         ai_net.n_obj = edit_objects.size();
         ai_net.n_spl = edit_splines.size();
         constexpr float kReach = 450.f;
+        std::size_t work = 0;
+        ai_build_more = false;
+        const auto full = [&] { // (true: this one is for the next build)
+            if (ai_build_most == 0 || work < ai_build_most) return false;
+            ai_build_more = true;
+            return true;
+        };
+        if (const std::uint64_t v = sco::sco_cache_version(); v != ai_no_paths_ver || ai_no_paths.size() > 400000) {
+            ai_no_paths_ver = v;
+            ai_no_paths.clear();
+        }
         if (ai_path_cache.size() > 20000) {
             ai_path_cache.clear();
             ai_path_cache_fp.clear();
@@ -2516,11 +2667,14 @@
         for (const auto& sp : edit_splines) {
             if (std::hypot(sp.position.x - cx, sp.position.y - cy) > kReach + sp.length) continue;
             const std::int64_t ck = static_cast<std::int64_t>(sp.id) << 1;
+            if (ai_build_skip && ai_build_skip->count(ck)) continue;
             if (!cache_ok(ck, ai_fp_spline(sp))) {
             } else if (const auto cit = ai_path_cache.find(ck); cit != ai_path_cache.end()) {
                 ai_net.paths.insert(ai_net.paths.end(), cit->second.begin(), cit->second.end());
                 continue;
             }
+            if (full()) continue;
+            work += 25;
             const std::size_t first_new = ai_net.paths.size();
             const auto def = spline::load_sli_shared(sp.sli_path);
             if (!def || def->only_editor) {
@@ -2552,17 +2706,28 @@
         for (const auto& ob : edit_objects) {
             if (std::hypot(ob.position.x - cx, ob.position.y - cy) > kReach) continue;
             const std::int64_t ck = (static_cast<std::int64_t>(ob.id) << 1) | 1;
+            const std::uint64_t path_h = ai_path_hash(ob.sco_path);
+            if (const auto nit = ai_no_paths.find(ob.id); nit != ai_no_paths.end() && nit->second == path_h) continue;
+            if (ai_build_skip && ai_build_skip->count(ck)) continue;
             if (!cache_ok(ck, ai_fp_object(ob))) {
             } else if (const auto cit = ai_path_cache.find(ck); cit != ai_path_cache.end()) {
                 ai_net.paths.insert(ai_net.paths.end(), cit->second.begin(), cit->second.end());
                 continue;
             }
+            if (full()) continue;
+            ++work;
             const std::size_t first_new = ai_net.paths.size();
             const auto sco = sco::load_sco(ob.sco_path);
             if (!sco || sco->paths.empty()) {
-                ai_path_cache[ck] = {};
+                if (sco && !ai_old_way) {
+                    ai_no_paths[ob.id] = path_h;
+                    ai_path_cache_fp.erase(ck);
+                } else {
+                    ai_path_cache[ck] = {};
+                }
                 continue;
             }
+            work += 50;
             const bool abs_z = sco::skip_terrain_add(*sco);
             const float th = terrain_add(abs_z, ob.position.x, ob.position.y, ob.position.z, sco_ground_layer(ob, *sco));
             const XMMATRIX world_m = sco_world_matrix(ob, nullptr, th, 0.f, 0.f);

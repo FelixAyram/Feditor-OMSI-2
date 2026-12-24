@@ -128,15 +128,21 @@ void draw_chunk_shadow(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd
     const bool shadow_lod = chunk.lod_level > 0 && chunk.lod_ib[chunk.lod_level - 1].buffer;
     cmd->IASetIndexBuffer(shadow_lod ? &chunk.lod_ib[chunk.lod_level - 1].view : &chunk.index_buffer_view);
 
-    auto draw_batches = [&](const std::vector<MaterialDrawBatch>& batches, bool cutout) {
-        cmd->SetPipelineState(cutout ? d.csm_pso_cutout.Get() : d.csm_pso_opaque.Get());
-        for (const auto& b : batches) {
-            if (b.index_count == 0) continue;
-            float consts[4]{cutout ? 1.f : 0.f, cutout && chunk.wind_sway ? 1.f : 0.f, 0.f, 0.f};
+    // (state set once per run of batches; the batches by pointer: a copy of one copies its strings)
+    auto draw_batches = [&](const MaterialDrawBatch* batches, std::size_t count, bool cutout, bool set_state) {
+        if (count == 0) return;
+        if (set_state) {
+            cmd->SetPipelineState(cutout ? d.csm_pso_cutout.Get() : d.csm_pso_opaque.Get());
+            const float consts[4]{cutout ? 1.f : 0.f, cutout && chunk.wind_sway ? 1.f : 0.f, 0.f, 0.f};
             cmd->SetGraphicsRoot32BitConstants(2, 4, consts, 0);
+            if (!cutout) cmd->SetGraphicsRootDescriptorTable(1, d.srv_heap_gpu);
+        }
+        for (std::size_t bi = 0; bi < count; ++bi) {
+            const MaterialDrawBatch& b = batches[bi];
+            if (b.index_count == 0) continue;
             if (cutout && b.has_texture)
                 cmd->SetGraphicsRootDescriptorTable(1, b.srv_gpu);
-            else
+            else if (cutout)
                 cmd->SetGraphicsRootDescriptorTable(1, d.srv_heap_gpu);
             if (shadow_lod && b.index_start == 0)
                 cmd->DrawIndexedInstanced(chunk.lod_ib[chunk.lod_level - 1].index_count, 1, 0, 0, 0);
@@ -144,13 +150,16 @@ void draw_chunk_shadow(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd
                 cmd->DrawIndexedInstanced(b.index_count, 1, b.index_start, 0, 0);
         }
     };
-    draw_batches(chunk.opaque_batches, false);
+    draw_batches(chunk.opaque_batches.data(), chunk.opaque_batches.size(), false, true);
+    bool cutout_state = false;
     for (const auto& b : chunk.alpha_batches) {
         using AM = omsi::model_cfg::MatlAlphaMode;
         // Trees/fences often land as alpha_blend billboards — still need cutout shadow casters
         // or they project solid floating quads.
-        if (b.alpha_mode == AM::alpha_test || (b.alpha_mode == AM::alpha_blend && b.has_texture))
-            draw_batches({b}, true);
+        if (b.alpha_mode == AM::alpha_test || (b.alpha_mode == AM::alpha_blend && b.has_texture)) {
+            draw_batches(&b, 1, true, !cutout_state);
+            cutout_state = true;
+        }
     }
 }
 

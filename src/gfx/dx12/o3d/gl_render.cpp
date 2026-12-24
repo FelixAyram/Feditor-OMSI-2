@@ -70,6 +70,8 @@ in vec2 vUv;
 in vec3 vW;
 out vec4 oColor;
 uniform sampler2D uTex;
+uniform sampler2D uTrans;  // [matl_transmap]: its alpha is the transparency (the texture's own is the reflection mask)
+uniform int uTransOn;
 uniform int uAlphaMode;    // 0 opaque, 1 cutout, 2 blend
 uniform float uAlphaRef;
 uniform vec4 uHighlight;   // rgb tint, a = amount
@@ -91,6 +93,8 @@ vec3 TonemapAgX(vec3 c) {
 void main() {
     if (uMode == 6) { oColor = uFlat; return; }
     vec4 albedo = texture(uTex, vUv);
+    if (uTransOn == 1) albedo.a = texture(uTrans, vUv).a;
+    if (uAlphaMode == 3 && albedo.a < 0.98) discard; // the solid part of a see-through material: writes depth
     if (uMode == 4) {
         vec3 col = albedo.rgb * 0.85;
         float amt = clamp(uHighlight.a, 0.0, 1.0);
@@ -202,7 +206,7 @@ struct HelloO3dRenderer::GlState {
     GLuint prog = 0, sky_prog = 0, empty_vao = 0, white = 0;
     struct {
         GLint world, view_proj, uv_off, dz, clip_fix, cam_pos, tex, alpha_mode, alpha_ref, highlight, opacity, mode,
-            flat, sun_dir, sun_color, ambient, night, fog, cam_pos_fs, veg;
+            flat, sun_dir, sun_color, ambient, night, fog, cam_pos_fs, veg, trans, trans_on;
     } u{};
     GLint sky_zenith = -1, sky_horizon = -1, sky_horizon_y = -1;
     // offscreen scene target
@@ -320,7 +324,8 @@ bool HelloO3dRenderer::gl_initialize(HWND__* hwnd) {
     auto U = [&](const char* n) { return GetUniformLocation(g->prog, n); };
     g->u = {U("uWorld"), U("uViewProj"), U("uUvOff"),   U("uDz"),       U("uClipFix"), U("uCamPos"), U("uTex"),
             U("uAlphaMode"), U("uAlphaRef"), U("uHighlight"), U("uOpacity"), U("uMode"), U("uFlat"),
-            U("uSunDir"), U("uSunColor"), U("uAmbient"), U("uNight"), U("uFog"), U("uCamPos"), U("uVeg")};
+            U("uSunDir"), U("uSunColor"), U("uAmbient"), U("uNight"), U("uFog"), U("uCamPos"), U("uVeg"),
+            U("uTrans"), U("uTransOn")};
     g->sky_zenith = GetUniformLocation(g->sky_prog, "uZenith");
     g->sky_horizon = GetUniformLocation(g->sky_prog, "uHorizon");
     g->sky_horizon_y = GetUniformLocation(g->sky_prog, "uHorizonY");
@@ -636,6 +641,8 @@ void HelloO3dRenderer::gl_render() {
     Uniform1i(g.u.clip_fix, g.clip_control ? 0 : 1);
     Uniform3f(g.u.cam_pos, d.camera_world_pos[0], d.camera_world_pos[1], d.camera_world_pos[2]);
     Uniform1i(g.u.tex, 0);
+    Uniform1i(g.u.trans, 1);
+    Uniform1i(g.u.trans_on, 0);
     Uniform3f(g.u.sun_dir, d.sun_dir[0], d.sun_dir[1], d.sun_dir[2]);
     Uniform3f(g.u.sun_color, d.sun_color[0], d.sun_color[1], d.sun_color[2]);
     Uniform1f(g.u.ambient, d.ambient_scale);
@@ -652,7 +659,7 @@ void HelloO3dRenderer::gl_render() {
 
     std::uint64_t draws = 0, tris = 0;
     const gl::mirror::Mesh* bound_mesh = nullptr;
-    GLuint bound_tex = ~0u;
+    GLuint bound_tex = ~0u, bound_trans = 0;
     int cur_alpha_mode = -1, cur_mode = -1, cur_veg = -1;
     float cur_dz = 1e9f, cur_opacity = -1.f, cur_ref = -1.f, cur_hl[4]{-1, -1, -1, -1}, cur_uv[2]{1e9f, 1e9f};
     bool cull_on = false;
@@ -678,7 +685,8 @@ void HelloO3dRenderer::gl_render() {
         }
         return c.content_mesh == 1;
     };
-    // pass: 0 opaque, 1 alpha (depth write), 2 blend no z-write, 3 ghost, 4 wire, 5 invert, 6 rails, 7 shadow decal
+    // pass: 0 opaque, 1 alpha (depth write), 2 blend no z-write, 3 ghost, 4 wire, 5 invert, 6 rails, 7 shadow decal,
+    // 8 the solid part of 2
     auto draw_batches = [&](const GpuMeshChunk& c, const gl::mirror::MeshRef& mesh_ref,
                             const std::vector<MaterialDrawBatch>& batches, int pass, float dz) {
         if (batches.empty() || !mesh_ref) return;
@@ -724,8 +732,23 @@ void HelloO3dRenderer::gl_render() {
                 BindTexture(GL_TEXTURE_2D, tex);
                 bound_tex = tex;
             }
+            GLuint trans = 0;
+            if (b.has_transmap && b.srv_gpu.ptr) {
+                const auto t = gl::mirror::tex_for_gpu(b.srv_gpu.ptr + 3ull * d.srv_stride);
+                trans = t && t->ready ? t->id : g.white; // (not there: opaque, as on D3D12)
+            }
+            if (trans != bound_trans) {
+                if (trans) {
+                    ActiveTexture(GL_TEXTURE0 + 1);
+                    BindTexture(GL_TEXTURE_2D, trans);
+                    ActiveTexture(GL_TEXTURE0);
+                }
+                Uniform1i(g.u.trans_on, trans ? 1 : 0);
+                bound_trans = trans;
+            }
             int am = static_cast<int>(b.alpha_mode);
             if (pass == 0) am = 0;
+            if (pass == 8) am = 3;
             if (am != cur_alpha_mode) {
                 Uniform1i(g.u.alpha_mode, am);
                 cur_alpha_mode = am;
@@ -821,6 +844,10 @@ void HelloO3dRenderer::gl_render() {
         }
         PolygonMode(GL_FRONT_AND_BACK, GL_FILL);
         Enable(GL_BLEND);
+    }
+    for (std::size_t i : nozwrite) {
+        const auto& c = d.mesh_chunks[i];
+        if (content_mesh(c)) draw_batches(c, c.gl_mesh, c.alpha_nozwrite_batches, 8, dz_of(c, 2));
     }
     DepthMask(GL_FALSE);
     for (std::size_t i : nozwrite) {

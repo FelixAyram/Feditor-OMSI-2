@@ -1759,6 +1759,14 @@ void run_merge(const Plan& plan, Progress& pr) {
                 for (auto& b : D.busstops) M.busstops.push_back(std::move(b));
                 for (auto& l : D.stn_links) M.stn_links.push_back(std::move(l));
             }
+            if (!M.tracks.empty()) { // each entry's number in its (new) tile
+                std::vector<fs::path> tile_files;
+                for (const auto* d : order) tile_files.push_back(out / (L"tile_" + std::to_wstring(d->gx) + L"_" + std::to_wstring(d->gy) + L".map"));
+                const auto first = tt::first_path_numbers(plan.omsi_root, tile_files);
+                for (auto& t : M.tracks)
+                    for (auto& e : t.entries)
+                        if (const auto it = first.find(e.id); it != first.end()) e.internal_path_no = it->second + e.path_index;
+            }
             if (!tt::save_ttdata(M)) rep("Aviso: no se pudo escribir todo TTData");
             rep(std::to_string(moved_lines) + " líneas, " + std::to_string(M.tracks.size()) + " recorridos, " +
                 std::to_string(M.trips.size()) + " viajes y " + std::to_string(M.busstops.size()) + " paradas" +

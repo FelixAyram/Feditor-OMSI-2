@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <ctime>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <unordered_set>
 
@@ -99,6 +100,7 @@ void MapSceneryScriptHost::reset() {
     varparent_by_id_.clear();
     controllers_.clear();
     scripts_.clear();
+    synced_n_ = 0;
     // Keep the immutable varlist template: reopening the same OMSI-wide files on
     // the next map would add startup/stream hitches without changing their content.
 }
@@ -202,6 +204,21 @@ void MapSceneryScriptHost::apply_map_strings(const map::MapObjectInst& obj,
 
 void MapSceneryScriptHost::sync(const std::vector<map::MapObjectInst>& objects,
                                 const std::filesystem::path& omsi_root) {
+    sync_part(objects, omsi_root, 0, objects.size(), true);
+}
+
+void MapSceneryScriptHost::sync_new(const std::vector<map::MapObjectInst>& objects,
+                                    const std::filesystem::path& omsi_root) {
+    // (the list changed under it: from the start again, a slice a call; what has its script is passed over)
+    if (objects.size() < synced_n_ || (synced_n_ > 0 && objects[synced_n_ - 1].id != synced_last_id_)) synced_n_ = 0;
+    if (synced_n_ >= objects.size()) return;
+    sync_part(objects, omsi_root, synced_n_, (std::min)(objects.size() - synced_n_, static_cast<std::size_t>(2000)), false);
+}
+
+void MapSceneryScriptHost::sync_part(const std::vector<map::MapObjectInst>& all, const std::filesystem::path& omsi_root,
+                                     std::size_t first, std::size_t count, bool whole) {
+    const std::span<const map::MapObjectInst> objects(all.data() + first, count);
+    std::unordered_set<std::int32_t> new_ctl; // crossings whose lights came with this part
     script::load_known_lists(omsi_root); // (M.V.) callback names from program/callbacklist_*.txt
     if (!scenery_vars_template_ready_ || scenery_vars_root_ != omsi_root) {
         scenery_vars_template_ = script::VarRegistry{};
@@ -212,7 +229,8 @@ void MapSceneryScriptHost::sync(const std::vector<map::MapObjectInst>& objects,
     // Most maps contain many instances of the same SCO. Cache the merged variable
     // layout once per SCO path for this sync; each instance still receives its own
     // mutable VarRegistry/float/string storage and VM state.
-    std::unordered_map<std::string, script::VarRegistry> vars_by_sco;
+    auto& vars_by_sco = vars_by_sco_;
+    if (whole) vars_by_sco.clear();
     vars_by_sco.reserve((std::min)(objects.size(), static_cast<std::size_t>(2048)));
     // Keyed by the native path string: lexically_normal + UTF-8 per object (3 lookups for each of
     // ~50k objects) made a sync on every streamed tile cost 30-160 ms on the main thread.
@@ -224,26 +242,35 @@ void MapSceneryScriptHost::sync(const std::vector<map::MapObjectInst>& objects,
         sco_by_path.emplace(path.native(), loaded);
         return loaded;
     };
+    const auto print_of = [](const std::filesystem::path& p) {
+        std::uint64_t h = 1469598103934665603ull;
+        for (const auto c : p.native()) h = (h ^ static_cast<std::uint32_t>(c)) * 1099511628211ull;
+        return static_cast<std::uint32_t>(h ^ (h >> 32));
+    };
+    if (plain_.size() > all.size() * 2 + 1000) plain_.clear(); // (those of tiles long gone)
+    std::vector<std::uint8_t> plain(objects.size(), 0);
+    for (std::size_t k = 0; k < objects.size(); ++k)
+        if (const auto it = plain_.find(objects[k].id); it != plain_.end() && it->second == print_of(objects[k].sco_path)) plain[k] = 1;
     std::unordered_set<std::int32_t> live;
     live.reserve(objects.size() * 2);
-    varparent_by_id_.clear();
+    if (whole) varparent_by_id_.clear();
     for (const auto& o : objects) {
         live.insert(o.id);
         if (o.varparent_id != 0) varparent_by_id_[o.id] = o.varparent_id;
     }
 
-    for (auto it = controllers_.begin(); it != controllers_.end();) {
+    for (auto it = controllers_.begin(); whole && it != controllers_.end();) {
         if (live.count(it->first)) ++it;
         else it = controllers_.erase(it);
     }
-    for (auto it = scripts_.begin(); it != scripts_.end();) {
+    for (auto it = scripts_.begin(); whole && it != scripts_.end();) {
         if (live.count(it->first)) ++it;
         else it = scripts_.erase(it);
     }
 
     int vp_logged = 0;
     static std::size_t s_last_vp_count = static_cast<std::size_t>(-1);
-    const bool vp_changed = varparent_by_id_.size() != s_last_vp_count;
+    const bool vp_changed = whole && varparent_by_id_.size() != s_last_vp_count;
     s_last_vp_count = varparent_by_id_.size();
     for (const auto& o : objects) {
         if (!vp_changed) break;
@@ -258,14 +285,20 @@ void MapSceneryScriptHost::sync(const std::vector<map::MapObjectInst>& objects,
         omsi::log::info("varparent count=" + std::to_string(varparent_by_id_.size()) + " (logged " +
                         std::to_string(vp_logged) + ")");
 
-    for (const auto& o : objects) {
-        if (controllers_.count(o.id)) continue;
+    for (std::size_t k = 0; k < objects.size(); ++k) {
+        const auto& o = objects[k];
+        if (plain[k] || controllers_.count(o.id)) continue;
         const auto sco = load_sync_sco(o.sco_path);
+        if (sco && !sco->traffic_lights_group && sco->script_files.empty()) {
+            plain[k] = 1;
+            plain_[o.id] = print_of(o.sco_path);
+        }
         if (!sco || !sco->traffic_lights_group) continue;
         TrafficController ctl{};
         ctl.object_id = o.id;
         ctl.group = *sco->traffic_lights_group;
         controllers_[o.id] = std::move(ctl);
+        new_ctl.insert(o.id);
         omsi::log::info("traffic_lights_group id=" + std::to_string(o.id) + " lights=" +
                         std::to_string(sco->traffic_lights_group->lights.size()) +
                         " cycle=" + std::to_string(sco->traffic_lights_group->cycle) + " sco=" +
@@ -277,7 +310,9 @@ void MapSceneryScriptHost::sync(const std::vector<map::MapObjectInst>& objects,
         if (o.varparent_id != 0) varparent_targets.insert(o.varparent_id);
 
     std::vector<std::int32_t> added;
-    for (const auto& o : objects) {
+    for (std::size_t k = 0; k < objects.size(); ++k) {
+        const auto& o = objects[k];
+        if (plain[k] && o.varparent_id == 0 && !varparent_targets.count(o.id)) continue; // (it needs none: see `need`)
         if (scripts_.count(o.id)) {
             // Most surviving objects have no map string overrides. Avoid repeating
             // SCO-cache lookups for them on every streaming diff; non-empty overrides
@@ -360,18 +395,19 @@ void MapSceneryScriptHost::sync(const std::vector<map::MapObjectInst>& objects,
         const auto owner_id = resolve_var_owner(o.id, varparent_by_id_);
         const bool owner_changed = child_it->second.var_owner_id != owner_id;
         child_it->second.var_owner_id = owner_id;
-        if (o.varparent_id == 0) continue;
+        if (o.varparent_id == 0 || !whole) continue;
         auto owner_it = scripts_.find(owner_id);
         if (owner_it == scripts_.end() || owner_id == o.id) continue;
         const auto sco = load_sync_sco(o.sco_path);
         if (!sco) continue;
+        if (owner_changed) rebind_init.push_back(o.id);
+        if (!owner_it->second.merged_from.insert(o.sco_path.native()).second) continue; // (a crossing's other lamps: the same)
         owner_it->second.vars.merge_bus_lists(o.sco_path.parent_path(), sco->varnamelist_files,
                                               sco->stringvarnamelist_files);
         owner_it->second.vars.ensure_float("TrafficLightPhase");
         owner_it->second.vars.ensure_float("TrafficLightApproach");
         owner_it->second.floats.resize(owner_it->second.vars.float_var_count(), 0.f);
         owner_it->second.strings.resize(owner_it->second.vars.string_var_count());
-        if (owner_changed) rebind_init.push_back(o.id);
     }
 
     for (auto& [_, inst] : scripts_) {
@@ -396,6 +432,26 @@ void MapSceneryScriptHost::sync(const std::vector<map::MapObjectInst>& objects,
         it->second.vm.run_init();
     }
 
+    if (!whole && !new_ctl.empty()) {
+        // the heads that were there before their crossing: which of its lights each one shows
+        for (std::size_t k = 0; k < first + count; ++k) {
+            const auto& o = all[k];
+            if (o.varparent_id == 0) continue;
+            const std::int32_t owner = resolve_var_owner(o.id, varparent_by_id_);
+            if (!new_ctl.count(owner)) continue;
+            const auto it = scripts_.find(o.id);
+            const auto ctl_it = controllers_.find(owner);
+            if (it == scripts_.end() || ctl_it == controllers_.end()) continue;
+            it->second.var_owner_id = owner;
+            it->second.traffic_light_index = resolve_light_index(o.strings, ctl_it->second.group.lights);
+            it->second.far_phase = -1000;
+        }
+    }
+    if (whole) // (a head left dark for a crossing still to come, which has no lights or never came)
+        for (auto& [id, inst] : scripts_)
+            if (varparent_by_id_.count(id) && !controllers_.count(inst.var_owner_id) && inst_var(inst, "TrafficLightPhase") < 0.f)
+                set_inst_var(inst, "TrafficLightPhase", 6.f);
+
     int tl_logged = 0;
     for (const std::int32_t id : added) {
         auto it = scripts_.find(id);
@@ -403,7 +459,7 @@ void MapSceneryScriptHost::sync(const std::vector<map::MapObjectInst>& objects,
         auto& inst = it->second;
         const auto ctl_it = controllers_.find(inst.var_owner_id);
         const TrafficController* ctl = ctl_it != controllers_.end() ? &ctl_it->second : nullptr;
-        int phase = 6;
+        int phase = whole || !varparent_by_id_.count(id) ? 6 : -1; // (its crossing still to come: dark, not green)
         std::string light_name = "(none)";
         bool demand = false;
         if (ctl && !ctl->group.lights.empty()) {
@@ -432,6 +488,8 @@ void MapSceneryScriptHost::sync(const std::vector<map::MapObjectInst>& objects,
             ++tl_logged;
         }
     }
+    synced_n_ = first + count;
+    synced_last_id_ = synced_n_ > 0 ? all[synced_n_ - 1].id : 0;
 }
 
 void MapSceneryScriptHost::handle_callback(std::int32_t object_id, std::string_view name, script::OscVM& vm) {
@@ -718,11 +776,44 @@ void MapSceneryScriptHost::tick_near(float dt_sec, float cam_x, float cam_y, flo
         s_cy = cam_y;
         s_max = max_dist_m;
         s_age = 0;
+        // (no room reserved for every object: clearing a table of 130 000 buckets each time took longer than
+        //  filling in the few hundred that are near)
         near_ids.clear();
-        if (near_ids.bucket_count() < objects.size() * 2 + 1)
-            near_ids.reserve(objects.size() * 2 + 1);
         const float max2 = max_dist_m > 1.f ? max_dist_m * max_dist_m : 900.f * 900.f;
-        for (const auto& o : objects) {
+        // Objects within 64 m more than that are kept, and only those looked at until the camera got 48 m away, the
+        // list is another one or 2 s passed; objects that came at the end since are added.
+        static thread_local std::vector<std::size_t> cand;
+        static thread_local const void* c_host = nullptr;
+        static thread_local const void* c_data = nullptr;
+        static thread_local std::size_t c_n = 0;
+        static thread_local std::int32_t c_last = 0;
+        static thread_local float c_x = 0.f, c_y = 0.f, c_max = -1.f;
+        static thread_local auto c_t = std::chrono::steady_clock::time_point{};
+        const auto c_now = std::chrono::steady_clock::now();
+        const float c_r = std::sqrt(max2) + 64.f;
+        const bool c_keep = c_host == this && c_data == static_cast<const void*>(objects.data()) && c_max == max2 &&
+                            c_n > 0 && c_n <= objects.size() && objects[c_n - 1].id == c_last &&
+                            (cam_x - c_x) * (cam_x - c_x) + (cam_y - c_y) * (cam_y - c_y) < 48.f * 48.f &&
+                            c_now - c_t < std::chrono::seconds(2);
+        if (!c_keep) {
+            cand.clear();
+            c_host = this;
+            c_data = objects.data();
+            c_n = 0;
+            c_max = max2;
+            c_x = cam_x;
+            c_y = cam_y;
+            c_t = c_now;
+        }
+        for (std::size_t i = c_n; i < objects.size(); ++i) {
+            const float dx = objects[i].position.x - c_x;
+            const float dy = objects[i].position.y - c_y;
+            if (dx * dx + dy * dy <= c_r * c_r) cand.push_back(i);
+        }
+        c_n = objects.size();
+        c_last = objects.empty() ? 0 : objects.back().id;
+        for (const std::size_t ci : cand) {
+            const auto& o = objects[ci];
             const float dx = o.position.x - cam_x;
             const float dy = o.position.y - cam_y;
             if (dx * dx + dy * dy <= max2) {

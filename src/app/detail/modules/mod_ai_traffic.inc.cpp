@@ -22,6 +22,9 @@
         std::unordered_map<std::size_t, std::vector<VehMatlChange>> changes; // prototype chunk -> its lamp slots
         std::unordered_map<std::size_t, int> viewpoint; // prototype chunk -> its mesh's [viewpoint]
         std::unordered_map<std::size_t, std::vector<BusTextTex>> texttex; // prototype chunk -> its [useTextTexture] slots
+        std::shared_ptr<VehModelAssets> assets = std::make_shared<VehModelAssets>(); // (the worker's until read_done)
+        std::unordered_map<std::wstring, int> tex_asked; // textures looked after once before their mesh goes up
+        int budget_wait = 0;                        // pictures its next mesh waited for a share of the texture uploads
     };
     std::unordered_map<std::string, AiTrafficProto> ai_traffic_protos; // lower part file (.bus / .ovh)
     struct AiTrafficCar {
@@ -31,6 +34,11 @@
         std::vector<char> hide; // per mesh: [viewpoint] says not for an AI-driven vehicle (bit 4 unset)
         double lamps_t = -1.0;
         bool seen = false;
+        // put together over a few pictures (an articulated bus: over 200 meshes): the next mesh to come, -1 done
+        int dress_k = -1;
+        std::unordered_map<std::string, std::unordered_map<std::string, std::size_t>> dress_used; // part -> file -> taken
+        double dressed_t = 0.0;
+        bool wait_paint = false; // not shown before its paint is up (it changed its colours in view)
         // [CTC] paint still to show: (mesh index, "ctc:<default>" key, scheme file) until its texture is up
         std::vector<std::tuple<std::size_t, std::string, std::filesystem::path>> paint;
         // its displays (destination, line number, plate): [useTextTexture] slots drawn with its script's strings
@@ -45,6 +53,13 @@
     };
     std::unordered_map<std::uint64_t, AiTrafficCar> ai_traffic_cars;
     std::unordered_set<std::int64_t> ai_traffic_owners_sent; // (owner << 1 | object) whose lanes went over
+    struct AiLanesDue { // (ai_lanes_over)
+        std::vector<OoLaneDesc> descs;
+        std::vector<float> pts;
+        std::vector<float> groups; // (group, density) pairs of every lane's [rule] trafficdensity
+        std::size_t owners = 0;
+    } ai_lanes_due;
+    double ai_lanes_due_t = 0.0; // the last time nothing was held back
     // Live network: a fingerprint of every owner whose lanes went over (its geometry, .sli / .sco, rules). An owner
     // edited (moved, another .sli, rules) or deleted has its lanes retired and sent again once the edit has settled
     // (the same fingerprint two checks running): the traffic drives the road as it is now.
@@ -128,10 +143,15 @@
         std::size_t evict = 0;
     };
     AiGroundTable ai_traffic_ground_table;
+    // The highest lane over each 4 m cell, noted once when the lanes go over: a wheel stands on what is under its lane's
+    // height, not on a wire, a gantry or a bridge over it (main thread only).
+    std::unordered_map<std::int64_t, float> ai_lane_top;
+    constexpr float kAiLaneCell = 4.f;
     // what surface_cache_valid looks at, copied while no tick runs: the cars' threads never read the live lists
     struct AiGroundSnap {
         std::uint32_t gen = 0, full_gen = 0;
         std::vector<SurfDirty> dirty;
+        float ex = 1e9f, ey = 1e9f; // the view
     } ai_ground_snap;
     auto ai_ground_valid = [&ai_ground_snap](std::uint32_t gen, float x, float y) {
         if (gen >= ai_ground_snap.gen) return true;
@@ -152,7 +172,14 @@
         const float cx = (static_cast<int>(key >> 32) + 0.5f) * kAiGroundCell;
         const float cy = (static_cast<std::int32_t>(static_cast<std::uint32_t>(key)) + 0.5f) * kAiGroundCell;
         std::lock_guard<std::mutex> q(ai_traffic_ground_query_mu);
-        const float h = bus_ground(cx, cy, camera.target_z + 40.f);
+        float over = camera.target_z + 40.f, lane = -1.e9f;
+        const int lx = static_cast<int>(std::floor(cx / kAiLaneCell)), ly = static_cast<int>(std::floor(cy / kAiLaneCell));
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx)
+                if (const auto it = ai_lane_top.find(ai_ground_key(lx + dx, ly + dy)); it != ai_lane_top.end())
+                    lane = (std::max)(lane, it->second);
+        if (lane > -1.e8f) over = lane + 1.f;
+        const float h = bus_ground(cx, cy, over);
         ai_traffic_ground_table.put(key, AiGroundTable::pack(h, ai_ground_snap.gen, used));
         ai_ground_misses.fetch_add(1, std::memory_order_relaxed);
         ai_ground_miss_us.fetch_add(static_cast<std::uint64_t>(
@@ -261,7 +288,7 @@
                     }
                     cv_answer.notify_all();
                     answered = clock::now();
-                    if (since(t0) > (std::max)(ms, 2.0)) return false;
+                    if (since(t0) > (std::max)(ms, ai_old_way ? 2.0 : 1.2)) return false;
                     continue;
                 }
                 if (since(answered) < 0.05) { // (its next question comes within microseconds)
@@ -295,7 +322,7 @@
     };
     // cells a car read for the first time: the main thread fills the ones around them ahead of the wheels
     std::mutex ai_ground_edge_mu;
-    std::vector<std::int64_t> ai_ground_edge;
+    std::vector<std::int64_t> ai_ground_edge, ai_ground_stale; // (stale: read once more though something came or went there)
     std::deque<std::int64_t> ai_ground_ahead; // main thread
     std::function<float(float, float)> ai_traffic_ground_fn = [&](float gx, float gy) {
         const int ix = static_cast<int>(std::floor(gx / kAiGroundCell)), iy = static_cast<int>(std::floor(gy / kAiGroundCell));
@@ -304,6 +331,13 @@
         auto* slot = ai_traffic_ground_table.find(key, v);
         const bool hit = slot && ai_ground_valid(AiGroundTable::gen(v), (ix + 0.5f) * kAiGroundCell, (iy + 0.5f) * kAiGroundCell);
         if (hit && (v & 1u) && AiGroundTable::gen(v) == ai_ground_snap.gen) return AiGroundTable::height(v);
+        // (a height known from before a [surface] object came or went over it: well away from the view a car keeps it for
+        //  the few pictures until the main thread has it again, instead of all cars standing still for the answer)
+        if (slot && !hit && !ai_old_way && std::hypot(gx - ai_ground_snap.ex, gy - ai_ground_snap.ey) > 80.f) {
+            std::lock_guard<std::mutex> lk(ai_ground_edge_mu);
+            ai_ground_stale.push_back(key);
+            return AiGroundTable::height(v);
+        }
         if (!hit || !(v & 1u)) {
             std::lock_guard<std::mutex> lk(ai_ground_edge_mu);
             ai_ground_edge.push_back(key);
@@ -320,6 +354,19 @@
         ai_ground_edge.clear();
         while (ai_ground_ahead.size() > 4000) ai_ground_ahead.pop_front(); // (long passed by)
         const auto t0 = std::chrono::steady_clock::now();
+        const auto spent = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); };
+        if (ai_ground_stale.size() > 2000) // (the oldest: their cars are gone or ask again)
+            ai_ground_stale.erase(ai_ground_stale.begin(), ai_ground_stale.end() - 1000);
+        while (!ai_ground_stale.empty() && spent() < budget_ms) {
+            const std::int64_t key = ai_ground_stale.back();
+            ai_ground_stale.pop_back();
+            std::uint64_t v = 0;
+            const float cx = (static_cast<int>(key >> 32) + 0.5f) * kAiGroundCell;
+            const float cy = (static_cast<std::int32_t>(static_cast<std::uint32_t>(key)) + 0.5f) * kAiGroundCell;
+            if (ai_traffic_ground_table.find(key, v) && ai_ground_valid(AiGroundTable::gen(v), cx, cy)) continue;
+            (void)ai_ground_query(key, true);
+        }
+        budget_ms += spent(); // (the cells ahead have a share of their own)
         while (!ai_ground_ahead.empty()) {
             const std::int64_t key = ai_ground_ahead.front();
             ai_ground_ahead.pop_front();
@@ -331,9 +378,13 @@
                     if (ai_traffic_ground_table.find(k, v) &&
                         ai_ground_valid(AiGroundTable::gen(v), (ix + dx + 0.5f) * kAiGroundCell, (iy + dy + 0.5f) * kAiGroundCell))
                         continue;
+                    if (!ai_old_way && spent() > budget_ms) { // (its other cells on the next picture)
+                        ai_ground_ahead.push_front(key);
+                        return;
+                    }
                     (void)ai_ground_query(k, false);
                 }
-            if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > budget_ms) break;
+            if (spent() > budget_ms) break;
         }
     };
     // (leaving the editor with a tick under way: it ends before anything it uses goes)
@@ -449,11 +500,14 @@
         if (now < p.wait_until) return 0; // (none; those there stay)
         return (std::clamp)(static_cast<int>(std::ceil((n + 1) / p.density)), 1, want);
     };
+    std::deque<std::string> ai_prewarm; // types of the map's lists still to be read ahead of their first car
     auto ai_traffic_stop = [&]() {
+        ai_prewarm.clear();
         ai_traffic_release_all();
         if (ai_traffic) oo_traffic_destroy(ai_traffic);
         ai_traffic = nullptr;
         ai_traffic_owners_sent.clear();
+        ai_lanes_due = {};
         ai_traffic_sent_fp.clear();
         ai_traffic_seen_fp.clear();
         ai_traffic_away.clear();
@@ -468,6 +522,11 @@
         ai_put_job = {};
         ai_spawn = {};
     };
+    // (the editor closed with types still being read: the workers leave the rest)
+    struct AiReading {
+        std::shared_ptr<std::atomic<bool>> on = std::make_shared<std::atomic<bool>>(true);
+        ~AiReading() { on->store(false); }
+    } ai_reading;
     // a part's model (front or coupled section of a car type) on the GPU once, hidden: the cars clone it
     auto ai_traffic_proto = [&](const std::string& part_file) -> AiTrafficProto& {
         const std::string key = ai_traffic_lower(part_file);
@@ -478,22 +537,94 @@
         pr.name = omsi::path_text(std::filesystem::u8path(part_file).filename());
         auto done = pr.read_done;
         auto holder = pr.model;
+        auto assets = pr.assets;
+        // (its textures on three workers, one at a time each: on all cores at once they took the picture's own)
+        struct Rest {
+            std::atomic<std::size_t> next{0};
+            std::atomic<int> left{3};
+        };
         omsi::JobSystem::global().submit(
-            [part_file, done, holder, &prefetch_model_assets]() {
+            [part_file, done, holder, assets, alive = ai_reading.on, root = cfg.omsi_root, read = read_model_assets]() {
+                bool have = false;
                 try {
-                    if (const auto doc = omsi::bus::load_bus(std::filesystem::u8path(part_file))) {
-                        auto model = omsi::model_cfg::load_model_cfg(omsi::bus::resolve_model_cfg_path(*doc));
-                        if (model && omsi::model_cfg::primary_lod(*model)) {
-                            prefetch_model_assets(*model);
-                            *holder = std::move(model);
+                    if (alive->load())
+                        if (const auto doc = omsi::bus::load_bus(std::filesystem::u8path(part_file))) {
+                            auto model = omsi::model_cfg::load_model_cfg(omsi::bus::resolve_model_cfg_path(*doc));
+                            if (model && omsi::model_cfg::primary_lod(*model)) {
+                                read(*model, root, assets.get());
+                                *holder = std::move(model);
+                                have = !assets->texs.empty();
+                            }
                         }
-                    }
                 } catch (...) {
                 }
-                done->store(true, std::memory_order_release);
+                if (!have) {
+                    done->store(true, std::memory_order_release);
+                    return;
+                }
+                const auto rest = std::make_shared<Rest>();
+                const auto lane = [rest, done, assets, alive]() {
+                    while (alive->load()) {
+                        const std::size_t i = rest->next.fetch_add(1);
+                        if (i >= assets->texs.size()) break;
+                        try {
+                            gfx::dx12::prefetch_textures_cpu({assets->texs[i]});
+                        } catch (...) {
+                        }
+                    }
+                    if (rest->left.fetch_sub(1) == 1) done->store(true, std::memory_order_release);
+                };
+                omsi::JobSystem::global().submit(lane, omsi::JobSystem::Priority::Low);
+                omsi::JobSystem::global().submit(lane, omsi::JobSystem::Priority::Low);
+                lane();
             },
             omsi::JobSystem::Priority::Low);
         return pr;
+    };
+    // The car types of the map's random traffic read ahead, the common ones first, one after the other: the first car of
+    // each stood on the road unseen until its model was read. (Not the rare ones of a list, nor the timetable's buses:
+    // they would fill the video memory for nothing.)
+    auto ai_prewarm_fill = [&]() {
+        ai_prewarm.clear();
+        if (ai_old_way || cfg.global.root.empty() || cfg.omsi_root.empty()) return;
+        const auto low = [](std::string s) {
+            for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return s;
+        };
+        std::string named; // the groups on the road; without the file only the first one is
+        if (std::ifstream u(cfg.global.root / "unsched_vehgroups.txt", std::ios::binary); u)
+            named = low(std::string(std::istreambuf_iterator<char>(u), std::istreambuf_iterator<char>()));
+        std::ifstream f(cfg.global.root / "ailists.cfg", std::ios::binary);
+        std::vector<std::pair<float, std::string>> found;
+        std::string line;
+        int at = -1; // lines into an [aigroup_2]; -1 outside
+        bool use = false, first = true;
+        while (std::getline(f, line)) {
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
+            const std::string l = low(line);
+            if (!l.empty() && l[0] == '[') {
+                at = l == "[aigroup_2]" ? 0 : -1;
+                continue;
+            }
+            if (at < 0) continue;
+            if (++at == 1) {
+                use = named.empty() ? first : !l.empty() && named.find(l) != std::string::npos;
+                first = false;
+                continue;
+            }
+            if (at == 2 && !l.empty() && l.find(".bus") == std::string::npos && l.find(".ovh") == std::string::npos) use = false; // (a depot)
+            if (!use || std::any_of(line.begin(), line.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; })) continue;
+            const auto tab = line.find('\t');
+            const std::string file = l.substr(0, tab);
+            if (file.size() < 5 || (file.substr(file.size() - 4) != ".bus" && file.substr(file.size() - 4) != ".ovh")) continue;
+            const float weight = tab == std::string::npos ? 10.f : static_cast<float>(std::atof(line.c_str() + tab + 1));
+            if (weight < 5.f) continue;
+            const auto u8 = (cfg.omsi_root / std::filesystem::u8path(line.substr(0, tab))).u8string();
+            found.emplace_back(weight, std::string(u8.begin(), u8.end()));
+        }
+        std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        for (std::size_t i = 0; i < found.size() && i < 16; ++i) ai_prewarm.push_back(std::move(found[i].second));
+        if (!ai_prewarm.empty()) log::info("ai traffic: " + std::to_string(ai_prewarm.size()) + " car types read ahead");
     };
     // the models read so far go up to the GPU, a few milliseconds a frame
     auto ai_traffic_pump_protos = [&](double budget_ms) {
@@ -502,11 +633,26 @@
         for (auto& [key, pr] : ai_traffic_protos) {
             if (pr.state == 1 && pr.read_done->load(std::memory_order_acquire)) pr.state = pr.model->has_value() ? 2 : -1;
             if (pr.state != 2) continue;
+            if (spent() > budget_ms) return;
             const auto& model = **pr.model;
             const auto* lod = omsi::model_cfg::primary_lod(model);
             while (lod && pr.next_mesh < lod->meshes.size()) {
                 if (spent() > budget_ms) return;
-                const auto& mesh = lod->meshes[pr.next_mesh++];
+                const auto& mesh = lod->meshes[pr.next_mesh];
+                const auto as = pr.assets->meshes.find(mesh.mesh_file);
+                if (!ai_old_way && as != pr.assets->meshes.end()) {
+                    // its textures at hand first: none is read or decoded here (what the workers could not keep, or
+                    // another type has used up meanwhile, they read again)
+                    bool wait = false;
+                    for (const auto& t : as->second.texs)
+                        if (!renderer.texture_file_resident(t))
+                            wait |= texture_not_at_hand(pr.tex_asked, t);
+                    // (over the picture's share of uploads they would come up later, a night map not at all)
+                    if (!wait && !renderer.texture_budget_left() && ++pr.budget_wait < 30) wait = true;
+                    if (wait) break;
+                }
+                pr.budget_wait = 0;
+                ++pr.next_mesh;
                 if (mesh.mesh_file.empty()) continue;
                 const auto o3d_path = model.cfg_path.parent_path() / mesh.mesh_file;
                 const auto mapped = o3d::load_mapped_shared(o3d_path);
@@ -515,8 +661,12 @@
                 renderer.set_chunk_visible(chunk, false);
                 // (one-sided, depth-written alpha 2 in file order, as Omsi.exe draws a vehicle: CULLMODE stays
                 //  CCW for meshes, ZWRITEENABLE = !noZwrite - see model_cfg_loader apply_omsi_material_state)
-                const auto canon = std::filesystem::weakly_canonical(o3d_path).u8string();
-                pr.by_file[ai_traffic_lower(std::string(canon.begin(), canon.end()))].push_back(chunk);
+                std::string real = as != pr.assets->meshes.end() ? as->second.canon : std::string{};
+                if (real.empty()) { // (asks the disk)
+                    const auto canon = std::filesystem::weakly_canonical(o3d_path).u8string();
+                    real = ai_traffic_lower(std::string(canon.begin(), canon.end()));
+                }
+                pr.by_file[real].push_back(chunk);
                 pr.all.push_back(chunk);
                 if (mesh.viewpoint != 0) pr.viewpoint.emplace(chunk, mesh.viewpoint);
                 // its [useTextTexture] slots with the model's [texttexture(_enh)] of that index (as the player's bus)
@@ -547,32 +697,85 @@
                 }
                 if (auto mc = vehicle_matl_changes(mesh, o3d_path); !mc.empty()) pr.changes.emplace(chunk, std::move(mc));
             }
+            if (lod && pr.next_mesh < lod->meshes.size()) continue; // (waits for a texture: the next type meanwhile)
+            // (one would show white; not waited for without end)
+            if (!ai_old_way && renderer.chunk_textures_late(pr.all) && ++pr.budget_wait < 600) continue;
             pr.state = 3;
             pr.ok = !pr.all.empty();
             log::info("ai traffic: model " + pr.name + " " + std::to_string(pr.all.size()) + " meshes on the GPU");
         }
     };
-    // the lanes of the paths around (x, y) not handed over yet (the bus autopilot's own network builder)
-    auto ai_traffic_feed = [&](float x, float y) {
+    // a spline by its id: where each one is in edit_splines, kept from one look to the next (all of them put into a map
+    // again three times a second took 1-3 ms)
+    std::unordered_map<std::int32_t, std::size_t> ai_spl_index;
+    std::size_t ai_spl_index_n = 0;
+    std::int32_t ai_spl_index_last = 0;
+    auto ai_spl_index_ready = [&]() {
+        const std::size_t n = edit_splines.size();
+        if (ai_spl_index_n > 0 && (n < ai_spl_index_n || edit_splines[ai_spl_index_n - 1].id != ai_spl_index_last)) {
+            ai_spl_index.clear();
+            ai_spl_index_n = 0;
+        }
+        if (ai_spl_index_n == 0) ai_spl_index.reserve(n);
+        for (; ai_spl_index_n < n; ++ai_spl_index_n) ai_spl_index.emplace(edit_splines[ai_spl_index_n].id, ai_spl_index_n);
+        ai_spl_index_last = n > 0 ? edit_splines[n - 1].id : 0;
+    };
+    auto ai_spl_find = [&](std::int32_t id) -> const map::SplineInst* {
+        for (int tries = 0; tries < 2; ++tries) {
+            const auto it = ai_spl_index.find(id);
+            if (it == ai_spl_index.end()) return nullptr;
+            if (it->second < edit_splines.size() && edit_splines[it->second].id == id) return &edit_splines[it->second];
+            ai_spl_index_n = 0; // (the list was changed in its middle: all of it again)
+            ai_spl_index.clear();
+            ai_spl_index_ready();
+        }
+        return nullptr;
+    };
+    // the lanes of the paths around (x, y) not handed over yet (the bus autopilot's own network builder). `most` roads
+    // and crossings at the most, and only a share of the new ones worked out: true when there are more
+    constexpr std::size_t kAiFeedAll = ~std::size_t{0};
+    // Lanes gathered, a few roads a slice, and handed over together: the traffic works its whole network out anew for each
+    // hand-over, be it of three lanes (25-45 ms each, up to 14 within a second of driving into new streets).
+    auto ai_lanes_over = [&](float x, float y) {
+        auto& due = ai_lanes_due;
+        if (!due.descs.empty() && ai_traffic) {
+            const int added = oo_traffic_add_lanes(ai_traffic, due.descs.data(), due.descs.size(), due.pts.data(),
+                                                   due.groups.empty() ? nullptr : due.groups.data());
+            log::info("ai traffic: +" + std::to_string(added) + " lanes from " + std::to_string(due.owners) +
+                      " roads / crossings around (" + std::to_string(static_cast<int>(x)) + "," +
+                      std::to_string(static_cast<int>(y)) + "), " + std::to_string(oo_traffic_lane_count(ai_traffic)) +
+                      " in all");
+        }
+        due = {};
+    };
+    auto ai_traffic_feed = [&](float x, float y, std::size_t most = ~std::size_t{0}) -> bool {
         AiNet keep = std::move(ai_net);
         ai_build_quiet = true;
+        ai_build_skip = &ai_traffic_owners_sent;
+        ai_build_most = most == kAiFeedAll ? 0 : 1500;
         ai_build(x, y);
+        ai_build_most = 0;
+        ai_build_skip = nullptr;
         ai_build_quiet = false;
         AiNet around = std::move(ai_net);
         ai_net = std::move(keep);
+        bool more = ai_build_more;
+        if (around.paths.empty()) { // (nothing new here)
+            if (!more) ai_lanes_over(x, y);
+            return more;
+        }
         ensure_edit_obj_index();
-        std::unordered_map<std::int32_t, const map::SplineInst*> spl_by_id;
-        for (const auto& sp : edit_splines) spl_by_id.emplace(sp.id, &sp);
-        std::vector<OoLaneDesc> descs;
-        std::vector<float> pts;
-        std::vector<float> groups; // (group, density) pairs of every lane's [rule] trafficdensity
+        ai_spl_index_ready();
+        auto& descs = ai_lanes_due.descs;
+        auto& pts = ai_lanes_due.pts;
+        auto& groups = ai_lanes_due.groups;
         auto rules_of = [&](const AiPath& ap) -> const std::vector<map::PathRuleEntry>* {
             if (ap.from_object) {
                 const auto it = edit_obj_by_id.find(ap.owner);
                 return it != edit_obj_by_id.end() && it->second ? &it->second->path_rules : nullptr;
             }
-            const auto it = spl_by_id.find(ap.owner);
-            return it != spl_by_id.end() ? &it->second->path_rules : nullptr;
+            const auto* sp = ai_spl_find(ap.owner);
+            return sp ? &sp->path_rules : nullptr;
         };
         auto kw_is = [](const std::string& k, const char* w) {
             if (k.size() != std::strlen(w)) return false;
@@ -584,8 +787,29 @@
         for (const auto& ap : around.paths) {
             const std::int64_t ok = (static_cast<std::int64_t>(ap.owner) << 1) | (ap.from_object ? 1 : 0);
             if (ai_traffic_owners_sent.count(ok)) continue;
+            if (owners_now.size() >= most && !owners_now.count(ok)) {
+                more = true;
+                continue;
+            }
             owners_now.insert(ok);
             if (ap.pts.size() < 2) continue;
+            std::int64_t was = kAiNoCell;
+            const auto lane_at = [&](float x, float y, float z) {
+                const std::int64_t c = ai_ground_key(static_cast<int>(std::floor(x / kAiLaneCell)),
+                                                     static_cast<int>(std::floor(y / kAiLaneCell)));
+                if (c == was) return; // (the height at its first point will do: the wheels have a metre over it)
+                was = c;
+                const auto [it, fresh] = ai_lane_top.try_emplace(c, z);
+                if (!fresh) it->second = (std::max)(it->second, z);
+            };
+            for (std::size_t k = 0; k + 1 < ap.pts.size(); ++k) { // (a straight may have its two ends only)
+                const auto &a = ap.pts[k], &b = ap.pts[k + 1];
+                const int n = (std::max)(1, static_cast<int>(std::ceil(std::hypot(b[0] - a[0], b[1] - a[1]) / kAiLaneCell)));
+                for (int s = 0; s <= n; ++s) {
+                    const float t = static_cast<float>(s) / static_cast<float>(n);
+                    lane_at(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t);
+                }
+            }
             OoLaneDesc d{};
             d.kind = 0;
             d.width = ap.width;
@@ -653,25 +877,20 @@
                 descs.push_back(e);
             }
         }
-        if (!descs.empty()) {
-            const int added = oo_traffic_add_lanes(ai_traffic, descs.data(), descs.size(), pts.data(),
-                                                   groups.empty() ? nullptr : groups.data());
-            log::info("ai traffic: +" + std::to_string(added) + " lanes from " + std::to_string(owners_now.size()) +
-                      " roads / crossings around (" + std::to_string(static_cast<int>(x)) + "," +
-                      std::to_string(static_cast<int>(y)) + "), " + std::to_string(oo_traffic_lane_count(ai_traffic)) +
-                      " in all");
-        }
+        ai_lanes_due.owners += owners_now.size();
+        if (!more || most == kAiFeedAll || oo_traffic_lane_count(ai_traffic) < 300) ai_lanes_over(x, y);
         ai_traffic_owners_sent.insert(owners_now.begin(), owners_now.end());
         for (const std::int64_t ok : owners_now) {
             const std::int32_t oid = static_cast<std::int32_t>(ok >> 1);
             if (ok & 1) {
                 const auto it = edit_obj_by_id.find(oid);
                 if (it != edit_obj_by_id.end() && it->second) ai_traffic_sent_fp[ok] = ai_fp_object(*it->second);
-            } else if (const auto it = spl_by_id.find(oid); it != spl_by_id.end()) {
-                ai_traffic_sent_fp[ok] = ai_fp_spline(*it->second);
+            } else if (const auto* sp = ai_spl_find(oid)) {
+                ai_traffic_sent_fp[ok] = ai_fp_spline(*sp);
             }
             ai_traffic_seen_fp.erase(ok);
         }
+        return more;
     };
     // A timetable bus put on a replaced lane: those stay in the network's list, 100 km down, and a trip's track finds
     // them by their owner. Such a bus is taken off again (true: it was one).
@@ -689,17 +908,23 @@
         return false;
     };
     // the owners edited / deleted since their lanes went over: lanes out, the new ones in (see ai_traffic_sent_fp)
-    auto ai_traffic_live_refresh = [&]() {
+    // (all: every one; else a quarter of them, the next one with each call)
+    unsigned ai_live_part = 0;
+    int ai_live_streamed = 0; // calls for which the map still counts as having streamed: a whole round of the quarters
+    auto ai_traffic_live_refresh = [&](bool all = true) {
         if (!ai_traffic || ai_traffic_sent_fp.empty()) return;
+        if (!ai_lanes_due.descs.empty()) return; // (roads counted as sent whose lanes are still to go over: in a moment)
         // (while the streaming works its lists out on a thread they are empty here: every road read as deleted, its
         //  lanes were replaced and the buses on them went)
         if (stream_lists_job) return;
-        const bool streamed = ai_stream_seen || stream_busy();
+        if (ai_stream_seen || stream_busy()) ai_live_streamed = 5;
+        const bool streamed = ai_live_streamed > 0;
+        if (streamed) ai_live_streamed -= all ? 5 : 1;
+        if (ai_live_streamed < 0) ai_live_streamed = 0;
         ai_stream_seen = stream_busy();
+        ai_live_part = (ai_live_part + 1u) & 3u;
         ensure_edit_obj_index();
-        std::unordered_map<std::int32_t, const map::SplineInst*> spl_by_id;
-        spl_by_id.reserve(edit_splines.size());
-        for (const auto& sp : edit_splines) spl_by_id.emplace(sp.id, &sp);
+        ai_spl_index_ready();
         std::vector<std::int64_t> redo;
         std::vector<std::pair<float, float>> where;
         const double t_now = glfwGetTime();
@@ -726,8 +951,7 @@
                 }
             }
             const map::SplineInst* s = nullptr;
-            if (!(ok & 1))
-                if (const auto it = spl_by_id.find(oid); it != spl_by_id.end()) s = it->second;
+            if (!(ok & 1)) s = ai_spl_find(oid);
             for (const auto& b : keep_at) {
                 if (!s) {
                     if (std::hypot(x - b[0], y - b[1]) < 90.f) return true;
@@ -741,6 +965,7 @@
             return false;
         };
         for (const auto& [ok, sent] : ai_traffic_sent_fp) {
+            if (!all && ((static_cast<std::uint64_t>(ok) * 0x9E3779B97F4A7C15ull) >> 62) != ai_live_part) continue;
             const std::int32_t oid = static_cast<std::int32_t>(ok >> 1);
             std::uint64_t now_fp = 0;
             bool exists = false;
@@ -753,11 +978,11 @@
                     x = it->second->position.x;
                     y = it->second->position.y;
                 }
-            } else if (const auto it = spl_by_id.find(oid); it != spl_by_id.end()) {
+            } else if (const auto* sp = ai_spl_find(oid)) {
                 exists = true;
-                now_fp = ai_fp_spline(*it->second);
-                x = it->second->position.x;
-                y = it->second->position.y;
+                now_fp = ai_fp_spline(*sp);
+                x = sp->position.x;
+                y = sp->position.y;
             }
             if (exists) ai_traffic_away.erase(ok);
             if (exists && now_fp == sent) {
@@ -2304,6 +2529,12 @@
             for (int i = 0, nc = oo_traffic_car_count(ai_traffic); i < nc; ++i) {
                 std::array<float, 16> m{};
                 if (oo_traffic_car_body(ai_traffic, i, m.data())) ai_body_mats_snap.push_back(m);
+                // (test: OMSI_TRACE_AI_TILT=1 names every car leaning more than 20 degrees)
+                static const bool s_tilt = std::getenv("OMSI_TRACE_AI_TILT") != nullptr;
+                static int s_tilt_n = 0;
+                if (s_tilt && m[15] == 1.f && m[10] < 0.94f && ++s_tilt_n % 30 == 1)
+                    log::info("AI_TILT up.z=" + std::to_string(m[10]) + " at (" + std::to_string(m[12]) + "," +
+                              std::to_string(m[13]) + "," + std::to_string(m[14]) + ")");
             }
         }
         s_shown = s_covers;
@@ -2316,7 +2547,13 @@
             ai_ground_snap.full_gen = surface_full_gen;
             ai_ground_snap.dirty.assign(surface_dirty.begin(), surface_dirty.end());
         }
-        ai_ground_fill_ahead(0.3);
+        {
+            float vx = 0.f, vy = 0.f, vz = 0.f;
+            camera.eye_position(vx, vy, vz);
+            ai_ground_snap.ex = vx;
+            ai_ground_snap.ey = vy;
+        }
+        ai_ground_fill_ahead(ai_old_way ? 0.3 : 0.4);
         ai_lap(0);
         if (!ai_traffic) {
             // (made on a worker: it reads the map's ailists and loads every AI vehicle type - a third of a second
@@ -2346,6 +2583,7 @@
                 &ai_traffic_ground_fn);
             log::info("ai traffic: on, " + std::to_string(want) + " cars within " +
                       std::to_string(static_cast<int>(ai_traffic_radius)) + " m");
+            ai_prewarm_fill();
         }
         if (want != ai_traffic_target) {
             ai_traffic_target = want;
@@ -2356,10 +2594,12 @@
         camera.eye_position(ex, ey, ez);
         const double now = glfwGetTime();
         // edited roads / crossings: their lanes again, so that the traffic drives what is there now
-        if (now - ai_traffic_live_t > 0.35) {
+        if (now - ai_traffic_live_t > (ai_old_way ? 0.35 : 0.09)) {
             ai_traffic_live_t = now;
-            ai_traffic_live_refresh();
+            ai_traffic_live_refresh(ai_old_way);
         }
+        if (ai_lanes_due.descs.empty()) ai_lanes_due_t = now;
+        else if (now - ai_lanes_due_t > 1.5) ai_lanes_over(ex, ey); // (the view went elsewhere before the place was done)
         // new lanes around the ring of points, a cell again when the map grew since it was fed
         if (now - ai_traffic_feed_t > 0.25) {
             ai_traffic_feed_t = now;
@@ -2383,7 +2623,12 @@
                 auto [it, fresh] = ai_traffic_fed_cells.try_emplace(cell, stamp);
                 if (!fresh && it->second == stamp) continue;
                 it->second = stamp;
-                ai_traffic_feed((std::floor(px / kCell) + 0.5f) * kCell, (std::floor(py / kCell) + 0.5f) * kCell);
+                if (ai_traffic_feed((std::floor(px / kCell) + 0.5f) * kCell, (std::floor(py / kCell) + 0.5f) * kCell,
+                                    ai_old_way ? kAiFeedAll : std::size_t{40})) {
+                    it->second = ~std::size_t{0}; // (the rest of it in a moment)
+                    --ai_traffic_ring_i;
+                    ai_traffic_feed_t = now - 0.2;
+                }
                 break; // (one a quarter second: a network build is a few milliseconds on X10 Berlin)
             }
             if (ai_traffic_fed_cells.size() > 4096) ai_traffic_fed_cells.clear();
@@ -2456,7 +2701,13 @@
         static std::uint32_t s_pose_frame = 0;
         ++s_pose_frame;
         ai_lap(2);
-        ai_traffic_pump_protos(ai_picked_id != 0 && !ai_pick_shown ? 10.0 : 3.0);
+        ai_traffic_pump_protos(ai_picked_id != 0 && !ai_pick_shown ? 10.0 : ai_old_way ? 3.0 : 1.2);
+        if (!ai_prewarm.empty() && std::none_of(ai_traffic_protos.begin(), ai_traffic_protos.end(),
+                                                [](const auto& e) { return e.second.state == 1 || e.second.state == 2; })) {
+            const std::string file = std::move(ai_prewarm.front());
+            ai_prewarm.pop_front();
+            (void)ai_traffic_proto(file);
+        }
         ai_lap(3);
         // pictures: clones of each type's model, posed by openOMSI
         for (auto& [id, car] : ai_traffic_cars) car.seen = false;
@@ -2500,11 +2751,14 @@
                     car.pz = b16[14];
                 }
             }
-            if (car.chunks.empty() && mc > 0) {
+            if ((car.chunks.empty() || car.dress_k >= 0) && mc > 0) {
                 if (dressed_one && id != ai_picked_id) continue; // (the picked bus not behind every car of its new place)
                 bool parts_ready = true;
-                for (int k = 0; k < mc && parts_ready; ++k)
+                std::string last_part; // (its meshes come part by part: each part looked up once)
+                for (int k = 0; k < mc && parts_ready && car.chunks.empty(); ++k)
                     if (oo_traffic_car_part_file(ai_traffic, i, k, buf, sizeof(buf))) {
+                        if (last_part == buf) continue;
+                        last_part = buf;
                         const int stt = ai_traffic_proto(std::string(buf)).state;
                         parts_ready = stt == 3 || stt == -1;
                     }
@@ -2514,11 +2768,24 @@
                     ai_pick_shown = true;
                     log::info("ai pick: shown after " + std::to_string(static_cast<int>((now - ai_pick_t0) * 1000.0)) + " ms");
                 }
-                car.chunks.assign(static_cast<std::size_t>(mc), kNoChunk);
-                car.changes.assign(static_cast<std::size_t>(mc), nullptr);
-                car.mc_state.assign(static_cast<std::size_t>(mc), {});
-                std::unordered_map<std::string, std::unordered_map<std::string, std::size_t>> used; // part -> file -> taken
-                for (int k = 0; k < mc; ++k) {
+                if (car.chunks.empty()) {
+                    car.chunks.assign(static_cast<std::size_t>(mc), kNoChunk);
+                    car.changes.assign(static_cast<std::size_t>(mc), nullptr);
+                    car.mc_state.assign(static_cast<std::size_t>(mc), {});
+                    car.dress_k = 0;
+                }
+                auto& used = car.dress_used;
+                const auto dress_t0 = std::chrono::steady_clock::now();
+                const int dress_from = car.dress_k;
+                bool dress_later = false;
+                for (int k = dress_from; k < mc && k < static_cast<int>(car.chunks.size()); ++k) {
+                    // (a millisecond of it a picture; none of it shows before all of it is there)
+                    if (k > dress_from && !ai_old_way && id != ai_picked_id &&
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - dress_t0).count() > 1.0) {
+                        car.dress_k = k;
+                        dress_later = true;
+                        break;
+                    }
                     if (!oo_traffic_car_part_file(ai_traffic, i, k, buf, sizeof(buf))) continue;
                     const std::string part(buf);
                     auto& pr = ai_traffic_proto(part);
@@ -2526,8 +2793,14 @@
                     static std::unordered_map<std::string, std::string> s_canon; // (opens the file: once each)
                     auto [cit, unknown] = s_canon.try_emplace(buf);
                     if (unknown) {
-                        const auto canon = std::filesystem::weakly_canonical(std::filesystem::u8path(buf)).u8string();
-                        cit->second = ai_traffic_lower(std::string(canon.begin(), canon.end()));
+                        const auto lex = std::filesystem::u8path(buf).lexically_normal().u8string();
+                        if (const auto known = pr.assets->canon.find(ai_traffic_lower(std::string(lex.begin(), lex.end())));
+                            known != pr.assets->canon.end()) {
+                            cit->second = known->second; // (the worker that read the model has asked the disk)
+                        } else {
+                            const auto canon = std::filesystem::weakly_canonical(std::filesystem::u8path(buf)).u8string();
+                            cit->second = ai_traffic_lower(std::string(canon.begin(), canon.end()));
+                        }
                     }
                     const std::string& file = cit->second;
                     const auto it = pr.by_file.find(file);
@@ -2542,6 +2815,7 @@
                     if (taken >= it->second.size()) continue;
                     const std::size_t src = it->second[taken++];
                     if (const auto cl = renderer.clone_chunk(src)) {
+                        renderer.set_chunk_visible(*cl, false); // (shown where its car is once the car is posed)
                         car.chunks[static_cast<std::size_t>(k)] = *cl;
                         if (const auto tt = pr.texttex.find(src); tt != pr.texttex.end())
                             for (auto e : tt->second) {
@@ -2583,6 +2857,14 @@
                             car.changes[static_cast<std::size_t>(k)] = &ci->second;
                     }
                 }
+                if (dress_later) {
+                    ai_lap(4);
+                    continue;
+                }
+                car.dress_k = -1;
+                car.dress_used.clear();
+                car.dressed_t = now;
+                car.wait_paint = !ai_old_way && !car.paint.empty() && id != ai_picked_id;
                 // (diagnostics: per type once, how many of its meshes the openOMSI vars hide)
                 static std::unordered_set<std::string> s_logged_vis;
                 if (oo_traffic_car_part_file(ai_traffic, i, 0, buf, sizeof(buf)) && s_logged_vis.size() < 60 &&
@@ -2615,7 +2897,7 @@
             if (lamps) car.lamps_t = now;
             // paint: the scheme's texture decodes on a worker; the slot shows its own until then (looked at on
             // the lamp tick, not every frame: one texture goes up a frame, the rest of the cars only wait)
-            for (auto pit = car.paint.begin(); lamps && pit != car.paint.end();) {
+            for (auto pit = car.paint.begin(); (lamps || car.wait_paint) && pit != car.paint.end();) {
                 const auto& [pk, key, file] = *pit;
                 const std::size_t pch = pk < car.chunks.size() ? car.chunks[pk] : kNoChunk;
                 if (pch == kNoChunk) { pit = car.paint.erase(pit); continue; }
@@ -2623,6 +2905,7 @@
                 if (renderer.chunk_freetex_variant_ready(pch, key, file)) pit = car.paint.erase(pit);
                 else ++pit;
             }
+            if (car.wait_paint && (car.paint.empty() || now - car.dressed_t > 4.0)) car.wait_paint = false;
             // its displays: the script's strings (a timetable bus's line and destination, the plate) drawn in
             // their .oft fonts on a worker and put up when baked - on the lamp tick, at most two new bakes a frame
             // over all cars, and again only when the text changes
@@ -2678,6 +2961,9 @@
                     const float dx = p16[12] - ex, dy = p16[13] - ey, dz = p16[14] - ez;
                     const float dl = std::sqrt(dx * dx + dy * dy + dz * dz);
                     if (dl > 40.f && (dx * vfx + dy * vfy + dz * vfz) < 0.42f * dl) continue;
+                    // (far off, every other time: it is carried on along its speed in between, see ai_move_on)
+                    if (ai_carry && !ai_old_way && !lamps && car.has_v && dl > 150.f && dl < 245.f &&
+                        ((s_pose_frame + static_cast<std::uint32_t>(i)) & 1u) != 0u) continue;
                 }
             }
             if (ai_carry) {
@@ -2698,7 +2984,13 @@
                         vehicle_apply_changes(ch, *chg, car.mc_state[static_cast<std::size_t>(k)], car_var);
                     if (renderer.chunk_has_uv_vars(ch)) renderer.apply_chunk_uv_vars(ch, car_var);
                 }
-                if (r == 0) {
+                // [viewpoint] by the view: the car followed from its cab or saloon (follow views driver / passenger)
+                // is seen from inside (bit 2); every other AI car - and the followed one from behind or outside - as
+                // OMSI shows AI vehicles (bit 4: simplified saloons, no cab gauges)
+                const int vp_bit = (id == ai_follow_id && (ai_follow_cam == 1 || ai_follow_cam == 3)) ? 2 : 4;
+                const char vpm = static_cast<std::size_t>(k) < car.hide.size() ? car.hide[static_cast<std::size_t>(k)] : 0;
+                // (a mesh not shown is not moved either: each move has the renderer look at it again)
+                if (r != 1 || car.wait_paint || (vpm != 0 && (vpm & vp_bit) == 0)) {
                     renderer.set_chunk_visible(ch, false);
                     continue;
                 }
@@ -2708,12 +3000,7 @@
                     XMStoreFloat4x4(&car.base[static_cast<std::size_t>(k)], XMMatrixTranspose(XMLoadFloat4x4(&m)));
                 else
                     renderer.set_chunk_world_matrix(ch, store_world_transposed(XMLoadFloat4x4(&m)).data());
-                // [viewpoint] by the view: the car followed from its cab or saloon (follow views driver / passenger)
-                // is seen from inside (bit 2); every other AI car - and the followed one from behind or outside - as
-                // OMSI shows AI vehicles (bit 4: simplified saloons, no cab gauges)
-                const int vp_bit = (id == ai_follow_id && (ai_follow_cam == 1 || ai_follow_cam == 3)) ? 2 : 4;
-                const char vpm = static_cast<std::size_t>(k) < car.hide.size() ? car.hide[static_cast<std::size_t>(k)] : 0;
-                renderer.set_chunk_visible(ch, r == 1 && !(vpm != 0 && (vpm & vp_bit) == 0));
+                renderer.set_chunk_visible(ch, true);
             }
         }
         ai_lap(5);

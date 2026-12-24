@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <new>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -48,6 +49,7 @@ void HelloO3dRenderer::clear_meshes() {
     if (!impl_) return;
     wait_gpu_idle_for_upload("clear_meshes");
     impl_->mesh_chunks.clear();
+    impl_->occ_meshes.clear();
     impl_->highlighted_chunks.clear();
     impl_->highlight_hash = 0;
     // Free GPU textures + reclaim SRV slots so stream reload does not keep growing/whitening.
@@ -82,7 +84,7 @@ void HelloO3dRenderer::set_chunk_split_blend(std::size_t chunk_index, bool on) {
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
     if (impl_->mesh_chunks[chunk_index].split_blend == on) return;
     impl_->mesh_chunks[chunk_index].split_blend = on;
-    scene_dirty(*impl_, "split_blend");
+    scene_dirty_chunk(*impl_, chunk_index, "split_blend");
 }
 
 void HelloO3dRenderer::set_chunk_double_sided(std::size_t chunk_index, bool on) {
@@ -90,7 +92,7 @@ void HelloO3dRenderer::set_chunk_double_sided(std::size_t chunk_index, bool on) 
     auto& c = impl_->mesh_chunks[chunk_index];
     for (auto* list : {&c.opaque_batches, &c.alpha_batches, &c.alpha_nozwrite_batches})
         for (auto& b : *list) b.double_sided = on;
-    scene_dirty(*impl_, "double_sided");
+    scene_dirty_chunk(*impl_, chunk_index, "double_sided");
 }
 
 bool HelloO3dRenderer::update_chunk_skin(std::size_t chunk_index, const float* pos_nrm6, std::uint32_t count) {
@@ -153,14 +155,14 @@ void HelloO3dRenderer::set_chunk_vehicle_self(std::size_t chunk_index, bool on) 
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
     if (impl_->mesh_chunks[chunk_index].vehicle_self == on) return;
     impl_->mesh_chunks[chunk_index].vehicle_self = on;
-    scene_dirty(*impl_, "vehicle_self");
+    scene_dirty_chunk(*impl_, chunk_index, "vehicle_self");
 }
 
 void HelloO3dRenderer::set_chunk_wind_sway(std::size_t chunk_index, bool on) {
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
     if (impl_->mesh_chunks[chunk_index].wind_sway == on) return;
     impl_->mesh_chunks[chunk_index].wind_sway = on;
-    scene_dirty(*impl_, "wind_sway");
+    scene_dirty_chunk(*impl_, chunk_index, "wind_sway");
 }
 
 void HelloO3dRenderer::set_scene_night_wind(float night_blend, float wind_x_ms, float wind_y_ms) {
@@ -219,14 +221,14 @@ void HelloO3dRenderer::set_chunk_terrain(std::size_t chunk_index, bool on) {
     } else if (chunk.meta.mesh_file == "__oo_terrain__") {
         chunk.meta.mesh_file.clear();
     }
-    if (changed) scene_dirty(*impl_, "set_chunk_terrain");
+    if (changed) scene_dirty_chunk(*impl_, chunk_index, "set_chunk_terrain");
 }
 
 void HelloO3dRenderer::set_chunk_lod_capable(std::size_t chunk_index, bool capable) {
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
     auto& chunk = impl_->mesh_chunks[chunk_index];
     if (chunk.lod_capable == capable && (capable ? chunk.lod_listed : chunk.lod_level == 0)) return; // (unchanged)
-    scene_dirty(*impl_, "set_chunk_lod_capable");
+    scene_dirty_chunk(*impl_, chunk_index, "set_chunk_lod_capable");
     chunk.lod_capable = capable;
     if (!capable) {
         // Drop the cluster LODs requested so far: the chunk is drawn at full detail from now on.
@@ -255,13 +257,13 @@ void HelloO3dRenderer::set_chunk_size_cull_scale(std::size_t chunk_index, float 
 void HelloO3dRenderer::set_chunk_no_size_cull(std::size_t chunk_index, bool exempt) {
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
     if (impl_->mesh_chunks[chunk_index].no_size_cull == exempt) return;
-    scene_dirty(*impl_, "set_chunk_no_size_cull");
+    scene_dirty_chunk(*impl_, chunk_index, "set_chunk_no_size_cull");
     impl_->mesh_chunks[chunk_index].no_size_cull = exempt;
 }
 
 void HelloO3dRenderer::release_chunk_gpu(std::size_t chunk_index) {
-    if (impl_) scene_dirty(*impl_, "release_chunk_gpu");
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
+    scene_dirty_chunk(*impl_, chunk_index, "release_chunk_gpu");
     auto& chunk = impl_->mesh_chunks[chunk_index];
     // (a clone's own text slots go back to the pool for the next AI bus)
     for (auto* list : {&chunk.opaque_batches, &chunk.alpha_batches, &chunk.alpha_nozwrite_batches, &chunk.shadow_batches})
@@ -301,7 +303,7 @@ void HelloO3dRenderer::set_chunk_presurface(std::size_t chunk_index, bool enable
                 same = same && b.is_presurface == enabled && (!enabled || (!b.no_zcheck && !b.no_zwrite));
         if (same) return; // (unchanged: the scene cache stays valid)
     }
-    scene_dirty(*impl_, "set_chunk_presurface");
+    scene_dirty_chunk(*impl_, chunk_index, "set_chunk_presurface");
     chunk.is_presurface = enabled;
     auto mark = [enabled](MaterialDrawBatch& b) {
         b.is_presurface = enabled;
@@ -340,7 +342,7 @@ void HelloO3dRenderer::set_chunk_render_phase(std::size_t chunk_index, WorldRend
             return;
         }
     }
-    scene_dirty(*impl_, "set_chunk_render_phase");
+    scene_dirty_chunk(*impl_, chunk_index, "set_chunk_render_phase");
     chunk.render_phase = phase;
     chunk.surface_bias = surface_bias;
     chunk.decal = decal;
@@ -426,7 +428,7 @@ void HelloO3dRenderer::set_chunk_invert_color(std::size_t chunk_index, bool inve
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
     if (impl_->mesh_chunks[chunk_index].invert_color == invert) return;
     impl_->mesh_chunks[chunk_index].invert_color = invert;
-    scene_dirty(*impl_, "invert");
+    scene_dirty_chunk(*impl_, chunk_index, "invert");
 }
 
 void HelloO3dRenderer::set_chunk_wireframe(std::size_t chunk_index, bool wireframe) {
@@ -434,7 +436,7 @@ void HelloO3dRenderer::set_chunk_wireframe(std::size_t chunk_index, bool wirefra
     auto& chunk = impl_->mesh_chunks[chunk_index];
     if (chunk.wireframe == wireframe) return;
     chunk.wireframe = wireframe;
-    scene_dirty(*impl_, "wireframe");
+    scene_dirty_chunk(*impl_, chunk_index, "wireframe");
 }
 
 void HelloO3dRenderer::set_chunk_path_rail(std::size_t chunk_index, bool rail) {
@@ -459,7 +461,7 @@ void HelloO3dRenderer::set_chunk_merge_vertices(std::size_t chunk_index, const o
 void HelloO3dRenderer::set_chunk_fixed_lit(std::size_t chunk_index, bool fixed_lit) {
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
     auto& chunk = impl_->mesh_chunks[chunk_index];
-    if (chunk.fixed_lit != fixed_lit) scene_dirty(*impl_, "set_chunk_fixed_lit");
+    if (chunk.fixed_lit != fixed_lit) scene_dirty_chunk(*impl_, chunk_index, "set_chunk_fixed_lit");
     chunk.fixed_lit = fixed_lit;
     if (!fixed_lit) return;
     auto mark = [&](const std::vector<MaterialDrawBatch>& batches) {
@@ -512,7 +514,7 @@ void HelloO3dRenderer::apply_chunk_uv_vars(std::size_t chunk_index,
 bool HelloO3dRenderer::replace_chunk_albedo_rgba(std::size_t chunk_index, const std::uint8_t* rgba,
                                                  std::uint32_t width, std::uint32_t height,
                                                  int text_texture_index) {
-    if (impl_) scene_dirty(*impl_, "replace_chunk_albedo_rgba");
+    if (impl_ && chunk_index < impl_->mesh_chunks.size()) scene_dirty_chunk(*impl_, chunk_index, "replace_chunk_albedo_rgba");
     if (!impl_ || !rgba || width == 0 || height == 0) return false;
     if (chunk_index >= impl_->mesh_chunks.size()) return false;
     auto& d = *impl_;
@@ -708,8 +710,30 @@ bool HelloO3dRenderer::set_chunk_freetex_variant(std::size_t chunk_index, std::s
                                             // (uncompressed: converted here, with its mips, not on the main thread)
                                             nj->chain = texture_detail::build_rgba_mip_chain(rgba.data(), uw, uh, uw * 4u, 0u);
                                         } else {
-                                            texture_detail::raw_file_cache_put(p, std::move(bytes));
-                                            nj->dds_path = p;
+                                            // (a DXT one without mips, or to be made smaller: load_texture_dds unpacks
+                                            //  it and filters its mips. The 4096 x 4096 paints of some cars took the
+                                            //  main thread 0.6 s each that way: done here, only an upload is left)
+                                            static const bool s_old_way = std::getenv("FEDITOR_AI_SYNC") != nullptr;
+                                            texture_detail::DdsInfo info;
+                                            if (!s_old_way && texture_detail::dds_parse_header(bytes.data(), bytes.size(), info) &&
+                                                (info.format == DXGI_FORMAT_BC1_UNORM || info.format == DXGI_FORMAT_BC2_UNORM ||
+                                                 info.format == DXGI_FORMAT_BC3_UNORM) &&
+                                                bytes.size() > info.data_offset) {
+                                                const auto avail = static_cast<std::uint32_t>(bytes.size() - info.data_offset);
+                                                const std::uint32_t top = texture_detail::dds_bc_mip_bytes(info.width, info.height, info.format);
+                                                if (top > 0 && top <= avail &&
+                                                    (texture_max_edge() > 0 ||
+                                                     texture_detail::dds_usable_mip_count(info.width, info.height, info.format, avail, info.mips) <= 1u)) {
+                                                    const auto px = texture_detail::decompress_dds_blocks(
+                                                        bytes.data() + info.data_offset, info.width, info.height, info.format);
+                                                    nj->chain = texture_detail::build_rgba_mip_chain(px.data(), info.width, info.height,
+                                                                                                     info.width * 4u, 0u);
+                                                }
+                                            }
+                                            if (nj->chain.levels == 0) {
+                                                texture_detail::raw_file_cache_put(p, std::move(bytes));
+                                                nj->dds_path = p;
+                                            }
                                         }
                                     }
                                 } else if (const auto img = load_image_cpu_rgba(p)) {
@@ -854,7 +878,7 @@ bool HelloO3dRenderer::replace_chunk_albedo_file(std::size_t chunk_index, const 
         set_chunk_freetex_variant(chunk_index, texture_key, path);
         return chunk_freetex_variant_ready(chunk_index, texture_key, path);
     }
-    if (impl_) scene_dirty(*impl_, "replace_chunk_albedo_file");
+    if (impl_ && chunk_index < impl_->mesh_chunks.size()) scene_dirty_chunk(*impl_, chunk_index, "replace_chunk_albedo_file");
     auto& d = *impl_;
     if (!d.device || !d.upload_command_list || !d.upload_allocator || !d.queue) return false;
 
@@ -1038,7 +1062,7 @@ void HelloO3dRenderer::flush_deferred_upload_reset() {
 }
 
 bool HelloO3dRenderer::copy_file_texture_srv(const std::filesystem::path& path, std::uint64_t dst_cpu_ptr) {
-    if (impl_) scene_dirty(*impl_, "copy_file_texture_srv");
+    if (impl_) scene_dirty_look(*impl_, "copy_file_texture_srv");
     if (!impl_ || !impl_->device || path.empty() || dst_cpu_ptr == 0) return false;
     auto& d = *impl_;
     const std::string key = tex_path_key(path);
@@ -1389,7 +1413,24 @@ std::optional<std::size_t> HelloO3dRenderer::clone_chunk(std::size_t src_chunk_i
     scene_dirty_chunk(*impl_, impl_->mesh_chunks.size(), "clone_chunk"); // (the one it appends)
     // Released source (stream unload) has no VB/IB/batches: a clone would be pickable but never drawn.
     if (!chunk_has_gpu(src_chunk_index)) return std::nullopt;
-    GpuMeshChunk clone = impl_->mesh_chunks[src_chunk_index]; // ComPtr share VB/IB
+    // (the pick arrays stay out of the copy: whole meshes were copied here only to be cleared below)
+    struct PickAside {
+        GpuMeshChunk& src;
+        decltype(GpuMeshChunk::pick_positions) positions;
+        decltype(GpuMeshChunk::pick_indices) indices;
+        explicit PickAside(GpuMeshChunk& s) : src(s) {
+            positions.swap(s.pick_positions);
+            indices.swap(s.pick_indices);
+        }
+        ~PickAside() {
+            src.pick_positions.swap(positions);
+            src.pick_indices.swap(indices);
+        }
+    };
+    GpuMeshChunk clone = [&] {
+        PickAside aside(impl_->mesh_chunks[src_chunk_index]);
+        return GpuMeshChunk(aside.src); // ComPtr share VB/IB
+    }();
     clone.highlight = 0.f;
     clone.opacity = 1.f;
     clone.meta.visible = true;
@@ -1411,6 +1452,7 @@ std::optional<std::size_t> HelloO3dRenderer::clone_chunk(std::size_t src_chunk_i
                 b.text_slot_pooled = false;
             }
     XMStoreFloat4x4(&clone.local_world_transposed, DirectX::XMMatrixIdentity());
+    impl_->room_for_a_chunk();
     impl_->mesh_chunks.push_back(std::move(clone));
     return impl_->mesh_chunks.size() - 1;
 }

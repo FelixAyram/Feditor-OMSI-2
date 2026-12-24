@@ -311,6 +311,12 @@ public:
     // Textures of meshes created while every texture upload list was in flight (drawn white until then):
     // loaded into their descriptor slot later, a few a frame. Returns how many went up.
     int pump_late_textures(int max_n = 4);
+    // This texture file is on the GPU already.
+    [[nodiscard]] bool texture_file_resident(const std::filesystem::path& path) const;
+    // This frame's share of texture uploads is not used up yet (what goes over it comes through pump_late_textures).
+    [[nodiscard]] bool texture_budget_left() const;
+    // One of these chunks still waits for a texture of its own in pump_late_textures (it would show white).
+    [[nodiscard]] bool chunk_textures_late(const std::vector<std::size_t>& chunks) const;
     // Drop GPU+CPU cache entries so an overwritten file (e.g. ground_paint.bmp) reloads.
     void invalidate_texture_path(const std::filesystem::path& path);
     void clear_chunk_highlights();
@@ -531,5 +537,10 @@ private:
     omsi::ui::ImGuiOverlay* imgui_overlay_ = nullptr;
     omsi::ui::UltralightOverlay* ultralight_overlay_ = nullptr;
 };
+
+// fn(part) for every part in [0, parts) on the picture's own helper threads and the caller. Main thread only, outside
+// render(). (The loading pool's threads are below normal: one put aside while it held a piece of such a loop kept the
+// frame waiting - once 0.7 s.)
+void render_helpers_run(int parts, const std::function<void(int)>& fn);
 
 } // namespace omsi::gfx::dx12

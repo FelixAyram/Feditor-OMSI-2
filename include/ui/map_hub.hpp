@@ -44,12 +44,13 @@ void request_set_bus(const std::string& bus);
 // for map_merge_ui.cpp
 [[nodiscard]] std::filesystem::path omsi_root_for_merge();
 void request_open_map(const std::filesystem::path& global_cfg);
+void request_reload_map(); // the open one, from its live files (unsaved edits are dropped)
 
 // Draw whatever is open. Call inside an ImGui frame.
 void draw();
 
 struct Request {
-    enum class Kind { None, OpenMap, RestorePoint, SetGeoRef, SetBus } kind = Kind::None;
+    enum class Kind { None, OpenMap, RestorePoint, SetGeoRef, SetBus, Reload } kind = Kind::None;
     std::filesystem::path global_cfg; // OpenMap
     std::string point_id;             // RestorePoint
     std::string bus;                  // SetBus: the .bus of the open map's timetable

@@ -678,7 +678,7 @@ std::optional<XFile> load_x_file_uncached(const std::filesystem::path& path) {
 
 namespace {
 std::mutex g_x_mu;
-std::unordered_map<std::string, XFile> g_x_cache;
+std::unordered_map<std::string, std::shared_ptr<const XFile>> g_x_cache;
 
 std::string x_key(const std::filesystem::path& p) {
     auto s = p.lexically_normal().string();
@@ -701,21 +701,21 @@ std::size_t x_mesh_cache_size() {
     return g_x_cache.size();
 }
 
-std::optional<XFile> load_x_file(const std::filesystem::path& path) {
+std::shared_ptr<const XFile> load_x_file(const std::filesystem::path& path) {
     const auto key = x_key(path);
     {
         std::lock_guard lock(g_x_mu);
         if (const auto it = g_x_cache.find(key); it != g_x_cache.end()) return it->second;
     }
     auto loaded = load_x_file_uncached(path);
-    if (!loaded) return std::nullopt;
+    if (!loaded) return nullptr;
+    auto sp = std::make_shared<const XFile>(std::move(*loaded));
     std::lock_guard lock(g_x_mu);
-    g_x_cache.emplace(key, *loaded);
-    return loaded;
+    return g_x_cache.emplace(key, std::move(sp)).first->second;
 }
 
 std::optional<XMesh> load_x_mesh(const std::filesystem::path& path) {
-    auto file = load_x_file(path);
+    const auto file = load_x_file(path);
     if (!file || file->parts.empty()) return std::nullopt;
     return file->parts.front();
 }

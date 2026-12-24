@@ -53,12 +53,22 @@ struct MapTileLayout {
     [[nodiscard]] const TileCatalogEntry* find_grid(std::int32_t grid_x, std::int32_t grid_y) const;
 };
 
-// How much the contents of a [worldcoordinates] tile are scaled across (x) and along (y) to fill its cell of the
-// map's grid: about 0.03 % per 4 rows from the map's middle one. 1 on classic maps.
+// Between the metres of a [worldcoordinates] tile's file and the map's grid. As OMSI has it, a tile is a little
+// narrower at its upper edge (up) than at its lower one (lo; 2.8 cm in Berlin), as wide at each height as the line
+// between them, and as high as its upper edge is wide; every tile fills a square s wide on the grid, so a road goes
+// on over a border from any side. Nothing changes on classic maps (s 0).
 struct TileFit {
-    double kx = 1.0;
-    double ky = 1.0;
-    [[nodiscard]] double k() const { return (kx + ky) * 0.5; } // lengths and radii
+    double s = 0.0, lo = 0.0, up = 0.0;
+    [[nodiscard]] double width_at(double file_y) const { return lo + (up - lo) * file_y / up; }
+    [[nodiscard]] std::pair<double, double> to_grid(double x, double y) const {
+        return s > 0.0 ? std::pair{x * s / width_at(y), y * s / up} : std::pair{x, y};
+    }
+    [[nodiscard]] std::pair<double, double> to_file(double gx, double gy) const {
+        if (s <= 0.0) return {gx, gy};
+        const double y = gy * up / s;
+        return {gx * width_at(y) / s, y};
+    }
+    [[nodiscard]] double k() const { return s > 0.0 ? 2.0 * s / (lo + up) : 1.0; } // lengths and radii
 };
 // The one tile size of a [worldcoordinates] map (0 on classic maps and with wc_own_rows).
 [[nodiscard]] double world_grid_tile_m(const GlobalMap& global);

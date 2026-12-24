@@ -14,15 +14,16 @@
             gy = t->grid_y;
         }
         const auto [rx, ry] = tile_rel(gx, gy);
-        const auto f = map::tile_fit(cfg.global, gy); // (the .map file's metres on the wire, as every version sends)
-        lx = static_cast<float>((ex - rx) / f.kx);
-        ly = static_cast<float>((ey - ry) / f.ky);
+        // (the .map file's metres on the wire, as every version sends)
+        const auto p = map::tile_fit(cfg.global, gy).to_file(ex - rx, ey - ry);
+        lx = static_cast<float>(p.first);
+        ly = static_cast<float>(p.second);
     };
     auto coop_from_tile = [&](std::int32_t gx, std::int32_t gy, float lx, float ly, float& ex, float& ey) {
         const auto [rx, ry] = tile_rel(gx, gy);
-        const auto f = map::tile_fit(cfg.global, gy);
-        ex = static_cast<float>(lx * f.kx) + rx;
-        ey = static_cast<float>(ly * f.ky) + ry;
+        const auto p = map::tile_fit(cfg.global, gy).to_grid(lx, ly);
+        ex = static_cast<float>(p.first) + rx;
+        ey = static_cast<float>(p.second) + ry;
     };
     auto coop_rel = [&](const std::filesystem::path& p) -> std::string {
         std::error_code ec;

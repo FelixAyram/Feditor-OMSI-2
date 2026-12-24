@@ -20,11 +20,27 @@
         std::atomic<bool> ready{false};
         bool skip = false;
         bool have_poses = false;
+        // what it was worked out for
+        std::int32_t parent_id = 0;
+        std::size_t splines_n = 0;
     };
     std::thread sa_cpu_thread;
     std::atomic<bool> sa_cpu_done{true};
     bool sa_cpu_started = false;
     std::vector<std::unique_ptr<SaCpuSlot>> sa_cpu_slots;
+    // the textures of each kind of attached object (written by the SA thread, read by the pump while that thread rests);
+    // a kind goes when all of its own are on the card
+    std::unordered_map<std::wstring, std::vector<std::filesystem::path>> sa_sco_texs;
+    std::unordered_map<std::wstring, int> sa_tex_asked;
+    // A texture that is on no list of decoded ones is handed to the workers and waited for. Asked twice at most (another
+    // model may have used up the first one meanwhile): what nobody can read goes on as before.
+    static const auto texture_not_at_hand = [](std::unordered_map<std::wstring, int>& asked, const std::filesystem::path& t) {
+        if (gfx::dx12::texture_in_work(t, false)) return true;
+        int& n = asked[t.native()];
+        if (n >= 2 || !gfx::dx12::texture_in_work(t, true)) return false;
+        ++n;
+        return true;
+    };
     std::unordered_map<std::size_t, SaCpuSlot*> sa_cpu_by_entry;
 
     auto sa_join_cpu_workers = [&]() {
@@ -33,6 +49,8 @@
         sa_cpu_done.store(true, std::memory_order_release);
         sa_cpu_by_entry.clear();
         sa_cpu_slots.clear();
+        sa_sco_texs.clear();
+        sa_tex_asked.clear();
     };
 
     auto sa_queue_compact = [&]() {
@@ -172,6 +190,8 @@
         for (std::size_t i = 0; i < ins.size(); ++i) {
             auto slot = std::make_unique<SaCpuSlot>();
             slot->entry_i = ins[i].entry_i;
+            slot->parent_id = ins[i].parent_spline_id;
+            slot->splines_n = edit_splines.size();
             sa_cpu_by_entry[ins[i].entry_i] = slot.get();
             sa_cpu_slots.push_back(std::move(slot));
         }
@@ -183,7 +203,8 @@
         log::info("SA cpu kick n=" + std::to_string(ins.size()) + " cores=" +
                   std::to_string((std::max)(1u, std::thread::hardware_concurrency())));
         sa_cpu_thread = std::thread([ins = std::move(ins), splines = std::move(splines), omsi_root,
-                                     slots = &sa_cpu_slots, base, &done = sa_cpu_done]() {
+                                     slots = &sa_cpu_slots, texs_of = &sa_sco_texs, base, &done = sa_cpu_done]() {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); // (the picture first)
             try {
             // Serial on sa_cpu_thread only — never nest JobSystem::parallel_for here (main frame
             // also uses the pool; nested wait_idle from this thread caused uncaught EH / teardown).
@@ -199,6 +220,24 @@
             std::sort(scos.begin(), scos.end());
             scos.erase(std::unique(scos.begin(), scos.end()), scos.end());
             seq_for(scos.size(), [&](std::size_t i) { (void)sco::load_sco(scos[i]); });
+            // their scripts and variable lists read once here: the first object of each kind waited for the disk on the
+            // main thread (45 ms)
+            for (const auto& p : scos) {
+                static std::unordered_set<std::wstring> s_read; // (one such thread at a time)
+                const auto* sco = sco::load_sco(p);
+                if (!sco || (sco->script_files.empty() && sco->varnamelist_files.empty() && sco->stringvarnamelist_files.empty()) ||
+                    !s_read.insert(p.native()).second)
+                    continue;
+                const auto dir = p.parent_path();
+                for (const auto& f : sco->script_files) {
+                    std::ifstream in(dir / f, std::ios::binary);
+                    char buf[4096];
+                    while (in.read(buf, sizeof buf)) {
+                    }
+                }
+                omsi::script::VarRegistry lists;
+                (void)lists.merge_bus_lists(dir, sco->varnamelist_files, sco->stringvarnamelist_files);
+            }
 
             std::vector<std::filesystem::path> o3ds;
             std::vector<std::filesystem::path> xs;
@@ -224,20 +263,43 @@
 
             std::vector<std::filesystem::path> texs;
             std::unordered_set<std::string> seen_tex;
+            std::vector<std::filesystem::path>* own = nullptr;
             auto add_tex = [&](const std::optional<std::filesystem::path>& tex) {
                 if (!tex || tex->empty()) return;
+                if (own && std::find(own->begin(), own->end(), *tex) == own->end()) {
+                    own->push_back(*tex);
+                    // (its night picture goes up with it: waited for as well, or it was decoded on the main thread)
+                    if (auto night = gfx::dx12::night_picture_of(*tex); !night.empty()) own->push_back(std::move(night));
+                }
                 if (seen_tex.insert(tex->string()).second) texs.push_back(*tex);
             };
             for (const auto& p : scos) {
                 const auto* sco = sco::load_sco(p);
                 if (!sco) continue;
+                own = &(*texs_of)[p.native()];
                 for (const auto& mesh_ref : sco->meshes) {
                     if (mesh_ref.is_o3d) {
                         const auto mapped = o3d::load_mapped_shared(mesh_ref.mesh_file);
                         if (!mapped || !mapped->valid()) continue;
+                        // (asked as upload_mesh_gpu asks - the mesh's own path, no root: the answers are kept by
+                        //  the question, and asked otherwise here the main thread looked on the disk once more)
+                        auto add_mesh_tex = [&](const std::string& name) {
+                            if (!name.empty()) add_tex(gfx::dx12::resolve_texture_path(mapped->path(), name));
+                        };
                         for (const auto& mat : mapped->mesh().parse_materials()) {
                             if (mat.texture.empty()) continue;
                             add_tex(gfx::dx12::resolve_texture_path(mesh_ref.mesh_file, mat.texture, omsi_root));
+                            add_mesh_tex(mat.texture);
+                        }
+                        // the .sco's own [matl] textures: reflection, night, light and transparency maps
+                        for (const auto& m : sco->materials) {
+                            if (m.is_matl_change && !m.lightmap_texture) continue;
+                            if (!m.is_matl_change && m.diffuse_texture.find("xxxxxxxxxx") == std::string::npos)
+                                add_mesh_tex(m.diffuse_texture);
+                            if (m.envmap_texture && m.envmap_strength > 0.f) add_mesh_tex(*m.envmap_texture);
+                            if (m.nightmap_texture) add_mesh_tex(*m.nightmap_texture);
+                            if (m.transmap_texture) add_mesh_tex(*m.transmap_texture);
+                            if (m.lightmap_texture) add_mesh_tex(*m.lightmap_texture);
                         }
                     } else if (const auto xf = xfile::load_x_file(mesh_ref.mesh_file)) {
                         for (const auto& part : xf->parts) {
@@ -248,6 +310,17 @@
                         }
                     }
                 }
+            }
+            // trees in a row: their picture (its name in the first string, as spawn_sa_entry takes it)
+            for (const auto& in : ins) {
+                if (in.sco_path.empty()) continue;
+                const auto* sco = sco::load_sco(in.sco_path);
+                if (!sco || !sco->tree.valid) continue;
+                own = &(*texs_of)[in.sco_path.native()];
+                const auto& strs = in.att.object_text_lines;
+                const std::string name =
+                    !strs.empty() && strs[0].find('.') != std::string::npos ? strs[0] : sco->tree.texture;
+                if (!name.empty()) add_tex(gfx::dx12::resolve_texture_path(in.sco_path, name, omsi_root));
             }
             if (!texs.empty()) gfx::dx12::prefetch_textures_cpu(texs);
 
@@ -330,9 +403,24 @@
         const std::vector<SaCpuPose>* poses = nullptr;
         if (cpu_ready && cpu->skip) {
             // Stale CPU "empty along" for a reused entry index — recompute on main thread.
+            const bool still_so = cpu->parent_id > 0 && cpu->parent_id == entry.parent_spline_id &&
+                                  cpu->splines_n == edit_splines.size();
             ++sa_stale_cpu_n;
             sa_cpu_by_entry.erase(entry_i);
             cpu = nullptr;
+            if (still_so) {
+                // (worked out for this very spline and list: nothing new comes of doing it again, 1-2 ms each over
+                //  all the splines. Only another parent, found by the .map's own index, is tried)
+                const std::int32_t was = entry.parent_spline_id;
+                entry.parent_spline_id = 0;
+                const map::SplineInst* again = resolve_edit_spline_for_attach(entry);
+                if (again) entry.parent_spline_id = again->id;
+                if (!again || again->id == was) {
+                    ++sa_empty_along_n;
+                    sa_spawned_entries.insert(entry_i);
+                    return SaSpawnResult::Skip;
+                }
+            }
         }
         if (cpu_ready && cpu && cpu->have_poses && !cpu->poses.empty()) {
             poses = &cpu->poses;
@@ -734,13 +822,28 @@
         // pump (deferred ones go to the back); the pump ends when each entry was visited or the slice is spent.
         const std::size_t pass_n = sa_spawn_queue.size() - sa_spawn_queue_i;
         std::size_t visited = 0;
+        // its textures decoded first, by the workers: read here they took 20-60 ms (and went up four times as large, not
+        // packed)
+        const auto sa_textures_wait = [&](const std::size_t ei) {
+            if (ei >= edit_spline_attachments.size() || sa_sco_texs.empty()) return false;
+            const auto it = sa_sco_texs.find(edit_spline_attachments[ei].att.sco_path.native());
+            if (it == sa_sco_texs.end()) return false;
+            bool wait = false, all = true;
+            for (const auto& t : it->second) {
+                if (renderer.texture_file_resident(t)) continue;
+                all = false;
+                wait |= texture_not_at_hand(sa_tex_asked, t);
+            }
+            if (all) sa_sco_texs.erase(it);
+            return wait || (!all && slice_ms < 3.0 && !renderer.texture_budget_left() && visited < pass_n);
+        };
         while (visited < pass_n && sa_spawn_queue_i < sa_spawn_queue.size() &&
                ((ok + skip == 0 && defer < 48) || std::chrono::steady_clock::now() < budget_end)) {
             if (!sa_prepared(sa_spawn_queue[sa_spawn_queue_i])) break; // (the next batch)
             ++visited;
             const std::size_t entry_i = sa_spawn_queue[sa_spawn_queue_i++];
             sa_spawn_queued.erase(entry_i);
-            const auto r = spawn_sa_entry(entry_i);
+            const auto r = sa_textures_wait(entry_i) ? SaSpawnResult::Defer : spawn_sa_entry(entry_i);
             if (r == SaSpawnResult::Defer) {
                 sa_spawn_queue.push_back(entry_i);
                 sa_spawn_queued.insert(entry_i);

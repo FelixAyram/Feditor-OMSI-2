@@ -616,6 +616,7 @@ void request_set_bus(const std::string& bus) {
     st().request.kind = Request::Kind::SetBus;
     st().request.bus = bus;
 }
+void request_reload_map() { st().request.kind = Request::Kind::Reload; }
 void request_open_map(const fs::path& global_cfg) {
     st().request.kind = Request::Kind::OpenMap;
     st().request.global_cfg = global_cfg;

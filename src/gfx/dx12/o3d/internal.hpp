@@ -5,6 +5,7 @@
 #include "gfx/dx12/common/dx12_common.hpp"
 #include "gfx/dx12/o3d/csm_cache.hpp"
 #include "gfx/dx12/o3d/look_post.hpp"
+#include "gfx/dx12/o3d/occlusion.hpp"
 #include "gfx/dx12/o3d/sky_weather.hpp"
 #include "gfx/dx12/o3d/surface_maps.hpp"
 #include "gfx/dx12/o3d/terrain_lod.hpp"
@@ -51,6 +52,8 @@ Microsoft::WRL::ComPtr<ID3D12Resource> pool_acquire_buffer(ID3D12Device* device,
                                                           D3D12_RESOURCE_STATES create_state,
                                                           D3D12_RESOURCE_STATES final_state,
                                                           D3D12_RESOURCE_STATES* cur_state);
+// A few staging buffers of the larger sizes made ahead, on a thread of its own.
+void pool_warm(ID3D12Device* device);
 // The GPU is done with it: back to the pool when nobody else holds it, else just dropped. A buffer not from the
 // pool is released on a background thread.
 void pool_retire_buffer(Microsoft::WRL::ComPtr<ID3D12Resource>&& r);
@@ -188,6 +191,8 @@ struct VbArenaPool {
     std::mutex mu;
     std::vector<Arena> arenas;
     std::vector<Pending> pending;
+    Microsoft::WRL::ComPtr<ID3D12Resource> spare; // the next arena, made ahead of time on another thread
+    bool making = false;
     std::uint64_t frame_now = 0; // set each frame by the renderer
     std::uint64_t bytes_used = 0;
 
@@ -2342,6 +2347,7 @@ struct HelloO3dRenderer::Impl {
     // main thread itself when it reaches the join first (the pool may be busy with slow disk reads)
     std::shared_ptr<std::atomic<int>> csm_job;
     std::function<void()> csm_job_body;
+    double csm_took_ms = 0.0; // the last one's own time
     bool csm_list_this_frame = false;
     // Offline texture/mesh uploads (not tied to swapchain index).
     // Prefer COPY queue for buffer/texture copies; GRAPHICS queue for draws.
@@ -2452,7 +2458,20 @@ struct HelloO3dRenderer::Impl {
         kHotRail = 32u,      // path_rail (set for hidden ones too)
         kHotRailPlain = 64u, // ... drawn in the rail list
         kHotNoShadow = 128u, // never a shadow caster (see chunk_can_cast_shadow)
+        kHotWall = 256u,     // big and solid: may hide what is behind it (see occlusion.hpp)
+        kHotNoHide = 512u,   // drawn whatever stands before it
     };
+    // What the big walls hide (occlusion.hpp): their large triangles by the chunk that owns the geometry
+    struct OccMesh {
+        const void* src = nullptr; // (whose vertices they were taken from: another array, read again)
+        std::size_t count = 0;
+        std::uint32_t gen = 0;
+        omsi::gfx::occlusion::Mesh mesh;
+    };
+    std::unordered_map<std::size_t, OccMesh> occ_meshes;
+    omsi::gfx::occlusion::Buffer occ;
+    std::size_t occ_hidden = 0, occ_walls = 0;
+    double occ_ms = 0.0;
     std::vector<CullHot> cull_hot;
     std::vector<std::size_t> cull_touched;
     std::uint64_t cull_epoch = 1, cull_seen_epoch = 0; // (moved by every change not tied to known chunks)
@@ -2678,6 +2697,15 @@ struct HelloO3dRenderer::Impl {
     std::shared_ptr<std::atomic<bool>> season_prefetch_ready = std::make_shared<std::atomic<bool>>(true);
     float clear_rgb[3]{0.f, 0.f, 0.f}; // black until the editor sets the sky colour (boot screen)
     std::vector<GpuMeshChunk> mesh_chunks;
+    // Before one more: growing the list moves every chunk (24 ms at 27000 of them); a big map gets its room in one go.
+    // (65536: Porto gets past it while driving, 50 ms)
+    void room_for_a_chunk() {
+        if (mesh_chunks.size() != mesh_chunks.capacity() || mesh_chunks.size() < 4096 || mesh_chunks.size() >= 98304) return;
+        try {
+            mesh_chunks.reserve(98304);
+        } catch (const std::bad_alloc&) { // (no room for that much: push_back grows it as usual)
+        }
+    }
     std::vector<std::size_t> highlighted_chunks;
     GpuMeshChunk ground_chunk{};
     bool has_ground_plane = false;
@@ -2811,6 +2839,11 @@ struct HelloO3dRenderer::Impl {
 inline void scene_dirty(HelloO3dRenderer::Impl& d, const char* why) {
     ++d.scene_epoch;
     ++d.cull_epoch;
+    d.scene_dirty_why = why;
+}
+// only the picture is stale (a texture, a material; chunks appended at the end are read as new anyway)
+inline void scene_dirty_look(HelloO3dRenderer::Impl& d, const char* why) {
+    ++d.scene_epoch;
     d.scene_dirty_why = why;
 }
 // only this chunk changed (its matrix, visibility, look): the others' cull data stays

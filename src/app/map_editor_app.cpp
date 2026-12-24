@@ -94,6 +94,7 @@
 #include "ui/editor_shortcuts.hpp"
 #include "ui/launcher.hpp"
 #include "omsi/editor_map_workspace.hpp"
+#include "app/big_blocks.hpp"
 #include "omsi/map_scenery_script.hpp"
 #include "omsi/model/mesh_animator.hpp"
 #include "omsi/editor_omsi_tools.hpp"

@@ -152,6 +152,10 @@
                     scenery_scripts.sync(edit_objects, cfg.omsi_root);
                     sa_scripts_dirty = false;
                     sa_scripts_last_sync = std::chrono::steady_clock::now();
+                } else if (sa_scripts_dirty && !sa_pause_lists) {
+                    // (a map with 10 000 attached objects takes minutes, and driving on brings more: the traffic lights
+                    //  already standing there stayed dark all that time. The new ones only, as they come)
+                    scenery_scripts.sync_new(edit_objects, cfg.omsi_root);
                 }
                 // departure boards (GetArrBus*): the buses the map's timetable brings to each stop - loaded when
                 // a board is on the map, again when the timetable is edited (every 20 s at most)
@@ -196,17 +200,30 @@
             const bool att_retry = attach_wait_parent && glfwGetTime() - attach_wait_t > 1.0;
             // (each look goes over every object: twice a second while the ones attached to roads still go down, some
             //  more every picture)
-            const bool att_wait = sa_spawn_active && glfwGetTime() - attach_wait_t < 0.5;
-            if (!stream_busy() && !att_wait && (attach_pending || att_retry || att_moved)) {
-                s_att_cx = camera.target_x;
-                s_att_cy = camera.target_y;
+            // (a look cut short by its time goes on in the next picture, from where it was)
+            const bool att_wait = sa_spawn_active && !attach_cut && glfwGetTime() - attach_wait_t < 0.5;
+            if (!stream_busy() && !att_wait && (attach_pending || attach_cut || att_retry || att_moved)) {
+                if (!attach_cut) {
+                    s_att_cx = camera.target_x;
+                    s_att_cy = camera.target_y;
+                    attach_wait_parent = false;
+                }
+                const auto att_t0 = std::chrono::steady_clock::now();
                 attach_wait_t = glfwGetTime();
-                attach_wait_parent = false;
+                attach_budget_ms = bus_drive_active ? 1.2 : 8.0;
                 const float att_r = (std::max)(editor_visual_radius_m, 350.f);
                 spawn_edit_attachments([&](float x, float y) {
                     const float ex = x - camera.target_x, ey = y - camera.target_y;
                     return ex * ex + ey * ey <= att_r * att_r;
                 });
+                const double att_ms =
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - att_t0).count();
+                static double s_att_log_t = -10.0;
+                if (att_ms > 4.0 && glfwGetTime() - s_att_log_t > 1.0) {
+                    s_att_log_t = glfwGetTime();
+                    log::info("ATTACH_SLOW ms=" + std::to_string(att_ms) + " attachments=" +
+                              std::to_string(edit_attachments.size()) + (attach_cut ? " (goes on)" : ""));
+                }
             }
         }
         sco_anim_dt = (std::min)(script_dt, 0.05f);
@@ -240,12 +257,14 @@
                     else if (ghost) renderer.set_chunk_highlight(sp.chunk, amt, 0.75f, 0.75f, 0.78f);
                 }
             }
-            for (auto& g : spline_gpu) {
-                if (!g.alive) continue;
-                const bool hide = hid_s.count(g.id) != 0;
-                for (const auto c : g.chunks) {
-                    if (hide) renderer.set_chunk_visible(c, false);
-                    else if (ghost) renderer.set_chunk_highlight(c, amt, 0.75f, 0.75f, 0.78f);
+            if (!hid_s.empty() || ghost) {
+                for (auto& g : spline_gpu) {
+                    if (!g.alive) continue;
+                    const bool hide = hid_s.count(g.id) != 0;
+                    for (const auto c : g.chunks) {
+                        if (hide) renderer.set_chunk_visible(c, false);
+                        else if (ghost) renderer.set_chunk_highlight(c, amt, 0.75f, 0.75f, 0.78f);
+                    }
                 }
             }
         }
@@ -3420,9 +3439,11 @@
         main_watchdog.mark("M.L01_2971");
         // A classic map (no [worldcoordinates], no lat-coded tile names) sits nowhere on Earth until the user says
         // where: ask before downloading, else the "aerial" is of lat/lon 0,0 (open sea) and looks like a failure.
-        const bool geo_classic_unset = map::detect_map_coord_kind(cfg.global) == map::MapCoordKind::Classic &&
-                                       std::fabs(geo_settings.ref_lat) < 1e-4 && std::fabs(geo_settings.ref_lon) < 1e-4;
         bool want_aerial = ev.download_tile_aerial || omsi::ui::map_hub::take_geo_redo(omsi::ui::map_hub::kGeoThenAerial);
+        // (looked at only when asked for: it goes through the name of every tile of the map, 0.4 ms a frame)
+        const bool geo_classic_unset = want_aerial && std::fabs(geo_settings.ref_lat) < 1e-4 &&
+                                       std::fabs(geo_settings.ref_lon) < 1e-4 &&
+                                       map::detect_map_coord_kind(cfg.global) == map::MapCoordKind::Classic;
         if (want_aerial && geo_classic_unset) {
             omsi::ui::map_hub::open_geo_ref(omsi::ui::map_hub::kGeoThenAerial);
             panel.set_status(omsi::ui::i18n::tr_lit("Aerial: primero decime dónde está el mapa (coordenadas)"));

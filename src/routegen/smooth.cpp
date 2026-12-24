@@ -164,10 +164,71 @@ std::vector<V2d> smooth_line(const std::vector<V2d>& in, const V2d* before, cons
     return t;
 }
 
+bool round_joint(std::vector<V2d>& p, std::vector<V2d>& q) {
+    if (p.size() < 2 || q.size() < 2) return false;
+    const auto starts = [](const std::vector<V2d>& v) { // the direction it begins in, as fit_arcs takes it
+        const V2d a = v[1] - v[0];
+        const double la = len(a);
+        if (v.size() == 2 || la >= 16) return norm(a);
+        const V2d b = v[2] - v[1];
+        return turned(norm(a), -turn_of(a, b) * len(b) / (la + len(b)));
+    };
+    const auto whole = [](const std::vector<V2d>& v) {
+        double s = 0;
+        for (std::size_t i = 1; i < v.size(); ++i) s += len(v[i] - v[i - 1]);
+        return s;
+    };
+    const std::vector<V2d> back(p.rbegin(), p.rend()); // (both looked at from where they meet)
+    const double f = std::fabs(turn_of(starts(back) * -1.0, starts(q)));
+    if (!(f > 0.02) || f > 0.9) return false;
+    const double h = f * 0.5;
+    double t = (std::min)({1.2 / (1.0 / std::cos(h) - 1.0) * std::tan(h), 25.0, 0.45 * whole(back), 0.45 * whole(q)});
+    // the place t metres along v, its direction there, and how many of its points come before
+    const auto at = [](const std::vector<V2d>& v, double left, V2d& pt, V2d& d) {
+        for (std::size_t i = 1; i < v.size(); ++i) {
+            const double l = len(v[i] - v[i - 1]);
+            if (l > 1e-9 && (left <= l || i + 1 == v.size())) {
+                d = norm(v[i] - v[i - 1]);
+                pt = v[i - 1] + d * (std::min)(left, l);
+                return i;
+            }
+            left -= l;
+        }
+        return v.size();
+    };
+    for (int tries = 0; tries < 6 && t > 0.5; ++tries, t *= 0.6) {
+        V2d a, da, b, db;
+        const std::size_t i = at(back, t, a, da), j = at(q, t, b, db);
+        if (i >= back.size() || j >= q.size()) return false;
+        Arc x, y;
+        if (!biarc(a, da * -1.0, b, db, x, y) || x.len + y.len > 1.5 * len(b - a)) continue;
+        bool near_it = true; // (a street that bends by itself there keeps its shape)
+        for (std::size_t k = 0; k < i; ++k) near_it &= (std::min)(off(x, back[k]), off(y, back[k])) < 1.3;
+        for (std::size_t k = 0; k < j; ++k) near_it &= (std::min)(off(x, q[k]), off(y, q[k])) < 1.3;
+        if (!near_it) continue;
+        std::vector<V2d> np, nq;
+        for (std::size_t k = back.size(); k-- > i;)
+            if (len(back[k] - a) > 0.02) np.push_back(back[k]);
+        np.push_back(a);
+        sample(x, np);
+        nq.push_back(np.back());
+        sample(y, nq);
+        for (std::size_t k = j; k < q.size(); ++k)
+            if (len(q[k] - b) > 0.02) nq.push_back(q[k]);
+        p = std::move(np), q = std::move(nq);
+        return true;
+    }
+    return false;
+}
+
 std::vector<Arc> fit_arcs(const std::vector<V2d>& in, double tol) {
     std::vector<V2d> v;
     for (const auto& q : in)
         if (v.empty() || len(q - v.back()) > 0.02) v.push_back(q);
+    // (a cut a few centimetres past one of its points: what is left of that side says nothing about where the street
+    // heads, and became a splinter of a spline with a radius of its own)
+    while (v.size() > 2 && len(v[1] - v[0]) < 0.5) v.erase(v.begin() + 1);
+    while (v.size() > 2 && len(v[v.size() - 2] - v.back()) < 0.5) v.erase(v.end() - 2);
     std::vector<Arc> out;
     const std::size_t n = v.size();
     if (n < 2) return out;

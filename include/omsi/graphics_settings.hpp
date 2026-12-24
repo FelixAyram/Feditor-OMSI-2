@@ -92,7 +92,9 @@ inline QualityPreset quality_preset(int q) {
     case 1: return {1, 1, true, 1.f, 4, 0.f, 0.f, 0.2f, false, true, 2048, 300.f, false, true, true, 1, 450.f, 0.6f, true, true, 60, 100.f, 256, 15, 8};
     case 2: return {2, 2, true, 1.f, 8, 0.6f, 0.2f, 0.2f, false, true, 2048, 500.f, false, true, true, 2, 600.f, 0.35f, true, true, 120, 120.f, 512, 20, 5};
     case 3: return {4, 2, true, 1.f, 16, 0.7f, 0.25f, 0.2f, false, true, 4096, 900.f, false, true, true, 3, 900.f, 0.2f, true, true, 200, 150.f, 512, 30, 5};
-    default: return {8, 2, true, 1.f, 16, 0.8f, 0.3f, 0.15f, false, true, 4096, 0.f, true, true, true, 5, 1500.f, 0.f, true, true, 400, 200.f, 512, 30, 3};
+    // (4 samples with SMAA after them, not 8: side by side the same picture, standing and driving, for a fifth less of
+    //  the card's time and 60 MB less of its memory. 8 stays to be chosen by hand.)
+    default: return {4, 2, true, 1.f, 16, 0.8f, 0.3f, 0.15f, false, true, 4096, 0.f, true, true, true, 5, 1500.f, 0.f, true, true, 400, 200.f, 512, 30, 3};
     }
 }
 

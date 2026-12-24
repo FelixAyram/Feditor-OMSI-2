@@ -9,6 +9,7 @@
 #include "ui/ultralight_overlay.hpp"
 #include "gfx/dx12/dx12_helpers.hpp"
 #include "gfx/dx12/dx12_texture.hpp"
+#include "gfx/dx12/gpu_slow.hpp"
 #include "omsi/frustum.hpp"
 #include "omsi/job_system.hpp"
 #include <thread>
@@ -74,6 +75,7 @@ ReleaseQ* release_q() {
                     nq->cv.wait(lk, [&] { return !nq->items.empty(); });
                     batch.swap(nq->items);
                 }
+                const GpuSlow slow("buffers freed", static_cast<std::uint64_t>(batch.size()) << 20); // (mb: how many)
                 batch.clear();
             }
         }).detach();
@@ -145,6 +147,7 @@ Microsoft::WRL::ComPtr<ID3D12Resource> pool_acquire_buffer(ID3D12Device* device,
         ++p.misses;
     }
     Microsoft::WRL::ComPtr<ID3D12Resource> r;
+    const GpuSlow slow("staging buffer", cls);
     const CD3DX12_HEAP_PROPERTIES hp(heap);
     const CD3DX12_RESOURCE_DESC desc = CD3DX12_RESOURCE_DESC::Buffer(cls);
     if (FAILED(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &desc, create_state, nullptr,
@@ -154,6 +157,32 @@ Microsoft::WRL::ComPtr<ID3D12Resource> pool_acquire_buffer(ID3D12Device* device,
     r->SetPrivateData(kPoolTag, sizeof(tag), &tag);
     if (cur_state) *cur_state = create_state;
     return r;
+}
+
+void pool_warm(ID3D12Device* device) {
+    static std::atomic<bool> s_done{false};
+    if (!device || s_done.exchange(true)) return;
+    try {
+        std::thread([dev = Microsoft::WRL::ComPtr<ID3D12Device>(device)] {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            // (making one while a picture is drawn took 15-60 ms: this many at once is what a drive needs)
+            struct Few {
+                UINT64 size;
+                int n;
+            };
+            for (const Few f : {Few{64ull << 10, 24}, Few{128ull << 10, 24}, Few{256ull << 10, 16}, Few{512ull << 10, 12},
+                                Few{1ull << 20, 8}, Few{2ull << 20, 6}, Few{4ull << 20, 4}, Few{8ull << 20, 3}, Few{16ull << 20, 2},
+                                Few{32ull << 20, 1}}) {
+                std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>> held; // (all before any goes back: else the same one again)
+                for (int i = 0; i < f.n; ++i)
+                    if (auto r = pool_acquire_buffer(dev.Get(), D3D12_HEAP_TYPE_UPLOAD, f.size, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                                     D3D12_RESOURCE_STATE_GENERIC_READ, nullptr))
+                        held.push_back(std::move(r));
+                for (auto& r : held) pool_retire_buffer(std::move(r));
+            }
+        }).detach();
+    } catch (...) {
+    }
 }
 
 void pool_retire_buffer(Microsoft::WRL::ComPtr<ID3D12Resource>&& r) {
@@ -499,6 +528,7 @@ void HelloO3dRenderer::render() {
             if (n < 1 + 1 + HelloO3dRenderer::Impl::kRecWorkers) lists[n++] = l;
         d.rec_pre.clear();
         lists[n++] = fr.command_list.Get();
+        const GpuSlow slow("picture handed over");
         d.queue->ExecuteCommandLists(n, lists);
     }
     const UINT64 draw_fence = d.fence_value++;
@@ -652,7 +682,15 @@ void HelloO3dRenderer::populate_command_list() {
     // ---- Scene cache: same view + same scene epoch -> copy the last image, draw only the UI -------
     if (d.pending_tex_upload_fence != d.scene_last_tex_fence) {
         d.scene_last_tex_fence = d.pending_tex_upload_fence; // a texture finished/started uploading
-        scene_dirty(d, "texture upload");
+        // only the picture is stale: no chunk's cull data changes with a texture. (cull_epoch re-read every
+        // chunk, on most frames while textures stream). FEDITOR_TEX_RECULL=1: as before
+        static const bool s_tex_recull = std::getenv("FEDITOR_TEX_RECULL") != nullptr;
+        if (s_tex_recull) {
+            scene_dirty(d, "texture upload");
+        } else {
+            ++d.scene_epoch;
+            d.scene_dirty_why = "texture upload";
+        }
     }
     {
         // Highlights are cleared and set again every frame by the editor: compare the final set.
@@ -1016,6 +1054,15 @@ void HelloO3dRenderer::populate_command_list() {
         if (!chunk.meta.visible || !chunk.vertex_buffer) return h;
         h.flags |= RI::kHotLive;
         if (!chunk_can_cast_shadow(chunk)) h.flags |= RI::kHotNoShadow;
+        {
+            // what walls never hide: drawn over everything, before the ground, see-through, or its vertices move
+            bool no_hide = chunk.invert_color || chunk.wireframe || chunk.opacity < 0.995f || chunk.is_terrain ||
+                           chunk.fixed_lit || chunk.path_rail || chunk.skin || chunk.detail_ready ||
+                           chunk.render_phase == WorldRenderPhase::PreSurface || chunk.meta.mesh_file == "__oo_terrain__";
+            for (const auto* list : {&chunk.opaque_batches, &chunk.alpha_batches, &chunk.alpha_nozwrite_batches})
+                for (const auto& b : *list) no_hide = no_hide || b.no_zcheck;
+            if (no_hide) h.flags |= RI::kHotNoHide;
+        }
         h.size_scale = chunk.size_cull_scale;
         if (chunk.screen_space || chunk.meta.mesh_file == "__terrain_tile__") {
             h.flags |= RI::kHotAlways;
@@ -1093,6 +1140,14 @@ void HelloO3dRenderer::populate_command_list() {
         }
         h.mn[0] = wminx, h.mn[1] = wminy, h.mn[2] = wminz;
         h.mx[0] = wmaxx, h.mx[1] = wmaxy, h.mx[2] = wmaxz;
+        // a wall for the occlusion picture: a building's size, solid (not a vehicle, a plant, a sign on another)
+        if (!(h.flags & RI::kHotNoHide) && !chunk.wind_sway && !chunk.split_blend && !chunk.decal && !chunk.opaque_batches.empty() &&
+            (chunk.render_phase == WorldRenderPhase::Normal || chunk.render_phase == WorldRenderPhase::Surface)) {
+            const float a = wmaxx - wminx, b = wmaxy - wminy, c = wmaxz - wminz;
+            const float top = (std::max)(a, (std::max)(b, c)), low = (std::min)(a, (std::min)(b, c));
+            const std::string& mf = chunk.meta.mesh_file;
+            if (top >= 5.f && a + b + c - top - low >= 3.f && mf != "__spline__" && mf != "__spline_merged__") h.flags |= RI::kHotWall;
+        }
         return h;
     };
     const auto hot_in_view = [&](const CullHot& h) -> bool {
@@ -1286,7 +1341,6 @@ void HelloO3dRenderer::populate_command_list() {
             }
         }
         d.perf_cb_slots_used = slot - frame_index_ * (kSceneCbSlotCount / kFrameCount) + 1u;
-        auto* cb = reinterpret_cast<SceneConstantBuffer*>(d.cb_ring_cpu + slot * kConstantBufferSize);
         // (built here and only WRITTEN to the upload ring: the ring is write-combined memory - reading it back for
         // the instance copy below cost an uncached round trip on every draw). transpose(W * VP) = VP^T * W^T.
         DirectX::XMFLOAT4X4 wvp_local;
@@ -1297,9 +1351,7 @@ void HelloO3dRenderer::populate_command_list() {
         } else {
             DirectX::XMStoreFloat4x4(&wvp_local, DirectX::XMMatrixIdentity());
         }
-        cb->world_view_proj = wvp_local;
-        const D3D12_GPU_VIRTUAL_ADDRESS cbv =
-            d.scene_cb_gpu_base + static_cast<D3D12_GPU_VIRTUAL_ADDRESS>(slot) * kConstantBufferSize;
+        // (root CBV 0 is not written or bound: no shader reads gWorldViewProj, the matrices come from root SRV 3)
 
         // clone_chunk shares VB/IB: only rebind when the underlying resource changes.
         {
@@ -1322,7 +1374,6 @@ void HelloO3dRenderer::populate_command_list() {
             }
             ++t_rc->bc.draws;
         }
-        t_rc->cl->SetGraphicsRootConstantBufferView(0, cbv);
         // v22.09.34 unified: write WVP into StructuredBuffer + bind SRV root[3]
         // (same as .17 â€” without this, VS reads zeros â†’ nothing on screen).
         if (!d.instance_buffer || !d.instance_buffer_cpu) {
@@ -1368,6 +1419,14 @@ void HelloO3dRenderer::populate_command_list() {
         const bool chunk_is_spline_merged = chunk.meta.mesh_file == "__spline_merged__";
         const bool chunk_is_spline_name = chunk.meta.mesh_file == "__spline__";
         const int chunk_ground = ground_kind(chunk);
+        // Depth prepass: batches one after the other in the index buffer, same pipeline = one draw (materials do
+        // not matter there; same triangles, same order). FEDITOR_NO_ZPRE_MERGE=1: a draw for each
+        static const bool s_zpre_merge = std::getenv("FEDITOR_NO_ZPRE_MERGE") == nullptr;
+        UINT zp_start = 0, zp_count = 0;
+        const auto zp_flush = [&]() {
+            if (zp_count > 0) t_rc->cl->DrawIndexedInstanced(zp_count, 1, zp_start, 0, 0);
+            zp_count = 0;
+        };
         for (const auto& batch : batches) {
             if (batch.index_count == 0) continue;
             if (t_mirror_pass && batch.mirror_index >= 0) continue; // (a mirror does not show mirrors)
@@ -1491,13 +1550,22 @@ void HelloO3dRenderer::populate_command_list() {
                 ID3D12PipelineState* const zp = z_prepass_pso(pso, chunk, batch);
                 if (!zp) continue;
                 if (t_rc->bc.pso != zp) {
+                    zp_flush(); // (the waiting range belongs to the pipeline before)
                     t_rc->cl->SetPipelineState(zp);
                     t_rc->bc.pso = zp;
                 }
-                if (chunk.lod_level > 0 && chunk.lod_ib[chunk.lod_level - 1].buffer && batch.index_start == 0)
-                    t_rc->cl->DrawIndexedInstanced(chunk.lod_ib[chunk.lod_level - 1].index_count, 1, 0, 0, 0);
-                else
-                    t_rc->cl->DrawIndexedInstanced(batch.index_count, 1, batch.index_start, 0, 0);
+                if (chunk.lod_level > 0 && chunk.lod_ib[chunk.lod_level - 1].buffer) {
+                    if (batch.index_start == 0)
+                        t_rc->cl->DrawIndexedInstanced(chunk.lod_ib[chunk.lod_level - 1].index_count, 1, 0, 0, 0);
+                    else
+                        t_rc->cl->DrawIndexedInstanced(batch.index_count, 1, batch.index_start, 0, 0);
+                } else if (s_zpre_merge && zp_count > 0 && batch.index_start == zp_start + zp_count) {
+                    zp_count += batch.index_count;
+                } else {
+                    zp_flush();
+                    zp_start = batch.index_start;
+                    zp_count = batch.index_count;
+                }
                 continue;
             }
             if (t_rc->bc.pso != pso) {
@@ -1550,6 +1618,7 @@ void HelloO3dRenderer::populate_command_list() {
             };
             issue();
         }
+        zp_flush();
     };
 
     auto draw_invert_chunk = [&](const GpuMeshChunk& chunk) {
@@ -2048,6 +2117,7 @@ void HelloO3dRenderer::populate_command_list() {
                     int expect = 0;
                     if (!job->compare_exchange_strong(expect, 3)) return; // (the other side has it)
                     int result = 2;
+                    const auto csm_t0 = std::chrono::steady_clock::now();
                     try {
                         auto& D = *dd;
                         throw_hr(D.csm_alloc[fi]->Reset(), "csm alloc reset");
@@ -2065,6 +2135,7 @@ void HelloO3dRenderer::populate_command_list() {
                         result = 1;
                     } catch (...) {
                     }
+                    dd->csm_took_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - csm_t0).count();
                     job->store(result, std::memory_order_release);
                 };
                 d.csm_job_body = body;
@@ -2081,8 +2152,8 @@ void HelloO3dRenderer::populate_command_list() {
         static CullPart cull_parts[RenderPool::kHelpers + 1];
         CullPart* const cp = cull_parts;
         const bool rails_apart = d.pipeline_state_path_rail != nullptr;
-        // (packed, one thread does 30k chunks in less time than it takes to wake the others)
-        const int parts = cull_n >= 60000 ? RenderPool::kHelpers + 1 : 1;
+        // (packed, one thread does a small map in less time than it takes to wake the others)
+        const int parts = cull_n >= 16000 ? RenderPool::kHelpers + 1 : 1;
         const CullHot* const hp = hot.data();
         RenderPool::get().run(parts, [&](int part) {
             CullPart& out = cp[part];
@@ -2118,6 +2189,135 @@ void HelloO3dRenderer::populate_command_list() {
             d.perf_chunks_tested += cp[p].tested;
             d.perf_chunks_culled += cp[p].culled;
         }
+    }
+    // What stands wholly behind the walls of the picture is left out (occlusion.hpp): in a city more than half of what
+    // the frustum lets through. The nearest and largest solid meshes are the walls. FEDITOR_NO_OCCLUSION=1: all drawn
+    static const bool s_occ_off = std::getenv("FEDITOR_NO_OCCLUSION") != nullptr;
+    d.occ_hidden = d.occ_walls = 0;
+    d.occ_ms = 0.0;
+    if (!s_occ_off && have_frustum && visible_chunks.size() >= 1200 && scene_vp.Width >= 320.f && scene_vp.Height >= 200.f) {
+        const auto occ_t0 = std::chrono::steady_clock::now();
+        const CullHot* const hp = d.cull_hot.data();
+        struct Wall {
+            float score;
+            std::uint32_t chunk;
+            const omsi::gfx::occlusion::Mesh* mesh;
+        };
+        static std::vector<Wall> walls;
+        walls.clear();
+        for (const std::size_t i : visible_chunks) {
+            const CullHot& h = hp[i];
+            if (!(h.flags & RI::kHotWall)) continue;
+            float r2 = 0.f, d2 = 0.f;
+            for (int k = 0; k < 3; ++k) {
+                const float half = 0.5f * (h.mx[k] - h.mn[k]);
+                const float off = (std::max)(std::fabs(0.5f * (h.mx[k] + h.mn[k]) - d.camera_world_pos[k]) - half, 0.f);
+                r2 += half * half;
+                d2 += off * off;
+            }
+            const float score = r2 / (d2 + 25.f);
+            if (score > 0.0025f) walls.push_back({score, static_cast<std::uint32_t>(i), nullptr}); // (over ~1/20 of its distance)
+        }
+        constexpr std::size_t kWalls = 300;
+        const auto nearer = [](const Wall& a, const Wall& b) { return a.score != b.score ? a.score > b.score : a.chunk < b.chunk; };
+        if (walls.size() > kWalls) {
+            std::nth_element(walls.begin(), walls.begin() + kWalls, walls.end(), nearer);
+            walls.resize(kWalls);
+        }
+        std::sort(walls.begin(), walls.end(), nearer);
+        // their large solid triangles, taken once per mesh from the copy the mouse picks with (a little each frame)
+        std::size_t tris = 0, read = 0, n_walls = 0;
+        for (Wall& w : walls) {
+            const auto& c = d.mesh_chunks[w.chunk];
+            std::size_t own = c.pick_positions.empty() ? c.pick_src : w.chunk;
+            if (own >= d.mesh_chunks.size()) continue;
+            const auto& g = d.mesh_chunks[own];
+            if (g.pick_positions.empty() || g.pick_indices.empty()) continue;
+            auto it = d.occ_meshes.find(own);
+            if (it == d.occ_meshes.end() || it->second.src != g.pick_positions.data() || it->second.count != g.pick_indices.size() ||
+                it->second.gen != g.lod_gen) {
+                if (read > 40000) continue; // (the next frame's)
+                read += g.pick_indices.size() / 3 + 200;
+                auto& om = d.occ_meshes[own];
+                om.src = g.pick_positions.data();
+                om.count = g.pick_indices.size();
+                om.gen = g.lod_gen;
+                om.mesh.xyz.clear();
+                static std::vector<std::pair<float, std::uint32_t>> big;
+                big.clear();
+                for (const auto& b : c.opaque_batches) {
+                    if (b.alpha_mode != MatlAlphaMode::opaque || b.is_text_texture || b.is_shadow || b.is_on_surface || b.no_zwrite ||
+                        b.no_zcheck || b.mirror_index >= 0 || b.pbr_opacity_map)
+                        continue;
+                    const std::size_t e = (std::min)(g.pick_indices.size(), static_cast<std::size_t>(b.index_start) + b.index_count);
+                    for (std::size_t k = b.index_start; k + 2 < e; k += 3) {
+                        const std::uint32_t i0 = g.pick_indices[k], i1 = g.pick_indices[k + 1], i2 = g.pick_indices[k + 2];
+                        if (i0 >= g.pick_positions.size() || i1 >= g.pick_positions.size() || i2 >= g.pick_positions.size()) continue;
+                        const auto &p = g.pick_positions[i0], &q = g.pick_positions[i1], &s = g.pick_positions[i2];
+                        const float ax = q.x - p.x, ay = q.y - p.y, az = q.z - p.z, bx = s.x - p.x, by = s.y - p.y, bz = s.z - p.z;
+                        const float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+                        const float area = 0.5f * std::sqrt(nx * nx + ny * ny + nz * nz);
+                        if (area >= 0.4f) big.emplace_back(area, static_cast<std::uint32_t>(k));
+                    }
+                }
+                constexpr std::size_t kMeshTris = 700;
+                if (big.size() > kMeshTris) {
+                    std::nth_element(big.begin(), big.begin() + kMeshTris, big.end(), std::greater<>());
+                    big.resize(kMeshTris);
+                }
+                om.mesh.xyz.reserve(big.size() * 9);
+                for (const auto& [area, k] : big)
+                    for (std::size_t v = k; v < k + 3u; ++v) {
+                        const auto& p = g.pick_positions[g.pick_indices[v]];
+                        om.mesh.xyz.insert(om.mesh.xyz.end(), {p.x, p.y, p.z});
+                    }
+                it = d.occ_meshes.find(own);
+            }
+            if (it->second.mesh.xyz.empty() || tris > 16000) continue;
+            w.mesh = &it->second.mesh;
+            tris += w.mesh->tris();
+            ++n_walls;
+        }
+        d.occ_walls = n_walls;
+        if (n_walls > 0) {
+            omsi::gfx::occlusion::Mat vp;
+            std::memcpy(vp.m, d.view_proj_transposed_.m, sizeof vp.m);
+            // (half the picture's width, a quarter of its height: the gaps between houses are upright)
+            d.occ.begin((std::min)(static_cast<int>(scene_vp.Width) / 2, 1280), (std::min)(static_cast<int>(scene_vp.Height) / 4, 540), vp,
+                        d.clip_x_mirrored);
+            constexpr int kP = RenderPool::kHelpers + 1;
+            static std::vector<omsi::gfx::occlusion::ScreenTri> lists_xy[kP];
+            RenderPool::get().run(kP, [&](int p) {
+                auto& out = lists_xy[p];
+                out.clear();
+                for (std::size_t k = static_cast<std::size_t>(p); k < walls.size(); k += kP)
+                    if (walls[k].mesh) d.occ.project(*walls[k].mesh, d.mesh_chunks[walls[k].chunk].local_world_transposed.m, out);
+            });
+            constexpr int kBands = kP * 2;
+            const int rows = d.occ.height() / omsi::gfx::occlusion::Buffer::kTile;
+            RenderPool::get().run(kBands, [&](int b) {
+                d.occ.draw_band(rows * b / kBands * omsi::gfx::occlusion::Buffer::kTile,
+                                rows * (b + 1) / kBands * omsi::gfx::occlusion::Buffer::kTile, lists_xy, kP);
+            });
+            static std::vector<std::uint8_t> gone;
+            gone.assign(visible_chunks.size(), 0);
+            constexpr int kTests = kP * 2;
+            RenderPool::get().run(kTests, [&](int p) {
+                const std::size_t a = visible_chunks.size() * static_cast<std::size_t>(p) / kTests;
+                const std::size_t b = visible_chunks.size() * static_cast<std::size_t>(p + 1) / kTests;
+                for (std::size_t k = a; k < b; ++k) {
+                    const CullHot& h = hp[visible_chunks[k]];
+                    if (h.flags & (RI::kHotNoHide | RI::kHotAlways)) continue;
+                    gone[k] = d.occ.hidden(h.mn, h.mx) ? 1 : 0;
+                }
+            });
+            std::size_t keep = 0;
+            for (std::size_t k = 0; k < visible_chunks.size(); ++k)
+                if (!gone[k]) visible_chunks[keep++] = visible_chunks[k];
+            d.occ_hidden = visible_chunks.size() - keep;
+            visible_chunks.resize(keep);
+        }
+        d.occ_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - occ_t0).count();
     }
     const std::size_t visible_n = visible_chunks.size() + visible_rails.size() + odd_rails.size();
     d.perf_chunks_visible = visible_n;
@@ -3292,6 +3492,11 @@ void HelloO3dRenderer::populate_command_list() {
         static double s_ms[8]{};
         static std::size_t s_n[8]{};
         static int s_frames = 0;
+        static double s_occ_ms = 0.0;
+        static std::size_t s_occ_hid = 0, s_occ_walls = 0;
+        s_occ_ms += d.occ_ms;
+        s_occ_hid += d.occ_hidden;
+        s_occ_walls += d.occ_walls;
         for (int k = 0; k < 8; ++k) {
             s_ms[k] += rec_ms[k];
             s_n[k] += rec_n[k];
@@ -3304,7 +3509,10 @@ void HelloO3dRenderer::populate_command_list() {
                           s_ms[0] / s_frames, s_n[0] / s_frames, s_ms[1] / s_frames, s_n[1] / s_frames, s_ms[2] / s_frames,
                           s_ms[3] / s_frames, s_n[3] / s_frames, s_ms[4] / s_frames, s_n[4] / s_frames, s_ms[5] / s_frames,
                           s_n[5] / s_frames, s_ms[6] / s_frames, s_ms[7] / s_frames, s_n[7] / s_frames);
-            omsi::log::info(b);
+            omsi::log::info(std::string(b) + " occlusion=" + std::to_string(s_occ_ms / s_frames) + "(hidden " +
+                            std::to_string(s_occ_hid / s_frames) + ", walls " + std::to_string(s_occ_walls / s_frames) + ")");
+            s_occ_ms = 0.0;
+            s_occ_hid = s_occ_walls = 0;
             for (int k = 0; k < 8; ++k) {
                 s_ms[k] = 0.0;
                 s_n[k] = 0;
@@ -3466,7 +3674,8 @@ void HelloO3dRenderer::populate_command_list() {
                         " culled=" + std::to_string(d.perf_chunks_culled) +
                         " cull_full=" + std::to_string(d.cull_full_count) + " cull_stale=" +
                         std::to_string(d.cull_stale_count) + " cull_ms=" + std::to_string(d.perf_cull_ms) +
-                        " record_ms=" + std::to_string(d.perf_record_ms) +
+                        " record_ms=" + std::to_string(d.perf_record_ms) + " occ_hidden=" + std::to_string(d.occ_hidden) +
+                        " cull_why=" + (d.scene_dirty_why ? d.scene_dirty_why : "") +
                         " sortcls_ms=" + std::to_string(d.perf_sort_ms + d.perf_classify_ms) +
                         " (split: cull vs record vs sort)");
     }
@@ -3501,8 +3710,12 @@ void HelloO3dRenderer::populate_command_list() {
                         std::to_string(d.perf_sort_ms + d.perf_classify_ms) + " record=" +
                         std::to_string(d.perf_record_ms) + " visible=" + std::to_string(d.perf_chunks_visible) +
                         " chunks=" + std::to_string(d.mesh_chunks.size()) + " csm_wait=" +
-                        std::to_string(csm_wait_ms) + " csm_inline=" + std::to_string(csm_inline));
+                        std::to_string(csm_wait_ms) + " csm_inline=" + std::to_string(csm_inline) + " csm_ms=" +
+                        std::to_string(d.csm_took_ms) + " csm_which=" + std::to_string(csm_cascade_now) + "/" +
+                        std::to_string(csm_cascade_also));
     }
 }
+
+void render_helpers_run(int parts, const std::function<void(int)>& fn) { RenderPool::get().run(parts, fn); }
 
 } // namespace omsi::gfx::dx12

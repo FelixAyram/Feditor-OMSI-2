@@ -208,6 +208,16 @@
                 const bool ok = omsi::routegen::set_depot_bus(cfg.global.root / "ailists.cfg", hub.bus);
                 panel.set_status(ok ? omsi::ui::i18n::tr_lit("Bus cambiado: se aplica al guardar el mapa")
                                     : omsi::ui::i18n::tr_lit("Este mapa no tiene un depósito de buses en ailists.cfg"));
+            } else if (hub.kind == omsi::ui::map_hub::Request::Kind::Reload && !live_now.empty()) {
+                // files of the live map were put right under the edit copy: read it again (unsaved edits are dropped)
+                map::g_workspace_discard_on_exit = true;
+                dirty_tile_keys.clear();
+                if (cfg.switch_map_out) *cfg.switch_map_out = live_now / "global.cfg";
+                if (cfg.switch_omsi_out) *cfg.switch_omsi_out = cfg.omsi_root;
+                if (cfg.switch_entry_out) *cfg.switch_entry_out = cfg.entry_index;
+                if (cfg.switch_view_only_out) *cfg.switch_view_only_out = false;
+                log::info("map repaired, reloading");
+                glfwSetWindowShouldClose(window, GLFW_TRUE);
             } else if (hub.kind == omsi::ui::map_hub::Request::Kind::RestorePoint && !live_now.empty()) {
                 std::size_t n = 0;
                 std::string err;

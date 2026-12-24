@@ -698,14 +698,15 @@
     static std::unordered_map<std::int32_t, std::uint32_t> s_dc_obj_slot;
     static std::vector<DcObj> s_dc_objs;
     static std::vector<std::uint32_t> s_dc_multi;      // slots with more than one LOD band
+    static std::vector<std::int32_t> s_dc_multi_id;    // their objects
     static std::vector<std::uint32_t> s_dc_place_slot; // per place
     static std::vector<float> s_dc_place_xy;           // per place, tx/ty
     static std::vector<std::uint8_t> s_dc_meter_in, s_dc_meter_new;
     static std::vector<std::uint8_t> s_dc_applied; // per place: last visibility set here (2 = unknown)
     static std::size_t s_dc_indexed_n = 0;
     static bool s_dc_surf_pending = false;
-    static double s_dc_surf_t = -1.0;
-    static std::uint32_t s_dc_full_tick = 0;
+    static std::uint32_t s_dc_again_i = 0;           // which 15th of the places is set again next
+    static std::vector<std::uint8_t> s_dc_changed; // per place: its visibility is another one than set here
     auto refresh_obj_tile_by_id = [&]() {
         if (obj_tile_by_id_gen == editor_obj_tile_epoch && !obj_tile_by_id.empty()) return;
         obj_tile_by_id.clear();
@@ -732,6 +733,7 @@
         s_dc_obj_slot.clear();
         s_dc_objs.clear();
         s_dc_multi.clear();
+        s_dc_multi_id.clear();
         s_dc_place_slot.clear();
         s_dc_place_xy.clear();
         s_dc_meter_in.clear();
@@ -763,34 +765,44 @@
         // Perf: camera static (<0.75 m) and same place count -> the in-radius set cannot change, so skip the
         // per-frame grid rebuild over every scene place (was 1-7 ms/frame) and just re-assert cached visibility.
         // [PERF] If the previous frame already ended with the same camera and place count, the cached
-        // flags are already live on the GPU: return immediately (no scene_places walk, no
-        // set_chunk_visible). Re-asserted every kCullReassertFrames as a safety net for chunk
-        // revival / stream churn, which can touch visibility outside this function.
+        // flags are already live on the GPU: no walk over scene_places. A 15th of the places is set again
+        // each frame, so all of them within kCullReassertFrames, as a safety net for chunk revival / stream
+        // churn, which can touch visibility outside this function.
         // Eye movement that triggers a full re-evaluation over every scene place (~2.5 ms at 1 GHz with
         // 40k places). Was 0.75 m: every small orbit step recomputed; 3 m changes nothing at a radius
         // of hundreds of metres (LOD bands are tens of metres apart).
         constexpr float kCullMoveM = 3.f;
         constexpr std::uint32_t kCullReassertFrames = 15;
-        static std::uint32_t s_cull_still_frames = 0;
+        auto set_some_again = [&]() {
+            const std::size_t n = (std::min)(s_cull_show_cache.size(), scene_places.size());
+            if (s_dc_again_i >= kCullReassertFrames) s_dc_again_i = 0;
+            const std::size_t i1 = n * (s_dc_again_i + 1u) / kCullReassertFrames;
+            for (std::size_t i = n * s_dc_again_i / kCullReassertFrames; i < i1; ++i) {
+                const auto& sp = scene_places[i];
+                if (!sp.alive || sp.object_id == 0) continue;
+                const bool v = s_cull_show_cache[i] != 0 && (!sp.script_visible_known || sp.script_visible);
+                if (i < s_dc_applied.size()) s_dc_applied[i] = v ? 1 : 0;
+                renderer.set_chunk_visible(sp.chunk, v);
+            }
+            ++s_dc_again_i;
+        };
+        // (only more places while the camera stood: those alone are looked at. Attached objects going down bring
+        //  some nearly every frame, and all of the places were gone through for them)
+        bool only_new = false;
         {
             const std::size_t n_fast = scene_places.size();
             if (std::abs(cam_x - s_cull_cam_x) < kCullMoveM && std::abs(cam_y - s_cull_cam_y) < kCullMoveM &&
-                std::abs(cam_z - s_cull_cam_z) < kCullMoveM && n_fast == s_cull_places_n &&
-                s_cull_show_cache.size() == n_fast) {
-                if (++s_cull_still_frames < kCullReassertFrames) return;
-                s_cull_still_frames = 0;
-                for (std::size_t i = 0; i < n_fast; ++i) {
-                    const auto& sp = scene_places[i];
-                    if (!sp.alive || sp.object_id == 0) continue;
-                    renderer.set_chunk_visible(sp.chunk, s_cull_show_cache[i] != 0 &&
-                                                             (!sp.script_visible_known || sp.script_visible));
+                std::abs(cam_z - s_cull_cam_z) < kCullMoveM && s_cull_show_cache.size() == s_cull_places_n) {
+                if (n_fast == s_cull_places_n) {
+                    set_some_again();
+                    return;
                 }
-                return;
+                only_new = s_cull_places_n > 0 && n_fast > s_cull_places_n && s_dc_indexed_n == s_cull_places_n;
             }
-            s_cull_still_frames = 0;
         }
         constexpr float kPlaceCell = 128.f;
         const std::size_t n_places = scene_places.size();
+        const std::size_t n_objs_before = s_dc_objs.size(), n_multi_before = s_dc_multi.size();
         // new places: their object's LOD bands and bounds, and the spatial grid
         if (s_dc_indexed_n > n_places) invalidate_visual_cull_cache(); // (append-only; never expected)
         for (std::size_t i = s_dc_indexed_n; i < n_places; ++i) {
@@ -801,6 +813,7 @@
                     s_dc_obj_slot.try_emplace(sp.object_id, static_cast<std::uint32_t>(s_dc_objs.size()));
                 if (fresh) s_dc_objs.emplace_back();
                 slot = it->second;
+                if (slot < n_objs_before) only_new = false; // (more meshes of a known object: its other places change too)
                 auto& r = s_dc_objs[slot];
                 bool found = false;
                 for (const auto& b : r.bands)
@@ -813,6 +826,7 @@
                     r.sorted = false;
                     if (r.bands.size() == 2) {
                         s_dc_multi.push_back(slot);
+                        s_dc_multi_id.push_back(sp.object_id);
                         s_dc_surf_pending = true;
                     }
                 }
@@ -837,25 +851,31 @@
         }
         s_dc_indexed_n = n_places;
         s_dc_meter_in.resize(s_dc_objs.size(), 0);
-        // [surface] / ground-layer objects with several LODs keep a finer one farther away (twice a second at
-        // most: one pass over the objects)
-        if (s_dc_surf_pending && glfwGetTime() - s_dc_surf_t > 0.5) {
-            s_dc_surf_t = glfwGetTime();
+        // [surface] / ground-layer objects with several LODs keep a finer one farther away
+        if (s_dc_surf_pending) {
             s_dc_surf_pending = false;
-            for (const auto& o : edit_objects) {
-                const auto it = s_dc_obj_slot.find(o.id);
-                if (it == s_dc_obj_slot.end()) continue;
-                auto& r = s_dc_objs[it->second];
-                if (r.bands.size() <= 1 || r.surf_known) continue;
+            for (std::size_t k = 0; k < s_dc_multi.size(); ++k) {
+                auto& r = s_dc_objs[s_dc_multi[k]];
+                if (r.surf_known) continue;
+                const map::MapObjectInst* o = find_edit_obj_by_id(s_dc_multi_id[k]);
+                if (!o) continue;
                 r.surf_known = true;
-                if (const sco::SceneryObject* sco_obj = cached_sco(o.sco_path))
+                if (const sco::SceneryObject* sco_obj = cached_sco(o->sco_path))
                     r.detail_div =
                         (sco_obj->surface || sco::sco_is_ground_layer(sco_obj->render_priority)) ? 0.1f : 0.5f;
             }
         }
         // Meter cull per object: in when ANY of its places is in radius (surface crossings span tiles);
         // it leaves at x1.35 the radius
-        if (vis_r > 0.f) {
+        if (vis_r > 0.f && only_new) {
+            for (std::size_t i = s_cull_places_n; i < n_places; ++i) {
+                const std::uint32_t slot = s_dc_place_slot[i];
+                if (slot == kDcNoSlot) continue;
+                const float ddx = s_dc_place_xy[2 * i] - meter_x;
+                const float ddy = s_dc_place_xy[2 * i + 1] - meter_y;
+                if (ddx * ddx + ddy * ddy <= vis_r2) s_dc_meter_in[slot] = 1;
+            }
+        } else if (vis_r > 0.f) {
             s_dc_meter_new.assign(s_dc_objs.size(), 0);
             const int cx = static_cast<int>(std::floor(meter_x / kPlaceCell));
             const int cy = static_cast<int>(std::floor(meter_y / kPlaceCell));
@@ -878,7 +898,8 @@
             s_dc_meter_in.swap(s_dc_meter_new);
         }
         // LOD band per multi-LOD object
-        for (const std::uint32_t slot : s_dc_multi) {
+        for (std::size_t mk = only_new ? n_multi_before : 0; mk < s_dc_multi.size(); ++mk) {
+            const std::uint32_t slot = s_dc_multi[mk];
             auto& r = s_dc_objs[slot];
             auto& bands = r.bands;
             if (!r.sorted) {
@@ -924,41 +945,55 @@
             r.prior = pick;
             r.pick = pick;
         }
-        // per place; the chunk's visibility is set only where it changed (all of them every 15th time, for
+        // per place; the chunk's visibility is set only where it changed (and a 15th of them each frame, for
         // visibility changed elsewhere)
+        const std::size_t first_place = only_new ? s_cull_places_n : 0;
         s_cull_show_cache.resize(n_places);
         s_dc_applied.resize(n_places, 2);
+        s_dc_changed.resize(n_places);
         auto eval_one = [&](std::size_t i) {
             const std::uint32_t slot = s_dc_place_slot[i];
             if (slot == kDcNoSlot) {
                 s_cull_show_cache[i] = 0;
+                s_dc_changed[i] = 0;
                 return;
             }
             const auto& r = s_dc_objs[slot];
             const bool meter_ok = vis_r <= 0.f || s_dc_meter_in[slot] != 0;
             const bool lod_ok = r.bands.size() <= 1 || scene_places[i].lod_index == r.pick;
-            s_cull_show_cache[i] = (meter_ok && lod_ok) ? 1 : 0; // script state applied below, never cached
-        };
-        if (n_places > 4096) {
-            omsi::JobSystem::global().parallel_for(0, n_places, eval_one, 1024, omsi::JobSystem::Priority::High);
-        } else {
-            for (std::size_t i = 0; i < n_places; ++i) eval_one(i);
-        }
-        const bool full_apply = ++s_dc_full_tick >= 15;
-        if (full_apply) s_dc_full_tick = 0;
-        for (std::size_t i = 0; i < n_places; ++i) {
-            if (s_dc_place_slot[i] == kDcNoSlot) continue;
+            const bool show = meter_ok && lod_ok;
+            s_cull_show_cache[i] = show ? 1 : 0; // script state applied below, never cached
+            // (looked at here, on the workers: going through every place on the main thread only to find that
+            //  nothing changed was most of this)
             const auto& sp = scene_places[i];
-            if (!sp.alive) continue;
+            const std::uint8_t v = (show && (!sp.script_visible_known || sp.script_visible)) ? 1 : 0;
+            s_dc_changed[i] = sp.alive && s_dc_applied[i] != v ? 1 : 0;
+        };
+        if (n_places - first_place > 4096) {
+            constexpr int kParts = 8;
+            const std::size_t n = n_places - first_place;
+            gfx::dx12::render_helpers_run(kParts, [&](int p) {
+                const std::size_t a = first_place + n * static_cast<std::size_t>(p) / kParts;
+                const std::size_t b = first_place + n * static_cast<std::size_t>(p + 1) / kParts;
+                for (std::size_t i = a; i < b; ++i) eval_one(i);
+            });
+        } else {
+            for (std::size_t i = first_place; i < n_places; ++i) eval_one(i);
+        }
+        for (std::size_t i = first_place; i < n_places; ++i) {
+            if (!s_dc_changed[i]) continue;
+            const auto& sp = scene_places[i];
             const std::uint8_t v =
                 (s_cull_show_cache[i] != 0 && (!sp.script_visible_known || sp.script_visible)) ? 1 : 0;
-            if (!full_apply && s_dc_applied[i] == v) continue;
             s_dc_applied[i] = v;
             renderer.set_chunk_visible(sp.chunk, v != 0);
         }
-        s_cull_cam_x = cam_x;
-        s_cull_cam_y = cam_y;
-        s_cull_cam_z = cam_z;
+        set_some_again();
+        if (!only_new) {
+            s_cull_cam_x = cam_x;
+            s_cull_cam_y = cam_y;
+            s_cull_cam_z = cam_z;
+        }
         s_cull_places_n = n_places;
     };
 
@@ -1095,7 +1130,7 @@
                 log::warn("VISUAL_ATTACH_SPAWN_SLOW ms=" + std::to_string(attach_ms) +
                           " attachments=" + std::to_string(edit_attachments.size()));
             }
-        } else if (attach_pending || (attach_wait_parent && glfwGetTime() - attach_wait_t > 1.0)) {
+        } else if (attach_pending || attach_cut || (attach_wait_parent && glfwGetTime() - attach_wait_t > 1.0)) {
             // Finish the [attachObj] pass the budget cut short (or new spline attachment parents), and
             // once a second the children whose parent was not in the scene yet.
             attach_wait_t = glfwGetTime();
