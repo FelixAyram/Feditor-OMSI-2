@@ -12,7 +12,7 @@
 
 ### [Download for Windows](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)
 
-[Website](https://felixayram.github.io/Feditor-OMSI-2/en/) · [Discord](https://discord.gg/9TWQfXzUXG) · [Guides](https://felixayram.github.io/Feditor-OMSI-2/en/#guides) · [Report a bug](https://github.com/FelixAyram/Feditor-OMSI-2/issues)
+[Website](https://felixayram.github.io/Feditor-OMSI-2/en/) · [Discord](https://discord.gg/9TWQfXzUXG) · [WebDisk](https://reboot.omsi-webdisk.de/file/15875-feditor-omsi-2-free-open-source-map-editor/) · [Guides](https://felixayram.github.io/Feditor-OMSI-2/en/#guides) · [Report a bug](https://github.com/FelixAyram/Feditor-OMSI-2/issues)
 
 <img src="docs/assets/screens/hero.jpg" alt="The Feditor window: an OMSI 2 city in the 3D view with the editing panels around it" width="100%">
 
@@ -521,6 +521,7 @@ already gave us so much. If it helps one more person finish the map they dreamed
 Ideas, suggestions, a feature you are missing, or just to say hi — I read everything:
 
 - **Discord:** [join the Feditor server](https://discord.gg/9TWQfXzUXG) — announcements, help, suggestions and your maps
+- **OMSI WebDisk:** [Feditor's page](https://reboot.omsi-webdisk.de/file/15875-feditor-omsi-2-free-open-source-map-editor/)
 - **Email:** [felixayram33@gmail.com](mailto:felixayram33@gmail.com) (also in the editor: **Help → Suggestions and contact**)
 - **Instagram:** [@feeliix.exe](https://www.instagram.com/feeliix.exe/)
 - **LinkedIn:** [Felix Ayram](https://www.linkedin.com/in/felix-ayram-597a9642b/)
