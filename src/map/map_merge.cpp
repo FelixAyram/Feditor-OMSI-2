@@ -481,6 +481,7 @@ bool load_src(const fs::path& map_dir, SrcMap& m, bool full, std::string* err, P
         std::error_code fe;
         if (fs::is_regular_file(map_dir / e.file, fe)) entries.push_back(e);
     }
+    gm->wc_own_rows = true; // (the groups are read, moved and written in the files' own metres)
     if (m.world_coordinates && !entries.empty()) {
         // [worldcoordinates] rows differ in width (2.8 cm per row at 52°): the flat layout is exact on its
         // anchor column and drifts further away, so anchor it in the middle of the map

@@ -1,6 +1,7 @@
 #include "omsi/fs_cow.hpp"
 #include "ui/i18n.hpp"
 #include "omsi/editor_map_workspace.hpp"
+#include "omsi/map_tile_layout.hpp"
 
 #include "editor/editor_ground.hpp"
 #include "omsi/cfg_document.hpp"
@@ -962,6 +963,11 @@ void remap_objects_from_file_order(MapTileData& tile, const MapTileData& before_
 bool write_tile_map_file(const std::filesystem::path& tile_map_path, const MapTileData& tile,
                          const std::filesystem::path& omsi_root,
                          const std::filesystem::path& read_fallback) {
+    if (tile.fit_kx != 1.0 || tile.fit_ky != 1.0) { // the editor's grid metres -> the file's own
+        MapTileData own = tile;
+        unfit_tile(own);
+        return write_tile_map_file(tile_map_path, own, omsi_root, read_fallback);
+    }
     const auto source_for_kept =
         std::filesystem::exists(tile_map_path)
             ? tile_map_path

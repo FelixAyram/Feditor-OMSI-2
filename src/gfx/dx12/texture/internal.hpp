@@ -76,6 +76,9 @@ inline bool iequals_ext(const std::filesystem::path& path, const wchar_t* ext) {
 }
 
 bool virtual_path_exists(const std::filesystem::path& path);
+// OMSI's night picture of a texture (the same file, .dds or .bmp in a `night` folder beside it), empty if it has none.
+// Looked for on the disk once: the prefetch workers do, the main thread then has the answer.
+[[nodiscard]] std::filesystem::path night_texture_of(const std::filesystem::path& tp);
 inline bool path_exists(const std::filesystem::path& path) {
     if (is_virtual_path(path)) return virtual_path_exists(path);
     if (omsi::vfs::active()) return !path.empty() && omsi::vfs::exists(path); // co-op RAM files
@@ -90,7 +93,13 @@ struct RgbaMipChain {
     std::uint32_t height = 0;
     std::uint32_t levels = 0;
     std::vector<std::vector<std::uint8_t>> mips;
+    bool bc7 = false; // the levels are BC7 blocks (compress_mip_chain), not pixels
 };
+// (a worker thread) a quarter of the video memory; leaves the chain as it is where the format cannot hold it or it
+// would save nothing
+void compress_mip_chain(RgbaMipChain& chain);
+// a prefetch worker has this file in its hands right now (reading it here as well would only be the slower way)
+[[nodiscard]] bool texture_being_read(const std::filesystem::path& path);
 
 [[nodiscard]] RgbaMipChain build_rgba_mip_chain(const std::uint8_t* pixels, std::uint32_t width,
                                                 std::uint32_t height, std::uint32_t src_stride,

@@ -29,7 +29,43 @@ f4f23ma::f32 tile_size_from_grid_y(const std::int32_t tile_y) {
     return kEquatorTileM * std::cos(lat_rad);
 }
 
+// Width (m) of the lower edge of Web Mercator row grid_y; its upper edge is the next row's. A tile is as wide as its
+// row at mid-height and as high as its upper edge is wide (measured on every road that crosses a tile border in
+// Berlin-Spandau and Buenos Aires: 1 cm on average).
+double row_edge_m(const std::int32_t grid_y) {
+    constexpr double pi = 3.14159265358979323846;
+    const double lat = std::atan(std::sinh(2.0 * pi * static_cast<double>(grid_y) / 65536.0));
+    return 2.0 * pi * 6378137.0 * std::cos(lat) / 65536.0;
+}
+
+// v * k; undoing a scale, a value that was a round number in the file becomes that number again
+f4f23ma::f32 scaled(const f4f23ma::f32 v, const double k, const bool undo) {
+    if (!undo) return static_cast<f4f23ma::f32>(static_cast<double>(v) * k);
+    const double r = static_cast<double>(v) / k;
+    const double n = std::round(r * 1000.0) / 1000.0;
+    return static_cast<f4f23ma::f32>(std::fabs(r - n) <= 2.5e-7 * std::fabs(r) ? n : r);
+}
+
+void scale_tile_contents(MapTileData& tile, const double kx, const double ky, const bool undo) {
+    const double k = (kx + ky) * 0.5;
+    for (auto& o : tile.objects) {
+        o.position.x = scaled(o.position.x, kx, undo);
+        o.position.y = scaled(o.position.y, ky, undo);
+    }
+    for (auto& s : tile.splines) {
+        s.position.x = scaled(s.position.x, kx, undo);
+        s.position.y = scaled(s.position.y, ky, undo);
+        s.set_dx = scaled(s.set_dx, kx, undo);
+        s.set_dy = scaled(s.set_dy, ky, undo);
+        for (f4f23ma::f32* v : {&s.length, &s.radius, &s.local_length, &s.length_accum, &s.set_length, &s.set_radius})
+            *v = scaled(*v, k, undo);
+    }
+    for (auto& a : tile.spline_attachments)
+        for (float* v : {&a.offset_along, &a.repeat_step, &a.repeat_range}) *v = scaled(*v, k, undo);
+}
+
 f4f23ma::f32 row_height_at_grid_y(const MapTileLayout& layout, const std::int32_t grid_y) {
+    if (layout.wc_tile_m > 0.0) return static_cast<f4f23ma::f32>(layout.wc_tile_m);
     for (const auto& metric : layout.catalog) {
         if (metric.grid_y == grid_y) return metric.size_meters;
     }
@@ -38,6 +74,7 @@ f4f23ma::f32 row_height_at_grid_y(const MapTileLayout& layout, const std::int32_
 
 f4f23ma::f32 col_width_at_grid(const MapTileLayout& layout, const std::int32_t grid_x,
                                const std::int32_t grid_y) {
+    if (layout.wc_tile_m > 0.0) return static_cast<f4f23ma::f32>(layout.wc_tile_m);
     if (const auto* metric = layout.find_grid(grid_x, grid_y)) return metric->size_meters;
     return tile_size_from_grid_y(grid_y);
 }
@@ -89,6 +126,10 @@ bool wc_rect_lookup(const MapTileLayout& layout, const std::int32_t grid_x, cons
         static_cast<f4f23ma::f32>(grid_x - layout.origin_anchor_gx) * out.width_m;
     out.origin_y = layout.wc_row_origin_y[static_cast<std::size_t>(iy)] -
                    layout.wc_row_origin_y[static_cast<std::size_t>(anchor_iy)];
+    if (layout.wc_tile_m > 0.0) {
+        out.origin_x = static_cast<f4f23ma::f32>((grid_x - layout.origin_anchor_gx) * layout.wc_tile_m);
+        out.origin_y = static_cast<f4f23ma::f32>((grid_y - layout.origin_anchor_gy) * layout.wc_tile_m);
+    }
     out.resolved = true;
     return true;
 }
@@ -99,6 +140,10 @@ bool wc_cell_from_world(const MapTileLayout& layout, const f4f23ma::f32 world_x,
     const std::int32_t ax = layout.origin_anchor_gx - layout.wc_gx_min;
     const std::int32_t ay = layout.origin_anchor_gy - layout.wc_gy_min;
     if (ax < 0 || ay < 0 || ax >= layout.wc_nx || ay >= layout.wc_ny) return false;
+    if (layout.wc_tile_m > 0.0)
+        return wc_rect_lookup(
+            layout, layout.origin_anchor_gx + static_cast<std::int32_t>(std::floor(world_x / layout.wc_tile_m)),
+            layout.origin_anchor_gy + static_cast<std::int32_t>(std::floor(world_y / layout.wc_tile_m)), out);
     const auto& rows = layout.wc_row_origin_y;
     if (rows.empty()) return false;
     const f4f23ma::f32 y_abs = world_y + rows[static_cast<std::size_t>(ay)];
@@ -163,7 +208,7 @@ std::int32_t max_grid_x_in_layout(const MapTileLayout& layout) {
     return max_x;
 }
 
-TileCatalogEntry make_tile_metric(const MapTileRef& ref, const bool map_world_coordinates) {
+TileCatalogEntry make_tile_metric(const MapTileRef& ref, const bool map_world_coordinates, const double wc_tile_m) {
     TileCatalogEntry entry{};
     entry.grid_x = ref.grid_x;
     entry.grid_y = ref.grid_y;
@@ -182,7 +227,8 @@ TileCatalogEntry make_tile_metric(const MapTileRef& ref, const bool map_world_co
             entry.size_meters = kStandardTileMeters;
         }
     } else if (entry.world_coordinates) {
-        entry.size_meters = tile_size_from_grid_y(ref.grid_y);
+        entry.size_meters =
+            wc_tile_m > 0.0 ? static_cast<f4f23ma::f32>(wc_tile_m) : tile_size_from_grid_y(ref.grid_y);
     } else {
         entry.size_meters = kStandardTileMeters;
     }
@@ -236,16 +282,53 @@ const TileCatalogEntry* MapTileLayout::find_grid(const std::int32_t grid_x,
     return &it->second;
 }
 
+double world_grid_tile_m(const GlobalMap& global) {
+    if (!global.world_coordinates || global.wc_own_rows) return 0.0;
+    if (global.wc_tile_m > 0.0) return global.wc_tile_m;
+    if (global.tiles.empty()) return 0.0;
+    std::vector<std::int32_t> rows;
+    rows.reserve(global.tiles.size());
+    for (const auto& t : global.tiles) rows.push_back(t.grid_y);
+    // (the median: a long road out of a few tiles must not pull the size off the town's)
+    std::nth_element(rows.begin(), rows.begin() + static_cast<std::ptrdiff_t>(rows.size() / 2), rows.end());
+    const std::int32_t r = rows[rows.size() / 2];
+    return (row_edge_m(r) + row_edge_m(r + 1)) * 0.5;
+}
+
+TileFit tile_fit(const GlobalMap& global, const std::int32_t grid_y) {
+    const double s = world_grid_tile_m(global);
+    if (s <= 0.0) return {};
+    const double lower = row_edge_m(grid_y), upper = row_edge_m(grid_y + 1);
+    return {s / ((lower + upper) * 0.5), s / upper};
+}
+
+void fit_tile_to_grid(MapTileData& tile, const GlobalMap& global) {
+    unfit_tile(tile);
+    if (is_global_coordinate_tile_name(tile.path.stem().string())) return;
+    const TileFit f = tile_fit(global, tile.grid_y);
+    if (f.kx == 1.0 && f.ky == 1.0) return;
+    scale_tile_contents(tile, f.kx, f.ky, false);
+    tile.fit_kx = f.kx;
+    tile.fit_ky = f.ky;
+}
+
+void unfit_tile(MapTileData& tile) {
+    if (tile.fit_kx == 1.0 && tile.fit_ky == 1.0) return;
+    scale_tile_contents(tile, tile.fit_kx, tile.fit_ky, true);
+    tile.fit_kx = tile.fit_ky = 1.0;
+}
+
 MapTileLayout build_map_tile_layout(const GlobalMap& global, const std::int32_t origin_anchor_gx,
                                     const std::int32_t origin_anchor_gy) {
     MapTileLayout layout{};
     layout.map_world_coordinates = global.world_coordinates;
+    layout.wc_tile_m = world_grid_tile_m(global);
 
     std::vector<TileCatalogEntry> metrics;
     metrics.reserve(global.tiles.size());
     for (const auto& ref : global.tiles) {
         if (!std::filesystem::exists(ref.tile_path)) continue;
-        metrics.push_back(make_tile_metric(ref, global.world_coordinates));
+        metrics.push_back(make_tile_metric(ref, global.world_coordinates, layout.wc_tile_m));
     }
     if (metrics.empty()) return layout;
 
@@ -439,7 +522,7 @@ f4f23ma::f32 tile_size_meters_from_grid_y(const std::int32_t grid_y) {
 f4f23ma::f32 tile_size_meters_at_grid(const GlobalMap& global, const MapTileLayout& layout,
                                       const std::int32_t grid_x, const std::int32_t grid_y) {
     if (const auto* metric = layout.find_grid(grid_x, grid_y)) return metric->size_meters;
-    if (global.world_coordinates) return tile_size_from_grid_y(grid_y);
+    if (global.world_coordinates) return col_width_at_grid(layout, grid_x, grid_y);
     return kStandardTileMeters;
 }
 
@@ -546,9 +629,10 @@ f4f23ma::f4 resolve_entry_world_position(const GlobalMap& global, const MapTileL
     if (ep.category >= 0 && static_cast<std::size_t>(ep.category) < global.tiles.size()) {
         const auto& ref = global.tiles[static_cast<std::size_t>(ep.category)];
         const auto origin = tile_origin_xy(layout, ref.grid_x, ref.grid_y);
+        const TileFit f = tile_fit(global, ref.grid_y);
         return {
-            origin.first + ep.position_local.x,
-            origin.second + ep.position_local.y,
+            origin.first + static_cast<f4f23ma::f32>(ep.position_local.x * f.kx),
+            origin.second + static_cast<f4f23ma::f32>(ep.position_local.y * f.ky),
             ep.position_local.z,
             1.f,
         };

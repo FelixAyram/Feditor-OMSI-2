@@ -721,15 +721,8 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         // OMSI's own night textures (openOMSI night_texture_name): the same file in a `night` folder beside
         // the texture - black but for lit windows / signs - added at night. Every stock building has them.
         if (!pending.nightmap_path && pending.texture_path && !pending.texture_path->empty()) {
-            const auto& tp = *pending.texture_path;
-            const auto night_dir = tp.parent_path() / L"night";
-            auto night = night_dir / tp.filename();
-            if (!texture_detail::path_exists(night)) night = night_dir / (tp.stem().wstring() + L".dds");
-            if (!texture_detail::path_exists(night)) {
-                // the .sco may name the .bmp while the folder holds the .dds (or the other way round)
-                night = night_dir / (tp.stem().wstring() + L".bmp");
-            }
-            if (texture_detail::path_exists(night)) pending.nightmap_path = night;
+            if (auto night = texture_detail::night_texture_of(*pending.texture_path); !night.empty())
+                pending.nightmap_path = std::move(night);
         }
         if (material_id < materials.size()) {
             const auto& em = materials[material_id].fixed.emission;
@@ -890,8 +883,9 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         }
 
         if (!needs_tex_upload) return false;
-        if (!tex_budget_left() && !is_virtual_path(path)) {
-            tex_prefetch(path);
+        const bool being_read = texture_detail::texture_being_read(path);
+        if (being_read || (!tex_budget_left() && !is_virtual_path(path))) {
+            if (!being_read) tex_prefetch(path);
             last_deferred = true;
             return false;
         }
@@ -1188,9 +1182,14 @@ int HelloO3dRenderer::pump_late_textures(int max_n) {
     const auto pump_t0 = std::chrono::steady_clock::now();
     int done = 0, uploaded = 0;
     std::size_t i = 0;
+    std::vector<std::remove_reference_t<decltype(d.late_textures[0])>> later; // (still in a worker's hands)
     for (; i < d.late_textures.size() && done < max_n; ++i) {
         if (done > 0 && std::chrono::steady_clock::now() - pump_t0 > std::chrono::milliseconds(3)) break;
         const auto& lt = d.late_textures[i];
+        if (later.size() < 256 && texture_detail::texture_being_read(lt.path)) {
+            later.push_back(lt);
+            continue;
+        }
         ++done;
         const std::string key = lt.path.string();
         const D3D12_CPU_DESCRIPTOR_HANDLE dst_cpu = offset_cpu_handle(
@@ -1217,6 +1216,7 @@ int HelloO3dRenderer::pump_late_textures(int max_n) {
         }
     }
     d.late_textures.erase(d.late_textures.begin(), d.late_textures.begin() + static_cast<std::ptrdiff_t>(i));
+    d.late_textures.insert(d.late_textures.end(), later.begin(), later.end());
     throw_hr(d.upload_command_list->Close(), "late tex close");
     ID3D12CommandList* lists[] = {d.upload_command_list.Get()};
     d.queue->ExecuteCommandLists(1, lists);

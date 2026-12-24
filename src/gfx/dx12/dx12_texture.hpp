@@ -114,7 +114,15 @@ struct CpuRgbaImage {
 bool write_normal_map_png(const std::filesystem::path& src, const std::filesystem::path& dst, float strength);
 
 // Decode TGA/WIC on worker threads so mesh upload only does GPU copy.
-void prefetch_textures_cpu(const std::vector<std::filesystem::path>& paths);
+// (exact: kept as plain pixels, for the smooth skies and what is no picture at all)
+void prefetch_textures_cpu(const std::vector<std::filesystem::path>& paths, bool exact = false);
+// The device whose texture memory blocks are kept ready ahead of time (null: it is going away).
+void set_texture_block_device(ID3D12Device* device);
+// Video memory in use and what Windows grants the program now, in MB; blocks alive and the MB handed out in them.
+struct TextureMemory {
+    std::uint64_t used_mb = 0, budget_mb = 0, blocks = 0, spare = 0;
+};
+[[nodiscard]] TextureMemory texture_memory();
 // Textures built on this thread ignore set_texture_max_edge while on (photos shown as they are, as Street View's
 // panoramas: at 256 px they were a blur).
 void set_thread_ignore_texture_max_edge(bool on);

@@ -377,8 +377,8 @@
                         ev.object_edit.text_slot_count > 0
                             ? ev.object_edit.text_slot_count
                             : static_cast<std::int32_t>(ev.object_edit.strings.size());
-                    entry.att.repeat_step = ev.object_edit.spline_repeat_step;
-                    entry.att.repeat_range = ev.object_edit.spline_repeat_range;
+                    entry.att.repeat_step = ev.object_edit.spline_repeat_step * attach_file_k(entry);
+                    entry.att.repeat_range = ev.object_edit.spline_repeat_range * attach_file_k(entry);
                     if (std::abs(old_step - entry.att.repeat_step) > 1.e-4f ||
                         std::abs(old_range - entry.att.repeat_range) > 1.e-4f)
                         respawn_sa = true;
@@ -506,8 +506,8 @@
                         ev.object_edit.text_slot_count > 0
                             ? ev.object_edit.text_slot_count
                             : static_cast<std::int32_t>(ev.object_edit.strings.size());
-                    entry.att.repeat_step = ev.object_edit.spline_repeat_step;
-                    entry.att.repeat_range = ev.object_edit.spline_repeat_range;
+                    entry.att.repeat_step = ev.object_edit.spline_repeat_step * attach_file_k(entry);
+                    entry.att.repeat_range = ev.object_edit.spline_repeat_range * attach_file_k(entry);
                     if (std::abs(old_step - entry.att.repeat_step) > 1.e-4f ||
                         std::abs(old_range - entry.att.repeat_range) > 1.e-4f)
                         respawn_sa = true;
@@ -806,8 +806,8 @@
                     if (s.heading_deg <= -360.f) s.heading_deg += 360.f;
                     s.skew_start = ev.spline_edit.skew_start;
                     s.skew_end = ev.spline_edit.skew_end;
-                    s.length = (std::max)(0.01f, ev.spline_edit.length);
-                    s.radius = ev.spline_edit.radius;
+                    s.length = (std::max)(0.01f, ev.spline_edit.length * spline_file_k(s));
+                    s.radius = ev.spline_edit.radius * spline_file_k(s);
                     s.start_grad = (std::clamp)(ev.spline_edit.start_grad, -100.f, 100.f);
                     s.end_grad = (std::clamp)(ev.spline_edit.end_grad, -100.f, 100.f);
                     s.use_delta_height = ev.spline_edit.use_delta_h;
@@ -851,8 +851,8 @@
                 if (s.heading_deg <= -360.f) s.heading_deg += 360.f;
                 s.skew_start = ev.spline_edit.skew_start;
                 s.skew_end = ev.spline_edit.skew_end;
-                s.length = (std::max)(0.01f, ev.spline_edit.length);
-                s.radius = ev.spline_edit.radius;
+                s.length = (std::max)(0.01f, ev.spline_edit.length * spline_file_k(s));
+                s.radius = ev.spline_edit.radius * spline_file_k(s);
                 s.start_grad = (std::clamp)(ev.spline_edit.start_grad, -100.f, 100.f);
                 s.end_grad = (std::clamp)(ev.spline_edit.end_grad, -100.f, 100.f);
                 s.use_delta_height = ev.spline_edit.use_delta_h;
@@ -929,8 +929,8 @@
                     s.skew_start = ev.spline_edit.skew_start;
                     s.skew_end = ev.spline_edit.skew_end;
                     const float len_before = s.length;
-                    s.length = (std::max)(0.f, ev.spline_edit.length);
-                    s.radius = ev.spline_edit.radius;
+                    s.length = (std::max)(0.f, ev.spline_edit.length * spline_file_k(s));
+                    s.radius = ev.spline_edit.radius * spline_file_k(s);
                     s.start_grad = (std::clamp)(ev.spline_edit.start_grad, -100.f, 100.f);
                     s.end_grad = (std::clamp)(ev.spline_edit.end_grad, -100.f, 100.f);
                     s.use_delta_height = ev.spline_edit.use_delta_h;
@@ -2306,11 +2306,14 @@
                         if (ec.ep_index >= 0 &&
                             static_cast<std::size_t>(ec.ep_index) < cfg.global.entrypoints.size()) {
                             auto& ep = cfg.global.entrypoints[static_cast<std::size_t>(ec.ep_index)];
-                            ep.position.x = hit->x;
-                            ep.position.y = hit->y;
+                            ep.position.x = hit->x + tile_ox;
+                            ep.position.y = hit->y + tile_oy;
                             // Keep local pose coherent (worldcoords maps use local + category).
-                            ep.position_local.x = hit->x;
-                            ep.position_local.y = hit->y;
+                            const auto [ep_gx, ep_gy] = tile_at_world_xy(ep.position.x, ep.position.y);
+                            const auto [ep_lx, ep_ly] = tile_local_from_world(ep.position.x, ep.position.y, ep_gx, ep_gy);
+                            ep.category = map::entrypoint_category_for_tile(cfg.global, ep_gx, ep_gy);
+                            ep.position_local.x = ep_lx;
+                            ep.position_local.y = ep_ly;
                             refresh_entry_matrix(ec);
                         }
                     } else if (selected_object >= 0 &&
@@ -3142,8 +3145,8 @@
                         p.sli_name = s.sli_path.filename().string();
                         p.z = s.position.z;
                         p.rot = s.heading_deg;
-                        p.length = s.length;
-                        p.radius = s.radius;
+                        p.length = s.length / spline_file_k(s);
+                        p.radius = s.radius / spline_file_k(s);
                         p.skew_start = s.skew_start;
                         p.skew_end = s.skew_end;
                         panel.show_spline_fields(p);

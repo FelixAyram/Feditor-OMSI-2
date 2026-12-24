@@ -25,11 +25,20 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.28](#novedades-de-la-128) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.29](#novedades-de-la-129) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.29
+
+- **Las calles coinciden en los mapas con coordenadas reales:** en esos mapas, las calles podían verse corridas hacia un costado donde se juntan dos tiles, y más cuanto más lejos estabas del punto de partida. En Berlin-Spandau el corrimiento más grande era de 93 cm; ahora es de 6 cm, y en promedio de 1 cm. Los archivos del mapa estaban bien y no hay que repararlos. Si moviste calles en Feditor para cerrar esos huecos, volvé a mirar esos lugares.
+- **Los mapas pesados andan mejor:** en nuestra prueba, Grande Porto en Ultra, con todo el tráfico cambiado por buses articulados, pasó de unos 31 a 37 fps, con la mitad de tirones largos (Ryzen 5 3400G y RX 570).
+- **Menos memoria de video:** las texturas ahora se comprimen al cargar. En la misma prueba, el uso bajó de 6,5 a 4,8 GB.
+- **Los puntos de partida quedan donde los ponés:** en los mapas con coordenadas reales, mover uno podía guardarlo en otro lugar. Corregido.
+
+El resultado depende de la PC, del mapa y de los ajustes.
 
 ## Novedades de la 1.28
 

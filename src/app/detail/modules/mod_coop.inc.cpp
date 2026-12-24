@@ -14,13 +14,15 @@
             gy = t->grid_y;
         }
         const auto [rx, ry] = tile_rel(gx, gy);
-        lx = ex - rx;
-        ly = ey - ry;
+        const auto f = map::tile_fit(cfg.global, gy); // (the .map file's metres on the wire, as every version sends)
+        lx = static_cast<float>((ex - rx) / f.kx);
+        ly = static_cast<float>((ey - ry) / f.ky);
     };
     auto coop_from_tile = [&](std::int32_t gx, std::int32_t gy, float lx, float ly, float& ex, float& ey) {
         const auto [rx, ry] = tile_rel(gx, gy);
-        ex = lx + rx;
-        ey = ly + ry;
+        const auto f = map::tile_fit(cfg.global, gy);
+        ex = static_cast<float>(lx * f.kx) + rx;
+        ey = static_cast<float>(ly * f.ky) + ry;
     };
     auto coop_rel = [&](const std::filesystem::path& p) -> std::string {
         std::error_code ec;
@@ -97,14 +99,15 @@
         std::int32_t gx = 0, gy = 0;
         float lx = 0.f, ly = 0.f;
         coop_to_tile(sp.position.x, sp.position.y, gx, gy, lx, ly);
+        const float fk = static_cast<float>(map::tile_fit(cfg.global, gy).k());
         std::ostringstream s;
         s.precision(9);
         s << coop_rel(sp.sli_path) << kUS << gx << kUS << gy << kUS << lx << kUS << ly << kUS << sp.position.z << kUS
-          << sp.heading_deg << kUS << sp.length << kUS << sp.radius << kUS << sp.start_grad << kUS << sp.end_grad << kUS
+          << sp.heading_deg << kUS << sp.length / fk << kUS << sp.radius / fk << kUS << sp.start_grad << kUS << sp.end_grad << kUS
           << sp.delta_height << kUS << sp.cant_start << kUS << sp.cant_end << kUS << sp.skew_start << kUS
           << sp.skew_end << kUS << sp.flags << kUS << sp.prev_id << kUS << sp.next_id << kUS << (sp.mirror ? 1 : 0)
           << kUS << static_cast<int>(sp.terrain_align) << kUS << (sp.is_spline_h ? 1 : 0) << kUS
-          << (sp.use_delta_height ? 1 : 0) << kUS << sp.local_length;
+          << (sp.use_delta_height ? 1 : 0) << kUS << sp.local_length / fk;
         return s.str();
     };
     auto coop_deser_spl = [&](std::int32_t id, const std::string& d, map::SplineInst& sp) -> bool {
@@ -118,8 +121,9 @@
         sp.position.y = ey;
         sp.position.z = fnum(f[5]);
         sp.heading_deg = fnum(f[6]);
-        sp.length = (std::max)(0.01f, fnum(f[7]));
-        sp.radius = fnum(f[8]);
+        const float fk = static_cast<float>(map::tile_fit(cfg.global, inum(f[2])).k());
+        sp.length = (std::max)(0.01f, fnum(f[7]) * fk);
+        sp.radius = fnum(f[8]) * fk;
         sp.start_grad = fnum(f[9]);
         sp.end_grad = fnum(f[10]);
         sp.delta_height = fnum(f[11]);
@@ -134,7 +138,7 @@
         sp.terrain_align = static_cast<std::uint8_t>(std::clamp(inum(f[20]), 0, 255));
         sp.is_spline_h = inum(f[21]) != 0;
         sp.use_delta_height = inum(f[22]) != 0;
-        sp.local_length = fnum(f[23]);
+        sp.local_length = fnum(f[23]) * fk;
         return true;
     };
     // Cheap change hashes straight from the fields (no string building, no tile lookup): the scan runs

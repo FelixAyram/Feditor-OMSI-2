@@ -3292,9 +3292,13 @@
         b.texttex_t += dt;
         if (b.oo && !b.texttex.empty() && b.texttex_t >= 0.2f) {
             b.texttex_t = 0.f;
-            int submitted = 0;
+            int submitted = 0, shown = 0;
             for (auto& e : b.texttex) {
                 if (e.job && e.job->done.load(std::memory_order_acquire)) {
+                    if (shown++ >= 1) { // (one a picture: a bus full of displays changed them all in one, 5-11 ms)
+                        b.texttex_t = 0.2f;
+                        continue;
+                    }
                     const auto& img = e.job->img;
                     if (img && !img->rgba.empty()) {
                         renderer.replace_chunk_albedo_rgba(e.chunk, img->rgba.data(), img->width, img->height, e.ti);

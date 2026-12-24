@@ -48,9 +48,24 @@ struct MapTileLayout {
     std::vector<f4f23ma::f32> wc_row_height;
     std::vector<f4f23ma::f32> wc_col_origin_x;
     std::vector<f4f23ma::f32> wc_col_width;
+    double wc_tile_m = 0.0; // the one tile size of the map (0: rows at their own width)
 
     [[nodiscard]] const TileCatalogEntry* find_grid(std::int32_t grid_x, std::int32_t grid_y) const;
 };
+
+// How much the contents of a [worldcoordinates] tile are scaled across (x) and along (y) to fill its cell of the
+// map's grid: about 0.03 % per 4 rows from the map's middle one. 1 on classic maps.
+struct TileFit {
+    double kx = 1.0;
+    double ky = 1.0;
+    [[nodiscard]] double k() const { return (kx + ky) * 0.5; } // lengths and radii
+};
+// The one tile size of a [worldcoordinates] map (0 on classic maps and with wc_own_rows).
+[[nodiscard]] double world_grid_tile_m(const GlobalMap& global);
+[[nodiscard]] TileFit tile_fit(const GlobalMap& global, std::int32_t grid_y);
+// Scales a tile just read from its file onto the grid / back to the file's own metres.
+void fit_tile_to_grid(MapTileData& tile, const GlobalMap& global);
+void unfit_tile(MapTileData& tile);
 
 // Mirrors docs/js/map_processor.js getTileOriginFromMetric + applyWorldLayout.
 // Optional keep_anchor: reuse previous origin_anchor so adding west/south tiles does not shift the map.

@@ -97,6 +97,8 @@ bool HelloO3dRenderer::create_device_and_swapchain(HWND__* hwnd) {
                         " adapter=\"" + adapter_name + "\" max_fl=" + fl_txt);
     }
 
+    set_texture_block_device(d.device.Get());
+
     D3D12_COMMAND_QUEUE_DESC queue_desc{};
     queue_desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
     throw_hr(d.device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(d.queue.GetAddressOf())), "CreateCommandQueue");
@@ -333,10 +335,12 @@ void HelloO3dRenderer::wait_pending_texture_uploads() {
         auto& s = d.tex_slots[i];
         if (i == d.tex_slot_cur || s.fence == 0 || done < s.fence) continue;
         s.fence = 0;
+        for (auto& r : s.scratch) pool_retire_buffer(std::move(r)); // (back to the pool, not freed on this thread)
         s.scratch.clear();
     }
     if (d.pending_tex_upload_fence == 0 || done < d.pending_tex_upload_fence) return;
     d.pending_tex_upload_fence = 0;
+    for (auto& r : d.texture_upload_scratch) pool_retire_buffer(std::move(r)); // (back to the pool, not freed on this thread)
     d.texture_upload_scratch.clear();
 }
 
@@ -379,6 +383,7 @@ bool HelloO3dRenderer::try_reset_upload_allocator() {
         }
         if (FAILED(s.allocator->Reset())) continue;
         s.fence = 0;
+        for (auto& r : s.scratch) pool_retire_buffer(std::move(r)); // (back to the pool, not freed on this thread)
         s.scratch.clear();
         d.tex_slot_cur = i;
         d.upload_allocator = s.allocator;
@@ -488,6 +493,7 @@ void HelloO3dRenderer::wait_gpu_idle_for_upload(const char* reason) {
         direct_wait_ms += std::chrono::duration<double, std::milli>(SteadyClock::now() - t0).count();
     }
     d.pending_tex_upload_fence = 0;
+    for (auto& r : d.texture_upload_scratch) pool_retire_buffer(std::move(r)); // (back to the pool, not freed on this thread)
     d.texture_upload_scratch.clear();
     UINT64 max_fence = 0;
     for (std::uint32_t i = 0; i < kFrameCount; ++i) {
@@ -515,6 +521,7 @@ void HelloO3dRenderer::wait_gpu_idle_for_upload(const char* reason) {
     }
     for (auto& s : d.tex_slots) {
         s.fence = 0;
+        for (auto& r : s.scratch) pool_retire_buffer(std::move(r)); // (back to the pool, not freed on this thread)
         s.scratch.clear();
     }
 
@@ -538,6 +545,7 @@ bool HelloO3dRenderer::is_gpu_idle() const {
 }
 
 void HelloO3dRenderer::shutdown() {
+    if (impl_) set_texture_block_device(nullptr);
     if (gl_) gl_shutdown();
     if (gl_dummy_hwnd_) {
         DestroyWindow(gl_dummy_hwnd_);

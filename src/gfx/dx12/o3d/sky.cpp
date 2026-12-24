@@ -308,7 +308,7 @@ void load_sky_textures(HelloO3dRenderer& r, HelloO3dRenderer::Impl& d, const std
         t / "himmel01.bmp", t / "himmel04.bmp", t / "himmel05.bmp", // day, dusk, night (envir.cfg order)
         t / "Cumulus_1.tga", t / "Cumulus_3.tga", t / "OVC_1.bmp", t / "OVC_2.tga",
         t / "water.tga", t / "water_bump.bmp", t / "water_envmap.bmp"};
-    if (d.sw.tex_attempts == 0) prefetch_textures_cpu(paths); // decode on worker threads; copies only do GPU work
+    if (d.sw.tex_attempts == 0) prefetch_textures_cpu(paths, true); // decode on worker threads; copies only do GPU work
     ++d.sw.tex_attempts;
     bool all_ok = true;
     for (std::uint32_t i = 0; i < kSwTexCount; ++i) {

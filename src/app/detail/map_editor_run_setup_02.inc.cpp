@@ -86,8 +86,19 @@
         ep.type = 0;
         ep.id = o.id;
         ep.link_id = 0;
-        ep.position_local = o.position;
+        // (the object is in editor metres; global.cfg takes them from its tile's corner, in the file's own metres)
+        if (const auto at = world::find_existing_tile_at_world(cfg.global, o.position.x + tile_ox, o.position.y + tile_oy)) {
+            gx = at->grid_x;
+            gy = at->grid_y;
+        }
+        const auto ep_o = map::tile_origin_xy(world.tile_layout(), gx, gy);
+        const auto ep_f = map::tile_fit(cfg.global, gy);
         ep.position = o.position;
+        ep.position.x += tile_ox;
+        ep.position.y += tile_oy;
+        ep.position_local = ep.position;
+        ep.position_local.x = static_cast<float>((ep.position.x - ep_o.first) / ep_f.kx);
+        ep.position_local.y = static_cast<float>((ep.position.y - ep_o.second) / ep_f.ky);
         {
             const float yaw = o.rotation_deg.x * 0.01745329251f * 0.5f;
             ep.rotation_quat.x = 0.f;
@@ -214,12 +225,14 @@
     auto tile_local_from_world = [&](const float wx, const float wy, const std::int32_t gx,
                                      const std::int32_t gy) {
         const auto o = map::tile_origin_xy(world.tile_layout(), gx, gy);
-        return std::pair{wx - o.first, wy - o.second};
+        const auto f = map::tile_fit(cfg.global, gy); // (the numbers of the .map file)
+        return std::pair{static_cast<float>((wx - o.first) / f.kx), static_cast<float>((wy - o.second) / f.ky)};
     };
     auto world_from_tile_local = [&](const float lx, const float ly, const std::int32_t gx,
                                      const std::int32_t gy) {
         const auto o = map::tile_origin_xy(world.tile_layout(), gx, gy);
-        return std::pair{lx + o.first, ly + o.second};
+        const auto f = map::tile_fit(cfg.global, gy);
+        return std::pair{static_cast<float>(lx * f.kx) + o.first, static_cast<float>(ly * f.ky) + o.second};
     };
     auto tile_at_world_xy = [&](const float wx, const float wy) {
         if (const auto ref = world::find_existing_tile_at_world(cfg.global, wx, wy))
@@ -233,6 +246,16 @@
                 return std::pair{tile.grid_x, tile.grid_y};
         }
         return std::pair{tile_gx, tile_gy};
+    };
+    // Lengths on a [worldcoordinates] map are held scaled onto the grid (map::fit_tile_to_grid): the panel shows and
+    // takes the file's metres, so a length typed as 100 is written as 100. 1 on classic maps.
+    auto spline_file_k = [&](const map::SplineInst& s) -> float {
+        if (!cfg.global.world_coordinates) return 1.f;
+        const auto at = tile_at_world_xy(s.position.x + tile_ox, s.position.y + tile_oy);
+        return static_cast<float>(map::tile_fit(cfg.global, at.second).k());
+    };
+    auto attach_file_k = [&](const EditSplineAttachmentEntry& e) -> float {
+        return static_cast<float>(map::tile_fit(cfg.global, e.tile_gy).k());
     };
     auto object_home_tile = [&](const std::int32_t oid, const float wx, const float wy) {
         if (const auto it = spline_attach_obj_to_entry.find(oid); it != spline_attach_obj_to_entry.end()) {
@@ -301,8 +324,8 @@
                 const auto& entry = edit_spline_attachments[sa_it->second];
                 p.id = entry.att.instance_id;
                 p.attach_kind = ui::EditorObjectProps::AttachKind::SplineAttach;
-                p.spline_repeat_step = entry.att.repeat_step;
-                p.spline_repeat_range = entry.att.repeat_range;
+                p.spline_repeat_step = entry.att.repeat_step / attach_file_k(entry);
+                p.spline_repeat_range = entry.att.repeat_range / attach_file_k(entry);
                 p.spline_index = entry.att.spline_index;
                 p.parent_spline_id = entry.parent_spline_id;
                 p.text_slot_count = entry.att.object_text_line_count;
@@ -501,8 +524,8 @@
         p.varparent_id = entry.att.varparent_id;
         p.sco_name = entry.att.sco_path.filename().string();
         p.attach_kind = ui::EditorObjectProps::AttachKind::SplineAttach;
-        p.spline_repeat_step = entry.att.repeat_step;
-        p.spline_repeat_range = entry.att.repeat_range;
+        p.spline_repeat_step = entry.att.repeat_step / attach_file_k(entry);
+        p.spline_repeat_range = entry.att.repeat_range / attach_file_k(entry);
         p.spline_index = entry.att.spline_index;
         p.parent_spline_id = entry.parent_spline_id;
         p.text_slot_count = entry.att.object_text_line_count;
@@ -552,8 +575,8 @@
         p.rot = s.heading_deg;
         p.skew_start = s.skew_start;
         p.skew_end = s.skew_end;
-        p.length = s.length;
-        p.radius = s.radius;
+        p.length = s.length / spline_file_k(s);
+        p.radius = s.radius / spline_file_k(s);
         p.start_grad = s.start_grad;
         p.end_grad = s.end_grad;
         p.use_delta_h = s.use_delta_height || s.is_spline_h;
@@ -586,8 +609,8 @@
         p.rot = s.heading_deg;
         p.skew_start = s.skew_start;
         p.skew_end = s.skew_end;
-        p.length = s.length;
-        p.radius = s.radius;
+        p.length = s.length / spline_file_k(s);
+        p.radius = s.radius / spline_file_k(s);
         p.start_grad = s.start_grad;
         p.end_grad = s.end_grad;
         p.use_delta_h = s.use_delta_height || s.is_spline_h;

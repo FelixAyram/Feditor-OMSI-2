@@ -233,6 +233,7 @@ std::optional<GlobalMap> load_global_map(const std::filesystem::path& global_cfg
     }
 
     discover_tiles_from_disk(map);
+    map.wc_tile_m = world_grid_tile_m(map);
     resolve_entry_world_positions(map);
     if (!map.entrypoints.empty()) {
         const auto& ep0 = map.entrypoints.front();

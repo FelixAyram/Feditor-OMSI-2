@@ -26,6 +26,7 @@ std::atomic<VirtualFileExists> g_vfs_exists{nullptr};
 std::atomic<VirtualFileRead> g_vfs_read{nullptr};
 
 std::mutex g_cpu_tex_mu;
+std::unordered_set<std::string> g_reading; // files the prefetch workers have in their hands (g_cpu_tex_mu)
 std::unordered_map<std::string, std::shared_ptr<CpuRgbaImage>> g_cpu_tex;
 // Full mip chains built on prefetch workers (dilate + box filter moved off the UI thread).
 std::unordered_map<std::string, std::shared_ptr<const texture_detail::RgbaMipChain>> g_mip_tex;
@@ -62,6 +63,28 @@ bool virtual_path_exists(const std::filesystem::path& path) {
     return rd && rd(v, tmp);
 }
 
+std::filesystem::path night_texture_of(const std::filesystem::path& tp) {
+    if (tp.empty() || is_virtual_path(tp)) return {};
+    static std::mutex mu;
+    static std::unordered_map<std::wstring, std::filesystem::path> known;
+    const bool keep = !omsi::vfs::active(); // (co-op: files come and go in RAM)
+    if (keep) {
+        std::lock_guard<std::mutex> lk(mu);
+        if (const auto it = known.find(tp.native()); it != known.end()) return it->second;
+    }
+    const auto night_dir = tp.parent_path() / L"night";
+    auto night = night_dir / tp.filename();
+    if (!path_exists(night)) night = night_dir / (tp.stem().wstring() + L".dds");
+    // (the .sco may name the .bmp while the folder holds the .dds, or the other way round)
+    if (!path_exists(night)) night = night_dir / (tp.stem().wstring() + L".bmp");
+    if (!path_exists(night)) night.clear();
+    if (keep) {
+        std::lock_guard<std::mutex> lk(mu);
+        known.emplace(tp.native(), night);
+    }
+    return night;
+}
+
 std::shared_ptr<const CpuRgbaImage> cpu_texture_cache_take(const std::filesystem::path& path) {
     std::lock_guard<std::mutex> lock(g_cpu_tex_mu);
     const auto it = g_cpu_tex.find(cpu_tex_key(path));
@@ -84,6 +107,13 @@ std::shared_ptr<const RgbaMipChain> cpu_mip_cache_take(const std::filesystem::pa
     auto chain = it->second;
     g_mip_tex.erase(it);
     return chain;
+}
+
+bool texture_being_read(const std::filesystem::path& path) {
+    std::lock_guard<std::mutex> lock(g_cpu_tex_mu);
+    if (g_reading.empty()) return false;
+    return g_reading.count(cpu_tex_key(path)) > 0 ||
+           (!iequals_ext(path, L".dds") && g_reading.count(cpu_tex_key(path.parent_path() / (path.stem().wstring() + L".dds"))) > 0);
 }
 
 void cpu_mip_cache_put(const std::filesystem::path& path, RgbaMipChain chain) {
@@ -224,18 +254,13 @@ void prefetch_texture_cpu_full_res(const std::filesystem::path& path) {
     }
 }
 
-void prefetch_textures_cpu(const std::vector<std::filesystem::path>& paths_in) {
+void prefetch_textures_cpu(const std::vector<std::filesystem::path>& paths_in, const bool exact) {
     // OMSI's night textures (the same file in a `night` folder beside it, looked for by upload_mesh_gpu for every
     // texture without a [matl_nightmap]) are read here too: the main thread read them off the disk itself while
     // creating the streamed objects (stream.upload_scenery stalls of 50-400 ms on an HDD at 100 km/h)
     std::vector<std::filesystem::path> paths = paths_in;
     for (const auto& tp : paths_in) {
-        if (tp.empty() || is_virtual_path(tp)) continue;
-        const auto night_dir = tp.parent_path() / L"night";
-        auto night = night_dir / tp.filename();
-        if (!texture_detail::path_exists(night)) night = night_dir / (tp.stem().wstring() + L".dds");
-        if (!texture_detail::path_exists(night)) night = night_dir / (tp.stem().wstring() + L".bmp");
-        if (texture_detail::path_exists(night)) paths.push_back(std::move(night));
+        if (auto night = texture_detail::night_texture_of(tp); !night.empty()) paths.push_back(std::move(night));
     }
     std::vector<std::filesystem::path> work;
     std::vector<std::filesystem::path> raw_work;
@@ -284,9 +309,17 @@ void prefetch_textures_cpu(const std::vector<std::filesystem::path>& paths_in) {
                 continue;
             }
             if (g_mip_tex.find(c.key) != g_mip_tex.end()) continue;
+            if (!g_reading.insert(c.key).second) continue; // (another worker is at it)
             work.push_back(std::move(c.load_p));
         }
     }
+    struct ReadDone {
+        const std::filesystem::path& p;
+        ~ReadDone() {
+            std::lock_guard<std::mutex> lock(g_cpu_tex_mu);
+            g_reading.erase(cpu_tex_key(p));
+        }
+    };
     std::for_each(std::execution::par, raw_work.begin(), raw_work.end(), [](const std::filesystem::path& p) {
         try {
             std::vector<std::uint8_t> bytes;
@@ -296,16 +329,17 @@ void prefetch_textures_cpu(const std::vector<std::filesystem::path>& paths_in) {
     });
     if (work.empty()) return;
 
-    std::for_each(std::execution::par, work.begin(), work.end(), [](const std::filesystem::path& p) {
+    std::for_each(std::execution::par, work.begin(), work.end(), [exact](const std::filesystem::path& p) {
+        const ReadDone done{p};
         try {
             (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
             std::optional<CpuRgbaImage> img;
             img = load_image_cpu_rgba(p);
             if (img && !img->rgba.empty() && img->width > 0 && img->height > 0) {
                 // Mip chain (scale/dilate/box filter) is pure CPU: build it here on the worker.
-                texture_detail::cpu_mip_cache_put(
-                    p, texture_detail::build_rgba_mip_chain(img->rgba.data(), img->width, img->height,
-                                                            img->width * 4u, 0));
+                auto chain = texture_detail::build_rgba_mip_chain(img->rgba.data(), img->width, img->height, img->width * 4u, 0);
+                if (!exact) texture_detail::compress_mip_chain(chain);
+                texture_detail::cpu_mip_cache_put(p, std::move(chain));
             }
         } catch (...) {
         }

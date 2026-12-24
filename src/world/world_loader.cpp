@@ -256,6 +256,7 @@ void World::load_tile(const map::MapTileRef& ref, const LoadOptions& opts) {
         tile->grid_x = ref.grid_x;
         tile->grid_y = ref.grid_y;
     }
+    map::fit_tile_to_grid(*tile, global_);
     load_parsed_tile(std::move(*tile), opts);
 }
 

@@ -74,6 +74,12 @@ struct GlobalMap {
     bool wc_anchor_set = false;
     std::int32_t wc_anchor_gx = 0;
     std::int32_t wc_anchor_gy = 0;
+    // [worldcoordinates] only: the one tile size (m) the whole map is laid out with, its median row's width, and
+    // each tile's contents are scaled onto it (fit_tile_to_grid). With every row at its own width, roads broke
+    // apart at the tile borders the further they lay from the anchor column (0.9 m on Spandau). Taken once when the
+    // map is read: a tile created later must not change the size under the tiles already loaded.
+    double wc_tile_m = 0.0;
+    bool wc_own_rows = false; // rows at their own width, contents as they are (map merge: it works on the raw files)
     MapCam mapcam{};
     std::vector<GroundTex> ground_textures;
     std::vector<MapTileRef> tiles;
@@ -238,6 +244,9 @@ struct MapTileData {
     // Ids in pure .map parse order; never cleared/rebuilt by sync_tile_lists_only.
     std::vector<std::int32_t> splines_from_file_order;
     bool has_terrain = false;
+    // what the contents were scaled by to fit the map's grid (fit_tile_to_grid): write_tile_map_file undoes it
+    double fit_kx = 1.0;
+    double fit_ky = 1.0;
 };
 
 // Fill length_accum when missing: sum of previous chain segment lengths via prev_id.

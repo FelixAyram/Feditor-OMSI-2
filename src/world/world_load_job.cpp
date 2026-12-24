@@ -46,13 +46,14 @@ std::shared_ptr<const map::MapTileLayout> cached_tile_layout(const map::GlobalMa
     static bool anchor_set = false;
     static std::int32_t anchor_gx = 0;
     static std::int32_t anchor_gy = 0;
+    static double tile_m = 0.0;
     std::lock_guard<std::mutex> lk(mu);
     // (not keyed by the GlobalMap's address: the stream worker and the UI hold separate copies of the same map,
     //  and alternating callers rebuilt the whole 369-tile layout on almost every call - 4 % of the tile-crossing spikes)
     (void)owner;
     if (!layout || tiles != global.tiles.size() || root != global.root ||
         anchor_set != global.wc_anchor_set || anchor_gx != global.wc_anchor_gx ||
-        anchor_gy != global.wc_anchor_gy) {
+        anchor_gy != global.wc_anchor_gy || tile_m != global.wc_tile_m) {
         layout = std::make_shared<const map::MapTileLayout>(map::build_map_tile_layout(global));
         owner = &global;
         tiles = global.tiles.size();
@@ -60,6 +61,7 @@ std::shared_ptr<const map::MapTileLayout> cached_tile_layout(const map::GlobalMa
         anchor_set = global.wc_anchor_set;
         anchor_gx = global.wc_anchor_gx;
         anchor_gy = global.wc_anchor_gy;
+        tile_m = global.wc_tile_m;
     }
     return layout;
 }
@@ -406,6 +408,7 @@ void AsyncWorldLoader::worker() {
                         parsed[i]->grid_x = tiles[i].grid_x;
                         parsed[i]->grid_y = tiles[i].grid_y;
                     }
+                    map::fit_tile_to_grid(*parsed[i], global_);
                 }
             } catch (const std::exception& e) {
                 log::error(std::string("world_load_job parse tile: ") + e.what());

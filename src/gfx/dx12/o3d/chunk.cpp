@@ -716,6 +716,7 @@ bool HelloO3dRenderer::set_chunk_freetex_variant(std::size_t chunk_index, std::s
                                     nj->chain = texture_detail::build_rgba_mip_chain(img->rgba.data(), img->width,
                                                                                      img->height, img->width * 4u, 0u);
                                 }
+                                texture_detail::compress_mip_chain(nj->chain);
                             } catch (...) {
                             }
                             nj->done.store(true, std::memory_order_release);

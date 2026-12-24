@@ -5,8 +5,11 @@
 // (tile_2402_11279, the column west) end on its two edges in OMSI. Rows of such maps are w(gy) wide and
 // high, w(gy) = 2πR·cos(lat(gy))/2^16 (371.9764 m for row 11279), and tiles of the same column sit straight
 // above each other around the camera - the layout used to count columns from the map's westmost one
-// (2379), which put row 11280 0.68 m west of row 11279 at column 2403.
+// (2379), which put row 11280 0.68 m west of row 11279 at column 2403. Now the whole map has one tile size and each
+// tile's contents are scaled onto it (fit_tile_to_grid), so the joints close wherever the session starts.
 
+#include "omsi/editor_map_workspace.hpp"
+#include "omsi/map_attachment.hpp"
 #include "omsi/map_tile_layout.hpp"
 #include "omsi/spline_types.hpp"
 
@@ -75,12 +78,14 @@ Gaps spandau_gaps(const omsi::map::GlobalMap& g, const omsi::map::MapTileLayout&
 
     const V2 north_local = object_point(s.crossing, s.crossing_heading, {0.0, 8.5});
     const V2 south_local = object_point(s.crossing, s.crossing_heading, {0.0, -8.5});
-    const V2 north{t79.origin_x + north_local.x, t79.origin_y + north_local.y};
-    const V2 south{t79.origin_x + south_local.x, t79.origin_y + south_local.y};
+    // (each tile's contents on the map's grid; 1 with wc_own_rows)
+    const auto f79 = omsi::map::tile_fit(g, 11279), f80 = omsi::map::tile_fit(g, 11280);
+    const V2 north{t79.origin_x + north_local.x * f79.kx, t79.origin_y + north_local.y * f79.ky};
+    const V2 south{t79.origin_x + south_local.x * f79.kx, t79.origin_y + south_local.y * f79.ky};
 
     const V2 e76 = spline_end(s.s76, s.s76_heading, s.s76_length, s.s76_radius);
-    const V2 end76{t80.origin_x + e76.x, t80.origin_y + e76.y};
-    const V2 start78{w79.origin_x + s.s78.x, w79.origin_y + s.s78.y};
+    const V2 end76{t80.origin_x + e76.x * f80.kx, t80.origin_y + e76.y * f80.ky};
+    const V2 start78{w79.origin_x + s.s78.x * f79.kx, w79.origin_y + s.s78.y * f79.ky};
 
     Gaps out{};
     out.north = std::hypot(end76.x - north.x, end76.y - north.y);
@@ -95,7 +100,61 @@ void write_stub(const fs::path& p) {
 
 } // namespace
 
-int main() {
+// wc_tile_grid_test <map folder>: every tile scaled onto the grid, written to a scratch file and read back must hold
+// the numbers of the original file.
+int check_saving(const fs::path& map_dir) {
+    const auto g = omsi::map::load_global_map(map_dir / "global.cfg");
+    if (!g) return fail("no global.cfg");
+    const fs::path omsi_root = map_dir.parent_path().parent_path();
+    const fs::path out = fs::temp_directory_path() / "omsi_wc_tile_grid_save";
+    std::error_code ec;
+    fs::create_directories(out, ec);
+    std::size_t tiles = 0, values = 0, off = 0;
+    double worst = 0.0;
+    auto cmp = [&](const float a, const float b) {
+        ++values;
+        const double d = std::abs(static_cast<double>(a) - b);
+        worst = (std::max)(worst, d / (std::max)(1.0, std::abs(static_cast<double>(a))));
+        if (a != b) ++off;
+    };
+    for (const auto& ref : g->tiles) {
+        if (tiles >= 60) break;
+        const auto a = omsi::map::load_map_tile(ref.tile_path, omsi_root);
+        if (!a) continue;
+        auto t = *a;
+        omsi::map::fit_tile_to_grid(t, *g);
+        const fs::path file = out / ref.tile_path.filename();
+        if (!omsi::map::write_tile_map_file(file, t, omsi_root, ref.tile_path)) return fail("write");
+        const auto b = omsi::map::load_map_tile(file, omsi_root);
+        if (!b || b->splines.size() != a->splines.size() || b->objects.size() != a->objects.size() ||
+            b->spline_attachments.size() != a->spline_attachments.size())
+            return fail("entries lost in " + file.filename().string());
+        ++tiles;
+        for (std::size_t i = 0; i < a->objects.size(); ++i) {
+            cmp(a->objects[i].position.x, b->objects[i].position.x);
+            cmp(a->objects[i].position.y, b->objects[i].position.y);
+        }
+        for (std::size_t i = 0; i < a->splines.size(); ++i) {
+            cmp(a->splines[i].position.x, b->splines[i].position.x);
+            cmp(a->splines[i].position.y, b->splines[i].position.y);
+            cmp(a->splines[i].length, b->splines[i].length);
+            cmp(a->splines[i].radius, b->splines[i].radius);
+            cmp(a->splines[i].local_length, b->splines[i].local_length);
+        }
+        for (std::size_t i = 0; i < a->spline_attachments.size(); ++i) {
+            cmp(a->spline_attachments[i].offset_along, b->spline_attachments[i].offset_along);
+            cmp(a->spline_attachments[i].repeat_step, b->spline_attachments[i].repeat_step);
+            cmp(a->spline_attachments[i].repeat_range, b->spline_attachments[i].repeat_range);
+        }
+    }
+    fs::remove_all(out, ec);
+    std::cout << map_dir.filename().string() << ": " << tiles << " tiles, " << values << " numbers, " << off
+              << " differ, worst " << worst * 1e6 << " millionths\n";
+    return worst > 4e-7 ? /* 0.2 mm */ fail("saving changes the map") : 0;
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1) return check_saving(argv[1]);
     const fs::path root = fs::temp_directory_path() / "omsi_wc_tile_grid_test";
     std::error_code ec;
     fs::remove_all(root, ec);
@@ -132,13 +191,55 @@ int main() {
 
     // the old layout (westmost column as anchor) is what broke the crossing: proves the check sees it
     {
-        const auto old_layout = omsi::map::build_map_tile_layout(g, 2379, 11279);
-        const auto gaps = spandau_gaps(g, old_layout);
+        auto go = g;
+        go.wc_own_rows = true;
+        const auto old_layout = omsi::map::build_map_tile_layout(go, 2379, 11279);
+        const auto gaps = spandau_gaps(go, old_layout);
         if (gaps.north < 0.5) return fail("old anchor north gap only " + std::to_string(gaps.north));
-        std::cout << "old anchor (2379): north gap " << gaps.north << " m, south gap " << gaps.south << " m\n";
+        std::cout << "own rows, anchor 2379: north gap " << gaps.north << " m, south gap " << gaps.south << " m\n";
     }
 
-    // the session anchored on the crossing's tile: both joints close (OMSI: 0.5 mm north, ~1 cm south)
+    // one tile size: closed from the farthest anchor too, in any row
+    for (const auto& [ax, ay] : {std::pair{2379, 11279}, std::pair{2413, 11290}}) {
+        const auto layout = omsi::map::build_map_tile_layout(g, ax, ay);
+        const auto gaps = spandau_gaps(g, layout);
+        std::cout << "one size, anchor " << ax << ": north gap " << gaps.north << " m, south gap " << gaps.south << " m\n";
+        // (one factor per tile, though its lower edge is 2.8 cm wider than its upper one: up to 6 cm on Spandau's 324
+        // joints, 1.3 cm on average; it was 93 cm)
+        if (gaps.north > 0.035 || gaps.south > 0.035) return fail("joint open far from the anchor");
+    }
+
+    // a tile scaled onto the grid goes back to the file's own numbers
+    {
+        omsi::map::MapTileData t{};
+        t.path = root / "tile_2413_11290.map";
+        t.grid_x = 2413;
+        t.grid_y = 11290;
+        omsi::map::MapObjectInst o{};
+        o.position = {186.f, 371.5f, 33.f, 1.f};
+        t.objects.push_back(o);
+        omsi::map::SplineInst sp{};
+        sp.position = {12.5f, 300.25f, 33.f, 1.f};
+        sp.length = 100.f;
+        sp.radius = -250.f;
+        t.splines.push_back(sp);
+        omsi::map::MapSplineAttachmentInst a{};
+        a.repeat_step = 10.f;
+        a.repeat_range = 100.f;
+        t.spline_attachments.push_back(a);
+        omsi::map::fit_tile_to_grid(t, g);
+        omsi::map::fit_tile_to_grid(t, g); // (twice is once)
+        if (std::abs(t.splines[0].length - 100.f) < 0.02f) return fail("the far row was not scaled");
+        if (omsi::map::enumerate_spline_attachment_along(t.spline_attachments[0], t.splines[0]).size() != 11)
+            return fail("a row of objects lost one to rounding");
+        omsi::map::unfit_tile(t);
+        if (t.objects[0].position.x != 186.f || t.objects[0].position.y != 371.5f || t.splines[0].length != 100.f ||
+            t.splines[0].radius != -250.f || t.splines[0].position.x != 12.5f || t.splines[0].position.y != 300.25f ||
+            t.spline_attachments[0].repeat_step != 10.f || t.spline_attachments[0].repeat_range != 100.f)
+            return fail("the file's numbers changed");
+    }
+
+    // the session anchored on the crossing's tile: both joints close (3 cm at most, see above)
     {
         auto gs = g;
         omsi::map::set_world_grid_anchor(gs, 2403, 11279);
@@ -146,7 +247,7 @@ int main() {
         if (layout.origin_anchor_gx != 2403 || layout.origin_anchor_gy != 11279) return fail("anchor not used");
         const auto gaps = spandau_gaps(gs, layout);
         std::cout << "anchor (2403,11279): north gap " << gaps.north << " m, south gap " << gaps.south << " m\n";
-        if (gaps.north > 0.01) return fail("north joint gap " + std::to_string(gaps.north));
+        if (gaps.north > 0.035) return fail("north joint gap " + std::to_string(gaps.north));
         if (gaps.south > 0.03) return fail("south joint gap " + std::to_string(gaps.south));
     }
 

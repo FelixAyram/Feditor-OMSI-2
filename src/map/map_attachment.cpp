@@ -231,8 +231,9 @@ std::vector<float> enumerate_spline_attachment_along(const MapSplineAttachmentIn
     const float end = start + range;
     float along = start;
     for (int guard = 0; guard < 4096; ++guard) {
-        if (along < 0.f || along > length) break;
-        out.push_back(along);
+        // (1 mm: ten steps of a tenth of the length may add up to a hair more than the length)
+        if (along < 0.f || along > length + 1.e-3f) break;
+        out.push_back(std::min(along, length));
         const float next = along + step;
         if (next > end + 0.001f) break;
         along = next;

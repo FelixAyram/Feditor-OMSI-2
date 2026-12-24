@@ -783,6 +783,7 @@
                 tile.path = ref.tile_path;
                 tile.grid_x = gx;
                 tile.grid_y = gy;
+                map::fit_tile_to_grid(tile, cfg.global);
                 world.tiles_mut().push_back(std::move(tile));
             }
             break;

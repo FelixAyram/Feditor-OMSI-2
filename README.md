@@ -25,11 +25,20 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.28](#new-in-128) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.29](#new-in-129) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.29
+
+- **Roads line up on real-world maps:** on maps that use real-world coordinates, roads could look shifted sideways where two tiles meet, more so the farther you were from the starting point. In Berlin-Spandau the largest gap was 93 cm; now it is 6 cm, and about 1 cm on average. The map files were fine and need no repair. If you moved roads in Feditor to close those gaps, check those spots again.
+- **Heavy maps run better:** in our test, Grande Porto in Ultra, with the traffic replaced by articulated buses, went from about 31 to 37 fps, with half as many long freezes (Ryzen 5 3400G and RX 570).
+- **Less video memory:** textures are now compressed when they load. In the same test, use fell from 6.5 to 4.8 GB.
+- **Entry points stay where you put them:** on real-world maps, moving a start point could save it in the wrong place. Fixed.
+
+Results depend on the PC, the map and the settings.
 
 ## New in 1.28
 

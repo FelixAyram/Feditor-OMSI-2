@@ -155,6 +155,7 @@ add_library(omsi_core
     src/gfx/dx12/renderer/shutdown.cpp
     src/gfx/dx12/renderer/srv_heap.cpp
     src/gfx/dx12/renderer/swapchain.cpp
+    src/gfx/dx12/texture/bc7_encode.cpp
     src/gfx/dx12/texture/dds_decode.cpp
     src/gfx/dx12/texture/load_dds.cpp
     src/gfx/dx12/texture/load_file.cpp

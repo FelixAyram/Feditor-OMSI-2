@@ -3618,8 +3618,8 @@
                         p.rot = s.heading_deg;
                         p.skew_start = s.skew_start;
                         p.skew_end = s.skew_end;
-                        p.length = s.length;
-                        p.radius = s.radius;
+                        p.length = s.length / spline_file_k(s);
+                        p.radius = s.radius / spline_file_k(s);
                         p.start_grad = s.start_grad;
                         p.end_grad = s.end_grad;
                         p.use_delta_h = s.use_delta_height || s.is_spline_h;
@@ -6609,6 +6609,9 @@
                     const std::int64_t dpriv = static_cast<std::int64_t>(private_bytes) -
                                               static_cast<std::int64_t>(s_prev_priv);
                     s_prev_priv = private_bytes;
+                    const auto vm = gfx::dx12::texture_memory();
+                    log::info("VRAM used_mb=" + std::to_string(vm.used_mb) + " budget_mb=" + std::to_string(vm.budget_mb) +
+                              " tex_blocks=" + std::to_string(vm.blocks) + " spare=" + std::to_string(vm.spare));
                     log::info("MEM60 ws_mb=" + std::to_string(working / (1024ull * 1024ull)) +
                               " priv_mb=" + std::to_string(private_bytes / (1024ull * 1024ull)) +
                               " dpriv_mb=" + std::to_string(dpriv / (1024ll * 1024ll)) +

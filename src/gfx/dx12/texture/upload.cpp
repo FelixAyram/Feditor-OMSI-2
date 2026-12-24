@@ -2,6 +2,7 @@
 #include <functional>
 #include "gfx/dx12/dx12_texture.hpp"
 #include "gfx/dx12/texture/internal.hpp"
+#include "gfx/dx12/texture/bc7_encode.hpp"
 #include "gfx/dx12/common/dx12_common.hpp"
 #include "gfx/dx12/dx12_helpers.hpp"
 #include "omsi/logger.hpp"
@@ -9,8 +10,15 @@
 #include <objbase.h>
 #include <wincodec.h>
 
+#include <dxgi1_6.h>
+
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
+#include <thread>
+#include <chrono>
+#include <cstdlib>
+#include <mutex>
 #include <cctype>
 #include <cmath>
 #include <cwchar>
@@ -40,6 +48,225 @@ namespace {
 thread_local bool t_ignore_max_edge = false;
 }
 void set_thread_ignore_texture_max_edge(bool on) { t_ignore_max_edge = on; }
+
+// (o3d/draw.cpp: staging buffers used again instead of made and faulted in for every texture)
+Microsoft::WRL::ComPtr<ID3D12Resource> pool_acquire_buffer(ID3D12Device* device, D3D12_HEAP_TYPE heap, UINT64 size,
+                                                          D3D12_RESOURCE_STATES create_state,
+                                                          D3D12_RESOURCE_STATES final_state,
+                                                          D3D12_RESOURCE_STATES* cur_state);
+void pool_retire_buffer(Microsoft::WRL::ComPtr<ID3D12Resource>&& r);
+
+namespace {
+// Video memory for the textures in blocks of 65 MB (three 2048 x 2048 with their mips), one behind the other. A resource with memory of its own is a
+// kernel call each that holds up every other thread of the driver; a place in a block is next to nothing. A block
+// lives as long as a texture in it (each holds it as private data).
+struct TexBlock final : IUnknown {
+    std::atomic<ULONG> refs{1};
+    Microsoft::WRL::ComPtr<ID3D12Heap> heap;
+    ID3D12Device* device = nullptr; // (compared only)
+    UINT64 used = 0;
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+        if (iid != __uuidof(IUnknown)) return *out = nullptr, E_NOINTERFACE;
+        *out = this;
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override;
+};
+constexpr UINT64 kTexBlockBytes = 65ull << 20;
+constexpr std::size_t kOpenBlocks = 4; // (blocks with room left: a small texture fills what a big one left over)
+constexpr std::size_t kSpareBlocks = 2;
+std::atomic<std::uint64_t> g_blocks_alive{0};
+constexpr GUID kTexBlockGuid = {0x5b1c3f0e, 0x7a0d, 0x4c52, {0x9f, 0x31, 0x6e, 0x2a, 0x84, 0xd0, 0x17, 0xc9}};
+std::mutex g_block_mu; // (never freed at exit: the maker thread may be waiting on them)
+std::condition_variable& block_cv() {
+    static auto* cv = new std::condition_variable();
+    return *cv;
+}
+struct BlockStore {
+    Microsoft::WRL::ComPtr<ID3D12Device> device;
+    std::vector<Microsoft::WRL::ComPtr<TexBlock>> open, spare;
+};
+BlockStore& blocks() {
+    static auto* b = new BlockStore();
+    return *b;
+}
+Microsoft::WRL::ComPtr<TexBlock> make_block(ID3D12Device* device) {
+    D3D12_HEAP_DESC hd{};
+    hd.SizeInBytes = kTexBlockBytes;
+    hd.Properties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+    hd.Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+    Microsoft::WRL::ComPtr<TexBlock> nb;
+    nb.Attach(new TexBlock());
+    g_blocks_alive.fetch_add(1);
+    nb->device = device;
+    // (0x1000 = CREATE_NOT_ZEROED: every texel is written; an older Windows does not know it)
+    for (const UINT extra : {0x1000u, 0u}) {
+        hd.Flags = static_cast<D3D12_HEAP_FLAGS>(D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES | extra);
+        if (SUCCEEDED(device->CreateHeap(&hd, IID_PPV_ARGS(nb->heap.ReleaseAndGetAddressOf())))) return nb;
+    }
+    return nullptr;
+}
+void bury_dead_heaps();
+// Making a block waits for Windows to find that much video memory - tens of ms, hundreds on a card that is full. A
+// thread of its own does it ahead of time.
+void start_block_maker() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        std::thread([] {
+            for (;;) {
+                Microsoft::WRL::ComPtr<ID3D12Device> dev;
+                {
+                    std::unique_lock<std::mutex> lk(g_block_mu);
+                    if (block_cv().wait_for(lk, std::chrono::seconds(2),
+                                            [] { return blocks().device && blocks().spare.size() < kSpareBlocks; }))
+                        dev = blocks().device;
+                }
+                bury_dead_heaps();
+                if (!dev) continue;
+                auto b = make_block(dev.Get());
+                const bool made = b != nullptr;
+                {
+                    std::lock_guard<std::mutex> lk(g_block_mu);
+                    if (made && blocks().device == dev) blocks().spare.push_back(std::move(b));
+                }
+                if (!made) std::this_thread::sleep_for(std::chrono::seconds(1)); // (no memory: not over and over)
+            }
+        }).detach();
+    });
+}
+// (its last texture is only just being destroyed when a block goes: its memory is given back a little later)
+struct DeadHeap {
+    std::chrono::steady_clock::time_point at;
+    Microsoft::WRL::ComPtr<ID3D12Heap> heap;
+};
+std::mutex g_dead_mu;
+std::vector<DeadHeap> g_dead;
+ULONG TexBlock::Release() {
+    const ULONG n = --refs;
+    if (n == 0) {
+        {
+            std::lock_guard<std::mutex> lk(g_dead_mu);
+            g_dead.push_back({std::chrono::steady_clock::now(), std::move(heap)});
+        }
+        g_blocks_alive.fetch_sub(1);
+        delete this;
+    }
+    return n;
+}
+void bury_dead_heaps() {
+    std::vector<DeadHeap> go; // (freed after the lock)
+    std::lock_guard<std::mutex> lk(g_dead_mu);
+    const auto now = std::chrono::steady_clock::now();
+    for (std::size_t i = 0; i < g_dead.size();) {
+        if (now - g_dead[i].at > std::chrono::seconds(3)) {
+            go.push_back(std::move(g_dead[i]));
+            g_dead[i] = std::move(g_dead.back());
+            g_dead.pop_back();
+        } else {
+            ++i;
+        }
+    }
+}
+bool env_off(const char* name) {
+    const char* e = std::getenv(name);
+    return e && *e == '0';
+}
+// (any thread) an empty texture waiting for its copy
+Microsoft::WRL::ComPtr<ID3D12Resource> make_texture(ID3D12Device* device, const D3D12_RESOURCE_DESC& desc) {
+    static const bool s_blocks = !env_off("FEDITOR_TEX_BLOCKS");
+    Microsoft::WRL::ComPtr<ID3D12Resource> r;
+    if (s_blocks) {
+        const D3D12_RESOURCE_ALLOCATION_INFO ai = device->GetResourceAllocationInfo(0, 1, &desc);
+        if (ai.SizeInBytes > 0 && ai.SizeInBytes <= kTexBlockBytes && ai.Alignment <= D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT) {
+            Microsoft::WRL::ComPtr<TexBlock> b;
+            UINT64 at = 0;
+            {
+                std::unique_lock<std::mutex> lk(g_block_mu);
+                auto& st = blocks();
+                if (st.device.Get() == device) {
+                    for (auto& o : st.open)
+                        if (o->used + ai.SizeInBytes <= kTexBlockBytes) {
+                            b = o;
+                            break;
+                        }
+                    if (!b) {
+                        if (!st.spare.empty()) {
+                            b = std::move(st.spare.back());
+                            st.spare.pop_back();
+                            block_cv().notify_one();
+                        } else {
+                            lk.unlock();
+                            b = make_block(device);
+                            lk.lock();
+                        }
+                        if (b && st.device.Get() == device) {
+                            // (the fullest one goes: no more is put in it, its textures keep it)
+                            if (st.open.size() >= kOpenBlocks)
+                                st.open.erase(std::max_element(st.open.begin(), st.open.end(),
+                                                               [](const auto& x, const auto& y) { return x->used < y->used; }));
+                            st.open.push_back(b);
+                        }
+                    }
+                    if (b) {
+                        at = b->used;
+                        b->used += (ai.SizeInBytes + D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT - 1) &
+                                   ~static_cast<UINT64>(D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT - 1);
+                    }
+                }
+            }
+            if (b && SUCCEEDED(device->CreatePlacedResource(b->heap.Get(), at, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                            IID_PPV_ARGS(r.GetAddressOf()))) &&
+                SUCCEEDED(r->SetPrivateDataInterface(kTexBlockGuid, b.Get())))
+                return r;
+            r.Reset();
+        }
+    }
+    CD3DX12_HEAP_PROPERTIES default_heap(D3D12_HEAP_TYPE_DEFAULT);
+    throw_hr(device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST,
+                                             nullptr, IID_PPV_ARGS(r.ReleaseAndGetAddressOf())),
+             "texture resource");
+    return r;
+}
+} // namespace
+void set_texture_block_device(ID3D12Device* device) {
+    BlockStore old; // (let go after the lock)
+    {
+        std::lock_guard<std::mutex> lk(g_block_mu);
+        std::swap(old, blocks());
+        blocks().device = omsi::gfx::gl::mirror::enabled() || env_off("FEDITOR_TEX_BLOCKS") ? nullptr : device;
+    }
+    if (device) start_block_maker();
+    block_cv().notify_one();
+}
+
+TextureMemory texture_memory() {
+    TextureMemory m;
+    static ID3D12Device* s_of = nullptr; // (compared only)
+    static Microsoft::WRL::ComPtr<IDXGIAdapter3> s_adapter;
+    Microsoft::WRL::ComPtr<ID3D12Device> dev;
+    {
+        std::lock_guard<std::mutex> lk(g_block_mu);
+        dev = blocks().device;
+        m.spare = blocks().spare.size();
+    }
+    m.blocks = g_blocks_alive.load();
+    if (!dev) return m;
+    if (s_of != dev.Get()) {
+        s_of = dev.Get();
+        s_adapter.Reset();
+        Microsoft::WRL::ComPtr<IDXGIFactory4> f;
+        if (SUCCEEDED(CreateDXGIFactory2(0, IID_PPV_ARGS(f.GetAddressOf()))))
+            (void)f->EnumAdapterByLuid(dev->GetAdapterLuid(), IID_PPV_ARGS(s_adapter.GetAddressOf()));
+    }
+    DXGI_QUERY_VIDEO_MEMORY_INFO vi{};
+    if (s_adapter && SUCCEEDED(s_adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &vi))) {
+        m.used_mb = vi.CurrentUsage >> 20;
+        m.budget_mb = vi.Budget >> 20;
+    }
+    return m;
+}
 
 namespace texture_detail {
 
@@ -248,7 +475,68 @@ Dx12Texture upload_rgba_texture(ID3D12Device* device, ID3D12GraphicsCommandList*
                                  build_rgba_mip_chain(pixels, width, height, src_stride, mip_levels));
 }
 
-// UI-thread part: committed resource + staging copy of a prebuilt chain + SRV. No per-texel work here.
+namespace {
+DXGI_FORMAT chain_format(const RgbaMipChain& chain) { return chain.bc7 ? DXGI_FORMAT_BC7_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM; }
+// the texture and a staging buffer with every level in it
+void make_rgba_resources(ID3D12Device* device, const RgbaMipChain& chain,
+                                  Microsoft::WRL::ComPtr<ID3D12Resource>& texture,
+                                  Microsoft::WRL::ComPtr<ID3D12Resource>& staging,
+                                  std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT>& footprints) {
+    const std::uint32_t width = chain.width;
+    const std::uint32_t height = chain.height;
+    const UINT levels = chain.levels;
+
+    D3D12_RESOURCE_DESC tex_desc{};
+    tex_desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    tex_desc.Width = width;
+    tex_desc.Height = height;
+    tex_desc.DepthOrArraySize = 1;
+    tex_desc.MipLevels = static_cast<UINT16>(levels);
+    tex_desc.Format = chain_format(chain);
+    tex_desc.SampleDesc.Count = 1;
+    tex_desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+
+    texture = make_texture(device, tex_desc);
+
+    footprints.resize(levels);
+    std::vector<UINT> num_rows(levels);
+    std::vector<UINT64> row_sizes(levels);
+    UINT64 total_bytes = 0;
+    device->GetCopyableFootprints(&tex_desc, 0, levels, 0, footprints.data(), num_rows.data(),
+                                  row_sizes.data(), &total_bytes);
+
+    staging = pool_acquire_buffer(device, D3D12_HEAP_TYPE_UPLOAD, total_bytes, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                  D3D12_RESOURCE_STATE_GENERIC_READ, nullptr);
+    void* mapped = nullptr;
+    if (!staging || FAILED(staging->Map(0, nullptr, &mapped)) || !mapped) throw std::runtime_error("rgba texture upload");
+    auto* dst_base = static_cast<std::uint8_t*>(mapped);
+    for (UINT mip = 0; mip < levels; ++mip) {
+        const std::uint32_t mw = (std::max)(1u, width >> mip);
+        const std::uint32_t mh = (std::max)(1u, height >> mip);
+        const auto& src = chain.mips[mip];
+        auto* dst = dst_base + footprints[mip].Offset;
+        const UINT row_pitch = footprints[mip].Footprint.RowPitch;
+        const std::size_t row = chain.bc7 ? (mw + 3u) / 4u * 16u : mw * 4u;
+        const std::uint32_t rows = chain.bc7 ? (mh + 3u) / 4u : mh;
+        for (std::uint32_t y = 0; y < rows; ++y) std::memcpy(dst + y * row_pitch, src.data() + y * row, row);
+    }
+    staging->Unmap(0, nullptr);
+}
+} // namespace
+
+void compress_mip_chain(RgbaMipChain& chain) {
+    static const bool s_on = !env_off("FEDITOR_TEX_BC7");
+    if (!s_on || chain.bc7 || chain.levels == 0 || chain.mips.size() < chain.levels) return;
+    if (omsi::gfx::gl::mirror::enabled()) return; // (OpenGL takes the pixels)
+    // (whole blocks only at the top level; up to 128 x 128 it takes the smallest 64 KB of video memory either way)
+    if (chain.width % 4u != 0 || chain.height % 4u != 0 || chain.width * chain.height <= 128u * 128u) return;
+    for (std::uint32_t mip = 0; mip < chain.levels; ++mip)
+        chain.mips[mip] = encode_bc7(chain.mips[mip].data(), (std::max)(1u, chain.width >> mip), (std::max)(1u, chain.height >> mip));
+    chain.bc7 = true;
+}
+
+// UI-thread part: the texture, its staging copy and the SRV of a prebuilt chain. No per-texel work here. (Making the
+// resources on the prefetch workers as well was slower: the driver holds up the main thread for each of them.)
 Dx12Texture upload_rgba_mip_chain(ID3D12Device* device, ID3D12GraphicsCommandList* cmd_list,
                                   const D3D12_CPU_DESCRIPTOR_HANDLE srv_cpu,
                                   const D3D12_GPU_DESCRIPTOR_HANDLE srv_gpu, const RgbaMipChain& chain) {
@@ -262,51 +550,8 @@ Dx12Texture upload_rgba_mip_chain(ID3D12Device* device, ID3D12GraphicsCommandLis
     if (omsi::gfx::gl::mirror::enabled())
         return gl_placeholder(device, srv_cpu, srv_gpu, DXGI_FORMAT_R8G8B8A8_UNORM, width, height,
                               [&](ID3D12Resource* r) { omsi::gfx::gl::mirror::register_rgba(r, width, height, chain.mips, levels); });
-
-    D3D12_RESOURCE_DESC tex_desc{};
-    tex_desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    tex_desc.Width = width;
-    tex_desc.Height = height;
-    tex_desc.DepthOrArraySize = 1;
-    tex_desc.MipLevels = static_cast<UINT16>(levels);
-    tex_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    tex_desc.SampleDesc.Count = 1;
-    tex_desc.Flags = D3D12_RESOURCE_FLAG_NONE;
-
-    CD3DX12_HEAP_PROPERTIES default_heap(D3D12_HEAP_TYPE_DEFAULT);
-    throw_hr(device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &tex_desc,
-                                              D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                              IID_PPV_ARGS(out.resource.GetAddressOf())),
-             "rgba texture resource");
-
-    std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(levels);
-    std::vector<UINT> num_rows(levels);
-    std::vector<UINT64> row_sizes(levels);
-    UINT64 total_bytes = 0;
-    device->GetCopyableFootprints(&tex_desc, 0, levels, 0, footprints.data(), num_rows.data(),
-                                  row_sizes.data(), &total_bytes);
-
-    CD3DX12_HEAP_PROPERTIES upload_heap(D3D12_HEAP_TYPE_UPLOAD);
-    CD3DX12_RESOURCE_DESC upload_desc = CD3DX12_RESOURCE_DESC::Buffer(total_bytes);
-    out.upload_staging.Reset();
-    throw_hr(device->CreateCommittedResource(&upload_heap, D3D12_HEAP_FLAG_NONE, &upload_desc,
-                                              D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-                                              IID_PPV_ARGS(out.upload_staging.GetAddressOf())),
-             "rgba texture upload");
-
-    void* mapped = nullptr;
-    out.upload_staging->Map(0, nullptr, &mapped);
-    auto* dst_base = static_cast<std::uint8_t*>(mapped);
-    for (UINT mip = 0; mip < levels; ++mip) {
-        const std::uint32_t mw = (std::max)(1u, width >> mip);
-        const std::uint32_t mh = (std::max)(1u, height >> mip);
-        const auto& src = chain.mips[mip];
-        auto* dst = dst_base + footprints[mip].Offset;
-        const UINT row_pitch = footprints[mip].Footprint.RowPitch;
-        for (std::uint32_t y = 0; y < mh; ++y)
-            std::memcpy(dst + y * row_pitch, src.data() + static_cast<std::size_t>(y) * mw * 4u, mw * 4u);
-    }
-    out.upload_staging->Unmap(0, nullptr);
+    std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints;
+    make_rgba_resources(device, chain, out.resource, out.upload_staging, footprints);
 
     for (UINT mip = 0; mip < levels; ++mip) {
         D3D12_TEXTURE_COPY_LOCATION dst_loc{};
@@ -326,7 +571,7 @@ Dx12Texture upload_rgba_mip_chain(ID3D12Device* device, ID3D12GraphicsCommandLis
     cmd_list->ResourceBarrier(1, &barrier);
 
     D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc{};
-    srv_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    srv_desc.Format = chain_format(chain);
     srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
     srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     srv_desc.Texture2D.MipLevels = levels;
@@ -364,11 +609,7 @@ Dx12Texture upload_bc_texture(ID3D12Device* device, ID3D12GraphicsCommandList* c
     tex_desc.SampleDesc.Count = 1;
     tex_desc.Flags = D3D12_RESOURCE_FLAG_NONE;
 
-    CD3DX12_HEAP_PROPERTIES default_heap(D3D12_HEAP_TYPE_DEFAULT);
-    throw_hr(device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &tex_desc,
-                                              D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                              IID_PPV_ARGS(out.resource.GetAddressOf())),
-             "bc texture resource");
+    out.resource = make_texture(device, tex_desc);
 
     std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(levels);
     std::vector<UINT> num_rows(levels);
@@ -377,12 +618,9 @@ Dx12Texture upload_bc_texture(ID3D12Device* device, ID3D12GraphicsCommandList* c
     device->GetCopyableFootprints(&tex_desc, 0, levels, 0, footprints.data(), num_rows.data(),
                                   row_sizes.data(), &total_bytes);
 
-    CD3DX12_HEAP_PROPERTIES upload_heap(D3D12_HEAP_TYPE_UPLOAD);
-    CD3DX12_RESOURCE_DESC upload_desc = CD3DX12_RESOURCE_DESC::Buffer(total_bytes);
-    throw_hr(device->CreateCommittedResource(&upload_heap, D3D12_HEAP_FLAG_NONE, &upload_desc,
-                                              D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-                                              IID_PPV_ARGS(out.upload_staging.GetAddressOf())),
-             "bc texture upload");
+    out.upload_staging = pool_acquire_buffer(device, D3D12_HEAP_TYPE_UPLOAD, total_bytes, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                             D3D12_RESOURCE_STATE_GENERIC_READ, nullptr);
+    if (!out.upload_staging) throw std::runtime_error("bc texture upload");
 
     const std::uint32_t block_bytes = bc_block_bytes(format);
     void* mapped = nullptr;
