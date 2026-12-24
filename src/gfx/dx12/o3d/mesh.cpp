@@ -380,6 +380,95 @@ void tex_prefetch(const std::filesystem::path& p) {
 } // namespace
 
 
+// What mirrors needs true normals: OMSI's models come smoothed over their edges, and a flat pane whose corners lean
+// outwards mirrors the street bent like a spoon. Here each corner takes the mean of the faces round it that lie within
+// 30 degrees of its own, weighed by their size: flat stays flat, a curved windscreen stays curved. `ranges` = index
+// ranges of the materials that mirror; a corner that no longer agrees with its vertex gets one of its own.
+static void true_mirror_normals(std::vector<omsi::o3d::Vertex>& vs, std::vector<std::uint32_t>& idx,
+                                const std::vector<std::pair<std::uint32_t, std::uint32_t>>& ranges) {
+    struct Face {
+        float n[3], area;
+    };
+    struct Key {
+        std::int32_t x, y, z;
+        bool operator==(const Key& o) const { return x == o.x && y == o.y && z == o.z; }
+    };
+    struct Hash {
+        std::size_t operator()(const Key& k) const {
+            return static_cast<std::size_t>(k.x) * 73856093u ^ static_cast<std::size_t>(k.y) * 19349663u ^ static_cast<std::size_t>(k.z) * 83492791u;
+        }
+    };
+    const auto key = [&](std::uint32_t v) {
+        const auto& p = vs[v].position;
+        return Key{static_cast<std::int32_t>(std::lround(p[0] * 1000.f)), static_cast<std::int32_t>(std::lround(p[1] * 1000.f)),
+                   static_cast<std::int32_t>(std::lround(p[2] * 1000.f))};
+    };
+    std::vector<Face> faces;
+    std::vector<std::uint32_t> at; // each face's first index
+    std::unordered_map<Key, std::vector<std::uint32_t>, Hash> round;
+    for (const auto& [start, count] : ranges)
+        for (std::uint32_t i = start; i + 2 < start + count && i + 2 < idx.size(); i += 3) {
+            if (idx[i] >= vs.size() || idx[i + 1] >= vs.size() || idx[i + 2] >= vs.size()) continue;
+            const auto &a = vs[idx[i]], &b = vs[idx[i + 1]], &c = vs[idx[i + 2]];
+            float u[3], w[3];
+            for (int k = 0; k < 3; ++k) u[k] = b.position[k] - a.position[k], w[k] = c.position[k] - a.position[k];
+            Face f{{u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]}, 0.f};
+            f.area = std::sqrt(f.n[0] * f.n[0] + f.n[1] * f.n[1] + f.n[2] * f.n[2]);
+            if (f.area < 1e-8f) continue;
+            float side = 0.f; // (the way the model's own normals look)
+            for (int k = 0; k < 3; ++k) side += f.n[k] * (a.normal[k] + b.normal[k] + c.normal[k]);
+            for (float& n : f.n) n /= side < 0.f ? -f.area : f.area;
+            const auto id = static_cast<std::uint32_t>(faces.size());
+            faces.push_back(f);
+            at.push_back(i);
+            for (int k = 0; k < 3; ++k) round[key(idx[i + k])].push_back(id);
+        }
+    if (faces.empty() || faces.size() > 200000u) return;
+    std::vector<std::uint8_t> taken(vs.size(), 0); // vertices some other material uses keep theirs
+    {
+        std::vector<std::uint8_t> ours(idx.size(), 0);
+        for (const std::uint32_t i : at) ours[i] = ours[i + 1] = ours[i + 2] = 1;
+        for (std::size_t i = 0; i < idx.size(); ++i)
+            if (!ours[i] && idx[i] < taken.size()) taken[idx[i]] = 1;
+    }
+    std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> twins; // vertex -> the ones made of it
+    for (std::size_t f = 0; f < faces.size(); ++f)
+        for (int k = 0; k < 3; ++k) {
+            const std::uint32_t v = idx[at[f] + k];
+            float n[3]{};
+            const auto& near_by = round[key(v)];
+            for (std::size_t q = 0; q < near_by.size() && q < 64; ++q) {
+                const Face& o = faces[near_by[q]];
+                if (o.n[0] * faces[f].n[0] + o.n[1] * faces[f].n[1] + o.n[2] * faces[f].n[2] < 0.866f) continue;
+                for (int j = 0; j < 3; ++j) n[j] += o.n[j] * o.area;
+            }
+            const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            if (l < 1e-9f) continue;
+            for (float& x : n) x /= l;
+            if (!taken[v]) {
+                taken[v] = 1;
+                for (int j = 0; j < 3; ++j) vs[v].normal[j] = n[j];
+                continue;
+            }
+            const auto same = [&](std::uint32_t o) {
+                return vs[o].normal[0] * n[0] + vs[o].normal[1] * n[1] + vs[o].normal[2] * n[2] > 0.99999f;
+            };
+            if (same(v)) continue;
+            auto& tw = twins[v];
+            const auto hit = std::find_if(tw.begin(), tw.end(), same);
+            if (hit != tw.end()) {
+                idx[at[f] + k] = *hit;
+                continue;
+            }
+            omsi::o3d::Vertex nv = vs[v];
+            for (int j = 0; j < 3; ++j) nv.normal[j] = n[j];
+            const auto id = static_cast<std::uint32_t>(vs.size());
+            vs.push_back(nv);
+            tw.push_back(id);
+            idx[at[f] + k] = id;
+        }
+}
+
 bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMeshEntry* cfg_mesh,
                                        const std::vector<omsi::o3d::Vertex>* vertex_override) {
     auto& d = *impl_;
@@ -765,7 +854,12 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
     const std::vector<omsi::o3d::Vertex>* from =
         vertex_override && !vertex_override->empty() ? vertex_override
                                                      : omsi::o3d::prepared_vertex_cache().try_get(source.path());
-    const std::vector<omsi::o3d::Vertex>& gpu_verts = from ? *from : own_verts;
+    std::vector<omsi::o3d::Vertex> mirror_verts;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> mirror_ranges;
+    if (!(cfg_mesh && cfg_mesh->smooth_skin))
+        for (const auto& pb : pending_batches)
+            if (pb.batch.has_envmap) mirror_ranges.emplace_back(pb.batch.index_start, pb.batch.index_count);
+    const std::vector<omsi::o3d::Vertex>& gpu_verts = !mirror_ranges.empty() ? mirror_verts : from ? *from : own_verts;
     if (!from) {
         omsi::o3d::prepare_o3d_mesh_vertices_for_gpu(mesh, own_verts);
         omsi::o3d::prepared_vertex_cache().store(source.path(), own_verts);
@@ -785,6 +879,10 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         }
     }
 
+    if (!mirror_ranges.empty()) {
+        mirror_verts = from ? *from : own_verts;
+        true_mirror_normals(mirror_verts, flat_indices, mirror_ranges);
+    }
     chunk.meta.visible = true;
     if (cfg_mesh) {
         chunk.meta.mesh_file = cfg_mesh->mesh_file; chunk.content_mesh = -1;

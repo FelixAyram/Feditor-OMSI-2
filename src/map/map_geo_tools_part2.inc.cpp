@@ -773,7 +773,12 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         else if (key == "gfx_post_aa") g.post_aa = (std::min)(i, 2);
         else if (key == "gfx_still_aa") g.still_aa = i != 0;
         else if (key == "gfx_scale") g.render_scale = in(0.5f, 2.f);
-        else if (key == "gfx_aniso") g.aniso = i >= 16 ? 16 : i >= 8 ? 8 : i >= 4 ? 4 : i >= 2 ? 2 : 1;
+        else if (key == "gfx_aniso") {
+            g.aniso = i >= 16 ? 16 : i >= 8 ? 8 : i >= 4 ? 4 : i >= 2 ? 2 : 1;
+            // (settings kept by a version without these two: on where the PC draws the high qualities. Their own lines come later)
+            g.live_reflections = i >= 16;
+            g.tree_density = i >= 8 ? 1 : 0;
+        }
         else if (key == "gfx_ao") g.ao = in(0.f, 1.f);
         else if (key == "gfx_bloom") g.bloom = in(0.f, 1.f);
         else if (key == "gfx_relief") g.relief = in(0.f, 1.f);
@@ -792,6 +797,17 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         else if (key == "gfx_mirror_px") g.mirror_px = i >= 1024 ? 1024 : i >= 512 ? 512 : 256;
         else if (key == "gfx_mirror_hz") g.mirror_hz = (std::clamp)(i, 0, 60);
         else if (key == "gfx_mirror_min_px") g.mirror_min_px = (std::clamp)(i, 1, 20);
+        else if (key == "gfx_reflections") g.live_reflections = i != 0;
+        else if (key == "gfx_reflect_px") g.reflect_px = i >= 1024 ? 1024 : i >= 512 ? 512 : i >= 256 ? 256 : i >= 128 ? 128 : 64;
+        else if (key == "gfx_reflect_every") g.reflect_every = (std::clamp)(i, 1, 16);
+        else if (key == "gfx_reflect_amount") g.reflect_amount = in(0.f, 1.f);
+        else if (key == "gfx_reflect_distance") g.reflect_distance = in(30.f, 400.f);
+        else if (key == "tutorial_seen") g.tutorial_seen = i != 0;
+        else if (key == "tutorial_done") g.tutorial_done = i;
+        else if (key == "bus_susp_limit") g.bus_susp_limit = i != 0;
+        else if (key == "bus_susp_cm") g.bus_susp_cm = in(2.f, 25.f);
+        else if (key == "bus_tyre_fine") g.bus_tyre_fine = i != 0;
+        else if (key == "gfx_tree_density") g.tree_density = (std::clamp)(i, 0, 2);
         else if (key == "gfx_perf_panel") g.perf_panel = (std::min)(i, 2);
         else if (key == "gfx_no_log") g.no_log = i != 0;
         else if (key == "gfx_tex_edge") g.tex_edge = v >= 512.f ? 512 : v >= 256.f ? 256 : 128;
@@ -903,6 +919,17 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "gfx_mirror_px=" << ui.gfx.mirror_px << "\r\n";
     out << "gfx_mirror_hz=" << ui.gfx.mirror_hz << "\r\n";
     out << "gfx_mirror_min_px=" << ui.gfx.mirror_min_px << "\r\n";
+    out << "gfx_reflections=" << (ui.gfx.live_reflections ? 1 : 0) << "\r\n";
+    out << "gfx_reflect_px=" << ui.gfx.reflect_px << "\r\n";
+    out << "gfx_reflect_every=" << ui.gfx.reflect_every << "\r\n";
+    out << "gfx_reflect_amount=" << ui.gfx.reflect_amount << "\r\n";
+    out << "gfx_reflect_distance=" << ui.gfx.reflect_distance << "\r\n";
+    out << "tutorial_seen=" << (ui.gfx.tutorial_seen ? 1 : 0) << "\r\n";
+    out << "tutorial_done=" << ui.gfx.tutorial_done << "\r\n";
+    out << "bus_susp_limit=" << (ui.gfx.bus_susp_limit ? 1 : 0) << "\r\n";
+    out << "bus_susp_cm=" << ui.gfx.bus_susp_cm << "\r\n";
+    out << "bus_tyre_fine=" << (ui.gfx.bus_tyre_fine ? 1 : 0) << "\r\n";
+    out << "gfx_tree_density=" << ui.gfx.tree_density << "\r\n";
     out << "gfx_perf_panel=" << ui.gfx.perf_panel << "\r\n";
     out << "gfx_no_log=" << (ui.gfx.no_log ? 1 : 0) << "\r\n";
     out << "gfx_tex_edge=" << ui.gfx.tex_edge << "\r\n";

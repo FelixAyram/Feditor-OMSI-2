@@ -185,6 +185,10 @@
             s.gfx.mirror_px = p.mirror_px;
             s.gfx.mirror_hz = p.mirror_hz;
             s.gfx.mirror_min_px = p.mirror_min_px;
+            s.gfx.live_reflections = p.live_reflections;
+            s.gfx.reflect_px = p.reflect_px;
+            s.gfx.reflect_every = p.reflect_every;
+            s.gfx.tree_density = p.tree_density;
             s.show_sun_shadows = p.shadows;
             s.shadow_map_size = static_cast<std::uint32_t>(p.shadow_size);
             s.shadow_distance_m = p.shadow_distance_m;
@@ -1969,6 +1973,7 @@
                 chunk = renderer.chunk_count() - 1;
                 remember_gpu_proto(tree_gpu_proto, proto_key, chunk);
                 renderer.set_chunk_wind_sway(chunk, true); // tree prototype: wind sway (clones inherit)
+                    renderer.grow_tree_crown(chunk, tex_resolved);
             }
             const bool abs_z = sco::skip_terrain_add(*sco);
             const float th = terrain_add(abs_z, obj.position.x + rx, obj.position.y + ry);
@@ -2158,6 +2163,7 @@
                 chunk = renderer.chunk_count() - 1;
                 remember_gpu_proto(tree_gpu_proto, proto_key, chunk);
                 renderer.set_chunk_wind_sway(chunk, true); // tree prototype: wind sway (clones inherit)
+                    renderer.grow_tree_crown(chunk, tex_resolved);
                 ok = true;
             }
             if (!ok) return;
@@ -3132,6 +3138,11 @@
                             ++tt_logged;
                         }
                     } else {
+                        // Mostly every texture upload list was only in flight: asked again on the next pass. (Taken as done,
+                        // the sign kept a white board over its picture for good.)
+                        static std::unordered_map<std::uint64_t, int> s_tt_tries;
+                        if (s_tt_tries.size() > 4096) s_tt_tries.clear();
+                        if (++s_tt_tries[(static_cast<std::uint64_t>(sp.chunk) << 8) ^ static_cast<std::uint64_t>(ti)] % 60 != 0) continue;
                         static int tt_fail = 0;
                         if (tt_fail < 8) {
                             log::warn("texttexture replace failed id=" + std::to_string(obj->id) +

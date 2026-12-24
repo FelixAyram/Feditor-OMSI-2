@@ -496,6 +496,9 @@ struct EditorSidePanelImGuiState {
     bool pack_dialog_open = false; // Archivo > Empaquetar mapa (the app opens its modal)
     bool coop_window_open = false; // Ver > Sesion cooperativa
     bool walk_toggle_request = false; // Vista > Modo peaton (F7)
+    bool buses_window = false;   // the "Buses" window: the ones put on the map, drive / move / remove
+    bool fullscreen_request = false;  // Vista > Pantalla completa (F11 / Alt+Enter)
+    bool fullscreen_on = false;
     bool streetview_open = false;     // Vista > Street View (fondo traslucido + abrir en Google)
     bool google3d_open = false;       // Vista > Google 3D (edificios y terreno de Google Earth del tile)
     bool walk_active_ui = false;      // written by the app (menu check mark)

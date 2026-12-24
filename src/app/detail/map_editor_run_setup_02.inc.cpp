@@ -1310,7 +1310,7 @@
         if (const auto it = sli_only_editor_cache.find(key); it != sli_only_editor_cache.end()) return it->second;
         const auto def = spline::load_sli_shared(sli);
         const bool v = def && def->only_editor;
-        sli_only_editor_cache.emplace(key, v);
+        if (def) sli_only_editor_cache.emplace(key, v); // (not read yet is not a no)
         return v;
     };
     auto spline_mesh_hidden_onlyeditor = [&](const map::SplineInst& s) {
@@ -1333,6 +1333,22 @@
         }
         log::info(std::string("onlyeditor splines mesh ") + (hide ? "hidden" : "shown") + " n=" +
                   std::to_string(n));
+    };
+    // Every way a road's mesh comes up (streamed, remeshed, undone, edited) would have to remember the option; a few
+    // hundred roads are looked at each frame instead, so a helper that came up is gone within a moment.
+    auto keep_onlyeditor_splines_hidden = [&]() {
+        const auto& st = panel.imgui_state();
+        if (!st.hide_onlyeditor_splines || edit_splines.empty()) return;
+        static std::size_t s_at = 0;
+        const std::size_t max_c = renderer.chunk_count(), n = (std::min)(edit_splines.size(), std::size_t{400});
+        for (std::size_t k = 0; k < n; ++k) {
+            if (++s_at >= edit_splines.size()) s_at = 0;
+            const auto& s = edit_splines[s_at];
+            if (!sli_is_only_editor(s.sli_path)) continue;
+            if (const SplineGpu* g = find_spline_gpu(s.id); g && g->alive)
+                for (const auto c : g->chunks)
+                    if (c < max_c) renderer.set_chunk_visible(c, false);
+        }
     };
     std::unordered_map<std::string, std::filesystem::path> spline_tex_resolve_cache;
     auto resolve_spline_tex = [&](const std::filesystem::path& sli, const std::filesystem::path& tex) {

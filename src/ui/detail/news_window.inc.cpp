@@ -4,7 +4,7 @@
 
 namespace news {
 
-enum class Try { None, Line, Providers, Languages, Speed, Perf, Lowest, Google3d, NoLog };
+enum class Try { None, Line, Providers, Languages, Speed, Perf, Lowest, Google3d, NoLog, Tour, Buses, Suspension, Reflections, Trees, Lesson };
 
 struct Card {
     const char* picture; // assets/ui/news/<picture>.jpg or .png
@@ -23,12 +23,29 @@ struct State {
     Try guide = Try::None;
     int step = 0, before = 0, lost = 0;
     ImVec2 bubble{320.f, 120.f};
+    // the guided tour (tutorial.inc.cpp)
+    bool tour_open = false, tour_focus = false;
+    int lesson = -1, entered = -1; // the step whose opening was done
+    int tried = 0;                 // cards tried, a bit for each Try
 };
 inline State g;
 
 inline std::vector<Card> cards() {
     using i18n::tr_lit;
     std::vector<Card> c = {
+        {"tutorial", tr_lit("Tutorial guiado"),
+         tr_lit("Lecciones cortas que te muestran en pantalla dónde tocar: moverte, objetos, calles, cruces, terreno, tráfico, horarios y manejar. Se repiten cuando quieras desde Ayuda."), Try::Tour},
+        {"buses", tr_lit("Varios buses a la vez"),
+         tr_lit("El botón Buses, arriba, agrega buses al mapa. Elegís cuál manejar, los movés con el mouse y los quitás. No se guardan en el mapa."), Try::Buses},
+        {"suspension", tr_lit("Suspensión con tope"),
+         tr_lit("Las ruedas ya no atraviesan la carrocería: al llegar al tope, el bus sube. Podés elegir el recorrido y ver las ruedas en 3D."), Try::Suspension},
+        {"reflections", tr_lit("Reflejos en tiempo real"),
+         tr_lit("Los vidrios y la pintura reflejan lo que tienen alrededor. Se ajustan la resolución y cada cuántos cuadros se actualizan."), Try::Reflections},
+        {"trees", tr_lit("Árboles más tupidos"), tr_lit("Los árboles cercanos ya no son láminas: tienen tronco redondo y hojas en todo el volumen de la copa."), Try::Trees},
+        {"traffic", tr_lit("Calles con más tráfico"),
+         tr_lit("Los autos ya no desaparecen en las esquinas de los mapas que no tienen caminos dentro del cruce: el editor los une."), Try::None},
+        {"hof", tr_lit("Archivo .hof automático"),
+         tr_lit("Los mapas hechos desde una línea ya traen su .hof con destinos y paradas. Para otros mapas, está en la ventana Buses."), Try::Buses},
         {"line_map", tr_lit("Mapa desde una línea, más fácil"),
          tr_lit("Escribí tu ciudad, o solo el número de la línea, y elegí la tuya de la lista. El editor te lleva paso a paso hasta generar el mapa."), Try::Line},
         {"languages", tr_lit("Once idiomas nuevos"),
@@ -49,7 +66,9 @@ inline std::vector<Card> cards() {
     // Windows is in one of the new languages and the editor was not: that card first
     static const bool s_first = i18n::lang_from_windows() >= static_cast<int>(i18n::Lang::It) &&
                                 i18n::lang_from_windows() != static_cast<int>(i18n::language());
-    if (s_first) std::rotate(c.begin(), c.begin() + 2, c.begin() + 3);
+    if (s_first)
+        if (const auto it = std::find_if(c.begin(), c.end(), [](const Card& q) { return q.what == Try::Languages; }); it != c.end())
+            std::rotate(c.begin(), it, it + 1);
     return c;
 }
 
@@ -60,6 +79,7 @@ struct Step {
     const char* window; // "" = none
     const char* text;
     bool (*done)(const MapEditorImGuiArgs&); // goes on by itself, null = with the button
+    void (*enter)(const MapEditorImGuiArgs&) = nullptr; // opens what it talks about
 };
 
 inline std::vector<Step> steps(Try what) {
@@ -85,6 +105,14 @@ inline std::vector<Step> steps(Try what) {
     case Try::Google3d:
         return {{"g3_get", "###feditor_g3d", tr_lit("Primero bajá los edificios del tile donde estás."), nullptr},
                 {"g3_export", "###feditor_g3d", tr_lit("Cuando terminen de bajar, este botón los guarda como .obj en la carpeta que elijas."), nullptr}};
+    case Try::Buses:
+        return {{"menu_buses", "", tr_lit("Este botón abre y cierra la ventana de buses."), nullptr},
+                {"", "###buses_window", tr_lit("Agregá uno o más. Con Mover lo llevás con el mouse: la rueda lo gira y un clic lo deja."), nullptr}};
+    case Try::Suspension:
+        return {{"susp_limit", "###feditor_settings", tr_lit("Elegí cuánto se puede hundir la suspensión. Con las ruedas en 3D se ve el tope mientras manejás."), nullptr}};
+    case Try::Reflections:
+        return {{"live_reflections", "###feditor_settings", tr_lit("Activalos acá. Debajo se ajustan la intensidad, la resolución y cada cuántos cuadros se actualizan."), nullptr}};
+    case Try::Trees: return {{"dense_trees", "###feditor_settings", tr_lit("Probá los tres niveles y mirá los árboles."), nullptr}};
     case Try::NoLog: return {{"no_log", "###feditor_settings", tr_lit("Marcá esta casilla y el editor deja de escribir el registro."), nullptr}};
     default: return {};
     }
@@ -94,6 +122,8 @@ inline void stop_guide() {
     g.guide = Try::None;
     g_guide_target = {};
 }
+
+#include "tutorial.inc.cpp"
 
 inline void start_guide(const MapEditorImGuiArgs& args, Try what) {
     auto& st = args.panel->imgui_state();
@@ -112,6 +142,20 @@ inline void start_guide(const MapEditorImGuiArgs& args, Try what) {
         g_settings_page_request = 0;
         break;
     case Try::Google3d: st.google3d_open = true; break;
+    case Try::Tour:
+        g.tried |= 1 << static_cast<int>(what);
+        open_tour();
+        break;
+    case Try::Buses: st.buses_window = true; break;
+    case Try::Suspension:
+        st.options_editor_open = true;
+        g_settings_page_request = 4;
+        break;
+    case Try::Reflections:
+    case Try::Trees:
+        st.options_editor_open = true;
+        g_settings_page_request = 0;
+        break;
     case Try::NoLog:
         st.options_editor_open = true;
         g_settings_page_request = 3;
@@ -121,13 +165,48 @@ inline void start_guide(const MapEditorImGuiArgs& args, Try what) {
 }
 
 inline void draw_guide(const MapEditorImGuiArgs& args) {
-    const auto all = steps(g.guide);
-    if (g.step >= static_cast<int>(all.size())) return stop_guide();
+    const bool lesson = g.guide == Try::Lesson;
+    std::vector<Step> all;
+    std::string lesson_title;
+    int lesson_next = -1; // the one after it
+    if (lesson) {
+        const auto ls = lessons();
+        for (std::size_t i = 0; i < ls.size(); ++i)
+            if (ls[i].id == g.lesson) {
+                all = ls[i].steps;
+                lesson_title = ls[i].title;
+                if (i + 1 < ls.size()) lesson_next = ls[i + 1].id;
+            }
+    } else {
+        all = steps(g.guide);
+    }
+    // it is over: back to where it was started from, to go on with the next thing
+    const auto finish = [&](bool whole) {
+        const Try what = g.guide;
+        const int id = g.lesson;
+        stop_guide();
+        if (what == Try::Lesson) {
+            if (whole) {
+                args.panel->imgui_state().gfx.tutorial_done |= 1 << id;
+                settings_changed(*args.panel);
+            }
+            g.tour_open = g.tour_focus = true;
+            return;
+        }
+        g.tried |= 1 << static_cast<int>(what);
+        if (whole && g.page + 1 < static_cast<int>(cards().size())) ++g.page;
+        g.open = g.focus = g.by_hand = true;
+    };
+    if (g.step >= static_cast<int>(all.size())) return finish(false);
     const Step& s = all[static_cast<std::size_t>(g.step)];
+    if (lesson && g.entered != g.step) {
+        g.entered = g.step;
+        if (s.enter) s.enter(args);
+    }
     const auto next = [&] {
         g_guide_target = {};
         g.lost = 0;
-        if (++g.step >= static_cast<int>(all.size())) stop_guide();
+        if (++g.step >= static_cast<int>(all.size())) finish(true);
     };
     if (s.done && s.done(args)) return next();
 
@@ -136,21 +215,33 @@ inline void draw_guide(const MapEditorImGuiArgs& args) {
         t = {};
         t.wants = s.mark;
     }
-    const bool marked = ImGui::GetFrameCount() - t.frame <= 1;
+    const bool marked = *s.mark && ImGui::GetFrameCount() - t.frame <= 1;
+    const bool free_step = !*s.mark && !*s.window; // about the map itself: the bubble over the view, nothing framed
     ImVec2 a, b;
     bool frame = true;
     if (marked) {
         a = t.a, b = t.b;
         frame = t.visible;
+    } else if (free_step) {
+        const ImGuiViewport* mv = ImGui::GetMainViewport();
+        a = b = ImVec2(mv->Pos.x + mv->Size.x * 0.5f - g.bubble.x * 0.5f - 12.f, mv->Pos.y + 110.f - ImGui::GetFontSize() * 3.f);
+        frame = false;
     } else {
-        const ImGuiWindow* w = *s.window ? ImGui::FindWindowByName(s.window) : nullptr;
+        ImGuiWindow* w = *s.window ? ImGui::FindWindowByName(s.window) : nullptr;
         if (!w || !(w->Active || w->WasActive) || w->Hidden) {
-            if (++g.lost > 90) stop_guide(); // (its window was closed)
-            return;
+            if (++g.lost <= 90) return;
+            if (!lesson) return finish(true); // (its window was closed: tried enough, on to the next card)
+            const ImGuiViewport* mv = ImGui::GetMainViewport(); // (a lesson goes on without it)
+            a = b = ImVec2(mv->Pos.x + mv->Size.x * 0.5f - g.bubble.x * 0.5f - 12.f, mv->Pos.y + 80.f);
+            frame = false;
+            w = nullptr;
         }
-        a = w->Pos, b = ImVec2(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y);
+        if (w) {
+            a = w->Pos, b = ImVec2(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y);
+            g.lost = 0;
+        }
     }
-    g.lost = 0;
+    if (marked || free_step) g.lost = 0;
 
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     const float fs = ImGui::GetFontSize(), gap = 12.f;
@@ -180,9 +271,10 @@ inline void draw_guide(const MapEditorImGuiArgs& args) {
                                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
-    bool go_on = false, close = false, back = false;
+    bool go_on = false, close = false, back = false, step_back = false, follow = false;
     if (vis) {
         if (ImGui::GetCurrentContext()->OpenPopupStack.Size == 0) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+        if (lesson) ImGui::TextUnformatted(lesson_title.c_str());
         if (all.size() > 1) {
             ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
             ImGui::Text(i18n::tr_lit("Paso %d de %d"), g.step + 1, static_cast<int>(all.size()));
@@ -191,19 +283,34 @@ inline void draw_guide(const MapEditorImGuiArgs& args) {
         ImGui::TextWrapped("%s", s.text);
         ImGui::Spacing();
         const bool last = g.step + 1 == static_cast<int>(all.size());
-        go_on = primary_button(last ? i18n::tr_lit("Listo##news") : i18n::tr_lit("Siguiente##news"));
-        ImGui::SameLine();
-        back = ImGui::Button(i18n::tr_lit("Volver a Novedades"));
-        if (!last) {
+        if (lesson && g.step > 0) {
+            if (ImGui::Button(i18n::tr_lit("Anterior##news"))) step_back = true;
             ImGui::SameLine();
-            close = ImGui::Button(i18n::tr_lit("Cerrar##news"));
         }
+        go_on = primary_button(last ? i18n::tr_lit("Listo##news") : i18n::tr_lit("Siguiente##news"));
+        if (lesson && last && lesson_next >= 0) {
+            ImGui::SameLine();
+            follow = ImGui::Button(i18n::tr_lit("Siguiente lección"));
+        }
+        if (!lesson) {
+            ImGui::SameLine();
+            back = ImGui::Button(i18n::tr_lit("Volver a Novedades"));
+        }
+        ImGui::SameLine();
+        close = ImGui::Button(i18n::tr_lit("Cerrar##news"));
         g.bubble = ImGui::GetWindowSize();
     }
     ImGui::End();
     if (back) {
+        g.tried |= 1 << static_cast<int>(g.guide);
         stop_guide();
         g.open = g.focus = g.by_hand = true;
+    } else if (step_back) {
+        g_guide_target = {};
+        --g.step;
+    } else if (follow) {
+        finish(true);
+        start_lesson(args, lesson_next);
     } else if (close) stop_guide();
     else if (go_on) next();
 }
@@ -328,7 +435,8 @@ inline void draw_window(const MapEditorImGuiArgs& args) {
         ImGui::TextWrapped("%s", c.text);
         ImGui::Spacing();
         if (c.what == Try::Languages) language_buttons(args);
-        else if (c.what != Try::None && primary_button(i18n::tr_lit("Probar##news"), ImVec2(fs * 9.f, 0.f))) start = c.what;
+        else if (c.what != Try::None && primary_button(g.tried >> static_cast<int>(c.what) & 1 ? i18n::tr_lit("Probar de nuevo") : i18n::tr_lit("Probar##news"), ImVec2(fs * 11.f, 0.f)))
+            start = c.what;
         // the foot stays where it is from card to card
         ImGui::SetCursorPosY((std::max)(ImGui::GetCursorPosY(), at.y + ph + fs * 7.f + ImGui::GetFrameHeight() * 2.f));
         ImGui::Separator();
@@ -384,7 +492,7 @@ inline void draw(const MapEditorImGuiArgs& args) {
     const bool update_up = f.notice, testing = g_speed_test.request || g_speed_test.running || g_speed_test.finished;
     const bool pending = !g.shown && (s_test || (!s_automated && omsi::updater::news_pending()));
     if (pending || g.open || g.guide != Try::None) f.notice = true;
-    if (f.driving) return; // (it comes back afterwards)
+    if (f.driving && g.guide != Try::Lesson) return; // (it comes back afterwards)
 
     static double s_since = 0.0; // nothing has been loading since
     if (!f.ready || f.map.empty()) s_since = ImGui::GetTime();
@@ -393,6 +501,17 @@ inline void draw(const MapEditorImGuiArgs& args) {
         g.by_hand = false;
         if (!s_test) omsi::updater::news_seen();
     }
+    // the first time in the editor: the tour is offered once, after everything else that asks for something
+    auto& gfx = args.panel->imgui_state().gfx;
+    static const bool s_tour_test = std::getenv("FEDITOR_TEST_TOUR") != nullptr;
+    if (!gfx.tutorial_seen && (!s_automated || s_tour_test) && !pending && !g.open && !g.tour_open && g.guide == Try::None && !update_up && !testing &&
+        ImGui::GetTime() - s_since > 3.0 && !asks::something_open()) {
+        gfx.tutorial_seen = true;
+        settings_changed(*args.panel);
+        g.tour_open = true;
+    }
+    if (g.tour_open || g.guide == Try::Lesson) f.notice = true;
+    if (g.tour_open && g.guide == Try::None && !g.open && !testing) draw_tour(args);
     if (g.guide != Try::None) draw_guide(args);
     else if (g.open && !testing && (g.by_hand || !update_up)) draw_window(args);
 }

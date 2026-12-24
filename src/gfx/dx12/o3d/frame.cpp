@@ -356,6 +356,13 @@ void HelloO3dRenderer::set_graphics_settings(const omsi::GraphicsSettings& g) {
         wait_gpu_idle_for_upload("mirror size");
         for (auto& m : d.mirrors) m = {};
     }
+    if (d.env_atlas && (old.reflect_px != g.reflect_px || !g.live_reflections)) { // (at the new size, or its memory given back)
+        wait_gpu_idle_for_upload("reflections size");
+        d.mirrors[Impl::kEnvRt] = {};
+        d.env_atlas.Reset();
+        d.env_have = 0;
+        bind_env_atlas(d);
+    }
     if (!pipes && !shadows && old.render_scale == g.render_scale) return;
     wait_gpu_idle_for_upload("graphics settings");
     if (shadows) { // (made again at the new size by the next frame)

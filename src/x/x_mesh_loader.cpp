@@ -93,64 +93,6 @@ bool parse_matrix4(const std::string& s, std::size_t brace, Mat4& out) {
     return true;
 }
 
-bool is_omsi_root_axis_swap(const Mat4& m) {
-    constexpr float e = 1e-4f;
-    return std::fabs(m[0][0] - 1.f) < e && std::fabs(m[0][1]) < e && std::fabs(m[0][2]) < e &&
-           std::fabs(m[1][0]) < e && std::fabs(m[1][1]) < e && std::fabs(m[1][2] - 1.f) < e &&
-           std::fabs(m[2][0]) < e && std::fabs(m[2][1] - 1.f) < e && std::fabs(m[2][2]) < e &&
-           std::fabs(m[3][0]) < e && std::fabs(m[3][1]) < e && std::fabs(m[3][2]) < e;
-}
-
-bool mat4_is_identity(const Mat4& m) {
-    for (int r = 0; r < 4; ++r) {
-        for (int c = 0; c < 4; ++c) {
-            const float want = (r == c) ? 1.f : 0.f;
-            if (std::fabs(m[static_cast<std::size_t>(r)][static_cast<std::size_t>(c)] - want) > 1e-4f) return false;
-        }
-    }
-    return true;
-}
-
-Mat4 local_frame_matrix(const std::string& s, std::size_t mesh_brace) {
-    // Parent Frame only — do not stack sibling FrameTransformMatrix (Plane + Plane001).
-    std::size_t pos = mesh_brace;
-    while (pos > 0) {
-        const auto p = s.rfind("FrameTransformMatrix", pos);
-        if (p == std::string::npos) break;
-        const auto brace = s.find('{', p);
-        if (brace == std::string::npos || brace >= mesh_brace) {
-            if (p == 0) break;
-            pos = p - 1;
-            continue;
-        }
-        Mat4 mat = kMat4Identity;
-        if (!parse_matrix4(s, brace, mat)) {
-            if (p == 0) break;
-            pos = p - 1;
-            continue;
-        }
-        if (is_omsi_root_axis_swap(mat)) return kMat4Identity;
-        return mat;
-    }
-    return kMat4Identity;
-}
-
-// A frame turning +Z onto +Y (and Y onto Z): a 90 degree turn about X, scaled or not
-bool is_zup_to_yup_frame(const Mat4& m) {
-    if (is_omsi_root_axis_swap(m)) return false; // (Blender's root swap: dropped on its own)
-    const float l1 = std::sqrt(m[1][0] * m[1][0] + m[1][1] * m[1][1] + m[1][2] * m[1][2]);
-    const float l2 = std::sqrt(m[2][0] * m[2][0] + m[2][1] * m[2][1] + m[2][2] * m[2][2]);
-    if (l1 < 1e-6f || l2 < 1e-6f) return false;
-    return m[2][1] > 0.9f * l2 && std::fabs(m[1][2]) > 0.9f * l1;
-}
-
-// The result Y and Z swapped (the turn undone, its scale and offsets kept in the Z-up space)
-Mat4 swap_result_yz(const Mat4& m) {
-    Mat4 out = m;
-    for (int r = 0; r < 4; ++r) std::swap(out[static_cast<std::size_t>(r)][1], out[static_cast<std::size_t>(r)][2]);
-    return out;
-}
-
 float mat3_det(const Mat4& m) {
     return m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
            m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
@@ -163,76 +105,40 @@ void transform_point(const Mat4& m, float x, float y, float z, float& ox, float&
     oz = x * m[0][2] + y * m[1][2] + z * m[2][2] + m[3][2];
 }
 
-void transform_normal3(const Mat4& m, float x, float y, float z, float& ox, float& oy, float& oz) {
-    ox = x * m[0][0] + y * m[1][0] + z * m[2][0];
-    oy = x * m[0][1] + y * m[1][1] + z * m[2][1];
-    oz = x * m[0][2] + y * m[1][2] + z * m[2][2];
+Mat4 mat4_mul(const Mat4& a, const Mat4& b) { // (row vectors: a first, then b)
+    Mat4 o{};
+    for (std::size_t r = 0; r < 4; ++r)
+        for (std::size_t c = 0; c < 4; ++c)
+            o[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c] + a[r][3] * b[3][c];
+    return o;
 }
 
-void apply_frame_to_mesh(XMesh& mesh, const Mat4& frame_m) {
-    if (mat4_is_identity(frame_m)) return;
-    const bool flip = mat3_det(frame_m) < 0.f;
-    for (auto& v : mesh.vertices) {
-        float px = 0.f, py = 0.f, pz = 0.f;
-        transform_point(frame_m, v.position[0], v.position[1], v.position[2], px, py, pz);
-        v.position[0] = px;
-        v.position[1] = py;
-        v.position[2] = pz;
-        float nx = 0.f, ny = 0.f, nz = 0.f;
-        transform_normal3(frame_m, v.normal[0], v.normal[1], v.normal[2], nx, ny, nz);
-        if (flip) {
-            nx = -nx;
-            ny = -ny;
-            nz = -nz;
+// As D3DXLoadMeshFromX and OMSI take a .x: every frame round the mesh applied, which gives Direct3D's space (Y up),
+// then Y and Z swapped into OMSI's (Z up). The swap mirrors: parse_mesh_at turns the faces round for it.
+void apply_frame_to_mesh(XMesh& mesh, const Mat4& m) {
+    // normals by the inverse transpose: the cofactors, with the determinant's sign
+    const float det = mat3_det(m);
+    float cof[3][3];
+    for (std::size_t r = 0; r < 3; ++r)
+        for (std::size_t c = 0; c < 3; ++c) {
+            const std::size_t r1 = (r + 1) % 3, r2 = (r + 2) % 3, c1 = (c + 1) % 3, c2 = (c + 2) % 3;
+            cof[r][c] = (m[r1][c1] * m[r2][c2] - m[r1][c2] * m[r2][c1]) * (det < 0.f ? -1.f : 1.f);
         }
-        v.normal[0] = nx;
-        v.normal[1] = ny;
-        v.normal[2] = nz;
-    }
-    if (flip) {
-        for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3)
-            std::swap(mesh.indices[t + 1], mesh.indices[t + 2]);
-    }
-}
-
-bool texture_key_ieq(const std::string& a, const std::string& b) {
-    if (a.size() != b.size()) return false;
-    for (std::size_t i = 0; i < a.size(); ++i) {
-        if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
-            return false;
-    }
-    return true;
-}
-
-void flip_mesh_winding(XMesh& mesh) {
     for (auto& v : mesh.vertices) {
-        v.normal[0] = -v.normal[0];
-        v.normal[1] = -v.normal[1];
-        v.normal[2] = -v.normal[2];
-    }
-    for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3) std::swap(mesh.indices[t + 1], mesh.indices[t + 2]);
-}
-
-float pos_dist2(const o3d::Vertex& a, const o3d::Vertex& b) {
-    const float dx = a.position[0] - b.position[0];
-    const float dy = a.position[1] - b.position[1];
-    const float dz = a.position[2] - b.position[2];
-    return dx * dx + dy * dy + dz * dz;
-}
-
-float normal_dot(const o3d::Vertex& a, const o3d::Vertex& b) {
-    return a.normal[0] * b.normal[0] + a.normal[1] * b.normal[1] + a.normal[2] * b.normal[2];
-}
-
-void align_mirrored_sibling_parts(std::vector<XMesh>& parts) {
-    for (std::size_t i = 1; i < parts.size(); ++i) {
-        const auto& prev = parts[i - 1];
-        auto& cur = parts[i];
-        if (!texture_key_ieq(prev.texture_filename, cur.texture_filename)) continue;
-        if (prev.vertices.empty() || cur.vertices.empty()) continue;
-        if (pos_dist2(prev.vertices[0], cur.vertices[0]) > 0.05f * 0.05f) continue;
-        if (normal_dot(prev.vertices[0], cur.vertices[0]) >= 0.f) continue;
-        flip_mesh_winding(cur);
+        float p[3];
+        transform_point(m, v.position[0], v.position[1], v.position[2], p[0], p[1], p[2]);
+        v.position[0] = p[0];
+        v.position[1] = p[2];
+        v.position[2] = p[1];
+        float n[3];
+        for (std::size_t c = 0; c < 3; ++c)
+            n[c] = v.normal[0] * cof[0][c] + v.normal[1] * cof[1][c] + v.normal[2] * cof[2][c];
+        const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (l > 1e-12f)
+            for (float& x : n) x /= l;
+        v.normal[0] = n[0];
+        v.normal[1] = n[2];
+        v.normal[2] = n[1];
     }
 }
 
@@ -300,6 +206,53 @@ std::size_t find_block_end(const std::string& s, std::size_t open) {
         else if (c == '}' && --depth == 0) return i;
     }
     return std::string::npos;
+}
+
+// Where each block opens and the frames it lies in, multiplied together (inner frame first).
+std::vector<std::pair<std::size_t, Mat4>> mesh_frames(const std::string& s) {
+    std::vector<std::pair<std::size_t, Mat4>> out;
+    struct Open {
+        bool frame;
+        Mat4 world;
+    };
+    std::vector<Open> st;
+    std::string word; // the first word before a brace: what the block is
+    const auto world = [&] { return st.empty() ? kMat4Identity : st.back().world; };
+    for (std::size_t i = 16; i < s.size(); ++i) {
+        const char c = s[i];
+        if (c == '"') {
+            i = s.find('"', i + 1);
+            if (i == std::string::npos) break;
+        } else if (c == '/' && i + 1 < s.size() && s[i + 1] == '/') {
+            i = s.find('\n', i);
+            if (i == std::string::npos) break;
+        } else if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
+            std::size_t j = i;
+            while (j < s.size() && (std::isalnum(static_cast<unsigned char>(s[j])) || s[j] == '_')) ++j;
+            if (word.empty()) word = s.substr(i, j - i);
+            i = j - 1;
+        } else if (c == '{') {
+            if (word == "template") {
+                i = find_block_end(s, i);
+                if (i == std::string::npos) break;
+            } else if (word == "FrameTransformMatrix") {
+                Mat4 m = kMat4Identity;
+                if (!st.empty() && st.back().frame && parse_matrix4(s, i, m)) st.back().world = mat4_mul(m, st.back().world);
+                i = find_block_end(s, i);
+                if (i == std::string::npos) break;
+            } else {
+                if (word == "Mesh") out.emplace_back(i, world());
+                st.push_back({word == "Frame", world()});
+            }
+            word.clear();
+        } else if (c == '}') {
+            if (!st.empty()) st.pop_back();
+            word.clear();
+        } else if (c == ';' || c == ',') {
+            word.clear();
+        }
+    }
+    return out;
 }
 
 std::string texture_in_block(const std::string& s, std::size_t open, std::size_t close) {
@@ -476,7 +429,7 @@ std::optional<XMaterialList> parse_material_list(const std::string& s, std::size
 }
 
 std::optional<XMesh> parse_mesh_at(const std::string& s, std::size_t mesh_brace, std::size_t mesh_end,
-                                   std::vector<std::uint32_t>* tri_material = nullptr, int frame_mode = 0) {
+                                   std::vector<std::uint32_t>* tri_material, const Mat4& frame) {
     std::size_t i = mesh_brace + 1;
     std::uint32_t n_verts = 0;
     if (!parse_dword(s, i, n_verts) || !expect_semi(s, i) || n_verts == 0) return std::nullopt;
@@ -498,44 +451,17 @@ std::optional<XMesh> parse_mesh_at(const std::string& s, std::size_t mesh_brace,
 
     std::uint32_t n_faces = 0;
     if (!parse_dword(s, i, n_faces) || !expect_semi(s, i)) return std::nullopt;
-    out.indices.reserve(n_faces * 6);
+    std::vector<std::vector<std::uint32_t>> faces(n_faces);
     for (std::uint32_t f = 0; f < n_faces; ++f) {
         std::uint32_t n_idx = 0;
         if (!parse_dword(s, i, n_idx) || !consume(s, i, ';') || n_idx < 3) return std::nullopt;
-        std::vector<std::uint32_t> face(n_idx);
+        auto& face = faces[f];
+        face.resize(n_idx);
         for (std::uint32_t k = 0; k < n_idx; ++k) {
             if (!parse_dword(s, i, face[k])) return std::nullopt;
-            skip_ws(s, i);
-            if (k + 1 < n_idx) {
-                if (!consume(s, i, ',')) return std::nullopt;
-            } else {
-                skip_separators(s, i);
-            }
+            skip_separators(s, i); // (SketchUp writes 3;0;1;2; - with semicolons)
         }
         skip_separators(s, i);
-        for (std::uint32_t k = 1; k + 1 < n_idx; ++k) {
-            out.indices.push_back(face[0]);
-            out.indices.push_back(face[k + 1]);
-            out.indices.push_back(face[k]);
-            if (tri_material) tri_material->push_back(f);
-        }
-    }
-
-    if (const auto nb = find_named_block(s, "MeshNormals", mesh_brace, mesh_end); nb != std::string::npos) {
-        std::size_t ni = nb + 1;
-        std::uint32_t nn = 0;
-        if (parse_dword(s, ni, nn) && expect_semi(s, ni) && nn == n_verts) {
-            for (std::uint32_t v = 0; v < nn; ++v) {
-                float x = 0.f, y = 0.f, z = 0.f;
-                if (!parse_number(s, ni, x) || !consume(s, ni, ';')) break;
-                if (!parse_number(s, ni, y) || !consume(s, ni, ';')) break;
-                if (!parse_number(s, ni, z)) break;
-                skip_separators(s, ni);
-                out.vertices[v].normal[0] = x;
-                out.vertices[v].normal[1] = y;
-                out.vertices[v].normal[2] = z;
-            }
-        }
     }
 
     if (const auto tb = find_named_block(s, "MeshTextureCoords", mesh_brace, mesh_end); tb != std::string::npos) {
@@ -553,6 +479,79 @@ std::optional<XMesh> parse_mesh_at(const std::string& s, std::size_t mesh_brace,
         }
     }
 
+    // Normals are listed apart, and each corner of each face names its own: a vertex on a hard edge gets one copy per
+    // normal. (Only lists as long as the vertices' were read: the Czech traffic lights and posts were left with one
+    // normal straight up everywhere, black from the side.)
+    if (const auto nb = find_named_block(s, "MeshNormals", mesh_brace, mesh_end); nb != std::string::npos) {
+        std::size_t ni = nb + 1;
+        std::uint32_t nn = 0, nf = 0;
+        std::vector<std::array<float, 3>> nrm;
+        if (parse_dword(s, ni, nn) && expect_semi(s, ni) && nn <= s.size()) {
+            nrm.reserve(nn);
+            for (std::uint32_t v = 0; v < nn; ++v) {
+                std::array<float, 3> n{};
+                if (!parse_number(s, ni, n[0]) || !consume(s, ni, ';')) break;
+                if (!parse_number(s, ni, n[1]) || !consume(s, ni, ';')) break;
+                if (!parse_number(s, ni, n[2])) break;
+                skip_separators(s, ni);
+                nrm.push_back(n);
+            }
+        }
+        const bool all = !nrm.empty() && nrm.size() == nn;
+        bool mapped = false;
+        if (all && parse_dword(s, ni, nf) && expect_semi(s, ni) && nf == n_faces) {
+            mapped = true;
+            std::vector<char> given(n_verts, 0);
+            std::unordered_map<std::uint64_t, std::uint32_t> copies;
+            for (std::uint32_t f = 0; f < nf && mapped; ++f) {
+                std::uint32_t k_n = 0;
+                if (!parse_dword(s, ni, k_n)) {
+                    mapped = false;
+                    break;
+                }
+                skip_separators(s, ni);
+                for (std::uint32_t k = 0; k < k_n; ++k) {
+                    std::uint32_t idx = 0;
+                    if (!parse_dword(s, ni, idx)) {
+                        mapped = false;
+                        break;
+                    }
+                    skip_separators(s, ni);
+                    if (k >= faces[f].size() || idx >= nn || faces[f][k] >= n_verts) continue;
+                    const std::uint32_t v = faces[f][k];
+                    const auto& n = nrm[idx];
+                    auto& at = out.vertices[v].normal;
+                    if (!given[v]) {
+                        given[v] = 1;
+                        for (std::size_t q = 0; q < 3; ++q) at[q] = n[q];
+                    } else if (std::fabs(at[0] - n[0]) + std::fabs(at[1] - n[1]) + std::fabs(at[2] - n[2]) > 1e-3f) {
+                        const auto [it, fresh] = copies.try_emplace((static_cast<std::uint64_t>(v) << 32) | idx,
+                                                                    static_cast<std::uint32_t>(out.vertices.size()));
+                        if (fresh) {
+                            auto c = out.vertices[v];
+                            for (std::size_t q = 0; q < 3; ++q) c.normal[q] = n[q];
+                            out.vertices.push_back(c);
+                        }
+                        faces[f][k] = it->second;
+                    }
+                }
+            }
+        }
+        if (!mapped && all && nn == n_verts)
+            for (std::uint32_t v = 0; v < nn; ++v)
+                for (std::size_t q = 0; q < 3; ++q) out.vertices[v].normal[q] = nrm[v][q];
+    }
+    out.indices.reserve(n_faces * 6);
+    for (std::uint32_t f = 0; f < n_faces; ++f)
+        for (std::size_t k = 1; k + 1 < faces[f].size(); ++k) {
+            const auto nv = static_cast<std::uint32_t>(out.vertices.size());
+            if (faces[f][0] >= nv || faces[f][k] >= nv || faces[f][k + 1] >= nv) continue;
+            out.indices.push_back(faces[f][0]);
+            out.indices.push_back(faces[f][k + 1]);
+            out.indices.push_back(faces[f][k]);
+            if (tri_material) tri_material->push_back(f);
+        }
+
     const auto tf = s.find("TextureFilename", mesh_brace);
     if (tf != std::string::npos && tf < mesh_end) {
         const auto q0 = s.find('"', tf);
@@ -562,12 +561,7 @@ std::optional<XMesh> parse_mesh_at(const std::string& s, std::size_t mesh_brace,
     }
 
     if (out.indices.empty()) return std::nullopt;
-    // frame_mode: 0 its frame as written, 1 a +Z->+Y frame undone (a 3ds Max export for Direct3D), -1 no frame
-    if (frame_mode >= 0) {
-        Mat4 fm = local_frame_matrix(s, mesh_brace);
-        if (frame_mode == 1 && is_zup_to_yup_frame(fm)) fm = swap_result_yz(fm);
-        apply_frame_to_mesh(out, fm);
-    }
+    apply_frame_to_mesh(out, frame);
     return out;
 }
 
@@ -577,45 +571,7 @@ std::optional<XFile> load_x_file_uncached(const std::filesystem::path& path) {
     if (s.find("txt") == std::string::npos && s.find("TXT") == std::string::npos) return std::nullopt;
 
     XFile file{};
-    // A 3ds Max export written for Direct3D (the Czech traffic lights): every object modelled Z-up, as OMSI
-    // wants it, each under a frame turning it Y-up (+Z onto +Y). Blender's planes carry the same turn, but there it
-    // stands a flat plane up (Blender: the raw data lies in XY), here it laid the standing signal heads on their
-    // backs, every lens looking at the road. Told apart by the raw data: the meshes under such frames already
-    // standing (taller in Z than deep in Y) -> the turn is undone. Files with Blender's root swap are left alone.
-    int frame_mode = 0;
-    {
-        // (Blender's exporter wraps everything in a "Root" / "RootFrame" frame, swapping or not)
-        bool any = false, blender_root = s.find("Frame Root") != std::string::npos;
-        for (std::size_t p = s.find("FrameTransformMatrix"); p != std::string::npos; p = s.find("FrameTransformMatrix", p + 20)) {
-            const auto br = s.find('{', p);
-            Mat4 mat = kMat4Identity;
-            if (br == std::string::npos || !parse_matrix4(s, br, mat)) continue;
-            if (is_omsi_root_axis_swap(mat)) blender_root = true;
-            else if (is_zup_to_yup_frame(mat)) any = true;
-        }
-        if (any && !blender_root) {
-            float ext_y = 0.f, ext_z = 0.f;
-            for (std::size_t p = find_mesh_block(s, 0); p != std::string::npos;) {
-                const std::size_t nx = find_mesh_block(s, p + 1);
-                if (is_zup_to_yup_frame(local_frame_matrix(s, p))) {
-                    if (const auto raw = parse_mesh_at(s, p, nx == std::string::npos ? s.size() : nx, nullptr, -1)) {
-                        float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
-                        for (const auto& v : raw->vertices)
-                            for (int k = 0; k < 3; ++k) {
-                                lo[k] = (std::min)(lo[k], v.position[k]);
-                                hi[k] = (std::max)(hi[k], v.position[k]);
-                            }
-                        if (!raw->vertices.empty()) {
-                            ext_y += hi[1] - lo[1];
-                            ext_z += hi[2] - lo[2];
-                        }
-                    }
-                }
-                p = nx;
-            }
-            if (ext_z > 1.5f * ext_y) frame_mode = 1;
-        }
-    }
+    const auto frames = mesh_frames(s);
     std::size_t pos = 0;
     for (;;) {
         const std::size_t brace = find_mesh_block(s, pos);
@@ -623,11 +579,21 @@ std::optional<XFile> load_x_file_uncached(const std::filesystem::path& path) {
         const std::size_t next = find_mesh_block(s, brace + 1);
         const std::size_t mesh_end = next == std::string::npos ? s.size() : next;
         std::vector<std::uint32_t> tri_face;
-        auto part = parse_mesh_at(s, brace, mesh_end, &tri_face, frame_mode);
+        Mat4 frame = kMat4Identity;
+        for (const auto& [at, m] : frames)
+            if (at == brace) frame = m;
+        auto part = parse_mesh_at(s, brace, mesh_end, &tri_face, frame);
         pos = brace + 1;
         if (!part) continue;
         const auto mats = parse_material_list(s, brace, mesh_end);
         if (!mats || mats->textures.size() <= 1 || tri_face.size() * 3 != part->indices.size()) {
+            // (a material given by name has its texture outside the mesh)
+            if (mats && mats->textures.size() == 1) {
+                if (!mats->textures[0].empty()) part->texture_filename = mats->textures[0];
+                for (std::size_t c = 0; c < 4; ++c) part->diffuse_rgba[c] = mats->diffuse[0][c];
+                part->has_diffuse = part->texture_filename.empty();
+                for (std::size_t c = 0; c < 3; ++c) part->emissive_rgb[c] = mats->emissive[0][c];
+            }
             file.parts.push_back(std::move(*part));
             continue;
         }
@@ -670,7 +636,6 @@ std::optional<XFile> load_x_file_uncached(const std::filesystem::path& path) {
         }
     }
     if (file.parts.empty()) return std::nullopt;
-    align_mirrored_sibling_parts(file.parts);
     return file;
 }
 

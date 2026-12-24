@@ -388,7 +388,8 @@ void ui_auto_view_button(int btn, bool down) {
     if (!g_auto_hwnd) g_auto_hwnd = static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw);
     if (!g_auto_hwnd) return;
     const LPARAM lp = MAKELPARAM(static_cast<int>(g_auto_mouse.x), static_cast<int>(g_auto_mouse.y));
-    if (btn == 1) PostMessageW(g_auto_hwnd, down ? WM_RBUTTONDOWN : WM_RBUTTONUP, down ? MK_RBUTTON : 0, lp);
+    if (btn == 2) PostMessageW(g_auto_hwnd, down ? WM_MBUTTONDOWN : WM_MBUTTONUP, down ? MK_MBUTTON : 0, lp);
+    else if (btn == 1) PostMessageW(g_auto_hwnd, down ? WM_RBUTTONDOWN : WM_RBUTTONUP, down ? MK_RBUTTON : 0, lp);
     else PostMessageW(g_auto_hwnd, down ? WM_LBUTTONDOWN : WM_LBUTTONUP, down ? MK_LBUTTON : 0, lp);
 }
 
@@ -477,7 +478,7 @@ bool ui_auto_point(const UiAutoStep& s, ImVec2& out) {
     if (s.win.empty()) return true;
     ImGuiWindow* w = ImGui::FindWindowByName(s.win.c_str());
     if (!w) return false;
-    out = ImVec2(w->Pos.x + s.x, w->Pos.y + s.y);
+    out = ImVec2(w->Pos.x + s.x + (s.x < 0.f ? w->Size.x : 0.f), w->Pos.y + s.y + (s.y < 0.f ? w->Size.y : 0.f));
     return true;
 }
 
@@ -545,12 +546,16 @@ void ui_auto_frame() {
             if (g_auto_phase == 4 || (s.op == "dblclick" && g_auto_phase == 6)) io.AddMouseButtonEvent(btn, false), ui_auto_view_button(btn, false);
             if (g_auto_phase > (s.op == "dblclick" ? 7 : 5)) next();
         }
-    } else if (s.op == "down" || s.op == "up") { // press and hold / let go at a point (drags: down, move..., up)
+    } else if (s.op == "down" || s.op == "up" || s.op == "mdown" || s.op == "mup" || s.op == "rdown" || s.op == "rup") { // press and hold / let go at a point (drags: down, move..., up)
         ImVec2 p;
         if (!ui_auto_point(s, p)) return next();
         g_auto_mouse = p;
         io.AddMousePosEvent(p.x, p.y);
-        if (++g_auto_phase == 3) io.AddMouseButtonEvent(0, s.op == "down"), ui_auto_view_button(0, s.op == "down");
+        if (++g_auto_phase == 3) {
+            const int btn = s.op[0] == 'm' ? 2 : s.op[0] == 'r' ? 1 : 0;
+            const bool press = s.op.back() == 'n';
+            io.AddMouseButtonEvent(btn, press), ui_auto_view_button(btn, press);
+        }
         if (g_auto_phase > 4) next();
     } else if (s.op == "wander") { // wander x y sec: the pointer circles the point (hover cost)
         const float a = static_cast<float>(el) * 0.9f;

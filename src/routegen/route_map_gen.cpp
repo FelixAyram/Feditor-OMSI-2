@@ -12,6 +12,7 @@
 #include "omsi/map_tile_editor.hpp"
 #include "omsi/path_utf8.hpp"
 #include "omsi/sco_types.hpp"
+#include "omsi/tt_hof.hpp"
 #include "omsi/tt_loader.hpp"
 #include "routegen/aerial_cross.hpp"
 #include "routegen/cross_case.hpp"
@@ -441,26 +442,52 @@ struct Gen {
         const std::vector<std::pair<int, int>> v(want.begin(), want.end());
         std::vector<std::vector<float>*> slot;
         for (const auto& b : v) slot.push_back(&hblocks[hkey(b.first, b.second)]);
-        double kern[7], ks = 0;
+        double kern[7], ks = 0, wide[13], wsum = 0;
         for (int i = 0; i < 7; ++i) kern[i] = std::exp(-0.16 * (i - 3) * (i - 3)), ks += kern[i];
+        for (int i = 0; i < 13; ++i) wide[i] = std::exp(-0.08 * (i - 6) * (i - 6)), wsum += wide[i];
         parallel(static_cast<int>(v.size()), workers(), job, [&](int i) {
-            constexpr int M = 6, W = kHb + 2 * M; // (the smoothing reaches 3 x 28 m)
+            constexpr int R = 4, F = 6, B = 24, M = 2 * R + F + B, W = kHb + 2 * M; // (what each step below reaches)
             std::vector<double> raw(W * W), mid(W * W);
             const int gx = v[static_cast<std::size_t>(i)].first * kHb - M, gy = v[static_cast<std::size_t>(i)].second * kHb - M;
             for (int y = 0; y < W; ++y)
                 for (int x = 0; x < W; ++x) raw[static_cast<std::size_t>(y * W + x)] = raw_height({(gx + x) * kHs, (gy + y) * kHs});
-            for (int y = 0; y < W; ++y)
-                for (int x = M; x < W - M; ++x) {
-                    double s = 0;
-                    for (int q = 0; q < 7; ++q) s += kern[q] * raw[static_cast<std::size_t>(y * W + x + (q - 3) * 2)];
-                    mid[static_cast<std::size_t>(y * W + x)] = s / ks;
-                }
+            // one step along the rows and one along the columns; from: how many cells at the edge are no good any more
+            const auto pass = [&](int from, const auto& at) {
+                for (int y = 0; y < W; ++y)
+                    for (int x = from; x < W - from; ++x) mid[static_cast<std::size_t>(y * W + x)] = at(raw, y * W + x, 1);
+                for (int y = from; y < W - from; ++y)
+                    for (int x = from; x < W - from; ++x) raw[static_cast<std::size_t>(y * W + x)] = at(mid, y * W + x, W);
+            };
+            // The heights are of what stands there: blocks of houses and trees are hills in them. What rises and falls
+            // again within some 110 m goes (the lowest around, then the highest of those: a slope stays as it is).
+            pass(R, [](const std::vector<double>& v, int at, int step) {
+                double z = v[static_cast<std::size_t>(at)];
+                for (int q = -R; q <= R; ++q) z = (std::min)(z, v[static_cast<std::size_t>(at + q * step)]);
+                return z;
+            });
+            pass(2 * R, [](const std::vector<double>& v, int at, int step) {
+                double z = v[static_cast<std::size_t>(at)];
+                for (int q = -R; q <= R; ++q) z = (std::max)(z, v[static_cast<std::size_t>(at + q * step)]);
+                return z;
+            });
+            pass(2 * R + F, [&](const std::vector<double>& v, int at, int step) {
+                double s = 0;
+                for (int q = 0; q < 7; ++q) s += kern[q] * v[static_cast<std::size_t>(at + (q - 3) * 2 * step)];
+                return s / ks;
+            });
+            const std::vector<double> fine = raw;
+            pass(M, [&](const std::vector<double>& v, int at, int step) {
+                double s = 0;
+                for (int q = 0; q < 13; ++q) s += wide[q] * v[static_cast<std::size_t>(at + (q - 6) * 4 * step)];
+                return s / wsum;
+            });
+            // Few metres off the lie of the land around (some 140 m) are what is left of the houses, many are a real hill.
             std::vector<float> out(kHb * kHb);
             for (int y = 0; y < kHb; ++y)
                 for (int x = 0; x < kHb; ++x) {
-                    double s = 0;
-                    for (int q = 0; q < 7; ++q) s += kern[q] * mid[static_cast<std::size_t>((y + M + (q - 3) * 2) * W + x + M)];
-                    out[static_cast<std::size_t>(y * kHb + x)] = static_cast<float>(s / ks);
+                    const auto at = static_cast<std::size_t>((y + M) * W + x + M);
+                    const double d = fine[at] - raw[at];
+                    out[static_cast<std::size_t>(y * kHb + x)] = static_cast<float>(raw[at] + d * d * d / (d * d + 16.0));
                 }
             *slot[static_cast<std::size_t>(i)] = std::move(out);
         });

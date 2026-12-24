@@ -147,6 +147,8 @@ using BusPreviewFn = std::function<bool(const std::filesystem::path& bus, const 
                                         const std::string& label, std::vector<BusPreviewMesh>& out)>;
 void set_bus_preview_provider(BusPreviewFn fn);
 [[nodiscard]] bool bus_picker_open();
+bool& bus_picker_keep(); // the bus chosen in it leaves the ones already on the map
+void open_bus_picker_add(const std::string& current); // ... opened for one more
 // Once per frame (the panel build calls it): starts / draws the close animation of windows that went away.
 void float_layout_frame();
 // Left edge of the docked window column this frame (viewport right edge when none): bars at the bottom stop there.

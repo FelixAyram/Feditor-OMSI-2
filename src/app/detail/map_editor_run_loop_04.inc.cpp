@@ -2084,9 +2084,14 @@
             const bool tt_paths_mode =
                 (panel.current_tool() == ui::EditorTool::TracksTrips && g_omsi_tt_mode == 0) ||
                 (panel.current_tool() == ui::EditorTool::StationLinks && g_omsi_sl_mode == 2);
+            // Driving: the lanes' strips go away as the other helpers do; the switch in the Vista menu brings them back.
+            static bool s_rails_drive = false, s_rails_hold = false, s_rails_was = false;
+            if (bus_drive_active && !s_rails_drive) s_rails_hold = true, s_rails_was = show_path_rails;
+            if (!bus_drive_active || show_path_rails != s_rails_was) s_rails_hold = false;
+            s_rails_drive = bus_drive_active;
             const bool rails_vis =
-                (in_traffic || autofill_path_mode || sco_path_edit.active || show_path_rails ||
-                 tt_path_vis) &&
+                (autofill_path_mode || sco_path_edit.active ||
+                 (!s_rails_hold && (in_traffic || show_path_rails || tt_path_vis))) &&
                 edit_mode != EditMode::Mesh;
             static bool rails_were_vis = false;
             static std::uint64_t s_rails_sig = 0; // what the look of every rail depended on last frame (0: do them all)
@@ -3822,6 +3827,7 @@
                 // Sin highlight de arista/body: el nodo es solo la bola.
             }
             draw_collision_debug(); // Vista > Colisiones > Ver colisiones
+            buses_frame();          // the Buses window, a bus carried with the mouse
             bus_ed_frame();         // Herramientas > Editar bus: 3D marks, light test, the save question
             // ---- AA rail end highlight: the end of the path rail under the mouse lights up (yellow), the picked
             // start A in red, fading along the rail over 0.1 .. 1 m. Only in AA path autofill, never otherwise.
@@ -5279,6 +5285,25 @@
                                       IM_COL32(0, 0, 0, 160), 8.f);
                     fg->AddText(font, ImGui::GetFontSize() * scale, ImVec2(cx - bs.x * 0.5f, top), IM_COL32(255, 210, 60, 255), big);
                     fg->AddText(ImVec2(cx - ss.x * 0.5f, top + bs.y + 4.f), IM_COL32(255, 255, 255, 230), sub_line);
+                }
+                bus_wheels_draw();
+                // driving with the mouse (O): OMSI's cross - the middle is straight ahead and no pedal, the cross where
+                // the mouse holds the wheel (left / right) and the pedals (up / down)
+                if (bus_drive_active && omsi_bus && omsi_bus->oo && mouse_drive.on && !autopilot.on && !sim_paused) {
+                    ImDrawList* fg = ImGui::GetForegroundDrawList();
+                    const ImGuiViewport* vp = ImGui::GetMainViewport();
+                    const ImVec2 m(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f);
+                    const ImVec2 p(vp->Pos.x + static_cast<float>(mouse_drive.px), vp->Pos.y + static_cast<float>(mouse_drive.py));
+                    const auto line = [&](ImVec2 a, ImVec2 b, ImU32 col, float th) {
+                        fg->AddLine(a, b, IM_COL32(0, 0, 0, 120), th + 2.f);
+                        fg->AddLine(a, b, col, th);
+                    };
+                    const ImU32 rest = IM_COL32(255, 255, 255, 90);
+                    line(ImVec2(m.x - 26.f, m.y), ImVec2(m.x + 26.f, m.y), rest, 1.f);
+                    line(ImVec2(m.x, m.y - 26.f), ImVec2(m.x, m.y + 26.f), rest, 1.f);
+                    const ImU32 col = p.y < m.y - 4.f ? IM_COL32(110, 230, 120, 240) : p.y > m.y + 4.f ? IM_COL32(255, 105, 90, 240) : IM_COL32(255, 255, 255, 240);
+                    line(ImVec2(p.x - 14.f, p.y), ImVec2(p.x + 14.f, p.y), col, 2.f);
+                    line(ImVec2(p.x, p.y - 14.f), ImVec2(p.x, p.y + 14.f), col, 2.f);
                 }
                 // walk mode: the controls as text at the bottom, and the crosshair of walk-edit
                 if (coop_walk_active) {

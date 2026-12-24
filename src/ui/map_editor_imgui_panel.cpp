@@ -1667,6 +1667,26 @@ private:
                 }
                 add_path(pts, pth.type, pth.direction);
             }
+            if (def->tree.valid && !def->tree.texture.empty()) {
+                // a [tree] is its picture; the mesh beside it is only the box to pick it by: two sheets, crossed
+                const auto mid = [](float lo, float hi, float other) { return lo > 0.f && hi > 0.f ? 0.5f * (lo + hi) : other; };
+                const float h = mid(def->tree.height_min, def->tree.height_max, (std::max)(0.5f, def->tree.height));
+                const float w = 0.5f * h * mid(def->tree.ratio_min, def->tree.ratio_max, def->tree.ratio > 0.f ? def->tree.ratio : 0.85f);
+                const int tex = load_tex(it.path, def->tree.texture, it.path, root);
+                if (tex >= 0) {
+                    for (int k = 0; k < 2; ++k) {
+                        const float ax = k ? 0.f : w, ay = k ? w : 0.f;
+                        const std::uint32_t b0 = static_cast<std::uint32_t>(verts_.size());
+                        put(-ax, -ay, 0.f, 0.f, 0.9999f);
+                        put(ax, ay, 0.f, 0.9999f, 0.9999f);
+                        put(ax, ay, h, 0.9999f, 0.f);
+                        put(-ax, -ay, h, 0.f, 0.f);
+                        tris_.push_back({b0, b0 + 1, b0 + 2, tex, 1});
+                        tris_.push_back({b0, b0 + 2, b0 + 3, tex, 1});
+                    }
+                    continue;
+                }
+            }
             int best_lod = 1 << 30;
             for (const auto& m : def->meshes)
                 if (!m.mesh_file.empty()) best_lod = (std::min)(best_lod, m.lod_index);
@@ -5467,8 +5487,13 @@ void set_bus_preview_provider(BusPreviewFn fn) {
     g_bus_prev_fn = std::move(fn);
 }
 bool bus_picker_open() { return g_bus_pick.open; }
+bool& bus_picker_keep() {
+    static bool keep = false;
+    return keep;
+}
 namespace {
 void open_bus_picker(const std::string& current) {
+    bus_picker_keep() = false; // (the Buses window sets it again for "one more")
     g_bus_pick.open = true;
     if (g_bus_pick.sel.empty()) g_bus_pick.sel = current;
 }
@@ -6979,6 +7004,11 @@ void set_junction_edit(std::function<bool()> can, std::function<void()> edit) {
     g_junc_edit = std::move(edit);
 }
 
+void open_bus_picker_add(const std::string& current) {
+    open_bus_picker(current);
+    bus_picker_keep() = true;
+}
+
 void set_bus_edit_tab(std::function<bool()> available, std::function<bool()> active,
                       std::function<void(bool)> set_active, std::function<void()> draw) {
     g_bus_tab_available = std::move(available);
@@ -7017,7 +7047,15 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
     static int last_tool_tab = -1;
 
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.f, 7.f));
-    const bool main_bar = ImGui::BeginMainMenuBar();
+    // Full screen with the panels hidden: nothing but the picture. The bar comes down when the mouse goes to the top.
+    static bool s_bar_was = true;
+    bool bar_hidden = false;
+    if (g_hide_editor_ui && panel.imgui_state().fullscreen_on) {
+        const float my = ImGui::GetIO().MousePos.y - ImGui::GetMainViewport()->Pos.y;
+        bar_hidden = !(my >= 0.f && my < (s_bar_was ? 44.f : 4.f)) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    }
+    s_bar_was = !bar_hidden;
+    const bool main_bar = !bar_hidden && ImGui::BeginMainMenuBar();
     ImGui::PopStyleVar();
     if (main_bar) {
         {
@@ -7028,7 +7066,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
             ImGui::PopStyleColor();
             ImGui::SameLine(0.f, 18.f);
         }
-            if (ImGui::BeginMenu(i18n::tr_lit("Archivo"))) {
+            if (guided_menu(i18n::tr_lit("Archivo"), "menu_file")) {
                 if (ImGui::MenuItem(i18n::tr_lit("Cargar mapa (global.cfg)..."))) {
                     EditorSidePanelState ev{};
                     ev.request_load_map = true;
@@ -7053,7 +7091,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 }
                 ImGui::EndMenu();
             }
-            if (ImGui::BeginMenu(i18n::tr_lit("Mapas"))) {
+            if (guided_menu(i18n::tr_lit("Mapas"), "menu_maps")) {
                 if (ImGui::MenuItem(i18n::tr_lit("Explorar mapas…"))) map_hub::open_browser();
                 if (ImGui::MenuItem(i18n::tr_lit("Crear mapa nuevo…"))) map_hub::open_new_map();
                 if (ImGui::MenuItem(i18n::tr_lit("Mapa desde una línea de colectivo…"))) map_hub::open_route_import();
@@ -7069,7 +7107,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 ImGui::OpenPopup(i18n::tr_lit("Herramientas")); // F1 (same id BeginMenu uses in the menu bar)
                 panel.imgui_state().open_menu_req = 0;
             }
-            if (ImGui::BeginMenu(i18n::tr_lit("Herramientas"))) {
+            if (guided_menu(i18n::tr_lit("Herramientas"), "menu_tools")) {
                 auto& hst = panel.imgui_state();
                 const auto htool = panel.current_tool();
                 // grouped with small muted section titles instead of bare separators
@@ -7238,15 +7276,19 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 ImGui::OpenPopup(i18n::tr_lit("Vista")); // F2
                 panel.imgui_state().open_menu_req = 0;
             }
-            if (ImGui::BeginMenu(i18n::tr_lit("Vista"))) {
+            if (guided_menu(i18n::tr_lit("Vista"), "menu_view")) {
                 auto& st = panel.imgui_state();
                 bool vista_changed = false;
                 if (ImGui::MenuItem(i18n::tr_lit("Modo peaton (primera persona)"), "F7", st.walk_active_ui))
                     st.walk_toggle_request = true;
-                ImGui::MenuItem(i18n::tr_lit("Street View (fondo y Google Maps)"), nullptr, &st.streetview_open);
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", i18n::tr_lit("F7: peaton editor (la mira selecciona y coloca), otra vez F7: "
                                                          "solo peaton, otra vez: salir. E: cursor para la interfaz."));
+                if (ImGui::MenuItem(i18n::tr_lit("Pantalla completa"), "F11 / Alt+Enter", st.fullscreen_on)) st.fullscreen_request = true;
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", i18n::tr_lit("Sin bordes ni barra de Windows. Con \"Ocultar UI del editor\" queda sólo la imagen: la barra de "
+                                                         "arriba vuelve al llevar el mouse al borde superior."));
+                ImGui::MenuItem(i18n::tr_lit("Street View (fondo y Google Maps)"), nullptr, &st.streetview_open);
                 ImGui::MenuItem(i18n::tr_lit("Google 3D del tile (edificios, como Google Earth)"), nullptr,
                                 &st.google3d_open);
                 ImGui::Separator();
@@ -7353,10 +7395,16 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 }
                 ImGui::EndMenu();
             }
+            if (ImGui::MenuItem(i18n::tr_lit("Buses"), nullptr, panel.imgui_state().buses_window))
+                panel.imgui_state().buses_window = !panel.imgui_state().buses_window;
+            guide_mark("menu_buses");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Poner uno o varios buses en el mapa, elegir cuál manejar, moverlos y quitarlos."));
             if (ImGui::MenuItem(i18n::tr_lit("Ajustes"))) panel.imgui_state().options_editor_open = true;
             // Help: suggestions and contact (the author's email and socials), official site, bug reports
             static bool s_contact_open = false;
-            if (ImGui::BeginMenu(i18n::tr_lit("Ayuda"))) {
+            if (guided_menu(i18n::tr_lit("Ayuda"), "menu_help")) {
+                if (ImGui::MenuItem(i18n::tr_lit("Tutorial guiado"))) news::open_tour();
                 if (ImGui::MenuItem(i18n::tr_lit("Novedades"))) news::open_by_hand();
                 if (ImGui::MenuItem(i18n::tr_lit("Sugerencias y contacto..."))) s_contact_open = true;
                 ImGui::Separator();
@@ -7731,11 +7779,26 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                         }
                         const std::string lab = t.label + "##tt_" + t.id;
                         if (ImGui::Button(lab.c_str(), ImVec2(0.f, bh))) select(k);
+                        guide_mark(("tab_" + t.id).c_str());
                         ImGui::PopStyleColor(4);
                         if (t.p_open) {
                             ImGui::SameLine(0.f, 1.f);
                             const std::string xl = "x##tx_" + t.id;
                             if (ImGui::Button(xl.c_str(), ImVec2(bh * 0.8f, bh))) *t.p_open = false;
+                        }
+                    }
+                    // the lesson of the tab that is open
+                    if (sel >= 0 && sel < static_cast<int>(tabs.size()) && !args.beamng_mode) {
+                        static const auto s_tab_lessons = [] {
+                            std::map<int, int> m;
+                            for (const auto& l : news::lessons())
+                                if (l.tab >= 0) m[l.tab] = l.id;
+                            return m;
+                        }();
+                        if (const auto it = s_tab_lessons.find(tabs[static_cast<std::size_t>(sel)].tool); it != s_tab_lessons.end()) {
+                            ImGui::SameLine(0.f, 10.f);
+                            if (ImGui::Button("?##tab_lesson", ImVec2(bh, bh))) news::start_lesson(args, it->second);
+                            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr_lit("Cómo se usa esta pestaña (tutorial guiado)"));
                         }
                     }
                     ImGui::PopStyleVar(3);

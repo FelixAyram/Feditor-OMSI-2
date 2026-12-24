@@ -220,6 +220,8 @@ public:
     void set_chunk_visible(std::size_t chunk_index, bool visible);
     // Vegetation (tree billboards): vertex wind sway + tilted, translucent lighting.
     void set_chunk_wind_sway(std::size_t chunk_index, bool on);
+    // a tree's boards: a crown with depth is made of their picture for the trees near by (tree_crown.cpp)
+    void grow_tree_crown(std::size_t chunk_index, const std::filesystem::path& picture);
     // a mesh of the player's bus: its own headlight pools (SceneLight interior = -1) do not light it
     void set_chunk_vehicle_self(std::size_t chunk_index, bool on);
     // [smoothskin]: a skinned chunk's vertices as its bones hold them now (6 floats each: position, normal, in the
@@ -347,6 +349,7 @@ public:
         float eye[3]{};
         float range = 300.f; // objects farther than this from the eye are left out of the mirror
     };
+    void hold_mirror_views(); // none drawn, the last pictures kept
     void set_mirror_views(const MirrorView* views, int count, int draw_index);
     /// Directional sun (OMSI Z-up) + optional cascaded shadow maps (staggered, toggleable).
     void set_sun_lighting(float dir_x, float dir_y, float dir_z, float color_r, float color_g, float color_b,
@@ -495,6 +498,7 @@ private:
     bool try_reset_upload_allocator();
     bool begin_proc_upload();
     void flush_proc_uploads();
+    void plant_tree_crowns();
     void pump_surface_maps();
     void populate_command_list();
     bool create_device_and_swapchain(HWND__* hwnd);

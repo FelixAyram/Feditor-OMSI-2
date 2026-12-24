@@ -354,6 +354,7 @@
                     chunk = renderer.chunk_count() - 1;
                     remember_gpu_proto(tree_gpu_proto, proto_key, chunk);
                     renderer.set_chunk_wind_sway(chunk, true); // tree prototype: wind sway (clones inherit)
+                    renderer.grow_tree_crown(chunk, tex_resolved);
                     ok = true;
                 }
                 if (ok) {

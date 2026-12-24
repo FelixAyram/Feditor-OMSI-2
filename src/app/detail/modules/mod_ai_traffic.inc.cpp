@@ -502,6 +502,7 @@
         return (std::clamp)(static_cast<int>(std::ceil((n + 1) / p.density)), 1, want);
     };
     std::deque<std::string> ai_prewarm; // types of the map's lists still to be read ahead of their first car
+    std::function<void()> ai_tips_clear = [] {};
     auto ai_traffic_stop = [&]() {
         ai_prewarm.clear();
         ai_traffic_release_all();
@@ -516,6 +517,7 @@
         ai_traffic_hold.clear();
         ai_jam_since.clear();
         ai_jam_spots.clear();
+        ai_tips_clear();
         ai_traffic_fed_cells.clear();
         ai_traffic_light_objs.clear();
         ai_service_buses.clear();
@@ -739,8 +741,173 @@
     // Lanes gathered, a few roads a slice, and handed over together: the traffic works its whole network out anew for each
     // hand-over, be it of three lanes (25-45 ms each, up to 14 within a second of driving into new streets).
     // It goes over on the traffic's own thread, before its next step (18 ms of one picture here).
+    // Lane ends that meet no other lane. A driver there runs out of road and is gone that moment, in plain view (Omsi.exe
+    // does the same, but maps laid by hand leave gaps of a few metres everywhere: of 200 cars asked for 5 were on the
+    // road). A gap gets a short lane across it, a real dead end a turn into the lane that comes back.
+    struct AiTip {
+        float x = 0.f, y = 0.f, z = 0.f, hx = 0.f, hy = 0.f; // the point and the way driven there
+        std::int64_t ok = 0;
+        OoLaneDesc d{};
+        std::size_t looked = 0; // how many starts there were when it was looked at (all bits: nothing more to do)
+    };
+    std::vector<AiTip> ai_lane_ends, ai_lane_starts;
+    struct AiBridge {
+        std::int64_t id = 0, from = 0, to = 0;
+        int source = 1;
+    };
+    std::vector<AiBridge> ai_bridges;
+    std::int64_t ai_bridge_next = 3000000000ll;
+    int ai_bridge_gaps = 0, ai_bridge_turns = 0;
+    double ai_bridge_t = 0.0;
+    std::size_t ai_bridge_seen = 0;
+    const auto ai_tips_add = [&](const OoLaneDesc& d, const float* p, std::int64_t ok) { // p: its points, in the way driven
+        const int n = d.n_points;
+        const auto tip = [&](int at, int step) {
+            AiTip t;
+            t.x = p[at * 3], t.y = p[at * 3 + 1], t.z = p[at * 3 + 2];
+            for (int k = at + step; k >= 0 && k < n; k += step) {
+                t.hx = (p[k * 3] - t.x) * static_cast<float>(step), t.hy = (p[k * 3 + 1] - t.y) * static_cast<float>(step);
+                const float l = std::hypot(t.hx, t.hy);
+                if (l < 0.05f) continue;
+                t.hx /= l, t.hy /= l;
+                break;
+            }
+            t.ok = ok;
+            t.d = d;
+            return t;
+        };
+        if (n < 2) return;
+        ai_lane_starts.push_back(tip(0, 1));
+        ai_lane_ends.push_back(tip(n - 1, -1));
+    };
+    ai_tips_clear = [&]() {
+        ai_lane_ends.clear();
+        ai_lane_starts.clear();
+        ai_bridges.clear();
+        ai_bridge_gaps = ai_bridge_turns = 0;
+        ai_bridge_seen = 0;
+    };
+    // these roads / crossings were changed or deleted: their ends, and the bridges to and from them, go
+    auto ai_tips_forget = [&](const std::vector<std::int64_t>& gone) {
+        const std::unordered_set<std::int64_t> set(gone.begin(), gone.end());
+        const auto of = [&](const AiTip& t) { return set.count(t.ok) != 0; };
+        std::erase_if(ai_lane_starts, of);
+        std::erase_if(ai_lane_ends, of);
+        std::erase_if(ai_bridges, [&](const AiBridge& b) {
+            if (!set.count(b.from) && !set.count(b.to)) return false;
+            if (ai_traffic) (void)oo_traffic_retire_owner(ai_traffic, b.id, b.source);
+            return true;
+        });
+        for (auto& e : ai_lane_ends) e.looked = 0;
+    };
+    // The open ends within 520 m (all that is there has been handed over by then); true: lanes are waiting to go over.
+    auto ai_bridge_ends = [&](float x, float y) -> bool {
+        constexpr float kC = 24.f;
+        constexpr std::size_t kDone = ~std::size_t{0};
+        const std::size_t have = ai_lane_starts.size();
+        const auto key = [&](float px, float py) { return ai_ground_key(static_cast<int>(std::floor(px / kC)), static_cast<int>(std::floor(py / kC))); };
+        std::unordered_map<std::int64_t, std::vector<std::size_t>> grid;
+        for (std::size_t i = 0; i < ai_lane_starts.size(); ++i)
+            if (std::hypot(ai_lane_starts[i].x - x, ai_lane_starts[i].y - y) < 570.f) grid[key(ai_lane_starts[i].x, ai_lane_starts[i].y)].push_back(i);
+        int made = 0;
+        for (auto& e : ai_lane_ends) {
+            if (e.looked == kDone || e.looked == have || std::hypot(e.x - x, e.y - y) > 520.f) continue;
+            e.looked = have; // (what comes with the next tiles may be its way on)
+            const AiTip *gap = nullptr, *back = nullptr, *over = nullptr, *turn = nullptr;
+            float gap_s = 1e9f, back_s = 1e9f, over_s = 1e9f, turn_s = 1e9f;
+            bool joined = false;
+            for (int gx = -2; gx <= 2 && !joined; ++gx)
+                for (int gy = -2; gy <= 2 && !joined; ++gy) {
+                    const auto it = grid.find(key(e.x + gx * kC, e.y + gy * kC));
+                    if (it == grid.end()) continue;
+                    for (const std::size_t i : it->second) {
+                        const AiTip& s = ai_lane_starts[i];
+                        const float dx = s.x - e.x, dy = s.y - e.y, dist = std::hypot(dx, dy);
+                        if (std::fabs(s.z - e.z) > 3.f || dist > 48.f) continue;
+                        const float same = e.hx * s.hx + e.hy * s.hy;
+                        if (dist < 1.5f) {
+                            if (same > 0.f) {
+                                joined = true;
+                                break;
+                            }
+                            continue;
+                        }
+                        const float ahead = (dx * e.hx + dy * e.hy) / dist, into = (dx * s.hx + dy * s.hy) / dist;
+                        if (same > 0.4f && ahead > 0.35f && into > 0.35f && dist < 14.f) {
+                            const float score = dist * (2.f - same) * (2.f - ahead);
+                            if (score < gap_s) gap_s = score, gap = &s;
+                        } else if (same < -0.7f && dist > 2.f && dist < 14.f && std::fabs(ahead) * dist < 8.f && !s.d.no_cars) {
+                            if (dist < back_s) back_s = dist, back = &s;
+                        }
+                        // A crossing whose streets are only laid up to it (hand-made maps: the asphalt runs through, the
+                        // lanes stop at the lights): straight over it into the lane opposite, or round its near corner.
+                        const float side = dx * e.hy - dy * e.hx; // m to the right
+                        const bool open = !s.d.no_cars && s.d.density > 0.f;
+                        if (same > 0.85f && ahead > 0.9f && into > 0.9f && std::fabs(side) < 5.f) {
+                            const float score = dist + 5.f * std::fabs(side) + (open ? 0.f : 60.f);
+                            if (score < over_s) over_s = score, over = &s;
+                        } else if (std::fabs(same) < 0.5f && ahead > 0.25f && into > 0.25f && dist > 4.f && dist < 30.f && open) {
+                            const float score = dist + (side > 0.f ? 0.f : 15.f);
+                            if (score < turn_s) turn_s = score, turn = &s;
+                        }
+                    }
+                }
+            if (joined) {
+                e.looked = kDone;
+                continue;
+            }
+            const bool cross = !gap && (over || turn);
+            const AiTip* tos[2] = {gap ? gap : over ? over : turn ? turn : back, cross && over && turn ? turn : nullptr};
+            for (const AiTip* to : tos) {
+            if (!to) continue;
+            e.looked = kDone;
+            OoLaneDesc d = to->d;
+            d.source = gap ? 1 : 2; // (a turn, or a way over a crossing, gives way as a lane of a crossing does)
+            d.id = ai_bridge_next++;
+            d.path = 0;
+            d.reversed = 0;
+            d.offset = 0.f;
+            d.light_object = -1;
+            d.light_index = -1;
+            d.n_groups = 0;
+            d.group_first = static_cast<std::int32_t>(ai_lanes_due.groups.size() / 2);
+            d.width = (std::min)(d.width, e.d.width);
+            d.n_points = 11;
+            if (!gap && to != over) d.speed_limit_kmh = to == turn ? 25.f : 15.f;
+            const float dist = std::hypot(to->x - e.x, to->y - e.y), pull = gap || cross ? dist * (to == turn ? 1.2f : 1.f) : dist * 2.2f;
+            for (int k = 0; k <= 10; ++k) {
+                const float t = static_cast<float>(k) * 0.1f, t2 = t * t, t3 = t2 * t;
+                const float a = 2.f * t3 - 3.f * t2 + 1.f, b = t3 - 2.f * t2 + t, c = 3.f * t2 - 2.f * t3, g = t3 - t2;
+                ai_lanes_due.pts.insert(ai_lanes_due.pts.end(), {a * e.x + b * pull * e.hx + c * to->x + g * pull * to->hx,
+                                                                a * e.y + b * pull * e.hy + c * to->y + g * pull * to->hy, e.z + (to->z - e.z) * t});
+            }
+            ai_lanes_due.descs.push_back(d);
+            ai_bridges.push_back({d.id, e.ok, to->ok, d.source});
+            ++(gap || cross ? ai_bridge_gaps : ai_bridge_turns);
+            ++made;
+            }
+        }
+        if (made == 0) return false;
+        ai_lanes_due.owners += static_cast<std::size_t>(made);
+        log::info("ai traffic: " + std::to_string(made) + " open lane ends closed (" + std::to_string(ai_bridge_gaps) + " gaps and crossings, " +
+                  std::to_string(ai_bridge_turns) + " turns back in all)");
+        return true;
+    };
     const auto ai_lanes_add = [](OoTraffic* const sim, const AiLanesDue& due, float x, float y) {
         if (!due.descs.empty() && sim) {
+            // FEDITOR_AI_DUMP=<file>: every lane handed over, a line each (tests)
+            if (static const char* s_dump = std::getenv("FEDITOR_AI_DUMP"); s_dump && *s_dump) {
+                std::ofstream f(s_dump, std::ios::app);
+                std::size_t at = 0;
+                for (const auto& d : due.descs) {
+                    f << "L " << d.id << ' ' << d.source << ' ' << d.path << ' ' << d.reversed << ' ' << d.density << ' ' << d.n_groups << ' ' << d.no_cars << ' '
+                      << d.rule_bus << ' ' << d.rule_trucks << ' ' << d.light_index << ' ' << d.n_points;
+                    for (int k = 0; k < d.n_points * 3; ++k) f << ' ' << due.pts[at + static_cast<std::size_t>(k)];
+                    for (int k = 0; k < d.n_groups * 2; ++k) f << (k ? ' ' : '|') << due.groups[static_cast<std::size_t>(d.group_first) * 2 + static_cast<std::size_t>(k)];
+                    f << '\n';
+                    at += static_cast<std::size_t>(d.n_points) * 3;
+                }
+            }
             const int added = oo_traffic_add_lanes(sim, due.descs.data(), due.descs.size(), due.pts.data(),
                                                    due.groups.empty() ? nullptr : due.groups.data());
             log::info("ai traffic: +" + std::to_string(added) + " lanes from " + std::to_string(due.owners) +
@@ -889,6 +1056,7 @@
                 else
                     for (auto it = ap.pts.rbegin(); it != ap.pts.rend(); ++it) pts.insert(pts.end(), {(*it)[0], (*it)[1], (*it)[2]});
                 descs.push_back(e);
+                ai_tips_add(e, pts.data() + pts.size() - static_cast<std::size_t>(e.n_points) * 3, ok);
             }
         }
         ai_lanes_due.owners += owners_now.size();
@@ -1040,6 +1208,7 @@
         }
         if (redo.empty()) return;
         int retired = 0;
+        ai_tips_forget(redo);
         for (const std::int64_t ok : redo) {
             retired += oo_traffic_retire_owner(ai_traffic, ok >> 1, (ok & 1) ? 2 : 1);
             ai_traffic_owners_sent.erase(ok);
@@ -2314,6 +2483,47 @@
             at.emplace(c.id, cars.size());
             cars.push_back(c);
         }
+        {
+            // how many left the road since the last look, and how many of them before one's eyes (the log says so)
+            static std::unordered_map<std::uint64_t, std::array<float, 2>> s_last;
+            static const char* s_dump = std::getenv("FEDITOR_AI_DUMP"); // (tests: what each car was doing a second before it left)
+            static std::unordered_map<std::uint64_t, std::pair<double, std::string>> s_was;
+            if (s_dump && *s_dump) {
+                std::ofstream f(s_dump, std::ios::app);
+                for (auto it = s_was.begin(); it != s_was.end();) {
+                    if (at.count(it->first)) {
+                        ++it;
+                        continue;
+                    }
+                    f << "C " << it->first << " lived " << ai_jam_clock - it->second.first << " s; " << it->second.second << '\n';
+                    it = s_was.erase(it);
+                }
+                for (const auto& c : cars) {
+                    char buf[700]{};
+                    (void)oo_traffic_car_explain(ai_traffic, c.id, buf, sizeof(buf));
+                    auto& w = s_was.try_emplace(c.id, ai_jam_clock, "").first->second;
+                    w.second = "at " + std::to_string(c.x) + "," + std::to_string(c.y) + " " + std::to_string(c.s.speed_kmh) + " km/h " + c.s.why + " from eye " +
+                               std::to_string(std::hypot(c.x - ex, c.y - ey)) + " m: " + buf;
+                }
+            }
+            static int s_near = 0, s_all = 0;
+            static double s_said = 0.0;
+            for (const auto& [id, p] : s_last)
+                if (!at.count(id)) {
+                    ++s_all;
+                    const float dx = p[0] - ex, dy = p[1] - ey, d = std::hypot(dx, dy);
+                    const float fx = camera.target_x - ex, fy = camera.target_y - ey, fl = (std::max)(1e-4f, std::hypot(fx, fy));
+                    if (d < 200.f && (dx * fx + dy * fy) / ((std::max)(d, 1.f) * fl) > 0.5f) ++s_near;
+                }
+            s_last.clear();
+            for (const auto& c : cars) s_last.emplace(c.id, std::array<float, 2>{c.x, c.y});
+            if (ai_jam_clock - s_said > 30.0) {
+                s_said = ai_jam_clock;
+                log::info("ai traffic: " + std::to_string(cars.size()) + " cars on the road, " + std::to_string(s_all) + " left it in 30 s, " +
+                          std::to_string(s_near) + " of them in view within 200 m");
+                s_near = s_all = 0;
+            }
+        }
         std::erase_if(ai_jam_since, [&](const auto& e) { return !at.count(e.first); });
         std::erase_if(ai_jam_spots, [&](const AiJamSpot& s) { return ai_jam_clock - s.t > 5.0; });
         float vx = camera.target_x - ex, vy = camera.target_y - ey, vz = camera.target_z - ez;
@@ -2647,6 +2857,16 @@
             }
             if (ai_traffic_fed_cells.size() > 4096) ai_traffic_fed_cells.clear();
         }
+        // (once the feeding has been quiet for a moment: an end may only wait for its neighbour)
+        if (ai_bridge_seen != ai_lane_ends.size()) {
+            ai_bridge_seen = ai_lane_ends.size();
+            ai_bridge_t = now;
+        } else if (now - ai_bridge_t > 1.5 && ai_lanes_due.descs.empty() && !ai_lanes_go) {
+            if (!stream_busy() || now - ai_bridge_t > 4.0) {
+                ai_bridge_t = now;
+                if (ai_bridge_ends(ex, ey)) ai_lanes_over(ex, ey);
+            }
+        }
         ai_lap(1);
         // the player's bus: its front section's box and every coupled section's (the traffic sees the whole
         // articulated bus, not a 12 m box around its front)
@@ -2936,12 +3156,11 @@
                     if (!s_tt_up && e.job && e.job->done.load(std::memory_order_acquire)) {
                         s_tt_up = true;
                         const auto& img = e.job->img;
-                        if (img && !img->rgba.empty()) {
-                            renderer.replace_chunk_albedo_rgba(e.chunk, img->rgba.data(), img->width, img->height, e.ti);
-                        } else {
-                            const std::uint8_t clear[16]{};
-                            renderer.replace_chunk_albedo_rgba(e.chunk, clear, 2, 2, e.ti);
-                        }
+                        const std::uint8_t clear[16]{};
+                        const bool up = img && !img->rgba.empty()
+                                            ? renderer.replace_chunk_albedo_rgba(e.chunk, img->rgba.data(), img->width, img->height, e.ti)
+                                            : renderer.replace_chunk_albedo_rgba(e.chunk, clear, 2, 2, e.ti);
+                        if (!up && ++e.job->tries < 20) continue; // (the upload lists were all in flight: next frame)
                         e.shown = e.job->text;
                         e.ever = true;
                         e.job.reset();

@@ -797,7 +797,7 @@ bool ensure_mirror_rt(HelloO3dRenderer::Impl& d, int i) {
             hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
             throw_hr(d.device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(d.mirror_dsv_heap.GetAddressOf())), "mirror DSV heap");
         }
-        const UINT px = d.mirror_px();
+        const UINT px = d.mirror_px_of(i);
         const UINT samples = (std::max)(1u, d.msaa_samples);
         const UINT quality = samples > 1 ? d.msaa_quality : 0;
         CD3DX12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE_DEFAULT);
@@ -833,7 +833,7 @@ bool ensure_mirror_rt(HelloO3dRenderer::Impl& d, int i) {
             m.tex = m.color;
         }
         D3D12_RESOURCE_DESC dd = cd;
-        dd.Format = DXGI_FORMAT_D32_FLOAT;
+        dd.Format = i == Impl::kEnvRt ? DXGI_FORMAT_R32_TYPELESS : DXGI_FORMAT_D32_FLOAT; // (the reflections read theirs)
         dd.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
         D3D12_CLEAR_VALUE dv{};
         dv.Format = DXGI_FORMAT_D32_FLOAT;
@@ -866,6 +866,12 @@ bool ensure_mirror_rt(HelloO3dRenderer::Impl& d, int i) {
             omsi_gl_create_srv(d.device, 
                 m.tex.Get(), &sv,
                 offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + slot + k));
+        if (i == Impl::kEnvRt) { // (no mesh shows this one: its second place is the depth's)
+            sv.Format = DXGI_FORMAT_R32_FLOAT;
+            if (samples > 1) sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
+            d.device->CreateShaderResourceView(m.depth.Get(), &sv, offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
+                                                                                     kCbvDescriptorCount + slot + 1u));
+        }
         m.srv_gpu = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, slot);
         m.ready = true;
         m.drawn = false;
@@ -879,10 +885,62 @@ bool ensure_mirror_rt(HelloO3dRenderer::Impl& d, int i) {
 }
 } // namespace
 
+void bind_env_atlas(HelloO3dRenderer::Impl& d) {
+    if (!d.device || !d.srv_heap) return;
+    D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
+    sv.Format = DXGI_FORMAT_R16G16B16A16_UNORM;
+    sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    sv.Texture2D.MipLevels = 1;
+    d.device->CreateShaderResourceView(d.env_atlas.Get(), &sv,
+                                       offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
+                                                         kCbvDescriptorCount + kMirrorSrvSlot + 3u));
+}
+
+bool ensure_env_atlas(HelloO3dRenderer::Impl& d) {
+    using Impl = HelloO3dRenderer::Impl;
+    if (!ensure_mirror_rt(d, Impl::kEnvRt)) return false;
+    if (d.env_atlas) return true;
+    const UINT px = d.mirror_px_of(Impl::kEnvRt);
+    CD3DX12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE_DEFAULT);
+    D3D12_RESOURCE_DESC td{};
+    td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    td.Width = px * 3u;
+    td.Height = px * 2u + 1u; // (the last row: where from each side was taken)
+    td.DepthOrArraySize = 1;
+    td.MipLevels = 1;
+    td.Format = DXGI_FORMAT_R16G16B16A16_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    if (FAILED(d.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                                 nullptr, IID_PPV_ARGS(d.env_atlas.ReleaseAndGetAddressOf()))))
+        return false;
+    if (!d.env_rtv_heap) {
+        D3D12_DESCRIPTOR_HEAP_DESC hd{};
+        hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        hd.NumDescriptors = 1;
+        if (FAILED(d.device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(d.env_rtv_heap.GetAddressOf())))) {
+            d.env_atlas.Reset();
+            return false;
+        }
+    }
+    d.device->CreateRenderTargetView(d.env_atlas.Get(), nullptr, d.env_rtv_heap->GetCPUDescriptorHandleForHeapStart());
+    d.env_px = px;
+    d.env_have = 0;
+    d.env_side = d.env_wait = 0;
+    bind_env_atlas(d);
+    omsi::log::info("live reflections: 6 x " + std::to_string(px) + " px");
+    return true;
+}
+
+void HelloO3dRenderer::hold_mirror_views() {
+    if (impl_) impl_->mirror_draw = -1;
+}
+
 void HelloO3dRenderer::set_mirror_views(const MirrorView* views, int count, int draw_index) {
     if (!impl_) return;
     auto& d = *impl_;
-    count = (std::clamp)(count, 0, Impl::kMaxMirrors);
+    count = (std::clamp)(count, 0, Impl::kEnvRt);
     d.mirror_views.resize(static_cast<std::size_t>(count));
     for (int i = 0; i < count; ++i) {
         auto& v = d.mirror_views[static_cast<std::size_t>(i)];

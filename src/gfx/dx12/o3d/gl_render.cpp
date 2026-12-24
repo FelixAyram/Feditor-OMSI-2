@@ -681,7 +681,7 @@ void HelloO3dRenderer::gl_render() {
                     if (std::tolower(static_cast<unsigned char>(mf[mf.size() - n + k])) != suf[k]) return false;
                 return true;
             };
-            c.content_mesh = (ends(".o3d", 4) || ends(".x", 2)) ? 1 : 0;
+            c.content_mesh = (ends(".o3d", 4) || ends(".x", 2) || ends(".bof", 4)) ? 1 : 0;
         }
         return c.content_mesh == 1;
     };

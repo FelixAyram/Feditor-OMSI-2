@@ -566,7 +566,7 @@ D3D12_GPU_VIRTUAL_ADDRESS sw_bind_common(HelloO3dRenderer::Impl& d, std::uint32_
 }
 
 void draw_sky_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, float vp_w,
-                   float vp_h) {
+                   float vp_h, bool env) {
     if (!cmd || !d.sky_enabled || !d.has_view_proj_) return;
     if (!ensure_sky_resources(d)) return;
     {
@@ -576,7 +576,7 @@ void draw_sky_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, st
         const auto blank = [&](std::uint32_t i, float w) { return w > 0.01f && !(d.sw.tex_ok & (1u << i)); };
         if (blank(kSwTexDay, en.day_w) || blank(kSwTexDusk, en.dusk_w) || blank(kSwTexNight, en.night_w)) return;
     }
-    const D3D12_GPU_VIRTUAL_ADDRESS cb = sw_bind_common(d, frame, kSwPassSky, vp_w, vp_h);
+    const D3D12_GPU_VIRTUAL_ADDRESS cb = sw_bind_common(d, frame, env ? kSwPassEnv : kSwPassSky, vp_w, vp_h);
 
     cmd->SetGraphicsRootSignature(d.sw.root.Get());
     cmd->SetPipelineState(d.sw.sky_pso.Get());

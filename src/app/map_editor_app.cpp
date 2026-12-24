@@ -110,6 +110,7 @@ static int editor_glfw_key(GLFWwindow* w, int k) { return omsi::ui::g_speed_test
 #define glfwGetKey(w, k) editor_glfw_key(w, k)
 #include "omsi/editor_omsi_tools.hpp"
 #include "omsi/tt_loader.hpp"
+#include "omsi/tt_hof.hpp"
 #include "omsi/tt_man.hpp"
 #include "omsi/tt_editor_ui.hpp"
 

@@ -25,11 +25,27 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.31](#novedades-de-la-131) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.32](#novedades-de-la-132) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.32
+
+- **Reflejos en tiempo real, nuevos:** los vidrios se ven oscuros desde afuera y muestran los árboles, las casas y el cielo que tienen alrededor, sin deformarse. Podés elegir la resolución (hasta 1024), la distancia y cada cuánto se actualizan.
+- **Árboles con volumen:** los árboles cercanos ya no son láminas cruzadas. Tienen tronco redondo y miles de hojas en toda la copa.
+- **Tutorial guiado:** trece lecciones cortas que muestran en pantalla dónde tocar. Se repiten cuando quieras desde Ayuda, y el botón «?» explica la pestaña abierta.
+- **Tráfico más vivo:** en los mapas sin caminos dentro de los cruces, los autos ya no desaparecen en las esquinas. El editor une los carriles.
+- **Varios buses a la vez:** el botón Buses agrega buses, elige cuál manejás, los mueve con el mouse y los quita. No se guardan en el mapa.
+- **Suspensión con tope:** al llegar al límite sube el bus, en vez de atravesar los tapa ruedas. El recorrido se ajusta y las ruedas se pueden ver en 3D.
+- **Archivo .hof automático:** los mapas hechos desde una línea ya traen destinos y paradas para los carteles.
+- **Manejo:** pantalla completa, zoom con clic derecho, cámara más suave y que no atraviesa el asiento.
+- **Alturas más suaves al generar mapas:** los datos de altura incluyen techos y árboles, y las calles parecían una montaña rusa. Ahora se limpian: en nuestra prueba en Buenos Aires las pendientes bajaron a la mitad.
+- **Idioma nuevo:** neerlandés.
+- **Correcciones:** vidrios que se dibujaban encima de todo, carteles que quedaban en blanco, objetos .x que se veían mal, rayas blancas en vidrios de algunos buses, relieve de la calle según el ángulo y calles «onlyeditor» que se veían al manejar.
+
+El resultado depende de la PC, del mapa y de los ajustes.
 
 ## Novedades de la 1.31
 
@@ -192,7 +208,11 @@ video y el tráfico.</sub>
 <img src="docs/assets/screens/city-day.jpg" width="32%" alt="Calle de la ciudad de día">
 <img src="docs/assets/screens/city-sunset.jpg" width="32%" alt="La misma ciudad al atardecer">
 <img src="docs/assets/screens/night-lights.jpg" width="32%" alt="La ciudad de noche con los faroles encendidos">
+<img src="docs/assets/screens/buenos-aires-hospital.jpg" width="49%" alt="Un hospital y una ambulancia con el cielo nublado">
+<img src="docs/assets/screens/buenos-aires-street.jpg" width="49%" alt="Una calle arbolada con autos estacionados">
 </p>
+
+Estas dos últimas son del mapa *Buenos Aires*, de Mei, visto a pie en el editor.
 
 ### Un buscador que sigue tu ritmo
 

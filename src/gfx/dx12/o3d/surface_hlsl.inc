@@ -35,7 +35,7 @@ float2 MapParallax(int bits, float2 uv, float2 dx, float2 dy, float3 N, float3 T
         const float3 V = normalize(-rel);
         // as deep as the normals say (a share of the texture's width in metres), 3 mm a level at most
         const float rep = sqrt(max(max(dot(T, T), dot(B, B)), 1e-8));
-        const float deep = min((float)((bits >> 7) & 15) / (1024.0 * rep), 0.003 * lv) * fade;
+        const float deep = min((float)((bits >> 7) & 15) / (1024.0 * rep), 0.003 * lv) * fade * smoothstep(0.10, 0.45, abs(dot(N, V)));
         const float2 total = float2(dot(V, T), dot(V, B)) * (deep / max(abs(dot(N, V)), 0.25));
         float tw, th, tl;
         gDetailNormal.GetDimensions(0, tw, th, tl);

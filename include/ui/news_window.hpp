@@ -34,4 +34,17 @@ inline void guide_mark(const char* id) {
     g.b = ImGui::GetItemRectMax();
 }
 
+// BeginMenu the guide may point at (open, the last item is one of the menu's own).
+inline bool guided_menu(const char* label, const char* id) {
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool open = ImGui::BeginMenu(label);
+    if (auto& g = g_guide_target; *g.wants && std::strcmp(g.wants, id) == 0) {
+        g.frame = ImGui::GetFrameCount();
+        g.visible = true;
+        g.a = p;
+        g.b = ImVec2(p.x + ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().ItemSpacing.x, p.y + ImGui::GetFrameHeight());
+    }
+    return open;
+}
+
 } // namespace omsi::ui

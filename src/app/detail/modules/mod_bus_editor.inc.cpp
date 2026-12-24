@@ -849,6 +849,22 @@
                 }
                 ImGui::PopID();
             }
+            {
+                auto& g = panel.imgui_state().gfx;
+                ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Suspensión y ruedas"));
+                ImGui::Checkbox(omsi::ui::i18n::tr_lit("Tope de suspensión"), &g.bus_susp_limit);
+                ImGui::SliderFloat(omsi::ui::i18n::tr_lit("Recorrido hasta el tope"), &g.bus_susp_cm, 2.f, 25.f, "%.0f cm");
+                ImGui::Checkbox(omsi::ui::i18n::tr_lit("Ver el bus en el tope"), &g.bus_susp_preview);
+                ImGui::Checkbox(omsi::ui::i18n::tr_lit("Ver ruedas en 3D"), &g.bus_wheel_view);
+                for (int k = 0; b.oo && b.susp_known && k < static_cast<int>(d.axles.size()) && k < 4; ++k)
+                    for (int s = 0; s < 2; ++s) {
+                        const int w = k * 2 + s;
+                        const float full = (std::max)(0.01f, b.susp_rest[w] + g.bus_susp_cm * 0.01f);
+                        char t[64];
+                        std::snprintf(t, sizeof(t), "%d%s  %.1f / %.1f cm", k, s ? "R" : "L", b.susp_c[w] * 100.f, full * 100.f);
+                        ImGui::ProgressBar((std::clamp)(b.susp_c[w] / full, 0.f, 1.f), ImVec2(-1.f, 0.f), t);
+                    }
+            }
             if (!phys_dirty) ImGui::BeginDisabled();
             if (ImGui::Button(omsi::ui::i18n::tr_lit("Aplicar fisica (re-spawn en el sitio)"))) bus_ed_apply_physics();
             if (!phys_dirty) ImGui::EndDisabled();

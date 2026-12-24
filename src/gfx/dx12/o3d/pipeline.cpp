@@ -46,6 +46,8 @@ void release_scene_pipelines(HelloO3dRenderer::Impl& d) {
         &d.pipeline_state_alpha,
         &d.pipeline_state_alpha_cull,
         &d.pipeline_state_alpha_nozcheck,
+        &d.pipeline_state_alpha_decal,
+        &d.pipeline_state_alpha_decal_cull,
         &d.pipeline_state_alpha_nozwrite,
         &d.pipeline_state_alpha_nozwrite_cull,
         &d.pipeline_state_alpha_shadow,
@@ -105,7 +107,7 @@ bool HelloO3dRenderer::create_pipeline() {
     shadow_srv_ranges[0].BaseShaderRegister = 3;
     shadow_srv_ranges[0].OffsetInDescriptorsFromTableStart = 0;
     shadow_srv_ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-    shadow_srv_ranges[1].NumDescriptors = 2;
+    shadow_srv_ranges[1].NumDescriptors = 3; // (and t10: the live reflections)
     shadow_srv_ranges[1].BaseShaderRegister = 8;
     shadow_srv_ranges[1].OffsetInDescriptorsFromTableStart = 1;
 
@@ -209,13 +211,22 @@ bool HelloO3dRenderer::create_pipeline() {
                                            IID_PPV_ARGS(d.root_signature.GetAddressOf())),
              "CreateRootSignature");
 
+    // (diagnostics: FEDITOR_HLSL_DIR = a folder with kShaderSource.hlsl / kShaderSourceAlpha.hlsl to try without a build)
+    const auto src_of = [](const char* name, const char* own) {
+        if (const char* dir = std::getenv("FEDITOR_HLSL_DIR")) {
+            std::ifstream f(std::filesystem::path(dir) / (std::string(name) + ".hlsl"), std::ios::binary);
+            std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            if (!s.empty()) return s;
+        }
+        return std::string(own);
+    };
     auto vs = compile_shader(kShaderSource, "vs_main", "vs_5_1");
     // (OMSI_PCF_GATHER=0: the shadow filter with its 9 separate taps, for A/B)
     static const char* const kPcfPrefix = [] {
         const char* e = std::getenv("OMSI_PCF_GATHER");
         return e && e[0] == '0' ? "#define PCF_TAPS9 1\n" : "";
     }();
-    auto ps = compile_shader((std::string(kPcfPrefix) + kShaderSource).c_str(), "ps_main", "ps_5_1");
+    auto ps = compile_shader((std::string(kPcfPrefix) + src_of("kShaderSource", kShaderSource)).c_str(), "ps_main", "ps_5_1");
     auto vs_surface = compile_shader(kShaderSource, "vs_surface", "vs_5_1");
     auto vs_text = compile_shader(kShaderSource, "vs_text", "vs_5_1");
     auto vs_spline = compile_shader(kShaderSource, "vs_spline", "vs_5_1");
@@ -302,7 +313,7 @@ bool HelloO3dRenderer::create_pipeline() {
         }
     }
 
-    auto ps_alpha = compile_shader((std::string(kPcfPrefix) + kShaderSourceAlpha).c_str(), "ps_main", "ps_5_1");
+    auto ps_alpha = compile_shader((std::string(kPcfPrefix) + src_of("kShaderSourceAlpha", kShaderSourceAlpha)).c_str(), "ps_main", "ps_5_1");
     // Alpha-test + doubleSided: alpha PS (1-bit punch, no blend) with CULL_NONE and depth write ON.
     {
         D3D12_GRAPHICS_PIPELINE_STATE_DESC ds_cut = pso;
@@ -317,8 +328,14 @@ bool HelloO3dRenderer::create_pipeline() {
                  "CreateDoubleSidedCutoutPSO");
     }
     auto make_alpha_pso = [&](bool no_zwrite, bool no_zcheck, ID3D12PipelineState** out,
-                              ID3D12PipelineState** out_cull = nullptr) {
+                              ID3D12PipelineState** out_cull = nullptr, bool pulled = false) {
         D3D12_GRAPHICS_PIPELINE_STATE_DESC alpha_pso = pso;
+        if (pulled) {
+            alpha_pso.RasterizerState.DepthBias = 8;
+            alpha_pso.RasterizerState.SlopeScaledDepthBias = 2.f;
+            // (at a grazing angle the slope alone could pull a far pane through the body: a few cm at 20 m at most)
+            alpha_pso.RasterizerState.DepthBiasClamp = 2e-5f;
+        }
         alpha_pso.PS = {ps_alpha->GetBufferPointer(), ps_alpha->GetBufferSize()};
         auto& blend = alpha_pso.BlendState.RenderTarget[0];
         blend.BlendEnable = TRUE;
@@ -540,6 +557,9 @@ bool HelloO3dRenderer::create_pipeline() {
                  "CreatePresurfaceAlphaPSO");
     }
     make_alpha_pso(true, true, d.pipeline_state_alpha_nozcheck.GetAddressOf());
+    // OMSI draws [matl_noZcheck] in the model's order, so that the body, later in the file, covers the far side's panes.
+    // Here all that is see-through comes last: with no test at all they lay over the whole bus.
+    make_alpha_pso(true, false, d.pipeline_state_alpha_decal.GetAddressOf(), d.pipeline_state_alpha_decal_cull.GetAddressOf(), true);
     // OMSI vehicle shadow: matl_alpha=2 + matl_noZwrite; depth test ON in viewer (noZcheck breaks without terrain).
     // Drawn 5 cm up (vs_vehshadow): at the road's own height it flickered against it.
     {

@@ -637,7 +637,8 @@ void LunaCamera::update(GLFWwindow* window) {
         (void)lmb; // selection handled by map editor
     } else {
         // Hello viewers / vc_car orbit: LMB or MMB orbit, RMB zoom.
-        if (lmb || mmb) {
+        // (riding with something - a bus, on foot - the left button is for the switches, never for the view)
+        if ((lmb && !orbit_target_locked) || mmb) {
             const float dtheta = DirectX::XMConvertToRadians(0.25f * dx_px);
             const float dphi = DirectX::XMConvertToRadians(0.25f * dy_px);
             theta += dtheta;

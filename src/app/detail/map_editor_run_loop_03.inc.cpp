@@ -1407,6 +1407,47 @@
                         log::info("test hook: AI driving on");
                     }
                 }
+                // FEDITOR_TEST_BUS_LAB="buses,drop,road": so many more buses, the bus dropped from that many metres (12 s after
+                // it came), the road under it raised that much (18 s) - what its springs and its height did goes to the log
+                {
+                    static const char* lab = std::getenv("FEDITOR_TEST_BUS_LAB");
+                    static float lv[3]{}, worst = 0.f, lift = 0.f, t_log = 0.f, z_was = 0.f;
+                    static int stage = 0;
+                    if (lab && *lab && omsi_bus && omsi_bus->oo) {
+                        auto& b = *omsi_bus;
+                        if (stage == 0 && std::sscanf(lab, "%f,%f,%f", &lv[0], &lv[1], &lv[2]) == 3) stage = 1;
+                        for (int w = 0; w < bus_susp_n(b) && stage >= 2; ++w) worst = (std::max)(worst, b.susp_c[w] - b.susp_off - bus_susp_max(b, w));
+                        lift = (std::max)(lift, b.susp_off);
+                        if (stage == 1 && b.age > 12.f) {
+                            stage = 2;
+                            z_was = b.z;
+                            if (lv[1] > 0.f) oo_teleport(b.oo, b.x, b.y, b.z + lv[1], b.heading_deg);
+                        } else if (stage == 2 && b.age > 18.f) {
+                            stage = 3;
+                            log::info("bus lab: after a fall of " + std::to_string(lv[1]) + " m a shown wheel went at most " +
+                                      std::to_string(worst * 1000.f) + " mm past its stop, body lifted " + std::to_string(lift * 1000.f) +
+                                      " mm; z " + std::to_string(z_was) + " -> " + std::to_string(b.z));
+                            z_was = b.z;
+                            if (lv[2] != 0.f)
+                                for (auto& s : edit_splines)
+                                    if (std::fabs(s.position.x - b.x) < 60.f + s.length && std::fabs(s.position.y - b.y) < 60.f + s.length) s.position.z += lv[2];
+                        } else if (stage == 3 && b.age > 23.f) {
+                            stage = 4;
+                            log::info("bus lab: road raised " + std::to_string(lv[2]) + " m: z " + std::to_string(z_was) + " -> " + std::to_string(b.z));
+                        } else if (stage >= 4 && stage < 4 + static_cast<int>(lv[0]) && !pending_bus_spawn) {
+                            ++stage;
+                            bus_spawn_keep_next = true;
+                            request_spawn_omsi_bus(test_bus);
+                        }
+                        t_log += script_dt;
+                        if (t_log > 5.f) {
+                            t_log = 0.f;
+                            std::string t = "bus lab: buses on the map " + std::to_string(parked_buses.size() + 1);
+                            for (const auto& q : parked_buses) t += " (" + std::to_string(q->x) + "," + std::to_string(q->y) + "," + std::to_string(q->z) + ")";
+                            log::info(t);
+                        }
+                    }
+                }
                 if (test_frame == 120 && !omsi_bus && !(test_trip && *test_trip)) {
                     request_spawn_omsi_bus(test_bus);
                     if (const char* probe = std::getenv("OMSI_TEST_AUDIO_PROBE"); probe && *probe && omsi_bus && omsi_bus->oo)
@@ -1486,21 +1527,68 @@
             }
         }
         {
-            // In the bus cab (driver / passenger seat) a mouse drag is a head turn: the opposite of the orbit the
-            // camera does. Mirror this frame's turn right here, so the frame drawn now already looks the right way.
-            // (Turned back only on the next bus tick, every dragged frame was drawn a step the wrong way and then
-            //  two steps back: the view shook as long as the middle button was held.)
-            const bool cab_look = bus_drive_active && omsi_bus && (bus_cam_mode == 1 || bus_cam_mode == 3) &&
-                                  !camera.editor_nav;
-            const float th0 = camera.theta, ph0 = camera.phi;
+            // In the bus the mouse only says where the view should go (drag right = look right, drag down = look down, in
+            // the seat and outside alike, as OMSI and openOMSI); apply_bus_camera eases the view there. The camera's own
+            // move is taken back: its orbit went the other way, and its zoom moved the eye out of the seat for one
+            // picture on every step of the right button.
+            const bool ride = bus_drive_active && omsi_bus && !camera.editor_nav;
+            const float th0 = camera.theta, ph0 = camera.phi, r0 = camera.radius;
             camera.update(window);
-            if (cab_look) {
-                camera.theta = th0 - (camera.theta - th0);
-                camera.phi = std::clamp(ph0 - (camera.phi - ph0), 0.1f, 3.14159265f - 0.1f);
+            if (ride) {
+                bus_cam_look_dth -= camera.theta - th0;
+                bus_cam_look_dph += camera.phi - ph0;
+                camera.theta = th0;
+                camera.phi = ph0;
+                camera.radius = r0;
             }
         }
         // Co-op room (network, remote edits, avatars) + pedestrian mode camera (after the orbit update).
         coop_frame_tick();
+        {
+            // On foot the hidden cursor is nobody's: the interface neither lights up under it nor takes its clicks.
+            ImGuiIO& mio = ImGui::GetIO();
+            if (coop_walk_active && !coop_walk_cursor) mio.ConfigFlags |= ImGuiConfigFlags_NoMouse;
+            else mio.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
+        }
+        {
+            // Full screen without borders: F11 (in BeamNG mode that key flies), Alt+Enter, or Vista. The window covers
+            // the monitor it is mostly on and goes back to where it was.
+            static bool s_key_was = false, s_full = false;
+            static int s_rect[4]{};
+            static bool s_max = false;
+            const bool focused = glfwGetWindowAttrib(window, GLFW_FOCUSED) != 0;
+            const bool alt = glfwGetKey(window, GLFW_KEY_LEFT_ALT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_ALT) == GLFW_PRESS;
+            const bool key = focused && ((!cfg.beamng && glfwGetKey(window, GLFW_KEY_F11) == GLFW_PRESS) ||
+                                         (alt && glfwGetKey(window, GLFW_KEY_ENTER) == GLFW_PRESS));
+            auto& fst = panel.imgui_state();
+            if ((key && !s_key_was) || fst.fullscreen_request) {
+                fst.fullscreen_request = false;
+                if (!s_full) {
+                    s_max = glfwGetWindowAttrib(window, GLFW_MAXIMIZED) != 0;
+                    if (s_max) glfwRestoreWindow(window);
+                    glfwGetWindowPos(window, &s_rect[0], &s_rect[1]);
+                    glfwGetWindowSize(window, &s_rect[2], &s_rect[3]);
+                    MONITORINFO mi{};
+                    mi.cbSize = sizeof(mi);
+                    if (GetMonitorInfoW(MonitorFromWindow(glfwGetWin32Window(window), MONITOR_DEFAULTTONEAREST), &mi)) {
+                        glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_FALSE);
+                        glfwSetWindowPos(window, mi.rcMonitor.left, mi.rcMonitor.top);
+                        glfwSetWindowSize(window, mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top);
+                        s_full = true;
+                    }
+                } else {
+                    glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_TRUE);
+                    glfwSetWindowPos(window, s_rect[0], s_rect[1]);
+                    glfwSetWindowSize(window, s_rect[2], s_rect[3]);
+                    if (s_max) glfwMaximizeWindow(window);
+                    s_full = false;
+                }
+                log::info(std::string("full screen ") + (s_full ? "on" : "off"));
+                camera.reset_mouse();
+            }
+            s_key_was = key;
+            fst.fullscreen_on = s_full;
+        }
         {
             // World sound listener = editor camera (OMSI space, Z up). See omsi/sound/world_sound_scene.hpp.
             float ex = 0.f, ey = 0.f, ez = 0.f;
@@ -1633,6 +1721,7 @@
                 last_hide_onlyeditor_splines = panel.imgui_state().hide_onlyeditor_splines;
                 apply_onlyeditor_spline_visibility();
             }
+            keep_onlyeditor_splines_hidden();
         }
         {
             auto _watch = main_watchdog.phase("terrain_precache");

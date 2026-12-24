@@ -606,6 +606,7 @@ Texture2D gOpacityMap : register(t7); // BeamNG opacityMap (mask in alpha and/or
 Texture2DArray gShadowMap : register(t3);
 Texture2D gMirror : register(t8);         // wet-road mirror: the last drawn scene, half size, with mips (wet_mirror.cpp)
 Texture2D<float> gMirrorZ : register(t9); // its depth in metres
+Texture2D gLiveEnv : register(t10);       // live reflections: six sides round the camera, 3 x 2 (gMirCfg2.z = how much)
 SamplerState gSampler : register(s0);
 SamplerState gSamplerPoint : register(s1);
 SamplerState gSamplerClamp : register(s2);
@@ -623,7 +624,7 @@ cbuffer ShadowCB : register(b3) {
     uint4 gXIdx[2472];     // the cells' light indices, 16 bit, 8 per entry
     float4x4 gMirVP;       // (byte 65440, kMirCbOffset) the view-projection gMirror was drawn with
     float4 gMirCfg;        // xy = its size, z = its pixels per radian, w = its mips (0 = there is none)
-    float4 gMirCfg2;       // x = rain falling 0..1 (ripples), y = radians a pixel of the scene covers (ends at 64 KB)
+    float4 gMirCfg2;       // x = rain falling 0..1 (ripples), y = radians a pixel of the scene covers, z = live reflections, w = fuller trees (ends at 64 KB)
 };
 #define gNightBlend gEnvExtra.x
 #define gWindX gEnvExtra.y
@@ -668,6 +669,81 @@ float3 MirrorTap(float2 uv, float spread) { // spread: how many of its pixels th
     return gMirror.SampleLevel(gSamplerClamp, uv, lod).rgb * 0.5 +
            gMirror.SampleLevel(gSamplerClamp, uv + float2(0.0, dy), lod).rgb * 0.25 +
            gMirror.SampleLevel(gSamplerClamp, uv - float2(0.0, dy), lod).rgb * 0.25;
+}
+// The live picture: six sides round the camera, 3 x 2; its alpha = how far off what is shown is (log2 m / 10), and under
+// the sides a row of texels with the place each side was taken from (the floats' bytes).
+int LiveFace(float3 r) {
+    const float3 a = abs(r);
+    if (a.z >= a.x && a.z >= a.y) return r.z >= 0.0 ? 4 : 5;
+    if (a.x >= a.y) return r.x >= 0.0 ? 0 : 1;
+    return r.y >= 0.0 ? 2 : 3;
+}
+float3 LiveEye(int f, int px) {
+    float3 e;
+    [unroll] for (int k = 0; k < 3; ++k) {
+        const uint4 b = (uint4)(gLiveEnv.Load(int3(f * 3 + k, px * 2, 0)) * 255.0 + 0.5);
+        e[k] = asfloat(b.x | (b.y << 8) | (b.z << 16) | (b.w << 24));
+    }
+    return e;
+}
+float2 LiveUv(int f, float3 r, out float d) {
+    const float s = (f & 1) != 0 ? -1.0 : 1.0;
+    const float3 F = f >= 4 ? float3(0.0, 0.0, s) : f >= 2 ? float3(0.0, s, 0.0) : float3(s, 0.0, 0.0);
+    const float3 U = f >= 4 ? float3(0.0, 1.0, 0.0) : float3(0.0, 0.0, 1.0);
+    d = max(dot(r, F), 1e-4);
+    return float2(f % 3, f / 3) + clamp(0.5 + 0.485 * float2(dot(r, cross(F, U)) / d, -dot(r, U) / d), 0.003, 0.997);
+}
+float3 LiveTap(float3 v, int f, float2 dim) {
+    float d;
+    return gLiveEnv.SampleLevel(gSamplerClamp, LiveUv(f, v, d) * (dim.x / 3.0) / dim, 0.0).rgb;
+}
+// how far behind what the picture shows there the point is (m along that side's axis; below 0: in front, in the open)
+float LiveBehind(float3 X, int px, float2 dim, inout int fe, inout float3 eye) {
+    const int f = LiveFace(X - eye);
+    if (f != fe) { eye = LiveEye(f, px); fe = f; }
+    float d;
+    const float2 tc = LiveUv(f, X - eye, d) * (float)px / dim;
+    // (the mean of four places: leaves are full of holes, one ray hit and the next went through)
+    const float2 o = 2.0 / dim;
+    const float a = gLiveEnv.SampleLevel(gSamplerClamp, tc + float2(o.x, o.y * 0.5), 0.0).a + gLiveEnv.SampleLevel(gSamplerClamp, tc + float2(-o.x * 0.5, o.y), 0.0).a +
+                    gLiveEnv.SampleLevel(gSamplerClamp, tc - float2(o.x, o.y * 0.5), 0.0).a + gLiveEnv.SampleLevel(gSamplerClamp, tc + float2(o.x * 0.5, -o.y), 0.0).a;
+    return d - exp2(a * 2.5);
+}
+// What a surface at P mirrors along r: the point of the scene the ray meets, looked for in the picture's distances.
+float3 LiveEnv(float3 P, float3 r, float spread) { // spread: how rough the surface is (rad)
+    float2 dim;
+    gLiveEnv.GetDimensions(dim.x, dim.y);
+    const int px = (int)(dim.x / 3.0 + 0.5);
+    // Step by step; where the ray goes from the open to behind something the place is halved in on: there it meets a
+    // surface, or it only passed behind a post or a tree, and goes on.
+    int fe = -1;
+    float3 eye = gCamPos.xyz;
+    float t = 900.0, t0 = 0.0, t1 = 0.4;
+    bool open_ = true;
+    [loop] for (int n = 0; n < 24; ++n) {
+        const float b1 = LiveBehind(P + r * t1, px, dim, fe, eye);
+        if (b1 > 0.0 && open_) {
+            float lo = t0, hi = t1, gap = b1;
+            [loop] for (int k = 0; k < 7; ++k) {
+                const float m = 0.5 * (lo + hi);
+                const float bm = LiveBehind(P + r * m, px, dim, fe, eye);
+                if (bm > 0.0) { hi = m; gap = bm; } else lo = m;
+            }
+            if (gap < 2.0 + 0.2 * hi) { t = 0.5 * (lo + hi); break; }
+        }
+        open_ = b1 <= 0.0;
+        t0 = t1;
+        t1 = t1 * 1.34 + 0.1;
+    }
+    float3 v = P + r * t - gCamPos.xyz;
+    int f = LiveFace(v);
+    v = P + r * t - LiveEye(f, px);
+    f = LiveFace(v);
+    if (spread < 0.001) return LiveTap(v, f, dim);
+    const float3 a = normalize(cross(v, abs(r.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0))) * spread * length(v);
+    const float3 b = cross(normalize(v), a);
+    return LiveTap(v, f, dim) * 0.28 + (LiveTap(v + a, LiveFace(v + a), dim) + LiveTap(v - a, LiveFace(v - a), dim) +
+                                        LiveTap(v + b, LiveFace(v + b), dim) + LiveTap(v - b, LiveFace(v - b), dim)) * 0.18;
 }
 float2 MirrorUv(float4 c) { return float2(0.5 + 0.5 * c.x / c.w, 0.5 - 0.5 * c.y / c.w); }
 float MirrorZ(float2 uv) { return gMirrorZ.Load(int3(uv * gMirCfg.xy, 0)); }
@@ -945,7 +1021,7 @@ float2 ParallaxUv(float2 uv, float3 N, float3 wp, float viewZ, float k) {
         const float nv = max(abs(dot(N, V)), 0.25);
         // metres of slide per metre of depth -> texture coordinates
         const float2 slide = (abs(det) > 1e-12) ? (dx * dot(V, r1) + dy * dot(V, r2)) / det : float2(0.0, 0.0);
-        const float2 total = clamp(slide / nv * (0.012 * k * fade), -0.03, 0.03);
+        const float2 total = clamp(slide / nv * (0.012 * k * fade * smoothstep(0.10, 0.45, abs(dot(N, V)))), -0.03, 0.03);
         float tw, th, tl;
         gAlbedo.GetDimensions(0, tw, th, tl);
         const float2 a = dx * float2(tw, th), b = dy * float2(tw, th);
@@ -1004,6 +1080,15 @@ float3 ReliefNormal(float3 N, float3 wp, float2 uv, float viewZ, float k) {
         outN = normalize(N - (T * s.x + B * s.y) * invmax);
     }
     return outN;
+}
+// A leaf of a tree with a real crown (tree_crown.cpp): the normal given is the crown's own, outwards.
+float3 LeafNormal(float3 Ng, float2 uv, out float sun, out float ao, out float edge) {
+    const float h = 1.0 - saturate(uv.y), cu = uv.x * 2.0 - 1.0, ch = (h - 0.58) * 1.9;
+    const float r = saturate(sqrt(cu * cu + ch * ch));
+    sun = exp(-1.3 * saturate(0.5 - 0.5 * dot(Ng, normalize(gSunDir)))) * 1.12;
+    edge = r * r;
+    ao = lerp(0.68, 1.10, saturate(0.75 * r * r + 0.35 * h)); // (the heart of the crown is dark)
+    return normalize(Ng + float3(0.0, 0.0, 0.8)); // (leaves let light through: no black undersides)
 }
 // A flat tree picture lit as the round crown it shows: the normal turns with the place in the picture, the side
 // away from the sun and the heart of the crown lie in the leaves' own shade. The unit billboard's uv spans it.
@@ -1068,6 +1153,13 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     else albedo = (gPointSample > 0.5 && gMaterialMode < 4.5) ? gAlbedo.Sample(gSamplerPoint, uv)
                   : (cutout && uv_unit) ? gAlbedo.Sample(gSamplerClamp, uv)
                                         : gAlbedo.Sample(gSampler, uv);
+    // Fuller trees (Graficos > Arboles): the holes between the leaves filled from a softer picture of the crown
+    if (gMirCfg2.w > 0.5 && gMaterialMode < 0.5 && (((int)(gOpacityMapOn + 0.5)) & 72) == 8) {
+        const float4 soft = gAlbedo.SampleBias(gSamplerClamp, uv, 1.5);
+        const float fill = saturate(soft.a * 2.2 - 0.45);
+        albedo.rgb = lerp(soft.rgb * 0.82, albedo.rgb, saturate(albedo.a * 1.5));
+        albedo.a = max(albedo.a, fill);
+    }
     // [matl_transmap] (Omsi.exe material setter 0x7fd9b0 sets gMatlTransMapOn; OMSI SDK: the transmap's alpha
     // is the transparency, the texture's own alpha stays the reflection mask). Bound at t5 (slot+3), bit 15.
     float reflMask = albedo.a;
@@ -1156,7 +1248,8 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     float crownSun = 1.0, crownEdge = 0.0;
     if (veg) {
         float crownAo;
-        N = CrownNormal(Ngeom, pin.worldPos, uv, crownSun, crownAo, crownEdge);
+        if ((((int)(gOpacityMapOn + 0.5)) & 64) != 0) N = LeafNormal(Ngeom, uv, crownSun, crownAo, crownEdge);
+        else N = CrownNormal(Ngeom, pin.worldPos, uv, crownSun, crownAo, crownEdge);
         base *= crownAo;
     }
     // Warm cozy hemi + underside bounce (Quilez-ish) before AgX.
@@ -1227,7 +1320,13 @@ R"(
     {
         float3 L = normalize(gSunDir);
         float ndl = saturate(dot(N, L));
-        float sh = SampleShadowCSM(pin.worldPos, mapBits != 0 ? Ngeom : N, pin.viewZ);
+        float3 Nsh = mapBits != 0 ? Ngeom : N;
+        if (veg) { // near by, the leaf card's own face towards the sun: off the crown's round normal it striped itself with shadow
+            const float3 card = cross(ddx(pin.rel), ddy(pin.rel));
+            const float3 face = card * ((dot(card, L) < 0.0 ? -1.0 : 1.0) / max(length(card), 1e-12));
+            Nsh = normalize(lerp(N, face, saturate(2.0 - pin.viewZ * 0.1)) + L * 0.001);
+        }
+        float sh = SampleShadowCSM(pin.worldPos, Nsh, pin.viewZ);
         if (gMaterialMode < 0.5 && (uint)(gDetailDistance + 0.5) == 0xA8A8A9u) sh = 1.0; // (a traffic light is read in any shade)
         lit += base * gSunColor * ndl * sh * crownSun;
         if (mapBits != 0) lit += gSunColor * sh * MapSpec(ms, L) + mapSpec;
@@ -1256,6 +1355,9 @@ R"(
     // the camera's frame (D3DTSS_TCI_SPHEREMAP) and laid over the lit texture (D3DTOP_LERP) by the
     // material's factor times the light the object stands in - glass and paint mirror the sky by day
     // and fade out at night; the alpha stays as it was (a clear pane reflects as faintly as it shows).
+    float liveK = 0.0; // live reflections: laid over after the tone map (their picture is a finished one)
+    float3 liveRgb = float3(0.0, 0.0, 0.0);
+    float liveTint = 0.0; // how much a pane darkens what is behind it
     if (gEnvStrength > 0.001 && gMaterialMode < 4.5) {
         const float3 fwd = normalize(gCamForward.xyz);
         float3 rgt = cross(fwd, float3(0.0, 0.0, 1.0));
@@ -1290,6 +1392,24 @@ R"(
             const float nv = saturate(abs(dot(normalize(Ngeom), -e)));
             const float f = 1.0 - nv;
             k = min(0.04 + 0.96 * f * f * f * f * f, 0.45) * daylight;
+        }
+        [branch] if (gMirCfg2.z > 0.001) {
+            const float eyeM = length(pin.worldPos - gCamPos.xyz);
+            const float nearW = saturate(1.6 - eyeM / 60.0); // (taken from the camera: far off it is not what is there)
+            const float fg = 1.0 - saturate(abs(dot(normalize(Ngeom), -e)));
+            const float f5 = fg * fg * fg * fg * fg;
+            // (a pane seen from its outer side: dark behind, the street and the sky plainly on it)
+            const float outer = env_glass ? saturate(dot(normalize(pin.normal), -e) * 6.0) : 0.0;
+            float lk = env_glass ? lerp(0.06, 0.25, outer) + 0.75 * fg * fg * fg * lerp(0.3, 1.0, outer)
+                     : env_unsaid ? 0.07 + 0.70 * f5
+                     : env_masked ? saturate(reflMask) * (0.75 + 0.25 * f5)
+                                  : saturate(gEnvStrength) * 0.8 + 0.4 * f5;
+            // (seen from the driver's seat its own panes stay clear)
+            if (env_glass && (((int)(gOpacityMapOn + 0.5)) & 262144) != 0) lk *= saturate((eyeM - 2.0) / 3.0);
+            liveTint = outer * 0.55 * nearW * ((((int)(gOpacityMapOn + 0.5)) & 262144) != 0 ? saturate((eyeM - 2.0) / 3.0) : 1.0);
+            liveK = saturate(lk * gMirCfg2.z) * nearW;
+            [branch] if (liveK > 0.004) liveRgb = LiveEnv(pin.worldPos, r, env_unsaid ? 0.008 : env_masked ? 0.004 : 0.0);
+            k *= 1.0 - nearW;
         }
         lit = lerp(lit, env, k);
     }
@@ -1400,6 +1520,15 @@ R"(
     // (after the tone map: OMSI's D3D9 shows an emissive lens at exactly its texture's colour, day and night;
     //  through AgX a red lens came out a dull brown-red, as if switched off)
     lit = max(lit, emis_floor);
+    float liveA = -1.0;
+    if (liveK > 0.001) { // (a clear pane mirrors as much as a dark one: the mirrored part covers what is behind it)
+        float la = gAlphaMode > 1.5 ? saturate(albedo.a) : 1.0;
+        const float lt = la + (1.0 - la) * liveTint;
+        lit *= la / max(lt, 0.001);
+        la = lt;
+        liveA = la * (1.0 - liveK) + liveK;
+        lit = (lit * la * (1.0 - liveK) + liveRgb * liveK) / max(liveA, 0.001);
+    }
     [branch] if (wetW > 0.001) {
         // (always the same weight: where nothing is found, or there is no picture yet, the sky's colour stands in)
         const float3 skyc = float3(gCascadeSplits.w, gShadowBias.xy) * (1.0 - 0.12 * saturate(wetR.z * 1.5));
@@ -1411,7 +1540,7 @@ R"(
     // [matl_alpha] 2: blend with the texture's alpha (OMSI glass, rain overlays). gOpacity carries the
     // editor ghost opacity times [alphascale].
     lit = lerp(lit, fogRgb, fogAmt); // (after the tone map: the colour the sky has there)
-    const float cov = gAlphaMode > 1.5 ? saturate(albedo.a) : 1.0;
+    const float cov = liveA >= 0.0 ? liveA : gAlphaMode > 1.5 ? saturate(albedo.a) : 1.0;
     return float4(lit, cov * saturate(gOpacity));
 }
 )";
@@ -1456,6 +1585,7 @@ Texture2D gOpacityMap : register(t7); // BeamNG opacityMap (mask in alpha and/or
 Texture2DArray gShadowMap : register(t3);
 Texture2D gMirror : register(t8);         // wet-road mirror: the last drawn scene, half size, with mips (wet_mirror.cpp)
 Texture2D<float> gMirrorZ : register(t9); // its depth in metres
+Texture2D gLiveEnv : register(t10);       // live reflections: six sides round the camera, 3 x 2 (gMirCfg2.z = how much)
 SamplerState gSampler : register(s0);
 SamplerState gSamplerPoint : register(s1);
 SamplerState gSamplerClamp : register(s2);
@@ -1473,7 +1603,7 @@ cbuffer ShadowCB : register(b3) {
     uint4 gXIdx[2472];     // the cells' light indices, 16 bit, 8 per entry
     float4x4 gMirVP;       // (byte 65440, kMirCbOffset) the view-projection gMirror was drawn with
     float4 gMirCfg;        // xy = its size, z = its pixels per radian, w = its mips (0 = there is none)
-    float4 gMirCfg2;       // x = rain falling 0..1 (ripples), y = radians a pixel of the scene covers (ends at 64 KB)
+    float4 gMirCfg2;       // x = rain falling 0..1 (ripples), y = radians a pixel of the scene covers, z = live reflections, w = fuller trees (ends at 64 KB)
 };
 #define gNightBlend gEnvExtra.x
 #define gWindX gEnvExtra.y
@@ -1518,6 +1648,81 @@ float3 MirrorTap(float2 uv, float spread) { // spread: how many of its pixels th
     return gMirror.SampleLevel(gSamplerClamp, uv, lod).rgb * 0.5 +
            gMirror.SampleLevel(gSamplerClamp, uv + float2(0.0, dy), lod).rgb * 0.25 +
            gMirror.SampleLevel(gSamplerClamp, uv - float2(0.0, dy), lod).rgb * 0.25;
+}
+// The live picture: six sides round the camera, 3 x 2; its alpha = how far off what is shown is (log2 m / 10), and under
+// the sides a row of texels with the place each side was taken from (the floats' bytes).
+int LiveFace(float3 r) {
+    const float3 a = abs(r);
+    if (a.z >= a.x && a.z >= a.y) return r.z >= 0.0 ? 4 : 5;
+    if (a.x >= a.y) return r.x >= 0.0 ? 0 : 1;
+    return r.y >= 0.0 ? 2 : 3;
+}
+float3 LiveEye(int f, int px) {
+    float3 e;
+    [unroll] for (int k = 0; k < 3; ++k) {
+        const uint4 b = (uint4)(gLiveEnv.Load(int3(f * 3 + k, px * 2, 0)) * 255.0 + 0.5);
+        e[k] = asfloat(b.x | (b.y << 8) | (b.z << 16) | (b.w << 24));
+    }
+    return e;
+}
+float2 LiveUv(int f, float3 r, out float d) {
+    const float s = (f & 1) != 0 ? -1.0 : 1.0;
+    const float3 F = f >= 4 ? float3(0.0, 0.0, s) : f >= 2 ? float3(0.0, s, 0.0) : float3(s, 0.0, 0.0);
+    const float3 U = f >= 4 ? float3(0.0, 1.0, 0.0) : float3(0.0, 0.0, 1.0);
+    d = max(dot(r, F), 1e-4);
+    return float2(f % 3, f / 3) + clamp(0.5 + 0.485 * float2(dot(r, cross(F, U)) / d, -dot(r, U) / d), 0.003, 0.997);
+}
+float3 LiveTap(float3 v, int f, float2 dim) {
+    float d;
+    return gLiveEnv.SampleLevel(gSamplerClamp, LiveUv(f, v, d) * (dim.x / 3.0) / dim, 0.0).rgb;
+}
+// how far behind what the picture shows there the point is (m along that side's axis; below 0: in front, in the open)
+float LiveBehind(float3 X, int px, float2 dim, inout int fe, inout float3 eye) {
+    const int f = LiveFace(X - eye);
+    if (f != fe) { eye = LiveEye(f, px); fe = f; }
+    float d;
+    const float2 tc = LiveUv(f, X - eye, d) * (float)px / dim;
+    // (the mean of four places: leaves are full of holes, one ray hit and the next went through)
+    const float2 o = 2.0 / dim;
+    const float a = gLiveEnv.SampleLevel(gSamplerClamp, tc + float2(o.x, o.y * 0.5), 0.0).a + gLiveEnv.SampleLevel(gSamplerClamp, tc + float2(-o.x * 0.5, o.y), 0.0).a +
+                    gLiveEnv.SampleLevel(gSamplerClamp, tc - float2(o.x, o.y * 0.5), 0.0).a + gLiveEnv.SampleLevel(gSamplerClamp, tc + float2(o.x * 0.5, -o.y), 0.0).a;
+    return d - exp2(a * 2.5);
+}
+// What a surface at P mirrors along r: the point of the scene the ray meets, looked for in the picture's distances.
+float3 LiveEnv(float3 P, float3 r, float spread) { // spread: how rough the surface is (rad)
+    float2 dim;
+    gLiveEnv.GetDimensions(dim.x, dim.y);
+    const int px = (int)(dim.x / 3.0 + 0.5);
+    // Step by step; where the ray goes from the open to behind something the place is halved in on: there it meets a
+    // surface, or it only passed behind a post or a tree, and goes on.
+    int fe = -1;
+    float3 eye = gCamPos.xyz;
+    float t = 900.0, t0 = 0.0, t1 = 0.4;
+    bool open_ = true;
+    [loop] for (int n = 0; n < 24; ++n) {
+        const float b1 = LiveBehind(P + r * t1, px, dim, fe, eye);
+        if (b1 > 0.0 && open_) {
+            float lo = t0, hi = t1, gap = b1;
+            [loop] for (int k = 0; k < 7; ++k) {
+                const float m = 0.5 * (lo + hi);
+                const float bm = LiveBehind(P + r * m, px, dim, fe, eye);
+                if (bm > 0.0) { hi = m; gap = bm; } else lo = m;
+            }
+            if (gap < 2.0 + 0.2 * hi) { t = 0.5 * (lo + hi); break; }
+        }
+        open_ = b1 <= 0.0;
+        t0 = t1;
+        t1 = t1 * 1.34 + 0.1;
+    }
+    float3 v = P + r * t - gCamPos.xyz;
+    int f = LiveFace(v);
+    v = P + r * t - LiveEye(f, px);
+    f = LiveFace(v);
+    if (spread < 0.001) return LiveTap(v, f, dim);
+    const float3 a = normalize(cross(v, abs(r.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0))) * spread * length(v);
+    const float3 b = cross(normalize(v), a);
+    return LiveTap(v, f, dim) * 0.28 + (LiveTap(v + a, LiveFace(v + a), dim) + LiveTap(v - a, LiveFace(v - a), dim) +
+                                        LiveTap(v + b, LiveFace(v + b), dim) + LiveTap(v - b, LiveFace(v - b), dim)) * 0.18;
 }
 float2 MirrorUv(float4 c) { return float2(0.5 + 0.5 * c.x / c.w, 0.5 - 0.5 * c.y / c.w); }
 float MirrorZ(float2 uv) { return gMirrorZ.Load(int3(uv * gMirCfg.xy, 0)); }
@@ -1725,7 +1930,7 @@ float2 ParallaxUv(float2 uv, float3 N, float3 wp, float viewZ, float k) {
         const float nv = max(abs(dot(N, V)), 0.25);
         // metres of slide per metre of depth -> texture coordinates
         const float2 slide = (abs(det) > 1e-12) ? (dx * dot(V, r1) + dy * dot(V, r2)) / det : float2(0.0, 0.0);
-        const float2 total = clamp(slide / nv * (0.012 * k * fade), -0.03, 0.03);
+        const float2 total = clamp(slide / nv * (0.012 * k * fade * smoothstep(0.10, 0.45, abs(dot(N, V)))), -0.03, 0.03);
         float tw, th, tl;
         gAlbedo.GetDimensions(0, tw, th, tl);
         const float2 a = dx * float2(tw, th), b = dy * float2(tw, th);
@@ -1784,6 +1989,15 @@ float3 ReliefNormal(float3 N, float3 wp, float2 uv, float viewZ, float k) {
         outN = normalize(N - (T * s.x + B * s.y) * invmax);
     }
     return outN;
+}
+// A leaf of a tree with a real crown (tree_crown.cpp): the normal given is the crown's own, outwards.
+float3 LeafNormal(float3 Ng, float2 uv, out float sun, out float ao, out float edge) {
+    const float h = 1.0 - saturate(uv.y), cu = uv.x * 2.0 - 1.0, ch = (h - 0.58) * 1.9;
+    const float r = saturate(sqrt(cu * cu + ch * ch));
+    sun = exp(-1.3 * saturate(0.5 - 0.5 * dot(Ng, normalize(gSunDir)))) * 1.12;
+    edge = r * r;
+    ao = lerp(0.68, 1.10, saturate(0.75 * r * r + 0.35 * h)); // (the heart of the crown is dark)
+    return normalize(Ng + float3(0.0, 0.0, 0.8)); // (leaves let light through: no black undersides)
 }
 // A flat tree picture lit as the round crown it shows: the normal turns with the place in the picture, the side
 // away from the sun and the heart of the crown lie in the leaves' own shade. The unit billboard's uv spans it.
@@ -1846,6 +2060,13 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     else albedo = (gPointSample > 0.5 && gMaterialMode < 4.5) ? gAlbedo.Sample(gSamplerPoint, uv)
                   : (cutout && uv_unit) ? gAlbedo.Sample(gSamplerClamp, uv)
                                         : gAlbedo.Sample(gSampler, uv);
+    // Fuller trees (Graficos > Arboles): the holes between the leaves filled from a softer picture of the crown
+    if (gMirCfg2.w > 0.5 && gMaterialMode < 0.5 && (((int)(gOpacityMapOn + 0.5)) & 72) == 8) {
+        const float4 soft = gAlbedo.SampleBias(gSamplerClamp, uv, 1.5);
+        const float fill = saturate(soft.a * 2.2 - 0.45);
+        albedo.rgb = lerp(soft.rgb * 0.82, albedo.rgb, saturate(albedo.a * 1.5));
+        albedo.a = max(albedo.a, fill);
+    }
     // [matl_transmap] (Omsi.exe material setter 0x7fd9b0 sets gMatlTransMapOn; OMSI SDK: the transmap's alpha
     // is the transparency, the texture's own alpha stays the reflection mask). Bound at t5 (slot+3), bit 15.
     float reflMask = albedo.a;
@@ -1948,7 +2169,8 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     float crownSun = 1.0, crownEdge = 0.0;
     if (veg) {
         float crownAo;
-        N = CrownNormal(Ngeom, pin.worldPos, uv, crownSun, crownAo, crownEdge);
+        if ((((int)(gOpacityMapOn + 0.5)) & 64) != 0) N = LeafNormal(Ngeom, uv, crownSun, crownAo, crownEdge);
+        else N = CrownNormal(Ngeom, pin.worldPos, uv, crownSun, crownAo, crownEdge);
         base *= crownAo;
     }
     float hemi_t = saturate(N.z * 0.5 + 0.5);
@@ -2018,7 +2240,13 @@ R"(
     {
         float3 L = normalize(gSunDir);
         float ndl = saturate(dot(N, L));
-        float sh = SampleShadowCSM(pin.worldPos, mapBits != 0 ? Ngeom : N, pin.viewZ);
+        float3 Nsh = mapBits != 0 ? Ngeom : N;
+        if (veg) { // near by, the leaf card's own face towards the sun: off the crown's round normal it striped itself with shadow
+            const float3 card = cross(ddx(pin.rel), ddy(pin.rel));
+            const float3 face = card * ((dot(card, L) < 0.0 ? -1.0 : 1.0) / max(length(card), 1e-12));
+            Nsh = normalize(lerp(N, face, saturate(2.0 - pin.viewZ * 0.1)) + L * 0.001);
+        }
+        float sh = SampleShadowCSM(pin.worldPos, Nsh, pin.viewZ);
         if (gMaterialMode < 0.5 && (uint)(gDetailDistance + 0.5) == 0xA8A8A9u) sh = 1.0; // (a traffic light is read in any shade)
         lit += base * gSunColor * ndl * sh * crownSun;
         if (mapBits != 0) lit += gSunColor * sh * MapSpec(ms, L) + mapSpec;
@@ -2046,6 +2274,9 @@ R"(
     // the camera's frame (D3DTSS_TCI_SPHEREMAP) and laid over the lit texture (D3DTOP_LERP) by the
     // material's factor times the light the object stands in - glass and paint mirror the sky by day
     // and fade out at night; the alpha stays as it was (a clear pane reflects as faintly as it shows).
+    float liveK = 0.0; // live reflections: laid over after the tone map (their picture is a finished one)
+    float3 liveRgb = float3(0.0, 0.0, 0.0);
+    float liveTint = 0.0; // how much a pane darkens what is behind it
     if (gEnvStrength > 0.001 && gMaterialMode < 4.5) {
         const float3 fwd = normalize(gCamForward.xyz);
         float3 rgt = cross(fwd, float3(0.0, 0.0, 1.0));
@@ -2080,6 +2311,24 @@ R"(
             const float nv = saturate(abs(dot(normalize(Ngeom), -e)));
             const float f = 1.0 - nv;
             k = min(0.04 + 0.96 * f * f * f * f * f, 0.45) * daylight;
+        }
+        [branch] if (gMirCfg2.z > 0.001) {
+            const float eyeM = length(pin.worldPos - gCamPos.xyz);
+            const float nearW = saturate(1.6 - eyeM / 60.0); // (taken from the camera: far off it is not what is there)
+            const float fg = 1.0 - saturate(abs(dot(normalize(Ngeom), -e)));
+            const float f5 = fg * fg * fg * fg * fg;
+            // (a pane seen from its outer side: dark behind, the street and the sky plainly on it)
+            const float outer = env_glass ? saturate(dot(normalize(pin.normal), -e) * 6.0) : 0.0;
+            float lk = env_glass ? lerp(0.06, 0.25, outer) + 0.75 * fg * fg * fg * lerp(0.3, 1.0, outer)
+                     : env_unsaid ? 0.07 + 0.70 * f5
+                     : env_masked ? saturate(reflMask) * (0.75 + 0.25 * f5)
+                                  : saturate(gEnvStrength) * 0.8 + 0.4 * f5;
+            // (seen from the driver's seat its own panes stay clear)
+            if (env_glass && (((int)(gOpacityMapOn + 0.5)) & 262144) != 0) lk *= saturate((eyeM - 2.0) / 3.0);
+            liveTint = outer * 0.55 * nearW * ((((int)(gOpacityMapOn + 0.5)) & 262144) != 0 ? saturate((eyeM - 2.0) / 3.0) : 1.0);
+            liveK = saturate(lk * gMirCfg2.z) * nearW;
+            [branch] if (liveK > 0.004) liveRgb = LiveEnv(pin.worldPos, r, env_unsaid ? 0.008 : env_masked ? 0.004 : 0.0);
+            k *= 1.0 - nearW;
         }
         lit = lerp(lit, env, k);
     }
@@ -2190,6 +2439,15 @@ R"(
     // (after the tone map: OMSI's D3D9 shows an emissive lens at exactly its texture's colour, day and night;
     //  through AgX a red lens came out a dull brown-red, as if switched off)
     lit = max(lit, emis_floor);
+    float liveA = -1.0;
+    if (liveK > 0.001) { // (a clear pane mirrors as much as a dark one: the mirrored part covers what is behind it)
+        float la = gAlphaMode > 1.5 ? saturate(albedo.a) : 1.0;
+        const float lt = la + (1.0 - la) * liveTint;
+        lit *= la / max(lt, 0.001);
+        la = lt;
+        liveA = la * (1.0 - liveK) + liveK;
+        lit = (lit * la * (1.0 - liveK) + liveRgb * liveK) / max(liveA, 0.001);
+    }
     [branch] if (wetW > 0.001) {
         // (always the same weight: where nothing is found, or there is no picture yet, the sky's colour stands in)
         const float3 skyc = float3(gCascadeSplits.w, gShadowBias.xy) * (1.0 - 0.12 * saturate(wetR.z * 1.5));
@@ -2201,7 +2459,9 @@ R"(
     lit = lerp(lit, fogRgb, fogAmt); // (after the tone map: the colour the sky has there)
     float cov = 1.0;
     if (gAlphaMode > 1.5) cov = saturate(albedo.a);
-    if (veg) cov = saturate(albedo.a); // vegetation: alpha-to-coverage edges (MSAA)
+    if (liveA >= 0.0) cov = liveA;
+    if (veg) cov = abs(gSunShadowEnable) > 1.5 ? 1.0 : saturate(albedo.a); // vegetation: alpha-to-coverage edges (MSAA)
+    // (whole in the live reflections' sides: half covered, its distances came out dotted)
     return float4(lit, cov * saturate(gOpacity));
 }
 )";
@@ -2327,7 +2587,9 @@ struct HelloO3dRenderer::Impl {
     ComPtr<ID3D12PipelineState> pipeline_state_surface_depth;
     ComPtr<ID3D12PipelineState> pipeline_state_presurface;
     ComPtr<ID3D12PipelineState> pipeline_state_presurface_alpha;
-    ComPtr<ID3D12PipelineState> pipeline_state_alpha_nozcheck;
+    ComPtr<ID3D12PipelineState> pipeline_state_alpha_nozcheck;      // the interface, over everything
+    ComPtr<ID3D12PipelineState> pipeline_state_alpha_decal;         // [matl_noZcheck]: over what it lies on, behind what stands in front
+    ComPtr<ID3D12PipelineState> pipeline_state_alpha_decal_cull;
     ComPtr<ID3D12PipelineState> pipeline_state_alpha_shadow;
     ComPtr<ID3D12PipelineState> pipeline_state_invert;
     ComPtr<ID3D12PipelineState> pipeline_state_wireframe;
@@ -2533,7 +2795,32 @@ struct HelloO3dRenderer::Impl {
         double last = 0.0;  // when it was drawn last (s, steady clock)
         float seen_px = 0.f; // how big its glass is in this frame's picture (0: not in it)
     };
-    static constexpr int kMaxMirrors = 8;
+    static constexpr int kMaxMirrors = 9; // the bus's, and the last for the live reflections
+    static constexpr int kEnvRt = kMaxMirrors - 1;
+    // Live reflections: what is round the camera, six sides (+x -x +y -y +z -z) in one picture of 3 x 2 (t10). One side
+    // is drawn at a time, as a mirror is, and copied to its place.
+    ComPtr<ID3D12Resource> env_atlas;
+    UINT env_px = 0;
+    unsigned env_have = 0;       // the sides that have a picture
+    int env_side = 0;            // the next one
+    int env_now = -1;            // the one drawn this frame
+    int env_wait = 0;            // frames until the next
+    int env_hurry = 0;           // sides to draw one a frame (the camera jumped)
+    std::uint32_t env_seen = 0;  // something that mirrors was drawn
+    float env_eye[3]{};
+    ComPtr<ID3D12DescriptorHeap> env_rtv_heap;
+    ComPtr<ID3D12PipelineState> env_pack_pso; // a side with its distances to its place (wet_mirror.cpp)
+    UINT env_pack_samples = 0;
+    // Trees with a real crown (tree_crown.cpp): by the picture's path, null while it is made or where it cannot be
+    struct TreeCrown {
+        GpuMeshChunk mesh;
+        std::uint32_t all = 0, half = 0, few = 0; // indices: near by, further off, far
+    };
+    std::unordered_map<std::string, std::shared_ptr<TreeCrown>> tree_crowns;
+    std::unordered_map<std::uint64_t, std::string> tree_crown_of; // a tree's boards (their vertex buffer) -> its picture
+    std::shared_ptr<struct TreeCrownJobs> tree_crown_jobs;
+    bool env_live() const { return gfx.live_reflections && env_atlas && env_have == 63u; }
+    UINT mirror_px_of(int i) const { return i == kEnvRt ? static_cast<UINT>((std::clamp)(gfx.reflect_px, 64, 1024)) : mirror_px(); }
     UINT mirror_px() const { return static_cast<UINT>((std::clamp)(gfx.mirror_px, 128, 1024)); }
     MirrorRt mirrors[kMaxMirrors];
     ComPtr<ID3D12DescriptorHeap> mirror_rtv_heap, mirror_dsv_heap;
@@ -2547,10 +2834,13 @@ struct HelloO3dRenderer::Impl {
     int mirror_now = -1;  // the one drawn this frame (picked by the renderer among those in the picture)
     // the chunks near enough for a mirror, by blocks of the chunk list: two blocks are looked at again per picture (all
     // 40000 chunks for every picture were milliseconds of cache misses)
-    std::vector<std::vector<std::uint32_t>> mirror_near;
-    std::size_t mirror_near_next = 0;
-    float mirror_near_eye[2]{};
-    float mirror_near_range = 0.f; // the range they were chosen for
+    struct MirrorNear {
+        std::vector<std::vector<std::uint32_t>> list;
+        std::size_t next = 0;
+        float eye[2]{};
+        float range = 0.f; // the range they were chosen for
+    };
+    MirrorNear mirror_near, env_near;
     // Offscreen MSAA (flip swapchain is always 1×). Resolved to scene_color or backbuffer.
     UINT msaa_samples = 1;
     UINT msaa_quality = 0;
@@ -2945,7 +3235,11 @@ void csm_end_frame_barrier(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList*
 bool ensure_sky_resources(HelloO3dRenderer::Impl& d);
 void release_scene_pipelines(HelloO3dRenderer::Impl& d); // (GPU idle) everything built for one MSAA / aniso setting
 void draw_sky_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, float vp_w,
-                   float vp_h);
+                   float vp_h, bool env = false);
+bool ensure_env_atlas(HelloO3dRenderer::Impl& d); // the live reflections, their pictures (device.cpp)
+void bind_env_atlas(HelloO3dRenderer::Impl& d);   // their view, null while there are none
+// one side just drawn, with its distances, to its place in the picture of the six (wet_mirror.cpp)
+bool pack_env_side(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cl, int side, const DirectX::XMFLOAT4X4& vp_t, const float eye[3]);
 void draw_water_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, float vp_w,
                      float vp_h);
 void draw_precip_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, float vp_w,

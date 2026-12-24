@@ -786,6 +786,7 @@
     };
     // walk-edit: the object carried along the crosshair (its id), until a click places it
     std::int32_t walk_hold_id = 0;
+    coop_walk_active_ref = [&]() { return coop_walk_active; };
     bool walk_hold_bus = false; // walk-edit: the player's bus carried along the crosshair
     int walk_hold_pending = 0; // frames until the editor's click selection is read
     bool walk_skip_hold = false;
@@ -912,7 +913,12 @@
                 walk_hold_id = 0; // put down where it is
                 walk_skip_hold = true;
                 panel.set_status(omsi::ui::i18n::tr_lit("Objeto colocado"));
-            } else if (lmb && !walk_lmb_was && !over_ui && omsi_bus && omsi_bus->oo && !bus_drive_active) {
+            } else if (lmb && !walk_lmb_was && !over_ui && !bus_drive_active &&
+                       (parked_bus_near(walk.x + std::sin(walk.yaw) * 2.f, walk.y + std::cos(walk.yaw) * 2.f, walk.z) >= 0 ||
+                        (omsi_bus && omsi_bus->oo))) {
+                // (standing at another of the buses on the map: that one)
+                if (const int pk = parked_bus_near(walk.x + std::sin(walk.yaw) * 2.f, walk.y + std::cos(walk.yaw) * 2.f, walk.z); pk >= 0)
+                    bus_make_current(static_cast<std::size_t>(pk), false);
                 // the bus under the crosshair (it is no edit object): carried like one
                 static std::vector<std::size_t> s_bus_chunks;
                 s_bus_chunks.clear();
@@ -1055,6 +1061,8 @@
                 return std::fabs(bst.speed_kmh);
             };
             auto near_bus = [&]() {
+                if (const int pk = coop_walk_active && !walk_hold_bus ? parked_bus_near(walk.x, walk.y, walk.z) : -1; pk >= 0)
+                    bus_make_current(static_cast<std::size_t>(pk), false); // (the bus the player stands at is the one to get in)
                 if (!omsi_bus) return false;
                 const auto& b = *omsi_bus;
                 const float h = b.heading_deg * 3.14159265f / 180.f;

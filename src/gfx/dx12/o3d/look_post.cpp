@@ -97,11 +97,15 @@ float PSAo(VO i) : SV_Target {
     const float3 dy = abs(zu - z) < abs(zd - z) ? p - ViewPos(i.uv - float2(0, k0.w), zu) : ViewPos(i.uv + float2(0, k0.w), zd) - p;
     float3 n = normalize(cross(dx, dy));
     if (dot(n, p) > 0.0) n = -n;
-    const float radius = k1.x * clamp(z / 40.0, 1.0, 3.0); // a wider reach from afar, else it is under a pixel
-    const float rpx = min(radius * k1.y / z, 70.0);
+    // A wider reach from afar, else it is under a pixel; a hand's width in a cab, where a metre reaches from the
+    // dashboard to everything around it. Up close the reach is what the pixels looked at really cover: with the
+    // metre kept and only the pixels cut short, every sample counted as touching and the cab was full of smudges.
+    const float want = k1.x * clamp(z / 40.0, 1.0, 3.0) * lerp(0.28, 1.0, smoothstep(1.0, 7.0, z));
+    const float rpx = min(want * k1.y / z, 80.0);
     if (rpx < 1.0) return 1.0;
+    const float radius = rpx * z / k1.y;
     const float a0 = Ign(i.pos.xy) * 6.2831853;
-    const float bias = 0.012 + z * 0.0022;
+    const float bias = 0.012 * saturate(radius) + z * 0.0022;
     float occ = 0.0;
     float sa, ca;
     sincos(a0, sa, ca);
@@ -115,6 +119,22 @@ float PSAo(VO i) : SV_Target {
     }
     const float r2 = radius * radius;
     occ *= 5.0 * radius / (r2 * r2 * r2 * 12.0);
+    // A second, wide ring (3 m) with the vehicles in view from outside: the road under a bus is shut in from above by
+    // a floor that starts a metre away, the wheel wells by the whole side. Darkest where the gap is smallest.
+    const float wideK = smoothstep(3.5, 8.0, z) * (1.0 - smoothstep(45.0, 70.0, z));
+    if (wideK > 0.0) {
+        const float wr = 3.0, wpx = min(wr * k1.y / z, 170.0), rr = wpx * z / k1.y;
+        float o2 = 0.0;
+        [unroll] for (int j = 0; j < 8; ++j) {
+            const float t = (j + 0.6) / 8.0, a = t * 6.2831853 * 3.0;
+            const float2 uv = i.uv + float2(cos(a) * ca - sin(a) * sa, sin(a) * ca + cos(a) * sa) * (t * wpx) * k0.zw;
+            const float3 v = ViewPos(uv, tA.SampleLevel(sP, uv, 0).r) - p;
+            const float vv = dot(v, v), vn = dot(v, n) - 0.10 - z * 0.004;
+            const float f = saturate(1.0 - vv / (rr * rr));
+            o2 += f * f * saturate(vn / sqrt(vv + 0.04));
+        }
+        occ += o2 * 0.16 * wideK;
+    }
     const float ao = max(0.0, 1.0 - occ);
     return lerp(ao, 1.0, saturate((z - k1.z) / (k1.w - k1.z)));
 }
@@ -126,7 +146,7 @@ float PSAoBlur(VO i) : SV_Target {
     [unroll] for (int s = -4; s <= 4; ++s) {
         const float2 uv = i.uv + k0.xy * s;
         const float zz = tB.SampleLevel(sP, uv, 0).r;
-        const float ww = exp(-s * s * 0.10) * saturate(1.0 - abs(zz - z) / (0.25 + z * 0.03)) + 1e-4;
+        const float ww = exp(-s * s * 0.10) * saturate(1.0 - abs(zz - z) / (0.03 + z * 0.035)) + 1e-4;
         sum += tA.SampleLevel(sP, uv, 0).r * ww;
         w += ww;
     }

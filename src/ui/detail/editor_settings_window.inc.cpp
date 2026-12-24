@@ -135,6 +135,10 @@ void apply_quality_preset(const MapEditorImGuiArgs& args, int q) {
     st.gfx.mirror_px = p.mirror_px;
     st.gfx.mirror_hz = p.mirror_hz;
     st.gfx.mirror_min_px = p.mirror_min_px;
+    st.gfx.live_reflections = p.live_reflections;
+    st.gfx.reflect_px = p.reflect_px;
+    st.gfx.reflect_every = p.reflect_every;
+    st.gfx.tree_density = p.tree_density;
     st.show_sun_shadows = p.shadows;
     st.shadow_map_size = static_cast<std::uint32_t>(p.shadow_size);
     st.shadow_distance_m = p.shadow_distance_m;
@@ -363,6 +367,35 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
             changed |= check(i18n::tr_lit("Rayos de luz Plus (mas costoso)"), &st.shaft_plus);
         }
         ImGui::EndDisabled();
+        section(i18n::tr_lit("Reflejos en vidrios y pintura"));
+        changed |= check(i18n::tr_lit("Reflejos en tiempo real"), &g.live_reflections,
+                         i18n::tr_lit("Los vidrios y la pintura reflejan el cielo, los árboles y los edificios que hay alrededor. "
+                                      "Apagado: cada vehículo usa su imagen fija de OMSI."));
+        guide_mark("live_reflections");
+        ImGui::BeginDisabled(!g.live_reflections);
+        {
+            changed |= percent(i18n::tr_lit("Intensidad de los reflejos"), &g.reflect_amount);
+            const int v[] = {128, 256, 512, 1024};
+            const char* n[] = {"128", "256", "512", "1024"};
+            changed |= segmented(i18n::tr_lit("Resolución de los reflejos"), &g.reflect_px, v, n, 4,
+                                 i18n::tr_lit("Más alta: reflejos más nítidos. Más baja: más FPS."));
+            const int v2[] = {1, 2, 4, 8, 16};
+            const char* n2[] = {"1", "2", "4", "8", "16"};
+            changed |= segmented(i18n::tr_lit("Actualizar cada tantos cuadros"), &g.reflect_every, v2, n2, 5,
+                                 i18n::tr_lit("El entorno tiene seis lados y se redibuja uno por vez. "
+                                              "1: siempre al día. 16: casi no cuesta, pero cambia de a saltos."));
+            changed |= slider(i18n::tr_lit("Distancia de los reflejos"), &g.reflect_distance, 30.f, 400.f, "%.0f m",
+                              i18n::tr_lit("Hasta dónde se reflejan los objetos. El suelo y las calles llegan siempre a 250 m por lo menos."));
+        }
+        ImGui::EndDisabled();
+        section(i18n::tr_lit("Árboles"));
+        {
+            const int v[] = {0, 1, 2};
+            const char* n[] = {i18n::tr_lit("Normales"), i18n::tr_lit("Tupidos"), i18n::tr_lit("Muy tupidos")};
+            changed |= segmented(i18n::tr_lit("Copas de los árboles"), &g.tree_density, v, n, 3,
+                                 i18n::tr_lit("Tupidos: los árboles cercanos tienen tronco redondo y hojas en todo el volumen de la copa. Muy tupidos: también los que están más lejos."));
+            guide_mark("dense_trees");
+        }
         section(i18n::tr_lit("Espejos del bus"));
         changed |= check(i18n::tr_lit("Espejos con imagen"), &g.mirrors,
                          i18n::tr_lit("Apagado: los espejos muestran su textura fija y no cuestan nada."));
@@ -599,6 +632,20 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
         check(i18n::tr_lit("Entrypoint lleva el bus que manejo"), &st.ep_move_bus,
               i18n::tr_lit("Conduciendo: al elegir otro entrypoint, el bus en el que vas subido "
                            "se teletransporta ahi (solo ese bus, no los demas)."));
+        section(i18n::tr_lit("Suspensión y ruedas"));
+        changed |= check(i18n::tr_lit("Tope de suspensión"), &st.gfx.bus_susp_limit,
+                         i18n::tr_lit("Al llegar al tope, las ruedas levantan el bus en vez de atravesar los tapa ruedas (como pasa en OMSI)."));
+        guide_mark("susp_limit");
+        ImGui::BeginDisabled(!st.gfx.bus_susp_limit);
+        changed |= slider(i18n::tr_lit("Recorrido hasta el tope"), &st.gfx.bus_susp_cm, 2.f, 25.f, "%.0f cm",
+                          i18n::tr_lit("Cuánto se puede hundir la suspensión desde donde el bus descansa parado."));
+        check(i18n::tr_lit("Ver el bus en el tope"), &st.gfx.bus_susp_preview,
+              i18n::tr_lit("Muestra el bus hundido hasta el tope, para ajustar el recorrido sin que la rueda toque la carrocería."));
+        ImGui::EndDisabled();
+        check(i18n::tr_lit("Ver ruedas en 3D"), &st.gfx.bus_wheel_view,
+              i18n::tr_lit("Dibuja cada rueda simulada, cuánto está comprimida, dónde quedaría en el tope (naranja) y el suelo que siente."));
+        changed |= check(i18n::tr_lit("Contacto fino de las ruedas"), &st.gfx.bus_tyre_fine,
+                         i18n::tr_lit("A velocidad de ciudad las ruedas leen el suelo cada 12 cm: se sienten cordones y relieves chicos."));
         section(i18n::tr_lit("Colisiones"));
         check(i18n::tr_lit("Bus con objetos"), &st.col_bus_objects,
               i18n::tr_lit("El bus choca con los objetos [fixed] del mapa (collision_mesh o boundingbox)."));

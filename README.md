@@ -25,11 +25,27 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.31](#new-in-131) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.32](#new-in-132) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.32
+
+- **New real-time reflections:** glass looks dark from outside and shows the trees, houses and sky around it, without bending them. You choose the resolution (up to 1024), the distance and how often they update.
+- **Trees with depth:** trees near by are no longer two crossed pictures. They have a round trunk and thousands of leaves all through the crown.
+- **Guided tour:** thirteen short lessons that show you on screen where to click. Repeat them any time from Help; the "?" button explains the open tab.
+- **Livelier traffic:** on maps with no paths inside the crossings, cars no longer vanish at the corners. The editor joins the lanes.
+- **Several buses at once:** the Buses button adds buses, picks the one you drive, moves them with the mouse and removes them. They are not saved in the map.
+- **Suspension with a stop:** at its limit the bus rises instead of the wheels going through the arches. The travel is adjustable and the wheels can be shown in 3D.
+- **Automatic .hof file:** maps made from a line come with destinations and stops for the signs.
+- **Driving:** full screen, right-click zoom, and a smoother camera that does not go through the seat.
+- **Smoother heights when generating maps:** the height data includes roofs and trees, and streets felt like a roller coaster. They are cleaned now: in our Buenos Aires test the slopes were halved.
+- **New language:** Dutch.
+- **Fixes:** glass drawn on top of everything, signs that stayed blank, .x objects that looked wrong, white lines on the glass of some buses, road relief that changed with the angle, and lane strips that stayed visible while driving.
+
+Results depend on the PC, the map and the settings.
 
 ## New in 1.31
 
@@ -192,7 +208,11 @@ the traffic.</sub>
 <img src="docs/assets/screens/city-day.jpg" width="32%" alt="City street in daylight">
 <img src="docs/assets/screens/city-sunset.jpg" width="32%" alt="The same city at sunset">
 <img src="docs/assets/screens/night-lights.jpg" width="32%" alt="The city at night with lit street lamps">
+<img src="docs/assets/screens/buenos-aires-hospital.jpg" width="49%" alt="A hospital and an ambulance under a cloudy sky">
+<img src="docs/assets/screens/buenos-aires-street.jpg" width="49%" alt="A tree-lined street with parked cars">
 </p>
+
+These last two are Mei's *Buenos Aires* map, seen on foot in the editor.
 
 ### Search that keeps up with your typing
 

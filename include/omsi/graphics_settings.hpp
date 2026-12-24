@@ -53,7 +53,21 @@ struct GraphicsSettings {
     int mirror_px = 512;           // 256, 512, 1024
     int mirror_hz = 30;            // pictures a second of each, 0 = as many as there are frames
     int mirror_min_px = 5;         // parts smaller than this in the mirror are left out
+    // what is round the camera mirrored live in glass and paint
+    bool live_reflections = true;
+    int reflect_px = 512;            // of each of the six sides: 128, 256, 512, 1024
+    int reflect_every = 4;           // one side is drawn again every so many frames
+    float reflect_amount = 0.8f;     // 0..1
+    float reflect_distance = 120.f;  // m: how far off things are mirrored
+    int tree_density = 1;            // 0 the flat boards of OMSI, 1 a crown with depth near by, 2 further off too
     // (no part of the picture: left out of the comparison)
+    bool bus_susp_limit = true;    // the driven bus: past this much spring travel the wheels lift the body
+    float bus_susp_cm = 9.f;       // cm the springs may go in from where the bus stands at rest
+    bool bus_tyre_fine = true;     // the ground under the tyres on a 12 cm grid at town speeds (kerbs, small steps)
+    bool bus_wheel_view = false;   // (not kept) the wheels, their travel and the ground they feel drawn over the bus
+    bool bus_susp_preview = false; // (not kept) the bus shown pressed down to that limit
+    bool tutorial_seen = false;    // the guided tour was offered once
+    int tutorial_done = 0;         // a bit for each of its lessons gone through
     int perf_panel = 0;            // the performance panel: 0 off, 1 whole, 2 small
     bool no_log = false;           // nothing is written to the .log files nor to the console
     int tex_edge = 256;            // px of the largest side of a texture while they are limited (tex_max_256): 128, 256, 512
@@ -64,7 +78,9 @@ struct GraphicsSettings {
                brightness == o.brightness && shadow_size == o.shadow_size && edge_fog == o.edge_fog &&
                relief == o.relief && material_maps == o.material_maps && color_filter == o.color_filter && color_filter_amount == o.color_filter_amount && text_scale == o.text_scale &&
                mirrors == o.mirrors && mirror_shadows == o.mirror_shadows && mirror_distance == o.mirror_distance &&
-               mirror_px == o.mirror_px && mirror_hz == o.mirror_hz && mirror_min_px == o.mirror_min_px;
+               mirror_px == o.mirror_px && mirror_hz == o.mirror_hz && mirror_min_px == o.mirror_min_px &&
+               live_reflections == o.live_reflections && reflect_px == o.reflect_px && reflect_every == o.reflect_every &&
+               reflect_amount == o.reflect_amount && reflect_distance == o.reflect_distance && tree_density == o.tree_density;
     }
     bool operator!=(const GraphicsSettings& o) const { return !(*this == o); }
 };
@@ -87,6 +103,8 @@ struct QualityPreset {
     int ai_cars; // at most
     float mirror_distance;
     int mirror_px, mirror_hz, mirror_min_px;
+    bool live_reflections;
+    int reflect_px, reflect_every, tree_density;
 };
 
 inline constexpr int kQualityPresetCount = 6;
@@ -95,14 +113,14 @@ inline QualityPreset quality_preset(int q) {
     switch (q) {
     //     msaa post still scale af  ao   bloom sharp tex  shadows size dist   plus   fog    wet   tiles vis  min%   cars   anim   ai  mirrors: dist px  hz  min px
     // (for a PC without a real graphics card: half the pixels each way, sharpened, and little textures)
-    case 0: return {1, 0, false, 0.5f, 1, 0.f, 0.f, 0.4f, 128, false, 1024, 150.f, false, true, false, 1, 200.f, 2.0f, false, false, 8, 30.f, 256, 5, 16};
-    case 1: return {1, 0, false, 0.75f, 2, 0.f, 0.f, 0.3f, 256, false, 1024, 150.f, false, true, false, 1, 300.f, 1.0f, false, false, 20, 60.f, 256, 10, 10};
-    case 2: return {1, 1, true, 1.f, 4, 0.f, 0.f, 0.2f, 512, true, 2048, 300.f, false, true, true, 1, 450.f, 0.6f, true, true, 60, 100.f, 256, 15, 8};
-    case 3: return {2, 2, true, 1.f, 8, 0.6f, 0.2f, 0.2f, 0, true, 2048, 500.f, false, true, true, 2, 600.f, 0.35f, true, true, 120, 120.f, 512, 20, 5};
-    case 4: return {4, 2, true, 1.f, 16, 0.7f, 0.25f, 0.2f, 0, true, 4096, 900.f, false, true, true, 3, 900.f, 0.2f, true, true, 200, 150.f, 512, 30, 5};
+    case 0: return {1, 0, false, 0.5f, 1, 0.f, 0.f, 0.4f, 128, false, 1024, 150.f, false, true, false, 1, 200.f, 2.0f, false, false, 8, 30.f, 256, 5, 16, false, 64, 8, 0};
+    case 1: return {1, 0, false, 0.75f, 2, 0.f, 0.f, 0.3f, 256, false, 1024, 150.f, false, true, false, 1, 300.f, 1.0f, false, false, 20, 60.f, 256, 10, 10, false, 64, 8, 0};
+    case 2: return {1, 1, true, 1.f, 4, 0.f, 0.f, 0.2f, 512, true, 2048, 300.f, false, true, true, 1, 450.f, 0.6f, true, true, 60, 100.f, 256, 15, 8, false, 64, 8, 0};
+    case 3: return {2, 2, true, 1.f, 8, 0.6f, 0.2f, 0.2f, 0, true, 2048, 500.f, false, true, true, 2, 600.f, 0.35f, true, true, 120, 120.f, 512, 20, 5, false, 256, 4, 1};
+    case 4: return {4, 2, true, 1.f, 16, 0.7f, 0.25f, 0.2f, 0, true, 4096, 900.f, false, true, true, 3, 900.f, 0.2f, true, true, 200, 150.f, 512, 30, 5, true, 512, 4, 1};
     // (4 samples with SMAA after them, not 8: side by side the same picture, standing and driving, for a fifth less of
     //  the card's time and 60 MB less of its memory. 8 stays to be chosen by hand.)
-    default: return {4, 2, true, 1.f, 16, 0.8f, 0.3f, 0.15f, 0, true, 4096, 0.f, true, true, true, 5, 1500.f, 0.f, true, true, 400, 200.f, 512, 30, 3};
+    default: return {4, 2, true, 1.f, 16, 0.8f, 0.3f, 0.15f, 0, true, 4096, 0.f, true, true, true, 5, 1500.f, 0.f, true, true, 400, 200.f, 512, 30, 3, true, 512, 4, 1};
     }
 }
 

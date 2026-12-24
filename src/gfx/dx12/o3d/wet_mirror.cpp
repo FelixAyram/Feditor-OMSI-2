@@ -25,8 +25,10 @@ constexpr DXGI_FORMAT kMirDepthFormat = DXGI_FORMAT_R32_FLOAT;
 const char* const kMirrorHlsl = R"(
 // k0.xy = scene size / mirror size, k0.zw = 1 / w as depth * z + w; k1.xy = 1 / size of the mip read, k1.z = samples
 cbuffer C : register(b0) { float4 k0; float4 k1; };
-#if MIR_MS
+#if MIR_MS && !MIR_ENV
 Texture2DMS<float4> tColor : register(t0);
+Texture2DMS<float> tDepth : register(t1);
+#elif MIR_MS
 Texture2DMS<float> tDepth : register(t1);
 #else
 Texture2D<float4> tColor : register(t0);
@@ -62,6 +64,23 @@ PO PSGrab(VO i) {
     o.col = float4(c * 0.125, 1.0);
     o.z = z <= 0.0 ? 1e5 : min(1e5, 1.0 / max(1e-6, z * k0.z + k0.w));
     return o;
+}
+#elif MIR_ENV
+// a side of the live reflections: k0.xy = its corner, k0.zw = 1 / w as depth * z + w; k1.xyz = where from, k1.w = that row
+Texture2D<float4> tSide : register(t0);
+float4 PSEnv(VO i) : SV_Target {
+    const int2 p = int2(i.pos.xy - k0.xy);
+    if (k1.w > 0.5) {
+        const uint u = asuint(p.x == 0 ? k1.x : p.x == 1 ? k1.y : k1.z);
+        return float4(u & 255u, (u >> 8) & 255u, (u >> 16) & 255u, u >> 24) / 255.0;
+    }
+#if MIR_MS
+    const float z = tDepth.Load(p, 0);
+#else
+    const float z = tDepth.Load(int3(p, 0));
+#endif
+    const float m = z <= 0.0 ? 1024.0 : 1.0 / max(1e-4, z * k0.z + k0.w);
+    return float4(tSide.Load(int3(p, 0)).rgb, saturate(log2(max(m, 1.0)) * 0.1));
 }
 #else
 float4 PSDown(VO i) : SV_Target { // 4 x 4 of the finer mip: overlapping, so a bright dot does not jump from texel to texel
@@ -117,8 +136,8 @@ bool mirror_pipelines(HelloO3dRenderer::Impl& d) {
                                                    IID_PPV_ARGS(m.root.GetAddressOf())),
                      "road mirror root signature");
         }
-        const std::string grab_src = std::string("#define MIR_GRAB 1\n#define MIR_MS ") + (samples > 1 ? "1\n" : "0\n") + kMirrorHlsl;
-        const std::string down_src = std::string("#define MIR_GRAB 0\n#define MIR_MS 0\n") + kMirrorHlsl;
+        const std::string grab_src = std::string("#define MIR_GRAB 1\n#define MIR_ENV 0\n#define MIR_MS ") + (samples > 1 ? "1\n" : "0\n") + kMirrorHlsl;
+        const std::string down_src = std::string("#define MIR_GRAB 0\n#define MIR_ENV 0\n#define MIR_MS 0\n") + kMirrorHlsl;
         const auto make = [&](const std::string& src, const char* ps_name, bool grab, ComPtr<ID3D12PipelineState>& out) {
             const auto vs = compile_shader(src.c_str(), "VSMain", "vs_5_0");
             const auto ps = compile_shader(src.c_str(), ps_name, "ps_5_0");
@@ -209,6 +228,7 @@ void create_road_mirror(HelloO3dRenderer::Impl& d) {
     sv.Format = kMirColorFormat;
     sv.Texture2D.MipLevels = m.color ? mips : 1u;
     d.device->CreateShaderResourceView(m.color.Get(), &sv, cpu_slot(kSlotColor));
+    bind_env_atlas(d);
     if (!m.color) return;
     m.w = w;
     m.h = h;
@@ -261,8 +281,74 @@ void write_road_mirror_cb(HelloO3dRenderer::Impl& d) {
         const auto& up = d.view_proj_transposed_.m[1];
         yscale = std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
     }
+    cb.cfg2[2] = d.env_live() ? 2.f * d.gfx.reflect_amount : 0.f;
+    cb.cfg2[3] = static_cast<float>(d.gfx.tree_density);
     cb.cfg2[1] = 2.f / ((std::max)(yscale, 0.05f) * static_cast<float>((std::max)(1u, d.scene_h)));
     std::memcpy(d.shadow_cb_cpu + kMirCbOffset, &cb, sizeof(cb));
+}
+
+bool pack_env_side(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cl, int side, const DirectX::XMFLOAT4X4& vp_t, const float eye[3]) {
+    auto& mr = d.mirrors[HelloO3dRenderer::Impl::kEnvRt];
+    if (!cl || !mr.ready || !d.env_atlas || !d.env_rtv_heap || !mirror_pipelines(d)) return false;
+    const UINT samples = (std::max)(1u, d.msaa_samples);
+    if (!d.env_pack_pso || d.env_pack_samples != samples) {
+        if (d.env_pack_samples == samples) return false; // (it failed once)
+        d.env_pack_samples = samples;
+        d.env_pack_pso.Reset();
+        try {
+            const std::string src = std::string("#define MIR_GRAB 0\n#define MIR_ENV 1\n#define MIR_MS ") + (samples > 1 ? "1\n" : "0\n") + kMirrorHlsl;
+            const auto vs = compile_shader(src.c_str(), "VSMain", "vs_5_0");
+            const auto ps = compile_shader(src.c_str(), "PSEnv", "ps_5_0");
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
+            pd.pRootSignature = d.road_mirror.root.Get();
+            pd.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
+            pd.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+            pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+            pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+            pd.RasterizerState.DepthClipEnable = TRUE;
+            for (auto& b : pd.BlendState.RenderTarget) b.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+            pd.SampleMask = UINT_MAX;
+            pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+            pd.NumRenderTargets = 1;
+            pd.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_UNORM;
+            pd.SampleDesc.Count = 1;
+            throw_hr(d.device->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(d.env_pack_pso.GetAddressOf())), "live reflections PSO");
+        } catch (const std::exception& e) {
+            omsi::log::warn(std::string("live reflections: ") + e.what());
+            return false;
+        }
+    }
+    const auto& T = vp_t.m;
+    const float f2 = T[3][0] * T[3][0] + T[3][1] * T[3][1] + T[3][2] * T[3][2];
+    const float A = f2 > 1e-8f ? (T[2][0] * T[3][0] + T[2][1] * T[3][1] + T[2][2] * T[3][2]) / f2 : 0.f;
+    const float B = T[2][3] - A * T[3][3];
+    if (f2 < 1e-8f || std::fabs(B) < 1e-9f) return false;
+    D3D12_RESOURCE_BARRIER b[2] = {
+        dx12_transition_barrier(mr.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+        dx12_transition_barrier(d.env_atlas.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET)};
+    cl->ResourceBarrier(2, b);
+    const auto rtv = d.env_rtv_heap->GetCPUDescriptorHandleForHeapStart();
+    cl->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+    cl->SetGraphicsRootSignature(d.road_mirror.root.Get());
+    cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    cl->SetPipelineState(d.env_pack_pso.Get());
+    cl->SetGraphicsRootDescriptorTable(0, mr.srv_gpu);
+    cl->SetGraphicsRootDescriptorTable(1, offset_gpu_handle(mr.srv_gpu, d.srv_stride, 1u));
+    for (int pass = 0; pass < 2; ++pass) { // the side, then the three texels of where from
+        const LONG x = pass ? side * 3 : (side % 3) * static_cast<LONG>(d.env_px), y = pass ? static_cast<LONG>(d.env_px * 2u) : (side / 3) * static_cast<LONG>(d.env_px);
+        const LONG w = pass ? 3 : static_cast<LONG>(d.env_px), h = pass ? 1 : static_cast<LONG>(d.env_px);
+        const D3D12_VIEWPORT v{static_cast<float>(x), static_cast<float>(y), static_cast<float>(w), static_cast<float>(h), 0.f, 1.f};
+        const D3D12_RECT r{x, y, x + w, y + h};
+        cl->RSSetViewports(1, &v);
+        cl->RSSetScissorRects(1, &r);
+        const float k[8] = {static_cast<float>(x), static_cast<float>(y), 1.f / B, -A / B, eye[0], eye[1], eye[2], static_cast<float>(pass)};
+        cl->SetGraphicsRoot32BitConstants(2, 8, k, 0);
+        cl->DrawInstanced(3, 1, 0, 0);
+    }
+    b[0] = dx12_transition_barrier(mr.depth.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    b[1] = dx12_transition_barrier(d.env_atlas.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    cl->ResourceBarrier(2, b);
+    return true;
 }
 
 // Takes the picture. scene_rt: without MSAA the scene is drawn into scene_color[frame] (else straight into the

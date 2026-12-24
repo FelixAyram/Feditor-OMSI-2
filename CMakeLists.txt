@@ -53,6 +53,7 @@ add_library(omsi_core
     src/ui/pbr_window.cpp
     src/tt/tt_loader.cpp
     src/tt/tt_man.cpp
+    src/tt/tt_hof.cpp
     src/tt/tt_editor_ui.cpp
     src/sco/sco_loader.cpp
     src/sco/oft_font.cpp
@@ -141,6 +142,7 @@ add_library(omsi_core
     src/gfx/dx12/o3d/surface_maps.cpp
     src/gfx/dx12/o3d/water.cpp
     src/gfx/dx12/o3d/wet_mirror.cpp
+    src/gfx/dx12/o3d/tree_crown.cpp
     src/gfx/dx12/o3d/far_textures.cpp
     src/gfx/dx12/o3d/visibility.cpp
     src/gfx/dx12/renderer/command.cpp

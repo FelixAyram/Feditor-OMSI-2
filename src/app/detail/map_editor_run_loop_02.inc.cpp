@@ -319,6 +319,7 @@
         }
         if (ev.spawn_omsi_bus) omsi_bus_paint_pick = ev.omsi_bus_paint; // the picker's paint (empty = default)
         if (ui::bus_picker_open() && !oo_preview_ok.load() && oo_ready()) oo_preview_ok = true; // preview needs openOMSI
+        if (ev.spawn_omsi_bus) bus_spawn_keep_next = std::exchange(ui::bus_picker_keep(), false);
         if (ev.spawn_omsi_bus)
             request_spawn_omsi_bus(ev.omsi_bus_path.empty() ? editor_ui_settings.last_omsi_bus : ev.omsi_bus_path);
         if (ev.omsi_bus_despawn) despawn_omsi_bus();

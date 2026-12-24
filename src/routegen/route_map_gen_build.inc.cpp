@@ -2297,6 +2297,8 @@ void Gen::write_timetable() {
         job.note(s);
     }
     if (!tt::save_ttdata(d)) job.note(tr_lit("No se pudieron escribir los horarios (TTData)"));
+    else if (tt::write_map_hof(map_dir, map_dir / (map_dir.filename().wstring() + L".hof")))
+        job.note(tr_lit("Se creó el archivo .hof del mapa (destinos y paradas): copialo a la carpeta de tu bus."));
     if (!broken.empty()) {
         char b[200];
         std::snprintf(b, sizeof(b), tr_lit("En %d cruces la línea no encontró por dónde seguir: el viaje usa el tramo más largo."), static_cast<int>(broken.size()));
