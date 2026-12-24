@@ -19,6 +19,8 @@ namespace omsi::ui {
 [[nodiscard]] ImFont* ui_font_body();
 [[nodiscard]] ImFont* ui_font_strong();
 [[nodiscard]] ImFont* ui_font_title();
+// A language (ui::i18n::Lang) by its own name, or by its English one when no font of this PC has its letters.
+[[nodiscard]] const char* ui_lang_name(int lang);
 // UI polish layer: soft click sound hook (0 = control clicked, 1 = popup / menu opened) and on/off switches for the
 // window fade + slide, drop shadows and click ripples, and for the sounds.
 void set_ui_sound_hook(std::function<void(int)> fn);

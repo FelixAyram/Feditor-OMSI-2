@@ -42,6 +42,8 @@
         return true;
     };
     std::unordered_map<std::size_t, SaCpuSlot*> sa_cpu_by_entry;
+    bool sa_at_wheel = false;          // (a bus is being driven: set by the frame loop)
+    bool sa_scripts_whole_due = false; // scripts of objects gone meanwhile, to be taken out after the drive
 
     auto sa_join_cpu_workers = [&]() {
         if (sa_cpu_thread.joinable()) sa_cpu_thread.join();
@@ -536,6 +538,7 @@
             }
             return SaSpawnResult::Defer;
         }
+        if (sa_at_wheel && !sco_meshes_ahead(*child_sco, entry.att.sco_path, 2.0)) return SaSpawnResult::Defer;
         sa_mesh_defer_count.erase(entry_i);
 
         if (inst_id > 0 && spline_attach_obj_to_entry.count(inst_id)) clear_sa_spawns_for_entry(entry_i);

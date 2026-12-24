@@ -68,6 +68,8 @@ std::wstring fold(const std::wstring& in) {
     for (const wchar_t c : d) {
         if (c >= 0x300 && c <= 0x36F) continue; // combining accent
         if (c == 0xDF) o += L"ss";
+        else if (c == 0x131) o += L'i'; // the Turkish dotless i (the dotted capital is an I with an accent)
+        else if (c == 0x142) o += L'l'; // the Polish l with a stroke is no accent either
         else o += c;
     }
     return o;

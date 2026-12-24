@@ -41,6 +41,7 @@
         spike_prof->f = std::fopen(sp, "wb");
         std::thread([th = omsi::crash_report::open_current_thread(), p = spike_prof] {
             timeBeginPeriod(1);
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); // (or a busy PC hides what it is for)
             char buf[1200];
             while (!p->stop.load()) {
                 Sleep(1);
@@ -151,7 +152,55 @@
     boot_trace.mark("glfw_window");
 
     // Prefs + async tile parse start BEFORE dx12 so disk/CPU overlap GPU device init.
+    std::error_code prefs_ec;
+    const bool first_run = !std::filesystem::exists(options::editor_ui_prefs_path(), prefs_ec) && !prefs_ec && [&] {
+        // (the oldest versions kept the settings in the map's folder: those were chosen by somebody)
+        for (const auto& dir : {cfg.global.root, map::live_map_dir_from_folder(cfg.global.root)}) {
+            std::ifstream f(dir / ".omsi_f4_editor.cfg");
+            for (std::string l; std::getline(f, l);)
+                if (l.rfind("[vista]", 0) == 0) return false;
+        }
+        return true;
+    }();
     map::EditorUiSettings editor_ui_settings = map::load_editor_ui_settings(cfg.global.root);
+    log::set_off(editor_ui_settings.gfx.no_log);
+    // The very first run starts with the quality that suits this PC's card, memory and processors.
+    if (first_run) {
+        const auto card = ui::graphics_card::info();
+        const int q = omsi::perf::laptop() ? 0 : omsi::recommended_quality(card.own_mb, omsi::perf::total_ram_gb(), omsi::perf::usable_cpus());
+        log::info("first run: " + card.name + " " + std::to_string(card.own_mb) + " MB, quality " + std::to_string(q));
+        {
+            const omsi::QualityPreset p = omsi::quality_preset(q);
+            auto& s = editor_ui_settings;
+            s.gfx.msaa = p.msaa;
+            s.gfx.post_aa = p.post_aa;
+            s.gfx.still_aa = p.still_aa;
+            s.gfx.render_scale = p.render_scale;
+            s.gfx.aniso = p.aniso;
+            s.gfx.ao = p.ao;
+            s.gfx.bloom = p.bloom;
+            s.gfx.sharpen = p.sharpen;
+            s.gfx.edge_fog = p.fog;
+            s.gfx.mirror_distance = p.mirror_distance;
+            s.gfx.mirror_px = p.mirror_px;
+            s.gfx.mirror_hz = p.mirror_hz;
+            s.gfx.mirror_min_px = p.mirror_min_px;
+            s.show_sun_shadows = p.shadows;
+            s.shadow_map_size = static_cast<std::uint32_t>(p.shadow_size);
+            s.shadow_distance_m = p.shadow_distance_m;
+            s.shaft_plus = p.shaft_plus;
+            s.fog_enabled = p.fog;
+            s.wet_roads = p.wet_roads;
+            s.parked_cars_on = p.parked_cars;
+            s.ui_animations = p.ui_animations;
+            s.min_screen_size_pct = p.min_screen_pct;
+            s.editor_tile_radius = p.tile_radius;
+            s.editor_visual_radius_m = p.visual_radius_m;
+            s.tex_max_256 = p.tex_edge > 0;
+            s.tex_max_256_from_file = p.tex_edge > 0;
+            if (p.tex_edge > 0) s.gfx.tex_edge = p.tex_edge;
+        }
+    }
     // Laptop profile (omsi/perf_profile.hpp): a 2-core / 4 GB PC gets the cheap Vista values once; what the user
     // changes afterwards is kept (the flag is saved with the prefs).
     log::info("perf profile: " + omsi::perf::describe());
@@ -170,8 +219,8 @@
             s.vsync = true;
             s.gfx.msaa = 1;
             s.gfx.post_aa = 1;
-            s.gfx.render_scale = 0.75f;
-            s.gfx.aniso = 4;
+            s.gfx.render_scale = (std::min)(s.gfx.render_scale, 0.75f);
+            s.gfx.aniso = (std::min)(s.gfx.aniso, 4);
             s.gfx.ao = 0.f;
             s.gfx.bloom = 0.f;
             s.gfx.relief = 0.f;
@@ -340,7 +389,7 @@
     if (!editor_ui_settings.tex_max_256_from_file)
         editor_ui_settings.tex_max_256 = cfg.game_opts.tex_max_256;
     panel.apply_ui_settings(editor_ui_settings);
-    gfx::dx12::set_texture_max_edge(editor_ui_settings.tex_max_256 ? 256u : 0u);
+    gfx::dx12::set_texture_max_edge(editor_ui_settings.tex_max_256 ? static_cast<std::uint32_t>(editor_ui_settings.gfx.tex_edge) : 0u);
     log::info(std::string("texmax256=") + (editor_ui_settings.tex_max_256 ? "1" : "0") +
               (editor_ui_settings.tex_max_256_from_file ? " (editor Vista)" : " (options.cfg)"));
     panel.set_entrypoints(cfg.global.entrypoints);
@@ -1707,6 +1756,42 @@
         return any;
     };
 
+    // The meshes of a kind of object that are not on the GPU yet, brought up unseen a few at a time (`ms` a picture, for all
+    // callers together): then placing one only makes copies. All meshes of a new building in one picture took 15-35 ms.
+    // True when nothing is left to bring up.
+    std::unordered_set<std::wstring> sco_ahead_done;
+    double sco_ahead_spent = 0.0; // (nothing again at the start of every picture)
+    auto sco_meshes_ahead = [&](const sco::SceneryObject& sco, const std::filesystem::path& sco_path, const double ms) -> bool {
+        if (sco.tree.valid || sco_ahead_done.count(sco_path.native())) return true;
+        std::optional<ScoMatlIndex> matl_index;
+        if (sco.meshes.size() > 8) matl_index.emplace(sco);
+        for (const auto& mesh_ref : sco.meshes) {
+            if (!mesh_ref.is_o3d) continue;
+            const auto stem = mesh_ref.mesh_file.stem().string();
+            if (stem == "empty_lod" || stem == "empty") continue;
+            if (sco::should_deform_crossing_mesh(sco, mesh_ref.mesh_file)) continue; // (each its own)
+            const auto matl = sco_matl_cfg(sco, mesh_ref.mesh_file, matl_index ? &*matl_index : nullptr);
+            if (matl.on_surface || std::any_of(matl.materials.begin(), matl.materials.end(), [](const model_cfg::ModelCfgMaterial& m) {
+                    return m.use_text_texture.has_value() || m.freetex_label.has_value() || m.is_matl_change;
+                }))
+                continue;
+            if (o3d_gpu_proto.count(o3d_gpu_key(mesh_ref.mesh_file, &matl))) continue;
+            if (sco_ahead_spent >= ms) return false;
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto mapped = o3d::load_mapped_shared(mesh_ref.mesh_file);
+            if (mapped && mapped->valid())
+                if (const auto chunk = append_or_clone_o3d(*mapped, mesh_ref.mesh_file, &matl, sco_path))
+                    renderer.set_chunk_visible(*chunk, false);
+            const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if (took > 5.0)
+                log::info("MESH_AHEAD_SLOW ms=" + std::to_string(took) + " materials=" + std::to_string(matl.materials.size()) + " " +
+                          path_text(mesh_ref.mesh_file.filename()));
+            sco_ahead_spent += took;
+        }
+        sco_ahead_done.insert(sco_path.native());
+        return true;
+    };
+
     if (defer_boot_gpu) {
         log::info("boot GPU spawn deferred → stream UploadScenery (OMSI_SYNC_BOOT_GPU=1 for sync)");
     }
@@ -2192,7 +2277,8 @@
         // The index is added to while objects only came at the end (by the size, the storage and the last known id,
         // as ensure_edit_obj_index), else made anew. edit_objects may grow below, but nothing is erased.
         auto refresh_obj_index = [&](bool anew) {
-            if (anew || edit_objects.size() < attach_obj_index_n || edit_objects.data() != attach_obj_index_data ||
+            // (places in the list, not pointers: it may move in memory as it grows; a wrong one is noticed below)
+            if (anew || edit_objects.size() < attach_obj_index_n ||
                 (attach_obj_index_n > 0 && edit_objects[attach_obj_index_n - 1].id != attach_obj_index_last)) {
                 attach_obj_index.clear();
                 attach_obj_index.reserve(edit_objects.size() * 2 + edit_attachments.size() + 8);
@@ -2636,8 +2722,14 @@
         const std::size_t had = sco_dynamic_scene_size;
         const bool more = had != static_cast<std::size_t>(-1) && had > 0 && scene_places.size() >= had &&
                           scene_places[had - 1].chunk == sco_dynamic_last_chunk &&
-                          sco_dynamic_index_rebuilds == edit_obj_index_rebuilds &&
                           sco_dynamic_sco_version == sco::sco_cache_version();
+        // (the objects' list moved in memory: the references name the places, not the objects, and stay good. All looked at
+        //  again bit by bit, from now)
+        if (more && sco_dynamic_index_rebuilds != edit_obj_index_rebuilds) {
+            sco_dynamic_index_rebuilds = edit_obj_index_rebuilds;
+            sco_dynamic_full_t = -100.0;
+            sco_dynamic_next_on = false;
+        }
         if (!more) {
             sco_dynamic_scene_refs.clear();
             sco_dynamic_scene_refs.reserve(scene_places.size() / 8 + 1);
@@ -2647,9 +2739,19 @@
             sco_dynamic_full_t = now;
             ++sco_dynamic_rebuilds;
         }
-        for (std::size_t i = more ? had : 0; i < scene_places.size(); ++i) add_sco_dynamic_ref(i, sco_dynamic_scene_refs);
-        sco_dynamic_scene_size = scene_places.size();
-        sco_dynamic_last_chunk = scene_places.empty() ? 0 : scene_places.back().chunk;
+        // (those added at the end: a new kind of object is a file read and gone through, a few of them held one frame for
+        //  15 ms. The rest of them in the next frames)
+        const auto t0 = std::chrono::steady_clock::now();
+        std::size_t i = more ? had : 0;
+        while (i < scene_places.size()) {
+            const std::size_t kinds = sco_dynamic_by_path.size();
+            add_sco_dynamic_ref(i++, sco_dynamic_scene_refs);
+            if (more && sco_dynamic_by_path.size() != kinds &&
+                std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(1500))
+                break;
+        }
+        sco_dynamic_scene_size = i;
+        sco_dynamic_last_chunk = i == 0 ? 0 : scene_places[i - 1].chunk;
         sco_dynamic_obj_signature = edit_obj_index_signature;
     };
     // All places looked at again (gone ones out, those whose .sco was not read yet in), at most `ms` per call: at
@@ -2668,12 +2770,13 @@
         }
         const auto t0 = std::chrono::steady_clock::now();
         for (; sco_dynamic_next_i < scene_places.size(); ++sco_dynamic_next_i) {
-            if ((sco_dynamic_next_i & 31u) == 31u &&
+            const std::size_t kinds = sco_dynamic_by_path.size();
+            add_sco_dynamic_ref(sco_dynamic_next_i, sco_dynamic_next);
+            if (((sco_dynamic_next_i & 31u) == 31u || sco_dynamic_by_path.size() != kinds) &&
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > ms) {
-                add_sco_dynamic_ref(sco_dynamic_next_i++, sco_dynamic_next);
+                ++sco_dynamic_next_i;
                 return false;
             }
-            add_sco_dynamic_ref(sco_dynamic_next_i, sco_dynamic_next);
         }
         sco_dynamic_scene_refs.swap(sco_dynamic_next);
         sco_dynamic_next.clear();
@@ -2694,6 +2797,7 @@
     std::unordered_set<std::int32_t> anim_ticked;
     anim_ticked.reserve(scene_places.size() / 8 + 1);
 
+    bool sco_vis_driving = false; // (a bus is being driven: no long looks while the map around it loads)
     auto apply_sco_script_visibility = [&]() {
         const auto vis_t0 = std::chrono::steady_clock::now();
         const bool loading_mode =
@@ -2701,7 +2805,7 @@
         // Hard wall-clock: one sync replace/exists must never freeze the main for seconds.
         // Perf: was 4 ms/frame, always exhausted, always restarting at ref #0 (later refs starved).
         // Now 1.5 ms/frame with a persistent round-robin cursor so every ref is served within a few frames.
-        const double hard_ms = loading_mode ? 12.0 : 1.5;
+        const double hard_ms = !loading_mode ? 1.5 : sco_vis_driving ? 4.0 : 12.0;
         auto vis_elapsed_ms = [&]() {
             return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - vis_t0)
                 .count();
@@ -3350,7 +3454,14 @@
         const bool use_arrow = !is_path && !from_object;
         const auto& mv = use_arrow ? arrow_verts : path_mark_verts;
         const auto& mi = use_arrow ? arrow_inds : path_mark_inds;
-        if (!renderer.append_textured_mesh(mv.data(), static_cast<std::uint32_t>(mv.size()), mi.data(),
+        // (they are all the same two shapes: a clone of one already up. Each made two buffers of its own on the card, up
+        //  to 13 ms a frame while a tile's streets came in)
+        bool cloned = false;
+        for (std::size_t k = end_markers.size(), left = 64; k > 0 && left > 0 && !cloned; --left) {
+            const auto& like = end_markers[--k];
+            if (like.alive && (!like.is_path && !like.from_object) == use_arrow) cloned = renderer.clone_chunk(like.chunk).has_value();
+        }
+        if (!cloned && !renderer.append_textured_mesh(mv.data(), static_cast<std::uint32_t>(mv.size()), mi.data(),
                                            static_cast<std::uint32_t>(mi.size()), {}, 0u))
             return;
         const std::size_t chunk = renderer.chunk_count() - 1;

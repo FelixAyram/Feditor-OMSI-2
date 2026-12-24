@@ -1,4 +1,5 @@
 #include "omsi/editor_session_log.hpp"
+#include "omsi/logger.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -60,6 +61,7 @@ void shutdown() {
 }
 
 void event(std::string_view category, std::string_view detail) {
+    if (omsi::log::is_off()) return; // (Ajustes > Interfaz: no log)
     const std::string line = "[" + timestamp() + "] [" + std::string(category) + "] " + std::string(detail);
     std::lock_guard lock(g_mutex);
     if (g_file.is_open()) {

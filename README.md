@@ -25,11 +25,25 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.30](#new-in-130) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.31](#new-in-131) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.31
+
+- **Easier line search:** "Map from a bus line" now goes step by step. Type a city and pick from its list, or type only the number (84, for example) and filter by country. Ticking a line takes both directions.
+- **More languages:** Italian, Polish, Ukrainian, Czech, Turkish, Hungarian, Romanian, Dutch, Luxembourgish, Japanese and Korean. They are machine translations: tell us if something reads wrong.
+- **Automatic graphics setup:** a short test flies over your map and picks the quality for your PC. There is also a Lowest quality for laptops with little video memory.
+- **Performance panel:** click the FPS to see average, minimum, 1% low, CPU and GPU.
+- **Better performance:** in our test, Grande Porto in Ultra went from about 72 to 90 fps (Ryzen 5 3400G and RX 570, 1600×900). Textures stay sharp up close and use less memory far away.
+- **Export the Google Earth 3D** (unofficial) for personal and educational use.
+- **Optimised houses (optional, being tested):** the generator can build only the walls seen from the streets.
+- **Option to keep no logs**, and a what's new window with buttons to try each thing.
+- **Fixes:** textures that turned black when changing quality, and undo and redo when moving objects.
+
+Results depend on the PC, the map and the settings.
 
 ## New in 1.30
 

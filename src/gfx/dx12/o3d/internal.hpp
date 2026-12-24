@@ -110,6 +110,28 @@ inline std::uint32_t relief_key_hash(const std::string& key) {
     return h ? h : 1u;
 }
 
+// The textures nobody is near to and their largest level (far_textures.cpp).
+struct FarTextures {
+    struct Move {
+        std::uint64_t fence = 0; // the copy is done once it is reached
+        ComPtr<ID3D12Resource> was, now;
+        bool whole = false; // the new one is the whole texture again
+    };
+    struct Old {
+        std::uint64_t fence = 0;
+        ComPtr<ID3D12Resource> r;
+    };
+    std::vector<Move> moving;
+    std::vector<Old> old;
+    std::unordered_set<ID3D12Resource*> low; // shown without their largest level
+    std::vector<float> near_m;               // by descriptor: metres to its nearest user, < 0 = nobody met yet
+    std::size_t cursor = 0;                  // the object looked at next
+    int shortage = 0;
+    std::chrono::steady_clock::time_point next_look{}, said{};
+    ComPtr<ID3D12DescriptorHeap> scratch_heap;
+    std::size_t let = 0, got = 0;
+};
+
 struct MaterialDrawBatch {
     std::uint32_t relief_key = 0; // hash of the texture's name (relief per texture), 0 = none
     bool wet_ok = false; // the texture is a road surface: it shines when wet (rain)
@@ -2334,7 +2356,9 @@ struct HelloO3dRenderer::Impl {
     // [PERF] Multithreaded recording of the big opaque pass (draw.cpp): the frame's list is closed before it
     // ("head"), kRecWorkers lists record its parts on the job pool, and the rest of the frame goes on in a
     // second list on the same allocator ("tail", swapped into frames[].command_list). Submitted in that order.
-    static constexpr int kRecWorkers = 4;
+    // (more parts than threads: whoever is done first takes the next; the last list is the prepass and the ground)
+    static constexpr int kRecOpaque = 6;
+    static constexpr int kRecWorkers = kRecOpaque + 1;
     ComPtr<ID3D12CommandAllocator> rec_alloc[HelloO3dRenderer::kFrameCount][kRecWorkers];
     ComPtr<ID3D12GraphicsCommandList> rec_list[kRecWorkers];
     ComPtr<ID3D12GraphicsCommandList> rec_tail[HelloO3dRenderer::kFrameCount];
@@ -2473,6 +2497,22 @@ struct HelloO3dRenderer::Impl {
     std::size_t occ_hidden = 0, occ_walls = 0;
     double occ_ms = 0.0;
     std::vector<CullHot> cull_hot;
+    // 64 of them in a row lie close together (a tile's objects come in together): the box round those with a frustum test,
+    // out of the picture with it all at once. Read again when one of them was.
+    struct CullBlock {
+        float mn[3]{}, mx[3]{};
+        std::uint8_t dirty = 1, boxed = 0, others = 0; // (some with a frustum test; some live without)
+    };
+    static constexpr std::size_t kCullBlock = 64;
+    std::vector<CullBlock> cull_blocks;
+    // What the shadow pass knows of a chunk that has not changed (its sphere, the fingerprint of how it is drawn): read
+    // again from the chunk, its matrix and its batches only once it was touched. By chunk, as cull_hot.
+    struct CsmMemo {
+        float c[3]{}, r = 0.f;
+        std::uint64_t hash = 0;
+        std::uint8_t known = 0, wind = 0;
+    };
+    std::vector<CsmMemo> csm_memo;
     std::vector<std::size_t> cull_touched;
     std::uint64_t cull_epoch = 1, cull_seen_epoch = 0; // (moved by every change not tied to known chunks)
     std::size_t cull_sweep = 0;
@@ -2720,6 +2760,7 @@ struct HelloO3dRenderer::Impl {
     // descriptors via CopyDescriptorsSimple, so dropping the old default-heap resource made those
     // draws sample freed memory (pink frames). Retired resources stay alive here instead.
     std::vector<ComPtr<ID3D12Resource>> retired_textures;
+    FarTextures far_tex; // (far_textures.cpp)
     std::unordered_map<std::uint32_t, std::filesystem::path> texture_slot_files;
     /// Slots that must never season-rebind (UI thumbs, path rails, fixed previews).
     std::unordered_set<std::uint32_t> texture_slot_ignore_season;

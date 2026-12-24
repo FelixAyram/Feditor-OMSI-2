@@ -233,9 +233,7 @@ std::string notes_for(const std::string& all, omsi::ui::i18n::Lang lang) {
         std::size_t e = all.find("\n## ", p);
         return all.substr(p + 1, e == std::string::npos ? e : e - p - 1);
     };
-    std::string t;
-    if (lang == omsi::ui::i18n::Lang::De) t = part("Deutsch");
-    else if (lang == omsi::ui::i18n::Lang::Es) t = part("Español");
+    std::string t = part(omsi::ui::i18n::lang_name(static_cast<int>(lang)));
     if (t.empty()) t = part("English");
     if (t.empty()) t = all;
     std::string out;
@@ -271,7 +269,7 @@ void look_for_news() {
     while (!had.empty() && (had.back() == '\r' || had.back() == ' ')) had.pop_back();
     if (had == kEditorVersion) return;
     const bool used = !had.empty() ? newer(kEditorVersion, had) : std::filesystem::exists(dir / L"omsi_f4_editor.cfg", ec);
-    if (used && std::string(kNewsVersion) == kEditorVersion) {
+    if (used && !newer(kNewsVersion, kEditorVersion) && (had.empty() || newer(kNewsVersion, had))) { // (a later update tells it too)
         g_news = true; // (written down when it is shown)
         return;
     }

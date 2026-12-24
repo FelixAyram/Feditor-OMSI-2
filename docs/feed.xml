@@ -5,10 +5,17 @@
   <link rel="alternate" href="https://felixayram.github.io/Feditor-OMSI-2/"/>
   <link rel="self" href="https://felixayram.github.io/Feditor-OMSI-2/feed.xml"/>
   <id>https://felixayram.github.io/Feditor-OMSI-2/</id>
-  <updated>2026-12-24T07:18:00Z</updated>
+  <updated>2026-12-24T12:48:00Z</updated>
   <author><name>Felix Ayram</name><uri>https://github.com/FelixAyram</uri></author>
   <rights>AGPL-3.0</rights>
   <icon>https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg</icon>
+  <entry>
+    <title>Feditor 1.31</title>
+    <link rel="alternate" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.31"/>
+    <id>https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.31</id>
+    <updated>2026-12-24T12:48:00Z</updated>
+    <summary>Buscador de líneas por pasos, más idiomas, ajuste automático de gráficos y mejor rendimiento.</summary>
+  </entry>
   <entry>
     <title>Feditor 1.30</title>
     <link rel="alternate" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.30"/>

@@ -83,6 +83,8 @@ struct House {
     bool gable = false;    // (4 corners only)
     int plain_mask = 0;    // bit i: wall i without windows
     unsigned seed = 0;
+    std::vector<float> hidden; // per wall: nobody sees it up to this far above base (past the eaves: it is left out)
+    bool roofed = true;        // false: its walls only
 };
 // Adds a house to a cell's mesh (z up, the cell's own coordinates). Materials: 0..kFacades-1 facades, then the roofs.
 void add_house(o3d::WritableMesh& m, const House& h);

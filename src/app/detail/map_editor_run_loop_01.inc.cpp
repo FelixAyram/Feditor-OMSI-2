@@ -3,6 +3,7 @@
     // XYZ move gizmo (BeamNG-style arrows): set by the ImGui pass when an arrow is hovered / dragged so the
     // next frame's 3D picking, camera and click-to-select leave the mouse to the gizmo.
     bool xyz_gizmo_hot = false;
+#include "modules/mod_speed_test.inc.cpp"
     while (!glfwWindowShouldClose(window)) {
         {
             // In the background (another program in front, or minimised) the editor hardly needs to draw: wait
@@ -12,7 +13,7 @@
                 const char* e = std::getenv("OMSI_NO_BG_THROTTLE");
                 return e && *e && *e != '0';
             }();
-            if (!s_no_bg_throttle) {
+            if (!s_no_bg_throttle && !ui::g_speed_test.running) {
                 const bool iconified = glfwGetWindowAttrib(window, GLFW_ICONIFIED) != 0;
                 bool ours = false;
                 if (const HWND fg = GetForegroundWindow()) {
@@ -87,6 +88,7 @@
             auto _watch = main_watchdog.phase("undo_remesh.pump");
             auto _perf = frame_profiler.scope(MapEditorFrameProfiler::UndoJobs);
             pump_undo_remesh_queue(6); // amortize leftover undo GPU work (~12ms/frame)
+            undo_keep_redo_after_cancel();
             pump_catalog_reload_queue(stream_busy() ? 3 : 10);
             (void)poll_spline_environment_job();
             pump_catalog_scan_job(); // async "Escanear carpeta" apply (never blocks hud_build)
@@ -124,6 +126,8 @@
                 x5_was = x5;
             }
         }
+        sa_at_wheel = bus_drive_active;
+        sco_ahead_spent = 0.0;
         static double s_tick_t = 0.0; // (at most 30 times a second: every 3rd frame alone meant 70 at 200 fps)
         static int s_tick_frame = 0;
         static float s_script_acc = 0.f; // real time since the scripts last ran
@@ -148,7 +152,16 @@
             {
                 auto _watch = main_watchdog.phase("scripts.tick_near");
                 auto _perf = frame_profiler.scope(MapEditorFrameProfiler::ScriptTick);
-                if (sa_scripts_dirty && !sa_spawn_active) {
+                if (sa_scripts_dirty && !sa_spawn_active && bus_drive_active) {
+                    // (at the wheel a slice at a time, 10-15 ms of one picture otherwise; all of them, with the gone ones
+                    //  taken out, once the bus is left)
+                    scenery_scripts.sync_new(edit_objects, cfg.omsi_root);
+                    if (scenery_scripts.synced_all(edit_objects)) {
+                        sa_scripts_dirty = false;
+                        sa_scripts_whole_due = true;
+                    }
+                } else if ((sa_scripts_dirty || (sa_scripts_whole_due && !bus_drive_active)) && !sa_spawn_active) {
+                    sa_scripts_whole_due = false;
                     scenery_scripts.sync(edit_objects, cfg.omsi_root);
                     sa_scripts_dirty = false;
                     sa_scripts_last_sync = std::chrono::steady_clock::now();
@@ -616,7 +629,7 @@
         }
         const HWND glfw_hwnd = glfwGetWin32Window(window);
         const bool editor_keys_live = [&]() {
-            if (bus_drive_active) return false;
+            if (bus_drive_active || ui::g_speed_test.block_keys) return false;
             if (omsi::ui::map_hub::route_preview_is_open()) return false; // (Ctrl+Z, Esc... are that window's)
             // pedestrian mode owns WASD / space; walk-edit (F7) keeps the rest of the editor's keys
             if (coop_walk_active && !(coop_walk_edit && !coop_walk_cursor)) return false;
@@ -3641,6 +3654,9 @@
                     p.length = sco_path_edit.grab_len;
                     p.radius = sco_path_edit.grab_radius;
                     rebuild_path_rails_for_owner(sco_path_edit.object_id, true);
+                    if (!sco_path_edit.placing && !undo_stack.empty() &&
+                        (undo_stack.back().action == "sco_path_g" || undo_stack.back().action == "sco_path_r"))
+                        pop_undo("sco_path_esc_cancel");
                 }
                 sco_path_edit.moving = sco_path_edit.rotating = sco_path_edit.following = false;
                 edit_mode = EditMode::None;
@@ -3720,6 +3736,7 @@
                 log::info("editor group rotate cancelled");
                 return;
             }
+            const bool grab_single = undo_grab_open && !shift_s_move.active && !group_grab_active && !group_rotate_active;
             // Drop rotate/RR snap so Esc + later Ctrl+Z don't replay a stale pose.
             if ((edit_mode == EditMode::Rotate || edit_mode == EditMode::SplineFollow) &&
                 !group_rotate_active) {
@@ -3819,6 +3836,10 @@
                 set_spline_chunk_offset(s.id, 0.f, 0.f);
                 remesh_spline(s);
                 show_spline_at(static_cast<std::size_t>(selected_spline));
+            }
+            if (grab_single) {
+                clear_fill_temps();
+                undo_grab_restore();
             }
             node_height_mode = false;
             grab_spline_id = 0;
@@ -4049,11 +4070,11 @@
             }
         }
         if (ev.reload_file_textures) {
-            gfx::dx12::set_texture_max_edge(ev.tex_max_256 ? 256u : 0u);
+            gfx::dx12::set_texture_max_edge(ev.tex_max_256 ? static_cast<std::uint32_t>(panel.imgui_state().gfx.tex_edge) : 0u);
             editor_ui_settings.tex_max_256 = ev.tex_max_256;
             editor_ui_settings.tex_max_256_from_file = true;
             (void)renderer.reload_file_textures();
-            panel.set_status(ev.tex_max_256 ? omsi::ui::i18n::tr_lit("Texturas: límite 256px (OMSI texmax256)")
+            panel.set_status(ev.tex_max_256 ? std::string(omsi::ui::i18n::tr_lit("Tamaño de las texturas")) + ": " + std::to_string(panel.imgui_state().gfx.tex_edge) + " px"
                                             : omsi::ui::i18n::tr_lit("Texturas: resolución nativa + mipmaps"));
         }
         if (autofill_spline_ends) show_spline_ends = true;

@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include "ui/test_keys.hpp"
 
 namespace omsi::ui {
 namespace {

@@ -240,8 +240,9 @@
             group_settle_persist_thread =
                 std::thread([snaps = std::move(snaps), omsi_root, ws = cfg.workspace,
                              done = &group_settle_persist_done]() mutable {
+                    const omsi::BelowNormal quiet;
                     try {
-                        std::for_each(std::execution::par, snaps.begin(), snaps.end(),
+                        omsi::for_each_quiet(snaps.begin(), snaps.end(),
                                       [&](map::MapTileData& t) {
                                           try {
                                           std::filesystem::path write_path = t.path;

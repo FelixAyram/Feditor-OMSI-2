@@ -308,6 +308,9 @@ public:
     void begin_season_texture_rebind();
     /// Re-resolve + upload up to max_n slots this frame. Returns how many were touched.
     int pump_season_texture_rebinds(int max_n = 3);
+    // Once a frame: textures far from everything let go of their largest level while the video memory is short, and
+    // get it back on coming closer (far_textures.cpp).
+    void pump_far_textures();
     // Textures of meshes created while every texture upload list was in flight (drawn white until then):
     // loaded into their descriptor slot later, a few a frame. Returns how many went up.
     int pump_late_textures(int max_n = 4);

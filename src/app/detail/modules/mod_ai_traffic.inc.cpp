@@ -59,6 +59,7 @@
         std::vector<float> groups; // (group, density) pairs of every lane's [rule] trafficdensity
         std::size_t owners = 0;
     } ai_lanes_due;
+    std::shared_ptr<AiLanesDue> ai_lanes_go; // handed over with the next step of the traffic, on its thread
     double ai_lanes_due_t = 0.0; // the last time nothing was held back
     // Live network: a fingerprint of every owner whose lanes went over (its geometry, .sli / .sco, rules). An owner
     // edited (moved, another .sli, rules) or deleted has its lanes retired and sent again once the edit has settled
@@ -508,6 +509,7 @@
         ai_traffic = nullptr;
         ai_traffic_owners_sent.clear();
         ai_lanes_due = {};
+        ai_lanes_go.reset();
         ai_traffic_sent_fp.clear();
         ai_traffic_seen_fp.clear();
         ai_traffic_away.clear();
@@ -736,17 +738,29 @@
     constexpr std::size_t kAiFeedAll = ~std::size_t{0};
     // Lanes gathered, a few roads a slice, and handed over together: the traffic works its whole network out anew for each
     // hand-over, be it of three lanes (25-45 ms each, up to 14 within a second of driving into new streets).
-    auto ai_lanes_over = [&](float x, float y) {
-        auto& due = ai_lanes_due;
-        if (!due.descs.empty() && ai_traffic) {
-            const int added = oo_traffic_add_lanes(ai_traffic, due.descs.data(), due.descs.size(), due.pts.data(),
+    // It goes over on the traffic's own thread, before its next step (18 ms of one picture here).
+    const auto ai_lanes_add = [](OoTraffic* const sim, const AiLanesDue& due, float x, float y) {
+        if (!due.descs.empty() && sim) {
+            const int added = oo_traffic_add_lanes(sim, due.descs.data(), due.descs.size(), due.pts.data(),
                                                    due.groups.empty() ? nullptr : due.groups.data());
             log::info("ai traffic: +" + std::to_string(added) + " lanes from " + std::to_string(due.owners) +
                       " roads / crossings around (" + std::to_string(static_cast<int>(x)) + "," +
-                      std::to_string(static_cast<int>(y)) + "), " + std::to_string(oo_traffic_lane_count(ai_traffic)) +
+                      std::to_string(static_cast<int>(y)) + "), " + std::to_string(oo_traffic_lane_count(sim)) +
                       " in all");
         }
-        due = {};
+    };
+    auto ai_lanes_over = [&](float x, float y) {
+        if (ai_lanes_go) { // (the ones before first)
+            ai_lanes_add(ai_traffic, *ai_lanes_go, x, y);
+            ai_lanes_go.reset();
+        }
+        if (ai_lanes_due.descs.empty() || !ai_traffic) {
+        } else if (ai_old_way || oo_traffic_lane_count(ai_traffic) < 300) {
+            ai_lanes_add(ai_traffic, ai_lanes_due, x, y);
+        } else {
+            ai_lanes_go = std::make_shared<AiLanesDue>(std::move(ai_lanes_due));
+        }
+        ai_lanes_due = {};
     };
     auto ai_traffic_feed = [&](float x, float y, std::size_t most = ~std::size_t{0}) -> bool {
         AiNet keep = std::move(ai_net);
@@ -913,7 +927,7 @@
     int ai_live_streamed = 0; // calls for which the map still counts as having streamed: a whole round of the quarters
     auto ai_traffic_live_refresh = [&](bool all = true) {
         if (!ai_traffic || ai_traffic_sent_fp.empty()) return;
-        if (!ai_lanes_due.descs.empty()) return; // (roads counted as sent whose lanes are still to go over: in a moment)
+        if (!ai_lanes_due.descs.empty() || ai_lanes_go) return; // (roads counted as sent whose lanes are still to go over: in a moment)
         // (while the streaming works its lists out on a thread they are empty here: every road read as deleted, its
         //  lanes were replaced and the buses on them went)
         if (stream_lists_job) return;
@@ -3221,7 +3235,10 @@
             }
             AiPutJob* const put = ai_put_job.on && !ai_put_job.done ? &ai_put_job : nullptr;
             std::atomic<double>* const took = &ai_spawn.step_ms;
+            const std::shared_ptr<AiLanesDue> lanes = std::move(ai_lanes_go);
+            ai_lanes_go.reset();
             ai_tick.start([=] {
+                if (lanes) ai_lanes_add(sim, *lanes, ex, ey);
                 if (put) {
                     put->id = put->ent.empty()
                                   ? oo_traffic_service_bus_stations(sim, "", put->x, put->y, put->stops.data(), put->stops.size() / 4,

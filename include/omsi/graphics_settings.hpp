@@ -53,6 +53,10 @@ struct GraphicsSettings {
     int mirror_px = 512;           // 256, 512, 1024
     int mirror_hz = 30;            // pictures a second of each, 0 = as many as there are frames
     int mirror_min_px = 5;         // parts smaller than this in the mirror are left out
+    // (no part of the picture: left out of the comparison)
+    int perf_panel = 0;            // the performance panel: 0 off, 1 whole, 2 small
+    bool no_log = false;           // nothing is written to the .log files nor to the console
+    int tex_edge = 256;            // px of the largest side of a texture while they are limited (tex_max_256): 128, 256, 512
 
     bool operator==(const GraphicsSettings& o) const {
         return msaa == o.msaa && post_aa == o.post_aa && still_aa == o.still_aa && render_scale == o.render_scale &&
@@ -72,7 +76,8 @@ struct QualityPreset {
     float render_scale;
     int aniso;
     float ao, bloom, sharpen;
-    bool tex_256, shadows;
+    int tex_edge; // 0 = whole
+    bool shadows;
     int shadow_size;
     float shadow_distance_m; // 0 = the visual radius
     bool shaft_plus, fog, wet_roads;
@@ -84,18 +89,31 @@ struct QualityPreset {
     int mirror_px, mirror_hz, mirror_min_px;
 };
 
-inline constexpr int kQualityPresetCount = 5;
+inline constexpr int kQualityPresetCount = 6;
+inline constexpr int kQualityHigh = 4; // what a settings page goes back to
 inline QualityPreset quality_preset(int q) {
     switch (q) {
-    //     msaa post still scale af  ao   bloom sharp t256  shadows size dist   plus   fog    wet   tiles vis  min%   cars   anim   ai  mirrors: dist px  hz  min px
-    case 0: return {1, 0, false, 0.75f, 2, 0.f, 0.f, 0.3f, true, false, 1024, 150.f, false, true, false, 1, 300.f, 1.0f, false, false, 20, 60.f, 256, 10, 10};
-    case 1: return {1, 1, true, 1.f, 4, 0.f, 0.f, 0.2f, false, true, 2048, 300.f, false, true, true, 1, 450.f, 0.6f, true, true, 60, 100.f, 256, 15, 8};
-    case 2: return {2, 2, true, 1.f, 8, 0.6f, 0.2f, 0.2f, false, true, 2048, 500.f, false, true, true, 2, 600.f, 0.35f, true, true, 120, 120.f, 512, 20, 5};
-    case 3: return {4, 2, true, 1.f, 16, 0.7f, 0.25f, 0.2f, false, true, 4096, 900.f, false, true, true, 3, 900.f, 0.2f, true, true, 200, 150.f, 512, 30, 5};
+    //     msaa post still scale af  ao   bloom sharp tex  shadows size dist   plus   fog    wet   tiles vis  min%   cars   anim   ai  mirrors: dist px  hz  min px
+    // (for a PC without a real graphics card: half the pixels each way, sharpened, and little textures)
+    case 0: return {1, 0, false, 0.5f, 1, 0.f, 0.f, 0.4f, 128, false, 1024, 150.f, false, true, false, 1, 200.f, 2.0f, false, false, 8, 30.f, 256, 5, 16};
+    case 1: return {1, 0, false, 0.75f, 2, 0.f, 0.f, 0.3f, 256, false, 1024, 150.f, false, true, false, 1, 300.f, 1.0f, false, false, 20, 60.f, 256, 10, 10};
+    case 2: return {1, 1, true, 1.f, 4, 0.f, 0.f, 0.2f, 512, true, 2048, 300.f, false, true, true, 1, 450.f, 0.6f, true, true, 60, 100.f, 256, 15, 8};
+    case 3: return {2, 2, true, 1.f, 8, 0.6f, 0.2f, 0.2f, 0, true, 2048, 500.f, false, true, true, 2, 600.f, 0.35f, true, true, 120, 120.f, 512, 20, 5};
+    case 4: return {4, 2, true, 1.f, 16, 0.7f, 0.25f, 0.2f, 0, true, 4096, 900.f, false, true, true, 3, 900.f, 0.2f, true, true, 200, 150.f, 512, 30, 5};
     // (4 samples with SMAA after them, not 8: side by side the same picture, standing and driving, for a fifth less of
     //  the card's time and 60 MB less of its memory. 8 stays to be chosen by hand.)
-    default: return {4, 2, true, 1.f, 16, 0.8f, 0.3f, 0.15f, false, true, 4096, 0.f, true, true, true, 5, 1500.f, 0.f, true, true, 400, 200.f, 512, 30, 3};
+    default: return {4, 2, true, 1.f, 16, 0.8f, 0.3f, 0.15f, 0, true, 4096, 0.f, true, true, true, 5, 1500.f, 0.f, true, true, 400, 200.f, 512, 30, 3};
     }
+}
+
+// The preset that suits a PC: its card's own memory (MB, 0 = none or unknown), its RAM and its processors.
+inline int recommended_quality(const unsigned long long card_mb, const double ram_gb, const unsigned cpus) {
+    int q = card_mb >= 6000 ? 5 : card_mb >= 3500 ? 4 : card_mb >= 1900 ? 3 : card_mb >= 900 ? 2 : 1;
+    if (ram_gb < 11.0) q = q < 3 ? q : 3;
+    if (cpus <= 4) q = q < 3 ? q : 3;
+    if (ram_gb < 6.5) q = q < 2 ? q : 2;
+    if (ram_gb <= 4.5 || cpus <= 2) q = 0;
+    return q;
 }
 
 } // namespace omsi

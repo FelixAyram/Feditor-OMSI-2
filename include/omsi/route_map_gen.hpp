@@ -34,7 +34,9 @@ struct LineVariant {
     double km = 0;           // its length (0 not known)
     std::filesystem::path gtfs_zip; // the file it was found in ("": Options::gtfs_zip)
     // around > 0: not a line but a place, for a map without one: the streets this many metres round lat, lon
+    // (around 0, lat, lon not 0: somewhere on the line)
     double lat = 0, lon = 0, around = 0;
+    std::string cc;          // its country, "AR" ("" when not known)
 };
 [[nodiscard]] inline bool is_place(const LineVariant& v) { return v.around > 0; }
 
@@ -49,6 +51,8 @@ struct Options {
     int max_tiles = 0;                   // 0 = all
     bool buildings = true;
     bool fill_houses = true;             // streets with no buildings mapped: houses along them where it is built up
+    bool slim_houses = false;            // of the generated houses only the walls that can be seen from a street
+    bool keep_roofs = true;              // (with slim_houses) their roofs too: seen from above, and whole shadows
     bool trees = true;
     bool lamps = true;
     bool parked = true;                  // Generic/car_park.sco spaces along the kerbs with a parking strip

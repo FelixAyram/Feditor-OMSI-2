@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <shlobj.h>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <fstream>
@@ -180,7 +181,10 @@ void stop_writer(std::chrono::milliseconds limit) {
     q.drained.wait_for(lk, limit, [&] { return !q.running; });
 }
 
+std::atomic<bool> g_off{false};
+
 void write_line(const char* level, std::string_view msg) {
+    if (g_off.load(std::memory_order_relaxed)) return;
     std::string line = "[" + timestamp() + "] [" + level + "] ";
     const std::size_t off = line.size();
     line.append(msg.data(), msg.size());
@@ -326,6 +330,18 @@ void shutdown() {
         g_dirty = false;
     }
 }
+
+void set_off(const bool off) {
+    if (off == g_off.load()) return;
+    if (off) {
+        info("the log is turned off (Ajustes > Interfaz)");
+        flush();
+    }
+    g_off.store(off);
+    if (!off) info("the log is turned on again");
+}
+
+bool is_off() { return g_off.load(std::memory_order_relaxed); }
 
 void trace(std::string_view msg) { write_line("TRACE", msg); }
 void info(std::string_view msg) { write_line("INFO", msg); }

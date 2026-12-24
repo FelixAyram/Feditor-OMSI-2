@@ -109,10 +109,11 @@ void fire_radii(const MapEditorImGuiArgs& args, int tiles, float visual_m) {
     fire(*args.panel, ev);
 }
 
-void set_texture_limit(const MapEditorImGuiArgs& args, bool on) {
+void set_texture_limit(const MapEditorImGuiArgs& args, const int edge) { // 0 = none
     auto& st = args.panel->imgui_state();
-    if (st.tex_max_256 == on) return;
-    st.tex_max_256 = on;
+    if (st.tex_max_256 == (edge > 0) && (edge <= 0 || st.gfx.tex_edge == edge)) return;
+    st.tex_max_256 = edge > 0;
+    if (edge > 0) st.gfx.tex_edge = edge;
     EditorSidePanelState ev{};
     ev.reload_file_textures = true;
     ev.save_ui_settings = true;
@@ -145,7 +146,7 @@ void apply_quality_preset(const MapEditorImGuiArgs& args, int q) {
     st.ui_animations = p.ui_animations;
     st.ai_traffic_cars = p.ai_cars;
     if (args.editor_ui_settings) args.editor_ui_settings->min_screen_size_pct = p.min_screen_pct;
-    set_texture_limit(args, p.tex_256);
+    set_texture_limit(args, p.tex_edge);
     fire_radii(args, p.tile_radius, p.visual_radius_m);
 }
 
@@ -159,7 +160,8 @@ int current_quality_preset(const MapEditorImGuiArgs& args) {
         const omsi::QualityPreset p = omsi::quality_preset(q);
         if (st.gfx.msaa == p.msaa && st.gfx.post_aa == p.post_aa && st.gfx.still_aa == p.still_aa &&
             near_eq(st.gfx.render_scale, p.render_scale) && st.gfx.aniso == p.aniso && near_eq(st.gfx.ao, p.ao) &&
-            near_eq(st.gfx.bloom, p.bloom) && near_eq(st.gfx.sharpen, p.sharpen) && st.tex_max_256 == p.tex_256 &&
+            near_eq(st.gfx.bloom, p.bloom) && near_eq(st.gfx.sharpen, p.sharpen) && st.tex_max_256 == (p.tex_edge > 0) &&
+            (p.tex_edge <= 0 || st.gfx.tex_edge == p.tex_edge) &&
             st.show_sun_shadows == p.shadows && st.shadow_map_size == static_cast<std::uint32_t>(p.shadow_size) &&
             near_eq(st.shadow_distance_m, p.shadow_distance_m) && st.shaft_plus == p.shaft_plus && st.fog_enabled == p.fog &&
             st.wet_roads == p.wet_roads && near_eq(ui->editor_visual_radius_m, p.visual_radius_m) &&
@@ -168,6 +170,23 @@ int current_quality_preset(const MapEditorImGuiArgs& args) {
             return q;
     }
     return -1;
+}
+
+// What suits this PC, by its card's memory, its RAM and its processors.
+const graphics_card::Info& this_pc_card() {
+    static const graphics_card::Info s_card = graphics_card::info();
+    return s_card;
+}
+int this_pc_quality() {
+    return omsi::recommended_quality(this_pc_card().own_mb, omsi::perf::total_ram_gb(), omsi::perf::usable_cpus());
+}
+
+// Panel state changed: markers rebuilt, preferences saved.
+void settings_changed(EditorSidePanel& panel) {
+    EditorSidePanelState ev{};
+    ev.toggled_markers = true;
+    ev.save_ui_settings = true;
+    fire(panel, ev);
 }
 
 void draw_options_editor(const MapEditorImGuiArgs& args) {
@@ -202,6 +221,7 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
     }
 
     static int s_page = 0;
+    if (g_settings_page_request >= 0) s_page = (std::min)(g_settings_page_request, 5), g_settings_page_request = -1;
     const char* pages[] = {i18n::tr_lit("Gráficos"), i18n::tr_lit("Distancia y carga"), i18n::tr_lit("Ayudas visuales"),
                            i18n::tr_lit("Interfaz"), i18n::tr_lit("Sonido"), i18n::tr_lit("Tráfico y bus")};
     ImGui::BeginChild("##set_nav", ImVec2(160.f, 0.f), ImGuiChildFlags_None);
@@ -224,10 +244,10 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
         auto& g = st.gfx;
         section(i18n::tr_lit("Calidad general"));
         {
-            const char* names[] = {i18n::tr_lit("Muy baja"), i18n::tr_lit("Baja"), i18n::tr_lit("Media"), i18n::tr_lit("Alta"),
+            const char* names[] = {i18n::tr_lit("Mínima"), i18n::tr_lit("Muy baja"), i18n::tr_lit("Baja"), i18n::tr_lit("Media"), i18n::tr_lit("Alta"),
                                    i18n::tr_lit("Ultra")};
             const int now = current_quality_preset(args);
-            const float w = (ImGui::GetContentRegionAvail().x - 4.f * 4.f) / 5.f;
+            const float w = (ImGui::GetContentRegionAvail().x - 4.f * 5.f) / 6.f;
             for (int q = 0; q < omsi::kQualityPresetCount; ++q) {
                 if (q) ImGui::SameLine(0.f, 4.f);
                 if (q == now) push_on();
@@ -237,16 +257,31 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
                     changed = true;
                 }
                 if (q == now) ImGui::PopStyleColor(3);
+                if (q == 0) guide_mark("quality_lowest");
                 const omsi::QualityPreset p = omsi::quality_preset(q);
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
                     ImGui::SetTooltip(i18n::tr_lit("MSAA x%d, escala %d %%, texturas %s\nSombras %s, radio visual %d m, %d x %d tiles"), p.msaa,
                                       static_cast<int>(p.render_scale * 100.f + 0.5f),
-                                      p.tex_256 ? "256 px" : i18n::tr_lit("completas"),
+                                      p.tex_edge > 0 ? (std::to_string(p.tex_edge) + " px").c_str() : i18n::tr_lit("completas"),
                                       p.shadows ? std::to_string(p.shadow_size).c_str() : i18n::tr_lit("no"),
                                       static_cast<int>(p.visual_radius_m), 2 * p.tile_radius + 1, 2 * p.tile_radius + 1);
                 }
             }
+            const auto& s_card = this_pc_card();
+            const int best = this_pc_quality();
+            if (ImGui::Button(i18n::tr_lit("Elegir según mi PC"))) {
+                apply_quality_preset(args, best);
+                s_scale = g.render_scale;
+                changed = true;
+            }
+            guide_mark("quality_auto");
+            ImGui::SameLine();
+            if (ImGui::Button(i18n::tr_lit("Probar velocidad"))) g_speed_test.request = true;
+            guide_mark("speed_test");
+            help(i18n::tr_lit("Recorre el mapa unos 25 segundos con tráfico, lluvia y noche, mide los FPS y te dice qué calidad anda bien en tu PC.\nNo cambia nada hasta que lo aceptes."));
             ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
+            if (s_card.name.empty()) ImGui::Text(i18n::tr_lit("Recomendada: %s"), names[best]);
+            else ImGui::Text(i18n::tr_lit("%s, %.1f GB. Recomendada: %s"), s_card.name.c_str(), static_cast<double>(s_card.own_mb) / 1024.0, names[best]);
             ImGui::TextUnformatted(now < 0 ? i18n::tr_lit("Personalizado: cambiaste algo respecto de los presets.")
                                            : i18n::tr_lit("Cambia todo lo de abajo, la distancia y la carga de tiles."));
             ImGui::PopStyleColor();
@@ -304,9 +339,12 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
             const char* n[] = {i18n::tr_lit("No"), "x2", "x4", "x8", "x16"};
             changed |= segmented(i18n::tr_lit("Filtro anisotrópico"), &g.aniso, v, n, 5,
                                  i18n::tr_lit("Calles y pisos nítidos vistos de costado."));
-            bool lim = st.tex_max_256;
-            if (check(i18n::tr_lit("Límite texturas 256px"), &lim, i18n::tr_lit("Ahorra memoria de video en placas chicas, se ve más borroso.")))
-                set_texture_limit(args, lim);
+            int edge = st.tex_max_256 ? g.tex_edge : 0;
+            const int ev[] = {128, 256, 512, 0};
+            const char* en[] = {"128 px", "256 px", "512 px", i18n::tr_lit("Completas")};
+            if (segmented(i18n::tr_lit("Tamaño de las texturas"), &edge, ev, en, 4,
+                          i18n::tr_lit("Más chicas ahorran memoria de video y se ven más borrosas.")))
+                set_texture_limit(args, edge);
         }
         section(i18n::tr_lit("Luz y sombras"));
         changed |= check(i18n::tr_lit("Sombras solares"), &st.show_sun_shadows);
@@ -379,7 +417,7 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
             const bool ed = g.edge_fog;
             g = {};
             g.edge_fog = ed;
-            apply_quality_preset(args, 3);
+            apply_quality_preset(args, omsi::kQualityHigh);
             changed = true;
         }
     } else if (s_page == 1) {
@@ -416,7 +454,7 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
                    i18n::tr_lit("SCO/SLI cuyo tamano proyectado sea menor a este % del alto de pantalla no se dibujan. 0 = desactivado.")))
             save_ui_prefs_now(args);
         if (reset_button()) {
-            const omsi::QualityPreset p = omsi::quality_preset(3);
+            const omsi::QualityPreset p = omsi::quality_preset(omsi::kQualityHigh);
             ui.min_screen_size_pct = p.min_screen_pct;
             fire_radii(args, p.tile_radius, p.visual_radius_m);
         }
@@ -480,12 +518,14 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
         {
             label(i18n::tr("menu.language"));
             const int cur = static_cast<int>(i18n::language());
-            if (ImGui::BeginCombo("##lang", i18n::lang_name(cur))) {
-                for (int l = 0; l < i18n::kLangCount; ++l) {
-                    if (ImGui::Selectable(i18n::lang_name(l), l == cur) && l != cur) {
+            if (ImGui::BeginCombo("##lang", ui_lang_name(cur), ImGuiComboFlags_HeightLargest)) {
+                for (int k = 0; k < i18n::kLangCount; ++k) {
+                    const int l = i18n::lang_in_list(k);
+                    if (ImGui::Selectable(ui_lang_name(l), l == cur) && l != cur) {
                         i18n::set_language(i18n::lang_from_int(l));
                         changed = true;
                     }
+                    if (l == cur && ImGui::IsWindowAppearing()) ImGui::SetItemDefaultFocus();
                 }
                 ImGui::EndCombo();
             }
@@ -513,6 +553,17 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
                 s_text_held = std::fabs(s_text - g.text_scale * 100.f) > 0.5f && ImGui::IsMouseDown(ImGuiMouseButton_Left);
             }
         }
+        section(i18n::tr_lit("Rendimiento"));
+        {
+            const int v[] = {0, 2, 1};
+            const char* n[] = {i18n::tr_lit("No"), i18n::tr_lit("Chico"), i18n::tr_lit("Completo")};
+            changed |= segmented(i18n::tr_lit("Panel de rendimiento"), &g.perf_panel, v, n, 3,
+                                 i18n::tr_lit("FPS, tiempos de CPU y GPU y memoria sobre la vista 3D. Atajo: Ctrl+Shift+O."));
+        }
+        changed |= check(i18n::tr_lit("No guardar registro (log)"), &g.no_log,
+                         i18n::tr_lit("No escribe nada en el disco ni en la consola mientras usás el editor.\n"
+                                      "Si vas a reportar un error, volvé a prenderlo antes: el registro ayuda a encontrarlo."));
+        guide_mark("no_log");
         section(i18n::tr_lit("Teclado"));
 
         if (ImGui::Button(i18n::tr_lit("Atajos…"))) {
@@ -561,10 +612,5 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
 
     ImGui::EndChild();
     ImGui::End();
-    if (changed) {
-        EditorSidePanelState ev{};
-        ev.toggled_markers = true;
-        ev.save_ui_settings = true;
-        fire(panel, ev);
-    }
+    if (changed) settings_changed(panel);
 }

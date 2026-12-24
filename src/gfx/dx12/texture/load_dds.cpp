@@ -21,6 +21,37 @@
 
 namespace omsi::gfx::dx12 {
 
+namespace texture_detail {
+bool stage_dds(const std::vector<std::uint8_t>& bytes, RgbaMipChain& out) {
+    DdsInfo info;
+    if (texture_max_edge() != 0 || texture_mip_skip() != 0 || !dds_parse_header(bytes.data(), bytes.size(), info) ||
+        !is_block_compressed(info.format) || info.data_offset >= bytes.size())
+        return false;
+    const auto available = static_cast<std::uint32_t>(bytes.size() - info.data_offset);
+    const std::uint32_t top = dds_top_mip_size(info.width, info.height, info.format, info.pitch);
+    if (top == 0 || top > available) return false;
+    const std::uint32_t levels = dds_usable_mip_count(info.width, info.height, info.format, available, info.mips);
+    // (one without levels gets them made: load_texture_dds)
+    if (levels == 0 || (levels == 1 && (info.format == DXGI_FORMAT_BC1_UNORM || info.format == DXGI_FORMAT_BC2_UNORM || info.format == DXGI_FORMAT_BC3_UNORM)))
+        return false;
+    std::vector<const std::uint8_t*> at;
+    std::size_t off = info.data_offset;
+    std::uint32_t w = info.width, h = info.height;
+    for (std::uint32_t i = 0; i < levels && i < 16u; ++i) {
+        at.push_back(bytes.data() + off);
+        off += dds_bc_mip_bytes(w, h, info.format);
+        w = (std::max)(1u, w / 2u);
+        h = (std::max)(1u, h / 2u);
+    }
+    if (off > bytes.size()) return false;
+    out.width = info.width;
+    out.height = info.height;
+    out.levels = static_cast<std::uint32_t>(at.size());
+    out.staged = stage_levels(info.format, out.width, out.height, out.levels, at);
+    return out.staged != nullptr;
+}
+} // namespace texture_detail
+
 Dx12Texture load_texture_dds(ID3D12Device* device, ID3D12GraphicsCommandList* cmd_list,
                              const D3D12_CPU_DESCRIPTOR_HANDLE srv_cpu,
                              const D3D12_GPU_DESCRIPTOR_HANDLE srv_gpu, const std::filesystem::path& path) {
@@ -32,10 +63,11 @@ Dx12Texture load_texture_dds(ID3D12Device* device, ID3D12GraphicsCommandList* cm
     if (const auto cached = texture_detail::cpu_mip_cache_take(path))
         return texture_detail::upload_rgba_mip_chain(device, cmd_list, srv_cpu, srv_gpu, *cached);
 
-    std::vector<std::uint8_t> bytes;
-    if (const auto raw = texture_detail::raw_file_cache_take(path)) {
-        bytes = *raw;
-    } else if (!texture_detail::path_exists(path) || !texture_detail::read_file_bytes(path, bytes)) {
+    std::vector<std::uint8_t> read;
+    const auto raw = texture_detail::raw_file_cache_take(path); // (used where it is: copying it took as long as the upload)
+    const std::vector<std::uint8_t>& bytes = raw ? *raw : read;
+    if (raw) {
+    } else if (!texture_detail::path_exists(path) || !texture_detail::read_file_bytes(path, read)) {
         return out;
     }
     {

@@ -553,7 +553,7 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     for (const int kind : kinds) {
     spline::SplineDefinition d;
     const float R = static_cast<float>(rh), Sl = static_cast<float>(c.side_l_dm) * 0.1f, Sr = static_cast<float>(c.side_r_dm) * 0.1f;
-    const float zr = 0.10f, zs = 0.25f, zb = -0.60f;
+    const float zr = 0.10f, zs = 0.25f; // (nothing goes down at the sidewalk's outer edge: the ground lies right under it)
     d.textures = {tex + ".bmp", "f4_vereda.bmp", c.bus_lane ? "f4_cordon_bus.bmp" : "f4_cordon.bmp", "f4_hormigon.bmp"};
     d.texture_alpha = {0, 0, 0, 0};
     auto strip = [&](int mat, float x0, float z0, float u0, float x1, float z1, float u1, float til) {
@@ -563,23 +563,20 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     const float vr = 1.f / static_cast<float>(vlen), vs = 1.f / 3.2f, vk = 1.f / 1.f;
     if (Sl > 0) {
         d.height_profiles.push_back({-R - Sl, -R, zs, zs});
-        strip(1, -R - Sl, zb, 0.f, -R - Sl, zs, 0.26f, vs); // (its outer side goes down into the ground)
         strip(1, -R - Sl, zs, 0.f, -R - 0.15f, zs, (Sl - 0.15f) * vs, vs);
         strip(2, -R - 0.15f, zs, 0.f, -R, zs, 0.45f, vk);
         strip(2, -R, zs, 0.45f, -R, zr, 0.9f, vk);
-    } else {
+    } else if (kind != 0) { // (up to the parapet or the wall)
         strip(0, -R - 0.6f, -0.35f, 0.02f, -R, zr, 0.03f, vr);
     }
     d.height_profiles.push_back({-R, R, zr, zr});
-    strip(0, -R, zr, 0.f, 0.f, zr, 0.5f, vr);
-    strip(0, 0.f, zr, 0.5f, R, zr, 1.f, vr);
+    strip(0, -R, zr, 0.f, R, zr, 1.f, vr);
     if (Sr > 0) {
         d.height_profiles.push_back({R, R + Sr, zs, zs});
         strip(2, R, zr, 0.9f, R, zs, 0.45f, vk);
         strip(2, R, zs, 0.45f, R + 0.15f, zs, 0.f, vk);
         strip(1, R + 0.15f, zs, 0.f, R + Sr, zs, (Sr - 0.15f) * vs, vs);
-        strip(1, R + Sr, zs, 0.f, R + Sr, zb, 0.26f, vs);
-    } else {
+    } else if (kind != 0) {
         strip(0, R, zr, 0.97f, R + 0.6f, -0.35f, 0.98f, vr);
     }
     // concrete: parapets, decks, the walls of ramps and cuttings
@@ -943,6 +940,8 @@ void add_house(o3d::WritableMesh& m, const House& h) {
     int mask = h.plain_mask;
     if (area < 0) std::reverse(p.begin(), p.end()), mask = 0; // counter-clockwise
     if (std::fabs(area) < 8) return;
+    const bool sorted_out = area > 0 && h.hidden.size() == p.size() && p.size() == h.poly.size(); // (wall for wall the same)
+    const auto hidden = [&](std::size_t i) { return sorted_out ? h.hidden[i] : 0.f; };
     auto vert = [&](V2d q, double z, V2d n, double nz, double u, double v) {
         o3d::Vertex x{};
         x.position[0] = static_cast<float>(q.x);
@@ -972,13 +971,14 @@ void add_house(o3d::WritableMesh& m, const House& h) {
         const double ua = plain ? u0 + 0.01 : u0, ub = plain ? u0 + 0.045 : u0 + bays * 0.25;
         for (int f = 0; f < floors; ++f) {
             const double lo = z0 + fh * f, hi = z0 + fh * (f + 1);
+            if (hi - z0 <= hidden(i) + 0.02) continue;
             const double vt = f == 0 ? 0.5 : 0.0, vb = f == 0 ? 0.999 : 0.5;
             const auto v0 = vert(a, lo, n, 0, ua, vb), v1 = vert(b, lo, n, 0, ub, vb);
             const auto v2 = vert(b, hi, n, 0, ub, vt + 0.002), v3 = vert(a, hi, n, 0, ua, vt + 0.002);
             tri(v0, v1, v2, h.facade);
             tri(v0, v2, v3, h.facade);
         }
-        if (h.deep <= 0) continue;
+        if (h.deep <= 0 || hidden(i) > 0) continue;
         // its plinth down into the ground, a wall of its own in the facade's dark foot: stretched down there, the
         // ground floor had its doors half buried
         const auto w0 = vert(a, z0 - h.deep, n, 0, ua, 0.998), w1 = vert(b, z0 - h.deep, n, 0, ub, 0.998);
@@ -986,6 +986,7 @@ void add_house(o3d::WritableMesh& m, const House& h) {
         tri(w0, w1, w2, h.facade);
         tri(w0, w2, w3, h.facade);
     }
+    if (!h.roofed) return;
     const double ru = (h.roof % 4) * 0.25, rv = (h.roof / 4) * 0.25;
     V2d lo = p[0];
     for (const auto& q : p) lo.x = (std::min)(lo.x, q.x), lo.y = (std::min)(lo.y, q.y);
@@ -1010,8 +1011,10 @@ void add_house(o3d::WritableMesh& m, const House& h) {
         tri(b0, b1, b2, kFacades);
         tri(b0, b2, b3, kFacades);
         const V2d e1 = right_of(norm(q[2] - q[1])), e0 = right_of(norm(q[0] - q[3]));
-        tri(vert(q[1], z1, e1, 0, 0.01, 0.4), vert(q[2], z1, e1, 0, 0.03, 0.4), vert(r1, z1 + rise, e1, 0, 0.02, 0.1), h.facade);
-        tri(vert(q[3], z1, e0, 0, 0.01, 0.4), vert(q[0], z1, e0, 0, 0.03, 0.4), vert(r0, z1 + rise, e0, 0, 0.02, 0.1), h.facade);
+        if (hidden(along ? 1 : 2) < 1e8f) // (the wall under it)
+            tri(vert(q[1], z1, e1, 0, 0.01, 0.4), vert(q[2], z1, e1, 0, 0.03, 0.4), vert(r1, z1 + rise, e1, 0, 0.02, 0.1), h.facade);
+        if (hidden(along ? 3 : 0) < 1e8f)
+            tri(vert(q[3], z1, e0, 0, 0.01, 0.4), vert(q[0], z1, e0, 0, 0.03, 0.4), vert(r0, z1 + rise, e0, 0, 0.02, 0.1), h.facade);
         return;
     }
     // a flat roof (ear clipping) a little under a parapet's top

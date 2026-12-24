@@ -40,8 +40,10 @@
 #include <set>
 #include "omsi/map_packager.hpp"
 #include "omsi/updater.hpp"
+#include "ui/news_window.hpp"
 #include "app/streetview.hpp"
 #include "app/earth3d.hpp"
+#include "app/earth3d_export.hpp"
 #include "omsi/editor_version.hpp"
 #include <thread>
 #include "omsi/fps_detector.hpp"
@@ -68,6 +70,10 @@
 #include "omsi/map_geo_tools.hpp"
 #include "omsi/map_restore_points.hpp"
 #include "ui/map_hub.hpp"
+#include "ui/perf_panel.hpp"
+#include "ui/ask_dialogs.hpp"
+#include "ui/speed_test.hpp"
+#include "omsi/prefs_freeze.hpp"
 #include "omsi/map_attachment.hpp"
 #include "omsi/o3d_format.hpp"
 #include "o3d/o3d_loader.hpp"
@@ -97,6 +103,11 @@
 #include "app/big_blocks.hpp"
 #include "omsi/map_scenery_script.hpp"
 #include "omsi/model/mesh_animator.hpp"
+#include "omsi/quiet_parallel.hpp"
+#include "ui/test_keys.hpp"
+// (while the speed test flies the camera no key is the editor's)
+static int editor_glfw_key(GLFWwindow* w, int k) { return omsi::ui::g_speed_test.block_keys ? GLFW_RELEASE : glfwGetKey(w, k); }
+#define glfwGetKey(w, k) editor_glfw_key(w, k)
 #include "omsi/editor_omsi_tools.hpp"
 #include "omsi/tt_loader.hpp"
 #include "omsi/tt_man.hpp"
@@ -309,6 +320,18 @@ struct MapEditorFrameProfiler {
             file.flush();
         }
         active = file.is_open();
+    }
+
+    // (without its file it still measures: the title bar and the performance panel read it)
+    void write_file(const bool on) {
+        if (on == file.is_open()) return;
+        if (on) {
+            file.clear();
+            open();
+        } else {
+            file.close();
+        }
+        active = true;
     }
 
     Scope scope(Section s) { return Scope{this, s, Clock::now()}; }

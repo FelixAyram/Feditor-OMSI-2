@@ -5,6 +5,7 @@ struct Google3dState {
     app::earth3d::Loader loader;
     std::vector<app::earth3d::NodeMesh> pending; // decoded, waiting for the GPU (a few per frame)
     std::vector<std::size_t> chunks;
+    std::vector<std::shared_ptr<const app::earth3d::ExportPart>> kept; // the same parts, small, to export them
     int level = 19;
     float radius = 0.f; // 0 = the tile
     bool visible = true;
@@ -42,6 +43,7 @@ auto g3_clear = [&]() {
     s_g3.loader.cancel();
     for (const auto ch : s_g3.chunks) renderer.release_chunk_gpu(ch);
     s_g3.chunks.clear();
+    s_g3.kept.clear();
     s_g3.pending.clear();
     s_g3.has_anchor = false;
     s_g3.has_offset = false;
@@ -70,6 +72,8 @@ auto g3_request = [&](float wx, float wy, float radius_m) {
     s_g3.loader.request(r);
     return true;
 };
+
+#include "detail/modules/mod_google3d_export.inc.cpp"
 
 auto draw_google3d = [&]() {
     auto& st = panel.imgui_state();
@@ -185,6 +189,15 @@ auto draw_google3d = [&]() {
             renderer.set_chunk_no_size_cull(ch, true);
             s_g3.chunks.push_back(ch);
             ++s_g3.parts;
+            {
+                auto e = std::make_shared<app::earth3d::ExportPart>();
+                e->xyz.reserve(n * 3);
+                for (const auto& q : v) e->xyz.insert(e->xyz.end(), {q.position[0], q.position[1], q.position[2]});
+                e->uv = std::move(p.uv);
+                e->tris = std::move(p.tris);
+                e->texture = p.texture;
+                s_g3.kept.push_back(std::move(e));
+            }
             const auto wt = g3_world();
             renderer.set_chunk_world_matrix(ch, wt.data());
             renderer.set_chunk_visible(ch, s_g3.visible);
@@ -214,12 +227,14 @@ auto draw_google3d = [&]() {
         camera.phi = 0.85f;
     }
 
+    draw_g3_export_dialogs();
     if (!st.google3d_open) return;
-    ImGui::SetNextWindowSize(ImVec2(340.f, 0.f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(340.f, 640.f), ImGuiCond_FirstUseEver);
     {
         // on the left, next to the side panel: the Inspector lives on the right
         const ImGuiViewport* vp = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 390.f, vp->WorkPos.y + 56.f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(340.f, (std::min)(640.f, vp->WorkSize.y * 0.8f)), ImVec2(FLT_MAX, FLT_MAX)); // (the export at the end in sight)
     }
     // (###: the window keeps its place across languages and the old position saved over the Inspector is dropped)
     if (ImGui::Begin((std::string(omsi::ui::i18n::tr_lit("Google 3D (como Google Earth)")) + "###feditor_g3d").c_str(),
@@ -231,6 +246,7 @@ auto draw_google3d = [&]() {
         if (ImGui::Combo(omsi::ui::i18n::tr_lit("Detalle"), &li, kLv, 4)) s_g3.level = 17 + li;
         if (ImGui::Button(omsi::ui::i18n::tr_lit("Bajar 3D del tile actual"), ImVec2(-1.f, 0.f)))
             g3_request(tcx, tcy, tsize * 0.75f);
+        omsi::ui::guide_mark("g3_get");
         float ex = 0.f, ey = 0.f, ez = 0.f;
         camera.eye_position(ex, ey, ez);
         static float s_rad = 150.f;
@@ -281,6 +297,9 @@ auto draw_google3d = [&]() {
         ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("(se guarda en el mapa)"));
         if (done) geo_offsets_save();
         if (ImGui::Button(omsi::ui::i18n::tr_lit("Borrar el 3D de Google"))) g3_clear();
+        ImGui::Separator();
+        draw_g3_export_section();
+        ImGui::Separator();
         const std::string s = s_g3.loader.status();
         if (!s.empty()) ImGui::TextDisabled("%s", s.c_str());
         if (!s_g3.chunks.empty() || !s_g3.pending.empty())

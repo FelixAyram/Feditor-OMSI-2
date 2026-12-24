@@ -4,6 +4,7 @@
 #include "gfx/dx12/common/dx12_common.hpp"
 #include "gfx/dx12/o3d/internal.hpp"
 #include "gfx/dx12/dx12_helpers.hpp"
+#include "gfx/dx12/fast_adapter.hpp"
 #include "gfx/dx12/dx12_texture.hpp"
 #include "gfx/gfx_backend.hpp"
 #include "omsi/logger.hpp"
@@ -61,8 +62,7 @@ bool HelloO3dRenderer::create_device_and_swapchain(HWND__* hwnd) {
             if (GetEnvironmentVariableW(L"FEDITOR_ADAPTER", env, 128) > 0) want = env;
             for (auto& c : want) c = static_cast<wchar_t>(towlower(c));
         }
-        for (UINT i = 0; d.factory->EnumAdapters1(i, d.adapter.ReleaseAndGetAddressOf()) != DXGI_ERROR_NOT_FOUND;
-             ++i) {
+        for (UINT i = 0; fast_adapter(d.factory.Get(), i, d.adapter); ++i) {
             DXGI_ADAPTER_DESC1 desc{};
             d.adapter->GetDesc1(&desc);
             if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) continue;
@@ -179,6 +179,7 @@ bool HelloO3dRenderer::create_device_and_swapchain(HWND__* hwnd) {
     d.cbv_heap = d.srv_heap;
     d.srv_stride = d.device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     d.srv_heap_gpu = offset_gpu_handle(d.srv_heap->GetGPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount);
+    if (!gl_) views::set_heap(d.srv_heap->GetCPUDescriptorHandleForHeapStart().ptr, kHeapDescriptorCount, d.srv_stride);
     // OpenGL backend: materials keep GPU handles into this heap; the mirror maps them back to their GL textures
     omsi::gfx::gl::mirror::add_heap(d.srv_heap->GetCPUDescriptorHandleForHeapStart().ptr,
                                     d.srv_heap->GetGPUDescriptorHandleForHeapStart().ptr, kHeapDescriptorCount,

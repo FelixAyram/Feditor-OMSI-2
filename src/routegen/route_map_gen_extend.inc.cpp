@@ -73,6 +73,8 @@ bool read_recipe(const fs::path& f, Recipe& r) {
             if (int v = 0; s >> v) o.only_route = v != 0;
             o.satellite = static_cast<map::SatelliteProvider>(sat);
             o.elevation = static_cast<map::ElevationProvider>(ele);
+        } else if (k == "casas") { // (not in older maps)
+            s >> r.opt.slim_houses >> r.opt.keep_roofs;
         } else if (k == "calles") {
             s >> r.lib;
         } else if (k == "recorrido") {
@@ -249,6 +251,7 @@ bool Gen::write_recipe() const {
     o << "paleta " << pal.asphalt.r << ' ' << pal.asphalt.g << ' ' << pal.asphalt.b << ' ' << pal.sidewalk.r << ' ' << pal.sidewalk.g << ' ' << pal.sidewalk.b << ' ' << pal.yellow_centre << '\n';
     o << "opciones " << opt.corridor_m << ' ' << opt.buildings << ' ' << opt.fill_houses << ' ' << opt.trees << ' ' << opt.lamps << ' ' << opt.signals << ' ' << opt.aerials << ' ' << opt.aerial_px << ' '
       << static_cast<int>(opt.satellite) << ' ' << opt.aerial_crossings << ' ' << static_cast<int>(opt.elevation) << ' ' << opt.parked << ' ' << opt.only_route << '\n';
+    o << "casas " << opt.slim_houses << ' ' << opt.keep_roofs << "\n";
     o << "calles " << path_utf8(lib_dir.filename()) << '\n';
     for (const auto& r : routes) {
         if (r.nearby) continue;

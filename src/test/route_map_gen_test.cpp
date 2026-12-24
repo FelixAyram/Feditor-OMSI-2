@@ -5,6 +5,8 @@
 //     (GEN_EDITS=<file>: the changes of a preview, "ed ..." lines)
 //   route_map_gen_test preview <radius> <only route 0/1> <relation id>...   (what the preview window shows; generates nothing)
 //     (GEN_GTFS=<zip>: "<line>#<n>" instead of ids, as in "gen"; PREVIEW_CACHE=<folder>)
+//   route_map_gen_test world <line> [<country code>]   (every line of the world with that number)
+//     (SEARCH_ALL=<folder>: answers kept there; WORLD_PICK=<n>: and looks for the n-th in its city's files)
 //   route_map_gen_test extend <omsi root> <map folder> <gx> <gy> [<gx> <gy>...]   (add tiles to a map made by "gen")
 #include "omsi/route_map_gen.hpp"
 
@@ -72,6 +74,41 @@ static std::vector<LineVariant> everywhere(const char* city, const char* line, s
     std::printf("%s: %d of %d sources\n", c[0].name.c_str(), s->done, s->total);
     err = s->error;
     return s->lines;
+}
+
+static int world_test(const std::string& line, const std::string& cc) {
+    using clk = std::chrono::steady_clock;
+    const auto t0 = clk::now();
+    const auto secs = [&] { return std::chrono::duration<double>(clk::now() - t0).count(); };
+    const char* dir = std::getenv("SEARCH_ALL");
+    if (dir) keep_answers_in(std::filesystem::path(dir) / "busquedas");
+    const auto s = std::make_shared<Sweep>();
+    std::atomic<bool> over{false};
+    std::thread t([&] {
+        search_world(line, cc, s);
+        over = true;
+    });
+    for (int seen = 0; !over;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::lock_guard<std::mutex> lk(s->mu);
+        if (s->version != seen) seen = s->version, std::printf("%6.1f s  %zu lines, %d of %d requests\n", secs(), s->lines.size(), s->done, s->total);
+    }
+    t.join();
+    std::map<std::string, int> per;
+    int k = 0;
+    for (const auto& l : s->lines) {
+        ++per[l.cc];
+        std::printf("#%d %lld | %s | %s | %s | %s -> %s | %s | %s\n", k++, static_cast<long long>(l.osm_id), l.cc.c_str(), l.place.c_str(), l.ref.c_str(), l.from.c_str(), l.to.c_str(), l.name.c_str(), l.op.c_str());
+    }
+    for (const auto& [c, n] : per) std::printf("%s %s: %d\n", c.c_str(), country_name(c).c_str(), n);
+    std::printf("%zu lines in %.1f s %s\n", s->lines.size(), secs(), s->error.c_str());
+    const char* pick = std::getenv("WORLD_PICK");
+    if (!pick || !dir || static_cast<std::size_t>(std::atoi(pick)) >= s->lines.size()) return s->lines.empty();
+    const auto w = std::make_shared<Sweep>();
+    const auto v = find_official({s->lines[static_cast<std::size_t>(std::atoi(pick))]}, dir, w);
+    std::printf("official (%d of %d files, %.1f s):\n", w->done, w->total, secs());
+    for (const auto& l : v) std::printf("  %s | %s | %s -> %s | %s | %s\n", l.ref.c_str(), l.name.c_str(), l.from.c_str(), l.to.c_str(), l.op.c_str(), l.gtfs_zip.filename().string().c_str());
+    return 0;
 }
 
 static int preview_test(int argc, char** argv) {
@@ -212,6 +249,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc >= 5 && !std::strcmp(argv[1], "preview")) return preview_test(argc, argv);
+    if (argc >= 3 && !std::strcmp(argv[1], "world")) return world_test(argv[2], argc > 3 ? argv[3] : "");
     if (argc >= 4 && (!std::strcmp(argv[1], "search") || !std::strcmp(argv[1], "gtfs"))) {
         std::string err;
         const auto v = !std::strcmp(argv[1], "gtfs") ? search_gtfs(argv[2], argv[3], err) : std::getenv("SEARCH_ALL") ? everywhere(argv[2], argv[3], err) : search_lines(argv[2], argv[3], err);

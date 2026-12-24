@@ -130,7 +130,7 @@ struct EditorUiSettings {
     bool sim_hour_from_file = false; // [vista] sim_hour present: the user's hour wins over a BeamNG level's TimeOfDay
     int path_style = 0;               // 0 = classic, 1 = modern path rails
     bool hide_onlyeditor_splines = false;
-    int language = 0;                 // ui::i18n::Lang: 0 es, 1 en, 2 de, 3 fr, 4 pt, 5 ru, 6 zh
+    int language = 0;                 // ui::i18n::Lang
     bool show_sco_origin = false;     // Vista: 2D marker at the selected .sco origin
     bool arrows_3d = false;           // Vista: path + spline arrows as one translucent 3D arrow
     bool hide_nodes = false;          // Vista: no spline/path nodes (not drawn, not pickable)

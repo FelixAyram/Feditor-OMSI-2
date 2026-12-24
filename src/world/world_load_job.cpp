@@ -23,7 +23,7 @@
 #include <unordered_map>
 #include <cmath>
 #include <cstdlib>
-#include <execution>
+#include "omsi/quiet_parallel.hpp"
 #include <limits>
 #include <optional>
 #include <thread>
@@ -424,7 +424,7 @@ void AsyncWorldLoader::worker() {
         if (hdd_parse) {
             for (const std::size_t i : parse_idx) parse_one(i);
         } else {
-            std::for_each(std::execution::par, parse_idx.begin(), parse_idx.end(), parse_one);
+            omsi::for_each_quiet(parse_idx.begin(), parse_idx.end(), parse_one);
         }
 
         if (!cancel_.load(std::memory_order_acquire)) {
@@ -465,7 +465,7 @@ void AsyncWorldLoader::worker() {
                 if (hdd_mode || slis.size() == 1) {
                     for (const auto& p : slis) (void)spline::load_sli_shared(p);
                 } else {
-                    std::for_each(std::execution::par, slis.begin(), slis.end(), [](const std::filesystem::path& p) {
+                    omsi::for_each_quiet(slis.begin(), slis.end(), [](const std::filesystem::path& p) {
                         try {
                             (void)spline::load_sli_shared(p);
                         } catch (...) {
@@ -491,7 +491,7 @@ void AsyncWorldLoader::worker() {
                 if (hdd_mode || o3ds.size() == 1) {
                     for (const auto& p : o3ds) (void)o3d::load_mapped_shared(p);
                 } else {
-                    std::for_each(std::execution::par, o3ds.begin(), o3ds.end(), [](const std::filesystem::path& p) {
+                    omsi::for_each_quiet(o3ds.begin(), o3ds.end(), [](const std::filesystem::path& p) {
                         try {
                             (void)o3d::load_mapped_shared(p);
                         } catch (...) {

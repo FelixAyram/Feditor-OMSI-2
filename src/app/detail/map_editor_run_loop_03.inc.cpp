@@ -1521,7 +1521,7 @@
         if (!bus_drive_active) {
             const bool cam_orbit = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS ||
                                    glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS;
-            if (!cam_orbit)
+            if (!cam_orbit && !ui::g_speed_test.running)
                 (void)maybe_stream_follow(camera.target_x, camera.target_y, camera.target_z);
         } else if (omsi_bus) {
             // driving: the map streams around the bus (the session origin never moves, so the bus
@@ -1533,7 +1533,7 @@
                 map::get_kachel_index_with_coord(cfg.global, centerkachel.gx, centerkachel.gy) < 0)
                 sync_centerkachel_from_camera();
         }
-        if (!bus_drive_active && !camera.fly_mode) track_camera_after_update();
+        if (!bus_drive_active && !camera.fly_mode && !ui::g_speed_test.running) track_camera_after_update();
         ++editor_frame_serial;
         if (stream_cooldown_frames > 0) --stream_cooldown_frames;
         const bool rmb_cam = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
@@ -1672,6 +1672,12 @@
                 s_gov_log = now_gov;
                 log::info("LOAD_GOV " + load_gov.summary());
             }
+        }
+        try {
+            speed_test_frame();
+        } catch (const std::exception& e) {
+            log::warn(std::string("speed test: ") + e.what());
+            speed_test_end("error");
         }
         // OMSI_BENCH_FLY: the camera flies a circle of 450 m round where it started (across tiles, ~30 m/s) once
         // the first load is done; FPS per 5 s window and for the whole flight to the log ("BENCHFLY ...")

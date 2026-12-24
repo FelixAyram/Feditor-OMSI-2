@@ -10,14 +10,32 @@
 namespace omsi::ui::i18n {
 
 // (saved by number: add at the end)
-enum class Lang { Es = 0, En = 1, De = 2, Fr = 3, Pt = 4, Ru = 5, Zh = 6 };
-inline constexpr int kLangCount = 7;
+enum class Lang { Es = 0, En = 1, De = 2, Fr = 3, Pt = 4, Ru = 5, Zh = 6, It = 7, Pl = 8, Uk = 9, Cs = 10, Tr = 11, Hu = 12, Ko = 13, Ja = 14, Nl = 15, Ro = 16, Lb = 17 };
+inline constexpr int kLangCount = 18;
 inline Lang lang_from_int(int i) { return i >= 0 && i < kLangCount ? static_cast<Lang>(i) : Lang::En; }
 // each language by its own name
 inline const char* lang_name(int i) {
-    static const char* const n[kLangCount] = {"Español", "English", "Deutsch", "Français", "Português", "Русский", "中文"};
+    static const char* const n[kLangCount] = {"Español", "English", "Deutsch", "Français", "Português", "Русский", "中文",
+                                                "Italiano", "Polski", "Українська", "Čeština", "Türkçe",
+                                                "Magyar", "한국어", "日本語", "Nederlands", "Română", "Lëtzebuergesch"};
     return i >= 0 && i < kLangCount ? n[i] : n[1];
 }
+// ... and by its English one, where the letters are missing on this PC (ui_lang_name() in imgui_overlay.hpp chooses)
+inline const char* lang_name_en(int i) {
+    static const char* const n[kLangCount] = {"Spanish", "English", "German", "French", "Portuguese", "Russian", "Chinese",
+                                                "Italian", "Polish", "Ukrainian", "Czech", "Turkish",
+                                                "Hungarian", "Korean", "Japanese", "Dutch", "Romanian", "Luxembourgish"};
+    return i >= 0 && i < kLangCount ? n[i] : n[1];
+}
+// The k-th language of a list to choose from: Latin letters from A to Z, then Cyrillic, then the Asian ones.
+inline int lang_in_list(int k) {
+    static const Lang o[] = {Lang::Cs, Lang::De, Lang::En, Lang::Es, Lang::Fr, Lang::It, Lang::Lb, Lang::Hu, Lang::Nl,
+                             Lang::Pl, Lang::Pt, Lang::Ro, Lang::Tr, Lang::Ru, Lang::Uk, Lang::Ja, Lang::Ko, Lang::Zh};
+    static_assert(sizeof(o) / sizeof(o[0]) == kLangCount);
+    return k >= 0 && k < kLangCount ? static_cast<int>(o[k]) : 1;
+}
+// The language of Windows, -1 when the editor does not have it (i18n_more.cpp).
+int lang_from_windows();
 // The languages after English go through the English text (i18n_more.cpp); a text without a translation stays in
 // English.
 const char* from_english(Lang l, const char* en);
@@ -29,7 +47,7 @@ inline Lang& state() {
 inline void set_language(Lang l) { state() = l; }
 inline Lang language() { return state(); }
 inline const char* language_code() {
-    static const char* const c[kLangCount] = {"es", "en", "de", "fr", "pt", "ru", "zh"};
+    static const char* const c[kLangCount] = {"es", "en", "de", "fr", "pt", "ru", "zh", "it", "pl", "uk", "cs", "tr", "hu", "ko", "ja", "nl", "ro", "lb"};
     return c[static_cast<int>(state())];
 }
 inline const char* pick(const char* es, const char* en) {

@@ -68,7 +68,8 @@ struct CityHit {
     std::string country;
     double lat = 0, lon = 0; // its middle
 };
-[[nodiscard]] std::vector<CityHit> find_cities(const std::string& city, std::string& err);
+// cc: only in that country ("" any)
+[[nodiscard]] std::vector<CityHit> find_cities(const std::string& city, std::string& err, const std::string& cc = {});
 [[nodiscard]] std::vector<LineVariant> search_lines(const CityHit& city, const std::string& line, std::string& err);
 [[nodiscard]] std::vector<Feed> find_feeds(const CityHit& city, const std::filesystem::path& cache, std::string& err);
 // near: only that city's, where the file covers more (null: all of them)
@@ -84,7 +85,19 @@ struct Sweep {
     std::atomic<std::uint64_t> bytes{0};
     std::atomic<bool> stop{false};
 };
-void search_everywhere(const CityHit& city, const std::string& line, const std::filesystem::path& gtfs_cache, const std::shared_ptr<Sweep>& s);
+// want: not OpenStreetMap's, and no further than where these ones are found (see official_of).
+void search_everywhere(const CityHit& city, const std::string& line, const std::filesystem::path& gtfs_cache, const std::shared_ptr<Sweep>& s,
+                       const std::vector<LineVariant>* want = nullptr);
+// Every line of the world with that number (OpenStreetMap), of one country with cc: into `s`, first the lines and then,
+// bit by bit, the town and country of each (LineVariant::place, cc). One request at a time, the answers kept on disk.
+void search_world(const std::string& line, const std::string& cc, const std::shared_ptr<Sweep>& s);
+// The same ways in the files of their city's agencies, which have their timetable too. None: not found there. Blocking.
+[[nodiscard]] std::vector<LineVariant> find_official(std::vector<LineVariant> osm, const std::filesystem::path& gtfs_cache, const std::shared_ptr<Sweep>& s);
+// Which of the lines found are those ways of OpenStreetMap.
+[[nodiscard]] std::vector<LineVariant> official_of(const std::vector<LineVariant>& found, const std::vector<LineVariant>& osm);
+// "AR" -> "Argentina", in the editor's language.
+[[nodiscard]] std::string country_name(const std::string& cc);
+[[nodiscard]] const std::vector<std::string>& country_codes(); // every one there is
 // How well a line fits what was typed ("8a", "505 r4"): 0 the very one, 1 a branch of it, 2 its name says that branch,
 // 3 only its number is the same, 9 not at all.
 [[nodiscard]] int line_rank(const LineVariant& v, const std::string& line);

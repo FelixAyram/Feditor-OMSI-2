@@ -1,4 +1,10 @@
 #include "ui/win32_dark.hpp"
+#include "omsi/perf_profile.hpp"
+#include "ui/perf_panel.hpp"
+#include "ui/ask_dialogs.hpp"
+#include "ui/news_window.hpp"
+#include "omsi/updater.hpp"
+#include "ui/speed_test.hpp"
 #include "omsi/logger.hpp"
 #include <chrono>
 #include <condition_variable>
@@ -5213,6 +5219,8 @@ void save_ui_prefs_now(const MapEditorImGuiArgs& args) {
 }
 
 #include "detail/editor_settings_window.inc.cpp"
+#include "detail/ask_dialogs.inc.cpp"
+#include "detail/news_window.inc.cpp"
 
 void draw_shortcuts_editor(const MapEditorImGuiArgs& args) {
     if (!args.panel || !args.shortcuts) return;
@@ -7333,6 +7341,10 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 vista_changed |= ImGui::MenuItem(i18n::tr_lit("Ocultar nodos"), nullptr, &st.hide_nodes);
                 vista_changed |= ImGui::MenuItem(i18n::tr_lit("Sombras solares"), nullptr, &st.show_sun_shadows);
                 ImGui::MenuItem(i18n::tr_lit("Trafico IA"), nullptr, &st.ai_traffic_on);
+                if (ImGui::MenuItem(i18n::tr_lit("Panel de rendimiento"), "Ctrl+Shift+O", st.gfx.perf_panel != 0)) {
+                    st.gfx.perf_panel = st.gfx.perf_panel ? 0 : 1;
+                    vista_changed = true;
+                }
                 if (vista_changed) {
                     EditorSidePanelState ev{};
                     ev.toggled_markers = true;
@@ -7345,10 +7357,13 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
             // Help: suggestions and contact (the author's email and socials), official site, bug reports
             static bool s_contact_open = false;
             if (ImGui::BeginMenu(i18n::tr_lit("Ayuda"))) {
+                if (ImGui::MenuItem(i18n::tr_lit("Novedades"))) news::open_by_hand();
                 if (ImGui::MenuItem(i18n::tr_lit("Sugerencias y contacto..."))) s_contact_open = true;
                 ImGui::Separator();
                 if (ImGui::MenuItem(i18n::tr_lit("Página oficial")))
                     ShellExecuteW(nullptr, L"open", L"https://felixayram.github.io/Feditor-OMSI-2/", nullptr, nullptr, SW_SHOWNORMAL);
+                if (ImGui::MenuItem(i18n::tr_lit("Feditor en OMSI WebDisk")))
+                    ShellExecuteW(nullptr, L"open", L"https://reboot.omsi-webdisk.de/file/15875-feditor-omsi-2-free-open-source-map-editor/", nullptr, nullptr, SW_SHOWNORMAL);
                 if (ImGui::MenuItem(i18n::tr_lit("Reportar un error (GitHub)")))
                     ShellExecuteW(nullptr, L"open", L"https://github.com/FelixAyram/Feditor-OMSI-2/issues", nullptr, nullptr, SW_SHOWNORMAL);
                 ImGui::EndMenu();
@@ -7372,6 +7387,8 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     const ContactRow rows[] = {
                         {i18n::tr_lit("Correo"), "felixayram33@gmail.com", L"mailto:felixayram33@gmail.com?subject=Feditor"},
                         {"Discord", "discord.gg/9TWQfXzUXG", L"https://discord.gg/9TWQfXzUXG"},
+                        {"GitHub", "FelixAyram/Feditor-OMSI-2", L"https://github.com/FelixAyram/Feditor-OMSI-2"},
+                        {"WebDisk", "reboot.omsi-webdisk.de", L"https://reboot.omsi-webdisk.de/file/15875-feditor-omsi-2-free-open-source-map-editor/"},
                         {"Instagram", "@feeliix.exe", L"https://www.instagram.com/feeliix.exe/"},
                         {"LinkedIn", "Felix Ayram", L"https://www.linkedin.com/in/felix-ayram-597a9642b/"},
                     };
@@ -7410,6 +7427,29 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", hid ? omsi::ui::i18n::tr_lit("Vuelve a mostrar los paneles del editor")
                                                 : omsi::ui::i18n::tr_lit("Oculta los paneles del editor (queda solo la vista 3D y esta barra)"));
+            }
+            {
+                // the performance panel: off, small, whole
+                auto& pp = panel.imgui_state().gfx.perf_panel;
+                char fps[24];
+                std::snprintf(fps, sizeof fps, "%.0f FPS###fps_btn", static_cast<double>(ImGui::GetIO().Framerate));
+                const bool on = pp != 0;
+                if (on) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, theme::rgb(theme::accent));
+                    ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::crust));
+                }
+                const bool fps_click = ImGui::SmallButton(fps);
+                guide_mark("perf_button");
+                if (fps_click) {
+                    pp = pp == 0 ? 1 : pp == 1 ? 2 : 0;
+                    EditorSidePanelState ev{};
+                    ev.toggled_markers = true;
+                    ev.save_ui_settings = true;
+                    fire(panel, ev);
+                }
+                if (on) ImGui::PopStyleColor(2);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", i18n::tr_lit("Panel de rendimiento: completo, chico o apagado (Ctrl+Shift+O)"));
             }
             {
                 // map name, right aligned and muted
@@ -7741,6 +7781,8 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
     draw_shortcuts_editor(args);
     hud_mark("draw_options_editor");
     draw_options_editor(args);
+    news::draw(args); // (first: the questions wait for it)
+    asks::draw(args);
     {
         // Tracks & Trips sub-windows (Edit Profiles / Edit Timetable / Add from List / ...)
         const auto tt_host = make_tt_host(panel);
@@ -7921,5 +7963,23 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
     catalog_browser_draw(args);
     hud_mark("catalog_browser_draw (itself)");
 }
+
+void apply_quality(EditorSidePanel& panel, map::EditorUiSettings& settings, const int q) {
+    MapEditorImGuiArgs a{};
+    a.panel = &panel;
+    a.editor_ui_settings = &settings;
+    apply_quality_preset(a, q);
+}
+void reapply_graphics(EditorSidePanel& panel, map::EditorUiSettings& settings, const bool textures) {
+    MapEditorImGuiArgs a{};
+    a.panel = &panel;
+    a.editor_ui_settings = &settings;
+    fire_radii(a, settings.editor_tile_radius, settings.editor_visual_radius_m);
+    if (!textures) return;
+    EditorSidePanelState ev{};
+    ev.reload_file_textures = true;
+    fire(panel, ev);
+}
+int recommended_for_this_pc() { return this_pc_quality(); }
 
 } // namespace omsi::ui

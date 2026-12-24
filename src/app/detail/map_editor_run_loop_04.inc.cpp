@@ -3022,8 +3022,10 @@
                         s_sco_vis_t = glfwGetTime();
                     }
                     try {
-                        if (g_editor_frame_id > 3 && sco_vis_tick)
+                        if (g_editor_frame_id > 3 && sco_vis_tick) {
+                            sco_vis_driving = omsi_bus != nullptr;
                             apply_sco_script_visibility();
+                        }
                     } catch (const std::exception& ex) {
                         log::error(std::string("apply_sco_script_visibility: ") + ex.what());
                     } catch (...) {
@@ -4911,6 +4913,34 @@
                     editor_sfx.set_volume(panel.imgui_state().place_feedback_volume / 100.f);
                 }
                 {
+                    auto& pg = panel.imgui_state().gfx;
+                    const ImGuiIO& pio = ImGui::GetIO();
+                    bool pchg = false;
+                    if (pio.KeyCtrl && pio.KeyShift && !pio.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_O, false)) {
+                        pg.perf_panel = pg.perf_panel ? 0 : 1;
+                        pchg = true;
+                    }
+                    const auto pt = renderer.last_gpu_timing();
+                    ui::PerfFrame pf;
+                    pf.gpu_ms = pt.gpu_total_ms;
+                    pf.cpu_ms = (std::max)(0.0, frame_profiler.fps.last_frame_ms() - pt.cpu_wait_fence_ms - pt.cpu_present_ms);
+                    pchg |= ui::draw_perf_panel(pg.perf_panel, pf, [](void*) {
+                        ui::PerfFacts pfacts;
+                        const auto pm = gfx::dx12::texture_memory();
+                        pfacts.vram_used_mb = pm.used_mb;
+                        pfacts.vram_budget_mb = pm.budget_mb;
+                        static const std::string s_name = ui::graphics_card::info().name;
+                        pfacts.card = s_name;
+                        return pfacts;
+                    }, nullptr);
+                    if (pchg) {
+                        panel.collect_ui_settings(editor_ui_settings);
+                        persist_ui_settings();
+                    }
+                    omsi::log::set_off(pg.no_log);
+                    frame_profiler.write_file(!pg.no_log);
+                }
+                {
                     ai_bus_list_window();
                     // the camera to a timetable bus not on the map yet (Buses IA > Seguir / Conducir): teleported, so
                     // the streaming loads its tiles and paths and the bus can be put there
@@ -5210,42 +5240,25 @@
                         ImGui::End();
                     }
                 }
-                // after an update, once per version: what is new, a star, a reaction. In the corner over the inspector (the "loading" box has its place under it),
-                // takes no focus, stays under any other window; not while driving
+                bool notice_up = false; // the update window (the news say it themselves: ui/news_window.hpp)
                 {
-                    static bool s_news = false;
-                    if (!s_news && !bus_drive_active && !panel.imgui_state().busy_overlay && omsi::updater::news_pending()) {
-                        s_news = true;
-                        omsi::updater::news_seen();
+                    using omsi::updater::State;
+                    const auto us = omsi::updater::status().state;
+                    notice_up = !omsi::updater::dismissed() && (us == State::Available || us == State::Downloading || us == State::ReadyToRestart);
+                }
+                // the questions the editor asks by itself (ui/ask_dialogs.hpp), drawn with the panel
+                {
+                    static std::filesystem::path s_ask_root;
+                    auto& af = ui::g_ask_frame;
+                    if (view_only) {
+                        af.map.clear();
+                    } else if (af.map.empty() || s_ask_root != cfg.global.root) {
+                        s_ask_root = cfg.global.root;
+                        af.map = omsi::path_utf8(map::live_map_dir_from_folder(cfg.global.root).filename());
                     }
-                    if (s_news && !bus_drive_active) {
-                        namespace i18n = omsi::ui::i18n;
-                        const ImGuiViewport* vp = ImGui::GetMainViewport();
-                        const float fs = ImGui::GetFontSize(), w = (std::min)(fs * 19.f, vp->Size.x * 0.4f);
-                        ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x - 10.f, vp->Pos.y + vp->Size.y - fs * 2.6f - 116.f), ImGuiCond_Always, ImVec2(1.f, 1.f));
-                        ImGui::SetNextWindowSizeConstraints(ImVec2(w, 0.f), ImVec2(w, vp->Size.y));
-                        ImGui::SetNextWindowBgAlpha(0.97f);
-                        const std::string title = std::string("Feditor ") + omsi::kEditorVersion + "###feditor_news";
-                        if (ImGui::Begin(title.c_str(), &s_news,
-                                         ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
-                                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav)) {
-                            const auto go = [&](const std::string& tail) {
-                                const std::string u = std::string("https://github.com/") + omsi::updater::kRepo + tail;
-                                ShellExecuteW(nullptr, L"open", std::wstring(u.begin(), u.end()).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-                            };
-                            ImGui::TextWrapped("%s", i18n::tr_lit("Nuevo: antes de generar un mapa ves todo el recorrido y elegís calles, carriles, casas y buses. Con los horarios que publica cada ciudad."));
-                            ImGui::Spacing();
-                            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-                            ImGui::TextWrapped("%s", i18n::tr_lit("¿Te sirve Feditor? Una estrella o una reacción en GitHub ayuda a que otros lo encuentren."));
-                            ImGui::PopStyleColor();
-                            ImGui::Spacing();
-                            if (ImGui::Button(i18n::tr_lit("Dar una estrella"), ImVec2(-1.f, 0.f))) go("");
-                            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr_lit("Abre la página del proyecto en GitHub."));
-                            if (ImGui::Button(i18n::tr_lit("Reaccionar a esta versión"), ImVec2(-1.f, 0.f))) go(std::string("/releases/tag/v") + omsi::kEditorVersion);
-                            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr_lit("Abre la página de esta versión: la carita está abajo de todo."));
-                        }
-                        ImGui::End();
-                    }
+                    af.ready = boot_hidden_frames <= 0 && !stream_busy() && !panel.imgui_state().busy_overlay;
+                    af.driving = bus_drive_active;
+                    af.notice = notice_up;
                 }
                 // the drive pause: a banner while it lasts (in the cab and in the editor round the paused bus)
                 if (sim_paused && omsi_bus) {
@@ -5644,18 +5657,8 @@
                 }
                 if (sco_path_edit.req_save) sco_path_save();
                 if (sco_path_edit.req_exit) try_exit_sco_path_edit();
-                if (sco_path_edit.req_undo && !undo_stack.empty()) {
-                    redo_stack.push_back(capture_editor_snapshot());
-                    auto s = undo_stack.back();
-                    undo_stack.pop_back();
-                    apply_editor_snapshot_safe(std::move(s));
-                }
-                if (sco_path_edit.req_redo && !redo_stack.empty()) {
-                    undo_stack.push_back(capture_editor_snapshot());
-                    auto s = redo_stack.back();
-                    redo_stack.pop_back();
-                    apply_editor_snapshot_safe(std::move(s));
-                }
+                if (sco_path_edit.req_undo) history_step_wanted = -1; // (the next frame, as Ctrl+Z)
+                if (sco_path_edit.req_redo) history_step_wanted = 1;
                 sco_path_edit.req_new = sco_path_edit.req_duplicate = sco_path_edit.req_delete = false;
                 sco_path_edit.req_copy = sco_path_edit.req_paste = false;
                 sco_path_edit.req_save = sco_path_edit.req_exit = sco_path_edit.req_snap_to_spline = false;
@@ -5792,6 +5795,7 @@
                     }
                     (void)renderer.pump_season_texture_rebinds(3);
                     (void)renderer.pump_late_textures(16); // (3 ms cap inside)
+                    renderer.pump_far_textures();
                     // Night map fade (OMSI night blend) + vegetation wind. Wind direction/strength live in the
                     // shared omsi::wind state; the weather id picks the default strength (m/s).
                     {
@@ -6698,6 +6702,8 @@
         }
     }
 
+    speed_test_restore(); // (closed in the middle of it: the settings saved below are the user's)
+    ui::g_speed_test = {};
     const bool switch_map = cfg.switch_map_out && !cfg.switch_map_out->empty();
     {
         map::save_editor_geo_settings(cfg.global.root, geo_settings);

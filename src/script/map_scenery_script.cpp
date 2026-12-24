@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <ctime>
 #include <optional>
 #include <span>
@@ -212,7 +213,7 @@ void MapSceneryScriptHost::sync_new(const std::vector<map::MapObjectInst>& objec
     // (the list changed under it: from the start again, a slice a call; what has its script is passed over)
     if (objects.size() < synced_n_ || (synced_n_ > 0 && objects[synced_n_ - 1].id != synced_last_id_)) synced_n_ = 0;
     if (synced_n_ >= objects.size()) return;
-    sync_part(objects, omsi_root, synced_n_, (std::min)(objects.size() - synced_n_, static_cast<std::size_t>(2000)), false);
+    sync_part(objects, omsi_root, synced_n_, (std::min)(objects.size() - synced_n_, static_cast<std::size_t>(800)), false);
 }
 
 void MapSceneryScriptHost::sync_part(const std::vector<map::MapObjectInst>& all, const std::filesystem::path& omsi_root,
@@ -243,8 +244,17 @@ void MapSceneryScriptHost::sync_part(const std::vector<map::MapObjectInst>& all,
         return loaded;
     };
     const auto print_of = [](const std::filesystem::path& p) {
-        std::uint64_t h = 1469598103934665603ull;
-        for (const auto c : p.native()) h = (h ^ static_cast<std::uint32_t>(c)) * 1099511628211ull;
+        // (four letters at a time: this runs over every object of the map)
+        const auto& s = p.native();
+        std::uint64_t h = 1469598103934665603ull ^ s.size();
+        std::size_t i = 0;
+        for (; i + 4 <= s.size() && sizeof(s[0]) == 2; i += 4) {
+            std::uint64_t v;
+            std::memcpy(&v, s.data() + i, 8);
+            h = (h ^ v) * 0x9E3779B97F4A7C15ull;
+            h ^= h >> 29;
+        }
+        for (; i < s.size(); ++i) h = (h ^ static_cast<std::uint32_t>(s[i])) * 1099511628211ull;
         return static_cast<std::uint32_t>(h ^ (h >> 32));
     };
     if (plain_.size() > all.size() * 2 + 1000) plain_.clear(); // (those of tiles long gone)
@@ -252,10 +262,10 @@ void MapSceneryScriptHost::sync_part(const std::vector<map::MapObjectInst>& all,
     for (std::size_t k = 0; k < objects.size(); ++k)
         if (const auto it = plain_.find(objects[k].id); it != plain_.end() && it->second == print_of(objects[k].sco_path)) plain[k] = 1;
     std::unordered_set<std::int32_t> live;
-    live.reserve(objects.size() * 2);
     if (whole) varparent_by_id_.clear();
     for (const auto& o : objects) {
-        live.insert(o.id);
+        // (only what has a script or lights is asked about below)
+        if (whole && (controllers_.count(o.id) || scripts_.count(o.id))) live.insert(o.id);
         if (o.varparent_id != 0) varparent_by_id_[o.id] = o.varparent_id;
     }
 
@@ -312,7 +322,10 @@ void MapSceneryScriptHost::sync_part(const std::vector<map::MapObjectInst>& all,
     std::vector<std::int32_t> added;
     for (std::size_t k = 0; k < objects.size(); ++k) {
         const auto& o = objects[k];
-        if (plain[k] && o.varparent_id == 0 && !varparent_targets.count(o.id)) continue; // (it needs none: see `need`)
+        if (plain[k] && o.varparent_id == 0 && !varparent_targets.count(o.id)) { // (it needs none: see `need`)
+            plain[k] = 2;
+            continue;
+        }
         if (scripts_.count(o.id)) {
             // Most surviving objects have no map string overrides. Avoid repeating
             // SCO-cache lookups for them on every streaming diff; non-empty overrides
@@ -389,7 +402,9 @@ void MapSceneryScriptHost::sync_part(const std::vector<map::MapObjectInst>& all,
 
     // OMSI myvarparent: child (S.L.Red) writes into the parent's var block.
     std::vector<std::int32_t> rebind_init;
-    for (const auto& o : objects) {
+    for (std::size_t k = 0; k < objects.size(); ++k) {
+        if (plain[k] == 2) continue;
+        const auto& o = objects[k];
         auto child_it = scripts_.find(o.id);
         if (child_it == scripts_.end()) continue;
         const auto owner_id = resolve_var_owner(o.id, varparent_by_id_);

@@ -453,6 +453,7 @@
         stream_spline_cpu_thread = std::thread([ins = std::move(ins), omsi_root,
                                                 slots = &stream_spline_cpu_slots,
                                                 &done = stream_spline_cpu_done]() {
+          const omsi::BelowNormal quiet;
           try { // an exception escaping a std::thread terminates the editor
             // HDD: load unique .sli once, sorted (sequential); tessellate can stay parallel (RAM).
             {
@@ -564,6 +565,7 @@
                                                  slots = &stream_terrain_cpu_slots,
                                                  slots_mu = &stream_terrain_cpu_slots_mu,
                                                  &done = stream_terrain_cpu_done]() {
+          const omsi::BelowNormal quiet;
           try { // an exception escaping a std::thread terminates the editor
             std::vector<std::size_t> idx(jobs.size());
             for (std::size_t i = 0; i < idx.size(); ++i) idx[i] = i;
@@ -1287,6 +1289,7 @@
         }
         StreamListsJob* raw = j.get();
         j->thread = std::thread([raw, have_hf = std::move(have_hf)]() {
+          const omsi::BelowNormal quiet;
           try { // an exception escaping a std::thread terminates the editor
             const auto job_t0 = std::chrono::steady_clock::now();
             auto tk = [](std::int32_t gx, std::int32_t gy) -> std::int64_t {
@@ -1988,6 +1991,7 @@
                                                      omsi = stream_persist_omsi,
                                                      ws = cfg.workspace,
                                                      &done = stream_persist_done]() mutable {
+                    const omsi::BelowNormal quiet;
                     for (auto& [path, tile] : payload) {
                         if (!ws || ws->actual_dir.empty()) {
                             omsi::log::warn("persist tile async refused (no workspace) " + path.string());
@@ -3420,6 +3424,14 @@
                 const auto item_t0 = std::chrono::steady_clock::now();
                 ++stream_i;
                 ++n;
+                if (sa_at_wheel) {
+                    const auto* kind = cached_sco(obj->sco_path);
+                    if (kind && !sco_meshes_ahead(*kind, obj->sco_path, 3.0)) { // (the rest of it in the next picture)
+                        --stream_i;
+                        --n;
+                        break;
+                    }
+                }
                 try {
                     {
                         auto _w_spawn = omsi::MainThreadWatchdog::active_scope("stream.upload_scenery.spawn_gpu");
@@ -3552,42 +3564,10 @@
                 s_upl_spl_frames = 0;
                 s_upl_spl_chunks0 = renderer.chunk_count();
                 stream_spline_warm_kicked = true;
-                // CPU prefetch on workers only — never sync-decode + GPU-ensure all spline
-                // textures on this frame (was 200 ms+ stream_apply with warm_tex=32).
-                std::vector<std::filesystem::path> warm_tex;
-                std::unordered_set<std::string> warm_seen;
-                warm_tex.reserve(stream_spline_cpu_slots.size() * 2);
-                std::unordered_map<std::int32_t, const map::SplineInst*> warm_spline_by_id;
-                warm_spline_by_id.reserve(edit_splines.size() * 2 + 1);
-                for (const auto& s : edit_splines) warm_spline_by_id.try_emplace(s.id, &s);
-                for (const auto& slot : stream_spline_cpu_slots) {
-                    if (!slot.ok) continue;
-                    const auto spit_it = warm_spline_by_id.find(slot.id);
-                    if (spit_it == warm_spline_by_id.end() || !spit_it->second) continue;
-                    const auto* spit = spit_it->second;
-                    for (const auto& mesh : slot.meshes) {
-                        if (mesh.texture_path.empty()) continue;
-                        const auto resolved =
-                            gfx::dx12::resolve_texture_path(spit->sli_path, mesh.texture_path.string(), cfg.omsi_root);
-                        if (!resolved) continue;
-                        if (!warm_seen.insert(resolved->string()).second) continue;
-                        warm_tex.push_back(*resolved);
-                    }
-                }
-                if (!warm_tex.empty()) {
-                    stream_spline_warm_done.store(false, std::memory_order_release);
-                    const auto n_warm = warm_tex.size();
-                    omsi::JobSystem::global().submit(
-                        [tex = std::move(warm_tex), &done = stream_spline_warm_done]() {
-                            gfx::dx12::prefetch_textures_cpu(tex);
-                            done.store(true, std::memory_order_release);
-                        },
-                        omsi::JobSystem::Priority::Low);
-                    log::info("stream UploadSplines warm_tex=" + std::to_string(n_warm) + " (async, wait)");
-                    stream_status = "CPU warm spline textures…";
-                    return;
-                }
+                // (the worker that built the meshes read their textures as its last step, before the join above: here
+                //  each spline's were only looked up again, up to 16 ms)
                 stream_spline_warm_done.store(true, std::memory_order_release);
+                log::info("stream UploadSplines start n=" + std::to_string(stream_new_spline_ids.size()));
             }
             if (!stream_spline_warm_done.load(std::memory_order_acquire)) {
                 stream_status = "CPU warm spline textures…";

@@ -2,6 +2,8 @@
 #include "gfx/gl/gl_mirror.hpp"
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 #include "ui/imgui_overlay.hpp"
+#include "ui/speed_test.hpp"
+#include "ui/i18n.hpp"
 
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 #include "omsi/logger.hpp"
@@ -108,8 +110,35 @@ void load_fallback_font_blobs() {
     }
     log::info("ImGui fallback fonts: " + std::to_string(g_fallback_font_blobs.size()));
 }
+// The ideographs Chinese and Japanese share have other shapes in each: in Japanese a Japanese font goes before msyh.
+bool g_fonts_japanese = false;
+std::vector<char>* japanese_font_blob() {
+    static std::vector<char> s_blob;
+    static bool s_tried = false;
+    if (!s_tried) {
+        s_tried = true;
+        wchar_t win[MAX_PATH]{};
+        const UINT n = GetWindowsDirectoryW(win, MAX_PATH);
+        const std::filesystem::path fonts = (n > 0 && n < MAX_PATH) ? std::filesystem::path(win) / L"Fonts" : std::filesystem::path(L"C:\\Windows\\Fonts");
+        for (const wchar_t* f : {L"YuGothR.ttc", L"YuGothM.ttc", L"meiryo.ttc", L"msgothic.ttc"}) {
+            std::ifstream in(fonts / f, std::ios::binary);
+            if (!in) continue;
+            s_blob.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (s_blob.size() >= 1024) break;
+            s_blob.clear();
+        }
+    }
+    return s_blob.empty() ? nullptr : &s_blob;
+}
 void merge_fallback_fonts(float size) {
     ImGuiIO& io = ImGui::GetIO();
+    if (g_fonts_japanese)
+        if (auto* jp = japanese_font_blob()) {
+            ImFontConfig cfg;
+            cfg.MergeMode = true;
+            cfg.FontDataOwnedByAtlas = false;
+            io.Fonts->AddFontFromMemoryTTF(jp->data(), static_cast<int>(jp->size()), size, &cfg);
+        }
     for (auto& b : g_fallback_font_blobs) {
         ImFontConfig cfg;
         cfg.MergeMode = true;
@@ -118,7 +147,7 @@ void merge_fallback_fonts(float size) {
     }
 }
 
-void try_load_editor_font() {
+void load_editor_font_set() {
     ImGuiIO& io = ImGui::GetIO();
     load_fallback_font_blobs();
     auto add = [&](const char* path, float size) -> ImFont* {
@@ -164,6 +193,34 @@ void try_load_editor_font() {
     io.FontDefault = g_font_body;
     if (!g_font_strong) g_font_strong = g_font_body;
     if (!g_font_title) g_font_title = g_font_strong;
+}
+
+// The three fonts once with the usual order behind them and, from the first time the interface is in Japanese, once
+// more with a Japanese font in front: changing the language changes the set (between frames; none is ever removed).
+struct FontSet {
+    ImFont *body = nullptr, *strong = nullptr, *title = nullptr;
+};
+FontSet g_font_sets[2];
+ImGuiContext* g_font_sets_of = nullptr;
+void use_font_set(bool japanese) {
+    g_fonts_japanese = japanese;
+    FontSet& s = g_font_sets[japanese ? 1 : 0];
+    if (!s.body) {
+        load_editor_font_set();
+        s = {g_font_body, g_font_strong, g_font_title};
+        return;
+    }
+    g_font_body = s.body, g_font_strong = s.strong, g_font_title = s.title;
+    ImGui::GetIO().FontDefault = s.body;
+}
+bool wants_japanese_fonts() { return i18n::language() == i18n::Lang::Ja; }
+void try_load_editor_font() { // a new context
+    g_font_sets[0] = g_font_sets[1] = {};
+    g_font_sets_of = ImGui::GetCurrentContext();
+    use_font_set(wants_japanese_fonts());
+}
+void follow_language_fonts() { // before a frame
+    if (ImGui::GetCurrentContext() == g_font_sets_of && wants_japanese_fonts() != g_fonts_japanese) use_font_set(wants_japanese_fonts());
 }
 
 struct Dx12UiHeap {
@@ -325,6 +382,7 @@ std::filesystem::path g_auto_dir = "ui_shots";
 std::function<void(const std::filesystem::path&)> g_auto_shot_hook;
 std::function<void()> g_auto_quit_hook;
 HWND g_auto_hwnd = nullptr;
+bool g_auto_vk[256]{}; // the keys the script holds down
 // The 3D view reads its buttons from GLFW: give its window the same press / release the script gives ImGui.
 void ui_auto_view_button(int btn, bool down) {
     if (!g_auto_hwnd) g_auto_hwnd = static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw);
@@ -506,14 +564,7 @@ void ui_auto_frame() {
         if (g_auto_phase == 2 && k != ImGuiKey_None) io.AddKeyEvent(k, false);
         if (g_auto_phase > 3) next();
     } else if (s.op == "vk" || s.op == "vkdown" || s.op == "vkup") {
-        // real Windows keys ("vk shift+A", "vk 3", "vkdown ctrl"): the 3D shortcuts read GetAsyncKeyState. Only ever
-        // sent to this process's own window.
-        DWORD pid = 0;
-        GetWindowThreadProcessId(GetForegroundWindow(), &pid);
-        if (pid != GetCurrentProcessId()) {
-            if (el > 5.0) log::warn("UI automation: '" + s.op + " " + s.text + "' skipped, the window is not in front"), next();
-            return;
-        }
+        // keys for the 3D shortcuts ("vk shift+A", "vk 3", "vkdown ctrl"): what async_key answers, and the window's messages
         std::vector<BYTE> keys;
         std::string part;
         for (const char c : s.text + "+") {
@@ -537,7 +588,12 @@ void ui_auto_frame() {
             part.clear();
         }
         ++g_auto_phase;
-        const auto send = [](BYTE k, bool up) { keybd_event(k, static_cast<BYTE>(MapVirtualKeyW(k, MAPVK_VK_TO_VSC)), up ? KEYEVENTF_KEYUP : 0, 0); };
+        const auto send = [](BYTE k, bool up) {
+            g_auto_vk[k] = !up;
+            if (!g_auto_hwnd) g_auto_hwnd = static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw);
+            const LPARAM scan = static_cast<LPARAM>(MapVirtualKeyW(k, MAPVK_VK_TO_VSC)) << 16;
+            PostMessageW(g_auto_hwnd, up ? WM_KEYUP : WM_KEYDOWN, k, up ? (scan | 0xC0000001) : (scan | 1));
+        };
         if (g_auto_phase == 1 && s.op != "vkup") for (const BYTE k : keys) send(k, false);
         if (g_auto_phase == 6 && s.op != "vkdown") for (auto it = keys.rbegin(); it != keys.rend(); ++it) send(*it, true);
         if (g_auto_phase > 9) next();
@@ -664,6 +720,16 @@ void set_ui_auto_hooks(std::function<void(const std::filesystem::path&)> shot, s
     g_auto_quit_hook = std::move(quit);
 }
 bool ui_auto_active() { return g_auto_on; }
+
+SHORT async_key(const int vk) {
+    if (g_speed_test.block_keys) return 0; // (the camera is the test's)
+    if (!g_auto_on) return ::GetAsyncKeyState(vk);
+    return vk >= 0 && vk < 256 && g_auto_vk[vk] ? static_cast<SHORT>(0x8000) : static_cast<SHORT>(0);
+}
+HWND front_window() {
+    if (!g_auto_on || !ImGui::GetCurrentContext()) return ::GetForegroundWindow();
+    return static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw);
+}
 void set_ui_polish(bool animations, bool sounds) {
     g_ui_anim_on = animations;
     g_ui_sound_on = sounds && !g_auto_on; // silent while a UI script runs
@@ -673,6 +739,12 @@ void set_ui_polish(bool animations, bool sounds) {
 ImFont* ui_font_body() { return g_font_body; }
 ImFont* ui_font_strong() { return g_font_strong; }
 ImFont* ui_font_title() { return g_font_title; }
+const char* ui_lang_name(int lang) {
+    const char* own = i18n::lang_name(lang);
+    unsigned int c = 0;
+    if (!g_font_body || ImTextCharFromUtf8(&c, own, nullptr) <= 0) return own;
+    return g_font_body->IsGlyphInFont(static_cast<ImWchar>(c)) ? own : i18n::lang_name_en(lang);
+}
 
 struct ImGuiOverlay::State {
     Dx12UiHeap heap{};
@@ -862,6 +934,7 @@ void ImGuiOverlay::begin_frame() {
     if (state_->glfw_backend) ImGui_ImplGlfw_NewFrame();
     if (state_->win32_backend) ImGui_ImplWin32_NewFrame();
     ui_auto_frame();
+    follow_language_fonts();
     ImGui::NewFrame();
     ini_after_new_frame();
 }

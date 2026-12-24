@@ -163,6 +163,80 @@ void draw_chunk_shadow(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd
     }
 }
 
+// Solid casters, those of one mesh together: a depth picture needs no material, so the parts of a mesh that lie one
+// after the other are one draw, and its copies (cars, lamps, houses) one draw of many instances.
+// OMSI_CSM_MERGE=0: each caster on its own, as before.
+bool shadow_plain(const GpuMeshChunk& c) {
+    if (c.is_terrain || c.opaque_batches.empty() || c.meta.mesh_file == "__terrain_tile__" || c.meta.mesh_file == "__oo_terrain__")
+        return false;
+    using AM = omsi::model_cfg::MatlAlphaMode;
+    for (const auto& b : c.alpha_batches)
+        if (b.alpha_mode == AM::alpha_test || (b.alpha_mode == AM::alpha_blend && b.has_texture)) return false;
+    return true;
+}
+struct PlainCaster {
+    D3D12_GPU_VIRTUAL_ADDRESS vb = 0, ib = 0;
+    std::uint32_t parts = 0, id = 0;
+    const GpuMeshChunk* c = nullptr;
+};
+bool same_shadow_mesh(const PlainCaster& a, const PlainCaster& b) {
+    if (a.vb != b.vb || a.ib != b.ib || a.parts != b.parts || a.c->lod_level != b.c->lod_level) return false;
+    for (std::size_t i = 0; i < a.parts; ++i)
+        if (a.c->opaque_batches[i].index_start != b.c->opaque_batches[i].index_start ||
+            a.c->opaque_batches[i].index_count != b.c->opaque_batches[i].index_count)
+            return false;
+    return true;
+}
+void draw_plain_shadows(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::vector<PlainCaster>& v,
+                        std::uint32_t& shadow_cursor, std::uint32_t inst_base, const XMMATRIX& light_vp) {
+    if (v.empty()) return;
+    std::sort(v.begin(), v.end(), [](const PlainCaster& a, const PlainCaster& b) {
+        return a.vb != b.vb ? a.vb < b.vb : a.ib != b.ib ? a.ib < b.ib : a.parts != b.parts ? a.parts < b.parts : a.id < b.id;
+    });
+    cmd->SetPipelineState(d.csm_pso_opaque.Get());
+    const float consts[4]{0.f, 0.f, 0.f, 0.f};
+    cmd->SetGraphicsRoot32BitConstants(2, 4, consts, 0);
+    cmd->SetGraphicsRootDescriptorTable(1, d.srv_heap_gpu);
+    cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    for (std::size_t a = 0; a < v.size();) {
+        const std::uint32_t first = shadow_cursor;
+        std::size_t e = a;
+        for (; e < v.size() && shadow_cursor < HelloO3dRenderer::Impl::kMaxInstancesPerDraw && (e == a || same_shadow_mesh(v[a], v[e])); ++e) {
+            auto* dst = reinterpret_cast<HelloO3dRenderer::Impl::InstanceMatrices*>(
+                d.instance_buffer_cpu + static_cast<std::size_t>(inst_base + shadow_cursor++) * HelloO3dRenderer::Impl::kInstanceStride);
+            // transpose(world * light) = transpose(light) * transpose(world)
+            const XMMATRIX world_t = DirectX::XMLoadFloat4x4(&v[e].c->local_world_transposed);
+            DirectX::XMStoreFloat4x4(&dst->wvp, DirectX::XMMatrixMultiply(DirectX::XMMatrixTranspose(light_vp), world_t));
+            dst->world = v[e].c->local_world_transposed;
+        }
+        if (e == a) return; // (the ring is full)
+        const GpuMeshChunk& c = *v[a].c;
+        cmd->SetGraphicsRootShaderResourceView(0, d.instance_buffer->GetGPUVirtualAddress() +
+                                                      static_cast<UINT64>(inst_base + first) * HelloO3dRenderer::Impl::kInstanceStride);
+        cmd->IASetVertexBuffers(0, 1, &c.vertex_buffer_view);
+        const bool lod = c.lod_level > 0 && c.lod_ib[c.lod_level - 1].buffer;
+        cmd->IASetIndexBuffer(lod ? &c.lod_ib[c.lod_level - 1].view : &c.index_buffer_view);
+        const UINT n = static_cast<UINT>(e - a);
+        std::uint32_t at = 0, count = 0;
+        for (const auto& b : c.opaque_batches) {
+            if (b.index_count == 0) continue;
+            if (lod && b.index_start == 0) {
+                cmd->DrawIndexedInstanced(c.lod_ib[c.lod_level - 1].index_count, n, 0, 0, 0);
+                continue;
+            }
+            if (count && b.index_start == at + count) {
+                count += b.index_count;
+                continue;
+            }
+            if (count) cmd->DrawIndexedInstanced(count, n, at, 0, 0);
+            at = b.index_start;
+            count = b.index_count;
+        }
+        if (count) cmd->DrawIndexedInstanced(count, n, at, 0, 0);
+        a = e;
+    }
+}
+
 // A chunk that can cast a shadow, with its world-space bounding sphere. Built once per frame; the
 // three cascades then test spheres instead of hashing / drawing every chunk.
 struct ShadowCaster {
@@ -604,11 +678,16 @@ void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
     }
     const float cam_cull = d.cull_max_distance > 0.f ? d.cull_max_distance : 1.0e9f;
     // Thread-safe per chunk: only writes that chunk's own mutable sphere cache and the given slot.
-    auto eval_caster = [&](const GpuMeshChunk& chunk, std::uint32_t id, ShadowCaster& sc) {
+    auto eval_caster = [&](const GpuMeshChunk& chunk, std::uint32_t id, ShadowCaster& sc, HelloO3dRenderer::Impl::CsmMemo* memo) {
         sc.mask = 0;
-        if (!chunk_can_cast_shadow(chunk)) return;
+        const bool known = memo && memo->known;
+        if (!known && !chunk_can_cast_shadow(chunk)) return;
         sc.chunk = &chunk;
         sc.id = id;
+        if (known) {
+            std::memcpy(sc.c, memo->c, sizeof sc.c);
+            sc.r = memo->r;
+        } else {
         float bbox[6] = {chunk.meta.bbox_min[0], chunk.meta.bbox_min[1], chunk.meta.bbox_min[2],
                          chunk.meta.bbox_max[0], chunk.meta.bbox_max[1], chunk.meta.bbox_max[2]};
         if (chunk.csm_sphere_valid &&
@@ -629,6 +708,8 @@ void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
             chunk.csm_sphere_r = sc.r;
             chunk.csm_sphere_valid = true;
         }
+        }
+        const bool wind = known ? memo->wind != 0 : chunk.wind_sway;
         unsigned mask = 0;
         for (int ci = 0; ci < HelloO3dRenderer::Impl::kCsmCascades; ++ci) {
             if (!active[ci]) continue;
@@ -638,7 +719,7 @@ void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
             // trees cast into the near and middle cascades only: in the far one their shadow is a blob of a few
             // pixels, and the thousands of alpha-tested foliage quads there were most of the shadow cost (43 vs
             // 67 fps on a 100 km/h drive through Thuringer Wald)
-            if (ci == HelloO3dRenderer::Impl::kCsmCascades - 1 && chunk.wind_sway) continue;
+            if (ci == HelloO3dRenderer::Impl::kCsmCascades - 1 && wind) continue;
             // Only chunks that can land in THIS cascade's depth map matter: for comparing and for drawing.
             if (!csm_sphere_in_light_volume(sc.c, sc.r, cs.center, cs.radius, right, up, dir, 80.f)) continue;
             mask |= 1u << ci;
@@ -664,25 +745,42 @@ void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
             }
         }
         if (!s_reuse && !sc.in_view) return;
-        std::uint64_t h = 1469598103934665603ull;
-        shadow_hash_caster(h, chunk);
-        sc.hash = h;
+        if (known) {
+            sc.hash = memo->hash;
+        } else {
+            std::uint64_t h = 1469598103934665603ull;
+            shadow_hash_caster(h, chunk);
+            sc.hash = h;
+            if (memo && !chunk.is_terrain && !chunk.detail_ready) { // (the ground's cut mesh comes and goes by itself)
+                std::memcpy(memo->c, sc.c, sizeof sc.c);
+                memo->r = sc.r;
+                memo->hash = h;
+                memo->wind = wind ? 1 : 0;
+                memo->known = 1;
+            }
+        }
         sc.mask = static_cast<std::uint8_t>(mask);
     };
     if (d.has_ground_plane) {
         ShadowCaster gs;
-        eval_caster(d.ground_chunk, 0u, gs);
+        eval_caster(d.ground_chunk, 0u, gs, nullptr);
         if (gs.mask) casters.push_back(gs);
     }
     {
         const std::size_t n_chunks = d.mesh_chunks.size();
-        slots.resize(n_chunks);
+        const bool one_by_one = n_chunks < 2048 || serial;
+        if (!one_by_one) slots.resize(n_chunks);
         // Capture a plain pointer: `slots` is thread_local and workers would otherwise see their own copy.
         ShadowCaster* const slot_ptr = slots.data();
         // The packed cull entries (draw.cpp, up to date when this starts) drop most chunks without reading them.
         using RI = HelloO3dRenderer::Impl;
         const RI::CullHot* const hot = d.cull_hot.size() == n_chunks ? d.cull_hot.data() : nullptr;
-        auto eval_i = [&, slot_ptr, hot](std::size_t i) {
+        static const bool s_memo = [] {
+            const char* e = std::getenv("OMSI_CSM_MEMO");
+            return !(e && *e == '0');
+        }();
+        RI::CsmMemo* const memo = s_memo && hot && d.csm_memo.size() == n_chunks ? d.csm_memo.data() : nullptr;
+        auto eval_to = [&, hot, memo](std::size_t i, ShadowCaster& to) {
             if (hot) {
                 const RI::CullHot& h = hot[i];
                 bool out = !(h.flags & RI::kHotLive) || (h.flags & RI::kHotNoShadow);
@@ -697,19 +795,25 @@ void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
                             out = false;
                 }
                 if (out) {
-                    slot_ptr[i].mask = 0;
+                    to.mask = 0;
                     return;
                 }
             }
-            eval_caster(d.mesh_chunks[i], static_cast<std::uint32_t>(i) + 1u, slot_ptr[i]);
+            eval_caster(d.mesh_chunks[i], static_cast<std::uint32_t>(i) + 1u, to, memo ? memo + i : nullptr);
         };
         // Tens of thousands of chunks: split across the pool (small scenes stay serial).
         // (serial when this runs on a pool worker itself - see draw.cpp - a nested parallel_for there could
         //  wait behind the main thread's own)
-        if (n_chunks >= 2048 && !serial) omsi::JobSystem::global().parallel_for(0, n_chunks, eval_i, 1024);
-        else for (std::size_t i = 0; i < n_chunks; ++i) eval_i(i);
-        for (std::size_t i = 0; i < n_chunks; ++i) {
-            if (slots[i].mask) casters.push_back(slots[i]);
+        if (one_by_one) {
+            for (std::size_t i = 0; i < n_chunks; ++i) {
+                ShadowCaster sc;
+                eval_to(i, sc);
+                if (sc.mask) casters.push_back(sc);
+            }
+        } else {
+            omsi::JobSystem::global().parallel_for(0, n_chunks, [&, slot_ptr](std::size_t i) { eval_to(i, slot_ptr[i]); }, 1024);
+            for (std::size_t i = 0; i < n_chunks; ++i)
+                if (slots[i].mask) casters.push_back(slots[i]);
         }
     }
 
@@ -787,8 +891,24 @@ void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
             const XMFLOAT4X4& light_vp_t = d.csm_light_vp[ci];
             const XMMATRIX light_vp = DirectX::XMMatrixTranspose(DirectX::XMLoadFloat4x4(&light_vp_t));
 
+            static const bool s_merge = [] {
+                const char* e = std::getenv("OMSI_CSM_MERGE");
+                return !(e && *e == '0');
+            }();
+            static thread_local std::vector<PlainCaster> plain;
+            plain.clear();
+            for (const std::uint32_t idx : per_cascade[ci]) {
+                const GpuMeshChunk& c = *casters[idx].chunk;
+                if (!s_merge || !shadow_plain(c)) continue;
+                const bool lod = c.lod_level > 0 && c.lod_ib[c.lod_level - 1].buffer;
+                plain.push_back({c.vertex_buffer_view.BufferLocation,
+                                 lod ? c.lod_ib[c.lod_level - 1].view.BufferLocation : c.index_buffer_view.BufferLocation,
+                                 static_cast<std::uint32_t>(c.opaque_batches.size()), casters[idx].id, &c});
+            }
+            draw_plain_shadows(d, cmd, plain, shadow_cursor, inst_base, light_vp);
             for (const std::uint32_t idx : per_cascade[ci])
-                draw_chunk_shadow(d, cmd, *casters[idx].chunk, shadow_cursor, inst_base, light_vp);
+                if (!s_merge || !shadow_plain(*casters[idx].chunk))
+                    draw_chunk_shadow(d, cmd, *casters[idx].chunk, shadow_cursor, inst_base, light_vp);
             d.csm_cascade[ci].shadow_valid = true;
         }
     }

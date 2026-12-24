@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <execution>
+#include "omsi/quiet_parallel.hpp"
 #include <cstdint>
 #include <cstring>
 #include <cctype>
@@ -1297,7 +1298,7 @@ void preload_scos(const std::vector<std::filesystem::path>& paths, const bool hd
         return;
     }
     // SSD / many cores: still sorted so cache lines of the same folder warm together.
-    std::for_each(std::execution::par, unique.begin(), unique.end(), [](const std::filesystem::path& p) {
+    omsi::for_each_quiet(unique.begin(), unique.end(), [](const std::filesystem::path& p) {
         try {
             (void)load_sco(p);
         } catch (...) {

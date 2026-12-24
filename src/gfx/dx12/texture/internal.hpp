@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cwchar>
 #include <cstdint>
 #include <cstring>
@@ -88,13 +89,33 @@ inline bool path_exists(const std::filesystem::path& path) {
 
 // Fully built RGBA8 mip chain (CPU work done off the UI thread). mips[i] is tightly packed,
 // (width>>i)x(height>>i) with min 1, undilated as stored; the next level is filtered from the dilated one.
+// The levels of a texture already in memory the card copies from, put there by the worker that read them: the main
+// thread only makes the texture and records the copy (up to 21 MB a texture were copied there, twice for a .dds).
+struct StagedTex {
+    Microsoft::WRL::ComPtr<ID3D12Resource> buf;
+    std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> at;
+    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+    std::uint64_t bytes = 0; // (counted against the most that may wait)
+    std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
+    ~StagedTex();
+};
 struct RgbaMipChain {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     std::uint32_t levels = 0;
     std::vector<std::vector<std::uint8_t>> mips;
     bool bc7 = false; // the levels are BC7 blocks (compress_mip_chain), not pixels
+    std::shared_ptr<StagedTex> staged; // (then `mips` is empty)
 };
+// (a worker thread) nullptr: too small to matter, no room, or no card yet. row_of(level) = its tightly packed rows
+[[nodiscard]] std::shared_ptr<StagedTex> stage_levels(DXGI_FORMAT format, std::uint32_t width, std::uint32_t height, std::uint32_t levels,
+                                                      const std::vector<const std::uint8_t*>& level_data);
+void stage_mip_chain(RgbaMipChain& chain);
+// (a worker thread) a .dds of ready levels as it was read; false: up it goes the other way
+[[nodiscard]] bool stage_dds(const std::vector<std::uint8_t>& bytes, RgbaMipChain& out);
+// the staged texture that has waited longest unused goes; false: none has waited long (one about to be used would
+// only be read again)
+bool drop_oldest_staged();
 // (a worker thread) a quarter of the video memory; leaves the chain as it is where the format cannot hold it or it
 // would save nothing
 void compress_mip_chain(RgbaMipChain& chain);

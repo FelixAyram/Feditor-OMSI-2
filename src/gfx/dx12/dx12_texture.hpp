@@ -127,11 +127,20 @@ void set_texture_block_device(ID3D12Device* device);
 // Video memory in use and what Windows grants the program now, in MB; blocks alive and the MB handed out in them.
 struct TextureMemory {
     std::uint64_t used_mb = 0, budget_mb = 0, blocks = 0, spare = 0;
+    std::uint64_t free_mb = 0; // room in the blocks (part of used_mb)
 };
 [[nodiscard]] TextureMemory texture_memory();
 // Textures built on this thread ignore set_texture_max_edge while on (photos shown as they are, as Street View's
 // panoramas: at 256 px they were a blur).
 void set_thread_ignore_texture_max_edge(bool on);
+// Textures put up on this thread keep their largest level however full the card is.
+void set_thread_keep_largest_level(bool on);
+// 0: room enough, 1: over 78 % of what Windows grants, 2: next to nothing left.
+[[nodiscard]] int texture_shortage();
+// An empty texture (waiting for its copy) in the shared blocks of video memory.
+[[nodiscard]] Microsoft::WRL::ComPtr<ID3D12Resource> make_texture_in_block(ID3D12Device* device, const D3D12_RESOURCE_DESC& desc);
+// Hands over the textures put up without their largest level since the last call.
+void texture_take_low(const std::function<void(ID3D12Resource*)>& fn);
 // Decode one image on the calling thread at full size, one mip, for the next load of that path.
 void prefetch_texture_cpu_full_res(const std::filesystem::path& path);
 

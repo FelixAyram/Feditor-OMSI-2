@@ -171,8 +171,8 @@ void pool_warm(ID3D12Device* device) {
                 int n;
             };
             for (const Few f : {Few{64ull << 10, 24}, Few{128ull << 10, 24}, Few{256ull << 10, 16}, Few{512ull << 10, 12},
-                                Few{1ull << 20, 8}, Few{2ull << 20, 6}, Few{4ull << 20, 4}, Few{8ull << 20, 3}, Few{16ull << 20, 2},
-                                Few{32ull << 20, 1}}) {
+                                Few{1ull << 20, 12}, Few{2ull << 20, 16}, Few{4ull << 20, 6}, Few{8ull << 20, 5}, Few{16ull << 20, 2},
+                                Few{32ull << 20, 2}}) {
                 std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>> held; // (all before any goes back: else the same one again)
                 for (int i = 0; i < f.n; ++i)
                     if (auto r = pool_acquire_buffer(dev.Get(), D3D12_HEAP_TYPE_UPLOAD, f.size, D3D12_RESOURCE_STATE_GENERIC_READ,
@@ -246,13 +246,20 @@ public:
         job_ = &fn;
         parts_ = parts;
         next_ = 0;
+        gen_.fetch_add(1, std::memory_order_release); // (those looking on take it at once)
+        const int wake = (std::min)(parts - 1, helpers_) - (helpers_ - asleep_);
         lk.unlock();
-        for (int i = (std::min)(parts - 1, helpers_); i > 0; --i) cv_.notify_one();
+        for (int i = wake; i > 0; --i) cv_.notify_one();
         lk.lock();
         while (next_ < parts_) {
             const int p = next_++;
             lk.unlock();
             call(fn, p);
+            lk.lock();
+        }
+        if (spin_ && running_ != 0) { // (the last part is nearly always done in less than going to sleep takes)
+            lk.unlock();
+            look_on([&] { return running_.load(std::memory_order_acquire) == 0; });
             lk.lock();
         }
         done_cv_.wait(lk, [&] { return running_ == 0; });
@@ -287,9 +294,25 @@ private:
         helpers_ = (std::clamp)(static_cast<int>(logical) - 1, 0, kHelpers);
 
         if (const char* e = std::getenv("OMSI_RENDER_HELPERS"); e && *e) helpers_ = (std::clamp)(std::atoi(e), 0, kHelpers);
+        // (only with cores to spare: looking on keeps one from everybody else)
+        // (off: four Porto drives with and without came out the same. FEDITOR_POOL_SPIN=1 turns it on)
+        spin_ = logical >= 6 && std::getenv("FEDITOR_POOL_SPIN") != nullptr;
         omsi::log::info("render pool: " + std::to_string(helpers_) + " helper threads (" + std::to_string(logical) +
                         " logical CPUs)");
         for (int i = 0; i < helpers_; ++i) threads_.emplace_back([this] { loop(); });
+    }
+    // A frame hands out about ten jobs a tenth of a millisecond apart, and a sleeping thread needs as long to wake up:
+    // whoever ran out of work looks on for a moment before it sleeps.
+    template <class F>
+    static void look_on(const F& ready) {
+        const auto t0 = std::chrono::steady_clock::now();
+        for (;;) {
+            for (int k = 0; k < 24; ++k) {
+                if (ready()) return;
+                _mm_pause();
+            }
+            if (std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(150)) return;
+        }
     }
     static void call(const std::function<void(int)>& fn, int part) {
         try {
@@ -303,9 +326,20 @@ private:
         SetThreadPriority(GetCurrentThread(), helpers_ >= 2 ? THREAD_PRIORITY_ABOVE_NORMAL : THREAD_PRIORITY_NORMAL);
 #endif
         std::unique_lock<std::mutex> lk(mu_);
+        bool worked = false;
         for (;;) {
+            if (spin_ && worked && !stop_ && next_ >= parts_) {
+                const std::uint32_t seen = gen_.load(std::memory_order_relaxed);
+                lk.unlock();
+                look_on([&] { return gen_.load(std::memory_order_acquire) != seen; });
+                lk.lock();
+            }
+            worked = false;
+            ++asleep_;
             cv_.wait(lk, [&] { return stop_ || next_ < parts_; });
+            --asleep_;
             if (stop_) return;
+            worked = true;
             // (claimed and counted under the lock: the caller cannot leave run() while a part of it goes on)
             const int p = next_++;
             const auto* job = job_;
@@ -319,7 +353,10 @@ private:
     std::mutex mu_;
     std::condition_variable cv_, done_cv_;
     const std::function<void(int)>* job_ = nullptr;
-    int parts_ = 0, next_ = 0, running_ = 0; // (under mu_, as stop_)
+    int parts_ = 0, next_ = 0, asleep_ = 0; // (under mu_, as stop_)
+    std::atomic<int> running_{0};           // (changed under mu_)
+    std::atomic<std::uint32_t> gen_{0};
+    bool spin_ = false;
     bool stop_ = false;
     int helpers_ = 0;
     std::vector<std::thread> threads_;
@@ -2058,9 +2095,15 @@ void HelloO3dRenderer::populate_command_list() {
             const CullHot next = cull_read(d.mesh_chunks[i]);
             if ((hot[i].flags | next.flags) & RI::kHotRail) ++d.rail_epoch;
             hot[i] = next;
+            d.csm_memo[i].known = 0;
+            d.cull_blocks[i / RI::kCullBlock].dirty = 1;
         };
+        const std::size_t n_blocks = (cull_n + RI::kCullBlock - 1) / RI::kCullBlock;
+        d.cull_blocks.resize(n_blocks);
         if (d.cull_seen_epoch != epoch || hot.size() > cull_n || d.cull_touched.size() > cull_n / 2) {
             hot.resize(cull_n);
+            d.csm_memo.assign(cull_n, {});
+            for (auto& bl : d.cull_blocks) bl.dirty = 1;
             const int parts = cull_n >= 2048 ? 16 : 1;
             RenderPool::get().run(parts, [&](int part) {
                 const std::size_t a = cull_n * static_cast<std::size_t>(part) / static_cast<std::size_t>(parts);
@@ -2073,6 +2116,7 @@ void HelloO3dRenderer::populate_command_list() {
         } else {
             const std::size_t old_n = hot.size();
             hot.resize(cull_n);
+            d.csm_memo.resize(cull_n);
             for (std::size_t i = old_n; i < cull_n; ++i) refresh(i); // (appended since)
             for (const std::size_t i : d.cull_touched)
                 if (i < old_n) refresh(i);
@@ -2081,6 +2125,7 @@ void HelloO3dRenderer::populate_command_list() {
             for (std::size_t k = 0; k < slice; ++k) {
                 if (d.cull_sweep >= cull_n) d.cull_sweep = 0;
                 const std::size_t i = d.cull_sweep++;
+                d.csm_memo[i].known = 0;
                 const CullHot next = cull_read(d.mesh_chunks[i]);
                 if (std::memcmp(&next, &hot[i], sizeof next) == 0) continue;
                 ++d.cull_stale_count;
@@ -2155,22 +2200,55 @@ void HelloO3dRenderer::populate_command_list() {
         // (packed, one thread does a small map in less time than it takes to wake the others)
         const int parts = cull_n >= 16000 ? RenderPool::kHelpers + 1 : 1;
         const CullHot* const hp = hot.data();
+        static const bool s_blocks = std::getenv("FEDITOR_NO_CULL_BLOCKS") == nullptr; // (A/B test switch)
         RenderPool::get().run(parts, [&](int part) {
             CullPart& out = cp[part];
             out.seen.clear();
             out.rails.clear();
             out.odd.clear();
             std::size_t tested = 0, culled = 0;
-            const std::size_t a = cull_n * static_cast<std::size_t>(part) / static_cast<std::size_t>(parts);
-            const std::size_t b = cull_n * static_cast<std::size_t>(part + 1) / static_cast<std::size_t>(parts);
-            for (std::size_t i = a; i < b; ++i) {
+            const std::size_t ba = n_blocks * static_cast<std::size_t>(part) / static_cast<std::size_t>(parts);
+            const std::size_t bb = n_blocks * static_cast<std::size_t>(part + 1) / static_cast<std::size_t>(parts);
+            for (std::size_t bi = ba; bi < bb; ++bi) {
+              auto& bl = d.cull_blocks[bi];
+              const std::size_t a = bi * RI::kCullBlock, b = (std::min)(cull_n, a + RI::kCullBlock);
+              if (bl.dirty) {
+                  bl = {};
+                  bl.dirty = 0;
+                  for (int k = 0; k < 3; ++k) bl.mn[k] = 1.e30f, bl.mx[k] = -1.e30f;
+                  for (std::size_t i = a; i < b; ++i) {
+                      const CullHot& h = hp[i];
+                      if (!(h.flags & RI::kHotLive)) continue;
+                      if ((h.flags & RI::kHotAlways) || !(h.flags & RI::kHotFrustum)) {
+                          bl.others = 1;
+                          continue;
+                      }
+                      bl.boxed = 1;
+                      // (with the margin hot_in_view gives each)
+                      const float ext = (std::max)({h.mx[0] - h.mn[0], h.mx[1] - h.mn[1], h.mx[2] - h.mn[2]});
+                      const float m = (std::min)(2.f + 0.15f * ext, 30.f) + 0.05f;
+                      for (int k = 0; k < 3; ++k) {
+                          bl.mn[k] = (std::min)(bl.mn[k], h.mn[k] - m);
+                          bl.mx[k] = (std::max)(bl.mx[k], h.mx[k] + m);
+                      }
+                  }
+              }
+              const bool boxed_out = s_blocks && have_frustum && bl.boxed &&
+                                     !omsi::aabb_in_frustum(cull_frustum, bl.mn[0], bl.mn[1], bl.mn[2], bl.mx[0], bl.mx[1], bl.mx[2]);
+              if (s_blocks && !bl.others && (boxed_out || !bl.boxed)) continue;
+              for (std::size_t i = a; i < b; ++i) {
                 const CullHot& h = hp[i];
                 if (!(h.flags & RI::kHotLive)) continue;
+                if (boxed_out && (h.flags & (RI::kHotFrustum | RI::kHotAlways)) == RI::kHotFrustum) {
+                    ++culled;
+                    continue;
+                }
                 ++tested;
                 if (!hot_in_view(h)) ++culled;
                 else if (!(h.flags & RI::kHotRail)) out.seen.push_back(i);
                 else if (rails_apart && (h.flags & RI::kHotRailPlain)) out.rails.push_back(i);
                 else out.odd.push_back(i);
+              }
             }
             out.tested = tested;
             out.culled = culled;
@@ -2305,10 +2383,27 @@ void HelloO3dRenderer::populate_command_list() {
             RenderPool::get().run(kTests, [&](int p) {
                 const std::size_t a = visible_chunks.size() * static_cast<std::size_t>(p) / kTests;
                 const std::size_t b = visible_chunks.size() * static_cast<std::size_t>(p + 1) / kTests;
-                for (std::size_t k = a; k < b; ++k) {
-                    const CullHot& h = hp[visible_chunks[k]];
-                    if (h.flags & (RI::kHotNoHide | RI::kHotAlways)) continue;
-                    gone[k] = d.occ.hidden(h.mn, h.mx) ? 1 : 0;
+                // (eight neighbours in one box first: hidden, all of them are; three of four are, behind a street's houses)
+                for (std::size_t g = a; g < b; g += 8) {
+                    const std::size_t e = (std::min)(b, g + 8);
+                    float mn[3]{1.e30f, 1.e30f, 1.e30f}, mx[3]{-1.e30f, -1.e30f, -1.e30f};
+                    int n = 0;
+                    for (std::size_t k = g; k < e; ++k) {
+                        const CullHot& h = hp[visible_chunks[k]];
+                        if (h.flags & (RI::kHotNoHide | RI::kHotAlways)) continue;
+                        ++n;
+                        for (int x = 0; x < 3; ++x) {
+                            mn[x] = (std::min)(mn[x], h.mn[x]);
+                            mx[x] = (std::max)(mx[x], h.mx[x]);
+                        }
+                    }
+                    if (n == 0) continue;
+                    const bool all = n > 1 && d.occ.hidden(mn, mx);
+                    for (std::size_t k = g; k < e; ++k) {
+                        const CullHot& h = hp[visible_chunks[k]];
+                        if (h.flags & (RI::kHotNoHide | RI::kHotAlways)) continue;
+                        gone[k] = all || d.occ.hidden(h.mn, h.mx) ? 1 : 0;
+                    }
                 }
             });
             std::size_t keep = 0;
@@ -2627,6 +2722,60 @@ void HelloO3dRenderer::populate_command_list() {
             (d.mirror_now >= 0 ? std::size_t{10000} : std::size_t{0});
         z_prepass = need < cap;
     }
+    // (the pass's state on a fresh list: what the frame set up before recording)
+    auto set_scene_state = [&](ID3D12GraphicsCommandList* cl) {
+        cl->SetGraphicsRootSignature(d.root_signature.Get());
+        cl->SetDescriptorHeaps(1, heaps);
+        cl->RSSetViewports(1, &scene_vp);
+        cl->RSSetScissorRects(1, &scene_sc);
+        cl->OMSetRenderTargets(1, &rtv_handle, FALSE, &d.dsv_cpu);
+        if (d.csm_ready && d.shadow_cb_gpu) {
+            cl->SetGraphicsRootConstantBufferView(4, d.shadow_cb_gpu);
+            cl->SetGraphicsRootDescriptorTable(5, d.csm_srv_gpu);
+        }
+        cl->SetGraphicsRoot32BitConstants(2, 45, env_globals_frame, 11);
+        cl->SetPipelineState(d.pipeline_state.Get());
+        cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    };
+    static const bool s_mt_off = std::getenv("OMSI_NO_MT_RECORD") != nullptr; // (A/B test switch)
+    // (the lists recorded one after another on a PC without helper threads cost more than one list)
+    bool parallel = !s_mt_off && lists.surface_opaque.size() >= 1200 && RenderPool::get().helpers() > 0;
+    const std::uint32_t rec_fi = frame_index_;
+    // worker lists / allocators and the tail list (made once)
+    for (int w = 0; parallel && w < HelloO3dRenderer::Impl::kRecWorkers; ++w) {
+        if (!d.rec_alloc[rec_fi][w] &&
+            FAILED(d.device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                    IID_PPV_ARGS(d.rec_alloc[rec_fi][w].GetAddressOf()))))
+            parallel = false;
+        if (parallel && !d.rec_list[w]) {
+            if (FAILED(d.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, d.rec_alloc[rec_fi][w].Get(),
+                                                   nullptr, IID_PPV_ARGS(d.rec_list[w].GetAddressOf()))) ||
+                FAILED(d.rec_list[w]->Close()))
+                parallel = false;
+        }
+    }
+    if (parallel && !d.rec_tail[rec_fi]) {
+        // (made on an idle allocator: the frame's own has the head open on it, and a second list there is refused - every
+        //  frame, so nothing was ever recorded in parallel. It is reset onto the frame's once the head is closed)
+        const HRESULT hr = d.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, d.rec_alloc[rec_fi][0].Get(), nullptr,
+                                                       IID_PPV_ARGS(d.rec_tail[rec_fi].GetAddressOf()));
+        if (FAILED(hr) || FAILED(d.rec_tail[rec_fi]->Close())) {
+            d.rec_tail[rec_fi].Reset();
+            parallel = false;
+        }
+    }
+    static int s_said = -1;
+    if (lists.surface_opaque.size() >= 1200 && s_said != (parallel ? 1 : 0)) {
+        s_said = parallel ? 1 : 0;
+        omsi::log::info(parallel ? "opaque pass: recorded in parallel" : "opaque pass: recorded on one thread");
+    }
+    // The depth prepass and the ground: on a list of their own beside the opaque parts when those go to the workers (on
+    // this thread before them they were half a millisecond and more of every frame).
+    const auto record_ground = [&](ID3D12GraphicsCommandList* const gl) {
+    const auto gstamp = [&](UINT k) {
+        if (d.timestamp_query_heap)
+            gl->EndQuery(d.timestamp_query_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, frame_index_ * HelloO3dRenderer::kGpuStampCount + k);
+    };
     if (z_prepass) {
         static thread_local std::vector<std::size_t> zlist;
         zlist.clear();
@@ -2654,7 +2803,7 @@ void HelloO3dRenderer::populate_command_list() {
             zlist.push_back(i);
         }
         if (!zlist.empty()) {
-            auto* cl = fr.command_list.Get();
+            auto* cl = gl;
             cl->OMSetRenderTargets(0, nullptr, FALSE, &d.dsv_cpu);
             const float zero_obj[16]{}; // (the vertex shader reads the sway flag: no draw has set it yet)
             cl->SetGraphicsRoot32BitConstants(2, 11, zero_obj, 0);
@@ -2666,7 +2815,7 @@ void HelloO3dRenderer::populate_command_list() {
             t_z_prepass = false;
             cl->OMSetRenderTargets(1, &rtv_handle, FALSE, &d.dsv_cpu);
         }
-        rec_lap(7, zlist.size());
+        if (!parallel) rec_lap(7, zlist.size());
     }
     gstamp(3);
     draw_list_instanced(lists.presurface_opaque, [](const GpuMeshChunk& c) -> const std::vector<MaterialDrawBatch>& {
@@ -2690,28 +2839,14 @@ void HelloO3dRenderer::populate_command_list() {
         draw_chunk_batches(d.mesh_chunks[i], d.mesh_chunks[i].alpha_batches, false);
     }
     gstamp(4);
+    };
+    if (!parallel) record_ground(fr.command_list.Get());
     rec_lap(0, lists.presurface_opaque.size() + lists.presurface_alpha.size() + lists.terrain.size());
     // Trees + repeated SCOs (same VB after sort) â†’ one DrawIndexedInstanced.
     {
         auto opaque_getter = [](const GpuMeshChunk& c) -> const std::vector<MaterialDrawBatch>& {
             return c.opaque_batches;
         };
-        // (the pass's state on a fresh list: what the frame set up before recording)
-        auto set_scene_state = [&](ID3D12GraphicsCommandList* cl) {
-            cl->SetGraphicsRootSignature(d.root_signature.Get());
-            cl->SetDescriptorHeaps(1, heaps);
-            cl->RSSetViewports(1, &scene_vp);
-            cl->RSSetScissorRects(1, &scene_sc);
-            cl->OMSetRenderTargets(1, &rtv_handle, FALSE, &d.dsv_cpu);
-            if (d.csm_ready && d.shadow_cb_gpu) {
-                cl->SetGraphicsRootConstantBufferView(4, d.shadow_cb_gpu);
-                cl->SetGraphicsRootDescriptorTable(5, d.csm_srv_gpu);
-            }
-            cl->SetGraphicsRoot32BitConstants(2, 45, env_globals_frame, 11);
-            cl->SetPipelineState(d.pipeline_state.Get());
-            cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        };
-        static const bool s_mt_off = std::getenv("OMSI_NO_MT_RECORD") != nullptr; // (A/B test switch)
         const auto& ops = lists.surface_opaque;
         static std::uint32_t s_diag_frames = 0;
     // OMSI_DRAW_DIAG: which meshes the opaque list is made of (by file) and how many vertex buffers they really use
@@ -2738,29 +2873,8 @@ void HelloO3dRenderer::populate_command_list() {
         for (std::size_t t = 0; t < top.size() && t < 25; ++t) s += " [" + std::to_string(top[t].first) + " " + top[t].second + "]";
         omsi::log::info(s);
     }
-        constexpr int kW = HelloO3dRenderer::Impl::kRecWorkers;
-        // (four lists recorded one after another on a PC without helper threads cost more than one list)
-        bool parallel = !s_mt_off && ops.size() >= 1200 && RenderPool::get().helpers() > 0;
+        constexpr int kW = HelloO3dRenderer::Impl::kRecOpaque;
         const std::uint32_t fi = frame_index_;
-        // worker lists / allocators and the tail list (made once)
-        for (int w = 0; parallel && w < kW; ++w) {
-            if (!d.rec_alloc[fi][w] &&
-                FAILED(d.device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
-                                                        IID_PPV_ARGS(d.rec_alloc[fi][w].GetAddressOf()))))
-                parallel = false;
-            if (parallel && !d.rec_list[w]) {
-                if (FAILED(d.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, d.rec_alloc[fi][w].Get(),
-                                                       nullptr, IID_PPV_ARGS(d.rec_list[w].GetAddressOf()))) ||
-                    FAILED(d.rec_list[w]->Close()))
-                    parallel = false;
-            }
-        }
-        if (parallel && !d.rec_tail[fi]) {
-            if (FAILED(d.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, fr.allocator.Get(), nullptr,
-                                                   IID_PPV_ARGS(d.rec_tail[fi].GetAddressOf()))) ||
-                FAILED(d.rec_tail[fi]->Close()))
-                parallel = false;
-        }
         if (!parallel) {
             draw_list_instanced(ops, opaque_getter);
         } else {
@@ -2786,11 +2900,34 @@ void HelloO3dRenderer::populate_command_list() {
             std::vector<std::size_t> parts[kW];
             for (int w = 0; w < kW; ++w) parts[w].assign(ops.begin() + static_cast<std::ptrdiff_t>(cuts[w]),
                                                           ops.begin() + static_cast<std::ptrdiff_t>(cuts[w + 1]));
-            std::uint32_t pdraws[kW]{}, pbinds[kW]{};
+            std::uint32_t pdraws[kW]{}, pbinds[kW]{}, ground_draws = 0, ground_binds = 0;
             bool pok[kW]{};
+            bool ground_ok = false;
             RenderPool::get().run(
-                kW,
-                [&](int w) {
+                kW + 1,
+                [&](int part) {
+                    const int w = part - 1;
+                    if (w < 0) { // (first: the longest)
+                        RecCtx* const prev = t_rc;
+                        try {
+                            constexpr int kG = HelloO3dRenderer::Impl::kRecWorkers - 1;
+                            auto* cl = d.rec_list[kG].Get();
+                            throw_hr(d.rec_alloc[fi][kG]->Reset(), "ground alloc reset");
+                            throw_hr(cl->Reset(d.rec_alloc[fi][kG].Get(), d.pipeline_state.Get()), "ground list reset");
+                            set_scene_state(cl);
+                            RecCtx ctx{cl, {}};
+                            t_rc = &ctx;
+                            record_ground(cl);
+                            throw_hr(cl->Close(), "ground list close");
+                            ground_draws = ctx.bc.draws;
+                            ground_binds = ctx.bc.vb_binds;
+                            ground_ok = true;
+                        } catch (...) {
+                            t_z_prepass = false;
+                        }
+                        t_rc = prev;
+                        return;
+                    }
                     try {
                         auto* cl = d.rec_list[w].Get();
                         throw_hr(d.rec_alloc[fi][w]->Reset(), "rec alloc reset");
@@ -2806,6 +2943,7 @@ void HelloO3dRenderer::populate_command_list() {
                         pbinds[w] = ctx.bc.vb_binds;
                         pok[w] = true;
                     } catch (...) {
+                        t_rc = &main_rc; // (the caller runs parts too)
                     }
                 });
             // the tail: the rest of the frame, on the frame's allocator (the head is closed)
@@ -2814,6 +2952,9 @@ void HelloO3dRenderer::populate_command_list() {
             set_scene_state(fr.command_list.Get());
             d.rec_pre.clear();
             d.rec_pre.push_back(d.rec_tail[fi].Get());
+            if (ground_ok) d.rec_pre.push_back(d.rec_list[HelloO3dRenderer::Impl::kRecWorkers - 1].Get());
+            worker_draws += ground_draws;
+            worker_vb_binds += ground_binds;
             for (int w = 0; w < kW; ++w) {
                 if (pok[w]) d.rec_pre.push_back(d.rec_list[w].Get());
                 worker_draws += pdraws[w];

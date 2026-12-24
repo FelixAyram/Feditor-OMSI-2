@@ -998,6 +998,7 @@ struct Gen {
     std::once_flag lots_once;
     void load_stock();
     void plan_houses();
+    void hide_walls(); // (route_map_gen_walls.inc.cpp)
     [[nodiscard]] double street_within(V2d p, double most) const;
     [[nodiscard]] bool house_shows(const std::vector<V2d>& poly, int floors) const;
     struct Look { // what the photo shows on a lot: shares of its points, and how much its lightness varies
@@ -1049,6 +1050,7 @@ struct Gen {
 #include "routegen/route_map_gen_green.inc.cpp"
 #include "routegen/route_map_gen_ground.inc.cpp"
 #include "routegen/route_map_gen_houses.inc.cpp"
+#include "routegen/route_map_gen_walls.inc.cpp"
 #include "routegen/route_map_gen_edits.inc.cpp"
 #include "routegen/route_map_gen_picture.inc.cpp"
 #include "routegen/route_map_gen_build.inc.cpp"

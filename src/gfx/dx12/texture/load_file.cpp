@@ -11,7 +11,9 @@
 #include <objbase.h>
 
 #include <atomic>
+#include <chrono>
 #include <execution>
+#include "omsi/quiet_parallel.hpp"
 #include <fstream>
 #include <memory>
 #include <mutex>
@@ -34,6 +36,7 @@ std::unordered_map<std::string, std::shared_ptr<CpuRgbaImage>> g_cpu_tex;
 std::unordered_map<std::string, std::shared_ptr<const texture_detail::RgbaMipChain>> g_mip_tex;
 std::unordered_map<std::string, std::shared_ptr<std::vector<std::uint8_t>>> g_raw_tex;
 std::size_t g_raw_tex_bytes = 0;
+std::deque<std::string> g_staged_order; // keys of g_mip_tex whose levels wait in upload memory, oldest first
 std::deque<std::string> g_raw_order; // keys in the order they came (the oldest go first when full)
 constexpr std::size_t kRawTexCap = 384ull << 20;
 
@@ -120,9 +123,30 @@ bool texture_being_read(const std::filesystem::path& path) {
 }
 
 void cpu_mip_cache_put(const std::filesystem::path& path, RgbaMipChain chain) {
-    if (chain.levels == 0 || chain.mips.empty()) return;
+    if (chain.levels == 0 || (chain.mips.empty() && !chain.staged)) return;
+    std::shared_ptr<const RgbaMipChain> was; // (freed after the lock is released)
     std::lock_guard<std::mutex> lock(g_cpu_tex_mu);
+    if (chain.staged) g_staged_order.push_back(cpu_tex_key(path));
+    if (const auto it = g_mip_tex.find(cpu_tex_key(path)); it != g_mip_tex.end()) was = it->second;
     g_mip_tex[cpu_tex_key(path)] = std::make_shared<const RgbaMipChain>(std::move(chain));
+}
+
+bool drop_oldest_staged() {
+    std::shared_ptr<const RgbaMipChain> gone; // (freed after the lock is released)
+    std::lock_guard<std::mutex> lock(g_cpu_tex_mu);
+    while (!g_staged_order.empty()) {
+        const auto it = g_mip_tex.find(g_staged_order.front());
+        g_staged_order.pop_front();
+        if (it == g_mip_tex.end() || !it->second->staged) continue; // (went up already)
+        if (std::chrono::steady_clock::now() - it->second->staged->since < std::chrono::seconds(20)) {
+            g_staged_order.push_front(it->first);
+            return false;
+        }
+        gone = std::move(it->second);
+        g_mip_tex.erase(it);
+        return true;
+    }
+    return false;
 }
 
 void cpu_texture_cache_invalidate(const std::filesystem::path& path) {
@@ -352,7 +376,9 @@ void prefetch_textures_cpu(const std::vector<std::filesystem::path>& paths_in, c
         std::lock_guard<std::mutex> lock(g_cpu_tex_mu);
         for (auto& c : cands) {
             if (c.raw_only) {
-                if (g_raw_tex.find(c.key) == g_raw_tex.end()) raw_work.push_back(std::move(c.load_p));
+                // (marked as being read, as the others: unmarked, the main thread read the same file beside the worker)
+                if (g_raw_tex.find(c.key) == g_raw_tex.end() && g_mip_tex.find(c.key) == g_mip_tex.end() && g_reading.insert(c.key).second)
+                    raw_work.push_back(std::move(c.load_p));
                 continue;
             }
             if (g_mip_tex.find(c.key) != g_mip_tex.end()) continue;
@@ -367,16 +393,19 @@ void prefetch_textures_cpu(const std::vector<std::filesystem::path>& paths_in, c
             g_reading.erase(cpu_tex_key(p));
         }
     };
-    std::for_each(std::execution::par, raw_work.begin(), raw_work.end(), [](const std::filesystem::path& p) {
+    omsi::for_each_quiet(raw_work.begin(), raw_work.end(), [](const std::filesystem::path& p) {
+        const ReadDone done{p};
         try {
             std::vector<std::uint8_t> bytes;
-            if (texture_detail::read_file_bytes(p, bytes)) texture_detail::raw_file_cache_put(p, std::move(bytes));
+            if (!texture_detail::read_file_bytes(p, bytes)) return;
+            if (texture_detail::RgbaMipChain ready; texture_detail::stage_dds(bytes, ready)) texture_detail::cpu_mip_cache_put(p, std::move(ready));
+            else texture_detail::raw_file_cache_put(p, std::move(bytes));
         } catch (...) {
         }
     });
     if (work.empty()) return;
 
-    std::for_each(std::execution::par, work.begin(), work.end(), [exact](const std::filesystem::path& p) {
+    omsi::for_each_quiet(work.begin(), work.end(), [exact](const std::filesystem::path& p) {
         const ReadDone done{p};
         try {
             (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -386,6 +415,7 @@ void prefetch_textures_cpu(const std::vector<std::filesystem::path>& paths_in, c
                 // Mip chain (scale/dilate/box filter) is pure CPU: build it here on the worker.
                 auto chain = texture_detail::build_rgba_mip_chain(img->rgba.data(), img->width, img->height, img->width * 4u, 0);
                 if (!exact) texture_detail::compress_mip_chain(chain);
+                texture_detail::stage_mip_chain(chain);
                 texture_detail::cpu_mip_cache_put(p, std::move(chain));
             }
         } catch (...) {

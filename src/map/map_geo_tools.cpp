@@ -2,6 +2,7 @@
 #include "ui/i18n.hpp"
 #include "omsi/fs_cow.hpp"
 #include "omsi/map_geo_tools.hpp"
+#include "omsi/prefs_freeze.hpp"
 #include "omsi/editor_map_workspace.hpp"
 
 #include "omsi/cfg_document.hpp"

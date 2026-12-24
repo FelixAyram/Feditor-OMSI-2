@@ -141,6 +141,7 @@ add_library(omsi_core
     src/gfx/dx12/o3d/surface_maps.cpp
     src/gfx/dx12/o3d/water.cpp
     src/gfx/dx12/o3d/wet_mirror.cpp
+    src/gfx/dx12/o3d/far_textures.cpp
     src/gfx/dx12/o3d/visibility.cpp
     src/gfx/dx12/renderer/command.cpp
     src/gfx/dx12/renderer/depth.cpp
@@ -185,8 +186,11 @@ add_library(omsi_core
     src/ui/map_editor_imgui_panel.cpp
     src/ui/map_hub.cpp
     src/ui/route_import_window.cpp
+    src/ui/house_options.cpp
+    src/ui/provider_picker.cpp
     src/ui/route_preview_window.cpp
     src/ui/map_merge_ui.cpp
+    src/ui/perf_panel.cpp
     src/ui/path_editor_panel.cpp
     src/ui/win32_dark.cpp
     src/ui/editor_shortcuts.cpp
@@ -248,6 +252,7 @@ add_executable(omsi_f4_viewer
     src/app/updater.cpp
     src/app/streetview.cpp
     src/app/earth3d.cpp
+    src/app/earth3d_export.cpp
     res/feditor.rc
 )
 target_link_libraries(omsi_f4_viewer PRIVATE omsi_core)
@@ -459,4 +464,9 @@ if(MSVC)
             tile_stream_load_test omsi_o3d_microbench)
         target_precompile_headers(${_omsi_tgt} PRIVATE "${_omsi_pch}")
     endforeach()
+endif()
+
+# Eighteen languages of texts: more sections than a plain object file holds.
+if(MSVC)
+  set_source_files_properties(src/ui/i18n_more.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
 endif()

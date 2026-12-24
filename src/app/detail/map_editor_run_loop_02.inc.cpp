@@ -446,8 +446,8 @@
                     panel.set_status(omsi::ui::i18n::tr_lit("Attach place: usá LMB para asentar o Esc para cancelar (G ignorado)"));
                 } else if (edit_mode == EditMode::Grab || edit_mode == EditMode::GrabHeight) {
                     // Second G: cancel first G (restore start pose). Drop matching undo snap.
-                    pop_undo("grab_g_cancel");
                     clear_fill_temps();
+                    if (shift_s_move.active || group_grab_active || !undo_grab_open) pop_undo("grab_g_cancel");
                     editor_log::event("KEY_G", "cancel | " + session_state());
                     if (shift_s_move.active) {
                         shift_s_move_restore_starts(true);
@@ -505,6 +505,7 @@
                         remesh_spline(s);
                         show_spline_at(static_cast<std::size_t>(selected_spline));
                     }
+                    undo_grab_restore();
                     edit_mode = EditMode::None;
                     grabbing = false;
                     g_tap = 0;
@@ -1275,6 +1276,89 @@
                 obj_grab_axis = -1;
                 log::info("editor grab HEIGHT only (Z) — restored G pose, LMB=place Esc/GG=cancel");
             }
+            // One step back or forward (Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y and the buttons of the .sco path editor).
+            const auto editor_history_step = [&](const bool redo) {
+                auto& from = redo ? redo_stack : undo_stack;
+                auto& to = redo ? undo_stack : redo_stack;
+                if (from.empty()) {
+                    editor_log::event(redo ? "REDO_EMPTY" : "UNDO_EMPTY", session_state());
+                    panel.set_status(redo ? omsi::ui::i18n::tr_lit("Redo: vacio") : omsi::ui::i18n::tr_lit("Undo: vacio"));
+                    return;
+                }
+                auto snap = std::move(from.back());
+                from.pop_back();
+                redo_kept.clear();
+                undo_cancelled.reset();
+                const std::string action = snap.action;
+                const std::string brief = snap_brief(snap);
+                to.push_back(capture_editor_snapshot());
+                to.back().action = action.empty() ? (redo ? "rehacer" : "deshacer") : action;
+                // (the same splines and objects are remeshed on the way back)
+                to.back().focus_spline_ids = snap.focus_spline_ids;
+                to.back().focus_object_ids = snap.focus_object_ids;
+                if (kMaxUndo > 0 && to.size() > kMaxUndo) to.erase(to.begin());
+                terrain_undo_apply(snap, to.back());
+                // the node grab and the fill chain hold ids the restored map may not have
+                fill_temp_ids.clear();
+                fill_temp_pool.clear();
+                spline_grab_target = 0;
+                node_starter_ids.clear();
+                node_starter_fex.clear();
+                node_starter_fey.clear();
+                node_starter_feh.clear();
+                node_ender_ids.clear();
+                node_ender_sx.clear();
+                node_ender_sy.clear();
+                node_ender_sz.clear();
+                node_ender_sh.clear();
+                node_sli_lock_ids.clear();
+                node_sli_lock_paths.clear();
+                node_joint0_valid = false;
+                chain_fix_next_valid = false;
+                const std::int32_t sel_o = selected_object >= 0 && static_cast<std::size_t>(selected_object) < edit_objects.size()
+                                               ? edit_objects[static_cast<std::size_t>(selected_object)].id : 0;
+                const std::int32_t sel_s = selected_spline >= 0 && static_cast<std::size_t>(selected_spline) < edit_splines.size()
+                                               ? edit_splines[static_cast<std::size_t>(selected_spline)].id : 0;
+                apply_editor_snapshot_safe(std::move(snap));
+                // After undo / redo the panel still held the props of the old selection, and its edits of this
+                // frame (or a later drag) were written by id onto the restored items: re-select by id from the
+                // snapshot and refresh the panel, drop this frame's panel edits and the height/rotation HUD.
+                ev.apply_object = ev.apply_spline = ev.apply_spline_mirror_only = false;
+                ev.replace_sel_apply = false;
+                dismiss_adjust_hud();
+                undo_reselect();
+                // the one item that was selected stays so, if it is still there
+                if (selected_object < 0 && selected_spline < 0 && group_sel_obj.empty() && group_sel_spl.empty()) {
+                    for (std::size_t i = 0; sel_o != 0 && selected_object < 0 && i < edit_objects.size(); ++i)
+                        if (edit_objects[i].id == sel_o) {
+                            selected_object = static_cast<int>(i);
+                            show_object_at(i);
+                        }
+                    for (std::size_t i = 0; sel_o == 0 && sel_s != 0 && selected_spline < 0 && i < edit_splines.size(); ++i)
+                        if (edit_splines[i].id == sel_s) {
+                            selected_spline = static_cast<int>(i);
+                            show_spline_at(i);
+                        }
+                }
+                chain_sel_handle_kind = 0;
+                chain_sel_handle_spline = 0;
+                chain_sel_handle_partner = 0;
+                node_click_suppress_body_pick = false;
+                node_height_mode = false;
+                grab_spline_id = 0;
+                node_grab_snap_valid = false;
+                sco_path_edit.select_only(sco_path_edit.sel >= 0 && static_cast<std::size_t>(sco_path_edit.sel) < sco_path_edit.paths.size()
+                                              ? sco_path_edit.sel
+                                              : -1);
+                editor_sfx.play(editor::SfxCue::UndoWhoosh, 0.f, redo ? 1.04f : 1.f, 0.55f);
+                undo_toast_title = redo ? omsi::ui::i18n::tr_lit("Rehacer") : omsi::ui::i18n::tr_lit("Deshacer");
+                undo_toast_detail = action.empty() ? omsi::ui::i18n::tr_lit("(sin nombre)") : action;
+                undo_toast_until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+                panel.set_status(undo_toast_title + ": " + undo_toast_detail);
+                editor_log::event(redo ? "REDO_OK" : "UNDO_OK", "left=" + std::to_string(from.size()) + " applied=" + brief + " | " + session_state());
+                log::info(redo ? "editor redo" : "editor undo");
+            };
+            if (const int want = std::exchange(history_step_wanted, 0); want != 0 && edit_mode == EditMode::None) editor_history_step(want > 0);
             // Ctrl+Alt+Z / Ctrl+Shift+Alt+Z camera undo/redo; Ctrl+Z / Ctrl+Shift+Z editor undo/redo
             const bool z_async = (editor_keys_live || walk_undo_live) &&
                                  (GetAsyncKeyState(sc_vk(ui::EditorAction::Undo, 'Z')) & 0x8000) != 0;
@@ -1337,162 +1421,7 @@
                                                 ? omsi::ui::i18n::tr_lit("Undo en pausa: terminando remallas en segundo plano…")
                                                 : omsi::ui::i18n::tr_lit("Undo bloqueado (modo activo o marquee)")));
                 } else {
-                    const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-                    auto flash_undo_toast = [&](const char* title, const std::string& action) {
-                        undo_toast_title = title;
-                        undo_toast_detail = action.empty() ? omsi::ui::i18n::tr_lit("(sin nombre)") : action;
-                        undo_toast_until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-                        panel.set_status(undo_toast_title + ": " + undo_toast_detail);
-                    };
-                    if (shift) {
-                        if (!redo_stack.empty()) {
-                            const std::size_t redo_before = redo_stack.size();
-                            const std::string redo_snap = snap_brief(redo_stack.back());
-                            const std::string redo_action = redo_stack.back().action;
-                            undo_stack.push_back(capture_editor_snapshot());
-                            undo_stack.back().action = redo_action.empty() ? "rehacer" : redo_action;
-                            undo_stack.back().focus_spline_ids = redo_stack.back().focus_spline_ids;
-                            undo_stack.back().focus_object_ids = redo_stack.back().focus_object_ids;
-                            if (kMaxUndo > 0 && undo_stack.size() > kMaxUndo)
-                                undo_stack.erase(undo_stack.begin());
-                            editor_log::event("UNDO_PUSH",
-                                              "redo_branch_current | " + session_state() + " snap=" +
-                                                  snap_brief(undo_stack.back()));
-                            auto next = std::move(redo_stack.back());
-                            redo_stack.pop_back();
-                            terrain_undo_apply(next, undo_stack.back());
-                            // Rellenar cadena: soltar tracking de temps antes del snapshot
-                            // (GPU de ids removidos lo limpia apply_editor_snapshot).
-                            fill_temp_ids.clear();
-                            fill_temp_pool.clear();
-                            // Tras undo/redo: cancelar grab de nodo y caches de multi-end
-                            // para no tocar ids/indices que el snapshot ya no tiene.
-                            if (edit_mode == EditMode::Grab || edit_mode == EditMode::GrabHeight) {
-                                log::info("[nodo] undo/redo: cancel grab target=" +
-                                          std::to_string(spline_grab_target));
-                                edit_mode = EditMode::None;
-                            }
-                            spline_grab_target = 0;
-                            node_starter_ids.clear();
-                            node_starter_fex.clear();
-                            node_starter_fey.clear();
-                            node_starter_feh.clear();
-                            node_ender_ids.clear();
-                            node_ender_sx.clear();
-                            node_ender_sy.clear();
-                            node_ender_sz.clear();
-                            node_ender_sh.clear();
-                            node_sli_lock_ids.clear();
-                            node_sli_lock_paths.clear();
-                            node_joint0_valid = false;
-                            chain_fix_next_valid = false;
-                            apply_editor_snapshot_safe(std::move(next));
-                            // After undo / redo the panel still held the props of the old selection, and its edits of this
-                            // frame (or a later drag) were written by id onto the restored items: re-select by id from the
-                            // snapshot and refresh the panel, drop this frame's panel edits and the height/rotation HUD.
-                            ev.apply_object = ev.apply_spline = ev.apply_spline_mirror_only = false;
-                            ev.replace_sel_apply = false;
-                            dismiss_adjust_hud();
-                            selected_object = selected_spline = -1;
-                            if (group_sel_obj.size() == 1 && group_sel_spl.empty()) {
-                                selected_object = group_sel_obj.front();
-                                show_object_at(static_cast<std::size_t>(selected_object));
-                            } else if (group_sel_spl.size() == 1 && group_sel_obj.empty()) {
-                                selected_spline = group_sel_spl.front();
-                                show_spline_at(static_cast<std::size_t>(selected_spline));
-                            } else {
-                                panel.clear_selection_props();
-                            }
-                            editor_sfx.play(editor::SfxCue::UndoWhoosh, 0.f, 1.04f, 0.55f);
-                            flash_undo_toast(omsi::ui::i18n::tr_lit("Rehacer"), redo_action);
-                            editor_log::event("REDO_OK", "redo_before=" + std::to_string(redo_before) + "->" +
-                                                              std::to_string(redo_stack.size()) + " applied=" +
-                                                              redo_snap + " | " + session_state());
-                            log::info("editor redo");
-                        } else {
-                            editor_log::event("REDO_EMPTY", session_state());
-                            panel.set_status(omsi::ui::i18n::tr_lit("Redo: vacio"));
-                        }
-                    } else if (!undo_stack.empty()) {
-                        const std::size_t undo_before = undo_stack.size();
-                        const std::string undo_snap = snap_brief(undo_stack.back());
-                        const std::string undo_action = undo_stack.back().action;
-                        redo_stack.push_back(capture_editor_snapshot());
-                        redo_stack.back().action = undo_action.empty() ? "deshacer" : undo_action;
-                        // Same entities the undo will reverse — redo must remesh only those too.
-                        redo_stack.back().focus_spline_ids = undo_stack.back().focus_spline_ids;
-                        redo_stack.back().focus_object_ids = undo_stack.back().focus_object_ids;
-                        editor_log::event("REDO_PUSH",
-                                          "from undo branch snap=" + snap_brief(redo_stack.back()) + " | " +
-                                              session_state());
-                        auto prev = std::move(undo_stack.back());
-                        undo_stack.pop_back();
-                        terrain_undo_apply(prev, redo_stack.back());
-fill_temp_ids.clear();
-                        fill_temp_pool.clear();
-                        if (edit_mode == EditMode::Grab || edit_mode == EditMode::GrabHeight) {
-                            log::info("[nodo] undo/redo: cancel grab target=" +
-                                      std::to_string(spline_grab_target));
-                            edit_mode = EditMode::None;
-                        }
-                        spline_grab_target = 0;
-                        node_starter_ids.clear();
-                        node_starter_fex.clear();
-                        node_starter_fey.clear();
-                        node_starter_feh.clear();
-                        node_ender_ids.clear();
-                        node_ender_sx.clear();
-                        node_ender_sy.clear();
-                        node_ender_sz.clear();
-                        node_ender_sh.clear();
-                        node_sli_lock_ids.clear();
-                        node_sli_lock_paths.clear();
-                        node_joint0_valid = false;
-                        chain_fix_next_valid = false;
-                        apply_editor_snapshot_safe(std::move(prev));
-                        // After undo / redo the panel still held the props of the old selection, and its edits of this
-                        // frame (or a later drag) were written by id onto the restored items: re-select by id from the
-                        // snapshot and refresh the panel, drop this frame's panel edits and the height/rotation HUD.
-                        ev.apply_object = ev.apply_spline = ev.apply_spline_mirror_only = false;
-                        ev.replace_sel_apply = false;
-                        dismiss_adjust_hud();
-                        selected_object = selected_spline = -1;
-                        if (group_sel_obj.size() == 1 && group_sel_spl.empty()) {
-                            selected_object = group_sel_obj.front();
-                            show_object_at(static_cast<std::size_t>(selected_object));
-                        } else if (group_sel_spl.size() == 1 && group_sel_obj.empty()) {
-                            selected_spline = group_sel_spl.front();
-                            show_spline_at(static_cast<std::size_t>(selected_spline));
-                        } else {
-                            panel.clear_selection_props();
-                        }
-                        // Clear transient node/handle state that may reference ids removed by undo.
-                        chain_sel_handle_kind = 0;
-                        chain_sel_handle_spline = 0;
-                        chain_sel_handle_partner = 0;
-                        node_click_suppress_body_pick = false;
-                        node_height_mode = false;
-                        grab_spline_id = 0;
-                        node_grab_snap_valid = false;
-                        if (selected_spline < 0 || static_cast<std::size_t>(selected_spline) >= edit_splines.size())
-                            selected_spline = -1;
-                        if (selected_object < 0 || static_cast<std::size_t>(selected_object) >= edit_objects.size())
-                            selected_object = -1;
-                        if (sco_path_edit.sel >= 0 &&
-                            static_cast<std::size_t>(sco_path_edit.sel) < sco_path_edit.paths.size())
-                            sco_path_edit.select_only(sco_path_edit.sel);
-                        else
-                            sco_path_edit.select_only(-1);
-                        editor_sfx.play(editor::SfxCue::UndoWhoosh, 0.f, 1.f, 0.55f);
-                        flash_undo_toast(omsi::ui::i18n::tr_lit("Deshacer"), undo_action);
-                        editor_log::event("UNDO_OK", "undo_before=" + std::to_string(undo_before) + "->" +
-                                                           std::to_string(undo_stack.size()) + " applied=" +
-                                                           undo_snap + " | " + session_state());
-                        log::info("editor undo");
-                    } else {
-                        editor_log::event("UNDO_EMPTY", session_state());
-                        panel.set_status(omsi::ui::i18n::tr_lit("Undo: vacio"));
-                    }
+                    editor_history_step((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0);
                 }
             } else if (z_async && !z_undo_was && !ctrl) {
                 editor_log::event("KEY_Z", "Z without Ctrl (ignored for undo)");
@@ -1505,6 +1434,8 @@ fill_temp_ids.clear();
             if (y_async && !y_redo_was && ctrl && !alt) {
                 if (edit_mode == EditMode::Mesh) {
                     mesh_redo_face();
+                } else if (junc.active && !typing_ui && junc_hist_pos >= 0) {
+                    junc_redo(); // (as Ctrl+Shift+Z)
                 } else if (view_only) {
                     panel.set_status(omsi::ui::i18n::tr_lit("Modo solo visualización — Ctrl+Y bloqueado"));
                 } else if (panel.current_tool() == ui::EditorTool::TracksTrips ||
@@ -1521,83 +1452,8 @@ fill_temp_ids.clear();
                                                          : (async_remesh_backlog() > 24
                                                                 ? omsi::ui::i18n::tr_lit("Redo en pausa: terminando remallas en segundo plano...")
                                                                 : omsi::ui::i18n::tr_lit("Redo bloqueado (modo activo o marquee)")));
-                } else if (!redo_stack.empty()) {
-                    const std::size_t redo_before = redo_stack.size();
-                    const std::string redo_snap = snap_brief(redo_stack.back());
-                    const std::string redo_action = redo_stack.back().action;
-                    undo_stack.push_back(capture_editor_snapshot());
-                    undo_stack.back().action = redo_action.empty() ? "rehacer" : redo_action;
-                    undo_stack.back().focus_spline_ids = redo_stack.back().focus_spline_ids;
-                    undo_stack.back().focus_object_ids = redo_stack.back().focus_object_ids;
-                    if (kMaxUndo > 0 && undo_stack.size() > kMaxUndo) undo_stack.erase(undo_stack.begin());
-                    auto next = std::move(redo_stack.back());
-                    redo_stack.pop_back();
-                    terrain_undo_apply(next, undo_stack.back());
-                    fill_temp_ids.clear();
-                    fill_temp_pool.clear();
-                    if (edit_mode == EditMode::Grab || edit_mode == EditMode::GrabHeight) {
-                        log::info("[nodo] undo/redo: cancel grab target=" +
-                                  std::to_string(spline_grab_target));
-                        edit_mode = EditMode::None;
-                    }
-                    spline_grab_target = 0;
-                    node_starter_ids.clear();
-                    node_starter_fex.clear();
-                    node_starter_fey.clear();
-                    node_starter_feh.clear();
-                    node_ender_ids.clear();
-                    node_ender_sx.clear();
-                    node_ender_sy.clear();
-                    node_ender_sz.clear();
-                    node_ender_sh.clear();
-                    node_sli_lock_ids.clear();
-                    node_sli_lock_paths.clear();
-                    node_joint0_valid = false;
-                    chain_fix_next_valid = false;
-                    apply_editor_snapshot_safe(std::move(next));
-                    // After undo / redo the panel still held the props of the old selection, and its edits of this
-                    // frame (or a later drag) were written by id onto the restored items: re-select by id from the
-                    // snapshot and refresh the panel, drop this frame's panel edits and the height/rotation HUD.
-                    ev.apply_object = ev.apply_spline = ev.apply_spline_mirror_only = false;
-                    ev.replace_sel_apply = false;
-                    dismiss_adjust_hud();
-                    selected_object = selected_spline = -1;
-                    if (group_sel_obj.size() == 1 && group_sel_spl.empty()) {
-                        selected_object = group_sel_obj.front();
-                        show_object_at(static_cast<std::size_t>(selected_object));
-                    } else if (group_sel_spl.size() == 1 && group_sel_obj.empty()) {
-                        selected_spline = group_sel_spl.front();
-                        show_spline_at(static_cast<std::size_t>(selected_spline));
-                    } else {
-                        panel.clear_selection_props();
-                    }
-                    chain_sel_handle_kind = 0;
-                    chain_sel_handle_spline = 0;
-                    chain_sel_handle_partner = 0;
-                    node_click_suppress_body_pick = false;
-                    node_height_mode = false;
-                    grab_spline_id = 0;
-                    node_grab_snap_valid = false;
-                    if (selected_spline < 0 || static_cast<std::size_t>(selected_spline) >= edit_splines.size())
-                        selected_spline = -1;
-                    if (selected_object < 0 || static_cast<std::size_t>(selected_object) >= edit_objects.size())
-                        selected_object = -1;
-                    if (sco_path_edit.sel >= 0 &&
-                        static_cast<std::size_t>(sco_path_edit.sel) < sco_path_edit.paths.size())
-                        sco_path_edit.select_only(sco_path_edit.sel);
-                    else
-                        sco_path_edit.select_only(-1);
-                    editor_sfx.play(editor::SfxCue::UndoWhoosh, 0.f, 1.04f, 0.55f);
-                    undo_toast_title = omsi::ui::i18n::tr_lit("Rehacer");
-                    undo_toast_detail = redo_action.empty() ? omsi::ui::i18n::tr_lit("(sin nombre)") : redo_action;
-                    undo_toast_until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-                    panel.set_status(undo_toast_title + ": " + undo_toast_detail);
-                    editor_log::event("REDO_OK", "ctrl+y redo_before=" + std::to_string(redo_before) + "->" +
-                                                       std::to_string(redo_stack.size()) + " applied=" + redo_snap +
-                                                       " | " + session_state());
-                    log::info("editor redo (Ctrl+Y)");
                 } else {
-                    panel.set_status(omsi::ui::i18n::tr_lit("Redo: vacio"));
+                    editor_history_step(true);
                 }
             }
             y_redo_was = y_async && ctrl;

@@ -1737,6 +1737,7 @@
     std::deque<AsyncRemeshJob> async_remesh_pending;
     std::deque<AsyncRemeshResult> async_remesh_ready;
     std::unordered_map<std::int32_t, std::uint64_t> async_remesh_gen; // latest gen per id
+    std::unordered_set<std::int32_t> async_remesh_open; // asked for and not shown yet (main thread only)
     std::atomic<bool> async_remesh_stop{false};
     std::atomic<bool> async_remesh_busy{false};
     // where the view is (set by the main thread each frame): the worker meshes the nearest splines first
@@ -1859,6 +1860,7 @@
     };
     auto async_remesh_enqueue = [&](map::SplineInst& s) {
         async_remesh_ensure_worker();
+        async_remesh_open.insert(s.id);
         std::optional<float> chain_z;
         if (s.next_id != 0) {
             for (const auto& n : edit_splines)
@@ -1936,6 +1938,7 @@
                 const auto it = async_remesh_gen.find(r.id);
                 if (it != async_remesh_gen.end() && r.gen != it->second) continue;
             }
+            async_remesh_open.erase(r.id);
             if (!r.ok) {
                 log::warn("async remesh failed id=" + std::to_string(r.id));
                 continue;
@@ -1964,6 +1967,7 @@
             c.bytes = add;
             if (gov.admit(fb, omsi::LoadGovernor::Kind::Spline, c) == omsi::FrameBudget::Admit::Defer) {
                 std::lock_guard<std::mutex> lk(async_remesh_mu);
+                async_remesh_open.insert(r.id);
                 async_remesh_ready.push_front(std::move(r));
                 break;
             }

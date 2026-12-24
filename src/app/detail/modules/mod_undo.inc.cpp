@@ -2,6 +2,10 @@
 
     std::vector<EditorSnapshot> undo_stack;
     std::vector<EditorSnapshot> redo_stack;
+    std::vector<EditorSnapshot> redo_kept;        // what the last push took away: back again if that edit is cancelled
+    std::optional<EditorSnapshot> undo_cancelled; // the step of a cancelled edit, until the map is seen to be as it was
+    bool undo_grab_open = false;                  // the newest step is the one of the move going on
+    int history_step_wanted = 0;                  // a button asked for: -1 undo, 1 redo
     struct CameraSnapshot {
         float target_x = 0.f;
         float target_y = 0.f;
@@ -131,7 +135,10 @@
         undo_stack.back().action = reason ? reason : "";
         fill_snapshot_focus(undo_stack.back());
         if (kMaxUndo > 0 && undo_stack.size() > kMaxUndo) undo_stack.erase(undo_stack.begin());
+        redo_kept = std::move(redo_stack);
         redo_stack.clear();
+        undo_cancelled.reset();
+        undo_grab_open = undo_stack.back().action == "grab_g_start";
         editor_log::event("UNDO_PUSH", std::string(reason) + " | " + session_state() +
                                              " snap=" + snap_brief(undo_stack.back()) +
                                              " focus_s=" + std::to_string(undo_stack.back().focus_spline_ids.size()));
@@ -142,7 +149,9 @@
             editor_log::event("UNDO_POP_SKIP", std::string(reason) + " empty | " + session_state());
             return;
         }
+        if (!redo_kept.empty()) undo_cancelled = std::move(undo_stack.back());
         undo_stack.pop_back();
+        undo_grab_open = false;
         editor_log::event("UNDO_POP",
                           std::string(reason) + " " + std::to_string(before) + "->" +
                               std::to_string(undo_stack.size()) + " | " + session_state());
@@ -152,4 +161,57 @@
                                              " redo=" + std::to_string(redo_stack.size()) + " | " + session_state());
         undo_stack.clear();
         redo_stack.clear();
+        redo_kept.clear();
+        undo_cancelled.reset();
+        undo_grab_open = false;
+    };
+    // Shows in the panel what the restored map has selected (one item: its properties).
+    auto undo_reselect = [&]() {
+        selected_object = selected_spline = -1;
+        if (group_sel_obj.size() == 1 && group_sel_spl.empty()) {
+            selected_object = group_sel_obj.front();
+            show_object_at(static_cast<std::size_t>(selected_object));
+        } else if (group_sel_spl.size() == 1 && group_sel_obj.empty()) {
+            selected_spline = group_sel_spl.front();
+            show_spline_at(static_cast<std::size_t>(selected_spline));
+        } else {
+            panel.clear_selection_props();
+        }
+    };
+    // A cancelled move of one item: its step goes, and what moved along with it (the neighbours of a joint, the links it
+    // let go of) is put back from it - only the item itself was.
+    auto undo_grab_restore = [&]() {
+        if (!undo_grab_open || undo_stack.empty()) return;
+        const auto id_of = [](const auto& v, int i) { return i >= 0 && static_cast<std::size_t>(i) < v.size() ? v[static_cast<std::size_t>(i)].id : 0; };
+        const std::int32_t obj = id_of(edit_objects, selected_object), spl = id_of(edit_splines, selected_spline);
+        apply_editor_snapshot_safe(undo_stack.back());
+        pop_undo("grab_cancel");
+        for (std::size_t i = 0; obj != 0 && i < edit_objects.size(); ++i)
+            if (edit_objects[i].id == obj) {
+                selected_object = static_cast<int>(i);
+                show_object_at(i);
+                return;
+            }
+        for (std::size_t i = 0; spl != 0 && i < edit_splines.size(); ++i)
+            if (edit_splines[i].id == spl) {
+                selected_spline = static_cast<int>(i);
+                show_spline_at(i);
+                return;
+            }
+        undo_reselect();
+    };
+    // Once a frame: a cancelled edit that left the map as it was gives back the steps to redo.
+    auto undo_keep_redo_after_cancel = [&]() {
+        if (edit_mode != EditMode::None) return;
+        undo_grab_open = false;
+        if (!undo_cancelled) return;
+        const EditorSnapshot was = std::move(*undo_cancelled);
+        undo_cancelled.reset();
+        bool same = redo_stack.empty() && was.objects.size() == edit_objects.size() && was.splines.size() == edit_splines.size() &&
+                    was.sco_paths.size() == sco_path_edit.paths.size() && was.sco_path_active == sco_path_edit.active;
+        for (std::size_t i = 0; same && i < edit_objects.size(); ++i) same = object_geom_equal(was.objects[i], edit_objects[i]);
+        for (std::size_t i = 0; same && i < edit_splines.size(); ++i) same = spline_geom_equal(was.splines[i], edit_splines[i]);
+        if (same) redo_stack = std::move(redo_kept);
+        redo_kept.clear();
+        editor_log::event("REDO_KEPT", std::string(same ? "back " : "no ") + std::to_string(redo_stack.size()));
     };

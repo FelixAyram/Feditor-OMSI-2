@@ -2174,6 +2174,7 @@
         if (a.id != b.id || a.mirror != b.mirror) return false;
         if (a.use_delta_height != b.use_delta_height || a.is_spline_h != b.is_spline_h) return false;
         if (a.sli_path.filename() != b.sli_path.filename()) return false;
+        if (a.sli_path != b.sli_path && a.sli_path.parent_path().filename() != b.sli_path.parent_path().filename()) return false;
         // Links: fill-chain temps change prev/next without always moving pos —
         // undo must remesh those "original-looking" neighbors too.
         if (a.prev_id != b.prev_id || a.next_id != b.next_id) return false;
@@ -2187,7 +2188,8 @@
     };
     auto object_geom_equal = [](const map::MapObjectInst& a, const map::MapObjectInst& b) {
         auto approx_eq = [](float x, float y) { return std::fabs(x - y) < 1.e-3f; };
-        return a.id == b.id && a.sco_path == b.sco_path && a.varparent_id == b.varparent_id &&
+        return a.id == b.id && a.sco_path == b.sco_path && a.varparent_id == b.varparent_id && a.strings == b.strings &&
+               a.tree_texture == b.tree_texture && approx_eq(a.tree_height, b.tree_height) && approx_eq(a.tree_aspect, b.tree_aspect) &&
                approx_eq(a.position.x, b.position.x) && approx_eq(a.position.y, b.position.y) &&
                approx_eq(a.position.z, b.position.z) && approx_eq(a.rotation_deg.x, b.rotation_deg.x) &&
                approx_eq(a.rotation_deg.y, b.rotation_deg.y) && approx_eq(a.rotation_deg.z, b.rotation_deg.z);
@@ -2277,7 +2279,12 @@
     };
     auto apply_editor_snapshot = [&](EditorSnapshot snap) {
         const auto t0 = std::chrono::steady_clock::now();
-        undo_remesh_queue.clear(); // drop stale amortized work from prior undo
+        // (what still waited to be meshed shows an older shape: this step may not touch it, so it is meshed anyway -
+        //  two quick Ctrl+Z left roads of the first one drawn as they were before it)
+        std::unordered_set<std::int32_t> stale_s = std::move(async_remesh_open);
+        async_remesh_open.clear();
+        stale_s.insert(undo_remesh_queue.begin(), undo_remesh_queue.end());
+        undo_remesh_queue.clear();
         async_remesh_invalidate_all(); // results of the pre-undo shapes must not be applied
         // Nota: fill_temp_ids/pool se limpian en el caller (loop_02 Ctrl+Z) porque
         // esas vars se declaran más abajo (mod_spline_chain_handles). Aquí el
@@ -2366,6 +2373,7 @@
         int n_remesh = 0, n_reuse = 0, n_hide = 0, n_defer = 0;
         std::unordered_set<std::int32_t> focus_s(snap.focus_spline_ids.begin(), snap.focus_spline_ids.end());
         std::unordered_set<std::int32_t> focus_o(snap.focus_object_ids.begin(), snap.focus_object_ids.end());
+        focus_s.insert(stale_s.begin(), stale_s.end());
         // True membership changes always need GPU work regardless of focus.
         for (const auto& s : edit_splines) {
             if (!before_s.count(s.id)) focus_s.insert(s.id); // added by this apply
@@ -2442,7 +2450,8 @@
             }
             const auto it = before_s.find(s.id);
             const bool geom_same = (it != before_s.end()) && spline_geom_equal(it->second, s);
-            if (geom_same && has_gpu) {
+            const bool stale = stale_s.count(s.id) != 0;
+            if (geom_same && has_gpu && !stale) {
                 for (const auto c : g->chunks) renderer.set_chunk_visible(c, true);
                 ++n_reuse;
                 continue;

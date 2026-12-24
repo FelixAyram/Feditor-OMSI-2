@@ -8,6 +8,7 @@
 #include "gfx/dx12/texture/internal.hpp"
 #include "omsi/job_system.hpp"
 #include "omsi/logger.hpp"
+#include "omsi/path_utf8.hpp"
 #include "omsi/model_cfg.hpp"
 #include "omsi/visible_runtime.hpp"
 #include "omsi/o3d_format.hpp"
@@ -1565,6 +1566,20 @@ bool HelloO3dRenderer::reload_file_textures() {
         omsi::log::info("reload_file_textures: no file-backed slots");
         return true;
     }
+    // read, made smaller and packed on every processor first: one by one below it held the editor for seconds
+    {
+        std::vector<std::filesystem::path> files;
+        std::unordered_set<std::string> seen;
+        for (const auto& [slot, path] : jobs) {
+            if (is_virtual_path(path) || !seen.insert(omsi::path_utf8(path)).second) continue;
+            texture_detail::cpu_texture_cache_invalidate(path);
+            files.push_back(path);
+        }
+        try {
+            prefetch_textures_cpu(files);
+        } catch (...) {
+        }
+    }
     wait_gpu_idle_for_upload("reload_file_textures_before");
     throw_hr(d.upload_allocator->Reset(), "reload tex alloc reset");
     throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "reload tex cmd reset");
@@ -1574,7 +1589,6 @@ bool HelloO3dRenderer::reload_file_textures() {
             d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + slot);
         const D3D12_GPU_DESCRIPTOR_HANDLE dst_gpu = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, slot);
         try {
-            texture_detail::cpu_texture_cache_invalidate(path);
             const auto tex = load_texture_file(d.device.Get(), d.upload_command_list.Get(), dst_cpu, dst_gpu, path);
             if (!tex.valid) continue;
             // PBR tables and texture_cache hits share descriptors via CopyDescriptorsSimple, so the old
@@ -1598,6 +1612,11 @@ bool HelloO3dRenderer::reload_file_textures() {
     throw_hr(d.upload_command_list->Close(), "reload tex cmd close");
     ID3D12CommandList* lists[] = {d.upload_command_list.Get()};
     d.queue->ExecuteCommandLists(1, lists);
+    // (waited for below: without its own signal the staging buffers went back to the pool while the card still copied
+    //  from them, and textures came out with the texels of others)
+    const UINT64 fv = d.fence_value++;
+    throw_hr(d.queue->Signal(d.fence.Get(), fv), "reload tex Signal");
+    d.pending_tex_upload_fence = fv;
     wait_gpu_idle_for_upload("reload_file_textures_after");
     omsi::log::info("reload_file_textures ok=" + std::to_string(ok) + "/" + std::to_string(jobs.size()) +
                     " max_edge=" + std::to_string(texture_max_edge()));

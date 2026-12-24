@@ -1027,6 +1027,7 @@
         path_rails_cpu_thread = std::thread([splines = std::move(splines), objects = std::move(objects), mesh_def,
                                              modern_thin, have = std::move(have), pack_key,
                                              slots = &path_rails_cpu_slots, &done = path_rails_cpu_done]() {
+            const omsi::BelowNormal quiet;
             auto run = [&]() {
             auto strip = [&](const map::SplineInst& s, float width, float lat0, float h0) {
                 std::vector<o3d::Vertex> verts;
@@ -1095,7 +1096,7 @@
                 if (seen_c.insert(o.o.sco_path.lexically_normal().string()).second) scos.push_back(o.o.sco_path);
             }
             if (slis.size() >= 2) {
-                std::for_each(std::execution::par, slis.begin(), slis.end(), [](const std::filesystem::path& p) {
+                omsi::for_each_quiet(slis.begin(), slis.end(), [](const std::filesystem::path& p) {
                     try {
                         (void)spline::load_sli_shared(p);
                     } catch (...) {
@@ -1105,7 +1106,7 @@
                 (void)spline::load_sli_shared(slis.front());
             }
             if (scos.size() >= 2) {
-                std::for_each(std::execution::par, scos.begin(), scos.end(), [](const std::filesystem::path& p) {
+                omsi::for_each_quiet(scos.begin(), scos.end(), [](const std::filesystem::path& p) {
                     try {
                         (void)sco::load_sco(p);
                     } catch (...) {
@@ -1188,7 +1189,7 @@
             std::vector<std::size_t> idx(jobs.size());
             for (std::size_t i = 0; i < idx.size(); ++i) idx[i] = i;
             if (idx.size() >= 2) {
-                std::for_each(std::execution::par, idx.begin(), idx.end(), [&](std::size_t i) {
+                omsi::for_each_quiet(idx.begin(), idx.end(), [&](std::size_t i) {
                     try {
                     const auto& job = jobs[i];
                     auto [verts, inds] = build_geom(job.parent, job.lat, job.h);
@@ -1430,7 +1431,10 @@
         selected_path_rail = -1;
     };
 
+    std::unordered_map<std::uint64_t, std::int32_t> path_rails_shifted; // owners whose lanes a live drag moved (prs_key -> id)
     auto set_path_rails_offset = [&](std::int32_t owner_id, bool from_obj, float dx, float dy, float dz = 0.f) {
+        if (dx != 0.f || dy != 0.f || dz != 0.f) path_rails_shifted[prs_key(owner_id, from_obj)] = owner_id;
+        else path_rails_shifted.erase(prs_key(owner_id, from_obj));
         for (const auto& rail : path_rails) {
             if (!rail.alive || rail.owner_id != owner_id || rail.from_object != from_obj) continue;
             const auto wt = store_world_transposed(XMMatrixTranslation(dx, dy, dz));
@@ -1672,6 +1676,22 @@
     auto detect_path_rail_changes = [&]() {
         static unsigned frame = 0;
         if (path_rails_detect_paused || path_rails.empty()) return;
+        // The drag is over. What is back where it was (cancelled) gets no new lanes: its own go back too - they stayed
+        // where they had been dragged to. What did move is rebuilt below.
+        if (!path_rails_shifted.empty()) {
+            const auto shifted = std::exchange(path_rails_shifted, {});
+            for (const auto& [k, id] : shifted) {
+                const bool from_obj = (k & 1u) != 0;
+                const auto st = path_rail_sigs.find(k);
+                std::uint64_t sg = 0;
+                if (from_obj) {
+                    if (const auto* o = rail_owner_object(id)) sg = object_rail_sig(*o);
+                } else if (const auto* s = rail_owner_spline(id)) {
+                    sg = spline_rail_sig(*s);
+                }
+                if (st == path_rail_sigs.end() || st->second == sg) set_path_rails_offset(id, from_obj, 0.f, 0.f, 0.f);
+            }
+        }
         // Forced pass right after a G/R/height edit or an undo; otherwise a cheap slice every few frames.
         const bool full = path_rails_detect_now;
         // (a quarter of the rails four times as often: 2500 at once was a hitch of its own)

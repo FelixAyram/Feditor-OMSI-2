@@ -634,7 +634,7 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
     }
     else if (key == "language") {
         try {
-            s.language = (std::clamp)(std::stoi(val), 0, 6);
+            s.language = (std::clamp)(std::stoi(val), 0, omsi::ui::i18n::kLangCount - 1);
         } catch (...) {
         }
     } else if (key == "show_sco_origin") s.show_sco_origin = parse_cfg_bool(val, s.show_sco_origin);
@@ -792,6 +792,9 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         else if (key == "gfx_mirror_px") g.mirror_px = i >= 1024 ? 1024 : i >= 512 ? 512 : 256;
         else if (key == "gfx_mirror_hz") g.mirror_hz = (std::clamp)(i, 0, 60);
         else if (key == "gfx_mirror_min_px") g.mirror_min_px = (std::clamp)(i, 1, 20);
+        else if (key == "gfx_perf_panel") g.perf_panel = (std::min)(i, 2);
+        else if (key == "gfx_no_log") g.no_log = i != 0;
+        else if (key == "gfx_tex_edge") g.tex_edge = v >= 512.f ? 512 : v >= 256.f ? 256 : 128;
     }
     else if (key == "shadow_map_size") {
         try {
@@ -900,6 +903,9 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "gfx_mirror_px=" << ui.gfx.mirror_px << "\r\n";
     out << "gfx_mirror_hz=" << ui.gfx.mirror_hz << "\r\n";
     out << "gfx_mirror_min_px=" << ui.gfx.mirror_min_px << "\r\n";
+    out << "gfx_perf_panel=" << ui.gfx.perf_panel << "\r\n";
+    out << "gfx_no_log=" << (ui.gfx.no_log ? 1 : 0) << "\r\n";
+    out << "gfx_tex_edge=" << ui.gfx.tex_edge << "\r\n";
     out << "gfx_brightness=" << ui.gfx.brightness << "\r\n";
     out << "gfx_edge_fog=" << (ui.gfx.edge_fog ? 1 : 0) << "\r\n";
     out << "laptop_defaults=" << (ui.laptop_defaults ? "1" : "0") << "\r\n";
@@ -986,15 +992,8 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
 
 // The interface language until the user picks one: the one of Windows when the editor has it, English otherwise.
 static int default_ui_language() {
-    switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
-    case LANG_SPANISH: return 0;
-    case LANG_GERMAN: return 2;
-    case LANG_FRENCH: return 3;
-    case LANG_PORTUGUESE: return 4;
-    case LANG_RUSSIAN: return 5;
-    case LANG_CHINESE: return 6;
-    default: return 1;
-    }
+    const int l = omsi::ui::i18n::lang_from_windows();
+    return l >= 0 ? l : 1;
 }
 
 EditorUiSettings parse_editor_ui_doc(const cfg::CfgDocument& doc) {
@@ -1181,6 +1180,7 @@ bool save_editor_geo_settings(const std::filesystem::path& map_root, const Edito
 }
 
 bool save_editor_ui_settings(const std::filesystem::path& /*map_root*/, const EditorUiSettings& ui) {
+    if (omsi::g_ui_prefs_frozen) return true;
     const auto path = options::editor_ui_prefs_path();
     const bool ok = write_editor_ui_cfg(path, ui);
     if (ok) log::info("editor UI prefs saved (global): " + path.string());

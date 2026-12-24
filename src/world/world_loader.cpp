@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstdint>
-#include <execution>
+#include "omsi/quiet_parallel.hpp"
 #include <limits>
 #include <unordered_map>
 #include <unordered_set>
@@ -206,7 +206,7 @@ void warm_tile_cpu_assets(const map::MapTileData& tile, const LoadOptions& opts)
     const bool hdd_mode = hdd_env && hdd_env[0] && hdd_env[0] != '0';
     sco::preload_scos(scos, hdd_mode);
     if (opts.load_splines && !tile.splines.empty()) {
-        std::for_each(std::execution::par, tile.splines.begin(), tile.splines.end(),
+        omsi::for_each_quiet(tile.splines.begin(), tile.splines.end(),
                       [](const map::SplineInst& sp) {
                           try {
                               (void)spline::load_sli_shared(sp.sli_path);
@@ -227,7 +227,7 @@ void warm_tile_cpu_assets(const map::MapTileData& tile, const LoadOptions& opts)
         }
     }
     if (o3ds.size() >= 2) {
-        std::for_each(std::execution::par, o3ds.begin(), o3ds.end(), [](const std::filesystem::path& p) {
+        omsi::for_each_quiet(o3ds.begin(), o3ds.end(), [](const std::filesystem::path& p) {
             try {
                 (void)o3d::load_mapped_shared(p);
             } catch (...) {

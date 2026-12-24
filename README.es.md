@@ -25,11 +25,25 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.30](#novedades-de-la-130) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.31](#novedades-de-la-131) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.31
+
+- **Buscador de líneas más fácil:** «Mapa desde una línea» ahora va por pasos. Escribí la ciudad y elegí de la lista, o escribí sólo el número (por ejemplo 84) y filtrá por país. Al marcar una línea se eligen la ida y la vuelta.
+- **Más idiomas:** italiano, polaco, ucraniano, checo, turco, húngaro, rumano, neerlandés, luxemburgués, japonés y coreano. Son traducciones automáticas: si ves algo raro, avisá.
+- **Ajuste automático de gráficos:** una prueba corta recorre tu mapa y elige la calidad para tu PC. También hay una calidad Mínima para notebooks con poca memoria de video.
+- **Panel de rendimiento:** tocá los FPS para ver promedio, mínimo, 1 % bajo, procesador y placa de video.
+- **Mejor rendimiento:** en nuestra prueba, Grande Porto en Ultra pasó de unos 72 a 90 fps (Ryzen 5 3400G y RX 570, 1600×900). De cerca las texturas quedan nítidas, y a lo lejos usan menos memoria.
+- **Exportar el 3D de Google Earth** (no oficial) para uso personal y educativo.
+- **Casas optimizadas (opcional, en prueba):** el generador puede hacer sólo las paredes que se ven desde las calles.
+- **Opción para no guardar registros** y una ventana de novedades con botones para probar cada cosa.
+- **Correcciones:** texturas que quedaban negras al cambiar la calidad, y deshacer y rehacer al mover objetos.
+
+El resultado depende de la PC, del mapa y de los ajustes.
 
 ## Novedades de la 1.30
 

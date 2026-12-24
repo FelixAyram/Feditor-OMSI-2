@@ -1308,7 +1308,7 @@
             }
         };
         if (out) std::for_each(o3ds.begin(), o3ds.end(), read_one);
-        else std::for_each(std::execution::par, o3ds.begin(), o3ds.end(), read_one);
+        else omsi::for_each_quiet(o3ds.begin(), o3ds.end(), read_one);
         for (std::size_t i = 0; i < o3ds.size(); ++i) {
             if (out) {
                 auto& me = out->meshes[o3d_names[i]];

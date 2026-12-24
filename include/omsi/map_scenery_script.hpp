@@ -38,6 +38,10 @@ public:
     // While attached objects are still going down: only the objects added at the end since the last call (a slice of
     // them). Nothing else is looked at; sync() goes over everything once they are all there.
     void sync_new(const std::vector<map::MapObjectInst>& objects, const std::filesystem::path& omsi_root);
+    // (nothing left for sync_new)
+    [[nodiscard]] bool synced_all(const std::vector<map::MapObjectInst>& objects) const {
+        return synced_n_ == objects.size() && (objects.empty() || objects.back().id == synced_last_id_);
+    }
     void refresh_traffic_indices(const std::vector<map::MapObjectInst>& objects);
     void apply_map_strings(const map::MapObjectInst& obj, const std::vector<std::string>& string_var_names);
 

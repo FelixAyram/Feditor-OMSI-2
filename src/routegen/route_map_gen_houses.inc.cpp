@@ -424,7 +424,10 @@ void Gen::plan_houses() {
 }
 
 void Gen::add_houses(map::MapTileData& t) {
-    std::call_once(lots_once, [&] { plan_houses(); });
+    std::call_once(lots_once, [&] {
+        plan_houses();
+        hide_walls();
+    });
     const TileKey tk{t.grid_x, t.grid_y};
     const auto mine = lots.find(tk);
     if (mine == lots.end()) return;
@@ -461,6 +464,7 @@ void Gen::add_houses(map::MapTileData& t) {
                 h.floors = 1;
                 h.plain_mask = 0xf;
             }
+            else h.roofed = !opt.slim_houses || opt.keep_roofs; // (the slab under a game's building keeps its paving)
             for (auto& p : h.poly) p = (p - c) * k;
             add_house(m, h);
         }
