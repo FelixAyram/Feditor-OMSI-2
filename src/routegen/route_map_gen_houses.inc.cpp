@@ -277,6 +277,7 @@ void Gen::dress_houses() {
                     const Beside by = beside(q);
                     walk &= by.walk && by.edge >= 0;
                     least = (std::min)(least, by.gap), most = (std::max)(most, by.gap);
+                    if (by.gap > 5) break; // (too far to be brought there: a house with no street near has 1e9)
                     for (double d = 0.5; d < by.gap; d += 1) green_ += green(color(q + out * d, 0)), n += 1;
                 }
                 // (a front garden stays; a wall askew to the street has a corner near it only)
@@ -752,6 +753,7 @@ Around Gen::around_of(const Lot& l, V2d c, double k, double z0) const {
         const Beside b = beside(back(q));
         Around::Street s;
         s.gap = b.gap, s.walk = b.walk ? b.side - b.gap : 0.0, s.z = b.z + 0.25 - z0, s.plain = b.walk && b.edge >= 0;
+        if (b.gap > 1e8) s.z = terrain(back(q)) - z0; // (no street near: as high as the ground there)
         return s;
     };
     a.ground = [this, back, z0](V2d q) { return terrain(back(q)) - z0; };

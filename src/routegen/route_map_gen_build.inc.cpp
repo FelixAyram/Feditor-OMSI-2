@@ -596,27 +596,30 @@ void Gen::list_needs() {
             const Spot s = spot(e, pc.s0 + pc.length * 0.5);
             decks.push_back({s.p, s.d, e.cls.half(), pc.length * 0.5 + 0.5, s.z});
         }
+    for (auto& r : routes) need_ways(r.steps);
+}
+
+// the ways one line takes through the crossings, as its streets are numbered now
+void Gen::need_ways(std::vector<Step>& steps) {
     // out of a crossing and straight back into it over a stub (how the avenue is drawn there): not a way a bus drives
-    for (auto& r : routes)
-        for (std::size_t k = 0; k + 3 < r.steps.size();) {
-            const auto a = r.steps[k + 1], b = r.steps[k + 2];
-            bool stub = r.steps[k].edge >= 0 && a.edge >= 0 && b.edge >= 0 && r.steps[k + 3].edge >= 0;
-            if (stub) {
-                const auto &ea = net.edges[static_cast<std::size_t>(a.edge)], &eb = net.edges[static_cast<std::size_t>(b.edge)];
-                stub = (a.fwd ? ea.a : ea.b) == (b.fwd ? eb.b : eb.a) && ea.length + eb.length < 60;
-            }
-            if (stub) r.steps.erase(r.steps.begin() + static_cast<std::ptrdiff_t>(k) + 1, r.steps.begin() + static_cast<std::ptrdiff_t>(k) + 3);
-            else ++k;
-        }
-    for (const auto& r : routes)
-        for (std::size_t k = 1; k < r.steps.size(); ++k) {
-            const auto &a = r.steps[k - 1], &b = r.steps[k];
-            if (a.edge < 0 || b.edge < 0) continue;
+    for (std::size_t k = 0; k + 3 < steps.size();) {
+        const auto a = steps[k + 1], b = steps[k + 2];
+        bool stub = steps[k].edge >= 0 && a.edge >= 0 && b.edge >= 0 && steps[k + 3].edge >= 0;
+        if (stub) {
             const auto &ea = net.edges[static_cast<std::size_t>(a.edge)], &eb = net.edges[static_cast<std::size_t>(b.edge)];
-            const int c = a.fwd ? ea.b : ea.a;
-            if (c != (b.fwd ? eb.a : eb.b) || ea.pieces.empty() || eb.pieces.empty() || net.clusters[static_cast<std::size_t>(c)].joint) continue;
-            needs[c].insert({a.fwd ? ea.pieces.back().id : ea.pieces.front().id, b.fwd ? eb.pieces.front().id : eb.pieces.back().id});
+            stub = (a.fwd ? ea.a : ea.b) == (b.fwd ? eb.b : eb.a) && ea.length + eb.length < 60;
         }
+        if (stub) steps.erase(steps.begin() + static_cast<std::ptrdiff_t>(k) + 1, steps.begin() + static_cast<std::ptrdiff_t>(k) + 3);
+        else ++k;
+    }
+    for (std::size_t k = 1; k < steps.size(); ++k) {
+        const auto &a = steps[k - 1], &b = steps[k];
+        if (a.edge < 0 || b.edge < 0) continue;
+        const auto &ea = net.edges[static_cast<std::size_t>(a.edge)], &eb = net.edges[static_cast<std::size_t>(b.edge)];
+        const int c = a.fwd ? ea.b : ea.a;
+        if (c != (b.fwd ? eb.a : eb.b) || ea.pieces.empty() || eb.pieces.empty() || net.clusters[static_cast<std::size_t>(c)].joint) continue;
+        needs[c].insert({a.fwd ? ea.pieces.back().id : ea.pieces.front().id, b.fwd ? eb.pieces.front().id : eb.pieces.back().id});
+    }
 }
 
 std::vector<std::pair<std::int32_t, std::int32_t>> Gen::missing_ways(int cluster) const {
@@ -1174,6 +1177,7 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
     int off_max = -1;
     CrossCase kc; // (tests)
     ground_of(net, ci, inner[static_cast<std::size_t>(ci)], turns, p);
+    p.beside = streets_beside(ci);
     p.ways_first = c.nodes.size() > 1 || arms.size() > 2;
     std::vector<std::pair<TileKey, Photo>> close; // the photos round here
     if (opt.aerials)
@@ -1263,6 +1267,7 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
         p.corner_radii.clear();
         r = editor::build_junction(arms, opt.omsi_root, p);
     }
+    bare_walks(arms, opt.omsi_root, p, r, p.beside);
     if (const bool own = fit_photo(ci, arms, p, r, seen); fitted) *fitted = own;
     if (r.error.empty() && r.off_road_paths > 0 && p.kind == 0) {
         ++n_off;
@@ -2682,6 +2687,7 @@ bool Gen::run() {
         trim_to_map();
     };
     make_net();
+    fetch_houses(); // (in the background, while the crossings are arranged)
     sample_palette();
     write_library();
     log::info("routegen: streets laid " + std::to_string(secs()) + " s");

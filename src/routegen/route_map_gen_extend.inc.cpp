@@ -971,6 +971,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         }
     };
     make_net();
+    fetch_houses(); // (in the background, while the crossings are arranged)
     library();
     split_crossings(make_net);
     open_mouths(make_net);

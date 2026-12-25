@@ -55,6 +55,10 @@ struct CrossFlaws {
 };
 [[nodiscard]] CrossFlaws flaws_of(const editor::JunctionResult& r, const editor::JunctionParams& p, const std::vector<editor::JunctionWay>& near_,
                                   const SeenAt* seen = nullptr); // (the photo, in the arms' own coordinates)
+// A crossing whose sidewalk lies on the asphalt of a street that only passes by it (the foot of a ramp, two streets on a quay):
+// without one, where that is better. true: r and p are the new ones.
+bool bare_walks(const std::vector<map::SplineInst>& arms, const std::filesystem::path& omsi_root, editor::JunctionParams& p, editor::JunctionResult& r,
+                const std::vector<editor::JunctionWay>& beside);
 // points along a path every ~0.5 m (world: the result's own middle added)
 [[nodiscard]] std::vector<V2d> line_of(const editor::JunctionPath& p, V2d mid);
 

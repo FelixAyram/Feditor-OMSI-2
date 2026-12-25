@@ -60,6 +60,7 @@ void make(Out& o) {
             if (r2.error.empty() && r2.off_road_paths <= o.r.off_road_paths) o.r = std::move(r2), p = q;
         }
     }
+    bare_walks(o.c.arms, {}, p, o.r, o.c.near_);
     if (!o.c.bgr.empty() && o.r.error.empty() && !std::getenv("SIM_PLAIN")) { // as Gen::fit_photo
         auto f = fit_crossing(o.c.arms, {}, p, o.r, read_crossing(o.r.arms, seen, {}), [&, had = -1.0](const editor::JunctionResult& r, const editor::JunctionParams& q) mutable {
             editor::JunctionParams w;

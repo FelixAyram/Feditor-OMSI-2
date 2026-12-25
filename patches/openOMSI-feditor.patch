@@ -1890,26 +1890,43 @@ index 000000000..0ce4793db
 +    matches!(p, Phase::Double | Phase::DoubleOut)
 +}
 diff --git a/crates/omsi-sim/src/ai_traffic/emergency.rs b/crates/omsi-sim/src/ai_traffic/emergency.rs
-index 3225a3610..9a3516dee 100644
+index 3225a3610..def02dcad 100644
 --- a/crates/omsi-sim/src/ai_traffic/emergency.rs
 +++ b/crates/omsi-sim/src/ai_traffic/emergency.rs
-@@ -78,6 +78,15 @@ pub const WARN_GAP: f32 = 50.0;
+@@ -19,7 +19,9 @@
+ //!   car in a junction or on a ring drives on and clears the way;
+ //! - the emergency vehicle takes the corridor once the bodies have made room (`corridor`),
+ //!   and goes round a car standing aside for it on a road of one lane over the other half of
+-//!   the road, waiting for the oncoming traffic like anybody else (`planning::plan_pass`);
++//!   the road, waiting for the oncoming traffic like anybody else (`planning::plan_pass`)
++//!   (Feditor: which stops short of the stretch it needs for that, `ONCOMING`, and is asked
++//!   nothing while the emergency vehicle has its own lane free);
+ //! - a junction it comes to (within `RESERVE_REACH`, or one it is in) is kept for it: the
+ //!   lanes of the junction's object and those crossing them (`Reservation`). Whoever has
+ //!   not claimed a way through it yet waits at the entry - but for the vehicles ahead of it
+@@ -78,6 +80,21 @@ pub const WARN_GAP: f32 = 50.0;
  pub const STUCK_RELEASE: f32 = 8.0;
  /// ... and after this long every car waiting for it.
  pub const STUCK_RELEASE_ALL: f32 = 30.0;
 +/// (Feditor) `Request::side` of a car coming the other way on the other half of a road of one
-+/// lane each way: it draws to its own kerb and stands until the siren is by, which leaves the
-+/// siren the middle of the road round what stands on its own side.
++/// lane each way, while the siren needs that half to get round what stands in its own lane
++/// (`other_half_needed`): it draws to its own kerb and stops short of the stretch the siren
++/// needs; one already in that stretch drives on out of it.
 +pub const ONCOMING: i8 = 2;
-+/// ... within this far (m), and one already closer than `ONCOMING_NEAR` rolls on along the
-+/// kerb instead: stopped right there it stood where the siren wants to pass.
++/// ... looked for this far beyond that stretch (m).
 +pub const ONCOMING_REACH: f32 = 70.0;
-+pub const ONCOMING_NEAR: f32 = 22.0;
++/// They stop this much further off than the pass itself asks for (m) ...
++pub const ONCOMING_SPARE: f32 = 3.0;
++/// ... and one that stands further than this inside that place after all (what the siren goes
++/// round rolled on a little) drives on too: there it would hold the siren up.
++pub const ONCOMING_INSIDE: f32 = 2.0;
++/// They are let go once the siren has stood this long (s): it does not come.
++pub const ONCOMING_RELEASE: f32 = 15.0;
 +
  /// The id a LAN player's emergency vehicle goes by (`u64::MAX - 1 - its session id`); the
  /// player's own is `stats::WAITS_ON_PLAYER`.
  pub fn lan_siren_id(session: u32) -> u64 {
-@@ -86,7 +95,7 @@ pub fn lan_siren_id(session: u32) -> u64 {
+@@ -86,7 +103,7 @@ pub fn lan_siren_id(session: u32) -> u64 {
  
  /// Is car `c` an emergency vehicle on an active drive (see the module)?
  pub fn active(c: &AiCar) -> bool {
@@ -1918,17 +1935,17 @@ index 3225a3610..9a3516dee 100644
  }
  
  /// How far ahead of an emergency vehicle at `speed` m/s the cars react (m from its front).
-@@ -138,7 +147,8 @@ impl Siren {
+@@ -138,7 +155,8 @@ impl Siren {
  
  /// What a car is asked this step: to make way for siren `from`, whose front is `gap` m
  /// behind its rear (negative alongside). `side`: 0 on the siren's own way, -1 / 1 on the
 -/// lanes to its left / right; `adjacent`: right beside it.
 +/// lanes to its left / right; `adjacent`: right beside it. (Feditor) `ONCOMING`: it comes the
-+/// other way on the other half of the road, `gap` m ahead of the siren's front.
++/// other way on the other half of the road, its front `gap` m short of where it is to stop.
  #[derive(Debug, Clone, Copy, PartialEq)]
  pub struct Request {
      pub from: u64,
-@@ -403,6 +413,7 @@ impl TrafficSim {
+@@ -403,6 +421,7 @@ impl TrafficSim {
                  }
              }
          }
@@ -1936,51 +1953,148 @@ index 3225a3610..9a3516dee 100644
          // a siren that has stood for long lets go those it cannot get past (all of them
          // after longer): they drive on rather than wait for one that does not come
          let mut released: Vec<(u64, u64)> = em.released.iter().copied().filter(|p| req.get(&p.0).is_some_and(|r| r.from == p.1)).collect();
-@@ -413,7 +424,7 @@ impl TrafficSim {
+@@ -413,7 +432,11 @@ impl TrafficSim {
                  let Some(&k) = self.index_of.get(&id) else { continue };
                  let c = &self.cars[k];
                  let target = c.make_way.filter(|w| w.from == s.id).map_or(c.state.lateral, |w| w.target);
 -                let blocks = c.make_way.is_none_or(|w| w.drive_on) || !self.passable(c.state.lane, c.state.s, target, c.half_width, &req[&id], s);
-+                let blocks = req[&id].side == ONCOMING || c.make_way.is_none_or(|w| w.drive_on) || !self.passable(c.state.lane, c.state.s, target, c.half_width, &req[&id], s);
++                let blocks = if req[&id].side == ONCOMING {
++                    s.stopped > ONCOMING_RELEASE
++                } else {
++                    c.make_way.is_none_or(|w| w.drive_on) || !self.passable(c.state.lane, c.state.s, target, c.half_width, &req[&id], s)
++                };
                  if (blocks || s.stopped > STUCK_RELEASE_ALL) && !released.contains(&(id, s.id)) {
                      released.push((id, s.id));
                  }
-@@ -429,6 +440,43 @@ impl TrafficSim {
+@@ -429,6 +452,136 @@ impl TrafficSim {
          em.requests = req;
      }
  
-+    /// (Feditor) The cars coming towards each siren on the other half of a road of one lane each
-+    /// way (`ONCOMING`), not across the island of a divided one.
-+    fn oncoming_requests(&self, em: &Emergency, by_lane: &ByLane, req: &mut HashMap<u64, Request>) {
-+        for s in &em.sirens {
-+            let h = horizon(s.speed).min(ONCOMING_REACH);
-+            let mut seen: Vec<usize> = Vec::new();
-+            for &(l, d) in s.way.iter().filter(|w| w.1 <= h && w.0 < self.net.lanes.len()) {
-+                let lane = &self.net.lanes[l];
-+                if lane.left.is_some() || lane.right.is_some() || !self.net.crossings[l].is_empty() {
++    /// (Feditor) How far ahead of its front (m) siren `s` needs the other half of a road of one
++    /// lane each way, `side` m over: up to where it is back in its own lane past what stands
++    /// there - the cars standing aside for it, one double-parked, a bus at its stop - as
++    /// `plan_pass` reckons it. None with its own lane free, or where it cannot go round before
++    /// the next junction.
++    fn other_half_needed(&self, s: &Siren, side: f32, by_lane: &ByLane) -> Option<f32> {
++        let car = s.car.map(|k| &self.cars[k]);
++        // (out there already: until it is out of the oncoming traffic's way again)
++        if let Some(p) = car.and_then(|c| c.passing).filter(|p| !p.aborted) {
++            let left = p.clear_at(s.half_width) - s.odometer;
++            return (left > 0.0).then_some(left + 1.0 + ONCOMING_SPARE);
++        }
++        let h = horizon(s.speed);
++        let mut stands: Vec<(f32, f32)> = Vec::new();
++        let mut junction = f32::MAX;
++        for &(l, d) in &s.way {
++            if d > h || l >= self.net.lanes.len() {
++                break;
++            }
++            let lane = &self.net.lanes[l];
++            if !self.net.crossings[l].is_empty() {
++                junction = d;
++                break;
++            }
++            // (the AI does not go round over a solid line: `plan_pass`)
++            if lane.left.is_some() || lane.right.is_some() || (s.ai && lane.no_overtaking) {
++                break;
++            }
++            for &(j, sj, lat, out) in by_lane.get(&l).map(|v| v.as_slice()).unwrap_or(&[]) {
++                let o = &self.cars[j];
++                let st = &o.state;
++                if out || st.lane != l || Some(j) == s.car {
 +                    continue;
 +                }
-+                // (looked for from both ends: the other half is cut into pieces of its own)
-+                for at in [(-d).clamp(0.0, lane.length()), lane.length() * 0.5, lane.length()] {
-+                    let Some((o, _, side)) = self.net.opposite(l, at) else { continue };
-+                    if seen.contains(&o) || super::planning::divided_carriageway(&self.net, l, o, side) {
++                let on = match o.make_way.filter(|w| w.from == s.id && !w.drive_on) {
++                    // (one still on its way to the kerb gets further on meanwhile)
++                    Some(w) => {
++                        let to_go = match w.hold {
++                            Some(at) => at - st.odometer,
++                            None => (w.ramp.2 + w.ramp.3 - st.odometer).max(st.speed * st.speed / (2.0 * st.decel.max(1.0))),
++                        };
++                        to_go.max(st.speed.min(3.0) * 4.0)
++                    }
++                    None => {
++                        let stays = o.double_parked() || (st.speed < 0.3 && o.standing_for(self.day_time) > 4.0);
++                        // (one in its bay leaves it the lane)
++                        if !stays || lat.abs() > s.half_width + o.half_width + 0.3 {
++                            continue;
++                        }
++                        0.0
++                    }
++                };
++                let front = d + sj + st.front + on;
++                if front > -(s.length + 2.0) {
++                    stands.push((d + sj - st.rear, front));
++                }
++            }
++        }
++        // (those close behind one another are gone round as a whole, `aside_queue`)
++        stands.sort_by(|a, b| a.0.total_cmp(&b.0));
++        let mut end = stands.first()?.1;
++        for &(rear, front) in &stands[1..] {
++            if rear > end + 15.0 {
++                break;
++            }
++            end = end.max(front);
++        }
++        if junction < end + 0.5 * s.length {
++            return None;
++        }
++        let (accel, lat_accel) = car.map_or((2.0, BACK_IN_LAT_ACCEL), |c| (c.state.accel, c.state.lat_accel));
++        let until = (end + s.length + 2.0).max(0.0);
++        // (the AI moves back in at 14 m/s at most, `plan_pass`; a player as fast as he drives)
++        let v = (s.speed * s.speed + 2.0 * accel * 0.85 * until).sqrt().min(if s.ai { 14.0 } else { s.speed.max(14.0) });
++        let back = back_in_ramp(side, v, lat_accel.min(BACK_IN_LAT_ACCEL));
++        Some(until + back * crate::traffic::ramp_progress_for(side, s.half_width + ONCOMING_ROOM) + 2.0 + ONCOMING_SPARE)
++    }
++
++    /// (Feditor) The cars coming towards each siren on the other half of a road of one lane each
++    /// way, while it needs that half (`ONCOMING`): not across the island of a divided road, nor
++    /// from beyond a junction.
++    fn oncoming_requests(&self, em: &Emergency, by_lane: &ByLane, req: &mut HashMap<u64, Request>) {
++        for s in &em.sirens {
++            let Some(&(l, d)) = s.way.first().filter(|w| w.0 < self.net.lanes.len()) else { continue };
++            let lane = &self.net.lanes[l];
++            if lane.left.is_some() || lane.right.is_some() || !self.net.crossings[l].is_empty() {
++                continue;
++            }
++            let at = (-d).clamp(0.0, lane.length());
++            let Some((opp, os, side)) = self.net.opposite(l, at) else { continue };
++            if side < 2.3 || super::planning::divided_carriageway(&self.net, l, opp, side) {
++                continue;
++            }
++            let Some(need) = self.other_half_needed(s, side, by_lane) else { continue };
++            // (in the oncoming lane's own distances: the siren's front, and where they stop)
++            let front = os + at + d;
++            let line = front - need;
++            let lanes = self.net.upstream(opp, front, need + ONCOMING_REACH, 48);
++            let open = |from: usize| {
++                let mut at = Some(from);
++                for _ in 0..lanes.len() {
++                    let Some(l) = at else { break };
++                    if !self.net.crossings[l].is_empty() {
++                        return false;
++                    }
++                    at = lanes.iter().find(|e| e.0 == l).and_then(|e| e.2);
++                }
++                true
++            };
++            for &(o, off, _) in &lanes {
++                let Some(list) = by_lane.get(&o).filter(|_| open(o)) else { continue };
++                for &(j, sj, _, out) in list {
++                    let c = &self.cars[j];
++                    let st = &c.state;
++                    if out || st.lane != o || c.is_rail() || c.is_bus() || c.rider.is_some() || em.is_siren(c.id) || req.contains_key(&c.id) {
 +                        continue;
 +                    }
-+                    seen.push(o);
-+                    for &(j, sj, _, out) in by_lane.get(&o).map(|v| v.as_slice()).unwrap_or(&[]) {
-+                        let c = &self.cars[j];
-+                        if out || c.state.lane != o || c.is_rail() || c.is_bus() || em.is_siren(c.id) || req.contains_key(&c.id) {
-+                            continue;
-+                        }
-+                        // (straight ahead of the siren, off its front)
-+                        let p = self.net.lanes[o].at(sj).0;
-+                        let Some((sl, _)) = lane.nearest_point(p) else { continue };
-+                        let gap = d + sl - c.state.front;
-+                        if gap > h || gap + c.state.front + c.state.rear < -s.length {
-+                            continue;
-+                        }
-+                        req.insert(c.id, Request { from: s.id, gap, side: ONCOMING, adjacent: true });
++                    let nose = sj + off + st.front;
++                    let gap = line - nose;
++                    // (once asked it is until the siren is by; one far off comes to it yet)
++                    let was = c.make_way.is_some_and(|w| w.from == s.id);
++                    if (!was && gap > st.speed * 4.0 + 15.0) || nose - st.front - st.rear > front + s.length {
++                        continue;
 +                    }
++                    req.insert(c.id, Request { from: s.id, gap, side: ONCOMING, adjacent: true });
 +                }
 +            }
 +        }
@@ -1989,22 +2103,22 @@ index 3225a3610..9a3516dee 100644
      /// Can siren `s` get past a car (`half_width`) standing on `lane` at `at`, `target` m
      /// across it (where it moves to)? By the lateral room the planners judge a lead by
      /// (`obstacle_from`), or, on a road of one lane, over the other half of the road.
-@@ -635,7 +683,13 @@ impl TrafficSim {
+@@ -635,7 +788,13 @@ impl TrafficSim {
          let siren = !self.emergency.sirens.is_empty() && self.emergency.is_siren(id);
          let car = &self.cars[i];
          let st = &car.state;
 -        let mut cap = car.make_way.filter(|w| !w.drive_on && (st.lateral - w.target).abs() > 0.05).map(|_| WALK);
-+        // (Feditor: one coming towards it rolls to the kerb a little faster; and a driver looking
-+        // for a place to park goes slowly along the parked cars)
++        // (Feditor: one coming towards it draws to the kerb as it brakes for its place; and a
++        // driver looking for a place to park goes slowly along the parked cars)
 +        let oncoming = self.emergency.requests.get(&id).is_some_and(|r| r.side == ONCOMING);
-+        let mut cap = car.make_way.filter(|w| (!w.drive_on || oncoming) && (st.lateral - w.target).abs() > 0.05).map(|_| if oncoming { 3.0 } else { WALK });
++        let mut cap = car.make_way.filter(|w| !w.drive_on && !oncoming && (st.lateral - w.target).abs() > 0.05).map(|_| WALK);
 +        if cap.is_none() && car.seek_until > self.time {
 +            cap = Some(super::curb::SEEK_SPEED);
 +        }
          // (the owner of a junction crossed against the light, and those leading it through,
          // from the speed that braking gently brings down to the crawl at the line)
          if let Some(r) = self.emergency.reservations.iter().find(|r| r.crawl && (r.owner == id || r.leaders.contains(&id))) {
-@@ -668,7 +722,13 @@ impl TrafficSim {
+@@ -668,7 +827,13 @@ impl TrafficSim {
      pub fn emergency_way(&mut self, i: usize, ts: &TickScene, sc: &super::lateral::SideScene) -> Option<Option<f32>> {
          let id = self.cars[i].id;
          let Some(req) = self.emergency.requests.get(&id).copied() else {
@@ -2019,25 +2133,108 @@ index 3225a3610..9a3516dee 100644
              return None;
          };
          let car = &self.cars[i];
-@@ -746,7 +806,11 @@ impl TrafficSim {
+@@ -685,7 +850,7 @@ impl TrafficSim {
+             None => {
+                 let mut w = self.begin_make_way(i, req, ts, sc);
+                 // (still not clear: it stays where it stopped)
+-                if w.vetoed {
++                if w.vetoed || req.side == ONCOMING {
+                     w.hold = before.and_then(|b| b.hold);
+                 }
+                 w
+@@ -697,7 +862,15 @@ impl TrafficSim {
+         st.lateral_ramp = w.ramp;
+         let over = (st.lateral - w.target).abs() <= 0.05;
+         let mut stop = None;
+-        if over && !w.drive_on {
++        if req.side == ONCOMING {
++            // (Feditor: short of the stretch the siren needs, or on out of it; never further on
++            // again than it first meant to)
++            w.drive_on |= req.gap < -ONCOMING_INSIDE;
++            let odo = st.odometer;
++            let there = odo + req.gap.max(st.speed * st.speed / (2.0 * st.decel.max(1.0)) + 0.3);
++            w.hold = (!w.drive_on).then(|| w.hold.map_or(there, |at| at.min(there)));
++            stop = w.hold.map(|at| st.front + (at - odo).max(0.0) + 0.6);
++        } else if over && !w.drive_on {
+             let odo = st.odometer;
+             let at = *w.hold.get_or_insert(odo + st.speed * st.speed / (2.0 * st.decel.max(1.0)) + 0.3);
+             // (a stop point is kept 0.6 m off)
+@@ -746,7 +919,12 @@ impl TrafficSim {
              }
          }
          let ramp = if (target - st.lateral).abs() < 0.05 { (target, target, odo, 1.0) } else { (st.lateral, target, odo, len) };
 -        let drive_on = self.emergency.siren(req.from).is_none_or(|s| !self.passable(st.lane, st.s, target, car.half_width, &req, s));
 +        let drive_on = if req.side == ONCOMING {
-+            req.gap < ONCOMING_NEAR
++            // (no room left to stop short of the stretch the siren needs)
++            req.gap < if st.speed < 0.5 { -ONCOMING_INSIDE } else { st.speed * st.speed / (2.0 * st.decel.max(1.0)) }
 +        } else {
 +            self.emergency.siren(req.from).is_none_or(|s| !self.passable(st.lane, st.s, target, car.half_width, &req, s))
 +        };
          let w = MakeWay { from: req.from, target, ramp, hold: None, drive_on, vetoed, time: self.time };
          if ts.debug {
              log::info!("t={:.1}: car {} makes way for emergency vehicle {} ({:.1} m behind): to {target:+.2} m{}", self.time, car.id, req.from, req.gap, if w.drive_on { ", driving on" } else { "" });
+diff --git a/crates/omsi-sim/src/ai_traffic/emergency_tests.rs b/crates/omsi-sim/src/ai_traffic/emergency_tests.rs
+index d33e8c5d8..b22019ca0 100644
+--- a/crates/omsi-sim/src/ai_traffic/emergency_tests.rs
++++ b/crates/omsi-sim/src/ai_traffic/emergency_tests.rs
+@@ -702,38 +702,45 @@ fn two_way() -> Network {
+     net
+ }
+ 
++/// (Feditor) The oncoming cars stop for it, so it goes round while more of them come; for
++/// oncoming traffic that does not stop (other emergency vehicles) it waits.
+ #[test]
+ fn it_goes_round_a_car_making_way_but_waits_for_the_oncoming_traffic() {
+     let f = Fixture::new();
+-    for oncoming in [false, true] {
++    for oncoming in ["nobody", "cars", "sirens"] {
+         let mut t = sim(&f, two_way(), 0);
+         let slow = car(&mut t, &f, 0, 150.0, 2, 8.0);
+         let e = siren(&mut t, &f, 0, 90.0, 1, 12.0);
+         let mut next_id = 10;
+         let mut made_way = false;
++        let mut let_by = false;
+         let mut past_at = None;
+         for k in 0..(60.0 / super::fixed_step::SIM_DT) as usize {
+             let secs = k as f32 * super::fixed_step::SIM_DT;
+-            // a stream of cars coming the other way for the first 25 s
+-            if oncoming && secs < 25.0 && !t.cars.iter().any(|c| c.state.lane == 1 && c.state.s < 1270.0) {
++            // a stream of vehicles coming the other way for the first 25 s
++            if oncoming != "nobody" && secs < 25.0 && !t.cars.iter().any(|c| c.state.lane == 1 && c.state.s < 1270.0) {
+                 car(&mut t, &f, 1, 1240.0, next_id, 11.0);
++                set_priority(&mut t, next_id, oncoming == "sirens");
+                 next_id += 1;
+             }
+             step(&mut t);
+             assert!(any_overlap(&t).is_none(), "bodies met at {secs:.1} s");
+             let (Some(c), Some(x)) = (find(&t, e), find(&t, slow)) else { break };
+             made_way |= x.make_way.is_some_and(|w| w.from == e);
++            let_by |= t.cars.iter().any(|c| c.state.lane == 1 && c.make_way.is_some_and(|w| w.from == e && w.hold.is_some()));
+             if past_at.is_none() && c.state.s - c.state.rear > x.state.s + x.state.front {
+                 past_at = Some(secs);
+             }
+         }
+         assert!(made_way, "the slow car made way");
+-        let past = past_at.expect("the emergency vehicle got past");
+-        if oncoming {
++        assert_eq!(let_by, oncoming == "cars", "{oncoming}: who stopped for it");
++        let Some(past) = past_at else { panic!("{oncoming}: the emergency vehicle did not get past") };
++        if oncoming == "sirens" {
+             assert!(past > 25.0, "it went round while the other lane's traffic came ({past:.1} s)");
+         } else {
+-            assert!(past < 25.0, "it took {past:.1} s to get past");
++            assert!(past < 25.0, "{oncoming}: it took {past:.1} s to get past");
+         }
++        assert!(t.cars.iter().all(|c| c.state.lane != 1), "{oncoming}: the oncoming traffic drove on");
+     }
+ }
+ 
 diff --git a/crates/omsi-sim/src/ai_traffic/feditor_curb_tests.rs b/crates/omsi-sim/src/ai_traffic/feditor_curb_tests.rs
 new file mode 100644
-index 000000000..341ba02d6
+index 000000000..5b86c414a
 --- /dev/null
 +++ b/crates/omsi-sim/src/ai_traffic/feditor_curb_tests.rs
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,227 @@
 +//! (Feditor) Life at the kerb and round a siren (`curb`, `emergency`): the manoeuvres end where
 +//! they should, a driver parks between two parked cars and drives off again, a parked car of the
 +//! map leaves, cars are left double-parked only where they can be passed, the oncoming traffic
@@ -2231,16 +2428,20 @@ index 000000000..341ba02d6
 +    let f = Fixture::new();
 +    let mut t = traffic(&f, road(true));
 +    let siren = add_car(&mut t, &f, 0, 20.0, 0x51, Some(12.0));
-+    let other = add_car(&mut t, &f, 1, 150.0, 0x1052, Some(10.0));
++    let other = add_car(&mut t, &f, 1, 110.0, 0x1052, Some(10.0));
++    // (it needs their half of the road to get round this one)
++    let ahead = add_car(&mut t, &f, 0, 75.0, 0x2053, Some(8.0));
 +    t.cars[0].on_call = true;
-+    let (mut asked, mut aside) = (false, false);
++    let (mut asked, mut aside, mut passed) = (false, false, false);
 +    for _ in 0..(25.0 / 0.05) as usize {
 +        t.tick(0.05, None);
++        let y = |id: u64| t.cars.iter().find(|c| c.id == id).map(|c| c.vehicle.position.y);
++        passed |= y(ahead).is_some_and(|a| y(siren).is_none_or(|s| s > a + 5.0));
 +        asked |= t.emergency.requests.get(&other).is_some_and(|r| r.from == siren && r.side == emergency::ONCOMING);
 +        // (its own right is the west)
 +        aside |= t.cars.iter().find(|c| c.id == other).is_some_and(|c| c.vehicle.position.x < -1.95);
 +    }
-+    assert!(asked && aside, "asked {asked}, drew aside {aside}");
++    assert!(asked && aside && passed, "asked {asked}, drew aside {aside}, went round {passed}");
 +    assert!(t.cars.iter().find(|c| c.id == other).is_none_or(|c| c.make_way.is_none()), "and drives on afterwards");
 +}
 +
@@ -2841,7 +3042,7 @@ index b4712b368..7465e220d 100644
                      let along = (f.fwd.dot(dir) as f32 * f.speed).max(0.0);
                      let acc = if along > 0.1 {
 diff --git a/crates/omsi-sim/src/ai_traffic/planning.rs b/crates/omsi-sim/src/ai_traffic/planning.rs
-index 0da332314..ef5a86071 100644
+index 0da332314..e130aa0d1 100644
 --- a/crates/omsi-sim/src/ai_traffic/planning.rs
 +++ b/crates/omsi-sim/src/ai_traffic/planning.rs
 @@ -93,7 +93,7 @@ impl TrafficSim {
@@ -2930,13 +3131,48 @@ index 0da332314..ef5a86071 100644
              || !standing
              || self.cars[i].light_hold
              || self.cars[i].yielding
-@@ -1081,6 +1097,10 @@ impl TrafficSim {
+@@ -1047,6 +1063,32 @@ impl TrafficSim {
+         let limit = self.net.lanes[opp].speed_limit_kmh / 3.6;
+         let look = (limit.clamp(8.0, 20.0) * (t_need + 1.0) + 20.0).min(300.0);
+         let lanes = self.net.upstream(opp, from, look, 48);
++        // (Feditor) who stands, or is about to, short of the stretch to let this emergency vehicle
++        // by (`emergency::ONCOMING`): neither he comes nor those behind him
++        let me = self.cars[i].id;
++        let mut held: Vec<(usize, f32)> = Vec::new();
++        if self.emergency.is_siren(me) {
++            for &(l, off, _) in &lanes {
++                for &(j, s_j, _, foreign) in by_lane.get(&l).into_iter().flatten() {
++                    let o = &self.cars[j];
++                    let hold = o.make_way.filter(|w| w.from == me && !w.drive_on && !foreign && o.state.lane == l).and_then(|w| w.hold);
++                    if hold.is_some_and(|at| s_j + off + o.state.front + (at - o.state.odometer).max(0.0) <= from) {
++                        held.push((l, s_j));
++                    }
++                }
++            }
++        }
++        let waits_behind = |l: usize, s: f32, next: Option<usize>| {
++            let mut at = next;
++            for _ in 0..lanes.len() {
++                let Some(n) = at else { break };
++                if held.iter().any(|h| h.0 == n) {
++                    return true;
++                }
++                at = lanes.iter().find(|e| e.0 == n).and_then(|e| e.2);
++            }
++            held.iter().any(|h| h.0 == l && s <= h.1)
++        };
+         for &(l, off, into) in &lanes {
+             let Some(list) = by_lane.get(&l) else {
+                 continue;
+@@ -1081,6 +1123,12 @@ impl TrafficSim {
                      continue; // past it already
                  }
                  let front = c + o.state.front;
-+                // (Feditor: one standing at its kerb for this emergency vehicle does not come)
-+                if front <= from && o.state.speed < 1.0 && o.make_way.is_some_and(|w| w.from == self.cars[i].id && w.hold.is_some()) {
-+                    continue;
++                if !held.is_empty() && o.state.lane == l {
++                    let next = o.state.planned_next.filter(|p| lanes.iter().any(|e| e.0 == *p)).or(into);
++                    if waits_behind(l, s_j, next) {
++                        continue;
++                    }
 +                }
                  if front > from {
                      return Some((o.id, 0.0));

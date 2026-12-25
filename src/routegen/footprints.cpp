@@ -697,49 +697,111 @@ bool RoofHeights::load(const std::vector<LatLon>& places, const fs::path& cache,
     if (want.empty()) return err = bad > 0 ? "Google's server does not answer" : "the data has nothing there", false;
     const std::vector<std::tuple<int, int, int>> list(want.begin(), want.end());
     std::mutex mu;
-    std::atomic<int> lost{0};
-    several(static_cast<int>(list.size()), 8, stop, [&](int k) {
-        const auto& one = list[static_cast<std::size_t>(k)];
-        const int fi = std::get<0>(one), tx = std::get<1>(one), ty = std::get<2>(one);
-        const File& f = *files_[static_cast<std::size_t>(fi)];
-        const fs::path kept = dir / (f.stem + "_" + std::to_string(tx) + "_" + std::to_string(ty) + ".dm");
-        std::vector<std::uint16_t> v(static_cast<std::size_t>(kKept) * kKept, 0);
-        if (const Bytes b = read_file(kept); b.size() == v.size() * 2) std::memcpy(v.data(), b.data(), b.size());
-        else {
-            // one value in every four of a band
-            const auto band = [&](int n, std::vector<float>& o) {
-                const auto i = static_cast<std::size_t>((n * f.rows() + ty) * f.cols() + tx);
-                const Bytes z = f.size[i] ? fetch(bucket + f.name, stop, f.at[i], f.size[i]) : Bytes{};
-                if (z.empty()) return false;
-                auto raw = inflate(z.data(), z.size(), true);
-                constexpr std::size_t kRow = std::size_t{kSide} * 4;
-                if (!raw || raw->size() < kRow * kSide) return false;
-                o.assign(static_cast<std::size_t>(kKept) * kKept, 0.f);
-                for (std::size_t y = 0; y < kKept; ++y) {
-                    std::uint8_t* q = raw->data() + y * 2 * kRow;
-                    for (std::size_t x = 1; x < kRow; ++x) q[x] = static_cast<std::uint8_t>(q[x] + q[x - 1]);
-                    for (std::size_t x = 0; x < kKept; ++x) { // (its bytes apart, the highest first)
-                        const std::uint32_t bits = static_cast<std::uint32_t>(q[x * 2]) << 24 | static_cast<std::uint32_t>(q[kSide + x * 2]) << 16 | static_cast<std::uint32_t>(q[2 * kSide + x * 2]) << 8 | q[3 * kSide + x * 2];
-                        std::memcpy(&o[y * kKept + x], &bits, 4);
-                    }
-                }
-                return true;
-            };
-            std::vector<float> high, sure; // how high; how sure it is that a building stands there
-            if (!band(1, high) || !band(2, sure)) {
-                ++lost;
-                return;
-            }
-            for (std::size_t i = 0; i < v.size(); ++i)
-                if (sure[i] >= 0.33f && high[i] > 0.f && high[i] <= 100.f) v[i] = static_cast<std::uint16_t>((std::max)(1.f, high[i] * 10.f + 0.5f));
-            write_file(kept, v.data(), v.size() * 2);
-        }
+    const auto kept_of = [&](const std::tuple<int, int, int>& t) {
+        return dir / (files_[static_cast<std::size_t>(std::get<0>(t))]->stem + "_" + std::to_string(std::get<1>(t)) + "_" + std::to_string(std::get<2>(t)) + ".dm");
+    };
+    constexpr std::size_t kCells = static_cast<std::size_t>(kKept) * kKept;
+    std::vector<char> have(list.size(), 0);
+    several(static_cast<int>(list.size()), 4, stop, [&](int k) { // the ones read before
+        const auto& t = list[static_cast<std::size_t>(k)];
+        const Bytes b = read_file(kept_of(t));
+        if (b.size() != kCells * 2) return;
+        std::vector<std::uint16_t> v(kCells);
+        std::memcpy(v.data(), b.data(), b.size());
         std::lock_guard<std::mutex> lk(mu);
-        tiles_[{fi, tx, ty}] = std::move(v);
+        tiles_[t] = std::move(v), have[static_cast<std::size_t>(k)] = 1;
     });
+    // The others: a piece is in two bands of its file (how high; how sure it is that a building stands there). Those beside
+    // each other lie one after the other in the file and are asked for at once: it is the asking that takes the time.
+    struct Part {
+        int piece = 0, band = 0; // of list; 0 how high, 1 how sure
+        std::uint64_t at = 0, size = 0;
+    };
+    std::vector<std::vector<Part>> asks;
+    {
+        std::map<int, std::vector<Part>> by_file;
+        for (std::size_t k = 0; k < list.size(); ++k) {
+            if (have[k]) continue;
+            const auto [fi, tx, ty] = list[k];
+            const File& f = *files_[static_cast<std::size_t>(fi)];
+            for (int b = 0; b < 2; ++b) {
+                const auto i = static_cast<std::size_t>(((b + 1) * f.rows() + ty) * f.cols() + tx);
+                by_file[fi].push_back({static_cast<int>(k), b, f.at[i], f.size[i]});
+            }
+        }
+        for (auto& [fi, v] : by_file) {
+            std::sort(v.begin(), v.end(), [](const Part& a, const Part& b) { return a.at < b.at; });
+            for (const Part& q : v) {
+                const bool goes_on = !asks.empty() && files_[static_cast<std::size_t>(fi)].get() == files_[static_cast<std::size_t>(std::get<0>(list[static_cast<std::size_t>(asks.back().front().piece)]))].get() &&
+                                     q.at >= asks.back().back().at + asks.back().back().size && q.at - (asks.back().back().at + asks.back().back().size) <= 65536 &&
+                                     q.at + q.size - asks.back().front().at <= (1u << 20);
+                if (!goes_on) asks.emplace_back();
+                asks.back().push_back(q);
+            }
+        }
+    }
+    struct Half { // a piece on its way
+        std::vector<std::uint16_t> high; // decimetres
+        std::vector<char> sure;
+    };
+    std::vector<Half> half(list.size());
+    // one value in every four of a band
+    const auto unpack = [](const std::uint8_t* z, std::size_t n, std::vector<float>& o) {
+        auto raw = inflate(z, n, true);
+        constexpr std::size_t kRow = std::size_t{kSide} * 4;
+        if (!raw || raw->size() < kRow * kSide) return false;
+        o.assign(kCells, 0.f);
+        for (std::size_t y = 0; y < kKept; ++y) {
+            std::uint8_t* q = raw->data() + y * 2 * kRow;
+            for (std::size_t x = 1; x < kRow; ++x) q[x] = static_cast<std::uint8_t>(q[x] + q[x - 1]);
+            for (std::size_t x = 0; x < kKept; ++x) { // (its bytes apart, the highest first)
+                const std::uint32_t bits = static_cast<std::uint32_t>(q[x * 2]) << 24 | static_cast<std::uint32_t>(q[kSide + x * 2]) << 16 | static_cast<std::uint32_t>(q[2 * kSide + x * 2]) << 8 | q[3 * kSide + x * 2];
+                std::memcpy(&o[y * kKept + x], &bits, 4);
+            }
+        }
+        return true;
+    };
+    several(static_cast<int>(asks.size()), 14, stop, [&](int a) {
+        const auto& ask = asks[static_cast<std::size_t>(a)];
+        const File& f = *files_[static_cast<std::size_t>(std::get<0>(list[static_cast<std::size_t>(ask.front().piece)]))];
+        const std::uint64_t from = ask.front().at, size = ask.back().at + ask.back().size - from;
+        const Bytes z = size ? fetch(bucket + f.name, stop, from, size) : Bytes{};
+        if (z.empty()) return;
+        std::vector<float> o;
+        for (const Part& q : ask) {
+            if (q.size == 0 || !unpack(z.data() + (q.at - from), static_cast<std::size_t>(q.size), o)) continue;
+            std::vector<std::uint16_t> high;
+            std::vector<char> sure;
+            if (q.band == 0) {
+                high.assign(kCells, 0);
+                for (std::size_t i = 0; i < kCells; ++i)
+                    if (o[i] > 0.f && o[i] <= 100.f) high[i] = static_cast<std::uint16_t>((std::max)(1.f, o[i] * 10.f + 0.5f));
+            } else {
+                sure.assign(kCells, 0);
+                for (std::size_t i = 0; i < kCells; ++i) sure[i] = o[i] >= 0.33f;
+            }
+            Half whole;
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                Half& h = half[static_cast<std::size_t>(q.piece)];
+                if (q.band == 0) h.high = std::move(high);
+                else h.sure = std::move(sure);
+                if (h.high.empty() || h.sure.empty()) continue;
+                whole = std::move(h);
+                h = {};
+            }
+            for (std::size_t i = 0; i < kCells; ++i)
+                if (!whole.sure[i]) whole.high[i] = 0;
+            const auto& t = list[static_cast<std::size_t>(q.piece)];
+            write_file(kept_of(t), whole.high.data(), whole.high.size() * 2);
+            std::lock_guard<std::mutex> lk(mu);
+            tiles_[t] = std::move(whole.high), have[static_cast<std::size_t>(q.piece)] = 1;
+        }
+    });
+    const auto lost = std::count(have.begin(), have.end(), char{0});
     if (stop()) return err = "stopped", false;
-    if (lost > 0) err = std::to_string(lost.load()) + " of " + std::to_string(list.size()) + " pieces could not be had";
-    log::info("routegen: heights of buildings: " + std::to_string(tiles_.size()) + " pieces of Google's 2.5D data" + (err.empty() ? "" : "; " + err));
+    if (lost > 0) err = std::to_string(lost) + " of " + std::to_string(list.size()) + " pieces could not be had";
+    log::info("routegen: heights of buildings: " + std::to_string(tiles_.size()) + " pieces of Google's 2.5D data" + (asks.empty() ? " (all kept from before)" : " (" + std::to_string(asks.size()) + " requests)") + (err.empty() ? "" : "; " + err));
     return !tiles_.empty();
 }
 

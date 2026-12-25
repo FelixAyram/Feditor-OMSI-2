@@ -1132,6 +1132,7 @@ struct Gen {
     void write_library();
     void number_all();
     void list_needs();
+    void need_ways(std::vector<Step>& steps);
     struct Deck { V2d p, d; double half = 0, len = 0, z = 0; };
     std::vector<Deck> decks; // the stretches of road on a bridge or a ramp
     [[nodiscard]] bool below_deck(V2d p, double z) const { // something this high would stick through a bridge
@@ -1164,6 +1165,7 @@ struct Gen {
     std::map<std::int64_t, float> corner_r;                         // a crossing's lowest node -> its corners' radius, where not the usual one
     struct MouthCase;
     static void shorten(Edge& e, bool b, double d);
+    static void stretch(Edge& e, bool b, double d);
     [[nodiscard]] static std::pair<std::int64_t, std::int64_t> mouth_key(const Edge& e, bool b);
     [[nodiscard]] SeenAt photo_at(V2d mid);
     void set_mouths();
@@ -1171,7 +1173,7 @@ struct Gen {
     fs::path bus_light;
     void mouth_case(int ci, MouthCase& m);
     [[nodiscard]] double lie_over(const MouthCase& m, const Network& n) const;
-    [[nodiscard]] double judge_mouths(const MouthCase& m, const SeenAt& photo, const std::vector<double>& out, float round, double* lost = nullptr) const;
+    [[nodiscard]] double judge_mouths(const MouthCase& m, const std::vector<double>& out, float round, double* lost = nullptr) const;
     void open_mouths(const std::function<void()>& make);
     std::atomic<int> n_corner{0}, n_seen{0};
     // (route_map_gen_fit.inc.cpp) each crossing as its photo shows it

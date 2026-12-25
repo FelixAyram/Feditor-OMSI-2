@@ -97,9 +97,34 @@ void Gen::shorten(Edge& e, bool b, double d) {
     (b ? e.cut_b : e.cut_a) += d;
 }
 
+// A street that ends nowhere, d metres longer at that end (b: its last one).
+void Gen::stretch(Edge& e, bool b, double d) {
+    if (d <= 0 || e.pts.size() < 2) return;
+    V2d &end = b ? e.pts.back() : e.pts.front(), was = end;
+    const V2d on = norm(end - (b ? e.pts[e.pts.size() - 2] : e.pts[1]));
+    end = end + on * d;
+    if (e.pieces.empty()) return;
+    Piece k = b ? e.pieces.back() : e.pieces.front();
+    k.p = b ? was : end, k.heading = heading_of(b ? on : on * -1.0), k.length = d, k.radius = 0;
+    const double slope = b ? k.g1 : k.g0;
+    k.z = b ? k.z1 : k.z - slope * d, k.z1 = k.z + slope * d, k.g0 = k.g1 = slope;
+    if (b) k.s0 = e.length, e.pieces.push_back(k);
+    else {
+        for (auto& q : e.pieces) q.s0 += d;
+        k.s0 = 0;
+        e.pieces.insert(e.pieces.begin(), k);
+    }
+    e.length += d;
+}
+
 std::pair<std::int64_t, std::int64_t> Gen::mouth_key(const Edge& e, bool b) {
     return b ? std::pair{e.osm.back(), e.osm[e.osm.size() - 2]} : std::pair{e.osm.front(), e.osm[1]};
 }
+
+namespace {
+constexpr double kLeast = 1.5;   // of a street between two crossings, m
+constexpr double kStretch = 5.0; // a street that ends nowhere may go on this much
+} // namespace
 
 // (the network has just been made again: the mouths found before)
 void Gen::set_mouths() {
@@ -114,7 +139,13 @@ void Gen::set_mouths() {
         if (add[0] + add[1] <= 0) continue;
         double l = 0;
         for (std::size_t i = 1; i < e.pts.size(); ++i) l += len(e.pts[i] - e.pts[i - 1]);
-        const double room = l - e.cut_a - e.cut_b - 6.0, k = (std::clamp)(room / (add[0] + add[1]), 0.0, 1.0);
+        double room = l - e.cut_a - e.cut_b - kLeast;
+        for (const bool b : {false, true}) // (one that ends nowhere goes on a little instead)
+            if (const int c = b ? e.b : e.a; add[!b] > room && c >= 0 && net.clusters[static_cast<std::size_t>(c)].edges.size() == 1 && !net.clusters[static_cast<std::size_t>(c)].round && !net.clusters[static_cast<std::size_t>(c)].joint) {
+                const double more = (std::min)(add[!b] - room, kStretch);
+                stretch(e, b, more), room += more;
+            }
+        const double k = (std::clamp)(room / (add[0] + add[1]), 0.0, 1.0);
         e.cut_a += add[0] * k, e.cut_b += add[1] * k;
     }
 }
@@ -128,11 +159,16 @@ struct Gen::MouthCase { // a crossing with its streets, on its own
         int edge;
         bool b;
         double least = 0, most = 0; // how far in and out its mouth may go
-        std::pair<std::int64_t, std::int64_t> key;
+        double own = 0;             // out by more than this the street's other end gives way
+        bool ends = false;          // which is no crossing: it gets longer there
+        std::pair<std::int64_t, std::int64_t> key, other; // (mouths: this end, the other one)
+        [[nodiscard]] double over(double out) const { return (std::max)(0.0, out - own); }
     };
     std::vector<Leg> legs;
     std::vector<editor::JunctionWay> beside;
+    std::vector<std::pair<std::int32_t, std::int32_t>> must; // the ways the lines drive (its streets' splines)
     editor::JunctionParams p;
+    SeenAt photo; // (130 m of it, a point every half metre: a tile's whole photo is 50 MB)
     int off_max = -1;
     bool ok = false;
     double score = 0, lost = 0; // (lost: m2 of street, CrossFlaws)
@@ -163,12 +199,26 @@ void Gen::mouth_case(int ci, MouthCase& m) {
         for (std::size_t i = 1; i < e.line.size(); ++i) laid += len(e.line[i] - e.line[i - 1]);
         for (const bool b : {false, true}) {
             if ((b ? e.b : e.a) != ci || (b && e.a == ci && e.pieces.size() == 1)) continue;
-            MouthCase::Leg l{at, b, 0, 0, mouth_key(e, b)};
+            MouthCase::Leg l;
+            l.edge = at, l.b = b, l.key = mouth_key(e, b), l.other = mouth_key(e, !b);
             // (left as it is: a loop, one the map's edge cut, a bridge's end, one that is in the map already)
             const bool fixed = e.a == e.b || e.old || e.bridge || e.tunnel || std::fabs(laid - e.length) > 1.0;
             const int far_ = b ? e.a : e.b;
-            const bool alone = far_ < 0 || net.clusters[static_cast<std::size_t>(far_)].joint;
-            if (!fixed) l.most = (std::clamp)((e.length - 8.0) * (alone ? 1.0 : 0.5), 0.0, 12.0), l.least = (std::clamp)((std::max)(1.0, ring_clear(net, e, b)) - (b ? e.cut_b : e.cut_a), -80.0, 0.0); // (never into a ring)
+            const auto* to = far_ < 0 ? nullptr : &net.clusters[static_cast<std::size_t>(far_)];
+            const bool alone = !to || to->joint || to->edges.size() == 1;
+            l.own = (std::max)(0.0, e.length - kLeast), l.ends = to && to->edges.size() == 1 && !to->round && !to->joint;
+            if (!fixed) {
+                l.most = (std::clamp)((e.length - 8.0) * (alone ? 1.0 : 0.5), 0.0, 12.0);
+                // (a few metres of street between two crossings, or up to where it ends: 6 m all the same)
+                const auto spare = [&](bool q) { // how far in that end's mouth may go: never into a ring, nor further into one it cannot get off
+                    const double cut = q ? e.cut_b : e.cut_a, clear = ring_clear(net, e, q);
+                    const auto& at_ = net.clusters[static_cast<std::size_t>(q ? e.b : e.a)];
+                    return at_.round && !at_.mini && clear <= 0 ? 0.0 : (std::max)(0.0, cut - (std::max)(1.0, clear));
+                };
+                const double gives = l.ends ? kStretch : alone || to->old ? 0.0 : spare(!b);
+                l.most = (std::max)(l.most, (std::min)(6.0, l.own + gives));
+                l.least = -(std::min)(80.0, spare(b));
+            }
             m.legs.push_back(l);
         }
     }
@@ -203,8 +253,26 @@ void Gen::mouth_case(int ci, MouthCase& m) {
         p.splitters = !c.mini;
     }
     ground_of(net, ci, inner[static_cast<std::size_t>(ci)], turns, p);
+    p.beside = m.beside = streets_beside(ci);
+    if (const auto it = needs.find(ci); it != needs.end()) m.must.assign(it->second.begin(), it->second.end());
     p.ways_first = c.nodes.size() > 1 || arms.size() > 2;
-    const SeenAt photo = photo_at(c.c); // (not kept: a tile's photo is 50 MB)
+    const SeenAt photo = photo_at(c.c);
+    if (photo) {
+        constexpr int kN = 260;
+        auto px = std::make_shared<std::vector<unsigned char>>(static_cast<std::size_t>(kN) * kN * 3);
+        for (int y = 0; y < kN; ++y)
+            for (int x = 0; x < kN; ++x) {
+                const Rgb k = photo({(x + 0.5) * 0.5 - 65, (y + 0.5) * 0.5 - 65});
+                auto* q = &(*px)[static_cast<std::size_t>(y * kN + x) * 3];
+                q[0] = static_cast<unsigned char>(k.r), q[1] = static_cast<unsigned char>(k.g), q[2] = static_cast<unsigned char>(k.b);
+            }
+        m.photo = [px](V2d q) -> Rgb {
+            const int x = static_cast<int>(std::floor((q.x + 65) * 2)), y = static_cast<int>(std::floor((q.y + 65) * 2));
+            if (x < 0 || y < 0 || x >= kN || y >= kN) return {};
+            const auto* c = &(*px)[static_cast<std::size_t>(y * kN + x) * 3];
+            return {static_cast<float>(c[0]), static_cast<float>(c[1]), static_cast<float>(c[2])};
+        };
+    }
     if (p.kind == 0 && arms.size() >= 3) {
         auto pl = plan_of(ci, arms, p);
         if (pl.ok) p.corner_radius = pl.radius;
@@ -216,10 +284,9 @@ void Gen::mouth_case(int ci, MouthCase& m) {
         p.lane_rules = std::move(pl.rules);
         p.link_picks = std::move(pl.picks);
     }
-    m.beside = streets_beside(ci);
     m.ok = true;
     m.over = lie_over(m, m.sub);
-    m.score = judge_mouths(m, photo, {}, 0, &m.lost);
+    m.score = judge_mouths(m, {}, 0, &m.lost);
 }
 
 // How much of the crossing's streets, sidewalks and all, lies on the asphalt of another one of them, 45 m from their mouths.
@@ -267,12 +334,17 @@ double Gen::lie_over(const MouthCase& m, const Network& n) const {
 }
 
 // Its flaws with every mouth so much further out (by leg; empty: as they are). round: its corners' radius (0: as it is).
-double Gen::judge_mouths(const MouthCase& m, const SeenAt& photo, const std::vector<double>& out, float round, double* lost) const {
+double Gen::judge_mouths(const MouthCase& m, const std::vector<double>& out, float round, double* lost) const {
     const Network* n = &m.sub;
     Network moved;
     if (std::any_of(out.begin(), out.end(), [](double d) { return d != 0; })) {
         moved = m.sub;
-        for (std::size_t i = 0; i < m.legs.size() && i < out.size(); ++i) shorten(moved.edges[static_cast<std::size_t>(m.legs[i].edge)], m.legs[i].b, out[i]);
+        for (std::size_t i = 0; i < m.legs.size() && i < out.size(); ++i) {
+            const auto& l = m.legs[i];
+            auto& e = moved.edges[static_cast<std::size_t>(l.edge)];
+            if (const double x = l.over(out[i]); x > 0) l.ends ? stretch(e, !l.b, x) : shorten(e, !l.b, -x);
+            shorten(e, l.b, out[i]);
+        }
         n = &moved;
     }
     const double over = n == &moved ? (std::max)(0.0, lie_over(m, moved) - m.over) : 0.0;
@@ -293,7 +365,8 @@ double Gen::judge_mouths(const MouthCase& m, const SeenAt& photo, const std::vec
         p.corner_radii.clear();
         r = editor::build_junction(arms, opt.omsi_root, p);
     }
-    const auto as_is = flaws_of(r, p, m.beside, &photo);
+    bare_walks(arms, opt.omsi_root, p, r, m.beside);
+    const auto as_is = flaws_of(r, p, m.beside, &m.photo);
     double s = as_is.score();
     if (lost) *lost = as_is.lost;
     if (p.kind == 1 && s > 25) { // (build_crossing does so where a ring leaves a road out)
@@ -304,23 +377,39 @@ double Gen::judge_mouths(const MouthCase& m, const SeenAt& photo, const std::vec
             q.ways_first = true;
             const auto r2 = editor::build_junction(arms, opt.omsi_root, q);
             const auto g = flaws_of(r2, q, m.beside);
-            if (f.error || (!g.error && g.off * 20 + g.none * 10 + g.lost < f.off * 20 + f.none * 10 + f.lost)) s = flaws_of(r2, q, m.beside, &photo).score();
+            if (f.error || (!g.error && g.off * 20 + g.none * 10 + g.lost < f.off * 20 + f.none * 10 + f.lost)) s = flaws_of(r2, q, m.beside, &m.photo).score();
         }
     }
+    // a street the crossing leaves out, a turn a line drives and finds no way for
+    for (const auto& a : arms)
+        if (std::none_of(r.arms.begin(), r.arms.end(), [&](const auto& q) { return q.spline_id == a.id || std::find(q.member_ids.begin(), q.member_ids.end(), a.id) != q.member_ids.end(); })) s += 40;
+    if (p.kind == 0)
+        for (const auto& [f, t] : m.must) {
+            const auto under = [&](std::int32_t id) { // (it lies on another one: read_hops gives it that one's ways)
+                return std::none_of(r.arms.begin(), r.arms.end(), [&](const auto& q) { return std::any_of(q.lanes.begin(), q.lanes.end(), [&](const auto& l) { return l.typ == 0 && l.spline_id == id; }); });
+            };
+            if (under(f) || under(t)) continue;
+            if (std::none_of(r.paths.begin(), r.paths.end(), [&, f = f, t = t](const auto& q) {
+                    return q.typ == 0 && (q.src_from_spline ? q.src_from_spline : q.from_spline) == f && (q.src_to_spline ? q.src_to_spline : q.to_spline) == t;
+                })) s += 40;
+        }
     return s + over * 2;
 }
 
 void Gen::open_mouths(const std::function<void()>& make) {
     if (std::getenv("OMSI_NO_MOUTHS")) return; // (A/B)
-    constexpr double kBad = 25, kTry = 18, kFine = 8, kLost = 4;
-    const auto kept = mouths; // (enlarging a map: those it has stay)
-    const auto kept_rounds = corner_r;
+    constexpr double kBad = 25, kTry = 18, kFine = 10, kLost = 4;
     const auto key_of = [](const Cluster& c) { return c.nodes.empty() ? std::int64_t{0} : *std::min_element(c.nodes.begin(), c.nodes.end()); };
     const auto look = [&](const std::set<std::int64_t>* only) { // every crossing as the network has it now (only: those with these keys)
         std::int32_t id = 1;
         for (auto& e : net.edges)
             for (auto& p : e.pieces) p.id = id++;
         inner = inner_edges(net);
+        needs.clear();
+        for (const auto& r : routes) {
+            auto steps = steps_of(net, r.nodes);
+            need_ways(steps);
+        }
         rs.clear(), rs_grid.clear(), plates.clear(), plate_grid.clear();
         index_roads();
         std::vector<MouthCase> v(net.clusters.size());
@@ -330,14 +419,22 @@ void Gen::open_mouths(const std::function<void()>& make) {
             mouth_case(i, v[static_cast<std::size_t>(i)]);
         });
         std::erase_if(v, [](const MouthCase& m) { return !m.ok; });
+        needs.clear(); // (the streets get other numbers later)
         rs.clear(), rs_grid.clear(), plates.clear(), plate_grid.clear();
         return v;
     };
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto told = [&](const std::string& what, int done) { // (it takes a while: the window and the log say how far it is)
+        job.set(std::string(tr_lit("Acomodando los cruces")) + " " + std::to_string(done) + " %");
+        log::info("routegen: mouths: " + what + ", " + std::to_string(static_cast<int>(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count())) + " s");
+    };
+    told("looking at " + std::to_string(net.clusters.size()) + " crossings", 0);
     auto all = look(nullptr);
     if (job.cancelled()) return;
     int bad = 0;
     double sum = 0;
     for (const auto& m : all) bad += m.score > kBad, sum += m.score;
+    told(std::to_string(bad) + " with flaws", 25);
     // Several mapped crossings made one that came out badly, with a good stretch of street between two of them: two again,
     // where both together are better than the one was. (An avenue's two halves are nearer each other than that.)
     int parted = 0;
@@ -348,6 +445,7 @@ void Gen::open_mouths(const std::function<void()>& make) {
             Ends e;
             std::vector<std::int64_t> nodes;
             double score;
+            std::int64_t key;
         };
         std::vector<Try> tries;
         for (const auto& m : all) {
@@ -359,7 +457,7 @@ void Gen::open_mouths(const std::function<void()>& make) {
                 if (e.length < 16 || e.osm.front() == e.osm.back() || (pick && e.length <= pick->length)) continue;
                 if (!tried.count(std::minmax({e.osm.front(), e.osm.back()}))) pick = &e;
             }
-            if (pick) tries.push_back({std::minmax({pick->osm.front(), pick->osm.back()}), c.nodes, m.score});
+            if (pick) tries.push_back({std::minmax({pick->osm.front(), pick->osm.back()}), c.nodes, m.score, m.key});
         }
         if (tries.empty()) break;
         for (const auto& t : tries) apart.insert(t.e), tried.insert(t.e);
@@ -372,112 +470,248 @@ void Gen::open_mouths(const std::function<void()>& make) {
                 if (const auto it = net.node_cluster.find(n); it != net.node_cluster.end()) parts.back().insert(key_of(net.clusters[static_cast<std::size_t>(it->second)]));
             ask.insert(parts.back().begin(), parts.back().end());
         }
-        const auto now = look(&ask);
+        auto now = look(&ask);
+        if (job.cancelled()) return;
         bool undo = false;
         for (std::size_t i = 0; i < tries.size(); ++i) {
             double s = 0;
             for (const auto& m : now)
                 if (parts[i].count(m.key)) s += m.score;
-            if (parts[i].size() > 1 && s < tries[i].score - 5) ++parted;
-            else apart.erase(tries[i].e), undo = true;
+            if (parts[i].size() < 2 || s >= tries[i].score - 5) {
+                apart.erase(tries[i].e), undo = true;
+                continue;
+            }
+            // (the others stay as they were looked at: each has all it needs with it)
+            ++parted;
+            std::erase_if(all, [&](const MouthCase& m) { return m.key == tries[i].key; });
+            for (auto& m : now)
+                if (m.ok && parts[i].count(m.key)) all.push_back(m), m.ok = false;
         }
         if (undo) make();
-        all = look(nullptr);
+        told(std::to_string(tries.size()) + " tried as two, " + std::to_string(parted) + " taken apart", 30);
     }
     if (job.cancelled()) return;
     std::map<std::int64_t, double> was, was_over;
     for (const auto& m : all) was[m.key] = m.score, was_over[m.key] = m.over;
-    std::erase_if(all, [](const MouthCase& m) { return m.score <= kTry && m.lost < kLost; });
-    struct Best {
-        std::vector<double> out;
-        float round = 0;
-        double score = 0;
-    };
-    std::vector<Best> best(all.size());
-    parallel(static_cast<int>(all.size()), workers(), job, [&](int i) {
-        const auto& m = all[static_cast<std::size_t>(i)];
-        auto& b = best[static_cast<std::size_t>(i)];
-        const SeenAt photo = photo_at(m.sub.clusters[0].c);
-        b.out.assign(m.legs.size(), 0.0), b.score = m.score;
-        const auto attempt = [&](std::vector<double> out, float round, double gain) {
-            for (std::size_t k = 0; k < out.size(); ++k) out[k] = (std::clamp)(out[k], m.legs[k].least, m.legs[k].most);
-            if (out == b.out && round == b.round) return;
-            if (const double s = judge_mouths(m, photo, out, round); s < b.score - gain) b = {std::move(out), round, s};
-        };
-        // all of them; the first that does is kept: the streets stay as long as they were, as near as may be
-        for (const float round : {0.f, 3.f})
-            for (const double d : {0.0, 1.0, 2.0, 3.0, 4.5, 6.0, 8.0, -2.0, -4.0, -8.0}) {
-                if (b.score <= kFine || job.cancelled()) break;
-                attempt(std::vector<double>(m.legs.size(), d), round, 1.0);
+    int back = 0, changed = 0;
+    for (int pass = 0; pass < 2; ++pass) { // (the second one: those that are bad still, as the first one left them)
+        if (pass) {
+            std::set<std::int64_t> ask;
+            for (const auto& e : net.edges) {
+                if (e.inner) continue;
+                const std::int64_t k[2] = {key_of(net.clusters[static_cast<std::size_t>(e.a)]), key_of(net.clusters[static_cast<std::size_t>(e.b)])};
+                for (int i = 0; i < 2; ++i)
+                    if (const auto it = was.find(k[i]); it != was.end() && it->second > kBad) ask.insert(k[0]), ask.insert(k[1]);
             }
-        // one at a time
-        for (int turn = 0; turn < 2 && b.score > kFine; ++turn) {
-            const double before = b.score;
-            for (std::size_t k = 0; k < m.legs.size() && b.score > kFine && !job.cancelled(); ++k)
-                for (const double d : {1.5, 3.0, 6.0, -1.5, -3.0, -6.0, -12.0, -25.0}) {
-                    auto out = b.out;
-                    out[k] += d;
-                    attempt(std::move(out), b.round, 1.0);
+            if (ask.empty()) break;
+            all = look(&ask);
+            if (job.cancelled()) return;
+        }
+        const auto flawed = [&](const MouthCase& m) { return m.score > (pass ? kBad : kTry) || (!pass && m.lost >= kLost); };
+        const auto mouths_was = mouths;
+        const auto rounds_was = corner_r;
+        std::map<std::pair<std::int64_t, std::int64_t>, std::pair<std::size_t, std::size_t>> at_end; // a mouth -> its crossing here, its leg
+        {   // (kept: those, and the neighbours that would have to give way to them)
+            std::set<std::pair<std::int64_t, std::int64_t>> asked;
+            for (const auto& m : all)
+                if (flawed(m))
+                    for (const auto& l : m.legs)
+                        if (!l.ends && l.most > l.own) asked.insert(l.other);
+            std::erase_if(all, [&](const MouthCase& m) { return !flawed(m) && std::none_of(m.legs.begin(), m.legs.end(), [&](const auto& l) { return asked.count(l.key) > 0; }); });
+            for (std::size_t i = 0; i < all.size(); ++i)
+                for (std::size_t k = 0; k < all[i].legs.size(); ++k) at_end[all[i].legs[k].key] = {i, k};
+        }
+        struct Best {
+            std::vector<double> out;
+            float round = 0;
+            double score = 0;
+        };
+        std::vector<Best> best(all.size());
+        std::vector<std::uint64_t> dice(all.size());
+        for (std::size_t i = 0; i < all.size(); ++i) best[i] = {std::vector<double>(all[i].legs.size(), 0.0), 0.f, all[i].score}, dice[i] = static_cast<std::uint64_t>(all[i].key) | 1;
+        // In rounds: every crossing that is not good yet puts forward a few ways to do it, all of them are made by all threads
+        // together (one large crossing kept a single thread busy for minutes), and it goes on from the best.
+        struct Way {
+            std::size_t at;
+            std::vector<double> out;
+            float round;
+            double score = 0;
+        };
+        int count = 0;
+        constexpr int kRounds = 9;
+        std::vector<std::vector<Way>> gave(all.size()); // the round's, by crossing
+        std::vector<std::vector<double>> from(all.size()); // and what it started from
+        std::vector<int> idle(all.size(), 0); // rounds without anything better
+        for (int turn = 0; turn < kRounds && !job.cancelled(); ++turn) {
+            std::vector<Way> ways;
+            int open = 0;
+            for (std::size_t i = 0; i < all.size(); ++i) {
+                const auto& m = all[i];
+                const auto& b = best[i];
+                if (!flawed(m)) continue;
+                // (as good as it gets, or nothing helped any more: the last rounds are for those that are really bad)
+                if (b.score <= (turn < 3 ? (m.lost >= kLost ? 4.0 : kFine) : turn < 6 ? kTry : kBad - 3) || (idle[i] > 1 && turn < 6)) {
+                    gave[i].clear();
+                    continue;
                 }
-            if (b.score > before - 2) break;
-        }
-        // still bad: some of them at once, by chance (the same one every time)
-        auto dice = static_cast<std::uint64_t>(m.key) | 1;
-        const auto roll = [&](std::size_t n) {
-            dice ^= dice << 13, dice ^= dice >> 7, dice ^= dice << 17;
-            return static_cast<std::size_t>(dice % n);
-        };
-        for (int turn = 0; turn < 120 && b.score > kBad - 5 && !m.legs.empty() && !job.cancelled(); ++turn) {
-            constexpr double kStep[] = {-12, -6, -3, -1.5, 1.5, 3, 6};
-            constexpr float kRound[] = {0.f, 2.f, 4.5f, 9.f};
-            auto out = b.out;
-            for (std::size_t q = 1 + roll(3); q-- > 0;) out[roll(out.size())] += kStep[roll(7)];
-            attempt(std::move(out), roll(2) ? b.round : kRound[roll(4)], 0.5);
-        }
-    });
-    if (job.cancelled()) return;
-    std::set<std::int64_t> touched;
-    for (std::size_t i = 0; i < all.size(); ++i) {
-        const auto& m = all[i];
-        const auto& b = best[i];
-        if (b.score > m.score - 3) continue; // (not worth it)
-        for (std::size_t k = 0; k < m.legs.size(); ++k)
-            if (std::fabs(b.out[k]) > 0.05) mouths[m.legs[k].key] = b.out[k];
-        if (b.round > 0) corner_r[m.key] = b.round;
-        touched.insert(m.key);
-    }
-    all.clear();
-    // laid again; what came out worse than it was (two that wanted the same short street) goes back
-    int back = 0;
-    for (int round = 0; round < 4 && !touched.empty() && !job.cancelled(); ++round) {
-        make();
-        std::set<std::int64_t> ask = touched;
-        for (const auto& e : net.edges)
-            for (const bool b : {false, true}) {
-                if (e.inner || e.osm.size() < 2 || !mouths.count(mouth_key(e, b))) continue;
-                for (const int c : {e.a, e.b})
-                    if (const auto& n = net.clusters[static_cast<std::size_t>(c)].nodes; !n.empty()) ask.insert(*std::min_element(n.begin(), n.end()));
+                ++open;
+                const std::size_t first = ways.size();
+                const auto put = [&](std::vector<double> out, float round) {
+                    for (std::size_t k = 0; k < out.size(); ++k) out[k] = (std::clamp)(out[k], m.legs[k].least, m.legs[k].most);
+                    if (out == b.out && round == b.round) return;
+                    for (std::size_t k = first; k < ways.size(); ++k)
+                        if (ways[k].out == out && ways[k].round == round) return;
+                    ways.push_back({i, std::move(out), round});
+                };
+                const auto n = m.legs.size();
+                if (turn == 0) { // all of them alike
+                    for (const double d : {1.0, 2.0, 3.0, 4.5, 6.0, 8.0, -2.0, -4.0, -8.0}) put(std::vector<double>(n, d), 0.f);
+                    put(std::vector<double>(n, 0.0), 3.f);
+                } else if (turn < 6 && turn % 2 == 1) { // one at a time
+                    for (std::size_t k = 0; k < n; ++k)
+                        for (const double d : turn == 1 ? std::vector<double>{2.0, 5.0, -2.0, -5.0, -12.0} : turn == 3 ? std::vector<double>{1.0, 3.0, -1.0, -3.0, -25.0} : std::vector<double>{1.5, -1.5, -6.0}) {
+                            auto out = b.out;
+                            out[k] += d;
+                            put(std::move(out), b.round);
+                        }
+                } else if (turn < 6) { // the ones that helped, together; and other corners
+                    auto g = gave[i];
+                    std::sort(g.begin(), g.end(), [](const Way& x, const Way& y) { return x.score < y.score; });
+                    auto out = b.out;
+                    std::vector<char> had(n, 0);
+                    for (std::size_t k = 0; k < n; ++k) had[k] = from[i].size() == n && out[k] != from[i][k];
+                    int used = 0;
+                    for (const auto& w : g) {
+                        if (w.score > all[i].score || used >= 4) break;
+                        for (std::size_t k = 0; k < n; ++k)
+                            if (!had[k] && from[i].size() == n && w.out[k] != from[i][k] && w.round == b.round) out[k] = w.out[k], had[k] = 1, ++used, put(out, b.round);
+                    }
+                    for (const float c : {2.f, 3.f, 4.5f, 9.f}) put(b.out, c);
+                } else { // some of them at once, by chance (the same one every time)
+                    const auto roll = [&](std::size_t of) {
+                        auto& d = dice[i];
+                        d ^= d << 13, d ^= d >> 7, d ^= d << 17;
+                        return static_cast<std::size_t>(d % of);
+                    };
+                    constexpr double kStep[] = {-12, -6, -3, -1.5, 1.5, 3, 6};
+                    constexpr float kRound[] = {0.f, 2.f, 4.5f, 9.f};
+                    for (int t = 0; t < 24 && n > 0; ++t) {
+                        auto out = b.out;
+                        for (std::size_t q = 1 + roll(3); q-- > 0;) out[roll(n)] += kStep[roll(7)];
+                        put(std::move(out), roll(2) ? b.round : kRound[roll(4)]);
+                    }
+                }
             }
-        const auto now = look(&ask);
-        bool undo = false;
-        for (const auto& m : now) {
-            const auto it = was.find(m.key);
-            if (it == was.end() || m.score + 2 * (std::max)(0.0, m.over - was_over[m.key]) <= it->second + 1) continue;
-            bool any = !kept_rounds.count(m.key) && corner_r.erase(m.key) > 0;
-            for (const auto& l : m.legs)
-                for (const bool b : {false, true})
-                    if (const auto k = mouth_key(m.sub.edges[static_cast<std::size_t>(l.edge)], b); !kept.count(k)) any |= mouths.erase(k) > 0;
-            back += any, undo |= any;
+            if (ways.empty()) {
+                if (turn >= 6) break;
+                continue;
+            }
+            parallel(static_cast<int>(ways.size()), workers(), job, [&](int i) {
+                auto& w = ways[static_cast<std::size_t>(i)];
+                w.score = 1000;
+                const auto& m = all[w.at];
+                double s = judge_mouths(m, w.out, w.round);
+                // what the neighbours lose that have to give way
+                for (std::size_t k = 0; k < m.legs.size() && s < best[w.at].score; ++k) {
+                    const auto& l = m.legs[k];
+                    const double x = l.over(w.out[k]);
+                    if (x < 0.05 || l.ends) continue;
+                    const auto to = at_end.find(l.other);
+                    if (to == at_end.end() || to->second.first == w.at) {
+                        s += 50; // (nobody knows)
+                        continue;
+                    }
+                    const auto& o = all[to->second.first];
+                    std::vector<double> in(o.legs.size(), 0.0);
+                    in[to->second.second] = -x;
+                    const double t = judge_mouths(o, in, 0);
+                    if (t > o.score + 1) s += t - o.score + (t > kTry && o.score <= kTry ? 40 : 0); // (one mended and the next one broken is no gain)
+                }
+                w.score = s;
+            });
+            if (job.cancelled()) return;
+            for (auto& g : gave) g.clear();
+            for (const auto& w : ways) gave[w.at].push_back(w);
+            for (std::size_t i = 0; i < all.size(); ++i) {
+                if (gave[i].empty()) continue;
+                const auto w = std::min_element(gave[i].begin(), gave[i].end(), [](const Way& x, const Way& y) { return x.score < y.score; });
+                const bool helps = w->score < best[i].score - 1;
+                idle[i] = helps ? 0 : idle[i] + 1;
+                from[i] = best[i].out;
+                if (helps) best[i] = {w->out, w->round, w->score};
+            }
+            count += static_cast<int>(ways.size());
+            told("pass " + std::to_string(pass + 1) + " round " + std::to_string(turn + 1) + " of " + std::to_string(kRounds) + ", " + std::to_string(open) + " crossings, " + std::to_string(count) + " made", pass ? 90 : 30 + 50 * (turn + 1) / kRounds);
         }
-        if (!undo) {
-            for (const auto& m : now) was[m.key] = m.score;
-            break;
+        if (job.cancelled()) return;
+        std::set<std::int64_t> touched;
+        std::map<std::int64_t, double> may; // a crossing whose streets gave way -> how much worse it may be for that
+        std::set<std::pair<std::int64_t, std::int64_t>> given; // the mouths that gave way
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            const auto& m = all[i];
+            const auto& b = best[i];
+            if (b.score > m.score - 3) continue; // (not worth it)
+            for (std::size_t k = 0; k < m.legs.size(); ++k) {
+                const auto& l = m.legs[k];
+                const auto had = [&](const auto& key) { const auto it = mouths_was.find(key); return it == mouths_was.end() ? 0.0 : it->second; }; // (what is out counts from where it stands)
+                if (std::fabs(b.out[k]) > 0.05 && !given.count(l.key)) mouths[l.key] = had(l.key) + b.out[k];
+                if (const double x = l.over(b.out[k]); x > 0.05 && !l.ends) {
+                    mouths[l.other] = had(l.other) - x, given.insert(l.other);
+                    if (const auto to = at_end.find(l.other); to != at_end.end()) {
+                        double& v = may[all[to->second.first].key];
+                        v = (std::max)(v, (m.score - b.score) * 0.5);
+                    }
+                }
+            }
+            if (b.round > 0) corner_r[m.key] = b.round;
+            touched.insert(m.key);
         }
-        if (round == 3) mouths = kept, corner_r = kept_rounds, make(); // (never seen: rather as it was)
+        changed += static_cast<int>(touched.size());
+        all.clear();
+        // laid again; what came out worse than it was (two that wanted the same short street) goes back
+        for (int round = 0; round < 4 && !touched.empty() && !job.cancelled(); ++round) {
+            make();
+            told("laid again", pass ? 95 : 85);
+            std::set<std::int64_t> ask = touched;
+            for (const auto& e : net.edges)
+                for (const bool b : {false, true}) {
+                    if (e.inner || e.osm.size() < 2 || !mouths.count(mouth_key(e, b))) continue;
+                    for (const int c : {e.a, e.b})
+                        if (const auto& n = net.clusters[static_cast<std::size_t>(c)].nodes; !n.empty()) ask.insert(*std::min_element(n.begin(), n.end()));
+                }
+            const auto now = look(&ask);
+            bool undo = false;
+            for (const auto& m : now) {
+                const auto it = was.find(m.key);
+                const double s = m.score + 2 * (std::max)(0.0, m.over - was_over[m.key]);
+                const auto let = may.find(m.key);
+                if (it == was.end() || s <= it->second + 1 + (let == may.end() ? 0.0 : let->second) || (s <= kTry && !touched.count(m.key))) continue; // (a neighbour that gave way: still fine, or worth it)
+                // (as it was before this pass)
+                const auto put_back = [](auto& now_, const auto& was_, const auto& key) {
+                    const auto n = now_.find(key);
+                    const auto o = was_.find(key);
+                    if (n == now_.end() || (o != was_.end() && o->second == n->second)) return false;
+                    if (o == was_.end()) now_.erase(n);
+                    else n->second = o->second;
+                    return true;
+                };
+                bool any = put_back(corner_r, rounds_was, m.key);
+                for (const auto& l : m.legs)
+                    for (const bool b : {false, true})
+                        any |= put_back(mouths, mouths_was, mouth_key(m.sub.edges[static_cast<std::size_t>(l.edge)], b));
+                back += any, undo |= any;
+            }
+            if (!undo) {
+                for (const auto& m : now) was[m.key] = m.score, was_over[m.key] = m.over;
+                break;
+            }
+            if (round == 3) mouths = mouths_was, corner_r = rounds_was, make(); // (never seen: rather as it was)
+        }
     }
+    if (job.cancelled()) return;
     int left = 0;
     double rest = 0;
     for (const auto& [k, s] : was) left += s > kBad, rest += s;
-    log::info("routegen: mouths moved: " + std::to_string(mouths.size()) + " at " + std::to_string(touched.size()) + " crossings (" + std::to_string(back) + " put back), " + std::to_string(parted) + " taken apart; crossings with flaws " +
+    log::info("routegen: mouths moved: " + std::to_string(mouths.size()) + " at " + std::to_string(changed) + " crossings (" + std::to_string(back) + " put back), " + std::to_string(parted) + " taken apart; crossings with flaws " +
               std::to_string(bad) + " -> " + std::to_string(left) + ", all flaws " + std::to_string(static_cast<int>(sum)) + " -> " + std::to_string(static_cast<int>(rest)));
 }

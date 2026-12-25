@@ -727,6 +727,37 @@ static void start_beside(std::vector<Edge>& edges) {
     }
 }
 
+// A street that comes back to where it left with no ground between its two sides (the way round a yard or a few parked
+// cars): one stretch of street down the middle, as far as the loop went.
+static void close_narrow_loops(std::vector<Edge>& edges, bool left_hand) {
+    int n = 0;
+    for (auto& e : edges) {
+        if (e.roundabout || e.on_route || e.bridge || e.tunnel || e.osm.size() < 4 || e.osm.front() != e.osm.back() || e.pts.size() != e.osm.size()) continue;
+        double l = 0, a = 0;
+        std::size_t top = 1;
+        for (std::size_t i = 1; i < e.pts.size(); ++i) {
+            l += len(e.pts[i] - e.pts[i - 1]), a += 0.5 * cross(e.pts[i - 1] - e.pts[0], e.pts[i] - e.pts[0]);
+            if (len(e.pts[i] - e.pts[0]) > len(e.pts[top] - e.pts[0])) top = i;
+        }
+        if (l < 1 || 2 * std::fabs(a) / l >= 2 * classify(e, left_hand).road_half()) continue;
+        std::vector<V2d> p{e.pts[0]};
+        for (std::size_t i = 1; i < top; ++i) { // halfway over to the other side
+            double best = 1e18;
+            V2d q = e.pts[i];
+            for (std::size_t k = top + 1; k < e.pts.size(); ++k) {
+                double t = 0;
+                if (const double d = seg_dist(e.pts[i], e.pts[k - 1], e.pts[k], &t); d < best) best = d, q = e.pts[k - 1] + (e.pts[k] - e.pts[k - 1]) * t;
+            }
+            p.push_back((e.pts[i] + q) * 0.5);
+        }
+        p.push_back(e.pts[top]);
+        e.osm.resize(top + 1);
+        e.pts = std::move(p);
+        ++n;
+    }
+    if (n) log::info("routegen: " + std::to_string(n) + " loops narrower than their street made one stretch of it");
+}
+
 static std::vector<Ring> find_rings(std::vector<Edge>& edges, bool left_hand) {
     std::vector<Ring> out;
     for (auto& e : edges) {
@@ -1408,6 +1439,7 @@ Network build_network(const OsmData& d,
             }
         }
     }
+    close_narrow_loops(net.edges, left_hand);
     start_beside(net.edges);
     // every street the curve it is, on through the crossings in the middle of a bend
     {
@@ -1649,7 +1681,8 @@ Network build_network(const OsmData& d,
             c.roundabout = true;
             c.ring_r = R.r;
             c.ring_w = 2 * net.edges[R.edges.front()].cls.road_half();
-            c.ring_lanes = net.edges[R.edges.front()].cls.fwd;
+            // (two lanes round only where the inner one has room to turn: on a small ring it went round on 3 m)
+            c.ring_lanes = R.r - 0.25 * c.ring_w > 16.0 ? net.edges[R.edges.front()].cls.fwd : 1;
             if (R.round) c.c = R.c;
         }
         net.node_cluster[ids[static_cast<std::size_t>(i)]] = it->second;

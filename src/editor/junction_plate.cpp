@@ -491,6 +491,12 @@ PlateShape plate_shape(const std::vector<PlateMouth>& mouths, const std::vector<
                         if (std::fabs(cross(d, q)) > 0.3f || s < -0.5f || s > r.out[road] - 0.4f || (found && s >= ss)) continue;
                         found = true, ss = s, kk = k;
                     }
+                    if (!found) { // (closed against its neighbour as far as it is drawn: from its end's corner)
+                        const P end = from + d * r.out[road];
+                        float best = 2.5f;
+                        for (std::size_t k = 0; k <= steps; ++k)
+                            if (const float l = len(rk(k) - end); l < best) best = l, found = true, ss = r.out[road], kk = k;
+                    }
                     // (not seen on the outline: worth another round only where a street does run beside that edge there)
                     for (const float t : {2.f, 3.5f, 5.f, 8.f}) {
                         const P q = from + d * t + P{d.y, -d.x} * (sg * 0.8f);
@@ -522,7 +528,8 @@ PlateShape plate_shape(const std::vector<PlateMouth>& mouths, const std::vector<
             float bulge = 0.f;
             for (const auto& q : c) bulge = (std::max)(bulge, seg(q, La, Rb));
             const float apart = cross(ms[a].d, Rb - La);
-            const bool side = dot(ms[a].d, ms[b].d) > 0.7f && apart < 2.f * seal + 0.8f && apart > -6.f && bulge < 1.5f && run < len(Rb - La) + 2.f; // (or one over the other)
+            const float width = (std::max)(mouths[a].ur - mouths[a].ul, mouths[b].ur - mouths[b].ul); // (or one over the other)
+            const bool side = dot(ms[a].d, ms[b].d) > 0.7f && apart < 2.f * seal + 0.8f && apart > -1.f - width && bulge < 1.5f && run < len(Rb - La) + 2.f;
             if (side) c = {La, Rb};
             K.open.push_back(side);
             K.corner.push_back(std::move(c));
@@ -544,7 +551,7 @@ PlateShape plate_shape(const std::vector<PlateMouth>& mouths, const std::vector<
             between.insert(between.end(), K.corner[i].rbegin(), K.corner[i].rend());
             P lo{1e9f, 1e9f}, hi{-1e9f, -1e9f};
             for (const auto& q : between) lo = {(std::min)(lo.x, q.x), (std::min)(lo.y, q.y)}, hi = {(std::max)(hi.x, q.x), (std::max)(hi.y, q.y)};
-            int street = 0, bare = 0, less = 0;
+            int street = 0, bare = 0, less = 0, rid = 0;
             for (float y = lo.y; y <= hi.y; y += Grid::kC)
                 for (float x = lo.x; x <= hi.x; x += Grid::kC) {
                     const P q{x, y};
@@ -559,16 +566,36 @@ PlateShape plate_shape(const std::vector<PlateMouth>& mouths, const std::vector<
                     for (std::size_t s = 0; s < strips.size() && !own && !way; ++s)
                         for (std::size_t j = 1; j < strips[s].p.size() && !way; ++j) way = seg(q, strips[s].p[j - 1], strips[s].p[j]) < strips[s].half;
                     if (!own && !had) ++(way ? street : bare);
-                    if (!own && had && way) ++less; // (what was no street is none to lose)
+                    if (!own && had) ++(way ? less : rid); // (what was no street is none to lose)
                 }
             constexpr float kA = Grid::kC * Grid::kC;
-            if (static_cast<float>(street) * kA < 3.f || street * 2 < bare * 3 || static_cast<float>(less) * kA > 2.f) continue;
-            K.gain += static_cast<float>(street) * kA;
+            if (static_cast<float>(street + rid) * kA < 3.f || (street + rid) * 2 < bare * 3 || static_cast<float>(less) * kA > 2.f) continue;
+            K.gain += static_cast<float>(street + rid) * kA;
             const auto runs_out = [](P d, P e) { return dot(d, e) > 0.04f && std::fabs(cross(d, e)) < 0.02f; };
             K.off_a[i] = runs_out(ms[static_cast<std::size_t>(at[i])].d, c2[1] - c2[0]);
             K.off_b[i] = runs_out(ms[static_cast<std::size_t>(at[(i + 1) % n])].d, c2[c2.size() - 2] - c2.back());
             K.open[i] = 0;
             K.corner[i] = std::move(c2);
+        }
+        // straight across from one mouth to the other with asphalt on both sides (a road that comes in along a roundabout, two
+        // that leave over each other): no kerb is there
+        for (std::size_t i = 0; i < n; ++i) {
+            if (K.corner[i].size() != 2 || K.open[i]) continue;
+            const P a = K.corner[i][0], b = K.corner[i][1];
+            const float l = len(b - a);
+            if (l < 1.f) continue;
+            const P d = (b - a) * (1.f / l), off = P{d.y, -d.x} * 0.6f;
+            const auto paved = [&](P q) {
+                const int x = static_cast<int>(std::lround((q.x - r.g.x0) / Grid::kC)), y = static_cast<int>(std::lround((q.y - r.g.y0) / Grid::kC));
+                return x >= 0 && y >= 0 && x < r.g.w && y < r.g.h && r.g.d[r.g.k(x, y)] < 0.f;
+            };
+            int left = 0, right = 0;
+            constexpr int kAt = 24;
+            for (int k = 0; k < kAt; ++k) {
+                const P q = a + d * (0.4f + (l - 0.8f) * static_cast<float>(k) / static_cast<float>(kAt - 1));
+                left += paved(q - off) ? 1 : 0, right += paved(q + off) ? 1 : 0;
+            }
+            if ((std::min)(left, right) * 5 >= kAt * 3) K.open[i] = 1;
         }
     };
     Round best;

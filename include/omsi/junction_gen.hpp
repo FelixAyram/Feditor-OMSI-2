@@ -203,6 +203,7 @@ struct JunctionParams {
     // ways_first: from the start; else only when a link of the plain crossing would leave the asphalt.
     std::vector<JunctionWay> ways;
     std::vector<JunctionRoute> routes;
+    std::vector<JunctionWay> beside; // the streets beside it, at its height, that do not meet it: no sidewalk is laid over them
     bool ways_first = false;
     bool links_only = false;    // stop once the links are known (roads, links, off_road_paths; no mesh): a trial
     std::function<bool(float, float)> green_at; // is the ground there (world) grass? (an island's top)

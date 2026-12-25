@@ -2335,7 +2335,32 @@ int ground_case(const std::filesystem::path& root) {
     const bool ok = r.error.empty() && r.from_ways && !past && full && r.off_road_paths == 0;
     std::printf("ground crossing: from its streets %d (%s)  past the far kerb %d  whole width %d  off-road %d  %s\n", r.from_ways ? 1 : 0, r.ways_note.c_str(),
                 past ? 1 : 0, full ? 1 : 0, r.off_road_paths, ok ? "OK" : "BAD");
-    return ok ? 0 : 1;
+    // two of the map's nodes taken for one: the street from the north ends 12 m short of the others, only the ways through go on
+    auto q = p;
+    q.ways[2] = {{0.f, 0.f}, {12.f, 21.f}, 3.75f};
+    s[2] = road(ss / "RQ_10,5_2spur_7,5m_Sidewalk.sli", 0.f, 20.f, 0.f, 40.f, false, 803);
+    for (const float sg : {1.f, -1.f}) {
+        editor::JunctionRoute t;
+        t.from_spline = 803, t.to_spline = sg > 0.f ? 801 : 802;
+        t.x = {0.f, 0.f, 0.f, sg * 17.f}, t.y = {21.f, 12.f, 0.f, 0.f};
+        t.half = {3.75f, 3.75f, 3.75f}, t.oneway = {0, 0, 0};
+        q.routes.push_back(t);
+    }
+    // (and a street beside it that does not meet it, along the south: no sidewalk on it)
+    q.beside.push_back({{-30.f, 30.f}, {-7.5f, -7.5f}, 3.f});
+    const auto j = editor::build_junction(s, root, q);
+    const bool joined = plate_z(j, -j.cx, 6.f - j.cy).has_value() && plate_z(j, -j.cx, 15.f - j.cy).has_value();
+    bool over = false;
+    for (const auto& t : j.mesh.triangles) {
+        const auto &a = j.mesh.vertices[t.i0].position, &b = j.mesh.vertices[t.i1].position, &c = j.mesh.vertices[t.i2].position;
+        const float x = (a[0] + b[0] + c[0]) / 3.f + j.cx, y = (a[1] + b[1] + c[1]) / 3.f + j.cy;
+        const float area = std::fabs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+        over |= t.material == 1 && area > 0.02f && std::fabs(x) < 14.f && y < -4.7f && y > -10.f;
+    }
+    const bool ok2 = j.error.empty() && j.from_ways && joined && !over && j.off_road_paths == 0;
+    std::printf("ground in two pieces: from its streets %d (%s)  joined %d  sidewalk over the street beside %d  off-road %d  %s\n", j.from_ways ? 1 : 0,
+                j.ways_note.c_str(), joined ? 1 : 0, over ? 1 : 0, j.off_road_paths, ok2 ? "OK" : "BAD");
+    return (ok ? 0 : 1) + (ok2 ? 0 : 1);
 }
 
 // What a crossing is told of the real one: a corner's kerb as a line, an island, the zebra off square, the stop line's place.

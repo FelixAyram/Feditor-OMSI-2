@@ -144,6 +144,7 @@ bool load_case(const fs::path& dir, int id, CrossCase& c) {
         c.p.tex_road = t / "f4_asfalto.bmp", c.p.tex_side = t / "f4_vereda.bmp", c.p.tex_kerb = t / "f4_cordon.bmp";
     }
     c.p.quiet = true;
+    c.p.beside = c.near_;
     return c.arms.size() >= 2 || (c.p.kind == 1 && !c.arms.empty());
 }
 
@@ -381,7 +382,12 @@ CrossFlaws flaws_of(const editor::JunctionResult& r, const editor::JunctionParam
         }
     }
     for (std::size_t a = 0; a < r.arms.size(); ++a)
-        if (r.arms[a].lanes_in > 0 && !links.count(static_cast<int>(a)) && p.kind == 0) ++f.none;
+        if (r.arms[a].lanes_in > 0 && !links.count(static_cast<int>(a)) && p.kind == 0) {
+            // (a street that meets the end of a one-way one: the map has no way on for it either)
+            const auto& ids = r.arms[a].member_ids;
+            const auto leaves = [&](const editor::JunctionRoute& t) { return t.from_spline == r.arms[a].spline_id || std::find(ids.begin(), ids.end(), t.from_spline) != ids.end(); };
+            if (p.routes.empty() || std::any_of(p.routes.begin(), p.routes.end(), leaves)) ++f.none;
+        }
     // nothing on them: not reached from outside
     std::vector<int> st;
     std::vector<char> out(N, 0);
@@ -416,6 +422,19 @@ CrossFlaws flaws_of(const editor::JunctionResult& r, const editor::JunctionParam
         }
     }
     return f;
+}
+
+bool bare_walks(const std::vector<map::SplineInst>& arms, const fs::path& omsi_root, editor::JunctionParams& p, editor::JunctionResult& r, const std::vector<editor::JunctionWay>& beside) {
+    if (!p.sidewalks || p.kind != 0 || !r.error.empty()) return false;
+    const auto f = flaws_of(r, p, beside);
+    if (f.error || f.street < 5) return false;
+    auto q = p;
+    q.sidewalks = q.crossings = false;
+    auto r2 = editor::build_junction(arms, omsi_root, q);
+    const auto g = flaws_of(r2, q, beside);
+    if (g.error || g.score() > f.score() - 5) return false;
+    p = std::move(q), r = std::move(r2);
+    return true;
 }
 
 } // namespace omsi::routegen
