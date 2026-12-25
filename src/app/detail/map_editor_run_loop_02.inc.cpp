@@ -107,6 +107,33 @@
                                       ? map::workspace_live_map_dir(*cfg.workspace)
                                       : map::live_map_dir_from_folder(cfg.global.root);
             omsi::ui::map_hub::set_context(cfg.omsi_root, cfg.view_only ? std::filesystem::path{} : live_now);
+            {
+                namespace zt = omsi::ui::zone_tool;
+                zt::Context zc;
+                zc.omsi_root = cfg.omsi_root;
+                zc.live_map_dir = live_now;
+                zc.global = &cfg.global;
+                zc.layout = &world.tile_layout();
+                zc.ref_lat = geo_settings.ref_lat;
+                zc.ref_lon = geo_settings.ref_lon;
+                zc.ox = tile_ox;
+                zc.oy = tile_oy;
+                zc.view_only = cfg.view_only;
+                zt::set_context(zc);
+                if (const auto go = zt::take_go()) { // (the map was opened again with a new zone in it)
+                    camera.target_x = go->x;
+                    camera.target_y = go->y;
+                    camera.target_z = go->z;
+                    (void)request_tile_stream_follow(camera.target_x, camera.target_y, camera.target_z);
+                }
+                // a zone is ready: the map is saved, gets it into its files and is read again
+                if (!cfg.view_only && !stream_busy() && zt::waiting(live_now)) {
+                    bool saved = dirty_tile_keys.empty();
+                    if (!saved && begin_save_job()) finish_save_job(), saved = true;
+                    if (!saved) zt::could_not_save();
+                    else if (zt::put()) omsi::ui::map_hub::request_reload_map();
+                }
+            }
             const auto hub = omsi::ui::map_hub::take_request();
             // tiles of a map being generated right now: they join the open map as they come
             if (!cfg.view_only && !live_now.empty()) {

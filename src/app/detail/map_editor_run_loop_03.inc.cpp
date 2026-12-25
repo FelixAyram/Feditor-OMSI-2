@@ -3659,6 +3659,25 @@
                 }
                 vwas = lmb;
             }
+            // Terrain -> Zona real: the outline of what is to be generated.
+            if (ev.tool == ui::EditorTool::Terrain && edit_mode == EditMode::None && panel.imgui_state().terrain_active_sub == 3 && !cfg.beamng) {
+                camera.ground_z = camera.target_z;
+                std::optional<ui::zone_tool::XY> at;
+                if (const auto hit = camera.hit_ground_xy(mx, my, fw, fh)) at = ui::zone_tool::XY{hit->x, hit->y};
+                ui::zone_tool::mouse(at, lmb, over_ui);
+                ui::zone_tool::paint(camera.target_x, camera.target_y, draw_ground_poly, [&](float x, float y, float r, std::uint32_t col) {
+                    early_draws.push_back([&, x, y, r, col, fw, fh] {
+                        float sx = 0.f, sy = 0.f, wvp_[16]{};
+                        camera.build_world_view_proj((fh > 0.f) ? fw / fh : 16.f / 9.f, wvp_);
+                        if (!world_to_screen(x, y, sample_terrain_editor_xy(x, y) + 0.3f, 0.f, 0.f, fw, fh, wvp_, sx, sy)) return;
+                        const ImVec2 disp = ImGui::GetIO().DisplaySize;
+                        const ImVec2 p(sx * disp.x / (std::max)(1.f, fw), sy * disp.y / (std::max)(1.f, fh));
+                        auto* dl = ImGui::GetBackgroundDrawList();
+                        dl->AddCircleFilled(p, r + 1.5f, IM_COL32(0, 0, 0, 170), 10);
+                        dl->AddCircleFilled(p, r, col, 10);
+                    });
+                });
+            }
             // Terrain lasso paint/erase of the selected ground layer (freehand polygon).
             if (ev.tool == ui::EditorTool::Terrain && edit_mode == EditMode::None && !view_only &&
                 panel.imgui_state().terrain_lasso && panel.imgui_state().terrain_active_sub == 2) {

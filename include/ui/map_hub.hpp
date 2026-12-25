@@ -30,6 +30,9 @@ void draw_merge();
 void open_route_import();
 void draw_route_import();
 void set_route_import_folder(const std::string& folder); // (the name already typed for the map)
+// The depot file (.hof) of a map, and into the buses with it (hof_window.cpp)
+void open_hof_window();
+void draw_hof_window();
 // The preview for a map of a place, without a line: its streets that many metres round.
 void open_place_preview(const std::string& folder, const std::string& friendly, double lat, double lon, int around);
 // The full-screen preview of what a line's map will have (route_preview_window.cpp). start: called with the options and

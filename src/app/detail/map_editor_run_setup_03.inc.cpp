@@ -2011,7 +2011,7 @@
     };
     std::vector<GroundPoly> ground_polys;
     auto draw_ground_poly = [&](const std::vector<std::pair<float, float>>& w, bool closed, ImU32 col, ImU32 fill) {
-        if (w.size() >= 2 && ground_polys.size() < 64) ground_polys.push_back({w, closed, col, fill});
+        if (w.size() >= 2 && ground_polys.size() < 1500) ground_polys.push_back({w, closed, col, fill});
     };
     std::vector<std::function<void()>> early_draws; // the same for anything else drawn over the map that early
     auto flush_ground_polys = [&] {

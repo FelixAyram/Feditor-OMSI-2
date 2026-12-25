@@ -12,6 +12,7 @@
 #include "routegen/osm_data.hpp"
 #include "ui/i18n.hpp"
 #include "ui/map_hub.hpp"
+#include "routegen/zone.hpp"
 #include "ui/theme.hpp"
 
 #include <imgui.h>
@@ -334,8 +335,8 @@ void draw_progress(const rg::Snapshot& p, bool small_box) {
     }
     ImGui::PushTextWrapPos(small_box ? 350.f : 0.f);
     if (p.failed) ImGui::TextColored(theme::rgb(theme::danger), "%s", p.error.c_str());
-    else if (p.done) ImGui::TextColored(theme::rgb(theme::success), "%s", rg::last_was_extension() ? tr_lit("Mapa ampliado") : tr_lit("Mapa terminado"));
-    else if (p.cancelled) ImGui::TextUnformatted(rg::last_was_extension() ? tr_lit("Cancelado: el mapa quedó como estaba") : tr_lit("Cancelado: queda lo que ya se generó"));
+    else if (p.done) ImGui::TextColored(theme::rgb(theme::success), "%s", rg::last_was_zone() ? tr_lit("Zona lista") : rg::last_was_extension() ? tr_lit("Mapa ampliado") : tr_lit("Mapa terminado"));
+    else if (p.cancelled) ImGui::TextUnformatted(rg::last_was_extension() || rg::last_was_zone() ? tr_lit("Cancelado: el mapa quedó como estaba") : tr_lit("Cancelado: queda lo que ya se generó"));
     else ImGui::TextUnformatted(p.stage.c_str());
     if (p.streets && !small_box)
         ImGui::TextDisabled(tr_lit("%.1f km · %d calles · %d cruces · %d casas · %d árboles · %d paradas · %d líneas"), p.route_km, p.streets,
@@ -1389,7 +1390,7 @@ void draw_route_import() {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y - 46.f), ImGuiCond_Appearing, ImVec2(0.5f, 1.f));
     bool keep = true;
-    if (ImGui::Begin((std::string(rg::last_was_extension() ? tr_lit("Ampliando el mapa") : tr_lit("Generando el mapa de la línea")) + "###feditor_route_strip").c_str(), &keep,
+    if (ImGui::Begin((std::string(rg::last_was_zone() ? tr_lit("Generando la zona") : rg::last_was_extension() ? tr_lit("Ampliando el mapa") : tr_lit("Generando el mapa de la línea")) + "###feditor_route_strip").c_str(), &keep,
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing))
         draw_progress(p, true);
     ImGui::End();

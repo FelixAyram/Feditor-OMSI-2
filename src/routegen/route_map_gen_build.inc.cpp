@@ -2508,7 +2508,8 @@ bool Gen::run() {
             }
         aerial[k]; // (the slots exist before the threads fill them)
     }
-    auto kept_photo = [&](TileKey k) {
+    auto kept_photo = [&](TileKey k) -> fs::path {
+        if (const auto it = own_photos.find(k); it != own_photos.end()) return it->second;
         return cache / "aerial" / ("t_" + std::to_string(k.first) + "_" + std::to_string(k.second) + "_" + std::to_string(opt.aerial_px) + "_" +
                                    std::to_string(static_cast<int>(opt.satellite)) + "_b.jpg");
     };
@@ -2591,7 +2592,7 @@ bool Gen::run() {
         auto g = map::load_global_map(cfg);
         if (!g) return fail(tr_lit("No se pudo leer el mapa recién creado"));
         global = std::move(*g);
-        job.edit([&](Snapshot& s) { s.global_cfg = cfg; });
+        if (!part) job.edit([&](Snapshot& s) { s.global_cfg = cfg; });
     }
     if (job.cancelled()) return false;
 
@@ -2746,7 +2747,7 @@ bool Gen::run() {
     parallel(static_cast<int>(tiles.size()), workers(), job, [&](int tn) {
         const auto ti = static_cast<std::size_t>(tn);
         const auto k = tiles[ti];
-        if (opt.aerials) {
+        if (opt.aerials && !part) {
             std::error_code ec;
             const auto kept = kept_photo(k);
             fs::create_directories(apath.at(k).parent_path(), ec);
@@ -2826,11 +2827,11 @@ bool Gen::run() {
         paint_ground(t);
         map::invalidate_map_tile_cache(t.path);
         lap(t_write);
-        job.push_ready({k.first, k.second, path_utf8(t.path.filename())});
+        if (!part) job.push_ready({k.first, k.second, path_utf8(t.path.filename())});
         const int n = ++tiles_done;
         job.edit([&](Snapshot& s) {
             s.tiles_done = (std::max)(s.tiles_done, n);
-            if (ti == 0) s.openable = true;
+            if (ti == 0 && !part) s.openable = true;
         });
         if (ti == 0) log::info("routegen: first tile " + std::to_string(secs()) + " s");
     });
@@ -2881,6 +2882,7 @@ bool Gen::run() {
     note_bus_roads();
     log::info("routegen: done " 
 + std::to_string(secs()) + " s, ids " + std::to_string(next_id));
+    if (part) return true;
     job.set(tr_lit("Listo"));
     job.edit([&](Snapshot& s) { s.done = true; });
     return true;
@@ -2889,6 +2891,7 @@ bool Gen::run() {
 } // namespace
 
 #include "routegen/route_map_gen_extend.inc.cpp"
+#include "routegen/route_map_gen_zone.inc.cpp"
 
 bool set_depot_bus(const fs::path& cfg, const std::string& bus) {
     std::ifstream in(cfg, std::ios::binary);
@@ -2904,7 +2907,7 @@ bool set_depot_bus(const fs::path& cfg, const std::string& bus) {
 }
 
 void run_generation(const Options& opt, Job& job) {
-    if (run_extension(job)) return;
+    if (run_extension(job) || run_zone(job)) return;
 
     Gen g(opt, job);
     (void)g.run();

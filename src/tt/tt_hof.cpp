@@ -359,7 +359,19 @@ std::vector<HofFolder> find_blinds(const fs::path& root, const HofMap& map) { re
 Hof suggest_hof(const fs::path& root, const HofMap& map, const Hof* base, const std::string& announcements, const std::string& blinds) {
     Hof h;
     if (base) h = *base;
-    if (!base || h.name.empty()) h.name = map.depots.empty() ? to_cp(map.dir.filename().wstring(), 1252) : map.depots.front();
+    // the name the map's timetable asks for: another one and no tour finds its depot. (A map made by Feditor leaves its AI
+    // buses at Grundorf's: two files of that name in the game's list would be one too many)
+    std::vector<std::string> asked = map.depots;
+    const std::string own = to_cp(map.dir.filename().wstring(), 1252);
+    if (own.find("Grundorf") == std::string::npos) std::erase(asked, "Grundorf");
+    if (!base || h.name.empty() || (!asked.empty() && std::find(asked.begin(), asked.end(), h.name) == asked.end())) h.name = asked.empty() ? own : asked.front();
+    // (the same destination more than once in the file)
+    {
+        std::vector<HofTerminus> once;
+        for (auto& t : h.termini)
+            if (std::none_of(once.begin(), once.end(), [&](const HofTerminus& o) { return o.code == t.code && o.ident == t.ident; })) once.push_back(std::move(t));
+        h.termini = std::move(once);
+    }
     if (h.service_trip.empty()) h.service_trip = "Betriebsfahrt";
     if (!base) h.terminus_texts = 8, h.stop_texts = 4;
     if (h.globals.size() < 4) h.globals.resize(4);
@@ -577,7 +589,6 @@ bool write_map_hof(const fs::path& map_dir, const fs::path& out, HofCount* count
     HofMap m;
     if (!read_hof_map(map_dir, m)) return false;
     Hof h = suggest_hof(map_dir.parent_path().parent_path(), m, nullptr, "", "");
-    if (m.depots.empty()) h.name = to_cp(out.stem().wstring(), 1252);
     if (!write_hof(h, out)) return false;
     if (count) *count = h.count();
     return true;

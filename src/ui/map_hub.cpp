@@ -636,6 +636,7 @@ void draw() {
     if (s.coords_win) draw_coords_window();
     if (s.geo_win) draw_geo_ref();
     if (s.restore) draw_restore();
+    draw_hof_window();
 }
 
 Request take_request() {

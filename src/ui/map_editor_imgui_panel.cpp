@@ -29,6 +29,7 @@
 #include "ui/imgui_overlay.hpp"
 #include "ui/theme.hpp"
 #include "ui/map_hub.hpp"
+#include "ui/zone_tool.hpp"
 #include "omsi/main_thread_watchdog.hpp"
 
 #include <imgui.h>
@@ -3635,6 +3636,13 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
         ImGui::EndTabItem();
     }
 
+    // ── Zona real: generar un pedazo del mapa con lo que hay ahí de verdad ─────────────────────────────
+    if (ImGui::BeginTabItem(i18n::tr_lit("Zona real"))) {
+        st.terrain_active_sub = 3;
+        zone_tool::draw_tab(args_water.unsaved);
+        ImGui::EndTabItem();
+    }
+
     // ── Capas: pintar / goma / lazo de capa de suelo ───────────────────────────────────────────────────
     if (ImGui::BeginTabItem(i18n::tr_lit("Capas"))) {
         st.terrain_active_sub = 2;
@@ -7099,6 +7107,9 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     ImGui::SetTooltip("%s", i18n::tr_lit("Desde la plantilla que trae OMSI (template\\NewMap), ficticio o en un lugar real."));
                 if (ImGui::MenuItem(i18n::tr_lit("Coordenadas a WorldCoordinates…"))) map_hub::open_coords();
                 if (ImGui::MenuItem(i18n::tr_lit("Unir mapas…"))) map_hub::open_merge();
+                if (ImGui::MenuItem(i18n::tr_lit("Generar archivo .hof…"))) map_hub::open_hof_window();
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", i18n::tr_lit("Destinos, paradas y recorridos del mapa para el IBIS y los carteles, y ponerlo en tus buses."));
                 ImGui::Separator();
                 if (ImGui::MenuItem(i18n::tr_lit("Puntos de restauración…"))) map_hub::open_restore_points();
                 ImGui::EndMenu();

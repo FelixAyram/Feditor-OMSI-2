@@ -7,6 +7,25 @@ fs::path Gen::ground_mask(const fs::path& tile, int layer) {
     return tile.parent_path() / "texture" / "map" / f;
 }
 
+bool Gen::write_mask(const fs::path& f, const std::vector<char>& a, int n) {
+    std::error_code ec;
+    fs::create_directories(f.parent_path(), ec);
+    std::uint32_t h[31]{};
+    h[0] = 124;
+    h[1] = 0x1007; // caps, height, width, pixel format
+    h[2] = h[3] = h[4] = static_cast<std::uint32_t>(n);
+    h[18] = 32;
+    h[19] = 0x2; // alpha only
+    h[21] = 8;
+    h[25] = 0xFF;
+    h[26] = 0x1000;
+    std::ofstream out(f, std::ios::binary | std::ios::trunc);
+    out.write("DDS ", 4);
+    out.write(reinterpret_cast<const char*>(h), sizeof(h));
+    out.write(a.data(), static_cast<std::streamsize>(a.size()));
+    return static_cast<bool>(out);
+}
+
 void Gen::ground_layers(std::string& raw) {
     layer_paving = layer_earth = -1;
     const bool u16 = raw.size() > 1 && static_cast<unsigned char>(raw[0]) == 0xFF && static_cast<unsigned char>(raw[1]) == 0xFE;
@@ -197,21 +216,7 @@ void Gen::paint_ground(map::MapTileData& t) {
             fs::remove(f, ec);
             return;
         }
-        fs::create_directories(f.parent_path(), ec);
-        std::uint32_t h[31]{};
-        h[0] = 124;
-        h[1] = 0x1007; // caps, height, width, pixel format
-        h[2] = h[3] = h[4] = N;
-        h[18] = 32;
-        h[19] = 0x2; // alpha only
-        h[21] = 8;
-        h[25] = 0xFF;
-        h[26] = 0x1000;
-        std::ofstream out(f, std::ios::binary | std::ios::trunc);
-        out.write("DDS ", 4);
-        out.write(reinterpret_cast<const char*>(h), sizeof(h));
-        out.write(a.data(), static_cast<std::streamsize>(a.size()));
-        if (!out) job.note(std::string(tr_lit("No se pudo escribir ")) + path_utf8(f.filename()));
+        if (!write_mask(f, a, N)) job.note(std::string(tr_lit("No se pudo escribir ")) + path_utf8(f.filename()));
     };
     write(layer_paving, kPaving);
     write(layer_earth, kEarthy);

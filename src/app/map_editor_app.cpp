@@ -70,6 +70,7 @@
 #include "omsi/map_geo_tools.hpp"
 #include "omsi/map_restore_points.hpp"
 #include "ui/map_hub.hpp"
+#include "ui/zone_tool.hpp"
 #include "ui/perf_panel.hpp"
 #include "ui/ask_dialogs.hpp"
 #include "ui/speed_test.hpp"

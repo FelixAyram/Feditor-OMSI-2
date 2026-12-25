@@ -1491,8 +1491,9 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             }
         }
         // a piece of a road further out than another arm on the same road (a road made of short splines end to end,
-        // two of them picked): only the one at the junction
-        for (std::size_t i = arms.size(); i-- > 0;) {
+        // two of them picked): only the one at the junction. (A map's streets are told apart already: there it is another
+        // way in, that starts further from the ring behind its neighbour.)
+        for (std::size_t i = prm.ways.empty() ? arms.size() : 0; i-- > 0;) {
             bool behind = false;
             for (std::size_t j = 0; j < arms.size() && !behind; ++j) {
                 if (j == i || dot(arms[i].d, arms[j].d) < 0.9f) continue;

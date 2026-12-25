@@ -584,6 +584,7 @@
             ui_args.options_grad_pct = editor_ui_settings.grad_circle_screen_pct;
             ui_args.editor_ui_settings = &editor_ui_settings;
             ui_args.view_only = view_only;
+            ui_args.unsaved = !dirty_tile_keys.empty();
             const double hud_args_ms = hud_ms(hud_t0);
             auto t1 = HudClock::now();
             ui::build_map_editor_imgui_ui(ui_args);

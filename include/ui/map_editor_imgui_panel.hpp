@@ -96,6 +96,7 @@ struct MapEditorImGuiArgs {
     map::EditorUiSettings* editor_ui_settings = nullptr;
     // Solo visualizar: terrain / tile mutations are disabled in the UI and blocked in the run loop.
     bool view_only = false;
+    bool unsaved = false; // changes of the open map that are not in its files yet
 };
 
 void load_editor_docks(EditorSidePanelImGuiState& st);

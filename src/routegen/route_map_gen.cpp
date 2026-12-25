@@ -19,6 +19,7 @@
 #include "routegen/art.hpp"
 #include "routegen/photo_read.hpp"
 #include "routegen/extend.hpp"
+#include "routegen/zone.hpp"
 #include "editor/editor_ground.hpp"
 #include "routegen/graph.hpp"
 #include "routegen/gtfs_times.hpp"
@@ -299,6 +300,8 @@ struct Gen {
     std::vector<Route> routes;
     std::vector<TileKey> tiles; // in the route's order
     std::map<TileKey, int> tile_order;
+    bool part = false; // a zone of a map there is already (zone.hpp): nobody opens this one
+    std::map<TileKey, fs::path> own_photos; // aerials the map has, used instead of fetching them
     std::set<TileKey> ctx; // enlarging a map: its tiles beside the new ones (never written)
     // the map's tile a place belongs to: the one it is on or, just past the map's edge, the one beside it
     [[nodiscard]] bool tile_near(V2d p, TileKey* k = nullptr, double past = 30) const {
@@ -1082,6 +1085,7 @@ struct Gen {
     std::once_flag streets_once;
     std::map<std::pair<int, int>, float> street_m; // metres of street by cells of 50 m
     [[nodiscard]] static fs::path ground_mask(const fs::path& tile, int layer);
+    static bool write_mask(const fs::path& f, const std::vector<char>& a, int n); // n x n points of 8 bits
     bool run();
     // the recipe a map keeps, and making it larger with that (route_map_gen_extend.inc.cpp)
     bool write_recipe() const;

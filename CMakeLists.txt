@@ -188,6 +188,8 @@ add_library(omsi_core
     src/ui/map_editor_imgui_panel.cpp
     src/ui/map_hub.cpp
     src/ui/route_import_window.cpp
+    src/ui/hof_window.cpp
+    src/ui/zone_tool.cpp
     src/ui/house_options.cpp
     src/ui/provider_picker.cpp
     src/ui/route_preview_window.cpp

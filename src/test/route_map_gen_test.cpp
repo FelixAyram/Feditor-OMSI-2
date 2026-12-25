@@ -5,6 +5,8 @@
 //     (GEN_EDITS=<file>: the changes of a preview, "ed ..." lines)
 //   route_map_gen_test preview <radius> <only route 0/1> <relation id>...   (what the preview window shows; generates nothing)
 //     (GEN_GTFS=<zip>: "<line>#<n>" instead of ids, as in "gen"; PREVIEW_CACHE=<folder>)
+//   route_map_gen_test hof <omsi root> <map folder> <out.hof> [<base.hof>]   (the depot file suggested for a map)
+//   route_map_gen_test buses <omsi root>   (which vehicles are buses to drive)
 //   route_map_gen_test world <line> [<country code>]   (every line of the world with that number)
 //     (SEARCH_ALL=<folder>: answers kept there; WORLD_PICK=<n>: and looks for the n-th in its city's files)
 //   route_map_gen_test extend <omsi root> <map folder> <gx> <gy> [<gx> <gy>...]   (add tiles to a map made by "gen")
@@ -20,7 +22,9 @@
 #include <sstream>
 #include <thread>
 
+#include "omsi/tt_hof.hpp"
 #include "routegen/extend.hpp"
+#include "routegen/zone.hpp"
 #include "routegen/route_preview.hpp"
 
 using namespace omsi::routegen;
@@ -249,6 +253,33 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc >= 5 && !std::strcmp(argv[1], "preview")) return preview_test(argc, argv);
+    if (argc >= 5 && !std::strcmp(argv[1], "hof")) {
+        namespace tt = omsi::tt;
+        std::atomic<bool> stop{false};
+        tt::HofMap m;
+        if (!tt::read_hof_map(argv[3], m)) return std::puts("no timetable"), 2;
+        std::printf("map: %zu routes %zu stops %zu termini, depots:", m.routes.size(), m.stops.size(), m.termini.size());
+        for (const auto& d : m.depots) std::printf(" [%s]", tt::hof_utf8(d).c_str());
+        std::puts("");
+        const auto bases = tt::find_hof_bases(argv[2], m, stop);
+        for (std::size_t i = 0; i < bases.size() && i < 5; ++i) std::printf("base %d %s%s\n", bases[i].known, bases[i].file.string().c_str(), bases[i].same_name ? " (same name)" : "");
+        const auto ann = tt::find_announcements(argv[2], m), bl = tt::find_blinds(argv[2], m);
+        for (std::size_t i = 0; i < ann.size() && i < 3; ++i) std::printf("announcements %s %d\n", ann[i].name.c_str(), ann[i].matches);
+        for (std::size_t i = 0; i < bl.size() && i < 3; ++i) std::printf("blinds %s %d\n", bl[i].name.c_str(), bl[i].matches);
+        tt::Hof base;
+        const bool has = argc > 5 && tt::read_hof(argv[5], base);
+        const auto h = tt::suggest_hof(argv[2], m, has ? &base : nullptr, ann.empty() ? "" : ann[0].name, bl.empty() ? "" : bl[0].name);
+        const auto c = h.count();
+        std::printf("hof %s: %d termini %d stops %d routes\n", tt::hof_utf8(h.name).c_str(), c.termini, c.stops, c.routes);
+        for (const auto& w : tt::check_hof(h)) std::printf("check: %s\n", w.c_str());
+        return tt::write_hof(h, argv[4], true) ? 0 : 3;
+    }
+    if (argc >= 3 && !std::strcmp(argv[1], "buses")) {
+        std::atomic<bool> stop{false};
+        for (const auto& v : omsi::tt::find_vehicles(argv[2], stop))
+            std::printf("%s | %s | %s | %d hof\n", v.kind == omsi::tt::VehicleKind::bus ? "BUS" : v.kind == omsi::tt::VehicleKind::ai ? "AI" : "-", v.name.c_str(), v.model.c_str(), v.hofs);
+        return 0;
+    }
     if (argc >= 3 && !std::strcmp(argv[1], "world")) return world_test(argv[2], argc > 3 ? argv[3] : "");
     if (argc >= 4 && (!std::strcmp(argv[1], "search") || !std::strcmp(argv[1], "gtfs"))) {
         std::string err;
@@ -280,6 +311,34 @@ int main(int argc, char** argv) {
         const int after = wrong_tile_numbers(argv[2]);
         std::printf("wrong %d, fixed %d, left %d %s\n", before, fixed, after, e.c_str());
         return e.empty() && after == 0 && fixed == before ? 0 : 1;
+    }
+    if (argc >= 8 && (!std::strcmp(argv[1], "zone") || !std::strcmp(argv[1], "zonelook"))) {
+        // <omsi root> <map folder> <clear 0|1> <ref lat> <ref lon> <lat,lon> x 3 or more: what is there / put into the map
+        ZoneRequest q;
+        q.omsi_root = argv[2];
+        q.map_dir = q.omsi_root / "maps" / argv[3];
+        q.clear = std::atoi(argv[4]) != 0;
+        if (const char* v = std::getenv("GEN_PX")) q.opt.aerial_px = std::atoi(v);
+        q.ref_lat = std::atof(argv[5]), q.ref_lon = std::atof(argv[6]);
+        for (int i = 7; i < argc; ++i) {
+            LatLon p;
+            if (std::sscanf(argv[i], "%lf,%lf", &p.first, &p.second) == 2) q.poly.push_back(p);
+        }
+        Job& j = global_job();
+        const auto z = look_at_zone(q, j);
+        std::printf("look: %s %.0f m2, %d tiles, %d photos here; streets %d + %d (%.1f km), paths %d, buildings %d, water %d, green %d, rails %d (%.1f km), piers %d, trees %zu, crossings %zu, signals %zu, stops %zu\n",
+                    z.error.c_str(), z.area_m2, z.tiles, z.photos, z.count[ZoneLook::street], z.count[ZoneLook::main_street], z.street_km, z.count[ZoneLook::path],
+                    z.count[ZoneLook::building], z.count[ZoneLook::water], z.count[ZoneLook::green], z.count[ZoneLook::rail], z.rail_km, z.count[ZoneLook::pier], z.trees.size(),
+                    z.crossings.size(), z.signals.size(), z.stops.size());
+        for (const auto& n : z.names) std::printf("  %s\n", n.c_str());
+        if (!z.error.empty()) return 1;
+        if (!std::strcmp(argv[1], "zonelook")) return 0;
+        if (const auto e = start_zone(j, q); !e.empty()) return std::printf("%s\n", e.c_str()), 1;
+        if (const int r = wait_and_report(j)) return r;
+        const auto d = put_zone();
+        std::printf("put: %s %d splines, %d objects, %d taken away, %d tiles\n", d.error.c_str(), d.splines, d.objects, d.removed, d.tiles);
+        for (const auto& n : d.notes) std::printf("note: %s\n", n.c_str());
+        return d.error.empty() ? 0 : 1;
     }
     if (argc >= 6 && !std::strcmp(argv[1], "extend")) {
         ExtendRequest q;
