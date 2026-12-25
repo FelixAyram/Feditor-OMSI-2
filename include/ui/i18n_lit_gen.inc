@@ -3138,6 +3138,7 @@
 {"Sí", "Sí", "Yes"},
 {"No", "No", "No"},
 {"Preparando la primera imagen…", "Preparando la primera imagen…", "Preparing the first image…"},
+{"Colocando calles y objetos: ", "Colocando calles y objetos: ", "Placing streets and objects: "},
 {"Ajustes", "Ajustes", "Settings"},
 {"Ajustes del editor", "Ajustes del editor", "Editor settings"},
 {"apagado", "apagado", "off"},

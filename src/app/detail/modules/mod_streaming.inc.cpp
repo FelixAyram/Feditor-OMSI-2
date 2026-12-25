@@ -3192,7 +3192,16 @@
             std::unordered_map<std::int32_t, map::MapObjectInst*> by_id;
             by_id.reserve(edit_objects.size() * 2 + 8);
             for (auto& o : edit_objects) by_id[o.id] = &o;
-            std::size_t rotated = 0;
+            // How many were looked at and put back since one last went in. It goes on from frame to frame: with ten
+            // thousand waiting for a slow disk a whole round took 150 ms, now a frame does the part it has time for.
+            static std::size_t s_round = 0;
+            std::size_t rotated = s_round;
+            s_round = 0;
+            const auto out_of_time = [&] {
+                if (rotated % 32 != 0 || frame_budget.time_ok()) return false;
+                s_round = n > 0 ? 0 : rotated;
+                return true;
+            };
             // when an object last went in (restarted with each load)
             static std::chrono::steady_clock::time_point s_sco_progress{}, s_sco_call{};
             if (const auto now = std::chrono::steady_clock::now(); true) {
@@ -3236,6 +3245,7 @@
                                 stream_new_objects.begin() + static_cast<std::ptrdiff_t>(stream_i + 1),
                                 stream_new_objects.end());
                     ++rotated;
+                    if (out_of_time()) break;
                     continue;
                 }
                 omsi::FrameBudget::WorkCost cost = kTreeCost;
@@ -3380,6 +3390,7 @@
                                 stream_new_objects.begin() + static_cast<std::ptrdiff_t>(stream_i + 1),
                                 stream_new_objects.end());
                     ++rotated;
+                    if (out_of_time()) break;
                     continue;
                 }
                 // Livelock guard (same as UploadSplines): after 3 frames that rotated the whole

@@ -13,7 +13,8 @@
                 const char* e = std::getenv("OMSI_NO_BG_THROTTLE");
                 return e && *e && *e != '0';
             }();
-            if (!s_no_bg_throttle && !ui::g_speed_test.running) {
+            // (nor while it is loading: with another window in front the start went at 10 pictures a second)
+            if (!s_no_bg_throttle && !ui::g_speed_test.running && boot_hidden_frames <= 0) {
                 const bool iconified = glfwGetWindowAttrib(window, GLFW_ICONIFIED) != 0;
                 bool ours = false;
                 if (const HWND fg = GetForegroundWindow()) {

@@ -150,6 +150,14 @@
     ui::monitors::place_first(window); // the monitor chosen, and over the whole of it
 #endif
     int boot_hidden_frames = 4; // main-loop frames left before it is seen
+    // ... and before the last ones it waits for the streets and the objects of the start, or the map was seen empty for
+    // as long as the disk took. Not for ever: 20 s without anything new, or 3 minutes in all, and it is shown as it is.
+    struct {
+        std::chrono::steady_clock::time_point since{}, moved{};
+        std::size_t most = 0, least = static_cast<std::size_t>(-1);
+        bool placed = false; // the objects are in
+        bool over = false;
+    } boot_wait;
     boot_trace.mark("glfw_window");
 
     // Prefs + async tile parse start BEFORE dx12 so disk/CPU overlap GPU device init.
@@ -520,8 +528,8 @@
             bst.busy_title = omsi::ui::i18n::tr_lit("Cargando mapa");
             bst.busy_detail = detail;
             bst.busy_progress = progress.fraction;
-            // Map 0..1 tile load into remaining boot bar (0.75..0.96).
-            report_boot(0.75f + 0.21f * progress.fraction, detail);
+            // Map 0..1 tile load into its part of the boot bar (0.75..0.84; the objects and streets take the rest).
+            report_boot(0.75f + 0.09f * progress.fraction, detail);
             pump_boot_ui();
             std::this_thread::sleep_for(std::chrono::milliseconds(8));
         }
@@ -542,11 +550,11 @@
             bst.busy_progress = 0.95f;
         }
         panel.set_status(omsi::ui::i18n::tr_lit("Cargando geometria..."));
-        report_boot(0.97f, omsi::ui::i18n::tr_lit("Cargando geometría…"));
+        report_boot(0.85f, omsi::ui::i18n::tr_lit("Cargando geometría…"));
         pump_boot_ui();
     }
     // (the card closes when the window is shown, after the first frames of the main loop)
-    report_boot(0.98f, omsi::ui::i18n::tr_lit("Preparando la primera imagen…"));
+    report_boot(0.86f, omsi::ui::i18n::tr_lit("Preparando la primera imagen…"));
 
     object_count = 0;
     spline_count = 0;

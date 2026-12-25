@@ -6658,7 +6658,25 @@
                 log::error("renderer.render: unknown exception");
             }
             // (outside the try: a frame that failed counts too, or the window would never appear)
-            if (boot_hidden_frames > 0) {
+            if (boot_hidden_frames == 2 && !boot_wait.over) {
+                auto& w = boot_wait;
+                const auto now = std::chrono::steady_clock::now();
+                if (w.since == std::chrono::steady_clock::time_point{}) w.since = w.moved = now;
+                w.placed = w.placed || !stream_busy();
+                const std::size_t things = !w.placed && stream_i < stream_new_objects.size() ? stream_new_objects.size() - stream_i : 0;
+                const std::size_t left = things + async_remesh_open.size();
+                if (left < w.least) w.least = left, w.moved = now;
+                w.most = (std::max)(w.most, left);
+                const auto secs = [&](auto t) { return std::chrono::duration<double>(now - t).count(); };
+                w.over = (w.placed && left == 0) || secs(w.moved) > 20 || secs(w.since) > 180;
+                if (w.over)
+                    log::info("boot window: shown after " + std::to_string(secs(w.since)) + " s of waiting for " + std::to_string(w.most) +
+                              " streets and objects, " + std::to_string(left) + " still to come");
+                else
+                    report_boot(0.86f + 0.13f * (1.f - static_cast<float>(left) / static_cast<float>((std::max)(w.most, std::size_t{1}))),
+                                omsi::ui::i18n::tr_lit("Colocando calles y objetos: ") + std::to_string(w.most - left) + " / " + std::to_string(w.most));
+            }
+            if (boot_hidden_frames > 0 && (boot_hidden_frames != 2 || boot_wait.over)) {
                 const HWND hwnd_boot = glfwGetWin32Window(window);
                 --boot_hidden_frames;
                 if (boot_hidden_frames == 1) {
