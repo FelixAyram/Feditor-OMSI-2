@@ -176,7 +176,7 @@ void Gen::index_bare() {
     const auto& ed = opt.edits;
     bare_at.clear();
     lived_at.clear();
-    if (ed.no_house.empty() && (ed.side_houses || ed.add.empty())) return;
+    if (net.outer.empty() && ed.no_house.empty() && (ed.side_houses || ed.add.empty())) return;
     std::set<EditSeg> bare = ed.no_house;
     if (!ed.side_houses) {
         std::set<EditSeg> route;
@@ -185,6 +185,8 @@ void Gen::index_bare() {
         for (const auto& s : ed.add)
             if (!route.count(s)) bare.insert(s);
     }
+    for (const auto& [s, line] : net.outer)
+        if (!ed.add.count(s)) bare.insert(s);
     const auto at = [&](std::int64_t id, V2d& p) {
         const auto it = osm.nodes.find(id);
         if (it == osm.nodes.end()) return false;
@@ -203,6 +205,10 @@ void Gen::index_bare() {
     std::map<std::int64_t, std::vector<V2d>> ways_of; // node -> where a bare stretch goes from it
     for (const auto& s : bare) {
         V2d a, b;
+        if (const auto o = net.outer.find(s); o != net.outer.end()) {
+            put_in(bare_at, o->second.first, o->second.second); // (its end may be no node of the map's)
+            continue;
+        }
         if (!at(s.first, a) || !at(s.second, b)) continue;
         put_in(bare_at, a, b);
         ways_of[s.first].push_back(norm(b - a));

@@ -150,6 +150,8 @@ struct Network {
     // OSM segment (from, to) -> edge * 2 + (1: against its direction)
     std::map<std::pair<std::int64_t, std::int64_t>, int> seg_edge;
     bool left_hand = false;
+    // the second block of the side streets: they are there so that nothing ends too soon, no houses along them
+    std::map<EditSeg, std::pair<V2d, V2d>> outer;
 };
 
 // The streets within `corridor` of the routes (their node sequences are always kept), as edges between crossings.
@@ -198,5 +200,9 @@ RoadClass classify_way(const Tags& t, bool left_hand);
 bool bike_path(const Tags& t);
 // The bike paths among edits.add: one edge per run of segments, without crossings. The streets know nothing of them.
 std::vector<Edge> bike_paths(const OsmData& d, const Frame& fr, const RouteEdits& edits);
+// The railways and tramways on the ground, the ways that run on into each other as one. wanted: is a place wanted?
+// A map has the tiles within this of its lines: the side streets' first block fits on them.
+constexpr double kSideTiles = 100.0;
+std::vector<Edge> rail_paths(const OsmData& d, const Frame& fr, const std::function<bool(V2d)>& wanted);
 
 } // namespace omsi::routegen

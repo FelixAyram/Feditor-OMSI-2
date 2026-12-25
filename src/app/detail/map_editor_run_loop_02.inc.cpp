@@ -133,7 +133,7 @@
                                 cfg.global.global_cfg_path = cfg.workspace->actual_global_cfg;
                             if (!map::create_new_tile(cfg.global, rt.grid_x, rt.grid_y, cfg.omsi_root, 0.f)) continue;
                             const auto dst = cfg.global.tiles.back().tile_path;
-                            for (const char* sx : {"", ".terrain", ".LM.bmp"}) bring(live_now / (rt.file + sx), dst.string() + sx);
+                            for (const char* sx : {"", ".terrain", ".LM.bmp", ".water"}) bring(live_now / (rt.file + sx), dst.string() + sx);
                             const auto a0 = map::tile_aerial_jpg_path(cfg.omsi_root, live_now, live_now / rt.file);
                             const auto a1 = map::tile_aerial_jpg_path(cfg.omsi_root, dir, dst);
                             if (a0 != a1) {

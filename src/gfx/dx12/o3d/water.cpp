@@ -320,7 +320,7 @@ CoPS vs_corona(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float beam = 0.0;
     if (directional) {
         const float d = dot(dr.xyz / max(length(dr.xyz), 1e-4), toCam);
-        k = smoothstep(-0.05, 0.6, d);
+        k = lampSignal ? smoothstep(0.08, 0.45, d) : smoothstep(-0.05, 0.6, d); // (a signal's lens: nothing from beside or behind)
         const float head = saturate((0.45 - sat) * 5.0) * (lampSignal ? 0.0 : 1.0); // (white: a headlight)
         beam = head * pow(saturate(d), 20.0) * saturate(a.w * 4.0);
         k *= lerp(1.0, 0.7 + 0.5 * beam, head);
@@ -331,7 +331,7 @@ CoPS vs_corona(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     // its size in the picture: never under a few pixels (then dimmer: a point far off), never over a tenth of it
     const float f = length(float3(gViewProj[0][1], gViewProj[1][1], gViewProj[2][1])); // 1 / tan(fov / 2)
     const float pxPerM = max(0.5 * gStar.w * f / dist, 1e-4);
-    const float halo = street ? 3.2 : (lampSignal ? 2.2 : 2.0);
+    const float halo = street ? 3.2 : (lampSignal ? 1.35 : 2.0); // (a signal's stays on its lens, inside the visor)
     const float want = a.w * halo * (1.0 + 0.6 * beam) * pxPerM;
     const float cap = 0.10 * gStar.w;
     const float least = lampSignal ? 5.5 : 4.5;
@@ -346,13 +346,17 @@ CoPS vs_corona(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     k *= far * haze * lerp(1.0, lampSignal ? 0.85 : 0.6, day);
     const float R = px / pxPerM;
     const float wide = 1.0 + 1.4 * saturate(beam * 1.3);
-    const float3 side = normalize(cross(float3(0.0, 0.0, 1.0), toCam) + float3(1e-5, 0.0, 0.0));
-    const float3 up = cross(toCam, side);
+    // A signal's glow lies on its lens, not across the view: the visor, the housing and whatever stands before it hide
+    // the part of it they would hide of the lens.
+    const bool onLens = lampSignal && directional;
+    const float3 face = onLens ? dr.xyz / max(length(dr.xyz), 1e-4) : toCam;
+    const float3 side = normalize(cross(float3(0.0, 0.0, 1.0), face) + float3(1e-5, 0.0, 0.0));
+    const float3 up = cross(face, side);
     const float u = (vid == 2 || vid == 3 || vid == 5) ? 1.0 : -1.0;
     const float v = (vid == 0 || vid == 2 || vid == 3) ? -1.0 : 1.0;
     // a little before the lamp: the body or the housing round it does not cut the halo with a hard line
-    const float ahead = min(dist * 0.3, directional ? 0.06 + min(R, 1.0) * 0.35 : (street ? 0.3 : 0.08));
-    const float3 w = p + toCam * ahead + (side * (u * wide) + up * v) * (R * (1.0 - ahead / dist));
+    const float ahead = lampSignal ? min(0.03 + dist * 0.0012, 0.25) : min(dist * 0.3, directional ? 0.06 + min(R, 1.0) * 0.35 : (street ? 0.3 : 0.08));
+    const float3 w = p + (onLens ? face : toCam) * ahead + (side * (u * wide) + up * v) * (R * (1.0 - ahead / dist));
     o.pos = mul(float4(w, 1.0), gViewProj);
     o.q = float2(u * wide, v);
     o.col = float4(c.rgb, c.a * k);

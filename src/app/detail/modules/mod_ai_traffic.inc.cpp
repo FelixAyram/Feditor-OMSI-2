@@ -836,7 +836,8 @@
                         if (same > 0.4f && ahead > 0.35f && into > 0.35f && dist < 14.f) {
                             const float score = dist * (2.f - same) * (2.f - ahead);
                             if (score < gap_s) gap_s = score, gap = &s;
-                        } else if (same < -0.7f && dist > 2.f && dist < 14.f && std::fabs(ahead) * dist < 8.f && !s.d.no_cars) {
+                        } else if (same < -0.7f && dist > 2.f && dist < 14.f && std::fabs(ahead) * dist < 8.f && !s.d.no_cars && s.ok != e.ok) {
+                            // (never round into its own spline's other lane: where a street is cut off cars leave the map, as in Omsi.exe)
                             if (dist < back_s) back_s = dist, back = &s;
                         }
                         // A crossing whose streets are only laid up to it (hand-made maps: the asphalt runs through, the

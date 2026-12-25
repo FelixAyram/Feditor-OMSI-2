@@ -470,5 +470,5 @@ endif()
 
 # Eighteen languages of texts: more sections than a plain object file holds.
 if(MSVC)
-  set_source_files_properties(src/ui/i18n_more.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
+  set_source_files_properties(src/ui/i18n_more.cpp src/routegen/route_map_gen.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
 endif()

@@ -8038,6 +8038,13 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
         mat.fixed.diffuse[0] = mat.fixed.diffuse[1] = mat.fixed.diffuse[2] = mat.fixed.diffuse[3] = 1.f;
         mat.fixed.power = 10.f;
         mat.texture = "white.bmp";
+        // (grass between the lanes: the game's own photo of it, where it is there)
+        if (const auto lawn = omsi_root / "Texture" / "grass_main.bmp"; m.generated == "grass" && std::filesystem::exists(lawn, ec)) {
+            bring(lawn, dir / "texture" / "f4_pasto.bmp");
+            mat.texture = "f4_pasto.bmp";
+            mesh.materials.push_back(mat);
+            continue;
+        }
         if (!m.generated.empty()) {
             // painted marks: a 32-bit TGA with alpha, u = metres (one period per unit): the painted share of it
             //   zebra: white stripes 0.5 m, clear gaps 0.5 m; hatch: thin white stripes; bike: green all over;
@@ -8106,8 +8113,51 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
         if (m.alpha > 0) alpha.emplace_back(mat.texture, m.alpha);
         mesh.materials.push_back(mat);
     }
+    // what is painted on the road (zebras, stop lines, hatching) is a mesh of its own in the same object: it is seen, and
+    // nothing collides with it - the collision mesh is the crossing without it
+    o3d::WritableMesh paint;
+    paint.z_up = true;
+    std::vector<std::pair<std::string, int>> paint_alpha;
+    {
+        const auto is_paint = [&](std::size_t m) {
+            static const std::set<std::string> kPaint{"zebra", "hatch", "yellow", "yhatch", "dash", "bikedash", "bikered"};
+            return m < r.materials.size() && kPaint.count(r.materials[m].generated) > 0;
+        };
+        const auto pick = [&](bool painted) {
+            o3d::WritableMesh o;
+            o.z_up = true;
+            std::vector<int> vm(mesh.vertices.size(), -1), mm(mesh.materials.size(), -1);
+            for (const auto& t : mesh.triangles) {
+                if (is_paint(t.material) != painted) continue;
+                auto q = t;
+                if (mm[t.material] < 0) mm[t.material] = static_cast<int>(o.materials.size()), o.materials.push_back(mesh.materials[t.material]);
+                q.material = static_cast<std::uint16_t>(mm[t.material]);
+                for (auto* i : {&q.i0, &q.i1, &q.i2}) {
+                    if (vm[*i] < 0) vm[*i] = static_cast<int>(o.vertices.size()), o.vertices.push_back(mesh.vertices[*i]);
+                    *i = static_cast<std::uint32_t>(vm[*i]);
+                }
+                o.triangles.push_back(q);
+            }
+            return o;
+        };
+        paint = pick(true);
+        if (auto rest = pick(false); !paint.triangles.empty() && !rest.triangles.empty()) mesh = std::move(rest);
+        else paint = {};
+        if (!paint.triangles.empty()) {
+            const auto uses = [](const o3d::WritableMesh& w, const std::string& tex) {
+                return std::any_of(w.materials.begin(), w.materials.end(), [&](const o3d::Material& m) { return m.texture == tex; });
+            };
+            for (const auto& a : alpha)
+                if (uses(paint, a.first)) paint_alpha.push_back(a);
+            std::erase_if(alpha, [&](const auto& a) { return !uses(mesh, a.first); });
+        }
+    }
     const auto o3d_path = dir / "model" / (stem + ".o3d");
     const auto sco_path = dir / (stem + ".sco");
+    if (!paint.triangles.empty() && !o3d::write_o3d_file(dir / "model" / (stem + "_pintura.o3d"), paint)) {
+        err = i18n::tr_lit("no se pudo escribir o3d");
+        return {};
+    }
     if (!o3d::write_o3d_file(o3d_path, mesh)) {
         err = i18n::tr_lit("no se pudo escribir o3d");
         return {};
@@ -8125,6 +8175,10 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
     sco << "[collision_mesh]\n" << stem << ".o3d\n\n";
     sco << "[mesh]\n" << stem << ".o3d\n";
     for (const auto& [tex, mode] : alpha) sco << "\n[matl]\n" << tex << "\n0\n\n[matl_alpha]\n" << mode << "\n";
+    if (!paint.triangles.empty()) {
+        sco << "\n[mesh]\n" << stem << "_pintura.o3d\n";
+        for (const auto& [tex, mode] : paint_alpha) sco << "\n[matl]\n" << tex << "\n0\n\n[matl_alpha]\n" << mode << "\n";
+    }
     // (as Felix's crossings. [surface]: wheels stand on it - without it a vehicle falls through, the collision mesh
     // is only for bumping into)
     sco << "\n[rendertype]\nsurface\n\n[LightMapMapping]\n\n[fixed]\n\n[surface]\n\n[absheight]\n\n";

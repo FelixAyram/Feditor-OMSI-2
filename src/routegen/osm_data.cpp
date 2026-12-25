@@ -498,19 +498,24 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             std::snprintf(bb, sizeof(bb), "(%.5f,%.5f,%.5f,%.5f)", b.s, b.w, b.n, b.e);
             key += bb;
             const std::string x = bb;
-            body += "way[highway]" + x + ";way[building]" + x + ";way[natural~\"^(wood|water|tree_row|scrub)$\"]" + x +
-                    ";way[landuse~\"^(grass|forest|recreation_ground|village_green|residential|farmland|meadow|cemetery)$\"]" + x +
-                    ";way[leisure~\"^(park|garden|pitch|playground|schoolyard)$\"]" + x + ";node[natural=tree]" + x +
+            body += "way[highway]" + x + ";way[building]" + x + ";way[natural~\"^(wood|water|tree_row|scrub|coastline|grassland|heath)$\"]" + x +
+                    ";way[landuse~\"^(grass|forest|recreation_ground|village_green|residential|farmland|meadow|cemetery|basin|reservoir)$\"]" + x +
+                    ";way[leisure~\"^(park|garden|pitch|playground|schoolyard|common|dog_park|recreation_ground|nature_reserve)$\"]" + x + ";node[natural=tree]" + x +
                     ";way[amenity~\"^(parking|school|grave_yard)$\"]" + x + ";way[place=square]" + x +
                     ";node[amenity~\"^(bench|waste_basket|fountain)$\"]" + x + ";node[historic~\"^(monument|memorial)$\"]" + x +
-                    // (not the water: a river's is the whole river)
-                    ";rel[type=multipolygon][leisure~\"^(park|garden|pitch|playground)$\"]" + x +
+                    // (the biggest left out: a river's is the whole river)
+                    ";rel[type=multipolygon][natural=water]" + x + "(if:count_members()<160)" +
+                    ";way[waterway~\"^(riverbank|dock|river|canal)$\"]" + x + ";way[man_made~\"^(pier|breakwater|groyne)$\"]" + x +
+                    ";rel[type=multipolygon][natural~\"^(wood|scrub|grassland)$\"]" + x + "(if:count_members()<60)" +
+                    ";rel[type=multipolygon][landuse~\"^(grass|forest)$\"]" + x + "(if:count_members()<60)" +
+                    ";node[highway=crossing]" + x + ";node[crossing]" + x +
+                    ";rel[type=multipolygon][leisure~\"^(park|garden|pitch|playground|common|recreation_ground)$\"]" + x +
                     ";rel[type=multipolygon][landuse~\"^(cemetery|recreation_ground|village_green)$\"]" + x +
                     ";rel[type=multipolygon][place=square]" + x + ";rel[type=multipolygon][amenity~\"^(parking|school|grave_yard)$\"]" + x +
-                    ";way[railway~\"^(rail|light_rail)$\"]" + x + ";node[crossing=traffic_signals]" + x +
+                    ";way[railway~\"^(rail|light_rail|tram|narrow_gauge)$\"]" + x + ";node[crossing=traffic_signals]" + x +
                     ";node[highway~\"^(traffic_signals|bus_stop|street_lamp|stop|give_way)$\"]" + x + ";";
         }
-        const std::size_t hash = std::hash<std::string>{}(key + "v6");
+        const std::size_t hash = std::hash<std::string>{}(key + "v7");
         char fn[64];
         std::snprintf(fn, sizeof(fn), "osm_%016zx.json", hash);
         const fs::path file = cache.empty() ? fs::path{} : cache / fn;

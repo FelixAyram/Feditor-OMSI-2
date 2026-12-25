@@ -958,6 +958,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     city_lights(cache);
     if (job.cancelled()) return false;
     library();
+    load_zebras();
     load_areas();
     index_roads();
     number_all();
@@ -965,6 +966,8 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     made.resize(net.clusters.size());
     lay_bikes();
     for (auto& f : write_bike_road()) added.push_back(std::move(f));
+    lay_rails();
+    for (auto& f : write_rail_road()) added.push_back(std::move(f));
     job.edit([&](Snapshot& s) {
         for (const auto& e : net.edges) s.streets += !e.old && !e.pieces.empty();
     });
@@ -975,6 +978,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     if (job.cancelled()) return false;
     meet_ground();
     press_ground();
+    sink_water();
 
     std::vector<std::vector<int>> cl_of(tiles.size());
     std::map<TileKey, std::vector<std::pair<int, int>>> sp_of;
@@ -1014,6 +1018,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         if (const auto it = sp_of.find(k); it != sp_of.end())
             for (const auto& [e, i] : it->second) t.splines.push_back(inst_in(net.edges[static_cast<std::size_t>(e)], static_cast<std::size_t>(i), k));
         put_bikes(t);
+        put_rails(t);
         for (const int c : cl_of[ti]) {
             if (job.cancelled()) return;
             add_crossing(t, c);
@@ -1022,6 +1027,8 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         if (opt.lamps) add_lamps(t);
         if (opt.parked) add_parked(t);
         add_pillars(t);
+        add_zebras(t);
+        add_piers(t);
         if (opt.trees) add_green(t);
         if (job.cancelled()) return;
         send_strays(t);
@@ -1029,6 +1036,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         const auto& gr = ground.at(k);
         if (!map::write_tile_map_file(t.path, t, opt.omsi_root) || !map::write_terrain_heights(t.path, gr)) return;
         (void)omsi::map::write_tile_lightmap_bmp(t.path, gr);
+        write_water(t.path, k);
         paint_ground(t);
         ++good;
         job.edit([](Snapshot& s) { ++s.tiles_done; });
@@ -1082,7 +1090,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         cfg_text += wide_text("\r\n[map]\r\n" + std::to_string(k.first) + "\r\n" + std::to_string(k.second) + "\r\n" + file_of(k) + "\r\n");
     }
     for (const auto& k : tiles)
-        for (const char* sx : {"", ".terrain", ".LM.bmp"}) {
+        for (const char* sx : {"", ".terrain", ".LM.bmp", ".water"}) {
             const auto from = stage / "map" / (file_of(k) + sx), to = map_dir / (file_of(k) + sx);
             if (!fs::exists(from, ec)) continue;
             if (fs::exists(to, ec) && sx[0] == '\0') return fail(tr_lit("Ese tile ya está en el mapa"));

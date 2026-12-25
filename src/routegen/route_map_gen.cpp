@@ -943,6 +943,34 @@ struct Gen {
     [[nodiscard]] const Walk* walk_near(V2d p, double within) const;
     [[nodiscard]] bool near_street(V2d p, double within) const;
     void index_roads();
+    [[nodiscard]] bool is_hung(const Cluster& c) const;
+    // (route_map_gen_real.inc.cpp) what the map says is there: zebras, water, piers, rails, the lines' arrows
+    struct Zebra {
+        V2d p;
+        bool painted = true;
+        bool lone = false; // (put on its street already)
+    };
+    std::vector<Zebra> zebras;
+    std::map<std::pair<int, int>, std::vector<int>> zebra_grid; // by 40 m
+    void load_zebras();
+    [[nodiscard]] bool zebra_on(int cluster, int edge) const;
+    void add_zebras(map::MapTileData& t); // the ones between two crossings
+    void clip_water();
+    void load_coast();
+    std::map<TileKey, std::array<double, 4>> water; // by tile: its corners' heights, SW SE NW NE
+    void sink_water();
+    [[nodiscard]] bool water_level(V2d p, double& z) const;
+    void write_water(const fs::path& tile, TileKey k);
+    void add_piers(map::MapTileData& t);
+    struct Rail {
+        Edge e;
+        std::vector<char> in_road; // by piece
+    };
+    std::vector<Rail> tracks;
+    void lay_rails();
+    std::vector<fs::path> write_rail_road() const;
+    void put_rails(map::MapTileData& t) const;
+    void add_arrows(map::MapTileData& t);
     double measure(const Edge& e) const;
     void sample_palette();
     void write_library();
@@ -1049,6 +1077,7 @@ struct Gen {
     int layer_paving = -1, layer_earth = -1;
     void ground_layers(std::string& global_cfg);  // finds them in the file's bytes, or adds them
     void paint_ground(map::MapTileData& t);       // the masks of a tile whose file is written
+    void real_grass(std::string& global_cfg) const;
     void note_streets();
     std::once_flag streets_once;
     std::map<std::pair<int, int>, float> street_m; // metres of street by cells of 50 m
@@ -1075,6 +1104,8 @@ struct Gen {
 
 #include "routegen/route_map_gen_share.inc.cpp"
 #include "routegen/route_map_gen_green.inc.cpp"
+#include "routegen/route_map_gen_real.inc.cpp"
+#include "routegen/route_map_gen_water.inc.cpp"
 #include "routegen/route_map_gen_ground.inc.cpp"
 #include "routegen/route_map_gen_houses.inc.cpp"
 #include "routegen/route_map_gen_walls.inc.cpp"

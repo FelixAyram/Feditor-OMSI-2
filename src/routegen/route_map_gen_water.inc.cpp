@@ -1,0 +1,539 @@
+// Part of route_map_gen.cpp: the water: rivers, lakes, docks and the sea, the ground sunk under them, the piers over them.
+
+namespace {
+const Tags kNoTags;
+void bounds_of(const std::vector<V2d>& p, V2d& lo, V2d& hi) {
+    lo = hi = p.front();
+    for (const auto& q : p) {
+        lo = {(std::min)(lo.x, q.x), (std::min)(lo.y, q.y)};
+        hi = {(std::max)(hi.x, q.x), (std::max)(hi.y, q.y)};
+    }
+}
+// what of a polygon lies in a box (its parts joined along the box's sides: the even-odd rule does not mind)
+std::vector<V2d> clip_to(std::vector<V2d> p, V2d lo, V2d hi) {
+    for (int side = 0; side < 4 && !p.empty(); ++side) {
+        const auto off = [&](V2d q) { return side == 0 ? q.x - lo.x : side == 1 ? hi.x - q.x : side == 2 ? q.y - lo.y : hi.y - q.y; };
+        std::vector<V2d> o;
+        for (std::size_t i = 0; i < p.size(); ++i) {
+            const V2d a = p[i], b = p[(i + 1) % p.size()];
+            const double da = off(a), db = off(b);
+            if (da >= 0) o.push_back(a);
+            if ((da >= 0) != (db >= 0)) o.push_back(a + (b - a) * (da / (da - db)));
+        }
+        p = std::move(o);
+    }
+    return p;
+}
+} // namespace
+
+// The big ones cut to the map's tiles (a river's whole shore is asked about for every point of the ground), and the rivers
+// and canals that are only a line made as wide as they are.
+void Gen::clip_water() {
+    const double span = fr.tile_span();
+    std::vector<TileKey> all = tiles;
+    all.insert(all.end(), ctx.begin(), ctx.end());
+    std::vector<Area> cut;
+    for (auto& a : areas) {
+        if (a.kind != 1) continue;
+        std::size_t n = a.p.size();
+        for (const auto& h : a.holes) n += h.size();
+        if (n < 160 && len(a.hi - a.lo) < 3000) continue;
+        int part = 0;
+        for (const auto& k : all) {
+            const V2d o = fr.tile_origin(k.first, k.second), lo = o - V2d{40, 40}, hi = o + V2d{span + 40, span + 40};
+            if (a.hi.x < lo.x || a.hi.y < lo.y || a.lo.x > hi.x || a.lo.y > hi.y) continue;
+            Area q;
+            q.p = clip_to(a.p, lo, hi);
+            if (q.p.size() < 3) continue;
+            for (const auto& h : a.holes)
+                if (auto c = clip_to(h, lo, hi); c.size() >= 3) q.holes.push_back(std::move(c));
+            q.kind = 1, q.tags = a.tags, q.id = a.id * 4096 - part++;
+            bounds_of(q.p, q.lo, q.hi);
+            cut.push_back(std::move(q));
+        }
+        a.p.clear();
+    }
+    std::erase_if(areas, [](const Area& a) { return a.p.empty(); });
+    areas.insert(areas.end(), std::make_move_iterator(cut.begin()), std::make_move_iterator(cut.end()));
+    const std::size_t whole = areas.size();
+    std::vector<Area> lines;
+    for (const auto& [id, w] : osm.ways) {
+        const auto& kind = tag(w.tags, "waterway");
+        if ((kind != "river" && kind != "canal") || (!tag(w.tags, "tunnel").empty() && tag(w.tags, "tunnel") != "no")) continue;
+        double wide = std::atof(tag(w.tags, "width").c_str());
+        if (wide <= 0) wide = kind == "river" ? 14 : 9;
+        if (wide < 6) continue; // (narrower than the ground can show)
+        for (std::size_t i = 0; i + 1 < w.nodes.size(); ++i) {
+            const auto x = osm.nodes.find(w.nodes[i]), y = osm.nodes.find(w.nodes[i + 1]);
+            if (x == osm.nodes.end() || y == osm.nodes.end()) continue;
+            const V2d a = fr.to_plane(x->second.lat, x->second.lon), b = fr.to_plane(y->second.lat, y->second.lon), m = (a + b) * 0.5;
+            if (len(b - a) < 0.5 || (!tile_near(a, nullptr, 60) && !tile_near(b, nullptr, 60) && !tile_near(m, nullptr, 60))) continue;
+            bool in = false;
+            for (std::size_t j = 0; j < whole && !in; ++j) in = areas[j].kind == 1 && in_area(areas[j], m);
+            if (in) continue;
+            const V2d d = norm(b - a), r = right_of(d) * (wide * 0.5), over = d * (wide * 0.2);
+            Area q;
+            q.p = {a - over - r, b + over - r, b + over + r, a - over + r};
+            q.kind = 1, q.tags = &w.tags, q.id = id * 1024 + static_cast<std::int64_t>(i % 1024);
+            bounds_of(q.p, q.lo, q.hi);
+            lines.push_back(std::move(q));
+        }
+    }
+    areas.insert(areas.end(), std::make_move_iterator(lines.begin()), std::make_move_iterator(lines.end()));
+}
+
+// The sea: a coastline has the land on its left. Each tile's part of it closed along the tile's sides, the water on the
+// right; a tile no coastline comes near is sea when the one beside it is, all along their common side.
+void Gen::load_coast() {
+    std::vector<std::vector<std::int64_t>> v;
+    {
+        std::vector<const OWay*> w;
+        for (const auto& [id, x] : osm.ways)
+            if (tag(x.tags, "natural") == "coastline" && x.nodes.size() >= 2) w.push_back(&x);
+        if (w.empty()) return;
+        std::sort(w.begin(), w.end(), [](const OWay* a, const OWay* b) { return a->id < b->id; });
+        for (const auto* x : w) v.push_back(x->nodes);
+    }
+    for (bool again = true; again;) { // (never turned round: which side is which is all there is)
+        again = false;
+        for (std::size_t i = 0; i < v.size() && !again; ++i)
+            for (std::size_t j = 0; j < v.size() && !again; ++j)
+                if (i != j && v[i].front() != v[i].back() && v[i].back() == v[j].front()) {
+                    v[i].insert(v[i].end(), v[j].begin() + 1, v[j].end());
+                    v.erase(v.begin() + static_cast<std::ptrdiff_t>(j));
+                    again = true;
+                }
+    }
+    std::vector<std::vector<V2d>> lines;
+    for (const auto& n : v) {
+        std::vector<V2d> p;
+        for (const auto id : n)
+            if (const auto it = osm.nodes.find(id); it != osm.nodes.end()) p.push_back(fr.to_plane(it->second.lat, it->second.lon));
+        if (p.size() >= 2) lines.push_back(std::move(p));
+    }
+    const double span = fr.tile_span();
+    std::vector<TileKey> all = tiles;
+    all.insert(all.end(), ctx.begin(), ctx.end());
+    std::map<TileKey, std::vector<Area>> sea;
+    std::set<TileKey> open; // no coast in it
+    std::int64_t next = -(1LL << 60);
+    const auto area_of = [&](std::vector<V2d> p) {
+        Area a;
+        a.p = std::move(p);
+        a.kind = 1, a.tags = &kNoTags, a.id = next++;
+        bounds_of(a.p, a.lo, a.hi);
+        return a;
+    };
+    for (const auto& k : all) {
+        const V2d o = fr.tile_origin(k.first, k.second), lo = o - V2d{30, 30}, hi = o + V2d{span + 30, span + 30};
+        const double W = hi.x - lo.x, H = hi.y - lo.y, round = 2 * (W + H);
+        const auto in = [&](V2d p) { return p.x >= lo.x && p.y >= lo.y && p.x <= hi.x && p.y <= hi.y; };
+        const auto rim = [&](V2d p) { // how far along the box's sides, clockwise from its south-west corner
+            const double d[4] = {std::fabs(p.x - lo.x), std::fabs(hi.y - p.y), std::fabs(hi.x - p.x), std::fabs(p.y - lo.y)};
+            const int s = static_cast<int>(std::min_element(d, d + 4) - d);
+            return s == 0 ? p.y - lo.y : s == 1 ? H + p.x - lo.x : s == 2 ? H + W + hi.y - p.y : 2 * H + W + hi.x - p.x;
+        };
+        struct Part {
+            std::vector<V2d> p;
+            double in = -1, out = -1; // where on the rim it comes in and goes out
+        };
+        std::vector<Part> parts;
+        std::vector<std::vector<V2d>> islands;
+        for (const auto& line : lines) {
+            const bool ring = len(line.front() - line.back()) < 0.01;
+            if (ring && std::all_of(line.begin(), line.end(), in)) {
+                double s = 0;
+                for (std::size_t i = 0; i + 1 < line.size(); ++i) s += cross(line[i], line[i + 1]);
+                if (s > 0) islands.push_back(line);
+                continue;
+            }
+            std::vector<V2d> pts = line;
+            if (ring) { // begun outside, so that no part of it is cut in two
+                const auto at = std::find_if(line.begin(), line.end(), [&](V2d p) { return !in(p); });
+                pts.assign(at, line.end());
+                pts.insert(pts.end(), line.begin() + 1, at + 1);
+            }
+            Part cur;
+            for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+                const V2d a = pts[i], d = pts[i + 1] - a;
+                double t0 = 0, t1 = 1;
+                bool any = true;
+                for (int s = 0; s < 4 && any; ++s) {
+                    const double q = s == 0 ? a.x - lo.x : s == 1 ? hi.x - a.x : s == 2 ? a.y - lo.y : hi.y - a.y, g = s == 0 ? d.x : s == 1 ? -d.x : s == 2 ? d.y : -d.y;
+                    if (std::fabs(g) < 1e-12) any = q >= 0;
+                    else if (g > 0) t0 = (std::max)(t0, -q / g);
+                    else t1 = (std::min)(t1, -q / g);
+                }
+                if (!any || t0 >= t1) continue;
+                if (t0 > 0 || cur.p.empty()) {
+                    cur = {};
+                    cur.p.push_back(a + d * t0);
+                    if (t0 > 0) cur.in = rim(cur.p[0]);
+                }
+                cur.p.push_back(a + d * t1);
+                if (t1 < 1) {
+                    cur.out = rim(cur.p.back());
+                    if (cur.in >= 0) parts.push_back(std::move(cur));
+                    cur = {};
+                }
+            }
+            // (a line that begins or ends inside: part of the coast was not downloaded; not guessed at)
+        }
+        if (parts.empty()) {
+            if (islands.empty()) open.insert(k);
+            else {
+                Area a = area_of({lo, {lo.x, hi.y}, hi, {hi.x, lo.y}});
+                a.holes = islands;
+                sea[k].push_back(std::move(a));
+            }
+            continue;
+        }
+        std::vector<char> used(parts.size(), 0);
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            if (used[i]) continue;
+            std::vector<V2d> p;
+            std::size_t at = i;
+            for (std::size_t guard = 0; guard <= parts.size() && !used[at]; ++guard) {
+                used[at] = 1;
+                p.insert(p.end(), parts[at].p.begin(), parts[at].p.end());
+                // on along the sides, the water at the right hand: clockwise, to the next one that comes in
+                const double from = parts[at].out;
+                std::size_t to = i;
+                double best = 1e18;
+                for (std::size_t j = 0; j < parts.size(); ++j) {
+                    double d = parts[j].in - from;
+                    if (d < 0) d += round;
+                    if (d < best) best = d, to = j;
+                }
+                const std::pair<double, V2d> corner[4] = {{0, lo}, {H, {lo.x, hi.y}}, {H + W, hi}, {2 * H + W, {hi.x, lo.y}}};
+                std::vector<std::pair<double, V2d>> pass;
+                for (const auto& [c, q] : corner) {
+                    double d = c - from;
+                    if (d < 0) d += round;
+                    if (d < best) pass.push_back({d, q});
+                }
+                std::sort(pass.begin(), pass.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+                for (const auto& q : pass) p.push_back(q.second);
+                at = to;
+            }
+            if (p.size() < 3) continue;
+            Area a = area_of(std::move(p));
+            for (const auto& h : islands)
+                if (in_ring(a.p, h.front())) a.holes.push_back(h);
+            sea[k].push_back(std::move(a));
+        }
+    }
+    for (bool again = true; again;) {
+        again = false;
+        for (auto it = open.begin(); it != open.end();) {
+            const TileKey k = *it;
+            const V2d o = fr.tile_origin(k.first, k.second);
+            bool wet = false;
+            const std::pair<TileKey, std::pair<V2d, V2d>> side[4] = {{{k.first - 1, k.second}, {{0, 0}, {0, span}}},
+                                                                     {{k.first + 1, k.second}, {{span, 0}, {span, span}}},
+                                                                     {{k.first, k.second - 1}, {{0, 0}, {span, 0}}},
+                                                                     {{k.first, k.second + 1}, {{0, span}, {span, span}}}};
+            for (const auto& [q, s] : side) {
+                const auto n = sea.find(q);
+                if (n == sea.end()) continue;
+                bool all_wet = true;
+                for (double t = 0.05; t < 1 && all_wet; t += 0.1) {
+                    const V2d p = o + s.first + (s.second - s.first) * t;
+                    all_wet = std::any_of(n->second.begin(), n->second.end(), [&](const Area& a) { return in_area(a, p); });
+                }
+                wet |= all_wet;
+            }
+            if (!wet) {
+                ++it;
+                continue;
+            }
+            sea[k].push_back(area_of({o - V2d{30, 30}, o + V2d{-30, span + 30}, o + V2d{span + 30, span + 30}, o + V2d{span + 30, -30}}));
+            it = open.erase(it);
+            again = true;
+        }
+    }
+    std::size_t n = 0;
+    for (auto& [k, a] : sea) n += a.size(), areas.insert(areas.end(), std::make_move_iterator(a.begin()), std::make_move_iterator(a.end()));
+    log::info("routegen: " + std::to_string(n) + " pieces of sea from " + std::to_string(lines.size()) + " coastlines");
+}
+
+namespace {
+bool read_water_file(const fs::path& f, std::array<double, 4>& h) {
+    std::ifstream in(f, std::ios::binary);
+    std::int32_t v = 0;
+    float q[4]{};
+    if (!in.read(reinterpret_cast<char*>(&v), 4) || !in.read(reinterpret_cast<char*>(q), 16)) return false;
+    for (int i = 0; i < 4; ++i) h[static_cast<std::size_t>(i)] = q[i];
+    return true;
+}
+double on_plane(const std::array<double, 4>& c, double u, double v) { return (c[0] * (1 - u) + c[1] * u) * (1 - v) + (c[2] * (1 - u) + c[3] * u) * v; }
+} // namespace
+
+bool Gen::water_level(V2d p, double& z) const {
+    TileKey k;
+    fr.tile_of(p, k.first, k.second);
+    const auto it = water.find(k);
+    if (it == water.end()) return false;
+    const V2d o = fr.tile_origin(k.first, k.second);
+    z = on_plane(it->second, (p.x - o.x) / fr.tile_span(), (p.y - o.y) / fr.tile_span());
+    return true;
+}
+
+// OMSI has one sheet of water a tile, bent between its four corners, seen wherever the ground is lower. The ground goes down
+// where there is water, as deep at the first point past the shore as takes the waterline to the shore itself; what else
+// would lie under the sheet comes up to it.
+void Gen::sink_water() {
+    water.clear();
+    const double span = fr.tile_span(), st = span / 60.0;
+    const auto was = ground;
+    const auto idx = [](int x, int y) { return static_cast<std::size_t>(y * 61 + x); };
+    const auto at = [&](TileKey k, int x, int y, double& z) { // a point past the tile's edge is its neighbour's
+        if (x < 0) --k.first, x += 60;
+        else if (x > 60) ++k.first, x -= 60;
+        if (y < 0) --k.second, y += 60;
+        else if (y > 60) ++k.second, y -= 60;
+        const auto it = was.find(k);
+        if (it == was.end() || it->second.size() != 61 * 61) return false;
+        z = it->second[idx(x, y)];
+        return true;
+    };
+    const auto point = [&](TileKey k, int x, int y) { return fr.tile_origin(k.first, k.second) + V2d{x * st, y * st}; };
+    const auto lake = [&](V2d p) { return area_at(p, 1u << 1) >= 0; };
+    const auto wet = [&](V2d p) { return lake(p) && road_gap(p, -1, nullptr, nullptr, true) > 4.0; };
+    std::map<TileKey, std::vector<char>> is;
+    std::map<TileKey, double> level;
+    std::map<TileKey, double> street; // the lowest street of each tile that is no underpass
+    for (const auto& r : rs) {
+        TileKey k;
+        fr.tile_of(r.p, k.first, k.second);
+        if (r.lv != 0 || !tile_order.count(k)) continue;
+        const auto [it, fresh] = street.try_emplace(k, r.z);
+        if (!fresh) it->second = (std::min)(it->second, r.z);
+    }
+    for (const auto& k : tiles) {
+        const auto& h = was.at(k);
+        if (h.size() != 61 * 61) continue;
+        std::vector<char> w(61 * 61, 0);
+        std::vector<double> in, out;
+        for (int y = 0; y < 61; ++y)
+            for (int x = 0; x < 61; ++x) {
+                const double z = h[idx(x, y)];
+                if ((w[idx(x, y)] = wet(point(k, x, y)))) in.push_back(z);
+                else out.push_back(z);
+            }
+        if (in.size() < 3) continue;
+        std::sort(in.begin(), in.end());
+        std::sort(out.begin(), out.end());
+        double l = in[in.size() / 3] - 0.25; // (banks and trees lift the heights' data, nothing lowers it)
+        if (!out.empty()) l = (std::min)(l, (std::max)(out[out.size() / 12] - 0.4, l - 5.0));
+        if (const auto s = street.find(k); s != street.end()) l = (std::min)(l, (std::max)(s->second - 0.5, l - 6.0));
+        level[k] = l;
+        is[k] = std::move(w);
+    }
+    if (level.empty()) return;
+    std::map<TileKey, std::array<double, 4>> theirs; // the neighbours' that are there already
+    for (const auto& k : ctx) {
+        std::array<double, 4> h{};
+        if (read_water_file(map_dir / ("tile_" + std::to_string(k.first) + "_" + std::to_string(k.second) + ".map.water"), h)) theirs[k] = h;
+    }
+    std::size_t n = 0;
+    for (const auto& [k, l] : level) {
+        std::array<double, 4> c{};
+        for (int i = 0; i < 4; ++i) {
+            const int cx = i & 1, cy = i >> 1;
+            c[static_cast<std::size_t>(i)] = 1e9;
+            bool fixed = false;
+            for (int a = cx - 1; a <= cx; ++a)
+                for (int b = cy - 1; b <= cy; ++b) {
+                    const TileKey q{k.first + a, k.second + b};
+                    if (const auto t = theirs.find(q); t != theirs.end()) c[static_cast<std::size_t>(i)] = t->second[static_cast<std::size_t>((cx - a) + 2 * (cy - b))], fixed = true;
+                    else if (const auto t2 = level.find(q); t2 != level.end() && !fixed) c[static_cast<std::size_t>(i)] = (std::min)(c[static_cast<std::size_t>(i)], t2->second);
+                }
+        }
+        water[k] = c;
+    }
+    const auto kept = [&](TileKey k, int x, int y) { // on the edge of a tile the map has already
+        for (int a = x == 0 ? -1 : 0; a <= (x == 60 ? 1 : 0); ++a)
+            for (int b = y == 0 ? -1 : 0; b <= (y == 60 ? 1 : 0); ++b)
+                if (ctx.count({k.first + a, k.second + b})) return true;
+        return false;
+    };
+    for (const auto& [k, w] : is) {
+        auto& h = ground.at(k);
+        const auto& c = water.at(k);
+        for (int y = 0; y < 61; ++y)
+            for (int x = 0; x < 61; ++x) {
+                if (kept(k, x, y)) continue;
+                const double pz = on_plane(c, x / 60.0, y / 60.0);
+                const V2d p = point(k, x, y);
+                float& z = h[idx(x, y)];
+                if (!w[idx(x, y)]) {
+                    double sunk = 1e9, zs = 0;
+                    (void)road_gap(p, -1, nullptr, nullptr, true, &sunk, &zs);
+                    if (sunk > 7) z = static_cast<float>((std::max)(static_cast<double>(z), pz + 0.25));
+                    continue;
+                }
+                double sum = 0;
+                int m = 0;
+                for (int b = -1; b <= 1; ++b)
+                    for (int a = -1; a <= 1; ++a) {
+                        if (!a && !b) continue;
+                        const V2d q = point(k, x + a, y + b);
+                        double zl = 0;
+                        if (wet(q) || !at(k, x + a, y + b, zl)) continue;
+                        double lo = 0, hi = 1; // from the land to here: where the shore is
+                        if (!lake(q)) {
+                            for (int s = 0; s < 6; ++s) {
+                                const double mid = (lo + hi) / 2;
+                                (lake(q + (p - q) * mid) ? hi : lo) = mid;
+                            }
+                        } else lo = 0.0, hi = 1.0;
+                        const double f = (std::clamp)((lo + hi) / 2, 0.12, 0.92);
+                        sum += (std::max)(zl - pz, 0.25) * (1 - f) / f, ++m;
+                    }
+                z = static_cast<float>(pz - (m ? (std::clamp)(sum / m, 0.5, 6.0) : 3.0));
+                ++n;
+            }
+    }
+    for (const auto& [k, w] : is) // the same point in a neighbour without water
+        for (int a = -1; a <= 1; ++a)
+            for (int b = -1; b <= 1; ++b) {
+                const TileKey q{k.first + a, k.second + b};
+                if ((!a && !b) || is.count(q) || !tile_order.count(q)) continue;
+                auto& to = ground.at(q);
+                const auto& from = ground.at(k);
+                if (to.size() != 61 * 61) continue;
+                for (int y = b > 0 ? 60 : 0; y <= (b < 0 ? 0 : 60); ++y)
+                    for (int x = a > 0 ? 60 : 0; x <= (a < 0 ? 0 : 60); ++x) to[idx(x - a * 60, y - b * 60)] = from[idx(x, y)];
+            }
+    log::info("routegen: water on " + std::to_string(water.size()) + " tiles, " + std::to_string(n) + " points of the ground sunk");
+}
+
+// The tile's .water and its [water] in the .map (after [terrain], as the editor of the game writes it).
+void Gen::write_water(const fs::path& tile, TileKey k) {
+    const auto it = water.find(k);
+    if (it == water.end()) return;
+    {
+        std::ofstream o(fs::path(tile.wstring() + L".water"), std::ios::binary | std::ios::trunc);
+        const std::int32_t v = 1;
+        o.write(reinterpret_cast<const char*>(&v), 4);
+        for (const double h : it->second) {
+            const float f = static_cast<float>(h);
+            o.write(reinterpret_cast<const char*>(&f), 4);
+        }
+    }
+    std::ifstream in(tile, std::ios::binary);
+    std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    const bool u16 = raw.size() > 1 && static_cast<unsigned char>(raw[0]) == 0xFF && static_cast<unsigned char>(raw[1]) == 0xFE;
+    const auto wide = [&](const std::string& s) {
+        std::string w;
+        for (const char c : s) {
+            w += c;
+            if (u16) w += '\0';
+        }
+        return w;
+    };
+    if (raw.find(wide("[water]")) != std::string::npos) return;
+    auto at = raw.find(wide("[terrain]"));
+    if (at == std::string::npos) return;
+    const std::string nl = wide("\n");
+    for (int i = 0; i < 3; ++i) {
+        const auto e = raw.find(nl, at);
+        if (e == std::string::npos) return;
+        at = e + nl.size();
+    }
+    raw.insert(at, wide("[water]\r\n\r\n\r\n"));
+    std::ofstream o(tile, std::ios::binary | std::ios::trunc);
+    o.write(raw.data(), static_cast<std::streamsize>(raw.size()));
+}
+
+// Piers on their posts, breakwaters of stone.
+void Gen::add_piers(map::MapTileData& t) {
+    if (!water.count({t.grid_x, t.grid_y})) return;
+    const V2d org = fr.tile_origin(t.grid_x, t.grid_y);
+    const double k = fr.scale(t.grid_y);
+    std::map<std::pair<int, int>, o3d::WritableMesh> cells; // 64 m
+    int n = 0;
+    const auto mine = [&](V2d p) {
+        TileKey q;
+        fr.tile_of(p, q.first, q.second);
+        return q == TileKey{t.grid_x, t.grid_y};
+    };
+    const auto deck = [&](V2d p, V2d d, double hl, double hw, bool stone) {
+        double lv = 0;
+        if (!mine(p) || !water_level(p, lv) || n >= 1500) return;
+        if (area_at(p, 1u << 1) < 0 && terrain(p) > lv + 0.6) return; // (what of it is on land needs no deck)
+        const std::pair<int, int> c{static_cast<int>((p.x - org.x) / 64), static_cast<int>((p.y - org.y) / 64)};
+        auto& m = cells[c];
+        if (m.materials.empty()) place_materials(m);
+        const V2d mid = org + V2d{(c.first + 0.5) * 64, (c.second + 0.5) * 64}, q = (p - mid) * k;
+        ++n;
+        // (heights from the water's at the cell's middle: the object lies there)
+        double base = lv;
+        (void)water_level(mid, base);
+        const double z = lv - base;
+        if (stone) {
+            add_block(m, q, d, hl * k, hw * k, z - 5, z + 1.1, 0);
+            return;
+        }
+        add_block(m, q, d, hl * k, hw * k, z + 0.72, z + 1.0, 6);
+        if (n % 2)
+            for (const int s : {-1, 1}) add_block(m, q + V2d{-d.y, d.x} * (s * (hw - 0.15) * k), d, 0.13, 0.13, z - 5, z + 1.55, 6);
+    };
+    std::vector<const OWay*> v;
+    for (const auto& [id, w] : osm.ways) {
+        const auto& mm = tag(w.tags, "man_made");
+        if (mm == "pier" || mm == "breakwater" || mm == "groyne") v.push_back(&w);
+    }
+    std::sort(v.begin(), v.end(), [](const OWay* a, const OWay* b) { return a->id < b->id; });
+    for (const OWay* w : v) {
+        std::vector<V2d> p;
+        for (const auto id : w->nodes)
+            if (const auto it = osm.nodes.find(id); it != osm.nodes.end()) p.push_back(fr.to_plane(it->second.lat, it->second.lon));
+        if (p.size() < 2) continue;
+        const bool stone = tag(w->tags, "man_made") != "pier";
+        if (len(p.front() - p.back()) < 0.01 && p.size() > 3) { // drawn as an area: planks across it
+            p.pop_back();
+            const Turned b = box_of(p);
+            const V2d r = right_of(b.d);
+            for (double s = -b.l / 2 + 1; s < b.l / 2; s += 2) {
+                const V2d o = b.c + b.d * s;
+                std::vector<double> x;
+                for (std::size_t i = 0, j = p.size() - 1; i < p.size(); j = i++) {
+                    const double a = dot(p[j] - o, b.d), c = dot(p[i] - o, b.d);
+                    if ((a > 0) != (c > 0)) x.push_back(dot(p[j] + (p[i] - p[j]) * (a / (a - c)) - o, r));
+                }
+                std::sort(x.begin(), x.end());
+                for (std::size_t i = 0; i + 1 < x.size(); i += 2)
+                    for (double a = x[i]; a < x[i + 1] - 0.3; a += 30) { // (short enough to belong to a tile)
+                        const double e = (std::min)(x[i + 1], a + 30);
+                        deck(o + r * ((a + e) / 2), b.d, 1.0, (e - a) / 2, stone);
+                    }
+            }
+            continue;
+        }
+        double wide = std::atof(tag(w->tags, "width").c_str());
+        if (wide <= 0) wide = stone ? 6 : 2.4;
+        for (std::size_t i = 0; i + 1 < p.size(); ++i) {
+            const double l = len(p[i + 1] - p[i]);
+            if (l < 0.3) continue;
+            const V2d d = norm(p[i + 1] - p[i]);
+            const int m = (std::max)(1, static_cast<int>(std::ceil(l / 4)));
+            for (int j = 0; j < m; ++j) deck(p[i] + d * (l * (j + 0.5) / m), d, l / m / 2 + 0.05, wide / 2, stone);
+        }
+    }
+    for (auto& [c, m] : cells) {
+        const std::string stem = "muelle_" + std::to_string(t.grid_x) + "_" + std::to_string(t.grid_y) + "_" + std::to_string(c.first) + "_" + std::to_string(c.second);
+        if (m.triangles.empty() || !write_house_sco(sco_dir, stem, std::move(m), true)) continue;
+        {
+            std::lock_guard<std::mutex> lk(abs_mu);
+            sco_abs[path_utf8(sco_dir / (stem + ".sco"))] = true;
+        }
+        const V2d mid = org + V2d{(c.first + 0.5) * 64, (c.second + 0.5) * 64};
+        double z = 0;
+        (void)water_level(mid, z);
+        put(t, sco_dir / (stem + ".sco"), mid, z, 0, {}, 0, true);
+    }
+    if (n) log::info("routegen: tile " + std::to_string(t.grid_x) + " " + std::to_string(t.grid_y) + ": " + std::to_string(n) + " pieces of pier");
+}

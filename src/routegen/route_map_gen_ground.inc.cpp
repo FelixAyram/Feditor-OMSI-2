@@ -58,6 +58,35 @@ void Gen::ground_layers(std::string& raw) {
     }
 }
 
+// A new map's grass: a photo of it instead of the template's plain green, some 6 m of it at a time.
+void Gen::real_grass(std::string& raw) const {
+    const char* found = nullptr;
+    std::error_code ec;
+    for (const char* f : {"grass_main.bmp", "Grass0005_2_S.jpg", "grass10.bmp"})
+        if (!found && fs::exists(opt.omsi_root / "Texture" / f, ec)) found = f;
+    if (!found) return;
+    const std::size_t w = raw.size() > 1 && static_cast<unsigned char>(raw[0]) == 0xFF && static_cast<unsigned char>(raw[1]) == 0xFE ? 2 : 1;
+    const auto wide = [&](const std::string& s) {
+        std::string o;
+        for (const char c : s) {
+            o += c;
+            if (w == 2) o += '\0';
+        }
+        return o;
+    };
+    const std::string nl = wide("\n");
+    auto at = raw.find(wide("[groundtex]"));
+    if (at == std::string::npos || (at = raw.find(nl, at)) == std::string::npos) return;
+    at += nl.size();
+    auto end = at;
+    for (int i = 0; i < 5; ++i) {
+        end = raw.find(nl, end);
+        if (end == std::string::npos) return;
+        end += nl.size();
+    }
+    raw.replace(at, end - at, wide(std::string("Texture\\") + found + "\r\nTexture\\noise_low.bmp\r\n0\r\n84\r\n14\r\n"));
+}
+
 // The metres of street in each 50 m cell, all that OSM has.
 void Gen::note_streets() {
     for (const auto& [id, w] : osm.ways) {
@@ -116,7 +145,10 @@ void Gen::paint_ground(map::MapTileData& t) {
             if (!photo) continue;
             const int open = area_at(p, 0b11110u);
             const int kind = open >= 0 ? areas[static_cast<std::size_t>(open)].kind : -1;
-            if (kind == 1) continue;
+            if (kind == 1) { // (the bed)
+                q = kEarthy;
+                continue;
+            }
             const Rgb c = color(p, 2);
             const float l = (c.r + c.g + c.b) / 3.f;
             const bool brown = c.r > c.b * 1.18f && c.r >= c.g;

@@ -107,6 +107,7 @@ void Gen::share_crossings() {
             const Spot s = spot(e, b ? e.length : 0.0);
             End x{ei, b, s.p - c.c, b ? s.d * -1.0 : s.d, s.z, b ? -pc.g1 : pc.g0, e.cls.stem() + (b ? "<" : ">")};
             for (const auto m : turn_lanes(e, !b, left_hand)) x.kind += std::to_string(m) + ",";
+            x.kind += zebra_on(ci, ei) ? "z" : "-";
             v.push_back(std::move(x));
         }
         std::sort(v.begin(), v.end(), [](const End& a, const End& b) { return heading_of(a.d) < heading_of(b.d); });

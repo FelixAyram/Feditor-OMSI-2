@@ -20,14 +20,21 @@ int Gen::kind_of(const Tags& t, Use& use) {
                       &pl = tag(t, "place");
     use = Use::none;
     if (!b.empty() && b != "no") return 0;
-    if (n == "water") return 1;
+    if (const std::string& w = tag(t, "waterway"); n == "water" || w == "riverbank" || w == "dock" || l == "basin" || l == "reservoir") {
+        // (a dry basin, a pool on a roof)
+        if (tag(t, "intermittent") == "yes" || std::atoi(tag(t, "layer").c_str()) > 0 || tag(t, "basin") == "infiltration" || tag(t, "basin") == "detention") return -1;
+        return 1;
+    }
     if (n == "wood" || l == "forest") return 4;
     if (l == "cemetery" || am == "grave_yard") return use = Use::cemetery, 2;
     if (e == "playground") return use = Use::playground, 2;
     if (e == "pitch") return use = Use::pitch, 2;
-    if (e == "park" || e == "garden") return use = Use::park, 2;
+    if (e == "park" || e == "garden" || e == "common" || e == "dog_park" || e == "recreation_ground" || e == "nature_reserve") return use = Use::park, 2;
     if (pl == "square") return use = Use::plaza, 2;
-    if (l == "grass" || l == "recreation_ground" || l == "village_green" || n == "scrub") return 2;
+    if (const std::string& h = tag(t, "highway"); (h == "pedestrian" || h == "footway") && tag(t, "area") == "yes") return use = Use::plaza, 2;
+    // (a green with a name is a square somebody goes to)
+    if (l == "recreation_ground" || l == "village_green" || (l == "grass" && !tag(t, "name").empty())) return use = Use::park, 2;
+    if (l == "grass" || l == "recreation_ground" || l == "village_green" || n == "scrub" || n == "grassland" || n == "heath") return 2;
     if (l == "farmland" || l == "meadow") return 3;
     if (am == "parking") return use = Use::parking, 5;
     if (am == "school" || e == "schoolyard") return use = Use::school, 6;
@@ -308,6 +315,32 @@ void Gen::add_places(map::MapTileData& t) {
                     }
                 }
         }
+        // a square with no paths mapped: its benches and lamps along its edge, looking in
+        if ((a.use == Use::park || a.use == Use::plaza) && size > 500 && size < 40000 && b.w > 14) {
+            bool paths = false;
+            for (const V2d q : {b.c, b.c + b.d * (b.l / 4), b.c - b.d * (b.l / 4)}) paths |= walk_near(q, 30) != nullptr;
+            if (!paths) {
+                int m = 0;
+                double left = 6;
+                for (std::size_t i = 0, n = a.p.size(); i < n; ++i) {
+                    const V2d p0 = a.p[i], p1 = a.p[(i + 1) % n];
+                    const double l = len(p1 - p0);
+                    if (l < 0.5) continue;
+                    const V2d d = (p1 - p0) * (1 / l);
+                    double s = left;
+                    for (; s < l; s += 11, ++m) {
+                        V2d r = right_of(d);
+                        if (!in_area(a, p0 + d * s + r * 3.5)) r = r * -1.0;
+                        const V2d q = p0 + d * s + r * 3.5;
+                        if (!in_area(a, q) || other_use(q) || !near_street(q, reach)) continue;
+                        if (m % 3 == 2) {
+                            if (opt.lamps) stand(lamp, q, 0, 0.5);
+                        } else if (stand(bench, q, heading_of(d), 1.0) && m % 6 == 0) stand(bin, q + d * 1.7, heading_of(r) + 180, 0.3);
+                    }
+                    left = s - l;
+                }
+            }
+        }
         if (a.use == Use::playground && near_street(b.c, reach)) {
             V2d c = b.c;
             if (!in_area(a, c)) continue;
@@ -411,7 +444,7 @@ void Gen::add_places(map::MapTileData& t) {
 void Gen::add_green(map::MapTileData& t) {
     add_places(t);
     if (trees.empty()) return;
-    constexpr std::size_t kMost = 420;
+    constexpr std::size_t kMost = 760;
     const V2d org = fr.tile_origin(t.grid_x, t.grid_y);
     const double span = fr.tile_span(), k = fr.scale(t.grid_y);
     const auto inside = [&](V2d p) { return p.x >= org.x && p.y >= org.y && p.x < org.x + span && p.y < org.y + span; };
@@ -523,6 +556,10 @@ void Gen::add_green(map::MapTileData& t) {
     const std::size_t street = n;
     // parks, woods, and the bigger ones of the yards
     std::size_t yards = 0;
+    const auto in_lot = [&](V2d p) {
+        const auto it = lots.find({t.grid_x, t.grid_y});
+        return it != lots.end() && std::any_of(it->second.begin(), it->second.end(), [&](const Lot& l) { return len(l.c - p) < 60 && in_ring(l.h.poly, p); });
+    };
     for (std::size_t i = 0; i < crowns.size(); ++i) {
         if (used[i]) continue;
         const V2d p{crowns[i].x, crowns[i].y};
@@ -530,8 +567,8 @@ void Gen::add_green(map::MapTileData& t) {
         if (area_at(p, 0x3) >= 0) continue;
         const int ai = area_at(p, (1u << 2) | (1u << 4));
         const double gap = road_gap(p);
-        if (gap < (ai >= 0 ? 1.0 : 16.0)) continue; // (nearer than that houses are put up where none are mapped)
-        if (ai < 0 && (r < 3.2 || yards >= 90 || gap > 60)) continue;
+        if (gap < (ai >= 0 ? 1.0 : 5.0)) continue;
+        if (ai < 0 && (r < 2.6 || yards >= 240 || gap > 90 || in_lot(p))) continue; // (nor on the houses put up where none are mapped)
         if (!near_street(p, ai >= 0 && area_size(areas[static_cast<std::size_t>(ai)].p) > 4000 ? 120 : 80)) continue;
         if (ai >= 0) {
             const auto it = area_grid.find(cell(p, 100));
@@ -544,6 +581,19 @@ void Gen::add_green(map::MapTileData& t) {
         }
         if (plant(p, r, hash_of(static_cast<std::int64_t>(p.x * 4), static_cast<std::int64_t>(p.y * 4)), 3.0) && ai < 0) ++yards;
     }
+    // a wood is full of them, also where the photo has its crowns run into one another
+    if (has_aerial(org + V2d{span / 2, span / 2}))
+        for (const auto& a : areas) {
+            if (a.kind != 4 || a.hi.x < org.x || a.hi.y < org.y || a.lo.x > org.x + span || a.lo.y > org.y + span) continue;
+            const V2d lo{(std::max)(a.lo.x, org.x), (std::max)(a.lo.y, org.y)}, hi{(std::min)(a.hi.x, org.x + span), (std::min)(a.hi.y, org.y + span)};
+            for (double y = std::floor(lo.y / 9) * 9; y < hi.y; y += 9)
+                for (double x = std::floor(lo.x / 9) * 9; x < hi.x; x += 9) {
+                    const unsigned h = hash_of(static_cast<std::int64_t>(x * 10), static_cast<std::int64_t>(y * 10));
+                    const V2d p{x + 0.1 * (h % 60), y + 0.1 * ((h >> 8) % 60)};
+                    if (!inside(p) || !in_area(a, p) || !green(color(p, 2)) || area_at(p, 0x3) >= 0 || road_gap(p) < 1.5 || walk_near(p, 1.4) || !near_street(p, 110)) continue;
+                    plant(p, 3.0 + 0.1 * (h % 22), h, 4.0);
+                }
+        }
     // no photo: a few of them all the same
     if (!has_aerial(org + V2d{span / 2, span / 2}))
         for (const auto& a : areas) {
@@ -578,7 +628,7 @@ void Gen::add_parked(map::MapTileData& t) {
     bool asked = false;
     struct Place {
         V2d p;
-        double z, heading;
+        double z, heading, pitch;
         unsigned h;
     };
     std::vector<Place> v;
@@ -614,7 +664,9 @@ void Gen::add_parked(map::MapTileData& t) {
                 const unsigned h = hash_of(static_cast<std::int64_t>(ei) * 4093 + n / 3 * 7 + (side > 0 ? 3 : 0));
                 told += seen >= 0, cars += seen == 1;
                 if (seen == 0 || (seen < 0 && (h % 100 >= 55 || (h / 100 + static_cast<unsigned>(n)) % 3 == 0))) continue;
-                v.push_back({p, s.z, heading_of(s.d) + (with ? 0.0 : 180.0), hash_of(static_cast<std::int64_t>(ei) * 7919 + n, side)});
+                // on the asphalt (0.10 over the spline), leaning as the street does under it
+                const double rise = (spot(e, q + 1.5).z - spot(e, q - 1.5).z) / 3.0;
+                v.push_back({p, s.z + 0.10, heading_of(s.d) + (with ? 0.0 : 180.0), -std::atan(with ? rise : -rise) * 180.0 / kPi, hash_of(static_cast<std::int64_t>(ei) * 7919 + n, side)});
             }
         }
     }
@@ -625,7 +677,10 @@ void Gen::add_parked(map::MapTileData& t) {
         const unsigned most = h[kMost];
         std::erase_if(v, [&](const Place& p) { return p.h >= most; });
     }
-    for (const auto& p : v) put(t, sco, p.p, p.z, p.heading, {}, 0, true);
+    for (const auto& p : v) {
+        put(t, sco, p.p, p.z, p.heading, {}, 0, true);
+        t.objects.back().rotation_deg.y = static_cast<float>(p.pitch);
+    }
     n_parked += static_cast<int>(v.size());
     // the car parks: two rows nose to nose on every lane of 6 m
     std::size_t lots = 0;
@@ -645,7 +700,9 @@ void Gen::add_parked(map::MapTileData& t) {
                 TileKey key;
                 fr.tile_of(p, key.first, key.second);
                 if (key != TileKey{t.grid_x, t.grid_y} || road_gap(p) < 2.5 || !near_street(p, 80) || area_at(p + r * 2.0, 0x3) >= 0 || area_at(p - r * 2.0, 0x3) >= 0) continue;
-                put(t, sco, p, 0, heading_of(r) + (i % 2 ? 0.0 : 180.0));
+                const V2d ahead = r * (i % 2 ? 1.0 : -1.0);
+                put(t, sco, p, 0.03, heading_of(ahead));
+                t.objects.back().rotation_deg.y = static_cast<float>(-std::atan((terrain(p + ahead * 1.5) - terrain(p - ahead * 1.5)) / 3.0) * 180.0 / kPi);
                 ++lots, ++n_parked;
             }
     }

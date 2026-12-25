@@ -629,6 +629,65 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     return all_ok;
 }
 
+bool write_rails(const fs::path& dir) {
+    std::error_code ec;
+    fs::create_directories(dir / "texture", ec);
+    { // 4.8 m of the bed, 3.8 m wide: broken stone, eight sleepers of concrete
+        Canvas t(512, 512, {112, 106, 98});
+        for (int y = 0; y < 512; ++y)
+            for (int x = 0; x < 512; ++x) {
+                const float s = vnoise(static_cast<float>(x) / 5.f, static_cast<float>(y) / 5.f, 103, 103, 71) - 0.5f;
+                t.add(x, y, s * 62.f + (hash01(x, y, 72) - 0.5f) * 34.f);
+            }
+        for (int i = 0; i < 8; ++i)
+            for (int y = i * 64 + 18; y < i * 64 + 46; ++y)
+                for (int x = 82; x < 430; ++x) t.mix(x, y, {150, 144, 134}, 0.86f), t.add(x, y, (hash01(x / 2, y / 2, 73 + static_cast<unsigned>(i)) - 0.5f) * 14.f);
+        for (const int c : {157, 355}) // rust by the rails
+            for (int y = 0; y < 512; ++y)
+                for (int x = c - 16; x < c + 16; ++x) t.mix(x, y, {112, 74, 52}, 0.30f);
+        if (!t.save(dir / "texture" / "f4_via.bmp")) return false;
+        Canvas r(32, 32, {128, 126, 124});
+        for (int y = 0; y < 32; ++y)
+            for (int x = 0; x < 32; ++x) {
+                if (x < 8 || x >= 24) r.mix(x, y, {92, 66, 50}, 0.8f);
+                r.add(x, y, (hash01(x, y, 75) - 0.5f) * 14.f);
+            }
+        if (!r.save(dir / "texture" / "f4_riel.bmp")) return false;
+    }
+    bool ok = true;
+    for (const bool street : {false, true}) {
+        spline::SplineDefinition d;
+        d.textures = {"f4_via.bmp", "f4_riel.bmp"};
+        d.texture_alpha = {0, 0};
+        const auto strip = [&](int mat, float x0, float z0, float u0, float x1, float z1, float u1, float til) {
+            d.profiles.push_back({{x0, z0, u0, til, mat}, {x1, z1, u1, til, mat}});
+            d.profile_comments.emplace_back();
+        };
+        constexpr float v = 1.f / 4.8f;
+        // (a street's asphalt is 0.10 over its spline's height, the ground's own at it)
+        const float top = street ? 0.062f : 0.15f, low = street ? 0.03f : -0.01f;
+        if (!street) {
+            strip(0, -2.3f, -0.5f, 0.f, -1.7f, 0.f, 0.06f, v);
+            strip(0, -1.7f, 0.f, 0.06f, 1.7f, 0.f, 0.94f, v);
+            strip(0, 1.7f, 0.f, 0.94f, 2.3f, -0.5f, 1.f, v);
+        }
+        for (const float c : {-0.7525f, 0.7525f}) {
+            const float w = street ? 0.06f : 0.036f;
+            strip(1, c - w, low, 0.02f, c - w, top, 0.2f, 1.f);
+            strip(1, c - w, top, 0.3f, c + w, top, 0.7f, 1.f);
+            strip(1, c + w, top, 0.8f, c + w, low, 0.98f, 1.f);
+        }
+        spline::SliPath p;
+        p.typ = 2;
+        p.height = top;
+        p.width = 2.6f;
+        p.direction = 2;
+        d.paths.push_back(p);
+        ok = spline::write_sli(d, dir / (street ? "f4_tranvia.sli" : "f4_via.sli")) && ok;
+    }
+    return ok;
+}
+
 bool write_pillar_sco(const fs::path& dir) {
     write_concrete(dir / "texture");
     o3d::WritableMesh m;

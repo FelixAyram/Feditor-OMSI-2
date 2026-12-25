@@ -404,6 +404,12 @@ void Work::plan_tiles() { // (as Gen::plan_tiles)
             }
         }
     }
+    for (const auto& l : lines)
+        for (std::size_t i = 0; !is_place(l.v) && i + 1 < l.pts.size(); ++i) {
+            const V2d d = norm(l.pts[i + 1] - l.pts[i]), rt = right_of(d);
+            for (double q = 0, n = len(l.pts[i + 1] - l.pts[i]); q <= n; q += 25)
+                for (const double o : {-kSideTiles, kSideTiles}) add(l.pts[i] + d * q + rt * o);
+        }
 }
 
 void Work::add_batches(const std::vector<TileXY>& t, bool rel) {

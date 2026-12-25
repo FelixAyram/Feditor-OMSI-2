@@ -54,6 +54,8 @@ struct SliLane {
 bool write_road(const std::filesystem::path& dir, const RoadClass& c, const std::set<int>& kinds, const Palette& pal, bool left_hand,
                 bool paint = true); // paint: its asphalt's texture too (one for all that differ only in their sidewalks)
 // <dir>\pilar.sco: a round column, its top at the object's height
+// The railway's splines: f4_via.sli on its bed, f4_tranvia.sli only the rails, in a street
+bool write_rails(const std::filesystem::path& dir);
 bool write_pillar_sco(const std::filesystem::path& dir);
 // <dir>\parada_metrobus_<dm>.sco: a Metrobus / BRT station, dm wide: its platform along y, the kerb the buses halt at on the left
 bool write_station_sco(const std::filesystem::path& dir, int dm);
