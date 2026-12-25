@@ -56,6 +56,10 @@ struct CrossFlaws {
 };
 [[nodiscard]] CrossFlaws flaws_of(const editor::JunctionResult& r, const editor::JunctionParams& p, const std::vector<editor::JunctionWay>& near_,
                                   const SeenAt* seen = nullptr); // (the photo, in the arms' own coordinates)
+// A roundabout that leaves a road out, runs over a kerb or lacks some of its streets' asphalt: as its streets are mapped, if that
+// is any better. true: r and p are the new ones.
+bool ring_as_streets(const std::vector<map::SplineInst>& arms, const std::filesystem::path& omsi_root, editor::JunctionParams& p, editor::JunctionResult& r,
+                     const std::vector<editor::JunctionWay>& beside);
 // A crossing whose sidewalk lies on the asphalt of a street that only passes by it (the foot of a ramp, two streets on a quay):
 // without one, where that is better. true: r and p are the new ones.
 bool bare_walks(const std::vector<map::SplineInst>& arms, const std::filesystem::path& omsi_root, editor::JunctionParams& p, editor::JunctionResult& r,

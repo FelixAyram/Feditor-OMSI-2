@@ -60,14 +60,15 @@ void make(Out& o) {
             if (r2.error.empty() && r2.off_road_paths <= o.r.off_road_paths) o.r = std::move(r2), p = q;
         }
     }
+    ring_as_streets(o.c.arms, {}, p, o.r, o.c.near_);
     bare_walks(o.c.arms, {}, p, o.r, o.c.near_);
     if (!o.c.bgr.empty() && o.r.error.empty() && !std::getenv("SIM_PLAIN")) { // as Gen::fit_photo
         auto f = fit_crossing(o.c.arms, {}, p, o.r, read_crossing(o.r.arms, seen, {}), [&, had = -1.0](const editor::JunctionResult& r, const editor::JunctionParams& q) mutable {
             editor::JunctionParams w;
             w.kind = q.kind, w.ways = ways;
-            auto x = flaws_of(r, w, o.c.near_);
+            auto x = flaws_of(r, w, o.c.near_, &seen);
             if (had < 0) had = x.extra; // (the first one is the crossing as it was)
-            const double more = (std::max)(0.0, x.extra - had - 60.0);
+            const double more = (std::max)(0.0, x.extra - had - 20.0); // (what the photo shows as road is not in extra)
             x.extra = 0;
             return x.score() + more * 0.5;
         });

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -359,6 +360,13 @@ struct JunctionResult {
     std::vector<std::string> warnings;
     o3d::WritableMesh mesh; // centred on (cx, cy, cz); materials' textures filled by write_junction_sco
     std::vector<JunctionMaterial> materials;
+    // The sidewalks' outer edges, the outside to their right: write_junction_sco lets the paving run out from them, sloping
+    // into the ground (it ended in an upright side, a wall wherever the ground is lower). Emptied: nothing (up in the air).
+    struct OuterEdge {
+        std::vector<std::array<float, 5>> p; // x y z (as the mesh) u v
+        float du = 0.f;                      // u for each metre away from it
+    };
+    std::vector<OuterEdge> outer;
     std::vector<JunctionPath> paths;
     float cx = 0.f, cy = 0.f, cz = 0.f;
     std::vector<JunctionArmInfo> arms;

@@ -1249,18 +1249,8 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
         if (!case_dir.empty()) save_case(case_dir, kc);
     }
     if (p.kind == 1) { // (a ring that leaves a road out, or runs over a kerb: as its streets are mapped, if that is any better)
-        const auto near_ = streets_beside(ci);
-        const auto f = flaws_of(r, p, near_);
         ++n_round;
-        if (f.error || f.off > (r.from_ways ? 2 : 0) || f.none) {
-            auto q = p;
-            q.kind = 0;
-            q.ways_first = true;
-            auto r2 = editor::build_junction(arms, opt.omsi_root, q);
-            const auto g = flaws_of(r2, q, near_);
-            log::info("routegen roundabout " + std::to_string(ci) + ": " + (f.error ? r.error : f.text()) + " / as streets: " + g.text());
-            if (f.error || (!g.error && g.off * 20 + g.none * 10 + g.lost < f.off * 20 + f.none * 10 + f.lost)) r = std::move(r2), p = std::move(q);
-        }
+        if (ring_as_streets(arms, opt.omsi_root, p, r, p.beside)) log::info("routegen roundabout " + std::to_string(ci) + ": made as its streets");
     }
     if (!p.corner_radii.empty() && off_max >= 0 && (!r.error.empty() || r.off_road_paths > off_max)) {
         // (seen too tight for the lanes it has here)
@@ -1407,6 +1397,7 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
     // up in the air: an underside, sides, and a parapet wherever no street arrives
     const bool hung = is_hung(c);
     if (hung) {
+        r.outer.clear(); // (no ground for its paving to slope into)
         const float deep = 0.9f;
         auto& mv = r.mesh.vertices;
         auto& mt = r.mesh.triangles;

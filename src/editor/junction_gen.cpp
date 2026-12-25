@@ -1658,8 +1658,10 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                 arms.erase(arms.begin() + static_cast<std::ptrdiff_t>(i));
             }
         // a road that runs on into the junction from its end (a lane spline from one mouth across to the far side, a
-        // road not cut at the crossing): no road of it - named, to be cut there
-        for (std::size_t i = arms.size(); i-- > 0;) {
+        // road not cut at the crossing): no road of it - named, to be cut there. (A map's streets are cut where they should be:
+        // one that starts past the middle of a long crossing is a street of it.)
+        const bool mapped = !prm.ways.empty() || !prm.routes.empty(); // (the plain crossing tried first is told only the routes)
+        for (std::size_t i = mapped ? 0 : arms.size(); i-- > 0;) {
             const V2 v = C - arms[i].E;
             const float dl = vlen(v);
             if (dl > 3.f && dot(arms[i].d, v) / dl > 0.7f && arms.size() > 2) {
@@ -1671,7 +1673,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
         // a piece of a road further out than another arm on the same road (a road made of short splines end to end,
         // two of them picked): only the one at the junction. (A map's streets are told apart already: there it is another
         // way in, that starts further from the ring behind its neighbour.)
-        for (std::size_t i = prm.ways.empty() ? arms.size() : 0; i-- > 0;) {
+        for (std::size_t i = mapped ? 0 : arms.size(); i-- > 0;) {
             bool behind = false;
             for (std::size_t j = 0; j < arms.size() && !behind; ++j) {
                 if (j == i || dot(arms[i].d, arms[j].d) < 0.9f) continue;
@@ -3473,7 +3475,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             const float u_k = side_src->side_uvk;
             const float u_per_m = (side_src->side_uvo - side_src->side_uvk) / (std::max)(side_src->side_w, 0.05f) * ts;
             const float v0 = A.along * ssv, v_sgn = A.at_start ? -1.f : 1.f;
-            std::vector<std::uint32_t> kb(m), kt(m), kt2(m), ot(m), ot2(m), ob(m);
+            std::vector<std::uint32_t> kb(m), kt(m), kt2(m), ot(m);
             float acc = 0.f, acc_mid = 0.f;
             for (std::size_t j = 0; j < m; ++j) {
                 const float t = static_cast<float>(j) / static_cast<float>(m - 1);
@@ -3488,15 +3490,13 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                 kt[j] = mo.vert(kp[j].x, kp[j].y, zk + h, u_k, v);
                 const float u_o = u_k + u_per_m * vlen(op[j] - kp[j]);
                 ot[j] = mo.vert(op[j].x, op[j].y, zo + h, u_o, v);
-                // its outer side, down into the ground as the splines' own
-                ot2[j] = mo.vert(op[j].x, op[j].y, zo + h, u_o, v);
-                ob[j] = mo.vert(op[j].x, op[j].y, zo - 0.6f, u_o - u_per_m * (h + 0.6f), v);
                 float ku = 0.f, kv = 0.f;
                 kerb_uv(acc, 0.f, h, ku, kv);
                 kb[j] = mo.vert(kp[j].x, kp[j].y, zk, ku, kv);
                 kerb_uv(acc, 1.f, h, ku, kv);
                 kt2[j] = mo.vert(kp[j].x, kp[j].y, zk + h, ku, kv);
             }
+            bool edge_on = false; // (its outer edge goes on from the piece before)
             for (std::size_t j = 0; j + 1 < m; ++j) {
                 // top (anticlockwise from above: kerb -> outer is to the right of the walk)
                 mo.tri(kt[j], ot[j], ot[j + 1], kMatSide);
@@ -3504,10 +3504,15 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                 // kerb face, towards the road (left of the walk)
                 mo.tri(kb[j], kt2[j + 1], kb[j + 1], kMatKerb);
                 mo.tri(kb[j], kt2[j], kt2[j + 1], kMatKerb);
-                // outer side, away from the road (none where it has narrowed to nothing)
-                if (tucked || (vlen(op[j] - kp[j]) < 0.05f && vlen(op[j + 1] - kp[j + 1]) < 0.05f)) continue;
-                mo.tri(ob[j], ob[j + 1], ot2[j + 1], kMatSide);
-                mo.tri(ob[j], ot2[j + 1], ot2[j], kMatSide);
+                // its outer edge (none where it has narrowed to nothing)
+                const bool edge = !tucked && (vlen(op[j] - kp[j]) >= 0.05f || vlen(op[j + 1] - kp[j + 1]) >= 0.05f);
+                const auto keep = [&](std::uint32_t i) {
+                    const auto& q = res.mesh.vertices[i];
+                    res.outer.back().p.push_back({q.position[0], q.position[1], q.position[2], q.uv[0], q.uv[1]});
+                };
+                if (edge && !edge_on) res.outer.emplace_back(), res.outer.back().du = u_per_m, keep(ot[j]);
+                if (edge) keep(ot[j + 1]);
+                edge_on = edge;
             }
         }
     }
@@ -4882,11 +4887,66 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
         }
         return out;
     };
-    // The same way kept all along it: beside the streets' middle line, from the one lane's place across to the other's, in
-    // short curves - for a street that bends inside a long crossing, where the lane's own line, drawn on straight from a mouth
-    // 60 m away, left the asphalt.
-    auto beside_streets = [&](const Arm& A, const Pose& a, const LaneDesc& la, const Arm& B, const Pose& b, const LaneDesc& lb, int typ,
-                              float w) -> std::vector<JunctionPath> {
+    // The same way kept all along it: beside the streets' middle line, from the one lane's place across to the other's, a place
+    // every so many metres - for a street that bends inside a long crossing, where the lane's own line, drawn on straight from
+    // a mouth 60 m away, left the asphalt. The middle line is the mean of as many metres of it, so its corners are that wide
+    // whatever short pieces the map draws them with.
+    auto beside_streets = [&](const Arm& A, const Pose& a, const LaneDesc& la, const Arm& B, const Pose& b, const LaneDesc& lb,
+                              float every) -> std::vector<Pose> {
+        const std::int32_t ida = la.src ? la.src->id : A.sp->id, idb = lb.src ? lb.src->id : B.sp->id;
+        const JunctionRoute* rt = nullptr;
+        for (const auto& r : prm.routes)
+            if (r.from_spline == ida && r.to_spline == idb) rt = &r;
+        if (!rt) return {};
+        std::vector<V2> c;
+        for (std::size_t i = 0; i < rt->x.size(); ++i)
+            if (const V2 q{rt->x[i], rt->y[i]}; c.empty() || vlen(q - c.back()) > 0.05f) c.push_back(q);
+        if (c.size() < 3) return {};
+        std::vector<float> acc(c.size(), 0.f);
+        for (std::size_t k = 1; k < c.size(); ++k) acc[k] = acc[k - 1] + vlen(c[k] - c[k - 1]);
+        const float L = acc.back();
+        const auto at = [&](float s) -> V2 {
+            if (s <= 0.f) return c.front() + a.t * s;
+            if (s >= L) return c.back() + b.t * (s - L);
+            std::size_t k = 1;
+            while (k + 1 < c.size() && acc[k] < s) ++k;
+            return c[k - 1] + (c[k] - c[k - 1]) * ((s - acc[k - 1]) / (std::max)(acc[k] - acc[k - 1], 1e-4f));
+        };
+        const float oa = dot(a.p - c.front(), right_of(a.t)), ob = dot(b.p - c.back(), right_of(b.t));
+        const int pieces = (std::max)(1, static_cast<int>(std::lround(L / every)));
+        std::vector<Pose> ps{a};
+        for (int i = 1; i < pieces; ++i) {
+            const float f = static_cast<float>(i) / static_cast<float>(pieces);
+            V2 q{0.f, 0.f};
+            for (int j = 0; j < 9; ++j) q = q + at(L * f + every * (static_cast<float>(j) / 8.f - 0.5f)) * (1.f / 9.f);
+            const V2 t = unit(at(L * f + 0.5f * every) - at(L * f - 0.5f * every));
+            ps.push_back({q + right_of(t) * (oa + (ob - oa) * f), t, a.z + (b.z - a.z) * f});
+        }
+        ps.push_back(b);
+        return ps;
+    };
+    // (those places joined; empty: it would turn back on itself)
+    const auto chain_of = [](const std::vector<Pose>& ps, int typ, float w) {
+        std::vector<JunctionPath> out;
+        for (std::size_t k = 1; k < ps.size(); ++k) {
+            const auto seg = biarc(ps[k - 1], ps[k], typ, w, 0);
+            float l = 0.f;
+            for (const auto& q : seg) l += q.length;
+            if (l > 1.6f * vlen(ps[k].p - ps[k - 1].p) + 1.f) return std::vector<JunctionPath>{};
+            out.insert(out.end(), seg.begin(), seg.end());
+        }
+        return out;
+    };
+    // a way's tightest bend (under 5 m: none a bus makes)
+    const auto bend_of = [](const std::vector<JunctionPath>& ps) {
+        float r = 1e9f;
+        for (const auto& q : ps)
+            if (std::fabs(q.radius) > 0.01f && q.length > 0.8f) r = (std::min)(r, std::fabs(q.radius));
+        return r;
+    };
+    // (the same, close to the middle line as it is drawn, its corners hardly rounded: round the tip of an island a wider bend is over it)
+    auto close_streets = [&](const Arm& A, const Pose& a, const LaneDesc& la, const Arm& B, const Pose& b, const LaneDesc& lb, int typ,
+                             float w) -> std::vector<JunctionPath> {
         const std::int32_t ida = la.src ? la.src->id : A.sp->id, idb = lb.src ? lb.src->id : B.sp->id;
         const JunctionRoute* rt = nullptr;
         for (const auto& r : prm.routes)
@@ -5309,7 +5369,8 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                     if (ps.empty()) ps = biarc(a, b, li_d.typ, w, 0);
                     // A link whose car would ride over a kerb (its centre line under half a car's width and a margin
                     // from it): the other shapes tried - a tighter turn, a longer straight lead before it, a plain
-                    // biarc - and the one keeping furthest off the kerbs kept.
+                    // biarc - and the one keeping furthest off the kerbs kept. Where the streets are known, the roundest of those
+                    // that keep clear (the furthest off alone was a chain of bends no bus makes), and a bend too tight is reason enough.
                     {
                         auto margin = [&](const std::vector<JunctionPath>& q) {
                             std::vector<V2> pts;
@@ -5321,15 +5382,34 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                             for (std::size_t k = 1; k + 1 < pts.size(); ++k) worst = (std::min)(worst, clearance(pts[k]));
                             return worst - need;
                         };
+                        const auto worth = [&](const std::vector<JunctionPath>& q) { // (0.55 or more: clear of the kerbs, 5 m or more)
+                            const float mg = margin(q), r = bend_of(q);
+                            return (std::min)(mg, 0.f) + 0.1f * (std::min)(r, 5.f) + 0.01f * (std::min)(r, kTurnR) - (mg < 0.f && off_road(q, false) ? 1.f : 0.f);
+                        };
+                        // (every bend that is short of a little over 5 m, not only the tightest: with two as tight, one alone eased is a step too)
+                        const auto step_of = [&](const std::vector<JunctionPath>& q, float all) {
+                            for (const auto& x : q)
+                                if (std::fabs(x.radius) > 0.01f && x.length > 0.8f) all -= 0.02f * (std::max)(0.f, 5.5f - std::fabs(x.radius));
+                            return all;
+                        };
                         float best = margin(ps);
-                        if (best < 0.f) {
+                        if (best < 0.f || (ground && bend_of(ps) < 5.f)) {
                             std::vector<std::vector<JunctionPath>> cands;
+                            std::vector<std::vector<Pose>> chains;
                             if (m.cat == 1) cands.push_back(kerb_turn(a, A, b, B, ia, m.b));
-                            for (const float R : {9.f, 7.f, 5.f})
+                            for (const float R : {9.f, 7.f, ground ? 5.1f : 5.f})
                                 if (m.cat != 0) cands.push_back(lane_fillet(a, b, R, li_d.typ, w));
                             cands.push_back(biarc(a, b, li_d.typ, w, 0));
                             if (ground) cands.push_back(along_streets(A, a, li_d, B, b, lo_d, li_d.typ, w));
-                            if (ground) cands.push_back(beside_streets(A, a, li_d, B, b, lo_d, li_d.typ, w));
+                            if (ground) cands.push_back(close_streets(A, a, li_d, B, b, lo_d, li_d.typ, w));
+                            const std::size_t plain_to = cands.size(); // (the chains come next, the leads after them)
+                            if (ground)
+                                for (const float every : {5.f, 8.f, 12.f, 17.f})
+                                    if (auto c = beside_streets(A, a, li_d, B, b, lo_d, every); c.size() > 2) {
+                                        cands.push_back(chain_of(c, li_d.typ, w));
+                                        chains.push_back(std::move(c));
+                                    }
+                            const std::size_t chains_to = cands.size();
                             const float gz = (b.z - a.z) / (std::max)(vlen(b.p - a.p), 0.01f);
                             for (const float lf : {0.12f, 0.22f, 0.32f}) {
                                 const float lead = (std::min)(4.5f, lf * vlen(b.p - a.p));
@@ -5351,13 +5431,74 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                                 c.push_back(s1);
                                 cands.push_back(std::move(c));
                             }
+                            // (none keeps on the asphalt: the one furthest off the kerbs, the same each time, for room is made along it
+                            // and the crossing made again)
+                            std::vector<JunctionPath> far_off = ps;
+                            float far_m = best;
+                            if (ground)
+                                for (std::size_t k = 0; k < cands.size(); ++k) {
+                                    if (cands[k].empty() || (k >= plain_to && k < chains_to)) continue;
+                                    if (const float mg = margin(cands[k]); mg > far_m + 0.05f) far_m = mg, far_off = cands[k];
+                                }
+                            float had = ground ? worth(ps) : 0.f;
                             for (auto& c : cands) {
                                 if (c.empty()) continue;
                                 const float mg = margin(c);
-                                if (mg > best + 0.05f) {
-                                    best = mg;
-                                    ps = std::move(c);
+                                if (ground) {
+                                    const float v = worth(c);
+                                    if (v <= had + 0.02f) continue;
+                                    had = v;
+                                } else if (mg <= best + 0.05f) {
+                                    continue;
                                 }
+                                best = mg;
+                                ps = std::move(c);
+                            }
+                            // Still tight or near a kerb: the places of the way beside the streets moved across and turned a little,
+                            // one after the other, as long as it helps.
+                            if (ground && had < 0.55f) {
+                                std::vector<JunctionPath> eased;
+                                float top = had;
+                                for (auto& c : chains) {
+                                    if (top >= 0.55f) break;
+                                    auto q = chain_of(c, li_d.typ, w);
+                                    float good = q.empty() ? -1e9f : worth(q), v = step_of(q, good);
+                                    for (const float step : {0.8f, 0.4f}) {
+                                        bool moved = true;
+                                        for (int round = 0; round < 3 && moved; ++round) {
+                                            moved = false;
+                                            for (std::size_t k = 1; k + 1 < c.size(); ++k)
+                                                for (int way = 0; way < 4 && good < 0.55f; ++way) {
+                                                    const Pose was = c[k];
+                                                    const float by = (way & 1) != 0 ? -step : step;
+                                                    if (way < 2) c[k].p = was.p + right_of(was.t) * by;
+                                                    else c[k].t = unit(was.t + right_of(was.t) * (0.2f * by));
+                                                    auto z = chain_of(c, li_d.typ, w);
+                                                    const float good2 = z.empty() ? -1e9f : worth(z), v2 = step_of(z, good2);
+                                                    if (v2 > v + 0.005f) {
+                                                        v = v2;
+                                                        good = good2;
+                                                        q = std::move(z);
+                                                        moved = true;
+                                                    } else {
+                                                        c[k] = was;
+                                                    }
+                                                }
+                                        }
+                                    }
+                                    if (good > top + 0.002f) { // (4.9 m to 5 is little, and all it takes)
+                                        top = good;
+                                        eased = std::move(q);
+                                    }
+                                }
+                                if (!eased.empty()) {
+                                    ps = std::move(eased);
+                                    best = margin(ps);
+                                }
+                            }
+                            if (ground && off_road(ps, false)) {
+                                ps = std::move(far_off);
+                                best = far_m;
                             }
                             // Still off the asphalt: a curve at each end and a straight between them, several radii; the one
                             // furthest off the kerbs. Only what stays on is taken (else the link as it was, and it is told).
@@ -5388,17 +5529,11 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                         // A bend no bus makes, where the mouths are close: the widest round one there is between the two lanes, from
                         // the mouth itself, if it keeps as clear of the kerbs.
                         if (ground) {
-                            const auto bend = [](const std::vector<JunctionPath>& q) {
-                                float r = 1e9f;
-                                for (const auto& x : q)
-                                    if (std::fabs(x.radius) > 0.01f && x.length > 0.8f) r = (std::min)(r, std::fabs(x.radius));
-                                return r;
-                            };
-                            if (const float had = bend(ps); had < 5.f) {
+                            if (const float had = bend_of(ps); had < 5.f) {
                                 fillet_lead = 0.2f;
                                 auto wide = lane_fillet(a, b, kTurnR, li_d.typ, w);
                                 fillet_lead = 2.5f;
-                                if (!wide.empty() && bend(wide) > had + 0.4f && margin(wide) > (std::min)(best, 0.f) - 0.05f && !off_road(wide, false)) ps = std::move(wide);
+                                if (!wide.empty() && bend_of(wide) > had + 0.4f && margin(wide) > (std::min)(best, 0.f) - 0.05f && !off_road(wide, false)) ps = std::move(wide);
                             }
                         }
                     }
@@ -8795,6 +8930,50 @@ void remap_junction_ids(JunctionParams& p, const std::function<std::int32_t(std:
     });
 }
 
+namespace {
+// The sidewalks' paving running out from their outer edges, down into the ground: 0.6 m in 2.5. Each stretch slopes straight
+// away from its own edge (in the corner of a block two of them cross as the sides of a roof do), a wedge joins them where
+// the edge turns the other way, and it narrows to nothing where the next street's sidewalk takes over.
+void slope_outer(o3d::WritableMesh& mesh, const std::vector<JunctionResult::OuterEdge>& edges) {
+    constexpr float kOut = 2.5f, kDown = 0.6f, kEnd = 1.5f;
+    for (const auto& e : edges) {
+        std::vector<std::array<float, 5>> p;
+        for (const auto& q : e.p)
+            if (p.empty() || std::hypot(q[0] - p.back()[0], q[1] - p.back()[1]) > 0.02f) p.push_back(q);
+        if (p.size() < 2) continue;
+        std::vector<float> at(p.size(), 0.f);
+        for (std::size_t i = 1; i < p.size(); ++i) at[i] = at[i - 1] + std::hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]);
+        const auto vert = [&](const std::array<float, 5>& q, V2 n, float a) {
+            o3d::Vertex v{};
+            const float l = std::sqrt(kOut * kOut + kDown * kDown);
+            v.position[0] = q[0] + n.x * kOut * a, v.position[1] = q[1] + n.y * kOut * a, v.position[2] = q[2] - kDown * a;
+            v.normal[0] = n.x * kDown / l, v.normal[1] = n.y * kDown / l, v.normal[2] = kOut / l;
+            v.uv[0] = q[3] + e.du * kOut * a, v.uv[1] = q[4];
+            mesh.vertices.push_back(v);
+            return static_cast<std::uint32_t>(mesh.vertices.size() - 1);
+        };
+        const auto tri = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c) {
+            const auto &A = mesh.vertices[a].position, &B = mesh.vertices[b].position, &C = mesh.vertices[c].position;
+            if ((B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]) < 1e-5f) return; // (nothing left of it, or its back)
+            auto t = mesh.triangles.front();
+            t.i0 = a, t.i1 = b, t.i2 = c, t.material = 1; // (the sidewalk's)
+            mesh.triangles.push_back(t);
+        };
+        const auto wide = [&](std::size_t i) { return (std::clamp)((std::min)(at[i], at.back() - at[i]) / kEnd, 0.f, 1.f); };
+        V2 before{};
+        for (std::size_t i = 0; i + 1 < p.size(); ++i) {
+            const V2 d = unit(V2{p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]}), n{d.y, -d.x};
+            if (mesh.triangles.empty()) return;
+            const auto a = vert(p[i], n, 0.f), b = vert(p[i + 1], n, 0.f), oa = vert(p[i], n, wide(i)), ob = vert(p[i + 1], n, wide(i + 1));
+            tri(oa, ob, b);
+            tri(oa, b, a);
+            if (i && dot(before, n) < 0.9998f) tri(vert(p[i], before, wide(i)), oa, a);
+            before = n;
+        }
+    }
+}
+} // namespace
+
 std::filesystem::path write_junction_sco(const JunctionResult& r, const std::filesystem::path& dir, const std::string& stem,
                                          const std::filesystem::path& omsi_root, std::string& err) {
     namespace i18n = omsi::ui::i18n;
@@ -8817,6 +8996,7 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
     };
     o3d::WritableMesh mesh = r.mesh;
     mesh.z_up = true; // (OMSI reads .o3d Y-up)
+    slope_outer(mesh, r.outer);
     mesh.materials.clear();
     std::vector<std::pair<std::string, int>> alpha;
     for (const auto& m : r.materials) {

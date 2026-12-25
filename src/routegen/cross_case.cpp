@@ -391,7 +391,7 @@ CrossFlaws flaws_of(const editor::JunctionResult& r, const editor::JunctionParam
             // (a street that meets the end of a one-way one: the map has no way on for it either)
             const auto& ids = r.arms[a].member_ids;
             const auto leaves = [&](const editor::JunctionRoute& t) { return t.from_spline == r.arms[a].spline_id || std::find(ids.begin(), ids.end(), t.from_spline) != ids.end(); };
-            if (p.routes.empty() || std::any_of(p.routes.begin(), p.routes.end(), leaves)) ++f.none;
+            if ((p.routes.empty() && p.ways.empty()) || std::any_of(p.routes.begin(), p.routes.end(), leaves)) ++f.none; // (streets known and no route: none may be driven)
         }
     // nothing on them: not reached from outside
     std::vector<int> st;
@@ -427,6 +427,21 @@ CrossFlaws flaws_of(const editor::JunctionResult& r, const editor::JunctionParam
         }
     }
     return f;
+}
+
+bool ring_as_streets(const std::vector<map::SplineInst>& arms, const fs::path& omsi_root, editor::JunctionParams& p, editor::JunctionResult& r, const std::vector<editor::JunctionWay>& beside) {
+    if (p.kind != 1) return false;
+    const auto f = flaws_of(r, p, beside);
+    if (!f.error && f.off <= (r.from_ways ? 2 : 0) && !f.none && f.lane + f.lost < 10) return false;
+    auto q = p;
+    q.kind = 0;
+    q.ways_first = true;
+    auto r2 = editor::build_junction(arms, omsi_root, q);
+    const auto g = flaws_of(r2, q, beside);
+    const auto bad = [](CrossFlaws x) { return x.extra = 0, x.score(); }; // (how much asphalt there is says nothing here)
+    if (g.error || (!f.error && bad(g) >= bad(f))) return false;
+    p = std::move(q), r = std::move(r2);
+    return true;
 }
 
 bool bare_walks(const std::vector<map::SplineInst>& arms, const fs::path& omsi_root, editor::JunctionParams& p, editor::JunctionResult& r, const std::vector<editor::JunctionWay>& beside) {

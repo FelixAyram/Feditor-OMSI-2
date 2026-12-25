@@ -478,6 +478,7 @@ void Gen::plan_houses() {
         if (usual && local_fronts && kind != "apartments") {
             const bool front = std::any_of(a.p.begin(), a.p.end(), [&](V2d p) { return road_gap(p) < 3; });
             fl = front && area > 40 && vary(h.seed, 3) < 0.25 ? 2 : 1;
+            if (front && area > 60 && city.storeys_lo >= 3) fl = city.storeys_lo + static_cast<int>((h.seed >> 4) % static_cast<unsigned>((std::max)(1, city.storeys_hi - city.storeys_lo + 1))); // (the middle of a big city)
         }
         if (usual && !local_fronts && area <= 900 && kind != "apartments" && kind != "garage" && kind != "garages" && kind != "shed" && kind != "roof" && kind != "kiosk" && kind != "hut" && kind != "service" && area > 35)
             fl = city.storeys_lo + static_cast<int>((h.seed >> 4) % static_cast<unsigned>((std::max)(1, city.storeys_hi - city.storeys_lo + 1)));
@@ -670,7 +671,7 @@ void Gen::plan_houses() {
                             if (const auto it = storeys.find({dc.first + x, dc.second + y}); it != storeys.end()) sum += it->second.first, cnt += it->second.second;
                     const unsigned f = (h0 >> 16) % 12;
                     int want = e.cls.rank >= 2 ? (f < 4 ? 1 : f < 8 ? 2 : f < 10 ? 3 : 6) : e.cls.rank == 1 ? (f < 6 ? 1 : f < 10 ? 2 : 3) : (f < 8 ? 1 : 2);
-                    if (!local_fronts && e.cls.rank < 2) want = city.storeys_lo + static_cast<int>(f % static_cast<unsigned>((std::max)(1, city.storeys_hi - city.storeys_lo + 1)));
+                    if (city.storeys_lo >= 3 || (!local_fronts && e.cls.rank < 2)) want = city.storeys_lo + static_cast<int>(f % static_cast<unsigned>((std::max)(1, city.storeys_hi - city.storeys_lo + 1)));
                     if (cnt >= 4) want = (std::clamp)(static_cast<int>(sum / cnt + (f < 3 ? -0.6 : f < 8 ? 0.4 : f < 10 ? 1.4 : e.cls.rank >= 1 ? 4.4 : 1.4)), 1, 16);
                     // one of the game's own
                     TileKey tk;

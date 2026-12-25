@@ -32,6 +32,7 @@
 #include "ui/zone_tool.hpp"
 #include "ui/second_window.hpp"
 #include "gfx/gpu_choice.hpp"
+#include "omsi/job_system.hpp"
 #include "omsi/main_thread_watchdog.hpp"
 
 #include <imgui.h>
@@ -229,7 +230,11 @@ std::function<void()> g_street_panel;
 // "Opciones del editor" > Sonido: drawn by the app (the world sound lives there)
 std::function<void()> g_options_sound;
 std::function<void()> g_options_traffic; // ... > Trafico IA
-std::unordered_map<std::uint64_t, std::filesystem::path> g_thumb_px_tga;
+struct PxTga {
+    std::filesystem::path file;
+    std::shared_ptr<std::atomic<bool>> read; // written and read by a worker: a frame waited 3.6 s for it behind a map's files
+};
+std::unordered_map<std::uint64_t, PxTga> g_thumb_px_tga;
 
 bool write_tga_wh(const std::filesystem::path& p, const std::vector<ImU32>& px, int w, int h) {
     std::error_code ec;
@@ -264,11 +269,23 @@ bool blit_thumb_gpu(ImDrawList* dl, const ImVec2& p0, const std::vector<ImU32>& 
         char buf[48]{};
         std::snprintf(buf, sizeof(buf), "px_%016llx.tga", static_cast<unsigned long long>(hs));
         const auto p = catalog_thumbs_dir() / buf;
-        std::error_code ec;
-        if (!std::filesystem::is_regular_file(p, ec) && !write_tga_wh(p, px, w, h)) return false;
-        it = g_thumb_px_tga.emplace(hs, p).first;
+        it = g_thumb_px_tga.emplace(hs, PxTga{p, std::make_shared<std::atomic<bool>>(false)}).first;
+        omsi::JobSystem::global().submit(
+            [p, px, w, h, read = it->second.read] {
+                try {
+                    std::error_code ec;
+                    if (std::filesystem::is_regular_file(p, ec) || write_tga_wh(p, px, w, h)) omsi::gfx::dx12::prefetch_textures_cpu({p});
+                } catch (...) {
+                }
+                read->store(true, std::memory_order_release);
+            },
+            omsi::JobSystem::Priority::High);
     }
-    const std::uint64_t id = g_thumb_tex_provider(it->second);
+    if (!it->second.read->load(std::memory_order_acquire)) { // (its background meanwhile)
+        dl->AddRectFilled(p0, ImVec2(p0.x + static_cast<float>(w), p0.y + static_cast<float>(h)), px.front());
+        return true;
+    }
+    const std::uint64_t id = g_thumb_tex_provider(it->second.file);
     if (id == 0) return false;
     dl->AddImage(static_cast<ImTextureID>(id), p0,
                  ImVec2(p0.x + static_cast<float>(w), p0.y + static_cast<float>(h)));

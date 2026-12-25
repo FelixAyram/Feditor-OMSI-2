@@ -39,6 +39,8 @@ std::vector<CityLook> make_looks() {
         {"ba_palermo", tr_lit("Buenos Aires: Palermo y barrios viejos"), "ba", 0.05f, 14.f, 0.03f, 0.f, 0.f, 0.f, 0.1f, 0.22f, 0.55f, 8.66f, 1, 3, true},
         {"ba_colegiales", tr_lit("Buenos Aires: Colegiales, Belgrano R y zona norte"), "ba", 0.18f, 28.f, 0.f, 0.f, 0.06f, 0.8f, 0.45f, 0.35f, 0.35f, 8.66f, 1, 2, true},
         {"ba_solano", tr_lit("Conurbano: Solano, Quilmes, Varela, La Matanza"), "ba", 0.4f, 12.f, 0.f, 0.f, 0.f, 2.8f, 0.75f, 0.45f, 0.08f, 10.f, 1, 2, true},
+        {"ba_flores", tr_lit("Buenos Aires: Flores, Floresta y Caballito"), "ba_colegiales", 0.12f, 18.f, 0.02f, 0.f, 0.f, 0.4f, 0.3f, 0.35f, 0.4f, 8.66f, 1, 3, true},
+        {"ba_9dejulio", tr_lit("Buenos Aires: 9 de Julio y el Centro"), "ba_palermo", 0.f, 14.f, 0.15f, 0.f, 0.05f, 0.f, 0.05f, 0.05f, 0.8f, 10.f, 6, 12, true},
         {"brazil", tr_lit("Brasil"), "ba", 0.7f, 20.f, 0.f, 0.f, 0.f, 3.f, 0.85f, 0.6f, 0.25f, 10.f, 1, 2, true},
         {"mexico", tr_lit("México y Centroamérica"), "ba", 0.08f, 12.f, 0.f, 0.f, 0.f, 1.f, 0.6f, 0.55f, 0.3f, 8.f, 1, 2, true},
         {"usa", tr_lit("Estados Unidos y Canadá"), "london", 0.92f, 30.f, 0.f, 0.15f, 0.35f, 7.f, 0.1f, 0.7f, 0.05f, 15.f, 1, 2, false},
@@ -78,6 +80,9 @@ constexpr Town kTowns[] = {
     {"ba_colegiales", -34.5490, -58.4720, 1.5}, {"ba_colegiales", -34.6010, -58.5130, 1.6}, // Núñez, Saavedra; Villa Devoto
     {"ba_colegiales", -34.5250, -58.4800, 3.0}, {"ba_colegiales", -34.4900, -58.5050, 4.0}, // Vicente López; Martínez, Acassuso
     {"ba_colegiales", -34.4600, -58.5300, 4.0}, // San Isidro, Beccar
+    {"ba_flores", -34.6290, -58.4640, 1.6},     {"ba_flores", -34.6300, -58.4840, 1.0}, // Flores; Floresta
+    {"ba_flores", -34.6190, -58.4420, 1.2},     {"ba_9dejulio", -34.6080, -58.3810, 1.0}, // Caballito; the Obelisk
+    {"ba_9dejulio", -34.5955, -58.3820, 0.7},   {"ba_9dejulio", -34.6180, -58.3815, 0.6}, // Retiro; Constitución
     {"london", 51.5074, -0.1278, 30},          {"paris", 48.8566, 2.3422, 9},
 };
 // The city of Buenos Aires itself; what lies round it, out to 45 km, is its suburbs

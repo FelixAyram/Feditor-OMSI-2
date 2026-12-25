@@ -87,16 +87,17 @@ bool Gen::fit_photo(int ci, const std::vector<map::SplineInst>& arms, editor::Ju
     for (const auto& a : r.arms) reach = (std::max)(reach, std::hypot(a.mouth_x, a.mouth_y) + 0.5 * a.road_width);
     reach = (std::clamp)(reach + 12.0, 25.0, 60.0);
     const auto beside = streets_beside(ci);
-    // (what the photo shows says where there is asphalt: a rounder corner is no flaw here, a car park beside it that
-    // came in is; the ways are always the map's. The crossing as it was comes first.)
+    // (asphalt out of the streets is no flaw where the photo shows it as road. Where it shows crowns, shade or grass only
+    // a corner's worth may come in: a verge under its trees stays. The ways are always the map's; the crossing as it was
+    // comes first.)
     double had = -1;
     const auto flaws = [&, ways = p.ways](const editor::JunctionResult& q, const editor::JunctionParams& with) {
         editor::JunctionParams w;
         w.kind = with.kind;
         w.ways = ways;
-        auto f = flaws_of(q, w, beside);
+        auto f = flaws_of(q, w, beside, &photo);
         if (had < 0) had = f.extra;
-        const double more = (std::max)(0.0, f.extra - had - 60.0);
+        const double more = (std::max)(0.0, f.extra - had - 20.0);
         f.extra = 0;
         return f.score() + more * 0.5;
     };

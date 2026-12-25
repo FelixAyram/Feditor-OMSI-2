@@ -247,64 +247,152 @@ void Gen::put_rails(map::MapTileData& t) const {
 }
 
 // ---- the way ----
-// The game's own arrows over the street before each turn of a line, as Grundorf and Spandau have them: the line and where it
-// goes. (Shown in the game with "route arrows" on.)
+// The game's own route arrows, as Grundorf and Spandau have them (shown in the game with "route arrows" on). They are signs 6 m up
+// that look at whoever comes along their heading: where a line turns, one hangs past the crossing, ahead of the driver and a
+// little to the side it turns to (the models: 6 to 11 m over their place, which is on the ground). Where a line goes straight
+// on and another one turns, one that points down hangs over its lane on the other side. And in the street ahead of a turn, if it
+// leads nowhere, the one that says so.
 void Gen::add_arrows(map::MapTileData& t) {
     const auto gen = opt.omsi_root / "Sceneryobjects" / "Generic";
+    enum Kind { kLeft, kRight, kDown, kEnd };
+    static constexpr const char* kFile[] = {"routearrow_L.sco", "routearrow_R.sco", "routearrow_dn.sco", "routearrows_deadend.sco"};
+    bool have[4] = {};
     std::error_code ec;
-    if (!fs::exists(gen / "routearrow_L.sco", ec) || !fs::exists(gen / "routearrow_R.sco", ec)) return;
-    std::map<std::tuple<int, bool, bool>, std::vector<std::string>> turn_at; // (edge, its way, to the left) -> what it says
-    std::map<std::tuple<int, bool, bool>, std::vector<std::string>> refs;
+    for (int i = 0; i < 4; ++i) have[i] = fs::exists(gen / kFile[i], ec); // (one that is not installed is left out)
+    if (!have[kLeft] && !have[kRight]) return;
+    struct Says {
+        std::string ref, to;
+    };
+    struct Turn { // from the end of one street into another
+        int cluster = -1;
+        Step a, b;
+        double ang = 0; // degrees, > 0 to the left
+        V2d d0, d1;
+        std::vector<Says> says;
+    };
+    std::map<std::tuple<int, bool, int, bool>, Turn> turns_at;
+    std::set<int> used, busy; // streets a line drives; crossings where one turns
+    std::set<std::string> all_refs;
     for (const auto& r : routes) {
         if (r.nearby || is_place(r.v)) continue;
         std::string to = r.v.to;
         if (to.empty() && !r.stops.empty()) to = stops[static_cast<std::size_t>(r.stops.back().second)].name;
-        // lines of some 12 letters, broken between words ('@' in the game's text)
-        std::vector<std::string> rows;
-        std::istringstream words(to);
-        for (std::string w; words >> w;) {
-            if (!rows.empty() && rows.back().size() + w.size() < 12) rows.back() += " " + w;
-            else rows.push_back(w);
-        }
-        if (rows.size() > 2) rows.resize(2);
-        std::string says = r.v.ref;
-        for (const auto& w : rows) says += (says.empty() ? "" : "@") + w;
+        all_refs.insert(r.v.ref);
+        for (const auto& q : r.steps)
+            if (q.edge >= 0) used.insert(q.edge);
         for (std::size_t i = 0; i + 1 < r.steps.size(); ++i) {
             const Step &a = r.steps[i], &b = r.steps[i + 1];
             if (a.edge < 0 || b.edge < 0) continue;
             const auto &x = net.edges[static_cast<std::size_t>(a.edge)], &y = net.edges[static_cast<std::size_t>(b.edge)];
-            if (x.pieces.empty() || y.pieces.empty()) continue;
+            if (x.pieces.empty() || y.pieces.empty() || y.roundabout) continue; // (into a large ring, on round it: one goes the only way there is)
+            const int c = a.fwd ? x.b : x.a;
+            if (c < 0 || c != (b.fwd ? y.a : y.b) || net.clusters[static_cast<std::size_t>(c)].edges.size() < 3) continue; // (a bend: nothing to choose)
             const Spot out = spot(x, a.fwd ? x.length : 0), in = spot(y, b.fwd ? 0 : y.length);
-            const V2d d0 = a.fwd ? out.d : out.d * -1.0, d1 = b.fwd ? in.d : in.d * -1.0;
-            const double ang = std::atan2(cross(d0, d1), dot(d0, d1)) * 180.0 / kPi; // > 0 to the left
-            if (std::fabs(ang) < 35) continue;
-            const std::tuple<int, bool, bool> key{a.edge, a.fwd, ang > 0};
-            auto &v = turn_at[key], &q = refs[key];
-            if (std::find(v.begin(), v.end(), says) == v.end()) v.push_back(says);
-            if (std::find(q.begin(), q.end(), r.v.ref) == q.end()) q.push_back(r.v.ref);
+            Turn q;
+            q.cluster = c, q.a = a, q.b = b;
+            q.d0 = a.fwd ? out.d : out.d * -1.0, q.d1 = b.fwd ? in.d : in.d * -1.0;
+            q.ang = std::atan2(cross(q.d0, q.d1), dot(q.d0, q.d1)) * 180.0 / kPi;
+            if (std::fabs(q.ang) >= 35) busy.insert(c);
+            auto& v = turns_at.try_emplace({a.edge, a.fwd, b.edge, b.fwd}, q).first->second.says;
+            if (std::none_of(v.begin(), v.end(), [&](const Says& o) { return o.ref == r.v.ref && o.to == to; })) v.push_back({r.v.ref, to});
         }
     }
-    for (const auto& [key, says] : turn_at) {
-        const auto& [ei, fwd, left] = key;
-        const auto& e = net.edges[static_cast<std::size_t>(ei)];
-        const double back = (std::min)(12.0, e.length * 0.5);
-        const Spot s = spot(e, fwd ? e.length - back : back);
-        const V2d d = fwd ? s.d : s.d * -1.0;
-        // over the lanes of its own way
-        const V2d p = s.p + right_of(d) * (e.oneway ? 0.0 : (left_hand ? -0.5 : 0.5) * e.cls.road_half());
-        TileKey k;
-        fr.tile_of(p, k.first, k.second);
-        if (k != TileKey{t.grid_x, t.grid_y}) continue;
-        std::string text = says[0];
-        if (says.size() > 1) { // several lines turn here: their numbers
-            text.clear();
-            std::size_t row = 0;
-            for (const auto& q : refs.at(key)) {
-                if (row > 0 && row + q.size() > 10) text += "@", row = 0;
-                else if (!text.empty()) text += " ", ++row;
-                text += q, row += q.size();
-            }
+    // Its text: where to, as Grundorf's; the line's number over it where the map has several; '@' is the next row, '/' one more of
+    // them. Four rows of some 12 letters are what the sign has room for.
+    const auto text_of = [&](const std::vector<Says>& says) {
+        std::vector<std::string> refs, tos;
+        for (const auto& q : says) {
+            if (!q.ref.empty() && std::find(refs.begin(), refs.end(), q.ref) == refs.end()) refs.push_back(q.ref);
+            if (!q.to.empty() && std::find(tos.begin(), tos.end(), q.to) == tos.end()) tos.push_back(q.to);
         }
-        put(t, gen / (left ? "routearrow_L.sco" : "routearrow_R.sco"), p, s.z + 0.1, heading_of(d), {to_ansi(text)}, 0, true);
+        const auto rows_of = [](const std::vector<std::string>& words, std::size_t most) {
+            std::vector<std::string> rows;
+            for (const auto& w : words) {
+                if (!rows.empty() && rows.back().size() + w.size() < 12) rows.back() += " " + w;
+                else rows.push_back(w);
+            }
+            if (rows.size() > most) rows.resize(most);
+            return rows;
+        };
+        std::vector<std::string> rows;
+        if (all_refs.size() > 1 || tos.empty()) rows = rows_of(refs, tos.empty() ? 4 : 2);
+        for (std::size_t i = 0; i < tos.size() && rows.size() < 4; ++i) {
+            std::vector<std::string> words;
+            std::istringstream in(tos[i]);
+            for (std::string w; in >> w;) words.push_back(w);
+            auto more = rows_of(words, tos.size() > 1 ? 1 : 2);
+            if (more.empty()) continue;
+            if (i + 1 < tos.size() && rows.size() + more.size() < 4) more.back() += "/";
+            rows.insert(rows.end(), more.begin(), more.end());
+        }
+        if (rows.size() > 4) rows.resize(4);
+        std::string out;
+        for (const auto& w : rows) out += (out.empty() ? "" : "@") + w;
+        return out;
+    };
+    const auto hang = [&](Kind k, V2d p, V2d d, double road, std::vector<std::string> says) {
+        TileKey at;
+        fr.tile_of(p, at.first, at.second);
+        if (!have[k] || at != TileKey{t.grid_x, t.grid_y}) return;
+        // (from the ground there, as theirs; over a bridge or in a cutting from the road)
+        const double g = terrain(p);
+        put(t, gen / kFile[k], p, std::fabs(g - road) < 3 ? g : road, heading_of(d), std::move(says), 0, true);
+    };
+    // does a street end without having met another one? (the map's edge, the end of a side street's first block)
+    const auto nowhere = [&](int ei, int from) {
+        double l = 0;
+        for (int n = 0; n < 6; ++n) {
+            const auto& e = net.edges[static_cast<std::size_t>(ei)];
+            const int to = e.a == from ? e.b : e.a;
+            l += e.length;
+            if (to < 0 || to == from || l > 250) return false;
+            const auto& c = net.clusters[static_cast<std::size_t>(to)];
+            if (c.round) return false;
+            if (c.edges.size() < 2) return true;
+            if (c.edges.size() > 2) return false;
+            ei = c.edges[0] == ei ? c.edges[1] : c.edges[0], from = to;
+        }
+        return false;
+    };
+    std::map<std::tuple<int, bool, bool>, int> hung; // (street, its way, to the left) -> signs that hang there already
+    std::set<int> closed;                            // streets that have their dead end told
+    for (const auto& [key, q] : turns_at) {
+        const auto &x = net.edges[static_cast<std::size_t>(q.a.edge)], &y = net.edges[static_cast<std::size_t>(q.b.edge)];
+        const auto& c = net.clusters[static_cast<std::size_t>(q.cluster)];
+        const Spot out = spot(x, q.a.fwd ? x.length : 0), in = spot(y, q.b.fwd ? 0 : y.length);
+        if (std::fabs(q.ang) < 35) {
+            if (!busy.count(q.cluster)) continue;
+            const double into = (std::min)(14.0, y.length * 0.5);
+            const Spot s = spot(y, q.b.fwd ? into : y.length - into);
+            const V2d d = q.b.fwd ? s.d : s.d * -1.0;
+            hang(kDown, s.p + right_of(d) * (y.oneway ? 0.0 : (left_hand ? -0.5 : 0.5) * y.cls.road_half()), d, s.z, {to_ansi(text_of(q.says))});
+            continue;
+        }
+        // the street ahead, where there is one
+        int ahead = -1;
+        double best = 0.82; // 35 degrees
+        for (const int ei : c.edges) {
+            const auto& e = net.edges[static_cast<std::size_t>(ei)];
+            if (e.pieces.empty() || e.a == e.b || ei == q.a.edge || ei == q.b.edge) continue;
+            const Spot s = spot(e, e.a == q.cluster ? 0 : e.length);
+            if (const double k = dot(e.a == q.cluster ? s.d : s.d * -1.0, q.d0); k > best) best = k, ahead = ei;
+        }
+        // where its line meets the other street's, and on from there: 10 m, or as far as the houses across
+        const double cr = cross(q.d0, q.d1);
+        double far_ = std::fabs(cr) > 0.4 ? cross(in.p - out.p, q.d1) / cr : dot(c.c - out.p, q.d0);
+        far_ = (std::clamp)(far_, 2.0, 60.0);
+        double past = ahead >= 0 ? 10.0 : (std::clamp)(y.cls.half() - 1.0, 3.0, 10.0);
+        if (c.round) past = (std::max)(past, c.ring_r + c.ring_w * 0.5 + 1.0);
+        const bool left = q.ang > 0;
+        const int n = hung[{q.a.edge, q.a.fwd, left}]++; // (two streets to the same side: one sign next to the other)
+        const V2d p = out.p + q.d0 * (far_ + past) + right_of(q.d0) * ((left ? -1.0 : 1.0) * (3.5 + 5.0 * n));
+        hang(left ? kLeft : kRight, p, q.d0, out.z, {to_ansi(text_of(q.says))});
+        if (ahead >= 0 && !used.count(ahead) && nowhere(ahead, q.cluster) && closed.insert(ahead).second) {
+            const auto& e = net.edges[static_cast<std::size_t>(ahead)];
+            const bool on = e.a == q.cluster;
+            const double into = (std::min)(20.0, e.length * 0.6);
+            const Spot s = spot(e, on ? into : e.length - into);
+            hang(kEnd, s.p, on ? s.d : s.d * -1.0, s.z, {});
+        }
     }
 }

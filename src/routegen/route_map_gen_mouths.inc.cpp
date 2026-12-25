@@ -418,21 +418,11 @@ double Gen::judge_mouths(const MouthCase& m, const std::vector<double>& out, flo
         p.corner_radii.clear();
         r = editor::build_junction(arms, opt.omsi_root, p);
     }
+    ring_as_streets(arms, opt.omsi_root, p, r, m.beside); // (as build_crossing does)
     bare_walks(arms, opt.omsi_root, p, r, m.beside);
     const auto as_is = flaws_of(r, p, m.beside, &m.photo);
     double s = as_is.score();
     if (lost) *lost = as_is.lost;
-    if (p.kind == 1 && s > 25) { // (build_crossing does so where a ring leaves a road out)
-        const auto f = flaws_of(r, p, m.beside);
-        if (f.error || f.off > (r.from_ways ? 2 : 0) || f.none) {
-            auto q = p;
-            q.kind = 0;
-            q.ways_first = true;
-            const auto r2 = editor::build_junction(arms, opt.omsi_root, q);
-            const auto g = flaws_of(r2, q, m.beside);
-            if (f.error || (!g.error && g.off * 20 + g.none * 10 + g.lost < f.off * 20 + f.none * 10 + f.lost)) s = flaws_of(r2, q, m.beside, &m.photo).score();
-        }
-    }
     // a street the crossing leaves out, a turn a line drives and finds no way for
     for (const auto& a : arms)
         if (std::none_of(r.arms.begin(), r.arms.end(), [&](const auto& q) { return q.spline_id == a.id || std::find(q.member_ids.begin(), q.member_ids.end(), a.id) != q.member_ids.end(); })) s += 40;
@@ -442,7 +432,7 @@ double Gen::judge_mouths(const MouthCase& m, const std::vector<double>& out, flo
 
 void Gen::open_mouths(const std::function<void()>& make) {
     if (std::getenv("OMSI_NO_MOUTHS")) return; // (A/B)
-    constexpr double kBad = 25, kTry = 18, kFine = 10, kLost = 4;
+    constexpr double kBad = 25, kTry = 18, kFine = 10, kLost = 4, kNear = 20; // (kNear: the photo makes a few points' difference later on)
     const auto key_of = [](const Cluster& c) { return c.nodes.empty() ? std::int64_t{0} : *std::min_element(c.nodes.begin(), c.nodes.end()); };
     const auto look = [&](const std::set<std::int64_t>* only) { // every crossing as the network has it now (only: those with these keys)
         std::int32_t id = 1;
@@ -545,13 +535,13 @@ void Gen::open_mouths(const std::function<void()>& make) {
                 if (e.inner) continue;
                 const std::int64_t k[2] = {key_of(net.clusters[static_cast<std::size_t>(e.a)]), key_of(net.clusters[static_cast<std::size_t>(e.b)])};
                 for (int i = 0; i < 2; ++i)
-                    if (const auto it = was.find(k[i]); it != was.end() && it->second > kBad) ask.insert(k[0]), ask.insert(k[1]);
+                    if (const auto it = was.find(k[i]); it != was.end() && it->second > kNear) ask.insert(k[0]), ask.insert(k[1]);
             }
             if (ask.empty()) break;
             all = look(&ask);
             if (job.cancelled()) return;
         }
-        const auto flawed = [&](const MouthCase& m) { return m.score > (pass ? kBad : kTry) || (!pass && m.lost >= kLost); };
+        const auto flawed = [&](const MouthCase& m) { return m.score > (pass ? kNear : kTry) || (!pass && m.lost >= kLost); };
         const auto mouths_was = mouths;
         const auto rounds_was = corner_r;
         std::map<std::pair<std::int64_t, std::int64_t>, std::pair<std::size_t, std::size_t>> at_end; // a mouth -> its crossing here, its leg
@@ -582,19 +572,20 @@ void Gen::open_mouths(const std::function<void()>& make) {
             double score = 0;
         };
         int count = 0;
-        constexpr int kRounds = 9;
+        constexpr int kSure = 6, kRounds = kSure + 8; // (the last ones by chance: many short steps, each from the best so far, get further than a few long ones)
         std::vector<std::vector<Way>> gave(all.size()); // the round's, by crossing
         std::vector<std::vector<double>> from(all.size()); // and what it started from
         std::vector<int> idle(all.size(), 0); // rounds without anything better
         for (int turn = 0; turn < kRounds && !job.cancelled(); ++turn) {
             std::vector<Way> ways;
             int open = 0;
+            if (turn == kSure) std::fill(idle.begin(), idle.end(), 0);
             for (std::size_t i = 0; i < all.size(); ++i) {
                 const auto& m = all[i];
                 const auto& b = best[i];
                 if (!flawed(m)) continue;
                 // (as good as it gets, or nothing helped any more: the last rounds are for those that are really bad)
-                if (b.score <= (turn < 3 ? (m.lost >= kLost ? 4.0 : kFine) : turn < 6 ? kTry : kBad - 3) || (idle[i] > 1 && turn < 6)) {
+                if (b.score <= (turn < 3 ? (m.lost >= kLost ? 4.0 : kFine) : turn < kSure ? kTry : kNear) || idle[i] > (turn < kSure ? 1 : 4)) {
                     gave[i].clear();
                     continue;
                 }
@@ -611,14 +602,14 @@ void Gen::open_mouths(const std::function<void()>& make) {
                 if (turn == 0) { // all of them alike
                     for (const double d : {1.0, 2.0, 3.0, 4.5, 6.0, 8.0, -2.0, -4.0, -8.0}) put(std::vector<double>(n, d), 0.f);
                     put(std::vector<double>(n, 0.0), 3.f);
-                } else if (turn < 6 && turn % 2 == 1) { // one at a time
+                } else if (turn < kSure && turn % 2 == 1) { // one at a time
                     for (std::size_t k = 0; k < n; ++k)
                         for (const double d : turn == 1 ? std::vector<double>{2.0, 5.0, -2.0, -5.0, -12.0} : turn == 3 ? std::vector<double>{1.0, 3.0, -1.0, -3.0, -25.0} : std::vector<double>{1.5, -1.5, -6.0}) {
                             auto out = b.out;
                             out[k] += d;
                             put(std::move(out), b.round);
                         }
-                } else if (turn < 6) { // the ones that helped, together; and other corners
+                } else if (turn < kSure) { // the ones that helped, together; and other corners
                     auto g = gave[i];
                     std::sort(g.begin(), g.end(), [](const Way& x, const Way& y) { return x.score < y.score; });
                     auto out = b.out;
@@ -639,7 +630,7 @@ void Gen::open_mouths(const std::function<void()>& make) {
                     };
                     constexpr double kStep[] = {-12, -6, -3, -1.5, 1.5, 3, 6};
                     constexpr float kRound[] = {0.f, 2.f, 4.5f, 9.f};
-                    for (int t = 0; t < 24 && n > 0; ++t) {
+                    for (int t = 0; t < 12 && n > 0; ++t) {
                         auto out = b.out;
                         for (std::size_t q = 1 + roll(3); q-- > 0;) out[roll(n)] += kStep[roll(7)];
                         put(std::move(out), roll(2) ? b.round : kRound[roll(4)]);
@@ -647,7 +638,7 @@ void Gen::open_mouths(const std::function<void()>& make) {
                 }
             }
             if (ways.empty()) {
-                if (turn >= 6) break;
+                if (turn >= kSure) break;
                 continue;
             }
             parallel(static_cast<int>(ways.size()), workers(), job, [&](int i) {

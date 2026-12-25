@@ -683,14 +683,15 @@ static void start_beside(std::vector<Edge>& edges) {
                 const double turn = std::acos(std::clamp(dot(d1, d2), -1.0, 1.0)) * 180 / kPi, off = cross(d2, a.p[k] - o);
                 if (turn < 4 || turn > 65 || std::fabs(off) < 1.5 || std::fabs(off) > 25) continue;
                 // what it runs beside
-                bool beside = false;
-                for (std::size_t j = 0; j < arms.size() && !beside; ++j) {
+                bool beside = false, aside = false; // (aside: a service road along a street)
+                for (std::size_t j = 0; j < arms.size(); ++j) {
                     if (j == i) continue;
+                    const bool lane = edges[static_cast<std::size_t>(a.e)].highway == "service" && edges[static_cast<std::size_t>(arms[j].e)].highway != "service";
                     double l = 0;
                     for (std::size_t m = 1; m < arms[j].p.size() && l < 90; ++m) {
                         const V2d u = norm(arms[j].p[m] - arms[j].p[m - 1]);
                         l += len(arms[j].p[m] - arms[j].p[m - 1]);
-                        if (dot(u, d2) > 0.978 && seg_dist(a.p[k] + d2 * 4.0, arms[j].p[m - 1], arms[j].p[m]) < std::fabs(off) * 2 + 6) beside = true;
+                        if (dot(u, d2) > 0.978 && seg_dist(a.p[k] + d2 * 4.0, arms[j].p[m - 1], arms[j].p[m]) < std::fabs(off) * 2 + 6) beside = true, aside |= lane;
                     }
                 }
                 if (!beside) continue;
@@ -703,7 +704,9 @@ static void start_beside(std::vector<Edge>& edges) {
                     const double s = cross(d2, g);
                     if (std::fabs(s) < 0.75) continue;
                     const bool mine = (s > 0) == (off > 0);
-                    if (!mine && std::fabs(off) > 12) continue;
+                    // (a service road that swings out of an avenue where nothing crosses over to it: as it is drawn. Begun beside it,
+                    // 11 m off, one had to turn square twice to get in)
+                    if (!mine && std::fabs(off) > (aside ? 6 : 12)) continue;
                     if (!mine) g = g * -1.0;
                     const double t = off / cross(d2, g); // along it from the node: as far aside as the street is
                     if (t <= 0 || t > 40 || (mine && t > line_len(arms[j].p) * 0.6)) continue;

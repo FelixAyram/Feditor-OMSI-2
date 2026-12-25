@@ -10,6 +10,7 @@
 #include "gfx/dx12/o3d/sky_weather.hpp"
 #include "gfx/dx12/dx12_helpers.hpp"
 #include "gfx/dx12/dx12_texture.hpp"
+#include "omsi/job_system.hpp"
 #include "omsi/logger.hpp"
 
 #include <DirectXMath.h>
@@ -308,7 +309,21 @@ void load_sky_textures(HelloO3dRenderer& r, HelloO3dRenderer::Impl& d, const std
         t / "himmel01.bmp", t / "himmel04.bmp", t / "himmel05.bmp", // day, dusk, night (envir.cfg order)
         t / "Cumulus_1.tga", t / "Cumulus_3.tga", t / "OVC_1.bmp", t / "OVC_2.tga",
         t / "water.tga", t / "water_bump.bmp", t / "water_envmap.bmp"};
-    if (d.sw.tex_attempts == 0) prefetch_textures_cpu(paths, true); // decode on worker threads; copies only do GPU work
+    // read and decoded by the workers, without waiting: the first frame stood still 2.5 s here. Until then the clear colour,
+    // already the sky's, is what shows (draw_sky_pass)
+    if (!d.sw.tex_read) {
+        d.sw.tex_read = std::make_shared<std::atomic<bool>>(false);
+        omsi::JobSystem::global().submit(
+            [paths, read = d.sw.tex_read] {
+                try {
+                    prefetch_textures_cpu(paths, true);
+                } catch (...) {
+                }
+                read->store(true, std::memory_order_release);
+            },
+            omsi::JobSystem::Priority::High);
+    }
+    if (!d.sw.tex_read->load(std::memory_order_acquire)) return;
     ++d.sw.tex_attempts;
     bool all_ok = true;
     for (std::uint32_t i = 0; i < kSwTexCount; ++i) {
@@ -331,6 +346,7 @@ void load_sky_textures(HelloO3dRenderer& r, HelloO3dRenderer::Impl& d, const std
     }
     if (all_ok) {
         d.sw.textures_ready = true;
+        scene_dirty(d, "sky_textures");
     } else if (d.sw.tex_attempts >= 120) {
         std::string miss;
         for (std::uint32_t i = 0; i < kSwTexCount; ++i)

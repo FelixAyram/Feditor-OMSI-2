@@ -6,28 +6,64 @@ Fronts, party walls and roofs of Feditor's "ba_palermo" look: freely licensed ph
 and retouched (cars, people, cables, signs and numbers taken away). The *_noche.jpg sheets are made of the same pictures.
 Every piece keeps the licence of its photograph; keep this file beside them.
 
-CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=017cecb1-478d-4acc-8958-0152d6e16ac8
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=05c91d47-4767-4a6e-9cc8-9373efe4fd52
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=0600b72d-4440-4565-a00b-50c513ce4b13
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=32001eae-2d02-49ed-884e-a5036d4f4903
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=4bd1f291-5b71-4115-b48f-83deaf417b9d
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=4c292648-9177-4132-9037-8dc445b6f641
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=5a59f65e-1da1-4e56-ae78-c55942941174
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=5beb2b41-134a-4146-8d41-45843a051977
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=5f4dc9ba-1441-4d22-8f0e-574c6291a69a
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=6d04655c-eb6e-4267-b164-7394d1fd4f04
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=7fb3e40b-9ec5-4efd-b654-d0c775d0d031
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=81eea379-a2ab-4753-a8ed-5f3252fc5624
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=8a20b964-dcc1-4db2-b403-a98c30266542
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=8daee9ba-a965-4b35-aba6-f2d0666ef1b1
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=98e459b2-9515-425b-9273-a6ef1817edbc
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=9903f4d9-8a2b-4d11-b432-f05e03a16904
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=a62f4a58-dbf5-4a84-ac3a-43e7d394f8a4
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=c02bcf9b-a617-4036-a5df-7b8350e6084b
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=c46b7139-8fa0-4d14-a1b6-6a88ff1b4a31
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=cb14fd44-767d-4cf9-88d1-7204ae9509e3
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=d1f197c8-2940-4598-8167-eca28d00a67d
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=d3afe89f-8311-49f2-b03c-08a6e14c1682
-  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=e8e68abb-201c-41c1-aba8-1102bde28f7e
-  Roberto Fiadone: https://commons.wikimedia.org/wiki/File:Palermo_Art_Deco_calle_Voltaire_5964.jpg
+CC BY 2.5 AR (https://creativecommons.org/licenses/by/2.5/ar/)
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-001-004&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-002-017&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-003-004&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-007-008&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-008-016&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-008-040&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-010-003&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-014-019&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-015-040&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-017-025&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-021-006&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-025-012&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-026-002&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-030-002&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-035-011&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-037-004&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-047-008&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-051-033&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-051-039&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-054-020&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-054-023&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-058-002&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-058-011&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-058-022&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-058-025&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-058-040&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-060-010&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-061-002&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-062-023&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-063-003&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-063-011&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-065-004&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-069-004&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-069-009&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-069-017&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-072-022&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-079-002&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-079-003&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-079-007&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-091-024&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-092-037&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-099-009&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-099-014&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-099-017&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-101-008&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-101-016&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-101-023&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-102-023&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-105-016&i=0
+  Gobierno de la Ciudad de Buenos Aires: https://fotos.usig.buenosaires.gob.ar/getFoto?smp=017-106-019&i=0
+
+CC0 (https://creativecommons.org/publicdomain/zero/1.0/)
+  Amal Kumar: https://polyhaven.com/a/clay_roof_tiles_02
+  Amal Kumar: https://polyhaven.com/a/damaged_plaster
+  Amal Kumar: https://polyhaven.com/a/painted_plaster_wall
+  Jan Burghardt: https://polyhaven.com/a/brick_wall_006
+  Jenelle van Heerden, Dimitrios Savva: https://polyhaven.com/a/corrugated_iron
+  Rob Tuytel: https://polyhaven.com/a/bitumen
+  Rob Tuytel: https://polyhaven.com/a/roof_tiles_14
+  Rob Tuytel: https://polyhaven.com/a/rough_plaster_brick_04
