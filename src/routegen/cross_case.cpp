@@ -258,7 +258,7 @@ std::function<bool(float, float)> grass_on(const SeenAt& seen, const std::vector
 std::string CrossFlaws::text() const {
     char b[240];
     std::snprintf(b, sizeof(b), "score %.0f off %d lane %.1f hole %.1f street %.1f lost %.1f extra %.0f tight %d kink %d none %d%s%s", score(), off, lane, hole, street, lost, extra,
-                  tight, kink, none, error ? " ERROR" : "", proven > 0.5 ? (" seen " + std::to_string(std::lround(proven))).c_str() : "");
+                  tight, kink, none, error ? " ERROR" : "", ((proven > 0.5 ? " seen " + std::to_string(std::lround(proven)) : std::string()) + (bends > tight ? " bends " + std::to_string(bends) : std::string())).c_str());
     return b;
 }
 
@@ -369,13 +369,18 @@ CrossFlaws flaws_of(const editor::JunctionResult& r, const editor::JunctionParam
     }
     const V2d mid{r.cx, r.cy};
     std::map<int, int> links;
+    bool told = false; // this link has been counted
+    const editor::JunctionPath* before = nullptr;
     for (std::size_t i = 0; i < r.paths.size(); ++i) {
         const auto& q = r.paths[i];
         if (q.typ != 0) continue;
+        // (the pieces of a link follow each other; those of a ring belong to none: each stretch of it by itself)
+        if (!before || q.first || (!q.from_spline && !q.to_spline) || q.from_spline != before->from_spline || q.to_spline != before->to_spline || q.from_sli != before->from_sli || q.to_sli != before->to_sli) told = false;
+        before = &q;
         const auto v = line_of(q, mid);
         for (std::size_t k = 1; k < v.size(); ++k) strip(v[k - 1], v[k], 1.25, 4, false);
         if (q.from_arm >= 0) ++links[q.from_arm];
-        if (std::fabs(q.radius) > 0.01 && std::fabs(q.radius) < 5.0 && q.length > 0.8) ++f.tight;
+        if (std::fabs(q.radius) > 0.01 && std::fabs(q.radius) < 5.0 && q.length > 0.8) f.tight += !told, told = true, ++f.bends;
         if (q.first && q.from_arm >= 0) {
             const auto& a = r.arms[static_cast<std::size_t>(q.from_arm)];
             if (dot(dir_of_heading(q.heading_deg), {-a.dir_x, -a.dir_y}) < 0.94) ++f.kink;

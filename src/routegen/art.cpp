@@ -524,8 +524,11 @@ void surface(Canvas& c, double mx, double my, int tone, unsigned seed, bool phot
     const auto M = [&](double m, bool across) { return static_cast<int>(std::lround(m * (across ? c.w / mx : c.h / my))); };
     const float W = static_cast<float>(c.w), H = static_cast<float>(c.h);
     const auto wrap = [&](int y) { return ((y % c.h) + c.h) % c.h; };
+    // (laid over and over on a crossing: a patch or a crack that comes back every 6 m is all one sees of it)
+    const bool tiled = (std::max)(mx, my) < 8;
     // a crack: a line that wanders, thin, now and then with a branch
     const auto crack = [&](float x, float y, float a, double metres, int k, float dark, double wide, bool branch) {
+        if (tiled) return;
         const float px = W / static_cast<float>(mx), py = H / static_cast<float>(my), st = 0.012f;
         for (int i = 0; i < static_cast<int>(metres / st); ++i) {
             a += (hash01(i / 6, k, seed + 5) - 0.5f) * 0.34f;
@@ -554,7 +557,7 @@ void surface(Canvas& c, double mx, double my, int tone, unsigned seed, bool phot
         for (int y = 0; y < c.h; ++y)
             for (int x = 0; x < c.w; ++x) {
                 const float n = vnoise(static_cast<float>(x) / W * static_cast<float>(gx), static_cast<float>(y) / H * static_cast<float>(gy), gx, gy, s);
-                c.add(x, y, (n - 0.5f) * amount);
+                c.add(x, y, (n - 0.5f) * amount * (tiled ? 0.35f : 1.f));
             }
     };
     if (tone == 0) { // (only over a photographed one)
@@ -576,7 +579,7 @@ void surface(Canvas& c, double mx, double my, int tone, unsigned seed, bool phot
     }
     if (tone == 3) { // dug up and filled again: patches with tarred edges, cracks sealed with tar
         blotches(16.f, 2.2, seed + 31);
-        for (int k = 0; k < (std::max)(3, area * 2 / 3); ++k) {
+        for (int k = 0; k < (std::max)(3, area * 2 / 3) && !tiled; ++k) {
             const bool trench = my > 8 && hash01(k, 11, seed) > 0.7f; // (a trench runs right across)
             const int w = trench ? c.w : M(0.8 + 1.8 * hash01(k, 12, seed), true), h = M(trench ? 0.7 : 0.8 + 2.4 * hash01(k, 13, seed), false);
             const int x0 = trench ? 0 : static_cast<int>(hash01(k, 14, seed) * (W - static_cast<float>(w))), y0 = static_cast<int>(hash01(k, 15, seed) * H);

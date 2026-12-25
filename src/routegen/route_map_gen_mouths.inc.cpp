@@ -333,6 +333,59 @@ double Gen::lie_over(const MouthCase& m, const Network& n) const {
     return sum * 0.5;
 }
 
+// The ways the lines drive that a crossing does not have, not even after what build_crossing does about them: once more with
+// the bus lanes as any lane, then with those very lanes joined.
+int Gen::ways_short(const std::vector<map::SplineInst>& arms, editor::JunctionParams p, const editor::JunctionResult& r, const std::vector<std::pair<std::int32_t, std::int32_t>>& must) const {
+    const auto lacking = [&](const editor::JunctionResult& q) {
+        const auto under = [&](std::int32_t id) { // (it lies on another one: read_hops gives it that one's ways)
+            return std::none_of(q.arms.begin(), q.arms.end(), [&](const auto& a) { return std::any_of(a.lanes.begin(), a.lanes.end(), [&](const auto& l) { return l.typ == 0 && l.spline_id == id; }); });
+        };
+        auto v = must;
+        std::erase_if(v, [&](const auto& w) {
+            // (or into a lane beside it on the same road: the bus changes over at the crossing's end)
+            const auto beside = [&](std::int32_t id) {
+                return id == w.second || std::any_of(q.arms.begin(), q.arms.end(), [&](const auto& a) {
+                           const auto has = [&](std::int32_t k) { return std::any_of(a.lanes.begin(), a.lanes.end(), [&](const auto& l) { return l.spline_id == k; }); };
+                           return has(id) && has(w.second);
+                       });
+            };
+            return under(w.first) || under(w.second) || std::any_of(q.paths.begin(), q.paths.end(), [&](const auto& x) {
+                       return x.typ == 0 && (x.src_from_spline ? x.src_from_spline : x.from_spline) == w.first && beside(x.src_to_spline ? x.src_to_spline : x.to_spline);
+                   });
+        });
+        return v;
+    };
+    auto miss = lacking(r);
+    std::size_t best = miss.size();
+    if (!best) return 0;
+    auto open = arms;
+    for (auto& a : open) a.path_rules.clear();
+    p.links_only = true;
+    for (int round = 0; round < 2 && best; ++round) {
+        const auto r2 = editor::build_junction(open, opt.omsi_root, p);
+        if (!r2.error.empty()) break;
+        miss = lacking(r2);
+        best = (std::min)(best, miss.size());
+        for (const auto& [from, to] : miss)
+            for (const auto& A : r2.arms)
+                for (const auto& la : A.lanes) {
+                    if (la.typ != 0 || !la.in || la.spline_id != from) continue;
+                    for (const auto& B : r2.arms) {
+                        editor::JunctionLinkPick pk{A.spline_id, la.sli, B.spline_id, {}};
+                        for (const auto& lb : B.lanes)
+                            if (lb.typ == 0 && lb.out && lb.spline_id == to) pk.to_sli.push_back(lb.sli);
+                        if (pk.to_sli.empty() || &A == &B) continue;
+                        const auto had = std::find_if(p.link_picks.begin(), p.link_picks.end(), [&](const auto& q) {
+                            return q.from_spline == pk.from_spline && q.from_sli == pk.from_sli && q.to_spline == pk.to_spline;
+                        });
+                        if (had == p.link_picks.end()) p.link_picks.push_back(std::move(pk));
+                        else had->to_sli.insert(had->to_sli.end(), pk.to_sli.begin(), pk.to_sli.end());
+                    }
+                }
+    }
+    return static_cast<int>(best);
+}
+
 // Its flaws with every mouth so much further out (by leg; empty: as they are). round: its corners' radius (0: as it is).
 double Gen::judge_mouths(const MouthCase& m, const std::vector<double>& out, float round, double* lost) const {
     const Network* n = &m.sub;
@@ -383,16 +436,7 @@ double Gen::judge_mouths(const MouthCase& m, const std::vector<double>& out, flo
     // a street the crossing leaves out, a turn a line drives and finds no way for
     for (const auto& a : arms)
         if (std::none_of(r.arms.begin(), r.arms.end(), [&](const auto& q) { return q.spline_id == a.id || std::find(q.member_ids.begin(), q.member_ids.end(), a.id) != q.member_ids.end(); })) s += 40;
-    if (p.kind == 0)
-        for (const auto& [f, t] : m.must) {
-            const auto under = [&](std::int32_t id) { // (it lies on another one: read_hops gives it that one's ways)
-                return std::none_of(r.arms.begin(), r.arms.end(), [&](const auto& q) { return std::any_of(q.lanes.begin(), q.lanes.end(), [&](const auto& l) { return l.typ == 0 && l.spline_id == id; }); });
-            };
-            if (under(f) || under(t)) continue;
-            if (std::none_of(r.paths.begin(), r.paths.end(), [&, f = f, t = t](const auto& q) {
-                    return q.typ == 0 && (q.src_from_spline ? q.src_from_spline : q.from_spline) == f && (q.src_to_spline ? q.src_to_spline : q.to_spline) == t;
-                })) s += 40;
-        }
+    if (p.kind == 0 && !m.must.empty()) s += 40 * ways_short(arms, p, r, m.must);
     return s + over * 2;
 }
 

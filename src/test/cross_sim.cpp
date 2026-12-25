@@ -208,7 +208,7 @@ int main(int argc, char** argv) {
         int bad = 0, off = 0, errors = 0, clean = 0, blind = 0;
         std::sort(v.begin(), v.end(), [](const Out& a, const Out& b) { return a.f.score() > b.f.score(); });
         for (const auto& o : v) {
-            s.off += o.f.off, s.lane += o.f.lane, s.hole += o.f.hole, s.street += o.f.street, s.lost += o.f.lost, s.extra += o.f.extra, s.tight += o.f.tight, s.kink += o.f.kink, s.none += o.f.none, s.proven += o.f.proven, blind += o.blind > 25;
+            s.off += o.f.off, s.lane += o.f.lane, s.hole += o.f.hole, s.street += o.f.street, s.lost += o.f.lost, s.extra += o.f.extra, s.tight += o.f.tight, s.kink += o.f.kink, s.none += o.f.none, s.proven += o.f.proven, s.bends += o.f.bends, blind += o.blind > 25;
             l0 += o.like0, l1 += o.like;
             ms += o.ms, off += o.f.off > 0, errors += o.f.error, bad += o.f.score() > 25, clean += o.f.score() < 8;
         }

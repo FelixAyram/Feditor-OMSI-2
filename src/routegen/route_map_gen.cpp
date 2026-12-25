@@ -46,6 +46,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iomanip>
 #include <deque>
 #include <fstream>
 #include <functional>
@@ -1174,6 +1175,7 @@ struct Gen {
     void mouth_case(int ci, MouthCase& m);
     [[nodiscard]] double lie_over(const MouthCase& m, const Network& n) const;
     [[nodiscard]] double judge_mouths(const MouthCase& m, const std::vector<double>& out, float round, double* lost = nullptr) const;
+    [[nodiscard]] int ways_short(const std::vector<map::SplineInst>& arms, editor::JunctionParams p, const editor::JunctionResult& r, const std::vector<std::pair<std::int32_t, std::int32_t>>& must) const;
     void open_mouths(const std::function<void()>& make);
     std::atomic<int> n_corner{0}, n_seen{0};
     // (route_map_gen_fit.inc.cpp) each crossing as its photo shows it

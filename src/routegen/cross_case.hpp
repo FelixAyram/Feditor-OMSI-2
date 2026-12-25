@@ -45,6 +45,7 @@ struct CrossFlaws {
     double extra = 0;    // m2 of asphalt neither on a street, nor used by a link, nor by a street's corner
     double proven = 0;   // m2 of the like where the photo shows road: no flaw
     int tight = 0;       // links with a bend no bus makes (under 5 m)
+    int bends = 0;       // the pieces of them that are (one bend may be laid as several arcs: told, not counted)
     int kink = 0;        // links that start or end across their lane
     int none = 0;        // roads with traffic coming in and no link
     bool error = false;

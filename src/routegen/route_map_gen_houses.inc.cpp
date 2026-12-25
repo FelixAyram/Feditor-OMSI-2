@@ -420,6 +420,19 @@ void Gen::plan_houses() {
                         if (const auto& r = rs[static_cast<std::size_t>(i)]; static_cast<std::size_t>(i) >= rs_streets && len(p - r.p) < r.half) return true;
         return false;
     };
+    // (OMSI_HOUSE_DUMP=<file>: every outline there is and what became of it, to look at over the photo)
+    std::ofstream dump;
+    if (const char* f = std::getenv("OMSI_HOUSE_DUMP")) dump.open(f);
+    const auto tell = [&](const char* what, const std::vector<V2d>& p) {
+        if (!dump) return;
+        dump << what;
+        for (const V2d q : p) {
+            double la = 0, lo = 0;
+            fr.to_latlon(q, la, lo);
+            dump << ' ' << std::setprecision(9) << la << ',' << lo;
+        }
+        dump << '\n';
+    };
     for (std::size_t ai = 0; ai < areas.size(); ++ai) {
         const auto& a = areas[ai];
         if (a.kind != 0) continue;
@@ -437,6 +450,7 @@ void Gen::plan_houses() {
         const bool canopy = kind == "roof" || kind == "carport"; // (a petrol station's: no house, nor room for one)
         if (area < 15 || canopy || (said.placed ? on_path(c) || std::any_of(a.p.begin(), a.p.end(), on_path) : road_gap(c) < 0 || on * 3 > static_cast<int>(a.p.size())) || !may_build(a.p)) {
             area_out[ai] = canopy ? 2 : 1;
+            tell(area < 15 ? "small" : canopy ? "canopy" : !may_build(a.p) ? "edits" : said.placed ? "path" : "street", a.p);
             continue;
         }
         for (const V2d p : a.p) mapped_at[cell(p)].push_back(p);
@@ -482,6 +496,7 @@ void Gen::plan_houses() {
         }
         if (!house_shows(h.poly, h.floors)) {
             ++n_far;
+            tell("far", a.p);
             continue;
         }
         h.height = measured ? (std::max)(hm - edge_, h.floors * 2.6) : local_fronts ? h.floors * 2.95 + 0.1 + (guessed ? 0.35 : 0.4) * vary(h.seed, 4) : h.floors * 3.0 + 0.4;
@@ -519,6 +534,7 @@ void Gen::plan_houses() {
         const bool may_sell = h.kind == Built::house && untold;
         Lot l;
         l.h = std::move(h), l.c = c, l.may_sell = may_sell, l.yard = said.yard;
+        tell("house", a.p);
         keep(std::move(l));
     }
     if (!opt.fill_houses) return;
@@ -580,9 +596,11 @@ void Gen::plan_houses() {
         for (std::size_t i = 0; i < net.edges.size(); ++i)
             if (net.edges[i].on_route == (r == 1)) order.push_back(static_cast<int>(i));
     // Where the outlines are whole a gap between houses is a gap: a lot is made up only where none is drawn on that side
-    // of the street for some way.
+    // of the street for some way. (Not where they are guessed from photos: they miss a house in three there, and the houses
+    // stand wall to wall. What the photo has a roof on and no outline is one of those.)
+    const bool whole = prints_ok && !latin();
     const auto drawn_by = [&](V2d front, V2d out) {
-        if (!prints_ok) return false;
+        if (!whole) return false;
         const V2d c = front + out * 6.0;
         const auto at = cell(c);
         for (int x = -1; x <= 1; ++x)
