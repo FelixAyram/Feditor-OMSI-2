@@ -102,6 +102,7 @@ struct ReadyTile {
 struct Feed {
     std::string id, provider, place; // "Colectivos Buenos Aires", "Buenos Aires, AR"
     std::string url, license;
+    std::string page;                // where its file is looked up when url fails: a CKAN dataset (its files change name)
     bool old = false;                // no longer updated by the agency
     double area = 0;                 // square degrees covered: the smaller, the more local
 };

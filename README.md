@@ -178,8 +178,8 @@ once the first tile is ready.
 
 ![An avenue of the generated map passing under a motorway](docs/assets/screens/busline.jpg)
 
-- **Where the routes come from**: OpenStreetMap, a GTFS file of yours, or the worldwide catalogue of transport companies
-  (GTFS, the format companies hand to Google Maps).
+- **Where the routes come from**: the transport companies' own files (GTFS, the format they hand to Google Maps), from the
+  worldwide catalogue or a file of yours. The streets and the city come from OpenStreetMap and the aerial photo.
 - **Modelling in Make mesh .o3d**: ready-made shapes (cube, plane, circle, sphere and more), snapping, a satellite photo
   underneath, a texture browser and an eyedropper.
 - **Materials**: normal map, height, occlusion, roughness, metal and ORM made from the textures of a .sco or .sli.

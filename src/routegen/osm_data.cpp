@@ -1214,6 +1214,28 @@ std::vector<Feed> find_feeds(const CityHit& city, const fs::path& cache, std::st
         f.area = (n - s) * (o - w);
         if (!f.url.empty()) out.push_back(std::move(f));
     }
+    // the ones the catalogue has not: a region's own open data (its daily copy at Transitous first, whose server answers
+    // from everywhere)
+    struct Own {
+        const char *id, *provider, *place, *cc, *url, *page, *license;
+        double s, n, w, e;
+    };
+    static constexpr Own kOwn[] = {
+        {"liguria-atc", "ATC Esercizio", "La Spezia, Liguria", "IT", "https://api.transitous.org/gtfs/it_liguria-atc-esercizio.gtfs.zip",
+         "https://dati.regione.liguria.it/api/3/action/package_show?id=ds-640", "CC BY 4.0 - Regione Liguria", 44.04, 44.41, 9.50, 10.06},
+        {"liguria-rt", "Riviera Trasporti", "Imperia, Liguria", "IT", "https://api.transitous.org/gtfs/it_liguria-riviera-transporti.gtfs.zip",
+         "https://dati.regione.liguria.it/api/3/action/package_show?id=ds-639", "CC BY 4.0 - Regione Liguria", 43.76, 44.15, 7.49, 8.25},
+        {"liguria-tpl", "TPL Linea", "Savona, Liguria", "IT", "", "https://dati.regione.liguria.it/api/3/action/package_show?id=ds-638", "CC BY 4.0 - Regione Liguria", 43.95,
+         44.55, 8.00, 8.70},
+    };
+    for (const auto& o : kOwn) {
+        if (la < o.s || la > o.n || lo < o.w || lo > o.e || (!cc.empty() && cc != o.cc)) continue;
+        Feed f;
+        f.id = o.id, f.provider = o.provider, f.url = o.url, f.page = o.page, f.license = o.license;
+        f.place = std::string(o.place) + ", " + (city.country.empty() ? o.cc : city.country);
+        f.area = (o.n - o.s) * (o.e - o.w);
+        out.push_back(std::move(f));
+    }
     std::sort(out.begin(), out.end(), [](const Feed& a, const Feed& b) { return std::tie(a.area, a.id) < std::tie(b.area, b.id); });
     if (out.size() > 80) out.resize(80);
     if (out.empty()) err = tr_lit("Ninguna empresa de esa ciudad publica sus recorridos (GTFS). Si tenés su archivo .zip, usalo en Más opciones, Archivo GTFS");
@@ -1227,11 +1249,22 @@ fs::path download_feed(const Feed& f, const fs::path& cache, std::string& err, s
     for (const char c : f.id) n += std::isalnum(static_cast<unsigned char>(c)) ? c : '_';
     const fs::path file = cache / ("gtfs_" + n + ".zip");
     if (fs::exists(file, ec)) return file;
-    const auto r = http::http_get_file(widen(f.url), file, [&](std::uint64_t got, std::uint64_t) {
-        progress = got;
-        return !stop;
-    });
+    const auto fetch = [&](const std::string& url) {
+        return http::http_get_file(widen(url), file, [&](std::uint64_t got, std::uint64_t) {
+            progress = got;
+            return !stop;
+        });
+    };
+    http::HttpResponse r;
+    if (!f.url.empty()) r = fetch(f.url);
     if (fs::exists(file, ec)) return file;
+    if (!f.page.empty() && !stop) { // (the first .zip of its page)
+        const auto page = http::http_get(widen(f.page));
+        const std::string t(page.body.begin(), page.body.end());
+        if (const auto z = t.find(".zip\""); z != std::string::npos)
+            if (const auto a = t.rfind('"', z); a != std::string::npos && t.compare(a + 1, 4, "http") == 0) r = fetch(t.substr(a + 1, z + 4 - a - 1));
+        if (fs::exists(file, ec)) return file;
+    }
     err = std::string(tr_lit("No se pudo bajar ese archivo")) + " (" + (r.error.empty() ? std::to_string(r.status) : r.error) + ")";
     return {};
 }
