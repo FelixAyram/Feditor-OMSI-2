@@ -1736,6 +1736,7 @@ Network build_network(const OsmData& d,
                         }())
                             s += 0.5;
                     }
+                    if (c.round) s = (std::max)(s, ring_clear(net, e, side == 1));
                     if (!taper && !c.mini) {
                         // as far as either of its sides still lies on another street of the crossing (or its sidewalk), and
                         // the corner's round
@@ -1849,7 +1850,32 @@ Network build_network(const OsmData& d,
     for (auto& e : net.edges) {
         if (e.inner) continue;
         const double l = line_len(e.pts), room = l - (std::min)(3.0, l * 0.3), both = e.cut_a + e.cut_b;
-        if (both > room) e.cut_a *= room / both, e.cut_b *= room / both;
+        if (both <= room) continue;
+        // (a roundabout first gets what keeps the mouth off its ring: a sidewalk lay across its outer lane)
+        double a = (std::min)(ring_clear(net, e, false), e.cut_a), b = (std::min)(ring_clear(net, e, true), e.cut_b);
+        if (a + b >= room) a = b = 0;
+        const double k = (room - a - b) / (both - a - b);
+        e.cut_a = a + (e.cut_a - a) * k, e.cut_b = b + (e.cut_b - b) * k;
+        // what is left of a street too short to get off the ring at all: no sidewalk there on the side that lies on it
+        for (const bool end : {false, true}) {
+            const auto& c = net.clusters[static_cast<std::size_t>(end ? e.b : e.a)];
+            if (!c.round || c.mini || e.pts.size() < 2) continue;
+            const double cut = end ? l - e.cut_b : e.cut_a;
+            double at = 0;
+            for (std::size_t i = 1; i < e.pts.size(); ++i) {
+                const V2d q = e.pts[i] - e.pts[i - 1];
+                const double s = len(q);
+                if (at + s < cut && i + 1 < e.pts.size()) {
+                    at += s;
+                    continue;
+                }
+                const V2d d = norm(q), x = e.pts[i - 1] + d * (cut - at) - c.c;
+                const double ring = c.ring_r + c.ring_w * 0.5 + 0.3;
+                if (len(x - right_of(d) * e.cls.half_at(-1)) < ring) e.cls.side_l_dm = 0;
+                if (len(x + right_of(d) * e.cls.half_at(1)) < ring) e.cls.side_r_dm = 0;
+                break;
+            }
+        }
     }
     if (only) { // (what is still left out at the crossings of the line and of its side streets' first block)
         int gone = 0;
@@ -1898,6 +1924,28 @@ std::vector<V2d> cut_line(const std::vector<V2d>& p, double from, double to) {
 }
 
 } // namespace
+
+double ring_clear(const Network& n, const Edge& e, bool b) {
+    const int ci = b ? e.b : e.a;
+    if (ci < 0 || e.pts.size() < 2) return 0;
+    const auto& c = n.clusters[static_cast<std::size_t>(ci)];
+    if (!c.round || c.mini) return 0;
+    const double off = c.ring_r + c.ring_w * 0.5 + 1.0, hl = e.cls.half_at(b ? 1 : -1), hr = e.cls.half_at(b ? -1 : 1);
+    std::vector<V2d> p = e.pts;
+    if (b) std::reverse(p.begin(), p.end());
+    double at = 0;
+    for (std::size_t i = 1; i < p.size() && at < 80; ++i) {
+        const double l = len(p[i] - p[i - 1]);
+        if (l < 1e-9) continue;
+        const V2d d = (p[i] - p[i - 1]) * (1 / l), r = right_of(d);
+        for (double s = 0; s < l; s += 0.5) {
+            const V2d x = p[i - 1] + d * s - c.c;
+            if (len(x - r * hl) >= off && len(x + r * hr) >= off && len(x) >= off) return at + s;
+        }
+        at += l;
+    }
+    return 0; // (it never leaves the ring)
+}
 
 void lay_pieces(Network& n, const std::function<double(V2d)>& height) {
     for (auto& c : n.clusters) {

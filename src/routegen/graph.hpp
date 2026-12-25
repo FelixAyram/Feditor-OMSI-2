@@ -194,6 +194,9 @@ struct LevelReport {
     double steep = 0, walled = 0; // metres steeper than their kind of street is built, metres of ramp between walls
 };
 LevelReport level_report(const Network& n);
+// The least cut at that end of an edge (b: its last one) with its whole mouth, sidewalks and all, a metre off the ring of a
+// roundabout; 0: there is none there.
+double ring_clear(const Network& n, const Edge& e, bool b);
 // Trims the edges at the crossings and lays lines and arcs along them. height: the ground (smoothed).
 void lay_pieces(Network& n, const std::function<double(V2d)>& height);
 std::vector<Step> steps_of(const Network& n, const std::vector<std::int64_t>& route);

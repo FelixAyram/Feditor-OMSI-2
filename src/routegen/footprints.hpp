@@ -1,0 +1,56 @@
+#pragma once
+// Buildings that open data has beyond OpenStreetMap: their outlines from the Overture Maps Foundation (OpenStreetMap's,
+// Google Open Buildings', Microsoft's and Esri's joined into one set, ODbL) and how high they are where nobody measured
+// them, from Google's Open Buildings 2.5D Temporal data (Africa, Asia, Latin America; CC BY 4.0 or ODbL). No account, no
+// key; what is read stays on disk. Ported from OpenAgus (src/zone/overture.rs, pmtiles.rs, mvt.rs, heights.rs, AGPL-3.0;
+// see NOTICE.md).
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "routegen/osm_data.hpp"
+
+namespace omsi::routegen {
+
+using LatLon = std::pair<double, double>;
+
+struct Footprint {
+    std::uint64_t key = 0;     // a number of its own, the same every time
+    std::vector<LatLon> outer; // (its courtyards are left out: a house here is one ring)
+    double height = 0;         // m, 0: nobody measured it
+    int floors = 0;            // 0: nobody counted them
+    std::string kind;          // as OpenStreetMap's building=* ("house", "retail"...; "": not known)
+    std::string group;         // broader: "residential", "commercial", "industrial"...
+};
+// Every building reaching into the boxes' map tiles (of some two kilometres a side). False: none could be had (err says
+// why); true with an err: some of them. Blocking; stop() is asked often.
+[[nodiscard]] bool load_footprints(const std::vector<Box>& boxes, const std::filesystem::path& cache, const std::function<bool()>& stop,
+                                   std::vector<Footprint>& out, std::string& err);
+
+// How high the buildings are, as guessed from the pictures of a satellite: good to a metre and a half.
+class RoofHeights {
+public:
+    RoofHeights();
+    ~RoofHeights();
+    RoofHeights(RoofHeights&&) noexcept;
+    RoofHeights& operator=(RoofHeights&&) noexcept;
+    // What lies round these places. False: nothing there (err says why). Blocking.
+    [[nodiscard]] bool load(const std::vector<LatLon>& places, const std::filesystem::path& cache, const std::function<bool()>& stop, std::string& err);
+    // A building's height from places inside it: the upper part of what is seen there, as its edges blur down into the
+    // street. 0 where too little is seen.
+    [[nodiscard]] double of(const std::vector<LatLon>& inside) const;
+
+private:
+    struct File;
+    [[nodiscard]] double at(const LatLon& p) const; // (0: no building seen there)
+    std::vector<std::unique_ptr<File>> files_;
+    std::map<std::tuple<int, int, int>, std::vector<std::uint16_t>> tiles_; // by file and place: decimetres, one a metre
+};
+
+} // namespace omsi::routegen

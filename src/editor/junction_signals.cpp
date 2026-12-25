@@ -123,22 +123,26 @@ bool meet(const Line& a, const Line& b) {
 
 } // namespace
 
+void junction_move_cross(JunctionResult& r) {
+    const int m = static_cast<int>(r.arms.size()) * 3;
+    if (static_cast<int>(r.move_cross.size()) == m * m) return;
+    r.move_cross.assign(static_cast<std::size_t>(m * m), 0);
+    const auto ln = car_lines(r);
+    for (std::size_t i = 0; i < ln.size(); ++i)
+        for (std::size_t j = i + 1; j < ln.size(); ++j) {
+            const int a = ln[i].key, b = ln[j].key;
+            if (a / 3 == b / 3 || a >= m || b >= m || r.move_cross[static_cast<std::size_t>(a * m + b)]) continue;
+            if (meet(ln[i], ln[j])) r.move_cross[static_cast<std::size_t>(a * m + b)] = r.move_cross[static_cast<std::size_t>(b * m + a)] = 1;
+        }
+}
+
 void junction_find_clashes(JunctionResult& r) {
     auto& S = r.signals;
     S.clashes.clear();
     const int n = static_cast<int>(r.arms.size()), m = n * 3;
     if (n < 2 || S.cycle <= 0.f) return;
     if (std::none_of(S.lights.begin(), S.lights.end(), [](const auto& l) { return l.manual; })) return; // (the plan has none)
-    if (static_cast<int>(r.move_cross.size()) != m * m) {
-        r.move_cross.assign(static_cast<std::size_t>(m * m), 0);
-        const auto ln = car_lines(r);
-        for (std::size_t i = 0; i < ln.size(); ++i)
-            for (std::size_t j = i + 1; j < ln.size(); ++j) {
-                const int a = ln[i].key, b = ln[j].key;
-                if (a / 3 == b / 3 || a >= m || b >= m || r.move_cross[static_cast<std::size_t>(a * m + b)]) continue;
-                if (meet(ln[i], ln[j])) r.move_cross[static_cast<std::size_t>(a * m + b)] = r.move_cross[static_cast<std::size_t>(b * m + a)] = 1;
-            }
-    }
+    junction_move_cross(r);
     const auto has_arrow = [&](int arm) {
         return std::any_of(S.lights.begin(), S.lights.end(), [&](const auto& l) { return l.kind == 1 && l.arm == arm; });
     };
@@ -155,7 +159,7 @@ void junction_find_clashes(JunctionResult& r) {
         for (std::size_t j = i + 1; j < S.lights.size(); ++j) {
             const auto *a = &S.lights[i], *b = &S.lights[j];
             if (!a->manual && !b->manual) continue;
-            if (a->kind == 2 && b->kind == 2) continue;
+            if ((a->kind == 2 && b->kind == 2) || a->kind == 3 || b->kind == 3) continue; // (a bus light goes with its road's)
             if (a->arm < 0 || b->arm < 0 || a->arm >= n || b->arm >= n) continue;
             bool bad = false;
             if (a->kind == 2 || b->kind == 2) {

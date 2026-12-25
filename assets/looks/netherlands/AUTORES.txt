@@ -1,0 +1,88 @@
+Fachadas, medianeras y techos del aspecto "netherlands" de Feditor: fotos reales con licencia libre, recortadas, enderezadas,
+con la luz emparejada y retocadas (se sacaron autos, personas, cables, letreros y numeros). Las hojas *_noche.jpg estan
+hechas de las mismas fotos. Las hojas se comparten con la licencia de cada foto; hay que dejar este archivo junto a ellas.
+
+Fronts, party walls and roofs of Feditor's "netherlands" look: freely licensed photographs, cropped, straightened, evened in light
+and retouched (cars, people, cables, signs and numbers taken away). The *_noche.jpg sheets are made of the same pictures.
+Every piece keeps the licence of its photograph; keep this file beside them.
+
+CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/)
+  Mark Ahsmann: https://commons.wikimedia.org/wiki/File:20130512_Amsterdam_Nieuw-West_Slotervaart_Bluebanddorp_05.JPG
+  Michiel1972: https://commons.wikimedia.org/wiki/File:RM19150_Haarlem_-_Gedempte_Oude_Gracht_106.jpg
+  Rudolphous: https://commons.wikimedia.org/wiki/File:Amsterdam_Spaarnedammerdijk_659.jpg
+  Rudolphous: https://commons.wikimedia.org/wiki/File:Leiden_-_Apothekersdijk_9-10.jpg
+  Rudolphous: https://commons.wikimedia.org/wiki/File:Leiden_-_Apothekersdijk_9.jpg
+  Rudolphous: https://commons.wikimedia.org/wiki/File:Leiden_-_Boommarkt_3.jpg
+
+CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)
+  City of Amsterdam: https://api.panoramax.xyz/?focus=pic&pic=4ca6d4b1-95f7-4157-b6ab-a2ddfabb6068
+  City of Amsterdam: https://api.panoramax.xyz/?focus=pic&pic=9816a6db-9b36-495d-ae79-e07bac65f4bd
+  City of Amsterdam: https://api.panoramax.xyz/?focus=pic&pic=b7113872-c195-495e-92fd-89012ee14f9c
+  City of Amsterdam: https://api.panoramax.xyz/?focus=pic&pic=b74e5045-a457-4257-9792-8ac66b312f3e
+  City of Amsterdam: https://api.panoramax.xyz/?focus=pic&pic=ba027057-aa83-420f-8ace-8c5fbbde53c3
+  City of Amsterdam: https://api.panoramax.xyz/?focus=pic&pic=d5ae0458-e560-408b-9914-16b1c7af55f4
+  Dqfn13: https://commons.wikimedia.org/wiki/File:Bakenessergracht_105,_Haarlem.jpg
+  Dqfn13: https://commons.wikimedia.org/wiki/File:Barteljorisstraat_36,_Haarlem.jpg
+  Dqfn13: https://commons.wikimedia.org/wiki/File:Barteljorisstraat_42,_Haarlem.jpg
+  Dqfn13: https://commons.wikimedia.org/wiki/File:Langegracht_2,_Leiden.JPG
+  Dqfn13: https://commons.wikimedia.org/wiki/File:Langegracht_4,_Leiden.JPG
+  Dqfn13: https://commons.wikimedia.org/wiki/File:Langegracht_42,_Leiden.JPG
+  Dqfn13: https://commons.wikimedia.org/wiki/File:Langegracht_45,_Leiden.JPG
+  Dqfn13: https://commons.wikimedia.org/wiki/File:Langegracht_47,_Leiden.JPG
+  Dqfn13: https://commons.wikimedia.org/wiki/File:Langegracht_51A,_Leiden.JPG
+  Dqfn13: https://commons.wikimedia.org/wiki/File:Langegracht_53A,_Leiden.JPG
+  Dqfn13: https://commons.wikimedia.org/wiki/File:Langegracht_81,_Leiden.JPG
+  Dqfn13: https://commons.wikimedia.org/wiki/File:Zijlstraat_25,_Haarlem.jpg
+  Kris Roderburg: https://commons.wikimedia.org/wiki/File:Garageboxen_aan_het_Wielewaalplein,_aan_de_achterkant_van_het_winkelcentrum_-_Groningen_-_20415713_-_RCE.jpg
+  Otter: https://commons.wikimedia.org/wiki/File:Leiden_-_4e_Binnenvestgracht_14_GM-1102_20210530.jpg
+  Otter: https://commons.wikimedia.org/wiki/File:Leiden_-_4e_Binnenvestgracht_22_GM-1107_20210530.jpg
+  Otter: https://commons.wikimedia.org/wiki/File:Leiden_-_4e_Binnenvestgracht_32_GM-1116_20210530.jpg
+  Otter: https://commons.wikimedia.org/wiki/File:Leiden_-_Aalmarkt_15_GM-1552_20210110.jpg
+  Otter: https://commons.wikimedia.org/wiki/File:Leiden_-_Aalmarkt_16_GM-1553_20210110.jpg
+  Otter: https://commons.wikimedia.org/wiki/File:Leiden_-_Breestraat_152_GM-34_20200423.jpg
+  Otter: https://commons.wikimedia.org/wiki/File:Leiden_-_Burgsteeg_1-1g_en_Nieuwe_Rijn_24_GM-285_20210110.jpg
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=0380d31f-2058-4a27-a20c-425bb29e199e
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=04b60736-5981-4479-b34d-729707ba2ff2
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=0c9ddd3a-4fe7-440d-8eff-59a46af9658e
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=1383099f-5aef-4dfe-baa7-4078e0d25fdd
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=1d476b71-b469-4f2f-8194-714371f38632
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=3b2686f4-9f96-408f-a800-8d3904f4d305
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=515b0f57-0c5a-47a3-97b8-457da137aa8b
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=54a623ba-f3e7-4e29-be22-ad43b313b1df
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=66f44d8f-7652-4586-bfd3-b07a4be99776
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=721636b0-0932-4a51-9291-d68c8c938ab1
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=73197584-2a84-4254-ab18-59fec02c52e3
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=83284e28-c666-4b24-946d-f621251c1d39
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=93e8c0fb-7a4f-4de4-87dd-e4805da958d9
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=9948b1bb-edf0-499b-a7e7-48b4225382ea
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=9cd8593f-7071-4725-ba20-3e085b30af26
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=a9d2b47c-3b86-4513-8cfb-42c39514e783
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=b4977f5f-6510-49a3-a409-926dce5fcd6f
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=b4aadd6b-5d54-4017-986a-69d81c26e2cf
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=bd2377f5-6170-41b4-bb43-546ec3f00eb4
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=bf8969f6-e980-4a79-acc6-33d9d71ad710
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=c80e15ee-2219-4fdb-ad28-e1239b0892f6
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=c8bdc281-d393-4a8d-8da1-05cb474b648c
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=d2ca0197-a14a-48ad-a181-5e9db5862d84
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=dfcbf9b2-abee-4f12-91ee-716118efae6c
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=f1299cdd-36f2-4a97-b13a-c6392477b924
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=f4e63fc3-4325-4bc0-9739-87e46f38f647
+  Panoramax Test-NL: https://api.panoramax.xyz/?focus=pic&pic=f943d061-f9bb-4177-9a60-c84108063936
+  Peter FISHER: https://commons.wikimedia.org/wiki/File:Garenkokerskade_34.jpg
+  Peter FISHER: https://commons.wikimedia.org/wiki/File:Garenkokerskade_6.jpg
+  Peter Fisher: https://commons.wikimedia.org/wiki/File:Frans_Halsstraat_12_Haarlem.jpg
+  Peter Fisher: https://commons.wikimedia.org/wiki/File:Frans_Halsstraat_17_Haarlem.jpg
+  Peter Fisher: https://commons.wikimedia.org/wiki/File:Frans_Halsstraat_18_Haarlem.jpg
+  Philippe Salgarolo: https://commons.wikimedia.org/wiki/File:Amsterdam_Maisons.jpg
+  Unknown authorUnknown author: https://commons.wikimedia.org/wiki/File:Overzicht_van_de_voorgevel_met_trapgevel_-_Haarlem_-_20380594_-_RCE.jpg
+  Unknown authorUnknown author: https://commons.wikimedia.org/wiki/File:Overzicht_van_de_voorgevel_met_trapgevel_en_de_linker_zijgevel_-_Geertruidenberg_-_20379770_-_RCE.jpg
+
+CC0 (https://creativecommons.org/publicdomain/zero/1.0/)
+  Amal Kumar: https://polyhaven.com/a/clay_roof_tiles_03
+  Amal Kumar: https://polyhaven.com/a/painted_plaster_wall
+  Jenelle van Heerden, Dimitrios Savva: https://polyhaven.com/a/corrugated_iron
+  Rob Tuytel: https://polyhaven.com/a/bitumen
+  Rob Tuytel: https://polyhaven.com/a/brick_wall_11
+  Rob Tuytel: https://polyhaven.com/a/grey_roof_tiles
+  Rob Tuytel: https://polyhaven.com/a/medieval_red_brick
+  Rob Tuytel: https://polyhaven.com/a/yellow_brick

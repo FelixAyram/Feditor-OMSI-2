@@ -12,14 +12,19 @@
 #include "omsi/map_tile_editor.hpp"
 #include "omsi/path_utf8.hpp"
 #include "omsi/sco_types.hpp"
+#include "omsi/street_tools.hpp"
 #include "omsi/tt_hof.hpp"
 #include "omsi/tt_loader.hpp"
 #include "routegen/aerial_cross.hpp"
+#include "routegen/crossing_fit.hpp"
 #include "routegen/cross_case.hpp"
 #include "routegen/art.hpp"
 #include "routegen/photo_read.hpp"
 #include "routegen/extend.hpp"
+#include "routegen/footprints.hpp"
 #include "routegen/fronts.hpp"
+#include "routegen/house_shapes.hpp"
+#include "routegen/street_look.hpp"
 #include "routegen/zone.hpp"
 #include "editor/editor_ground.hpp"
 #include "routegen/graph.hpp"
@@ -40,6 +45,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <fstream>
 #include <functional>
@@ -432,7 +438,7 @@ struct Gen {
     struct Area {
         std::vector<V2d> p;
         V2d lo, hi;
-        int kind; // 0 building, 1 water, 2 park / plaza / cemetery..., 3 field, 4 wood, 5 car park, 6 school
+        int kind; // 0 building, 1 water, 2 park / plaza / cemetery..., 3 field, 4 wood, 5 car park, 6 school, 7 a building there is no room for
         const Tags* tags;
         std::int64_t id;
         Use use = Use::none;
@@ -1084,6 +1090,15 @@ struct Gen {
     void load_coast();
     std::map<TileKey, std::array<double, 4>> water; // by tile: its corners' heights, SW SE NW NE
     void sink_water();
+    struct Shore { // a place on the water's edge
+        V2d p, in;          // in: towards the water
+        float wide = 0;     // how wide the water is there, up to 16 m
+        bool paved = false; // a quay
+    };
+    std::vector<Shore> shore;
+    std::map<std::pair<int, int>, std::vector<int>> shore_grid; // by 8 m
+    void find_shore();
+    [[nodiscard]] double shore_gap(V2d p, double most, const Shore** at = nullptr) const; // 1e9: none within `most`
     [[nodiscard]] bool water_level(V2d p, double& z) const;
     void write_water(const fs::path& tile, TileKey k);
     void add_piers(map::MapTileData& t);
@@ -1144,9 +1159,33 @@ struct Gen {
     [[nodiscard]] std::vector<map::SplineInst> arms_of(int ci) const;
     [[nodiscard]] Plan plan_crossing(int ci, const std::vector<map::SplineInst>& arms, editor::JunctionParams p) const;
     void split_crossings(const std::function<void()>& make);
+    // (route_map_gen_mouths.inc.cpp) crossings with room for their turns
+    std::map<std::pair<std::int64_t, std::int64_t>, double> mouths; // a street's end (its node, the one after it) -> metres it stops further out (less than 0: further in)
+    std::map<std::int64_t, float> corner_r;                         // a crossing's lowest node -> its corners' radius, where not the usual one
+    struct MouthCase;
+    static void shorten(Edge& e, bool b, double d);
+    [[nodiscard]] static std::pair<std::int64_t, std::int64_t> mouth_key(const Edge& e, bool b);
+    [[nodiscard]] SeenAt photo_at(V2d mid);
+    void set_mouths();
+    std::once_flag bus_light_once; // (its files are written: by one thread)
+    fs::path bus_light;
+    void mouth_case(int ci, MouthCase& m);
+    [[nodiscard]] double lie_over(const MouthCase& m, const Network& n) const;
+    [[nodiscard]] double judge_mouths(const MouthCase& m, const SeenAt& photo, const std::vector<double>& out, float round, double* lost = nullptr) const;
+    void open_mouths(const std::function<void()>& make);
     std::atomic<int> n_corner{0}, n_seen{0};
+    // (route_map_gen_fit.inc.cpp) each crossing as its photo shows it
+    std::vector<CrossHint> hints; // (on the map's plane)
+    std::map<std::pair<int, int>, std::vector<int>> hint_grid; // by 40 m
+    std::once_flag hints_once;
+    void load_hints();
+    [[nodiscard]] std::vector<CrossHint> hints_at(V2d c, double r);
+    [[nodiscard]] bool photo_crossing(int ci) const;
+    bool fit_photo(int ci, const std::vector<map::SplineInst>& arms, editor::JunctionParams& p, editor::JunctionResult& r, const SeenAt& photo);
+    std::atomic<int> n_compared{0}, n_better{0};
+    std::atomic<long long> like_was{0}, like_now{0}; // (sums, in 1/10000)
     void add_crossing(map::MapTileData& t, int ci);
-    bool build_crossing(int ci, editor::JunctionResult& r, V2d& at);
+    bool build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitted = nullptr); // fitted: is it one of its own, off its photo?
     void read_hops(int ci, const editor::JunctionResult& r, V2d& at);
     // crossings that are alike (route_map_gen_share.inc.cpp)
     struct Group {
@@ -1188,9 +1227,42 @@ struct Gen {
         House h;
         V2d c, out;     // its middle, the way from the street to its back
         int stock = -1; // this building instead; h is the slab it stands on then
+        bool may_sell = false; // a house as far as anybody has said: it may have a shop
+        double yard = 0;       // the garden or yard before it, m (0: on the sidewalk's edge)
+        HouseShape shape;      // its roof (house_shapes.hpp)
     };
     std::map<TileKey, std::vector<Lot>> lots;
     std::vector<char> area_out; // by area: a building left out (on a street, out of sight)
+    // (route_map_gen_prints.inc.cpp) the houses OpenStreetMap has not got, how high they are, each brought to its street
+    struct Asked { // what the servers answered
+        std::vector<Footprint> prints;
+        RoofHeights roofs;
+        bool ok = false, high = false;
+        std::string why, why_low; // what went wrong
+    };
+    struct Asking {
+        std::shared_ptr<std::atomic<bool>> stop = std::make_shared<std::atomic<bool>>(false);
+        std::future<Asked> f; // (waited for when it goes: told to stop first)
+        ~Asking() { *stop = true; }
+    } asked;
+    struct Told { // of a building's height: measured, guessed from space (m), its floors; 0 not known
+        double height = 0, estimate = 0;
+        int floors = 0;
+        bool placed = false; // it has been cut back from the streets already
+        double yard = 0;     // it has been put so far behind the sidewalk's edge
+    };
+    std::vector<Told> told;     // by area
+    std::deque<Tags> print_tags; // (areas point at them)
+    std::size_t rs_streets = 0; // of rs, the streets and crossings (the bike paths come after them)
+    bool prints_ok = false;     // the outlines are whole: where there is none, nothing is built
+    [[nodiscard]] int city_at(V2d p) const; // whose look the houses there have (all_looks())
+    [[nodiscard]] double yard_of(int edge, bool left, int city) const; // how far back the houses of a side of a street stand
+    std::set<int> faced;        // the looks whose pictures the map has: photographed fronts
+    std::map<std::pair<int, int>, std::vector<const Lot*>> lot_at; // by 40 m: the houses as they are built
+    [[nodiscard]] Around around_of(const Lot& l, V2d c, double k, double z0) const;
+    [[nodiscard]] bool latin() const;
+    void fetch_houses();
+    void real_houses();
     std::once_flag lots_once;
     void load_stock();
     void plan_houses();
@@ -1206,6 +1278,13 @@ struct Gen {
     [[nodiscard]] Rgb street_tone(const Edge& e) const;
     void add_green(map::MapTileData& t);
     void add_places(map::MapTileData& t); // (add_green's first step: trees keep off them)
+    // what grows on each tile's photo (photo_read.hpp), read once
+    std::mutex grown_mu;
+    std::map<TileKey, std::shared_ptr<const Greenery>> grown_kept;
+    std::shared_ptr<const Greenery> grown_on(TileKey k); // (nullptr: no photo)
+    [[nodiscard]] int grows(V2d p);                      // Greenery's kinds; -1: no photo
+    [[nodiscard]] Rgb clear_color(V2d p, int r = 1);     // color() without the photo's haze and cast
+    void sort_greens();                                  // which greens are squares somebody goes to
     void add_lamps(map::MapTileData& t);
     void add_parked(map::MapTileData& t);
     void add_pillars(map::MapTileData& t);
@@ -1284,6 +1363,7 @@ struct Gen {
     void ground_layers(std::string& global_cfg);  // finds them in the file's bytes, or adds them
     void paint_ground(map::MapTileData& t);       // the masks of a tile whose file is written
     void real_grass(std::string& global_cfg) const;
+    void colour_paths() const; // the squares' paths in the colour the photo has them
     void note_streets();
     std::once_flag streets_once;
     std::map<std::pair<int, int>, float> street_m; // metres of street by cells of 50 m
@@ -1316,9 +1396,12 @@ struct Gen {
 #include "routegen/route_map_gen_marks.inc.cpp"
 #include "routegen/route_map_gen_water.inc.cpp"
 #include "routegen/route_map_gen_ground.inc.cpp"
+#include "routegen/route_map_gen_prints.inc.cpp"
 #include "routegen/route_map_gen_houses.inc.cpp"
 #include "routegen/route_map_gen_walls.inc.cpp"
 #include "routegen/route_map_gen_edits.inc.cpp"
 #include "routegen/route_map_gen_picture.inc.cpp"
+#include "routegen/route_map_gen_fit.inc.cpp"
+#include "routegen/route_map_gen_mouths.inc.cpp"
 #include "routegen/route_map_gen_build.inc.cpp"
 

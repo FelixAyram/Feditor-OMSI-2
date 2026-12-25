@@ -2,6 +2,7 @@
 // The asphalt of a crossing from the streets that run through it: where they are, where the links need room and the
 // round corners between the roads - one outline with the medians and islands left open in it - instead of one plate
 // stretched from corner to corner.
+#include <functional>
 #include <vector>
 
 namespace omsi::editor {
@@ -15,6 +16,7 @@ struct PlateMouth { // a road's end: its middle line's point there, the way out 
 struct PlateStrip {
     std::vector<PlatePt> p;
     float half = 0.f;
+    bool over = false; // room a vehicle needs: no cut takes it away
 };
 struct PlateShape {
     bool ok = false;
@@ -23,6 +25,7 @@ struct PlateShape {
     std::vector<int> order;                   // the mouths as the outline meets them, anticlockwise
     std::vector<std::vector<PlatePt>> corner; // after mouth order[i]: the kerb from its left edge to the next one's right edge
     std::vector<char> open;                   // corner i: the two roads lie side by side, no kerb between them
+    std::vector<char> off_a, off_b;           // corner i's first / last stretch runs along that road's edge past its mouth: no kerb there
     std::vector<std::vector<PlatePt>> holes;  // clockwise: the islands
     // the ground as distances to its rim, under 0 on the asphalt (a point every `step`), the roads' ends drawn on
     std::vector<float> field;
@@ -36,7 +39,12 @@ struct PlateDisc {
 };
 // fills: ground that is asphalt too (the round corners). seal: gaps narrower than twice this are closed.
 // hole_min: an island smaller than this (m2) is left out. isle: a round island nothing goes over (r 0: none).
+// cuts: ground that is no asphalt whatever street is drawn there (behind a kerb that is known).
 [[nodiscard]] PlateShape plate_shape(const std::vector<PlateMouth>& mouths, const std::vector<PlateStrip>& strips,
-                                     const std::vector<std::vector<PlatePt>>& fills, float seal, float hole_min, PlateDisc isle = {});
+                                     const std::vector<std::vector<PlatePt>>& fills, float seal, float hole_min, PlateDisc isle = {},
+                                     const std::vector<std::vector<PlatePt>>& cuts = {});
+// What is left of an outline where there is room (metres to spare at x, y; under 0: none), without parts under 0.7 m wide:
+// anticlockwise outlines of `least` m2 or more.
+[[nodiscard]] std::vector<std::vector<PlatePt>> plate_carve(const std::vector<PlatePt>& rim, const std::function<float(float, float)>& room, float least);
 
 } // namespace omsi::editor

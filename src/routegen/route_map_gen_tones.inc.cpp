@@ -11,11 +11,19 @@ void Gen::write_tones(std::ostream& o) const {
 
 std::pair<int, int> Gen::cross_look(int ci) const {
     double n[kTones] = {}, w[kWalks] = {};
-    for (const int ei : net.clusters[static_cast<std::size_t>(ci)].edges) {
+    const auto& on = net.clusters[static_cast<std::size_t>(ci)].edges;
+    int s[4] = {}, all = 0; // (paved as most of its streets are: build_crossing)
+    for (const int ei : on) {
+        const auto& e = net.edges[static_cast<std::size_t>(ei)];
+        if (e.pieces.empty() || e.cls.bus_lane) continue;
+        ++s[(std::clamp)(e.cls.surf, 0, 3)], ++all;
+    }
+    const int won = s[1] * 2 > all ? 1 : 0; // (a tone of setts is not one of asphalt)
+    for (const int ei : on) {
         const auto& e = net.edges[static_cast<std::size_t>(ei)];
         if (e.pieces.empty() || e.cls.bus_lane) continue;
         const double more = 1 + 0.1 * e.cls.rank; // (as many of each: the main road's)
-        if (e.cls.surf == 0) n[(std::clamp)(e.cls.tone, 0, kTones - 1)] += more;
+        if (e.cls.surf == won) n[(std::clamp)(e.cls.tone, 0, kTones - 1)] += more;
         if (e.cls.side_dm() >= 10) w[(std::clamp)(e.cls.walk, 0, kWalks - 1)] += more;
     }
     return {static_cast<int>(std::max_element(n, n + kTones) - n), static_cast<int>(std::max_element(w, w + kWalks) - w)};
@@ -45,6 +53,7 @@ float weighted_middle(std::vector<std::pair<float, double>> v) {
 } // namespace
 
 void Gen::tone_streets() {
+    fetch_houses(); // (the streets lie where they will: meanwhile the outlines of the houses along them come down)
     const auto n = net.edges.size();
     // under the trees, in the shade and where a car stands it is not the street's own colour
     const auto clean = [&](std::vector<Rgb>& v, float& l, float& warm) {
@@ -117,7 +126,12 @@ void Gen::tone_streets() {
     const float warm = weighted_middle(rw), rough = weighted_middle(rr), warm_side = weighted_middle(sw);
     const bool fresh = pal.ref <= 0; // (a map made larger keeps its own)
     if (fresh) {
-        if (rl.size() < 4) return; // (no photo)
+        if (rl.size() < 4) { // (no photo: by what kind of street each is)
+            if (pal.style)
+                for (auto& e : net.edges)
+                    if (!e.old && !e.inner && !e.pieces.empty()) street_guess(*pal.style, e.tags, e.name, e.cls);
+            return;
+        }
         pal.ref = weighted_middle(rl), pal.ref_walk = sl.empty() ? pal.ref * 1.4f : weighted_middle(sl);
     }
 
@@ -149,7 +163,7 @@ void Gen::tone_streets() {
             if (!old) old = old_look(net.edges[static_cast<std::size_t>(i)]);
         int tone = 0, walk = 0;
         const Swatch a = summed(g, road), w = summed(g, side);
-        if (old) tone = old->tone, walk = old->walk;
+        if (old) tone = old->surf ? 0 : old->tone, walk = old->walk; // (which setts it has says nothing of asphalt)
         else {
             if (a.metres >= 24) {
                 const float k = a.l / pal.ref;
@@ -190,7 +204,7 @@ void Gen::tone_streets() {
         for (const int i : g) {
             auto& e = net.edges[static_cast<std::size_t>(i)];
             if (e.old) continue;
-            e.cls.tone = e.cls.surf || e.cls.bus_lane || e.cls.bike ? 0 : tone;
+            e.cls.tone = paving_tone(pal.style.get(), e.tags, e.cls, tone);
             e.cls.walk = e.cls.side_dm() > 0 ? walk : 0;
         }
         if (a.metres > 0) made_road[tone].l.push_back({a.l, a.metres}), made_road[tone].metres += a.metres;
@@ -202,7 +216,7 @@ void Gen::tone_streets() {
     for (const auto& e : net.edges)
         if (!e.inner && !e.pieces.empty()) used[{section(e.cls), e.cls.tone}] += e.old ? 1e9 : e.length;
     for (auto& e : net.edges)
-        if (!e.old && e.cls.tone && used[{section(e.cls), e.cls.tone}] < 60) e.cls.tone = 0;
+        if (!e.old && !e.cls.surf && e.cls.tone && used[{section(e.cls), e.cls.tone}] < 60) e.cls.tone = 0;
 
     if (fresh) { // their colours: as much lighter or darker than the map's plain asphalt as they are on the photo
         const auto shade = [](Rgb plain, Rgb usual, float k, float tint) {
@@ -225,7 +239,7 @@ void Gen::tone_streets() {
     }
     double tr[kTones] = {}, tw[kWalks] = {};
     for (const auto& e : net.edges)
-        if (!e.inner && !e.old && !e.pieces.empty()) tr[e.cls.tone] += e.length, tw[e.cls.walk] += e.length;
+        if (!e.inner && !e.old && !e.pieces.empty()) tr[e.cls.surf ? 0 : e.cls.tone] += e.length, tw[e.cls.walk] += e.length;
     std::string s = "routegen: asphalts (m):", q = "; sidewalks (m):";
     for (const double v : tr) s += " " + std::to_string(static_cast<int>(v));
     for (const double v : tw) q += " " + std::to_string(static_cast<int>(v));

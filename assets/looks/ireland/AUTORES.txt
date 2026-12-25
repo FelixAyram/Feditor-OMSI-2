@@ -1,0 +1,73 @@
+Fachadas, medianeras y techos del aspecto "ireland" de Feditor: fotos reales con licencia libre, recortadas, enderezadas,
+con la luz emparejada y retocadas (se sacaron autos, personas, cables, letreros y numeros). Las hojas *_noche.jpg estan
+hechas de las mismas fotos. Las hojas se comparten con la licencia de cada foto; hay que dejar este archivo junto a ellas.
+
+Fronts, party walls and roofs of Feditor's "ireland" look: freely licensed photographs, cropped, straightened, evened in light
+and retouched (cars, people, cables, signs and numbers taken away). The *_noche.jpg sheets are made of the same pictures.
+Every piece keeps the licence of its photograph; keep this file beside them.
+
+CC BY 2.0 (https://creativecommons.org/licenses/by/2.0/)
+  Jukka from HELSINKI, Finland: https://commons.wikimedia.org/wiki/File:Wonky_lines_(30115680660).jpg
+  Metro Centric: https://commons.wikimedia.org/wiki/File:Mayor_Street_Upper,_Dublin_in_2019.jpg
+  psyberartist: https://commons.wikimedia.org/wiki/File:Cobh_(8103146569).jpg
+  psyberartist: https://commons.wikimedia.org/wiki/File:Cobh_(8103170078).jpg
+  psyberartist: https://commons.wikimedia.org/wiki/File:Ormond_quay_lower3_(8158617031).jpg
+
+CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+  David Kernan: https://commons.wikimedia.org/wiki/File:Saudi_Arabian_Embassy,_Fitzwilliam_Square.jpg
+
+CC BY-SA 2.0 (https://creativecommons.org/licenses/by-sa/2.0/)
+  David Hawgood: https://commons.wikimedia.org/wiki/File:Bungalow_on_Little_Island_-_geograph.org.uk_-_3057990.jpg
+  Marathon: https://commons.wikimedia.org/wiki/File:Georgian_houses_in_Fitzwilliam_Square_-_geograph.org.uk_-_7589869.jpg
+  Michael Coghlan from Adelaide, Australia: https://commons.wikimedia.org/wiki/File:Green_Van_(28197721802).jpg
+  William Murphy from Dublin, Ireland: https://commons.wikimedia.org/wiki/File:KELLY_PLASTICS_24_BENBURB_STREET_(PHOTOGRAPHED_21_DECEMBER_2009)-153007_-_Flickr_-_infomatique.jpg
+  William Murphy from Dublin, Ireland: https://commons.wikimedia.org/wiki/File:Monkstown_-_Dun_Laoghaire_(Ireland)_(7942831408).jpg
+  William Murphy: https://commons.wikimedia.org/wiki/File:Henrietta_Street_-_Dublin_6036482416.jpg
+  William Murphy: https://commons.wikimedia.org/wiki/File:T.H._Barnwell_Bootmaker_-_Castle_Street_(Dublin).jpg
+
+CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/)
+  Fred Antoine: https://commons.wikimedia.org/wiki/File:April_In_Ireland_(189726819).jpeg
+  Jean Housen: https://commons.wikimedia.org/wiki/File:20130810_dublin056.JPG
+  Jean Housen: https://commons.wikimedia.org/wiki/File:20130810_dublin182.JPG
+  William Murphy: https://commons.wikimedia.org/wiki/File:Manor_Take-Away_Foods_-_Stoneybatter_Area_Of_Dublin_-_panoramio.jpg
+
+CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)
+  ClareWhiteBoat: https://commons.wikimedia.org/wiki/File:Colombian_Embassy_Dublin.jpg
+  GovernorKeagan: https://api.panoramax.xyz/?focus=pic&pic=07062d99-c30b-4cd5-924e-8bc141ac63e1
+  GovernorKeagan: https://api.panoramax.xyz/?focus=pic&pic=1b09e084-ede8-4ac1-a9ba-18c82cd79439
+  GovernorKeagan: https://api.panoramax.xyz/?focus=pic&pic=6e7d3c92-a262-4ade-9322-cad021fc21c6
+  GovernorKeagan: https://api.panoramax.xyz/?focus=pic&pic=7b4f8680-7d56-47fa-9ba6-905f8589f905
+  Maguij35: https://commons.wikimedia.org/wiki/File:North_King_Street.jpg
+  Maryperidot: https://commons.wikimedia.org/wiki/File:Gentrification_South_Lotts,_Dublin.JPG
+  Pierre Beyssac: https://api.panoramax.xyz/?focus=pic&pic=05157c34-10e6-4e4c-aa83-f1c813c565c7
+  Pierre Beyssac: https://api.panoramax.xyz/?focus=pic&pic=592bc32d-fec6-4a51-aecb-771ce140162b
+  Pierre Beyssac: https://api.panoramax.xyz/?focus=pic&pic=62823982-0728-41e9-89a1-df7aae9bed70
+  Pierre Beyssac: https://api.panoramax.xyz/?focus=pic&pic=6b6b78bb-c69e-47fe-8edd-93dbc9f70774
+  Pierre Beyssac: https://api.panoramax.xyz/?focus=pic&pic=7d6c7bfb-06e8-443e-b479-e4d862422f58
+  Pierre Beyssac: https://api.panoramax.xyz/?focus=pic&pic=9d6abff3-90e6-41ee-975d-3054049d4959
+  Pierre Beyssac: https://api.panoramax.xyz/?focus=pic&pic=b5aa6a06-019b-45ec-906b-4cb810c8a71b
+  Pierre Beyssac: https://api.panoramax.xyz/?focus=pic&pic=e67b8cae-d919-4ede-af2f-17b94412b5e0
+  Pierre Beyssac: https://api.panoramax.xyz/?focus=pic&pic=f8a02978-cf16-4464-9af3-1be0a89a43bd
+  b-unicycling: https://api.panoramax.xyz/?focus=pic&pic=02e74487-1dac-47a6-9dc2-c0e09afe71d1
+  b-unicycling: https://api.panoramax.xyz/?focus=pic&pic=1478fa8e-3ea2-440e-9d8f-aca9de8953d6
+  b-unicycling: https://api.panoramax.xyz/?focus=pic&pic=543c2188-e2dd-4cd7-ae7d-2dad2d4ee6eb
+  b-unicycling: https://api.panoramax.xyz/?focus=pic&pic=6960834f-71f4-44b2-b1fc-e0a1b26b4a6e
+  b-unicycling: https://api.panoramax.xyz/?focus=pic&pic=8a5a9f64-bff5-4496-87de-6494177abf81
+  b-unicycling: https://api.panoramax.xyz/?focus=pic&pic=8acc091a-57b9-4702-b32c-b2589d22ef37
+  b-unicycling: https://api.panoramax.xyz/?focus=pic&pic=8e68d39a-f6b3-442c-a37e-791e844867ee
+  b-unicycling: https://api.panoramax.xyz/?focus=pic&pic=b57e0bde-a1d1-496f-9f8d-85c91b72299a
+  b-unicycling: https://api.panoramax.xyz/?focus=pic&pic=c5bc233e-db52-40b6-8b73-d89dfe5ac86c
+  b-unicycling: https://api.panoramax.xyz/?focus=pic&pic=eabed5ae-8522-40cd-ac06-0b4e474dace3
+  b-unicycling: https://api.panoramax.xyz/?focus=pic&pic=eb3d4258-0928-40bf-b7e6-4208e6cee68e
+  b-unicycling: https://api.panoramax.xyz/?focus=pic&pic=fcdc9213-1377-4ed0-8b68-dbbf20f1ae89
+  b-unicycling: https://api.panoramax.xyz/?focus=pic&pic=fe9868b9-8db4-4c60-a6be-ff7d321ac1b1
+  瑞丽江的河水: https://commons.wikimedia.org/wiki/File:EuroGiant_South_George%27s_Street_store_-_2026-03-16.jpg
+
+CC0 (https://creativecommons.org/publicdomain/zero/1.0/)
+  Amal Kumar: https://polyhaven.com/a/painted_plaster_wall
+  Amal Kumar: https://polyhaven.com/a/stone_wall_04
+  Jenelle van Heerden, Dimitrios Savva: https://polyhaven.com/a/corrugated_iron
+  Rob Tuytel, Matterfield: https://polyhaven.com/a/brick_wall_09
+  Rob Tuytel: https://polyhaven.com/a/bitumen
+  Rob Tuytel: https://polyhaven.com/a/roof_slates_03
+  Rob Tuytel: https://polyhaven.com/a/roof_tiles_14

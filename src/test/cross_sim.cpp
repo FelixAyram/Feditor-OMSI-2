@@ -19,6 +19,7 @@ using std::min;
 
 #include "omsi/path_utf8.hpp"
 #include "routegen/cross_case.hpp"
+#include "routegen/crossing_fit.hpp"
 
 using namespace omsi;
 using namespace omsi::routegen;
@@ -29,6 +30,9 @@ struct Out {
     CrossCase c;
     editor::JunctionResult r;
     CrossFlaws f;
+    double blind = 0; // its score without the photo as a witness
+    double like0 = 0, like = 0; // how much of it agrees with the photo: as planned, as fitted to it
+    std::string why;
     double ms = 0;
     std::string note;
     int vtx = 0;
@@ -39,23 +43,41 @@ void make(Out& o) {
     auto& p = o.c.p;
     if (std::getenv("SIM_LOG")) p.quiet = false;
     if (std::getenv("SIM_KIND")) p.kind = std::atoi(std::getenv("SIM_KIND")), p.ways_first = true;
-    if (!o.c.bgr.empty()) o.c.p.green_at = [&o](float x, float y) { const Rgb k = o.c.at({x, y}); return 2 * k.g - k.r - k.b > 14 && k.g > k.r - 10; };
+    const SeenAt seen = [&o](V2d q) { return o.c.at(q); };
+    const auto ways = p.ways; // (the map's streets: what it is judged by)
+    if (!o.c.bgr.empty()) p.green_at = grass_on(seen, ways);
     o.r = editor::build_junction(o.c.arms, {}, p);
     if (!o.r.error.empty() && p.kind == 1) {
         p.kind = 0;
         o.r = editor::build_junction(o.c.arms, {}, p);
     }
     if (p.kind == 0 && !o.c.bgr.empty() && o.r.error.empty()) {
-        const auto seen = read_aerial_cross(o.r.arms, [&](V2d q) { return o.c.at(q); }, p.corner_radius);
-        if (seen.told) {
+        const auto told = read_aerial_cross(o.r.arms, seen, p.corner_radius);
+        if (told.told) {
             auto q = p;
-            q.corner_radii = seen.radii;
+            q.corner_radii = told.radii;
             auto r2 = editor::build_junction(o.c.arms, {}, q);
             if (r2.error.empty() && r2.off_road_paths <= o.r.off_road_paths) o.r = std::move(r2), p = q;
         }
     }
+    if (!o.c.bgr.empty() && o.r.error.empty() && !std::getenv("SIM_PLAIN")) { // as Gen::fit_photo
+        auto f = fit_crossing(o.c.arms, {}, p, o.r, read_crossing(o.r.arms, seen, {}), [&, had = -1.0](const editor::JunctionResult& r, const editor::JunctionParams& q) mutable {
+            editor::JunctionParams w;
+            w.kind = q.kind, w.ways = ways;
+            auto x = flaws_of(r, w, o.c.near_);
+            if (had < 0) had = x.extra; // (the first one is the crossing as it was)
+            const double more = (std::max)(0.0, x.extra - had - 60.0);
+            x.extra = 0;
+            return x.score() + more * 0.5;
+        });
+        o.like0 = f.like_before, o.like = f.like, o.why = f.why;
+        if (f.better) p = std::move(f.prm), o.r = std::move(f.made);
+    }
     o.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    o.f = flaws_of(o.r, p, o.c.near_);
+    auto as_mapped = p;
+    as_mapped.ways = ways;
+    o.f = flaws_of(o.r, as_mapped, o.c.near_, &seen);
+    o.blind = flaws_of(o.r, as_mapped, o.c.near_).score();
     o.vtx = static_cast<int>(o.r.mesh.vertices.size());
     o.note = o.r.error.empty() ? o.r.ways_note : "error";
     if (o.note.empty()) o.note = o.r.from_ways ? "ground" : "plain";
@@ -181,14 +203,17 @@ int main(int argc, char** argv) {
     }
     if (mode == "worst" || mode == "all") {
         CrossFlaws s;
-        double ms = 0;
-        int bad = 0, off = 0, errors = 0, clean = 0;
+        double ms = 0, l0 = 0, l1 = 0;
+        int bad = 0, off = 0, errors = 0, clean = 0, blind = 0;
         std::sort(v.begin(), v.end(), [](const Out& a, const Out& b) { return a.f.score() > b.f.score(); });
         for (const auto& o : v) {
-            s.off += o.f.off, s.lane += o.f.lane, s.hole += o.f.hole, s.street += o.f.street, s.lost += o.f.lost, s.extra += o.f.extra, s.tight += o.f.tight, s.kink += o.f.kink, s.none += o.f.none;
+            s.off += o.f.off, s.lane += o.f.lane, s.hole += o.f.hole, s.street += o.f.street, s.lost += o.f.lost, s.extra += o.f.extra, s.tight += o.f.tight, s.kink += o.f.kink, s.none += o.f.none, s.proven += o.f.proven, blind += o.blind > 25;
+            l0 += o.like0, l1 += o.like;
             ms += o.ms, off += o.f.off > 0, errors += o.f.error, bad += o.f.score() > 25, clean += o.f.score() < 8;
         }
         std::printf("%zu crossings: clean %d, bad %d, errors %d, with a lane over a kerb %d; %.0f ms of work\nsum: %s\n", v.size(), clean, bad, errors, off, ms, s.text().c_str());
+        std::printf("bad if asphalt off the map's streets counted where the photo shows road too: %d\n", blind);
+        if (l0 > 0) std::printf("like the photo: %.1f %% -> %.1f %%\n", 100 * l0 / static_cast<double>(v.size()), 100 * l1 / static_cast<double>(v.size()));
         const auto show = [&](const char* what, auto get) {
             auto w = v;
             std::sort(w.begin(), w.end(), [&](const Out& a, const Out& b) { return get(a) > get(b); });
@@ -238,7 +263,7 @@ int main(int argc, char** argv) {
         for (std::size_t q = 0; q < v.size(); ++q) {
             auto& o = v[q];
             const auto& r = o.r;
-            std::printf("%d: %s [%s] | %s %s\n", o.c.id, o.f.text().c_str(), o.note.c_str(), o.c.note.c_str(), r.error.c_str());
+            std::printf("%d: %s [%s] | %s %s | like %.1f -> %.1f %s\n", o.c.id, o.f.text().c_str(), o.note.c_str(), o.c.note.c_str(), r.error.c_str(), o.like0 * 100, o.like * 100, o.why.c_str());
             const int X = static_cast<int>(q % kCols) * S * 2, Y = static_cast<int>(q / kCols) * S;
             for (int pn = 0; pn < 2; ++pn) {
                 const auto P = [&](double x, double y) { return Gdiplus::PointF(static_cast<float>(X + pn * S + S / 2 + x * k), static_cast<float>(Y + S / 2 - y * k)); };

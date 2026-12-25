@@ -302,6 +302,103 @@ std::optional<Def> without_lane(const Def& src, int side, int& gone) {
     return d;
 }
 
+int outer_way(const Def& d, int side) {
+    const auto v = cars(d);
+    return v.empty() ? -1 : d.paths[side > 0 ? v.back() : v.front()].direction;
+}
+
+std::optional<Def> with_bay(const Def& src, int side, float w, float full) {
+    const auto v = cars(src);
+    if (v.empty()) return {};
+    if (side < 0) {
+        auto o = with_bay(turned(src), 1, w, full);
+        if (o) *o = turned(std::move(*o));
+        return o;
+    }
+    full = (std::max)(full, 0.5f), w = (std::clamp)(w, 0.02f, full);
+    const auto c = carriageway(src);
+    const auto e = edges(src);
+    const auto lane = src.paths[v.back()];
+    const float cut = lane.lateral, b = (std::max)(0.4f, lane_width(src, 1) * 0.5f - 0.35f), k = c.r;
+    Def d = src;
+    open_at(d, cut, w, -b, b);
+    // the sidewalk is narrower there, down to 1.5 m, and only what that does not give goes outwards
+    const float top = k + w + 0.3f, out = e.r + w, give = e.ok ? (std::clamp)(e.r - k - 0.3f - 1.5f, 0.f, w) : 0.f;
+    const auto to = [&](float x) { return x <= top || out - top < 0.1f ? x : x < out ? top + (x - top) * (out - give - top) / (out - top) : x - give; };
+    if (give > 0.f) {
+        for (auto& s : d.profiles) {
+            float lo = 1e9f, hi = -1e9f;
+            for (const auto& p : s) lo = (std::min)(lo, p.x), hi = (std::max)(hi, p.x);
+            const bool walk = lo > k + w - 0.05f && hi - lo > 0.4f && hi < out + 0.05f; // (its picture stays where it was)
+            const Strip was = s;
+            for (std::size_t i = 0; i < s.size(); ++i) {
+                s[i].x = to(was[i].x);
+                if (!walk) continue;
+                for (const std::size_t j : {i + 1, i - 1}) { // (i - 1 of the first: past the end too)
+                    if (j >= was.size() || std::fabs(was[j].x - was[i].x) < 0.05f) continue;
+                    s[i].uv_x += (was[j].uv_x - was[i].uv_x) / (was[j].x - was[i].x) * (s[i].x - was[i].x + give);
+                    break;
+                }
+            }
+        }
+        for (auto& h : d.height_profiles) h.left = to(h.left), h.right = to(h.right);
+        for (auto& q : d.hole_profiles)
+            for (auto& p : q) p.x = to(p.x);
+    }
+    for (auto& p : d.paths)
+        if (p.lateral > cut + 0.01f) p.lateral = to(p.lateral + w);
+    // a broken line where the kerb was, once there is room
+    const float z = top_at(src, k - 0.1f, c.z).value_or(c.z) + (w > full * 0.6f ? 0.008f : -0.05f);
+    flat(d, texture(d, kPaint[paint_line].name, 1), k - 0.06f, z, 0.f, k + 0.06f, z, 1.f, 1.f / 6.f);
+    auto n = lane;
+    n.lateral = lane.lateral + (k + full * 0.5f - lane.lateral) * w / full;
+    n.width = (std::min)(static_cast<float>(lane.width), full);
+    d.paths.push_back(n);
+    return d;
+}
+
+std::optional<Def> median_strips(const Def& src, bool turn, float& lo, float& hi, float& top) {
+    const Def d = turn ? turned(src) : src;
+    const auto v = cars(d);
+    std::size_t at = v.size();
+    for (std::size_t k = 1; k < v.size(); ++k)
+        if (d.paths[v[k]].direction != d.paths[v[k - 1]].direction) {
+            if (at != v.size()) return {};
+            at = k;
+        }
+    if (at == v.size()) return {};
+    const auto &a = d.paths[v[at - 1]], &b = d.paths[v[at]];
+    const float half = (std::min)(1.6f, (b.lateral - a.lateral) * 0.5f), m = (a.lateral + b.lateral) * 0.5f;
+    lo = a.lateral + half, hi = b.lateral - half;
+    if (hi - lo < 0.6f) lo = m - 0.3f, hi = m + 0.3f;
+    const float z = top_at(d, a.lateral, a.height).value_or(a.height);
+    Def o = d;
+    o.profiles.clear(), o.profile_comments.clear(), o.paths.clear();
+    o.height_profiles.clear(), o.hole_profiles.clear();
+    top = z;
+    for (const auto& s : d.profiles) { // the street's own, where it stands over the road
+        float l = 1e9f, r = -1e9f, t = -1e9f;
+        for (const auto& p : s) l = (std::min)(l, p.x), r = (std::max)(r, p.x), t = (std::max)(t, p.z);
+        if (l < lo - 0.7f || r > hi + 0.7f || t < z + 0.05f || t > z + 1.5f) continue;
+        put(o, s);
+        top = (std::max)(top, t);
+    }
+    if (!o.profiles.empty()) {
+        lo = 1e9f, hi = -1e9f;
+        for (const auto& s : o.profiles)
+            for (const auto& p : s) lo = (std::min)(lo, p.x), hi = (std::max)(hi, p.x);
+        return o;
+    }
+    const int kerb = texture(o, kPaint[paint_concrete].name, 0), in = texture(o, hi - lo > 1.4f ? kPaint[paint_brick].name : kPaint[paint_slab].name, 0);
+    const float h = top = z + 0.15f, y = 0.15f;
+    flat(o, kerb, lo, z - 0.1f, 0.f, lo, h, 0.15f, 0.5f);
+    flat(o, kerb, lo, h, 0.f, lo + y, h, 0.1f, 0.5f);
+    flat(o, in, lo + y, h, 0.f, hi - y, h, (hi - lo - 2.f * y) * 0.5f, 0.5f);
+    flat(o, kerb, hi - y, h, 0.f, hi, h, 0.1f, 0.5f);
+    flat(o, kerb, hi, h, 0.f, hi, z - 0.1f, 0.15f, 0.5f);
+    return o;
+}
+
 void drop_path_rules(std::vector<map::PathRuleEntry>& r, int gone) {
     std::erase_if(r, [&](const auto& e) { return e.path_index == gone; });
     for (auto& e : r)

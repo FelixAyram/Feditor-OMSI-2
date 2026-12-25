@@ -1,0 +1,31 @@
+Fachadas, medianeras y techos del aspecto "ba_solano" de Feditor: fotos reales con licencia libre, recortadas, enderezadas,
+con la luz emparejada y retocadas (se sacaron autos, personas, cables, letreros y numeros). Las hojas *_noche.jpg estan
+hechas de las mismas fotos. Las hojas se comparten con la licencia de cada foto; hay que dejar este archivo junto a ellas.
+
+Fronts, party walls and roofs of Feditor's "ba_solano" look: freely licensed photographs, cropped, straightened, evened in light
+and retouched (cars, people, cables, signs and numbers taken away). The *_noche.jpg sheets are made of the same pictures.
+Every piece keeps the licence of its photograph; keep this file beside them.
+
+CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+  Just a Man: https://commons.wikimedia.org/wiki/File:Casa_en_Ciudadela,_Provincia_de_Buenos_Aires.jpg
+  Just a Man: https://commons.wikimedia.org/wiki/File:Casa_en_Mor%C3%B3n,_Provincia_de_Buenos_Aires.jpg
+
+CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/)
+  Cristian Barberio: https://commons.wikimedia.org/wiki/File:Bouchard_1800_-_panoramio.jpg
+  Intelintec: https://commons.wikimedia.org/wiki/File:Alberdi_62_casa_donde_naci%C3%B3_Horacio_Cardo.jpg
+  Mikelzubi: https://commons.wikimedia.org/wiki/File:Casa_Sede_de_la_Fundaci%C3%B3n_Rolando_A._Zanetta_(La_Plata).JPG
+
+CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)
+  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=09c32224-e752-43b2-9c80-4acbd15abad2
+  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=1aa35fd6-c03c-43e2-bf92-fce99cf596d6
+  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=32ab7486-0089-4507-abb1-07d8c92115ed
+  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=33df93a6-d9b9-4a36-8edd-aec668b33aa8
+  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=5be6026a-d17f-437c-b5f0-4800f4150716
+  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=65e20901-8e91-48d8-a4c8-f6489148ef2f
+  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=8e80bb90-57a1-44ea-a9ed-b12fc78b5e79
+  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=8ea307d8-980c-4d24-9fa3-15e7be98c629
+  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=b79adce8-dcd9-475a-9583-2c1067920e8c
+  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=cf706cc6-803f-4b4a-9dd5-6c23b5a16471
+  Bastian Greshake Tzovaras: https://api.panoramax.xyz/#focus=pic&pic=d63f9b08-00ac-4307-ad67-3f31889a05c0
+  DagosNavy: https://commons.wikimedia.org/wiki/File:Snow_on_roof.jpg
+  Santiago Arias Rueda: https://commons.wikimedia.org/wiki/File:Chalet_californiano_en_Ituzaing%C3%B3.jpg

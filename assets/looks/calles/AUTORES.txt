@@ -1,0 +1,72 @@
+Azulejos de calles y veredas de Feditor (assets/looks/calles). Todos salen de fotos con licencia libre; hay que dejar este archivo junto a ellos.
+Street and pavement tiles of Feditor. All of them are made from photographs under free licences; keep this file beside them.
+
+Cambios: las fotos de calle se enderezaron como vistas desde arriba, se emparejó su luz y su color y se cerraron para que repitan sin costura.
+Changes: street photos rectified to a view from above, light and colour evened, made to repeat without a seam.
+
+== Fotos de calle, de Panoramax (https://panoramax.fr) ==
+asfalto.jpg: benoît c mdp, París, 2025-07-30, Licence Ouverte 2.0 (https://www.etalab.gouv.fr/licence-ouverte-open-licence/)
+  https://panoramax.ign.fr/api/collections/271a8b9e-1fda-433f-a45e-266c3244ce4b/items/a481b44e-5ab9-4f0b-806a-5387b705ec29
+asfalto_gastado.jpg: benoît c mdp, París, 2025-07-30, Licence Ouverte 2.0 (https://www.etalab.gouv.fr/licence-ouverte-open-licence/)
+  https://panoramax.ign.fr/api/collections/271a8b9e-1fda-433f-a45e-266c3244ce4b/items/a481b44e-5ab9-4f0b-806a-5387b705ec29
+pave_abanico.jpg: benoît c mdp, París, 2025-07-30, Licence Ouverte 2.0 (https://www.etalab.gouv.fr/licence-ouverte-open-licence/)
+  https://panoramax.ign.fr/api/collections/271a8b9e-1fda-433f-a45e-266c3244ce4b/items/43ede4f8-6f55-42e0-8bea-5ca17bf996fe
+granito_paris.jpg: pyrog, París, 2025-08-23, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)
+  https://panoramax.openstreetmap.fr/api/collections/986b6af2-470e-453f-b3e7-4bee8db240ae/items/df3613cc-d3e0-424e-9b55-a26464be442b
+placas_pl.jpg: Robot8A, Breslavia, 2021-11-15, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)
+  https://panoramax.openstreetmap.fr/api/collections/c209ec2d-05fb-4247-94de-059d1ce32b53/items/0a352601-0439-482e-afc7-188b4f50cfaa
+canto_rodado.jpg: jacopofar, Milán, 2024-07-14, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)
+  https://panoramax.openstreetmap.fr/api/collections/0a84d979-01d5-41ad-9fed-bc0a4b97c610/items/1064a038-3271-4d06-9fe6-51f2c7df764b
+Los derivados de fotos CC BY-SA 4.0 se publican con esa misma licencia.
+
+== Tapas y desagües, de Wikimedia Commons ==
+tapa_ba.jpg: Just a Man, CC BY 4.0
+  https://commons.wikimedia.org/wiki/File:Antigua_tapa_de_alcantarilla_de_Aguas_Argentinas_en_Buenos_Aires.jpg
+tapa_paris.jpg: Vysotsky, CC BY-SA 4.0
+  https://commons.wikimedia.org/wiki/File:ManholeCoverParis2015c.JPG
+tapa_londres.jpg: Abubiju, CC0
+  https://commons.wikimedia.org/wiki/File:Schachtdeckel_London_2012-09-09_b.jpg
+tapa_pl.jpg: Panek, CC BY-SA 4.0
+  https://commons.wikimedia.org/wiki/File:Kzo_ko%C5%84skie_do-800_en_124_d400.jpg
+tapa_it.jpg: fishwasher, CC BY 2.0
+  https://commons.wikimedia.org/wiki/File:Manhole_cover_in_Rome.jpg
+desague.jpg: MOs810, CC BY-SA 4.0
+  https://commons.wikimedia.org/wiki/File:Muzeum_Wodociagow_Bydgoszcz_Las_Gdanski_(klapa_kanalizacyjna)_(Zielona_Gora).jpg
+desague_us.jpg: Senapa, CC BY-SA 4.0
+  https://commons.wikimedia.org/wiki/File:Sammamish,_United_States_May_27,_2022_02-57-25_PM.jpeg
+
+== Texturas de Poly Haven, CC0 (https://polyhaven.com/license) ==
+adoquin_ba.jpg: Rob Tuytel, https://polyhaven.com/a/cobblestone_color
+asfalto_nuevo.jpg: Dimitrios Savva, https://polyhaven.com/a/asphalt_track
+asfalto_parchado.jpg: Dimitrios Savva, https://polyhaven.com/a/asphalt_pit_lane
+asfalto_vereda.jpg: Jenelle van Heerden, Sergej Majboroda, https://polyhaven.com/a/asphalt_04
+asfalto_viejo.jpg: Dario Barresi, Charlotte Baglioni, https://polyhaven.com/a/asphalt_01
+bloque_hormigon.jpg: Charlotte Baglioni, https://polyhaven.com/a/herringbone_brick_02
+calcada.jpg: Rob Tuytel, https://polyhaven.com/a/cobblestone_square
+cordon_granito.jpg: Charlotte Baglioni, https://polyhaven.com/a/gravel_embedded_concrete
+cordon_hormigon.jpg: Jenelle van Heerden, Sergej Majboroda, https://polyhaven.com/a/asphalt_04
+cordon_piedra.jpg: Dario Barresi, Dimitrios Savva, https://polyhaven.com/a/pebble_cemented_floor
+hexagonos.jpg: Stephan Seeliger, https://polyhaven.com/a/hexagonal_concrete_paving
+hormigon_calle.jpg: Jenelle van Heerden, Sergej Majboroda, https://polyhaven.com/a/asphalt_04
+hormigon_vereda.jpg: Jenelle van Heerden, Sergej Majboroda, https://polyhaven.com/a/asphalt_04
+kocie_lby.jpg: Rob Tuytel, https://polyhaven.com/a/cobblestone_floor_001
+kostka_behaton.jpg: Amal Kumar, https://polyhaven.com/a/concrete_pavers
+kostka_granitowa.jpg: Charlotte Baglioni, https://polyhaven.com/a/cobblestone_03
+kostka_mixta.jpg: Charlotte Baglioni, https://polyhaven.com/a/patterned_brick_floor
+ladrillo_calle.jpg: Charlotte Baglioni, https://polyhaven.com/a/herringbone_brick_03
+ladrillo_vereda.jpg: Charlotte Baglioni, https://polyhaven.com/a/herringbone_brick_03
+losas_hormigon.jpg: Charlotte Baglioni, https://polyhaven.com/a/concrete_pavement
+losas_york.jpg: Amal Kumar, https://polyhaven.com/a/red_sandstone_pavement
+nueve_panes.jpg: Rob Tuytel, https://polyhaven.com/a/pebble_ground_01
+panes_64.jpg: Amal Kumar, https://polyhaven.com/a/square_concrete_pavers
+pave_paris.jpg: Rob Tuytel, https://polyhaven.com/a/cobblestone_floor_08
+piedra_it.jpg: Amal Kumar, https://polyhaven.com/a/stone_pavers
+placas_35.jpg: Amal Kumar, https://polyhaven.com/a/granite_tile_04
+placas_50.jpg: Rob Tuytel, https://polyhaven.com/a/large_square_pattern_01
+porfido.jpg: Dario Barresi, Charlotte Baglioni, https://polyhaven.com/a/pavement_02
+sampietrini.jpg: Rob Tuytel, https://polyhaven.com/a/patterned_cobblestone
+setts_dublin.jpg: Charlotte Baglioni, https://polyhaven.com/a/cobblestone_pavement
+setts_londres.jpg: Rob Tuytel, https://polyhaven.com/a/floor_bricks_02
+vainilla.jpg: Rob Tuytel, https://polyhaven.com/a/pebble_ground_01
+
+El dibujo de vainilla.jpg y nueve_panes.jpg (el relieve de las baldosas) es de Feditor, sobre la foto de su material.

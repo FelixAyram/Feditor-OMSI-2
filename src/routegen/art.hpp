@@ -2,6 +2,7 @@
 // Generated textures, street splines and houses of the route map generator (route_map_gen.hpp).
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <set>
 #include <string>
 #include <string_view>
@@ -44,6 +45,7 @@ constexpr int kTones = 6, kWalks = 6;
 [[nodiscard]] std::string side_tile(int walk);
 [[nodiscard]] inline std::string plain_stem(RoadClass c) { return c.tone = c.walk = 0, c.stem(); }
 
+struct StreetStyle; // (street_look.hpp)
 struct Palette {
     Rgb asphalt{92, 92, 94};
     Rgb sidewalk{168, 164, 156};
@@ -51,6 +53,7 @@ struct Palette {
     Rgb side[kWalks]{{168, 164, 156}, {196, 182, 138}, {150, 150, 148}, {172, 171, 166}, {158, 112, 92}, {178, 172, 160}};
     float ref = 0, ref_walk = 0; // how light the photo's usual street and sidewalk are (0: not measured)
     bool yellow_centre = false; // the double line between the two ways
+    std::shared_ptr<const StreetStyle> style; // the place's photographed tiles and its lines (null: all drawn, as before)
 };
 
 struct SliLane {
@@ -111,6 +114,7 @@ struct House {
     unsigned look = 0;         // which fronts it has follows from it
     bool words = true;         // may have signs (in Spanish) on it
     Rgb tint{-1, -1, -1};      // its walls' colour, where it is known
+    int city = -1;             // whose look it has (all_looks())
 };
 // Adds a house to a cell's mesh (z up, the cell's own coordinates). Materials: 0..kFacades-1 facades, then the roofs.
 void add_house(o3d::WritableMesh& m, const House& h);

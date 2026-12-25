@@ -1,0 +1,88 @@
+Fachadas, medianeras y techos del aspecto "spain" de Feditor: fotos reales con licencia libre, recortadas, enderezadas,
+con la luz emparejada y retocadas (se sacaron autos, personas, cables, letreros y numeros). Las hojas *_noche.jpg estan
+hechas de las mismas fotos. Las hojas se comparten con la licencia de cada foto; hay que dejar este archivo junto a ellas.
+
+Fronts, party walls and roofs of Feditor's "spain" look: freely licensed photographs, cropped, straightened, evened in light
+and retouched (cars, people, cables, signs and numbers taken away). The *_noche.jpg sheets are made of the same pictures.
+Every piece keeps the licence of its photograph; keep this file beside them.
+
+CC BY 2.0 (https://creativecommons.org/licenses/by/2.0/)
+  Tony Hisgett from Birmingham, UK: https://commons.wikimedia.org/wiki/File:Roof_of_Montjuic_Fortress_(5835752599).jpg
+
+CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/)
+  Anual: https://commons.wikimedia.org/wiki/File:Casa_natal_de_Velazquez.jpg
+  Tamorlan: https://commons.wikimedia.org/wiki/File:Ferreter%C3%ADa-Atocha-2009.jpg
+  Tamorlan: https://commons.wikimedia.org/wiki/File:Lanas_sixto.jpg
+
+CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+  Enric: https://commons.wikimedia.org/wiki/File:095_Casa_Antoni_Ramon,_c._Sant_Ramon_6_(Barcelona),_portals_i_balconada.jpg
+  Enric: https://commons.wikimedia.org/wiki/File:135_Casa_al_carrer_de_Joan_Blanques,_29_(Barcelona).jpg
+
+CC BY-SA 2.0 (https://creativecommons.org/licenses/by-sa/2.0/)
+  Kevin O'Brien from Ypsilanti, MI, USA: https://commons.wikimedia.org/wiki/File:PXL_20230415_131028844.MP_(52872749069).jpg
+  M a n u e l from Valdemoro, Spain: https://commons.wikimedia.org/wiki/File:Fachada_(8236267582).jpg
+  Margavela from Barcelona, España: https://commons.wikimedia.org/wiki/File:WLM14ES_-_Conjunto_Arquitectonico_de_Santillana_del_Mar_-_Margavela_(7).jpg
+
+CC BY-SA 2.5 (https://creativecommons.org/licenses/by-sa/2.5/)
+  ca:user:amadalvarez: https://commons.wikimedia.org/wiki/File:Falguera-bcn-elkano63-0120.JPG
+
+CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/)
+  Amkiel (talk): https://commons.wikimedia.org/wiki/File:Cal_Bi%C3%A0_fa%C3%A7ana.jpg
+  Enfo: https://commons.wikimedia.org/wiki/File:001_Casa_dels_Quatre_Rius,_c._Aviny%C3%B3.jpg
+  Joanbanjo: https://commons.wikimedia.org/wiki/File:Edifici_Cuadrado_de_Val%C3%A8ncia,_fa%C3%A7ana.JPG
+  José Luiz: https://commons.wikimedia.org/wiki/File:House_in_C%C3%B3rdoba.JPG
+  Luis García (Zaqarbal): https://commons.wikimedia.org/wiki/File:Calle_de_Churruca_n%C2%BA_15_(Madrid)_01.jpg
+  Marco Bernardini: https://commons.wikimedia.org/wiki/File:Tegola_marsigliese.jpg
+  Tamorlan: https://commons.wikimedia.org/wiki/File:Cerer%C3%ADa_-_Madrid.JPG
+  Tiia Monto: https://commons.wikimedia.org/wiki/File:Calle_de_Bail%C3%A9n_Madrid.jpg
+  Tyk: https://commons.wikimedia.org/wiki/File:House_in_Las_Ca%C3%B1adas,_Mijas4.jpg
+  Tyk: https://commons.wikimedia.org/wiki/File:House_in_Las_Ca%C3%B1adas,_Mijas6.jpg
+  Tyk: https://commons.wikimedia.org/wiki/File:House_in_Las_Ca%C3%B1adas,_Mijas7.jpg
+  Xavier Badia Castellà: https://commons.wikimedia.org/wiki/File:Passeig_de_Gr%C3%A0cia_64.jpg
+  pere prlpz: https://commons.wikimedia.org/wiki/File:Mercat_municipal_de_Sant_Just_P1490244.jpg
+
+CC BY-SA 3.0 es
+  Luis García (Zaqarbal): https://commons.wikimedia.org/wiki/File:Calle_de_Alberto_Bosch_n%C2%BA_12_(Madrid)_01.jpg
+  Luis García (Zaqarbal): https://commons.wikimedia.org/wiki/File:Calle_de_Jes%C3%BAs_y_Mar%C3%ADa_n%C2%BA_6_(Madrid)_01.jpg
+
+CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)
+  19Tarrestnom65: https://commons.wikimedia.org/wiki/File:Edificio_n_7-9_calle_torno_del_Hospital_de_Valencia_01.jpg
+  Anual: https://commons.wikimedia.org/wiki/File:Anibal_gonzalez_2018001.jpg
+  Anual: https://commons.wikimedia.org/wiki/File:Calle_gerona_anibal_gonzalez_2018001.jpg
+  Bustikiller: https://api.panoramax.xyz/?focus=pic&pic=111d2992-6756-43c7-b4a7-87937bf3fbc8
+  Bustikiller: https://api.panoramax.xyz/?focus=pic&pic=6ea623aa-a526-4d54-aad0-ae4b6133f751
+  CFA1877: https://commons.wikimedia.org/wiki/File:Fachada_historicista,_C%C3%B3rdoba.jpg
+  CarlosVdeHabsburgo: https://commons.wikimedia.org/wiki/File:Casa_(El_Arenal)_01.jpg
+  CarlosVdeHabsburgo: https://commons.wikimedia.org/wiki/File:Casa_de_Melchor_Rodr%C3%ADguez_Garc%C3%ADa_3.JPG
+  CarlosVdeHabsburgo: https://commons.wikimedia.org/wiki/File:Casa_de_San_Gil.jpg
+  CarlosVdeHabsburgo: https://commons.wikimedia.org/wiki/File:Casas_(Sevilla)_02.jpg
+  CarlosVdeHabsburgo: https://commons.wikimedia.org/wiki/File:Plaza_Cristo_de_Burgos_02.jpg
+  Daniel Capilla: https://commons.wikimedia.org/wiki/File:Plaque_to_Eleuterio_S%C3%A1nchez_02.jpg
+  David Adam Kess: https://commons.wikimedia.org/wiki/File:(Madrid,_Barrio_de_Salamanca)_Spain,_Antique_Building.JPG
+  Dorieo: https://commons.wikimedia.org/wiki/File:Persiana_met%C3%A1lica_en_una_casa_de_Valencia_01.jpg
+  Enric: https://commons.wikimedia.org/wiki/File:106_Can_Planes,_parc_de_Sant_Mart%C3%AD_(Barcelona),_portal_i_balc%C3%B3.jpg
+  Enric: https://commons.wikimedia.org/wiki/File:715_R%C3%A8tol_de_L%27Escocesa,_c._Nou_35_(Matar%C3%B3).jpg
+  InésArrabel: https://commons.wikimedia.org/wiki/File:2015_Pl_Provincia-Fuente_Orfeo.jpg
+  Joanbanjo: https://commons.wikimedia.org/wiki/File:Fa%C3%A7ana_de_l%27alqueria_al_costat_del_parc_de_la_Rambleta,_Val%C3%A8ncia.JPG
+  Joanbanjo: https://commons.wikimedia.org/wiki/File:Fa%C3%A7ana_de_l%27alqueria_de_Ric%C3%B3s.JPG
+  Joanbanjo: https://commons.wikimedia.org/wiki/File:Fa%C3%A7ana_de_la_biblioteca_de_Ci%C3%A8ncies_Socials_Gregori_Maians,_Universitat_de_Val%C3%A8ncia.JPG
+  Joanbanjo: https://commons.wikimedia.org/wiki/File:Fa%C3%A7ana_del_grup_residencial_d%27agents_comercials_secci%C3%B3_A,_Val%C3%A8ncia.JPG
+  Jordiferrer: https://commons.wikimedia.org/wiki/File:Casa_a_Pla%C3%A7a_de_la_Vila_n_2_(La_Pobla_de_Claramunt).JPG
+  Jordiferrer: https://commons.wikimedia.org/wiki/File:Fa%C3%A7ana_al_Carrer_Major_1_(La_Pobla_de_Claramunt).JPG
+  LBM1948: https://commons.wikimedia.org/wiki/File:Li%C3%A9rganes,_Casa_de_los_Ca%C3%B1ones_2.jpg
+  LBM1948: https://commons.wikimedia.org/wiki/File:Santander,_balcones.jpg
+  Tyk: https://commons.wikimedia.org/wiki/File:Calle_Almendra_12,_Ronda.jpg
+  Tyk: https://commons.wikimedia.org/wiki/File:Calle_Almendra_7,_Ronda.jpg
+  Xemenendura: https://commons.wikimedia.org/wiki/File:Becedillas-tejas.jpg
+  Zarateman: https://commons.wikimedia.org/wiki/File:Edificio_en_el_casco_antiguo_de_Parla.jpg
+
+CC0 (https://creativecommons.org/publicdomain/zero/1.0/)
+  Zarateman: https://commons.wikimedia.org/wiki/File:Barcelona_-_Carrer_del_Doctor_Ib%C3%A1%C3%B1ez,_25_(1).jpg
+  Zarateman: https://commons.wikimedia.org/wiki/File:Barcelona_-_Fachadas_09.jpg
+  Zarateman: https://commons.wikimedia.org/wiki/File:Barcelona_-_Rambla_de_Catalunya_5.jpg
+  Zarateman: https://commons.wikimedia.org/wiki/File:Chinch%C3%B3n_17.jpg
+  Zarateman: https://commons.wikimedia.org/wiki/File:Elbete_(Baztan)_41.jpg
+  Zarateman: https://commons.wikimedia.org/wiki/File:Valencia_-_Calle_Clero_n%C2%BA_18.jpg
+
+Public domain
+  KVDP: https://commons.wikimedia.org/wiki/File:FinishedEPDMcoveredRoof.jpg

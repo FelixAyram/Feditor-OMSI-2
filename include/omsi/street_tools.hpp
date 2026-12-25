@@ -37,6 +37,13 @@ struct Edges { // the outer edges, with the height there
 [[nodiscard]] float lane_width(const Def& d, int side);
 // One lane less; gone: the path that went.
 [[nodiscard]] std::optional<Def> without_lane(const Def& d, int side, int& gone);
+// A lay-by `w` metres deep between the outer lane and the kerb of a side (`full`: its depth where it is deepest); the
+// sidewalk gives up to all but 1.5 m of its own for it. Its way comes last: from the outer lane's at w = 0. Same strips for any w.
+[[nodiscard]] std::optional<Def> with_bay(const Def& d, int side, float w, float full);
+[[nodiscard]] int outer_way(const Def& d, int side); // the direction of the outer lane of a side; -1 no lanes
+// The strips between the two ways of an avenue (a kerbed block of our own where the street has only paint there), left for
+// right when turn. lo, hi, top: what they span. nullopt: not a street of two ways.
+[[nodiscard]] std::optional<Def> median_strips(const Def& d, bool turn, float& lo, float& hi, float& top);
 // how: 0 all lanes along, 1 against, 2 both ways again
 [[nodiscard]] bool set_ways(Def& d, int how, bool left_hand);
 [[nodiscard]] bool drives_left(const Def& d);
@@ -87,6 +94,14 @@ void start_at(editor::JunctionResult& r, float x, float y, float z);
 constexpr float kBumpLength = 6.f;
 // from the .sli of s at its start to the wider one: more = what with_lane gave for a width; grows: from narrow to wide
 [[nodiscard]] editor::JunctionResult make_widening(const SplineInst& s, int side, bool grows);
+// a lay-by for buses over the whole of s: `a` metres opening at its start, `b` closing at its end
+struct Bay {
+    editor::JunctionResult r;
+    std::vector<int> bus; // its own paths in r: no cars there
+};
+[[nodiscard]] Bay make_bay(const SplineInst& s, int side, float depth, float a, float b);
+// a street's median going on through a crossing, along `across`; turn: the street's left is the right of `across`
+[[nodiscard]] editor::JunctionResult make_median(const SplineInst& across, bool turn);
 // the busway's platforms opening up (plat metres) or closing
 [[nodiscard]] editor::JunctionResult make_busway_end(const SplineInst& s, const Def& plain, float plat_l, float plat_r, bool opens);
 // at the end of the street (or its start): a kerb and a sidewalk across; or a circle to turn round in, radius > 0
@@ -119,6 +134,8 @@ constexpr float kCableTop[3] = {8.6f, 8.6f, 7.55f};                      // wher
 [[nodiscard]] fs::path stop_sco(const fs::path& omsi, int kind, int colour); // 0 pole, 1 shelter, 2 platform's shelter, 3 only the stop
 [[nodiscard]] fs::path barrier_sco(const fs::path& omsi, int reach, int kind);
 [[nodiscard]] fs::path pillar_sco(const fs::path& omsi);
+// a bus' own signal with its post: white bars (across: stop, upright: go, a dot between); it faces +y
+[[nodiscard]] fs::path bus_signal_sco(const fs::path& omsi);
 // cables through these points (world), hanging a little: an object at the first of them
 [[nodiscard]] fs::path cables_sco(const fs::path& omsi, const std::vector<std::array<float, 3>>& p, float sag, std::string& err);
 

@@ -17,6 +17,8 @@ struct Recipe {
     std::string lib; // Splines\<lib>, Sceneryobjects\<lib>
     std::vector<std::vector<std::int64_t>> routes;
     std::set<std::pair<std::int64_t, std::int64_t>> apart;
+    std::map<std::pair<std::int64_t, std::int64_t>, double> mouths; // (Gen::mouths, corner_r)
+    std::map<std::int64_t, float> corner_r;
     std::vector<Cluster> clusters;
     std::vector<char> made; // by cluster: on one of the map's tiles (its crossing is there, or was left out)
     std::vector<Edge> edges; // their pieces: only id and kind
@@ -88,6 +90,12 @@ bool read_recipe(const fs::path& f, Recipe& r) {
         } else if (k == "separadas") {
             std::int64_t a = 0, b = 0;
             if (s >> a >> b) r.apart.insert({a, b});
+        } else if (k == "boca") { // (not in older maps)
+            std::int64_t a = 0, b = 0;
+            if (double m = 0; s >> a >> b >> m) r.mouths[{a, b}] = m;
+        } else if (k == "esquina") {
+            std::int64_t a = 0;
+            if (float m = 0; s >> a >> m) r.corner_r[a] = m;
         } else if (k == "c") {
             Cluster c;
             bool made = false;
@@ -267,6 +275,8 @@ bool Gen::write_recipe() const {
         o << '\n';
     }
     for (const auto& [a, b] : apart) o << "separadas " << a << ' ' << b << '\n';
+    for (const auto& [k, m] : mouths) o << "boca " << k.first << ' ' << k.second << ' ' << m << '\n';
+    for (const auto& [n, m] : corner_r) o << "esquina " << n << ' ' << m << '\n';
     write_edits(o, opt.edits);
     put_network(o, 0);
     return write_bytes(map_dir / kRecipe, o.str());
@@ -778,7 +788,8 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     left_hand = rec.left_hand;
     far_lights = rec.far_lights;
     pal = rec.pal;
-    apart = rec.apart;
+    pal.style = kept_style(lib_dir); // (null: a map made before there were any)
+    apart = rec.apart, mouths = rec.mouths, corner_r = rec.corner_r;
     const auto cfg = map_dir / "global.cfg";
     const auto have = map::load_global_map(cfg);
     if (!have) return fail(tr_lit("No se pudo leer el global.cfg del mapa"));
@@ -937,6 +948,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
             if (fresh) it->second = measure(e);
             return it->second;
         }, apart, near_data, &edits);
+        set_mouths();
         solve_levels(net, [&](V2d p) { return height(p); }, to_pass_over(rails));
         lay_pieces(net, [&](V2d p) { return height(p); });
         fit_to_old();
@@ -961,6 +973,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     make_net();
     library();
     split_crossings(make_net);
+    open_mouths(make_net);
     inner = inner_edges(net);
     city_lights(cache);
     if (job.cancelled()) return false;
@@ -1065,6 +1078,10 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         o.precision(12);
         for (const auto& a : apart)
             if (!rec.apart.count(a)) o << "separadas " << a.first << ' ' << a.second << '\n';
+        for (const auto& [k, m] : mouths)
+            if (!rec.mouths.count(k)) o << "boca " << k.first << ' ' << k.second << ' ' << m << '\n';
+        for (const auto& [n, m] : corner_r)
+            if (!rec.corner_r.count(n)) o << "esquina " << n << ' ' << m << '\n';
         if (rec.pal.ref <= 0) write_tones(o);
         put_network(o, static_cast<int>(rec.clusters.size()));
         if (!net_text.empty() && net_text.back() != '\n') net_text += '\n';

@@ -500,12 +500,12 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             const std::string x = bb;
             body += "way[highway]" + x + ";way[building]" + x + ";way[natural~\"^(wood|water|tree_row|scrub|coastline|grassland|heath)$\"]" + x +
                     ";way[landuse~\"^(grass|forest|recreation_ground|village_green|residential|farmland|meadow|cemetery|basin|reservoir)$\"]" + x +
-                    ";way[leisure~\"^(park|garden|pitch|playground|schoolyard|common|dog_park|recreation_ground|nature_reserve)$\"]" + x + ";node[natural=tree]" + x +
+                    ";way[leisure~\"^(park|garden|pitch|playground|schoolyard|common|dog_park|recreation_ground|nature_reserve|golf_course)$\"]" + x + ";node[natural=tree]" + x +
                     ";way[amenity~\"^(parking|school|grave_yard)$\"]" + x + ";way[place=square]" + x +
                     ";node[amenity~\"^(bench|waste_basket|fountain)$\"]" + x + ";node[historic~\"^(monument|memorial)$\"]" + x +
                     // (the biggest left out: a river's is the whole river)
                     ";rel[type=multipolygon][natural=water]" + x + "(if:count_members()<160)" +
-                    ";way[waterway~\"^(riverbank|dock|river|canal)$\"]" + x + ";way[man_made~\"^(pier|breakwater|groyne)$\"]" + x +
+                    ";way[waterway~\"^(riverbank|dock|river|canal|stream|drain|ditch)$\"]" + x + ";way[man_made~\"^(pier|breakwater|groyne)$\"]" + x +
                     ";rel[type=multipolygon][natural~\"^(wood|scrub|grassland)$\"]" + x + "(if:count_members()<60)" +
                     ";rel[type=multipolygon][landuse~\"^(grass|forest)$\"]" + x + "(if:count_members()<60)" +
                     ";node[highway=crossing]" + x + ";node[crossing]" + x +
@@ -513,26 +513,33 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
                     ";rel[type=multipolygon][landuse~\"^(cemetery|recreation_ground|village_green)$\"]" + x +
                     ";rel[type=multipolygon][place=square]" + x + ";rel[type=multipolygon][amenity~\"^(parking|school|grave_yard)$\"]" + x +
                     ";way[railway~\"^(rail|light_rail|tram|narrow_gauge)$\"]" + x + ";node[crossing=traffic_signals]" + x +
-                    ";node[highway~\"^(traffic_signals|bus_stop|street_lamp|stop|give_way)$\"]" + x + ";node[traffic_calming]" + x +
+                    ";node[highway~\"^(traffic_signals|bus_stop|street_lamp|stop|give_way)$\"]" + x + ";nw[traffic_calming]" + x + ";way[barrier=kerb]" + x +
+                    ";way[\"area:highway\"=traffic_island]" + x +
                     ";nwr[tourism=artwork]" + x + ";way[amenity=fountain]" + x + ";way[historic~\"^(monument|memorial)$\"]" + x + ";way[landuse=flowerbed]" + x +
                     ";node[shop]" + x + ";node[amenity~\"^(restaurant|cafe|bar|fast_food|pharmacy|bank|ice_cream)$\"]" + x + ";";
         }
-        const std::size_t hash = std::hash<std::string>{}(key + "v8");
-        char fn[64];
-        std::snprintf(fn, sizeof(fn), "osm_%016zx.json", hash);
-        const fs::path file = cache.empty() ? fs::path{} : cache / fn;
+        const auto named = [&](const char* version) {
+            char fn[64];
+            std::snprintf(fn, sizeof(fn), "osm_%016zx.json", std::hash<std::string>{}(key + version));
+            return cache.empty() ? fs::path{} : cache / fn;
+        };
+        const fs::path file = named("v9");
         std::string t;
-        if (!file.empty() && fs::exists(file, ec)) {
-            std::ifstream in(file, std::ios::binary);
+        const auto read_kept = [&](const fs::path& p) {
+            if (p.empty() || !fs::exists(p, ec)) return;
+            std::ifstream in(p, std::ios::binary);
             t.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-            if (!parse_osm_json(t, d)) t.clear();
-        }
+            if (!parse_osm_json(t, d)) t.clear(), d = {};
+        };
+        read_kept(file);
         if (t.empty()) {
             t = overpass("[out:json][timeout:120];(" + body + ")->.a;.a out body;.a >;out skel qt;way.a[highway]->.w;"
                          "(rel(bw.w)[type=route][route~\"^(bus|trolleybus|minibus)$\"];rel(bw.w)[type=restriction];);out body;", // (the lines on those streets, without their ways; the turns not allowed)
                          err, &job, 3);
             if (!t.empty() && parse_osm_json(t, d)) {
                 if (!file.empty()) std::ofstream(file, std::ios::binary) << t;
+            } else if (t.clear(), d = {}, read_kept(named("v8")); !t.empty()) {
+                err.clear(); // (nobody answers: as it was fetched before, without the kerbs and islands)
             } else {
                 // the query servers are down: the same area from OpenStreetMap itself, a box at a time
                 t.clear();

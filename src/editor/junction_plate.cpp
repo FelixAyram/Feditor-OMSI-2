@@ -152,9 +152,115 @@ std::vector<P> simple_loop(const std::vector<P>& p, float tol) {
 }
 } // namespace
 
+static bool inside(const std::vector<P>& l, P q) {
+    bool in = false;
+    for (std::size_t i = 0, j = l.size() - 1; i < l.size(); j = i++)
+        if ((l[i].y > q.y) != (l[j].y > q.y) && q.x < (l[j].x - l[i].x) * (q.y - l[i].y) / (l[j].y - l[i].y) + l[i].x) in = !in;
+    return in;
+}
+
+// A street's end that stays flat: at a mouth, and where only narrower streets go on from it.
+struct FlatEnd {
+    std::size_t strip = 0;
+    bool last = false;
+    P at, out; // (out: the way the street points there)
+};
+
+static float length(const std::vector<P>& v) {
+    float l = 0.f;
+    for (std::size_t i = 1; i < v.size(); ++i) l += len(v[i] - v[i - 1]);
+    return l;
+}
+
+// the point s metres along a line (from its other end: back) and the way it goes there
+static std::pair<P, P> along(const std::vector<P>& v, bool back, float s) {
+    const std::size_t n = v.size();
+    for (std::size_t i = 1;; ++i) {
+        const P a = v[back ? n - i : i - 1], b = v[back ? n - 1 - i : i];
+        const float l = len(b - a);
+        if (s <= l || i + 1 >= n) {
+            const P d = (b - a) * (1.f / (std::max)(l, 1e-6f));
+            return {a + d * (std::min)(s, l), d};
+        }
+        s -= l;
+    }
+}
+
+// Where the streets end flat. A wide one's round end stood out like a bulb past the narrower ones it goes on into: there it
+// narrows to them instead, or stops at the far kerb of the one across. in[i]: how far in road i's own full width goes.
+static std::vector<FlatEnd> street_ends(const std::vector<PlateMouth>& mouths, const std::vector<PlateStrip>& strips,
+                                        std::vector<std::vector<PlatePt>>& fills, std::vector<float>& in) {
+    std::vector<FlatEnd> ends;
+    for (std::size_t k = 0; k < strips.size(); ++k) {
+        const auto& s = strips[k];
+        if (s.p.size() < 2 || s.half <= 2.f) continue;
+        const float all = length(s.p), h = s.half;
+        for (const bool last : {false, true}) {
+            const P at = last ? s.p.back() : s.p.front();
+            P o = at - along(s.p, last, (std::min)(1.5f, all)).first;
+            if (len(o) < 1e-3f) continue;
+            o = o * (1.f / len(o));
+            bool mouth = false;
+            for (std::size_t i = 0; i < mouths.size(); ++i) {
+                const auto& m = mouths[i];
+                if (len(at - P{m.x, m.y} - P{m.dy, -m.dx} * (0.5f * (m.ul + m.ur))) >= 2.5f) continue;
+                mouth = true;
+                in[i] = (std::max)(in[i], (std::min)(h, all));
+            }
+            if (mouth) {
+                ends.push_back({k, last, at, o});
+                continue;
+            }
+            float widest = 0.f, on = 0.f; // of the others there, and of those that go on the same way
+            std::vector<std::pair<std::size_t, bool>> next;
+            for (std::size_t j = 0; j < strips.size(); ++j) {
+                const auto& w = strips[j];
+                if (j == k || w.p.size() < 2) continue;
+                for (const bool b : {false, true}) {
+                    const P q = b ? w.p.back() : w.p.front();
+                    if (len(q - at) > 0.6f) continue;
+                    widest = (std::max)(widest, w.half);
+                    const P d = along(w.p, b, 2.f).first - q;
+                    if (dot(d, o) > 0.75f * len(d)) next.push_back({j, b}), on = (std::max)(on, w.half);
+                }
+            }
+            if (widest <= 0.f || widest > h - 0.4f) continue;
+            ends.push_back({k, last, at, o});
+            const P n{o.y, -o.x};
+            std::vector<PlatePt> f{at - o * 0.5f - n * h, at - n * h};
+            if (next.empty()) {
+                const float w = (std::max)(h - widest, 0.3f * h);
+                f.push_back(at + o * widest - n * w);
+                f.push_back(at + o * widest + n * w);
+            } else {
+                float l = (std::clamp)(2.5f * (h - on), 2.f, 12.f);
+                for (const auto& [j, b] : next) l = (std::min)(l, length(strips[j].p));
+                P lo{}, hi{};
+                float ulo = 1e9f, uhi = -1e9f;
+                for (const auto& [j, b] : next) {
+                    const auto [c, d] = along(strips[j].p, b, l);
+                    for (const float sd : {-1.f, 1.f}) {
+                        const P q = c + P{d.y, -d.x} * (sd * strips[j].half);
+                        const float u = dot(q - at, n);
+                        if (u < ulo) ulo = u, lo = q;
+                        if (u > uhi) uhi = u, hi = q;
+                    }
+                }
+                f.push_back(lo);
+                f.push_back(hi);
+            }
+            f.push_back(at + n * h);
+            f.push_back(at - o * 0.5f + n * h);
+            fills.push_back(std::move(f));
+        }
+    }
+    return ends;
+}
+
 // The streets as a field of distances: under 0 is asphalt. out[i]: how far road i is drawn on past its mouth.
 static bool draw(const std::vector<PlateMouth>& mouths, const std::vector<PlateStrip>& strips, const std::vector<std::vector<PlatePt>>& fills, float seal,
-                 const std::vector<float>& out, PlateDisc isle, Grid& g) {
+                 const std::vector<float>& out, const std::vector<float>& in, const std::vector<FlatEnd>& ends, PlateDisc isle,
+                 const std::vector<std::vector<PlatePt>>& cuts, Grid& g) {
     P lo{1e9f, 1e9f}, hi{-1e9f, -1e9f};
     const auto grow = [&](P q, float m) {
         lo = {(std::min)(lo.x, q.x - m), (std::min)(lo.y, q.y - m)};
@@ -174,17 +280,6 @@ static bool draw(const std::vector<PlateMouth>& mouths, const std::vector<PlateS
     if (g.w > 1000 || g.h > 1000) return false;
     g.d.assign(static_cast<std::size_t>(g.w) * static_cast<std::size_t>(g.h), 8.f);
     const float reach = seal + 1.f;
-    // how far in each road's own full width goes: to where its street's round end was drawn back to
-    std::vector<float> in(mouths.size(), 0.5f);
-    for (std::size_t i = 0; i < mouths.size(); ++i)
-        for (const auto& s : strips) {
-            if (s.p.size() < 2 || s.half <= 2.f) continue;
-            for (const auto& [q, nx] : {std::pair{s.p.front(), s.p[1]}, std::pair{s.p.back(), s.p[s.p.size() - 2]}}) {
-                const auto& m = mouths[i];
-                if (len(q - P{m.x, m.y} - P{m.dy, -m.dx} * (0.5f * (m.ul + m.ur))) < 2.5f)
-                    in[i] = (std::max)(in[i], (std::min)(s.half, len(nx - q)));
-            }
-        }
     for (std::size_t i = 0; i < mouths.size(); ++i) {
         const auto& m = mouths[i];
         const P e{m.x, m.y}, d{m.dx, m.dy}, r{m.dy, -m.dx};
@@ -201,23 +296,25 @@ static bool draw(const std::vector<PlateMouth>& mouths, const std::vector<PlateS
             v = (std::min)(v, x > 0.f && y > 0.f ? std::hypot(x, y) : (std::max)(x, y));
         });
     }
-    // (a street that ends at a mouth ends flat there)
-    const auto flat = [&](P q) {
-        for (const auto& m : mouths)
-            if (len(q - P{m.x, m.y} - P{m.dy, -m.dx} * (0.5f * (m.ul + m.ur))) < 2.5f) return true;
-        return false;
-    };
-    for (const auto& s : strips)
+    for (std::size_t k = 0; k < strips.size(); ++k) {
+        const auto& s = strips[k];
+        const float all = length(s.p);
+        float run = 0.f;
         for (std::size_t i = 1; i < s.p.size(); ++i) {
-            P a = s.p[i - 1], b = s.p[i];
-            const float cut = (std::min)(s.half, len(b - a) - 0.05f);
-            if (cut > 0.f && s.half > 2.f) { // (its round end drawn back: the mouth's own ground fills the corners)
-                if (i == 1 && flat(a)) a = a + (b - a) * (cut / len(b - a));
-                if (i + 1 == s.p.size() && flat(b)) b = b + (a - b) * ((std::min)(cut, len(b - a) - 0.05f) / len(b - a));
-            }
-            g.over({(std::min)(a.x, b.x), (std::min)(a.y, b.y)}, {(std::max)(a.x, b.x), (std::max)(a.y, b.y)}, s.half + reach,
-                   [&](P q, float& v) { v = (std::min)(v, seg(q, a, b) - s.half); });
+            const P a = s.p[i - 1], b = s.p[i];
+            const float l = len(b - a);
+            const FlatEnd* cut[2] = {nullptr, nullptr};
+            for (const auto& e : ends)
+                if (e.strip == k && (e.last ? all - run - l : run) < s.half) cut[e.last ? 1 : 0] = &e;
+            run += l;
+            g.over({(std::min)(a.x, b.x), (std::min)(a.y, b.y)}, {(std::max)(a.x, b.x), (std::max)(a.y, b.y)}, s.half + reach, [&](P q, float& v) {
+                float d = seg(q, a, b) - s.half;
+                for (const auto* e : cut)
+                    if (e) d = (std::max)(d, dot(q - e->at, e->out));
+                v = (std::min)(v, d);
+            });
         }
+    }
     for (const auto& f : fills) {
         if (f.size() < 3) continue;
         P a{1e9f, 1e9f}, b{-1e9f, -1e9f};
@@ -233,6 +330,23 @@ static bool draw(const std::vector<PlateMouth>& mouths, const std::vector<PlateS
         });
     }
     if (seal > 0.05f) close_gaps(g, seal);
+    for (const auto& f : cuts) {
+        if (f.size() < 3) continue;
+        P a{1e9f, 1e9f}, b{-1e9f, -1e9f};
+        for (const auto& q : f) a = {(std::min)(a.x, q.x), (std::min)(a.y, q.y)}, b = {(std::max)(b.x, q.x), (std::max)(b.y, q.y)};
+        g.over(a, b, reach, [&](P q, float& v) {
+            float dm = 1e9f;
+            for (std::size_t i = 0, j = f.size() - 1; i < f.size(); j = i++) dm = (std::min)(dm, seg(q, f[i], f[j]));
+            v = (std::max)(v, inside(f, q) ? dm : -dm);
+        });
+    }
+    if (!cuts.empty())
+        for (const auto& s : strips)
+            for (std::size_t i = 1; i < s.p.size() && s.over; ++i) {
+                const P a = s.p[i - 1], b = s.p[i];
+                g.over({(std::min)(a.x, b.x), (std::min)(a.y, b.y)}, {(std::max)(a.x, b.x), (std::max)(a.y, b.y)}, s.half + reach,
+                       [&](P q, float& v) { v = (std::min)(v, seg(q, a, b) - s.half); });
+            }
     if (isle.r > 0.f)
         g.over({isle.x, isle.y}, {isle.x, isle.y}, isle.r + reach, [&](P q, float& v) { v = (std::max)(v, isle.r - len(q - P{isle.x, isle.y})); });
     // (the rim of the picture is outside)
@@ -241,13 +355,6 @@ static bool draw(const std::vector<PlateMouth>& mouths, const std::vector<PlateS
     for (auto& v : g.d)
         if (std::fabs(v) < 1e-4f) v = 1e-4f;
     return true;
-}
-
-static bool inside(const std::vector<P>& l, P q) {
-    bool in = false;
-    for (std::size_t i = 0, j = l.size() - 1; i < l.size(); j = i++)
-        if ((l[i].y > q.y) != (l[j].y > q.y) && q.x < (l[j].x - l[i].x) * (q.y - l[i].y) / (l[j].y - l[i].y) + l[i].x) in = !in;
-    return in;
 }
 
 // two stretches of a closed line cross
@@ -277,7 +384,7 @@ float PlateShape::at(float x, float y) const {
 }
 
 PlateShape plate_shape(const std::vector<PlateMouth>& mouths, const std::vector<PlateStrip>& strips, const std::vector<std::vector<PlatePt>>& fills,
-                       float seal, float hole_min, PlateDisc isle) {
+                       float seal, float hole_min, PlateDisc isle, const std::vector<std::vector<PlatePt>>& cuts) {
     PlateShape res;
     const std::size_t n = mouths.size();
     if (n < 1) return res;
@@ -289,81 +396,209 @@ PlateShape plate_shape(const std::vector<PlateMouth>& mouths, const std::vector<
         const P e{m.x, m.y}, r{m.dy, -m.dx};
         ms.push_back({e, {m.dx, m.dy}, e + r * m.ul, e + r * m.ur, e + r * (0.5f * (m.ul + m.ur))});
     }
+    std::vector<std::vector<PlatePt>> filled = fills;
+    std::vector<float> in(n, 0.5f);
+    const auto ends = street_ends(mouths, strips, filled, in);
     // Each road drawn on past its mouth until its end shows on the outline: that is where it goes round the crossing.
-    std::vector<float> out(n, 5.f);
-    Grid g;
-    std::vector<std::vector<P>> loops;
-    std::size_t big = 0;
-    std::vector<std::size_t> cap(n);
-    for (int round = 0;; ++round) {
-        if (!draw(mouths, strips, fills, seal, out, isle, g)) {
-            res.why = "too big";
-            return res;
-        }
-        loops = outlines(g);
-        big = 0;
-        for (std::size_t i = 1; i < loops.size(); ++i)
-            if (area(loops[i]) > area(loops[big])) big = i;
-        if (loops.empty() || area(loops[big]) <= 0.f) {
-            res.why = "no outline";
-            return res;
-        }
-        const auto& rim = loops[big];
-        bool all = true;
-        for (std::size_t i = 0; i < n; ++i) {
-            const P q = ms[i].mid + ms[i].d * out[i];
-            float dist = 1e9f;
-            for (std::size_t k = 0; k < rim.size(); ++k)
-                if (const float d = len(rim[k] - q); d < dist) dist = d, cap[i] = k;
-            if (dist > 0.5f) out[i] += 5.f, all = false;
-        }
-        if (all) break;
-        if (round == 9) {
-            res.why = "a road inside the outline";
-            for (std::size_t i = 0; i < n; ++i)
-                if (out[i] > 30.f) res.lost = static_cast<int>(i);
-            return res;
-        }
-    }
-    const auto rim = loops[big];
-    const std::size_t N = rim.size();
-    std::vector<int> at(n);
-    for (std::size_t i = 0; i < n; ++i) at[i] = static_cast<int>(i);
-    std::sort(at.begin(), at.end(), [&](int a, int b) { return cap[static_cast<std::size_t>(a)] < cap[static_cast<std::size_t>(b)]; });
-    for (std::size_t i = 0; i < n; ++i) {
-        const auto a = static_cast<std::size_t>(at[i]), b = static_cast<std::size_t>(at[(i + 1) % n]);
-        const P La = ms[a].L, Rb = ms[b].R;
-        res.order.push_back(static_cast<int>(a));
-        // from the end of one round to the end of the next: where that passes the two edges
-        const std::size_t steps = (cap[b] + N - cap[a] - 1) % N + 1;
-        std::size_t kl = 0, kr = 0;
-        float dl = 1e9f, dr = 1e9f;
-        for (std::size_t k = 0; k <= steps; ++k)
-            if (const float d = len(rim[(cap[a] + k) % N] - La); d < dl) dl = d, kl = k;
-        for (std::size_t k = kl; k <= steps; ++k)
-            if (const float d = len(rim[(cap[a] + k) % N] - Rb); d < dr) dr = d, kr = k;
-        std::vector<P> c{La, Rb};
-        if (dl < 3.f && dr < 3.f && kr > kl + 1) {
-            std::vector<P> v;
-            for (std::size_t k = kl; k <= kr; ++k) {
-                const P q = rim[(cap[a] + k) % N];
-                if (len(q - La) > 0.2f && len(q - Rb) > 0.2f) v.push_back(q);
+    struct Round {
+        Grid g;
+        std::vector<std::vector<P>> loops;
+        std::size_t big = 0;
+        std::vector<std::size_t> cap;
+        std::vector<float> out;
+    };
+    const auto go_round = [&](std::vector<float> out, Round& r) {
+        r.cap.assign(n, 0);
+        for (int round = 0;; ++round) {
+            if (!draw(mouths, strips, filled, seal, out, in, ends, isle, cuts, r.g)) {
+                res.why = "too big";
+                return false;
             }
-            v.insert(v.begin(), La);
-            v.push_back(Rb);
-            c = simple(v, 0.03f);
+            r.loops = outlines(r.g);
+            r.big = 0;
+            for (std::size_t i = 1; i < r.loops.size(); ++i)
+                if (area(r.loops[i]) > area(r.loops[r.big])) r.big = i;
+            if (r.loops.empty() || area(r.loops[r.big]) <= 0.f) {
+                res.why = "no outline";
+                return false;
+            }
+            const auto& rim = r.loops[r.big];
+            bool all = true;
+            for (std::size_t i = 0; i < n; ++i) {
+                const P q = ms[i].mid + ms[i].d * out[i];
+                float dist = 1e9f;
+                for (std::size_t k = 0; k < rim.size(); ++k)
+                    if (const float d = len(rim[k] - q); d < dist) dist = d, r.cap[i] = k;
+                if (dist > 0.5f) out[i] += 5.f, all = false;
+            }
+            if (all) break;
+            if (round == 9) {
+                res.why = "a road inside the outline";
+                for (std::size_t i = 0; i < n; ++i)
+                    if (out[i] > 30.f) res.lost = static_cast<int>(i);
+                return false;
+            }
         }
-        // side by side, no more than a line between them: no kerb there
-        float run = 0.f;
-        for (std::size_t k = 1; k < c.size(); ++k) run += len(c[k] - c[k - 1]);
-        float bulge = 0.f;
-        for (const auto& q : c) bulge = (std::max)(bulge, seg(q, La, Rb));
-        const float apart = cross(ms[a].d, Rb - La);
-        const bool side = dot(ms[a].d, ms[b].d) > 0.7f && apart < 2.f * seal + 0.8f && apart > -6.f && bulge < 1.5f && run < len(Rb - La) + 2.f; // (or one over the other)
-        if (side) c = {La, Rb};
-        res.open.push_back(side);
-        res.corner.push_back(std::move(c));
+        r.out = std::move(out);
+        return true;
+    };
+    // the kerbs between the roads as the outline has them
+    struct Kerbs {
+        std::vector<int> order;
+        std::vector<std::vector<P>> corner;
+        std::vector<char> open, off_a, off_b;
+        float gain = 0.f; // m2 of street that only shows once a road is drawn further out
+    };
+    const auto kerbs_of = [&](const Round& r, Kerbs& K, std::vector<char>& further) {
+        const auto& rim = r.loops[r.big];
+        const auto& cap = r.cap;
+        const std::size_t N = rim.size();
+        std::vector<int> at(n);
+        for (std::size_t i = 0; i < n; ++i) at[i] = static_cast<int>(i);
+        std::sort(at.begin(), at.end(), [&](int a, int b) { return cap[static_cast<std::size_t>(a)] < cap[static_cast<std::size_t>(b)]; });
+        K.order = at;
+        K.off_a.assign(n, 0), K.off_b.assign(n, 0);
+        std::vector<std::pair<std::size_t, std::vector<P>>> other; // (corner, its kerb from where it leaves the two roads' edges)
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto a = static_cast<std::size_t>(at[i]), b = static_cast<std::size_t>(at[(i + 1) % n]);
+            const P La = ms[a].L, Rb = ms[b].R;
+            // from the end of one round to the end of the next: where that passes the two edges
+            const std::size_t steps = (cap[b] + N - cap[a] - 1) % N + 1;
+            const auto rk = [&](std::size_t k) { return rim[(cap[a] + k) % N]; };
+            std::size_t kl = 0, kr = 0;
+            float dl = 1e9f, dr = 1e9f;
+            for (std::size_t k = 0; k <= steps; ++k)
+                if (const float d = len(rk(k) - La); d < dl) dl = d, kl = k;
+            for (std::size_t k = kl; k <= steps; ++k)
+                if (const float d = len(rk(k) - Rb); d < dr) dr = d, kr = k;
+            std::vector<P> c{La, Rb};
+            if (dl < 3.f && dr < 3.f && kr > kl + 1) {
+                std::vector<P> v;
+                for (std::size_t k = kl; k <= kr; ++k)
+                    if (const P q = rk(k); len(q - La) > 0.2f && len(q - Rb) > 0.2f) v.push_back(q);
+                v.insert(v.begin(), La);
+                v.push_back(Rb);
+                c = simple(v, 0.03f);
+            }
+            // A mouth's corner under another street's asphalt: the kerb leaves that road's edge further out, past its mouth.
+            if (n > 1 && (dl > 1.f || dr > 1.f)) {
+                const auto leaves = [&](std::size_t road, P from, float sg, std::size_t& kk, float& ss) { // (sg: out from the edge, right of the road +)
+                    const P d = ms[road].d;
+                    bool found = false;
+                    for (std::size_t k = 0; k <= steps; ++k) {
+                        const P q = rk(k) - from;
+                        const float s = dot(q, d);
+                        if (std::fabs(cross(d, q)) > 0.3f || s < -0.5f || s > r.out[road] - 0.4f || (found && s >= ss)) continue;
+                        found = true, ss = s, kk = k;
+                    }
+                    // (not seen on the outline: worth another round only where a street does run beside that edge there)
+                    for (const float t : {2.f, 3.5f, 5.f, 8.f}) {
+                        const P q = from + d * t + P{d.y, -d.x} * (sg * 0.8f);
+                        for (const auto& s : strips)
+                            for (std::size_t j = 1; j < s.p.size() && !found && !further[road]; ++j) { // (beside it, not past its end)
+                                const P a0 = s.p[j - 1], e = s.p[j] - a0;
+                                const float l = len(e), at_ = dot(q - a0, e);
+                                further[road] = l > 0.05f && at_ >= 0.f && at_ <= l * l && std::fabs(cross(e, q - a0)) < s.half * l;
+                            }
+                    }
+                    return found;
+                };
+                std::size_t k1 = kl, k2 = kr;
+                float s1 = 0.f, s2 = 0.f;
+                const bool one = dl <= 1.f || leaves(a, La, -1.f, k1, s1), two = dr <= 1.f || leaves(b, Rb, 1.f, k2, s2);
+                if (one && two && k2 > k1 + 1) {
+                    std::vector<P> v{La + ms[a].d * (std::max)(0.f, s1)};
+                    for (std::size_t k = k1 + 1; k < k2; ++k) v.push_back(rk(k));
+                    v.push_back(Rb + ms[b].d * (std::max)(0.f, s2));
+                    v = simple(v, 0.03f);
+                    if (len(v.front() - La) > 0.05f) v.insert(v.begin(), La);
+                    if (len(v.back() - Rb) > 0.05f) v.push_back(Rb);
+                    other.push_back({i, std::move(v)});
+                }
+            }
+            // side by side, no more than a line between them: no kerb there
+            float run = 0.f;
+            for (std::size_t k = 1; k < c.size(); ++k) run += len(c[k] - c[k - 1]);
+            float bulge = 0.f;
+            for (const auto& q : c) bulge = (std::max)(bulge, seg(q, La, Rb));
+            const float apart = cross(ms[a].d, Rb - La);
+            const bool side = dot(ms[a].d, ms[b].d) > 0.7f && apart < 2.f * seal + 0.8f && apart > -6.f && bulge < 1.5f && run < len(Rb - La) + 2.f; // (or one over the other)
+            if (side) c = {La, Rb};
+            K.open.push_back(side);
+            K.corner.push_back(std::move(c));
+        }
+        // those taken that give back a street's own ground (none that is there already, nothing that is no street)
+        const auto whole = [&](std::size_t with, const std::vector<P>* c2) {
+            std::vector<P> all;
+            for (std::size_t i = 0; i < n; ++i) {
+                all.push_back(ms[static_cast<std::size_t>(at[i])].R);
+                for (const auto& q : c2 && i == with ? *c2 : K.corner[i])
+                    if (len(q - all.back()) > 0.03f) all.push_back(q);
+            }
+            return all;
+        };
+        for (auto& [i, c2] : other) {
+            if (crosses_itself(whole(i, &c2))) continue;
+            const auto now = whole(i, nullptr);
+            std::vector<P> between = c2; // (what lies between the two kerbs)
+            between.insert(between.end(), K.corner[i].rbegin(), K.corner[i].rend());
+            P lo{1e9f, 1e9f}, hi{-1e9f, -1e9f};
+            for (const auto& q : between) lo = {(std::min)(lo.x, q.x), (std::min)(lo.y, q.y)}, hi = {(std::max)(hi.x, q.x), (std::max)(hi.y, q.y)};
+            int street = 0, bare = 0, less = 0;
+            for (float y = lo.y; y <= hi.y; y += Grid::kC)
+                for (float x = lo.x; x <= hi.x; x += Grid::kC) {
+                    const P q{x, y};
+                    if (!inside(between, q)) continue;
+                    const bool had = inside(now, q);
+                    bool own = false, way = false; // (a road's own past its mouth; a street's of the crossing)
+                    for (std::size_t m = 0; m < n && !own; ++m) {
+                        const P v = q - P{mouths[m].x, mouths[m].y};
+                        const float u = cross(v, ms[m].d);
+                        own = dot(v, ms[m].d) > 0.f && u > mouths[m].ul && u < mouths[m].ur;
+                    }
+                    for (std::size_t s = 0; s < strips.size() && !own && !way; ++s)
+                        for (std::size_t j = 1; j < strips[s].p.size() && !way; ++j) way = seg(q, strips[s].p[j - 1], strips[s].p[j]) < strips[s].half;
+                    if (!own && !had) ++(way ? street : bare);
+                    if (!own && had && way) ++less; // (what was no street is none to lose)
+                }
+            constexpr float kA = Grid::kC * Grid::kC;
+            if (static_cast<float>(street) * kA < 3.f || street * 2 < bare * 3 || static_cast<float>(less) * kA > 2.f) continue;
+            K.gain += static_cast<float>(street) * kA;
+            const auto runs_out = [](P d, P e) { return dot(d, e) > 0.04f && std::fabs(cross(d, e)) < 0.02f; };
+            K.off_a[i] = runs_out(ms[static_cast<std::size_t>(at[i])].d, c2[1] - c2[0]);
+            K.off_b[i] = runs_out(ms[static_cast<std::size_t>(at[(i + 1) % n])].d, c2[c2.size() - 2] - c2.back());
+            K.open[i] = 0;
+            K.corner[i] = std::move(c2);
+        }
+    };
+    Round best;
+    Kerbs K;
+    std::vector<char> further(n, 0);
+    if (!go_round(std::vector<float>(n, 5.f), best)) return res;
+    kerbs_of(best, K, further);
+    {
+        std::vector<float> out = best.out;
+        for (int more = 0; more < 2 && std::any_of(further.begin(), further.end(), [](char f) { return f != 0; }); ++more) {
+            for (std::size_t i = 0; i < n; ++i)
+                if (further[i] && out[i] < 16.f) out[i] += 5.f;
+            Round r;
+            Kerbs K2;
+            std::vector<char> f2(n, 0);
+            const char* why = res.why;
+            if (!go_round(out, r)) {
+                res.why = why, res.lost = -1;
+                break;
+            }
+            kerbs_of(r, K2, f2);
+            out = r.out;
+            if (K2.gain > K.gain + 3.f) best = std::move(r), K = std::move(K2);
+            further.swap(f2);
+        }
     }
+    res.order = K.order, res.corner = std::move(K.corner), res.open = std::move(K.open), res.off_a = std::move(K.off_a), res.off_b = std::move(K.off_b);
+    Grid& g = best.g;
+    auto& loops = best.loops;
+    std::size_t big = best.big;
     // the islands with their thin ends and notches off
     if (std::any_of(loops.begin(), loops.end(), [&](const auto& l) { return area(l) < 0.f && -area(l) >= hole_min; })) {
         const std::vector<P> outer = loops[big];
@@ -404,7 +639,7 @@ PlateShape plate_shape(const std::vector<PlateMouth>& mouths, const std::vector<
     }
     if (crosses_itself(all)) {
         Grid f;
-        if (draw(mouths, strips, fills, seal, std::vector<float>(n, 0.f), isle, f)) {
+        if (draw(mouths, strips, filled, seal, std::vector<float>(n, 0.f), in, ends, isle, cuts, f)) {
             const auto fl = outlines(f);
             std::size_t k = 0;
             for (std::size_t i = 1; i < fl.size(); ++i)
@@ -414,16 +649,53 @@ PlateShape plate_shape(const std::vector<PlateMouth>& mouths, const std::vector<
     }
     // (an island is one inside what is left once the roads are cut at their mouths)
     const auto& ground = res.floor.empty() ? all : res.floor;
+    // (most of it, by its ground: one between two roads side by side runs on out past their mouths)
     std::erase_if(res.holes, [&](const std::vector<P>& h) {
-        std::size_t in = 0;
-        for (const auto& q : h) in += inside(ground, q) ? 1 : 0;
-        return in * 10 < h.size() * 9;
+        P c0{1e9f, 1e9f}, c1{-1e9f, -1e9f};
+        for (const auto& q : h) c0 = {(std::min)(c0.x, q.x), (std::min)(c0.y, q.y)}, c1 = {(std::max)(c1.x, q.x), (std::max)(c1.y, q.y)};
+        std::size_t all_ = 0, here = 0;
+        for (float y = c0.y; y <= c1.y; y += 0.5f)
+            for (float x = c0.x; x <= c1.x; x += 0.5f)
+                if (inside(h, {x, y})) ++all_, here += inside(ground, {x, y}) ? 1 : 0;
+        return static_cast<float>(here) * 0.25f < hole_min || here * 2 < all_;
     });
+    // (no kerb across an island)
+    for (std::size_t i = 0; i < n; ++i)
+        if (const auto& c = res.corner[i]; c.size() == 2 && !res.open[i])
+            for (const auto& h : res.holes) res.open[i] = res.open[i] || inside(h, (c[0] + c[1]) * 0.5f);
     // (islands left out are asphalt)
     res.fx = g.x0, res.fy = g.y0, res.fw = g.w, res.fh = g.h;
     res.field = std::move(g.d);
     res.ok = true;
     return res;
+}
+
+std::vector<std::vector<PlatePt>> plate_carve(const std::vector<PlatePt>& rim, const std::function<float(float, float)>& room, float least) {
+    std::vector<std::vector<PlatePt>> out;
+    if (rim.size() < 3) return out;
+    P lo{1e9f, 1e9f}, hi{-1e9f, -1e9f};
+    for (const auto& q : rim) lo = {(std::min)(lo.x, q.x), (std::min)(lo.y, q.y)}, hi = {(std::max)(hi.x, q.x), (std::max)(hi.y, q.y)};
+    Grid g;
+    g.x0 = lo.x - 1.f, g.y0 = lo.y - 1.f;
+    g.w = static_cast<int>((hi.x - lo.x + 2.f) / Grid::kC) + 2, g.h = static_cast<int>((hi.y - lo.y + 2.f) / Grid::kC) + 2;
+    if (g.w > 800 || g.h > 800) return out;
+    g.d.assign(static_cast<std::size_t>(g.w) * static_cast<std::size_t>(g.h), -1.f);
+    // (turned inside out, so that what closes the gaps of the outside takes the island's thin parts away)
+    for (int y = 0; y < g.h; ++y)
+        for (int x = 0; x < g.w; ++x) {
+            const P q = g.at(x, y);
+            float dm = 1e9f;
+            for (std::size_t i = 0, j = rim.size() - 1; i < rim.size(); j = i++) dm = (std::min)(dm, seg(q, rim[i], rim[j]));
+            g.d[g.k(x, y)] = inside(rim, q) ? (std::min)(dm, room(q.x, q.y)) : -dm;
+        }
+    close_gaps(g, 0.35f);
+    for (auto& v : g.d) {
+        v = -v;
+        if (std::fabs(v) < 1e-4f) v = 1e-4f;
+    }
+    for (const auto& l : outlines(g))
+        if (area(l) >= least) out.push_back(simple_loop(l, 0.03f));
+    return out;
 }
 
 } // namespace omsi::editor

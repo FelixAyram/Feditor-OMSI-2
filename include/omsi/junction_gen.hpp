@@ -58,6 +58,12 @@ struct JunctionArmOpt {
     int pocket = 0;         // an extra lane in at the mouth: 0 none, 1 a turn pocket (2 + 2 -> 1 out + 3 in: the lane by the
                             // middle splits, one goes on, one only turns across), 2 a metrobus exit (1 + 1 -> 1 + 2: buses
                             // turning off it leave the bus lane there); the lane out it takes the place of gets no links
+    // as it is in reality (0: as the crossing tool lays it)
+    float in_l = 0.f, in_r = 0.f, in_len = 0.f; // the carriageway past the mouth: its edges (as road_l / road_r) in_len metres in, widening
+                            // or narrowing to them little by little and going on so to the corners
+    float zebra_turn = 0.f; // its zebra off square (degrees, + anticlockwise seen from above: its right end, going out, lies further out)
+    float zebra_wide = 0.f; // how wide its zebra's band is, along the road (m)
+    float stop_dep = 0.f;   // its stop line's middle this far in from the mouth (m); < 0 none
 };
 // The lanes an incoming lane is joined to on one road (picked by hand in the panel): replaces the automatic
 // choice for that lane and that road (e.g. a right turn into only the kerb lane of a two-lane street).
@@ -71,7 +77,7 @@ struct JunctionLinkPick {
 // cycle's end into its beginning). Yellow and red-yellow go round it as in the automatic plan.
 struct JunctionSignalManual {
     std::int32_t spline_id = 0; // the road
-    int kind = 0;               // 0 road, 1 turn arrow, 2 pedestrians (JunctionSignalLight::kind)
+    int kind = 0;               // 0 road, 1 turn arrow, 2 pedestrians, 3 the road's bus lanes (JunctionSignalLight::kind)
     std::vector<std::pair<float, float>> greens;
 };
 // Traffic lights of a crossing: stages run one after another (one road each, or two opposite roads together),
@@ -85,6 +91,9 @@ struct JunctionSignalParams {
     bool by_axis = false;       // all parallel roads in one stage, the widest first: the same plan all along an avenue
     bool turn_arrows = true;    // a protected turn stage for a road with 2+ incoming lanes that may turn across
     bool ped = true;            // pedestrian signals on the zebra crossings
+    // the bus lanes of an avenue (a metrobus, in its middle or a road of its own beside it) get a light and a post of their own,
+    // and the cars that turn across them a stage of their own, the buses stopped
+    bool bus_own = false;
     float cycle_max = 90.f;     // the stages share this (grows when the minimum greens do not fit)
     float yellow = 2.f;         // green -> red
     float red_yellow = 1.f;     // red -> green
@@ -102,6 +111,11 @@ struct JunctionWay {
     float half = 3.f;
     bool oneway = false;
     bool loose = false;         // (room a vehicle needs, no street of its own)
+};
+// An island as it is in reality: its outline (world x / y), raised or painted, grass or paving on top.
+struct RealIsland {
+    std::vector<float> x, y;
+    bool raised = true, green = false;
 };
 // The way from one road to another through those streets (world x / y from node to node, the first and the last where
 // the two roads' own middle lines come in), each stretch's half width and whether both ways share it.
@@ -126,10 +140,16 @@ struct JunctionParams {
     std::filesystem::path tex_road, tex_side, tex_kerb, tex_island;
     int texture_arm = 0;        // arm whose road / sidewalk textures are used
     float texture_scale = 1.f;  // multiplies the texture size taken from the .sli
+    float tex_road_m = 0.f;     // metres tex_road covers each way (0: laid as the arm's own texture)
     int variant = 0;            // Regenerate: another kerb radius / ring size
     std::vector<JunctionLaneOpt> lane_opts; // per lane width / AI vehicles
     JunctionSignalParams signals;
     std::vector<float> corner_radii; // crossing: per corner (between road i and i+1 of the result), 0 = corner_radius
+    // crossing: per corner (as corner_radii) its kerb as it is in reality (world x, y): from road i's left edge at its mouth to
+    // road i+1's right edge at its own; empty: round. (One that does not start and end there is of another corner: left out.)
+    std::vector<std::vector<std::pair<float, float>>> corner_kerbs;
+    // islands as they are in reality: each cut back to where no vehicle goes (its zebras too), left out under 2 m2
+    std::vector<RealIsland> real_islands;
     float ring_dx = 0.f, ring_dy = 0.f; // roundabout: its centre moved this far from where the roads meet (m)
     bool ring_at = false;       // roundabout: its centre is known (a real one): ring_x, ring_y
     float ring_x = 0.f, ring_y = 0.f;
@@ -236,7 +256,7 @@ struct JunctionLaneInfo {
 struct JunctionSignalStage {
     std::string name;
     std::vector<int> arms;   // roads with green
-    int turn_arm = -1;       // a turn arrow stage: its road
+    int turn_arm = -1;       // a turn arrow stage: its road (with others in `arms`: theirs too)
     float min_green = 20.f;
     float share = 0.f;       // 0..1
     float green = 0.f;       // seconds
@@ -244,7 +264,7 @@ struct JunctionSignalStage {
 };
 struct JunctionSignalLight {
     std::string name;
-    int kind = 0;            // 0 road, 1 turn arrow, 2 pedestrians
+    int kind = 0;            // 0 road, 1 turn arrow, 2 pedestrians, 3 the road's bus lanes
     int arm = -1;
     std::vector<std::pair<int, float>> phases; // OMSI phase (0 red, 3 red-yellow, 6 green, 9 yellow), seconds
     float green = 0.f;
@@ -263,7 +283,7 @@ struct JunctionIsland {
     bool raised = false;
 };
 struct JunctionPole {
-    int kind = 0;            // 0 road, 1 turn arrow, 2 pedestrians
+    int kind = 0;            // 0 road, 1 turn arrow, 2 pedestrians, 3 bus lanes (a post of its own)
     int light = 0;
     float x = 0.f, y = 0.f, z = 0.f; // world
     float heading_deg = 0.f;         // object rotation (clockwise from +y)
@@ -311,6 +331,7 @@ struct JunctionArmInfo {
     float med_l = 0.f, med_r = 0.f, med_z = 0.f;
     float in_side = -1.f;        // the side (sign of u) incoming traffic keeps to
     float zebra_dep = 0.f;       // its zebra's centre this far in from the mouth (m); 0: no zebra
+    float zebra_ul = 0.f, zebra_ur = 0.f, zebra_dl = 0.f, zebra_dr = 0.f; // where that meets the kerbs: u, and how far in there
     float side_l = 0.f, side_r = 0.f; // the sidewalks' outer edges (u), as read / corrected
     // crossing: every link from one of this road's lanes in (the panel's per lane "where to" window)
     struct Link {
@@ -372,6 +393,8 @@ void plan_junction_signals(JunctionResult& r, const JunctionSignalParams& sp);
 [[nodiscard]] std::vector<std::pair<float, float>> junction_greens(const JunctionSignalLight& l, float cycle);
 [[nodiscard]] std::vector<std::pair<int, float>> junction_phases(const std::vector<std::pair<float, float>>& greens, float cycle,
                                                                  float red_yellow, float yellow);
+// Fills r.move_cross, unless it is there.
+void junction_move_cross(JunctionResult& r);
 // Fills r.signals.clashes (and r.move_cross the first time).
 void junction_find_clashes(JunctionResult& r);
 

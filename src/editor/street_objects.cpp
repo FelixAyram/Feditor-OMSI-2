@@ -240,6 +240,55 @@ editor::JunctionResult make_widening(const SplineInst& s, int side, bool grows) 
     return r;
 }
 
+Bay make_bay(const SplineInst& s, int side, float depth, float a, float b) {
+    Bay o;
+    const auto def = spline::load_sli_shared(s.sli_path);
+    if (!def || !with_bay(*def, side, depth, depth)) {
+        o.r = no_street();
+        return o;
+    }
+    o.r = begun(s);
+    Loft l;
+    l.s = s;
+    const float L = s.length;
+    l.at = [=](float t) {
+        const float x = t * L, k = (std::min)(a > 0.f ? smooth(x / a) : 1.f, b > 0.f ? smooth((L - x) / b) : 1.f);
+        return *with_bay(*def, side, depth * k, depth);
+    };
+    add_loft(o.r, l);
+    // (its way is the last one)
+    int i = static_cast<int>(o.r.paths.size()) - 1;
+    while (i > 0 && !o.r.paths[static_cast<std::size_t>(i)].first) --i;
+    for (; i >= 0 && i < static_cast<int>(o.r.paths.size()); ++i) o.bus.push_back(i);
+    return o;
+}
+
+editor::JunctionResult make_median(const SplineInst& across, bool turn) {
+    const auto def = spline::load_sli_shared(across.sli_path);
+    float lo = 0.f, hi = 0.f, top = 0.f;
+    const auto d = def ? median_strips(*def, turn, lo, hi, top) : std::nullopt;
+    if (!d) {
+        editor::JunctionResult r;
+        r.error = tr_lit("Hace falta una avenida de doble mano.");
+        return r;
+    }
+    auto r = begun(across);
+    Loft l;
+    l.s = across;
+    l.at = [def = *d](float) { return def; };
+    l.lift = [](float, float, float) { return 0.012f; }; // (over the crossing's own surface)
+    add_loft(r, l);
+    for (const float t : {0.f, static_cast<float>(across.length)}) { // its ends
+        const auto at = [&](float x, float z) {
+            const auto q = spline::evaluate_spline(across, t, x, z);
+            return P3{q.x - r.cx, q.y - r.cy, q.z - r.cz};
+        };
+        face(r.mesh, {at(lo, top - 0.25f), at(hi, top - 0.25f), at(hi, top + 0.012f), at(lo, top + 0.012f)},
+             {{0, 0.1f}, {(hi - lo) * 0.25f, 0.1f}, {(hi - lo) * 0.25f, 0}, {0, 0}}, own(r, paint_concrete), true);
+    }
+    return r;
+}
+
 editor::JunctionResult make_busway_end(const SplineInst& s, const Def& plain, float plat_l, float plat_r, bool opens) {
     std::vector<int> bus;
     if (!with_busway(plain, plat_l, plat_r, bus)) return no_street();
@@ -872,6 +921,36 @@ fs::path barrier_sco(const fs::path& omsi, int reach, int kind) {
         extra += "[trafficlight]\n\n[script]\n1\nscript\\barrera.osc\n\n[varnamelist]\n1\nscript\\barrera_varlist.txt\n\n[sound]\nsound\\f4_campana.cfg\n\n";
     }
     return write_model(dir, stem, p, stem, extra);
+}
+
+fs::path bus_signal_sco(const fs::path& omsi) {
+    const auto dir = models_dir(omsi);
+    const auto grey = Model::band(0), dark = Model::band(1), white = Model::band(3);
+    std::vector<Model> p(1);
+    p[0].rod({0, 0, -0.5f}, {0, 0, 2.95f}, 0.05f, 0.05f, 0, grey);
+    p[0].box({-0.17f, 0.05f, 2.f}, {0.17f, 0.2f, 2.9f}, 0, dark);
+    const auto lens = [&](const char* var, float w, float h, float z) {
+        Model l;
+        l.file = var;
+        l.box({-w * 0.5f, 0.2f, z - h * 0.5f}, {w * 0.5f, 0.212f, z + h * 0.5f}, 0, white);
+        for (auto& mt : l.m.materials) mt.fixed.emission[0] = mt.fixed.emission[1] = mt.fixed.emission[2] = 1.f;
+        l.after = std::string("[visible]\n") + var + "\n1\n\n";
+        p.push_back(std::move(l));
+    };
+    lens("BusStop", 0.22f, 0.05f, 2.74f);
+    lens("BusEye", 0.07f, 0.07f, 2.45f);
+    lens("BusGo", 0.05f, 0.22f, 2.18f);
+    std::error_code ec;
+    fs::create_directories(dir / "script", ec);
+    if (!fs::exists(dir / "script" / "semaforo_bus_varlist.txt", ec)) std::ofstream(dir / "script" / "semaforo_bus_varlist.txt") << "BusStop\nBusEye\nBusGo\n";
+    if (!fs::exists(dir / "script" / "semaforo_bus.osc", ec))
+        std::ofstream(dir / "script" / "semaforo_bus.osc")
+            << "' A bus' own signal: it follows the light of the crossing it is linked to (0..2 red, 3..5 red and yellow,\n"
+               "' 6..8 green, 9..11 yellow).\n\n"
+               "{frame}\n\t(L.L.TrafficLightPhase) s0\n\n\tl0 6 < (S.L.BusStop)\n\tl0 6 >= l0 8 <= && (S.L.BusGo)\n"
+               "\tl0 9 >= l0 3 >= l0 5 <= && || (S.L.BusEye)\n{end}\n";
+    return write_model(dir, "semaforo_bus", p, "Semaforo para colectivos",
+                       box_line(0.3f, 0.3f, 3.f, 0, 0, 1.5f) + "[trafficlight]\n\n[script]\n1\nscript\\semaforo_bus.osc\n\n[varnamelist]\n1\nscript\\semaforo_bus_varlist.txt\n\n");
 }
 
 fs::path cables_sco(const fs::path& omsi, const std::vector<P3>& pts, float sag, std::string& err) {

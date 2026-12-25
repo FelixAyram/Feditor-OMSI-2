@@ -1,8 +1,9 @@
 #pragma once
-// What an aerial photo tells: where the trees stand, whether a car is parked at a place.
+// What an aerial photo tells: what grows and where the trees stand, whether a car is parked at a place.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "routegen/art.hpp"
@@ -13,21 +14,76 @@ namespace omsi::routegen {
 struct Crown {
     double x = 0, y = 0; // metres from the photo's south-west corner
     double r = 0;        // its radius
+    bool bare = false;   // brown and rough, without leaves: a tree in a park, among houses it may be anything
 };
 
-// im: a square photo, `side` metres wide, north up. Crowns are the dark or rough green: a lawn is light and even.
-inline std::vector<Crown> find_crowns(const Image& im, double side) {
-    std::vector<Crown> out;
+// What the air and the camera put into a photo: the haze (the colour its darkest places have) and a cast (what its grey
+// things have too much of). Over Viareggio the haze is bluer than the pines are green: they were taken for shade and the
+// lawns for trees.
+struct PhotoTone {
+    Rgb dark, gain{1, 1, 1};
+    [[nodiscard]] Rgb clear(Rgb c) const {
+        return {(std::max)(0.f, c.r - dark.r) * gain.r, (std::max)(0.f, c.g - dark.g) * gain.g, (std::max)(0.f, c.b - dark.b) * gain.b};
+    }
+};
+
+// What grows on a photo, by cells of a metre, the first row the south.
+struct Greenery {
+    enum : std::uint8_t { other, lawn, crown, bare };
+    int n = 0;       // cells a side
+    double side = 0; // metres
+    std::vector<std::uint8_t> cells;
+    std::vector<Crown> crowns; // the widest first
+    PhotoTone tone;
+    [[nodiscard]] std::uint8_t at(double x, double y) const { // metres from its south-west corner
+        const auto of = [&](double v) { return static_cast<std::size_t>((std::clamp)(static_cast<int>(v / side * n), 0, n - 1)); };
+        return cells[of(y) * static_cast<std::size_t>(n) + of(x)];
+    }
+};
+
+namespace photo_detail {
+// the mean of the (2 r + 1) x (2 r + 1) round each cell, less at the edges
+inline std::vector<float> mean_of(const std::vector<float>& a, int n, int r) {
+    std::vector<float> h(a.size()), o(a.size());
+    const auto run = [&](const std::vector<float>& from, std::vector<float>& to, std::size_t step, std::size_t line) {
+        for (int l = 0; l < n; ++l) {
+            const std::size_t at = static_cast<std::size_t>(l) * line;
+            double sum = 0;
+            int cnt = 0;
+            for (int i = 0; i < r && i < n; ++i) sum += from[at + static_cast<std::size_t>(i) * step], ++cnt;
+            for (int i = 0; i < n; ++i) {
+                if (i + r < n) sum += from[at + static_cast<std::size_t>(i + r) * step], ++cnt;
+                if (i - r - 1 >= 0) sum -= from[at + static_cast<std::size_t>(i - r - 1) * step], --cnt;
+                to[at + static_cast<std::size_t>(i) * step] = static_cast<float>(sum / cnt);
+            }
+        }
+    };
+    run(a, h, 1, static_cast<std::size_t>(n));
+    run(h, o, static_cast<std::size_t>(n), 1);
+    return o;
+}
+inline float middle_of(std::vector<float>& v) {
+    std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() / 2), v.end());
+    return v[v.size() / 2];
+}
+} // namespace photo_detail
+
+// im: a square photo, `side` metres wide, north up.
+inline Greenery read_greenery(const Image& im, double side) {
+    using photo_detail::mean_of;
+    Greenery g;
     const int n = static_cast<int>(side);
-    if (!im.ok() || n < 20) return out;
+    if (!im.ok() || n < 20) return g;
+    g.n = n, g.side = side;
+    const auto all = static_cast<std::size_t>(n) * static_cast<std::size_t>(n);
     const auto id = [n](int x, int y) { return static_cast<std::size_t>(y) * static_cast<std::size_t>(n) + static_cast<std::size_t>(x); };
-    std::vector<float> lum(static_cast<std::size_t>(n) * n), rough(lum.size());
-    std::vector<char> leaf(lum.size(), 0);
-    std::vector<Rgb> seen(lum.size());
+    std::vector<Rgb> seen(all);
+    std::vector<float> rough(all);
     const double q = im.w / side;
+    const int k = (std::max)(1, static_cast<int>(q + 0.5));
     for (int y = 0; y < n; ++y)
         for (int x = 0; x < n; ++x) {
-            const int x0 = static_cast<int>(x * q), y0 = static_cast<int>(im.h - (y + 1) * q), k = (std::max)(1, static_cast<int>(q + 0.5));
+            const int x0 = static_cast<int>(x * q), y0 = static_cast<int>(im.h - (y + 1) * q);
             Rgb c;
             float hi = 0, lo = 255;
             for (int b = 0; b < k; ++b)
@@ -37,138 +93,125 @@ inline std::vector<Crown> find_crowns(const Image& im, double side) {
                     hi = (std::max)(hi, p.g), lo = (std::min)(lo, p.g);
                 }
             const float m = 1.f / static_cast<float>(k * k);
-            c.r *= m, c.g *= m, c.b *= m;
-            lum[id(x, y)] = c.g;
+            seen[id(x, y)] = {c.r * m, c.g * m, c.b * m};
             rough[id(x, y)] = hi - lo;
-            seen[id(x, y)] = c;
         }
-    // the camera's own cast: what the grey things (streets, roofs) have too much of
-    float kr = 1, kb = 1;
-    {
+    { // the haze: what the darkest three in a thousand look like
+        std::vector<std::pair<float, std::size_t>> v(all);
+        for (std::size_t i = 0; i < all; ++i) v[i] = {seen[i].r + seen[i].g + seen[i].b, i};
+        const std::size_t few = (std::max)(std::size_t{1}, all / 300);
+        std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(few), v.end());
+        Rgb d;
+        for (std::size_t i = 0; i < few; ++i) d.r += seen[v[i].second].r, d.g += seen[v[i].second].g, d.b += seen[v[i].second].b;
+        const float m = 0.95f / static_cast<float>(few);
+        g.tone.dark = {(std::min)(d.r * m, 90.f), (std::min)(d.g * m, 90.f), (std::min)(d.b * m, 90.f)};
+        g.tone.gain = {255.f / (255.f - g.tone.dark.r), 255.f / (255.f - g.tone.dark.g), 255.f / (255.f - g.tone.dark.b)};
+        // the cast: streets and roofs are grey
         std::vector<float> a, b;
-        for (std::size_t i = 0; i < seen.size(); i += 3) {
-            const Rgb& c = seen[i];
+        for (std::size_t i = 0; i < all; i += 3) {
+            const Rgb c = g.tone.clear(seen[i]);
             const float l = (c.r + c.g + c.b) / 3.f;
-            if (l < 45 || l > 170 || (std::max)({c.r, c.g, c.b}) - (std::min)({c.r, c.g, c.b}) > l * 0.2f) continue;
+            if (l < 45 || l > 190 || (std::max)({c.r, c.g, c.b}) - (std::min)({c.r, c.g, c.b}) > l * 0.25f) continue;
             a.push_back(c.g / (std::max)(1.f, c.r)), b.push_back(c.g / (std::max)(1.f, c.b));
         }
-        if (a.size() > 500) {
-            const auto mid = [](std::vector<float>& q) {
-                std::nth_element(q.begin(), q.begin() + static_cast<std::ptrdiff_t>(q.size() / 2), q.end());
-                return (std::clamp)(q[q.size() / 2], 0.85f, 1.18f);
-            };
-            kr = mid(a), kb = mid(b);
+        if (a.size() > 500) g.tone.gain.r *= (std::clamp)(photo_detail::middle_of(a), 0.8f, 1.25f), g.tone.gain.b *= (std::clamp)(photo_detail::middle_of(b), 0.8f, 1.25f);
+    }
+    std::vector<float> lum(all), lum2(all), r(all), gr(all), b(all);
+    for (std::size_t i = 0; i < all; ++i) {
+        const Rgb c = g.tone.clear(seen[i]);
+        r[i] = c.r, gr[i] = c.g, b[i] = c.b;
+        lum[i] = (c.r + c.g + c.b) / 3.f, lum2[i] = lum[i] * lum[i];
+    }
+    r = mean_of(r, n, 1), gr = mean_of(gr, n, 1), b = mean_of(b, n, 1); // (one dark metre has any colour)
+    const auto mean = mean_of(lum, n, 2), square = mean_of(lum2, n, 2), fine = mean_of(rough, n, 2);
+    std::vector<char> plant(all);
+    std::vector<float> uneven(all);
+    std::vector<double> hist(64, 0.0);
+    double plants = 0;
+    for (std::size_t i = 0; i < all; ++i) {
+        const float s = r[i] + gr[i] + b[i];
+        plant[i] = 2 * gr[i] - r[i] - b[i] > 0.085f * s + 1.5f && gr[i] > r[i] * 0.98f && b[i] < r[i] * 1.05f + 7 && s > 12 && lum[i] < 165;
+        uneven[i] = (std::sqrt((std::max)(0.f, square[i] - mean[i] * mean[i])) + 0.6f * fine[i]) / (std::max)(mean[i], 22.f);
+        if (!plant[i]) continue;
+        ++plants;
+        if (mean[i] >= 10 && mean[i] < 170) hist[static_cast<std::size_t>((mean[i] - 10) * 0.4f)] += 1;
+    }
+    // how light a lawn is and how dark leaves are differs from photo to photo: the lightness that parts the two best (Otsu)
+    float part = 75;
+    if (plants > 2000) {
+        double w = 0, m = 0, whole = 0, moment = 0, best = -1;
+        for (int i = 0; i < 64; ++i) whole += hist[static_cast<std::size_t>(i)], moment += hist[static_cast<std::size_t>(i)] * i;
+        for (int i = 0; i < 63; ++i) {
+            w += hist[static_cast<std::size_t>(i)], m += hist[static_cast<std::size_t>(i)] * i;
+            if (w <= 0 || w >= whole) continue;
+            const double d = moment * w - m * whole, v = d * d / (w * (whole - w));
+            if (v > best) best = v, part = 10.f + 2.5f * static_cast<float>(i + 1);
         }
     }
-    for (std::size_t i = 0; i < seen.size(); ++i) {
-        const Rgb c{seen[i].r * kr, seen[i].g, seen[i].b * kb};
-        const float s = c.r + c.g + c.b;
-        // (a green roof or awning is bluer than leaves, the shade of a building has next to no colour)
-        leaf[i] = s > 75 && s < 420 && (2 * c.g - c.r - c.b) > 0.10f * s && c.g > c.r * 0.97f && c.b < c.r * 1.12f;
+    part = (std::clamp)(part, 38.f, 100.f);
+    std::vector<float> leaves(all), twigs(all);
+    for (std::size_t i = 0; i < all; ++i) {
+        const float s = r[i] + gr[i] + b[i];
+        // (the shade of a tower on a lawn is dark as leaves are, but smooth)
+        leaves[i] = plant[i] && uneven[i] > 0.10f && (part - mean[i]) / part + (uneven[i] - 0.20f) * 1.5f > 0 ? 1.f : 0.f;
+        twigs[i] = !plant[i] && mean[i] < part * 1.05f && uneven[i] > 0.24f && r[i] < gr[i] * 1.42f && b[i] < gr[i] * 1.02f && s > 14 ? 1.f : 0.f;
     }
-    // unevenness over 5 m, by sums over the picture
-    const auto summed = [&](const auto& f) {
-        std::vector<double> s(static_cast<std::size_t>(n + 1) * static_cast<std::size_t>(n + 1), 0.0);
-        for (int y = 0; y < n; ++y) {
-            double row = 0;
-            for (int x = 0; x < n; ++x) {
-                row += f(id(x, y));
-                s[static_cast<std::size_t>(y + 1) * (n + 1) + x + 1] = s[static_cast<std::size_t>(y) * (n + 1) + x + 1] + row;
-            }
+    // no lone specks, no holes between two crowns
+    g.cells.assign(all, Greenery::other);
+    {
+        const auto f = mean_of(leaves, n, 2);
+        for (std::size_t i = 0; i < all; ++i) {
+            leaves[i] = f[i] > 0.5f ? 1.f : 0.f;
+            if (leaves[i] > 0) twigs[i] = 0;
         }
-        return s;
-    };
-    const auto over = [&](const std::vector<double>& s, int x, int y, int r, double& cnt) {
-        const int x0 = (std::max)(0, x - r), y0 = (std::max)(0, y - r), x1 = (std::min)(n, x + r + 1), y1 = (std::min)(n, y + r + 1);
-        cnt = static_cast<double>(x1 - x0) * (y1 - y0);
-        const auto at = [&](int a, int b) { return s[static_cast<std::size_t>(b) * (n + 1) + a]; };
-        return at(x1, y1) - at(x0, y1) - at(x1, y0) + at(x0, y0);
-    };
-    const auto s1 = summed([&](std::size_t i) { return static_cast<double>(lum[i]); });
-    const auto s2 = summed([&](std::size_t i) { return static_cast<double>(lum[i]) * lum[i]; });
-    const auto s3 = summed([&](std::size_t i) { return static_cast<double>(rough[i]); });
-    std::vector<char> crown(lum.size(), 0);
-    for (int y = 0; y < n; ++y)
-        for (int x = 0; x < n; ++x) {
-            if (!leaf[id(x, y)]) continue;
-            double c = 0;
-            const double mean = over(s1, x, y, 2, c) / c, var = (std::max)(0.0, over(s2, x, y, 2, c) / c - mean * mean), fine = over(s3, x, y, 2, c) / c;
-            const double uneven = std::sqrt(var) + fine * 0.6, l = lum[id(x, y)];
-            crown[id(x, y)] = l < 62 || (l < 105 && uneven > 7) || uneven > 14;
-        }
-    // how wide a disc of crown fits round each place
-    const auto sc = summed([&](std::size_t i) { return static_cast<double>(crown[i]); });
+        const auto t = mean_of(twigs, n, 3), l = mean_of(leaves, n, 3);
+        for (std::size_t i = 0; i < all; ++i)
+            g.cells[i] = leaves[i] > 0 ? Greenery::crown : t[i] > 0.3f && t[i] + l[i] > 0.62f ? Greenery::bare : plant[i] ? Greenery::lawn : Greenery::other;
+    }
+    // How wide a disc of leaves fits round each place, up to 6 m: a wider crown is made of several. The lightest place of
+    // a crown is its top.
+    constexpr int kWide = 6;
+    std::vector<std::pair<int, int>> ring[kWide + 1];
+    for (int y = -kWide; y <= kWide; ++y)
+        for (int x = -kWide; x <= kWide; ++x)
+            for (int w = 1; w <= kWide; ++w)
+                if (x * x + y * y <= w * w + 1) {
+                    ring[w].push_back({x, y});
+                    break;
+                }
     struct At {
-        float r, dark;
+        float key, r;
         int x, y;
     };
     std::vector<At> v;
+    const auto close = mean_of(lum, n, 1);
+    const auto leafy = [&](int x, int y) { return x < 0 || y < 0 || x >= n || y >= n || g.cells[id(x, y)] >= Greenery::crown; };
     for (int y = 0; y < n; ++y)
         for (int x = 0; x < n; ++x) {
-            if (!crown[id(x, y)]) continue;
-            double c = 0;
-            if (over(sc, x, y, 1, c) < c * 0.75) continue;
+            if (!leafy(x, y)) continue;
+            int in = 0, whole = 0;
             float best = 0;
-            double full = 0;
-            for (int r = 2; r <= 8; ++r) {
-                int in = 0, all = 0;
-                for (int b = -r; b <= r; ++b)
-                    for (int a = -r; a <= r; ++a) {
-                        if (a * a + b * b > r * r + 1 || x + a < 0 || y + b < 0 || x + a >= n || y + b >= n) continue;
-                        ++all;
-                        in += crown[id(x + a, y + b)];
-                    }
-                full = static_cast<double>(in) / all;
-                if (full < 0.80) break;
-                best = static_cast<float>(r) + static_cast<float>(full - 0.8) * 4.f;
+            for (int w = 1; w <= kWide; ++w) {
+                for (const auto& [a, c] : ring[w]) ++whole, in += leafy(x + a, y + c);
+                const float full = static_cast<float>(in) / static_cast<float>(whole);
+                if (full < 0.8f) break;
+                best = static_cast<float>(w) + (full - 0.8f) * 4.5f;
             }
-            if (best > 0) v.push_back({best, static_cast<float>(over(s1, x, y, 2, c) / c), x, y});
+            if (best < 1.6f) continue;
+            const auto i = id(x, y);
+            v.push_back({best + 1.5f * (std::clamp)(close[i] / (std::max)(mean[i], 8.f) - 1.f, -0.3f, 0.3f), best, x, y});
         }
-    std::sort(v.begin(), v.end(), [](const At& a, const At& b) {
-        return a.r != b.r ? a.r > b.r : a.dark != b.dark ? a.dark < b.dark : a.y != b.y ? a.y < b.y : a.x < b.x;
-    });
-    // A crown throws a shadow, all of them the same way: dark, without colour, just past its edge. The way most of them
-    // have it is found first; then what is green, light and has none is a patch of the lawn, not a tree.
-    std::vector<float> l2(lum);
-    float usual = 0;
-    if (!l2.empty()) std::nth_element(l2.begin(), l2.begin() + static_cast<std::ptrdiff_t>(l2.size() / 2), l2.end()), usual = l2[l2.size() / 2];
-    constexpr double kWays[8][2] = {{1, 0}, {0.707, 0.707}, {0, 1}, {-0.707, 0.707}, {-1, 0}, {-0.707, -0.707}, {0, -1}, {0.707, -0.707}};
-    const auto shade = [&](const At& a, int w) { // 0..1, how much of the places past its edge that way is shade
-        int in = 0, all = 0;
-        for (double d = a.r + 0.5; d <= a.r + 3.0; d += 1)
-            for (const double s : {-1.5, 0.0, 1.5}) {
-                const int x = a.x + static_cast<int>(std::lround(kWays[w][0] * d - kWays[w][1] * s)), y = a.y + static_cast<int>(std::lround(kWays[w][1] * d + kWays[w][0] * s));
-                if (x < 0 || y < 0 || x >= n || y >= n) continue;
-                ++all, in += lum[id(x, y)] < usual * 0.62f;
-            }
-        return all ? static_cast<double>(in) / all : 0.0;
-    };
-    double sum[8] = {}, most = 0, whole = 0;
-    int way = 0;
-    std::size_t asked = 0;
-    for (std::size_t i = 0; i < v.size(); i += 7) {
-        if (v[i].r < 2 || v[i].r > 5) continue;
-        ++asked;
-        for (int w = 0; w < 8; ++w) sum[w] += shade(v[i], w);
-    }
-    for (int w = 0; w < 8; ++w) {
-        whole += sum[w] / 8;
-        if (sum[w] > most) most = sum[w], way = w;
-    }
-    if (asked > 40 && most > whole * 1.35 && most > 0.12 * static_cast<double>(asked))
-        std::erase_if(v, [&](const At& a) { return a.dark > usual * 0.78f && a.dark > 78 && shade(a, way) < 0.12 && shade(a, (way + 1) % 8) < 0.12 && shade(a, (way + 7) % 8) < 0.12; });
-    // the widest first; the next stands no nearer than their crowns allow
-    std::vector<char> gone(lum.size(), 0);
+    std::sort(v.begin(), v.end(), [](const At& a, const At& c) { return a.key != c.key ? a.key > c.key : a.y != c.y ? a.y < c.y : a.x < c.x; });
+    std::vector<char> gone(all, 0); // the next stands no nearer than its crown allows
     for (const auto& a : v) {
         if (gone[id(a.x, a.y)]) continue;
-        const double r = (std::min)(8.0, static_cast<double>(a.r));
-        out.push_back({(a.x + 0.5) * side / n, (a.y + 0.5) * side / n, r});
-        const int k = static_cast<int>(std::ceil(r * 1.45 + 1));
-        for (int b = -k; b <= k; ++b)
-            for (int c = -k; c <= k; ++c)
-                if (b * b + c * c <= k * k && a.x + c >= 0 && a.y + b >= 0 && a.x + c < n && a.y + b < n) gone[id(a.x + c, a.y + b)] = 1;
+        g.crowns.push_back({(a.x + 0.5) * side / n, (a.y + 0.5) * side / n, a.r, g.cells[id(a.x, a.y)] == Greenery::bare});
+        const int w = static_cast<int>(std::ceil(a.r * 1.15f + 1));
+        for (int y = -w; y <= w; ++y)
+            for (int x = -w; x <= w; ++x)
+                if (x * x + y * y <= w * w && a.x + x >= 0 && a.y + y >= 0 && a.x + x < n && a.y + y < n) gone[id(a.x + x, a.y + y)] = 1;
     }
-    return out;
+    return g;
 }
 
 // Is there a car at c (metres from the photo's south-west corner), standing along d? in: the unit vector towards the

@@ -57,6 +57,7 @@ struct Options {
     bool lamps = true;
     bool parked = true;                  // Generic/car_park.sco spaces along the kerbs with a parking strip
     bool signals = true;
+    int textures = 0;                    // the streets' pictures: 0 the city's, 1 the game's own, 2 both (street_look.hpp)
     bool aerials = true;                 // keep the aerial of each tile for the editor
     bool nearby_lines = true;            // the other lines on these streets, as AI traffic
     int max_nearby = 1000; // (stretches: a line that only crosses has one at every corner)

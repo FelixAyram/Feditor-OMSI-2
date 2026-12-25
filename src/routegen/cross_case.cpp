@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <sstream>
 
@@ -231,14 +232,69 @@ std::vector<V2d> line_of(const editor::JunctionPath& p, V2d mid) {
     return o;
 }
 
+std::function<bool(float, float)> grass_on(const SeenAt& seen, const std::vector<editor::JunctionWay>& ways) {
+    std::vector<float> a, b;
+    for (const auto& w : ways)
+        for (std::size_t i = 1; i < w.x.size(); ++i)
+            for (int s = 0; s < 20; ++s) {
+                const double u = (s + 0.5) / 20;
+                const Rgb k = seen({w.x[i - 1] + (w.x[i] - w.x[i - 1]) * u, w.y[i - 1] + (w.y[i] - w.y[i - 1]) * u});
+                if (k.r > 40 && k.b > 40 && k.g < 200) a.push_back(k.g / k.r), b.push_back(k.g / k.b);
+            }
+    const auto mid = [](std::vector<float>& q) {
+        if (q.size() <= 30) return 1.f;
+        const auto at = q.begin() + static_cast<std::ptrdiff_t>(q.size() / 2);
+        std::nth_element(q.begin(), at, q.end());
+        return (std::clamp)(*at, 0.8f, 1.4f);
+    };
+    return [seen, kr = mid(a), kb = mid(b)](float x, float y) {
+        const Rgb k = seen({x, y});
+        const float r = k.r * kr, bl = k.b * kb;
+        return 2 * k.g - r - bl > 14 && k.g > r - 10; // (dry grass too)
+    };
+}
+
 std::string CrossFlaws::text() const {
     char b[240];
-    std::snprintf(b, sizeof(b), "score %.0f off %d lane %.1f hole %.1f street %.1f lost %.1f extra %.0f tight %d kink %d none %d%s", score(), off, lane, hole, street, lost, extra,
-                  tight, kink, none, error ? " ERROR" : "");
+    std::snprintf(b, sizeof(b), "score %.0f off %d lane %.1f hole %.1f street %.1f lost %.1f extra %.0f tight %d kink %d none %d%s%s", score(), off, lane, hole, street, lost, extra,
+                  tight, kink, none, error ? " ERROR" : "", proven > 0.5 ? (" seen " + std::to_string(std::lround(proven))).c_str() : "");
     return b;
 }
 
-CrossFlaws flaws_of(const editor::JunctionResult& r, const editor::JunctionParams& p, const std::vector<editor::JunctionWay>& near_) {
+// Where the photo shows road (cells of `cell` m): the colour the mapped streets have down their middles, most of what is
+// round a place too. Empty: it does not tell.
+static std::vector<char> seen_road(const SeenAt& seen, V2d lo, double cell, int w, int h, const std::function<bool(int, int)>& middle) {
+    const auto n = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
+    std::vector<float> l(n), a(n), b(n);
+    std::vector<float> m[3];
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const Rgb k = seen(lo + V2d{(x + 0.5) * cell, (y + 0.5) * cell});
+            const auto i = static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x);
+            l[i] = (k.r + k.g + k.b) / 3, a[i] = k.r - k.g, b[i] = k.g - k.b;
+            if (l[i] > 1 && middle(x, y)) m[0].push_back(l[i]), m[1].push_back(a[i]), m[2].push_back(b[i]);
+        }
+    if (m[0].size() < 40) return {};
+    float mid[3];
+    for (int k = 0; k < 3; ++k) {
+        const auto at = m[k].begin() + static_cast<std::ptrdiff_t>(m[k].size() / 2);
+        std::nth_element(m[k].begin(), at, m[k].end());
+        mid[k] = *at;
+    }
+    std::vector<char> is(n, 0), out(n, 0);
+    for (std::size_t i = 0; i < n; ++i)
+        is[i] = std::fabs(a[i] - mid[1]) <= 10 && std::fabs(b[i] - mid[2]) <= 12 && l[i] >= 0.55f * mid[0] && l[i] <= 1.6f * mid[0] + 10;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            int k = 0, all = 0;
+            for (int q = (std::max)(0, y - 1); q <= (std::min)(h - 1, y + 1); ++q)
+                for (int p = (std::max)(0, x - 1); p <= (std::min)(w - 1, x + 1); ++p) ++all, k += is[static_cast<std::size_t>(q) * static_cast<std::size_t>(w) + static_cast<std::size_t>(p)];
+            out[static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x)] = k * 2 > all;
+        }
+    return out;
+}
+
+CrossFlaws flaws_of(const editor::JunctionResult& r, const editor::JunctionParams& p, const std::vector<editor::JunctionWay>& near_, const SeenAt* seen) {
     CrossFlaws f;
     if (!r.error.empty() || r.mesh.triangles.empty()) {
         f.error = true;
@@ -275,9 +331,11 @@ CrossFlaws flaws_of(const editor::JunctionResult& r, const editor::JunctionParam
                 if (zz > z[k]) z[k] = zz, top[k] = road ? 0 : 1;
             }
     }
-    // what each place should be: bit 1 a street of this crossing, 2 another street's (or this one's, past its mouth), 4 a bus' room
+    // what each place should be: bit 1 a street of this crossing, 2 another street's (or this one's, past its mouth), 4 a bus' room, 8 the
+    // middle of a street
     std::vector<unsigned char> want(N, 0);
-    const auto strip = [&](V2d a, V2d b, double half, unsigned char bit, bool flat) {
+    // (end0, end1: a street's own end is flat, its bends are round)
+    const auto strip = [&](V2d a, V2d b, double half, unsigned char bit, bool flat, bool end0 = false, bool end1 = false) {
         const V2d d = norm(b - a);
         const double l = len(b - a);
         const int ix0 = (std::max)(0, static_cast<int>(((std::min)(a.x, b.x) - half - x0) / kC)), ix1 = (std::min)(W - 1, static_cast<int>(((std::max)(a.x, b.x) + half - x0) / kC));
@@ -286,14 +344,24 @@ CrossFlaws flaws_of(const editor::JunctionResult& r, const editor::JunctionParam
             for (int ix = ix0; ix <= ix1; ++ix) {
                 const V2d q{x0 + (ix + 0.5) * kC, y0 + (iy + 0.5) * kC};
                 const double s = dot(q - a, d);
-                if (flat ? s < 0 || s > l || std::fabs(cross(d, q - a)) > half : seg_dist(q, a, b) > half) continue;
+                if (flat ? s < 0 || s > l || std::fabs(cross(d, q - a)) > half : seg_dist(q, a, b) > half || (end0 && s < 0) || (end1 && s > l)) continue;
                 want[static_cast<std::size_t>(iy) * static_cast<std::size_t>(W) + static_cast<std::size_t>(ix)] |= bit;
             }
     };
     for (const auto& w : p.ways)
-        for (std::size_t i = 1; i < w.x.size(); ++i) strip({w.x[i - 1], w.y[i - 1]}, {w.x[i], w.y[i]}, w.half - 0.3, 1, w.x.size() == 2 && i == 1);
+        for (std::size_t i = 1; i < w.x.size(); ++i) strip({w.x[i - 1], w.y[i - 1]}, {w.x[i], w.y[i]}, w.half - 0.3, 1, false, i == 1, i + 1 == w.x.size());
+    // (a street that runs into a ring ends on the ring's middle line, half its own width round: that is not a street over the island)
+    if (p.kind == 1 && p.ring_at && !p.dome && p.ring_radius > p.ring_width)
+        for (int iy = 0; iy < H; ++iy)
+            for (int ix = 0; ix < W; ++ix)
+                if (std::hypot(x0 + (ix + 0.5) * kC - p.ring_x, y0 + (iy + 0.5) * kC - p.ring_y) < p.ring_radius - p.ring_width)
+                    want[static_cast<std::size_t>(iy) * static_cast<std::size_t>(W) + static_cast<std::size_t>(ix)] = 0;
     for (const auto& w : near_)
         for (std::size_t i = 1; i < w.x.size(); ++i) strip({w.x[i - 1], w.y[i - 1]}, {w.x[i], w.y[i]}, w.half - 0.3, 2, true);
+    if (seen)
+        for (const auto* l : {&p.ways, &near_})
+            for (const auto& w : *l)
+                for (std::size_t i = 1; i < w.x.size(); ++i) strip({w.x[i - 1], w.y[i - 1]}, {w.x[i], w.y[i]}, w.half * 0.5, 8, true);
     for (const auto& a : r.arms) {
         const V2d m{a.mouth_x, a.mouth_y}, d{a.dir_x, a.dir_y}, q = right_of(d) * (0.5 * (a.u_l + a.u_r));
         if (!a.median) strip(m + q - d * 0.15, m + q + d * 14, 0.5 * (a.u_r - a.u_l) - 0.3, 2, true);
@@ -331,14 +399,21 @@ CrossFlaws flaws_of(const editor::JunctionResult& r, const editor::JunctionParam
         st.pop_back();
         go(k % W + 1, k / W), go(k % W - 1, k / W), go(k % W, k / W + 1), go(k % W, k / W - 1);
     }
+    std::vector<char> road; // (by 2 x 2 cells)
+    const int W2 = (W + 1) / 2, H2 = (H + 1) / 2;
+    if (seen && *seen)
+        road = seen_road(*seen, {x0, y0}, kC * 2, W2, H2, [&](int x, int y) { return (want[static_cast<std::size_t>(y) * 2 * static_cast<std::size_t>(W) + static_cast<std::size_t>(x) * 2] & 8) != 0; });
     constexpr double kA = kC * kC;
     for (std::size_t k = 0; k < N; ++k) {
-        const auto w = want[k];
+        const auto w = want[k] & 7;
         if (top[k] < 0 && !out[k] && !(w & 2)) f.hole += kA;
         if (top[k] != 0 && (w & 4) && !(w & 2)) f.lane += kA;
         if (top[k] == 1 && (w & 2)) f.street += kA;
         if (top[k] != 0 && (w & 1) && !(w & 2)) f.lost += kA;
-        if (top[k] == 0 && !w) f.extra += kA;
+        if (top[k] == 0 && !w) {
+            const std::size_t at = k / static_cast<std::size_t>(W) / 2 * static_cast<std::size_t>(W2) + k % static_cast<std::size_t>(W) / 2;
+            (!road.empty() && road[at] ? f.proven : f.extra) += kA;
+        }
     }
     return f;
 }

@@ -136,6 +136,7 @@ void Gen::share_crossings() {
         std::string key = net.clusters[c].signals ? "L" : "-";
         const auto look = cross_look(ci); // (the object has one asphalt and one sidewalk)
         key += std::to_string(look.first) + "." + std::to_string(look.second) + (yellow_box(ci) ? "y|" : "|");
+        if (const auto it = corner_r.find(net.clusters[c].nodes[0]); it != corner_r.end()) key += "r" + std::to_string(static_cast<int>(it->second * 10)) + "|"; // (one node: ends_of)
         for (const auto& k : ks) key += k + "|";
         auto& leads = known[key];
         struct Fit {

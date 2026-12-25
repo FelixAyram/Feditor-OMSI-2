@@ -2315,6 +2315,158 @@ int lane_spline_cases(const std::filesystem::path& root, const std::filesystem::
 
 // JIDS=a,b,c JMAP=<map>: a junction from those splines of the map (world positions from the tile layout), and how
 // far the plate leaves the straight line between the two widest facing mouths ("belly") at each lateral offset.
+// A crossing on its streets' own ground (JunctionParams::ways): a wide street that ends at a narrow one stops at its far
+// kerb (its round end stood out past it), and has its whole width up to it.
+int ground_case(const std::filesystem::path& root) {
+    const auto ss = root / "Splines" / "ADDON_SimpleStreets";
+    std::vector<map::SplineInst> s;
+    s.push_back(road(ss / "RQ_10,5_2spur_7,5m_Sidewalk.sli", 16.f, 0.f, 90.f, 40.f, false, 801));
+    s.push_back(road(ss / "RQ_10,5_2spur_7,5m_Sidewalk.sli", -16.f, 0.f, 270.f, 40.f, false, 802));
+    s.push_back(road(ss / "RQ_20_4_spur_15m_Sidewalk.sli", 0.f, 20.f, 0.f, 40.f, false, 803));
+    editor::JunctionParams p{};
+    p.quiet = true;
+    p.ways_first = true;
+    p.ways.push_back({{0.f, 17.f}, {0.f, 0.f}, 3.75f});
+    p.ways.push_back({{0.f, -17.f}, {0.f, 0.f}, 3.75f});
+    p.ways.push_back({{0.f, 0.f}, {0.f, 21.f}, 8.5f});
+    const auto r = editor::build_junction(s, root, p);
+    const auto on = [&](float x, float y) { return plate_z(r, x - r.cx, y - r.cy).has_value(); };
+    const bool past = on(0.f, -5.5f) || on(3.f, -5.f), full = on(0.f, -3.f) && on(8.f, 5.f) && on(-8.f, 5.f) && on(0.f, 15.f);
+    const bool ok = r.error.empty() && r.from_ways && !past && full && r.off_road_paths == 0;
+    std::printf("ground crossing: from its streets %d (%s)  past the far kerb %d  whole width %d  off-road %d  %s\n", r.from_ways ? 1 : 0, r.ways_note.c_str(),
+                past ? 1 : 0, full ? 1 : 0, r.off_road_paths, ok ? "OK" : "BAD");
+    return ok ? 0 : 1;
+}
+
+// What a crossing is told of the real one: a corner's kerb as a line, an island, the zebra off square, the stop line's place.
+int real_case(const std::filesystem::path& root) {
+    const auto sli = root / "Splines" / "ADDON_SimpleStreets" / "RQ_10,5_2spur_7,5m_Sidewalk.sli";
+    std::vector<map::SplineInst> s;
+    s.push_back(road(sli, 18.f, 0.f, 90.f, 40.f, false, 821));
+    s.push_back(road(sli, 0.f, 18.f, 0.f, 40.f, false, 822));
+    s.push_back(road(sli, -18.f, 0.f, 270.f, 40.f, false, 823));
+    s.push_back(road(sli, 0.f, -18.f, 180.f, 40.f, false, 824));
+    int bad = 0;
+    for (const bool ground : {false, true}) {
+        editor::JunctionParams p{};
+        p.quiet = true;
+        p.crossings = true;
+        p.corner_radius = 4.f;
+        p.refuges = p.turn_islands = false;
+        if (ground) {
+            p.ways_first = true;
+            p.ways.push_back({{0.f, 19.f}, {0.f, 0.f}, 3.75f});
+            p.ways.push_back({{0.f, 0.f}, {0.f, 19.f}, 3.75f});
+            p.ways.push_back({{0.f, -19.f}, {0.f, 0.f}, 3.75f});
+            p.ways.push_back({{0.f, 0.f}, {0.f, -19.f}, 3.75f});
+        }
+        const auto was = editor::build_junction(s, root, p);
+        // the corner between the road to the east and the one to the north cut off at a slant (its round one stays inside x + y = 13)
+        int ci = -1;
+        const int n = static_cast<int>(was.arms.size());
+        for (int i = 0; i < n; ++i)
+            if (was.arms[static_cast<std::size_t>(i)].spline_id == 821 && was.arms[static_cast<std::size_t>((i + 1) % n)].spline_id == 822) ci = i;
+        auto q = p;
+        if (ci >= 0) {
+            q.corner_kerbs.resize(static_cast<std::size_t>(n));
+            q.corner_kerbs[static_cast<std::size_t>(ci)] = {{18.f, 3.75f}, {14.f, 3.75f}, {3.75f, 14.f}, {3.75f, 18.f}};
+        }
+        // a big island over the south-west corner's asphalt and the lanes: only what no car uses may be left of it
+        editor::RealIsland isl;
+        isl.x = {-3.f, 3.f, 3.f, -3.f}, isl.y = {-3.f, -3.f, 3.f, 3.f};
+        q.real_islands.push_back(isl);
+        editor::JunctionArmOpt o{};
+        o.spline_id = 823, o.zebra_dep = 6.f, o.zebra_turn = 20.f, o.zebra_wide = 4.f, o.stop_dep = 2.f;
+        q.arm_opts.push_back(o);
+        const auto r = editor::build_junction(s, root, q);
+        const auto on = [&](const editor::JunctionResult& j, float x, float y) { return plate_z(j, x - j.cx, y - j.cy).has_value(); };
+        const bool cut_was = on(was, 8.f, 8.f), cut_now = on(r, 8.f, 8.f), behind = on(r, 10.f, 10.f), others = on(r, -8.f, 8.f);
+        float dep = 0.f, skew = 0.f;
+        for (const auto& a : r.arms)
+            if (a.spline_id == 823) dep = a.zebra_dep, skew = a.zebra_dl - a.zebra_dr;
+        // (no car over what is left of the island)
+        int over = 0;
+        for (const auto& i : r.islands)
+            for (const auto& c : r.paths) {
+                if (c.typ != 0 || i.x.size() < 3) continue;
+                bool in = false;
+                const float x = c.x + r.cx, y = c.y + r.cy;
+                for (std::size_t k = 0, j = i.x.size() - 1; k < i.x.size(); j = k++)
+                    if ((i.y[k] > y) != (i.y[j] > y) && x < (i.x[j] - i.x[k]) * (y - i.y[k]) / (i.y[j] - i.y[k]) + i.x[k]) in = !in;
+                over += in ? 1 : 0;
+            }
+        const bool ok = r.error.empty() && ci >= 0 && r.from_ways == ground && !cut_was && cut_now && !behind && !others && over == 0 && r.off_road_paths <= was.off_road_paths &&
+                        std::fabs(dep - 6.f) < 0.3f && std::fabs(skew - 7.5f * std::tan(20.f * 3.14159265f / 180.f)) < 0.05f;
+        std::printf("real crossing (%s): corner %d %d behind it %d, others as they were %d, cars over the island %d, zebra %.2f m in, ends %.2f m apart  %s\n",
+                    ground ? "ground" : "plain", cut_was ? 1 : 0, cut_now ? 1 : 0, behind ? 1 : 0, others ? 0 : 1, over, dep, skew, ok ? "OK" : "BAD");
+        if (!ok) ++bad;
+    }
+    return bad;
+}
+
+// A metrobus down the middle of an avenue, its lanes a road of their own beside the avenue's: a light of its own, and
+// the cars that turn over it never green with it.
+int metrobus_case(const std::filesystem::path& root) {
+    const auto sli = root / "Splines" / "ADDON_SimpleStreets" / "RQ_10,5_2spur_7,5m_Sidewalk.sli";
+    std::vector<map::SplineInst> s;
+    s.push_back(road(sli, 18.f, 0.f, 90.f, 40.f, false, 811)); // the metrobus
+    s.push_back(road(sli, -18.f, 0.f, 270.f, 40.f, false, 812));
+    s.push_back(road(sli, 18.f, 14.f, 90.f, 40.f, false, 813)); // the avenue
+    s.push_back(road(sli, -18.f, 14.f, 270.f, 40.f, false, 814));
+    s.push_back(road(sli, 0.f, 30.f, 0.f, 40.f, false, 815)); // the street across
+    s.push_back(road(sli, 0.f, -16.f, 180.f, 40.f, false, 816));
+    editor::JunctionParams p{};
+    p.quiet = true;
+    p.crossings = true;
+    p.bus_no_across = false;
+    p.signals.enabled = true;
+    p.signals.by_axis = true;
+    p.signals.turn_arrows = false;
+    p.signals.bus_own = true;
+    for (const std::int32_t id : {811, 812})
+        for (int k = 0; k < 4; ++k) {
+            editor::JunctionLaneOpt o;
+            o.spline_id = id;
+            o.sli_path = k;
+            o.bus = true;
+            p.lane_opts.push_back(o);
+        }
+    const auto r = editor::build_junction(s, root, p);
+    int buses = 0, turns = 0, posts = 0;
+    float both = 0.f;
+    const float cycle = r.signals.cycle;
+    for (const auto& a : r.signals.lights) {
+        turns += a.kind == 1 ? 1 : 0;
+        if (a.kind != 3) continue;
+        ++buses;
+        for (const auto& b : r.signals.lights) {
+            if (b.kind != 1) continue;
+            for (const auto& [s0, l0] : editor::junction_greens(a, cycle))
+                for (const auto& [s1, l1] : editor::junction_greens(b, cycle))
+                    for (const float o : {-cycle, 0.f, cycle}) both += (std::max)(0.f, (std::min)(s0 + l0, s1 + l1 + o) - (std::max)(s0, s1 + o));
+        }
+    }
+    for (const auto& q : r.signals.poles) posts += q.kind == 3 ? 1 : 0;
+    // every turn off the avenue that crosses the metrobus waits for the arrow, and the buses for their own light
+    int loose = 0;
+    const int n = static_cast<int>(r.arms.size());
+    for (const auto& q : r.paths) {
+        if (q.typ != 0 || !q.first || q.from_arm < 0) continue;
+        const bool bus = q.from_spline == 811 || q.from_spline == 812, avenue = q.from_spline == 813 || q.from_spline == 814;
+        const int kind = q.tl >= 0 && q.tl < static_cast<int>(r.signals.lights.size()) ? r.signals.lights[static_cast<std::size_t>(q.tl)].kind : -1;
+        if (bus && kind != 3) ++loose;
+        bool over = false;
+        for (int b = 0; b < n && avenue && q.move > 0; ++b)
+            if (r.arms[static_cast<std::size_t>(b)].spline_id == 811 || r.arms[static_cast<std::size_t>(b)].spline_id == 812)
+                over |= r.move_cross[static_cast<std::size_t>((q.from_arm * 3 + q.move) * n * 3 + b * 3)] != 0;
+        if (over && kind != 1) ++loose;
+    }
+    const bool ok = r.error.empty() && buses == 2 && posts == 2 && turns > 0 && both < 0.05f && loose == 0;
+    std::printf("metrobus: %d lights and %d posts of its own, %d turn lights, green together %.1f s, links on the wrong light %d, %zu stages, cycle %.0f  %s\n",
+                buses, posts, turns, both, loose, r.signals.stages.size(), cycle, ok ? "OK" : "BAD");
+    return ok ? 0 : 1;
+}
+
 int ids_case(const std::filesystem::path& root, const std::filesystem::path& out, const char* mapname, const char* ids) {
     std::set<std::int32_t> want;
     for (const char* p = ids; *p;) {
@@ -2828,6 +2980,9 @@ int main(int argc, char** argv) {
     fails += scenarios_photos(root, out);
     fails += steep_cases(root, out);
     fails += lane_spline_cases(root, out);
+    fails += ground_case(root);
+    fails += real_case(root);
+    fails += metrobus_case(root);
     std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
     return fails ? 1 : 0;
 }

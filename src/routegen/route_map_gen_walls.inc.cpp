@@ -129,7 +129,8 @@ void Gen::hide_walls() {
         const auto m = p.size();
         const bool roof = opt.keep_roofs;
         double top = b.ours ? b.top : b.base; // (of a game's building only the slab is ours)
-        if (b.ours && l.h.gable && m == 4 && roof) top += (std::min)(len(p[1] - p[0]), len(p[2] - p[1])) * 0.5 * 0.55;
+        if (b.ours && roof && l.shape.mine) top += l.shape.rise;
+        else if (b.ours && l.h.gable && m == 4 && roof) top += (std::min)(len(p[1] - p[0]), len(p[2] - p[1])) * 0.5 * 0.55;
         std::vector<int> near_eyes, far_eyes; // (nearest streets first: most walls that are seen are seen from there)
         const auto ec = cell(l.c);
         for (int r = 0; r <= 10; ++r)

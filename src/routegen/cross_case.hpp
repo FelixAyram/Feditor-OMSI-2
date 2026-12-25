@@ -2,6 +2,7 @@
 // One crossing of the generator on its own: what it is made from, kept in a file (cross_sim.exe makes it again in a
 // moment, with no map), and what is wrong with the result.
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -31,6 +32,10 @@ bool load_case(const std::filesystem::path& dir, int id, CrossCase& c);
 // The streets' ground inside a crossing and the way each allowed turn takes through them, for the crossing tool.
 void ground_of(const Network& n, int cluster, const std::vector<int>& inner, const TurnRules& t, editor::JunctionParams& p);
 
+// Is there grass at a place on the photo? Asphalt is grey: what colour it has down the middle of the streets is the photo's own
+// tint (greenish over Buenos Aires), and is taken off first.
+[[nodiscard]] std::function<bool(float, float)> grass_on(const SeenAt& seen, const std::vector<editor::JunctionWay>& ways);
+
 struct CrossFlaws {
     int off = 0;         // links whose line comes too near a kerb
     double lane = 0;     // m2 a bus takes along the links that are no asphalt
@@ -38,6 +43,7 @@ struct CrossFlaws {
     double street = 0;   // m2 of a street's own asphalt (its own or a neighbour's) under a sidewalk or an island
     double lost = 0;     // m2 the map has as street and the crossing not as asphalt
     double extra = 0;    // m2 of asphalt neither on a street, nor used by a link, nor by a street's corner
+    double proven = 0;   // m2 of the like where the photo shows road: no flaw
     int tight = 0;       // links with a bend no bus makes (under 5 m)
     int kink = 0;        // links that start or end across their lane
     int none = 0;        // roads with traffic coming in and no link
@@ -47,7 +53,8 @@ struct CrossFlaws {
     }
     [[nodiscard]] std::string text() const;
 };
-[[nodiscard]] CrossFlaws flaws_of(const editor::JunctionResult& r, const editor::JunctionParams& p, const std::vector<editor::JunctionWay>& near_);
+[[nodiscard]] CrossFlaws flaws_of(const editor::JunctionResult& r, const editor::JunctionParams& p, const std::vector<editor::JunctionWay>& near_,
+                                  const SeenAt* seen = nullptr); // (the photo, in the arms' own coordinates)
 // points along a path every ~0.5 m (world: the result's own middle added)
 [[nodiscard]] std::vector<V2d> line_of(const editor::JunctionPath& p, V2d mid);
 
