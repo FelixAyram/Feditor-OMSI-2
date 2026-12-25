@@ -733,7 +733,7 @@ void HelloO3dRenderer::gl_render() {
                 bound_tex = tex;
             }
             GLuint trans = 0;
-            if (b.has_transmap && b.srv_gpu.ptr) {
+            if (b.has_transmap && !b.env_mask_file && b.srv_gpu.ptr) {
                 const auto t = gl::mirror::tex_for_gpu(b.srv_gpu.ptr + 3ull * d.srv_stride);
                 trans = t && t->ready ? t->id : g.white; // (not there: opaque, as on D3D12)
             }

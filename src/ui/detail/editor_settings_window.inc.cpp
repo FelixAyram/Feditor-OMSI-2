@@ -654,6 +654,10 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
         changed |= check(i18n::tr_lit("Car park real"), &st.parked_cars_on,
                          i18n::tr_lit("Activado: un auto real de la parklist en cada [carpark_p], "
                                       "como OMSI. Desactivado: las cajas comunes del editor."));
+        if (g_options_traffic) {
+            section(i18n::tr_lit("Comportamiento del tráfico"));
+            g_options_traffic();
+        }
         section(i18n::tr_lit("Bus"));
         check(i18n::tr_lit("Seguir bus IA"), &st.follow_ai_bus,
               i18n::tr_lit("La camara sigue a un bus de servicio al azar (horario del mapa)."));

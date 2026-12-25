@@ -188,6 +188,7 @@ struct MaterialDrawBatch {
     // lenses, displays), 8 bits per channel packed r | g<<8 | b<<16; rides in gDetailDistance on OMSI draws
     float emissive_packed = 0.f;
     bool env_alpha_mask = false; // [matl_transmap] / [matl_envmap_mask]: the reflection by the texture alpha
+    bool env_mask_file = false;  // the file at srv_slot+3 is the [matl_envmap_mask], not a transmap
     bool lightmap_mode = false; // night slot holds a [matl_lightmap] (ADDSMOOTH x albedo), not a night map
     std::string lightmap_var;   // its variable (vehicles): lit as much as the variable says
     float lightmap_scale = -1.f; // the variable's value now; < 0 = no variable (lit in the dark)
@@ -302,6 +303,16 @@ struct GpuMeshChunk {
     bool wind_sway = false;    // vegetation: VS sway + tilted lighting (tree billboards)
     bool interior = false;     // [illumination_interior] names a lamp: lit by its vehicle's [interiorlight]s
     bool vehicle_self = false; // a mesh of the player's bus: its own headlight pools leave it dark
+    bool vehicle_mesh = false; // of OMSI's Vehicles folder: AI traffic and parked cars mirror what their material says
+    // the reflection's bits of gOpacityMapOn (the player's bus keeps the look it had)
+    [[nodiscard]] float env_bits(const MaterialDrawBatch& b) const {
+        if (b.pbr) return 0.f;
+        const bool other = vehicle_mesh && !vehicle_self;
+        float f = other && b.has_envmap ? 8388608.f : 0.f;
+        if (b.env_alpha_mask || (b.env_mask_file && !other)) f += 32.f;
+        if (b.has_transmap && (!b.env_mask_file || other)) f += 32768.f;
+        return f;
+    }
     // the mirrors' glasses in it (a cab's mirrors are often one mesh): which mirror each shows, its middle and radius
     struct MirrorGlass {
         int index = 0;
@@ -659,10 +670,10 @@ float WetNoise(float2 p) {
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
 }
 )"
-R"(
 // The wet road's mirror. gMirror is the last fully drawn scene (taken before the rain and the interface are drawn
 // over it) and gMirrorZ its depth; both are read with the camera THEY were drawn with, so what is mirrored does not
 // slide or jump while the view moves. The mirrored ray is followed through that depth to the thing it meets.
+R"(
 float3 MirrorTap(float2 uv, float spread) { // spread: how many of its pixels the reflection is blurred over
     const float lod = clamp(log2(max(spread, 1.0)), 0.0, gMirCfg.w - 1.0);
     const float dy = 0.9 * exp2(lod) / gMirCfg.y; // (wet asphalt smears what it mirrors up and down)
@@ -670,8 +681,10 @@ float3 MirrorTap(float2 uv, float spread) { // spread: how many of its pixels th
            gMirror.SampleLevel(gSamplerClamp, uv + float2(0.0, dy), lod).rgb * 0.25 +
            gMirror.SampleLevel(gSamplerClamp, uv - float2(0.0, dy), lod).rgb * 0.25;
 }
+)"
 // The live picture: six sides round the camera, 3 x 2; its alpha = how far off what is shown is (log2 m / 10), and under
 // the sides a row of texels with the place each side was taken from (the floats' bytes).
+R"(
 int LiveFace(float3 r) {
     const float3 a = abs(r);
     if (a.z >= a.x && a.z >= a.y) return r.z >= 0.0 ? 4 : 5;
@@ -742,13 +755,21 @@ float3 LiveEnv(float3 P, float3 r, float spread) { // spread: how rough the surf
     if (spread < 0.001) return LiveTap(v, f, dim);
     const float3 a = normalize(cross(v, abs(r.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0))) * spread * length(v);
     const float3 b = cross(normalize(v), a);
-    return LiveTap(v, f, dim) * 0.28 + (LiveTap(v + a, LiveFace(v + a), dim) + LiveTap(v - a, LiveFace(v - a), dim) +
-                                        LiveTap(v + b, LiveFace(v + b), dim) + LiveTap(v - b, LiveFace(v - b), dim)) * 0.18;
+    float3 c = LiveTap(v, f, dim) * 0.28 + (LiveTap(v + a, LiveFace(v + a), dim) + LiveTap(v - a, LiveFace(v - a), dim) +
+                                            LiveTap(v + b, LiveFace(v + b), dim) + LiveTap(v - b, LiveFace(v - b), dim)) * 0.18;
+    [branch] if (spread > 0.010) { // (lacquer: a wider blur, in two rings)
+        const float3 g = (a + b) * 0.36, h = (a - b) * 0.36;
+        c = c * 0.45 + (LiveTap(v + g, LiveFace(v + g), dim) + LiveTap(v - g, LiveFace(v - g), dim) +
+                        LiveTap(v + h, LiveFace(v + h), dim) + LiveTap(v - h, LiveFace(v - h), dim)) * 0.1375;
+    }
+    return c;
 }
 float2 MirrorUv(float4 c) { return float2(0.5 + 0.5 * c.x / c.w, 0.5 - 0.5 * c.y / c.w); }
 float MirrorZ(float2 uv) { return gMirrorZ.Load(int3(uv * gMirCfg.xy, 0)); }
+)"
 // How surely a ray at depth w meets what is drawn at uv: 1 on its face, softly 0 where the ray passes behind it and
 // towards its outline (yes or no there drew the mirror's edges as stairs that crawled with the view).
+R"(
 float MirrorHit(float2 uv, float w, float s) {
     const float2 f = uv * gMirCfg.xy - 0.5;
     const int2 lim = (int2)gMirCfg.xy - 1;
@@ -1163,8 +1184,11 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     // [matl_transmap] (Omsi.exe material setter 0x7fd9b0 sets gMatlTransMapOn; OMSI SDK: the transmap's alpha
     // is the transparency, the texture's own alpha stays the reflection mask). Bound at t5 (slot+3), bit 15.
     float reflMask = albedo.a;
-    if (gMaterialMode < 4.5 && ((((int)(gOpacityMapOn + 0.5)) & 32768) != 0))
-        albedo.a = gDetailMap.Sample(gSampler, uv).a;
+    if (gMaterialMode < 4.5 && ((((int)(gOpacityMapOn + 0.5)) & 32768) != 0)) {
+        const float t5a = gDetailMap.Sample(gSampler, uv).a;
+        if ((((int)(gOpacityMapOn + 0.5)) & 32) != 0) albedo.a = t5a;
+        else reflMask = t5a;
+    }
     // BeamNG material params: t1 = 1x1 solid, rgb = baseColorFactor, a = opacityFactor (always bound in
     // mode 5). gOpacityMapOn bit 0 = opacityMap bound at t7, bit 1 = t0 is a colorMap (baseColorFactor tint).
     if (gMaterialMode > 4.5) {
@@ -1317,6 +1341,7 @@ R"(
             if (mapBits != 0) mapSpec += cc.rgb * att * (1.0 + 2.0 * gNightBlend) * MapSpec(ms, toL / max(dist, 1e-4));
         }
     }
+    float sunSh = 1.0;
     {
         float3 L = normalize(gSunDir);
         float ndl = saturate(dot(N, L));
@@ -1327,6 +1352,7 @@ R"(
             Nsh = normalize(lerp(N, face, saturate(2.0 - pin.viewZ * 0.1)) + L * 0.001);
         }
         float sh = SampleShadowCSM(pin.worldPos, Nsh, pin.viewZ);
+        sunSh = sh;
         if (gMaterialMode < 0.5 && (uint)(gDetailDistance + 0.5) == 0xA8A8A9u) sh = 1.0; // (a traffic light is read in any shade)
         lit += base * gSunColor * ndl * sh * crownSun;
         if (mapBits != 0) lit += gSunColor * sh * MapSpec(ms, L) + mapSpec;
@@ -1351,10 +1377,12 @@ R"(
     // directional light of its own); without it the unlit streets were black
     if (gNightBlend > 0.001)
         lit += base * float3(0.12, 0.14, 0.19) * gNightBlend * (0.30 + 0.20 * saturate(N.z)) * ms.ao; // sky fill (the moon is the directional light, with shadows)
+)"
     // [matl_envmap] (openOMSI / Omsi.exe environment stage): a sphere map looked up by the reflection in
     // the camera's frame (D3DTSS_TCI_SPHEREMAP) and laid over the lit texture (D3DTOP_LERP) by the
     // material's factor times the light the object stands in - glass and paint mirror the sky by day
     // and fade out at night; the alpha stays as it was (a clear pane reflects as faintly as it shows).
+R"(
     float liveK = 0.0; // live reflections: laid over after the tone map (their picture is a finished one)
     float3 liveRgb = float3(0.0, 0.0, 0.0);
     float liveTint = 0.0; // how much a pane darkens what is behind it
@@ -1368,23 +1396,31 @@ R"(
         const float3 rv = float3(dot(r, rgt), dot(r, upv), -dot(r, fwd));
         const float m = 2.0 * sqrt(rv.x * rv.x + rv.y * rv.y + (rv.z + 1.0) * (rv.z + 1.0));
         const float2 envUV = float2(rv.x / max(m, 1e-4) + 0.5, -rv.y / max(m, 1e-4) + 0.5);
-        float3 env = gEnvmap.Sample(gSamplerClamp, envUV).rgb;
+        const int envBits = (int)(gOpacityMapOn + 0.5);
+        const bool env_masked = (envBits & (32 | 32768)) != 0;
+        const bool env_veh = (envBits & 8388608) != 0; // (another vehicle: surface_hlsl.inc)
+        VehEnv ve = (VehEnv)0;
+        if (env_veh) ve = VehicleEnv(normalize(Ngeom), normalize(pin.normal), e, albedo, reflMask, env_masked);
+        float3 env = gEnvmap.SampleBias(gSamplerClamp, envUV, ve.spread * 130.0).rgb;
         if (mapBits != 0) { // (a rough surface mirrors a blurred picture)
             float ew, eh, el;
             gEnvmap.GetDimensions(0, ew, eh, el);
             env = gEnvmap.SampleLevel(gSamplerClamp, envUV, ms.rough * max(el - 2.0, 0.0)).rgb;
         }
+)"
         // (with a [matl_transmap] / [matl_envmap_mask] the stage blends by the texture's alpha times the
         //  light alone - D3DTOP_BLENDCURRENTALPHA; without, by the material's factor. Unmasked, 3_ggr_7's
         //  walls mirrored the sky wall to wall: chrome)
+R"(
         const float daylight = saturate(gAmbientScale + 0.05);
+)"
         // Paint that says nothing about how much it mirrors - [matl_envmap] ... 1 (or 10) with no mask, the
         // stock car bodies, or a mask read from a texture with no alpha channel (a 24-bit repaint samples 255
         // everywhere: the MAN EN92's .bmp schemes) - is a clear coat, as openOMSI shades it: a lacquer's 4 %
         // rising towards grazing (Schlick), not the factor's whole sphere map (every car a chrome mirror).
         // Authored masks (the EN92's own 15 / 74 of 255), factors under 1 (panes, dashboards, building
         // windows) and blended glass keep Omsi.exe's blend.
-        const bool env_masked = ((((int)(gOpacityMapOn + 0.5)) & 32) != 0);
+R"(
         const bool env_glass = gAlphaMode > 1.5 && gAlphaMode < 2.5;
         const bool env_unsaid = !env_glass && (env_masked ? reflMask > 0.998 : gEnvStrength > 0.99);
         float k = env_masked ? saturate(reflMask) * daylight : saturate(gEnvStrength) * daylight;
@@ -1392,6 +1428,12 @@ R"(
             const float nv = saturate(abs(dot(normalize(Ngeom), -e)));
             const float f = 1.0 - nv;
             k = min(0.04 + 0.96 * f * f * f * f * f, 0.45) * daylight;
+        }
+        if (env_veh) {
+            k = ve.k;
+            const float3 Ls = normalize(gSunDir);
+            const float gl = pow(saturate(dot(normalize(Ngeom), normalize(Ls - e))), 140.0);
+            lit += gSunColor * (gl * 0.5 * ve.coat * sunSh * saturate(dot(normalize(Ngeom), Ls) * 4.0));
         }
         [branch] if (gMirCfg2.z > 0.001) {
             const float eyeM = length(pin.worldPos - gCamPos.xyz);
@@ -1408,7 +1450,11 @@ R"(
             if (env_glass && (((int)(gOpacityMapOn + 0.5)) & 262144) != 0) lk *= saturate((eyeM - 2.0) / 3.0);
             liveTint = outer * 0.55 * nearW * ((((int)(gOpacityMapOn + 0.5)) & 262144) != 0 ? saturate((eyeM - 2.0) / 3.0) : 1.0);
             liveK = saturate(lk * gMirCfg2.z) * nearW;
-            [branch] if (liveK > 0.004) liveRgb = LiveEnv(pin.worldPos, r, env_unsaid ? 0.008 : env_masked ? 0.004 : 0.0);
+            if (env_veh) {
+                liveTint = ve.tint * nearW;
+                liveK = ve.live * nearW;
+            }
+            [branch] if (liveK > 0.004) liveRgb = LiveEnv(pin.worldPos, r, env_veh ? ve.spread : env_unsaid ? 0.008 : env_masked ? 0.004 : 0.0);
             k *= 1.0 - nearW;
         }
         lit = lerp(lit, env, k);
@@ -1638,10 +1684,10 @@ float WetNoise(float2 p) {
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
 }
 )"
-R"(
 // The wet road's mirror. gMirror is the last fully drawn scene (taken before the rain and the interface are drawn
 // over it) and gMirrorZ its depth; both are read with the camera THEY were drawn with, so what is mirrored does not
 // slide or jump while the view moves. The mirrored ray is followed through that depth to the thing it meets.
+R"(
 float3 MirrorTap(float2 uv, float spread) { // spread: how many of its pixels the reflection is blurred over
     const float lod = clamp(log2(max(spread, 1.0)), 0.0, gMirCfg.w - 1.0);
     const float dy = 0.9 * exp2(lod) / gMirCfg.y; // (wet asphalt smears what it mirrors up and down)
@@ -1649,8 +1695,10 @@ float3 MirrorTap(float2 uv, float spread) { // spread: how many of its pixels th
            gMirror.SampleLevel(gSamplerClamp, uv + float2(0.0, dy), lod).rgb * 0.25 +
            gMirror.SampleLevel(gSamplerClamp, uv - float2(0.0, dy), lod).rgb * 0.25;
 }
+)"
 // The live picture: six sides round the camera, 3 x 2; its alpha = how far off what is shown is (log2 m / 10), and under
 // the sides a row of texels with the place each side was taken from (the floats' bytes).
+R"(
 int LiveFace(float3 r) {
     const float3 a = abs(r);
     if (a.z >= a.x && a.z >= a.y) return r.z >= 0.0 ? 4 : 5;
@@ -1721,13 +1769,21 @@ float3 LiveEnv(float3 P, float3 r, float spread) { // spread: how rough the surf
     if (spread < 0.001) return LiveTap(v, f, dim);
     const float3 a = normalize(cross(v, abs(r.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0))) * spread * length(v);
     const float3 b = cross(normalize(v), a);
-    return LiveTap(v, f, dim) * 0.28 + (LiveTap(v + a, LiveFace(v + a), dim) + LiveTap(v - a, LiveFace(v - a), dim) +
-                                        LiveTap(v + b, LiveFace(v + b), dim) + LiveTap(v - b, LiveFace(v - b), dim)) * 0.18;
+    float3 c = LiveTap(v, f, dim) * 0.28 + (LiveTap(v + a, LiveFace(v + a), dim) + LiveTap(v - a, LiveFace(v - a), dim) +
+                                            LiveTap(v + b, LiveFace(v + b), dim) + LiveTap(v - b, LiveFace(v - b), dim)) * 0.18;
+    [branch] if (spread > 0.010) { // (lacquer: a wider blur, in two rings)
+        const float3 g = (a + b) * 0.36, h = (a - b) * 0.36;
+        c = c * 0.45 + (LiveTap(v + g, LiveFace(v + g), dim) + LiveTap(v - g, LiveFace(v - g), dim) +
+                        LiveTap(v + h, LiveFace(v + h), dim) + LiveTap(v - h, LiveFace(v - h), dim)) * 0.1375;
+    }
+    return c;
 }
 float2 MirrorUv(float4 c) { return float2(0.5 + 0.5 * c.x / c.w, 0.5 - 0.5 * c.y / c.w); }
 float MirrorZ(float2 uv) { return gMirrorZ.Load(int3(uv * gMirCfg.xy, 0)); }
+)"
 // How surely a ray at depth w meets what is drawn at uv: 1 on its face, softly 0 where the ray passes behind it and
 // towards its outline (yes or no there drew the mirror's edges as stairs that crawled with the view).
+R"(
 float MirrorHit(float2 uv, float w, float s) {
     const float2 f = uv * gMirCfg.xy - 0.5;
     const int2 lim = (int2)gMirCfg.xy - 1;
@@ -2070,8 +2126,11 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     // [matl_transmap] (Omsi.exe material setter 0x7fd9b0 sets gMatlTransMapOn; OMSI SDK: the transmap's alpha
     // is the transparency, the texture's own alpha stays the reflection mask). Bound at t5 (slot+3), bit 15.
     float reflMask = albedo.a;
-    if (gMaterialMode < 4.5 && ((((int)(gOpacityMapOn + 0.5)) & 32768) != 0))
-        albedo.a = gDetailMap.Sample(gSampler, uv).a;
+    if (gMaterialMode < 4.5 && ((((int)(gOpacityMapOn + 0.5)) & 32768) != 0)) {
+        const float t5a = gDetailMap.Sample(gSampler, uv).a;
+        if ((((int)(gOpacityMapOn + 0.5)) & 32) != 0) albedo.a = t5a;
+        else reflMask = t5a;
+    }
     // BeamNG material params: t1 = 1x1 solid, rgb = baseColorFactor, a = opacityFactor (always bound in
     // mode 5). gOpacityMapOn bit 0 = opacityMap bound at t7, bit 1 = t0 is a colorMap (baseColorFactor tint).
     if (gMaterialMode > 4.5) {
@@ -2237,6 +2296,7 @@ R"(
             if (mapBits != 0) mapSpec += cc.rgb * att * (1.0 + 2.0 * gNightBlend) * MapSpec(ms, toL / max(dist, 1e-4));
         }
     }
+    float sunSh = 1.0;
     {
         float3 L = normalize(gSunDir);
         float ndl = saturate(dot(N, L));
@@ -2247,6 +2307,7 @@ R"(
             Nsh = normalize(lerp(N, face, saturate(2.0 - pin.viewZ * 0.1)) + L * 0.001);
         }
         float sh = SampleShadowCSM(pin.worldPos, Nsh, pin.viewZ);
+        sunSh = sh;
         if (gMaterialMode < 0.5 && (uint)(gDetailDistance + 0.5) == 0xA8A8A9u) sh = 1.0; // (a traffic light is read in any shade)
         lit += base * gSunColor * ndl * sh * crownSun;
         if (mapBits != 0) lit += gSunColor * sh * MapSpec(ms, L) + mapSpec;
@@ -2270,10 +2331,12 @@ R"(
     // directional light of its own); without it the unlit streets were black
     if (gNightBlend > 0.001)
         lit += base * float3(0.12, 0.14, 0.19) * gNightBlend * (0.30 + 0.20 * saturate(N.z)) * ms.ao; // sky fill (the moon is the directional light, with shadows)
+)"
     // [matl_envmap] (openOMSI / Omsi.exe environment stage): a sphere map looked up by the reflection in
     // the camera's frame (D3DTSS_TCI_SPHEREMAP) and laid over the lit texture (D3DTOP_LERP) by the
     // material's factor times the light the object stands in - glass and paint mirror the sky by day
     // and fade out at night; the alpha stays as it was (a clear pane reflects as faintly as it shows).
+R"(
     float liveK = 0.0; // live reflections: laid over after the tone map (their picture is a finished one)
     float3 liveRgb = float3(0.0, 0.0, 0.0);
     float liveTint = 0.0; // how much a pane darkens what is behind it
@@ -2287,23 +2350,31 @@ R"(
         const float3 rv = float3(dot(r, rgt), dot(r, upv), -dot(r, fwd));
         const float m = 2.0 * sqrt(rv.x * rv.x + rv.y * rv.y + (rv.z + 1.0) * (rv.z + 1.0));
         const float2 envUV = float2(rv.x / max(m, 1e-4) + 0.5, -rv.y / max(m, 1e-4) + 0.5);
-        float3 env = gEnvmap.Sample(gSamplerClamp, envUV).rgb;
+        const int envBits = (int)(gOpacityMapOn + 0.5);
+        const bool env_masked = (envBits & (32 | 32768)) != 0;
+        const bool env_veh = (envBits & 8388608) != 0; // (another vehicle: surface_hlsl.inc)
+        VehEnv ve = (VehEnv)0;
+        if (env_veh) ve = VehicleEnv(normalize(Ngeom), normalize(pin.normal), e, albedo, reflMask, env_masked);
+        float3 env = gEnvmap.SampleBias(gSamplerClamp, envUV, ve.spread * 130.0).rgb;
         if (mapBits != 0) { // (a rough surface mirrors a blurred picture)
             float ew, eh, el;
             gEnvmap.GetDimensions(0, ew, eh, el);
             env = gEnvmap.SampleLevel(gSamplerClamp, envUV, ms.rough * max(el - 2.0, 0.0)).rgb;
         }
+)"
         // (with a [matl_transmap] / [matl_envmap_mask] the stage blends by the texture's alpha times the
         //  light alone - D3DTOP_BLENDCURRENTALPHA; without, by the material's factor. Unmasked, 3_ggr_7's
         //  walls mirrored the sky wall to wall: chrome)
+R"(
         const float daylight = saturate(gAmbientScale + 0.05);
+)"
         // Paint that says nothing about how much it mirrors - [matl_envmap] ... 1 (or 10) with no mask, the
         // stock car bodies, or a mask read from a texture with no alpha channel (a 24-bit repaint samples 255
         // everywhere: the MAN EN92's .bmp schemes) - is a clear coat, as openOMSI shades it: a lacquer's 4 %
         // rising towards grazing (Schlick), not the factor's whole sphere map (every car a chrome mirror).
         // Authored masks (the EN92's own 15 / 74 of 255), factors under 1 (panes, dashboards, building
         // windows) and blended glass keep Omsi.exe's blend.
-        const bool env_masked = ((((int)(gOpacityMapOn + 0.5)) & 32) != 0);
+R"(
         const bool env_glass = gAlphaMode > 1.5 && gAlphaMode < 2.5;
         const bool env_unsaid = !env_glass && (env_masked ? reflMask > 0.998 : gEnvStrength > 0.99);
         float k = env_masked ? saturate(reflMask) * daylight : saturate(gEnvStrength) * daylight;
@@ -2311,6 +2382,12 @@ R"(
             const float nv = saturate(abs(dot(normalize(Ngeom), -e)));
             const float f = 1.0 - nv;
             k = min(0.04 + 0.96 * f * f * f * f * f, 0.45) * daylight;
+        }
+        if (env_veh) {
+            k = ve.k;
+            const float3 Ls = normalize(gSunDir);
+            const float gl = pow(saturate(dot(normalize(Ngeom), normalize(Ls - e))), 140.0);
+            lit += gSunColor * (gl * 0.5 * ve.coat * sunSh * saturate(dot(normalize(Ngeom), Ls) * 4.0));
         }
         [branch] if (gMirCfg2.z > 0.001) {
             const float eyeM = length(pin.worldPos - gCamPos.xyz);
@@ -2327,7 +2404,11 @@ R"(
             if (env_glass && (((int)(gOpacityMapOn + 0.5)) & 262144) != 0) lk *= saturate((eyeM - 2.0) / 3.0);
             liveTint = outer * 0.55 * nearW * ((((int)(gOpacityMapOn + 0.5)) & 262144) != 0 ? saturate((eyeM - 2.0) / 3.0) : 1.0);
             liveK = saturate(lk * gMirCfg2.z) * nearW;
-            [branch] if (liveK > 0.004) liveRgb = LiveEnv(pin.worldPos, r, env_unsaid ? 0.008 : env_masked ? 0.004 : 0.0);
+            if (env_veh) {
+                liveTint = ve.tint * nearW;
+                liveK = ve.live * nearW;
+            }
+            [branch] if (liveK > 0.004) liveRgb = LiveEnv(pin.worldPos, r, env_veh ? ve.spread : env_unsaid ? 0.008 : env_masked ? 0.004 : 0.0);
             k *= 1.0 - nearW;
         }
         lit = lerp(lit, env, k);

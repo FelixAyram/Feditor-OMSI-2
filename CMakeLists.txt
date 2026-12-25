@@ -44,9 +44,16 @@ add_library(omsi_core
     src/routegen/levels.cpp
     src/routegen/turns.cpp
     src/routegen/aerial_cross.cpp
+    src/routegen/crossing_fit.cpp
+    src/routegen/crossing_read.cpp
     src/routegen/cross_case.cpp
     src/routegen/art.cpp
     src/routegen/fronts.cpp
+    src/routegen/footprints.cpp
+    src/routegen/house_shapes.cpp
+    src/routegen/city_look.cpp
+    src/routegen/street_look.cpp
+    src/routegen/omsi_textures.cpp
     src/routegen/route_edits.cpp
     src/routegen/route_preview.cpp
     src/routegen/route_map_gen.cpp
@@ -85,6 +92,7 @@ add_library(omsi_core
     src/vehicle/cti_loader.cpp
     src/vehicle/bus_body_physics.cpp
     src/vehicle/collision.cpp
+    src/vehicle/wheel_detect.cpp
     src/input/vehicle_input_bindings.cpp
     src/spline/sli_loader.cpp
     src/spline/sli_writer.cpp
@@ -196,6 +204,7 @@ add_library(omsi_core
     src/ui/hof_window.cpp
     src/ui/zone_tool.cpp
     src/ui/house_options.cpp
+    src/ui/texture_options.cpp
     src/ui/provider_picker.cpp
     src/ui/route_preview_window.cpp
     src/ui/map_merge_ui.cpp

@@ -132,6 +132,7 @@ static int editor_glfw_key(GLFWwindow* w, int k) { return omsi::ui::g_speed_test
 #include "omsi/script/vehicle_runtime.hpp"
 #include "omsi/vehicle/bus_body_physics.hpp"
 #include "omsi/vehicle/oo_vehicle.h"
+#include "omsi/vehicle/wheel_detect.hpp"
 #include <queue>
 #include <random>
 #include "omsi/sound/app_session_volume.hpp"

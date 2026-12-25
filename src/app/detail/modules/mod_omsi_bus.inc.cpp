@@ -127,6 +127,24 @@
         std::vector<std::tuple<std::size_t, std::string, std::filesystem::path>> paint;
         std::vector<BusTextTex> texttex; // its displays (destination, side signs, passenger info)
         float texttex_t = 0.f;
+        // volume wheels (mod_bus_wheels)
+        struct WheelMesh {
+            int wheel = 0, oi = -1; // axle * 2 + right; openOMSI's mesh
+            std::size_t chunk = 0;
+            bool inside_only = false, flat = false; // flat: its tyre is shown pressed in now
+            std::filesystem::path file;
+            std::vector<omsi::o3d::Vertex> base; // as put up
+            std::vector<float> now;              // position and normal of each, as shown
+            float key[21]{};                     // what `now` was made for
+        };
+        bool vol = false;        // it stands on them
+        bool wset_own = false;   // set up by hand (its file in .feditor/ruedas)
+        bool wset_dirty = false; // and not saved since
+        bool ground_new = false; // the roads or the terrain round it are other ones: its thread's copy of them too
+        std::vector<OoWheelSetup> wset, wsent;
+        std::vector<omsi::vehicle::WheelShape> wheel_shape; // what the drawn ones are like
+        std::vector<WheelMesh> wheel_mesh;
+        std::shared_ptr<void> wheel_job, ground_mt; // (the second goes after oo_despawn below has ended the thread that asks it)
         OmsiBusInst() = default;
         OmsiBusInst(const OmsiBusInst&) = delete;
         OmsiBusInst& operator=(const OmsiBusInst&) = delete;
@@ -363,7 +381,7 @@
         return (std::min)(b.susp_rest[w] + panel.imgui_state().gfx.bus_susp_cm * 0.01f, 0.30f);
     };
     auto bus_susp_before = [&](OmsiBusInst& b) {
-        const bool on = panel.imgui_state().gfx.bus_susp_limit && b.susp_known;
+        const bool on = panel.imgui_state().gfx.bus_susp_limit && b.susp_known && !b.vol; // (volume wheels have stops of their own)
         for (int w = 0; w < bus_susp_n(b); ++w) {
             const float now = bus_var(b, kSpringVar[w], -1.f);
             if (now < 0.f) continue; // (this bus has no such variable: only the shown body is held)
@@ -397,9 +415,14 @@
         const auto& g = panel.imgui_state().gfx;
         const int n = bus_susp_n(b);
         float off = 0.f;
-        if (g.bus_susp_limit && b.susp_known && n > 0) {
+        if (g.bus_susp_limit && b.susp_known && n > 0 && (!b.vol || g.bus_susp_preview)) {
             float over = 0.f, room = 1.f;
             for (int w = 0; w < n; ++w) {
+                OoWheelState st{};
+                if (b.vol && oo_wheel_state(b.oo, w, &st)) {
+                    room = (std::min)(room, st.up - st.travel);
+                    continue;
+                }
                 over = (std::max)(over, b.susp_c[w] - bus_susp_max(b, w));
                 room = (std::min)(room, bus_susp_max(b, w) - b.susp_c[w]);
             }
@@ -414,11 +437,16 @@
         b.z += b.susp_off;
         for (int w = 0; w < n; ++w) oo_set_var(b.oo, kSuspVar[w], -(b.susp_c[w] - b.susp_off));
     };
+    std::function<void(OmsiBusInst&)> bus_wheels_draw_vol; // (mod_bus_wheels)
     // The simulated wheels over the picture (Ajustes > Bus > Ver ruedas en 3D): the tyre where it is, orange where it
     // would be with the spring at its stop, the ground heights it rolls on.
     auto bus_wheels_draw = [&]() {
         if (!omsi_bus || !omsi_bus->oo || !panel.imgui_state().gfx.bus_wheel_view) return;
         OmsiBusInst& b = *omsi_bus;
+        if (b.vol && bus_wheels_draw_vol) {
+            bus_wheels_draw_vol(b);
+            return;
+        }
         int iw = 1, ih = 1;
         glfwGetFramebufferSize(window, &iw, &ih);
         const float fw = static_cast<float>((std::max)(iw, 1)), fh = static_cast<float>((std::max)(ih, 1));
@@ -755,31 +783,33 @@
                   std::to_string(changed.size()) + " changed)");
     };
     const std::vector<map::MapObjectInst> no_objects;
+    // the highest face of one [surface] object under (x, y) not over z_hint, into best (nothing of the editor's in
+    // here: the bus's physics thread asks too, see mod_bus_wheels)
+    static const auto surface_inst_height = [](const SurfaceInst& si, float x, float y, float z_hint, float& best) {
+        const float dx = x - si.x, dy = y - si.y;
+        const float lx = dx * si.c - dy * si.s, ly = dx * si.s + dy * si.c;
+        const auto it = si.shape->grid.find((static_cast<std::int64_t>(static_cast<int>(std::floor(lx / 4.f))) << 32) ^
+                                            static_cast<std::uint32_t>(static_cast<int>(std::floor(ly / 4.f))));
+        if (it == si.shape->grid.end()) return;
+        for (const auto ti : it->second) {
+            const auto& t = si.shape->tris[ti];
+            const float d = (t[4] - t[7]) * (t[0] - t[6]) + (t[6] - t[3]) * (t[1] - t[7]);
+            if (std::fabs(d) < 1e-9f) continue;
+            const float w0 = ((t[4] - t[7]) * (lx - t[6]) + (t[6] - t[3]) * (ly - t[7])) / d;
+            const float w1 = ((t[7] - t[1]) * (lx - t[6]) + (t[0] - t[6]) * (ly - t[7])) / d;
+            const float w2 = 1.f - w0 - w1;
+            if (w0 < -1e-4f || w1 < -1e-4f || w2 < -1e-4f) continue;
+            const float z = si.z + w0 * t[2] + w1 * t[5] + w2 * t[8];
+            if (z <= z_hint + 0.6f && z > best) best = z;
+        }
+    };
     // highest surface face under (x, y) at or below z_hint, or -1e9
     auto surface_height = [&](float x, float y, float z_hint) {
         float best = -1.e9f;
         const auto cit = surface_cells.find(surf_cell_key(static_cast<int>(std::floor(x / kSurfCell)),
                                                           static_cast<int>(std::floor(y / kSurfCell))));
         if (cit == surface_cells.end()) return best;
-        for (const auto sidx : cit->second) {
-            const auto& si = bus_surfaces[sidx];
-            const float dx = x - si.x, dy = y - si.y;
-            const float lx = dx * si.c - dy * si.s, ly = dx * si.s + dy * si.c;
-            const auto it = si.shape->grid.find((static_cast<std::int64_t>(static_cast<int>(std::floor(lx / 4.f))) << 32) ^
-                                                static_cast<std::uint32_t>(static_cast<int>(std::floor(ly / 4.f))));
-            if (it == si.shape->grid.end()) continue;
-            for (const auto ti : it->second) {
-                const auto& t = si.shape->tris[ti];
-                const float d = (t[4] - t[7]) * (t[0] - t[6]) + (t[6] - t[3]) * (t[1] - t[7]);
-                if (std::fabs(d) < 1e-9f) continue;
-                const float w0 = ((t[4] - t[7]) * (lx - t[6]) + (t[6] - t[3]) * (ly - t[7])) / d;
-                const float w1 = ((t[7] - t[1]) * (lx - t[6]) + (t[0] - t[6]) * (ly - t[7])) / d;
-                const float w2 = 1.f - w0 - w1;
-                if (w0 < -1e-4f || w1 < -1e-4f || w2 < -1e-4f) continue;
-                const float z = si.z + w0 * t[2] + w1 * t[5] + w2 * t[8];
-                if (z <= z_hint + 0.6f && z > best) best = z;
-            }
-        }
+        for (const auto sidx : cit->second) surface_inst_height(bus_surfaces[sidx], x, y, z_hint, best);
         return best;
     };
     // Near-bus candidates (rebuilt every 40 m driven or when the lists change): the splines that can
@@ -868,6 +898,47 @@
             }
         }
     };
+    // one road under the point (ex, ey), into best_in (inside its length) or best_out (the few cm it is stretched past
+    // its ends); terrain: the ground's height there. Nothing of the editor's in here either.
+    static const auto spline_ground = [](const map::SplineInst& sp, const spline::SplineDefinition& def, float ex, float ey, float terrain,
+                                         float z_hint, float& best_in, float& best_out) {
+        float along = 0.f, lat = 0.f;
+        if (!spline::world_xy_to_spline_local(sp, ex, ey, along, lat)) return;
+        constexpr float kShoulder = 0.6f;
+        float z_off = -1.e9f, edge_off = -1.e9f, edge_d = 0.f;
+        for (const auto& hp : def.height_profiles) {
+            const float lo = (std::min)(hp.left, hp.right);
+            const float hi = (std::max)(hp.left, hp.right);
+            const float span = hi - lo;
+            auto h_at = [&](float l) {
+                const float t = span > 1.e-5f ? (l - hp.left) / (hp.right - hp.left + 1.e-8f) : 0.f;
+                return hp.height + (hp.skew - hp.height) * std::clamp(t, 0.f, 1.f);
+            };
+            if (lat >= lo - 0.05f && lat <= hi + 0.05f) {
+                z_off = (std::max)(z_off, h_at(lat));
+            } else {
+                const float d = lat < lo ? lo - lat : lat - hi;
+                if (d < kShoulder && h_at(lat < lo ? lo : hi) > edge_off) {
+                    edge_off = h_at(lat < lo ? lo : hi);
+                    edge_d = d;
+                }
+            }
+        }
+        float z = -1.e9f;
+        const float a = std::clamp(along, 0.f, (std::max)(sp.length, 0.01f));
+        if (z_off > -1.e8f) {
+            z = spline::evaluate_spline(sp, a, 0.f, z_off).z;
+        } else if (edge_off > -1.e8f) {
+            const float ez = spline::evaluate_spline(sp, a, 0.f, edge_off).z;
+            // the shoulder down to the ground (a kerb or a low bank only: a bridge or an overhead wire has none, it
+            //  tipped over the cars that drove along under the wire's edge)
+            if (ez > terrain && ez - terrain < 1.f) z = ez + (terrain - ez) * (edge_d / kShoulder);
+        }
+        if (z < -1.e8f || z > z_hint) return;
+        const bool inside = along >= 0.f && along <= sp.length;
+        if (inside) best_in = (std::max)(best_in, z);
+        else best_out = (std::max)(best_out, z);
+    };
     auto bus_ground = [&](float ex, float ey, float z_hint) {
         // (outside the candidates' area only: a spline list grown by streaming no longer sent every query
         //  through all edit_splines - the candidates are re-checked by id and topped up on the next gather)
@@ -920,47 +991,14 @@
             const auto& sp = edit_splines[c.idx];
             if (sp.id != c.id) continue;
             if (std::fabs(sp.position.x - ex) > 80.f + sp.length || std::fabs(sp.position.y - ey) > 80.f + sp.length) continue; // (a long spline reaches far from its start: cars sank into the far part of every one over ~80 m)
-            float along = 0.f, lat = 0.f;
-            if (!spline::world_xy_to_spline_local(sp, ex, ey, along, lat)) continue;
-            constexpr float kShoulder = 0.6f;
-            float z_off = -1.e9f, edge_off = -1.e9f, edge_d = 0.f;
-            for (const auto& hp : c.def->height_profiles) {
-                const float lo = (std::min)(hp.left, hp.right);
-                const float hi = (std::max)(hp.left, hp.right);
-                const float span = hi - lo;
-                auto h_at = [&](float l) {
-                    const float t = span > 1.e-5f ? (l - hp.left) / (hp.right - hp.left + 1.e-8f) : 0.f;
-                    return hp.height + (hp.skew - hp.height) * std::clamp(t, 0.f, 1.f);
-                };
-                if (lat >= lo - 0.05f && lat <= hi + 0.05f) {
-                    z_off = (std::max)(z_off, h_at(lat));
-                } else {
-                    const float d = lat < lo ? lo - lat : lat - hi;
-                    if (d < kShoulder && h_at(lat < lo ? lo : hi) > edge_off) {
-                        edge_off = h_at(lat < lo ? lo : hi);
-                        edge_d = d;
-                    }
-                }
-            }
-            float z = -1.e9f;
-            const float a = std::clamp(along, 0.f, (std::max)(sp.length, 0.01f));
-            if (z_off > -1.e8f) {
-                z = spline::evaluate_spline(sp, a, 0.f, z_off).z;
-            } else if (edge_off > -1.e8f) {
-                const float ez = spline::evaluate_spline(sp, a, 0.f, edge_off).z;
-                // the shoulder down to the ground (a kerb or a low bank only: a bridge or an overhead wire has none, it
-                //  tipped over the cars that drove along under the wire's edge)
-                if (ez > terrain && ez - terrain < 1.f) z = ez + (terrain - ez) * (edge_d / kShoulder);
-            }
-            if (z < -1.e8f || z > z_hint) continue;
-            const bool inside = along >= 0.f && along <= sp.length;
-            if (inside) best_in = (std::max)(best_in, z);
-            else best_out = (std::max)(best_out, z);
+            spline_ground(sp, *c.def, ex, ey, terrain, z_hint, best_in, best_out);
         }
         const float top = (std::max)(best_in > -1.e8f ? best_in : best_out, surface_height(ex, ey, z_hint));
         // (ground over the height asked about, a road under it: the road)
         return terrain > z_hint && top > -1.e8f ? top : (std::max)(terrain, top);
     };
+
+#include "mod_bus_wheels.inc.cpp"
 
     auto bus_height = [&](float ex, float ey, float z_hint) {
         return world_height::get_height_above_all(
@@ -992,6 +1030,7 @@
     auto set_sim_paused = [&](bool on) {
         if (sim_paused == on) return;
         sim_paused = on;
+        if (omsi_bus && omsi_bus->oo) oo_physics_hold(omsi_bus->oo, on ? 1 : 0); // (its body is stepped on a thread)
         omsi::sound::set_app_session_mute(on);
         log::info(std::string("drive pause ") + (on ? "on" : "off"));
     };
@@ -1933,7 +1972,7 @@
                 log::warn("omsi bus: mesh load failed " + omsi::path_text(o3d_path));
                 continue;
             }
-            if (!renderer.append_o3d(*mapped, &mesh)) {
+            if (!bus_upload_mesh(*mapped, mesh)) {
                 log::warn("omsi bus: GPU upload failed " + omsi::path_text(o3d_path));
                 continue;
             }
@@ -2273,6 +2312,7 @@
         b->rt->set_steering_keys(false, false, true);
         } // C++ fallback
 
+        bus_wheels_start(*b);
         omsi_bus = std::move(b);
         bus_drive_active = true;
         {
@@ -4129,6 +4169,7 @@
                 b.ground_cache.clear();
                 ground_cell_cands.clear();
                 bus_cand_cx = 1e30f; // (another .sli may carry another profile)
+                b.ground_new = true;
                 ++surface_gen;       // (the AI cars' heights too)
                 surface_full_gen = surface_gen;
                 b.obst_age = 1e9f;
@@ -4235,6 +4276,8 @@
                     oo_teleport(b.oo, px, py, gz, ph);
                     b.z = gz;
                 }
+                gather_bus_surfaces(b); // (the roads that came in since they were last looked for)
+                b.ground_new = true;
                 b.obst_age = 1e9f;
                 ai_net.cx = 1e9f;
                 log::info("omsi bus: surroundings loaded after " + std::to_string(wait_t) + " s");
@@ -4320,6 +4363,10 @@
             s_street += (std::clamp)(want - s_street, -rate * dt, rate * dt);
             oo_set_weather(b.oo, bus_weather_type, bus_weather_rate, s_street);
         }
+        bus_wheels_detected(b);
+        bus_wheels_sync(b);
+        bus_scene_refresh(b, b.ground_new);
+        b.ground_new = false;
         while (b.oo_time_acc > 1e-4f && steps < 6) {
             const float h = (std::min)(b.oo_time_acc, 1.f / 30.f);
             bus_susp_before(b);
@@ -4372,6 +4419,7 @@
         bus_lap(5);
         b.anim.update(b.model, dt, [&](const std::string& name) { return bus_var(b, name, 0.f); });
         update_bus_pose(b, dt);
+        bus_wheels_deform(b);
         if (drive) apply_bus_camera(b);
         update_bus_mirrors(b);
         bus_lap(6);
@@ -4410,6 +4458,7 @@
             for (const char* a : {"throttle", "brake", "steering_left", "steering_right"}) oo_key(omsi_bus->oo, a, 0);
             oo_set_analog(omsi_bus->oo, 1, 0.f, 1.f, 0.f); // (held by its brake: left in gear it would creep away)
             oo_set_obstacles(omsi_bus->oo, nullptr, 0);
+            oo_set_physics_thread(omsi_bus->oo, 0); // (standing about it is stepped now and then, with the picture)
         }
         parked_buses.push_back(std::move(omsi_bus));
     };
@@ -4420,6 +4469,8 @@
         park_current_bus();
         omsi_bus = std::move(b);
         if (omsi_bus->oo) oo_set_analog(omsi_bus->oo, 0, 0.f, 0.f, 0.f);
+        bus_wheels_switch(*omsi_bus);
+        omsi_bus->ground_new = true;
         omsi_bus->obst_age = 1e9f;
         omsi_bus->oo_time_acc = 0.f;
         bus_cam_driver_idx = (std::max)(0, omsi_bus->doc.std_driver_camera_index);
@@ -4440,6 +4491,8 @@
         float fx = camera.target_x - ex, fy = camera.target_y - ey, fz = camera.target_z - ez;
         if (std::fabs(fx) + std::fabs(fy) + std::fabs(fz) < 1e-4f) fy = 1.f;
         b.oo_ground_hint = b.z + 3.f;
+        bus_wheels_detected(b);
+        bus_wheels_sync(b);
         for (float left = (std::min)(dt, 0.1f); left > 1e-4f; left -= 1.f / 30.f)
             oo_tick(b.oo, (std::min)(left, 1.f / 30.f), ex, ey, ez, fx, fy, fz);
         double pose[6]{};
@@ -4451,6 +4504,7 @@
         b.z = static_cast<float>(pose[2]);
         b.heading_deg = static_cast<float>(pose[3]);
         update_bus_pose(b, dt);
+        bus_wheels_deform(b);
     };
     // One of them a frame (each at its own real pace), only within earshot; further off they stand still.
     std::size_t parked_next = 0;
@@ -4785,7 +4839,7 @@
                 const auto key = bus_pre_key(m.cfg_path, mi);
                 if (bus_preuploaded.count(key)) continue;
                 const auto mapped = o3d::load_mapped_shared(m.cfg_path.parent_path() / mesh.mesh_file);
-                if (!mapped || !mapped->valid() || !renderer.append_o3d(*mapped, &mesh)) continue;
+                if (!mapped || !mapped->valid() || !bus_upload_mesh(*mapped, mesh)) continue;
                 const std::size_t ch = renderer.chunk_count() - 1;
                 renderer.set_chunk_visible(ch, false);
                 // (one-sided, depth-written alpha 2 in file order, as Omsi.exe draws a vehicle: CULLMODE stays

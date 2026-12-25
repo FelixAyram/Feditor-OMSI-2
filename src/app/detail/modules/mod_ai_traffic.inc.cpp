@@ -79,6 +79,18 @@
     std::vector<AiJamSpot> ai_jam_spots;
     double ai_jam_clock = 0.0, ai_jam_check_t = 0.0; // (seconds of traffic, not of the wall)
     int ai_jams_broken = 0;
+    // What the "Auto IA" options ask of the traffic: % of the cars that park and that double-park, the drivers' mood
+    // (0 calm .. 100 in a hurry), emergency vehicles sent out an hour. Kept in a small file next to the editor's
+    // preferences (ai_life_file).
+    struct AiLife {
+        float park = 15.f, dbl = 4.f, mood = 50.f, calls = 6.f;
+        float motos = 14.f, bicis = 5.f; // % of the vehicles (mod_two_wheels)
+        bool sent = false; // the traffic has them
+        int stat[7]{0, 0, 0, 0, -1, 0, 0}; // oo_traffic_life
+        double stat_t = 0.0;
+    } ai_life;
+    bool ai_life_spaces_sent = false; // the traffic has the parking spaces (a new one asks for them again)
+    std::function<void(double)> ai_life_parking = [](double) {}; // the parking spaces' exchange (mod_parked_cars)
     std::unordered_set<std::int32_t> ai_traffic_light_objs;
     struct AiServiceBus {
         std::uint64_t id = 0;
@@ -525,6 +537,11 @@
         ai_body_mats_snap.clear();
         ai_put_job = {};
         ai_spawn = {};
+        ai_life.sent = false;
+        ai_life_spaces_sent = false;
+        ai_life.stat_t = 0.0;
+        std::fill(std::begin(ai_life.stat), std::end(ai_life.stat), 0);
+        ai_life.stat[4] = -1;
     };
     // (the editor closed with types still being read: the workers leave the rest)
     struct AiReading {
@@ -930,6 +947,7 @@
         }
         ai_lanes_due = {};
     };
+#include "mod_two_wheels.inc.cpp"
     auto ai_traffic_feed = [&](float x, float y, std::size_t most = ~std::size_t{0}) -> bool {
         AiNet keep = std::move(ai_net);
         ai_build_quiet = true;
@@ -1057,6 +1075,11 @@
                 else
                     for (auto it = ap.pts.rbegin(); it != ap.pts.rend(); ++it) pts.insert(pts.end(), {(*it)[0], (*it)[1], (*it)[2]});
                 descs.push_back(e);
+                if (!ap.from_object)
+                    if (const auto* sp = ai_spl_find(ap.owner)) {
+                        const auto strip = two_wheels_strip(*sp, ap, rev);
+                        oo_traffic_bike_strip(ai_traffic, ap.owner, ap.path_index, rev ? 1 : 0, strip[0], strip[1]);
+                    }
                 ai_tips_add(e, pts.data() + pts.size() - static_cast<std::size_t>(e.n_points) * 3, ok);
             }
         }
@@ -2475,7 +2498,8 @@
             const auto why = [&](const char* w) { return std::strncmp(c.s.why, w, sizeof(c.s.why)) == 0; };
             c.yields = c.standing && (c.s.action == 5 || c.s.action == 9 ||
                                       (c.s.action == 10 && (why("yield") || why("merge") || why("keep_back"))));
-            c.spare = c.s.phase[0] == 0 && c.s.action != 11 && c.id != ai_follow_id && c.id != ai_selected_id && c.id != ai_picked_id &&
+            // (nor one at the kerb or on an emergency drive)
+            c.spare = c.s.phase[0] == 0 && c.s.action != 11 && c.s.action != 7 && !(c.s.action >= 12 && c.s.action <= 14) && c.id != ai_follow_id && c.id != ai_selected_id && c.id != ai_picked_id &&
                       c.id != ai_follow_pick && c.id != ai_drive_request &&
                       std::none_of(ai_service_buses.begin(), ai_service_buses.end(), [&](const AiServiceBus& b) { return b.id == c.id; });
             // (a red light in between does not count, nor does it start the count again: one stood through three greens)
@@ -2593,6 +2617,95 @@
             ai_jam_since.erase(c.id);
             (void)oo_traffic_remove_car(ai_traffic, c.id);
         }
+    };
+    auto ai_life_file = [&]() { return options::editor_ui_prefs_path().parent_path() / "feditor_ia_trafico.txt"; };
+    {
+        std::ifstream f(ai_life_file());
+        std::string line;
+        while (std::getline(f, line)) {
+            const auto eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            const std::string key = line.substr(0, eq);
+            const float v = static_cast<float>(std::atoi(line.c_str() + eq + 1));
+            if (key == "estacionan") ai_life.park = std::clamp(v, 0.f, 100.f);
+            else if (key == "doble_fila") ai_life.dbl = std::clamp(v, 0.f, 100.f);
+            else if (key == "animo") ai_life.mood = std::clamp(v, 0.f, 100.f);
+            else if (key == "emergencias_hora") ai_life.calls = std::clamp(v, 0.f, 60.f);
+            else if (key == "motos") ai_life.motos = std::clamp(v, 0.f, 50.f);
+            else if (key == "bicis") ai_life.bicis = std::clamp(v, 0.f, 40.f);
+        }
+    }
+    // The options (Opciones del editor > Trafico, and the "Auto IA" window)
+    auto ai_life_options = [&]() {
+        namespace i18n = omsi::ui::i18n;
+        auto& l = ai_life;
+        bool done = false;
+        ImGui::PushID("ai_life");
+        const auto row = [&](const char* id, const char* name, float* v, float hi, const char* fmt, const char* tip) {
+            ImGui::TextUnformatted(name);
+            ImGui::SetNextItemWidth(260.f);
+            if (ImGui::SliderFloat(id, v, 0.f, hi, fmt, ImGuiSliderFlags_AlwaysClamp)) {
+                *v = std::round(*v);
+                l.sent = false;
+            }
+            done |= ImGui::IsItemDeactivatedAfterEdit();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                ImGui::BeginTooltip();
+                ImGui::PushTextWrapPos(380.f);
+                ImGui::TextUnformatted(tip);
+                ImGui::PopTextWrapPos();
+                ImGui::EndTooltip();
+            }
+        };
+        row("##park", i18n::tr_lit("Autos que estacionan"), &l.park, 100.f, l.park < 0.5f ? i18n::tr_lit("ninguno") : "%.0f %%",
+            i18n::tr_lit("Cuántos buscan lugar entre los autos estacionados, entran marcha atrás, se quedan un rato y salen. "
+                         "También se van autos estacionados del mapa. Usa los lugares de los objetos carpark."));
+        row("##dbl", i18n::tr_lit("Doble fila"), &l.dbl, 100.f, l.dbl < 0.5f ? i18n::tr_lit("ninguno") : "%.0f %%",
+            i18n::tr_lit("Cuántos paran un rato con balizas al lado de los estacionados. Sólo donde queda lugar para pasarlos, "
+                         "nunca en cruces ni paradas."));
+        row("##motos", i18n::tr_lit("Motos"), &l.motos, 50.f, l.motos < 0.5f ? i18n::tr_lit("sólo las del mapa") : "%.0f %%",
+            i18n::tr_lit("Cuántos de cada cien vehículos son motos. Pasan entre las filas, adelantan cuando entran con margen y "
+                         "en el semáforo se ponen adelante. Usa las que tengas en Vehicles y las propias del editor."));
+        row("##bicis", i18n::tr_lit("Bicicletas"), &l.bicis, 40.f, l.bicis < 0.5f ? i18n::tr_lit("sólo las del mapa") : "%.0f %%",
+            i18n::tr_lit("Cuántos de cada cien vehículos son bicicletas. Van junto al cordón o por la bicisenda, y los autos las "
+                         "pasan dejando distancia."));
+        row("##mood", i18n::tr_lit("Ánimo del tráfico"), &l.mood, 100.f,
+            l.mood < 34.f ? i18n::tr_lit("tranquilo") : l.mood < 67.f ? i18n::tr_lit("normal") : i18n::tr_lit("apurado"),
+            i18n::tr_lit("Qué tan pegados manejan, cuánto aceleran, cuánto tardan en arrancar y qué huecos aceptan."));
+        row("##calls", i18n::tr_lit("Emergencias"), &l.calls, 60.f, l.calls < 0.5f ? i18n::tr_lit("ninguna") : i18n::tr_lit("%.0f por hora"),
+            i18n::tr_lit("Patrulleros, ambulancias y bomberos con sirena que piden paso. Usa los que tengas instalados en Vehicles."));
+        if (l.sent) {
+            ImGui::TextDisabled(i18n::tr_lit("Ahora: %d estacionados, %d en doble fila, %d estacionando, %d con sirena"), l.stat[0], l.stat[1],
+                                l.stat[2], l.stat[3]);
+            if (l.park >= 0.5f) {
+                if (l.stat[5] == 0) ImGui::TextDisabled("%s", i18n::tr_lit("No hay lugares para estacionar cerca (carpark)"));
+                else ImGui::TextDisabled(i18n::tr_lit("Lugares cerca: %d, libres: %d"), l.stat[5], l.stat[6]);
+            }
+            if (l.calls >= 0.5f && l.stat[4] == 0)
+                ImGui::TextColored(ImVec4(1.f, 0.6f, 0.3f, 1.f), "%s", i18n::tr_lit("No hay vehículos de emergencia instalados"));
+        }
+        ImGui::PopID();
+        if (done) {
+            std::ofstream f(ai_life_file(), std::ios::trunc);
+            f << "estacionan=" << std::lround(l.park) << "\ndoble_fila=" << std::lround(l.dbl) << "\nanimo=" << std::lround(l.mood)
+              << "\nemergencias_hora=" << std::lround(l.calls) << "\nmotos=" << std::lround(l.motos) << "\nbicis=" << std::lround(l.bicis) << "\n";
+        }
+    };
+    ui::set_options_traffic_section([&]() { ai_life_options(); });
+    // (the traffic at rest: before its next step starts)
+    auto ai_life_step = [&](double now) {
+        OoTraffic* const sim = ai_traffic;
+        if (!sim) return;
+        if (!ai_life.sent) {
+            ai_life.sent = true;
+            oo_traffic_set_behaviour(sim, ai_life.park, ai_life.dbl, ai_life.mood, ai_life.calls);
+            oo_traffic_set_two_wheels(sim, ai_life.motos, ai_life.bicis);
+        }
+        if (now - ai_life.stat_t > 1.0) {
+            ai_life.stat_t = now;
+            (void)oo_traffic_life(sim, ai_life.stat, std::size(ai_life.stat));
+        }
+        ai_life_parking(now);
     };
     auto ai_traffic_frame = [&](float dt) {
         if (stream_busy()) ai_stream_seen = true;
@@ -2790,8 +2903,10 @@
                 // (test hook: another folder's ailists.cfg / unsched_vehgroups.txt - other vehicles on the same map)
                 if (const char* td = std::getenv("FEDITOR_TEST_AI_DIR"); td && *td) dir = td;
                 const float radius = ai_traffic_radius;
-                s_creating = std::async(std::launch::async,
-                                        [dir, want, radius]() { return oo_traffic_create(dir.c_str(), want, radius, 0); });
+                s_creating = std::async(std::launch::async, [dir, want, radius, own = two_wheels_assets()]() {
+                    if (!own.empty()) (void)oo_two_wheels_install(own.c_str());
+                    return oo_traffic_create(dir.c_str(), want, radius, 0);
+                });
                 return;
             }
             if (s_creating.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
@@ -2901,6 +3016,7 @@
             s_bus_seen = bus_now;
         }
         ai_jam_check(dt, ex, ey, ez);
+        ai_life_step(now);
         ai_service_frame(ex, ey, now);
         ai_pick_frame(ex, ey, now);
         ai_take_over();
@@ -3286,7 +3402,7 @@
             auto stuck_report = [&](const char* tag) {
                 const int nc = oo_traffic_car_count(ai_traffic);
                 int n_near = 0, standing = 0, stuck = 0;
-                int by_action[12]{};
+                int by_action[16]{};
                 std::string lines;
                 for (int i = 0; i < nc; ++i) {
                     std::uint64_t cid = 0;
@@ -3297,7 +3413,7 @@
                     ++n_near;
                     OoCarState cs{};
                     if (!oo_traffic_car_state(ai_traffic, cid, &cs)) continue;
-                    if (cs.action >= 0 && cs.action < 12) ++by_action[cs.action];
+                    if (cs.action >= 0 && cs.action < 16) ++by_action[cs.action];
                     if (cs.speed_kmh < 1.f) ++standing;
                     if (cs.stopped_s > 45.f) {
                         ++stuck;
@@ -3317,9 +3433,9 @@
                     lines += "}";
                 }
                 std::string acts;
-                for (int a = 0; a < 12; ++a) acts += " " + std::to_string(by_action[a]);
+                for (int a = 0; a < 16; ++a) acts += " " + std::to_string(by_action[a]);
                 log::info(std::string("ai test: ") + tag + " cars within 150 m=" + std::to_string(n_near) + " standing=" +
-                          std::to_string(standing) + " stood>45s=" + std::to_string(stuck) + " jams broken=" + std::to_string(ai_jams_broken) + " actions[0..11]=" + acts + lines);
+                          std::to_string(standing) + " stood>45s=" + std::to_string(stuck) + " jams broken=" + std::to_string(ai_jams_broken) + " actions[0..15]=" + acts + lines);
             };
             if (s_step == 0 && t > 25.0 && !ai_traffic_light_objs.empty()) {
                 // the crossing with lights nearest the view

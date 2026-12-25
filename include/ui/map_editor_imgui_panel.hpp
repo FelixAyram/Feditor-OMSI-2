@@ -156,6 +156,8 @@ void float_layout_frame();
 [[nodiscard]] float float_layout_column_left();
 // "Opciones del editor" > Sonido section, drawn by the app (world sound on/off, volume, counts).
 void set_options_sound_section(std::function<void()> draw);
+// ... > Trafico IA: how the AI traffic behaves (parking, double parking, mood, emergencies), drawn by the app.
+void set_options_traffic_section(std::function<void()> draw);
 // tga path -> ImTextureID (0 = not ready). Thumbnails fall back to per-pixel draw while 0.
 void set_thumb_texture_provider(std::function<std::uint64_t(const std::filesystem::path&)> fn);
 // A texture file's small preview (decoded on a worker the first time it is asked for). id 0 while loading.
@@ -175,6 +177,8 @@ void set_mesh_edit_tab(std::function<bool()> active, std::function<void()> draw)
 // Herramientas > Crear cruce / rotonda: its tab (shown while active, closed with its x)
 // Herramientas: more entries after "Crear cruce / rotonda" (drawn by the app's modules)
 void set_extra_tools_menu(std::function<void()> draw);
+// The street tools, at the top of a spline's properties (one street or several): draws nothing when none carries cars
+void set_street_panel(std::function<void()> draw);
 void set_junction_tab(std::function<bool()> active, std::function<void(bool)> set_active, std::function<void()> draw);
 // "Editar cruce" under an object's properties: shown while can() (one of the creator's crossings is selected)
 void set_junction_edit(std::function<bool()> can, std::function<void()> edit);

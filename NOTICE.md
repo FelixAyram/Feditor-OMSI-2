@@ -16,6 +16,13 @@ The editor's drivable bus runs **openOMSI's own vehicle simulation, unmodified**
 `ffi/omsi_vehicle_ffi` (a thin C ABI, `include/omsi/vehicle/oo_vehicle.h`). Its source is the
 openOMSI repository at the pinned submodule commit.
 
+The AI traffic's sounds (`ffi/omsi_vehicle_ffi/src/traffic_audio.rs`) began as a port of openOMSI's `traffic_audio.rs`. The
+wind, cobbles, motorbike engine, sirens, air brake and brake squeal it adds are computed in that file from noise and tones:
+no recording is used, so there is nothing to credit or license.
+
+The motorbikes, scooters and bicycles of the traffic (`assets/two_wheels`: models, textures, script and sounds) are this
+project's own work, made by the scripts in `tools/two_wheels`: no third-party model, photograph or recording is in them.
+
 The map generator's bus corridors (thin platforms beside the bus lanes, no car turning across them, the look of the
 Juan B. Justo stations) follow ideas of **OpenAgus**, a fork of openMapper, licensed under the GNU AGPL-3.0. No code
 of it was copied.
@@ -27,8 +34,21 @@ others, cropped and retouched, under **CC BY 2.0 / 4.0 and CC BY-SA 4.0**: every
 `assets/barrio/AUTORES.txt`, which is written beside the textures of each generated map (`barrio_autores.txt`) and
 must stay with them when a map is handed on.
 
+The fronts of other places (`assets/looks/<id>/hoja_*.jpg`, `techo_*.jpg`) are cut out of freely licensed photographs
+(Wikimedia Commons, Panoramax), straightened and retouched. Each folder's `AUTORES.txt` lists every author, source and
+licence; it is written beside the textures of each generated map (`asp_<id>_autores.txt`) and must stay with them too.
+
+The street tiles (`assets/looks/calles`) are made from photographs of Panoramax, Wikimedia Commons and Poly Haven; authors,
+links and licences in `assets/looks/calles/AUTORES.txt`. Those made from CC BY-SA photographs keep that licence.
+
+Where the generated houses stand and how high they are (`src/routegen/footprints.*`,
+`src/routegen/route_map_gen_prints.inc.cpp`) is ported from the same project (`src/zone/overture.rs`, `pmtiles.rs`,
+`mvt.rs`, `heights.rs`, `plan.rs`, `site.rs`, `align.rs`), GNU AGPL-3.0. The data is downloaded while a map is made:
+building outlines © OpenStreetMap contributors, **Overture Maps Foundation**, Microsoft, Google Open Buildings and Esri
+(ODbL), and building heights from Google's **Open Buildings 2.5D Temporal** data set (CC BY 4.0 / ODbL).
+
 The street tools (`src/editor/street_*.cpp`,
-`src/app/detail/modules/mod_street_tools.inc.cpp`: level crossings with their lights, barriers and bell, humps, ends of
+`src/app/detail/modules/mod_street_tools.inc.cpp`, `mod_street_more.inc.cpp`: level crossings with their lights, barriers and bell, humps, ends of
 streets, garage entrances, Metrobus, bridges, stops, green wave...) are ported from or follow **OpenAgus / openMapper** —
 https://github.com/agustinrichettajuan-collab/OpenAgus — licensed under the GNU AGPL-3.0.
 

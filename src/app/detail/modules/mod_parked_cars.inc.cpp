@@ -13,13 +13,25 @@
         std::vector<std::pair<std::string, std::filesystem::path>> paint;
         bool painted = true;
         double placed_t = 0.0;
-        float x = 0.f, y = 0.f;
+        float x = 0.f, y = 0.f, z = 0.f, heading = 0.f; // (heading: deg, clockwise from north)
+        std::string car_u8, scheme_name; // the car's file and paint, as the AI traffic asks for them
         std::filesystem::path car;  // the vehicle .sco really spawned on the space (Info .sco)
         int list_index = 0;         // parklist_p[_n].txt it came from
         int scheme = -1;            // its [CTC] paint scheme
     };
     std::unordered_map<std::int32_t, ParkedCar> parked_cars;       // carpark object id -> its car
-    std::unordered_map<std::int32_t, std::array<float, 2>> parked_none; // spaces left empty (and where)
+    std::unordered_map<std::int32_t, std::array<float, 4>> parked_none; // spaces left empty (x, y, z, heading)
+    // The AI traffic uses the same spaces (ai_life_parking): a still car that drives off becomes a car of the traffic,
+    // and goes from here once that one's picture is up.
+    struct ParkedLeaving {
+        std::int32_t space = 0;
+        std::uint64_t car = 0;
+        double t = 0.0;
+    };
+    std::vector<ParkedLeaving> parked_leaving;
+    std::unordered_map<std::int32_t, std::array<float, 3>> parked_stops; // bus stops: nobody double-parks there
+    double parked_sent_t = 0.0;
+    std::uint64_t parked_sent_fp = 0;
     std::unordered_map<int, std::vector<std::string>> parked_lists;
     // spaces whose car's meshes were not prepared yet (the vertex cache fills on a worker): (next try, tries)
     std::unordered_map<std::int32_t, std::pair<double, int>> parked_retry;
@@ -122,6 +134,19 @@
             omsi::JobSystem::Priority::Low);
         return false;
     };
+    // where space `o` stands: x, y, z, heading
+    // (a carpark on a [splineAttachement]: its Z is the spline's, absolute already - as the scenery places it,
+    //  sco_world_matrix(..., 0) in mod_spline_attach_spawn; with the terrain added again the car floated)
+    auto parked_terrain = [&](const map::MapObjectInst& o, const sco::SceneryObject& space) -> float {
+        return spline_attach_spawn_ids.count(o.id)
+                   ? 0.f
+                   : terrain_add(sco::skip_terrain_add(space), o.position.x, o.position.y, o.position.z, sco_ground_layer(o, space));
+    };
+    auto parked_pose = [&](const map::MapObjectInst& o, const sco::SceneryObject& space) -> std::array<float, 4> {
+        XMFLOAT4X4 m{};
+        XMStoreFloat4x4(&m, sco_world_matrix(o, nullptr, parked_terrain(o, space), 0.f, 0.f));
+        return {m._41, m._42, m._43, std::atan2(m._21, m._22) * 57.29578f};
+    };
     // the car for space `o`: 1 placed, 0 the space stays empty, -1 try again shortly, -2 its type is being read
     auto parked_place = [&](const map::MapObjectInst& o, const sco::SceneryObject& space) -> int {
         int index = 0;
@@ -139,15 +164,16 @@
         const sco::SceneryObject* car = cached_sco(car_path);
         if (!car || car->meshes.empty()) return 0;
         if (!parked_type_read(car_path, *car)) return -2;
-        const bool abs_z = sco::skip_terrain_add(space);
-        // (a carpark on a [splineAttachement]: its Z is the spline's, absolute already - as the scenery places it,
-        //  sco_world_matrix(..., 0) in mod_spline_attach_spawn; with the terrain added again the car floated)
-        const float th = spline_attach_spawn_ids.count(o.id)
-                             ? 0.f
-                             : terrain_add(abs_z, o.position.x, o.position.y, o.position.z, sco_ground_layer(o, space));
-        const XMMATRIX world_m = sco_world_matrix(o, nullptr, th, 0.f, 0.f);
+        const XMMATRIX world_m = sco_world_matrix(o, nullptr, parked_terrain(o, space), 0.f, 0.f);
         ParkedCar pc;
         pc.car = car_path;
+        {
+            const auto u8 = car_path.u8string();
+            pc.car_u8.assign(u8.begin(), u8.end());
+            const auto at = parked_pose(o, space);
+            pc.z = at[2];
+            pc.heading = at[3];
+        }
         pc.list_index = index;
         pc.placed_t = glfwGetTime();
         pc.x = o.position.x;
@@ -192,6 +218,7 @@
             const auto& schemes = car->ctc.front().schemes;
             pc.scheme = static_cast<int>((h / 64) % schemes.size());
             const auto& sc = schemes[static_cast<std::size_t>((h / 64) % schemes.size())];
+            pc.scheme_name = sc.name;
             auto ieq_s = [](const std::string& a, const std::string& b) {
                 if (a.size() != b.size()) return false;
                 for (std::size_t i = 0; i < a.size(); ++i)
@@ -275,6 +302,57 @@
             parked_revealed.push_back({sp.chunk, oid, kinds});
         }
     };
+    // The spaces and the still cars on them to the AI traffic, once a second when something changed; and the still cars
+    // that have become cars of the traffic are taken away. Called with the traffic at rest (ai_life_step).
+    ai_life_parking = [&](double now) {
+        std::int64_t left[32];
+        for (std::size_t k = 0, n = oo_traffic_parking_left(ai_traffic, left, 16); k < n; ++k)
+            parked_leaving.push_back({static_cast<std::int32_t>(left[k * 2]), static_cast<std::uint64_t>(left[k * 2 + 1]), now});
+        for (auto it = parked_leaving.begin(); it != parked_leaving.end();) {
+            const auto car = ai_traffic_cars.find(it->car);
+            const bool drawn = car != ai_traffic_cars.end() && !car->second.chunks.empty() && car->second.dress_k < 0 && !car->second.wait_paint;
+            if (!drawn && now - it->t < 5.0) { // (it waits 7 s and more before it moves)
+                ++it;
+                continue;
+            }
+            if (const auto pk = parked_cars.find(it->space); pk != parked_cars.end()) {
+                const auto& pc = pk->second;
+                parked_none[it->space] = {pc.x, pc.y, pc.z, pc.heading};
+                parked_release(pk->second);
+                parked_cars.erase(pk);
+            }
+            it = parked_leaving.erase(it);
+        }
+        const bool fresh = parked_sent_t <= 0.0 || !ai_life_spaces_sent;
+        if (!fresh && now - parked_sent_t < 1.0) return;
+        parked_sent_t = now;
+        static std::vector<OoParkingSpace> s_list;
+        static std::vector<double> s_stops;
+        s_list.clear();
+        s_stops.clear();
+        std::uint64_t fp = 1469598103934665603ull;
+        const auto mix = [&](std::uint64_t v) { fp = (fp ^ v) * 1099511628211ull; };
+        std::uint64_t sum = 0; // (whatever order the map gives them in)
+        const auto add = [&](std::int32_t id, float x, float y, float z, float h, const ParkedCar* pc) {
+            s_list.push_back({id, x, y, z, h, pc ? 1 : 0, pc ? pc->car_u8.c_str() : nullptr, pc ? pc->scheme_name.c_str() : nullptr});
+            fp = 1469598103934665603ull;
+            mix(static_cast<std::uint32_t>(id));
+            mix(static_cast<std::uint64_t>(static_cast<std::int64_t>(x * 20.f)));
+            mix(static_cast<std::uint64_t>(static_cast<std::int64_t>(y * 20.f)));
+            mix(static_cast<std::uint64_t>(static_cast<std::int64_t>(z * 20.f)));
+            mix(static_cast<std::uint64_t>(static_cast<std::int64_t>(h)));
+            mix(pc ? 2u : 1u);
+            sum += fp;
+        };
+        for (const auto& [id, pc] : parked_cars) add(id, pc.x, pc.y, pc.z, pc.heading, &pc);
+        for (const auto& [id, p] : parked_none) add(id, p[0], p[1], p[2], p[3], nullptr);
+        for (const auto& [id, p] : parked_stops) s_stops.insert(s_stops.end(), {p[0], p[1], p[2]});
+        sum += s_stops.size() * 7919u + s_list.size();
+        if (!fresh && sum == parked_sent_fp) return;
+        ai_life_spaces_sent = true;
+        parked_sent_fp = sum;
+        oo_traffic_set_parking(ai_traffic, s_list.data(), s_list.size(), s_stops.data(), s_stops.size() / 3);
+    };
     auto parked_frame = [&]() {
         // (only chunks still that space's mesh: a released chunk index may hold another mesh by now)
         for (const auto& rv : parked_revealed)
@@ -298,6 +376,8 @@
         renderer.set_editor_helper_mask(parked_helper_mask);
         // A space that spawns no car (empty by the hash, or a car that cannot load) keeps its box: it is not a
         // carpark box hidden by a real car any more, only an [onlyeditor] helper (Vista > Objetos onlyeditor).
+        // (not while the AI traffic parks in them: a car would stand inside a box)
+        const bool as_boxes = !(panel.imgui_state().ai_traffic_on && ai_life.park >= 0.5f);
         if (on && !parked_none.empty()) {
             static double s_box_t = -1.0;
             static std::size_t s_box_n = 0;
@@ -308,7 +388,8 @@
                 for (const auto& sp : scene_places) {
                     if (!sp.alive || !parked_none.count(sp.object_id)) continue;
                     const std::uint8_t kinds = renderer.chunk_editor_helper(sp.chunk);
-                    if (kinds & 2u) renderer.set_chunk_editor_helper(sp.chunk, static_cast<std::uint8_t>((kinds & ~2u) | 1u));
+                    if (as_boxes && (kinds & 2u)) renderer.set_chunk_editor_helper(sp.chunk, static_cast<std::uint8_t>((kinds & ~2u) | 1u));
+                    else if (!as_boxes && (kinds & 3u) == 1u) renderer.set_chunk_editor_helper(sp.chunk, static_cast<std::uint8_t>((kinds & ~1u) | 2u));
                 }
             }
         }
@@ -342,6 +423,7 @@
                 if (editor_deleted_object_ids.count(o.id)) continue;
                 const sco::SceneryObject* space = cached_sco(o.sco_path);
                 kind = (space && space->special == sco::ScoSpecial::Carpark) ? 1 : 2;
+                if (space && space->special == sco::ScoSpecial::Busstop) parked_stops[o.id] = {o.position.x, o.position.y, o.position.z};
                 if (kind == 2) continue;
                 const int r = parked_place(o, *space);
                 if (r == -2) {
@@ -351,7 +433,7 @@
                     e.first = now + 1.5;
                     ++e.second;
                 } else {
-                    if (r != 1) parked_none.emplace(o.id, std::array<float, 2>{o.position.x, o.position.y});
+                    if (r != 1) parked_none.emplace(o.id, parked_pose(o, *space));
                     if (rt != parked_retry.end()) parked_retry.erase(rt);
                 }
                 if (++placed >= 24 || spent() > 2.0) break;
@@ -359,7 +441,10 @@
         }
         // far ones come down (and a space far away is looked at again when the view comes back)
         if (parked_retry.size() > 4096) parked_retry.clear();
-        if (parked_kind.size() > 400000) parked_kind.clear();
+        if (parked_kind.size() > 400000) {
+            parked_kind.clear();
+            parked_stops.clear();
+        }
         // the [LOD] band by distance (a car at 50 m is a few pixels of detail; the far band is ~1/20 the triangles)
         const bool lod_now = now - parked_lod_t > 0.2;
         if (lod_now) parked_lod_t = now;

@@ -1478,6 +1478,7 @@
         // Panel lists: deferred while a bus exists, rebuilt once when it is gone and streaming is idle.
         editor_lists_defer = omsi_bus != nullptr;
         if (!editor_lists_defer && editor_lists_dirty && stream_phase == StreamPhase::Idle) refresh_editor_lists();
+        if (!sim_paused) traffic_sound_frame(script_dt);
         if (!omsi_bus) {
             {
                 auto _pb = frame_profiler.scope(MapEditorFrameProfiler::BusTick);

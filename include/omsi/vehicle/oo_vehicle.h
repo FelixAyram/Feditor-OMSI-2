@@ -46,6 +46,44 @@ void oo_set_ground(OoBus* bus, OoGroundFn fn, void* user);
 void oo_set_obstacles(OoBus* bus, const OoBox* boxes, size_t n);
 /* faces the tyres cannot climb (kerbs, steps of the ground) stop the bus like walls: 1 on, 0 off */
 void oo_set_wheel_walls(OoBus* bus, int32_t on);
+
+/* Volume wheels (ffi wheels.rs, openOMSI rigid/volume.rs): each wheel a cylinder that feels the ground at many
+ * points. Setup of one wheel, metres unless said; 0 in radius / rim / width = from the bus's files. */
+typedef struct OoWheelSetup {
+    float radius, rim, width;
+    float gap;             /* between twin tyres; -1 a single tyre, -2 from the axle's widths */
+    float dx, dy, dz;      /* the hub against the file's place: right, forward, up */
+    float up, down;        /* travel from the resting height */
+    float stiffness, damping; /* factors on the file's spring and damper */
+    float bar;             /* anti-roll bar, share of the spring's rate */
+    float psi, psi_nominal;
+    float grip;            /* factor on the road's */
+} OoWheelSetup;
+typedef struct OoWheelState {
+    double hub[3], point[3]; /* world: the hub, where the ground pushes */
+    float fwd[3], right[3], normal[3];
+    float radius, stand, rim, width, gap; /* unloaded radius, hub over the road at rest */
+    float load, rest_load; /* N */
+    float flat;            /* how far the tyre is pressed in (m) */
+    float travel, up, down; /* from the resting height, + into the arch, and its ends */
+    float pressure;        /* against the nominal one */
+    float slip, slip_angle, f_lat, f_long;
+    int32_t on_ground, driven, axle, side, dots;
+} OoWheelState;
+int32_t oo_volume_wheels(OoBus* bus, int32_t on); /* returns the wheels that have them */
+int32_t oo_wheel_count(OoBus* bus);
+int32_t oo_wheel_setup_get(OoBus* bus, int32_t i, OoWheelSetup* out);
+int32_t oo_wheel_setup_set(OoBus* bus, int32_t i, const OoWheelSetup* setup);
+int32_t oo_wheel_state(OoBus* bus, int32_t i, OoWheelState* out);
+size_t oo_wheel_dots(OoBus* bus, int32_t i, float* out, size_t cap); /* x y z against the hub, N */
+/* the ground at (x, y) nearest to height z, called from the physics thread; null takes it back (thread ended first) */
+typedef int32_t (*OoSharedGroundFn)(void* user, double x, double y, double z, double* out_z);
+void oo_set_shared_ground(OoBus* bus, OoSharedGroundFn fn, void* user);
+void oo_ground_changed(OoBus* bus);
+void oo_set_physics_thread(OoBus* bus, int32_t on);
+void oo_physics_hold(OoBus* bus, int32_t on);
+float oo_physics_cost(OoBus* bus); /* us a step on its thread, 0 = stepped with the picture */
+
 void oo_key(OoBus* bus, const char* action, int32_t pressed);
 void oo_autostart(OoBus* bus);
 /* the player's bus on the map of map_dir: its depot file (.hof) and a destination on its signs (line / terminus
@@ -149,7 +187,8 @@ uint64_t oo_traffic_service_bus_stations(OoTraffic* t, const char* bus_path, dou
 /* what car `id` does now (one call per car every half second for the editor's car window) */
 typedef struct OoCarState {
     int32_t action; /* 0 driving 1 accelerating 2 braking 3 queue 4 red light 5 giving way 6 at a stop 7 pulling out /
-                       parking 8 end of its way 9 waiting for room on its exit 10 held by something else (see why) 11 making way for an emergency vehicle */
+                       parking 8 end of its way 9 waiting for room on its exit 10 held by something else (see why) 11 making way for an emergency vehicle
+                       12 parked at the kerb 13 double-parked 14 emergency vehicle on duty 15 looking for a place to park */
     float speed_kmh;
     float stopped_s;
     float why_dist; /* m to what holds it, -1 none */
@@ -165,8 +204,43 @@ void oo_traffic_set_view(OoTraffic* t, double dx, double dy, double dz, float fo
 size_t oo_traffic_car_explain(OoTraffic* t, uint64_t id, char* buf, size_t cap);
 /* platform side of [busstop] object `id` (its 6th string: 0 right, 1 the other, 2 both), before placing buses */
 void oo_traffic_stop_side(OoTraffic* t, int64_t id, float side);
+/* how the traffic behaves: % of the cars that look for a place to park, % that double-park, mood (0 calm .. 50 as
+   usual .. 100 in a hurry), emergency vehicles sent out an hour */
+void oo_traffic_set_behaviour(OoTraffic* t, float park_pct, float double_pct, float mood_pct, float emergencies_per_hour);
+/* a [carpark_p] space: middle on the road, heading (deg) of the car on it, whether a still car stands there, that car's
+   file and paint scheme (UTF-8, may be null) */
+typedef struct OoParkingSpace {
+    int64_t id;
+    double x, y, z;
+    float heading_deg;
+    int32_t taken;
+    const char* car;
+    const char* scheme;
+} OoParkingSpace;
+/* every parking space around the view as it is now (those missing are gone), and n_keep places (x y z each: bus stops)
+   near which nobody double-parks */
+void oo_traffic_set_parking(OoTraffic* t, const OoParkingSpace* spaces, size_t n, const double* keep_free, size_t n_keep);
+/* spaces whose still car drives as a car of the traffic since the last call: (space id, car id) pairs, at most cap pairs */
+size_t oo_traffic_parking_left(OoTraffic* t, int64_t* out, size_t cap);
+/* 0 parked at the kerb 1 double-parked 2 parking or on the way to a space 3 emergency vehicles on duty 4 kinds of them to
+   send out (-1 still looking) 5 parking spaces known 6 of them free; returns how many were written */
+size_t oo_traffic_life(OoTraffic* t, int32_t* out, size_t cap);
+/* motorbikes and bicycles: how many of the cars around are to be such (%); 0 only those of the map's own lists */
+void oo_traffic_set_two_wheels(OoTraffic* t, float moto_pct, float bike_pct);
+/* the bike lane beside path `path` of spline `owner`: its edges from the lane's middle, + right (x1 <= x0: none) */
+void oo_traffic_bike_strip(OoTraffic* t, int64_t owner, int32_t path, int32_t reversed, float x0, float x1);
+/* vehicle `id`: 0 no rider 1 motorbike 2 scooter 3 bicycle; rush 0 at ease .. 1 in a hurry (may be null) */
+int32_t oo_traffic_car_rider(OoTraffic* t, uint64_t id, float* rush);
+/* the editor's own models (UTF-8 folder) into the game's Vehicles/Feditor_DosRuedas: files written, -1 failed */
+int32_t oo_two_wheels_install(const char* from);
 /* why the last timetable bus was not placed ("" when it was) */
 size_t oo_traffic_last_error(OoTraffic* t, char* buf, size_t cap);
+/* The traffic's sounds (ffi traffic_audio.rs), any thread. Every frame: the road (0 dry .. 1 wet .. 2 under snow),
+   how far the camera is inside the player's bus (0..1) and how open that is (Snd_OutsideVol). */
+void oo_traffic_sound_place(float street_cond, float cabin, float open);
+/* When it changes, what stands round the camera: walls = 7 floats a building (centre x y, half width, half length,
+   heading in degrees, bottom z, top z), rough = 4 floats a piece of cobbled street (x, y, radius, roughness 0..1) */
+void oo_traffic_sound_map(const float* walls, size_t n_walls, const float* rough, size_t n_rough);
 size_t oo_mesh_file(OoBus* bus, int32_t i, char* buf, size_t cap); /* UTF-8 .o3d path */
 /* [CTC] paint of the player's train mesh i (its first repaint, as OMSI's dialog picks): "<default>	<file>
 " lines */

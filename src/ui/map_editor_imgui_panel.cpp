@@ -225,8 +225,10 @@ std::function<void()> g_junc_tab_draw;
 std::function<bool()> g_junc_edit_can;
 std::function<void()> g_junc_edit;
 std::function<void()> g_extra_tools_menu;
+std::function<void()> g_street_panel;
 // "Opciones del editor" > Sonido: drawn by the app (the world sound lives there)
 std::function<void()> g_options_sound;
+std::function<void()> g_options_traffic; // ... > Trafico IA
 std::unordered_map<std::uint64_t, std::filesystem::path> g_thumb_px_tga;
 
 bool write_tga_wh(const std::filesystem::path& p, const std::vector<ImU32>& px, int w, int h) {
@@ -4316,6 +4318,7 @@ void draw_object_props(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
 }
 
 void draw_spline_props(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
+    if (g_street_panel && (panel.imgui_spline_edit().valid || args.spline_group_count > 0)) g_street_panel(); // (what a street can do, first)
     if (args.object_group_count + args.spline_group_count > 1) {
         draw_group_spline_block(panel, args);
         ImGui::Spacing();
@@ -6852,6 +6855,7 @@ void float_slot_begin(const char* key, int order) {
 float float_layout_column_left() { return g_float_col_left; }
 
 void set_options_sound_section(std::function<void()> draw) { g_options_sound = std::move(draw); }
+void set_options_traffic_section(std::function<void()> draw) { g_options_traffic = std::move(draw); }
 
 bool inspector_section_begin(const char* title, bool* p_open, ImU32 accent) {
     const int fr = ImGui::GetFrameCount();
@@ -7015,6 +7019,7 @@ void set_mesh_edit_tab(std::function<bool()> active, std::function<void()> draw)
 }
 
 void set_extra_tools_menu(std::function<void()> draw) { g_extra_tools_menu = std::move(draw); }
+void set_street_panel(std::function<void()> draw) { g_street_panel = std::move(draw); }
 
 void set_junction_tab(std::function<bool()> active, std::function<void(bool)> set_active, std::function<void()> draw) {
     g_junc_tab_active = std::move(active);

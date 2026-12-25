@@ -5081,6 +5081,11 @@
                                         car_it->second.chunks.size());
                             ImGui::Text(omsi::ui::i18n::tr_lit("Velocidad: %.0f km/h"), kmh);
                             ImGui::Text(omsi::ui::i18n::tr_lit("Posicion: %.1f, %.1f, %.1f  (a %.0f m)"), m16[12], m16[13], m16[14], dist);
+                            float rush = 0.f;
+                            if (const int ride = oo_traffic_car_rider(ai_traffic, ai_selected_id, &rush); ride > 0) {
+                                const char* kRide[] = {"", omsi::ui::i18n::tr_lit("Moto"), omsi::ui::i18n::tr_lit("Scooter"), omsi::ui::i18n::tr_lit("Bicicleta")};
+                                ImGui::Text("%s, %s", kRide[ride < 4 ? ride : 0], rush > 0.66f ? omsi::ui::i18n::tr_lit("apurado") : rush > 0.33f ? omsi::ui::i18n::tr_lit("normal") : omsi::ui::i18n::tr_lit("tranquilo"));
+                            }
                             ImGui::TextDisabled("%s", part);
                             // what it does now (openOMSI AiState / BusService), asked every half second
                             {
@@ -5113,8 +5118,11 @@
                                                                  omsi::ui::i18n::tr_lit("semaforo en rojo"), omsi::ui::i18n::tr_lit("cediendo el paso"), omsi::ui::i18n::tr_lit("en la parada"),
                                                                  "saliendo / estacionando", omsi::ui::i18n::tr_lit("fin del camino"),
                                                                  omsi::ui::i18n::tr_lit("esperando sitio a la salida"), "detenido",
-                                                                 omsi::ui::i18n::tr_lit("dejando pasar a un vehiculo de emergencia")};
-                                    const int a = s_st.action >= 0 && s_st.action < 12 ? s_st.action : 0;
+                                                                 omsi::ui::i18n::tr_lit("dejando pasar a un vehiculo de emergencia"),
+                                                                 omsi::ui::i18n::tr_lit("estacionado"), omsi::ui::i18n::tr_lit("en doble fila"),
+                                                                 omsi::ui::i18n::tr_lit("en una emergencia, con sirena"),
+                                                                 omsi::ui::i18n::tr_lit("buscando lugar para estacionar")};
+                                    const int a = s_st.action >= 0 && s_st.action < 16 ? s_st.action : 0;
                                     const ImVec4 col = a == 2 || a == 4 ? ImVec4(1.f, 0.45f, 0.35f, 1.f)
                                                        : a == 1           ? ImVec4(0.45f, 1.f, 0.5f, 1.f)
                                                        : a >= 3           ? ImVec4(1.f, 0.85f, 0.3f, 1.f)
@@ -5198,6 +5206,7 @@
                                 else ai_follow_start(ai_selected_id);
                             }
                             if (ai_follow_id == ai_selected_id) ai_follow_cam_buttons();
+                            if (ImGui::CollapsingHeader(omsi::ui::i18n::tr_lit("Opciones del tráfico"))) ai_life_options();
                         }
                         ImGui::End();
                         if (!open) {

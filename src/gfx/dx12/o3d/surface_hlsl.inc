@@ -1,9 +1,9 @@
 // Shading of the material maps (surface_maps.cpp), a piece of both scene shaders in internal.hpp: it is pulled in
 // between two of their string literals, so both copies use the very same code.
-R"(
 // ---- Material maps beside the texture: _nn, _height, _orm ... ------------------------------------------------------
 // gPointSample below zero = -(flags): 1 maps bound, 2 height, bits 2-6 strength of the normals x 12, 7-10 depth of the
 // relief in 1/1024 of the texture, 11-13 its level (0..7). t6 = normal xy, height, roughness; t7 = occlusion, metal.
+R"(
 struct MapSurf {
     float3 N;  // with the relief
     float3 V;
@@ -17,8 +17,10 @@ MapSurf MapNone(float3 N) {
     s.ao = 1.0;
     return s;
 }
+)"
 // How the texture coordinates grow over the surface, per metre: T along u, B along v. Divided by the determinant, so it
 // is the same whichever way the picture is mirrored, the triangle wound or the screen flipped.
+R"(
 void UvFrame(float3 N, float3 dp1, float3 dp2, float2 dx, float2 dy, out float3 T, out float3 B) {
     const float3 r1 = cross(dp2, N), r2 = cross(N, dp1);
     const float det = dot(dp1, r1);
@@ -107,5 +109,43 @@ float3 MapSky(MapSurf s) {
     const float3 sky = lerp(float3(0.62, 0.68, 0.76), float3(0.38, 0.48, 0.64), saturate(R.z));
     const float so = saturate(pow(max(s.nv + s.ao, 1e-3), exp2(-16.0 * s.rough - 1.0)) - 1.0 + s.ao);
     return lerp(float3(0.22, 0.17, 0.13), sky, up) * s.E * so * max(gAmbientScale, 0.12);
+}
+)"
+// ---- What the other vehicles mirror (AI traffic, parked cars: bit 23 of gOpacityMapOn) -------------------------------
+// As much as each texel's material says: OMSI's cars are one [matl_alpha] 2 material with a [matl_transmap], paint,
+// rubber, chrome and panes in one texture whose alpha is the share it mirrors (VW_Golf_2: paint 13 of 255, chrome and
+// panes 115, rubber 0). Taken whole for a pane, a car's body mirrored the street like chrome.
+// VehEnv: k = of OMSI's sphere map (far off, or with the live reflections switched off), live = of the live picture,
+// tint = a pane darkens what is behind it, spread = how rough it is (rad), coat = lacquer: the sun shines on it.
+// VehicleEnv: N, Nf = the surface's normal, turned to the eye and as it is; e = from the eye to it; mask = the texture's
+// own alpha, masked: that alpha says how much it mirrors, else [matl_envmap]'s factor does.
+//  - a factor of 1 with no mask, or a mask in a texture without an alpha channel, says nothing: a plain lacquer
+//  - one factor for a whole part is meant for OMSI's pale sphere map: past a lacquer's share it counts for less, and
+//    what is all but black there is mostly rubber and plastic (dull)
+//  - by night there is little to mirror: the lamps and the lit windows, faintly
+// (comments stay out of the literals here: MSVC takes 65535 bytes for a whole string, and kShaderSource is close)
+R"(
+struct VehEnv {
+    float k, live, tint, spread, coat;
+};
+VehEnv VehicleEnv(float3 N, float3 Nf, float3 e, float4 tex, float mask, bool masked) {
+    VehEnv o = (VehEnv)0;
+    const float fg = 1.0 - saturate(abs(dot(N, e)));
+    const float f3 = fg * fg * fg, f5 = f3 * fg * fg;
+    const float factor = saturate(gEnvStrength);
+    const float pane = (gAlphaMode > 1.5 && gAlphaMode < 2.5) ? 1.0 - smoothstep(0.90, 0.985, tex.a) : 0.0;
+    const bool unsaid = masked ? mask > 0.998 : factor > 0.99;
+    const float s = unsaid ? 0.045 : masked ? saturate(mask) : factor > 0.15 ? 0.15 + (factor - 0.15) * 0.35 : factor;
+    o.coat = saturate(s * 25.0) * (1.0 - pane);
+    const float dull = masked ? 1.0 : lerp(0.45, 1.0, smoothstep(0.03, 0.14, max(tex.r, max(tex.g, tex.b))));
+    const float paint = (s + saturate(s * 25.0) * (0.03 + 0.42 * f5 * (1.0 - s))) * dull;
+    const float outer = saturate(dot(Nf, -e) * 6.0);
+    const float said = masked ? saturate(0.4 + 1.6 * mask) : saturate(0.4 + 0.8 * factor);
+    const float glass = (lerp(0.10, 0.36, outer) + 1.15 * f3 * lerp(0.3, 1.0, outer)) * said;
+    o.live = saturate(lerp(paint, glass, pane) * gMirCfg2.z * 0.625 * lerp(1.0, 0.4, saturate(gNightBlend)));
+    o.k = lerp(min(paint, 0.6), masked ? saturate(mask) : factor, pane) * saturate(gAmbientScale + 0.05);
+    o.tint = outer * 0.55 * pane;
+    o.spread = pane > 0.5 ? 0.0 : lerp(0.016, 0.007, saturate((s - 0.15) * 5.0));
+    return o;
 }
 )"

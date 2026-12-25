@@ -1,0 +1,52 @@
+'	Motos y bicis propias del editor (Feditor)
+
+{init}
+	0 (S.L.dosruedas_inclina) (S.L.dosruedas_manubrio) (S.L.dosruedas_bajo_carga)
+	1 (S.L.dosruedas_parado)
+	0.3 (S.L.dosruedas_giros)
+	360 random (S.L.dosruedas_pedal)
+{end}
+
+{frame}
+'	parada: un pie en el piso y apoyada en el. En marcha: se tumba lo que pide la curva, y un vaiven chico
+	(L.L.Velocity) 1.5 <
+	{if}
+		1 (S.L.dosruedas_parado)
+		(C.L.dosruedas_apoyo) s0
+	{else}
+		0 (S.L.dosruedas_parado)
+		1 (L.L.Velocity) 70 / 0.8 min - (C.L.dosruedas_vaiven) * (L.S.GetTime) (C.L.dosruedas_ritmo) * sin * s1
+		(L.L.A_Trans_X) 5.8 * -34 max 34 min l1 + s0
+	{endif}
+	(L.S.Timegap) 4.5 * 1 min s2
+	l0 (L.L.dosruedas_inclina) - l2 * (L.L.dosruedas_inclina) + (S.L.dosruedas_inclina)
+
+	(L.L.Axle_Steering_0_L) 57.3 * -16 max 16 min (S.L.dosruedas_manubrio)
+
+'	guinos
+	(L.S.GetTime) 1.45 * 1 % 0.5 < s3
+	l3 (L.L.AI_Blinker_L) 0 > && (S.L.dosruedas_guino_L)
+	l3 (L.L.AI_Blinker_R) 0 > && (S.L.dosruedas_guino_R)
+
+	(C.L.dosruedas_bici) 0 =
+	{if}
+'		motor: las vueltas por la marcha que lleva, y cuanto le pide
+		(L.S.Timegap) 5 * 1 min s4
+		(L.L.Velocity) (F.L.dosruedas_giros) (L.L.Throttle) 0.18 * + s5
+		l5 (L.L.dosruedas_giros) - l4 * (L.L.dosruedas_giros) + (S.L.dosruedas_giros)
+		(L.L.Throttle) (L.L.dosruedas_bajo_carga) - l4 * (L.L.dosruedas_bajo_carga) + (S.L.dosruedas_bajo_carga)
+	{else}
+'		pedalea cuando empuja; cuesta abajo o frenando deja los pies quietos
+		(L.L.Velocity) 2 > (L.L.Throttle) 0.01 > &&
+		{if}
+			(L.L.dosruedas_pedal) (L.L.Velocity) 17 * (L.S.Timegap) * + 360 % (S.L.dosruedas_pedal)
+		{endif}
+		(L.L.dosruedas_pedal) (F.L.dosruedas_muslo) (S.L.dosruedas_muslo_d)
+		(L.L.dosruedas_pedal) (F.L.dosruedas_canilla) (S.L.dosruedas_canilla_d)
+		(L.L.dosruedas_pedal) (F.L.dosruedas_pie) (S.L.dosruedas_pie_d)
+		(L.L.dosruedas_pedal) 180 + 360 % s6
+		l6 (F.L.dosruedas_muslo) (S.L.dosruedas_muslo_i)
+		l6 (F.L.dosruedas_canilla) (S.L.dosruedas_canilla_i)
+		l6 (F.L.dosruedas_pie) (S.L.dosruedas_pie_i)
+	{endif}
+{end}

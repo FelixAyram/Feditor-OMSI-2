@@ -473,8 +473,10 @@
         const bool was_driving = bus_drive_active;
         const int keep_mode = bus_cam_mode, keep_drv = bus_cam_driver_idx, keep_pax = bus_cam_pax_idx;
         bus_pre_pose = std::array<float, 4>{omsi_bus->x, omsi_bus->y, omsi_bus->z, omsi_bus->heading_deg};
+        if (omsi_bus->wset_dirty) bus_wheels_carry = omsi_bus->wset;
         const auto tu8 = tmp.u8string();
         try_spawn_omsi_bus(std::string(tu8.begin(), tu8.end()));
+        bus_wheels_carry.clear(); // (it did not come up: not for the next one)
         bus_pre_pose.reset();
         std::error_code ec;
         std::filesystem::remove(tmp, ec);
@@ -507,7 +509,9 @@
         const bool was_driving = bus_drive_active;
         const int keep_mode = bus_cam_mode, keep_drv = bus_cam_driver_idx, keep_pax = bus_cam_pax_idx;
         bus_pre_pose = std::array<float, 4>{omsi_bus->x, omsi_bus->y, omsi_bus->z, omsi_bus->heading_deg};
+        if (omsi_bus->wset_dirty) bus_wheels_carry = omsi_bus->wset;
         try_spawn_omsi_bus(orig_file);
+        bus_wheels_carry.clear();
         bus_pre_pose.reset();
         if (omsi_bus) {
             omsi_bus->doc = keep_doc;
@@ -854,9 +858,10 @@
                 ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Suspensión y ruedas"));
                 ImGui::Checkbox(omsi::ui::i18n::tr_lit("Tope de suspensión"), &g.bus_susp_limit);
                 ImGui::SliderFloat(omsi::ui::i18n::tr_lit("Recorrido hasta el tope"), &g.bus_susp_cm, 2.f, 25.f, "%.0f cm");
+                if (b.vol && b.wset_own) ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("(este bus usa el recorrido propio de abajo)"));
                 ImGui::Checkbox(omsi::ui::i18n::tr_lit("Ver el bus en el tope"), &g.bus_susp_preview);
                 ImGui::Checkbox(omsi::ui::i18n::tr_lit("Ver ruedas en 3D"), &g.bus_wheel_view);
-                for (int k = 0; b.oo && b.susp_known && k < static_cast<int>(d.axles.size()) && k < 4; ++k)
+                for (int k = 0; b.oo && b.susp_known && !b.vol && k < static_cast<int>(d.axles.size()) && k < 4; ++k)
                     for (int s = 0; s < 2; ++s) {
                         const int w = k * 2 + s;
                         const float full = (std::max)(0.01f, b.susp_rest[w] + g.bus_susp_cm * 0.01f);
@@ -864,6 +869,7 @@
                         std::snprintf(t, sizeof(t), "%d%s  %.1f / %.1f cm", k, s ? "R" : "L", b.susp_c[w] * 100.f, full * 100.f);
                         ImGui::ProgressBar((std::clamp)(b.susp_c[w] / full, 0.f, 1.f), ImVec2(-1.f, 0.f), t);
                     }
+                bus_wheels_panel(b);
             }
             if (!phys_dirty) ImGui::BeginDisabled();
             if (ImGui::Button(omsi::ui::i18n::tr_lit("Aplicar fisica (re-spawn en el sitio)"))) bus_ed_apply_physics();
@@ -1077,6 +1083,15 @@
             const ImU32 col = sel ? IM_COL32(255, 160, 40, 255) : IM_COL32(255, 160, 40, 150);
             const float r = ax.raddurchmesser_m * 0.5f, w = (ax.maxwidth + ax.minwidth) * 0.25f;
             line3(-w, ax.long_m, r, w, ax.long_m, r, col, sel ? 2.5f : 1.5f);
+            if (b.vol && static_cast<std::size_t>(k) * 2u + 1u < b.wset.size()) { // (as they are: rubber, disc, what they stand on)
+                for (int i = k * 2; i < k * 2 + 2; ++i) {
+                    const bool mine = bus_wheel_scope == 2 || (bus_wheel_scope == 1 ? i / 2 == bus_wheel_sel / 2 : i == bus_wheel_sel);
+                    if ((bus_wheel_faces && mine) || !panel.imgui_state().gfx.bus_wheel_view) bus_wheel_mark(b, i, bus_wheel_faces && mine);
+                    ImVec2 p;
+                    if (proj((i & 1) ? w : -w, ax.long_m, r, p)) picks.push_back({p, 6, i});
+                }
+                continue;
+            }
             for (const float sx : {-w, w}) {
                 for (int s = 0; s < 12; ++s) {
                     const float a0 = s * 3.14159265f / 6.f, a1 = (s + 1) * 3.14159265f / 6.f;
@@ -1185,8 +1200,9 @@
                 const auto& pk = picks[static_cast<std::size_t>(best)];
                 dl->AddCircle(pk.p, 10.f, IM_COL32(255, 255, 255, 200), 16, 1.5f);
                 if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                    bus_ed.sel_kind = pk.kind;
-                    bus_ed.sel_idx = pk.idx;
+                    bus_ed.sel_kind = pk.kind == 6 ? 5 : pk.kind;
+                    bus_ed.sel_idx = pk.kind == 6 ? pk.idx / 2 : pk.idx;
+                    if (pk.kind == 6) bus_wheel_sel = pk.idx;
                 }
             }
         }

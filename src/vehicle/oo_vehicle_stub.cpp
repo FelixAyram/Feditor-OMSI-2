@@ -9,6 +9,17 @@ void oo_despawn(OoBus*) {}
 void oo_set_ground(OoBus*, OoGroundFn, void*) {}
 void oo_set_obstacles(OoBus*, const OoBox*, size_t) {}
 void oo_set_wheel_walls(OoBus*, int32_t) {}
+int32_t oo_volume_wheels(OoBus*, int32_t) { return 0; }
+int32_t oo_wheel_count(OoBus*) { return 0; }
+int32_t oo_wheel_setup_get(OoBus*, int32_t, OoWheelSetup*) { return 0; }
+int32_t oo_wheel_setup_set(OoBus*, int32_t, const OoWheelSetup*) { return 0; }
+int32_t oo_wheel_state(OoBus*, int32_t, OoWheelState*) { return 0; }
+size_t oo_wheel_dots(OoBus*, int32_t, float*, size_t) { return 0; }
+void oo_set_shared_ground(OoBus*, OoSharedGroundFn, void*) {}
+void oo_ground_changed(OoBus*) {}
+void oo_set_physics_thread(OoBus*, int32_t) {}
+void oo_physics_hold(OoBus*, int32_t) {}
+float oo_physics_cost(OoBus*) { return 0.f; }
 void oo_key(OoBus*, const char*, int32_t) {}
 void oo_autostart(OoBus*) {}
 void oo_tick(OoBus*, float, float, float, float, float, float, float) {}
@@ -61,9 +72,19 @@ int32_t oo_traffic_car_body(OoTraffic*, int32_t, float*) { return 0; }
 void oo_traffic_set_view(OoTraffic*, double, double, double, float, float) {}
 size_t oo_traffic_car_explain(OoTraffic*, uint64_t, char*, size_t) { return 0; }
 void oo_traffic_stop_side(OoTraffic*, int64_t, float) {}
+void oo_traffic_set_behaviour(OoTraffic*, float, float, float, float) {}
+void oo_traffic_set_parking(OoTraffic*, const OoParkingSpace*, size_t, const double*, size_t) {}
+size_t oo_traffic_parking_left(OoTraffic*, int64_t*, size_t) { return 0; }
+size_t oo_traffic_life(OoTraffic*, int32_t*, size_t) { return 0; }
+void oo_traffic_set_two_wheels(OoTraffic*, float, float) {}
+void oo_traffic_bike_strip(OoTraffic*, int64_t, int32_t, int32_t, float, float) {}
+int32_t oo_traffic_car_rider(OoTraffic*, uint64_t, float*) { return 0; }
+int32_t oo_two_wheels_install(const char*) { return -1; }
 size_t oo_traffic_last_error(OoTraffic*, char*, size_t) { return 0; }
 uint64_t oo_traffic_service_bus_stations(OoTraffic*, const char*, double, double, const double*, size_t, const char*,
                                          const char*) { return 0; }
+void oo_traffic_sound_place(float, float, float) {}
+void oo_traffic_sound_map(const float*, size_t, const float*, size_t) {}
 size_t oo_mesh_file(OoBus*, int32_t, char*, size_t) { return 0; }
 size_t oo_bus_paint(OoBus*, int32_t, char*, size_t) { return 0; }
 size_t oo_bus_skinned(OoBus*, int32_t, float*, size_t) { return 0; }

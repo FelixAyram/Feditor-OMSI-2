@@ -22,6 +22,13 @@ use omsi_sim::{VehicleInstance, VehicleType};
 
 use crate::{cstr, global, guard, say};
 
+#[path = "traffic_life.rs"]
+mod life;
+#[path = "traffic_audio.rs"]
+mod traffic_audio;
+#[path = "two_wheels.rs"]
+mod two_wheels;
+
 pub struct OoTraffic {
     sim: TrafficSim,
     root: PathBuf,
@@ -43,7 +50,7 @@ pub struct OoTraffic {
     view: Option<([f64; 3], f32, f64)>,
     /// cars giving way: (seconds waited, the car it gave way to last, how many have gone by since); see `patience`
     yield_watch: std::collections::HashMap<u64, (f32, u64, u8, f32)>,
-    /// cars whose driving was tuned for the editor (queue gap, reaction): see `tune_new_cars`
+    /// cars whose driving was tuned for the mood of the traffic: see `life::before`
     tuned: std::collections::HashSet<u64>,
     /// `[busstop]` objects' platform side (their 6th string: 0 right, 1 the other, 2 both), see oo_traffic_stop_side
     stop_sides: std::collections::HashMap<i64, f32>,
@@ -53,12 +60,12 @@ pub struct OoTraffic {
     /// stuck in a full street held every car around it for good)
     make_way_wait: std::collections::HashMap<u64, f32>,
     siren_quiet: std::collections::HashMap<u64, f32>,
-    /// the AI vehicles' sounds (see `update_audio`): the sets playing by car, the `[sound_ai]` plans by vehicle
-    /// file, the parsed configs by file, and the frame the sounds read
-    sounds: std::collections::HashMap<u64, omsi_audio::SoundSet>,
-    sound_plans: std::collections::HashMap<PathBuf, Option<Arc<SoundPlan>>>,
-    sound_cfgs: std::collections::HashMap<PathBuf, Option<Arc<omsi_vehicle::SoundCfg>>>,
-    sound_frame: omsi_sim::view_events::SoundFrame,
+    /// parking, double parking, the drivers' mood and the emergency vehicles sent out (`traffic_life.rs`)
+    life: life::Life,
+    /// the AI vehicles' sounds (`traffic_audio.rs`)
+    audio: traffic_audio::TrafficAudio,
+    /// motorbikes and bicycles to put among the cars (`two_wheels.rs`)
+    two_wheels: two_wheels::Pool,
 }
 
 #[repr(C)]
@@ -210,10 +217,9 @@ pub extern "C" fn oo_traffic_create(map_dir: *const c_char, target: i32, spawn_r
             last_err: String::new(),
             make_way_wait: Default::default(),
             siren_quiet: Default::default(),
-            sounds: Default::default(),
-            sound_plans: Default::default(),
-            sound_cfgs: Default::default(),
-            sound_frame: Default::default(),
+            life: Default::default(),
+            audio: Default::default(),
+            two_wheels: Default::default(),
         }))
     })
 }
@@ -224,11 +230,7 @@ pub extern "C" fn oo_traffic_destroy(t: *mut OoTraffic) {
         guard((), || {
             let mut b = unsafe { Box::from_raw(t) };
             // (the AI cars' voices stop with the traffic: Trafico IA off)
-            if let Some(g) = global() {
-                for (_, mut s) in b.sounds.drain() {
-                    s.stop_all(&g.audio);
-                }
-            }
+            b.audio.stop();
             drop(b);
         });
     }
@@ -490,6 +492,8 @@ fn populate(t: &mut OoTraffic, center: DVec3, forward: DVec3) {
     } else {
         t.sim.target
     };
+    let target = target + life::extra(t);
+    t.life.wanted = target;
     if t.sim.cars.len() >= target || t.sim.types.is_empty() || t.sim.net.lanes.is_empty() {
         return;
     }
@@ -532,18 +536,19 @@ fn populate(t: &mut OoTraffic, center: DVec3, forward: DVec3) {
         // trucks / buses / no_cars, Lane::allows - Omsi.exe 0x71d714), of the groups the lane carries
         // ([rule] trafficdensity per unsched_vehgroups.txt group) as much as each group makes at this hour
         // (unsched_trafficdens.txt). By weight alone, trucks came out on every street and in yards.
-        let Some(ty) = t.sim.pick_type(LaneKind::Street, Some(li)) else { continue };
+        let ty = match two_wheels::pick(t, li) {
+            Some(ty) => ty,
+            None => match t.sim.pick_type(LaneKind::Street, Some(li)) {
+                Some(ty) => ty,
+                None => continue,
+            },
+        };
         if !t.sim.spawn_clear(&ty, pos, heading as f64) || !t.sim.spawn_gap(pos) {
             continue;
         }
         let seed = next_rng(&mut t.rng);
         let scheme = if ty.paint_schemes.is_empty() { None } else { t.sim.ai_scheme(&ty, seed >> 8) };
-        let mut host = omsi_sim::VehicleHost::new(omsi_sim::SimClock::default());
-        host.paint_scheme = Some(scheme);
-        let mut vehicle = VehicleInstance::new(ty.clone(), host);
-        vehicle.ground = t.ground.clone();
-        vehicle.apply_paint_vars(scheme);
-        crate::attach_coupled_parts(&t.root, &mut vehicle);
+        let vehicle = life::new_vehicle(t, &ty, scheme);
         t.sim.place_car(vehicle, LaneKind::Street, li, s, ty, seed, scheme, None, None, None);
         spawned += 1;
     }
@@ -577,31 +582,13 @@ pub extern "C" fn oo_traffic_tick(t: *mut OoTraffic, dt: f32, cx: f64, cy: f64, 
             let p = unsafe { std::slice::from_raw_parts(player, 7) };
             Some((DVec3::new(p[0], p[1], p[2]), p[3], p[4] as f32, p[5] as f32, p[6] as f32))
         };
-        tune_new_cars(t);
-        quiet_sirens(t);
+        life::before(t, center, fwd);
         t.sim.tick(dt, pb);
         patience(t, dt);
-        unjam_make_way(t, dt);
+        life::unjam(t, dt);
         release_done_buses(t);
-        update_audio(t, center);
+        traffic_audio::update(t, center, dt);
     })
-}
-
-/// A queue closes up to 1.5 - 2.5 m and moves off half a second after the car ahead (openOMSI's drivers kept
-/// 1.6 - 3 m plus 0.75 m and reacted in 0.8 s: queues stood long and loose). Once per car.
-fn tune_new_cars(t: &mut OoTraffic) {
-    if t.tuned.len() > 20_000 {
-        let alive: std::collections::HashSet<u64> = t.sim.cars.iter().map(|c| c.id).collect();
-        t.tuned.retain(|id| alive.contains(id));
-    }
-    for c in &mut t.sim.cars {
-        if !t.tuned.insert(c.id) {
-            continue;
-        }
-        let r = ((c.id.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) % 1000) as f32 / 1000.0;
-        c.state.min_gap = c.state.min_gap.min(1.5 + 1.0 * r);
-        c.state.reaction = c.state.reaction.min(0.4 + 0.25 * r);
-    }
 }
 
 /// A driver giving way takes his turn either after 10 s or after 2 to 4 cars have gone by (one rule or the
@@ -1317,7 +1304,8 @@ pub extern "C" fn oo_traffic_car_debug(t: *mut OoTraffic, id: u64, buf: *mut c_c
 pub struct OoCarState {
     /// 0 driving, 1 accelerating, 2 braking, 3 waiting in a queue / for the car ahead, 4 red light, 5 giving way
     /// at a junction, 6 at a stop (timetable bus), 7 pulling out / parking, 8 end of its way, 9 waiting for room
-    /// on its exit
+    /// on its exit, 10 held by something else, 11 making way for a siren, 12 parked, 13 double-parked, 14 an
+    /// emergency vehicle on duty, 15 looking for a place to park
     pub action: i32,
     pub speed_kmh: f32,
     /// seconds it has stood
@@ -1364,7 +1352,7 @@ pub extern "C" fn oo_traffic_car_state(t: *mut OoTraffic, id: u64, out: *mut OoC
         } else if why == "yield" || why == "merge" || (c.yielding && why.is_empty()) {
             5
         } else if why == "emergency" {
-            11 // (making way for a siren: see unjam_make_way)
+            11 // (making way for a siren: see life::unjam)
         } else if why == "lead" && standing {
             3
         } else if c.light_hold && why.is_empty() {
@@ -1388,6 +1376,7 @@ pub extern "C" fn oo_traffic_car_state(t: *mut OoTraffic, id: u64, out: *mut OoC
         } else {
             0
         };
+        o.action = life::action(c, t.sim.time, o.action);
         o.speed_kmh = (v * 3.6) as f32;
         o.stopped_s = c.stopped;
         o.why_dist = if c.why.0.is_empty() { -1.0 } else { c.why.1 };
@@ -1505,50 +1494,6 @@ fn indicator(v: &VehicleInstance) -> u8 {
     }
 }
 
-/// A siren switched off (see `unjam_make_way`) stays off until its time.
-fn quiet_sirens(t: &mut OoTraffic) {
-    if t.siren_quiet.is_empty() {
-        return;
-    }
-    let now = t.sim.time;
-    t.siren_quiet.retain(|_, until| *until > now);
-    for c in &mut t.sim.cars {
-        if t.siren_quiet.contains_key(&c.id) {
-            c.vehicle.set_var("TrafficPriority", 0.0);
-        }
-    }
-}
-
-/// A car that has stood 10 s making way for an emergency vehicle ("emergency" in the car window) in a street
-/// too full to let it by: the siren is switched off for a minute and everybody drives on (they stood for good).
-fn unjam_make_way(t: &mut OoTraffic, dt: f32) {
-    let now = t.sim.time;
-    let mut quiet: Vec<u64> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for c in &mut t.sim.cars {
-        let Some(w) = c.make_way else { continue };
-        if c.vehicle.physics.speed.abs() > 0.5 {
-            continue;
-        }
-        seen.insert(c.id);
-        let e = t.make_way_wait.entry(c.id).or_insert(0.0);
-        *e += dt;
-        if *e > 10.0 {
-            quiet.push(w.from);
-            c.make_way = None;
-            c.state.speed_cap = None;
-            *e = 0.0;
-        }
-    }
-    t.make_way_wait.retain(|id, _| seen.contains(id));
-    for id in quiet {
-        t.siren_quiet.insert(id, now + 60.0);
-    }
-    if !t.siren_quiet.is_empty() {
-        quiet_sirens(t);
-    }
-}
-
 /// A timetable bus whose trip is done ("TripDone", standing in the street) drives on as traffic after 5 s and
 /// goes once nobody sees it (it has no next trip of its tour here: the editor places buses by the clock).
 fn release_done_buses(t: &mut OoTraffic) {
@@ -1567,160 +1512,4 @@ fn release_done_buses(t: &mut OoTraffic) {
 #[unsafe(no_mangle)]
 pub extern "C" fn oo_traffic_last_error(t: *mut OoTraffic, buf: *mut c_char, cap: usize) -> usize {
     with_t(t, 0, |t| crate::write_cstr(&t.last_err, buf, cap))
-}
-
-// ---------------------------------------------------------------- AI vehicles' sounds
-// (openOMSI omsi-app view_sync/traffic_audio.rs, ported: the same engine and master volume as the player's bus)
-
-/// A vehicle definition's `[sound_ai]` (else `[sound]`) configuration, the folder its clips are named from,
-/// and those clips' files.
-pub struct SoundPlan {
-    cfg: Arc<omsi_vehicle::SoundCfg>,
-    dir: PathBuf,
-    clips: Vec<PathBuf>,
-}
-
-/// How many AI vehicles are heard at once (the nearest), and how far.
-const AUDIO_CARS: usize = 8;
-const AUDIO_NEAR: f64 = 150.0;
-
-fn sound_plan(
-    plans: &mut std::collections::HashMap<PathBuf, Option<Arc<SoundPlan>>>,
-    cfgs: &mut std::collections::HashMap<PathBuf, Option<Arc<omsi_vehicle::SoundCfg>>>,
-    def: &omsi_vehicle::Vehicle,
-) -> Option<Arc<SoundPlan>> {
-    if let Some(plan) = plans.get(def.path.as_path()) {
-        return plan.clone();
-    }
-    let plan = def.sound_ai.as_ref().or(def.sound.as_ref()).and_then(|rel| {
-        let path = omsi_cfg::resolve_path(def.dir(), rel);
-        let cfg = cfgs
-            .entry(path.clone())
-            .or_insert_with(|| match omsi_vehicle::SoundCfg::load(&path) {
-                Ok(c) => Some(Arc::new(c)),
-                Err(e) => {
-                    say(1, &format!("traffic sound {}: {e}", path.display()));
-                    None
-                }
-            })
-            .clone()?;
-        let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        let clips = omsi_audio::SoundSet::clip_paths(&cfg, &dir);
-        Some(Arc::new(SoundPlan { cfg, dir, clips }))
-    });
-    plans.insert(def.path.clone(), plan.clone());
-    plan
-}
-
-fn own_horn(cfg: &omsi_vehicle::SoundCfg) -> Option<&str> {
-    cfg.sounds.iter().map(|s| s.file.trim()).find(|f| {
-        let f = f.to_ascii_lowercase();
-        f.contains("hupe") || f.contains("horn")
-    })
-}
-
-/// The `[sound_ai]` sets of the AUDIO_CARS nearest cars within AUDIO_NEAR of the listener (the camera), fed
-/// with each car's own variables every frame (engine, rolling, brakes, doors, its triggers); the others are
-/// silenced and their sets let go. Horns: the car's own, else OMSI's AI horn.
-fn update_audio(t: &mut OoTraffic, listener: DVec3) {
-    let Some(g) = global() else { return };
-    let audio = &g.audio;
-    if !audio.enabled {
-        return;
-    }
-    audio.follow_device();
-    // the listener: the editor's camera (the player's bus sets it too, from the same camera)
-    let fwd = t.view.map(|(d, _, _)| glam::Vec3::new(d[0] as f32, d[1] as f32, d[2] as f32)).unwrap_or(glam::Vec3::Y).normalize_or(glam::Vec3::Y);
-    let right = fwd.cross(glam::Vec3::Z).normalize_or(glam::Vec3::X);
-    audio.set_listener(omsi_audio::mixer::Listener { position: listener.as_vec3(), forward: fwd, right, ..Default::default() });
-    let _ = audio.trim_clips(std::time::Duration::from_secs(60));
-    let mut frame = std::mem::take(&mut t.sound_frame);
-    t.sim.snapshot_sounds(&mut frame, listener, AUDIO_NEAR * 1.2, 0.0, None);
-    // the nearest heard cars
-    let mut near: Vec<(f64, u64)> = frame.cars().iter().filter(|c| c.heard).map(|c| ((c.position - listener).length(), c.id)).filter(|(d, _)| *d < AUDIO_NEAR).collect();
-    near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    near.truncate(AUDIO_CARS);
-    let keep: std::collections::HashSet<u64> = near.iter().map(|x| x.1).collect();
-    let gone: Vec<u64> = t.sounds.keys().copied().filter(|id| !keep.contains(id)).collect();
-    for id in gone {
-        if let Some(mut s) = t.sounds.remove(&id) {
-            s.stop_all(audio);
-        }
-    }
-    let mut triggers = Vec::new();
-    for c in frame.cars() {
-        if !keep.contains(&c.id) {
-            continue;
-        }
-        if !t.sounds.contains_key(&c.id) {
-            if let Some(plan) = sound_plan(&mut t.sound_plans, &mut t.sound_cfgs, &c.ty.def) {
-                // an articulated bus's rear section sounds too
-                let mut parts = Vec::new();
-                for (i, pt) in c.part_types.iter().enumerate() {
-                    if let Some(part) = sound_plan(&mut t.sound_plans, &mut t.sound_cfgs, &pt.def) {
-                        parts.push((i, part));
-                    }
-                }
-                // (the clips are read in the background the first time; silent till then)
-                if audio.clips_ready(&plan.clips) && parts.iter().all(|(_, p)| audio.clips_ready(&p.clips)) {
-                    let mut ss = omsi_audio::SoundSet::new_exterior(audio, &plan.cfg.chosen_for(&c.number), &plan.dir);
-                    for (i, part) in &parts {
-                        ss.add_part(*i, omsi_audio::SoundSet::new_exterior(audio, &part.cfg.chosen_for(&c.number), &part.dir));
-                    }
-                    triggers.push((c.id, ss.curve_triggers().into_iter().collect()));
-                    t.sounds.insert(c.id, ss);
-                }
-            }
-        }
-        if let Some(ss) = t.sounds.get_mut(&c.id) {
-            let xf = c.world;
-            let vars = frame.vars(c);
-            let var = |n: &str| c.var_slot(n).and_then(|i| vars.get(i).copied());
-            let at_fire = |tr: &str, n: &str| -> Option<f32> {
-                let vals = &c.fired_vars.iter().rev().find(|(k, _)| k.eq_ignore_ascii_case(tr))?.1;
-                c.var_slot(n).and_then(|i| vals.get(i).copied())
-            };
-            ss.update_fired(audio, &var, &xf, &c.fired, &at_fire);
-            let parts = frame.parts(c);
-            ss.update_parts(audio, &var, &|i| parts.get(i).copied(), &c.fired, &at_fire);
-            for (tr, f) in &c.fired_files {
-                ss.play_file_trigger(audio, tr, f, &var, &xf);
-            }
-        }
-    }
-    for (id, tr) in triggers {
-        t.sim.set_sound_triggers(id, tr);
-    }
-    // the horns of the cars that honked: a car whose own set answers ev_AI_Horn was heard by it already
-    for (heavy, position, ty) in &frame.honks {
-        if (*position - listener).length() > AUDIO_NEAR * 1.5 {
-            continue;
-        }
-        let plan = sound_plan(&mut t.sound_plans, &mut t.sound_cfgs, &ty.def);
-        if plan.as_ref().is_some_and(|p| p.cfg.sounds.iter().any(|s| s.triggers.iter().any(|x| x.trim().eq_ignore_ascii_case("ev_AI_Horn")))) {
-            continue;
-        }
-        let file = if *heavy { "Sounds/AI_Cars/Hupe_Lkw.wav" } else { "Sounds/AI_Cars/hupe.wav" };
-        let path = plan
-            .as_ref()
-            .and_then(|p| own_horn(&p.cfg).map(|f| omsi_cfg::resolve_path(&p.dir, f)))
-            .filter(|p| omsi_cfg::vfs::is_file(p))
-            .unwrap_or_else(|| omsi_cfg::resolve_path(&t.root, file));
-        let Some(clip) = audio.load_clip(&path) else { continue };
-        let at = *position + DVec3::Z * 0.8;
-        audio.play(
-            clip,
-            omsi_audio::mixer::VoiceParams {
-                gain: 1.0,
-                pitch: 1.0,
-                looping: false,
-                position: Some(at.as_vec3()),
-                doppler: true,
-                range: 12.0,
-                lowpass_hz: 0.0,
-                important: false,
-            },
-        );
-    }
-    t.sound_frame = frame;
 }

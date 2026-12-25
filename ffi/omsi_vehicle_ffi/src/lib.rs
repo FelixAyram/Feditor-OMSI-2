@@ -251,6 +251,7 @@ fn begin_startup(b: &mut OoBus) {
 }
 
 mod traffic;
+mod wheels;
 
 /// The depot file (.hof) a bus of the folder `bus_dir` runs with on the map of `map_dir`: the one the map's ailists
 /// depot groups name, from the bus's own folder first, else anywhere (HOFs/, maps, vehicles); else the bus

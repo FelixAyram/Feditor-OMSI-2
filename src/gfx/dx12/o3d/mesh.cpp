@@ -29,6 +29,7 @@
 #include <fstream>
 #include <cstdio>
 #include <cstring>
+#include <cwctype>
 #include <algorithm>
 #include <array>
 #include <filesystem>
@@ -793,6 +794,16 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         if (cfg_mat && cfg_mat->transmap_texture && !cfg_mat->transmap_texture->empty() && pending.texture_path &&
             !pending.batch.is_text_texture)
             pending.transmap_path = resolve_texture_path(base_file, *cfg_mat->transmap_texture);
+        // [matl_envmap_mask]: the alpha of that file is the share that is mirrored (Omsi.exe; the texture's own was
+        // taken for it). In the transmap's place when there is none.
+        else if (cfg_mat && pending.batch.has_envmap && !cfg_mat->transmap_texture && cfg_mat->envmap_mask_texture &&
+                 !cfg_mat->envmap_mask_texture->empty() && pending.texture_path && !pending.batch.is_text_texture) {
+            pending.transmap_path = resolve_texture_path(base_file, *cfg_mat->envmap_mask_texture);
+            if (pending.transmap_path) {
+                pending.batch.env_mask_file = true;
+                pending.batch.env_alpha_mask = false;
+            }
+        }
         // [matl_lightmap] (also the [matl_item] of a "NightlightA" [matl_change]: the lit posters and
         // windows of a stop at night): Omsi.exe lays it on the vertex light with ADDSMOOTH before the
         // texture (light + map x (1 - light)) - the texture glows where the map is bright, in the dark;
@@ -884,6 +895,11 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         true_mirror_normals(mirror_verts, flat_indices, mirror_ranges);
     }
     chunk.meta.visible = true;
+    {
+        std::wstring at = source.path().wstring();
+        for (wchar_t& c : at) c = c == L'/' ? L'\\' : static_cast<wchar_t>(std::towlower(c));
+        chunk.vehicle_mesh = at.find(L"\\vehicles\\") != std::wstring::npos;
+    }
     if (cfg_mesh) {
         chunk.meta.mesh_file = cfg_mesh->mesh_file; chunk.content_mesh = -1;
         if (signal_mesh != 0) chunk.size_cull_scale = 0.3f; // (a traffic light is seen from further off than its size)

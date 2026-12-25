@@ -1,0 +1,14 @@
+dosruedas_inclina
+dosruedas_parado
+dosruedas_manubrio
+dosruedas_giros
+dosruedas_pedal
+dosruedas_muslo_d
+dosruedas_canilla_d
+dosruedas_pie_d
+dosruedas_muslo_i
+dosruedas_canilla_i
+dosruedas_pie_i
+dosruedas_guino_L
+dosruedas_guino_R
+dosruedas_bajo_carga
