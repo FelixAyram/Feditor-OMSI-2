@@ -142,6 +142,18 @@ bool mouse(const ImVec2 size, const input::LunaCamera& main) {
 
 } // namespace
 
+void forget_view(gfx::dx12::HelloO3dRenderer* renderer) {
+    if (renderer && (g_pic.tex || !g_pic.old.empty())) {
+        try {
+            renderer->wait_gpu_idle_for_upload("second view forgotten");
+        } catch (...) { // (the device is gone: there is nothing to wait for)
+        }
+    }
+    g_pic = {};
+    g.seeded = g.shown = false;
+    g.follow = true;
+}
+
 void draw_view(gfx::dx12::HelloO3dRenderer& renderer, ImGuiOverlay& overlay, const input::LunaCamera& main) {
     const bool there = view();
     bool& floating = view_window();

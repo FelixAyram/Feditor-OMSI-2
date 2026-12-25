@@ -7,7 +7,7 @@
     // ---------------------------------------------------------------------------------------------------------------
     struct StreetTools {
         bool open = false;
-        enum Pick { none, bump, dead, drive, level, station, stop, blocks, oval, zone };
+        enum Pick { none, bump, dead, drive, level, station, stop, blocks, oval, zone, retype, bay, turn, median, split, draw, fork, stick };
         int pick = none;
         bool lmb_was = false;
         struct Spot {
@@ -17,6 +17,36 @@
         } spot;
         bool ground = false;
         float gx = 0.f, gy = 0.f;
+        // the "Calle" section of the spline panel: when it was last drawn, what one of its buttons asked for, the header
+        // of the window it opens (1 up and down)
+        double panel_t = -10.0;
+        std::function<void()> act;
+        int go = 0;
+        // how far a change goes: 0 the picked streets, 1 up to the crossings, 2 on through them while it is the same street
+        int scope = 0;
+        std::vector<std::int64_t> scope_key;
+        std::vector<std::int32_t> scope_ids;
+        double scope_t = -10.0;
+        std::filesystem::path kind; // the .sli copied
+        // a lay-by, a turn lane
+        float bay_len = 24.f, bay_deep = 3.f, bay_in = 16.f, bay_out = 12.f;
+        bool bay_stop = true;
+        float turn_taper = 30.f, turn_len = 30.f;
+        bool turn_kerb = false;
+        // a street drawn by its corners: 0 on from a street's end, 1 straight, 2 one corner, 3 two
+        struct Pt {
+            float x = 0.f, y = 0.f, z = 0.f, h = 0.f;
+            bool on = false; // on the end of a street that looks that way (h)
+        };
+        std::vector<Pt> pts;
+        int draw_kind = 0;
+        float draw_r = 60.f;
+        bool draw_par = false; // with the parallels of "Paralelas"
+        int fork_shape = 0;    // 0 a Y, 1 a road leaving to the right, 2 to the left
+        float fork_angle = 30.f, fork_len = 30.f;
+        bool fork_slip = true;
+        bool bus_light = true;
+        std::function<int(bool)> bus_lights; // (written further down than the Metrobus)
         // options
         int bump_kind = 0;
         float bump_cm = 8.f, taper = 25.f;
@@ -46,6 +76,9 @@
         struct Redo {
             std::int32_t obj = 0;
             std::shared_ptr<editor::JunctionParams> prm;
+            float x = 1e9f, y = 1e9f;      // where it is, should it be another object by then
+            std::vector<std::int32_t> ids; // its streets (empty: those it has)
+            bool fresh = false;            // none there yet: a new one of these streets
         };
         std::deque<Redo> todo;
         std::deque<std::pair<float, float>> make;
@@ -133,6 +166,13 @@
     auto st_done = [&]() {
         sync_all_end_markers();
         refresh_editor_lists();
+        // (the panel holds the picked street's numbers: the old ones would come back with its next edit)
+        if (selected_spline >= 0 && static_cast<std::size_t>(selected_spline) < edit_splines.size() && panel.current_tool() == ui::EditorTool::Spline) {
+            const auto sticky = sticky_sli_path, cat = panel.catalog_selected_path();
+            show_spline_at(static_cast<std::size_t>(selected_spline));
+            sticky_sli_path = sticky; // (what is picked in the catalogue stays picked: the next street to lay, the type to put)
+            if (cat.extension() == ".sli") panel.remember_catalog_path(cat);
+        }
     };
     auto st_kin = [&](std::int32_t a, std::int32_t b) {
         for (auto& k : st.kin)
@@ -256,14 +296,102 @@
         const auto* sc = sco::load_sco(o.sco_path);
         return o.position.z + (sc ? terrain_add(sco::skip_terrain_add(*sc), o.position.x, o.position.y) : 0.f);
     };
-    // the picked streets one after the other: rows of {id, +1 / -1 (laid against the row)}
+    // the whole road some streets are part of. how: 1 up to the crossings, 2 on through them while it is the same street
+    auto st_run = [&](const std::vector<std::int32_t>& from, int how) {
+        std::vector<std::int32_t> out = from;
+        if (how == 0) return out;
+        std::unordered_set<std::int32_t> have(from.begin(), from.end());
+        const auto crossing = [&](std::int32_t id, float x, float y) { // the one a street comes to there
+            const LiveCross::Entry* best = nullptr;
+            float bd = 1e9f;
+            for (const auto& [oid, key] : lc.objs) {
+                const auto it = lc.by_path.find(key);
+                if (it == lc.by_path.end() || std::find(it->second.ids.begin(), it->second.ids.end(), id) == it->second.ids.end()) continue;
+                for (const auto& o : edit_objects) {
+                    if (o.id != oid) continue;
+                    const float d = std::hypot(o.position.x - x, o.position.y - y);
+                    if (d < it->second.reach + 12.f && d < bd) bd = d, best = &it->second;
+                    break;
+                }
+            }
+            return best;
+        };
+        const auto same = [&](const map::SplineInst& a, const map::SplineInst& b) {
+            if (a.sli_path == b.sli_path) return true;
+            const auto root = [&](const std::filesystem::path& p) {
+                const auto o = street::original_of(p, cfg.omsi_root);
+                return (o.empty() ? p : o).filename();
+            };
+            return root(a.sli_path) == root(b.sli_path);
+        };
+        for (std::size_t i = 0; i < out.size() && out.size() < 400; ++i) {
+            const auto* s = st_find(out[i]);
+            if (!s || !lc_has_cars(*s)) continue;
+            for (const bool end : {false, true}) {
+                const auto t = spline::evaluate_spline(*s, end ? static_cast<float>(s->length) : 0.f);
+                const float h = t.heading_rad + (end ? 0.f : 3.14159265f), dx = std::sin(h), dy = std::cos(h);
+                const auto* cr = crossing(s->id, t.x, t.y);
+                if (cr && how == 1) continue;
+                // (a hump, a change of width... stands in for a stretch: its place is one of the two ends)
+                const auto filled = [&](float x, float y) {
+                    return std::any_of(edit_objects.begin(), edit_objects.end(), [&](const auto& o) {
+                        return (std::hypot(o.position.x - x, o.position.y - y) < 1.5f || std::hypot(o.position.x - t.x, o.position.y - t.y) < 1.5f) &&
+                               o.sco_path.native().find(L"f4_calles") != std::wstring::npos;
+                    });
+                };
+                std::int32_t next = 0;
+                float best = 1e9f;
+                for (const auto& o : edit_splines) {
+                    if (o.id == s->id || std::fabs(o.position.x - t.x) > o.length + 95.f || std::fabs(o.position.y - t.y) > o.length + 95.f) continue;
+                    if (cr && std::find(cr->ids.begin(), cr->ids.end(), o.id) == cr->ids.end()) continue;
+                    if (!lc_has_cars(o)) continue;
+                    for (const bool e : {false, true}) {
+                        const auto q = spline::evaluate_spline(o, e ? static_cast<float>(o.length) : 0.f);
+                        const float vx = q.x - t.x, vy = q.y - t.y, d = std::hypot(vx, vy);
+                        const bool touch = d < 1.f;
+                        if (d > (cr ? 95.f : 62.f) || std::fabs(q.z - t.z) > (touch ? 1.f : 4.f)) continue;
+                        const float bend = std::fabs(street_wrap((q.heading_rad + (e ? 3.14159265f : 0.f) - h) * 57.2957795f));
+                        if (bend > (cr ? 35.f : touch ? 60.f : 25.f)) continue;
+                        const float along = vx * dx + vy * dy, off = std::fabs(vx * dy - vy * dx);
+                        if (!touch && (along < 0.8f * d || (!cr && off > 0.15f * d + 1.f))) continue;
+                        if (const float score = bend + off * 2.f + (cr ? 0.f : d); score < best) {
+                            if (cr ? !same(o, *s) : !touch && !filled(q.x, q.y)) continue;
+                            best = score, next = o.id;
+                        }
+                    }
+                }
+                if (next != 0 && have.insert(next).second) out.push_back(next);
+            }
+        }
+        return out;
+    };
+    // the streets a change is for: the picked ones, as far as "Alcance" says
+    auto st_scope = [&]() {
+        auto v = row_splines();
+        if (st.scope == 0 || v.empty()) return v;
+        std::vector<std::int64_t> key{st.scope, static_cast<std::int64_t>(edit_splines.size()), static_cast<std::int64_t>(edit_objects.size()), static_cast<std::int64_t>(undo_stack.size())};
+        for (const int i : v) key.push_back(edit_splines[static_cast<std::size_t>(i)].id);
+        if (key != st.scope_key || glfwGetTime() - st.scope_t > 1.5) { // (asked for every frame)
+            std::vector<std::int32_t> ids;
+            for (const int i : v) ids.push_back(edit_splines[static_cast<std::size_t>(i)].id);
+            st.scope_ids = st_run(ids, st.scope);
+            st.scope_key = std::move(key), st.scope_t = glfwGetTime();
+        }
+        v.clear();
+        const std::unordered_set<std::int32_t> in(st.scope_ids.begin(), st.scope_ids.end());
+        for (std::size_t i = 0; i < edit_splines.size(); ++i)
+            if (in.count(edit_splines[i].id)) v.push_back(static_cast<int>(i));
+        return v;
+    };
+    // those streets one after the other: rows of {id, +1 / -1 (laid against the row)}
     auto st_chains = [&]() {
         std::vector<std::int32_t> left;
-        for (const int i : row_splines())
+        const auto which = st_scope();
+        for (const int i : which)
             if (lc_has_cars(edit_splines[static_cast<std::size_t>(i)])) left.push_back(edit_splines[static_cast<std::size_t>(i)].id);
         std::vector<std::vector<std::pair<std::int32_t, int>>> out;
         std::unordered_map<std::int32_t, std::array<spline::SplineSample, 2>> tips;
-        for (const int i : row_splines()) {
+        for (const int i : which) {
             const auto& s = edit_splines[static_cast<std::size_t>(i)];
             tips[s.id] = {spline::evaluate_spline(s, 0.f), spline::evaluate_spline(s, s.length)};
         }
@@ -522,8 +650,8 @@
         std::error_code ec;
         if (std::filesystem::exists(f, ec)) st_put(f, x, y, z, yaw);
     };
-    // beside the kerb of a street, for the buses that go by on that side
-    auto st_stop_at = [&](const StreetTools::Spot& at, int kind, const std::string& name) {
+    // beside the kerb of a street, for the buses that go by on that side; deep: in a lay-by of that depth
+    auto st_stop_at = [&](const StreetTools::Spot& at, int kind, const std::string& name, float deep = 0.f) {
         const auto* s0 = st_find(at.id);
         if (!s0) return false;
         const auto s = *s0;
@@ -532,7 +660,7 @@
         const auto e = street::edges(*def);
         if (!c.ok) return false;
         const bool hi = (at.side > 0) != static_cast<bool>(s.mirror);
-        const float back = kind == 1 ? 1.45f : 0.55f, g = hi ? 1.f : -1.f, lat = hi ? c.r + back : c.l - back;
+        const float back = (kind == 1 ? 1.45f : 0.55f) + deep, g = hi ? 1.f : -1.f, lat = hi ? c.r + back : c.l - back;
         const bool walk = std::fabs(hi ? e.r - c.r : e.l - c.l) > 0.4f;
         const auto p = spline::evaluate_spline(s, at.along, lat, walk ? (hi ? e.zr : e.zl) : c.z);
         const float yaw = p.heading_rad * 57.2957795f + (at.side > 0 ? 0.f : 180.f);
@@ -613,25 +741,38 @@
             s.path_rules.push_back({i, false, "trafficdensity", 0.f, 0});
         }
     };
-    auto st_plain_of = [&](const std::filesystem::path& sli) { // the street a Metrobus was made from
+    // a .sli of ours says at its end which street it was before a Metrobus / a deck
+    constexpr const char* kStBus = "Feditor, sin Metrobus:";
+    constexpr const char* kStDeck = "Feditor, sin puente:";
+    static std::unordered_map<std::string, std::filesystem::path> st_bases; // (asked for every frame)
+    auto st_base = [&](const std::filesystem::path& sli, const char* what) {
+        const auto key = omsi::path_utf8(sli) + "|" + what;
+        if (const auto it = st_bases.find(key); it != st_bases.end()) return it->second;
+        std::filesystem::path out;
         std::ifstream f(sli);
         std::string l;
-        while (std::getline(f, l))
-            if (l.rfind("Feditor, sin Metrobus:", 0) == 0 && std::getline(f, l)) {
+        while (out.empty() && std::getline(f, l))
+            if (l.rfind(what, 0) == 0 && std::getline(f, l)) {
                 while (!l.empty() && l.back() == '\r') l.pop_back();
-                return cfg.omsi_root / std::filesystem::path(reinterpret_cast<const char8_t*>(l.c_str()));
+                out = cfg.omsi_root / std::filesystem::path(reinterpret_cast<const char8_t*>(l.c_str()));
             }
-        return std::filesystem::path{};
+        st_bases[key] = out;
+        return out;
     };
+    auto st_mark = [&](const std::filesystem::path& sli, const std::filesystem::path& base, const char* what) {
+        if (sli.empty() || !st_base(sli, what).empty()) return;
+        std::ofstream o(sli, std::ios::app);
+        o << "\n" << what << "\n" << omsi::path_utf8(base.lexically_relative(cfg.omsi_root)) << "\n";
+        o.close();
+        st_bases.clear();
+    };
+    auto st_plain_of = [&](const std::filesystem::path& sli) { return st_base(sli, kStBus); };
     auto st_bus_sli = [&](const std::filesystem::path& plain, float pl, float pr, std::vector<int>& bus, std::string& err) {
         const auto def = spline::load_sli_shared(plain);
         const auto w = def ? street::with_busway(*def, pl, pr, bus) : std::nullopt;
         if (!w) return std::filesystem::path{};
         const auto f = street::write_variant(*w, plain, cfg.omsi_root, "metrobus", err);
-        if (!f.empty() && st_plain_of(f).empty()) {
-            std::ofstream o(f, std::ios::app);
-            o << "\nFeditor, sin Metrobus:\n" << omsi::path_utf8(plain.lexically_relative(cfg.omsi_root)) << "\n";
-        }
+        st_mark(f, plain, kStBus);
         return f;
     };
     auto st_metrobus = [&](bool on) {
@@ -679,6 +820,7 @@
                 st_redraw(*s);
             }
         st_done();
+        if (on && st.bus_light && st.bus_lights) st.bus_lights(true);
         st_redo_ends(at);
         st_say(std::to_string(v.size()) + (on ? i18n::tr_lit(" calles con Metrobús al medio. Ahora poné las estaciones.") : i18n::tr_lit(" calles sin Metrobús")));
     };
@@ -732,7 +874,7 @@
     // ---- lamps and cables ----
     auto st_lamps = [&]() {
         namespace i18n = omsi::ui::i18n;
-        const auto which = row_splines();
+        const auto which = st_scope();
         if (which.empty()) return st_say(i18n::tr_lit("Elegí una o más calles (Ctrl+clic)."));
         const auto sco = street::lamp_sco(cfg.omsi_root, st.lamp);
         if (sco.empty()) return st_say(i18n::tr_lit("no se pudo crear la carpeta"));
@@ -1020,6 +1162,7 @@
                         const auto f = street::write_variant(street::with_deck(*def, k, deep), s.sli_path, cfg.omsi_root,
                                                              k == D::cutting ? "trinchera" : k == D::tunnel ? "tunel" : k == D::walls ? "rampa" : "puente", err);
                         if (!f.empty()) q.sli_path = f;
+                        if (k >= D::girder && k <= D::brick) st_mark(f, s.sli_path, kStDeck);
                     }
                     q.terrain_align = k == D::cutting ? 1 : k == D::none ? s.terrain_align : 0;
                     // what it passes over or under, and where a pillar can stand
@@ -1387,9 +1530,18 @@
         }
     };
 
+#include "mod_street_more.inc.cpp"
+
     // ---- every frame ----
     auto st_tick = [&]() {
         namespace i18n = omsi::ui::i18n;
+        if (st.act) { // (what a button of the panel asked for)
+            const auto f = std::move(st.act);
+            st.act = nullptr;
+            if (!view_only && edit_mode == EditMode::None) f();
+        }
+        // (a crossing that gets other options is not taken meanwhile for one whose streets changed)
+        if (!st.todo.empty()) lc.scan_t = glfwGetTime();
         // (an undo or a redo: other pieces of a cut street are there now)
         if (!st.kin.empty() && (st.kin_n != edit_splines.size() || st.kin_undo != undo_stack.size())) {
             st.kin_n = edit_splines.size(), st.kin_undo = undo_stack.size();
@@ -1398,9 +1550,18 @@
         // crossings to be made again, then those to be made
         if (!lc.job || lc.job->kind != 2) {
             if (!st.todo.empty()) {
-                const auto t = st.todo.front();
+                auto t = st.todo.front();
                 st.todo.pop_front();
                 if (lc.job) lc.job.reset(); // (only something to look at)
+                if (t.x < 1e8f && std::none_of(edit_objects.begin(), edit_objects.end(), [&](const auto& o) { return o.id == t.obj; })) t.obj = st_cross(0, t.x, t.y, 4.f).obj;
+                if (t.fresh) {
+                    LiveCross::Entry e;
+                    e.ids = t.ids, e.prm = *t.prm, e.simple = false;
+                    const bool ok = lc_sig(e.ids, e.sig);
+                    auto pack = lc_pack(e.ids);
+                    if (ok && lc_start(2, 0, std::move(e), std::move(pack))) ++st.made;
+                    else ++st.make_bad;
+                } else if (t.obj == 0) ++st.redo_bad;
                 for (const auto& o : edit_objects) {
                     if (o.id != t.obj) continue;
                     LiveCross::Entry e;
@@ -1408,6 +1569,7 @@
                     bool ok = true;
                     if (const auto it = lc.by_path.find(o.sco_path.string()); it != lc.by_path.end()) e = it->second;
                     else ok = junc_note_of(o, e.prm, e.ids, lost) && lost == 0 && e.ids.size() >= 2;
+                    if (!t.ids.empty()) e.ids = t.ids;
                     if (t.prm) e.prm = *t.prm;
                     e.prm.quiet = true;
                     if (t.prm) e.simple = false; // (more than the few options of a one-click one)
@@ -1488,7 +1650,8 @@
             if (ImGui::IsKeyPressed(ImGuiKey_PageUp)) r.high += step, st_rise_apply(r.high);
             if (ImGui::IsKeyPressed(ImGuiKey_PageDown)) r.high -= step, st_rise_apply(r.high);
         }
-        if (!st.open) st.pick = StreetTools::none;
+        if (!st.open && glfwGetTime() - st.panel_t > 0.5) st.pick = StreetTools::none; // (neither the window nor the panel's section is there)
+        if (st.pick != StreetTools::draw) st.pts.clear();
         lc.pick = st.pick != StreetTools::none;
     };
 
@@ -1504,7 +1667,7 @@
         };
         ImDrawList* dl = ImGui::GetBackgroundDrawList();
         st_mouths(proj, wvp, fw, fh, sx, sy);
-        if (!st.open || !dl) return;
+        if (!dl || (!st.open && glfwGetTime() - st.panel_t > 0.3)) return;
         // the compared line
         for (const auto& l : st.route)
             for (std::size_t i = 1; i < l.size(); ++i) {
@@ -1512,25 +1675,35 @@
                 if (!l[i].here || !proj(l[i - 1].x, l[i - 1].y, l[i - 1].z + 0.6f, a) || !proj(l[i].x, l[i].y, l[i].z + 0.6f, b)) continue;
                 dl->AddLine(a, b, l[i].d < 7.f ? IM_COL32(80, 220, 100, 230) : l[i].d < 20.f ? IM_COL32(255, 170, 40, 240) : IM_COL32(255, 60, 50, 255), 4.f);
             }
-        // which way the picked row runs
-        if (group_sel_spl.size() <= 60)
-            for (const auto& c : st_chains())
-            for (const auto& [id, dir] : c) {
-                const auto* s = st_find(id);
-                const auto e = spline::evaluate_spline(*s, s->length * 0.5f);
-                const float h = e.heading_rad + (dir > 0 ? 0.f : 3.14159265f);
-                ImVec2 a{}, b{};
-                if (proj(e.x - std::sin(h) * 3.f, e.y - std::cos(h) * 3.f, e.z + 0.3f, a) && proj(e.x + std::sin(h) * 3.f, e.y + std::cos(h) * 3.f, e.z + 0.3f, b)) {
-                    dl->AddLine(a, b, IM_COL32(120, 230, 160, 255), 3.f);
-                    junc_arrow_head(dl, a, b, IM_COL32(120, 230, 160, 255));
-                }
+        // which way the picked row runs (a long road: looked up a few times a second)
+        static std::vector<std::array<float, 4>> arrows;
+        static double arrows_t = -10.0;
+        if (glfwGetTime() - arrows_t > 0.2) {
+            arrows_t = glfwGetTime();
+            arrows.clear();
+            if (group_sel_spl.size() <= 60)
+                for (const auto& c : st_chains())
+                    for (const auto& [id, dir] : c) {
+                        const auto* s = st_find(id);
+                        if (!s || arrows.size() > 200) break;
+                        const auto e = spline::evaluate_spline(*s, s->length * 0.5f);
+                        arrows.push_back({e.x, e.y, e.z, e.heading_rad + (dir > 0 ? 0.f : 3.14159265f)});
+                    }
+        }
+        for (const auto& [x, y, z, h] : arrows) {
+            ImVec2 a{}, b{};
+            if (proj(x - std::sin(h) * 3.f, y - std::cos(h) * 3.f, z + 0.3f, a) && proj(x + std::sin(h) * 3.f, y + std::cos(h) * 3.f, z + 0.3f, b)) {
+                dl->AddLine(a, b, IM_COL32(120, 230, 160, 255), 3.f);
+                junc_arrow_head(dl, a, b, IM_COL32(120, 230, 160, 255));
             }
+        }
         const bool lmb = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
         const bool down = lmb && !st.lmb_was;
         st.lmb_was = lmb;
         if (st.pick == StreetTools::none || view_only || edit_mode != EditMode::None) return;
         if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-            st.pick = StreetTools::none;
+            if (st.pick == StreetTools::draw && !st.pts.empty()) st.pts.pop_back(); // (a corner back first)
+            else st.pick = StreetTools::none;
             return;
         }
         if (imgui_overlay.wants_capture_mouse() || panel.pointer_over_panel()) return;
@@ -1538,7 +1711,8 @@
         input::cursor_to_framebuffer(window, mx, my, fw, fh);
         const float keep = camera.ground_z;
         camera.ground_z = camera.target_z;
-        const bool need_street = st.pick != StreetTools::blocks && st.pick != StreetTools::oval && st.pick != StreetTools::zone;
+        const bool need_street = st.pick != StreetTools::blocks && st.pick != StreetTools::oval && st.pick != StreetTools::zone &&
+                                 st.pick != StreetTools::median && st.pick != StreetTools::draw && st.pick != StreetTools::fork;
         st.spot = {};
         st.ground = false;
         for (int pass = 0; pass < 3; ++pass) { // (read again at the height found)
@@ -1586,10 +1760,55 @@
                 x = e.x, y = e.y;
                 r = st.pick == StreetTools::drive ? st.drive_w * 0.5f : 1.f;
             }
-            if (len > 0.f && s->length > len) {
+            if (st.pick == StreetTools::bay) len = st.bay_in + st.bay_len + st.bay_out;
+            if (st.pick == StreetTools::turn) { // the stretch by the crossing
+                const float l = (std::min)(static_cast<float>(s->length), st.turn_taper + st.turn_len);
+                const bool end = st.spot.along > s->length * 0.5f;
+                street_tint(street::piece(*s, end ? s->length - l : 0.f, end ? static_cast<float>(s->length) : l), proj, dl);
+                what = i18n::tr_lit("Clic: carril de giro en esta punta  (Esc: dejar)");
+            } else if (st.pick == StreetTools::retype) {
+                static std::int32_t was = 0; // (the road under the mouse, looked up when it changes)
+                static double was_t = 0.0;
+                static std::vector<std::int32_t> road;
+                if (was != s->id || glfwGetTime() - was_t > 1.0) was = s->id, was_t = glfwGetTime(), road = st_run({s->id}, 1);
+                for (const auto id : road)
+                    if (const auto* q = st_find(id)) street_tint(*q, proj, dl);
+                what = i18n::tr_lit("Clic: cambiar el tipo hasta los cruces  (Esc: dejar)");
+            } else if (st.pick == StreetTools::stick) {
+                street_tint(*s, proj, dl);
+                what = i18n::tr_lit("Clic: pegarle la calle elegida de ese lado  (Esc: dejar)");
+            } else if (st.pick == StreetTools::split) ring(x, y, st.spot.z, 1.f, col);
+            else if (st.pick == StreetTools::bay && s->length > len) {
+                const float a = (std::clamp)(st.spot.along - len * 0.5f, 0.f, s->length - len);
+                street_tint(street::piece(*s, a, a + len), proj, dl);
+                const auto def = spline::load_sli_shared(s->sli_path);
+                const auto c = street::carriageway(*def);
+                const bool hi = (st.spot.side > 0) != static_cast<bool>(s->mirror);
+                const auto e = spline::evaluate_spline(*s, st.spot.along, hi ? c.r + st.bay_deep * 0.5f : c.l - st.bay_deep * 0.5f, c.z);
+                ring(e.x, e.y, e.z, st.bay_deep * 0.5f, col); // (the side)
+            } else if (len > 0.f && s->length > len) {
                 const float a = (std::clamp)(st.spot.along - len * 0.5f, 0.f, s->length - len);
                 street_tint(street::piece(*s, a, a + len), proj, dl);
             } else ring(x, y, st.spot.z, r, col);
+        } else if (st.pick == StreetTools::fork) {
+            const auto f = st_fork_plan(st.gx, st.gy);
+            for (const auto& s : f.arms) street_tint(s, proj, dl);
+            what = f.arms.empty() ? i18n::tr_lit("Acercá el mouse a la punta libre de una calle  (Esc: dejar)") : i18n::tr_lit("Clic: abrir la calle en dos  (Esc: dejar)");
+        } else if (st.pick == StreetTools::median) {
+            ring(st.gx, st.gy, gz, 9.f, col);
+            what = i18n::tr_lit("Clic en un cruce: cantero entero, o sacarlo  (Esc: dejar)");
+        } else if (st.pick == StreetTools::draw) {
+            auto pts = st.pts;
+            pts.push_back(st_draw_at(st.gx, st.gy, gz));
+            for (const auto& p : pts) ring(p.x, p.y, p.z, p.on ? 2.2f : 1.f, p.on ? IM_COL32(255, 205, 90, 255) : col);
+            for (std::size_t i = 1; i < pts.size(); ++i) {
+                ImVec2 a{}, b{};
+                if (proj(pts[i - 1].x, pts[i - 1].y, pts[i - 1].z + 0.2f, a) && proj(pts[i].x, pts[i].y, pts[i].z + 0.2f, b)) dl->AddLine(a, b, IM_COL32(110, 230, 140, 130), 1.5f);
+            }
+            for (const auto& v : st_draw_rows(pts))
+                for (const auto& s : v) street_tint(s, proj, dl);
+            what = st.pts.empty() ? i18n::tr_lit("Clic: dónde empieza  (Esc: dejar)")
+                   : pts.size() < st_draw_points() ? i18n::tr_lit("Clic: la esquina  (Esc: un punto atrás)") : i18n::tr_lit("Clic: dónde termina  (Esc: un punto atrás)");
         } else if (st.pick == StreetTools::zone) {
             ring(st.gx, st.gy, gz, st.zone_r, col);
             what = i18n::tr_lit("Clic: rehacer los cruces de adentro  (Esc: dejar)");
@@ -1624,6 +1843,20 @@
         case StreetTools::drive: st_drive(at); break;
         case StreetTools::level: st_level(at); break;
         case StreetTools::station: st_station(at); break;
+        case StreetTools::bay: st_bay(at); break;
+        case StreetTools::turn: st_turn_lane(at); break;
+        case StreetTools::split: st_split(at); break;
+        case StreetTools::fork: st_fork(st.gx, st.gy); break;
+        case StreetTools::stick:
+            st_stick(at);
+            st.pick = StreetTools::none;
+            break;
+        case StreetTools::median: st_median(st.gx, st.gy); break;
+        case StreetTools::retype: st_retype(st_run({at.id}, 1), st_kind()); break;
+        case StreetTools::draw:
+            st.pts.push_back(st_draw_at(st.gx, st.gy, gz));
+            if (st.pts.size() >= st_draw_points()) st_draw_lay();
+            break;
         case StreetTools::stop:
             push_undo("street_stop");
             if (st_stop_at(at, st.stop_kind, st.stop_name[0] ? st.stop_name : i18n::tr_lit("Parada"))) st_done(), st_say(i18n::tr_lit("Parada puesta, con lugar para que espere la gente"));
@@ -1669,6 +1902,10 @@
         ImGui::PushItemWidth(170.f);
         if (which.empty()) ImGui::TextWrapped("%s", i18n::tr_lit("Elegí calles en el mapa (Ctrl+clic para varias). La flecha verde es el sentido de la fila."));
         else ImGui::Text(i18n::tr_lit("%d calles elegidas"), static_cast<int>(which.size()));
+        ImGui::TextUnformatted(i18n::tr_lit("Alcance"));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        st_scope_combo();
         ImGui::Separator();
         ImGui::BeginDisabled(st.rise.on);
         if (ImGui::CollapsingHeader(i18n::tr_lit("Sentido y carriles"), ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -1688,6 +1925,56 @@
             ImGui::Checkbox(i18n::tr_lit("Transición suave de ancho"), &st.smooth);
             tip(i18n::tr_lit("Donde la calle sigue en otra más angosta o más ancha, el ancho cambia de a poco."));
             if (st.smooth) ImGui::SliderFloat(i18n::tr_lit("Largo de la transición"), &st.taper, 8.f, 80.f, "%.0f m");
+        }
+        if (ImGui::CollapsingHeader(i18n::tr_lit("Tipo y forma"))) {
+            const auto kind = st_kind();
+            ImGui::TextWrapped("%s", kind.empty() ? i18n::tr_lit("Copiá el tipo de una calle o elegí un .sli en el catálogo.") : kind.stem().string().c_str());
+            ImGui::BeginDisabled(which.empty());
+            if (ImGui::Button(i18n::tr_lit("Copiar el de la elegida"), ImVec2(half, 0.f))) st.kind = edit_splines[static_cast<std::size_t>(which.front())].sli_path;
+            ImGui::SameLine();
+            ImGui::BeginDisabled(kind.empty());
+            if (ImGui::Button(i18n::tr_lit("Ponerlo en las elegidas"), ImVec2(-FLT_MIN, 0.f))) {
+                std::vector<std::int32_t> ids;
+                for (const int i : st_scope()) ids.push_back(edit_splines[static_cast<std::size_t>(i)].id);
+                st_retype(ids, kind);
+            }
+            ImGui::EndDisabled();
+            ImGui::EndDisabled();
+            ImGui::BeginDisabled(kind.empty());
+            pick(i18n::tr_lit("Cambiar con un clic, de cruce a cruce"), StreetTools::retype);
+            ImGui::EndDisabled();
+            if (!st.kind.empty() && ImGui::Button(i18n::tr_lit("Olvidar el copiado (usar el del catálogo)"), ImVec2(-FLT_MIN, 0.f))) st.kind.clear();
+            ImGui::BeginDisabled(which.empty());
+            if (ImGui::Button(i18n::tr_lit("Enderezar"), ImVec2(half, 0.f))) st_shape(0);
+            ImGui::SameLine();
+            if (ImGui::Button(i18n::tr_lit("Pendiente pareja"), ImVec2(-FLT_MIN, 0.f))) st_shape(1);
+            if (ImGui::Button(i18n::tr_lit("Apoyar en el terreno"), ImVec2(half, 0.f))) st_shape(2);
+            ImGui::SameLine();
+            if (ImGui::Button(i18n::tr_lit("Dar vuelta"), ImVec2(-FLT_MIN, 0.f))) st_reverse();
+            if (ImGui::Button(i18n::tr_lit("Unir tramos iguales"), ImVec2(half, 0.f))) st_join();
+            ImGui::SameLine();
+            if (ImGui::Button(i18n::tr_lit("Elegir la calle entera"), ImVec2(-FLT_MIN, 0.f))) st_pick_road();
+            ImGui::EndDisabled();
+            pick(i18n::tr_lit("Cortar en dos con un clic"), StreetTools::split);
+        }
+        if (ImGui::CollapsingHeader(i18n::tr_lit("Dársena, carril de giro y cantero"))) {
+            ImGui::SliderFloat(i18n::tr_lit("Largo para parar"), &st.bay_len, 4.f, 80.f, "%.0f m");
+            ImGui::SliderFloat(i18n::tr_lit("Hondo"), &st.bay_deep, 1.5f, 6.f, "%.1f m");
+            ImGui::SliderFloat(i18n::tr_lit("Entrada"), &st.bay_in, 5.f, 60.f, "%.0f m");
+            ImGui::SliderFloat(i18n::tr_lit("Salida"), &st.bay_out, 5.f, 60.f, "%.0f m");
+            ImGui::Checkbox(i18n::tr_lit("Con parada (nombre y modelo, en Paradas)"), &st.bay_stop);
+            pick(i18n::tr_lit("Poner una dársena"), StreetTools::bay);
+            tip(i18n::tr_lit("Del lado del mouse. La vereda se angosta hasta 1,5 m y lo que falta sale hacia afuera. Los autos no entran."));
+            ImGui::Separator();
+            ImGui::SliderFloat(i18n::tr_lit("Largo del carril de giro"), &st.turn_len, 8.f, 150.f, "%.0f m");
+            ImGui::SliderFloat(i18n::tr_lit("Ensanche"), &st.turn_taper, 8.f, 100.f, "%.0f m");
+            const char* ways[] = {i18n::tr_lit("Para cruzar la otra mano"), i18n::tr_lit("Para doblar del lado del cordón")};
+            int way = st.turn_kerb ? 1 : 0;
+            if (ImGui::Combo(i18n::tr_lit("Giro"), &way, ways, 2)) st.turn_kerb = way == 1;
+            pick(i18n::tr_lit("Carril de giro en una punta"), StreetTools::turn);
+            ImGui::Separator();
+            pick(i18n::tr_lit("Cantero entero por un cruce (o sacarlo)"), StreetTools::median);
+            tip(i18n::tr_lit("La avenida sigue derecho y las laterales sólo doblan hacia su mano. Si después movés la avenida, sacalo y ponelo de nuevo."));
         }
         if (ImGui::CollapsingHeader(i18n::tr_lit("Cruces"))) {
             ImGui::SliderFloat(i18n::tr_lit("Radio de la zona"), &st.zone_r, 20.f, 400.f, "%.0f m");
@@ -1729,6 +2016,18 @@
             ImGui::InputText(i18n::tr_lit("Nombre##bus"), st.stop_name, sizeof st.stop_name);
             ImGui::Combo(i18n::tr_lit("Color##bus"), &st.colour, colours, 5);
             pick(i18n::tr_lit("Poner una estación"), StreetTools::station);
+            ImGui::Checkbox(i18n::tr_lit("Con semáforo propio en los cruces"), &st.bus_light);
+            tip(i18n::tr_lit("Barras blancas para los colectivos: nunca salen junto con los autos que doblan cruzando el Metrobús. Sólo en cruces con semáforo."));
+            ImGui::BeginDisabled(which.empty());
+            for (const bool on : {true, false}) {
+                if (ImGui::Button(on ? i18n::tr_lit("Ponerlo en sus cruces") : i18n::tr_lit("Sacarlo"), ImVec2(on ? half : -FLT_MIN, 0.f))) {
+                    push_undo("bus_lights");
+                    const int n = st_bus_lights(on);
+                    st_say(n ? std::to_string(n) + i18n::tr_lit(" cruces: se están rehaciendo...") : i18n::tr_lit("En esas calles no hay cruces con semáforo para cambiar."));
+                }
+                if (on) ImGui::SameLine();
+            }
+            ImGui::EndDisabled();
         }
         if (ImGui::CollapsingHeader(i18n::tr_lit("Paradas"))) {
             const char* kinds[] = {i18n::tr_lit("Poste"), i18n::tr_lit("Refugio")};
@@ -1752,11 +2051,16 @@
             ImGui::EndDisabled();
         }
         ImGui::EndDisabled();
+        if (st.go == 1) ImGui::SetNextItemOpen(true), ImGui::SetScrollHereY(0.f), st.go = 0;
         if (ImGui::CollapsingHeader(i18n::tr_lit("Puentes, trincheras y túneles"))) {
             auto& r = st.rise;
             if (!r.on) {
                 ImGui::BeginDisabled(which.empty());
                 if (ImGui::Button(i18n::tr_lit("Subir o bajar las calles elegidas"), ImVec2(-FLT_MIN, 28.f))) st_rise_begin();
+                if (ImGui::Button(i18n::tr_lit("Tablero como está"), ImVec2(half, 0.f))) st_deck(true);
+                tip(i18n::tr_lit("Un puente del estilo de abajo, sin mover la calle, con columnas donde el terreno queda lejos."));
+                ImGui::SameLine();
+                if (ImGui::Button(i18n::tr_lit("Sacar tablero"), ImVec2(-FLT_MIN, 0.f))) st_deck(false);
                 ImGui::EndDisabled();
             }
             const char* styles[] = {i18n::tr_lit("Viga de hormigón"), i18n::tr_lit("Losa con baranda"), i18n::tr_lit("Reticulado de acero"), i18n::tr_lit("Ladrillo")};
@@ -1786,6 +2090,20 @@
         }
         ImGui::BeginDisabled(st.rise.on);
         if (ImGui::CollapsingHeader(i18n::tr_lit("Dibujar calles"))) {
+            ImGui::SeparatorText(i18n::tr_lit("Una calle, punto por punto"));
+            const char* kinds[] = {i18n::tr_lit("Seguir una calle, con curva"), i18n::tr_lit("Recta"), i18n::tr_lit("Con una esquina redondeada"), i18n::tr_lit("Con dos esquinas redondeadas")};
+            if (ImGui::Combo(i18n::tr_lit("Forma"), &st.draw_kind, kinds, 4)) st.pts.clear();
+            if (st.draw_kind >= 2) ImGui::SliderFloat(i18n::tr_lit("Radio máximo"), &st.draw_r, 8.f, 400.f, "%.0f m");
+            pick(i18n::tr_lit("Dibujar con clics"), StreetTools::draw);
+            tip(i18n::tr_lit("Del tipo del .sli del catálogo, o de la calle elegida. Cerca de la punta de otra calle se engancha a ella, con su altura. Donde cruza otras se hacen los cruces."));
+            ImGui::Checkbox(i18n::tr_lit("Con sus paralelas (medidas de abajo)"), &st.draw_par);
+            ImGui::SeparatorText(i18n::tr_lit("Bifurcación"));
+            const char* forks[] = {i18n::tr_lit("En Y"), i18n::tr_lit("Sigue derecho y sale una a la derecha"), i18n::tr_lit("Sigue derecho y sale una a la izquierda")};
+            ImGui::Combo(i18n::tr_lit("Forma##fork"), &st.fork_shape, forks, 3);
+            ImGui::SliderFloat(i18n::tr_lit("Ángulo"), &st.fork_angle, 10.f, 70.f, "%.0f°");
+            ImGui::SliderFloat(i18n::tr_lit("Largo de cada rama"), &st.fork_len, 10.f, 150.f, "%.0f m");
+            if (st.fork_shape != 0) ImGui::Checkbox(i18n::tr_lit("La que sale, del tipo copiado o del catálogo"), &st.fork_slip);
+            pick(i18n::tr_lit("Abrir en dos la punta de una calle"), StreetTools::fork);
             ImGui::SeparatorText(i18n::tr_lit("Paralelas a las elegidas"));
             ImGui::DragFloat(i18n::tr_lit("Distancia entre medios"), &st.par, 0.1f, 3.f, 300.f, "%.1f m");
             ImGui::SliderInt(i18n::tr_lit("Cuántas"), &st.par_n, 1, 8);

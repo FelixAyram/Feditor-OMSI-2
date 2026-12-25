@@ -262,6 +262,7 @@
     // The start must be on a tile. A map without entry points starts at (0,0), and an entry whose tile index is
     // not in the list keeps its tile-local numbers: the loader then read the tiles round the first one of the list
     // while the camera stood over none, and with no tile under it nothing else was ever asked for.
+    const auto map_opened_at = std::filesystem::file_time_type::clock::now(); // (a tile written later was read unfinished)
     bool spawn_on_ground = false; // (its height is only known once the terrain is read)
     if (!cfg.beamng && !cfg.global.tiles.empty()) {
         map::EntryPoint& ep = cfg.load_entry;

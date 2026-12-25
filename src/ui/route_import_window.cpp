@@ -12,6 +12,7 @@
 #include "routegen/osm_data.hpp"
 #include "ui/i18n.hpp"
 #include "ui/map_hub.hpp"
+#include "ui/texture_options.hpp"
 #include "routegen/zone.hpp"
 #include "ui/theme.hpp"
 
@@ -1187,6 +1188,7 @@ void step_what() {
         ImGui::EndTable();
     }
     draw_house_options(o);
+    draw_texture_source(o.textures, omsi_root_for_merge());
 }
 
 // Somewhere on the lines chosen, for what depends on the place.

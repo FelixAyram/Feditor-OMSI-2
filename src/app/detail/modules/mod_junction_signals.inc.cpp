@@ -26,7 +26,7 @@
     auto junc_sig_name = [&](const editor::JunctionSignalLight& l) {
         namespace i18n = omsi::ui::i18n;
         char b[96];
-        std::snprintf(b, sizeof b, l.kind == 2 ? i18n::tr_lit("Peatones, calle %d") : l.kind == 1 ? i18n::tr_lit("Giro, calle %d") : i18n::tr_lit("Calle %d"),
+        std::snprintf(b, sizeof b, l.kind == 3 ? i18n::tr_lit("Metrobús, calle %d") : l.kind == 2 ? i18n::tr_lit("Peatones, calle %d") : l.kind == 1 ? i18n::tr_lit("Giro, calle %d") : i18n::tr_lit("Calle %d"),
                       l.arm + 1);
         return std::string(b);
     };
@@ -150,6 +150,11 @@
                 dl->AddLine(ImVec2(ix + 3 * u, mid + 4 * u), ImVec2(ix + 3 * u, mid - u), ink, 2.f);
                 dl->AddLine(ImVec2(ix + 3 * u, mid - u), ImVec2(ix - 2 * u, mid - u), ink, 2.f);
                 dl->AddTriangleFilled(ImVec2(ix - 5 * u, mid - u), ImVec2(ix - u, mid - 4 * u), ImVec2(ix - u, mid + 2 * u), ink);
+            } else if (l.kind == 3) { // a bus from the front
+                dl->AddRectFilled(ImVec2(ix - 3.5f * u, mid - 4.5f * u), ImVec2(ix + 3.5f * u, mid + 3.5f * u), ink, 2.f);
+                dl->AddRectFilled(ImVec2(ix - 2.4f * u, mid - 3 * u), ImVec2(ix + 2.4f * u, mid), ImGui::GetColorU32(ImGuiCol_WindowBg));
+                dl->AddRectFilled(ImVec2(ix - 3 * u, mid + 3.5f * u), ImVec2(ix - 1.4f * u, mid + 4.8f * u), ink);
+                dl->AddRectFilled(ImVec2(ix + 1.4f * u, mid + 3.5f * u), ImVec2(ix + 3 * u, mid + 4.8f * u), ink);
             } else {
                 dl->AddCircleFilled(ImVec2(ix, mid - 3.6f * u), 1.5f * u, ink);
                 dl->AddLine(ImVec2(ix, mid - 2 * u), ImVec2(ix, mid + u), ink, 2.f);

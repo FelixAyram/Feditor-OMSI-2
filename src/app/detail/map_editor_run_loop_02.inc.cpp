@@ -162,7 +162,8 @@
                                 std::error_code e1, e2;
                                 const auto made = std::filesystem::last_write_time(live_now / rt.file, e1);
                                 const auto mine = std::filesystem::last_write_time(dst, e2);
-                                if (e1 || e2 || made <= mine || dirty_tile_keys.count(tile_dirty_key(rt.grid_x, rt.grid_y))) continue;
+                                // (same date: the edit copy shares the file with the map, only what was read of it is old)
+                                if (e1 || e2 || made < mine || (made == mine && made <= map_opened_at) || dirty_tile_keys.count(tile_dirty_key(rt.grid_x, rt.grid_y))) continue;
                                 for (const char* sx : {"", ".terrain", ".LM.bmp", ".water"}) bring(live_now / (rt.file + sx), dst.string() + sx);
                                 map::invalidate_map_tile_cache(dst);
                                 stale += world.has_tile(rt.grid_x, rt.grid_y);

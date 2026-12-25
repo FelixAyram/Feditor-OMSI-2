@@ -8,6 +8,7 @@
 #include "ui/imgui_overlay.hpp"
 #include "ui/map_editor_imgui_panel.hpp"
 #include "ui/map_hub.hpp"
+#include "ui/texture_options.hpp"
 #include "ui/theme.hpp"
 
 #include <imgui.h>
@@ -1206,6 +1207,7 @@ void draw_left() {
     ImGui::Checkbox(tr_lit("Faroles"), &s.opt.lamps);
     ImGui::Checkbox(tr_lit("Semáforos"), &s.opt.signals);
     ImGui::Checkbox(tr_lit("Autos estacionados"), &s.opt.parked);
+    draw_texture_source(s.opt.textures, s.opt.omsi_root);
 
     ImGui::SeparatorText(tr_lit("Buses"));
     ImGui::SetNextItemWidth(-1.f);

@@ -9,5 +9,7 @@ class ImGuiOverlay;
 namespace second {
 // Once per frame, inside the interface. `main`: the editor's camera, the one it follows.
 void draw_view(gfx::dx12::HelloO3dRenderer& renderer, ImGuiOverlay& overlay, const input::LunaCamera& main);
+// The interface is going away (another map is opened in the same process): its places for pictures are no longer ours.
+void forget_view(gfx::dx12::HelloO3dRenderer* renderer);
 }
 } // namespace omsi::ui

@@ -369,7 +369,7 @@
             return std::int32_t{0};
         });
         if (lost > 0) { // (these are counted along the roads: not the same ones any more)
-            n.prm.corner_radii.clear();
+            n.prm.corner_radii.clear(), n.prm.corner_kerbs.clear();
             n.prm.pole_opts.clear();
             n.prm.texture_arm = 0;
         }
@@ -668,6 +668,10 @@
         for (std::size_t i = 0; i < r.signals.poles.size(); ++i) {
             int style = 0;
             const auto pole = junc_pole_eff(r, i, style);
+            if (pole.kind == 3) { // the bus lanes' own: head and post in one
+                if (const auto bs = street::bus_signal_sco(omsi); !bs.empty()) put(bs, pole.x, pole.y, pole.z, pole.heading_deg, pole.light);
+                continue;
+            }
             std::filesystem::path sp = scos[(std::clamp)(pole.kind, 0, 2)];
             if (!std::filesystem::exists(sp, ec) && pole.kind == 1) sp = scos[0];
             if (!std::filesystem::exists(sp, ec)) {
@@ -1016,7 +1020,7 @@
             // other roads: the last junction's dragged centre / corners / main road don't belong to this one
             junc.prm.ring_dx = junc.prm.ring_dy = 0.f;
             junc.photo.reset();
-            junc.prm.corner_radii.clear();
+            junc.prm.corner_radii.clear(), junc.prm.corner_kerbs.clear();
             junc.prm.pole_opts.clear();
             junc.prm.main_roads.clear();
         }
@@ -1034,7 +1038,7 @@
             if (!junc.aerial_none) {
                 auto res2 = editor::build_junction(pack, cfg.omsi_root, junc.prm);
                 if (res2.error.empty() && res2.off_road_paths <= res.off_road_paths) res = std::move(res2);
-                else junc.prm.corner_radii.clear();
+                else junc.prm.corner_radii.clear(), junc.prm.corner_kerbs.clear();
             }
         }
         junc_apply_result(std::move(res), junc.prm, ids, regen, update, {}, {});
@@ -1258,7 +1262,7 @@
         junc.spline_ids = std::move(ids);
         junc.out_ids.push_back(id);
         editor::remap_junction_ids(junc.prm, [&](std::int32_t q) { return q == id ? 0 : q; });
-        junc.prm.corner_radii.clear(); // (counted along the roads)
+        junc.prm.corner_radii.clear(), junc.prm.corner_kerbs.clear(); // (counted along the roads)
         junc.prm.pole_opts.clear();
         junc.prm.texture_arm = 0;
         junc_generate(false, true);
@@ -1285,7 +1289,7 @@
         junc_job_drop();
         junc.spline_ids.push_back(id);
         std::erase(junc.out_ids, id);
-        junc.prm.corner_radii.clear();
+        junc.prm.corner_radii.clear(), junc.prm.corner_kerbs.clear();
         junc.prm.pole_opts.clear();
         junc.prm.texture_arm = 0;
         junc_generate(false, true);
@@ -2053,6 +2057,7 @@
                     const std::size_t ci = static_cast<std::size_t>(h.id - 100);
                     if (p.corner_radii.size() < r.corners.size()) p.corner_radii.resize(r.corners.size(), 0.f);
                     p.corner_radii[ci] = junc.giz_val;
+                    if (ci < p.corner_kerbs.size()) p.corner_kerbs[ci].clear(); // (round again)
                 }
                 junc.giz_active = -1;
                 regen = true;
@@ -2549,6 +2554,10 @@
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", i18n::tr_lit("Una etapa protegida para girar cruzando (a la izquierda en tránsito por la derecha) "
                                                  "en calles con 2 o más carriles de entrada."));
+        regen |= ImGui::Checkbox(i18n::tr_lit("Semáforo propio del Metrobús"), &sp.bus_own);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::tr_lit("Los carriles de colectivos del medio tienen su luz y su poste (barras blancas), "
+                                                 "y nunca salen junto con la flecha de giro."));
         ImGui::SetNextItemWidth(180.f);
         ImGui::SliderFloat(i18n::tr_lit("Ciclo máximo"), &sp.cycle_max, 30.f, 200.f, "%.0f s");
         replan |= ImGui::IsItemDeactivatedAfterEdit();

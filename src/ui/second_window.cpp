@@ -1,4 +1,5 @@
 #include "ui/second_window.hpp"
+#include "ui/second_view.hpp"
 
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 #include "omsi/logger.hpp"
@@ -247,6 +248,7 @@ void init(GLFWwindow* main, gfx::dx12::HelloO3dRenderer& renderer, ID3D12Descrip
 }
 void shutdown() {
     close();
+    forget_view(g_renderer);
     g_main = nullptr, g_renderer = nullptr, g_textures = nullptr;
 }
 bool possible() { return g_renderer != nullptr; }

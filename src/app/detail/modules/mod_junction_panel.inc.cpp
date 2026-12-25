@@ -861,6 +861,7 @@
                     std::snprintf(lbl, sizeof(lbl), i18n::tr_lit("Esquina %d (m)"), static_cast<int>(ci + 1));
                     if (ImGui::SliderFloat(lbl, &v, 1.f, 30.f, "%.1f")) {
                         p.corner_radii[ci] = v;
+                        if (ci < p.corner_kerbs.size()) p.corner_kerbs[ci].clear(); // (round again)
                         junc.live_dirty = true;
                     }
                     ImGui::PopID();
@@ -970,10 +971,10 @@
                 ImGui::Checkbox(i18n::tr_lit("Manijas (radios, centro, esquinas)"), &junc.gizmos);
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", i18n::tr_lit("Arrastrá en el mapa: el borde y el centro de la rotonda, el radio de cada esquina."));
-                if (!p.corner_radii.empty()) {
+                if (!p.corner_radii.empty() || !p.corner_kerbs.empty()) {
                     ImGui::SameLine();
                     if (ImGui::SmallButton(i18n::tr_lit("Esquinas iguales"))) {
-                        p.corner_radii.clear();
+                        p.corner_radii.clear(), p.corner_kerbs.clear();
                         junc_generate(false, true);
                     }
                 }
