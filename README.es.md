@@ -25,11 +25,34 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.33](#novedades-de-la-133) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Lo que viene](#lo-que-viene) · [Novedades de la 1.33](#novedades-de-la-133) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Lo que viene
+
+Lo que ya está en la rama [`feat/zona-real`](https://github.com/FelixAyram/Feditor-OMSI-2/tree/feat/zona-real) y todavía no salió en una versión.
+
+![Una avenida de Buenos Aires generada, con su Metrobús y casas a los dos lados](docs/assets/screens/zona-buenos-aires.jpg)
+
+| Buenos Aires, línea 34 | Viareggio | La Spezia |
+|---|---|---|
+| ![Un cruce del mapa generado de Buenos Aires](docs/assets/screens/zona-cruce.jpg) | ![Un puente sobre el canal y un cruce del mapa generado de Viareggio](docs/assets/screens/zona-viareggio.jpg) | ![Una calle del mapa generado de La Spezia](docs/assets/screens/zona-la-spezia.jpg) |
+
+- **Cruces según su foto:** cada uno se lee de la foto aérea y de OpenStreetMap, y recibe los cordones, sendas e isletas que más se le parecen. Nuestra revisión automática todavía encuentra fallas graves en 1 de 552 cruces de Buenos Aires (línea 34), 1 de 1078 de Viareggio y 9 de 933 de La Spezia.
+- **Casas donde están de verdad:** contornos y alturas salen de OpenStreetMap, Overture y Google Open Buildings, con rejas, garajes y bajadas de autos. Frentes, techos y calles siguen a la ciudad: Buenos Aires, Londres, París, Irlanda, Polonia, Alemania, Países Bajos, Italia, España y Estados Unidos, con fotos de licencia libre. Las calles también pueden usar las texturas que ya tenés en OMSI.
+- **Zona real:** en las herramientas de terreno marcás una zona y Feditor la llena con lo que hay ahí: agua con el terreno hundido, muelles, árboles, plazas, vías de tren, flechas y sendas peatonales.
+- **Líneas de colectivo sólo desde GTFS:** recorridos, paradas y horarios salen de los datos de cada empresa.
+- **Cruces a mano, más rápido:** arrimás una calle a otra y el cruce se hace solo, o hacés clic en medio de una calle para abrir una lateral. Hay herramientas nuevas para dársenas, carriles de giro, canteros, bifurcaciones, lomos de burro y pasos a nivel.
+- **Tráfico con más vida:** los autos buscan lugar, estacionan y se van, y algunos quedan en doble fila. Motos y bicis se meten entre carriles. Ambulancias y patrulleros piden paso. Elegís cuánto de cada cosa.
+- **Sonido y brillo:** el tráfico se oye desde donde está, y su pintura ya no parece cromada.
+- **Ruedas con volumen:** el colectivo apoya la cubierta entera. Radio, llanta, ancho, presión y suspensión se ajustan por rueda, con la cubierta y la llanta marcadas en 3D.
+- **Dos monitores:** una segunda vista, o los paneles, en su propia ventana.
+- **Sin mapa vacío al cargar:** el editor aparece cuando sus calles y objetos ya están puestos. Mientras tanto, la tarjeta de carga los va contando.
+
+Estos mapas se revisaron en Feditor, no dentro de OMSI 2. El tráfico, el sonido y las ruedas nuevos pasan sus pruebas automáticas, pero todavía tienen poco uso. Los mapas generados antes hay que generarlos de nuevo para tener los cambios.
 
 ## Novedades de la 1.33
 

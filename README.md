@@ -25,11 +25,34 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.33](#new-in-133) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [Coming next](#coming-next) · [New in 1.33](#new-in-133) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## Coming next
+
+What is ready in the [`feat/zona-real`](https://github.com/FelixAyram/Feditor-OMSI-2/tree/feat/zona-real) branch, and not in a release yet.
+
+![A generated Buenos Aires avenue with its busway and houses on both sides](docs/assets/screens/zona-buenos-aires.jpg)
+
+| Buenos Aires, line 34 | Viareggio | La Spezia |
+|---|---|---|
+| ![A crossing of the generated Buenos Aires map](docs/assets/screens/zona-cruce.jpg) | ![A canal bridge and a crossing of the generated Viareggio map](docs/assets/screens/zona-viareggio.jpg) | ![A street of the generated La Spezia map](docs/assets/screens/zona-la-spezia.jpg) |
+
+- **Crossings after their photo:** each one is read from the aerial photo and OpenStreetMap, and gets the kerbs, zebras and islands that match best. Our automatic check still finds serious flaws in 1 of 552 crossings in Buenos Aires (line 34), 1 of 1078 in Viareggio and 9 of 933 in La Spezia.
+- **Houses where they really stand:** outlines and heights come from OpenStreetMap, Overture and Google Open Buildings, with fences, garages and driveways. Fronts, roofs and streets follow the city: Buenos Aires, London, Paris, Ireland, Poland, Germany, the Netherlands, Italy, Spain and the United States, from freely licensed photos. Streets can also use the textures you already have in OMSI.
+- **Real zone:** in the terrain tools, mark an area and Feditor fills it with what is there: water with the ground sunk under it, piers, trees, squares, railway lines, arrows and zebras.
+- **Bus lines from GTFS only:** routes, stops and timetables come from the operators' own data.
+- **Crossings by hand, faster:** bring a street up to another and the crossing is made, or click in the middle of a street to open a side street. There are new tools for bays, turning lanes, medians, forks, humps and level crossings.
+- **Traffic with more life:** cars look for a space, park and leave, and some double-park. Motorbikes and bicycles filter between lanes. Ambulances and police cars ask to get past. You choose the share of each.
+- **Sound and shine:** traffic is heard from where it is, and its paint no longer looks like chrome.
+- **Wheels with volume:** a bus touches the ground with its whole tyre. Radius, rim, width, pressure and suspension can be set per wheel, with the tyre and the rim marked in 3D.
+- **Two monitors:** a second view, or the panels, in a window of their own.
+- **No empty map while loading:** the editor appears once its streets and objects are in place. Until then the loading card counts them.
+
+These maps were checked in Feditor, not inside OMSI 2. The new traffic, sound and wheels pass their automatic tests but have had little time on the road. Maps generated before have to be generated again to get the changes.
 
 ## New in 1.33
 
