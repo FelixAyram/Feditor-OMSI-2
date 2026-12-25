@@ -4,7 +4,7 @@
 
 namespace news {
 
-enum class Try { None, Line, Providers, Languages, Speed, Perf, Lowest, Google3d, NoLog, Tour, Buses, Suspension, Reflections, Trees, Lesson };
+enum class Try { None, Line, Providers, Languages, Speed, Perf, Lowest, Google3d, NoLog, Tour, Buses, Suspension, Reflections, Trees, Lesson, Zone, Traffic };
 
 struct Card {
     const char* picture; // assets/ui/news/<picture>.jpg or .png
@@ -33,6 +33,24 @@ inline State g;
 inline std::vector<Card> cards() {
     using i18n::tr_lit;
     std::vector<Card> c = {
+        {"zone", tr_lit("Zona real"),
+         tr_lit("En Terreno > Zona real marcás un lugar y Feditor lo llena con lo que hay ahí: agua con el terreno hundido, muelles, árboles, plazas, vías y sendas."), Try::Zone},
+        {"crossings", tr_lit("Cruces según su foto"),
+         tr_lit("Al generar un mapa, cada cruce se lee de la foto aérea y de OpenStreetMap. Las veredas bajan en pendiente hasta el terreno, sin paredes."), Try::None},
+        {"houses", tr_lit("Casas donde están de verdad"),
+         tr_lit("Con sus contornos y alturas reales, y con frentes de cada ciudad: Buenos Aires por barrio, Londres, París, Italia, Alemania y más."), Try::None},
+        {"arrows", tr_lit("Flechas de ruta como en Grundorf"),
+         tr_lit("Los mapas hechos desde una línea traen las flechas del juego en cada giro, con el destino. En OMSI 2 se ven con las flechas de ruta activadas."), Try::None},
+        {"streets", tr_lit("Cruces a mano, más rápido"),
+         tr_lit("Arrimá una calle a otra y el cruce se hace solo. También hay dársenas, carriles de giro, canteros, bifurcaciones, lomos de burro y pasos a nivel."), Try::None},
+        {"traffic_life", tr_lit("Tráfico con más vida"),
+         tr_lit("Los autos estacionan y se van, las motos y las bicis pasan entre carriles, y todos dejan pasar a las ambulancias. Vos elegís cuánto de cada cosa."), Try::Traffic},
+        {"wheels", tr_lit("Ruedas con volumen"),
+         tr_lit("El bus apoya la cubierta entera y no solo un punto. Ajustás radio, ancho, presión y suspensión de cada rueda."), Try::None},
+        {"monitors", tr_lit("Dos monitores"),
+         tr_lit("En Vista > Monitores llevás los paneles o una segunda vista 3D a otra pantalla. Con un solo monitor, la segunda vista es una ventana."), Try::None},
+        {"loading", tr_lit("Sin mapa vacío al cargar"),
+         tr_lit("El editor aparece cuando sus calles y objetos ya están puestos. Mientras tanto, la tarjeta de carga los va contando."), Try::None},
         {"snap", tr_lit("Enganchar sin que se dé vuelta"),
          tr_lit("Al mover una calle o un objeto con Ctrl, se engancha en el sentido que ya tenía. Con Tab elegís otra posición."), Try::None},
         {"tutorial", tr_lit("Tutorial guiado"),
@@ -49,7 +67,7 @@ inline std::vector<Card> cards() {
         {"hof", tr_lit("Archivo .hof automático"),
          tr_lit("Los mapas hechos desde una línea ya traen su .hof con destinos y paradas. Para otros mapas, está en la ventana Buses."), Try::Buses},
         {"line_map", tr_lit("Mapa desde una línea, más fácil"),
-         tr_lit("Escribí tu ciudad, o solo el número de la línea, y elegí la tuya de la lista. El editor te lleva paso a paso hasta generar el mapa."), Try::Line},
+         tr_lit("Escribí tu ciudad, o solo el número de la línea, y elegí la tuya de la lista. Recorridos, paradas y horarios salen de los datos de cada empresa (GTFS)."), Try::Line},
         {"languages", tr_lit("Once idiomas nuevos"),
          tr_lit("Se cambia al instante y podés volver al anterior. También están en Ajustes > Interfaz."), Try::Languages},
         {"speed_test", tr_lit("Prueba de velocidad"),
@@ -114,6 +132,10 @@ inline std::vector<Step> steps(Try what) {
         return {{"susp_limit", "###feditor_settings", tr_lit("Elegí cuánto se puede hundir la suspensión. Con las ruedas en 3D se ve el tope mientras manejás."), nullptr}};
     case Try::Reflections:
         return {{"live_reflections", "###feditor_settings", tr_lit("Activalos acá. Debajo se ajustan la intensidad, la resolución y cada cuántos cuadros se actualizan."), nullptr}};
+    case Try::Zone:
+        return {{"", "###Editor OMSI", tr_lit("Abrí Zona real en estas pestañas de Terreno. Marcá el contorno en el mapa, elegí qué querés traer y generalo."), nullptr}};
+    case Try::Traffic:
+        return {{"", "###feditor_settings", tr_lit("En Comportamiento del tráfico elegís cuántos autos estacionan, cuántas motos y bicis hay y cada cuánto pasa una emergencia."), nullptr}};
     case Try::Trees: return {{"dense_trees", "###feditor_settings", tr_lit("Probá los tres niveles y mirá los árboles."), nullptr}};
     case Try::NoLog: return {{"no_log", "###feditor_settings", tr_lit("Marcá esta casilla y el editor deja de escribir el registro."), nullptr}};
     default: return {};
@@ -149,9 +171,11 @@ inline void start_guide(const MapEditorImGuiArgs& args, Try what) {
         open_tour();
         break;
     case Try::Buses: st.buses_window = true; break;
+    case Try::Zone: args.panel->queue_imgui_tool_tab(static_cast<int>(EditorTool::Terrain)); break;
     case Try::Suspension:
+    case Try::Traffic:
         st.options_editor_open = true;
-        g_settings_page_request = 4;
+        g_settings_page_request = 5;
         break;
     case Try::Reflections:
     case Try::Trees:

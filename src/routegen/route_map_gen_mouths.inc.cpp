@@ -124,6 +124,23 @@ std::pair<std::int64_t, std::int64_t> Gen::mouth_key(const Edge& e, bool b) {
 namespace {
 constexpr double kLeast = 1.5;   // of a street between two crossings, m
 constexpr double kStretch = 5.0; // a street that ends nowhere may go on this much
+
+// Is q on the carriageway of a street inside the crossing, other than the one whose mouth is there?
+bool on_another(V2d q, V2d mouth, const std::vector<editor::JunctionWay>& ways) {
+    for (const auto& w : ways) {
+        const std::size_t n = (std::min)(w.x.size(), w.y.size());
+        if (w.loose || n < 2 || len(V2d{w.x[0], w.y[0]} - mouth) < 1.6 || len(V2d{w.x[n - 1], w.y[n - 1]} - mouth) < 1.6) continue; // (its own goes on a metre past it)
+        for (std::size_t i = 1; i < n; ++i) {
+            const V2d a{w.x[i - 1], w.y[i - 1]}, d = V2d{w.x[i], w.y[i]} - a;
+            const double l = len(d);
+            if (l < 1e-6) continue;
+            const V2d u = d * (1.0 / l);
+            const double s = dot(q - a, u);
+            if (s > -0.3 && s < l + 0.3 && std::fabs(dot(q - a, right_of(u))) < w.half) return true; // (not off its end: the same street, straight on)
+        }
+    }
+    return false;
+}
 } // namespace
 
 // (the network has just been made again: the mouths found before)
@@ -161,6 +178,8 @@ struct Gen::MouthCase { // a crossing with its streets, on its own
         double least = 0, most = 0; // how far in and out its mouth may go
         double own = 0;             // out by more than this the street's other end gives way
         bool ends = false;          // which is no crossing: it gets longer there
+        bool on = false;            // its mouth lies on another street's carriageway
+        double off = 0;             // and is clear of it this much further out (0: nowhere)
         std::pair<std::int64_t, std::int64_t> key, other; // (mouths: this end, the other one)
         [[nodiscard]] double over(double out) const { return (std::max)(0.0, out - own); }
     };
@@ -254,6 +273,17 @@ void Gen::mouth_case(int ci, MouthCase& m) {
     }
     ground_of(net, ci, inner[static_cast<std::size_t>(ci)], turns, p);
     p.beside = m.beside = streets_beside(ci);
+    // a mouth that lies on another street (one that leaves it at a narrow angle): it may go out as far as it takes, and a bit
+    for (auto& l : m.legs) {
+        const auto& e = m.sub.edges[static_cast<std::size_t>(l.edge)];
+        const auto at = [&](double d) { return spot(e, l.b ? e.length - d : d).p - c.c; };
+        if (!on_another(at(0), at(0), p.ways)) continue;
+        l.on = true;
+        if (l.most <= 0) continue; // (one that stays where it is)
+        for (double d = 1; d <= (std::min)(20.0, l.own) && l.off <= 0; d += 1)
+            if (!on_another(at(d), at(0), p.ways)) l.off = d;
+        if (l.off > 0) l.most = (std::max)(l.most, (std::min)(l.off + 8, l.own));
+    }
     if (const auto it = needs.find(ci); it != needs.end()) m.must.assign(it->second.begin(), it->second.end());
     p.ways_first = c.nodes.size() > 1 || arms.size() > 2;
     const SeenAt photo = photo_at(c.c);
@@ -403,7 +433,15 @@ double Gen::judge_mouths(const MouthCase& m, const std::vector<double>& out, flo
     const double over = n == &moved ? (std::max)(0.0, lie_over(m, moved) - m.over) : 0.0;
     if (over > 40) return 1000; // (no need to make it)
     auto p = m.p;
-    if (n == &moved) ground_of(moved, 0, m.within, turns, p);
+    if (n == &moved) {
+        ground_of(moved, 0, m.within, turns, p);
+        // (moved in onto another street: the kerb round it cuts into that one's lanes, whatever else it mends)
+        for (const auto& l : m.legs) {
+            const auto& e = moved.edges[static_cast<std::size_t>(l.edge)];
+            const V2d q = spot(e, l.b ? e.length : 0.0).p - n->clusters[0].c;
+            if (!l.on && on_another(q, q, p.ways)) return 1000;
+        }
+    }
     if (round > 0) p.corner_radius = round;
     const V2d mid = n->clusters[0].c;
     std::vector<map::SplineInst> arms;
@@ -602,6 +640,13 @@ void Gen::open_mouths(const std::function<void()>& make) {
                 if (turn == 0) { // all of them alike
                     for (const double d : {1.0, 2.0, 3.0, 4.5, 6.0, 8.0, -2.0, -4.0, -8.0}) put(std::vector<double>(n, d), 0.f);
                     put(std::vector<double>(n, 0.0), 3.f);
+                    if (std::any_of(m.legs.begin(), m.legs.end(), [](const auto& l) { return l.off > 0; }))
+                        for (const double more : {0.0, 4.0, 8.0}) { // off the street they lie on
+                            auto out = b.out;
+                            for (std::size_t k = 0; k < n; ++k)
+                                if (m.legs[k].off > 0) out[k] = m.legs[k].off + more;
+                            put(std::move(out), 0.f);
+                        }
                 } else if (turn < kSure && turn % 2 == 1) { // one at a time
                     for (std::size_t k = 0; k < n; ++k)
                         for (const double d : turn == 1 ? std::vector<double>{2.0, 5.0, -2.0, -5.0, -12.0} : turn == 3 ? std::vector<double>{1.0, 3.0, -1.0, -3.0, -25.0} : std::vector<double>{1.5, -1.5, -6.0}) {

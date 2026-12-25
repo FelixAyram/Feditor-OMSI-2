@@ -25,15 +25,13 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [Coming next](#coming-next) · [New in 1.33](#new-in-133) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.34](#new-in-134) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
 
-## Coming next
-
-What is ready in the [`feat/zona-real`](https://github.com/FelixAyram/Feditor-OMSI-2/tree/feat/zona-real) branch, and not in a release yet.
+## New in 1.34
 
 ![A generated Buenos Aires avenue with its busway and houses on both sides](docs/assets/screens/zona-buenos-aires.jpg)
 
@@ -41,9 +39,15 @@ What is ready in the [`feat/zona-real`](https://github.com/FelixAyram/Feditor-OM
 |---|---|---|
 | ![A crossing of the generated Buenos Aires map](docs/assets/screens/zona-cruce.jpg) | ![A canal bridge and a crossing of the generated Viareggio map](docs/assets/screens/zona-viareggio.jpg) | ![A street of the generated La Spezia map](docs/assets/screens/zona-la-spezia.jpg) |
 
-- **Crossings after their photo:** each one is read from the aerial photo and OpenStreetMap, and gets the kerbs, zebras and islands that match best. Sidewalks slope into the ground instead of ending in a wall. Our automatic check still finds serious flaws in 1 of 550 crossings in Buenos Aires (line 34), 1 of 1071 in Viareggio and 0 of 919 in La Spezia.
+| Real area | Livelier traffic |
+|---|---|
+| ![The real-area tool with a rectangle marked on the map and the list of what is there](docs/assets/screens/zona-herramienta.jpg) | ![Cars turning at a crossing and a motorbike beside them](docs/assets/screens/trafico-vivo.jpg) |
+| **Second view** | **Route arrows** |
+| ![A second 3D view from above, over the main one](docs/assets/screens/segunda-vista.jpg) | ![A route arrow past a crossing in La Spezia, with the line and its destination](docs/assets/screens/flecha-de-ruta.jpg) |
+
+- **Crossings after their photo:** each one is read from the aerial photo and OpenStreetMap, and gets the kerbs, zebras and islands that match best. Sidewalks slope into the ground instead of ending in a wall. Before this version's last corrections, our automatic check found serious flaws in 1 of 550 crossings in Buenos Aires (line 34), 1 of 1071 in Viareggio and 0 of 919 in La Spezia.
 - **Houses where they really stand:** outlines and heights come from OpenStreetMap, Overture and Google Open Buildings, with fences, garages and driveways. Fronts, roofs and streets follow the city: Buenos Aires (with Palermo, Colegiales, Flores, the 9 de Julio area and San Francisco Solano), London, Paris, Ireland, Poland, Germany, the Netherlands, Italy, Spain and the United States, from freely licensed photos. Streets can also use the textures you already have in OMSI.
-- **Real zone:** in the terrain tools, mark an area and Feditor fills it with what is there: water with the ground sunk under it, piers, trees, squares, railway lines, arrows and zebras.
+- **Real area:** under Terrain > Real area, mark a place and Feditor fills it with what is there: water with the ground sunk under it, piers, trees, squares, railway lines, arrows and zebras.
 - **Bus lines from GTFS only:** routes, stops and timetables come from the operators' own data.
 - **Route arrows as in Grundorf:** the game's own arrow objects hang past each turn of a line, with its destination, and also where it goes straight on or must not enter. OMSI 2 shows them when route arrows are on.
 - **Crossings by hand, faster:** bring a street up to another and the crossing is made, or click in the middle of a street to open a side street. There are new tools for bays, turning lanes, medians, forks, humps and level crossings.

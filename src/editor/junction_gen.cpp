@@ -4782,14 +4782,72 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
         return out;
     };
     constexpr float kTurnR = 12.f; // (a city turn: about 20 km/h)
+    // The way through the streets from one of them to another. Where the map has none - a turn only a line drives, out of a
+    // busway into the avenue beside it - out along one of the first street's ways and over to one of those into the second,
+    // where that is short, nearly straight on and on the asphalt. (Drawn straight from a mouth 60 m away it left a street that bends.)
+    std::map<std::pair<std::int32_t, std::int32_t>, JunctionRoute> made_ways;
+    bool make_way = false; // (only for one that leaves the asphalt: next to each other they need no such round)
+    const auto way_of = [&](std::int32_t from, std::int32_t to) -> const JunctionRoute* {
+        const JunctionRoute* known = nullptr;
+        for (const auto& r : prm.routes)
+            if (r.from_spline == from && r.to_spline == to) known = &r;
+        if (known || !make_way) return known;
+        const auto had = made_ways.find(std::make_pair(from, to));
+        if (had != made_ways.end()) return had->second.x.empty() ? nullptr : &had->second;
+        JunctionRoute& w = made_ways[std::make_pair(from, to)];
+        const auto pt = [](const JunctionRoute& r, std::size_t i) { return V2{r.x[i], r.y[i]}; };
+        const auto angle = [](V2 a, V2 b) { return std::atan2(std::fabs(cross(a, b)), dot(a, b)); };
+        const JunctionRoute *A = nullptr, *B = nullptr;
+        std::size_t ka = 0, kb = 0;
+        float best = 1e9f;
+        for (const auto& ra : prm.routes) {
+            if (ra.from_spline != from || ra.x.size() < 2 || ra.half.size() + 1 < ra.x.size() || ra.oneway.size() + 1 < ra.x.size()) continue;
+            for (const auto& rb : prm.routes) {
+                if (rb.to_spline != to || rb.x.size() < 2 || rb.half.size() + 1 < rb.x.size() || rb.oneway.size() + 1 < rb.x.size()) continue;
+                float whole = 0.f, out = 0.f;
+                for (std::size_t j = 1; j < rb.x.size(); ++j) whole += vlen(pt(rb, j) - pt(rb, j - 1));
+                for (std::size_t i = 0; i < ra.x.size(); ++i) {
+                    if (i) out += vlen(pt(ra, i) - pt(ra, i - 1));
+                    const V2 on = i ? pt(ra, i) - pt(ra, i - 1) : pt(ra, 1) - pt(ra, 0);
+                    float in = whole;
+                    for (std::size_t j = 0; j < rb.x.size(); ++j) {
+                        if (j) in -= vlen(pt(rb, j) - pt(rb, j - 1));
+                        const V2 d = pt(rb, j) - pt(ra, i);
+                        const float gap = vlen(d);
+                        float cost = out + in + 2.f * gap;
+                        if (cost >= best) continue;
+                        if (gap > 0.5f) cost += 12.f * (angle(on, d) + angle(d, j + 1 < rb.x.size() ? pt(rb, j + 1) - pt(rb, j) : pt(rb, j) - pt(rb, j - 1)));
+                        if (cost >= best) continue;
+                        if (gap > 1.f) {
+                            float room = 1e9f;
+                            const int m = static_cast<int>(gap) + 1;
+                            for (int q = 0; q <= m; ++q) room = (std::min)(room, clearance(pt(ra, i) + d * (static_cast<float>(q) / static_cast<float>(m))));
+                            cost += 20.f * (std::max)(0.f, 1.8f - room);
+                        }
+                        if (cost < best) best = cost, A = &ra, B = &rb, ka = i, kb = j;
+                    }
+                }
+            }
+        }
+        if (!A || !B) return nullptr;
+        w.from_spline = from, w.to_spline = to;
+        for (std::size_t i = 0; i <= ka; ++i) {
+            w.x.push_back(A->x[i]), w.y.push_back(A->y[i]);
+            if (i < ka) w.half.push_back(A->half[i]), w.oneway.push_back(A->oneway[i]);
+        }
+        w.half.push_back((std::min)(A->half[ka ? ka - 1 : 0], B->half[(std::min)(kb, B->x.size() - 2)])), w.oneway.push_back(0); // (across)
+        for (std::size_t j = kb; j < B->x.size(); ++j) {
+            w.x.push_back(B->x[j]), w.y.push_back(B->y[j]);
+            if (j + 1 < B->x.size()) w.half.push_back(B->half[j]), w.oneway.push_back(B->oneway[j]);
+        }
+        return &w;
+    };
     // The way through the streets inside the crossing (JunctionParams::routes): along each one on its own side, a round
     // bend from one into the next - how a car crosses an avenue's median through its opening, or goes round a square.
     auto along_streets = [&](const Arm& A, const Pose& a, const LaneDesc& la, const Arm& B, const Pose& b, const LaneDesc& lb, int typ,
                              float w) -> std::vector<JunctionPath> {
         const std::int32_t ida = la.src ? la.src->id : A.sp->id, idb = lb.src ? lb.src->id : B.sp->id;
-        const JunctionRoute* rt = nullptr;
-        for (const auto& r : prm.routes)
-            if (r.from_spline == ida && r.to_spline == idb) rt = &r;
+        const JunctionRoute* rt = way_of(ida, idb);
         if (!rt || rt->x.size() < 3) return {};
         struct Ln {
             V2 p, d;
@@ -4894,9 +4952,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
     auto beside_streets = [&](const Arm& A, const Pose& a, const LaneDesc& la, const Arm& B, const Pose& b, const LaneDesc& lb,
                               float every) -> std::vector<Pose> {
         const std::int32_t ida = la.src ? la.src->id : A.sp->id, idb = lb.src ? lb.src->id : B.sp->id;
-        const JunctionRoute* rt = nullptr;
-        for (const auto& r : prm.routes)
-            if (r.from_spline == ida && r.to_spline == idb) rt = &r;
+        const JunctionRoute* rt = way_of(ida, idb);
         if (!rt) return {};
         std::vector<V2> c;
         for (std::size_t i = 0; i < rt->x.size(); ++i)
@@ -4948,9 +5004,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
     auto close_streets = [&](const Arm& A, const Pose& a, const LaneDesc& la, const Arm& B, const Pose& b, const LaneDesc& lb, int typ,
                              float w) -> std::vector<JunctionPath> {
         const std::int32_t ida = la.src ? la.src->id : A.sp->id, idb = lb.src ? lb.src->id : B.sp->id;
-        const JunctionRoute* rt = nullptr;
-        for (const auto& r : prm.routes)
-            if (r.from_spline == ida && r.to_spline == idb) rt = &r;
+        const JunctionRoute* rt = way_of(ida, idb);
         if (!rt) return {};
         std::vector<V2> v;
         for (std::size_t i = 0; i < rt->x.size(); ++i)
@@ -5396,6 +5450,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                         if (best < 0.f || (ground && bend_of(ps) < 5.f)) {
                             std::vector<std::vector<JunctionPath>> cands;
                             std::vector<std::vector<Pose>> chains;
+                            make_way = ground && off_road(ps, false);
                             if (m.cat == 1) cands.push_back(kerb_turn(a, A, b, B, ia, m.b));
                             for (const float R : {9.f, 7.f, ground ? 5.1f : 5.f})
                                 if (m.cat != 0) cands.push_back(lane_fillet(a, b, R, li_d.typ, w));
@@ -5410,6 +5465,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                                         chains.push_back(std::move(c));
                                     }
                             const std::size_t chains_to = cands.size();
+                            make_way = false;
                             const float gz = (b.z - a.z) / (std::max)(vlen(b.p - a.p), 0.01f);
                             for (const float lf : {0.12f, 0.22f, 0.32f}) {
                                 const float lead = (std::min)(4.5f, lf * vlen(b.p - a.p));
