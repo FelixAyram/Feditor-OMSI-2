@@ -153,9 +153,21 @@
                             omsi::fsutil::break_link(to);
                             std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing, e);
                         };
-                        int added = 0;
+                        int added = 0, stale = 0;
                         for (const auto& rt : job.take_ready()) {
-                            if (map::get_kachel_index_with_coord(cfg.global, rt.grid_x, rt.grid_y) >= 0) continue;
+                            if (const auto at = map::get_kachel_index_with_coord(cfg.global, rt.grid_x, rt.grid_y); at >= 0) {
+                                // Listed when the map was opened, but its file was still the empty template: the
+                                // finished one takes its place (never over a tile changed here).
+                                const auto dst = cfg.global.tiles[static_cast<std::size_t>(at)].tile_path;
+                                std::error_code e1, e2;
+                                const auto made = std::filesystem::last_write_time(live_now / rt.file, e1);
+                                const auto mine = std::filesystem::last_write_time(dst, e2);
+                                if (e1 || e2 || made <= mine || dirty_tile_keys.count(tile_dirty_key(rt.grid_x, rt.grid_y))) continue;
+                                for (const char* sx : {"", ".terrain", ".LM.bmp", ".water"}) bring(live_now / (rt.file + sx), dst.string() + sx);
+                                map::invalidate_map_tile_cache(dst);
+                                stale += world.has_tile(rt.grid_x, rt.grid_y);
+                                continue;
+                            }
                             if (cfg.workspace && map::workspace_prepare_global_cfg_for_write(*cfg.workspace))
                                 cfg.global.global_cfg_path = cfg.workspace->actual_global_cfg;
                             if (!map::create_new_tile(cfg.global, rt.grid_x, rt.grid_y, cfg.omsi_root, 0.f)) continue;
@@ -175,6 +187,10 @@
                             tile_frame_empty_pool_dirty = true;
                             (void)request_tile_stream_follow(camera.target_x, camera.target_y, camera.target_z);
                             log::info("routegen: " + std::to_string(added) + " tiles joined the open map");
+                        }
+                        if (stale) {
+                            log::info("routegen: " + std::to_string(stale) + " tiles were loaded before they were finished");
+                            panel.set_status(omsi::ui::i18n::tr_lit("Hay tiles que se abrieron a medio hacer: ya están listos, volvé a abrir el mapa para verlos"));
                         }
                         if (snap.done && omsi::routegen::last_was_extension()) {
                             // (its timetable and entry points are the map's own: they may have unsaved changes here)

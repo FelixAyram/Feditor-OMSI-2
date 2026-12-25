@@ -8,6 +8,7 @@
 #include "omsi/path_utf8.hpp"
 #include "omsi/route_map_gen.hpp"
 #include "omsi/utf8_win32.hpp"
+#include "routegen/bus_lines.hpp"
 #include "routegen/extend.hpp"
 #include "routegen/osm_data.hpp"
 #include "ui/i18n.hpp"
@@ -67,7 +68,7 @@ struct Group {
 struct ImportState {
     bool open = false, focus = false;
     int step = 0, go_to = -1;
-    int source = 0; // 0 all there is for the city (or the number), 1 a GTFS file of one's own, 2 one agency's, 3 a relation
+    int source = 0; // 0 all there is for the city (or the number), 1 a GTFS file of one's own, 2 one agency's, 3 a relation, 4 Buenos Aires' whole list
     char city[96]{}, line[64]{}, relation[160]{};
     std::string cc;    // only in this country ("" any)
     std::string asked; // what was searched last (see asked_for)
@@ -482,13 +483,13 @@ void draw_tile_repair(const fs::path& dir, fs::file_time_type time, bool busy) {
     if (!s_error.empty()) ImGui::TextColored(theme::rgb(theme::warning), "%s", s_error.c_str());
     if (s_wrong <= 0) return;
     ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::warning));
-    ImGui::TextWrapped(tr_lit("Los horarios de este mapa nombran mal el tile de %d tramos y paradas (error de una versión anterior): ahí el tráfico con horario no encuentra su carril."), s_wrong);
+    ImGui::TextWrapped(tr_lit("Este mapa tiene %d errores de una versión anterior: tramos y paradas que nombran mal su tile (el tráfico con horario no encuentra su carril) o paradas donde nunca sube nadie."), s_wrong);
     ImGui::PopStyleColor();
     ImGui::BeginDisabled(busy);
-    if (ImGui::Button(tr_lit("Corregir los horarios"), ImVec2(-1.f, 30.f))) ImGui::OpenPopup("##fix_tiles");
+    if (ImGui::Button(tr_lit("Corregir horarios y paradas"), ImVec2(-1.f, 30.f))) ImGui::OpenPopup("##fix_tiles");
     ImGui::EndDisabled();
     if (ImGui::BeginPopupModal("##fix_tiles", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted(tr_lit("¿Corregir los horarios de este mapa?"));
+        ImGui::TextUnformatted(tr_lit("¿Corregir los horarios y paradas de este mapa?"));
         ImGui::TextDisabled("%s", tr_lit("Antes se guarda un punto de restauración, y sólo cambian esos números.\nLos cambios sin guardar del editor se pierden y el mapa se recarga: guardalo antes."));
         if (ImGui::Button(tr_lit("Sí, corregir"))) {
             s_error.clear();
@@ -684,7 +685,7 @@ std::string asked_for() {
     std::string o = std::to_string(s.source) + "|" + s.line + "|";
     if (s.source == 0) o += std::string(s.city) + "|" + s.cc;
     else if (s.source == 3) o += s.relation;
-    else o += path_utf8(s.gtfs);
+    else if (s.source != 4) o += path_utf8(s.gtfs);
     return o;
 }
 
@@ -735,6 +736,10 @@ void start_search() {
                                                line = std::string(s.source == 3 ? "" : s.line), zip = s.gtfs, of = s.gtfs_city, known = s.cities, at = s.city_at, pasted, cc = s.cc,
                                                world = s.world] {
         Found f;
+        if (src == 4) {
+            f.lines = rg::lines_of_buenos_aires(line, f.error);
+            return f;
+        }
         if (src == 1 || src == 2) {
             f.lines = rg::search_gtfs(zip, line, of.name.empty() ? nullptr : &of, f.error);
             return f;
@@ -833,7 +838,7 @@ void tick(const std::vector<rg::LineVariant>& v, bool on) {
     for (const auto& l : v) {
         if (in_map(l)) continue;
         s.choose(l, true);
-        if (s.chosen_at(l) >= 0 && l.osm_id && s.world) p->osm.push_back(l);
+        if (s.chosen_at(l) >= 0 && l.osm_id && (s.world || s.source == 4)) p->osm.push_back(l);
     }
     if (!p->osm.empty()) s.picks.push_back(std::move(p));
 }
@@ -885,6 +890,9 @@ void step_search(bool& go) {
             if (GetOpenFileNameW(&o)) s.gtfs = file, s.gtfs_city = {}, s.get_name.clear();
         }
         tip(tr_lit("Un archivo GTFS que ya tengas: el .zip con recorridos, paradas y horarios que publican las empresas."));
+    } else if (s.source == 4) {
+        say_dim(tr_lit("Todos los colectivos de la Ciudad, el conurbano y La Plata. Con un número, sólo esa línea."));
+        if (ImGui::SmallButton(tr_lit("Buscar en otra ciudad"))) s.source = 0;
     } else {
         label(tr_lit("Relación"));
         enter |= ImGui::InputTextWithHint("##relation", "https://www.openstreetmap.org/relation/...", s.relation, sizeof(s.relation), ImGuiInputTextFlags_EnterReturnsTrue);
@@ -906,10 +914,14 @@ void step_search(bool& go) {
     go |= ImGui::Button(tr_lit("Buscar"), ImVec2(-1.f, 34.f)) || (enter && lacks.empty());
     ImGui::EndDisabled();
     tip(lacks.empty() ? tr_lit("Busca y pasa a la lista para que elijas. Todavía no se genera nada.") : lacks.c_str());
+    if (ImGui::Button(tr_lit("Todas las líneas de Buenos Aires"), ImVec2(-1.f, 0.f))) s.source = 4, s.line[0] = '\0', go = true;
+    tip(tr_lit("La lista completa de colectivos de la Ciudad, el conurbano y La Plata, ordenada por número y con su empresa. Escribí el número en el filtro para encontrar la tuya."));
     ImGui::Spacing();
     if (ImGui::CollapsingHeader(tr_lit("Más opciones"))) {
         ImGui::RadioButton(tr_lit("Por ciudad o línea"), &s.source, 0);
         tip(tr_lit("Lo normal: mira en los datos oficiales (GTFS) de las empresas y en OpenStreetMap."));
+        ImGui::RadioButton(tr_lit("Líneas de Buenos Aires"), &s.source, 4);
+        tip(tr_lit("La lista completa de colectivos de la Ciudad, el conurbano y La Plata, ordenada por número y con su empresa."));
         ImGui::RadioButton(tr_lit("Elegir la empresa"), &s.source, 2);
         tip(tr_lit("Los recorridos y paradas oficiales (GTFS) que cada empresa le entrega a Google Maps, de miles de ciudades."));
         ImGui::RadioButton(tr_lit("Archivo GTFS (.zip)"), &s.source, 1);
@@ -949,7 +961,10 @@ void draw_found(float height) {
     for (std::size_t i = 0; i < s.groups.size(); ++i) {
         const auto& g = s.groups[i];
         if (!s.only_cc.empty() && s.found.lines[g.at[0]].cc != s.only_cc) continue;
-        if (!std::all_of(words.begin(), words.end(), [&](const std::string& w) { return g.text.find(w) != std::string::npos; })) continue;
+        if (!std::all_of(words.begin(), words.end(), [&](const std::string& w) {
+                if (s.source == 4 && w.find_first_not_of("0123456789") == std::string::npos) return s.found.lines[g.at[0]].ref.rfind(w, 0) == 0; // (a line's number)
+                return g.text.find(w) != std::string::npos;
+            })) continue;
         s_rows.push_back({i, -1});
         if (s.open_key == g.key)
             for (int k = 0; k < static_cast<int>(g.at.size()); ++k) s_rows.push_back({i, k});

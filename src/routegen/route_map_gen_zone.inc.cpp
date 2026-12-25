@@ -481,7 +481,7 @@ struct ZonePut { // put_zone(), step by step
         bool changed = false;
         bool ground = false, wet = false;
         std::array<double, 4> level{};
-        std::map<int, std::vector<char>> masks; // by layer, 512 x 512
+        std::map<int, std::vector<char>> masks; // by layer, as many points as the map's entry says
     };
     std::map<TileKey, There> there;
     double dz = 0;
@@ -794,10 +794,10 @@ struct ZonePut { // put_zone(), step by step
         }
     }
     // the paving and the bare earth, as masks of the map's own layers
-    void paving(const int from[2], const int to[2]) {
-        constexpr int N = 512;
-        for (int l = 0; l < 2; ++l) {
+    void paving(const Gen::Layers& from, const Gen::Layers& to, const Gen::Layers& px) {
+        for (std::size_t l = 0; l < from.size(); ++l) {
             if (from[l] < 1 || to[l] < 1) continue;
+            const int N = px[l];
             std::map<TileKey, std::pair<int, std::vector<std::uint8_t>>> src;
             for (const auto& [k, m] : made)
                 if (auto& s = src[k]; !(s.first = read_mask(Gen::ground_mask(w.stage / tile_file(k), from[l]), s.second))) src.erase(k);
@@ -862,7 +862,7 @@ struct ZonePut { // put_zone(), step by step
                 if (th.wet) gen.water[k] = th.level, gen.write_water(th.file, k);
                 for (const auto& [l, a] : th.masks) {
                     const auto f = Gen::ground_mask(th.file, l);
-                    if (!Gen::write_mask(f, a, 512)) return f;
+                    if (!Gen::write_mask(f, a, static_cast<int>(std::lround(std::sqrt(static_cast<double>(a.size())))))) return f;
                 }
                 map::invalidate_map_tile_cache(th.file);
                 ++out.tiles;
@@ -913,11 +913,11 @@ struct ZonePut { // put_zone(), step by step
         if (id_at != std::string::npos) cfg_is.replace(id_at, id_len, wide(std::to_string(next)));
         std::string stage_cfg = read_bytes(w.stage / "global.cfg");
         gen.ground_layers(stage_cfg);
-        const int from[2] = {gen.layer_paving, gen.layer_earth};
+        const auto from = gen.layers;
         const std::string plain = cfg_is;
         gen.ground_layers(cfg_is);
-        const int to[2] = {gen.layer_paving, gen.layer_earth};
-        paving(from, to);
+        const auto to = gen.layers;
+        paving(from, to, gen.layer_px);
         if (std::none_of(there.begin(), there.end(), [](const auto& t) { return !t.second.masks.empty(); })) cfg_is = plain; // (no layer for nothing)
         if (!write(gen, cfg_was, cfg_is)) return false;
         const auto mid = middle_of(w.q.poly);

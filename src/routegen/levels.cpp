@@ -1,5 +1,6 @@
 // Heights of the street network where streets pass over each other: bridges and viaducts rise with their ramps,
-// underpasses sink, and what lies between two banks runs straight from one to the other (graph.hpp).
+// underpasses sink, and what lies between two banks runs straight from one to the other; and the profile every street
+// has on the ground (graph.hpp).
 #include "routegen/graph.hpp"
 
 #include <algorithm>
@@ -43,6 +44,11 @@ using Over = Pass;
 } // namespace
 
 double Edge::base_at(double s, const std::function<double(V2d)>& ground) const {
+    if (grade.size() >= 2) {
+        const double x = (std::clamp)(s / (std::max)(line_len(pts), 1e-6), 0.0, 1.0) * static_cast<double>(grade.size() - 1);
+        const auto i = (std::min)(static_cast<std::size_t>(x), grade.size() - 2);
+        return grade[i] + (grade[i + 1] - grade[i]) * (x - static_cast<double>(i));
+    }
     if (!span) return ground(point_at(pts, s));
     const double L = line_len(pts);
     return base_a + (base_b - base_a) * (L > 0 ? (std::clamp)(s / L, 0.0, 1.0) : 0.0);
@@ -54,11 +60,321 @@ double Edge::lift_at(double s) const {
     return lift[i] + (lift[i + 1] - lift[i]) * (x - static_cast<double>(i));
 }
 
+bool Edge::drops(double s0, double s1) const {
+    if (drop.size() < 2) return false;
+    const double k = static_cast<double>(drop.size() - 1) / (std::max)(line_len(pts), 1e-6);
+    const int from = (std::max)(0, static_cast<int>(std::floor(s0 * k))), to = (std::min)(static_cast<int>(drop.size()) - 1, static_cast<int>(std::ceil(s1 * k)));
+    for (int i = from; i <= to; ++i)
+        if (drop[static_cast<std::size_t>(i)]) return true;
+    return false;
+}
+
+// ---- the streets' own profile: what the ground gives, as a road is built on it ----
+namespace {
+
+double steepest(const RoadClass& c) { return c.rank >= 3 ? 0.06 : c.rank == 2 ? 0.07 : c.rank == 1 ? 0.09 : 0.12; }
+struct Plane {
+    V2d c, g; // z at c, rising by g
+    double z = 0;
+    [[nodiscard]] double at(V2d p) const { return z + dot(g, p - c); }
+};
+Plane plane_of(const std::vector<std::size_t>& in, const std::vector<V2d>& p, const std::vector<double>& z) {
+    Plane o;
+    const double w = static_cast<double>(in.size());
+    for (const auto i : in) o.c = o.c + p[i] * (1 / w), o.z += z[i] / w;
+    double xx = 4 * w, yy = 4 * w, xy = 0, xz = 0, yz = 0; // (streets that leave it all one way say nothing of the other)
+    for (const auto i : in) {
+        const V2d d = p[i] - o.c;
+        const double dz = z[i] - o.z;
+        xx += d.x * d.x, yy += d.y * d.y, xy += d.x * d.y, xz += d.x * dz, yz += d.y * dz;
+    }
+    const double det = xx * yy - xy * xy;
+    o.g = {(xz * yy - yz * xy) / det, (yz * xx - xz * xy) / det};
+    return o;
+}
+constexpr double kOff = 4.0; // a street leaves the ground it was given by so much at most
+constexpr double kBeside = 12.0; // carriageways with no more than this between them are at one height
+
+// Every street gets a line of heights (Edge::grade) that is smooth along it, no steeper than its kind is built, flat
+// across every crossing (all its mouths on one plane) and level with the carriageway beside it. Small corrections over
+// and over until they agree; where streets pass over each other the heights come no closer than worked out above.
+void solve_grade(Network& n, const std::function<double(V2d)>& ground) {
+    const std::size_t E = n.edges.size();
+    struct Line {
+        int at = -1, k = 0; // its first node, its steps
+        double len = 0;
+    };
+    std::vector<Line> ln(E);
+    std::vector<double> want, h, lift;
+    std::vector<double> lo, hi; // as far as each may go
+    std::vector<V2d> at;
+    for (std::size_t i = 0; i < E; ++i) {
+        const auto& e = n.edges[i];
+        if (e.inner || e.pts.size() < 2) continue;
+        auto& l = ln[i];
+        l.len = line_len(e.pts);
+        l.k = (std::max)(2, static_cast<int>(std::ceil(l.len / (l.len < 40 ? 2.5 : 5.0))));
+        l.at = static_cast<int>(want.size());
+        for (int k = 0; k <= l.k; ++k) {
+            const double s = l.len * k / l.k;
+            at.push_back(point_at(e.pts, s));
+            lift.push_back(e.lift_at(s));
+            want.push_back(e.base_at(s, ground) + lift.back());
+        }
+    }
+    h = want;
+    for (const double z : want) lo.push_back(z - kOff), hi.push_back(z + kOff);
+    // (what passes over another street may go up from there, never down, and the other one down only)
+    const auto hold = [&](int e, double s, double half, std::vector<double>& to) {
+        const auto& l = ln[static_cast<std::size_t>(e)];
+        if (l.at < 0) return;
+        for (int k = 0; k <= l.k; ++k)
+            if (std::fabs(l.len * k / l.k - s) <= half + 5.0) to[static_cast<std::size_t>(l.at + k)] = want[static_cast<std::size_t>(l.at + k)];
+    };
+    for (const auto& o : n.passes) {
+        hold(o.up, o.su, o.wu, lo);
+        if (o.low >= 0) hold(o.low, o.sl, o.wl, hi);
+    }
+    // the streets beside each other
+    struct Pair {
+        std::size_t a, b0, b1;
+        double w, most; // b: between b0 and b1; how much they may differ
+    };
+    std::vector<Pair> pairs, close; // (close: whatever their heights, for the walls)
+    {
+        constexpr double cs = 30;
+        std::map<std::pair<int, int>, std::vector<std::pair<int, int>>> grid; // (edge, step)
+        const auto cell = [&](double v) { return static_cast<int>(std::floor(v / cs)); };
+        for (std::size_t i = 0; i < E; ++i)
+            for (int k = 0; k < ln[i].k && ln[i].at >= 0; ++k) {
+                const V2d a = at[static_cast<std::size_t>(ln[i].at + k)], b = at[static_cast<std::size_t>(ln[i].at + k + 1)];
+                grid[{cell((a.x + b.x) * 0.5), cell((a.y + b.y) * 0.5)}].push_back({static_cast<int>(i), k});
+            }
+        for (std::size_t i = 0; i < E; ++i) {
+            const auto& e = n.edges[i];
+            if (ln[i].at < 0) continue;
+            for (int k = 0; k <= ln[i].k; ++k) {
+                const auto a = static_cast<std::size_t>(ln[i].at + k);
+                const V2d p = at[a], d = norm(at[static_cast<std::size_t>(ln[i].at + (std::min)(k + 1, ln[i].k))] - at[static_cast<std::size_t>(ln[i].at + (std::max)(k - 1, 0))]);
+                struct Hit {
+                    double g = 1e9, t = 0;
+                    int k = 0;
+                };
+                std::map<int, Hit> hit;
+                for (int x = cell(p.x) - 2; x <= cell(p.x) + 2; ++x)
+                    for (int y = cell(p.y) - 2; y <= cell(p.y) + 2; ++y) {
+                        const auto it = grid.find({x, y});
+                        if (it == grid.end()) continue;
+                        for (const auto& [j, q] : it->second) {
+                            if (j == static_cast<int>(i)) continue;
+                            double t = 0;
+                            const auto b = static_cast<std::size_t>(ln[static_cast<std::size_t>(j)].at + q);
+                            const double g = seg_dist(p, at[b], at[b + 1], &t);
+                            if (auto& o = hit[j]; g < o.g) o = {g, t, q};
+                        }
+                    }
+                for (const auto& [j, o] : hit) {
+                    const auto& f = n.edges[static_cast<std::size_t>(j)];
+                    const double gap = o.g - e.cls.road_half() - f.cls.road_half();
+                    if (gap > kBeside) continue;
+                    const auto b = static_cast<std::size_t>(ln[static_cast<std::size_t>(j)].at + o.k);
+                    const V2d u = norm(at[b + 1] - at[b]), q = at[b] + (at[b + 1] - at[b]) * o.t;
+                    if (std::fabs(dot(d, u)) < 0.85 || std::fabs(dot(p - q, u)) > 3.0) continue; // (across it, or past its end)
+                    Pair r{a, b, b + 1, o.t, 0};
+                    if (e.bridge || f.bridge || e.tunnel || f.tunnel) continue;
+                    if (gap < 6.0) close.push_back(r);
+                    if (static_cast<int>(i) > j || e.layer != f.layer || std::fabs(lift[a] - lift[b] * (1 - o.t) - lift[b + 1] * o.t) > 1.5) continue; // (a ramp and the street at its foot)
+                    const bool one = e.cls.bus_lane || f.cls.bus_lane || (e.oneway && f.oneway && e.name == f.name && !e.name.empty());
+                    r.most = 0.03 + (std::max)(0.0, gap) * (one ? 0.01 : 0.04);
+                    pairs.push_back(r);
+                }
+            }
+        }
+    }
+    // the crossings: every node from a mouth inwards, and a little of the street before it
+    struct Plate {
+        std::vector<std::size_t> in;
+        double tilt = 0.06;
+    };
+    std::vector<Plate> plates(n.clusters.size());
+    for (std::size_t c = 0; c < plates.size(); ++c) plates[c].tilt = n.clusters[c].round ? 0.03 : 0.06;
+    for (std::size_t i = 0; i < E; ++i) {
+        const auto& e = n.edges[i];
+        const auto& l = ln[i];
+        if (l.at < 0) continue;
+        const double mid = (e.cut_a + l.len - e.cut_b) * 0.5;
+        for (int k = 0; k <= l.k; ++k) {
+            const double s = l.len * k / l.k;
+            const bool to_a = s <= mid;
+            const int c = to_a ? e.a : e.b;
+            if (c >= 0 && (to_a ? s - e.cut_a : l.len - e.cut_b - s) < 10.0) plates[static_cast<std::size_t>(c)].in.push_back(static_cast<std::size_t>(l.at + k));
+        }
+    }
+    std::erase_if(plates, [](const Plate& p) { return p.in.size() < 3; });
+    for (auto& p : plates) { // (on a hillside a crossing leans with the hill)
+        const Plane q = plane_of(p.in, at, want);
+        p.tilt = (std::max)(p.tilt, (std::min)(p.tilt + 0.04, len(q.g) * 0.85));
+    }
+    // moves a and b by the parts of `by` they can take
+    const auto put = [&](std::size_t i, double z) { h[i] = (std::clamp)(z, lo[i], hi[i]); };
+    const auto part = [&](std::size_t a, std::size_t b0, std::size_t b1, double by) {
+        const double was = h[a];
+        put(a, was - by * 0.5);
+        const double rest = by - (was - h[a]);
+        const double b = h[b0];
+        put(b0, b + rest);
+        if (b1 != b0) put(b1, h[b1] + rest);
+        if (const double left = rest - (h[b0] - b); std::fabs(left) > 1e-6) put(a, h[a] - left);
+    };
+    constexpr int kRounds = 240, kSoft = 180;
+    for (int it = 0; it < kRounds; ++it) {
+        const bool soft = it < kSoft;
+        for (std::size_t i = 0; i < E; ++i) {
+            const auto& l = ln[i];
+            if (l.at < 0) continue;
+            const double most = steepest(n.edges[i].cls) * l.len / l.k;
+            const auto f = static_cast<std::size_t>(l.at);
+            const auto m = static_cast<std::size_t>(l.k);
+            if (soft)
+                for (std::size_t k = f; k <= f + m; ++k) {
+                    if (k > f && k < f + m) h[k] += 0.5 * ((h[k - 1] + h[k + 1]) * 0.5 - h[k]);
+                    put(k, h[k] + 0.01 * (want[k] - h[k]));
+                }
+            for (std::size_t q = 0; q < m; ++q) { // (one way and back: a correction runs along the whole street)
+                const std::size_t k = f + (it % 2 ? m - 1 - q : q);
+                const double dh = h[k + 1] - h[k];
+                if (std::fabs(dh) > most) part(k + 1, k, k, dh > 0 ? dh - most : dh + most);
+            }
+        }
+        for (const auto& p : pairs) {
+            const double by = h[p.a] - h[p.b0] * (1 - p.w) - h[p.b1] * p.w;
+            if (std::fabs(by) > p.most) part(p.a, p.b0, p.b1, by > 0 ? by - p.most : by + p.most);
+        }
+        for (const auto& p : plates) {
+            Plane q = plane_of(p.in, at, h);
+            if (const double g = len(q.g); g > p.tilt) q.g = q.g * (p.tilt / g);
+            for (const auto i : p.in) put(i, h[i] + (soft ? 0.5 : 1.0) * (q.at(at[i]) - h[i]));
+        }
+    }
+    std::vector<char> low(h.size(), 0);
+    for (const auto& p : close) {
+        const double by = h[p.a] - h[p.b0] * (1 - p.w) - h[p.b1] * p.w;
+        if (by > 0.7) low[p.a] = 1;
+    }
+    for (std::size_t i = 0; i < E; ++i) {
+        auto& e = n.edges[i];
+        const auto& l = ln[i];
+        if (l.at < 0) continue;
+        e.grade.clear(), e.drop.clear();
+        for (int k = 0; k <= l.k; ++k) {
+            const auto q = static_cast<std::size_t>(l.at + k);
+            e.grade.push_back(h[q] - lift[q]);
+            e.drop.push_back(low[q]);
+        }
+    }
+}
+
+} // namespace
+
+LevelReport level_report(const Network& n) {
+    LevelReport r;
+    struct At {
+        V2d p, d;
+        double z, g, half;
+        int e;
+    };
+    std::vector<At> v;
+    std::map<std::pair<int, int>, std::vector<std::size_t>> grid;
+    const auto cell = [](double x) { return static_cast<int>(std::floor(x / 30.0)); };
+    const auto name = [](const Edge& e) { return e.name.empty() ? e.highway + " " + std::to_string(e.way) : e.name; };
+    struct Mouth {
+        V2d p;
+        double z;
+    };
+    std::map<int, std::vector<Mouth>> mouths;
+    for (std::size_t i = 0; i < n.edges.size(); ++i) {
+        const auto& e = n.edges[i];
+        if (e.inner || e.pieces.empty()) continue;
+        for (const auto& pc : e.pieces) {
+            const int k = (std::max)(1, static_cast<int>(std::ceil(pc.length / 5.0)));
+            const double L = pc.length, m0 = pc.g0 * L, m1 = pc.g1 * L, dz = pc.z1 - pc.z;
+            if (pc.kind == 2) r.walled += L;
+            for (int q = 0; q <= k; ++q) {
+                const double t = static_cast<double>(q) / k, x = t * L;
+                At a;
+                a.d = dir_of_heading(pc.heading);
+                a.p = pc.p + a.d * x;
+                if (pc.radius != 0) {
+                    const V2d c = pc.p + right_of(a.d) * pc.radius, u = pc.p - c;
+                    const double w = -x / pc.radius, ca = std::cos(w), sa = std::sin(w);
+                    a.p = c + V2d{u.x * ca - u.y * sa, u.x * sa + u.y * ca};
+                    a.d = {a.d.x * ca - a.d.y * sa, a.d.x * sa + a.d.y * ca};
+                }
+                a.z = pc.z + m0 * t + (3 * dz - 2 * m0 - m1) * t * t + (m0 + m1 - 2 * dz) * t * t * t;
+                a.g = L > 0 ? (m0 + 2 * (3 * dz - 2 * m0 - m1) * t + 3 * (m0 + m1 - 2 * dz) * t * t) / L : 0.0;
+                a.half = e.cls.road_half();
+                a.e = static_cast<int>(i);
+                if (&pc == &e.pieces.front() && q == 0) mouths[e.a].push_back({a.p, a.z});
+                if (&pc == &e.pieces.back() && q == k) mouths[e.b].push_back({a.p, a.z});
+                if (const double g = std::fabs(a.g); g > r.slope) r.slope = g, r.slope_at = a.p, r.slope_of = name(e);
+                if (std::fabs(a.g) > steepest(e.cls) + 0.01) r.steep += L / (k + 1);
+                if (pc.kind != 0) continue;
+                grid[{cell(a.p.x), cell(a.p.y)}].push_back(v.size());
+                v.push_back(a);
+            }
+        }
+    }
+    for (std::size_t i = 0; i < v.size(); ++i) {
+        const auto& a = v[i];
+        std::map<int, std::pair<double, std::size_t>> hit;
+        for (int x = cell(a.p.x) - 1; x <= cell(a.p.x) + 1; ++x)
+            for (int y = cell(a.p.y) - 1; y <= cell(a.p.y) + 1; ++y)
+                if (const auto it = grid.find({x, y}); it != grid.end())
+                    for (const auto j : it->second) {
+                        if (v[j].e <= a.e) continue;
+                        const double g = len(v[j].p - a.p);
+                        if (const auto [o, fresh] = hit.try_emplace(v[j].e, g, j); !fresh && g < o->second.first) o->second = {g, j};
+                    }
+        for (const auto& [e, o] : hit) {
+            const auto& b = v[o.second];
+            const double on = dot(a.p - b.p, b.d), gap = std::fabs(cross(b.d, a.p - b.p)) - a.half - b.half;
+            if (std::fabs(on) > 3.5 || gap > kBeside || std::fabs(dot(a.d, b.d)) < 0.85) continue;
+            const double z = std::fabs(a.z - b.z - on * b.g);
+            r.steps += z > 0.3;
+            ++r.beside;
+            if (z > r.step) r.step = z, r.step_at = a.p, r.step_of = name(n.edges[static_cast<std::size_t>(a.e)]) + " / " + name(n.edges[static_cast<std::size_t>(e)]);
+        }
+    }
+    for (const auto& [c, m] : mouths) {
+        if (c < 0 || m.size() < 3) continue;
+        ++r.crossings;
+        double x = 0, y = 0, z = 0;
+        for (const auto& q : m) x += q.p.x, y += q.p.y, z += q.z;
+        const double k = static_cast<double>(m.size());
+        x /= k, y /= k, z /= k;
+        double xx = 1, yy = 1, xy = 0, xz = 0, yz = 0;
+        for (const auto& q : m) {
+            const double dx = q.p.x - x, dy = q.p.y - y, dz = q.z - z;
+            xx += dx * dx, yy += dy * dy, xy += dx * dy, xz += dx * dz, yz += dy * dz;
+        }
+        const double det = xx * yy - xy * xy, gx = (xz * yy - yz * xy) / det, gy = (yz * xx - xz * xy) / det;
+        double worst = 0;
+        for (const auto& q : m) worst = (std::max)(worst, std::fabs(q.z - z - gx * (q.p.x - x) - gy * (q.p.y - y)));
+        r.jumps += worst > 0.15;
+        if (worst <= r.mouth) continue;
+        r.mouth = worst, r.mouth_at = {x, y}, r.mouth_of.clear();
+        std::set<std::string> names;
+        for (const int ei : n.clusters[static_cast<std::size_t>(c)].edges) names.insert(name(n.edges[static_cast<std::size_t>(ei)]));
+        for (const auto& s : names) r.mouth_of += (r.mouth_of.empty() ? "" : " / ") + s;
+    }
+    return r;
+}
+
 void solve_levels(Network& n, const std::function<double(V2d)>& ground, const std::vector<std::vector<V2d>>& rails) {
     const int E = static_cast<int>(n.edges.size()), C = static_cast<int>(n.clusters.size());
     n.passes.clear();
     std::vector<double> span_of; // every street's length
-    for (auto& e : n.edges) e.over.clear(), e.under.clear(), span_of.push_back(line_len(e.pts));
+    for (auto& e : n.edges) e.over.clear(), e.under.clear(), e.grade.clear(), e.drop.clear(), span_of.push_back(line_len(e.pts));
     const auto edge = [&](int i) -> Edge& { return n.edges[static_cast<std::size_t>(i)]; };
     const auto long_of = [&](int i) { return span_of[static_cast<std::size_t>(i)]; };
     // ---- who passes over whom ----
@@ -81,7 +397,7 @@ void solve_levels(Network& n, const std::function<double(V2d)>& ground, const st
         any |= e.layer != 0;
         if (!e.inner) lay(i, e.pts);
     }
-    if (!any) return;
+    if (!any) return solve_grade(n, ground);
     for (std::size_t i = 0; i < rails.size(); ++i) lay(-1 - static_cast<int>(i), rails[i]);
     // the way by street from a place on one to a place on another, as far as it matters: where two part from a crossing
     // or run into it, they are at one height there, whatever their layers say
@@ -465,6 +781,7 @@ void solve_levels(Network& n, const std::function<double(V2d)>& ground, const st
     }
     for (int c = 0; c < C; ++c) n.clusters[static_cast<std::size_t>(c)].lift = v[static_cast<std::size_t>(c)];
     n.passes = std::move(overs);
+    solve_grade(n, ground);
 }
 
 } // namespace omsi::routegen

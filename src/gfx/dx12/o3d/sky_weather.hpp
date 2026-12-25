@@ -49,7 +49,8 @@ inline constexpr std::uint32_t kSwPassPrecip = 2;
 inline constexpr std::uint32_t kSwPassCorona = 3;
 inline constexpr std::uint32_t kSwPassShafts = 4;
 inline constexpr std::uint32_t kSwPassEnv = 5; // the sky of the live reflections
-inline constexpr std::uint32_t kSwPassCount = 6;
+inline constexpr std::uint32_t kSwPassView = 6; // and of the editor's second view
+inline constexpr std::uint32_t kSwPassCount = 7;
 inline constexpr std::uint32_t kSwCoronaMax = 256; // lit lamps' glows a frame (3 float4 each): vehicles, traffic lights, street lamps
 static_assert(sizeof(SwCbCpu) + kSwCoronaMax * 48u <= kSwCbStride);
 // Shader-visible SRV table (contiguous, see sky.cpp): day, dusk, night, cumulus1, cumulus3, ovc1, ovc2,

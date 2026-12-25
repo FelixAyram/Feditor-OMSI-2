@@ -1553,9 +1553,7 @@
         {
             // Full screen without borders: F11 (in BeamNG mode that key flies), Alt+Enter, or Vista. The window covers
             // the monitor it is mostly on and goes back to where it was.
-            static bool s_key_was = false, s_full = false;
-            static int s_rect[4]{};
-            static bool s_max = false;
+            static bool s_key_was = false;
             const bool focused = glfwGetWindowAttrib(window, GLFW_FOCUSED) != 0;
             const bool alt = glfwGetKey(window, GLFW_KEY_LEFT_ALT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_ALT) == GLFW_PRESS;
             const bool key = focused && ((!cfg.beamng && glfwGetKey(window, GLFW_KEY_F11) == GLFW_PRESS) ||
@@ -1563,31 +1561,15 @@
             auto& fst = panel.imgui_state();
             if ((key && !s_key_was) || fst.fullscreen_request) {
                 fst.fullscreen_request = false;
-                if (!s_full) {
-                    s_max = glfwGetWindowAttrib(window, GLFW_MAXIMIZED) != 0;
-                    if (s_max) glfwRestoreWindow(window);
-                    glfwGetWindowPos(window, &s_rect[0], &s_rect[1]);
-                    glfwGetWindowSize(window, &s_rect[2], &s_rect[3]);
-                    MONITORINFO mi{};
-                    mi.cbSize = sizeof(mi);
-                    if (GetMonitorInfoW(MonitorFromWindow(glfwGetWin32Window(window), MONITOR_DEFAULTTONEAREST), &mi)) {
-                        glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_FALSE);
-                        glfwSetWindowPos(window, mi.rcMonitor.left, mi.rcMonitor.top);
-                        glfwSetWindowSize(window, mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top);
-                        s_full = true;
-                    }
-                } else {
-                    glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_TRUE);
-                    glfwSetWindowPos(window, s_rect[0], s_rect[1]);
-                    glfwSetWindowSize(window, s_rect[2], s_rect[3]);
-                    if (s_max) glfwMaximizeWindow(window);
-                    s_full = false;
-                }
-                log::info(std::string("full screen ") + (s_full ? "on" : "off"));
+                ui::monitors::set_full(window, !ui::monitors::full());
+                camera.reset_mouse();
+            }
+            if (ui::monitors::Monitor on; ui::monitors::take_ask(on)) { // Vista > Monitores
+                ui::monitors::set_full(window, true, &on);
                 camera.reset_mouse();
             }
             s_key_was = key;
-            fst.fullscreen_on = s_full;
+            fst.fullscreen_on = ui::monitors::full();
         }
         {
             // World sound listener = editor camera (OMSI space, Z up). See omsi/sound/world_sound_scene.hpp.

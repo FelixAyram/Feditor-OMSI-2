@@ -93,6 +93,7 @@ bool HelloO3dRenderer::create_device_and_swapchain(HWND__* hwnd) {
         char fl_txt[16];
         std::snprintf(fl_txt, sizeof(fl_txt), "%x_%x", (fl.MaxSupportedFeatureLevel >> 12) & 0xF,
                       (fl.MaxSupportedFeatureLevel >> 8) & 0xF);
+        if (!gfx::backend::use_warp()) gfx::gpu::start_begin(d.adapter.Get());
         omsi::log::info(std::string("GFX_DEVICE backend=") + gfx::backend::name(gfx::backend::active()) +
                         " adapter=\"" + adapter_name + "\" max_fl=" + fl_txt);
     }
@@ -953,7 +954,51 @@ void HelloO3dRenderer::set_mirror_views(const MirrorView* views, int count, int 
     }
     d.mirror_draw = (draw_index >= 0 && draw_index < count) ? draw_index : -1;
     if (count == 0)
-        for (auto& m : d.mirrors) m.drawn = false; // (no vehicle: its meshes show their own texture again)
+        for (int i = 0; i < Impl::kEnvRt; ++i) d.mirrors[i].drawn = false; // (no vehicle: its meshes show their own texture again)
+}
+
+void HelloO3dRenderer::set_second_view(const MirrorView* view, int px, int every, bool sky) {
+    if (!impl_ || gl_) return;
+    auto& d = *impl_;
+    if (!view) {
+        if (!d.view_on) return;
+        d.view_on = false;
+        wait_gpu_idle_for_upload("second view off");
+        d.mirrors[Impl::kViewRt] = {};
+        d.view_near = {};
+        return;
+    }
+    const UINT size = static_cast<UINT>((std::clamp)(px, 256, 2048));
+    if (size != d.view_px && d.mirrors[Impl::kViewRt].ready) {
+        wait_gpu_idle_for_upload("second view size");
+        d.mirrors[Impl::kViewRt] = {};
+    }
+    d.view_px = size;
+    d.view_every = (std::max)(1, every);
+    const bool moved = !d.view_on || sky != d.view_sky || std::memcmp(&d.view_state.vp_t, view->view_proj_transposed, sizeof(d.view_state.vp_t)) != 0;
+    d.view_on = true;
+    d.view_sky = sky;
+    std::memcpy(&d.view_state.vp_t, view->view_proj_transposed, sizeof(d.view_state.vp_t));
+    for (int k = 0; k < 3; ++k) d.view_state.eye[k] = view->eye[k];
+    d.view_state.range = view->range;
+    const bool fresh = !d.mirrors[Impl::kViewRt].ready;
+    if (!ensure_mirror_rt(d, Impl::kViewRt)) return;
+    if (moved || fresh) d.view_stale = true;
+    if (d.view_stale) scene_dirty_look(d, "second view"); // (the scene drawn again, or its frame is reused without this)
+}
+
+ID3D12Resource* HelloO3dRenderer::second_view_texture() const {
+    if (!impl_ || !impl_->view_on) return nullptr;
+    const auto& m = impl_->mirrors[Impl::kViewRt];
+    return m.ready && m.drawn ? m.tex.Get() : nullptr;
+}
+
+void HelloO3dRenderer::submit_extra(ID3D12CommandList* list) {
+    if (!impl_ || !list) return;
+    auto& d = *impl_;
+    d.queue->ExecuteCommandLists(1, &list);
+    const UINT64 fv = d.fence_value++;
+    if (SUCCEEDED(d.queue->Signal(d.fence.Get(), fv))) d.frames[last_drawn_frame_index_].fence_value = fv;
 }
 
 } // namespace omsi::gfx::dx12

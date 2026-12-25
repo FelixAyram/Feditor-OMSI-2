@@ -110,7 +110,7 @@ inline std::vector<Crown> find_crowns(const Image& im, double side) {
             if (over(sc, x, y, 1, c) < c * 0.75) continue;
             float best = 0;
             double full = 0;
-            for (int r = 2; r <= 6; ++r) {
+            for (int r = 2; r <= 8; ++r) {
                 int in = 0, all = 0;
                 for (int b = -r; b <= r; ++b)
                     for (int a = -r; a <= r; ++a) {
@@ -127,11 +127,41 @@ inline std::vector<Crown> find_crowns(const Image& im, double side) {
     std::sort(v.begin(), v.end(), [](const At& a, const At& b) {
         return a.r != b.r ? a.r > b.r : a.dark != b.dark ? a.dark < b.dark : a.y != b.y ? a.y < b.y : a.x < b.x;
     });
+    // A crown throws a shadow, all of them the same way: dark, without colour, just past its edge. The way most of them
+    // have it is found first; then what is green, light and has none is a patch of the lawn, not a tree.
+    std::vector<float> l2(lum);
+    float usual = 0;
+    if (!l2.empty()) std::nth_element(l2.begin(), l2.begin() + static_cast<std::ptrdiff_t>(l2.size() / 2), l2.end()), usual = l2[l2.size() / 2];
+    constexpr double kWays[8][2] = {{1, 0}, {0.707, 0.707}, {0, 1}, {-0.707, 0.707}, {-1, 0}, {-0.707, -0.707}, {0, -1}, {0.707, -0.707}};
+    const auto shade = [&](const At& a, int w) { // 0..1, how much of the places past its edge that way is shade
+        int in = 0, all = 0;
+        for (double d = a.r + 0.5; d <= a.r + 3.0; d += 1)
+            for (const double s : {-1.5, 0.0, 1.5}) {
+                const int x = a.x + static_cast<int>(std::lround(kWays[w][0] * d - kWays[w][1] * s)), y = a.y + static_cast<int>(std::lround(kWays[w][1] * d + kWays[w][0] * s));
+                if (x < 0 || y < 0 || x >= n || y >= n) continue;
+                ++all, in += lum[id(x, y)] < usual * 0.62f;
+            }
+        return all ? static_cast<double>(in) / all : 0.0;
+    };
+    double sum[8] = {}, most = 0, whole = 0;
+    int way = 0;
+    std::size_t asked = 0;
+    for (std::size_t i = 0; i < v.size(); i += 7) {
+        if (v[i].r < 2 || v[i].r > 5) continue;
+        ++asked;
+        for (int w = 0; w < 8; ++w) sum[w] += shade(v[i], w);
+    }
+    for (int w = 0; w < 8; ++w) {
+        whole += sum[w] / 8;
+        if (sum[w] > most) most = sum[w], way = w;
+    }
+    if (asked > 40 && most > whole * 1.35 && most > 0.12 * static_cast<double>(asked))
+        std::erase_if(v, [&](const At& a) { return a.dark > usual * 0.78f && a.dark > 78 && shade(a, way) < 0.12 && shade(a, (way + 1) % 8) < 0.12 && shade(a, (way + 7) % 8) < 0.12; });
     // the widest first; the next stands no nearer than their crowns allow
     std::vector<char> gone(lum.size(), 0);
     for (const auto& a : v) {
         if (gone[id(a.x, a.y)]) continue;
-        const double r = (std::min)(6.0, static_cast<double>(a.r));
+        const double r = (std::min)(8.0, static_cast<double>(a.r));
         out.push_back({(a.x + 0.5) * side / n, (a.y + 0.5) * side / n, r});
         const int k = static_cast<int>(std::ceil(r * 1.45 + 1));
         for (int b = -k; b <= k; ++b)

@@ -587,7 +587,9 @@
             ui_args.unsaved = !dirty_tile_keys.empty();
             const double hud_args_ms = hud_ms(hud_t0);
             auto t1 = HudClock::now();
+            ui::second::backdrop();
             ui::build_map_editor_imgui_ui(ui_args);
+            ui::second::draw_view(renderer, imgui_overlay, camera);
             const double hud_panel_ms = hud_ms(t1);
             t1 = HudClock::now();
             draw_sli_bake_hud();

@@ -251,6 +251,15 @@ void draw_found(const rg::ZoneLook& z) {
 
 } // namespace
 
+std::optional<std::pair<double, double>> earth_of(XY p) { return to_earth(st().c, p); }
+std::optional<XY> map_of(double lat, double lon, XY near_) {
+    const auto& c = st().c;
+    if (!c.global || !c.layout || !to_earth(c, near_)) return {};
+    const auto t = cell_at(c, near_);
+    auto gx = t.grid_x, gy = t.grid_y;
+    return to_map(c, {lat, lon}, gx, gy);
+}
+
 void set_context(const Context& c) {
     auto& s = st();
     if (s.c.live_map_dir != c.live_map_dir && !s.c.live_map_dir.empty() && !c.live_map_dir.empty()) { // another map

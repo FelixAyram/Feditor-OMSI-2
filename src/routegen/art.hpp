@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "omsi/o3d_writer.hpp"
@@ -31,11 +32,24 @@ struct Image {
 bool save_jpeg(const std::filesystem::path& p, const Image& im);
 // Text on an image, in Segoe UI: from x (its width comes back), centred up and down on y, cut with "..." at x1.
 // With no colour (null) it is only measured.
+[[nodiscard]] bool word_ink(std::string_view word, double u, double v); // painted letters: is there ink at u, v (0..1, from the left and the top)?
+bool save_dds(const std::filesystem::path& p, const Image& im); // DXT1 with its mipmaps; sides that are powers of two
 int draw_text(Image& im, const std::string& utf8, int x, int y, int x1, int px, bool bold, const Rgb* col);
+
+// The asphalts and sidewalks a map can have (RoadClass::tone, walk): 0 the plain ones, then
+//   asphalt: 1 new and dark, 2 worn light, 3 patched and cracked, 4 cast in slabs, 5 old and brownish
+//   sidewalk: 1 yellow "vainilla", 2 grey tiles, 3 plain cement, 4 small red paving stones, 5 big slabs
+constexpr int kTones = 6, kWalks = 6;
+[[nodiscard]] std::string road_tile(int tone); // the crossings' textures: f4_asfalto.bmp, f4_asfalto_1.dds...
+[[nodiscard]] std::string side_tile(int walk);
+[[nodiscard]] inline std::string plain_stem(RoadClass c) { return c.tone = c.walk = 0, c.stem(); }
 
 struct Palette {
     Rgb asphalt{92, 92, 94};
     Rgb sidewalk{168, 164, 156};
+    Rgb road[kTones]{{92, 92, 94}, {66, 66, 69}, {122, 121, 119}, {94, 93, 93}, {152, 149, 141}, {110, 102, 93}};
+    Rgb side[kWalks]{{168, 164, 156}, {196, 182, 138}, {150, 150, 148}, {172, 171, 166}, {158, 112, 92}, {178, 172, 160}};
+    float ref = 0, ref_walk = 0; // how light the photo's usual street and sidewalk are (0: not measured)
     bool yellow_centre = false; // the double line between the two ways
 };
 
@@ -58,8 +72,10 @@ bool write_road(const std::filesystem::path& dir, const RoadClass& c, const std:
 bool write_rails(const std::filesystem::path& dir);
 bool write_pillar_sco(const std::filesystem::path& dir);
 // <dir>\parada_metrobus_<dm>.sco: a Metrobus / BRT station, dm wide: its platform along y, the kerb the buses halt at on the left
-bool write_station_sco(const std::filesystem::path& dir, int dm);
-constexpr double kStationLen = 24, kStationTop = 0.30;
+bool write_station_sco(const std::filesystem::path& dir, int dm, int metres);
+std::string station_stem(int dm, int metres); // its .sco's name
+constexpr int kStationWide[] = {30, 22, 15, 12}, kStationLens[] = {40, 24}; // dm, m
+constexpr double kStationTop = 0.30;
 // Plain blocks of stone, wood and paint (texture f4_plaza.bmp): c the middle, d along its length, hl and hw half its length
 // and width. band: 0 light stone, 1 dark stone, 2 sand, 3 red, 4 blue, 5 yellow, 6 wood, 7 white wall
 void place_materials(o3d::WritableMesh& m);
@@ -74,6 +90,8 @@ constexpr int kRoofs = 16;
 bool write_house_textures(const std::filesystem::path& texture_dir);
 [[nodiscard]] int nearest_roof(Rgb c); // the roof swatch for a colour seen on the aerial
 
+enum class Built : signed char; // (fronts.hpp)
+enum class Wall : unsigned char;
 struct House {
     std::vector<V2d> poly; // any turn; closed by itself
     double base = 0;       // its ground floor's height (relative to the cell's)
@@ -87,6 +105,12 @@ struct House {
     unsigned seed = 0;
     std::vector<float> hidden; // per wall: nobody sees it up to this far above base (past the eaves: it is left out)
     bool roofed = true;        // false: its walls only
+    // with photographed fronts (fronts.hpp), kind -1: with the drawn ones
+    Built kind = static_cast<Built>(-1);
+    std::vector<Wall> sides;   // per wall, what it looks onto
+    unsigned look = 0;         // which fronts it has follows from it
+    bool words = true;         // may have signs (in Spanish) on it
+    Rgb tint{-1, -1, -1};      // its walls' colour, where it is known
 };
 // Adds a house to a cell's mesh (z up, the cell's own coordinates). Materials: 0..kFacades-1 facades, then the roofs.
 void add_house(o3d::WritableMesh& m, const House& h);

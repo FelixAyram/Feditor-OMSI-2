@@ -107,6 +107,7 @@ void search_world(const std::string& line, const std::string& cc, const std::sha
 struct GtfsStop {
     std::string name;
     double lat = 0, lon = 0;
+    int at = -1; // seconds since the first one (-1 not known)
 };
 struct GtfsTrip {
     std::vector<std::pair<double, double>> shape; // lat, lon

@@ -2795,8 +2795,9 @@ struct HelloO3dRenderer::Impl {
         double last = 0.0;  // when it was drawn last (s, steady clock)
         float seen_px = 0.f; // how big its glass is in this frame's picture (0: not in it)
     };
-    static constexpr int kMaxMirrors = 9; // the bus's, and the last for the live reflections
-    static constexpr int kEnvRt = kMaxMirrors - 1;
+    static constexpr int kMaxMirrors = 10; // the bus's, the live reflections' and the editor's second view
+    static constexpr int kEnvRt = 8;
+    static constexpr int kViewRt = 9;
     // Live reflections: what is round the camera, six sides (+x -x +y -y +z -z) in one picture of 3 x 2 (t10). One side
     // is drawn at a time, as a mirror is, and copied to its place.
     ComPtr<ID3D12Resource> env_atlas;
@@ -2820,7 +2821,9 @@ struct HelloO3dRenderer::Impl {
     std::unordered_map<std::uint64_t, std::string> tree_crown_of; // a tree's boards (their vertex buffer) -> its picture
     std::shared_ptr<struct TreeCrownJobs> tree_crown_jobs;
     bool env_live() const { return gfx.live_reflections && env_atlas && env_have == 63u; }
-    UINT mirror_px_of(int i) const { return i == kEnvRt ? static_cast<UINT>((std::clamp)(gfx.reflect_px, 64, 1024)) : mirror_px(); }
+    UINT mirror_px_of(int i) const {
+        return i == kViewRt ? view_px : i == kEnvRt ? static_cast<UINT>((std::clamp)(gfx.reflect_px, 64, 1024)) : mirror_px();
+    }
     UINT mirror_px() const { return static_cast<UINT>((std::clamp)(gfx.mirror_px, 128, 1024)); }
     MirrorRt mirrors[kMaxMirrors];
     ComPtr<ID3D12DescriptorHeap> mirror_rtv_heap, mirror_dsv_heap;
@@ -2840,7 +2843,13 @@ struct HelloO3dRenderer::Impl {
         float eye[2]{};
         float range = 0.f; // the range they were chosen for
     };
-    MirrorNear mirror_near, env_near;
+    MirrorNear mirror_near, env_near, view_near;
+    // The editor's second view (set_second_view)
+    MirrorViewState view_state;
+    bool view_on = false, view_sky = false, view_stale = false;
+    UINT view_px = 1024;
+    int view_every = 1, view_wait = 0;
+    std::uint64_t view_epoch = 0; // the scene its picture shows
     // Offscreen MSAA (flip swapchain is always 1×). Resolved to scene_color or backbuffer.
     UINT msaa_samples = 1;
     UINT msaa_quality = 0;
@@ -3235,7 +3244,7 @@ void csm_end_frame_barrier(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList*
 bool ensure_sky_resources(HelloO3dRenderer::Impl& d);
 void release_scene_pipelines(HelloO3dRenderer::Impl& d); // (GPU idle) everything built for one MSAA / aniso setting
 void draw_sky_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, float vp_w,
-                   float vp_h, bool env = false);
+                   float vp_h, int whose = 0); // 0 the window's, 1 the live reflections', 2 the second view's
 bool ensure_env_atlas(HelloO3dRenderer::Impl& d); // the live reflections, their pictures (device.cpp)
 void bind_env_atlas(HelloO3dRenderer::Impl& d);   // their view, null while there are none
 // one side just drawn, with its distances, to its place in the picture of the six (wet_mirror.cpp)

@@ -165,6 +165,172 @@ bool Gen::roofs_there(const std::vector<V2d>& q, Rgb street) const {
     return open < 0.42 && (l.green < 0.5 || l.light > 0.08) && l.street < 0.3 && l.spread >= 20 && l.edges >= 0.2;
 }
 
+namespace {
+// A colour as the map writes it: "#aabbcc" or its name (r < 0: none)
+Rgb colour_said(const std::string& s) {
+    if (s.size() == 7 && s[0] == '#')
+        if (const long v = std::strtol(s.c_str() + 1, nullptr, 16); v > 0) return {static_cast<float>(v >> 16 & 255), static_cast<float>(v >> 8 & 255), static_cast<float>(v & 255)};
+    static const std::map<std::string, Rgb> kNamed{{"white", {228, 226, 220}}, {"grey", {150, 150, 150}}, {"gray", {150, 150, 150}}, {"red", {170, 80, 66}}, {"brown", {140, 98, 72}}, {"yellow", {222, 194, 110}}, {"beige", {216, 200, 168}},
+                                                   {"orange", {210, 138, 84}}, {"green", {132, 156, 118}}, {"blue", {116, 142, 176}}, {"pink", {216, 164, 156}}, {"black", {62, 62, 64}}, {"cream", {230, 218, 186}}, {"brick", {168, 92, 70}}};
+    const auto it = kNamed.find(s);
+    return it == kNamed.end() ? Rgb{-1, -1, -1} : it->second;
+}
+} // namespace
+
+// The houses as they will be built: a front a step off the sidewalk's edge comes up to it (the outlines are drawn from
+// photos, a metre or three off), what each wall looks onto, the cut corner of a house where two streets meet, and
+// photographs that no neighbour has.
+void Gen::dress_houses() {
+    const bool photos = has_fronts(sco_dir / "texture");
+    double la = 0, lo = 0;
+    fr.to_latlon({0, 0}, la, lo);
+    const bool cut_corners = la < -17 && la > -56 && lo < -53 && lo > -76; // (the "ochava": the law in the River Plate and Chile)
+    const bool spanish = lo < -30 && lo > -118 && la < 33 && !(la < 5 && la > -34 && lo > -57.5);
+    std::vector<Lot*> all;
+    for (auto& [k, v] : lots)
+        for (auto& l : v)
+            if (l.stock < 0) all.push_back(&l);
+    std::map<std::pair<int, int>, std::vector<const Lot*>> filled; // by 40 m: the lots of our own, for their neighbours
+    for (const Lot* l : all)
+        if (l->out.x != 0 || l->out.y != 0) filled[cell(l->c)].push_back(l);
+    std::map<std::pair<int, int>, std::vector<const Lot*>> games;
+    for (const auto& [k, v] : lots)
+        for (const auto& l : v)
+            if (l.stock >= 0) games[cell(l.c)].push_back(&l);
+    std::atomic<int> moved{0}, corners{0};
+    std::vector<std::vector<V2d>> poly(all.size()); // (the others are looked at as they were)
+    std::vector<std::vector<Wall>> sides(all.size());
+    parallel(static_cast<int>(all.size()), workers(), job, [&](int i) {
+        const Lot& l = *all[static_cast<std::size_t>(i)];
+        const bool ours = l.out.x != 0 || l.out.y != 0;
+        std::vector<V2d> p;
+        for (const auto& q : l.h.poly)
+            if (p.empty() || len(q - p.back()) > 0.3) p.push_back(q);
+        while (p.size() > 1 && len(p.front() - p.back()) < 0.3) p.pop_back();
+        double area = 0;
+        for (std::size_t k = 0; k < p.size(); ++k) area += cross(p[k], p[(k + 1) % p.size()]);
+        if (p.size() < 3 || std::fabs(area) < 24) return;
+        if (area < 0) std::reverse(p.begin(), p.end());
+        const auto other = [&](V2d q) { // another house there
+            if (const auto it = area_grid.find(cell(q, 100)); it != area_grid.end())
+                for (const int ai : it->second)
+                    if (const auto& a = areas[static_cast<std::size_t>(ai)]; a.kind == 0 && !area_out[static_cast<std::size_t>(ai)] && in_area(a, q) && (ours || len((a.lo + a.hi) * 0.5 - l.c) > 0.01) && !(ours ? false : hash_of(a.id) == l.h.seed)) return true;
+            const auto c = cell(q);
+            for (const auto* of : {&filled, &games})
+                for (int x = -1; x <= 1; ++x)
+                    for (int y = -1; y <= 1; ++y)
+                        if (const auto it = of->find({c.first + x, c.second + y}); it != of->end())
+                            for (const Lot* o : it->second)
+                                if (o != &l && in_ring(o->h.poly, q)) return true;
+            return false;
+        };
+        const auto look = [&] {
+            std::vector<Wall> s(p.size(), Wall::back);
+            for (std::size_t k = 0; k < p.size(); ++k) {
+                const V2d a = p[k], b = p[(k + 1) % p.size()], out = right_of(norm(b - a));
+                int next = 0, street = 0;
+                for (const double t : {0.2, 0.5, 0.8}) {
+                    const V2d q = a + (b - a) * t;
+                    next += other(q + out * 1.0) || other(q + out * 0.4);
+                    // (walked to: the nearest street of a corner house's side is the one before it)
+                    for (double d = 0.3; d < 12; d += 1.2) {
+                        const V2d o = q + out * d;
+                        if (d > 1 && other(o)) break;
+                        if (beside(o).gap > 0.3) continue;
+                        ++street;
+                        break;
+                    }
+                }
+                s[k] = next >= 2 ? Wall::party : street >= 2 ? Wall::front : Wall::back;
+            }
+            if (ours && s.size() == 4 && p.size() == l.h.poly.size() && area > 0) s[0] = Wall::front; // (quad(): its front first)
+            return s;
+        };
+        auto s = look();
+        if (!ours)
+            for (std::size_t k = 0; k < p.size(); ++k) {
+                if (s[k] != Wall::front) continue;
+                V2d &a = p[k], &b = p[(k + 1) % p.size()];
+                const V2d out = right_of(norm(b - a));
+                const double L = len(b - a);
+                if (L < 3) continue;
+                double least = 1e9, most = -1e9, green_ = 0, n = 0;
+                bool walk = true;
+                for (double t = 0.1; t < 0.95; t += 0.2) {
+                    const V2d q = a + (b - a) * t;
+                    const Beside by = beside(q);
+                    walk &= by.walk && by.edge >= 0;
+                    least = (std::min)(least, by.gap), most = (std::max)(most, by.gap);
+                    for (double d = 0.5; d < by.gap; d += 1) green_ += green(color(q + out * d, 0)), n += 1;
+                }
+                // (a front garden stays; a wall askew to the street has a corner near it only)
+                if (!walk || most - least > 1.6 || least < -1.5 || least > 3.2 || std::fabs(least - 0.05) < 0.1 || (n > 0 && green_ > n * 0.35)) continue;
+                const V2d by = out * (least - 0.05);
+                if (least > 0 && (other(a + by * 0.9 + norm(b - a) * 0.4) || other(b + by * 0.9 - norm(b - a) * 0.4))) continue;
+                a = a + by, b = b + by;
+                ++moved;
+            }
+        if (cut_corners && l.h.kind != Built::shed && l.h.kind != Built::drawn && !l.h.gable)
+            for (std::size_t k = 0; k < p.size() && p.size() < 40; ++k) {
+                const std::size_t before = (k + p.size() - 1) % p.size(), after = (k + 1) % p.size();
+                if (s[before] != Wall::front || s[k] != Wall::front) continue;
+                const V2d u = p[before] - p[k], v = p[after] - p[k];
+                const double lu = len(u), lv = len(v), c = dot(u, v) / (lu * lv);
+                if (lu < 6 || lv < 6 || std::fabs(c) > 0.5 || cross(v, u) <= 0) continue; // (about square, and pointing out)
+                const Beside x = beside(p[k] - norm(v) * 5), y = beside(p[k] - norm(u) * 5); // (over the one street, and over the other)
+                if (beside(p[k]).gap > 5 || (x.edge == y.edge && x.edge >= 0)) continue;
+                const V2d q0 = p[k] + norm(u) * 2.8, q1 = p[k] + norm(v) * 2.8;
+                p[k] = q0;
+                p.insert(p.begin() + static_cast<std::ptrdiff_t>(k + 1), q1);
+                s.insert(s.begin() + static_cast<std::ptrdiff_t>(k), Wall::front); // (the cut itself, then the wall that began here)
+                ++corners;
+                ++k;
+            }
+        poly[static_cast<std::size_t>(i)] = std::move(p);
+        sides[static_cast<std::size_t>(i)] = std::move(s);
+    });
+    if (job.cancelled()) return;
+    std::map<std::pair<int, int>, std::vector<std::pair<V2d, std::vector<int>>>> seen; // by 26 m
+    int with = 0;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        House& h = all[i]->h;
+        if (poly[i].empty()) {
+            h.kind = Built::drawn;
+            continue;
+        }
+        if (poly[i].size() != h.poly.size()) h.plain_mask = 0;
+        h.poly = std::move(poly[i]), h.sides = std::move(sides[i]);
+        if (!photos) h.kind = Built::drawn;
+        if (h.kind == Built::drawn) continue;
+        ++with;
+        h.words = spanish;
+        if (h.tint.r < 0 && h.roof >= 4 && h.roof <= 7) h.tint = {196, 150, 118}; // (under tiles the walls are warm more often than not)
+        const V2d c = all[i]->c;
+        const auto at = cell(c, 26);
+        const unsigned first = h.seed;
+        double least = 1e18;
+        unsigned best = first;
+        std::vector<int> mine;
+        for (unsigned t = 0; t < 12; ++t) {
+            h.look = first + t * 0x9E3779B9u;
+            const Shown q = shown_by(h);
+            double bad = q.off * 0.6; // (the nearer the one alike, the worse)
+            for (int x = -1; x <= 1; ++x)
+                for (int y = -1; y <= 1; ++y)
+                    if (const auto it = seen.find({at.first + x, at.second + y}); it != seen.end())
+                        for (const auto& [p, had] : it->second)
+                            if (const double d = len(p - c); d < 26)
+                                for (const int f : had)
+                                    if (std::binary_search(q.photos.begin(), q.photos.end(), f)) bad += 26 - d;
+            if (bad < least) least = bad, best = h.look, mine = q.photos;
+            if (bad < 0.01) break;
+        }
+        h.look = best;
+        if (!mine.empty()) seen[at].push_back({c, std::move(mine)});
+    }
+    log::info("routegen: houses: " + std::to_string(with) + " with photographed fronts, " + std::to_string(moved.load()) + " fronts put to the sidewalk's edge, " + std::to_string(corners.load()) + " cut corners");
+}
+
 // All the houses of the map, before the first tile is written: a lot must know its neighbours over a tile's edge too.
 void Gen::plan_houses() {
     load_stock();
@@ -172,6 +338,17 @@ void Gen::plan_houses() {
     area_out.assign(areas.size(), 0);
     std::map<std::pair<int, int>, std::pair<double, int>> storeys; // per 60 m: the mapped houses' floors, how many
     int n_map = 0, n_far = 0, n_own = 0, n_stock = 0;
+    double la0 = 0, lo0 = 0;
+    fr.to_latlon({0, 0}, la0, lo0);
+    const bool local_fronts = la0 < 13 && lo0 < -30 && lo0 > -92 && has_fronts(sco_dir / "texture"); // South America: few of the game's German buildings among its own
+    std::map<std::pair<int, int>, std::vector<V2d>> shop_at; // by 40 m
+    for (const auto& [id, n] : osm.nodes) {
+        if (n.tags.empty()) continue;
+        const std::string& am = tag(n.tags, "amenity");
+        if (tag(n.tags, "shop").empty() && am != "restaurant" && am != "cafe" && am != "bar" && am != "fast_food" && am != "pharmacy" && am != "bank" && am != "ice_cream") continue;
+        const V2d p = fr.to_plane(n.lat, n.lon);
+        shop_at[cell(p)].push_back(p);
+    }
     auto keep = [&](Lot l) {
         TileKey k;
         fr.tile_of(l.c, k.first, k.second);
@@ -226,6 +403,27 @@ void Gen::plan_houses() {
         h.gable = h.poly.size() == 4 && h.floors <= 3 &&
                   (rf == "gabled" || rf == "hipped" || rf == "half-hipped" || (rf.empty() && !pal.yellow_centre && area < 260 && kind != "industrial"));
         if (h.gable && (h.roof < 4 || h.roof > 7) && rf != "gabled") h.roof = 4 + static_cast<int>(h.seed % 3);
+        // what it is: its fronts follow from that
+        static const std::set<std::string> kSheds{"industrial", "warehouse", "factory", "hangar", "manufacture", "depot", "storage_tank", "works"},
+            kShops{"retail", "commercial", "supermarket", "kiosk", "shop", "store"},
+            kPlain{"garage", "garages", "shed", "roof", "church", "cathedral", "chapel", "mosque", "synagogue", "temple", "greenhouse", "carport", "hut", "stadium", "grandstand", "train_station", "silo", "ruins", "construction", "service"};
+        const auto shop_in = [&] {
+            const auto c0 = cell(a.lo), c1 = cell(a.hi);
+            for (int x = c0.first; x <= c1.first; ++x)
+                for (int y = c0.second; y <= c1.second; ++y)
+                    if (const auto it = shop_at.find({x, y}); it != shop_at.end())
+                        for (const V2d p : it->second)
+                            if (in_area(a, p)) return true;
+            return false;
+        };
+        const std::string& used_as = tag(*a.tags, "building:use");
+        if (kPlain.count(kind)) h.kind = Built::drawn;
+        else if (kSheds.count(kind) || used_as == "industrial") h.kind = Built::shed;
+        else if (h.floors >= 4 || kind == "apartments" || kind == "office" || kind == "hotel" || (h.floors == 3 && kind != "house" && !kShops.count(kind))) h.kind = Built::flats;
+        else if (kShops.count(kind) || !tag(*a.tags, "shop").empty() || shop_in()) h.kind = Built::shop;
+        else h.kind = Built::house;
+        if (h.kind == Built::shed && hm <= 2) h.height = (std::max)(h.height, area > 160 ? 5.2 + 0.1 * (h.seed % 16) : 4.2);
+        h.tint = colour_said(tag(*a.tags, "building:colour"));
         keep({std::move(h), c, {}, -1});
     }
     if (!opt.fill_houses) return;
@@ -345,7 +543,7 @@ void Gen::plan_houses() {
                     fr.tile_of(at, tk.first, tk.second);
                     const double k = fr.scale(tk.second);
                     bool put_one = false;
-                    if (!stock.empty() && left > 8 && (h0 >> 5) % 100 < (e.cls.rank >= 2 ? 65u : e.cls.rank == 1 ? 55u : 45u)) {
+                    if (!stock.empty() && left > 8 && (h0 >> 5) % 100 < (local_fronts ? 12u : e.cls.rank >= 2 ? 65u : e.cls.rank == 1 ? 55u : 45u)) {
                         const std::size_t ns = stock.size();
                         for (std::size_t j = 0; j < ns && !put_one; ++j) {
                             const int si = static_cast<int>(((h0 >> 9) + j * 7) % ns);
@@ -407,6 +605,11 @@ void Gen::plan_houses() {
                     h.height = h.floors * 3.0 + 0.5;
                     h.facade = static_cast<int>((h0 >> 20) % kFacades);
                     h.roof = has_aerial(c) ? nearest_roof(color(c, 2)) : static_cast<int>(h0 % 6);
+                    // (a shop is on the bigger street, or where the map has one)
+                    bool sells = (h0 >> 24) % 100 < (e.cls.rank >= 2 ? 50u : e.cls.rank == 1 ? 28u : 7u);
+                    if (const auto it = shop_at.find(cell(c)); it != shop_at.end())
+                        for (const V2d& p : it->second) sells |= len(p - c) < 7;
+                    h.kind = want >= 4 || (want == 3 && (h0 >> 25) % 2) ? Built::flats : sells ? Built::shop : Built::house;
                     h.plain_mask = (1 << 1) | (1 << 3); // plain party walls (0 the front, 1 and 3 the sides)
                     l.c = c;
                     l.out = norm(q[3] - q[0]);
@@ -426,6 +629,7 @@ void Gen::plan_houses() {
 void Gen::add_houses(map::MapTileData& t) {
     std::call_once(lots_once, [&] {
         plan_houses();
+        dress_houses();
         hide_walls();
     });
     const TileKey tk{t.grid_x, t.grid_y};

@@ -42,6 +42,12 @@ Cadena de backends sin reescribir el renderer:
 - El backend activo aparece en la pantalla de carga ("Inicializando gráficos: …"), en el título de la
   ventana (`[DirectX 12]`, `[Vulkan]`, `[Software (WARP)]`) y en el log (`GFX_BACKEND`, `GFX_DEVICE`).
 
+## Placa de video (`src/gfx/gpu_choice.*`)
+Con varias placas se usa la más rápida (o la elegida en **Placa**, en el launcher y en Ajustes > Gráficos). Si no crea
+el dispositivo, se cae dentro del driver mientras arranca, o tres arranques seguidos no llegan a mostrar imagen, queda
+marcada con la versión de su driver y el editor se reinicia solo con otra; si fallan todas, sigue la cadena de backends.
+Un driver nuevo, volver a elegirla o elegir "Automática" borra la marca. Todo está en `gfx_gpu.txt`, junto al exe.
+
 ## Backend OpenGL (2026-12)
 No hay capa D3D12→OpenGL, así que el renderer D3D12 sigue siendo el dueño de todo y OpenGL dibuja:
 

@@ -1,4 +1,5 @@
 #include "gfx/gfx_backend.hpp"
+#include "gfx/gpu_choice.hpp"
 
 #include "omsi/logger.hpp"
 
@@ -159,6 +160,8 @@ void select_early() {
     }
     g_requested = k;
     g_active = (k == Kind::Auto) ? Kind::D3D12 : k;
+    // (every card crashed under DirectX 12 on this PC: not again at each start - until one is chosen by hand)
+    if (k == Kind::Auto && gpu::none_works()) g_active = vulkan_available() ? Kind::Vulkan : Kind::OpenGL;
 
     if (g_active == Kind::Vulkan && !(vulkan_available() && preload_vkd3d())) {
         omsi::log::warn("GFX_BACKEND vulkan unavailable (vkd3d folder or Vulkan driver missing)");

@@ -3,6 +3,7 @@
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 #include "ui/imgui_overlay.hpp"
 #include "ui/speed_test.hpp"
+#include "ui/second_window.hpp"
 #include "ui/i18n.hpp"
 
 #include "gfx/dx12/hello_o3d_renderer.hpp"
@@ -827,7 +828,7 @@ bool ImGuiOverlay::initialize(GLFWwindow* window, gfx::dx12::HelloO3dRenderer& r
     ImGui_ImplDX12_InitInfo dx12_info{};
     dx12_info.Device = device;
     dx12_info.CommandQueue = queue;
-    dx12_info.NumFramesInFlight = static_cast<int>(renderer.dx12_num_frames_in_flight());
+    dx12_info.NumFramesInFlight = 2 * static_cast<int>(renderer.dx12_num_frames_in_flight()); // (drawn twice a frame with a second monitor)
     dx12_info.RTVFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
     dx12_info.DSVFormat = DXGI_FORMAT_D32_FLOAT;
     dx12_info.SrvDescriptorHeap = state->heap.srv_heap.Get();
@@ -846,6 +847,7 @@ bool ImGuiOverlay::initialize(GLFWwindow* window, gfx::dx12::HelloO3dRenderer& r
     state_ = state;
     active_ = true;
     renderer.set_imgui_overlay(this);
+    second::init(window, renderer, state->heap.srv_heap.Get());
     log::info("Dear ImGui overlay ready (GLFW + DX12)");
     return true;
 }
@@ -923,6 +925,7 @@ bool ImGuiOverlay::initialize_win32(HWND__* hwnd, gfx::dx12::HelloO3dRenderer& r
 void ImGuiOverlay::shutdown() {
     if (!active_) return;
     ini_flush_on_shutdown();
+    second::shutdown();
     if (state_->gl_backend) ImGui_ImplOpenGL3_Shutdown();
     else ImGui_ImplDX12_Shutdown();
     if (state_->glfw_backend) ImGui_ImplGlfw_Shutdown();
@@ -940,6 +943,7 @@ void ImGuiOverlay::begin_frame() {
     else ImGui_ImplDX12_NewFrame();
     if (state_->glfw_backend) ImGui_ImplGlfw_NewFrame();
     if (state_->win32_backend) ImGui_ImplWin32_NewFrame();
+    second::begin_frame();
     ui_auto_frame();
     follow_language_fonts();
     ImGui::NewFrame();

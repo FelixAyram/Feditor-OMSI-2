@@ -1,4 +1,5 @@
 #include "routegen/art.hpp"
+#include "routegen/fronts.hpp"
 
 #define NOMINMAX
 #include <windows.h>
@@ -88,7 +89,7 @@ struct Canvas {
 };
 
 // asphalt over the whole canvas; mx / my: metres it covers
-void asphalt(Canvas& c, double mx, double my, unsigned seed) {
+void asphalt(Canvas& c, double mx, double my, unsigned seed, int cracks = 3) {
     const int gx = (std::max)(1, static_cast<int>(mx / 1.6)), gy = (std::max)(1, static_cast<int>(my / 1.6));
     const int sx = gx * 9, sy = gy * 9;
     for (int y = 0; y < c.h; ++y)
@@ -100,7 +101,7 @@ void asphalt(Canvas& c, double mx, double my, unsigned seed) {
             c.add(x, y, n);
         }
     // a few sealed cracks
-    for (int k = 0; k < 3; ++k) {
+    for (int k = 0; k < cracks; ++k) {
         float x = hash01(k, 7, seed) * static_cast<float>(c.w), y = hash01(k, 9, seed) * static_cast<float>(c.h);
         float a = hash01(k, 11, seed) * 6.28f;
         for (int i = 0; i < c.h / 2; ++i) {
@@ -117,7 +118,8 @@ void asphalt(Canvas& c, double mx, double my, unsigned seed) {
 const std::uint8_t* glyph(char c) {
     static const std::uint8_t kB[7] = {30, 17, 17, 30, 17, 17, 30}, kU[7] = {17, 17, 17, 17, 17, 17, 14}, kS[7] = {15, 16, 16, 14, 1, 1, 30},
                               kO[7] = {14, 17, 17, 17, 17, 17, 14}, kL[7] = {16, 16, 16, 16, 16, 16, 31}, kM[7] = {17, 27, 21, 21, 17, 17, 17},
-                              kE[7] = {31, 16, 16, 30, 16, 16, 31}, kT[7] = {31, 4, 4, 4, 4, 4, 4}, kR[7] = {30, 17, 17, 30, 20, 18, 17};
+                              kE[7] = {31, 16, 16, 30, 16, 16, 31}, kT[7] = {31, 4, 4, 4, 4, 4, 4}, kR[7] = {30, 17, 17, 30, 20, 18, 17},
+                              kP[7] = {30, 17, 17, 30, 16, 16, 16}, kA[7] = {14, 17, 17, 31, 17, 17, 17};
     switch (c) {
         case 'B': return kB;
         case 'U': return kU;
@@ -128,6 +130,8 @@ const std::uint8_t* glyph(char c) {
         case 'E': return kE;
         case 'T': return kT;
         case 'R': return kR;
+        case 'P': return kP;
+        case 'A': return kA;
         default: return nullptr;
     }
 }
@@ -141,12 +145,122 @@ bool ink(std::string_view word, double u, double v) {
     return g && cx < 5 && (g[static_cast<int>(y)] >> (4 - cx) & 1);
 }
 
+} // namespace
+bool word_ink(std::string_view word, double u, double v) { return ink(word, u, v); }
+namespace {
 const Rgb kRoofRgb[kRoofs]
  = {{196, 194, 188}, {152, 148, 142}, {112, 110, 108}, {74, 74, 78},  {176, 92, 66},  {146, 76, 58},
                               {120, 66, 54},   {204, 150, 112}, {226, 224, 218}, {132, 142, 150}, {96, 112, 124}, {158, 138, 112},
                               {186, 172, 148}, {110, 92, 78},   {92, 104, 88},   {168, 120, 100}};
 
 } // namespace
+
+namespace {
+std::uint16_t to565(const float* c) {
+    const auto q = [](float v, int n) { return static_cast<int>(std::lround((std::clamp)(v, 0.f, 255.f) * static_cast<float>(n) / 255.f)); };
+    return static_cast<std::uint16_t>(q(c[2], 31) << 11 | q(c[1], 63) << 5 | q(c[0], 31));
+}
+void from565(std::uint16_t v, float* c) {
+    c[2] = static_cast<float>(v >> 11) * 255.f / 31.f, c[1] = static_cast<float>(v >> 5 & 63) * 255.f / 63.f, c[0] = static_cast<float>(v & 31) * 255.f / 31.f;
+}
+// 4 x 4 points (bgr) as a DXT1 block: its two colours at the ends of their main axis
+void dxt1(const float (&b)[16][3], std::uint8_t* o) {
+    float mid[3]{}, cov[6]{};
+    for (const auto& p : b)
+        for (int k = 0; k < 3; ++k) mid[k] += p[k] / 16.f;
+    for (const auto& p : b) {
+        const float d[3] = {p[0] - mid[0], p[1] - mid[1], p[2] - mid[2]};
+        cov[0] += d[0] * d[0], cov[1] += d[0] * d[1], cov[2] += d[0] * d[2], cov[3] += d[1] * d[1], cov[4] += d[1] * d[2], cov[5] += d[2] * d[2];
+    }
+    float a[3] = {1, 1, 1};
+    for (int i = 0; i < 4; ++i) {
+        const float v[3] = {cov[0] * a[0] + cov[1] * a[1] + cov[2] * a[2], cov[1] * a[0] + cov[3] * a[1] + cov[4] * a[2], cov[2] * a[0] + cov[4] * a[1] + cov[5] * a[2]};
+        const float n = (std::max)({std::fabs(v[0]), std::fabs(v[1]), std::fabs(v[2])});
+        if (n < 1e-4f) break;
+        for (int k = 0; k < 3; ++k) a[k] = v[k] / n;
+    }
+    const float l2 = a[0] * a[0] + a[1] * a[1] + a[2] * a[2];
+    float lo = 1e9f, hi = -1e9f;
+    for (const auto& p : b) {
+        const float t = ((p[0] - mid[0]) * a[0] + (p[1] - mid[1]) * a[1] + (p[2] - mid[2]) * a[2]) / l2;
+        lo = (std::min)(lo, t), hi = (std::max)(hi, t);
+    }
+    const float in = (hi - lo) / 32.f; // (the ends a little inside: less error over the block)
+    float c[4][3];
+    for (int k = 0; k < 3; ++k) c[0][k] = mid[k] + a[k] * (hi - in), c[1][k] = mid[k] + a[k] * (lo + in);
+    std::uint16_t e0 = to565(c[0]), e1 = to565(c[1]);
+    if (e0 < e1) std::swap(e0, e1);
+    from565(e0, c[0]), from565(e1, c[1]);
+    for (int k = 0; k < 3; ++k) c[2][k] = (2 * c[0][k] + c[1][k]) / 3.f, c[3][k] = (c[0][k] + 2 * c[1][k]) / 3.f;
+    std::uint32_t bits = 0;
+    if (e0 != e1) // (the same: three colours and a hole, all of them the first)
+        for (int i = 0; i < 16; ++i) {
+            int best = 0;
+            float least = 1e9f;
+            for (int q = 0; q < 4; ++q) {
+                const float x = b[i][0] - c[q][0], y = b[i][1] - c[q][1], z = b[i][2] - c[q][2];
+                if (const float d = x * x + y * y + z * z; d < least) least = d, best = q;
+            }
+            bits |= static_cast<std::uint32_t>(best) << (2 * i);
+        }
+    o[0] = static_cast<std::uint8_t>(e0), o[1] = static_cast<std::uint8_t>(e0 >> 8), o[2] = static_cast<std::uint8_t>(e1), o[3] = static_cast<std::uint8_t>(e1 >> 8);
+    for (int i = 0; i < 4; ++i) o[4 + i] = static_cast<std::uint8_t>(bits >> (8 * i));
+}
+Image picture_of(const Canvas& c) {
+    Image im;
+    im.w = c.w, im.h = c.h;
+    im.bgr.resize(c.px.size());
+    for (std::size_t i = 0; i + 2 < c.px.size(); i += 3)
+        for (std::size_t k = 0; k < 3; ++k) im.bgr[i + k] = static_cast<std::uint8_t>((std::clamp)(c.px[i + 2 - k], 0.f, 255.f));
+    return im;
+}
+} // namespace
+
+bool save_dds(const fs::path& p, const Image& im) {
+    if (!im.ok() || (im.w & (im.w - 1)) || (im.h & (im.h - 1)) || im.w < 4 || im.h < 4) return false;
+    int levels = 1;
+    while ((im.w | im.h) >> levels) ++levels;
+    std::uint32_t h[32]{};
+    h[0] = 0x20534444, h[1] = 124, h[2] = 0xA1007; // caps, height, width, pixel format, mipmaps, size
+    h[3] = static_cast<std::uint32_t>(im.h), h[4] = static_cast<std::uint32_t>(im.w);
+    h[5] = static_cast<std::uint32_t>(im.w / 4 * (im.h / 4) * 8), h[7] = static_cast<std::uint32_t>(levels);
+    h[19] = 32, h[20] = 4, h[21] = 0x31545844; // "DXT1"
+    h[27] = 0x401008;
+    std::vector<std::uint8_t> out;
+    std::vector<std::uint8_t> f = im.bgr;
+    for (int w = im.w, hh = im.h;;) {
+        const auto at = out.size();
+        const int bw = (std::max)(1, w / 4), bh = (std::max)(1, hh / 4);
+        out.resize(at + static_cast<std::size_t>(bw) * static_cast<std::size_t>(bh) * 8);
+        for (int y = 0; y < bh; ++y)
+            for (int x = 0; x < bw; ++x) {
+                float b[16][3];
+                for (int i = 0; i < 16; ++i) {
+                    const int X = (std::min)(x * 4 + i % 4, w - 1), Y = (std::min)(y * 4 + i / 4, hh - 1);
+                    for (std::size_t c = 0; c < 3; ++c) b[i][c] = f[(static_cast<std::size_t>(Y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(X)) * 3 + c];
+                }
+                dxt1(b, &out[at + (static_cast<std::size_t>(y) * static_cast<std::size_t>(bw) + static_cast<std::size_t>(x)) * 8]);
+            }
+        if (w == 1 && hh == 1) break;
+        const int nw = (std::max)(1, w / 2), nh = (std::max)(1, hh / 2);
+        std::vector<std::uint8_t> g(static_cast<std::size_t>(nw) * static_cast<std::size_t>(nh) * 3);
+        for (int y = 0; y < nh; ++y)
+            for (int x = 0; x < nw; ++x)
+                for (std::size_t k = 0; k < 3; ++k) {
+                    const auto px = [&](int X, int Y) -> int { return f[(static_cast<std::size_t>((std::min)(Y, hh - 1)) * static_cast<std::size_t>(w) + static_cast<std::size_t>((std::min)(X, w - 1))) * 3 + k]; };
+                    g[(static_cast<std::size_t>(y) * static_cast<std::size_t>(nw) + static_cast<std::size_t>(x)) * 3 + k] =
+                        static_cast<std::uint8_t>((px(2 * x, 2 * y) + px(2 * x + 1, 2 * y) + px(2 * x, 2 * y + 1) + px(2 * x + 1, 2 * y + 1) + 2) / 4);
+                }
+        f.swap(g), w = nw, hh = nh;
+    }
+    std::ofstream o(p, std::ios::binary | std::ios::trunc);
+    o.write(reinterpret_cast<const char*>(h), sizeof(h));
+    o.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
+    return static_cast<bool>(o);
+}
+
+std::string road_tile(int tone) { return tone ? "f4_asfalto_" + std::to_string(tone) + ".dds" : "f4_asfalto.bmp"; }
+std::string side_tile(int walk) { return walk ? "f4_vereda_" + std::to_string(walk) + ".dds" : "f4_vereda.bmp"; }
 
 Image half_image(Image im, int most) {
     if (im.w <= most || im.h < 2) return im;
@@ -346,6 +460,167 @@ void earth(Canvas& c, double mx, double my, unsigned seed) {
         }
 }
 
+// one of the asphalts (kTones) over a canvas of its colour; it repeats along the street
+void surface(Canvas& c, double mx, double my, int tone, unsigned seed) {
+    const auto M = [&](double m, bool across) { return static_cast<int>(std::lround(m * (across ? c.w / mx : c.h / my))); };
+    const float W = static_cast<float>(c.w), H = static_cast<float>(c.h);
+    const auto wrap = [&](int y) { return ((y % c.h) + c.h) % c.h; };
+    // a crack: a line that wanders, thin, now and then with a branch
+    const auto crack = [&](float x, float y, float a, double metres, int k, float dark, double wide, bool branch) {
+        const float px = W / static_cast<float>(mx), py = H / static_cast<float>(my), st = 0.012f;
+        for (int i = 0; i < static_cast<int>(metres / st); ++i) {
+            a += (hash01(i / 6, k, seed + 5) - 0.5f) * 0.34f;
+            x += std::cos(a) * st * px, y += std::sin(a) * st * py;
+            const int w = (std::max)(1, static_cast<int>(wide * px)), h = (std::max)(1, static_cast<int>(wide * py));
+            for (int d = 0; d < w; ++d)
+                for (int e = 0; e < h; ++e) c.mix(static_cast<int>(x) + d, wrap(static_cast<int>(y) + e), {44, 43, 43}, dark);
+            if (branch && i % 90 == 60) {
+                float bx = x, by = y, ba = a + (hash01(i, k, seed + 6) > 0.5f ? 1.1f : -1.1f);
+                for (int j = 0; j < 50; ++j) {
+                    ba += (hash01(j / 5, i + k, seed + 7) - 0.5f) * 0.5f;
+                    bx += std::cos(ba) * st * px, by += std::sin(ba) * st * py;
+                    c.mix(static_cast<int>(bx), wrap(static_cast<int>(by)), {52, 51, 50}, dark * 0.8f);
+                }
+            }
+        }
+    };
+    if (tone == 4) return slabs(c, mx, my, 4, false, seed);
+    asphalt(c, mx, my, seed, tone == 1 ? 0 : 1);
+    const int area = (std::max)(1, static_cast<int>(mx * my / 12));
+    const auto blotches = [&](float amount, double size, unsigned s) { // large soft stains
+        const int gx = (std::max)(1, static_cast<int>(mx / size)), gy = (std::max)(1, static_cast<int>(my / size));
+        for (int y = 0; y < c.h; ++y)
+            for (int x = 0; x < c.w; ++x) {
+                const float n = vnoise(static_cast<float>(x) / W * static_cast<float>(gx), static_cast<float>(y) / H * static_cast<float>(gy), gx, gy, s);
+                c.add(x, y, (n - 0.5f) * amount);
+            }
+    };
+    if (tone == 1) { // rolled lately: even, the seam of the two passes just seen
+        for (int y = 0; y < c.h; ++y) c.mix(c.w / 2 + static_cast<int>(2 * vnoise(0.5f, static_cast<float>(y) / 24.f, 1, (std::max)(1, c.h / 24), seed)), y, {40, 40, 42}, 0.35f);
+        return;
+    }
+    if (tone == 2) { // the stones come through, a net of fine cracks
+        for (int y = 0; y < c.h; ++y)
+            for (int x = 0; x < c.w; ++x)
+                if (const float n = hash01(x / 2, y / 2, seed + 21); n > 0.955f) c.add(x, y, n > 0.985f ? 24.f : -14.f);
+        blotches(18.f, 3.0, seed + 22);
+        for (int k = 0; k < area; ++k) crack(hash01(k, 1, seed) * W, hash01(k, 2, seed) * H, hash01(k, 3, seed) * 6.28f, 1.2 + 2.2 * hash01(k, 4, seed), k, 0.42f, 0.008, true);
+        return;
+    }
+    if (tone == 3) { // dug up and filled again: patches with tarred edges, cracks sealed with tar
+        blotches(16.f, 2.2, seed + 31);
+        for (int k = 0; k < (std::max)(3, area * 2 / 3); ++k) {
+            const bool trench = my > 8 && hash01(k, 11, seed) > 0.7f; // (a trench runs right across)
+            const int w = trench ? c.w : M(0.8 + 1.8 * hash01(k, 12, seed), true), h = M(trench ? 0.7 : 0.8 + 2.4 * hash01(k, 13, seed), false);
+            const int x0 = trench ? 0 : static_cast<int>(hash01(k, 14, seed) * (W - static_cast<float>(w))), y0 = static_cast<int>(hash01(k, 15, seed) * H);
+            const float tone_of = (hash01(k, 16, seed) - 0.58f) * 34.f;
+            const int ex = (std::max)(1, M(0.03, true)), ey = (std::max)(1, M(0.03, false));
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const int X = x0 + x, Y = wrap(y0 + y);
+                    if (X < 0 || X >= c.w) continue;
+                    c.add(X, Y, tone_of + (hash01(X, Y, seed + 33) - 0.5f) * 12.f);
+                    if (y < ey || y >= h - ey || (!trench && (x < ex || x >= w - ex))) c.mix(X, Y, {42, 42, 43}, 0.55f);
+                }
+        }
+        for (int k = 0; k < area; ++k) crack(hash01(k, 1, seed) * W, hash01(k, 2, seed) * H, hash01(k, 3, seed) * 6.28f, 1.5 + 3 * hash01(k, 4, seed), k, k % 2 ? 0.7f : 0.45f, k % 2 ? 0.03 : 0.01, k % 2 == 0);
+        return;
+    }
+    if (tone == 5) { // years of dust and oil
+        for (int y = 0; y < c.h; ++y)
+            for (int x = 0; x < c.w; ++x) {
+                const int gx = (std::max)(1, static_cast<int>(mx / 1.1)), gy = (std::max)(1, static_cast<int>(my / 1.1));
+                const float n = vnoise(static_cast<float>(x) / W * static_cast<float>(gx), static_cast<float>(y) / H * static_cast<float>(gy), gx, gy, seed + 41);
+                c.mix(x, y, {128, 114, 94}, (std::clamp)(n - 0.45f, 0.f, 0.5f) * 0.7f);
+            }
+        blotches(20.f, 2.6, seed + 42);
+        for (int k = 0; k < (std::max)(1, area / 2); ++k) crack(hash01(k, 1, seed) * W, hash01(k, 2, seed) * H, hash01(k, 3, seed) * 6.28f, 2 + 2 * hash01(k, 4, seed), k, 0.45f, 0.012, true);
+    }
+}
+
+// one of the sidewalks (kWalks), 3.2 x 3.2 m of it
+Canvas pavement(int walk, Rgb col) {
+    constexpr int N = 512; // 160 points a metre
+    Canvas s(N, N, col);
+    // how far to the nearest joint of a grid of tiles; every other row half a tile aside where `bond`
+    const auto tile = [](int x, int y, int tw, int th, bool bond, int& cx, int& cy) {
+        cy = y / th;
+        const int X = (x + (bond && cy % 2 ? tw / 2 : 0)) % N;
+        cx = X / tw;
+        return (std::min)({X % tw, tw - 1 - X % tw, y % th, th - 1 - y % th});
+    };
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x) {
+            float n = (vnoise(static_cast<float>(x) / 85.33f, static_cast<float>(y) / 85.33f, 6, 6, 60 + static_cast<unsigned>(walk)) - 0.5f) * 18.f;
+            n += (hash01(x, y, 4) - 0.5f) * 13.f;
+            int cx = 0, cy = 0;
+            if (walk == 1) { // ribbed tiles of 20 cm, five ribs each, every other one turned
+                const int d = tile(x, y, 32, 32, false, cx, cy);
+                n += (hash01(cx, cy, 3) - 0.5f) * 20.f;
+                const int r = ((cx + cy) % 2 ? x : y) % 32 * 5 % 32;
+                n += d < 1 ? -34.f : r < 7 ? -13.f : r < 13 ? 5.f : 0.f;
+            } else if (walk == 2) { // sixty-four little squares to a tile of 40 cm
+                const int d = tile(x, y, 64, 64, false, cx, cy);
+                n += (hash01(cx, cy, 3) - 0.5f) * 17.f;
+                n += d < 1 ? -34.f : x % 8 == 0 || y % 8 == 0 ? -15.f : 0.f;
+                if (hash01(cx, cy, 9) > 0.95f) n -= 16.f; // (one that was replaced)
+            } else if (walk == 3) { // cement, floated, a joint every 1.6 m
+                const int d = tile(x, y, 256, 256, false, cx, cy);
+                n += (vnoise(static_cast<float>(x) / 32.f, static_cast<float>(y) / 8.f, 16, 64, 66) - 0.5f) * 12.f + (hash01(cx, cy, 3) - 0.5f) * 10.f;
+                if (d < 2) n -= 40.f;
+            } else if (walk == 4) { // paving stones of 20 x 10 cm in running bond
+                const int d = tile(x, y, 32, 16, true, cx, cy);
+                n += (hash01(cx, cy, 3) - 0.5f) * 36.f;
+                n += d < 1 ? -42.f : d < 2 ? -9.f : 0.f;
+            } else { // slabs of 80 x 40 cm
+                const int d = tile(x, y, 128, 64, true, cx, cy);
+                n += (hash01(cx, cy, 3) - 0.5f) * 24.f + (vnoise(static_cast<float>(x) / 16.f, static_cast<float>(y) / 16.f, 32, 32, 67) - 0.5f) * 9.f;
+                n += d < 2 ? -38.f : d < 4 ? 5.f : 0.f;
+            }
+            s.add(x, y, n);
+        }
+    return s;
+}
+
+// The ground's other kinds, 6 m of each: grass gone dry, a car park, a flower bed, a square's path of brick dust.
+Canvas ground_kind(int kind) {
+    constexpr int N = 512;
+    Canvas c(N, N, kind == 0 ? Rgb{160, 146, 98} : kind == 1 ? Rgb{104, 103, 101} : kind == 2 ? Rgb{84, 72, 54} : Rgb{176, 142, 112});
+    const unsigned s = 300 + static_cast<unsigned>(kind) * 10;
+    if (kind == 1) { // old asphalt with the oil of the cars
+        surface(c, 6, 6, 2, s);
+        for (int k = 0; k < 7; ++k) {
+            const int x = static_cast<int>(hash01(k, 1, s) * N), y = static_cast<int>(hash01(k, 2, s) * N), r = 14 + static_cast<int>(hash01(k, 3, s) * 26);
+            for (int b = -r; b <= r; ++b)
+                for (int a = -r; a <= r; ++a)
+                    if (const float d = std::sqrt(static_cast<float>(a * a + b * b)) / static_cast<float>(r); d < 1) c.mix((x + a + N) % N, (y + b + N) % N, {58, 56, 54}, (1 - d) * 0.5f);
+        }
+        return c;
+    }
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x) {
+            const float X = static_cast<float>(x), Y = static_cast<float>(y);
+            const float big = vnoise(X / 102.4f, Y / 102.4f, 5, 5, s) - 0.5f, mid = vnoise(X / 16.f, Y / 16.f, 32, 32, s + 1) - 0.5f, dot_ = hash01(x, y, s + 2) - 0.5f;
+            if (kind == 0) { // blades: short strokes, straw among green
+                const float blade = vnoise(X / 2.f, Y / 8.f, 256, 64, s + 3) - 0.5f + (vnoise(X / 7.f + Y / 16.f, Y / 2.f, 1 << 20, 256, s + 4) - 0.5f) * 0.5f;
+                c.add(x, y, big * 22 + mid * 20 + blade * 52 + dot_ * 14);
+                c.mix(x, y, {104, 116, 62}, (std::clamp)(big + mid * 0.8f + 0.18f, 0.f, 0.6f));
+            } else if (kind == 2) { // earth, leaves, plants in tufts
+                c.add(x, y, mid * 26 + dot_ * 26);
+                const float tuft = vnoise(X / 21.33f, Y / 21.33f, 24, 24, s + 5) + (vnoise(X / 4.f, Y / 4.f, 128, 128, s + 6) - 0.5f) * 0.7f;
+                if (tuft > 0.52f) {
+                    const float l = hash01(x / 3, y / 3, s + 7);
+                    c.mix(x, y, {52 + 40 * l, 78 + 44 * l, 38 + 24 * l}, (std::min)(1.f, (tuft - 0.52f) * 5));
+                }
+                if (hash01(x / 4, y / 4, s + 8) > 0.988f) c.mix(x, y, hash01(x / 4, y / 4, s + 9) > 0.5f ? Rgb{206, 72, 74} : Rgb{222, 196, 92}, 0.8f);
+            } else {
+                c.add(x, y, big * 18 + mid * 12 + dot_ * 20);
+                if (hash01(x / 2, y / 2, s + 4) > 0.97f) c.add(x, y, 22);
+            }
+        }
+    return c;
+}
+
 constexpr Rgb kSett{122, 117, 111}, kConcrete{170, 167, 158}, kEarth{146, 124, 97};
 
 // cast concrete, 4 m of it: the joints of the moulds, the holes of their ties, rain stains
@@ -395,6 +670,16 @@ bool write_road_base(const fs::path& dir, const Palette& pal) {
             s.add(x, y, n);
         }
     ok = s.save(dir / "texture" / "f4_vereda.bmp") && ok;
+    static const char* const kinds[] = {"f4_pasto_seco.bmp", "f4_estacionamiento.bmp", "f4_cantero.bmp", "f4_sendero.bmp"};
+    for (int k = 0; k < 4; ++k) ok = ground_kind(k).save(dir / "texture" / kinds[k]) && ok;
+    if (pal.ref > 0) { // (measured: the streets have variants)
+        for (int k = 1; k < kTones; ++k) {
+            Canvas t(512, 512, pal.road[k]);
+            surface(t, 6, 6, k, 110 + static_cast<unsigned>(k));
+            ok = save_dds(dir / "texture" / road_tile(k), picture_of(t)) && ok;
+        }
+        for (int k = 1; k < kWalks; ++k) ok = save_dds(dir / "texture" / side_tile(k), picture_of(pavement(k, pal.side[k]))) && ok;
+    }
     Canvas k(128, 128, {(pal.sidewalk.r + 180) / 2, (pal.sidewalk.g + 180) / 2, (pal.sidewalk.b + 178) / 2});
     for (int y = 0; y < 128; ++y)
         for (int x = 0; x < 128; ++x) k.add(x, y, (hash01(x, y, 6) - 0.5f) * 20.f - (y < 2 ? 40.f : 0.f));
@@ -435,11 +720,12 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     const int W = w > 9 ? 1024 : 512, H = words || bikes ? 2048 : 1024;
     const int surf = c.bus_lane ? 0 : c.surf;
     // (a Metrobus is cast in concrete, lighter than the street)
-    Canvas t(W, H, c.bus_lane ? Rgb{146, 142, 134} : c.bike ? kBikeGreen : surf == 1 ? kSett : surf == 2 ? kConcrete : surf == 3 ? kEarth : pal.asphalt);
+    Canvas t(W, H, c.bus_lane ? Rgb{146, 142, 134} : c.bike ? kBikeGreen : surf == 1 ? kSett : surf == 2 ? kConcrete : surf == 3 ? kEarth : c.tone ? pal.road[c.tone] : pal.asphalt);
     const auto seed = static_cast<unsigned>(c.fwd * 7 + c.back * 31 + c.lane_dm);
     if (surf == 1) setts(t, w, vlen, seed);
     else if (surf == 2) slabs(t, w, vlen, 4, false, seed);
     else if (surf == 3) earth(t, w, vlen, seed);
+    else if (c.tone && !c.bike) surface(t, w, vlen, c.tone, seed);
     else asphalt(t, w, vlen, seed);
     const double px = W / w, py = H / vlen;
     auto X = [&](double m) { return static_cast<int>(std::lround((m + rh) * px)); };
@@ -455,8 +741,10 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     for (const auto& l : lanes) {
         if (l.typ != 0) continue;
         for (int side = -1; side <= 1; side += 2)
-            for (int x = X(l.x + side * 0.8 - 0.35); x < X(l.x + side * 0.8 + 0.35); ++x)
-                for (int y = 0; y < H; ++y) t.mix(x, y, {58, 58, 60}, surf == 1 || surf == 3 ? 0.07f : 0.12f);
+            for (int x = X(l.x + side * 0.8 - 0.5); x < X(l.x + side * 0.8 + 0.5); ++x) { // (fading out to both sides)
+                const float a = 0.5f + 0.5f * static_cast<float>(std::cos((x / px - rh - l.x - side * 0.8) * 2 * 3.14159265));
+                for (int y = 0; y < H; ++y) t.mix(x, y, {58, 58, 60}, a * (surf == 1 || surf == 3 ? 0.09f : 0.16f));
+            }
     }
     for (int x = 0; x < X(-rh + 0.35); ++x)
         for (int y = 0; y < H; ++y) t.mix(x, y, {104, 98, 88}, 0.35f), t.mix(W - 1 - x, y, {104, 98, 88}, 0.35f);
@@ -547,14 +835,15 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     std::error_code ec;
     fs::create_directories(dir / "texture", ec);
     const std::string stem = c.stem(), tex = c.road_stem();
-    if (paint && !t.save(dir / "texture" / (tex + ".bmp"))) return false;
+    const std::string file = tex + (c.tone ? ".dds" : ".bmp"); // (one more file a street: small, and with mipmaps)
+    if (paint && !(c.tone ? save_dds(dir / "texture" / file, picture_of(t)) : t.save(dir / "texture" / file))) return false;
 
     bool all_ok = true;
     for (const int kind : kinds) {
     spline::SplineDefinition d;
     const float R = static_cast<float>(rh), Sl = static_cast<float>(c.side_l_dm) * 0.1f, Sr = static_cast<float>(c.side_r_dm) * 0.1f;
     const float zr = 0.10f, zs = 0.25f; // (nothing goes down at the sidewalk's outer edge: the ground lies right under it)
-    d.textures = {tex + ".bmp", "f4_vereda.bmp", c.bus_lane ? "f4_cordon_bus.bmp" : "f4_cordon.bmp", "f4_hormigon.bmp"};
+    d.textures = {file, side_tile(c.walk), c.bus_lane ? "f4_cordon_bus.bmp" : "f4_cordon.bmp", "f4_hormigon.bmp"};
     d.texture_alpha = {0, 0, 0, 0};
     auto strip = [&](int mat, float x0, float z0, float u0, float x1, float z1, float u1, float til) {
         d.profiles.push_back({{x0, z0, u0, til, mat}, {x1, z1, u1, til, mat}});
@@ -719,7 +1008,11 @@ bool write_pillar_sco(const fs::path& dir) {
     return write_house_sco(dir, "pilar", std::move(m));
 }
 
-bool write_station_sco(const fs::path& dir, int dm) {
+std::string station_stem(int dm, int metres) { return "parada_metrobus_" + std::to_string(dm) + "_" + std::to_string(metres); }
+
+// As the stations of Juan B. Justo: a raised platform with a ramp at each end and a yellow edge, dark frames that bend
+// over to the front, an amber roof with the name along it, glass and a rail at the back, seats.
+bool write_station_sco(const fs::path& dir, int dm, int metres) {
     write_concrete(dir / "texture");
     { // the sign's band, the roof, the glass
         Canvas s(512, 256, {232, 186, 36});
@@ -763,16 +1056,51 @@ bool write_station_sco(const fs::path& dir, int dm) {
             m.triangles.push_back({a, a + 2, a + 3, mat});
         }
     };
-    const float w = static_cast<float>(dm) * 0.1f, L = static_cast<float>(kStationLen) * 0.5f, top = static_cast<float>(kStationTop);
-    box(0.25f, -L, -0.4f, w, L, top, 0, 0.f, 0.5f, 4.f);
-    box(0.f, -L, -0.4f, 0.25f, L, top, 1, 0.77f, 0.98f, 4.f); // the yellow edge
-    for (const float y : {-0.62f * L, -0.21f * L, 0.21f * L, 0.62f * L}) box(w - 0.42f, y - 0.09f, top, w - 0.24f, y + 0.09f, 2.75f, 1, 0.3f, 0.45f, 1.f);
-    box(w - 0.36f, -0.62f * L, top + 0.35f, w - 0.31f, 0.62f * L, 2.3f, 1, 0.52f, 0.73f, 6.f); // glass at its back
-    box(0.35f, -0.72f * L, 2.75f, w, 0.72f * L, 2.9f, 1, 0.3f, 0.45f, 4.f);
-    box(0.30f, -0.72f * L, 2.7f, 0.36f, 0.72f * L, 3.05f, 1, 0.01f, 0.24f, 8.64f); // the name along the front
-    box(0.5f, -0.72f * L - 0.05f, 2.7f, w, -0.72f * L, 3.05f, 1, 0.3f, 0.45f, 4.f);
-    box(0.9f, -0.45f * L, top + 0.40f, 1.3f > w - 0.5f ? w - 0.5f : 1.3f, -0.05f * L, top + 0.46f, 1, 0.3f, 0.45f, 2.f); // a bench
-    return write_house_sco(dir, "parada_metrobus_" + std::to_string(dm), std::move(m));
+    const float w = static_cast<float>(dm) * 0.1f, L = static_cast<float>(metres) * 0.5f, top = static_cast<float>(kStationTop);
+    const float R = 3.f, F = L - R; // the ramps; the level part
+    box(0.25f, -F, -0.4f, w, F, top, 0, 0.f, 0.5f, 4.f);
+    box(0.f, -F, -0.4f, 0.25f, F, top, 1, 0.77f, 0.98f, 4.f); // the yellow edge
+    for (const float s : {-1.f, 1.f}) { // down to the ground at each end, for whoever comes over the zebra
+        const float y0 = s * F, y1 = s * L, zl = 0.02f;
+        const auto face = [&](std::array<std::array<float, 3>, 4> p, std::array<float, 3> nn) {
+            // (seen from outside: counter-clockwise)
+            const float ax = p[1][0] - p[0][0], ay = p[1][1] - p[0][1], az = p[1][2] - p[0][2], bx = p[2][0] - p[0][0], by = p[2][1] - p[0][1], bz = p[2][2] - p[0][2];
+            if ((ay * bz - az * by) * nn[0] + (az * bx - ax * bz) * nn[1] + (ax * by - ay * bx) * nn[2] < 0) std::swap(p[1], p[3]);
+            const auto a = static_cast<std::uint32_t>(m.vertices.size());
+            for (const auto& q : p) {
+                o3d::Vertex v{};
+                for (int j = 0; j < 3; ++j) v.position[j] = q[static_cast<std::size_t>(j)], v.normal[j] = nn[static_cast<std::size_t>(j)];
+                v.uv[0] = q[1] * 0.25f, v.uv[1] = (nn[2] > 0.5f ? q[0] : q[2]) * 0.25f;
+                m.vertices.push_back(v);
+            }
+            m.triangles.push_back({a, a + 1, a + 2, 0});
+            m.triangles.push_back({a, a + 2, a + 3, 0});
+        };
+        face({{{0.f, y0, top}, {w, y0, top}, {w, y1, zl}, {0.f, y1, zl}}}, {0.f, 0.f, 1.f});
+        face({{{0.f, y0, -0.4f}, {0.f, y1, -0.4f}, {0.f, y1, zl}, {0.f, y0, top}}}, {-1.f, 0.f, 0.f});
+        face({{{w, y0, -0.4f}, {w, y1, -0.4f}, {w, y1, zl}, {w, y0, top}}}, {1.f, 0.f, 0.f});
+    }
+    const float S = F - 2.f, bay = 2.f * S / std::round(2.f * S / 4.5f), back = w - 0.14f; // the shelter, a frame every 4.5 m or so
+    for (float y = -S; y < S + 0.1f; y += bay) {
+        box(back - 0.08f, y - 0.07f, top, back + 0.08f, y + 0.07f, 2.75f, 1, 0.3f, 0.45f, 1.f);
+        box(back - 0.24f, y - 0.07f, 2.6f, back + 0.02f, y + 0.07f, 2.86f, 1, 0.3f, 0.45f, 1.f); // (bent over)
+        box(0.34f, y - 0.07f, 2.78f, back - 0.1f, y + 0.07f, 2.92f, 1, 0.3f, 0.45f, 1.f);
+    }
+    for (float y = -S; y < S - 0.1f; y += bay) {
+        box(back - 0.02f, y + 0.12f, top + 0.35f, back + 0.02f, y + bay - 0.12f, 2.3f, 1, 0.52f, 0.73f, 6.f); // glass
+        box(0.3f, y + 0.01f, 2.92f, w, y + bay - 0.01f, 2.98f, 1, 0.8f, 0.95f, 4.f); // the amber roof
+        if (w > 1.4f) // seats, each its own, in every bay but the space for a wheelchair in the middle
+            for (int k = 0; k < 4 && std::fabs(y + bay * 0.5f) > bay * 0.4f; ++k)
+                box(back - 0.52f, y + 0.9f + 0.62f * k, top + 0.42f, back - 0.12f, y + 1.35f + 0.62f * k, top + 0.47f, 1, 0.8f, 0.95f, 2.f);
+    }
+    box(0.27f, -S, 2.72f, 0.33f, S, 3.06f, 1, 0.01f, 0.24f, 8.64f); // the name along the front
+    for (const float s : {-1.f, 1.f}) { // the rail from the shelter to the ramp
+        const float a0 = s > 0 ? S : -F, a1 = s > 0 ? F : -S;
+        box(back - 0.03f, a0, top + 0.95f, back + 0.03f, a1, top + 1.01f, 1, 0.3f, 0.45f, 2.f);
+        box(back - 0.03f, a0, top + 0.5f, back + 0.03f, a1, top + 0.54f, 1, 0.3f, 0.45f, 2.f);
+        box(back - 0.03f, s * F - 0.03f, top, back + 0.03f, s * F + 0.03f, top + 1.f, 1, 0.3f, 0.45f, 1.f);
+    }
+    return write_house_sco(dir, station_stem(dm, metres), std::move(m));
 }
 
 // ---- plazas ----
@@ -986,6 +1314,7 @@ void house_materials(o3d::WritableMesh& m) {
         mt.texture = i < kFacades ? "f4_frente" + std::to_string(i + 1) + ".bmp" : "f4_techos.bmp";
         m.materials.push_back(std::move(mt));
     }
+    front_materials(m);
 }
 
 void add_house(o3d::WritableMesh& m, const House& h) {
@@ -1020,7 +1349,9 @@ void add_house(o3d::WritableMesh& m, const House& h) {
     const double z0 = h.base, z1 = h.base + h.height;
     const int floors = (std::max)(1, h.floors);
     const double fh = h.height / floors;
-    for (std::size_t i = 0; i < p.size(); ++i) {
+    const bool photos = h.kind != Built::drawn && area > 0 && h.sides.size() == p.size() && p.size() == h.poly.size();
+    if (photos) add_front_walls(m, h, p, sorted_out ? h.hidden : std::vector<float>{});
+    for (std::size_t i = 0; i < p.size() && !photos; ++i) {
         const V2d a = p[i], b = p[(i + 1) % p.size()];
         const double l = len(b - a);
         const V2d n = right_of(norm(b - a)); // (outwards for a counter-clockwise outline)
@@ -1153,7 +1484,10 @@ bool write_house_sco(const fs::path& dir, const std::string& stem, o3d::Writable
     o << "[friendlyname]\n" << stem << "\n\n[groups]\n2\nBuildings\nFeditor\n\n";
     if (has_walls) o << "[collision_mesh]\n" << stem << "_c.o3d\n\n";
     o << "[mesh]\n"
-      << stem << ".o3d\n\n[fixed]\n\n" << (abs_height ? "[absheight]\n\n" : "");
+      << stem << ".o3d\n\n";
+    for (const auto& t : mesh.materials) // (the photographed fronts have their windows lit at night)
+        if (t.texture.rfind("barrio_v", 0) == 0) o << "[matl]\n" << t.texture << "\n0\n\n[matl_nightmap]\n" << t.texture.substr(0, t.texture.size() - 4) << "_noche.dds\n\n";
+    o << "[fixed]\n\n" << (abs_height ? "[absheight]\n\n" : "");
     return static_cast<bool>(o);
 }
 

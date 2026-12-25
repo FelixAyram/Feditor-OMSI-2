@@ -95,6 +95,7 @@ void Gen::share_crossings() {
     std::map<std::string, std::vector<Lead>> known;
     const auto ends_of = [&](int ci, std::vector<End>& v, std::vector<char>& turn) {
         const auto& c = net.clusters[static_cast<std::size_t>(ci)];
+        if (!case_dir.empty()) return false; // (tests: each one on its own, to look at all of them)
         if (c.joint || c.round || c.mini || c.nodes.size() != 1 || c.edges.size() < 2 || std::fabs(c.lift) > 0.05) return false;
         for (const int ei : c.edges) {
             const auto& e = net.edges[static_cast<std::size_t>(ei)];
@@ -105,7 +106,7 @@ void Gen::share_crossings() {
                 if (pc.kind && (b ? pc.s0 + pc.length > e.length - r : pc.s0 < r)) return false;
             const auto& pc = b ? e.pieces.back() : e.pieces.front();
             const Spot s = spot(e, b ? e.length : 0.0);
-            End x{ei, b, s.p - c.c, b ? s.d * -1.0 : s.d, s.z, b ? -pc.g1 : pc.g0, e.cls.stem() + (b ? "<" : ">")};
+            End x{ei, b, s.p - c.c, b ? s.d * -1.0 : s.d, s.z, b ? -pc.g1 : pc.g0, plain_stem(e.cls) + (b ? "<" : ">")};
             for (const auto m : turn_lanes(e, !b, left_hand)) x.kind += std::to_string(m) + ",";
             x.kind += zebra_on(ci, ei) ? "z" : "-";
             v.push_back(std::move(x));
@@ -133,6 +134,8 @@ void Gen::share_crossings() {
         for (const auto& x : v) ks.push_back(x.kind);
         std::sort(ks.begin(), ks.end());
         std::string key = net.clusters[c].signals ? "L" : "-";
+        const auto look = cross_look(ci); // (the object has one asphalt and one sidewalk)
+        key += std::to_string(look.first) + "." + std::to_string(look.second) + (yellow_box(ci) ? "y|" : "|");
         for (const auto& k : ks) key += k + "|";
         auto& leads = known[key];
         struct Fit {

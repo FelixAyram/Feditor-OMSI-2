@@ -24,6 +24,9 @@ struct Context { // the open map, set every frame (the pointers live as long as 
     bool view_only = false;
 };
 void set_context(const Context& c);
+// Between that map's metres and the Earth (lat, lon); near_: some place of the map not far away.
+[[nodiscard]] std::optional<std::pair<double, double>> earth_of(XY p);
+[[nodiscard]] std::optional<XY> map_of(double lat, double lon, XY near_);
 
 // The sub-tab's contents. unsaved: the open map has changes that are not saved yet.
 void draw_tab(bool unsaved);

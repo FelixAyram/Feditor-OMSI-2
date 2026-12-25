@@ -20,7 +20,17 @@ void Gen::load_zebras() {
         zebras.push_back(z);
     }
     log::info("routegen: " + std::to_string(zebras.size()) + " pedestrian crossings mapped");
-}
+    if (!case_dir.empty())
+        for (std::size_t i = 0; i < net.clusters.size(); ++i) { // (every place streets meet, a crossing or not)
+            const auto& c = net.clusters[i];
+            std::string s = "place " + std::to_string(i) + " at " + std::to_string(static_cast<int>(c.c.x)) + "," + std::to_string(static_cast<int>(c.c.y)) + " nodes " + std::to_string(c.nodes.size()) + (c.joint ? " joint" : "") + (c.round ? " round" : "") + " |";
+            for (const int ei : c.edges) {
+                const auto& e = net.edges[static_cast<std::size_t>(ei)];
+                s += " " + std::to_string(ei) + ":" + std::to_string(e.a) + "-" + std::to_string(e.b) + " " + e.highway + " " + std::to_string(static_cast<int>(e.length)) + "m p" + std::to_string(e.pieces.size()) + (e.oneway ? " >" : "") + (e.roundabout ? " ring" : "") + ",";
+            }
+            log::info(s);
+        }
+    }
 
 // Has this road a zebra where it comes into that crossing? Where nobody has mapped any round there: yes, as before.
 bool Gen::zebra_on(int ci, int ei) const {

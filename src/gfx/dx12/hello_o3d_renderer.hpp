@@ -26,6 +26,8 @@ struct HWND__;
 struct ID3D12Device;
 struct ID3D12CommandQueue;
 struct ID3D12GraphicsCommandList;
+struct ID3D12CommandList;
+struct ID3D12Resource;
 
 namespace omsi::ui {
 class ImGuiOverlay;
@@ -351,6 +353,13 @@ public:
     };
     void hold_mirror_views(); // none drawn, the last pictures kept
     void set_mirror_views(const MirrorView* views, int count, int draw_index);
+    /// The editor's second view: the scene from another camera into a square texture of `px`, redrawn at most every
+    /// `every` full frames. Call every frame it is on; null turns it off and gives its memory back.
+    void set_second_view(const MirrorView* view, int px, int every, bool sky);
+    [[nodiscard]] ID3D12Resource* second_view_texture() const; // null until it has a picture
+    /// The command lists of another window, after render(): whatever waits for the frame just drawn waits for them too.
+    void submit_extra(ID3D12CommandList* list);
+    [[nodiscard]] std::uint32_t last_frame_slot() const { return last_drawn_frame_index_; }
     /// Directional sun (OMSI Z-up) + optional cascaded shadow maps (staggered, toggleable).
     void set_sun_lighting(float dir_x, float dir_y, float dir_z, float color_r, float color_g, float color_b,
                           bool enable_shadows, std::uint32_t shadow_map_size = 1024);

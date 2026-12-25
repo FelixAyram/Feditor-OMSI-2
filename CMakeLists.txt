@@ -38,6 +38,7 @@ add_library(omsi_core
     src/map/map_create.cpp
     src/map/map_merge.cpp
     src/routegen/osm_data.cpp
+    src/routegen/bus_lines.cpp
     src/routegen/graph.cpp
     src/routegen/match_shape.cpp
     src/routegen/smooth.cpp
@@ -46,6 +47,7 @@ add_library(omsi_core
     src/routegen/aerial_cross.cpp
     src/routegen/cross_case.cpp
     src/routegen/art.cpp
+    src/routegen/fronts.cpp
     src/routegen/route_edits.cpp
     src/routegen/route_preview.cpp
     src/routegen/route_map_gen.cpp
@@ -102,6 +104,9 @@ add_library(omsi_core
     src/editor/junction_gen.cpp
     src/editor/junction_plate.cpp
     src/editor/junction_signals.cpp
+    src/editor/street_section.cpp
+    src/editor/street_paint.cpp
+    src/editor/street_objects.cpp
     src/editor/mesh_shapes.cpp
     src/editor/texture_index.cpp
     src/editor/spline_conform.cpp
@@ -117,6 +122,7 @@ add_library(omsi_core
     src/editor/editor_tree_billboard.cpp
     src/gfx/gfx_factory.cpp
     src/gfx/gfx_backend.cpp
+    src/gfx/gpu_choice.cpp
     src/gfx/debug_mesh.cpp
     src/gfx/dx12/common/dx12_common.cpp
     src/gfx/dx12/cube/device.cpp
@@ -195,6 +201,9 @@ add_library(omsi_core
     src/ui/route_preview_window.cpp
     src/ui/map_merge_ui.cpp
     src/ui/perf_panel.cpp
+    src/ui/monitors.cpp
+    src/ui/second_window.cpp
+    src/ui/second_view.cpp
     src/ui/path_editor_panel.cpp
     src/ui/win32_dark.cpp
     src/ui/editor_shortcuts.cpp

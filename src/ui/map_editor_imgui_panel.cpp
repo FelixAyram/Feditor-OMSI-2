@@ -30,6 +30,8 @@
 #include "ui/theme.hpp"
 #include "ui/map_hub.hpp"
 #include "ui/zone_tool.hpp"
+#include "ui/second_window.hpp"
+#include "gfx/gpu_choice.hpp"
 #include "omsi/main_thread_watchdog.hpp"
 
 #include <imgui.h>
@@ -504,7 +506,17 @@ bool g_sec_body = false;
 float g_sec_h = 0.f;
 ImGuiID g_sec_kh = 0, g_sec_ka = 0;
 
+// what the panels take of the main window: nothing with them on the second monitor
+static float lay_left_w() { return second::tools() ? 0.f : kLayLeftW; }
+static float lay_right_w() { return second::tools() ? 0.f : kLayRightW; }
+static std::optional<second::Area> g_insp_area; // while the inspector is being filled, on the second monitor
+
 static void insp_compute_rect() {
+    if (second::tools()) {
+        const auto r = second::inspector();
+        g_insp_pos = r.pos, g_insp_size = r.size;
+        return;
+    }
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     g_insp_pos = ImVec2(vp->WorkPos.x + vp->WorkSize.x - kLayRightW, vp->WorkPos.y + kLayToolbarH);
     g_insp_size = ImVec2(kLayRightW, (std::max)(120.f, vp->WorkSize.y - kLayToolbarH - kLayStatusH));
@@ -514,8 +526,9 @@ static bool g_hide_editor_ui = false; // menu bar "Hide UI editor": only the men
 static bool insp_window_begin() {
     const int fr = ImGui::GetFrameCount();
     const bool first = g_insp_begun_frame != fr;
+    g_insp_area.emplace(second::tools());
     if (first) {
-        if (g_insp_pos.x < 0.f) insp_compute_rect();
+        if (g_insp_pos.x < 0.f || (g_insp_pos.x >= second::kX) != second::tools()) insp_compute_rect();
         ImGui::SetNextWindowPos(g_insp_pos, ImGuiCond_Always);
         ImGui::SetNextWindowSize(g_insp_size, ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(1.f);
@@ -535,6 +548,7 @@ static bool insp_window_begin() {
 static void insp_window_end() {
     ImGui::End();
     ImGui::PopStyleVar(4);
+    g_insp_area.reset();
 }
 static bool g_spin_gesture_ended = false;
 
@@ -2147,7 +2161,7 @@ void draw_preview3d_window(const std::filesystem::path& omsi_root) {
         {
             // always opens at the top-left corner of the 3D view (right of the side panel, under the tool bar)
             const ImGuiViewport* pvp = ImGui::GetMainViewport();
-            ImGui::SetNextWindowPos(ImVec2(pvp->WorkPos.x + kLayLeftW + 10.f, pvp->WorkPos.y + kLayToolbarH + 10.f),
+            ImGui::SetNextWindowPos(ImVec2(pvp->WorkPos.x + lay_left_w() + 10.f, pvp->WorkPos.y + kLayToolbarH + 10.f),
                                     ImGuiCond_Appearing);
         }
         ImGui::SetNextWindowSize(ImVec2(460.f, 380.f), ImGuiCond_Appearing);
@@ -2166,7 +2180,7 @@ void draw_preview3d_window(const std::filesystem::path& omsi_root) {
         const float w = 340.f, h = 300.f;
         // top-left of the 3D view too (below the "View in 3D" window when both are open)
         const float y_off = g_p3d_win.open ? 380.f + 20.f : 10.f;
-        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + kLayLeftW + 10.f, vp->WorkPos.y + kLayToolbarH + y_off),
+        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + lay_left_w() + 10.f, vp->WorkPos.y + kLayToolbarH + y_off),
                                 ImGuiCond_Appearing);
         ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Appearing);
         const std::string wt = omsi::ui::i18n::tr_lit("Vista 3D: ") + S.title + "###preview3d_side";
@@ -4684,7 +4698,7 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
         ImGuiWindow* w = ImGui::GetCurrentWindow();
         static bool s_drag = false;
         const ImVec2 a(w->Pos.x, w->Pos.y), b(w->Pos.x + 6.f, w->Pos.y + w->Size.y);
-        const bool hov = ImGui::IsMouseHoveringRect(a, b, false) &&
+        const bool hov = !second::tools() && ImGui::IsMouseHoveringRect(a, b, false) &&
                          ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
         if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) s_drag = true;
         if (s_drag) {
@@ -5985,10 +5999,10 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
     auto& st=panel.imgui_state(); load_editor_docks(st);
     // (ends at the docked small windows' column, gliding when they open / close - it ran under them)
     static float s_dock_right=-1.f;
-    const float right_target=(std::min)(vp->WorkPos.x+vp->WorkSize.x-kLayRightW-10.f, float_layout_column_left()-10.f);
+    const float right_target=(std::min)(vp->WorkPos.x+vp->WorkSize.x-lay_right_w()-10.f, float_layout_column_left()-10.f);
     if(s_dock_right<0.f) s_dock_right=right_target;
     else { const float k=1.f-std::exp(-(std::min)(0.1f,ImGui::GetIO().DeltaTime)*14.f); s_dock_right+=(right_target-s_dock_right)*k; if(std::fabs(right_target-s_dock_right)<0.5f) s_dock_right=right_target; }
-    const float left=kLayLeftW, rest=(std::max)(320.f,s_dock_right-vp->WorkPos.x-left);
+    const float left=lay_left_w(), rest=(std::max)(320.f,s_dock_right-vp->WorkPos.x-left);
     // docked bottom panel of the centre zone (between the side panel and the inspector), like a project browser
     const float w=rest+10.f;
     const float avail_h=vp->WorkSize.y-kLayToolbarH-kLayStatusH;
@@ -6729,7 +6743,7 @@ ImVec2 float_slot_target(std::size_t want) {
         if (g_float_slots[i].last_frame >= fr - 1 || i == want) order.push_back(i);
     std::stable_sort(order.begin(), order.end(),
                      [](std::size_t a, std::size_t b) { return g_float_slots[a].order < g_float_slots[b].order; });
-    float col_right = vp->WorkPos.x + vp->WorkSize.x - kLayRightW - kMargin; // left of the inspector
+    float col_right = vp->WorkPos.x + vp->WorkSize.x - lay_right_w() - kMargin; // left of the inspector
     float col_left = col_right;
     float y = top;
     ImVec2 out{col_right - 320.f, top};
@@ -7299,6 +7313,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", i18n::tr_lit("Sin bordes ni barra de Windows. Con \"Ocultar UI del editor\" queda sólo la imagen: la barra de "
                                                          "arriba vuelve al llevar el mouse al borde superior."));
+                second::menu();
                 ImGui::MenuItem(i18n::tr_lit("Street View (fondo y Google Maps)"), nullptr, &st.streetview_open);
                 ImGui::MenuItem(i18n::tr_lit("Google 3D del tile (edificios, como Google Earth)"), nullptr,
                                 &st.google3d_open);
@@ -7524,8 +7539,15 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
     if (!g_hide_editor_ui) map_hub::draw(); // Mapas: browser, new map, coordinates, restore points
     if (g_hide_editor_ui) return; // Hide UI editor
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x, vp->WorkPos.y + kLayToolbarH));
-    ImGui::SetNextWindowSize(ImVec2(kLayLeftW, (std::max)(200.f, vp->WorkSize.y - kLayToolbarH - kLayStatusH)));
+    std::optional<second::Area> there(std::in_place, second::tools());
+    if (second::tools()) {
+        const auto r = second::left_panel();
+        ImGui::SetNextWindowPos(r.pos);
+        ImGui::SetNextWindowSize(r.size);
+    } else {
+        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x, vp->WorkPos.y + kLayToolbarH));
+        ImGui::SetNextWindowSize(ImVec2(kLayLeftW, (std::max)(200.f, vp->WorkSize.y - kLayToolbarH - kLayStatusH)));
+    }
     ImGui::SetNextWindowBgAlpha(1.f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.f, 12.f));
@@ -7839,6 +7861,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
         }
     }
     ImGui::End();
+    there.reset();
 
     hud_mark("draw_spawn_float");
     draw_spawn_float(panel, vp, args);

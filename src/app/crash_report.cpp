@@ -1,5 +1,6 @@
 #include "app/crash_report.hpp"
 
+#include "gfx/gpu_choice.hpp"
 #include "omsi/logger.hpp"
 
 #include <algorithm>
@@ -312,6 +313,13 @@ LONG WINAPI unhandled_seh_filter(EXCEPTION_POINTERS* ep) {
     write_symbolized_stack(ep, "fatal");
     dump_breadcrumbs();
     write_minidump(ep);
+#ifdef _WIN32
+    // The driver fell while the editor was starting (a notebook's NVIDIA card with a bad driver): again, with the other
+    // card or another backend. A crash of our own, or later on, is none of its fault.
+    if (omsi::gfx::gpu::starting() && ep && ep->ContextRecord && omsi::gfx::gpu::driver_module(reinterpret_cast<void*>(ep->ContextRecord->Rip)) &&
+        omsi::gfx::gpu::start_failed("crash inside the graphics driver"))
+        TerminateProcess(GetCurrentProcess(), 0);
+#endif
     return EXCEPTION_EXECUTE_HANDLER;
 }
 

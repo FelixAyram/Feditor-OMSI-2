@@ -1643,7 +1643,7 @@ void HelloO3dRenderer::populate_command_list() {
             // a mirror mesh with its picture: shown as drawn (unlit - shaded again by the glass's own normal,
             // which faces backwards, the mirrors went black: openOMSI's note)
             const int mi = batch.mirror_index;
-            const bool mirror_tex = !t_mirror_pass && mi >= 0 && mi < HelloO3dRenderer::Impl::kMaxMirrors &&
+            const bool mirror_tex = !t_mirror_pass && mi >= 0 && mi < HelloO3dRenderer::Impl::kEnvRt &&
                                     d.mirrors[mi].ready && d.mirrors[mi].drawn && material_mode == 0.f;
             if (mirror_tex) material_mode = 4.f;
             if (batch.has_envmap && !t_mirror_pass && d.gfx.live_reflections)
@@ -3442,10 +3442,15 @@ void HelloO3dRenderer::populate_command_list() {
         cl->RSSetViewports(1, &mvp);
         cl->RSSetScissorRects(1, &msc);
         cl->SetDescriptorHeaps(1, heaps);
-        if (env) { // (its own constants: the window's sky is still to be drawn from the others)
+        const bool second = slot == HelloO3dRenderer::Impl::kViewRt; // the editor's second view: a picture as big as the window's
+        if (env || (second && d.view_sky)) { // (its own constants: the window's sky is still to be drawn from the others)
             const XMFLOAT4X4 k = d.view_proj_transposed_;
+            float cam[3];
+            std::memcpy(cam, d.camera_world_pos, sizeof cam);
             d.view_proj_transposed_ = mv.vp_t;
-            draw_sky_pass(d, cl, frame_index_, mvp.Width, mvp.Height, true);
+            if (second) std::memcpy(d.camera_world_pos, mv.eye, sizeof cam);
+            draw_sky_pass(d, cl, frame_index_, mvp.Width, mvp.Height, second ? 2 : 1);
+            std::memcpy(d.camera_world_pos, cam, sizeof cam);
             d.view_proj_transposed_ = k;
         }
         cl->SetGraphicsRootSignature(d.root_signature.Get());
@@ -3454,7 +3459,7 @@ void HelloO3dRenderer::populate_command_list() {
             const float side = env_globals_frame[40] > 0.5f ? 2.f : -2.f;
             cl->SetGraphicsRoot32BitConstants(2, 1, &side, 11 + 40);
         }
-        if (!d.gfx.mirror_shadows && !env) {
+        if (!d.gfx.mirror_shadows && !env && !second) {
             const float none = 0.f; // gSunShadowEnable
             cl->SetGraphicsRoot32BitConstants(2, 1, &none, 11 + 40);
         }
@@ -3561,10 +3566,12 @@ void HelloO3dRenderer::populate_command_list() {
         // (a point 1 m across at 1 m, in the mirror's pixels: parts under gfx.mirror_min_px of them are left out)
         const float mirror_scale = std::sqrt(mv.vp_t._21 * mv.vp_t._21 + mv.vp_t._22 * mv.vp_t._22 + mv.vp_t._23 * mv.vp_t._23) *
                                    0.5f * static_cast<float>(mirror_px);
-        const float min_px2 = env ? 9.f : static_cast<float>(d.gfx.mirror_min_px * d.gfx.mirror_min_px);
+        const bool flat = mv.vp_t._41 == 0.f && mv.vp_t._42 == 0.f && mv.vp_t._43 == 0.f; // orthographic: as big at any distance
+        const std::size_t most = second ? 30000u : 2500u;
+        const float min_px2 = env ? 9.f : second ? 4.f : static_cast<float>(d.gfx.mirror_min_px * d.gfx.mirror_min_px);
         for (const auto& near_list : near_set.list)
           for (const std::uint32_t i : near_list) {
-            if (mlist.size() >= 2500) break;
+            if (mlist.size() >= most) break;
             if (i >= d.mesh_chunks.size()) continue;
             const auto& c = d.mesh_chunks[i];
             if (!c.meta.visible || !c.vertex_buffer || c.screen_space || c.path_rail) continue;
@@ -3589,7 +3596,7 @@ void HelloO3dRenderer::populate_command_list() {
                 const float far_m = is_ground(c) ? ground_range : mv.range;
                 if (cc > far_m * far_m + rr + 2.f * far_m * std::sqrt(rr)) continue;
                 const float seen = 2.f * mirror_scale; // (px of 1 m of radius at 1 m)
-                if ((rr + hz * hz) * seen * seen < min_px2 * (cc + cz * cz)) continue;
+                if ((rr + hz * hz) * seen * seen < min_px2 * (flat ? 1.f : cc + cz * cz)) continue;
                 bool out = false;
                 for (int p = 0; p < 4 && !out; ++p) {
                     const auto& pl = mf.planes[p];
@@ -3667,6 +3674,15 @@ void HelloO3dRenderer::populate_command_list() {
     };
     if (d.mirror_now >= 0 && d.mirror_now < static_cast<int>(d.mirror_views.size()) && d.mirrors[d.mirror_now].ready)
         draw_view(d.mirror_now, d.mirror_views[static_cast<std::size_t>(d.mirror_now)], d.mirror_near, false);
+    if (d.view_on && d.mirrors[HelloO3dRenderer::Impl::kViewRt].ready) {
+        if (d.view_epoch != d.scene_epoch) d.view_stale = true;
+        if (d.view_stale && --d.view_wait <= 0) {
+            d.view_wait = d.view_every;
+            d.view_stale = false;
+            d.view_epoch = d.scene_epoch;
+            draw_view(HelloO3dRenderer::Impl::kViewRt, d.view_state, d.view_near, false);
+        }
+    }
     // Live reflections: one of the six sides round the camera every gfx.reflect_every frames, never in the same frame as
     // a mirror of the bus, and only while something that mirrors is in the picture
     if (d.gfx.live_reflections && d.has_view_proj_ && std::exchange(d.env_seen, 0u) != 0u) {

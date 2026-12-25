@@ -34,7 +34,7 @@ void Gen::hide_walls() {
         b.base = door_level(p);
         b.ours = l.stock < 0;
         b.solid = true;
-        b.top = b.base + l.h.height;
+        b.top = b.base + l.h.height + (l.h.kind != Built::drawn && !l.h.gable ? kParapet : 0.0);
         if (!b.ours) { // (a model of the game fills its box only roughly)
             b.top = b.base + stock[static_cast<std::size_t>(l.stock)].height * 0.6;
             for (auto& q : p) q = l.c + (q - l.c) * 0.85;

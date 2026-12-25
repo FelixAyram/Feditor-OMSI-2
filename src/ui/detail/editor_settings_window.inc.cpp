@@ -290,6 +290,34 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
                                            : i18n::tr_lit("Cambia todo lo de abajo, la distancia y la carga de tiles."));
             ImGui::PopStyleColor();
         }
+        section(i18n::tr_lit("Placa de video"));
+        {
+            static std::vector<gfx::gpu::Card> s_cards;
+            static std::string s_want, s_at_start;
+            static bool s_read = false;
+            if (!s_read) s_cards = gfx::gpu::cards(), s_want = s_at_start = gfx::gpu::chosen(), s_read = true;
+            const char* const automatic = i18n::tr_lit("Automática");
+            const auto pick = [&](const std::string& name) {
+                gfx::gpu::choose(name);
+                s_cards = gfx::gpu::cards();
+                s_want = name;
+            };
+            ImGui::SetNextItemWidth(-1.f);
+            if (ImGui::BeginCombo("##card", s_want.empty() ? automatic : s_want.c_str())) {
+                if (ImGui::Selectable(automatic, s_want.empty())) pick({});
+                const auto rows = s_cards; // (pick reads them again)
+                for (std::size_t i = 0; i < rows.size(); ++i) {
+                    ImGui::PushID(static_cast<int>(i));
+                    const std::string text = rows[i].failed ? rows[i].name + "  " + i18n::tr_lit("(falló al iniciar)") : rows[i].name;
+                    if (ImGui::Selectable(text.c_str(), s_want == rows[i].name)) pick(rows[i].name);
+                    ImGui::PopID();
+                }
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                ImGui::SetTooltip("%s", i18n::tr_lit("Automática usa la más rápida. Si una falla al iniciar, el editor sigue solo con otra."));
+            if (s_want != s_at_start) ImGui::TextDisabled("%s", i18n::tr_lit("Se usa la próxima vez que abras el editor."));
+        }
         section(i18n::tr_lit("Estilo de la imagen"));
         {
             const int v[] = {0, 1, 2, 3, 4};

@@ -513,9 +513,11 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
                     ";rel[type=multipolygon][landuse~\"^(cemetery|recreation_ground|village_green)$\"]" + x +
                     ";rel[type=multipolygon][place=square]" + x + ";rel[type=multipolygon][amenity~\"^(parking|school|grave_yard)$\"]" + x +
                     ";way[railway~\"^(rail|light_rail|tram|narrow_gauge)$\"]" + x + ";node[crossing=traffic_signals]" + x +
-                    ";node[highway~\"^(traffic_signals|bus_stop|street_lamp|stop|give_way)$\"]" + x + ";";
+                    ";node[highway~\"^(traffic_signals|bus_stop|street_lamp|stop|give_way)$\"]" + x + ";node[traffic_calming]" + x +
+                    ";nwr[tourism=artwork]" + x + ";way[amenity=fountain]" + x + ";way[historic~\"^(monument|memorial)$\"]" + x + ";way[landuse=flowerbed]" + x +
+                    ";node[shop]" + x + ";node[amenity~\"^(restaurant|cafe|bar|fast_food|pharmacy|bank|ice_cream)$\"]" + x + ";";
         }
-        const std::size_t hash = std::hash<std::string>{}(key + "v7");
+        const std::size_t hash = std::hash<std::string>{}(key + "v8");
         char fn[64];
         std::snprintf(fn, sizeof(fn), "osm_%016zx.json", hash);
         const fs::path file = cache.empty() ? fs::path{} : cache / fn;
@@ -1955,6 +1957,38 @@ bool line_trip(const Options& o, const LineVariant& v, GtfsTrip& out, std::strin
     return true;
 }
 
+namespace {
+int seconds_of(const char* p, const char* e); // (gtfs_times.inc.cpp)
+// Points in the order their numbers say. Some agencies leave the numbers empty, give them all the same one or number them
+// by another order than the bus goes: then it is the order (of the file, or of the hours) that makes the shortest way.
+template <class T, class At> void in_order(std::vector<T>& v, const std::function<double(const T&)>& number, const std::function<double(const T&)>& hour, At at) {
+    if (v.size() < 3) return;
+    const auto length = [&](const std::vector<T>& w) {
+        double l = 0;
+        for (std::size_t i = 1; i < w.size(); ++i) {
+            const auto a = at(w[i - 1]), b = at(w[i]);
+            l += metres(a.first, a.second, b.first, b.second);
+        }
+        return l;
+    };
+    auto best = v;
+    std::stable_sort(best.begin(), best.end(), [&](const T& a, const T& b) { return number(a) < number(b); });
+    bool same = false;
+    for (std::size_t i = 1; i < best.size(); ++i) same |= number(best[i]) == number(best[i - 1]);
+    double l = length(best) * (same ? 1.0 : 0.6); // (numbers that say something are believed unless the way is absurd)
+    const auto other = [&](std::vector<T> w) {
+        if (const double q = length(w); q < l) l = q, best = std::move(w);
+    };
+    other(v);
+    if (hour) {
+        auto w = v;
+        std::stable_sort(w.begin(), w.end(), [&](const T& a, const T& b) { return hour(a) < hour(b); });
+        other(std::move(w));
+    }
+    v = std::move(best);
+}
+} // namespace
+
 bool gtfs_trip(const fs::path& zip, const std::string& trip_id, GtfsTrip& out, std::string& err) {
     Zip z(zip);
     if (!z.ok) {
@@ -1967,22 +2001,39 @@ bool gtfs_trip(const fs::path& zip, const std::string& trip_id, GtfsTrip& out, s
         shape = r[1];
         return false;
     });
-    std::vector<std::pair<int, std::string>> seq;
+    struct Halt {
+        int no = 0, at = -1; // its number, the hour (seconds)
+        std::string id;
+        double lat = 0, lon = 0;
+    };
+    std::vector<Halt> seq;
     std::size_t since = 0; // (a trip's stops stand together: no need to read the other millions)
-    z.table("stop_times.txt", {"trip_id", "stop_id", "stop_sequence"}, [&](const auto& r) {
-        if (r[0] == trip_id) seq.emplace_back(std::atoi(r[2].c_str()), r[1]), since = 0;
+    z.table("stop_times.txt", {"trip_id", "stop_id", "stop_sequence", "departure_time", "arrival_time"}, [&](const auto& r) {
+        if (r[0] == trip_id) {
+            const std::string& t = r[3].empty() ? r[4] : r[3];
+            seq.push_back({std::atoi(r[2].c_str()), seconds_of(t.data(), t.data() + t.size()), r[1], 0, 0}), since = 0;
+        }
         return seq.empty() || ++since < 200000;
     });
-    std::sort(seq.begin(), seq.end());
     std::map<std::string, GtfsStop> stops;
     std::set<std::string> need;
-    for (const auto& s : seq) need.insert(s.second);
+    for (const auto& s : seq) need.insert(s.id);
     z.table("stops.txt", {"stop_id", "stop_name", "stop_lat", "stop_lon"}, [&](const auto& r) {
         if (need.count(r[0])) stops[r[0]] = {r[1], std::strtod(r[2].c_str(), nullptr), std::strtod(r[3].c_str(), nullptr)};
         return true;
     });
-    for (const auto& s : seq)
-        if (stops.count(s.second)) out.stops.push_back(stops[s.second]);
+    std::erase_if(seq, [&](Halt& s) {
+        const auto i = stops.find(s.id);
+        if (i != stops.end()) s.lat = i->second.lat, s.lon = i->second.lon;
+        return i == stops.end();
+    });
+    const bool timed = std::count_if(seq.begin(), seq.end(), [](const Halt& s) { return s.at >= 0; }) == static_cast<std::ptrdiff_t>(seq.size());
+    in_order<Halt>(seq, [](const Halt& s) { return static_cast<double>(s.no); }, timed ? [](const Halt& s) { return static_cast<double>(s.at); } : std::function<double(const Halt&)>{},
+                   [](const Halt& s) { return std::pair{s.lat, s.lon}; });
+    for (const auto& s : seq) {
+        out.stops.push_back(stops[s.id]);
+        out.stops.back().at = s.at >= 0 && seq.front().at >= 0 ? (std::max)(0, s.at - seq.front().at) : -1;
+    }
     if (!shape.empty()) {
         std::vector<std::pair<int, std::pair<double, double>>> pts;
         z.table("shapes.txt", {"shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"}, [&](const auto& r) {
@@ -1990,7 +2041,8 @@ bool gtfs_trip(const fs::path& zip, const std::string& trip_id, GtfsTrip& out, s
                 pts.push_back({std::atoi(r[3].c_str()), {std::strtod(r[1].c_str(), nullptr), std::strtod(r[2].c_str(), nullptr)}});
             return true;
         });
-        std::sort(pts.begin(), pts.end());
+        using P = std::pair<int, std::pair<double, double>>;
+        in_order<P>(pts, [](const P& p) { return static_cast<double>(p.first); }, {}, [](const P& p) { return p.second; });
         for (const auto& p : pts) out.shape.push_back(p.second);
     }
     if (out.shape.size() < 2)

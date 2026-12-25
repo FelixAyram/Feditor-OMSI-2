@@ -37,7 +37,7 @@ void put_edge(std::ostream& o, const Edge& e, int first_cluster) {
     for (const auto n : e.osm) o << ' ' << n;
     o << ' ' << e.pieces.size();
     for (const auto& p : e.pieces) o << ' ' << p.id << ' ' << p.kind;
-    o << ' ' << k.surf << ' ' << k.cyc_l_dm << ' ' << k.cyc_r_dm; // (last: maps made before them do not have them)
+    o << ' ' << k.surf << ' ' << k.cyc_l_dm << ' ' << k.cyc_r_dm << ' ' << k.tone << ' ' << k.walk; // (last: maps made before them do not have them)
     o << '\n';
 }
 
@@ -64,6 +64,11 @@ bool read_recipe(const fs::path& f, Recipe& r) {
         } else if (k == "paleta") {
             auto &a = r.pal.asphalt, &w = r.pal.sidewalk;
             s >> a.r >> a.g >> a.b >> w.r >> w.g >> w.b >> r.pal.yellow_centre;
+        } else if (k == "tonos") { // (not in older maps: they get theirs when they are made larger)
+            s >> r.pal.ref >> r.pal.ref_walk;
+            for (auto* v : {r.pal.road, r.pal.side})
+                for (int i = 0; i < (v == r.pal.road ? kTones : kWalks); ++i) s >> v[i].r >> v[i].g >> v[i].b;
+            if (s.fail()) r.pal.ref = 0;
         } else if (k == "opciones") {
             auto& o = r.opt;
             int sat = 0, ele = 0;
@@ -102,6 +107,7 @@ bool read_recipe(const fs::path& f, Recipe& r) {
             for (Piece p; m > 0 && s >> p.id >> p.kind; --m) e.pieces.push_back(p);
             if (int v = 0; s >> v && v >= 0 && v <= 3) c.surf = v;
             if (int l = 0, q = 0; s >> l >> q && l >= 0 && l <= 60 && q >= 0 && q <= 60) c.cyc_l_dm = l, c.cyc_r_dm = q, bike_lanes = true;
+            if (int a = 0, w = 0; s >> a >> w && a >= 0 && a < kTones && w >= 0 && w < kWalks) c.tone = a, c.walk = w;
             if (!e.pieces.empty()) r.edges.push_back(std::move(e));
         }
     }
@@ -249,6 +255,7 @@ bool Gen::write_recipe() const {
     o << "feditor_recorrido 1\n";
     o << "origen " << la << ' ' << lo << "\nmano " << left_hand << ' ' << far_lights << '\n';
     o << "paleta " << pal.asphalt.r << ' ' << pal.asphalt.g << ' ' << pal.asphalt.b << ' ' << pal.sidewalk.r << ' ' << pal.sidewalk.g << ' ' << pal.sidewalk.b << ' ' << pal.yellow_centre << '\n';
+    write_tones(o);
     o << "opciones " << opt.corridor_m << ' ' << opt.buildings << ' ' << opt.fill_houses << ' ' << opt.trees << ' ' << opt.lamps << ' ' << opt.signals << ' ' << opt.aerials << ' ' << opt.aerial_px << ' '
       << static_cast<int>(opt.satellite) << ' ' << opt.aerial_crossings << ' ' << static_cast<int>(opt.elevation) << ' ' << opt.parked << ' ' << opt.only_route << '\n';
     o << "casas " << opt.slim_houses << ' ' << opt.keep_roofs << "\n";
@@ -957,10 +964,12 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     inner = inner_edges(net);
     city_lights(cache);
     if (job.cancelled()) return false;
+    tone_streets();
     library();
     load_zebras();
     load_areas();
     index_roads();
+    find_squares();
     number_all();
     list_needs();
     made.resize(net.clusters.size());
@@ -971,6 +980,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     job.edit([&](Snapshot& s) {
         for (const auto& e : net.edges) s.streets += !e.old && !e.pieces.empty();
     });
+    log_levels();
     log::info("routegen: enlarging: streets " + secs() + "; joined to the map's " + std::to_string(fit.joined) + ", not joined " + std::to_string(fit.loose) + ", old ones that run into a new crossing " +
               std::to_string(fit.over));
     for (const auto& k : tiles) ground[k];
@@ -1028,6 +1038,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         if (opt.parked) add_parked(t);
         add_pillars(t);
         add_zebras(t);
+        add_marks(t);
         add_piers(t);
         if (opt.trees) add_green(t);
         if (job.cancelled()) return;
@@ -1054,6 +1065,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         o.precision(12);
         for (const auto& a : apart)
             if (!rec.apart.count(a)) o << "separadas " << a.first << ' ' << a.second << '\n';
+        if (rec.pal.ref <= 0) write_tones(o);
         put_network(o, static_cast<int>(rec.clusters.size()));
         if (!net_text.empty() && net_text.back() != '\n') net_text += '\n';
         net_text += o.str();
@@ -1063,9 +1075,9 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     if (before.size() < 16 || !now) return fail(tr_lit("No se pudo leer el global.cfg del mapa"));
     const bool u16 = static_cast<unsigned char>(before[0]) == 0xFF && static_cast<unsigned char>(before[1]) == 0xFE;
     std::string cfg_text = before;
-    const int was[2] = {layer_paving, layer_earth}; // (the masks' numbers; the editor may have added a texture meanwhile)
+    const auto was = layers; // (the masks' numbers; the editor may have added a texture meanwhile)
     ground_layers(cfg_text);
-    const int is[2] = {layer_paving, layer_earth};
+    const auto is = layers;
     const auto wide_text = [&](const std::string& s) {
         std::string w;
         for (const char c : s) {
@@ -1104,7 +1116,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
             added.push_back(to);
         }
     for (const auto& k : tiles) // the ground's masks
-        for (int i = 0; i < 2; ++i) {
+        for (std::size_t i = 0; i < layers.size(); ++i) {
             const auto from = ground_mask(stage / "map" / file_of(k), was[i]), to = ground_mask(map_dir / file_of(k), is[i]);
             if (was[i] < 1 || is[i] < 1 || !fs::exists(from, ec)) continue;
             fs::create_directories(to.parent_path(), ec);
@@ -1350,6 +1362,47 @@ TileNumbers find_tile_numbers(const fs::path& map_dir) {
         out.files.push_back({rel, t.bytes, std::move(is)});
     };
     look("global.cfg");
+    // The stops up to 1.33: "0 0 10", at most none get on. Only where the map has no other kind (somebody may have meant it).
+    {
+        struct Mute {
+            fs::path rel;
+            std::string bytes;
+            std::vector<std::size_t> lines;
+        };
+        std::vector<Mute> mute;
+        bool other = false;
+        for (const auto& p : tile_files) {
+            std::string bytes = read_bytes(p);
+            const RawText t(bytes);
+            Mute m;
+            for (std::size_t l = 0; l + 12 < t.lines.size(); ++l) {
+                std::string s(t.lines[l].text);
+                if (s.size() < 12) continue;
+                for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (s.compare(s.size() - 12, 12, "bus_stop.sco") != 0 || t.number(l + 8) != 7) continue;
+                if (t.number(l + 10) == 0 && t.number(l + 11) == 0 && t.number(l + 12) == 10) m.lines.push_back(l + 10);
+                else if (t.number(l + 10).value_or(0) > 0) other = true;
+            }
+            if (!m.lines.empty()) m.rel = p.filename(), m.bytes = std::move(bytes), mute.push_back(std::move(m));
+        }
+        if (!other)
+            for (auto& m : mute) {
+                const RawText t(m.bytes);
+                std::string is;
+                std::size_t from = 0;
+                for (const auto l : m.lines) {
+                    is.append(t.bytes, from, t.lines[l].at - from);
+                    for (const char c : std::string_view("10")) {
+                        is += c;
+                        if (t.wide) is += '\0';
+                    }
+                    from = t.lines[l].end;
+                }
+                is.append(t.bytes, from, t.bytes.size() - from);
+                out.wrong += static_cast<int>(m.lines.size());
+                out.files.push_back({m.rel, t.bytes, std::move(is)});
+            }
+    }
     for (const auto& f : fs::directory_iterator(map_dir / "TTData", ec)) {
         std::error_code e2;
         const auto x = f.path().extension();

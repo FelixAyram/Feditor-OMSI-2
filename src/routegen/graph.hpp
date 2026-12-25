@@ -64,6 +64,7 @@ struct RoadClass {
     bool bus_f = false, bus_b = false; // a bus lane painted at the kerb, along / against
     int surf = 0;              // what it is paved with: 0 asphalt, 1 setts, 2 concrete, 3 nothing (earth, gravel)
     int cyc_l_dm = 0, cyc_r_dm = 0; // bike lanes, at the kerb (outside the parking strip)
+    int tone = 0, walk = 0;    // which asphalt and which sidewalk, as the photo has them (art.hpp; 0 the plain ones)
     bool bike = false;         // a bike path of its own: nothing else on it (it is never part of a Network of streets)
     bool operator<(const RoadClass& o) const;
     [[nodiscard]] double road_half() const { return 0.05 * ((fwd + back) * lane_dm + park_l_dm + park_r_dm + cyc_l_dm + cyc_r_dm); }
@@ -108,10 +109,13 @@ struct Edge {
     bool span = false;                  // straight from base_a to base_b instead of following the ground
     double base_a = 0, base_b = 0;
     std::vector<double> lift;           // over the base, evenly along pts
+    std::vector<double> grade;          // the base itself, smoothed as a road is built, evenly along pts (empty: base_a..b or the ground)
+    std::vector<char> drop;             // as grade: a street right beside it lies lower
     std::vector<std::pair<double, double>> over;  // (where, half width) of what passes sunk under it
     std::vector<std::pair<double, double>> under; // and of what passes over it, sunk itself
     [[nodiscard]] double base_at(double s, const std::function<double(V2d)>& ground) const;
     [[nodiscard]] double lift_at(double s) const;
+    [[nodiscard]] bool drops(double s0, double s1) const; // drop, anywhere in between
 };
 
 struct Cluster { // a crossing: one or more OSM nodes close together
@@ -180,6 +184,16 @@ std::set<std::pair<int, int>> allowed_turns(const Network& n, int cluster, const
 std::vector<std::uint8_t> turn_lanes(const Edge& e, bool against, bool left_hand);
 // Fills the edges' heights over the ground: bridges, their ramps, underpasses. rails: only what must be passed over.
 void solve_levels(Network& n, const std::function<double(V2d)>& ground, const std::vector<std::vector<V2d>>& rails);
+// How well the heights came out, of the pieces as they are laid.
+struct LevelReport {
+    double step = 0, slope = 0, mouth = 0; // worst: between carriageways side by side (m), along a street, a mouth off its crossing's plane (m)
+    V2d step_at, slope_at, mouth_at;
+    std::string step_of, slope_of, mouth_of;
+    int steps = 0, beside = 0;   // places side by side over 0.3 m apart, of so many
+    int jumps = 0, crossings = 0; // crossings with a mouth over 0.15 m off, of so many
+    double steep = 0, walled = 0; // metres steeper than their kind of street is built, metres of ramp between walls
+};
+LevelReport level_report(const Network& n);
 // Trims the edges at the crossings and lays lines and arcs along them. height: the ground (smoothed).
 void lay_pieces(Network& n, const std::function<double(V2d)>& height);
 std::vector<Step> steps_of(const Network& n, const std::vector<std::int64_t>& route);

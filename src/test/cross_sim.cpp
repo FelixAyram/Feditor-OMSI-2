@@ -68,6 +68,90 @@ int main(int argc, char** argv) {
     std::vector<int> ids;
     const std::string mode = argv[3];
     const auto n = static_cast<std::size_t>(argc > 4 ? std::atoi(argv[4]) : 12), from = static_cast<std::size_t>(argc > 5 ? std::atoi(argv[5]) : 0);
+    if (mode == "area" && argc > 5) { // area x y [metres]: every crossing there at its place, the photo beside it
+        const V2d mid{std::atof(argv[4]), std::atof(argv[5])};
+        const double span = argc > 6 ? std::atof(argv[6]) : 400.0;
+        std::vector<std::pair<V2d, Out>> v;
+        for (const auto& e : fs::directory_iterator(dir)) {
+            if (e.path().extension() != ".txt") continue;
+            Out o;
+            if (!load_case(dir, std::atoi(e.path().stem().string().c_str() + 1), o.c)) continue;
+            const auto at = o.c.note.find(" at ");
+            V2d q;
+            if (at == std::string::npos || std::sscanf(o.c.note.c_str() + at, " at %lf,%lf", &q.x, &q.y) != 2) continue;
+            if (std::fabs(q.x - mid.x) > span * 0.5 + 60 || std::fabs(q.y - mid.y) > span * 0.5 + 60) continue;
+            make(o);
+            v.push_back({q, std::move(o)});
+        }
+        ULONG_PTR tok = 0;
+        Gdiplus::GdiplusStartupInput in;
+        Gdiplus::GdiplusStartup(&tok, &in, nullptr);
+        {
+            constexpr int S = 950;
+            const double k = S / span;
+            Gdiplus::Bitmap bmp(S * 2 + 4, S, PixelFormat32bppRGB);
+            Gdiplus::Graphics g(&bmp);
+            g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            g.Clear(Gdiplus::Color(96, 122, 72));
+            for (int pass = 0; pass < 4; ++pass) // photos, streets, crossings, numbers
+                for (auto& [q, o] : v) {
+                    const auto P = [&, q = q](int pn, double x, double y) { return Gdiplus::PointF(static_cast<float>(pn * (S + 4) + S / 2 + (q.x + x - mid.x) * k), static_cast<float>(S / 2 - (q.y + y - mid.y) * k)); };
+                    if (pass == 0 && !o.c.bgr.empty()) {
+                        const int side = o.c.side(), row = (side * 3 + 3) & ~3;
+                        std::vector<unsigned char> px(static_cast<std::size_t>(row) * static_cast<std::size_t>(side));
+                        for (int y = 0; y < side; ++y) std::copy_n(&o.c.bgr[static_cast<std::size_t>(y) * side * 3], side * 3, &px[static_cast<std::size_t>(y) * row]);
+                        Gdiplus::Bitmap im(side, side, row, PixelFormat24bppRGB, px.data());
+                        g.SetClip(Gdiplus::Rect(0, 0, S, S));
+                        const auto c = P(0, -60, 60);
+                        g.DrawImage(&im, Gdiplus::RectF(c.X, c.Y, static_cast<float>(120 * k), static_cast<float>(120 * k)));
+                    }
+                    g.SetClip(Gdiplus::Rect(S + 4, 0, S, S));
+                    if (pass == 1)
+                        for (const auto* l : {&o.c.near_, &o.c.own})
+                            for (const auto& w : *l) {
+                                Gdiplus::Pen pen(l == &o.c.own ? Gdiplus::Color(92, 92, 96) : Gdiplus::Color(70, 80, 100), static_cast<float>(w.half * 2 * k));
+                                std::vector<Gdiplus::PointF> pt;
+                                for (std::size_t i = 0; i < w.x.size(); ++i) pt.push_back(P(1, w.x[i], w.y[i]));
+                                g.DrawLines(&pen, pt.data(), static_cast<int>(pt.size()));
+                            }
+                    if (pass == 2) {
+                        const auto& r = o.r;
+                        std::vector<std::pair<float, std::size_t>> order;
+                        for (std::size_t t = 0; t < r.mesh.triangles.size(); ++t) {
+                            const auto& tr = r.mesh.triangles[t];
+                            order.push_back({(tr.material == 0 ? -1e4f : 0.f) + r.mesh.vertices[tr.i0].position[2] + r.mesh.vertices[tr.i1].position[2] + r.mesh.vertices[tr.i2].position[2], t});
+                        }
+                        std::sort(order.begin(), order.end());
+                        for (const auto& [z, t] : order) {
+                            const auto& tr = r.mesh.triangles[t];
+                            const auto& m = r.materials[tr.material];
+                            const std::string file = path_utf8(m.file.filename());
+                            Gdiplus::Color col(210, 235, 235, 235);
+                            if (tr.material == 0) col = Gdiplus::Color(70, 70, 78);
+                            else if (m.generated == "grass") col = Gdiplus::Color(90, 150, 70);
+                            else if (file == "f4_vereda.bmp") col = Gdiplus::Color(182, 180, 172);
+                            else if (file == "f4_cordon.bmp") col = Gdiplus::Color(140, 140, 136);
+                            Gdiplus::PointF w[3];
+                            int i = 0;
+                            for (const auto vi : {tr.i0, tr.i1, tr.i2}) w[i++] = P(1, r.mesh.vertices[vi].position[0] + r.cx, r.mesh.vertices[vi].position[1] + r.cy);
+                            Gdiplus::SolidBrush b(col);
+                            g.FillPolygon(&b, w, 3);
+                        }
+                    }
+                    if (pass == 3) {
+                        Gdiplus::Font fo(L"Segoe UI", 9);
+                        Gdiplus::SolidBrush b(o.f.score() > 25 ? Gdiplus::Color(255, 60, 40) : Gdiplus::Color(255, 240, 0));
+                        g.DrawString(std::to_wstring(o.c.id).c_str(), -1, &fo, P(1, 0, 0), &b);
+                    }
+                }
+            CLSID png;
+            CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}", &png);
+            bmp.Save(fs::path(argv[2]).c_str(), &png, nullptr);
+        }
+        Gdiplus::GdiplusShutdown(tok);
+        std::printf("%zu crossings\n", v.size());
+        return 0;
+    }
     const bool pick = mode == "some" || mode == "worst" || mode == "all";
     if (pick) {
         for (const auto& e : fs::directory_iterator(dir))

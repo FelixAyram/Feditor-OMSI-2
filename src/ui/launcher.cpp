@@ -8,6 +8,8 @@
 #include "omsi/utf8_win32.hpp"
 #include "ui/win32_dark.hpp"
 #include "gfx/gfx_backend.hpp"
+#include "gfx/gpu_choice.hpp"
+#include "ui/monitors.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -50,6 +52,9 @@ constexpr int IDC_MAP_SEARCH = 1010;
 constexpr int IDC_MAP_CLEAR = 1011;
 constexpr int IDC_ENTRY_SEARCH = 1012;
 constexpr int IDC_ENTRY_CLEAR = 1013;
+constexpr int IDC_CARD = 1015;        // "Placa": automatic / the PC's cards
+constexpr int IDC_MONITOR = 1016;     // where the editor opens
+constexpr int IDC_FULL = 1017;        // over the whole of it, without borders
 constexpr int IDC_GFX = 1014;         // "Gráficos": auto / DirectX 12 / Vulkan / WARP / OpenGL
 
 // Text read from OMSI cfg files is ANSI (system code page) or UTF-8: always keep UTF-8 in memory.
@@ -156,6 +161,9 @@ struct DialogState {
     bool entry_initial_done = false;
     HWND gfxbox = nullptr;
     int gfx_choice = 0; // gfx::backend::Kind
+    HWND cardbox = nullptr, monitorbox = nullptr, fullbox = nullptr;
+    std::vector<std::string> cards, monitors; // the rows' (first: automatic)
+    bool card_touched = false; // (choosing a card that failed again is trying it again)
 };
 
 std::wstring to_wide(const std::string& s) { return omsi::utf8_to_wide(s); }
@@ -463,6 +471,20 @@ std::size_t find_map_index(const std::vector<MapItem>& items, const std::filesys
     return found < items.size() ? found : 0;
 }
 
+// what the graphics and monitor rows say, on every way out that opens a map
+void read_choices(DialogState* st) {
+    const LRESULT g = SendMessageW(st->gfxbox, CB_GETCURSEL, 0, 0);
+    st->gfx_choice = g == CB_ERR ? 0 : static_cast<int>(g);
+    const LRESULT c = SendMessageW(st->cardbox, CB_GETCURSEL, 0, 0);
+    if (st->card_touched && c >= 0 && static_cast<std::size_t>(c) < st->cards.size()) gfx::gpu::choose(st->cards[static_cast<std::size_t>(c)]);
+    auto& p = omsi::ui::monitors::prefs();
+    const auto was = std::pair(p.open, p.open_full);
+    const LRESULT m = SendMessageW(st->monitorbox, CB_GETCURSEL, 0, 0);
+    if (m >= 0 && static_cast<std::size_t>(m) < st->monitors.size()) p.open = st->monitors[static_cast<std::size_t>(m)];
+    p.open_full = SendMessageW(st->fullbox, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    if (was != std::pair(p.open, p.open_full)) omsi::ui::monitors::save();
+}
+
 LRESULT CALLBACK DialogWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto* st = reinterpret_cast<DialogState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
 
@@ -521,6 +543,47 @@ LRESULT CALLBACK DialogWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         mk(0, L"BUTTON", omsi::ui::i18n::tr_litw(L"Editar mapa"), BS_DEFPUSHBUTTON | WS_TABSTOP, 250, 468, 110, 28, IDC_OK);
         mk(0, L"BUTTON", omsi::ui::i18n::tr_litw(L"Solo visualizar"), WS_TABSTOP, 368, 468, 120, 28, IDC_VIEW_ONLY);
         mk(0, L"BUTTON", omsi::ui::i18n::tr_litw(L"Cancelar"), WS_TABSTOP, 496, 468, 80, 28, IDC_CANCEL);
+        // The card that draws (gfx_gpu.txt) and the monitor (feditor_monitors.txt)
+        const auto add = [](HWND box, const std::string& s) { SendMessageW(box, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(to_wide(s).c_str())); };
+        mk(0, L"STATIC", omsi::ui::i18n::tr_litw(L"Placa:"), SS_NOPREFIX, 12, 510, 58, 18, 0);
+        st->cardbox = mk(0, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 72, 506, 220, 200, IDC_CARD);
+        SendMessageW(st->cardbox, CB_SETDROPPEDWIDTH, 380, 0);
+        {
+            st->cards = {std::string()};
+            add(st->cardbox, omsi::ui::i18n::tr_lit("Automática"));
+            const std::string now = gfx::gpu::chosen();
+            int at = 0;
+            for (const auto& c : gfx::gpu::cards()) {
+                if (std::find(st->cards.begin(), st->cards.end(), c.name) != st->cards.end()) continue; // (two alike are one choice)
+                if (c.name == now) at = static_cast<int>(st->cards.size());
+                st->cards.push_back(c.name);
+                add(st->cardbox, c.failed ? c.name + "  " + omsi::ui::i18n::tr_lit("(falló al iniciar)") : c.name);
+            }
+            SendMessageW(st->cardbox, CB_SETCURSEL, static_cast<WPARAM>(at), 0);
+        }
+        mk(0, L"STATIC", omsi::ui::i18n::tr_litw(L"Monitor:"), SS_NOPREFIX, 304, 510, 56, 18, 0);
+        st->monitorbox = mk(0, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 362, 506, 214, 200, IDC_MONITOR);
+        SendMessageW(st->monitorbox, CB_SETDROPPEDWIDTH, 320, 0);
+        {
+            const auto& p = omsi::ui::monitors::prefs();
+            st->monitors = {std::string()};
+            add(st->monitorbox, omsi::ui::i18n::tr_lit("Automático"));
+            int at = 0;
+            for (const auto& m : omsi::ui::monitors::list()) {
+                if (m.key == p.open) at = static_cast<int>(st->monitors.size());
+                st->monitors.push_back(m.key);
+                add(st->monitorbox, m.main ? m.label + "  " + omsi::ui::i18n::tr_lit("(principal)") : m.label);
+            }
+            if (!at && !p.open.empty()) { // (unplugged today: still the one chosen)
+                at = static_cast<int>(st->monitors.size());
+                st->monitors.push_back(p.open);
+                add(st->monitorbox, omsi::ui::i18n::tr_lit("El elegido (desconectado)"));
+            }
+            SendMessageW(st->monitorbox, CB_SETCURSEL, static_cast<WPARAM>(at), 0);
+            st->fullbox = mk(0, L"BUTTON", omsi::ui::i18n::tr_litw(L"Pantalla completa, sin bordes"), BS_AUTOCHECKBOX | WS_TABSTOP, 362, 536, 214, 20, IDC_FULL);
+            SendMessageW(st->fullbox, BM_SETCHECK, p.open_full ? BST_CHECKED : BST_UNCHECKED, 0);
+        }
+        for (HWND h : {st->cardbox, st->monitorbox}) SetWindowTheme(h, L"DarkMode_CFD", nullptr);
 
         update_path_label(st);
         log::info("launcher Win32 dialog: " + std::to_string(st->items.size()) + " maps");
@@ -561,6 +624,10 @@ LRESULT CALLBACK DialogWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 switch_root(st->root_rows[static_cast<std::size_t>(sel)]);
             return 0;
         }
+        if (id == IDC_CARD && code == CBN_SELCHANGE) {
+            st->card_touched = true;
+            return 0;
+        }
         if (id == IDC_MAP_SEARCH && code == EN_CHANGE) {
             refill_map_list(st);
             return 0;
@@ -592,16 +659,14 @@ LRESULT CALLBACK DialogWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (id == IDC_ENTRY && code == LBN_DBLCLK) {
+            read_choices(st);
             st->ok = true;
             st->done = true;
             log::info("launcher entry double-click OK");
             DestroyWindow(hwnd);
             return 0;
         }
-        if (id == IDC_OK || id == IDC_VIEW_ONLY) {
-            const LRESULT g = SendMessageW(st->gfxbox, CB_GETCURSEL, 0, 0);
-            st->gfx_choice = g == CB_ERR ? 0 : static_cast<int>(g);
-        }
+        if (id == IDC_OK || id == IDC_VIEW_ONLY) read_choices(st);
         if (id == IDC_OK) {
             st->ok = true;
             st->view_only = false;
@@ -635,6 +700,7 @@ LRESULT CALLBACK DialogWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_KEYDOWN:
         if (st && wp == VK_RETURN) {
+            read_choices(st);
             st->ok = true;
             st->view_only = false; // Enter = edit mode (default)
             st->done = true;
@@ -677,7 +743,7 @@ bool run_launcher_dialog(DialogState* st) {
 
     HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, cls, omsi::ui::i18n::tr_litw(L"Feditor - Mapa y Entrypoint"),
                                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
-                               600, 548, st->owner, nullptr, wc.hInstance, st);
+                               600, 608, st->owner, nullptr, wc.hInstance, st);
     if (!dlg) {
         log::error("CreateWindowEx launcher failed");
         return false;

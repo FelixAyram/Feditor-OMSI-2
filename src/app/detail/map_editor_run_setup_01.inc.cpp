@@ -147,6 +147,7 @@
         SetClassLongPtrW(hwnd_boot, GCLP_HBRBACKGROUND, reinterpret_cast<LONG_PTR>(omsi::ui::dark::bg_brush()));
         omsi::ui::dark::apply(hwnd_boot);
     }
+    ui::monitors::place_first(window); // the monitor chosen, and over the whole of it
 #endif
     int boot_hidden_frames = 4; // main-loop frames left before it is seen
     boot_trace.mark("glfw_window");
@@ -258,6 +259,51 @@
     int editor_tile_radius_early = editor_ui_settings.editor_tile_radius;
     if (editor_tile_radius_early < 1) editor_tile_radius_early = 1;
     if (editor_tile_radius_early > 20) editor_tile_radius_early = 20;
+    // The start must be on a tile. A map without entry points starts at (0,0), and an entry whose tile index is
+    // not in the list keeps its tile-local numbers: the loader then read the tiles round the first one of the list
+    // while the camera stood over none, and with no tile under it nothing else was ever asked for.
+    bool spawn_on_ground = false; // (its height is only known once the terrain is read)
+    if (!cfg.beamng && !cfg.global.tiles.empty()) {
+        map::EntryPoint& ep = cfg.load_entry;
+        const bool named = !cfg.global.entrypoints.empty() && ep.category >= 0 &&
+                           static_cast<std::size_t>(ep.category) < cfg.global.tiles.size();
+        if (world::find_existing_tile_at_world(cfg.global, ep.position.x, ep.position.y)) {
+            if (!named) ep.category = -1; // (the tile it stands on, not the first of the list)
+        } else {
+            const auto has = [&](std::int32_t gx, std::int32_t gy) {
+                return map::get_kachel_index_with_coord(cfg.global, gx, gy) >= 0;
+            };
+            const map::MapTileRef* home = named ? &cfg.global.tiles[static_cast<std::size_t>(ep.category)] : nullptr;
+            const auto& mc = cfg.global.mapcam;
+            if (!home && mc.valid)
+                if (const auto i = map::get_kachel_index_with_coord(cfg.global, mc.grid_x, mc.grid_y); i >= 0)
+                    home = &cfg.global.tiles[static_cast<std::size_t>(i)];
+            if (!home) { // the first tile with the most neighbours: never a stray one while there is a map elsewhere
+                int best = -1;
+                for (const auto& t : cfg.global.tiles) {
+                    int n = 0;
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx) n += (dx || dy) && has(t.grid_x + dx, t.grid_y + dy);
+                    if (n > best) best = n, home = &t;
+                    if (best == 8) break;
+                }
+            }
+            const auto layout = map::build_map_tile_layout(cfg.global);
+            const auto rc = map::grid_tile_rect_at(cfg.global, layout, home->grid_x, home->grid_y);
+            log::warn("spawn (" + std::to_string(ep.position.x) + "," + std::to_string(ep.position.y) +
+                      ") is on no tile: moved to tile (" + std::to_string(home->grid_x) + "," +
+                      std::to_string(home->grid_y) + ")");
+            if (named) { // (an entry a little past its tile's edge: only brought inside)
+                ep.position.x = std::clamp(ep.position.x, rc.origin_x + 1.f, rc.origin_x + rc.width_m - 1.f);
+                ep.position.y = std::clamp(ep.position.y, rc.origin_y + 1.f, rc.origin_y + rc.height_m - 1.f);
+            } else {
+                ep.position.x = rc.origin_x + rc.width_m * 0.5f;
+                ep.position.y = rc.origin_y + rc.height_m * 0.5f;
+                spawn_on_ground = true;
+            }
+            ep.category = -1;
+        }
+    }
     world::AsyncWorldLoader boot_job{};
     bool boot_job_started = false;
     const bool sync_boot_tiles = []() {
@@ -283,7 +329,7 @@
     if (!renderer.initialize(glfwGetWin32Window(window), static_cast<std::uint32_t>((std::max)(fbw, 1)),
                              static_cast<std::uint32_t>((std::max)(fbh, 1)), true)) {
         log::error("HelloO3dRenderer init failed");
-        if (gfx::backend::relaunch_next()) return 0; // next backend in a new process (docs/GFX_BACKENDS.md)
+        if (gfx::gpu::start_failed("the renderer could not be made") || gfx::backend::relaunch_next()) return 0; // other card / next backend in a new process (docs/GFX_BACKENDS.md)
         return 7;
     }
     boot_trace.mark("dx12_init");

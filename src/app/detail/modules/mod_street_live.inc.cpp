@@ -212,6 +212,7 @@
             std::string err;
         };
         bool adapt = true, click = false;
+        bool pick = false; // (a street tool waits for a click on the map)
         std::unordered_map<std::string, Entry> by_path;
         std::unordered_set<std::string> none;
         std::vector<std::pair<std::int32_t, std::string>> objs, objs_next;
@@ -639,11 +640,11 @@
         return v;
     };
     // the plan done: the streets cut back or split now, its crossing when the worker has it (all one undo step)
-    auto lc_do_plan = [&](LiveCross::Plan p) {
+    auto lc_do_plan = [&](LiveCross::Plan p, bool undo = true) {
         if (!p.ok || view_only) return false;
         if (lc.job && lc.job->kind != 2) lc.job.reset(); // (only something to look at: its thread ends on its own)
         if (lc.job) return false;
-        push_undo("one_click_crossing");
+        if (undo) push_undo("one_click_crossing");
         std::vector<std::int32_t> nid;
         if (!p.added.empty()) alloc_spline_ids(p.added.size(), nid);
         for (std::size_t k = 0; k < p.added.size(); ++k) {
@@ -689,7 +690,7 @@
         lc.shown.reset();
         return lc_start(2, p.replaces, std::move(e), std::move(pack));
     };
-    auto lc_owns_click = [&]() { return lc.click && lc.plan.ok && !junc.active && edit_mode == EditMode::None && !view_only; };
+    auto lc_owns_click = [&]() { return lc.pick || lc.click && lc.plan.ok && !junc.active && edit_mode == EditMode::None && !view_only; };
     // ---- drawing ----
     auto lc_tint_result = [&](const editor::JunctionResult& r, auto& proj, ImDrawList* dl) {
         static std::vector<ImVec2> v;
@@ -915,7 +916,7 @@
             lc.fresh = 0;
         }
         // under the mouse: what a click would make
-        if (!lc.click || edit_mode != EditMode::None || panel.imgui_state().spray_enabled) {
+        if (!lc.click || lc.pick || edit_mode != EditMode::None || panel.imgui_state().spray_enabled) {
             if (lc.plan.ok || (lc.shown && lc.shown->kind == 0)) lc.plan = {}, lc.shown.reset();
         } else {
             float mx = 0.f, my = 0.f;
@@ -972,6 +973,7 @@
             }
         }
     };
+#include "mod_street_tools.inc.cpp"
     // Herramientas: these tools' entries
     ui::set_extra_tools_menu([&]() {
         namespace i18n = omsi::ui::i18n;
@@ -990,10 +992,17 @@
         if (ImGui::MenuItem(i18n::tr_lit("Objetos en fila al costado"), nullptr, row_obj.open)) row_obj.open = !row_obj.open;
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", i18n::tr_lit("Luces, árboles o conos cada tantos metros al costado de las calles elegidas, con azar y salteos."));
+        ImGui::MenuItem(i18n::tr_lit("Herramientas de calle"), nullptr, &st.open);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::tr_lit("Mano única, carriles, lomos, calles sin salida, pasos a nivel, Metrobús, puentes, farolas, paradas, manzanas, "
+                                                 "rotondas ovaladas, onda verde y comparar con una línea."));
     });
 #include "mod_street_live_test.inc.cpp"
     auto junx_draw_ui = [&]() {
         row_draw();
+        st_draw();
+        st_tick();
         street_live_tick();
+        st_view();
         street_live_test();
     };

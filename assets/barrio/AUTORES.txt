@@ -1,0 +1,60 @@
+Los frentes de las casas, negocios, fabricas y edificios de openMapper son fotos reales de
+la provincia y la ciudad de Buenos Aires, de Wikimedia Commons y de Panoramax Argentina.
+Estan recortadas, enderezadas y retocadas (se sacaron autos, personas, cables y marcas;
+algunas paredes estan pintadas de otro color). Hay que dejar este archivo junto a ellas.
+
+The fronts of openMapper's houses, shops, factories and flats are photographs of Buenos
+Aires from Wikimedia Commons and Panoramax Argentina, cropped, straightened and retouched
+(cars, people, cables and brand names taken away; some walls painted another colour).
+Keep this file beside them.
+
+barrio_v4a.dds, barrio_v4a_noche.dds (barrio_v2a, barrio_v3a before 0.7.5): CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/), la casa de Boedo CC BY 2.0
+(https://creativecommons.org/licenses/by/2.0/)
+  Just a Man: https://commons.wikimedia.org/wiki/File:Casa_en_Ciudadela,_Provincia_de_Buenos_Aires.jpg
+  Just a Man: https://commons.wikimedia.org/wiki/File:Casa_en_Morón,_Provincia_de_Buenos_Aires.jpg
+  Just a Man: https://commons.wikimedia.org/wiki/File:Pasaje_Lagleyze,_Morón,_Provincia_de_Buenos_Aires.jpg
+  Just a Man: https://commons.wikimedia.org/wiki/File:Casas_en_Morón,_Provincia_de_Buenos_Aires.jpg
+  Just a Man: https://commons.wikimedia.org/wiki/File:Calle_Camarones_en_Versalles,_Ciudad_de_Buenos_Aires.jpg
+  Just a Man: https://commons.wikimedia.org/wiki/File:Casas_sobre_la_Calle_Irigoyen_en_Versalles,_Ciudad_de_Buenos_Aires_-_(2).jpg
+  Just a Man: https://commons.wikimedia.org/wiki/File:Calle_Bruselas,_Villa_Real,_Buenos_Aires_(Septiembre_2026)_-_(1).jpg
+  Just a Man: https://commons.wikimedia.org/wiki/File:Edificios_en_Villa_Real_(esquina_Irigoyen_y_Nogoyá).jpg
+  Just a Man: https://commons.wikimedia.org/wiki/File:Residencia_geriátrica_Manfredi_Jesús.jpg
+  Just a Man: https://commons.wikimedia.org/wiki/File:Taller_de_chapa_y_pintura_en_Caseros,_Provincia_de_Buenos_Aires.jpg
+  Just a Man: https://commons.wikimedia.org/wiki/File:Panadería_Las_Américas_en_Morón,_Provincia_de_Buenos_Aires.jpg
+  Just a Man: https://commons.wikimedia.org/wiki/File:Bar_A-Coruña_en_Villa_Real,_Ciudad_de_Buenos_Aires.jpg
+  Just a Man: https://commons.wikimedia.org/wiki/File:Calle_Gobernador_Inocencio_Arias,_Castelar.jpg
+  Just a Man: https://commons.wikimedia.org/wiki/File:Sede_de_Industrias_Darc_S.A._Clark_Argentina_en_Villa_Real,_CABA.jpg
+  Just a Man: https://commons.wikimedia.org/wiki/File:Fábrica_y_sede_de_Colombraro_en_Villa_Maipú_-_(1).jpg
+  Just a Man: https://commons.wikimedia.org/wiki/File:Distribuidora_de_IVESS_El_Jumillano_S.A._-_(2).jpg
+  Just a Man: https://commons.wikimedia.org/wiki/File:Fábrica_de_Axal_en_Ciudadela,_fachada_trasera.jpg
+  Just a Man: https://commons.wikimedia.org/wiki/File:Axal_S.A.,_sede_y_local_de_ventas_en_Ciudadela.jpg
+  Just a Man: https://commons.wikimedia.org/wiki/File:Entrada_de_la_planta_de_Sherwin-Williams_en_Ciudadela.jpg
+  Sergio Moises Panei Pitrau: https://commons.wikimedia.org/wiki/File:Panadería_abandonada_en_Florencio_Varela,_provincia_de_Buenos_Aires,_Argentina.jpg
+  Dan DeLuca (CC BY 2.0): https://commons.wikimedia.org/wiki/File:Grey_house_in_boedo.jpg
+
+barrio_v4b.dds, barrio_v4b_noche.dds (barrio_v2b, barrio_v3b before 0.7.5): CC BY-SA 4.0
+(https://creativecommons.org/licenses/by-sa/4.0/)
+  Juanelebe: https://commons.wikimedia.org/wiki/File:Barrio_Las_Mil_Casas_2,_Tolosa.jpg
+  Patricurcio: https://commons.wikimedia.org/wiki/File:Villa_Sarmiento_-_Mitre.jpg
+  Veronica Johansen (CC BY-SA 3.0): https://commons.wikimedia.org/wiki/File:Barrio_Fecoovima_Gregorio_de_Laferrere_-_panoramio.jpg
+  Fernando Martello: https://commons.wikimedia.org/wiki/File:Carniceria_res_en_vicentelopez.jpg
+  Fernando Martello: https://commons.wikimedia.org/wiki/File:Locales_comerciales_calle_costa_acassuso.jpg
+  Just a Man (CC BY 4.0): https://commons.wikimedia.org/wiki/File:Calle_Camarones_en_Versalles,_Ciudad_de_Buenos_Aires.jpg
+  Just a Man (CC BY 4.0): https://commons.wikimedia.org/wiki/File:Sede_de_Industrias_Darc_S.A._Clark_Argentina_en_Villa_Real,_CABA.jpg
+  Just a Man (CC BY 4.0): https://commons.wikimedia.org/wiki/File:Entrada_de_la_planta_de_Sherwin-Williams_en_Ciudadela.jpg
+
+barrio_v4c.dds, barrio_v4d.dds, barrio_v4e.dds, barrio_v4f.dds and the same with _noche
+(barrio_v3c, barrio_v3d in 0.7.4): CC BY-SA 4.0
+(https://creativecommons.org/licenses/by-sa/4.0/)
+  Bastian Greshake Tzovaras, Panoramax Argentina (https://panoramax.libre.net.ar):
+    La Plata, https://panoramax.libre.net.ar/sequence/90292ebb-2f53-4606-b415-a81d3760f6ba
+    La Plata, https://panoramax.libre.net.ar/sequence/538b0eaa-9408-4585-9cd6-68be515260f6
+    Lujan, https://panoramax.libre.net.ar/sequence/419fb726-943c-4f28-8160-733cf65b984e
+    San Isidro, https://panoramax.libre.net.ar/sequence/12d77845-ea01-4a39-97a2-911c94f36f9f
+    San Isidro, https://panoramax.libre.net.ar/sequence/c4890726-ec07-4134-b182-683bf4bbf9c4
+    Boulogne, https://panoramax.libre.net.ar/sequence/a03d287f-1acd-4cc2-9ad9-45ec14ea2bb0
+  y para las paredes ciegas y los techos / and for the blind walls and roofs:
+  Just a Man (CC BY 4.0): https://commons.wikimedia.org/wiki/File:Calle_Camarones_en_Versalles,_Ciudad_de_Buenos_Aires.jpg
+  Just a Man (CC BY 4.0): https://commons.wikimedia.org/wiki/File:Sede_de_Industrias_Darc_S.A._Clark_Argentina_en_Villa_Real,_CABA.jpg
+  Just a Man (CC BY 4.0): https://commons.wikimedia.org/wiki/File:Entrada_de_la_planta_de_Sherwin-Williams_en_Ciudadela.jpg

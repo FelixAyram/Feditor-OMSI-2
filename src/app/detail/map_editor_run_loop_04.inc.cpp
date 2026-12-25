@@ -456,6 +456,33 @@
                                 fire_place_asmr(editor::PlaceFxKind::PlaceBounce, o.position.x, o.position.y,
                                                 o.position.z, object_place_radius(o.id), o.id,
                                                 editor::SfxCue::StonePlace);
+                                // A bus stop needs somewhere to wait: people only appear on the places of a "people
+                                // standing" object close by. (o ends here: edit_objects grows)
+                                if (const auto* stop_sco = sco::load_sco(o.sco_path); stop_sco && stop_sco->special == sco::ScoSpecial::Busstop) {
+                                    const auto crowd = cfg.omsi_root / "Sceneryobjects" / "Generic" / "people_standing_small.sco";
+                                    bool have = false;
+                                    for (const auto& q : edit_objects)
+                                        have |= std::hypot(q.position.x - o.position.x, q.position.y - o.position.y) < 25.f &&
+                                                q.sco_path.filename().string().rfind("people_standing", 0) == 0;
+                                    std::error_code crowd_ec;
+                                    if (!have && std::filesystem::exists(crowd, crowd_ec)) {
+                                        const float h = o.rotation_deg.x * 0.017453292f;
+                                        map::MapObjectInst w{};
+                                        w.id = next_object_id();
+                                        w.sco_path = crowd;
+                                        w.position = o.position;
+                                        w.position.x += std::cos(h) * 1.6f - std::sin(h) * 4.f;
+                                        w.position.y += -std::sin(h) * 1.6f - std::cos(h) * 4.f;
+                                        w.rotation_deg.x = o.rotation_deg.x;
+                                        fill_sco_map_extras(w);
+                                        edit_objects.push_back(w);
+                                        spawn_editor_object_gpu(edit_objects.back());
+                                        upsert_transient_object(edit_objects.back());
+                                        persist_editor_xy(w.position.x, w.position.y);
+                                        refresh_editor_lists();
+                                        panel.set_status(omsi::ui::i18n::tr_lit("Parada puesta, con lugar para que espere la gente"));
+                                    }
+                                }
                             }
                         } else if (edit_mode == EditMode::EditSplineGrad && selected_spline >= 0 &&
                                    static_cast<std::size_t>(selected_spline) < edit_splines.size()) {
@@ -6611,8 +6638,13 @@
                 preview_remesh_ms = 0.0;
                 preview_remesh_n = 0;
                 renderer.render();
+                ui::second::present(); // the second monitor's window, if there is one
+                static int s_pictures = 0; // (the driver compiles and uploads for a while after the first one)
+                if (s_pictures < 90 && ++s_pictures == 90) gfx::gpu::start_ready();
             } catch (const std::exception& ex) {
                 log::error(std::string("renderer.render: ") + ex.what());
+                static int s_failed = 0;
+                if (gfx::gpu::starting() && ++s_failed == 5 && gfx::gpu::start_failed(ex.what())) TerminateProcess(GetCurrentProcess(), 0);
             } catch (...) {
                 log::error("renderer.render: unknown exception");
             }

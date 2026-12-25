@@ -190,6 +190,130 @@ static Turned box_of(const std::vector<V2d>& p) {
     return o;
 }
 
+// The squares nobody has mapped: a block with streets all round it, green on the photo and without houses. And the paths
+// of those that have none on the map: the lines across them that are not grass.
+void Gen::find_squares() {
+    const auto plant = [](Rgb c) { return c.g > c.r * 1.02f && c.g > c.b * 1.12f; };
+    constexpr double kStep = 4;
+    const double span = fr.tile_span();
+    std::map<std::pair<int, int>, std::uint8_t> grid; // 1 open ground, 2 also green, 4 a building or something mapped
+    std::vector<std::vector<std::pair<std::pair<int, int>, std::uint8_t>>> part(tiles.size());
+    parallel(static_cast<int>(tiles.size()), workers(), job, [&](int i) {
+        const auto k = tiles[static_cast<std::size_t>(i)];
+        const V2d o = fr.tile_origin(k.first, k.second);
+        if (!has_aerial(o + V2d{span / 2, span / 2})) return;
+        for (int y = static_cast<int>(std::ceil(o.y / kStep)); y * kStep < o.y + span; ++y)
+            for (int x = static_cast<int>(std::ceil(o.x / kStep)); x * kStep < o.x + span; ++x) {
+                const V2d p{x * kStep, y * kStep};
+                if (road_gap(p) < 0.3) continue;
+                std::uint8_t v = plant(color(p, 2)) ? 3 : 1;
+                if (area_at(p, 0b1111111u) >= 0) v |= 4;
+                part[static_cast<std::size_t>(i)].push_back({{x, y}, v});
+            }
+    });
+    if (job.cancelled()) return;
+    for (const auto& v : part) grid.insert(v.begin(), v.end());
+    static const Tags none;
+    std::set<std::pair<int, int>> done;
+    int found = 0, lines = 0;
+    for (const auto& [from, v0] : grid) {
+        if (!done.insert(from).second) continue;
+        std::vector<std::pair<int, int>> in{from};
+        int green_ = 0, other = 0;
+        bool edge = false;
+        for (std::size_t i = 0; i < in.size(); ++i) {
+            const auto c = in[i];
+            const auto v = grid.find(c)->second;
+            green_ += (v & 2) != 0, other += (v & 4) != 0;
+            for (const auto& [dx, dy] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                const std::pair<int, int> n{c.first + dx, c.second + dy};
+                if (grid.count(n)) {
+                    if (done.insert(n).second) in.push_back(n);
+                } else if (TileKey k; fr.tile_of({n.first * kStep, n.second * kStep}, k.first, k.second), !tile_order.count(k)) edge = true;
+            }
+        }
+        const auto n = static_cast<int>(in.size());
+        const double size = n * kStep * kStep;
+        if (edge || size < 600 || size > 30000 || green_ * 100 < n * 55 || other * 100 > n * 4) continue;
+        std::vector<V2d> pts, hull; // its outline: a square has no dents worth a name
+        for (const auto& c : in) pts.push_back({c.first * kStep, c.second * kStep});
+        std::sort(pts.begin(), pts.end(), [](V2d a, V2d b) { return std::tie(a.x, a.y) < std::tie(b.x, b.y); });
+        for (int turn = 0; turn < 2; ++turn) {
+            const auto base = hull.size();
+            for (const V2d p : pts) {
+                while (hull.size() >= base + 2 && cross(hull.back() - hull[hull.size() - 2], p - hull.back()) <= 0) hull.pop_back();
+                hull.push_back(p);
+            }
+            hull.pop_back();
+            std::reverse(pts.begin(), pts.end());
+        }
+        if (hull.size() < 3) continue;
+        const Turned b = box_of(hull);
+        if (area_size(hull) > size * 1.25 || b.w < 18) continue; // (a verge, a median)
+        Area a;
+        a.p = std::move(hull);
+        a.lo = a.hi = a.p[0];
+        for (const V2d p : a.p) a.lo = {(std::min)(a.lo.x, p.x), (std::min)(a.lo.y, p.y)}, a.hi = {(std::max)(a.hi.x, p.x), (std::max)(a.hi.y, p.y)};
+        a.kind = 2, a.use = Use::park, a.tags = &none;
+        a.id = -(std::int64_t{1} << 60) + static_cast<std::int64_t>(from.first) * 4000037 + from.second; // (nothing of the map has that)
+        const auto c0 = cell(a.lo, 100), c1 = cell(a.hi, 100);
+        for (int x = c0.first; x <= c1.first; ++x)
+            for (int y = c0.second; y <= c1.second; ++y) area_grid[{x, y}].push_back(static_cast<int>(areas.size()));
+        areas.push_back(std::move(a));
+        ++found;
+    }
+    const auto add_walk = [&](V2d a, V2d b) {
+        const V2d d = norm(b - a);
+        for (double s = 0; s < len(b - a); s += 2) {
+            walk_grid[cell(a + d * s, 10)].push_back(static_cast<int>(walks.size()));
+            walks.push_back({a + d * s, d, static_cast<int>(walks.size())});
+        }
+        ++lines;
+    };
+    const auto mapped = walks.size();
+    for (const auto& a : areas) {
+        if (a.use != Use::park && a.use != Use::plaza) continue;
+        const double size = area_size(a.p);
+        const Turned b = box_of(a.p);
+        if (size < 900 || size > 40000 || b.w < 24 || size < b.l * b.w * 0.6) continue;
+        TileKey k;
+        fr.tile_of(b.c, k.first, k.second);
+        if (!tile_order.count(k)) continue;
+        std::size_t has = 0;
+        for (std::size_t i = 0; i < mapped; ++i) has += in_area(a, walks[i].p);
+        if (static_cast<double>(has) * 2 > b.w * 0.5) continue; // (its paths are on the map)
+        const V2d l = b.d * (b.l * 0.5), r = right_of(b.d) * (b.w * 0.5);
+        const std::pair<V2d, V2d> across[] = {{b.c - l - r, b.c + l + r}, {b.c - l + r, b.c + l - r}, {b.c - l, b.c + l}, {b.c - r, b.c + r}};
+        int laid = 0, hidden = 0;
+        for (const auto& [p, q] : across) {
+            const V2d d = norm(q - p), side = right_of(d);
+            int path = 0, grass = 0, all = 0;
+            for (double s = 3; s < len(q - p) - 3; s += 2) {
+                const V2d at = p + d * s;
+                if (!in_area(a, at) || !has_aerial(at)) continue;
+                ++all;
+                int is = 0; // (the photo lies up to 3 m off the map)
+                for (const double x : {-3.0, -1.5, 0.0, 1.5, 3.0}) {
+                    const Rgb c = color(at + side * x, 1);
+                    const float g = light_of(c);
+                    if (g < 72) is |= 4; // under a tree
+                    else is |= plant(c) ? 1 : 2;
+                }
+                if (is & 2) ++path;
+                else if (!(is & 4)) ++grass;
+            }
+            if (all < 6) continue;
+            const bool known = (path + grass) * 100 >= all * 35;
+            hidden += !known;
+            if (!known || path * 100 < (path + grass) * 72) continue;
+            add_walk(p + d * 1.5, q - d * 1.5), ++laid;
+        }
+        // (all of it under its trees: the two diagonals every square has)
+        if (!laid && hidden >= 3 && size > 2500) add_walk(across[0].first, across[0].second), add_walk(across[1].first, across[1].second);
+    }
+    log::info("routegen: " + std::to_string(found) + " squares on the photo that nobody has mapped, " + std::to_string(lines) + " paths seen across squares");
+}
+
 // Benches, lamps, bins, fountains, playgrounds, goals, tombs.
 void Gen::add_places(map::MapTileData& t) {
     const V2d org = fr.tile_origin(t.grid_x, t.grid_y);
@@ -220,24 +344,41 @@ void Gen::add_places(map::MapTileData& t) {
         int what; // 0 bench, 1 bin, 2 fountain, 3 monument
     };
     std::vector<Seen> seen;
-    for (const auto& [id, n] : osm.nodes) {
-        if (n.tags.empty()) continue;
-        const std::string &am = tag(n.tags, "amenity"), &hi = tag(n.tags, "historic");
-        const int what = am == "bench" ? 0 : am == "waste_basket" ? 1 : am == "fountain" ? 2 : hi == "monument" || hi == "memorial" ? 3 : -1;
-        if (what < 0) continue;
-        const V2d p = fr.to_plane(n.lat, n.lon);
-        if (p.x < org.x - 300 || p.y < org.y - 300 || p.x > org.x + span + 300 || p.y > org.y + span + 300) continue;
-        // (a memorial is a plaque on a wall more often than not)
-        if (what == 3 && hi == "memorial" && tag(n.tags, "memorial") != "statue" && tag(n.tags, "memorial") != "obelisk" && area_at(p, 1u << 2) < 0) continue;
+    const auto statue = [](const Tags& g) {
+        const std::string& k = tag(g, "artwork_type");
+        return tag(g, "tourism") == "artwork" && (k == "statue" || k == "sculpture" || k == "bust" || k == "installation");
+    };
+    const auto note = [&](V2d p, int what, const Tags& tags) {
+        if (p.x < org.x - 300 || p.y < org.y - 300 || p.x > org.x + span + 300 || p.y > org.y + span + 300) return;
         seen.push_back({p, what});
-        if (!inside(p) || !near_street(p, 120)) continue;
+        if (!inside(p) || !near_street(p, 120)) return;
         const Walk* w = walk_near(p, 8);
         double h = w ? heading_of(w->d) : 0;
-        if (const auto& dir = tag(n.tags, "direction"); what == 0 && !dir.empty() && dir[0] >= '0' && dir[0] <= '9') h = std::atof(dir.c_str()) + 90;
+        if (const auto& dir = tag(tags, "direction"); what == 0 && !dir.empty() && dir[0] >= '0' && dir[0] <= '9') h = std::atof(dir.c_str()) + 90;
         if (what == 0) stand(bench, p, h, 0.5, 0.0);
         else if (what == 1) stand(bin, p, h, 0.3, 0.0);
         else if (what == 2) stand(fountain, p, h, 2.6);
         else stand(monument, p, h, 1.6);
+    };
+    for (const auto& [id, n] : osm.nodes) {
+        if (n.tags.empty()) continue;
+        const std::string &am = tag(n.tags, "amenity"), &hi = tag(n.tags, "historic");
+        const int what = am == "bench" ? 0 : am == "waste_basket" ? 1 : am == "fountain" ? 2 : hi == "monument" || hi == "memorial" || statue(n.tags) ? 3 : -1;
+        if (what < 0) continue;
+        const V2d p = fr.to_plane(n.lat, n.lon);
+        // (a memorial is a plaque on a wall more often than not)
+        if (what == 3 && hi == "memorial" && tag(n.tags, "memorial") != "statue" && tag(n.tags, "memorial") != "obelisk" && tag(n.tags, "memorial") != "bust" && area_at(p, 1u << 2) < 0) continue;
+        note(p, what, n.tags);
+    }
+    for (const auto& [id, w] : osm.ways) { // (a fountain or a monument drawn with its outline)
+        const std::string &am = tag(w.tags, "amenity"), &hi = tag(w.tags, "historic");
+        const int what = am == "fountain" ? 2 : hi == "monument" || (hi == "memorial" && tag(w.tags, "building").empty()) || statue(w.tags) ? 3 : -1;
+        if (what < 0) continue;
+        V2d c{};
+        double m = 0;
+        for (const auto q : w.nodes)
+            if (const auto it = osm.nodes.find(q); it != osm.nodes.end()) c = c + fr.to_plane(it->second.lat, it->second.lon), m += 1;
+        if (m > 0) note(c * (1 / m), what, w.tags);
     }
     std::sort(seen.begin(), seen.end(), [](const Seen& a, const Seen& b) { return a.p.x != b.p.x ? a.p.x < b.p.x : a.p.y < b.p.y; });
     std::map<std::pair<int, int>, o3d::WritableMesh> graves; // 64 m cells
@@ -279,7 +420,15 @@ void Gen::add_places(map::MapTileData& t) {
                 if ((s.what == 0 || s.what >= 2) && in_area(a, s.p)) ++(s.what ? marks : benches);
             // something to look at in the middle of a big one
             V2d c = b.c;
-            if (size > 3500 && size < 60000 && marks == 0 && free_at(c, 5) && !other_use(c) && near_street(c, reach)) {
+            // (only where the photo has a paved round there; without a photo, as squares usually are)
+            int paved = 0, spots = 0;
+            if (has_aerial(c))
+                for (double y = -5; y <= 5; y += 1)
+                    for (double x = -5; x <= 5; x += 1) {
+                        const Rgb q = color(c + V2d{x, y}, 0);
+                        ++spots, paved += light_of(q) > 85 && !(q.g > q.r * 1.02f && q.g > q.b * 1.12f);
+                    }
+            if (size > 1800 && size < 60000 && marks == 0 && (spots ? paved * 100 > spots * 55 : size > 3500) && free_at(c, 5) && !other_use(c) && near_street(c, reach)) {
                 if (const Walk* w = walk_near(c, 2.5)) c = c + right_of(w->d) * 3.5; // (not on the path itself)
                 const auto& sco = (h & 1) && !fountain.empty() ? fountain : monument;
                 if (free_at(c, 3) && stand(sco, c, heading_of(b.d), 2.8) && benches < 3 && !bench.empty())
@@ -551,6 +700,31 @@ void Gen::add_green(map::MapTileData& t) {
             if (b.edge < 0 || b.side < 0.45 || !b.walk) continue; // (a corner, a street that bends)
             if (road_gap(q, at->edge) < 0.5) continue;
             if (plant(q, (std::min)(r, 5.0), h, 4.2)) break;
+        }
+    }
+    // A row with a gap: where the photo has leaves over the kerb between two trees, one stands there that ran together
+    // with its neighbours on the photo.
+    {
+        const auto leafy = [&](V2d p) {
+            int m = 0;
+            for (const V2d q : {V2d{0, 0}, V2d{1.2, 0}, V2d{-1.2, 0}, V2d{0, 1.2}, V2d{0, -1.2}}) {
+                const Rgb c = color(p + q, 0);
+                const float s = c.r + c.g + c.b;
+                m += s > 75 && s < 400 && 2 * c.g - c.r - c.b > 0.1f * s && c.g > c.r && c.b < c.r * 1.12f;
+            }
+            return m >= 4;
+        };
+        for (std::size_t i = 0; i + 1 < rs.size(); ++i) {
+            const Rs& q = rs[i];
+            if (q.edge < 0 || q.lv != 0 || i % 2 || !inside(q.p) || net.edges[static_cast<std::size_t>(q.edge)].cls.rank >= 3) continue;
+            for (const int s : {-1, 1}) {
+                if ((s < 0 ? q.wl : q.wr) < 1.4) continue;
+                const V2d kerb = right_of(q.d) * static_cast<double>(s), foot = q.p + kerb * (q.road + 0.75);
+                if (!inside(foot) || !leafy(foot) || !leafy(foot - kerb * 1.8) || !leafy(foot + kerb * 0.8)) continue; // (as far out over the street)
+                const Beside b = beside(foot);
+                if (b.edge < 0 || b.side < 0.45 || !b.walk || road_gap(foot, q.edge) < 0.5) continue;
+                plant(foot, 3.0, hash_of(static_cast<std::int64_t>(foot.x * 4), static_cast<std::int64_t>(foot.y * 4)), 6.5);
+            }
         }
     }
     const std::size_t street = n;

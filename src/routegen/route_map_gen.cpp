@@ -19,6 +19,7 @@
 #include "routegen/art.hpp"
 #include "routegen/photo_read.hpp"
 #include "routegen/extend.hpp"
+#include "routegen/fronts.hpp"
 #include "routegen/zone.hpp"
 #include "editor/editor_ground.hpp"
 #include "routegen/graph.hpp"
@@ -43,9 +44,11 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <limits>
 #include <locale>
 #include <map>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -180,8 +183,7 @@ public:
     void need(double lat, double lon) {
         double fx = 0, fy = 0;
         want_.insert(key(lat, lon, fx, fy));
-        want_.insert(key(lat + 0.002, lon + 0.002, fx, fy));
-        want_.insert(key(lat - 0.002, lon - 0.002, fx, fy));
+        for (const double d : {0.002, 0.009}) want_.insert(key(lat + d, lon + d, fx, fy)), want_.insert(key(lat - d, lon - d, fx, fy)); // (prepare_heights looks a kilometre round)
     }
     int load(Job& job) {
         std::vector<std::pair<int, int>> v(want_.begin(), want_.end());
@@ -210,7 +212,7 @@ public:
         });
         return ok;
     }
-    [[nodiscard]] double at(double lat, double lon) const {
+    [[nodiscard]] double at(double lat, double lon) const { // (NaN: no data there)
         double fx = 0, fy = 0;
         const auto k = key(lat, lon, fx, fy);
         const double px = fx * 256 - 0.5, py = fy * 256 - 0.5;
@@ -235,7 +237,7 @@ private:
         if (x > 255) ++k.first, x -= 256;
         if (y > 255) ++k.second, y -= 256;
         const auto it = img_.find(k);
-        if (it == img_.end() || !it->second.ok()) return 0.0;
+        if (it == img_.end() || !it->second.ok()) return std::numeric_limits<double>::quiet_NaN();
         const Rgb c = it->second.at(x, y);
         return (std::max)(-20.0, c.r * 256.0 + c.g + c.b / 256.0 - 32768.0);
     }
@@ -271,16 +273,20 @@ struct Stop {
     double s = 0;            // along the driving direction, on the laid part of the edge
     std::int32_t id = 0;     // the bus_stop object
     bool bare = false;       // no sign nor shelter: where a line that only crosses begins or ends
+    int begins = 0, ends = 0, passes = 0; // how many of the lines begin, end and go on here
     bool start_only = false; // not a stop: where a map without a line puts the player's bus
     TileKey tile{};
+    int plat = 0, plat_len = 0; // a Metrobus' station: its platform's width (dm) and length (m); 0: no room for one
 };
 
 struct Route {
     LineVariant v;
     std::vector<std::int64_t> nodes;
     std::vector<std::pair<std::string, V2d>> raw_stops;
+    std::vector<int> raw_at; // when it is at each, seconds since the first (the agency's timetable; empty: not known)
     std::vector<Step> steps;
     std::vector<std::pair<int, int>> stops; // (step, index into Gen::stops)
+    std::vector<int> stops_at; // as raw_at, of each of `stops`; -1 not known
     double before = 0, whole = 0; // metres of its real way before what the map has of it, and of all of it (0 not known)
     bool nearby = false;
     bool crossing = false; // (a line that only crosses the streets there are)
@@ -381,8 +387,45 @@ struct Gen {
     struct Plate { // a crossing on the ground: its middle, how far out its streets begin
         V2d c;
         double r = 0;
+        bool flat = false; // its mouths are on one plane: z at c, rising by g
+        double z = 0;
+        V2d g{};
     };
     std::vector<Plate> plates;
+    std::map<std::pair<int, int>, std::vector<int>> plate_grid; // by 40 m
+    template <class Ends> void add_plate(V2d c, double r, const Ends& ends) { // ends: their p and z
+        Plate q;
+        q.c = c, q.r = r;
+        double x = 0, y = 0, z = 0, xx = 1, yy = 1, xy = 0, xz = 0, yz = 0;
+        const double n = static_cast<double>(ends.size());
+        for (const auto& e : ends) x += e.p.x / n, y += e.p.y / n, z += e.z / n;
+        for (const auto& e : ends) {
+            const double dx = e.p.x - x, dy = e.p.y - y, dz = e.z - z;
+            xx += dx * dx, yy += dy * dy, xy += dx * dy, xz += dx * dz, yz += dy * dz;
+        }
+        const double det = xx * yy - xy * xy;
+        q.g = {(xz * yy - yz * xy) / det, (yz * xx - xz * xy) / det};
+        q.z = z + dot(q.g, c - V2d{x, y});
+        q.flat = ends.size() >= 2 && len(q.g) < 0.12;
+        for (const auto& e : ends) q.flat = q.flat && std::fabs(q.z + dot(q.g, e.p - c) - e.z) < 0.25;
+        const auto lo = cell(c - V2d{r + 4, r + 4}), hi = cell(c + V2d{r + 4, r + 4});
+        for (int a = lo.first; a <= hi.first; ++a)
+            for (int b = lo.second; b <= hi.second; ++b) plate_grid[{a, b}].push_back(static_cast<int>(plates.size()));
+        plates.push_back(q);
+    }
+    // The streets' height at p, on a crossing its plane: between its mouths a mean of their middle lines is not on it,
+    // and grass came through the asphalt there.
+    [[nodiscard]] double on_plate(V2d p, double z) const {
+        const auto it = plate_grid.find(cell(p));
+        if (it == plate_grid.end()) return z;
+        double best = 0, at = z;
+        for (const int i : it->second) {
+            const auto& q = plates[static_cast<std::size_t>(i)];
+            if (!q.flat) continue;
+            if (const double w = (std::clamp)((q.r + 4 - len(p - q.c)) / 6, 0.0, 1.0); w > best) best = w, at = q.z + dot(q.g, p - q.c);
+        }
+        return z + (at - z) * best;
+    }
     std::vector<Rs> rs;
     std::map<std::pair<int, int>, std::vector<int>> rs_grid;
     enum class Use { none, park, plaza, playground, pitch, cemetery, school, parking };
@@ -449,7 +492,7 @@ struct Gen {
         for (int i = 0; i < 7; ++i) kern[i] = std::exp(-0.16 * (i - 3) * (i - 3)), ks += kern[i];
         for (int i = 0; i < 13; ++i) wide[i] = std::exp(-0.08 * (i - 6) * (i - 6)), wsum += wide[i];
         parallel(static_cast<int>(v.size()), workers(), job, [&](int i) {
-            constexpr int R = 4, F = 6, B = 24, M = 2 * R + F + B, W = kHb + 2 * M; // (what each step below reaches)
+            constexpr int R = 4, P = 2, F = 6, B = 24, E = 8, T = 4, C = B + T + E, M = C + 2 * R + 2 * P + F + B, W = kHb + 2 * M; // (what each step below reaches)
             std::vector<double> raw(W * W), mid(W * W);
             const int gx = v[static_cast<std::size_t>(i)].first * kHb - M, gy = v[static_cast<std::size_t>(i)].second * kHb - M;
             for (int y = 0; y < W; ++y)
@@ -461,29 +504,70 @@ struct Gen {
                 for (int y = from; y < W - from; ++y)
                     for (int x = from; x < W - from; ++x) raw[static_cast<std::size_t>(y * W + x)] = at(mid, y * W + x, W);
             };
+            // (where no picture came: as the nearest there is)
+            for (const int step : {1, W})
+                for (int a = 0; a < W; ++a) {
+                    const auto cell_at = [&](int b) -> double& { return raw[static_cast<std::size_t>(step == 1 ? a * W + b : b * W + a)]; };
+                    for (int b = 1; b < W; ++b)
+                        if (std::isnan(cell_at(b))) cell_at(b) = cell_at(b - 1);
+                    for (int b = W - 2; b >= 0; --b)
+                        if (std::isnan(cell_at(b))) cell_at(b) = cell_at(b + 1);
+                }
+            for (auto& z : raw)
+                if (std::isnan(z)) z = 0;
+            const auto broad = [&](const std::vector<double>& v, int at, int step) {
+                double s = 0;
+                for (int q = 0; q < 13; ++q) s += wide[q] * v[static_cast<std::size_t>(at + (q - 6) * 4 * step)];
+                return s / wsum;
+            };
+            // A shopping centre, a station, a whole block of towers is a table with steep edges, too large for what
+            // follows: nothing rises from what is around it much faster than the land does there.
+            {
+                const std::vector<double> was = raw;
+                pass(B, broad);
+                std::vector<double> steep(W * W, 0.05);
+                for (int y = B + T; y < W - B - T; ++y)
+                    for (int x = B + T; x < W - B - T; ++x) {
+                        const auto at = static_cast<std::size_t>(y * W + x);
+                        steep[at] += std::hypot(raw[at + T] - raw[at - T], raw[at + T * W] - raw[at - T * W]) / (2 * T * kHs);
+                    }
+                raw = was;
+                double far_[E + 1]; // (past some 60 m it counts less and less: a real scarp stays)
+                for (int q = 0; q <= E; ++q) far_[q] = 40.0 * std::pow(static_cast<double>(q) / E, 4.0);
+                pass(C, [&](const std::vector<double>& v, int at, int step) {
+                    double z = v[static_cast<std::size_t>(at)];
+                    for (int q = -E; q <= E; ++q) z = (std::min)(z, v[static_cast<std::size_t>(at + q * step)] + steep[static_cast<std::size_t>(at)] * std::abs(q) * kHs + far_[std::abs(q)]);
+                    return z;
+                });
+            }
             // The heights are of what stands there: blocks of houses and trees are hills in them. What rises and falls
             // again within some 110 m goes (the lowest around, then the highest of those: a slope stays as it is).
-            pass(R, [](const std::vector<double>& v, int at, int step) {
-                double z = v[static_cast<std::size_t>(at)];
-                for (int q = -R; q <= R; ++q) z = (std::min)(z, v[static_cast<std::size_t>(at + q * step)]);
-                return z;
-            });
-            pass(2 * R, [](const std::vector<double>& v, int at, int step) {
-                double z = v[static_cast<std::size_t>(at)];
-                for (int q = -R; q <= R; ++q) z = (std::max)(z, v[static_cast<std::size_t>(at + q * step)]);
-                return z;
-            });
-            pass(2 * R + F, [&](const std::vector<double>& v, int at, int step) {
+            const auto least = [](int r) {
+                return [r](const std::vector<double>& v, int at, int step) {
+                    double z = v[static_cast<std::size_t>(at)];
+                    for (int q = -r; q <= r; ++q) z = (std::min)(z, v[static_cast<std::size_t>(at + q * step)]);
+                    return z;
+                };
+            };
+            const auto most = [](int r) {
+                return [r](const std::vector<double>& v, int at, int step) {
+                    double z = v[static_cast<std::size_t>(at)];
+                    for (int q = -r; q <= r; ++q) z = (std::max)(z, v[static_cast<std::size_t>(at + q * step)]);
+                    return z;
+                };
+            };
+            pass(C + R, least(R));
+            pass(C + 2 * R, most(R));
+            // (and the holes of the measurement, a few points wide)
+            pass(C + 2 * R + P, most(P));
+            pass(C + 2 * R + 2 * P, least(P));
+            pass(C + 2 * R + 2 * P + F, [&](const std::vector<double>& v, int at, int step) {
                 double s = 0;
                 for (int q = 0; q < 7; ++q) s += kern[q] * v[static_cast<std::size_t>(at + (q - 3) * 2 * step)];
                 return s / ks;
             });
             const std::vector<double> fine = raw;
-            pass(M, [&](const std::vector<double>& v, int at, int step) {
-                double s = 0;
-                for (int q = 0; q < 13; ++q) s += wide[q] * v[static_cast<std::size_t>(at + (q - 6) * 4 * step)];
-                return s / wsum;
-            });
+            pass(M, broad);
             // Few metres off the lie of the land around (some 140 m) are what is left of the houses, many are a real hill.
             std::vector<float> out(kHb * kHb);
             for (int y = 0; y < kHb; ++y)
@@ -521,10 +605,9 @@ struct Gen {
         for (int y = -3; y <= 3; ++y)
             for (int x = -3; x <= 3; ++x) {
                 const double k = std::exp(-0.16 * (x * x + y * y));
-                s += k * raw_height({p.x + x * 28.0, p.y + y * 28.0});
-                w += k;
+                if (const double z = raw_height({p.x + x * 28.0, p.y + y * 28.0}); !std::isnan(z)) s += k * z, w += k;
             }
-        return s / w;
+        return w > 0 ? s / w : 0.0;
     }
     [[nodiscard]] Rgb color(V2d p, int r = 1) const {
         TileKey k;
@@ -641,7 +724,7 @@ struct Gen {
         if (ws <= 0 || g >= 22) return z;
         double t = (std::clamp)((g - 5.0) / 17.0, 0.0, 1.0);
         t = t * t * (3 - 2 * t);
-        return zr * (1 - t) + z * t;
+        return on_plate(p, zr) * (1 - t) + z * t;
     }
     // The height a house's door is at: the sidewalk's where its front is by a street, farther back its ground's.
     [[nodiscard]] double door_level(const std::vector<V2d>& poly) const {
@@ -696,7 +779,7 @@ struct Gen {
                     double up = by.gap >= 0 ? (by.walk ? 0.2 : 0.0) : by.walk && by.side > 0 && by.edge >= 0 ? 0.1 : -0.05;
                     if (up > 0)
                         for (const auto& q : by_here) up *= (std::clamp)((len(p - q.c) - q.r + 2) / 5, 0.0, 1.0); // (asphalt may be anywhere on a crossing)
-                    z = (zr + up) * (1 - t) + z * t;
+                    z = (on_plate(p, zr) + up) * (1 - t) + z * t;
                 }
                 if (gs < 5.2) z = (std::min)(z, zs - 0.15); // (a grid step off the street: its walls and paving cover the rest)
                 h[static_cast<std::size_t>(y * 61 + x)] = static_cast<float>(z);
@@ -976,6 +1059,22 @@ struct Gen {
     void add_arrows(map::MapTileData& t);
     double measure(const Edge& e) const;
     void sample_palette();
+    // (route_map_gen_tones.inc.cpp) the asphalt and the sidewalk each street has on the photo
+    void tone_streets();
+    void write_tones(std::ostream& o) const;
+    [[nodiscard]] std::pair<int, int> cross_look(int ci) const; // a crossing's: what most of its streets have
+    [[nodiscard]] std::string road_tex(int edge) const { return road_tile(net.edges[static_cast<std::size_t>(edge)].cls.tone); }
+    [[nodiscard]] std::string side_tex(int edge) const { return side_tile(net.edges[static_cast<std::size_t>(edge)].cls.walk); }
+    // (route_map_gen_marks.inc.cpp) what the map or the photo shows painted on the streets
+    [[nodiscard]] bool yellow_box(int ci) const;
+    void add_marks(map::MapTileData& t);
+    struct RoadNote { // a sign or a hump on a street: 0 stop, 1 give way, 2 hump
+        V2d p;
+        int what;
+    };
+    std::vector<RoadNote> road_notes;
+    std::once_flag notes_once;
+    void find_squares(); // (route_map_gen_green.inc.cpp) the green blocks nobody has mapped
     void write_library();
     void number_all();
     void list_needs();
@@ -1056,6 +1155,7 @@ struct Gen {
     std::once_flag lots_once;
     void load_stock();
     void plan_houses();
+    void dress_houses(); // their street sides, their corners, their fronts
     void hide_walls(); // (route_map_gen_walls.inc.cpp)
     [[nodiscard]] double street_within(V2d p, double most) const;
     [[nodiscard]] bool house_shows(const std::vector<V2d>& poly, int floors) const;
@@ -1071,13 +1171,77 @@ struct Gen {
     void add_parked(map::MapTileData& t);
     void add_pillars(map::MapTileData& t);
     void place_stops();
+    // from p to the nearest other street: its asphalt, or its sidewalk where that is one (the strip of a metre at most
+    // that an avenue has beside a bus road is the ground its platforms stand on)
+    [[nodiscard]] double asphalt_gap(V2d p, int skip) const {
+        double best = 1e9;
+        const auto c = cell(p);
+        for (int a = -1; a <= 1; ++a)
+            for (int b = -1; b <= 1; ++b)
+                if (const auto it = rs_grid.find({c.first + a, c.second + b}); it != rs_grid.end())
+                    for (const int i : it->second) {
+                        const auto& r = rs[static_cast<std::size_t>(i)];
+                        if (r.edge == skip) continue;
+                        const double w = dot(p - r.p, right_of(r.d)) < 0 ? r.wl : r.wr;
+                        best = (std::min)(best, len(p - r.p) - r.road - (w > 1.2 ? w : 0.0));
+                    }
+        return best;
+    }
+    // A Metrobus' stop goes to where its platform fits, on the kerb side between the bus road and what runs beside it: the
+    // widest and longest there is room for, up to 24 m from where the stop is mapped.
+    void seat_station(Stop& s) const {
+        const auto& e = net.edges[static_cast<std::size_t>(s.edge)];
+        const double way = s.fwd ? 1.0 : -1.0, kerb = left_hand ? -1.0 : 1.0, was = s.s;
+        double best = 0;
+        for (const int L : kStationLens)
+            for (int k = -6; k <= 6; ++k) {
+                const double at = was + k * 4.0, q = s.fwd ? at : e.length - at;
+                if (q < L * 0.5 || q > e.length - L * 0.5) continue;
+                const Spot m = spot(e, q);
+                const V2d d = m.d * way, out = right_of(d) * kerb;
+                const double rise = (spot(e, q + L * 0.5 * way).z - spot(e, q - L * 0.5 * way).z) / L;
+                bool ok = std::fabs(rise) < 0.06;
+                for (double y = -L * 0.5; y <= L * 0.5 && ok; y += 4) { // (it is straight, tilted as the street is)
+                    const Spot o = spot(e, q + y * way);
+                    ok = o.kind == 0 && std::fabs(dot(o.p - m.p, out)) < 0.2 && std::fabs(o.z - m.z - rise * y) < 0.15;
+                }
+                for (const int dm : kStationWide) {
+                    if (!ok) break;
+                    const double worth = dm * 0.1 + L * 0.04 - std::abs(k) * 0.1;
+                    if (worth <= best) continue;
+                    bool room = true;
+                    for (double y = -L * 0.5; y <= L * 0.5 && room; y += 4)
+                        room = asphalt_gap(m.p + out * (e.cls.road_half() + 0.02 + dm * 0.05) + d * y, s.edge) > dm * 0.05 + 0.1;
+                    if (room) best = worth, s.plat = dm, s.plat_len = L, s.s = at;
+                }
+            }
+    }
+    void log_levels() const { // how well the streets' heights came out
+        const auto r = level_report(net);
+        const auto where = [&](V2d p) {
+            double la = 0, lo = 0;
+            fr.to_latlon(p, la, lo);
+            char b[64];
+            std::snprintf(b, sizeof(b), " at %.6f,%.6f", la, lo);
+            return std::string(b);
+        };
+        char b[256];
+        std::snprintf(b, sizeof(b), "routegen: heights: worst step beside each other %.2f m (%d of %d places over 0.3 m): ", r.step, r.steps, r.beside);
+        log::info(b + (r.beside ? r.step_of + where(r.step_at) : std::string("-")));
+        std::snprintf(b, sizeof(b), "routegen: heights: worst slope %.1f %% (%.0f m steeper than their kind of street; %.0f m of ramps between walls): ", r.slope * 100, r.steep, r.walled);
+        log::info(b + r.slope_of + where(r.slope_at));
+        std::snprintf(b, sizeof(b), "routegen: heights: worst mouth %.2f m off its crossing's plane (%d of %d crossings over 0.15 m): ", r.mouth, r.jumps, r.crossings);
+        log::info(b + (r.mouth > 0 ? r.mouth_of + where(r.mouth_at) : std::string("-")));
+    }
     void add_stops(map::MapTileData& t);
     void nearby_lines();
     void write_timetable();
     void write_ai();
     void patch_global();
     // the ground's textures beyond the grass (route_map_gen_ground.inc.cpp): their numbers in global.cfg, < 1: none
-    int layer_paving = -1, layer_earth = -1;
+    enum : std::size_t { kLayEarth, kLayPiso, kLayDry, kLayPark, kLayBed, kLayPath, kLayers };
+    using Layers = std::array<int, kLayers>;
+    Layers layers{-1, -1, -1, -1, -1, -1}, layer_px{512, 512, 512, 512, 512, 512}; // and how many points a side their masks have
     void ground_layers(std::string& global_cfg);  // finds them in the file's bytes, or adds them
     void paint_ground(map::MapTileData& t);       // the masks of a tile whose file is written
     void real_grass(std::string& global_cfg) const;
@@ -1107,8 +1271,10 @@ struct Gen {
 };
 
 #include "routegen/route_map_gen_share.inc.cpp"
+#include "routegen/route_map_gen_tones.inc.cpp"
 #include "routegen/route_map_gen_green.inc.cpp"
 #include "routegen/route_map_gen_real.inc.cpp"
+#include "routegen/route_map_gen_marks.inc.cpp"
 #include "routegen/route_map_gen_water.inc.cpp"
 #include "routegen/route_map_gen_ground.inc.cpp"
 #include "routegen/route_map_gen_houses.inc.cpp"

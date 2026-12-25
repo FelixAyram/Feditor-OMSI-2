@@ -16,6 +16,22 @@ The editor's drivable bus runs **openOMSI's own vehicle simulation, unmodified**
 `ffi/omsi_vehicle_ffi` (a thin C ABI, `include/omsi/vehicle/oo_vehicle.h`). Its source is the
 openOMSI repository at the pinned submodule commit.
 
+The map generator's bus corridors (thin platforms beside the bus lanes, no car turning across them, the look of the
+Juan B. Justo stations) follow ideas of **OpenAgus**, a fork of openMapper, licensed under the GNU AGPL-3.0. No code
+of it was copied.
+
+The route map generator's photographed house fronts (`src/routegen/fronts*.cpp`) are ported from **OpenAgus /
+openMapper** (`src/zone/look`), licensed under the GNU AGPL-3.0. Their pictures, `assets/barrio/barrio_*.jpg`, are
+photographs of Buenos Aires by Just a Man (Wikimedia Commons), Bastian Greshake Tzovaras (Panoramax Argentina) and
+others, cropped and retouched, under **CC BY 2.0 / 4.0 and CC BY-SA 4.0**: every author, source and licence is listed in
+`assets/barrio/AUTORES.txt`, which is written beside the textures of each generated map (`barrio_autores.txt`) and
+must stay with them when a map is handed on.
+
+The list of Buenos Aires bus lines (`src/routegen/bus_lines.cpp`) and the street tools (`src/editor/street_*.cpp`,
+`src/app/detail/modules/mod_street_tools.inc.cpp`: level crossings with their lights, barriers and bell, humps, ends of
+streets, garage entrances, Metrobus, bridges, stops, green wave...) are ported from or follow **OpenAgus / openMapper** —
+https://github.com/agustinrichettajuan-collab/OpenAgus — licensed under the GNU AGPL-3.0.
+
 ## Third-party components
 
 | Component | Licence |

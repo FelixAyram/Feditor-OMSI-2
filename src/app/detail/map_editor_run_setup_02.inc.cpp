@@ -39,6 +39,7 @@
         camera.target_x = sp.position.x - tile_ox;
         camera.target_y = sp.position.y - tile_oy;
         camera.target_z = sp.position.z;
+        if (spawn_on_ground) camera.target_z = editor::sample_terrain_height(*terrain, camera.target_x, camera.target_y);
         camera.radius = 40.f;
         if (cfg.restore_orbit) {
             camera.radius = cfg.restore_radius;
@@ -186,6 +187,9 @@
         if (n <= 0) return;
         while (static_cast<int>(o.strings.size()) < n) o.strings.emplace_back();
         if (o.string_line_count < n) o.string_line_count = n;
+        // A new stop: with its numbers empty nobody gets on or off there (at most / at least getting on, getting off).
+        if (sco->special == sco::ScoSpecial::Busstop && o.strings.size() >= 4 && o.strings[1].empty() && o.strings[2].empty() && o.strings[3].empty())
+            o.strings[1] = "10", o.strings[2] = "0", o.strings[3] = "10";
     };
 
     auto spline_attach_entry_for_object = [&](const std::int32_t oid) -> std::optional<std::size_t> {
