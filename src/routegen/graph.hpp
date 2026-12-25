@@ -200,7 +200,8 @@ std::vector<Step> steps_of(const Network& n, const std::vector<std::int64_t>& ro
 // The way nodes of a relation in driving order.
 std::vector<std::int64_t> route_nodes(const OsmData& d, const ORelation& r);
 // A GTFS shape laid over the streets: the OSM nodes it runs along.
-std::vector<std::int64_t> match_shape(const OsmData& d, const Frame& fr, const std::vector<std::pair<double, double>>& shape);
+std::vector<std::int64_t> match_shape(const OsmData& d, const Frame& fr, const std::vector<std::pair<double, double>>& shape,
+                                      const std::string& ref = {}); // (the line's number: which of the lanes there are its own)
 // The street nearest to a place, some 150 m of it each way (a map without a line begins there).
 std::vector<std::int64_t> street_by(const OsmData& d, const Frame& fr, double lat, double lon);
 // The tiles with a part less than r from p, the nearest first.

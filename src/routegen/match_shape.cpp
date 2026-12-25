@@ -1,12 +1,14 @@
 // A GTFS line's drawn way put onto the streets: which street, in which direction, it runs along at every moment.
 // The whole way is judged at once (Viterbi over the places it may be at every ~35 m), so a parallel carriageway, a
-// street crossed or one that is close by does not take it away.
+// street crossed or one that is close by does not take it away. A Metrobus along the avenue does: the drawn ways are
+// older or coarser than its lanes.
 #include "routegen/graph.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <functional>
 #include <map>
+#include <set>
 #include <unordered_map>
 
 namespace omsi::routegen {
@@ -17,11 +19,14 @@ struct Seg { // a stretch of street, the way it is driven
     V2d pa, pb;
     double l = 0;
     double dear = 0; // what being on it costs from the start
+    double toll = 0; // metres more when it is only passed through
+    bool bus = false; // a road of the buses' own
 };
 struct Place {
     int seg = -1;
     double s = 0;    // how away along it
     double cost = 0; // of being there
+    double away = 0, along = 0; // metres off the drawn way; how far they head the same way (1: just so)
 };
 struct Link {
     int seg;
@@ -34,6 +39,23 @@ bool against(const Tags& t) {
     for (const char* k : {"busway", "busway:left", "busway:right", "busway:both"})
         if (tag(t, k).rfind("opposite", 0) == 0) return true;
     return false;
+}
+
+// a road of the buses' own (as kind_of in graph.cpp has it)
+bool bus_road(const Tags& t) {
+    const std::string& h = tag(t, "highway");
+    if (h == "busway" || h == "bus_guideway") return true;
+    const auto set = [&](const char* k) { return tag(t, k) == "designated"; };
+    const auto may = [&](const char* k) { return set(k) || tag(t, k) == "yes"; };
+    const bool shut = tag(t, "access") == "no" || tag(t, "motor_vehicle") == "no";
+    if (h == "service") return set("bus") || set("psv") || (shut && (may("bus") || may("psv")));
+    return (shut || tag(t, "motorcar") == "no") && (may("bus") || may("psv"));
+}
+
+std::string number_of(const std::string& ref) { // "34B", "34-B": the 34; "T1" is itself
+    std::size_t n = 0;
+    while (n < ref.size() && ref[n] >= '0' && ref[n] <= '9') ++n;
+    return n ? ref.substr(0, n) : ref;
 }
 
 } // namespace
@@ -96,7 +118,7 @@ std::vector<std::pair<int, int>> tiles_round(const Frame& fr, V2d p, double r) {
     return out;
 }
 
-std::vector<std::int64_t> match_shape(const OsmData& d, const Frame& fr, const std::vector<std::pair<double, double>>& shape) {
+std::vector<std::int64_t> match_shape(const OsmData& d, const Frame& fr, const std::vector<std::pair<double, double>>& shape, const std::string& ref) {
     std::vector<V2d> sp;
     for (const auto& s : shape) {
         const V2d p = fr.to_plane(s.first, s.second);
@@ -134,6 +156,7 @@ std::vector<std::int64_t> match_shape(const OsmData& d, const Frame& fr, const s
     }
     std::vector<Seg> segs;
     std::unordered_map<std::int64_t, std::vector<int>> out_of; // node -> stretches leaving it
+    std::set<std::int64_t> here, bus_here; // the ways round it, those of the buses' own among them
     std::vector<const OWay*> ways;
     for (const auto& [id, w] : d.ways)
         if (drivable(w.tags)) ways.push_back(&w);
@@ -141,7 +164,7 @@ std::vector<std::int64_t> match_shape(const OsmData& d, const Frame& fr, const s
     for (const OWay* w : ways) {
         const std::string& ow = tag(w->tags, "oneway");
         const bool one = ow == "yes" || ow == "1" || tag(w->tags, "junction") == "roundabout" || tag(w->tags, "highway") == "motorway";
-        const bool bus = against(w->tags);
+        const bool bus = against(w->tags), own = bus_road(w->tags);
         const bool fwd = ow != "-1" || bus, back = !one || bus;
         const std::string &hw = tag(w->tags, "highway"), &ac = tag(w->tags, "access");
         double dear = hw == "service" ? 3.0 : hw == "living_street" ? 1.0 : 0.0;
@@ -153,8 +176,10 @@ std::vector<std::int64_t> match_shape(const OsmData& d, const Frame& fr, const s
             if (!close.count(cell(pa)) && !close.count(cell(pb))) continue;
             const double l = len(pb - pa);
             if (l < 1e-6) continue;
-            if (fwd) out_of[w->nodes[i]].push_back(static_cast<int>(segs.size())), segs.push_back({w->nodes[i], w->nodes[i + 1], pa, pb, l, dear});
-            if (back) out_of[w->nodes[i + 1]].push_back(static_cast<int>(segs.size())), segs.push_back({w->nodes[i + 1], w->nodes[i], pb, pa, l, dear});
+            here.insert(w->id);
+            if (own) bus_here.insert(w->id);
+            if (fwd) out_of[w->nodes[i]].push_back(static_cast<int>(segs.size())), segs.push_back({w->nodes[i], w->nodes[i + 1], pa, pb, l, dear, dear * 4, own});
+            if (back) out_of[w->nodes[i + 1]].push_back(static_cast<int>(segs.size())), segs.push_back({w->nodes[i + 1], w->nodes[i], pb, pa, l, dear, dear * 4, own});
         }
     }
     if (segs.empty()) return {};
@@ -174,9 +199,45 @@ std::vector<std::int64_t> match_shape(const OsmData& d, const Frame& fr, const s
                     const At& q = at[static_cast<std::size_t>(k)];
                     const double s = std::clamp(dot(q.p - g.pa, u), 0.0, g.l), away = len(q.p - (g.pa + u * s));
                     if (away > kFar) continue;
-                    may[static_cast<std::size_t>(k)].push_back({static_cast<int>(i), s, away * away / 128.0 + (1 - dot(u, q.d)) * 3.0 + g.dear});
+                    may[static_cast<std::size_t>(k)].push_back({static_cast<int>(i), s, away * away / 128.0 + (1 - dot(u, q.d)) * 3.0 + g.dear, away, dot(u, q.d)});
                 }
             }
+    }
+    // Along a Metrobus the line is on it, whichever carriageway its way was drawn over, and stays on it for as long as the
+    // two run together: judged by the stretch as a whole, not block by block. What the map says of the line's number goes
+    // first: where it knows the line here and not on those lanes, it stays in the street.
+    if (!bus_here.empty()) {
+        bool known = false, uses = false;
+        if (const std::string no = number_of(ref); !no.empty())
+            for (const auto& [id, r] : d.rels) {
+                const std::string& kind = tag(r.tags, "route");
+                if ((kind != "bus" && kind != "trolleybus" && kind != "minibus") || number_of(tag(r.tags, "ref")) != no) continue;
+                for (const auto& m : r.members)
+                    if (m.type == 'w') known |= here.count(m.ref) > 0, uses |= bus_here.count(m.ref) > 0;
+            }
+        if (uses || !known) {
+            constexpr double kBeside = 25;
+            const auto on = [&](const Place& p) { return segs[static_cast<std::size_t>(p.seg)].bus && p.away <= kBeside && p.along > 0.9; };
+            std::vector<char> has(at.size(), 0);
+            std::vector<std::pair<std::size_t, std::size_t>> runs;
+            for (std::size_t i = 0; i < at.size(); ++i) {
+                has[i] = std::any_of(may[i].begin(), may[i].end(), on);
+                if (!has[i]) continue;
+                if (!runs.empty() && i - runs.back().second <= 4) runs.back().second = i; // (a big crossing, a break in its lanes)
+                else runs.push_back({i, i});
+            }
+            // (somebody else's, passed for a few blocks: not this line's)
+            std::erase_if(runs, [&](const auto& r) { return at[r.second].s - at[r.first].s < (uses ? 150.0 : 400.0); });
+            for (const auto& [a, b] : runs)
+                for (std::size_t i = a; i <= b; ++i)
+                    for (auto& p : may[i]) {
+                        if (on(p)) p.cost = (1 - p.along) * 3.0;
+                        else if (has[i] && p.along > 0.7) p.cost += 4.0;
+                    }
+            if (!runs.empty())
+                for (auto& g : segs)
+                    if (g.bus) g.toll = 0;
+        }
     }
     for (auto& m : may) {
         std::sort(m.begin(), m.end(), [](const Place& a, const Place& b) { return a.cost < b.cost; });
@@ -202,7 +263,7 @@ std::vector<std::int64_t> match_shape(const OsmData& d, const Frame& fr, const s
             for (const int g : o->second) {
                 const Seg& s = segs[static_cast<std::size_t>(g)];
                 if (s.b == segs[static_cast<std::size_t>(got.second)].a) continue; // (no turning round on the spot)
-                const double t = c + s.l + s.dear * 4;
+                const double t = c + s.l + s.toll;
                 if (t > most) continue;
                 const auto it = r.find(s.b);
                 if (it != r.end() && it->second.first <= t) continue;

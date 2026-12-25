@@ -88,6 +88,23 @@ void turn_cycle(Tags& t) { // the way is looked at from its other end
         if (k == "feditor:cycle" && (v == "1" || v == "2")) v = v == "1" ? "2" : "1";
 }
 
+// A one-way street with a bus lane the other way (Italy's "corsia preferenziale" against the traffic) has two ways to go:
+// "feditor:contra" 1 says that the lane against its nodes is the bus', 2 that the one along them is.
+int contra_of(const Tags& t) { return (std::clamp)(std::atoi(tag(t, "feditor:contra").c_str()), 0, 2); }
+void turn_contra(Tags& t) {
+    for (auto& [k, v] : t)
+        if (k == "feditor:contra") v = v == "1" ? "2" : "1";
+}
+void open_contra(Edge& e) {
+    if (!e.oneway || e.roundabout || tag(e.tags, "oneway") == "-1" || rank_of(e.highway) >= 3 || e.highway == "busway" || e.highway == "bus_guideway") return;
+    const auto opposite = [&](const char* k) { return tag(e.tags, k).rfind("opposite", 0) == 0; };
+    if (tag(e.tags, "oneway:bus") != "no" && tag(e.tags, "oneway:psv") != "no" && !opposite("busway") && !opposite("busway:left") &&
+        !opposite("busway:right") && !opposite("busway:both"))
+        return;
+    e.oneway = false;
+    e.tags.emplace_back("feditor:contra", "1");
+}
+
 RoadClass classify(const Edge& e, bool left_hand) {
     RoadClass c;
     if (bike_path(e.tags)) {
@@ -135,6 +152,11 @@ RoadClass classify(const Edge& e, bool left_hand) {
         if (lf > 0 && lb > 0 && lf <= 6 && lb <= 6) c.fwd = lf, c.back = lb;
         else c.fwd = (std::clamp)((lanes + 1) / 2, 1, 5), c.back = (std::clamp)(lanes / 2, 1, 5);
     }
+    const int contra = contra_of(e.tags);
+    if (contra) { // (those counted are its lanes and the bus')
+        const int cars = std::atoi(tag(e.tags, "lanes").c_str()) > 0 ? (std::clamp)(lanes - 1, 1, 5) : c.rank >= 2 ? 2 : 1;
+        c.fwd = contra == 1 ? cars : 1, c.back = contra == 1 ? 1 : cars;
+    }
     c.lane_dm = static_cast<int>(lw * 10 + 0.5);
     c.lane_dm = c.lane_dm == 28 ? 27 : c.lane_dm == 29 || c.lane_dm == 31 ? 30 : c.lane_dm == 33 ? 32 : c.lane_dm == 34 ? 35 : c.lane_dm; // (10 cm nobody sees: one .sli for all of them)
     if (e.highway == "service" && width == 0) c.lane_dm = e.oneway ? 32 : 26;
@@ -153,6 +175,7 @@ RoadClass classify(const Edge& e, bool left_hand) {
                                 listed("psv:lanes:forward") || (e.oneway && (count("lanes:bus") || count("lanes:psv") || listed("bus:lanes") || listed("psv:lanes"))));
         c.bus_b = c.back > 1 && (both || is(far_side, "lane") || count("lanes:bus:backward") || count("lanes:psv:backward") || listed("bus:lanes:backward") ||
                                  listed("psv:lanes:backward"));
+        if (contra) (contra == 1 ? c.bus_b : c.bus_f) = true;
     }
     // parking: where the asphalt is wider than its lanes, else on quiet streets as they usually have
     const double lane_sum = (c.fwd + c.back) * lw;
@@ -299,6 +322,7 @@ RoadClass classify_way(const Tags& t, bool left_hand) {
     e.roundabout = j == "roundabout" || j == "circular";
     e.oneway = ow == "yes" || ow == "1" || ow == "true" || ow == "-1" || e.roundabout || (e.highway == "motorway" && ow != "no");
     if (ow == "-1") turn_cycle(e.tags);
+    open_contra(e);
     return classify(e, left_hand);
 }
 
@@ -407,6 +431,105 @@ std::vector<Edge> rail_paths(const OsmData& d, const Frame& fr, const std::funct
     return out;
 }
 
+// A relation drawn once for both directions sends its line against the one-way streets half of the time. Such a stretch
+// goes by the shortest way a bus may take from where it begins to where it ends (a whole line drawn backwards is turned).
+static std::vector<std::int64_t> keep_to_one_ways(const OsmData& d, std::vector<std::int64_t> v) {
+    if (v.size() < 3) return v;
+    const auto spot = [&](std::int64_t id, V2d& p) {
+        const auto i = d.nodes.find(id);
+        if (i == d.nodes.end()) return false;
+        p = V2d{i->second.lon * std::cos(i->second.lat * 0.017453292519943295), i->second.lat} * 111195.0;
+        return true;
+    };
+    std::set<std::int64_t> mine(v.begin(), v.end());
+    struct Step {
+        std::int64_t to;
+        double l;
+    };
+    std::unordered_map<std::int64_t, std::vector<Step>> go;
+    std::set<std::pair<std::int64_t, std::int64_t>> yes, no; // steps of the line's streets a bus may take, may not
+    const auto look = [&](const OWay& w, bool all) { // all: every street's steps, else those of the line's own
+        if (!all && std::none_of(w.nodes.begin(), w.nodes.end(), [&](std::int64_t n) { return mine.count(n) > 0; })) return;
+        if (!drivable(w.tags)) return;
+        const std::string &ow = tag(w.tags, "oneway"), &j = tag(w.tags, "junction"), &hw = tag(w.tags, "highway"), &ac = tag(w.tags, "access");
+        const bool ring = j == "roundabout" || j == "circular";
+        const bool one = ow == "yes" || ow == "1" || ow == "true" || ow == "-1" || ring || (hw == "motorway" && ow != "no");
+        bool bus = tag(w.tags, "oneway:bus") == "no" || tag(w.tags, "oneway:psv") == "no";
+        for (const char* k : {"busway", "busway:left", "busway:right", "busway:both"}) bus = bus || tag(w.tags, k).rfind("opposite", 0) == 0;
+        const bool fwd = ow != "-1" || bus, back = !one || ow == "-1" || (bus && !ring);
+        const bool shut = (ac == "no" || ac == "private") && tag(w.tags, "bus").empty() && tag(w.tags, "psv").empty();
+        const double dear = hw == "service" || shut ? 4.0 : 1.0;
+        for (std::size_t i = 0; i + 1 < w.nodes.size(); ++i) {
+            const auto a = w.nodes[i], b = w.nodes[i + 1];
+            if (!all) {
+                if (mine.count(a) && mine.count(b)) (fwd ? yes : no).insert({a, b}), (back ? yes : no).insert({b, a});
+                continue;
+            }
+            V2d pa, pb;
+            if (!spot(a, pa) || !spot(b, pb)) continue;
+            const double l = len(pb - pa) * dear;
+            if (fwd) go[a].push_back({b, l});
+            if (back) go[b].push_back({a, l});
+        }
+    };
+    for (const auto& [id, w] : d.ways) look(w, false);
+    const auto wrong = [&](std::size_t i) { const std::pair k(v[i], v[i + 1]); return no.count(k) > 0 && !yes.count(k); };
+    {
+        double with = 0, against = 0;
+        for (std::size_t i = 0; i + 1 < v.size(); ++i) {
+            V2d a, b;
+            if (!spot(v[i], a) || !spot(v[i + 1], b)) continue;
+            if (wrong(i)) against += len(b - a);
+            else if (const std::pair k(v[i + 1], v[i]); no.count(k) && !yes.count(k)) with += len(b - a);
+        }
+        if (against < 1) return v;
+        if (against > 200 && against > with * 3) std::reverse(v.begin(), v.end());
+    }
+    for (const auto& [id, w] : d.ways) look(w, true);
+    std::vector<std::int64_t> out{v[0]};
+    for (std::size_t i = 0; i + 1 < v.size();) {
+        if (!wrong(i)) {
+            out.push_back(v[++i]);
+            continue;
+        }
+        std::size_t e = i + 1;
+        double own = 0;
+        for (std::size_t k = i, clear = 0; k + 1 < v.size() && clear < 4; ++k) // (a few steps the right way between two of them are the same stretch)
+            if (wrong(k)) e = k + 1, clear = 0;
+            else ++clear;
+        for (std::size_t k = i; k < e; ++k)
+            if (V2d a, b; spot(v[k], a) && spot(v[k + 1], b)) own += len(b - a);
+        // the shortest way there; not back over the street it came by
+        std::unordered_map<std::int64_t, std::pair<double, std::int64_t>> got{{v[i], {0.0, 0}}};
+        std::set<std::pair<double, std::int64_t>> open{{0.0, v[i]}};
+        const double most = own * 4 + 600;
+        while (!open.empty()) {
+            const auto [c, n] = *open.begin();
+            open.erase(open.begin());
+            if (n == v[e] || c > most) break;
+            const auto o = go.find(n);
+            if (o == go.end()) continue;
+            for (const auto& s : o->second) {
+                if (n == v[i] && out.size() > 1 && s.to == out[out.size() - 2]) continue;
+                const auto g = got.find(s.to);
+                if (g != got.end() && g->second.first <= c + s.l) continue;
+                if (g != got.end()) open.erase({g->second.first, s.to});
+                got[s.to] = {c + s.l, n};
+                open.insert({c + s.l, s.to});
+            }
+        }
+        if (const auto g = got.find(v[e]); g != got.end() && g->second.first <= most) {
+            std::vector<std::int64_t> leg;
+            for (std::int64_t n = v[e]; n != v[i]; n = got.at(n).second) leg.push_back(n);
+            out.insert(out.end(), leg.rbegin(), leg.rend());
+        } else {
+            out.insert(out.end(), v.begin() + static_cast<std::ptrdiff_t>(i) + 1, v.begin() + static_cast<std::ptrdiff_t>(e) + 1);
+        }
+        i = e;
+    }
+    return out;
+}
+
 std::vector<std::int64_t> route_nodes(const OsmData& d, const ORelation& r) {
     std::vector<const OWay*> ways;
     for (const auto& m : r.members) {
@@ -507,7 +630,7 @@ std::vector<std::int64_t> route_nodes(const OsmData& d, const ORelation& r) {
         for (const auto id : n)
             if (out.empty() || out.back() != id) out.push_back(id);
     }
-    return out;
+    return keep_to_one_ways(d, std::move(out));
 }
 
 // A roundabout: the streets of one ring. Mapped as a polygon of a dozen corners; made the circle it is, its streets'
@@ -1187,6 +1310,7 @@ Network build_network(const OsmData& d,
                 std::reverse(e.pts.begin(), e.pts.end());
                 turn_cycle(e.tags);
             }
+            open_contra(e);
             raw.push_back(std::move(e));
             s = i;
         }
@@ -1218,6 +1342,7 @@ Network build_network(const OsmData& d,
                 else if (const auto q = k.find(":backward"); q != std::string::npos) k.replace(q, 9, ":forward");
             }
             turn_cycle(e.tags);
+            turn_contra(e.tags);
         };
         Edge ne = a;
         Edge nb = b;
@@ -1228,6 +1353,7 @@ Network build_network(const OsmData& d,
             if (ne.osm.back() != n) flip(ne);
             if (nb.osm.front() != n) flip(nb);
         }
+        if (contra_of(ne.tags) != contra_of(nb.tags)) continue;
         if (cycle_of(ne.tags) != cycle_of(nb.tags)) continue; // (its bike lane begins or ends here)
         if (ne.osm.front() == nb.osm.back()) { // (a closed ring stays two halves, a loop to turn round in is one)
             auto p = ne.pts;

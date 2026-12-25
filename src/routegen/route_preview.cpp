@@ -506,7 +506,7 @@ void Work::match() {
     for (const auto& [i, shape] : shapes) {
         if (s->job.cancelled()) return;
         const auto& v = lines[i].v;
-        nodes[i] = is_place(v) ? street_by(osm, fr, v.lat, v.lon) : match_shape(osm, fr, shape);
+        nodes[i] = is_place(v) ? street_by(osm, fr, v.lat, v.lon) : match_shape(osm, fr, shape, v.ref);
         lines[i].error.clear();
         if (nodes[i].size() < 2) nodes[i].clear(), lines[i].error = tr_lit("no se pudo ubicar sobre las calles");
     }

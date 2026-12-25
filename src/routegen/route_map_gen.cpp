@@ -183,7 +183,7 @@ public:
     void need(double lat, double lon) {
         double fx = 0, fy = 0;
         want_.insert(key(lat, lon, fx, fy));
-        for (const double d : {0.002, 0.009}) want_.insert(key(lat + d, lon + d, fx, fy)), want_.insert(key(lat - d, lon - d, fx, fy)); // (prepare_heights looks a kilometre round)
+        for (const double d : {0.002, 0.008, 0.014}) want_.insert(key(lat + d, lon + d, fx, fy)), want_.insert(key(lat - d, lon - d, fx, fy)); // (prepare_heights looks a kilometre and a half round)
     }
     int load(Job& job) {
         std::vector<std::pair<int, int>> v(want_.begin(), want_.end());
@@ -493,10 +493,11 @@ struct Gen {
         for (int i = 0; i < 13; ++i) wide[i] = std::exp(-0.08 * (i - 6) * (i - 6)), wsum += wide[i];
         parallel(static_cast<int>(v.size()), workers(), job, [&](int i) {
             constexpr int R = 4, P = 2, F = 6, B = 24, E = 8, T = 4, C = B + T + E, M = C + 2 * R + 2 * P + F + B, W = kHb + 2 * M; // (what each step below reaches)
-            std::vector<double> raw(W * W), mid(W * W);
-            const int gx = v[static_cast<std::size_t>(i)].first * kHb - M, gy = v[static_cast<std::size_t>(i)].second * kHb - M;
-            for (int y = 0; y < W; ++y)
-                for (int x = 0; x < W; ++x) raw[static_cast<std::size_t>(y * W + x)] = raw_height({(gx + x) * kHs, (gy + y) * kHs});
+            constexpr int O = 28, N = W + 2 * O; // (what finding the holes reaches)
+            std::vector<double> raw(W * W), mid(W * W), read(N * N);
+            const int gx = v[static_cast<std::size_t>(i)].first * kHb - M - O, gy = v[static_cast<std::size_t>(i)].second * kHb - M - O;
+            for (int y = 0; y < N; ++y)
+                for (int x = 0; x < N; ++x) read[static_cast<std::size_t>(y * N + x)] = raw_height({(gx + x) * kHs, (gy + y) * kHs});
             // one step along the rows and one along the columns; from: how many cells at the edge are no good any more
             const auto pass = [&](int from, const auto& at) {
                 for (int y = 0; y < W; ++y)
@@ -505,16 +506,54 @@ struct Gen {
                     for (int x = from; x < W - from; ++x) raw[static_cast<std::size_t>(y * W + x)] = at(mid, y * W + x, W);
             };
             // (where no picture came: as the nearest there is)
-            for (const int step : {1, W})
-                for (int a = 0; a < W; ++a) {
-                    const auto cell_at = [&](int b) -> double& { return raw[static_cast<std::size_t>(step == 1 ? a * W + b : b * W + a)]; };
-                    for (int b = 1; b < W; ++b)
+            for (const int step : {1, N})
+                for (int a = 0; a < N; ++a) {
+                    const auto cell_at = [&](int b) -> double& { return read[static_cast<std::size_t>(step == 1 ? a * N + b : b * N + a)]; };
+                    for (int b = 1; b < N; ++b)
                         if (std::isnan(cell_at(b))) cell_at(b) = cell_at(b - 1);
-                    for (int b = W - 2; b >= 0; --b)
+                    for (int b = N - 2; b >= 0; --b)
                         if (std::isnan(cell_at(b))) cell_at(b) = cell_at(b + 1);
                 }
-            for (auto& z : raw)
+            for (auto& z : read)
                 if (std::isnan(z)) z = 0;
+            // A hole of the measurement: in flat land, more than 10 m below nearly all there is within some 280 m (Liniers
+            // has one down to -19 m in a city at 20). It and its slopes are put at the height of the low ground around.
+            // Looked at by squares of 4 x 4 that are the same for every block, so that the blocks meet.
+            {
+                std::vector<double> low(N * N, -1e9); // (-1e9: not flat, or too near the edge to know)
+                std::vector<char> hole(N * N, 0);
+                bool any = false;
+                for (int y0 = ((-gy) % 4 + 4) % 4; y0 + 20 < N; y0 += 4)
+                    for (int x0 = ((-gx) % 4 + 4) % 4; x0 + 20 < N; x0 += 4) {
+                        if (x0 < 20 || y0 < 20) continue;
+                        std::array<double, 121> h;
+                        std::size_t k = 0;
+                        for (int y = y0 - 20; y <= y0 + 20; y += 4)
+                            for (int x = x0 - 20; x <= x0 + 20; x += 4) h[k++] = read[static_cast<std::size_t>(y * N + x)];
+                        std::nth_element(h.begin(), h.begin() + 60, h.end());
+                        const double half = h[60];
+                        std::nth_element(h.begin(), h.begin() + 12, h.begin() + 60);
+                        if (half - h[12] >= 10) continue;
+                        for (int y = y0; y < y0 + 4; ++y)
+                            for (int x = x0; x < x0 + 4; ++x) {
+                                const auto at = static_cast<std::size_t>(y * N + x);
+                                low[at] = h[12];
+                                if (read[at] < h[12] - 10) hole[at] = 1, any = true;
+                            }
+                    }
+                for (int y = 0; y < W; ++y)
+                    for (int x = 0; x < W; ++x) {
+                        const auto at = static_cast<std::size_t>((y + O) * N + x + O);
+                        double z = read[at];
+                        if (any && z < low[at]) {
+                            bool by = false;
+                            for (int q = -4; q <= 4 && !by; ++q)
+                                for (int p = -4; p <= 4 && !by; ++p) by = hole[static_cast<std::size_t>((y + O + q) * N + x + O + p)] != 0;
+                            if (by) z = low[at];
+                        }
+                        raw[static_cast<std::size_t>(y * W + x)] = z;
+                    }
+            }
             const auto broad = [&](const std::vector<double>& v, int at, int step) {
                 double s = 0;
                 for (int q = 0; q < 13; ++q) s += wide[q] * v[static_cast<std::size_t>(at + (q - 6) * 4 * step)];

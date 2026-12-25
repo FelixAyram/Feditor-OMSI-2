@@ -73,7 +73,7 @@ bool Gen::load_routes() {
 bool Gen::match_gtfs() {
     for (auto& [i, shape] : gtfs_shapes) {
         const auto& v = routes[i].v;
-        routes[i].nodes = is_place(v) ? street_by(osm, fr, v.lat, v.lon) : match_shape(osm, fr, shape);
+        routes[i].nodes = is_place(v) ? street_by(osm, fr, v.lat, v.lon) : match_shape(osm, fr, shape, v.ref);
         if (routes[i].nodes.size() < 2) job.note(routes[i].v.name + ": " + tr_lit("no se pudo ubicar sobre las calles"));
     }
     std::erase_if(routes, [](const Route& r) { return r.nodes.size() < 2; });
@@ -1938,7 +1938,7 @@ void Gen::nearby_lines() {
         auto all = gtfs_near(opt, here, 50);
         std::erase_if(all, [&](const GtfsNear& g) { return own_ref.count(number(g.ref)) || own_ref.count(g.ref) || unwanted(g.ref); });
         std::vector<std::vector<std::int64_t>> over(all.size());
-        parallel(static_cast<int>(all.size()), workers(), job, [&](int i) { over[static_cast<std::size_t>(i)] = match_shape(osm, fr, all[static_cast<std::size_t>(i)].shape); });
+        parallel(static_cast<int>(all.size()), workers(), job, [&](int i) { over[static_cast<std::size_t>(i)] = match_shape(osm, fr, all[static_cast<std::size_t>(i)].shape, all[static_cast<std::size_t>(i)].ref); });
         if (job.cancelled()) return;
         for (std::size_t i = 0; i < all.size(); ++i) {
             const std::size_t had = more.size();

@@ -337,6 +337,7 @@ LevelReport level_report(const Network& n) {
                     }
         for (const auto& [e, o] : hit) {
             const auto& b = v[o.second];
+            if (n.edges[static_cast<std::size_t>(a.e)].layer != n.edges[static_cast<std::size_t>(e)].layer) continue; // (mapped one over the other)
             const double on = dot(a.p - b.p, b.d), gap = std::fabs(cross(b.d, a.p - b.p)) - a.half - b.half;
             if (std::fabs(on) > 3.5 || gap > kBeside || std::fabs(dot(a.d, b.d)) < 0.85) continue;
             const double z = std::fabs(a.z - b.z - on * b.g);
