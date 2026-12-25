@@ -255,11 +255,6 @@ bool drives_left(double la, double lo) { // (as Gen::find_country)
     return kLeft.count(t.substr(at + 16, 2)) > 0;
 }
 
-struct NearRel { // another line's streets, each once
-    std::string ref, name;
-    std::vector<std::vector<std::int64_t>> runs;
-};
-
 struct Work { // the worker's own
     SessionPtr s;
     Frame fr;
@@ -273,7 +268,6 @@ struct Work { // the worker's own
     std::set<TileXY> route_tiles, loaded, asked, failed;
     bool left_hand = false, matched = false, rels_asked = false, rels_in = false;
     int batches = 0, batches_in = 0, rel_batches = 0;
-    std::vector<NearRel> near_rels;
     std::vector<GtfsNear> near_gtfs;
     std::vector<std::vector<V2d>> near_pts;
 
@@ -481,7 +475,7 @@ void Work::ask_others() { // the other lines on the map's tiles
         rels_in = true;
         return;
     }
-    add_batches(route_order, true);
+    // (from the agencies' own files alone, as Gen::nearby_lines)
     if (gtfs_files(s->opt).empty()) return;
     std::thread([s = s, fr = fr, tiles = route_tiles] {
         std::vector<GtfsNear> v;
@@ -513,11 +507,8 @@ void Work::match() {
 }
 
 void Work::read_rels() {
-    near_rels.clear();
-    std::set<std::int64_t> own;
-    std::set<std::string> own_ref, listed;
+    std::set<std::string> own_ref;
     for (const auto& l : lines) {
-        own.insert(l.v.osm_id);
         own_ref.insert(l.v.ref);
         std::string b = l.v.ref; // (a branch - 84A - is the line itself, see Gen::nearby_lines)
         while (b.size() > 1 && std::isalpha(static_cast<unsigned char>(b.back())) && std::isdigit(static_cast<unsigned char>(b[0]))) b.pop_back();
@@ -526,43 +517,10 @@ void Work::read_rels() {
     std::erase_if(near_gtfs, [&](const GtfsNear& g) { return own_ref.count(number(g.ref)) || own_ref.count(g.ref); });
     near_pts.clear();
     for (const auto& g : near_gtfs) {
-        listed.insert(number(g.ref));
         std::vector<V2d> p;
         for (const auto& q : g.shape) p.push_back(fr.to_plane(q.first, q.second));
         near_pts.push_back(std::move(p));
     }
-    std::vector<const ORelation*> all;
-    for (const auto& [id, r] : rels)
-        if (bus_route(r.tags) && !own.count(id) && !own_ref.count(tag(r.tags, "ref")) && !listed.count(number(tag(r.tags, "ref")))) all.push_back(&r);
-    std::sort(all.begin(), all.end(), [](const ORelation* a, const ORelation* b) { return a->members.size() != b->members.size() ? a->members.size() > b->members.size() : a->id < b->id; });
-    std::map<std::string, std::pair<std::size_t, std::set<std::int64_t>>> at; // ref -> its entry, the ways it has
-    for (const auto* r : all) {
-        const std::string& ref = tag(r->tags, "ref");
-        auto [it, fresh] = at.try_emplace(ref, near_rels.size(), std::set<std::int64_t>{});
-        if (fresh) near_rels.push_back({ref, tag(r->tags, "name"), {}});
-        auto& e = near_rels[it->second.first];
-        bool on = false; // (does the next way go on from the last one?)
-        for (const auto& m : r->members) {
-            if (m.type != 'w' || m.role.rfind("platform", 0) == 0 || m.role.rfind("stop", 0) == 0) continue;
-            const auto w = osm.ways.find(m.ref);
-            if (w == osm.ways.end() || w->second.nodes.size() < 2 || !it->second.second.insert(m.ref).second) {
-                on = false;
-                continue;
-            }
-            auto n = w->second.nodes;
-            if (on && !e.runs.empty()) {
-                auto& last = e.runs.back();
-                if (last.back() == n.back()) std::reverse(n.begin(), n.end());
-                if (last.back() == n.front()) {
-                    last.insert(last.end(), n.begin() + 1, n.end());
-                    continue;
-                }
-            }
-            e.runs.push_back(std::move(n));
-            on = true;
-        }
-    }
-    std::erase_if(near_rels, [](const NearRel& r) { return r.runs.empty(); });
 }
 
 std::shared_ptr<Preview> Work::base(int radius) const {
@@ -737,17 +695,6 @@ std::shared_ptr<const Preview> Work::make(int radius, const RouteEdits& e, std::
                 if (const auto q = pos.find(id); q != pos.end()) v.push_back(q->second);
             return v;
         };
-        for (const auto& r : near_rels) {
-            PreviewNearby n;
-            n.ref = r.ref, n.name = r.name;
-            for (const auto& run : r.runs)
-                for (std::size_t i = 0; i + 1 < run.size(); ++i)
-                    if (made.count(edit_seg(run[i], run[i + 1]))) n.metres += len(pos.at(run[i + 1]) - pos.at(run[i]));
-            if (n.metres < 50) continue;
-            for (const auto& run : r.runs)
-                if (auto v = pts_of(run); v.size() >= 2) n.ways.push_back(std::move(v));
-            p.nearby.push_back(std::move(n));
-        }
         if (!near_gtfs.empty()) {
             // (their shapes are lines of their own: how much of each lies on a generated street, by cells of 12 m)
             const auto cell = [](V2d q) {

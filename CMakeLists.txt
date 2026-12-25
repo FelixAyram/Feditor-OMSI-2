@@ -38,7 +38,6 @@ add_library(omsi_core
     src/map/map_create.cpp
     src/map/map_merge.cpp
     src/routegen/osm_data.cpp
-    src/routegen/bus_lines.cpp
     src/routegen/graph.cpp
     src/routegen/match_shape.cpp
     src/routegen/smooth.cpp

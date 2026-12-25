@@ -1878,8 +1878,6 @@ void Gen::add_stops(map::MapTileData& t) {
 void Gen::nearby_lines() {
     if (!opt.nearby_lines) return;
     job.set(tr_lit("Buscando las otras líneas que pasan por estas calles"));
-    std::set<std::int64_t> own;
-    for (const auto& r : routes) own.insert(r.v.osm_id);
     std::set<std::string> own_ref;
     for (const auto& r : routes) {
         own_ref.insert(r.v.ref);
@@ -1928,7 +1926,7 @@ void Gen::nearby_lines() {
             a = (std::max)(b, a + 1);
         }
     };
-    std::set<std::string> listed; // the lines the city's own timetable has: not taken again from OpenStreetMap
+    // (lines come from the agencies' own files alone, never from OpenStreetMap: its relations are old or drawn by halves)
     if (!gtfs_files(opt).empty()) {
         const auto here = [&](double la, double lo) {
             TileKey k;
@@ -1960,18 +1958,7 @@ void Gen::nearby_lines() {
                 }
                 r.whole = all[i].whole;
             }
-            if (more.size() > had) listed.insert(number(v.ref));
         }
-    }
-    for (const auto& [id, rel] : osm.rels) { // (they came with the streets)
-        const std::string& kind = tag(rel.tags, "route");
-        if (kind != "bus" && kind != "trolleybus" && kind != "minibus") continue;
-        const std::string& ref = tag(rel.tags, "ref");
-        if (own.count(id) || own_ref.count(ref) || listed.count(number(ref)) || unwanted(ref)) continue;
-        LineVariant v;
-        v.osm_id = id;
-        v.ref = ref, v.name = tag(rel.tags, "name"), v.to = tag(rel.tags, "to");
-        offer(route_nodes(osm, rel), v);
     }
     std::sort(more.begin(), more.end(), [&](const Route& a, const Route& b) { return a.steps.size() > b.steps.size(); });
     std::set<std::string> refs;

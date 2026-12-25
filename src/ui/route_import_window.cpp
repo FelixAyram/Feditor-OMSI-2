@@ -8,7 +8,6 @@
 #include "omsi/path_utf8.hpp"
 #include "omsi/route_map_gen.hpp"
 #include "omsi/utf8_win32.hpp"
-#include "routegen/bus_lines.hpp"
 #include "routegen/extend.hpp"
 #include "routegen/osm_data.hpp"
 #include "ui/i18n.hpp"
@@ -704,6 +703,8 @@ std::string missing(int step) {
     }
     if (step == 1 && s.chosen.empty()) return tr_lit("Falta marcar al menos una línea.");
     if (step == 3) {
+        for (const auto& c : s.chosen)
+            if (c.osm_id) return tr_lit("Esperá: estoy buscando el recorrido oficial (GTFS) de una de las líneas.");
         if (rg::global_job().snapshot().running) return tr_lit("Ya se está generando un mapa: esperá a que termine o detenelo.");
         if (const auto why = map::invalid_map_folder_reason(omsi_root_for_merge(), s.folder); !why.empty()) return tr_lit(why.c_str());
     }
@@ -730,14 +731,21 @@ void start_search() {
     s.filter[0] = '\0';
     const bool pasted = s.pasted = pasted_link();
     s.world = s.source == 0 && !pasted && !s.city[0];
-    s.sweep = s.source == 0 && !pasted ? std::make_shared<rg::Sweep>() : nullptr;
+    s.sweep = s.source == 4 || (s.source == 0 && !pasted) ? std::make_shared<rg::Sweep>() : nullptr;
     s.sweep_seen = 0;
     s.search = std::async(std::launch::async, [sweep = s.sweep, cache = gtfs_cache(), src = s.source, city = std::string(s.source == 3 ? s.relation : s.city),
                                                line = std::string(s.source == 3 ? "" : s.line), zip = s.gtfs, of = s.gtfs_city, known = s.cities, at = s.city_at, pasted, cc = s.cc,
                                                world = s.world] {
         Found f;
         if (src == 4) {
-            f.lines = rg::lines_of_buenos_aires(line, f.error);
+            rg::CityHit c; // (the city, the conurbano and La Plata)
+            c.name = "Buenos Aires", c.cc = "AR", c.country = rg::country_name("AR");
+            c.s = -35.1, c.n = -34.25, c.w = -59.1, c.e = -57.8, c.lat = -34.6, c.lon = -58.44;
+            f.placed = true, f.lat = c.lat, f.lon = c.lon;
+            rg::search_everywhere(c, line, cache, sweep);
+            std::lock_guard<std::mutex> lk(sweep->mu);
+            f.lines = sweep->lines;
+            if (f.lines.empty()) f.error = sweep->error;
             return f;
         }
         if (src == 1 || src == 2) {
@@ -765,8 +773,9 @@ void start_search() {
     });
 }
 
-// The lines ticked in the world's list: their city's official files are looked through, one line after another, and
-// the ways found there, which have a timetable, take the place of OpenStreetMap's.
+// The lines ticked in the world's list, or pasted as a link: OpenStreetMap only says which line of which town it is. Their
+// city's official files are looked through, one line after another, and the ways found there go in the map; a line no
+// agency publishes does not.
 void run_picks() {
     auto& s = is();
     std::erase_if(s.picks, [](const auto& p) { return p->dropped && !p->job.valid(); });
@@ -775,6 +784,8 @@ void run_picks() {
         if (ready(p->job)) {
             p->got = p->job.get();
             p->state = p->got.empty() ? 3 : 2;
+            if (p->state == 3 && !p->dropped)
+                for (const auto& o : p->osm) s.choose(o, false);
             if (p->state == 2 && !p->dropped) {
                 std::vector<rg::LineVariant> still; // (one of its ways may have been taken out)
                 for (const auto& o : p->osm)
@@ -796,7 +807,7 @@ void run_picks() {
             }
         }
         const auto& ways = p->state == 2 ? p->got : p->osm;
-        if (!p->dropped && std::none_of(ways.begin(), ways.end(), [&](const auto& o) { return s.chosen_at(o) >= 0; })) {
+        if (!p->dropped && p->state != 3 && std::none_of(ways.begin(), ways.end(), [&](const auto& o) { return s.chosen_at(o) >= 0; })) {
             p->dropped = true; // (taken out meanwhile)
             p->sweep->stop = true;
         }
@@ -838,7 +849,7 @@ void tick(const std::vector<rg::LineVariant>& v, bool on) {
     for (const auto& l : v) {
         if (in_map(l)) continue;
         s.choose(l, true);
-        if (s.chosen_at(l) >= 0 && l.osm_id && (s.world || s.source == 4)) p->osm.push_back(l);
+        if (s.chosen_at(l) >= 0 && l.osm_id) p->osm.push_back(l);
     }
     if (!p->osm.empty()) s.picks.push_back(std::move(p));
 }
@@ -854,7 +865,7 @@ std::string details_of(const rg::LineVariant& l) {
     char b[64];
     if (l.km > 0) std::snprintf(b, sizeof(b), "%.1f km", l.km), add(b);
     if (l.stops > 0) std::snprintf(b, sizeof(b), tr_lit("%d paradas"), l.stops), add(b);
-    add(l.gtfs_zip.empty() && l.osm_id ? "OpenStreetMap" : tr_lit("datos oficiales"));
+    add(l.gtfs_zip.empty() && l.osm_id ? tr_lit("al marcarla se busca su recorrido oficial (GTFS)") : tr_lit("datos oficiales (GTFS)"));
     return o;
 }
 
@@ -896,7 +907,7 @@ void step_search(bool& go) {
     } else {
         label(tr_lit("Relación"));
         enter |= ImGui::InputTextWithHint("##relation", "https://www.openstreetmap.org/relation/...", s.relation, sizeof(s.relation), ImGuiInputTextFlags_EnterReturnsTrue);
-        tip(tr_lit("El link o el número de una relación de OpenStreetMap: trae ese recorrido exacto, sin buscar."));
+        tip(tr_lit("El link o el número de una relación de OpenStreetMap: sirve para saber qué línea es. El recorrido, las paradas y el horario salen de los datos oficiales (GTFS)."));
     }
     if (s.source != 3) {
         label(tr_lit("Línea"));
@@ -919,7 +930,7 @@ void step_search(bool& go) {
     ImGui::Spacing();
     if (ImGui::CollapsingHeader(tr_lit("Más opciones"))) {
         ImGui::RadioButton(tr_lit("Por ciudad o línea"), &s.source, 0);
-        tip(tr_lit("Lo normal: mira en los datos oficiales (GTFS) de las empresas y en OpenStreetMap."));
+        tip(tr_lit("Lo normal: mira en los datos oficiales (GTFS) de las empresas de la ciudad."));
         ImGui::RadioButton(tr_lit("Líneas de Buenos Aires"), &s.source, 4);
         tip(tr_lit("La lista completa de colectivos de la Ciudad, el conurbano y La Plata, ordenada por número y con su empresa."));
         ImGui::RadioButton(tr_lit("Elegir la empresa"), &s.source, 2);
@@ -927,7 +938,7 @@ void step_search(bool& go) {
         ImGui::RadioButton(tr_lit("Archivo GTFS (.zip)"), &s.source, 1);
         tip(tr_lit("Un archivo GTFS que ya tengas: el .zip con recorridos, paradas y horarios que publican las empresas."));
         ImGui::RadioButton(tr_lit("Link de OpenStreetMap"), &s.source, 3);
-        tip(tr_lit("El link o el número de una relación de OpenStreetMap: trae ese recorrido exacto, sin buscar."));
+        tip(tr_lit("El link o el número de una relación de OpenStreetMap: sirve para saber qué línea es. El recorrido, las paradas y el horario salen de los datos oficiales (GTFS)."));
     } else tip(tr_lit("Otras formas de encontrar la línea: por empresa, con un archivo GTFS tuyo o con un link de OpenStreetMap."));
     if (live_map_dir().empty()) return;
     const bool busy = rg::global_job().snapshot().running;
@@ -1031,8 +1042,14 @@ void draw_picks() {
                 std::lock_guard<std::mutex> lk(p.sweep->mu);
                 done = p.sweep->done, total = p.sweep->total;
             }
-            if (ImGui::SmallButton(tr_lit("Detener"))) p.sweep->stop = true, p.state = p.state == 0 ? 3 : p.state;
-            tip(tr_lit("Deja de buscar los datos oficiales: el mapa usa el recorrido de OpenStreetMap."));
+            if (ImGui::SmallButton(tr_lit("Detener"))) {
+                p.sweep->stop = true;
+                if (p.state == 0) {
+                    p.state = 3;
+                    for (const auto& o : p.osm) s.choose(o, false);
+                }
+            }
+            tip(tr_lit("Deja de buscar los datos oficiales: la línea no entra en el mapa."));
             ImGui::SameLine();
             char b[48]{};
             if (total > 0) std::snprintf(b, sizeof(b), " (%d / %d)", done, total);
@@ -1040,7 +1057,7 @@ void draw_picks() {
         } else if (p.state == 2) {
             say((line + tr_lit("va con el recorrido y el horario oficiales.")).c_str(), theme::rgb(theme::success));
         } else {
-            say_dim((line + tr_lit("no encontré su horario oficial. Va con el recorrido de OpenStreetMap y la frecuencia que elijas.")).c_str());
+            say_dim((line + tr_lit("su empresa no publica el recorrido (GTFS), así que no entra en el mapa. Si tenés su archivo .zip, usalo en Buscar, Más opciones.")).c_str());
         }
         ImGui::PopID();
     }
@@ -1233,7 +1250,6 @@ void step_map() {
     for (const auto& p : s.picks)
         if (!p->dropped && p->state < 2) {
             draw_picks();
-            say_dim(tr_lit("Si generás ahora, esa línea va con el recorrido de OpenStreetMap."));
             break;
         }
     ImGui::Spacing();
@@ -1275,7 +1291,11 @@ void draw_window() {
         }
         group_found(!s.search_again);
         if (s.pasted && !s.groups.empty())
-            for (const std::size_t i : there_and_back(s.groups[0])) s.choose(s.found.lines[i], true);
+            {
+            std::vector<rg::LineVariant> v;
+            for (const std::size_t i : there_and_back(s.groups[0])) v.push_back(s.found.lines[i]);
+            tick(v, true);
+        }
         s.searched = true;
         s.sweep.reset();
     }

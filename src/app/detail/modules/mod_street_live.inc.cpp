@@ -3,8 +3,11 @@
     //  - Ctrl while placing (N) or following (RR): the lane under the mouse is the target (its end or anywhere along
     //    it); the street's own lane lines up with it, its direction, height and slope too;
     //  - the street being laid or changed is tinted, with its length and the angle to its neighbour;
+    //  - a street brought up against another (its end on it or up to 12 m short, or laid across it) gets its crossing by
+    //    itself when let go; where it would be shows as a ring meanwhile;
     //  - "Cruces de un clic": where streets end or meet, the crossing shows tinted under the mouse; a click makes it
-    //    (streets cut back / split as needed), and a new street that touches another gets its crossing by itself;
+    //    (streets cut back / split as needed). In the middle of a street, it opens side streets there: one on the side
+    //    of the mouse, or both when it is on the centre line;
     //  - a crossing made this way, or saved from the creator in this session, is made again when its streets change.
     // ---------------------------------------------------------------------------------------------------------------
     struct LaneSnap {
@@ -199,6 +202,7 @@
             float x = 0.f, y = 0.f, z = 0.f;
             std::vector<map::SplineInst> changed, added; // (added: with ids to be given)
             std::vector<std::pair<bool, std::size_t>> arms; // added? + index
+            int sides = 0;                                  // side streets opened in the middle of one: 1 or 2
             std::int32_t replaces = 0;                      // an existing crossing's object that takes one more street
             editor::JunctionParams prm;
         };
@@ -212,6 +216,10 @@
             std::string err;
         };
         bool adapt = true, click = false;
+        bool join = true; // a street brought up against another gets its crossing
+        std::vector<std::pair<float, float>> meets, todo; // where the street in hand would / those still to be made
+        double meets_t = 0.0;
+        bool todo_undo = true;
         bool pick = false; // (a street tool waits for a click on the map)
         std::unordered_map<std::string, Entry> by_path;
         std::unordered_set<std::string> none;
@@ -630,6 +638,132 @@
         pl.ok = true;
         return pl;
     };
+    // in the middle of one street: split there, with a side street of the same kind on the side of (x, y), or on both
+    auto lc_plan_mid = [&](float x, float y) -> LiveCross::Plan {
+        LiveCross::Plan pl;
+        const map::SplineInst* s = nullptr;
+        float along = 0.f, half = 4.f, bd = 1e9f;
+        for (const auto& o : edit_splines) {
+            if (o.length < 45.f || std::fabs(o.position.x - x) > o.length + 40.f || std::fabs(o.position.y - y) > o.length + 40.f) continue;
+            if (panel.imgui_state().hidden_spline_ids.count(o.id)) continue;
+            const float a = street_along(o, x, y);
+            if (a < 1.f || a > o.length - 1.f) continue;
+            const auto c = spline::evaluate_spline(o, a);
+            const float d = std::hypot(c.x - x, c.y - y);
+            float lo = 0.f, hi = 0.f;
+            if (d >= bd || !lc_has_cars(o) || !street_span(o, lo, hi) || d > (std::max)(-lo, hi)) continue;
+            s = &o, along = a, bd = d, half = (std::max)(std::fabs(lo), std::fabs(hi));
+        }
+        if (!s) return pl;
+        const float need = (std::clamp)(half + 5.f, 7.f, 32.f);
+        if (along - need < 5.f || s->length - along - need < 5.f) return pl;
+        const auto c = spline::evaluate_spline(*s, along);
+        for (const auto& o : edit_objects) { // (a crossing there already)
+            const float d = std::hypot(o.position.x - c.x, o.position.y - c.y);
+            if (d > 60.f || o.id == junc.preview_obj) continue;
+            if (const auto it = lc.by_path.find(o.sco_path.string()); it != lc.by_path.end()) {
+                if (d < it->second.reach + need) return pl;
+                continue;
+            }
+            if (d > 25.f) continue;
+            if (const auto* sco = sco::load_sco(o.sco_path); sco && std::count_if(sco->paths.begin(), sco->paths.end(), [](const auto& p) { return p.type == 0; }) >= 2) return pl;
+        }
+        const float rx = std::cos(c.heading_rad), ry = -std::sin(c.heading_rad); // (its right)
+        const float u = (x - c.x) * rx + (y - c.y) * ry;
+        pl.arms.push_back({false, 0});
+        pl.changed.push_back(lc_piece(*s, 0.f, along - need));
+        pl.arms.push_back({true, 0});
+        pl.added.push_back(lc_piece(*s, along + need, s->length));
+        for (const float sd : {1.f, -1.f}) {
+            if (std::fabs(u) > 1.2f && u * sd < 0.f) continue;
+            map::SplineInst o = *s;
+            o.next_id = o.prev_id = 0;
+            o.radius = 0.f, o.length = 40.f;
+            o.cant_start = o.cant_end = o.skew_start = o.skew_end = 0.f;
+            o.local_length = o.length_accum = 0.f;
+            o.path_rules.clear();
+            o.set_id = 0, o.set_index = o.set_count = 0, o.set_collapsed = false;
+            o.position.x = c.x + rx * sd * need, o.position.y = c.y + ry * sd * need, o.position.z = c.z;
+            o.heading_deg = street_wrap(c.heading_rad * 57.2957795f + 90.f * sd);
+            // (as the ground goes on that side, as far as a street does)
+            const float g = (std::clamp)((sample_terrain_editor_xy(o.position.x + rx * sd * o.length, o.position.y + ry * sd * o.length) -
+                                          sample_terrain_editor_xy(o.position.x, o.position.y)) / o.length * 100.f, -8.f, 8.f);
+            o.start_grad = o.end_grad = g;
+            o.delta_height = g * o.length / 100.f;
+            pl.arms.push_back({true, pl.added.size()});
+            pl.added.push_back(std::move(o));
+            ++pl.sides;
+        }
+        pl.x = c.x, pl.y = c.y, pl.z = c.z;
+        pl.prm = {};
+        pl.prm.quiet = true;
+        pl.prm.crossings = true;
+        pl.prm.corner_radius = 6.f;
+        pl.ok = true;
+        return pl;
+    };
+    // where a street meets others: an end on another one or up to 12 m short of it and looking at it, and where it is laid
+    // across one
+    auto lc_meets = [&](const map::SplineInst& s) {
+        std::vector<std::pair<float, float>> out;
+        if (s.length < 5.f || !lc_has_cars(s)) return out;
+        const auto put = [&](float x, float y) {
+            if (std::none_of(out.begin(), out.end(), [&](const auto& p) { return std::hypot(p.first - x, p.second - y) < 20.f; })) out.emplace_back(x, y);
+        };
+        std::vector<const map::SplineInst*> near_;
+        const auto m = spline::evaluate_spline(s, 0.5f * s.length);
+        for (const auto& o : edit_splines) {
+            if (o.id == s.id || o.length < 3.f) continue;
+            if (std::hypot(o.position.x - m.x, o.position.y - m.y) > 0.5f * s.length + o.length + 35.f) continue;
+            if (!panel.imgui_state().hidden_spline_ids.count(o.id) && lc_has_cars(o)) near_.push_back(&o);
+        }
+        for (const bool at_end : {true, false}) {
+            const auto p = spline::evaluate_spline(s, at_end ? s.length : 0.f);
+            const float sg = at_end ? 1.f : -1.f, dx = std::sin(p.heading_rad) * sg, dy = std::cos(p.heading_rad) * sg;
+            float best = 1e9f, bx = 0.f, by = 0.f;
+            for (const auto* o : near_) {
+                float lo = 0.f, hi = 0.f;
+                if (!street_span(*o, lo, hi)) continue;
+                const float half = (std::max)(-lo, hi);
+                const auto q = spline::evaluate_spline(*o, (std::clamp)(street_along(*o, p.x, p.y), 0.f, o->length));
+                if (std::fabs(q.z - p.z) < 2.f && std::hypot(q.x - p.x, q.y - p.y) < half + 1.f) {
+                    if (const float d = std::hypot(q.x - p.x, q.y - p.y); d < best) best = d, bx = p.x, by = p.y;
+                    continue;
+                }
+                float t = 0.f; // (along its line, to the other's middle)
+                auto c = q;
+                float a = 0.f;
+                for (int it = 0; it < 12; ++it) {
+                    a = street_along(*o, p.x + dx * t, p.y + dy * t);
+                    c = spline::evaluate_spline(*o, (std::clamp)(a, 0.f, o->length));
+                    t = (std::clamp)((c.x - p.x) * dx + (c.y - p.y) * dy, 0.f, half + 12.f);
+                }
+                if (a < 14.f || a > o->length - 14.f || std::hypot(p.x + dx * t - c.x, p.y + dy * t - c.y) > 0.7f || std::fabs(c.z - p.z) > 2.f) continue;
+                if (std::fabs(dx * std::cos(c.heading_rad) - dy * std::sin(c.heading_rad)) < 0.35f || t >= best) continue; // (nearly alongside)
+                best = t, bx = c.x, by = c.y;
+            }
+            if (best < 1e8f) put(bx, by);
+        }
+        for (const auto* o : near_) {
+            float was = 0.f;
+            bool have = false;
+            const int n = (std::clamp)(static_cast<int>(s.length / 4.f), 2, 400);
+            for (int k = 0; k <= n; ++k) {
+                const float b = s.length * static_cast<float>(k) / static_cast<float>(n);
+                const auto p = spline::evaluate_spline(s, b);
+                const float a = street_along(*o, p.x, p.y);
+                if (b < 14.f || b > s.length - 14.f || a < 14.f || a > o->length - 14.f) {
+                    have = false;
+                    continue;
+                }
+                const auto c = spline::evaluate_spline(*o, a);
+                const float u = (p.x - c.x) * std::cos(c.heading_rad) - (p.y - c.y) * std::sin(c.heading_rad); // (the side of it)
+                if (have && u * was <= 0.f && std::fabs(u) + std::fabs(was) < 8.f && std::fabs(c.z - p.z) < 1.2f) put(c.x, c.y);
+                was = u, have = true;
+            }
+        }
+        return out;
+    };
     auto lc_plan_pack = [&](const LiveCross::Plan& p) {
         std::vector<map::SplineInst> v;
         std::int32_t tmp = 0x7ff00000;
@@ -797,6 +931,23 @@
             if (edit_mode == EditMode::SplineFollow || edit_mode == EditMode::Grab || (lmb && now - lc.sel_t < 0.2)) lc.fresh = s.id;
         }
         if (cur && dl) street_tint(*cur, proj, dl);
+        // where it would get a crossing
+        if (lc.join && !view_only && cur && dl && !junc.active) {
+            if (now - lc.meets_t > 0.12) lc.meets_t = now, lc.meets = lc_meets(*cur);
+            for (const auto& [x, y] : lc.meets) {
+                const auto z = spline::evaluate_spline(*cur, (std::clamp)(street_along(*cur, x, y), 0.f, cur->length)).z + 0.2f;
+                ImVec2 last{}, c{};
+                bool have = false;
+                for (int k = 0; k <= 32; ++k) {
+                    const float a = 6.2831853f * static_cast<float>(k) / 32.f;
+                    ImVec2 q{};
+                    const bool ok = proj(x + std::cos(a) * 7.f, y + std::sin(a) * 7.f, z, q);
+                    if (ok && have) dl->AddLine(last, q, IM_COL32(110, 220, 130, 255), 3.f);
+                    last = q, have = ok;
+                }
+                if (proj(x, y, z, c)) lc_label(dl, c, i18n::tr_lit("Acá se arma el cruce"));
+            }
+        }
         if (cur == &new_spline_draft) lc.fresh = new_spline_draft.id;
         // the lane it is hooked to: a dashed ring
         if (dl && now - lane_mark_t < 0.25) {
@@ -889,31 +1040,21 @@
             }
         }
         if (lc.shown && lc.shown->kind == 1 && (now - lc.shown_t > 1.5 || (!busy && !lc.job))) lc.shown.reset();
-        // a street just laid that touches another: its crossing by itself
-        if (lc.click && !busy && lc.fresh != 0 && !lc.job) {
-            for (const auto& s : edit_splines) {
-                if (s.id != lc.fresh) continue;
-                for (const bool at_end : {true, false}) {
-                    const auto p = spline::evaluate_spline(s, at_end ? s.length : 0.f);
-                    bool touches = false;
-                    for (const auto& o : edit_splines) {
-                        if (o.id == s.id || std::fabs(o.position.x - p.x) > o.length + 15.f || std::fabs(o.position.y - p.y) > o.length + 15.f) continue;
-                        const auto q = spline::evaluate_spline(o, (std::clamp)(street_along(o, p.x, p.y), 0.f, o.length));
-                        float lo = 0.f, hi = 0.f;
-                        if (std::fabs(q.z - p.z) < 2.f && street_span(o, lo, hi) && std::hypot(q.x - p.x, q.y - p.y) < (std::max)(-lo, hi) + 1.f && lc_has_cars(o)) touches = true;
-                    }
-                    if (!touches) continue;
-                    auto pl = lc_plan(p.x, p.y);
-                    if (pl.ok && std::any_of(pl.arms.begin(), pl.arms.end(), [&](const auto& a) { return (a.first ? pl.added[a.second].id : pl.changed[a.second].id) == s.id; })) {
-                        lc_do_plan(std::move(pl));
+        // a street just laid or moved that meets others: its crossings by themselves, one after another
+        if (!busy && lc.fresh != 0) {
+            if (lc.join)
+                for (const auto& s : edit_splines)
+                    if (s.id == lc.fresh) {
+                        lc.todo = lc_meets(s);
+                        lc.todo_undo = true;
                         break;
                     }
-                }
-                break;
-            }
             lc.fresh = 0;
-        } else if (!busy && !lc.click) {
-            lc.fresh = 0;
+        }
+        if (!busy && !lc.todo.empty() && (!lc.job || lc.job->kind != 2)) {
+            const auto [x, y] = lc.todo.front();
+            lc.todo.erase(lc.todo.begin());
+            if (auto pl = lc_plan(x, y); pl.ok && lc_do_plan(std::move(pl), lc.todo_undo)) lc.todo_undo = false; // (one undo step for them all)
         }
         // under the mouse: what a click would make
         if (!lc.click || lc.pick || edit_mode != EditMode::None || panel.imgui_state().spray_enabled) {
@@ -935,6 +1076,7 @@
                 const auto hit = camera.hit_ground_xy(mx, my, fw, fh);
                 camera.ground_z = keep;
                 auto pl = hit ? lc_plan(hit->x, hit->y) : LiveCross::Plan{};
+                if (hit && !pl.ok) pl = lc_plan_mid(hit->x, hit->y);
                 const bool same = pl.ok && lc.plan.ok && std::hypot(pl.x - lc.plan.x, pl.y - lc.plan.y) < 0.3f && pl.arms.size() == lc.plan.arms.size();
                 if (!same) {
                     lc.plan = std::move(pl);
@@ -968,7 +1110,9 @@
             ImVec2 c{};
             if (lc.shown->kind == 0 && lc.plan.ok && proj(lc.plan.x, lc.plan.y, lc.plan.z + 0.5f, c)) {
                 char b[128];
-                std::snprintf(b, sizeof b, lc.plan.replaces ? i18n::tr_lit("Clic: sumar la calle al cruce (%d)") : i18n::tr_lit("Clic: crear el cruce (%d calles)"), static_cast<int>(lc.plan.arms.size()));
+                std::snprintf(b, sizeof b, lc.plan.replaces ? i18n::tr_lit("Clic: sumar la calle al cruce (%d)")
+                                         : lc.plan.sides == 1 ? i18n::tr_lit("Clic: abrir una calle de este lado (%d)")
+                                         : lc.plan.sides == 2 ? i18n::tr_lit("Clic: abrir calles a los dos lados (%d)") : i18n::tr_lit("Clic: crear el cruce (%d calles)"), static_cast<int>(lc.plan.arms.size()));
                 lc_label(dl, c, b);
             }
         }
@@ -979,12 +1123,17 @@
         namespace i18n = omsi::ui::i18n;
         if (ImGui::MenuItem(i18n::tr_lit("Cruces de un clic"), nullptr, lc.click)) {
             lc.click = !lc.click;
-            panel.set_status(lc.click ? i18n::tr_lit("Cruces de un clic: pasá el mouse donde se juntan calles y hacé clic. Una calle nueva que toque a otra arma el cruce sola.")
+            panel.set_status(lc.click ? i18n::tr_lit("Cruces de un clic: pasá el mouse donde se juntan calles y hacé clic. En medio de una calle, el clic abre una calle al costado.")
                                       : i18n::tr_lit("Cruces de un clic: apagado"));
         }
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", i18n::tr_lit("Donde terminan o se cortan calles se ve el cruce en azul: un clic lo crea con opciones comunes, "
-                                                 "recortando las calles lo necesario. Se deshace con Ctrl+Z."));
+                                                 "recortando las calles lo necesario. En medio de una calle abre una nueva del lado del mouse, "
+                                                 "o a los dos lados si estás sobre el centro. Se deshace con Ctrl+Z."));
+        ImGui::MenuItem(i18n::tr_lit("Cruce al arrimar una calle a otra"), nullptr, &lc.join);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::tr_lit("Al soltar una calle con la punta sobre otra, hasta 12 m antes de llegar, o cruzándola, el cruce se arma solo. "
+                                                 "Mientras la movés se ve dónde. Se deshace con Ctrl+Z."));
         ImGui::MenuItem(i18n::tr_lit("Los cruces siguen a sus calles"), nullptr, &lc.adapt);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", i18n::tr_lit("Al mover o cambiar una calle, su cruce se vuelve a hacer solo (los de un clic, y los guardados desde "

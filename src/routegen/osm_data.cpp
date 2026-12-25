@@ -1216,7 +1216,7 @@ std::vector<Feed> find_feeds(const CityHit& city, const fs::path& cache, std::st
     }
     std::sort(out.begin(), out.end(), [](const Feed& a, const Feed& b) { return std::tie(a.area, a.id) < std::tie(b.area, b.id); });
     if (out.size() > 80) out.resize(80);
-    if (out.empty()) err = tr_lit("Ninguna empresa de esa ciudad publica sus recorridos: probá con OpenStreetMap");
+    if (out.empty()) err = tr_lit("Ninguna empresa de esa ciudad publica sus recorridos (GTFS). Si tenés su archivo .zip, usalo en Más opciones, Archivo GTFS");
     return out;
 }
 
@@ -1238,7 +1238,7 @@ fs::path download_feed(const Feed& f, const fs::path& cache, std::string& err, s
 
 void search_everywhere(const CityHit& city, const std::string& line, const fs::path& cache, const std::shared_ptr<Sweep>& s,
                        const std::vector<LineVariant>* want) {
-    // (the official ones first: OpenStreetMap's only for the lines they do not have)
+    // (the agencies' own files alone: OpenStreetMap's bus lines are old or drawn by halves)
     const auto add = [line, city](Sweep& w, std::vector<LineVariant> v) {
         std::lock_guard<std::mutex> lk(w.mu);
         std::set<std::string> had; // (a second file with the same line of the same company adds nothing)
@@ -1280,19 +1280,8 @@ void search_everywhere(const CityHit& city, const std::string& line, const fs::p
     };
     {
         std::lock_guard<std::mutex> lk(s->mu);
-        s->total = want ? 0 : 1;
+        s->total = 0;
     }
-    const auto osm_in = std::make_shared<std::atomic<bool>>(want != nullptr);
-    if (!want) std::thread([s, city, line, add, osm_in] { // (not waited for when the search is stopped)
-        std::string e;
-        auto v = search_lines(city, line, e);
-        if (!e.empty()) {
-            std::lock_guard<std::mutex> lk(s->mu);
-            s->error = e;
-        }
-        add(*s, std::move(v));
-        *osm_in = true;
-    }).detach();
     std::string e;
     auto feeds = find_feeds(city, cache, e);
     std::stable_partition(feeds.begin(), feeds.end(), [](const Feed& f) { return !f.old; }); // (an old one may be all there is of a line)
@@ -1300,6 +1289,7 @@ void search_everywhere(const CityHit& city, const std::string& line, const fs::p
     {
         std::lock_guard<std::mutex> lk(s->mu);
         s->total += static_cast<int>(feeds.size());
+        if (feeds.empty()) s->error = e;
         ++s->version;
     }
     std::atomic<std::size_t> next{0};
@@ -1324,7 +1314,6 @@ void search_everywhere(const CityHit& city, const std::string& line, const fs::p
             }
         });
     for (auto& t : crew) t.join();
-    while (!*osm_in && !s->stop) std::this_thread::sleep_for(std::chrono::milliseconds(60));
 }
 
 // ---- a line's number alone: every one in the world ----
@@ -1568,7 +1557,7 @@ void search_world(const std::string& line, const std::string& cc, const std::sha
         all.push_back(std::move(v));
     });
     if (!good) return say(tr_lit("Respuesta ilegible de OpenStreetMap"));
-    if (all.empty()) return say(tr_lit("Ninguna línea con ese número en OpenStreetMap: probá con la ciudad"));
+    if (all.empty()) return say(tr_lit("Ninguna línea con ese número: probá con la ciudad"));
     std::sort(all.begin(), all.end(), [](const LineVariant& a, const LineVariant& b) {
         return std::tie(a.op, a.network, a.name, a.osm_id) < std::tie(b.op, b.network, b.name, b.osm_id);
     });
