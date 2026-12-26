@@ -13,15 +13,18 @@ use std::ffi::{c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use glam::DVec3;
+use glam::{DVec2, DVec3};
 use omsi_sim::ai_traffic::TrafficSim;
 use omsi_sim::ai_traffic::control::Removal;
+use omsi_sim::ai_traffic::make_way;
 use omsi_sim::ai_traffic::setup::RandomTypes;
-use omsi_sim::traffic::{LaneBuilder, LaneKey, LaneKind, TrafficLightController};
+use omsi_sim::traffic::{LaneBuilder, LaneKey, LaneKind};
 use omsi_sim::{VehicleInstance, VehicleType};
 
 use crate::{cstr, global, guard, say};
 
+#[path = "traffic_reader.rs"]
+mod reader;
 #[path = "traffic_life.rs"]
 mod life;
 #[path = "traffic_audio.rs"]
@@ -40,12 +43,14 @@ pub struct OoTraffic {
     light_of_object: std::collections::HashMap<i64, usize>,
     /// the editor's bus as the traffic sees it (front section box), see oo_traffic_set_bus
     player: Option<omsi_sim::ai_traffic::model::PlayerBox>,
-    /// the map's timetable buses: the vehicles of its ailists groups with a .hof or a depot (read on first use)
-    map_dir: PathBuf,
-    service_files: Option<Vec<String>>,
-    service_types: std::collections::HashMap<String, Arc<VehicleType>>,
-    /// a timetable bus's depot file (.hof) per vehicle folder (None: none found), see `service_hof`
-    service_hofs: std::collections::HashMap<PathBuf, Option<Arc<omsi_vehicle::Hof>>>,
+    /// the map's timetable buses: the vehicles of its ailists groups with a .hof or a depot
+    service_files: Vec<String>,
+    /// the one of them whose turn it is, while it is read
+    service_next: Option<String>,
+    /// what comes from the disk, read on threads of its own (`traffic_reader.rs`)
+    reader: reader::Reader,
+    /// how putting cars on the road goes, see `populate`
+    filling: Filling,
     /// the editor camera's view (direction x y z, vertical fov in degrees, aspect), see oo_traffic_set_view
     view: Option<([f64; 3], f32, f64)>,
     /// cars giving way: (seconds waited, the car it gave way to last, how many have gone by since); see `patience`
@@ -109,10 +114,12 @@ fn next_rng(r: &mut u64) -> u64 {
 }
 
 /// The map's random car types (openOMSI app `random_types`, simplified: the `[aigroup_2]` groups of
-/// `ailists.cfg` that `unsched_vehgroups.txt` names - or its default group - no depots, no trains).
+/// `ailists.cfg` that `unsched_vehgroups.txt` names - or its default group - no depots, no trains). Where it names
+/// none of them (an OMSI 1 list beside the stock file: the map had no cars at all) the list's own cars drive as the
+/// first group it names.
 fn random_types(root: &Path, map_dir: &Path) -> RandomTypes {
-    let mut types = Vec::new();
-    let mut groups = Vec::new();
+    let mut types: Vec<(Arc<VehicleType>, f32, LaneKind, usize)> = Vec::new();
+    let mut groups: Vec<omsi_map::ailists::UnschedGroup> = Vec::new();
     let mut group_uvg = Vec::new();
     let mut uvg_defaults = Vec::new();
     let unscheduled: Option<Vec<(String, i32)>> = omsi_cfg::CfgFile::read(&map_dir.join("unsched_vehgroups.txt"))
@@ -129,12 +136,39 @@ fn random_types(root: &Path, map_dir: &Path) -> RandomTypes {
     let lists = match omsi_map::ailists::AiLists::load(&map_dir.join("ailists.cfg")) {
         Ok(l) => l,
         Err(e) => {
-            say(1, &format!("traffic: no ailists.cfg in {}: {e}", map_dir.display()));
+            say(1, &format!("traffic: no cars on this map: no ailists.cfg in {}: {e}", map_dir.display()));
             return RandomTypes { types, groups, group_curves, group_uvg, uvg_defaults };
         }
     };
+    let drives = |g: &omsi_map::ailists::AiGroup| {
+        !g.is_depot && g.hof.is_none() && !g.vehicles.is_empty() && !g.vehicles.iter().any(|v| v.file.to_ascii_lowercase().ends_with(".zug"))
+    };
+    // the vehicles of a group (a list names the same file more than once: read once)
+    let mut read: std::collections::HashMap<String, Option<Arc<VehicleType>>> = Default::default();
+    let mut add = |g: &omsi_map::ailists::AiGroup, gidx: usize, types: &mut Vec<(Arc<VehicleType>, f32, LaneKind, usize)>| {
+        for v in &g.vehicles {
+            let lower = v.file.to_ascii_lowercase();
+            // (an OMSI 1 list with a wrong count takes the lines of the next groups for files)
+            if !(lower.ends_with(".bus") || lower.ends_with(".ovh")) || lower.contains("trains\\") || lower.contains("trains/") {
+                continue;
+            }
+            let ty = read.entry(lower).or_insert_with(|| {
+                let path = omsi_cfg::resolve_path(root, &v.file);
+                match VehicleType::load_ai(root, &path) {
+                    Ok(t) => (!t.def.is_rail() && !matches!(t.def.kind, omsi_vehicle::vehicle::VehicleKind::Other(3))).then(|| Arc::new(t)),
+                    Err(e) => {
+                        say(1, &format!("traffic: AI vehicle {}: {e}", v.file));
+                        None
+                    }
+                }
+            });
+            if let Some(t) = ty {
+                types.push((t.clone(), v.weight.max(0.0), LaneKind::Street, gidx));
+            }
+        }
+    };
     for (gi, g) in lists.groups.iter().enumerate() {
-        if g.is_depot || g.hof.is_some() || g.vehicles.iter().any(|v| v.file.to_ascii_lowercase().ends_with(".zug")) {
+        if !drives(g) {
             continue;
         }
         let lname = g.name.trim().to_ascii_lowercase();
@@ -151,25 +185,65 @@ fn random_types(root: &Path, map_dir: &Path) -> RandomTypes {
         groups.push(dens.iter().find(|d| d.name.trim().eq_ignore_ascii_case(g.name.trim())).cloned().unwrap_or(
             omsi_map::ailists::UnschedGroup { name: g.name.clone(), factor: if group_curves { 0.0 } else { 1.0 }, densities: Vec::new() },
         ));
-        for v in &g.vehicles {
-            let lower = v.file.to_ascii_lowercase();
-            if lower.ends_with(".zug") || lower.contains("trains\\") || lower.contains("trains/") {
-                continue;
-            }
-            let path = omsi_cfg::resolve_path(root, &v.file);
-            match VehicleType::load_ai(root, &path) {
-                Ok(t) => {
-                    if t.def.is_rail() || matches!(t.def.kind, omsi_vehicle::vehicle::VehicleKind::Other(3)) {
-                        continue;
-                    }
-                    types.push((Arc::new(t), v.weight.max(0.0), LaneKind::Street, gidx));
-                }
-                Err(e) => say(1, &format!("traffic: AI vehicle {}: {e}", v.file)),
-            }
+        add(g, gidx, &mut types);
+    }
+    // the first of the unscheduled groups: the one that drives everywhere, its share and its curve over the day
+    let first = unscheduled.as_ref().and_then(|n| n.first()).map(|n| n.0.clone());
+    let curve = |name: &str| -> omsi_map::ailists::UnschedGroup {
+        let own = first.as_ref().and_then(|f| dens.iter().find(|d| d.name.trim().eq_ignore_ascii_case(f)));
+        match own.or(dens.first()).filter(|d| d.factor > 0.0) {
+            Some(d) => omsi_map::ailists::UnschedGroup { name: name.to_string(), ..d.clone() },
+            None => omsi_map::ailists::UnschedGroup { name: name.to_string(), factor: 1.0, densities: vec![(0, Vec::new())] },
         }
+    };
+    if types.is_empty() {
+        groups.clear();
+        group_uvg.clear();
+        let own = lists.groups.get(lists.default_group).filter(|g| drives(g));
+        let stand_in: Vec<&omsi_map::ailists::AiGroup> = match own {
+            Some(g) => vec![g],
+            None => lists.groups.iter().filter(|g| drives(g)).collect(),
+        };
+        for g in stand_in {
+            let gidx = groups.len();
+            group_uvg.push(first.as_ref().map(|_| 0));
+            groups.push(curve(&g.name));
+            add(g, gidx, &mut types);
+            say(0, &format!("traffic: unsched_vehgroups.txt names no group of ailists.cfg with cars: its group \"{}\" drives as \"{}\"",
+                g.name.trim(), first.as_deref().unwrap_or("the only one")));
+        }
+    } else if group_curves && !groups.iter().enumerate().any(|(i, g)| g.factor > 0.0 && types.iter().any(|t| t.3 == i)) {
+        say(1, "traffic: unsched_trafficdens.txt gives none of the map's groups any cars: the first one's curve for all of them");
+        for g in groups.iter_mut() {
+            *g = curve(&g.name);
+        }
+    }
+    if types.is_empty() {
+        let names: Vec<String> = lists.groups.iter().map(|g| format!("\"{}\" ({} vehicles{})", g.name.trim(), g.vehicles.len().max(g.typgroups.len()), if g.is_depot || g.hof.is_some() { ", depot" } else { "" })).collect();
+        say(1, &format!("traffic: no cars on this map: no car of ailists.cfg can be used; its groups: {}", if names.is_empty() { "none".into() } else { names.join(", ") }));
     }
     say(0, &format!("traffic: {} AI vehicle types in {} groups", types.len(), groups.len()));
     RandomTypes { types, groups, group_curves, group_uvg, uvg_defaults }
+}
+
+/// The vehicles that serve the map's timetable: its ailists' depot groups' buses.
+fn service_files(map_dir: &Path) -> Vec<String> {
+    let mut files = Vec::new();
+    if let Ok(lists) = omsi_map::ailists::AiLists::load(&map_dir.join("ailists.cfg")) {
+        for g in &lists.groups {
+            if !(g.is_depot || g.hof.is_some()) {
+                continue;
+            }
+            // (a depot's buses are its [aigroup_depot_typgroup_2] types)
+            for f in g.vehicles.iter().map(|v| &v.file).chain(g.typgroups.iter().map(|tg| &tg.file)) {
+                if f.to_ascii_lowercase().ends_with(".bus") && !files.contains(f) {
+                    files.push(f.clone());
+                }
+            }
+        }
+    }
+    say(0, &format!("traffic: {} timetable bus types in the map's ailists", files.len()));
+    files
 }
 
 #[unsafe(no_mangle)]
@@ -182,6 +256,7 @@ pub extern "C" fn oo_traffic_create(map_dir: *const c_char, target: i32, spawn_r
         let Some(dir) = (unsafe { cstr(map_dir) }) else { return std::ptr::null_mut() };
         let dir = PathBuf::from(dir);
         let random = random_types(&g.root, &dir);
+        let reader = reader::Reader::new(&g.root, &dir, random.types.iter().map(|t| &t.0));
         // (right before left between unsigned crossing paths: see Network::right_before_left)
         let net = omsi_sim::traffic::Network { left_hand: left_hand != 0, right_before_left: true, ..Default::default() };
         let mut sim = TrafficSim::assemble(
@@ -200,10 +275,10 @@ pub extern "C" fn oo_traffic_create(map_dir: *const c_char, target: i32, spawn_r
         Box::into_raw(Box::new(OoTraffic {
             sim,
             root: g.root.clone(),
-            map_dir: dir.clone(),
-            service_files: None,
-            service_types: std::collections::HashMap::new(),
-            service_hofs: std::collections::HashMap::new(),
+            service_files: service_files(&dir),
+            service_next: None,
+            reader,
+            filling: Filling::default(),
             ground: None,
             rng: 0x9E37_79B9_7F4A_7C15,
             initial: true,
@@ -267,7 +342,7 @@ pub extern "C" fn oo_traffic_set_ground(t: *mut OoTraffic, f: Option<crate::OoGr
 }
 
 /// The light program of crossing object `object_id` (its `.sco`'s `[trafficlight]`s), numbered the
-/// first time; returns its index, -1 when the object has none.
+/// first time; returns its index, -1 when the object has none, -2 while it is still being read (ask again).
 #[unsafe(no_mangle)]
 pub extern "C" fn oo_traffic_light_program(t: *mut OoTraffic, object_id: i64, sco_path: *const c_char) -> i32 {
     let Some(p) = (unsafe { cstr(sco_path) }) else { return -1 };
@@ -275,15 +350,11 @@ pub extern "C" fn oo_traffic_light_program(t: *mut OoTraffic, object_id: i64, sc
         if let Some(&i) = t.light_of_object.get(&object_id) {
             return i as i32;
         }
-        let sco = match omsi_scenery::SceneryObject::load(Path::new(p)) {
-            Ok(s) => s,
-            Err(_) => return -1,
+        let c = match t.reader.lights(p) {
+            Some(Some(c)) => c,
+            Some(None) => return -1,
+            None => return -2,
         };
-        if sco.traffic_lights.is_empty() {
-            return -1;
-        }
-        let program = sco.traffic_lights.iter().map(|l| (l.phases.iter().map(|p| (p.state, p.duration)).collect(), l.approach_dist)).collect();
-        let c = TrafficLightController::from_program(program, sco.traffic_lights_group, &sco.traffic_light_stop, &sco.traffic_light_jump);
         let idx = t.sim.lights.len();
         t.sim.light_prev.push(vec![-100; c.lights.len()]);
         t.sim.lights.push(c);
@@ -456,6 +527,65 @@ pub extern "C" fn oo_traffic_retire_owner(t: *mut OoTraffic, id: i64, source: i3
     })
 }
 
+/// How putting cars on the road goes, and why the places tried since the last word on it would not do.
+#[derive(Default)]
+struct Filling {
+    /// When the first lanes were there (traffic time, s), and since when half the cars wanted and more are missing.
+    began: Option<f32>,
+    short: Option<f32>,
+    said: Option<f32>,
+    /// They have all been there once.
+    full: bool,
+    /// Far from the number wanted: the next ones soon.
+    behind: bool,
+    /// Lanes near, and those of them cars may appear on.
+    lanes: usize,
+    open: usize,
+    seen: u32,
+    crossing: u32,
+    no_type: u32,
+    no_room: u32,
+    reading: u32,
+}
+
+/// Seconds after the first lanes during which cars may still appear in the picture: the map comes up piece by
+/// piece, and the first piece had room for one car in five minutes (Hamburg Linie 20).
+const FIRST_CARS: f32 = 8.0;
+
+/// Says in the log how long the cars took, or why they are missing: 10 s on, then every minute.
+fn filling_word(t: &mut OoTraffic, target: usize) {
+    let (now, have) = (t.sim.time, t.sim.cars.len());
+    let f = &mut t.filling;
+    if !f.full && target > 0 && have * 10 >= target * 9 {
+        f.full = true;
+        say(0, &format!("traffic: {have} of {target} cars on the road {:.0} s after the first lanes", now - f.began.unwrap_or(now)));
+    }
+    if have * 2 >= target {
+        f.short = None;
+        return;
+    }
+    let since = *f.short.get_or_insert(now);
+    if now - since < 10.0 || f.said.is_some_and(|s| now - s < 60.0) {
+        return;
+    }
+    f.said = Some(now);
+    say(1, &format!(
+        "traffic: only {have} of {target} cars for {:.0} s: {} lanes near, {} of them for cars; places tried: {} in view or too near, {} on a crossing, {} where no group of vehicles drives now (unsched_trafficdens.txt, [rule] trafficdensity), {} taken; {} times a vehicle was still being read",
+        now - since, f.lanes, f.open, f.seen, f.crossing, f.no_type, f.no_room, f.reading
+    ));
+    (f.seen, f.crossing, f.no_type, f.no_room, f.reading) = (0, 0, 0, 0, 0);
+}
+
+/// May a car appear `s` metres along lane `i`: not where the other lanes or the footpaths of its junction cross it or
+/// run into it, nor between them and its light. (Of the junctions no lane at all was used before; whole streets of
+/// Hamburg are one junction object.)
+fn clear_of_crossings(net: &omsi_sim::traffic::Network, i: usize, s: f32) -> bool {
+    let light = net.lanes[i].traffic_light.is_some();
+    net.crossings.get(i).is_none_or(|c| c.iter().all(|x| s > x.at + x.after + 6.0 || (!light && s < x.at - x.before - 9.0)))
+        && net.walks.get(i).is_none_or(|w| w.iter().all(|x| s > x.1 + 5.0 || (!light && s < x.1 - 9.0)))
+        && !(light && s < 10.0)
+}
+
 /// Keep the population around (cx, cy, cz): cars out of range go; new ones appear out of sight.
 fn populate(t: &mut OoTraffic, center: DVec3, forward: DVec3) {
     let far = t.sim.spawn_radius * 1.6;
@@ -494,42 +624,64 @@ fn populate(t: &mut OoTraffic, center: DVec3, forward: DVec3) {
     };
     let target = target + life::extra(t);
     t.life.wanted = target;
-    if t.sim.cars.len() >= target || t.sim.types.is_empty() || t.sim.net.lanes.is_empty() {
+    t.filling.behind = false;
+    if t.sim.types.is_empty() {
+        return; // (random_types has said why)
+    }
+    if t.sim.cars.len() >= target {
+        t.initial &= target == 0;
+        filling_word(t, target);
         return;
     }
-    let lanes = t.sim.net.lanes_starting_near(center, t.sim.spawn_radius);
-    if lanes.is_empty() {
+    // the lanes cars may appear on, each as likely as metres of it times its [rule] trafficdensity (openOMSI
+    // population.rs): by lanes, the short ones of the junctions drew most of the tries
+    let near = t.sim.net.lanes_starting_near(center, t.sim.spawn_radius);
+    let mut open: Vec<(usize, f32)> = Vec::with_capacity(near.len());
+    let mut sum = 0.0f32;
+    for &i in &near {
+        let l = &t.sim.net.lanes[i];
+        if l.kind != LaneKind::Street || l.density <= 0.0 || l.length() < 8.0 || (l.no_cars && !l.rule_bus && !l.rule_trucks) {
+            continue;
+        }
+        // (one whose way ends just ahead, only now and then)
+        let on = if t.sim.net.reach.get(i).is_some_and(|r| *r < 120.0) { 0.2 } else { 1.0 };
+        sum += l.length() * l.density.clamp(0.05, 4.0) * on;
+        open.push((i, sum));
+    }
+    t.filling.lanes = near.len();
+    t.filling.open = open.len();
+    if open.is_empty() {
+        filling_word(t, target);
         return;
     }
+    let first = t.filling.began.is_none();
+    let began = *t.filling.began.get_or_insert(t.sim.time);
+    // the first cars at once, the world as it loads; then a few at a time, more of them while many are missing, and
+    // never more than a few milliseconds of one step
+    let missing = target - t.sim.cars.len();
+    t.filling.behind = missing * 4 > target;
+    let (budget, most_ms) = if first { (40, 20) } else if t.filling.behind { (8, 4) } else { (3, 4) };
+    let clock = std::time::Instant::now();
     let mut spawned = 0;
-    let budget = if t.initial { 40 } else { 3 };
-    for _ in 0..(budget * 12) {
-        if t.sim.cars.len() >= target || spawned >= budget {
+    for _ in 0..(budget * 24) {
+        if t.sim.cars.len() >= target || spawned >= budget || clock.elapsed().as_millis() >= most_ms {
             break;
         }
-        let r = next_rng(&mut t.rng);
-        let li = lanes[(r % lanes.len() as u64) as usize];
-        let (ok, len) = {
-            let l = &t.sim.net.lanes[li];
-            (l.kind == LaneKind::Street && l.density > 0.0 && l.length() >= 8.0 && l.traffic_light.is_none() && l.source != 2, l.length())
-        };
-        if !ok {
-            continue;
-        }
-        // (a lane brings traffic as much as its density says: one at 0.2 gets a car a fifth as often as one at 1)
-        let dens = t.sim.net.lanes[li].density;
-        if dens < 1.0 && (next_rng(&mut t.rng) % 1000) as f32 / 1000.0 > dens {
-            continue;
-        }
+        let x = (next_rng(&mut t.rng) % 1_000_000) as f32 / 1_000_000.0 * sum;
+        let li = open[open.partition_point(|c| c.1 <= x).min(open.len() - 1)].0;
+        let len = t.sim.net.lanes[li].length();
         let s = ((next_rng(&mut t.rng) % 10_000) as f32 / 10_000.0) * (len - 4.0).max(0.0) + 2.0;
         let (pos, heading) = t.sim.net.lanes[li].at(s);
         let to = glam::DVec2::new(pos.x - center.x, pos.y - center.y);
         let d = to.length();
-        if d > t.sim.spawn_radius || (!t.initial && d < 70.0) {
+        // (out of sight: not ahead of the camera within its view, except far off)
+        let seen = if t.initial { d < 25.0 } else { d < 70.0 || (d < 260.0 && to.normalize_or_zero().dot(f2) > 0.35) };
+        if d > t.sim.spawn_radius || seen {
+            t.filling.seen += 1;
             continue;
         }
-        // (out of sight: not ahead of the camera within its view, except far off)
-        if !t.initial && d < 260.0 && to.normalize_or_zero().dot(f2) > 0.35 {
+        if !clear_of_crossings(&t.sim.net, li, s) {
+            t.filling.crossing += 1;
             continue;
         }
         // the type as openOMSI picks it (density.rs pick_type): only the vehicles the lane is open to ([rule]
@@ -540,19 +692,31 @@ fn populate(t: &mut OoTraffic, center: DVec3, forward: DVec3) {
             Some(ty) => ty,
             None => match t.sim.pick_type(LaneKind::Street, Some(li)) {
                 Some(ty) => ty,
-                None => continue,
+                None => {
+                    t.filling.no_type += 1;
+                    continue;
+                }
             },
         };
         if !t.sim.spawn_clear(&ty, pos, heading as f64) || !t.sim.spawn_gap(pos) {
+            t.filling.no_room += 1;
             continue;
         }
+        // (its rear section is read on a thread of its own: another one takes its place meanwhile)
+        let Some(parts) = t.reader.parts(&ty) else {
+            t.filling.reading += 1;
+            continue;
+        };
         let seed = next_rng(&mut t.rng);
         let scheme = if ty.paint_schemes.is_empty() { None } else { t.sim.ai_scheme(&ty, seed >> 8) };
-        let vehicle = life::new_vehicle(t, &ty, scheme);
+        let vehicle = life::new_vehicle(t, &ty, scheme, &parts);
         t.sim.place_car(vehicle, LaneKind::Street, li, s, ty, seed, scheme, None, None, None);
         spawned += 1;
     }
-    t.initial = false;
+    if t.sim.cars.len() >= target || t.sim.time - began > FIRST_CARS {
+        t.initial = false;
+    }
+    filling_word(t, target);
 }
 
 /// One step of the traffic (dt seconds) seen from the camera; `player` (may be null): the bus as
@@ -572,7 +736,8 @@ pub extern "C" fn oo_traffic_tick(t: *mut OoTraffic, dt: f32, cx: f64, cy: f64, 
         }
         t.sim.day_time = (day_hour.clamp(0.0, 24.0) as f64) * 3600.0;
         t.pop_t += dt;
-        if t.initial || t.pop_t >= 0.25 {
+        let every = if t.filling.behind { 0.1 } else { 0.25 };
+        if t.filling.began.is_none() || t.pop_t >= every {
             t.pop_t = 0.0;
             populate(t, center, fwd);
         }
@@ -583,6 +748,7 @@ pub extern "C" fn oo_traffic_tick(t: *mut OoTraffic, dt: f32, cx: f64, cy: f64, 
             Some((DVec3::new(p[0], p[1], p[2]), p[3], p[4] as f32, p[5] as f32, p[6] as f32))
         };
         life::before(t, center, fwd);
+        two_wheels::detail(t, center);
         t.sim.tick(dt, pb);
         patience(t, dt);
         life::unjam(t, dt);
@@ -762,8 +928,9 @@ pub extern "C" fn oo_traffic_car_mesh_world(t: *mut OoTraffic, i: i32, k: i32, o
 pub extern "C" fn oo_traffic_stats(t: *mut OoTraffic, buf: *mut c_char, cap: usize) -> usize {
     with_t(t, 0, |t| {
         let s = format!(
-            "cars={} lanes={} lights={} held_at_red={} types={}",
+            "cars={} wanted={} lanes={} lights={} held_at_red={} types={}",
             t.sim.cars.len(),
+            t.life.wanted,
             t.sim.net.lanes.len(),
             t.sim.lights.len(),
             t.sim.held_at_red,
@@ -781,11 +948,15 @@ pub extern "C" fn oo_traffic_set_bus(t: *mut OoTraffic, bus: *mut crate::OoBus) 
     with_t(t, (), |t| {
         t.sim.others.retain(|o| o.0 < 0xFFFF_0000);
         t.player = None;
+        (t.sim.makes_room.bus, t.sim.makes_room.horn) = (None, false);
         if bus.is_null() {
             return;
         }
         let b = unsafe { &*bus };
         let v = &b.v;
+        // how it turns, for those in the way of its nose and its tail (openOMSI ai_traffic make_way.rs), and its
+        // horn: its script's own variable, else the key held down
+        (t.sim.makes_room.bus, t.sim.makes_room.horn) = (turning(v), v.var("cockpit_hupe").unwrap_or(0.0) > 0.5 || b.held.iter().any(|h| is_horn(h)));
         let speed = v.physics.speed;
         let bb = v.ty.def.bounding_box.unwrap_or([2.5, 11.0, 3.0, 0.0, 0.0, 1.5]);
         t.player = Some(omsi_sim::ai_traffic::light_paths::box_outline(v.position, v.heading, bb, speed));
@@ -893,7 +1064,8 @@ pub extern "C" fn oo_traffic_bodies(t: *mut OoTraffic, out: *mut f32, cap: usize
 
 /// The paint of mesh k's part of car i: its `[CTC]` scheme's texture swaps as lines
 /// "<default texture, lower case>\t<file>\n" (openOMSI `scheme_substitutions` for the car's scheme; a part
-/// with no scheme chosen: the model's own look, `default_substitutions`). Returns the bytes written.
+/// with no scheme chosen: the model's own look, `default_substitutions`). Returns the bytes written, SIZE_MAX
+/// while its files are still being looked for (ask again).
 #[unsafe(no_mangle)]
 pub extern "C" fn oo_traffic_car_paint(t: *mut OoTraffic, i: i32, k: i32, buf: *mut c_char, cap: usize) -> usize {
     with_t(t, 0, |t| {
@@ -916,18 +1088,10 @@ pub extern "C" fn oo_traffic_car_paint(t: *mut OoTraffic, i: i32, k: i32, buf: *
             }
             (Some(_), None) => None,
         };
-        let map = match scheme {
-            Some(s) => ty.scheme_substitutions(s, omsi_texture::find_texture).0,
-            None => ty.default_substitutions(&t.root),
-        };
-        let mut s = String::new();
-        for (from, to) in map {
-            s.push_str(&from);
-            s.push('\t');
-            s.push_str(&to);
-            s.push('\n');
+        match t.reader.paint(ty, scheme) {
+            Some(lines) => crate::write_cstr(&lines, buf, cap),
+            None => usize::MAX,
         }
-        crate::write_cstr(&s, buf, cap)
     })
 }
 
@@ -962,7 +1126,7 @@ pub extern "C" fn oo_traffic_light_set(t: *mut OoTraffic, object_id: i64, light:
 /// pairs, `stops` its stations as (x, y, object id, departure in seconds of the day) quadruples. The route is
 /// the track's lanes as far as the network has them; a stop on it is served (doors, boarding, waiting for its
 /// time). `bus_path` empty: one of the map's AI buses (`[ai_veh_type] 2`). Returns the car id, 0 when the
-/// track has no lane here or no bus type was found.
+/// track has no lane here or no bus type was found, `STILL_READ` while its vehicle is being read (ask again).
 #[unsafe(no_mangle)]
 pub extern "C" fn oo_traffic_service_bus(
     t: *mut OoTraffic,
@@ -983,10 +1147,13 @@ pub extern "C" fn oo_traffic_service_bus(
     let e = unsafe { std::slice::from_raw_parts(entries, n_entries * 2) };
     let st = if stops.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(stops, n_stops * 4) } };
     with_t(t, 0, |t| {
-        let ty = service_type(t, &bus_path);
-        let Some(ty) = ty else {
-            t.last_err = "no bus type (no timetable group in ailists.cfg, no AI bus in the random traffic)".into();
-            return 0;
+        let bus = match service_bus(t, &bus_path) {
+            Service::Here(bus) => bus,
+            Service::Reading => return STILL_READ,
+            Service::None => {
+                t.last_err = "no bus type (no timetable group in ailists.cfg, no AI bus in the random traffic)".into();
+                return 0;
+            }
         };
         // the route: each entry's lane, the direction that goes on from the one before
         let net = &t.sim.net;
@@ -1033,11 +1200,12 @@ pub extern "C" fn oo_traffic_service_bus(
             t.last_err = format!("none of the track's {n_entries} paths from where it is are in the traffic's lanes yet");
             return 0;
         }
-        place_service(t, ty, route, st, line, terminus)
+        place_service(t, &bus, route, st, line, terminus)
     })
 }
 
-fn place_service(t: &mut OoTraffic, ty: Arc<VehicleType>, route: Vec<usize>, st: &[f64], line: String, terminus: String) -> u64 {
+fn place_service(t: &mut OoTraffic, bus: &reader::Bus, route: Vec<usize>, st: &[f64], line: String, terminus: String) -> u64 {
+    let ty = bus.ty.clone();
     let net = &t.sim.net;
     // the stops on it, as Omsi.exe's AI bus comes to its [busstop] (TRoadVehicleInst_CalculatePAI 0x7dac5e..,
     // ported in openOMSI timetable_run::route): the stop object projected onto the route on its platform's side,
@@ -1075,14 +1243,16 @@ fn place_service(t: &mut OoTraffic, ty: Arc<VehicleType>, route: Vec<usize>, st:
     let scheme = if ty.paint_schemes.is_empty() { None } else { t.sim.ai_scheme(&ty, seed >> 8) };
     // its depot file (.hof): the termini, codes and texts its signs show. Without one (hof: None, as before) the
     // script had no terminus to look up and every destination sign stayed blank.
-    let hof = service_hof(t, &ty);
+    let hof = bus.hof.clone();
     let mut host = omsi_sim::VehicleHost::new(omsi_sim::SimClock::default());
     host.paint_scheme = Some(scheme);
     host.hof = hof.clone();
     let mut vehicle = VehicleInstance::new(ty.clone(), host);
     vehicle.ground = t.ground.clone();
     vehicle.apply_paint_vars(scheme);
-    crate::attach_coupled_parts(&t.root, &mut vehicle);
+    for (part, reversed) in bus.parts.iter() {
+        vehicle.attach_trailer_ex(part.clone(), *reversed);
+    }
     // the trip's line and terminus onto its signs, as openOMSI's timetable does (take_on.rs): the `Linie` string
     // and the IBIS variables the scripts render, as if the driver had typed them
     if let Some(k) = vehicle.ty.program.str_var("Linie") {
@@ -1111,71 +1281,61 @@ fn place_service(t: &mut OoTraffic, ty: Arc<VehicleType>, route: Vec<usize>, st:
     id
 }
 
-/// The depot file (.hof) a timetable bus of type `ty` runs with on this map: the one the map's ailists depot groups
-/// name ([aigroup_depot] / its hof), from the bus's own folder first, else anywhere (HOFs/, maps, vehicles); else
-/// the bus folder's depot file that belongs to the map by name (openOMSI `depot_like`, the map folder's name as
-/// the hint). Read once per vehicle folder.
-fn service_hof(t: &mut OoTraffic, ty: &VehicleType) -> Option<Arc<omsi_vehicle::Hof>> {
-    let dir = ty.def.path.parent().map(Path::to_path_buf).unwrap_or_default();
-    if let Some(h) = t.service_hofs.get(&dir) {
-        return h.clone();
-    }
-    let hof = crate::find_depot(&t.map_dir, &dir).map(Arc::new);
-    say(0, &format!("traffic: timetable buses of {} use depot file {}", dir.display(),
-        hof.as_ref().map(|h| format!("with {} termini", h.termini.len())).unwrap_or_else(|| "none".into())));
-    t.service_hofs.insert(dir, hof.clone());
-    hof
+/// What `oo_traffic_service_bus` and `_stations` return while the bus is being read: ask again with the next step.
+const STILL_READ: u64 = u64::MAX;
+
+enum Service {
+    Here(Arc<reader::Bus>),
+    Reading,
+    None,
 }
 
-fn service_type(t: &mut OoTraffic, bus_path: &str) -> Option<Arc<VehicleType>> {
+/// The vehicle for a timetable bus: the file `bus_path`, else one of the map's depots by chance, else one of the
+/// random traffic's buses. Never read here: a new one while there are three to choose from comes later.
+fn service_bus(t: &mut OoTraffic, bus_path: &str) -> Service {
     if !bus_path.is_empty() {
-        let p = omsi_cfg::resolve_path(&t.root, bus_path);
-        return VehicleType::load_ai(&t.root, &p).ok().map(Arc::new);
+        return match t.reader.bus(bus_path, None) {
+            Some(Some(bus)) => Service::Here(bus),
+            Some(None) => Service::None,
+            None => Service::Reading,
+        };
     }
-    if t.service_files.is_none() {
-        let mut files = Vec::new();
-        if let Ok(lists) = omsi_map::ailists::AiLists::load(&t.map_dir.join("ailists.cfg")) {
-            for g in &lists.groups {
-                if !(g.is_depot || g.hof.is_some()) {
-                    continue;
+    while !t.service_files.is_empty() {
+        let file = match t.service_next.take() {
+            Some(f) => f,
+            None => t.service_files[(next_rng(&mut t.rng) % t.service_files.len() as u64) as usize].clone(),
+        };
+        match t.reader.bus(&file, None) {
+            Some(Some(bus)) => return Service::Here(bus),
+            Some(None) => t.service_files.retain(|f| *f != file),
+            None => {
+                t.service_next = Some(file);
+                let here = t.reader.here(&t.service_files);
+                if here.len() < 3 {
+                    return Service::Reading;
                 }
-                // (a depot's buses are its [aigroup_depot_typgroup_2] types)
-                for f in g.vehicles.iter().map(|v| &v.file).chain(g.typgroups.iter().map(|tg| &tg.file)) {
-                    let lower = f.to_ascii_lowercase();
-                    if lower.ends_with(".bus") && !files.contains(f) {
-                        files.push(f.clone());
-                    }
-                }
+                return Service::Here(here[(next_rng(&mut t.rng) % here.len() as u64) as usize].clone());
             }
-        }
-        say(0, &format!("traffic: {} timetable bus types in the map's ailists", files.len()));
-        t.service_files = Some(files);
-    }
-    let files = t.service_files.clone().unwrap_or_default();
-    for _ in 0..files.len().min(6) {
-        let f = &files[(next_rng(&mut t.rng) % files.len() as u64) as usize];
-        if let Some(ty) = t.service_types.get(f) {
-            return Some(ty.clone());
-        }
-        let p = omsi_cfg::resolve_path(&t.root, f);
-        if let Ok(ty) = VehicleType::load_ai(&t.root, &p) {
-            let ty = Arc::new(ty);
-            t.service_types.insert(f.clone(), ty.clone());
-            return Some(ty);
         }
     }
     // (no timetable groups: one of the random traffic's buses)
     let buses: Vec<_> = t.sim.types.iter().filter(|x| x.0.def.ai_veh_type == 2).map(|x| x.0.clone()).collect();
     if buses.is_empty() {
-        return None;
+        return Service::None;
     }
-    let i = (next_rng(&mut t.rng) % buses.len() as u64) as usize;
-    Some(buses[i].clone())
+    let ty = buses[(next_rng(&mut t.rng) % buses.len() as u64) as usize].clone();
+    let file = ty.def.path.to_string_lossy().into_owned();
+    match t.reader.bus(&file, Some(ty)) {
+        Some(Some(bus)) => Service::Here(bus),
+        Some(None) => Service::None,
+        None => Service::Reading,
+    }
 }
 
 /// A timetable bus on a trip without a track (OMSI type 2: stations only): it starts on the lane nearest
 /// (sx, sy) and drives the shortest way over the network from station to station (`stops` as in
-/// `oo_traffic_service_bus`). Returns the car id, 0 when nothing could be routed or placed.
+/// `oo_traffic_service_bus`). Returns the car id, 0 when nothing could be routed or placed, `STILL_READ` while its
+/// vehicle is being read.
 #[unsafe(no_mangle)]
 pub extern "C" fn oo_traffic_service_bus_stations(
     t: *mut OoTraffic,
@@ -1195,9 +1355,13 @@ pub extern "C" fn oo_traffic_service_bus_stations(
     let terminus = unsafe { cstr(terminus) }.unwrap_or("").to_string();
     let st = unsafe { std::slice::from_raw_parts(stops, n_stops * 4) };
     with_t(t, 0, |t| {
-        let Some(ty) = service_type(t, &bus_path) else {
-            t.last_err = "no bus type (no timetable group in ailists.cfg, no AI bus in the random traffic)".into();
-            return 0;
+        let bus = match service_bus(t, &bus_path) {
+            Service::Here(bus) => bus,
+            Service::Reading => return STILL_READ,
+            Service::None => {
+                t.last_err = "no bus type (no timetable group in ailists.cfg, no AI bus in the random traffic)".into();
+                return 0;
+            }
         };
         let net = &t.sim.net;
         // the street lanes passing within 20 m of (x, y), nearest first (both directions: the stop's side decides)
@@ -1272,7 +1436,7 @@ pub extern "C" fn oo_traffic_service_bus_stations(
         if route.is_empty() {
             route.push(starts[0]);
         }
-        place_service(t, ty, route, st, line, terminus)
+        place_service(t, &bus, route, st, line, terminus)
     })
 }
 
@@ -1474,6 +1638,28 @@ pub extern "C" fn oo_traffic_stop_side(t: *mut OoTraffic, id: i64, side: f32) {
     with_t(t, (), |t| {
         t.stop_sides.insert(id, if side.is_finite() { side.clamp(0.0, 2.0) } else { 0.0 });
     })
+}
+
+/// What a vehicle turns with and how it stands (openOMSI ai_traffic make_way.rs).
+fn turning(v: &VehicleInstance) -> Option<(make_way::Rig, make_way::Stand)> {
+    let pulled: Vec<_> = v.trailers.iter().map(|t| &t.ty.def).collect();
+    let rig = make_way::Rig::of(&v.ty.def, &pulled)?;
+    let h = v.heading.to_radians();
+    let rot = omsi_sim::ai_motion::rotation_point(&v.ty.def).0 as f64;
+    let stand = make_way::Stand {
+        at: v.position.truncate() + DVec2::new(h.sin(), h.cos()) * rot,
+        z: v.position.z,
+        heading: v.heading,
+        bend: (v.physics.steer_deg as f64).to_radians().tan() / rig.base,
+        sections: v.trailers.iter().map(|t| t.heading).collect(),
+    };
+    Some((rig, stand))
+}
+
+/// Is `action` (a key's trigger held down) a horn?
+fn is_horn(action: &str) -> bool {
+    let a = action.to_ascii_lowercase();
+    a.contains("horn") || a.contains("hupe")
 }
 
 /// What a vehicle's indicators show: 0 off, 1 left, 2 right, 3 hazard (omsi-lan game.rs `indicator`).

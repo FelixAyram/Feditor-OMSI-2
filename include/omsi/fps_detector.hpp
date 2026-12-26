@@ -16,6 +16,8 @@ struct FpsDetector {
     static constexpr std::size_t kWindow = 120;
     static constexpr double kEwmaAlpha = 0.12; // slower than 0.9: title bar must not flicker
     static constexpr double kBudgetMs = 1000.0 / 60.0;
+    // a frame kept in step with a 60 Hz screen lasts 16.7 ms give or take a little: late is what missed its refresh
+    static constexpr double kLateMs = kBudgetMs * 1.15;
 
     void push(double frame_ms, double gpu_total_ms, double gpu_scene_ms, double gpu_ui_ms,
               double wait_fence_ms, double present_ms, double cpu_populate_ms) {
@@ -38,7 +40,7 @@ struct FpsDetector {
         last_populate_ms_ = cpu_populate_ms;
         last_bound_ = classify(frame_ms, gpu_total_ms, gpu_scene_ms, gpu_ui_ms, wait_fence_ms, present_ms,
                                cpu_populate_ms);
-        if (frame_ms > kBudgetMs) ++over_budget_;
+        if (frame_ms > kLateMs) ++over_budget_;
         ++total_frames_;
     }
 
@@ -87,7 +89,7 @@ struct FpsDetector {
 
     static const char* classify(double frame_ms, double gpu_total, double gpu_scene, double gpu_ui,
                                 double wait_fence, double present, double populate) {
-        if (frame_ms < kBudgetMs && gpu_total < kBudgetMs) return "ok";
+        if (frame_ms < kLateMs && gpu_total < kBudgetMs) return "ok";
         if (present >= 8.0 && present >= gpu_total * 0.6) return "present_vsync";
         if (wait_fence >= 4.0 && gpu_total >= 8.0) return "gpu_bound";
         if (gpu_ui > gpu_scene && gpu_ui >= 4.0) return "gpu_ui";

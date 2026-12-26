@@ -9,6 +9,7 @@
 #include "ui/i18n.hpp"
 #include "omsi/map_geo_tools.hpp"
 #include "omsi/utf8_win32.hpp"
+#include "omsi/warm_module.hpp"
 #include <cstdio>
 #include <GLFW/glfw3.h>
 
@@ -401,6 +402,7 @@ int main(int argc, char** argv) {
     omsi::crash_report::install();
     omsi::ui::dark::enable_process();
     hide_install_payload();
+    omsi::warm_module_async(GetModuleHandleW(nullptr));
 #endif
 
     omsi::log::init();

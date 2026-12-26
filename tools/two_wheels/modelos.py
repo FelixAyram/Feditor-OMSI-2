@@ -1,392 +1,277 @@
-"""Genera assets/two_wheels: moto, scooter (con y sin caja) y bici (con y sin mochila), con conductor.
-Todo propio: mallas, texturas y (extras.py) script y sonidos sintetizados. Necesita numpy y Pillow.
-    python modelos.py ../../assets/two_wheels && python extras.py ../../assets/two_wheels
-    python ver.py moto moto_rojo "incl=20,man=8"     (dibuja v_moto.png)"""
-import math, os, sys
+"""Genera assets/two_wheels: motos, scooters, bicis y monopatines electricos con sus conductores. Todo propio: las mallas y las
+texturas salen de formulas (forma.py, tintas.py, gente.py, maquinas.py, hornea.py); el script y los sonidos, de extras.py.
+    python modelos.py ../../assets/two_wheels [modelo ...]  &&  python extras.py ../../assets/two_wheels
+    python ver.py ../../assets/two_wheels moto foto.png        (lo dibuja, sin el editor)
+Necesita numpy, scipy, numba, Pillow, scikit-image, fast-simplification y xatlas.
+
+Cada vehiculo lleva una sola textura (1024, DXT1) por pintura y tres niveles de detalle dentro del mismo [LOD], que elige la
+variable dosruedas_nivel (two_wheels.rs la pone por la distancia; sin nadie que la ponga queda 0, el de cerca):
+    0  cuerpo, frente, torso, dos ruedas, piernas          1  medio_cuerpo, medio_frente y las piernas de cerca          2  lejos"""
+import math, os, sys, json, glob
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
-from malla import *
+import maquinas as Q, hornea as Ho
+from gente import *
 
-SAL = sys.argv[1] if len(sys.argv) > 1 else "."
-
-# ------------------------------------------------------------------ texturas
-GRIS = dict(plastico=(38, 39, 42), goma=(24, 24, 25), metal=(150, 153, 158), cromo=(205, 208, 212), asiento=(30, 30, 33), motor=(92, 95, 100),
-            piel=(203, 158, 128), visor=(22, 26, 34), zapato=(34, 30, 28), faro=(238, 240, 232), rojo=(176, 22, 20), ambar=(232, 132, 22), guante=(36, 36, 38),
-            reflejo=(226, 226, 214), patente=(224, 226, 224), zapatilla=(196, 198, 202), llanta=(66, 68, 72))
-
-
-def atlas(col, semilla=1):
-    rng = np.random.default_rng(semilla); N = 256; k = N // CELL
-    a = np.zeros((N, N, 3), float)
-    for name, i in C.items():
-        c = np.array(col.get(name, GRIS.get(name, (128, 128, 128))), float); x, y = (i % CELL) * k, (i // CELL) * k
-        # (un poco mas oscuro abajo y en los bordes: la sombra de cada pieza sobre si misma)
-        v = np.linspace(1.06, 0.86, k)[:, None] * (1 - 0.05 * np.abs(np.linspace(-1, 1, k)) ** 3)[None, :]
-        tela = name in ("campera", "pantalon", "remera", "mochila", "asiento", "caja")
-        r = rng.normal(0, 0.035 if tela else 0.012, (k, k))
-        a[y:y + k, x:x + k] = c * (v + r)[..., None]
-        if name == "goma": a[y:y + k:4, x:x + k] *= 0.8
-        if name == "patente":
-            a[y + 10:y + 22, x + 5:x + 27] = (50, 52, 60); a[y + 12:y + 20:3, x + 7:x + 25] = (224, 226, 224)
-        if name == "faro": a[y:y + k, x:x + k:6] *= 0.93
-        if name == "motor": a[y:y + k:5, x:x + k] *= 0.62     # aletas
-        if name == "pintura": a[y + 13:y + 17, x:x + k] = np.array(col["franja"], float)
-    return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
-
-
-ropa = [dict(campera=(42, 46, 56), pantalon=(44, 56, 84)), dict(campera=(120, 30, 32), pantalon=(38, 40, 46)), dict(campera=(70, 84, 60), pantalon=(92, 82, 66)), dict(campera=(30, 58, 98), pantalon=(36, 38, 44)),
-        dict(campera=(96, 98, 102), pantalon=(40, 52, 80)), dict(campera=(196, 188, 40), pantalon=(36, 38, 42)), dict(campera=(58, 40, 34), pantalon=(52, 62, 88)), dict(campera=(28, 28, 30), pantalon=(74, 76, 82))]
-PINT = [("Rojo", (178, 24, 28), (232, 232, 232)), ("Negro", (26, 27, 30), (170, 28, 30)), ("Azul", (22, 58, 138), (226, 230, 236)), ("Blanco", (226, 228, 230), (30, 60, 130)),
-        ("Gris", (112, 116, 122), (24, 24, 26)), ("Verde", (30, 92, 58), (220, 214, 170)), ("Naranja", (214, 98, 22), (28, 28, 30)), ("Bordo", (92, 20, 34), (196, 170, 96))]
-BICI = [("Verde", (44, 110, 74), (232, 232, 224)), ("Celeste", (92, 158, 188), (240, 240, 240)), ("Negra", (32, 33, 36), (150, 152, 156)), ("Roja", (166, 34, 34), (236, 232, 220)), ("Crema", (214, 200, 166), (96, 70, 46)), ("Azul", (30, 62, 128), (220, 224, 230))]
-CAJAS = [(196, 40, 34), (238, 238, 236), (226, 120, 24), (34, 36, 40), (24, 108, 72), (214, 178, 32), (40, 84, 160), (180, 182, 186)]
-cascos = [(28, 29, 32), (226, 228, 230), (170, 26, 28), (40, 70, 140), (96, 98, 104), (214, 176, 30), (28, 29, 32), (226, 228, 230)]
-pieles = [(203, 158, 128), (168, 120, 88), (222, 180, 150), (124, 84, 60), (203, 158, 128), (188, 140, 108), (222, 180, 150), (168, 120, 88)]
-
-
-def esquemas(pref, lista):
-    out = []
-    for i, (n, c, f) in enumerate(lista):
-        r = ropa[(i * 3 + len(pref)) % 8]
-        col = dict(pintura=c, pintura2=tuple(int(q * 0.72) for q in c), franja=f, casco=cascos[(i * 5 + len(pref)) % 8], piel=pieles[(i + len(pref)) % 8], caja=CAJAS[(i * 3 + 1) % 8], mochila=CAJAS[(i * 5 + 2) % 8],
-                   marco=c, remera=tuple(min(255, int(q * 1.2) + 40) for q in r["campera"]), **r)
-        fn = f"{pref}_{n.lower()}.png"; os.makedirs(os.path.join(SAL, "texture", pref), exist_ok=True); a = atlas(col, i + 1)
-        for q in ([os.path.join(SAL, "texture", fn)] if i == 0 else []) + [os.path.join(SAL, "texture", pref, fn)]: a.save(q, optimize=True)  # (el primero es tambien el de fabrica)
-        out.append((n, fn))
-    return out
-
-
-# ------------------------------------------------------------------ piezas comunes
-def lados(m, f):
-    a = Malla(); f(a); m.suma(a); m.suma(a.espejo())
-
-
-def rueda(c, R, r, ancho, rayos, finos=False, freno=False, n=22):
-    m = Malla(); c = V(c, float)
-    m.aro(c, R - r, r, "goma", n, 6, ancho)
-    m.aro(c, R - 2 * r - (0.006 if finos else 0.012), 0.007 if finos else 0.016, "cromo" if finos else "llanta", n, 4, ancho * (0.9 if finos else 0.75))
-    m.disco(c, 0.022 if finos else 0.05, 0.035 if finos else 0.045, "metal", 8)
-    lr = R - 2 * r - 0.004
-    for i in range(rayos):
-        a = 2 * math.pi * i / rayos
-        d = V([0, math.cos(a), math.sin(a)])
-        if finos:
-            for q in (-1, 1): m.cano([c + V([0.03 * q, 0, 0]) + d * 0.02, c + d * lr], 0.0022, "cromo", 3, (False, False))
-        else: m.tubo([(c + d * 0.03, 0.012, 0.022), (c + d * lr, 0.010, 0.014)], "llanta", 6, (False, False), 3.0, (1, 0, 0))
-    if freno: m.disco(c + V([-0.055, 0, 0]), 0.115, 0.002, "cromo", 16)
-    return m
-
-
-def cabeza(m, c, casco_abierto=False, bici=False, mira=0.0):
-    c = V(c, float)
-    if bici:
-        m.bola(c, (0.076, 0.092, 0.112), "piel", 10, 8)
-        m.bola(c + V([0, -0.012, 0.035]), (0.092, 0.118, 0.098), "casco", 12, 8, lambda d: d[2] > 0.06 + 0.30 * d[1])
-        m.bola(c + V([0, 0.092, -0.012]), (0.013, 0.018, 0.02), "piel", 6, 4)
-        return
-    m.bola(c, (0.122, 0.150, 0.138), "casco", 14, 10, None if not casco_abierto else (lambda d: not (d[1] > 0.42 and d[2] < 0.32)))
-    if casco_abierto:
-        m.bola(c + V([0, 0.018, -0.01]), (0.092, 0.108, 0.112), "piel", 10, 8)
-        m.bola(c + V([0, 0.022, 0.012]), (0.118, 0.143, 0.10), "visor", 12, 8, lambda d: d[1] > 0.5 and -0.05 < d[2] < 0.55)
-    else:
-        m.bola(c + V([0, 0.006, 0.008]), (0.1235, 0.1525, 0.112), "visor", 16, 12, lambda d: d[1] > 0.45 and -0.28 < d[2] < 0.42)
-
-
-def torso(m, cad, hom, ancho=0.18, cell="campera", bajo="pantalon"):
-    """de la cadera al cuello"""
-    a, b = V(cad, float), V(hom, float); d = b - a; atras = V([0, -0.035, 0])
-    m.tubo([(a + V([0, 0, -0.07]), 0.135, 0.12), (a, 0.165, 0.135), (a + d * 0.16, 0.158, 0.122)], bajo, 12, arriba=(0, -1, 0))
-    m.tubo([(a + d * 0.08, 0.160, 0.126), (a + d * 0.3 + atras, 0.160, 0.120), (a + d * 0.62 + atras, ancho, 0.132), (a + d * 0.88, ancho * 1.02, 0.112), (b, ancho * 0.72, 0.082), (b + unit(d) * 0.045, 0.062, 0.058)], cell, 12, arriba=(0, -1, 0))
-    m.huso(b + unit(d) * 0.01, b + unit(d) * 0.075 + V([0, 0.012, 0]), 0.056, 0.053, "piel", 8, False)
-
-
-def brazo(m, hom, codo, mano, cell="campera", manga=True):
-    m.huso(hom, codo, 0.056, 0.044, cell, 8)
-    m.huso(codo, mano, 0.044, 0.032, cell if manga else "piel", 8)
-    d = unit(V(mano, float) - V(codo, float))
-    m.bola(V(mano) + d * 0.03, (0.040, 0.045, 0.036), "guante", 8, 6)
-
-
-def pie(m, tob, inclina=0.0, cell="zapato", largo=0.19):
-    t = V(tob, float); M = rot(inclina, 0, 0)
-    q = lambda y, z: t + M @ V([0, y, z])
-    m.tubo([(q(-0.075, -0.035), 0.030, 0.028), (q(-0.03, -0.030), 0.040, 0.042), (q(0.06, -0.044), 0.043, 0.030), (q(largo - 0.06, -0.052), 0.040, 0.020), (q(largo - 0.03, -0.054), 0.022, 0.012)], cell, 8, e=2.6)
-
-
-def pierna(m, cad, rod, tob, cell="pantalon", r=(0.082, 0.056, 0.044), zapato="zapato", inclina=0.0):
-    m.huso(cad, rod, r[0], r[1], cell, 9); m.huso(rod, tob, r[1], r[2], cell, 8)
-    if zapato == "zapato": m.huso(V(tob) + (V(rod) - V(tob)) * 0.02, V(tob) + (V(rod) - V(tob)) * 0.24, 0.050, 0.054, "zapato", 8, False)
-    pie(m, tob, inclina, zapato)
-
-
-def codo_de(a, b, l1, l2, hacia):
-    """la articulacion entre a y b con huesos l1, l2, doblada hacia `hacia`"""
-    a, b = V(a, float), V(b, float); d = b - a; L = min(np.linalg.norm(d), (l1 + l2) * 0.999); u = unit(d)
-    x = (l1 * l1 - l2 * l2 + L * L) / (2 * L); h = math.sqrt(max(0.0, l1 * l1 - x * x)); w = V(hacia, float); w = unit(w - u * (w @ u))
-    return a + u * x + w * h
-
-
-# ------------------------------------------------------------------ la moto
-def moto():
-    P = {}
-    R = 0.30; fr, tr = V([0, 0.66, R]), V([0, -0.64, R]); eje = V([0, 0.405, 0.94])  # (un punto del eje de direccion)
-    P["rueda_d"], P["rueda_t"] = rueda(fr, R, 0.046, 0.045, 5, freno=True), rueda(tr, R, 0.052, 0.055, 5)
-    m = Malla()
-    m.tubo([((0, 0.335, 0.80), 0.055, 0.060), ((0, 0.27, 0.835), 0.118, 0.098), ((0, 0.12, 0.850), 0.138, 0.108), ((0, -0.04, 0.825), 0.112, 0.082), ((0, -0.115, 0.80), 0.070, 0.050)], "pintura", 14, e=2.5)
-    m.tubo([((0, 0.12, 0.945), 0.036, 0.010), ((0, 0.19, 0.945), 0.036, 0.010)], "cromo", 10)
-    m.tubo([((0, -0.06, 0.835), 0.085, 0.030), ((0, -0.20, 0.822), 0.135, 0.042), ((0, -0.38, 0.838), 0.140, 0.042), ((0, -0.58, 0.868), 0.120, 0.038), ((0, -0.68, 0.872), 0.075, 0.022)], "asiento", 12, e=2.8)
-    m.tubo([((0, -0.10, 0.70), 0.105, 0.080), ((0, -0.30, 0.735), 0.118, 0.080), ((0, -0.55, 0.790), 0.100, 0.055), ((0, -0.78, 0.835), 0.055, 0.032)], "pintura", 12, e=2.6)
-    m.tubo([((0, 0.02, 0.62), 0.085, 0.10), ((0, -0.22, 0.63), 0.108, 0.085)], "plastico", 10, e=3.0)
-    m.caja((0, 0.06, 0.385), (0.105, 0.165, 0.105), "motor", (4, 0, 0), 0.86)
-    lados(m, lambda a: a.tubo([((0.095, 0.03, 0.39), 0.085, 0.085), ((0.135, 0.03, 0.39), 0.070, 0.070)], "metal", 12, (False, True)))
-    m.tubo([((0, 0.12, 0.47), 0.080, 0.085), ((0, 0.185, 0.66), 0.078, 0.082), ((0, 0.195, 0.70), 0.055, 0.055)], "motor", 8, e=5.0)
-    m.cano([(0, 0.405, 0.90), (0, 0.36, 0.66), (0, 0.27, 0.36), (0, 0.10, 0.262), (0, -0.16, 0.262)], 0.019, "plastico", 6)
-    m.cano([(0.045, 0.245, 0.62), (0.07, 0.335, 0.52), (0.09, 0.30, 0.34), (0.115, 0.14, 0.255), (0.135, -0.16, 0.262)], 0.019, "cromo", 7, (False, False))
-    m.tubo([((0.137, -0.15, 0.262), 0.022, 0.022), ((0.145, -0.24, 0.275), 0.044, 0.044), ((0.155, -0.66, 0.345), 0.050, 0.050), ((0.156, -0.70, 0.352), 0.034, 0.034)], "cromo", 10)
-    lados(m, lambda a: (a.cano([(0.078, -0.10, 0.33), (0.082, -0.68, R)], 0.017, "metal", 6), a.cano([(0.100, -0.50, 0.325), (0.100, -0.36, 0.70)], 0.014, "cromo", 6), a.cano([(0.100, -0.475, 0.40), (0.100, -0.395, 0.61)], 0.027, "plastico", 8),
-                        a.cano([(0.09, 0.02, 0.325), (0.20, 0.02, 0.325)], 0.013, "goma", 6), a.cano([(0.11, -0.18, 0.80), (0.10, -0.80, 0.86)], 0.010, "metal", 5),
-                        a.cano([(0.05, -0.80, 0.755), (0.135, -0.815, 0.75)], 0.008, "plastico", 5), a.bola((0.155, -0.815, 0.75), (0.026, 0.024, 0.024), "ambar", 8, 6)))
-    # guardabarros de atras, patente y luz
-    arco = [tr + V([0, math.cos(a), math.sin(a)]) * (R + 0.045) for a in np.radians([68, 95, 122, 148])]
-    m.tubo([(q, 0.062, 0.008) for q in arco], "plastico", 8, e=4.0, arriba=(0, 0, 1))
-    m.cano([(0, -0.62, 0.80), (0, -0.80, 0.70), (0, -0.885, 0.60)], 0.014, "plastico", 6)
-    m.caja((0, -0.895, 0.600), (0.085, 0.004, 0.058), "plastico", (-14, 0, 0), caras={2: "patente"})
-    m.tubo([((0, -0.775, 0.795), 0.056, 0.026), ((0, -0.842, 0.795), 0.050, 0.022)], "rojo", 8, e=3.5)
-    P["cuerpo"] = m
-    f = Malla()
-    def horq(a):
-        a.cano([fr + V([0.082, 0, 0]), fr + V([0.082, -0.10, 0.26])], 0.026, "metal", 8); a.cano([fr + V([0.082, -0.09, 0.24]), (0.082, 0.395, 0.965)], 0.017, "cromo", 7)
-        a.cano([(0.0, 0.385, 1.0), (0.10, 0.375, 1.035), (0.19, 0.315, 1.075), (0.375, 0.225, 1.055)], 0.011, "cromo", 6); a.cano([(0.265, 0.279, 1.068), (0.385, 0.220, 1.054)], 0.018, "goma", 8)
-        a.cano([(0.245, 0.289, 1.070), (0.300, 0.330, 1.225)], 0.005, "plastico", 5); a.bola((0.315, 0.335, 1.250), (0.062, 0.016, 0.038), "plastico", 10, 6); a.caja((0.315, 0.318, 1.250), (0.048, 0.002, 0.027), "cromo")
-        a.cano([(0.09, 0.455, 0.90), (0.165, 0.455, 0.90)], 0.008, "plastico", 5); a.bola((0.185, 0.455, 0.90), (0.026, 0.024, 0.024), "ambar", 8, 6)
-        a.cano([(0.275, 0.320, 1.055), (0.365, 0.290, 1.045)], 0.005, "metal", 4)
-    lados(f, horq)
-    f.caja((0, 0.39, 0.955), (0.10, 0.040, 0.014), "metal", (22, 0, 0)); f.caja((0, 0.43, 0.80), (0.10, 0.035, 0.014), "metal", (22, 0, 0))
-    f.tubo([((0, 0.405, 0.895), 0.055, 0.055), ((0, 0.47, 0.895), 0.088, 0.088), ((0, 0.525, 0.893), 0.090, 0.090)], "plastico", 14, (True, False))
-    f.tubo([((0, 0.522, 0.893), 0.084, 0.084), ((0, 0.548, 0.892), 0.055, 0.055)], "faro", 14, (False, True))
-    f.tubo([((0, 0.40, 1.01), 0.075, 0.045), ((0, 0.455, 1.015), 0.068, 0.038)], "plastico", 10, e=3)
-    arco = [fr + V([0, math.cos(a), math.sin(a)]) * (R + 0.022) for a in np.radians([28, 55, 85, 115, 142])]
-    f.tubo([(q, 0.050, 0.007) for q in arco], "pintura", 8, e=4.0)
-    P["frente"] = f
-    # el conductor
-    c = Malla(); cad, hom = (0, -0.20, 0.945), (0, 0.045, 1.435)
-    torso(c, cad, hom); cabeza(c, (0, 0.100, 1.603))
-    def br(a): h, g = (0.185, 0.02, 1.385), (0.325, 0.215, 1.075); a_ = codo_de(h, g, 0.28, 0.26, (0.8, -0.5, -0.5)); brazo(a, h, a_, g)
-    lados(c, br)
-    cd, td = (0.085, -0.185, 0.925), (0.158, -0.02, 0.415)
-    pierna(c, cd, codo_de(cd, td, 0.42, 0.42, (0.1, 1, 0.2)), td)
-    P["conductor"] = c
-    i = Malla(); ci, ti = (-0.085, -0.185, 0.925), (-0.158, -0.02, 0.415); pierna(i, ci, codo_de(ci, ti, 0.42, 0.42, (-0.1, 1, 0.2)), ti); P["pierna_marcha"] = i
-    q = Malla(); ti = (-0.335, -0.03, 0.128); pierna(q, ci, codo_de(ci, ti, 0.42, 0.42, (-0.3, 1, 0)), ti); P["pierna_parado"] = q
-    return dict(piezas=P, eje=eje, cabeceo=-22.0, ruedas=(fr, tr), R=R, caja=(0.76, 2.08, 1.78, 0.0, -0.03, 0.89), masa=0.24, apoyo=-5.0, vaiven=(0.5, 1.3),
-                luces=dict(faro=(0, 0.56, 0.893), cola=(0, -0.86, 0.795), gd=(0.185, 0.48, 0.90), gt=(0.155, -0.84, 0.75)))
-
-
-# ------------------------------------------------------------------ el scooter
-def scooter(con_caja):
-    P = {}
-    R = 0.232; fr, tr = V([0, 0.64, R]), V([0, -0.60, R]); eje = V([0, 0.445, 0.86])
-    P["rueda_d"], P["rueda_t"] = rueda(fr, R, 0.050, 0.050, 5, freno=True, n=20), rueda(tr, R, 0.052, 0.058, 5, n=20)
-    m = Malla()
-    m.tubo([((0, 0.455, 0.36), 0.120, 0.045), ((0, 0.475, 0.52), 0.185, 0.050), ((0, 0.455, 0.70), 0.200, 0.045), ((0, 0.415, 0.90), 0.150, 0.045), ((0, 0.40, 0.955), 0.100, 0.035)], "pintura", 14, e=2.8, arriba=(0, -1, 0))
-    m.tubo([((0, 0.42, 0.42), 0.13, 0.03), ((0, 0.40, 0.72), 0.165, 0.030), ((0, 0.375, 0.90), 0.120, 0.025)], "plastico", 10, e=3, arriba=(0, -1, 0))
-    m.tubo([((0, 0.46, 0.335), 0.125, 0.050), ((0, 0.32, 0.300), 0.165, 0.045), ((0, 0.05, 0.295), 0.170, 0.045), ((0, -0.08, 0.315), 0.150, 0.055)], "plastico", 10, e=4.5)
-    m.tubo([((0, -0.02, 0.44), 0.115, 0.150), ((0, -0.10, 0.52), 0.160, 0.205), ((0, -0.36, 0.60), 0.180, 0.150), ((0, -0.66, 0.68), 0.135, 0.090), ((0, -0.86, 0.72), 0.060, 0.045)], "pintura", 14, e=2.7)
-    m.tubo([((0, -0.01, 0.765), 0.090, 0.030), ((0, -0.13, 0.780), 0.150, 0.050), ((0, -0.38, 0.790), 0.155, 0.052), ((0, -0.62, 0.815), 0.125, 0.045), ((0, -0.72, 0.815), 0.075, 0.025)], "asiento", 12, e=2.8)
-    m.caja((-0.075, -0.42, 0.275), (0.055, 0.26, 0.070), "motor", (0, 0, 0), 0.8)
-    m.tubo([((0.115, -0.30, 0.262), 0.035, 0.035), ((0.140, -0.40, 0.275), 0.055, 0.055), ((0.150, -0.74, 0.320), 0.058, 0.058), ((0.150, -0.78, 0.326), 0.036, 0.036)], "plastico", 10)
-    arco = [tr + V([0, math.cos(a), math.sin(a)]) * (R + 0.05) for a in np.radians([110, 135, 160])]
-    m.tubo([(q, 0.070, 0.008) for q in arco], "plastico", 8, e=4.0)
-    m.caja((0, -0.875, 0.50), (0.085, 0.004, 0.058), "plastico", (-8, 0, 0), caras={2: "patente"})
-    m.tubo([((0, -0.82, 0.705), 0.085, 0.032), ((0, -0.885, 0.700), 0.075, 0.026)], "rojo", 10, e=3.2)
-    lados(m, lambda a: (a.bola((0.105, -0.845, 0.690), (0.030, 0.034, 0.022), "ambar", 8, 6), a.bola((0.150, 0.495, 0.60), (0.028, 0.022, 0.036), "ambar", 8, 6), a.cano([(0.10, -0.60, 0.835), (0.09, -0.92, 0.865)], 0.010, "metal", 5)))
-    m.caja((0, -0.80, 0.868), (0.105, 0.115, 0.008), "metal")
-    if con_caja:
-        c = V([0, -0.80, 1.085]); h = (0.215, 0.205, 0.205)
-        m.caja(c, h, "caja", (0, 0, 0), 0.97); m.caja(c + V([0, 0, 0.215]), (0.213, 0.204, 0.014), "pintura2", (0, 0, 0), 0.94)
-        m.caja(c + V([0, 0, -0.10]), (0.2175, 0.2075, 0.022), "reflejo")
-    P["cuerpo"] = m
-    f = Malla()
-    def hor(a):
-        a.cano([fr + V([0.080, 0, 0]), fr + V([0.080, -0.07, 0.22])], 0.024, "metal", 8)
-        a.cano([(0.09, 0.400, 1.000), (0.20, 0.345, 1.025), (0.350, 0.265, 1.010)], 0.013, "plastico", 6); a.cano([(0.250, 0.318, 1.020), (0.365, 0.258, 1.008)], 0.019, "goma", 8)
-        a.cano([(0.205, 0.345, 1.030), (0.265, 0.375, 1.200)], 0.005, "plastico", 5); a.bola((0.285, 0.380, 1.225), (0.060, 0.016, 0.040), "plastico", 10, 6); a.caja((0.285, 0.363, 1.225), (0.046, 0.002, 0.028), "cromo")
-    lados(f, hor)
-    f.cano([fr + V([-0.08, -0.07, 0.22]), fr + V([0.08, -0.07, 0.22])], 0.026, "metal", 6); f.cano([fr + V([0, -0.075, 0.23]), (0, 0.42, 0.98)], 0.022, "metal", 7)
-    f.tubo([((0, 0.345, 0.985), 0.105, 0.045), ((0, 0.40, 1.005), 0.150, 0.068), ((0, 0.475, 0.985), 0.120, 0.060), ((0, 0.505, 0.975), 0.080, 0.045)], "pintura", 12, e=2.6)
-    f.tubo([((0, 0.500, 0.975), 0.076, 0.042), ((0, 0.522, 0.972), 0.052, 0.028)], "faro", 12, (False, True), 2.6)
-    arco = [fr + V([0, math.cos(a), math.sin(a)]) * (R + 0.030) for a in np.radians([18, 45, 75, 105, 130])]
-    f.tubo([(q, w, 0.012) for q, w in zip(arco, (0.045, 0.066, 0.074, 0.070, 0.055))], "pintura", 10, e=3.5)
-    P["frente"] = f
-    c = Malla(); cad, hom = (0, -0.265, 0.910), (0, -0.125, 1.440)
-    torso(c, cad, hom); cabeza(c, (0, -0.080, 1.606), True)
-    def br(a): h, g = (0.185, -0.135, 1.385), (0.315, 0.235, 1.040); brazo(a, h, codo_de(h, g, 0.285, 0.265, (0.7, -0.3, -0.8)), g)
-    lados(c, br)
-    cd, td = (0.085, -0.245, 0.890), (0.110, 0.215, 0.405)
-    pierna(c, cd, codo_de(cd, td, 0.42, 0.42, (0.15, 0.6, 1)), td)
-    P["conductor"] = c
-    i = Malla(); ci, ti = (-0.085, -0.245, 0.890), (-0.110, 0.215, 0.405); pierna(i, ci, codo_de(ci, ti, 0.42, 0.42, (-0.15, 0.6, 1)), ti); P["pierna_marcha"] = i
-    q = Malla(); ti = (-0.325, 0.03, 0.128); pierna(q, ci, codo_de(ci, ti, 0.42, 0.42, (-0.3, 1, 0)), ti); P["pierna_parado"] = q
-    return dict(piezas=P, eje=eje, cabeceo=-22.0, ruedas=(fr, tr), R=R, caja=(0.72, 1.90 if not con_caja else 1.95, 1.78, 0.0, -0.06, 0.89), masa=0.22, apoyo=-5.0, vaiven=(0.6, 1.3),
-                luces=dict(faro=(0, 0.53, 0.972), cola=(0, -0.90, 0.70), gd=(0.150, 0.52, 0.60), gt=(0.105, -0.88, 0.69)))
-
-
-# ------------------------------------------------------------------ la bici
-BB, MANI, MUSLO, CANILLA = V([0, -0.05, 0.29]), 0.17, 0.44, 0.44
-CAD = V([0.082, -0.225, 0.985])
-
-
-def tobillo(phi):
-    """el tobillo derecho con el plato en phi (0: pedal adelante, girando hacia adelante)"""
-    a = math.radians(phi); p = BB + V([0.0, math.cos(a), -math.sin(a)]) * MANI
-    return p + V([0, -0.075, 0.082 + 0.012 * math.sin(a)])
-
-
-def pata(phi):
-    t = tobillo(phi); c = V([0, CAD[1], CAD[2]]); r = codo_de(c, t, MUSLO, CANILLA, (0, 1, 0.3))
-    ang = lambda d: math.degrees(math.atan2(d[1], d[2]))
-    return ang(r - c), ang(t - r), r, t
-
-
-def curvas():
-    m0, c0, _, _ = pata(0); M, K = [], []
-    vuelta = lambda a: (a + 180) % 360 - 180
-    for phi in range(0, 361, 15):
-        m, c, _, _ = pata(phi % 360); dm = vuelta(m - m0); M.append((phi, dm)); K.append((phi, vuelta(vuelta(c - c0) - dm)))
-    # el pie: casi derecho, la punta un poco abajo cuando sube por atras
-    F = [(phi, vuelta(-m - c + 14 * max(0.0, math.sin(math.radians(phi - 200))))) for (phi, m), (_, c) in zip(M, K)]
-    return M, K, F
-
-
-def bici(mochila):
-    P = {}
-    R = 0.34; fr, tr = V([0, 0.60, R]), V([0, -0.50, R]); eje = V([0, 0.375, 0.86])
-    P["rueda_d"], P["rueda_t"] = rueda(fr, R, 0.019, 0.019, 12, True, n=26), rueda(tr, R, 0.019, 0.019, 12, True, n=26)
-    m = Malla(); cu = V([0, 0.368, 0.88]); cd = V([0, 0.408, 0.765]); s0 = V([0, -0.215, 0.80])
-    m.cano([cu, cd], 0.021, "marco", 8); m.cano([(0, 0.372, 0.855), s0 + V([0, 0, -0.03])], 0.0155, "marco", 8); m.cano([(0, 0.400, 0.785), BB], 0.0175, "marco", 8); m.cano([BB, s0], 0.0155, "marco", 8)
-    m.cano([s0, (0, -0.248, 0.925)], 0.013, "cromo", 6)
-    m.tubo([((0, -0.115, 0.940), 0.020, 0.012), ((0, -0.20, 0.944), 0.034, 0.018), ((0, -0.30, 0.950), 0.082, 0.026), ((0, -0.365, 0.955), 0.070, 0.020)], "asiento", 10, e=2.4)
-    lados(m, lambda a: (a.cano([BB + V([0.02, 0, 0]), tr + V([0.052, 0, 0])], 0.0095, "marco", 5), a.cano([s0 + V([0.012, 0, -0.03]), tr + V([0.052, 0, 0])], 0.0085, "marco", 5),
-                        a.cano([(0.055, -0.27, 0.735), (0.055, -0.66, 0.725)], 0.006, "metal", 4), a.cano([(0.055, -0.60, 0.725), tr + V([0.055, -0.01, 0.01])], 0.005, "metal", 4)))
-    for y in (-0.36, -0.46, -0.56, -0.66): m.cano([(-0.055, y, 0.73), (0.055, y, 0.73)], 0.005, "metal", 4)
-    arco = [tr + V([0, math.cos(a), math.sin(a)]) * (R + 0.022) for a in np.radians([40, 65, 90, 115, 140, 165])]
-    m.tubo([(q, 0.026, 0.004) for q in arco], "marco", 6, e=3.5)
-    m.caja((0, -0.690, 0.665), (0.030, 0.010, 0.020), "rojo"); m.cano([BB - V([0.045, 0, 0]), BB + V([0.045, 0, 0])], 0.022, "metal", 8)
-    m.disco(tr + V([0.040, 0, 0]), 0.042, 0.004, "metal", 12)
-    # cadena
-    lados_c = [BB + V([0.055, 0, 0.092]), tr + V([0.044, 0, 0.042])], [BB + V([0.055, 0, -0.092]), tr + V([0.044, 0, -0.042])]
-    for a, b in lados_c: m.cano([a, b], 0.004, "plastico", 4)
-    P["cuerpo"] = m
-    f = Malla()
-    def hor(a):
-        a.cano([cd + V([0.012, 0.005, -0.03]), cd + V([0.050, 0.030, -0.09]), fr + V([0.052, 0, 0])], 0.0105, "marco", 6)
-        a.cano([(0, 0.350, 1.035), (0.09, 0.350, 1.050), (0.20, 0.300, 1.070), (0.290, 0.195, 1.060)], 0.010, "cromo", 6); a.cano([(0.235, 0.259, 1.066), (0.297, 0.187, 1.059)], 0.016, "goma", 8)
-        a.cano([(0.215, 0.300, 1.055), (0.275, 0.235, 1.040)], 0.004, "metal", 4)
-    lados(f, hor); f.cano([cu, (0, 0.352, 0.985), (0, 0.350, 1.040)], 0.013, "cromo", 6)
-    arco = [fr + V([0, math.cos(a), math.sin(a)]) * (R + 0.022) for a in np.radians([25, 50, 75, 100, 125, 150])]
-    f.tubo([(q, 0.026, 0.004) for q in arco], "marco", 6, e=3.5)
-    f.tubo([((0, 0.40, 0.955), 0.028, 0.028), ((0, 0.455, 0.955), 0.036, 0.036)], "cromo", 10)
-    f.tubo([((0, 0.454, 0.955), 0.032, 0.032), ((0, 0.466, 0.955), 0.020, 0.020)], "faro", 10, (False, True))
-    P["frente"] = f
-    k = Malla()
-    k.disco(BB + V([0.055, 0, 0]), 0.094, 0.003, "metal", 20)
-    k.cano([BB + V([0.070, 0, 0]), BB + V([0.082, MANI, 0])], 0.011, "cromo", 6); k.cano([BB - V([0.070, 0, 0]), BB - V([0.082, MANI, 0])], 0.011, "cromo", 6)
-    k.caja(BB + V([0.128, MANI, 0]), (0.042, 0.045, 0.011), "plastico"); k.caja(BB - V([0.128, MANI, 0]), (0.042, 0.045, 0.011), "plastico")
-    P["plato"] = k
-    c = Malla(); cad, hom = (0, -0.235, 1.005), (0, 0.035, 1.470)
-    torso(c, cad, hom, 0.172, "remera" if not mochila else "campera"); cabeza(c, (0, 0.095, 1.632), bici=True)
-    def br(a): h, g = (0.178, 0.01, 1.420), (0.275, 0.215, 1.080); brazo(a, h, codo_de(h, g, 0.27, 0.25, (0.8, -0.5, -0.4)), g, "remera" if not mochila else "campera", bool(mochila))
-    lados(c, br)
-    if mochila:
-        M = rot(-26, 0, 0); q = V([0, -0.345, 1.335])
-        c.caja(q, (0.20, 0.165, 0.215), "mochila", (-26, 0, 0), 0.98); c.caja(q + M @ V([0, 0, -0.10]), (0.2025, 0.1675, 0.018), "reflejo", (-26, 0, 0)); c.caja(q + M @ V([0, 0, 0.219]), (0.197, 0.162, 0.010), "plastico", (-26, 0, 0), 0.95)
-        lados(c, lambda a: a.cano([(0.10, -0.12, 1.475), (0.115, 0.055, 1.445), (0.12, 0.075, 1.30), (0.13, -0.05, 1.12)], 0.016, "plastico", 5))
-    P["conductor"] = c
-    _, _, r, t = pata(0); x = V([1, 0, 0])
-    ca, ro, to = CAD, r + x * 0.105, t + x * 0.118
-    a = Malla(); a.huso(ca, ro, 0.078, 0.054, "pantalon", 9); P["muslo_d"], P["muslo_i"] = a, a.espejo()
-    b = Malla(); b.huso(ro, to, 0.053, 0.036, "pantalon", 8); P["canilla_d"], P["canilla_i"] = b, b.espejo()
-    z = Malla(); pie(z, to, 0, "zapatilla"); P["pie_d"], P["pie_i"] = z, z.espejo()
-    q = Malla(); ci, ti = (-0.082, -0.225, 0.985), (-0.27, -0.10, 0.165)
-    pierna(q, ci, codo_de(ci, ti, MUSLO, CANILLA, (-0.3, 1, 0)), ti, "pantalon", (0.078, 0.054, 0.036), "zapatilla"); P["pierna_parado"] = q
-    return dict(piezas=P, eje=eje, cabeceo=-19.0, ruedas=(fr, tr), R=R, caja=(0.64, 1.80, 1.80, 0.0, 0.05, 0.90), masa=0.095, apoyo=-7.0, vaiven=(1.7, 2.6), rodilla=r, tobillo=t,
-                luces=dict(faro=(0, 0.47, 0.955), cola=(0, -0.70, 0.665)))
-
-
-# ------------------------------------------------------------------ archivos
-def anim(pre, clase, var, k):
-    return "[newanim]\n" + "".join(f"{a}\n" + "".join(f"{x:.5g}\n" for x in (b if isinstance(b, (tuple, list, np.ndarray)) else [b])) for a, b in pre) + f"{clase}\n{var}\n{k:.6g}\n\n"
-
-
-INCL = anim([("origin_trans", (0, 0, 0)), ("origin_rot_z", 90)], "anim_rot", "dosruedas_inclina", 1)
 GR = 57.29578
+LADO = 1024
+
+
+# ------------------------------------------------------------------ piezas del .cfg
+def anim(pre, var, k):
+    return "[newanim]\n" + "".join(f"{a}\n" + "".join(f"{x:.5g}\n" for x in (b if isinstance(b, (tuple, list, np.ndarray)) else [b])) for a, b in pre) + f"anim_rot\n{var}\n{k:.6g}\n\n"
 
 
 def luz(pos, adelante, col, tam, var, f):
     return "[light_enh_2]\n" + "\n".join(f"{v:.5g}" for v in (*pos, 0, 1 if adelante else -1, 0, 0, 0, 1, 0, 0, *col, tam, 220, 250)) + f"\n{var}\n{f}\n0.1\n1\n1\n0.04\n\n"
 
 
-def escribe(nombre, d, pref, esq, pref_piezas, bici_):
-    base = esq[0][1]; tot = [0, 0]; g = d["ruedas"]; L = d["luces"]; cfg = []
-    cfg.append(f"Modelo propio del editor (Feditor), generado: {nombre}\n\n[VFDmaxmin]\n-1\n-1.4\n-0.1\n1\n1.4\n2.1\n\n[CTC]\nColorscheme\nTexture\\{pref}\n0\n\n[CTCTexture]\nfarbschema_{pref}\n{base}\n\n[LOD]\n0.01\n\n")
-    direc = anim([("origin_trans", d["eje"]), ("origin_rot_x", d["cabeceo"]), ("origin_rot_y", 90)], "anim_rot", "dosruedas_manubrio", 1)
-    giro = lambda c, eje: anim([("origin_trans", c)], "anim_rot", f"Wheel_Rotation_{eje}_L", GR)
-    A = dict(cuerpo="", conductor="", frente=direc, rueda_d=giro(g[0], 0) + direc, rueda_t=giro(g[1], 1))
-    if bici_:
-        A["plato"] = anim([("origin_trans", BB)], "anim_rot", "dosruedas_pedal", 1)
+ver = lambda var, v: f"[visible]\ndosruedas_{var}\n{v}\n\n"
+INCL = anim([("origin_trans", (0, 0, 0)), ("origin_rot_z", 90)], "dosruedas_inclina", 1)
+BLANCA, ROJA, AMBAR = (255, 246, 222), (255, 14, 8), (255, 150, 10)
+
+
+# ------------------------------------------------------------------ los conductores
+def arriba(H, K, sx, g, eje, ropa, mujer=False, capucha=False, guante=True, sem=1, largo_=(0.285, 0.29), codo=(0.85, -0.3, -0.85)):
+    """torso y brazos: S hombro, E codo, la mano en el puno g. Devuelve lo que va con el torso y lo que va con el manubrio"""
+    H, K, g = V(H), V(K), V(g); d, fw, _ = marco(H, K); S = K - d * 0.055 - fw * 0.025 + X * sx; E = codo_de(S, g, *largo_, codo)
+    return Pieza().pon(torso(H, K, S, E, ropa, mujer, capucha, sem)), Pieza().par(*antebrazo(E, g, eje, ropa, guante, sem=sem + 1))
+
+
+def testa(K, H, mira, que, corte="corto", fw=0.060, up=0.158):
+    """cabeza con lo que lleve puesto: integral, jet, ciclista, urbano o nada"""
+    K, H = V(K), V(H); d, f, _ = marco(H, K); c = K + V(0, 0, 1) * up + V(0, 1, 0) * fw; p = Pieza(); cu = (0, -fw * 1.10, -up)
+    if que == "integral": return p.pon(cuello(K, c), integral(c, mira))
+    p.pon(cabeza(c, mira, cuello=cu)) if NIVEL[0] < 2 else p.pon(cuerpo(lambda q: elip(c, (0.075, 0.095, 0.115))(q), c - 0.14, c + 0.14, 0.02, 700, piel))
+    if que == "jet": p.pon(jet(c, mira), pelo(c, mira, corte, casco=True) if corte == "largo" and NIVEL[0] < 2 else None).par(correas(c, mira))
+    elif que in ("ciclista", "urbano"): p.pon(ciclista(c, mira, urbano=que == "urbano"), pelo(c, mira, corte, casco=True) if corte in ("largo", "cola") and NIVEL[0] < 2 else None).par(correas(c, mira))
+    else: p.pon(pelo(c, mira, corte))
+    return p
+
+
+def apoyado(x, y, z, incl):
+    """un punto del mundo (parado, inclinado `incl` grados: negativo a la izquierda) en las medidas del modelo derecho"""
+    a = math.radians(-incl); return V(x * math.cos(a) + z * math.sin(a), y, -x * math.sin(a) + z * math.cos(a))
+
+
+# ------------------------------------------------------------------ los vehiculos: cada uno arma sus piezas en el nivel que toque
+def arma_moto(mochila_):
+    def f():
+        P = {}; H, K = V(0, -0.215, 0.955), V(0, 0.035 if not mochila_ else 0.0, 1.440 if not mochila_ else 1.455); cu, fr = Q.moto_cuerpo(), Q.moto_frente(); P["rueda_d"], P["rueda_t"] = Q.moto_ruedas()
+        ropa = "campera" if not mochila_ else "buzo"; t, man = arriba(H, K, 0.182, Q.M_GRIP, Q.M_GEJE, ropa, capucha=mochila_, sem=3 if mochila_ else 1); t.suma(testa(K, H, -4 if not mochila_ else 0, "integral" if not mochila_ else "jet"))
+        if mochila_: d, fw, _ = marco(H, K); m = K - d * 0.235 - fw * 0.185; t.pon(mochila(m, (0.150, 0.085, 0.215), -math.degrees(math.atan2(d[1], d[2])))); t.par(tiradores([K - d * 0.05 - fw * 0.10 + X * 0.085, K - d * 0.015 - fw * 0.0 + X * 0.100, K - d * 0.10 + fw * 0.095 + X * 0.105, K - d * 0.24 + fw * 0.095 + X * 0.120, K - d * 0.34 + fw * 0.0 + X * 0.155, K - d * 0.36 - fw * 0.09 + X * 0.140]))
+        C, T = V(0.088, -0.200, 0.925), V(0.178, -0.062, 0.424); R = codo_de(C, T, 0.42, 0.42, (0.30, 1, 0.25)); bota = not mochila_; der = Pieza().pon(pierna(C, R, T), zapato(T, 0, 10, bota))
+        inc = -5.0; Ts = apoyado(-0.300, -0.020, 0.090, inc) * V(-1, 1, 1); Rs = codo_de(C, Ts, 0.43, 0.43, (0.25, 1, 0)); par_ = Pieza().izq(pierna(C, Rs, Ts, sem=5), zapato(Ts, 0, 16, bota, ladeo=inc))
+        P.update(cuerpo=Pieza().suma(cu, der).pon(pelvis(C, H, K)), frente=Pieza().suma(fr, man), torso=t, pierna_marcha=der.espejo(), pierna_parado=par_); return P
+    return f
+
+
+def arma_scooter(con_caja):
+    def f():
+        P = {}; mu = not con_caja; H, K = V(0, -0.235, 0.905), V(0, -0.075 if mu else -0.055, 1.395 if mu else 1.425); cu, fr = Q.scooter_cuerpo(con_caja), Q.scooter_frente(); P["rueda_d"], P["rueda_t"] = Q.scooter_ruedas()
+        t, man = arriba(H, K, 0.160 if mu else 0.182, Q.S_GRIP, Q.S_GEJE, "campera" if mu else "buzo", mu, con_caja, guante=not mu, sem=5 if mu else 7); t.suma(testa(K, H, 0, "jet", "largo" if mu else "corto", up=0.150 if mu else 0.158))
+        C, T = V(0.086, -0.225, 0.878), V(0.105, 0.185, 0.424); R = codo_de(C, T, 0.41, 0.41, (0.10, 0.6, 1)); an = 0.88 if mu else 1.0; der = Pieza().pon(pierna(C, R, T, ancho=an, sem=2), zapato(T, 0, 6))
+        inc = -5.0; Ts = apoyado(-0.300, 0.030, 0.090, inc) * V(-1, 1, 1); Rs = codo_de(C, Ts, 0.41, 0.41, (0.25, 1, 0)); par_ = Pieza().izq(pierna(C, Rs, Ts, ancho=an, sem=5), zapato(Ts, 0, 14, ladeo=inc))
+        P.update(cuerpo=Pieza().suma(cu, der).pon(pelvis(C, H, K, mu)), frente=Pieza().suma(fr, man), torso=t, pierna_marcha=der.espejo(), pierna_parado=par_); return P
+    return f
+
+
+# --- la bici: la pierna es una cadena cadera - rodilla - bola del pie; el pie va fijo a la canilla y siempre encuentra el pedal
+MUSLO, CANILLA, PUNTA = 0.425, 0.405, -14.0
+CAD = V(0.082, -0.225, 0.990)
+_pie = V(0, 0, -CANILLA) + rot(PUNTA, 0, 0) @ V(0, 0.105, -0.090 - 0.0185); L2 = float(np.hypot(_pie[1], _pie[2])); _off = math.degrees(math.atan2(_pie[1], -_pie[2]))
+PEDX = 0.128
+
+
+def pata(phi):
+    """la pierna derecha con el plato en phi (0: pedal adelante; gira hacia adelante): cadera, rodilla y tobillo, en su plano"""
+    a = math.radians(phi); p = Q.BB + V(0, math.cos(a), -math.sin(a)) * Q.MANI; c = V(0, CAD[1], CAD[2]); r = codo_de(c, p, MUSLO, L2, (0, 1, 0.3)); return _angulos(c, r, p)
+
+
+def _angulos(c, r, p):
+    ang = lambda d: math.degrees(math.atan2(d[1], -d[2])); m = ang(r - c); k = ang(p - r) - _off; t = r + rot(k, 0, 0) @ V(0, 0, -CANILLA); return m, k, r, t
+
+
+vuelta = lambda a: (a + 180) % 360 - 180
+
+
+def curvas():
+    """muslo y canilla contra el plato, en grados desde la pose del modelo (plato en 0)"""
+    m0, k0, _, _ = pata(0); M, K = [], []
+    for phi in range(0, 361, 15): m, k, _, _ = pata(phi % 360); dm = vuelta(m - m0); M.append((phi, -dm)); K.append((phi, -vuelta(vuelta(k - k0) - dm)))
+    return M, K
+
+
+def pie_en_el_piso(incl):
+    """muslo, canilla y cuanto se abre la pierna izquierda para que la punta toque el piso con la bici inclinada"""
+    m0, k0, _, _ = pata(0); q = apoyado(-0.235, -0.115, 0.004, incl); c = CAD * V(-1, 1, 1); d = q - c; ab = math.degrees(math.atan2(-(d[0] + (PEDX - CAD[0])), -d[2])); L = math.hypot(d[0] + (PEDX - CAD[0]), d[2]); suela = V(0, d[1], -L)
+    # (la punta de la suela, no el eje del pedal)
+    s = V(0, 0, -CANILLA) + rot(PUNTA, 0, 0) @ V(0, 0.125, -0.090); l2, of = math.hypot(s[1], s[2]), math.degrees(math.atan2(s[1], -s[2])); r = codo_de((0, 0, 0), suela, MUSLO, l2, (0, 1, 0)); ang = lambda v: math.degrees(math.atan2(v[1], -v[2])); m = ang(r); k = ang(suela - r) - of
+    dm = vuelta(m - m0); return -dm, -vuelta(vuelta(k - k0) - dm), ab
+
+
+def arma_bici(clase):
+    def f():
+        P = {}; pa, re = clase == "paseo", clase == "reparto"; cu, fr = Q.bici_cuerpo(pa), Q.bici_frente(pa); P["rueda_d"], P["rueda_t"] = Q.bici_ruedas(); P["plato"] = Q.bici_plato()
+        H, K = V(0, -0.262, 1.040), V(0, *((-0.030, 1.545) if not pa else (-0.120, 1.545))); g, e = (Q.B_GRIP, Q.B_GEJE) if not pa else (Q.B_GRIP_P, Q.B_GEJE_P)
+        t, man = arriba(H, K, 0.182 if not pa else 0.158, g, e, "remera" if not re else "buzo", pa, re, guante=re, sem=9 + 2 * pa + 4 * re, largo_=(0.29, 0.30) if not pa else (0.275, 0.285), codo=(0.8, -0.3, -0.6))
+        t.suma(testa(K, H, 2, {"": "ciclista", "paseo": "nada", "reparto": "urbano"}[clase], "corto" if not pa else "largo", up=0.158 if not pa else 0.150))
+        if re:
+            d, fw, _ = marco(H, K); m = K - d * 0.195 - fw * 0.290; t.pon(mochila(m, (0.205, 0.165, 0.215), -math.degrees(math.atan2(d[1], d[2])), "caja", True)); t.par(tiradores([K - d * 0.05 - fw * 0.13 + X * 0.085, K - d * 0.012 - fw * 0.0 + X * 0.100, K - d * 0.10 + fw * 0.100 + X * 0.105, K - d * 0.24 + fw * 0.100 + X * 0.120, K - d * 0.34 + fw * 0.0 + X * 0.158, K - d * 0.36 - fw * 0.12 + X * 0.140], 0.014))
+        _, k0, r, to = pata(0); an = 0.88 if pa else 1.0; Rr, Tt = r + X * (CAD[0] + 0.020), to + X * PEDX
+        mus = Pieza().pon(hueso(CAD, Rr, 0.086 * an, 0.060 * an, 520, 1, False), cuerpo(elip(Rr, (0.058 * an,) * 3), Rr - 0.07, Rr + 0.07, 0.012, 120, tela_pantalon(CAD, Rr, 1)))
+        can = Pieza().pon(hueso(Rr, Tt, 0.056 * an, 0.045 * an, 460, 2, True, True), zapato(Tt, k0 + PUNTA, 4))
+        P.update(cuerpo=Pieza().suma(cu).pon(pelvis(CAD + V(0.004, 0, 0), H, K, pa)), frente=Pieza().suma(fr, man), torso=t, muslo_d=mus, canilla_d=can, muslo_i=mus.espejo(), canilla_i=can.espejo()); return P
+    return f
+
+
+def arma_mono(casco):
+    def f():
+        P = {}; z = Q.P_PISO + 0.090; H, K = V(0, -0.030, 1.105), V(0, 0.020, 1.640) if not casco else V(0, 0.015, 1.600); cu, fr = Q.mono_cuerpo(), Q.mono_frente(); P["rueda_d"], P["rueda_t"] = Q.mono_ruedas(); mu = casco
+        t, man = arriba(H, K, 0.182 if not mu else 0.160, Q.P_GRIP, Q.P_GEJE, "buzo" if not mu else "campera", mu, not mu, guante=False, sem=17 + 2 * mu, largo_=(0.30, 0.31) if not mu else (0.29, 0.30), codo=(0.75, -0.8, -0.5)); t.suma(testa(K, H, -3, "nada" if not mu else "urbano", "rulos" if not mu else "cola", up=0.158 if not mu else 0.150))
+        if mu: d, fw, _ = marco(H, K); m = K - d * 0.225 - fw * 0.175; t.pon(mochila(m, (0.130, 0.075, 0.190), -math.degrees(math.atan2(d[1], d[2])))); t.par(tiradores([K - d * 0.05 - fw * 0.10 + X * 0.075, K - d * 0.012 + X * 0.088, K - d * 0.10 + fw * 0.092 + X * 0.095, K - d * 0.24 + fw * 0.105 + X * 0.110, K - d * 0.33 + fw * 0.0 + X * 0.138, K - d * 0.35 - fw * 0.08 + X * 0.120]))
+        an = 0.88 if mu else 1.0; C, T = V(0.088, -0.045, 1.030), V(0.048, -0.190, z); R = codo_de(C, T, 0.42, 0.42, (0.35, 1, 0)); der = Pieza().pon(pierna(C, R, T, ancho=an, sem=2), zapato(T, 0, 24))
+        T2 = V(0.040, 0.120, z); R2 = codo_de(C, T2, 0.42, 0.42, (0.30, 1, 0)); izq = Pieza().izq(pierna(C, R2, T2, ancho=an, sem=4), zapato(T2, 0, 8))
+        inc = -9.0; Ts = apoyado(-0.265, -0.060, 0.180, inc) * V(-1, 1, 1); Rs = codo_de(C, Ts, 0.43, 0.43, (0.2, 1, 0)); par_ = Pieza().izq(pierna(C, Rs, Ts, ancho=an, sem=6), zapato(Ts, -33, 8, ladeo=inc))
+        P.update(cuerpo=Pieza().suma(cu, der).pon(pelvis(C, H, K, mu)), frente=Pieza().suma(fr, man), torso=t, pierna_marcha=izq, pierna_parado=par_); return P
+    return f
+
+
+# ------------------------------------------------------------------ colores
+BLANCO, NEGRO_, GRISC, GRISO = (.90, .90, .88), (.075, .075, .085), (.55, .56, .58), (.24, .25, .27)
+P1, P2, P3, P4, P5 = (.88, .69, .58), (.80, .60, .48), (.69, .48, .35), (.50, .33, .23), (.33, .21, .15)
+RUBIO, CASTANO, OSCURO, NEGRA, CANA = (.62, .47, .27), (.27, .17, .10), (.13, .085, .06), (.06, .05, .05), (.55, .54, .52)
+JEAN, JEAN2, CARGO, CHUPIN = (.13, .19, .31), (.24, .32, .44), (.33, .30, .22), (.085, .085, .095)
+BASE = dict(pintura2=(.10, .10, .11), franja=BLANCO, dibujo_m=1, patente=("ARGENTINA", "A 184 KZT"), caja=(.95, .62, .05), logo=(.98, .98, .96), botella=(.15, .45, .80), ropa2=(.70, .10, .10), estampa=0, pantalon=JEAN, jean=1, zapato=(.80, .80, .78), zapato2=(.15, .30, .60),
+            suela=(.85, .84, .80), piel=P2, pelo=OSCURO, barba=0, ojo=(.25, .15, .08), mujer=False, anteojos=0, pelo_corto=1, guante=(.10, .10, .11), casco=NEGRO_, casco2=(.80, .10, .10), dibujo=0, mochila=(.13, .15, .19))
+MOTO = dict(zapato=(.12, .09, .07), zapato2=(.12, .09, .07), suela=(.05, .05, .05))
+E = lambda clave, nombre, **k: (clave, nombre, k)
+PINTAS = {
+    "moto": [E("roja", "Roja", pintura=(.72, .05, .04), ropa=(.075, .075, .085), ropa2=(.62, .08, .07), estampa=2, casco=BLANCO, casco2=(.70, .06, .05), dibujo=2, patente=("ARGENTINA", "A 184 KZT"), **MOTO),
+             E("negra", "Negra", pintura=(.055, .055, .065), franja=(.80, .62, .20), pintura2=(.055, .055, .065), dibujo_m=0, ropa=(.20, .12, .075), ropa2=(.14, .08, .05), estampa=0, pantalon=CHUPIN, jean=0, casco=(.06, .06, .07), casco2=(.80, .62, .20), dibujo=1, patente=("ARGENTINA", "A 067 QDB"), **MOTO),
+             E("azul", "Azul", pintura=(.04, .16, .50), ropa=(.16, .20, .28), ropa2=(.86, .86, .84), estampa=1, casco=(.05, .20, .62), casco2=BLANCO, dibujo=1, patente=("ARGENTINA", "A 131 XRV"), **MOTO),
+             E("gris", "Gris", pintura=(.36, .38, .41), franja=(.90, .40, .05), ropa=(.28, .29, .31), ropa2=(.90, .38, .05), estampa=3, pantalon=CHUPIN, jean=0, casco=(.32, .34, .37), casco2=(.90, .38, .05), dibujo=2, patente=("ARGENTINA", "A 098 LFW"), **MOTO)],
+    "moto_mochila": [E("blanca", "Blanca", pintura=(.86, .86, .84), franja=(.75, .07, .06), pintura2=(.75, .07, .06), ropa=(.22, .30, .22), ropa2=(.80, .78, .66), estampa=0, casco=(.80, .10, .08), casco2=BLANCO, dibujo=1, piel=P3, pelo=NEGRA, barba=.8, mochila=(.10, .10, .115), patente=("ARGENTINA", "A 152 DHM")),
+                     E("verde", "Verde", pintura=(.05, .30, .16), franja=(.90, .86, .62), pintura2=(.05, .30, .16), ropa=(.52, .53, .56), ropa2=(.12, .13, .15), estampa=2, pantalon=CARGO, jean=0, casco=(.08, .08, .09), casco2=BLANCO, dibujo=2, piel=P1, pelo=CASTANO, anteojos=2, mochila=(.42, .28, .12), patente=("ARGENTINA", "A 143 PSU")),
+                     E("naranja", "Naranja", pintura=(.88, .33, .03), franja=(.08, .08, .09), ropa=(.10, .12, .20), ropa2=(.88, .33, .03), estampa=0, casco=BLANCO, casco2=(.10, .20, .55), dibujo=1, piel=P4, pelo=NEGRA, barba=.4, mochila=(.55, .10, .10), patente=("ARGENTINA", "A 176 BEO"))],
+    "scooter": [E("crema", "Crema", pintura=(.88, .82, .66), franja=(.35, .17, .10), pintura2=(.88, .82, .66), dibujo_m=0, ropa=(.52, .12, .16), ropa2=(.30, .06, .09), estampa=0, casco=(.88, .82, .66), casco2=(.35, .17, .10), dibujo=1, piel=P1, pelo=CASTANO, mujer=True, zapato=BLANCO, zapato2=BLANCO, patente=("ARGENTINA", "A 119 JCN")),
+                E("celeste", "Celeste", pintura=(.38, .66, .72), franja=BLANCO, pintura2=BLANCO, dibujo_m=1, ropa=(.86, .85, .80), ropa2=(.38, .66, .72), estampa=1, casco=BLANCO, casco2=(.38, .66, .72), dibujo=2, pantalon=JEAN2, piel=P3, pelo=NEGRA, mujer=True, anteojos=2, zapato=(.85, .55, .55), patente=("ARGENTINA", "A 160 GTA")),
+                E("bordo", "Bordo", pintura=(.38, .04, .07), franja=(.84, .80, .70), pintura2=(.38, .04, .07), dibujo_m=2, ropa=(.075, .075, .085), ropa2=(.55, .56, .58), estampa=2, casco=(.38, .04, .07), casco2=BLANCO, dibujo=0, pantalon=CHUPIN, jean=0, piel=P2, pelo=(.42, .16, .08), mujer=True, zapato=NEGRO_, zapato2=BLANCO, patente=("ARGENTINA", "A 105 VKI")),
+                E("gris", "Gris", pintura=(.47, .49, .52), franja=(.80, .10, .08), pintura2=(.20, .21, .23), dibujo_m=1, ropa=(.18, .32, .52), ropa2=(.90, .90, .88), estampa=3, casco=(.12, .12, .14), casco2=(.80, .10, .08), dibujo=2, piel=P4, pelo=NEGRA, mujer=True, zapato2=(.70, .20, .35), patente=("ARGENTINA", "A 188 OWL"))],
+    "scooter_reparto": [E("blanco", "Blanco", pintura=(.90, .90, .88), franja=(.88, .40, .03), pintura2=(.20, .21, .23), ropa=(.88, .40, .03), ropa2=(.10, .10, .11), estampa=2, caja=(.90, .42, .03), casco=(.10, .10, .11), casco2=(.88, .40, .03), dibujo=1, piel=P3, pelo=NEGRA, barba=.6, pantalon=CHUPIN, jean=0, zapato=NEGRO_, patente=("ARGENTINA", "A 171 RDS")),
+                        E("rojo", "Rojo", pintura=(.70, .05, .05), franja=BLANCO, pintura2=(.10, .10, .11), ropa=(.68, .06, .06), ropa2=BLANCO, estampa=1, caja=(.72, .05, .05), casco=(.72, .05, .05), casco2=BLANCO, dibujo=2, piel=P2, pelo=CASTANO, anteojos=1, patente=("ARGENTINA", "A 126 MYH")),
+                        E("verde", "Verde", pintura=(.10, .11, .12), franja=(.25, .75, .30), pintura2=(.10, .11, .12), ropa=(.10, .42, .20), ropa2=(.90, .90, .88), estampa=1, caja=(.10, .45, .22), casco=BLANCO, casco2=(.10, .45, .22), dibujo=1, piel=P4, pelo=NEGRA, barba=.3, pantalon=CARGO, jean=0, patente=("ARGENTINA", "A 114 FQZ"))],
+    "bici": [E("verde", "Verde", pintura=(.05, .30, .17), ropa=(.86, .86, .83), ropa2=(.12, .22, .45), estampa=1, casco=BLANCO, casco2=(.05, .35, .20), dibujo=1, piel=P2, pelo=OSCURO, barba=.7),
+             E("azul", "Azul", pintura=(.04, .20, .55), ropa=(.75, .14, .10), ropa2=BLANCO, estampa=2, pantalon=CARGO, jean=0, casco=(.10, .10, .12), casco2=(.10, .40, .85), dibujo=2, piel=P4, pelo=NEGRA, botella=(.90, .90, .92)),
+             E("negra", "Negra", pintura=(.06, .06, .07), franja=(.75, .08, .06), ropa=(.30, .38, .28), ropa2=(.85, .82, .70), estampa=3, casco=(.75, .10, .08), casco2=(.08, .08, .09), dibujo=3, piel=P1, pelo=CANA, barba=.9, anteojos=1, botella=(.80, .15, .12)),
+             E("naranja", "Naranja", pintura=(.85, .33, .04), franja=(.08, .08, .09), ropa=(.10, .13, .20), ropa2=(.90, .70, .15), estampa=2, pantalon=JEAN2, casco=(.90, .78, .10), casco2=(.08, .08, .09), dibujo=1, piel=P3, pelo=OSCURO, anteojos=2, botella=(.20, .65, .35))],
+    "bici_paseo": [E("menta", "Menta", pintura=(.42, .70, .62), ropa=(.88, .86, .80), ropa2=(.72, .16, .22), estampa=1, pantalon=JEAN2, piel=P1, pelo=CASTANO, mujer=True, zapato=(.75, .20, .22)),
+                   E("crema", "Crema", pintura=(.86, .80, .64), franja=(.45, .22, .12), ropa=(.16, .34, .42), ropa2=(.90, .88, .80), estampa=0, pantalon=(.70, .62, .48), jean=0, piel=P4, pelo=NEGRA, mujer=True, anteojos=1),
+                   E("roja", "Roja", pintura=(.66, .07, .08), ropa=(.90, .72, .20), ropa2=(.92, .92, .90), estampa=2, pantalon=JEAN, piel=P2, pelo=RUBIO, mujer=True, anteojos=2, zapato=BLANCO)],
+    "bici_reparto": [E("naranja", "Naranja", pintura=(.10, .10, .11), franja=(.88, .40, .03), ropa=(.13, .14, .17), ropa2=(.88, .40, .03), estampa=2, caja=(.90, .42, .03), pantalon=CHUPIN, jean=0, casco=(.10, .10, .11), casco2=(.88, .40, .03), dibujo=1, piel=P3, pelo=NEGRA, barba=.4, zapato=NEGRO_, zapato2=BLANCO),
+                     E("roja", "Roja", pintura=(.50, .52, .55), franja=(.72, .05, .05), ropa=(.68, .06, .06), ropa2=BLANCO, estampa=3, caja=(.72, .05, .05), casco=BLANCO, casco2=(.72, .05, .05), dibujo=3, piel=P2, pelo=CASTANO),
+                     E("verde", "Verde", pintura=(.10, .32, .20), ropa=(.10, .42, .20), ropa2=(.92, .92, .90), estampa=1, caja=(.10, .45, .22), pantalon=CARGO, jean=0, casco=(.10, .45, .22), casco2=BLANCO, dibujo=1, piel=P5, pelo=NEGRA, barba=.6)],
+    "bici_monopatin": [E("verde", "Verde", pintura=(.20, .78, .42), ropa=(.50, .51, .54), ropa2=(.12, .13, .16), estampa=3, pantalon=CHUPIN, jean=0, piel=P2, pelo=CASTANO, barba=.35),
+                       E("naranja", "Naranja", pintura=(.95, .42, .05), ropa=(.78, .60, .16), ropa2=(.10, .10, .12), estampa=1, piel=P5, pelo=NEGRA, zapato=(.75, .12, .10), zapato2=BLANCO),
+                       E("azul", "Azul", pintura=(.15, .50, .92), ropa=(.09, .10, .13), ropa2=(.92, .92, .90), estampa=3, pantalon=CARGO, jean=0, piel=P3, pelo=OSCURO, anteojos=1, zapato2=(.10, .10, .12))],
+    "bici_monopatin_casco": [E("blanco", "Blanco", pintura=(.90, .90, .92), ropa=(.20, .26, .36), ropa2=(.86, .84, .78), estampa=0, casco=BLANCO, casco2=(.20, .26, .36), dibujo=1, piel=P1, pelo=RUBIO, mujer=True, mochila=(.62, .40, .20)),
+                             E("rosa", "Rosa", pintura=(.90, .30, .48), ropa=(.70, .68, .64), ropa2=(.90, .30, .48), estampa=2, casco=(.12, .12, .14), casco2=(.90, .30, .48), dibujo=1, pantalon=CHUPIN, jean=0, piel=P3, pelo=NEGRA, mujer=True, anteojos=1, mochila=(.12, .12, .14)),
+                             E("verde", "Verde", pintura=(.20, .78, .42), ropa=(.12, .34, .30), ropa2=(.90, .88, .80), estampa=1, casco=(.12, .34, .30), casco2=BLANCO, dibujo=1, pantalon=JEAN2, piel=P4, pelo=NEGRA, mujer=True, zapato=BLANCO, mochila=(.70, .58, .20))]}
+for k in ("bici", "bici_paseo", "bici_reparto", "bici_monopatin", "bici_monopatin_casco"):
+    for e in PINTAS[k]: e[2].setdefault("franja", BLANCO)
+
+# clase: que script y sonido lleva; fila: que largo y ancho ocupa; torsion: cuanto y desde donde sigue el torso al manubrio
+MOTO_ = dict(clase="moto", eje=Q.M_EJE, cabeceo=Q.M_CAB, ruedas=(Q.M_FR, Q.M_TR), R=Q.M_R, caja=(0.76, 2.08, 1.78, 0.0, -0.03, 0.89), masa=0.24, cintura=(0, -0.215, 0.97), pivote=0.06, tapa=(0.30, 1.02, -0.02),
+             luces=dict(faro=(0, 0.555, 0.893), cola=(0, -0.876, 0.815), gd=(0.178, 0.475, 0.895), gt=(0.158, -0.838, 0.760)), camara=1.62)
+SCOO_ = dict(clase="scooter", eje=Q.S_EJE, cabeceo=Q.S_CAB, ruedas=(Q.S_FR, Q.S_TR), R=Q.S_R, caja=(0.72, 1.90, 1.78, 0.0, -0.06, 0.89), masa=0.22, cintura=(0, -0.235, 0.92), pivote=0.02, tapa=(0.30, 0.95, -0.05),
+             luces=dict(faro=(0, 0.555, 0.985), cola=(0, -0.890, 0.672), gd=(0.142, 0.505, 0.640), gt=(0.128, -0.860, 0.672), gd_cuerpo=True), camara=1.55)
+BICI_ = dict(clase="bici", eje=Q.B_EJE, cabeceo=Q.B_CAB, ruedas=(Q.B_FR, Q.B_TR), R=Q.B_R, caja=(0.64, 1.80, 1.80, 0.0, 0.05, 0.90), masa=0.095, cintura=(0, -0.262, 1.055), pivote=0.02, tapa=(0.22, 0.90, 0.05), luces=dict(faro=(0, 0.475, 0.905), cola=(0, -0.728, 0.722)), camara=1.68)
+MONO_ = dict(clase="monopatin", eje=Q.P_EJE, cabeceo=Q.P_CAB, ruedas=(Q.P_FR, Q.P_TR), R=Q.P_R, caja=(0.60, 1.25, 1.95, 0.0, 0.02, 0.97), masa=0.095, cintura=(0, -0.030, 1.12), pivote=0.06, tapa=(0.22, 0.66, 0.01), luces=dict(faro=(0, 0.325, 1.030), cola=(0, -0.630, 0.176)), camara=1.80)
+MODELOS = {"moto": (arma_moto(False), MOTO_, "Moto"), "moto_mochila": (arma_moto(True), MOTO_, "Moto, con mochila"), "scooter": (arma_scooter(False), SCOO_, "Scooter"), "scooter_reparto": (arma_scooter(True), dict(SCOO_, caja=(0.72, 1.95, 1.78, 0.0, -0.08, 0.89)), "Scooter de reparto"),
+           "bici": (arma_bici(""), BICI_, "Bicicleta"), "bici_paseo": (arma_bici("paseo"), BICI_, "Bicicleta de paseo"), "bici_reparto": (arma_bici("reparto"), BICI_, "Bicicleta de reparto"),
+           "bici_monopatin": (arma_mono(False), MONO_, "Monopatin electrico"), "bici_monopatin_casco": (arma_mono(True), MONO_, "Monopatin electrico, con casco")}
+APOYO = dict(moto=-5.0, scooter=-5.0, bici=-7.0, monopatin=-9.0); VAIVEN = dict(moto=(0.5, 1.3), scooter=(0.6, 1.3), bici=(1.7, 2.6), monopatin=(1.1, 1.9))
+
+
+def niveles(nombre):
+    """las piezas de los tres niveles, armadas: {nombre de malla: Pieza}, y que nivel es cada una"""
+    f, d, _ = MODELOS[nombre]; Q._memo.clear(); P = {}; nv = {}
+    NIVEL[0] = 0
+    for k, p in f().items(): P[k] = p; nv[k] = 0
+    NIVEL[0] = 1; m = f(); g = Pieza().suma(m["cuerpo"], m["rueda_t"], m["torso"])
+    if "plato" in m: g.pon(*[q for q, _ in m["plato"].g if q.tam() > 0.17][:1])
+    P["medio_cuerpo"], P["medio_frente"] = g, Pieza().suma(m["frente"], m["rueda_d"]); nv["medio_cuerpo"] = nv["medio_frente"] = 1
+    NIVEL[0] = 2; m = f(); P["lejos"] = Pieza().suma(*[p for k, p in m.items() if k not in ("pierna_parado", "plato")]); nv["lejos"] = 2; NIVEL[0] = 0
+    return P, nv
+
+
+def hornea(nombre, sal, rayos=40):
+    """de punta a punta: el atlas, la sombra propia, una textura por pintura y las mallas"""
+    print(nombre); f, d, titulo = MODELOS[nombre]; P, nv = niveles(nombre); gs, cual = {}, {}
+    for k, p in P.items():
+        for g, _ in p.g: gs.setdefault(id(g), g); cual.setdefault(id(g), k)
+    l = list(gs.values()); ix = {id(g): i for i, g in enumerate(l)}; Ho.desplegar(l, [nv[cual[id(g)]] for g in l], LADO); T = Ho.Tela(l, LADO); M = {k: Ho.junta(p) for k, p in P.items()}; tri = lambda *ks: np.concatenate([M[k][0][M[k][3]] for k in ks])
+    de = lambda *ks: {ix[id(g)] for g in l if cual[id(g)] in ks}; cerca = [k for k in P if nv[k] == 0]
+    gr = [(de(k), tri(k)) for k in cerca if not k.startswith("pierna")]            # (cada pieza que se mueve solo se hace sombra a si misma: al doblar no asoma lo que estaba tapado)
+    gr += [(de(k), tri("cuerpo", k)) for k in cerca if k.startswith("pierna")]
+    gr += [(de(k), tri(k)) for k in P if nv[k] > 0]; T.sombra([g for g in gr if g[0]], rayos)
+    os.makedirs(os.path.join(sal, "texture", nombre), exist_ok=True); base = f"{nombre}_{PINTAS[nombre][0][0]}.dds"
+    for i, (cl, _, c) in enumerate(PINTAS[nombre]):
+        im = T.pinta({**BASE, **c}); n = f"{nombre}_{cl}.dds"; Ho.dds(os.path.join(sal, "texture", nombre, n), im)
+        if i == 0: Ho.dds(os.path.join(sal, "texture", n), (im[0::2, 0::2] + im[1::2, 0::2] + im[0::2, 1::2] + im[1::2, 1::2]) / 4)      # (la que nombra el .cfg: solo se ve si no se eligio pintura)
+    tot = {0: [0, 0], 1: [0, 0], 2: [0, 0]}
+    for k, m in M.items():
+        a, b = Ho.o3d(os.path.join(sal, "model", f"{nombre}_{k}.o3d"), m, base); tot[nv[k]][0] += a; tot[nv[k]][1] += b
+    pier = sum(len(M[k][3]) for k in M if k.startswith(("pierna_marcha", "muslo", "canilla"))); print("  triangulos: cerca", tot[0][1] - (len(M["pierna_parado"][3]) if "pierna_parado" in M else 0), "medio", tot[1][1] + pier, "lejos", tot[2][1], "| mallas", len(M) + 1)
+    escribe(nombre, sal, d, titulo, base, list(P), nv); return P, M, T
+
+
+def escribe(nombre, sal, d, titulo, base, mallas, nv):
+    """el .cfg, el .ovh y las pinturas (.cti)"""
+    g, L, cl = d["ruedas"], d["luces"], d["clase"]; txt = lambda p, s: open(os.path.join(sal, p), "w", encoding="cp1252", newline="\r\n").write(s); esq = PINTAS[nombre]; motor = cl in ("moto", "scooter")
+    cfg = [f"Modelo propio del editor (Feditor), generado por tools/two_wheels: {nombre}\n\n[VFDmaxmin]\n-1\n-1.4\n-0.1\n1\n1.4\n2.1\n\n[CTC]\nColorscheme\nTexture\\{nombre}\n0\n\n[CTCTexture]\nfarbschema_{nombre}\n{base}\n\n[LOD]\n0.01\n\n",
+           f"[mesh]\ndosruedas_sombra_{cl}.o3d\n\n[isshadow]\n\n[matl]\ndosruedas_sombra.dds\n0\n\n[matl_alpha]\n2\n\n"]
+    direc = anim([("origin_trans", d["eje"]), ("origin_rot_x", d["cabeceo"]), ("origin_rot_y", 90)], "dosruedas_manubrio", 1); giro = lambda c, e: anim([("origin_trans", c)], f"Wheel_Rotation_{e}_L", GR)
+    # el torso acompana al manubrio (los codos quedan en su lugar) y en la curva se queda mas derecho que la maquina
+    tor = anim([("origin_trans", (0, d["pivote"], 1.0)), ("origin_rot_y", 90)], "dosruedas_manubrio", 0.85) + anim([("origin_trans", d["cintura"]), ("origin_rot_z", 90)], "dosruedas_contra", 1)
+    A = dict(frente=direc, medio_frente=direc, rueda_d=giro(g[0], 0) + direc, rueda_t=giro(g[1], 1), torso=tor)
+    if cl == "bici":
+        A["plato"] = anim([("origin_trans", Q.BB)], "dosruedas_pedal", 1); _, _, r, _ = pata(0)
         for s, x in (("d", 1), ("i", -1)):
-            cad = V([0, CAD[1], CAD[2]]); mu = anim([("origin_trans", cad)], "anim_rot", f"dosruedas_muslo_{s}", 1)
-            A["muslo_" + s] = mu; A["canilla_" + s] = ca = anim([("origin_trans", d["rodilla"])], "anim_rot", f"dosruedas_canilla_{s}", 1) + mu
-            A["pie_" + s] = anim([("origin_trans", d["tobillo"])], "anim_rot", f"dosruedas_pie_{s}", 1) + ca
-        A["pierna_parado"] = ""
-    else: A["pierna_marcha"] = A["pierna_parado"] = ""
-    vis = dict(pierna_parado=1, pierna_marcha=0, muslo_i=0, canilla_i=0, pie_i=0)
-    for k, m in d["piezas"].items():
-        fn = f"{pref_piezas.get(k, pref)}_{k}.o3d"
-        a, b = m.guarda(os.path.join(SAL, "model", fn), base); tot[0] += a; tot[1] += b
-        cfg.append(f"[mesh]\n{fn}\n\n[matl]\n{base}\n0\n\n" + (f"[visible]\ndosruedas_parado\n{vis[k]}\n\n" if k in vis else "") + A[k] + INCL)
-        if k == "frente":
-            cfg.append(luz(L["faro"], True, (255, 246, 222), 0.16 if not bici_ else 0.07, "AI_Light", 1))
-            if "gd" in L and pref == "moto":
-                for q, s in ((1, "R"), (-1, "L")): cfg.append(luz((q * L["gd"][0], *L["gd"][1:]), True, (255, 150, 10), 0.07, f"dosruedas_guino_{s}", 0.8))
-        if k == "cuerpo":
-            cfg.append(luz(L["cola"], False, (255, 14, 8), 0.10 if not bici_ else 0.05, "AI_Light", 0.6))
-            if not bici_: cfg.append(luz(L["cola"], False, (255, 14, 8), 0.16, "AI_Brakelight", 1))
-            if "gt" in L:
-                for q, s in ((1, "R"), (-1, "L")): cfg.append(luz((q * L["gt"][0], *L["gt"][1:]), False, (255, 150, 10), 0.07, f"dosruedas_guino_{s}", 0.8))
-                if pref != "moto":
-                    for q, s in ((1, "R"), (-1, "L")): cfg.append(luz((q * L["gd"][0], *L["gd"][1:]), True, (255, 150, 10), 0.07, f"dosruedas_guino_{s}", 0.8))
-    txt = lambda p, s: open(os.path.join(SAL, p), "w", encoding="cp1252", newline="\r\n").write(s)
+            c = CAD * V(x, 1, 1); mu = anim([("origin_trans", c)], f"dosruedas_muslo_{s}", 1) + (anim([("origin_trans", c), ("origin_rot_z", 90)], "dosruedas_abre", 1) if s == "i" else ""); A["muslo_" + s] = mu; A["canilla_" + s] = anim([("origin_trans", (c[0], *r[1:]))], f"dosruedas_canilla_{s}", 1) + mu
+    vis = {**{k: ver("nivel", nv[k]) for k in mallas}, **{k: ver("ver_piernas", 1) for k in mallas if k.startswith(("muslo", "canilla"))}, "pierna_marcha": ver("ver_marcha", 1), "pierna_parado": ver("ver_pie", 1)}
+    frenos = motor or cl == "monopatin"
+    def adelante(): return luz(L["faro"], True, BLANCA, 0.16 if motor else 0.07, "AI_Light", 1)
+    def atras(): return luz(L["cola"], False, ROJA, 0.10 if motor else 0.05, "AI_Light", 0.6) + (luz(L["cola"], False, ROJA, 0.16 if motor else 0.07, "AI_Brakelight", 1) if frenos else "")
+    def guinos(q, ad): return "".join(luz((s * L[q][0], *L[q][1:]), ad, AMBAR, 0.07, f"dosruedas_guino_{l}", 0.8) for s, l in ((1, "R"), (-1, "L"))) if q in L else ""
+    for k in mallas:
+        cfg.append(f"[mesh]\n{nombre}_{k}.o3d\n\n[matl]\n{base}\n0\n\n" + vis[k] + A.get(k, "") + INCL)
+        ec = L.get("gd_cuerpo", False)
+        if k in ("frente", "medio_frente"): cfg.append(adelante() + ("" if ec else guinos("gd", True)))
+        if k in ("cuerpo", "medio_cuerpo"): cfg.append(atras() + guinos("gt", False) + (guinos("gd", True) if ec else ""))
+        if k == "lejos": cfg.append(adelante() + atras())
     txt(f"model/{nombre}.cfg", "".join(cfg))
-    sonido = "bici" if bici_ else pref; largo = {"moto": "Moto", "scooter": "Scooter", "scooter_reparto": "Scooter de reparto", "bici": "Bicicleta", "bici_reparto": "Bicicleta de reparto"}[nombre]
     ejes = "".join(f"[newachse]\nachse_long\n{q[1]:.3f}\nachse_maxwidth\n0.3\nachse_minwidth\n0.1\nachse_raddurchmesser\n{2 * d['R']:.3f}\nachse_feder\n30\nachse_maxforce\n12\nachse_daempfer\n3\nachse_antrieb\n{k}\nachse_inertia_inv\n0.03\n\n" for k, q in enumerate(g))
-    txt(f"{nombre}.ovh", f"Modelo propio del editor (Feditor)\n\n[registration_free]\n\n[friendlyname]\nFeditor\n{largo}\n{esq[0][0]}\n\n[ai_veh_type]\n0\n\n[model]\nmodel\\{nombre}.cfg\n\n[sound]\nsound\\{sonido}.cfg\n\n"
-        "[varnamelist]\n1\nscript\\dosruedas_varlist.txt\n\n[script]\n1\nscript\\dosruedas.osc\n\n[constfile]\n1\n" + f"script\\{sonido}_constfile.txt\n\n[mass]\n{d['masa']}\n\n[momentofintertia]\n0.1\n0.05\n0.1\n\n"
+    txt(f"{nombre}.ovh", f"Modelo propio del editor (Feditor)\n\n[registration_free]\n\n[friendlyname]\nFeditor\n{titulo}\n{esq[0][1]}\n\n[ai_veh_type]\n0\n\n[model]\nmodel\\{nombre}.cfg\n\n[sound]\nsound\\{cl}.cfg\n\n"
+        "[varnamelist]\n1\nscript\\dosruedas_varlist.txt\n\n[script]\n1\nscript\\dosruedas.osc\n\n[constfile]\n1\n" + f"script\\{cl}_constfile.txt\n\n[mass]\n{d['masa']}\n\n[momentofintertia]\n0.1\n0.05\n0.1\n\n"
         "[boundingbox]\n" + "\n".join(f"{v:.3f}" for v in d["caja"]) + f"\n\n[schwerpunkt]\n0.6\n\n[rollwiderstand]\n60\n\n[rot_pnt_long]\n{g[1][1]:.3f}\n\n[inv_min_turnradius]\n0.45\n\n[ai_deltaheight]\n0\n\n" + ejes +
-        "[add_camera_driver]\n0\n0.1\n1.62\n0\n50\n0\n0\n\n[set_camera_std]\n0\n\n[set_camera_outside_center]\n0\n0\n0.9\n")
-    print(nombre, "vertices", tot[0], "triangulos", tot[1])
-    return tot
+        f"[add_camera_driver]\n0\n0.1\n{d['camara']}\n0\n50\n0\n0\n\n[set_camera_std]\n0\n\n[set_camera_outside_center]\n0\n0\n0.9\n")
+    txt(f"texture/{nombre}/{nombre}.cti", "".join(f"[item]\n{n}\nfarbschema_{nombre}\n{nombre}_{c}.dds\n\n" for c, n, _ in esq))
 
 
-def cti(pref, esq):
-    open(os.path.join(SAL, "texture", pref, f"{pref}.cti"), "w", encoding="cp1252", newline="\r\n").write("".join(f"[item]\n{n}\nfarbschema_{pref}\n{f}\n\n" for n, f in esq))
+def comunes(sal):
+    """la mancha de sombra de abajo, los constfile de cada clase"""
+    txt = lambda p, s: open(os.path.join(sal, p), "w", encoding="cp1252", newline="\r\n").write(s); y, x = np.mgrid[0:64, 0:32]; u, v = (x + 0.5) / 32 * 2 - 1, (y + 0.5) / 64 * 2 - 1
+    r = np.sqrt(np.abs(u) ** 2.2 + np.abs(v) ** 3.0); Ho.dds_alfa(os.path.join(sal, "texture", "dosruedas_sombra.dds"), 0.62 * np.clip(1 - r, 0, 1) ** 1.25)
+    for k, d in dict(moto=MOTO_, scooter=SCOO_, bici=BICI_, monopatin=MONO_).items():
+        a, b, y0 = d["tapa"]; P = V([(-a, y0 - b, 0.004), (a, y0 - b, 0.004), (a, y0 + b, 0.004), (-a, y0 + b, 0.004)]); Ho.o3d(os.path.join(sal, "model", f"dosruedas_sombra_{k}.o3d"), [P, np.tile(V(0, 0, 1), (4, 1)), V([(0, 0), (1, 0), (1, 1), (0, 1)]), np.array([(0, 1, 2), (0, 2, 3)])], "dosruedas_sombra.dds", 0.0)
+        cu = lambda n, q: f"[newcurve]\n{n}\n" + "".join(f"[pnt]\n{x}\n{y:.3f}\n" for x, y in q) + "\n"; M, K = curvas(); m, c, ab = pie_en_el_piso(APOYO["bici"])
+        s = "".join(f"[const]\ndosruedas_{n}\n{v:.6g}\n\n" for n, v in (("bici", int(k == "bici")), ("motor", int(k in ("moto", "scooter"))), ("apoyo", APOYO[k]), ("vaiven", VAIVEN[k][0]), ("ritmo", VAIVEN[k][1]), ("piso_muslo", m), ("piso_canilla", c), ("piso_abre", ab)))
+        marchas = [(0, .32), (6, .42), (17, .95), (18, .58), (31, .98), (32, .66), (47, 1.0), (48, .74), (66, 1.0), (67, .80), (110, 1.12)] if k == "moto" else [(0, .34), (6, .62), (18, .80), (50, .92), (90, 1.12)]
+        txt(f"script/{k}_constfile.txt", s + cu("dosruedas_giros", marchas) + cu("dosruedas_muslo", M) + cu("dosruedas_canilla", K))
 
 
 if __name__ == "__main__":
-    for d in ("model", "texture", "script", "sound"): os.makedirs(os.path.join(SAL, d), exist_ok=True)
-    em, es, eb = esquemas("moto", PINT), esquemas("scooter", PINT[::-1][:6]), esquemas("bici", BICI)
-    for p, e in (("moto", em), ("scooter", es), ("bici", eb)): cti(p, e)
-    D = dict(moto=moto(), scooter=scooter(False), scooter_reparto=scooter(True), bici=bici(False), bici_reparto=bici(True))
-    escribe("moto", D["moto"], "moto", em, {}, False)
-    escribe("scooter", D["scooter"], "scooter", es, {}, False)
-    escribe("scooter_reparto", D["scooter_reparto"], "scooter", es, {"cuerpo": "reparto"}, False)
-    escribe("bici", D["bici"], "bici", eb, {}, True)
-    escribe("bici_reparto", D["bici_reparto"], "bici", eb, {"conductor": "reparto"}, True)
-    M, K, F = curvas()
-    curva = lambda n, q: f"[newcurve]\n{n}\n" + "".join(f"[pnt]\n{a}\n{b:.3f}\n" for a, b in q) + "\n"
-    for p in ("moto", "scooter", "bici"):
-        d = D[p]; b = p == "bici"
-        s = "".join(f"[const]\n{n}\n{v}\n\n" for n, v in (("dosruedas_bici", int(b)), ("dosruedas_apoyo", d["apoyo"]), ("dosruedas_vaiven", d["vaiven"][0]), ("dosruedas_ritmo", d["vaiven"][1])))
-        marchas = [(0, .32), (6, .42), (17, .95), (18, .58), (31, .98), (32, .66), (47, 1.0), (48, .74), (66, 1.0), (67, .80), (110, 1.12)] if p == "moto" else [(0, .34), (6, .62), (18, .80), (50, .92), (90, 1.12)]
-        open(os.path.join(SAL, "script", f"{p}_constfile.txt"), "w", encoding="cp1252", newline="\r\n").write(s + curva("dosruedas_giros", marchas) + curva("dosruedas_muslo", M) + curva("dosruedas_canilla", K) + curva("dosruedas_pie", F))
-    import pickle, tempfile; pickle.dump(dict(D=D, M=M, K=K, F=F), open(os.path.join(tempfile.gettempdir(), "dosruedas.pkl"), "wb"))  # (para ver.py)
+    sal = sys.argv[1]
+    for q in ("model", "texture", "script", "sound"): os.makedirs(os.path.join(sal, q), exist_ok=True)
+    comunes(sal)
+    for n in sys.argv[2:] or MODELOS: hornea(n, sal)

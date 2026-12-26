@@ -25,11 +25,42 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.34](#new-in-134) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.35](#new-in-135) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.35
+
+![The new motorbikes, bicycles and electric scooters](docs/assets/screens/dos-ruedas.jpg)
+
+| Overtaking | Line search by country |
+|---|---|
+| ![A car overtaking a slower vehicle on a two-way street](docs/assets/screens/adelantamiento.jpg) | ![The line search with a country chosen and the lines found](docs/assets/screens/buscador-lineas.jpg) |
+| **Articulated bus in the preview** | **Route arrows** |
+| ![An articulated bus with both halves in the bus preview](docs/assets/screens/vista-previa-articulado.jpg) | ![A route arrow past a crossing, with the line and its destination](docs/assets/screens/flecha-de-ruta.jpg) |
+
+- **Fewer stutters:** the map, the parked cars and the timetables are prepared on the side and come in little by little. Hamburg Linie 20 with 46 cars ran at a steady 60 fps. Its longest frame took 32 ms; in 1.34 it was about 300 ms.
+- **Adding a bus no longer freezes the editor:** looking for its destination file (.hof) could hold it for up to 47 seconds. Now that runs on the side, and the signs fill in afterwards.
+- **Traffic on maps that stayed empty:** when a map does not say which cars it uses, Feditor takes its default group. In our test there were 23 cars after 3 seconds.
+- **Changing maps without a crash:** the editor could close when the timetables changed while their buses were running.
+- **Undo leaves the rest of the map alone:** Ctrl+Z could remove what had loaded after that step. Once saved, those tiles were empty.
+- **Steady driver's view (F1):** the dashboard jumped by up to 19 pixels from one frame to the next. Now it is 2 or 3.
+- **Line search by country:** first the country, then a number, a company or a neighbourhood in one box. Once a country has been read, the search works without internet.
+- **Cars drive and park like people:** they overtake slow vehicles when they can see far enough, and slow down in tight spots. They park forwards when there is room and reverse into tight spaces.
+- **Room for your bus:** if a car is in the way when you turn, it moves forward, aside or back. Two short beeps of the horn hurry it up.
+- **New motorbikes, bicycles and electric scooters:** nine models, with different clothes, faces and helmets, and working lights. They put a foot down at the lights.
+- **Tyres and suspension of a real bus:** the tyre squashes with its pressure, and dips throw the bus about less. Wires across the street used to lift it by up to 1.7 m; now by 4 cm at most.
+- **Route arrows in the editor:** Tools > Route arrows places the game's arrows for a whole route or one by one, and changes or removes them.
+- **Articulated buses, whole:** the bus preview shows both halves, turns more smoothly and says how far loading has got.
+- **Better house fronts:** Italian floors are no longer stretched, tall buildings repeat less, and the wavy walls of Palermo are gone.
+
+Measured with a Core i3-12100F, a Radeon RX 570 and a 60 Hz screen, driving a bus for 90 seconds on each map. X10 Berlin with 187 cars averaged 59 fps, with one pause of 0.3 seconds. The simulator's 990 automatic tests all pass. This version was not checked inside OMSI 2.
+
+Good to know: the new house fronts need the map to be generated again. While a texture loads, its object looks grey for a moment. Small joints and speed humps are felt a little more than before. With OpenGL the driver's view may still shake a little.
+
+Results depend on the PC, the map and the settings.
 
 ## New in 1.34
 
@@ -223,7 +254,7 @@ afterwards.
 
 ![The Settings window on the Graphics page, with the quality presets and the antialiasing options](docs/assets/screens/settings.jpg)
 
-| Preset | Antialiasing | Sun shadows | Objects drawn up to | Tiles around the camera | fps* |
+| Preset | Antialiasing | Sun shadows | Objects drawn up to | Tiles around the camera | fps in 1.22* |
 |---|---|---|---|---|---:|
 | **Very low** | none, 75 % render scale | off | 300 m | 1 | 275 |
 | **Low** | FXAA | 300 m | 450 m | 1 | 230 |
@@ -231,8 +262,8 @@ afterwards.
 | **High** | MSAA x4 + SMAA | 900 m | 900 m | 3 | 152 |
 | **Ultra** | MSAA x8 + SMAA | 1500 m | 1500 m | 5 | 82 |
 
-<sub>* Camera turning, Radeon RX 570, 1600×900. One PC and one test: your numbers depend on the map, the graphics card and
-the traffic.</sub>
+<sub>* Measured with version 1.22: camera turning, Radeon RX 570, 1600×900. One PC and one test: your numbers depend on the
+map, the graphics card and the traffic. Since 1.30, Ultra uses MSAA x4 with SMAA.</sub>
 
 - **Smooth edges**: MSAA x2, x4 or x8, FXAA or SMAA, and a refine pass that joins 16 frames when the camera stops.
 - **Render scale** from 50 % (more fps) to 200 % (sharper).
@@ -256,9 +287,10 @@ does not freeze the editor. It finds files by name and folders by name, and puts
 
 ![The search box with a word typed in it and the matching folders, objects and splines](docs/assets/screens/search.jpg)
 
-### Seven languages and colour-blind filters
+### 18 languages and colour-blind filters
 
-The interface is in **Spanish, English, German, French, Portuguese, Russian and Chinese** (**Settings → Interface**).
+The interface is in **Spanish, English, German, French, Portuguese, Russian, Chinese, Italian, Polish, Ukrainian, Czech,
+Turkish, Hungarian, Romanian, Dutch, Luxembourgish, Japanese and Korean** (**Settings → Interface**).
 The same page has filters for deuteranopia, protanopia and tritanopia with adjustable strength, a greyscale view, and a
 text size of up to 140 %.
 
@@ -279,7 +311,7 @@ editor never closes: select a spline, move an object or change the time of day w
 
 - **OMSI cab cameras** from the bus's own `.bus` (F1 driver, F2 passenger, F3 outside, F4 free map), head
   turning with the mouse, precision zoom like OMSI.
-- **Working mirrors**, rendered like openOMSI, cheap enough to keep 60 fps whatever the bus has.
+- **Working mirrors**, rendered like openOMSI.
 - **Day and night**: headlights, interior lights and the dashboard light up as in the game.
 - Stop, press **F7**, step out and walk; carry the bus like an object; **F7** again to get back in.
 - **Drive AI bus**: let the AI drive your bus along its trip — stops, traffic lights and all.
@@ -296,7 +328,7 @@ editor never closes: select a spline, move an object or change the time of day w
 AI cars and timetable AI buses drive the map with the editor open: you see straight away whether a
 junction, a lane or a traffic-light program works. Click an AI car to inspect or remove it, click a
 parked car to select its car park, follow or take over any timetable bus from **Tools → AI buses
-(timetable)**.
+(timetable)**. Motorbikes, bicycles and electric scooters ride among them, and cars overtake and park along the kerb.
 
 ### Edit roads, objects and paths
 
@@ -306,6 +338,7 @@ parked car to select its car park, follow or take over any timetable bus from **
   replace all copies at once, place prefabs.
 - **Paths editor**: edit an object's AI paths in place with a live wireframe; *AA* auto-fills the gaps
   between lanes.
+- **Route arrows** (**Tools → Route arrows**): place the game's arrows along a route, change them or remove them.
 - Tiles, terrain, entrypoints, tracks and timetables, stations, signals, car parks; undo (**Ctrl+Z**) and
   save (**Ctrl+S**) in the original OMSI 2 formats.
 
@@ -342,7 +375,7 @@ With a bus on the map, open the **Bus** tab and adjust it while it runs:
 ### Bus picker with live preview
 
 Browse all your buses with a 3D preview built by openOMSI, repaints grouped as in the game, articulated
-buses included.
+buses with both halves.
 
 ![Bus picker with a 3D preview and the repaint list](docs/assets/screens/bus-picker.jpg)
 
@@ -447,7 +480,7 @@ Tip: before editing a map you care about, copy its folder in `OMSI 2\maps`.
 | **RAM** | 4 GB | 8 GB | 16 GB |
 | **GPU** | Integrated with DirectX 11-class driver or OpenGL 3.3 (Radeon R5, Intel HD 4400+) | Vega 8–11 / Intel Iris Xe / GTX 750 Ti | GTX 1060 / RX 570 or better |
 | **VRAM** | Shared | 1 GB | 4 GB |
-| **Disk** | 300 MB free + your OMSI 2 | SSD | SSD |
+| **Disk** | 350 MB free + your OMSI 2 | SSD | SSD |
 | **Screen** | 1366×768 | 1920×1080 | 1920×1080 or more |
 | **Expected** | ~60 fps with a 300 m view, no shadows | 60 fps with shadows, 1–2 km view | 60+ fps with everything on |
 
@@ -524,7 +557,7 @@ programs distrust new unsigned programs; you can check the zip on [VirusTotal](h
 |---|---|
 | Doesn't start / closes right away | Unzip **everything** (don't run it from inside the zip) into a folder you can write to. Check `logfile.log` and `crash_report.txt` next to the exe. |
 | Asks for the OMSI 2 folder every time | The editor's folder must be writable (not in `Program Files`). |
-| White textures | Wait a few seconds for the upload to finish. |
+| Grey objects | Their texture is still loading: wait a few seconds. |
 | Low fps | See [Performance](#performance-reaching-60-fps) and update your GPU drivers. |
 | A friend can't join | Use **Online (internet)** if you're not on the same network; both must allow network access. |
 

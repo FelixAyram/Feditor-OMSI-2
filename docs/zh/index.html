@@ -5,7 +5,7 @@
 <meta name="google-site-verification" content="_cTkTItu7Si0RsCekziqVrLXtm7klqIt7kRZKYPOr30">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Feditor OMSI 2：免费开源的 OMSI 2 地图编辑器</title>
-<meta name="description" content="Feditor 是一款免费开源的 OMSI 2 地图编辑器。编辑地图区块、.sli 样条和 .sco 物体的同时，可以在地图上驾驶巴士，周围还有 AI 车流。适用于 Windows，支持七种语言。">
+<meta name="description" content="Feditor 是一款免费开源的 OMSI 2 地图编辑器。编辑地图区块、.sli 样条和 .sco 物体的同时，可以在地图上驾驶巴士，周围还有 AI 车流。适用于 Windows，支持 18 种语言。">
 <meta name="keywords" content="OMSI 2 地图编辑器, OMSI 2 编辑器, OMSI 2 map editor, OMSI 2 制作地图, Feditor">
 <meta name="author" content="Felix Ayram">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
@@ -65,9 +65,9 @@
 
 <section id="maps">
 <h2>只需点击几下，用一条公交线路生成地图</h2>
-<p>输入城市和线路编号。Feditor 会全屏显示整条线路，由你选择街道、车道、房屋和车辆，然后生成可编辑、可驾驶的 OMSI 2 地图。</p>
+<p>选择国家，然后按线路编号、公司或街区查找线路。Feditor 会全屏显示整条线路，由你选择街道、车道、房屋和车辆，然后生成可编辑、可驾驶的 OMSI 2 地图。</p>
 <figure class="wide"><a href="../assets/screens/route-preview-en.jpg"><img src="../assets/screens/route-preview-en.jpg" width="1600" height="900" alt="全屏线路预览：地图区块上的线路双向走向" loading="lazy" decoding="async"></a></figure>
-<div class="trio"><figure><a href="../assets/screens/route-search-en.jpg"><img src="../assets/screens/route-search-en.jpg" width="1600" height="900" alt="公交线路搜索，显示每个方向的起点和终点" loading="lazy" decoding="async"></a><figcaption><strong>1. 搜索线路.</strong> 每个结果都会显示起点和终点。线路来自 OpenStreetMap 和世界各地运输公司的官方 GTFS 数据。</figcaption></figure><figure><a href="../assets/screens/route-street-en.jpg"><img src="../assets/screens/route-street-en.jpg" width="1600" height="900" alt="在预览中选中的街道及其车道、自行车道和房屋" loading="lazy" decoding="async"></a><figcaption><strong>2. 调整线路.</strong> 添加或去掉街道，或将其延伸到区块边缘，修改车道和自行车道，并决定哪里有房屋。</figcaption></figure><figure><a href="../assets/screens/route-map-1.jpg"><img src="../assets/screens/route-map-1.jpg" width="1600" height="900" alt="生成的地图中的一条街道（3D 视图）" loading="lazy" decoding="async"></a><figcaption><strong>3. 生成并驾驶.</strong> 街道、路口、红绿灯、房屋、树木、车站和时刻表在后台生成；城市公布时刻表时，使用真实的发车时间。</figcaption></figure></div>
+<div class="trio"><figure><a href="../assets/screens/buscador-lineas.jpg"><img src="../assets/screens/buscador-lineas.jpg" width="1600" height="900" alt="线路搜索：已选择国家，并按公司列出找到的线路" loading="lazy" decoding="async"></a><figcaption><strong>1. 搜索线路.</strong> 选择国家，输入线路编号、公司或街区。线路来自世界各地运输公司的官方 GTFS 数据。</figcaption></figure><figure><a href="../assets/screens/route-street-en.jpg"><img src="../assets/screens/route-street-en.jpg" width="1600" height="900" alt="在预览中选中的街道及其车道、自行车道和房屋" loading="lazy" decoding="async"></a><figcaption><strong>2. 调整线路.</strong> 添加或去掉街道，或将其延伸到区块边缘，修改车道和自行车道，并决定哪里有房屋。</figcaption></figure><figure><a href="../assets/screens/route-map-1.jpg"><img src="../assets/screens/route-map-1.jpg" width="1600" height="900" alt="生成的地图中的一条街道（3D 视图）" loading="lazy" decoding="async"></a><figcaption><strong>3. 生成并驾驶.</strong> 街道、路口、红绿灯、房屋、树木、车站和时刻表在后台生成；城市公布时刻表时，使用真实的发车时间。</figcaption></figure></div>
 <p class="dim">时刻表的新旧取决于公布的文件，个别路口可能需要手动修整。生成的地图已在 Feditor 和 openOMSI 中测试，尚未在 OMSI 2 本体中测试。</p>
 </section>
 
@@ -79,9 +79,9 @@
 </section>
 
 <section id="new">
-<h2>1.34 版新功能</h2>
-<ul><li>真实区域：标出一个地点，就会填入当地实际存在的内容（水面、码头、树木、广场、铁轨和小路）</li><li>路口根据航拍照片和 OpenStreetMap 生成，人行道以斜坡接到地面</li><li>房屋位于真实位置，外墙符合各个城市的风格，并有像 Grundorf 那样的线路箭头</li><li>交通更生动：会停车的汽车、摩托车、自行车和救护车</li><li>有立体感的巴士车轮、第二视图和双显示器</li><li>按住 Ctrl 移动道路和物体时不再翻转 180°；按 Tab 选择位置</li><li>车窗和车漆上清晰的实时反射</li><li>近处的树有圆树干和立体树冠</li></ul>
-<div class="duo"><figure><a href="../assets/screens/zona-buenos-aires.jpg"><img src="../assets/screens/zona-buenos-aires.jpg" width="1600" height="900" alt="生成的布宜诺斯艾利斯地图中的一条大道，中间是公交车道，两旁有树木和楼房" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/zona-cruce.jpg"><img src="../assets/screens/zona-cruce.jpg" width="1200" height="675" alt="生成的布宜诺斯艾利斯地图中的一个路口，有斑马线、红绿灯和自行车道" loading="lazy" decoding="async"></a></figure></div>
+<h2>1.35 版新功能</h2>
+<ul><li>卡顿更少：在我们的测试中，Hamburg Linie 20 有 46 辆车时稳定在 60 fps</li><li>添加巴士不再让编辑器停住，切换地图也不再使其关闭</li><li>原来空无一车的地图现在有车，并有全新的摩托车、自行车和电动滑板车</li><li>汽车会超车，像真人一样停车，还会给您的巴士让路</li><li>按国家搜索线路：编号、公司或街区都在同一个输入框</li><li>可在编辑器中放置线路箭头</li><li>驾驶员视角更平稳，轮胎会随气压变形</li><li>预览中完整显示铰接巴士，房屋外墙也更好</li><li>来自 1.34：真实区域、按航拍照片生成的路口，以及位于真实位置的房屋</li></ul>
+<div class="duo"><figure><a href="../assets/screens/dos-ruedas.jpg"><img src="../assets/screens/dos-ruedas.jpg" width="1600" height="900" alt="全新的摩托车、自行车和电动滑板车模型" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/adelantamiento.jpg"><img src="../assets/screens/adelantamiento.jpg" width="1600" height="900" alt="一辆汽车在双向街道上超越较慢的车辆" loading="lazy" decoding="async"></a></figure></div>
 <div class="pair"><div><h3>所有选项集中在一个窗口</h3><p>画面、距离、辅助显示、界面、声音和交通现在都在设置窗口中。一个画质按钮，从“极低”到“超高”，可一次更改全部选项，之后还能逐项调整。</p><ul><li>MSAA x2、x4、x8，以及 FXAA 和 SMAA</li><li>镜头静止时进一步平滑边缘</li><li>渲染比例 50% 到 200%</li><li>接触阴影、灯光辉光和五种画面风格</li></ul></div><figure><a href="../assets/screens/settings.jpg"><img src="../assets/screens/settings.jpg" width="1600" height="900" alt="设置窗口的画面页，显示画质预设和抗锯齿选项" loading="lazy" decoding="async"></a></figure></div>
 <div class="pair flip"><div><h3>边输入，边找到物体和道路</h3><p>搜索只查找 .sco 和 .sli 文件，并在后台运行，输入时编辑器不会卡住。输入名称的一部分，即可看到匹配的文件和文件夹。最常用的文件夹排在最前。</p></div><figure><a href="../assets/screens/search.jpg"><img src="../assets/screens/search.jpg" width="1600" height="900" alt="搜索框中输入了一个词，下方列出匹配的文件夹、物体和样条" loading="lazy" decoding="async"></a></figure></div>
 </section>
@@ -94,21 +94,15 @@
 
 <section id="performance">
 <h2>实际运行速度</h2>
-<p>镜头转动时的每秒帧数，测试使用 Radeon RX 570，分辨率 1600×900。每档预设还会改变可视距离和加载的地图区块数量。</p>
-<!-- fps per preset: change both --v and the number in <b> -->
-<ul class="fps">
-<li style="--v:275"><span>极低</span><i></i><b>275</b></li>
-<li style="--v:230"><span>低</span><i></i><b>230</b></li>
-<li style="--v:190"><span>中</span><i></i><b>190</b></li>
-<li style="--v:152"><span>高</span><i></i><b>152</b></li>
-<li style="--v:82"><span>超高</span><i></i><b>82</b></li>
-</ul>
+<p>使用 1.35 版测量，电脑配备 Core i3-12100F 和 Radeon RX 570，显示器为 60 Hz，每张地图驾驶巴士 90 秒。</p>
+<ul><li><strong>Hamburg Linie 20</strong>，46 辆车：稳定 60 fps，最长的一帧为 32 毫秒。</li><li><strong>X10 Berlin</strong>，187 辆车：平均 59 fps，有一次 0.3 秒的停顿。</li></ul>
+<p>从极低到超高的画质按钮还会改变可视距离和加载的地图区块数量。</p>
 <p class="dim">这只是一台电脑的一次测试。您的帧数取决于地图、显卡和车流量。在双核或 4 GB 内存的电脑上，笔记本模式会自动开启。</p>
 </section>
 
 <section id="accessibility">
 <h2>让更多人都能使用</h2>
-<div class="duo"><div><figure><a href="../assets/screens/languages.jpg"><img src="../assets/screens/languages.jpg" width="1600" height="900" alt="设置窗口中的语言列表" loading="lazy" decoding="async"></a></figure><h3>七种语言</h3><p>编辑器支持西班牙语、英语、德语、法语、葡萄牙语、俄语和中文。</p></div><div><figure><a href="../assets/screens/colorblind.jpg"><img src="../assets/screens/colorblind.jpg" width="1600" height="900" alt="开启色盲滤镜后的 3D 视图" loading="lazy" decoding="async"></a></figure><h3>色盲滤镜</h3><p>提供三种滤镜，分别适用于绿色盲、红色盲和蓝色盲。它们会调整 3D 视图的颜色，让车道、箭头和选中的内容更容易区分，强度可自行设定。界面文字也可放大到 140%。</p></div></div>
+<div class="duo"><div><figure><a href="../assets/screens/languages.jpg"><img src="../assets/screens/languages.jpg" width="1600" height="900" alt="设置窗口中的语言列表" loading="lazy" decoding="async"></a></figure><h3>18 种语言</h3><p>编辑器支持西班牙语、英语、德语、法语、葡萄牙语、俄语、中文、意大利语、波兰语、乌克兰语、捷克语、土耳其语、匈牙利语、罗马尼亚语、荷兰语、卢森堡语、日语和韩语。</p></div><div><figure><a href="../assets/screens/colorblind.jpg"><img src="../assets/screens/colorblind.jpg" width="1600" height="900" alt="开启色盲滤镜后的 3D 视图" loading="lazy" decoding="async"></a></figure><h3>色盲滤镜</h3><p>提供三种滤镜，分别适用于绿色盲、红色盲和蓝色盲。它们会调整 3D 视图的颜色，让车道、箭头和选中的内容更容易区分，强度可自行设定。界面文字也可放大到 140%。</p></div></div>
 </section>
 
 <section id="tools">
@@ -155,7 +149,7 @@
   "@type": "SoftwareApplication",
   "name": "Feditor OMSI 2",
   "alternateName": ["Feditor", "OMSI 2 map editor", "OMSI editor", "Editor de mapas OMSI 2", "OMSI 2 Karteneditor"],
-  "description": "Feditor 是一款免费开源的 OMSI 2 地图编辑器。编辑地图区块、.sli 样条和 .sco 物体的同时，可以在地图上驾驶巴士，周围还有 AI 车流。适用于 Windows，支持七种语言。",
+  "description": "Feditor 是一款免费开源的 OMSI 2 地图编辑器。编辑地图区块、.sli 样条和 .sco 物体的同时，可以在地图上驾驶巴士，周围还有 AI 车流。适用于 Windows，支持 18 种语言。",
   "url": "https://felixayram.github.io/Feditor-OMSI-2/zh/",
   "image": "https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg",
   "screenshot": ["https://felixayram.github.io/Feditor-OMSI-2/assets/screens/hero.jpg", "https://felixayram.github.io/Feditor-OMSI-2/assets/screens/drive-while-editing.jpg", "https://felixayram.github.io/Feditor-OMSI-2/assets/screens/spline-edit.jpg"],
@@ -164,8 +158,8 @@
   "applicationCategory": "DesignApplication",
   "applicationSubCategory": "Map editor",
   "operatingSystem": "Windows 10, Windows 11",
-  "softwareVersion": "1.34",
-  "inLanguage": ["es", "en", "de", "fr", "pt", "ru", "zh"],
+  "softwareVersion": "1.35",
+  "inLanguage": ["es", "en", "de", "fr", "pt", "ru", "zh", "it", "pl", "uk", "cs", "tr", "hu", "ro", "nl", "lb", "ja", "ko"],
   "license": "https://www.gnu.org/licenses/agpl-3.0.html",
   "isAccessibleForFree": true,
   "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR", "availability": "https://schema.org/InStock"},

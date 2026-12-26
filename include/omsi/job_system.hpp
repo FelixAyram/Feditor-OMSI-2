@@ -275,10 +275,36 @@ public:
         }
     }
 
+    /// The program is closing: jobs still waiting are dropped, those running get `limit` to end, and no new one is taken.
+    /// Without it they went on while the program's own tables were already being destroyed (a crash on closing a map that
+    /// was still loading). False: one is still running.
+    bool abandon(const std::chrono::milliseconds limit) {
+        {
+            std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+            stop_.store(true);
+        }
+        for (std::size_t i = 0; i < queues_.size(); ++i) {
+            std::deque<Job> dropped; // (destroyed out of the lock: what a job holds may take long to go)
+            {
+                std::lock_guard<std::mutex> lock(*queue_mutexes_[i]);
+                dropped.swap(queues_[i]);
+            }
+            pending_.fetch_sub(dropped.size(), std::memory_order_acq_rel);
+        }
+        cv_.notify_all();
+        const auto t0 = std::chrono::steady_clock::now();
+        while (pending_.load(std::memory_order_acquire) > 0) {
+            if (std::chrono::steady_clock::now() - t0 > limit) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        shutdown();
+        return true;
+    }
+
     void shutdown() {
         {
             std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
-            if (stop_.exchange(true)) return;
+            stop_.store(true);
         }
         cv_.notify_all();
         for (auto& t : workers_) {

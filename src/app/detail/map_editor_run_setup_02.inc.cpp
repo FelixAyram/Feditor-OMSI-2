@@ -119,7 +119,48 @@
                   " name=\"" + ep.name + "\"");
     };
 
+    // [NextIDCode] of global.cfg: the first id that no object or street of the whole map has, loaded or not. The highest one
+    // loaded + 1 was mostly somebody's in a tile that was not: that one was left out when its tile came in, and lost with the
+    // next save. raise_to > 0: writes it down there. 0: it is not told.
+    const auto next_id_code = [](const std::filesystem::path& file, std::int32_t raise_to) -> std::int32_t {
+        std::string b;
+        {
+            std::ifstream in(file, std::ios::binary);
+            b.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        const bool u16 = b.size() > 1 && b[0] == '\xff' && b[1] == '\xfe';
+        const std::size_t w = u16 ? 2 : 1;
+        const auto wide = [u16](const std::string& s) {
+            std::string o;
+            for (const char c : s) {
+                o += c;
+                if (u16) o += '\0';
+            }
+            return o;
+        };
+        std::size_t at = b.find(wide("[NextIDCode]"));
+        if (at != std::string::npos) at = b.find(wide("\n"), at);
+        if (at == std::string::npos) return 0;
+        at += w;
+        std::size_t e = at;
+        std::string n;
+        while (e + w <= b.size() && b[e] >= '0' && b[e] <= '9' && (!u16 || b[e + 1] == '\0')) n += b[e], e += w;
+        const long long was = n.empty() || n.size() > 10 ? 0 : std::atoll(n.c_str());
+        if (was <= 0 || was >= 0x7fffffffLL) return 0;
+        if (raise_to <= was) return static_cast<std::int32_t>(was);
+        b.replace(at, e - at, wide(std::to_string(raise_to)));
+        omsi::fsutil::break_link(file);
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out.write(b.data(), static_cast<std::streamsize>(b.size()));
+        return out ? raise_to : 0;
+    };
+    std::int32_t id_saved = cfg.beamng ? 0 : next_id_code(cfg.global.global_cfg_path, 0), id_floor = id_saved;
     auto flush_entrypoints_to_disk_if_dirty = [&]() {
+        if (!view_only && id_saved > 0 && id_floor > id_saved) {
+            if (cfg.workspace && map::workspace_prepare_global_cfg_for_write(*cfg.workspace)) cfg.global.global_cfg_path = cfg.workspace->actual_global_cfg;
+            if (const std::int32_t n = next_id_code(cfg.global.global_cfg_path, id_floor); n > 0) id_saved = n;
+            else log::warn("global.cfg [NextIDCode] not saved");
+        }
         if (!entrypoints_dirty) return;
         if (cfg.global.global_cfg_path.empty()) {
             log::warn("entrypoint save skipped — no global_cfg_path");
@@ -211,12 +252,12 @@
     };
     auto highlight_spline_attach_group = [&](const std::size_t entry_i, const float amt, const float r,
                                              const float g, const float b) {
-        for (const auto oid : spline_attach_group_object_ids(entry_i)) {
-            for (const auto& sp : scene_places) {
-                if (sp.alive && sp.object_id == oid)
-                    renderer.set_chunk_highlight(sp.chunk, amt, r, g, b);
-            }
-        }
+        auto ids = spline_attach_group_object_ids(entry_i); // (one walk over the places for all of them, each picture)
+        if (ids.empty()) return;
+        std::sort(ids.begin(), ids.end());
+        for (const auto& sp : scene_places)
+            if (sp.alive && std::binary_search(ids.begin(), ids.end(), sp.object_id))
+                renderer.set_chunk_highlight(sp.chunk, amt, r, g, b);
     };
 
     // OMSI panel: tile-local XY = world − tile_origin (invariant across editor recenter).
@@ -2274,28 +2315,25 @@
     };
     // In a co-op room every editor allocates new ids in its own range (host: < 100M, guest k: 100M + k*10M),
     // so two people placing objects at the same time never create the same id. Outside a room: max + 1.
-    auto next_spline_id = [&]() -> std::int32_t {
+    // (streets and objects count together, as in OMSI; one given is not given again, not even after an undo)
+    auto next_map_id = [&]() -> std::int32_t {
         std::int32_t lo = 1, hi = 0x7fffffff;
         omsi::coop::Session::get().id_range(lo, hi);
         std::int32_t m = lo - 1;
-        for (const auto& s : edit_splines)
-            if (s.id >= lo && s.id <= hi) m = (std::max)(m, s.id);
-        for (const auto& s : transient_splines)
-            if (s.id >= lo && s.id <= hi) m = (std::max)(m, s.id);
+        if (id_floor > lo && id_floor <= hi) m = id_floor - 1;
+        const auto see = [&](std::int32_t id) {
+            if (id >= lo && id <= hi) m = (std::max)(m, id);
+        };
+        for (const auto& s : edit_splines) see(s.id);
+        for (const auto& s : transient_splines) see(s.id);
+        for (const auto& o : edit_objects) see(o.id);
+        for (const auto& o : transient_objects) see(o.id);
+        for (const auto& e : edit_spline_attachments) see(e.att.instance_id);
+        if (lo == 1 && m < hi - 1) id_floor = m + 2; // (not a guest's range: that is not the map's count)
         return m + 1;
     };
-    auto next_object_id = [&]() -> std::int32_t {
-        std::int32_t lo = 1, hi = 0x7fffffff;
-        omsi::coop::Session::get().id_range(lo, hi);
-        std::int32_t m = lo - 1;
-        for (const auto& o : edit_objects)
-            if (o.id >= lo && o.id <= hi) m = (std::max)(m, o.id);
-        for (const auto& o : transient_objects)
-            if (o.id >= lo && o.id <= hi) m = (std::max)(m, o.id);
-        for (const auto& e : edit_spline_attachments)
-            if (e.att.instance_id >= lo && e.att.instance_id <= hi) m = (std::max)(m, e.att.instance_id);
-        return m + 1;
-    };
+    auto next_spline_id = [&]() -> std::int32_t { return next_map_id(); };
+    auto next_object_id = [&]() -> std::int32_t { return next_map_id(); };
 
     auto tile_size_at = [&](std::int32_t gx, std::int32_t gy) -> float {
         float size_m = map::kStandardTileMeters;
@@ -2676,6 +2714,10 @@
             return false;
         }
         if (save_job_active) return false;
+        if (sa_pause_lists) { // (the loading worker has the lists: the tiles would be written empty)
+            panel.set_status(omsi::ui::i18n::tr_lit("Ctrl+S bloqueado (streaming)"));
+            return false;
+        }
         if (!map::active_chrono_dirs().empty()) {
             // the tiles hold the chrono scenarios laid over the map: saving would write them into the base map
             panel.set_status(omsi::ui::i18n::tr_lit("Vista de crono activa: volvé a «Mapa base (sin cronos)» en Vista para guardar"));

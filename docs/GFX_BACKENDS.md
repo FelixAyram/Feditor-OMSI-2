@@ -64,7 +64,8 @@ No hay capa D3D12→OpenGL, así que el renderer D3D12 sigue siendo el dueño de
   remapeo en el VS), escena en un FBO RGBA8 + depth 32F escalable (`render_scale`), UI con
   `imgui_impl_opengl3` (vendorizado en `src/third_party/imgui_gl3`, MIT). Log `PERF60 gl …`.
 - **Todavía no en OpenGL**: sombras CSM, agua, domo del cielo/nubes (degradé simple), espejos, coronas,
-  rayos de luz, SMAA, luces puntuales, mapas PBR de BeamNG, gizmo de ejes, panel HTML Ultralight.
+  rayos de luz, SMAA, luces puntuales, mapas PBR de BeamNG, gizmo de ejes, panel HTML Ultralight, posición exacta de la
+  cámara (la vista F1 puede temblar lejos del origen del mapa).
 
 ## Vulkan en GPUs AMD viejas
 El `dxgi.dll` incluido (DXVK 3.1.1) exige `VK_KHR_load_store_op_none`; los drivers AMD de Polaris/Vega/GCN3

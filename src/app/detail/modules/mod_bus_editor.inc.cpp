@@ -857,6 +857,9 @@
                 auto& g = panel.imgui_state().gfx;
                 ImGui::SeparatorText(omsi::ui::i18n::tr_lit("Suspensión y ruedas"));
                 ImGui::Checkbox(omsi::ui::i18n::tr_lit("Tope de suspensión"), &g.bus_susp_limit);
+                if (b.vol && ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", omsi::ui::i18n::tr_lit("Con ruedas con volumen siempre hay un tope de goma que frena de a poco. "
+                                                                  "Apagado: el recorrido de un bus real (9 cm adelante, 10 cm atrás)."));
                 ImGui::SliderFloat(omsi::ui::i18n::tr_lit("Recorrido hasta el tope"), &g.bus_susp_cm, 2.f, 25.f, "%.0f cm");
                 if (b.vol && b.wset_own) ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("(este bus usa el recorrido propio de abajo)"));
                 ImGui::Checkbox(omsi::ui::i18n::tr_lit("Ver el bus en el tope"), &g.bus_susp_preview);

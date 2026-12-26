@@ -177,6 +177,38 @@ void HelloO3dRenderer::set_world_view_proj(const float world_view_proj_transpose
     if (!impl_ || !impl_->cb_ring_cpu) return;
     std::memcpy(&impl_->view_proj_transposed_, world_view_proj_transposed, sizeof(XMFLOAT4X4));
     impl_->has_view_proj_ = true;
+    impl_->view_exact = false; // (until set_view_exact says so for this view)
+}
+
+void HelloO3dRenderer::set_view_exact(const float view_rot_proj_transposed[16], const float eye_hi[3], const float eye_lo[3]) {
+    if (!impl_ || !impl_->has_view_proj_ || !view_rot_proj_transposed || !eye_hi || !eye_lo) return;
+    static const bool s_off = [] { // (OMSI_VIEW_EXACT=0: everything against the map's origin, as before)
+        const char* e = std::getenv("OMSI_VIEW_EXACT");
+        return e && *e == '0';
+    }();
+    if (s_off) return;
+    std::memcpy(&impl_->view_rot_proj_transposed_, view_rot_proj_transposed, sizeof(XMFLOAT4X4));
+    std::memcpy(impl_->eye_hi, eye_hi, sizeof impl_->eye_hi);
+    std::memcpy(impl_->eye_lo, eye_lo, sizeof impl_->eye_lo);
+    impl_->view_exact = true;
+}
+
+void HelloO3dRenderer::set_chunk_world_lo(std::size_t chunk_index, float x, float y, float z) {
+    if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return;
+    auto& c = impl_->mesh_chunks[chunk_index];
+    const float lo[3] = {x, y, z};
+    const float at[3] = {c.local_world_transposed._14, c.local_world_transposed._24, c.local_world_transposed._34};
+    bool moved = false, there = true;
+    for (int k = 0; k < 3; ++k) {
+        there = there && c.world_lo_at[k] == at[k];
+        moved = moved || std::fabs(lo[k] - c.world_lo[k]) > HelloO3dRenderer::Impl::kSamePlace;
+    }
+    if (there && !moved) return; // (a bus at rest quivers by less: the finished picture is kept)
+    std::memcpy(c.world_lo, lo, sizeof c.world_lo);
+    std::memcpy(c.world_lo_at, at, sizeof c.world_lo_at);
+    if (!moved) return; // (a new place alone is set_chunk_world_matrix's to tell)
+    ++impl_->scene_epoch; // (the picture only: the cull goes by the world matrix)
+    impl_->scene_dirty_why = "world_lo";
 }
 
 void HelloO3dRenderer::set_terrain_lod_enabled(bool on) {
@@ -294,8 +326,7 @@ void HelloO3dRenderer::resize(std::uint32_t width, std::uint32_t height) {
     impl_->msaa_color.Reset();
     impl_->depth_buffer.Reset();
 
-    throw_hr(impl_->swapchain->ResizeBuffers(kFrameCount, width, height, DXGI_FORMAT_UNKNOWN,
-                                                 impl_->allow_tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u), "ResizeBuffers");
+    throw_hr(impl_->swapchain->ResizeBuffers(kFrameCount, width, height, DXGI_FORMAT_UNKNOWN, impl_->swap_flags), "ResizeBuffers");
     frame_index_ = impl_->swapchain->GetCurrentBackBufferIndex();
     width_ = width;
     height_ = height;

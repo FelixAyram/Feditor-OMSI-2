@@ -277,11 +277,15 @@ void Gen::mouth_case(int ci, MouthCase& m) {
     for (auto& l : m.legs) {
         const auto& e = m.sub.edges[static_cast<std::size_t>(l.edge)];
         const auto at = [&](double d) { return spot(e, l.b ? e.length - d : d).p - c.c; };
-        if (!on_another(at(0), at(0), p.ways)) continue;
+        // (one still at its node, where every street starts and is taken for its own: looked at from two metres out, past the
+        // end of its own. Without this it counted as clear, and judge_mouths let it nowhere: all the way out lies on another)
+        const V2d nowhere{1e9, 1e9};
+        const bool at_node = (l.b ? e.cut_b : e.cut_a) < 1.6 && e.length > 2 && on_another(at(2), nowhere, p.ways);
+        if (!at_node && !on_another(at(0), at(0), p.ways)) continue;
         l.on = true;
         if (l.most <= 0) continue; // (one that stays where it is)
-        for (double d = 1; d <= (std::min)(20.0, l.own) && l.off <= 0; d += 1)
-            if (!on_another(at(d), at(0), p.ways)) l.off = d;
+        for (double d = at_node ? 2 : 1; d <= (std::min)(20.0, l.own) && l.off <= 0; d += 1)
+            if (!on_another(at(d), at_node ? nowhere : at(0), p.ways)) l.off = d;
         if (l.off > 0) l.most = (std::max)(l.most, (std::min)(l.off + 8, l.own));
     }
     if (const auto it = needs.find(ci); it != needs.end()) m.must.assign(it->second.begin(), it->second.end());

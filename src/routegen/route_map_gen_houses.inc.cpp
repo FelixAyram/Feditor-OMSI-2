@@ -501,6 +501,7 @@ void Gen::plan_houses() {
             continue;
         }
         h.height = measured ? (std::max)(hm - edge_, h.floors * 2.6) : local_fronts ? h.floors * 2.95 + 0.1 + (guessed ? 0.35 : 0.4) * vary(h.seed, 4) : h.floors * 3.0 + 0.4;
+        if (measured && h.floors >= 3 && (h.height / h.floors < 2.7 || h.height / h.floors > 3.5)) h.floors = (std::clamp)(static_cast<int>(std::lround((h.height - 0.4) / 3.0)), 3, 60); // (counted and measured do not agree: storeys as high as they are built)
         if (usual && local_fronts && area < 40 && h.floors == 1 && road_gap(c) > 12) h.height = 2.6; // (a shed behind the house)
         h.facade = static_cast<int>((h.seed >> 8) % kFacades);
         h.roof = has_aerial(c) ? nearest_roof(color(c, 2)) : static_cast<int>(h.seed % 6);

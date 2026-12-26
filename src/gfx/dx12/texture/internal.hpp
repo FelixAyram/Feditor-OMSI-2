@@ -77,6 +77,19 @@ inline bool iequals_ext(const std::filesystem::path& path, const wchar_t* ext) {
 }
 
 bool virtual_path_exists(const std::filesystem::path& path);
+// As path_exists, out of the folders' listings kept in memory: a folder is read once, and again when Windows says it has
+// changed. For looking names up, where one texture is a dozen questions.
+[[nodiscard]] bool listed_exists(const std::filesystem::path& path);
+// A line in the log when the main thread waited here for more than 3 ms (`what` = for what): it should never read a disk.
+struct MainDiskWatch {
+    const char* what;
+    const std::filesystem::path& path;
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    MainDiskWatch(const char* w, const std::filesystem::path& p) : what(w), path(p) {}
+    ~MainDiskWatch();
+    MainDiskWatch(const MainDiskWatch&) = delete;
+    MainDiskWatch& operator=(const MainDiskWatch&) = delete;
+};
 // OMSI's night picture of a texture (the same file, .dds or .bmp in a `night` folder beside it), empty if it has none.
 // Looked for on the disk once: the prefetch workers do, the main thread then has the answer.
 [[nodiscard]] std::filesystem::path night_texture_of(const std::filesystem::path& tp);
@@ -121,6 +134,16 @@ bool drop_oldest_staged();
 void compress_mip_chain(RgbaMipChain& chain);
 // a prefetch worker has this file in its hands right now (reading it here as well would only be the slower way)
 [[nodiscard]] bool texture_being_read(const std::filesystem::path& path);
+// What there is of a texture in memory. ready: loading it is only an upload; coming: a worker is at it; unreadable: one
+// tried and nothing came of it (asked again after half a minute); unasked: nobody has read it yet.
+enum class TexState { ready, coming, unreadable, unasked };
+// `ask`: one nobody has read is given to a worker (then: coming), before the other work that waits or after it.
+[[nodiscard]] TexState texture_state(const std::filesystem::path& path, bool ask, bool soon = true);
+// The textures already on the card: prefetch_textures_cpu does not read those again (unless asked by texture_state).
+void note_on_card(const std::filesystem::path& path);
+void forget_on_card();
+// Whether a texture finds its place in video memory without a new block being made here and now (tens of ms).
+[[nodiscard]] bool texture_room_ready();
 
 [[nodiscard]] RgbaMipChain build_rgba_mip_chain(const std::uint8_t* pixels, std::uint32_t width,
                                                 std::uint32_t height, std::uint32_t src_stride,

@@ -78,6 +78,7 @@
         }
         auto _watch_frame = main_watchdog.phase("frame.start_and_init");
         frame_profiler.begin_frame();
+        renderer.wait_frame_slot(); // the frame starts when the screen has room for it: evenly, and with fresh input
         const auto now = std::chrono::steady_clock::now();
         {
             static auto s_wall_prev = now;
@@ -113,8 +114,30 @@
         }
 
         static auto script_last = now;
-        const float script_dt = std::chrono::duration<float>(now - script_last).count();
+        const double script_raw_dt = std::chrono::duration<double>(now - script_last).count();
         script_last = now;
+        // The time the bus, the traffic and the scripts go on by: even with the screen while the frames wait for it
+        static omsi::FramePace script_pace;
+        static std::atomic<int> s_screen_hz{0}; // of the monitor the window is on (asked of Windows on a worker)
+        {
+            static HMONITOR s_hz_mon = nullptr;
+            static double s_hz_t = -100.0;
+            const HMONITOR mon = MonitorFromWindow(glfwGetWin32Window(window), MONITOR_DEFAULTTONEAREST);
+            if (mon != s_hz_mon || glfwGetTime() - s_hz_t > 5.0) {
+                s_hz_mon = mon;
+                s_hz_t = glfwGetTime();
+                omsi::JobSystem::global().submit([mon]() {
+                    MONITORINFOEXW mi{};
+                    mi.cbSize = sizeof(mi);
+                    DEVMODEW dm{};
+                    dm.dmSize = sizeof(dm);
+                    if (!GetMonitorInfoW(mon, &mi) || !EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm)) return;
+                    s_screen_hz.store(dm.dmDisplayFrequency > 1 ? static_cast<int>(dm.dmDisplayFrequency) : 0); // (0, 1: "the usual")
+                }, omsi::JobSystem::Priority::Low);
+            }
+        }
+        const int screen_hz = renderer.vsync() ? s_screen_hz.load() : 0;
+        const float script_dt = static_cast<float>(script_pace.step(script_raw_dt, screen_hz > 0 ? 1.0 / screen_hz : 0.0));
 
         sco_anim_dt = (std::min)(script_dt, 0.05f);
         // 1. Run at max 20 Hz (every 3 frames at 60 FPS) — scripts don't need 60 Hz
@@ -153,13 +176,11 @@
             {
                 auto _watch = main_watchdog.phase("scripts.tick_near");
                 auto _perf = frame_profiler.scope(MapEditorFrameProfiler::ScriptTick);
-                if (sa_scripts_dirty && !sa_spawn_active && bus_drive_active) {
-                    // (at the wheel a slice at a time, 10-15 ms of one picture otherwise; all of them, with the gone ones
-                    //  taken out, once the bus is left)
+                if (sa_scripts_dirty && !sa_spawn_active) {
+                    // (a slice at a time, 17-105 ms of one picture otherwise; the gone ones go as the tiles do)
                     scenery_scripts.sync_new(edit_objects, cfg.omsi_root);
                     if (scenery_scripts.synced_all(edit_objects)) {
                         sa_scripts_dirty = false;
-                        sa_scripts_whole_due = true;
                     }
                 } else if ((sa_scripts_dirty || (sa_scripts_whole_due && !bus_drive_active)) && !sa_spawn_active) {
                     sa_scripts_whole_due = false;
@@ -224,7 +245,7 @@
                 }
                 const auto att_t0 = std::chrono::steady_clock::now();
                 attach_wait_t = glfwGetTime();
-                attach_budget_ms = bus_drive_active ? 1.2 : 8.0;
+                attach_budget_ms = boot_hidden_frames > 0 ? 8.0 : 1.2; // (cut short, it goes on in the next picture)
                 const float att_r = (std::max)(editor_visual_radius_m, 350.f);
                 spawn_edit_attachments([&](float x, float y) {
                     const float ex = x - camera.target_x, ey = y - camera.target_y;
@@ -463,7 +484,7 @@
             if (done->result.ok) {
                 if (done->set_visible) {
                     geo_settings.tile_aerial_visible = true;
-                    map::save_editor_geo_settings(cfg.global.root, geo_settings);
+                    save_geo_settings_soon();
                 }
                 invalidate_aerial_thumb(done->grid_x, done->grid_y);
                 renderer.invalidate_texture_path(done->out_jpg); // (a re-download keeps the path: the old picture stayed)
@@ -759,14 +780,14 @@
         main_watchdog.mark("M.after_tile_page_info");
         // Tile tab edited ref lat/lon, API keys or aerial flags: write them now (per-map + global copy).
         if (ev.save_geo_settings) {
-            map::save_editor_geo_settings(cfg.global.root, geo_settings);
+            save_geo_settings_soon();
             panel.set_status(omsi::ui::i18n::tr_lit("Origen geo / claves guardados"));
         }
         {
             static bool aerial_vis_saved = geo_settings.tile_aerial_visible;
             if (geo_settings.tile_aerial_visible != aerial_vis_saved) {
                 aerial_vis_saved = geo_settings.tile_aerial_visible;
-                map::save_editor_geo_settings(cfg.global.root, geo_settings);
+                save_geo_settings_soon();
                 // Rebuild tiles on the background pipeline. The old synchronous loop decoded 8k
                 // aerial JPEGs and uploaded them on the frame thread, freezing the editor.
                 std::vector<std::pair<std::int32_t, std::int32_t>> aerial_tiles;
@@ -785,7 +806,7 @@
             geo_settings = ev.tile_geo_edit;
             geo_settings.tile_aerial_visible = ev.tile_aerial_visible;
             geo_settings.aerial_resolution_pos = ev.aerial_resolution_pos;
-            map::save_editor_geo_settings(cfg.global.root, geo_settings);
+            save_geo_settings_soon();
             if (cfg.global.world_coordinates) {
                 omsi::ui::dark::message_box(glfw_hwnd, omsi::ui::i18n::tr_litw(L"Map has already world coordinates!"), omsi::ui::i18n::tr_litw(L"Informationen"),
                             MB_OK | MB_ICONINFORMATION);
@@ -807,7 +828,7 @@
         if (ev.download_tile_aerial || ev.apply_tile_dtm) {
             panel.read_tile_page_edits(geo_settings);
             panel.read_tile_page_flags(geo_settings.tile_aerial_visible, geo_settings.aerial_resolution_pos);
-            map::save_editor_geo_settings(cfg.global.root, geo_settings);
+            save_geo_settings_soon();
         }
         main_watchdog.mark("M.before_tile_edit");
         // H2: no tile editing in BeamNG mode (tiles are an OMSI concept).
@@ -857,9 +878,7 @@
             editor_ui_settings.show_path_rails = show_path_rails;
             editor_ui_settings.autofill_spline_ends = autofill_spline_ends;
             editor_ui_settings.spline_stick_chain = panel.imgui_state().spline_stick_chain;
-            if (!map::save_editor_ui_settings(cfg.global.root, editor_ui_settings)) {
-                log::warn("editor prefs save failed path=" + options::editor_ui_prefs_path().string());
-            }
+            save_ui_settings_soon();
         };
         auto refresh_chrono_ui = [&]() {
             std::vector<std::string> chronos;
@@ -872,22 +891,37 @@
             std::sort(chronos.begin(), chronos.end());
             panel.set_chrono_list(chronos);
         };
+        // The files under TTData for the panel's lists, read on a worker (asked for again: once more after that one)
+        struct TtCatalogJob {
+            std::atomic<bool> done{false};
+            map::TimetableCatalog cat; // (the worker's until done)
+        };
+        static std::shared_ptr<TtCatalogJob> s_tt_cat_job;
+        static int s_tt_cat_want = 0;    // 1 Signal tab, 2 station links
+        static bool s_tt_cat_again = false;
+        const auto tt_catalog_ask = [&](const int what) {
+            s_tt_cat_want |= what;
+            if (s_tt_cat_job) {
+                s_tt_cat_again = true;
+                return;
+            }
+            s_tt_cat_job = std::make_shared<TtCatalogJob>();
+            omsi::JobSystem::global().submit([job = s_tt_cat_job, root = cfg.global.root]() {
+                try {
+                    job->cat = map::scan_timetable_catalog(root);
+                } catch (...) {
+                }
+                job->done.store(true, std::memory_order_release);
+            });
+        };
         auto refresh_tt_ui = [&]() {
             auto& man = omsi::tt::global_tt_man();
-            if (!man.loaded) man.load(cfg.global.root);
+            if (!man.loaded) return; // (its buttons wait for it: kNeedTt below)
             // Unit134 lists: combo stems + entry/station rows ("0: id", "0: id/idx - name")
             panel.set_tt_from_man();
-            // Keep legacy file-path lists for Open / Signal tabs
-            const auto cat = map::scan_timetable_catalog(cfg.global.root);
-            std::vector<std::filesystem::path> station;
-            if (!cat.stn_links.empty()) station.push_back(cat.stn_links);
-            for (const auto& b : cat.busstops) station.push_back(b);
-            std::vector<std::filesystem::path> sigs;
-            if (!cat.signal_routes.empty()) sigs.push_back(cat.signal_routes);
             // Do not overwrite entry lists — set_tt_lists fills tracks_list_ with filenames.
             // Only update signal list via a dedicated path if needed; entry lists stay from set_tt_from_man.
-            if (panel.current_tool() == ui::EditorTool::SignalRts)
-                panel.set_tt_lists(cat.tracks, cat.trips, station, sigs);
+            if (panel.current_tool() == ui::EditorTool::SignalRts) tt_catalog_ask(1);
         };
 
         // Camera jump to selected track entry / station (Unit134 ListBox1Click / ListBox2Click)
@@ -971,8 +1005,13 @@
             // within 250 ms become one undo step); every frame it was ~0.2 ms of idle CPU.
             static int s_tt_tick = 0;
             static double s_tt_t = 0.0;
-            // (at the wheel every 5 s: on a map with thousands of departures one look takes a millisecond or two)
-            if (++s_tt_tick >= 15 && glfwGetTime() - s_tt_t >= (omsi_bus && bus_drive_active ? 5.0 : 0.25)) {
+            // (every 5 s at the wheel and while nothing of the timetable is open or changed: on a map with thousands of
+            //  departures one look takes a millisecond or two)
+            const auto tt_tool = panel.current_tool();
+            const bool tt_edited = omsi::tt::global_tt_man().dirty || tt_tool == ui::EditorTool::TracksTrips ||
+                                   tt_tool == ui::EditorTool::StationLinks || tt_tool == ui::EditorTool::SignalRts;
+            const bool tt_often = !omsi::tt::global_tt_man().loaded || (tt_edited && !(omsi_bus && bus_drive_active));
+            if (++s_tt_tick >= 15 && glfwGetTime() - s_tt_t >= (tt_often ? 0.25 : 5.0)) {
                 s_tt_tick = 0;
                 s_tt_t = glfwGetTime();
                 // (read on a worker thread: the lists are refreshed once it has arrived)
@@ -992,18 +1031,75 @@
             if (path_rails_detect_paused && !pr_paused_now) path_rails_detect_now = true;
             path_rails_detect_paused = pr_paused_now;
         }
+        // "Reload": read again on a worker; the timetable in use stays until the new one is there
+        static bool s_tt_reload = false;
+        static bool s_tt_first_read = false; // (nothing in use yet: the map's own first read is the reload)
+        static omsi::tt::TimeTableMan s_tt_fresh;
         if (ev.refresh_tt) {
-            // Force disk reload (drop dirty skip)
-            {
-                auto& man = omsi::tt::global_tt_man();
-                man.dirty = false;
-                man.loaded = false;
-                man.load(cfg.global.root);
+            ev.refresh_tt = false; // (given back below, once it has been read)
+            if (!s_tt_reload) {
+                s_tt_reload = true;
+                s_tt_first_read = !omsi::tt::global_tt_man().loaded;
+                s_tt_fresh.clear();
+                s_tt_fresh.loaded_root.clear();
+                panel.set_status(omsi::ui::i18n::tr_lit("Leyendo los horarios del mapa..."));
             }
-            refresh_tt_ui();
-            panel.set_status(omsi::ui::i18n::tr_lit("TTData reloaded from disk: tracks=") +
-                             std::to_string(omsi::tt::global_tt_man().data.tracks.size()) +
-                             " trips=" + std::to_string(omsi::tt::global_tt_man().data.trips.size()));
+        }
+        if (s_tt_reload) {
+            auto& man = omsi::tt::global_tt_man();
+            auto& reading = s_tt_first_read ? man : s_tt_fresh;
+            (void)reading.ensure_loaded(cfg.global.root);
+            const bool there = reading.loaded;
+            if (there || cfg.global.root.empty()) {
+                s_tt_reload = false;
+                if (!s_tt_first_read && s_tt_fresh.loaded) {
+                    const auto generation = man.generation;
+                    std::swap(man, s_tt_fresh);
+                    man.generation = generation + 1; // (a number nobody has seen: indices into the old one are not used on)
+                    s_tt_fresh.clear(); // (the old one, let go on a worker)
+                    s_tt_fresh.loaded_root.clear();
+                }
+                refresh_tt_ui();
+                panel.set_status(omsi::ui::i18n::tr_lit("TTData reloaded from disk: tracks=") +
+                                 std::to_string(man.data.tracks.size()) +
+                                 " trips=" + std::to_string(man.data.trips.size()));
+                ev.refresh_tt = true; // (the station links below)
+            }
+        }
+        // The buttons that need the timetable in memory wait for it, instead of the whole picture waiting for the disk
+        // (7.4 s on Hamburg with a cold disk): kept here, done as soon as it has been read.
+        {
+            using Ev = ui::EditorSidePanelState;
+            static constexpr bool Ev::* kNeedTt[] = {
+                &Ev::tt_create_track, &Ev::tt_create_trip_t1, &Ev::tt_create_trip_t2, &Ev::tt_find_errors,
+                &Ev::tt_change_type2, &Ev::tt_delete_station, &Ev::tt_delete_track_entry, &Ev::tt_copy_track,
+                &Ev::tt_copy_trip,    &Ev::tt_copy_both,      &Ev::sl_new,            &Ev::sl_delete,
+                &Ev::sl_filter,       &Ev::sl_search_err,     &Ev::tt_add_from_list,
+            };
+            static std::uint32_t s_tt_wait = 0; // one bit for each of them
+            static std::filesystem::path s_tt_wait_root;
+            auto& man = omsi::tt::global_tt_man();
+            if (!man.loaded) {
+                std::uint32_t now_asked = 0;
+                for (std::size_t i = 0; i < std::size(kNeedTt); ++i)
+                    if (ev.*kNeedTt[i]) {
+                        ev.*kNeedTt[i] = false;
+                        now_asked |= 1u << i;
+                    }
+                if (now_asked) {
+                    if (s_tt_wait_root != cfg.global.root) s_tt_wait = 0;
+                    s_tt_wait_root = cfg.global.root;
+                    s_tt_wait |= now_asked;
+                    panel.set_status(omsi::ui::i18n::tr_lit("Leyendo los horarios del mapa..."));
+                }
+                if (s_tt_wait) man.ensure_loaded(cfg.global.root);
+            }
+            if (man.loaded && s_tt_wait) {
+                if (s_tt_wait_root == cfg.global.root)
+                    for (std::size_t i = 0; i < std::size(kNeedTt); ++i)
+                        if (s_tt_wait & (1u << i)) ev.*kNeedTt[i] = true;
+                s_tt_wait = 0;
+            }
         }
         if (ev.open_tt_file && !ev.tt_file_to_open.empty()) {
             ShellExecuteW(glfw_hwnd, L"open", ev.tt_file_to_open.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -1029,7 +1125,6 @@
             sync_tt_man_selection();
             const auto name = prompt_name(L"Track");
             auto& man = omsi::tt::global_tt_man();
-            if (!man.loaded) man.load(cfg.global.root);
             const int idx = man.add_track(name);
             if (idx >= 0) {
                 refresh_tt_ui();
@@ -1042,7 +1137,6 @@
             sync_tt_man_selection();
             const auto name = prompt_name(ev.tt_create_trip_t1 ? L"TripT1" : L"TripT2");
             auto& man = omsi::tt::global_tt_man();
-            if (!man.loaded) man.load(cfg.global.root);
             int idx = -1;
             if (ev.tt_create_trip_t1) {
                 std::string track_name;
@@ -1129,8 +1223,7 @@
             if (sel.empty() || sel.extension() != ".ttp") {
                 panel.set_status(omsi::ui::i18n::tr_lit("Add from List: selecciona un .ttp"));
             } else {
-                omsi::tt::TimeTableData ttd{};
-                omsi::tt::load_ttdata(cfg.global.root / "TTData", ttd);
+                const auto& ttd = omsi::tt::global_tt_man().data; // (in memory: see kNeedTt)
                 if (ttd.busstops.empty()) {
                     panel.set_status(omsi::ui::i18n::tr_lit("Busstops.cfg vacio o ausente"));
                 } else {
@@ -1193,7 +1286,6 @@
         if (ev.tt_find_errors) {
             sync_tt_man_selection();
             auto& man = omsi::tt::global_tt_man();
-            if (!man.loaded) man.load(cfg.global.root);
             man.validate_all();
             // Also surface StnLink errors via SearchNext pattern
             const int bad_link = man.search_next_erroneous_stnlink(man.selected_stnlink);
@@ -1225,7 +1317,6 @@
         if (ev.tt_change_type2) {
             sync_tt_man_selection();
             auto& man = omsi::tt::global_tt_man();
-            if (!man.loaded) man.load(cfg.global.root);
             if (man.selected_trip < 0) panel.set_status(omsi::ui::i18n::tr_lit("→T2: sin trip seleccionado"));
             else if (man.change_trip_to_type2(man.selected_trip)) {
                 refresh_tt_ui();
@@ -1235,7 +1326,6 @@
         if (ev.tt_delete_station) {
             sync_tt_man_selection();
             auto& man = omsi::tt::global_tt_man();
-            if (!man.loaded) man.load(cfg.global.root);
             if (man.selected_trip < 0) panel.set_status(omsi::ui::i18n::tr_lit("Delete station: sin trip"));
             else {
                 int si = man.selected_trip_station;
@@ -1252,7 +1342,6 @@
         if (ev.tt_delete_track_entry) {
             sync_tt_man_selection();
             auto& man = omsi::tt::global_tt_man();
-            if (!man.loaded) man.load(cfg.global.root);
             if (man.selected_track < 0) panel.set_status(omsi::ui::i18n::tr_lit("Delete track entry: sin track"));
             else {
                 int ei = man.selected_track_entry;
@@ -1274,9 +1363,13 @@
         static int s_sl_err_cursor = -1;
         extern int g_omsi_sl_mode; // defined in map_editor_app.cpp
         static std::int32_t s_sl_filter_from = 0;
+        // (the links of the timetable in memory: read a second time from the disk here, it was seconds again)
         auto ensure_ttd = [&]() {
-            if (!s_ttd_loaded) {
-                omsi::tt::load_ttdata(cfg.global.root / "TTData", s_ttd);
+            const auto& man = omsi::tt::global_tt_man();
+            if (!s_ttd_loaded && man.loaded) {
+                s_ttd = {};
+                s_ttd.root = man.data.root;
+                s_ttd.stn_links = man.data.stn_links;
                 s_ttd_loaded = true;
             }
         };
@@ -1300,7 +1393,7 @@
                 link_paths.push_back(std::filesystem::path(
                     "sl_" + std::to_string(i) + "_" + std::to_string(L.from_id) + "-" + std::to_string(L.to_id)));
             }
-            const auto cat = map::scan_timetable_catalog(cfg.global.root);
+            const auto& cat = s_tt_cat_job->cat; // (called with it read)
             std::vector<std::filesystem::path> bus;
             for (const auto& b : cat.busstops) bus.push_back(b);
             std::vector<std::filesystem::path> sigs;
@@ -1310,7 +1403,23 @@
         if (ev.refresh_tt) {
             s_ttd_loaded = false;
             ensure_ttd();
-            refresh_sl_lists();
+            tt_catalog_ask(2);
+        }
+        // the list of files under TTData is there: to the panel
+        if (s_tt_cat_job && s_tt_cat_job->done.load(std::memory_order_acquire)) {
+            const int want = std::exchange(s_tt_cat_want, 0);
+            if ((want & 1) && panel.current_tool() == ui::EditorTool::SignalRts) {
+                const auto& cat = s_tt_cat_job->cat;
+                std::vector<std::filesystem::path> station;
+                if (!cat.stn_links.empty()) station.push_back(cat.stn_links);
+                for (const auto& b : cat.busstops) station.push_back(b);
+                std::vector<std::filesystem::path> sigs;
+                if (!cat.signal_routes.empty()) sigs.push_back(cat.signal_routes);
+                panel.set_tt_lists(cat.tracks, cat.trips, station, sigs);
+            }
+            if (want & 2) refresh_sl_lists();
+            s_tt_cat_job.reset();
+            if (std::exchange(s_tt_cat_again, false)) tt_catalog_ask(want);
         }
         if (ev.sl_mode >= 0) {
             extern int g_omsi_sl_mode;
@@ -1321,7 +1430,6 @@
         if (ev.sl_new) {
             sync_tt_man_selection();
             auto& man = omsi::tt::global_tt_man();
-            if (!man.loaded) man.load(cfg.global.root);
             const int i = man.add_stnlink();
             panel.set_status("StnLink #" + std::to_string(i) + omsi::ui::i18n::tr_lit(" en memoria (Save mapa)"));
             refresh_tt_ui();
@@ -1329,7 +1437,6 @@
         if (ev.sl_delete) {
             sync_tt_man_selection();
             auto& man = omsi::tt::global_tt_man();
-            if (!man.loaded) man.load(cfg.global.root);
             if (man.del_stnlink(man.selected_stnlink))
                 panel.set_status(omsi::ui::i18n::tr_lit("StnLink eliminado (memoria)"));
             else panel.set_status(omsi::ui::i18n::tr_lit("SL Delete: sin selección"));
@@ -1350,7 +1457,6 @@
         if (ev.sl_search_err) {
             sync_tt_man_selection();
             auto& man = omsi::tt::global_tt_man();
-            if (!man.loaded) man.load(cfg.global.root);
             const int f = man.search_next_erroneous_stnlink(man.selected_stnlink);
             if (f < 0) panel.set_status(omsi::ui::i18n::tr_lit("Search Next Erroneous: ninguno"));
             else {
@@ -3259,7 +3365,7 @@
             geo_settings = ev.tile_geo_edit;
             geo_settings.tile_aerial_visible = ev.tile_aerial_visible;
             geo_settings.aerial_resolution_pos = ev.aerial_resolution_pos;
-            map::save_editor_geo_settings(cfg.global.root, geo_settings);
+            save_geo_settings_soon();
             int n = 0;
             int skip = 0;
             const auto& layout = world.tile_layout();

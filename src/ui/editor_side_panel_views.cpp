@@ -231,6 +231,14 @@ void EditorSidePanel::set_spline_list(const std::vector<EditorListItem>& items) 
     spline_list_ = items;
     if (tool_ == EditorTool::Spline) refill_instances();
 }
+void EditorSidePanel::swap_object_list(std::vector<EditorListItem>& items) {
+    object_list_.swap(items);
+    if (tool_ == EditorTool::Object) refill_instances();
+}
+void EditorSidePanel::swap_spline_list(std::vector<EditorListItem>& items) {
+    spline_list_.swap(items);
+    if (tool_ == EditorTool::Spline) refill_instances();
+}
 void EditorSidePanel::set_catalog_objects(const std::vector<EditorListItem>& items) {
     catalog_objects_ = items;
     if (tool_ == EditorTool::Object) refill_catalog();

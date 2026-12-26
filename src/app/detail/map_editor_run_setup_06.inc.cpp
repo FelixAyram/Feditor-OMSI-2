@@ -237,6 +237,7 @@
         draw_coop_ui();
         folder_picker.draw();
         junx_draw_ui();
+        rar_draw(); // (mod_route_arrows; after the street tools: they hand the click on)
     };
     if (imgui_overlay.active()) {
         // Panel thumbnails -> ImGui SRV slots (LRU, never evicts one drawn in the last 3 frames: GPU may
@@ -250,16 +251,19 @@
         };
         static std::vector<ThumbSrv> s_thumb_srv;
         static std::unordered_map<std::string, std::size_t> s_thumb_idx;
+        static std::unordered_map<std::wstring, int> s_thumb_asked; // (read and decoded on a worker first)
         static int s_thumb_frame = -1;
         static double s_thumb_ms = 0.0;
         // A map reload restarts the editor in this process with a NEW ImGui descriptor heap: the slots of
         // the previous run point into the destroyed one (CopyDescriptorsSimple wrote there -> AV crash).
         s_thumb_srv.clear();
         s_thumb_idx.clear();
+        s_thumb_asked.clear();
         s_thumb_frame = -1;
         s_thumb_ms = 0.0;
         ui::set_catalog_thumb_srv_evictor([&](const std::filesystem::path& p) {
             const std::string key = p.string();
+            s_thumb_asked.erase(p.native());
             const auto it = s_thumb_idx.find(key);
             if (it == s_thumb_idx.end()) return;
             auto& t = s_thumb_srv[it->second];
@@ -317,6 +321,8 @@
             }
             auto& t = s_thumb_srv[si];
             t.used = fr;
+            // (read here, each of the start screen's pictures held a frame for 80 to 180 ms on a cold disk)
+            if (texture_not_at_hand(s_thumb_asked, p)) return 0;
             const auto t0 = std::chrono::steady_clock::now();
             t.ok = renderer.copy_file_texture_srv(p, t.cpu);
             s_thumb_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -342,7 +348,7 @@
         if (commit) {
             editor_ui_settings.world_sound_enabled = world_sound_ui.enabled;
             editor_ui_settings.world_sound_volume = world_sound_ui.volume_pct;
-            map::save_editor_ui_settings(cfg.global.root, editor_ui_settings);
+            save_ui_settings_soon();
         }
     });
     if (imgui_overlay.active() && !ultralight_ui) {
@@ -748,7 +754,8 @@
     };
     auto apply_editor_visual_distance_cull = [&]() {
         if (editor_visual_cull_cache_dirty) invalidate_visual_cull_cache();
-        refresh_obj_tile_by_id();
+        // (obj_tile_by_id is not made here: nothing below asks for it, and every tile that came or went cost a pass
+        //  over all objects, 4-6 ms)
         float cam_x = 0.f, cam_y = 0.f, cam_z = 20.f;
         camera.eye_position(cam_x, cam_y, cam_z);
         // Meter cull: eye position (Kreuz/surface stay visible when orbiting around look-at).
@@ -1013,7 +1020,6 @@
         // queue alongside it duplicates lookups and synchronous mesh creation on the main thread.
         // Defer this supplemental safety-net pass until streaming goes idle; nothing is discarded.
         if (stream_busy() || sa_spawn_active) return;
-        refresh_obj_tile_by_id();
         const float spl_r = editor_visual_radius_m > 0.f ? editor_visual_radius_m
                                                         : omsi::HardwareProfile::global().load_radius_m();
         if (spl_r <= 0.f) return;
@@ -1030,6 +1036,7 @@
             visual_spawn_queue.clear();
             visual_spawn_queued_ids.clear();
             if (editor_visual_radius_m > 0.f) {
+                refresh_obj_tile_by_id();
                 for (const auto& o : edit_objects) {
                     if (editor_deleted_object_ids.count(o.id)) continue;
                     if (spline_attach_spawn_ids.count(o.id)) continue;

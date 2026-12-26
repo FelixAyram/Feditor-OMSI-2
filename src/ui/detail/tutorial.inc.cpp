@@ -62,7 +62,7 @@ inline std::vector<Lesson> lessons() {
                   {"", kPanel, tr_lit("Un track es el camino, un trip es ese camino con sus paradas, y una línea junta los trips con sus horas de salida."), nullptr}}});
     v.push_back({9, tr_lit("Mapa desde una línea"), tr_lit("Crear un mapa entero desde una línea de colectivo real."), -1,
                  {{"menu_maps", "", tr_lit("Está en este menú, junto con crear y explorar mapas."), nullptr},
-                  {"route_search", "###feditor_route", tr_lit("Escribí tu ciudad o solo el número de la línea y buscá. Después seguí los pasos hasta generar."), nullptr, [](A) { map_hub::open_route_import(); }}}});
+                  {"route_search", "###feditor_route", tr_lit("Elegí el país y después buscá la línea por número o por nombre. Seguí los pasos hasta generar."), nullptr, [](A) { map_hub::open_route_import(); }}}});
     v.push_back({10, tr_lit("Manejar un bus"), tr_lit("Ponerlo en el mapa, arrancar, cámaras y suspensión."), -1,
                  {{"menu_buses", "", tr_lit("Con este botón ponés buses, elegís cuál manejar, los movés y los quitás."), nullptr},
                   {"", "###buses_window", tr_lit("Tocá Agregar bus y elegí uno. Aparece donde estás mirando y arranca solo."), nullptr, [](A a) { a.panel->imgui_state().buses_window = true; }},

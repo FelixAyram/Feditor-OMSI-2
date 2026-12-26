@@ -9,6 +9,7 @@
 #include "gfx/dx12/o3d/internal.hpp"
 #include "gfx/dx12/o3d/sky_weather.hpp"
 #include "gfx/dx12/dx12_helpers.hpp"
+#include "gfx/dx12/shader_cache.hpp"
 #include "gfx/dx12/dx12_texture.hpp"
 #include "omsi/job_system.hpp"
 #include "omsi/logger.hpp"
@@ -267,14 +268,13 @@ bool create_sky_and_star_pipelines(HelloO3dRenderer::Impl& d) {
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
     sw_default_pso_desc(d, pso);
     pso.InputLayout = {kSkyLayout, 1};
-    pso.DepthStencilState.DepthEnable = FALSE; // sky sits at the far plane, drawn first
+    // (at the far plane, tested against the depth: drawn after the depth prepass it is shaded only where it is seen)
     d.sw.sky_pso = sw_make_pso(d, kSkyBody, "vs_sky", "ps_sky", pso);
     if (!d.sw.sky_pso) return false;
 
     D3D12_GRAPHICS_PIPELINE_STATE_DESC spso{};
     sw_default_pso_desc(d, spso);
     spso.InputLayout = {kStarLayout, 1};
-    spso.DepthStencilState.DepthEnable = FALSE;
     auto& rt = spso.BlendState.RenderTarget[0];
     rt.BlendEnable = TRUE;
     rt.SrcBlend = D3D12_BLEND_ONE;
@@ -406,8 +406,8 @@ ComPtr<ID3D12Resource> sw_upload_buffer(HelloO3dRenderer::Impl& d, const void* s
 
 bool sw_compile(const char* src, const char* entry, const char* target, ComPtr<ID3DBlob>& out) {
     ComPtr<ID3DBlob> err;
-    const HRESULT hr = D3DCompile(src, std::strlen(src), "skyweather", nullptr, nullptr, entry, target,
-                                  D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, out.GetAddressOf(), err.GetAddressOf());
+    const HRESULT hr = shader_cache::compile(src, nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, out.GetAddressOf(),
+                                             err.GetAddressOf());
     if (FAILED(hr)) {
         if (err)
             omsi::log::warn(std::string("SkyWeather shader ") + entry + ": " +

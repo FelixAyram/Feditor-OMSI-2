@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cctype>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <chrono>
@@ -251,6 +252,8 @@ struct VbArenaPool {
     }
 };
 
+void vb_pool_warm(ID3D12Device* device, const std::shared_ptr<VbArenaPool>& pool); // its first arena, on another thread (mesh.cpp)
+
 struct VbArenaAlloc {
     std::shared_ptr<VbArenaPool> pool;
     std::uint32_t arena = 0;
@@ -279,6 +282,10 @@ struct GpuMeshChunk {
     LoadedMeshChunkInfo meta{};
     std::size_t cfg_mesh_index = 0;
     DirectX::XMFLOAT4X4 local_world_transposed{};
+    // set_chunk_world_lo: what the floats of its place leave out, and the place it was said for. Once the mesh is put
+    // elsewhere without a new one (or the slot goes to another mesh) it counts for nothing: see chunk_wvp in draw.cpp.
+    float world_lo[3]{};
+    float world_lo_at[3]{};
     // World-space AABB cache: recomputing 8 transformed corners for every chunk every frame was
     // the dominant CPU cost of culling on large maps. Cache keyed by the world matrix itself so
     // it is always correct (no invalidation bugs) and only recomputed when the matrix changes.
@@ -2628,6 +2635,31 @@ struct HelloO3dRenderer::Impl {
     // Vegetation cutout (OMSI_VEG_CUTOUT): blend OFF + depth write ON, so alpha-tested foliage
     // writes depth and stops overdrawing (alpha-blend billboards were shading every layer).
     ComPtr<ID3D12PipelineState> pipeline_state_veg_cutout;
+    // [PERF] Twins of the pipelines above whose pixel shader has what a plain material never uses (mirror, material maps,
+    // text, highlight, wet road...) written in as zero: same source, same picture, and the card can turn hidden pixels
+    // away before shading them. Made on a thread of their own (pipeline.cpp), taken up when all are there.
+    struct LitePsos {
+        enum Kind { Plain, Solid, Tree, Crown, kKinds }; // any alpha | no alpha at all | flat tree | tree's leaves
+        struct Row {
+            ComPtr<ID3D12PipelineState> base, kind[kKinds];
+        };
+        std::vector<Row> rows;
+        std::atomic<bool> done{false};
+        // the twin for a draw with these object constants (see pack_env_object), or the pipeline itself
+        [[nodiscard]] ID3D12PipelineState* pick(ID3D12PipelineState* pso, const float c[16], float wetness) const {
+            if (c[1] != 0.f || c[0] > 0.001f || c[2] > 0.001f || c[9] != 0.f || c[15] > 0.5f) return pso;
+            const int bits = static_cast<int>(c[14] + 0.5f);
+            if (((bits >> 20) & 7) >= 5 || (wetness > 0.001f && (bits & 524288) != 0)) return pso;
+            const Kind want = bits == 72 ? Crown : bits == 8 ? Tree : c[8] == 0.f ? Solid : Plain;
+            for (const Row& r : rows) {
+                if (r.base.Get() != pso) continue;
+                if (r.kind[want]) return r.kind[want].Get();
+                return r.kind[Plain] ? r.kind[Plain].Get() : pso;
+            }
+            return pso;
+        }
+    };
+    std::shared_ptr<LitePsos> lite_making, lite;
     ComPtr<ID3D12PipelineState> pipeline_state_on_surface;
     ComPtr<ID3D12PipelineState> pipeline_state_surface_bias;
     // content meshes (.o3d / .x) keep Direct3D's back-face culling (openOMSI culls_back_faces): BACK twins
@@ -2743,8 +2775,17 @@ struct HelloO3dRenderer::Impl {
     struct LateTexture {
         std::uint32_t slot = 0;
         std::filesystem::path path;
+        bool night = false; // (a night or light map: black where nothing comes of it, not white)
     };
-    std::vector<LateTexture> late_textures; // (see HelloO3dRenderer::pump_late_textures)
+    std::deque<LateTexture> late_textures; // (see HelloO3dRenderer::pump_late_textures)
+    // What a slot shows until its own texture is up: a dull grey nothing sees through a cut-out or a pane (alpha 0),
+    // and one slot on black for the maps of light. 0: not made yet (made by the first pump_late_textures).
+    std::uint32_t stand_in_slot = 0;
+    std::chrono::steady_clock::time_point late_pumped{}; // the last pump: nobody pumps a preview's renderer
+    std::chrono::steady_clock::time_point late_shadow_at{};
+    bool late_shadow = false;                     // textures came for things the shadow maps hold with the stand-in
+    std::unordered_set<std::uint32_t> night_slots; // slots with a night or light map in them, or one on its way
+    std::unordered_set<std::string> load_now;      // written anew (invalidate_texture_path): shown at once, not after a while
     ComPtr<ID3D12GraphicsCommandList> proc_command_list;
     std::uint32_t proc_slot_i = 0;
     std::uint32_t proc_pending = 0;
@@ -2754,6 +2795,11 @@ struct HelloO3dRenderer::Impl {
     // DXGI Present sync interval: 0 = immediate (tearing if allowed), 1 = vsync to monitor refresh.
     UINT present_sync_interval = 0;
     bool vsync_explicit = false; // set_vsync() was called: FELIX_O3D_VSYNC must not override it
+    // Frame pacing (wait_frame_slot): the swap chain's waitable object, null where there is none
+    HANDLE frame_slot = nullptr;
+    bool frame_slot_taken = false;   // waited for since the last Present
+    double frame_slot_wait_ms = 0.0; // how long (counted as Present time)
+    UINT swap_flags = 0;             // ResizeBuffers wants the same ones the chain was made with
     // COMPUTE queue reserved for future GPU culling / LOD (created, ready to use).
     ComPtr<ID3D12CommandQueue> compute_queue;
     ComPtr<ID3D12CommandAllocator> compute_allocator;
@@ -2795,6 +2841,8 @@ struct HelloO3dRenderer::Impl {
     std::uint64_t scene_cache_epoch = 0;
     DirectX::XMFLOAT4X4 scene_cache_vp{};
     float scene_cache_cam[3]{};
+    bool scene_cache_exact = false; // view_exact and its eye (high, low part) when that picture was drawn
+    float scene_cache_eye[6]{};
     UINT scene_cache_w = 0, scene_cache_h = 0;
     std::int64_t scene_last_full_ns = 0;
     std::uint64_t scene_last_tex_fence = 0;
@@ -2974,6 +3022,12 @@ struct HelloO3dRenderer::Impl {
     AxisConstantBuffer* axis_cb_cpu = nullptr;
     XMFLOAT4X4 view_proj_transposed_{};
     bool has_view_proj_ = false;
+    // set_view_exact: the same view turned about an eye at 0, and where the eye is (high + low part). Off again with every
+    // set_world_view_proj and while a mirror or another view is drawn.
+    bool view_exact = false;
+    XMFLOAT4X4 view_rot_proj_transposed_{};
+    float eye_hi[3]{}, eye_lo[3]{};
+    static constexpr float kSamePlace = 2.e-5f; // (m: 0.03 px on a dashboard 60 cm away; less than that is no move)
     std::uint32_t scene_cb_slot = 0;
     D3D12_GPU_VIRTUAL_ADDRESS scene_cb_gpu_base = 0;
     bool draw_shadow_decals = true;
@@ -3180,7 +3234,8 @@ struct HelloO3dRenderer::Impl {
     ComPtr<ID3D12QueryHeap> timestamp_query_heap;
     UINT64 timestamp_frequency = 0;
     double perf_last_gpu_ms = 0.0;
-    double perf_last_gpu_scene_ms = 0.0;
+    double perf_last_gpu_scene_ms = 0.0; // the 3D picture with its picture passes (all but the interface and the shadow maps)
+    double perf_last_gpu_world_ms = 0.0; // the 3D picture before the resolve
     double perf_last_gpu_ui_ms = 0.0;
     double perf_last_gpu_csm_ms = 0.0; // (shadow maps: their own list before the picture, not in perf_last_gpu_ms)
     bool stamps_full[HelloO3dRenderer::kFrameCount]{}; // this slot's pass stamps were written (not a cached picture)
@@ -3266,6 +3321,23 @@ inline void scene_dirty(HelloO3dRenderer::Impl& d, const char* why) {
 inline void scene_dirty_look(HelloO3dRenderer::Impl& d, const char* why) {
     ++d.scene_epoch;
     d.scene_dirty_why = why;
+}
+// The slots are given out anew: nothing waits for one any more.
+inline void forget_late_textures(HelloO3dRenderer::Impl& d) {
+    d.late_textures.clear();
+    d.stand_in_slot = 0;
+    d.night_slots.clear();
+    d.load_now.clear();
+}
+// A descriptor was copied out of slot `from`: if that one still waits for its texture, so does the copy.
+inline void late_copy(HelloO3dRenderer::Impl& d, const std::uint32_t from, const std::uint32_t to) {
+    for (std::size_t i = 0, n = d.late_textures.size(); i < n; ++i) {
+        if (d.late_textures[i].slot != from) continue;
+        auto also = d.late_textures[i];
+        also.slot = to;
+        d.late_textures.push_back(std::move(also));
+        return;
+    }
 }
 // only this chunk changed (its matrix, visibility, look): the others' cull data stays
 inline void scene_dirty_chunk(HelloO3dRenderer::Impl& d, std::size_t chunk, const char* why) {

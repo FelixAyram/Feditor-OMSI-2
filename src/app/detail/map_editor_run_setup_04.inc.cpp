@@ -707,6 +707,13 @@
     };
     map::MapObjectInst new_sco_draft{};
 #include "modules/mod_streaming.inc.cpp"
+    // (an undo step taken meanwhile must not say it knows that tile: undoing it emptied the tile, on the map and in its file)
+    tile_lists_coming = [&](std::int32_t gx, std::int32_t gy) {
+        if (stream_lists_job) return true; // (all the lists are out with the worker)
+        const bool before = stream_phase == StreamPhase::UploadTerrain || stream_phase == StreamPhase::UploadMeshes ||
+                            stream_phase == StreamPhase::PrepShiftGpu;
+        return before && stream_inflight_set.count(tile_key(gx, gy)) != 0;
+    };
     // Boot scenery GPU: drain via UploadScenery (time-sliced) instead of MAINLOAD sync spawn.
     // (the texture warm-up thread keeps running: UploadScenery is time-sliced and loads what is not warm yet;
     //  waiting for it here held the load 5 s on a cold disk)
@@ -1085,3 +1092,4 @@
 #include "modules/mod_junction.inc.cpp"
 #include "modules/mod_row_objects.inc.cpp"
 #include "modules/mod_street_live.inc.cpp"
+#include "modules/mod_route_arrows.inc.cpp"

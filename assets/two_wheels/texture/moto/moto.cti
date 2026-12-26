@@ -1,40 +1,20 @@
 [item]
-Rojo
+Roja
 farbschema_moto
-moto_rojo.png
+moto_roja.dds
 
 [item]
-Negro
+Negra
 farbschema_moto
-moto_negro.png
+moto_negra.dds
 
 [item]
 Azul
 farbschema_moto
-moto_azul.png
-
-[item]
-Blanco
-farbschema_moto
-moto_blanco.png
+moto_azul.dds
 
 [item]
 Gris
 farbschema_moto
-moto_gris.png
-
-[item]
-Verde
-farbschema_moto
-moto_verde.png
-
-[item]
-Naranja
-farbschema_moto
-moto_naranja.png
-
-[item]
-Bordo
-farbschema_moto
-moto_bordo.png
+moto_gris.dds
 

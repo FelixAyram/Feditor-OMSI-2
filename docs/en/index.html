@@ -5,7 +5,7 @@
 <meta name="google-site-verification" content="_cTkTItu7Si0RsCekziqVrLXtm7klqIt7kRZKYPOr30">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Feditor OMSI 2: free OMSI 2 map editor (open source, DirectX 12)</title>
-<meta name="description" content="Feditor is a free, open-source OMSI 2 map editor. Edit .map tiles, .sli splines and .sco objects and drive a bus through the map at the same time, with AI traffic. Windows, DirectX 12, Vulkan or OpenGL, seven languages.">
+<meta name="description" content="Feditor is a free, open-source OMSI 2 map editor. Edit .map tiles, .sli splines and .sco objects and drive a bus through the map at the same time, with AI traffic. Windows, DirectX 12, Vulkan or OpenGL, 18 languages.">
 <meta name="keywords" content="OMSI 2 map editor, OMSI editor, free OMSI 2 editor, OMSI 2 editor download, OMSI map editor free, OMSI 2 Karteneditor, openOMSI, open source OMSI editor, OMSI 2 modding tools, Feditor">
 <meta name="author" content="Felix Ayram">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
@@ -65,9 +65,9 @@
 
 <section id="maps">
 <h2>A map from a bus line, in a few clicks</h2>
-<p>Type the city and the line number. Feditor shows you the whole route full screen, you choose streets, lanes, houses and the bus, and it becomes an OMSI 2 map you can edit and drive.</p>
+<p>Choose the country and find the line by number, company or neighbourhood. Feditor shows you the whole route full screen, you choose streets, lanes, houses and the bus, and it becomes an OMSI 2 map you can edit and drive.</p>
 <figure class="wide"><a href="../assets/screens/route-preview-en.jpg"><img src="../assets/screens/route-preview-en.jpg" width="1600" height="900" alt="The full-screen route preview: both directions of the line over the tiles of the map" loading="lazy" decoding="async"></a></figure>
-<div class="trio"><figure><a href="../assets/screens/route-search-en.jpg"><img src="../assets/screens/route-search-en.jpg" width="1600" height="900" alt="The search for a bus line, with where each direction starts and ends" loading="lazy" decoding="async"></a><figcaption><strong>1. Search the line.</strong> Each result shows where the line runs from and to. Lines come from OpenStreetMap and from official GTFS data of transport companies worldwide.</figcaption></figure><figure><a href="../assets/screens/route-street-en.jpg"><img src="../assets/screens/route-street-en.jpg" width="1600" height="900" alt="A street picked in the preview, with its lanes, cycle lane and houses" loading="lazy" decoding="async"></a><figcaption><strong>2. Adjust the route.</strong> Add streets, leave them out or extend them to the edge of the tile, change lanes and cycle lanes, and decide where there are houses.</figcaption></figure><figure><a href="../assets/screens/route-map-1.jpg"><img src="../assets/screens/route-map-1.jpg" width="1600" height="900" alt="A street of the generated map in the 3D view" loading="lazy" decoding="async"></a><figcaption><strong>3. Generate and drive.</strong> Streets, crossings, traffic lights, houses, trees, stops and timetables are built in the background, with the real departure times where the city publishes them.</figcaption></figure></div>
+<div class="trio"><figure><a href="../assets/screens/buscador-lineas.jpg"><img src="../assets/screens/buscador-lineas.jpg" width="1600" height="900" alt="The line search: a country chosen and the lines found, company by company" loading="lazy" decoding="async"></a><figcaption><strong>1. Search the line.</strong> Choose the country and type a number, a company or a neighbourhood. Lines come from the official GTFS data of transport companies worldwide.</figcaption></figure><figure><a href="../assets/screens/route-street-en.jpg"><img src="../assets/screens/route-street-en.jpg" width="1600" height="900" alt="A street picked in the preview, with its lanes, cycle lane and houses" loading="lazy" decoding="async"></a><figcaption><strong>2. Adjust the route.</strong> Add streets, leave them out or extend them to the edge of the tile, change lanes and cycle lanes, and decide where there are houses.</figcaption></figure><figure><a href="../assets/screens/route-map-1.jpg"><img src="../assets/screens/route-map-1.jpg" width="1600" height="900" alt="A street of the generated map in the 3D view" loading="lazy" decoding="async"></a><figcaption><strong>3. Generate and drive.</strong> Streets, crossings, traffic lights, houses, trees, stops and timetables are built in the background, with the real departure times where the city publishes them.</figcaption></figure></div>
 <p class="dim">The timetable is as recent as the published file, and a few crossings may need touching up. We tested the generated maps in Feditor and openOMSI, not inside OMSI 2 itself.</p>
 </section>
 
@@ -79,9 +79,9 @@
 </section>
 
 <section id="new">
-<h2>New in version 1.34</h2>
-<ul><li>Real area: mark a place and it fills with what is there (water, piers, trees, squares, railway lines and footpaths)</li><li>Crossings read from the aerial photo and OpenStreetMap, with sidewalks that slope down to the ground</li><li>Houses where they really stand, with fronts from each city, and route arrows as in Grundorf</li><li>Livelier traffic: cars that park, motorbikes, bicycles and ambulances</li><li>Bus wheels with volume, a second view and two monitors</li><li>Roads and objects moved with Ctrl no longer flip by 180°; Tab picks the position</li><li>Clear real-time reflections on glass and paint</li><li>Nearby trees with a round trunk and a crown with depth</li></ul>
-<div class="duo"><figure><a href="../assets/screens/zona-buenos-aires.jpg"><img src="../assets/screens/zona-buenos-aires.jpg" width="1600" height="900" alt="An avenue in the generated Buenos Aires map, with bus lanes in the middle, trees and buildings" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/zona-cruce.jpg"><img src="../assets/screens/zona-cruce.jpg" width="1200" height="675" alt="A crossing in the generated Buenos Aires map, with zebra crossings, traffic lights and a cycle lane" loading="lazy" decoding="async"></a></figure></div>
+<h2>New in version 1.35</h2>
+<ul><li>Fewer stutters: Hamburg Linie 20 with 46 cars at a steady 60 fps in our test</li><li>Adding a bus no longer freezes the editor, and changing maps no longer closes it</li><li>Traffic on maps that stayed empty, and new motorbikes, bicycles and electric scooters</li><li>Cars overtake, park like people and make room for your bus</li><li>Line search by country: number, company or neighbourhood in one box</li><li>Route arrows you place in the editor</li><li>A steady driver’s view, and tyres that squash with their pressure</li><li>Articulated buses shown whole in the preview, and better house fronts</li><li>From 1.34: real area, crossings after the aerial photo and houses where they really stand</li></ul>
+<div class="duo"><figure><a href="../assets/screens/dos-ruedas.jpg"><img src="../assets/screens/dos-ruedas.jpg" width="1600" height="900" alt="The new motorbike, bicycle and electric scooter models" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/adelantamiento.jpg"><img src="../assets/screens/adelantamiento.jpg" width="1600" height="900" alt="A car overtaking a slower vehicle on a two-way street" loading="lazy" decoding="async"></a></figure></div>
 <div class="pair"><div><h3>Every option in one window</h3><p>Graphics, distance, visual aids, interface, sound and traffic now live under Settings. One quality button, from Very low to Ultra, changes everything at once, and you can adjust each option afterwards.</p><ul><li>MSAA x2, x4 or x8, FXAA and SMAA</li><li>A refine pass that smooths edges when the camera stops</li><li>Render scale from 50 to 200 %</li><li>Contact shadows, light glow and five picture styles</li></ul></div><figure><a href="../assets/screens/settings.jpg"><img src="../assets/screens/settings.jpg" width="1600" height="900" alt="The Settings window on the Graphics page, with the quality presets and the antialiasing options" loading="lazy" decoding="async"></a></figure></div>
 <div class="pair flip"><div><h3>Find any object or road as you type</h3><p>The search looks only at .sco and .sli files and runs in the background, so typing does not freeze the editor. Write part of a name and you see the files that match and the folders with that name. The folders you use most come first.</p></div><figure><a href="../assets/screens/search.jpg"><img src="../assets/screens/search.jpg" width="1600" height="900" alt="The search box with a word typed in it and a list of matching folders, objects and splines" loading="lazy" decoding="async"></a></figure></div>
 </section>
@@ -94,21 +94,15 @@
 
 <section id="performance">
 <h2>How fast it runs</h2>
-<p>Frames per second with the camera turning, on a Radeon RX 570 at 1600×900. Each preset also sets how far you see and how many tiles load.</p>
-<!-- fps per preset: change both --v and the number in <b> -->
-<ul class="fps">
-<li style="--v:275"><span>Very low</span><i></i><b>275</b></li>
-<li style="--v:230"><span>Low</span><i></i><b>230</b></li>
-<li style="--v:190"><span>Medium</span><i></i><b>190</b></li>
-<li style="--v:152"><span>High</span><i></i><b>152</b></li>
-<li style="--v:82"><span>Ultra</span><i></i><b>82</b></li>
-</ul>
+<p>Measured with version 1.35 on a PC with a Core i3-12100F and a Radeon RX 570, on a 60 Hz screen, driving a bus for 90 seconds on each map.</p>
+<ul><li><strong>Hamburg Linie 20</strong> with 46 cars: a steady 60 fps. The longest frame took 32 ms.</li><li><strong>X10 Berlin</strong> with 187 cars: 59 fps on average, with one pause of 0.3 seconds.</li></ul>
+<p>One quality button, from Very low to Ultra, also changes how far you see and how many tiles load.</p>
 <p class="dim">This is one PC and one test. Your numbers depend on the map, the graphics card and the amount of traffic. On PCs with 2 cores or 4 GB of RAM, laptop mode turns on by itself.</p>
 </section>
 
 <section id="accessibility">
 <h2>Made for more people</h2>
-<div class="duo"><div><figure><a href="../assets/screens/languages.jpg"><img src="../assets/screens/languages.jpg" width="1600" height="900" alt="The language list in the Settings window" loading="lazy" decoding="async"></a></figure><h3>Seven languages</h3><p>The editor speaks Spanish, English, German, French, Portuguese, Russian and Chinese.</p></div><div><figure><a href="../assets/screens/colorblind.jpg"><img src="../assets/screens/colorblind.jpg" width="1600" height="900" alt="The 3D view with a colour-blind filter turned on" loading="lazy" decoding="async"></a></figure><h3>Colour-blind filters</h3><p>Three filters, for deuteranopia, protanopia and tritanopia, change the colours of the 3D view so that lanes, arrows and selections are easier to tell apart. You set the strength. The interface text can also grow up to 140 %.</p></div></div>
+<div class="duo"><div><figure><a href="../assets/screens/languages.jpg"><img src="../assets/screens/languages.jpg" width="1600" height="900" alt="The language list in the Settings window" loading="lazy" decoding="async"></a></figure><h3>18 languages</h3><p>The editor speaks Spanish, English, German, French, Portuguese, Russian, Chinese, Italian, Polish, Ukrainian, Czech, Turkish, Hungarian, Romanian, Dutch, Luxembourgish, Japanese and Korean.</p></div><div><figure><a href="../assets/screens/colorblind.jpg"><img src="../assets/screens/colorblind.jpg" width="1600" height="900" alt="The 3D view with a colour-blind filter turned on" loading="lazy" decoding="async"></a></figure><h3>Colour-blind filters</h3><p>Three filters, for deuteranopia, protanopia and tritanopia, change the colours of the 3D view so that lanes, arrows and selections are easier to tell apart. You set the strength. The interface text can also grow up to 140 %.</p></div></div>
 </section>
 
 <section id="tools">
@@ -159,7 +153,7 @@
     <tr><td>CPU</td><td>2 cores, 1.6 GHz (AMD A6, Celeron, Pentium)</td><td>4 cores (Ryzen 3 / Core i3 8th gen)</td><td>6+ cores (Ryzen 5 / Core i5)</td></tr>
     <tr><td>RAM</td><td>4 GB</td><td>8 GB</td><td>16 GB</td></tr>
     <tr><td>GPU</td><td>Integrated, DirectX 11-class or OpenGL 3.3 (Radeon R5, Intel HD 4400+)</td><td>Vega 8–11 / Iris Xe / GTX 750 Ti</td><td>GTX 1060 / RX 570 or better</td></tr>
-    <tr><td>Disk</td><td>300 MB + your OMSI 2</td><td>SSD</td><td>SSD</td></tr>
+    <tr><td>Disk</td><td>350 MB + your OMSI 2</td><td>SSD</td><td>SSD</td></tr>
     <tr><td>Screen</td><td>1366×768</td><td>1920×1080</td><td>1920×1080 or more</td></tr>
     <tr><td>Expect</td><td>~60 fps, 300 m view, no shadows</td><td>60 fps with shadows, 1–2 km</td><td>60+ fps, everything on</td></tr>
   </tbody>
@@ -249,7 +243,7 @@ and more fun, for anyone. If it helps one more person finish the map they dreame
   "@type": "SoftwareApplication",
   "name": "Feditor OMSI 2",
   "alternateName": ["Feditor", "OMSI 2 map editor", "OMSI editor", "Editor de mapas OMSI 2", "OMSI 2 Karteneditor"],
-  "description": "Feditor is a free, open-source OMSI 2 map editor. Edit .map tiles, .sli splines and .sco objects and drive a bus through the map at the same time, with AI traffic. Windows, DirectX 12, Vulkan or OpenGL, seven languages.",
+  "description": "Feditor is a free, open-source OMSI 2 map editor. Edit .map tiles, .sli splines and .sco objects and drive a bus through the map at the same time, with AI traffic. Windows, DirectX 12, Vulkan or OpenGL, 18 languages.",
   "url": "https://felixayram.github.io/Feditor-OMSI-2/en/",
   "image": "https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg",
   "screenshot": ["https://felixayram.github.io/Feditor-OMSI-2/assets/screens/hero.jpg", "https://felixayram.github.io/Feditor-OMSI-2/assets/screens/drive-while-editing.jpg", "https://felixayram.github.io/Feditor-OMSI-2/assets/screens/spline-edit.jpg"],
@@ -258,8 +252,8 @@ and more fun, for anyone. If it helps one more person finish the map they dreame
   "applicationCategory": "DesignApplication",
   "applicationSubCategory": "Map editor",
   "operatingSystem": "Windows 10, Windows 11",
-  "softwareVersion": "1.34",
-  "inLanguage": ["es", "en", "de", "fr", "pt", "ru", "zh"],
+  "softwareVersion": "1.35",
+  "inLanguage": ["es", "en", "de", "fr", "pt", "ru", "zh", "it", "pl", "uk", "cs", "tr", "hu", "ro", "nl", "lb", "ja", "ko"],
   "license": "https://www.gnu.org/licenses/agpl-3.0.html",
   "isAccessibleForFree": true,
   "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR", "availability": "https://schema.org/InStock"},

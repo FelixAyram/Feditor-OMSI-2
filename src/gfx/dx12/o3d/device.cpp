@@ -151,18 +151,38 @@ bool HelloO3dRenderer::create_device_and_swapchain(HWND__* hwnd) {
             d.allow_tearing = true;
     }
     if (d.allow_tearing) scd.Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+    // Paced by a waitable object: without it frames pile up until a Present finds the queue full and returns at some
+    // point of the refresh (11 to 20 ms apart on a 60 Hz screen), and the simulated step wanders with it.
+    // OMSI_FRAME_WAIT=0: as before.
+    static const bool s_wait = [] {
+        const char* e = std::getenv("OMSI_FRAME_WAIT");
+        return !(e && *e == '0');
+    }();
+    const UINT plain_flags = scd.Flags;
+    if (s_wait && !gl_) scd.Flags |= DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
 
     ComPtr<IDXGISwapChain1> swapchain1;
-    throw_hr(d.factory->CreateSwapChainForHwnd(d.queue.Get(), hwnd, &scd, nullptr, nullptr,
-                                                 swapchain1.GetAddressOf()),
-             "CreateSwapChainForHwnd");
+    HRESULT made = d.factory->CreateSwapChainForHwnd(d.queue.Get(), hwnd, &scd, nullptr, nullptr, swapchain1.GetAddressOf());
+    if (FAILED(made) && scd.Flags != plain_flags) {
+        scd.Flags = plain_flags;
+        made = d.factory->CreateSwapChainForHwnd(d.queue.Get(), hwnd, &scd, nullptr, nullptr, swapchain1.ReleaseAndGetAddressOf());
+    }
+    throw_hr(made, "CreateSwapChainForHwnd");
     throw_hr(swapchain1.As(&d.swapchain), "SwapChain3");
+    d.swap_flags = scd.Flags;
+    if (scd.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) {
+        // two: one picture drawn by the card while the next is recorded (with one, processor and card would have to fit
+        // in the same refresh); one less than the three that waited in the queue before
+        (void)d.swapchain->SetMaximumFrameLatency(2);
+        d.frame_slot = d.swapchain->GetFrameLatencyWaitableObject();
+    }
     d.factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
     frame_index_ = d.swapchain->GetCurrentBackBufferIndex();
     // Diagnosis for "capped at 60 on a 144 Hz monitor": if tearing is OFF, Present(0, flags=0)
     // gets paced by the OS/DWM. Needed to know whether to fix tearing or reduce GPU cost.
     omsi::log::info(std::string("DX12_SWAPCHAIN buffers=") + std::to_string(scd.BufferCount) +
                     " tearing=" + (d.allow_tearing ? "on" : "OFF") +
+                    " waitable=" + (d.frame_slot ? "on" : "OFF") +
                     " present_sync=0 (unlimited; OS may pace if tearing=OFF)");
 
     D3D12_DESCRIPTOR_HEAP_DESC rtv_heap_desc{};
@@ -324,6 +344,10 @@ bool HelloO3dRenderer::create_device_and_swapchain(HWND__* hwnd) {
     d.tex_slots[0].allocator = d.upload_allocator;
     d.tex_slots[0].list = d.upload_command_list;
     d.tex_slot_cur = 0;
+    if (!gl_) { // (the memory a map's first tiles ask for, before there is a map)
+        pool_warm(d.device.Get());
+        vb_pool_warm(d.device.Get(), d.vb_pool);
+    }
 
     d.viewport = {0.f, 0.f, static_cast<float>(width_), static_cast<float>(height_), 0.f, 1.f};
     scene_viewport_rect(width_, height_, d.viewport, d.scissor);
@@ -399,6 +423,15 @@ bool HelloO3dRenderer::try_reset_upload_allocator() {
     return false;
 }
 
+void HelloO3dRenderer::wait_frame_slot() {
+    if (!impl_ || gl_ || !impl_->frame_slot || impl_->frame_slot_taken) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    // (never for long: a screen that is off or a window nobody sees must not hold the editor)
+    (void)WaitForSingleObjectEx(impl_->frame_slot, 100, FALSE);
+    impl_->frame_slot_taken = true;
+    impl_->frame_slot_wait_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
 void HelloO3dRenderer::wait_for_previous_frame() {
     if (!impl_ || !impl_->swapchain) return;
 
@@ -445,24 +478,30 @@ void HelloO3dRenderer::wait_for_previous_frame() {
             const UINT64 t0 = ts[0];
             const UINT64 t1 = ts[1];
             const UINT64 t2 = ts[2];
-            impl_->perf_last_gpu_scene_ms = ms_between(t0, t1);
-            impl_->perf_last_gpu_ui_ms = ms_between(t1, t2);
+            // (resolve, SMAA, ambient occlusion and bloom were counted as interface: 2 ms of "UI" that was not)
+            const bool full = impl_->stamps_full[frame_index_];
+            impl_->perf_last_gpu_world_ms = full ? ms_between(t0, t1) : 0.0;
+            impl_->perf_last_gpu_scene_ms = ms_between(t0, full ? ts[13] : t1);
+            impl_->perf_last_gpu_ui_ms = ms_between(full ? ts[13] : t1, t2);
             impl_->perf_last_gpu_ms = ms_between(t0, t2);
             impl_->perf_last_gpu_csm_ms = impl_->stamps_csm[frame_index_] ? ms_between(ts[10], ts[11]) : 0.0;
             if (impl_->stamps_full[frame_index_]) {
                 // GPU_PASS: where the picture's time goes, averaged
-                static double s_p[10]{};
+                constexpr int kP = 11; // (the intervals between the stamps; the shadow maps after them)
+                static double s_p[kP + 1]{};
                 static int s_n = 0;
-                const UINT64 seq[11] = {ts[0], ts[3], ts[4], ts[5], ts[6], ts[7], ts[8], ts[1], ts[9], ts[2], 0};
-                for (int k = 0; k < 9; ++k) s_p[k] += ms_between(seq[k], seq[k + 1]);
-                s_p[9] += impl_->perf_last_gpu_csm_ms;
+                const UINT64 seq[kP + 1] = {ts[0], ts[12], ts[3], ts[4], ts[5], ts[6], ts[7], ts[8], ts[1], ts[9], ts[13], ts[2]};
+                for (int k = 0; k < kP; ++k) s_p[k] += ms_between(seq[k], seq[k + 1]);
+                s_p[kP] += impl_->perf_last_gpu_csm_ms;
                 if (++s_n >= 300) {
-                    char b[320];
+                    char b[400];
+                    double all = 0.0;
+                    for (const double v : s_p) all += v;
                     std::snprintf(b, sizeof(b),
-                                  "GPU_PASS avg_ms shadows=%.2f zpre=%.2f terrain=%.2f opaque=%.2f alpha=%.2f decal/rails=%.2f "
-                                  "water/fx=%.2f gizmo=%.2f resolve=%.2f look+ui=%.2f",
-                                  s_p[9] / s_n, s_p[0] / s_n, s_p[1] / s_n, s_p[2] / s_n, s_p[3] / s_n, s_p[4] / s_n, s_p[5] / s_n,
-                                  s_p[6] / s_n, s_p[7] / s_n, s_p[8] / s_n);
+                                  "GPU_PASS avg_ms total=%.2f shadows=%.2f zpre=%.2f sky=%.2f terrain=%.2f opaque=%.2f alpha=%.2f "
+                                  "decal/rails=%.2f water/fx=%.2f gizmo=%.2f resolve=%.2f look=%.2f ui=%.2f",
+                                  all / s_n, s_p[kP] / s_n, s_p[0] / s_n, s_p[1] / s_n, s_p[2] / s_n, s_p[3] / s_n, s_p[4] / s_n,
+                                  s_p[5] / s_n, s_p[6] / s_n, s_p[7] / s_n, s_p[8] / s_n, s_p[9] / s_n, s_p[10] / s_n);
                     omsi::log::info(b);
                     for (double& v : s_p) v = 0.0;
                     s_n = 0;
@@ -569,6 +608,7 @@ void HelloO3dRenderer::shutdown() {
         impl_->instance_buffer_cpu = nullptr;
     }
     if (impl_->fence_event) CloseHandle(impl_->fence_event);
+    if (impl_->frame_slot) CloseHandle(impl_->frame_slot);
     delete impl_;
     impl_ = nullptr;
 }

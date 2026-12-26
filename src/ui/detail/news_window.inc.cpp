@@ -33,6 +33,28 @@ inline State g;
 inline std::vector<Card> cards() {
     using i18n::tr_lit;
     std::vector<Card> c = {
+        {"fewer_stutters", tr_lit("Menos tirones"),
+         tr_lit("El mapa, los autos estacionados y los horarios se preparan aparte y entran de a poco, sin frenar la imagen."), Try::None},
+        {"overtaking", tr_lit("Adelantan mirando"),
+         tr_lit("Los autos pasan cuando ven lugar, vuelven a tiempo y van más despacio cuando queda poco espacio."), Try::Traffic},
+        {"make_way", tr_lit("Te hacen lugar al doblar"),
+         tr_lit("Si un auto estorba el giro de tu bus, avanza o retrocede. Dos bocinazos cortos lo apuran."), Try::None},
+        {"two_wheels", tr_lit("Motos, bicis y monopatines"),
+         tr_lit("Rehechos, con más ropa, caras y cascos, y luces que funcionan. Vos elegís cuántos hay."), Try::Traffic},
+        {"tyres", tr_lit("Cubiertas y suspensión de un bus real"),
+         tr_lit("La goma se aplasta según la presión, los golpes se sienten menos y los cables que cruzan la calle ya no levantan el bus."), Try::None},
+        {"arrows_editor", tr_lit("Flechas de ruta desde el editor"),
+         tr_lit("En Herramientas > Flechas de ruta las ponés para un recorrido entero o de a una, y las cambiás o las quitás."), Try::None},
+        {"bus_preview", tr_lit("Buses articulados enteros"),
+         tr_lit("La vista previa muestra las dos mitades, gira más fluida y dice cuánto falta para cargar."), Try::Buses},
+        {"parking", tr_lit("Estacionan como la gente"),
+         tr_lit("De frente si hay lugar, marcha atrás si el hueco es justo."), Try::Traffic},
+        {"cars_everywhere", tr_lit("Autos en más mapas"),
+         tr_lit("Los mapas que no dicen qué autos usan ya no quedan vacíos: Feditor toma los de su grupo por defecto."), Try::None},
+        {"undo_tiles", tr_lit("Deshacer sin perder partes del mapa"),
+         tr_lit("Ctrl+Z ya no borra lo que se cargó después de ese paso."), Try::None},
+        {"fronts", tr_lit("Mejores fachadas"),
+         tr_lit("Los pisos italianos ya no salen estirados y los edificios altos se repiten menos. Hay que generar el mapa de nuevo."), Try::None},
         {"zone", tr_lit("Zona real"),
          tr_lit("En Terreno > Zona real marcás un lugar y Feditor lo llena con lo que hay ahí: agua con el terreno hundido, muelles, árboles, plazas, vías y sendas."), Try::Zone},
         {"crossings", tr_lit("Cruces según su foto"),
@@ -67,7 +89,7 @@ inline std::vector<Card> cards() {
         {"hof", tr_lit("Archivo .hof automático"),
          tr_lit("Los mapas hechos desde una línea ya traen su .hof con destinos y paradas. Para otros mapas, está en la ventana Buses."), Try::Buses},
         {"line_map", tr_lit("Mapa desde una línea, más fácil"),
-         tr_lit("Escribí tu ciudad, o solo el número de la línea, y elegí la tuya de la lista. Recorridos, paradas y horarios salen de los datos de cada empresa (GTFS)."), Try::Line},
+         tr_lit("Elegí el país y buscá tu línea por número o por nombre, sin escribir la ciudad. Recorridos, paradas y horarios salen de los datos de cada empresa (GTFS)."), Try::Line},
         {"languages", tr_lit("Once idiomas nuevos"),
          tr_lit("Se cambia al instante y podés volver al anterior. También están en Ajustes > Interfaz."), Try::Languages},
         {"speed_test", tr_lit("Prueba de velocidad"),
@@ -107,7 +129,7 @@ inline std::vector<Step> steps(Try what) {
     switch (what) {
     case Try::Line:
         return {{"route_search", "###feditor_route",
-                 tr_lit("Escribí tu ciudad o solo el número de la línea, por ejemplo 84, y buscá. Después elegí la tuya de la lista y seguí los pasos."), nullptr}};
+                 tr_lit("Elegí el país. En el paso siguiente escribí el número, por ejemplo 118, marcá la tuya en la lista y seguí los pasos."), nullptr}};
     case Try::Providers:
         return {{"tile_photo", "###Editor OMSI",
                  tr_lit("En esta pestaña está la fuente de la foto aérea, y más abajo la de las alturas. Elegilas de la lista y bajalas con su botón."), nullptr}};

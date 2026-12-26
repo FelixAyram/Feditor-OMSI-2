@@ -222,7 +222,7 @@
                 geo_settings.ref_lat = rlat;
                 geo_settings.ref_lon = mlon > 1.0 ? hub.lon - dx / mlon : hub.lon;
                 panel.set_tile_page(imgui_tile_info, geo_settings);
-                map::save_editor_geo_settings(cfg.global.root, geo_settings);
+                save_geo_settings_soon();
                 log::info("editor geo ref set from camera: ref_lat=" + std::to_string(geo_settings.ref_lat) +
                           " ref_lon=" + std::to_string(geo_settings.ref_lon));
                 panel.set_status(omsi::ui::i18n::tr_lit("Ubicación del mapa guardada"));
@@ -239,6 +239,7 @@
                 bool go = (ans != IDCANCEL);
                 if (ans == IDYES && !cfg.view_only) {
                     if (begin_save_job()) finish_save_job();
+                    else go = false; // (not saved: the message says why)
                 }
                 if (go) {
                     if (cfg.switch_map_out) *cfg.switch_map_out = hub.global_cfg;
@@ -320,7 +321,7 @@
             // VSync checkbox toggled on its own: apply to the swapchain and persist immediately.
             editor_ui_settings.vsync = ev.options_vsync;
             renderer.set_vsync(ev.options_vsync);
-            map::save_editor_ui_settings(cfg.global.root, editor_ui_settings);
+            save_ui_settings_soon();
             panel.set_status(ev.options_vsync ? "VSync ON" : "VSync OFF");
         }
         if (ev.apply_editor_options) {
@@ -337,7 +338,7 @@
             editor_ui_settings.union_ball_screen_pct = ev.options_union_pct;
             editor_ui_settings.grad_circle_screen_pct = ev.options_grad_pct;
             if (ev.options_vsync_set) editor_ui_settings.vsync = ev.options_vsync;
-            map::save_editor_ui_settings(cfg.global.root, editor_ui_settings);
+            save_ui_settings_soon();
             stream_queued_force = true;
             if (const auto focus =
                     stream_focus_from_rmb(camera.target_x, camera.target_y, camera.target_z)) {
@@ -1315,6 +1316,10 @@
             }
             // One step back or forward (Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y and the buttons of the .sco path editor).
             const auto editor_history_step = [&](const bool redo) {
+                if (sa_pause_lists) { // the loading worker has the lists and would put them back over this step: once they are here
+                    history_step_wanted = redo ? 1 : -1;
+                    return;
+                }
                 auto& from = redo ? redo_stack : undo_stack;
                 auto& to = redo ? undo_stack : redo_stack;
                 if (from.empty()) {

@@ -15,6 +15,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
+#include <string>
 #include <thread>
 #include <utility>
 
@@ -60,6 +62,7 @@ public:
         if (s_active == this) s_active = nullptr;
         thread_.request_stop();
         if (thread_.joinable()) thread_.join();
+        write_notes();
         if (file_) {
             std::fflush(file_);
             std::fclose(file_);
@@ -135,22 +138,45 @@ public:
                      const char* bound, const char* top1, double top1_ms, const char* top2,
                      double top2_ms, const char* top3, double top3_ms) noexcept {
         if (!file_ || !note_allowed()) return;
-        std::fprintf(file_,
+        char line[512];
+        std::snprintf(line, sizeof(line),
                      "MAIN_BUDGET frame=%llu total_ms=%.2f active_ms=%.2f present_ms=%.2f bound=%s "
-                     "top1=%s:%.2f top2=%s:%.2f top3=%s:%.2f\n",
+                     "top1=%s:%.2f top2=%s:%.2f top3=%s:%.2f",
                      static_cast<unsigned long long>(frame), total_ms, active_ms, present_ms,
                      bound ? bound : "?", top1 ? top1 : "?", top1_ms, top2 ? top2 : "?", top2_ms,
                      top3 ? top3 : "?", top3_ms);
+        add_note(line);
     }
 
     /// Bridge MAPPERF_SPIKE / hitch tags into the hang log (main thread).
     void note_line(const char* line) noexcept {
         if (!file_ || !line || !note_allowed()) return;
-        std::fputs(line, file_);
-        std::fputc('\n', file_);
+        add_note(line);
     }
 
 private:
+    // The main thread's lines wait here for the watchdog thread: written from the main thread, they waited for that
+    // one's flush (the C library locks the file for both), and with it for the disk.
+    std::mutex notes_mu_;
+    std::string notes_;
+    void add_note(const char* line) noexcept {
+        try {
+            std::lock_guard<std::mutex> lk(notes_mu_);
+            if (notes_.size() > 1024u * 1024u) return; // (a disk that stands still)
+            notes_ += line;
+            notes_ += '\n';
+        } catch (...) {
+        }
+    }
+    // (watchdog thread, or once it has ended)
+    void write_notes() noexcept {
+        std::string s;
+        {
+            std::lock_guard<std::mutex> lk(notes_mu_);
+            s.swap(notes_);
+        }
+        if (file_ && !s.empty()) std::fwrite(s.data(), 1, s.size(), file_);
+    }
     // Slow PCs hit >16.7 ms every frame: 3-4 lines + fflush per frame grew main_hang.log to 200 MB
     // and the disk writes fed the stutter. Main-thread notes: at most 6 lines/s, buffered (the
     // watchdog thread flushes once a second and on MAIN_HANG lines).
@@ -160,7 +186,11 @@ private:
     bool note_allowed() noexcept {
         const auto now = ticks(Clock::now());
         if (now - note_window_ >= 1'000'000'000LL) {
-            if (note_dropped_ > 0 && file_) std::fprintf(file_, "NOTES_DROPPED n=%lld\n", note_dropped_);
+            if (note_dropped_ > 0 && file_) {
+                char line[64];
+                std::snprintf(line, sizeof(line), "NOTES_DROPPED n=%lld", note_dropped_);
+                add_note(line);
+            }
             note_window_ = now;
             note_count_ = 0;
             note_dropped_ = 0;
@@ -225,12 +255,13 @@ private:
         for (int i = 0; i < n; ++i)
             for (int j = i + 1; j < n; ++j)
                 if (sorted[j].ns > sorted[i].ns) std::swap(sorted[i], sorted[j]);
-        std::fprintf(file_, "PHASES frames=%d fps=%.1f", prof_frames_,
-                     prof_frames_ * 1e9 / static_cast<double>(now - prof_window_start_));
-        for (int i = 0; i < n && i < 14; ++i)
-            std::fprintf(file_, " %s=%.2f", sorted[i].name, sorted[i].ns / 1e6 / (prof_frames_ ? prof_frames_ : 1));
-        std::fputc(10, file_);
-        std::fflush(file_);
+        char line[1024];
+        int at = std::snprintf(line, sizeof(line), "PHASES frames=%d fps=%.1f", prof_frames_,
+                               prof_frames_ * 1e9 / static_cast<double>(now - prof_window_start_));
+        for (int i = 0; i < n && i < 14 && at > 0 && at < static_cast<int>(sizeof(line)); ++i)
+            at += std::snprintf(line + at, sizeof(line) - static_cast<std::size_t>(at), " %s=%.2f", sorted[i].name,
+                                sorted[i].ns / 1e6 / (prof_frames_ ? prof_frames_ : 1));
+        add_note(line);
         for (auto& e : prof_) e = ProfEntry{};
         prof_frames_ = 0;
         prof_window_start_ = now;
@@ -246,6 +277,7 @@ private:
         auto last_flush = Clock::now();
         while (!stop.stop_requested()) {
             std::this_thread::sleep_for(poll_);
+            write_notes();
             const auto now = Clock::now();
             if (file_ && now - last_flush >= std::chrono::seconds(1)) {
                 std::fflush(file_);

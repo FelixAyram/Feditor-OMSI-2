@@ -1,6 +1,6 @@
-// "Mapa desde una línea de colectivo", in four steps: search a line (by its city, by its number alone in the whole world,
-// or both), choose it, what to generate, and the map's name, photo, heights and service. The generation goes on in the
-// background with the editor in use.
+// "Mapa desde una línea de colectivo", in four steps: the country, the line (by its number or any word of its name, its
+// company or its ends: no city to type), what to generate, and the map's name, photo, heights and service. The generation
+// goes on in the background with the editor in use.
 #include "omsi/geo_providers.hpp"
 #include "ui/house_options.hpp"
 #include "omsi/map_create.hpp"
@@ -9,9 +9,11 @@
 #include "omsi/route_map_gen.hpp"
 #include "omsi/utf8_win32.hpp"
 #include "routegen/extend.hpp"
+#include "routegen/line_index.hpp"
 #include "routegen/osm_data.hpp"
 #include "ui/i18n.hpp"
 #include "ui/map_hub.hpp"
+#include "ui/news_window.hpp"
 #include "ui/texture_options.hpp"
 #include "routegen/zone.hpp"
 #include "ui/theme.hpp"
@@ -46,92 +48,60 @@ using i18n::tr_lit;
 
 namespace {
 
-struct Cities { // what the name typed may mean
-    std::string text;
-    std::vector<rg::CityHit> hits;
-};
-struct Found {
-    std::vector<rg::LineVariant> lines;
-    std::string error;
-    Cities cities;
-    bool placed = false; // lat, lon: where these lines are
-    double lat = 0, lon = 0;
-};
-// The lines found, by town, company and number.
-struct Group {
-    std::string key, title, place;
-    std::string text; // all of it in small letters, for the filter
-    int rank = 9; // rg::line_rank
-    int number = 0;
-    std::vector<std::size_t> at; // in Found::lines
-};
 struct ImportState {
     bool open = false, focus = false;
     int step = 0, go_to = -1;
-    int source = 0; // 0 all there is for the city (or the number), 1 a GTFS file of one's own, 2 one agency's, 3 a relation, 4 Buenos Aires' whole list
-    char city[96]{}, line[64]{}, relation[160]{};
-    std::string cc;    // only in this country ("" any)
-    std::string asked; // what was searched last (see asked_for)
-    bool world = false;        // that was a number alone
-    bool pasted = false;       // that was one relation
-    bool search_again = false; // as soon as the one under way ends
-    std::map<std::string, int> countries; // of the lines found: how many in each
-    std::string only_cc;                  // the one shown
-    // a line of the world's list: OpenStreetMap's ways of it, and the official ones once found
-    struct Pick {
-        std::vector<rg::LineVariant> osm, got;
+    int source = 0;         // 0 the lines of a country, 1 those of a GTFS file of one's own
+    std::string cc, home;   // the country, "AR"; the one Windows is set to
+    char land[48]{};        // part of a country's name, to find it
+    char line[64]{};        // what is looked for
+    char link[160]{};       // a relation of OpenStreetMap: it says which line of which country
+    std::string zone;       // only the lines there ("" all)
+    bool type_here = false; // the keyboard goes to the step's box
+    fs::path gtfs;
+    rg::LineFinder finder;
+    std::shared_ptr<const rg::LineFinder::View> view = std::make_shared<rg::LineFinder::View>();
+    std::string finding, asked; // what the finder was told last (see tell_finder)
+    // A line ticked: its ways come out of its company's file, which is fetched the first time.
+    struct Take {
+        rg::LineHit hit;
+        std::string cc;
         std::shared_ptr<rg::Sweep> sweep = std::make_shared<rg::Sweep>();
         std::future<std::vector<rg::LineVariant>> job;
-        int state = 0; // 0 waiting, 1 looking, 2 found, 3 not there
+        std::vector<rg::LineVariant> got;
+        std::string error;
+        int state = 0; // 0 waiting, 1 fetching, 2 here, 3 could not be had
         bool dropped = false;
     };
-    std::vector<std::shared_ptr<Pick>> picks;
+    std::vector<std::shared_ptr<Take>> takes;
+    std::string open_id; // the line whose ways are shown one by one
+    struct Linked {
+        rg::LineVariant line;
+        std::string error;
+    };
+    std::future<Linked> link_job;
+    std::string link_said; // what came of it
     char folder[128]{};
-    fs::path gtfs;
-    Cities cities;   // of the city's name as it was last looked up
-    int city_at = 0; // the one meant
-    rg::CityHit gtfs_city; // the city the agency's file was looked for in (no name: a file of one's own)
-    std::future<Found> search;
-    std::shared_ptr<rg::Sweep> sweep; // of the search under way
-    int sweep_seen = 0;
-    Found found;
-    std::vector<Group> groups;
-    std::string found_line; // what was typed for it
-    std::string open_key; // the line whose ways are shown one by one (with the city's whole list)
-    char filter[64]{};
-    bool far_away = false; // one of the last ones ticked is in another city than those chosen before
-    std::map<std::string, std::pair<double, double>> where; // of the lines chosen (see key_of)
+    bool far_away = false; // the last one ticked is in another city than those chosen before
     std::vector<rg::LineVariant> chosen; // the ways the map gets, of one line or several
     [[nodiscard]] int chosen_at(const rg::LineVariant& v) const {
         for (std::size_t i = 0; i < chosen.size(); ++i)
             if (chosen[i].osm_id == v.osm_id && chosen[i].gtfs_shape == v.gtfs_shape && chosen[i].gtfs_zip == v.gtfs_zip) return static_cast<int>(i);
         return -1;
     }
-    static std::string key_of(const rg::LineVariant& v) { return std::to_string(v.osm_id) + "|" + v.gtfs_shape; }
     void choose(const rg::LineVariant& v, bool on) {
         const int at = chosen_at(v);
         if (on && at < 0) {
-            const bool own = v.lat != 0 || v.lon != 0;
-            const double la = own ? v.lat : found.lat, lo = own ? v.lon : found.lon;
-            if (own || found.placed) { // (one map for two cities would be all the land between them)
-                for (const auto& c : chosen)
-                    if (const auto w = where.find(key_of(c)); w != where.end()) {
-                        const double y = (w->second.first - la) * 111.2, x = (w->second.second - lo) * 111.2 * std::cos(la * 0.0174533);
-                        if (std::hypot(x, y) > 150.0) {
-                            far_away = true;
-                            return;
-                        }
-                    }
-                where[key_of(v)] = {la, lo};
-            }
-            far_away = false;
-            chosen.push_back(v);
+            const auto placed = [](const rg::LineVariant& l) { return l.lat != 0 || l.lon != 0; };
+            far_away = placed(v) && std::any_of(chosen.begin(), chosen.end(), [&](const rg::LineVariant& c) { // (one map for two cities would be all the land between them)
+                return placed(c) && std::hypot((c.lat - v.lat) * 111.2, (c.lon - v.lon) * 111.2 * std::cos(v.lat * 0.0174533)) > 150.0;
+            });
+            if (!far_away) chosen.push_back(v);
         } else if (!on && at >= 0) {
             far_away = false;
             chosen.erase(chosen.begin() + at);
         }
     }
-    bool searched = false;
     rg::Options opt;
     bool whole = true;
     int tiles = 20;
@@ -140,24 +110,9 @@ struct ImportState {
     bool buses_asked = false;
     char bus_filter[64]{};
     bool strip_closed = false;
-    // agencies' own files (GTFS) by city
-    struct Feeds {
-        std::vector<rg::Feed> v;
-        std::string error;
-        Cities cities;
-    };
-    std::future<Feeds> feeds_job;
-    Feeds feeds;
-    bool feeds_done = false;
-    std::future<std::pair<fs::path, std::string>> get_job;
-    std::atomic<std::uint64_t> got{0};
-    std::atomic<bool> stop_get{false};
-    std::string get_name, get_error;
-    rg::CityHit get_city;
     ~ImportState() {
-        stop_get = true;
-        if (sweep) sweep->stop = true;
-        for (auto& p : picks) p->sweep->stop = true;
+        finder.stop(); // (first: what follows may wait for a thread)
+        for (auto& t : takes) t->sweep->stop = true;
     } // (a download under way does not hold the exit)
 };
 ImportState& is() {
@@ -184,103 +139,14 @@ std::string sign_of(const rg::LineVariant& l) {
     return k == std::string::npos || k + 4 >= l.name.size() ? ends_of(l) : l.name.substr(k + 4);
 }
 
-// (on a worker) the places the name means; the ones known are not asked for again
-Cities look_up(Cities known, const std::string& city, const std::string& cc, std::string& err) {
-    const std::string text = city + "|" + cc;
-    if (known.text == text && !known.hits.empty()) return known;
-    return {text, rg::find_cities(city, err, cc)};
-}
-
-// Which "Córdoba"? True when another one was chosen.
-bool city_combo() {
-    auto& s = is();
-    if (s.cities.hits.size() < 2 || s.cities.text != std::string(s.city) + "|" + s.cc) return false;
-    bool changed = false;
-    s.city_at = (std::clamp)(s.city_at, 0, static_cast<int>(s.cities.hits.size()) - 1);
-    ImGui::SetNextItemWidth(300.f);
-    if (ImGui::BeginCombo("##which", s.cities.hits[static_cast<std::size_t>(s.city_at)].name.c_str())) {
-        for (int i = 0; i < static_cast<int>(s.cities.hits.size()); ++i) {
-            ImGui::PushID(i);
-            if (ImGui::Selectable(s.cities.hits[static_cast<std::size_t>(i)].name.c_str(), i == s.city_at) && i != s.city_at) s.city_at = i, changed = true;
-            ImGui::PopID();
-        }
-        ImGui::EndCombo();
-    }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Elegí la ciudad que querés: se busca de nuevo en ésa."));
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", tr_lit("Hay varias ciudades con ese nombre"));
-    return changed;
-}
-
-// The way there of a line and, where it is known, the way back.
-std::vector<std::size_t> there_and_back(const Group& g) {
-    const auto& lines = is().found.lines;
-    const auto& a = lines[g.at[0]];
-    if (g.at.size() == 2) return g.at;
-    for (std::size_t k = 1; k < g.at.size(); ++k) {
-        const auto& b = lines[g.at[k]];
-        if (!a.from.empty() && lower(a.from) == lower(b.to) && lower(a.to) == lower(b.from)) return {g.at[0], g.at[k]};
-    }
-    return {g.at[0]};
-}
-
-void group_found(bool pick) {
-    auto& s = is();
-    const bool all = s.found_line.empty();
-    s.groups.clear();
-    s.countries.clear();
-    std::map<std::string, std::vector<std::size_t>> with; // company and number -> its groups
-    for (std::size_t i = 0; i < s.found.lines.size(); ++i) {
-        const auto& l = s.found.lines[i];
-        const std::string who = l.op.empty() ? l.network : l.op;
-        const std::string base = lower(who + "|" + l.ref + (s.world ? std::string() : "|" + l.place));
-        auto& at = with[base];
-        // (in the world's list, there and back of a line may be nearer to different towns: by distance)
-        const auto same = std::find_if(at.begin(), at.end(), [&](std::size_t k) {
-            if (!s.world) return true;
-            const auto& o = s.found.lines[s.groups[k].at[0]];
-            return std::hypot((o.lat - l.lat) * 111.2, (o.lon - l.lon) * 111.2 * std::cos(l.lat * 0.0174533)) < 15.0;
-        });
-        std::size_t k;
-        if (same == at.end()) {
-            Group n;
-            n.key = base + "|" + std::to_string(l.osm_id) + "|" + std::to_string(at.size());
-            n.number = std::atoi(l.ref.c_str());
-            n.title = l.ref + "  " + who;
-            n.place = l.place;
-            k = s.groups.size();
-            at.push_back(k);
-            s.groups.push_back(std::move(n));
-            ++s.countries[l.cc];
-        } else k = *same;
-        auto& g = s.groups[k];
-        g.rank = all || s.world ? 0 : (std::min)(g.rank, rg::line_rank(l, s.found_line));
-        g.at.push_back(i);
-        g.text += lower(l.ref + " " + ends_of(l) + " " + l.name + " " + who + " " + l.network + " " + l.place + "\n");
-    }
-    if (s.world) { // by country and town; the ones not placed yet at the end
-        const auto name = [&](const Group& g) { return rg::country_name(s.found.lines[g.at[0]].cc); };
-        std::vector<std::pair<std::string, Group>> v;
-        for (auto& g : s.groups) v.emplace_back((s.found.lines[g.at[0]].cc.empty() ? "\xff" : "") + name(g) + "|" + g.place, std::move(g));
-        std::stable_sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-        s.groups.clear();
-        for (auto& [k, g] : v) s.groups.push_back(std::move(g));
-        return;
-    }
-    std::stable_sort(s.groups.begin(), s.groups.end(), [](const Group& a, const Group& b) { return a.rank < b.rank; });
-    if (all) { // 2, 10, 27, then the ones with a name
-        std::stable_sort(s.groups.begin(), s.groups.end(), [](const Group& a, const Group& b) {
-            const int x = a.number > 0 ? a.number : INT_MAX, y = b.number > 0 ? b.number : INT_MAX;
-            return std::tie(x, a.title) < std::tie(y, b.title);
-        });
-        return;
-    }
-    if (s.groups.empty() || !pick) return;
-    // there and back of the line itself; where several fit as well, the user says which
-    const auto& g = s.groups[0];
-    if (s.groups.size() > 1 && s.groups[1].rank == g.rank) return;
-    if (g.at.size() > 2) s.open_key = g.key;
-    for (const std::size_t i : there_and_back(g)) s.choose(s.found.lines[i], true);
+// The way it goes most and, where it is known, the way back.
+std::vector<std::size_t> there_and_back(const std::vector<rg::LineVariant>& v) {
+    if (v.empty()) return {};
+    if (v.size() == 2) return {0, 1};
+    const auto& a = v[0];
+    for (std::size_t k = 1; k < v.size(); ++k)
+        if (!a.from.empty() && lower(a.from) == lower(v[k].to) && lower(a.to) == lower(v[k].from)) return {0, k};
+    return {0};
 }
 
 template <class T> bool ready(std::future<T>& f) {
@@ -362,87 +228,6 @@ void draw_progress(const rg::Snapshot& p, bool small_box) {
 }
 
 fs::path gtfs_cache() { return omsi_root_for_merge() / ".feditor" / "gtfs"; }
-
-void draw_feeds() {
-    auto& s = is();
-    if (ready(s.feeds_job)) {
-        s.feeds = s.feeds_job.get();
-        s.feeds_done = true;
-        if (s.feeds.cities.text != s.cities.text) s.city_at = 0;
-        if (!s.feeds.cities.hits.empty()) s.cities = s.feeds.cities;
-    }
-    if (ready(s.get_job)) {
-        auto r = s.get_job.get();
-        s.get_error = r.second;
-        if (!r.first.empty()) s.gtfs = r.first, s.gtfs_city = s.get_city, s.source = 2;
-    }
-    const bool busy = s.feeds_job.valid();
-    bool again = false;
-    ImGui::SetNextItemWidth(300.f);
-    const bool enter = ImGui::InputTextWithHint("##city", tr_lit("Ciudad (ej. Buenos Aires)"), s.city, sizeof(s.city), ImGuiInputTextFlags_EnterReturnsTrue);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("La ciudad donde trabaja la empresa."));
-    ImGui::SameLine();
-    ImGui::BeginDisabled(busy || s.city[0] == '\0');
-    if (ImGui::Button(busy ? tr_lit("Buscando...") : tr_lit("Buscar empresas"), ImVec2(-1.f, 0.f)) || (enter && !busy && s.city[0])) again = true;
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr_lit("Lista las empresas que publican sus recorridos en esa ciudad."));
-    ImGui::BeginDisabled(busy);
-    again |= city_combo();
-    ImGui::EndDisabled();
-    if (again && !busy) {
-        s.feeds = {};
-        s.feeds_done = false;
-        s.feeds_job = std::async(std::launch::async, [city = std::string(s.city), cc = s.cc, known = s.cities, at = s.city_at, dir = gtfs_cache()] {
-            ImportState::Feeds f;
-            f.cities = look_up(known, city, cc, f.error);
-            const std::size_t k = f.cities.text == known.text ? static_cast<std::size_t>(at) : 0;
-            if (k < f.cities.hits.size()) f.v = rg::find_feeds(f.cities.hits[k], dir, f.error);
-            return f;
-        });
-    }
-    if (s.feeds_done && s.feeds.v.empty()) ImGui::TextColored(theme::rgb(theme::warning), "%s", s.feeds.error.c_str());
-    if (!s.feeds.v.empty()) {
-        ImGui::BeginChild("##feeds", ImVec2(0.f, (std::min)(200.f, 16.f + ImGui::GetFrameHeightWithSpacing() * static_cast<float>(s.feeds.v.size()))), ImGuiChildFlags_Borders);
-        for (std::size_t i = 0; i < s.feeds.v.size(); ++i) {
-            const auto& f = s.feeds.v[i];
-            ImGui::PushID(static_cast<int>(i));
-            ImGui::BeginDisabled(s.get_job.valid());
-            const bool use = ImGui::Button(tr_lit("Usar"));
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Baja el archivo de esta empresa (una sola vez) y busca la línea ahí."));
-            if (use) {
-                s.got = 0;
-                s.stop_get = false;
-                s.get_error.clear();
-                s.get_name = f.provider;
-                s.get_city = s.city_at < static_cast<int>(s.feeds.cities.hits.size()) && s.cities.text == s.feeds.cities.text
-                                 ? s.feeds.cities.hits[static_cast<std::size_t>(s.city_at)]
-                                 : rg::CityHit{};
-                s.get_job = std::async(std::launch::async, [f, dir = gtfs_cache(), &s] {
-                    std::string e;
-                    auto p = rg::download_feed(f, dir, e, s.got, s.stop_get);
-                    return std::pair{p, e};
-                });
-            }
-            ImGui::EndDisabled();
-            ImGui::SameLine();
-            ImGui::TextUnformatted(f.provider.c_str());
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s%s", f.place.c_str(), f.old ? tr_lit(" · datos viejos") : "");
-            if (!f.license.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", f.license.c_str());
-            ImGui::PopID();
-        }
-        ImGui::EndChild();
-    }
-    if (s.get_job.valid()) {
-        ImGui::Text(tr_lit("Bajando %s: %.1f MB"), s.get_name.c_str(), static_cast<double>(s.got.load()) / 1048576.0);
-        ImGui::SameLine();
-        if (ImGui::SmallButton(tr_lit("Detener"))) s.stop_get = true;
-    } else if (!s.get_error.empty()) {
-        ImGui::TextColored(theme::rgb(theme::warning), "%s", s.get_error.c_str());
-    } else if (!s.gtfs.empty()) {
-        ImGui::TextDisabled("%s %s", tr_lit("Archivo listo:"), s.get_name.empty() ? path_utf8(s.gtfs.filename()).c_str() : s.get_name.c_str());
-    }
-}
 
 // A map generated up to 1.29 whose timetables name the wrong tiles: says so, and puts it right on a click. The map is
 // read on a thread of its own, once and again each time its global.cfg changes.
@@ -612,7 +397,7 @@ std::string free_folder(std::string line) {
 
 // ---- the window, a screen for each step ----
 
-const char* const kSteps[4] = {"1. Buscar", "2. Elegir la línea", "3. Qué generar", "4. Mapa y servicio"}; // (through tr_lit below)
+const char* const kSteps[4] = {"1. País", "2. Línea", "3. Qué generar", "4. Mapa y servicio"}; // (through tr_lit below)
 
 // What a control does, on hover (also when it cannot be used now).
 void tip(const char* t) {
@@ -646,419 +431,493 @@ std::string fit(const std::string& t, float w) {
     return t.substr(0, lo) + "...";
 }
 
-// A combo with every country, by name, with a box to type part of it.
-bool country_combo(const char* id, std::string& cc) {
-    static std::vector<std::pair<std::string, std::string>> s_all; // name, code
+// Every country, by its name in the editor's language (made on a worker: Windows' own names take a while).
+struct Land {
+    std::string cc, name, plain;
+};
+const std::vector<Land>& lands() {
+    static std::vector<Land> s_all;
     static std::string s_lang;
-    static char s_find[48]{};
-    if (s_lang != i18n::language_code()) {
+    static std::future<std::vector<Land>> s_job;
+    if (ready(s_job)) s_all = s_job.get();
+    if (s_lang != i18n::language_code() && !s_job.valid()) {
         s_lang = i18n::language_code();
-        s_all.clear();
-        for (const auto& c : rg::country_codes()) s_all.emplace_back(rg::country_name(c), c);
-        std::sort(s_all.begin(), s_all.end());
+        s_job = std::async(std::launch::async, [] {
+            std::vector<Land> v;
+            for (const auto& c : rg::country_codes()) {
+                Land l{c, rg::country_name(c), {}};
+                l.plain = rg::plain_text(l.name);
+                v.push_back(std::move(l));
+            }
+            std::sort(v.begin(), v.end(), [](const Land& a, const Land& b) { return a.plain < b.plain; });
+            return v;
+        });
     }
-    bool changed = false;
-    const std::string now = cc.empty() ? std::string(tr_lit("Todos los países")) : rg::country_name(cc);
-    if (ImGui::BeginCombo(id, now.c_str(), ImGuiComboFlags_HeightLarge)) {
-        if (ImGui::IsWindowAppearing()) s_find[0] = '\0';
-        ImGui::SetNextItemWidth(-1.f);
-        ImGui::InputTextWithHint("##find", tr_lit("Escribí parte del nombre"), s_find, sizeof(s_find));
-        const auto nd = lower(s_find);
-        if (nd.empty() && ImGui::Selectable(tr_lit("Todos los países"), cc.empty())) changed = !cc.empty(), cc.clear();
-        for (const auto& [name, code] : s_all) {
-            if (!nd.empty() && lower(name).find(nd) == std::string::npos && lower(code) != nd) continue;
-            if (ImGui::Selectable((name + "##" + code).c_str(), code == cc)) changed = cc != code, cc = code;
-        }
-        ImGui::EndCombo();
-    }
-    return changed;
+    return s_all;
 }
 
-bool pasted_link() {
-    const auto& s = is();
-    return s.source == 3 ? rg::pasted_relation(s.relation) > 0 : s.source == 0 && (rg::pasted_relation(s.city) > 0 || rg::pasted_relation(s.line) > 0);
-}
-
-// Everything the search depends on: another one, another search.
-std::string asked_for() {
-    const auto& s = is();
-    std::string o = std::to_string(s.source) + "|" + s.line + "|";
-    if (s.source == 0) o += std::string(s.city) + "|" + s.cc;
-    else if (s.source == 3) o += s.relation;
-    else if (s.source != 4) o += path_utf8(s.gtfs);
-    return o;
+bool pending() { // a line ticked whose ways are not here yet
+    const auto& t = is().takes;
+    return std::any_of(t.begin(), t.end(), [](const auto& k) { return !k->dropped && k->state < 2; });
 }
 
 // What a step lacks to go on ("" nothing).
 std::string missing(int step) {
     const auto& s = is();
     if (step == 0) {
-        const auto is_link = [](const char* t) { return std::strstr(t, "://") || std::strstr(t, "goo.gl") || std::strstr(t, "maps.app"); };
-        if (s.source == 0) {
-            if (!pasted_link() && (is_link(s.city) || is_link(s.line))) return tr_lit("Acá no van links de Google Maps: escribí el nombre de la ciudad, por ejemplo Viareggio.");
-            if (!s.city[0] && !s.line[0]) return tr_lit("Falta escribir una ciudad, un número de línea o los dos.");
-        }
         if (s.source == 1 && s.gtfs.empty()) return tr_lit("Falta elegir el archivo GTFS (.zip).");
-        if (s.source == 2 && s.gtfs.empty()) return tr_lit("Falta elegir la empresa: buscá su ciudad y tocá Usar.");
-        if (s.source == 3 && !pasted_link()) return tr_lit("Falta pegar el link o el número de la relación.");
+        if (s.source == 0 && s.cc.empty()) return tr_lit("Falta elegir el país.");
     }
-    if (step == 1 && s.chosen.empty()) return tr_lit("Falta marcar al menos una línea.");
+    if (step == 1 && s.chosen.empty()) return pending() ? tr_lit("Esperá: estoy bajando los datos oficiales de la línea.") : tr_lit("Falta marcar al menos una línea.");
     if (step == 3) {
-        for (const auto& c : s.chosen)
-            if (c.osm_id) return tr_lit("Esperá: estoy buscando el recorrido oficial (GTFS) de una de las líneas.");
+        if (pending()) return tr_lit("Esperá: estoy bajando los datos oficiales de la línea.");
         if (rg::global_job().snapshot().running) return tr_lit("Ya se está generando un mapa: esperá a que termine o detenelo.");
         if (const auto why = map::invalid_map_folder_reason(omsi_root_for_merge(), s.folder); !why.empty()) return tr_lit(why.c_str());
     }
     return {};
 }
 
-void start_search() {
+// The finder follows what is on screen; it answers on its own threads.
+void tell_finder() {
     auto& s = is();
-    if (s.search.valid()) { // (the one under way ends first)
-        if (s.sweep) s.sweep->stop = true;
-        s.search_again = true;
-        return;
+    const std::string of = s.source == 1 ? path_utf8(s.gtfs) : s.cc;
+    if (of != s.finding) {
+        s.finding = of;
+        s.zone.clear();
+        if (s.source == 1) s.finder.own(s.gtfs);
+        else s.finder.country(s.cc);
     }
-    s.search_again = false;
-    s.asked = asked_for();
-    s.found = {};
-    s.groups.clear();
-    s.countries.clear();
-    s.only_cc.clear();
-    s.searched = false;
-    s.far_away = false;
-    s.found_line = s.source == 3 ? "" : s.line;
-    s.open_key.clear();
-    s.filter[0] = '\0';
-    const bool pasted = s.pasted = pasted_link();
-    s.world = s.source == 0 && !pasted && !s.city[0];
-    s.sweep = s.source == 4 || (s.source == 0 && !pasted) ? std::make_shared<rg::Sweep>() : nullptr;
-    s.sweep_seen = 0;
-    s.search = std::async(std::launch::async, [sweep = s.sweep, cache = gtfs_cache(), src = s.source, city = std::string(s.source == 3 ? s.relation : s.city),
-                                               line = std::string(s.source == 3 ? "" : s.line), zip = s.gtfs, of = s.gtfs_city, known = s.cities, at = s.city_at, pasted, cc = s.cc,
-                                               world = s.world] {
-        Found f;
-        if (src == 4) {
-            rg::CityHit c; // (the city, the conurbano and La Plata)
-            c.name = "Buenos Aires", c.cc = "AR", c.country = rg::country_name("AR");
-            c.s = -35.1, c.n = -34.25, c.w = -59.1, c.e = -57.8, c.lat = -34.6, c.lon = -58.44;
-            f.placed = true, f.lat = c.lat, f.lon = c.lon;
-            rg::search_everywhere(c, line, cache, sweep);
-            std::lock_guard<std::mutex> lk(sweep->mu);
-            f.lines = sweep->lines;
-            if (f.lines.empty()) f.error = sweep->error;
-            return f;
-        }
-        if (src == 1 || src == 2) {
-            f.lines = rg::search_gtfs(zip, line, of.name.empty() ? nullptr : &of, f.error);
-            return f;
-        }
-        if (pasted) {
-            f.lines = rg::search_lines(city, line, f.error);
-            return f;
-        }
-        if (world) {
-            rg::search_world(line, cc, sweep);
-        } else {
-            f.cities = look_up(known, city, cc, f.error);
-            const std::size_t k = f.cities.text == known.text ? static_cast<std::size_t>(at) : 0;
-            if (k >= f.cities.hits.size()) return f;
-            const auto& c = f.cities.hits[k];
-            f.placed = true, f.lat = c.lat, f.lon = c.lon;
-            rg::search_everywhere(c, line, cache, sweep);
-        }
-        std::lock_guard<std::mutex> lk(sweep->mu);
-        f.lines = sweep->lines;
-        if (f.lines.empty()) f.error = sweep->error;
-        return f;
-    });
+    if (const std::string q = std::string(s.line) + "\n" + s.zone; q != s.asked) {
+        s.asked = q;
+        s.finder.ask(s.line, s.zone);
+    }
 }
 
-// The lines ticked in the world's list, or pasted as a link: OpenStreetMap only says which line of which town it is. Their
-// city's official files are looked through, one line after another, and the ways found there go in the map; a line no
-// agency publishes does not.
-void run_picks() {
+std::shared_ptr<ImportState::Take> take_of(const std::string& id) {
+    for (const auto& t : is().takes)
+        if (!t->dropped && t->hit.id == id) return t;
+    return nullptr;
+}
+bool in_map(const ImportState::Take& t) {
+    return std::any_of(t.got.begin(), t.got.end(), [](const auto& v) { return is().chosen_at(v) >= 0; });
+}
+void put_in(const ImportState::Take& t) {
+    for (const std::size_t i : there_and_back(t.got)) is().choose(t.got[i], true);
+}
+
+void tick(const rg::LineHit& h, bool on) {
     auto& s = is();
-    std::erase_if(s.picks, [](const auto& p) { return p->dropped && !p->job.valid(); });
+    const auto t = take_of(h.id);
+    if (t && t->state == 2) { // (its ways stay at hand)
+        if (on) put_in(*t);
+        else
+            for (const auto& v : t->got) s.choose(v, false);
+        return;
+    }
+    if (t) t->dropped = true, t->sweep->stop = true;
+    if (!on) return;
+    auto n = std::make_shared<ImportState::Take>();
+    n->hit = h;
+    n->cc = s.source == 1 ? std::string() : s.cc;
+    s.takes.push_back(std::move(n));
+}
+
+// One file at a time: the next line is often in the same one.
+void run_takes() {
+    auto& s = is();
+    std::erase_if(s.takes, [](const auto& t) { return t->dropped && !t->job.valid(); });
     bool busy = false;
-    for (auto& p : s.picks) {
-        if (ready(p->job)) {
-            p->got = p->job.get();
-            p->state = p->got.empty() ? 3 : 2;
-            if (p->state == 3 && !p->dropped)
-                for (const auto& o : p->osm) s.choose(o, false);
-            if (p->state == 2 && !p->dropped) {
-                std::vector<rg::LineVariant> still; // (one of its ways may have been taken out)
-                for (const auto& o : p->osm)
-                    if (s.chosen_at(o) >= 0) still.push_back(o);
-                if (still.size() < p->osm.size()) p->got = rg::official_of(p->got, still);
-                std::size_t at = s.chosen.size();
-                bool any = false;
-                for (const auto& o : p->osm)
-                    if (const int k = s.chosen_at(o); k >= 0) {
-                        at = (std::min)(at, static_cast<std::size_t>(k));
-                        s.chosen.erase(s.chosen.begin() + k);
-                        any = true;
-                    }
-                if (any) {
-                    std::erase_if(p->got, [&](const rg::LineVariant& v) { return s.chosen_at(v) >= 0; });
-                    for (const auto& v : p->got) s.where[ImportState::key_of(v)] = {p->osm[0].lat, p->osm[0].lon};
-                    s.chosen.insert(s.chosen.begin() + static_cast<std::ptrdiff_t>((std::min)(at, s.chosen.size())), p->got.begin(), p->got.end());
-                }
+    for (auto& t : s.takes) {
+        if (ready(t->job)) {
+            t->got = t->job.get();
+            {
+                std::lock_guard<std::mutex> lk(t->sweep->mu);
+                t->error = t->sweep->error;
             }
+            t->state = t->got.empty() ? 3 : 2;
+            if (!t->dropped && t->state == 2) put_in(*t);
+            s.finder.again(); // (that file is on the disk now)
         }
-        const auto& ways = p->state == 2 ? p->got : p->osm;
-        if (!p->dropped && p->state != 3 && std::none_of(ways.begin(), ways.end(), [&](const auto& o) { return s.chosen_at(o) >= 0; })) {
-            p->dropped = true; // (taken out meanwhile)
-            p->sweep->stop = true;
-        }
-        busy |= p->job.valid();
+        busy |= t->job.valid();
     }
     if (busy) return;
-    for (auto& p : s.picks)
-        if (p->state == 0 && !p->dropped) {
-            p->state = 1;
-            p->job = std::async(std::launch::async, [osm = p->osm, dir = gtfs_cache(), sweep = p->sweep] { return rg::find_official(osm, dir, sweep); });
+    for (auto& t : s.takes)
+        if (t->state == 0 && !t->dropped) {
+            t->state = 1;
+            t->job = std::async(std::launch::async, [hit = t->hit, cc = t->cc, dir = gtfs_cache(), sweep = t->sweep] { return rg::ways_of(hit, cc, dir, sweep); });
             break;
         }
 }
 
-// Is this way in the map, itself or as its official one?
-std::shared_ptr<ImportState::Pick> pick_of(const rg::LineVariant& v) {
-    if (v.osm_id)
-        for (auto& p : is().picks)
-            if (!p->dropped && p->state == 2 && std::any_of(p->osm.begin(), p->osm.end(), [&](const auto& o) { return o.osm_id == v.osm_id; }) &&
-                std::any_of(p->got.begin(), p->got.end(), [](const auto& g) { return is().chosen_at(g) >= 0; }))
-                return p;
-    return nullptr;
+// "bajando el archivo de su empresa (45 de 209 MB)"
+std::string doing(const ImportState::Take& t) {
+    if (t.state == 0) return tr_lit("en espera");
+    std::string now;
+    {
+        std::lock_guard<std::mutex> lk(t.sweep->mu);
+        now = t.sweep->now;
+    }
+    const std::uint64_t got = t.sweep->bytes;
+    if (got > 0 && got < t.hit.size) {
+        char b[64];
+        std::snprintf(b, sizeof(b), tr_lit(" (%d de %d MB)"), static_cast<int>(got >> 20), static_cast<int>(t.hit.size >> 20));
+        now += b;
+    }
+    return now;
 }
-bool in_map(const rg::LineVariant& v) { return is().chosen_at(v) >= 0 || pick_of(v); }
 
-void tick(const std::vector<rg::LineVariant>& v, bool on) {
+// An OpenStreetMap link was looked up: its line is searched for in its country.
+void read_link(const ImportState::Linked& r) {
     auto& s = is();
-    if (!on) {
-        for (const auto& l : v) {
-            if (const auto p = pick_of(l)) {
-                for (const auto& g : p->got) s.choose(g, false);
-                p->dropped = true;
-            }
-            s.choose(l, false);
+    const std::string line = r.line.ref.empty() ? r.line.name : r.line.ref;
+    if (line.empty()) {
+        s.link_said = r.error.empty() ? std::string(tr_lit("Ese link no es de una línea de colectivo.")) : r.error;
+        return;
+    }
+    std::snprintf(s.line, sizeof(s.line), "%s", line.c_str());
+    s.zone.clear();
+    s.source = 0;
+    char b[800];
+    if (r.line.cc.empty()) {
+        std::snprintf(b, sizeof(b), tr_lit("El link es la línea %s, pero no dice de qué país: elegilo de la lista."), line.c_str());
+        s.cc.clear();
+        s.go_to = 0;
+    } else {
+        const auto& who = r.line.op.empty() ? r.line.network : r.line.op;
+        std::snprintf(b, sizeof(b), tr_lit("El link es la línea %s de %s. Marcá en la lista la que corresponde."), line.c_str(), (who.empty() ? r.line.place : who + ", " + r.line.place).c_str());
+        s.cc = r.line.cc;
+        s.go_to = 1;
+    }
+    s.link_said = b;
+}
+
+// The other ways in: a file of one's own, a link.
+void draw_more(bool& next) {
+    auto& s = is();
+    if (!ImGui::CollapsingHeader(tr_lit("Más opciones"))) {
+        tip(tr_lit("Otras formas de encontrar la línea: con un archivo GTFS tuyo o con un link de OpenStreetMap."));
+        return;
+    }
+    const float x = (std::max)(ImGui::CalcTextSize(tr_lit("Archivo GTFS (.zip)")).x, ImGui::CalcTextSize(tr_lit("Link de OpenStreetMap")).x) + 24.f;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(tr_lit("Archivo GTFS (.zip)"));
+    ImGui::SameLine(x);
+    if (ImGui::Button((s.gtfs.empty() ? std::string(tr_lit("Elegir archivo...")) : path_utf8(s.gtfs.filename())).c_str(), ImVec2(-1.f, 0.f))) {
+        wchar_t file[MAX_PATH]{};
+        OPENFILENAMEW o{};
+        o.lStructSize = sizeof(o);
+        o.hwndOwner = GetActiveWindow();
+        o.lpstrFilter = L"GTFS (*.zip)\0*.zip\0";
+        o.lpstrFile = file;
+        o.nMaxFile = MAX_PATH;
+        o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        if (GetOpenFileNameW(&o)) s.gtfs = file, s.source = 1, s.link_said.clear(), next = true;
+    }
+    tip(tr_lit("Un archivo GTFS que ya tengas: el .zip con recorridos, paradas y horarios que publican las empresas."));
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(tr_lit("Link de OpenStreetMap"));
+    ImGui::SameLine(x);
+    const char* const go = tr_lit("Buscar");
+    const float bw = ImGui::CalcTextSize(go).x + ImGui::GetStyle().FramePadding.x * 2.f + 8.f;
+    ImGui::SetNextItemWidth(-bw - ImGui::GetStyle().ItemSpacing.x);
+    const bool enter = ImGui::InputTextWithHint("##relation", "https://www.openstreetmap.org/relation/...", s.link, sizeof(s.link), ImGuiInputTextFlags_EnterReturnsTrue);
+    tip(tr_lit("El link o el número de una relación de OpenStreetMap: sirve para saber qué línea es. El recorrido, las paradas y el horario salen de los datos oficiales (GTFS)."));
+    ImGui::SameLine();
+    const bool can = rg::pasted_relation(s.link) > 0 && !s.link_job.valid();
+    ImGui::BeginDisabled(!can);
+    if (ImGui::Button(go, ImVec2(bw, 0.f)) || (enter && can)) {
+        s.link_said.clear();
+        s.link_job = std::async(std::launch::async, [link = std::string(s.link)] {
+            ImportState::Linked r;
+            r.line = rg::line_of_link(link, r.error);
+            return r;
+        });
+    }
+    ImGui::EndDisabled();
+    if (!can && !s.link_job.valid()) tip(tr_lit("Falta pegar el link o el número de la relación."));
+    if (s.link_job.valid()) say_dim(tr_lit("Buscando..."));
+}
+
+void step_country(bool& next) {
+    auto& s = is();
+    say_dim(tr_lit("¿En qué país anda la línea? La ciudad no hace falta: en el paso siguiente la buscás por número o por nombre."));
+    const auto known = s.finder.countries();
+    if (s.cc.empty() && s.link_said.empty() && known->ready) s.cc = known->recent.empty() ? s.home : known->recent[0];
+    if (!s.link_said.empty()) say(s.link_said.c_str(), theme::rgb(theme::warning));
+    if (std::exchange(s.type_here, false)) ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(-1.f);
+    const bool enter = ImGui::InputTextWithHint("##land", tr_lit("Buscar país"), s.land, sizeof(s.land), ImGuiInputTextFlags_EnterReturnsTrue);
+    guide_mark("route_search");
+    tip(tr_lit("Escribí parte del nombre y tocá el país de la lista. Con Enter se elige el primero."));
+    const auto& all = lands();
+    const std::string nd = rg::plain_text(s.land);
+    static float s_below = 60.f; // (what goes under the list, as tall as it was in the last frame)
+    ImGui::BeginChild("##lands", ImVec2(0.f, (std::max)(170.f, ImGui::GetContentRegionAvail().y - s_below - ImGui::GetStyle().ItemSpacing.y)), ImGuiChildFlags_Borders);
+    const float name_x = ImGui::GetStyle().WindowPadding.x + ImGui::CalcTextSize("WW").x + 16.f, right = ImGui::GetContentRegionMax().x;
+    const Land* first = nullptr;
+    const auto row = [&](const Land& l) {
+        if (!first) first = &l;
+        ImGui::PushID(l.cc.c_str());
+        if (ImGui::Selectable("##land", s.source == 0 && s.cc == l.cc)) s.cc = l.cc, s.source = 0, s.link_said.clear(), next = true;
+        ImGui::SameLine(ImGui::GetStyle().WindowPadding.x);
+        ImGui::TextColored(theme::rgb(theme::accent), "%s", l.cc.c_str());
+        ImGui::SameLine(name_x);
+        ImGui::TextUnformatted(l.name.c_str());
+        if (const auto n = known->files.find(l.cc); n != known->files.end()) {
+            char b[96];
+            std::snprintf(b, sizeof(b), n->second == 1 ? tr_lit("%d archivo oficial") : tr_lit("%d archivos oficiales"), n->second);
+            ImGui::SameLine(right - ImGui::CalcTextSize(b).x);
+            ImGui::TextDisabled("%s", b);
+        }
+        ImGui::PopID();
+    };
+    const auto at_top = [&](const char* title, const std::vector<std::string>& v) {
+        ImGui::PushID(title);
+        ImGui::TextDisabled("%s", title);
+        for (const auto& c : v)
+            if (const auto l = std::find_if(all.begin(), all.end(), [&](const Land& k) { return k.cc == c; }); l != all.end()) row(*l);
+        ImGui::PopID();
+        ImGui::Separator();
+    };
+    if (nd.empty() && !all.empty() && known->ready) {
+        if (!known->recent.empty()) at_top(tr_lit("Los últimos que usaste"), known->recent);
+        else if (!s.home.empty()) at_top(tr_lit("El de tu Windows"), {s.home});
+    }
+    for (const auto& l : all)
+        if (nd.empty() || l.plain.find(nd) != std::string::npos || (nd.size() == 2 && lower(l.cc) == nd)) row(l);
+    if (!first && !all.empty()) say_dim(tr_lit("Ningún país con ese nombre."));
+    ImGui::EndChild();
+    if (enter && first) s.cc = first->cc, s.source = 0, s.link_said.clear(), next = true;
+    const float y0 = ImGui::GetCursorPosY();
+    draw_more(next);
+    if (!live_map_dir().empty()) {
+        const bool busy = rg::global_job().snapshot().running;
+        if (ImGui::CollapsingHeader(tr_lit("Ampliar el mapa abierto"))) draw_extend(busy);
+        else tip(tr_lit("Suma tiles con calles y casas reales al borde del mapa que tenés abierto, sin tocar lo que ya tiene."));
+        if (ImGui::CollapsingHeader(tr_lit("Cambiar el bus de las líneas del mapa abierto"))) {
+            static std::string s_bus = "Vehicles\\MAN_NL_NG\\MAN_EN92_main.bus";
+            ImGui::SetNextItemWidth(-120.f);
+            bus_combo("##openbus", s_bus);
+            ImGui::SameLine();
+            if (ImGui::Button(tr_lit("Aplicar"), ImVec2(-1.f, 0.f))) request_set_bus(s_bus);
+            tip(tr_lit("Pone este bus en los horarios del mapa abierto. El mapa no cambia."));
+        } else tip(tr_lit("Pone este bus en los horarios del mapa abierto. El mapa no cambia."));
+    }
+    s_below = (std::max)(0.f, ImGui::GetCursorPosY() - y0);
+}
+
+// How far the search is, who did not answer, and what can be done about it.
+void draw_state(const rg::LineFinder::View& v) {
+    auto& s = is();
+    char b[800]; // (a sentence in Russian takes twice the bytes)
+    if (v.reading && v.left > 0) {
+        if (ImGui::SmallButton((std::string(tr_lit("Detener")) + "##find").c_str())) s.finder.stop();
+        tip(tr_lit("Deja de revisar empresas. Lo que ya apareció queda, y podés seguir cuando quieras."));
+        ImGui::SameLine();
+        std::snprintf(b, sizeof(b), tr_lit("Empresas revisadas: %d de %d"), v.files - v.left, v.files);
+        ImGui::ProgressBar(static_cast<float>(v.files - v.left) / static_cast<float>((std::max)(1, v.files)), ImVec2(-1.f, ImGui::GetTextLineHeight() + 4.f), b);
+        if (v.first) {
+            std::snprintf(b, sizeof(b), tr_lit("Es la primera vez en este país: leo sólo la lista de líneas de cada empresa, no sus archivos enteros (%.1f MB hasta ahora). Queda en tu PC: después es inmediato y anda sin internet."), v.mb);
+            say_dim(b);
+        }
+    } else if (v.reading) {
+        say_dim(v.files > 0 ? tr_lit("Mirando si hay empresas nuevas...") : tr_lit("Buscando las empresas de este país..."));
+    } else if (v.stopped && v.left > 0) {
+        std::snprintf(b, sizeof(b), tr_lit("Búsqueda detenida: faltan %d empresas."), v.left);
+        ImGui::TextColored(theme::rgb(theme::warning), "%s", b);
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr_lit("Seguir buscando"))) s.finder.retry();
+    } else if (!v.own && v.files > 0) {
+        std::snprintf(b, sizeof(b), tr_lit("%d empresas revisadas, %d recorridos en la lista."), v.files, v.lines);
+        ImGui::TextDisabled("%s", b);
+    }
+    if (v.reading) return;
+    if (!v.error.empty()) {
+        say(v.lines > 0 && !v.own ? tr_lit("No pude actualizar la lista (¿sin conexión?): uso la que está guardada en tu PC.") : v.error.c_str(), theme::rgb(theme::warning));
+        if (!v.own && ImGui::SmallButton((std::string(tr_lit("Reintentar")) + "##all").c_str())) s.finder.retry();
+    } else if (!v.silent.empty()) {
+        if (ImGui::SmallButton((std::string(tr_lit("Reintentar")) + "##silent").c_str())) s.finder.retry();
+        tip(tr_lit("Vuelve a preguntarles sólo a las que no respondieron."));
+        ImGui::SameLine();
+        std::snprintf(b, sizeof(b), v.silent.size() == 1 ? tr_lit("%d empresa no respondió: ") : tr_lit("%d empresas no respondieron: "), static_cast<int>(v.silent.size()));
+        std::string who;
+        for (std::size_t i = 0; i < v.silent.size() && i < 25; ++i) who += (i ? ", " : "") + v.silent[i];
+        if (v.silent.size() > 25) who += "...";
+        ImGui::TextColored(theme::rgb(theme::warning), "%s", fit(b + who, ImGui::GetContentRegionAvail().x).c_str());
+        tip(who.c_str());
+    }
+}
+
+// Nothing found: why, and what to try.
+void draw_none(const rg::LineFinder::View& v) {
+    auto& s = is();
+    char b[800];
+    if (v.reading) {
+        if (v.left > 0) {
+            std::snprintf(b, sizeof(b), tr_lit("Todavía no apareció: quedan %d empresas por revisar."), v.left);
+            say_dim(b);
         }
         return;
     }
-    auto p = std::make_shared<ImportState::Pick>();
-    for (const auto& l : v) {
-        if (in_map(l)) continue;
-        s.choose(l, true);
-        if (s.chosen_at(l) >= 0 && l.osm_id) p->osm.push_back(l);
-    }
-    if (!p->osm.empty()) s.picks.push_back(std::move(p));
-}
-
-// "Autolinee Toscane  ·  Viareggio, Italia  ·  12.3 km  ·  30 paradas  ·  con horario oficial"
-std::string details_of(const rg::LineVariant& l) {
-    std::string o;
-    const auto add = [&](const std::string& t) {
-        if (!t.empty()) o += (o.empty() ? "" : "  ·  ") + t;
-    };
-    add(l.place);
-    add(l.op.empty() ? l.network : l.op);
-    char b[64];
-    if (l.km > 0) std::snprintf(b, sizeof(b), "%.1f km", l.km), add(b);
-    if (l.stops > 0) std::snprintf(b, sizeof(b), tr_lit("%d paradas"), l.stops), add(b);
-    add(l.gtfs_zip.empty() && l.osm_id ? tr_lit("al marcarla se busca su recorrido oficial (GTFS)") : tr_lit("datos oficiales (GTFS)"));
-    return o;
-}
-
-void step_search(bool& go) {
-    auto& s = is();
-    if (s.source == 0) say_dim(tr_lit("Escribí tu ciudad, el número de la línea, o los dos: con uno solo alcanza."));
-    bool enter = false;
-    const float x = (std::max)({ImGui::CalcTextSize(tr_lit("Ciudad")).x, ImGui::CalcTextSize(tr_lit("Línea")).x, ImGui::CalcTextSize(tr_lit("País")).x}) + 24.f;
-    const auto label = [&](const char* t) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(t);
-        ImGui::SameLine(x);
-        ImGui::SetNextItemWidth(-1.f);
-    };
-    ImGui::Spacing();
-    if (s.source == 0) {
-        label(tr_lit("Ciudad"));
-        enter |= ImGui::InputTextWithHint("##city", tr_lit("Ciudad (ej. Buenos Aires)"), s.city, sizeof(s.city), ImGuiInputTextFlags_EnterReturnsTrue);
-        tip(tr_lit("Sola, muestra todas las líneas de esa ciudad. La primera vez baja los archivos de sus empresas y puede tardar un minuto o dos; después quedan guardados."));
-    } else if (s.source == 2) {
-        draw_feeds();
-    } else if (s.source == 1) {
-        label(tr_lit("Archivo"));
-        if (ImGui::Button(s.gtfs.empty() ? tr_lit("Elegir archivo...") : path_utf8(s.gtfs.filename()).c_str(), ImVec2(-1.f, 0.f))) {
-            wchar_t file[MAX_PATH]{};
-            OPENFILENAMEW o{};
-            o.lStructSize = sizeof(o);
-            o.hwndOwner = GetActiveWindow();
-            o.lpstrFilter = L"GTFS (*.zip)\0*.zip\0";
-            o.lpstrFile = file;
-            o.nMaxFile = MAX_PATH;
-            o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-            if (GetOpenFileNameW(&o)) s.gtfs = file, s.gtfs_city = {}, s.get_name.clear();
-        }
-        tip(tr_lit("Un archivo GTFS que ya tengas: el .zip con recorridos, paradas y horarios que publican las empresas."));
-    } else if (s.source == 4) {
-        say_dim(tr_lit("Todos los colectivos de la Ciudad, el conurbano y La Plata. Con un número, sólo esa línea."));
-        if (ImGui::SmallButton(tr_lit("Buscar en otra ciudad"))) s.source = 0;
+    const std::string land = rg::country_name(s.cc);
+    if (!v.error.empty() && v.lines == 0) {
+        // (said above)
+    } else if (v.own) {
+        std::snprintf(b, sizeof(b), tr_lit("Ese archivo no tiene «%s». Borrá lo escrito para ver todas sus líneas."), v.text.c_str());
+        say(b, theme::rgb(theme::warning));
+        return;
+    } else if (v.files == 0) {
+        std::snprintf(b, sizeof(b), tr_lit("Ninguna empresa de %s publica sus recorridos (GTFS) en los catálogos que se consultan."), land.c_str());
+        say(b, theme::rgb(theme::warning));
+    } else if (v.text.empty()) {
+        std::snprintf(b, sizeof(b), tr_lit("Los datos oficiales de %s no traen líneas de colectivo."), land.c_str());
+        say(b, theme::rgb(theme::warning));
     } else {
-        label(tr_lit("Relación"));
-        enter |= ImGui::InputTextWithHint("##relation", "https://www.openstreetmap.org/relation/...", s.relation, sizeof(s.relation), ImGuiInputTextFlags_EnterReturnsTrue);
-        tip(tr_lit("El link o el número de una relación de OpenStreetMap: sirve para saber qué línea es. El recorrido, las paradas y el horario salen de los datos oficiales (GTFS)."));
+        std::snprintf(b, sizeof(b), tr_lit("Ninguna empresa de %s tiene «%s» en sus datos oficiales."), land.c_str(), v.text.c_str());
+        say(b, theme::rgb(theme::warning));
     }
-    if (s.source != 3) {
-        label(tr_lit("Línea"));
-        enter |= ImGui::InputTextWithHint("##line", tr_lit("Línea (ej. 84)"), s.line, sizeof(s.line), ImGuiInputTextFlags_EnterReturnsTrue);
-        tip(tr_lit("Sola, muestra todas las líneas del mundo con ese número, con su ciudad y su país. Con la ciudad, sólo las de ahí. Vacía, todas las de la ciudad."));
-    }
-    if (s.source == 0 || s.source == 2) {
-        label(tr_lit("País"));
-        country_combo("##country", s.cc);
-        tip(tr_lit("Opcional. Busca sólo en ese país: es más rápido, y separa las ciudades que se llaman igual."));
+    if (!v.silent.empty()) say_dim(tr_lit("Puede estar en una de las que no respondieron: tocá Reintentar."));
+    if (v.osm_state == 0 && !v.text.empty() && ImGui::SmallButton((std::string(tr_lit("Buscar")) + ": OpenStreetMap##ask").c_str())) s.finder.try_osm(); // (what one types goes there only with this)
+    if (v.osm_state == 1) say_dim(tr_lit("Miro si al menos figura en OpenStreetMap..."));
+    else if (v.osm_state == 3) say_dim(tr_lit("OpenStreetMap no respondió, así que no sé si figura ahí."));
+    else if (v.osm_state == 2 && v.osm.empty()) say_dim(tr_lit("Tampoco figura en OpenStreetMap: revisá cómo está escrita."));
+    else if (v.osm_state == 2) {
+        say(tr_lit("En OpenStreetMap sí figura, pero su empresa no publica el recorrido oficial y sin eso no se puede generar el mapa:"), ImGui::GetStyleColorVec4(ImGuiCol_Text));
+        for (std::size_t i = 0; i < v.osm.size() && i < 8; ++i) {
+            const auto& l = v.osm[i];
+            std::string t = l.ref + "   " + ends_of(l);
+            for (const auto* w : {l.op.empty() ? &l.network : &l.op, &l.place})
+                if (!w->empty()) t += "  ·  " + *w;
+            ImGui::Bullet();
+            ImGui::TextDisabled("%s", fit(t, ImGui::GetContentRegionAvail().x).c_str());
+            tip(t.c_str());
+        }
     }
     ImGui::Spacing();
-    const auto lacks = missing(0);
-    ImGui::BeginDisabled(!lacks.empty());
-    go |= ImGui::Button(tr_lit("Buscar"), ImVec2(-1.f, 34.f)) || (enter && lacks.empty());
-    ImGui::EndDisabled();
-    tip(lacks.empty() ? tr_lit("Busca y pasa a la lista para que elijas. Todavía no se genera nada.") : lacks.c_str());
-    if (ImGui::Button(tr_lit("Todas las líneas de Buenos Aires"), ImVec2(-1.f, 0.f))) s.source = 4, s.line[0] = '\0', go = true;
-    tip(tr_lit("La lista completa de colectivos de la Ciudad, el conurbano y La Plata, ordenada por número y con su empresa. Escribí el número en el filtro para encontrar la tuya."));
+    ImGui::TextUnformatted(tr_lit("Qué podés probar:"));
+    const auto idea = [](const char* t) {
+        ImGui::Bullet();
+        ImGui::PushTextWrapPos(0.f);
+        ImGui::TextUnformatted(t);
+        ImGui::PopTextWrapPos();
+    };
+    if (!v.text.empty()) idea(tr_lit("Sólo el número, sin el ramal: 118 en vez de 118A."));
+    if (!v.text.empty()) idea(tr_lit("El nombre de la empresa, o el barrio o la estación donde termina."));
+    idea(tr_lit("El archivo GTFS (.zip) de la empresa, si lo tenés o lo publica en su página: está en Más opciones."));
+    idea(tr_lit("El link de la línea en OpenStreetMap, también en Más opciones: dice qué número y de qué país es."));
     ImGui::Spacing();
-    if (ImGui::CollapsingHeader(tr_lit("Más opciones"))) {
-        ImGui::RadioButton(tr_lit("Por ciudad o línea"), &s.source, 0);
-        tip(tr_lit("Lo normal: mira en los datos oficiales (GTFS) de las empresas de la ciudad."));
-        ImGui::RadioButton(tr_lit("Líneas de Buenos Aires"), &s.source, 4);
-        tip(tr_lit("La lista completa de colectivos de la Ciudad, el conurbano y La Plata, ordenada por número y con su empresa."));
-        ImGui::RadioButton(tr_lit("Elegir la empresa"), &s.source, 2);
-        tip(tr_lit("Los recorridos y paradas oficiales (GTFS) que cada empresa le entrega a Google Maps, de miles de ciudades."));
-        ImGui::RadioButton(tr_lit("Archivo GTFS (.zip)"), &s.source, 1);
-        tip(tr_lit("Un archivo GTFS que ya tengas: el .zip con recorridos, paradas y horarios que publican las empresas."));
-        ImGui::RadioButton(tr_lit("Link de OpenStreetMap"), &s.source, 3);
-        tip(tr_lit("El link o el número de una relación de OpenStreetMap: sirve para saber qué línea es. El recorrido, las paradas y el horario salen de los datos oficiales (GTFS)."));
-    } else tip(tr_lit("Otras formas de encontrar la línea: por empresa, con un archivo GTFS tuyo o con un link de OpenStreetMap."));
-    if (live_map_dir().empty()) return;
-    const bool busy = rg::global_job().snapshot().running;
-    if (ImGui::CollapsingHeader(tr_lit("Ampliar el mapa abierto"))) draw_extend(busy);
-    else tip(tr_lit("Suma tiles con calles y casas reales al borde del mapa que tenés abierto, sin tocar lo que ya tiene."));
-    if (ImGui::CollapsingHeader(tr_lit("Cambiar el bus de las líneas del mapa abierto"))) {
-        static std::string s_bus = "Vehicles\\MAN_NL_NG\\MAN_EN92_main.bus";
-        ImGui::SetNextItemWidth(-120.f);
-        bus_combo("##openbus", s_bus);
-        ImGui::SameLine();
-        if (ImGui::Button(tr_lit("Aplicar"), ImVec2(-1.f, 0.f))) request_set_bus(s_bus);
-        tip(tr_lit("Pone este bus en los horarios del mapa abierto. El mapa no cambia."));
-    } else tip(tr_lit("Pone este bus en los horarios del mapa abierto. El mapa no cambia."));
+    bool there = false; // (a file is looked through right here)
+    draw_more(there);
 }
 
-void draw_found(float height) {
+// The lines found, under the name of each company and the place it works in.
+void draw_hits(const rg::LineFinder::View& v, float height) {
     auto& s = is();
     struct Row {
-        std::size_t g;
-        int way; // -1: the line itself
+        std::size_t hit;
+        int way; // -2: its company; -1: the line; else one of its ways
     };
     static std::vector<Row> s_rows;
     s_rows.clear();
-    std::vector<std::string> words;
-    {
-        std::string w;
-        for (const char c : lower(s.filter) + " ")
-            if (c != ' ') w += c;
-            else if (!w.empty()) words.push_back(std::exchange(w, {}));
-    }
-    for (std::size_t i = 0; i < s.groups.size(); ++i) {
-        const auto& g = s.groups[i];
-        if (!s.only_cc.empty() && s.found.lines[g.at[0]].cc != s.only_cc) continue;
-        if (!std::all_of(words.begin(), words.end(), [&](const std::string& w) {
-                if (s.source == 4 && w.find_first_not_of("0123456789") == std::string::npos) return s.found.lines[g.at[0]].ref.rfind(w, 0) == 0; // (a line's number)
-                return g.text.find(w) != std::string::npos;
-            })) continue;
+    const auto open = take_of(s.open_id);
+    for (std::size_t i = 0; i < v.hits.size(); ++i) {
+        const auto& h = v.hits[i];
+        if (i == 0 || h.firm() != v.hits[i - 1].firm() || h.line.zone != v.hits[i - 1].line.zone) s_rows.push_back({i, -2});
         s_rows.push_back({i, -1});
-        if (s.open_key == g.key)
-            for (int k = 0; k < static_cast<int>(g.at.size()); ++k) s_rows.push_back({i, k});
+        if (open && open->state == 2 && open->hit.id == h.id)
+            for (int k = 0; k < static_cast<int>(open->got.size()); ++k) s_rows.push_back({i, k});
     }
     ImGui::BeginChild("##dirs", ImVec2(0.f, height), ImGuiChildFlags_Borders);
-    if (s_rows.empty() && !s.groups.empty()) say_dim(tr_lit("Nada coincide con el filtro."));
-    const float under = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x;
-    const float gap = ImGui::GetStyle().ItemSpacing.y;
+    const float under = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x, right = ImGui::GetContentRegionMax().x;
     ImGuiListClipper clip;
-    clip.Begin(static_cast<int>(s_rows.size()), ImGui::GetFrameHeight() + ImGui::GetTextLineHeight() + gap * 2.f);
+    clip.Begin(static_cast<int>(s_rows.size()), ImGui::GetFrameHeightWithSpacing());
     while (clip.Step())
         for (int n = clip.DisplayStart; n < clip.DisplayEnd; ++n) {
             const Row row = s_rows[static_cast<std::size_t>(n)];
-            const Group& g = s.groups[row.g];
-            const auto& l = s.found.lines[g.at[row.way < 0 ? 0 : static_cast<std::size_t>(row.way)]];
-            ImGui::PushID(g.key.c_str());
+            const auto& h = v.hits[row.hit];
+            if (row.way == -2) {
+                const std::string t = h.firm() + (h.line.zone.empty() || h.line.zone == h.firm() ? "" : "  ·  " + h.line.zone);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(theme::rgb(theme::accent), "%s", fit(t, ImGui::GetContentRegionAvail().x).c_str());
+                tip(t.c_str());
+                continue;
+            }
+            ImGui::PushID(h.id.c_str());
             ImGui::PushID(row.way);
-            const float in = row.way < 0 ? 0.f : under;
-            if (in > 0) ImGui::Indent(in);
-            const std::string ends = ends_of(l), sign = sign_of(l);
-            std::string text = row.way < 0 ? l.ref + "   " + ends : sign;
-            if (row.way < 0 && sign != l.to && sign != ends) text += "   (" + sign + ")"; // ("Ramal 1: a Pte. Saavedra")
-            const bool more = row.way < 0 && g.at.size() > 2;
-            const std::string open = !more ? "" : s.open_key == g.key ? tr_lit("Cerrar") : std::string(tr_lit("Ramales")) + " (" + std::to_string(g.at.size()) + ")";
-            const float bw = more ? ImGui::CalcTextSize(open.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.f + 8.f : 0.f;
-            const float right = ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX();
-            bool on = row.way < 0 ? std::any_of(g.at.begin(), g.at.end(), [&](std::size_t i) { return in_map(s.found.lines[i]); }) : in_map(l);
-            if (ImGui::Checkbox((fit(text, ImGui::GetContentRegionAvail().x - under - bw - 4.f) + "###on").c_str(), &on)) {
-                std::vector<rg::LineVariant> v;
-                if (row.way >= 0) v.push_back(l);
-                else
-                    for (const std::size_t i : on ? there_and_back(g) : g.at) v.push_back(s.found.lines[i]);
-                tick(v, on);
+            if (row.way >= 0) {
+                const auto& l = open->got[static_cast<std::size_t>(row.way)];
+                std::string t = sign_of(l);
+                char b[64];
+                if (l.km > 0) std::snprintf(b, sizeof(b), "  ·  %.1f km", l.km), t += b;
+                if (l.stops > 0) t += "  ·  ", std::snprintf(b, sizeof(b), tr_lit("%d paradas"), l.stops), t += b;
+                bool on = s.chosen_at(l) >= 0;
+                ImGui::Indent(under);
+                if (ImGui::Checkbox((fit(t, ImGui::GetContentRegionAvail().x - under) + "###on").c_str(), &on)) s.choose(l, on);
+                tip((ends_of(l) + "\n\n" + tr_lit("Marcá la ida y la vuelta de un mismo ramal.")).c_str());
+                ImGui::Unindent(under);
+            } else {
+                const auto t = take_of(h.id);
+                bool on = t && (t->state < 2 || (t->state == 2 && in_map(*t)));
+                const bool more = t && t->state == 2 && t->got.size() > 1;
+                const int mb = static_cast<int>((h.size + (1u << 19)) >> 20);
+                std::string how;
+                if (t && t->state < 2) how = doing(*t);
+                else if (more) how = s.open_id == h.id ? tr_lit("Cerrar") : std::string(tr_lit("Recorridos")) + " (" + std::to_string(t->got.size()) + ")";
+                else {
+                    how = h.feed->old ? tr_lit("horario oficial, viejo") : tr_lit("horario oficial");
+                    if (!h.here && mb > 0) how += " · " + std::to_string(mb) + " MB";
+                }
+                const float hw = ImGui::CalcTextSize(how.c_str()).x + (more ? ImGui::GetStyle().FramePadding.x * 2.f : 0.f);
+                const std::string text = h.line.ref + (h.line.name.empty() ? "" : "   " + h.line.name);
+                if (ImGui::Checkbox((fit(text, ImGui::GetContentRegionAvail().x - under - hw - 14.f) + "###on").c_str(), &on)) tick(h, on);
+                if (ImGui::IsItemHovered()) {
+                    std::string d = text + "\n" + h.firm() + (h.line.zone.empty() ? "" : "  ·  " + h.line.zone) + "\n\n" + tr_lit("Recorrido, paradas y horarios salen de los datos oficiales de su empresa (GTFS).");
+                    if (h.feed->old) d += std::string("\n") + tr_lit("Son datos viejos: la empresa ya no los actualiza.");
+                    if (h.line.name.empty()) d += std::string("\n") + tr_lit("La lista no dice de dónde a dónde va: se ve al marcarla.");
+                    if (!h.here && mb > 0) {
+                        char b[500];
+                        std::snprintf(b, sizeof(b), tr_lit("Al marcarla se baja el archivo de su empresa (%d MB), una sola vez: sirve para todas sus líneas."), mb);
+                        d += std::string("\n") + b;
+                    }
+                    d += std::string("\n\n") + tr_lit("Al marcarla entran la ida y la vuelta, si su empresa las publica juntas.");
+                    if (!h.feed->license.empty()) d += "\n" + h.feed->license;
+                    tip(d.c_str());
+                }
+                ImGui::SameLine(right - hw);
+                if (more) {
+                    if (ImGui::SmallButton((how + "###more").c_str())) s.open_id = s.open_id == h.id ? std::string() : h.id;
+                    tip(tr_lit("Muestra cada recorrido de la línea por separado, para elegir uno."));
+                } else {
+                    ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(t && t->state < 2 ? theme::accent : h.feed->old ? theme::muted : theme::success));
+                    ImGui::TextUnformatted(how.c_str());
+                    ImGui::PopStyleColor();
+                }
             }
-            if (ImGui::IsItemHovered())
-                tip((text + "\n" + (l.name.empty() || l.name == ends ? "" : l.name + "\n") + details_of(l) + "\n\n" +
-                     (row.way < 0 ? tr_lit("Al marcarla entran la ida y la vuelta.") : tr_lit("Marcá la ida y la vuelta de un mismo ramal.")))
-                        .c_str());
-            if (more) {
-                ImGui::SameLine(right - bw + 8.f);
-                if (ImGui::SmallButton((open + "###more").c_str())) s.open_key = s.open_key == g.key ? std::string() : g.key;
-                tip(tr_lit("Muestra cada recorrido de la línea por separado, para elegir uno."));
-            }
-            ImGui::Indent(under);
-            ImGui::TextDisabled("%s", fit(row.way < 0 || ends == sign ? details_of(l) : ends + "  ·  " + details_of(l), ImGui::GetContentRegionAvail().x).c_str());
-            ImGui::Unindent(under);
-            if (in > 0) ImGui::Unindent(in);
             ImGui::PopID();
             ImGui::PopID();
         }
     ImGui::EndChild();
 }
 
-void draw_picks() {
+// The files under way and the ones that could not be had.
+void draw_takes() {
     auto& s = is();
-    for (std::size_t i = 0; i < s.picks.size(); ++i) {
-        auto& p = *s.picks[i];
-        if (p.dropped) continue;
-        const std::string line = std::string(tr_lit("Línea")) + " " + p.osm[0].ref + ": ";
+    for (std::size_t i = 0; i < s.takes.size(); ++i) {
+        const auto t = s.takes[i];
+        if (t->dropped || t->state == 2) continue;
         ImGui::PushID(2000 + static_cast<int>(i));
-        if (p.state < 2) {
-            int done = 0, total = 0;
-            {
-                std::lock_guard<std::mutex> lk(p.sweep->mu);
-                done = p.sweep->done, total = p.sweep->total;
-            }
-            if (ImGui::SmallButton(tr_lit("Detener"))) {
-                p.sweep->stop = true;
-                if (p.state == 0) {
-                    p.state = 3;
-                    for (const auto& o : p.osm) s.choose(o, false);
-                }
-            }
-            tip(tr_lit("Deja de buscar los datos oficiales: la línea no entra en el mapa."));
+        const std::string line = std::string(tr_lit("Línea")) + " " + t->hit.line.ref + ": ";
+        if (t->state < 2) {
+            if (ImGui::SmallButton(tr_lit("Detener"))) tick(t->hit, false);
+            tip(tr_lit("Deja de bajar los datos oficiales: la línea no entra en el mapa."));
             ImGui::SameLine();
-            char b[48]{};
-            if (total > 0) std::snprintf(b, sizeof(b), " (%d / %d)", done, total);
-            say_dim((line + tr_lit("buscando su recorrido y horario oficiales...") + b).c_str());
-        } else if (p.state == 2) {
-            say((line + tr_lit("va con el recorrido y el horario oficiales.")).c_str(), theme::rgb(theme::success));
+            say_dim((line + doing(*t)).c_str());
         } else {
-            say_dim((line + tr_lit("su empresa no publica el recorrido (GTFS), así que no entra en el mapa. Si tenés su archivo .zip, usalo en Buscar, Más opciones.")).c_str());
+            if (ImGui::SmallButton(tr_lit("Reintentar"))) tick(t->hit, true);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("x")) t->dropped = true;
+            ImGui::SameLine();
+            say((line + t->error).c_str(), theme::rgb(theme::warning));
         }
         ImGui::PopID();
     }
@@ -1066,69 +925,55 @@ void draw_picks() {
 
 void step_line() {
     auto& s = is();
-    const bool busy = s.search.valid();
-    if (s.sweep) {
-        std::string now;
-        int done = 0, total = 0;
-        {
-            std::lock_guard<std::mutex> lk(s.sweep->mu);
-            now = s.sweep->now, done = s.sweep->done, total = s.sweep->total;
-        }
-        if (ImGui::SmallButton((std::string(tr_lit("Detener")) + "##sweep").c_str())) s.sweep->stop = true;
-        tip(tr_lit("Corta la búsqueda y deja las líneas que ya aparecieron."));
+    const auto view = s.view; // (the finder may bring another one meanwhile)
+    const auto& v = *view;
+    const bool own = s.source == 1;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(theme::rgb(theme::accent), "%s", own ? "GTFS" : s.cc.c_str());
+    ImGui::SameLine();
+    ImGui::TextUnformatted((own ? path_utf8(s.gtfs.filename()) : rg::country_name(s.cc)).c_str());
+    ImGui::SameLine();
+    if (ImGui::SmallButton(tr_lit("Cambiar país"))) s.go_to = 0;
+    tip(tr_lit("Vuelve a la lista de países. Las líneas que ya marcaste quedan."));
+    if (!s.link_said.empty()) say_dim(s.link_said.c_str());
+    const bool zones = v.zones.size() > 1 || !s.zone.empty();
+    if (std::exchange(s.type_here, false)) ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(zones ? ImGui::GetContentRegionAvail().x * 0.62f : -1.f);
+    if (ImGui::InputTextWithHint("##line", tr_lit("Número o nombre: 118, Metropol, Linea 60"), s.line, sizeof(s.line))) s.zone.clear(), s.link_said.clear();
+    guide_mark("route_search");
+    tip(tr_lit("El número, el nombre de la empresa, un barrio o la estación donde termina, o varias cosas juntas: 60 Tigre."));
+    if (zones) {
         ImGui::SameLine();
-        char b[96];
-        std::snprintf(b, sizeof(b), tr_lit("Fuentes revisadas: %d de %d"), done, total);
-        ImGui::TextDisabled("%s", fit(std::string(b) + (now.empty() ? "" : " · " + now), ImGui::GetContentRegionAvail().x).c_str());
-    } else if (busy) {
-        ImGui::TextDisabled("%s", tr_lit("Buscando..."));
-    }
-    if (s.source == 0) {
-        ImGui::BeginDisabled(busy);
-        const bool other = city_combo();
-        ImGui::EndDisabled();
-        if (other) start_search();
-    }
-    if (s.searched && s.found.lines.empty()) {
-        say(s.found.error.empty() ? tr_lit("No encontré esa línea") : s.found.error.c_str(), theme::rgb(theme::warning));
-        say_dim(tr_lit("Volvé atrás y probá con la ciudad sola, o con otro nombre."));
-    }
-    static float s_below = 60.f; // (what goes under the list, as tall as it was in the last frame)
-    if (!s.found.lines.empty()) {
-        ImGui::PushTextWrapPos(0.f);
-        ImGui::Text(tr_lit("Encontré %d líneas. Marcá la tuya:"), static_cast<int>(s.groups.size()));
-        ImGui::PopTextWrapPos();
-        const bool lands = s.countries.size() > 1 || (s.world && !s.countries.empty());
-        if (lands) {
-            ImGui::SetNextItemWidth(260.f);
-            const auto label = [&](const std::string& cc, int n) { return (cc.empty() ? std::string(tr_lit("País por confirmar")) : rg::country_name(cc)) + " (" + std::to_string(n) + ")"; };
-            const auto at = s.countries.find(s.only_cc);
-            if (at == s.countries.end()) s.only_cc.clear();
-            if (ImGui::BeginCombo("##lands", s.only_cc.empty() ? tr_lit("Todos los países") : label(at->first, at->second).c_str(), ImGuiComboFlags_HeightLarge)) {
-                if (ImGui::Selectable(tr_lit("Todos los países"), s.only_cc.empty())) s.only_cc.clear();
-                std::vector<std::pair<std::string, std::string>> v;
-                for (const auto& [cc, n] : s.countries)
-                    if (!cc.empty()) v.emplace_back(label(cc, n), cc);
-                std::sort(v.begin(), v.end());
-                for (const auto& [name, cc] : v)
-                    if (ImGui::Selectable((name + "##" + cc).c_str(), cc == s.only_cc)) s.only_cc = cc;
-                ImGui::EndCombo();
-            }
-            tip(tr_lit("Deja en la lista sólo las de un país. El número es cuántas líneas encontré ahí."));
-            ImGui::SameLine();
-        }
         ImGui::SetNextItemWidth(-1.f);
-        ImGui::InputTextWithHint("##filter", tr_lit("Filtrar: ciudad, empresa, barrio..."), s.filter, sizeof(s.filter));
-        tip(tr_lit("Deja en la lista sólo las que tengan esas palabras, en cualquier orden."));
-        draw_found((std::max)(170.f, ImGui::GetContentRegionAvail().y - s_below - ImGui::GetStyle().ItemSpacing.y));
+        if (ImGui::BeginCombo("##zone", s.zone.empty() ? tr_lit("Todas las zonas") : s.zone.c_str(), ImGuiComboFlags_HeightLarge)) {
+            if (ImGui::Selectable(tr_lit("Todas las zonas"), s.zone.empty())) s.zone.clear();
+            for (const auto& [zone, n] : v.zones)
+                if (ImGui::Selectable((zone + " (" + std::to_string(n) + ")##" + zone).c_str(), zone == s.zone)) s.zone = zone;
+            ImGui::EndCombo();
+        }
+        tip(tr_lit("Opcional: deja sólo las de una ciudad o provincia. El número es cuántas líneas de la búsqueda hay ahí."));
+    }
+    const bool mine = v.own == own && (own || v.cc == s.cc); // (else it still answers for the country before)
+    if (mine) draw_state(v);
+    static float s_below = 60.f; // (what goes under the list, as tall as it was in the last frame)
+    if (mine && !v.hits.empty()) {
+        char b[500];
+        const int shown = static_cast<int>(v.hits.size());
+        if (shown < v.found) std::snprintf(b, sizeof(b), tr_lit("Hay %d y muestro las primeras %d: escribí el número, la empresa o el barrio para achicar la lista."), v.found, shown);
+        else std::snprintf(b, sizeof(b), tr_lit("Encontré %d. Marcá la tuya:"), v.found);
+        say(b, ImGui::GetStyleColorVec4(ImGuiCol_Text));
+        draw_hits(v, (std::max)(170.f, ImGui::GetContentRegionAvail().y - s_below - ImGui::GetStyle().ItemSpacing.y));
+    } else if (mine && v.text == s.line) {
+        draw_none(v);
     }
     const float y0 = ImGui::GetCursorPosY();
     if (s.far_away) say(tr_lit("Esa línea es de otra ciudad, a más de 150 km de las elegidas: sacá primero las otras."), theme::rgb(theme::warning));
+    draw_takes();
     if (!s.chosen.empty()) {
         ImGui::Text(tr_lit("El mapa lleva %d recorridos:"), static_cast<int>(s.chosen.size()));
         ImGui::SameLine();
-        if (ImGui::SmallButton(tr_lit("Sumar otra línea"))) s.go_to = 0, s.line[0] = '\0';
-        tip(tr_lit("Vuelve a buscar para agregar otra línea al mismo mapa. Las elegidas quedan, y después se pueden manejar todas."));
+        if (ImGui::SmallButton(tr_lit("Sumar otra línea"))) s.line[0] = '\0', s.zone.clear(), s.link_said.clear(), s.type_here = true;
+        tip(tr_lit("Vacía el buscador para agregar otra línea al mismo mapa. Las elegidas quedan, y después se pueden manejar todas."));
         const float row = ImGui::GetTextLineHeightWithSpacing() + 2.f;
         ImGui::BeginChild("##chosen", ImVec2(0.f, row * static_cast<float>((std::min)(s.chosen.size(), std::size_t{4})) + 4.f));
         int gone = -1;
@@ -1145,7 +990,6 @@ void step_line() {
         }
         if (gone >= 0) s.chosen.erase(s.chosen.begin() + gone);
         ImGui::EndChild();
-        draw_picks();
     }
     s_below = (std::max)(0.f, ImGui::GetCursorPosY() - y0);
 }
@@ -1193,11 +1037,8 @@ void step_what() {
 
 // Somewhere on the lines chosen, for what depends on the place.
 bool spot_of_map(double& la, double& lo) {
-    const auto& s = is();
-    for (const auto& c : s.chosen) {
+    for (const auto& c : is().chosen)
         if (c.lat != 0 || c.lon != 0) return la = c.lat, lo = c.lon, true;
-        if (const auto w = s.where.find(ImportState::key_of(c)); w != s.where.end()) return la = w->second.first, lo = w->second.second, true;
-    }
     return false;
 }
 
@@ -1249,11 +1090,7 @@ void step_map() {
     ImGui::SetNextItemWidth(-1.f);
     ImGui::DragIntRange2("##hours", &o.first_hour, &o.last_hour, 0.1f, 0, 24, "%d h", "%d h");
     tip(tr_lit("Primera y última hora con servicio en las líneas sin horario oficial. Arrastrá para cambiarlas."));
-    for (const auto& p : s.picks)
-        if (!p->dropped && p->state < 2) {
-            draw_picks();
-            break;
-        }
+    if (pending()) draw_takes();
     ImGui::Spacing();
     say_dim((std::string(tr_lit("Datos: © OpenStreetMap contributors (ODbL) · alturas:")) + " " + map::elevation_provider_label(o.elevation) + " · " + map::satellite_provider_label(o.satellite)).c_str());
 }
@@ -1261,7 +1098,7 @@ void step_map() {
 // The four steps in a row, the ones that can be gone to in colour.
 void draw_steps(const std::function<bool(int)>& open) {
     auto& s = is();
-    const char* const what[4] = {tr_lit("Qué línea querés: por ciudad, por número o los dos."), tr_lit("Marcá en la lista la línea del mapa. Pueden ser varias."),
+    const char* const what[4] = {tr_lit("El país donde anda la línea."), tr_lit("Buscala por número o por nombre y marcala. Pueden ser varias."),
                                  tr_lit("Cuánto del recorrido y qué cosas se ponen."), tr_lit("Nombre del mapa, foto y alturas, bus y horarios. Desde acá se genera.")};
     const float gap = 4.f, w = (ImGui::GetContentRegionAvail().x - gap * 3.f) / 4.f;
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, ImGui::GetStyle().ItemSpacing.y));
@@ -1285,32 +1122,9 @@ void draw_steps(const std::function<bool(int)>& open) {
 
 void draw_window() {
     auto& s = is();
-    if (ready(s.search)) {
-        s.found = s.search.get();
-        if (!s.found.cities.hits.empty()) {
-            if (s.found.cities.text != s.cities.text) s.city_at = 0;
-            s.cities = s.found.cities;
-        }
-        group_found(!s.search_again);
-        if (s.pasted && !s.groups.empty())
-            {
-            std::vector<rg::LineVariant> v;
-            for (const std::size_t i : there_and_back(s.groups[0])) v.push_back(s.found.lines[i]);
-            tick(v, true);
-        }
-        s.searched = true;
-        s.sweep.reset();
-    }
-    if (s.search_again && !s.search.valid()) start_search();
-    if (s.sweep) { // what has been found so far
-        std::lock_guard<std::mutex> lk(s.sweep->mu);
-        if (s.sweep->version != s.sweep_seen) {
-            s.sweep_seen = s.sweep->version;
-            s.found.lines = s.sweep->lines;
-            group_found(false);
-        }
-    }
-    run_picks();
+    if (s.step == 1 && missing(0).empty()) tell_finder();
+    s.view = s.finder.view();
+    run_takes();
     static bool s_named = false; // (a name for the map from the first line ticked, to change if wanted)
     if (s.chosen.empty()) s_named = false;
     else if (!std::exchange(s_named, true) && !s.folder[0]) std::snprintf(s.folder, sizeof(s.folder), "%s", free_folder(s.chosen[0].ref).c_str());
@@ -1330,7 +1144,8 @@ void draw_window() {
         ImGui::Separator();
     }
     s.go_to = -1;
-    const auto open = [&](int i) { return i == 0 || (i == 1 ? missing(0).empty() || !s.found.lines.empty() || !s.chosen.empty() : !s.chosen.empty()); };
+    if (ready(s.link_job)) read_link(s.link_job.get());
+    const auto open = [&](int i) { return i == 0 || (i == 1 ? missing(0).empty() : !s.chosen.empty()); };
     draw_steps(open);
     bool next = false;
     const std::string lacks = missing(s.step);
@@ -1339,7 +1154,7 @@ void draw_window() {
     if (!lacks.empty()) foot += ImGui::CalcTextSize(lacks.c_str(), nullptr, false, wide).y + gap;
     const char* const kBody[4] = {"##body1", "##body2", "##body3", "##body4"}; // (each step keeps its own scroll)
     ImGui::BeginChild(kBody[s.step], ImVec2(0.f, -foot));
-    if (s.step == 0) step_search(next);
+    if (s.step == 0) step_country(next);
     else if (s.step == 1) step_line();
     else if (s.step == 2) step_what();
     else step_map();
@@ -1382,7 +1197,7 @@ void draw_window() {
     }
     ImGui::End();
     if (s.go_to >= 0) {
-        if (at == 0 && s.go_to == 1 && missing(0).empty() && (s.asked != asked_for() || (s.found.lines.empty() && !s.search.valid()))) start_search();
+        if (s.go_to <= 1 && s.go_to != s.step) s.type_here = true;
         s.step = s.go_to;
     }
 }
@@ -1412,8 +1227,10 @@ void set_route_import_folder(const std::string& folder) { std::snprintf(is().fol
 
 void open_route_import() {
     rg::keep_answers_in(omsi_root_for_merge() / ".feditor" / "osm" / "busquedas");
-    is().open = true;
-    is().focus = true;
+    auto& s = is();
+    s.finder.start(gtfs_cache());
+    if (s.home.empty()) s.home = rg::home_country();
+    s.open = s.focus = s.type_here = true;
 }
 
 void draw_route_import() {

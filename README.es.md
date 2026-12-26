@@ -25,11 +25,42 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.34](#novedades-de-la-134) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.35](#novedades-de-la-135) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.35
+
+![Las motos, bicis y monopatines eléctricos nuevos](docs/assets/screens/dos-ruedas.jpg)
+
+| Adelantamientos | Buscador de líneas por país |
+|---|---|
+| ![Un auto que pasa a un vehículo más lento en una calle de doble mano](docs/assets/screens/adelantamiento.jpg) | ![El buscador de líneas con un país elegido y las líneas encontradas](docs/assets/screens/buscador-lineas.jpg) |
+| **Bus articulado en la vista previa** | **Flechas de ruta** |
+| ![Un bus articulado con sus dos mitades en la vista previa](docs/assets/screens/vista-previa-articulado.jpg) | ![Una flecha de ruta pasado un cruce, con la línea y su destino](docs/assets/screens/flecha-de-ruta.jpg) |
+
+- **Menos tirones:** el mapa, los autos estacionados y los horarios se preparan aparte y entran de a poco. Hamburg Linie 20, con 46 autos, anduvo a 60 fps parejos. El cuadro más largo duró 32 ms; en la 1.34 eran unos 300.
+- **Agregar un bus ya no congela el editor:** buscar su archivo de destinos (.hof) podía frenarlo hasta 47 segundos. Ahora se busca aparte y los carteles se completan después.
+- **Tráfico en mapas que quedaban vacíos:** cuando un mapa no dice qué autos usa, Feditor toma los de su grupo por defecto. En la prueba había 23 autos a los 3 segundos.
+- **Cambiar de mapa sin cierres:** el editor podía cerrarse si los horarios cambiaban mientras sus buses circulaban.
+- **Deshacer no toca el resto del mapa:** Ctrl+Z podía borrar lo que se había cargado después de ese paso. Al guardar, esos tiles quedaban vacíos.
+- **Vista del conductor (F1) sin saltos:** el tablero saltaba hasta 19 píxeles de un cuadro al otro. Ahora son 2 o 3.
+- **Buscador de líneas por país:** primero el país, después el número, la empresa o el barrio en un solo campo. Una vez leído el país, la búsqueda anda sin internet.
+- **Los autos manejan y estacionan como la gente:** pasan a los lentos cuando ven lejos y van más despacio donde queda poco lugar. Estacionan de frente si hay espacio y marcha atrás si el hueco es justo.
+- **Lugar para tu bus:** si un auto estorba cuando doblás, avanza, se corre o retrocede. Dos bocinazos cortos lo apuran.
+- **Motos, bicis y monopatines nuevos:** nueve modelos, con ropa, caras y cascos distintos, y luces que funcionan. En el semáforo apoyan un pie.
+- **Cubiertas y suspensión de un bus real:** la goma se aplasta según la presión y los badenes sacuden menos el bus. Los cables que cruzan la calle lo levantaban hasta 1,7 m; ahora no pasa de 4 cm.
+- **Flechas de ruta desde el editor:** Herramientas > Flechas de ruta pone las flechas del juego para un recorrido entero o de a una, y las cambia o las quita.
+- **Buses articulados enteros:** la vista previa muestra las dos mitades, gira más fluida y dice cuánto falta para cargar.
+- **Mejores fachadas:** los pisos italianos ya no salen estirados, los edificios altos se repiten menos y se fueron las paredes onduladas de Palermo.
+
+Medido con un Core i3-12100F, una Radeon RX 570 y una pantalla de 60 Hz, manejando un bus 90 segundos en cada mapa. X10 Berlin, con 187 autos, dio 59 fps de media y una pausa de 0,3 segundos. Las 990 pruebas automáticas del simulador salen bien. Esta versión no se revisó dentro de OMSI 2.
+
+Para tener en cuenta: las fachadas nuevas piden generar el mapa de nuevo. Mientras se carga una textura, el objeto se ve gris un momento. Las juntas chicas y los lomos de burro se sienten un poco más que antes. Con OpenGL la vista del conductor todavía puede temblar un poco.
+
+Los resultados dependen de la PC, el mapa y los ajustes.
 
 ## Novedades de la 1.34
 
@@ -223,7 +254,7 @@ opción.
 
 ![La ventana de Ajustes en la página Gráficos, con los presets de calidad y el antialiasing](docs/assets/screens/settings.jpg)
 
-| Preset | Antialiasing | Sombras del sol | Objetos hasta | Tiles alrededor de la cámara | fps* |
+| Preset | Antialiasing | Sombras del sol | Objetos hasta | Tiles alrededor de la cámara | fps en la 1.22* |
 |---|---|---|---|---|---:|
 | **Muy baja** | ninguno, render al 75 % | no | 300 m | 1 | 275 |
 | **Baja** | FXAA | 300 m | 450 m | 1 | 230 |
@@ -231,8 +262,8 @@ opción.
 | **Alta** | MSAA x4 + SMAA | 900 m | 900 m | 3 | 152 |
 | **Ultra** | MSAA x8 + SMAA | 1500 m | 1500 m | 5 | 82 |
 
-<sub>* Cámara girando, Radeon RX 570, 1600×900. Es una sola PC y una sola prueba: tus números dependen del mapa, la placa de
-video y el tráfico.</sub>
+<sub>* Medido con la versión 1.22: cámara girando, Radeon RX 570, 1600×900. Es una sola PC y una sola prueba: tus números
+dependen del mapa, la placa de video y el tráfico. Desde la 1.30, Ultra usa MSAA x4 con SMAA.</sub>
 
 - **Bordes suaves**: MSAA x2, x4 o x8, FXAA o SMAA, y un refinado que junta 16 imágenes cuando la cámara se queda quieta.
 - **Escala de render** de 50 % (más fps) a 200 % (más nítido).
@@ -256,10 +287,10 @@ escribir no congela el editor. Encuentra archivos y carpetas por nombre y pone p
 
 ![El buscador con una palabra escrita y las carpetas, objetos y splines que coinciden](docs/assets/screens/search.jpg)
 
-### Siete idiomas y filtros para daltonismo
+### 18 idiomas y filtros para daltonismo
 
-La interfaz está en **español, inglés, alemán, francés, portugués, ruso y chino** (**Ajustes → Interfaz**). En la misma
-página hay filtros para deuteranopia, protanopia y tritanopia con intensidad ajustable, una vista en grises y un tamaño de
+La interfaz está en **español, inglés, alemán, francés, portugués, ruso, chino, italiano, polaco, ucraniano, checo, turco,
+húngaro, rumano, neerlandés, luxemburgués, japonés y coreano** (**Ajustes → Interfaz**). En la misma página hay filtros para deuteranopia, protanopia y tritanopia con intensidad ajustable, una vista en grises y un tamaño de
 texto de hasta 140 %.
 
 <p>
@@ -279,7 +310,7 @@ spline, mover un objeto o cambiar la hora del día con el bus andando.
 
 - **Cámaras de la cabina como en OMSI**, sacadas del `.bus` del propio bus (F1 conductor, F2 pasajero, F3 exterior,
   F4 mapa libre), girar la cabeza con el mouse y zoom de precisión como OMSI.
-- **Espejos que funcionan**, dibujados como en openOMSI y livianos para mantener 60 fps lleve el bus lo que lleve.
+- **Espejos que funcionan**, dibujados como en openOMSI.
 - **Día y noche**: faros, luces interiores y tablero se encienden como en el juego.
 - Frená, apretá **F7**, bajate y caminá; llevá el bus como un objeto; **F7** otra vez para volver a subir.
 - **Bus manejado por IA**: dejá que la IA maneje tu bus por su recorrido, con paradas y semáforos.
@@ -295,7 +326,8 @@ spline, mover un objeto o cambiar la hora del día con el bus andando.
 
 Los autos IA y los buses IA con horario circulan con el editor abierto: ves al instante si un cruce, un carril o un
 programa de semáforos funciona. Hacé click en un auto IA para verlo o borrarlo, click en un auto estacionado para
-elegir su car park, y seguí o manejá cualquier bus con horario desde **Herramientas → Buses IA (horario)**.
+elegir su car park, y seguí o manejá cualquier bus con horario desde **Herramientas → Buses IA (horario)**. Entre ellos
+andan motos, bicis y monopatines eléctricos, y los autos se adelantan y estacionan junto al cordón.
 
 ### Editar calles, objetos y paths
 
@@ -305,6 +337,8 @@ elegir su car park, y seguí o manejá cualquier bus con horario desde **Herrami
   reemplazá todas sus copias de una vez, colocá prefabs.
 - **Editor de paths**: editá los paths de IA de un objeto en su lugar con un wireframe en vivo; *AA* rellena solo los
   huecos entre carriles.
+- **Flechas de ruta** (**Herramientas → Flechas de ruta**): poné las flechas del juego a lo largo de un recorrido, cambialas o
+  quitalas.
 - Tiles, terreno, entrypoints, recorridos y horarios, estaciones, señales, car parks; deshacer (**Ctrl+Z**) y guardar
   (**Ctrl+S**) en los formatos originales de OMSI 2.
 
@@ -341,7 +375,7 @@ Con un bus en el mapa, abrí la pestaña **Bus** y ajustalo mientras anda:
 ### Elegir bus con vista previa
 
 Recorré todos tus buses con una vista previa 3D hecha por openOMSI, con los repaints agrupados como en el juego,
-articulados incluidos.
+y los articulados con sus dos mitades.
 
 ![Elegir bus con vista previa 3D y la lista de repaints](docs/assets/screens/bus-picker.jpg)
 
@@ -447,7 +481,7 @@ Consejo: antes de editar un mapa que te importa, hacé una copia de su carpeta e
 | **RAM** | 4 GB | 8 GB | 16 GB |
 | **Placa de video** | Integrada con driver clase DirectX 11 u OpenGL 3.3 (Radeon R5, Intel HD 4400+) | Vega 8–11 / Intel Iris Xe / GTX 750 Ti | GTX 1060 / RX 570 o mejor |
 | **VRAM** | Compartida | 1 GB | 4 GB |
-| **Disco** | 300 MB libres + tu OMSI 2 | SSD | SSD |
+| **Disco** | 350 MB libres + tu OMSI 2 | SSD | SSD |
 | **Pantalla** | 1366×768 | 1920×1080 | 1920×1080 o más |
 | **Qué esperar** | ~60 fps con 300 m de vista, sin sombras | 60 fps con sombras, 1–2 km de vista | más de 60 fps con todo activado |
 
@@ -524,7 +558,7 @@ nuevos sin firma; podés revisar el zip en [VirusTotal](https://www.virustotal.c
 |---|---|
 | No abre / se cierra al iniciar | Descomprimí **todo** (no lo abras desde adentro del zip) en una carpeta con permiso de escritura. Mirá `logfile.log` y `crash_report.txt` al lado del exe. |
 | Pide la carpeta de OMSI 2 cada vez | La carpeta del editor tiene que permitir escritura (no en `Archivos de programa`). |
-| Texturas blancas | Esperá unos segundos a que terminen de subir. |
+| Objetos grises | Su textura todavía se está cargando: esperá unos segundos. |
 | Pocos fps | Ver [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) y actualizá los drivers de video. |
 | Un amigo no se puede unir | Usá **Online (internet)** si no están en la misma red; los dos tienen que aceptar el permiso de red. |
 

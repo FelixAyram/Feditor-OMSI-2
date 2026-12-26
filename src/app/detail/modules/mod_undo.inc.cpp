@@ -129,12 +129,21 @@
                 push_obj_id(edit_objects[static_cast<std::size_t>(gi)].id);
         }
     };
+    // Steps that go: let go of on a worker (each is a copy of all the objects and streets loaded)
+    const auto undo_let_go = [](auto& old) {
+        auto p = std::make_shared<std::decay_t<decltype(old)>>(std::move(old));
+        omsi::JobSystem::global().submit([p = std::move(p)]() mutable { p.reset(); }, omsi::JobSystem::Priority::Low);
+    };
     auto push_undo = [&](const char* reason) {
         omsi::editor::CommandManager::Get().Note(reason ? reason : "push_undo", session_state());
         undo_stack.push_back(capture_editor_snapshot());
         undo_stack.back().action = reason ? reason : "";
         fill_snapshot_focus(undo_stack.back());
-        if (kMaxUndo > 0 && undo_stack.size() > kMaxUndo) undo_stack.erase(undo_stack.begin());
+        if (kMaxUndo > 0 && undo_stack.size() > kMaxUndo) {
+            undo_let_go(undo_stack.front());
+            undo_stack.erase(undo_stack.begin());
+        }
+        if (!redo_kept.empty()) undo_let_go(redo_kept);
         redo_kept = std::move(redo_stack);
         redo_stack.clear();
         undo_cancelled.reset();
@@ -159,9 +168,10 @@
     auto clear_undo = [&](const char* reason) {
         editor_log::event("UNDO_CLEAR", std::string(reason) + " was undo=" + std::to_string(undo_stack.size()) +
                                              " redo=" + std::to_string(redo_stack.size()) + " | " + session_state());
-        undo_stack.clear();
-        redo_stack.clear();
-        redo_kept.clear();
+        for (auto* v : {&undo_stack, &redo_stack, &redo_kept}) {
+            if (!v->empty()) undo_let_go(*v);
+            v->clear();
+        }
         undo_cancelled.reset();
         undo_grab_open = false;
     };

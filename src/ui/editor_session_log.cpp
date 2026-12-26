@@ -1,4 +1,5 @@
 #include "omsi/editor_session_log.hpp"
+#include "omsi/background_file.hpp"
 #include "omsi/logger.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -16,7 +17,7 @@ namespace omsi::editor_log {
 namespace {
 
 std::mutex g_mutex;
-std::ofstream g_file;
+omsi::BackgroundFile g_file; // (written by its own thread: every click and edit waited for the disk here)
 std::filesystem::path g_path;
 
 std::string timestamp() {
@@ -43,7 +44,7 @@ std::filesystem::path default_session_path() {
 void init(const std::filesystem::path& path) {
     std::lock_guard lock(g_mutex);
     g_path = path.empty() ? default_session_path() : path;
-    g_file.open(g_path, std::ios::out | std::ios::app);
+    g_file.open(g_path, true);
     if (g_file.is_open()) {
         g_file << "\n=== editor session " << timestamp() << " ===\n";
         g_file << "log_file=" << g_path.string() << "\n";

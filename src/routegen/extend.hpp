@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "omsi/route_map_gen.hpp"
+#include "routegen/route_arrows.hpp"
 
 namespace omsi::routegen {
 

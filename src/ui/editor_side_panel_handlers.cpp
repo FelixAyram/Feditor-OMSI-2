@@ -1062,10 +1062,13 @@ void EditorSidePanel::set_tt_from_man() {
             SendMessageW(lb, LB_SETCURSEL, 0, 0);
     };
 
-    fill_combo(tracks_combo_, man.track_combo_strings(), man.selected_track);
-    fill_combo(trips_combo_, man.trip_combo_strings(), man.selected_trip);
-    fill_list(tracks_list_, man.track_entry_list_strings(), man.selected_track_entry);
-    fill_list(trips_list_, man.trip_station_list_strings(), man.selected_trip_station);
+    // (hidden while ImGui is the panel: one message for each of a big map's thousands of trips took 80 ms)
+    if (!imgui_primary_) {
+        fill_combo(tracks_combo_, man.track_combo_strings(), man.selected_track);
+        fill_combo(trips_combo_, man.trip_combo_strings(), man.selected_trip);
+        fill_list(tracks_list_, man.track_entry_list_strings(), man.selected_track_entry);
+        fill_list(trips_list_, man.trip_station_list_strings(), man.selected_trip_station);
+    }
 
     if (tt_length_label_) {
         auto w = to_wide(man.track_length_label());

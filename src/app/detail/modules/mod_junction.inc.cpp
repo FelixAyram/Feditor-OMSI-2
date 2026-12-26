@@ -817,9 +817,9 @@
     // network built again
     auto junc_ai_now = [&](float x, float y) {
         ai_net.cx = 1e9f;
-        if (!ai_traffic) return;
-        ai_traffic_live_refresh();
-        ai_traffic_feed(x, y);
+        if (!ai_sim) return;
+        ai_live_all_soon = true;
+        ai_feed_soon.emplace_front(x, y);
     };
     // a fresh folder for a preview (the last one may still be mapped)
     auto junc_preview_dir_new = [&]() {

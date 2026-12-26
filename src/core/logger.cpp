@@ -108,8 +108,8 @@ bool emit_unlocked(char level, const std::string& line, std::string_view msg) {
 
 // The lines are written by a thread of their own: the caller only queues the text. Console output (std::cerr to a
 // console window) and the file write took milliseconds on the editor's frame whenever a module logged a burst - the
-// junction generator logs a line per car link near a kerb on every rebuild. Errors still go out at once, in order
-// (the queue is drained first), so the last line before a crash is on disk.
+// junction generator logs a line per car link near a kerb on every rebuild. An error or warning is flushed as
+// soon as the writer has it, and the crash handler waits for the queue, so the last line before a crash is on disk.
 struct QueuedLine {
     std::string line;
     std::size_t msg_off = 0;
@@ -189,7 +189,7 @@ void write_line(const char* level, std::string_view msg) {
     const std::size_t off = line.size();
     line.append(msg.data(), msg.size());
     auto& q = wq();
-    bool direct = level[0] == 'E';
+    bool direct = false;
     {
         std::lock_guard lk(q.mu);
         if (q.stop) direct = true; // (after shutdown: no writer any more)
@@ -206,7 +206,8 @@ void write_line(const char* level, std::string_view msg) {
         q.cv.notify_one();
         return;
     }
-    // errors (and anything after shutdown): everything queued before them first, then this one, flushed - now
+    // (anything after shutdown: everything queued before it first, then this one, flushed - now. An error is only
+    //  queued like the rest: the writer flushes it as soon as it has it, and a crash's own handler waits for the queue)
     drain(std::chrono::milliseconds(2000));
     std::lock_guard lock(g_mutex);
     emit_unlocked(level[0], line, msg);

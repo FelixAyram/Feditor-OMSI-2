@@ -110,6 +110,76 @@ UINT64 pool_class(UINT64 size) {
     while (c < size) c <<= 1;
     return c;
 }
+Microsoft::WRL::ComPtr<ID3D12Resource> pool_make(ID3D12Device* device, D3D12_HEAP_TYPE heap, UINT64 cls, D3D12_RESOURCE_STATES state,
+                                                 const char* what) {
+    Microsoft::WRL::ComPtr<ID3D12Resource> r;
+    const GpuSlow slow(what, cls);
+    const CD3DX12_HEAP_PROPERTIES hp(heap);
+    const CD3DX12_RESOURCE_DESC desc = CD3DX12_RESOURCE_DESC::Buffer(cls);
+    if (FAILED(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &desc, state, nullptr, IID_PPV_ARGS(r.GetAddressOf()))))
+        return nullptr;
+    return r;
+}
+// A size about to run out is filled up on a thread of its own: whoever asked for the one after the last made it himself,
+// 10 to 30 ms in the middle of a frame.
+struct RefillAsk {
+    Microsoft::WRL::ComPtr<ID3D12Device> device;
+    D3D12_HEAP_TYPE heap{};
+    UINT64 cls = 0, key = 0;
+    D3D12_RESOURCE_STATES state{};
+    int n = 0;
+};
+struct RefillQ {
+    std::mutex mu;
+    std::condition_variable cv;
+    std::vector<RefillAsk> asks;
+    std::unordered_set<UINT64> open; // (keys asked for and not done yet)
+};
+RefillQ& refill_q() {
+    static RefillQ* q = [] {
+        auto* nq = new RefillQ();
+        std::thread([nq] {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            for (;;) {
+                RefillAsk a;
+                {
+                    std::unique_lock<std::mutex> lk(nq->mu);
+                    nq->cv.wait(lk, [&] { return !nq->asks.empty(); });
+                    a = std::move(nq->asks.back());
+                    nq->asks.pop_back();
+                }
+                for (int i = 0; i < a.n; ++i) {
+                    { // (a full pool: not one made only to be thrown away, at every buffer asked for)
+                        auto& p = buffer_pool();
+                        std::lock_guard<std::mutex> lk(p.mu);
+                        if (p.free_bytes + a.cls > kPoolMaxFreeBytes) break;
+                    }
+                    auto r = pool_make(a.device.Get(), a.heap, a.cls, a.state, "staging buffer ahead");
+                    if (!r) break;
+                    auto& p = buffer_pool();
+                    std::lock_guard<std::mutex> lk(p.mu);
+                    if (p.free_bytes + a.cls > kPoolMaxFreeBytes) break;
+                    p.free[a.key].push_back({std::move(r), a.state});
+                    p.free_bytes += a.cls;
+                }
+                std::lock_guard<std::mutex> lk(nq->mu);
+                nq->open.erase(a.key);
+            }
+        }).detach();
+        return nq;
+    }();
+    return *q;
+}
+void pool_refill(ID3D12Device* device, D3D12_HEAP_TYPE heap, UINT64 cls, UINT64 key, D3D12_RESOURCE_STATES state) {
+    if (cls > (16ull << 20)) return; // (rare, and dear to keep)
+    auto& q = refill_q();
+    {
+        std::lock_guard<std::mutex> lk(q.mu);
+        if (!q.open.insert(key).second) return;
+        q.asks.push_back({device, heap, cls, key, state, cls <= (1ull << 20) ? 6 : cls <= (4ull << 20) ? 3 : 1});
+    }
+    q.cv.notify_one();
+}
 } // namespace
 
 void gpu_release_later(Microsoft::WRL::ComPtr<ID3D12Resource>&& r) {
@@ -132,27 +202,31 @@ Microsoft::WRL::ComPtr<ID3D12Resource> pool_acquire_buffer(ID3D12Device* device,
     //  buffer handed to the copy queue made its list invalid)
     const UINT64 key = cls | static_cast<UINT64>(heap) | (static_cast<UINT64>(final_state) << 40);
     {
-        std::lock_guard<std::mutex> lk(p.mu);
-        auto it = p.free.find(key);
-        if (it != p.free.end() && !it->second.empty()) {
-            PoolEntry e = std::move(it->second.back());
-            it->second.pop_back();
-            p.free_bytes -= cls;
-            ++p.hits;
+        PoolEntry e;
+        std::size_t left = 0;
+        {
+            std::lock_guard<std::mutex> lk(p.mu);
+            auto it = p.free.find(key);
+            if (it != p.free.end() && !it->second.empty()) {
+                e = std::move(it->second.back());
+                it->second.pop_back();
+                left = it->second.size();
+                p.free_bytes -= cls;
+                ++p.hits;
+            } else {
+                ++p.misses;
+            }
+        }
+        if (left < 2) pool_refill(device, heap, cls, key, create_state);
+        if (e.res) {
             PoolTag tag{static_cast<std::uint32_t>(heap), static_cast<std::uint32_t>(final_state), cls};
             e.res->SetPrivateData(kPoolTag, sizeof(tag), &tag);
             if (cur_state) *cur_state = e.state;
             return std::move(e.res);
         }
-        ++p.misses;
     }
-    Microsoft::WRL::ComPtr<ID3D12Resource> r;
-    const GpuSlow slow("staging buffer", cls);
-    const CD3DX12_HEAP_PROPERTIES hp(heap);
-    const CD3DX12_RESOURCE_DESC desc = CD3DX12_RESOURCE_DESC::Buffer(cls);
-    if (FAILED(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &desc, create_state, nullptr,
-                                               IID_PPV_ARGS(r.GetAddressOf()))))
-        return nullptr;
+    auto r = pool_make(device, heap, cls, create_state, "staging buffer");
+    if (!r) return nullptr;
     PoolTag tag{static_cast<std::uint32_t>(heap), static_cast<std::uint32_t>(final_state), cls};
     r->SetPrivateData(kPoolTag, sizeof(tag), &tag);
     if (cur_state) *cur_state = create_state;
@@ -173,12 +247,15 @@ void pool_warm(ID3D12Device* device) {
             for (const Few f : {Few{64ull << 10, 24}, Few{128ull << 10, 24}, Few{256ull << 10, 16}, Few{512ull << 10, 12},
                                 Few{1ull << 20, 12}, Few{2ull << 20, 16}, Few{4ull << 20, 6}, Few{8ull << 20, 5}, Few{16ull << 20, 2},
                                 Few{32ull << 20, 2}}) {
-                std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>> held; // (all before any goes back: else the same one again)
-                for (int i = 0; i < f.n; ++i)
-                    if (auto r = pool_acquire_buffer(dev.Get(), D3D12_HEAP_TYPE_UPLOAD, f.size, D3D12_RESOURCE_STATE_GENERIC_READ,
-                                                     D3D12_RESOURCE_STATE_GENERIC_READ, nullptr))
-                        held.push_back(std::move(r));
-                for (auto& r : held) pool_retire_buffer(std::move(r));
+                const UINT64 key = f.size | static_cast<UINT64>(D3D12_HEAP_TYPE_UPLOAD) | (static_cast<UINT64>(D3D12_RESOURCE_STATE_GENERIC_READ) << 40);
+                for (int i = 0; i < f.n; ++i) {
+                    auto r = pool_make(dev.Get(), D3D12_HEAP_TYPE_UPLOAD, f.size, D3D12_RESOURCE_STATE_GENERIC_READ, "staging buffer ahead");
+                    if (!r) break;
+                    auto& p = buffer_pool();
+                    std::lock_guard<std::mutex> lk(p.mu);
+                    p.free[key].push_back({std::move(r), D3D12_RESOURCE_STATE_GENERIC_READ});
+                    p.free_bytes += f.size;
+                }
             }
         }).detach();
     } catch (...) {
@@ -368,9 +445,10 @@ private:
 class ShadowThread {
 public:
     static ShadowThread& get() {
-        static ShadowThread t;
+        static ShadowThread t{0};
         return t;
     }
+    explicit ShadowThread(int) : thread_([this] { loop(); }) {} // (one more thread of the kind: RecordThread)
     void submit(std::function<void()> job) {
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -388,7 +466,6 @@ public:
     }
 
 private:
-    ShadowThread() : thread_([this] { loop(); }) {}
     void loop() {
 #ifdef _WIN32
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
@@ -414,6 +491,39 @@ private:
     bool stop_ = false;
     std::thread thread_;
 };
+
+// [PERF] The same for the ground and the opaque pass of the picture, while the frame's own thread records what comes after.
+class RecordThread {
+public:
+    static ShadowThread& get() {
+        static ShadowThread t{0};
+        return t;
+    }
+};
+
+// The matrix a chunk is drawn with (transposed, as the shaders read it), the same in every pass of a view: the depth
+// prepass, the colour and the instances must agree to the last bit. In the window's own view (set_view_exact) the eye is
+// taken off the chunk's place before anything is multiplied. The order of the brackets matters: two near floats subtract
+// without error, their sum with a small part first would not (no /fp:fast for this file).
+XMFLOAT4X4 chunk_wvp(const HelloO3dRenderer::Impl& d, const GpuMeshChunk& c) {
+    XMFLOAT4X4 out;
+    if (!d.has_view_proj_ || c.screen_space) {
+        DirectX::XMStoreFloat4x4(&out, DirectX::XMMatrixIdentity());
+        return out;
+    }
+    XMFLOAT4X4 w = c.local_world_transposed;
+    if (d.view_exact) {
+        // (the low part is for the place it was said for)
+        const bool has_lo = w._14 == c.world_lo_at[0] && w._24 == c.world_lo_at[1] && w._34 == c.world_lo_at[2];
+        const float lo[3] = {has_lo ? c.world_lo[0] : 0.f, has_lo ? c.world_lo[1] : 0.f, has_lo ? c.world_lo[2] : 0.f};
+        w._14 = (w._14 - d.eye_hi[0]) + (lo[0] - d.eye_lo[0]);
+        w._24 = (w._24 - d.eye_hi[1]) + (lo[1] - d.eye_lo[1]);
+        w._34 = (w._34 - d.eye_hi[2]) + (lo[2] - d.eye_lo[2]);
+    }
+    const DirectX::XMMATRIX vp_t = DirectX::XMLoadFloat4x4(d.view_exact ? &d.view_rot_proj_transposed_ : &d.view_proj_transposed_);
+    DirectX::XMStoreFloat4x4(&out, DirectX::XMMatrixMultiply(vp_t, DirectX::XMLoadFloat4x4(&w))); // transpose(W * VP) = VP^T * W^T
+    return out;
+}
 
 // OMSI_VEG_CUTOUT=1: render alpha-blend textured foliage with blend OFF + depth-write (cutout)
 // so it stops overdrawing. Default OFF (keeps current soft-blend look).
@@ -504,11 +614,13 @@ void HelloO3dRenderer::render() {
         return;
     }
     auto& d = *impl_;
+    wait_frame_slot();
     const auto frame_t0 = std::chrono::steady_clock::now();
 
     // Reset per-frame diagnostic fields. These are intentionally cheap enough to
     // leave enabled for the profiling run; only a compact report is emitted.
     ++d.variant_frame;
+    if (d.lite_making && d.lite_making->done.load(std::memory_order_acquire)) d.lite = std::move(d.lite_making); // (see LitePsos)
     if (d.vb_pool) {
         std::lock_guard<std::mutex> vlk(d.vb_pool->mu);
         d.vb_pool->frame_now = d.variant_frame;
@@ -600,7 +712,9 @@ void HelloO3dRenderer::render() {
     throw_hr(d.swapchain->Present(sync, (sync == 0 && d.allow_tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0u),
              "Present");
     d.perf_present_ms =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - present_t0).count();
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - present_t0).count() + d.frame_slot_wait_ms;
+    d.frame_slot_taken = false;
+    d.frame_slot_wait_ms = 0.0;
 
     const double frame_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frame_t0).count();
@@ -762,7 +876,12 @@ void HelloO3dRenderer::populate_command_list() {
         return e && e[0] == '0';
     }();
     static const bool trace_cache = std::getenv("OMSI_TRACE_SCENE_CACHE") != nullptr;
-    const bool same_view = std::memcmp(&d.scene_cache_vp, &d.view_proj_transposed_, sizeof(XMFLOAT4X4)) == 0 &&
+    // (the eye may move by less than the floats of that matrix show: see set_view_exact)
+    bool same_eye = d.scene_cache_exact == d.view_exact;
+    for (int k = 0; k < 3 && same_eye && d.view_exact; ++k)
+        same_eye = std::fabs((d.eye_hi[k] - d.scene_cache_eye[k]) + (d.eye_lo[k] - d.scene_cache_eye[3 + k])) <=
+                   HelloO3dRenderer::Impl::kSamePlace;
+    const bool same_view = same_eye && std::memcmp(&d.scene_cache_vp, &d.view_proj_transposed_, sizeof(XMFLOAT4X4)) == 0 &&
                            std::memcmp(d.scene_cache_cam, d.camera_world_pos, sizeof d.scene_cache_cam) == 0;
     // Nothing moves (camera, scene, wind, water, rain): the next frames are drawn shifted by parts of a pixel and
     // averaged - finer than any MSAA - then the finished picture is kept.
@@ -838,12 +957,15 @@ void HelloO3dRenderer::populate_command_list() {
     if (!same_view || d.scene_cache_epoch != d.scene_epoch) d.scene_cache_valid = false;
     std::memcpy(&d.scene_cache_vp, &d.view_proj_transposed_, sizeof(XMFLOAT4X4));
     std::memcpy(d.scene_cache_cam, d.camera_world_pos, sizeof d.scene_cache_cam);
+    d.scene_cache_exact = d.view_exact;
+    std::memcpy(d.scene_cache_eye, d.eye_hi, sizeof d.eye_hi);
+    std::memcpy(d.scene_cache_eye + 3, d.eye_lo, sizeof d.eye_lo);
     const std::uint64_t frame_epoch = d.scene_epoch;
     struct RestoreVp { // the camera's own matrix again when the frame is recorded
         XMFLOAT4X4& m;
         XMFLOAT4X4 keep;
         ~RestoreVp() { m = keep; }
-    } restore_vp{d.view_proj_transposed_, d.view_proj_transposed_};
+    } restore_vp{d.view_proj_transposed_, d.view_proj_transposed_}, restore_rot{d.view_rot_proj_transposed_, d.view_rot_proj_transposed_};
     int accum = 0;
     if (still) {
         accum = (std::min)(++d.still_frames, HelloO3dRenderer::Impl::kStillFrames);
@@ -859,10 +981,12 @@ void HelloO3dRenderer::populate_command_list() {
             const int n = d.still_frames % HelloO3dRenderer::Impl::kStillFrames;
             const float jx = (halton(n + 1, 2) - 0.5f) * 2.f / static_cast<float>(d.scene_w);
             const float jy = (halton(n + 1, 3) - 0.5f) * 2.f / static_cast<float>(d.scene_h);
-            auto& m = d.view_proj_transposed_.m;
-            for (int c = 0; c < 4; ++c) {
-                m[0][c] += jx * m[3][c];
-                m[1][c] += jy * m[3][c];
+            for (XMFLOAT4X4* const vp : {&d.view_proj_transposed_, &d.view_rot_proj_transposed_}) {
+                auto& m = vp->m;
+                for (int c = 0; c < 4; ++c) {
+                    m[0][c] += jx * m[3][c];
+                    m[1][c] += jy * m[3][c];
+                }
             }
         }
     }
@@ -957,9 +1081,9 @@ void HelloO3dRenderer::populate_command_list() {
     // Reverse-Z: clear to far (0). Scene PSOs use GREATER_EQUAL (nearâ‰ˆ1).
     fr.command_list->ClearDepthStencilView(d.dsv_cpu, D3D12_CLEAR_FLAG_DEPTH, 0.f, 0, 0, nullptr);
 
-    // OpenOMSI-style sky dome (after clear, before scene geometry).
-    draw_sky_pass(d, fr.command_list.Get(), frame_index_, static_cast<float>(scene_vp.Width),
-                  static_cast<float>(scene_vp.Height));
+    // OpenOMSI-style sky dome: before all colour, after the depth prepass (record_ground). Its resources here, as that may
+    // run on another thread.
+    const bool sky_there = d.sky_enabled && d.has_view_proj_ && ensure_sky_resources(d);
 
     if (d.csm_ready && d.shadow_cb_gpu) {
         fr.command_list->SetGraphicsRootConstantBufferView(4, d.shadow_cb_gpu);
@@ -1001,7 +1125,8 @@ void HelloO3dRenderer::populate_command_list() {
     fr.command_list->SetPipelineState(d.pipeline_state.Get());
     fr.command_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
-    // GPU timestamps (bottom-of-pipe EndQuery). 0=after clear, 1=after scene, 2=after UI.
+    // GPU timestamps (bottom-of-pipe EndQuery). 0=after clear, 1=after scene, 2=after UI, 12=after the depth prepass,
+    // 13=after the picture passes (what is left to 2 is the interface alone).
     if (d.timestamp_query_heap) {
         const UINT q0 = frame_index_ * HelloO3dRenderer::kGpuStampCount;
         fr.command_list->EndQuery(d.timestamp_query_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, q0);
@@ -1343,12 +1468,17 @@ void HelloO3dRenderer::populate_command_list() {
         return 0;
     };
     static const bool s_ground_split = std::getenv("OMSI_NO_GROUND_SPLIT") == nullptr; // (A/B test switch)
-    bool ground_core_pass = false;    // drawing only the opaque cores of ground alpha-2 batches
-    bool vehicle_core_pass = false;   // the same for vehicles' alpha-2 batches (split_blend chunks)
-    bool ground_split_active = false; // the cores were drawn: the alpha phase draws only the remainders
+    // (each recording thread has its own: the alpha phase is recorded while another thread is still at the opaque pass)
+    static thread_local bool ground_core_pass, vehicle_core_pass, ground_split_active, tree_core_pass, tree_rest;
+    ground_core_pass = false;    // drawing only the opaque cores of ground alpha-2 batches
+    vehicle_core_pass = false;   // the same for vehicles' alpha-2 batches (split_blend chunks)
+    ground_split_active = false; // the cores were drawn: the alpha phase draws only the remainders
+    tree_core_pass = false;      // drawing only the solid texels of flat trees (see the alpha phase)
+    tree_rest = false;           // the chunk being drawn has had its solid texels drawn: only the others
     // surface alpha phase: 1 = leave out the depth-written [matl_alpha] 2 batches (drawn after, in file order),
     // 2 = only those; the alpha-test parts of the same chunks stay instanced
-    int blend_filter = 0;
+    static thread_local int blend_filter;
+    blend_filter = 0;
     // [PERF] The depth-only twin of the PSO a batch is drawn with, or null when the batch is left out of the
     // prepass (it may discard texels, writes no depth, or moves in the wind). See pipeline.cpp pipeline_state_zpre.
     auto z_prepass_pso = [&](ID3D12PipelineState* pso, const GpuMeshChunk& c,
@@ -1398,15 +1528,8 @@ void HelloO3dRenderer::populate_command_list() {
         }
         d.perf_cb_slots_used = slot - frame_index_ * (kSceneCbSlotCount / kFrameCount) + 1u;
         // (built here and only WRITTEN to the upload ring: the ring is write-combined memory - reading it back for
-        // the instance copy below cost an uncached round trip on every draw). transpose(W * VP) = VP^T * W^T.
-        DirectX::XMFLOAT4X4 wvp_local;
-        if (d.has_view_proj_ && !chunk.screen_space) {
-            const DirectX::XMMATRIX world_t = DirectX::XMLoadFloat4x4(&chunk.local_world_transposed);
-            const DirectX::XMMATRIX vp_t = DirectX::XMLoadFloat4x4(&d.view_proj_transposed_);
-            DirectX::XMStoreFloat4x4(&wvp_local, DirectX::XMMatrixMultiply(vp_t, world_t));
-        } else {
-            DirectX::XMStoreFloat4x4(&wvp_local, DirectX::XMMatrixIdentity());
-        }
+        // the instance copy below cost an uncached round trip on every draw).
+        const DirectX::XMFLOAT4X4 wvp_local = chunk_wvp(d, chunk);
         // (root CBV 0 is not written or bound: no shader reads gWorldViewProj, the matrices come from root SRV 3)
 
         // clone_chunk shares VB/IB: only rebind when the underlying resource changes.
@@ -1600,6 +1723,12 @@ void HelloO3dRenderer::populate_command_list() {
             } else if (veh_split) {
                 alpha_mode_override = 2.2f; // only the translucent texels (the core is drawn)
             }
+            if (tree_core_pass || tree_rest) {
+                const bool splits = pso == d.pipeline_state_alpha.Get() && batch.has_texture && batch.alpha_scale > 0.995f;
+                if (tree_core_pass && !splits) continue;
+                if (tree_core_pass) pso = d.pipeline_state_double_sided.Get();
+                if (splits) alpha_mode_override = tree_core_pass ? 3.f : 2.2f;
+            }
             if (!fade_pso) {
                 pso = cull_content(pso, chunk, batch, wireframe_pass || invert_pass || shadow_pass);
                 pso = apply_double_sided(pso, batch);
@@ -1627,11 +1756,6 @@ void HelloO3dRenderer::populate_command_list() {
                 }
                 continue;
             }
-            if (t_rc->bc.pso != pso) {
-                t_rc->cl->SetPipelineState(pso);
-                t_rc->bc.pso = pso;
-            }
-
             float material_mode =
                 wireframe_pass ? 3.f
                                : (invert_pass ? 2.f
@@ -1665,6 +1789,11 @@ void HelloO3dRenderer::populate_command_list() {
                             alpha_mode_f, point_sample, chunk.opacity * batch.alpha_scale, d.ambient_scale,
                             static_cast<float>(d.scene_light_count), batch.alpha_ref,
                             (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (chunk.wind_sway ? 8.f : 0.f) + (crown ? 64.f : 0.f) + d.relief_flag(batch, chunk.wind_sway) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + chunk.env_bits(batch) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (chunk.interior ? 131072.f : 0.f) + (chunk.vehicle_self ? 262144.f : 0.f) + (batch.wet_ok ? 524288.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
+            if (d.lite) pso = d.lite->pick(pso, obj_consts, d.rain_wetness);
+            if (t_rc->bc.pso != pso) {
+                t_rc->cl->SetPipelineState(pso);
+                t_rc->bc.pso = pso;
+            }
             t_rc->cl->SetGraphicsRoot32BitConstants(2, 16, obj_consts, 0);
 
             if (mirror_tex) t_rc->cl->SetGraphicsRootDescriptorTable(1, d.mirrors[mi].srv_gpu);
@@ -1780,15 +1909,7 @@ void HelloO3dRenderer::populate_command_list() {
                 for (std::size_t k = 0; k < n; ++k) {
                     const auto& ch = d.mesh_chunks[indices[base_i + k]];
                     HelloO3dRenderer::Impl::InstanceMatrices mats{};
-                    if (d.has_view_proj_ && !ch.screen_space) {
-                        const DirectX::XMMATRIX world_t = DirectX::XMLoadFloat4x4(&ch.local_world_transposed);
-                        const DirectX::XMMATRIX vp_t = DirectX::XMLoadFloat4x4(&d.view_proj_transposed_);
-                        const DirectX::XMMATRIX world = DirectX::XMMatrixTranspose(world_t);
-                        const DirectX::XMMATRIX view_proj = DirectX::XMMatrixTranspose(vp_t);
-                        DirectX::XMStoreFloat4x4(&mats.wvp, DirectX::XMMatrixTranspose(world * view_proj));
-                    } else {
-                        DirectX::XMStoreFloat4x4(&mats.wvp, DirectX::XMMatrixIdentity());
-                    }
+                    mats.wvp = chunk_wvp(d, ch);
                     mats.world = ch.local_world_transposed;
                     auto* dst = reinterpret_cast<HelloO3dRenderer::Impl::InstanceMatrices*>(
                         d.instance_buffer_cpu +
@@ -1837,10 +1958,6 @@ void HelloO3dRenderer::populate_command_list() {
                         ++t_rc->bc.draws;
                         continue;
                     }
-                    if (t_rc->bc.pso != pso) {
-                        t_rc->cl->SetPipelineState(pso);
-                        t_rc->bc.pso = pso;
-                    }
                     float material_mode =
                         wireframe_pass ? 3.f
                                        : (invert_pass ? 2.f
@@ -1862,6 +1979,11 @@ void HelloO3dRenderer::populate_command_list() {
                                     pbr_draw ? batch.pbr_flags : maps ? maps->flags : (batch.is_text_texture ? 1.f : 0.f), proto.opacity * batch.alpha_scale,
                                     d.ambient_scale, static_cast<float>(d.scene_light_count), batch.alpha_ref,
                                     (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (proto.wind_sway ? 8.f : 0.f) + d.relief_flag(batch, proto.wind_sway) + (batch.wet_ok ? 524288.f : 0.f) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + proto.env_bits(batch) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (proto.interior ? 131072.f : 0.f) + (proto.vehicle_self ? 262144.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
+                    if (d.lite) pso = d.lite->pick(pso, obj_consts, d.rain_wetness);
+                    if (t_rc->bc.pso != pso) {
+                        t_rc->cl->SetPipelineState(pso);
+                        t_rc->bc.pso = pso;
+                    }
                     t_rc->cl->SetGraphicsRoot32BitConstants(2, 16, obj_consts, 0);
                     if (batch.has_texture) t_rc->cl->SetGraphicsRootDescriptorTable(1, maps ? maps->table : batch.srv_gpu);
                     else t_rc->cl->SetGraphicsRootDescriptorTable(1, d.srv_heap_gpu);
@@ -2001,20 +2123,10 @@ void HelloO3dRenderer::populate_command_list() {
                     const auto& src = done.idx[L];
                     if (src.empty()) continue;
                     const UINT64 bytes = static_cast<UINT64>(src.size()) * sizeof(std::uint32_t);
-                    D3D12_HEAP_PROPERTIES hp{};
-                    hp.Type = D3D12_HEAP_TYPE_UPLOAD;
-                    D3D12_RESOURCE_DESC rd{};
-                    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-                    rd.Width = bytes;
-                    rd.Height = 1;
-                    rd.DepthOrArraySize = 1;
-                    rd.MipLevels = 1;
-                    rd.SampleDesc.Count = 1;
-                    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-                    if (FAILED(d.device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd,
-                                                                 D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-                                                                 IID_PPV_ARGS(dst.buffer.ReleaseAndGetAddressOf()))))
-                        continue;
+                    // (from the pool, where the graveyard puts it back: made here, four of them held up a frame)
+                    dst.buffer = pool_acquire_buffer(d.device.Get(), D3D12_HEAP_TYPE_UPLOAD, bytes, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                                     D3D12_RESOURCE_STATE_GENERIC_READ, nullptr);
+                    if (!dst.buffer) continue;
                     void* mapped = nullptr;
                     D3D12_RANGE rr{0, 0};
                     if (SUCCEEDED(dst.buffer->Map(0, &rr, &mapped)) && mapped) {
@@ -2371,6 +2483,13 @@ void HelloO3dRenderer::populate_command_list() {
                     std::nth_element(big.begin(), big.begin() + kMeshTris, big.end(), std::greater<>());
                     big.resize(kMeshTris);
                 }
+                // (the largest, up to 97 % of their area: the hundreds of small ones after them hide next to nothing)
+                std::sort(big.begin(), big.end(), std::greater<>());
+                float whole = 0.f, sum = 0.f;
+                for (const auto& t : big) whole += t.first;
+                std::size_t n_big = 0;
+                while (n_big < big.size() && (n_big < 60 || sum < 0.97f * whole)) sum += big[n_big++].first;
+                big.resize(n_big);
                 om.mesh.xyz.reserve(big.size() * 9);
                 for (const auto& [area, k] : big)
                     for (std::size_t v = k; v < k + 3u; ++v) {
@@ -2393,22 +2512,21 @@ void HelloO3dRenderer::populate_command_list() {
                         d.clip_x_mirrored);
             constexpr int kP = RenderPool::kHelpers + 1;
             static std::vector<omsi::gfx::occlusion::ScreenTri> lists_xy[kP];
-            RenderPool::get().run(kP, [&](int p) {
-                auto& out = lists_xy[p];
-                out.clear();
-                for (std::size_t k = static_cast<std::size_t>(p); k < walls.size(); k += kP)
-                    if (walls[k].mesh) d.occ.project(*walls[k].mesh, d.mesh_chunks[walls[k].chunk].local_world_transposed.m, out);
-            });
+            for (auto& l : lists_xy) l.clear();
+            const auto project = [&](int p, int k) {
+                const Wall& w = walls[static_cast<std::size_t>(k)];
+                if (w.mesh) d.occ.project(*w.mesh, d.mesh_chunks[w.chunk].local_world_transposed.m, lists_xy[p]);
+            };
             constexpr int kBands = kP * 2;
             const int rows = d.occ.height() / omsi::gfx::occlusion::Buffer::kTile;
-            RenderPool::get().run(kBands, [&](int b) {
+            const auto band = [&](int, int b) {
                 d.occ.draw_band(rows * b / kBands * omsi::gfx::occlusion::Buffer::kTile,
                                 rows * (b + 1) / kBands * omsi::gfx::occlusion::Buffer::kTile, lists_xy, kP);
-            });
+            };
             static std::vector<std::uint8_t> gone;
             gone.assign(visible_chunks.size(), 0);
-            constexpr int kTests = kP * 2;
-            RenderPool::get().run(kTests, [&](int p) {
+            constexpr int kTests = kP * 4;
+            const auto test = [&](int, int p) {
                 const std::size_t a = visible_chunks.size() * static_cast<std::size_t>(p) / kTests;
                 const std::size_t b = visible_chunks.size() * static_cast<std::size_t>(p + 1) / kTests;
                 // (eight neighbours in one box first: hidden, all of them are; three of four are, behind a street's houses)
@@ -2433,6 +2551,35 @@ void HelloO3dRenderer::populate_command_list() {
                         gone[k] = all || d.occ.hidden(h.mn, h.mx) ? 1 : 0;
                     }
                 }
+            };
+            // [PERF] The three steps in one round of the helpers: called three times, a third of the time went into waking
+            // them. Whoever is awake takes the next piece; a step begins when every piece of the one before is done (a
+            // piece taken is on a running thread, so nobody waits for one asleep).
+            struct Step {
+                std::atomic<int> next{0}, done{0};
+                int n = 0;
+            } steps[3];
+            steps[0].n = static_cast<int>(walls.size());
+            steps[1].n = kBands;
+            steps[2].n = kTests;
+            const auto work = [&steps](int s, int p, const auto& fn) {
+                Step& st = steps[s];
+                for (int k; (k = st.next.fetch_add(1, std::memory_order_relaxed)) < st.n;) {
+                    try {
+                        fn(p, k);
+                    } catch (...) { // (no memory for a list: a wall less)
+                    }
+                    st.done.fetch_add(1, std::memory_order_release);
+                }
+                for (int spins = 0; st.done.load(std::memory_order_acquire) < st.n; ++spins) {
+                    if (spins < 4000) _mm_pause();
+                    else std::this_thread::yield();
+                }
+            };
+            RenderPool::get().run(kP, [&](int p) {
+                work(0, p, project);
+                work(1, p, band);
+                work(2, p, test);
             });
             std::size_t keep = 0;
             for (std::size_t k = 0; k < visible_chunks.size(); ++k)
@@ -2733,8 +2880,8 @@ void HelloO3dRenderer::populate_command_list() {
     // Only where shading is what costs: with a light scene (low presets) it was draw calls for nothing. Off again well
     // under the level that turned it on, so it does not flip from frame to frame.
     static bool s_zpre_worth = false;
-    if (d.perf_last_gpu_scene_ms > 4.5) s_zpre_worth = true;
-    else if (d.perf_last_gpu_scene_ms > 0.0 && d.perf_last_gpu_scene_ms < 2.0) s_zpre_worth = false;
+    if (d.perf_last_gpu_world_ms > 4.5) s_zpre_worth = true;
+    else if (d.perf_last_gpu_world_ms > 0.0 && d.perf_last_gpu_world_ms < 2.0) s_zpre_worth = false;
     bool z_prepass = s_zpre && s_zpre_worth && have_frustum && d.pipeline_state_zpre[HelloO3dRenderer::Impl::kZPre - 1].Get() != nullptr;
     if (z_prepass) {
         // (it takes instance slots of its own: only while all the frame's draws fit in the ring with it - a colour
@@ -2744,7 +2891,7 @@ void HelloO3dRenderer::populate_command_list() {
                                     : HelloO3dRenderer::Impl::kMaxInstancesPerDraw;
         const std::size_t need =
             2 * lists.surface_opaque.size() + 3 * lists.presurface_opaque.size() + 3 * lists.terrain.size() +
-            2 * lists.surface_alpha.size() + lists.ground_cores.size() + 2 * lists.vehicle_cores.size() +
+            3 * lists.surface_alpha.size() + lists.ground_cores.size() + 2 * lists.vehicle_cores.size() +
             lists.shadow.size() + lists.alpha_nozwrite.size() + 2 * lists.wireframe.size() + 2 * lists.invert.size() +
             3 * lists.rails.size() + 6 * lists.ghost.size() + std::size_t{512} +
             (d.mirror_now >= 0 ? std::size_t{10000} : std::size_t{0});
@@ -2768,28 +2915,37 @@ void HelloO3dRenderer::populate_command_list() {
     static const bool s_mt_off = std::getenv("OMSI_NO_MT_RECORD") != nullptr; // (A/B test switch)
     // (the lists recorded one after another on a PC without helper threads cost more than one list)
     bool parallel = !s_mt_off && lists.surface_opaque.size() >= 1200 && RenderPool::get().helpers() > 0;
+    // [PERF] Fewer than that: the prepass, the ground and the opaque pass go to one thread beside this one, which records the
+    // alpha phase and the rest meanwhile (OMSI_REC_ASIDE=0: one after the other).
+    static const bool s_aside = [] {
+        const char* e = std::getenv("OMSI_REC_ASIDE");
+        return !(e && *e == '0');
+    }();
+    bool aside = !parallel && !s_mt_off && s_aside && RenderPool::get().helpers() >= 3 &&
+                 lists.surface_opaque.size() + lists.terrain.size() >= 150;
     const std::uint32_t rec_fi = frame_index_;
     // worker lists / allocators and the tail list (made once)
-    for (int w = 0; parallel && w < HelloO3dRenderer::Impl::kRecWorkers; ++w) {
+    const bool more_lists = parallel || aside;
+    for (int w = 0; (parallel || aside) && w < HelloO3dRenderer::Impl::kRecWorkers; ++w) {
         if (!d.rec_alloc[rec_fi][w] &&
             FAILED(d.device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
                                                     IID_PPV_ARGS(d.rec_alloc[rec_fi][w].GetAddressOf()))))
-            parallel = false;
-        if (parallel && !d.rec_list[w]) {
+            parallel = aside = false;
+        if ((parallel || aside) && !d.rec_list[w]) {
             if (FAILED(d.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, d.rec_alloc[rec_fi][w].Get(),
                                                    nullptr, IID_PPV_ARGS(d.rec_list[w].GetAddressOf()))) ||
                 FAILED(d.rec_list[w]->Close()))
-                parallel = false;
+                parallel = aside = false;
         }
     }
-    if (parallel && !d.rec_tail[rec_fi]) {
+    if (more_lists && (parallel || aside) && !d.rec_tail[rec_fi]) {
         // (made on an idle allocator: the frame's own has the head open on it, and a second list there is refused - every
         //  frame, so nothing was ever recorded in parallel. It is reset onto the frame's once the head is closed)
         const HRESULT hr = d.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, d.rec_alloc[rec_fi][0].Get(), nullptr,
                                                        IID_PPV_ARGS(d.rec_tail[rec_fi].GetAddressOf()));
         if (FAILED(hr) || FAILED(d.rec_tail[rec_fi]->Close())) {
             d.rec_tail[rec_fi].Reset();
-            parallel = false;
+            parallel = aside = false;
         }
     }
     static int s_said = -1;
@@ -2843,7 +2999,15 @@ void HelloO3dRenderer::populate_command_list() {
             t_z_prepass = false;
             cl->OMSetRenderTargets(1, &rtv_handle, FALSE, &d.dsv_cpu);
         }
-        if (!parallel) rec_lap(7, zlist.size());
+        if (!parallel && !aside) rec_lap(7, zlist.size());
+    }
+    gstamp(12);
+    if (sky_there) {
+        draw_sky_pass(d, gl, frame_index_, static_cast<float>(scene_vp.Width), static_cast<float>(scene_vp.Height));
+        set_scene_state(gl); // (it has a root signature of its own)
+        t_rc->bc.vb = t_rc->bc.ib = 0;
+        t_rc->bc.pso = nullptr;
+        t_rc->bc.srv_valid = false;
     }
     gstamp(3);
     draw_list_instanced(lists.presurface_opaque, [](const GpuMeshChunk& c) -> const std::vector<MaterialDrawBatch>& {
@@ -2868,7 +3032,36 @@ void HelloO3dRenderer::populate_command_list() {
     }
     gstamp(4);
     };
-    if (!parallel) record_ground(fr.command_list.Get());
+    // (aside: what the other thread does, and the end of it - waited for before anything it reads is changed, and before
+    //  this function is left whatever happens)
+    std::function<void()> aside_body;
+    std::shared_ptr<std::atomic<int>> aside_state; // 0 waiting, 1 at it, 2 done, 3 failed
+    std::uint32_t aside_draws = 0, aside_binds = 0;
+    struct AsideWait {
+        std::function<void()>& body;
+        std::shared_ptr<std::atomic<int>>& state;
+        void wait() {
+            if (!state) return;
+            if (state->load(std::memory_order_acquire) == 0) body(); // (not begun: here, now)
+            for (int spins = 0; state->load(std::memory_order_acquire) < 2; ++spins) {
+                if (spins < 4000) _mm_pause();
+                else std::this_thread::yield();
+            }
+        }
+        ~AsideWait() { wait(); }
+    } aside_wait{aside_body, aside_state};
+    const auto aside_join = [&] {
+        if (!aside_state) return;
+        aside_wait.wait();
+        if (aside_state->load(std::memory_order_acquire) == 3) {
+            auto* const failed = static_cast<ID3D12CommandList*>(d.rec_list[HelloO3dRenderer::Impl::kRecWorkers - 1].Get());
+            d.rec_pre.erase(std::remove(d.rec_pre.begin(), d.rec_pre.end(), failed), d.rec_pre.end());
+        }
+        worker_draws += aside_draws;
+        worker_vb_binds += aside_binds;
+        aside_state.reset();
+    };
+    if (!parallel && !aside) record_ground(fr.command_list.Get());
     rec_lap(0, lists.presurface_opaque.size() + lists.presurface_alpha.size() + lists.terrain.size());
     // Trees + repeated SCOs (same VB after sort) â†’ one DrawIndexedInstanced.
     {
@@ -2903,7 +3096,49 @@ void HelloO3dRenderer::populate_command_list() {
     }
         constexpr int kW = HelloO3dRenderer::Impl::kRecOpaque;
         const std::uint32_t fi = frame_index_;
-        if (!parallel) {
+        if (aside) {
+            throw_hr(fr.command_list->Close(), "head close");
+            const auto state = std::make_shared<std::atomic<int>>(0);
+            aside_body = [&, state, opaque_getter, fi] {
+                int expect = 0;
+                if (!state->compare_exchange_strong(expect, 1)) return; // (the other side has it, or had it: nothing here is read)
+                RecCtx* const prev = t_rc;
+                bool ok = false;
+                try {
+                    constexpr int kG = HelloO3dRenderer::Impl::kRecWorkers - 1;
+                    auto* cl = d.rec_list[kG].Get();
+                    throw_hr(d.rec_alloc[fi][kG]->Reset(), "aside alloc reset");
+                    throw_hr(cl->Reset(d.rec_alloc[fi][kG].Get(), d.pipeline_state.Get()), "aside list reset");
+                    set_scene_state(cl);
+                    RecCtx ctx{cl, {}};
+                    t_rc = &ctx;
+                    record_ground(cl);
+                    draw_list_instanced(lists.surface_opaque, opaque_getter);
+                    throw_hr(cl->Close(), "aside list close");
+                    aside_draws = ctx.bc.draws;
+                    aside_binds = ctx.bc.vb_binds;
+                    ok = true;
+                } catch (...) {
+                    t_z_prepass = false;
+                    // (left open it would refuse every Reset from here on: no ground and no houses in any later frame)
+                    if (auto* const open = d.rec_list[HelloO3dRenderer::Impl::kRecWorkers - 1].Get()) (void)open->Close();
+                }
+                t_rc = prev;
+                state->store(ok ? 2 : 3, std::memory_order_release);
+            };
+            aside_state = state;
+            RecordThread::get().submit(aside_body);
+            throw_hr(d.rec_tail[fi]->Reset(fr.allocator.Get(), d.pipeline_state.Get()), "tail reset");
+            std::swap(fr.command_list, d.rec_tail[fi]); // (fr.command_list: the tail; rec_tail: this frame's head)
+            set_scene_state(fr.command_list.Get());
+            d.rec_pre.clear();
+            d.rec_pre.push_back(d.rec_tail[fi].Get());
+            d.rec_pre.push_back(d.rec_list[HelloO3dRenderer::Impl::kRecWorkers - 1].Get());
+            main_rc.cl = fr.command_list.Get();
+            main_rc.bc.vb = main_rc.bc.ib = 0;
+            main_rc.bc.pso = nullptr;
+            main_rc.bc.srv_valid = false;
+        } else if (!parallel) {
             draw_list_instanced(ops, opaque_getter);
         } else {
             // parts cut where the vertex buffer changes (an instanced group stays whole)
@@ -3043,7 +3278,62 @@ void HelloO3dRenderer::populate_command_list() {
             return a.second < b.second; // same object: file order
         });
         blend_filter = 2;
-        for (const auto& [k, i] : keyed) draw_chunk_batches(d.mesh_chunks[i], d.mesh_chunks[i].alpha_batches, false);
+        // [PERF] The flat trees that are large in the picture: their solid texels first, the nearest tree first and with
+        // depth, then the see-through rest of everything in its order. Drawn only from far to near, every tree of a row
+        // was lit in full and then covered by the next. Same picture. OMSI_TREE_CORES=0: as before.
+        static const bool s_tree_cores = [] {
+            const char* e = std::getenv("OMSI_TREE_CORES");
+            return !(e && *e == '0');
+        }();
+        static std::vector<std::uint8_t> cored;
+        cored.assign(keyed.size(), 0);
+        if (s_tree_cores && have_frustum && d.pipeline_state_double_sided) {
+            const float ppu = 0.5f * scene_vp.Height / (std::max)(std::tan(d.camera_fov_y * 0.5f), 1.e-3f);
+            const float screen = scene_vp.Width * scene_vp.Height;
+            float covered = 0.f;
+            std::uint32_t n_trees = 0;
+            for (std::size_t k = 0; k < keyed.size(); ++k) {
+                const auto& c = d.mesh_chunks[keyed[k].second];
+                UINT leaves = 0;
+                if (!c.wind_sway || !c.aabb_cache_valid || crown_of(c, leaves)) continue;
+                float dist2 = 0.f, rad2 = 0.f;
+                for (int a = 0; a < 3; ++a) {
+                    const float half = 0.5f * (c.aabb_cache_max[a] - c.aabb_cache_min[a]);
+                    const float off = 0.5f * (c.aabb_cache_max[a] + c.aabb_cache_min[a]) - d.camera_world_pos[a];
+                    rad2 += half * half;
+                    dist2 += off * off;
+                }
+                // (a small one is drawn from small pictures of its texture, where hardly a texel is solid)
+                const float r_px2 = rad2 / (std::max)(dist2, 1.f) * ppu * ppu;
+                if (r_px2 < 1600.f) continue;
+                cored[k] = 1;
+                covered += (std::min)(1.6f * r_px2, screen); // (the boards fill about half of their sphere's disc)
+                ++n_trees;
+            }
+            // (worth it only where trees stand behind trees; and never a tree without its core for want of a slot)
+            const std::uint32_t room = (d.csm_ready && d.sun_shadow_enable > 0.5f) ? HelloO3dRenderer::Impl::kMaxInstancesPerDraw / 2
+                                                                                  : HelloO3dRenderer::Impl::kMaxInstancesPerDraw;
+            // (the opaque pass may still be taking its slots on another thread)
+            const std::size_t taken = std::atomic_ref<std::uint32_t>(d.instance_write_cursor).load() + 2 * lists.surface_opaque.size() +
+                                      3 * lists.terrain.size() + n_trees + 2 * keyed.size() + std::size_t{4096};
+            if (covered > 0.4f * screen && taken < room) {
+                tree_core_pass = true;
+                for (std::size_t k = keyed.size(); k-- > 0;) {
+                    if (!cored[k]) continue;
+                    const auto& c = d.mesh_chunks[keyed[k].second];
+                    draw_chunk_batches(c, c.alpha_batches, false);
+                }
+                tree_core_pass = false;
+            } else {
+                std::fill(cored.begin(), cored.end(), std::uint8_t{0});
+            }
+        }
+        for (std::size_t k = 0; k < keyed.size(); ++k) {
+            const auto& c = d.mesh_chunks[keyed[k].second];
+            tree_rest = cored[k] != 0;
+            draw_chunk_batches(c, c.alpha_batches, false);
+        }
+        tree_rest = false;
         blend_filter = 0;
     }
     gstamp(6);
@@ -3469,9 +3759,12 @@ void HelloO3dRenderer::populate_command_list() {
         }
         cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         const XMFLOAT4X4 keep_vp = d.view_proj_transposed_;
-        const bool keep_has = d.has_view_proj_;
+        const bool keep_has = d.has_view_proj_, keep_exact = d.view_exact;
         static const bool mirror_main_vp = !d.mirror_views.empty() && std::getenv("FEDITOR_MIRROR_MAINVP") != nullptr; // (diagnostics)
-        if (!mirror_main_vp) d.view_proj_transposed_ = mv.vp_t;
+        if (!mirror_main_vp) {
+            d.view_proj_transposed_ = mv.vp_t;
+            d.view_exact = false; // (that eye is the window's)
+        }
         d.has_view_proj_ = true;
         RecCtx mirror_rc{cl, {}};
         RecCtx* keep_rc = t_rc;
@@ -3647,6 +3940,7 @@ void HelloO3dRenderer::populate_command_list() {
         t_rc->bc = {}; // (the main list's bound state changed under it)
         d.view_proj_transposed_ = keep_vp;
         d.has_view_proj_ = keep_has;
+        d.view_exact = keep_exact;
         // the picture to its texture: resolved (MSAA) or the target itself, readable by the mirror meshes
         if (ms) {
             D3D12_RESOURCE_BARRIER b[2]{};
@@ -3672,6 +3966,7 @@ void HelloO3dRenderer::populate_command_list() {
         cl->RSSetScissorRects(1, &scene_sc);
         cl->SetPipelineState(d.pipeline_state.Get());
     };
+    aside_join(); // (the views below change the camera both read)
     if (d.mirror_now >= 0 && d.mirror_now < static_cast<int>(d.mirror_views.size()) && d.mirrors[d.mirror_now].ready)
         draw_view(d.mirror_now, d.mirror_views[static_cast<std::size_t>(d.mirror_now)], d.mirror_near, false);
     if (d.view_on && d.mirrors[HelloO3dRenderer::Impl::kViewRt].ready) {
@@ -3873,6 +4168,7 @@ void HelloO3dRenderer::populate_command_list() {
         }
     }
 
+    gstamp(13);
     if (ultralight_overlay_) ultralight_overlay_->upload_texture(fr.command_list.Get());
     if (imgui_overlay_) imgui_overlay_->render_dx12(fr.command_list.Get());
 

@@ -26,6 +26,7 @@
 #include <string_view>
 #include <unordered_map>
 #include "routegen/gtfs_times.hpp"
+#include "routegen/line_index.hpp"
 #include <thread>
 #include <tuple>
 
@@ -685,6 +686,40 @@ int rank_of(const std::string& ref, const std::string& text, const std::string& 
     return names_branch(text, want.substr(base.size())) ? 2 : 3;
 }
 
+std::string trimmed(const std::string& s) {
+    std::size_t a = 0, b = s.size();
+    while (a < b && static_cast<unsigned char>(s[a]) <= 32) ++a;
+    while (b > a && static_cast<unsigned char>(s[b - 1]) <= 32) --b;
+    return s.substr(a, b - a);
+}
+// On one line, and not a paragraph.
+std::string short_text(std::string s) {
+    for (char& c : s)
+        if (static_cast<unsigned char>(c) < 32) c = ' ';
+    s = trimmed(s);
+    if (s.size() <= 160) return s;
+    std::size_t n = 160;
+    while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;
+    return trimmed(s.substr(0, n));
+}
+// Is it a name, and not "A" or "Ramal 2"?
+bool says_where(const std::string& t, int letters = 6) {
+    for (const auto& w : tokens(t))
+        if (is_letter(w[0])) letters -= static_cast<int>(w.size());
+    return letters <= 0;
+}
+// A route's number (its name, where it has none) and where its agency says it goes.
+std::pair<std::string, std::string> route_name(const std::string& shorty, const std::string& longy, const std::string& desc) {
+    const std::string l = trimmed(longy), d = trimmed(desc), s = short_text(shorty);
+    const bool code = l.find(' ') == std::string::npos && !d.empty(); // ("JNAMBA084": its name is in the description)
+    const std::string n = short_text(code ? d : l);
+    return s.empty() ? std::pair{n, std::string()} : std::pair{s, n};
+}
+bool bus_type(const std::string& type) { // (GTFS route_type; none: a bus)
+    const int t = std::atoi(type.c_str());
+    return type.empty() || t == 3 || t == 11 || (t >= 700 && t < 800);
+}
+
 double metres(double la, double lo, double la2, double lo2) {
     return std::hypot((la2 - la) * 111195.0, (lo2 - lo) * 111195.0 * std::cos(la * 0.0174533));
 }
@@ -849,6 +884,7 @@ void fill_ends(std::vector<LineVariant>& v, const OsmData& d, const std::string&
 } // namespace
 
 int line_rank(const LineVariant& v, const std::string& line) { return rank_of(v.ref, v.name, ref_key(line)); }
+std::string plain_text(const std::string& s) { return no_accents(s); }
 
 std::vector<CityHit> find_cities(const std::string& city, std::string& err, const std::string& cc) {
     std::vector<CityHit> out;
@@ -1030,6 +1066,16 @@ struct Zip {
         }
         return idx;
     }
+    std::string whole(const char* name, std::uint64_t most) { // a table as it is ("" over so many bytes packed)
+        const int i = find(name);
+        mz_zip_archive_file_stat st{};
+        if (i < 0 || !mz_zip_reader_file_stat(&z, static_cast<mz_uint>(i), &st) || st.m_comp_size > most) return {};
+        std::size_t n = 0;
+        void* m = mz_zip_reader_extract_to_heap(&z, static_cast<mz_uint>(i), &n, 0);
+        std::string o;
+        if (m) o.assign(static_cast<const char*>(m), n), mz_free(m);
+        return o;
+    }
     std::uint64_t size_of(const char* name) { // unpacked
         const int i = find(name);
         mz_zip_archive_file_stat st{};
@@ -1164,6 +1210,67 @@ struct Zip {
     }
 };
 
+// The Mobility Database's list of the agencies' files of the whole world, kept two weeks.
+std::string catalogue_text(const fs::path& cache) {
+    static std::mutex mu; // (asked for twice at once: one fetches it)
+    std::lock_guard<std::mutex> lk(mu);
+    std::error_code ec;
+    fs::create_directories(cache, ec);
+    const fs::path file = cache / "feeds_v2.csv";
+    const auto t = fs::last_write_time(file, ec);
+    if (ec || fs::file_time_type::clock::now() - t > std::chrono::hours(24 * 14)) (void)http::http_get_file(L"https://files.mobilitydatabase.org/feeds_v2.csv", file);
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+// the ones the catalogue has not: a region's own open data (its daily copy at Transitous first, whose server answers
+// from everywhere)
+struct Own {
+    const char *id, *provider, *place, *cc, *url, *page, *license;
+    double s, n, w, e;
+};
+constexpr Own kOwn[] = {
+    {"liguria-atc", "ATC Esercizio", "La Spezia, Liguria", "IT", "https://api.transitous.org/gtfs/it_liguria-atc-esercizio.gtfs.zip",
+     "https://dati.regione.liguria.it/api/3/action/package_show?id=ds-640", "CC BY 4.0 - Regione Liguria", 44.04, 44.41, 9.50, 10.06},
+    {"liguria-rt", "Riviera Trasporti", "Imperia, Liguria", "IT", "https://api.transitous.org/gtfs/it_liguria-riviera-transporti.gtfs.zip",
+     "https://dati.regione.liguria.it/api/3/action/package_show?id=ds-639", "CC BY 4.0 - Regione Liguria", 43.76, 44.15, 7.49, 8.25},
+    {"liguria-tpl", "TPL Linea", "Savona, Liguria", "IT", "", "https://dati.regione.liguria.it/api/3/action/package_show?id=ds-638", "CC BY 4.0 - Regione Liguria", 43.95,
+     44.55, 8.00, 8.70},
+};
+
+std::string zip_on_page(const std::string& t) { // (the first one)
+    const auto z = t.find(".zip\"");
+    const auto a = z == std::string::npos ? z : t.rfind('"', z);
+    return a != std::string::npos && t.compare(a + 1, 4, "http") == 0 ? t.substr(a + 1, z + 4 - a - 1) : std::string();
+}
+
+fs::path feed_file(const Feed& f, const fs::path& cache) {
+    std::string n;
+    for (const char c : f.id) n += std::isalnum(static_cast<unsigned char>(c)) ? c : '_';
+    return cache / ("gtfs_" + n + ".zip");
+}
+
+// False: not fetched (what was there before stays).
+bool fetch_feed(const Feed& f, const fs::path& file, std::string& err, std::atomic<std::uint64_t>& progress, const std::atomic<bool>& stop) {
+    const auto fetch = [&](const std::string& url) {
+        return http::http_get_file(widen(url), file, [&](std::uint64_t got, std::uint64_t) {
+            progress = got;
+            return !stop;
+        });
+    };
+    const auto good = [](const http::HttpResponse& r) { return r.status == 200 && r.error.empty(); };
+    http::HttpResponse r;
+    if (!f.url.empty()) r = fetch(f.url);
+    if (good(r)) return true;
+    if (!f.page.empty() && !stop) {
+        const auto page = http::http_get(widen(f.page));
+        if (const auto url = zip_on_page(std::string(page.body.begin(), page.body.end())); !url.empty()) r = fetch(url);
+        if (good(r)) return true;
+    }
+    err = std::string(tr_lit("No se pudo bajar ese archivo")) + " (" + (r.error.empty() ? std::to_string(r.status) : r.error) + ")";
+    return false;
+}
+
 } // namespace
 
 std::vector<Feed> find_feeds(const std::string& city, const fs::path& cache, std::string& err) {
@@ -1176,13 +1283,7 @@ std::vector<Feed> find_feeds(const CityHit& city, const fs::path& cache, std::st
     err.clear();
     const double la = city.lat, lo = city.lon;
     const std::string& cc = city.cc;
-    std::error_code ec;
-    fs::create_directories(cache, ec);
-    const fs::path file = cache / "feeds_v2.csv";
-    const auto age = fs::exists(file, ec) ? fs::file_time_type::clock::now() - fs::last_write_time(file, ec) : fs::file_time_type::duration::max();
-    if (age > std::chrono::hours(24 * 14)) (void)http::http_get_file(L"https://files.mobilitydatabase.org/feeds_v2.csv", file);
-    std::ifstream in(file, std::ios::binary);
-    const std::string t((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::string t = catalogue_text(cache);
     if (t.empty()) {
         err = tr_lit("No se pudo bajar el catálogo de transporte (sin conexión?)");
         return out;
@@ -1221,20 +1322,6 @@ std::vector<Feed> find_feeds(const CityHit& city, const fs::path& cache, std::st
         f.area = (n - s) * (o - w);
         if (!f.url.empty()) out.push_back(std::move(f));
     }
-    // the ones the catalogue has not: a region's own open data (its daily copy at Transitous first, whose server answers
-    // from everywhere)
-    struct Own {
-        const char *id, *provider, *place, *cc, *url, *page, *license;
-        double s, n, w, e;
-    };
-    static constexpr Own kOwn[] = {
-        {"liguria-atc", "ATC Esercizio", "La Spezia, Liguria", "IT", "https://api.transitous.org/gtfs/it_liguria-atc-esercizio.gtfs.zip",
-         "https://dati.regione.liguria.it/api/3/action/package_show?id=ds-640", "CC BY 4.0 - Regione Liguria", 44.04, 44.41, 9.50, 10.06},
-        {"liguria-rt", "Riviera Trasporti", "Imperia, Liguria", "IT", "https://api.transitous.org/gtfs/it_liguria-riviera-transporti.gtfs.zip",
-         "https://dati.regione.liguria.it/api/3/action/package_show?id=ds-639", "CC BY 4.0 - Regione Liguria", 43.76, 44.15, 7.49, 8.25},
-        {"liguria-tpl", "TPL Linea", "Savona, Liguria", "IT", "", "https://dati.regione.liguria.it/api/3/action/package_show?id=ds-638", "CC BY 4.0 - Regione Liguria", 43.95,
-         44.55, 8.00, 8.70},
-    };
     for (const auto& o : kOwn) {
         if (la < o.s || la > o.n || lo < o.w || lo > o.e || (!cc.empty() && cc != o.cc)) continue;
         Feed f;
@@ -1252,28 +1339,8 @@ std::vector<Feed> find_feeds(const CityHit& city, const fs::path& cache, std::st
 fs::path download_feed(const Feed& f, const fs::path& cache, std::string& err, std::atomic<std::uint64_t>& progress, const std::atomic<bool>& stop) {
     std::error_code ec;
     fs::create_directories(cache, ec);
-    std::string n;
-    for (const char c : f.id) n += std::isalnum(static_cast<unsigned char>(c)) ? c : '_';
-    const fs::path file = cache / ("gtfs_" + n + ".zip");
-    if (fs::exists(file, ec)) return file;
-    const auto fetch = [&](const std::string& url) {
-        return http::http_get_file(widen(url), file, [&](std::uint64_t got, std::uint64_t) {
-            progress = got;
-            return !stop;
-        });
-    };
-    http::HttpResponse r;
-    if (!f.url.empty()) r = fetch(f.url);
-    if (fs::exists(file, ec)) return file;
-    if (!f.page.empty() && !stop) { // (the first .zip of its page)
-        const auto page = http::http_get(widen(f.page));
-        const std::string t(page.body.begin(), page.body.end());
-        if (const auto z = t.find(".zip\""); z != std::string::npos)
-            if (const auto a = t.rfind('"', z); a != std::string::npos && t.compare(a + 1, 4, "http") == 0) r = fetch(t.substr(a + 1, z + 4 - a - 1));
-        if (fs::exists(file, ec)) return file;
-    }
-    err = std::string(tr_lit("No se pudo bajar ese archivo")) + " (" + (r.error.empty() ? std::to_string(r.status) : r.error) + ")";
-    return {};
+    const fs::path file = feed_file(f, cache);
+    return fs::exists(file, ec) || fetch_feed(f, file, err, progress, stop) ? file : fs::path{};
 }
 
 void search_everywhere(const CityHit& city, const std::string& line, const fs::path& cache, const std::shared_ptr<Sweep>& s,
@@ -1563,10 +1630,24 @@ void search_world(const std::string& line, const std::string& cc, const std::sha
         refs.insert(r);
     }
     if (refs.empty()) return say(tr_lit("Poné el número de la línea"));
+    const std::string want = ref_key(typed), base = base_of(want), kind = "relation[type=route][route~\"^(bus|trolleybus|minibus)$\"]";
     std::string q = "[out:json][timeout:60];";
-    if (!cc.empty()) q += "area[\"ISO3166-1\"=\"" + cc + "\"][\"admin_level\"=\"2\"]->.a;";
-    q += "(";
-    for (const auto& r : refs) q += "relation[type=route][route~\"^(bus|trolleybus|minibus)$\"][\"ref\"=\"" + r + "\"]" + (cc.empty() ? "" : "(area.a)") + ";";
+    if (cc.empty()) {
+        q += "(";
+        for (const auto& r : refs) q += kind + "[\"ref\"=\"" + r + "\"];";
+    } else { // (one country has few: "118" is "118BA" there, and a line may have nothing but a name)
+        q += "area[\"ISO3166-1\"=\"" + cc + "\"][\"admin_level\"=\"2\"]->.a;(";
+        std::string re;
+        if (want.empty()) return say(tr_lit("Poné el número de la línea"));
+        if (is_digit(base[0])) re = "(^|[^0-9])" + base + "([^0-9]|$)";
+        else
+            for (const auto& w : tokens(typed)) {
+                re += re.empty() ? "" : ".*";
+                for (const char c : w) re += std::strchr("aeioun", c) ? std::string(".{1,2}") : std::string(1, c); // (with its accent or without)
+            }
+        for (const char* k : {"ref", "name", "operator"})
+            if (!is_digit(base[0]) || *k != 'o') q += kind + "[" + k + "~\"" + re + "\",i](area.a);";
+    }
     q += ");out tags center;";
     {
         std::lock_guard<std::mutex> lk(s->mu);
@@ -1589,6 +1670,7 @@ void search_world(const std::string& line, const std::string& cc, const std::sha
         r.id = m.id;
         for (const auto& [k, v] : m.tags) r.tags.emplace_back(k, v);
         auto v = variant_of(r);
+        if (!cc.empty() && is_digit(base[0]) && rank_of(v.ref.empty() ? v.name.substr(0, v.name.find(':')) : v.ref, v.name, base) > 1) return; // (a street's number in its name)
         v.stops = 0; // (its members were not asked for)
         v.lat = m.lat, v.lon = m.lon, v.cc = cc;
         const auto key = square_of(m.lat, m.lon);
@@ -1597,7 +1679,13 @@ void search_world(const std::string& line, const std::string& cc, const std::sha
         all.push_back(std::move(v));
     });
     if (!good) return say(tr_lit("Respuesta ilegible de OpenStreetMap"));
-    if (all.empty()) return say(tr_lit("Ninguna línea con ese número: probá con la ciudad"));
+    if (all.empty()) {
+        {
+            std::lock_guard<std::mutex> lk(s->mu);
+            s->done = 1;
+        }
+        return say(tr_lit("Ninguna línea con ese número: probá con la ciudad"));
+    }
     std::sort(all.begin(), all.end(), [](const LineVariant& a, const LineVariant& b) {
         return std::tie(a.op, a.network, a.name, a.osm_id) < std::tie(b.op, b.network, b.name, b.osm_id);
     });
@@ -1692,6 +1780,21 @@ std::vector<LineVariant> official_of(const std::vector<LineVariant>& found, cons
     return out;
 }
 
+LineVariant line_of_link(const std::string& link, std::string& err) {
+    auto v = search_lines(link, "", err);
+    if (!v.empty() && v[0].lat == 0 && v[0].lon == 0) // (a line's relation of relations: one of its ways)
+        if (auto w = search_lines("relation/" + std::to_string(v[0].osm_id), "", err); !w.empty()) v = std::move(w);
+    if (v.empty()) return {};
+    auto& l = v[0];
+    if (l.lat != 0 || l.lon != 0) {
+        const Square q{square_of(l.lat, l.lon), l.lat, l.lon};
+        Spot p;
+        if (!spot_at(q.key, p) && ask_spots({q})) (void)spot_at(q.key, p);
+        place_line(l, p);
+    }
+    return l;
+}
+
 std::vector<LineVariant> find_official(std::vector<LineVariant> osm, const fs::path& cache, const std::shared_ptr<Sweep>& s) {
     if (osm.empty() || (osm[0].lat == 0 && osm[0].lon == 0)) return {};
     if (osm[0].cc.empty()) { // (not reached by the search yet)
@@ -1713,7 +1816,7 @@ std::vector<LineVariant> find_official(std::vector<LineVariant> osm, const fs::p
 
 std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& line, std::string& err) { return search_gtfs(zip, line, nullptr, err); }
 
-std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& line, const CityHit* near_, std::string& err) {
+std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& line, const CityHit* near_, std::string& err, const IndexLine* of) {
     std::vector<LineVariant> out;
     err.clear();
     Zip z(zip);
@@ -1728,10 +1831,20 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
     std::map<std::string, Route> routes;
     const std::string want = ref_key(line);
     int top = 9;
+    std::map<std::string, std::string> agency; // (one alone may go without an id)
+    z.table("agency.txt", {"agency_id", "agency_name"}, [&](const auto& r) {
+        agency[trimmed(r[0])] = r[1];
+        return true;
+    });
+    const auto firm_of = [&](const std::string& id) {
+        const auto a = agency.find(trimmed(id)); // (as the index has them)
+        return a != agency.end() ? a->second : agency.size() == 1 ? agency.begin()->second : std::string();
+    };
     const bool has = z.table("routes.txt", {"route_id", "route_short_name", "route_long_name", "route_type", "agency_id", "route_desc"}, [&](const auto& r) {
-        if (!r[3].empty()) {
-            const int t = std::atoi(r[3].c_str());
-            if (!(t == 3 || t == 11 || (t >= 700 && t < 800))) return true; // buses
+        if (!bus_type(trimmed(r[3]))) return true;
+        if (of) { // (a name taken from its signs is not in this table)
+            const auto [ref, name] = route_name(r[1], r[2], r[5]);
+            if (ref != of->ref || short_text(firm_of(r[4])) != of->op || (!of->name.empty() && says_where(name) && name != of->name)) return true;
         }
         const int k = want.empty() ? 0 : rank_of(r[1].empty() ? r[2] : r[1], r[1] + " " + r[2] + " " + r[5], want); // (no line: all of them)
         if (k > 3) return true;
@@ -1749,11 +1862,6 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
         err = tr_lit("Ese GTFS no tiene esa línea");
         return out;
     }
-    std::map<std::string, std::string> agency; // (one alone may go without an id)
-    z.table("agency.txt", {"agency_id", "agency_name"}, [&](const auto& r) {
-        agency[r[0]] = r[1];
-        return true;
-    });
     // one trip per route and direction: its most used shape
     struct Pick {
         std::string trip, head, shape;
@@ -1831,18 +1939,18 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
         bool here;
         LineVariant v;
         std::string dir;
+        int runs = 0;
     };
     std::vector<Row> rows;
     for (const auto& [k, p] : best) {
         const auto& r = routes[k.first];
-        Row row{r.rank, near_ == nullptr, {}, k.second};
+        Row row{r.rank, near_ == nullptr, {}, k.second, p->n};
         auto& v = row.v;
         v.ref = r.shorty.empty() ? r.longy : r.shorty;
         v.name = r.shorty.empty() ? p->head : r.shorty + (p->head.empty() ? (r.longy.empty() ? "" : ": " + r.longy) : " -> " + p->head);
         v.gtfs_shape = p->trip;
         v.gtfs_zip = zip;
-        if (const auto a = agency.find(r.agency); a != agency.end()) v.op = a->second;
-        else if (agency.size() == 1) v.op = agency.begin()->second;
+        v.op = firm_of(r.agency);
         if (const auto t = trips.find(p->trip); t != trips.end() && t->second.stops) {
             v.stops = t->second.stops;
             for (const bool first : {true, false})
@@ -1858,6 +1966,7 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
             double m = 0;
             for (std::size_t i = 0; i + 1 < q.size(); ++i) m += metres(std::get<1>(q[i]), std::get<2>(q[i]), std::get<1>(q[i + 1]), std::get<2>(q[i + 1]));
             v.km = m / 1000;
+            if (v.lat == 0 && v.lon == 0) v.lat = std::get<1>(q.front()), v.lon = std::get<2>(q.front());
             if (v.from.empty()) v.from = nearest(std::get<1>(q.front()), std::get<2>(q.front()));
             if (v.to.empty()) v.to = nearest(std::get<1>(q.back()), std::get<2>(q.back()));
             for (std::size_t i = 0; i < q.size() && !row.here; ++i) row.here = inside(std::get<1>(q[i]), std::get<2>(q[i]));
@@ -1868,7 +1977,8 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
     }
     // (a whole country's file has an "8" in every town: the ones of this city, if it has any)
     if ((want.empty() && near_) || std::any_of(rows.begin(), rows.end(), [](const Row& r) { return r.here; })) std::erase_if(rows, [](const Row& r) { return !r.here; });
-    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+    std::sort(rows.begin(), rows.end(), [of](const Row& a, const Row& b) {
+        if (of && a.runs != b.runs) return a.runs > b.runs; // (the way it goes most of the time)
         return std::tie(a.rank, a.v.op, a.v.ref, a.dir, a.v.gtfs_shape) < std::tie(b.rank, b.v.op, b.v.ref, b.dir, b.v.gtfs_shape);
     });
     for (auto& r : rows) {
@@ -2085,5 +2195,6 @@ bool gtfs_trip(const fs::path& zip, const std::string& trip_id, GtfsTrip& out, s
 
 
 #include "gtfs_times.inc.cpp"
+#include "line_index.inc.cpp"
 
 } // namespace omsi::routegen

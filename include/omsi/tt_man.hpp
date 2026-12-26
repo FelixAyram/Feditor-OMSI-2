@@ -30,6 +30,10 @@ public:
     TimeTableData data{};
     bool dirty = false;
     bool loaded = false;
+    // Another number whenever the tracks, trips or lines may stand elsewhere in their lists (another map, an edit,
+    // undo): whoever keeps indices into `data` keeps the number they were taken at too, and starts over when it changed.
+    // (The AI traffic's list of departures, kept over a reload, took the editor down on X10 Berlin.)
+    std::uint64_t generation = 1;
 
     // Selection (TForm_main equivalents)
     int selected_track = -1;
@@ -52,18 +56,23 @@ private:
     Snap last_snap_;
     std::uint64_t last_hash_ = 0;
     bool have_last_ = false;
+    bool first_look_ = false; // (what the first track_changes after a read finds is no edit)
     // TTData read from disk: on a worker thread for ensure_loaded (a big map's hundreds of .ttr / .ttp /
     // .ttl files read on the main thread froze the editor for most of a minute on a cold disk)
     struct DiskResult {
         bool ok = false;
         bool dir_found = false;
         TimeTableData data{};
+        TimeTableData copy{};    // (the undo's first state and its hash: made on the reading thread as well)
+        std::uint64_t hash = 0;
         std::filesystem::path map_root;
     };
     static DiskResult read_disk(const std::filesystem::path& map_root);
     bool adopt(DiskResult&& r);
     std::future<DiskResult> pending_;
     std::filesystem::path pending_root_;
+    std::vector<std::future<DiskResult>> orphans_; // reads of maps left meanwhile (letting go of one waits for it)
+    void orphan_pending();
 public:
     // true while ensure_loaded's background read is still running
     [[nodiscard]] bool loading() const { return pending_.valid(); }

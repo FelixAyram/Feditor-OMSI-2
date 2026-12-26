@@ -62,6 +62,8 @@
 #include "omsi/hardware_profile.hpp"
 #include "omsi/job_system.hpp"
 #include "omsi/main_thread_watchdog.hpp"
+#include "omsi/background_file.hpp"
+#include "omsi/frame_pace.hpp"
 #include "omsi/o3d_prepared_cache.hpp"
 #include "omsi/editor_transform_soa.hpp"
 #include "omsi/frustum.hpp"
@@ -143,6 +145,7 @@ static int editor_glfw_key(GLFWwindow* w, int k) { return omsi::ui::g_speed_test
 #include "omsi/omsi_sky.hpp"
 #include "omsi/omsi_wind.hpp"
 #include "omsi/texture_season.hpp"
+#include "omsi/warm_module.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -256,7 +259,10 @@ struct MapEditorFrameProfiler {
     };
 
     FpsDetector fps;
-    std::ofstream file;
+    omsi::BackgroundFile file; // (written by a thread of its own)
+    // what took longest in the last frame
+    const char* last_top = "";
+    double last_top_ms = 0.0;
     std::array<double, SectionCount> samples_ms{};
     std::array<double, SectionCount> max_ms{};
     std::array<double, 120> total_history{};
@@ -317,9 +323,7 @@ struct MapEditorFrameProfiler {
 
     void open() {
         path = default_path();
-        std::error_code ec;
-        std::filesystem::create_directories(path.parent_path(), ec);
-        file.open(path, std::ios::out | std::ios::trunc);
+        file.open(path);
         if (file.is_open()) {
             file << "Feditor frame profiler\n";
             file << "version=motorv68\n";
@@ -335,7 +339,6 @@ struct MapEditorFrameProfiler {
     void write_file(const bool on) {
         if (on == file.is_open()) return;
         if (on) {
-            file.clear();
             open();
         } else {
             file.close();
@@ -396,7 +399,7 @@ struct MapEditorFrameProfiler {
         const bool present_bound = std::strcmp(bound, "present_vsync") == 0;
         if (active_ms >= 16.67 && !present_bound)
             ++hist_spiking;
-        else if (present_bound && total >= 16.67)
+        else if (present_bound && total >= FpsDetector::kLateMs)
             ++hist_throttled;
         else
             ++hist_ok;
@@ -405,6 +408,8 @@ struct MapEditorFrameProfiler {
         for (std::size_t i = 0; i < SectionCount; ++i) rank[i] = {samples_ms[i], i};
         std::sort(rank.begin(), rank.end(),
                   [](const auto& a, const auto& b) { return a.first > b.first; });
+        last_top = name(static_cast<Section>(rank[0].second));
+        last_top_ms = rank[0].first;
 
         if (g_main_watchdog && (active_ms >= 16.67 || total >= 22.0)) {
             g_main_watchdog->note_budget(
@@ -414,7 +419,7 @@ struct MapEditorFrameProfiler {
                 name(static_cast<Section>(rank[2].second)), rank[2].first);
         }
 
-        if (total >= 16.67 || active_ms >= 16.67) {
+        if (total >= FpsDetector::kLateMs || active_ms >= 16.67) { // (one refresh of a 60 Hz screen is no spike)
             const char* hitch =
                 present_bound ? "THROTTLED" : (active_ms >= 16.67 ? "SPIKING" : "OK");
             char spike[768]{};
@@ -541,10 +546,10 @@ struct MainLoadTrace {
     std::vector<Hit> hits;
     Clock::time_point t0{};
     Clock::time_point last{};
-    std::ofstream* file = nullptr;
+    omsi::BackgroundFile* file = nullptr;
     bool started = false;
 
-    void start(std::ofstream* f) {
+    void start(omsi::BackgroundFile* f) {
         file = f;
         t0 = last = Clock::now();
         started = true;

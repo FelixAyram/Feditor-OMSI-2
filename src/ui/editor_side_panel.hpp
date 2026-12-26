@@ -776,6 +776,9 @@ public:
     void set_scene_items(const std::vector<EditorSceneItem>& items);
     void set_object_list(const std::vector<EditorListItem>& items);
     void set_spline_list(const std::vector<EditorListItem>& items);
+    // The same without copying them; the list there was comes back in `items` (a big one is let go on a worker)
+    void swap_object_list(std::vector<EditorListItem>& items);
+    void swap_spline_list(std::vector<EditorListItem>& items);
     void set_catalog_objects(const std::vector<EditorListItem>& items);
     void set_catalog_splines(const std::vector<EditorListItem>& items);
     void show_object(const EditorObjectProps& props);

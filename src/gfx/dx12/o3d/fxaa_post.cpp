@@ -4,6 +4,7 @@
 #include "gfx/dx12/common/dx12_common.hpp"
 #include "gfx/dx12/o3d/internal.hpp"
 #include "gfx/dx12/dx12_helpers.hpp"
+#include "gfx/dx12/shader_cache.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/visual_quality.hpp"
 
@@ -14,7 +15,10 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
+#include <system_error>
 #include <vector>
 
 // iryoku SMAA lookup tables (R8G8 area, R8 search)
@@ -81,6 +85,26 @@ ComPtr<ID3DBlob> compile_smaa_shader(const std::filesystem::path& hlsl, const ch
     include.dir = hlsl.parent_path();
     const UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
     const std::wstring wpath = hlsl.wstring();
+    // (its copy on disk is named by the text of every shader file beside it: the file includes them)
+    std::uint64_t key = shader_cache::mix(shader_cache::mix(shader_cache::mix(shader_cache::kSeed, "smaa1"), entry), profile);
+    {
+        std::vector<std::filesystem::path> files;
+        std::error_code ec;
+        for (std::filesystem::directory_iterator it(include.dir, ec), end; !ec && it != end; it.increment(ec)) {
+            const auto ext = it->path().extension();
+            if (ext == L".hlsl" || ext == L".hlsli" || ext == L".h") files.push_back(it->path());
+        }
+        std::sort(files.begin(), files.end());
+        bool all = !ec && !files.empty();
+        for (const auto& file : files) {
+            std::ifstream f(file, std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            all = all && !text.empty();
+            key = shader_cache::mix(key, text.data(), text.size());
+        }
+        if (!all) key = 0; // (cannot tell what goes into it: compiled as before)
+    }
+    if (key != 0 && shader_cache::read(key, blob.GetAddressOf())) return blob;
     const HRESULT hr =
         D3DCompileFromFile(wpath.c_str(), nullptr, &include, entry, profile, flags, 0, blob.GetAddressOf(),
                            errors.GetAddressOf());
@@ -88,6 +112,7 @@ ComPtr<ID3DBlob> compile_smaa_shader(const std::filesystem::path& hlsl, const ch
         if (errors) throw std::runtime_error(static_cast<const char*>(errors->GetBufferPointer()));
         throw_hr(hr, "SMAA D3DCompileFromFile failed");
     }
+    if (key != 0) shader_cache::write(key, blob.Get());
     return blob;
 }
 

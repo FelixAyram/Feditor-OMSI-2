@@ -14,6 +14,7 @@
 #include <vector>
 
 struct ImGuiViewport;
+struct ID3D12Device;
 
 namespace omsi::ui {
 
@@ -144,9 +145,14 @@ struct BusPreviewMesh {
     std::vector<std::pair<std::string, std::filesystem::path>> paint; // default texture (lower-case name) -> file
 };
 // cti + label: one repaint of a .cti (its [item]s named `label`; empty = every item of the file)
+// step(0..1): how far it is; false = another bus was chosen, it stops there
 using BusPreviewFn = std::function<bool(const std::filesystem::path& bus, const std::filesystem::path& cti,
-                                        const std::string& label, std::vector<BusPreviewMesh>& out)>;
+                                        const std::string& label, std::vector<BusPreviewMesh>& out,
+                                        const std::function<bool(float)>& step)>;
 void set_bus_preview_provider(BusPreviewFn fn);
+// A slot among the UI's textures for a 3D preview's picture, and the device it is on (null: none left, or OpenGL).
+// Given a new one, or null when the editor ends (the card has to be idle), the previews start afresh.
+void set_preview3d_slot(std::function<ID3D12Device*(std::uint64_t& cpu, std::uint64_t& gpu)> fn);
 [[nodiscard]] bool bus_picker_open();
 bool& bus_picker_keep(); // the bus chosen in it leaves the ones already on the map
 void open_bus_picker_add(const std::string& current); // ... opened for one more

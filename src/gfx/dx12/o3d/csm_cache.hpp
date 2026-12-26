@@ -21,7 +21,57 @@ namespace omsi::gfx::dx12 {
 struct CsmDrawnCaster {
     std::uint32_t id = 0;
     std::uint64_t hash = 0;
+    float c[3]{}; // its sphere as it was drawn: what of the slice is drawn again once it moves
+    float r = 0.f;
 };
+
+// A part of a cascade's slice, in texels (x1, y1 just past it).
+struct CsmRect {
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    [[nodiscard]] double area() const {
+        return x1 > x0 && y1 > y0 ? static_cast<double>(x1 - x0) * static_cast<double>(y1 - y0) : 0.0;
+    }
+    [[nodiscard]] bool meets(const CsmRect& o) const { return x0 < o.x1 && o.x0 < x1 && y0 < o.y1 && o.y0 < y1; }
+};
+inline CsmRect csm_rect_join(const CsmRect& a, const CsmRect& b) {
+    return CsmRect{a.x0 < b.x0 ? a.x0 : b.x0, a.y0 < b.y0 ? a.y0 : b.y0, a.x1 > b.x1 ? a.x1 : b.x1, a.y1 > b.y1 ? a.y1 : b.y1};
+}
+// One more part to draw again: made one with those it meets, or lies so close to that apart is no gain. No two of the
+// list ever meet (each is cleared and drawn by itself), and there are `most` of them at the most.
+inline void csm_rects_add(std::vector<CsmRect>& v, CsmRect r, std::size_t most) {
+    if (r.area() <= 0.0) return;
+    for (bool again = true; again;) {
+        again = false;
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            const CsmRect j = csm_rect_join(v[i], r);
+            if (!v[i].meets(r) && j.area() > 1.25 * (v[i].area() + r.area())) continue;
+            r = j;
+            v[i] = v.back();
+            v.pop_back();
+            again = true;
+            break;
+        }
+    }
+    v.push_back(r);
+    if (v.size() <= most || v.size() < 2) return;
+    std::size_t a = 0, b = 1; // the two that waste least together
+    double least = 1.0e30;
+    for (std::size_t i = 0; i < v.size(); ++i)
+        for (std::size_t k = i + 1; k < v.size(); ++k) {
+            const double w = csm_rect_join(v[i], v[k]).area() - v[i].area() - v[k].area();
+            if (w < least) {
+                least = w;
+                a = i;
+                b = k;
+            }
+        }
+    const CsmRect j = csm_rect_join(v[a], v[b]);
+    v[b] = v.back(); // (b > a: the last one first)
+    v.pop_back();
+    v[a] = v.back();
+    v.pop_back();
+    csm_rects_add(v, j, most);
+}
 
 struct CsmCascadeState {
     bool volume_valid = false;  // center/radius describe the volume csm_light_vp[i] was built from

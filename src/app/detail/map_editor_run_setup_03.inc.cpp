@@ -332,123 +332,91 @@
     // dirty (rebuilding them took 30-1570 ms, median 750 ms, on every streamed tile while driving).
     bool editor_lists_defer = false;
     bool editor_lists_dirty = false;
-    auto refresh_editor_lists = [&]() {
-        editor_lists_dirty = false;
-        // Per-path cache (native string key, no lexically_normal / UTF-8 conversion per item):
-        // filename text + whether the file is missing. Thousands of instances share few paths.
-        struct PathInfo {
-            std::string file;
-            bool missing = false;
-        };
-        static std::unordered_map<std::wstring, PathInfo> path_info_cache;
-        auto path_info = [&](const std::filesystem::path& p) -> const PathInfo& {
-            const auto& wide = p.native();
-            if (const auto it = path_info_cache.find(wide); it != path_info_cache.end()) return it->second;
-            PathInfo pi{};
-            pi.file = p.filename().string();
-            if (p.empty()) {
-                pi.missing = true;
-            } else if (wide.size() >= 4 && wide[0] == L'v' && wide[1] == L'f' && wide[2] == L's' && wide[3] == L':') {
-                // BeamNG objects carry "vfs:<shape.dae>" instead of a file on disk: not "missing".
-                pi.missing = false;
-            } else {
+    // The panel's lists (instances, catalogs) are made a slice a picture (pump_editor_lists, from the frame loop):
+    // whole they held it for 10-40 ms on a big map, after every streamed tile and every edit.
+    // Per path (native string key, no lexically_normal / UTF-8 conversion per item): filename text + whether the file
+    // is missing. Thousands of instances share few paths; the files are asked for on a worker.
+    struct EditorPathInfo {
+        std::string file;
+        bool missing = false;
+    };
+    static std::unordered_map<std::wstring, EditorPathInfo> path_info_cache;
+    struct EditorPathJob {
+        std::atomic<bool> done{false};
+        std::vector<std::pair<std::filesystem::path, EditorPathInfo>> files; // (the worker's until done)
+        void look(const std::filesystem::path& omsi_root) {
+            for (auto& [p, pi] : files) {
                 std::error_code ec;
                 bool miss = !std::filesystem::exists(p, ec);
-                if (miss && !cfg.omsi_root.empty()) miss = !std::filesystem::exists(cfg.omsi_root / p, ec);
+                if (miss && !omsi_root.empty()) miss = !std::filesystem::exists(omsi_root / p, ec);
                 pi.missing = miss;
             }
-            return path_info_cache.emplace(wide, std::move(pi)).first->second;
+            done.store(true, std::memory_order_release);
+        }
+    };
+    struct EditorListsBuild {
+        int at = 0; // the step under way (pump_editor_lists), 0: nothing to do
+        std::size_t i = 0;
+        std::size_t n_obj = 0, n_spl = 0, n_att = 0; // of these; another number: from the start
+        std::shared_ptr<EditorPathJob> job;
+        std::unordered_set<std::wstring> asked;
+        std::unordered_map<std::int32_t, std::pair<std::int32_t, std::int32_t>> place_tile, gpu_tile;
+        std::vector<ui::EditorListItem> obj, spl, cat_o, cat_s;
+        std::unordered_set<std::int32_t> listed;
+        std::unordered_set<std::wstring> cat_o_seen, cat_s_seen;
+    };
+    EditorListsBuild editor_lists;
+    // goes on with them for `ms`; `now`: to the end, the files looked at here (before the window is seen)
+    auto pump_editor_lists = [&](const double ms, const bool now) {
+        auto& b = editor_lists;
+        if (b.at == 0 || sa_pause_lists) return; // (paused: the loading worker has the objects and streets, these are empty)
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto over = [&] {
+            return !now && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > ms;
         };
-        auto path_missing = [&](const std::filesystem::path& p) -> bool { return path_info(p).missing; };
-        std::unordered_map<std::int32_t, std::pair<std::int32_t, std::int32_t>> place_tile;
-        place_tile.reserve(scene_places.size() * 2);
-        for (const auto& sp : scene_places) {
-            if (sp.alive) place_tile[sp.object_id] = {sp.tile_gx, sp.tile_gy};
+        if ((b.at > 1 || b.i > 0) && (b.n_obj != edit_objects.size() || b.n_spl != edit_splines.size() || b.n_att != edit_spline_attachments.size())) {
+            b = {};
+            b.at = 1;
         }
-        std::unordered_map<std::int32_t, std::pair<std::int32_t, std::int32_t>> gpu_tile;
-        gpu_tile.reserve(spline_gpu.size() * 2);
-        for (const auto& g : spline_gpu) {
-            if (g.alive) gpu_tile[g.id] = {g.tile_gx, g.tile_gy};
-        }
-        std::vector<ui::EditorListItem> obj_list;
-        std::unordered_set<std::int32_t> listed_obj;
-        obj_list.reserve(edit_objects.size() + edit_spline_attachments.size());
-        listed_obj.reserve(edit_objects.size() * 2);
-        for (std::size_t i = 0; i < edit_objects.size(); ++i) {
-            const auto& o = edit_objects[i];
-            if (spline_attach_spawn_ids.count(o.id)) {
-                const auto ei = spline_attach_obj_to_entry.find(o.id);
-                if (ei != spline_attach_obj_to_entry.end() && ei->second < edit_spline_attachments.size()) {
-                    if (o.id != edit_spline_attachments[ei->second].att.instance_id) continue;
+        // one step over a list, `fn` for each: false when the time is up before its end
+        const auto walk = [&](const std::size_t n, const auto& fn) -> bool {
+            for (; b.i < n; ++b.i) {
+                if ((b.i & 31u) == 31u && over()) {
+                    fn(b.i++);
+                    return false;
                 }
+                fn(b.i);
             }
-            ui::EditorListItem it{};
-            it.id = o.id;
-            // BeamNG TSStatic / Prefab instances: tag them so the dock list (and its filter, which also
-            // searches the path) makes sense for "vfs:" shapes instead of showing them as plain files.
-            const auto& onw = o.sco_path.native();
-            const bool is_bng_obj =
-                onw.size() >= 4 && onw[0] == L'v' && onw[1] == L'f' && onw[2] == L's' && onw[3] == L':';
-            const auto& opi = path_info(o.sco_path);
-            it.label = std::to_string(o.id) + (is_bng_obj ? ": [bng] " : ": ") + opi.file;
-            it.path = o.sco_path;
-            it.map_index = static_cast<int>(i);
-            it.missing = opi.missing;
-            if (it.missing) it.label = std::to_string(o.id) + ": missing " + opi.file;
-            if (const auto pit = place_tile.find(o.id); pit != place_tile.end()) {
-                it.tile_gx = pit->second.first;
-                it.tile_gy = pit->second.second;
+            b.i = 0;
+            ++b.at;
+            return true;
+        };
+        static const EditorPathInfo s_no_info{};
+        const auto path_info = [&](const std::filesystem::path& p) -> const EditorPathInfo& {
+            const auto it = path_info_cache.find(p.native());
+            return it != path_info_cache.end() ? it->second : s_no_info;
+        };
+        const auto is_vfs = [](const std::filesystem::path& p) {
+            const auto& w = p.native();
+            return w.size() >= 4 && w[0] == L'v' && w[1] == L'f' && w[2] == L's' && w[3] == L':';
+        };
+        const auto ask = [&](const std::filesystem::path& p) {
+            if (path_info_cache.count(p.native()) || b.asked.count(p.native())) return;
+            EditorPathInfo pi{};
+            pi.file = p.filename().string();
+            // (BeamNG objects carry "vfs:<shape.dae>" instead of a file on disk: not "missing". A .sco in the cache was
+            //  read from its file)
+            if (p.empty() || is_vfs(p) || sco::peek_sco(p)) {
+                pi.missing = p.empty();
+                path_info_cache.emplace(p.native(), std::move(pi));
+                return;
             }
-            listed_obj.insert(o.id);
-            obj_list.push_back(std::move(it));
-        }
-        for (const auto& entry : edit_spline_attachments) {
-            if (entry.att.instance_id <= 0) continue;
-            if (listed_obj.count(entry.att.instance_id)) continue;
-            ui::EditorListItem it{};
-            it.id = entry.att.instance_id;
-            it.label = std::to_string(entry.att.instance_id) + ": " + omsi::path_utf8(entry.att.sco_path.filename()) +
-                       " [splineAttach]";
-            it.path = entry.att.sco_path;
-            it.map_index = -1;
-            it.missing = path_missing(entry.att.sco_path);
-            if (it.missing)
-                it.label = std::to_string(entry.att.instance_id) + ": missing " +
-                           omsi::path_utf8(entry.att.sco_path.filename()) + " [splineAttach]";
-            it.tile_gx = entry.tile_gx;
-            it.tile_gy = entry.tile_gy;
-            listed_obj.insert(entry.att.instance_id);
-            obj_list.push_back(std::move(it));
-        }
-        panel.set_object_list(obj_list);
-        std::vector<ui::EditorListItem> sli_list;
-        sli_list.reserve(edit_splines.size());
-        for (std::size_t i = 0; i < edit_splines.size(); ++i) {
-            const auto& s = edit_splines[i];
-            ui::EditorListItem it{};
-            it.id = s.id;
-            const auto& spi = path_info(s.sli_path);
-            it.label = std::to_string(s.id) + ": " + spi.file;
-            it.path = s.sli_path;
-            it.map_index = static_cast<int>(i);
-            it.preview_length = s.length;
-            it.preview_radius = s.radius;
-            it.missing = spi.missing;
-            if (it.missing) it.label = std::to_string(s.id) + ": missing " + spi.file;
-            if (const auto git = gpu_tile.find(s.id); git != gpu_tile.end()) {
-                it.tile_gx = git->second.first;
-                it.tile_gy = git->second.second;
-            }
-            sli_list.push_back(std::move(it));
-        }
-        panel.set_spline_list(sli_list);
-        // Unique catalogs.
-        std::vector<ui::EditorListItem> cat_o;
-        std::vector<ui::EditorListItem> cat_s;
-        std::unordered_set<std::wstring> cat_o_seen;
-        std::unordered_set<std::wstring> cat_s_seen;
-        auto add_unique = [&](std::vector<ui::EditorListItem>& dst, std::unordered_set<std::wstring>& seen,
-                             const std::filesystem::path& path) {
+            b.asked.insert(p.native());
+            if (!b.job) b.job = std::make_shared<EditorPathJob>();
+            b.job->files.emplace_back(p, std::move(pi));
+        };
+        const auto add_unique = [&](std::vector<ui::EditorListItem>& dst, std::unordered_set<std::wstring>& seen,
+                                    const std::filesystem::path& path) {
             if (!seen.insert(path.native()).second) return;
             const auto& pi = path_info(path);
             ui::EditorListItem it{};
@@ -459,12 +427,131 @@
             if (it.missing) it.label = "missing " + pi.file;
             dst.push_back(std::move(it));
         };
-        for (const auto& o : edit_objects) add_unique(cat_o, cat_o_seen, o.sco_path);
-        for (const auto& s : edit_splines) add_unique(cat_s, cat_s_seen, s.sli_path);
-        for (const auto& p : extra_catalog_sco) add_unique(cat_o, cat_o_seen, p);
-        for (const auto& p : extra_catalog_sli) add_unique(cat_s, cat_s_seen, p);
-        panel.set_catalog_objects(cat_o);
-        panel.set_catalog_splines(cat_s);
+        if (b.at == 1) {
+            if (b.i == 0) {
+                b.n_obj = edit_objects.size();
+                b.n_spl = edit_splines.size();
+                b.n_att = edit_spline_attachments.size();
+            }
+            if (!walk(b.n_obj + b.n_spl + b.n_att, [&](std::size_t i) {
+                    if (i < b.n_obj) ask(edit_objects[i].sco_path);
+                    else if (i < b.n_obj + b.n_spl) ask(edit_splines[i - b.n_obj].sli_path);
+                    else ask(edit_spline_attachments[i - b.n_obj - b.n_spl].att.sco_path);
+                }))
+                return;
+            for (const auto& p : extra_catalog_sco) ask(p);
+            for (const auto& p : extra_catalog_sli) ask(p);
+            if (b.job && now) b.job->look(cfg.omsi_root);
+            else if (b.job) omsi::JobSystem::global().submit([job = b.job, root = cfg.omsi_root]() { job->look(root); });
+        }
+        if (b.at == 2) {
+            if (b.job) {
+                if (!b.job->done.load(std::memory_order_acquire)) return;
+                for (auto& [p, pi] : b.job->files) path_info_cache.emplace(p.native(), std::move(pi));
+                b.job.reset();
+            }
+            ++b.at;
+        }
+        if (b.at == 3 && !walk(scene_places.size(), [&](std::size_t i) {
+                const auto& sp = scene_places[i];
+                if (sp.alive) b.place_tile[sp.object_id] = {sp.tile_gx, sp.tile_gy};
+            }))
+            return;
+        if (b.at == 4 && !walk(spline_gpu.size(), [&](std::size_t i) {
+                const auto& g = spline_gpu[i];
+                if (g.alive) b.gpu_tile[g.id] = {g.tile_gx, g.tile_gy};
+            }))
+            return;
+        if (b.at == 5 && !walk(b.n_obj, [&](std::size_t i) {
+                const auto& o = edit_objects[i];
+                if (spline_attach_spawn_ids.count(o.id)) {
+                    const auto ei = spline_attach_obj_to_entry.find(o.id);
+                    if (ei != spline_attach_obj_to_entry.end() && ei->second < edit_spline_attachments.size()) {
+                        if (o.id != edit_spline_attachments[ei->second].att.instance_id) return;
+                    }
+                }
+                ui::EditorListItem it{};
+                it.id = o.id;
+                // BeamNG TSStatic / Prefab instances: tag them so the dock list (and its filter, which also
+                // searches the path) makes sense for "vfs:" shapes instead of showing them as plain files.
+                const auto& opi = path_info(o.sco_path);
+                it.label = std::to_string(o.id) + (is_vfs(o.sco_path) ? ": [bng] " : ": ") + opi.file;
+                it.path = o.sco_path;
+                it.map_index = static_cast<int>(i);
+                it.missing = opi.missing;
+                if (it.missing) it.label = std::to_string(o.id) + ": missing " + opi.file;
+                if (const auto pit = b.place_tile.find(o.id); pit != b.place_tile.end()) {
+                    it.tile_gx = pit->second.first;
+                    it.tile_gy = pit->second.second;
+                }
+                b.listed.insert(o.id);
+                b.obj.push_back(std::move(it));
+            }))
+            return;
+        if (b.at == 6 && !walk(b.n_att, [&](std::size_t i) {
+                const auto& entry = edit_spline_attachments[i];
+                if (entry.att.instance_id <= 0 || b.listed.count(entry.att.instance_id)) return;
+                ui::EditorListItem it{};
+                it.id = entry.att.instance_id;
+                it.label = std::to_string(entry.att.instance_id) + ": " + omsi::path_utf8(entry.att.sco_path.filename()) +
+                           " [splineAttach]";
+                it.path = entry.att.sco_path;
+                it.map_index = -1;
+                it.missing = path_info(entry.att.sco_path).missing;
+                if (it.missing)
+                    it.label = std::to_string(entry.att.instance_id) + ": missing " +
+                               omsi::path_utf8(entry.att.sco_path.filename()) + " [splineAttach]";
+                it.tile_gx = entry.tile_gx;
+                it.tile_gy = entry.tile_gy;
+                b.listed.insert(entry.att.instance_id);
+                b.obj.push_back(std::move(it));
+            }))
+            return;
+        if (b.at == 7 && !walk(b.n_spl, [&](std::size_t i) {
+                const auto& s = edit_splines[i];
+                ui::EditorListItem it{};
+                it.id = s.id;
+                const auto& spi = path_info(s.sli_path);
+                it.label = std::to_string(s.id) + ": " + spi.file;
+                it.path = s.sli_path;
+                it.map_index = static_cast<int>(i);
+                it.preview_length = s.length;
+                it.preview_radius = s.radius;
+                it.missing = spi.missing;
+                if (it.missing) it.label = std::to_string(s.id) + ": missing " + spi.file;
+                if (const auto git = b.gpu_tile.find(s.id); git != b.gpu_tile.end()) {
+                    it.tile_gx = git->second.first;
+                    it.tile_gy = git->second.second;
+                }
+                b.spl.push_back(std::move(it));
+            }))
+            return;
+        // Unique catalogs.
+        if (b.at == 8 && !walk(b.n_obj, [&](std::size_t i) { add_unique(b.cat_o, b.cat_o_seen, edit_objects[i].sco_path); })) return;
+        if (b.at == 9 && !walk(b.n_spl, [&](std::size_t i) { add_unique(b.cat_s, b.cat_s_seen, edit_splines[i].sli_path); })) return;
+        for (const auto& p : extra_catalog_sco) add_unique(b.cat_o, b.cat_o_seen, p);
+        for (const auto& p : extra_catalog_sli) add_unique(b.cat_s, b.cat_s_seen, p);
+        // (a catalog that is the same as before is left alone: the panel sorts and filters a new one again)
+        const auto same = [](const std::vector<ui::EditorListItem>& x, const std::vector<ui::EditorListItem>& y) {
+            return x.size() == y.size() && std::equal(x.begin(), x.end(), y.begin(), [](const auto& p, const auto& q) {
+                       return p.id == q.id && p.missing == q.missing && p.label == q.label && p.path.native() == q.path.native();
+                   });
+        };
+        if (!same(panel.catalog_objects(), b.cat_o)) panel.set_catalog_objects(b.cat_o);
+        if (!same(panel.catalog_splines(), b.cat_s)) panel.set_catalog_splines(b.cat_s);
+        // the new lists in, the old ones (and what was needed to make them) let go on a worker: tens of thousands of strings
+        auto old = std::make_shared<EditorListsBuild>(std::move(b));
+        b = {};
+        panel.swap_object_list(old->obj);
+        panel.swap_spline_list(old->spl);
+        omsi::JobSystem::global().submit([o = std::move(old)]() mutable { o.reset(); }, omsi::JobSystem::Priority::Low);
+    };
+    // asks for them again (all of it here and now only while nobody sees the window yet)
+    auto refresh_editor_lists = [&]() {
+        editor_lists_dirty = false;
+        editor_lists = {};
+        editor_lists.at = 1;
+        if (boot_hidden_frames > 0) pump_editor_lists(0.0, true);
     };
     auto pick_path_rail = [&](float mx, float my, float fw, float fh, const float* /*wvp_t*/,
                                bool rails_on) -> int {
@@ -2124,6 +2211,7 @@
         std::vector<map::MapAttachObjectInst> attachments;
         std::vector<EditSplineAttachmentEntry> spline_attachments;
         std::unordered_set<std::int32_t> spline_attach_spawn_ids;
+        std::unordered_set<std::int64_t> tiles; // loaded when it was taken
         std::vector<std::int32_t> group_obj_ids;
         std::vector<std::int32_t> group_spl_ids;
         std::unordered_set<std::int32_t> deleted_object_ids;
@@ -2157,6 +2245,8 @@
         std::vector<LayerFile> layers;
     };
     std::int32_t grad_slider_undo_id = 0;
+    // (set in setup_04) a loaded tile whose objects and streets are still on their way into the edit_ lists
+    std::function<bool(std::int32_t, std::int32_t)> tile_lists_coming;
     auto capture_editor_snapshot = [&]() -> EditorSnapshot {
         EditorSnapshot snap{};
         snap.objects = edit_objects;
@@ -2179,6 +2269,8 @@
         snap.sco_has_tl = sco_path_edit.has_tl;
         snap.sco_path_sel = sco_path_edit.sel;
         snap.sco_tl_sel = sco_path_edit.tl_sel;
+        for (const auto& t : world.tiles())
+            if (!tile_lists_coming || !tile_lists_coming(t.grid_x, t.grid_y)) snap.tiles.insert(tile_key(t.grid_x, t.grid_y));
         return snap;
     };
     auto spline_geom_equal = [](const map::SplineInst& a, const map::SplineInst& b) {
@@ -2222,7 +2314,12 @@
         bool pending_end_sync = false;
         std::string status_label;
     } catalog_reload_q;
+    // (at most `budget` things a picture, and no more once 2 ms are gone)
+    const auto pump_time_left = [](std::chrono::steady_clock::time_point t0) {
+        return std::chrono::steady_clock::now() - t0 < std::chrono::microseconds(2000);
+    };
     auto pump_catalog_reload_queue = [&](int budget) {
+        const auto pump_t0 = std::chrono::steady_clock::now();
         if (catalog_reload_q.object_ids.empty() && catalog_reload_q.spline_ids.empty()) {
             if (catalog_reload_q.pending_end_sync) {
                 catalog_reload_q.pending_end_sync = false;
@@ -2235,7 +2332,7 @@
             return;
         }
         int done = 0;
-        while (!catalog_reload_q.object_ids.empty() && done < budget) {
+        while (!catalog_reload_q.object_ids.empty() && done < budget && (done == 0 || pump_time_left(pump_t0))) {
             const std::int32_t oid = catalog_reload_q.object_ids.back();
             catalog_reload_q.object_ids.pop_back();
             for (auto& o : edit_objects) {
@@ -2245,7 +2342,7 @@
                 break;
             }
         }
-        while (!catalog_reload_q.spline_ids.empty() && done < budget) {
+        while (!catalog_reload_q.spline_ids.empty() && done < budget && (done == 0 || pump_time_left(pump_t0))) {
             const std::int32_t sid = catalog_reload_q.spline_ids.back();
             catalog_reload_q.spline_ids.pop_back();
             for (auto& s : edit_splines) {
@@ -2276,8 +2373,9 @@
         }
     };
     auto pump_undo_remesh_queue = [&](int budget) {
-        int done = 0;
-        while (!undo_remesh_queue.empty() && done < budget) {
+        const auto pump_t0 = std::chrono::steady_clock::now();
+        int done = 0, seen = 0;
+        while (!undo_remesh_queue.empty() && done < budget && (seen++ == 0 || pump_time_left(pump_t0))) {
             const std::int32_t id = undo_remesh_queue.front();
             undo_remesh_queue.erase(undo_remesh_queue.begin());
             map::SplineInst* sp = nullptr;
@@ -2321,6 +2419,45 @@
         for (const auto& s : edit_splines) before_s.emplace(s.id, s);
         for (const auto& o : edit_objects) before_o.emplace(o.id, o);
 
+        // Tiles that came in after this step was taken are not in it: what they hold stays (it went off the map with them, and
+        // out of their files with the next save)
+        {
+            std::vector<std::array<float, 4>> later;
+            std::unordered_set<std::int32_t> later_o, later_s; // (by the tile's own lists too: a thing may stand up to 1 m outside it)
+            for (const auto& t : world.tiles())
+                if (!snap.tiles.count(tile_key(t.grid_x, t.grid_y))) {
+                    const auto [rx, ry] = tile_rel(t.grid_x, t.grid_y);
+                    const float m = tile_size_at(t.grid_x, t.grid_y);
+                    later.push_back({rx, ry, rx + m, ry + m});
+                    for (const auto& o : t.objects) later_o.insert(o.id);
+                    for (const auto& s : t.splines) later_s.insert(s.id);
+                }
+            const auto in_later = [&](const auto& p) {
+                return std::any_of(later.begin(), later.end(), [&](const auto& b) { return p.x >= b[0] && p.y >= b[1] && p.x < b[2] && p.y < b[3]; });
+            };
+            if (!later.empty()) {
+                std::unordered_set<std::int32_t> has_o, has_s, kept;
+                for (const auto& o : snap.objects) has_o.insert(o.id);
+                for (const auto& s : snap.splines) has_s.insert(s.id);
+                for (const auto& o : edit_objects) {
+                    if ((!later_o.count(o.id) && !in_later(o.position)) || !has_o.insert(o.id).second) continue;
+                    snap.objects.push_back(o);
+                    kept.insert(o.id);
+                    if (spline_attach_spawn_ids.count(o.id)) snap.spline_attach_spawn_ids.insert(o.id);
+                }
+                for (const auto& s : edit_splines)
+                    if ((later_s.count(s.id) || in_later(s.position)) && has_s.insert(s.id).second) snap.splines.push_back(s);
+                std::unordered_set<std::int32_t> has_a;
+                for (const auto& a : snap.attachments) has_a.insert(a.child_id);
+                for (const auto& a : edit_attachments)
+                    if ((kept.count(a.parent_id) || kept.count(a.child_id)) && has_a.insert(a.child_id).second) snap.attachments.push_back(a);
+                std::unordered_set<std::int32_t> has_e; // (the step may hold those of a tile that was just leaving)
+                for (const auto& e : snap.spline_attachments) has_e.insert(e.att.instance_id);
+                for (const auto& e : edit_spline_attachments)
+                    if (!snap.tiles.count(tile_key(e.tile_gx, e.tile_gy)) && (e.att.instance_id <= 0 || has_e.insert(e.att.instance_id).second))
+                        snap.spline_attachments.push_back(e);
+            }
+        }
         edit_objects = std::move(snap.objects);
         xform_soa.rebuild_from(edit_objects);
         edit_obj_index_size = static_cast<std::size_t>(-1); // cached id -> object pointers died with the old vector

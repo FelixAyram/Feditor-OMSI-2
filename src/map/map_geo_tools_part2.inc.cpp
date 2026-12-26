@@ -1208,6 +1208,8 @@ bool save_editor_geo_settings(const std::filesystem::path& map_root, const Edito
 
 bool save_editor_ui_settings(const std::filesystem::path& /*map_root*/, const EditorUiSettings& ui) {
     if (omsi::g_ui_prefs_frozen) return true;
+    static std::mutex mu; // (a worker writes them too)
+    const std::lock_guard<std::mutex> one(mu);
     const auto path = options::editor_ui_prefs_path();
     const bool ok = write_editor_ui_cfg(path, ui);
     if (ok) log::info("editor UI prefs saved (global): " + path.string());

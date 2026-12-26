@@ -76,8 +76,9 @@ int32_t oo_wheel_setup_get(OoBus* bus, int32_t i, OoWheelSetup* out);
 int32_t oo_wheel_setup_set(OoBus* bus, int32_t i, const OoWheelSetup* setup);
 int32_t oo_wheel_state(OoBus* bus, int32_t i, OoWheelState* out);
 size_t oo_wheel_dots(OoBus* bus, int32_t i, float* out, size_t cap); /* x y z against the hub, N */
-/* the ground at (x, y) nearest to height z, called from the physics thread; null takes it back (thread ended first) */
-typedef int32_t (*OoSharedGroundFn)(void* user, double x, double y, double z, double* out_z);
+/* the ground at (x, y): the highest face at or under top (returns 1) and the lowest one over it (2; both: 3), called from
+   the physics thread; null takes it back (thread ended first) */
+typedef int32_t (*OoSharedGroundFn)(void* user, double x, double y, double top, double* out_below, double* out_above);
 void oo_set_shared_ground(OoBus* bus, OoSharedGroundFn fn, void* user);
 void oo_ground_changed(OoBus* bus);
 void oo_set_physics_thread(OoBus* bus, int32_t on);
@@ -89,6 +90,9 @@ void oo_autostart(OoBus* bus);
 /* the player's bus on the map of map_dir: its depot file (.hof) and a destination on its signs (line / terminus
  * texture id when given, else the depot's first terminus); 1 when a depot file was found */
 int32_t oo_bus_set_depot(OoBus* bus, const char* map_dir, const char* line, const char* terminus);
+/* looks for that file and remembers where it is, for oo_bus_set_depot not to look (any thread; it may take a minute on a
+ * hard disk with hundreds of bus folders); 1 when there is one */
+int32_t oo_find_depot(const char* map_dir, const char* bus_path);
 void oo_tick(OoBus* bus, float dt, float listener_x, float listener_y, float listener_z, float fwd_x, float fwd_y,
              float fwd_z);
 int32_t oo_body_matrix(OoBus* bus, float* out16); /* DirectXMath row-vector matrix, row-major */
@@ -139,6 +143,7 @@ OoTraffic* oo_traffic_create(const char* map_dir, int32_t target, float spawn_ra
 void oo_traffic_destroy(OoTraffic* t);
 void oo_traffic_set_target(OoTraffic* t, int32_t target, float spawn_radius);
 void oo_traffic_set_ground(OoTraffic* t, OoGroundFn fn, void* user);
+/* index of the crossing's light program, -1 it has none, -2 its .sco is still being read (ask again) */
 int32_t oo_traffic_light_program(OoTraffic* t, int64_t object_id, const char* sco_path);
 int32_t oo_traffic_add_lanes(OoTraffic* t, const OoLaneDesc* lanes, size_t n, const float* pts, const float* groups);
 /* an edited / deleted spline (source 1) or object (2): its lanes leave the network (then add the new ones) */
@@ -152,7 +157,7 @@ size_t oo_traffic_car_part_file(OoTraffic* t, int32_t i, int32_t k, char* buf, s
 size_t oo_traffic_car_mesh_file(OoTraffic* t, int32_t i, int32_t k, char* buf, size_t cap);
 int32_t oo_traffic_car_mesh_world(OoTraffic* t, int32_t i, int32_t k, float* out16); /* 0 none, 1 shown, 2 hidden */
 /* [CTC] paint of mesh k's part of car i: "<default texture, lower case>	<file>
-" lines (openOMSI scheme_substitutions) */
+" lines (openOMSI scheme_substitutions); SIZE_MAX while its files are still being looked for (ask again) */
 size_t oo_traffic_car_paint(OoTraffic* t, int32_t i, int32_t k, char* buf, size_t cap);
 size_t oo_traffic_stats(OoTraffic* t, char* buf, size_t cap);
 void oo_traffic_set_bus(OoTraffic* t, OoBus* bus); /* player bus + trailers as obstacles; null clears */
@@ -177,7 +182,8 @@ size_t oo_traffic_bodies(OoTraffic* t, float* out, size_t cap);
 /* the phase the editor shows for light `light` of crossing `object_id`: the traffic obeys it */
 int32_t oo_traffic_light_set(OoTraffic* t, int64_t object_id, int32_t light, int32_t state);
 /* a timetable bus on its trip: entries = (owner id, path index) pairs of the trip's track, stops = (x, y, object id,
-   departure s of day) quadruples; bus_path "" = one of the map's AI buses. Returns the car id, 0 when none placed. */
+   departure s of day) quadruples; bus_path "" = one of the map's AI buses. Returns the car id, 0 when none placed,
+   UINT64_MAX while its vehicle is being read on a thread of its own (ask again before the next tick). */
 uint64_t oo_traffic_service_bus(OoTraffic* t, const char* bus_path, const int64_t* entries, size_t n_entries,
                                 const double* stops, size_t n_stops, const char* line, const char* terminus);
 /* the same for a trip without a track (stations only): starts at the lane nearest (sx, sy), shortest way between stations */
@@ -248,6 +254,8 @@ size_t oo_bus_paint(OoBus* bus, int32_t i, char* buf, size_t cap);
 /* the text a [texttexture] field (script string var or built-in string number) shows now, UTF-8 */
 size_t oo_bus_texttex_string(OoBus* bus, const char* field, char* buf, size_t cap);
 int32_t oo_mesh_world(OoBus* bus, int32_t i, float* out16);       /* DirectXMath row-vector, row-major */
+/* the same, and in lo3 what the floats of its place leave out (m) */
+int32_t oo_mesh_world_exact(OoBus* bus, int32_t i, float* out16, float* lo3);
 int32_t oo_mesh_visible(OoBus* bus, int32_t i);
 /* analog controls over the keys: throttle/brake 0..1, steering -1 left .. +1 right; active 0 = keys */
 void oo_set_analog(OoBus* bus, int32_t active, float throttle, float brake, float steering);

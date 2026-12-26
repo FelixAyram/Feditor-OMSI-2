@@ -23,6 +23,10 @@
 #include <cstring>
 #include <cstdlib>
 #include <string>
+#include <thread>
+#include <atomic>
+#include <chrono>
+#include <memory>
 #include <algorithm>
 #include <array>
 #include <filesystem>
@@ -79,9 +83,87 @@ void release_scene_pipelines(HelloO3dRenderer::Impl& d) {
         &d.sw.shaft_pso_ms, &d.sw.shaft_debug_pso_ms, &d.sw.shaft_debug_pso, &d.sw.shaft_half_pso, &d.sw.shaft_up_pso,
     };
     for (auto* p : all) p->Reset();
+    d.lite.reset();
+    d.lite_making.reset(); // (its thread finishes for nobody)
     d.root_signature.Reset();
     d.axis_root_signature.Reset();
 }
+
+namespace {
+using Lite = HelloO3dRenderer::Impl::LitePsos;
+
+// The scene's pixel shader with the constants that are zero for this kind of draw written in; empty: not that source
+std::string lite_source(std::string s, const int kind) {
+    const std::size_t at = s.find("Texture2D gAlbedo : register(t0);"); // (right after the constant buffer that names them)
+    if (at == std::string::npos) return {};
+    const std::string deep = "if (reliefP >= 5 &&"; // (LitePsos::pick leaves that relief to the full shader)
+    if (const std::size_t q = s.find(deep, at); q != std::string::npos) s.replace(q, deep.size(), "if (false &&");
+    std::string defs =
+        "#define gEnvStrength 0.0\n#define gMaterialMode 0.0\n#define gHighlightAmount 0.0\n"
+        "#define gPointSample 0.0\n#define gDetailDistance 0.0\n#define gSunPad 0.0\n";
+    if (kind == Lite::Solid) defs += "#define gAlphaMode 0.0\n";
+    if (kind == Lite::Tree) defs += "#define gOpacityMapOn 8.0\n";
+    if (kind == Lite::Crown) defs += "#define gOpacityMapOn 72.0\n";
+    s.insert(at, defs);
+    return s;
+}
+
+// What a twin is made from: the pipeline's own description, with all that it points at kept alive
+struct LiteBase {
+    ComPtr<ID3D12PipelineState> made;
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
+    ComPtr<ID3DBlob> vs;
+    bool alpha = false; // of kShaderSourceAlpha
+    unsigned kinds = 0; // bits: 1 << Lite::Kind
+};
+
+void make_lite_psos(ID3D12Device* device, ID3D12RootSignature* root, std::string opaque_src, std::string alpha_src,
+                    std::vector<LiteBase>&& bases, const std::shared_ptr<Lite>& out) {
+    try {
+        std::thread([dev = ComPtr<ID3D12Device>(device), rs = ComPtr<ID3D12RootSignature>(root), opaque_src = std::move(opaque_src),
+                     alpha_src = std::move(alpha_src), bases = std::move(bases), out]() mutable {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            const auto t0 = std::chrono::steady_clock::now();
+            std::size_t made = 0;
+            try {
+                ComPtr<ID3DBlob> ps[2][Lite::kKinds];
+                for (int a = 0; a < 2; ++a)
+                    for (int k = 0; k < Lite::kKinds; ++k) {
+                        bool used = false;
+                        for (const auto& b : bases) used = used || (b.alpha == (a == 1) && (b.kinds & (1u << k)) != 0);
+                        if (!used) continue;
+                        const std::string src = lite_source(a ? alpha_src : opaque_src, k);
+                        if (src.empty()) continue;
+                        try {
+                            ps[a][k] = compile_shader(src.c_str(), "ps_main", "ps_5_1");
+                        } catch (const std::exception& ex) { // (drawn with the full one)
+                            omsi::log::warn("LITE_SHADERS kind " + std::to_string(a) + "/" + std::to_string(k) + ": " + ex.what());
+                        }
+                    }
+                for (auto& b : bases) {
+                    Lite::Row row;
+                    row.base = b.made;
+                    b.desc.pRootSignature = rs.Get();
+                    b.desc.VS = {b.vs->GetBufferPointer(), b.vs->GetBufferSize()};
+                    for (int k = 0; k < Lite::kKinds; ++k) {
+                        const auto& p = ps[b.alpha ? 1 : 0][k];
+                        if (!p || (b.kinds & (1u << k)) == 0) continue;
+                        b.desc.PS = {p->GetBufferPointer(), p->GetBufferSize()};
+                        if (SUCCEEDED(dev->CreateGraphicsPipelineState(&b.desc, IID_PPV_ARGS(row.kind[k].GetAddressOf())))) ++made;
+                    }
+                    out->rows.push_back(std::move(row));
+                }
+            } catch (...) {
+                out->rows.clear();
+            }
+            omsi::log::info("LITE_SHADERS ready pipelines=" + std::to_string(made) + " ms=" +
+                            std::to_string(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()));
+            out->done.store(true, std::memory_order_release);
+        }).detach();
+    } catch (...) { // (no thread to be had: the full shaders for all)
+    }
+}
+} // namespace
 
 bool HelloO3dRenderer::create_pipeline() {
     auto& d = *impl_;
@@ -226,7 +308,9 @@ bool HelloO3dRenderer::create_pipeline() {
         const char* e = std::getenv("OMSI_PCF_GATHER");
         return e && e[0] == '0' ? "#define PCF_TAPS9 1\n" : "";
     }();
-    auto ps = compile_shader((std::string(kPcfPrefix) + src_of("kShaderSource", kShaderSource)).c_str(), "ps_main", "ps_5_1");
+    const std::string ps_src = std::string(kPcfPrefix) + src_of("kShaderSource", kShaderSource);
+    const std::string ps_alpha_src = std::string(kPcfPrefix) + src_of("kShaderSourceAlpha", kShaderSourceAlpha);
+    auto ps = compile_shader(ps_src.c_str(), "ps_main", "ps_5_1");
     auto vs_surface = compile_shader(kShaderSource, "vs_surface", "vs_5_1");
     auto vs_text = compile_shader(kShaderSource, "vs_text", "vs_5_1");
     auto vs_spline = compile_shader(kShaderSource, "vs_spline", "vs_5_1");
@@ -235,7 +319,8 @@ bool HelloO3dRenderer::create_pipeline() {
     auto vs_terrain_under = compile_shader(kShaderSource, "vs_terrain_under", "vs_5_1");
     auto vs_terrain = compile_shader(kShaderSource, "vs_terrain", "vs_5_1");
 
-    D3D12_INPUT_ELEMENT_DESC layout[] = {
+    // (static: the thread that makes the lite twins still reads it when this function is long done)
+    static const D3D12_INPUT_ELEMENT_DESC layout[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 24, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
@@ -272,6 +357,20 @@ bool HelloO3dRenderer::create_pipeline() {
     pso.SampleDesc.Count = (std::max)(1u, d.msaa_samples);
     pso.SampleDesc.Quality = d.msaa_samples > 1 ? d.msaa_quality : 0;
     throw_hr(d.device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(d.pipeline_state.GetAddressOf())), "CreatePSO");
+    // (the lite twins, see LitePsos: noted as each pipeline is made, all of them built at the end)
+    std::vector<LiteBase> lite;
+    constexpr unsigned kPlainKind = 1u << Lite::Plain, kSolidKind = 1u << Lite::Solid, kTreeKind = 1u << Lite::Tree, kCrownKind = 1u << Lite::Crown;
+    const auto lite_too = [&lite](ID3D12PipelineState* made, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc, const ComPtr<ID3DBlob>& own_vs,
+                                  bool alpha, unsigned kinds) {
+        LiteBase b;
+        b.made = made;
+        b.desc = desc;
+        b.vs = own_vs;
+        b.alpha = alpha;
+        b.kinds = kinds;
+        lite.push_back(std::move(b));
+    };
+    lite_too(d.pipeline_state.Get(), pso, vs, false, kSolidKind | kPlainKind);
 
     // BeamNG doubleSided materials (leaves, bus-stop glass, grass): same states, no back-face culling.
     {
@@ -280,6 +379,7 @@ bool HelloO3dRenderer::create_pipeline() {
         throw_hr(d.device->CreateGraphicsPipelineState(&ds,
                                                        IID_PPV_ARGS(d.pipeline_state_double_sided.GetAddressOf())),
                  "CreateDoubleSidedPSO");
+        lite_too(d.pipeline_state_double_sided.Get(), ds, vs, false, kSolidKind | kPlainKind | kTreeKind); // (trees: their solid texels)
     }
 
     // Depth prepass twins: the colour PSO's vertex shader and culling, no pixel shader. The depth is written a few
@@ -313,7 +413,7 @@ bool HelloO3dRenderer::create_pipeline() {
         }
     }
 
-    auto ps_alpha = compile_shader((std::string(kPcfPrefix) + src_of("kShaderSourceAlpha", kShaderSourceAlpha)).c_str(), "ps_main", "ps_5_1");
+    auto ps_alpha = compile_shader(ps_alpha_src.c_str(), "ps_main", "ps_5_1");
     // Alpha-test + doubleSided: alpha PS (1-bit punch, no blend) with CULL_NONE and depth write ON.
     {
         D3D12_GRAPHICS_PIPELINE_STATE_DESC ds_cut = pso;
@@ -326,6 +426,7 @@ bool HelloO3dRenderer::create_pipeline() {
         throw_hr(d.device->CreateGraphicsPipelineState(
                      &ds_cut, IID_PPV_ARGS(d.pipeline_state_double_sided_cutout.GetAddressOf())),
                  "CreateDoubleSidedCutoutPSO");
+        lite_too(d.pipeline_state_double_sided_cutout.Get(), ds_cut, vs, true, kPlainKind | kTreeKind);
     }
     auto make_alpha_pso = [&](bool no_zwrite, bool no_zcheck, ID3D12PipelineState** out,
                               ID3D12PipelineState** out_cull = nullptr, bool pulled = false) {
@@ -349,10 +450,13 @@ bool HelloO3dRenderer::create_pipeline() {
         alpha_pso.DepthStencilState.DepthWriteMask =
             no_zwrite ? D3D12_DEPTH_WRITE_MASK_ZERO : D3D12_DEPTH_WRITE_MASK_ALL;
         alpha_pso.DepthStencilState.DepthEnable = no_zcheck ? FALSE : TRUE;
+        const unsigned kinds = no_zwrite ? kPlainKind : kPlainKind | kTreeKind;
         throw_hr(d.device->CreateGraphicsPipelineState(&alpha_pso, IID_PPV_ARGS(out)), "CreateAlphaPSO");
+        if (!no_zcheck) lite_too(*out, alpha_pso, vs, true, kinds);
         if (out_cull) {
             alpha_pso.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
             throw_hr(d.device->CreateGraphicsPipelineState(&alpha_pso, IID_PPV_ARGS(out_cull)), "CreateAlphaCullPSO");
+            if (!no_zcheck) lite_too(*out_cull, alpha_pso, vs, true, kinds);
         }
     };
     make_alpha_pso(false, false, d.pipeline_state_alpha.GetAddressOf(), d.pipeline_state_alpha_cull.GetAddressOf());
@@ -376,9 +480,11 @@ bool HelloO3dRenderer::create_pipeline() {
         g.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
         throw_hr(d.device->CreateGraphicsPipelineState(&g, IID_PPV_ARGS(d.pipeline_state_ghost_surface.GetAddressOf())),
                  "CreateGhostSurfacePSO");
+        lite_too(d.pipeline_state_ghost_surface.Get(), g, vs_surface, true, kPlainKind);
         g.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
         throw_hr(d.device->CreateGraphicsPipelineState(&g, IID_PPV_ARGS(d.pipeline_state_ghost_surface_cull.GetAddressOf())),
                  "CreateGhostSurfaceCullPSO");
+        lite_too(d.pipeline_state_ghost_surface_cull.Get(), g, vs_surface, true, kPlainKind);
         {
             D3D12_GRAPHICS_PIPELINE_STATE_DESC gt = g; // (one-sided, blended, no depth write - as the text pass was)
             gt.VS = {vs_text->GetBufferPointer(), vs_text->GetBufferSize()};
@@ -388,6 +494,7 @@ bool HelloO3dRenderer::create_pipeline() {
         g.VS = {vs_spline->GetBufferPointer(), vs_spline->GetBufferSize()};
         throw_hr(d.device->CreateGraphicsPipelineState(&g, IID_PPV_ARGS(d.pipeline_state_ghost_spline.GetAddressOf())),
                  "CreateGhostSplinePSO");
+        lite_too(d.pipeline_state_ghost_spline.Get(), g, vs_spline, true, kPlainKind);
     }
     // Editor opacity ("fade", see internal.hpp): the same vertex shaders, both faces in both passes (the depth
     // the colour pass meets must be exactly the prepass's), the colour masked off in the prepass.
@@ -436,6 +543,7 @@ bool HelloO3dRenderer::create_pipeline() {
         throw_hr(d.device->CreateGraphicsPipelineState(&cut,
                                                       IID_PPV_ARGS(d.pipeline_state_veg_cutout.GetAddressOf())),
                  "CreateVegCutoutPSO");
+        lite_too(d.pipeline_state_veg_cutout.Get(), cut, vs, true, kPlainKind | kTreeKind | kCrownKind);
     }
     {
         // openOMSI (omsi-render frame_plan instance_depth_bias / scene_clip): roads and [surface] objects get
@@ -455,12 +563,14 @@ bool HelloO3dRenderer::create_pipeline() {
         throw_hr(d.device->CreateGraphicsPipelineState(&biased,
                                                        IID_PPV_ARGS(d.pipeline_state_surface_bias.GetAddressOf())),
                  "CreateSurfaceBiasPSO");
+        lite_too(d.pipeline_state_surface_bias.Get(), biased, vs_surface, false, kSolidKind | kPlainKind);
         {
             D3D12_GRAPHICS_PIPELINE_STATE_DESC biased_cull = biased;
             biased_cull.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
             throw_hr(d.device->CreateGraphicsPipelineState(
                          &biased_cull, IID_PPV_ARGS(d.pipeline_state_surface_bias_cull.GetAddressOf())),
                      "CreateSurfaceBiasCullPSO");
+            lite_too(d.pipeline_state_surface_bias_cull.Get(), biased_cull, vs_surface, false, kSolidKind | kPlainKind);
         }
 
         // Spline/road surfaces: openOMSI road code 1.0 (vs_spline pull), back faces culled.
@@ -470,6 +580,7 @@ bool HelloO3dRenderer::create_pipeline() {
         throw_hr(d.device->CreateGraphicsPipelineState(
                      &spline_bias, IID_PPV_ARGS(d.pipeline_state_spline_bias.GetAddressOf())),
                  "CreateSplineBiasPSO");
+        lite_too(d.pipeline_state_spline_bias.Get(), spline_bias, vs_spline, false, kSolidKind | kPlainKind);
 
         {
             D3D12_GRAPHICS_PIPELINE_STATE_DESC rail = pso;
@@ -497,6 +608,7 @@ bool HelloO3dRenderer::create_pipeline() {
         throw_hr(d.device->CreateGraphicsPipelineState(
                      &terrain_bias, IID_PPV_ARGS(d.pipeline_state_terrain_bias.GetAddressOf())),
                  "CreateTerrainBiasPSO");
+        lite_too(d.pipeline_state_terrain_bias.Get(), terrain_bias, vs_terrain, false, kSolidKind);
 
         // Underlay: the uncut base mesh of a tile whose cut detail mesh is drawn on top. Pushed further back than the
         // detail terrain (-32) so the detail wins where both exist, and any hole in the cut shows this surface.
@@ -507,6 +619,7 @@ bool HelloO3dRenderer::create_pipeline() {
         throw_hr(d.device->CreateGraphicsPipelineState(
                      &terrain_underlay, IID_PPV_ARGS(d.pipeline_state_terrain_underlay.GetAddressOf())),
                  "CreateTerrainUnderlayPSO");
+        lite_too(d.pipeline_state_terrain_underlay.Get(), terrain_underlay, vs_terrain_under, false, kSolidKind);
 
         // [rendertype] on_surface: terrain decal. D32 depth bias + no Z write (Unit128 priority=2).
         D3D12_GRAPHICS_PIPELINE_STATE_DESC decal = biased;
@@ -530,9 +643,11 @@ bool HelloO3dRenderer::create_pipeline() {
         decal.RasterizerState.DepthBiasClamp = 0.f;
         throw_hr(d.device->CreateGraphicsPipelineState(&decal, IID_PPV_ARGS(d.pipeline_state_on_surface.GetAddressOf())),
                  "CreateOnSurfacePSO");
+        lite_too(d.pipeline_state_on_surface.Get(), decal, vs_surface, true, kPlainKind);
         decal.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
         throw_hr(d.device->CreateGraphicsPipelineState(&decal, IID_PPV_ARGS(d.pipeline_state_on_surface_cull.GetAddressOf())),
                  "CreateOnSurfaceCullPSO");
+        lite_too(d.pipeline_state_on_surface_cull.Get(), decal, vs_surface, true, kPlainKind);
     }
     {
         // [rendertype] presurface is a TMap pass (before terrain). Opaque copy = normal Z.
@@ -611,6 +726,14 @@ bool HelloO3dRenderer::create_pipeline() {
         wf_pso.RasterizerState.DepthBiasClamp = 0.f;
         throw_hr(d.device->CreateGraphicsPipelineState(&wf_pso, IID_PPV_ARGS(d.pipeline_state_wireframe.GetAddressOf())),
                  "CreateWireframePSO");
+    }
+    static const bool s_lite = [] { // (OMSI_LITE_SHADERS=0: the full pixel shaders for every draw)
+        const char* e = std::getenv("OMSI_LITE_SHADERS");
+        return !(e && *e == '0');
+    }();
+    if (s_lite && !gl_) {
+        d.lite_making = std::make_shared<Lite>();
+        make_lite_psos(d.device.Get(), d.root_signature.Get(), ps_src, ps_alpha_src, std::move(lite), d.lite_making);
     }
     // Pre-create CSM so main-pass root[4]/[5] always have valid CB/SRV bindings.
     if (!ensure_csm_resources(d)) omsi::log::warn("CSM resources unavailable — sun shadows disabled");

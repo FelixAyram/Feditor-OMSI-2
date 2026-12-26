@@ -10,8 +10,9 @@ pub use omsi_sim::rigid::volume::WheelSetup as OoWheelSetup;
 
 use crate::{OoBus, say, with_bus};
 
-/// The ground at (x, y) nearest to the height `z`, from any thread. Returns 0 when there is none.
-pub type OoSharedGroundFn = extern "C" fn(user: *mut c_void, x: f64, y: f64, z: f64, out_z: *mut f64) -> i32;
+/// The ground at (x, y), from any thread: the highest face at or under `top` and the lowest one over it.
+/// Returns 1 for the first, 2 for the second, 3 for both, 0 when there is none.
+pub type OoSharedGroundFn = extern "C" fn(user: *mut c_void, x: f64, y: f64, top: f64, out_below: *mut f64, out_above: *mut f64) -> i32;
 
 #[derive(Clone, Copy)]
 struct SharedCb {
@@ -177,10 +178,11 @@ pub extern "C" fn oo_set_shared_ground(bus: *mut OoBus, f: Option<OoSharedGround
         b.v.physics_thread = None;
         b.v.shared_ground = f.map(|f| {
             let cb = SharedCb { f, user };
-            Arc::new(move |x: f64, y: f64, near: f64| {
+            Arc::new(move |x: f64, y: f64, top: f64| {
                 let cb = cb;
-                let mut z = 0.0f64;
-                if (cb.f)(cb.user, x, y, near, &mut z) != 0 { Some(z) } else { None }
+                let (mut below, mut above) = (0.0f64, 0.0f64);
+                let found = (cb.f)(cb.user, x, y, top, &mut below, &mut above);
+                omsi_sim::rigid::GroundProbe { below: (found & 1 != 0).then_some(below), above: (found & 2 != 0).then_some(above) }
             }) as omsi_sim::rigid::thread::SharedGround
         });
     })

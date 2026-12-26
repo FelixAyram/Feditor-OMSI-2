@@ -171,7 +171,22 @@
         }
         return true;
     }();
+    // The preferences are written on a worker, only the last ones asked for (`asked`): a file on a busy disk held the
+    // picture. On the way out they are written at once, by whoever holds `mu`.
+    struct SettingsWriter {
+        std::mutex mu;
+        std::atomic<std::uint64_t> asked{0};
+    };
+    static SettingsWriter ui_settings_writer, geo_settings_writer;
     map::EditorUiSettings editor_ui_settings = map::load_editor_ui_settings(cfg.global.root);
+    auto save_ui_settings_soon = [&]() {
+        if (omsi::g_ui_prefs_frozen) return; // (the speed test's: the worker could get to them once it is over)
+        const auto n = ++ui_settings_writer.asked;
+        omsi::JobSystem::global().submit([n, root = cfg.global.root, s = editor_ui_settings]() {
+            std::lock_guard<std::mutex> lock(ui_settings_writer.mu);
+            if (n == ui_settings_writer.asked.load()) (void)map::save_editor_ui_settings(root, s); // (says it in the log)
+        }, omsi::JobSystem::Priority::Low);
+    };
     log::set_off(editor_ui_settings.gfx.no_log);
     // The very first run starts with the quality that suits this PC's card, memory and processors.
     if (first_run) {
@@ -1237,6 +1252,13 @@
     }
 
     map::EditorGeoSettings geo_settings = map::load_editor_geo_settings(cfg.global.root);
+    auto save_geo_settings_soon = [&]() {
+        const auto n = ++geo_settings_writer.asked;
+        omsi::JobSystem::global().submit([n, root = cfg.global.root, s = geo_settings]() {
+            std::lock_guard<std::mutex> lock(geo_settings_writer.mu);
+            if (n == geo_settings_writer.asked.load()) (void)map::save_editor_geo_settings(root, s);
+        }, omsi::JobSystem::Priority::Low);
+    };
     if (panel.imgui_primary()) {
         panel.imgui_state().tile_geo = geo_settings;
         panel.imgui_state().tile_aerial_visible = geo_settings.tile_aerial_visible;
@@ -2800,15 +2822,15 @@
             sco_dynamic_full_t = now;
             ++sco_dynamic_rebuilds;
         }
-        // (those added at the end: a new kind of object is a file read and gone through, a few of them held one frame for
-        //  15 ms. The rest of them in the next frames)
+        // (a new kind of object is a file read and gone through, a few of them held one frame for 15 ms, and a list made
+        //  again from the start 3-5 ms. The rest of them in the next frames: those are then the ones added at the end)
         const auto t0 = std::chrono::steady_clock::now();
         std::size_t i = more ? had : 0;
         while (i < scene_places.size()) {
             const std::size_t kinds = sco_dynamic_by_path.size();
             add_sco_dynamic_ref(i++, sco_dynamic_scene_refs);
-            if (more && sco_dynamic_by_path.size() != kinds &&
-                std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(1500))
+            if (boot_hidden_frames <= 0 && (sco_dynamic_by_path.size() != kinds || (i & 127u) == 0) &&
+                std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(1200))
                 break;
         }
         sco_dynamic_scene_size = i;
@@ -2866,7 +2888,9 @@
         // Hard wall-clock: one sync replace/exists must never freeze the main for seconds.
         // Perf: was 4 ms/frame, always exhausted, always restarting at ref #0 (later refs starved).
         // Now 1.5 ms/frame with a persistent round-robin cursor so every ref is served within a few frames.
-        const double hard_ms = !loading_mode ? 1.5 : sco_vis_driving ? 4.0 : 12.0;
+        // (12 ms only while the window is not on the screen yet: with the map coming in behind a moving camera it was
+        //  a jolt several times a second)
+        const double hard_ms = !loading_mode ? 1.5 : boot_hidden_frames > 0 ? 12.0 : 2.0;
         auto vis_elapsed_ms = [&]() {
             return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - vis_t0)
                 .count();
@@ -2886,7 +2910,7 @@
                 s_partly = made == sco_dynamic_rebuilds;
             }
             if (s_partly && glfwGetTime() - sco_dynamic_full_t > 2.0 &&
-                renew_sco_dynamic_scene_refs(loading_mode ? 3.0 : 0.4))
+                renew_sco_dynamic_scene_refs(boot_hidden_frames > 0 ? 3.0 : 0.4))
                 s_partly = false;
             ms_rebuild = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         }
@@ -3331,7 +3355,8 @@
                 // the scheme's textures are read and decoded on a worker first (a cold file read on this
                 // thread was a 50-250 ms hitch per bus stop); applied once they are all warm
                 static std::mutex s_ctc_mu;
-                static std::unordered_set<std::wstring> s_ctc_ready, s_ctc_inflight;
+                static std::unordered_map<std::wstring, bool> s_ctc_ready; // (read; whether there is such a file)
+                static std::unordered_set<std::wstring> s_ctc_inflight;
                 auto ctc_warm = [&](const std::filesystem::path& f) -> bool {
                     const std::wstring k = f.lexically_normal().native();
                     {
@@ -3341,14 +3366,16 @@
                     }
                     omsi::JobSystem::global().submit(
                         [f, k]() {
+                            bool there = false;
                             try {
                                 std::error_code fec;
-                                if (std::filesystem::exists(f, fec)) gfx::dx12::prefetch_textures_cpu({f});
+                                there = std::filesystem::exists(f, fec);
+                                if (there) gfx::dx12::prefetch_textures_cpu({f});
                             } catch (...) {
                             }
                             std::lock_guard<std::mutex> lk(s_ctc_mu);
                             s_ctc_inflight.erase(k);
-                            s_ctc_ready.insert(k);
+                            s_ctc_ready[k] = there;
                         },
                         omsi::JobSystem::Priority::Low);
                     return false;
@@ -3361,8 +3388,13 @@
                     if (tt_admit(cc)) {
                         bool all_shown = true;
                         for (const auto& [key, file] : todo) {
-                            std::error_code fec;
-                            if (std::filesystem::exists(file, fec))
+                            bool there = false; // (as the worker found it: the disk is not asked here)
+                            {
+                                std::lock_guard<std::mutex> lk(s_ctc_mu);
+                                const auto rit = s_ctc_ready.find(file.lexically_normal().native());
+                                there = rit != s_ctc_ready.end() && rit->second;
+                            }
+                            if (there)
                                 all_shown = renderer.replace_chunk_albedo_file(sp.chunk, file, key) && all_shown;
                         }
                         if (all_shown) sp.ctc_applied = want; // (decoded on a worker: asked again until shown)

@@ -1478,6 +1478,7 @@
         // Panel lists: deferred while a bus exists, rebuilt once when it is gone and streaming is idle.
         editor_lists_defer = omsi_bus != nullptr;
         if (!editor_lists_defer && editor_lists_dirty && stream_phase == StreamPhase::Idle) refresh_editor_lists();
+        pump_editor_lists(0.7, false);
         if (!sim_paused) traffic_sound_frame(script_dt);
         if (!omsi_bus) {
             {
@@ -1500,6 +1501,7 @@
             }
         } else {
             static double bus_ms_sum = 0.0, bus_ms_max = 0.0, bus_win = 0.0;
+            static double bus_raw_was = 0.0, bus_raw_jump = 0.0, bus_dt_was = 0.0, bus_dt_jump = 0.0; // (from frame to frame)
             static int bus_n = 0;
             const auto bt0 = std::chrono::steady_clock::now();
             {
@@ -1520,10 +1522,16 @@
             bus_ms_max = (std::max)(bus_ms_max, ms);
             ++bus_n;
             bus_win += script_dt;
+            bus_raw_jump += std::fabs(script_raw_dt - bus_raw_was);
+            bus_dt_jump += std::fabs(static_cast<double>(script_dt) - bus_dt_was);
+            bus_raw_was = script_raw_dt;
+            bus_dt_was = script_dt;
             if (bus_win > 5.0) {
                 log::info("PERF bus tick avg=" + std::to_string(bus_ms_sum / bus_n) + " ms max=" + std::to_string(bus_ms_max) +
-                          " ms frames=" + std::to_string(bus_n) + " fps=" + std::to_string(bus_n / bus_win));
-                bus_ms_sum = bus_ms_max = bus_win = 0.0;
+                          " ms frames=" + std::to_string(bus_n) + " fps=" + std::to_string(bus_n / bus_win) +
+                          " dt_jump_ms measured=" + std::to_string(1000.0 * bus_raw_jump / bus_n) +
+                          " used=" + std::to_string(1000.0 * bus_dt_jump / bus_n) + " screen_hz=" + std::to_string(screen_hz));
+                bus_ms_sum = bus_ms_max = bus_win = bus_raw_jump = bus_dt_jump = 0.0;
                 bus_n = 0;
             }
         }
@@ -1590,9 +1598,8 @@
             panel.set_status(fly_speed_buf);
         }
         if (!bus_drive_active) {
-            const bool cam_orbit = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS ||
-                                   glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS;
-            if (!cam_orbit && !ui::g_speed_test.running)
+            // (also with a mouse button held, turning or flying: the map stopped coming in just then)
+            if (!ui::g_speed_test.running)
                 (void)maybe_stream_follow(camera.target_x, camera.target_y, camera.target_z);
         } else if (omsi_bus) {
             // driving: the map streams around the bus (the session origin never moves, so the bus
@@ -1690,8 +1697,7 @@
         {
             auto _watch = main_watchdog.phase("stream_apply");
             auto _perf = frame_profiler.scope(MapEditorFrameProfiler::StreamApply);
-            if (!rmb_cam && !mmb_cam)
-                pump_stream_apply();
+            pump_stream_apply();
             if (g_editor_frame_id <= 2) omsi::crash_report::note("frame load: stream_apply done");
             {
                 auto _w_remesh = main_watchdog.phase("stream.async_remesh");

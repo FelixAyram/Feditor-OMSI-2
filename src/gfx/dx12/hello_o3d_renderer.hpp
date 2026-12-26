@@ -140,6 +140,13 @@ public:
                                                              const std::size_t* exclude_chunks, std::size_t exclude_count,
                                                              std::size_t* out_chunk = nullptr) const;
     void set_world_view_proj(const float world_view_proj_transposed[16]);
+    // Right after set_world_view_proj: the same view turned about an eye at 0, and the eye's place in two parts
+    // (place = hi + lo). Meshes are then placed against the eye and not against the map's origin: kilometres away a float
+    // is half a millimetre wide, and a dashboard 60 cm from the eye shivered. Counts until the next set_world_view_proj.
+    void set_view_exact(const float view_rot_proj_transposed[16], const float eye_hi[3], const float eye_lo[3]);
+    // What the floats of the chunk's place leave out (m): place = translation of its world matrix + this. Call it after
+    // set_chunk_world_matrix; it is for that place only.
+    void set_chunk_world_lo(std::size_t chunk_index, float x, float y, float z);
     void set_camera_world_pos(float x, float y, float z);
     // Render-only distance cull (metres; 0 = disabled). Terrain is never distance-culled.
     void set_cull_max_distance(float metres);
@@ -456,7 +463,7 @@ public:
     // GPU timestamps (EndQuery, resolved after the slot's fence — no extra CPU stall).
     // Stamps: 0=scene start, 1=after geometry, 2=after ImGui/Ultralight (before Present).
     // 3.. = after the depth prepass, terrain, opaque, alpha, decals + rails, water + effects, resolve; 10, 11 = shadow maps.
-    static constexpr std::uint32_t kGpuStampCount = 12;
+    static constexpr std::uint32_t kGpuStampCount = 14;
     struct GpuTiming {
         double gpu_scene_ms = 0.0;
         double gpu_ui_ms = 0.0;
@@ -475,6 +482,9 @@ public:
     };
     [[nodiscard]] GpuTiming last_gpu_timing() const;
     void resize(std::uint32_t width, std::uint32_t height);
+    // Waits until the screen has room for one more picture. Call it at the start of a frame, before the clock and the
+    // input are read: frames start evenly and what they show is fresh. Once a frame; render() does it when nobody did.
+    void wait_frame_slot();
     void render();
     bool save_screenshot_bmp(const std::filesystem::path& path);
     void shutdown();

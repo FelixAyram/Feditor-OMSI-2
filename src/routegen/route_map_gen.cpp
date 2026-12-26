@@ -29,6 +29,7 @@
 #include "editor/editor_ground.hpp"
 #include "routegen/graph.hpp"
 #include "routegen/gtfs_times.hpp"
+#include "routegen/route_arrows.hpp"
 #include "routegen/route_edits.hpp"
 #include "routegen/smooth.hpp"
 #include "o3d/o3d_loader.hpp"

@@ -1207,9 +1207,11 @@
                                             panel.set_status(omsi::ui::i18n::tr_lit("TT Add Trackentry: crea/selecciona un track"));
                                         }
                                     }
-                                    if (g_omsi_sl_mode == 2 && panel.current_tool() == ui::EditorTool::StationLinks) {
+                                    if (g_omsi_sl_mode == 2 && panel.current_tool() == ui::EditorTool::StationLinks &&
+                                        !omsi::tt::global_tt_man().ensure_loaded(cfg.global.root)) {
+                                        panel.set_status(omsi::ui::i18n::tr_lit("Leyendo los horarios del mapa..."));
+                                    } else if (g_omsi_sl_mode == 2 && panel.current_tool() == ui::EditorTool::StationLinks) {
                                         auto& man = omsi::tt::global_tt_man();
-                                        if (!man.loaded) man.load(cfg.global.root);
                                         if (man.selected_stnlink < 0) man.add_stnlink();
                                         omsi::tt::PathPickInfo pick{};
                                         pick.owner_id = pr.owner_id;
@@ -1645,9 +1647,13 @@
                                         extern int g_omsi_tt_mode;
                                         extern int g_omsi_sl_mode;
                                         auto& man = omsi::tt::global_tt_man();
-                                        if (!man.loaded) man.load(cfg.global.root);
                                         const auto oid = edit_objects[static_cast<std::size_t>(best)].id;
-                                        if (g_omsi_tt_mode == 1) {
+                                        const bool sl_set = panel.current_tool() == ui::EditorTool::StationLinks &&
+                                                            (g_omsi_sl_mode == 0 || g_omsi_sl_mode == 1);
+                                        const bool tt_there =
+                                            (g_omsi_tt_mode != 1 && g_omsi_tt_mode != 2 && !sl_set) || man.ensure_loaded(cfg.global.root);
+                                        if (!tt_there) panel.set_status(omsi::ui::i18n::tr_lit("Leyendo los horarios del mapa..."));
+                                        if (tt_there && g_omsi_tt_mode == 1) {
                                             if (man.selected_trip < 0 && !man.data.trips.empty())
                                                 man.selected_trip = 0;
                                             std::string bname;
@@ -1665,15 +1671,14 @@
                                             else
                                                 panel.set_status(omsi::ui::i18n::tr_lit("TT Add Station: crea/selecciona un trip"));
                                         }
-                                        if (panel.current_tool() == ui::EditorTool::StationLinks &&
-                                            (g_omsi_sl_mode == 0 || g_omsi_sl_mode == 1)) {
+                                        if (tt_there && sl_set) {
                                             if (man.selected_stnlink < 0) man.add_stnlink();
                                             man.set_stnlink_busstop(man.selected_stnlink, oid, g_omsi_sl_mode == 0);
                                             panel.set_status(std::string("SL Set ") +
                                                              (g_omsi_sl_mode == 0 ? omsi::ui::i18n::tr_lit("Start") : omsi::ui::i18n::tr_lit("End")) +
                                                              " id=" + std::to_string(oid) + omsi::ui::i18n::tr_lit(" (memoria)"));
                                         }
-                                        if (g_omsi_tt_mode == 2) {
+                                        if (tt_there && g_omsi_tt_mode == 2) {
                                             omsi::tt::ui::global_ui().show_station_timetable(man, oid);
                                             panel.set_status(omsi::ui::i18n::tr_lit("Timetable of station ") + std::to_string(oid));
                                         }
@@ -2948,14 +2953,20 @@
                 }
             }
             if (object_tab_highlight && !sco_path_edit.active && edit_mode != EditMode::Mesh) {
+                // (one walk over the places for the whole group, not one for each of its objects: 500 of them on a big map
+                //  were millions of looks a picture)
+                static std::vector<std::int32_t> s_group_ids;
+                s_group_ids.clear();
                 for (int gi : group_sel_obj) {
                     if (gi < 0 || static_cast<std::size_t>(gi) >= edit_objects.size()) continue;
-                    const auto oid = edit_objects[static_cast<std::size_t>(gi)].id;
-                    for (const auto& sp : scene_places) {
-                        if (sp.alive && sp.object_id == oid)
+                    s_group_ids.push_back(edit_objects[static_cast<std::size_t>(gi)].id);
+                    if (parked_hot_hook) parked_hot_hook(s_group_ids.back(), kSelAmt, kSelR, kSelG, kSelB);
+                }
+                if (!s_group_ids.empty()) {
+                    std::sort(s_group_ids.begin(), s_group_ids.end());
+                    for (const auto& sp : scene_places)
+                        if (sp.alive && std::binary_search(s_group_ids.begin(), s_group_ids.end(), sp.object_id))
                             renderer.set_chunk_highlight(sp.chunk, kSelAmt, kSelR, kSelG, kSelB);
-                    }
-                    if (parked_hot_hook) parked_hot_hook(oid, kSelAmt, kSelR, kSelG, kSelB);
                 }
             }
             if (spline_tab_highlight) {
@@ -3307,6 +3318,13 @@
         float wvp_t[16]{};
         camera.build_world_view_proj(aspect, wvp_t);
         renderer.set_world_view_proj(wvp_t);
+        {
+            // (what is right before the eye is placed against it, not against the map's origin kilometres away)
+            float turn_t[16]{}, hi[3]{}, lo[3]{};
+            camera.build_view_rot_proj(aspect, turn_t);
+            camera.eye_exact(hi, lo);
+            renderer.set_view_exact(turn_t, hi, lo);
+        }
         update_renderer_tile_cull();
 
         const float elapsed = std::chrono::duration<float>(now - loop_start).count();
@@ -5038,7 +5056,12 @@
                         s_hl_id = 0;
                     };
                     int ai_i = -1;
-                    if (ai_selected_id != 0 && ai_traffic) {
+                    // (a tick of the traffic still under way - one that reads a vehicle from the disk takes up to
+                    //  seconds - is not waited for: the card keeps its last lines meanwhile)
+                    static std::string s_card_type;
+                    static float s_card_kmh = 0.f;
+                    const bool ai_resting = ai_selected_id == 0 || ai_tick.settled(1.0);
+                    if (ai_resting && ai_selected_id != 0 && ai_traffic) {
                         const int n = oo_traffic_car_count(ai_traffic);
                         for (int i = 0; i < n && ai_i < 0; ++i) {
                             std::uint64_t id = 0;
@@ -5047,7 +5070,17 @@
                         }
                     }
                     const auto car_it = ai_traffic_cars.find(ai_selected_id);
-                    if (ai_i < 0 || car_it == ai_traffic_cars.end()) {
+                    if (!ai_resting) {
+                        ui::float_slot_begin("ai_car", 40);
+                        ImGui::SetNextWindowBgAlpha(0.92f);
+                        if (ImGui::Begin(omsi::ui::i18n::tr_lit("Auto IA###ai_car_win"), nullptr,
+                                         ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
+                            ImGui::Text(omsi::ui::i18n::tr_lit("Tipo: %s"), s_card_type.c_str());
+                            ImGui::Text(omsi::ui::i18n::tr_lit("Velocidad: %.0f km/h"), s_card_kmh);
+                        }
+                        ui::float_slot_end();
+                        ImGui::End();
+                    } else if (ai_i < 0 || car_it == ai_traffic_cars.end()) {
                         if (ai_selected_id != 0) ai_selected_id = 0; // (gone: off the road / out of range)
                         if (s_hl_id != 0) clear_hl();
                     } else {
@@ -5076,6 +5109,8 @@
                         ui::float_slot_end();
                         if (ai_win_drawn) {
                             const std::string pf = omsi::path_text(std::filesystem::u8path(part).filename());
+                            s_card_type = pf;
+                            s_card_kmh = kmh;
                             ImGui::Text(omsi::ui::i18n::tr_lit("Tipo: %s"), pf.c_str());
                             ImGui::Text(omsi::ui::i18n::tr_lit("Id: %llu   Mallas: %zu"), static_cast<unsigned long long>(ai_selected_id),
                                         car_it->second.chunks.size());
@@ -5796,8 +5831,7 @@
                                 persist_ui_settings();
                                 editor_ui_settings.chrono_date = new_date;
                                 editor_ui_settings.chrono_map = omsi::path_utf8(cfg.global.root);
-                                if (!map::save_editor_ui_settings(cfg.global.root, editor_ui_settings))
-                                    log::warn("chrono: settings save failed");
+                                save_ui_settings_soon();
                                 // reload the same map (same entry point) with the scenarios of the new date
                                 std::filesystem::path reload_cfg = cfg.global.global_cfg_path;
                                 if (cfg.workspace && !cfg.workspace->actual_dir.empty()) {
@@ -6740,6 +6774,13 @@
                     }
                     ++s_hitch_n;
                 }
+                // (once in 60 pictures each, never two of them in the same one)
+                if ((frames % 60) == 21) {
+                    const auto vm = gfx::dx12::texture_memory();
+                    log::info("VRAM used_mb=" + std::to_string(vm.used_mb) + " budget_mb=" + std::to_string(vm.budget_mb) +
+                              " tex_blocks=" + std::to_string(vm.blocks) + " spare=" + std::to_string(vm.spare));
+                }
+                if ((frames % 60) == 41) log::info(frame_profiler.fps.summary_line());
                 if ((frames % 60) == 1) {
                     std::size_t alive_sc = 0, dead_sc = 0;
                     for (const auto& sp : scene_places) {
@@ -6760,9 +6801,6 @@
                     const std::int64_t dpriv = static_cast<std::int64_t>(private_bytes) -
                                               static_cast<std::int64_t>(s_prev_priv);
                     s_prev_priv = private_bytes;
-                    const auto vm = gfx::dx12::texture_memory();
-                    log::info("VRAM used_mb=" + std::to_string(vm.used_mb) + " budget_mb=" + std::to_string(vm.budget_mb) +
-                              " tex_blocks=" + std::to_string(vm.blocks) + " spare=" + std::to_string(vm.spare));
                     log::info("MEM60 ws_mb=" + std::to_string(working / (1024ull * 1024ull)) +
                               " priv_mb=" + std::to_string(private_bytes / (1024ull * 1024ull)) +
                               " dpriv_mb=" + std::to_string(dpriv / (1024ll * 1024ll)) +
@@ -6780,7 +6818,6 @@
                               " edit_obj=" + std::to_string(edit_objects.size()) +
                               " stream=" + std::to_string(static_cast<int>(stream_phase)) +
                               " cam_undo=" + std::to_string(camera_undo_stack.size()));
-                    log::info(frame_profiler.fps.summary_line());
                 }
             }
         }
@@ -6790,6 +6827,9 @@
     ui::g_speed_test = {};
     const bool switch_map = cfg.switch_map_out && !cfg.switch_map_out->empty();
     {
+        std::scoped_lock settings_lock(ui_settings_writer.mu, geo_settings_writer.mu);
+        ++ui_settings_writer.asked; // (what a worker still had to write is older than this)
+        ++geo_settings_writer.asked;
         map::save_editor_geo_settings(cfg.global.root, geo_settings);
         // BUGFIX (settings "always reset"): this used to save a default-constructed EditorUiSettings that
         // collect_ui_settings() only partly fills, so every exit / map switch wrote tile radius=1, visual
@@ -6803,6 +6843,7 @@
     }
     // only tiles with edits: rewriting every loaded tile changed files nobody touched, and the edit copy is
     // compared with the map on exit to offer saving what really changed
+    stream_join_bg_list_jobs(); // (the lists may be out with the streaming's worker: the tiles would be written empty)
     for (auto& tile : world.tiles_mut())
         if (dirty_tile_keys.count(tile_dirty_key(tile.grid_x, tile.grid_y))) sync_and_write_tile(tile);
     {
@@ -6865,6 +6906,9 @@
         spike_prof->stop = true;
         Sleep(10);
     }
+    // the pool's jobs read tables that go when the program ends (what kinds of object a tile needs, their meshes)
+    if (!switch_map && !omsi::JobSystem::global().abandon(std::chrono::seconds(8)))
+        log::warn("editor exit: a job is still running after 8 s: " + omsi::JobSystem::global().busy_report());
     log::info("editor exit ok frames=" + std::to_string(frames) + (switch_map ? " switch_map" : ""));
     if (cfg.test_spline_creator || !cfg.spline_creator_test_ok) return cfg.spline_creator_test_ok ? 0 : 102;
     return switch_map ? 100 : 0;

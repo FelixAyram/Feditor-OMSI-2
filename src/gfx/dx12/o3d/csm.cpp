@@ -3,6 +3,7 @@
 #include "gfx/dx12/common/dx12_common.hpp"
 #include "gfx/dx12/o3d/internal.hpp"
 #include "gfx/dx12/dx12_helpers.hpp"
+#include "gfx/dx12/shader_cache.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/frustum.hpp"
 #include "omsi/job_system.hpp"
@@ -250,6 +251,19 @@ struct ShadowCaster {
     std::uint64_t hash = 0;
 };
 
+// Where a caster's sphere lands in a cascade's slice (texels, a little more than it covers); false: all over it.
+bool shadow_rect(const float c[3], float r, const XMMATRIX& light_vp, float volume_r, int res, CsmRect& out) {
+    if (!(r < 1.e5f) || !(volume_r > 0.f)) return false;
+    DirectX::XMFLOAT3 p{};
+    DirectX::XMStoreFloat3(&p, DirectX::XMVector3TransformCoord(DirectX::XMVectorSet(c[0], c[1], c[2], 1.f), light_vp));
+    if (!std::isfinite(p.x + p.y)) return false;
+    const float side = static_cast<float>(res), half = 0.5f * side;
+    const float x = (p.x + 1.f) * half, y = (1.f - p.y) * half, e = r / volume_r * half + 3.f;
+    const auto at = [side](float v) { return static_cast<int>((std::min)((std::max)(v, 0.f), side)); };
+    out = CsmRect{at(std::floor(x - e)), at(std::floor(y - e)), at(std::ceil(x + e)), at(std::ceil(y + e))};
+    return true;
+}
+
 } // namespace
 
 bool chunk_can_cast_shadow(const GpuMeshChunk& chunk) {
@@ -421,9 +435,7 @@ bool ensure_csm_resources(HelloO3dRenderer::Impl& d) {
 
     auto compile = [](const char* src, const char* entry, const char* target) -> ComPtr<ID3DBlob> {
         ComPtr<ID3DBlob> out, errb;
-        const HRESULT hr =
-            D3DCompile(src, std::strlen(src), nullptr, nullptr, nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3,
-                       0, &out, &errb);
+        const HRESULT hr = shader_cache::compile(src, nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, &out, &errb);
         if (FAILED(hr)) {
             if (errb) omsi::log::warn(std::string("CSM shader: ") + static_cast<const char*>(errb->GetBufferPointer()));
             return {};
@@ -817,12 +829,25 @@ void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
         }
     }
 
+    // [PERF] With the slice's matrix as it was, only the places where something moved, came or went are cleared and drawn
+    // again, with the casters that reach them: a bus and a few cars on the move are a tenth of the slice, and the trees
+    // and houses round them (most of the cost) stay as they were drawn. OMSI_CSM_PARTS=0: the whole slice, as before.
+    static const bool s_parts = [] {
+        const char* e = std::getenv("OMSI_CSM_PARTS");
+        return !(e && *e == '0');
+    }();
+    static thread_local std::vector<CsmRect> parts[HelloO3dRenderer::Impl::kCsmCascades];
+    static thread_local std::vector<CsmDrawnCaster> held;
+    static thread_local std::vector<CsmRect> reach; // of each caster of the list being drawn
+    const int res_i = static_cast<int>(csm_res);
+    bool whole[HelloO3dRenderer::Impl::kCsmCascades]{};
     bool stale[HelloO3dRenderer::Impl::kCsmCascades]{};
     bool any_stale = false;
     for (int ci = 0; ci < HelloO3dRenderer::Impl::kCsmCascades; ++ci) {
         auto& cs = d.csm_cascade[ci];
         auto& list = per_cascade[ci];
         list.clear();
+        parts[ci].clear();
         if (!active[ci]) continue; // (not this frame's: its slice stays)
         const unsigned bit = 1u << ci;
         std::uint64_t matrix_hash = 1469598103934665603ull;
@@ -830,26 +855,40 @@ void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
         const bool same_matrix = cs.shadow_valid && matrix_hash == cs.cached_matrix_hash;
         bool changed = false; // something in the slice moved, changed or went
         bool missing = false; // something in view is not in the slice
+        whole[ci] = !same_matrix || !s_parts || !s_reuse;
+        const XMMATRIX slice_vp = DirectX::XMMatrixTranspose(DirectX::XMLoadFloat4x4(&d.csm_light_vp[ci]));
+        const auto again = [&](const float c[3], float r) { // (this place of the slice is to be drawn again)
+            if (whole[ci]) return;
+            CsmRect q;
+            if (shadow_rect(c, r, slice_vp, cs.radius, res_i, q)) csm_rects_add(parts[ci], q, 6);
+            else whole[ci] = true;
+        };
         if (same_matrix) {
             // (both lists go by ascending id)
             std::size_t k = 0;
             for (const auto& sc : casters) {
+                if (whole[ci] && changed) break; // (nothing more to find out)
                 if (!(sc.mask & bit)) continue;
-                if (k < cs.drawn.size() && cs.drawn[k].id < sc.id) {
+                for (; k < cs.drawn.size() && cs.drawn[k].id < sc.id; ++k) { // (gone)
                     changed = true;
-                    break;
+                    again(cs.drawn[k].c, cs.drawn[k].r);
                 }
                 if (k < cs.drawn.size() && cs.drawn[k].id == sc.id) {
                     if (cs.drawn[k].hash != sc.hash) {
                         changed = true;
-                        break;
+                        again(cs.drawn[k].c, cs.drawn[k].r);
+                        again(sc.c, sc.r);
                     }
                     ++k;
                 } else if (sc.in_view) {
                     missing = true;
+                    again(sc.c, sc.r);
                 }
             }
-            if (!changed && k < cs.drawn.size()) changed = true;
+            for (; k < cs.drawn.size() && !(whole[ci] && changed); ++k) {
+                changed = true;
+                again(cs.drawn[k].c, cs.drawn[k].r);
+            }
         }
         if (changed) cs.churn = 30;
         else if (cs.churn > 0) --cs.churn;
@@ -857,13 +896,27 @@ void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
         if (!stale[ci]) continue;
         any_stale = true;
         cs.cached_matrix_hash = matrix_hash;
+        if (!whole[ci]) {
+            double sum = 0.0;
+            for (const auto& q : parts[ci]) sum += q.area();
+            whole[ci] = sum > 0.6 * static_cast<double>(csm_res) * static_cast<double>(csm_res);
+        }
+        held.swap(cs.drawn);
         cs.drawn.clear();
         const bool wide = s_reuse && cs.churn == 0;
+        std::size_t h = 0;
         for (std::uint32_t i = 0; i < casters.size(); ++i) {
             const auto& sc = casters[i];
-            if (!(sc.mask & bit) || !(sc.in_view || (wide && sc.in_wide))) continue;
+            if (!(sc.mask & bit)) continue;
+            if (whole[ci]) {
+                if (!(sc.in_view || (wide && sc.in_wide))) continue;
+            } else {
+                // (what the slice holds stays in it, seen or not: its shadow would be left there in pieces)
+                while (h < held.size() && held[h].id < sc.id) ++h;
+                if (!sc.in_view && !(h < held.size() && held[h].id == sc.id)) continue;
+            }
             list.push_back(i);
-            cs.drawn.push_back(CsmDrawnCaster{sc.id, sc.hash});
+            cs.drawn.push_back(CsmDrawnCaster{sc.id, sc.hash, {sc.c[0], sc.c[1], sc.c[2]}, sc.r});
         }
     }
 
@@ -882,11 +935,8 @@ void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
         for (int ci = 0; ci < HelloO3dRenderer::Impl::kCsmCascades; ++ci) {
             if (!stale[ci]) continue; // this cascade's depth slice is still valid from an earlier frame
             D3D12_VIEWPORT vp{0.f, 0.f, static_cast<float>(res), static_cast<float>(res), 0.f, 1.f};
-            D3D12_RECT sc{0, 0, static_cast<LONG>(res), static_cast<LONG>(res)};
             cmd->RSSetViewports(1, &vp);
-            cmd->RSSetScissorRects(1, &sc);
             cmd->OMSetRenderTargets(0, nullptr, FALSE, &d.csm_dsv_cpu[ci]);
-            cmd->ClearDepthStencilView(d.csm_dsv_cpu[ci], D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
 
             const XMFLOAT4X4& light_vp_t = d.csm_light_vp[ci];
             const XMMATRIX light_vp = DirectX::XMMatrixTranspose(DirectX::XMLoadFloat4x4(&light_vp_t));
@@ -896,8 +946,24 @@ void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
                 return !(e && *e == '0');
             }();
             static thread_local std::vector<PlainCaster> plain;
+            const auto& list = per_cascade[ci];
+            const CsmRect all_of_it{0, 0, res_i, res_i};
+            reach.clear();
+            if (!whole[ci])
+                for (const std::uint32_t idx : list) {
+                    CsmRect q;
+                    reach.push_back(shadow_rect(casters[idx].c, casters[idx].r, light_vp, d.csm_cascade[ci].radius, res_i, q) ? q : all_of_it);
+                }
+            const std::size_t rounds = whole[ci] ? std::size_t{1} : parts[ci].size();
+            for (std::size_t round = 0; round < rounds; ++round) {
+            const CsmRect part = whole[ci] ? all_of_it : parts[ci][round];
+            const D3D12_RECT sc{part.x0, part.y0, part.x1, part.y1};
+            cmd->RSSetScissorRects(1, &sc);
+            cmd->ClearDepthStencilView(d.csm_dsv_cpu[ci], D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, whole[ci] ? 0u : 1u, whole[ci] ? nullptr : &sc);
             plain.clear();
-            for (const std::uint32_t idx : per_cascade[ci]) {
+            for (std::size_t li = 0; li < list.size(); ++li) {
+                const std::uint32_t idx = list[li];
+                if (!whole[ci] && !reach[li].meets(part)) continue;
                 const GpuMeshChunk& c = *casters[idx].chunk;
                 if (!s_merge || !shadow_plain(c)) continue;
                 const bool lod = c.lod_level > 0 && c.lod_ib[c.lod_level - 1].buffer;
@@ -906,9 +972,13 @@ void render_csm_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, 
                                  static_cast<std::uint32_t>(c.opaque_batches.size()), casters[idx].id, &c});
             }
             draw_plain_shadows(d, cmd, plain, shadow_cursor, inst_base, light_vp);
-            for (const std::uint32_t idx : per_cascade[ci])
+            for (std::size_t li = 0; li < list.size(); ++li) {
+                const std::uint32_t idx = list[li];
+                if (!whole[ci] && !reach[li].meets(part)) continue;
                 if (!s_merge || !shadow_plain(*casters[idx].chunk))
                     draw_chunk_shadow(d, cmd, *casters[idx].chunk, shadow_cursor, inst_base, light_vp);
+            }
+            }
             d.csm_cascade[ci].shadow_valid = true;
         }
     }

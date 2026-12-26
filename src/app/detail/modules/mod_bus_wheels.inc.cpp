@@ -60,29 +60,73 @@
         std::unordered_set<std::int32_t> road_ids;
     };
     constexpr float kSceneReach = 44.f, kSceneStep = 6.f, kSceneNear = 30.f, kTerCell = 8.f;
-    // the same rule as bus_ground, on the copy (called from the physics thread)
-    static const auto bus_scene_height = [](const BusGroundScene& s, float ex, float ey, float z_hint, float& out) -> bool {
+    // The faces at (ex, ey) on the copy, called from the physics thread: the highest at or under top (1) and the lowest one
+    // over it (2). The rules are openOMSI's (world_data/ground.rs probe_tile). Whatever hung up to 2.8 m over the road used
+    // to count as its ground: under each overhead wire with a height profile of its own the bus was thrown onto it.
+    static const auto bus_scene_probe = [](const BusGroundScene& s, float ex, float ey, float top, float& below, float& above) -> int {
         constexpr float kCell = 8.f; // (kTerCell)
         const int gx = static_cast<int>(std::floor(ex / kCell)), gy = static_cast<int>(std::floor(ey / kCell));
         const auto it = s.terrain.find((static_cast<std::int64_t>(gx) << 32) ^ static_cast<std::uint32_t>(gy));
-        if (it == s.terrain.end()) return false; // (out of the copy: asked again when it has moved on)
+        if (it == s.terrain.end()) return 0; // (out of the copy: asked again when it has moved on)
         const auto& h = *it->second;
         const float fx = std::clamp(ex - gx * kCell, 0.f, kCell), fy = std::clamp(ey - gy * kCell, 0.f, kCell);
         const int ix = (std::min)(static_cast<int>(fx), 7), iy = (std::min)(static_cast<int>(fy), 7);
         const float tx = fx - ix, ty = fy - iy;
         const auto at = [&](int x, int y) { return h[static_cast<std::size_t>(y * 9 + x)]; };
         const float terrain = (at(ix, iy) * (1.f - tx) + at(ix + 1, iy) * tx) * (1.f - ty) + (at(ix, iy + 1) * (1.f - tx) + at(ix + 1, iy + 1) * tx) * ty;
-        float best_in = -1.e9f, best_out = -1.e9f, face = -1.e9f;
+        struct Faces {
+            float z[48];
+            int n = 0;
+            void add(float v) {
+                if (n < 48) z[n++] = v;
+            }
+            float under(float lim) const {
+                float r = -1.e9f;
+                for (int k = 0; k < n; ++k)
+                    if (z[k] <= lim && z[k] > r) r = z[k];
+                return r;
+            }
+            float over(float lim) const {
+                float r = 1.e9f;
+                for (int k = 0; k < n; ++k)
+                    if (z[k] > lim && z[k] < r) r = z[k];
+                return r;
+            }
+        } in, out; // (out: the few cm a road is stretched past its ends, only where no other one is)
         for (const auto& r : s.roads)
-            if (ex >= r.x0 && ex <= r.x1 && ey >= r.y0 && ey <= r.y1) spline_ground(r.sp, *r.def, ex, ey, terrain, z_hint, best_in, best_out);
+            if (ex >= r.x0 && ex <= r.x1 && ey >= r.y0 && ey <= r.y1)
+                spline_faces(r.sp, *r.def, ex, ey, terrain, [&](float z, bool inside) { (inside ? in : out).add(z); });
         for (const auto& si : s.surfaces)
             if (std::fabs(ex - si.x) <= si.shape->reach + 0.5f && std::fabs(ey - si.y) <= si.shape->reach + 0.5f)
-                surface_inst_height(si, ex, ey, z_hint, face);
-        const float top = (std::max)(best_in > -1.e8f ? best_in : best_out, face);
-        out = terrain > z_hint && top > -1.e8f ? top : (std::max)(terrain, top);
-        return true;
+                surface_inst_faces(si, ex, ey, [&](float z) { in.add(z); });
+        float z = in.under(top);
+        if (z < -1.e8f) z = out.under(top);
+        // what is painted on the road (lines, arrows laid as surfaces or roads of their own) is no step: the face under it
+        for (int k = 0; k < 4 && z > -1.e8f; ++k) {
+            const float z2 = in.under(z - 0.0005f);
+            if (z2 < -1.e8f || z - z2 >= 0.02f) break;
+            z = z2;
+        }
+        const bool road = z > -1.e8f;
+        if (road) {
+            // the terrain's coarse grid coming through the asphalt is no bump; well over it, it is the ground
+            const float sunk = terrain <= top ? terrain - z : 0.f;
+            if (sunk >= 0.3f) {
+                z = terrain;
+            } else if (sunk > 0.1f) {
+                const float t = (sunk - 0.1f) / 0.2f;
+                z += sunk * t * t * (3.f - 2.f * t);
+            }
+        } else if (terrain <= top) {
+            z = terrain;
+        }
+        float up = (std::min)(in.over(top), out.over(top));
+        if (!road && terrain > top) up = (std::min)(up, terrain);
+        below = z;
+        above = up;
+        return (z > -1.e8f ? 1 : 0) | (up < 1.e8f ? 2 : 0);
     };
-    static const OoSharedGroundFn bus_shared_ground = +[](void* user, double x, double y, double z, double* out_z) -> int32_t {
+    static const OoSharedGroundFn bus_shared_ground = +[](void* user, double x, double y, double top, double* out_below, double* out_above) -> int32_t {
         auto& sh = *static_cast<BusGroundShared*>(user);
         const auto v = sh.version.load(std::memory_order_acquire);
         if (v != sh.seen || !sh.cur) {
@@ -90,11 +134,12 @@
             sh.cur = sh.next;
             sh.seen = v;
         }
-        float h = 0.f;
-        // (a road over the wheel's own ground by more than this is another storey)
-        if (!sh.cur || !bus_scene_height(*sh.cur, static_cast<float>(x), static_cast<float>(y), static_cast<float>(z) + 2.2f, h)) return 0;
-        *out_z = h;
-        return 1;
+        if (!sh.cur) return 0;
+        float below = 0.f, above = 0.f;
+        const int found = bus_scene_probe(*sh.cur, static_cast<float>(x), static_cast<float>(y), static_cast<float>(top), below, above);
+        *out_below = below;
+        *out_above = above;
+        return found;
     };
     // Every frame before the bus's step: the copy made anew when the bus has moved on or the ground changed, and only
     // then. everything: the heights round the bus are known to be other ones.
@@ -136,6 +181,7 @@
         // the roads
         std::unordered_set<std::int32_t> ids;
         ids.reserve(bus_spl_cands.size());
+        float lift = -1.e9f; // a road that came in over the bus, which stands on the terrain under it
         for (const auto& c : bus_spl_cands) {
             if (c.idx >= edit_splines.size() || edit_splines[c.idx].id != c.id) continue;
             const auto& sp = edit_splines[c.idx];
@@ -157,6 +203,10 @@
             r.x0 -= m, r.y0 -= m, r.x1 += m, r.y1 += m;
             if (!touches(r.x0, r.y0, r.x1, r.y1, kSceneReach)) continue;
             if (!known && touches(r.x0, r.y0, r.x1, r.y1, kSceneNear)) changed = true;
+            if (!known && !first && !b.waiting_stream && !c.def->paths.empty() && b.x >= r.x0 && b.x <= r.x1 && b.y >= r.y0 && b.y <= r.y1)
+                spline_faces(sp, *c.def, b.x, b.y, 1.e9f, [&](float z, bool inside) {
+                    if (inside && z > b.z + 0.45f && z < b.z + 2.2f) lift = (std::max)(lift, z);
+                });
             r.sp = sp;
             r.sp.path_rules.clear();
             r.def = c.def;
@@ -184,6 +234,11 @@
         }
         sh.version.fetch_add(1, std::memory_order_release);
         if (changed) oo_ground_changed(b.oo);
+        if (lift > -1.e8f) {
+            log::info("bus wheels: the road came in " + std::to_string(lift - b.z) + " m over the bus: put on it");
+            b.ground_cache.clear(); // (the heights from before it was there)
+            oo_teleport(b.oo, b.pos_x, b.pos_y, lift, b.heading_deg);
+        }
         const float ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
         if (first || ms > 4.f)
             log::info("bus wheels: ground copy for the physics thread, " + std::to_string(sh.made->roads.size()) + " roads, " +
@@ -191,8 +246,13 @@
     };
 
     // --- each bus's own setup --------------------------------------------------------------------------------------
-    static const OoWheelSetup kWheelStock{0.f, 0.f, 0.f, -2.f, 0.f, 0.f, 0.f, 0.09f, 0.09f, 1.f, 1.f, 0.15f, 120.f, 120.f, 1.f};
+    static const OoWheelSetup kWheelStock{0.f, 0.f, 0.f, -2.f, 0.f, 0.f, 0.f, 0.09f, 0.11f, 1.f, 1.f, 0.15f, 120.f, 120.f, 1.f};
     static_assert(sizeof(OoWheelSetup) == 60 && sizeof(OoWheelState) == 168); // (as wheels.rs has them)
+    // The travel is a real low-floor bus's: 9 cm up and 11 down in front, 10 and 10 behind (as WheelSetup::of_axle).
+    static const auto bus_wheel_stock = [](std::vector<OoWheelSetup>& all, std::size_t n) {
+        all.assign(n, kWheelStock);
+        for (std::size_t i = 2; i < n; ++i) all[i].up = all[i].down = 0.10f;
+    };
     auto bus_wheels_file = [&](const OmsiBusInst& b) {
         const std::filesystem::path p = omsi::is_valid_utf8(b.bus_file) ? std::filesystem::path(omsi::utf8_to_wide(b.bus_file)) : std::filesystem::path(b.bus_file);
         std::wstring stem = p.stem().wstring();
@@ -245,13 +305,14 @@
         log::info("bus wheels: setup saved to " + omsi::path_text(bus_wheels_file(b)));
         return true;
     };
-    // what openOMSI does not have yet of it (every frame: a slider of the settings moves the travel of all)
+    // what openOMSI does not have yet of it (every frame: a slider of the settings moves the travel of all; the rear
+    // axles have a cm more. With that switch off: a real bus's travel, its springs always end somewhere)
     auto bus_wheels_sync = [&](OmsiBusInst& b) {
         if (!b.oo || !b.vol) return;
         const auto& g = panel.imgui_state().gfx;
-        for (std::size_t i = 0; i < b.wset.size(); ++i) {
+        for (std::size_t i = 0; i < b.wset.size() && i < b.wsent.size(); ++i) {
             OoWheelSetup s = b.wset[i];
-            if (!b.wset_own) s.up = g.bus_susp_limit ? (std::max)(g.bus_susp_cm * 0.01f, 0.02f) : 0.20f;
+            if (!b.wset_own && g.bus_susp_limit) s.up = std::clamp(g.bus_susp_cm * 0.01f + (i >= 2 ? 0.01f : 0.f), 0.02f, 0.30f);
             if (std::memcmp(&s, &b.wsent[i], sizeof(s)) == 0) continue;
             oo_wheel_setup_set(b.oo, static_cast<int32_t>(i), &s);
             b.wsent[i] = s;
@@ -265,7 +326,7 @@
         b.vol = n > 0;
         if (b.vol) {
             const bool sized = b.wset.size() == static_cast<std::size_t>(n);
-            if (!sized) b.wset.assign(static_cast<std::size_t>(n), kWheelStock);
+            if (!sized) bus_wheel_stock(b.wset, static_cast<std::size_t>(n));
             b.wsent.assign(static_cast<std::size_t>(n), OoWheelSetup{}); // (all zero: nothing sent yet)
             if (!sized) bus_wheels_load(b);
             bus_wheels_sync(b);
@@ -450,8 +511,10 @@
                   std::to_string(b.wheel_mesh.size()) + " meshes" + (b.wset_own ? ", own setup" : "") + (b.vol && bus_wprefs.thread ? ", physics on its thread" : ""));
     };
 
-    // The tyres pressed flat where they stand: the rubber near the ground widened to the tyre's unloaded size, what
-    // would be under the ground lifted onto it, the flank pushed out beside it. Only seen from close by.
+    // The tyres pressed flat where they stand, by what the physics has them pressed in (so by their load and pressure):
+    // the rubber near the ground widened to the tyre's unloaded size, then the whole flank from the rim to the tread
+    // folded into the room the ground leaves, and pushed out by 0.4 of what it lost in height (a 275/70 R22.5 on its
+    // rated load: 29 mm lower, 11 mm wider a side). The disc is never touched. Only seen from close by.
     auto bus_wheels_deform = [&](OmsiBusInst& b) {
         if (!b.oo || b.wheel_mesh.empty()) return;
         float ex = 0.f, ey = 0.f, ez = 0.f;
@@ -517,11 +580,17 @@
                     const float t = std::clamp((r - st.rim) / rubber, 0.f, 1.f);
                     const float k = (r + t * w * grow) / r;
                     const float at = std::fabs(p.x) > 1e-3f ? p.x - std::copysign(mid, p.x) : 0.f;
-                    p.x += (at >= 0.f ? 1.f : -1.f) * 4.f * t * (1.f - t) * w * 0.45f * (std::min)(st.flat, 0.08f) * (std::min)(1.f, std::fabs(at) / 0.05f);
-                    p.y *= k;
-                    p.z *= k;
-                    const float under = ground + 0.002f - (p.x * n.x + p.y * n.y + p.z * n.z);
-                    if (under > 0.f) p.x += n.x * under, p.y += n.y * under, p.z += n.z * under;
+                    // from the hub along this vertex's own direction: where the ground is, where the tread would be
+                    const float full = st.rim + rubber + w * grow, fall = -(p.y * n.y + p.z * n.z) / r;
+                    const float room = fall > 0.05f ? (std::max)((p.x * n.x - ground - 0.002f) / fall, st.rim + 0.012f) : full;
+                    const float lost = (std::max)(full - room, 0.f); // (0 beside the footprint)
+                    const float to_r = lost > 0.f ? st.rim + (r * k - st.rim) * (room - st.rim) / (full - st.rim) : r * k;
+                    // (twins: no further towards each other than half the gap between them)
+                    const bool inner = st.gap >= 0.f && at * p.x < 0.f;
+                    const float bulge = (std::min)(0.40f * lost, inner ? 0.45f * st.gap : 0.075f);
+                    p.x += (at >= 0.f ? 1.f : -1.f) * 4.f * t * (1.f - t) * bulge * (std::min)(1.f, std::fabs(at) / 0.05f);
+                    p.y *= to_r / r;
+                    p.z *= to_r / r;
                     XMFLOAT3 o{};
                     XMStoreFloat3(&o, XMVector3TransformCoord(XMVectorSet(p.x, p.y, p.z, 1.f), back));
                     float* q = &m.now[i * 6];
@@ -754,7 +823,13 @@
                 put(&OoWheelSetup::gap, (std::max)(cm, 0.f) * 0.01f);
         }
         float v = s.psi;
-        if (ImGui::SliderFloat(tr_lit("Presión"), &v, 20.f, 180.f, "%.0f psi", ImGuiSliderFlags_AlwaysClamp)) put(&OoWheelSetup::psi, v);
+        if (ImGui::SliderFloat(tr_lit("Presión"), &v, 10.f, 180.f, "%.0f psi", ImGuiSliderFlags_AlwaysClamp)) put(&OoWheelSetup::psi, v);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", tr_lit("Baja: la goma se aplasta, se ensancha abajo y rueda pesada. Muy baja: queda en la llanta. Alta: casi no se deforma y es más dura."));
+        if (st.on_ground) {
+            const float side = (std::max)(st.radius - st.rim, 0.01f);
+            ImGui::TextDisabled(tr_lit("La goma se aplasta %.0f de %.0f mm%s"), st.flat * 1000.f, side * 1000.f, st.flat > 0.8f * side ? tr_lit(": está en la llanta") : "");
+        }
         v = s.psi_nominal;
         if (ImGui::DragFloat(tr_lit("Presión normal"), &v, 0.5f, 30.f, 180.f, "%.0f psi", ImGuiSliderFlags_AlwaysClamp)) put(&OoWheelSetup::psi_nominal, v);
         v = s.grip * 100.f;
@@ -821,7 +896,7 @@
         if (ImGui::Button(tr_lit("De fábrica"))) {
             std::error_code ec;
             std::filesystem::remove(bus_wheels_file(b), ec);
-            b.wset.assign(static_cast<std::size_t>(n), kWheelStock);
+            bus_wheel_stock(b.wset, static_cast<std::size_t>(n));
             b.wset_own = b.wset_dirty = false;
             bus_wheels_detect(b);
             s_msg = tr_lit("Ruedas como en el archivo del bus.");

@@ -11,8 +11,10 @@
 #include "omsi/sound/world_sound.hpp"
 #include "omsi/sound/world_sound_cfg.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <filesystem>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -58,12 +60,13 @@ private:
     // Looks at objects [scan_pos_, size) for a while (a streaming map grows the vector every frame: going
     // through all 47k objects and their .sco again each time held Thuringer Wald at 5 fps).
     void scan_some(const std::vector<map::MapObjectInst>& objects);
-    const ScoLoops* sco_loops(const std::filesystem::path& sco);
+    const ScoLoops* sco_loops(const std::filesystem::path& sco); // null: its sound files are being read
     void stop_live(std::size_t obj_index);
 
     std::vector<Candidate> cands_;
     std::unordered_map<std::size_t, Live> live_; // object index -> voices
     std::unordered_map<std::filesystem::path, ScoLoops, PathHash> by_sco_;
+    std::unordered_map<std::filesystem::path, std::shared_ptr<std::atomic<bool>>, PathHash> reading_; // sound files a worker reads
     std::size_t scan_pos_ = 0;
     bool scan_done_ = false;
     std::size_t size_ = 0;

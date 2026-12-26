@@ -1,5 +1,6 @@
 #include "omsi/sound/world_sound_scene.hpp"
 
+#include "omsi/job_system.hpp"
 #include "omsi/map_types.hpp"
 #include "omsi/sco_types.hpp"
 
@@ -56,6 +57,22 @@ const WorldSoundScene::ScoLoops* WorldSoundScene::sco_loops(const std::filesyste
     if (const auto it = by_sco_.find(sco_path); it != by_sco_.end()) return &it->second;
     ScoLoops out;
     if (const sco::SceneryObject* so = sco::load_sco(sco_path)) {
+        if (!so->sound_cfgs.empty()) {
+            // read on a worker: here a cold disk held the picture up to 275 ms
+            auto& flag = reading_[sco_path];
+            if (!flag) {
+                flag = std::make_shared<std::atomic<bool>>(false);
+                omsi::JobSystem::global().submit_background([done = flag, files = so->sound_cfgs] {
+                    try {
+                        for (const auto& f : files) (void)load_sound_cfg(f);
+                    } catch (...) {
+                    }
+                    done->store(true, std::memory_order_release);
+                });
+            }
+            if (!flag->load(std::memory_order_acquire)) return nullptr;
+            reading_.erase(sco_path);
+        }
         for (const auto& cfg_path : so->sound_cfgs) {
             const auto cfg = load_sound_cfg(cfg_path);
             if (!cfg) continue;
@@ -78,7 +95,11 @@ void WorldSoundScene::scan_some(const std::vector<map::MapObjectInst>& objects) 
         const auto& o = objects[i];
         if (!o.sco_path.empty()) {
             const ScoLoops* sl = sco_loops(o.sco_path);
-            if (sl && !sl->loops.empty()) {
+            if (!sl) {
+                --scan_pos_; // (looked at again the next frame)
+                return;
+            }
+            if (!sl->loops.empty()) {
                 Candidate c;
                 c.index = i;
                 c.sco = o.sco_path;

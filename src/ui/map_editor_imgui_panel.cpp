@@ -36,6 +36,7 @@
 #include "omsi/main_thread_watchdog.hpp"
 
 #include <imgui.h>
+#include <imgui_impl_dx12.h>
 #include <imgui_internal.h>
 #include <Windows.h>
 #include <shellapi.h>
@@ -1309,869 +1310,7 @@ void draw_sco_iso_preview(const std::filesystem::path& sco_path, bool missing, c
 }
 
 
-// ---- 3D preview ("View in 3D" window + the side panel of the catalog selection) ----
-// A software renderer with a real z-buffer and per-pixel textures (alpha tested), run on a worker thread: the
-// meshes load and every view is drawn off the UI thread; the finished picture goes into an ImGui texture.
-std::mutex g_bus_prev_mu;
-BusPreviewFn g_bus_prev_fn;
-// rain / dirt overlay textures of a bus (script-driven in the game): left out of the preview
-bool bus_wet_or_dirty(const std::string& tl) {
-    for (const char* k : {"regen", "rain", "lluvia", "tropfen", "drops", "wet", "dreck", "dirt", "schmutz", "sucio"})
-        if (tl.find(k) != std::string::npos) return true;
-    return false;
-}
-struct Preview3DItem {
-    std::filesystem::path path;
-    bool spline = false;
-    float dx = 0.f, dy = 0.f, dz = 0.f;
-    float yaw = 0.f, pitch = 0.f, bank = 0.f; // object rotation (OMSI degrees)
-    float heading = 0.f, length = 20.f, radius = 0.f;
-    float g0 = 0.f, g1 = 0.f, c0 = 0.f, c1 = 0.f, dh = 0.f, skew0 = 0.f, skew1 = 0.f;
-    bool use_dh = false, mirror = false;
-    bool bus = false;            // a .bus: its model.cfg meshes (outside view, primary LOD)
-    std::filesystem::path paint; // .bus: the .cti repaint ([CTCTexture] slots), empty = standard
-    std::string paint_label;     // .bus: which repaint of that .cti (its [item] name; one file holds many)
-};
-
-struct P3DView {
-    float yaw = 0.8f, pitch = 0.42f, dist = -1.f; // dist < 0: frame the model
-    float panx = 0.f, pany = 0.f, panz = 0.f;
-    float aspect = 1.33f;
-    float paths = 0.f; // 1 = draw the .sco / .sli paths over the model ("View path"); float: memcmp-safe
-};
-
-class Preview3DRenderer {
-public:
-    static constexpr int kW = 640, kH = 480;
-    ~Preview3DRenderer() { stop(); }
-    void request(const std::vector<Preview3DItem>& items, const std::filesystem::path& root, std::uint64_t items_key) {
-        std::lock_guard<std::mutex> lk(mu_);
-        if (items_key != req_items_key_) {
-            req_items_ = items;
-            req_root_ = root;
-            req_items_key_ = items_key;
-            ++req_gen_;
-        }
-        start_locked();
-        cv_.notify_one();
-    }
-    void view(const P3DView& v) {
-        std::lock_guard<std::mutex> lk(mu_);
-        const bool same = std::memcmp(&v, &req_view_, sizeof(v)) == 0;
-        if (same) return;
-        req_view_ = v;
-        ++req_gen_;
-        cv_.notify_one();
-    }
-    // copies the newest finished picture once; returns true when `px` was refreshed
-    bool fetch(std::vector<std::uint32_t>& px, std::uint64_t& seen, int& ntris, float& radius, bool& busy,
-               std::uint64_t* shown_key = nullptr) {
-        std::lock_guard<std::mutex> lk(mu_);
-        busy = working_ || req_gen_ != done_gen_;
-        if (shown_key && res_gen_ != seen && !res_px_.empty()) *shown_key = res_items_key_;
-        ntris = res_tris_;
-        radius = res_radius_;
-        if (res_gen_ == seen || res_px_.empty()) return false;
-        px = res_px_;
-        seen = res_gen_;
-        return true;
-    }
-
-private:
-    struct Tex {
-        int w = 0, h = 0;
-        std::vector<std::uint8_t> rgba;
-        bool alpha = false;
-    };
-    struct V {
-        float x, y, z, u, v;
-    };
-    struct T {
-        std::uint32_t a, b, c;
-        int tex;
-        // alpha: 1 = cut out where the texture's alpha is low (sceneries: leaves, fences), 0 = ignore the alpha
-        // (a bus body keeps its reflection mask there), 2 = blended over the rest ([matl_alpha] 2: glass, dirt)
-        std::uint8_t amode = 1;
-    };
-    void start_locked() {
-        if (th_.joinable()) return;
-        quit_ = false;
-        th_ = std::thread([this] { run(); });
-    }
-    void stop() {
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            quit_ = true;
-        }
-        cv_.notify_all();
-        if (th_.joinable()) th_.join();
-    }
-    int load_tex(const std::filesystem::path& from, const std::string& name, const std::filesystem::path& owner,
-                 const std::filesystem::path& root) {
-        if (name.empty()) return -1;
-        auto r = gfx::dx12::resolve_texture_path_day(from, name, root);
-        if (!r) r = gfx::dx12::resolve_texture_path_day(owner, name, root);
-        if (!r) return -1;
-        return load_tex_file(*r);
-    }
-    // a texture file by its full path (cached)
-    int load_tex_file(const std::filesystem::path& file) {
-        const std::filesystem::path* r = &file;
-        const std::string key = r->string();
-        if (const auto it = tex_index_.find(key); it != tex_index_.end()) return it->second;
-        int idx = -1;
-        if (auto img = gfx::dx12::load_image_cpu_rgba(*r)) {
-            Tex t;
-            t.w = static_cast<int>(img->width);
-            t.h = static_cast<int>(img->height);
-            t.rgba = std::move(img->rgba);
-            for (std::size_t i = 3; i < t.rgba.size(); i += 4 * 37)
-                if (t.rgba[i] < 200) {
-                    t.alpha = true;
-                    break;
-                }
-            texs_.push_back(std::move(t));
-            idx = static_cast<int>(texs_.size()) - 1;
-        }
-        tex_index_.emplace(key, idx);
-        return idx;
-    }
-    void build(const std::vector<Preview3DItem>& items, const std::filesystem::path& root) {
-        verts_.clear();
-        tris_.clear();
-        psegs_.clear();
-        // a path = its polyline + a direction chevron (cars amber, people green, rails blue)
-        auto add_path = [&](const std::vector<std::array<float, 3>>& pts, int type, int dir) {
-            if (pts.size() < 2) return;
-            const std::uint32_t col = type == 1 ? 0xFF78DC78u : (type == 2 ? 0xFFFFBE5Au : 0xFF3CBEFFu); // ABGR
-            for (std::size_t k = 0; k + 1 < pts.size(); ++k)
-                psegs_.push_back({{pts[k][0], pts[k][1], pts[k][2]}, {pts[k + 1][0], pts[k + 1][1], pts[k + 1][2]}, col});
-            auto chevron = [&](std::size_t k, bool fwd) {
-                const auto& a = pts[k];
-                const auto& b = pts[k + 1];
-                float dx = b[0] - a[0], dy = b[1] - a[1];
-                const float l = std::hypot(dx, dy);
-                if (l < 1e-4f) return;
-                dx /= l;
-                dy /= l;
-                if (!fwd) {
-                    dx = -dx;
-                    dy = -dy;
-                }
-                const float s = 0.9f;
-                const float tip[3] = {(a[0] + b[0]) * 0.5f, (a[1] + b[1]) * 0.5f, (a[2] + b[2]) * 0.5f};
-                for (const float side : {1.f, -1.f}) {
-                    const float bx = tip[0] - dx * s + (-dy) * s * 0.6f * side;
-                    const float by = tip[1] - dy * s + dx * s * 0.6f * side;
-                    psegs_.push_back({{tip[0], tip[1], tip[2]}, {bx, by, tip[2]}, col});
-                }
-            };
-            const std::size_t mid = (pts.size() - 1) / 2;
-            if (dir != 1) chevron(mid, true);
-            if (dir == 1 || dir == 2) chevron(mid, false);
-        };
-        const std::size_t kMaxTris = (!items.empty() && items.front().bus) ? 2500000 : 200000; // a detailed bus has 1M+ triangles
-        for (const auto& it : items) {
-            if (tris_.size() >= kMaxTris) break;
-            if (it.bus) {
-                auto low = [](std::string s) {
-                    for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                    return s;
-                };
-                // 1) as openOMSI builds it (scripts, coupled sections, shown meshes, paint)
-                BusPreviewFn fn;
-                {
-                    std::lock_guard<std::mutex> lk(g_bus_prev_mu);
-                    fn = g_bus_prev_fn;
-                }
-                std::vector<BusPreviewMesh> pm;
-                bool got = false;
-                try {
-                    got = fn && fn(it.path, it.paint, it.paint_label, pm) && !pm.empty();
-                } catch (...) {
-                    got = false;
-                }
-                if (got) {
-                    for (const auto& m : pm) {
-                        if (tris_.size() >= kMaxTris) break;
-                        if (m.cfg.is_shadow_mesh) continue;
-                        if (m.cfg.viewpoint != 0 && (m.cfg.viewpoint & 1) == 0) continue;
-                        const auto mapped = o3d::load_mapped_shared(m.o3d);
-                        if (!mapped || !mapped->valid()) continue;
-                        const auto& mesh = mapped->mesh();
-                        auto mv = o3d::decrypt_o3d_vertices(mesh);
-                        for (auto& vx : mv) vx = o3d::transform_vertex_to_omsi_world(vx, mesh);
-                        const auto mats = o3d::parse_materials_from_section(mesh.materials_raw, mesh.material_count);
-                        std::vector<int> mt;
-                        std::vector<std::uint8_t> ma;
-                        for (std::size_t mi = 0; mi < mats.size(); ++mi) {
-                            const auto& mm = mats[mi];
-                            std::uint8_t am = 0;
-                            if (const auto* cm = ::omsi::model_cfg::resolve_material_for_o3d_slot(m.cfg, static_cast<int>(mi), mm.texture))
-                                am = cm->alpha_mode == ::omsi::model_cfg::MatlAlphaMode::alpha_blend
-                                         ? 2
-                                         : (cm->alpha_mode == ::omsi::model_cfg::MatlAlphaMode::alpha_test ? 1 : 0);
-                            const auto tl = low(std::filesystem::path(mm.texture).filename().string());
-                            if (am == 2 && bus_wet_or_dirty(tl))
-                                am = 3;
-                            ma.push_back(am);
-                            int tx = -1;
-                            for (const auto& [def, file] : m.paint)
-                                if (def == tl) {
-                                    std::error_code tec;
-                                    if (std::filesystem::exists(file, tec)) tx = load_tex_file(file);
-                                    break;
-                                }
-                            if (tx < 0) tx = load_tex(m.o3d, mm.texture, it.path, root);
-                            mt.push_back(tx);
-                            if (std::getenv("FEDITOR_BUSPREV_LOG"))
-                                omsi::log::info("[busprev-tex] " + m.o3d.filename().string() + " mat" + std::to_string(mi) + " " +
-                                                mm.texture + " -> " + std::to_string(tx) + " am=" + std::to_string(am) +
-                                                " cfg_mats=" + std::to_string(m.cfg.materials.size()));
-                        }
-                        const DirectX::XMMATRIX W = DirectX::XMMATRIX(m.world);
-                        const std::uint32_t base = static_cast<std::uint32_t>(verts_.size());
-                        for (const auto& vx : mv) {
-                            DirectX::XMFLOAT3 w{};
-                            DirectX::XMStoreFloat3(&w, DirectX::XMVector3TransformCoord(
-                                                           DirectX::XMVectorSet(vx.position[0], vx.position[1], vx.position[2], 1.f), W));
-                            verts_.push_back({w.x, w.y, w.z, vx.uv[0], vx.uv[1]});
-                        }
-                        auto tri = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t mat) {
-                            if (a >= mv.size() || b >= mv.size() || c >= mv.size()) return;
-                            if (mat < ma.size() && ma[mat] == 3) return;
-                            tris_.push_back({base + a, base + b, base + c, mat < mt.size() ? mt[mat] : -1,
-                                             static_cast<std::uint8_t>(mat < ma.size() ? ma[mat] : 0)});
-                        };
-                        if (mesh.long_triangle_indices) {
-                            for (const auto& tr : mesh.triangle_u32_span()) tri(tr.i0, tr.i1, tr.i2, tr.material);
-                        } else {
-                            for (const auto& tr : mesh.triangle_u16_span()) tri(tr.i0, tr.i1, tr.i2, tr.material);
-                        }
-                    }
-                    continue;
-                }
-                // 2) without openOMSI: the outside meshes of its model.cfg (primary LOD), the .cti repaint
-                const auto doc = ::omsi::bus::load_bus(it.path);
-                if (!doc) continue;
-                const auto model = ::omsi::model_cfg::load_model_cfg(::omsi::bus::resolve_model_cfg_path(*doc));
-                if (!model) continue;
-                const auto* lod = ::omsi::model_cfg::primary_lod(*model);
-                if (!lod) continue;
-                std::unordered_map<std::string, std::string> repl; // default texture (lower) -> repaint file
-                if (!it.paint.empty())
-                    if (const auto cti = ::omsi::cti::load_cti(it.paint))
-                        for (const auto& ci : cti->items)
-                            if (it.paint_label.empty() || ci.label == it.paint_label)
-                            for (const auto& ct : model->ctc_textures)
-                                if (low(ct.var) == low(ci.texture_var) && !ci.texture_file.empty())
-                                    repl[low(std::filesystem::path(ct.file).filename().string())] = ci.texture_file;
-                const auto mdir = model->cfg_path.parent_path();
-                for (const auto& me : lod->meshes) {
-                    if (tris_.size() >= kMaxTris) break;
-                    if (me.mesh_file.empty() || me.is_shadow_mesh) continue;
-                    if (me.visible_var && me.visible_default != 0) continue; // [visible]: the vars start at 0
-                    if (me.viewpoint != 0 && (me.viewpoint & 1) == 0) continue; // cab / saloon-only, AI-only
-                    const auto o3p = mdir / me.mesh_file;
-                    const auto mapped = o3d::load_mapped_shared(o3p);
-                    if (!mapped || !mapped->valid()) continue;
-                    const auto& mesh = mapped->mesh();
-                    auto mv = o3d::decrypt_o3d_vertices(mesh);
-                    for (auto& vx : mv) vx = o3d::transform_vertex_to_omsi_world(vx, mesh);
-                    const auto mats = o3d::parse_materials_from_section(mesh.materials_raw, mesh.material_count);
-                    std::vector<int> mt;
-                    std::vector<std::uint8_t> ma;
-                    for (std::size_t mi = 0; mi < mats.size(); ++mi) {
-                        const auto& mm = mats[mi];
-                        // OMSI: the alpha channel is transparency only with [matl_alpha] (1 cut out, 2 blended)
-                        std::uint8_t am = 0;
-                        if (const auto* cm = ::omsi::model_cfg::resolve_material_for_o3d_slot(me, static_cast<int>(mi), mm.texture))
-                            am = cm->alpha_mode == ::omsi::model_cfg::MatlAlphaMode::alpha_blend
-                                     ? 2
-                                     : (cm->alpha_mode == ::omsi::model_cfg::MatlAlphaMode::alpha_test ? 1 : 0);
-                        {
-                            // the rain / dirt layers (script-driven in the game) would only speckle the preview
-                            const auto tl = low(mm.texture);
-                            if (am == 2 && bus_wet_or_dirty(tl))
-                                am = 3;
-                        }
-                        ma.push_back(am);
-                        int tx = -1;
-                        if (!repl.empty())
-                            if (const auto rit = repl.find(low(std::filesystem::path(mm.texture).filename().string()));
-                                rit != repl.end())
-                            {
-                                // the repaint files sit next to the .cti (Texture\<pack>\)
-                                std::error_code tec;
-                                auto direct = it.paint.parent_path() / std::filesystem::path(rit->second);
-                                if (!std::filesystem::exists(direct, tec))
-                                    for (const wchar_t* ext : {L".dds", L".png", L".bmp", L".tga", L".jpg"}) {
-                                        auto q = direct;
-                                        q.replace_extension(ext);
-                                        if (std::filesystem::exists(q, tec)) {
-                                            direct = q;
-                                            break;
-                                        }
-                                    }
-                                tx = std::filesystem::exists(direct, tec) ? load_tex_file(direct)
-                                                                          : load_tex(it.paint, rit->second, it.path, root);
-                            }
-                        if (tx < 0) tx = load_tex(o3p, mm.texture, it.path, root);
-                        mt.push_back(tx);
-                    }
-                    const std::uint32_t base = static_cast<std::uint32_t>(verts_.size());
-                    for (const auto& vx : mv) verts_.push_back({vx.position[0], vx.position[1], vx.position[2], vx.uv[0], vx.uv[1]});
-                    auto tri = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t mat) {
-                        if (a >= mv.size() || b >= mv.size() || c >= mv.size()) return;
-                        if (mat < ma.size() && ma[mat] == 3) return;
-                        tris_.push_back({base + a, base + b, base + c, mat < mt.size() ? mt[mat] : -1,
-                                         static_cast<std::uint8_t>(mat < ma.size() ? ma[mat] : 0)});
-                    };
-                    if (mesh.long_triangle_indices) {
-                        for (const auto& tr : mesh.triangle_u32_span()) tri(tr.i0, tr.i1, tr.i2, tr.material);
-                    } else {
-                        for (const auto& tr : mesh.triangle_u16_span()) tri(tr.i0, tr.i1, tr.i2, tr.material);
-                    }
-                }
-                continue;
-            }
-            if (it.spline) {
-                const auto def = spline::load_sli(it.path);
-                if (!def) continue;
-                map::SplineInst sp{};
-                sp.sli_path = it.path;
-                sp.position.x = it.dx;
-                sp.position.y = it.dy;
-                sp.position.z = it.dz;
-                sp.heading_deg = it.heading;
-                sp.length = (std::max)(0.5f, it.length);
-                sp.radius = it.radius;
-                sp.start_grad = it.g0;
-                sp.end_grad = it.g1;
-                sp.cant_start = it.c0;
-                sp.cant_end = it.c1;
-                sp.skew_start = it.skew0;
-                sp.skew_end = it.skew1;
-                sp.mirror = it.mirror;
-                sp.use_delta_height = sp.is_spline_h = it.use_dh;
-                sp.delta_height = it.use_dh ? it.dh : 0.f;
-                for (const auto& pth : def->paths) {
-                    // the .sli paths along the spline (lateral / height as the game puts them)
-                    const int n = (std::max)(6, static_cast<int>(sp.length / 1.5f));
-                    std::vector<std::array<float, 3>> pts;
-                    for (int k = 0; k <= n; ++k) {
-                        const float t = sp.length * static_cast<float>(k) / static_cast<float>(n);
-                        const auto e = spline::evaluate_spline(sp, t, pth.lateral, pth.height);
-                        pts.push_back({e.x, e.y, e.z + 0.12f});
-                    }
-                    add_path(pts, pth.typ, pth.direction);
-                }
-                const auto meshes = spline::build_spline_meshes(sp, *def, root, 0.f);
-                for (const auto& m : meshes) {
-                    const int tex = m.texture_path.empty() ? -1 : load_tex(it.path, m.texture_path.string(), it.path, root);
-                    const std::uint32_t base = static_cast<std::uint32_t>(verts_.size());
-                    for (const auto& vx : m.vertices)
-                        verts_.push_back({vx.position[0], vx.position[1], vx.position[2], vx.uv[0], vx.uv[1]});
-                    for (std::size_t k = 0; k + 2 < m.indices.size(); k += 3)
-                        tris_.push_back({base + m.indices[k], base + m.indices[k + 1], base + m.indices[k + 2], tex});
-                }
-                continue;
-            }
-            const auto* def = ::omsi::sco::load_sco(it.path);
-            if (!def) continue;
-            const DirectX::XMMATRIX R = DirectX::XMMatrixRotationY(-it.bank * 0.0174532925f) *
-                                        DirectX::XMMatrixRotationX(-it.pitch * 0.0174532925f) *
-                                        DirectX::XMMatrixRotationZ(-it.yaw * 0.0174532925f);
-            auto put = [&](float x, float y, float z, float u, float v) {
-                DirectX::XMFLOAT3 w{};
-                DirectX::XMStoreFloat3(&w, DirectX::XMVector3Transform(DirectX::XMVectorSet(x, y, z, 1.f), R));
-                verts_.push_back({w.x + it.dx, w.y + it.dy, w.z + it.dz, u, v});
-            };
-            for (const auto& pth : def->paths) {
-                // the .sco paths (arcs in object space), turned and moved like the meshes
-                map::SplineInst mini = ::omsi::sco::sco_path_to_spline_inst(pth);
-                mini.length = (std::max)(0.05f, std::abs(pth.length));
-                const int n = (std::max)(4, static_cast<int>(mini.length / 1.f));
-                std::vector<std::array<float, 3>> pts;
-                for (int k = 0; k <= n; ++k) {
-                    const auto e = spline::evaluate_spline(mini, mini.length * static_cast<float>(k) / static_cast<float>(n));
-                    DirectX::XMFLOAT3 w{};
-                    DirectX::XMStoreFloat3(&w, DirectX::XMVector3Transform(DirectX::XMVectorSet(e.x, e.y, e.z, 1.f), R));
-                    pts.push_back({w.x + it.dx, w.y + it.dy, w.z + it.dz + 0.12f});
-                }
-                add_path(pts, pth.type, pth.direction);
-            }
-            if (def->tree.valid && !def->tree.texture.empty()) {
-                // a [tree] is its picture; the mesh beside it is only the box to pick it by: two sheets, crossed
-                const auto mid = [](float lo, float hi, float other) { return lo > 0.f && hi > 0.f ? 0.5f * (lo + hi) : other; };
-                const float h = mid(def->tree.height_min, def->tree.height_max, (std::max)(0.5f, def->tree.height));
-                const float w = 0.5f * h * mid(def->tree.ratio_min, def->tree.ratio_max, def->tree.ratio > 0.f ? def->tree.ratio : 0.85f);
-                const int tex = load_tex(it.path, def->tree.texture, it.path, root);
-                if (tex >= 0) {
-                    for (int k = 0; k < 2; ++k) {
-                        const float ax = k ? 0.f : w, ay = k ? w : 0.f;
-                        const std::uint32_t b0 = static_cast<std::uint32_t>(verts_.size());
-                        put(-ax, -ay, 0.f, 0.f, 0.9999f);
-                        put(ax, ay, 0.f, 0.9999f, 0.9999f);
-                        put(ax, ay, h, 0.9999f, 0.f);
-                        put(-ax, -ay, h, 0.f, 0.f);
-                        tris_.push_back({b0, b0 + 1, b0 + 2, tex, 1});
-                        tris_.push_back({b0, b0 + 2, b0 + 3, tex, 1});
-                    }
-                    continue;
-                }
-            }
-            int best_lod = 1 << 30;
-            for (const auto& m : def->meshes)
-                if (!m.mesh_file.empty()) best_lod = (std::min)(best_lod, m.lod_index);
-            for (const auto& m : def->meshes) {
-                if (m.mesh_file.empty() || m.lod_index != best_lod) continue;
-                const auto stem = m.mesh_file.stem().wstring();
-                if (_wcsicmp(stem.c_str(), L"empty") == 0 || _wcsicmp(stem.c_str(), L"empty_lod") == 0) continue;
-                if (m.is_o3d) {
-                    const auto mapped = o3d::load_mapped_shared(m.mesh_file);
-                    if (!mapped || !mapped->valid()) continue;
-                    const auto& mesh = mapped->mesh();
-                    auto mv = o3d::decrypt_o3d_vertices(mesh);
-                    for (auto& vx : mv) vx = o3d::transform_vertex_to_omsi_world(vx, mesh);
-                    const auto mats = o3d::parse_materials_from_section(mesh.materials_raw, mesh.material_count);
-                    std::vector<int> mt;
-                    for (const auto& mm : mats) mt.push_back(load_tex(m.mesh_file, mm.texture, it.path, root));
-                    const std::uint32_t base = static_cast<std::uint32_t>(verts_.size());
-                    for (const auto& vx : mv) put(vx.position[0], vx.position[1], vx.position[2], vx.uv[0], vx.uv[1]);
-                    auto tri = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t mat) {
-                        if (a >= mv.size() || b >= mv.size() || c >= mv.size()) return;
-                        const int tex = mat < mt.size() ? mt[mat] : -1;
-                        tris_.push_back({base + a, base + b, base + c, tex});
-                    };
-                    if (mesh.long_triangle_indices) {
-                        for (const auto& tr : mesh.triangle_u32_span()) tri(tr.i0, tr.i1, tr.i2, tr.material);
-                    } else {
-                        for (const auto& tr : mesh.triangle_u16_span()) tri(tr.i0, tr.i1, tr.i2, tr.material);
-                    }
-                } else {
-                    std::filesystem::path x_path = m.mesh_file;
-                    auto xf = xfile::load_x_file(x_path);
-                    if (!xf || xf->parts.empty()) {
-                        const auto base = it.path.parent_path();
-                        for (const auto& cand : {base / "model" / x_path.filename(), base / x_path.filename(),
-                                                 root / "Sceneryobjects" / "Generic" / "model" / x_path.filename()}) {
-                            std::error_code xec;
-                            if (!std::filesystem::exists(cand, xec)) continue;
-                            xf = xfile::load_x_file(cand);
-                            if (xf && !xf->parts.empty()) {
-                                x_path = cand;
-                                break;
-                            }
-                        }
-                    }
-                    if (!xf) continue;
-                    for (const auto& part : xf->parts) {
-                        const int tex = load_tex(x_path, part.texture_filename, it.path, root);
-                        const std::uint32_t base = static_cast<std::uint32_t>(verts_.size());
-                        for (const auto& vx : part.vertices) put(vx.position[0], vx.position[1], vx.position[2], vx.uv[0], vx.uv[1]);
-                        for (std::size_t k = 0; k + 2 < part.indices.size(); k += 3)
-                            tris_.push_back({base + part.indices[k], base + part.indices[k + 1], base + part.indices[k + 2], tex});
-                    }
-                }
-            }
-        }
-        float mn[3] = {1e30f, 1e30f, 1e30f}, mx[3] = {-1e30f, -1e30f, -1e30f};
-        for (const auto& q : verts_) {
-            mn[0] = (std::min)(mn[0], q.x);
-            mn[1] = (std::min)(mn[1], q.y);
-            mn[2] = (std::min)(mn[2], q.z);
-            mx[0] = (std::max)(mx[0], q.x);
-            mx[1] = (std::max)(mx[1], q.y);
-            mx[2] = (std::max)(mx[2], q.z);
-        }
-        if (verts_.empty()) {
-            mn[0] = mn[1] = mn[2] = -1.f;
-            mx[0] = mx[1] = mx[2] = 1.f;
-        }
-        c_[0] = (mn[0] + mx[0]) * 0.5f;
-        c_[1] = (mn[1] + mx[1]) * 0.5f;
-        c_[2] = (mn[2] + mx[2]) * 0.5f;
-        rad_ = (std::max)(0.3f, 0.5f * std::sqrt((mx[0] - mn[0]) * (mx[0] - mn[0]) + (mx[1] - mn[1]) * (mx[1] - mn[1]) +
-                                                  (mx[2] - mn[2]) * (mx[2] - mn[2])));
-    }
-    void render(const P3DView& vw, std::vector<std::uint32_t>& px) {
-        const int W = kW, H = kH;
-        px.assign(static_cast<std::size_t>(W * H), 0);
-        std::vector<float> zb(static_cast<std::size_t>(W * H), 1e30f);
-        for (int y = 0; y < H; ++y) {
-            const float t = static_cast<float>(y) / H;
-            const int r = static_cast<int>(70 - 48 * t), g = static_cast<int>(80 - 56 * t), b = static_cast<int>(98 - 70 * t);
-            const std::uint32_t col = 0xFF000000u | (static_cast<std::uint32_t>(b) << 16) | (static_cast<std::uint32_t>(g) << 8) | r;
-            std::fill(px.begin() + y * W, px.begin() + (y + 1) * W, col);
-        }
-        const float dist = vw.dist > 0.f ? vw.dist : rad_ * 2.6f;
-        const float cp = std::cos(vw.pitch), sp = std::sin(vw.pitch), cyw = std::cos(vw.yaw), syw = std::sin(vw.yaw);
-        const float tx = c_[0] + vw.panx, ty = c_[1] + vw.pany, tz = c_[2] + vw.panz;
-        const float ex = tx + dist * cp * cyw, ey = ty + dist * cp * syw, ez = tz + dist * sp;
-        float fx = tx - ex, fy = ty - ey, fz = tz - ez;
-        const float fl = std::sqrt(fx * fx + fy * fy + fz * fz);
-        fx /= fl;
-        fy /= fl;
-        fz /= fl;
-        float rx = fy, ry = -fx;
-        const float rl = (std::max)(1e-6f, std::sqrt(rx * rx + ry * ry));
-        rx /= rl;
-        ry /= rl;
-        const float rz = 0.f;
-        const float ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
-        const float focal_y = H * 0.5f / std::tan(0.5f * 0.75f); // ~43 deg vertical
-        const float near_z = (std::max)(0.01f, dist * 0.01f);
-        struct SV {
-            float sx, sy, iz, uoz, voz; // screen, 1/z, u/z, v/z
-            bool ok;
-        };
-        std::vector<SV> sv(verts_.size());
-        for (std::size_t i = 0; i < verts_.size(); ++i) {
-            const float dx = verts_[i].x - ex, dy = verts_[i].y - ey, dz = verts_[i].z - ez;
-            const float z = dx * fx + dy * fy + dz * fz;
-            if (z < near_z) {
-                sv[i].ok = false;
-                continue;
-            }
-            const float x = dx * rx + dy * ry + dz * rz, y = dx * ux + dy * uy + dz * uz;
-            const float iz = 1.f / z;
-            // the view's aspect is the window's: x spans W pixels over aspect * the vertical extent
-            sv[i] = {W * 0.5f + x * iz * focal_y * (W / static_cast<float>(H)) / vw.aspect, H * 0.5f - y * iz * focal_y, iz,
-                     verts_[i].u * iz, verts_[i].v * iz, true};
-        }
-        const float lx = -fx * 0.55f + 0.3f, ly = -fy * 0.55f + 0.25f, lz = -fz * 0.55f + 0.8f;
-        const float ll = std::sqrt(lx * lx + ly * ly + lz * lz);
-        // two passes: the solid / cut-out triangles, then the blended ones over them (no depth write)
-        for (int pass = 0; pass < 2; ++pass)
-        for (const auto& t : tris_) {
-            if ((t.amode == 2) != (pass == 1)) continue;
-            const SV &A = sv[t.a], &B = sv[t.b], &C = sv[t.c];
-            if (!A.ok || !B.ok || !C.ok) continue;
-            const float area = (B.sx - A.sx) * (C.sy - A.sy) - (C.sx - A.sx) * (B.sy - A.sy);
-            if (std::fabs(area) < 1e-6f) continue;
-            const auto &va = verts_[t.a], &vb = verts_[t.b], &vc = verts_[t.c];
-            const float e1x = vb.x - va.x, e1y = vb.y - va.y, e1z = vb.z - va.z, e2x = vc.x - va.x, e2y = vc.y - va.y, e2z = vc.z - va.z;
-            float nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
-            const float nl = std::sqrt(nx * nx + ny * ny + nz * nz);
-            float shade = 0.8f;
-            if (nl > 1e-12f) shade = 0.42f + 0.58f * std::fabs((nx * lx + ny * ly + nz * lz) / (nl * ll));
-            const Tex* tex = (t.tex >= 0 && static_cast<std::size_t>(t.tex) < texs_.size()) ? &texs_[static_cast<std::size_t>(t.tex)] : nullptr;
-            const int x0 = (std::max)(0, static_cast<int>(std::floor((std::min)(A.sx, (std::min)(B.sx, C.sx)))));
-            const int x1 = (std::min)(W - 1, static_cast<int>(std::ceil((std::max)(A.sx, (std::max)(B.sx, C.sx)))));
-            const int y0 = (std::max)(0, static_cast<int>(std::floor((std::min)(A.sy, (std::min)(B.sy, C.sy)))));
-            const int y1 = (std::min)(H - 1, static_cast<int>(std::ceil((std::max)(A.sy, (std::max)(B.sy, C.sy)))));
-            if (x0 > x1 || y0 > y1) continue;
-            const float inv_area = 1.f / area;
-            for (int y = y0; y <= y1; ++y) {
-                const float py = y + 0.5f;
-                for (int x = x0; x <= x1; ++x) {
-                    const float pxf = x + 0.5f;
-                    float w0 = ((B.sx - pxf) * (C.sy - py) - (C.sx - pxf) * (B.sy - py)) * inv_area;
-                    float w1 = ((C.sx - pxf) * (A.sy - py) - (A.sx - pxf) * (C.sy - py)) * inv_area;
-                    const float w2 = 1.f - w0 - w1;
-                    if (w0 < 0.f || w1 < 0.f || w2 < 0.f) continue;
-                    const float iz = w0 * A.iz + w1 * B.iz + w2 * C.iz;
-                    const float z = 1.f / iz;
-                    const std::size_t pi = static_cast<std::size_t>(y * W + x);
-                    if (z >= zb[pi]) continue;
-                    int r = 175, g = 175, b = 175;
-                    if (tex && tex->w > 0 && tex->h > 0) {
-                        float u = (w0 * A.uoz + w1 * B.uoz + w2 * C.uoz) * z;
-                        float v = (w0 * A.voz + w1 * B.voz + w2 * C.voz) * z;
-                        u -= std::floor(u);
-                        v -= std::floor(v);
-                        const int tx_ = (std::min)(tex->w - 1, static_cast<int>(u * tex->w));
-                        const int ty_ = (std::min)(tex->h - 1, static_cast<int>(v * tex->h));
-                        const std::uint8_t* p = &tex->rgba[(static_cast<std::size_t>(ty_) * tex->w + tx_) * 4];
-                        if (t.amode == 1 && tex->alpha && p[3] < 110) continue; // alpha tested (leaves, fences)
-                        r = p[0];
-                        g = p[1];
-                        b = p[2];
-                        if (t.amode == 2) {
-                            // blended: mixed with what is already there, depth untouched
-                            const int a = p[3];
-                            if (a < 4) continue;
-                            const std::uint32_t o = px[pi];
-                            const int orr = static_cast<int>(o & 0xFFu), og = static_cast<int>((o >> 8) & 0xFFu),
-                                      ob = static_cast<int>((o >> 16) & 0xFFu);
-                            r = (static_cast<int>(r * shade) * a + orr * (255 - a)) / 255;
-                            g = (static_cast<int>(g * shade) * a + og * (255 - a)) / 255;
-                            b = (static_cast<int>(b * shade) * a + ob * (255 - a)) / 255;
-                            px[pi] = 0xFF000000u | (static_cast<std::uint32_t>(b) << 16) | (static_cast<std::uint32_t>(g) << 8) |
-                                     static_cast<std::uint32_t>(r);
-                            continue;
-                        }
-                    } else if (t.amode == 2) {
-                        continue;
-                    }
-                    zb[pi] = z;
-                    r = static_cast<int>(r * shade);
-                    g = static_cast<int>(g * shade);
-                    b = static_cast<int>(b * shade);
-                    px[pi] = 0xFF000000u | (static_cast<std::uint32_t>(b) << 16) | (static_cast<std::uint32_t>(g) << 8) |
-                             static_cast<std::uint32_t>(r);
-                }
-            }
-        }
-        if (vw.paths > 0.5f) {
-            // paths: 2 px lines, full colour where visible, dimmed where the model hides them
-            auto proj = [&](const float* p, float& sx, float& sy, float& z) {
-                const float dx = p[0] - ex, dy = p[1] - ey, dz = p[2] - ez;
-                z = dx * fx + dy * fy + dz * fz;
-                if (z < near_z) return false;
-                const float x = dx * rx + dy * ry + dz * rz, y = dx * ux + dy * uy + dz * uz;
-                sx = W * 0.5f + x / z * focal_y * (W / static_cast<float>(H)) / vw.aspect;
-                sy = H * 0.5f - y / z * focal_y;
-                return true;
-            };
-            for (const auto& sg : psegs_) {
-                float ax, ay, az, bx, by, bz;
-                if (!proj(sg.a, ax, ay, az) || !proj(sg.b, bx, by, bz)) continue;
-                const int steps = (std::min)(4000, (std::max)(1, static_cast<int>((std::max)(std::fabs(bx - ax), std::fabs(by - ay)))));
-                for (int i = 0; i <= steps; ++i) {
-                    const float t = static_cast<float>(i) / steps;
-                    const float x = ax + (bx - ax) * t, y = ay + (by - ay) * t, z = az + (bz - az) * t;
-                    for (int oy = 0; oy < 2; ++oy)
-                        for (int ox = 0; ox < 2; ++ox) {
-                            const int xi = static_cast<int>(x) + ox, yi = static_cast<int>(y) + oy;
-                            if (xi < 0 || yi < 0 || xi >= W || yi >= H) continue;
-                            const std::size_t pi = static_cast<std::size_t>(yi * W + xi);
-                            if (z <= zb[pi] + 0.05f + z * 0.01f) {
-                                px[pi] = sg.col;
-                            } else {
-                                const std::uint32_t o = px[pi], c = sg.col;
-                                auto mixc = [&](int sh) {
-                                    return ((((o >> sh) & 0xFFu) * 2u + ((c >> sh) & 0xFFu)) / 3u) << sh;
-                                };
-                                px[pi] = 0xFF000000u | mixc(0) | mixc(8) | mixc(16);
-                            }
-                        }
-                }
-            }
-        }
-    }
-    void run() {
-        std::uint64_t built_key = ~0ull;
-        for (;;) {
-            std::vector<Preview3DItem> items;
-            std::filesystem::path root;
-            P3DView vw;
-            std::uint64_t gen = 0, items_key = 0;
-            {
-                std::unique_lock<std::mutex> lk(mu_);
-                cv_.wait(lk, [&] { return quit_ || req_gen_ != done_gen_; });
-                if (quit_) return;
-                gen = req_gen_;
-                items_key = req_items_key_;
-                if (items_key != built_key) {
-                    items = req_items_;
-                    root = req_root_;
-                }
-                vw = req_view_;
-                working_ = true;
-            }
-            if (items_key != built_key) {
-                texs_.clear();
-                tex_index_.clear();
-                try {
-                    build(items, root);
-                } catch (...) {
-                    verts_.clear();
-                    tris_.clear();
-                }
-                built_key = items_key;
-            }
-            std::vector<std::uint32_t> px;
-            render(vw, px);
-            std::lock_guard<std::mutex> lk(mu_);
-            res_px_ = std::move(px);
-            res_items_key_ = built_key;
-            res_tris_ = static_cast<int>(tris_.size());
-            res_radius_ = rad_;
-            ++res_gen_;
-            done_gen_ = gen;
-            working_ = false;
-        }
-    }
-    std::mutex mu_;
-    std::condition_variable cv_;
-    std::thread th_;
-    bool quit_ = false, working_ = false;
-    std::vector<Preview3DItem> req_items_;
-    std::filesystem::path req_root_;
-    std::uint64_t req_items_key_ = 0, req_gen_ = 0, done_gen_ = 0, res_gen_ = 0;
-    P3DView req_view_;
-    std::vector<std::uint32_t> res_px_;
-    std::uint64_t res_items_key_ = 0; // the items the last picture shows
-    int res_tris_ = 0;
-    float res_radius_ = 1.f;
-    // worker only
-    std::vector<V> verts_;
-    std::vector<T> tris_;
-    struct PSeg {
-        float a[3], b[3];
-        std::uint32_t col;
-    };
-    std::vector<PSeg> psegs_;
-    std::vector<Tex> texs_;
-    std::unordered_map<std::string, int> tex_index_;
-    float c_[3] = {0.f, 0.f, 0.f};
-    float rad_ = 1.f;
-};
-
-// one viewer = one renderer + one ImGui texture + its camera
-struct Preview3DPane {
-    Preview3DRenderer r;
-    ImTextureData tex;
-    bool tex_registered = false;
-    std::vector<std::uint32_t> px;
-    std::uint64_t seen = 0;
-    P3DView view;
-    std::vector<Preview3DItem> items;
-    std::uint64_t items_key = 0;
-    std::string title;
-    bool open = false;
-    ImVec2 pos{};
-    int ntris = 0;
-    float radius = 1.f;
-    bool busy = false;
-    bool show_paths = false; // "View path" button on the canvas
-    std::uint64_t shown_key = 0; // items of the picture on screen (!= items_key: still loading the new ones)
-};
-Preview3DPane g_p3d_win;  // "View in 3D" floating window
-Preview3DPane g_p3d_side; // the catalog selection
-Preview3DPane g_p3d_browser; // the file picked in the CatalogBrowser (right column)
-
-std::uint64_t preview3d_key(const std::vector<Preview3DItem>& items) {
-    std::uint64_t h = 1469598103934665603ull;
-    for (const auto& it : items) {
-        const auto s = it.path.wstring();
-        for (const wchar_t c : s) h = (h ^ static_cast<std::uint64_t>(c)) * 1099511628211ull;
-        const float f[6] = {it.dx, it.dy, it.dz, it.yaw, it.length, it.radius};
-        for (const float v : f) {
-            std::uint32_t b;
-            std::memcpy(&b, &v, 4);
-            h = (h ^ b) * 1099511628211ull;
-        }
-        h ^= it.spline ? 0x9e37ull : 0x51ull;
-        if (it.bus) {
-            h = (h ^ 0xb05ull) * 1099511628211ull;
-            for (const wchar_t c : it.paint.wstring()) h = (h ^ static_cast<std::uint64_t>(c)) * 1099511628211ull;
-            for (const char c : it.paint_label) h = (h ^ static_cast<std::uint8_t>(c)) * 1099511628211ull;
-        }
-    }
-    return h;
-}
-
-void preview3d_set(Preview3DPane& P, const std::string& title, std::vector<Preview3DItem> items) {
-    const auto key = preview3d_key(items);
-    if (key != P.items_key) {
-        P.view = P3DView{};
-        P.items_key = key;
-        P.items = std::move(items);
-        P.seen = 0;
-    }
-    P.title = title;
-    P.open = true;
-}
-
-void preview3d_open(const std::string& title, std::vector<Preview3DItem> items) {
-    preview3d_set(g_p3d_win, title, std::move(items));
-    g_p3d_win.pos = ImGui::GetMousePos();
-}
-
-bool preview3d_button(const char* id) {
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3.f, 0.f));
-    const bool hit = ImGui::SmallButton(id);
-    ImGui::PopStyleVar();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr_lit("Ver en 3D (girar, zoom, mover)"));
-    return hit;
-}
-
-// the interactive canvas of a pane (inside the current window)
-void preview3d_canvas(Preview3DPane& P, const std::filesystem::path& omsi_root, ImVec2 sz) {
-    P.r.request(P.items, omsi_root, P.items_key);
-    if (!P.tex_registered) {
-        P.tex.Create(ImTextureFormat_RGBA32, Preview3DRenderer::kW, Preview3DRenderer::kH);
-        std::memset(P.tex.GetPixels(), 0, static_cast<std::size_t>(Preview3DRenderer::kW * Preview3DRenderer::kH * 4));
-        ImGui::RegisterUserTexture(&P.tex);
-        P.tex_registered = true;
-    }
-    if (P.r.fetch(P.px, P.seen, P.ntris, P.radius, P.busy, &P.shown_key)) {
-        std::memcpy(P.tex.GetPixels(), P.px.data(), P.px.size() * 4);
-        P.tex.UpdateRect = ImTextureRect{0, 0, static_cast<unsigned short>(Preview3DRenderer::kW),
-                                         static_cast<unsigned short>(Preview3DRenderer::kH)};
-        if (P.tex.Status == ImTextureStatus_OK) P.tex.SetStatus(ImTextureStatus_WantUpdates);
-    }
-    sz.x = (std::max)(64.f, sz.x);
-    sz.y = (std::max)(48.f, sz.y);
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    ImGui::SetNextItemAllowOverlap();
-    ImGui::InvisibleButton("##p3d_canvas", sz, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
-    const bool hov = ImGui::IsItemHovered();
-    const ImVec2 canvas_end = ImGui::GetCursorScreenPos();
-    const ImGuiIO& io = ImGui::GetIO();
-    P3DView v = P.view;
-    v.aspect = sz.x / sz.y;
-    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.f)) {
-        v.yaw -= io.MouseDelta.x * 0.01f;
-        v.pitch = (std::clamp)(v.pitch + io.MouseDelta.y * 0.01f, -1.5f, 1.5f);
-    }
-    const float dist = v.dist > 0.f ? v.dist : P.radius * 2.6f;
-    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Right, 0.f)) {
-        const float k = dist * 0.0018f;
-        const float cyw = std::cos(v.yaw), syw = std::sin(v.yaw), sp = std::sin(v.pitch), cp = std::cos(v.pitch);
-        // screen right / up in world
-        const float rx = -syw, ry = cyw;
-        const float ux = -sp * cyw, uy = -sp * syw, uz = cp;
-        v.panx += (-rx * io.MouseDelta.x + ux * io.MouseDelta.y) * k;
-        v.pany += (-ry * io.MouseDelta.x + uy * io.MouseDelta.y) * k;
-        v.panz += (uz * io.MouseDelta.y) * k;
-    }
-    if (hov && io.MouseWheel != 0.f) v.dist = (std::clamp)(dist * std::pow(0.88f, io.MouseWheel), P.radius * 0.15f, P.radius * 60.f);
-    if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) v = P3DView{};
-    v.aspect = sz.x / sz.y;
-    v.paths = P.show_paths ? 1.f : 0.f;
-    P.view = v;
-    P.r.view(v);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddImage(P.tex.GetTexRef(), p0, ImVec2(p0.x + sz.x, p0.y + sz.y));
-    if (P.shown_key != P.items_key) {
-        // the new model is still being built on the worker: the old picture dimmed + a spinner
-        dl->AddRectFilled(p0, ImVec2(p0.x + sz.x, p0.y + sz.y), IM_COL32(16, 18, 24, 200));
-        const float t = static_cast<float>(ImGui::GetTime());
-        const ImVec2 c(p0.x + sz.x * 0.5f, p0.y + sz.y * 0.5f - 8.f);
-        dl->AddCircle(c, 16.f, IM_COL32(255, 255, 255, 40), 0, 4.f);
-        dl->PathArcTo(c, 16.f, t * 5.f, t * 5.f + 2.2f, 16);
-        dl->PathStroke(ImGui::GetColorU32(theme::rgb(theme::accent)), 0, 4.f);
-        const char* lt = omsi::ui::i18n::tr_lit("Cargando...");
-        const ImVec2 ts = ImGui::CalcTextSize(lt);
-        dl->AddText(ImVec2(c.x - ts.x * 0.5f, c.y + 24.f), IM_COL32(235, 235, 235, 230), lt);
-    }
-    {
-        // "View path": draws the paths of the .sco / .sli over the model
-        const char* lab = omsi::ui::i18n::tr_lit("View path");
-        const ImVec2 ts = ImGui::CalcTextSize(lab);
-        const ImVec2 bsz(ts.x + 20.f, ts.y + 8.f);
-        ImGui::SetCursorScreenPos(ImVec2(p0.x + sz.x - bsz.x - 8.f, p0.y + 8.f));
-        const bool on = P.show_paths;
-        ImGui::PushStyleColor(ImGuiCol_Button, on ? theme::rgb(theme::accent) : theme::rgb(theme::crust, 0.78f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, on ? theme::rgb(theme::accent_hi) : theme::rgb(theme::surface_hi));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, theme::rgb(theme::accent_lo));
-        ImGui::PushStyleColor(ImGuiCol_Text, on ? theme::rgb(theme::crust) : theme::rgb(theme::text));
-        if (ImGui::Button(lab, bsz)) P.show_paths = !P.show_paths;
-        ImGui::PopStyleColor(4);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Muestra los paths del .sco / .sli: ambar autos, verde peatones, azul rieles.\n"
-                              "El chevron marca el sentido."));
-        ImGui::SetCursorScreenPos(canvas_end);
-    }
-    if (P.busy && P.seen == 0)
-        dl->AddText(ImVec2(p0.x + 10.f, p0.y + 10.f), IM_COL32(230, 210, 120, 255), i18n::tr_lit("Cargando..."));
-    else if (P.seen != 0 && P.ntris == 0)
-        dl->AddText(ImVec2(p0.x + 10.f, p0.y + 10.f), IM_COL32(230, 210, 120, 255), i18n::tr_lit("Sin malla para mostrar"));
-}
+#include "detail/preview3d.inc.cpp"
 
 void draw_preview3d_window(const std::filesystem::path& omsi_root) {
     // floating "View in 3D"
@@ -5405,11 +4544,74 @@ struct BusPickerState {
     bool spin = true;
     bool favs_loaded = false;
     std::vector<std::string> favs; // lower-case bus paths
+    int favs_rev = 0;              // up by one with each change
     std::unordered_map<std::string, std::shared_future<BusPickerInfo>> info;
     std::unordered_map<std::string, bool> fam_open;
 };
 BusPickerState g_bus_pick;
 Preview3DPane g_p3d_bus;
+
+// The rear halves of the articulated buses are .bus files as well, which OMSI does not offer: their front half brings
+// them along ([couple_back]). For each entry of the catalogue the one that stands for it (mostly itself; -1: a rear half
+// whose front is not installed). Read once on a worker, when the catalogue arrives.
+struct BusWhole {
+    std::atomic<bool> done{false};
+    std::vector<int> of;
+};
+std::shared_ptr<BusWhole> g_bus_whole;
+std::size_t g_bus_whole_n = 0;
+void bus_whole_start(const std::vector<omsi::bus_catalog::BusEntry>* cat) {
+    if (!cat || cat->empty() || (g_bus_whole && g_bus_whole_n == cat->size())) return;
+    g_bus_whole_n = cat->size();
+    g_bus_whole = std::make_shared<BusWhole>();
+    std::vector<std::filesystem::path> files;
+    files.reserve(cat->size());
+    for (const auto& e : *cat) files.push_back(e.bus_path);
+    omsi::JobSystem::global().submit_background([job = g_bus_whole, files = std::move(files)] {
+        const std::size_t n = files.size();
+        std::vector<int> lead(n, -1);                 // the one it is coupled behind
+        std::vector<char> rear(n, 0), named(n, 0);
+        job->of.resize(n);
+        for (std::size_t i = 0; i < n; ++i) job->of[i] = static_cast<int>(i);
+        const auto key = [](const std::filesystem::path& p) { return p3d_low(omsi::path_text(p.lexically_normal())); };
+        std::unordered_map<std::string, int> index;
+        for (std::size_t i = 0; i < n; ++i) index.emplace(key(files[i]), static_cast<int>(i));
+        for (std::size_t i = 0; i < n; ++i) {
+            try {
+                const auto l = bus_link(files[i]);
+                rear[i] = l.has_front;
+                named[i] = l.named;
+                if (l.behind.empty()) continue;
+                const auto it = index.find(key(files[i].parent_path() / std::filesystem::path(l.behind)));
+                if (it == index.end() || it->second == static_cast<int>(i)) continue;
+                int& to = lead[static_cast<std::size_t>(it->second)];
+                if (to < 0) to = static_cast<int>(i);
+            } catch (...) { // (a name that is no path)
+            }
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            std::size_t k = i;
+            for (int up = 0; up < 8 && rear[k] && lead[k] >= 0; ++up) k = static_cast<std::size_t>(lead[k]);
+            if (rear[k] && lead[k] >= 0) continue; // (a ring: a train that closes on itself)
+            job->of[i] = rear[k] && !named[k] ? -1 : static_cast<int>(k);
+        }
+        job->done = true;
+    });
+}
+// The picker's list as it was last put together: with a thousand buses that is not work for each frame.
+struct BusFam {
+    std::string key, name, maker;
+    std::vector<int> v;
+};
+struct BusPickList {
+    std::string key; // what it was made from
+    const void* cat = nullptr;
+    std::vector<std::string> paths; // of every entry of the catalogue
+    std::vector<std::string> makers;
+    std::vector<BusFam> fams;
+    bool whole = false; // the rear halves are out
+};
+BusPickList g_bus_list;
 
 std::filesystem::path bus_favs_file() {
     wchar_t buf[MAX_PATH]{};
@@ -5460,6 +4662,7 @@ void bus_toggle_fav(const std::string& path) {
     auto it = std::find(g_bus_pick.favs.begin(), g_bus_pick.favs.end(), k);
     if (it != g_bus_pick.favs.end()) g_bus_pick.favs.erase(it);
     else g_bus_pick.favs.push_back(k);
+    ++g_bus_pick.favs_rev;
     std::ofstream f(bus_favs_file(), std::ios::trunc);
     for (const auto& s : g_bus_pick.favs) f << s << "\n";
 }
@@ -5528,6 +4731,17 @@ void set_bus_preview_provider(BusPreviewFn fn) {
     std::lock_guard<std::mutex> lk(g_bus_prev_mu);
     g_bus_prev_fn = std::move(fn);
 }
+void set_preview3d_slot(std::function<ID3D12Device*(std::uint64_t&, std::uint64_t&)> fn) {
+    // (another map is another run of the editor: its device, its ImGui context - that may well be at the same address - and
+    // its table of textures are new. And at the program's end no viewer may still be reading files.)
+    for (auto* p : {&g_p3d_win, &g_p3d_side, &g_p3d_browser, &g_p3d_bus}) {
+        p->r.stop();
+        delete p->card;
+        p->card = nullptr;
+        p->tex_registered = false;
+    }
+    g_p3d_slot_fn = std::move(fn);
+}
 bool bus_picker_open() { return g_bus_pick.open; }
 bool& bus_picker_keep() {
     static bool keep = false;
@@ -5541,6 +4755,7 @@ void open_bus_picker(const std::string& current) {
 }
 
 void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
+    bus_whole_start(args.bus_catalog); // (its files have just been read: they are still in memory)
     if (!g_bus_pick.open) return;
     bus_favs_load();
     const auto* cat = args.bus_catalog;
@@ -5576,50 +4791,76 @@ void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
     auto model_of = [&](const omsi::bus_catalog::BusEntry& e) -> std::string {
         return (e.friendly.model.empty() || e.friendly.model == e.file_name) ? stem_of(e) : e.friendly.model;
     };
-    std::vector<std::string> makers;
-    for (const auto& e : *cat)
-        if (!maker_of(e).empty() &&
-            std::find(makers.begin(), makers.end(), e.friendly.category) == makers.end())
-            makers.push_back(e.friendly.category);
-    std::sort(makers.begin(), makers.end());
-    if (g_bus_pick.maker > static_cast<int>(makers.size())) g_bus_pick.maker = 0;
-    const std::string q = bus_pick_lower(g_bus_pick.search);
-    struct Fam {
-        std::string key, name, maker;
-        std::vector<int> v;
-    };
-    std::vector<Fam> fams;
-    int n_shown = 0;
-    for (int i = 0; i < static_cast<int>(cat->size()); ++i) {
-        const auto& e = (*cat)[static_cast<std::size_t>(i)];
-        if (g_bus_pick.maker > 0 && maker_of(e) != makers[static_cast<std::size_t>(g_bus_pick.maker - 1)]) continue;
-        const std::string path = omsi::path_text(e.bus_path);
-        if (g_bus_pick.show == 1 && !bus_is_fav(path)) continue;
-        if (!q.empty()) {
-            const auto hay = bus_pick_lower(e.friendly.category + " " + e.friendly.model + " " + e.friendly.variant + " " +
-                                            e.folder_name + " " + e.file_name);
-            if (hay.find(q) == std::string::npos) continue;
-        }
-        ++n_shown;
-        Fam* f = nullptr;
-        for (auto& x : fams)
-            if (x.key == e.folder_name) f = &x;
-        if (!f) {
-            const bool named = !e.friendly.model.empty() && e.friendly.model != e.file_name;
-            std::string fname = e.folder_name;
-            for (char& ch : fname)
-                if (ch == '_') ch = ' ';
-            fams.push_back({e.folder_name, named ? e.friendly.model : fname, maker_of(e), {}});
-            f = &fams.back();
-        }
-        f->v.push_back(i);
+    auto& L = g_bus_list;
+    if (L.cat != cat || L.paths.size() != cat->size()) {
+        L = BusPickList{};
+        L.cat = cat;
+        for (const auto& e : *cat) L.paths.push_back(omsi::path_text(e.bus_path));
     }
-    std::sort(fams.begin(), fams.end(), [](const Fam& a, const Fam& b) {
-        return a.maker != b.maker ? a.maker < b.maker : a.name < b.name;
-    });
+    if (!L.whole && g_bus_whole && g_bus_whole->done && g_bus_whole->of.size() == cat->size()) {
+        // a rear half that was starred before stands for its bus
+        L.whole = true;
+        for (std::size_t i = 0; i < cat->size(); ++i) {
+            const int k = g_bus_whole->of[i];
+            if (k == static_cast<int>(i)) continue;
+            const std::string front = k < 0 ? std::string() : L.paths[static_cast<std::size_t>(k)];
+            const auto f = std::find(g_bus_pick.favs.begin(), g_bus_pick.favs.end(), bus_pick_lower(L.paths[i]));
+            if (f == g_bus_pick.favs.end() || front.empty()) continue;
+            if (bus_is_fav(front)) g_bus_pick.favs.erase(f);
+            else *f = bus_pick_lower(front);
+            ++g_bus_pick.favs_rev;
+        }
+    }
+    const std::string q = bus_pick_lower(g_bus_pick.search);
+    const std::string list_key = std::to_string(g_bus_pick.maker) + "|" + std::to_string(g_bus_pick.show) + "|" +
+                                 std::to_string(g_bus_pick.favs_rev) + "|" + (L.whole ? "w" : "") + "|" +
+                                 std::to_string(static_cast<int>(omsi::ui::i18n::language())) + "|" + q;
+    if (L.key != list_key) {
+        L.key = list_key;
+        L.makers.clear();
+        L.fams.clear();
+        for (const auto& e : *cat)
+            if (!maker_of(e).empty() && std::find(L.makers.begin(), L.makers.end(), e.friendly.category) == L.makers.end())
+                L.makers.push_back(e.friendly.category);
+        std::sort(L.makers.begin(), L.makers.end());
+        if (g_bus_pick.maker > static_cast<int>(L.makers.size())) g_bus_pick.maker = 0;
+        for (int i = 0; i < static_cast<int>(cat->size()); ++i) {
+            const auto& e = (*cat)[static_cast<std::size_t>(i)];
+            if (L.whole && g_bus_whole->of[static_cast<std::size_t>(i)] != i) continue; // a rear half: its front is in the list
+            if (g_bus_pick.maker > 0 && maker_of(e) != L.makers[static_cast<std::size_t>(g_bus_pick.maker - 1)]) continue;
+            if (g_bus_pick.show == 1 && !bus_is_fav(L.paths[static_cast<std::size_t>(i)])) continue;
+            if (!q.empty()) {
+                const auto hay = bus_pick_lower(e.friendly.category + " " + e.friendly.model + " " + e.friendly.variant + " " +
+                                                e.folder_name + " " + e.file_name);
+                if (hay.find(q) == std::string::npos) continue;
+            }
+            BusFam* f = nullptr;
+            for (auto& x : L.fams)
+                if (x.key == e.folder_name) f = &x;
+            if (!f) {
+                const bool named = !e.friendly.model.empty() && e.friendly.model != e.file_name;
+                std::string fname = e.folder_name;
+                for (char& ch : fname)
+                    if (ch == '_') ch = ' ';
+                L.fams.push_back({e.folder_name, named ? e.friendly.model : fname, maker_of(e), {}});
+                f = &L.fams.back();
+            }
+            f->v.push_back(i);
+        }
+        std::sort(L.fams.begin(), L.fams.end(), [](const BusFam& a, const BusFam& b) {
+            return a.maker != b.maker ? a.maker < b.maker : a.name < b.name;
+        });
+    }
+    const auto& makers = L.makers;
+    const auto& fams = L.fams;
     const omsi::bus_catalog::BusEntry* cur = nullptr;
-    for (const auto& e : *cat)
-        if (omsi::path_text(e.bus_path) == g_bus_pick.sel) cur = &e;
+    for (std::size_t i = 0; i < cat->size(); ++i) {
+        if (L.paths[i] != g_bus_pick.sel) continue;
+        const int k = L.whole ? g_bus_whole->of[i] : static_cast<int>(i); // (the last one driven may be a rear half)
+        cur = k < 0 ? nullptr : &(*cat)[static_cast<std::size_t>(k)];
+        g_bus_pick.sel = k < 0 ? std::string() : L.paths[static_cast<std::size_t>(k)];
+        break;
+    }
 
     auto spawn = [&](const omsi::bus_catalog::BusEntry& e, int paint) {
         EditorSidePanelState ev{};
@@ -5669,7 +4910,7 @@ void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
         ImGui::TextDisabled(g_bus_pick.show == 1 ? omsi::ui::i18n::tr_lit("Ningun bus con estrella.\nMarca uno con la estrella.") : omsi::ui::i18n::tr_lit("Ningun bus encontrado."));
     auto row = [&](int gi, const std::string& title, const std::string& sub, bool indent) {
         const auto& e = (*cat)[static_cast<std::size_t>(gi)];
-        const std::string path = omsi::path_text(e.bus_path);
+        const std::string& path = L.paths[static_cast<std::size_t>(gi)];
         ImGui::PushID(gi);
         const bool on = path == g_bus_pick.sel;
         const float x0 = ImGui::GetCursorPosX();
@@ -5703,7 +4944,7 @@ void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
         }
         bool has_sel = false;
         for (int gi : f.v)
-            if (omsi::path_text((*cat)[static_cast<std::size_t>(gi)].bus_path) == g_bus_pick.sel) has_sel = true;
+            if (L.paths[static_cast<std::size_t>(gi)] == g_bus_pick.sel) has_sel = true;
         bool& op = g_bus_pick.fam_open[f.key];
         if (has_sel && ImGui::IsWindowAppearing()) op = true;
         const bool shown = op || !q.empty();
@@ -5747,23 +4988,14 @@ void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
                 if (k < static_cast<int>(inf->labels.size())) it.paint_label = inf->labels[static_cast<std::size_t>(k)];
             }
         }
-        preview3d_set(g_p3d_bus, cur->file_name, {it});
+        // (asked for once its paints are known: before, each bus was loaded twice, without its paint and with it)
+        if (inf && L.whole) preview3d_set(g_p3d_bus, cur->file_name, {it});
+        else g_p3d_bus.wait = L.whole ? i18n::tr_lit("leyendo pinturas...") : i18n::tr_lit("Preparando el bus...");
         // slow turn while nobody drags it
         if (g_bus_pick.spin && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseDown(ImGuiMouseButton_Right))
             g_p3d_bus.view.yaw += ImGui::GetIO().DeltaTime * 0.35f;
         const float pw = ImGui::GetContentRegionAvail().x;
-        const ImVec2 cp = ImGui::GetCursorScreenPos();
         preview3d_canvas(g_p3d_bus, args.omsi_root, ImVec2(pw, (std::min)(330.f, pw * 0.62f)));
-        if (false) {
-            // the preview is built on a worker: the list stays usable while it loads
-            const float t = static_cast<float>(ImGui::GetTime());
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            const ImVec2 c(cp.x + 22.f, cp.y + 22.f);
-            dl->AddCircle(c, 9.f, IM_COL32(255, 255, 255, 50), 0, 3.f);
-            dl->PathArcTo(c, 9.f, t * 6.f, t * 6.f + 2.f, 12);
-            dl->PathStroke(ImGui::GetColorU32(theme::rgb(theme::accent)), 0, 3.f);
-            dl->AddText(ImVec2(c.x + 16.f, c.y - 7.f), IM_COL32(230, 230, 230, 220), omsi::ui::i18n::tr_lit("cargando..."));
-        }
         ImGui::Checkbox(omsi::ui::i18n::tr_lit("Girar"), &g_bus_pick.spin);
         ImGui::SameLine();
         ImGui::TextDisabled(omsi::ui::i18n::tr_lit("arrastrar: girar  -  rueda: zoom  -  clic der.: mover  -  doble clic: encuadrar"));
@@ -5816,6 +5048,8 @@ void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
     // ---- footer
     ImGui::Spacing();
     ImGui::AlignTextToFramePadding();
+    int n_shown = 0;
+    for (const auto& f : fams) n_shown += static_cast<int>(f.v.size());
     ImGui::TextDisabled("%d buses", n_shown);
     const float bw = 150.f;
     ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - bw * 2.f - 8.f);

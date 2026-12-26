@@ -1,6 +1,7 @@
 #include "omsi/tt_man.hpp"
 #include "ui/i18n.hpp"
 #include "omsi/tt_loader.hpp"
+#include "omsi/job_system.hpp"
 #include "omsi/logger.hpp"
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <sstream>
 
 namespace omsi::tt {
@@ -35,11 +37,26 @@ void remove_and_shift(V& v, int idx) { // station idx removed
     for (auto& p : v) if (p.first > idx) --p.first;
 }
 
+// Let go of on a worker: a big map's thousands of departures, times 200 undo steps, are milliseconds of freeing.
+template <class T>
+void drop_on_worker(T&& old) {
+    auto p = std::make_shared<std::decay_t<T>>(std::move(old));
+    omsi::JobSystem::global().submit([p]() mutable { p.reset(); }, omsi::JobSystem::Priority::Low);
+}
+
 } // namespace
 
 TimeTableMan& global_tt_man() { return g_man; }
 
 void TimeTableMan::clear() {
+    ++generation;
+    if (!data.trips.empty() || !data.lines.empty() || !data.tracks.empty()) drop_on_worker(std::move(data));
+    if (!undo_stack_.empty() || !redo_stack_.empty() || have_last_) {
+        drop_on_worker(std::move(undo_stack_));
+        drop_on_worker(std::move(redo_stack_));
+        drop_on_worker(std::move(last_snap_));
+        last_snap_ = {};
+    }
     data = {};
     dirty = false;
     loaded = false;
@@ -50,6 +67,7 @@ void TimeTableMan::clear() {
     undo_stack_.clear();
     redo_stack_.clear();
     have_last_ = false;
+    first_look_ = false;
 }
 
 // ── Undo / redo ─────────────────────────────────────────────────────────────
@@ -110,6 +128,7 @@ TimeTableMan::Snap TimeTableMan::make_snap() const {
 }
 
 void TimeTableMan::apply_snap(const Snap& s) {
+    ++generation;
     data = s.data;
     selected_track = s.track; selected_track_entry = s.entry; selected_trip = s.trip;
     selected_trip_station = s.station; selected_stnlink = s.link; selected_line = s.line;
@@ -123,7 +142,10 @@ void TimeTableMan::apply_snap(const Snap& s) {
 void TimeTableMan::track_changes() {
     if (!loaded) return;
     const std::uint64_t h = data_hash();
-    if (!have_last_) {
+    const bool first = !have_last_ || (first_look_ && h != last_hash_);
+    first_look_ = false;
+    if (first) {
+        if (have_last_) ++generation;
         last_snap_ = make_snap();
         last_hash_ = h;
         have_last_ = true;
@@ -135,6 +157,7 @@ void TimeTableMan::track_changes() {
         last_snap_.station = selected_trip_station; last_snap_.link = selected_stnlink; last_snap_.line = selected_line;
         return;
     }
+    ++generation;
     undo_stack_.push_back(std::move(last_snap_));
     if (undo_stack_.size() > 200) undo_stack_.erase(undo_stack_.begin());
     redo_stack_.clear();
@@ -187,7 +210,22 @@ TimeTableMan::DiskResult TimeTableMan::read_disk(const std::filesystem::path& ma
     const std::filesystem::path dir_copy = r.data.root;
     r.ok = r.dir_found && load_ttdata(dir_copy, r.data);
     if (r.dir_found) r.data.root = dir_copy;
+    // Load(): RefreshAllStnLinks, RefreshAllTracks, RefreshAllTrips (here, on the reading thread)
+    TimeTableMan m;
+    m.data = std::move(r.data);
+    m.refresh_all_stnlinks();
+    for (int t = 0; t < static_cast<int>(m.data.tracks.size()); ++t) m.calc_track_length(t);
+    m.refresh_all_trips();
+    r.hash = m.data_hash();
+    r.copy = m.data;
+    r.data = std::move(m.data);
     return r;
+}
+
+void TimeTableMan::orphan_pending() {
+    std::erase_if(orphans_, [](const auto& f) { return !f.valid() || f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
+    if (pending_.valid()) orphans_.push_back(std::move(pending_));
+    pending_ = {};
 }
 
 bool TimeTableMan::adopt(DiskResult&& r) {
@@ -198,14 +236,16 @@ bool TimeTableMan::adopt(DiskResult&& r) {
     ttdata_dir_found = r.dir_found;
     loaded = true;
     dirty = false;
-    // Load(): RefreshAllStnLinks, RefreshAllTracks, RefreshAllTrips, RefreshAllLines
-    refresh_all_stnlinks();
-    for (int t = 0; t < static_cast<int>(data.tracks.size()); ++t) calc_track_length(t);
-    refresh_all_trips();
     if (!data.tracks.empty()) selected_track = 0;
     if (!data.trips.empty()) selected_trip = 0;
     if (!data.stn_links.empty()) selected_stnlink = 0;
     if (!data.lines.empty()) selected_line = 0;
+    last_snap_ = {};
+    last_snap_.data = std::move(r.copy);
+    last_snap_.track = selected_track; last_snap_.trip = selected_trip;
+    last_snap_.link = selected_stnlink; last_snap_.line = selected_line;
+    last_hash_ = r.hash;
+    have_last_ = first_look_ = true;
     omsi::log::info("TTMan load tracks=" + std::to_string(data.tracks.size()) +
                     " trips=" + std::to_string(data.trips.size()) +
                     " busstops=" + std::to_string(data.busstops.size()) +
@@ -224,7 +264,7 @@ bool TimeTableMan::load(const std::filesystem::path& map_root) {
     if (pending_.valid()) {
         // the background read of this map: wait for it instead of reading everything twice
         if (pending_root_ == map_root) return adopt(pending_.get());
-        (void)pending_.get(); // another map's read: dropped
+        orphan_pending(); // another map's read
     }
     return adopt(read_disk(map_root));
 }
@@ -262,6 +302,7 @@ int TimeTableMan::add_track(const std::string& name_stem, int copy_from) {
 
 bool TimeTableMan::del_track(int track_idx) {
     if (track_idx < 0 || track_idx >= static_cast<int>(data.tracks.size())) return false;
+    ++generation;
     data.tracks.erase(data.tracks.begin() + track_idx);
     if (selected_track >= static_cast<int>(data.tracks.size())) selected_track = static_cast<int>(data.tracks.size()) - 1;
     selected_track_entry = -1;
@@ -368,6 +409,7 @@ int TimeTableMan::add_trip_type2(const std::string& name_stem) {
 
 bool TimeTableMan::del_trip(int trip_idx) {
     if (trip_idx < 0 || trip_idx >= static_cast<int>(data.trips.size())) return false;
+    ++generation;
     data.trips.erase(data.trips.begin() + trip_idx);
     if (selected_trip >= static_cast<int>(data.trips.size())) selected_trip = static_cast<int>(data.trips.size()) - 1;
     dirty = true;
@@ -601,6 +643,7 @@ int TimeTableMan::add_line(const std::string& name_stem) {
 
 bool TimeTableMan::del_line(int line_idx) {
     if (line_idx < 0 || line_idx >= static_cast<int>(data.lines.size())) return false;
+    ++generation;
     data.lines.erase(data.lines.begin() + line_idx);
     if (selected_line >= static_cast<int>(data.lines.size())) selected_line = static_cast<int>(data.lines.size()) - 1;
     dirty = true;
@@ -749,16 +792,13 @@ std::string TimeTableMan::show_timetable_for_station(std::int32_t object_id) con
 bool TimeTableMan::ensure_loaded(const std::filesystem::path& map_root) {
     if (map_root.empty()) return false;
     if (loaded && loaded_root == map_root) return true;
-    if (pending_.valid()) {
+    if (pending_.valid() && pending_root_ == map_root) {
         if (pending_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false; // still reading
-        DiskResult r = pending_.get();
-        if (pending_root_ == map_root) {
-            dirty = false;
-            loaded = false;
-            return adopt(std::move(r));
-        }
-        // (finished for a map that is no longer loaded: start this one)
+        dirty = false;
+        loaded = false;
+        return adopt(pending_.get());
     }
+    orphan_pending(); // (of a map that is no longer loaded: this one is not kept waiting for it)
     // A different map (or first call): drop everything and read TTData from disk on a worker thread.
     clear();
     dirty = false;

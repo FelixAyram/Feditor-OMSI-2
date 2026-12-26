@@ -19,6 +19,9 @@ struct SpeedTestRun {
     double t_begin = 0.0, t_phase = 0.0, t_last = 0.0, t_calm = 0.0, t_shown = 0.0;
     float cx = 0.f, cy = 0.f, cz = 0.f;
     std::vector<float> all, calm; // ms of each frame; calm = with nothing loading
+    std::map<std::string, int> slow; // frames of more than 16.7 ms, by what took longest in them
+    float worst = 0.f;               // ms of the longest frame, and what took it
+    std::string worst_by;
     std::vector<ui::SpeedTest::Try> tries;
     int again = -1; // the preset flown a second time
 } speed_run;
@@ -73,6 +76,34 @@ auto speed_test_try = [&](const int q) {
     speed_run.t_phase = speed_run.t_calm = glfwGetTime();
     speed_run.all.clear();
     speed_run.calm.clear();
+    speed_run.slow.clear();
+    speed_run.worst = 0.f;
+};
+
+// A flight's frame times in one line: the average, the 1 %, the 0.1 % and the lowest in fps, and how many frames were
+// too long for 144 and for 60 Hz. (The 1 %: the average of the slowest hundredth of the frames.)
+struct SpeedFigures {
+    float avg = 0.f, low1 = 0.f, low01 = 0.f, lowest = 0.f;
+    int over_6_9 = 0, over_16_7 = 0;
+};
+auto speed_test_figures = [](std::vector<float> v) {
+    SpeedFigures f;
+    if (v.empty()) return f;
+    std::sort(v.begin(), v.end(), std::greater<float>());
+    const auto fps = [&](const std::size_t n) {
+        double sum = 0.0;
+        for (std::size_t i = 0; i < n; ++i) sum += v[i];
+        return sum > 0.0 ? static_cast<float>(1000.0 * static_cast<double>(n) / sum) : 0.f;
+    };
+    f.avg = fps(v.size());
+    f.low1 = fps((std::max)(std::size_t{1}, v.size() / 100));
+    f.low01 = fps((std::max)(std::size_t{1}, v.size() / 1000));
+    f.lowest = fps(1);
+    for (const float x : v) {
+        f.over_6_9 += x > 6.95f;
+        f.over_16_7 += x > 16.7f;
+    }
+    return f;
 };
 
 auto speed_test_start = [&]() {
@@ -245,6 +276,11 @@ auto speed_test_frame = [&]() {
         const float ms = static_cast<float>(dt * 1000.0);
         speed_run.all.push_back(ms);
         if (!stream_busy()) speed_run.calm.push_back(ms);
+        if (ms > 16.7f) ++speed_run.slow[frame_profiler.last_top];
+        if (ms > speed_run.worst) {
+            speed_run.worst = ms;
+            speed_run.worst_by = frame_profiler.last_top;
+        }
     }
     t.progress = (std::max)(t.progress, (done + 0.3f + 0.7f * static_cast<float>((std::min)(1.0, in / kSpeedMeasure))) * share);
     if (now - speed_run.t_shown > 0.25 && dt > 0.0) {
@@ -263,24 +299,35 @@ auto speed_test_frame = [&]() {
     for (const float x : speed_run.calm) calm_ms += x;
     auto& v = calm_ms > kSpeedMeasure * 500.0 ? speed_run.calm : speed_run.all;
     if (v.empty()) return finish();
-    double sum = 0.0, worst = 0.0;
-    for (const float x : v) sum += x;
-    std::sort(v.begin(), v.end(), std::greater<float>());
-    const std::size_t n1 = (std::max)(std::size_t{1}, v.size() / 100);
-    for (std::size_t i = 0; i < n1; ++i) worst += v[i];
+    const SpeedFigures f = speed_test_figures(v);
     ui::SpeedTest::Try r;
     r.quality = t.quality;
-    r.avg = static_cast<float>(1000.0 * static_cast<double>(v.size()) / sum);
-    r.low1 = static_cast<float>(1000.0 * static_cast<double>(n1) / worst);
-    char line[160];
-    std::snprintf(line, sizeof(line), "BENCH_PRESET %s avg=%.1f low1=%.1f frames=%zu loading=%zu", kNames[r.quality], r.avg, r.low1, v.size(),
-                  speed_run.all.size() - speed_run.calm.size());
+    r.avg = f.avg;
+    r.low1 = f.low1;
+    char line[320];
+    std::snprintf(line, sizeof(line), "BENCH_PRESET %s avg=%.1f low1=%.1f low01=%.1f min=%.1f over6.9=%d over16.7=%d frames=%zu loading=%zu",
+                  kNames[r.quality], f.avg, f.low1, f.low01, f.lowest, f.over_6_9, f.over_16_7, v.size(), speed_run.all.size() - speed_run.calm.size());
     log::info(line);
+    {
+        // the same to be read by a person, over every frame of the flight (also those in which something loaded)
+        const SpeedFigures a = speed_test_figures(speed_run.all);
+        std::snprintf(line, sizeof(line),
+                      "PRUEBA DE VELOCIDAD %s: media %.0f fps | 1%% %.0f | 0,1%% %.0f | minimo %.0f | %zu cuadros: %d de mas de 6,9 ms y %d de mas de "
+                      "16,7 ms | el peor %.1f ms (%s)",
+                      kNames[r.quality], a.avg, a.low1, a.low01, a.lowest, speed_run.all.size(), a.over_6_9, a.over_16_7, speed_run.worst,
+                      speed_run.worst_by.c_str());
+        log::info(line);
+        std::string by;
+        for (const auto& [what, n] : speed_run.slow) by += " " + what + "=" + std::to_string(n);
+        if (!by.empty()) log::info("PRUEBA DE VELOCIDAD, cuadros de mas de 16,7 ms por causa:" + by);
+    }
     // quick enough but for a few long frames: they may be files read for the first time, so it is flown once more
     if (r.avg >= 60.f && r.low1 < 30.f && speed_run.again != r.quality) {
         speed_run.again = r.quality;
         speed_run.all.clear();
         speed_run.calm.clear();
+        speed_run.slow.clear();
+        speed_run.worst = 0.f;
         speed_run.t_phase = now;
         return;
     }

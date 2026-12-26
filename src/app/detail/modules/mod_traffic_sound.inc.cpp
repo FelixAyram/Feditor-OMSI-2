@@ -24,7 +24,7 @@
         return has({"_tierra", "schotter", "feldweg", "gravel", "ripio"}) ? 0.55f : 0.f;
     };
     auto traffic_sound_frame = [&](float dt) {
-        if (!ai_traffic) return;
+        if (!ai_sim) return; // (what is called here has a lock of its own: a tick may be under way)
         auto& s = traffic_snd;
         // (as the bus's road: wet a while after the rain starts, dry a few minutes after it stops)
         const float want = bus_weather_rate > 0.01f ? (bus_weather_type > 1.5f ? 2.f : 1.f) : 0.f;

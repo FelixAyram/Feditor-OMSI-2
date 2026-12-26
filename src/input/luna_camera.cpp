@@ -65,11 +65,16 @@ DirectX::XMMATRIX luna_view_matrix(float target_x, float target_y, float target_
         ez = target_z + radius * std::sinf(phi) * std::sinf(theta);
     }
 
+    // Along the angles, not from the eye to the target: in a bus's seat the two are 5 cm apart, and a few kilometres
+    // from the map's origin a float is 0.5 mm wide - the direction between them, and the whole picture with it, jumped
+    // by up to 6 pixels as the bus moved.
     const DirectX::XMVECTOR pos = DirectX::XMVectorSet(ex, ey, ez, 1.f);
-    const DirectX::XMVECTOR target = DirectX::XMVectorSet(target_x, target_y, target_z, 1.f);
+    const float sp = std::sinf(phi), cp = std::cosf(phi), st = std::sinf(theta), ct = std::cosf(theta);
+    const DirectX::XMVECTOR dir = z_up ? DirectX::XMVectorSet(-sp * ct, -sp * st, -cp, 0.f)
+                                       : DirectX::XMVectorSet(-sp * ct, -cp, -sp * st, 0.f);
     const DirectX::XMVECTOR up =
         z_up ? DirectX::XMVectorSet(0.f, 0.f, 1.f, 0.f) : DirectX::XMVectorSet(0.f, 1.f, 0.f, 0.f);
-    return DirectX::XMMatrixLookAtLH(pos, target, up);
+    return DirectX::XMMatrixLookToLH(pos, dir, up);
 }
 
 DirectX::XMMATRIX load_world_row_major(const float world_row_major_4x4[16]) {
@@ -676,6 +681,25 @@ void LunaCamera::build_world_view(float aspect, const float world_row_major_4x4[
 
 void LunaCamera::build_world_view_proj(float aspect, float out_transposed_wvp[16]) const {
     build_world_view_proj(aspect, nullptr, out_transposed_wvp);
+}
+
+void LunaCamera::build_view_rot_proj(float aspect, float out_transposed[16]) const {
+    // (radius for the distance to the near plane only)
+    const DirectX::XMMATRIX view = luna_view_matrix(0.f, 0.f, 0.f, 0.f, theta, phi, z_up);
+    const DirectX::XMMATRIX proj = (g_luna_fov = fov_y_rad, luna_proj_matrix(aspect, orthographic, radius, mirror_x));
+    store_transposed(view * proj, out_transposed);
+}
+
+void LunaCamera::eye_exact(float hi[3], float lo[3]) const {
+    eye_position(hi[0], hi[1], hi[2]);
+    lo[0] = lo[1] = lo[2] = 0.f;
+    if (!exact_eye_on) return;
+    float d[3]{};
+    for (int k = 0; k < 3; ++k) {
+        d[k] = static_cast<float>(exact_eye[k] - static_cast<double>(hi[k]));
+        if (std::fabs(d[k]) > 0.01f) return; // (somebody else has moved the camera since)
+    }
+    for (int k = 0; k < 3; ++k) lo[k] = d[k];
 }
 
 void LunaCamera::build_view_proj_ma4(float aspect, f4f23ma::ma4& out) const {

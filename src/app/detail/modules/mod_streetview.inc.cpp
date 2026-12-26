@@ -70,7 +70,7 @@ auto geo_offsets_save = [&]() {
     tg.sv_off_e = geo_settings.sv_off_e;
     tg.sv_off_n = geo_settings.sv_off_n;
     tg.sv_rot_deg = geo_settings.sv_rot_deg;
-    map::save_editor_geo_settings(cfg.global.root, geo_settings);
+    save_geo_settings_soon();
 };
 
 auto draw_streetview = [&]() {

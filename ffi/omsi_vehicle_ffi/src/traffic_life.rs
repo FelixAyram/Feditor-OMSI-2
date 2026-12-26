@@ -80,14 +80,16 @@ fn priority(c: &AiCar) -> bool {
     c.vehicle.var("TrafficPriority").is_some_and(|v| v > 0.5)
 }
 
-/// A vehicle for the road, as `populate` makes them.
-pub fn new_vehicle(t: &OoTraffic, ty: &Arc<VehicleType>, scheme: Option<usize>) -> VehicleInstance {
+/// A vehicle for the road, as `populate` makes them; `parts`: what is coupled behind it (`Reader::parts`).
+pub fn new_vehicle(t: &OoTraffic, ty: &Arc<VehicleType>, scheme: Option<usize>, parts: &super::reader::Parts) -> VehicleInstance {
     let mut host = omsi_sim::VehicleHost::new(omsi_sim::SimClock::default());
     host.paint_scheme = Some(scheme);
     let mut vehicle = VehicleInstance::new(ty.clone(), host);
     vehicle.ground = t.ground.clone();
     vehicle.apply_paint_vars(scheme);
-    crate::attach_coupled_parts(&t.root, &mut vehicle);
+    for (part, reversed) in parts {
+        vehicle.attach_trailer_ex(part.clone(), *reversed);
+    }
     vehicle
 }
 
@@ -168,10 +170,11 @@ fn leave(t: &mut OoTraffic, center: DVec3, f2: DVec2) {
         if !sure && to.length() < 150.0 && to.normalize_or_zero().dot(f2) > 0.2 {
             continue;
         }
+        let Some(parts) = t.reader.parts(&ty) else { continue };
         let Some((lane, s)) = t.sim.unpark_place(id, &ty) else { continue };
         let seed = next_rng(&mut t.rng);
         let scheme = if ty.paint_schemes.is_empty() { None } else { paint.or_else(|| t.sim.ai_scheme(&ty, seed >> 8)) };
-        let vehicle = new_vehicle(t, &ty, scheme);
+        let vehicle = new_vehicle(t, &ty, scheme, &parts);
         let car = t.sim.place_car(vehicle, LaneKind::Street, lane, s, ty, seed, scheme, None, Some(0.0), None);
         let Some(i) = t.sim.cars.iter().position(|c| c.id == car) else { return };
         // (long enough for the editor to have its picture up)
@@ -381,9 +384,10 @@ fn send(t: &mut OoTraffic, n: usize, center: DVec3, f2: DVec2) -> bool {
     if !t.sim.spawn_clear(&ty, pos, heading) || !t.sim.spawn_gap(pos) {
         return false;
     }
+    let Some(parts) = t.reader.parts(&ty) else { return false };
     let seed = next_rng(&mut t.rng);
     let scheme = if ty.paint_schemes.is_empty() { None } else { t.sim.ai_scheme(&ty, seed >> 8) };
-    let vehicle = new_vehicle(t, &ty, scheme);
+    let vehicle = new_vehicle(t, &ty, scheme, &parts);
     let id = t.sim.place_car(vehicle, LaneKind::Street, lane, s, ty, seed, scheme, None, None, None);
     let Some(c) = t.sim.cars.iter_mut().find(|c| c.id == id) else { return false };
     c.on_call = true;
@@ -452,6 +456,8 @@ pub fn action(c: &AiCar, now: f32, other: i32) -> i32 {
     match c.curb.as_ref().map(|k| k.phase) {
         Some(Phase::Parked) => 12,
         Some(Phase::Double | Phase::DoubleOut) => 13,
+        // (backing up for a bus: giving way)
+        Some(Phase::Room) => 5,
         Some(_) => 7,
         None if (0..=2).contains(&other) && emergency::active(c) => 14,
         None if (0..=2).contains(&other) && c.seek_until > now => 15,

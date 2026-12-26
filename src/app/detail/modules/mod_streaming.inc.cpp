@@ -3,8 +3,10 @@
 // Motor y estado compartido (world, renderer, edit_*). Editar solo aqui.
 // ============================================================================
     std::unique_ptr<world::AsyncWorldLoader> stream_job;
+    int stream_job_seen_done = 0;
     std::optional<map::EntryPoint> stream_queued_focus;
     bool stream_queued_force = false; // true when user teleported — may cancel in-flight load
+    bool stream_defer_force = false;  // (begin_stream_diff put off one of those)
     std::int32_t stream_focus_gx = 0;
     std::int32_t stream_focus_gy = 0;
     float stream_focus_wx = 0.f;
@@ -36,6 +38,14 @@
     // The next load in two goes: the tiles right round the focus first, the rest right after (a bus picked in the list
     // waited for all of them, 11 s of reading, to stand on a road of the middle one).
     bool stream_near_first = false;
+    // What streaming may take of a picture once the window is on the screen, in ms (OMSI_STREAM_MS): 2, whatever is being
+    // brought in. Before that the map is being opened and the load governor's bigger bites are in order.
+    const double stream_ms = [] {
+        const char* e = std::getenv("OMSI_STREAM_MS");
+        const double v = e && *e ? std::atof(e) : 0.0;
+        return v >= 0.5 && v <= 30.0 ? v : 2.0;
+    }();
+    auto stream_covered = [&]() { return boot_hidden_frames > 0; };
     // g_stream_last_render_ms is declared in setup_02 (before rails/remesh pumps).
     omsi::FrameBudget g_stream_budget{};
     bool g_stream_budget_inited = false;
@@ -65,12 +75,6 @@
         float min_x = 0.f, max_x = 0.f, min_y = 0.f, max_y = 0.f;
     };
     std::vector<StreamTileBox> stream_tile_boxes;
-    std::unordered_set<std::int32_t> stream_have_obj;
-    std::unordered_set<std::int32_t> stream_have_sli;
-    std::unordered_map<std::int32_t, std::size_t> stream_sli_idx;
-    std::unordered_set<std::int32_t> stream_tree_alive;
-    std::unordered_map<std::int32_t, map::MapObjectInst*> stream_tree_by_id;
-    bool stream_tree_maps_ok = false;
     std::unordered_set<std::int32_t> stream_transient_obj;
     std::unordered_set<std::int32_t> stream_transient_sli;
     int stream_persist_stage = 0; // 0 collect+sync, 1 wait async write
@@ -112,6 +116,27 @@
         std::int32_t id = 0;
         std::int32_t tile_gx = 0;
         std::int32_t tile_gy = 0;
+        float x = 0.f, y = 0.f; // where it stands (editor metres)
+    };
+    // The tiles that were read, made ready for the phases below by a worker: their copies, and the snapshot the ground is
+    // stamped with, all new tiles in it at once. (One snapshot a tile, over all objects, was 2-4 ms each up here.)
+    struct StreamMergeJob {
+        std::atomic<bool> done{false};
+        world::World from;
+        std::vector<std::pair<float, float>> rel; // where each of its tiles begins, in editor metres
+        std::vector<map::SplineInst> splines;
+        std::vector<editor::TerrainRestampObjectIn> objs;
+        std::vector<editor::TerrainRestampSaIn> sas;
+        std::vector<world::PlacedMesh> meshes;
+        std::vector<map::MapTileData> tiles;
+        std::shared_ptr<editor::TerrainRestampContext> stamp;
+    };
+    std::shared_ptr<StreamMergeJob> stream_merge_job;
+    std::shared_ptr<editor::TerrainRestampContext> stream_stamp;
+    // Big lists nobody needs any more are freed by a worker: letting go of ten thousand objects took a picture's time.
+    auto free_elsewhere = [](auto&& gone) {
+        auto p = std::make_shared<std::decay_t<decltype(gone)>>(std::move(gone));
+        omsi::JobSystem::global().submit([p = std::move(p)]() mutable { p.reset(); }, omsi::JobSystem::Priority::Low);
     };
     struct StreamHfJob {
         std::thread thread;
@@ -133,6 +158,11 @@
         std::unordered_set<std::int64_t> remove_set;
         std::unordered_set<std::int32_t> transient_obj;
         std::unordered_set<std::int32_t> transient_sli;
+        std::vector<std::int32_t> sa_spawn_list, object_gpu_list; // (made sets of by the worker)
+        std::vector<StreamNewObject> carry;                       // still to be placed from the load before
+        editor::EditorTransformSoA soa;
+        std::shared_ptr<editor::TerrainRestampContext> stamp;
+        std::unordered_map<std::int32_t, std::size_t> obj_at; // id -> place in `objects`
         std::unordered_set<std::int32_t> sa_spawn_ids;
         std::unordered_set<std::int32_t> deleted_obj;
         std::unordered_set<std::int32_t> deleted_sli;
@@ -170,12 +200,22 @@
     std::unique_ptr<StreamListsJob> stream_lists_job;
     std::vector<std::pair<std::int32_t, std::int32_t>> stream_remove_grids;
     std::vector<std::int32_t> stream_new_spline_ids;
-    std::thread stream_tex_prefetch_thread;
     bool stream_tex_prefetch_started = false;
-    bool stream_prefetch_tex_sent = false;
-    std::vector<std::filesystem::path> stream_prefetch_o3d_q;
-    std::size_t stream_prefetch_o3d_i = 0;
-    std::atomic<int> stream_prefetch_inflight{0};
+    // Objects whose turn did not come before the next load had to begin (or whose tile is out of the ring for now): they
+    // go in with the next one. The ground and the roads ahead never wait for the last house of the tiles behind.
+    std::vector<StreamNewObject> stream_carry;
+    bool stream_carry_due = false; // no next load came: they are placed on their own
+    std::size_t stream_scan = 0;    // where the look over stream_new_objects goes on in the next picture
+    bool stream_new_xy = false;     // their positions are filled in
+    double stream_sorted_t = -1.0;  // when they were last put in order of distance
+    double stream_moved_t = 0.0;    // when one of them last went in
+    double stream_look_t = 0.0;     // when it was last looked whether they give way to the next load
+    double stream_scenery_t0 = 0.0; // since when this load places objects
+    double stream_textures_t0 = 0.0; // since when all of them are placed
+    double stream_diff_t0 = 0.0;    // when this load was begun
+    double stream_load_s = 6.0;     // how long one takes, begun to done (the last few)
+    std::vector<std::pair<std::int32_t, std::int32_t>> stream_changed_tiles; // whose ground the lists' stamping changed
+    int stream_tiles_gone = 0;      // let go since the scripts were last gone through as a whole
     std::chrono::steady_clock::time_point stream_prepshift_t0{};
     std::chrono::steady_clock::time_point stream_lists_t0{};  // PrepLists wall clock (log only)
     double stream_lists_job_ms = 0.0;                         // worker time of the last lists job (log only)
@@ -193,11 +233,6 @@
     bool stream_terrain_cpu_started = false;
     std::mutex stream_terrain_cpu_slots_mu;
     std::unordered_map<std::int64_t, std::optional<editor::LocalTerrainTile>> stream_terrain_cpu_slots;
-    std::size_t stream_early_tree_tile_i = 0; // time-sliced tree queue during UploadTerrain
-    std::unordered_set<std::int32_t> stream_early_have_ids;
-    std::thread stream_scenery_worker;
-    std::atomic<bool> stream_scenery_stop{false};
-    bool stream_early_have_ids_ready = false;
     std::vector<StreamNewObject> stream_new_objects;
     std::size_t stream_i = 0;
     std::size_t stream_tree_i = 0;
@@ -213,17 +248,14 @@
     auto set_stream_progress = [&](float f) {
         stream_progress_frac = (std::min)(1.f, (std::max)(0.f, f));
     };
-    auto stream_join_cpu_workers = [&]() {
-        if (stream_tex_prefetch_thread.joinable()) stream_tex_prefetch_thread.join();
+    // (its own two threads; what the rails and the attached objects work out goes on by itself)
+    auto stream_join_own_workers = [&]() {
         if (stream_spline_cpu_thread.joinable()) stream_spline_cpu_thread.join();
         if (stream_terrain_cpu_thread.joinable()) stream_terrain_cpu_thread.join();
         stream_tex_prefetch_started = false;
-        stream_prefetch_tex_sent = false;
-        stream_prefetch_o3d_q.clear();
-        stream_prefetch_o3d_i = 0;
-        stream_prefetch_inflight.store(0);
         stream_spline_cpu_started = false;
         stream_spline_cpu_done = true;
+        if (!stream_spline_cpu_slots.empty()) free_elsewhere(std::move(stream_spline_cpu_slots));
         stream_spline_cpu_slots.clear();
         stream_terrain_cpu_started = false;
         stream_terrain_cpu_done = true;
@@ -231,11 +263,6 @@
             std::lock_guard<std::mutex> lk(stream_terrain_cpu_slots_mu);
             stream_terrain_cpu_slots.clear();
         }
-        stream_early_tree_tile_i = 0;
-        path_rails_join_cpu();
-        path_rails_cpu_slots.clear();
-        path_rails_cpu_upload_i = 0;
-        sa_join_cpu_workers();
     };
     auto stream_join_bg_list_jobs = [&]() {
         if (stream_hf_job) {
@@ -259,15 +286,31 @@
             sa_pause_lists = false;
         }
     };
+    // On the way out: all of them. (A thread nobody joined ends the program where its owner goes: closing the editor
+    // while the lists were out, or a tile was being written, did.)
+    auto stream_join_cpu_workers = [&]() {
+        stream_join_own_workers();
+        stream_join_bg_list_jobs();
+        if (stream_persist_thread.joinable()) stream_persist_thread.join();
+        path_rails_join_cpu();
+        path_rails_cpu_slots.clear();
+        path_rails_cpu_upload_i = 0;
+        sa_join_cpu_workers();
+    };
+    // Nothing here waits: false while one of streaming's own workers is still at it. The rails' and the attached
+    // objects' (reading a slow disk they take many seconds) are only tidied up once they are done; both work on copies.
     auto stream_try_join_cpu_workers = [&]() -> bool {
         if (stream_spline_cpu_thread.joinable() && !stream_spline_cpu_done) return false;
         if (stream_terrain_cpu_thread.joinable() && !stream_terrain_cpu_done) return false;
-        if (path_rails_cpu_thread.joinable() && !path_rails_cpu_done.load(std::memory_order_acquire))
-            return false;
-        if (sa_cpu_thread.joinable() && !sa_cpu_done.load(std::memory_order_acquire)) return false;
         if (stream_hf_job && !stream_hf_job->done.load(std::memory_order_acquire)) return false;
         if (stream_lists_job && !stream_lists_job->done.load(std::memory_order_acquire)) return false;
-        stream_join_cpu_workers();
+        stream_join_own_workers();
+        if (!path_rails_cpu_thread.joinable() || path_rails_cpu_done.load(std::memory_order_acquire)) {
+            path_rails_join_cpu();
+            path_rails_cpu_slots.clear();
+            path_rails_cpu_upload_i = 0;
+        }
+        if (!sa_cpu_thread.joinable() || sa_cpu_done.load(std::memory_order_acquire)) sa_join_cpu_workers();
         return true;
     };
     // Worker-side asset prep (OpenOMSI-style): .o3d vertices + texture decode never run on the UI
@@ -296,8 +339,7 @@
                 bool ok = false;
                 try {
                     o3d::prepared_vertex_cache().ensure_path(p);
-                    ok = o3d::prepared_vertex_cache().ready(p) ||
-                         o3d::prepared_vertex_cache().try_get(p) != nullptr;
+                    ok = o3d::prepared_vertex_cache().ready(p) || o3d::prepared_vertex_cache().failed(p);
                     std::vector<std::filesystem::path> tex;
                     if (const auto m = o3d::load_mapped_shared(p); m && m->valid()) {
                         for (const auto& mat : m->mesh().parse_materials()) {
@@ -318,105 +360,170 @@
             },
             omsi::JobSystem::Priority::High);
     };
-    // .x meshes and tree textures: read and decoded on a worker before UploadScenery creates the object, like
-    // the .o3d assets above (they were read on the main thread: 30-250 ms per object on a cold disk)
-    auto other_assets_ready = [](const std::string& key) -> bool {
-        std::lock_guard<std::mutex> lk(s_o3d_assets.mu);
-        return s_o3d_assets.ready.count(key) != 0;
+    // Everything an object of one kind needs - its .sco, meshes, textures, scripts - read by one job before the object
+    // is created: up there nothing is left but to put it on the card. A tile brings two thousand objects of a hundred
+    // kinds, so it is the kinds that are kept account of. (kind = the .sco, and a tree's own picture after it)
+    auto stream_kind_of = [](const std::filesystem::path& sco_path, const std::string& tree_texture) {
+        std::wstring k = L"k:" + sco_path.native();
+        if (!tree_texture.empty()) {
+            k += L'|';
+            k.append(tree_texture.begin(), tree_texture.end());
+        }
+        return k;
     };
-    auto submit_other_assets = [o3d_assets_root](const std::string& key, const std::filesystem::path& x_path,
-                                                 const std::filesystem::path& tex_path) {
+    struct StreamKinds {
+        std::mutex mu;
+        std::unordered_set<std::wstring> ready, inflight;
+        unsigned map = 0; // which one of this run they are of
+    };
+    static StreamKinds s_kinds;
+    { // (leaving a map frees its meshes: another one opened in the same run asks for all of them again)
+        std::lock_guard<std::mutex> lk(s_kinds.mu);
+        ++s_kinds.map;
+        s_kinds.ready.clear();
+        s_kinds.inflight.clear();
+    }
+    auto stream_ask_kind = [o3d_assets_root](const std::wstring& kind, const std::filesystem::path& sco_path,
+                                             const std::string& tree_texture) {
+        unsigned of_map = 0;
         {
-            std::lock_guard<std::mutex> lk(s_o3d_assets.mu);
-            if (s_o3d_assets.ready.count(key) || !s_o3d_assets.inflight.insert(key).second) return;
+            std::lock_guard<std::mutex> lk(s_kinds.mu);
+            if (s_kinds.ready.count(kind) || !s_kinds.inflight.insert(kind).second) return;
+            of_map = s_kinds.map;
         }
         omsi::JobSystem::global().submit(
-            [key, x_path, tex_path, root = o3d_assets_root]() {
+            [kind, sco_path, tree_texture, of_map, root = o3d_assets_root]() {
                 try {
                     std::vector<std::filesystem::path> tex;
-                    if (!tex_path.empty()) tex.push_back(tex_path);
-                    if (!x_path.empty()) {
-                        if (const auto xf = omsi::xfile::load_x_file(x_path)) {
-                            for (const auto& part : xf->parts) {
-                                if (part.texture_filename.empty()) continue;
-                                if (const auto t = gfx::dx12::resolve_texture_path(x_path, part.texture_filename, root))
-                                    tex.push_back(*t);
+                    const auto want = [&](const std::filesystem::path& base, const std::string& name) {
+                        if (name.empty() || name.find("xxxxxxxxxx") != std::string::npos) return true;
+                        auto t = gfx::dx12::resolve_texture_path(base, name, root);
+                        if (t) tex.push_back(std::move(*t));
+                        return t.has_value();
+                    };
+                    const sco::SceneryObject* sco = sco::load_sco(sco_path);
+                    if (sco && sco->tree.valid) {
+                        want(sco_path, !tree_texture.empty() ? tree_texture : sco->tree.texture);
+                    } else if (sco) {
+                        std::filesystem::path base; // (the .sco's own maps are looked for from a mesh, as when it is created)
+                        for (const auto& mr : sco->meshes) {
+                            if (mr.mesh_file.empty()) continue;
+                            if (mr.is_o3d) {
+                                if (base.empty()) base = mr.mesh_file;
+                                o3d::prepared_vertex_cache().ensure_path(mr.mesh_file);
+                                if (const auto m = o3d::load_mapped_shared(mr.mesh_file); m && m->valid())
+                                    for (const auto& mat : m->mesh().parse_materials()) want(mr.mesh_file, mat.texture);
+                            } else if (const auto xf = omsi::xfile::load_x_file(mr.mesh_file)) {
+                                for (const auto& part : xf->parts)
+                                    if (!want(mr.mesh_file, part.texture_filename)) want(sco_path, part.texture_filename);
+                            }
+                        }
+                        if (!base.empty())
+                            for (const auto& m : sco->materials) {
+                                want(base, m.diffuse_texture);
+                                for (const auto* o : {&m.envmap_texture, &m.nightmap_texture, &m.transmap_texture, &m.envmap_mask_texture,
+                                                      &m.lightmap_texture, &m.item_nightmap_texture, &m.item_lightmap_texture})
+                                    if (*o) want(base, **o);
+                            }
+                        if (!sco->crossing_height_deformation_mesh.empty())
+                            (void)sco::load_crossing_height_base(
+                                sco::resolve_sco_o3d(sco_path.parent_path(), sco->crossing_height_deformation_mesh));
+                        // its scripts into Windows' memory: compiled when the first object of the kind is there
+                        for (const auto& f : sco->script_files) {
+                            std::ifstream in(sco_path.parent_path() / f, std::ios::binary);
+                            char buf[4096];
+                            while (in.read(buf, sizeof buf)) {
                             }
                         }
                     }
                     if (!tex.empty()) gfx::dx12::prefetch_textures_cpu(tex);
                 } catch (...) {
                 }
-                // ready even when it failed: the main thread then loads (and reports) it as before
-                std::lock_guard<std::mutex> lk(s_o3d_assets.mu);
-                s_o3d_assets.inflight.erase(key);
-                s_o3d_assets.ready.insert(key);
+                // (ready as well when something of it could not be read: it is created without that, and the log says so)
+                std::lock_guard<std::mutex> lk(s_kinds.mu);
+                if (s_kinds.map != of_map) return;
+                s_kinds.inflight.erase(kind);
+                s_kinds.ready.insert(kind);
             },
             omsi::JobSystem::Priority::High);
     };
+    // Whether an object of this kind can go in now. One that cannot is asked for, and looked at again a moment later.
+    std::unordered_set<std::wstring> stream_kinds_ready;
+    std::unordered_map<std::wstring, double> stream_kinds_wait;
+    auto stream_kind_ready = [&](const map::MapObjectInst& o) -> bool {
+        const std::wstring kind = stream_kind_of(o.sco_path, o.tree_texture);
+        if (stream_kinds_ready.count(kind)) return true;
+        const double now = glfwGetTime();
+        double& looked = stream_kinds_wait[kind];
+        if (looked > 0.0 && now - looked < 0.03) return false;
+        looked = now;
+        {
+            std::lock_guard<std::mutex> lk(s_kinds.mu);
+            if (s_kinds.ready.count(kind)) {
+                stream_kinds_wait.erase(kind);
+                stream_kinds_ready.insert(kind);
+                return true;
+            }
+        }
+        stream_ask_kind(kind, o.sco_path, o.tree_texture);
+        return false;
+    };
+    // Its meshes are still in memory. (One saved again by "Edit mesh" is not: placed all the same, the object stood
+    // there without it. False: it is read again.)
+    std::unordered_set<const sco::SceneryObject*> stream_kinds_whole; // (looked at once a load)
+    auto stream_kind_whole = [&](const map::MapObjectInst& o, const sco::SceneryObject& sco) -> bool {
+        if (stream_kinds_whole.count(&sco)) return true;
+        const auto& cache = o3d::prepared_vertex_cache();
+        for (const auto& mr : sco.meshes) {
+            if (!mr.is_o3d || cache.ready(mr.mesh_file) || cache.failed(mr.mesh_file)) continue;
+            const std::wstring kind = stream_kind_of(o.sco_path, o.tree_texture);
+            stream_kinds_ready.erase(kind);
+            std::lock_guard<std::mutex> lk(s_kinds.mu);
+            s_kinds.ready.erase(kind);
+            return false;
+        }
+        stream_kinds_whole.insert(&sco);
+        return true;
+    };
+    // id -> its place in edit_objects. Made by the lists' worker, added to as objects come at the end, and made anew
+    // only when a place turns out to hold another one (over ten thousand objects: every picture, twice, it was).
+    std::unordered_map<std::int32_t, std::size_t> stream_obj_at;
+    std::size_t stream_obj_at_n = 0;
+    auto stream_object = [&](const std::int32_t id) -> map::MapObjectInst* {
+        const auto tail = [&]() {
+            for (; stream_obj_at_n < edit_objects.size(); ++stream_obj_at_n)
+                stream_obj_at[edit_objects[stream_obj_at_n].id] = stream_obj_at_n;
+        };
+        if (edit_objects.size() < stream_obj_at_n) {
+            stream_obj_at.clear();
+            stream_obj_at_n = 0;
+        }
+        tail();
+        auto it = stream_obj_at.find(id);
+        if (it == stream_obj_at.end()) return nullptr;
+        if (it->second < edit_objects.size() && edit_objects[it->second].id == id) return &edit_objects[it->second];
+        stream_obj_at.clear();
+        stream_obj_at_n = 0;
+        tail();
+        it = stream_obj_at.find(id);
+        return it == stream_obj_at.end() ? nullptr : &edit_objects[it->second];
+    };
+    // The meshes the loader itself places (none on the classic maps): each file once, by the workers.
     auto stream_kick_mesh_tex_prefetch = [&]() {
-        if (!stream_tex_prefetch_started) {
-            stream_tex_prefetch_started = true;
-            std::vector<std::filesystem::path> paths;
-            std::unordered_set<std::string> seen;
-            std::vector<std::filesystem::path> o3d_paths;
-            std::unordered_set<std::string> seen_o3d;
-            auto add_o3d = [&](const std::filesystem::path& p) {
-                if (p.empty()) return;
-                const auto k = p.lexically_normal().string();
-                if (!seen_o3d.insert(k).second) return;
-                o3d_paths.push_back(p);
-            };
-            paths.reserve(stream_add_meshes.size());
-            for (const auto& pm : stream_add_meshes) {
-                if (!pm.o3d || !pm.o3d->valid()) continue;
-                add_o3d(pm.source_path.empty() ? pm.o3d->path() : pm.source_path);
-                for (const auto& mat : pm.o3d->mesh().parse_materials()) {
-                    if (mat.texture.empty()) continue;
-                    const auto tex = gfx::dx12::resolve_texture_path(pm.source_path, mat.texture, cfg.omsi_root);
-                    if (!tex) continue;
-                    if (!seen.insert(tex->string()).second) continue;
-                    paths.push_back(*tex);
-                }
-            }
-            auto add_sco_o3ds = [&](const std::filesystem::path& sco_path) {
-                const sco::SceneryObject* sco = cached_sco(sco_path);
-                if (!sco) return;
-                for (const auto& mesh_ref : sco->meshes) {
-                    if (mesh_ref.is_o3d) add_o3d(mesh_ref.mesh_file);
-                }
-            };
-            std::unordered_map<std::int32_t, const map::MapObjectInst*> object_by_id;
-            object_by_id.reserve(edit_objects.size() * 2 + 1);
-            for (const auto& o : edit_objects) object_by_id.try_emplace(o.id, &o);
-            for (const auto& no : stream_new_objects) {
-                const auto it = object_by_id.find(no.id);
-                if (it != object_by_id.end() && it->second) add_sco_o3ds(it->second->sco_path);
-            }
-            for (const auto& e : edit_spline_attachments) add_sco_o3ds(e.att.sco_path);
-            stream_prefetch_o3d_q = std::move(o3d_paths);
-            stream_prefetch_o3d_i = 0;
-            stream_prefetch_tex_sent = false;
-            log::info("stream CPU prefetch tex=" + std::to_string(paths.size()) +
-                      " o3d=" + std::to_string(stream_prefetch_o3d_q.size()));
-            if (!paths.empty()) {
-                stream_prefetch_tex_sent = true;
-                stream_prefetch_inflight.fetch_add(1);
-                omsi::JobSystem::global().submit(
-                    [paths = std::move(paths), inf = &stream_prefetch_inflight]() {
-                        gfx::dx12::prefetch_textures_cpu(paths);
-                        inf->fetch_sub(1, std::memory_order_relaxed);
-                    },
-                    omsi::JobSystem::Priority::High);
-            }
+        if (stream_tex_prefetch_started) return;
+        stream_tex_prefetch_started = true;
+        if (stream_add_meshes.empty()) return;
+        std::vector<std::filesystem::path> files;
+        std::unordered_set<std::wstring> seen;
+        for (const auto& pm : stream_add_meshes) {
+            if (!pm.o3d || !pm.o3d->valid()) continue;
+            const auto& p = pm.source_path.empty() ? pm.o3d->path() : pm.source_path;
+            if (seen.insert(p.native()).second) files.push_back(p);
         }
-        // Keep workers fed: allow one in-flight prepare per affinity core (min 4, max 16).
-        const int kMaxIo = static_cast<int>((std::max)(
-            4u, (std::min)(16u, (std::max)(2u, omsi::JobSystem::global().worker_count()))));
-        while (stream_prefetch_o3d_i < stream_prefetch_o3d_q.size() &&
-               stream_prefetch_inflight.load(std::memory_order_relaxed) < kMaxIo) {
-            submit_o3d_assets(stream_prefetch_o3d_q[stream_prefetch_o3d_i++]);
-        }
+        log::info("stream CPU prefetch o3d=" + std::to_string(files.size()));
+        omsi::JobSystem::global().submit([files = std::move(files), ask = submit_o3d_assets]() {
+            for (const auto& p : files) ask(p);
+        });
     };
     auto stream_kick_spline_cpu = [&]() {
         if (stream_spline_cpu_started) return;
@@ -546,10 +653,6 @@
             j.path = tile.path;
             j.tex = groundtex;
             if (const auto* m = world.tile_layout().find_grid(tile.grid_x, tile.grid_y)) j.size_m = m->size_meters;
-            if (geo_settings.tile_aerial_visible) {
-                if (const auto aerial = map::find_tile_aerial_jpg(cfg.omsi_root, cfg.global.root, tile.path))
-                    j.tex.diffuse = *aerial;
-            }
             jobs.push_back(std::move(j));
         }
         if (jobs.empty()) {
@@ -560,19 +663,17 @@
         const auto omsi_root = cfg.omsi_root;
         log::info("stream terrain CPU kick n=" + std::to_string(jobs.size()) + " workers=" +
                   std::to_string(omsi::JobSystem::global().worker_count()));
-        stream_terrain_cpu_thread = std::thread([jobs = std::move(jobs), omsi_root,
+        stream_terrain_cpu_thread = std::thread([jobs = std::move(jobs), omsi_root, map_root = cfg.global.root,
+                                                 aerials = geo_settings.tile_aerial_visible,
                                                  gtex = cfg.global.ground_textures,
                                                  slots = &stream_terrain_cpu_slots,
                                                  slots_mu = &stream_terrain_cpu_slots_mu,
                                                  &done = stream_terrain_cpu_done]() {
           const omsi::BelowNormal quiet;
           try { // an exception escaping a std::thread terminates the editor
+            // (in the order they were given: the loader puts the tiles round the focus first)
             std::vector<std::size_t> idx(jobs.size());
             for (std::size_t i = 0; i < idx.size(); ++i) idx[i] = i;
-            // Prefer sequential path order on HDD (tile .map / .terrain near each other).
-            std::sort(idx.begin(), idx.end(), [&](std::size_t a, std::size_t b) {
-                return jobs[a].path.lexically_normal().wstring() < jobs[b].path.lexically_normal().wstring();
-            });
             const char* hdd_env = std::getenv("OMSI_HDD_LOAD");
             if (!hdd_env || !hdd_env[0]) hdd_env = std::getenv("OMSI_LOAD_HDD");
             const bool hdd = hdd_env && hdd_env[0] && hdd_env[0] != '0';
@@ -583,8 +684,10 @@
                 (*slots)[jobs[i].key] = std::move(tile);
             };
             auto build_one = [&](std::size_t i) {
-                publish(i, editor::build_local_terrain_tile(jobs[i].path, jobs[i].tex, omsi_root, jobs[i].size_m,
-                                                            gtex));
+                auto tex = jobs[i].tex;
+                if (aerials) // (looked for on the disk: not on the main thread)
+                    if (const auto aerial = map::find_tile_aerial_jpg(omsi_root, map_root, jobs[i].path)) tex.diffuse = *aerial;
+                publish(i, editor::build_local_terrain_tile(jobs[i].path, tex, omsi_root, jobs[i].size_m, gtex));
             };
             if (hdd || jobs.size() <= 1) {
                 for (const std::size_t i : idx) build_one(i);
@@ -716,6 +819,17 @@
         return pref;
     };
 
+    // The tiles the camera stands over stay, wherever the next ones are fetched from (a right click far off, the look
+    // ahead of a fast flight): the grid cell of the camera, whose neighbours are not let go either.
+    auto stream_camera_cell = [&]() -> std::optional<std::pair<std::int32_t, std::int32_t>> {
+        const auto t = world::find_existing_tile_at_world(cfg.global, tile_ox + camera.target_x, tile_oy + camera.target_y);
+        if (!t) return std::nullopt;
+        return std::pair{t->grid_x, t->grid_y};
+    };
+    auto stream_cell_near = [](const std::optional<std::pair<std::int32_t, std::int32_t>>& cell, std::int32_t gx, std::int32_t gy) {
+        return cell && (std::max)(std::abs(gx - cell->first), std::abs(gy - cell->second)) <= 1;
+    };
+
     // True when Chebyshev load ring (tile_radius) or unload hysteresis (R+1) differs from world.tiles().
     // Prefetch velocity is NOT used for membership — only for add-priority sort later.
     auto stream_diff_needed = [&](const map::EntryPoint& focus) -> bool {
@@ -749,10 +863,11 @@
         // Revisits: keep H + 2 extra rings so going back a few tiles never reloads what was just loaded.
         const int unload_cheb = load_opts.tile_radius + load_hyst + 2;
         std::size_t excess = 0;
+        const auto cam_cell = stream_camera_cell();
         for (const auto& t : world.tiles()) {
             const int cheb =
                 (std::max)(std::abs(t.grid_x - origin->grid_x), std::abs(t.grid_y - origin->grid_y));
-            if (cheb <= unload_cheb) continue;
+            if (cheb <= unload_cheb || stream_cell_near(cam_cell, t.grid_x, t.grid_y)) continue;
             // Pinned dirty tile: never unload unsaved edits (they are persisted on save/autosave).
             if (dirty_tile_keys.count(tile_dirty_key(t.grid_x, t.grid_y))) continue;
             if (++excess >= kStreamDrainBatch) return true;
@@ -760,11 +875,90 @@
         return false;
     };
 
+    // The new tiles are in memory: a worker makes them ready (StreamMergeJob) while the ones that go are saved.
+    auto stream_loaded = [&]() {
+        stream_add_tiles.clear();
+        stream_add_meshes.clear();
+        stream_kick_terrain_cpu();
+        auto j = std::make_shared<StreamMergeJob>();
+        j->from = std::move(stream_world);
+        stream_world = world::World{};
+        for (const auto& t : j->from.tiles()) j->rel.push_back(tile_rel(t.grid_x, t.grid_y));
+        j->splines = edit_splines;
+        for (const auto& o : edit_objects) {
+            if (!o.align_terrain) continue;
+            j->objs.push_back({o.position.x, o.position.y, o.position.z, o.rotation_deg.z, o.sco_path, o.rotation_deg.x});
+        }
+        for (const auto& e : edit_spline_attachments) { // (as make_restamp_context)
+            if (!e.att.align_terrain) continue;
+            const map::SplineInst* p = e.parent_spline_id > 0 ? find_edit_spline_by_id(e.parent_spline_id) : nullptr;
+            if (!p && e.att.spline_index >= 0) {
+                const auto at = tile_local_spline_edit_idx.find(tile_key(e.tile_gx, e.tile_gy));
+                if (at != tile_local_spline_edit_idx.end() && static_cast<std::size_t>(e.att.spline_index) < at->second.size()) {
+                    const std::size_t ei = at->second[static_cast<std::size_t>(e.att.spline_index)];
+                    if (ei < edit_splines.size()) p = &edit_splines[ei];
+                }
+            }
+            if (!p) continue;
+            editor::TerrainRestampSaIn in;
+            in.att = e.att;
+            in.parent_index = static_cast<std::int32_t>(p - edit_splines.data());
+            j->sas.push_back(std::move(in));
+        }
+        omsi::JobSystem::global().submit(
+            [j]() {
+                try {
+                    j->meshes = j->from.meshes();
+                    j->tiles = j->from.tiles();
+                    std::unordered_set<std::int32_t> have;
+                    for (const auto& s : j->splines) have.insert(s.id);
+                    for (std::size_t ti = 0; ti < j->tiles.size() && ti < j->rel.size(); ++ti) {
+                        const auto& t = j->tiles[ti];
+                        const float rx = j->rel[ti].first, ry = j->rel[ti].second;
+                        for (const auto& s : t.splines) {
+                            if (!have.insert(s.id).second) continue;
+                            auto c = s;
+                            c.position.x += rx;
+                            c.position.y += ry;
+                            j->splines.push_back(std::move(c));
+                        }
+                        std::unordered_set<std::int32_t> aligned; // (tagged on the attachment, not on the object)
+                        for (const auto& a : t.attachments)
+                            if (a.align_terrain) aligned.insert(a.child_id);
+                        for (const auto& o : t.objects)
+                            if (o.align_terrain || aligned.count(o.id))
+                                j->objs.push_back({o.position.x + rx, o.position.y + ry, o.position.z, o.rotation_deg.z, o.sco_path,
+                                                   o.rotation_deg.x});
+                    }
+                    j->stamp = editor::TerrainRestampContext::build(j->splines, std::move(j->objs), std::move(j->sas));
+                    j->stamp->ensure_prepared();
+                } catch (const std::exception& ex) {
+                    log::warn(std::string("stream merge job: ") + ex.what());
+                } catch (...) {
+                    log::warn("stream merge job aborted (unknown exception)");
+                }
+                j->done.store(true, std::memory_order_release);
+            },
+            omsi::JobSystem::Priority::High);
+        stream_merge_job = std::move(j);
+        if (view_only) {
+            stream_phase = StreamPhase::PrepShiftMerge;
+            stream_status = "Diff merge...";
+            log::info("stream skip PersistTiles (VIEW-ONLY)");
+            return;
+        }
+        stream_phase = StreamPhase::PersistTiles;
+        stream_shift_i = 0; // index into stream_remove_grids while collecting
+        stream_persist_stage = 0;
+        stream_persist_payload.clear();
+        stream_persist_omsi = cfg.omsi_root;
+        if (stream_persist_thread.joinable()) stream_persist_thread.join(); // (it ended with the last load)
+        stream_persist_done = true;
+        stream_status = omsi::ui::i18n::tr_lit("Guardando tiles...");
+        set_stream_progress(0.20f);
+    };
     auto begin_stream_diff = [&](const map::EntryPoint& focus) {
         if (cfg.beamng) return;
-        stream_new_objects.clear();
-        stream_tree_i = 0;
-        stream_tree_maps_ok = false;
         const auto load_opts = [&]() {
             auto o = make_editor_load_opts(cfg.game_opts, cfg.omsi_root, editor_tile_radius);
             o.workspace = cfg.workspace ? &*cfg.workspace : nullptr;
@@ -788,10 +982,11 @@
         const int unload_cheb = load_opts.tile_radius + (std::max)(0, load_opts.tile_radius / 4) + 2;
         if (const auto origin =
                 world::find_existing_tile_at_world(cfg.global, focus.position.x, focus.position.y)) {
+            const auto cam_cell = stream_camera_cell();
             for (const auto& t : world.tiles()) {
                 const int cheb =
                     (std::max)(std::abs(t.grid_x - origin->grid_x), std::abs(t.grid_y - origin->grid_y));
-                if (cheb <= unload_cheb) continue;
+                if (cheb <= unload_cheb || stream_cell_near(cam_cell, t.grid_x, t.grid_y)) continue;
                 // Pin dirty tiles until saved: keep their document AND render resident so moving
                 // away never forces a save/reload cycle and edits are never lost.
                 if (dirty_tile_keys.count(tile_dirty_key(t.grid_x, t.grid_y))) continue;
@@ -816,6 +1011,17 @@
             stream_remove_grids.clear();
             return;
         }
+        // The last load's workers are not done yet: this one begins in a later picture (kick_queued_stream asks again).
+        // Never waited for here: a jump across the map stood still until they had read what nobody needed any more.
+        if (!stream_try_join_cpu_workers()) {
+            stream_queued_focus = focus;
+            stream_defer_force = stream_queued_force;
+            return;
+        }
+        stream_join_bg_list_jobs();
+        stream_new_objects.clear();
+        stream_tree_i = 0;
+        stream_diff_t0 = glfwGetTime();
 
         stream_cam_wx = focus.position.x;
         stream_cam_wy = focus.position.y;
@@ -845,24 +1051,6 @@
                   " force=" + std::to_string(stream_queued_force ? 1 : 0));
 
         stream_wanted_set = want_set;
-        if (stream_queued_force) {
-            stream_join_cpu_workers();
-            stream_join_bg_list_jobs();
-        } else if (!stream_try_join_cpu_workers()) {
-            stream_queued_focus = focus;
-            stream_queued_force = false;
-            log::info("stream defer begin — cpu workers still running");
-            return;
-        } else {
-            if ((stream_hf_job && !stream_hf_job->done.load(std::memory_order_acquire)) ||
-                (stream_lists_job && !stream_lists_job->done.load(std::memory_order_acquire))) {
-                stream_queued_focus = focus;
-                stream_queued_force = false;
-                log::info("stream defer begin — list/hf job still running");
-                return;
-            }
-            stream_join_bg_list_jobs();
-        }
         if (to_add.empty() && stream_remove_grids.empty()) return;
 
         if (to_add.empty()) {
@@ -892,6 +1080,8 @@
                 }
             }
         }
+        // (one that was here a moment ago is not read again: the loader keeps what it parsed, load_map_tile)
+        stream_sa_touched = false;
         stream_job = std::make_unique<world::AsyncWorldLoader>();
         stream_job->start(cfg.global, focus, load_opts, std::move(to_add));
         stream_phase = StreamPhase::Loading;
@@ -930,9 +1120,18 @@
                   std::to_string(focus.position.y) + ") editor=(" + std::to_string(editor_x) + "," +
                   std::to_string(editor_y) + ")");
 
+        const auto focus_tile = world::find_existing_tile_at_world(cfg.global, focus.position.x, focus.position.y);
         if (stream_busy()) {
             stream_queued_focus = focus;
+            // (next door to where the load under way goes: what it reads is what is wanted. Every right click threw a
+            //  half-read load away and began again)
+            if (stream_focus_valid && focus_tile &&
+                (std::max)(std::abs(focus_tile->grid_x - stream_focus_gx), std::abs(focus_tile->grid_y - stream_focus_gy)) <= 1) {
+                stream_queued_force = false;
+                return true;
+            }
             stream_queued_force = true;
+            stream_near_first = focus_tile && !world.has_tile(focus_tile->grid_x, focus_tile->grid_y);
             if (stream_phase == StreamPhase::Loading && stream_job) {
                 stream_job->request_cancel();
                 stream_status = omsi::ui::i18n::tr_lit("Cancelando carga (RMB)…");
@@ -947,6 +1146,7 @@
             return false;
         }
         stream_queued_force = false;
+        stream_near_first = focus_tile && !world.has_tile(focus_tile->grid_x, focus_tile->grid_y);
         begin_stream_diff(focus);
         return true;
     };
@@ -956,6 +1156,9 @@
         if (cfg.verify_mode) return false;
         log::info("stream entrypoint trigger world=(" + std::to_string(ep.position.x) + "," +
                   std::to_string(ep.position.y) + ") name=\"" + ep.name + "\"");
+        // (the ground one lands on first, the rest of the ring right after)
+        if (const auto t = world::find_existing_tile_at_world(cfg.global, ep.position.x, ep.position.y))
+            stream_near_first = !world.has_tile(t->grid_x, t->grid_y);
         if (stream_busy()) {
             stream_queued_focus = ep;
             stream_queued_force = true;
@@ -983,8 +1186,10 @@
         stream_queued_focus.reset();
         // Keep stream_queued_force through begin_stream_diff (uncapped unload + worker join).
         const bool force = stream_queued_force;
+        stream_defer_force = false;
         if (force || stream_diff_needed(f)) begin_stream_diff(f);
-        stream_queued_force = false;
+        stream_queued_force = stream_queued_focus && stream_defer_force; // (put off: it stays what it was)
+        stream_defer_force = false;
     };
 
     // Drive / pan follow: never cancel in-flight load (RMB teleport sets force).
@@ -1005,30 +1210,41 @@
 
     float stream_follow_ex = 0.f;
     float stream_follow_ey = 0.f;
+    float stream_follow_vx = 0.f, stream_follow_vy = 0.f; // m/s
+    double stream_follow_t = 0.0;
     bool stream_follow_init = false;
     auto maybe_stream_follow = [&](float editor_x, float editor_y, float editor_z) -> bool {
         if (cfg.beamng) return false; // BeamNG streams by radius in mod_beamng_frame
         const float dx = editor_x - stream_follow_ex;
         const float dy = editor_y - stream_follow_ey;
         if (stream_follow_init && dx * dx + dy * dy < 10.f * 10.f) return false;
-        const bool had_prev = stream_follow_init;
+        const double now = glfwGetTime(), dt = now - stream_follow_t;
+        const float step = std::sqrt(dx * dx + dy * dy);
+        // (a jump is no speed, nor is the first step after a rest)
+        if (stream_follow_init && dt > 0.005 && dt < 2.0 && step < 200.f) {
+            stream_follow_vx += (static_cast<float>(dx / dt) - stream_follow_vx) * 0.4f;
+            stream_follow_vy += (static_cast<float>(dy / dt) - stream_follow_vy) * 0.4f;
+        } else {
+            stream_follow_vx = stream_follow_vy = 0.f;
+        }
         stream_follow_ex = editor_x;
         stream_follow_ey = editor_y;
+        stream_follow_t = now;
         stream_follow_init = true;
-        // Predictive prefetch (Tanda 1): stream toward where the camera is heading so crossing a
-        // tile boundary does not stall waiting for the next 9x9. Velocity = the recent step; the
-        // R+2 hysteresis keeps tiles behind resident, so this only loads ahead, never evicts.
+        // Fetched for where the camera will be once the load is done. The ring's edge is some tiles off anyway; what is
+        // missing to the way made in one and a half loads (their time as measured) is looked ahead, never further than
+        // the ring reaches back to the camera. A bus at 80 km/h needs none of it, a flight at 100 m/s two tiles.
         float look_x = editor_x, look_y = editor_y;
-        if (had_prev) {
-            const float step2 = dx * dx + dy * dy;
-            if (step2 > 4.f) { // moved > 2 m since last sample
-                const float step_len = std::sqrt(step2);
-                float lead = step_len * 2.0f; // look ~2 steps ahead
-                const float cap = 120.f;      // never lead more than ~a tile edge
-                if (lead > cap) lead = cap;
-                look_x = editor_x + (dx / step_len) * lead;
-                look_y = editor_y + (dy / step_len) * lead;
-            }
+        const float speed = std::sqrt(stream_follow_vx * stream_follow_vx + stream_follow_vy * stream_follow_vy);
+        if (speed > 3.f) {
+            const float ring = static_cast<float>(editor_tile_radius) * map::kStandardTileMeters;
+            const float way = speed * static_cast<float>((std::clamp)(stream_load_s, 2.0, 12.0)) * 1.5f;
+            const float lead = (std::clamp)(way - (ring - 0.5f * map::kStandardTileMeters), 20.f,
+                                            (std::max)(120.f, ring - map::kStandardTileMeters));
+            look_x = editor_x + stream_follow_vx / speed * lead;
+            look_y = editor_y + stream_follow_vy / speed * lead;
+            // (past the edge of the map there is nothing to fetch: the camera's own place then)
+            if (!world::find_existing_tile_at_world(cfg.global, tile_ox + look_x, tile_oy + look_y)) look_x = editor_x, look_y = editor_y;
         }
         return request_tile_stream_follow(look_x, look_y, editor_z);
     };
@@ -1141,59 +1357,24 @@
             for (const auto i : ord) sorted.push_back(std::move(stream_add_meshes[i]));
             stream_add_meshes = std::move(sorted);
         }
-        {
-            const auto [ex, ey] = stream_focus_editor_xy();
-            if (!stream_new_spline_ids.empty() && !edit_splines.empty()) {
-                std::unordered_map<std::int32_t, std::uint64_t> d2;
-                d2.reserve(edit_splines.size() * 2);
-                for (const auto& s : edit_splines) {
-                    const double v = static_cast<double>(spline::spline_focus_dist2_xy(s, ex, ey));
-                    d2[s.id] = v <= 0.0 ? 0ull : static_cast<std::uint64_t>(v);
-                }
-                std::sort(stream_new_spline_ids.begin(), stream_new_spline_ids.end(),
-                          [&](std::int32_t a, std::int32_t b) {
-                              const auto ia = d2.find(a);
-                              const auto ib = d2.find(b);
-                              const std::uint64_t ka = ia == d2.end() ? ~0ull : ia->second;
-                              const std::uint64_t kb = ib == d2.end() ? ~0ull : ib->second;
-                              return ka < kb;
-                          });
-            }
-            if (!stream_new_objects.empty() && !edit_objects.empty()) {
-                std::unordered_map<std::int32_t, std::uint64_t> d2;
-                d2.reserve(edit_objects.size() * 2);
-                for (const auto& o : edit_objects) {
-                    const double dx = static_cast<double>(o.position.x - ex);
-                    const double dy = static_cast<double>(o.position.y - ey);
-                    const double v = dx * dx + dy * dy;
-                    d2[o.id] = v <= 0.0 ? 0ull : static_cast<std::uint64_t>(v);
-                }
-                std::sort(stream_new_objects.begin(), stream_new_objects.end(),
-                          [&](const auto& a, const auto& b) {
-                              const auto ia = d2.find(a.id);
-                              const auto ib = d2.find(b.id);
-                              const std::uint64_t ka = ia == d2.end() ? ~0ull : ia->second;
-                              const std::uint64_t kb = ib == d2.end() ? ~0ull : ib->second;
-                              return ka < kb;
-                          });
-            }
-        }
     };
 
     // Only on explicit teleport while PersistTiles — passive camera queue waits for apply to finish.
     auto abort_stale_stream_apply = [&]() -> bool {
         if (!stream_busy() || !stream_queued_force || !queued_focus_tile_differs()) return false;
         if (stream_phase != StreamPhase::PersistTiles) return false;
+        // (only once nothing has to be waited for; it is a phase of a few pictures otherwise)
+        if ((stream_persist_thread.joinable() && !stream_persist_done.load()) || !stream_try_join_cpu_workers()) return false;
 
         log::info("stream abort PersistTiles for teleport — was (" + std::to_string(stream_focus_gx) + "," +
                   std::to_string(stream_focus_gy) + ")");
         if (stream_persist_thread.joinable()) {
             stream_persist_thread.join();
         }
-        stream_join_cpu_workers();
         stream_join_bg_list_jobs();
         stream_persist_stage = 0;
         stream_persist_payload.clear();
+        stream_merge_job.reset();
         stream_world = world::World{};
         stream_add_meshes.clear();
         stream_add_tiles.clear();
@@ -1243,7 +1424,10 @@
         j->remove_set = stream_remove_set;
         j->transient_obj = stream_transient_obj;
         j->transient_sli = stream_transient_sli;
-        j->sa_spawn_ids = spline_attach_spawn_ids;
+        j->sa_spawn_list.assign(spline_attach_spawn_ids.begin(), spline_attach_spawn_ids.end());
+        j->carry = std::move(stream_carry);
+        stream_carry.clear();
+        stream_carry_due = false;
         j->deleted_obj = editor_deleted_object_ids;
         j->deleted_sli = editor_deleted_spline_ids;
         j->sa_spawned = sa_spawned_entries;
@@ -1255,8 +1439,9 @@
             j->wanted_tiles = stream_wanted_set;
             for (const auto& g : spline_gpu)
                 if (g.alive && g.id != 0) j->alive_spline_gpu.insert(g.id);
+            j->object_gpu_list.reserve(scene_places.size());
             for (const auto& sp : scene_places)
-                if (sp.alive) j->alive_object_gpu.insert(sp.object_id);
+                if (sp.alive) j->object_gpu_list.push_back(sp.object_id);
         }
         j->add_rel.reserve(stream_add_tiles.size());
         for (const auto& tile : stream_add_tiles) {
@@ -1288,10 +1473,13 @@
                 have_hf.insert(tile_key(tf.grid_x, tf.grid_y));
         }
         StreamListsJob* raw = j.get();
-        j->thread = std::thread([raw, have_hf = std::move(have_hf)]() {
+        j->thread = std::thread([raw, have_hf = std::move(have_hf), ask = stream_ask_kind, kind_of = stream_kind_of]() {
           const omsi::BelowNormal quiet;
           try { // an exception escaping a std::thread terminates the editor
             const auto job_t0 = std::chrono::steady_clock::now();
+            raw->sa_spawn_ids.insert(raw->sa_spawn_list.begin(), raw->sa_spawn_list.end());
+            raw->alive_object_gpu.reserve(raw->object_gpu_list.size());
+            raw->alive_object_gpu.insert(raw->object_gpu_list.begin(), raw->object_gpu_list.end());
             auto tk = [](std::int32_t gx, std::int32_t gy) -> std::int64_t {
                 return (static_cast<std::int64_t>(gx) << 32) | static_cast<std::uint32_t>(gy);
             };
@@ -1381,7 +1569,7 @@
                     c.position.x += rx;
                     c.position.y += ry;
                     have_obj.insert(c.id);
-                    raw->new_objects.push_back({c.id, tile.grid_x, tile.grid_y});
+                    raw->new_objects.push_back({c.id, tile.grid_x, tile.grid_y, c.position.x, c.position.y});
                     raw->objects.push_back(std::move(c));
                 }
                 for (const auto& s : tile.splines) {
@@ -1501,6 +1689,11 @@
                 std::unordered_set<std::int32_t> already_o;
                 already_o.reserve(raw->new_objects.size() * 2 + 16);
                 for (const auto& no : raw->new_objects) already_o.insert(no.id);
+                // what the last load did not get round to
+                for (const auto& no : raw->carry) {
+                    if (!have_obj.count(no.id) || raw->alive_object_gpu.count(no.id) || !already_o.insert(no.id).second) continue;
+                    raw->new_objects.push_back(no);
+                }
                 const float r2 = raw->near_r * raw->near_r;
                 for (const auto& o : raw->objects) {
                     if (already_o.count(o.id)) continue;
@@ -1510,7 +1703,7 @@
                     const float dx = o.position.x - raw->focus_ex;
                     const float dy = o.position.y - raw->focus_ey;
                     if (dx * dx + dy * dy > r2) continue;
-                    raw->new_objects.push_back({o.id, -2000000000, 0});
+                    raw->new_objects.push_back({o.id, -2000000000, 0, o.position.x, o.position.y});
                     already_o.insert(o.id);
                     ++raw->revived_o;
                 }
@@ -1521,6 +1714,75 @@
                     if (c > 1) ++raw->dup_s;
                 for (const auto& [id, c] : obj_cnt)
                     if (c > 1) ++raw->dup_o;
+            }
+            // What the main thread did with the finished lists, a picture's time over ten thousand objects each: the
+            // place of every object, the table of their positions, the ground tag of the attached ones, the order of
+            // what is new (nearest first).
+            raw->obj_at.reserve(raw->objects.size() * 2 + 1);
+            for (std::size_t i = 0; i < raw->objects.size(); ++i) raw->obj_at[raw->objects[i].id] = i;
+            for (const auto& a : raw->attachments) { // attachObj AlignTerrain tag lives on the attachment
+                if (!a.align_terrain) continue;
+                if (const auto it = raw->obj_at.find(a.child_id); it != raw->obj_at.end()) raw->objects[it->second].align_terrain = true;
+            }
+            raw->soa.rebuild_from(raw->objects);
+            map::compute_spline_length_accum(raw->splines);
+            { // the snapshot the ground is stamped with (as make_restamp_context)
+                std::vector<editor::TerrainRestampObjectIn> objs;
+                for (const auto& o : raw->objects)
+                    if (o.align_terrain)
+                        objs.push_back({o.position.x, o.position.y, o.position.z, o.rotation_deg.z, o.sco_path, o.rotation_deg.x});
+                std::vector<editor::TerrainRestampSaIn> sas;
+                for (const auto& e : raw->spline_attachments) {
+                    if (!e.att.align_terrain) continue;
+                    std::size_t parent = static_cast<std::size_t>(-1);
+                    if (e.parent_spline_id > 0)
+                        if (const auto it = sli_idx.find(e.parent_spline_id); it != sli_idx.end()) parent = it->second;
+                    if (parent == static_cast<std::size_t>(-1) && e.att.spline_index >= 0) {
+                        const auto it = raw->local_sli_idx.find(tk(e.tile_gx, e.tile_gy));
+                        if (it != raw->local_sli_idx.end() && static_cast<std::size_t>(e.att.spline_index) < it->second.size())
+                            parent = it->second[static_cast<std::size_t>(e.att.spline_index)];
+                    }
+                    if (parent >= raw->splines.size()) continue;
+                    editor::TerrainRestampSaIn in;
+                    in.att = e.att;
+                    in.parent_index = static_cast<std::int32_t>(parent);
+                    sas.push_back(std::move(in));
+                }
+                raw->stamp = editor::TerrainRestampContext::build(raw->splines, std::move(objs), std::move(sas));
+                raw->stamp->ensure_prepared();
+            }
+            {
+                std::unordered_map<std::int32_t, float> d2;
+                d2.reserve(raw->new_spline_ids.size() * 2 + 1);
+                for (const auto id : raw->new_spline_ids)
+                    if (const auto it = sli_idx.find(id); it != sli_idx.end())
+                        d2[id] = spline::spline_focus_dist2_xy(raw->splines[it->second], raw->focus_ex, raw->focus_ey);
+                const auto far_of = [&](std::int32_t id) {
+                    const auto it = d2.find(id);
+                    return it == d2.end() ? 1.e30f : it->second;
+                };
+                std::sort(raw->new_spline_ids.begin(), raw->new_spline_ids.end(),
+                          [&](std::int32_t a, std::int32_t b) { return far_of(a) < far_of(b); });
+                const auto off = [&](const StreamNewObject& o) {
+                    const float dx = o.x - raw->focus_ex, dy = o.y - raw->focus_ey;
+                    return dx * dx + dy * dy;
+                };
+                std::sort(raw->new_objects.begin(), raw->new_objects.end(),
+                          [&](const StreamNewObject& a, const StreamNewObject& b) { return off(a) < off(b); });
+            }
+            // Their kinds are read from now on, while the roads go in: the nearest kind last, for the pool takes the one
+            // asked for last first.
+            {
+                std::vector<const map::MapObjectInst*> first;
+                std::unordered_set<std::wstring> seen;
+                for (const auto& no : raw->new_objects) {
+                    const auto it = raw->obj_at.find(no.id);
+                    if (it == raw->obj_at.end()) continue;
+                    const auto& o = raw->objects[it->second];
+                    if (seen.insert(kind_of(o.sco_path, o.tree_texture)).second) first.push_back(&o);
+                }
+                for (auto it = first.rbegin(); it != first.rend(); ++it)
+                    ask(kind_of((*it)->sco_path, (*it)->tree_texture), (*it)->sco_path, (*it)->tree_texture);
             }
             raw->job_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - job_t0).count();
           } catch (const std::exception& ex) {
@@ -1540,8 +1802,6 @@
         stream_lists_pass = 0;
         stream_i = 0;
         stream_sa_enqueue_buf.clear();
-        stream_have_obj.clear();
-        stream_have_sli.clear();
         stream_transient_obj.clear();
         stream_transient_sli.clear();
         for (const auto& o : transient_objects) stream_transient_obj.insert(o.id);
@@ -1559,8 +1819,6 @@
         log::info("stream PrepLists begin objs=" + std::to_string(edit_objects.size()) + " splines=" +
                   std::to_string(edit_splines.size()) + " add_tiles=" +
                   std::to_string(stream_add_tiles.size()));
-        stream_tree_maps_ok = false;
-        stream_tree_by_id.clear();
         stream_tree_i = 0;
         stream_kick_lists_job();
     };
@@ -1600,6 +1858,12 @@
                 if (!abs_z) sync_object_gpu(o);
                 return;
             }
+            // (not read yet: placed by the streaming itself as soon as it is)
+            if (!stream_kind_ready(o)) {
+                stream_carry.push_back({o.id, tgx, tgy, o.position.x, o.position.y});
+                stream_carry_due = true;
+                return;
+            }
             spawn_one_object_gpu(o, tgx, tgy);
         }();
         const double spawn_ms = std::chrono::duration<double, std::milli>(
@@ -1618,6 +1882,7 @@
             float rx = 0.f, ry = 0.f;
             editor::TerrainRestampResult res;
             decltype(editor::LocalTerrainTile::mesh) mesh;
+            std::shared_ptr<const gfx::BufferMesh> base; // the same, kept for the cut mesh near the camera
             std::filesystem::path texture_path;
         };
         struct TerrainGpuQueue {
@@ -1627,15 +1892,6 @@
         };
         const auto stream_terrain_q = std::make_shared<TerrainGpuQueue>();
 
-        // Scenery GPU spawn queue: move actual GPU upload to a worker, main thread only enqueues
-        struct SceneryGpuTask {
-            map::MapObjectInst obj;
-            std::int32_t tgx, tgy;
-            XMMATRIX world_m;
-            bool abs_z;
-        };
-        std::unordered_set<std::string> stream_sco_requested; // .sco paths already queued for background load
-        int stream_sco_wait_frames = 0;
     auto pump_stream_apply = [&]() {
         // Low-rate steady-state snapshot. This is intentionally independent of the
         // renderer PERF60 report so we can correlate "20 FPS after loading" with
@@ -1687,9 +1943,13 @@
         }
         omsi::FrameBudget& frame_budget = g_stream_budget;
         auto& gov = omsi::LoadGovernor::global();
+        const bool covered = stream_covered();
         {
-            // Time slice = what the shared governor leaves this frame (never collapses to 1 ms on a heavy UI frame).
-            const double slice = (std::max)(0.5, gov.remaining_ms());
+            // Time slice = what the shared governor leaves this frame (never collapses to 1 ms on a heavy UI frame);
+            // once the window is seen no more than stream_ms of it (a map coming in was "loading" to the governor, with
+            // 8-16 ms a picture, however long the user had been driving about in it).
+            const double left = (std::max)(0.5, gov.remaining_ms());
+            const double slice = covered ? left : (std::min)(left, stream_ms);
             frame_budget.target_ms = frame_budget.cpu_ms_hard = slice;
             frame_budget.cpu_ms_soft = slice * 0.85;
             frame_budget.slice_max_ms = gov.slice_ms();
@@ -1707,8 +1967,6 @@
             frame_budget.begin_phase(frame_budget.target_ms);
             budget_end = frame_budget.deadline;
         };
-        const std::size_t kStreamBytesPerFrame = static_cast<std::size_t>(frame_budget.upload_bytes);
-
         auto estimate_o3d_cost = [](const o3d::MappedO3D* m) -> omsi::FrameBudget::WorkCost {
             omsi::FrameBudget::WorkCost c;
             if (!m || !m->valid()) {
@@ -1743,16 +2001,6 @@
             }
             return b + 64ull * 1024ull;
         };
-        static std::unordered_map<std::string, std::uint64_t> s_tex_size_cache;
-        auto cached_tex_bytes = [&](const std::filesystem::path& p) -> std::uint64_t {
-            const auto k = p.string();
-            if (const auto it = s_tex_size_cache.find(k); it != s_tex_size_cache.end()) return it->second;
-            std::error_code ec;
-            const auto n = std::filesystem::file_size(p, ec);
-            const auto v = ec ? 0ull : static_cast<std::uint64_t>(n);
-            s_tex_size_cache[k] = v;
-            return v;
-        };
         auto estimate_stream_mesh_cost = [&](const world::PlacedMesh& pm,
                                              const model_cfg::ModelCfgMeshEntry* matl) -> omsi::FrameBudget::WorkCost {
             auto c = estimate_o3d_cost(pm.o3d.get());
@@ -1772,42 +2020,9 @@
                 c.touches_io = false;
                 return c;
             }
-            const auto& hw = omsi::HardwareProfile::global();
-            std::uint64_t tex_bytes = 0;
-            int n_files = 0;
-            if (pm.o3d && pm.o3d->valid()) {
-                for (const auto& mat : pm.o3d->mesh().parse_materials()) {
-                    if (mat.texture.empty()) continue;
-                    const auto tex = gfx::dx12::resolve_texture_path(pm.source_path, mat.texture, cfg.omsi_root);
-                    if (!tex) continue;
-                    tex_bytes += cached_tex_bytes(*tex);
-                    ++n_files;
-                }
-            }
-            c.bytes += tex_bytes;
-            if (tex_bytes > 0 && n_files > 0) {
-                const auto wait_path =
-                    pm.source_path.empty() && pm.o3d ? pm.o3d->path() : pm.source_path;
-                const bool verts_ready = o3d::prepared_vertex_cache().ready(wait_path);
-                const bool tex_ready = stream_prefetch_tex_sent &&
-                                       stream_prefetch_inflight.load(std::memory_order_relaxed) == 0;
-                if (verts_ready && tex_ready) {
-                    c.touches_io = false;
-                    c.weight = 1.0;
-                    const auto bps = hw.memcpy_bps;
-                    c.est_ms = static_cast<double>(c.bytes) / (static_cast<double>(bps) / 1000.0) + 0.25;
-                } else {
-                    c.est_ms += static_cast<double>(n_files) * hw.disk_open_ms +
-                                (static_cast<double>(tex_bytes) / (hw.disk_read_mbps * 1024.0 * 1024.0)) * 1000.0;
-                    c.weight = hw.io_weight;
-                    c.touches_io = true;
-                }
-            }
+            // (its vertices and textures are in memory: o3d_assets_ready is asked before)
+            c.est_ms += 0.25;
             return c;
-        };
-        auto stream_bytes_ok = [&](std::size_t bytes_used, std::size_t n) {
-            if (n == 0) return true;
-            return bytes_used < kStreamBytesPerFrame;
         };
         auto stream_work_ok = [&](const omsi::FrameBudget::WorkCost& c) {
             if (frame_budget.expired() || !frame_budget.time_ok()) {
@@ -1819,82 +2034,38 @@
         auto stream_work_consume = [&](const omsi::FrameBudget::WorkCost& c) {
             frame_budget.consume(c);
         };
-        // Charge a WorkCost and keep legacy bytes_used in sync for existing loops.
-        auto stream_charge = [&](std::size_t& bytes_used, const omsi::FrameBudget::WorkCost& c) {
-            stream_work_consume(c);
-            bytes_used += static_cast<std::size_t>(c.bytes);
-        };
-        const omsi::FrameBudget::WorkCost kTreeCost{32ull * 1024ull, 256, 384, 1, 1, 0.04};
-        auto stream_pump_queued_trees = [&]() {
-            if (stream_tree_i >= stream_new_objects.size()) return;
-            stream_tree_alive.clear();
-            stream_tree_alive.reserve(scene_places.size() * 2 + 8);
-            for (const auto& sp : scene_places)
-                if (sp.alive) stream_tree_alive.insert(sp.object_id);
-            stream_tree_by_id.clear();
-            stream_tree_by_id.reserve(edit_objects.size() * 2 + 8);
-            for (auto& o : edit_objects) stream_tree_by_id[o.id] = &o;
-            stream_tree_maps_ok = true;
-            std::size_t n = 0;
-            while (stream_tree_i < stream_new_objects.size()) {
-                const auto& no = stream_new_objects[stream_tree_i];
-                if (!stream_tile_wanted(no.tile_gx, no.tile_gy)) {
-                    ++stream_tree_i;
-                    continue;
-                }
-                if (stream_tree_alive.count(no.id)) {
-                    ++stream_tree_i;
-                    continue;
-                }
-                auto it = stream_tree_by_id.find(no.id);
-                if (it == stream_tree_by_id.end()) {
-                    ++stream_tree_i;
-                    continue;
-                }
-                map::MapObjectInst* obj = it->second;
-                if (!obj) {
-                    ++stream_tree_i;
-                    continue;
-                }
-                const sco::SceneryObject* sco = cached_sco(obj->sco_path);
-                if (!sco || !sco->tree.valid) {
-                    ++stream_tree_i;
-                    continue;
-                }
-                omsi::FrameBudget::WorkCost cost = kTreeCost;
-                cost.est_ms = 0.04;
-                const auto admit = frame_budget.try_admit(cost);
-                if (admit == omsi::FrameBudget::Admit::Defer) break;
-                if (admit == omsi::FrameBudget::Admit::DeferHeavy) break;
-                const auto t0 = std::chrono::steady_clock::now();
-                try {
-                    stream_spawn_object_gpu(*obj, no.tile_gx, no.tile_gy);
-                } catch (...) {
-                    log::warn("stream tree pump exception id=" + std::to_string(no.id));
-                }
-                stream_tree_alive.insert(no.id);
-                const double dt = std::chrono::duration<double, std::milli>(
-                                      std::chrono::steady_clock::now() - t0)
-                                      .count();
-                frame_budget.charge(dt, cost);
-                ++stream_tree_i;
-                ++n;
-                if (dt > frame_budget.target_ms)
-                    log::warn("LOAD_SLOW tag=apply phase=trees frame=" + std::to_string(g_editor_frame_id) +
-                              " ms=" + std::to_string(dt) + " slice=" + std::to_string(frame_budget.target_ms));
-                // Hard-stop after every item — never chain past the wall deadline.
-                if (!budget_ok() || frame_budget.expired() || !frame_budget.time_ok()) break;
+        // Longer than 3 ms with the window on the screen: said in the log, with what was at work (at most twice a second).
+        struct Watch {
+            const bool on;
+            const StreamPhase was;
+            const char* what = "";
+            std::string name;
+            const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+            ~Watch() {
+                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                static auto s_said = std::chrono::steady_clock::time_point{};
+                if (!on || ms <= 3.0 || std::chrono::steady_clock::now() - s_said < std::chrono::milliseconds(500)) return;
+                s_said = std::chrono::steady_clock::now();
+                log::warn("STREAM_OVER ms=" + std::to_string(ms) + " phase=" + std::to_string(static_cast<int>(was)) + " " + what + " " + name);
             }
-            if (n > 0)
-                log::info("stream tree pump +" + std::to_string(n) + " i=" +
-                          std::to_string(stream_tree_i) + "/" +
-                          std::to_string(stream_new_objects.size()));
-        };
-
+        } watch{!covered, stream_phase};
         if (abort_stale_stream_apply()) return;
         if (stream_phase == StreamPhase::Idle && stream_queued_focus) {
             kick_queued_stream();
             if (stream_phase == StreamPhase::Idle) return;
+        }
+        // Objects left over with no load after them: placed on their own.
+        if (stream_phase == StreamPhase::Idle && stream_carry_due && !stream_carry.empty()) {
+            stream_carry_due = false;
+            stream_new_objects = std::move(stream_carry);
+            stream_carry.clear();
+            stream_i = stream_scan = 0;
+            stream_new_xy = true;
+            stream_sorted_t = -1.0;
+            stream_scenery_t0 = stream_moved_t = glfwGetTime();
+            stream_diff_t0 = 0.0;
+            stream_phase = StreamPhase::UploadScenery;
+            log::info("stream UploadScenery left over n=" + std::to_string(stream_new_objects.size()));
         }
 
         if (stream_phase == StreamPhase::Loading && stream_job) {
@@ -1902,58 +2073,24 @@
             const auto progress = stream_job->poll();
             stream_status = progress.status.empty() ? omsi::ui::i18n::tr_lit("Cargando tiles nuevos...") : progress.status;
             set_stream_progress(progress.fraction * 0.20f);
-            if (!progress.done) return;
+            if (!progress.done || !stream_job->finished()) return;
+            if (++stream_job_seen_done < 4) return; // (its thread is still letting go of what it read: not waited for)
+            stream_job_seen_done = 0;
             stream_world = stream_job->take_world();
+            free_elsewhere(std::move(stream_job));
             stream_job.reset();
-            if (progress.cancelled) {
+            if (progress.cancelled || progress.failed) {
+                if (progress.failed && !progress.cancelled) log::warn("tile stream failed: " + progress.status);
+                stream_world = world::World{};
                 stream_phase = StreamPhase::Idle;
                 stream_status.clear();
                 set_stream_progress(0.f);
                 stream_cooldown_frames = 0;
-                if (stream_queued_focus && stream_queued_force) {
-                    auto f = *stream_queued_focus;
-                    stream_queued_focus.reset();
-                    stream_queued_force = false;
-                    begin_stream_diff(f);
-                } else {
-                    kick_queued_stream();
-                }
+                kick_queued_stream();
                 return;
             }
-            if (progress.failed) {
-                log::warn("tile stream failed: " + progress.status);
-                stream_phase = StreamPhase::Idle;
-                stream_status.clear();
-                set_stream_progress(0.f);
-                if (stream_queued_focus && stream_queued_force) {
-                    auto f = *stream_queued_focus;
-                    stream_queued_focus.reset();
-                    stream_queued_force = false;
-                    begin_stream_diff(f);
-                } else {
-                    kick_queued_stream();
-                }
-                return;
-            }
-            if (view_only) {
-                stream_phase = StreamPhase::PrepShiftMerge;
-                stream_status = "Diff merge...";
-                log::info("stream skip PersistTiles (VIEW-ONLY)");
-                return;
-            }
-            stream_phase = StreamPhase::PersistTiles;
-            stream_shift_i = 0; // index into stream_remove_grids while collecting
-            stream_persist_stage = 0;
-            stream_persist_payload.clear();
-            stream_persist_omsi = cfg.omsi_root;
-            stream_kick_terrain_cpu();
-            if (stream_persist_thread.joinable()) {
-                stream_persist_done = true;
-                stream_persist_thread.join();
-            }
-            stream_persist_done = true;
-            stream_status = omsi::ui::i18n::tr_lit("Guardando tiles...");
-            set_stream_progress(0.20f);
+            watch.what = "loaded";
+            stream_loaded();
             return;
         }
 
@@ -2028,9 +2165,19 @@
 
         if (stream_phase == StreamPhase::PrepShiftMerge) {
             auto _w_sub = omsi::MainThreadWatchdog::active_scope("stream.prep_shift_merge");
-            stream_add_meshes = stream_world.meshes();
+            watch.what = "merge";
+            stream_add_meshes.clear();
             stream_add_tiles.clear();
-            for (const auto& tw : stream_world.tiles()) stream_add_tiles.push_back(tw);
+            stream_stamp.reset();
+            if (stream_merge_job) { // (none when tiles only go)
+                if (!stream_merge_job->done.load(std::memory_order_acquire)) return;
+                stream_add_meshes = std::move(stream_merge_job->meshes);
+                stream_add_tiles = std::move(stream_merge_job->tiles);
+                stream_stamp = std::move(stream_merge_job->stamp);
+                stream_world = std::move(stream_merge_job->from);
+                free_elsewhere(std::move(stream_merge_job));
+                stream_merge_job.reset();
+            }
             stream_inflight_set.clear();
             stream_inflight_set.reserve(stream_add_tiles.size() * 2 + 8);
             for (const auto& t : stream_add_tiles) stream_inflight_set.insert(tile_key(t.grid_x, t.grid_y));
@@ -2046,6 +2193,20 @@
             (void)old_ox;
             (void)old_oy;
 
+            if (!stream_remove_grids.empty()) { // (what goes is freed by a worker: tens of thousands of strings)
+                std::unordered_set<std::int64_t> gone;
+                for (const auto& g : stream_remove_grids) gone.insert(tile_key(g.first, g.second));
+                std::vector<map::MapTileData> old;
+                for (auto& t : world.tiles_mut()) {
+                    if (!gone.count(tile_key(t.grid_x, t.grid_y))) continue;
+                    const auto gx = t.grid_x, gy = t.grid_y;
+                    old.push_back(std::move(t));
+                    t.grid_x = gx;
+                    t.grid_y = gy;
+                }
+                stream_tiles_gone += static_cast<int>(old.size());
+                free_elsewhere(std::move(old));
+            }
             world.unload_tiles(stream_remove_grids);
             world.merge_from(std::move(stream_world));
             {
@@ -2061,17 +2222,12 @@
             log::info("stream merge session_ox=" + std::to_string(tile_ox) + " session_oy=" +
                       std::to_string(tile_oy) + " remove=" + std::to_string(stream_remove_grids.size()) +
                       " add=" + std::to_string(stream_add_tiles.size()));
-            // Tree early-queue is time-sliced inside UploadTerrain (while CPU terrain builds) —
-            // never scan every tile/object on this frame (was a multi-ms hitch after merge).
             log_watch_scos("streamMerge");
             stream_build_remove_caches();
             stream_i = 0;
             stream_tree_i = 0;
             stream_shift_i = 0;
             stream_shift_pass = 0;
-            stream_early_tree_tile_i = 0;
-            stream_early_have_ids.clear();
-            stream_early_have_ids_ready = false;
             // Terrain/meshes FIRST — PrepShiftGpu (hide old splines) was blocking visible tiles at ~20%.
             stream_phase = StreamPhase::UploadTerrain;
             stream_status = "GPU add terrain...";
@@ -2084,245 +2240,105 @@
             auto _w_sub = omsi::MainThreadWatchdog::active_scope("stream.upload_terrain");
             stream_kick_terrain_cpu();
             stream_budget_begin();
-            // Stage 2: GPU append of one finished tile (CPU work already done on a worker).
-            {
+            // Stage 2: GPU append of a finished tile (CPU work already done on a worker), one a picture.
+            do {
                 TerrainGpuDone dn;
-                bool have = false;
                 {
                     std::lock_guard<std::mutex> lk(stream_terrain_q->mu);
-                    if (!stream_terrain_q->done.empty()) {
-                        dn = std::move(stream_terrain_q->done.front());
-                        stream_terrain_q->done.pop_front();
-                        have = true;
+                    if (stream_terrain_q->done.empty()) break;
+                    dn = std::move(stream_terrain_q->done.front());
+                    stream_terrain_q->done.pop_front();
+                }
+                stream_terrain_q->pending.fetch_sub(1);
+                bool already = false;
+                for (const auto& tc : terrain_chunks)
+                    if (tc.alive && tc.tile_gx == dn.gx && tc.tile_gy == dn.gy) already = true;
+                if (already || !stream_tile_wanted(dn.gx, dn.gy)) continue;
+                watch.what = "ground";
+                const auto t0 = std::chrono::steady_clock::now();
+                for (auto& tf : terrain_fields) {
+                    if (tf.grid_x != dn.gx || tf.grid_y != dn.gy) continue;
+                    apply_restamp_result(tf, std::move(dn.res));
+                    break;
+                }
+                terrain_detail_base[tile_key(dn.gx, dn.gy)] =
+                    dn.base ? std::move(dn.base) : std::make_shared<const gfx::BufferMesh>(dn.mesh);
+                {
+                    auto _w_mesh = omsi::MainThreadWatchdog::active_scope("stream.upload_terrain.append_mesh");
+                    if (renderer.append_textured_mesh(dn.mesh.vertices.data(),
+                                                      static_cast<std::uint32_t>(dn.mesh.vertices.size()),
+                                                      dn.mesh.indices.data(),
+                                                      static_cast<std::uint32_t>(dn.mesh.indices.size()),
+                                                      dn.texture_path, 0u)) {
+                        const std::size_t chunk = renderer.chunk_count() - 1;
+                        const auto wt = store_world_transposed(XMMatrixTranslation(dn.rx, dn.ry, 0.f));
+                        renderer.set_chunk_world_matrix(chunk, wt.data());
+                        register_terrain_chunk(chunk, dn.gx, dn.gy);
                     }
                 }
-                if (have) {
-                    stream_terrain_q->pending.fetch_sub(1);
-                    bool already = false;
-                    for (const auto& tc : terrain_chunks)
-                        if (tc.alive && tc.tile_gx == dn.gx && tc.tile_gy == dn.gy) already = true;
-                    if (!already && stream_tile_wanted(dn.gx, dn.gy)) {
-                        const auto t0 = std::chrono::steady_clock::now();
-                        for (auto& tf : terrain_fields) {
-                            if (tf.grid_x != dn.gx || tf.grid_y != dn.gy) continue;
-                            apply_restamp_result(tf, std::move(dn.res));
-                            break;
-                        }
-                        const double restamp_ms = std::chrono::duration<double, std::milli>(
-                                                      std::chrono::steady_clock::now() - t0).count();
-                        terrain_detail_base[tile_key(dn.gx, dn.gy)] =
-                            std::make_shared<const gfx::BufferMesh>(dn.mesh);
-                        {
-                            auto _w_mesh = omsi::MainThreadWatchdog::active_scope("stream.upload_terrain.append_mesh");
-                            if (renderer.append_textured_mesh(dn.mesh.vertices.data(),
-                                                              static_cast<std::uint32_t>(dn.mesh.vertices.size()),
-                                                              dn.mesh.indices.data(),
-                                                              static_cast<std::uint32_t>(dn.mesh.indices.size()),
-                                                              dn.texture_path, 0u)) {
-                                const std::size_t chunk = renderer.chunk_count() - 1;
-                                const auto wt = store_world_transposed(XMMatrixTranslation(dn.rx, dn.ry, 0.f));
-                                renderer.set_chunk_world_matrix(chunk, wt.data());
-                                register_terrain_chunk(chunk, dn.gx, dn.gy);
-                            }
-                        }
-                        const double ms = std::chrono::duration<double, std::milli>(
-                                              std::chrono::steady_clock::now() - t0).count();
-                        if (ms >= 8.0)
-                            log::warn("STREAM_TERRAIN_GPU_SLOW tile=(" + std::to_string(dn.gx) + "," +
-                                      std::to_string(dn.gy) + ") ms=" + std::to_string(ms) +
-                                      " restamp_ms=" + std::to_string(restamp_ms) +
-                                      " append_ms=" + std::to_string(ms - restamp_ms) +
-                                      " verts=" + std::to_string(dn.mesh.vertices.size()));
-                    }
-                }
-            }
-
-            // While terrain CPU runs: queue trees + upload cache-ready mesh clones (pipeline fill).
-            auto early_queue_trees_slice = [&]() {
-                auto _w_trees = omsi::MainThreadWatchdog::active_scope("stream.upload_terrain.early_trees");
-                if (stream_early_tree_tile_i >= stream_add_tiles.size()) return;
-                auto& have = stream_early_have_ids;
-                if (!stream_early_have_ids_ready) {
-                    have.clear();
-                    have.reserve(edit_objects.size() * 2 + stream_new_objects.size() * 2 + 16);
-                    for (const auto& o : edit_objects) have.insert(o.id);
-                    for (const auto& no : stream_new_objects) have.insert(no.id);
-                    stream_early_have_ids_ready = true;
-                }
-                int queued = 0;
-                while (stream_early_tree_tile_i < stream_add_tiles.size() && budget_ok()) {
-                    const auto& tile = stream_add_tiles[stream_early_tree_tile_i++];
-                    const auto [rx, ry] = tile_rel(tile.grid_x, tile.grid_y);
-                    std::unordered_set<std::int32_t> tile_sa;
-                    for (const auto& sa : tile.spline_attachments)
-                        if (sa.instance_id > 0) tile_sa.insert(sa.instance_id);
-                    for (const auto& o : tile.objects) {
-                        if (tile_sa.count(o.id) || editor_deleted_object_ids.count(o.id)) continue;
-                        const sco::SceneryObject* sco = cached_sco(o.sco_path);
-                        if (!sco || !sco->tree.valid) continue;
-                        if (have.count(o.id)) {
-                            if (!object_has_alive_gpu(o.id) && !spline_attach_spawn_ids.count(o.id)) {
-                                stream_new_objects.push_back({o.id, tile.grid_x, tile.grid_y});
-                                ++queued;
-                            }
-                            continue;
-                        }
-                        auto c = o;
-                        c.position.x += rx;
-                        c.position.y += ry;
-                        have.insert(c.id);
-                        edit_objects.push_back(std::move(c));
-                        stream_new_objects.push_back({c.id, tile.grid_x, tile.grid_y});
-                        ++queued;
-                    }
-                }
-                if (queued > 0)
-                    log::info("stream early-queue trees +" + std::to_string(queued) + " tot_new_obj=" +
-                              std::to_string(stream_new_objects.size()) + " tiles=" +
-                              std::to_string(stream_early_tree_tile_i) + "/" +
-                              std::to_string(stream_add_tiles.size()));
-            };
+                const double ms =
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                gov.learn(omsi::LoadGovernor::Kind::Terrain, 128ull * 1024ull, ms);
+                if (ms >= 8.0)
+                    log::warn("STREAM_TERRAIN_GPU_SLOW tile=(" + std::to_string(dn.gx) + "," + std::to_string(dn.gy) +
+                              ") ms=" + std::to_string(ms) + " verts=" + std::to_string(dn.mesh.vertices.size()));
+            } while (covered && budget_ok());
 
             stream_kick_mesh_tex_prefetch();
             const bool terrain_cpu_done = stream_terrain_cpu_done.load();
             if (terrain_cpu_done && stream_terrain_cpu_thread.joinable())
                 stream_terrain_cpu_thread.join();
 
-            // Pipeline: GPU-upload tiles as CPU slots appear (don't wait for the whole batch).
-            // Prefer terrain GPU over tree queue so budget isn't eaten before the expensive append.
-            std::size_t n = 0;
-            std::size_t bytes_used = 0;
+            // Stage 1: tiles whose heights are read go off to be stamped, the nearest first, whichever is ready. The
+            // snapshot they are stamped with has all of them in it already (StreamMergeJob).
             std::size_t missing_cpu = 0;
-            while (stream_i < stream_add_tiles.size() && budget_ok()) {
-                const auto tile_t0 = std::chrono::steady_clock::now();
-                const auto& tile = stream_add_tiles[stream_i];
-                bool terrain_already = false;
-                for (const auto& tc : terrain_chunks) {
-                    if (tc.alive && tc.tile_gx == tile.grid_x && tc.tile_gy == tile.grid_y) {
-                        terrain_already = true;
-                        break;
-                    }
-                }
-                if (terrain_already) {
+            for (std::size_t at = stream_i; at < stream_add_tiles.size() && budget_ok(); ++at) {
+                // Keep at most 4 tiles in flight (memory).
+                if (stream_terrain_q->pending.load() >= 4) break;
+                const std::int32_t gx = stream_add_tiles[at].grid_x, gy = stream_add_tiles[at].grid_y;
+                const auto done_with = [&]() { // (in front of those that still wait, whose order stays)
+                    std::rotate(stream_add_tiles.begin() + static_cast<std::ptrdiff_t>(stream_i),
+                                stream_add_tiles.begin() + static_cast<std::ptrdiff_t>(at),
+                                stream_add_tiles.begin() + static_cast<std::ptrdiff_t>(at + 1));
                     ++stream_i;
-                    ++n;
-                    omsi::FrameBudget::WorkCost skip{32ull * 1024ull, 0, 0, 0, 0, 0.02};
-                    if (gov.admit(frame_budget, omsi::LoadGovernor::Kind::Terrain, skip) ==
-                        omsi::FrameBudget::Admit::Defer)
-                        break;
-                    stream_charge(bytes_used, skip);
-                    gov.learn(omsi::LoadGovernor::Kind::Terrain, skip.bytes, 0.02);
+                };
+                bool terrain_already = false;
+                for (const auto& tc : terrain_chunks)
+                    if (tc.alive && tc.tile_gx == gx && tc.tile_gy == gy) terrain_already = true;
+                if (terrain_already) {
+                    done_with();
                     continue;
                 }
-
                 std::optional<editor::LocalTerrainTile> terr;
-                bool slot_present = false;
+                bool there = false;
                 {
                     std::lock_guard<std::mutex> lk(stream_terrain_cpu_slots_mu);
-                    const auto slot_it =
-                        stream_terrain_cpu_slots.find(tile_key(tile.grid_x, tile.grid_y));
-                    if (slot_it == stream_terrain_cpu_slots.end()) {
-                        slot_present = false;
-                    } else if (!slot_it->second) {
-                        log::warn("stream UploadTerrain build empty tile=(" +
-                                  std::to_string(tile.grid_x) + "," + std::to_string(tile.grid_y) + ")");
+                    const auto slot_it = stream_terrain_cpu_slots.find(tile_key(gx, gy));
+                    if (slot_it != stream_terrain_cpu_slots.end()) {
+                        there = true;
+                        terr = std::move(slot_it->second);
                         stream_terrain_cpu_slots.erase(slot_it);
-                        ++stream_i;
-                        ++n;
-                        continue;
-                    } else {
-                        slot_present = true;
-                        // Peek only — take after admit succeeds.
                     }
                 }
-                if (!slot_present) {
-                    // Still building this tile — yield; only treat as missing once CPU batch is done.
+                if (!there) {
+                    // Still building this tile; only treat as missing once CPU batch is done.
                     if (terrain_cpu_done) ++missing_cpu;
-                    break;
+                    continue;
                 }
-
-                omsi::FrameBudget::WorkCost cost{};
-                cost.bytes = 1024ull * 1024ull;
-                cost.vertices = 50000;
-                cost.indices = 100000;
-                cost.draws = 2;
-                // Cold terrain+tex is never a sub-ms job; underpredict → 400 ms Force hitch.
-                cost.est_ms = (std::max)(12.0, gov.predict(omsi::LoadGovernor::Kind::Terrain, cost.bytes));
-                if (gov.admit(frame_budget, omsi::LoadGovernor::Kind::Terrain, cost) ==
-                    omsi::FrameBudget::Admit::Defer)
-                    break;
-
-                {
-                    std::lock_guard<std::mutex> lk(stream_terrain_cpu_slots_mu);
-                    const auto slot_it =
-                        stream_terrain_cpu_slots.find(tile_key(tile.grid_x, tile.grid_y));
-                    if (slot_it == stream_terrain_cpu_slots.end() || !slot_it->second) {
-                        if (terrain_cpu_done) ++missing_cpu;
-                        break;
-                    }
-                    terr = std::move(slot_it->second);
-                    stream_terrain_cpu_slots.erase(slot_it);
+                done_with();
+                if (!terr) {
+                    log::warn("stream UploadTerrain build empty tile=(" + std::to_string(gx) + "," + std::to_string(gy) + ")");
+                    continue;
                 }
-
-                ++stream_i;
-                ++n;
+                watch.what = "heights";
                 float size_m = map::kStandardTileMeters;
-                if (const auto* m = world.tile_layout().find_grid(tile.grid_x, tile.grid_y)) size_m = m->size_meters;
-                const auto [rx, ry] = tile_rel(tile.grid_x, tile.grid_y);
-                // PrepLists has not merged this tile's SLI/SCO into edit_* yet — temporarily
-                // append them (editor XY) so AlignTerrain stamps into RAM before the GPU upload.
-                const std::size_t sli_mark = edit_splines.size();
-                const std::size_t obj_mark = edit_objects.size();
-                const std::size_t att_mark = edit_attachments.size();
-                const std::size_t sa_mark = edit_spline_attachments.size();
-                {
-                    std::unordered_set<std::int32_t> have_sli;
-                    have_sli.reserve(edit_splines.size() * 2 + tile.splines.size() + 1);
-                    for (const auto& s : edit_splines) have_sli.insert(s.id);
-                    for (const auto& s : tile.splines) {
-                        if (have_sli.count(s.id)) continue;
-                        auto c = s;
-                        c.position.x += rx;
-                        c.position.y += ry;
-                        edit_splines.push_back(std::move(c));
-                    }
-                    std::unordered_set<std::int32_t> have_obj;
-                    have_obj.reserve(edit_objects.size() * 2 + tile.objects.size() + 1);
-                    for (const auto& o : edit_objects) have_obj.insert(o.id);
-                    for (const auto& o : tile.objects) {
-                        if (have_obj.count(o.id)) continue;
-                        auto c = o;
-                        c.position.x += rx;
-                        c.position.y += ry;
-                        edit_objects.push_back(std::move(c));
-                    }
-                    std::unordered_map<std::int32_t, std::size_t> temp_object_index;
-                    temp_object_index.reserve(edit_objects.size() * 2 + 1);
-                    for (std::size_t oi = 0; oi < edit_objects.size(); ++oi)
-                        temp_object_index.try_emplace(edit_objects[oi].id, oi);
-                    for (const auto& a : tile.attachments) {
-                        if (a.align_terrain) {
-                            if (const auto it = temp_object_index.find(a.child_id); it != temp_object_index.end())
-                                edit_objects[it->second].align_terrain = true;
-                        }
-                        edit_attachments.push_back(a);
-                    }
-                    if (!tile.attachments.empty()) attach_pending = true; // hang them on without a camera move
-                    for (const auto& sa : tile.spline_attachments) {
-                        EditSplineAttachmentEntry e{};
-                        e.att = sa;
-                        e.tile_gx = tile.grid_x;
-                        e.tile_gy = tile.grid_y;
-                        e.tile_spline_count = static_cast<std::int32_t>(tile.splines.size());
-                        edit_spline_attachments.push_back(std::move(e));
-                    }
-                }
-                // Snapshot the stamping inputs while the tile's SLI/SCO are temporarily merged in edit_*.
-                const auto restamp_ctx = make_restamp_context();
+                if (const auto* m = world.tile_layout().find_grid(gx, gy)) size_m = m->size_meters;
+                const auto rel = tile_rel(gx, gy);
+                const float rx = rel.first, ry = rel.second;
                 {
                     bool found = false;
                     for (auto& tf : terrain_fields) {
-                        if (tf.grid_x != tile.grid_x || tf.grid_y != tile.grid_y) continue;
+                        if (tf.grid_x != gx || tf.grid_y != gy) continue;
                         tf.rel_x = rx;
                         tf.rel_y = ry;
                         tf.size_m = size_m;
@@ -2333,8 +2349,8 @@
                     }
                     if (!found) {
                         TerrainHeightField field{};
-                        field.grid_x = tile.grid_x;
-                        field.grid_y = tile.grid_y;
+                        field.grid_x = gx;
+                        field.grid_y = gy;
                         field.rel_x = rx;
                         field.rel_y = ry;
                         field.size_m = size_m;
@@ -2343,61 +2359,38 @@
                         terrain_fields.push_back(std::move(field));
                     }
                 }
-                edit_splines.resize(sli_mark);
-                edit_objects.resize(obj_mark);
-                edit_attachments.resize(att_mark);
-                edit_spline_attachments.resize(sa_mark);
-                {
-                    auto tp = std::make_shared<editor::LocalTerrainTile>(std::move(*terr));
-                    stream_terrain_q->pending.fetch_add(1);
-                    const std::int32_t gx = tile.grid_x, gy = tile.grid_y;
-                    const float rx_c = rx, ry_c = ry; // structured bindings cannot be captured (C++17)
-                    omsi::JobSystem::global().submit(
-                        [q = stream_terrain_q, tp, restamp_ctx, gx, gy, rx_c, ry_c, size_m]() {
-                            TerrainGpuDone dn;
-                            dn.gx = gx;
-                            dn.gy = gy;
-                            dn.rx = rx_c;
-                            dn.ry = ry_c;
-                            dn.texture_path = tp->texture_path;
-                            try {
-                                restamp_ctx->ensure_prepared();
-                                dn.res = restamp_ctx->stamp_tile(tp->heights, rx_c, ry_c, size_m);
-                                dn.mesh = tp->mesh;
-                                // Uncut 61x61 grid only (3.7 k vertices instead of 1-2 M): the cut mesh is built
-                                // later by pump_terrain_detail, and only for tiles within 2 tiles of the camera.
-                                editor::apply_heightfield_to_terrain_mesh(dn.mesh, dn.res.heights, size_m);
-                                if (!dn.texture_path.empty())
-                                    gfx::dx12::prefetch_textures_cpu({dn.texture_path}); // decode off the UI thread
-                            } catch (...) {
-                                dn.mesh = tp->mesh; // fall back to the unstamped mesh
-                            }
-                            std::lock_guard<std::mutex> lk(q->mu);
-                            q->done.push_back(std::move(dn));
-                        },
-                        omsi::JobSystem::Priority::High);
-                }
-                const auto tile_ms = std::chrono::duration<double, std::milli>(
-                                         std::chrono::steady_clock::now() - tile_t0)
-                                         .count();
-                frame_budget.charge(tile_ms, cost);
-                gov.learn(omsi::LoadGovernor::Kind::Terrain, cost.bytes, tile_ms);
-                bytes_used += static_cast<std::size_t>(cost.bytes);
-                // [PERF] Hard-abort: a terrain tile dispatches a worker immediately but the
-                // main-thread cost (slot peek, set-matrix, push TerrainChunk) can still spike
-                // if the slot was taken synchronously. Exit after any tile that busted 2× budget.
-                if (tile_ms > frame_budget.cpu_ms_hard * 2.0 && frame_budget.cpu_ms_hard > 0.5) {
-                    log::warn("STREAM_HARD_ABORT phase=UploadTerrain frame=" + std::to_string(g_editor_frame_id) +
-                              " ms=" + std::to_string(tile_ms) +
-                              " budget=" + std::to_string(frame_budget.cpu_ms_hard));
-                    break;
-                }
-                // Keep at most 3 tiles in flight (memory); otherwise let the loop queue more this frame.
-                if (stream_terrain_q->pending.load() >= 3) break;
-                continue;
+                if (!stream_stamp) stream_stamp = make_restamp_context(); // (the merge worker failed)
+                auto tp = std::make_shared<editor::LocalTerrainTile>(std::move(*terr));
+                stream_terrain_q->pending.fetch_add(1);
+                omsi::JobSystem::global().submit(
+                    [q = stream_terrain_q, tp, stamp = stream_stamp, gx, gy, rx, ry, size_m]() {
+                        TerrainGpuDone dn;
+                        dn.gx = gx;
+                        dn.gy = gy;
+                        dn.rx = rx;
+                        dn.ry = ry;
+                        dn.texture_path = tp->texture_path;
+                        try {
+                            stamp->ensure_prepared();
+                            dn.res = stamp->stamp_tile(tp->heights, rx, ry, size_m);
+                            dn.mesh = tp->mesh;
+                            // Uncut 61x61 grid only (3.7 k vertices instead of 1-2 M): the cut mesh is built
+                            // later by pump_terrain_detail, and only for tiles within 2 tiles of the camera.
+                            editor::apply_heightfield_to_terrain_mesh(dn.mesh, dn.res.heights, size_m);
+                            if (!dn.texture_path.empty())
+                                gfx::dx12::prefetch_textures_cpu({dn.texture_path}); // decode off the UI thread
+                        } catch (...) {
+                            dn.mesh = tp->mesh; // fall back to the unstamped mesh
+                        }
+                        try {
+                            dn.base = std::make_shared<const gfx::BufferMesh>(dn.mesh);
+                        } catch (...) {
+                        }
+                        std::lock_guard<std::mutex> lk(q->mu);
+                        q->done.push_back(std::move(dn));
+                    },
+                    omsi::JobSystem::Priority::High);
             }
-            // Fill leftover with tree queue while more CPU tiles cook.
-            if (budget_ok()) early_queue_trees_slice();
             if (missing_cpu > 0) {
                 bool slots_empty = false;
                 {
@@ -2494,6 +2487,14 @@
                         matl = &matl_store;
                     }
                 }
+                // (read by a worker first, with its textures; the ones that are not go to the back meanwhile)
+                if (const auto& src = pm.source_path.empty() ? pm.o3d->path() : pm.source_path; !o3d_assets_ready(src)) {
+                    submit_o3d_assets(src);
+                    if (++rotated >= stream_add_meshes.size() - stream_i || !budget_ok()) break;
+                    std::rotate(stream_add_meshes.begin() + static_cast<std::ptrdiff_t>(stream_i),
+                                stream_add_meshes.begin() + static_cast<std::ptrdiff_t>(stream_i + 1), stream_add_meshes.end());
+                    continue;
+                }
                 auto wcost_peek = estimate_stream_mesh_cost(pm, matl);
                 const std::string mesh_key = pm.source_path.string();
                 {
@@ -2514,7 +2515,7 @@
                     const auto chunk_opt = append_or_clone_o3d(*pm.o3d, pm.source_path, matl, pm.sco_path);
                     if (!chunk_opt) {
                         const auto wait_path = pm.source_path.empty() ? pm.o3d->path() : pm.source_path;
-                        if (!o3d::prepared_vertex_cache().ready(wait_path)) {
+                        if (!o3d::prepared_vertex_cache().ready(wait_path) && !o3d::prepared_vertex_cache().failed(wait_path)) {
                             omsi::JobSystem::global().submit(
                                 [wait_path]() { o3d::prepared_vertex_cache().ensure_path(wait_path); },
                                 omsi::JobSystem::Priority::High);
@@ -2660,7 +2661,7 @@
             };
             // Unload has its own share (OpenOMSI Streamer::update): what the frame has left, at least half a
             // slice — never a fixed count (128/frame left 5000 doomed chunks for 40 slow frames).
-            const double unload_ms = (std::max)(gov.remaining_ms(), gov.slice_ms() * 0.5);
+            const double unload_ms = covered ? (std::max)(gov.remaining_ms(), gov.slice_ms() * 0.5) : stream_ms;
             const auto gpu_hide_deadline =
                 std::chrono::steady_clock::now() +
                 std::chrono::duration_cast<std::chrono::steady_clock::duration>(
@@ -2901,29 +2902,31 @@
                 auto& j = *stream_lists_job;
                 stream_lists_job_ms = j.job_ms;
                 edit_objects = std::move(j.objects);
-                xform_soa.rebuild_from(edit_objects);
+                xform_soa = std::move(j.soa);
+                stream_obj_at = std::move(j.obj_at);
+                stream_obj_at_n = edit_objects.size();
+                stream_stamp = std::move(j.stamp);
                 edit_splines = std::move(j.splines);
+                // (what was selected, at its new place in the lists)
+                selected_spline = -1;
+                selected_object = -1;
+                if (stream_keep_sid >= 0)
+                    for (std::size_t i = 0; i < edit_splines.size(); ++i)
+                        if (edit_splines[i].id == stream_keep_sid) {
+                            selected_spline = static_cast<int>(i);
+                            break;
+                        }
+                if (stream_keep_oid >= 0)
+                    if (const auto* o = stream_object(stream_keep_oid)) selected_object = static_cast<int>(o - edit_objects.data());
                 edit_attachments = std::move(j.attachments);
                 attach_pending = true; // the streamed tiles' [attachObj]s: hang them on
                 edit_spline_attachments = std::move(j.spline_attachments);
-                // attachObj AlignTerrain tag lives on the attachment — mirror onto child SCO.
-                // Index IDs once instead of scanning all objects for every attachment.
-                {
-                    std::unordered_map<std::int32_t, std::size_t> object_index;
-                    object_index.reserve(edit_objects.size() * 2 + 1);
-                    for (std::size_t oi = 0; oi < edit_objects.size(); ++oi)
-                        object_index.try_emplace(edit_objects[oi].id, oi);
-                    for (const auto& a : edit_attachments) {
-                        if (!a.align_terrain) continue;
-                        if (const auto it = object_index.find(a.child_id); it != object_index.end())
-                            edit_objects[it->second].align_terrain = true;
-                    }
-                }
                 if (stream_add_tiles.empty() && !j.add_tiles.empty())
                     stream_add_tiles = std::move(j.add_tiles);
                 tile_local_spline_edit_idx = std::move(j.local_sli_idx);
                 global_spline_index = std::move(j.global_index);
                 stream_new_objects = std::move(j.new_objects);
+                stream_new_xy = true;
                 stream_new_spline_ids = std::move(j.new_spline_ids);
                 stream_sa_enqueue_buf = std::move(j.sa_enqueue);
                 stream_lists_sa_doomed = std::move(j.sa_doomed);
@@ -2960,7 +2963,9 @@
                 }
                 // UploadTerrain ran before these lists existed — restamp RAM then force GPU reload
                 // so AlignTerrain under .sco/.sli is visible in viewer/stream (not only after brush).
+                free_elsewhere(std::move(stream_lists_job));
                 stream_lists_job.reset();
+                stream_changed_tiles.clear();
                 sa_pause_lists = false;
                 stream_restamp_i = 0;
                 stream_restamp_submitted = false;
@@ -2990,12 +2995,25 @@
                         in.size_m = tf.size_m;
                         batch.push_back(std::move(in));
                     }
-                    terrain_restamp_queue.submit(make_restamp_context(), std::move(batch));
+                    if (!stream_stamp) stream_stamp = make_restamp_context(); // (the lists' worker failed)
+                    terrain_restamp_queue.submit(stream_stamp, std::move(batch));
                 }
-                for (auto& d : terrain_restamp_queue.drain()) {
+                const auto same_ground = [](const TerrainHeightField& tf, const editor::TerrainRestampResult& r) {
+                    if (tf.heights != r.heights) return false;
+                    if (!r.has_cut_data) return true;
+                    if (tf.hole_mask != r.hole_mask || tf.polycut_rings.size() != r.polycut_rings.size()) return false;
+                    for (std::size_t i = 0; i < r.polycut_rings.size(); ++i) {
+                        const auto &a = tf.polycut_rings[i], &b = r.polycut_rings[i];
+                        if (a.x != b.x || a.y != b.y || a.z != b.z) return false;
+                    }
+                    return true;
+                };
+                watch.what = "stamped";
+                for (auto& d : terrain_restamp_queue.drain(covered ? static_cast<std::size_t>(-1) : 8)) {
                     for (auto& tf : terrain_fields) {
                         if (tile_key(tf.grid_x, tf.grid_y) != d.key) continue;
                         if (tf.restamp_token == d.token) { // else a newer synchronous restamp won
+                            if (!same_ground(tf, d.result)) stream_changed_tiles.emplace_back(tf.grid_x, tf.grid_y);
                             apply_restamp_result(tf, std::move(d.result));
                             tf.restamp_token = 0;
                         }
@@ -3007,28 +3025,30 @@
                                 std::to_string(terrain_fields.size());
                 if (terrain_restamp_queue.outstanding() > 0) return;
                 stream_restamp_submitted = false;
-                terrain_align_gpu_reload_tiles.clear();
-                // All RAM heightfields were restamped by the time-sliced pass above. Only queue
-                // GPU-resident terrain chunks; uploading every map tile here was forcing the editor
-                // to materialize the whole map in GPU memory and invalidating shadows continuously.
-                terrain_align_gpu_reload_tiles.reserve(terrain_chunks.size());
-                {
-                    std::unordered_set<std::uint64_t> queued_tiles;
-                    queued_tiles.reserve(terrain_chunks.size() * 2 + 1);
-                    for (const auto& tc : terrain_chunks) {
-                        if (!tc.alive) continue;
-                        const auto key = (static_cast<std::uint64_t>(static_cast<std::uint32_t>(tc.tile_gx)) << 32) |
-                                         static_cast<std::uint32_t>(tc.tile_gy);
-                        if (!queued_tiles.insert(key).second) continue;
-                        const bool has_field = std::any_of(terrain_fields.begin(), terrain_fields.end(),
-                            [&](const TerrainHeightField& tf) { return tf.grid_x == tc.tile_gx && tf.grid_y == tc.tile_gy; });
-                        if (has_field) terrain_align_gpu_reload_tiles.emplace_back(tc.tile_gx, tc.tile_gy);
+                free_elsewhere(std::move(stream_stamp));
+                stream_stamp.reset();
+                // Only the ground the stamping changed goes up again: the new tiles came with these very heights, and the
+                // old ones (all of them went up anew after every load) change where a road of a new tile crosses over.
+                // (a whole look at them asked for by an edit meanwhile is left as it is)
+                if (!terrain_align_gpu_dirty || terrain_align_gpu_reload_only) {
+                    std::vector<std::pair<std::int32_t, std::int32_t>> again;
+                    if (terrain_align_gpu_dirty) again = std::move(terrain_align_gpu_reload_tiles);
+                    for (const auto& c : stream_changed_tiles)
+                        if (std::find(again.begin(), again.end(), c) == again.end() &&
+                            std::any_of(terrain_chunks.begin(), terrain_chunks.end(), [&](const auto& tc) {
+                                return tc.alive && tc.tile_gx == c.first && tc.tile_gy == c.second;
+                            }))
+                            again.push_back(c);
+                    terrain_align_gpu_reload_tiles = std::move(again);
+                    if (!terrain_align_gpu_reload_tiles.empty()) {
+                        terrain_align_gpu_reload_only = true;
+                        terrain_align_gpu_needs_restamp = false; // restamp pass above already covered all RAM fields
+                        terrain_align_gpu_reload_i = 0;
+                        terrain_align_gpu_dirty = true;
                     }
                 }
-                terrain_align_gpu_reload_only = true;
-                terrain_align_gpu_needs_restamp = false; // restamp pass above already covered all RAM fields
-                terrain_align_gpu_reload_i = 0;
-                terrain_align_gpu_dirty = true;
+                log::info("stream ground stamped again: " + std::to_string(stream_changed_tiles.size()) + " of " +
+                          std::to_string(terrain_fields.size()) + " tiles changed");
                 ++editor_obj_tile_epoch;
                 editor_visual_cull_cache_dirty = true;
                 stream_lists_pass = 3;
@@ -3053,27 +3073,13 @@
 
             // Pass 6: global index + enqueue SA (spawn is pumped later with tiny budget).
             if (stream_lists_pass == 6) {
-                for (const std::size_t ei : stream_sa_enqueue_buf)
-                    fill_sa_parent_spline_id(edit_spline_attachments[ei]);
+                watch.what = "attached";
+                for (; stream_i < stream_sa_enqueue_buf.size(); ++stream_i) {
+                    if ((stream_i & 15u) == 15u && !budget_ok()) return;
+                    fill_sa_parent_spline_id(edit_spline_attachments[stream_sa_enqueue_buf[stream_i]]);
+                }
+                stream_i = 0;
                 if (!stream_sa_enqueue_buf.empty()) enqueue_sa_spawn(stream_sa_enqueue_buf);
-                selected_spline = -1;
-                selected_object = -1;
-                if (stream_keep_sid >= 0) {
-                    for (std::size_t i = 0; i < edit_splines.size(); ++i) {
-                        if (edit_splines[i].id == stream_keep_sid) {
-                            selected_spline = static_cast<int>(i);
-                            break;
-                        }
-                    }
-                }
-                if (stream_keep_oid >= 0) {
-                    for (std::size_t i = 0; i < edit_objects.size(); ++i) {
-                        if (edit_objects[i].id == stream_keep_oid) {
-                            selected_object = static_cast<int>(i);
-                            break;
-                        }
-                    }
-                }
                 log_watch_scos("streamPrepListsAfter");
                 stream_lists_pass = 7;
                 stream_status = "Diff lists (remap)…";
@@ -3082,11 +3088,6 @@
 
             if (stream_lists_pass == 7) {
                 remap_marquee_and_group_after_stream();
-                // Mouse may have moved during passes 0-6 — reprioritize before the heavy tail.
-                {
-                    const auto [fx, fy] = stream_sort_focus_xy();
-                    sort_add_tiles_by_focus(fx, fy);
-                }
                 stream_lists_pass = 8;
                 stream_i = 0;
                 stream_status = "Diff lists (revive bg)…";
@@ -3108,10 +3109,6 @@
                 editor_visual_cull_cache_dirty = true;
                 stream_i = 0;
                 stream_tree_i = 0;
-                {
-                    const auto [fx, fy] = stream_sort_focus_xy();
-                    sort_add_tiles_by_focus(fx, fy);
-                }
                 // The streets go in before the objects: they are what one looks at first after a jump, and with
                 // thousands of houses and trees ahead of them the ground stayed bare for a quarter of a minute.
                 stream_phase = StreamPhase::UploadSplines;
@@ -3120,57 +3117,6 @@
                 stream_spline_warm_kicked = false;
                 stream_spline_warm_done.store(true, std::memory_order_release);
                 log::info("stream UploadSplines begin n=" + std::to_string(stream_new_spline_ids.size()));
-                // Fan-out CPU prepare on JobSystem workers. Everything that touches disk (load_sco, .o3d
-                // vertex prep, tree texture decode) runs here, never on the main thread. Old code did an
-                // O(new*edit_objects) scan and a synchronous load_sco per object on the UI thread.
-                {
-                    stream_sco_requested.clear();
-                    stream_sco_wait_frames = 0;
-                    struct PrepItem { std::filesystem::path sco; std::string tree_tex; };
-                    std::unordered_map<std::int32_t, const map::MapObjectInst*> by_id_prep;
-                    by_id_prep.reserve(edit_objects.size() * 2 + 8);
-                    for (const auto& o : edit_objects) by_id_prep.emplace(o.id, &o);
-                    std::vector<PrepItem> items;
-                    std::unordered_set<std::string> seen_prep;
-                    for (const auto& no : stream_new_objects) {
-                        const auto it = by_id_prep.find(no.id);
-                        if (it == by_id_prep.end()) continue;
-                        const auto& o = *it->second;
-                        if (!seen_prep.insert(o.sco_path.string() + "|" + o.tree_texture).second) continue;
-                        items.push_back({o.sco_path, o.tree_texture});
-                        stream_sco_requested.insert(o.sco_path.string());
-                    }
-                    const unsigned nw = (std::max)(1u, omsi::JobSystem::global().worker_count());
-                    const std::size_t nitems = items.size();
-                    const std::size_t chunk = (std::max)(std::size_t{4}, (nitems + nw - 1) / nw);
-                    const auto omsi_root_copy = cfg.omsi_root;
-                    for (std::size_t base = 0; base < nitems; base += chunk) {
-                        const std::size_t end = (std::min)(nitems, base + chunk);
-                        std::vector<PrepItem> part(items.begin() + static_cast<std::ptrdiff_t>(base),
-                                                   items.begin() + static_cast<std::ptrdiff_t>(end));
-                        omsi::JobSystem::global().submit(
-                            [part = std::move(part), omsi_root_copy]() {
-                                std::vector<std::filesystem::path> tex_paths;
-                                for (const auto& it : part) {
-                                    try {
-                                        const sco::SceneryObject* sco = sco::load_sco(it.sco);
-                                        if (!sco) continue;
-                                        if (sco->tree.valid) {
-                                            const std::string& tn = !it.tree_tex.empty() ? it.tree_tex : sco->tree.texture;
-                                            if (auto tp = gfx::dx12::resolve_texture_path(it.sco, tn, omsi_root_copy))
-                                                tex_paths.push_back(*tp);
-                                        } else {
-                                            for (const auto& m : sco->meshes)
-                                                if (m.is_o3d) o3d::prepared_vertex_cache().ensure_path(m.mesh_file);
-                                        }
-                                    } catch (...) {
-                                    }
-                                }
-                                if (!tex_paths.empty()) gfx::dx12::prefetch_textures_cpu(tex_paths);
-                            },
-                            omsi::JobSystem::Priority::High);
-                    }
-                }
                 return;
             }
             return;
@@ -3180,359 +3126,115 @@
             auto _w_sub = omsi::MainThreadWatchdog::active_scope("stream.upload_scenery");
             o3d_defer_if_unready = true;
             stream_budget_begin();
-            // Ensure minimum budget for loading phase to prevent starvation
-            frame_budget.cpu_ms_hard = (std::max)(frame_budget.cpu_ms_hard, 4.0);
-            frame_budget.cpu_ms_soft = frame_budget.cpu_ms_hard * 0.85;
-            std::size_t n = 0;
-            std::size_t bytes_used = 0;
-            std::unordered_set<std::int32_t> alive_ids;
-            alive_ids.reserve(scene_places.size() * 2 + 8);
-            for (const auto& sp : scene_places)
-                if (sp.alive) alive_ids.insert(sp.object_id);
-            std::unordered_map<std::int32_t, map::MapObjectInst*> by_id;
-            by_id.reserve(edit_objects.size() * 2 + 8);
-            for (auto& o : edit_objects) by_id[o.id] = &o;
-            // How many were looked at and put back since one last went in. It goes on from frame to frame: with ten
-            // thousand waiting for a slow disk a whole round took 150 ms, now a frame does the part it has time for.
-            static std::size_t s_round = 0;
-            std::size_t rotated = s_round;
-            s_round = 0;
-            const auto out_of_time = [&] {
-                if (rotated % 32 != 0 || frame_budget.time_ok()) return false;
-                s_round = n > 0 ? 0 : rotated;
-                return true;
-            };
-            // when an object last went in (restarted with each load)
-            static std::chrono::steady_clock::time_point s_sco_progress{}, s_sco_call{};
-            if (const auto now = std::chrono::steady_clock::now(); true) {
-                if (now - s_sco_call > std::chrono::seconds(2)) s_sco_progress = now;
-                s_sco_call = now;
+            const double now_s = glfwGetTime();
+            // The nearest to the camera first, wherever it has got to meanwhile.
+            const bool opened = !stream_new_xy;
+            if (opened) { // (the map being opened: they came without their places)
+                for (auto& no : stream_new_objects)
+                    if (const auto* o = stream_object(no.id)) no.x = o->position.x, no.y = o->position.y;
+                stream_new_xy = true;
+                stream_scenery_t0 = stream_moved_t = now_s;
             }
-            while (stream_i < stream_new_objects.size()) {
-                const auto& no = stream_new_objects[stream_i];
+            if (stream_i < stream_new_objects.size() && (stream_sorted_t < 0.0 || now_s - stream_sorted_t > 1.0)) {
+                stream_sorted_t = now_s;
+                const float cx = camera.target_x, cy = camera.target_y;
+                const auto off = [&](const StreamNewObject& o) { return (o.x - cx) * (o.x - cx) + (o.y - cy) * (o.y - cy); };
+                std::sort(stream_new_objects.begin() + static_cast<std::ptrdiff_t>(stream_i), stream_new_objects.end(),
+                          [&](const StreamNewObject& a, const StreamNewObject& b) { return off(a) < off(b); });
+                stream_scan = stream_i;
+            }
+            if (opened) { // (their kinds, the nearest asked for last: the pool takes that one first)
+                std::vector<const map::MapObjectInst*> first;
+                std::unordered_set<std::wstring> seen;
+                for (const auto& no : stream_new_objects)
+                    if (const auto* o = stream_object(no.id); o && seen.insert(stream_kind_of(o->sco_path, o->tree_texture)).second)
+                        first.push_back(o);
+                for (auto it = first.rbegin(); it != first.rend(); ++it)
+                    stream_ask_kind(stream_kind_of((*it)->sco_path, (*it)->tree_texture), (*it)->sco_path, (*it)->tree_texture);
+            }
+            std::size_t n = 0, waiting = 0;
+            // What is not read yet is passed over and stays where it is in the queue; the look over it goes on in the next
+            // picture where it stopped, some hundreds a picture.
+            const std::size_t most_looks = covered ? stream_new_objects.size() : std::size_t{300};
+            for (std::size_t looks = 0; stream_i < stream_new_objects.size() && looks < most_looks; ++looks) {
+                if ((looks & 31u) == 31u && !budget_ok()) break;
+                if (stream_scan < stream_i || stream_scan >= stream_new_objects.size()) stream_scan = stream_i;
+                const std::size_t at = stream_scan;
+                const StreamNewObject no = stream_new_objects[at];
+                const auto done_with = [&]() { // (in front of those that still wait, whose order stays)
+                    std::rotate(stream_new_objects.begin() + static_cast<std::ptrdiff_t>(stream_i),
+                                stream_new_objects.begin() + static_cast<std::ptrdiff_t>(at),
+                                stream_new_objects.begin() + static_cast<std::ptrdiff_t>(at + 1));
+                    ++stream_i;
+                    ++stream_scan;
+                };
                 if (no.tile_gx != -2000000000 && !stream_tile_wanted(no.tile_gx, no.tile_gy)) {
-                    ++stream_i;
+                    // (its tile is still there, out of the ring for now: it goes in with the load that wants it again)
+                    if (world.has_tile(no.tile_gx, no.tile_gy)) stream_carry.push_back(no);
+                    done_with();
                     continue;
                 }
-                if (alive_ids.count(no.id)) {
-                    ++stream_i;
+                map::MapObjectInst* obj = object_has_alive_gpu(no.id) ? nullptr : stream_object(no.id);
+                if (!obj || editor_deleted_object_ids.count(no.id)) {
+                    done_with();
                     continue;
                 }
-                auto it = by_id.find(no.id);
-                if (it == by_id.end()) {
-                    ++stream_i;
+                const bool read = stream_kind_ready(*obj);
+                const sco::SceneryObject* kind = read ? cached_sco(obj->sco_path) : nullptr;
+                if (!read || (kind && !stream_kind_whole(*obj, *kind))) {
+                    ++waiting;
+                    ++stream_scan;
                     continue;
                 }
-                map::MapObjectInst* obj = it->second;
-                // .sco not parsed yet: never read disk on the main thread. Make sure a worker is loading it,
-                // rotate this object to the back and move on. After ~10 s of waiting fall through (missing file).
-                if (!sco::peek_sco(obj->sco_path) && stream_sco_wait_frames < 600) {
-                    const std::string sk = obj->sco_path.string();
-                    if (stream_sco_requested.insert(sk).second) {
-                        const auto sp_copy = obj->sco_path;
-                        omsi::JobSystem::global().submit(
-                            [sp_copy]() {
-                                try { (void)sco::load_sco(sp_copy); } catch (...) {}
-                            },
-                            omsi::JobSystem::Priority::High);
-                    }
-                    const std::size_t left_sco = stream_new_objects.size() - stream_i;
-                    if (rotated >= left_sco) {
-                        ++stream_sco_wait_frames;
-                        break; // everything left is still loading: yield this frame
-                    }
-                    std::rotate(stream_new_objects.begin() + static_cast<std::ptrdiff_t>(stream_i),
-                                stream_new_objects.begin() + static_cast<std::ptrdiff_t>(stream_i + 1),
-                                stream_new_objects.end());
-                    ++rotated;
-                    if (out_of_time()) break;
-                    continue;
-                }
-                omsi::FrameBudget::WorkCost cost = kTreeCost;
-                cost.est_ms = 0.05;
-                if (const sco::SceneryObject* sco = cached_sco(obj->sco_path)) {
-                    if (!sco->tree.valid) {
-                        const auto& hw = omsi::HardwareProfile::global();
-                        cost.bytes = 0;
-                        cost.vertices = 0;
-                        cost.indices = 0;
-                        cost.draws = 0;
-                        bool all_ready = !sco->meshes.empty();
-                        for (const auto& mesh_ref : sco->meshes) {
-                            ++cost.draws;
-                            if (mesh_ref.is_o3d) {
-                                if (const auto* pv = o3d::prepared_vertex_cache().try_get(mesh_ref.mesh_file)) {
-                                    cost.vertices += pv->size();
-                                    cost.bytes += pv->size() * sizeof(o3d::Vertex);
-                                } else {
-                                    all_ready = false;
-                                    cost.bytes += 64ull * 1024ull;
-                                    cost.vertices += 512;
-                                }
-                            } else {
-                                cost.bytes += 32ull * 1024ull;
-                            }
-                        }
-                        if (cost.bytes == 0) cost.bytes = 32ull * 1024ull;
-                        if (cost.draws == 0) cost.draws = 1;
-                        const int n_files = static_cast<int>((std::max)(std::size_t{1}, sco->meshes.size()));
-                        if (all_ready) {
-                            cost.est_ms = static_cast<double>(cost.bytes) /
-                                          (static_cast<double>(hw.memcpy_bps) / 1000.0) +
-                                          0.25;
-                            // First GPU spawn still pays texture bind / PSO — floor above "free".
-                            cost.est_ms = (std::max)(cost.est_ms, 1.25);
-                            cost.weight = 1.0;
-                            cost.touches_io = false;
-                        } else {
-                            cost.est_ms = 0.2 + static_cast<double>(n_files) * hw.disk_open_ms +
-                                          (static_cast<double>(cost.bytes) / (hw.disk_read_mbps * 1024.0 * 1024.0)) *
-                                              1000.0;
-                            // Cold SCO open is never a sub-ms job; underpredict → Force hitch.
-                            cost.est_ms = (std::max)(cost.est_ms, 4.0 + static_cast<double>(n_files) * 1.5);
-                            cost.weight = hw.io_weight;
-                            cost.touches_io = true;
-                        }
-                    }
-                }
-                bool assets_pending = false;
-                if (const sco::SceneryObject* sco = cached_sco(obj->sco_path); sco && !sco->tree.valid) {
-                    // The [matl] maps of the .sco too (envmap, nightmap, transmap, lightmap, a diffuse of its own):
-                    // only the .o3d's own textures were decoded ahead, these were read and decoded on the main
-                    // thread while the object was created (load_texture_file from upload_mesh_gpu)
-                    if (!sco->materials.empty()) {
-                        const std::string mk = "m:" + obj->sco_path.lexically_normal().string();
-                        if (!other_assets_ready(mk)) {
-                            std::filesystem::path base;
-                            for (const auto& mr : sco->meshes)
-                                if (mr.is_o3d && !mr.mesh_file.empty()) {
-                                    base = mr.mesh_file;
-                                    break;
-                                }
-                            std::vector<std::string> names;
-                            for (const auto& m : sco->materials) {
-                                if (!m.diffuse_texture.empty() && m.diffuse_texture.find("xxxxxxxxxx") == std::string::npos)
-                                    names.push_back(m.diffuse_texture);
-                                for (const auto* o : {&m.envmap_texture, &m.nightmap_texture, &m.transmap_texture,
-                                                      &m.lightmap_texture, &m.item_nightmap_texture,
-                                                      &m.item_lightmap_texture})
-                                    if (*o && !(*o)->empty()) names.push_back(**o);
-                            }
-                            if (base.empty() || names.empty()) {
-                                std::lock_guard<std::mutex> lk(s_o3d_assets.mu);
-                                s_o3d_assets.ready.insert(mk);
-                            } else {
-                                bool fresh = false;
-                                {
-                                    std::lock_guard<std::mutex> lk(s_o3d_assets.mu);
-                                    fresh = s_o3d_assets.inflight.insert(mk).second;
-                                }
-                                if (fresh)
-                                    omsi::JobSystem::global().submit(
-                                        [mk, base, names = std::move(names), root = o3d_assets_root]() {
-                                            try {
-                                                std::vector<std::filesystem::path> tex;
-                                                for (const auto& n : names)
-                                                    if (const auto t = gfx::dx12::resolve_texture_path(base, n, root))
-                                                        tex.push_back(*t);
-                                                if (!tex.empty()) gfx::dx12::prefetch_textures_cpu(tex);
-                                            } catch (...) {
-                                            }
-                                            // ready even when it failed: the main thread loads (and reports) it
-                                            std::lock_guard<std::mutex> lk(s_o3d_assets.mu);
-                                            s_o3d_assets.inflight.erase(mk);
-                                            s_o3d_assets.ready.insert(mk);
-                                        },
-                                        omsi::JobSystem::Priority::High);
-                                assets_pending = true;
-                            }
-                        }
-                    }
-                    for (const auto& mesh_ref : sco->meshes) {
-                        if (mesh_ref.mesh_file.empty()) continue;
-                        if (mesh_ref.is_o3d) {
-                            if (o3d_assets_ready(mesh_ref.mesh_file)) continue;
-                            submit_o3d_assets(mesh_ref.mesh_file);
-                            assets_pending = true;
-                        } else {
-                            const std::string xk = "x:" + mesh_ref.mesh_file.lexically_normal().string();
-                            if (other_assets_ready(xk)) continue;
-                            submit_other_assets(xk, mesh_ref.mesh_file, {});
-                            assets_pending = true;
-                        }
-                    }
-                } else if (sco && sco->tree.valid) {
-                    const std::string& tn = !obj->tree_texture.empty() ? obj->tree_texture : sco->tree.texture;
-                    if (!tn.empty()) {
-                        if (const auto tp = gfx::dx12::resolve_texture_path(obj->sco_path, tn, cfg.omsi_root)) {
-                            const std::string tk = "t:" + tp->lexically_normal().string();
-                            if (!other_assets_ready(tk)) {
-                                submit_other_assets(tk, {}, *tp);
-                                assets_pending = true;
-                            }
-                        }
-                    }
-                }
-                const std::string asset_key = obj->sco_path.string();
-                if (assets_pending) {
-                    const std::size_t left = stream_new_objects.size() - stream_i;
-                    if (rotated >= left) {
-                        // Everything left is still being read: wait for the disk. (It used to drop them right here:
-                        // on a cold start whole blocks of houses never appeared.) Only a file that nobody finishes
-                        // reading in 20 s without anything else advancing is given up.
-                        if (n > 0 || std::chrono::steady_clock::now() - s_sco_progress < std::chrono::seconds(20)) break;
-                        log::warn("stream UploadScenery skip-pending-assets id=" +
-                                  std::to_string(no.id) + " " + obj->sco_path.filename().string());
-                        ++stream_i;
-                        continue;
-                    }
-                    std::rotate(stream_new_objects.begin() + static_cast<std::ptrdiff_t>(stream_i),
-                                stream_new_objects.begin() + static_cast<std::ptrdiff_t>(stream_i + 1),
-                                stream_new_objects.end());
-                    ++rotated;
-                    if (out_of_time()) break;
-                    continue;
-                }
-                // Livelock guard (same as UploadSplines): after 3 frames that rotated the whole
-                // queue without one admit, force one object; its assets were prefetched by then.
-                static int s_sco_yield_frames = 0;
-                auto scenery_admit =
-                    gov.admit(frame_budget, omsi::LoadGovernor::Kind::Scenery, cost, &asset_key);
-                if (scenery_admit == omsi::FrameBudget::Admit::DeferHeavy && n == 0 && s_sco_yield_frames >= 3) {
-                    log::info("stream UploadScenery force-admit heavy id=" + std::to_string(no.id));
-                    scenery_admit = omsi::FrameBudget::Admit::Force;
-                }
-                if (scenery_admit == omsi::FrameBudget::Admit::Defer) break;
-                if (scenery_admit == omsi::FrameBudget::Admit::DeferHeavy) {
-                    // Prefetch and rotate — normally never Force a cold I/O SCO onto this frame.
-                    if (const sco::SceneryObject* sco = cached_sco(obj->sco_path); sco && !sco->tree.valid) {
-                        for (const auto& mesh_ref : sco->meshes) {
-                            if (!mesh_ref.is_o3d) continue;
-                            submit_o3d_assets(mesh_ref.mesh_file);
-                            const auto p = mesh_ref.mesh_file;
-                            omsi::JobSystem::global().submit(
-                                [p]() { o3d::prepared_vertex_cache().ensure_path(p); },
-                                omsi::JobSystem::Priority::High);
-                        }
-                    }
-                    const std::size_t left = stream_new_objects.size() - stream_i;
-                    if (rotated >= left) {
-                        // Full queue rotated with zero Interactive admits: yield the frame.
-                        // Never Force a cold SCO onto the UI thread (was 600+ ms SPIKING).
-                        // Idle/Loading Force still comes from LoadGovernor when mode allows.
-                        if (n == 0) ++s_sco_yield_frames;
-                        log::info("stream UploadScenery yield-after-rotate pending=" +
-                                  std::to_string(left) + " id=" + std::to_string(no.id));
-                        break;
-                    }
-                    std::rotate(stream_new_objects.begin() + static_cast<std::ptrdiff_t>(stream_i),
-                                stream_new_objects.begin() + static_cast<std::ptrdiff_t>(stream_i + 1),
-                                stream_new_objects.end());
-                    ++rotated;
-                    continue;
-                }
-                s_sco_yield_frames = 0;
+                if (n > 0 && !budget_ok()) break;
                 const auto item_t0 = std::chrono::steady_clock::now();
-                ++stream_i;
-                ++n;
-                if (sa_at_wheel) {
-                    const auto* kind = cached_sco(obj->sco_path);
-                    if (kind && !sco_meshes_ahead(*kind, obj->sco_path, 3.0)) { // (the rest of it in the next picture)
-                        --stream_i;
-                        --n;
+                watch.what = "object";
+                if (!covered) {
+                    // (a kind with many meshes comes up over several pictures, unseen; then placing it only makes copies)
+                    if (kind && !sco_meshes_ahead(*kind, obj->sco_path, stream_ms)) {
+                        watch.name = omsi::path_text(obj->sco_path.filename());
+                        gov.learn(omsi::LoadGovernor::Kind::Scenery, 32ull * 1024ull,
+                                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - item_t0).count());
+                        ++waiting; // (one that never comes up is given up below, as one nobody finishes reading)
                         break;
                     }
                 }
+                done_with();
+                ++n;
                 try {
-                    {
-                        auto _w_spawn = omsi::MainThreadWatchdog::active_scope("stream.upload_scenery.spawn_gpu");
-                        spawn_one_object_gpu(*obj, no.tile_gx, no.tile_gy);
-                    }
-                    if (!object_has_alive_gpu(no.id)) {
-                        bool waiting = false;
-                        if (const sco::SceneryObject* sco = cached_sco(obj->sco_path)) {
-                            if (!sco->tree.valid) {
-                                for (const auto& mesh_ref : sco->meshes) {
-                                    if (!mesh_ref.is_o3d) continue;
-                                    if (!o3d::prepared_vertex_cache().ready(mesh_ref.mesh_file)) {
-                                        waiting = true;
-                                        const auto p = mesh_ref.mesh_file;
-                                        omsi::JobSystem::global().submit(
-                                            [p]() { o3d::prepared_vertex_cache().ensure_path(p); },
-                                            omsi::JobSystem::Priority::High);
-                                    }
-                                }
-                            }
-                        }
-                        if (waiting) {
-                            const std::size_t left = stream_new_objects.size() - stream_i;
-                            if (rotated >= left && std::chrono::steady_clock::now() - s_sco_progress < std::chrono::seconds(20)) {
-                                --stream_i;
-                                --n;
-                                break; // still being read: next frame
-                            } else if (rotated >= left) {
-                                // Assets never became ready after a full rotate — skip so
-                                // UploadScenery can finish and clear the overlay.
-                                log::warn("stream UploadScenery skip-unready id=" +
-                                          std::to_string(no.id) + " " +
-                                          obj->sco_path.filename().string());
-                                alive_ids.insert(no.id);
-                            } else {
-                                --stream_i;
-                                --n;
-                                std::rotate(stream_new_objects.begin() +
-                                                static_cast<std::ptrdiff_t>(stream_i),
-                                            stream_new_objects.begin() +
-                                                static_cast<std::ptrdiff_t>(stream_i + 1),
-                                            stream_new_objects.end());
-                                ++rotated;
-                                continue;
-                            }
-                        } else {
-                            alive_ids.insert(no.id);
-                            s_sco_progress = item_t0;
-                        }
-                    } else {
-                        alive_ids.insert(no.id);
-                        s_sco_progress = item_t0;
-                    }
+                    auto _w_spawn = omsi::MainThreadWatchdog::active_scope("stream.upload_scenery.spawn_gpu");
+                    spawn_one_object_gpu(*obj, no.tile_gx, no.tile_gy);
                 } catch (const std::exception& ex) {
-                    log::warn("stream UploadScenery exception id=" + std::to_string(no.id) + " " +
-                              obj->sco_path.filename().string() + " what=" + ex.what());
+                    log::warn("stream UploadScenery exception id=" + std::to_string(no.id) + " what=" + ex.what());
                 } catch (...) {
-                    log::warn("stream UploadScenery unknown exception id=" + std::to_string(no.id) + " " +
-                              obj->sco_path.filename().string());
+                    log::warn("stream UploadScenery unknown exception id=" + std::to_string(no.id));
                 }
                 const double dt = std::chrono::duration<double, std::milli>(
                                       std::chrono::steady_clock::now() - item_t0)
                                       .count();
-                frame_budget.charge(dt, cost);
-                gov.learn(omsi::LoadGovernor::Kind::Scenery, cost.bytes, dt, &asset_key);
-                if (dt > frame_budget.target_ms)
-                    log::warn("LOAD_SLOW tag=create phase=UploadScenery frame=" +
-                              std::to_string(g_editor_frame_id) + " ms=" + std::to_string(dt) +
-                              " est=" + std::to_string(cost.est_ms) +
-                              " slice=" + std::to_string(frame_budget.target_ms) +
-                              " kb=" + std::to_string(cost.bytes / 1024) + " " + obj->sco_path.filename().string());
-                bytes_used += static_cast<std::size_t>(cost.bytes);
-                // [PERF] Hard-abort: scenery object creation can occasionally spike (e.g. large trees/buildings).
-                // Break immediately if a single item takes >2× hard budget to maintain smooth 60 FPS rendering.
-                if (dt > frame_budget.cpu_ms_hard * 2.0 && frame_budget.cpu_ms_hard > 0.5) {
-                    log::warn("STREAM_HARD_ABORT phase=UploadScenery frame=" + std::to_string(g_editor_frame_id) +
-                              " ms=" + std::to_string(dt) +
-                              " budget=" + std::to_string(frame_budget.cpu_ms_hard) +
-                              " " + obj->sco_path.filename().string());
-                    break;
+                gov.learn(omsi::LoadGovernor::Kind::Scenery, 32ull * 1024ull, dt);
+                if (dt > (covered ? 8.0 : 3.0)) {
+                    watch.name = omsi::path_text(obj->sco_path.filename());
+                    log::warn("LOAD_SLOW tag=create phase=UploadScenery frame=" + std::to_string(g_editor_frame_id) +
+                              " ms=" + std::to_string(dt) + " " + watch.name);
                 }
-                if (!budget_ok() || frame_budget.expired() || !frame_budget.time_ok()) break;
+                if (!budget_ok()) break;
             }
-            stream_pump_queued_trees();
+            if (n > 0) stream_moved_t = now_s;
+            // Only what nobody finishes reading in 20 s, without anything else going in meanwhile, is given up.
+            else if (waiting > 0 && now_s - stream_moved_t > 20.0) {
+                log::warn("stream UploadScenery skip-pending-assets id=" + std::to_string(stream_new_objects[stream_i].id));
+                ++stream_i;
+            }
             const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - phase_t0)
                                 .count();
-            if (n > 0 || frame_budget.deferred > 0 || frame_budget.defer_heavy > 0)
-                log::info("stream UploadScenery breakdown total=" + std::to_string(ms) + " n=" +
-                          std::to_string(n) + " " + frame_budget.summary() + " tot=" +
-                          std::to_string(stream_i) + "/" + std::to_string(stream_new_objects.size()));
+            static double s_said = 0.0;
+            if (n > 0 && now_s - s_said > 0.5) {
+                s_said = now_s;
+                log::info("stream UploadScenery breakdown total=" + std::to_string(ms) + " n=" + std::to_string(n) + " waiting=" +
+                          std::to_string(waiting) + " tot=" + std::to_string(stream_i) + "/" +
+                          std::to_string(stream_new_objects.size()));
+            }
             // Toast uses stream_i only (not max with trees) so it matches tot=i/n in logs.
             const std::size_t scenery_n = stream_new_objects.size();
             const std::size_t scenery_i = stream_i;
@@ -3541,9 +3243,23 @@
             if (scenery_n > 0)
                 set_stream_progress(0.88f + 0.07f * (static_cast<float>(scenery_i) /
                                                      static_cast<float>(scenery_n)));
+            o3d_defer_if_unready = false;
+            // The camera is over another tile already: the ground and roads there come before the last houses here. What is
+            // left goes into the next load's queue (or is placed after this one, if none follows).
+            if (stream_i < stream_new_objects.size() && !covered && stream_queued_focus && stream_focus_valid &&
+                now_s - stream_scenery_t0 > 0.4 && now_s - stream_look_t > 0.2 && (stream_look_t = now_s, queued_focus_tile_differs()) &&
+                (stream_queued_force || stream_diff_needed(*stream_queued_focus))) {
+                log::info("stream UploadScenery gives way: " + std::to_string(stream_new_objects.size() - stream_i) + " left for the next load");
+                stream_carry.insert(stream_carry.end(), stream_new_objects.begin() + static_cast<std::ptrdiff_t>(stream_i),
+                                    stream_new_objects.end());
+                stream_carry_due = true;
+                stream_i = stream_new_objects.size();
+            }
             if (stream_i >= stream_new_objects.size()) {
                 stream_i = 0;
-                o3d_defer_if_unready = false;
+                stream_new_objects.clear(); // (the card of the map being opened counts what is left of them)
+                stream_kinds_whole.clear();
+                stream_textures_t0 = glfwGetTime();
                 stream_phase = StreamPhase::Finish;
                 stream_finish_pass = 0;
                 stream_status = "Stream finish…";
@@ -3587,7 +3303,7 @@
             if (stream_i == 0 && s_upl_spl_frames == 0) s_upl_spl_t0 = std::chrono::steady_clock::now();
             ++s_upl_spl_frames;
             {
-                const double burst_ms = omsi::stream_spline_gpu_burst_ms();
+                const double burst_ms = covered ? omsi::stream_spline_gpu_burst_ms() : stream_ms;
                 frame_budget.begin_phase(burst_ms);
                 frame_budget.target_ms = burst_ms;
                 frame_budget.cpu_ms_hard = burst_ms;
@@ -3663,13 +3379,10 @@
                 // Livelock guard: a spline whose predicted cost never fits the slice was rotated
                 // forever ("yield-after-rotate" every frame, load never finished). The mesh is
                 // already built on a worker, so after 2 frames with zero admits force one item.
+                // (one a picture whatever it is thought to cost: the estimate is far over what a copy takes)
                 static int s_spl_yield_frames = 0;
                 auto admit = frame_budget.try_admit(sc);
-                if (admit == omsi::FrameBudget::Admit::DeferHeavy && n == 0 && s_spl_yield_frames >= 2) {
-                    log::info("stream UploadSplines force-admit heavy id=" + std::to_string(sid) +
-                              " est_ms=" + std::to_string(sc.est_ms));
-                    admit = omsi::FrameBudget::Admit::Force;
-                }
+                if (admit == omsi::FrameBudget::Admit::DeferHeavy && n == 0) admit = omsi::FrameBudget::Admit::Force;
                 if (admit == omsi::FrameBudget::Admit::DeferHeavy) {
                     // Rotate like UploadScenery — never skip forever / Force cold GPU work.
                     const std::size_t left = stream_new_spline_ids.size() - stream_i;
@@ -3763,7 +3476,9 @@
                                              std::chrono::steady_clock::now() - s_upl_spl_t0)
                                              .count()));
                 stream_phase = StreamPhase::UploadScenery;
-                stream_i = 0;
+                stream_i = stream_scan = 0;
+                stream_sorted_t = -1.0;
+                stream_scenery_t0 = stream_moved_t = glfwGetTime();
                 stream_status = "GPU add scenery...";
                 log::info("stream UploadScenery begin n=" + std::to_string(stream_new_objects.size()));
             }
@@ -3774,7 +3489,6 @@
             auto _w_sub = omsi::MainThreadWatchdog::active_scope("stream.finish");
             // Spread marker/list refresh across frames — was a second freeze after Diff lists.
             if (stream_finish_pass == 0) {
-                map::compute_spline_length_accum(edit_splines);
                 log_watch_scos("streamFinish");
                 log_pos_track("stream", "finish", tile_gx, tile_gy, tile_ox, tile_oy);
                 log::info("stream Finish begin marker_splines=" +
@@ -3795,18 +3509,16 @@
                     return;
                 }
                 stream_budget_begin();
+                watch.what = "markers";
                 std::size_t n = 0;
-                std::unordered_map<std::int32_t, const map::SplineInst*> by_sid;
-                by_sid.reserve(edit_splines.size() * 2 + 8);
-                for (const auto& s : edit_splines) by_sid[s.id] = &s;
                 while (stream_i < stream_new_spline_ids.size()) {
+                    if (n > 0 && !budget_ok()) break;
                     omsi::FrameBudget::WorkCost mc{8ull * 1024ull, 0, 0, 1, 0};
                     mc.est_ms = 0.08;
                     if (!stream_work_ok(mc)) break;
                     const std::int32_t sid = stream_new_spline_ids[stream_i++];
-                    auto it = by_sid.find(sid);
-                    if (it == by_sid.end()) continue;
-                    const map::SplineInst* sp = it->second;
+                    const map::SplineInst* sp = find_edit_spline_by_id(sid);
+                    if (!sp) continue;
                     if (editor_visual_radius_m > 0.f && !visual_in_radius_spline(*sp))
                         continue;
                     ensure_spline_end_markers(*sp);
@@ -3829,34 +3541,16 @@
             }
             if (stream_finish_pass == 2) {
                 stream_budget_begin();
-                std::unordered_set<std::int32_t> live_sli;
-                std::unordered_set<std::int32_t> live_obj;
-                live_sli.reserve(edit_splines.size() * 2);
-                live_obj.reserve(edit_objects.size() * 2);
-                for (const auto& s : edit_splines) live_sli.insert(s.id);
-                for (const auto& o : edit_objects) live_obj.insert(o.id);
+                watch.what = "orphans";
                 std::size_t hidden = 0;
-                while (stream_i < end_markers.size()) {
-                    omsi::FrameBudget::WorkCost hc{4ull * 1024ull, 0, 0, 1, 0, 0.04};
-                    if (!stream_work_ok(hc)) break;
+                for (std::size_t looks = 0; stream_i < end_markers.size(); ++looks) {
+                    if ((looks & 63u) == 63u && !budget_ok()) break;
                     auto& mk = end_markers[stream_i++];
-                    if (!mk.alive) {
-                        stream_work_consume(hc);
-                        continue;
-                    }
-                    const bool live = mk.from_object ? live_obj.count(mk.owner_id) != 0
-                                                     : live_sli.count(mk.owner_id) != 0;
-                    if (live) {
-                        stream_work_consume(hc);
-                        continue;
-                    }
-                    const auto t0 = std::chrono::steady_clock::now();
+                    if (!mk.alive) continue;
+                    if (mk.from_object ? stream_object(mk.owner_id) != nullptr : find_edit_spline_by_id(mk.owner_id) != nullptr) continue;
                     mk.alive = false;
                     renderer.release_chunk_gpu(mk.chunk);
                     ++hidden;
-                    frame_budget.charge(
-                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), hc);
-                    if (frame_budget.expired() || !frame_budget.time_ok()) break;
                 }
                 if (stream_i < end_markers.size()) {
                     stream_status = "Stream finish markers " + std::to_string(stream_i) + "/" +
@@ -3877,31 +3571,32 @@
                 return;
             }
             if (stream_finish_pass == 4) {
-                const auto t_lists = std::chrono::steady_clock::now();
+                // (made in slices by the frame loop: pump_editor_lists)
                 if (editor_lists_defer) editor_lists_dirty = true;
                 else refresh_editor_lists();
-                if (const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
-                                                                               t_lists).count();
-                    ms > 10.0)
-                    log::warn("STREAM_FINISH_SLOW step=refresh_editor_lists ms=" + std::to_string(ms));
                 stream_finish_pass = 5;
                 stream_status = "Stream scripts…";
                 return;
             }
             if (stream_finish_pass == 5) {
-                const auto t_p5 = std::chrono::steady_clock::now();
-                recreate_marquee_from_blueprint();
-                remap_marquee_and_group_after_stream();
-                const auto t_sync = std::chrono::steady_clock::now();
-                scenery_scripts.sync(edit_objects, cfg.omsi_root);
-                {
-                    const auto now = std::chrono::steady_clock::now();
-                    const double marquee_ms = std::chrono::duration<double, std::milli>(t_sync - t_p5).count();
-                    const double sync_ms = std::chrono::duration<double, std::milli>(now - t_sync).count();
-                    if (marquee_ms + sync_ms > 10.0)
-                        log::warn("STREAM_FINISH_SLOW step=marquee+scripts marquee_ms=" + std::to_string(marquee_ms) +
-                                  " scripts_sync_ms=" + std::to_string(sync_ms));
+                if (stream_i == 0) {
+                    recreate_marquee_from_blueprint();
+                    remap_marquee_and_group_after_stream();
                 }
+                // The scripts of the new objects, a slice of the list a picture. (Over all objects, with the ones gone
+                // taken out, it was 17-105 ms after every tile: that is done once in a long while.)
+                watch.what = "scripts";
+                scenery_scripts.sync_new(edit_objects, cfg.omsi_root);
+                if (++stream_i < 400 && !scenery_scripts.synced_all(edit_objects)) return;
+                if (stream_tiles_gone >= 400) {
+                    ensure_edit_obj_index();
+                    if (!scenery_scripts.drop_gone([&](std::int32_t id) { return edit_obj_by_id.count(id) != 0; }, 200)) {
+                        stream_i = 400; // (the rest next picture)
+                        return;
+                    }
+                    stream_tiles_gone = 0;
+                }
+                stream_i = 0;
                 if (selected_spline >= 0 &&
                     static_cast<std::size_t>(selected_spline) < edit_splines.size())
                     show_spline_at(static_cast<std::size_t>(selected_spline));
@@ -3915,6 +3610,12 @@
                 if (!stream_try_join_cpu_workers()) {
                     stream_status = "Stream join workers…";
                     return;
+                }
+                // The window is still to be shown: with the textures on, not with grey houses that dress up one by one.
+                if (covered && glfwGetTime() - stream_textures_t0 < 10.0) {
+                    std::vector<std::size_t> all(renderer.chunk_count());
+                    for (std::size_t i = 0; i < all.size(); ++i) all[i] = i;
+                    if (renderer.chunk_textures_late(all)) return;
                 }
                 stream_finish_pass = 7;
                 return;
@@ -3945,6 +3646,10 @@
                         }
                     }
                 }
+                if (stream_diff_t0 > 0.0) // (how far a fast camera has to look ahead)
+                    stream_load_s += ((std::clamp)(glfwGetTime() - stream_diff_t0, 0.5, 30.0) - stream_load_s) * 0.3;
+                stream_diff_t0 = 0.0;
+                if (!stream_add_tiles.empty()) free_elsewhere(std::move(stream_add_tiles));
                 stream_add_meshes.clear();
                 stream_add_tiles.clear();
                 stream_remove_grids.clear();
@@ -3954,14 +3659,7 @@
                 stream_status.clear();
                 set_stream_progress(0.f);
                 stream_cooldown_frames = 2;
-                if (stream_queued_focus && stream_queued_force) {
-                    auto f = *stream_queued_focus;
-                    stream_queued_focus.reset();
-                    stream_queued_force = false;
-                    if (stream_diff_needed(f)) begin_stream_diff(f);
-                } else {
-                    kick_queued_stream();
-                }
+                kick_queued_stream();
             }
         }
     };

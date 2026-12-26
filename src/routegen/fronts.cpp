@@ -282,8 +282,10 @@ std::vector<Role> roles_of(const House& h) {
 }
 // Is this whole front one for a building so high, as it is?
 bool as_it_is(const Front& f, int floors, double top) {
-    const double r = top / f.h;
-    return r >= 0.8 && r < 1.25 && (std::abs(f.storeys - floors) <= (floors >= 5 ? 1 : 0) || f.role == Role::Works);
+    const double r = top / f.h, each = top / (std::max)(1, f.storeys);
+    if (r < 0.8 || r >= 1.25) return false;
+    // (one with a storey more or less only where its storeys stay as high as they are built)
+    return f.role == Role::Works || (std::abs(f.storeys - floors) <= (floors >= 5 ? 1 : 0) && (f.storeys < 2 || (each >= 2.8 && each <= 3.45)));
 }
 // The fronts of a look for a building (sheet < 0: on any): of the first kind there is any of.
 std::vector<int> look_list(const Set& s, const House& h, int sheet) {
@@ -675,11 +677,11 @@ void add_front_walls(o3d::WritableMesh& m, const House& h, const std::vector<V2d
         double w, h; // metres
     };
     const auto blank = [&](int what) -> Patch {
-        if (from_.barrio) return {yard, kBlanks[plain][what], 4, 3.2};
         const Set* by = &set;
         if (by->bare.empty())
             for (const int look : chain_of(h.city))
                 if (const Set& q = set_of(look); by->bare.empty() && !q.bare.empty()) by = &q;
+        if (from_.barrio && (by->bare.empty() || what == kSheet)) return {yard, kBlanks[plain][what], 4, 3.2};
         std::vector<int> of; // (those of its own sheet, else any)
         for (const int k : by->bare)
             if (by == &set && set.f[static_cast<std::size_t>(k)].sheet == from_.sheet) of.push_back(k);
@@ -710,11 +712,12 @@ void add_front_walls(o3d::WritableMesh& m, const House& h, const std::vector<V2d
     // bare wall, in pieces as large as the picture of it
     const auto bare = [&](V2d a, V2d b, double s0, double s1, double lo, double hi, const Patch& w) {
         const int n = (std::max)(1, static_cast<int>(std::lround((s1 - s0) / w.w))), k = (std::max)(1, static_cast<int>(std::lround((hi - lo) / w.h)));
+        const double part = (std::min)(1.0, (s1 - s0) / n / w.w); // (a narrow piece shows less of it rather than all of it squeezed)
         for (int i = 0; i < n; ++i)
             for (int j = 0; j < k; ++j) {
                 const double q0 = lo + (hi - lo) * j / k, q1 = lo + (hi - lo) * (j + 1) / k;
                 const bool turn = (i + j) % 2 == 1;
-                panel(w.on, a, b, s0 + (s1 - s0) * i / n, s0 + (s1 - s0) * (i + 1) / n, q0, q1, w.at, turn, !turn, 0, (std::min)(1.0, (q1 - q0) / w.h));
+                panel(w.on, a, b, s0 + (s1 - s0) * i / n, s0 + (s1 - s0) * (i + 1) / n, q0, q1, w.at, turn ? part : 0.0, turn ? 0.0 : part, 0, (std::min)(1.0, (q1 - q0) / w.h));
             }
     };
     static constexpr int kBlind[] = {kGrey, kWhite, kBrick, kGrey, kBrick};

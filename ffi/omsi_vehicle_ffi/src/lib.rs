@@ -312,6 +312,19 @@ pub extern "C" fn oo_bus_set_depot(bus: *mut OoBus, map_dir: *const c_char, line
     })
 }
 
+/// The search of `oo_bus_set_depot` by itself, for a worker: the file found is remembered (`depot_anywhere`), and the
+/// main thread then only loads it.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_find_depot(map_dir: *const c_char, bus_path: *const c_char) -> i32 {
+    guard(0, || {
+        let (Some(map_dir), Some(bus)) = (unsafe { cstr(map_dir) }, unsafe { cstr(bus_path) }) else { return 0 };
+        let Some(g) = global() else { return 0 };
+        let p = Path::new(bus);
+        let full = if p.is_absolute() { p.to_path_buf() } else { omsi_cfg::resolve_path(&g.root, bus) };
+        find_depot(Path::new(map_dir), full.parent().unwrap_or(Path::new(""))).is_some() as i32
+    })
+}
+
 /// Copy `s` into the C buffer (NUL-terminated, cut to fit); returns the length written.
 fn write_cstr(s: &str, buf: *mut c_char, cap: usize) -> usize {
     if buf.is_null() || cap == 0 {
@@ -397,8 +410,17 @@ pub extern "C" fn oo_spawn(bus_path: *const c_char, x: f64, y: f64, z: f64, head
 /// the file says so, the chain closed where a part comes back; towed by openOMSI's trailer
 /// kinematics, its meshes animated from the front section's variables.
 fn attach_coupled_parts(root: &Path, v: &mut VehicleInstance) {
+    let front = v.ty.clone();
+    for (part, reversed) in coupled_behind(&front, |file| VehicleType::load(root, file).map(Arc::new).map_err(|e| e.to_string())) {
+        v.attach_trailer_ex(part, reversed);
+    }
+}
+
+/// The parts of `attach_coupled_parts`, each with whether it is turned round; `load` reads one.
+pub(crate) fn coupled_behind(front: &Arc<VehicleType>, mut load: impl FnMut(&Path) -> Result<Arc<VehicleType>, String>) -> Vec<(Arc<VehicleType>, bool)> {
     use omsi_vehicle::vehicle::{MAX_COUPLED_PARTS, chain_has_part, next_coupled};
-    let mut lead = v.ty.clone();
+    let mut out = Vec::new();
+    let mut lead = front.clone();
     let mut lead_rev = false;
     let mut seen = vec![lead.def.path.clone()];
     for _ in 0..MAX_COUPLED_PARTS {
@@ -406,11 +428,10 @@ fn attach_coupled_parts(root: &Path, v: &mut VehicleInstance) {
         if chain_has_part(&seen, &path) {
             break;
         }
-        match VehicleType::load(root, &path) {
+        match load(&path) {
             Ok(t) => {
-                let t = Arc::new(t);
                 say(0, &format!("coupled behind {}: {} ({} meshes{})", lead.def.path.display(), path.display(), t.meshes.len(), if reversed { ", reversed" } else { "" }));
-                v.attach_trailer_ex(t.clone(), reversed);
+                out.push((t.clone(), reversed));
                 seen.push(path);
                 lead = t;
                 lead_rev = reversed;
@@ -421,6 +442,7 @@ fn attach_coupled_parts(root: &Path, v: &mut VehicleInstance) {
             }
         }
     }
+    out
 }
 
 /// Mesh `i` of the whole train: (None = the front section | Some(part), mesh of that part).
@@ -1000,6 +1022,28 @@ pub extern "C" fn oo_mesh_world(bus: *mut OoBus, i: i32, out16: *mut f32) -> i32
             }
         };
         unsafe { std::ptr::copy_nonoverlapping(m.to_cols_array().as_ptr(), out16, 16) };
+        1
+    })
+}
+
+/// As `oo_mesh_world`, and in `lo3` what the floats of its place leave out (m): the place is the sum of both.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_mesh_world_exact(bus: *mut OoBus, i: i32, out16: *mut f32, lo3: *mut f32) -> i32 {
+    if out16.is_null() || lo3.is_null() || i < 0 {
+        return 0;
+    }
+    with_bus(bus, 0, |b| {
+        let Some((part, k)) = train_mesh(b, i as usize) else { return 0 };
+        let (place, local) = match part {
+            None => (b.v.position, b.v.mesh_local_transform(k)),
+            Some(t) => (b.v.trailers[t].position, b.v.trailers[t].mesh_local_transform(k)),
+        };
+        let m = glam::Mat4::from_translation(place.as_vec3()) * local;
+        let lo = (place + local.w_axis.truncate().as_dvec3() - m.w_axis.truncate().as_dvec3()).as_vec3();
+        unsafe {
+            std::ptr::copy_nonoverlapping(m.to_cols_array().as_ptr(), out16, 16);
+            std::ptr::copy_nonoverlapping(lo.to_array().as_ptr(), lo3, 3);
+        }
         1
     })
 }

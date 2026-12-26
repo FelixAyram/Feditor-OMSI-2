@@ -1,4 +1,5 @@
 #include "gfx/dx12/o3d/look_post.hpp"
+#include "gfx/dx12/shader_cache.hpp"
 
 #include "omsi/logger.hpp"
 
@@ -294,8 +295,7 @@ bool LookPost::init(ID3D12Device* device) {
     auto compile = [](const char* entry, const char* target, bool ms) -> ComPtr<ID3DBlob> {
         const D3D_SHADER_MACRO defs[] = {{"MS_DEPTH", "1"}, {nullptr, nullptr}};
         ComPtr<ID3DBlob> out, e;
-        if (FAILED(D3DCompile(kLookHlsl, std::strlen(kLookHlsl), "look", ms ? defs : nullptr, nullptr, entry, target,
-                              D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &out, &e))) {
+        if (FAILED(shader_cache::compile(kLookHlsl, ms ? defs : nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, &out, &e))) {
             omsi::log::warn(std::string("look pass ") + entry + ": " + (e ? static_cast<const char*>(e->GetBufferPointer()) : "?"));
             return {};
         }

@@ -110,6 +110,12 @@ struct LunaCamera {
     void build_axis_gizmo_wvp(float out_transposed_wvp[16]) const;
 
     void eye_position(float& out_x, float& out_y, float& out_z) const;
+    // The eye finer than a float: eye_position() and what is missing from it (0 when nobody has said).
+    void eye_exact(float hi[3], float lo[3]) const;
+    // View (turned only, the eye at 0) x projection, transposed as build_world_view_proj.
+    void build_view_rot_proj(float aspect, float out_transposed[16]) const;
+    double exact_eye[3]{}; // where it was put, in the seat of a bus
+    bool exact_eye_on = false;
     void set_top_down_view();
     void toggle_orthographic();
     // mouse_x/y and width/height must be framebuffer pixels (use cursor_to_framebuffer).

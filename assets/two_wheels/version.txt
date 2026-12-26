@@ -1,0 +1,221 @@
+Feditor, dos ruedas: archivos propios del editor (tools/two_wheels)
++ 7f02d94506028925 1071 bici.ovh
++ cd9df856079e999e 1100 bici_monopatin.ovh
++ 96f87581bed7d580 1118 bici_monopatin_casco.ovh
++ d5c4f2ce40f83931 1086 bici_paseo.ovh
++ 38aea46468c9fb50 1092 bici_reparto.ovh
++ b40b6454981933e8 4809 model/bici.cfg
++ eaae9173cc207ddf 19481 model/bici_canilla_d.o3d
++ e1e30fe360147cd3 19481 model/bici_canilla_i.o3d
++ 1192e6df39e1e63f 101905 model/bici_cuerpo.o3d
++ 7a90b65f0c809bb2 126513 model/bici_frente.o3d
++ a9c235d52d0266b9 48529 model/bici_lejos.o3d
++ 69fb4e0def75bd85 83537 model/bici_medio_cuerpo.o3d
++ a9989d948fb1b97a 62577 model/bici_medio_frente.o3d
++ 0c69ad046ddd4567 4117 model/bici_monopatin.cfg
++ ea127ece75401285 4272 model/bici_monopatin_casco.cfg
++ 4540f956df50b653 81898 model/bici_monopatin_casco_cuerpo.o3d
++ 99f3783ec257306f 96162 model/bici_monopatin_casco_frente.o3d
++ 51b2c1cc5eaf8e20 33490 model/bici_monopatin_casco_lejos.o3d
++ 52fb21030d6bf7bc 77554 model/bici_monopatin_casco_medio_cuerpo.o3d
++ 09dbf9d525505705 48274 model/bici_monopatin_casco_medio_frente.o3d
++ f2b7a04da1678a30 28370 model/bici_monopatin_casco_pierna_marcha.o3d
++ 345b83c6edc8efdd 27730 model/bici_monopatin_casco_pierna_parado.o3d
++ 7b089749f32f1852 36002 model/bici_monopatin_casco_rueda_d.o3d
++ cbef7f0298da7da7 37090 model/bici_monopatin_casco_rueda_t.o3d
++ fb948031b25bc179 136066 model/bici_monopatin_casco_torso.o3d
++ e3b9d6bc8cdb5c03 81987 model/bici_monopatin_cuerpo.o3d
++ e30349ac428cc73f 95771 model/bici_monopatin_frente.o3d
++ a39f537e675d327d 28299 model/bici_monopatin_lejos.o3d
++ 857bddc10cf761da 60539 model/bici_monopatin_medio_cuerpo.o3d
++ ae7fdf17403f1360 48459 model/bici_monopatin_medio_frente.o3d
++ b41d0db317d93d53 28331 model/bici_monopatin_pierna_marcha.o3d
++ 8097ef0b3f8eb22b 28427 model/bici_monopatin_pierna_parado.o3d
++ f1fef1ca41357073 35995 model/bici_monopatin_rueda_d.o3d
++ bb34ae1df5061c96 37083 model/bici_monopatin_rueda_t.o3d
++ e6d0d8853bc2734b 86331 model/bici_monopatin_torso.o3d
++ 57cc48d0a9a766ad 11217 model/bici_muslo_d.o3d
++ b28201b664e7f6e4 11217 model/bici_muslo_i.o3d
++ 61df0d40ddc38a0d 4989 model/bici_paseo.cfg
++ 70f2665f1dbb9d97 19423 model/bici_paseo_canilla_d.o3d
++ 69e6d9a417ccbcb0 19423 model/bici_paseo_canilla_i.o3d
++ 75b3c2d6f2a87412 101039 model/bici_paseo_cuerpo.o3d
++ c5b8da1b97d83f0e 138807 model/bici_paseo_frente.o3d
++ 640639654a998fc9 47495 model/bici_paseo_lejos.o3d
++ 291bcd1f42e32912 80679 model/bici_paseo_medio_cuerpo.o3d
++ 9d7b46dd2a0d7cc3 68263 model/bici_paseo_medio_frente.o3d
++ 8fad529188b5954b 13095 model/bici_paseo_muslo_d.o3d
++ 55e4cad758387626 13095 model/bici_paseo_muslo_i.o3d
++ 6d48abedb39ce0f1 20599 model/bici_paseo_plato.o3d
++ cd31a82527522668 76215 model/bici_paseo_rueda_d.o3d
++ 144c8ce8ffcd5be6 75575 model/bici_paseo_rueda_t.o3d
++ 99e1e4636171b2f9 86871 model/bici_paseo_torso.o3d
++ 46fd7d64fed66a04 20593 model/bici_plato.o3d
++ d14b361b9238cedf 5077 model/bici_reparto.cfg
++ 80d16fd357ce1f26 19491 model/bici_reparto_canilla_d.o3d
++ 2b538d6ec57b2cc5 19491 model/bici_reparto_canilla_i.o3d
++ 01fe9656050cebb0 101915 model/bici_reparto_cuerpo.o3d
++ cd8b2a6b1e17e054 122299 model/bici_reparto_frente.o3d
++ c07173b33ff7a903 53147 model/bici_reparto_lejos.o3d
++ ef615aa4784935e1 93259 model/bici_reparto_medio_cuerpo.o3d
++ b8b21ae4274e8ef7 60987 model/bici_reparto_medio_frente.o3d
++ 1229906207da36db 11227 model/bici_reparto_muslo_d.o3d
++ acd32d3cf68fa087 11227 model/bici_reparto_muslo_i.o3d
++ 6c9379a7fb8068ab 20603 model/bici_reparto_plato.o3d
++ f341619c32ed5006 76219 model/bici_reparto_rueda_d.o3d
++ d617c90482ee4dba 75579 model/bici_reparto_rueda_t.o3d
++ ad70d29f37112de1 120955 model/bici_reparto_torso.o3d
++ 3816454f6ba39376 76209 model/bici_rueda_d.o3d
++ 5bd08d8280e03ffe 75569 model/bici_rueda_t.o3d
++ 0d0027e3803f3e46 99761 model/bici_torso.o3d
++ eb8c36c5f99b5c50 295 model/dosruedas_sombra_bici.o3d
++ e26ac3a18e9df3b2 295 model/dosruedas_sombra_monopatin.o3d
++ a75cde92a7d5b74f 295 model/dosruedas_sombra_moto.o3d
++ b5360c5da60f3b3b 295 model/dosruedas_sombra_scooter.o3d
++ 2f3ae3ae77cb1056 4940 model/moto.cfg
++ 440892d89d50a23b 297600 model/moto_cuerpo.o3d
++ cf15c5b76a78a0a2 188704 model/moto_frente.o3d
++ dd2d02a5fb19d04c 77664 model/moto_lejos.o3d
++ b58594a85d83bfe6 117600 model/moto_medio_cuerpo.o3d
++ 715312d9b26a8969 72736 model/moto_medio_frente.o3d
++ efc1ba279545c118 5154 model/moto_mochila.cfg
++ a396112f695c4e46 297482 model/moto_mochila_cuerpo.o3d
++ 77f13004315374ef 186666 model/moto_mochila_frente.o3d
++ dfdd2bce67cacbe3 82538 model/moto_mochila_lejos.o3d
++ c6de61760cb279d0 133402 model/moto_mochila_medio_cuerpo.o3d
++ f8559790a3ebbe4b 73642 model/moto_mochila_medio_frente.o3d
++ f72ccf400fea93a2 28234 model/moto_mochila_pierna_marcha.o3d
++ 820a6aae4949de39 27402 model/moto_mochila_pierna_parado.o3d
++ 02cc81c2e5637d26 77482 model/moto_mochila_rueda_d.o3d
++ 65832f6296ef91dc 70186 model/moto_mochila_rueda_t.o3d
++ 3bb3358eeef2cc00 123322 model/moto_mochila_torso.o3d
++ 1ca131592090978a 28480 model/moto_pierna_marcha.o3d
++ 47a06330d97adaff 28224 model/moto_pierna_parado.o3d
++ cc171706536ffa2c 77472 model/moto_rueda_d.o3d
++ ff1aa59e341c72e5 70176 model/moto_rueda_t.o3d
++ 2bf073e42e53ee7d 72976 model/moto_torso.o3d
++ 3586f1522ea4803c 5019 model/scooter.cfg
++ 6f0a9525534b2e70 205268 model/scooter_cuerpo.o3d
++ 98419541688e993b 136932 model/scooter_frente.o3d
++ 80e203e8f60e77ac 54740 model/scooter_lejos.o3d
++ 5943891a06872d30 97252 model/scooter_medio_cuerpo.o3d
++ 5fcf7a924d2ae7b7 52500 model/scooter_medio_frente.o3d
++ dcfabeb9f5feb3be 28484 model/scooter_pierna_marcha.o3d
++ 78ca0c987a10a544 27300 model/scooter_pierna_parado.o3d
++ 9eb86882d1fb629b 5222 model/scooter_reparto.cfg
++ 7d14f2d11de6a4d8 218685 model/scooter_reparto_cuerpo.o3d
++ 147d71208c813224 132269 model/scooter_reparto_frente.o3d
++ 4a255310b57303c5 56813 model/scooter_reparto_lejos.o3d
++ 73c406c0fa74d256 97469 model/scooter_reparto_medio_cuerpo.o3d
++ 18e25f02fb725307 51229 model/scooter_reparto_medio_frente.o3d
++ 1fc41d56638f30e9 28333 model/scooter_reparto_pierna_marcha.o3d
++ 7eebef4a20dfa1a2 28045 model/scooter_reparto_pierna_parado.o3d
++ 76ab71bd19300571 73309 model/scooter_reparto_rueda_d.o3d
++ ae9ff0c53a83e5d2 66653 model/scooter_reparto_rueda_t.o3d
++ 82de2f7bc3524f87 98109 model/scooter_reparto_torso.o3d
++ 93081112b552622e 73300 model/scooter_rueda_d.o3d
++ ce6707d56a7c3c43 66644 model/scooter_rueda_t.o3d
++ 8d15584cfbc6c818 113524 model/scooter_torso.o3d
++ 2d425e1a156c6d24 1065 moto.ovh
++ d2abd24a0b426869 1088 moto_mochila.ovh
++ c02852358644678c 1078 scooter.ovh
++ d5917ea47e07025c 1098 scooter_reparto.ovh
++ 33c9476ca8198d97 1463 script/bici_constfile.txt
++ fc704e8930c9a37b 2822 script/dosruedas.osc
++ 5d5d553c58c7ba23 363 script/dosruedas_varlist.txt
++ 306e40afa6eee8a9 1463 script/monopatin_constfile.txt
++ 57cdcf15a077d9c9 1572 script/moto_constfile.txt
++ 6df918d303e66782 1463 script/scooter_constfile.txt
++ 0c597c98e6d4efa7 420 sound/bici.cfg
++ cbe92e1fb85c1cb2 48554 sound/bici_hupe.wav
++ f112e8a2b1a1a937 66194 sound/bici_rueda_libre.wav
++ 13eebcd1667c597d 436 sound/monopatin.cfg
++ fa6c6b1fee1889ab 66194 sound/monopatin_motor.wav
++ bc05b6b16bcd254f 724 sound/moto.cfg
++ 3901adff0e9dab0e 24298 sound/moto_hupe.wav
++ ebb680076cda7d66 70988 sound/moto_marcha.wav
++ 5b03e761814c39a3 71094 sound/moto_ralenti.wav
++ c57a7b3c9f8c63eb 66194 sound/rodar.wav
++ 41b9cb1ffacdcb18 730 sound/scooter.cfg
++ 0fa42dcf1199d93b 61632 sound/scooter_marcha.wav
++ 54d81bad32d85e66 70394 sound/scooter_ralenti.wav
++ 37387189f3eeaac9 202 texture/bici/bici.cti
++ 78c6fd967f0d0681 699192 texture/bici/bici_azul.dds
++ fe8f7eeb338a002c 699192 texture/bici/bici_naranja.dds
++ b05f26276c477214 699192 texture/bici/bici_negra.dds
++ 74b08413857d0d50 699192 texture/bici/bici_verde.dds
++ 48e6485ba09976d3 212 texture/bici_monopatin/bici_monopatin.cti
++ a9254da74bae4fb4 699192 texture/bici_monopatin/bici_monopatin_azul.dds
++ fca55a8671333424 699192 texture/bici_monopatin/bici_monopatin_naranja.dds
++ ee8073ca65c812d3 699192 texture/bici_monopatin/bici_monopatin_verde.dds
++ bc5042e7384f68ae 246 texture/bici_monopatin_casco/bici_monopatin_casco.cti
++ faa86155e937b319 699192 texture/bici_monopatin_casco/bici_monopatin_casco_blanco.dds
++ 9deb827604655965 699192 texture/bici_monopatin_casco/bici_monopatin_casco_rosa.dds
++ e3512d306d3119a8 699192 texture/bici_monopatin_casco/bici_monopatin_casco_verde.dds
++ b029f8941456fdb6 174904 texture/bici_monopatin_casco_blanco.dds
++ 1df4dbcb4be28b8f 174904 texture/bici_monopatin_verde.dds
++ 0606c69936907fa6 184 texture/bici_paseo/bici_paseo.cti
++ 69e609d407373cb1 699192 texture/bici_paseo/bici_paseo_crema.dds
++ 6900afcf8ff6e3d5 699192 texture/bici_paseo/bici_paseo_menta.dds
++ e7206b3fc000d775 699192 texture/bici_paseo/bici_paseo_roja.dds
++ 5c39972551f5cea6 174904 texture/bici_paseo_menta.dds
++ 79e8070b34777128 200 texture/bici_reparto/bici_reparto.cti
++ 5d092488f934841b 699192 texture/bici_reparto/bici_reparto_naranja.dds
++ 59423809755774cb 699192 texture/bici_reparto/bici_reparto_roja.dds
++ bbffaf7310068cb7 699192 texture/bici_reparto/bici_reparto_verde.dds
++ 7f0fbd955c3b8824 174904 texture/bici_reparto_naranja.dds
++ 0c52350adaf3c320 174904 texture/bici_verde.dds
++ 5ae422d268d79d76 2896 texture/dosruedas_sombra.dds
++ 1252f11fefce71ee 194 texture/moto/moto.cti
++ 759d3340d0ef79e5 699192 texture/moto/moto_azul.dds
++ 8e24fa656cc2ba12 699192 texture/moto/moto_gris.dds
++ 40a338d7d5e9c1c3 699192 texture/moto/moto_negra.dds
++ bbc00b92f7809449 699192 texture/moto/moto_roja.dds
++ b3cf4d5689c27a30 204 texture/moto_mochila/moto_mochila.cti
++ 9ece197d8e2e4d72 699192 texture/moto_mochila/moto_mochila_blanca.dds
++ 4e10f72a2b6e2e45 699192 texture/moto_mochila/moto_mochila_naranja.dds
++ 10e418257c18e14d 699192 texture/moto_mochila/moto_mochila_verde.dds
++ 51c15313d0cbaac3 174904 texture/moto_mochila_blanca.dds
++ 15b48ea4a4e53704 174904 texture/moto_roja.dds
++ cdd70d4ce7440d0e 226 texture/scooter/scooter.cti
++ c5b69d2e3be04e49 699192 texture/scooter/scooter_bordo.dds
++ bdd09c952d6d3d9e 699192 texture/scooter/scooter_celeste.dds
++ d7be1a2d7234b579 699192 texture/scooter/scooter_crema.dds
++ 2cc39883eb8cf0a3 699192 texture/scooter/scooter_gris.dds
++ 48b9e8337039294e 174904 texture/scooter_crema.dds
++ 0de858d7d143e1d8 216 texture/scooter_reparto/scooter_reparto.cti
++ 6bcfd9efc4d0ec92 699192 texture/scooter_reparto/scooter_reparto_blanco.dds
++ e566d4834dc94f72 699192 texture/scooter_reparto/scooter_reparto_rojo.dds
++ 9d16510c369c5f6c 699192 texture/scooter_reparto/scooter_reparto_verde.dds
++ d2c853aba8eb7ae5 174904 texture/scooter_reparto_blanco.dds
+- model/bici_conductor.o3d
+- model/bici_pie_d.o3d
+- model/bici_pie_i.o3d
+- model/bici_pierna_parado.o3d
+- model/moto_conductor.o3d
+- model/reparto_conductor.o3d
+- model/reparto_cuerpo.o3d
+- model/scooter_conductor.o3d
+- texture/bici/bici_azul.png
+- texture/bici/bici_celeste.png
+- texture/bici/bici_crema.png
+- texture/bici/bici_negra.png
+- texture/bici/bici_roja.png
+- texture/bici/bici_verde.png
+- texture/bici_verde.png
+- texture/moto/moto_azul.png
+- texture/moto/moto_blanco.png
+- texture/moto/moto_bordo.png
+- texture/moto/moto_gris.png
+- texture/moto/moto_naranja.png
+- texture/moto/moto_negro.png
+- texture/moto/moto_rojo.png
+- texture/moto/moto_verde.png
+- texture/moto_rojo.png
+- texture/scooter/scooter_azul.png
+- texture/scooter/scooter_blanco.png
+- texture/scooter/scooter_bordo.png
+- texture/scooter/scooter_gris.png
+- texture/scooter/scooter_naranja.png
+- texture/scooter/scooter_verde.png
+- texture/scooter_bordo.png

@@ -170,6 +170,38 @@ bool mirror_pipelines(HelloO3dRenderer::Impl& d) {
     }
 }
 
+// The pipeline that puts a side of the live reflections in its place
+bool env_pack_pipeline(HelloO3dRenderer::Impl& d) {
+    const UINT samples = (std::max)(1u, d.msaa_samples);
+    if (d.env_pack_pso && d.env_pack_samples == samples) return true;
+    if (d.env_pack_samples == samples) return false; // (it failed once)
+    d.env_pack_samples = samples;
+    d.env_pack_pso.Reset();
+    try {
+        const std::string src = std::string("#define MIR_GRAB 0\n#define MIR_ENV 1\n#define MIR_MS ") + (samples > 1 ? "1\n" : "0\n") + kMirrorHlsl;
+        const auto vs = compile_shader(src.c_str(), "VSMain", "vs_5_0");
+        const auto ps = compile_shader(src.c_str(), "PSEnv", "ps_5_0");
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
+        pd.pRootSignature = d.road_mirror.root.Get();
+        pd.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
+        pd.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+        pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+        pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        pd.RasterizerState.DepthClipEnable = TRUE;
+        for (auto& b : pd.BlendState.RenderTarget) b.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        pd.SampleMask = UINT_MAX;
+        pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        pd.NumRenderTargets = 1;
+        pd.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_UNORM;
+        pd.SampleDesc.Count = 1;
+        throw_hr(d.device->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(d.env_pack_pso.GetAddressOf())), "live reflections PSO");
+        return true;
+    } catch (const std::exception& e) {
+        omsi::log::warn(std::string("live reflections: ") + e.what());
+        return false;
+    }
+}
+
 } // namespace
 
 // With the scene's render targets (the GPU idle). The views always exist: the scene shaders name them.
@@ -254,6 +286,8 @@ void create_road_mirror(HelloO3dRenderer::Impl& d) {
         ms.Format = kMirColorFormat;
         d.device->CreateShaderResourceView(d.msaa_color.Get(), &ms, cpu_slot(kSlotMsaa));
     }
+    // (made now, not in the frame the first drop falls or the first car mirrors)
+    if (mirror_pipelines(d) && d.gfx.live_reflections) (void)env_pack_pipeline(d);
 }
 
 // The end of the frame's ShadowCB (gMirVP, gMirCfg, gMirCfg2): the mirror as it is before this frame is drawn.
@@ -289,35 +323,7 @@ void write_road_mirror_cb(HelloO3dRenderer::Impl& d) {
 
 bool pack_env_side(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cl, int side, const DirectX::XMFLOAT4X4& vp_t, const float eye[3]) {
     auto& mr = d.mirrors[HelloO3dRenderer::Impl::kEnvRt];
-    if (!cl || !mr.ready || !d.env_atlas || !d.env_rtv_heap || !mirror_pipelines(d)) return false;
-    const UINT samples = (std::max)(1u, d.msaa_samples);
-    if (!d.env_pack_pso || d.env_pack_samples != samples) {
-        if (d.env_pack_samples == samples) return false; // (it failed once)
-        d.env_pack_samples = samples;
-        d.env_pack_pso.Reset();
-        try {
-            const std::string src = std::string("#define MIR_GRAB 0\n#define MIR_ENV 1\n#define MIR_MS ") + (samples > 1 ? "1\n" : "0\n") + kMirrorHlsl;
-            const auto vs = compile_shader(src.c_str(), "VSMain", "vs_5_0");
-            const auto ps = compile_shader(src.c_str(), "PSEnv", "ps_5_0");
-            D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
-            pd.pRootSignature = d.road_mirror.root.Get();
-            pd.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
-            pd.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
-            pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-            pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-            pd.RasterizerState.DepthClipEnable = TRUE;
-            for (auto& b : pd.BlendState.RenderTarget) b.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-            pd.SampleMask = UINT_MAX;
-            pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-            pd.NumRenderTargets = 1;
-            pd.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_UNORM;
-            pd.SampleDesc.Count = 1;
-            throw_hr(d.device->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(d.env_pack_pso.GetAddressOf())), "live reflections PSO");
-        } catch (const std::exception& e) {
-            omsi::log::warn(std::string("live reflections: ") + e.what());
-            return false;
-        }
-    }
+    if (!cl || !mr.ready || !d.env_atlas || !d.env_rtv_heap || !mirror_pipelines(d) || !env_pack_pipeline(d)) return false;
     const auto& T = vp_t.m;
     const float f2 = T[3][0] * T[3][0] + T[3][1] * T[3][1] + T[3][2] * T[3][2];
     const float A = f2 > 1e-8f ? (T[2][0] * T[3][0] + T[2][1] * T[3][1] + T[2][2] * T[3][2]) / f2 : 0.f;

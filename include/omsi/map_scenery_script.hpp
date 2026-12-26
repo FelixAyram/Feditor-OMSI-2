@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -41,6 +42,23 @@ public:
     // (nothing left for sync_new)
     [[nodiscard]] bool synced_all(const std::vector<map::MapObjectInst>& objects) const {
         return synced_n_ == objects.size() && (objects.empty() || objects.back().id == synced_last_id_);
+    }
+    // Let go of the scripts of objects no longer on the map, `most` at a time; true: none is left
+    bool drop_gone(const std::function<bool(std::int32_t)>& here, std::size_t most) {
+        const auto go = [&](auto& m) {
+            for (auto it = m.begin(); it != m.end();) {
+                if (here(it->first)) {
+                    ++it;
+                    continue;
+                }
+                if (most == 0) return false;
+                --most;
+                it = m.erase(it);
+            }
+            return true;
+        };
+        const bool a = go(scripts_);
+        return go(controllers_) && a;
     }
     void refresh_traffic_indices(const std::vector<map::MapObjectInst>& objects);
     void apply_map_strings(const map::MapObjectInst& obj, const std::vector<std::string>& string_var_names);

@@ -5,7 +5,7 @@ Modelo propio del editor (Feditor)
 [friendlyname]
 Feditor
 Bicicleta de reparto
-Verde
+Naranja
 
 [ai_veh_type]
 0
@@ -102,7 +102,7 @@ achse_inertia_inv
 [add_camera_driver]
 0
 0.1
-1.62
+1.68
 0
 50
 0

@@ -181,6 +181,21 @@ Microsoft::WRL::ComPtr<ID3D12Resource> make_vb_arena(ID3D12Device* device, const
         return nullptr;
     return buf;
 }
+// The arena after the last, on a thread of its own (pool->mu held): Windows takes tens of ms to find 64 MB on a full card
+void make_spare_arena_locked(ID3D12Device* device, const std::shared_ptr<VbArenaPool>& pool) {
+    if (pool->making || pool->spare) return;
+    pool->making = true;
+    try {
+        std::thread([pool, dev = Microsoft::WRL::ComPtr<ID3D12Device>(device)] {
+            auto buf = make_vb_arena(dev.Get(), true);
+            std::lock_guard<std::mutex> own(pool->mu);
+            pool->spare = std::move(buf);
+            pool->making = false;
+        }).detach();
+    } catch (...) {
+        pool->making = false;
+    }
+}
 // A range of `total` bytes (256-aligned) in one of the pool's 64 MB arenas; null when it does not fit one.
 std::shared_ptr<VbArenaAlloc> vb_pool_alloc(ID3D12Device* device, const std::shared_ptr<VbArenaPool>& pool,
                                             UINT64 total) {
@@ -195,20 +210,7 @@ std::shared_ptr<VbArenaAlloc> vb_pool_alloc(ID3D12Device* device, const std::sha
             pool->spare.Reset();
             if (!a.buf) a.buf = make_vb_arena(device);
             if (!a.buf) return nullptr;
-            // the one after this on a thread of its own: Windows takes tens of ms to find 64 MB on a full card
-            if (!pool->making) {
-                pool->making = true;
-                try {
-                    std::thread([pool, dev = Microsoft::WRL::ComPtr<ID3D12Device>(device)] {
-                        auto buf = make_vb_arena(dev.Get(), true);
-                        std::lock_guard<std::mutex> own(pool->mu);
-                        pool->spare = std::move(buf);
-                        pool->making = false;
-                    }).detach();
-                } catch (...) {
-                    pool->making = false;
-                }
-            }
+            make_spare_arena_locked(device, pool);
             a.cap = kArena;
             a.free_ranges[0] = kArena;
             a.max_free = kArena;
@@ -322,9 +324,10 @@ void upload_vb_ib(ID3D12Device* device, ID3D12GraphicsCommandList* cmd, Slot& sl
     chunk.gl_mesh = omsi::gfx::gl::mirror::make_mesh(vdata, vsize, idata, isize);
 }
 // Tile crossings: every new texture of the tile coming in was opened, sniffed and read on the UI thread in the
-// frame its mesh arrived (21 % of the spikes). Spend at most ~4 ms of each frame on that; the rest go white for a
-// few frames, into late_textures, and one reader thread pulls their files into the OS cache meanwhile, so the
-// load from pump_late_textures does no real disk work.
+// frame its mesh arrived (21 % of the spikes). Now a texture no worker has read yet is asked for and its slot shows a
+// stand-in meanwhile (textures_may_wait), and of those at hand only as many go up in a frame as fit in 2 ms; the rest
+// come through pump_late_textures. Without a frame loop behind it (a preview) everything is loaded on the spot, ~4 ms
+// of a frame, as before.
 struct TexBudget {
     std::chrono::steady_clock::time_point win{};
     double spent_ms = 0.0;
@@ -333,14 +336,31 @@ TexBudget& tex_budget() {
     static TexBudget b;
     return b;
 }
-bool tex_budget_left() {
+bool tex_budget_left(const double ms = 4.0) {
     auto& b = tex_budget();
     const auto now = std::chrono::steady_clock::now();
     if (now - b.win > std::chrono::milliseconds(12)) {
         b.win = now;
         b.spent_ms = 0.0;
     }
-    return b.spent_ms < 4.0;
+    return b.spent_ms < ms;
+}
+constexpr double kTexMs = 2.0; // a frame's share, behind a frame loop
+// (more while nobody sees the window yet: the map is being opened)
+double tex_ms(HWND__* hwnd) { return hwnd && !IsWindowVisible(hwnd) ? 12.0 : kTexMs; }
+// The textures of what is created now may come later: the frame loop is running and pumps them.
+bool textures_may_wait(const HelloO3dRenderer::Impl& d) {
+    static const bool s_off = std::getenv("FEDITOR_TEX_SYNC") != nullptr;
+    return !s_off && d.stand_in_slot != 0 && std::chrono::steady_clock::now() - d.late_pumped < std::chrono::seconds(2);
+}
+D3D12_CPU_DESCRIPTOR_HANDLE srv_cpu_of(const HelloO3dRenderer::Impl& d, const std::uint32_t slot) {
+    return offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + slot);
+}
+// Whether this texture goes up right now. False: it is on its way, or has to wait its turn (`gone`: nobody can read it).
+bool texture_goes_up_now(const std::filesystem::path& path, HWND__* hwnd, bool& gone) {
+    const auto st = texture_detail::texture_state(path, true);
+    gone = st == texture_detail::TexState::unreadable;
+    return st == texture_detail::TexState::ready && tex_budget_left(tex_ms(hwnd)) && texture_detail::texture_room_ready();
 }
 void tex_budget_spend(const std::chrono::steady_clock::time_point t0) {
     tex_budget().spent_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -380,6 +400,11 @@ void tex_prefetch(const std::filesystem::path& p) {
 }
 } // namespace
 
+void vb_pool_warm(ID3D12Device* device, const std::shared_ptr<VbArenaPool>& pool) {
+    if (!device || !pool) return;
+    std::lock_guard<std::mutex> lk(pool->mu);
+    if (pool->arenas.empty()) make_spare_arena_locked(device, pool);
+}
 
 // What mirrors needs true normals: OMSI's models come smoothed over their edges, and a flat pane whose corners lean
 // outwards mirrors the street bent like a spoon. Here each corner takes the mean of the faces round it that lie within
@@ -980,6 +1005,11 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
     const D3D12_CPU_DESCRIPTOR_HANDLE white_srv_cpu =
         offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount);
 
+    const bool may_wait = textures_may_wait(d);
+    // (what a slot shows until its texture comes: grey - white as before where there is no stand-in -, black for a night map)
+    const auto wait_srv_cpu = [&](const bool night) {
+        return d.stand_in_slot != 0 ? srv_cpu_of(d, d.stand_in_slot + (night ? 1u : 0u)) : white_srv_cpu;
+    };
     bool last_deferred = false; // (load_into_slot left it for pump_late_textures: over this frame's budget)
     auto load_into_slot = [&](std::uint32_t slot, const std::filesystem::path& path) -> bool {
         last_deferred = false;
@@ -998,11 +1028,19 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         }
 
         if (!needs_tex_upload) return false;
-        const bool being_read = texture_detail::texture_being_read(path);
-        if (being_read || (!tex_budget_left() && !is_virtual_path(path))) {
-            if (!being_read) tex_prefetch(path);
-            last_deferred = true;
-            return false;
+        if (may_wait) {
+            bool gone = false;
+            if (!texture_goes_up_now(path, hwnd_, gone)) {
+                last_deferred = !gone;
+                return false;
+            }
+        } else {
+            const bool being_read = texture_detail::texture_being_read(path);
+            if (being_read || (!tex_budget_left() && !is_virtual_path(path))) {
+                if (!being_read) tex_prefetch(path);
+                last_deferred = true;
+                return false;
+            }
         }
         try {
             const auto tex_t0 = std::chrono::steady_clock::now();
@@ -1014,6 +1052,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             d.texture_slot_files[slot] = path;
             d.texture_slot_cache[key] = slot;
             d.texture_cache[key] = dst_gpu;
+            texture_detail::note_on_card(path);
             return true;
         } catch (...) {
             return false;
@@ -1041,9 +1080,9 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
                 batch.has_texture = true;
                 // (slot+3 always holds something: the transmap, or white until / instead of it)
                 batch.has_transmap = pending.transmap_path.has_value();
-                // Same texture pair => same night slot; only valid if that night map actually loaded.
-                batch.has_nightmap = pending.nightmap_path &&
-                                     d.texture_slot_cache.count(pending.nightmap_path->string()) > 0;
+                // Same texture pair => same night slot; only valid if that night map is there or on its way.
+                batch.has_nightmap = pending.nightmap_path && d.srv_stride != 0 && it->second.ptr >= d.srv_heap_gpu.ptr &&
+                                     d.night_slots.count(static_cast<std::uint32_t>((it->second.ptr - d.srv_heap_gpu.ptr) / d.srv_stride) + 2u) > 0;
                 return;
             }
         }
@@ -1065,12 +1104,13 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             if (!load_into_slot(base_slot, *pending.texture_path)) {
                 // (unreadable: white, as Omsi.exe draws a material whose texture failed - left unset, the
                 //  batch's empty descriptor showed whatever lay at the start of the heap: grass, leaves)
+                const bool comes = !needs_tex_upload || last_deferred;
                 omsi_gl_copy_descriptors(d.device, 
                     1,
                     offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
                                       kCbvDescriptorCount + base_slot),
-                    white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-                if (!needs_tex_upload || last_deferred) {
+                    comes ? wait_srv_cpu(false) : white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                if (comes) {
                     // (every texture upload list was in flight: not unreadable, just not now - it went white
                     //  for good; it is loaded into this slot by pump_late_textures)
                     d.late_textures.push_back({base_slot, *pending.texture_path});
@@ -1091,16 +1131,20 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
                 1, offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + slot),
                 white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         };
-        // an extra map (envmap, transmap) that could not go up now: white in its slot, and - when every upload
+        auto wait_into = [&](std::uint32_t slot, bool night) {
+            omsi_gl_copy_descriptors(d.device, 1, srv_cpu_of(d, slot), wait_srv_cpu(night), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        };
+        // an extra map (envmap, transmap) that could not go up now: a stand-in in its slot, and - when every upload
         // list was only in flight - loaded there later like the main texture. (Dropped, the transmap of
         // AI_VW_Golf_2 left the body drawn with its reflection mask as the transparency: a see-through car.)
         auto load_or_defer = [&](std::uint32_t slot, const std::filesystem::path& path) -> bool {
             if (load_into_slot(slot, path)) return true;
-            white_into(slot);
             if (!needs_tex_upload || last_deferred) {
+                wait_into(slot, false);
                 d.late_textures.push_back({slot, path});
                 return true;
             }
+            white_into(slot);
             return false;
         };
         if (pending.envmap_path)
@@ -1109,8 +1153,17 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             white_into(base_slot + 1);
 
         // Night map at slot+2 (t4): only real when the load succeeds; the shader gates it by flag bit 4.
+        // (or when it is only late: black until then. Left out, the windows of that house stayed dark for good)
         batch.has_nightmap = false;
-        if (pending.nightmap_path) batch.has_nightmap = load_into_slot(base_slot + 2, *pending.nightmap_path);
+        if (pending.nightmap_path) {
+            batch.has_nightmap = load_into_slot(base_slot + 2, *pending.nightmap_path);
+            if (!batch.has_nightmap && d.stand_in_slot != 0 && (!needs_tex_upload || last_deferred)) {
+                wait_into(base_slot + 2, true);
+                d.late_textures.push_back({base_slot + 2, *pending.nightmap_path, true});
+                batch.has_nightmap = true;
+            }
+            if (batch.has_nightmap) d.night_slots.insert(base_slot + 2);
+        }
         // the table is contiguous: a transmap batch without a night map still needs t4 filled
         if (pending.transmap_path && !batch.has_nightmap)
             omsi_gl_copy_descriptors(d.device, 
@@ -1240,6 +1293,7 @@ bool HelloO3dRenderer::load_o3d(const MappedO3D& source, const ModelCfgMeshEntry
         impl_->texture_cache.clear();
         impl_->texture_slot_cache.clear();
         impl_->srv_next = 1;
+        forget_late_textures(*impl_);
         surface_maps_reset(*impl_);
         return upload_mesh_gpu(source, cfg_mesh);
     } catch (const std::exception& ex) {
@@ -1292,34 +1346,81 @@ void HelloO3dRenderer::flush_batched_mesh_uploads() { flush_proc_uploads(); }
 int HelloO3dRenderer::pump_late_textures(int max_n) {
     if (!impl_ || max_n <= 0) return 0;
     auto& d = *impl_;
-    if (d.late_textures.empty() || !d.device || !d.queue || !d.fence || !d.srv_heap) return 0;
+    const auto pump_t0 = std::chrono::steady_clock::now();
+    d.late_pumped = pump_t0;
+    // Textures came for things already in the shadow maps: a tree cast none through its stand-in. Drawn again when the
+    // last one is in, or every second while there are more.
+    if (d.late_shadow && (d.late_textures.empty() || pump_t0 - d.late_shadow_at > std::chrono::seconds(1))) {
+        for (auto& c : d.csm_cascade) c.shadow_valid = false;
+        d.late_shadow = false;
+        d.late_shadow_at = pump_t0;
+        scene_dirty_look(d, "late textures' shadows");
+    }
+    if ((d.late_textures.empty() && d.stand_in_slot != 0) || !d.device || !d.queue || !d.fence || !d.srv_heap) return 0;
     if (!try_reset_upload_allocator()) return 0;
     if (!d.upload_command_list || !d.upload_allocator) return 0;
     if (FAILED(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr))) return 0;
-    const auto pump_t0 = std::chrono::steady_clock::now();
-    int done = 0, uploaded = 0;
-    std::size_t i = 0;
-    std::vector<std::remove_reference_t<decltype(d.late_textures[0])>> later; // (still in a worker's hands)
-    for (; i < d.late_textures.size() && done < max_n; ++i) {
-        if (done > 0 && std::chrono::steady_clock::now() - pump_t0 > std::chrono::milliseconds(3)) break;
-        const auto& lt = d.late_textures[i];
-        if (later.size() < 256 && texture_detail::texture_being_read(lt.path)) {
-            later.push_back(lt);
+    if (d.stand_in_slot == 0 && d.srv_next + 2u <= kSrvDescriptorCount) {
+        const std::uint32_t slot = d.srv_next;
+        d.srv_next += 2;
+        const std::uint8_t px[2][4] = {{104, 104, 100, 0}, {0, 0, 0, 0}};
+        bool ok = true;
+        for (std::uint32_t k = 0; k < 2u; ++k) {
+            try {
+                const auto tex = texture_detail::upload_rgba_texture(d.device.Get(), d.upload_command_list.Get(), srv_cpu_of(d, slot + k),
+                                                                     offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, slot + k), px[k], 1, 1, 4, 1);
+                ok = ok && tex.valid;
+                if (!tex.valid) continue;
+                d.texture_by_slot[slot + k] = tex.resource;
+                if (tex.upload_staging) d.texture_upload_scratch.push_back(tex.upload_staging);
+            } catch (...) {
+                ok = false;
+            }
+        }
+        if (ok) d.stand_in_slot = slot;
+    }
+    int done = 0, uploaded = 0, shown = 0;
+    // (those a worker still has go to the back of the queue; a look at some of them a frame, however many wait)
+    const double most_ms = tex_ms(hwnd_);
+    if (most_ms > kTexMs) max_n = 256;
+    for (std::size_t n = (std::min)(d.late_textures.size(), std::size_t{most_ms > kTexMs ? 256u : 40u}); n > 0 && done < max_n; --n) {
+        if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pump_t0).count() > most_ms) break;
+        auto lt = std::move(d.late_textures.front());
+        d.late_textures.pop_front();
+        std::string key;
+        try {
+            key = lt.path.string();
+        } catch (...) { // (a name the code page cannot spell)
             continue;
         }
-        ++done;
-        const std::string key = lt.path.string();
-        const D3D12_CPU_DESCRIPTOR_HANDLE dst_cpu = offset_cpu_handle(
-            d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + lt.slot);
+        const D3D12_CPU_DESCRIPTOR_HANDLE dst_cpu = srv_cpu_of(d, lt.slot);
         const D3D12_GPU_DESCRIPTOR_HANDLE dst_gpu = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, lt.slot);
         if (const auto it = d.texture_slot_cache.find(key); it != d.texture_slot_cache.end()) {
-            const D3D12_CPU_DESCRIPTOR_HANDLE src_cpu = offset_cpu_handle(
-                d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + it->second);
-            omsi_gl_copy_descriptors(d.device, 1, dst_cpu, src_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            omsi_gl_copy_descriptors(d.device, 1, dst_cpu, srv_cpu_of(d, it->second), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            ++shown;
             continue;
         }
+        const auto st = texture_detail::texture_state(lt.path, true);
+        if (st == texture_detail::TexState::coming) {
+            d.late_textures.push_back(std::move(lt));
+            continue;
+        }
+        if (st == texture_detail::TexState::unreadable) {
+            // (white, as Omsi.exe draws a material whose texture failed; nothing where it was light)
+            omsi::log::warn("texture unreadable: " + key);
+            if (!lt.night) omsi_gl_copy_descriptors(d.device, 1, dst_cpu, srv_cpu_of(d, 0), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            ++shown;
+            continue;
+        }
+        if (!tex_budget_left(most_ms) || !texture_detail::texture_room_ready()) {
+            d.late_textures.push_front(std::move(lt));
+            break;
+        }
+        ++done;
+        const auto tex_t0 = std::chrono::steady_clock::now();
         try {
             const auto tex = load_texture_file(d.device.Get(), d.upload_command_list.Get(), dst_cpu, dst_gpu, lt.path);
+            tex_budget_spend(tex_t0);
             if (!tex.valid) {
                 omsi::log::warn("texture unreadable: " + key);
                 continue;
@@ -1328,12 +1429,15 @@ int HelloO3dRenderer::pump_late_textures(int max_n) {
             if (tex.upload_staging) d.texture_upload_scratch.push_back(tex.upload_staging);
             d.texture_slot_files[lt.slot] = lt.path;
             d.texture_slot_cache[key] = lt.slot;
+            texture_detail::note_on_card(lt.path);
             ++uploaded;
         } catch (...) {
         }
     }
-    d.late_textures.erase(d.late_textures.begin(), d.late_textures.begin() + static_cast<std::ptrdiff_t>(i));
-    d.late_textures.insert(d.late_textures.end(), later.begin(), later.end());
+    if (uploaded + shown > 0) {
+        d.late_shadow = true;
+        scene_dirty_look(d, "late textures");
+    }
     throw_hr(d.upload_command_list->Close(), "late tex close");
     ID3D12CommandList* lists[] = {d.upload_command_list.Get()};
     d.queue->ExecuteCommandLists(1, lists);
@@ -1352,7 +1456,7 @@ bool HelloO3dRenderer::texture_file_resident(const std::filesystem::path& path) 
     }
 }
 
-bool HelloO3dRenderer::texture_budget_left() const { return tex_budget_left(); }
+bool HelloO3dRenderer::texture_budget_left() const { return tex_budget_left(tex_ms(hwnd_)); }
 
 bool HelloO3dRenderer::chunk_textures_late(const std::vector<std::size_t>& chunks) const {
     if (!impl_ || impl_->late_textures.empty()) return false;
@@ -1440,6 +1544,7 @@ void HelloO3dRenderer::ensure_texture_files_resident(const std::vector<std::file
         const std::string key = texture_path.string() + "#env#white";
         if (d.texture_cache.find(key) != d.texture_cache.end()) continue;
         if (d.srv_next + 2u > kSrvDescriptorCount) continue;
+        if (bool gone = false; textures_may_wait(d) && !texture_goes_up_now(texture_path, hwnd_, gone)) continue; // (asked for: next time)
         if (!try_reset_upload_allocator()) continue;
         if (!upload_open) {
             throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "warm tex reset");
@@ -1464,6 +1569,7 @@ void HelloO3dRenderer::ensure_texture_files_resident(const std::vector<std::file
                 white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             d.texture_slot_cache[texture_path.string()] = slot;
             d.texture_cache[key] = dst_gpu;
+            texture_detail::note_on_card(texture_path);
         } catch (...) {
         }
     }
@@ -1548,13 +1654,27 @@ void HelloO3dRenderer::bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch&
                 d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + slot);
             const D3D12_GPU_DESCRIPTOR_HANDLE dst_gpu = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, slot);
             try {
-                const bool over_budget = !tex_budget_left() && !is_virtual_path(texture_path);
-                if (over_budget) tex_prefetch(texture_path);
+                // (one written anew is loaded here and now: a grey tile at every stroke of the brush otherwise)
+                const bool now = !d.load_now.empty() && d.load_now.erase(texture_path.string()) > 0;
+                bool over_budget = false, gone = false;
+                if (!now && textures_may_wait(d)) {
+                    over_budget = !texture_goes_up_now(texture_path, hwnd_, gone) && !gone;
+                } else if (!now) {
+                    over_budget = !tex_budget_left() && !is_virtual_path(texture_path);
+                    if (over_budget) tex_prefetch(texture_path);
+                }
                 const auto tex_t0 = std::chrono::steady_clock::now();
-                if (over_budget || !try_reset_upload_allocator()) {
-                    // every texture upload list in flight: white in its own slot for now, the texture goes into
-                    // that slot a few frames later (pump_late_textures) - it stayed white until "Recargar"
-                    omsi_gl_copy_descriptors(d.device, 1, dst_cpu, white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                if (gone) {
+                    static int s_said = 0;
+                    if (s_said++ < 60) omsi::log::warn("texture unreadable: " + texture_path.string());
+                    if (d.srv_next == slot + 2u) d.srv_next = slot; // (the pair is not used)
+                    batch.srv_gpu = white_srv_gpu;
+                    batch.has_texture = true;
+                } else if (over_budget || !try_reset_upload_allocator()) {
+                    // not read yet, or every texture upload list in flight: the stand-in in its own slot for now, the
+                    // texture goes into that slot a few frames later (pump_late_textures)
+                    omsi_gl_copy_descriptors(d.device, 1, dst_cpu, d.stand_in_slot != 0 ? srv_cpu_of(d, d.stand_in_slot) : white_srv_cpu,
+                                             D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
                     omsi_gl_copy_descriptors(d.device, 
                         1,
                         offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
@@ -1590,6 +1710,7 @@ void HelloO3dRenderer::bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch&
                         batch.srv_slot = slot;
                         d.texture_slot_cache[texture_path.string()] = slot;
                         d.texture_cache[key] = dst_gpu;
+                        texture_detail::note_on_card(texture_path);
                     } else {
                         throw_hr(d.upload_command_list->Close(), "proc tex close empty");
                         omsi_gl_copy_descriptors(d.device, 1, dst_cpu, white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -2172,6 +2293,7 @@ bool HelloO3dRenderer::load_model_cfg(const ModelCfgDocument& cfg) {
         impl_->texture_cache.clear();
         impl_->texture_slot_cache.clear();
         impl_->srv_next = 1;
+        forget_late_textures(*impl_);
         surface_maps_reset(*impl_);
 
         const auto* lod = omsi::model_cfg::primary_lod(cfg);

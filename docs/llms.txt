@@ -11,10 +11,12 @@ you edit it.
 - Precio: gratis, sin publicidad, sin cuenta. No hay versión paga.
 - Plataforma: Windows 10/11 de 64 bits. DirectX 12, Vulkan u OpenGL.
 - Requiere una instalación de OMSI 2 (no incluye archivos de OMSI).
-- Idiomas del editor: español, inglés, alemán, francés, portugués, ruso y chino. Filtros para daltonismo.
+- Idiomas del editor: español, inglés, alemán, francés, portugués, ruso, chino, italiano, polaco, ucraniano, checo, turco,
+  húngaro, rumano, neerlandés, luxemburgués, japonés y coreano. Filtros para daltonismo.
 - Otras funciones: ventana única de ajustes con cinco niveles de calidad, búsqueda de .sco y .sli por
   nombre de archivo y carpeta, creador de splines, unión de mapas, edición cooperativa por LAN o
-  internet, modo peatón (F7), editor de buses en vivo, Google 3D como referencia, empaquetador de mapas.
+  internet, mapas generados desde una línea de colectivo real (GTFS), modo peatón (F7),
+  editor de buses en vivo, Google 3D como referencia, empaquetador de mapas.
 - Descarga oficial: https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest
 - Código fuente: https://github.com/FelixAyram/Feditor-OMSI-2
 - Documentación: https://github.com/FelixAyram/Feditor-OMSI-2/blob/main/README.md

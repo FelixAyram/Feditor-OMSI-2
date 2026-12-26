@@ -59,6 +59,8 @@ void HelloO3dRenderer::clear_meshes() {
     impl_->texture_slot_cache.clear();
     impl_->srv_next = 1;
     impl_->srv_exhausted_logged = false;
+    forget_late_textures(*impl_);
+    texture_detail::forget_on_card();
     surface_maps_reset(*impl_);
 }
 
@@ -797,13 +799,17 @@ bool HelloO3dRenderer::set_chunk_freetex_variant(std::size_t chunk_index, std::s
         if (target == 0) {
             omsi_gl_copy_descriptors(d.device, 1, cpu(slot), cpu(ts->second), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             // the rest of the table (env map, night / light map) stays the slot's own
-            for (std::uint32_t k = 1; k < n; ++k)
+            for (std::uint32_t k = 1; k < n; ++k) {
                 omsi_gl_copy_descriptors(d.device, 1, cpu(slot + k), cpu(b.srv_slot + k), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                late_copy(d, b.srv_slot + k, slot + k);
+            }
         } else {
             // the slot's own table with the item's night / light map in the night slot (+2 = t4)
             for (std::uint32_t k = 0; k < n; ++k)
-                if (k != 2u && k < n_own)
+                if (k != 2u && k < n_own) {
                     omsi_gl_copy_descriptors(d.device, 1, cpu(slot + k), cpu(b.srv_slot + k), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                    late_copy(d, b.srv_slot + k, slot + k);
+                }
             omsi_gl_copy_descriptors(d.device, 1, cpu(slot + 2u), cpu(ts->second), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         }
         d.freetex_variants[vk] = gpu;
@@ -1679,7 +1685,9 @@ int HelloO3dRenderer::pump_season_texture_rebinds(int max_n) {
     const int cap = (std::min)(max_n, 2);
     std::vector<Job> jobs;
     jobs.reserve(static_cast<std::size_t>(cap));
-    while (d.season_rebind_cursor < d.season_rebind_queue.size() &&
+    // (what no worker has read yet is asked for and its slot goes to the back of the queue; a look at 32 a frame)
+    int looks = 32;
+    while (d.season_rebind_cursor < d.season_rebind_queue.size() && looks-- > 0 &&
            static_cast<int>(jobs.size()) < cap) {
         const std::uint32_t slot = d.season_rebind_queue[d.season_rebind_cursor++];
         if (d.texture_slot_ignore_season.count(slot)) continue;
@@ -1688,7 +1696,12 @@ int HelloO3dRenderer::pump_season_texture_rebinds(int max_n) {
         auto next = resolve_season_rebind(it->second);
         if (!next || *next == it->second) continue;
         // Missing seasonal file: keep current path (no black flash).
-        if (!std::filesystem::exists(*next)) continue;
+        const auto st = texture_detail::texture_state(*next, true, false);
+        if (st == texture_detail::TexState::unreadable) continue;
+        if (st == texture_detail::TexState::coming) {
+            d.season_rebind_queue.push_back(slot);
+            continue;
+        }
         jobs.push_back(Job{slot, std::move(*next)});
     }
     if (jobs.empty()) return 0;
@@ -1742,6 +1755,7 @@ void HelloO3dRenderer::invalidate_texture_path(const std::filesystem::path& path
     d.texture_cache.erase(key);
     d.texture_cache.erase(p);
     d.texture_slot_cache.erase(p);
+    if (d.load_now.size() < 4096) d.load_now.insert(p);
 }
 
 std::size_t HelloO3dRenderer::chunk_count() const {

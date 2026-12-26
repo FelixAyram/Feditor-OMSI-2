@@ -471,6 +471,26 @@ int texture_shortage() {
 Microsoft::WRL::ComPtr<ID3D12Resource> make_texture_in_block(ID3D12Device* device, const D3D12_RESOURCE_DESC& desc) {
     return make_texture(device, desc);
 }
+namespace texture_detail {
+bool texture_room_ready() {
+    constexpr UINT64 kWant = 22ull << 20; // (a packed 4096 x 4096 one with its mips)
+    static std::atomic<std::int64_t> s_since{0};
+    {
+        std::lock_guard<std::mutex> lk(g_block_mu);
+        auto& st = blocks();
+        bool room = !st.device || !st.spare.empty();
+        for (const auto& o : st.open) room = room || o->used + kWant <= kTexBlockBytes;
+        if (room) {
+            s_since.store(0);
+            return true;
+        }
+    }
+    block_cv().notify_one(); // (the maker thread is at it: 10-30 ms)
+    const std::int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (s_since.load() == 0) s_since.store(now);
+    return now - s_since.load() > 500; // (no block comes: made where it is needed, as ever)
+}
+} // namespace texture_detail
 void texture_take_low(const std::function<void(ID3D12Resource*)>& fn) {
     std::vector<ID3D12Resource*> v;
     {

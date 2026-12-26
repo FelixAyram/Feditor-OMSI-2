@@ -2,6 +2,7 @@
 #include "ui/i18n.hpp"
 
 #include "omsi/cfg_document.hpp"
+#include "omsi/job_system.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/map_types.hpp"
 #include "omsi/options.hpp"
@@ -21,7 +22,9 @@
 #include <cwctype>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -60,11 +63,19 @@ constexpr int IDC_GFX = 1014;         // "Gráficos": auto / DirectX 12 / Vulkan
 // Text read from OMSI cfg files is ANSI (system code page) or UTF-8: always keep UTF-8 in memory.
 std::string utf8_text(const std::string& s) { return omsi::is_valid_utf8(s) ? s : omsi::acp_to_utf8(s); }
 
+// A map's global.cfg and tiles read on a worker: seconds for a big one on a cold disk, with the window not answering.
+struct MapRead {
+    std::atomic<bool> done{false};
+    std::optional<map::GlobalMap> data; // (the worker's until done)
+};
+constexpr UINT_PTR kMapReadTimer = 1; // looks whether it is there
+
 struct MapItem {
     std::filesystem::path global_cfg;
     std::string label;
     std::string folder_name;
     std::optional<map::GlobalMap> data;
+    std::shared_ptr<MapRead> read; // under way
 };
 
 std::string folder_name_for_cfg(const std::filesystem::path& global_cfg) {
@@ -184,9 +195,31 @@ std::string quick_map_label(const std::filesystem::path& global_cfg) {
     return folder_name_for_cfg(global_cfg);
 }
 
-bool ensure_map_loaded(MapItem& item) {
+// wait false: only starts the reading (false with item.read set: not there yet)
+bool ensure_map_loaded(MapItem& item, const bool wait = true) {
     if (item.data) return true;
-    auto loaded = map::load_global_map(item.global_cfg);
+    if (!item.read && !wait) {
+        item.read = std::make_shared<MapRead>();
+        omsi::JobSystem::global().submit([r = item.read, cfg = item.global_cfg]() {
+            try {
+                r->data = map::load_global_map(cfg);
+            } catch (const std::exception& e) {
+                log::warn(std::string("launcher: map not read: ") + e.what());
+            }
+            r->done.store(true, std::memory_order_release);
+        }, omsi::JobSystem::Priority::High);
+    }
+    std::optional<map::GlobalMap> loaded;
+    if (item.read) {
+        while (!item.read->done.load(std::memory_order_acquire)) {
+            if (!wait) return false;
+            Sleep(2);
+        }
+        loaded = std::move(item.read->data);
+        item.read.reset();
+    } else {
+        loaded = map::load_global_map(item.global_cfg);
+    }
     if (!loaded) {
         log::warn("failed to load map: " + omsi::path_text(item.global_cfg));
         return false;
@@ -210,7 +243,14 @@ void refill_entries(DialogState* st) {
     }
 
     auto& item = st->items[st->selected_map];
-    if (!ensure_map_loaded(item)) return;
+    if (!ensure_map_loaded(item, false)) {
+        st->entry_view.clear();
+        if (item.read) { // (comes back here once it has been read: WM_TIMER)
+            SendMessageW(st->entrybox, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(omsi::ui::i18n::tr_litw(L"Leyendo el mapa...")));
+            SetTimer(GetParent(st->entrybox), kMapReadTimer, 30, nullptr);
+        }
+        return;
+    }
 
     const auto& m = *item.data;
     std::ostringstream oss;
@@ -698,6 +738,14 @@ LRESULT CALLBACK DialogWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     }
+    case WM_TIMER:
+        if (!st || wp != kMapReadTimer) break;
+        if (st->selected_map >= st->items.size() || !st->items[st->selected_map].read ||
+            st->items[st->selected_map].read->done.load(std::memory_order_acquire)) {
+            KillTimer(hwnd, kMapReadTimer);
+            refill_entries(st);
+        }
+        return 0;
     case WM_KEYDOWN:
         if (st && wp == VK_RETURN) {
             read_choices(st);

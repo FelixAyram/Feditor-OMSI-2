@@ -2,11 +2,12 @@
 //! found in the game's `Vehicles` folder - the editor's own set, `Feditor_DosRuedas`, among them - next to
 //! those the map's ailists.cfg names, and how many of the cars around are to be such. Part of `traffic`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_char;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use glam::DVec3;
 use omsi_sim::VehicleType;
 use omsi_sim::ai_traffic::two_wheels::{Ride, ride_of};
 
@@ -20,9 +21,18 @@ const NAMES: [&str; 16] = [
     OWN, "moto", "honda_cg", "cg125", "scooter", "vespa", "mofa", "moped", "roller", "fahrrad", "bicicleta", "bicycle", "bici", "bike", "cyclist", "ciclista",
 ];
 /// Types of each sort at most: every type is a model with its textures on the GPU.
-const MOST: usize = 6;
+const MOST: usize = 8;
 /// No bicycle on a road faster than this (km/h).
 const BIKE_LIMIT: f32 = 71.0;
+/// An electric kick scooter by its file's name: one of the bicycles, but not every second one of them.
+const KICK: [&str; 3] = ["monopatin", "eroller", "escooter"];
+const KICK_WEIGHT: f32 = 0.6;
+/// The script variable of the editor's own models that picks their detail, and from how many metres on the
+/// second and the third level show (as seen through a 45 degree lens).
+const LEVEL: &str = "dosruedas_nivel";
+const FAR: [f32; 2] = [25.0, 80.0];
+/// A level is left again this much nearer (it would flicker between two of them).
+const BACK: f32 = 0.88;
 
 #[derive(Default)]
 pub(super) struct Pool {
@@ -34,6 +44,8 @@ pub(super) struct Pool {
     /// They are read off the traffic's thread: a type takes some hundredths of a second.
     reading: Option<std::thread::JoinHandle<Vec<VehicleType>>>,
     read: bool,
+    /// When `detail` last went over the riders (`TrafficSim::time`).
+    looked: f64,
 }
 
 /// A two-wheeler for lane `li` if there are fewer of them about than there should be (None: a car).
@@ -60,8 +72,53 @@ pub(super) fn pick(t: &mut OoTraffic, li: usize) -> Option<Arc<VehicleType>> {
     if open.is_empty() {
         return None;
     }
-    let k = (next_rng(&mut t.rng) >> 20) as usize % open.len();
-    Some(open[k].clone())
+    let weight = |v: &VehicleType| if is_kick(&v.def.path) { KICK_WEIGHT } else { 1.0 };
+    let all: f32 = open.iter().map(|v| weight(v)).sum();
+    let mut left = (next_rng(&mut t.rng) >> 40) as f32 / (1u64 << 24) as f32 * all;
+    let ty = open.iter().find(|v| {
+        left -= weight(v);
+        left < 0.0
+    });
+    ty.or(open.last()).map(|v| Arc::clone(v))
+}
+
+fn is_kick(path: &Path) -> bool {
+    let file = path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    KICK.iter().any(|k| file.contains(k))
+}
+
+/// The riders' level of detail by how far they are from the camera, and the pace of an electric scooter
+/// (20 to 25 km/h, brisk off the line: a rider's own numbers are a cyclist's). Ten times a second, before the
+/// scripts run; a model without the variable has one level and keeps it.
+pub(super) fn detail(t: &mut OoTraffic, center: DVec3) {
+    let now = f64::from(t.sim.time);
+    if (now - t.two_wheels.looked).abs() < 0.1 {
+        return;
+    }
+    t.two_wheels.looked = now;
+    // (a longer lens brings them nearer)
+    let lens = t.view.map_or(1.0, |(_, fov, _)| (fov.clamp(4.0, 130.0).to_radians() * 0.5).tan() / 22.5f32.to_radians().tan());
+    for c in t.sim.cars.iter_mut() {
+        let Some(r) = c.rider.as_deref() else { continue };
+        if r.ride == Ride::Bike && (5.0..20.0).contains(&c.state.max_speed_kmh) && is_kick(&c.vehicle.ty.def.path) {
+            let u = (c.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as f32 / (1u64 << 24) as f32;
+            c.state.max_speed_kmh = 20.0 + 5.0 * u;
+            c.state.accel = c.state.accel.max(1.4);
+        }
+        let Some(is) = c.vehicle.var(LEVEL) else { continue };
+        let d = (c.vehicle.position - center).length() as f32 * lens;
+        let from = |k: usize| if is > k as f32 + 0.5 { FAR[k] * BACK } else { FAR[k] };
+        let level = if d > from(1) {
+            2.0
+        } else if d > from(0) {
+            1.0
+        } else {
+            0.0
+        };
+        if level != is {
+            c.vehicle.set_var(LEVEL, level);
+        }
+    }
 }
 
 /// Starts reading the types, takes them over once they are there.
@@ -184,8 +241,8 @@ pub extern "C" fn oo_traffic_car_rider(t: *mut OoTraffic, id: u64, rush: *mut f3
 }
 
 /// Puts the editor's own models into the game: `from` (the editor's `assets/two_wheels`) into
-/// `Vehicles/Feditor_DosRuedas`, only what is missing or older there. Called before the traffic is made.
-/// Returns the number of files written, -1 when it could not.
+/// `Vehicles/Feditor_DosRuedas`, and renews those an earlier version put there. Called before the traffic is
+/// made, on its worker. Returns the number of files written, -1 when it could not.
 #[unsafe(no_mangle)]
 pub extern "C" fn oo_two_wheels_install(from: *const c_char) -> i32 {
     crate::guard(-1, || {
@@ -194,7 +251,7 @@ pub extern "C" fn oo_two_wheels_install(from: *const c_char) -> i32 {
         if !from.is_dir() || !g.root.join("Vehicles").is_dir() {
             return -1;
         }
-        match copy_newer(&from, &g.root.join("Vehicles").join("Feditor_DosRuedas")) {
+        match renew(&from, &g.root.join("Vehicles").join("Feditor_DosRuedas")) {
             Ok(n) => {
                 if n > 0 {
                     say(0, &format!("two-wheelers: {n} files put into Vehicles/Feditor_DosRuedas"));
@@ -209,21 +266,90 @@ pub extern "C" fn oo_two_wheels_install(from: *const c_char) -> i32 {
     })
 }
 
-fn copy_newer(from: &Path, to: &Path) -> std::io::Result<i32> {
-    std::fs::create_dir_all(to)?;
-    let mut n = 0;
-    for e in std::fs::read_dir(from)?.flatten() {
-        let (a, b) = (e.path(), to.join(e.file_name()));
-        if a.is_dir() {
-            n += copy_newer(&a, &b)?;
+/// What a set consists of, written by its generator (`tools/two_wheels/extras.py`).
+const LIST: &str = "version.txt";
+
+/// `version.txt`: the files of the set ("+", contents' hash, length, path), and those of earlier versions it no
+/// longer has ("-", path).
+#[derive(Default)]
+struct Listed {
+    files: HashMap<String, (String, u64)>,
+    gone: Vec<String>,
+}
+
+fn listed(folder: &Path) -> Option<Listed> {
+    let text = std::fs::read_to_string(folder.join(LIST)).ok()?;
+    let mut l = Listed::default();
+    for line in text.lines() {
+        // (a path stays inside the folder)
+        if line.contains("..") || line.contains(':') {
             continue;
         }
-        let (ma, mb) = (std::fs::metadata(&a)?, std::fs::metadata(&b));
-        let same = mb.is_ok_and(|m| m.len() == ma.len() && m.modified().ok() >= ma.modified().ok());
-        if !same {
-            std::fs::copy(&a, &b)?;
-            n += 1;
+        let mut w = line.trim().splitn(4, ' ');
+        match (w.next(), w.next(), w.next(), w.next()) {
+            (Some("+"), Some(hash), Some(len), Some(path)) => {
+                l.files.insert(path.to_string(), (hash.to_string(), len.parse().ok()?));
+            }
+            (Some("-"), Some(path), None, None) => l.gone.push(path.to_string()),
+            _ => {}
         }
     }
+    (!l.files.is_empty()).then_some(l)
+}
+
+/// Brings the installed set `to` up to the editor's `from`: writes what is missing there, has another length or
+/// was another in the set that is there, takes out what only an earlier version had - by name, so nothing
+/// somebody else put into the folder. One file that will not go (open in the game) does not stop the others;
+/// the list goes last, and only after all of them, so what failed is tried again the next time.
+fn renew(from: &Path, to: &Path) -> std::io::Result<i32> {
+    use std::io::{Error, ErrorKind};
+    let new = listed(from).ok_or_else(|| Error::new(ErrorKind::NotFound, format!("no {LIST} in {}", from.display())))?;
+    let old = listed(to).unwrap_or_default();
+    let mut n = 0;
+    let mut failed: Option<Error> = None;
+    for (path, (hash, len)) in &new.files {
+        let (a, b) = (from.join(path), to.join(path));
+        let there = std::fs::metadata(&b).is_ok_and(|m| m.is_file() && m.len() == *len);
+        if there && old.files.get(path).is_some_and(|o| o.0 == *hash) {
+            continue;
+        }
+        match write_over(&a, &b) {
+            Ok(()) => n += 1,
+            Err(e) => failed = Some(Error::new(e.kind(), format!("{path}: {e}"))),
+        }
+    }
+    // (of a version before the list: `gone` names all that ever was in it)
+    let dropped = old.files.keys().chain(&new.gone).filter(|p| !new.files.contains_key(*p));
+    for path in dropped {
+        let p = to.join(path);
+        if p.is_file() && std::fs::remove_file(&p).is_ok() {
+            // (goes only when it is empty)
+            let _ = p.parent().filter(|d| *d != to).map(std::fs::remove_dir);
+        }
+    }
+    if let Some(e) = failed {
+        return Err(Error::new(e.kind(), format!("{n} files written, then {e}")));
+    }
+    let same = std::fs::read(from.join(LIST))?;
+    if std::fs::read(to.join(LIST)).ok().as_deref() != Some(&same[..]) {
+        std::fs::write(to.join(LIST), same)?;
+    }
     Ok(n)
+}
+
+fn write_over(a: &Path, b: &Path) -> std::io::Result<()> {
+    if let Some(d) = b.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    if std::fs::copy(a, b).is_ok() {
+        return Ok(());
+    }
+    // (a copy keeps the read-only mark of a file unpacked from somewhere: out with it, once more)
+    let _ = std::fs::metadata(b).map(|m| {
+        let mut p = m.permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        p.set_readonly(false);
+        std::fs::set_permissions(b, p)
+    });
+    std::fs::copy(a, b).map(|_| ())
 }

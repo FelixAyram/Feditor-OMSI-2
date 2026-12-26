@@ -57,6 +57,7 @@ void oo_traffic_set_bus(OoTraffic*, OoBus*) {}
 float oo_traffic_car_var(OoTraffic*, int32_t, const char*, float f) { return f; }
 void oo_traffic_set_night(OoTraffic*, int32_t) {}
 int32_t oo_bus_set_depot(OoBus*, const char*, const char*, const char*) { return 0; }
+int32_t oo_find_depot(const char*, const char*) { return 0; }
 size_t oo_traffic_car_texttex_string(OoTraffic*, int32_t, const char*, char*, size_t) { return 0; }
 int32_t oo_traffic_remove_car(OoTraffic*, uint64_t) { return 0; }
 int32_t oo_teleport(OoBus*, double, double, double, double) { return 0; }
@@ -92,6 +93,7 @@ size_t oo_bus_coronas(OoBus*, float*, size_t) { return 0; }
 size_t oo_bus_interior_lights(OoBus*, float*, size_t) { return 0; }
 size_t oo_bus_texttex_string(OoBus*, const char*, char*, size_t) { return 0; }
 int32_t oo_mesh_world(OoBus*, int32_t, float*) { return 0; }
+int32_t oo_mesh_world_exact(OoBus*, int32_t, float*, float*) { return 0; }
 int32_t oo_mesh_visible(OoBus*, int32_t) { return 1; }
 void oo_set_analog(OoBus*, int32_t, float, float, float) {}
 float oo_inv_min_turn_radius(OoBus*) { return 0.1f; }

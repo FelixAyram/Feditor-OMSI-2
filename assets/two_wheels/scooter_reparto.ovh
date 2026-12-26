@@ -5,7 +5,7 @@ Modelo propio del editor (Feditor)
 [friendlyname]
 Feditor
 Scooter de reparto
-Bordo
+Blanco
 
 [ai_veh_type]
 0
@@ -41,7 +41,7 @@ script\scooter_constfile.txt
 1.950
 1.780
 0.000
--0.060
+-0.080
 0.890
 
 [schwerpunkt]
@@ -102,7 +102,7 @@ achse_inertia_inv
 [add_camera_driver]
 0
 0.1
-1.62
+1.55
 0
 50
 0

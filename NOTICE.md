@@ -20,8 +20,9 @@ The AI traffic's sounds (`ffi/omsi_vehicle_ffi/src/traffic_audio.rs`) began as a
 wind, cobbles, motorbike engine, sirens, air brake and brake squeal it adds are computed in that file from noise and tones:
 no recording is used, so there is nothing to credit or license.
 
-The motorbikes, scooters and bicycles of the traffic (`assets/two_wheels`: models, textures, script and sounds) are this
-project's own work, made by the scripts in `tools/two_wheels`: no third-party model, photograph or recording is in them.
+The motorbikes, scooters, bicycles and electric kick scooters of the traffic (`assets/two_wheels`: models, textures, scripts
+and sounds) are this project's own work, made by the scripts in `tools/two_wheels`: no third-party model, photograph or
+recording is in them.
 
 The map generator's bus corridors (thin platforms beside the bus lanes, no car turning across them, the look of the
 Juan B. Justo stations) follow ideas of **OpenAgus**, a fork of openMapper, licensed under the GNU AGPL-3.0. No code
