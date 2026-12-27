@@ -595,15 +595,15 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             std::snprintf(bb, sizeof(bb), "(%.5f,%.5f,%.5f,%.5f)", b.s, b.w, b.n, b.e);
             key += bb;
             const std::string x = bb;
-            body += "way[highway]" + x + ";way[building]" + x + ";way[natural~\"^(wood|water|tree_row|scrub|coastline|grassland|heath)$\"]" + x +
+            body += "way[highway]" + x + ";way[building]" + x + ";way[natural~\"^(wood|water|tree_row|scrub|coastline|grassland|heath|beach|sand|shingle|dune|bare_rock)$\"]" + x +
                     ";way[landuse~\"^(grass|forest|recreation_ground|village_green|residential|farmland|meadow|cemetery|basin|reservoir)$\"]" + x +
-                    ";way[leisure~\"^(park|garden|pitch|playground|schoolyard|common|dog_park|recreation_ground|nature_reserve|golf_course)$\"]" + x + ";node[natural=tree]" + x +
+                    ";way[leisure~\"^(park|garden|pitch|playground|schoolyard|common|dog_park|recreation_ground|nature_reserve|golf_course|beach_resort)$\"]" + x + ";node[leisure=beach_resort]" + x + ";node[natural=tree]" + x +
                     ";way[amenity~\"^(parking|school|grave_yard)$\"]" + x + ";way[place=square]" + x +
                     ";node[amenity~\"^(bench|waste_basket|fountain)$\"]" + x + ";node[historic~\"^(monument|memorial)$\"]" + x +
                     // (the biggest left out: a river's is the whole river)
                     ";rel[type=multipolygon][natural=water]" + x + "(if:count_members()<160)" +
                     ";way[waterway~\"^(riverbank|dock|river|canal|stream|drain|ditch)$\"]" + x + ";way[man_made~\"^(pier|breakwater|groyne)$\"]" + x +
-                    ";rel[type=multipolygon][natural~\"^(wood|scrub|grassland)$\"]" + x + "(if:count_members()<60)" +
+                    ";rel[type=multipolygon][natural~\"^(wood|scrub|grassland|beach|sand|shingle|bare_rock)$\"]" + x + "(if:count_members()<60)" +
                     ";rel[type=multipolygon][landuse~\"^(grass|forest)$\"]" + x + "(if:count_members()<60)" +
                     ";node[highway=crossing]" + x + ";node[crossing]" + x +
                     ";rel[type=multipolygon][leisure~\"^(park|garden|pitch|playground|common|recreation_ground)$\"]" + x +
@@ -620,7 +620,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             std::snprintf(fn, sizeof(fn), "osm_%016zx.json", std::hash<std::string>{}(key + version));
             return cache.empty() ? fs::path{} : cache / fn;
         };
-        const fs::path file = named("v9");
+        const fs::path file = named("v10");
         std::string t;
         const auto read_kept = [&](const fs::path& p) {
             if (p.empty() || !fs::exists(p, ec)) return;
@@ -634,7 +634,10 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
                                     "(rel(bw.w)[type=route][route~\"^(bus|trolleybus|minibus)$\"];rel(bw.w)[type=restriction];);out body;"; // (the lines on those streets, without their ways; the turns not allowed)
             for (;;) {
                 t = overpass(ask, err, &job, 3);
-                const fs::path old = named("v8");
+                const fs::path old = [&] { // (without the beaches, or the kerbs either)
+                    const auto last = named("v9");
+                    return !last.empty() && fs::exists(last, ec) ? last : named("v8");
+                }();
                 if (!t.empty() || servers_rest().empty() || (!old.empty() && fs::exists(old, ec))) break;
                 // all of them asked for time: it is waited for, saying until when, and can be cancelled
                 const std::string before = job.snapshot().stage;
@@ -648,8 +651,8 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             }
             if (!t.empty() && parse_osm_json(t, d)) {
                 if (!file.empty()) std::ofstream(file, std::ios::binary) << t;
-            } else if (t.clear(), d = {}, read_kept(named("v8")); !t.empty()) {
-                err.clear(); // (nobody answers: as it was fetched before, without the kerbs and islands)
+            } else if (t.clear(), d = {}, read_kept(named("v9")), t.empty() ? read_kept(named("v8")) : void(); !t.empty()) {
+                err.clear(); // (nobody answers: as it was fetched before, without the beaches, or the kerbs and islands)
             } else {
                 // the query servers are down: the same area from OpenStreetMap itself, a box at a time
                 t.clear();

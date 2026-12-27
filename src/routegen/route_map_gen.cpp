@@ -382,7 +382,7 @@ struct Gen {
         fs::path sco;
         std::string tex;
     };
-    std::vector<TreeKind> trees;
+    std::vector<TreeKind> trees, firs;
     // the streets as points: for levelling the ground and keeping houses off them
     struct Rs {
         V2d p;
@@ -395,6 +395,8 @@ struct Gen {
     struct Plate { // a crossing on the ground: its middle, how far out its streets begin
         V2d c;
         double r = 0;
+        std::vector<std::pair<V2d, V2d>> mouths; // each street's carriageway where it meets it, side to side
+        double island = 0;                       // a roundabout's
         bool flat = false; // its mouths are on one plane: z at c, rising by g
         double z = 0;
         V2d g{};
@@ -421,6 +423,25 @@ struct Gen {
             for (int b = lo.second; b <= hi.second; ++b) plate_grid[{a, b}].push_back(static_cast<int>(plates.size()));
         plates.push_back(q);
     }
+    // Is p on the asphalt of a crossing? It is wider than its streets' middle lines tell: what lies between any two mouths.
+    [[nodiscard]] bool on_crossing(V2d p) const {
+        const auto it = plate_grid.find(cell(p));
+        if (it == plate_grid.end()) return false;
+        const auto within = [&](V2d a, V2d b, V2d c) {
+            const double u = cross(b - a, p - a), v = cross(c - b, p - b), w = cross(a - c, p - c);
+            return (u >= 0 && v >= 0 && w >= 0) || (u <= 0 && v <= 0 && w <= 0);
+        };
+        for (const int i : it->second) {
+            const auto& q = plates[static_cast<std::size_t>(i)];
+            if (len(p - q.c) > q.r + 6 || len(p - q.c) < q.island) continue;
+            for (std::size_t a = 0; a < q.mouths.size(); ++a)
+                for (std::size_t b = a + 1; b < q.mouths.size(); ++b) {
+                    const auto &m = q.mouths[a], &n = q.mouths[b];
+                    if (within(m.first, m.second, n.first) || within(m.first, m.second, n.second) || within(m.first, n.first, n.second) || within(m.second, n.first, n.second)) return true;
+                }
+        }
+        return false;
+    }
     // The streets' height at p, on a crossing its plane: between its mouths a mean of their middle lines is not on it,
     // and grass came through the asphalt there.
     [[nodiscard]] double on_plate(V2d p, double z) const {
@@ -436,11 +457,11 @@ struct Gen {
     }
     std::vector<Rs> rs;
     std::map<std::pair<int, int>, std::vector<int>> rs_grid;
-    enum class Use { none, park, plaza, playground, pitch, cemetery, school, parking };
+    enum class Use { none, park, plaza, playground, pitch, cemetery, school, parking, beach, resort, sand, rock };
     struct Area {
         std::vector<V2d> p;
         V2d lo, hi;
-        int kind; // 0 building, 1 water, 2 park / plaza / cemetery..., 3 field, 4 wood, 5 car park, 6 school, 7 a building there is no room for
+        int kind; // 0 building, 1 water, 2 park / plaza / cemetery..., 3 field, 4 wood, 5 car park, 6 school, 7 a building there is no room for, 8 sand or rock
         const Tags* tags;
         std::int64_t id;
         Use use = Use::none;
@@ -931,9 +952,9 @@ struct Gen {
         return t.objects.back().id;
     }
 
-    void put_tree(map::MapTileData& t, V2d p, double height_m, unsigned h) {
+    void put_tree(map::MapTileData& t, V2d p, double height_m, unsigned h, bool pine = false) {
         if (trees.empty()) return;
-        const auto& k = trees[h % trees.size()];
+        const auto& k = pine && !firs.empty() ? firs[h % firs.size()] : trees[h % trees.size()];
         const Beside by = beside(p); // (on a sidewalk it stands on that, not on the ground pressed down under it)
         if (by.gap < 0) put(t, k.sco, p, by.z + (by.walk && by.side > 0 ? 0.25 : 0.1), h % 360, {}, 0, true);
         else put(t, k.sco, p, 0, h % 360);
@@ -1288,6 +1309,10 @@ struct Gen {
     [[nodiscard]] bool roofs_there(const std::vector<V2d>& lot, Rgb street) const;
     [[nodiscard]] Rgb street_tone(const Edge& e) const;
     void add_green(map::MapTileData& t);
+    // (route_map_gen_outdoors.inc.cpp) beaches, their tents and umbrellas, what lies in a wood, tables in the squares
+    std::vector<std::pair<V2d, double>> add_outdoors(map::MapTileData& t);
+    [[nodiscard]] static bool sand_pit(const Area& a);
+    [[nodiscard]] bool in_sand_pit(V2d p) const;
     void add_places(map::MapTileData& t); // (add_green's first step: trees keep off them)
     // what grows on each tile's photo (photo_read.hpp), read once
     std::mutex grown_mu;
@@ -1368,9 +1393,10 @@ struct Gen {
     void write_ai();
     void patch_global();
     // the ground's textures beyond the grass (route_map_gen_ground.inc.cpp): their numbers in global.cfg, < 1: none
-    enum : std::size_t { kLayEarth, kLayPiso, kLayDry, kLayPark, kLayBed, kLayPath, kLayers };
+    enum : std::size_t { kLayEarth, kLayPiso, kLayDry, kLayPark, kLayBed, kLayPath, kLayLeaves, kLayStones, kLaySand, kLayWet, kLayers };
     using Layers = std::array<int, kLayers>;
-    Layers layers{-1, -1, -1, -1, -1, -1}, layer_px{512, 512, 512, 512, 512, 512}; // and how many points a side their masks have
+    Layers layers{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1}, layer_px{512, 512, 512, 512, 512, 512, 512, 512, 512, 512}; // and how many points a side their masks have
+    [[nodiscard]] bool wants_layer(std::size_t l) const; // (sand only where there is a beach, and so on)
     void ground_layers(std::string& global_cfg);  // finds them in the file's bytes, or adds them
     void paint_ground(map::MapTileData& t);       // the masks of a tile whose file is written
     void real_grass(std::string& global_cfg) const;
@@ -1406,6 +1432,7 @@ struct Gen {
 #include "routegen/route_map_gen_real.inc.cpp"
 #include "routegen/route_map_gen_marks.inc.cpp"
 #include "routegen/route_map_gen_water.inc.cpp"
+#include "routegen/route_map_gen_outdoors.inc.cpp"
 #include "routegen/route_map_gen_ground.inc.cpp"
 #include "routegen/route_map_gen_prints.inc.cpp"
 #include "routegen/route_map_gen_houses.inc.cpp"

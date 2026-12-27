@@ -5366,3 +5366,5 @@
 {"Always starts with your maps", "항상 내 맵으로 시작"},
 {"The old start window is gone: Feditor opens with the pictures of your maps, and you change the OMSI 2 folder there too.", "이전 시작 창이 없어졌습니다. Feditor는 내 맵의 사진을 보여 주며 열리고, OMSI 2 폴더도 그곳에서 변경합니다."},
 {"The OpenStreetMap servers asked us to wait until %s", "OpenStreetMap 서버에서 %s까지 기다려 달라고 했습니다"},
+{"Beaches, squares and woods", "해변, 광장, 숲"},
+{"Generated maps get sand with beach tents and parasols, squares with more grass and trees, and woods with a floor of leaves. The map has to be generated again.", "생성한 맵에 천막과 파라솔이 있는 모래사장, 잔디와 나무가 늘어난 광장, 낙엽이 깔린 숲이 추가됩니다. 맵을 다시 생성해야 합니다."},

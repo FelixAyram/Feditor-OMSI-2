@@ -25,7 +25,7 @@ namespace fs = std::filesystem;
 namespace {
 
 using Clock = std::chrono::steady_clock;
-constexpr const char* kHead = "feditor-texturas 1";
+constexpr const char* kHead = "feditor-texturas 2"; // (2: patches, thin lines and sheets of several pictures told apart)
 constexpr const char* kTops[] = {"Splines", "Sceneryobjects", "Texture"};
 
 std::string lower(std::string s) {
@@ -115,6 +115,31 @@ void measure(const fs::path& file, GameTexture& t) {
     t.lines = static_cast<double>(paint) > (kind == GameTexture::sidewalk ? 0.012 : 0.006) * N;
     const bool stones = kind == GameTexture::setts || kind == GameTexture::sidewalk;
     t.repeats = sx < dx * 1.9 + 2 && sy < dy * 1.9 + 2 && std::sqrt(uneven) < (stones ? 0.11 : 0.08) && rim < (stones ? 0.16 : 0.10);
+    if (kind == GameTexture::asphalt || kind == GameTexture::concrete) {
+        // a patch, a pothole or a line comes back every few metres all over a crossing; a long sheet holds several pictures
+        const auto thin = [&](const std::vector<double>& m) { // the most a row or column differs from those around it
+            const int many = static_cast<int>(m.size());
+            double worst = 0;
+            for (int i = 0; i < many; ++i) {
+                double around = 0;
+                for (int k = -6; k <= 6; ++k) around += m[static_cast<std::size_t>(((i + k) % many + many) % many)] / 13;
+                worst = (std::max)(worst, std::fabs(m[static_cast<std::size_t>(i)] - around) / mid);
+            }
+            return worst;
+        };
+        std::vector<double> col(static_cast<std::size_t>(W), 0.0), row(static_cast<std::size_t>(H), 0.0), cell(256, 0.0), in(256, 0.0);
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                const double v = at(x, y);
+                col[static_cast<std::size_t>(x)] += v / H, row[static_cast<std::size_t>(y)] += v / W;
+                const auto c16 = static_cast<std::size_t>(y * 16 / H * 16 + x * 16 / W);
+                cell[c16] += v, in[c16] += 1;
+            }
+        double patch = 0;
+        for (std::size_t i = 0; i < cell.size(); ++i)
+            if (in[i] > 0) patch = (std::max)(patch, std::fabs(cell[i] / in[i] / mid - 1));
+        if ((std::max)(thin(col), thin(row)) > 0.045 || patch > 0.16 || t.w > t.h * 4 || t.h > t.w * 4) t.repeats = false;
+    }
     // (stones too small to be told apart here: many of them, so many metres)
     t.metres = kind == GameTexture::setts ? 5.f : kind == GameTexture::sidewalk ? 3.2f : kind == GameTexture::front || kind == GameTexture::roof ? 4.f : 5.f;
     if (stones) { // how far apart its rows are: the first shift down at which it looks like itself again

@@ -33,6 +33,8 @@ inline State g;
 inline std::vector<Card> cards() {
     using i18n::tr_lit;
     std::vector<Card> c = {
+        {"beaches", tr_lit("Playas, plazas y bosques"),
+         tr_lit("Los mapas generados llevan arena con carpas y sombrillas, plazas con más pasto y árboles, y bosques con su suelo de hojas. Hay que generar el mapa de nuevo."), Try::None},
         {"more_fps", tr_lit("Más FPS, a tu gusto"),
          tr_lit("En Ajustes > Gráficos, FSR agranda una imagen más chica y Mantener FPS baja la escala sola cuando hace falta. También hay un límite de FPS."), Try::Speed},
         {"screen_mode", tr_lit("Elegí la resolución"),

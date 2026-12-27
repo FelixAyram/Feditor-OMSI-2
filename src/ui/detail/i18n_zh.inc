@@ -5363,3 +5363,5 @@
 {"Always starts with your maps", "始终从你的地图开始"},
 {"The old start window is gone: Feditor opens with the pictures of your maps, and you change the OMSI 2 folder there too.", "旧的启动窗口已取消：Feditor 打开时会显示你的地图图片，也可以在那里更改 OMSI 2 文件夹。"},
 {"The OpenStreetMap servers asked us to wait until %s", "OpenStreetMap 服务器要求等到 %s"},
+{"Beaches, squares and woods", "沙滩、广场和树林"},
+{"Generated maps get sand with beach tents and parasols, squares with more grass and trees, and woods with a floor of leaves. The map has to be generated again.", "生成的地图有带帐篷和遮阳伞的沙滩、草地和树木更多的广场，以及铺满落叶的树林。需要重新生成地图。"},

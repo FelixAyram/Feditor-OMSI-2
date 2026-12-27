@@ -665,10 +665,11 @@ Canvas pavement(int walk, Rgb col) {
     return s;
 }
 
-// The ground's other kinds, 6 m of each: grass gone dry, a car park, a flower bed, a square's path of brick dust.
+// The ground's other kinds, 6 m of each: grass gone dry, a car park, a flower bed, a square's path of brick dust,
+// a wood's floor, stones, sand, wet sand.
 Canvas ground_kind(int kind) {
     constexpr int N = 512;
-    Canvas c(N, N, kind == 0 ? Rgb{160, 146, 98} : kind == 1 ? Rgb{104, 103, 101} : kind == 2 ? Rgb{84, 72, 54} : Rgb{176, 142, 112});
+    Canvas c(N, N, kind == 0 ? Rgb{160, 146, 98} : kind == 1 ? Rgb{104, 103, 101} : kind == 2 ? Rgb{84, 72, 54} : kind == 3 ? Rgb{176, 142, 112} : kind == 4 ? Rgb{104, 96, 70} : kind == 5 ? Rgb{134, 130, 123} : kind == 6 ? Rgb{208, 188, 152} : Rgb{150, 131, 103});
     const unsigned s = 300 + static_cast<unsigned>(kind) * 10;
     if (kind == 1) { // old asphalt with the oil of the cars
         surface(c, 6, 6, 2, s);
@@ -696,6 +697,30 @@ Canvas ground_kind(int kind) {
                     c.mix(x, y, {52 + 40 * l, 78 + 44 * l, 38 + 24 * l}, (std::min)(1.f, (tuft - 0.52f) * 5));
                 }
                 if (hash01(x / 4, y / 4, s + 8) > 0.988f) c.mix(x, y, hash01(x / 4, y / 4, s + 9) > 0.5f ? Rgb{206, 72, 74} : Rgb{222, 196, 92}, 0.8f);
+            } else if (kind == 4) { // fallen leaves and needles, each a few dots, moss here and there
+                c.add(x, y, big * 20 + mid * 18 + dot_ * 16);
+                const int row = y / 5, lx = (x + (row % 2) * 4) % N / 8;
+                const float leaf = hash01(lx, row, s + 3), l = hash01(lx, row, s + 4);
+                if (leaf > 0.42f) c.mix(x, y, {104 + 56 * l, 86 + 42 * l, 54 + 26 * l}, 0.25f + 0.3f * vnoise(X / 4.f, Y / 4.f, 128, 128, s + 5));
+                if (vnoise(X / 2.f + Y / 8.f, Y / 2.f, 1 << 20, 256, s + 6) > 0.86f) c.add(x, y, -24); // (twigs)
+                c.mix(x, y, {74, 90, 48}, (std::clamp)((vnoise(X / 32.f, Y / 32.f, 16, 16, s + 7) - 0.48f) * 2.2f, 0.f, 0.6f));
+            } else if (kind == 5) { // stones of a hand's width, dark between them
+                float near_ = 9, next = 9, one = 0;
+                const int cx = x / 32, cy = y / 32;
+                for (int b = -1; b <= 1; ++b)
+                    for (int a = -1; a <= 1; ++a) {
+                        const int gx = (cx + a + N / 32) % (N / 32), gy = (cy + b + N / 32) % (N / 32);
+                        const float ox = static_cast<float>(cx + a) + 0.15f + 0.7f * hash01(gx, gy, s + 3) - X / 32.f, oy = static_cast<float>(cy + b) + 0.15f + 0.7f * hash01(gx, gy, s + 4) - Y / 32.f;
+                        const float d = std::sqrt(ox * ox + oy * oy);
+                        if (d < near_) next = near_, near_ = d, one = hash01(gx, gy, s + 5);
+                        else if (d < next) next = d;
+                    }
+                c.add(x, y, (one - 0.5f) * 46 + mid * 12 + dot_ * 16 + (std::clamp)((next - near_) * 4.f - 1.f, -1.f, 0.f) * 58 + (0.4f - near_) * 26);
+            } else if (kind == 6) { // dry sand: grains, footprints worn soft, a shell now and then
+                c.add(x, y, big * 12 + mid * 10 + dot_ * 17 + (vnoise(X / 8.f, Y / 8.f, 64, 64, s + 3) - 0.5f) * 13);
+                if (hash01(x / 2, y / 2, s + 4) > 0.9975f) c.add(x, y, hash01(x / 2, y / 2, s + 5) > 0.5f ? 30.f : -46.f);
+            } else if (kind == 7) { // wet: smooth, the marks the water left along it
+                c.add(x, y, big * 14 + dot_ * 9 + (vnoise(X / 64.f, Y / 5.12f, 8, 100, s + 3) - 0.5f) * 12);
             } else {
                 c.add(x, y, big * 18 + mid * 12 + dot_ * 20);
                 if (hash01(x / 2, y / 2, s + 4) > 0.97f) c.add(x, y, 22);
@@ -784,8 +809,9 @@ bool write_road_base(const fs::path& dir, const Palette& pal) {
             }
         return s.save(to / "f4_vereda.bmp");
     });
-    static const char* const kinds[] = {"f4_pasto_seco.bmp", "f4_estacionamiento.bmp", "f4_cantero.bmp", "f4_sendero.bmp"};
-    for (int k = 0; k < 4; ++k) jobs.push_back([&, k] { return ground_kind(k).save(to / kinds[k]); });
+    static const char* const kinds[] = {"f4_pasto_seco.bmp", "f4_estacionamiento.bmp", "f4_cantero.bmp", "f4_sendero.bmp",
+                                        "f4_hojarasca.bmp",  "f4_piedras.bmp",         "f4_arena.bmp",   "f4_arena_mojada.bmp"};
+    for (int k = 0; k < 8; ++k) jobs.push_back([&, k] { return ground_kind(k).save(to / kinds[k]); });
     if (pal.ref > 0 || st) { // (measured, or as they are in this place: the streets have variants)
         for (int k = 1; k < kTones; ++k)
             jobs.push_back([&, k] {

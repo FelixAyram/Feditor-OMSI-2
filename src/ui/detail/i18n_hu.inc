@@ -5366,3 +5366,5 @@
 {"Always starts with your maps", "Mindig a térképeiddel indul"},
 {"The old start window is gone: Feditor opens with the pictures of your maps, and you change the OMSI 2 folder there too.", "A régi kezdőablak eltűnt: a Feditor a térképeid képeivel nyílik meg, és ott módosíthatod az OMSI 2 mappáját is."},
 {"The OpenStreetMap servers asked us to wait until %s", "Az OpenStreetMap szerverei azt kérték, hogy várjunk eddig: %s"},
+{"Beaches, squares and woods", "Strandok, terek és erdők"},
+{"Generated maps get sand with beach tents and parasols, squares with more grass and trees, and woods with a floor of leaves. The map has to be generated again.", "A generált térképeken homok van strandsátrakkal és napernyőkkel, a tereken több fű és fa, az erdőkben avar. A térképet újra kell generálni."},

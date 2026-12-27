@@ -53,6 +53,13 @@ int Gen::kind_of(const Tags& t, Use& use) {
         return 1;
     }
     if (n == "wood" || l == "forest") return 4;
+    if (n == "beach") {
+        const std::string& s = tag(t, "surface");
+        return use = s == "pebblestone" || s == "gravel" || s == "shingle" || s == "rock" || s == "stone" ? Use::rock : Use::beach, 8;
+    }
+    if (n == "sand" || n == "dune") return use = Use::sand, 8;
+    if (n == "shingle" || n == "bare_rock") return use = Use::rock, 8;
+    if (e == "beach_resort") return use = Use::resort, 8;
     if (l == "cemetery" || am == "grave_yard") return use = Use::cemetery, 2;
     if (e == "playground") return use = Use::playground, 2;
     if (e == "pitch") return use = Use::pitch, 2;
@@ -282,7 +289,7 @@ void Gen::find_squares() {
                 if (road_gap(p) < 0.3) continue;
                 const auto what = grown->at((p.x - o.x) * m, (p.y - o.y) * m);
                 std::uint8_t v = what == Greenery::crown ? 11 : what == Greenery::lawn ? 3 : 1;
-                if (const int a = area_at(p, 0b1111111u); a >= 0) { // (a bed of grass by itself may be a part of one)
+                if (const int a = area_at(p, 0b101111111u); a >= 0) { // (a bed of grass by itself may be a part of one)
                     const auto& q = areas[static_cast<std::size_t>(a)];
                     v = static_cast<std::uint8_t>(q.kind == 2 && q.use == Use::none ? v | 2 : v | 4);
                 }
@@ -722,8 +729,11 @@ void Gen::add_places(map::MapTileData& t) {
 
 // The mapped trees first, then the crowns the photo shows: beside a street on its sidewalk, by the kerb (the photo may
 // lie a few metres off the map), in the parks and the inner yards where they are.
+static const Tags kNoLeaf;
+
 void Gen::add_green(map::MapTileData& t) {
     add_places(t);
+    const auto outdoors = add_outdoors(t);
     if (trees.empty()) return;
     constexpr std::size_t kMost = 760;
     const V2d org = fr.tile_origin(t.grid_x, t.grid_y);
@@ -734,11 +744,12 @@ void Gen::add_green(map::MapTileData& t) {
     const auto block = [&](V2d p, double r) { full[cell(p, 8)].push_back({p, r}); };
     for (const auto& o : t.objects) {
         const auto name = path_utf8(o.sco_path.filename());
-        if (name.rfind("casas_", 0) == 0 || name.rfind("tumbas_", 0) == 0 || name.rfind("car_park", 0) == 0 || name.rfind("cruce_", 0) == 0) continue;
+        if (name.rfind("casas_", 0) == 0 || name.rfind("tumbas_", 0) == 0 || name.rfind("afuera_", 0) == 0 || name.rfind("car_park", 0) == 0 || name.rfind("cruce_", 0) == 0) continue;
         block(fr.from_file({o.position.x, o.position.y}, t.grid_x, t.grid_y), name.rfind("juegos", 0) == 0 ? 5.5 : name.rfind("fountain", 0) == 0 ? 3.5 : 1.3);
     }
     for (const auto& s : stops)
         if (inside(s.p)) block(s.p, 4.5);
+    for (const auto& [p, r] : outdoors) block(p, r + 0.4);
     const auto clear = [&](V2d p, double r) {
         const auto c = cell(p, 8);
         for (int a = -1; a <= 1; ++a)
@@ -750,9 +761,11 @@ void Gen::add_green(map::MapTileData& t) {
     };
     std::size_t n = 0;
     const auto plant = [&](V2d p, double r, unsigned seed, double apart) {
-        if (n >= kMost || !clear(p, apart)) return false;
+        if (n >= kMost || !clear(p, apart) || on_crossing(p)) return false;
         const double high = (std::clamp)(3.4 + r * 1.55 + 0.1 * (seed % 14), 4.5, 15.0);
-        put_tree(t, p, high, seed);
+        const int wood = area_at(p, 1u << 4);
+        const std::string& leaf = wood >= 0 ? tag(*areas[static_cast<std::size_t>(wood)].tags, "leaf_type") : tag(kNoLeaf, "leaf_type");
+        put_tree(t, p, high, seed, leaf == "needleleaved" || (leaf == "mixed" && (seed >> 5) % 2));
         // as wide as the crown on the photo
         auto& o = t.objects.back();
         const double ratio = (std::clamp)(2.2 * r / high, 0.75, 1.3);
@@ -912,6 +925,55 @@ void Gen::add_green(map::MapTileData& t) {
         }
         if (!plant(p, crowns[q.i].r, hash_of(static_cast<std::int64_t>(p.x * 4), static_cast<std::int64_t>(p.y * 4)), 3.0)) continue;
         yards += !q.park, far_off += q.band == 2;
+    }
+    // the woods by a street: closed, where the photo has leaves without telling one crown from the next, and young growth between
+    // (a wood of pines is next to black on the photo)
+    int young = 0;
+    std::vector<std::pair<double, V2d>> beds; // the nearest to a street first
+    for (const auto& a : areas) {
+        if (a.kind != 4 || a.hi.x < org.x || a.hi.y < org.y || a.lo.x > org.x + span || a.lo.y > org.y + span) continue;
+        const V2d lo{(std::max)(a.lo.x, org.x), (std::max)(a.lo.y, org.y)}, hi{(std::min)(a.hi.x, org.x + span), (std::min)(a.hi.y, org.y + span)};
+        for (double y = std::floor(lo.y / 6) * 6; y < hi.y; y += 6)
+            for (double x = std::floor(lo.x / 6) * 6; x < hi.x; x += 6) {
+                const unsigned h = hash_of(static_cast<std::int64_t>(x) + 11, static_cast<std::int64_t>(y));
+                const V2d p{x + 0.1 * (h % 45), y + 0.1 * ((h >> 8) % 45)};
+                if (!inside(p) || !in_area(a, p) || area_at(p, 0x3) >= 0) continue;
+                const int g = grows(p);
+                if (g < 0 || g == Greenery::lawn || (g == Greenery::other && light_of(clear_color(p, 2)) > 72) || road_gap(p) < 2.0 || walk_near(p, 1.5) || !near_street(p, 75)) continue;
+                beds.push_back({street_within(p, 80), p});
+            }
+    }
+    std::sort(beds.begin(), beds.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first < b.first : a.second.x != b.second.x ? a.second.x < b.second.x : a.second.y < b.second.y; });
+    for (const auto& [d, p] : beds) {
+        if (young >= 420) break;
+        const unsigned h = hash_of(static_cast<std::int64_t>(std::floor(p.x * 10)), static_cast<std::int64_t>(std::floor(p.y * 10)));
+        if (h % 3 != 0) young += plant(p, 2.6 + 0.1 * ((h >> 16) % 16), h, 5.0);
+        else if (n < kMost && clear(p, 1.6) && !on_crossing(p)) {
+            put_tree(t, p, 1.3 + 0.1 * ((h >> 16) % 14), h);
+            block(p, 1.0);
+            ++n, ++young;
+        }
+    }
+    // a square's trees without their leaves: twigs over the ground, light and dark a hand apart, neither grey paving nor grass
+    int winter = 0;
+    for (const auto& a : areas) {
+        if ((a.use != Use::park && (a.use != Use::plaza || tag(*a.tags, "place") != "square")) || a.hi.x < org.x || a.hi.y < org.y || a.lo.x > org.x + span || a.lo.y > org.y + span) continue;
+        const V2d lo{(std::max)(a.lo.x, org.x), (std::max)(a.lo.y, org.y)}, hi{(std::min)(a.hi.x, org.x + span), (std::min)(a.hi.y, org.y + span)};
+        for (double y = std::floor(lo.y / 9) * 9; y < hi.y; y += 9)
+            for (double x = std::floor(lo.x / 9) * 9; x < hi.x && winter < 70; x += 9) {
+                const unsigned h = hash_of(static_cast<std::int64_t>(x) + 23, static_cast<std::int64_t>(y));
+                const V2d p{x + 0.1 * (h % 50), y + 0.1 * ((h >> 8) % 50)};
+                if (h % 4 == 0 || !inside(p) || !in_area(a, p) || area_at(p, 0x103) >= 0 || grows(p) != Greenery::other || road_gap(p) < 1.5 || walk_near(p, 1.8) || !near_street(p, 90) || in_sand_pit(p)) continue;
+                double sum = 0, sum2 = 0;
+                for (int j = -2; j <= 2; ++j)
+                    for (int i = -2; i <= 2; ++i) {
+                        const double l = light_of(clear_color(p + V2d{i * 1.2, j * 1.2}, 0));
+                        sum += l, sum2 += l * l;
+                    }
+                const double mean = sum / 25, off = std::sqrt((std::max)(0.0, sum2 / 25 - mean * mean));
+                if (mean < 45 || mean > 125 || off < mean * 0.15) continue;
+                winter += plant(p, 2.6 + 0.1 * ((h >> 16) % 12), h, 5.5);
+            }
     }
     // no photo: a few of them all the same
     if (!has_aerial(org + V2d{span / 2, span / 2}))

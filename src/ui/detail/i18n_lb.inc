@@ -5366,3 +5366,5 @@
 {"Always starts with your maps", "Geet ëmmer mat Äre Kaarten op"},
 {"The old start window is gone: Feditor opens with the pictures of your maps, and you change the OMSI 2 folder there too.", "Déi al Startfënster ass fort: Feditor geet mat de Biller vun Äre Kaarten op, an do ännert Dir och den OMSI-2-Dossier."},
 {"The OpenStreetMap servers asked us to wait until %s", "D’Servere vun OpenStreetMap froen eis, bis %s ze waarden"},
+{"Beaches, squares and woods", "Plagen, Plazen a Bëscher"},
+{"Generated maps get sand with beach tents and parasols, squares with more grass and trees, and woods with a floor of leaves. The map has to be generated again.", "Generéiert Kaarten kréie Sand mat Plagenzelter a Sonneschiermer, Plaze mat méi Gras a Beem a Bëscher mat Blieder um Buedem. D’Kaart muss nei generéiert ginn."},

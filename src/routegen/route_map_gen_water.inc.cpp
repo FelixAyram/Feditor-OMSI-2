@@ -289,6 +289,7 @@ void Gen::find_shore() {
         if (a.kind != 1) continue;
         const auto ring = [&](const std::vector<V2d>& r) {
             const std::size_t first = shore.size();
+            std::vector<char> sand; // the map says there is a beach behind it: no quay, whatever the photo looks like
             for (std::size_t i = 0; i < r.size(); ++i) {
                 const V2d p = r[i], q = r[(i + 1) % r.size()];
                 const double l = len(q - p);
@@ -312,6 +313,8 @@ void Gen::find_shore() {
                         if (g < 0 || light_of(c) < 26) continue; // (no photo, the shade of what stands there)
                         ++seen, hard += g == Greenery::other && !(c.r > c.b * 1.3f && c.r > c.g * 1.06f); // (neither sand nor earth)
                     }
+                    const int beach = (std::max)(area_at(at - in * 3.0, 1u << 8), area_at(at - in * 8.0, 1u << 8));
+                    sand.push_back(beach >= 0 && areas[static_cast<std::size_t>(beach)].use != Use::rock);
                     shore.push_back({at, in, wide, seen > 0 && hard * 2 > seen});
                 }
             }
@@ -321,7 +324,7 @@ void Gen::find_shore() {
             for (int i = 0; i < all; ++i) {
                 int yes = 0, n = 0;
                 for (int j = (std::max)(0, i - 20); j <= (std::min)(all - 1, i + 20); ++j) ++n, yes += was[static_cast<std::size_t>(j)];
-                shore[first + static_cast<std::size_t>(i)].paved = yes * 2 > n;
+                shore[first + static_cast<std::size_t>(i)].paved = yes * 2 > n && !sand[static_cast<std::size_t>(i)];
             }
         };
         ring(a.p);

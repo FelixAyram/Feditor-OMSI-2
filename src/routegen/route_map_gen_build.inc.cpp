@@ -491,16 +491,17 @@ void Gen::write_library() {
         write_road(lib_dir, c.first, c.second, pal, left_hand, paint[static_cast<std::size_t>(i - 1)] != 0);
     });
     const auto tr = opt.omsi_root / "Sceneryobjects" / "Trees_MC";
-    for (int i = 1; i <= 10; ++i) {
+    for (int i = 1; i <= 13; ++i) { // (the last three: pines and firs)
         char n[40];
-        std::snprintf(n, sizeof(n), "tree_medium_%02d.sco", i);
+        if (i > 10) std::snprintf(n, sizeof(n), "fir_medium_%02d.sco", i - 10);
+        else std::snprintf(n, sizeof(n), "tree_medium_%02d.sco", i);
         std::ifstream f(tr / n, std::ios::binary);
         std::string l;
         while (std::getline(f, l)) {
             while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back();
             if (l != "[tree]" || !std::getline(f, l)) continue;
             while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back();
-            trees.push_back({tr / n, l});
+            (i > 10 ? firs : trees).push_back({tr / n, l});
             break;
         }
     }
@@ -601,6 +602,12 @@ void Gen::index_roads() {
             double far_ = 0;
             for (const auto& q : ends) far_ = (std::max)(far_, len(q.p - cl.c));
             add_plate(cl.c, far_, ends);
+            auto& pl = plates.back();
+            for (const auto& q : ends) {
+                const V2d side = right_of(norm(q.p - cl.c)) * ((std::max)(1.0, q.h - q.w) + 0.6);
+                pl.mouths.push_back({q.p - side, q.p + side});
+            }
+            pl.island = cl.ring_r > 0 ? (std::max)(0.0, cl.ring_r - cl.ring_w / 2 - 1.0) : 0.0;
         }
         for (const auto& q : ends)
             for (double t = 0; t <= 1.0; t += 0.2)

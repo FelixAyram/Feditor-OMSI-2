@@ -71,6 +71,8 @@
         if (cfg.workspace) p = map::workspace_tile_map_for_read(&*cfg.workspace, p);
         return p;
     };
+    // (every layer the map has, and a few past them: a mask left behind)
+    const auto etg_layers = [&]() { return static_cast<int>(cfg.global.ground_textures.size()) + 3; };
     const auto etg_print = [&]() {
         EditTestGround::Print f;
         const auto rules = [&](const auto& list, const char* what) {
@@ -109,7 +111,7 @@
                 f["texture " + t] = etg_mix(kEtg0, n.data(), n.size());
             }
             const auto map = etg_map(tf.grid_x, tf.grid_y);
-            for (int l = 1; l <= 8; ++l)
+            for (int l = 1; l <= etg_layers(); ++l)
                 if (const auto h = etg_file(editor::ground_layer_mask_path(map, l), true)) f["mask " + t + " layer " + std::to_string(l)] = h;
             if (const auto h = etg_file(editor::ground_paint_bmp_path(map), false)) f["picture " + t] = h;
             if (const auto* w = find_water(tf.grid_x, tf.grid_y); w && w->has) f["water " + t] = etg_mix(kEtg0, w->h, sizeof(w->h));
@@ -148,7 +150,7 @@
             f[n] = etg_file(map, false);
             f[n + ".terrain"] = etg_file(map.string() + ".terrain", false);
             if (const auto h = etg_file(map.string() + ".water", false)) f[n + ".water"] = h;
-            for (int l = 1; l <= 8; ++l)
+            for (int l = 1; l <= etg_layers(); ++l)
                 if (const auto h = etg_file(editor::ground_layer_mask_path(map, l), true)) f[n + "." + std::to_string(l) + ".dds"] = h;
         }
         return f;
@@ -226,6 +228,8 @@
         stroke("layer_erase", Mode::RubberLayer, 0.43f, 0.47f, 10.f);
         stroke("layer2_square", Mode::PaintLayer, 0.50f, 0.50f, 16.f).brush.square = true;
         v.back().brush.ground_layer = 2;
+        if (const int last = static_cast<int>(cfg.global.ground_textures.size()) - 1; last > 2)
+            stroke("layer_last", Mode::PaintLayer, 0.48f, 0.42f, 18.f).brush.ground_layer = last;
         if (border) stroke("layer_border", Mode::PaintLayer, 0.f, 0.f, 24.f).at = {{bx, by}, {bx + 5.f, by + 5.f}};
         stroke("layer_zero", Mode::PaintLayer, 0.45f, 0.45f, 20.f).brush.ground_layer = 0;
         v.back().nothing = true;

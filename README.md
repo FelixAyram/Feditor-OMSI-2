@@ -25,11 +25,23 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.36](#new-in-136) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.37](#new-in-137) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.37
+
+![Playa Bristol beach, generated, with sand, tents and parasols](docs/assets/screens/playa-bristol.jpg)
+
+- **Beaches:** sand that darkens beside the water, beach tents, parasols, wooden walkways and lifeguard huts. A wall no longer appears along the shore where there is a beach.
+- **Woods:** a floor of leaves, bushes, fallen trunks and many more trees, first beside the streets.
+- **Squares:** more grass and more trees, even when the aerial photo was taken in winter.
+- **Extending an old map** keeps its paint; the new textures are added at the end.
+- **Textures of the game:** when you choose them for streets, Feditor no longer picks sheets of potholes or painted lines.
+
+All of this needs the map to be generated again. This version was not checked inside OMSI 2.
 
 ## New in 1.36
 

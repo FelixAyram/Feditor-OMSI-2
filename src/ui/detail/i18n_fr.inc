@@ -5342,3 +5342,5 @@
 {"Always starts with your maps", "S'ouvre toujours sur vos cartes"},
 {"The old start window is gone: Feditor opens with the pictures of your maps, and you change the OMSI 2 folder there too.", "L'ancienne fenêtre de démarrage a disparu : Feditor s'ouvre avec les images de vos cartes, et c'est aussi là que vous changez le dossier d'OMSI 2."},
 {"The OpenStreetMap servers asked us to wait until %s", "Les serveurs d'OpenStreetMap nous demandent d'attendre jusqu'à %s"},
+{"Beaches, squares and woods", "Plages, places et bois"},
+{"Generated maps get sand with beach tents and parasols, squares with more grass and trees, and woods with a floor of leaves. The map has to be generated again.", "Les cartes générées ont du sable avec tentes de plage et parasols, des places avec plus d’herbe et d’arbres, et des bois au sol couvert de feuilles. Il faut générer la carte à nouveau."},

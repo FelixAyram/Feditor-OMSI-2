@@ -5366,3 +5366,5 @@
 {"Always starts with your maps", "Vždy začíná vašimi mapami"},
 {"The old start window is gone: Feditor opens with the pictures of your maps, and you change the OMSI 2 folder there too.", "Staré úvodní okno je pryč: Feditor se otevře s obrázky vašich map a tam také změníte složku OMSI 2."},
 {"The OpenStreetMap servers asked us to wait until %s", "Servery OpenStreetMap nás požádaly, abychom počkali do %s"},
+{"Beaches, squares and woods", "Pláže, náměstí a lesy"},
+{"Generated maps get sand with beach tents and parasols, squares with more grass and trees, and woods with a floor of leaves. The map has to be generated again.", "Vygenerované mapy mají písek s plážovými stany a slunečníky, náměstí s více trávou a stromy a lesy s listím na zemi. Mapu je třeba vygenerovat znovu."},

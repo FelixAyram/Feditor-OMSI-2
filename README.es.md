@@ -25,11 +25,23 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.36](#novedades-de-la-136) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.37](#novedades-de-la-137) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.37
+
+![Playa Bristol generada, con arena, carpas y sombrillas](docs/assets/screens/playa-bristol.jpg)
+
+- **Playas:** arena que se oscurece junto al agua, carpas, sombrillas, caminos de madera y casillas de guardavidas. Donde hay playa ya no aparece un muro en la orilla.
+- **Bosques:** suelo de hojas, arbustos, troncos caídos y muchos más árboles, primero junto a las calles.
+- **Plazas:** más pasto y más árboles, aunque la foto aérea sea de invierno.
+- **Ampliar un mapa viejo** conserva su pintura; las texturas nuevas se suman al final.
+- **Texturas del juego:** al elegirlas para las calles, Feditor ya no toma láminas con baches ni líneas pintadas.
+
+Todo esto pide generar el mapa de nuevo. Esta versión no se revisó dentro de OMSI 2.
 
 ## Novedades de la 1.36
 
