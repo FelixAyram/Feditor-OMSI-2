@@ -32,6 +32,17 @@
     std::unordered_map<std::int32_t, std::array<float, 3>> parked_stops; // bus stops: nobody double-parks there
     double parked_sent_t = 0.0;
     std::uint64_t parked_sent_fp = 0;
+    // The listings of the game's big folders, asked for by the first vehicle mesh without a texture beside it: read here
+    // by a worker beforehand (the one of Vehicles took a picture 463 ms, with the disk busy).
+    omsi::JobSystem::global().submit(
+        [root = cfg.omsi_root]() {
+            try {
+                for (const char* folder : {"Vehicles", "Sceneryobjects", "Splines"})
+                    (void)gfx::dx12::resolve_texture_path(root / folder / "none" / "model" / "none.o3d", "none.bmp");
+            } catch (...) {
+            }
+        },
+        omsi::JobSystem::Priority::High);
     // (nothing here reads the disk on the main thread: the lists, the cars' .sco, meshes and pictures come from
     //  workers, two reads at a time, and a space whose car is not at hand is looked at again a moment later)
     struct ParkedList {

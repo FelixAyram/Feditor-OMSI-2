@@ -25,11 +25,35 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.35](#new-in-135) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.36](#new-in-136) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.36
+
+![Feditor starts with the pictures of your maps](docs/assets/screens/explorador-mapas.jpg)
+
+| Crossing in Innsbruck | Make your own line |
+|---|---|
+| ![A generated crossing in Innsbruck with its islands](docs/assets/screens/cruce-innsbruck.jpg) | ![The window to make your own line over the aerial photo](docs/assets/screens/arma-tu-linea.jpg) |
+
+- **More FPS:** FSR 1 and FSR 3.1 enlarge a smaller image, Hold FPS lowers the scale by itself to keep 30 or 60, and there is an FPS limit. With FSR 1 at 67 %, X10 Berlin while driving a bus went from 107 to 147 fps on average, and from 69 to 82 in the slowest 1 %.
+- **DLSS, experimental:** for NVIDIA RTX cards. Its licence does not let us include it: Settings says which NVIDIA files to add. We have not tried it on an RTX card.
+- **Choose the resolution:** a window, full screen without borders or a resolution of its own, on the monitor you want.
+- **Laptops and old PCs:** Simple shading and OMSI fixed reflections take load off the graphics card.
+- **Always starts with your maps:** the old start window is gone. In the map explorer you also change the OMSI 2 folder, open a map to look only and choose the graphics.
+- **Make your own line:** not published? Click its route and its stops on the map, and Feditor does the rest.
+- **Whole lines:** when a company publishes a line in stretches, all of them come in. The preview has a stop search.
+- **Smoother streets:** fewer humps and impossible slopes, far fewer lanes that end halfway, streets that go under the railway, and islands and lanes closer to the real ones at crossings.
+- **Several objects at once:** + Add lets you tick several together, also from the ones another of your maps uses.
+- **Undo and redo, checked:** we tried creating, moving, deleting, pasting, replacing, painting and sculpting with hundreds of steps and fixed what failed.
+- **Saving keeps every street:** after saving, some streets and objects could be missing when the map was opened again.
+- **Saving objects keeps accents:** saving the paths of a .sco left letters such as ß, ü or ñ unreadable for OMSI. If you edited paths with an earlier version, the .bak copy next to the file has the original.
+- **Lighter rain** and no streaks with FSR 3.1.
+
+Measured with a Core i3-12100F, a Radeon RX 570 and 1600×900, without VSync. The simulator's 1004 automatic tests all pass. This version was not checked inside OMSI 2. The changes to streets and crossings need the map to be generated again.
 
 ## New in 1.35
 
@@ -45,6 +69,8 @@ is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 - **Adding a bus no longer freezes the editor:** looking for its destination file (.hof) could hold it for up to 47 seconds. Now that runs on the side, and the signs fill in afterwards.
 - **Traffic on maps that stayed empty:** when a map does not say which cars it uses, Feditor takes its default group. In our test there were 23 cars after 3 seconds.
 - **Changing maps without a crash:** the editor could close when the timetables changed while their buses were running.
+- **Saving no longer loses streets at tile borders:** streets and objects lying right on the border of a tile could be lost or repeated when saving. Each one is now saved once, in its own tile. What an earlier version already lost does not come back by itself: if something is missing near a border, look for it in a copy of your map.
+- **Opening a map does not move its streets:** when loading, a street that did not quite meet the end of the one before was shifted to touch it, and stayed so if you saved.
 - **Undo leaves the rest of the map alone:** Ctrl+Z could remove what had loaded after that step. Once saved, those tiles were empty.
 - **Steady driver's view (F1):** the dashboard jumped by up to 19 pixels from one frame to the next. Now it is 2 or 3.
 - **Line search by country:** first the country, then a number, a company or a neighbourhood in one box. Once a country has been read, the search works without internet.

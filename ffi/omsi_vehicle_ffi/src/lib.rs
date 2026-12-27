@@ -254,8 +254,8 @@ mod traffic;
 mod wheels;
 
 /// The depot file (.hof) a bus of the folder `bus_dir` runs with on the map of `map_dir`: the one the map's ailists
-/// depot groups name, from the bus's own folder first, else anywhere (HOFs/, maps, vehicles); else the bus
-/// folder's depot file that belongs to the map by name (openOMSI `depot_like`, the map folder's name as the hint).
+/// depot groups name (before it, the map's own `<map>.hof` when it has one), from the bus's own folder first, else
+/// anywhere (HOFs/, maps, vehicles); else the bus folder's depot file that belongs to the map by name (openOMSI `depot_like`, the map folder's name as the hint).
 pub(crate) fn find_depot(map_dir: &std::path::Path, bus_dir: &std::path::Path) -> Option<omsi_vehicle::Hof> {
     let mut names: Vec<String> = Vec::new();
     if let Ok(lists) = omsi_map::ailists::AiLists::load(&map_dir.join("ailists.cfg")) {
@@ -269,7 +269,18 @@ pub(crate) fn find_depot(map_dir: &std::path::Path, bus_dir: &std::path::Path) -
             }
         }
     }
-    let mut hof = names.iter().find_map(|n| omsi_vehicle::hof::depot_in(bus_dir, n));
+    // A generated map brings its own depot file, `<map>/<map>.hof`, while its ailists name Grundorf's (the game wants a
+    // depot it knows): the bus ran with Grundorf's destinations and stops. The copy put in the bus's folder goes first.
+    let own = map_dir.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let own_file = map_dir.join(format!("{own}.hof"));
+    let mut hof = if own_file.is_file() {
+        omsi_vehicle::hof::depot_in(bus_dir, &own).or_else(|| omsi_vehicle::Hof::load(&own_file).ok())
+    } else {
+        None
+    };
+    if hof.is_none() {
+        hof = names.iter().find_map(|n| omsi_vehicle::hof::depot_in(bus_dir, n));
+    }
     if hof.is_none() {
         hof = names.iter().find_map(|n| omsi_vehicle::hof::depot_anywhere(n));
     }

@@ -185,7 +185,7 @@ void fetch(Session& s, Got& g) {
         return;
     }
     g.d = {};
-    if (g.b.rels || !g.b.route) return;
+    if (g.b.rels || !g.b.route || !servers_rest().empty()) return; // (they asked for time: the window says until when)
     // the query servers are down: the lines' own tiles from OpenStreetMap itself, one at a time (and kept as the
     // generator keeps them: it asks for the same boxes)
     for (const auto& b : g.b.boxes) {
@@ -337,19 +337,21 @@ bool Work::load_lines() {
         auto& l = lines[i];
         if (const auto g = shapes.find(i); g != shapes.end()) {
             for (const auto& q : g->second) l.pts.push_back(fr.to_plane(q.first, q.second));
-            for (const auto& q : trips[i].stops) l.stops.push_back(fr.to_plane(q.lat, q.lon));
+            for (const auto& q : trips[i].stops) l.stops.push_back(fr.to_plane(q.lat, q.lon)), l.stop_names.push_back(q.name);
         } else if (!nodes[i].empty()) {
             for (const auto id : nodes[i])
                 if (const auto p = pos.find(id); p != pos.end()) l.pts.push_back(p->second);
-            std::vector<V2d> halts, plats; // (as Gen::load_routes: the platforms or the places it halts at)
+            std::vector<std::pair<V2d, std::string>> halts, plats; // (as Gen::load_routes: the platforms or the places it halts at)
             for (const auto& m : osm.rels.at(l.v.osm_id).members) {
                 const bool st = m.role.rfind("stop", 0) == 0, pl = m.role.rfind("platform", 0) == 0;
                 if (!st && !pl) continue;
                 V2d p{};
+                std::string name;
                 if (m.type == 'n') {
                     const auto q = pos.find(m.ref);
                     if (q == pos.end()) continue;
                     p = q->second;
+                    if (const auto t = osm.nodes.find(m.ref); t != osm.nodes.end()) name = tag(t->second.tags, "name");
                 } else if (m.type == 'w') {
                     const auto w = osm.ways.find(m.ref);
                     if (w == osm.ways.end()) continue;
@@ -358,12 +360,13 @@ bool Work::load_lines() {
                         if (const auto q = pos.find(id); q != pos.end()) p = p + q->second, k += 1;
                     if (k == 0) continue;
                     p = p * (1.0 / k);
+                    name = tag(w->second.tags, "name");
                 } else {
                     continue;
                 }
-                (pl ? plats : halts).push_back(p);
+                (pl ? plats : halts).push_back({p, std::move(name)});
             }
-            l.stops = plats.size() >= halts.size() ? plats : halts;
+            for (auto& [p, name] : plats.size() >= halts.size() ? plats : halts) l.stops.push_back(p), l.stop_names.push_back(std::move(name));
         }
         if (is_place(l.v)) continue;
         for (std::size_t k = 1; k < l.pts.size(); ++k) l.km += len(l.pts[k] - l.pts[k - 1]) * 0.001;
@@ -857,7 +860,8 @@ void Work::run() {
         if (!failed.empty()) {
             char b[200];
             std::snprintf(b, sizeof(b), tr_lit("Faltan las calles de %d tiles: OpenStreetMap no respondió"), static_cast<int>(failed.size()));
-            e += (e.empty() ? "" : "\n") + std::string(b);
+            const std::string rest = servers_rest();
+            e += (e.empty() ? "" : "\n") + (rest.empty() ? std::string(b) : rest);
         }
         say(e);
         if (s->job.cancelled()) return;

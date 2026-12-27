@@ -378,6 +378,7 @@
             ui_args.omsi_root = cfg.omsi_root;
             ui_args.catalog_on_file_picked = on_catalog_file_picked;
             ui_args.catalog_on_dir_picked = on_catalog_dir_picked;
+            ui_args.catalog_on_many_picked = on_catalog_many_picked;
             ui_args.tile_count = world.tiles().size();
             ui_args.object_count = edit_objects.size();
             ui_args.spline_count = edit_splines.size();
@@ -646,6 +647,7 @@
             picker_args.omsi_root = cfg.omsi_root;
             picker_args.catalog_on_file_picked = on_catalog_file_picked;
             picker_args.catalog_on_dir_picked = on_catalog_dir_picked;
+            picker_args.catalog_on_many_picked = on_catalog_many_picked;
             omsi_bus_catalog_pump();
             picker_args.bus_catalog = &omsi_bus_catalog;
             picker_args.last_omsi_bus = editor_ui_settings.last_omsi_bus;
@@ -655,6 +657,8 @@
     }
 
 #include "modules/mod_terrain_precache.inc.cpp"
+#include "modules/mod_edit_test_suelo.inc.cpp"
+#include "modules/mod_edit_test_mesh.inc.cpp" // FEDITOR_EDIT_TEST=mesh
 
     // Streaming chooses which tiles exist; frustum cull is GPU-side.
     // OMSI screensize LOD: hide non-active [LOD] mesh bands (no remesh / no hitch).
@@ -709,7 +713,8 @@
     static std::vector<std::uint32_t> s_dc_multi;      // slots with more than one LOD band
     static std::vector<std::int32_t> s_dc_multi_id;    // their objects
     static std::vector<std::uint32_t> s_dc_place_slot; // per place
-    static std::vector<float> s_dc_place_xy;           // per place, tx/ty
+    static std::vector<std::array<float, 4>> s_dc_place_box; // per place, what it covers: min x, min y, max x, max y
+    static std::vector<std::size_t> s_dc_far;          // places reaching further from their origin than a grid cell
     static std::vector<std::uint8_t> s_dc_meter_in, s_dc_meter_new;
     static std::vector<std::uint8_t> s_dc_applied; // per place: last visibility set here (2 = unknown)
     static std::size_t s_dc_indexed_n = 0;
@@ -744,7 +749,8 @@
         s_dc_multi.clear();
         s_dc_multi_id.clear();
         s_dc_place_slot.clear();
-        s_dc_place_xy.clear();
+        s_dc_place_box.clear();
+        s_dc_far.clear();
         s_dc_meter_in.clear();
         s_dc_meter_new.clear();
         s_dc_applied.clear();
@@ -818,7 +824,13 @@
         for (std::size_t i = s_dc_indexed_n; i < n_places; ++i) {
             const auto& sp = scene_places[i];
             std::uint32_t slot = kDcNoSlot;
+            // (worked out once, here. The origin counts too: it was all there was, and a road whose origin lies 100 m
+            //  off went away with the bus on it)
+            std::array<float, 4> box{sp.tx, sp.ty, sp.tx, sp.ty};
             if (sp.object_id != 0) {
+                float mn[2]{}, mx[2]{};
+                if (renderer.chunk_world_box_xy(sp.chunk, mn, mx))
+                    box = {(std::min)(sp.tx, mn[0]), (std::min)(sp.ty, mn[1]), (std::max)(sp.tx, mx[0]), (std::max)(sp.ty, mx[1])};
                 const auto [it, fresh] =
                     s_dc_obj_slot.try_emplace(sp.object_id, static_cast<std::uint32_t>(s_dc_objs.size()));
                 if (fresh) s_dc_objs.emplace_back();
@@ -853,11 +865,13 @@
                 }
                 const int ix = static_cast<int>(std::floor(sp.tx / kPlaceCell));
                 const int iy = static_cast<int>(std::floor(sp.ty / kPlaceCell));
-                s_cull_spatial_grid[(static_cast<std::int64_t>(ix) << 32) | static_cast<std::uint32_t>(iy)].push_back(i);
+                if ((std::max)({sp.tx - box[0], box[2] - sp.tx, sp.ty - box[1], box[3] - sp.ty}) > kPlaceCell)
+                    s_dc_far.push_back(i);
+                else
+                    s_cull_spatial_grid[(static_cast<std::int64_t>(ix) << 32) | static_cast<std::uint32_t>(iy)].push_back(i);
             }
             s_dc_place_slot.push_back(slot);
-            s_dc_place_xy.push_back(sp.tx);
-            s_dc_place_xy.push_back(sp.ty);
+            s_dc_place_box.push_back(box);
         }
         s_dc_indexed_n = n_places;
         s_dc_meter_in.resize(s_dc_objs.size(), 0);
@@ -876,33 +890,36 @@
             }
         }
         // Meter cull per object: in when ANY of its places is in radius (surface crossings span tiles);
-        // it leaves at x1.35 the radius
+        // it leaves at x1.35 the radius. Measured to the edge of what the place covers.
+        const auto place_d2 = [&](const std::size_t i) {
+            const auto& b = s_dc_place_box[i];
+            const float ddx = (std::max)({b[0] - meter_x, meter_x - b[2], 0.f});
+            const float ddy = (std::max)({b[1] - meter_y, meter_y - b[3], 0.f});
+            return ddx * ddx + ddy * ddy;
+        };
         if (vis_r > 0.f && only_new) {
             for (std::size_t i = s_cull_places_n; i < n_places; ++i) {
                 const std::uint32_t slot = s_dc_place_slot[i];
                 if (slot == kDcNoSlot) continue;
-                const float ddx = s_dc_place_xy[2 * i] - meter_x;
-                const float ddy = s_dc_place_xy[2 * i + 1] - meter_y;
-                if (ddx * ddx + ddy * ddy <= vis_r2) s_dc_meter_in[slot] = 1;
+                if (place_d2(i) <= vis_r2) s_dc_meter_in[slot] = 1;
             }
         } else if (vis_r > 0.f) {
             s_dc_meter_new.assign(s_dc_objs.size(), 0);
+            const auto look_at = [&](const std::size_t i) {
+                const std::uint32_t slot = s_dc_place_slot[i];
+                if (!s_dc_meter_new[slot] && place_d2(i) <= (s_dc_meter_in[slot] ? vis_out2 : vis_r2)) s_dc_meter_new[slot] = 1;
+            };
+            for (const std::size_t i : s_dc_far) look_at(i);
             const int cx = static_cast<int>(std::floor(meter_x / kPlaceCell));
             const int cy = static_cast<int>(std::floor(meter_y / kPlaceCell));
-            const int cr = static_cast<int>(std::ceil(vis_out / kPlaceCell)) + 1;
+            const int cr = static_cast<int>(std::ceil(vis_out / kPlaceCell)) + 1; // (a cell more: as far as those in the grid reach)
             for (int dy = -cr; dy <= cr; ++dy) {
                 for (int dx = -cr; dx <= cr; ++dx) {
                     const std::int64_t key =
                         (static_cast<std::int64_t>(cx + dx) << 32) | static_cast<std::uint32_t>(cy + dy);
                     const auto git = s_cull_spatial_grid.find(key);
                     if (git == s_cull_spatial_grid.end()) continue;
-                    for (const std::size_t i : git->second) {
-                        const std::uint32_t slot = s_dc_place_slot[i];
-                        if (s_dc_meter_new[slot]) continue;
-                        const float ddx = s_dc_place_xy[2 * i] - meter_x;
-                        const float ddy = s_dc_place_xy[2 * i + 1] - meter_y;
-                        if (ddx * ddx + ddy * ddy <= (s_dc_meter_in[slot] ? vis_out2 : vis_r2)) s_dc_meter_new[slot] = 1;
-                    }
+                    for (const std::size_t i : git->second) look_at(i);
                 }
             }
             s_dc_meter_in.swap(s_dc_meter_new);
@@ -1040,7 +1057,7 @@
                 for (const auto& o : edit_objects) {
                     if (editor_deleted_object_ids.count(o.id)) continue;
                     if (spline_attach_spawn_ids.count(o.id)) continue;
-                    if (!visual_in_radius(o.position.x, o.position.y)) continue;
+                    if (!visual_load_in_radius(o.position.x, o.position.y)) continue;
                     if (object_has_alive_gpu(o.id)) continue;
                     if (!visual_spawn_queued_ids.insert(o.id).second) continue;
                     std::int32_t tgx = tile_gx, tgy = tile_gy;
@@ -1088,7 +1105,7 @@
                 return o.id == task.object_id;
             });
             if (oit == edit_objects.end()) continue;
-            if (!visual_in_radius(oit->position.x, oit->position.y)) {
+            if (!visual_load_in_radius(oit->position.x, oit->position.y)) {
                 // Keep it pending: the camera may return inside the radius before the next checkpoint.
                 if (visual_spawn_queued_ids.insert(task.object_id).second)
                     visual_spawn_queue.push_back(task);
@@ -1133,19 +1150,19 @@
             // append_sco_meshes_at (heavy GPU upload) synchronously for each attachment.
             // Wrap with a wall-clock guard: pass the budget deadline so the function can
             // exit early and resume next frame via the camera-move trigger (moved_enough).
-            spawn_edit_attachments(visual_in_radius);
+            spawn_edit_attachments(visual_load_in_radius);
             const double attach_ms = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - attach_t0).count();
             if (attach_ms >= 8.0) {
                 log::warn("VISUAL_ATTACH_SPAWN_SLOW ms=" + std::to_string(attach_ms) +
                           " attachments=" + std::to_string(edit_attachments.size()));
             }
-        } else if (attach_pending || attach_cut || (attach_wait_parent && glfwGetTime() - attach_wait_t > 1.0)) {
+        } else if (attach_pending || attach_cut || (attach_wait_parent && glfwGetTime() - attach_wait_t > 1.0) || (attach_wait_read && glfwGetTime() - attach_wait_t > 0.2)) {
             // Finish the [attachObj] pass the budget cut short (or new spline attachment parents), and
             // once a second the children whose parent was not in the scene yet.
             attach_wait_t = glfwGetTime();
-            attach_wait_parent = false;
-            spawn_edit_attachments(visual_in_radius);
+            attach_wait_parent = attach_wait_read = false;
+            spawn_edit_attachments(visual_load_in_radius);
         }
     };
 

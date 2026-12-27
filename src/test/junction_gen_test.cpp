@@ -2567,6 +2567,114 @@ int ids_case(const std::filesystem::path& root, const std::filesystem::path& out
     return f;
 }
 
+// Lanes whose turns are forbidden (join_loose_lanes): a T whose street may only turn to its kerb side. First on numbers alone,
+// both sides of traffic, then a real one laid with what came out.
+int loose_lanes_case(const std::filesystem::path& root, const std::filesystem::path& out) {
+    std::printf("== loose_lanes\n");
+    int bad = 0;
+    using Links = std::vector<std::vector<editor::JunctionArmInfo::Link>>;
+    // arm 0 comes in from the south, arm 1 goes out to the kerb side, arm 2 to the other; lane k in is path k, out 10 + k
+    const auto tee = [](int nin, int nout, bool left_hand) {
+        std::vector<editor::JunctionArmInfo> a(3);
+        const float side = left_hand ? -1.f : 1.f;
+        const float dirs[3][2] = {{0.f, -1.f}, {side, 0.f}, {-side, 0.f}};
+        for (int i = 0; i < 3; ++i) {
+            a[static_cast<std::size_t>(i)].spline_id = 900 + i;
+            a[static_cast<std::size_t>(i)].dir_x = dirs[i][0], a[static_cast<std::size_t>(i)].dir_y = dirs[i][1];
+            a[static_cast<std::size_t>(i)].in_side = left_hand ? 1.f : -1.f;
+        }
+        for (int k = 0; k < nin; ++k) a[0].in_sli.push_back(k);
+        for (int k = 0; k < nout; ++k) a[1].out_sli.push_back(10 + k), a[2].out_sli.push_back(10 + k);
+        return a;
+    };
+    const auto expect = [&](const char* what, const Links& l, int nin, const std::vector<int>& to, int to_arm) {
+        std::vector<int> got(static_cast<std::size_t>(nin), -1);
+        bool ok = static_cast<int>(l[0].size()) == nin;
+        for (const auto& q : l[0]) {
+            ok &= q.to_arm == to_arm && got[static_cast<std::size_t>(q.from_sli)] < 0;
+            got[static_cast<std::size_t>(q.from_sli)] = q.to_sli - 10;
+        }
+        ok &= got == to;
+        std::printf("  %s:", what);
+        for (const int g : got) std::printf(" %d", g);
+        std::printf("  %s\n", ok ? "OK" : "BAD");
+        bad += !ok;
+    };
+    const auto kerb_only = [](int, int, int b, int) { return b == 1; };
+    for (const bool lh : {false, true}) {
+        const struct {
+            int in, out;
+            std::vector<int> to;
+        } cases[] = {{3, 6, {0, 1, 2}}, {3, 3, {0, 1, 2}}, {3, 2, {0, 0, 1}}, {4, 2, {0, 0, 1, 1}}, {3, 1, {0, 0, 0}}};
+        for (const auto& c : cases) {
+            Links l(3);
+            l[0].push_back({0, 1, 10, 1, false}); // (what is left once the forbidden turns are out: the kerb lane's)
+            const auto got = editor::join_loose_lanes(tee(c.in, c.out, lh), {}, kerb_only, l);
+            expect((std::string(lh ? "left hand, " : "right hand, ") + std::to_string(c.in) + " into " + std::to_string(c.out)).c_str(), l, c.in, c.to, 1);
+            if (got[0] != c.in - 1) ++bad, std::printf("  counted %d  BAD\n", got[0]);
+        }
+        // only across: into the lanes by the middle
+        Links l(3);
+        l[0].push_back({2, 2, 13, 2, false});
+        (void)editor::join_loose_lanes(tee(3, 4, lh), {}, [](int, int, int b, int) { return b == 2; }, l);
+        expect(lh ? "left hand, across" : "right hand, across", l, 3, {1, 2, 3}, 2);
+    }
+    {
+        // the arrows: the middle lane's says across, that is where it goes although the other street is emptier
+        Links l(3);
+        l[0] = {{0, 1, 10, 1, false}, {2, 2, 11, 2, false}};
+        std::vector<editor::JunctionLaneRule> arrows;
+        arrows.push_back({900, {editor::kMoveKerb, editor::kMoveAcross, editor::kMoveAcross}});
+        (void)editor::join_loose_lanes(tee(3, 2, false), arrows, [](int, int, int, int) { return true; }, l);
+        const bool ok = std::any_of(l[0].begin(), l[0].end(), [](const auto& q) { return q.from_sli == 1 && q.to_arm == 2 && q.to_sli == 10; }) && l[0].size() == 3;
+        // nothing to do: nothing changes. Nothing allowed: it stays without
+        Links same(3), shut(3);
+        same[0] = {{0, 1, 10, 1, false}, {1, 2, 11, 2, false}};
+        const auto g1 = editor::join_loose_lanes(tee(2, 2, false), {}, [](int, int, int, int) { return true; }, same);
+        const auto g2 = editor::join_loose_lanes(tee(2, 2, false), {}, [](int, int, int, int) { return false; }, shut);
+        const bool ok2 = g1[0] == 0 && same[0].size() == 2 && !same[0][0].picked && g2[0] == 0 && shut[0].empty();
+        std::printf("  arrows %s  untouched %s\n", ok ? "OK" : "BAD", ok2 ? "OK" : "BAD");
+        bad += !ok + !ok2;
+    }
+    // laid: three lanes each way (two where that road is not installed), no turn across from the side road
+    const auto riv = root / "Splines" / "Felix linea 53" / "RIVADAVIA.sli";
+    const bool three = std::filesystem::exists(riv);
+    const auto sli = three ? riv : root / "Splines" / "ADDON_SimpleStreets" / "RQ_20_4_spur_15m_Sidewalk.sli";
+    if (!std::filesystem::exists(sli)) return bad;
+    const float gap = three ? 30.f : 20.f;
+    std::vector<map::SplineInst> s;
+    s.push_back(road(sli, gap, 0.f, 90.f, 60.f, false, 911));
+    s.push_back(road(sli, -gap, 0.f, 270.f, 60.f, false, 912));
+    s.push_back(road(sli, 0.f, -gap, 180.f, 60.f, false, 913));
+    editor::JunctionParams p;
+    const auto r = editor::build_junction(s, root, p);
+    if (!r.error.empty()) return std::printf("  ERROR %s\n", r.error.c_str()), bad + 1;
+    Links l;
+    int side = -1, shut = -1;
+    for (std::size_t i = 0; i < r.arms.size(); ++i) {
+        l.push_back(r.arms[i].links);
+        if (r.arms[i].spline_id == 913) side = static_cast<int>(i);
+        if (r.arms[i].spline_id == (r.right_hand ? 912 : 911)) shut = static_cast<int>(i);
+    }
+    if (side < 0 || shut < 0) return std::printf("  roads not found  BAD\n"), bad + 1;
+    auto& mine = l[static_cast<std::size_t>(side)];
+    std::erase_if(mine, [&](const auto& q) { return q.to_arm == shut; });
+    const auto got = editor::join_loose_lanes(r.arms, {}, [&](int a, int, int b, int) { return a != side || b != shut; }, l);
+    const auto& S = r.arms[static_cast<std::size_t>(side)];
+    std::printf("  side road: %zu lanes in, %d of them had no way on\n", S.in_sli.size(), got[static_cast<std::size_t>(side)]);
+    if (got[static_cast<std::size_t>(side)] == 0) ++bad, std::printf("  none given a way  BAD\n");
+    for (const int from : S.in_sli)
+        for (std::size_t b = 0; b < r.arms.size(); ++b) {
+            if (static_cast<int>(b) == side) continue;
+            editor::JunctionLinkPick k;
+            k.from_spline = 913, k.from_sli = from, k.to_spline = r.arms[b].spline_id;
+            for (const auto& q : mine)
+                if (q.from_sli == from && q.to_arm == static_cast<int>(b)) k.to_sli.push_back(q.to_sli);
+            p.link_picks.push_back(std::move(k));
+        }
+    return bad + check(three ? "tee_loose3" : "tee_loose2", s, root, p, out);
+}
+
 int main(int argc, char** argv) {
     const std::filesystem::path root = argc > 1 ? argv[1] : "F:/SteamLibrary/steamapps/common/OMSI 2";
     const std::filesystem::path out = argc > 2 ? argv[2] : std::filesystem::temp_directory_path() / "f4_junction_test";
@@ -2608,6 +2716,11 @@ int main(int argc, char** argv) {
     if (const char* ids = std::getenv("JIDS"); ids && std::getenv("JMAP")) return ids_case(root, out, std::getenv("JMAP"), ids);
     if (const char* mp = std::getenv("JMAP")) {
         const int f = map_cases(root, out, mp);
+        std::printf(f ? "FAILED %d\n" : "ALL OK\n", f);
+        return f ? 1 : 0;
+    }
+    if (std::getenv("JLOOSE")) {
+        const int f = loose_lanes_case(root, out);
         std::printf(f ? "FAILED %d\n" : "ALL OK\n", f);
         return f ? 1 : 0;
     }
@@ -3005,6 +3118,7 @@ int main(int argc, char** argv) {
     fails += scenarios_photos(root, out);
     fails += steep_cases(root, out);
     fails += lane_spline_cases(root, out);
+    fails += loose_lanes_case(root, out);
     fails += ground_case(root);
     fails += real_case(root);
     fails += metrobus_case(root);

@@ -4,7 +4,7 @@
         bool on = false;
         editor::MeshShapeOpt opt;
         float x = 0.f, y = 0.f, z = 0.f, yaw = 0.f;
-        std::size_t undo_n = 0, faces_n = 0;
+        std::uint64_t rev = 0; // the mesh right after it was added
     };
     ShapeLast shape_last;
     bool shape_menu_req = false;
@@ -68,18 +68,20 @@
         const int b = static_cast<int>(v0);
         for (const auto& t : s.t) mesh_edit.faces.push_back(mesh_new_face(b + t[0], b + t[1], b + t[2], mesh_edit.tex_sel));
         mesh_select_new(v0, f0);
-        shape_last = {true, opt, x, y, z, yaw, mesh_edit.geo_undo.size(), mesh_edit.faces.size()};
+        shape_last = {true, opt, x, y, z, yaw, mesh_edit.rev};
         panel.set_status(std::string(shape_name(opt.kind)) + omsi::ui::i18n::tr_lit(": G mueve, S escala, las medidas en el panel"));
     };
     // the shape just added can still be changed while nothing else has been done to the mesh
     auto mesh_shape_editable = [&]() {
-        return shape_last.on && !mesh_xform.active && mesh_edit.geo_undo.size() == shape_last.undo_n &&
-               mesh_edit.faces.size() == shape_last.faces_n && !mesh_edit.geo_undo.empty();
+        // (by the mesh's own number: the count of steps stops growing when the history is full, and after a move the
+        //  measures took back the move and left two shapes)
+        return shape_last.on && !mesh_xform.active && mesh_edit.rev == shape_last.rev &&
+               std::any_of(mesh_edit.undo.begin(), mesh_edit.undo.end(), [](const MeshSnap& u) { return !u.sel; });
     };
     auto mesh_shape_redo = [&]() {
         const auto keep = shape_last;
-        mesh_apply_snap(mesh_edit.geo_undo.back());
-        mesh_edit.geo_undo.pop_back();
+        while (!mesh_edit.undo.empty() && mesh_edit.undo.back().sel) mesh_edit.undo.pop_back(); // (what was picked since)
+        mesh_cap_drop();
         mesh_add_shape(keep.opt, keep.x, keep.y, keep.z, keep.yaw);
     };
     auto mesh_shape_spot = [&](float& x, float& y, float& z) {
@@ -181,8 +183,7 @@
         }
         std::vector<std::array<int, 3>> tris;
         if (!mesh_fill_polygon(loop, tris) || tris.empty()) {
-            mesh_apply_snap(mesh_edit.geo_undo.back());
-            mesh_edit.geo_undo.pop_back();
+            mesh_cap_drop();
             panel.set_status(omsi::ui::i18n::tr_lit("Contorno: los lados se cruzan"));
             return;
         }
@@ -211,6 +212,26 @@
             return;
         }
         mesh_trace.pts.push_back(p);
+    };
+    mesh_undo_tool_fn = [&]() -> bool {
+        if (mesh_edit.uv_g) {
+            mesh_uv_g_end(true);
+            return true;
+        }
+        if (mesh_xform.active) {
+            mesh_xform_cancel();
+            return true;
+        }
+        if (mesh_trace.on && !mesh_trace.pts.empty()) {
+            mesh_trace.pts.pop_back();
+            return true;
+        }
+        if (mesh_edit.knife_on && !mesh_edit.knife_pts.empty()) {
+            mesh_edit.knife_pts.pop_back();
+            if (!mesh_edit.knife_eye.empty()) mesh_edit.knife_eye.pop_back();
+            return true;
+        }
+        return false;
     };
     auto mesh_trace_start = [&]() {
         mesh_loopcut_cancel();

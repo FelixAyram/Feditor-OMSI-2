@@ -249,6 +249,7 @@ EditorSidePanelState EditorSidePanel::drain_catalog_pending() {
     take(out.open_catalog_folder, pending_.open_catalog_folder);
     take(out.edit_catalog_file, pending_.edit_catalog_file);
     take(out.reload_catalog_file, pending_.reload_catalog_file);
+    take(out.clear_catalog_added, pending_.clear_catalog_added);
     return out;
 }
 
@@ -288,7 +289,9 @@ EditorSidePanelState EditorSidePanel::take_events() {
             s_chk_autofill_ && SendMessageW(s_chk_autofill_, BM_GETCHECK, 0, 0) == BST_CHECKED;
     }
     if (catalog_object_sel() >= 0) out.select_catalog_object = catalog_object_sel();
-    if (catalog_spline_sel() >= 0) out.select_catalog_spline = catalog_spline_sel();
+    // (the spline choice only when the user picks one - it comes in pending_: sent every frame, the run loop took it
+    //  as "replace the selected splines" after every selection change, and an index into a catalog list that had
+    //  just changed gave a neighbouring variant)
     return out;
 }
 
@@ -333,6 +336,13 @@ std::filesystem::path EditorSidePanel::catalog_selected_path() const {
     } else if (_wcsicmp(ext.c_str(), L".sco") != 0) {
         return {};
     }
+    return path;
+}
+
+std::filesystem::path EditorSidePanel::catalog_selected_sli_path() const {
+    if (catalog_sli_sel_ < 0 || static_cast<std::size_t>(catalog_sli_sel_) >= catalog_splines_.size()) return {};
+    const auto& path = catalog_splines_[static_cast<std::size_t>(catalog_sli_sel_)].path;
+    if (_wcsicmp(path.extension().wstring().c_str(), L".sli") != 0) return {};
     return path;
 }
 

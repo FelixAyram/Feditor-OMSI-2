@@ -79,9 +79,9 @@
 </section>
 
 <section id="new">
-<h2>Novidades da versão 1.35</h2>
-<ul><li>Menos travadas: Hamburg Linie 20, com 46 carros, a 60 fps constantes no nosso teste</li><li>Adicionar um ônibus não congela mais o editor, e trocar de mapa não o fecha mais</li><li>Tráfego em mapas que ficavam vazios, e motos, bicicletas e patinetes elétricos novos</li><li>Os carros ultrapassam, estacionam como gente e abrem espaço para o seu ônibus</li><li>Busca de linhas por país: número, empresa ou bairro em um só campo</li><li>Setas de rota que você coloca no editor</li><li>Visão do motorista estável, e pneus que se achatam conforme a pressão</li><li>Ônibus articulados inteiros na prévia, e fachadas melhores</li><li>Da 1.34: zona real, cruzamentos pela foto aérea e casas onde elas ficam de verdade</li></ul>
-<div class="duo"><figure><a href="../assets/screens/dos-ruedas.jpg"><img src="../assets/screens/dos-ruedas.jpg" width="1600" height="900" alt="Os novos modelos de motos, bicicletas e patinetes elétricos" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/adelantamiento.jpg"><img src="../assets/screens/adelantamiento.jpg" width="1600" height="900" alt="Um carro ultrapassa um veículo mais lento em uma rua de mão dupla" loading="lazy" decoding="async"></a></figure></div>
+<h2>Novidades da versão 1.36</h2>
+<ul><li>Mais FPS: FSR 1, FSR 3.1, limite de FPS e uma escala que baixa sozinha para manter 30 ou 60</li><li>Escolha janela, tela cheia sem bordas ou uma resolução própria</li><li>Abre sempre com as fotos dos seus mapas</li><li>Monte a sua linha no mapa se ninguém a publica</li><li>Ruas geradas mais regulares, passagens sob a ferrovia e cruzamentos com suas ilhas</li><li>Vários objetos de uma vez, também os de outro dos seus mapas</li><li>Desfazer, refazer e salvar, revisados com centenas de passos</li><li>DLSS experimental para placas NVIDIA RTX, com arquivos que você mesmo adiciona</li></ul>
+<div class="duo"><figure><a href="../assets/screens/explorador-mapas.jpg"><img src="../assets/screens/explorador-mapas.jpg" width="1600" height="900" alt="O explorador de mapas com que o Feditor abre" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/cruce-innsbruck.jpg"><img src="../assets/screens/cruce-innsbruck.jpg" width="1600" height="900" alt="Um cruzamento de Innsbruck gerado, com suas ilhas" loading="lazy" decoding="async"></a></figure></div>
 <div class="pair"><div><h3>Todas as opções em uma janela</h3><p>Gráficos, distância, ajudas visuais, interface, som e tráfego agora ficam nas configurações. Um botão de qualidade, de Muito baixa a Ultra, muda tudo de uma vez, e depois você ajusta cada opção.</p><ul><li>MSAA x2, x4 ou x8, FXAA e SMAA</li><li>Um refinamento que suaviza as bordas quando a câmera para</li><li>Escala de renderização de 50 a 200 %</li><li>Sombras de contato, brilho das luzes e cinco estilos de imagem</li></ul></div><figure><a href="../assets/screens/settings.jpg"><img src="../assets/screens/settings.jpg" width="1600" height="900" alt="A janela de configurações na página de gráficos, com os níveis de qualidade e o antisserrilhado" loading="lazy" decoding="async"></a></figure></div>
 <div class="pair flip"><div><h3>Encontre qualquer objeto ou rua enquanto digita</h3><p>A busca olha só os arquivos .sco e .sli e roda em segundo plano, então digitar não trava o editor. Escreva parte de um nome e veja os arquivos e as pastas que combinam. As pastas que você mais usa aparecem primeiro.</p></div><figure><a href="../assets/screens/search.jpg"><img src="../assets/screens/search.jpg" width="1600" height="900" alt="A caixa de busca com uma palavra digitada e a lista de pastas, objetos e splines encontrados" loading="lazy" decoding="async"></a></figure></div>
 </section>
@@ -94,8 +94,8 @@
 
 <section id="performance">
 <h2>A velocidade na prática</h2>
-<p>Medido com a versão 1.35 em um PC com Core i3-12100F e Radeon RX 570, em uma tela de 60 Hz, dirigindo um ônibus por 90 segundos em cada mapa.</p>
-<ul><li><strong>Hamburg Linie 20</strong>, com 46 carros: 60 fps constantes. O quadro mais longo levou 32 ms.</li><li><strong>X10 Berlin</strong>, com 187 carros: 59 fps em média, com uma pausa de 0,3 segundo.</li></ul>
+<p>Medido com a versão 1.36 em um PC com Core i3-12100F e Radeon RX 570, em 1600×900 sem VSync, dirigindo um ônibus em X10 Berlin.</p>
+<ul><li><strong>Sem escalar</strong>: 107 fps em média e 69 no 1 % mais lento.</li><li><strong>Com FSR 1 a 67 %</strong>: 147 fps em média e 82 no 1 % mais lento.</li></ul>
 <p>Um botão de qualidade, de Muito baixa a Ultra, também muda até onde você vê e quantos tiles são carregados.</p>
 <p class="dim">É um só PC e um só teste. Seus números dependem do mapa, da placa de vídeo e da quantidade de tráfego. Em PCs com 2 núcleos ou 4 GB de RAM, o modo laptop liga sozinho.</p>
 </section>
@@ -158,7 +158,7 @@
   "applicationCategory": "DesignApplication",
   "applicationSubCategory": "Map editor",
   "operatingSystem": "Windows 10, Windows 11",
-  "softwareVersion": "1.35",
+  "softwareVersion": "1.36",
   "inLanguage": ["es", "en", "de", "fr", "pt", "ru", "zh", "it", "pl", "uk", "cs", "tr", "hu", "ro", "nl", "lb", "ja", "ko"],
   "license": "https://www.gnu.org/licenses/agpl-3.0.html",
   "isAccessibleForFree": true,

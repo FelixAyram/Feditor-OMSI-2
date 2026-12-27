@@ -209,6 +209,7 @@ struct EditorSidePanelState {
     bool open_catalog_folder = false;
     bool edit_catalog_file = false;
     bool reload_catalog_file = false;
+    bool clear_catalog_added = false; // the catalogue keeps only what the map uses
     bool open_spline_creator = false;
     bool open_instance_map = false;
     bool spline_place_commit = false; // "Colocar": solid remesh of splines left in wireframe by edits
@@ -828,6 +829,7 @@ public:
     [[nodiscard]] int catalog_object_sel() const;
     [[nodiscard]] int catalog_spline_sel() const;
     [[nodiscard]] std::filesystem::path catalog_selected_path() const;
+    [[nodiscard]] std::filesystem::path catalog_selected_sli_path() const; // the spline catalog's, whatever the tool
     // Random .sco for N-place when imgui_state().spawn_random (empty if pool vacío).
     [[nodiscard]] std::filesystem::path pick_spawn_random_sco_path();
     // Active RadioGroup2 brush for OMSI-style path paint (Traffic Rules tab).

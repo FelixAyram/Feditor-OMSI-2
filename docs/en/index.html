@@ -79,9 +79,9 @@
 </section>
 
 <section id="new">
-<h2>New in version 1.35</h2>
-<ul><li>Fewer stutters: Hamburg Linie 20 with 46 cars at a steady 60 fps in our test</li><li>Adding a bus no longer freezes the editor, and changing maps no longer closes it</li><li>Traffic on maps that stayed empty, and new motorbikes, bicycles and electric scooters</li><li>Cars overtake, park like people and make room for your bus</li><li>Line search by country: number, company or neighbourhood in one box</li><li>Route arrows you place in the editor</li><li>A steady driver’s view, and tyres that squash with their pressure</li><li>Articulated buses shown whole in the preview, and better house fronts</li><li>From 1.34: real area, crossings after the aerial photo and houses where they really stand</li></ul>
-<div class="duo"><figure><a href="../assets/screens/dos-ruedas.jpg"><img src="../assets/screens/dos-ruedas.jpg" width="1600" height="900" alt="The new motorbike, bicycle and electric scooter models" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/adelantamiento.jpg"><img src="../assets/screens/adelantamiento.jpg" width="1600" height="900" alt="A car overtaking a slower vehicle on a two-way street" loading="lazy" decoding="async"></a></figure></div>
+<h2>New in version 1.36</h2>
+<ul><li>More FPS: FSR 1, FSR 3.1, an FPS limit and a scale that lowers itself to keep 30 or 60</li><li>Choose a window, full screen without borders or a resolution of its own</li><li>Always starts with the pictures of your maps</li><li>Make your own line on the map when nobody publishes it</li><li>Smoother generated streets, underpasses below the railway and crossings with their islands</li><li>Several objects at once, also those of another of your maps</li><li>Undo, redo and saving, checked with hundreds of steps</li><li>Experimental DLSS for NVIDIA RTX cards, with files you add yourself</li></ul>
+<div class="duo"><figure><a href="../assets/screens/explorador-mapas.jpg"><img src="../assets/screens/explorador-mapas.jpg" width="1600" height="900" alt="The map explorer Feditor starts with" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/cruce-innsbruck.jpg"><img src="../assets/screens/cruce-innsbruck.jpg" width="1600" height="900" alt="A generated crossing in Innsbruck with its islands" loading="lazy" decoding="async"></a></figure></div>
 <div class="pair"><div><h3>Every option in one window</h3><p>Graphics, distance, visual aids, interface, sound and traffic now live under Settings. One quality button, from Very low to Ultra, changes everything at once, and you can adjust each option afterwards.</p><ul><li>MSAA x2, x4 or x8, FXAA and SMAA</li><li>A refine pass that smooths edges when the camera stops</li><li>Render scale from 50 to 200 %</li><li>Contact shadows, light glow and five picture styles</li></ul></div><figure><a href="../assets/screens/settings.jpg"><img src="../assets/screens/settings.jpg" width="1600" height="900" alt="The Settings window on the Graphics page, with the quality presets and the antialiasing options" loading="lazy" decoding="async"></a></figure></div>
 <div class="pair flip"><div><h3>Find any object or road as you type</h3><p>The search looks only at .sco and .sli files and runs in the background, so typing does not freeze the editor. Write part of a name and you see the files that match and the folders with that name. The folders you use most come first.</p></div><figure><a href="../assets/screens/search.jpg"><img src="../assets/screens/search.jpg" width="1600" height="900" alt="The search box with a word typed in it and a list of matching folders, objects and splines" loading="lazy" decoding="async"></a></figure></div>
 </section>
@@ -94,8 +94,8 @@
 
 <section id="performance">
 <h2>How fast it runs</h2>
-<p>Measured with version 1.35 on a PC with a Core i3-12100F and a Radeon RX 570, on a 60 Hz screen, driving a bus for 90 seconds on each map.</p>
-<ul><li><strong>Hamburg Linie 20</strong> with 46 cars: a steady 60 fps. The longest frame took 32 ms.</li><li><strong>X10 Berlin</strong> with 187 cars: 59 fps on average, with one pause of 0.3 seconds.</li></ul>
+<p>Measured with version 1.36 on a PC with a Core i3-12100F and a Radeon RX 570, at 1600×900 without VSync, driving a bus in X10 Berlin.</p>
+<ul><li><strong>Without upscaling</strong>: 107 fps on average and 69 in the slowest 1 %.</li><li><strong>With FSR 1 at 67 %</strong>: 147 fps on average and 82 in the slowest 1 %.</li></ul>
 <p>One quality button, from Very low to Ultra, also changes how far you see and how many tiles load.</p>
 <p class="dim">This is one PC and one test. Your numbers depend on the map, the graphics card and the amount of traffic. On PCs with 2 cores or 4 GB of RAM, laptop mode turns on by itself.</p>
 </section>
@@ -252,7 +252,7 @@ and more fun, for anyone. If it helps one more person finish the map they dreame
   "applicationCategory": "DesignApplication",
   "applicationSubCategory": "Map editor",
   "operatingSystem": "Windows 10, Windows 11",
-  "softwareVersion": "1.35",
+  "softwareVersion": "1.36",
   "inLanguage": ["es", "en", "de", "fr", "pt", "ru", "zh", "it", "pl", "uk", "cs", "tr", "hu", "ro", "nl", "lb", "ja", "ko"],
   "license": "https://www.gnu.org/licenses/agpl-3.0.html",
   "isAccessibleForFree": true,

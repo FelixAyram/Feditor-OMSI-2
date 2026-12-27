@@ -7,6 +7,7 @@
 #include "gfx/dx12/fast_adapter.hpp"
 #include "gfx/dx12/dx12_texture.hpp"
 #include "gfx/gfx_backend.hpp"
+#include "gfx/streamline.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/model_cfg.hpp"
 #include "omsi/visible_runtime.hpp"
@@ -35,6 +36,7 @@
 #include <optional>
 #include <stdexcept>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #pragma comment(lib, "d3d12.lib")
@@ -71,9 +73,11 @@ bool HelloO3dRenderer::create_device_and_swapchain(HWND__* hwnd) {
                 for (auto& c : name) c = static_cast<wchar_t>(towlower(c));
                 if (name.find(want) == std::wstring::npos) continue;
             }
+            gfx::gpu::start_begin(d.adapter.Get()); // (before: the driver may crash in there)
             if (SUCCEEDED(D3D12CreateDevice(d.adapter.Get(), D3D_FEATURE_LEVEL_11_0,
                                             IID_PPV_ARGS(d.device.GetAddressOf()))))
                 break;
+            gfx::gpu::card_refused(d.adapter.Get(), false);
         }
         if (!d.device)
             throw_hr(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(d.device.GetAddressOf())),
@@ -82,6 +86,7 @@ bool HelloO3dRenderer::create_device_and_swapchain(HWND__* hwnd) {
     {
         DXGI_ADAPTER_DESC1 desc{};
         if (d.adapter) d.adapter->GetDesc1(&desc);
+        gfx::streamline::set_card(desc.VendorId, !gl_ && gfx::backend::active() == gfx::backend::Kind::D3D12);
         D3D12_FEATURE_DATA_FEATURE_LEVELS fl{};
         static const D3D_FEATURE_LEVEL kLevels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
                                                     D3D_FEATURE_LEVEL_12_0, D3D_FEATURE_LEVEL_12_1};
@@ -93,7 +98,6 @@ bool HelloO3dRenderer::create_device_and_swapchain(HWND__* hwnd) {
         char fl_txt[16];
         std::snprintf(fl_txt, sizeof(fl_txt), "%x_%x", (fl.MaxSupportedFeatureLevel >> 12) & 0xF,
                       (fl.MaxSupportedFeatureLevel >> 8) & 0xF);
-        if (!gfx::backend::use_warp()) gfx::gpu::start_begin(d.adapter.Get());
         omsi::log::info(std::string("GFX_DEVICE backend=") + gfx::backend::name(gfx::backend::active()) +
                         " adapter=\"" + adapter_name + "\" max_fl=" + fl_txt);
     }
@@ -165,6 +169,11 @@ bool HelloO3dRenderer::create_device_and_swapchain(HWND__* hwnd) {
     HRESULT made = d.factory->CreateSwapChainForHwnd(d.queue.Get(), hwnd, &scd, nullptr, nullptr, swapchain1.GetAddressOf());
     if (FAILED(made) && scd.Flags != plain_flags) {
         scd.Flags = plain_flags;
+        made = d.factory->CreateSwapChainForHwnd(d.queue.Get(), hwnd, &scd, nullptr, nullptr, swapchain1.ReleaseAndGetAddressOf());
+    }
+    if (FAILED(made) && d.allow_tearing) { // (a screen that hangs from another card may not take it)
+        d.allow_tearing = false;
+        scd.Flags = 0;
         made = d.factory->CreateSwapChainForHwnd(d.queue.Get(), hwnd, &scd, nullptr, nullptr, swapchain1.ReleaseAndGetAddressOf());
     }
     throw_hr(made, "CreateSwapChainForHwnd");
@@ -485,6 +494,7 @@ void HelloO3dRenderer::wait_for_previous_frame() {
             impl_->perf_last_gpu_ui_ms = ms_between(full ? ts[13] : t1, t2);
             impl_->perf_last_gpu_ms = ms_between(t0, t2);
             impl_->perf_last_gpu_csm_ms = impl_->stamps_csm[frame_index_] ? ms_between(ts[10], ts[11]) : 0.0;
+            impl_->fps.measured(frame_index_, impl_->perf_last_gpu_ms + impl_->perf_last_gpu_csm_ms, full);
             if (impl_->stamps_full[frame_index_]) {
                 // GPU_PASS: where the picture's time goes, averaged
                 constexpr int kP = 11; // (the intervals between the stamps; the shadow maps after them)
@@ -499,9 +509,10 @@ void HelloO3dRenderer::wait_for_previous_frame() {
                     for (const double v : s_p) all += v;
                     std::snprintf(b, sizeof(b),
                                   "GPU_PASS avg_ms total=%.2f shadows=%.2f zpre=%.2f sky=%.2f terrain=%.2f opaque=%.2f alpha=%.2f "
-                                  "decal/rails=%.2f water/fx=%.2f gizmo=%.2f resolve=%.2f look=%.2f ui=%.2f",
+                                  "decal/rails=%.2f water/fx=%.2f mirrors=%.2f resolve=%.2f look=%.2f ui=%.2f views=%.2f",
                                   all / s_n, s_p[kP] / s_n, s_p[0] / s_n, s_p[1] / s_n, s_p[2] / s_n, s_p[3] / s_n, s_p[4] / s_n,
-                                  s_p[5] / s_n, s_p[6] / s_n, s_p[7] / s_n, s_p[8] / s_n, s_p[9] / s_n, s_p[10] / s_n);
+                                  s_p[5] / s_n, s_p[6] / s_n, s_p[7] / s_n, s_p[8] / s_n, s_p[9] / s_n, s_p[10] / s_n,
+                                  static_cast<double>(std::exchange(impl_->views_drawn, 0u)) / s_n);
                     omsi::log::info(b);
                     for (double& v : s_p) v = 0.0;
                     s_n = 0;
@@ -609,6 +620,8 @@ void HelloO3dRenderer::shutdown() {
     }
     if (impl_->fence_event) CloseHandle(impl_->fence_event);
     if (impl_->frame_slot) CloseHandle(impl_->frame_slot);
+    impl_->temporal.release();
+    gfx::streamline::stop(impl_->device.Get(), impl_->swapchain); // (DLSS, if it ran: before the chain and the device go)
     delete impl_;
     impl_ = nullptr;
 }

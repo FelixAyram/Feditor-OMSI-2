@@ -43,6 +43,7 @@
         std::unordered_map<std::string, std::unordered_map<std::string, std::size_t>> dress_used; // part -> file -> taken
         double dressed_t = 0.0;
         bool wait_paint = false; // not shown before its paint is up (it changed its colours in view)
+        unsigned paint_round = 0; // the last round in which it was looked at whether it is
         // [CTC] paint still to show: (mesh index, "ctc:<default>" key, scheme file) until its texture is up
         std::vector<std::tuple<std::size_t, std::string, std::filesystem::path>> paint;
         // its displays (destination, line number, plate): [useTextTexture] slots drawn with its script's strings
@@ -587,6 +588,7 @@
         ai_traffic_light_objs.clear();
         ai_service_buses.clear();
         ai_bodies_snap.clear();
+        ai_boxes_snap.clear();
         ai_body_mats_snap.clear();
         ai_put_job = {};
         ai_life.sent = false;
@@ -769,6 +771,12 @@
                 const auto o3d_path = model.cfg_path.parent_path() / mesh.mesh_file;
                 const auto held = pr.files->find(mesh.mesh_file);
                 const auto mapped = held != pr.files->end() ? held->second : o3d::load_mapped_shared(o3d_path);
+                // (a mesh without a material is a bone or a lamp's place: OMSI draws none of it, here it went as white
+                //  boxes along the road. Its file is noted with nothing to draw: no car misses it)
+                if (mapped && mapped->valid() && mapped->mesh().material_count == 0) {
+                    if (as != pr.assets->meshes.end()) (void)pr.by_file[as->second.canon];
+                    continue;
+                }
                 if (!mapped || !mapped->valid() || !renderer.append_o3d(*mapped, &mesh)) continue;
                 const std::size_t chunk = renderer.chunk_count() - 1;
                 renderer.set_chunk_visible(chunk, false);
@@ -2976,7 +2984,9 @@
             return e && *e ? std::atoi(e) : 0;
         }();
         const auto& stv = panel.imgui_state();
-        const int want = env_target > 0 ? env_target : (stv.ai_traffic_on ? stv.ai_traffic_cars : 0);
+        const int asked = env_target > 0 ? env_target : (stv.ai_traffic_on ? stv.ai_traffic_cars : 0);
+        // ("Mantener FPS": fewer new ones come while the processor falls behind; those on the road stay)
+        const int want = asked > 0 ? (std::max)(1, static_cast<int>(asked * keep_now.traffic + 0.5)) : 0;
         if (want <= 0 || ai_stopping) {
             ai_lamps_n = 0;
             if (ai_follow_locked) ai_follow_stop(); // (nobody would let the camera go)
@@ -3182,6 +3192,8 @@
         if (ai_traffic && omsi_bus) {
             ai_bodies_snap.resize(4 * 2048);
             ai_bodies_snap.resize(4 * oo_traffic_bodies(ai_traffic, ai_bodies_snap.data(), 2048));
+            ai_boxes_snap.resize(8 * 2048);
+            ai_boxes_snap.resize(8 * oo_traffic_boxes(ai_traffic, ai_boxes_snap.data(), 2048));
             ai_body_mats_snap.clear();
             for (int i = 0, nc = oo_traffic_car_count(ai_traffic); i < nc; ++i) {
                 std::array<float, 16> m{};
@@ -3414,9 +3426,12 @@
         };
         using clk = std::chrono::steady_clock;
         const auto ms_since = [](clk::time_point t) { return std::chrono::duration<double, std::milli>(clk::now() - t).count(); };
-        double lamp_ms = 0.0, pose_ms = 0.0, dress_ms = 0.0; // spent on each in this picture
+        double lamp_ms = 0.0, pose_ms = 0.0, dress_ms = 0.0, paint_ms = 0.0; // spent on each in this picture
         const std::size_t pose_first = n > 0 ? ai_pose_from % static_cast<std::size_t>(n) : 0;
         bool pose_over = false;
+        static unsigned s_paint_round = 1; // (every waiting car once, over as many pictures as it takes)
+        static double s_paint_round_t = 0.0;
+        bool paint_left = false;
         bool dressed_one = false; // (one new car's meshes a frame: a few milliseconds each)
         for (int turn_i = 0; turn_i < n; ++turn_i) {
             const int i = static_cast<int>((static_cast<std::size_t>(turn_i) + pose_first) % static_cast<std::size_t>(n));
@@ -3620,11 +3635,17 @@
             ai_lap(4);
             // (a millisecond of them a picture: the other cars' with the next ones)
             const bool lamps = now - car.lamps_t > 0.15 && lamp_ms < 1.0;
+            // (all the cars waiting for their paint, looked at in every picture, took 8 to 10 ms of each for as long as
+            //  the disk needed: 12 times a second at most, each in its turn, half a millisecond of them a picture)
+            const bool paint_due = !lamps && car.wait_paint && car.paint_round != s_paint_round;
+            const bool paint_now = lamps || (paint_due && paint_ms < 0.5);
+            if (paint_now) car.paint_round = s_paint_round;
+            else paint_left |= paint_due;
             if (lamps) car.lamps_t = now;
             const auto lamps_t0 = clk::now();
             // paint: the scheme's texture decodes on a worker; the slot shows its own until then (looked at on
             // the lamp tick, not every frame: one texture goes up a frame, the rest of the cars only wait)
-            for (auto pit = car.paint.begin(); (lamps || car.wait_paint) && pit != car.paint.end();) {
+            for (auto pit = car.paint.begin(); paint_now && pit != car.paint.end();) {
                 const auto& [pk, key, file] = *pit;
                 const std::size_t pch = pk < car.chunks.size() ? car.chunks[pk] : kNoChunk;
                 if (pch == kNoChunk) { pit = car.paint.erase(pit); continue; }
@@ -3688,7 +3709,7 @@
                     if (renderer.chunk_has_uv_vars(ch)) renderer.apply_chunk_uv_vars(ch, car_var);
                 }
             }
-            if (lamps || car.wait_paint) lamp_ms += ms_since(lamps_t0);
+            if (paint_now) (lamps ? lamp_ms : paint_ms) += ms_since(lamps_t0);
             if (!pose.all || car.chunks.empty()) continue;
             if (id != ai_follow_id && !ai_old_way && pose_ms > 1.5) {
                 if (!pose_over) ai_pose_from = static_cast<std::size_t>(i); // (these first the next time)
@@ -3699,6 +3720,10 @@
             const auto pose_t0 = clk::now();
             pose_put(car, pose);
             pose_ms += ms_since(pose_t0);
+        }
+        if (!paint_left && now - s_paint_round_t > 0.08) {
+            ++s_paint_round;
+            s_paint_round_t = now;
         }
         ai_lap(5);
         for (auto it = ai_traffic_cars.begin(); it != ai_traffic_cars.end();) {

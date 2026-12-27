@@ -3,8 +3,11 @@
 #include "omsi/map_create.hpp"
 #include "omsi/map_restore_points.hpp"
 #include "omsi/logger.hpp"
+#include "omsi/options.hpp"
+#include "gfx/gfx_backend.hpp"
 #include "ui/i18n.hpp"
 #include "ui/imgui_overlay.hpp"
+#include "ui/launcher.hpp"
 #include "ui/map_editor_imgui_panel.hpp"
 #include "ui/theme.hpp"
 
@@ -31,6 +34,8 @@ struct State {
     bool browser_focus = false;
     std::vector<map::MapSummary> maps;
     char search[96]{};
+    fs::path other_root;    // OMSI folder chosen here (the open editor keeps its own until a map of it is opened)
+    bool view_only = false; // open to look at, without the edit copy
 
     bool new_map = false;
     bool new_map_focus = false;
@@ -41,6 +46,7 @@ struct State {
     int around = 300; // kind 2: metres
     char coords[256]{};
     std::string create_error;
+    std::string root_error;
 
     bool coords_win = false;
     char conv[256]{};
@@ -93,7 +99,8 @@ std::string lower(std::string s) {
     return s;
 }
 
-void refresh_maps() { st().maps = map::list_omsi_maps(st().omsi_root); }
+fs::path maps_root() { return st().other_root.empty() ? st().omsi_root : st().other_root; }
+void refresh_maps() { st().maps = map::list_omsi_maps(maps_root()); }
 void refresh_points() {
     st().points = st().live_map.empty() ? std::vector<map::RestorePoint>{} : map::restore_list_points(st().live_map);
 }
@@ -160,7 +167,7 @@ void draw_browser() {
         ImGui::SetWindowFontScale(1.f);
         if (ui_font_title()) ImGui::PopFont();
         ImGui::TextColored(theme::rgb(theme::muted), "%d %s  ·  %s", static_cast<int>(s.maps.size()),
-                           tr_lit("mapas instalados"), u8(s.omsi_root / "maps").c_str());
+                           tr_lit("mapas instalados"), u8(maps_root() / "maps").c_str());
         ImGui::SameLine(ImGui::GetContentRegionMax().x - 470.f);
         ImGui::SetNextItemWidth(260.f);
         ImGui::InputTextWithHint("##search", tr_lit("Buscar mapa…"), s.search, sizeof(s.search));
@@ -169,6 +176,41 @@ void draw_browser() {
         ImGui::SameLine();
         if (ImGui::Button(tr_lit("Cerrar (Esc)")) || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !s.new_map))
             s.browser = false;
+        // (what the old start window had besides the list)
+        if (ImGui::Button(tr_lit("Cambiar carpeta de OMSI 2..."))) {
+            if (const auto dir = launcher::browse_omsi_root(static_cast<HWND>(vp->PlatformHandleRaw))) {
+                if (options::is_valid_omsi_root(*dir)) {
+                    s.other_root = dir->lexically_normal();
+                    options::save_omsi_root(s.other_root);
+                    s.root_error.clear();
+                    refresh_maps();
+                } else s.root_error = tr_lit("Esa carpeta no parece OMSI 2: falta Omsi.exe o maps.");
+            }
+        }
+        ImGui::SameLine();
+        ImGui::Checkbox(tr_lit("Abrir sólo para ver"), &s.view_only);
+        ImGui::SameLine(0.f, 24.f);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(tr_lit("Gráficos"));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(170.f);
+        {
+            using gfx::backend::Kind;
+            const Kind now = gfx::backend::saved();
+            if (ImGui::BeginCombo("##gfx", gfx::backend::label(now))) {
+                for (const Kind k : {Kind::Auto, Kind::D3D12, Kind::Vulkan, Kind::OpenGL, Kind::Warp})
+                    if (ImGui::Selectable(gfx::backend::label(k), k == now)) gfx::backend::save(k);
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Se aplica la próxima vez que abras Feditor."));
+        }
+        ImGui::SameLine(0.f, 24.f);
+        if (ImGui::Button("BeamNG.drive...")) {
+            s.request.kind = Request::Kind::OpenBeamng;
+            s.browser = false;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Cierra este editor y abre Feditor para los niveles de BeamNG.drive."));
+        if (!s.root_error.empty()) ImGui::TextColored(theme::rgb(theme::danger), "%s", s.root_error.c_str());
         ImGui::Dummy(ImVec2(0.f, 10.f));
 
         const float card_w = 250.f, img_h = 141.f, card_h = img_h + 62.f, gap = 18.f;
@@ -261,6 +303,8 @@ void draw_browser() {
             if (ImGui::IsItemClicked()) {
                 s.request.kind = Request::Kind::OpenMap;
                 s.request.global_cfg = m.dir / "global.cfg";
+                s.request.omsi_root = s.other_root;
+                s.request.view_only = s.view_only;
                 s.browser = false;
             }
             if (hov) ImGui::SetTooltip("%s\n%s", u8(m.dir).c_str(), tr_lit("Clic para abrir"));
@@ -579,6 +623,7 @@ void draw_restore() {
 
 void set_context(const fs::path& omsi_root, const fs::path& live_map_dir) {
     st().omsi_root = omsi_root;
+    if (st().other_root == omsi_root) st().other_root.clear(); // (the editor is in it now)
     st().live_map = live_map_dir;
 }
 

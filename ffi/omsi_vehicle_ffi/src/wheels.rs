@@ -70,6 +70,17 @@ pub extern "C" fn oo_volume_wheels(bus: *mut OoBus, on: i32) -> i32 {
     })
 }
 
+/// The volume wheels in strips: the whole tread, five strips across a tyre, laid over ground read every 4 cm.
+/// 0 = as they were (three rows, 12.5 cm). Returns whether they are in strips now (0 without volume wheels).
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_wheel_strips(bus: *mut OoBus, on: i32) -> i32 {
+    with_bus(bus, 0, |b| {
+        let Some(rb) = b.v.rigid.as_mut() else { return 0 };
+        rb.set_strips(on != 0);
+        rb.strips() as i32
+    })
+}
+
 /// Wheels of the bus itself (two per axle, left then right; not those of a coupled section).
 #[unsafe(no_mangle)]
 pub extern "C" fn oo_wheel_count(bus: *mut OoBus) -> i32 {
@@ -168,6 +179,41 @@ pub extern "C" fn oo_wheel_dots(bus: *mut OoBus, i: i32, out: *mut f32, cap: usi
             o.copy_from_slice(&[p.x, p.y, p.z, d.force]);
         }
         n
+    })
+}
+
+/// A kerb at the flank of wheel `i`, 8 floats: how far the sidewall is pressed in (m), what pushes it out, the
+/// scrape along the way it rolls and up (N), where against the hub (world axes), which side (-1 left, 1 right).
+/// Returns 1 while one is touched.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_wheel_flank(bus: *mut OoBus, i: i32, out: *mut f32) -> i32 {
+    if out.is_null() || i < 0 {
+        return 0;
+    }
+    with_bus(bus, 0, |b| {
+        let Some(v) = b.v.rigid.as_ref().and_then(|rb| rb.volume.get(i as usize)) else { return 0 };
+        let f = v.flank;
+        let out = unsafe { std::slice::from_raw_parts_mut(out, 8) };
+        out.copy_from_slice(&[f.squash, f.force, f.drag, f.lift, f.at.x, f.at.y, f.at.z, f.side]);
+        (f.force > 0.0) as i32
+    })
+}
+
+/// Bends a drawn tyre over what the physics has wheel `i` on: `n` points of 3 floats in the wheel's frame (x along
+/// the axle to the right, y ahead, z up, from the hub), `drawn` the radius of its tread. Returns 1 when any moved.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_wheel_bend(bus: *mut OoBus, i: i32, drawn: f32, points: *mut f32, n: usize) -> i32 {
+    if points.is_null() || i < 0 || n == 0 {
+        return 0;
+    }
+    with_bus(bus, 0, |b| {
+        let k = i as usize;
+        let Some(rb) = b.v.rigid.as_ref() else { return 0 };
+        let (Some(v), Some(w)) = (rb.volume.get(k), rb.wheels.get(k)) else { return 0 };
+        let (s, c) = w.steer.sin_cos();
+        let (fwd, right) = (rb.orientation.mul_vec3(Vec3::new(s, c, 0.0)), rb.orientation.mul_vec3(Vec3::new(c, -s, 0.0)));
+        let points = unsafe { std::slice::from_raw_parts_mut(points as *mut [f32; 3], n) };
+        v.bend(right, fwd, drawn, points) as i32
     })
 }
 

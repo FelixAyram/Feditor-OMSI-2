@@ -62,6 +62,7 @@ https://github.com/agustinrichettajuan-collab/OpenAgus — licensed under the GN
 | miniaudio | Public domain / MIT-0 |
 | miniz | MIT |
 | SMAA | MIT |
+| AMD FidelityFX Super Resolution 1.0 (`third_party/fsr1`, unmodified; Copyright (c) 2021 Advanced Micro Devices, Inc.) | MIT |
 | ECC (`third_party/ECC`) | MIT |
 | Ultralight (optional, `OMSI_ULTRALIGHT_ROOT`) | Proprietary — **not** AGPL-compatible: release builds must be built without it |
 
@@ -72,6 +73,7 @@ https://github.com/agustinrichettajuan-collab/OpenAgus — licensed under the GN
 | Microsoft Visual C++ runtime (`msvcp140*.dll`, `vcruntime140*.dll`) | Microsoft Visual Studio redistributable files |
 | vkd3d-proton 3.1 (`vkd3d/d3d12.dll`, `vkd3d/d3d12core.dll`, unmodified; source: https://github.com/HansKristian-Work/vkd3d-proton/releases/tag/v3.1) | LGPL-2.1-or-later — loaded at run time only for `--gfx vulkan`; replaceable with your own build |
 | DXVK 3.1.1 (`vkd3d/dxgi.dll`, unmodified; https://github.com/doitsujin/dxvk/releases/tag/v3.1.1) | zlib |
+| AMD FSR 3.1 (`amd_fidelityfx_dx12.dll` and the headers in `third_party/fsr31`, unmodified, from the FidelityFX SDK 1.1.4: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/tag/v1.1.4; Copyright (C) 2024 Advanced Micro Devices, Inc.) | MIT (`third_party/fsr31/LICENSE.txt`) |
 | Python 3 runtime (frozen tools in `tools\`) | PSF License |
 | PyInstaller bootloader | GPL-2.0 with the PyInstaller bootloader exception |
 | pygame / SDL2 | LGPL-2.1 / zlib |
@@ -84,3 +86,8 @@ https://github.com/agustinrichettajuan-collab/OpenAgus — licensed under the GN
 OMSI 2 and its content are © MR Software / Aerosoft and are required separately; no OMSI 2 files
 are distributed here. Extracted third-party game code (for example `docs/beamng_re/lua_extract/`)
 must not be published.
+
+NVIDIA DLSS is not part of this program either: no NVIDIA library, header or logo is in the source or in the release zip.
+Someone with an RTX card may download Streamline from NVIDIA (https://github.com/NVIDIA-RTX/Streamline/releases, under NVIDIA's
+own licences) and put it beside their own copy; `src/gfx/streamline.cpp` then loads it at run time through its public interface
+(MIT), with declarations written for this program. The combination is that user's: do not redistribute it.

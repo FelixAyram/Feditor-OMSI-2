@@ -26,6 +26,9 @@ bool vulkan_available(); // <exe>/vkd3d DLLs present and a Vulkan loader install
 // Device creation failed: relaunch this exe with the next backend in the chain. Returns true when a new
 // process was started (the caller should exit), false when there is nothing left to try.
 bool relaunch_next();
+// What a restart adds to the command line: the map chosen in the launcher, which would be asked for again.
+void set_restart_args(const std::wstring& args);
+bool relaunch_same(); // the same backend again (another card is up, or something was left out)
 
 const char* label(Kind k);          // UI text: "Automático", "DirectX 12", "Vulkan", "Software (WARP)", "OpenGL"
 Kind saved();                       // <exe>/gfx_backend.txt (Auto if missing)

@@ -28,6 +28,10 @@ void set_ui_polish(bool animations, bool sounds);
 // UI automation (OMSI_UI_SCRIPT / OMSI_UI_SHOTS): how to save a screenshot and how to close the app.
 void set_ui_auto_hooks(std::function<void(const std::filesystem::path&)> shot, std::function<void()> quit);
 [[nodiscard]] bool ui_auto_active();
+// A script step queued while the editor runs (same syntax as an OMSI_UI_SCRIPT line, e.g. "vk ctrl+z", "click 900 500");
+// from the first one on the keys and the pointer are the script's. ui_auto_idle: every queued step is done.
+void ui_auto_push(const std::string& line);
+[[nodiscard]] bool ui_auto_idle();
 
 // Dear ImGui overlay for DX12 + GLFW (GLFW_NO_API) tools.
 // Layout: ImGui::SameLine, BeginTable/BeginMenuBar, PushStyleVar(ImGuiStyleVar_*).

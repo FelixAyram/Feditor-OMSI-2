@@ -96,6 +96,7 @@ struct ScoPath {
     float p2_a = 0.f, p2_b = 0.f;
     bool has_switch_dir = false; // [switchdir] N (path +0x41)
     int switch_dir = 0;
+    bool operator==(const ScoPath&) const = default;
 };
 
 // Unit128 FOS_* special object kinds (helparrow=8, trafficlight=4, …).
@@ -201,23 +202,39 @@ struct ScoLightEnh {
 struct ScoTrafficPhase {
     int phase = 0;
     float duration = 1.f;
+    bool operator==(const ScoTrafficPhase&) const = default;
 };
 
+// [traffic_light_stop] light, second of the cycle, 0 / 1 (only on request); [traffic_light_jump] has the second it goes on
+// at as well. They belong to the group, not to a light (Omsi.exe 0x7b849b, 0x7b85ed: read into one list, in the file's order).
 struct ScoTrafficStop {
-    int path_index = 0;
-    float distance = 0.f;
+    int light = 0;
+    float time = 0.f;
+    bool on_request = false;
+    float jump_to = -1.f; // < 0: a stop
+    bool operator==(const ScoTrafficStop&) const = default;
 };
 
 struct ScoTrafficLight {
     std::string name;
     std::vector<ScoTrafficPhase> phases;
     float approach_dist = 10.f; // OMSI (Unit128) default when the .sco has no [approachdist]: 10 m
-    std::vector<ScoTrafficStop> stops;
+    bool operator==(const ScoTrafficLight&) const = default;
 };
 
 struct ScoTrafficLightsGroup {
     float cycle = 0.f;
     std::vector<ScoTrafficLight> lights;
+    std::vector<ScoTrafficStop> stops;
+    // a light taken out: the others move down, its stops and jumps go with it
+    void drop_light(int i) {
+        if (i < 0 || static_cast<std::size_t>(i) >= lights.size()) return;
+        lights.erase(lights.begin() + i);
+        std::erase_if(stops, [&](const ScoTrafficStop& s) { return s.light == i; });
+        for (auto& s : stops)
+            if (s.light > i) --s.light;
+    }
+    bool operator==(const ScoTrafficLightsGroup&) const = default;
 };
 
 struct ScoVisibleLink {

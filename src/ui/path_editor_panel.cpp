@@ -11,6 +11,7 @@
 #include "ui/i18n.hpp"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <cmath>
@@ -209,7 +210,7 @@ void draw_tl_subtab(EditorSidePanel& panel, PathEditorState& pe) {
     if (ImGui::Button(L("tl.del_light", "tldel").c_str()) && !pe.tl.lights.empty() && pe.tl_sel >= 0 &&
         static_cast<std::size_t>(pe.tl_sel) < pe.tl.lights.size()) {
         const int rem = pe.tl_sel;
-        pe.tl.lights.erase(pe.tl.lights.begin() + rem);
+        pe.tl.drop_light(rem);
         for (auto& p : pe.paths) {
             if (!p.has_use_traffic_light) continue;
             if (p.use_traffic_light == rem) {
@@ -381,6 +382,7 @@ void draw_path_editor_tab(EditorSidePanel& panel) {
                 pe->dirty ? "  *" : "");
     ImGui::Separator();
 
+    PathEditorState::Before was{true, pe->paths, pe->tl, pe->has_tl};
     if (ImGui::BeginTabBar("##path_subtabs", ImGuiTabBarFlags_None)) {
         if (ImGui::BeginTabItem(i18n::tr("paths.tab.paths"))) {
             draw_paths_subtab(panel, *pe);
@@ -399,6 +401,15 @@ void draw_path_editor_tab(EditorSidePanel& panel) {
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
+    }
+    // None of these fields could be undone. While the same field is dragged or typed in, it is one step.
+    static ImGuiID s_field = 0;
+    const ImGuiID now = ImGui::GetActiveID();
+    if (s_field != now) s_field = 0;
+    if (pe->paths != was.paths || pe->has_tl != was.has_tl || !(pe->tl == was.tl)) {
+        if (s_field == 0 && !pe->before.valid) pe->before = std::move(was);
+        s_field = now;
+        pe->dirty = true;
     }
 }
 

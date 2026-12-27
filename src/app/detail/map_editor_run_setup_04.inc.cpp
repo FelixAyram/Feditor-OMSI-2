@@ -216,10 +216,10 @@
             s.position.x += dx;
             s.position.y += dy;
         };
-        for (auto& o : snap.objects) shift_o(o);
-        for (auto& s : snap.splines) shift_s(s);
-        for (auto& o : snap.transient_objects) shift_o(o);
-        for (auto& s : snap.transient_splines) shift_s(s);
+        snap.objects.mutate(shift_o); // (shared chunks: edited through a copy)
+        snap.splines.mutate(shift_s);
+        snap.transient_objects.mutate(shift_o);
+        snap.transient_splines.mutate(shift_s);
     };
     auto remap_indices_from_ids = [&](std::vector<int>& indices, const std::vector<std::int32_t>& ids,
                                       const auto& list, auto id_of) {
@@ -371,6 +371,8 @@
                     sp.pinned = true;
                     sp.is_tree = true;
                     sp.tree_tex = proto_key;
+                    // (named after its .sco like every other place: sync_object_gpu tells a replaced .sco's places apart by it)
+                    sp.label = "id=" + std::to_string(o.id) + " [tree] " + o.sco_path.filename().string();
                     sp.half_xy = width * 0.5f;
                     sp.height = height;
                     const XMMATRIX world_m =
@@ -404,6 +406,9 @@
             sp.tz = o.position.z + th;
             sp.alive = true;
             sp.pinned = true;
+            // (the stand-in of a .sco that could not be built, named after it: unnamed it counted as any .sco's, and
+            //  after redoing a replace it stood in for the new .sco, which was never drawn)
+            sp.label = "id=" + std::to_string(o.id) + " [marker] " + o.sco_path.filename().string();
             scene_places.push_back(std::move(sp));
         }
     };
@@ -777,10 +782,65 @@
         map::CatalogScanResult result{};
         std::filesystem::path dir;
     } catalog_scan_job;
+    // What was added to the catalogue is kept per map (<OMSI>/.feditor/catalogo/<map>.txt, one path a line as the maps
+    // write them): it used to be forgotten on closing unless it had been placed. No file of the game is touched.
+    const auto catalog_added_file = [&]() -> std::filesystem::path {
+        if (cfg.omsi_root.empty() || cfg.global.root.empty()) return {};
+        auto dir = map::live_map_dir_from_folder(cfg.global.root);
+        if (dir.empty()) dir = cfg.global.root;
+        const auto name = dir.filename();
+        return name.empty() ? std::filesystem::path{} : cfg.omsi_root / ".feditor" / "catalogo" / (name.wstring() + L".txt");
+    };
+    // (path from the game's folder when it is in it, by its letters only: asking the disk for each took seconds)
+    const auto catalog_rel = [&](const std::filesystem::path& p) -> std::wstring {
+        const auto n = p.lexically_normal().native(), r = (cfg.omsi_root / L"").lexically_normal().native();
+        return n.size() > r.size() && _wcsnicmp(n.c_str(), r.c_str(), r.size()) == 0 ? n.substr(r.size()) : std::wstring{};
+    };
+    const auto save_catalog_added = [&]() {
+        const auto file = catalog_added_file();
+        if (file.empty()) return;
+        std::error_code ec;
+        std::filesystem::create_directories(file.parent_path(), ec);
+        std::string out;
+        for (const auto* v : {&extra_catalog_sco, &extra_catalog_sli})
+            for (const auto& p : *v) {
+                const auto rel = catalog_rel(p);
+                out += omsi::path_utf8(rel.empty() ? p : std::filesystem::path(rel)) + "\n";
+            }
+        const auto tmp = std::filesystem::path(file.wstring() + L".tmp");
+        {
+            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+            f << out;
+            if (!f) {
+                log::warn("editor catalog: the added list could not be written");
+                return;
+            }
+        }
+        std::filesystem::rename(tmp, file, ec);
+        if (ec) log::warn("editor catalog: the added list could not be written");
+    };
+    {
+        std::ifstream f(catalog_added_file(), std::ios::binary);
+        for (std::string line; f && std::getline(f, line);) {
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+            if (line.empty()) continue;
+            std::filesystem::path p(omsi::utf8_to_wide(line));
+            if (!p.is_absolute()) p = cfg.omsi_root / p;
+            const auto ext = p.extension().wstring();
+            if (_wcsicmp(ext.c_str(), L".sco") == 0) extra_catalog_sco.push_back(std::move(p));
+            else if (_wcsicmp(ext.c_str(), L".sli") == 0) extra_catalog_sli.push_back(std::move(p));
+        }
+        if (!extra_catalog_sco.empty() || !extra_catalog_sli.empty()) {
+            log::info("editor catalog: kept from before " + std::to_string(extra_catalog_sco.size()) + " .sco " +
+                      std::to_string(extra_catalog_sli.size()) + " .sli");
+            refresh_editor_lists();
+        }
+    }
     auto catalog_apply_picked = [&](const bool for_spline, const std::vector<std::filesystem::path>& picked,
                                     const bool scan_truncated) {
         const char* ext = for_spline ? ".sli" : ".sco";
         auto normalize_catalog = [&](std::filesystem::path p) {
+            if (const auto in = catalog_rel(p); !in.empty()) return cfg.omsi_root / std::filesystem::path(in);
             std::error_code ec;
             auto abs = std::filesystem::weakly_canonical(p, ec);
             if (ec) abs = std::filesystem::absolute(p, ec);
@@ -792,23 +852,26 @@
             return p;
         };
         auto& extra = for_spline ? extra_catalog_sli : extra_catalog_sco;
-        std::unordered_set<std::string> seen;
+        std::unordered_set<std::wstring> seen;
         seen.reserve(extra.size() * 2 + picked.size());
-        for (const auto& e : extra) seen.insert(e.lexically_normal().string());
+        // (.u8string: a name outside the Windows code page threw with .string(), and nothing was added; and the case is
+        //  of no matter: a map writes the same file in several ways)
+        const auto key = [](const std::filesystem::path& q) {
+            std::wstring w = q.lexically_normal().native();
+            for (auto& c : w) c = static_cast<wchar_t>(std::towlower(c));
+            return w;
+        };
+        for (const auto& e : extra) seen.insert(key(e));
         int added = 0;
         for (const auto& p : picked) {
-            const auto e = p.extension().string();
-            if (for_spline) {
-                if (_stricmp(e.c_str(), ".sli") != 0) continue;
-            } else if (_stricmp(e.c_str(), ".sco") != 0) {
-                continue;
-            }
+            if (_wcsicmp(p.extension().c_str(), for_spline ? L".sli" : L".sco") != 0) continue;
             const auto n = normalize_catalog(p);
-            if (!seen.insert(n.lexically_normal().string()).second) continue;
+            if (!seen.insert(key(n)).second) continue;
             extra.push_back(n);
             ++added;
         }
         if (added > 0) {
+            save_catalog_added();
             refresh_editor_lists();
             if (for_spline) {
                 sticky_sli_path = extra.back();
@@ -828,7 +891,13 @@
     auto on_catalog_file_picked = [&](std::filesystem::path p, const bool for_spline) {
         catalog_apply_picked(for_spline, {std::move(p)}, false);
     };
-    auto on_catalog_dir_picked = [&](std::filesystem::path dir, const bool for_spline) {
+    // files and whole folders (their files come from the picker's index, or are read on the worker)
+    auto on_catalog_many_picked = [&](std::vector<std::filesystem::path> files, std::vector<std::filesystem::path> dirs,
+                                      const bool for_spline) {
+        if (dirs.empty()) {
+            catalog_apply_picked(for_spline, files, false);
+            return;
+        }
         if (catalog_scan_job.busy.load()) {
             panel.set_status(omsi::ui::i18n::tr_lit("Escaneo en curso…"));
             return;
@@ -839,24 +908,34 @@
             std::lock_guard<std::mutex> lock(catalog_scan_job.mu);
             catalog_scan_job.ready = false;
             catalog_scan_job.for_spline = for_spline;
-            catalog_scan_job.dir = dir;
+            catalog_scan_job.dir = dirs.front();
             catalog_scan_job.result = {};
         }
-        panel.set_status(omsi::ui::i18n::tr_lit("Escaneando ") + dir.filename().string() + omsi::ui::i18n::tr_lit(" (fondo)…"));
-        log::info(std::string("editor catalog scan start async ext=") + ext + " dir=" + dir.string());
-        std::thread([&, dir, for_spline, ext = std::string(ext)]() {
+        panel.set_status(omsi::ui::i18n::tr_lit("Escaneando ") + omsi::path_utf8(dirs.front().filename()) + omsi::ui::i18n::tr_lit(" (fondo)…"));
+        log::info(std::string("editor catalog scan start async ext=") + ext + " files=" + std::to_string(files.size()) +
+                  " dirs=" + std::to_string(dirs.size()) + " dir=" + omsi::path_utf8(dirs.front()));
+        std::thread([&, files = std::move(files), dirs = std::move(dirs), for_spline, ext = std::string(ext)]() {
             map::CatalogScanResult scan;
-            // (the picker's index knows them already: nothing to read)
-            if (ui::asset_search::files_under(dir, for_spline, 100000, scan.paths)) {
-                std::sort(scan.paths.begin(), scan.paths.end());
-            } else {
-                scan = map::scan_catalog_files(dir, ext.c_str());
-                for (auto& p : scan.paths) {
-                    std::error_code ec;
-                    auto n = std::filesystem::weakly_canonical(p, ec);
-                    if (!ec) p = std::move(n);
+            for (const auto& dir : dirs) {
+                // (the picker's index knows them already: nothing to read)
+                std::vector<std::filesystem::path> in;
+                if (ui::asset_search::files_under(dir, for_spline, 100000, in)) {
+                    std::sort(in.begin(), in.end());
+                } else {
+                    auto one = map::scan_catalog_files(dir, ext.c_str());
+                    for (auto& p : one.paths) {
+                        std::error_code ec;
+                        auto n = std::filesystem::weakly_canonical(p, ec);
+                        if (!ec) p = std::move(n);
+                    }
+                    in = std::move(one.paths);
+                    scan.truncated = scan.truncated || one.truncated;
+                    scan.entries_walked += one.entries_walked;
+                    scan.walk_ms += one.walk_ms;
                 }
+                scan.paths.insert(scan.paths.end(), std::make_move_iterator(in.begin()), std::make_move_iterator(in.end()));
             }
+            scan.paths.insert(scan.paths.end(), files.begin(), files.end());
             const std::size_t found = scan.paths.size();
             const std::size_t walked = scan.entries_walked;
             const double walk_ms = scan.walk_ms;
@@ -871,6 +950,9 @@
                       " walked=" + std::to_string(walked) + " ms=" + std::to_string(walk_ms) +
                       " ext=" + ext);
         }).detach();
+    };
+    auto on_catalog_dir_picked = [&](std::filesystem::path dir, const bool for_spline) {
+        on_catalog_many_picked({}, {std::move(dir)}, for_spline);
     };
     auto pump_catalog_scan_job = [&]() {
         map::CatalogScanResult scan;
@@ -992,6 +1074,13 @@
             open_catalog_browser_from_cev(cev);
             return;
         }
+        if (cev.clear_catalog_added) {
+            extra_catalog_sco.clear();
+            extra_catalog_sli.clear();
+            save_catalog_added();
+            refresh_editor_lists();
+            panel.set_status(omsi::ui::i18n::tr_lit("Catálogo: quedan los que usa el mapa"));
+        }
         if (cev.open_catalog_folder || cev.edit_catalog_file) {
             const auto path = pick_catalog_path(cev);
             const HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
@@ -1092,4 +1181,5 @@
 #include "modules/mod_junction.inc.cpp"
 #include "modules/mod_row_objects.inc.cpp"
 #include "modules/mod_street_live.inc.cpp"
+#include "modules/mod_edit_test_mapa.inc.cpp" // FEDITOR_EDIT_TEST=mapa
 #include "modules/mod_route_arrows.inc.cpp"

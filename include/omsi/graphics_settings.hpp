@@ -3,9 +3,14 @@
 // The renderer's runtime graphics settings (Ajustes > Graficos), the picture styles and the quality presets.
 // Independent of how the editor was started (environment variables only override them for tests).
 
+#include <cmath>
+
 namespace omsi {
 
 enum class PostAa : int { None = 0, Fxaa = 1, Smaa = 2 };
+
+// How a scene drawn smaller than the window is brought to its size
+enum class Upscale : int { Plain = 0, Fsr1 = 1, Fsr = 2, Dlss = 3 }; // (the last two: gfx/upscale.hpp says whether they can be used)
 
 struct PictureStyle {
     float exposure = 1.f;    // gain
@@ -32,7 +37,11 @@ struct GraphicsSettings {
     int msaa = 4;               // 1 (off), 2, 4, 8
     int post_aa = 2;            // PostAa
     bool still_aa = true;       // camera still: 16 sub-pixel shifted frames averaged
-    float render_scale = 1.f;   // 0.5 .. 2 (over 1: supersampling)
+    float render_scale = 1.f;   // 0.25 .. 2 (over 1: supersampling)
+    int upscale = 1;            // Upscale, for a render_scale under 1
+    float upscale_sharpen = 0.2f; // 0..1, in place of sharpen while the scene is enlarged
+    bool dynamic_scale = false; // the scale goes down by itself to keep the frame rate (HelloO3dRenderer::set_dynamic_scale)
+    float dynamic_scale_min = 0.7f; // 0.5..1 of render_scale, at the least
     int aniso = 16;             // 1, 2, 4, 8, 16
     float ao = 0.7f;            // contact shadows, 0 = off
     float bloom = 0.25f;        // glow, 0 = off
@@ -42,6 +51,8 @@ struct GraphicsSettings {
     float brightness = 0.f;     // -1..1 on top of the style
     float relief = 0.3f;        // relief read out of every texture (normal map on the fly), 0 = off
     bool material_maps = true;  // the _nn / _height / _orm ... files of the textures that have them are drawn
+    bool simple_shading = false; // short pixel shaders: no relief, no material maps, plain light in the trees
+    bool fixed_reflections = true; // the picture OMSI's glass and paint mirror ([matl_envmap])
     bool edge_fog = true;       // the loaded edge dissolves in the horizon
     int color_filter = 0;       // colour blindness: 0 off, 1 deuteranopia, 2 protanopia, 3 tritanopia, 4 greys
     float color_filter_amount = 1.f;
@@ -61,6 +72,10 @@ struct GraphicsSettings {
     float reflect_distance = 120.f;  // m: how far off things are mirrored
     int tree_density = 1;            // 0 the flat boards of OMSI, 1 a crown with depth near by, 2 further off too
     // (no part of the picture: left out of the comparison)
+    int fps_limit = 0;        // pictures a second at most: 0 = no limit, -1 = as the monitor, else 20..500
+    bool vrr = false;         // the monitor has a variable refresh rate: paced by the limit, a little under its rate
+    bool keep_fps = true;     // "Mantener FPS": far and unseen things done less often when the PC falls behind
+    int keep_fps_target = 60; // 30, 60, or 0 = as the monitor
     bool bus_susp_limit = true;    // the driven bus: past this much spring travel the wheels lift the body
     float bus_susp_cm = 9.f;       // cm the springs may go in from where the bus stands at rest
     bool bus_tyre_fine = true;     // the ground under the tyres on a 12 cm grid at town speeds (kerbs, small steps)
@@ -74,9 +89,10 @@ struct GraphicsSettings {
 
     bool operator==(const GraphicsSettings& o) const {
         return msaa == o.msaa && post_aa == o.post_aa && still_aa == o.still_aa && render_scale == o.render_scale &&
-               aniso == o.aniso && ao == o.ao && bloom == o.bloom && sharpen == o.sharpen && style == o.style &&
+               upscale == o.upscale && upscale_sharpen == o.upscale_sharpen && dynamic_scale == o.dynamic_scale &&
+               dynamic_scale_min == o.dynamic_scale_min && aniso == o.aniso && ao == o.ao && bloom == o.bloom && sharpen == o.sharpen && style == o.style &&
                brightness == o.brightness && shadow_size == o.shadow_size && edge_fog == o.edge_fog &&
-               relief == o.relief && material_maps == o.material_maps && color_filter == o.color_filter && color_filter_amount == o.color_filter_amount && text_scale == o.text_scale &&
+               relief == o.relief && material_maps == o.material_maps && simple_shading == o.simple_shading && fixed_reflections == o.fixed_reflections && color_filter == o.color_filter && color_filter_amount == o.color_filter_amount && text_scale == o.text_scale &&
                mirrors == o.mirrors && mirror_shadows == o.mirror_shadows && mirror_distance == o.mirror_distance &&
                mirror_px == o.mirror_px && mirror_hz == o.mirror_hz && mirror_min_px == o.mirror_min_px &&
                live_reflections == o.live_reflections && reflect_px == o.reflect_px && reflect_every == o.reflect_every &&
@@ -84,6 +100,15 @@ struct GraphicsSettings {
     }
     bool operator!=(const GraphicsSettings& o) const { return !(*this == o); }
 };
+
+// Textures of a smaller scene are read as finely as the window would (added to the samplers' bias): the enlarging pass has
+// then their detail to work with. 0 at full size and with the plain enlargement, which would only make it shimmer.
+// (several: the picture is made out of several frames, which find detail finer than one of them holds)
+inline float upscale_mip_bias(const GraphicsSettings& g, const bool several = false) {
+    const float s = g.render_scale < 0.5f ? 0.5f : g.render_scale > 1.f ? 1.f : g.render_scale;
+    if (several) return std::log2(s) - 1.f;
+    return g.upscale != 0 && s < 0.99f ? std::log2(s) : 0.f;
+}
 
 // What one quality button sets: everything that costs time.
 struct QualityPreset {
@@ -108,6 +133,8 @@ struct QualityPreset {
 };
 
 inline constexpr int kQualityPresetCount = 6;
+// (beside the table: what only the lowest quality leaves out)
+inline constexpr bool quality_simple(int q) { return q <= 0; }
 inline constexpr int kQualityHigh = 4; // what a settings page goes back to
 inline QualityPreset quality_preset(int q) {
     switch (q) {

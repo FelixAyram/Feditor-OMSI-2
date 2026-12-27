@@ -50,6 +50,8 @@ struct Box {
 bool parse_osm_json(const std::string& text, OsmData& d);
 // One Overpass query, tried on several servers with growing pauses. "" + err when none answered.
 [[nodiscard]] std::string overpass(const std::string& query, std::string& err, const Job* job, int rounds = 4);
+// "" while some query server may be asked. When all of them asked to be left alone: until what time, to show.
+[[nodiscard]] std::string servers_rest();
 // The answers to searches (a city, a line) are kept in this folder.
 void keep_answers_in(const std::filesystem::path& dir);
 // overpass() for something being waited for: several servers at a time, answers kept a week.
@@ -119,6 +121,7 @@ struct GtfsStop {
 struct GtfsTrip {
     std::vector<std::pair<double, double>> shape; // lat, lon
     std::vector<GtfsStop> stops;
+    bool drawn = false; // its file has the way it goes (else shape is straight from stop to stop)
 };
 // The bus lines of a GTFS file that run at least `least` metres over the places `here` says yes to: each one's usual way
 // per direction (no stops), one entry for every stretch there; the longest first.
@@ -134,6 +137,12 @@ struct GtfsNear {
 [[nodiscard]] bool gtfs_trip(const std::filesystem::path& zip, const std::string& trip_id, GtfsTrip& out, std::string& err);
 [[nodiscard]] std::vector<std::filesystem::path> gtfs_files(const Options& o); // every one its lines and the ones nearby come from
 [[nodiscard]] std::vector<GtfsNear> gtfs_near(const Options& o, const std::function<bool(double, double)>& here, double least);
+// The way along the streets from stop to stop (lat, lon), for the agencies that give their stops and not the way between them
+// (all of Great Britain, all of Switzerland). ref: the line's number. left_hand: 1 yes, 0 no, -1 not known.
+[[nodiscard]] std::vector<std::pair<double, double>> way_by_stops(const OsmData& d, const std::vector<std::pair<double, double>>& stops, int left_hand, const std::string& ref);
+// How a bus may drive a street: 0 both ways, 1 only along its nodes, -1 only against them.
+[[nodiscard]] int one_way_of(const Tags& t);
+[[nodiscard]] int left_hand_in(const std::string& cc); // does one drive on the left there: 1 yes, 0 no, -1 not known
 [[nodiscard]] bool line_trip(const Options& o, const LineVariant& v, GtfsTrip& out, std::string& err); // of a GTFS line or a place
 
 } // namespace omsi::routegen

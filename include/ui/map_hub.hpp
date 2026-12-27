@@ -53,8 +53,10 @@ void request_reload_map(); // the open one, from its live files (unsaved edits a
 void draw();
 
 struct Request {
-    enum class Kind { None, OpenMap, RestorePoint, SetGeoRef, SetBus, Reload } kind = Kind::None;
+    enum class Kind { None, OpenMap, RestorePoint, SetGeoRef, SetBus, Reload, OpenBeamng } kind = Kind::None;
     std::filesystem::path global_cfg; // OpenMap
+    std::filesystem::path omsi_root;  // OpenMap: another OMSI folder than the open one (empty = the same)
+    bool view_only = false;           // OpenMap: only to look at
     std::string point_id;             // RestorePoint
     std::string bus;                  // SetBus: the .bus of the open map's timetable
     double lat = 0.0, lon = 0.0;      // SetGeoRef: the spot under the camera

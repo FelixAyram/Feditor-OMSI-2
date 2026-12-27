@@ -79,9 +79,9 @@
 </section>
 
 <section id="new">
-<h2>Новое в версии 1.35</h2>
-<ul><li>Меньше рывков: Hamburg Linie 20 с 46 машинами в нашем тесте шла ровно на 60 fps</li><li>Добавление автобуса больше не подвешивает редактор, а смена карты его не закрывает</li><li>Трафик на картах, которые оставались пустыми, новые мотоциклы, велосипеды и электросамокаты</li><li>Машины обгоняют, паркуются как люди и уступают место вашему автобусу</li><li>Поиск маршрутов по стране: номер, перевозчик или район в одном поле</li><li>Стрелки маршрута, которые ставятся в редакторе</li><li>Ровный вид водителя и шины, которые проминаются в зависимости от давления</li><li>Сочленённые автобусы целиком в предпросмотре и более точные фасады</li><li>Из 1.34: реальная местность, перекрёстки по аэрофотоснимку и дома там, где они стоят на самом деле</li></ul>
-<div class="duo"><figure><a href="../assets/screens/dos-ruedas.jpg"><img src="../assets/screens/dos-ruedas.jpg" width="1600" height="900" alt="Новые модели мотоциклов, велосипедов и электросамокатов" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/adelantamiento.jpg"><img src="../assets/screens/adelantamiento.jpg" width="1600" height="900" alt="Машина обгоняет более медленный транспорт на двусторонней улице" loading="lazy" decoding="async"></a></figure></div>
+<h2>Новое в версии 1.36</h2>
+<ul><li>Больше FPS: FSR 1, FSR 3.1, ограничение FPS и масштаб, который сам снижается, чтобы держать 30 или 60</li><li>Окно, полный экран без рамок или своё разрешение</li><li>Всегда открывается с картинками ваших карт</li><li>Проложите свою линию на карте, если её никто не публикует</li><li>Более ровные созданные улицы, проезды под железной дорогой и перекрёстки с островками</li><li>Несколько объектов сразу, в том числе с другой вашей карты</li><li>Отмена, повтор и сохранение проверены на сотнях шагов</li><li>Экспериментальный DLSS для видеокарт NVIDIA RTX, файлы для него вы добавляете сами</li></ul>
+<div class="duo"><figure><a href="../assets/screens/explorador-mapas.jpg"><img src="../assets/screens/explorador-mapas.jpg" width="1600" height="900" alt="Обзор карт, с которым открывается Feditor" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/cruce-innsbruck.jpg"><img src="../assets/screens/cruce-innsbruck.jpg" width="1600" height="900" alt="Созданный перекрёсток в Инсбруке с островками" loading="lazy" decoding="async"></a></figure></div>
 <div class="pair"><div><h3>Все настройки в одном окне</h3><p>Графика, дальность, подсказки, интерфейс, звук и трафик теперь собраны в окне настроек. Одна кнопка качества, от «Очень низкое» до «Ультра», меняет всё сразу, а потом можно подправить каждый параметр.</p><ul><li>MSAA x2, x4 или x8, FXAA и SMAA</li><li>Дополнительное сглаживание краёв, когда камера стоит</li><li>Масштаб рендеринга от 50 до 200 %</li><li>Контактные тени, свечение огней и пять стилей изображения</li></ul></div><figure><a href="../assets/screens/settings.jpg"><img src="../assets/screens/settings.jpg" width="1600" height="900" alt="Окно настроек на странице графики: уровни качества и сглаживание" loading="lazy" decoding="async"></a></figure></div>
 <div class="pair flip"><div><h3>Находите объекты и дороги по мере ввода</h3><p>Поиск смотрит только файлы .sco и .sli и работает в фоне, поэтому редактор не зависает при вводе. Напишите часть имени, и появятся подходящие файлы и папки. Папки, которыми вы пользуетесь чаще, стоят первыми.</p></div><figure><a href="../assets/screens/search.jpg"><img src="../assets/screens/search.jpg" width="1600" height="900" alt="Поле поиска с введённым словом и списком найденных папок, объектов и сплайнов" loading="lazy" decoding="async"></a></figure></div>
 </section>
@@ -94,8 +94,8 @@
 
 <section id="performance">
 <h2>Насколько это быстро</h2>
-<p>Измерено в версии 1.35 на компьютере с Core i3-12100F и Radeon RX 570, экран 60 Гц, по 90 секунд езды на автобусе на каждой карте.</p>
-<ul><li><strong>Hamburg Linie 20</strong>, 46 машин: ровные 60 fps. Самый долгий кадр занял 32 мс.</li><li><strong>X10 Berlin</strong>, 187 машин: в среднем 59 fps и одна пауза 0,3 секунды.</li></ul>
+<p>Измерено в версии 1.36 на компьютере с Core i3-12100F и Radeon RX 570, 1600×900 без VSync, при езде на автобусе в X10 Berlin.</p>
+<ul><li><strong>Без масштабирования</strong>: в среднем 107 fps и 69 в самом медленном 1 %.</li><li><strong>С FSR 1 при 67 %</strong>: в среднем 147 fps и 82 в самом медленном 1 %.</li></ul>
 <p>Уровень качества, от очень низкого до ультра, меняет и дальность обзора, и число загруженных тайлов.</p>
 <p class="dim">Это один компьютер и один тест. Ваши цифры зависят от карты, видеокарты и количества трафика. На компьютерах с 2 ядрами или 4 ГБ памяти режим для ноутбука включается сам.</p>
 </section>
@@ -158,7 +158,7 @@
   "applicationCategory": "DesignApplication",
   "applicationSubCategory": "Map editor",
   "operatingSystem": "Windows 10, Windows 11",
-  "softwareVersion": "1.35",
+  "softwareVersion": "1.36",
   "inLanguage": ["es", "en", "de", "fr", "pt", "ru", "zh", "it", "pl", "uk", "cs", "tr", "hu", "ro", "nl", "lb", "ja", "ko"],
   "license": "https://www.gnu.org/licenses/agpl-3.0.html",
   "isAccessibleForFree": true,

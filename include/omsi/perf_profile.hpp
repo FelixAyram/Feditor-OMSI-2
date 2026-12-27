@@ -17,6 +17,9 @@
 #include <windows.h>
 #endif
 
+#include "omsi/frame_limit.hpp"
+#include "omsi/keep_fps.hpp"
+
 namespace omsi::perf {
 
 /// CPUs this process may run on (its affinity: a 2-core laptop, or a test run limited to 2).

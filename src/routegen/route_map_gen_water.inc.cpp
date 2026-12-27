@@ -29,6 +29,7 @@ std::vector<V2d> clip_to(std::vector<V2d> p, V2d lo, V2d hi) {
 // The big ones cut to the map's tiles (a river's whole shore is asked about for every point of the ground), and the rivers
 // and canals that are only a line made as wide as they are.
 void Gen::clip_water() {
+    std::erase_if(areas, [](const Area& x) { return x.kind == 1 && x.tags && (tag(*x.tags, "amenity") == "fountain" || tag(*x.tags, "water") == "fountain"); }); // (a fountain stands on the ground: no lake at the level of the sea)
     const double span = fr.tile_span();
     std::vector<TileKey> all = tiles;
     all.insert(all.end(), ctx.begin(), ctx.end());
@@ -585,6 +586,7 @@ void Gen::write_water(const fs::path& tile, TileKey k) {
     if (at == std::string::npos) return;
     const std::string nl = wide("\n");
     for (int i = 0; i < 3; ++i) {
+        if (i > 0 && raw.compare(at, wide("[").size(), wide("[")) == 0) break; // (the next block: never inside it)
         const auto e = raw.find(nl, at);
         if (e == std::string::npos) return;
         at = e + nl.size();

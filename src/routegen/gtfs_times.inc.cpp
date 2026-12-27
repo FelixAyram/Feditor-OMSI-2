@@ -63,7 +63,8 @@ std::map<std::string, Service> services_of(Zip& z) {
 std::map<std::string, LineTimes> gtfs_times(const fs::path& zip, const std::vector<std::string>& trips, const std::function<bool()>& stop) {
     std::map<std::string, LineTimes> out;
     std::error_code ec;
-    const std::string file = "salidas1|" + path_utf8(zip.filename()) + "|" + std::to_string(fs::file_size(zip, ec)) + "|";
+    const std::string file = "salidas2|" + path_utf8(zip.filename()) + "|" + std::to_string(fs::file_size(zip, ec)) + "|" +
+                             std::to_string(fs::last_write_time(zip, ec).time_since_epoch().count()) + "|"; // (a line of one's own changes and may weigh the same)
     std::set<std::string> want;
     for (const auto& t : trips) {
         const auto k = kept_answer(file + t, 3650);
@@ -87,6 +88,7 @@ std::map<std::string, LineTimes> gtfs_times(const fs::path& zip, const std::vect
     // the way each one stands for: its route, direction and shape
     using Way = std::tuple<std::string, std::string, std::string>;
     std::map<Way, std::vector<std::string>> ways; // -> the trips asked for
+    const auto nameless = [](const Way& w) { return std::get<1>(w).empty() && std::get<2>(w).empty(); }; // (there and back look alike: told apart by their ends)
     const std::vector<std::string> cols = {"trip_id", "route_id", "direction_id", "shape_id", "trip_headsign", "service_id"};
     const auto way_of = [](const std::vector<std::string>& r) { return Way{r[1], r[2], r[3].empty() ? r[4] : r[3]}; };
     z.table("trips.txt", cols, [&](const auto& r) {
@@ -97,19 +99,24 @@ std::map<std::string, LineTimes> gtfs_times(const fs::path& zip, const std::vect
         const Way* way;
         const Service* s;
         int lo = INT_MAX, hi = INT_MIN;
+        int q0 = INT_MAX, q1 = INT_MIN; // the numbers of its first and last stop
+        std::string first, last;        // their ids, for the nameless
     };
     std::unordered_map<std::string, Run> runs;
     z.table("trips.txt", cols, [&](const auto& r) {
         const auto w = ways.find(way_of(r));
         const auto s = services.find(r[5]);
-        if (w != ways.end() && s != services.end() && s->second.days) runs[r[0]] = {&w->first, &s->second};
+        if (w != ways.end() && s != services.end() && s->second.days) {
+            auto& x = runs[r[0]];
+            x.way = &w->first, x.s = &s->second;
+        }
         return true;
     });
     if (stop && stop()) return out;
     // (a city's stop_times.txt has over a gigabyte: only the two columns wanted, without taking the rows apart)
     std::string last;
     Run* on = nullptr;
-    z.lines("stop_times.txt", {"trip_id", "departure_time", "arrival_time"}, [&](const std::string_view* f) {
+    z.lines("stop_times.txt", {"trip_id", "departure_time", "arrival_time", "stop_id", "stop_sequence"}, [&](const std::string_view* f) {
         if (f[0] != last) {
             last = f[0];
             const auto i = runs.find(last);
@@ -118,13 +125,25 @@ std::map<std::string, LineTimes> gtfs_times(const fs::path& zip, const std::vect
         if (on) {
             const auto& t = f[1].empty() ? f[2] : f[1];
             if (const int s = seconds_of(t.data(), t.data() + t.size()); s >= 0) on->lo = (std::min)(on->lo, s), on->hi = (std::max)(on->hi, s);
+            if (nameless(*on->way)) {
+                const int q = std::atoi(std::string(f[4]).c_str());
+                if (q < on->q0) on->q0 = q, on->first = f[3];
+                if (q > on->q1) on->q1 = q, on->last = f[3];
+            }
         }
         return !stop || !stop();
     });
     if (stop && stop()) return out;
+    const auto ends_of = [&](const Run& r) { return nameless(*r.way) ? Way{std::get<0>(*r.way), std::string(), r.first + "|" + r.last} : *r.way; };
+    std::map<Way, std::vector<std::string>> asked;
+    for (const auto& [w, v] : ways)
+        for (const auto& id : v) {
+            const auto r = runs.find(id);
+            asked[r == runs.end() ? w : ends_of(r->second)].push_back(id);
+        }
     std::map<Way, LineTimes> found;
     const auto add = [&](const Run& r, int at) {
-        auto& l = found[*r.way];
+        auto& l = found[ends_of(r)];
         Departure d{at, (std::max)(60, r.hi - r.lo), r.s->days};
         for (; d.at >= 86400; d.at -= 86400) d.days = ((d.days << 1) | (d.days >> 6)) & 0x7F; // (the night after belongs to the next day)
         l.v.push_back(d);
@@ -151,7 +170,7 @@ std::map<std::string, LineTimes> gtfs_times(const fs::path& zip, const std::vect
         for (const auto& [k, days] : one) l.v.push_back({k.first * 60, k.second * 60, days});
         std::string t = l.from + " " + l.to + "\n";
         for (const auto& d : l.v) t += std::to_string(d.at) + " " + std::to_string(d.run) + " " + std::to_string(d.days) + "\n";
-        for (const auto& id : ways[w]) {
+        for (const auto& id : asked[w]) {
             keep_answer(file + id, t);
             out[id] = l;
         }

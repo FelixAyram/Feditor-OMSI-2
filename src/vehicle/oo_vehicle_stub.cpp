@@ -10,11 +10,14 @@ void oo_set_ground(OoBus*, OoGroundFn, void*) {}
 void oo_set_obstacles(OoBus*, const OoBox*, size_t) {}
 void oo_set_wheel_walls(OoBus*, int32_t) {}
 int32_t oo_volume_wheels(OoBus*, int32_t) { return 0; }
+int32_t oo_wheel_strips(OoBus*, int32_t) { return 0; }
 int32_t oo_wheel_count(OoBus*) { return 0; }
 int32_t oo_wheel_setup_get(OoBus*, int32_t, OoWheelSetup*) { return 0; }
 int32_t oo_wheel_setup_set(OoBus*, int32_t, const OoWheelSetup*) { return 0; }
 int32_t oo_wheel_state(OoBus*, int32_t, OoWheelState*) { return 0; }
 size_t oo_wheel_dots(OoBus*, int32_t, float*, size_t) { return 0; }
+int32_t oo_wheel_flank(OoBus*, int32_t, float*) { return 0; }
+int32_t oo_wheel_bend(OoBus*, int32_t, float, float*, size_t) { return 0; }
 void oo_set_shared_ground(OoBus*, OoSharedGroundFn, void*) {}
 void oo_ground_changed(OoBus*) {}
 void oo_set_physics_thread(OoBus*, int32_t) {}
@@ -64,6 +67,7 @@ int32_t oo_teleport(OoBus*, double, double, double, double) { return 0; }
 size_t oo_traffic_lamps(OoTraffic*, double, double, double, float*, size_t) { return 0; }
 size_t oo_bus_lamps(OoBus*, float*, size_t) { return 0; }
 size_t oo_traffic_bodies(OoTraffic*, float*, size_t) { return 0; }
+size_t oo_traffic_boxes(OoTraffic*, float*, size_t) { return 0; }
 int32_t oo_traffic_light_set(OoTraffic*, int64_t, int32_t, int32_t) { return 0; }
 uint64_t oo_traffic_service_bus(OoTraffic*, const char*, const int64_t*, size_t, const double*, size_t, const char*,
                                 const char*) { return 0; }

@@ -37,6 +37,10 @@ struct LineVariant {
     // (around 0, lat, lon not 0: somewhere on the line)
     double lat = 0, lon = 0, around = 0;
     std::string cc;          // its country, "AR" ("" when not known)
+    // of a GTFS line: 0 one of its usual ways, 1 a stretch that goes on from where another one ends (all of them together
+    // are the whole line), 2 another way it goes at times, or a branch
+    int part = 0;
+    std::string whole;       // what its agency calls all of it: "Lucca-A11-Viareggio-Forte Dei Marmi"
 };
 [[nodiscard]] inline bool is_place(const LineVariant& v) { return v.around > 0; }
 

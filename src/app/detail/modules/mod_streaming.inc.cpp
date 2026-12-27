@@ -155,6 +155,7 @@
         std::vector<EditSplineAttachmentEntry> spline_attachments;
         std::vector<map::MapTileData> add_tiles;
         std::vector<StreamDoomBox> doom_boxes;
+        std::unordered_set<std::int32_t> stay_obj, stay_sli; // of a tile that stays, though they lie over one that goes
         std::unordered_set<std::int64_t> remove_set;
         std::unordered_set<std::int32_t> transient_obj;
         std::unordered_set<std::int32_t> transient_sli;
@@ -447,6 +448,33 @@
             },
             omsi::JobSystem::Priority::High);
     };
+    // The meshes of kinds read long ago, once more into memory: Windows lets go of a mapped file's pages when it is short
+    // of it, and the next object of the kind read them back in the middle of a picture (45 ms).
+    auto stream_warm_kinds = [](std::vector<std::filesystem::path> scos) {
+        if (scos.empty()) return;
+        omsi::JobSystem::global().submit(
+            [scos = std::move(scos)]() {
+                unsigned sum = 0;
+                for (const auto& p : scos) {
+                    try {
+                        const sco::SceneryObject* sco = sco::load_sco(p);
+                        if (!sco) continue;
+                        std::vector<std::filesystem::path> files;
+                        for (const auto& mr : sco->meshes)
+                            if (mr.is_o3d && !mr.mesh_file.empty()) files.push_back(mr.mesh_file);
+                        for (const auto& f : files)
+                            if (const auto m = o3d::load_mapped_shared(f); m && m->valid()) {
+                                const auto bytes = m->bytes();
+                                for (std::size_t i = 0; i < bytes.size(); i += 4096) sum += bytes[i];
+                            }
+                    } catch (...) {
+                    }
+                }
+                static std::atomic<unsigned> s_sum{0};
+                s_sum.fetch_add(sum, std::memory_order_relaxed); // (or the reading is left out)
+            },
+            omsi::JobSystem::Priority::High);
+    };
     // Whether an object of this kind can go in now. One that cannot is asked for, and looked at again a moment later.
     std::unordered_set<std::wstring> stream_kinds_ready;
     std::unordered_map<std::wstring, double> stream_kinds_wait;
@@ -467,6 +495,11 @@
         }
         stream_ask_kind(kind, o.sco_path, o.tree_texture);
         return false;
+    };
+    attach_kind_ready = [&](const std::filesystem::path& sco_path) {
+        static map::MapObjectInst s_one; // (only its kind is looked at)
+        s_one.sco_path = sco_path;
+        return stream_kind_ready(s_one);
     };
     // Its meshes are still in memory. (One saved again by "Edit mesh" is not: placed all the same, the object stood
     // there without it. False: it is read again.)
@@ -685,9 +718,28 @@
             };
             auto build_one = [&](std::size_t i) {
                 auto tex = jobs[i].tex;
-                if (aerials) // (looked for on the disk: not on the main thread)
-                    if (const auto aerial = map::find_tile_aerial_jpg(omsi_root, map_root, jobs[i].path)) tex.diffuse = *aerial;
-                publish(i, editor::build_local_terrain_tile(jobs[i].path, tex, omsi_root, jobs[i].size_m, gtex));
+                if (aerials) { // (looked for on the disk: not on the main thread)
+                    try {
+                        if (const auto aerial = map::find_tile_aerial_jpg(omsi_root, map_root, jobs[i].path)) tex.diffuse = *aerial;
+                    } catch (const std::exception& ex) {
+                        log::warn("stream aerial " + omsi::path_utf8(jobs[i].path) + ": " + ex.what());
+                    }
+                }
+                // (always published, if only as "none": a tile that threw left the others of its batch without theirs and
+                //  the load waited for it, begun again and again - no other tile came in for the rest of the session)
+                std::optional<editor::LocalTerrainTile> tile;
+                for (int go = 0; go < 2; ++go) {
+                    try {
+                        tile = editor::build_local_terrain_tile(jobs[i].path, tex, omsi_root, jobs[i].size_m, gtex);
+                        break;
+                    } catch (const std::exception& ex) {
+                        log::warn("stream terrain " + omsi::path_utf8(jobs[i].path) + ": " + ex.what());
+                    } catch (...) {
+                        log::warn("stream terrain " + omsi::path_utf8(jobs[i].path) + ": unknown exception");
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50)); // (a file somebody had open)
+                }
+                publish(i, std::move(tile));
             };
             if (hdd || jobs.size() <= 1) {
                 for (const std::size_t i : idx) build_one(i);
@@ -713,6 +765,7 @@
     // posTrack: editor / world / tile-local / GPU drift — grep "posTrack" in omsi_f4_engine.log
     auto log_pos_track = [&](std::string_view tag, std::string_view phase, std::int32_t center_gx,
                              std::int32_t center_gy, float ox, float oy) {
+        if (!s_watch_scos) return;
         log::info(std::string("posTrack tag=") + std::string(tag) + " phase=" + std::string(phase) +
                   " center=(" + std::to_string(center_gx) + "," + std::to_string(center_gy) + ")" +
                   " tile_ox=" + std::to_string(ox) + " tile_oy=" + std::to_string(oy));
@@ -1422,6 +1475,18 @@
         j->spline_attachments = std::move(edit_spline_attachments);
         j->doom_boxes = stream_doom_boxes;
         j->remove_set = stream_remove_set;
+        {
+            note_edge_homes(true);
+            std::unordered_set<std::int64_t> here;
+            for (const auto& t : world.tiles()) here.insert(tile_key(t.grid_x, t.grid_y));
+            const auto stay = [&](const auto& homes, auto& ids) {
+                for (const auto& [id, v] : homes)
+                    for (const auto& h : v)
+                        if (here.count(tile_key(h.gx, h.gy))) ids.insert(id);
+            };
+            stay(edge_home_obj, j->stay_obj);
+            stay(edge_home_spl, j->stay_sli);
+        }
         j->transient_obj = stream_transient_obj;
         j->transient_sli = stream_transient_sli;
         j->sa_spawn_list.assign(spline_attach_spawn_ids.begin(), spline_attach_spawn_ids.end());
@@ -1473,7 +1538,7 @@
                 have_hf.insert(tile_key(tf.grid_x, tf.grid_y));
         }
         StreamListsJob* raw = j.get();
-        j->thread = std::thread([raw, have_hf = std::move(have_hf), ask = stream_ask_kind, kind_of = stream_kind_of]() {
+        j->thread = std::thread([raw, have_hf = std::move(have_hf), ask = stream_ask_kind, warm = stream_warm_kinds, kind_of = stream_kind_of]() {
           const omsi::BelowNormal quiet;
           try { // an exception escaping a std::thread terminates the editor
             const auto job_t0 = std::chrono::steady_clock::now();
@@ -1493,7 +1558,7 @@
                 std::size_t i = 0;
                 while (i < raw->objects.size()) {
                     auto& o = raw->objects[i];
-                    const bool keep = raw->transient_obj.count(o.id) || raw->sa_spawn_ids.count(o.id) ||
+                    const bool keep = raw->transient_obj.count(o.id) || raw->sa_spawn_ids.count(o.id) || raw->stay_obj.count(o.id) ||
                                       !doomed_xy(o.position.x, o.position.y);
                     if (keep) ++i;
                     else {
@@ -1512,7 +1577,7 @@
                         end_x = samp.x;
                         end_y = samp.y;
                     }
-                    const bool keep = raw->transient_sli.count(s.id) != 0 || !doomed_xy(s.position.x, s.position.y) ||
+                    const bool keep = raw->transient_sli.count(s.id) != 0 || raw->stay_sli.count(s.id) != 0 || !doomed_xy(s.position.x, s.position.y) ||
                                       !doomed_xy(end_x, end_y);
                     if (keep) ++i;
                     else {
@@ -1718,6 +1783,9 @@
             // What the main thread did with the finished lists, a picture's time over ten thousand objects each: the
             // place of every object, the table of their positions, the ground tag of the attached ones, the order of
             // what is new (nearest first).
+            // (room for the attached ones that are added one by one later: the list of a big map grew, copied whole, in
+            //  the middle of a picture)
+            raw->objects.reserve(raw->objects.size() + raw->objects.size() / 8 + raw->attachments.size() + 256);
             raw->obj_at.reserve(raw->objects.size() * 2 + 1);
             for (std::size_t i = 0; i < raw->objects.size(); ++i) raw->obj_at[raw->objects[i].id] = i;
             for (const auto& a : raw->attachments) { // attachObj AlignTerrain tag lives on the attachment
@@ -1781,6 +1849,13 @@
                     const auto& o = raw->objects[it->second];
                     if (seen.insert(kind_of(o.sco_path, o.tree_texture)).second) first.push_back(&o);
                 }
+                std::vector<std::filesystem::path> known; // (read in an earlier load)
+                {
+                    std::lock_guard<std::mutex> lk(s_kinds.mu);
+                    for (const auto* o : first)
+                        if (s_kinds.ready.count(kind_of(o->sco_path, o->tree_texture))) known.push_back(o->sco_path);
+                }
+                warm(std::move(known));
                 for (auto it = first.rbegin(); it != first.rend(); ++it)
                     ask(kind_of((*it)->sco_path, (*it)->tree_texture), (*it)->sco_path, (*it)->tree_texture);
             }
@@ -1849,8 +1924,8 @@
             if (!stream_tile_wanted(tgx, tgy)) return;
             if (editor_deleted_object_ids.count(o.id)) return;
             if (spline_attach_spawn_ids.count(o.id)) return;
-            // Meter visual radius: do not GPU-spawn SCOs outside the draw disk (tile residency still holds).
-            if (editor_visual_radius_m > 0.f && !visual_in_radius(o.position.x, o.position.y)) return;
+            // Meter visual radius: do not GPU-spawn SCOs well outside the draw disk (tile residency still holds).
+            if (!visual_load_in_radius(o.position.x, o.position.y)) return;
             if (object_has_alive_gpu(o.id)) {
                 // Abs/path SCOs already on GPU: visibility-only — do not resync Z from terrain.
                 bool abs_z = false;
@@ -2193,6 +2268,8 @@
             (void)old_ox;
             (void)old_oy;
 
+            note_edge_homes(true); // (what leaned over the edge of those that go now is in their files)
+            for (const auto& g : stream_remove_grids) edge_noted.erase(tile_key(g.first, g.second));
             if (!stream_remove_grids.empty()) { // (what goes is freed by a worker: tens of thousands of strings)
                 std::unordered_set<std::int64_t> gone;
                 for (const auto& g : stream_remove_grids) gone.insert(tile_key(g.first, g.second));
@@ -2335,6 +2412,9 @@
                 if (const auto* m = world.tile_layout().find_grid(gx, gy)) size_m = m->size_meters;
                 const auto rel = tile_rel(gx, gy);
                 const float rx = rel.first, ry = rel.second;
+                if (terrain_dirty_tiles.count(tile_key(gx, gy))) // sculpted, not saved yet: what is in memory, not the file
+                    for (const auto& tf : terrain_fields)
+                        if (tf.grid_x == gx && tf.grid_y == gy && !tf.heights_base.empty()) terr->heights = tf.heights_base;
                 {
                     bool found = false;
                     for (auto& tf : terrain_fields) {
@@ -2553,7 +2633,10 @@
                     sp.is_tree = false;
                     sp.tile_gx = pm.tile_grid_x;
                     sp.tile_gy = pm.tile_grid_y;
-                    sp.label = "id=" + std::to_string(pm.object_id) + " " + pm.sco_path.filename().string();
+                    // (the object's .sco when the prepared mesh does not say it: sync_object_gpu tells the meshes of a
+                    //  replaced .sco apart by this name)
+                    sp.label = "id=" + std::to_string(pm.object_id) + " " +
+                               (!pm.sco_path.empty() || !obj ? pm.sco_path : obj->sco_path).filename().string();
                     if (obj) {
                         const auto [rx, ry] = tile_rel(pm.tile_grid_x, pm.tile_grid_y);
                         bool abs_z = false;
@@ -2953,7 +3036,7 @@
                             tf.rel_x = field.rel_x;
                             tf.rel_y = field.rel_y;
                             tf.size_m = field.size_m;
-                            tf.heights_base = std::move(field.heights_base);
+                            if (tf.heights_base.empty() || !terrain_dirty_tiles.count(key)) tf.heights_base = std::move(field.heights_base);
                         } else {
                             const auto idx = terrain_fields.size();
                             terrain_fields.push_back(std::move(field));

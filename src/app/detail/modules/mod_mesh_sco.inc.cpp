@@ -27,7 +27,23 @@
         int src_kind = 0;
         std::int32_t src_id = 0;
     };
+    struct MeshSlot {
+        std::string name;
+        int tex = -1; // tex_list index, -1 none yet
+        int alpha = 0; // [matl_alpha]: 0 opaque, 1 alpha test, 2 alpha blend
+        o3d::MaterialFixed fixed{{1.f, 1.f, 1.f, 1.f}, {0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, 10.f};
+    };
+    // One step of the mesh history. Selection and geometry share one stack, in the order they were done.
     struct MeshSnap {
+        bool sel = false;      // a selection step: the geometry is the same before and after
+        bool src_step = false; // the source selection became geometry: the operation that needed it joins this step
+        std::uint64_t rev = 0; // which geometry this is (MeshEdit::rev)
+        std::size_t bytes = 0;
+        int pick = 0;
+        std::vector<MeshSlot> slots;
+        int active_slot = -1;
+        int last_vert = -1, last_edge = -1, last_face = -1, last_uv = -1;
+        bool src_last_valid = false;
         std::vector<SrcSelItem> src_sel;
         std::vector<MeshVert> verts;
         std::vector<MeshEdge> edges;
@@ -53,7 +69,6 @@
         // X/Y/Z constraints follow the selection (face normal = Z, dominant edge = X), not world.
         bool local = false;
         float basis[3][3] = {{1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f, 1.f}};
-        bool sel_was = false;
         std::string num; // typed amount: metres, degrees or times
         bool snap_hit = false;
         char snap_kind = 'V';
@@ -96,19 +111,13 @@
         // texture retextures all of its triangles at once.
         // Blender-like: every face is in exactly one slot (mesh_slots_normalize); the slot owns the face's
         // texture and the OMSI material ([matl] diffuse / specular / emissive / power, [matl_alpha]).
-        struct Slot {
-            std::string name;
-            int tex = -1; // tex_list index, -1 none yet
-            int alpha = 0; // [matl_alpha]: 0 opaque, 1 alpha test, 2 alpha blend
-            o3d::MaterialFixed fixed{{1.f, 1.f, 1.f, 1.f}, {0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, 10.f};
-        };
+        using Slot = MeshSlot;
         std::vector<Slot> slots;
         int active_slot = -1;
-        std::deque<MeshSnap> sel_undo;
-        std::deque<MeshSnap> sel_redo;
-        std::deque<MeshSnap> geo_undo;
-        std::deque<MeshSnap> geo_redo;
-        bool last_event_sel = false;
+        std::deque<MeshSnap> undo;
+        std::deque<MeshSnap> redo;
+        std::deque<MeshSnap> redo_kept; // what the last step took away: back again if that step is cancelled
+        std::uint64_t rev = 1, rev_next = 1, saved_rev = 1; // the geometry now / the last number given / the one saved
         bool dirty = false;
         float weld_m = 0.02f;
         bool shortcuts_collapsed = true;
@@ -342,8 +351,7 @@
         return static_cast<int>(mesh_edit.slots.size()) - 1;
     };
     // One slot per face, the slot decides the texture: faces without a (valid) slot go to the slot of their
-    // texture; a slot without a texture takes its first face's. (Undo snapshots keep faces, not slots: this
-    // also repairs slot indices a restored face may carry.)
+    // texture; a slot without a texture takes its first face's.
     auto mesh_slots_normalize = [&]() {
         for (auto& f : mesh_edit.faces) {
             if (f.mat >= 0 && static_cast<std::size_t>(f.mat) >= mesh_edit.tex_list.size()) f.mat = -1;
@@ -419,6 +427,18 @@
         s.sel_edges = mesh_edit.sel_edges;
         s.sel_faces = mesh_edit.sel_faces;
         s.sel_uv = mesh_edit.sel_uv;
+        s.rev = mesh_edit.rev;
+        s.pick = static_cast<int>(mesh_edit.pick);
+        s.slots = mesh_edit.slots;
+        s.active_slot = mesh_edit.active_slot;
+        s.last_vert = mesh_edit.last_vert;
+        s.last_edge = mesh_edit.last_edge;
+        s.last_face = mesh_edit.last_face;
+        s.last_uv = mesh_edit.last_uv;
+        s.src_last_valid = mesh_edit.src_last_valid;
+        s.bytes = s.verts.size() * sizeof(MeshVert) + s.edges.size() * sizeof(MeshEdge) + s.faces.size() * sizeof(MeshFace) +
+                  s.src_sel.size() * sizeof(SrcSelItem) +
+                  (s.sel_verts.size() + s.sel_edges.size() + s.sel_faces.size() + s.sel_uv.size()) * 32u + sizeof(MeshSnap);
         return s;
     };
     auto mesh_apply_snap = [&](const MeshSnap& s) {
@@ -430,29 +450,83 @@
         mesh_edit.sel_edges = s.sel_edges;
         mesh_edit.sel_faces = s.sel_faces;
         mesh_edit.sel_uv = s.sel_uv;
+        mesh_edit.rev = s.rev;
+        mesh_edit.pick = static_cast<MeshEdit::Pick>(s.pick);
+        mesh_edit.slots = s.slots;
+        mesh_edit.active_slot = s.active_slot;
+        mesh_edit.last_vert = s.last_vert;
+        mesh_edit.last_edge = s.last_edge;
+        mesh_edit.last_face = s.last_face;
+        mesh_edit.last_uv = s.last_uv;
+        mesh_edit.src_last_valid = s.src_last_valid;
     };
     // Ctrl-hover path preview runs the real click on a copy of the mesh: no undo entries, no GPU uploads.
     bool mesh_dry_run = false;
     // turns the selected source elements into mesh geometry + mesh selection (set after mesh_intern_src_tri)
     std::function<void()> mesh_materialize_fn;
-    auto mesh_src_materialize = [&]() {
-        if (!mesh_dry_run && mesh_materialize_fn && !mesh_edit.src_sel.empty()) mesh_materialize_fn();
+    // A G / R / S (or UV move) still going when something else is asked for is finished first, as a click does: the
+    // other operation renumbered the vertices under it (Supr in the middle of a G wrote past the end of the list).
+    std::function<void()> mesh_finish_fn; // (set after mesh_uv_g_end)
+    bool mesh_finishing = false;
+    auto mesh_finish_drag = [&]() {
+        if (mesh_dry_run || mesh_finishing || !mesh_finish_fn) return;
+        mesh_finishing = true;
+        mesh_finish_fn();
+        mesh_finishing = false;
     };
+    auto mesh_src_materialize = [&]() {
+        if (mesh_dry_run) return;
+        mesh_finish_drag();
+        if (mesh_materialize_fn && !mesh_edit.src_sel.empty()) mesh_materialize_fn();
+    };
+    auto mesh_push_step = [&](bool sel) {
+        mesh_edit.undo.push_back(mesh_capture_snap());
+        mesh_edit.undo.back().sel = sel;
+        std::size_t bytes = 0;
+        for (const auto& u : mesh_edit.undo) bytes += u.bytes;
+        while (mesh_edit.undo.size() > 256 || (bytes > (std::size_t{256} << 20) && mesh_edit.undo.size() > 8)) {
+            bytes -= mesh_edit.undo.front().bytes;
+            mesh_edit.undo.pop_front();
+        }
+        mesh_edit.redo_kept = std::move(mesh_edit.redo);
+        mesh_edit.redo.clear();
+    };
+    int mesh_src_step_frame = -1;
+    // before a change of the mesh or its materials
     auto mesh_geo_cap = [&]() {
         if (mesh_dry_run) return;
-        const std::size_t cap = mesh_edit.verts.size() > 25000 ? 16u : 32u;
-        mesh_edit.geo_undo.push_back(mesh_capture_snap());
-        if (mesh_edit.geo_undo.size() > cap) mesh_edit.geo_undo.pop_front();
-        mesh_edit.geo_redo.clear();
-        mesh_edit.last_event_sel = false;
+        mesh_finish_drag();
+        if (!mesh_edit.undo.empty() && mesh_edit.undo.back().src_step && mesh_src_step_frame == ImGui::GetFrameCount())
+            mesh_edit.undo.back().src_step = false; // one Ctrl+Z for "source selection + operation"
+        else
+            mesh_push_step(false);
+        mesh_edit.rev = ++mesh_edit.rev_next;
         mesh_edit.dirty = true;
     };
+    // before a change of the selection only
     auto mesh_sel_cap = [&]() {
         if (mesh_dry_run) return;
-        mesh_edit.sel_undo.push_back(mesh_capture_snap());
-        if (mesh_edit.sel_undo.size() > 32) mesh_edit.sel_undo.pop_front();
-        mesh_edit.sel_redo.clear();
-        mesh_edit.last_event_sel = true;
+        mesh_finish_drag();
+        mesh_push_step(true);
+    };
+    // The step just begun did nothing or was cancelled: everything as it was, the steps to redo too.
+    auto mesh_cap_drop = [&]() {
+        if (mesh_dry_run || mesh_edit.undo.empty()) return;
+        mesh_apply_snap(mesh_edit.undo.back());
+        mesh_edit.undo.pop_back();
+        mesh_edit.redo = std::move(mesh_edit.redo_kept);
+        mesh_edit.redo_kept.clear();
+        mesh_edit.dirty = mesh_edit.rev != mesh_edit.saved_rev;
+    };
+    auto mesh_history_clear = [&]() {
+        mesh_edit.undo.clear();
+        mesh_edit.redo.clear();
+        mesh_edit.redo_kept.clear();
+    };
+    // what is there now is what is saved (or nothing yet)
+    auto mesh_mark_saved = [&]() {
+        mesh_edit.saved_rev = mesh_edit.rev;
+        mesh_edit.dirty = false;
     };
     auto mesh_debug_invariants = [&]() {
 #ifndef NDEBUG
@@ -2153,40 +2227,37 @@
         bake_log(nchains, 0, "no_fill");
     };
 
-    auto mesh_undo_face = [&]() {
-        if (mesh_edit.last_event_sel && !mesh_edit.sel_undo.empty()) {
-            mesh_edit.sel_redo.push_back(mesh_capture_snap());
-            mesh_apply_snap(mesh_edit.sel_undo.back());
-            mesh_edit.sel_undo.pop_back();
-            mesh_edit.last_event_sel = !mesh_edit.sel_undo.empty();
-            panel.set_status(omsi::ui::i18n::tr_lit("Undo sel"));
+    // Ctrl+Z in the middle of something: true when it was used up there (cancels the move, takes back the last point)
+    std::function<bool()> mesh_undo_tool_fn; // (set after the outline tool)
+    auto mesh_history_step = [&](bool redo) {
+        auto& from = redo ? mesh_edit.redo : mesh_edit.undo;
+        auto& to = redo ? mesh_edit.undo : mesh_edit.redo;
+        if (from.empty()) {
+            panel.set_status(redo ? omsi::ui::i18n::tr_lit("Redo: vacio") : omsi::ui::i18n::tr_lit("Undo: vacio"));
             return;
         }
-        if (mesh_edit.geo_undo.empty()) return;
-        mesh_edit.geo_redo.push_back(mesh_capture_snap());
-        mesh_apply_snap(mesh_edit.geo_undo.back());
-        mesh_edit.geo_undo.pop_back();
-        mesh_edit.last_event_sel = false;
-        mesh_edit.dirty = mesh_edit.geo_undo.empty() ? false : true;
-        mesh_refresh_preview();
-        panel.set_status(omsi::ui::i18n::tr_lit("Undo mesh"));
+        MeshSnap step = std::move(from.back());
+        from.pop_back();
+        mesh_edit.redo_kept.clear();
+        to.push_back(mesh_capture_snap());
+        to.back().sel = step.sel;
+        mesh_apply_snap(step);
+        mesh_edit.dirty = mesh_edit.rev != mesh_edit.saved_rev;
+        mesh_edit.hover_v = mesh_edit.hover_e = mesh_edit.hover_f = -1;
+        mesh_edit.uv_hover = mesh_edit.uv_hover_f = -1;
+        mesh_edit.lc_face = -1;
+        if (step.sel) ++mesh_geo_gen; // (nothing drawn by the preview changed)
+        else mesh_refresh_preview();
+        panel.set_status(step.sel ? (redo ? omsi::ui::i18n::tr_lit("Redo sel") : omsi::ui::i18n::tr_lit("Undo sel"))
+                                  : (redo ? omsi::ui::i18n::tr_lit("Redo mesh") : omsi::ui::i18n::tr_lit("Undo mesh")));
     };
-
+    auto mesh_undo_face = [&]() {
+        if (mesh_undo_tool_fn && mesh_undo_tool_fn()) return;
+        mesh_history_step(false);
+    };
     auto mesh_redo_face = [&]() {
-        if (!mesh_edit.sel_redo.empty() && mesh_edit.last_event_sel) {
-            mesh_edit.sel_undo.push_back(mesh_capture_snap());
-            mesh_apply_snap(mesh_edit.sel_redo.back());
-            mesh_edit.sel_redo.pop_back();
-            panel.set_status(omsi::ui::i18n::tr_lit("Redo sel"));
-            return;
-        }
-        if (mesh_edit.geo_redo.empty()) return;
-        mesh_edit.geo_undo.push_back(mesh_capture_snap());
-        mesh_apply_snap(mesh_edit.geo_redo.back());
-        mesh_edit.geo_redo.pop_back();
-        mesh_edit.dirty = true;
-        mesh_refresh_preview();
-        panel.set_status(omsi::ui::i18n::tr_lit("Redo mesh"));
+        if (mesh_xform.active || mesh_edit.uv_g || !mesh_edit.knife_pts.empty()) return;
+        mesh_history_step(true);
     };
 
     std::filesystem::path bake_last_save_dir; // last folder a bake (.o3d / SLI) was saved to
@@ -2377,17 +2448,17 @@
         spawn_editor_object_gpu(edit_objects.back());
         persist_editor_xy(cx, cy);
         refresh_editor_lists();
+        mesh_geo_cap(); // Ctrl+Z here brings the mesh back (the object stays on the map: that is the map's own step)
         mesh_edit.verts.clear();
         mesh_edit.edges.clear();
         mesh_edit.faces.clear();
         mesh_edit.sel_verts.clear();
         mesh_edit.sel_edges.clear();
         mesh_edit.sel_faces.clear();
-        mesh_edit.geo_undo.clear();
-        mesh_edit.geo_redo.clear();
-        mesh_edit.sel_undo.clear();
-        mesh_edit.sel_redo.clear();
-        mesh_edit.dirty = false;
+        mesh_edit.sel_uv.clear();
+        mesh_edit.src_sel.clear();
+        mesh_edit.last_vert = mesh_edit.last_edge = mesh_edit.last_face = mesh_edit.last_uv = -1;
+        mesh_mark_saved();
         mesh_edit.session_bake_dir.clear();
         auto hide_c = [&](std::size_t c) {
             if (c != static_cast<std::size_t>(-1)) renderer.set_chunk_visible(c, false);
@@ -2437,10 +2508,11 @@
         mesh_edit.sel_edges.clear();
         mesh_edit.sel_faces.clear();
         mesh_edit.sel_uv.clear();
-        mesh_edit.geo_undo.clear();
-        mesh_edit.geo_redo.clear();
-        mesh_edit.sel_undo.clear();
-        mesh_edit.sel_redo.clear();
+        mesh_edit.src_sel.clear();
+        mesh_edit.src_last_valid = false;
+        mesh_edit.last_vert = mesh_edit.last_edge = mesh_edit.last_face = mesh_edit.last_uv = -1;
+        mesh_history_clear();
+        mesh_edit.rev = ++mesh_edit.rev_next;
         mesh_edit.o3d_edit_path = path;
         mesh_edit.o3d_ox = camera.target_x;
         mesh_edit.o3d_oy = camera.target_y;
@@ -2556,7 +2628,7 @@
             for (const auto& t : mesh.triangle_u16_span()) add_face(t.i0, t.i1, t.i2, t.material);
         }
         std::snprintf(mesh_edit.bake_name, sizeof(mesh_edit.bake_name), "%s", path.stem().string().c_str());
-        mesh_edit.dirty = false;
+        mesh_mark_saved();
         mesh_edit.force_tex = true;
         mesh_refresh_preview();
         panel.set_status(omsi::ui::i18n::tr_lit("Edit .o3d ") + path.filename().string() + "  V:" + std::to_string(mesh_edit.verts.size()) +
@@ -2720,7 +2792,7 @@
             return ok != FALSE;
         };
         if (replace_over_open(tmp, path)) {
-            mesh_edit.dirty = false;
+            mesh_mark_saved();
             o3d::invalidate_mapped_cache(path);
             o3d::prepared_vertex_cache().erase(path);
             {
@@ -3127,7 +3199,7 @@
         const int i1 = intern_exact(b);
         const int i2 = intern_exact(c);
         if (i0 < 0 || i1 < 0 || i2 < 0 || i0 == i1 || i1 == i2 || i0 == i2) {
-            if (!mesh_dry_run && !mesh_edit.geo_undo.empty()) mesh_edit.geo_undo.pop_back();
+            mesh_cap_drop();
             return -1;
         }
         mesh_ensure_edge(i0, i1);
@@ -3362,6 +3434,8 @@
     };
     mesh_materialize_fn = [&]() {
         mesh_geo_cap(); // one undo step back to the plain source selection
+        mesh_edit.undo.back().src_step = true;
+        mesh_src_step_frame = ImGui::GetFrameCount();
         const auto items = std::move(mesh_edit.src_sel);
         mesh_edit.src_sel.clear();
         mesh_edit.src_last_valid = false;
@@ -3470,6 +3544,7 @@
         return si >= 0 && static_cast<std::size_t>(si) < mesh_edit.slots.size();
     };
     auto mesh_slot_add = [&]() {
+        mesh_geo_cap();
         MeshEdit::Slot sl{};
         sl.name = "Slot " + std::to_string(mesh_edit.slots.size() + 1);
         mesh_edit.slots.push_back(sl);
@@ -3495,10 +3570,10 @@
         mesh_refresh_preview();
         panel.set_status(sl.name + omsi::ui::i18n::tr_lit(": textura aplicada a ") + std::to_string(n) + omsi::ui::i18n::tr_lit(" triangulos"));
     };
-    auto mesh_slot_assign_sel = [&](int si) {
+    auto mesh_slot_assign_sel = [&](int si, bool cap = true) {
         mesh_src_materialize(); // source selection -> mesh first
         if (!mesh_slot_valid(si) || mesh_edit.sel_faces.empty()) return;
-        mesh_geo_cap();
+        if (cap) mesh_geo_cap();
         const int tex = mesh_edit.slots[static_cast<std::size_t>(si)].tex;
         int n = 0;
         for (int fi : mesh_edit.sel_faces) {
@@ -3523,7 +3598,6 @@
     };
     auto mesh_slot_delete = [&](int si) {
         if (!mesh_slot_valid(si)) return;
-        mesh_geo_cap();
         // as Blender: its faces go to the slot before it (the next one when it is the first), and take that
         // slot's texture; the last slot left cannot go while it has faces
         const int to = si > 0 ? si - 1 : (mesh_edit.slots.size() > 1 ? 1 : -1);
@@ -3534,6 +3608,7 @@
                     return;
                 }
         }
+        mesh_geo_cap();
         for (auto& f : mesh_edit.faces) {
             if (f.slot == si) f.slot = to;
             if (f.slot > si) --f.slot;
@@ -4412,8 +4487,8 @@
         const int hv = mesh_edit.hover_v, he = mesh_edit.hover_e, hf = mesh_edit.hover_f;
         const int shv = mesh_edit.src_hover_v, she = mesh_edit.src_hover_e, shf = mesh_edit.src_hover_f;
         const int uvh = mesh_edit.uv_hover, uvhf = mesh_edit.uv_hover_f;
-        const std::size_t ntex = mesh_edit.tex_list.size(), nslot = mesh_edit.slots.size();
-        const bool dirty = mesh_edit.dirty, lev = mesh_edit.last_event_sel;
+        const std::size_t ntex = mesh_edit.tex_list.size();
+        const bool dirty = mesh_edit.dirty;
         const bool slv = mesh_edit.src_last_valid;
         const SrcSelItem slast = mesh_edit.src_last;
         const std::string status = panel.status_message();
@@ -4493,9 +4568,7 @@
         mesh_edit.uv_hover = uvh;
         mesh_edit.uv_hover_f = uvhf;
         if (mesh_edit.tex_list.size() > ntex) mesh_edit.tex_list.resize(ntex);
-        if (mesh_edit.slots.size() > nslot) mesh_edit.slots.resize(nslot);
         mesh_edit.dirty = dirty;
-        mesh_edit.last_event_sel = lev;
         mesh_edit.src_last_valid = slv;
         mesh_edit.src_last = slast;
         panel.set_status(status);
@@ -4723,7 +4796,6 @@
             panel.set_status(omsi::ui::i18n::tr_lit("G/R/S: sin selección"));
             return;
         }
-        mesh_xform.sel_was = mesh_edit.last_event_sel;
         mesh_xform.did_cap = cap;
         mesh_xform.skip_weld = false;
         mesh_xform.uv_lock = false;
@@ -4765,11 +4837,7 @@
         if (!mesh_xform.active) return;
         mesh_xform_restore();
         mesh_xform.active = false;
-        if (!mesh_edit.geo_undo.empty()) {
-            mesh_apply_snap(mesh_edit.geo_undo.back());
-            mesh_edit.geo_undo.pop_back();
-        }
-        mesh_edit.last_event_sel = mesh_xform.sel_was;
+        mesh_cap_drop();
         mesh_xform.did_cap = false;
         mesh_xform.skip_weld = false;
         mesh_xform.uv_lock = false;
@@ -5346,12 +5414,9 @@
         // (each face used to be turned to the camera on its own: the sides facing away came out inverted)
         if (mesh_xform.cube_from >= 0) mesh_orient_consistent(mesh_xform.cube_from);
         const bool uv_locked = mesh_xform.uv_lock;
+        mesh_xform.active = false; // (over: mesh_weld_all would finish it again)
         if (moved && !mesh_xform.skip_weld && !uv_locked) mesh_weld_all();
-        if (mesh_xform.did_cap && mesh_xform.cube_from < 0 && !moved && !mesh_edit.geo_undo.empty()) {
-            mesh_edit.geo_undo.pop_back();
-            mesh_edit.last_event_sel = mesh_xform.sel_was;
-        }
-        mesh_xform.active = false;
+        if (mesh_xform.did_cap && mesh_xform.cube_from < 0 && !moved) mesh_cap_drop();
         mesh_xform.did_cap = false;
         mesh_xform.skip_weld = false;
         mesh_xform.uv_lock = false;
@@ -7643,7 +7708,6 @@
         mesh_edit.sel_edges.clear();
         for (int i = 0; i < static_cast<int>(inners.size()); ++i)
             mesh_edit.sel_faces.insert(inner0 + i);
-        mesh_xform.sel_was = mesh_edit.last_event_sel;
         mesh_xform.did_cap = true;
         mesh_xform.cube_from = wall0;
         mesh_xform.active = true;
@@ -7946,11 +8010,11 @@
         mesh_hover_clear();
         mesh_edit.uv_hover = -1;
         mesh_edit.uv_hover_f = -1;
-        mesh_edit.geo_undo.clear();
-        mesh_edit.geo_redo.clear();
-        mesh_edit.sel_undo.clear();
-        mesh_edit.sel_redo.clear();
-        mesh_edit.dirty = false;
+        mesh_edit.src_sel.clear();
+        mesh_edit.src_last_valid = false;
+        mesh_history_clear();
+        mesh_edit.rev = ++mesh_edit.rev_next;
+        mesh_mark_saved();
         mesh_edit.session_bake_dir.clear();
         auto hide_c = [&](std::size_t c) {
             if (c != static_cast<std::size_t>(-1)) renderer.set_chunk_visible(c, false);
@@ -7970,7 +8034,7 @@
             mesh_xform_cancel();
             return false;
         }
-        mesh_edit.uv_g = false;
+        mesh_finish_drag();
         mesh_edit.uv_editor_open = false;
         if (!mesh_edit.dirty) {
             // an .o3d edit (saved or untouched): its buffer is not a bake to come back to. Kept, it stayed in the
@@ -8467,6 +8531,18 @@
         set_owner_path_rails_wireframe(sco_path_edit.object_id, true, false);
         rebuild_path_rails_for_owner(sco_path_edit.object_id, true);
     };
+    // what a click does at the end of a G / R / RR or of placing one
+    auto sco_path_finish_drag = [&]() {
+        if (!sco_path_edit.active ||
+            !(sco_path_edit.moving || sco_path_edit.rotating || sco_path_edit.following || sco_path_edit.placing))
+            return;
+        sco_path_commit_live();
+        sco_path_edit.moving = sco_path_edit.rotating = sco_path_edit.following = sco_path_edit.placing = false;
+        if (edit_mode == EditMode::Grab || edit_mode == EditMode::Rotate || edit_mode == EditMode::SplineFollow)
+            edit_mode = EditMode::None;
+        grabbing = rotating = false;
+        r_tap = g_tap = 0;
+    };
     auto sco_path_arm_live = [&]() {
         if (!sco_path_edit.active || sco_path_edit.sel < 0 ||
             static_cast<std::size_t>(sco_path_edit.sel) >= sco_path_edit.paths.size())
@@ -8712,7 +8788,7 @@
             return;
         }
         const auto* sco = sco::load_sco(o->sco_path);
-        if (!sco || !sco->has_path) {
+        if (!sco || (!sco->has_path && !sco->traffic_lights_group && !sco_path_edit.traffic_open)) {
             if (!sco_path_edit.dirty) exit_sco_path_edit();
         }
     };
@@ -8732,12 +8808,18 @@
                                        std::filesystem::copy_options::overwrite_existing, ec);
         }
         std::optional<sco::ScoTrafficLightsGroup> grp;
-        if (sco_path_edit.has_tl || !sco_path_edit.tl.lights.empty()) grp = sco_path_edit.tl;
-        if (!sco::rewrite_sco_paths_and_traffic(sco_path_edit.sco_path, sco_path_edit.paths, grp)) {
+        auto out_paths = sco_path_edit.paths;
+        if (sco_path_edit.has_tl) grp = sco_path_edit.tl;
+        else if (!sco_path_edit.tl.lights.empty()) // "Grupo de semáforos" switched off (it was written all the same): no path names a light of it
+            for (auto& p : out_paths) p.has_use_traffic_light = false, p.use_traffic_light = -1;
+        if (!sco::rewrite_sco_paths_and_traffic(sco_path_edit.sco_path, out_paths, grp)) {
             panel.set_status(omsi::ui::i18n::tr_lit("No se pudo guardar .sco"));
             return false;
         }
         sco_path_edit.dirty = false;
+        sco_path_edit.snap_paths = sco_path_edit.paths; // (what "descartar" goes back to from here on)
+        sco_path_edit.snap_tl = sco_path_edit.tl;
+        sco_path_edit.snap_has_tl = sco_path_edit.has_tl;
         rebuild_path_rails_for_owner(sco_path_edit.object_id, true);
         panel.set_status(omsi::ui::i18n::tr_lit("Guardado ") + sco_path_edit.sco_path.filename().string());
         return true;
@@ -8745,6 +8827,7 @@
 
     auto try_exit_sco_path_edit = [&]() -> bool {
         if (!sco_path_edit.active) return true;
+        sco_path_finish_drag();
         if (!sco_path_edit.dirty) {
             exit_sco_path_edit();
             return true;
@@ -9018,6 +9101,7 @@
         }
         if (n <= 0) {
             mesh_edit.uv_g = false;
+            mesh_cap_drop();
             panel.set_status(omsi::ui::i18n::tr_lit("UV G/R/S: seleccioná V/E/F"));
             return;
         }
@@ -9188,22 +9272,27 @@
     };
     auto mesh_uv_g_end = [&](bool cancel) {
         if (!mesh_edit.uv_g) return;
-        if (cancel) {
-            for (std::size_t i = 0; i < mesh_edit.uv_xf_loops.size() && i < mesh_edit.uv_xf_ou.size(); ++i) {
-                const int lp = mesh_edit.uv_xf_loops[i];
-                const int fi = lp / 3, c = lp % 3;
-                if (fi < 0 || static_cast<std::size_t>(fi) >= mesh_edit.faces.size()) continue;
-                mesh_uv_set(mesh_edit.faces[static_cast<std::size_t>(fi)], c, mesh_edit.uv_xf_ou[i],
-                            mesh_edit.uv_xf_ov[i]);
-            }
+        bool moved = false;
+        for (std::size_t i = 0; i < mesh_edit.uv_xf_loops.size() && i < mesh_edit.uv_xf_ou.size(); ++i) {
+            const int lp = mesh_edit.uv_xf_loops[i];
+            const int fi = lp / 3, c = lp % 3;
+            if (fi < 0 || static_cast<std::size_t>(fi) >= mesh_edit.faces.size()) continue;
+            float u = 0.f, v = 0.f;
+            mesh_uv_get(mesh_edit.faces[static_cast<std::size_t>(fi)], c, u, v);
+            if (u != mesh_edit.uv_xf_ou[i] || v != mesh_edit.uv_xf_ov[i]) moved = true;
         }
-        mesh_refresh_preview();
         mesh_edit.uv_g = false;
+        if (cancel || !moved) mesh_cap_drop(); // (its step goes too: it was left there, an undo that did nothing)
+        mesh_refresh_preview();
         mesh_edit.uv_axis = -1;
         mesh_edit.uv_scale_mask = 3;
         mesh_edit.uv_xf_loops.clear();
         mesh_edit.uv_xf_ou.clear();
         mesh_edit.uv_xf_ov.clear();
+    };
+    mesh_finish_fn = [&]() {
+        if (mesh_edit.uv_g) mesh_uv_g_end(false);
+        if (mesh_xform.active) mesh_xform_confirm();
     };
     auto mesh_uv_pick_face = [&](float u, float v) -> int {
         int best = -1;
@@ -9293,8 +9382,9 @@
         if (!mesh_tex_append_path(p)) return;
         const int tex = mesh_edit.tex_sel;
         if (!mesh_edit.sel_faces.empty()) {
+            mesh_geo_cap(); // (before the slot it may add: one step for both)
             mesh_edit.active_slot = mesh_slot_for_tex(tex, 0);
-            mesh_slot_assign_sel(mesh_edit.active_slot);
+            mesh_slot_assign_sel(mesh_edit.active_slot, false);
             return;
         }
         const int si = mesh_slot_valid(mesh_edit.tex_pick_slot) ? mesh_edit.tex_pick_slot : mesh_edit.active_slot;
@@ -9304,6 +9394,7 @@
             if (sl.name.empty() || sl.name == omsi::ui::i18n::tr_lit("Sin textura") || sl.name.rfind("Slot", 0) == 0)
                 sl.name = p.filename().string();
         } else {
+            mesh_geo_cap();
             mesh_edit.active_slot = mesh_slot_for_tex(tex, 0);
         }
     };
@@ -10591,7 +10682,19 @@
                             ImGui::PushID("slot_edit");
                             char nbuf[96]{};
                             std::snprintf(nbuf, sizeof(nbuf), "%s", sl.name.c_str());
-                            if (ImGui::InputText(omsi::ui::i18n::tr_lit("Nombre"), nbuf, sizeof(nbuf))) sl.name = nbuf;
+                            // one step for each field, however long it is dragged or typed in
+                            static ImGuiID s_mat_item = 0;
+                            const auto mat_cap = [&]() {
+                                const ImGuiID now = ImGui::GetItemID();
+                                if (s_mat_item != 0 && s_mat_item == now) return;
+                                mesh_geo_cap();
+                                s_mat_item = now;
+                            };
+                            if (!ImGui::IsAnyItemActive()) s_mat_item = 0;
+                            if (ImGui::InputText(omsi::ui::i18n::tr_lit("Nombre"), nbuf, sizeof(nbuf))) {
+                                mat_cap();
+                                sl.name = nbuf;
+                            }
                             const auto tp = mesh_tex_path_at(sl.tex);
                             const std::string tlab = tp.empty() ? std::string(omsi::ui::i18n::tr_lit("(sin textura)")) : tp.filename().string();
                             ImGui::SetNextItemWidth(-1.f);
@@ -10643,18 +10746,24 @@
                                 ImGui::EndPopup();
                             }
                             const char* alpha_names[3] = {omsi::ui::i18n::tr_lit("Opaco"), "Alpha test (matl_alpha 1)", "Alpha blend (matl_alpha 2)"};
-                            if (ImGui::Combo("Alpha", &sl.alpha, alpha_names, 3)) {
-                                mesh_edit.dirty = true;
+                            int alpha = sl.alpha;
+                            if (ImGui::Combo("Alpha", &alpha, alpha_names, 3) && alpha != sl.alpha) {
+                                mesh_geo_cap();
+                                sl.alpha = alpha;
                                 mesh_refresh_preview();
                             }
                             tip(omsi::ui::i18n::tr_lit("[matl_alpha] del material (se escribe en el .sco al hornear)"));
-                            bool mchg = false;
-                            mchg |= ImGui::ColorEdit4(omsi::ui::i18n::tr_lit("Diffuse"), sl.fixed.diffuse, ImGuiColorEditFlags_Float);
-                            mchg |= ImGui::ColorEdit3(omsi::ui::i18n::tr_lit("Specular"), sl.fixed.specular, ImGuiColorEditFlags_Float);
-                            mchg |= ImGui::ColorEdit3(omsi::ui::i18n::tr_lit("Emissive"), sl.fixed.emission, ImGuiColorEditFlags_Float);
-                            mchg |= ImGui::DragFloat(omsi::ui::i18n::tr_lit("Power"), &sl.fixed.power, 0.5f, 0.f, 256.f, "%.1f");
+                            auto fx = sl.fixed; // (a copy: the step is taken before the change)
+                            const auto mat_put = [&](bool changed) {
+                                if (!changed) return;
+                                mat_cap();
+                                sl.fixed = fx;
+                            };
+                            mat_put(ImGui::ColorEdit4(omsi::ui::i18n::tr_lit("Diffuse"), fx.diffuse, ImGuiColorEditFlags_Float));
+                            mat_put(ImGui::ColorEdit3(omsi::ui::i18n::tr_lit("Specular"), fx.specular, ImGuiColorEditFlags_Float));
+                            mat_put(ImGui::ColorEdit3(omsi::ui::i18n::tr_lit("Emissive"), fx.emission, ImGuiColorEditFlags_Float));
+                            mat_put(ImGui::DragFloat(omsi::ui::i18n::tr_lit("Power"), &fx.power, 0.5f, 0.f, 256.f, "%.1f"));
                             tip(omsi::ui::i18n::tr_lit("Valores [matl] del .o3d: color difuso, especular, emisivo y brillo (power)"));
-                            if (mchg) mesh_edit.dirty = true;
                             ImGui::PopID();
                         }
                     }

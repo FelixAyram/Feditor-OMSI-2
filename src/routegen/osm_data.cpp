@@ -15,8 +15,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <functional>
+#include <locale>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -333,6 +335,85 @@ void keep_answers_in(const std::filesystem::path& dir) {
     g_answers = dir;
 }
 
+namespace {
+constexpr int kServers = 4;
+constexpr const char* kHosts[kServers] = {"https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter",
+                                          "https://overpass.private.coffee/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"};
+std::mutex g_servers_mu;
+// Until when each server asked to be left alone (time_t): nobody asks it anything before, whatever window or thread it is.
+// Also on disk, beside the answers: it holds after Feditor is closed, and for another one running.
+long long g_until[kServers]{};
+constexpr long long kLongest = 24 * 3600;
+
+std::filesystem::path rest_file() {
+    std::lock_guard<std::mutex> lk(g_answers_mu);
+    return g_answers.empty() ? std::filesystem::path{} : g_answers / "descanso.txt";
+}
+void read_rests() { // (g_servers_mu held)
+    const auto p = rest_file();
+    if (p.empty()) return;
+    std::ifstream in(p);
+    in.imbue(std::locale::classic());
+    const long long now = std::time(nullptr);
+    std::string host;
+    for (long long until = 0; in >> host >> until;)
+        for (int i = 0; i < kServers; ++i)
+            if (host == kHosts[i] && until > g_until[i] && until <= now + kLongest + 120) g_until[i] = until; // (further: the clock was changed)
+}
+void write_rests() { // (g_servers_mu held)
+    const auto p = rest_file();
+    if (p.empty()) return;
+    std::error_code ec;
+    std::filesystem::create_directories(p.parent_path(), ec);
+    auto part = p;
+    part += "." + std::to_string(GetCurrentProcessId()) + ".part";
+    {
+        std::ofstream out(part);
+        out.imbue(std::locale::classic());
+        const long long now = std::time(nullptr);
+        for (int i = 0; i < kServers; ++i)
+            if (g_until[i] > now) out << kHosts[i] << ' ' << g_until[i] << '\n';
+        if (!out) return;
+    }
+    std::filesystem::rename(part, p, ec);
+    if (ec) std::filesystem::remove(part, ec);
+}
+// How long a refusal asks for: its Retry-After, or "blocked for 34 minutes" in its text. 0: it does not say.
+long long rest_asked(int retry_after, const std::string& t) {
+    long long s = retry_after;
+    if (const auto k = t.find("blocked for "); k != std::string::npos) {
+        char* unit = nullptr;
+        const long long n = std::strtoll(t.c_str() + k + 12, &unit, 10);
+        while (*unit == ' ') ++unit;
+        const long long each = !std::strncmp(unit, "minute", 6) ? 60 : !std::strncmp(unit, "hour", 4) ? 3600 : !std::strncmp(unit, "day", 3) ? 86400 : !std::strncmp(unit, "second", 6) ? 1 : 0;
+        if (n > 0 && n <= 100000) s = (std::max)(s, (n + (each > 1 ? 1 : 0)) * each); // (it says whole minutes: the one begun too)
+    }
+    return (std::clamp)(s, 0LL, kLongest);
+}
+// When the first of them may be asked again; 0: one may be asked now.
+long long first_free() { // (g_servers_mu held)
+    read_rests();
+    const long long now = std::time(nullptr), first = *std::min_element(std::begin(g_until), std::end(g_until));
+    return first > now ? first : 0;
+}
+} // namespace
+
+std::string servers_rest() {
+    long long first = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_servers_mu);
+        first = first_free();
+    }
+    if (!first) return {};
+    const std::time_t at = static_cast<std::time_t>(first) + 59; // (shown in whole minutes: never early)
+    std::tm tm{};
+    localtime_s(&tm, &at);
+    char hour[16], b[300];
+    std::snprintf(hour, sizeof(hour), "%02d:%02d", tm.tm_hour, tm.tm_min);
+    std::snprintf(b, sizeof(b), tr_lit("Los servidores de OpenStreetMap pidieron esperar hasta las %s"), hour);
+    return b;
+}
+
 // The same question to a second server when the first is slow: the first good answer counts. Not known for a week: asked again,
 // and the old one serves when nobody answers.
 std::string overpass_quick(const std::string& query, std::string& err) {
@@ -380,32 +461,36 @@ std::string overpass_quick(const std::string& query, std::string& err) {
 }
 
 std::string overpass(const std::string& query, std::string& err, const Job* job, int rounds) {
-    static const char* kHosts[] = {"https://overpass-api.de/api/interpreter",
-                                   "https://overpass.kumi.systems/api/interpreter",
-                                   "https://overpass.private.coffee/api/interpreter",
-                                   "https://maps.mail.ru/osm/tools/overpass/api/interpreter"};
-    // each server's state: queries under way, and until when it is left alone after refusing one
-    static std::mutex s_mu;
-    static int s_busy[4]{};
-    static std::chrono::steady_clock::time_point s_rest[4]{};
+    // each server's state: queries under way, and until when the others go first after it refused one without saying for how long
+    // (g_until: until when it asked not to be asked)
+    std::mutex& s_mu = g_servers_mu;
+    static int s_busy[kServers]{};
+    static std::chrono::steady_clock::time_point s_rest[kServers]{};
     static int s_good = 0; // (the one that answered last goes first)
     using clk = std::chrono::steady_clock;
     const std::string body = "data=" + url_escape(query);
     int wait = 1500;
     for (int round = 0; round < rounds; ++round) {
-        bool tried[4]{};
-        for (int k = 0; k < 4; ++k) {
+        if (const auto rest = servers_rest(); !rest.empty()) { // (all of them asked for time: nobody is asked)
+            err = rest;
+            return {};
+        }
+        bool tried[kServers]{};
+        for (int k = 0; k < kServers; ++k) {
             if (job && job->cancelled()) return {};
             int h = -1;
             {
                 std::lock_guard<std::mutex> lk(s_mu);
+                read_rests();
+                const long long now = std::time(nullptr);
                 double best = 1e18;
-                for (int i = 0; i < 4; ++i) {
-                    if (tried[i]) continue;
+                for (int i = 0; i < kServers; ++i) {
+                    if (tried[i] || g_until[i] > now) continue;
                     const double rest = std::chrono::duration<double>(s_rest[i] - clk::now()).count();
-                    const double cost = (std::max)(0.0, rest) * 10.0 + s_busy[i] * 4.0 + (i == s_good ? 0 : 1) + ((i - s_good + 4) % 4) * 0.1;
+                    const double cost = (std::max)(0.0, rest) * 10.0 + s_busy[i] * 4.0 + (i == s_good ? 0 : 1) + ((i - s_good + kServers) % kServers) * 0.1;
                     if (cost < best) best = cost, h = i;
                 }
+                if (h < 0) break; // (the rest asked for time)
                 tried[h] = true;
                 ++s_busy[h];
             }
@@ -424,6 +509,12 @@ std::string overpass(const std::string& query, std::string& err, const Job* job,
                 std::lock_guard<std::mutex> lk(s_mu);
                 --s_busy[h];
                 s_rest[h] = clk::now() + std::chrono::seconds(resp.status == 429 ? 25 : 60);
+                if (const long long asked = rest_asked(resp.retry_after, t); asked > 0) {
+                    read_rests();
+                    g_until[h] = (std::max)(g_until[h], static_cast<long long>(std::time(nullptr)) + asked);
+                    write_rests();
+                    log::info(std::string("overpass ") + kHosts[h] + ": left alone for " + std::to_string(asked) + " s");
+                }
             }
             err = std::string(tr_lit("Los servidores de OpenStreetMap no responden")) + " (" +
                   (resp.status ? std::to_string(resp.status) : resp.error) + ")";
@@ -432,6 +523,7 @@ std::string overpass(const std::string& query, std::string& err, const Job* job,
         if (round + 1 < rounds && !pause(wait, job)) return {};
         wait *= 2;
     }
+    if (const auto rest = servers_rest(); !rest.empty()) err = rest;
     return {};
 }
 
@@ -486,6 +578,10 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
     const std::size_t total = (boxes.size() + kPer - 1) / kPer;
     std::mutex mu;
     int finished = 0;
+    if (!cache.empty()) { // (what the servers asked for is kept there: tiles are added with no search window opened before)
+        std::lock_guard<std::mutex> lk(g_answers_mu);
+        if (g_answers.empty()) g_answers = cache / "busquedas";
+    }
     auto one = [&](std::size_t g) -> bool {
         if (job.cancelled()) return false;
         std::error_code ec;
@@ -534,9 +630,22 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
         };
         read_kept(file);
         if (t.empty()) {
-            t = overpass("[out:json][timeout:120];(" + body + ")->.a;.a out body;.a >;out skel qt;way.a[highway]->.w;"
-                         "(rel(bw.w)[type=route][route~\"^(bus|trolleybus|minibus)$\"];rel(bw.w)[type=restriction];);out body;", // (the lines on those streets, without their ways; the turns not allowed)
-                         err, &job, 3);
+            const std::string ask = "[out:json][timeout:120];(" + body + ")->.a;.a out body;.a >;out skel qt;way.a[highway]->.w;"
+                                    "(rel(bw.w)[type=route][route~\"^(bus|trolleybus|minibus)$\"];rel(bw.w)[type=restriction];);out body;"; // (the lines on those streets, without their ways; the turns not allowed)
+            for (;;) {
+                t = overpass(ask, err, &job, 3);
+                const fs::path old = named("v8");
+                if (!t.empty() || servers_rest().empty() || (!old.empty() && fs::exists(old, ec))) break;
+                // all of them asked for time: it is waited for, saying until when, and can be cancelled
+                const std::string before = job.snapshot().stage;
+                std::string said;
+                for (auto rest = servers_rest(); !rest.empty(); rest = servers_rest()) {
+                    if (job.snapshot().stage != rest) job.set(rest);
+                    said = rest;
+                    if (!pause(1000, &job)) return false;
+                }
+                if (job.snapshot().stage == said && before != said) job.set(before);
+            }
             if (!t.empty() && parse_osm_json(t, d)) {
                 if (!file.empty()) std::ofstream(file, std::ios::binary) << t;
             } else if (t.clear(), d = {}, read_kept(named("v8")); !t.empty()) {
@@ -560,6 +669,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
                         for (int k = 0; k < 3 && bt.empty(); ++k) {
                             const auto resp = http::http_get(widen(u), kUa);
                             if (resp.status == 200) bt.assign(resp.body.begin(), resp.body.end());
+                            else if (resp.retry_after > 10) break; // (it is left alone too)
                             else if (!pause(2000 * (k + 1), &job)) return false;
                         }
                         if (!bt.empty() && !bf.empty()) std::ofstream(bf, std::ios::binary) << bt;
@@ -717,7 +827,15 @@ std::pair<std::string, std::string> route_name(const std::string& shorty, const 
 }
 bool bus_type(const std::string& type) { // (GTFS route_type; none: a bus)
     const int t = std::atoi(type.c_str());
-    return type.empty() || t == 3 || t == 11 || (t >= 700 && t < 800);
+    return type.empty() || t == 3 || t == 11 || (t >= 700 && t < 900); // (8xx: trolleybuses)
+}
+// The number a line goes by. Curitiba's file has it as the route's id and nowhere else ("303", "Centenário / C. Comprido").
+std::string number_of_route(const std::string& shorty, const std::string& id, const std::string& longy) {
+    if (!trimmed(shorty).empty()) return shorty;
+    const std::string i = trimmed(id), l = trimmed(longy);
+    const auto digit = [](char c) { return is_digit(c); };
+    if (i.size() < 3 || i.size() > 5 || l.empty() || std::none_of(i.begin(), i.end(), digit) || std::any_of(l.begin(), l.end(), digit)) return shorty;
+    return std::all_of(i.begin(), i.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; }) ? i : shorty;
 }
 
 double metres(double la, double lo, double la2, double lo2) {
@@ -1843,14 +1961,15 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
     const bool has = z.table("routes.txt", {"route_id", "route_short_name", "route_long_name", "route_type", "agency_id", "route_desc"}, [&](const auto& r) {
         if (!bus_type(trimmed(r[3]))) return true;
         if (of) { // (a name taken from its signs is not in this table)
-            const auto [ref, name] = route_name(r[1], r[2], r[5]);
+            const auto [ref, name] = route_name(number_of_route(r[1], r[0], r[2]), r[2], r[5]);
             if (ref != of->ref || short_text(firm_of(r[4])) != of->op || (!of->name.empty() && says_where(name) && name != of->name)) return true;
         }
-        const int k = want.empty() ? 0 : rank_of(r[1].empty() ? r[2] : r[1], r[1] + " " + r[2] + " " + r[5], want); // (no line: all of them)
+        const std::string no = number_of_route(r[1], r[0], r[2]);
+        const int k = want.empty() ? 0 : rank_of(no.empty() ? r[2] : no, no + " " + r[2] + " " + r[5], want); // (no line: all of them)
         if (k > 3) return true;
         top = (std::min)(top, k);
         const bool code = r[2].find(' ') == std::string::npos && !r[5].empty(); // ("JNAMBA084": its name is in the description)
-        routes[r[0]] = {r[1], code ? r[5] : r[2], r[4], k};
+        routes[r[0]] = {no, code ? r[5] : r[2], r[4], k};
         return true;
     });
     if (!has) {
@@ -1866,19 +1985,22 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
     struct Pick {
         std::string trip, head, shape;
         int n = 0;
+        double size = 0; // stops or metres, where it was looked at
     };
+    const bool few = !want.empty() || of; // (not the whole city's)
     std::map<std::tuple<std::string, std::string, std::string>, Pick> picks;
+    std::unordered_map<std::string, std::pair<std::string, std::string>> bare; // trips with no shape -> route, direction
+    std::unordered_map<std::string, std::string> heads;
     z.table("trips.txt", {"route_id", "trip_id", "trip_headsign", "direction_id", "shape_id"}, [&](const auto& r) {
         if (!routes.count(r[0])) return true;
+        if (few && r[4].empty()) { // (no direction and no sign either: told apart by their ends)
+            bare[r[1]] = {r[0], r[3]}, heads[r[1]] = r[2];
+            return true;
+        }
         auto& p = picks[{r[0], r[3], r[4].empty() ? r[2] : r[4]}];
         if (p.n++ == 0) p.trip = r[1], p.head = r[2], p.shape = r[4];
         return true;
     });
-    std::map<std::pair<std::string, std::string>, const Pick*> best;
-    for (const auto& [k, p] : picks) {
-        auto& b = best[{std::get<0>(k), std::get<1>(k)}];
-        if (!b || p.n > b->n) b = &p;
-    }
     // where each one starts and ends: its shape's ends (a city's stop_times.txt has over a gigabyte; its shapes a few MB)
     struct Way {
         std::vector<std::tuple<int, double, double>> pts;
@@ -1886,14 +2008,184 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
         int lo = INT_MAX, hi = INT_MIN, stops = 0;
     };
     std::map<std::string, Way> shapes, trips;
-    for (const auto& [k, p] : best)
-        if (!p->shape.empty()) shapes[p->shape];
+    using Key = std::pair<std::string, std::string>;
+    std::map<Key, std::vector<const Pick*>> by_key; // route, direction -> its ways, the most used first
+    for (const auto& [k, p] : picks) by_key[{std::get<0>(k), std::get<1>(k)}].push_back(&p);
+    // Of the ones run often enough the most used, unless another one goes a good deal further: a line whose buses mostly turn
+    // back half way is still the whole line.
+    const auto usual = [](std::vector<const Pick*>& v) {
+        std::stable_sort(v.begin(), v.end(), [](const Pick* a, const Pick* b) { return a->n > b->n; });
+        const Pick* b = v.front();
+        for (const Pick* p : v)
+            if (p->n * 4 >= v.front()->n && p->size > b->size * 1.25) b = p;
+        return b;
+    };
+    std::map<std::tuple<std::string, std::string, std::string>, const Pick*> best; // route, direction, and one more word where they have none
+    std::map<const Pick*, int> part_of;   // LineVariant::part, where it is not 0
+    std::map<std::string, Pick> patterns; // the trips with no shape, by their stops
+    if (!bare.empty()) {
+        struct Run {
+            const Key* key = nullptr;
+            std::uint64_t sum = 0;
+            std::string first, last;
+            int lo = INT_MAX, hi = INT_MIN, stops = 0;
+        };
+        std::unordered_map<std::string, Run> runs;
+        std::string id;
+        Run* on = nullptr;
+        z.lines("stop_times.txt", {"trip_id", "stop_id", "stop_sequence"}, [&](const std::string_view* f) {
+            if (f[0] != id) {
+                id = f[0];
+                const auto b = bare.find(id);
+                on = b == bare.end() ? nullptr : &runs[id];
+                if (on) on->key = &b->second;
+            }
+            if (!on) return true;
+            const int q = std::atoi(std::string(f[2]).c_str());
+            on->sum += (std::hash<std::string_view>{}(f[1]) ^ (static_cast<std::uint64_t>(q) * 0x9E3779B97F4A7C15ull)) * 0xD6E8FEB86659FD93ull;
+            if (q < on->lo) on->lo = q, on->first = f[1];
+            if (q > on->hi) on->hi = q, on->last = f[1];
+            ++on->stops;
+            return true;
+        });
+        std::map<Key, std::vector<const Pick*>> of_key;
+        for (const auto& [t, r] : runs) {
+            if (r.stops < 2) continue;
+            auto& p = patterns[r.key->first + "\n" + r.key->second + "\n" + std::to_string(r.sum)];
+            // (the same one of them every time: its departures are kept under it)
+            if (p.n++ == 0 || t < p.trip) p.trip = t, p.head = heads[t], p.size = r.stops;
+        }
+        for (const auto& [k, p] : patterns) of_key[bare[p.trip]].push_back(&p);
+        for (auto& [k, v] : of_key) {
+            const bool named = !k.second.empty() || std::any_of(v.begin(), v.end(), [](const Pick* p) { return !p->head.empty(); });
+            if (!k.second.empty()) {
+                best[{k.first, k.second, std::string()}] = usual(v);
+            } else if (named) {
+                std::map<std::string, std::vector<const Pick*>> by_head;
+                for (const Pick* p : v) by_head[p->head].push_back(p);
+                for (auto& [head, w] : by_head) best[{k.first, k.second, head}] = usual(w);
+            } else { // there and back look alike: every way that is not a part of a longer one
+                std::stable_sort(v.begin(), v.end(), [](const Pick* a, const Pick* b) { return a->size != b->size ? a->size > b->size : a->n > b->n; });
+                int most = 0;
+                for (const Pick* p : v) most = (std::max)(most, p->n);
+                std::vector<const Pick*> kept;
+                for (const Pick* p : v) {
+                    const auto& r = runs[p->trip];
+                    const bool part = std::any_of(kept.begin(), kept.end(), [&](const Pick* o) { return runs[o->trip].first == r.first || runs[o->trip].last == r.last; });
+                    if (part || p->n * 4 < most || kept.size() >= 6) continue;
+                    kept.push_back(p);
+                    best[{k.first, k.second, r.first + "|" + r.last}] = p;
+                }
+            }
+        }
+        for (const auto& [k, p] : best) {
+            const auto& r = runs[p->trip];
+            auto& w = trips[p->trip];
+            w.first = r.first, w.last = r.last, w.stops = r.stops;
+        }
+    }
+    for (auto& [k, v] : by_key) {
+        std::stable_sort(v.begin(), v.end(), [](const Pick* a, const Pick* b) { return a->n > b->n; });
+        const bool all = of && !k.second.empty(); // (one line's own list: the ways it seldom goes as well)
+        for (std::size_t i = 0; i < v.size() && i < (!few ? 1u : k.second.empty() ? 8u : all ? 16u : 4u); ++i)
+            if (!v[i]->shape.empty() && (all || v[i]->n * 4 >= v[0]->n)) shapes[v[i]->shape];
+    }
     if (!shapes.empty())
         z.table("shapes.txt", {"shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"}, [&](const auto& r) {
             if (const auto i = shapes.find(r[0]); i != shapes.end())
                 i->second.pts.emplace_back(std::atoi(r[3].c_str()), std::strtod(r[1].c_str(), nullptr), std::strtod(r[2].c_str(), nullptr));
             return true;
         });
+    for (auto& [id, w] : shapes) std::sort(w.pts.begin(), w.pts.end());
+    for (auto& [k, p] : picks)
+        if (const auto i = shapes.find(p.shape); i != shapes.end())
+            for (std::size_t j = 1; j < i->second.pts.size(); ++j) {
+                const auto &a = i->second.pts[j - 1], &b = i->second.pts[j];
+                p.size += metres(std::get<1>(a), std::get<2>(a), std::get<1>(b), std::get<2>(b));
+            }
+    for (auto& [k, v] : by_key) {
+        if (few && k.second.empty() && v.size() > 1) { // (no direction told: the way back is a shape that ends elsewhere)
+            struct Ends {
+                double la, lo, la2, lo2;
+            };
+            std::vector<Ends> kept;
+            const int most = v.front()->n;
+            std::stable_sort(v.begin(), v.end(), [](const Pick* a, const Pick* b) { return a->size > b->size; });
+            for (const Pick* p : v) {
+                const auto i = shapes.find(p->shape);
+                if (i == shapes.end() || i->second.pts.size() < 2 || p->n * 4 < most) continue;
+                const auto &a = i->second.pts.front(), &b = i->second.pts.back();
+                const Ends e{std::get<1>(a), std::get<2>(a), std::get<1>(b), std::get<2>(b)};
+                if (std::any_of(kept.begin(), kept.end(), [&](const Ends& o) { return metres(o.la, o.lo, e.la, e.lo) < 400 || metres(o.la2, o.lo2, e.la2, e.lo2) < 400; })) continue;
+                kept.push_back(e);
+                best[{k.first, k.second, p->shape}] = p;
+            }
+            if (!kept.empty()) continue;
+        }
+        const Pick* p = usual(v);
+        auto& b = best[{k.first, k.second, std::string()}];
+        if (!b || p->n >= b->n) b = p;
+        if (!few || k.second.empty() || b != p) continue;
+        // The other ways of that direction. An agency may run a long line in stretches, each a trip of its own (Lucca -
+        // Viareggio, Viareggio - Forte dei Marmi, Forte dei Marmi - Massa): the usual one alone is a third of it.
+        struct Had {
+            const Pick* p;
+            std::pair<double, double> a, z; // its ends
+            double fresh;                   // how much of it none of those before it goes along (0..1)
+        };
+        const int most = v.front()->n;
+        std::vector<Had> kept;
+        std::set<std::pair<int, int>> been; // squares of ~200 m
+        const auto look = [&](const Pick* o) {
+            const auto i = shapes.find(o->shape);
+            if (i == shapes.end() || i->second.pts.size() < 2) return;
+            const auto& q = i->second.pts;
+            const double wide = 0.0018 / (std::max)(0.2, std::cos(std::get<1>(q[0]) * 0.0174533));
+            const auto at = [&](double la, double lo) { return std::pair<int, int>(static_cast<int>(std::floor(la / 0.0018)), static_cast<int>(std::floor(lo / wide))); };
+            std::vector<std::pair<int, int>> mine;
+            double all = 0, fresh = 0;
+            for (std::size_t j = 1; j < q.size(); ++j) {
+                const double la = std::get<1>(q[j - 1]), lo = std::get<2>(q[j - 1]), la2 = std::get<1>(q[j]), lo2 = std::get<2>(q[j]), l = metres(la, lo, la2, lo2);
+                const int n = (std::max)(1, static_cast<int>(std::ceil(l / 60)));
+                for (int m = 0; m < n; ++m) {
+                    const auto c = at(la + (la2 - la) * (m + 0.5) / n, lo + (lo2 - lo) * (m + 0.5) / n);
+                    bool old = false;
+                    for (int x = -1; x <= 1; ++x)
+                        for (int y = -1; y <= 1; ++y) old |= been.count({c.first + x, c.second + y}) > 0;
+                    all += l / n;
+                    if (!old) fresh += l / n;
+                    mine.push_back(c);
+                }
+            }
+            if (all < 1) return;
+            const Had h{o, {std::get<1>(q.front()), std::get<2>(q.front())}, {std::get<1>(q.back()), std::get<2>(q.back())}, fresh / all};
+            const auto near_to = [](const std::pair<double, double>& x, const std::pair<double, double>& y) { return metres(x.first, x.second, y.first, y.second) < 300; };
+            if (!kept.empty()) {
+                // (the same one over again: another door of the same terminal)
+                if (fresh < 150 && std::any_of(kept.begin(), kept.end(), [&](const Had& g) { return near_to(g.a, h.a) && near_to(g.z, h.z) && std::fabs(g.p->size - o->size) < 300; })) return;
+                if (!of && (h.fresh < 0.25 || fresh < 1000 || o->n * 4 < most)) return;
+            }
+            been.insert(mine.begin(), mine.end());
+            kept.push_back(h);
+        };
+        look(p);
+        if (kept.empty()) continue;
+        for (const Pick* o : v)
+            if (o != p && kept.size() < 10) look(o);
+        std::vector<char> on(kept.size(), 0); // 1: of the chain
+        on[0] = 1;
+        for (bool more = true; more;) {
+            more = false;
+            for (std::size_t i = 1; i < kept.size(); ++i) {
+                if (on[i] || kept[i].fresh < 0.7 || kept[i].p->n * 4 < most) continue;
+                for (std::size_t j = 0; j < kept.size() && !on[i]; ++j)
+                    if (on[j] && (metres(kept[i].a.first, kept[i].a.second, kept[j].z.first, kept[j].z.second) < 300 ||
+                                  metres(kept[i].z.first, kept[i].z.second, kept[j].a.first, kept[j].a.second) < 300))
+                        on[i] = 1, more = true;
+            }
+        }
+        for (std::size_t i = 1; i < kept.size(); ++i) best[{k.first, k.second, kept[i].p->shape}] = kept[i].p, part_of[kept[i].p] = on[i] ? 1 : 2;
+    }
     const auto shape_of = [&](const Pick& p) -> Way* {
         const auto i = p.shape.empty() ? shapes.end() : shapes.find(p.shape);
         return i == shapes.end() || i->second.pts.size() < 2 ? nullptr : &i->second;
@@ -1901,11 +2193,11 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
     const bool small_ = z.size_of("stop_times.txt") < (300ull << 20);
     std::set<std::string> left;
     for (const auto& [k, p] : best)
-        if (small_ || !shape_of(*p)) trips[p->trip], left.insert(p->trip);
-    if (!trips.empty()) {
+        if ((small_ || !shape_of(*p)) && !trips.count(p->trip)) trips[p->trip], left.insert(p->trip);
+    if (!left.empty()) {
         std::size_t since = 0; // (a trip's stops stand together)
         z.table("stop_times.txt", {"trip_id", "stop_id", "stop_sequence"}, [&](const auto& r) {
-            if (const auto i = trips.find(r[0]); i != trips.end()) {
+            if (const auto i = trips.find(r[0]); i != trips.end() && (left.count(r[0]) || i->second.lo != INT_MAX)) {
                 auto& w = i->second;
                 const int q = std::atoi(r[2].c_str());
                 if (q < w.lo) w.lo = q, w.first = r[1];
@@ -1943,14 +2235,16 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
     };
     std::vector<Row> rows;
     for (const auto& [k, p] : best) {
-        const auto& r = routes[k.first];
-        Row row{r.rank, near_ == nullptr, {}, k.second, p->n};
+        const auto& r = routes[std::get<0>(k)];
+        Row row{r.rank, near_ == nullptr, {}, std::get<1>(k), p->n};
         auto& v = row.v;
         v.ref = r.shorty.empty() ? r.longy : r.shorty;
         v.name = r.shorty.empty() ? p->head : r.shorty + (p->head.empty() ? (r.longy.empty() ? "" : ": " + r.longy) : " -> " + p->head);
         v.gtfs_shape = p->trip;
         v.gtfs_zip = zip;
         v.op = firm_of(r.agency);
+        if (!r.shorty.empty()) v.whole = short_text(r.longy);
+        if (const auto k1 = part_of.find(p); k1 != part_of.end()) v.part = k1->second;
         if (const auto t = trips.find(p->trip); t != trips.end() && t->second.stops) {
             v.stops = t->second.stops;
             for (const bool first : {true, false})
@@ -1961,8 +2255,7 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
                 }
         }
         if (Way* w = shape_of(*p)) {
-            auto& q = w->pts;
-            std::sort(q.begin(), q.end());
+            const auto& q = w->pts;
             double m = 0;
             for (std::size_t i = 0; i + 1 < q.size(); ++i) m += metres(std::get<1>(q[i]), std::get<2>(q[i]), std::get<1>(q[i + 1]), std::get<2>(q[i + 1]));
             v.km = m / 1000;
@@ -1995,8 +2288,8 @@ std::vector<GtfsNear> gtfs_near(const fs::path& zip, const std::function<bool(do
     if (!z.ok) return out;
     std::map<std::string, std::pair<std::string, std::string>> lines; // route -> its number and name
     z.table("routes.txt", {"route_id", "route_short_name", "route_long_name", "route_type"}, [&](const auto& r) {
-        const int t = r[3].empty() ? 3 : std::atoi(r[3].c_str());
-        if (t == 3 || t == 11 || (t >= 700 && t < 800)) lines[r[0]] = {r[1].empty() ? r[2] : r[1], r[2]};
+        const std::string no = number_of_route(r[1], r[0], r[2]);
+        if (bus_type(trimmed(r[3]))) lines[r[0]] = {no.empty() ? r[2] : no, r[2]};
         return true;
     });
     std::map<std::tuple<std::string, std::string, std::string>, std::pair<int, std::string>> used; // route, direction, shape
@@ -2090,8 +2383,70 @@ std::vector<GtfsNear> gtfs_near(const Options& o, const std::function<bool(doubl
     return out;
 }
 
+int left_hand_in(const std::string& cc) {
+    static const std::set<std::string> kLeft = {"GB", "IE", "AU", "NZ", "JP", "IN", "ZA", "CY", "MT", "HK", "MY", "SG", "TH", "ID",
+                                                "KE", "LK", "PK", "BD", "JM", "TT", "GY", "SR", "ZW", "ZM", "NA", "BW", "MZ", "MO"};
+    return cc.empty() ? -1 : kLeft.count(cc) > 0 ? 1 : 0;
+}
+
+namespace {
+// The agency gives no more than its stops: the way between them, by the streets. False: nobody gave the streets.
+bool draw_by_streets(const LineVariant& v, GtfsTrip& out, std::string& err) {
+    std::vector<std::pair<double, double>> at;
+    double whole = 0;
+    for (const auto& s : out.stops) {
+        if (!at.empty()) whole += metres(at.back().first, at.back().second, s.lat, s.lon);
+        at.emplace_back(s.lat, s.lon);
+    }
+    if (at.size() < 2 || whole < 100 || whole > 150000) return true; // (a coach across a country: as it is)
+    std::string ref;
+    for (const char c : trimmed(v.ref))
+        if (std::isalnum(static_cast<unsigned char>(c)) || c == ' ' || c == '-' || c == '.' || c == '/') ref += c;
+    const std::string kinds = "motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|"
+                              "living_street|busway|road|bus_guideway";
+    OsmData d;
+    for (std::size_t i = 0; i + 1 < at.size();) { // some 45 km at a time
+        std::string ways;
+        int had = 0; // how far round the stretch being written looks
+        double l = 0;
+        for (; i + 1 < at.size() && l < 45000; ++i) {
+            const double gap = metres(at[i].first, at[i].second, at[i + 1].first, at[i + 1].second);
+            l += gap;
+            // (the further apart two stops, the further the road between them may go round: a mountain's)
+            const int r = gap < 700 ? 250 : gap < 1200 ? 600 : gap < 5000 ? 1500 : 3000;
+            char b[96];
+            if (r != had) {
+                if (had) ways += ");";
+                ways += "way[highway~\"^(" + kinds + (r < 1000 ? "|service" : "") + ")$\"](around:" + std::to_string(r);
+                std::snprintf(b, sizeof(b), ",%.5f,%.5f", at[i].first, at[i].second);
+                ways += b;
+                had = r;
+            }
+            std::snprintf(b, sizeof(b), ",%.5f,%.5f", at[i + 1].first, at[i + 1].second);
+            ways += b;
+        }
+        std::string q = "[out:json][timeout:60];(" + ways + ");)->.w;.w out body;node(w.w);out skel qt;rel(bw.w)[type=restriction];out body;";
+        if (!ref.empty()) q += "rel(bw.w)[type=route][route~\"^(bus|trolleybus|minibus)$\"][ref=\"" + ref + "\"];out body;";
+        const auto t = overpass_quick(q, err);
+        if (t.empty()) return false;
+        if (!parse_osm_json(t, d)) {
+            err = tr_lit("Respuesta ilegible de OpenStreetMap");
+            return false;
+        }
+    }
+    err.clear();
+    auto way = way_by_stops(d, at, left_hand_in(v.cc), ref);
+    double l = 0;
+    for (std::size_t i = 1; i < way.size(); ++i) l += metres(way[i - 1].first, way[i - 1].second, way[i].first, way[i].second);
+    log::info("gtfs: line " + v.ref + " has no drawn way: " + std::to_string(at.size()) + " stops, " + std::to_string(d.ways.size()) + " streets, " +
+              std::to_string(static_cast<int>(l)) + " m (" + std::to_string(static_cast<int>(whole)) + " m straight)");
+    if (l > whole * 0.7) out.shape = std::move(way);
+    return true;
+}
+} // namespace
+
 bool line_trip(const Options& o, const LineVariant& v, GtfsTrip& out, std::string& err) {
-    if (!is_place(v)) return gtfs_trip(v.gtfs_zip.empty() ? o.gtfs_zip : v.gtfs_zip, v.gtfs_shape, out, err);
+    if (!is_place(v)) return gtfs_trip(v.gtfs_zip.empty() ? o.gtfs_zip : v.gtfs_zip, v.gtfs_shape, out, err) && (out.drawn || draw_by_streets(v, out, err));
     out.shape = {{v.lat, v.lon - 0.0002}, {v.lat, v.lon + 0.0002}}; // (only until the streets are here: see street_by)
     return true;
 }
@@ -2125,6 +2480,70 @@ template <class T, class At> void in_order(std::vector<T>& v, const std::functio
         other(std::move(w));
     }
     v = std::move(best);
+}
+
+// Some files have the ways drawn and do not say whose each one is (Curitiba's trips.txt has no shape_id). It is the one
+// that goes by all of a trip's stops, in their order; of a longer one, the part between its first and its last.
+std::vector<std::pair<double, double>> loose_shape(Zip& z, const std::vector<GtfsStop>& stops) {
+    using P = std::pair<double, double>;
+    std::vector<P> best;
+    if (stops.size() < 4 || z.size_of("shapes.txt") == 0 || z.size_of("shapes.txt") > (300ull << 20)) return best;
+    double least = 1e18;
+    const auto judge = [&](std::vector<std::pair<int, P>>& raw) {
+        const auto& mid = stops[stops.size() / 2];
+        if (raw.size() < 2 || std::none_of(raw.begin(), raw.end(), [&](const auto& p) { return metres(mid.lat, mid.lon, p.second.first, p.second.second) < 400; })) return;
+        std::stable_sort(raw.begin(), raw.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        std::vector<double> run(raw.size(), 0.0);
+        for (std::size_t i = 1; i < raw.size(); ++i)
+            run[i] = run[i - 1] + metres(raw[i - 1].second.first, raw[i - 1].second.second, raw[i].second.first, raw[i].second.second);
+        std::size_t at = 0, a = 0, hit = 0;
+        double sum = 0, from = 0, to = 0;
+        for (const auto& s : stops) {
+            double d = 60, where = -1;
+            std::size_t seg = 0;
+            const double kx = 111195.0 * std::cos(s.lat * 0.0174533);
+            for (std::size_t i = at; i + 1 < raw.size(); ++i) {
+                if (where >= 0 && run[i] > where + 300) break; // (it comes by here again later: not yet)
+                const double ax = (raw[i].second.second - s.lon) * kx, ay = (raw[i].second.first - s.lat) * 111195.0;
+                const double bx = (raw[i + 1].second.second - s.lon) * kx, by = (raw[i + 1].second.first - s.lat) * 111195.0;
+                const double dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, t = l2 > 0 ? std::clamp(-(ax * dx + ay * dy) / l2, 0.0, 1.0) : 0.0;
+                if (const double q = std::hypot(ax + dx * t, ay + dy * t); q < d - 0.5) d = q, where = run[i] + (run[i + 1] - run[i]) * t, seg = i;
+            }
+            if (where < 0) continue;
+            if (hit++ == 0) from = where, a = seg;
+            sum += d, at = seg, to = where;
+        }
+        if (hit * 10 < stops.size() * 9) return;
+        const double cost = sum / static_cast<double>(hit) + static_cast<double>(stops.size() - hit) * 30 + (from + run.back() - to) / 100;
+        if (sum > 25.0 * static_cast<double>(hit) || cost >= least) return;
+        least = cost;
+        best.clear();
+        for (std::size_t i = a; i < raw.size() && i <= at + 1; ++i) best.push_back(raw[i].second);
+    };
+    std::vector<std::pair<int, P>> raw;
+    std::string id;
+    z.table("shapes.txt", {"shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"}, [&](const auto& r) {
+        if (r[0] != id) judge(raw), raw.clear(), id = r[0];
+        raw.push_back({std::atoi(r[3].c_str()), {std::strtod(r[1].c_str(), nullptr), std::strtod(r[2].c_str(), nullptr)}});
+        return true;
+    });
+    judge(raw);
+    return best;
+}
+
+// The hours an agency leaves out (it gives those of a few stops), by the way between the ones it gives.
+void fill_hours(std::vector<GtfsStop>& v) {
+    for (std::size_t a = 0; a + 1 < v.size();) {
+        std::size_t b = a + 1;
+        while (b < v.size() && v[b].at < 0) ++b;
+        if (b < v.size() && b > a + 1 && v[a].at >= 0) {
+            std::vector<double> run{0.0};
+            for (std::size_t i = a + 1; i <= b; ++i) run.push_back(run.back() + metres(v[i - 1].lat, v[i - 1].lon, v[i].lat, v[i].lon));
+            if (run.back() > 1)
+                for (std::size_t i = a + 1; i < b; ++i) v[i].at = v[a].at + static_cast<int>((v[b].at - v[a].at) * run[i - a] / run.back());
+        }
+        a = b;
+    }
 }
 } // namespace
 
@@ -2173,6 +2592,7 @@ bool gtfs_trip(const fs::path& zip, const std::string& trip_id, GtfsTrip& out, s
         out.stops.push_back(stops[s.id]);
         out.stops.back().at = s.at >= 0 && seq.front().at >= 0 ? (std::max)(0, s.at - seq.front().at) : -1;
     }
+    fill_hours(out.stops);
     if (!shape.empty()) {
         std::vector<std::pair<int, std::pair<double, double>>> pts;
         z.table("shapes.txt", {"shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"}, [&](const auto& r) {
@@ -2184,6 +2604,8 @@ bool gtfs_trip(const fs::path& zip, const std::string& trip_id, GtfsTrip& out, s
         in_order<P>(pts, [](const P& p) { return static_cast<double>(p.first); }, {}, [](const P& p) { return p.second; });
         for (const auto& p : pts) out.shape.push_back(p.second);
     }
+    if (out.shape.size() < 2) out.shape = loose_shape(z, out.stops);
+    out.drawn = out.shape.size() >= 2;
     if (out.shape.size() < 2)
         for (const auto& s : out.stops) out.shape.emplace_back(s.lat, s.lon);
     if (out.shape.size() < 2) {

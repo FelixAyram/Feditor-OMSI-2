@@ -506,6 +506,32 @@ void Gen::write_library() {
     }
 }
 
+std::vector<fs::path> Gen::check_splines() const {
+    std::map<fs::path, std::pair<const RoadClass*, int>> named; // (no class: the railway's)
+    const auto add = [&](const Edge& e) {
+        for (const auto& pc : e.pieces) named.try_emplace(lib_dir / (e.cls.stem() + kind_suffix(pc.kind) + ".sli"), &e.cls, pc.kind);
+    };
+    for (const auto& e : net.edges)
+        if (!e.old) add(e);
+    for (const auto& e : bikes.edges) add(e);
+    for (const auto& r : tracks)
+        for (std::size_t i = 0; i < r.e.pieces.size(); ++i)
+            named.try_emplace(lib_dir / (r.in_road[i] == 2 ? "f4_via_puente.sli" : r.in_road[i] ? "f4_tranvia.sli" : "f4_via.sli"), nullptr, 0);
+    std::vector<fs::path> made_now;
+    int gone = 0;
+    for (const auto& [p, what] : named) {
+        std::error_code ec;
+        if (fs::exists(p, ec)) continue;
+        if (what.first) (void)write_road(lib_dir, *what.first, {what.second}, pal, left_hand, !fs::exists(lib_dir / "texture" / (what.first->road_stem() + ".bmp"), ec) && !fs::exists(lib_dir / "texture" / (what.first->road_stem() + ".dds"), ec));
+        else (void)write_rails(lib_dir);
+        const bool now = fs::exists(p, ec);
+        now ? made_now.push_back(p) : void(++gone);
+        log::warn("routegen: spline file missing at the end: " + path_utf8(p.filename()) + (now ? " (made now)" : " (NOT MADE: its streets will not show)"));
+    }
+    log::info("routegen: spline files named " + std::to_string(named.size()) + ", missing " + std::to_string(gone));
+    return made_now;
+}
+
 // A crossing up in the air: on a bridge, or lifted with a street passing under it. Any other lifted one stands on the
 // ground, which comes up to it: no walls round it.
 bool Gen::is_hung(const Cluster& c) const {
@@ -720,7 +746,7 @@ Gen::Plan Gen::plan_crossing(int ci, const std::vector<map::SplineInst>& arms, e
         if (r2.error.empty()) r = std::move(r2);
         else out.rules.clear(), p.lane_rules.clear();
     }
-    std::set<std::pair<std::int32_t, std::int32_t>> may, must;
+    std::set<std::pair<std::int32_t, std::int32_t>> may, must, lawful; // (lawful: without what only the line is let do)
     {
         // a Metrobus down the middle: no car turns across it (the junction leaves those ways out, they are not asked for
         // again; a line that drives one has it all the same)
@@ -746,6 +772,7 @@ Gen::Plan Gen::plan_crossing(int ci, const std::vector<map::SplineInst>& arms, e
             const bool bus = net.edges[static_cast<std::size_t>(A.edge)].cls.bus_lane || net.edges[static_cast<std::size_t>(B.edge)].cls.bus_lane;
             if (dot(A.d, B.d) < 0.8 && !bus && !over_bus_road(A, B)) must.insert({a->second, b->second}); // (not back into the street beside it)
         }
+        lawful = may;
         if (const auto it = needs.find(ci); it != needs.end())
             for (const auto& w : it->second) may.insert(w), must.insert(w);
     }
@@ -795,6 +822,33 @@ Gen::Plan Gen::plan_crossing(int ci, const std::vector<map::SplineInst>& arms, e
         }
         if (put) ++out.added;
         else ++out.lost;
+    }
+    // A lane whose only ways on were the forbidden ones (the inner lanes of a street that may only turn to its kerb side): it
+    // turns beside the others, or cars came to a dead end in it.
+    {
+        std::map<std::int32_t, int> arm_at;
+        for (std::size_t i = 0; i < r.arms.size(); ++i) arm_at[r.arms[i].spline_id] = static_cast<int>(i);
+        std::vector<std::vector<editor::JunctionArmInfo::Link>> links(r.arms.size());
+        for (const auto& [k, v] : now)
+            for (const int to : v) links[static_cast<std::size_t>(arm_at.at(std::get<0>(k)))].push_back({std::get<1>(k), arm_at.at(std::get<2>(k)), to, 0, false});
+        const auto car_end = [&](int arm, int sli) -> std::int32_t { // the street's own spline that lane is on (0: a bus road, none)
+            const auto o = own.find({r.arms[static_cast<std::size_t>(arm)].spline_id, sli});
+            if (o == own.end()) return 0;
+            const auto e = ends.find(o->second.first);
+            return e == ends.end() || net.edges[static_cast<std::size_t>(e->second.edge)].cls.bus_lane ? 0 : e->first;
+        };
+        const auto got = editor::join_loose_lanes(r.arms, out.rules, [&](int a, int from, int b, int to) {
+            const auto f = car_end(a, from), t = car_end(b, to);
+            return f && t && lawful.count({f, t}) && (must.count({f, t}) || have.count({f, t}));
+        }, links);
+        for (std::size_t i = 0; i < got.size(); ++i) {
+            if (!got[i]) continue;
+            const auto id = r.arms[i].spline_id;
+            for (auto& [k, v] : now)
+                if (std::get<0>(k) == id) v.clear();
+            for (const auto& l : links[i]) now[{id, l.from_sli, r.arms[static_cast<std::size_t>(l.to_arm)].spline_id}].push_back(l.to_sli);
+            out.added += got[i];
+        }
     }
     for (auto& [k, v] : now)
         if (v != was[k]) out.picks.push_back({std::get<0>(k), std::get<1>(k), std::get<2>(k), v});
@@ -1179,6 +1233,9 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
     ground_of(net, ci, inner[static_cast<std::size_t>(ci)], turns, p);
     p.beside = streets_beside(ci);
     p.ways_first = c.nodes.size() > 1 || arms.size() > 2;
+    // the islands somebody drew are the ones there are: none of the tool's own then
+    if (!c.round)
+        if (p.real_islands = mapped_islands(ci); !p.real_islands.empty()) p.refuges = p.turn_islands = false;
     std::vector<std::pair<TileKey, Photo>> close; // the photos round here
     if (opt.aerials)
         for (const V2d o : {V2d{0, 0}, V2d{-60, -60}, V2d{60, -60}, V2d{-60, 60}, V2d{60, 60}}) {
@@ -1717,12 +1774,63 @@ void Gen::place_stops() {
             return ok;
         };
         if (src.size() >= 3) {
-            std::size_t at = 0;
-            for (std::size_t i = 0; i < src.size(); ++i) {
-                const auto& s = src[i];
-                std::size_t k = 0;
-                double q = 0;
-                if (project(s.second, at, r.steps.size(), 70, false, k, q)) cand.push_back({k, q, s.first, i < r.raw_at.size() ? r.raw_at[i] : -1}), at = k;
+            std::vector<char> seated(src.size(), 0);
+            // All of them at once, in their order: one by one, a stop where the line goes in and comes back out along the same
+            // street was put on the way out, and every stop of the loop between the two was lost.
+            struct Seat {
+                std::size_t stop, step;
+                double s, cost;
+                int from = -1;
+            };
+            std::vector<Seat> seats;
+            for (std::size_t i = 0; i < src.size(); ++i)
+                for (std::size_t k = 0; k < r.steps.size(); ++k) {
+                    if (!usable(k)) continue;
+                    const double l = net.edges[static_cast<std::size_t>(r.steps[k].edge)].length;
+                    if (len(src[i].second - laid(r.steps[k], l * 0.5).first) > l * 0.5 + 75) continue;
+                    double best = 70, bs = 0;
+                    bool ok = false;
+                    for (double s = 0; s <= l; s += 4) {
+                        const auto [q, d] = laid(r.steps[k], s);
+                        const double away = len(src[i].second - q), cost = away + (dot(src[i].second - q, right_of(d)) * kerb < -2 ? 10.0 : 0.0); // (the other side's)
+                        if (away <= 70 && (!ok || cost < best)) best = cost, bs = s, ok = true;
+                    }
+                    if (ok) seats.push_back({i, k, bs, best});
+                }
+            constexpr double kLeftOut = 90; // (more than the worst place costs)
+            int last_one = -1;
+            double least = kLeftOut * static_cast<double>(src.size());
+            for (std::size_t a = 0; a < seats.size(); ++a) {
+                auto& x = seats[a];
+                const double own = x.cost;
+                x.cost = own + kLeftOut * static_cast<double>(x.stop);
+                for (std::size_t b = 0; b < a && seats[b].stop < x.stop; ++b) {
+                    const auto& y = seats[b];
+                    if (std::tie(y.step, y.s) > std::tie(x.step, x.s)) continue;
+                    if (const double c = y.cost + own + kLeftOut * static_cast<double>(x.stop - y.stop - 1); c < x.cost) x.cost = c, x.from = static_cast<int>(b);
+                }
+                if (const double c = x.cost + kLeftOut * static_cast<double>(src.size() - 1 - x.stop); c < least) least = c, last_one = static_cast<int>(a);
+            }
+            for (int a = last_one; a >= 0; a = seats[static_cast<std::size_t>(a)].from) {
+                const auto& x = seats[static_cast<std::size_t>(a)];
+                cand.push_back({x.step, x.s, src[x.stop].first, x.stop < r.raw_at.size() ? r.raw_at[x.stop] : -1});
+                seated[x.stop] = 1;
+            }
+            // A terminal inside a hospital's or a station's yard, where every driveway is shorter than a stop: at the near
+            // end of the closest street that has room for it. Without it the line ended a stop early, under another sign.
+            for (const bool first : {true, false}) {
+                const std::size_t i = first ? 0 : src.size() - 1;
+                if (seated[i]) continue;
+                double gone = 0;
+                for (std::size_t n = 0; n < r.steps.size() && gone < 350; ++n) {
+                    const std::size_t k = first ? n : r.steps.size() - 1 - n;
+                    if (r.steps[k].edge < 0) break;
+                    const double l = net.edges[static_cast<std::size_t>(r.steps[k].edge)].length;
+                    gone += l;
+                    if (!usable(k)) continue;
+                    if (len(src[i].second - laid(r.steps[k], first ? 0.0 : l).first) < 250) cand.push_back({k, first ? 0.0 : l, src[i].first, i < r.raw_at.size() ? r.raw_at[i] : -1});
+                    break;
+                }
             }
         } else {
             for (const auto& s : all) {
@@ -1767,6 +1875,7 @@ void Gen::place_stops() {
             if (most < r.steps.size()) cand.push_back({most, size_of(most) * 0.5, {}});
         }
         double last = -1e9, run = 0;
+        V2d was{1e9, 1e9}; // where the one before stands (the crossings between the two are not in `run`)
         std::size_t ks = 0;
         for (auto& c : cand) {
             const auto& st = r.steps[c.step];
@@ -1774,8 +1883,10 @@ void Gen::place_stops() {
             for (; ks < c.step; ++ks)
                 if (usable(ks)) run += net.edges[static_cast<std::size_t>(r.steps[ks].edge)].length;
             c.s = (std::clamp)(c.s, (std::min)(13.0, e.length * 0.6), (std::max)(e.length - 3.0, e.length * 0.6));
-            if (run + c.s - last < (r.crossing ? 25 : 60)) continue;
+            const V2d here = laid(st, c.s).first;
+            if (run + c.s - last < (r.crossing ? 25 : 60) && len(here - was) < (r.crossing ? 25 : 60)) continue;
             last = run + c.s;
+            was = here;
             int id = -1;
             for (std::size_t i = 0; i < stops.size(); ++i)
                 if (stops[i].edge == st.edge && stops[i].fwd == st.fwd && std::fabs(stops[i].s - c.s) < 30) id = static_cast<int>(i);
@@ -2646,7 +2757,8 @@ bool Gen::run() {
     job.set(tr_lit("Armando la red de calles"));
     turns = read_turn_rules(osm);
     std::function<void()> make_net, level_net;
-    std::vector<std::vector<V2d>> rails;
+    int rails_laid = 0;
+    const auto rails = ground_rails(osm, fr, rails_laid);
     {
         std::vector<std::vector<std::int64_t>> rn;
         for (const auto& r : routes) rn.push_back(r.nodes);
@@ -2661,18 +2773,8 @@ bool Gen::run() {
             level_net();
         };
     }
-    {
-        for (const auto& [id, w] : osm.ways) {
-            const auto& rw = tag(w.tags, "railway");
-            if ((rw != "rail" && rw != "light_rail") || !tag(w.tags, "tunnel").empty() || std::atoi(tag(w.tags, "layer").c_str()) != 0) continue;
-            std::vector<V2d> p;
-            for (const auto n : w.nodes)
-                if (const auto it = osm.nodes.find(n); it != osm.nodes.end()) p.push_back(fr.to_plane(it->second.lat, it->second.lon));
-            if (p.size() >= 2) rails.push_back(std::move(p));
-        }
-        std::sort(rails.begin(), rails.end(), [](const auto& a, const auto& b) { return std::tie(a[0].x, a[0].y) < std::tie(b[0].x, b[0].y); });
-    }
     level_net = [&] {
+        net.rails_laid = rails_laid;
         solve_levels(net, [&](V2d p) { return height(p); }, to_pass_over(rails));
         lay_pieces(net, [&](V2d p) { return height(p); });
         trim_to_map();
@@ -2885,6 +2987,7 @@ bool Gen::run() {
     });
     if (job.cancelled()) return false;
     place_strays(map_dir);
+    (void)check_splines();
     log::info("routegen: tiles (thread seconds): crossings " + std::to_string(t_cross / 1000) + ", houses " + std::to_string(t_house / 1000) + ", green " +
               std::to_string(t_green / 1000) + ", files " + std::to_string(t_write / 1000));
     log::info("routegen: parking spaces " + std::to_string(n_parked.load()));

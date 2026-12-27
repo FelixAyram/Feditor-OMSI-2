@@ -26,10 +26,12 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <string_view>
 #include <thread>
 #include <unordered_set>
+#include <unordered_map>
 #include <vector>
 
 namespace omsi::map {
@@ -418,7 +420,9 @@ bool is_rewrite_entity_section(std::string_view tag) {
     if (ieq_tag(tag, "[object]") || ieq_tag(tag, "[spline]") || ieq_tag(tag, "[spline_h]") ||
         ieq_tag(tag, "[rule]") || ieq_tag(tag, "[kill_rule]") || ieq_tag(tag, "[attachObj]") ||
         ieq_tag(tag, "[varparent]") || ieq_tag(tag, "[selobject]") || ieq_tag(tag, "[selspline]") ||
-        ieq_tag(tag, "[feditor_spline_set]"))
+        ieq_tag(tag, "[feditor_spline_set]") ||
+        // (written with their street or object: taken for the head of the file, every save left one more of them there)
+        ieq_tag(tag, "[spline_terrain_align]") || ieq_tag(tag, "[spline_terrain_align_2]"))
         return true;
     if (tag.size() >= 19) {
         std::string lower(tag);
@@ -617,6 +621,49 @@ bool ensure_global_cfg_utf16(const std::filesystem::path& map_dir) {
     return ensure_global_cfg_utf16_body(map_dir);
 }
 
+namespace {
+// Who has an edit copy open: <copy>.open, held for reading by every editor that uses it, and alone by the one that removes
+// it. The copy was removed on the way out with nobody asked: a map opened again right after closing it (or in a second
+// window) lost its tiles while it was being read, all but the few already in memory.
+std::mutex g_open_mu;
+std::unordered_map<std::wstring, HANDLE> g_open;
+
+std::wstring open_mark(const std::filesystem::path& actual_dir) { return actual_dir.lexically_normal().wstring() + L".open"; }
+void workspace_hold(const std::filesystem::path& actual_dir) {
+    std::lock_guard<std::mutex> lk(g_open_mu);
+    const auto mark = open_mark(actual_dir);
+    if (g_open.count(mark)) return;
+    std::error_code ec;
+    std::filesystem::create_directories(actual_dir.parent_path(), ec);
+    for (int tries = 0;; ++tries) {
+        const HANDLE h = CreateFileW(mark.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_HIDDEN, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            g_open[mark] = h;
+            if (tries) log::info("editor workspace: waited " + std::to_string(tries * 100) + " ms for the editor that was removing it");
+            return;
+        }
+        const DWORD err = GetLastError(); // (denied: its removal is about to end)
+        if (tries >= (err == ERROR_SHARING_VIOLATION ? 300 : err == ERROR_ACCESS_DENIED ? 20 : 0)) {
+            log::warn("editor workspace: could not mark it as open, err=" + std::to_string(err));
+            return;
+        }
+        Sleep(100);
+    }
+}
+// Alone with it, or null while another editor uses it. The mark goes away with the handle. (INVALID_HANDLE_VALUE: no mark
+// can be made there, so nobody has one either.)
+HANDLE workspace_alone(const std::filesystem::path& actual_dir) {
+    std::lock_guard<std::mutex> lk(g_open_mu);
+    const auto mark = open_mark(actual_dir);
+    if (const auto it = g_open.find(mark); it != g_open.end()) {
+        CloseHandle(it->second);
+        g_open.erase(it);
+    }
+    const HANDLE h = CreateFileW(mark.c_str(), GENERIC_READ | DELETE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    return h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION ? nullptr : h;
+}
+} // namespace
+
 std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesystem::path& global_cfg,
                                                               WorkspaceProgressFn progress) {
     if (global_cfg.empty() || !std::filesystem::exists(global_cfg)) return std::nullopt;
@@ -634,6 +681,7 @@ std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesys
         const auto omsi_root = live.parent_path().parent_path();
         ws.original_dir = live;
         ws.actual_dir = feditor_data_dir(omsi_root) / (live.filename().wstring() + L"_actual");
+        workspace_hold(ws.actual_dir);
         copy_dir_recursive(live, ws.actual_dir, true, progress, 0.05f, 0.52f,
                            omsi::ui::i18n::tr_lit("Preparando copia de trabajo"), true);
         restore_editor_cfg_from_live(ws.actual_dir, live);
@@ -1176,7 +1224,7 @@ bool write_tile_map_file(const std::filesystem::path& tile_map_path, const MapTi
         out.push_back(fmt_f(sa.rotation_z));
         out.push_back(fmt_f(sa.repeat_step));
         out.push_back(fmt_f(sa.repeat_range));
-        out.push_back("0");
+        out.push_back(sa.tangential ? "1" : "0"); // (was always 0: a save lost Tangential)
         {
             const int n = sa.object_text_line_count > 0 ? sa.object_text_line_count
                                                         : static_cast<int>(sa.object_text_lines.size());
@@ -1546,8 +1594,14 @@ bool discard_editor_workspace(const EditorMapWorkspace& ws) {
             return false;
         }
     }
+    const HANDLE alone = workspace_alone(ws.actual_dir);
+    if (!alone) {
+        log::info("editor workspace kept: another editor has it open " + ws_u8(ws.actual_dir));
+        return false;
+    }
     std::error_code ec;
     const auto n = std::filesystem::remove_all(ws.actual_dir, ec);
+    if (alone != INVALID_HANDLE_VALUE) CloseHandle(alone);
     if (ec) {
         log::warn("discard_editor_workspace failed: " + ec.message());
         return false;

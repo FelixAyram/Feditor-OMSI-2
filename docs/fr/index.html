@@ -79,9 +79,9 @@
 </section>
 
 <section id="new">
-<h2>Nouveautés de la version 1.35</h2>
-<ul><li>Moins de saccades : Hamburg Linie 20 avec 46 voitures à 60 fps constants dans notre test</li><li>Ajouter un bus ne fige plus l’éditeur, et changer de carte ne le ferme plus</li><li>Du trafic sur les cartes qui restaient vides, et de nouvelles motos, vélos et trottinettes électriques</li><li>Les voitures doublent, se garent comme de vrais conducteurs et font de la place à votre bus</li><li>Recherche de lignes par pays : numéro, transporteur ou quartier dans un seul champ</li><li>Des flèches d’itinéraire à poser dans l’éditeur</li><li>Une vue du conducteur stable, et des pneus qui s’écrasent selon la pression</li><li>Les bus articulés en entier dans l’aperçu, et de meilleures façades</li><li>De la 1.34 : zone réelle, carrefours d’après la photo aérienne et maisons à leur vrai emplacement</li></ul>
-<div class="duo"><figure><a href="../assets/screens/dos-ruedas.jpg"><img src="../assets/screens/dos-ruedas.jpg" width="1600" height="900" alt="Les nouveaux modèles de motos, de vélos et de trottinettes électriques" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/adelantamiento.jpg"><img src="../assets/screens/adelantamiento.jpg" width="1600" height="900" alt="Une voiture double un véhicule plus lent dans une rue à double sens" loading="lazy" decoding="async"></a></figure></div>
+<h2>Nouveautés de la version 1.36</h2>
+<ul><li>Plus de FPS : FSR 1, FSR 3.1, une limite de FPS et une échelle qui baisse d’elle-même pour tenir 30 ou 60</li><li>Fenêtre, plein écran sans bordures ou résolution de votre choix</li><li>S’ouvre toujours sur les images de vos cartes</li><li>Tracez votre propre ligne sur la carte si personne ne la publie</li><li>Des rues générées plus régulières, des passages sous la voie ferrée et des carrefours avec leurs îlots</li><li>Plusieurs objets à la fois, y compris ceux d’une autre de vos cartes</li><li>Annuler, rétablir et enregistrer, vérifiés avec des centaines d’étapes</li><li>DLSS expérimental pour les cartes NVIDIA RTX, avec des fichiers que vous ajoutez vous-même</li></ul>
+<div class="duo"><figure><a href="../assets/screens/explorador-mapas.jpg"><img src="../assets/screens/explorador-mapas.jpg" width="1600" height="900" alt="L’explorateur de cartes sur lequel s’ouvre Feditor" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/cruce-innsbruck.jpg"><img src="../assets/screens/cruce-innsbruck.jpg" width="1600" height="900" alt="Un carrefour d’Innsbruck généré, avec ses îlots" loading="lazy" decoding="async"></a></figure></div>
 <div class="pair"><div><h3>Toutes les options dans une seule fenêtre</h3><p>Graphismes, distance, aides visuelles, interface, son et trafic se trouvent maintenant dans les réglages. Un seul bouton de qualité, de « Très bas » à « Ultra », change tout d’un coup. Vous pouvez ensuite ajuster chaque option.</p><ul><li>MSAA x2, x4 ou x8, FXAA et SMAA</li><li>Un affinage qui lisse les bords quand la caméra s’arrête</li><li>Échelle de rendu de 50 à 200 %</li><li>Ombres de contact, halo des lumières et cinq styles d’image</li></ul></div><figure><a href="../assets/screens/settings.jpg"><img src="../assets/screens/settings.jpg" width="1600" height="900" alt="La fenêtre des réglages, page des graphismes, avec les niveaux de qualité et l’anticrénelage" loading="lazy" decoding="async"></a></figure></div>
 <div class="pair flip"><div><h3>Trouvez un objet ou une route en tapant</h3><p>La recherche ne regarde que les fichiers .sco et .sli et travaille en arrière-plan : la saisie ne bloque pas l’éditeur. Tapez une partie du nom et vous voyez les fichiers et les dossiers correspondants. Vos dossiers les plus utilisés passent en premier.</p></div><figure><a href="../assets/screens/search.jpg"><img src="../assets/screens/search.jpg" width="1600" height="900" alt="Le champ de recherche avec un mot saisi et la liste des dossiers, objets et splines trouvés" loading="lazy" decoding="async"></a></figure></div>
 </section>
@@ -94,8 +94,8 @@
 
 <section id="performance">
 <h2>La vitesse en pratique</h2>
-<p>Mesuré avec la version 1.35 sur un PC avec un Core i3-12100F et une Radeon RX 570, sur un écran 60 Hz, en conduisant un bus 90 secondes sur chaque carte.</p>
-<ul><li><strong>Hamburg Linie 20</strong> avec 46 voitures : 60 fps constants. L’image la plus longue a pris 32 ms.</li><li><strong>X10 Berlin</strong> avec 187 voitures : 59 fps en moyenne, avec une pause de 0,3 seconde.</li></ul>
+<p>Mesuré avec la version 1.36 sur un PC avec un Core i3-12100F et une Radeon RX 570, en 1600×900 sans VSync, en conduisant un bus dans X10 Berlin.</p>
+<ul><li><strong>Sans mise à l’échelle</strong> : 107 fps en moyenne et 69 dans le 1 % le plus lent.</li><li><strong>Avec FSR 1 à 67 %</strong> : 147 fps en moyenne et 82 dans le 1 % le plus lent.</li></ul>
 <p>Un bouton de qualité, de Très bas à Ultra, change aussi la distance de vue et le nombre de tuiles chargées.</p>
 <p class="dim">C’est un seul PC et un seul test. Vos chiffres dépendent de la carte, de la carte graphique et de la quantité de trafic. Sur un PC à 2 cœurs ou 4 Go de RAM, le mode portable s’active tout seul.</p>
 </section>
@@ -158,7 +158,7 @@
   "applicationCategory": "DesignApplication",
   "applicationSubCategory": "Map editor",
   "operatingSystem": "Windows 10, Windows 11",
-  "softwareVersion": "1.35",
+  "softwareVersion": "1.36",
   "inLanguage": ["es", "en", "de", "fr", "pt", "ru", "zh", "it", "pl", "uk", "cs", "tr", "hu", "ro", "nl", "lb", "ja", "ko"],
   "license": "https://www.gnu.org/licenses/agpl-3.0.html",
   "isAccessibleForFree": true,

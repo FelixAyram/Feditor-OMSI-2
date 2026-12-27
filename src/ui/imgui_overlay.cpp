@@ -394,19 +394,13 @@ void ui_auto_view_button(int btn, bool down) {
     else PostMessageW(g_auto_hwnd, down ? WM_LBUTTONDOWN : WM_LBUTTONUP, down ? MK_LBUTTON : 0, lp);
 }
 
-void ui_auto_load() {
-    g_auto_init = true;
-    const char* sp = std::getenv("OMSI_UI_SCRIPT");
-    if (!sp || !*sp) return;
-    if (const char* d = std::getenv("OMSI_UI_SHOTS"); d && *d) g_auto_dir = std::filesystem::u8path(d);
-    std::ifstream in(std::filesystem::u8path(sp));
-    std::string line;
-    while (std::getline(in, line)) {
+// One script line as a step (false: empty or a comment).
+bool ui_auto_parse(std::string line, UiAutoStep& s) {
+    {
         while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
         std::size_t p = line.find_first_not_of(" \t");
-        if (p == std::string::npos || line[p] == '#') continue;
+        if (p == std::string::npos || line[p] == '#') return false;
         line = line.substr(p);
-        UiAutoStep s;
         const std::size_t sp1 = line.find(' ');
         s.op = line.substr(0, sp1);
         std::string rest = sp1 == std::string::npos ? std::string() : line.substr(sp1 + 1);
@@ -446,7 +440,20 @@ void ui_auto_load() {
             std::sscanf(rest.c_str(), "%f %f %f", &s.x, &s.y, &s.v);
             if (s.op == "wait") s.v = s.x;
         }
-        g_auto.push_back(std::move(s));
+    }
+    return true;
+}
+
+void ui_auto_load() {
+    g_auto_init = true;
+    const char* sp = std::getenv("OMSI_UI_SCRIPT");
+    if (!sp || !*sp) return;
+    if (const char* d = std::getenv("OMSI_UI_SHOTS"); d && *d) g_auto_dir = std::filesystem::u8path(d);
+    std::ifstream in(std::filesystem::u8path(sp));
+    std::string line;
+    while (std::getline(in, line)) {
+        UiAutoStep s;
+        if (ui_auto_parse(line, s)) g_auto.push_back(std::move(s));
     }
     g_auto_on = !g_auto.empty();
     if (g_auto_on) {
@@ -726,6 +733,14 @@ void set_ui_auto_hooks(std::function<void(const std::filesystem::path&)> shot, s
     g_auto_quit_hook = std::move(quit);
 }
 bool ui_auto_active() { return g_auto_on; }
+void ui_auto_push(const std::string& line) {
+    if (!g_auto_init) ui_auto_load();
+    UiAutoStep s;
+    if (!ui_auto_parse(line, s)) return;
+    g_auto.push_back(std::move(s));
+    g_auto_on = true; // (from here on the keys and the pointer are the script's, as with OMSI_UI_SCRIPT)
+}
+bool ui_auto_idle() { return g_auto_i >= g_auto.size(); }
 
 SHORT async_key(const int vk) {
     if (g_speed_test.block_keys) return 0; // (the camera is the test's)

@@ -156,6 +156,7 @@
                     const int place_total =
                         static_cast<int>(marquee.track_obj.size() + marquee.track_spl.size());
                     int place_done = 0;
+                    auto place_last_pump = std::chrono::steady_clock::now();
                     auto place_tick = [&](const char* kind) {
                         ++place_done;
                         auto& bst = panel.imgui_state();
@@ -167,7 +168,13 @@
                         bst.busy_progress =
                             place_total > 0 ? static_cast<float>(place_done) / static_cast<float>(place_total)
                                             : 1.f;
-                        if ((place_done % 2) == 0 || place_done == place_total) pump_editor_busy();
+                        // (a whole frame is drawn for the progress: every 2 items, pasting 2000 drew ~1000 of them and froze
+                        //  the editor 17 s in one frame; now at most every 100 ms)
+                        const auto now = std::chrono::steady_clock::now();
+                        if (now - place_last_pump >= std::chrono::milliseconds(100)) {
+                            place_last_pump = now;
+                            pump_editor_busy();
+                        }
                     };
                     {
                         auto& bst = panel.imgui_state();
@@ -195,13 +202,15 @@
                             place_tick("spline");
                         }
                     }
-                    for (int idx : marquee.track_obj) {
-                        if (idx >= 0 && static_cast<std::size_t>(idx) < edit_objects.size()) {
-                            const auto oid = edit_objects[static_cast<std::size_t>(idx)].id;
-                            for (auto& sp : scene_places) {
-                                if (sp.object_id == oid) sp.pinned = false;
-                            }
-                        }
+                    {
+                        std::unordered_set<std::int32_t> placed_ids; // (one pass over the places, not one per object)
+                        placed_ids.reserve(marquee.track_obj.size() * 2);
+                        for (int idx : marquee.track_obj)
+                            if (idx >= 0 && static_cast<std::size_t>(idx) < edit_objects.size())
+                                placed_ids.insert(edit_objects[static_cast<std::size_t>(idx)].id);
+                        if (!placed_ids.empty())
+                            for (auto& sp : scene_places)
+                                if (placed_ids.count(sp.object_id)) sp.pinned = false;
                     }
                     {
                         auto& bst = panel.imgui_state();
@@ -1404,7 +1413,9 @@
                             if (rail >= 0) {
                                 selected_spline = -1;
                                 selected_object = -1;
-                                if (paint_path_rail_fast(rail)) {
+                                // (painted by the press already, unless that found none there or it only chooses: Alt)
+                                if (!traffic_press_undo && !(GetAsyncKeyState(VK_MENU) & 0x8000)) push_undo("traffic_paint");
+                                if (traffic_press_undo || paint_path_rail_fast(rail)) {
                                     paint_drag_last_rail = rail;
                                     panel.set_status(omsi::ui::i18n::tr_lit("Painted path ") + std::to_string(
                                         path_rails[static_cast<std::size_t>(rail)].path_index));
@@ -3059,7 +3070,7 @@
                     static int s_sco_vis_tick = 0;
                     static double s_sco_vis_t = 0.0;
                     // (while tiles stream in, a few times a second: never, the lights froze for as long as it lasted)
-                    const bool sco_vis_tick = ++s_sco_vis_tick >= 4 && glfwGetTime() - s_sco_vis_t >= (stream_busy() ? 0.25 : 0.032);
+                    const bool sco_vis_tick = ++s_sco_vis_tick >= 4 && glfwGetTime() - s_sco_vis_t >= (stream_busy() ? 0.25 : 0.032 * keep_now.scripts_slower);
                     if (sco_vis_tick) {
                         s_sco_vis_tick = 0;
                         s_sco_vis_t = glfwGetTime();
@@ -5702,6 +5713,21 @@
             // mutation. Then any pending rail rebuild is flushed.
             auto _w_sco = main_watchdog.phase("path_editor_actions");
             if (sco_path_edit.active) {
+                if (sco_path_edit.before.valid) {
+                    // a field of the tab was changed: the step is how it was
+                    sco_path_edit.before.valid = false;
+                    std::swap(sco_path_edit.paths, sco_path_edit.before.paths);
+                    std::swap(sco_path_edit.tl, sco_path_edit.before.tl);
+                    std::swap(sco_path_edit.has_tl, sco_path_edit.before.has_tl);
+                    push_undo("sco_path_panel");
+                    std::swap(sco_path_edit.paths, sco_path_edit.before.paths);
+                    std::swap(sco_path_edit.tl, sco_path_edit.before.tl);
+                    std::swap(sco_path_edit.has_tl, sco_path_edit.before.has_tl);
+                }
+                // a button in the middle of a move: the path is left where it is first
+                if (sco_path_edit.req_new || sco_path_edit.req_duplicate || sco_path_edit.req_delete || sco_path_edit.req_paste ||
+                    sco_path_edit.req_save || sco_path_edit.req_exit || sco_path_edit.req_undo || sco_path_edit.req_redo)
+                    sco_path_finish_drag();
                 if (sco_path_edit.req_new) sco_start_new_path();
                 if (sco_path_edit.req_aa_toggle && edit_mode != EditMode::None) sco_path_edit.req_aa_toggle = false;
                 if (sco_path_edit.req_duplicate) sco_clone_sel_path();
@@ -6505,6 +6531,12 @@
                     {
                         omsi::GraphicsSettings gs = st.gfx;
                         gs.shadow_size = static_cast<int>(shadows_size);
+                        // ("Mantener FPS": the reflections and the mirrors at longer intervals while the PC falls behind)
+                        if (keep_now.reflect_every > 1) gs.reflect_every *= keep_now.reflect_every;
+                        if (keep_now.mirror_slower > 1) {
+                            const int mirror_was = gs.mirror_hz > 0 ? gs.mirror_hz : 60;
+                            gs.mirror_hz = (std::max)((std::min)(10, mirror_was), mirror_was / keep_now.mirror_slower);
+                        }
                         renderer.set_graphics_settings(gs); // (rebuilds only what changed)
                     }
                     if (moon_str > sun_str) {
@@ -6684,6 +6716,33 @@
                 ui::second::present(); // the second monitor's window, if there is one
                 static int s_pictures = 0; // (the driver compiles and uploads for a while after the first one)
                 if (s_pictures < 90 && ++s_pictures == 90) gfx::gpu::start_ready();
+                // What did not start (now or the time before), said once, over the picture it does have.
+                if (static bool s_told = false; s_pictures == 90 && boot_hidden_frames == 0 && !std::exchange(s_told, true)) {
+                    std::string what;
+                    for (const auto& n : gfx::gpu::take_news()) what += (what.empty() ? "" : ", ") + n;
+                    if (!what.empty()) {
+                        const std::string card = gfx::gpu::card_in_use();
+                        undo_toast_title = omsi::ui::i18n::tr_lit("La placa de video falló al iniciar");
+                        undo_toast_detail = what + ". " + omsi::ui::i18n::tr_lit("Ahora se usa: ") + gfx::backend::label(gfx::backend::active()) +
+                                            (card.empty() ? "" : " (" + card + ")") + ". " + omsi::ui::i18n::tr_lit("Se cambia en Ajustes > Gráficos.");
+                        undo_toast_until = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+                        panel.set_status(undo_toast_title + ": " + undo_toast_detail);
+                        log::warn("GFX_GPU: told the user: " + undo_toast_detail);
+                    }
+                }
+                // A single tile came in and the map has more: said, with the way out (there is nothing to walk to from it).
+                if (static bool s_seen = false; !s_seen && !cfg.beamng && s_pictures == 90 && boot_hidden_frames == 0 && !stream_busy() &&
+                                                std::chrono::steady_clock::now() > undo_toast_until) {
+                    s_seen = true;
+                    if (world.tiles().size() == 1 && cfg.global.tiles.size() > 1) {
+                        undo_toast_title = omsi::ui::i18n::tr_lit("Sólo se cargó una tesela");
+                        undo_toast_detail = omsi::ui::i18n::tr_lit("Las de alrededor no existen o no se pudieron leer. Elegí otro punto de entrada para ir al resto del mapa.");
+                        undo_toast_until = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+                        panel.set_status(undo_toast_title + ". " + undo_toast_detail);
+                        log::warn("editor: only tile (" + std::to_string(tile_gx) + "," + std::to_string(tile_gy) + ") of " +
+                                  std::to_string(cfg.global.tiles.size()) + " is in, entry " + std::to_string(cfg.entry_index));
+                    }
+                }
             } catch (const std::exception& ex) {
                 log::error(std::string("renderer.render: ") + ex.what());
                 static int s_failed = 0;
@@ -6749,9 +6808,7 @@
         }
         {
             auto _watch_end = main_watchdog.phase("frame.end_profiling_and_diag");
-            frame_profiler.end_frame(edit_objects.size(), scene_places.size(), spline_gpu.size(), renderer.chunk_count(),
-                                     world.tiles().size(), renderer.last_gpu_timing());
-
+            // (the frame's time is closed when the next one starts: loop_01)
             // Diagnostics: CAM_HITCH (tirón al orbitar/zoom) + MEM60 (RAM que crece sin techo).
             {
                 const bool cam_held = (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS) ||
@@ -6838,12 +6895,13 @@
         panel.collect_ui_settings(editor_ui_settings);
         editor_ui_settings.editor_tile_radius = editor_tile_radius;
         editor_ui_settings.editor_visual_radius_m = editor_visual_radius_m;
-        editor_ui_settings.vsync = renderer.vsync();
+        if (!panel.imgui_state().gfx.vrr) editor_ui_settings.vsync = renderer.vsync(); // (else off whatever was chosen)
         map::save_editor_ui_settings(cfg.global.root, editor_ui_settings);
     }
     // only tiles with edits: rewriting every loaded tile changed files nobody touched, and the edit copy is
     // compared with the map on exit to offer saving what really changed
     stream_join_bg_list_jobs(); // (the lists may be out with the streaming's worker: the tiles would be written empty)
+    if (!dirty_tile_keys.empty()) mark_tiles_that_trade();
     for (auto& tile : world.tiles_mut())
         if (dirty_tile_keys.count(tile_dirty_key(tile.grid_x, tile.grid_y))) sync_and_write_tile(tile);
     {

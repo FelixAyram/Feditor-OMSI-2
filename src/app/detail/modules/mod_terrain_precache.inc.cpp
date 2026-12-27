@@ -88,6 +88,7 @@
         for (auto& tc : terrain_chunks) {
             if (!tc.alive) continue;
             if (world.has_tile(tc.tile_gx, tc.tile_gy)) continue;
+            if (terrain_dirty_tiles.count(tile_key(tc.tile_gx, tc.tile_gy))) continue; // (sculpted, not saved yet)
             if (chebyshev_tile_dist(tc.tile_gx, tc.tile_gy, terrain_precache_center_gx,
                                     terrain_precache_center_gy) <= R)
                 continue;

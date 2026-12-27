@@ -1,5 +1,6 @@
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 #include "gfx/gfx_backend.hpp"
+#include "gfx/gpu_choice.hpp"
 
 #include "gfx/dx12/common/dx12_common.hpp"
 #include "gfx/dx12/o3d/internal.hpp"
@@ -55,6 +56,7 @@ bool HelloO3dRenderer::initialize(HWND__* hwnd, std::uint32_t width, std::uint32
     // presented - D3D12 only owns the resources, mirrored into GL (gfx/gl/gl_mirror.hpp).
     HWND sc_hwnd = hwnd;
     if (gfx::backend::use_opengl()) {
+        gfx::gpu::start_begin(nullptr);
         if (!gl_initialize(hwnd)) {
             omsi::log::error("OpenGL backend: no usable OpenGL 3.3 context");
             shutdown();
@@ -86,6 +88,7 @@ bool HelloO3dRenderer::initialize(HWND__* hwnd, std::uint32_t width, std::uint32
             width_ = width;
             height_ = height;
         }
+        gfx::gpu::start_made();
         omsi::log::info(gl_ ? "hello o3d renderer ready (OpenGL)" : "hello o3d renderer ready");
         return true;
     } catch (const std::exception& ex) {

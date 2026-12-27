@@ -25,11 +25,35 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.35](#novedades-de-la-135) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.36](#novedades-de-la-136) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.36
+
+![Feditor abre con las fotos de tus mapas](docs/assets/screens/explorador-mapas.jpg)
+
+| Cruce de Innsbruck | Armá tu línea |
+|---|---|
+| ![Un cruce de Innsbruck generado, con sus islas](docs/assets/screens/cruce-innsbruck.jpg) | ![La ventana para armar una línea propia sobre la foto aérea](docs/assets/screens/arma-tu-linea.jpg) |
+
+- **Más FPS:** FSR 1 y FSR 3.1 agrandan una imagen más chica, Mantener FPS baja la escala sola para sostener 30 o 60, y hay un límite de FPS. Con FSR 1 al 67 %, X10 Berlin manejando un bus pasó de 107 a 147 fps de media, y de 69 a 82 en el 1 % más lento.
+- **DLSS, experimental:** para placas NVIDIA RTX. Su licencia no deja incluirlo: Ajustes dice qué archivos de NVIDIA hay que agregar. No lo probamos en una RTX.
+- **Elegí la resolución:** ventana, pantalla completa sin bordes o una resolución propia, en el monitor que quieras.
+- **Notebooks y PC viejas:** Sombreado simple y Reflejos fijos de OMSI alivian la placa de video.
+- **Abre siempre con tus mapas:** la ventana vieja del comienzo ya no está. En el explorador también cambiás la carpeta de OMSI 2, abrís un mapa sólo para ver y elegís los gráficos.
+- **Armá tu línea:** ¿no está publicada? Tocá su recorrido y sus paradas en el mapa, y Feditor hace el resto.
+- **Líneas completas:** cuando la empresa publica una línea en tramos, entran todos. La vista previa tiene un buscador de paradas.
+- **Calles más parejas:** menos lomos y cuestas imposibles, muchos menos carriles que se cortan, calles que pasan por debajo de las vías, e islas y carriles más parecidos a los reales en los cruces.
+- **Varios objetos a la vez:** + Agregar deja marcar varios juntos, también entre los que usa otro de tus mapas.
+- **Deshacer y rehacer, revisados:** probamos crear, mover, borrar, pegar, reemplazar, pintar y esculpir con cientos de pasos y corregimos lo que fallaba.
+- **Guardar sin perder calles:** al guardar, algunas calles y objetos podían no volver al abrir el mapa de nuevo.
+- **Guardar objetos sin dañar acentos:** al guardar los paths de un .sco, las letras como ß, ü o ñ quedaban ilegibles para OMSI. Si editaste paths con una versión anterior, la copia .bak que está al lado del archivo tiene el original.
+- **Lluvia más liviana** y sin rayas con FSR 3.1.
+
+Medido con un Core i3-12100F, una Radeon RX 570 y 1600×900, sin VSync. Las 1004 pruebas automáticas del simulador salen bien. Esta versión no se revisó dentro de OMSI 2. Los cambios en calles y cruces piden generar el mapa de nuevo.
 
 ## Novedades de la 1.35
 
@@ -45,6 +69,8 @@ está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 - **Agregar un bus ya no congela el editor:** buscar su archivo de destinos (.hof) podía frenarlo hasta 47 segundos. Ahora se busca aparte y los carteles se completan después.
 - **Tráfico en mapas que quedaban vacíos:** cuando un mapa no dice qué autos usa, Feditor toma los de su grupo por defecto. En la prueba había 23 autos a los 3 segundos.
 - **Cambiar de mapa sin cierres:** el editor podía cerrarse si los horarios cambiaban mientras sus buses circulaban.
+- **Guardar ya no pierde calles en los bordes:** las calles y objetos apoyados justo en el borde de un tile podían perderse o quedar repetidos al guardar. Ahora cada uno se guarda una sola vez, en su tile. Lo que ya se perdió con una versión anterior no vuelve solo: si te falta algo cerca de un borde, buscalo en una copia de tu mapa.
+- **Abrir un mapa no mueve sus calles:** al cargarlo, una calle que no coincidía exacto con el final de la anterior se corría hasta tocarla, y quedaba así si guardabas.
 - **Deshacer no toca el resto del mapa:** Ctrl+Z podía borrar lo que se había cargado después de ese paso. Al guardar, esos tiles quedaban vacíos.
 - **Vista del conductor (F1) sin saltos:** el tablero saltaba hasta 19 píxeles de un cuadro al otro. Ahora son 2 o 3.
 - **Buscador de líneas por país:** primero el país, después el número, la empresa o el barrio en un solo campo. Una vez leído el país, la búsqueda anda sin internet.

@@ -54,6 +54,7 @@
     // Its vehicles as its last step left them, for the bus: the traffic itself belongs to its thread while a step runs.
     std::vector<float> ai_bodies_snap; // x, y, half length, half width of every section
     std::vector<std::array<float, 16>> ai_body_mats_snap; // the front sections
+    std::vector<float> ai_boxes_snap; // x y z, forward x y, half length, half width, speed of every section's box
     struct VehMatlChange {
         std::string slot_key;  // "mc:<tex>#<occurrence>" as mesh.cpp names the slot
         std::string var;
@@ -138,7 +139,7 @@
             std::filesystem::path file;
             std::vector<omsi::o3d::Vertex> base; // as put up
             std::vector<float> now;              // position and normal of each, as shown
-            float key[21]{};                     // what `now` was made for
+            float key[22]{};                     // what `now` was made for
         };
         bool vol = false;        // it stands on them
         bool wset_own = false;   // set up by hand (its file in .feditor/ruedas)
@@ -2794,6 +2795,8 @@
                (glfw_key == GLFW_KEY_RIGHT && (bus_view_inputs.held(VA::interiorcam_minus) || bus_view_inputs.held(VA::interiorcam_plus)));
     };
 
+#include "mod_bus_dodge.inc.cpp"
+
     // Test autopilot (OMSI_TEST_AUTOPILOT=1): pure pursuit along the spline the bus was spawned on and
     // the splines chained to it (next_id / prev_id), 30 km/h, analog controls into openOMSI.
     struct BusAutopilot {
@@ -2808,15 +2811,19 @@
         bool ai = false;                    // AI driving on the path network (P)
         int track = -1;                     // index into the track list, -1 = spline mode
         std::vector<std::array<float, 3>> route; // x, y, z every ~1 m
+        std::vector<std::array<float, 2>> room;  // per route point: its road to the left and right (dodge_edges)
         std::size_t next_entry = 0;         // first entry not resolved yet (streamed later)
         std::size_t route_i = 0;            // nearest route point
         float resolve_t = 0.f;
+        BusDodge dodge;                     // round the traffic (the AI driving too)
     } autopilot;
     // One track entry (spline lane or .sco path) as world points every ~1 m, oriented to start near
-    // `from` (the end of the route so far) when the path can be driven both ways.
+    // `from` (the end of the route so far) when the path can be driven both ways. `edges`: how far its road
+    // reaches to each side of it (dodge_edges).
     auto track_entry_points = [&](const omsi::tt::TrackEntry& e, const std::array<float, 3>* from,
-                                  std::vector<std::array<float, 3>>& out) -> bool {
+                                  std::vector<std::array<float, 3>>& out, std::array<float, 2>* edges = nullptr) -> bool {
         out.clear();
+        if (edges) *edges = {1.75f, 1.75f}; // (over a crossing: about its own lane)
         for (const auto& sp : edit_splines) {
             if (sp.id != e.id) continue;
             const auto def = spline::load_sli_shared(sp.sli_path);
@@ -2841,6 +2848,21 @@
                 reverse = d2(out.back()) < d2(out.front());
             }
             if (reverse) std::reverse(out.begin(), out.end());
+            if (edges && def && e.path_index >= 0 && static_cast<std::size_t>(e.path_index) < def->paths.size()) {
+                const auto& own = def->paths[static_cast<std::size_t>(e.path_index)];
+                const std::size_t m = out.size() / 2;
+                const float tx = out[m][0] - out[m - 1][0], ty = out[m][1] - out[m - 1][1], tn = (std::max)(std::hypot(tx, ty), 1e-3f);
+                const auto at = [&](const auto& pp) { return spline::evaluate_spline(sp, sp.length * 0.5f, pp.lateral, pp.height); };
+                const auto p0 = at(own);
+                std::vector<DodgeLane> beside;
+                for (const auto& pp : def->paths) {
+                    if (&pp == &own || pp.typ != 0) continue;
+                    const auto q = at(pp);
+                    beside.push_back(DodgeLane{((q.x - p0.x) * ty - (q.y - p0.y) * tx) / tn, (pp.width > 0.1f ? pp.width : 3.f) * 0.5f,
+                                               own.direction != 2 && pp.direction == own.direction});
+                }
+                *edges = dodge_edges((own.width > 0.1f ? own.width : 3.f) * 0.5f, beside);
+            }
             return true;
         }
         // (by the index: going through every object for each departure not near held the picture up)
@@ -2884,10 +2906,12 @@
         if (ap.track < 0 || static_cast<std::size_t>(ap.track) >= tracks.size()) return;
         const auto& tr = tracks[static_cast<std::size_t>(ap.track)];
         std::vector<std::array<float, 3>> pts;
+        std::array<float, 2> edges{};
         while (ap.next_entry < tr.entries.size()) {
             const std::array<float, 3>* from = ap.route.empty() ? nullptr : &ap.route.back();
-            if (!track_entry_points(tr.entries[ap.next_entry], from, pts)) break;
+            if (!track_entry_points(tr.entries[ap.next_entry], from, pts, &edges)) break;
             ap.route.insert(ap.route.end(), pts.begin(), pts.end());
+            ap.room.insert(ap.room.end(), pts.size(), edges);
             ++ap.next_entry;
         }
     };
@@ -2931,34 +2955,13 @@
             if (edit_splines[i].id == id) return static_cast<int>(i);
         return -1;
     };
-    // How far along `route` (from point i0, within `reach` metres) the first AI car or towed section stands on
-    // it (1e9: none). A body is on the route where a route point lies within its footprint (a circle of most of
-    // its half length): a car crossing ahead or standing in the lane, not one in the next lane.
-    auto traffic_gap_on_route = [&](const std::vector<std::array<float, 3>>& route, std::size_t i0, float reach) -> float {
-        if (ai_bodies_snap.empty() || i0 + 1 >= route.size()) return 1e9f; // (the copy: `ai_traffic` waits for its tick)
-        const std::vector<float>& buf = ai_bodies_snap;
-        const std::size_t n = buf.size() / 4;
-        if (n == 0) return 1e9f;
-        const auto& o = route[i0];
-        std::vector<std::size_t> close_k;
-        for (std::size_t k = 0; k < n; ++k)
-            if (std::hypot(buf[k * 4] - o[0], buf[k * 4 + 1] - o[1]) < reach + 12.f) close_k.push_back(k);
-        if (close_k.empty()) return 1e9f;
-        float acc = 0.f;
-        for (std::size_t i = i0 + 1; i < route.size() && acc < reach; ++i) {
-            acc += std::hypot(route[i][0] - route[i - 1][0], route[i][1] - route[i - 1][1]);
-            for (const auto k : close_k) {
-                const float* q = &buf[k * 4];
-                const float r = (std::min)((std::max)(q[2] * 0.85f, q[3] + 0.4f), 5.f);
-                const float dx = q[0] - route[i][0], dy = q[1] - route[i][1];
-                if (dx * dx + dy * dy < r * r) return (std::max)(0.f, acc - r);
-            }
-        }
-        return 1e9f;
-    };
     auto run_autopilot = [&](OmsiBusInst& b, float dt) {
         auto& ap = autopilot;
-        if (!ap.on || (!ap.ai && ap.track < 0 && (ap.spline < 0 || ap.spline >= static_cast<int>(edit_splines.size())))) return;
+        if (!ap.on) {
+            (void)dodge_let_go(b.oo, dt);
+            return;
+        }
+        if (!ap.ai && ap.track < 0 && (ap.spline < 0 || ap.spline >= static_cast<int>(edit_splines.size()))) return;
         OoStatus st{};
         oo_status(b.oo, &st);
         ap.t += dt;
@@ -2999,35 +3002,30 @@
                 }
             }
             const float v = (std::max)(st.speed_kmh / 3.6f, 0.f);
-            const float look = (std::max)(7.f, v * 1.3f);
+            const float usual = (std::max)(7.f, v * 1.3f);
+            // round the AI traffic on the way ahead, else up to it at a braking distance
+            const DodgeWay way{ap.route, ap.room};
+            const DodgeOrder od = bus_dodge(b, ap.dodge, way, ap.route_i, st.speed_kmh / 3.6f, dt, usual, false);
             std::size_t ti = ap.route_i;
-            float acc = 0.f;
-            while (ti + 1 < ap.route.size() && acc < look) {
-                acc += std::hypot(ap.route[ti + 1][0] - ap.route[ti][0], ap.route[ti + 1][1] - ap.route[ti][1]);
-                ++ti;
-            }
+            float aim_x = 0.f, aim_y = 0.f;
+            dodge_aim(way, b.doc.bbox_half_x, ap.route_i, od.off, od.look > 0.f ? od.look : usual, ti, aim_x, aim_y);
             const bool at_end = ti + 1 >= ap.route.size() && ap.next_entry >= tracks[static_cast<std::size_t>(ap.track)].entries.size();
             const float h = b.heading_deg * 3.14159265f / 180.f;
-            const float dx = ap.route[ti][0] - b.x, dy = ap.route[ti][1] - b.y;
+            const float dx = aim_x - b.x, dy = aim_y - b.y;
             const float fwd = dx * std::sin(h) + dy * std::cos(h), right = dx * std::cos(h) - dy * std::sin(h);
             const float alpha = std::atan2(right, fwd);
             const float dist_t = (std::max)(std::sqrt(dx * dx + dy * dy), 1.f);
-            const float steer = std::clamp(2.f * std::sin(alpha) / dist_t / (std::max)(oo_inv_min_turn_radius(b.oo), 0.01f), -1.f, 1.f);
+            const float steer = od.gear < 0 ? 0.f : std::clamp(2.f * std::sin(alpha) / dist_t / (std::max)(oo_inv_min_turn_radius(b.oo), 0.01f), -1.f, 1.f);
             // slower into bends: the curvature of the route ahead
             float target_kmh = std::fabs(steer) > 0.5f ? 15.f : (std::fabs(steer) > 0.2f ? 22.f : 35.f);
             if (at_end) target_kmh = (std::min)(target_kmh, dist_t * 2.f);
-            // the AI traffic on the route ahead: keep a braking distance to it, stop 3 m behind it
-            bool held = false;
-            {
-                const float gap = traffic_gap_on_route(ap.route, ap.route_i, 50.f) - (b.doc.bbox_half_y + b.doc.bbox_offset_y);
-                if (gap < 1e8f) {
-                    target_kmh = (std::min)(target_kmh, std::sqrt(2.f * 2.5f * (std::max)(gap - 3.f, 0.f)) * 3.6f);
-                    held = gap < 3.5f;
-                }
-            }
+            if (od.traffic) target_kmh = (std::min)(target_kmh, od.vmax);
+            const bool held = od.gear == 0 || (od.traffic && od.vmax < 1.f);
             const float e = target_kmh - st.speed_kmh;
-            const float thr = (at_end && dist_t < 4.f) || held ? 0.f : std::clamp(e * 0.08f, 0.f, 0.8f);
-            const float brk = (at_end && dist_t < 4.f) || held ? 0.6f : (e < -4.f ? std::clamp(-e * 0.06f, 0.f, 0.6f) : (target_kmh < 1.f ? 0.4f : 0.f));
+            float thr = (at_end && dist_t < 4.f) || held ? 0.f : std::clamp(e * 0.08f, 0.f, 0.8f);
+            float brk = (at_end && dist_t < 4.f) || held ? 0.6f : (e < -4.f ? std::clamp(-e * 0.06f, 0.f, 0.6f) : (target_kmh < 1.f ? 0.4f : 0.f));
+            if (od.traffic && e < -1.5f) brk = (std::max)(brk, std::clamp(-e * 0.1f, 0.f, 0.8f)); // (for somebody: in time)
+            if (od.gear < 0) dodge_back_pedals(od.vmax, st.speed_kmh, thr, brk);
             oo_set_analog(b.oo, 1, thr, brk, steer);
             ap.dist += std::hypot(b.x - ap.last_x, b.y - ap.last_y);
             ap.last_x = b.x;
@@ -3043,7 +3041,10 @@
                           std::to_string(ap.err_sum / (std::max)(ap.err_n, 1)) + ") entry " + std::to_string(ap.next_entry) + "/" +
                           std::to_string(tracks[static_cast<std::size_t>(ap.track)].entries.size()) + " route " +
                           std::to_string(ap.route_i) + "/" + std::to_string(ap.route.size()) + " steer=" + std::to_string(steer) +
-                          " rpm=" + std::to_string(st.engine_rpm));
+                          " rpm=" + std::to_string(st.engine_rpm) +
+                          (od.traffic ? " traffic: at most " + std::to_string(od.vmax) + " km/h, " + std::to_string(od.off) + " m beside, gear " +
+                                            std::to_string(od.gear) + ", stood " + std::to_string(ap.dodge.wait) + " s"
+                                      : ""));
             }
             return;
         }
@@ -3447,6 +3448,7 @@
         std::vector<AiLane> plan;            // lanes appended to the route, in order
         std::vector<std::array<float, 3>> route;
         std::vector<int> route_lane;         // per route point: index into plan
+        std::vector<std::array<float, 2>> room; // per route point: its road to the left and right (dodge_edges)
         std::size_t route_i = 0;
         int light_state = -2;                // last logged light decision
         std::vector<std::size_t> lit;        // rail chunks highlighted
@@ -3458,9 +3460,27 @@
         const int pi = static_cast<int>(ai_drive.plan.size());
         ai_drive.plan.push_back(l);
         const std::size_t n = pts.size();
+        std::array<float, 2> edges{1.75f, 1.75f}; // (over a crossing: about its own lane)
+        if (const auto& own = ai_net.paths[static_cast<std::size_t>(l.path)]; !own.from_object && n >= 2) {
+            const std::size_t m = n / 2;
+            const float way = l.rev ? -1.f : 1.f;
+            const float tx = (pts[m][0] - pts[m - 1][0]) * way, ty = (pts[m][1] - pts[m - 1][1]) * way, tn = (std::max)(std::hypot(tx, ty), 1e-3f);
+            std::vector<DodgeLane> beside; // (the paths of one spline lie one after the other)
+            const auto look_at = [&](std::size_t k) {
+                const auto& o = ai_net.paths[k];
+                if (o.from_object || o.owner != own.owner) return false;
+                const auto& q = o.pts[o.pts.size() / 2];
+                beside.push_back(DodgeLane{((q[0] - pts[m][0]) * ty - (q[1] - pts[m][1]) * tx) / tn, o.width * 0.5f, own.dir != 2 && o.dir == own.dir});
+                return true;
+            };
+            for (std::size_t k = static_cast<std::size_t>(l.path); k > 0 && look_at(k - 1); --k) {}
+            for (std::size_t k = static_cast<std::size_t>(l.path) + 1; k < ai_net.paths.size() && look_at(k); ++k) {}
+            edges = dodge_edges(own.width * 0.5f, beside);
+        }
         for (std::size_t k = 0; k < n; ++k) {
             if (k == 0 && !ai_drive.route.empty()) continue; // shared joint
             ai_drive.route.push_back(l.rev ? pts[n - 1 - k] : pts[k]);
+            ai_drive.room.push_back(edges);
             ai_drive.route_lane.push_back(pi);
         }
     };
@@ -3819,18 +3839,20 @@
         }
         ai_extend();
         const float v = (std::max)(st.speed_kmh / 3.6f, 0.f);
-        const float look = (std::max)(6.f, v * 1.2f);
+        const float usual = (std::max)(6.f, v * 1.2f);
+        // round the AI traffic on the way ahead, else up to it at a braking distance (the stress drive never)
+        static const bool s_press_on = std::getenv("OMSI_TEST_FULL_SPEED") != nullptr;
+        const DodgeWay way{ai_drive.route, ai_drive.room};
+        const DodgeOrder od = s_press_on ? DodgeOrder{}
+                                         : bus_dodge(b, autopilot.dodge, way, ai_drive.route_i, st.speed_kmh / 3.6f, dt, usual, ai_drive.light_state == 1);
         std::size_t ti = ai_drive.route_i;
-        float acc = 0.f;
-        while (ti + 1 < ai_drive.route.size() && acc < look) {
-            acc += std::hypot(ai_drive.route[ti + 1][0] - ai_drive.route[ti][0], ai_drive.route[ti + 1][1] - ai_drive.route[ti][1]);
-            ++ti;
-        }
+        float aim_x = 0.f, aim_y = 0.f;
+        dodge_aim(way, b.doc.bbox_half_x, ai_drive.route_i, od.off, od.look > 0.f ? od.look : usual, ti, aim_x, aim_y);
         const float h = b.heading_deg * 3.14159265f / 180.f;
-        const float dx = ai_drive.route[ti][0] - b.x, dy = ai_drive.route[ti][1] - b.y;
+        const float dx = aim_x - b.x, dy = aim_y - b.y;
         const float fwd = dx * std::sin(h) + dy * std::cos(h), right = dx * std::cos(h) - dy * std::sin(h);
         const float dist_t = (std::max)(std::hypot(dx, dy), 1.f);
-        const float steer = std::clamp(2.f * std::sin(std::atan2(right, fwd)) / dist_t / (std::max)(oo_inv_min_turn_radius(b.oo), 0.01f), -1.f, 1.f);
+        const float steer = od.gear < 0 ? 0.f : std::clamp(2.f * std::sin(std::atan2(right, fwd)) / dist_t / (std::max)(oo_inv_min_turn_radius(b.oo), 0.01f), -1.f, 1.f);
         // speed: the lane's limit (else 50), bends ahead (curvature over 40 m), lights, route end
         const auto& cur = ai_net.paths[static_cast<std::size_t>(ai_drive.plan[static_cast<std::size_t>(ai_drive.route_lane[ai_drive.route_i])].path)];
         float target = cur.speed_limit > 1.f ? cur.speed_limit : 50.f;
@@ -3871,11 +3893,7 @@
                 rest += std::hypot(ai_drive.route[i][0] - ai_drive.route[i - 1][0], ai_drive.route[i][1] - ai_drive.route[i - 1][1]);
             if (rest < 80.f) target = (std::min)(target, std::sqrt(2.f * 1.5f * (std::max)(rest - 2.f, 0.f)) * 3.6f);
         }
-        // the AI traffic on the route ahead: keep a braking distance to it, stop 3 m behind it
-        {
-            const float gap = traffic_gap_on_route(ai_drive.route, ai_drive.route_i, 50.f) - (b.doc.bbox_half_y + b.doc.bbox_offset_y);
-            if (gap < 1e8f) target = (std::min)(target, std::sqrt(2.f * 2.5f * (std::max)(gap - 3.f, 0.f)) * 3.6f);
-        }
+        if (od.traffic) target = (std::min)(target, od.vmax);
         // traffic lights: the first lane ahead (within 70 m) controlled by a light
         const float front = b.doc.bbox_half_y + b.doc.bbox_offset_y; // origin -> front bumper
         float stop_at = 0.f;
@@ -3955,8 +3973,10 @@
         }
         const float e = target - st.speed_kmh;
         if (target < 1.f) brk = (std::max)(brk, 0.6f); // an automatic creeps: hold it
-        const float thr = brk > 0.f ? 0.f : std::clamp(e * 0.08f, 0.f, full_bend_brake ? 0.f : (s_full_speed > 0.f ? 1.f : 0.85f));
+        float thr = brk > 0.f ? 0.f : std::clamp(e * 0.08f, 0.f, full_bend_brake ? 0.f : (s_full_speed > 0.f ? 1.f : 0.85f));
         if (brk == 0.f && e < -3.f && s_full_speed <= 0.f) brk = std::clamp(-e * 0.05f, 0.f, 0.7f);
+        if (od.traffic && e < -1.5f) brk = (std::max)(brk, std::clamp(-e * 0.1f, 0.f, 0.8f)); // (for somebody: in time)
+        if (od.gear < 0) dodge_back_pedals(od.vmax, st.speed_kmh, thr, brk);
         oo_set_analog(b.oo, 1, thr, brk, steer);
         if (bus_ai_paths_visible) {
             const auto h0 = std::chrono::steady_clock::now();

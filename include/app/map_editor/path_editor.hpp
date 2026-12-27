@@ -58,6 +58,15 @@ struct PathEditorState {
     sco::ScoTrafficLightsGroup snap_tl;
     bool snap_has_tl = false;
 
+    [[nodiscard]] bool differs() const { return paths != snap_paths || has_tl != snap_has_tl || !(tl == snap_tl); }
+    // A field changed in the tab: how all was before it, for the run loop to push as the undo step (one for a whole drag).
+    struct Before {
+        bool valid = false;
+        std::vector<sco::ScoPath> paths;
+        sco::ScoTrafficLightsGroup tl;
+        bool has_tl = false;
+    } before;
+
     // Set by any mutation (panel or 3D) that needs the rails re-uploaded.
     bool rebuild_requested = false;
 

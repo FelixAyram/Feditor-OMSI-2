@@ -61,6 +61,8 @@ struct MapEditorImGuiArgs {
     // Catálogo: browser ImGui (sin GetOpenFileName). for_spline = herramienta Spline activa.
     std::function<void(std::filesystem::path path, bool for_spline)> catalog_on_file_picked;
     std::function<void(std::filesystem::path dir, bool for_spline)> catalog_on_dir_picked;
+    // several files and whole folders at once
+    std::function<void(std::vector<std::filesystem::path> files, std::vector<std::filesystem::path> dirs, bool for_spline)> catalog_on_many_picked;
     std::filesystem::path omsi_root;
     EditorAdjustHudImGui* adjust_hud = nullptr;
     EditorShortcutTable* shortcuts = nullptr;
@@ -107,7 +109,7 @@ void invalidate_catalog_thumb_cache(const std::filesystem::path& src = {});
 void set_catalog_thumb_srv_evictor(std::function<void(const std::filesystem::path&)> fn);
 
 void catalog_browser_open(EditorSidePanelImGuiState& st, const std::filesystem::path& start_dir, bool for_spline,
-                          bool pick_directory);
+                          bool pick_directory, bool from_map = false);
 void rebuild_spawn_random_folder_pool(EditorSidePanelImGuiState& st);
 
 void catalog_browser_draw(const MapEditorImGuiArgs& args);

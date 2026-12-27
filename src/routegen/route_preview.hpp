@@ -37,6 +37,7 @@ struct PreviewLine {
     LineVariant v;
     std::vector<V2d> pts;
     std::vector<V2d> stops;
+    std::vector<std::string> stop_names; // of each of them ("" not known)
     double km = 0;
     std::string error; // its route could not be read
 };

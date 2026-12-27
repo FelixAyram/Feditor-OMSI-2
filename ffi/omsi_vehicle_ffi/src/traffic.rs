@@ -155,6 +155,13 @@ fn random_types(root: &Path, map_dir: &Path) -> RandomTypes {
             let ty = read.entry(lower).or_insert_with(|| {
                 let path = omsi_cfg::resolve_path(root, &v.file);
                 match VehicleType::load_ai(root, &path) {
+                    // (a rider the editor cannot pose: one of its own in his place, or nobody)
+                    Ok(t) if !t.def.is_rail() && two_wheels::on_bones(&t.def) => {
+                        let own = two_wheels::stand_in(root, &t.def);
+                        let by = own.as_ref().and_then(|o| o.def.path.file_name()).map_or("nobody".into(), |n| n.to_string_lossy().into_owned());
+                        say(0, &format!("traffic: {} has its rider on bones: {by} in its place", v.file));
+                        own.map(Arc::new)
+                    }
                     Ok(t) => (!t.def.is_rail() && !matches!(t.def.kind, omsi_vehicle::vehicle::VehicleKind::Other(3))).then(|| Arc::new(t)),
                     Err(e) => {
                         say(1, &format!("traffic: AI vehicle {}: {e}", v.file));
@@ -1058,6 +1065,34 @@ pub extern "C" fn oo_traffic_bodies(t: *mut OoTraffic, out: *mut f32, cap: usize
             }
         }
         unsafe { std::ptr::copy_nonoverlapping(v.as_ptr() as *const f32, out, v.len() * 4) };
+        v.len()
+    })
+}
+
+/// Every car and towed section as the box it is, turned: its middle x, y, the height it stands at, its forward
+/// x, y, half length, half width, speed along that in m/s (8 floats each, at most `cap`). The editor's bus
+/// autopilot drives round them.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_traffic_boxes(t: *mut OoTraffic, out: *mut f32, cap: usize) -> usize {
+    if out.is_null() {
+        return 0;
+    }
+    with_t(t, 0, |t| {
+        let mut v: Vec<[f32; 8]> = Vec::new();
+        for c in &t.sim.cars {
+            let speed = c.state.speed;
+            let own = (c.vehicle.position, c.vehicle.heading, c.vehicle.ty.def.bounding_box.unwrap_or([1.8, 4.5, 1.5, 0.0, 0.0, 0.7]));
+            let towed = c.vehicle.trailers.iter().map(|tp| (tp.position, tp.heading, tp.ty.def.bounding_box.unwrap_or([2.0, 6.0, 2.0, 0.0, 0.0, 1.0])));
+            for (at, heading, bb) in std::iter::once(own).chain(towed) {
+                if v.len() >= cap {
+                    break;
+                }
+                let (sin, cos) = heading.to_radians().sin_cos();
+                let (x, y) = (at.x + cos * bb[3] as f64 + sin * bb[4] as f64, at.y - sin * bb[3] as f64 + cos * bb[4] as f64);
+                v.push([x as f32, y as f32, at.z as f32, sin as f32, cos as f32, bb[1] * 0.5, bb[0] * 0.5, speed]);
+            }
+        }
+        unsafe { std::ptr::copy_nonoverlapping(v.as_ptr() as *const f32, out, v.len() * 8) };
         v.len()
     })
 }

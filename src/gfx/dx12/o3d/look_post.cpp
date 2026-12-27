@@ -8,13 +8,16 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 
 namespace omsi::gfx::dx12 {
 namespace {
 
 const char* const kLookHlsl = R"(
-cbuffer C : register(b0) { float4 k0; float4 k1; float4 k2; float4 k3; float4 k4; };
+cbuffer C : register(b0) { float4 k0; float4 k1; float4 k2; float4 k3; float4 k4; float4 k5; float4 k6; };
 Texture2D tA : register(t0);
 #ifdef MS_DEPTH
 Texture2DMS<float> tDepthMs : register(t1);
@@ -33,6 +36,11 @@ VO VSMain(uint id : SV_VertexID) {
 }
 float Ign(float2 p) { return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715)))); }
 float Luma(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
+// uv = 0..1 over what is drawn, which may be a corner of tA and tB (k5, k6: its size, then the last place inside it)
+float4 At(SamplerState s, float2 uv) { return tA.SampleLevel(s, min(uv * k5.xy, k5.zw), 0); }
+#ifndef MS_DEPTH
+float4 Bt(SamplerState s, float2 uv) { return tB.SampleLevel(s, min(uv * k6.xy, k6.zw), 0); }
+#endif
 
 #ifdef MS_DEPTH
 // k0.xy = depth size / target size, k0.z k0.w = inv(view z) as z * k0.z + k0.w
@@ -49,15 +57,15 @@ float PSLinZ(VO i) : SV_Target {
 // FXAA (Lottes' short form with an edge walk): k0.xy = 1 / size
 float4 PSFxaa(VO i) : SV_Target {
     const float2 px = k0.xy;
-    const float3 cM = tA.SampleLevel(sP, i.uv, 0).rgb;
+    const float3 cM = At(sP, i.uv).rgb;
     const float lM = Luma(cM);
-    const float lN = Luma(tA.SampleLevel(sP, i.uv + float2(0, -px.y), 0).rgb), lS = Luma(tA.SampleLevel(sP, i.uv + float2(0, px.y), 0).rgb);
-    const float lW = Luma(tA.SampleLevel(sP, i.uv + float2(-px.x, 0), 0).rgb), lE = Luma(tA.SampleLevel(sP, i.uv + float2(px.x, 0), 0).rgb);
+    const float lN = Luma(At(sP, i.uv + float2(0, -px.y)).rgb), lS = Luma(At(sP, i.uv + float2(0, px.y)).rgb);
+    const float lW = Luma(At(sP, i.uv + float2(-px.x, 0)).rgb), lE = Luma(At(sP, i.uv + float2(px.x, 0)).rgb);
     const float hi = max(lM, max(max(lN, lS), max(lW, lE))), lo = min(lM, min(min(lN, lS), min(lW, lE)));
     const float range = hi - lo;
     if (range < max(0.035, hi * 0.11)) return float4(cM, 1.0);
-    const float lNW = Luma(tA.SampleLevel(sP, i.uv + float2(-px.x, -px.y), 0).rgb), lNE = Luma(tA.SampleLevel(sP, i.uv + float2(px.x, -px.y), 0).rgb);
-    const float lSW = Luma(tA.SampleLevel(sP, i.uv + float2(-px.x, px.y), 0).rgb), lSE = Luma(tA.SampleLevel(sP, i.uv + float2(px.x, px.y), 0).rgb);
+    const float lNW = Luma(At(sP, i.uv + float2(-px.x, -px.y)).rgb), lNE = Luma(At(sP, i.uv + float2(px.x, -px.y)).rgb);
+    const float lSW = Luma(At(sP, i.uv + float2(-px.x, px.y)).rgb), lSE = Luma(At(sP, i.uv + float2(px.x, px.y)).rgb);
     const float eh = abs(lNW - 2.0 * lN + lNE) + 2.0 * abs(lW - 2.0 * lM + lE) + abs(lSW - 2.0 * lS + lSE);
     const float ev = abs(lNW - 2.0 * lW + lSW) + 2.0 * abs(lN - 2.0 * lM + lS) + abs(lNE - 2.0 * lE + lSE);
     const bool horz = eh >= ev;
@@ -72,8 +80,8 @@ float4 PSFxaa(VO i) : SV_Target {
     bool doneA = false, doneB = false;
     float dist = 1.0;
     [unroll] for (int s = 0; s < 8; ++s) {
-        if (!doneA) { dA = dist; eA = Luma(tA.SampleLevel(sL, base - along * dist, 0).rgb) - lEdge; doneA = abs(eA) >= gS; }
-        if (!doneB) { dB = dist; eB = Luma(tA.SampleLevel(sL, base + along * dist, 0).rgb) - lEdge; doneB = abs(eB) >= gS; }
+        if (!doneA) { dA = dist; eA = Luma(At(sL, base - along * dist).rgb) - lEdge; doneA = abs(eA) >= gS; }
+        if (!doneB) { dB = dist; eB = Luma(At(sL, base + along * dist).rgb) - lEdge; doneB = abs(eB) >= gS; }
         dist += s < 3 ? 1.0 : 2.5;
     }
     const float dMin = min(dA, dB), eMin = dA < dB ? eA : eB;
@@ -82,18 +90,18 @@ float4 PSFxaa(VO i) : SV_Target {
     float sub = saturate(abs(avg - lM) / range);
     sub = (3.0 - 2.0 * sub) * sub * sub;
     off = max(off, sub * sub * 0.6);
-    return float4(tA.SampleLevel(sL, i.uv + across * off, 0).rgb, 1.0);
+    return float4(At(sL, i.uv + across * off).rgb, 1.0);
 }
 
 // Contact shadows. tA = linear depth (half size). k0.xy = tan of the half view, k0.zw = 1 / size,
 // k1.x = radius (m), k1.y = pixels per metre at 1 m, k1.z = fade start (m), k1.w = fade end
 float3 ViewPos(float2 uv, float z) { return float3((uv.x * 2.0 - 1.0) * k0.x * z, (1.0 - uv.y * 2.0) * k0.y * z, z); }
 float PSAo(VO i) : SV_Target {
-    const float z = tA.SampleLevel(sP, i.uv, 0).r;
+    const float z = At(sP, i.uv).r;
     if (z > k1.w) return 1.0;
     const float3 p = ViewPos(i.uv, z);
-    const float zl = tA.SampleLevel(sP, i.uv - float2(k0.z, 0), 0).r, zr = tA.SampleLevel(sP, i.uv + float2(k0.z, 0), 0).r;
-    const float zu = tA.SampleLevel(sP, i.uv - float2(0, k0.w), 0).r, zd = tA.SampleLevel(sP, i.uv + float2(0, k0.w), 0).r;
+    const float zl = At(sP, i.uv - float2(k0.z, 0)).r, zr = At(sP, i.uv + float2(k0.z, 0)).r;
+    const float zu = At(sP, i.uv - float2(0, k0.w)).r, zd = At(sP, i.uv + float2(0, k0.w)).r;
     const float3 dx = abs(zl - z) < abs(zr - z) ? p - ViewPos(i.uv - float2(k0.z, 0), zl) : ViewPos(i.uv + float2(k0.z, 0), zr) - p;
     const float3 dy = abs(zu - z) < abs(zd - z) ? p - ViewPos(i.uv - float2(0, k0.w), zu) : ViewPos(i.uv + float2(0, k0.w), zd) - p;
     float3 n = normalize(cross(dx, dy));
@@ -113,7 +121,7 @@ float PSAo(VO i) : SV_Target {
     [unroll] for (int s = 0; s < 12; ++s) {
         const float t = (s + 0.5) / 12.0, a = t * 6.2831853 * 5.0; // (constants: only their turn by a0 is worked out)
         const float2 uv = i.uv + float2(cos(a) * ca - sin(a) * sa, sin(a) * ca + cos(a) * sa) * (t * rpx) * k0.zw;
-        const float3 v = ViewPos(uv, tA.SampleLevel(sP, uv, 0).r) - p;
+        const float3 v = ViewPos(uv, At(sP, uv).r) - p;
         const float vv = dot(v, v), vn = dot(v, n) - bias;
         const float f = max(radius * radius - vv, 0.0);
         occ += f * f * f * max(vn / (vv + 0.02), 0.0);
@@ -129,7 +137,7 @@ float PSAo(VO i) : SV_Target {
         [unroll] for (int j = 0; j < 8; ++j) {
             const float t = (j + 0.6) / 8.0, a = t * 6.2831853 * 3.0;
             const float2 uv = i.uv + float2(cos(a) * ca - sin(a) * sa, sin(a) * ca + cos(a) * sa) * (t * wpx) * k0.zw;
-            const float3 v = ViewPos(uv, tA.SampleLevel(sP, uv, 0).r) - p;
+            const float3 v = ViewPos(uv, At(sP, uv).r) - p;
             const float vv = dot(v, v), vn = dot(v, n) - 0.10 - z * 0.004;
             const float f = saturate(1.0 - vv / (rr * rr));
             o2 += f * f * saturate(vn / sqrt(vv + 0.04));
@@ -141,14 +149,14 @@ float PSAo(VO i) : SV_Target {
 }
 // depth-aware blur: tA = ao, tB = linear depth, k0.xy = step, k0.z = where the shadows have faded out (m)
 float PSAoBlur(VO i) : SV_Target {
-    const float z = tB.SampleLevel(sP, i.uv, 0).r;
+    const float z = Bt(sP, i.uv).r;
     if (z > k0.z) return 1.0;
     float sum = 0.0, w = 0.0;
     [unroll] for (int s = -4; s <= 4; ++s) {
         const float2 uv = i.uv + k0.xy * s;
-        const float zz = tB.SampleLevel(sP, uv, 0).r;
+        const float zz = Bt(sP, uv).r;
         const float ww = exp(-s * s * 0.10) * saturate(1.0 - abs(zz - z) / (0.03 + z * 0.035)) + 1e-4;
-        sum += tA.SampleLevel(sP, uv, 0).r * ww;
+        sum += At(sP, uv).r * ww;
         w += ww;
     }
     return sum / w;
@@ -156,8 +164,8 @@ float PSAoBlur(VO i) : SV_Target {
 
 // Bloom: k0.xy = 1 / source size, k0.z = threshold
 float3 Tap4(float2 uv, float2 o) {
-    return 0.25 * (tA.SampleLevel(sL, uv + float2(-o.x, -o.y), 0).rgb + tA.SampleLevel(sL, uv + float2(o.x, -o.y), 0).rgb +
-                   tA.SampleLevel(sL, uv + float2(-o.x, o.y), 0).rgb + tA.SampleLevel(sL, uv + float2(o.x, o.y), 0).rgb);
+    return 0.25 * (At(sL, uv + float2(-o.x, -o.y)).rgb + At(sL, uv + float2(o.x, -o.y)).rgb +
+                   At(sL, uv + float2(-o.x, o.y)).rgb + At(sL, uv + float2(o.x, o.y)).rgb);
 }
 float4 PSPrefilter(VO i) : SV_Target {
     const float3 c = Tap4(i.uv, k0.xy);
@@ -170,28 +178,39 @@ float4 PSUp(VO i) : SV_Target { return float4(0.5 * Tap4(i.uv, k0.xy) + 0.5 * Ta
 // tA = scene, tB = ao, tC = bloom
 // k0 = 1 / scene size, exposure, contrast; k1 = saturation, warmth, lift, vignette;
 // k2 = sharpen, bloom, ao, noise seed; k3.xy = ao size, k3.z = supersampled (0 / 1), k3.w = dither amount
+#ifdef FSR1
+float3 Rcas(float2 pos, float amount);
+#endif
+float3 AoOver(float3 c, float2 uv, float amount) { // bright pixels (lamps, sky mirrored in glass) keep their light
+    return c * lerp(1.0, Bt(sL, uv).r, amount * (1.0 - 0.55 * smoothstep(0.75, 1.0, Luma(c))));
+}
 float3 Grade(VO i) {
     float3 c;
+#ifndef LITE
     if (k3.z > 0.5) c = Tap4(i.uv, k0.xy * 0.5); // over the window's size: every source pixel counts
-    else c = tA.SampleLevel(sL, i.uv, 0).rgb;
+    else
+#endif
+        c = At(sL, i.uv).rgb;
+#ifdef FSR1 // (the scene comes enlarged already: k4.zw = its size)
+    if (k2.x > 0.001) c = Rcas(i.pos.xy, k2.x);
+#else
     if (k2.x > 0.001) {
         // contrast-adaptive: no halos on edges that are strong already
-        const float3 n = tA.SampleLevel(sL, i.uv + float2(0, -k0.y), 0).rgb, s = tA.SampleLevel(sL, i.uv + float2(0, k0.y), 0).rgb;
-        const float3 w = tA.SampleLevel(sL, i.uv + float2(-k0.x, 0), 0).rgb, e = tA.SampleLevel(sL, i.uv + float2(k0.x, 0), 0).rgb;
+        const float3 n = At(sL, i.uv + float2(0, -k0.y)).rgb, s = At(sL, i.uv + float2(0, k0.y)).rgb;
+        const float3 w = At(sL, i.uv + float2(-k0.x, 0)).rgb, e = At(sL, i.uv + float2(k0.x, 0)).rgb;
         const float3 lo = min(c, min(min(n, s), min(w, e))), hi = max(c, max(max(n, s), max(w, e)));
         const float3 amp = sqrt(saturate(min(lo, 1.0 - hi) / max(hi, 1e-3)));
         const float3 wt = -amp * lerp(0.05, 0.2, k2.x);
         c = saturate((c + (n + s + w + e) * wt) / (1.0 + 4.0 * wt));
     }
-    if (k2.z > 0.001) {
-        const float ao = tB.SampleLevel(sL, i.uv, 0).r;
-        // bright pixels (lamps, sky mirrored in glass) keep their light
-        c *= lerp(1.0, ao, k2.z * (1.0 - 0.55 * smoothstep(0.75, 1.0, Luma(c))));
-    }
+#endif
+#ifndef LITE
+    if (k2.z > 0.001) c = AoOver(c, i.uv, k2.z);
     if (k2.y > 0.001) {
         const float3 b = tC.SampleLevel(sL, i.uv, 0).rgb * k2.y;
         c = 1.0 - (1.0 - saturate(c)) * (1.0 - saturate(b)); // screen: never burns out
     }
+#endif
     c *= k0.z;
     const float l0 = Luma(c);
     c += k1.z * 0.30 * c * saturate(1.0 - l0 * 2.2) * saturate(1.0 - l0 * 2.2) * 3.0; // opens the shadows, black stays black
@@ -225,11 +244,44 @@ float3 ColorFilter(float3 c) {
 }
 float4 PSFinal(VO i) : SV_Target {
     const float n = Ign(i.pos.xy + k2.w) - 0.5;
+#ifdef LITE
+    return float4(Grade(i) + n * k3.w, 1.0);
+#else
     return float4(ColorFilter(Grade(i)) + n * k3.w, 1.0);
+#endif
 }
+// The contact shadows laid over the scene before it is enlarged out of several frames. k0.x = amount
+float4 PSAoApply(VO i) : SV_Target { return float4(AoOver(tA.Load(int3(i.pos.xy, 0)).rgb, i.uv, k0.x), 1.0); }
 float4 PSCopy(VO i) : SV_Target { return float4(tA.Load(int3(i.pos.xy, 0)).rgb + (Ign(i.pos.xy) - 0.5) / 255.0, 1.0); }
 #endif
 )";
+
+// AMD's FSR 1 (third_party/fsr1: ffx_a.h, ffx_fsr1.h) between the two halves of what calls it here
+const char* const kFsr1Head =
+#include "gfx/dx12/o3d/fsr1_head_hlsl.inc"
+    ;
+const char* const kFsr1Tail =
+#include "gfx/dx12/o3d/fsr1_tail_hlsl.inc"
+    ;
+
+// kLookHlsl with FSR 1 in it. Its two files are too long for a string of the compiler's: read beside the program, as SMAA is.
+std::string look_with_fsr1() {
+    wchar_t buf[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    const std::filesystem::path dirs[] = {std::filesystem::path(buf).parent_path() / "third_party" / "fsr1", "third_party/fsr1",
+                                          "../third_party/fsr1", "../../third_party/fsr1"};
+    const auto read = [&](const char* name) {
+        for (const auto& d : dirs) {
+            std::ifstream in(d / name, std::ios::binary);
+            if (in) return std::string(std::istreambuf_iterator<char>(in), {});
+        }
+        return std::string();
+    };
+    const std::string a = read("ffx_a.h"), f = read("ffx_fsr1.h");
+    if (a.empty() || f.empty()) return {};
+    return std::string("#define FSR1 1\n") + kLookHlsl + "\n#define A_GPU 1\n#define A_HLSL 1\n" + a +
+           "\n#define FSR_EASU_F 1\n#define FSR_RCAS_F 1\n" + kFsr1Head + f + "\n" + kFsr1Tail;
+}
 
 constexpr float kClear[4] = {0.f, 0.f, 0.f, 0.f};
 
@@ -262,7 +314,7 @@ bool LookPost::init(ID3D12Device* device) {
     D3D12_DESCRIPTOR_RANGE range[3]{};
     D3D12_ROOT_PARAMETER rp[4]{};
     rp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    rp[0].Constants.Num32BitValues = 20;
+    rp[0].Constants.Num32BitValues = 28;
     rp[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     for (UINT i = 0; i < 3; ++i) {
         range[i].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
@@ -292,16 +344,18 @@ bool LookPost::init(ID3D12Device* device) {
         FAILED(device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(root_.ReleaseAndGetAddressOf()))))
         return false;
 
-    auto compile = [](const char* entry, const char* target, bool ms) -> ComPtr<ID3DBlob> {
+    const std::string fsr1 = look_with_fsr1();
+    if (fsr1.empty()) omsi::log::warn("FSR 1: third_party/fsr1 is not beside the program, enlarging the simple way");
+    auto compile = [](const char* text, const char* entry, const char* target, bool ms) -> ComPtr<ID3DBlob> {
         const D3D_SHADER_MACRO defs[] = {{"MS_DEPTH", "1"}, {nullptr, nullptr}};
         ComPtr<ID3DBlob> out, e;
-        if (FAILED(shader_cache::compile(kLookHlsl, ms ? defs : nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, &out, &e))) {
+        if (FAILED(shader_cache::compile(text, ms ? defs : nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, &out, &e))) {
             omsi::log::warn(std::string("look pass ") + entry + ": " + (e ? static_cast<const char*>(e->GetBufferPointer()) : "?"));
             return {};
         }
         return out;
     };
-    const auto vs = compile("VSMain", "vs_5_0", false);
+    const auto vs = compile(kLookHlsl, "VSMain", "vs_5_0", false);
     if (!vs) return false;
     struct Def {
         const char* ps;
@@ -316,10 +370,17 @@ bool LookPost::init(ID3D12Device* device) {
         {"PSAoBlur", DXGI_FORMAT_R8_UNORM, 0, false}, {"PSPrefilter", kHdr, 0, false},
         {"PSDown", kHdr, 0, false},            {"PSUp", kHdr, 1, false},
         {"PSFinal", kRgba8, 0, false},         {"PSFinal", DXGI_FORMAT_R16G16B16A16_FLOAT, 2, false},
-        {"PSCopy", kRgba8, 0, false},
+        {"PSCopy", kRgba8, 0, false},          {"PSAoApply", kRgba8, 0, false},
+        {"PSFinal", kRgba8, 0, false},         {"PSEasu", kRgba8, 0, false},
+        {"PSFinal", kRgba8, 0, false},
+        {"PSFinal", DXGI_FORMAT_R16G16B16A16_FLOAT, 2, false},
     };
+    const std::string lite = std::string("#define LITE 1\n") + kLookHlsl;
     for (UINT i = 0; i < kPsoCount; ++i) {
-        const auto ps = compile(defs[i].ps, "ps_5_0", defs[i].ms);
+        const bool amd = i >= pEasu;
+        if (amd && fsr1.empty()) continue;
+        const auto ps = compile(amd ? fsr1.c_str() : i == pFinalLite ? lite.c_str() : kLookHlsl, defs[i].ps, "ps_5_0", defs[i].ms);
+        if (!ps && amd) continue; // (its errors are in the log)
         if (!ps) return false;
         D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
         p.pRootSignature = root_.Get();
@@ -365,11 +426,11 @@ void LookPost::release_targets() {
 }
 
 bool LookPost::create_targets(ID3D12Resource* const* scenes, UINT scene_count, ID3D12Resource* depth, UINT samples, UINT scene_w,
-                              UINT scene_h, UINT win_w, UINT win_h) {
+                              UINT scene_h, UINT win_w, UINT win_h, bool enlarge, bool temporal) {
     release_targets();
     if (!ready_ || !depth || scene_count > kScenes || !scene_w || !scene_h || !win_w || !win_h) return false;
-    scene_w_ = scene_w;
-    scene_h_ = scene_h;
+    scene_w_ = cur_w_ = scene_w;
+    scene_h_ = cur_h_ = scene_h;
     win_w_ = win_w;
     win_h_ = win_h;
     samples_ = samples;
@@ -392,6 +453,7 @@ bool LookPost::create_targets(ID3D12Resource* const* scenes, UINT scene_count, I
         {div(win_w, 16), div(win_h, 16), DXGI_FORMAT_R11G11B10_FLOAT},
         {div(win_w, 32), div(win_h, 32), DXGI_FORMAT_R11G11B10_FLOAT},
         {win_w, win_h, DXGI_FORMAT_R16G16B16A16_FLOAT},
+        {win_w, win_h, DXGI_FORMAT_R8G8B8A8_UNORM},
     };
     D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
     sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
@@ -400,6 +462,11 @@ bool LookPost::create_targets(ID3D12Resource* const* scenes, UINT scene_count, I
     for (UINT i = 0; i < kTexCount; ++i) {
         w_[i] = def[i].w;
         h_[i] = def[i].h;
+        if (i == kUp && !enlarge) { // (a view of nothing: the pass is not run without its texture)
+            sv.Format = def[i].f;
+            device_->CreateShaderResourceView(nullptr, &sv, srv_cpu(i));
+            continue;
+        }
         D3D12_RESOURCE_DESC rd{};
         rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
         rd.Width = def[i].w;
@@ -409,6 +476,7 @@ bool LookPost::create_targets(ID3D12Resource* const* scenes, UINT scene_count, I
         rd.Format = def[i].f;
         rd.SampleDesc.Count = 1;
         rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        if (i == kUp && temporal) rd.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         D3D12_HEAP_PROPERTIES heap{};
         heap.Type = D3D12_HEAP_TYPE_DEFAULT;
         D3D12_CLEAR_VALUE cv{};
@@ -442,6 +510,25 @@ bool LookPost::create_targets(ID3D12Resource* const* scenes, UINT scene_count, I
     return true;
 }
 
+void LookPost::set_part(UINT w, UINT h) {
+    cur_w_ = (std::clamp)(w, 1u, (std::max)(1u, scene_w_));
+    cur_h_ = (std::clamp)(h, 1u, (std::max)(1u, scene_h_));
+}
+
+void LookPost::part_of(UINT t, float out[4]) const {
+    UINT w = 1, h = 1, tw = 1, th = 1; // (all of it)
+    if (t == kPost || t > kTexCount) {
+        w = cur_w_, h = cur_h_, tw = scene_w_, th = scene_h_;
+    } else if (t == kLinZ || t == kAoA || t == kAoB) {
+        w = (std::max)(1u, cur_w_ / 2), h = (std::max)(1u, cur_h_ / 2), tw = w_[t], th = h_[t];
+    }
+    out[0] = static_cast<float>(w) / static_cast<float>(tw);
+    out[1] = static_cast<float>(h) / static_cast<float>(th);
+    // (half a pixel inside, or the filter mixes in what an earlier, larger picture left past the edge)
+    out[2] = w < tw ? out[0] - 0.5f / static_cast<float>(tw) : 1.f;
+    out[3] = h < th ? out[1] - 0.5f / static_cast<float>(th) : 1.f;
+}
+
 void LookPost::pass(ID3D12GraphicsCommandList* c, Pso p, D3D12_CPU_DESCRIPTOR_HANDLE target, UINT w, UINT h, UINT t0, UINT t1,
                     UINT t2, const float* k) const {
     const D3D12_VIEWPORT vp{0.f, 0.f, static_cast<float>(w), static_cast<float>(h), 0.f, 1.f};
@@ -451,6 +538,10 @@ void LookPost::pass(ID3D12GraphicsCommandList* c, Pso p, D3D12_CPU_DESCRIPTOR_HA
     c->OMSetRenderTargets(1, &target, FALSE, nullptr);
     c->SetPipelineState(pso_[p].Get());
     c->SetGraphicsRoot32BitConstants(0, 20, k, 0);
+    float part[8];
+    part_of(t0, part);
+    part_of(t1, part + 4);
+    c->SetGraphicsRoot32BitConstants(0, 8, part, 20);
     c->SetGraphicsRootDescriptorTable(1, srv(t0));
     c->SetGraphicsRootDescriptorTable(2, srv(t1));
     c->SetGraphicsRootDescriptorTable(3, srv(t2));
@@ -477,9 +568,9 @@ void LookPost::record(const Frame& f, const GraphicsSettings& g) {
         to(c, tex_[kPost].Get(), RT, SR);
         src = kPost;
         post_used = true;
-    } else if (g.post_aa == static_cast<int>(PostAa::Fxaa)) {
-        const float k[20] = {1.f / scene_w_, 1.f / scene_h_};
-        pass(c, pFxaa, rtv(kPost), scene_w_, scene_h_, src, kLinZ, kB0, k);
+    } else if (!f.temporal && g.post_aa == static_cast<int>(PostAa::Fxaa)) {
+        const float k[20] = {1.f / cur_w_, 1.f / cur_h_};
+        pass(c, pFxaa, rtv(kPost), cur_w_, cur_h_, src, kLinZ, kB0, k);
         to(c, tex_[kPost].Get(), RT, SR);
         src = kPost;
         post_used = true;
@@ -503,8 +594,8 @@ void LookPost::record(const Frame& f, const GraphicsSettings& g) {
         const float ty = XMVectorGetX(XMVector3Length(XMVectorSubtract(py, p0))) / vz;
         ao = std::isfinite(tx) && std::isfinite(ty) && tx > 0.01f && tx < 20.f && ty > 0.01f && ty < 20.f;
         if (ao) {
-            const UINT w = w_[kLinZ], h = h_[kLinZ];
-            const float kz[20] = {static_cast<float>(scene_w_) / w, static_cast<float>(scene_h_) / h, wb - wa, wa};
+            const UINT w = (std::max)(1u, cur_w_ / 2), h = (std::max)(1u, cur_h_ / 2);
+            const float kz[20] = {static_cast<float>(cur_w_) / w, static_cast<float>(cur_h_) / h, wb - wa, wa};
             if (!depth_read) to(c, f.depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, SR);
             pass(c, samples_ > 1 ? pLinZMs : pLinZ, rtv(kLinZ), w, h, src, kTexCount, kB0, kz);
             to(c, f.depth, depth_read ? DR : SR, D3D12_RESOURCE_STATE_DEPTH_WRITE);
@@ -527,9 +618,32 @@ void LookPost::record(const Frame& f, const GraphicsSettings& g) {
 
     if (depth_read) to(c, f.depth, DR, D3D12_RESOURCE_STATE_DEPTH_WRITE);
 
+    // The picture at the window's size out of several frames. The contact shadows go in before it, which steadies them too.
+    bool enlarged = false;
+    if (f.temporal && tex_[kUp]) {
+        ID3D12Resource* color = f.scene;
+        if (ao) {
+            const float ka[20] = {g.ao};
+            pass(c, pAoApply, rtv(kPost), cur_w_, cur_h_, src, kAoA, src, ka);
+            to(c, tex_[kPost].Get(), RT, SR);
+            to(c, tex_[kAoA].Get(), SR, RT);
+            color = tex_[kPost].Get();
+            src = kPost;
+            post_used = true;
+            ao = false;
+        }
+        to(c, tex_[kUp].Get(), RT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        enlarged = f.temporal(color, tex_[kUp].Get());
+        to(c, tex_[kUp].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, enlarged ? SR : RT);
+        if (enlarged) src = kUp;
+        c->SetDescriptorHeaps(1, heaps);
+        c->SetGraphicsRootSignature(root_.Get());
+        c->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    }
+
     const bool bloom = g.bloom > 0.001f;
     if (bloom) {
-        const float k[20] = {1.f / scene_w_, 1.f / scene_h_, 0.80f};
+        const float k[20] = {1.f / (enlarged ? win_w_ : cur_w_), 1.f / (enlarged ? win_h_ : cur_h_), 0.80f};
         pass(c, pPrefilter, rtv(kB0), w_[kB0], h_[kB0], src, src, src, k);
         to(c, tex_[kB0].Get(), RT, SR);
         for (UINT i = kB1; i <= kB3; ++i) {
@@ -545,15 +659,26 @@ void LookPost::record(const Frame& f, const GraphicsSettings& g) {
         }
     }
 
+    // The picture brought to the window's size along its edges (FSR 1); what follows then works on whole window pixels.
+    if (!enlarged && g.upscale != 0 && tex_[kUp] && pso_[pEasu] && (cur_w_ < win_w_ || cur_h_ < win_h_)) {
+        const float k[20] = {static_cast<float>(cur_w_), static_cast<float>(cur_h_), static_cast<float>(scene_w_), static_cast<float>(scene_h_),
+                             static_cast<float>(win_w_), static_cast<float>(win_h_)};
+        pass(c, pEasu, rtv(kUp), win_w_, win_h_, src, src, src, k);
+        to(c, tex_[kUp].Get(), RT, SR);
+        src = kUp;
+        enlarged = true;
+    }
+    const bool rcas = enlarged && pso_[pFinalRcas] && pso_[pFinalAccumRcas]; // (FSR 1's sharpening, made for it and for FSR 3.1)
+
     const PictureStyle st = picture_style(g.style);
     const bool accum = f.accum > 0;
     const float seed = accum ? static_cast<float>((frame_ % 64u) * 5.588238) : 0.f;
     const float k[20] = {
-        1.f / scene_w_, 1.f / scene_h_, st.exposure * std::pow(2.f, 0.7f * g.brightness), st.contrast,
+        1.f / (enlarged ? win_w_ : cur_w_), 1.f / (enlarged ? win_h_ : cur_h_), st.exposure * std::pow(2.f, 0.7f * g.brightness), st.contrast,
         st.saturation, st.warmth, st.lift, st.vignette,
-        g.sharpen, bloom ? g.bloom : 0.f, ao ? g.ao : 0.f, seed,
-        static_cast<float>(w_[kAoA]), static_cast<float>(h_[kAoA]), scene_w_ > win_w_ + win_w_ / 4 ? 1.f : 0.f, 1.f / 255.f,
-        static_cast<float>(g.color_filter), g.color_filter_amount,
+        enlarged ? g.upscale_sharpen : g.sharpen, bloom ? g.bloom : 0.f, ao ? g.ao : 0.f, seed,
+        static_cast<float>(w_[kAoA]), static_cast<float>(h_[kAoA]), cur_w_ > win_w_ + win_w_ / 4 ? 1.f : 0.f, 1.f / 255.f,
+        static_cast<float>(g.color_filter), g.color_filter_amount, static_cast<float>(win_w_), static_cast<float>(win_h_),
     };
     const UINT t_ao = ao ? static_cast<UINT>(kAoA) : src, t_bloom = bloom ? static_cast<UINT>(kB0) : src;
     to(c, f.back, D3D12_RESOURCE_STATE_PRESENT, RT);
@@ -562,17 +687,19 @@ void LookPost::record(const Frame& f, const GraphicsSettings& g) {
         const float bf[4] = {w, w, w, w};
         if (f.accum == 1) c->ClearRenderTargetView(rtv(kAccum), kClear, 0, nullptr);
         c->OMSetBlendFactor(bf);
-        pass(c, pFinalAccum, rtv(kAccum), win_w_, win_h_, src, t_ao, t_bloom, k);
+        pass(c, rcas ? pFinalAccumRcas : pFinalAccum, rtv(kAccum), win_w_, win_h_, src, t_ao, t_bloom, k);
         to(c, tex_[kAccum].Get(), RT, SR);
         pass(c, pCopy, f.back_rtv, win_w_, win_h_, kAccum, src, src, k);
         to(c, tex_[kAccum].Get(), SR, RT);
     } else {
-        pass(c, pFinal, f.back_rtv, win_w_, win_h_, src, t_ao, t_bloom, k);
+        const bool plain = !bloom && !ao && k[14] < 0.5f && g.color_filter == 0;
+        pass(c, rcas ? pFinalRcas : plain ? pFinalLite : pFinal, f.back_rtv, win_w_, win_h_, src, t_ao, t_bloom, k);
     }
 
     if (bloom)
         for (UINT i = kB0; i <= kB3; ++i) to(c, tex_[i].Get(), SR, RT);
     if (ao) to(c, tex_[kAoA].Get(), SR, RT);
+    if (enlarged) to(c, tex_[kUp].Get(), SR, RT);
     if (post_used) to(c, tex_[kPost].Get(), SR, RT);
     to(c, f.scene, SR, RT);
 }

@@ -375,6 +375,31 @@ void Gen::dress_houses() {
         for (const auto& l : v) lot_at[cell(l.c)].push_back(&l);
 }
 
+// The pictures of the looks there are on the map, made while the crossings are arranged: every tile waited for them.
+void Gen::start_looks() {
+    if (looks_asked || !opt.buildings || cross_only) return;
+    looks_asked = true;
+    std::set<int> here;
+    for (const auto& [k, n] : tile_order) {
+        const V2d o = fr.tile_origin(k.first, k.second);
+        for (double y = 0.1; y < 1; y += 0.2)
+            for (double x = 0.1; x < 1; x += 0.2) here.insert(city_at(o + V2d{x, y} * fr.tile_span()));
+    }
+    looks_made = std::async(std::launch::async, [this, here = std::move(here), dir = sco_dir / "texture", from = sco_dir.parent_path() / "texture"] {
+        std::set<int> done;
+        try {
+            const auto t0 = std::chrono::steady_clock::now();
+            for (const int i : here)
+                if (has_look(i) && write_look(i, dir, from, opt.textures, opt.omsi_root, [this] { return job.cancelled(); })) done.insert(i);
+            write_shape_textures(dir);
+            log::info("routegen: houses: pictures made in " + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()) + " ms");
+        } catch (const std::exception& e) {
+            log::warn(std::string("routegen: houses: pictures: ") + e.what());
+        }
+        return done;
+    });
+}
+
 // All the houses of the map, before the first tile is written: a lot must know its neighbours over a tile's edge too.
 void Gen::plan_houses() {
     load_stock();
@@ -382,18 +407,8 @@ void Gen::plan_houses() {
     area_out.assign(areas.size(), 0);
     std::map<std::pair<int, int>, std::pair<double, int>> storeys; // per 60 m: the mapped houses' floors, how many
     int n_map = 0, n_far = 0, n_own = 0, n_stock = 0;
-    { // the pictures of the looks there are on the map
-        std::set<int> here;
-        for (const auto& [k, n] : tile_order) {
-            const V2d o = fr.tile_origin(k.first, k.second);
-            for (double y = 0.1; y < 1; y += 0.2)
-                for (double x = 0.1; x < 1; x += 0.2) here.insert(city_at(o + V2d{x, y} * fr.tile_span()));
-        }
-        faced.clear();
-        for (const int i : here)
-            if (has_look(i) && write_look(i, sco_dir / "texture", sco_dir.parent_path() / "texture", opt.textures, opt.omsi_root, [&] { return job.cancelled(); })) faced.insert(i);
-        write_shape_textures(sco_dir / "texture");
-    }
+    start_looks(); // (long since, as a rule)
+    if (looks_made.valid()) faced = looks_made.get();
     const auto vary = [](unsigned seed, int what) { return hash_of(seed, what) % 1000 * 0.001; };
     std::map<std::pair<int, int>, std::vector<V2d>> mapped_at; // by 40 m: corners and middles of the houses that are drawn
     std::map<std::pair<int, int>, std::vector<V2d>> shop_at; // by 40 m
@@ -549,6 +564,7 @@ void Gen::plan_houses() {
         int stock;
     };
     std::vector<Taken> taken;
+    std::vector<std::vector<V2d>> stock_at(stock.size()); // where each of the game's stands already
     std::map<std::pair<int, int>, std::vector<int>> taken_at; // by cells of 40 m
     std::map<std::pair<int, int>, std::vector<V2d>> tree_at;  // the mapped trees stay outside
     std::map<TileKey, int> stock_in;
@@ -688,7 +704,7 @@ void Gen::plan_houses() {
                             if (si == last || w > left || (left - w > 0.8 && left - w < 5.0) || std::fabs(fl - want) > (std::max)(3.0, want * 0.45)) continue;
                             const auto q = quad(s, s + w, b.depth / k + 0.1, 0);
                             const V2d c = (q[0] + q[2]) * 0.5;
-                            if (std::any_of(taken.begin(), taken.end(), [&](const Taken& t) { return t.stock == si && len(t.c - c) < 120; })) continue;
+                            if (const auto& had = stock_at[static_cast<std::size_t>(si)]; std::any_of(had.begin(), had.end(), [&](V2d q0) { return len(q0 - c) < 120; })) continue;
                             TileKey ck;
                             fr.tile_of(c, ck.first, ck.second);
                             if (stock_in[ck] >= 60) continue; // (each is an object of its own)
@@ -706,6 +722,7 @@ void Gen::plan_houses() {
                             l.stock = si;
                             taken_at[cell(c)].push_back(static_cast<int>(taken.size()));
                             taken.push_back({q, c, si});
+                            stock_at[static_cast<std::size_t>(si)].push_back(c);
                             ++stock_in[ck];
                             keep(std::move(l));
                             last = si;
@@ -807,15 +824,32 @@ void Gen::add_houses(map::MapTileData& t) {
     if (mine == lots.end()) return;
     const V2d org = fr.tile_origin(tk.first, tk.second);
     const double k = fr.scale(tk.second);
-    std::map<std::pair<int, int>, std::vector<const Lot*>> cells; // 64 m: the houses of one are one object
+    // The houses of a cell are one object, some 100 m wide: with 64 m a dense tile was 61 objects and 480 draw calls of the
+    // same few textures over and over, now 25 and 240. (Not larger: what lies behind the camera is left out by the object.)
+    const int across = (std::max)(1, static_cast<int>(std::lround(fr.tile_span() / 100.0)));
+    const double wide = fr.tile_span() / across;
+    std::map<std::pair<int, int>, std::vector<const Lot*>> cells;
     for (const auto& l : mine->second)
-        cells[{static_cast<int>((l.c.x - org.x) / 64.0), static_cast<int>((l.c.y - org.y) / 64.0)}].push_back(&l);
+        cells[{(std::clamp)(static_cast<int>((l.c.x - org.x) / wide), 0, across - 1), (std::clamp)(static_cast<int>((l.c.y - org.y) / wide), 0, across - 1)}].push_back(&l);
     for (const auto& [ck, v] : cells) {
-        const V2d c{org.x + (ck.first + 0.5) * 64.0, org.y + (ck.second + 0.5) * 64.0};
+        const V2d c{org.x + (ck.first + 0.5) * wide, org.y + (ck.second + 0.5) * wide};
         const double z0 = terrain(c);
         o3d::WritableMesh m;
         house_materials(m);
+        int part_no = 0;
+        const auto finish = [&] {
+            const std::string stem = "casas_" + std::to_string(tk.first) + "_" + std::to_string(tk.second) + "_" + std::to_string(ck.first) + "_" + std::to_string(ck.second) +
+                                     (part_no ? "_" + std::to_string(part_no) : std::string());
+            ++part_no;
+            if (m.triangles.empty() || !write_house_sco(sco_dir, stem, std::move(m), true)) return;
+            {
+                std::lock_guard<std::mutex> lk(abs_mu);
+                sco_abs[path_utf8(sco_dir / (stem + ".sco"))] = true;
+            }
+            put(t, sco_dir / (stem + ".sco"), c, z0, 0, {}, 0, true); // (at a height of its own: the ground's grid is too coarse to stand on)
+        };
         for (const Lot* l : v) {
+            if (m.vertices.size() > 50000) finish(), m = {}, house_materials(m); // (up to 65535 its triangles take 16 bit numbers)
             House h = l->h;
             double lo = 1e9;
             const double door = door_level(h.poly);
@@ -851,14 +885,7 @@ void Gen::add_houses(map::MapTileData& t) {
             a.skin = skin_of(m, h);
             add_shape(m, h, *city, l->shape, a);
         }
-        const std::string stem = "casas_" + std::to_string(tk.first) + "_" + std::to_string(tk.second) + "_" + std::to_string(ck.first) + "_" +
-                                 std::to_string(ck.second);
-        if (m.triangles.empty() || !write_house_sco(sco_dir, stem, std::move(m), true)) continue;
-        {
-            std::lock_guard<std::mutex> lk(abs_mu);
-            sco_abs[path_utf8(sco_dir / (stem + ".sco"))] = true;
-        }
-        put(t, sco_dir / (stem + ".sco"), c, z0, 0, {}, 0, true); // (at a height of its own: the ground's grid is too coarse to stand on)
+        finish();
     }
     const int count = static_cast<int>(mine->second.size());
     job.edit([&](Snapshot& s) { s.houses += count; });

@@ -918,16 +918,8 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         }
         return false;
     };
-    std::vector<std::vector<V2d>> rails;
-    for (const auto& [id, w] : osm.ways) {
-        const auto& rw = tag(w.tags, "railway");
-        if ((rw != "rail" && rw != "light_rail") || !tag(w.tags, "tunnel").empty() || std::atoi(tag(w.tags, "layer").c_str()) != 0) continue;
-        std::vector<V2d> p;
-        for (const auto n : w.nodes)
-            if (const auto it = osm.nodes.find(n); it != osm.nodes.end()) p.push_back(fr.to_plane(it->second.lat, it->second.lon));
-        if (p.size() >= 2) rails.push_back(std::move(p));
-    }
-    std::sort(rails.begin(), rails.end(), [](const auto& a, const auto& b) { return std::tie(a[0].x, a[0].y) < std::tie(b[0].x, b[0].y); });
+    int rails_laid = 0;
+    const auto rails = ground_rails(osm, fr, rails_laid);
     // a map with the line's own streets only: who adds a tile beside them wants that tile's streets, or it would be empty
     RouteEdits edits = opt.edits;
     if (opt.only_route)
@@ -949,6 +941,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
             return it->second;
         }, apart, near_data, &edits);
         set_mouths();
+        net.rails_laid = rails_laid;
         solve_levels(net, [&](V2d p) { return height(p); }, to_pass_over(rails));
         lay_pieces(net, [&](V2d p) { return height(p); });
         fit_to_old();
@@ -1068,6 +1061,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     });
     if (job.cancelled()) return false;
     place_strays(stage / "map");
+    for (auto& f : check_splines()) added.push_back(std::move(f));
     if (good != static_cast<int>(tiles.size())) return fail(tr_lit("No se pudieron generar todos los tiles nuevos: el mapa quedó como estaba"));
 
     // ---- into the map: from here on only moves and two small files ----

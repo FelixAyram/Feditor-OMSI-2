@@ -62,45 +62,8 @@
                 panel.set_status(omsi::ui::i18n::tr_lit("Lineas extra guardadas"));
             }
         }
-        // H2: "Cargar mapa" is an OMSI-only path (it writes cfg.switch_*_out, null in BeamNG mode).
-        if (ev.request_load_map && !cfg.beamng) {
-            HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
-            int ans = IDNO;
-            if (!cfg.view_only && !dirty_tile_keys.empty()) {
-                ans = omsi::ui::dark::message_box(
-                    owner,
-                    omsi::ui::i18n::tr_litw(L"¿Guardar este mapa antes de cargar otro?\n\n"
-                    L"Sí = guardar en el mapa (con punto de restauración) y después el launcher\n"
-                    L"No = launcher sin guardar\n"
-                    L"Cancelar = seguir en este mapa"),
-                    omsi::ui::i18n::tr_litw(L"Load map"), MB_YESNOCANCEL | MB_ICONQUESTION);
-            }
-            bool go_launcher = (ans != IDCANCEL);
-            if (ans == IDYES && !cfg.view_only) {
-                if (!begin_save_job())
-                    go_launcher = false;
-                else
-                    finish_save_job();
-            }
-            if (go_launcher) {
-                std::filesystem::path default_cfg = cfg.global.global_cfg_path;
-                if (cfg.workspace && !cfg.workspace->actual_dir.empty()) {
-                    const auto live = map::workspace_live_map_dir(*cfg.workspace);
-                    if (!live.empty()) default_cfg = live / "global.cfg";
-                }
-                if (auto sel = omsi::launcher::show_launcher(cfg.omsi_root, default_cfg, cfg.entry_index, owner)) {
-                    if (cfg.switch_map_out) *cfg.switch_map_out = sel->global_cfg;
-                    if (cfg.switch_omsi_out) *cfg.switch_omsi_out = sel->omsi_root;
-                    if (cfg.switch_entry_out) *cfg.switch_entry_out = sel->entrypoint_index;
-                    if (cfg.switch_view_only_out) *cfg.switch_view_only_out = sel->view_only;
-                    log::info("editor load map (launcher) -> " + sel->global_cfg.string() +
-                              " omsi=" + sel->omsi_root.string() +
-                              " entry=" + std::to_string(sel->entrypoint_index) +
-                              (sel->view_only ? " [VIEW-ONLY]" : " [EDIT]"));
-                    glfwSetWindowShouldClose(window, GLFW_TRUE);
-                }
-            }
-        }
+        // "Cargar mapa" is the map explorer (it asks about unsaved changes once a map is chosen)
+        if (ev.request_load_map && !cfg.beamng) omsi::ui::map_hub::open_browser();
         // Mapas menu (map_hub): open a map from the browser / new-map wizard, go back to a restore point
         if (!cfg.beamng) {
             const auto live_now = cfg.workspace && !cfg.workspace->actual_dir.empty()
@@ -243,12 +206,20 @@
                 }
                 if (go) {
                     if (cfg.switch_map_out) *cfg.switch_map_out = hub.global_cfg;
-                    if (cfg.switch_omsi_out) *cfg.switch_omsi_out = cfg.omsi_root;
+                    if (cfg.switch_omsi_out) *cfg.switch_omsi_out = hub.omsi_root.empty() ? cfg.omsi_root : hub.omsi_root;
                     if (cfg.switch_entry_out) *cfg.switch_entry_out = 0;
-                    if (cfg.switch_view_only_out) *cfg.switch_view_only_out = false;
-                    log::info("editor open map (Mapas) -> " + hub.global_cfg.string());
+                    if (cfg.switch_view_only_out) *cfg.switch_view_only_out = hub.view_only;
+                    log::info("editor open map (Mapas) -> " + hub.global_cfg.string() + (hub.view_only ? " [VIEW-ONLY]" : ""));
                     glfwSetWindowShouldClose(window, GLFW_TRUE);
                 }
+            } else if (hub.kind == omsi::ui::map_hub::Request::Kind::OpenBeamng) {
+                auto prefs = ::bng::load_prefs(); // (the new one starts with that game; this one closes as usual)
+                prefs.game = "beamng";
+                ::bng::save_prefs(prefs);
+                wchar_t exe[MAX_PATH * 4]{};
+                GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
+                if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", exe, nullptr, nullptr, SW_SHOWNORMAL)) > 32)
+                    glfwSetWindowShouldClose(window, GLFW_TRUE);
             } else if (hub.kind == omsi::ui::map_hub::Request::Kind::SetBus) {
                 const bool ok = omsi::routegen::set_depot_bus(cfg.global.root / "ailists.cfg", hub.bus);
                 panel.set_status(ok ? omsi::ui::i18n::tr_lit("Bus cambiado: se aplica al guardar el mapa")
@@ -320,7 +291,7 @@
         if (ev.options_vsync_set && !ev.apply_editor_options) {
             // VSync checkbox toggled on its own: apply to the swapchain and persist immediately.
             editor_ui_settings.vsync = ev.options_vsync;
-            renderer.set_vsync(ev.options_vsync);
+            renderer.set_vsync(ev.options_vsync && !panel.imgui_state().gfx.vrr); // (never with a variable refresh rate)
             save_ui_settings_soon();
             panel.set_status(ev.options_vsync ? "VSync ON" : "VSync OFF");
         }
@@ -352,7 +323,7 @@
                 stream_queued_force = false;
             }
             if (ev.options_vsync_set) {
-                renderer.set_vsync(ev.options_vsync);
+                renderer.set_vsync(ev.options_vsync && !panel.imgui_state().gfx.vrr);
             }
             panel.set_status("Tiles R=" + std::to_string(radius) + " visual/cpu=" +
                              (editor_visual_radius_m <= 0.f
@@ -373,6 +344,7 @@
             panel.imgui_state().shortcuts_editor_open = true;
         }
         if (ev.apply_path_rule && ev.path_rule_edit.valid) {
+            path_rule_undo(true);
             apply_path_rule_view(ev.path_rule_edit);
             // Persist owner tile
             if (ev.path_rule_edit.from_object) {
@@ -1327,18 +1299,21 @@
                     panel.set_status(redo ? omsi::ui::i18n::tr_lit("Redo: vacio") : omsi::ui::i18n::tr_lit("Undo: vacio"));
                     return;
                 }
+                ground_stroke_dead = true; // (a stroke going on ends here: it would paint on over the step, with none of its own)
+                terrain_vertex.dragging = false;
                 auto snap = std::move(from.back());
                 from.pop_back();
                 redo_kept.clear();
                 undo_cancelled.reset();
                 const std::string action = snap.action;
                 const std::string brief = snap_brief(snap);
+                const bool path_was_on = sco_path_edit.active;
                 to.push_back(capture_editor_snapshot());
                 to.back().action = action.empty() ? (redo ? "rehacer" : "deshacer") : action;
                 // (the same splines and objects are remeshed on the way back)
                 to.back().focus_spline_ids = snap.focus_spline_ids;
                 to.back().focus_object_ids = snap.focus_object_ids;
-                if (kMaxUndo > 0 && to.size() > kMaxUndo) to.erase(to.begin());
+                undo_trim(to); // (count and memory; the steps that go are freed on a worker)
                 terrain_undo_apply(snap, to.back());
                 // the node grab and the fill chain hold ids the restored map may not have
                 fill_temp_ids.clear();
@@ -1392,6 +1367,20 @@
                 sco_path_edit.select_only(sco_path_edit.sel >= 0 && static_cast<std::size_t>(sco_path_edit.sel) < sco_path_edit.paths.size()
                                               ? sco_path_edit.sel
                                               : -1);
+                if (sco_path_edit.active) {
+                    // the paths are what is picked there: a street or object picked again took the next G / R
+                    selected_object = selected_spline = -1;
+                    panel.clear_selection_props();
+                    sco_path_edit.aa_a = {}; // (it may name a path that is gone)
+                    autofill_path_a = {};
+                    autofill_path_b = {};
+                    autofill_path_stage = 0;
+                    show_path_rails = true;
+                    if (!path_was_on) {
+                        panel.imgui_set_tool(ui::EditorTool::Spline);
+                        panel.queue_imgui_tool_tab(static_cast<int>(ui::EditorTool::Spline));
+                    }
+                }
                 editor_sfx.play(editor::SfxCue::UndoWhoosh, 0.f, redo ? 1.04f : 1.f, 0.55f);
                 undo_toast_title = redo ? omsi::ui::i18n::tr_lit("Rehacer") : omsi::ui::i18n::tr_lit("Deshacer");
                 undo_toast_detail = action.empty() ? omsi::ui::i18n::tr_lit("(sin nombre)") : action;
@@ -1400,7 +1389,9 @@
                 editor_log::event(redo ? "REDO_OK" : "UNDO_OK", "left=" + std::to_string(from.size()) + " applied=" + brief + " | " + session_state());
                 log::info(redo ? "editor redo" : "editor undo");
             };
-            if (const int want = std::exchange(history_step_wanted, 0); want != 0 && edit_mode == EditMode::None) editor_history_step(want > 0);
+            if (edit_mode != EditMode::None) history_step_wanted = 0;
+            // (as the keys: not while many streets still wait to be meshed; it is done then)
+            if (history_step_wanted != 0 && async_remesh_backlog() <= 24 && !group_settle_busy()) editor_history_step(std::exchange(history_step_wanted, 0) > 0);
             // Ctrl+Alt+Z / Ctrl+Shift+Alt+Z camera undo/redo; Ctrl+Z / Ctrl+Shift+Z editor undo/redo
             const bool z_async = (editor_keys_live || walk_undo_live) &&
                                  (GetAsyncKeyState(sc_vk(ui::EditorAction::Undo, 'Z')) & 0x8000) != 0;
@@ -1640,7 +1631,10 @@
                     sco_path_edit.following = false;
                     sco_path_edit.grab_lx = p.x;
                     sco_path_edit.grab_ly = p.y;
+                    sco_path_edit.grab_lz = p.z;
                     sco_path_edit.grab_hdg = p.heading_deg;
+                    sco_path_edit.grab_len = p.length;
+                    sco_path_edit.grab_radius = p.radius;
                     edit_mode = EditMode::Rotate;
                     rotating = true;
                     r_tap = 1;
@@ -2297,7 +2291,9 @@
                         log::info("editor N continue from id=" + std::to_string(src.id) +
                                   (src.next_id == 0 ? " (will link)" : " (free, parent already has next)"));
                     } else {
-                        std::filesystem::path path = panel.catalog_selected_path();
+                        // (the spline catalog's choice: catalog_selected_path() gives the object one while the object
+                        //  tool is on, and N built a "street" out of a .sco)
+                        std::filesystem::path path = panel.catalog_selected_sli_path();
                         if (path.empty()) path = sticky_sli_path;
                         if (path.empty()) {
                             for (const auto& s : edit_splines) {
@@ -2749,6 +2745,10 @@
                     }
                     const auto del_o = group_sel_obj_ids;
                     const auto del_s = group_sel_spl_ids;
+                    // (one pass over the meshes / lists with the set of ids: a pass per id made deleting 2000 objects
+                    //  2000 walks over every scene mesh and every object)
+                    const std::unordered_set<std::int32_t> del_o_set(del_o.begin(), del_o.end());
+                    const std::unordered_set<std::int32_t> del_s_set(del_s.begin(), del_s.end());
                     for (const auto oid : del_o) {
                         if (map::remove_global_entrypoint_by_object_id(cfg.global, oid)) {
                             entrypoints_dirty = true;
@@ -2756,56 +2756,58 @@
                         }
                         mark_editor_object_deleted(oid);
                         purge_path_rails_for_owner(oid, true);
+                    }
+                    if (!del_o_set.empty()) {
                         for (auto& sp : scene_places) {
-                            if (sp.object_id != oid) continue;
+                            if (!del_o_set.count(sp.object_id)) continue;
                             sp.alive = false;
                             // [tree] forest: do not hide shared chunk — rebuild_dirty_forests drops geom
                             if (!sp.is_tree) renderer.set_chunk_visible(sp.chunk, false);
                         }
-                        for (auto& mk : end_markers) {
-                            if (mk.from_object && mk.owner_id == oid) {
-                                mk.alive = false;
-                                renderer.set_chunk_visible(mk.chunk, false);
-                            }
-                        }
                         edit_objects.erase(std::remove_if(edit_objects.begin(), edit_objects.end(),
-                                                          [&](const map::MapObjectInst& o) { return o.id == oid; }),
+                                                          [&](const map::MapObjectInst& o) { return del_o_set.count(o.id) != 0; }),
                                            edit_objects.end());
                         transient_objects.erase(
                             std::remove_if(transient_objects.begin(), transient_objects.end(),
-                                           [&](const map::MapObjectInst& o) { return o.id == oid; }),
+                                           [&](const map::MapObjectInst& o) { return del_o_set.count(o.id) != 0; }),
                             transient_objects.end());
                     }
+                    for (auto& mk : end_markers) {
+                        if (mk.from_object ? del_o_set.count(mk.owner_id) != 0 : del_s_set.count(mk.owner_id) != 0) {
+                            mk.alive = false;
+                            renderer.set_chunk_visible(mk.chunk, false);
+                        }
+                    }
+                    // the street before a deleted one gets new rails (asked before its link is cleared: asked after
+                    // mark_editor_spline_deleted, as it was, the link was already gone and it never happened)
+                    if (!del_s_set.empty())
+                        for (const auto& s : edit_splines)
+                            if (!del_s_set.count(s.id) && del_s_set.count(s.next_id)) mark_path_rails_dirty(s.id, false);
                     for (const auto sid : del_s) {
                         mark_editor_spline_deleted(sid);
-                        for (const auto& s : edit_splines)
-                            if (s.next_id == sid) mark_path_rails_dirty(s.id, false);
                         purge_path_rails_for_owner(sid, false);
                         if (auto* g = find_spline_gpu(sid)) {
                             g->alive = false;
                             for (const auto c : g->chunks) renderer.set_chunk_visible(c, false);
                         }
-                        for (auto& mk : end_markers) {
-                            if (!mk.from_object && mk.owner_id == sid) {
-                                mk.alive = false;
-                                renderer.set_chunk_visible(mk.chunk, false);
-                            }
-                        }
-                        // Clear chain links pointing at deleted ids (before erase).
+                    }
+                    if (!del_s_set.empty()) {
+                        // Clear chain links pointing at deleted ids (before erase); the neighbours get new rails.
                         for (auto& s : edit_splines) {
-                            if (s.next_id == sid) s.next_id = 0;
-                            if (s.prev_id == sid) s.prev_id = 0;
+                            if (del_s_set.count(s.id)) continue;
+                            if (del_s_set.count(s.next_id)) s.next_id = 0;
+                            if (del_s_set.count(s.prev_id)) s.prev_id = 0;
                         }
                         for (auto& s : transient_splines) {
-                            if (s.next_id == sid) s.next_id = 0;
-                            if (s.prev_id == sid) s.prev_id = 0;
+                            if (del_s_set.count(s.next_id)) s.next_id = 0;
+                            if (del_s_set.count(s.prev_id)) s.prev_id = 0;
                         }
                         edit_splines.erase(std::remove_if(edit_splines.begin(), edit_splines.end(),
-                                                          [&](const map::SplineInst& s) { return s.id == sid; }),
+                                                          [&](const map::SplineInst& s) { return del_s_set.count(s.id) != 0; }),
                                            edit_splines.end());
                         transient_splines.erase(
                             std::remove_if(transient_splines.begin(), transient_splines.end(),
-                                           [&](const map::SplineInst& s) { return s.id == sid; }),
+                                           [&](const map::SplineInst& s) { return del_s_set.count(s.id) != 0; }),
                             transient_splines.end());
                     }
                     group_sel_obj.clear();
@@ -2869,9 +2871,10 @@
                         } else if (selected_spline >= 0 &&
                                    static_cast<std::size_t>(selected_spline) < edit_splines.size()) {
                             const auto sid = edit_splines[static_cast<std::size_t>(selected_spline)].id;
-                            mark_editor_spline_deleted(sid);
+                            // (the street before it gets new rails: asked before mark_editor_spline_deleted clears the link)
                             for (const auto& s : edit_splines)
                                 if (s.next_id == sid) mark_path_rails_dirty(s.id, false);
+                            mark_editor_spline_deleted(sid);
                             purge_path_rails_for_owner(sid, false);
                             if (auto* g = find_spline_gpu(sid)) {
                                 g->alive = false;

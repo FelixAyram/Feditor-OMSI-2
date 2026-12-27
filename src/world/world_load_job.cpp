@@ -12,6 +12,7 @@
 #include "omsi/editor_map_workspace.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/map_tile_layout.hpp"
+#include "omsi/path_utf8.hpp"
 #include "omsi/sco_types.hpp"
 #include "omsi/spline_types.hpp"
 
@@ -409,6 +410,8 @@ void AsyncWorldLoader::worker() {
                         parsed[i]->grid_y = tiles[i].grid_y;
                     }
                     map::fit_tile_to_grid(*parsed[i], global_);
+                } else {
+                    log::warn("async load: tile not read " + omsi::path_utf8(disk));
                 }
             } catch (const std::exception& e) {
                 log::error(std::string("world_load_job parse tile: ") + e.what());

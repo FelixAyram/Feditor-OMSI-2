@@ -5,7 +5,8 @@
     // ---------------------------------------------------------------------------------------------------------------
     struct BusWheelsPrefs {
         bool read = false;
-        bool on = true;     // volume wheels (off: OMSI's own, one point under each)
+        bool on = true;     // volume wheels (off: OMSI's own, a line of points under each)
+        bool strips = true; // the whole tread in strips over ground read every 4 cm (off: three rows, 12.5 cm)
         bool thread = true; // the physics on a thread of its own, 240 steps a second
         bool deform = true; // the drawn tyres pressed in where they stand
     };
@@ -21,6 +22,7 @@
             const bool v = std::atoi(l.c_str() + eq + 1) != 0;
             const std::string k = l.substr(0, eq);
             if (k == "volumen") bus_wprefs.on = v;
+            else if (k == "franjas") bus_wprefs.strips = v;
             else if (k == "hilo") bus_wprefs.thread = v;
             else if (k == "deformar") bus_wprefs.deform = v;
         }
@@ -29,7 +31,7 @@
         std::error_code ec;
         std::filesystem::create_directories(bus_wheels_dir(), ec);
         std::ofstream f(bus_wheels_dir() / "general.cfg", std::ios::trunc);
-        f << "volumen=" << (bus_wprefs.on ? 1 : 0) << "\nhilo=" << (bus_wprefs.thread ? 1 : 0) << "\ndeformar=" << (bus_wprefs.deform ? 1 : 0)
+        f << "volumen=" << (bus_wprefs.on ? 1 : 0) << "\nfranjas=" << (bus_wprefs.strips ? 1 : 0) << "\nhilo=" << (bus_wprefs.thread ? 1 : 0) << "\ndeformar=" << (bus_wprefs.deform ? 1 : 0)
           << "\n";
     };
 
@@ -324,6 +326,7 @@
         if (!b.oo) return;
         const int n = oo_volume_wheels(b.oo, bus_wprefs.on ? 1 : 0);
         b.vol = n > 0;
+        oo_wheel_strips(b.oo, b.vol && bus_wprefs.strips ? 1 : 0);
         if (b.vol) {
             const bool sized = b.wset.size() == static_cast<std::size_t>(n);
             if (!sized) bus_wheel_stock(b.wset, static_cast<std::size_t>(n));
@@ -482,6 +485,8 @@
                 if (s.rim_sure > 0.2f) b.wset[i].rim = s.rim;
                 b.wset[i].width = s.width;
                 b.wset[i].gap = s.gap;
+                // (a few cm off the axle's widths: the flank would meet a kerb before or after the drawn one does)
+                if (std::fabs(s.centre[0]) > 0.002f && std::fabs(s.centre[0]) < 0.08f) b.wset[i].dx += s.centre[0];
             }
             char l[160];
             std::snprintf(l, sizeof(l), " | %zu: r %.3f disc %.3f (%.0f%%) width %.3f gap %.3f at %.3f %.3f %.3f tilt %.1f", i, s.radius, s.rim,
@@ -514,7 +519,8 @@
     // The tyres pressed flat where they stand, by what the physics has them pressed in (so by their load and pressure):
     // the rubber near the ground widened to the tyre's unloaded size, then the whole flank from the rim to the tread
     // folded into the room the ground leaves, and pushed out by 0.4 of what it lost in height (a 275/70 R22.5 on its
-    // rated load: 29 mm lower, 11 mm wider a side). The disc is never touched. Only seen from close by.
+    // rated load: 29 mm lower, 11 mm wider a side); a kerb's edge bites into the tread, and one beside it presses the
+    // flank in (oo_wheel_bend). The disc is never touched. Only seen from close by.
     auto bus_wheels_deform = [&](OmsiBusInst& b) {
         if (!b.oo || b.wheel_mesh.empty()) return;
         float ex = 0.f, ey = 0.f, ez = 0.f;
@@ -524,20 +530,24 @@
         for (auto& m : b.wheel_mesh) {
             if (m.inside_only) continue;
             OoWheelState st{};
-            bool flat = wanted && oo_wheel_state(b.oo, m.wheel, &st) && st.on_ground && st.flat > 0.002f;
+            float side[8]{};
+            bool flat = wanted && oo_wheel_state(b.oo, m.wheel, &st);
+            if (flat) (void)oo_wheel_flank(b.oo, m.wheel, side);
+            flat = flat && ((st.on_ground && st.flat > 0.002f) || side[0] > 0.002f);
             XMMATRIX to{};
             flat = flat && bus_wheel_frame(b, m, st, to);
             if (!flat && !m.flat) continue; // (as it was put up)
             if (flat) { // (standing still: as it is shown already)
                 XMFLOAT4X4 t{};
                 XMStoreFloat4x4(&t, to);
-                float key[21];
+                float key[22];
                 std::memcpy(key, &t, sizeof(t));
                 for (int k = 0; k < 3; ++k) key[16 + k] = st.normal[k];
                 key[19] = st.flat;
                 key[20] = st.stand + st.rim * 8.f + st.width * 64.f;
+                key[21] = side[0];
                 bool same = m.flat;
-                for (int k = 0; same && k < 21; ++k) same = std::fabs(key[k] - m.key[k]) < 2e-4f;
+                for (int k = 0; same && k < 22; ++k) same = std::fabs(key[k] - m.key[k]) < 2e-4f;
                 if (same) continue;
                 std::memcpy(m.key, key, sizeof(key));
             }
@@ -550,52 +560,26 @@
             }
             m.flat = flat;
             if (flat) {
+                // (the shape is the physics' own: what it lays the tread over, the kerb its flank is against)
                 XMVECTOR det{};
                 const XMMATRIX back = XMMatrixInverse(&det, to);
-                const auto in_wheel = [&](const double* p, const float* d) { // a world direction (or place from the hub) in its frame
-                    const float x = d ? d[0] : static_cast<float>(p[0] - st.hub[0]), y = d ? d[1] : static_cast<float>(p[1] - st.hub[1]),
-                                z = d ? d[2] : static_cast<float>(p[2] - st.hub[2]);
-                    const float ux = st.right[1] * st.fwd[2] - st.right[2] * st.fwd[1], uy = st.right[2] * st.fwd[0] - st.right[0] * st.fwd[2],
-                                uz = st.right[0] * st.fwd[1] - st.right[1] * st.fwd[0];
-                    return XMFLOAT3(x * st.right[0] + y * st.right[1] + z * st.right[2], x * st.fwd[0] + y * st.fwd[1] + z * st.fwd[2], x * ux + y * uy + z * uz);
-                };
-                const XMFLOAT3 n = in_wheel(nullptr, st.normal), c = in_wheel(st.point, nullptr);
-                const float ground = c.x * n.x + c.y * n.y + c.z * n.z; // the ground's plane: q . n = ground
-                const float nl = (std::max)(std::hypot(n.y, n.z), 0.2f), ny = n.y / nl, nz = n.z / nl;
                 const auto* shape = static_cast<std::size_t>(m.wheel) < b.wheel_shape.size() && b.wheel_shape[static_cast<std::size_t>(m.wheel)].ok
                                         ? &b.wheel_shape[static_cast<std::size_t>(m.wheel)] : nullptr;
-                const float drawn = shape ? shape->radius : st.stand;
-                const float rubber = (std::max)(drawn - st.rim, 0.03f), grow = std::clamp(st.radius - drawn, 0.f, 0.08f);
-                const float mid = st.gap >= 0.f ? 0.5f * (st.width + st.gap) : 0.f; // a twin's tyre from the wheel's middle
+                static std::vector<XMFLOAT3> was, is;
+                was.resize(m.base.size());
                 for (std::size_t i = 0; i < m.base.size(); ++i) {
                     const auto& v = m.base[i];
-                    XMFLOAT3 p{};
-                    XMStoreFloat3(&p, XMVector3TransformCoord(XMVectorSet(v.position[0], v.position[1], v.position[2], 1.f), to));
-                    const float r = std::hypot(p.y, p.z);
-                    if (r <= st.rim || r < 0.05f) continue;
-                    const float down = -(p.y * ny + p.z * nz) / r; // 1 straight at the ground
-                    if (down < 0.5f) continue;
-                    float w = (down - 0.5f) / 0.4f;
-                    w = w >= 1.f ? 1.f : w * w * (3.f - 2.f * w);
-                    const float t = std::clamp((r - st.rim) / rubber, 0.f, 1.f);
-                    const float k = (r + t * w * grow) / r;
-                    const float at = std::fabs(p.x) > 1e-3f ? p.x - std::copysign(mid, p.x) : 0.f;
-                    // from the hub along this vertex's own direction: where the ground is, where the tread would be
-                    const float full = st.rim + rubber + w * grow, fall = -(p.y * n.y + p.z * n.z) / r;
-                    const float room = fall > 0.05f ? (std::max)((p.x * n.x - ground - 0.002f) / fall, st.rim + 0.012f) : full;
-                    const float lost = (std::max)(full - room, 0.f); // (0 beside the footprint)
-                    const float to_r = lost > 0.f ? st.rim + (r * k - st.rim) * (room - st.rim) / (full - st.rim) : r * k;
-                    // (twins: no further towards each other than half the gap between them)
-                    const bool inner = st.gap >= 0.f && at * p.x < 0.f;
-                    const float bulge = (std::min)(0.40f * lost, inner ? 0.45f * st.gap : 0.075f);
-                    p.x += (at >= 0.f ? 1.f : -1.f) * 4.f * t * (1.f - t) * bulge * (std::min)(1.f, std::fabs(at) / 0.05f);
-                    p.y *= to_r / r;
-                    p.z *= to_r / r;
-                    XMFLOAT3 o{};
-                    XMStoreFloat3(&o, XMVector3TransformCoord(XMVectorSet(p.x, p.y, p.z, 1.f), back));
-                    float* q = &m.now[i * 6];
-                    q[0] = o.x, q[1] = o.y, q[2] = o.z;
+                    XMStoreFloat3(&was[i], XMVector3TransformCoord(XMVectorSet(v.position[0], v.position[1], v.position[2], 1.f), to));
                 }
+                is = was;
+                if (oo_wheel_bend(b.oo, m.wheel, shape ? shape->radius : st.stand, &is[0].x, is.size()))
+                    for (std::size_t i = 0; i < is.size(); ++i) {
+                        if (std::memcmp(&is[i], &was[i], sizeof(XMFLOAT3)) == 0) continue;
+                        XMFLOAT3 o{};
+                        XMStoreFloat3(&o, XMVector3TransformCoord(XMLoadFloat3(&is[i]), back));
+                        float* q = &m.now[i * 6];
+                        q[0] = o.x, q[1] = o.y, q[2] = o.z;
+                    }
             }
             (void)renderer.update_chunk_skin(m.chunk, m.now.data(), static_cast<std::uint32_t>(m.base.size()));
         }
@@ -745,6 +729,10 @@
             ImGui::SetTooltip("%s", tr_lit("Cada rueda toca el suelo con todo su cilindro: sube cordones, lomos y pozos redondeado. "
                                            "Sin esto: un punto por rueda, como OMSI."));
         if (!bus_wprefs.on) ImGui::BeginDisabled();
+        sw = ImGui::Checkbox(tr_lit("Contacto con toda la banda de la goma"), &bus_wprefs.strips) || sw;
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", tr_lit("Franjas a todo el ancho y el suelo leído cada 4 cm: una junta más angosta que la goma casi no se siente "
+                                           "y un pozo golpea a cualquier velocidad. Sin esto: como en la versión 1.35."));
         sw = ImGui::Checkbox(tr_lit("Física en su propio hilo"), &bus_wprefs.thread) || sw;
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", tr_lit("240 pasos por segundo aunque bajen los fps; la imagen los interpola."));

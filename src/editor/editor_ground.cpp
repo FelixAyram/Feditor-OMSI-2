@@ -591,7 +591,12 @@ bool paint_omsi_ground_layer_mask(const std::filesystem::path& map_path, const i
     const auto path = ground_layer_mask_path(map_path, layer_index);
     std::vector<std::uint8_t> a8;
     int w = 0, h = 0;
-    if (!load_mask_a8(path, a8, w, h) || w != mask_px || h != mask_px) {
+    // (a mask keeps its own size: one that was not 256 x 256 was wiped whole by the first touch of the brush)
+    if (!load_mask_a8(path, a8, w, h)) {
+        if (omsi::vfs::exists(path)) {
+            log::warn("ground mask not readable, left alone: " + path.string());
+            return false;
+        }
         w = h = mask_px;
         a8.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0);
     }
@@ -650,7 +655,11 @@ bool paint_omsi_ground_layer_mask_polygon(const std::filesystem::path& map_path,
     const auto path = ground_layer_mask_path(map_path, layer_index);
     std::vector<std::uint8_t> a8;
     int w = 0, h = 0;
-    if (!load_mask_a8(path, a8, w, h) || w != mask_px || h != mask_px) {
+    if (!load_mask_a8(path, a8, w, h)) {
+        if (omsi::vfs::exists(path)) {
+            log::warn("ground mask not readable, left alone: " + path.string());
+            return false;
+        }
         w = h = mask_px;
         a8.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0);
     }

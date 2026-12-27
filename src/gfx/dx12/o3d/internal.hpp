@@ -4,10 +4,12 @@
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 #include "gfx/dx12/common/dx12_common.hpp"
 #include "gfx/dx12/o3d/csm_cache.hpp"
+#include "gfx/dx12/o3d/fps_switches.hpp"
 #include "gfx/dx12/o3d/look_post.hpp"
 #include "gfx/dx12/o3d/occlusion.hpp"
 #include "gfx/dx12/o3d/sky_weather.hpp"
 #include "gfx/dx12/o3d/surface_maps.hpp"
+#include "gfx/dx12/o3d/temporal.hpp"
 #include "gfx/dx12/o3d/terrain_lod.hpp"
 
 #include "omsi/model_cfg_types.hpp"
@@ -1073,10 +1075,7 @@ float2 ParallaxUv(float2 uv, float3 N, float3 wp, float viewZ, float k) {
     }
     return outUv;
 }
-float3 ReliefNormal(float3 N, float3 wp, float2 uv, float viewZ, float k) {
-
-    const float3 dp1 = ddx(wp), dp2 = ddy(wp);
-    const float2 duv1 = ddx(uv), duv2 = ddy(uv);
+float3 ReliefNormal(float3 N, float3 dp1, float3 dp2, float2 uv, float2 duv1, float2 duv2, float viewZ, float k) {
     const float fade = saturate((75.0 - viewZ) / 35.0);
     float3 outN = N;
     [branch] if (fade > 0.0) {
@@ -1120,11 +1119,9 @@ float3 LeafNormal(float3 Ng, float2 uv, out float sun, out float ao, out float e
 }
 // A flat tree picture lit as the round crown it shows: the normal turns with the place in the picture, the side
 // away from the sun and the heart of the crown lie in the leaves' own shade. The unit billboard's uv spans it.
-float3 CrownNormal(float3 Ng, float3 wp, float2 uv, out float sun, out float ao, out float edge) {
+float3 CrownNormal(float3 Ng, float3 wp, float3 dx, float3 dy, float2 uv, float2 ux, float2 uy, out float sun, out float ao, out float edge) {
     float3 side = cross(Ng, float3(0.0, 0.0, 1.0));
     side = dot(side, side) > 1e-6 ? normalize(side) : float3(1.0, 0.0, 0.0);
-    const float3 dx = ddx(wp), dy = ddy(wp);
-    const float2 ux = ddx(uv), uy = ddy(uv);
     const float su = (ux.x * dot(dx, side) + uy.x * dot(dy, side)) >= 0.0 ? 1.0 : -1.0;
     const float sv = (ux.y * dx.z + uy.y * dy.z) >= 0.0 ? 1.0 : -1.0;
     const float2 fuv = saturate(uv);
@@ -1178,9 +1175,18 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     if (reliefP >= 5 && gMaterialMode < 0.5 && gAlphaMode < 0.5) uv = ParallaxUv(uv, normalize(pin.normal), pin.worldPos, pin.viewZ, (float)(reliefP - 4));
     float4 albedo;
     [branch] if (mapBits != 0 && !cutout) albedo = gAlbedo.SampleGrad(gSampler, uv, uvDx, uvDy);
-    else albedo = (gPointSample > 0.5 && gMaterialMode < 4.5) ? gAlbedo.Sample(gSamplerPoint, uv)
-                  : (cutout && uv_unit) ? gAlbedo.Sample(gSamplerClamp, uv)
-                                        : gAlbedo.Sample(gSampler, uv);
+    // (one picture read, not all three and one of them kept: 16x anisotropic each)
+    else {
+        if (gPointSample > 0.5 && gMaterialMode < 4.5) albedo = gAlbedo.Sample(gSamplerPoint, uv);
+        else {
+            albedo = gAlbedo.Sample(gSampler, uv);
+            if (cutout) {
+                const float4 clamped = gAlbedo.Sample(gSamplerClamp, uv);
+                if (uv_unit) albedo = clamped;
+            }
+        }
+    }
+#ifndef SIMPLE_PS
     // Fuller trees (Graficos > Arboles): the holes between the leaves filled from a softer picture of the crown
     if (gMirCfg2.w > 0.5 && gMaterialMode < 0.5 && (((int)(gOpacityMapOn + 0.5)) & 72) == 8) {
         const float4 soft = gAlbedo.SampleBias(gSamplerClamp, uv, 1.5);
@@ -1188,6 +1194,7 @@ float4 ps_main(VSOut pin) : SV_TARGET {
         albedo.rgb = lerp(soft.rgb * 0.82, albedo.rgb, saturate(albedo.a * 1.5));
         albedo.a = max(albedo.a, fill);
     }
+#endif
     // [matl_transmap] (Omsi.exe material setter 0x7fd9b0 sets gMatlTransMapOn; OMSI SDK: the transmap's alpha
     // is the transparency, the texture's own alpha stays the reflection mask). Bound at t5 (slot+3), bit 15.
     float reflMask = albedo.a;
@@ -1221,10 +1228,22 @@ float4 ps_main(VSOut pin) : SV_TARGET {
         }
         albedo.a *= saturate(mt.a); // opacityFactor
     }
-    if (cutout && albedo.a < gAlphaRef) discard;
+    bool gone = cutout && albedo.a < gAlphaRef;
     // alpha mode 3 = opaque core of a [matl_alpha] 2 material: keep only texels that are (nearly) opaque,
     // they write depth here so the translucent remainder cannot show back faces through solid parts.
-    if (gAlphaMode > 2.5 && albedo.a < 0.98) discard;
+    gone = gone || (gAlphaMode > 2.5 && albedo.a < 0.98);
+    if (gone) discard;
+#ifdef SIMPLE_PS
+    // (nothing after this looks at the neighbouring pixels: a thrown-away one may leave at once)
+    float3 nightTex = float3(0.0, 0.0, 0.0);
+    [branch] if ((((int)(gOpacityMapOn + 0.5)) & 4) != 0) nightTex = gNormalMap.Sample(gSampler, uv).rgb;
+#ifndef SIMPLE_ENV
+    [branch] if (gone) return float4(0.0, 0.0, 0.0, 0.0);
+#endif
+#endif
+    // what the rest takes from the neighbouring pixels, read while all of them are still here
+    const float3 relDx = ddx(pin.rel), relDy = ddy(pin.rel), wpDx = ddx(pin.worldPos), wpDy = ddy(pin.worldPos);
+    const float2 uvX = ddx(uv), uvY = ddy(uv);
     float3 Nw = normalize(pin.normal);
     if (gMaterialMode > 4.5) {
         // BeamNG: gEnvStrength = detail U scale; gPointSample = flags (1 normal, 2 detail, 4 detail normal,
@@ -1255,8 +1274,12 @@ float4 ps_main(VSOut pin) : SV_TARGET {
         }
     }
     // Relief (Graficos > Relieve): bits 20..22 = strength 1..7
+#ifdef SIMPLE_PS
+    const int reliefQ = 0;
+#else
     const int reliefQ = mapBits != 0 ? 0 : (((int)(gOpacityMapOn + 0.5)) >> 20) & 7;
-    if (reliefQ > 0 && gMaterialMode < 4.5) Nw = ReliefNormal(Nw, pin.rel, uv, pin.viewZ, (float)reliefQ * 0.55);
+#endif
+    if (reliefQ > 0 && gMaterialMode < 4.5) Nw = ReliefNormal(Nw, relDx, relDy, uv, uvX, uvY, pin.viewZ, (float)reliefQ * 0.55);
     MapSurf ms = MapNone(Nw);
     [branch] if (mapBits != 0) {
         ms = MapRead(mapBits, uv, uvDx, uvDy, Nw, mapT, mapB, pin.rel);
@@ -1278,9 +1301,15 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     // A vertical quad has N.z = 0 (no sun term, dark crowns); both faces get the same tilt (two-sided).
     float crownSun = 1.0, crownEdge = 0.0;
     if (veg) {
-        float crownAo;
+        float crownAo = 0.95;
+#ifdef SIMPLE_PS
+        N = normalize(Ngeom + float3(0.0, 0.0, 0.8));
+        crownSun = 0.85;
+        crownEdge = 0.4;
+#else
         if ((((int)(gOpacityMapOn + 0.5)) & 64) != 0) N = LeafNormal(Ngeom, uv, crownSun, crownAo, crownEdge);
-        else N = CrownNormal(Ngeom, pin.worldPos, uv, crownSun, crownAo, crownEdge);
+        else N = CrownNormal(Ngeom, pin.worldPos, wpDx, wpDy, uv, uvX, uvY, crownSun, crownAo, crownEdge);
+#endif
         base *= crownAo;
     }
     // Warm cozy hemi + underside bounce (Quilez-ish) before AgX.
@@ -1354,11 +1383,16 @@ R"(
         float ndl = saturate(dot(N, L));
         float3 Nsh = mapBits != 0 ? Ngeom : N;
         if (veg) { // near by, the leaf card's own face towards the sun: off the crown's round normal it striped itself with shadow
-            const float3 card = cross(ddx(pin.rel), ddy(pin.rel));
+            const float3 card = cross(relDx, relDy);
             const float3 face = card * ((dot(card, L) < 0.0 ? -1.0 : 1.0) / max(length(card), 1e-12));
             Nsh = normalize(lerp(N, face, saturate(2.0 - pin.viewZ * 0.1)) + L * 0.001);
         }
+#ifdef SIMPLE_PS
+        float sh = 1.0;
+        [branch] if (gCamPos.w > 0.5 && gSunShadowEnable > 0.5) sh = SampleShadowCSM(pin.worldPos, Nsh, pin.viewZ);
+#else
         float sh = SampleShadowCSM(pin.worldPos, Nsh, pin.viewZ);
+#endif
         sunSh = sh;
         if (gMaterialMode < 0.5 && (uint)(gDetailDistance + 0.5) == 0xA8A8A9u) sh = 1.0; // (a traffic light is read in any shade)
         lit += base * gSunColor * ndl * sh * crownSun;
@@ -1533,13 +1567,21 @@ R"(
             const float fe = saturate((dist / fogR - 0.5) * 2.0);
             fogAmt = max(fogAmt, fe * fe * (3.0 - 2.0 * fe) * (1.0 - smoothstep(0.12, 0.42, abs(viewDir.z))) * 0.97);
         }
+#ifdef SIMPLE_PS
+        fogRgb = float3(gCascadeSplits.w, gShadowBias.xy); // (no glow round the sun in the haze, no grain)
+#else
         const float sunAmount = pow(saturate(dot(viewDir, normalize(gSunDir))), 8.0);
         fogRgb = saturate(float3(gCascadeSplits.w, gShadowBias.xy) * lerp(float3(1.0, 1.0, 1.0), float3(1.25, 1.1, 0.9), sunAmount));
         lit += (IgnNoise(pin.pos.xy) - 0.5) * (1.0 / 255.0);
+#endif
     }
     // OMSI night map (matl_nightmap -> t4 for non-PBR batches, gOpacityMapOn bit 4). Emissive, fades in at night.
     if (((((int)(gOpacityMapOn + 0.5)) & 4) != 0) && gMaterialMode < 4.5) {
+#ifdef SIMPLE_PS
+        const float3 nm = nightTex;
+#else
         const float3 nm = gNormalMap.Sample(gSampler, uv).rgb;
+#endif
         if ((((int)(gOpacityMapOn + 0.5)) & 16) != 0) {
             // [matl_lightmap]: D3DTOP_ADDSMOOTH on the light, then x texture - glows in the dark
             const float v = saturate(gAmbientScale);
@@ -2017,10 +2059,7 @@ float2 ParallaxUv(float2 uv, float3 N, float3 wp, float viewZ, float k) {
     }
     return outUv;
 }
-float3 ReliefNormal(float3 N, float3 wp, float2 uv, float viewZ, float k) {
-
-    const float3 dp1 = ddx(wp), dp2 = ddy(wp);
-    const float2 duv1 = ddx(uv), duv2 = ddy(uv);
+float3 ReliefNormal(float3 N, float3 dp1, float3 dp2, float2 uv, float2 duv1, float2 duv2, float viewZ, float k) {
     const float fade = saturate((75.0 - viewZ) / 35.0);
     float3 outN = N;
     [branch] if (fade > 0.0) {
@@ -2064,11 +2103,9 @@ float3 LeafNormal(float3 Ng, float2 uv, out float sun, out float ao, out float e
 }
 // A flat tree picture lit as the round crown it shows: the normal turns with the place in the picture, the side
 // away from the sun and the heart of the crown lie in the leaves' own shade. The unit billboard's uv spans it.
-float3 CrownNormal(float3 Ng, float3 wp, float2 uv, out float sun, out float ao, out float edge) {
+float3 CrownNormal(float3 Ng, float3 wp, float3 dx, float3 dy, float2 uv, float2 ux, float2 uy, out float sun, out float ao, out float edge) {
     float3 side = cross(Ng, float3(0.0, 0.0, 1.0));
     side = dot(side, side) > 1e-6 ? normalize(side) : float3(1.0, 0.0, 0.0);
-    const float3 dx = ddx(wp), dy = ddy(wp);
-    const float2 ux = ddx(uv), uy = ddy(uv);
     const float su = (ux.x * dot(dx, side) + uy.x * dot(dy, side)) >= 0.0 ? 1.0 : -1.0;
     const float sv = (ux.y * dx.z + uy.y * dy.z) >= 0.0 ? 1.0 : -1.0;
     const float2 fuv = saturate(uv);
@@ -2120,9 +2157,18 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     if (reliefP >= 5 && gMaterialMode < 0.5 && gAlphaMode < 0.5) uv = ParallaxUv(uv, normalize(pin.normal), pin.worldPos, pin.viewZ, (float)(reliefP - 4));
     float4 albedo;
     [branch] if (mapBits != 0 && !cutout) albedo = gAlbedo.SampleGrad(gSampler, uv, uvDx, uvDy);
-    else albedo = (gPointSample > 0.5 && gMaterialMode < 4.5) ? gAlbedo.Sample(gSamplerPoint, uv)
-                  : (cutout && uv_unit) ? gAlbedo.Sample(gSamplerClamp, uv)
-                                        : gAlbedo.Sample(gSampler, uv);
+    // (one picture read, not all three and one of them kept: 16x anisotropic each)
+    else {
+        if (gPointSample > 0.5 && gMaterialMode < 4.5) albedo = gAlbedo.Sample(gSamplerPoint, uv);
+        else {
+            albedo = gAlbedo.Sample(gSampler, uv);
+            if (cutout) {
+                const float4 clamped = gAlbedo.Sample(gSamplerClamp, uv);
+                if (uv_unit) albedo = clamped;
+            }
+        }
+    }
+#ifndef SIMPLE_PS
     // Fuller trees (Graficos > Arboles): the holes between the leaves filled from a softer picture of the crown
     if (gMirCfg2.w > 0.5 && gMaterialMode < 0.5 && (((int)(gOpacityMapOn + 0.5)) & 72) == 8) {
         const float4 soft = gAlbedo.SampleBias(gSamplerClamp, uv, 1.5);
@@ -2130,6 +2176,7 @@ float4 ps_main(VSOut pin) : SV_TARGET {
         albedo.rgb = lerp(soft.rgb * 0.82, albedo.rgb, saturate(albedo.a * 1.5));
         albedo.a = max(albedo.a, fill);
     }
+#endif
     // [matl_transmap] (Omsi.exe material setter 0x7fd9b0 sets gMatlTransMapOn; OMSI SDK: the transmap's alpha
     // is the transparency, the texture's own alpha stays the reflection mask). Bound at t5 (slot+3), bit 15.
     float reflMask = albedo.a;
@@ -2163,13 +2210,22 @@ float4 ps_main(VSOut pin) : SV_TARGET {
         }
         albedo.a *= saturate(mt.a); // opacityFactor
     }
-    if (cutout) {
-        if (albedo.a < gAlphaRef) discard;
-    } else if (gAlphaMode > 2.1 && gAlphaMode < 2.5 && albedo.a >= 0.98) {
-        discard; // 2.2 = blend remainder pass: opaque texels were already drawn (with depth) by the core pass
-    } else if (gAlphaMode > 1.5 && albedo.a < 0.001 && gOpacity > 0.995) {
-        discard;
-    }
+    bool gone = false;
+    if (cutout) gone = albedo.a < gAlphaRef;
+    else if (gAlphaMode > 2.1 && gAlphaMode < 2.5 && albedo.a >= 0.98) gone = true; // 2.2 = blend remainder pass: opaque texels were already drawn (with depth) by the core pass
+    else if (gAlphaMode > 1.5 && albedo.a < 0.001 && gOpacity > 0.995) gone = true;
+    if (gone) discard;
+#ifdef SIMPLE_PS
+    // (nothing after this looks at the neighbouring pixels: a thrown-away one may leave at once)
+    float3 nightTex = float3(0.0, 0.0, 0.0);
+    [branch] if ((((int)(gOpacityMapOn + 0.5)) & 4) != 0) nightTex = gNormalMap.Sample(gSampler, uv).rgb;
+#ifndef SIMPLE_ENV
+    [branch] if (gone) return float4(0.0, 0.0, 0.0, 0.0);
+#endif
+#endif
+    // what the rest takes from the neighbouring pixels, read while all of them are still here
+    const float3 relDx = ddx(pin.rel), relDy = ddy(pin.rel), wpDx = ddx(pin.worldPos), wpDy = ddy(pin.worldPos);
+    const float2 uvX = ddx(uv), uvY = ddy(uv);
     if (gMaterialMode > 2.5 && gMaterialMode < 3.5) {
         // Wireframe pass: respect highlight (same as hover) so path lines can be colored.
         float3 col = float3(0.12, 0.12, 0.14);
@@ -2213,8 +2269,12 @@ float4 ps_main(VSOut pin) : SV_TARGET {
         }
     }
     // Relief (Graficos > Relieve): bits 20..22 = strength 1..7
+#ifdef SIMPLE_PS
+    const int reliefQ = 0;
+#else
     const int reliefQ = mapBits != 0 ? 0 : (((int)(gOpacityMapOn + 0.5)) >> 20) & 7;
-    if (reliefQ > 0 && gMaterialMode < 4.5) Nw = ReliefNormal(Nw, pin.rel, uv, pin.viewZ, (float)reliefQ * 0.55);
+#endif
+    if (reliefQ > 0 && gMaterialMode < 4.5) Nw = ReliefNormal(Nw, relDx, relDy, uv, uvX, uvY, pin.viewZ, (float)reliefQ * 0.55);
     MapSurf ms = MapNone(Nw);
     [branch] if (mapBits != 0) {
         ms = MapRead(mapBits, uv, uvDx, uvDy, Nw, mapT, mapB, pin.rel);
@@ -2234,9 +2294,15 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     // A vertical quad has N.z = 0 (no sun term, dark crowns); both faces get the same tilt (two-sided).
     float crownSun = 1.0, crownEdge = 0.0;
     if (veg) {
-        float crownAo;
+        float crownAo = 0.95;
+#ifdef SIMPLE_PS
+        N = normalize(Ngeom + float3(0.0, 0.0, 0.8));
+        crownSun = 0.85;
+        crownEdge = 0.4;
+#else
         if ((((int)(gOpacityMapOn + 0.5)) & 64) != 0) N = LeafNormal(Ngeom, uv, crownSun, crownAo, crownEdge);
-        else N = CrownNormal(Ngeom, pin.worldPos, uv, crownSun, crownAo, crownEdge);
+        else N = CrownNormal(Ngeom, pin.worldPos, wpDx, wpDy, uv, uvX, uvY, crownSun, crownAo, crownEdge);
+#endif
         base *= crownAo;
     }
     float hemi_t = saturate(N.z * 0.5 + 0.5);
@@ -2309,11 +2375,16 @@ R"(
         float ndl = saturate(dot(N, L));
         float3 Nsh = mapBits != 0 ? Ngeom : N;
         if (veg) { // near by, the leaf card's own face towards the sun: off the crown's round normal it striped itself with shadow
-            const float3 card = cross(ddx(pin.rel), ddy(pin.rel));
+            const float3 card = cross(relDx, relDy);
             const float3 face = card * ((dot(card, L) < 0.0 ? -1.0 : 1.0) / max(length(card), 1e-12));
             Nsh = normalize(lerp(N, face, saturate(2.0 - pin.viewZ * 0.1)) + L * 0.001);
         }
+#ifdef SIMPLE_PS
+        float sh = 1.0;
+        [branch] if (gCamPos.w > 0.5 && gSunShadowEnable > 0.5) sh = SampleShadowCSM(pin.worldPos, Nsh, pin.viewZ);
+#else
         float sh = SampleShadowCSM(pin.worldPos, Nsh, pin.viewZ);
+#endif
         sunSh = sh;
         if (gMaterialMode < 0.5 && (uint)(gDetailDistance + 0.5) == 0xA8A8A9u) sh = 1.0; // (a traffic light is read in any shade)
         lit += base * gSunColor * ndl * sh * crownSun;
@@ -2487,13 +2558,21 @@ R"(
             const float fe = saturate((dist / fogR - 0.5) * 2.0);
             fogAmt = max(fogAmt, fe * fe * (3.0 - 2.0 * fe) * (1.0 - smoothstep(0.12, 0.42, abs(viewDir.z))) * 0.97);
         }
+#ifdef SIMPLE_PS
+        fogRgb = float3(gCascadeSplits.w, gShadowBias.xy); // (no glow round the sun in the haze, no grain)
+#else
         const float sunAmount = pow(saturate(dot(viewDir, normalize(gSunDir))), 8.0);
         fogRgb = saturate(float3(gCascadeSplits.w, gShadowBias.xy) * lerp(float3(1.0, 1.0, 1.0), float3(1.25, 1.1, 0.9), sunAmount));
         lit += (IgnNoise(pin.pos.xy) - 0.5) * (1.0 / 255.0);
+#endif
     }
     // OMSI night map (matl_nightmap -> t4 for non-PBR batches, gOpacityMapOn bit 4). Emissive, fades in at night.
     if (((((int)(gOpacityMapOn + 0.5)) & 4) != 0) && gMaterialMode < 4.5) {
+#ifdef SIMPLE_PS
+        const float3 nm = nightTex;
+#else
         const float3 nm = gNormalMap.Sample(gSampler, uv).rgb;
+#endif
         if ((((int)(gOpacityMapOn + 0.5)) & 16) != 0) {
             // [matl_lightmap]: D3DTOP_ADDSMOOTH on the light, then x texture - glows in the dark
             const float v = saturate(gAmbientScale);
@@ -2639,27 +2718,40 @@ struct HelloO3dRenderer::Impl {
     // text, highlight, wet road...) written in as zero: same source, same picture, and the card can turn hidden pixels
     // away before shading them. Made on a thread of their own (pipeline.cpp), taken up when all are there.
     struct LitePsos {
-        enum Kind { Plain, Solid, Tree, Crown, kKinds }; // any alpha | no alpha at all | flat tree | tree's leaves
+        // any alpha | no alpha at all | flat tree | tree's leaves | the first two again for a material with a glow of its
+        // own | with [matl_envmap] (glass, paint) | the same with no live reflections to look for
+        enum Kind { Plain, Solid, Tree, Crown, Glow, GlowSolid, Env, EnvSolid, Sky, SkySolid, kKinds };
         struct Row {
             ComPtr<ID3D12PipelineState> base, kind[kKinds];
         };
         std::vector<Row> rows;
         std::atomic<bool> done{false};
+        bool simple = false; // for a PC without a real graphics card: no relief nor material maps (gfx.simple_shading)
         // the twin for a draw with these object constants (see pack_env_object), or the pipeline itself
-        [[nodiscard]] ID3D12PipelineState* pick(ID3D12PipelineState* pso, const float c[16], float wetness) const {
-            if (c[1] != 0.f || c[0] > 0.001f || c[2] > 0.001f || c[9] != 0.f || c[15] > 0.5f) return pso;
+        // (more: the glow and env kinds too; no_live: this picture has no live reflections)
+        [[nodiscard]] ID3D12PipelineState* pick(ID3D12PipelineState* pso, const float c[16], float wetness, bool more, bool no_live) const {
+            if (c[1] != 0.f || c[2] > 0.001f || (simple ? c[9] > 0.f : c[9] != 0.f)) return pso;
+            const bool env = c[0] > 0.001f, glow = c[15] > 0.5f;
+            if ((env || glow) && !more && !simple) return pso;
             const int bits = static_cast<int>(c[14] + 0.5f);
-            if (((bits >> 20) & 7) >= 5 || (wetness > 0.001f && (bits & 524288) != 0)) return pso;
-            const Kind want = bits == 72 ? Crown : bits == 8 ? Tree : c[8] == 0.f ? Solid : Plain;
+            if ((!simple && ((bits >> 20) & 7) >= 5) || (wetness > 0.001f && (bits & 524288) != 0)) return pso;
+            const bool solid = c[8] == 0.f;
+            const Kind want = env ? (solid ? EnvSolid : Env) : glow ? (solid ? GlowSolid : Glow)
+                                  : bits == 72 ? Crown : bits == 8 ? Tree : solid ? Solid : Plain;
             for (const Row& r : rows) {
                 if (r.base.Get() != pso) continue;
+                if (env && no_live && r.kind[solid ? SkySolid : Sky]) return r.kind[solid ? SkySolid : Sky].Get();
                 if (r.kind[want]) return r.kind[want].Get();
+                if (env || glow) return r.kind[env ? Env : Glow] ? r.kind[env ? Env : Glow].Get() : pso;
                 return r.kind[Plain] ? r.kind[Plain].Get() : pso;
             }
             return pso;
         }
     };
     std::shared_ptr<LitePsos> lite_making, lite;
+    std::shared_ptr<LitePsos> lite_simple_making, lite_simple; // (gfx.simple_shading)
+    FpsSwitches fps;
+    std::uint32_t views_drawn = 0; // mirrors and sides of the live reflections, since the last GPU_PASS line
     ComPtr<ID3D12PipelineState> pipeline_state_on_surface;
     ComPtr<ID3D12PipelineState> pipeline_state_surface_bias;
     // content meshes (.o3d / .x) keep Direct3D's back-face culling (openOMSI culls_back_faces): BACK twins
@@ -2937,6 +3029,7 @@ struct HelloO3dRenderer::Impl {
     int env_wait = 0;            // frames until the next
     int env_hurry = 0;           // sides to draw one a frame (the camera jumped)
     std::uint32_t env_seen = 0;  // something that mirrors was drawn
+    bool env_was_seen = false;   // the same, of the frame before
     float env_eye[3]{};
     ComPtr<ID3D12DescriptorHeap> env_rtv_heap;
     ComPtr<ID3D12PipelineState> env_pack_pso; // a side with its distances to its place (wet_mirror.cpp)
@@ -2994,8 +3087,11 @@ struct HelloO3dRenderer::Impl {
     omsi::GraphicsSettings gfx;
     int applied_aniso = -1; // what the pipelines / targets were built with
     float render_scale = 1.f;
-    UINT scene_w = 0, scene_h = 0;
+    UINT scene_w = 0, scene_h = 0;         // what is drawn: the targets, or their corner (set_dynamic_scale)
+    UINT scene_max_w = 0, scene_max_h = 0; // the targets
+    float scale_part = 1.f;                // scene_w / scene_max_w, in 64ths
     LookPost look;
+    Temporal temporal; // FSR 3.1
     int still_frames = 0; // frames averaged since the camera and the scene stand still
     ComPtr<ID3D12Resource> smaa_edges;
     ComPtr<ID3D12Resource> smaa_blend;

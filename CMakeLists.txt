@@ -40,6 +40,7 @@ add_library(omsi_core
     src/routegen/osm_data.cpp
     src/routegen/graph.cpp
     src/routegen/match_shape.cpp
+    src/routegen/own_line.cpp
     src/routegen/smooth.cpp
     src/routegen/levels.cpp
     src/routegen/turns.cpp
@@ -185,6 +186,8 @@ add_library(omsi_core
     src/ui/launcher_beamng.cpp
     src/ui/bus_picker.cpp
     src/ui/asset_search.cpp
+    src/ui/map_objects.cpp
+    src/ui/i18n_lit.cpp
     src/ui/i18n_more.cpp
     src/ui/loading_screen.cpp
     src/ui/editor_side_panel_build.cpp
@@ -207,9 +210,14 @@ add_library(omsi_core
     src/ui/texture_options.cpp
     src/ui/provider_picker.cpp
     src/ui/route_preview_window.cpp
+    src/ui/own_line_window.cpp
     src/ui/map_merge_ui.cpp
     src/ui/perf_panel.cpp
     src/ui/monitors.cpp
+    src/ui/display_mode.cpp
+    src/gfx/upscale.cpp
+    src/gfx/streamline.cpp
+    src/gfx/dx12/o3d/temporal.cpp
     src/ui/second_window.cpp
     src/ui/second_view.cpp
     src/ui/path_editor_panel.cpp
@@ -288,7 +296,10 @@ set(OMSI_OO_DIR "${CMAKE_SOURCE_DIR}/ffi/omsi_vehicle_ffi")
 if(WIN32 AND OMSI_CARGO AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/openOMSI/Cargo.toml")
     set(OMSI_OO_OUT "${OMSI_OO_DIR}/target/release")
     add_custom_target(omsi_vehicle_ffi ALL
-        COMMAND "${OMSI_CARGO}" build --release --lib --manifest-path "${OMSI_OO_DIR}/Cargo.toml"
+        # Without the project's name in the environment: the crates with C code watch it, and a cargo run by hand
+        # in between rebuilt the whole simulation (minutes) with nothing changed.
+        COMMAND ${CMAKE_COMMAND} -E env --unset=VSTEL_MSBuildProjectFullPath
+                "${OMSI_CARGO}" build --release --lib --manifest-path "${OMSI_OO_DIR}/Cargo.toml"
         WORKING_DIRECTORY "${OMSI_OO_DIR}"
         BYPRODUCTS "${OMSI_OO_OUT}/omsi_vehicle_ffi.dll" "${OMSI_OO_OUT}/omsi_vehicle_ffi.dll.lib"
         COMMENT "cargo build openOMSI vehicle simulation"
@@ -311,6 +322,15 @@ add_custom_command(TARGET omsi_f4_viewer POST_BUILD
             "${CMAKE_SOURCE_DIR}/third_party/smaa/SMAA.hlsl" "$<TARGET_FILE_DIR:omsi_f4_viewer>/third_party/smaa/"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets"
             "$<TARGET_FILE_DIR:omsi_f4_viewer>/assets")
+# AMD FSR 1 (shader text read at start-up) and FSR 3.1 (its signed DLL beside the .exe), with their licences
+add_custom_command(TARGET omsi_f4_viewer POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/third_party/fsr1"
+            "$<TARGET_FILE_DIR:omsi_f4_viewer>/third_party/fsr1"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:omsi_f4_viewer>/third_party/fsr31"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/fsr31/LICENSE.txt"
+            "$<TARGET_FILE_DIR:omsi_f4_viewer>/third_party/fsr31/"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/fsr31/amd_fidelityfx_dx12.dll"
+            "$<TARGET_FILE_DIR:omsi_f4_viewer>/")
 # map dependency scanner (Python) used by Archivo > Empaquetar mapa
 add_custom_command(TARGET omsi_f4_viewer POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/tools/map_dependency_scanner"
@@ -351,6 +371,11 @@ if(MSVC)
 # generator get 8 threads inside that file instead of the default 4
 target_compile_options(omsi_f4_viewer PRIVATE $<$<CONFIG:Release>:/cgthreads8>)
     target_compile_options(omsi_spline_creator PRIVATE /W4 "/permissive-" /utf-8 /MP /Zc:inline)
+    # Trying a change: the optimizer takes most of the time map_editor_app.cpp needs. Never for a published version.
+    option(OMSI_QUICK_BUILD "Leave the editor's one huge file unoptimized" OFF)
+    if(OMSI_QUICK_BUILD)
+        set_source_files_properties(src/app/map_editor_app.cpp PROPERTIES COMPILE_OPTIONS "/Od;/Ob0")
+    endif()
     # Release had no debug info, so omsi_f4_viewer.pdb was stale and crash_report.txt / minidumps named the
     # wrong functions and lines. /Z7 embeds symbols in the objects (safe with /MP) and does not change codegen.
     # REF+ICF are the same link options Release used without /DEBUG, so the code layout is unchanged.
@@ -450,6 +475,8 @@ target_link_libraries(tile_stream_load_test PRIVATE omsi_core)
 # [worldcoordinates] tile grid against Spandau's crossing joints (and classic 300 m maps unchanged).
 add_executable(occlusion_test src/test/occlusion_test.cpp)
 target_include_directories(occlusion_test PRIVATE src)
+add_executable(keep_fps_test src/test/keep_fps_test.cpp)
+target_include_directories(keep_fps_test PRIVATE include)
 add_executable(wc_tile_grid_test src/test/wc_tile_grid_test.cpp)
 target_link_libraries(wc_tile_grid_test PRIVATE omsi_core)
 
@@ -489,5 +516,5 @@ endif()
 
 # Eighteen languages of texts: more sections than a plain object file holds.
 if(MSVC)
-  set_source_files_properties(src/ui/i18n_more.cpp src/routegen/route_map_gen.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
+  set_source_files_properties(src/ui/i18n_lit.cpp src/ui/i18n_more.cpp src/routegen/route_map_gen.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
 endif()

@@ -150,6 +150,15 @@ void Gen::lay_rails() {
         const Beside by = beside(p);
         return by.side <= 0 ? by.z : natural(p);
     });
+    const auto on_deck = [&](V2d p) { // a street up in the air, or over the sunken one
+        const auto c = cell(p);
+        for (int a = -1; a <= 1; ++a)
+            for (int b = -1; b <= 1; ++b)
+                if (const auto it = rs_grid.find({c.first + a, c.second + b}); it != rs_grid.end())
+                    for (const int i : it->second)
+                        if (const auto& r = rs[static_cast<std::size_t>(i)]; r.lv > 0 && len(p - r.p) < r.half + 1.5) return true;
+        return false;
+    };
     double m = 0;
     std::vector<Rs> more;
     for (auto& e : n.edges) {
@@ -166,14 +175,18 @@ void Gen::lay_rails() {
         for (const auto& pc : whole.pieces) {
             // cut where it runs into a street and out of it
             const int k = (std::max)(1, static_cast<int>(std::lround(pc.length / 2.0)));
-            std::vector<int> how; // 0 a bed of its own, 1 in the road, -1 nowhere (over a sunken street, off the map)
+            std::vector<int> how; // 0 a bed of its own, 1 in the road, 2 on a deck over a sunken street, -1 nowhere (in one, off the map)
             for (int i = 0; i < k; ++i) {
-                const V2d p = spot(whole, pc.s0 + (i + 0.5) * pc.length / k).p;
+                const Spot at = spot(whole, pc.s0 + (i + 0.5) * pc.length / k);
+                const V2d p = at.p;
                 TileKey t;
                 fr.tile_of(p, t.first, t.second);
                 double sunk = 1e9, zs = 0;
                 (void)road_gap(p, -1, nullptr, nullptr, true, &sunk, &zs);
-                how.push_back(!tile_order.count(t) || sunk < 1 ? -1 : beside(p).gap < 0.6 ? 1 : 0);
+                const bool road = beside(p).gap < 0.6;
+                // (as far as the ground is cut away beside that street; a street's own deck there has the asphalt for it)
+                const bool deck = sunk < 7 && at.z - zs > 3.0 && !road && !on_deck(p);
+                how.push_back(!tile_order.count(t) ? -1 : deck ? 2 : sunk < 1 ? -1 : road ? 1 : 0);
             }
             for (int i = 0; i < k;) {
                 int j = i + 1;
@@ -195,7 +208,7 @@ void Gen::lay_rails() {
                 q.id = next_id++;
                 q.s0 = cur.e.pieces.empty() ? 0.0 : cur.e.pieces.back().s0 + cur.e.pieces.back().length;
                 cur.e.pieces.push_back(q);
-                cur.in_road.push_back(how[static_cast<std::size_t>(i)] == 1);
+                cur.in_road.push_back(static_cast<char>(how[static_cast<std::size_t>(i)]));
                 m += q.length;
                 i = j;
             }
@@ -226,9 +239,9 @@ std::vector<fs::path> Gen::write_rail_road() const {
     std::vector<fs::path> out;
     if (tracks.empty()) return out;
     std::error_code ec;
-    if (fs::exists(lib_dir / "f4_via.sli", ec) && fs::exists(lib_dir / "f4_tranvia.sli", ec)) return out;
+    if (fs::exists(lib_dir / "f4_via.sli", ec) && fs::exists(lib_dir / "f4_tranvia.sli", ec) && fs::exists(lib_dir / "f4_via_puente.sli", ec)) return out;
     (void)write_rails(lib_dir);
-    for (const char* f : {"f4_via.sli", "f4_tranvia.sli"}) out.push_back(lib_dir / f);
+    for (const char* f : {"f4_via.sli", "f4_tranvia.sli", "f4_via_puente.sli"}) out.push_back(lib_dir / f);
     for (const char* f : {"f4_via.bmp", "f4_riel.bmp"}) out.push_back(lib_dir / "texture" / f);
     return out;
 }
@@ -240,7 +253,7 @@ void Gen::put_rails(map::MapTileData& t) const {
             fr.tile_of(r.e.pieces[i].p, k.first, k.second);
             if (k != TileKey{t.grid_x, t.grid_y}) continue;
             auto s = inst_in(r.e, i, k);
-            s.sli_path = lib_dir / (r.in_road[i] ? "f4_tranvia.sli" : "f4_via.sli");
+            s.sli_path = lib_dir / (r.in_road[i] == 2 ? "f4_via_puente.sli" : r.in_road[i] ? "f4_tranvia.sli" : "f4_via.sli");
             s.path_rules.clear();
             t.splines.push_back(std::move(s));
         }

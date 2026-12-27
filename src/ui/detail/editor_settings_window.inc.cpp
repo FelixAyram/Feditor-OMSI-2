@@ -127,6 +127,7 @@ void apply_quality_preset(const MapEditorImGuiArgs& args, int q) {
     st.gfx.post_aa = p.post_aa;
     st.gfx.still_aa = p.still_aa;
     st.gfx.render_scale = p.render_scale;
+    st.gfx.upscale = q <= 1 ? 0 : 1; // (the two for a PC without a real card: the enlarging pass costs its time)
     st.gfx.aniso = p.aniso;
     st.gfx.ao = p.ao;
     st.gfx.bloom = p.bloom;
@@ -139,6 +140,8 @@ void apply_quality_preset(const MapEditorImGuiArgs& args, int q) {
     st.gfx.reflect_px = p.reflect_px;
     st.gfx.reflect_every = p.reflect_every;
     st.gfx.tree_density = p.tree_density;
+    st.gfx.simple_shading = omsi::quality_simple(q);
+    st.gfx.fixed_reflections = !omsi::quality_simple(q);
     st.show_sun_shadows = p.shadows;
     st.shadow_map_size = static_cast<std::uint32_t>(p.shadow_size);
     st.shadow_distance_m = p.shadow_distance_m;
@@ -162,7 +165,7 @@ int current_quality_preset(const MapEditorImGuiArgs& args) {
     if (!ui) return -1;
     for (int q = 0; q < omsi::kQualityPresetCount; ++q) {
         const omsi::QualityPreset p = omsi::quality_preset(q);
-        if (st.gfx.msaa == p.msaa && st.gfx.post_aa == p.post_aa && st.gfx.still_aa == p.still_aa &&
+        if (st.gfx.simple_shading == omsi::quality_simple(q) && st.gfx.fixed_reflections != omsi::quality_simple(q) && st.gfx.msaa == p.msaa && st.gfx.post_aa == p.post_aa && st.gfx.still_aa == p.still_aa &&
             near_eq(st.gfx.render_scale, p.render_scale) && st.gfx.aniso == p.aniso && near_eq(st.gfx.ao, p.ao) &&
             near_eq(st.gfx.bloom, p.bloom) && near_eq(st.gfx.sharpen, p.sharpen) && st.tex_max_256 == (p.tex_edge > 0) &&
             (p.tex_edge <= 0 || st.gfx.tex_edge == p.tex_edge) &&
@@ -193,8 +196,117 @@ void settings_changed(EditorSidePanel& panel) {
     fire(panel, ev);
 }
 
+// Ajustes > Pantalla: the window, the whole monitor or a resolution of its own. Chosen first, done with the button.
+void draw_display_settings() {
+    using namespace settings_ui;
+    namespace dm = ui::display;
+    static dm::Choice s_want;
+    static std::vector<dm::Mode> s_modes;
+    static std::vector<ui::monitors::Monitor> s_mons;
+    static bool s_touched = false;
+    static double s_at = -100.0;
+    static std::string s_modes_of = "?";
+    if (ImGui::GetTime() - s_at > 1.0) { // (Windows takes its time to say it)
+        s_at = ImGui::GetTime();
+        s_mons = ui::monitors::list();
+        if (!s_touched) s_want = dm::now();
+    }
+    const ui::monitors::Monitor* mon = nullptr;
+    for (const auto& m : s_mons)
+        if (m.key == s_want.monitor) mon = &m;
+    if (!mon && !s_mons.empty()) mon = &s_mons.front(), s_want.monitor = mon->key;
+    if (!mon) return;
+    if (s_modes_of != s_want.monitor) s_modes = dm::modes(s_want.monitor), s_modes_of = s_want.monitor;
+
+    int kind = static_cast<int>(s_want.kind);
+    const int v[] = {0, 1, 2};
+    const char* n[] = {i18n::tr_lit("Ventana"), i18n::tr_lit("Sin bordes"), i18n::tr_lit("Completa")};
+    if (segmented(i18n::tr_lit("Modo de pantalla"), &kind, v, n, 3,
+                  i18n::tr_lit("Sin bordes: ocupa todo el monitor con su resolución y se puede pasar rápido a otro programa.\n"
+                               "Completa: usa la resolución y la frecuencia que elijas."))) {
+        s_want.kind = static_cast<dm::Kind>(kind);
+        s_touched = true;
+    }
+    if (s_mons.size() > 1) {
+        ImGui::PushID("dmon");
+        label(i18n::tr_lit("Monitor"));
+        if (ImGui::BeginCombo("##v", mon->label.c_str())) {
+            for (const auto& m : s_mons)
+                if (ImGui::Selectable((m.label + "##" + m.key).c_str(), m.key == s_want.monitor)) s_want.monitor = m.key, s_touched = true;
+            ImGui::EndCombo();
+        }
+        ImGui::PopID();
+    }
+    const auto text = [](const int w, const int h) { return std::to_string(w) + " x " + std::to_string(h); };
+    if (s_want.kind == dm::Kind::Exclusive) {
+        if (s_modes.empty()) {
+            ImGui::TextDisabled("%s", i18n::tr_lit("Este monitor no informa sus resoluciones."));
+        } else if (std::find(s_modes.begin(), s_modes.end(), s_want.mode) == s_modes.end()) {
+            // the monitor's own to begin with, at its highest rate
+            const auto it = std::find_if(s_modes.begin(), s_modes.end(), [&](const dm::Mode& m) { return m.w == mon->w && m.h == mon->h; });
+            s_want.mode = it != s_modes.end() ? *it : s_modes.front();
+        }
+    }
+    if (s_want.kind != dm::Kind::Borderless && !(s_want.kind == dm::Kind::Exclusive && s_modes.empty())) {
+        ImGui::PushID("dres");
+        label(i18n::tr_lit("Resolución de pantalla"),
+              i18n::tr_lit("En una ventana es el tamaño de su interior. Los que no entran en el monitor no aparecen."));
+        if (ImGui::BeginCombo("##v", text(s_want.mode.w, s_want.mode.h).c_str())) {
+            int lw = 0, lh = 0;
+            for (const auto& m : s_modes) { // (sorted: the first of a size has the highest rate)
+                if (m.w == lw && m.h == lh) continue;
+                lw = m.w, lh = m.h;
+                if (s_want.kind == dm::Kind::Window && (m.w > mon->ww || m.h > mon->wh - 30)) continue;
+                if (ImGui::Selectable(text(m.w, m.h).c_str(), m.w == s_want.mode.w && m.h == s_want.mode.h)) s_want.mode = m, s_touched = true;
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::PopID();
+    }
+    if (s_want.kind == dm::Kind::Exclusive && !s_modes.empty()) {
+        const auto hz = [](const int f) { return f > 0 ? std::to_string(f) + " Hz" : std::string(i18n::tr_lit("La habitual")); };
+        ImGui::PushID("dhz");
+        label(i18n::tr_lit("Frecuencia"));
+        if (ImGui::BeginCombo("##v", hz(s_want.mode.hz).c_str())) {
+            for (const auto& m : s_modes)
+                if (m.w == s_want.mode.w && m.h == s_want.mode.h && ImGui::Selectable(hz(m.hz).c_str(), m.hz == s_want.mode.hz))
+                    s_want.mode.hz = m.hz, s_touched = true;
+            ImGui::EndCombo();
+        }
+        ImGui::PopID();
+    }
+    ImGui::BeginDisabled(!s_touched || (s_want.kind == dm::Kind::Exclusive && s_modes.empty()));
+    if (ImGui::Button(i18n::tr_lit("Aplicar pantalla"))) {
+        dm::ask(s_want);
+        s_touched = false;
+        s_at = ImGui::GetTime() + 0.5; // (read again once it is done)
+    }
+    ImGui::EndDisabled();
+}
+
+// After a change of resolution, over everything and with the settings closed too: back by itself when nobody can see it.
+void draw_display_question() {
+    int left = 0;
+    if (!ui::display::confirming(left)) return;
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowFocus();
+    if (ImGui::Begin("###feditor_keep_display", nullptr,
+                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                         ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted(i18n::tr_lit("¿Conservar cambios?"));
+        ImGui::Text(i18n::tr_lit("Se vuelve a la pantalla anterior en %d s."), left);
+        ImGui::Spacing();
+        if (ImGui::Button(i18n::tr_lit("Conservar"), ImVec2(140.f, 30.f))) ui::display::keep();
+        ImGui::SameLine();
+        if (ImGui::Button(i18n::tr_lit("Volver"), ImVec2(140.f, 30.f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ui::display::go_back();
+    }
+    ImGui::End();
+}
+
 void draw_options_editor(const MapEditorImGuiArgs& args) {
     using namespace settings_ui;
+    draw_display_question();
     if (!args.panel || !args.editor_ui_settings) return;
     auto& panel = *args.panel;
     auto& st = panel.imgui_state();
@@ -331,12 +443,17 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
                            i18n::tr_lit("Oscurece suave donde los objetos tocan el suelo y las paredes: dejan de parecer flotando."));
         changed |= percent(i18n::tr_lit("Resplandor de luces"), &g.bloom);
         changed |= percent(i18n::tr_lit("Nitidez"), &g.sharpen);
+        changed |= check(i18n::tr_lit("Sombreado simple"), &g.simple_shading,
+                         i18n::tr_lit("Para PC sin placa de video: cada superficie se calcula con menos de la mitad del trabajo.\n"
+                                      "Se pierden el relieve, los materiales PBR y el volumen de los árboles. Anda con cualquier otra opción."));
+        ImGui::BeginDisabled(g.simple_shading);
         changed |= percent(i18n::tr_lit("Relieve de las texturas"), &g.relief,
                            i18n::tr_lit("Saca un normal map de cada textura: ladrillos, adoquines y juntas toman la luz.\n"
                                         "Para elegirlo por .sco o .sli: Herramientas > Relieve (normal map)."));
         changed |= check(i18n::tr_lit("Materiales PBR de las texturas"), &g.material_maps,
                          i18n::tr_lit("Muestra los mapas que hay al lado de cada textura (_nn, _height, _orm...): relieve, "
                                       "profundidad, brillo y metal.\nSe crean con el botón Materiales de un objeto o spline elegido."));
+        ImGui::EndDisabled();
 
         section(i18n::tr_lit("Bordes suaves (antialiasing)"));
         {
@@ -353,17 +470,79 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
                          i18n::tr_lit("Al soltar la cámara junta 16 imágenes en una: bordes casi perfectos sin costo al moverse."));
         {
             float pct = s_scale * 100.f;
-            const bool done = slider(i18n::tr_lit("Escala de render"), &pct, 50.f, 200.f, "%.0f %%",
+            const float before = pct;
+            const bool done = slider(i18n::tr_lit("Escala de render"), &pct, 25.f, 200.f, "%.0f %%",
                                      i18n::tr_lit("Menos de 100 %: más FPS, menos detalle. Más de 100 %: la imagen se calcula más grande y se reduce "
                                                   "(el mejor antialiasing y el más caro)."));
-            pct = std::round(pct / 5.f) * 5.f;
-            s_scale = pct * 0.01f;
+            if (pct != before) s_scale = std::round(pct / 5.f) * 0.05f; // (the enlargement's own steps, 1/1.5 and such, stay as they are)
             if (done) {
                 g.render_scale = s_scale;
                 changed = true;
             } else if (!near_eq(s_scale, g.render_scale)) {
                 s_drag = true;
             }
+        }
+        section(i18n::tr_lit("Escalado de la imagen"));
+        {
+            const auto& fsr = gfx::upscale::status(gfx::upscale::Kind::Fsr);
+            const auto& dlss = gfx::upscale::status(gfx::upscale::Kind::Dlss);
+            const struct {
+                const char* name;
+                const char* why; // not there: grey, and this says so
+            } way[] = {{i18n::tr_lit("Simple"), nullptr},
+                       {"FSR 1", nullptr},
+                       {"FSR 3.1", fsr.usable ? nullptr : fsr.why},
+                       {"DLSS", dlss.usable ? nullptr : dlss.why}};
+            // (chosen on another PC, or before it broke: what draws in its place)
+            const int shown = !way[g.upscale].why ? g.upscale : g.upscale == 3 && fsr.usable ? 2 : 1;
+            const char* const tip = i18n::tr_lit("Cómo se agranda la imagen cuando la escala de render es menor a 100 %. La interfaz va siempre a resolución completa.\n"
+                                                 "FSR 1 (AMD): sigue los contornos y queda más nítida que la simple.\n"
+                                                 "FSR 3.1 (AMD): junta varios cuadros y recupera más detalle, pero cuesta más. Reemplaza al MSAA y al filtro final, "
+                                                 "y lo que se mueve rápido puede dejar un rastro leve.\n"
+                                                 "DLSS (NVIDIA RTX): experimental, sin probar en una placa RTX. Funciona parecido a FSR 3.1; con la escala al 100 % sólo alisa los bordes (DLAA).");
+            ImGui::PushID("upscale");
+            label(i18n::tr_lit("Escalador"), tip);
+            const float w = (kCtlW + 40.f - 3.f * 3.f) / 4.f;
+            for (int i = 0; i < 4; ++i) {
+                if (i) ImGui::SameLine(0.f, 3.f);
+                const bool on = shown == i;
+                ImGui::BeginDisabled(way[i].why != nullptr);
+                if (on) push_on();
+                if (ImGui::Button(way[i].name, ImVec2(w, 0.f)) && g.upscale != i) g.upscale = i, changed = true;
+                if (on) ImGui::PopStyleColor(3);
+                ImGui::EndDisabled();
+                help(way[i].why ? i18n::tr_lit(way[i].why) : tip);
+            }
+            // (an NVIDIA card without the files: which ones, and where NVIDIA has them)
+            if (gfx::streamline::files_missing()) {
+                ImGui::PushTextWrapPos(0.f);
+                ImGui::TextDisabled("%s", i18n::tr_lit(dlss.why));
+                ImGui::PopTextWrapPos();
+                if (ImGui::Button(i18n::tr_lit("Página de NVIDIA")))
+                    ShellExecuteW(nullptr, L"open", L"https://github.com/NVIDIA-RTX/Streamline/releases", nullptr, nullptr, SW_SHOWNORMAL);
+            } else if (g.upscale == 3 && dlss.usable) {
+                ImGui::TextDisabled("%s", i18n::tr_lit("DLSS es experimental: si algo se ve mal, elegí FSR 3.1."));
+            }
+            ImGui::PopID();
+            // the usual steps, per side
+            const float steps[] = {1.f, 1.f / 1.3f, 1.f / 1.5f, 1.f / 1.7f, 0.5f};
+            int at = -1;
+            for (int i = 0; i < 5; ++i)
+                if (near_eq(g.render_scale, steps[i])) at = i;
+            const int sv[] = {0, 1, 2, 3, 4};
+            const char* sn[] = {i18n::tr_lit("No"), "1,3x", "1,5x", "1,7x", "2x"};
+            if (segmented(i18n::tr_lit("Ampliación"), &at, sv, sn, 5,
+                          i18n::tr_lit("Cuánto más chica se calcula la vista 3D, por lado.\n1,3x: ultra calidad. 1,5x: calidad. 1,7x: equilibrado. "
+                                       "2x: rendimiento.\nMás ampliación: más FPS y menos detalle.")) &&
+                at >= 0) {
+                g.render_scale = s_scale = steps[at];
+                s_drag = false;
+                changed = true;
+            }
+            ImGui::BeginDisabled(g.upscale == 0 || (g.render_scale > 0.99f && !g.dynamic_scale && shown != 3));
+            changed |= percent(i18n::tr_lit("Nitidez al ampliar"), &g.upscale_sharpen,
+                               i18n::tr_lit("Reemplaza a la nitidez de arriba mientras la imagen se amplía."));
+            ImGui::EndDisabled();
         }
         section(i18n::tr_lit("Texturas"));
         {
@@ -396,11 +575,15 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
         }
         ImGui::EndDisabled();
         section(i18n::tr_lit("Reflejos en vidrios y pintura"));
+        changed |= check(i18n::tr_lit("Reflejos fijos de OMSI"), &g.fixed_reflections,
+                         i18n::tr_lit("La imagen del cielo que traen los vidrios y la pintura. Apagado: sin ningún reflejo, y más FPS en PC sin placa de video."));
+        ImGui::BeginDisabled(!g.fixed_reflections);
         changed |= check(i18n::tr_lit("Reflejos en tiempo real"), &g.live_reflections,
                          i18n::tr_lit("Los vidrios y la pintura reflejan el cielo, los árboles y los edificios que hay alrededor. "
                                       "Apagado: cada vehículo usa su imagen fija de OMSI."));
         guide_mark("live_reflections");
-        ImGui::BeginDisabled(!g.live_reflections);
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!g.live_reflections || !g.fixed_reflections);
         {
             changed |= percent(i18n::tr_lit("Intensidad de los reflejos"), &g.reflect_amount);
             const int v[] = {128, 256, 512, 1024};
@@ -437,15 +620,15 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
             const int v[] = {256, 512, 1024};
             const char* n[] = {"256", "512", "1024"};
             changed |= segmented(i18n::tr_lit("Resolución de los espejos"), &g.mirror_px, v, n, 3);
-            const int v2[] = {10, 15, 20, 30, 0};
-            const char* n2[] = {"10", "15", "20", "30", i18n::tr_lit("Todas")};
-            changed |= segmented(i18n::tr_lit("Imágenes por segundo"), &g.mirror_hz, v2, n2, 5,
+            const int v2[] = {5, 10, 15, 20, 30, 0};
+            const char* n2[] = {"5", "10", "15", "20", "30", i18n::tr_lit("Todas")};
+            changed |= segmented(i18n::tr_lit("Imágenes por segundo"), &g.mirror_hz, v2, n2, 6,
                                  i18n::tr_lit("Cuántas veces por segundo se actualiza cada espejo. "
                                               "Se dibuja uno por cuadro como mucho, y solo los que se ven."));
-            int part = g.mirror_min_px >= 8 ? 8 : g.mirror_min_px >= 4 ? 5 : 3;
-            const int v3[] = {8, 5, 3};
-            const char* n3[] = {i18n::tr_lit("Bajo"), i18n::tr_lit("Medio"), i18n::tr_lit("Alto")};
-            if (segmented(i18n::tr_lit("Detalle en los espejos"), &part, v3, n3, 3,
+            int part = g.mirror_min_px >= 14 ? 16 : g.mirror_min_px >= 8 ? 8 : g.mirror_min_px >= 4 ? 5 : 3;
+            const int v3[] = {16, 8, 5, 3};
+            const char* n3[] = {i18n::tr_lit("Mínimo"), i18n::tr_lit("Bajo"), i18n::tr_lit("Medio"), i18n::tr_lit("Alto")};
+            if (segmented(i18n::tr_lit("Detalle en los espejos"), &part, v3, n3, 4,
                           i18n::tr_lit("Las piezas que en el espejo quedarían más chicas que unos píxeles no se dibujan. "
                                        "Bajo: más FPS."))) {
                 g.mirror_min_px = part;
@@ -464,6 +647,7 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
                                       "oscurecen y reflejan el cielo, el sol y los faroles. Solo esas texturas\n"
                                       "(por el nombre); se mojan y secan de a poco. Casi no cuesta rendimiento."));
         section(i18n::tr_lit("Pantalla"));
+        draw_display_settings();
         {
             bool v = ui.vsync;
             if (check(i18n::tr_lit("Sincronizacion vertical (VSync)"), &v, i18n::tr_lit("(limita FPS al Hz del monitor)"))) {
@@ -474,6 +658,56 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
                 fire(panel, ev);
             }
         }
+        {
+            const int v[] = {0, -1, 30, 40, 60, 90, 120};
+            const char* n[] = {i18n::tr_lit("Sin límite"), i18n::tr_lit("El del monitor"), "30", "40", "60", "90", "120"};
+            static bool s_own = false; // "Personalizado" was chosen: its slider stays while the value passes over the others
+            int at = -1;
+            for (int k = 0; k < IM_ARRAYSIZE(v); ++k)
+                if (g.fps_limit == v[k]) at = k;
+            const bool own = s_own || at < 0;
+            const std::string own_text = std::string(i18n::tr_lit("Personalizado")) + ": " + std::to_string(g.fps_limit);
+            ImGui::PushID("fps_limit");
+            label(i18n::tr_lit("Límite de FPS"), i18n::tr_lit("Con VSync, un límite igual o mayor que el monitor no hace nada."));
+            if (ImGui::BeginCombo("##v", own ? own_text.c_str() : n[at])) {
+                for (int k = 0; k < IM_ARRAYSIZE(v); ++k)
+                    if (ImGui::Selectable(n[k], !own && at == k)) g.fps_limit = v[k], s_own = false, changed = true;
+                if (ImGui::Selectable(i18n::tr_lit("Personalizado"), own)) {
+                    s_own = true;
+                    if (g.fps_limit <= 0) g.fps_limit = 60;
+                    changed = true;
+                }
+                ImGui::EndCombo();
+            }
+            if (own) {
+                label("");
+                ImGui::SliderInt("##own", &g.fps_limit, 20, 500, "%d FPS", ImGuiSliderFlags_AlwaysClamp);
+                changed |= ImGui::IsItemDeactivatedAfterEdit();
+            }
+            ImGui::PopID();
+        }
+        changed |= check(i18n::tr_lit("Monitor de frecuencia variable"), &g.vrr,
+                         i18n::tr_lit("FreeSync o G-Sync. Apaga la espera de VSync y frena un poco por debajo del monitor. "
+                                      "Sólo si el monitor lo tiene y está encendido en Windows."));
+        changed |= check(i18n::tr_lit("Mantener FPS"), &g.keep_fps,
+                         i18n::tr_lit("Si el equipo no llega, hace menos seguido los reflejos, los espejos y los objetos con guion, y pone menos "
+                                      "tráfico. Vuelve solo cuando sobra."));
+        ImGui::BeginDisabled(!g.keep_fps);
+        {
+            const int v[] = {30, 60, 0};
+            const char* n[] = {"30", "60", i18n::tr_lit("El del monitor")};
+            changed |= segmented(i18n::tr_lit("FPS a mantener"), &g.keep_fps_target, v, n, 3);
+            changed |= check(i18n::tr_lit("Escala automática"), &g.dynamic_scale,
+                             i18n::tr_lit("Cuando la placa no llega, baja un rato la resolución de la vista 3D para sostener los FPS (parte de Mantener FPS). "
+                                          "Se pierde algo de detalle mientras dura."));
+            ImGui::BeginDisabled(!g.dynamic_scale);
+            float low = g.dynamic_scale_min * 100.f;
+            const bool low_done = slider(i18n::tr_lit("Lo más que puede bajar"), &low, 50.f, 100.f, "%.0f %%");
+            g.dynamic_scale_min = low * 0.01f;
+            changed |= low_done;
+            ImGui::EndDisabled();
+        }
+        ImGui::EndDisabled();
         if (reset_button()) {
             const bool ed = g.edge_fog;
             g = {};

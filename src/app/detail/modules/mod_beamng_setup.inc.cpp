@@ -468,6 +468,7 @@ auto bng_place_clone = [&](map::MapObjectInst& o, const BngShapeGpu& g, int lod)
         sp.pinned = true;
         sp.half_xy = (std::max)(0.25f, g.radius * smax);
         sp.height = (std::max)(0.25f, g.height * smax);
+        sp.label = "id=" + std::to_string(o.id) + " [bng] " + o.sco_path.filename().string(); // (every place names its .sco: sync_object_gpu goes by it)
         scene_places.push_back(std::move(sp));
     }
     bng_rt->spawned.insert(o.id);
@@ -547,6 +548,7 @@ auto bng_place_prefab = [&](map::MapObjectInst& o) {
         sp.abs_z = true;
         sp.alive = ch != static_cast<std::size_t>(-1);
         sp.pinned = true;
+        sp.label = "id=" + std::to_string(o.id) + " [bng] " + o.sco_path.filename().string(); // (every place names its .sco: sync_object_gpu goes by it)
         scene_places.push_back(std::move(sp));
     }
     bng_rt->spawned.insert(o.id);

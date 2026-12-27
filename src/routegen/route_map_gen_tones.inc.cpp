@@ -54,6 +54,7 @@ float weighted_middle(std::vector<std::pair<float, double>> v) {
 
 void Gen::tone_streets() {
     fetch_houses(); // (the streets lie where they will: meanwhile the outlines of the houses along them come down)
+    start_looks();
     const auto n = net.edges.size();
     // under the trees, in the shade and where a car stands it is not the street's own colour
     const auto clean = [&](std::vector<Rgb>& v, float& l, float& warm) {

@@ -199,6 +199,8 @@
             if (sel >= 0 && static_cast<std::size_t>(sel) < panel.catalog_splines().size()) {
                 sticky_sli_path = panel.catalog_splines()[static_cast<std::size_t>(sel)].path;
                 const auto& new_path = sticky_sli_path;
+                // (only a pick in the catalog gets here: take_events no longer sends the choice every frame - applied
+                //  every frame, any selection made after another spline was shown took that spline's .sli)
                 std::vector<int> targets;
                 if (!group_sel_spl.empty()) {
                     std::filesystem::path match;
@@ -402,9 +404,7 @@
                                     const auto wr = map::workspace_tile_map_for_read(&*cfg.workspace, path);
                                     if (!wr.empty()) path = wr;
                                 }
-                                map::update_sa_tangential_in_map(path, entry.att.instance_id, entry.att.tangential);
-                                map::update_sco_align_terrain_in_map(path, "[splineAttachement]",
-                                                                     entry.att.instance_id, entry.att.align_terrain);
+                                (void)path; // (the tile is written with this on save / unload: patched on disk now, undo could not take it back)
                                 mark_tile_dirty(tile->grid_x, tile->grid_y);
                                 terrain_align_gpu_dirty = true;
                             }
@@ -563,7 +563,7 @@
         if (ev.open_spline_creator) {
             ui::SplineCreatorResult created{};
             std::optional<spline::SplineDefinition> initial;
-            std::filesystem::path sli_path = panel.catalog_selected_path();
+            std::filesystem::path sli_path = panel.catalog_selected_sli_path() /* (not the object one: it is no .sli) */;
             if (sli_path.empty() && selected_spline >= 0 &&
                 static_cast<std::size_t>(selected_spline) < edit_splines.size())
                 sli_path = edit_splines[static_cast<std::size_t>(selected_spline)].sli_path;
@@ -830,7 +830,7 @@
                                     const auto wr = map::workspace_tile_map_for_read(&*cfg.workspace, path);
                                     if (!wr.empty()) path = wr;
                                 }
-                                map::update_spline_terrain_align_in_map(path, s.id, s.terrain_align);
+                                (void)path; // (the tile is written with this on save / unload: patched on disk now, undo could not take it back)
                                 mark_tile_dirty(tile->grid_x, tile->grid_y);
                             }
                         }
@@ -875,7 +875,7 @@
                                     const auto wr = map::workspace_tile_map_for_read(&*cfg.workspace, path);
                                     if (!wr.empty()) path = wr;
                                 }
-                                map::update_spline_terrain_align_in_map(path, s.id, s.terrain_align);
+                                (void)path; // (the tile is written with this on save / unload: patched on disk now, undo could not take it back)
                                 mark_tile_dirty(tile->grid_x, tile->grid_y);
                             }
                         }
@@ -957,7 +957,7 @@
                                     const auto wr = map::workspace_tile_map_for_read(&*cfg.workspace, path);
                                     if (!wr.empty()) path = wr;
                                 }
-                                map::update_spline_terrain_align_in_map(path, s.id, s.terrain_align);
+                                (void)path; // (the tile is written with this on save / unload: patched on disk now, undo could not take it back)
                                 mark_tile_dirty(tile->grid_x, tile->grid_y);
                             }
                         }
@@ -1105,7 +1105,7 @@
                 static const char* perf_env = std::getenv("OMSI_PERF_DRIVE");
                 if (perf_env && *perf_env && omsi_bus && autopilot.on) {
                     static const double perf_dur = (std::max)(30.0, std::atof(perf_env));
-                    static double perf_t0 = -1.0, perf_last = 0.0, perf_win_t = 0.0;
+                    static double perf_t0 = -1.0, perf_win_t = 0.0;
                     static std::vector<float> perf_all, perf_win;
                     const double now_p = glfwGetTime();
                     auto perf_stats = [](std::vector<float> v, const char* tag, double t, float x, float y, float kmh) {
@@ -1138,11 +1138,12 @@
                         // uncapped while measuring (the saved vsync choice comes back before the editor closes)
                         perf_vsync_was = renderer.vsync();
                         renderer.set_vsync(false);
-                        perf_t0 = perf_last = perf_win_t = now_p;
+                        perf_t0 = perf_win_t = now_p;
                         log::info("PERFDRIVE start duration=" + std::to_string(static_cast<int>(perf_dur)) + "s");
                     } else {
-                        const float ms = static_cast<float>((now_p - perf_last) * 1000.0);
-                        perf_last = now_p;
+                        // (from the start of one picture to the next: taken here, in the middle of the work, it went up
+                        //  and down with what came before it in each)
+                        const float ms = static_cast<float>(g_editor_frame_wall_ms);
                         perf_all.push_back(ms);
                         perf_win.push_back(ms);
                         OoStatus pst{};
@@ -1570,15 +1571,18 @@
             auto& fst = panel.imgui_state();
             if ((key && !s_key_was) || fst.fullscreen_request) {
                 fst.fullscreen_request = false;
-                ui::monitors::set_full(window, !ui::monitors::full());
+                if (ui::display::exclusive()) ui::display::leave(window);
+                else ui::monitors::set_full(window, !ui::monitors::full());
                 camera.reset_mouse();
             }
             if (ui::monitors::Monitor on; ui::monitors::take_ask(on)) { // Vista > Monitores
+                ui::display::leave(window);
                 ui::monitors::set_full(window, true, &on);
                 camera.reset_mouse();
             }
             s_key_was = key;
-            fst.fullscreen_on = ui::monitors::full();
+            ui::display::tick(window); // (Ajustes > Pantalla)
+            fst.fullscreen_on = ui::monitors::full() || ui::display::exclusive();
         }
         {
             // World sound listener = editor camera (OMSI space, Z up). See omsi/sound/world_sound_scene.hpp.
@@ -1844,10 +1848,12 @@
                     s_trim_t = now_t;
                     omsi::JobSystem::global().submit([] { omsi::big_blocks_trim(15000); }, omsi::JobSystem::Priority::Low);
                 }
-                // driving, the picture goes before the loading threads and other programs
+                // the picture goes before the loading threads and other programs (with one or two processors only at
+                // the wheel: nothing else would get its turn)
+                static const bool s_room = omsi::perf::usable_cpus() > 2u;
                 static bool s_first = false;
-                if (s_first != static_cast<bool>(bus_drive_active)) {
-                    s_first = bus_drive_active;
+                if (s_first != (s_room || bus_drive_active)) {
+                    s_first = !s_first;
                     SetThreadPriority(GetCurrentThread(), s_first ? THREAD_PRIORITY_ABOVE_NORMAL : THREAD_PRIORITY_NORMAL);
                 }
             }
@@ -3382,11 +3388,16 @@
 
         // LMB short-click: place (grab/rotate) or pick (MMB orbits; coords → framebuffer for HiDPI).
         {
-            const bool lmb = !over_ui && !bus_drive_active && !spray_owns_lmb && !sv_owns_lmb && !bng_ter_owns_lmb && !bus_ed_owns_lmb &&
+            const bool lmb = edit_test_ground_on ? edit_test_ground_lmb : !over_ui && !bus_drive_active && !spray_owns_lmb && !sv_owns_lmb && !bng_ter_owns_lmb && !bus_ed_owns_lmb &&
                              !(camera.fly_mode && (GetAsyncKeyState(VK_MENU) & 0x8000) != 0 && edit_mode != EditMode::Mesh) &&
                              glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
             float mx = 0.f, my = 0.f, fw = 1.f, fh = 1.f;
             input::cursor_to_framebuffer(window, mx, my, fw, fh);
+            edit_test_ground_mouse(mx, my, fw, fh); // (only with FEDITOR_EDIT_TEST=suelo)
+            if (!lmb) ground_stroke_dead = false;
+            // (the click that drops a paste or ends a marquee is not a stroke: with the terrain tool on it also painted,
+            //  and one paste left two undo steps)
+            if (lmb && !lmb_was && marquee.phase != MarqueePhase::None) ground_stroke_dead = true;
             if (lmb && !lmb_was) {
                 lmb_down_x = mx;
                 lmb_down_y = my;
@@ -3524,12 +3535,17 @@
             // Click-edge + drag paint (OMSI): apply rule on click and swipe across paths.
             static bool lmb_was_paint = false;
             const bool lmb_edge = lmb && !lmb_was_paint;
-            if (lmb && ev.tool == ui::EditorTool::TrafficRules && show_path_rails &&
+            if (lmb_edge) traffic_press_undo = false;
+            if (lmb && !ground_stroke_dead && ev.tool == ui::EditorTool::TrafficRules && show_path_rails &&
                 edit_mode == EditMode::None) {
                 const int rail = pick_path_rail_cpu(mx, my, fw, fh);
                 if (rail >= 0 && (lmb_edge || rail != paint_drag_last_rail)) {
-                    // One undo step per click / swipe (Ctrl+Z in Traffic Rules reverts the last paint).
-                    if (lmb_edge && !(GetAsyncKeyState(VK_MENU) & 0x8000)) push_undo("traffic_paint");
+                    // One undo step per click / swipe (Ctrl+Z in Traffic Rules reverts the last paint), also of one that
+                    // started beside the paths.
+                    if (!traffic_press_undo && !(GetAsyncKeyState(VK_MENU) & 0x8000)) {
+                        push_undo("traffic_paint");
+                        traffic_press_undo = true;
+                    }
                     if (paint_path_rail_fast(rail)) paint_drag_last_rail = rail;
                     else panel.set_status(omsi::ui::i18n::tr_lit("Paint failed: rail=") + std::to_string(rail));
                 } else if (rail < 0) {
@@ -3557,7 +3573,7 @@
                         if (lmb && !vwas) {
                             auto& heights = !tf.heights_base.empty() ? tf.heights_base : tf.heights;
                             if (heights.size() == static_cast<std::size_t>(61 * 61)) {
-                                push_terrain_undo("terrain_vertex");
+                                terrain_vertex_pushed = false;
                                 terrain_vertex.field = (int)fi;
                                 terrain_vertex.ix = ix;
                                 terrain_vertex.iy = iy;
@@ -3574,20 +3590,29 @@
                     auto& sf = terrain_fields[static_cast<std::size_t>(terrain_vertex.field)];
                     auto& heights = !sf.heights_base.empty() ? sf.heights_base : sf.heights;
                     if (heights.size() == static_cast<std::size_t>(61 * 61)) {
-                        const float dz = (terrain_vertex.start_my - my) * 0.02f;
-                        heights[static_cast<std::size_t>(terrain_vertex.iy) * 61 + terrain_vertex.ix] =
-                            terrain_vertex.start_h + dz;
-                        restamp_terrain_field(sf);
-                        refresh_terrain_gpu_from_memory(sf);
+                        const float nh = terrain_vertex.start_h + (terrain_vertex.start_my - my) * 0.02f;
+                        if (nh != heights[static_cast<std::size_t>(terrain_vertex.iy) * 61 + terrain_vertex.ix]) {
+                            if (!terrain_vertex_pushed) push_terrain_undo("terrain_vertex"); // (a click that moves nothing is no step)
+                            terrain_vertex_pushed = true;
+                            const float vstep = sf.size_m / 60.f;
+                            const float vx = sf.rel_x + terrain_vertex.ix * vstep, vy = sf.rel_y + terrain_vertex.iy * vstep;
+                            // on a border the tiles beside have the same point: moved alone it opened a gap
+                            for (auto& tf : terrain_fields) {
+                                auto& hs = !tf.heights_base.empty() ? tf.heights_base : tf.heights;
+                                if (hs.size() != static_cast<std::size_t>(61 * 61) || tf.size_m < 1.f) continue;
+                                const float s = tf.size_m / 60.f, fx = (vx - tf.rel_x) / s, fy = (vy - tf.rel_y) / s;
+                                const int ix = static_cast<int>(std::lround(fx)), iy = static_cast<int>(std::lround(fy));
+                                if (ix < 0 || iy < 0 || ix > 60 || iy > 60 || std::fabs(fx - ix) > 0.1f || std::fabs(fy - iy) > 0.1f) continue;
+                                hs[static_cast<std::size_t>(iy) * 61 + static_cast<std::size_t>(ix)] = nh;
+                                restamp_terrain_field(tf);
+                                refresh_terrain_gpu_from_memory(tf);
+                                terrain_dirty_tiles.insert(tile_key(tf.grid_x, tf.grid_y));
+                                mark_tile_dirty(tf.grid_x, tf.grid_y);
+                            }
+                        }
                     }
-                } else if (!lmb && vwas && terrain_vertex.dragging) {
+                } else if (!lmb) {
                     terrain_vertex.dragging = false;
-                    if (terrain_vertex.field >= 0 &&
-                        terrain_vertex.field < static_cast<int>(terrain_fields.size())) {
-                        auto& sf = terrain_fields[static_cast<std::size_t>(terrain_vertex.field)];
-                        terrain_dirty_tiles.insert(tile_key(sf.grid_x, sf.grid_y));
-                        mark_tile_dirty(sf.grid_x, sf.grid_y);
-                    }
                 }
                 // Draw EVERY vertex of the current tile (wireframe + nodes) so heights can be adjusted comfortably.
                 {
@@ -3699,24 +3724,26 @@
                             for (auto& tf : terrain_fields) {
                                 std::vector<std::pair<float, float>> local;
                                 local.reserve(terrain_lasso_pts.size());
-                                bool any = false;
+                                float lx0 = 1e30f, ly0 = 1e30f, lx1 = -1e30f, ly1 = -1e30f;
                                 for (const auto& pt : terrain_lasso_pts) {
                                     const float lx = pt.first - tf.rel_x;
                                     const float ly = pt.second - tf.rel_y;
                                     local.emplace_back(lx, ly);
-                                    if (lx >= 0.f && ly >= 0.f && lx <= tf.size_m && ly <= tf.size_m) any = true;
+                                    lx0 = (std::min)(lx0, lx), ly0 = (std::min)(ly0, ly), lx1 = (std::max)(lx1, lx), ly1 = (std::max)(ly1, ly);
                                 }
-                                if (!any) continue;
+                                // (what it reaches, not only where its line runs: a tile all inside it was left out)
+                                if (lx1 < 0.f || ly1 < 0.f || lx0 > tf.size_m || ly0 > tf.size_m) continue;
                                 auto map_path = find_tile_path(tf.grid_x, tf.grid_y);
                                 if (cfg.workspace)
                                     map_path = map::workspace_tile_map_for_read(&*cfg.workspace, map_path);
                                 if (map_path.empty()) continue;
-                                if (!lasso_undo) push_undo("terrain_layer_lasso");
-                                lasso_undo = true;
-                                keep_layer_file(tf.grid_x, tf.grid_y, map_path, layer);
+                                auto was = layer_file_now(tf.grid_x, tf.grid_y, map_path, editor::ground_layer_mask_path(map_path, layer));
                                 if (!editor::paint_omsi_ground_layer_mask_polygon(map_path, layer, tf.size_m, local,
                                                                                   rubber))
                                     continue;
+                                if (!lasso_undo) push_undo("terrain_layer_lasso"); // (only when it did change something)
+                                lasso_undo = true;
+                                keep_layer_file(std::move(was));
                                 const auto paint = editor::bake_ground_layer_paint_bmp(
                                     map_path, cfg.global.ground_textures, cfg.omsi_root, tf.size_m, 512);
                                 if (!paint.empty()) renderer.invalidate_texture_path(paint);
@@ -3856,7 +3883,7 @@
                         }
                     }
                     if (!pts.empty()) {
-                        push_terrain_undo("terrain_fit_entity");
+                        bool fit_pushed = false;
                         float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
                         for (const auto& p : pts) {
                             x0 = (std::min)(x0, p[0]);
@@ -3871,7 +3898,7 @@
                             if (x1 + reach < tf.rel_x || x0 - reach > tf.rel_x + size || y1 + reach < tf.rel_y ||
                                 y0 - reach > tf.rel_y + size)
                                 continue;
-                            auto& heights = !tf.heights_base.empty() ? tf.heights_base : tf.heights;
+                            auto heights = !tf.heights_base.empty() ? tf.heights_base : tf.heights;
                             if (heights.size() < static_cast<std::size_t>(61 * 61)) heights = editor::make_flat_terrain_heights(0.f);
                             const float step = size / 60.f;
                             bool changed = false;
@@ -3899,7 +3926,9 @@
                                     }
                                 }
                             if (changed) {
-                                tf.heights_base = heights;
+                                if (!fit_pushed) push_terrain_undo("terrain_fit_entity");
+                                fit_pushed = true;
+                                tf.heights_base = std::move(heights);
                                 restamp_terrain_field(tf);
                                 terrain_dirty_tiles.insert(tile_key(tf.grid_x, tf.grid_y));
                                 mark_tile_dirty(tf.grid_x, tf.grid_y);
@@ -3964,19 +3993,18 @@
             if (!(lmb && ev.tool == ui::EditorTool::Terrain)) s_terr_stroke = false;
             // Terrain brush (heights + OMSI ground-layer paint/rubber -> texture/map/*.map.N.dds).
             // Only the brush of the sub-section that is open acts: heights in Terreno, layer paint in Capas.
-            if (lmb && ev.tool == ui::EditorTool::Terrain && edit_mode == EditMode::None && !view_only &&
+            if (lmb && !ground_stroke_dead && ev.tool == ui::EditorTool::Terrain && edit_mode == EditMode::None && !view_only &&
                 terr_brush_on) {
                 ui::TerrainBrushUi brush{};
                 if (panel.terrain_paint_brush(brush)) {
                     camera.ground_z = camera.target_z;
                     if (const auto hit = camera.hit_ground_xy(mx, my, fw, fh)) {
-                        if (!s_terr_stroke) {
-                            s_terr_stroke = true;
-                            if (brush.mode == ui::TerrainBrushModeUi::PaintLayer || brush.mode == ui::TerrainBrushModeUi::RubberLayer)
-                                push_undo("terrain_layer");
-                            else
-                                push_terrain_undo("terrain_brush");
-                        }
+                        // its step, with the first thing it changes (one that changed nothing took what could be redone away)
+                        const auto stroke_step = [&](bool layers) {
+                            if (std::exchange(s_terr_stroke, true)) return;
+                            if (layers) push_undo("terrain_layer");
+                            else push_terrain_undo("terrain_brush");
+                        };
                         // every tile the brush reaches: at a border only the one under the mouse changed, a step
                         const float reach_b = (std::max)(1.f, brush.brush_size_m);
                         for (auto& tf_b : terrain_fields) {
@@ -3994,7 +4022,9 @@
                                 brush.mode == ui::TerrainBrushModeUi::RubberLayer) {
                                 if (!map_path.empty()) {
                                     const int layer = brush.ground_layer;
-                                    if (layer >= 1) keep_layer_file(field->grid_x, field->grid_y, map_path, layer);
+                                    EditorSnapshot::LayerFile was;
+                                    if (layer >= 1 && !(s_terr_stroke && layer_file_kept(editor::ground_layer_mask_path(map_path, layer))))
+                                        was = layer_file_now(field->grid_x, field->grid_y, map_path, editor::ground_layer_mask_path(map_path, layer));
                                     if (layer < 1) {
                                         panel.set_status(
                                             omsi::ui::i18n::tr_lit("Pintar capa: elegi capa >=1 (capa 0 = pasto base OMSI)"));
@@ -4002,6 +4032,8 @@
                                                    map_path, layer, field->size_m, lx, ly, brush.brush_size_m,
                                                    brush.mode == ui::TerrainBrushModeUi::RubberLayer,
                                                    editor::kGroundMaskDefaultPx, 0.5f, 1.f, brush.square)) {
+                                        stroke_step(true);
+                                        if (!was.file.empty()) keep_layer_file(std::move(was));
                                         const auto paint = editor::bake_ground_layer_paint_bmp(
                                             map_path, cfg.global.ground_textures, cfg.omsi_root, field->size_m,
                                             512);
@@ -4017,6 +4049,7 @@
                                 }
                             } else if (brush.mode == ui::TerrainBrushModeUi::FitMesh) {
                                 // Raise/lower terrain toward lowest mesh (SCO/SLI) above each sample.
+                                stroke_step(false);
                                 auto& heights =
                                     !field->heights_base.empty() ? field->heights_base : field->heights;
                                 if (heights.size() < static_cast<std::size_t>(61 * 61)) {
@@ -4094,8 +4127,7 @@
                                     else if (mode == editor::TerrainBrushMode::Lower)
                                         mode = editor::TerrainBrushMode::Higher;
                                 }
-                                auto& heights =
-                                    !field->heights_base.empty() ? field->heights_base : field->heights;
+                                auto heights = !field->heights_base.empty() ? field->heights_base : field->heights;
                                 if (heights.size() < static_cast<std::size_t>(61 * 61)) {
                                     heights = editor::make_flat_terrain_heights(0.f);
                                 }
@@ -4106,7 +4138,8 @@
                                 if (editor::paint_terrain_brush(heights, field->size_m, lx, ly,
                                                                 brush.brush_size_m, mode, amount,
                                                                 brush.set_height, brush.square)) {
-                                    field->heights_base = heights;
+                                    stroke_step(false);
+                                    field->heights_base = std::move(heights);
                                     restamp_terrain_field(*field);
                                     {
     terrain_dirty_tiles.insert(tile_key(field->grid_x, field->grid_y));

@@ -153,6 +153,34 @@ fn collect(t: &mut OoTraffic) {
     say(0, &format!("traffic: {} motorbike and {} bicycle types", p.motos.len(), p.bikes.len()));
 }
 
+/// A two-wheeler whose rider is a `[smoothskin]` mesh on bones (HC_Fahrrad, HH20_Fahrrad,
+/// HH20_ERoller). The editor draws the traffic's cars from shared meshes and bends no skin of theirs: the
+/// rider stood there with his arms out as he was modelled, his bones - boxes without a material, which OMSI does
+/// not draw - white around him.
+pub(super) fn on_bones(def: &omsi_vehicle::Vehicle) -> bool {
+    if ride_of(def).is_none() {
+        return false;
+    }
+    let Some(model) = &def.model else { return false };
+    std::fs::read(omsi_cfg::resolve_path(def.dir(), model))
+        .is_ok_and(|b| String::from_utf8_lossy(&b).to_ascii_lowercase().lines().any(|l| l.trim() == "[smoothskin]"))
+}
+
+/// The one of the editor's own models that rides in place of `def` (see `on_bones`): of its sort, and always the
+/// same one for the same file. None: the set is not in the game.
+pub(super) fn stand_in(root: &Path, def: &omsi_vehicle::Vehicle) -> Option<VehicleType> {
+    let path = plain(&def.path);
+    let files: &[&str] = match ride_of(def)? {
+        Ride::Bike if KICK.iter().any(|k| path.contains(k)) => &["bici_monopatin.ovh", "bici_monopatin_casco.ovh"],
+        Ride::Bike => &["bici.ovh", "bici_paseo.ovh", "bici_reparto.ovh"],
+        Ride::Scooter => &["scooter.ovh", "scooter_reparto.ovh"],
+        Ride::Moto => &["moto.ovh", "moto_mochila.ovh"],
+    };
+    let first: usize = path.bytes().map(usize::from).sum();
+    let own = root.join("Vehicles").join("Feditor_DosRuedas");
+    (0..files.len()).find_map(|i| VehicleType::load_ai(root, &own.join(files[(first + i) % files.len()])).ok())
+}
+
 /// A file's path to compare by.
 fn plain(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/").to_ascii_lowercase()
@@ -180,7 +208,7 @@ fn load(root: &Path, known: &HashSet<String>) -> Vec<VehicleType> {
         files.sort();
         for f in files {
             // (the file alone first: a coach of a folder called "roller" is not loaded whole)
-            let Some(ride) = omsi_vehicle::Vehicle::load(&f).ok().filter(|d| !d.is_rail()).and_then(|d| ride_of(&d)) else { continue };
+            let Some(ride) = omsi_vehicle::Vehicle::load(&f).ok().filter(|d| !d.is_rail() && !on_bones(d)).and_then(|d| ride_of(&d)) else { continue };
             let have = if ride == Ride::Bike { &mut bikes } else { &mut motos };
             if *have >= MOST {
                 continue;

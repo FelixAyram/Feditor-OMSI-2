@@ -150,6 +150,12 @@
     ui::monitors::place_first(window); // the monitor chosen, and over the whole of it
 #endif
     int boot_hidden_frames = 4; // main-loop frames left before it is seen
+    // "Mantener FPS" (omsi/keep_fps.hpp): fed at the end of every frame (loop_01); keep_now is what it asks for, all of
+    // it at 1 while the PC keeps up. FEDITOR_KEEP_FPS=0: off, for measures.
+    omsi::KeepFps keep_fps;
+    omsi::KeepFps::Out keep_now;
+    // whether everything an attached object needs is in memory (set by the streaming; asks for it if not)
+    std::function<bool(const std::filesystem::path&)> attach_kind_ready;
     // ... and before the last ones it waits for the streets and the objects of the start, or the map was seen empty for
     // as long as the disk took. Not for ever: 20 s without anything new, or 3 minutes in all, and it is shown as it is.
     struct {
@@ -213,6 +219,8 @@
             s.gfx.reflect_px = p.reflect_px;
             s.gfx.reflect_every = p.reflect_every;
             s.gfx.tree_density = p.tree_density;
+            s.gfx.simple_shading = omsi::quality_simple(q);
+            s.gfx.fixed_reflections = !omsi::quality_simple(q);
             s.show_sun_shadows = p.shadows;
             s.shadow_map_size = static_cast<std::uint32_t>(p.shadow_size);
             s.shadow_distance_m = p.shadow_distance_m;
@@ -1006,7 +1014,10 @@
         std::fprintf(stderr, "[edit-load] summary objs_with_rules=%d spl_with_rules=%d total_rules=%d\n",
                      obj_r, spl_r, tot);
     }
-    spline::apply_spline_chain_headings(edit_splines);
+    // (no spline::apply_spline_chain_headings here: it put every chained street on the end of the one before it at
+    //  load - opening the map moved streets with no step to undo, and the first save that wrote their tile kept it,
+    //  up to a metre and 0.3 deg on a generated map. Only an edit of the chain drags the next one, in its own step;
+    //  the tiles streamed in later never went through it either)
     for (const auto& a : edit_attachments) {
         if (a.object_text_line_count <= 0 && a.object_text_lines.empty()) continue;
         for (auto& o : edit_objects) {
@@ -1918,7 +1929,9 @@
         sp.chunk = chunk;
         sp.tile_gx = pm.tile_grid_x;
         sp.tile_gy = pm.tile_grid_y;
-        sp.label = "id=" + std::to_string(pm.object_id) + " " + pm.sco_path.filename().string();
+        // (the object's .sco when the prepared mesh does not say it: sync_object_gpu goes by this name)
+        sp.label = "id=" + std::to_string(pm.object_id) + " " +
+                   (!pm.sco_path.empty() || !obj ? pm.sco_path : obj->sco_path).filename().string();
             if (obj) {
             const auto [rx, ry] = tile_rel(pm.tile_grid_x, pm.tile_grid_y);
             bool abs_z = false;
@@ -2256,6 +2269,7 @@
             sp.alive = true;
             sp.is_tree = true;
             sp.tree_tex = proto_key;
+            sp.label = "id=" + std::to_string(o.id) + " [tree] " + o.sco_path.filename().string(); // (sync_object_gpu goes by it)
             sp.half_xy = width * 0.5f;
             sp.height = height;
             const XMMATRIX world_m =
@@ -2317,6 +2331,7 @@
     // the rest only resumed on a camera move, so at 1 GHz many [attachObj] never appeared.
     bool attach_pending = false;
     bool attach_wait_parent = false; // children waiting for their parent's meshes: retried once a second
+    bool attach_wait_read = false;   // ... or for their files to be read by a worker: a few times a second
     double attach_wait_t = 0.0;
     double attach_budget_ms = 8.0; // time one call may take (less while driving)
     bool attach_cut = false;       // the last call ran out of time: the next goes on at attach_cursor
@@ -2455,6 +2470,11 @@
                 map::MapObjectInst* parent = find_edit_obj(a.parent_id);
                 if (!parent) continue;
                 if (!in_radius_fn(parent->position.x, parent->position.y)) continue;
+                // (read here, one sign on a pole held the picture up for 0.6 s with the disk busy)
+                if (attach_kind_ready && !attach_kind_ready(a.sco_path)) {
+                    attach_wait_read = true;
+                    continue;
+                }
 
                 const auto child_sco = sco::load_sco(a.sco_path);
                 if (!child_sco || child_sco->meshes.empty()) {
@@ -2470,6 +2490,10 @@
                     pth = *parent_tz - parent->position.z;
                     attach_parent_tz_used[a.child_id] = *parent_tz;
                 } else {
+                    if (attach_kind_ready && !attach_kind_ready(parent->sco_path)) {
+                        attach_wait_read = true;
+                        continue;
+                    }
                     const auto parent_sco = sco::load_sco(parent->sco_path);
                     if (parent_sco && !parent_sco->meshes.empty()) {
                         attach_wait_parent = true; // hang it on once its parent stands in the scene
@@ -2897,6 +2921,9 @@
         };
         auto vis_expired = [&]() { return vis_elapsed_ms() >= hard_ms; };
         double ms_rebuild = 0, ms_visible = 0, ms_texttex = 0, ms_freetex = 0, ms_matl = 0, ms_anim = 0;
+        double ms_text = 0, ms_ctc = 0, ms_most = 0; // (texts put on place by place; paint schemes; the dearest object...)
+        std::int32_t id_most = 0;                    // (...and which one it was)
+        auto vis_prev = vis_t0;
         int n_bake_submit = 0, n_bake_apply = 0, n_path_submit = 0;
 
         ensure_edit_obj_index();
@@ -3069,7 +3096,18 @@
         std::size_t vis_done = 0;
         for (; vis_done < n_dyn_refs; ++vis_done) {
             const auto& dyn = sco_dynamic_scene_refs[(s_vis_cursor + vis_done) % n_dyn_refs];
-            if (vis_done >= 8 && vis_expired()) { // always progress >= 8 refs/frame (no starvation)
+            {
+                const auto t = std::chrono::steady_clock::now();
+                const double ms = std::chrono::duration<double, std::milli>(t - vis_prev).count();
+                vis_prev = t;
+                if (vis_done > 0 && ms > ms_most) {
+                    ms_most = ms;
+                    const auto& was = sco_dynamic_scene_refs[(s_vis_cursor + vis_done - 1) % n_dyn_refs];
+                    id_most = was.scene_index < scene_places.size() ? scene_places[was.scene_index].object_id : 0;
+                }
+            }
+            // always progress >= 8 refs/frame (no starvation) - but for one that alone took twice the time there is
+            if (vis_expired() && (vis_done >= 8 || (vis_done >= 1 && vis_elapsed_ms() >= hard_ms * 2.0))) {
                 tt_stop = true;
                 break;
             }
@@ -3107,6 +3145,11 @@
                 });
             }
             if ((flags & kScoDynTextTex) && !tt_stop) {
+                struct Lap {
+                    double& ms;
+                    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+                    ~Lap() { ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
+                } text_lap{ms_text};
                 auto resolve_tt = [&](const sco::ScoTextTexture& tt) -> std::string {
                     std::string name = tt.string_var;
                     if (name.empty() && tt.source_index >= 0 &&
@@ -3387,7 +3430,10 @@
                     omsi::FrameBudget::WorkCost cc{512ull * 1024ull, 0, 0, 1, 0, 0.5};
                     if (tt_admit(cc)) {
                         bool all_shown = true;
+                        const auto ctc_t0 = std::chrono::steady_clock::now();
                         for (const auto& [key, file] : todo) {
+                            // (the rest of its textures with the next look: those that are up take no time then)
+                            if (all_shown == false && vis_expired()) break;
                             bool there = false; // (as the worker found it: the disk is not asked here)
                             {
                                 std::lock_guard<std::mutex> lk(s_ctc_mu);
@@ -3398,6 +3444,9 @@
                                 all_shown = renderer.replace_chunk_albedo_file(sp.chunk, file, key) && all_shown;
                         }
                         if (all_shown) sp.ctc_applied = want; // (decoded on a worker: asked again until shown)
+                        const double ctc_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ctc_t0).count();
+                        ms_ctc += ctc_ms;
+                        tt_fb.charge(ctc_ms, cc);
                     }
                 }
             }
@@ -3451,7 +3500,8 @@
                       " texttex=" + std::to_string(ms_texttex) + " freetex=" + std::to_string(ms_freetex) +
                       " matl=" + std::to_string(ms_matl) + " anim=" + std::to_string(ms_anim) +
                       " bake_sub=" + std::to_string(n_bake_submit) + " bake_apply=" + std::to_string(n_bake_apply) +
-                      " path_sub=" + std::to_string(n_path_submit) + (tt_stop ? " STOP" : ""));
+                      " path_sub=" + std::to_string(n_path_submit) + " text=" + std::to_string(ms_text) + " ctc=" + std::to_string(ms_ctc) +
+                      " most=" + std::to_string(ms_most) + " id=" + std::to_string(id_most) + (tt_stop ? " STOP" : ""));
         }
     };
     {

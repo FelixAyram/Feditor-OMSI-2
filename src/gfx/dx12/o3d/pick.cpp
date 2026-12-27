@@ -365,6 +365,26 @@ bool HelloO3dRenderer::chunk_world_transposed(std::size_t chunk_index, float out
     return true;
 }
 
+bool HelloO3dRenderer::chunk_world_box_xy(std::size_t chunk_index, float out_min[2], float out_max[2]) const {
+    if (!impl_ || !out_min || !out_max || chunk_index >= impl_->mesh_chunks.size()) return false;
+    const auto& c = impl_->mesh_chunks[chunk_index];
+    const float* const w = &c.local_world_transposed._11;
+    for (int r = 0; r < 2; ++r) {
+        // (each axis of the mesh adds the end of it that reaches further that way)
+        float lo = w[r * 4 + 3], hi = lo;
+        for (int a = 0; a < 3; ++a) {
+            if (!(c.meta.bbox_min[a] <= c.meta.bbox_max[a])) return false;
+            const float p = w[r * 4 + a] * c.meta.bbox_min[a], q = w[r * 4 + a] * c.meta.bbox_max[a];
+            lo += (std::min)(p, q);
+            hi += (std::max)(p, q);
+        }
+        if (!std::isfinite(lo) || !std::isfinite(hi)) return false;
+        out_min[r] = lo;
+        out_max[r] = hi;
+    }
+    return true;
+}
+
 std::optional<float> HelloO3dRenderer::pick_surface_hit_z(float ox, float oy, float oz, float dx, float dy,
                                                            float dz, const std::size_t* exclude_chunks,
                                                            std::size_t exclude_count, float* out_t) const {

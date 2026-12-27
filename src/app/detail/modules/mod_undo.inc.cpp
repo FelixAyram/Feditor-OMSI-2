@@ -5,6 +5,8 @@
     std::vector<EditorSnapshot> redo_kept;        // what the last push took away: back again if that edit is cancelled
     std::optional<EditorSnapshot> undo_cancelled; // the step of a cancelled edit, until the map is seen to be as it was
     bool undo_grab_open = false;                  // the newest step is the one of the move going on
+    bool ground_stroke_dead = false;              // undone in the middle of a stroke on the ground: nothing more until the button is up
+    bool terrain_vertex_pushed = false;           // the vertex being pulled has its step
     int history_step_wanted = 0;                  // a button asked for: -1 undo, 1 redo
     struct CameraSnapshot {
         float target_x = 0.f;
@@ -19,8 +21,11 @@
     bool camera_apply_silent = false;
     std::chrono::steady_clock::time_point camera_undo_last_push{};
     bool camera_undo_last_push_valid = false;
-    // Unlimited undo/redo (user request). Snapshots are shifted on tile stream.
-    constexpr std::size_t kMaxUndo = 32; // cap: large maps make unlimited undo very slow
+    // Many steps (user request): a step shares with the one before what did not change (undo_chunked_vec.hpp), so it
+    // costs about what it changed. Capped by count and by memory: the oldest steps go first. Snapshots are shifted on
+    // tile stream.
+    constexpr std::size_t kMaxUndo = 500;
+    constexpr std::size_t kUndoBudgetBytes = std::size_t{768} << 20; // all steps together (undo + redo)
     auto snap_brief = [](const EditorSnapshot& s) -> std::string {
         return "obj=" + std::to_string(s.objects.size()) + " spl=" + std::to_string(s.splines.size()) +
                " tr_obj=" + std::to_string(s.transient_objects.size()) +
@@ -129,20 +134,48 @@
                 push_obj_id(edit_objects[static_cast<std::size_t>(gi)].id);
         }
     };
-    // Steps that go: let go of on a worker (each is a copy of all the objects and streets loaded)
+    // Steps that go: let go of on a worker (what only they held of the objects and streets)
     const auto undo_let_go = [](auto& old) {
         auto p = std::make_shared<std::decay_t<decltype(old)>>(std::move(old));
         omsi::JobSystem::global().submit([p = std::move(p)]() mutable { p.reset(); }, omsi::JobSystem::Priority::Low);
+    };
+    // About what one step costs (the shared chunks of objects / streets split among their holders)
+    const auto undo_snap_bytes = [](const EditorSnapshot& s) {
+        std::size_t b = s.objects.bytes() + s.splines.bytes();
+        b += s.transient_objects.bytes() + s.transient_splines.bytes();
+        b += s.attachments.size() * (sizeof(map::MapAttachObjectInst) + 64);
+        b += s.spline_attachments.size() * (sizeof(EditSplineAttachmentEntry) + 64);
+        b += s.sco_paths.size() * 256 + s.entrypoints.size() * sizeof(map::EntryPoint);
+        for (const auto& t : s.terrain) b += t.h.size() * sizeof(float);
+        for (const auto& l : s.layers) b += l.bytes.size();
+        return b;
+    };
+    const auto undo_bytes_total = [&]() {
+        std::size_t b = 0;
+        for (const auto* st : {&undo_stack, &redo_stack, &redo_kept})
+            for (const auto& s : *st) b += undo_snap_bytes(s);
+        return b;
+    };
+    // The oldest steps of `st` go while there are too many or they take too much memory (one always stays).
+    const auto undo_trim = [&](std::vector<EditorSnapshot>& st) {
+        std::size_t drop = 0;
+        while (st.size() - drop > kMaxUndo) ++drop;
+        if (st.size() - drop > 1) {
+            std::size_t total = undo_bytes_total();
+            for (std::size_t i = drop; i + 1 < st.size() && total > kUndoBudgetBytes; ++i, ++drop)
+                total -= (std::min)(total, undo_snap_bytes(st[i]));
+        }
+        if (drop == 0) return;
+        for (std::size_t i = 0; i < drop; ++i) undo_let_go(st[i]);
+        st.erase(st.begin(), st.begin() + static_cast<std::ptrdiff_t>(drop));
+        editor_log::event("UNDO_TRIM", std::to_string(drop) + " pasos viejos fuera (quedan " + std::to_string(st.size()) + ")");
     };
     auto push_undo = [&](const char* reason) {
         omsi::editor::CommandManager::Get().Note(reason ? reason : "push_undo", session_state());
         undo_stack.push_back(capture_editor_snapshot());
         undo_stack.back().action = reason ? reason : "";
         fill_snapshot_focus(undo_stack.back());
-        if (kMaxUndo > 0 && undo_stack.size() > kMaxUndo) {
-            undo_let_go(undo_stack.front());
-            undo_stack.erase(undo_stack.begin());
-        }
+        undo_trim(undo_stack);
         if (!redo_kept.empty()) undo_let_go(redo_kept);
         redo_kept = std::move(redo_stack);
         redo_stack.clear();
@@ -151,6 +184,14 @@
         editor_log::event("UNDO_PUSH", std::string(reason) + " | " + session_state() +
                                              " snap=" + snap_brief(undo_stack.back()) +
                                              " focus_s=" + std::to_string(undo_stack.back().focus_spline_ids.size()));
+    };
+    // The rules of a path, from its panel or dialog: a value being pulled is one step.
+    auto path_rule_undo = [&](bool pulled) {
+        static double last = -1.0;
+        const double now = glfwGetTime();
+        const bool same = pulled && now - last < 0.5 && redo_stack.empty() && !undo_stack.empty() && undo_stack.back().action == "path_rule_edit";
+        if (!same) push_undo("path_rule_edit");
+        last = now;
     };
     auto pop_undo = [&](const char* reason) {
         const std::size_t before = undo_stack.size();
@@ -218,7 +259,7 @@
         const EditorSnapshot was = std::move(*undo_cancelled);
         undo_cancelled.reset();
         bool same = redo_stack.empty() && was.objects.size() == edit_objects.size() && was.splines.size() == edit_splines.size() &&
-                    was.sco_paths.size() == sco_path_edit.paths.size() && was.sco_path_active == sco_path_edit.active;
+                    was.sco_paths == sco_path_edit.paths && was.sco_tl == sco_path_edit.tl && was.sco_path_active == sco_path_edit.active;
         for (std::size_t i = 0; same && i < edit_objects.size(); ++i) same = object_geom_equal(was.objects[i], edit_objects[i]);
         for (std::size_t i = 0; same && i < edit_splines.size(); ++i) same = spline_geom_equal(was.splines[i], edit_splines[i]);
         if (same) redo_stack = std::move(redo_kept);

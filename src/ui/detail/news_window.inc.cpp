@@ -33,6 +33,20 @@ inline State g;
 inline std::vector<Card> cards() {
     using i18n::tr_lit;
     std::vector<Card> c = {
+        {"more_fps", tr_lit("Más FPS, a tu gusto"),
+         tr_lit("En Ajustes > Gráficos, FSR agranda una imagen más chica y Mantener FPS baja la escala sola cuando hace falta. También hay un límite de FPS."), Try::Speed},
+        {"screen_mode", tr_lit("Elegí la resolución"),
+         tr_lit("En Ajustes elegís ventana, pantalla completa sin bordes o una resolución propia, en el monitor que quieras."), Try::None},
+        {"own_line", tr_lit("Armá tu línea"),
+         tr_lit("¿Tu línea no está publicada? Tocá su recorrido y sus paradas en el mapa, y Feditor hace el resto."), Try::Line},
+        {"levels", tr_lit("Puentes, túneles y cuestas"),
+         tr_lit("Las calles generadas suben y bajan más parejas, pasan por debajo de las vías y sus carriles se cortan mucho menos. Hay que generar el mapa de nuevo."), Try::None},
+        {"undo_all", tr_lit("Deshacer y rehacer, a prueba"),
+         tr_lit("Probamos crear, mover, borrar, pegar, pintar y esculpir con muchísimos deshacer y rehacer, y corregimos lo que fallaba."), Try::None},
+        {"several_objects", tr_lit("Varios objetos a la vez"),
+         tr_lit("Con + Agregar marcás varios juntos, también entre los que usa otro de tus mapas."), Try::None},
+        {"start_maps", tr_lit("Abre siempre con tus mapas"),
+         tr_lit("La ventana vieja del comienzo ya no está: Feditor abre con las fotos de tus mapas, y ahí también cambiás la carpeta de OMSI 2."), Try::None},
         {"fewer_stutters", tr_lit("Menos tirones"),
          tr_lit("El mapa, los autos estacionados y los horarios se preparan aparte y entran de a poco, sin frenar la imagen."), Try::None},
         {"overtaking", tr_lit("Adelantan mirando"),

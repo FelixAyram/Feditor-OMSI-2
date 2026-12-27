@@ -4,6 +4,7 @@
     // next frame's 3D picking, camera and click-to-select leave the mouse to the gizmo.
     bool xyz_gizmo_hot = false;
 #include "modules/mod_speed_test.inc.cpp"
+    double background_ms = 0.0; // waited on purpose, with another program in front: no part of the frame's time
     while (!glfwWindowShouldClose(window)) {
         {
             // In the background (another program in front, or minimised) the editor hardly needs to draw: wait
@@ -25,7 +26,9 @@
                 if (iconified || !ours) {
                     // (driving / walking still ticks a little faster so the simulation does not stutter)
                     const DWORD ms = iconified ? 200u : ((bus_drive_active || coop_walk_active) ? 33u : 100u);
+                    const auto t0 = std::chrono::steady_clock::now();
                     MsgWaitForMultipleObjects(0, nullptr, FALSE, ms, QS_ALLINPUT);
+                    background_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                 }
             }
         }
@@ -74,11 +77,121 @@
             spline_sets_tick();
             spline_sets_test_tick();
             junc_test_tick();
+            edit_test_mapa_tick();
+            edit_test_mesh_tick();
             if (selected_spline >= static_cast<int>(edit_splines.size())) selected_spline = -1;
         }
         auto _watch_frame = main_watchdog.phase("frame.start_and_init");
+        // Of the monitor the window is on (asked of Windows on a worker)
+        static std::atomic<int> s_screen_hz{0};
+        {
+            static HMONITOR s_hz_mon = nullptr;
+            static double s_hz_t = -100.0;
+            const HMONITOR mon = MonitorFromWindow(glfwGetWin32Window(window), MONITOR_DEFAULTTONEAREST);
+            if (mon != s_hz_mon || glfwGetTime() - s_hz_t > 5.0) {
+                s_hz_mon = mon;
+                s_hz_t = glfwGetTime();
+                omsi::JobSystem::global().submit([mon]() {
+                    MONITORINFOEXW mi{};
+                    mi.cbSize = sizeof(mi);
+                    DEVMODEW dm{};
+                    dm.dmSize = sizeof(dm);
+                    if (!GetMonitorInfoW(mon, &mi) || !EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm)) return;
+                    s_screen_hz.store(dm.dmDisplayFrequency > 1 ? static_cast<int>(dm.dmDisplayFrequency) : 0); // (0, 1: "the usual")
+                }, omsi::JobSystem::Priority::Low);
+            }
+        }
+        // The beat of the pictures: the limit (Ajustes > FPS), then the screen's own (wait_frame_slot): the frame starts
+        // when the screen has room for it - evenly, and with fresh input.
+        double pace_period = 0.0; // s between two pictures if the limit gives the beat, 0 = the screen does or nothing
+        {
+            const auto& pace_gfx = panel.imgui_state().gfx;
+            const double hz = static_cast<double>(s_screen_hz.load());
+            const bool vrr = pace_gfx.vrr && !ui::g_speed_test.running;
+            {
+                // (a variable refresh rate wants pictures that do not wait for the screen, a little slower than it)
+                static bool s_vrr = false;
+                if (pace_gfx.vrr != s_vrr && !ui::g_speed_test.running) {
+                    s_vrr = pace_gfx.vrr;
+                    renderer.set_vsync(!s_vrr && editor_ui_settings.vsync);
+                }
+            }
+            double limit = pace_gfx.fps_limit > 0 ? static_cast<double>((std::clamp)(pace_gfx.fps_limit, 20, 500)) : pace_gfx.fps_limit < 0 ? hz : 0.0;
+            if (vrr && hz > 0.0) limit = limit > 0.0 ? (std::min)(limit, omsi::FrameLimit::under(hz)) : omsi::FrameLimit::under(hz);
+            if (ui::g_speed_test.running || boot_hidden_frames > 0) limit = 0.0;
+            static omsi::FrameLimit s_limit;
+            static omsi::FrameWaiter s_waiter;
+            const auto wait_t0 = std::chrono::steady_clock::now();
+            double beat = 0.0, refresh = 0.0;
+            if (limit > 0.0 && renderer.vsync() && !s_waiter.screen(beat, refresh) && hz > 0.0) refresh = 1.0 / hz, beat = 0.0;
+            if (refresh > 0.0 && hz > 0.0 && std::fabs(refresh * hz - 1.0) > 0.03) refresh = 1.0 / hz, beat = 0.0; // (another monitor's)
+            if (limit > 0.0) {
+                s_waiter.until(s_limit.next(omsi::FrameWaiter::now(), 1.0 / limit, refresh, beat));
+                if (refresh <= 0.0) pace_period = 1.0 / limit;
+            }
+            const auto slot_t0 = std::chrono::steady_clock::now();
+            renderer.wait_frame_slot();
+            const auto wake = std::chrono::steady_clock::now();
+            const auto ms_of = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
+            // The frame before ends here, not where its work did: from one waking to the next is what the screen shows. Closed
+            // at the end of the work, every frame with 3 ms more to do than the one before counted as 3 ms late, and the next
+            // one as early, at a perfect 60 fps (the "1 %" said 52).
+            static bool s_begun = false;
+            static double s_slot_was = 0.0;
+            static auto s_wake_was = wake;
+            const double limit_ms = ms_of(slot_t0 - wait_t0), slot_ms = ms_of(wake - slot_t0);
+            if (s_begun) {
+                auto gt = renderer.last_gpu_timing();
+                // (the renderer counts the wait before its frame as Present time; here it is the one after it that belongs to it)
+                gt.cpu_present_ms = (std::max)(0.0, gt.cpu_present_ms - s_slot_was) + slot_ms + limit_ms;
+                frame_profiler.frame_begin += std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::duration<double, std::milli>(background_ms));
+                const double whole_ms = (std::max)(0.0, ms_of(wake - s_wake_was) - background_ms);
+                frame_profiler.end_frame(edit_objects.size(), scene_places.size(), spline_gpu.size(), renderer.chunk_count(),
+                                         world.tiles().size(), gt);
+                // "Mantener FPS"
+                static const bool s_keep_env = [] {
+                    const char* e = std::getenv("FEDITOR_KEEP_FPS");
+                    return !(e && *e == '0');
+                }();
+                omsi::KeepFps::In in;
+                in.dt = whole_ms * 0.001;
+                in.cpu_ms = (std::max)(0.0, whole_ms - gt.cpu_present_ms - gt.cpu_wait_fence_ms);
+                in.gpu_ms = gt.gpu_total_ms;
+                in.target_fps = pace_gfx.keep_fps_target > 0 ? static_cast<double>(pace_gfx.keep_fps_target) : hz > 0.0 ? hz : 60.0;
+                if (hz > 0.0) in.target_fps = (std::min)(in.target_fps, hz);
+                if (limit > 0.0) in.target_fps = (std::min)(in.target_fps, limit);
+                in.scale = pace_gfx.dynamic_scale && renderer.dynamic_scale_available();
+                in.scale_min = static_cast<double>(pace_gfx.dynamic_scale_min);
+                // (what loads is no measure of what the place costs; at the wheel something always does)
+                in.steady = boot_hidden_frames <= 0 && background_ms <= 0.0 && (!stream_busy() || bus_drive_active);
+                if (!s_keep_env || !pace_gfx.keep_fps || ui::g_speed_test.running) {
+                    if (keep_now != omsi::KeepFps::Out{}) keep_fps.reset();
+                    keep_now = {};
+                } else if (const auto& out = keep_fps.step(in); out != keep_now) {
+                    static double s_keep_log = -10.0;
+                    const bool whole = out == omsi::KeepFps::Out{};
+                    if (whole || keep_now == omsi::KeepFps::Out{} || glfwGetTime() - s_keep_log > 2.0) {
+                        s_keep_log = glfwGetTime();
+                        char line[240];
+                        std::snprintf(line, sizeof(line), "KEEP_FPS target=%.0f held_by=%s cpu=%.1f gpu=%.1f scale=%.3f reflect=x%d mirrors=/%d scripts=/%d traffic=%.2f",
+                                      in.target_fps,
+                                      keep_fps.bound() == omsi::KeepFps::Bound::Card        ? "card"
+                                      : keep_fps.bound() == omsi::KeepFps::Bound::Processor ? "processor"
+                                                                                            : "nothing",
+                                      keep_fps.cpu_ms(), keep_fps.card_ms(), out.scale, out.reflect_every, out.mirror_slower, out.scripts_slower, out.traffic);
+                        log::info(line);
+                    }
+                    keep_now = out;
+                }
+                renderer.set_dynamic_scale(static_cast<float>(keep_now.scale));
+            }
+            background_ms = 0.0;
+            s_slot_was = slot_ms;
+            s_wake_was = wake;
+            s_begun = true;
+        }
         frame_profiler.begin_frame();
-        renderer.wait_frame_slot(); // the frame starts when the screen has room for it: evenly, and with fresh input
         const auto now = std::chrono::steady_clock::now();
         {
             static auto s_wall_prev = now;
@@ -118,26 +231,8 @@
         script_last = now;
         // The time the bus, the traffic and the scripts go on by: even with the screen while the frames wait for it
         static omsi::FramePace script_pace;
-        static std::atomic<int> s_screen_hz{0}; // of the monitor the window is on (asked of Windows on a worker)
-        {
-            static HMONITOR s_hz_mon = nullptr;
-            static double s_hz_t = -100.0;
-            const HMONITOR mon = MonitorFromWindow(glfwGetWin32Window(window), MONITOR_DEFAULTTONEAREST);
-            if (mon != s_hz_mon || glfwGetTime() - s_hz_t > 5.0) {
-                s_hz_mon = mon;
-                s_hz_t = glfwGetTime();
-                omsi::JobSystem::global().submit([mon]() {
-                    MONITORINFOEXW mi{};
-                    mi.cbSize = sizeof(mi);
-                    DEVMODEW dm{};
-                    dm.dmSize = sizeof(dm);
-                    if (!GetMonitorInfoW(mon, &mi) || !EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm)) return;
-                    s_screen_hz.store(dm.dmDisplayFrequency > 1 ? static_cast<int>(dm.dmDisplayFrequency) : 0); // (0, 1: "the usual")
-                }, omsi::JobSystem::Priority::Low);
-            }
-        }
         const int screen_hz = renderer.vsync() ? s_screen_hz.load() : 0;
-        const float script_dt = static_cast<float>(script_pace.step(script_raw_dt, screen_hz > 0 ? 1.0 / screen_hz : 0.0));
+        const float script_dt = static_cast<float>(script_pace.step(script_raw_dt, screen_hz > 0 ? 1.0 / screen_hz : pace_period));
 
         sco_anim_dt = (std::min)(script_dt, 0.05f);
         // 1. Run at max 20 Hz (every 3 frames at 60 FPS) — scripts don't need 60 Hz
@@ -159,7 +254,8 @@
         // old cap made the traffic-light clock run at half speed.
         // (the drive pause: the scenery's scripts and traffic lights stand still with the rest)
         s_script_acc = (std::min)(s_script_acc + (sim_paused ? 0.f : script_dt), 1.0f);
-        if (++s_tick_frame < 3 || glfwGetTime() - s_tick_t < 0.032) {
+        // (keep_now: less often and nearer while the PC falls behind)
+        if (++s_tick_frame < 3 * keep_now.scripts_slower || glfwGetTime() - s_tick_t < 0.032 * keep_now.scripts_slower) {
             // Still need to advance traffic light controllers
             scenery_scripts.set_traffic_time_scale(panel.imgui_state().traffic_light_x5 ? 5.f : 1.f);
             // CPU focus = camera target; radius linked to UI visual (editor_cpu_radius_m).
@@ -217,7 +313,7 @@
                     }
                 }
                 // Cap script radius to prevent runaway tick cost
-                float script_radius_m = (std::min)(editor_cpu_radius_m, 300.f);
+                float script_radius_m = (std::min)(editor_cpu_radius_m, keep_now.scripts_slower > 1 ? 200.f : 300.f);
                 // Scripts and traffic-light clocks run on real time every 3rd frame, whether or not the camera
                 // moves (ticking only on camera moves froze every light and every time-driven script); the
                 // radius keeps the cost bounded.
@@ -232,7 +328,8 @@
             static float s_att_cx = -1.e9f, s_att_cy = -1.e9f;
             const float adx = camera.target_x - s_att_cx, ady = camera.target_y - s_att_cy;
             const bool att_moved = adx * adx + ady * ady > 40.f * 40.f;
-            const bool att_retry = attach_wait_parent && glfwGetTime() - attach_wait_t > 1.0;
+            const bool att_retry = (attach_wait_parent && glfwGetTime() - attach_wait_t > 1.0) ||
+                                   (attach_wait_read && glfwGetTime() - attach_wait_t > 0.2);
             // (each look goes over every object: twice a second while the ones attached to roads still go down, some
             //  more every picture)
             // (a look cut short by its time goes on in the next picture, from where it was)
@@ -241,7 +338,7 @@
                 if (!attach_cut) {
                     s_att_cx = camera.target_x;
                     s_att_cy = camera.target_y;
-                    attach_wait_parent = false;
+                    attach_wait_parent = attach_wait_read = false;
                 }
                 const auto att_t0 = std::chrono::steady_clock::now();
                 attach_wait_t = glfwGetTime();
@@ -465,7 +562,20 @@
             if (dtm_job->thread.joinable()) dtm_job->thread.join();
             auto done = std::move(dtm_job);
             dtm_job.reset();
-            if (done->result.ok && map::write_terrain_heights(done->map_path, done->heights)) {
+            TerrainHeightField* dtm_tf = nullptr;
+            for (auto& tf : terrain_fields)
+                if (tf.grid_x == done->grid_x && tf.grid_y == done->grid_y) dtm_tf = &tf;
+            if (done->result.ok && dtm_tf && done->heights.size() == static_cast<std::size_t>(61 * 61)) {
+                // (as the brush: one step to undo, written with Save)
+                push_terrain_undo("terrain_dtm");
+                dtm_tf->heights_base = done->heights;
+                restamp_terrain_field(*dtm_tf);
+                terrain_dirty_tiles.insert(tile_key(done->grid_x, done->grid_y));
+                mark_tile_dirty(done->grid_x, done->grid_y);
+                refresh_terrain_gpu_from_memory(*dtm_tf);
+                panel.set_status(done->result.message);
+                log::info("editor DTM applied " + done->map_path.filename().string());
+            } else if (done->result.ok && map::write_terrain_heights(done->map_path, done->heights)) {
                 reload_terrain_gpu_tile(done->grid_x, done->grid_y);
                 panel.set_status(done->result.message);
                 log::info("editor DTM applied " + done->map_path.filename().string());
@@ -501,6 +611,7 @@
         editor_subphase_watch.emplace(main_watchdog.phase("editor_event_dispatch"));
         main_watchdog.mark("M.dispatch_start");
         auto ev = panel.take_events();
+        edit_test_mapa_inject(ev); // (FEDITOR_EDIT_TEST=mapa: the panel events of the test)
         if (view_only) {
             // Strip mutation UI; keep navigation, read-only catalog tools, folder/notepad.
             const bool keep_load_map = ev.request_load_map;
@@ -523,6 +634,7 @@
             const bool keep_edit_catalog = ev.edit_catalog_file;
             const bool keep_load_catalog = ev.load_catalog_file;
             const bool keep_scan_catalog = ev.load_catalog_directory;
+            const bool keep_clear_catalog = ev.clear_catalog_added;
             const bool keep_spawn_random_scan = ev.spawn_random_scan_folder;
             const bool keep_markers = ev.toggled_markers;
             const bool keep_show_ends = ev.show_spline_ends;
@@ -592,6 +704,7 @@
             ev.edit_catalog_file = keep_edit_catalog;
             ev.load_catalog_file = keep_load_catalog;
             ev.load_catalog_directory = keep_scan_catalog;
+            ev.clear_catalog_added = keep_clear_catalog;
             ev.spawn_random_scan_folder = keep_spawn_random_scan;
             ev.toggled_markers = keep_markers;
             ev.show_spline_ends = keep_show_ends;
@@ -1744,9 +1857,7 @@
                                 const auto wr = map::workspace_tile_map_for_read(&*cfg.workspace, path);
                                 if (!wr.empty()) path = wr;
                             }
-                            map::update_sa_tangential_in_map(path, entry.att.instance_id, entry.att.tangential);
-                            map::update_sco_align_terrain_in_map(path, "[splineAttachement]", entry.att.instance_id,
-                                                                 entry.att.align_terrain);
+                            (void)path; // (the tile is written with this on save / unload: patched on disk now, undo could not take it back)
                             mark_tile_dirty(tile->grid_x, tile->grid_y);
                             terrain_align_gpu_dirty = true;
                         }
@@ -1797,7 +1908,7 @@
                                     const auto wr = map::workspace_tile_map_for_read(&*cfg.workspace, path);
                                     if (!wr.empty()) path = wr;
                                 }
-                                map::update_spline_terrain_align_in_map(path, s.id, s.terrain_align);
+                                (void)path; // (the tile is written with this on save / unload: patched on disk now, undo could not take it back)
                                 mark_tile_dirty(tile->grid_x, tile->grid_y);
                             }
                         }
@@ -1821,7 +1932,7 @@
                                     const auto wr = map::workspace_tile_map_for_read(&*cfg.workspace, path);
                                     if (!wr.empty()) path = wr;
                                 }
-                                map::update_spline_terrain_align_in_map(path, s.id, s.terrain_align);
+                                (void)path; // (the tile is written with this on save / unload: patched on disk now, undo could not take it back)
                                 mark_tile_dirty(tile->grid_x, tile->grid_y);
                             }
                         }
@@ -1882,7 +1993,10 @@
             // replace only the selected instances (optionally only those using replace_sel_from)
             const auto& np = ev.replace_sel_path;
             int n = 0;
-            push_undo("replace_selected");
+            // (the step only before the first real change: one that changes nothing would throw the redo steps away)
+            const auto step_once = [&]() {
+                if (n == 0) push_undo("replace_selected");
+            };
             if (ev.replace_sel_spline) {
                 std::unordered_set<int> idx(group_sel_spl.begin(), group_sel_spl.end());
                 if (selected_spline >= 0) idx.insert(selected_spline);
@@ -1890,6 +2004,7 @@
                     if (i < 0 || static_cast<std::size_t>(i) >= edit_splines.size()) continue;
                     auto& s = edit_splines[static_cast<std::size_t>(i)];
                     if (s.sli_path == np || (!ev.replace_sel_from.empty() && s.sli_path != ev.replace_sel_from)) continue;
+                    step_once();
                     s.sli_path = np;
                     if (n < 40) remesh_spline(s, false);
                     else async_remesh_enqueue(s);
@@ -1908,6 +2023,7 @@
                     if (i < 0 || static_cast<std::size_t>(i) >= edit_objects.size()) continue;
                     auto& o = edit_objects[static_cast<std::size_t>(i)];
                     if (o.sco_path == np || (!ev.replace_sel_from.empty() && o.sco_path != ev.replace_sel_from)) continue;
+                    step_once();
                     o.sco_path = np;
                     o.obj_type = 0;
                     o.tree_texture.clear();
@@ -2104,7 +2220,7 @@
                 mesh_edit.enter_snap = mesh_capture_snap();
                 mesh_edit.session_bake_dir.clear();
                 mesh_edit.o3d_edit_path.clear();
-                mesh_edit.dirty = false;
+                mesh_mark_saved();
                 panel.set_status(omsi::ui::i18n::tr_lit("Bake mesh: Vertices/Edges/Faces — click 3D"));
             }
         }
@@ -2709,95 +2825,77 @@
             };
             auto refresh_bake_flags = [&]() {
                 auto _watch = main_watchdog.phase("tile_bake.refresh_flags");
-                std::error_code ec;
                 const auto dir = bake_map_dir();
                 const auto stem = resolve_tile_stem();
-                // Directory enumeration can touch slow/network disks. The UI only
-                // needs eventual consistency, not a full rescan every frame.
-                static std::filesystem::path cached_dir;
-                static std::string cached_stem;
-                static auto last_scan = std::chrono::steady_clock::time_point{};
-                static bool cached_has_o3d = false;
-                static bool cached_has_fbx = false;
-                const auto scan_now = std::chrono::steady_clock::now();
-                if (dir == cached_dir && stem == cached_stem && last_scan.time_since_epoch().count() != 0 &&
-                    scan_now - last_scan < std::chrono::milliseconds(500)) {
-                    panel.imgui_state().tile_bake_folder = dir;
-                    panel.imgui_state().tile_bake_has_o3d = cached_has_o3d;
-                    panel.imgui_state().tile_bake_has_fbx = cached_has_fbx;
-                    panel.imgui_state().tile_bake_ready = cached_has_o3d && !tb_busy;
-                    tb_ready = cached_has_o3d && !tb_last.parts.empty();
-                    return;
-                }
-                cached_dir = dir;
-                cached_stem = stem;
-                last_scan = scan_now;
-                panel.imgui_state().tile_bake_folder = dir;
-                bool has_o3d = false;
-                // any model/stem*.o3d or stem*.sco
-                if (std::filesystem::exists(dir / "model", ec)) {
-                    for (const auto& e : std::filesystem::directory_iterator(dir / "model", ec)) {
-                        if (!e.is_regular_file()) continue;
-                        const auto name = e.path().filename().string();
-                        if (name.rfind(stem, 0) == 0 && e.path().extension() == ".o3d") {
-                            has_o3d = true;
-                            break;
-                        }
-                    }
-                }
-                if (!has_o3d) {
-                    for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
-                        if (!e.is_regular_file()) continue;
-                        const auto name = e.path().filename().string();
-                        if (name.rfind(stem, 0) == 0 && e.path().extension() == ".sco") {
-                            has_o3d = true;
-                            break;
-                        }
-                    }
-                }
-                bool has_fbx = false;
-                const auto fbx_tile = dir / "fbx" / stem;
-                if (std::filesystem::exists(fbx_tile, ec)) {
-                    for (const auto& e : std::filesystem::directory_iterator(fbx_tile, ec)) {
-                        if (e.is_regular_file() && e.path().extension() == ".fbx") {
-                            has_fbx = true;
-                            break;
-                        }
-                    }
-                }
-                cached_has_o3d = has_o3d;
-                cached_has_fbx = has_fbx;
-                panel.imgui_state().tile_bake_has_o3d = has_o3d;
-                panel.imgui_state().tile_bake_has_fbx = has_fbx;
-                panel.imgui_state().tile_bake_ready = has_o3d && !tb_busy;
-                tb_ready = has_o3d && !tb_last.parts.empty();
-                if (has_o3d && tb_last.parts.empty()) {
-                    // Reconstruct parts list from disk so Replace works after restart
-                    for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
-                        if (!e.is_regular_file()) continue;
-                        if (e.path().extension() != ".sco") continue;
-                        const auto name = e.path().stem().string();
-                        if (name.rfind(stem, 0) != 0) continue;
-                        editor::TileBakePartResult pr;
-                        pr.sco_path = e.path();
-                        pr.o3d_path = dir / "model" / (name + ".o3d");
-                        // default center = tile center
-                        const auto& layout = world.tile_layout();
-                        const auto rect = map::grid_tile_rect_at(cfg.global, layout, centerkachel.gx, centerkachel.gy);
-                        // Same convention as bake: SCO sits at focus-tile editor origin
-                        {
+                // The folder is looked through by a worker, at most twice a second: here it took a picture 34-41 ms each
+                // time the disk was busy. What it found is taken up in a later picture; until then what was known holds.
+                struct BakeLook {
+                    std::filesystem::path dir;
+                    std::string stem;
+                    bool has_o3d = false, has_fbx = false;
+                    std::vector<std::filesystem::path> parts; // the tile's .sco files
+                    std::atomic<bool> done{false};
+                };
+                static std::shared_ptr<BakeLook> s_asked, s_known;
+                static double s_look_t = -10.0;
+                if (s_asked && s_asked->done.load(std::memory_order_acquire)) {
+                    s_known = std::move(s_asked);
+                    s_asked.reset();
+                    if (s_known->dir == dir && s_known->stem == stem && s_known->has_o3d && tb_last.parts.empty() && !tb_busy) {
+                        // Reconstruct parts list from disk so Replace works after restart
+                        for (const auto& sco_file : s_known->parts) {
+                            editor::TileBakePartResult pr;
+                            pr.sco_path = sco_file;
+                            pr.o3d_path = dir / "model" / (sco_file.stem().string() + ".o3d");
+                            // Same convention as bake: SCO sits at focus-tile editor origin
                             const auto ed0 = tile_rel(centerkachel.gx, centerkachel.gy);
                             pr.cx = ed0.first;
                             pr.cy = ed0.second;
                             pr.cz = 0.f;
+                            tb_last.parts.push_back(pr);
+                            tb_last.ok = true;
+                            tb_last.out_dir = dir;
                         }
-                        tb_last.parts.push_back(pr);
-                        tb_last.ok = true;
-                        tb_last.out_dir = dir;
                     }
-                    tb_ready = !tb_last.parts.empty();
-                    panel.imgui_state().tile_bake_ready = tb_ready;
                 }
+                const bool known = s_known && s_known->dir == dir && s_known->stem == stem;
+                if (!s_asked && (!known || glfwGetTime() - s_look_t > 0.5)) {
+                    s_look_t = glfwGetTime();
+                    s_asked = std::make_shared<BakeLook>();
+                    s_asked->dir = dir;
+                    s_asked->stem = stem;
+                    omsi::JobSystem::global().submit(
+                        [look = s_asked]() {
+                            try {
+                                std::error_code ec;
+                                const auto each = [&](const std::filesystem::path& in, const auto& take) {
+                                    std::filesystem::directory_iterator it(in, ec);
+                                    for (; !ec && it != std::filesystem::directory_iterator{}; it.increment(ec)) {
+                                        std::error_code fec;
+                                        if (it->is_regular_file(fec)) take(it->path());
+                                    }
+                                };
+                                const auto of_tile = [&](const std::filesystem::path& p) {
+                                    return p.filename().string().rfind(look->stem, 0) == 0;
+                                };
+                                each(look->dir / "model", [&](const auto& p) { look->has_o3d |= p.extension() == ".o3d" && of_tile(p); });
+                                each(look->dir, [&](const auto& p) {
+                                    if (p.extension() == ".sco" && of_tile(p)) look->parts.push_back(p);
+                                });
+                                look->has_o3d |= !look->parts.empty();
+                                each(look->dir / "fbx" / look->stem, [&](const auto& p) { look->has_fbx |= p.extension() == ".fbx"; });
+                            } catch (...) { // (a name this PC's code page has no letters for)
+                            }
+                            look->done.store(true, std::memory_order_release);
+                        },
+                        omsi::JobSystem::Priority::Low);
+                }
+                const bool has_o3d = known && s_known->has_o3d;
+                tb_ready = has_o3d && !tb_last.parts.empty();
+                panel.imgui_state().tile_bake_folder = dir;
+                panel.imgui_state().tile_bake_has_o3d = has_o3d;
+                panel.imgui_state().tile_bake_has_fbx = known && s_known->has_fbx;
+                panel.imgui_state().tile_bake_ready = has_o3d && !tb_busy;
             };
             refresh_bake_flags();
 
@@ -3751,7 +3849,16 @@
             }
             if (edit_mode == EditMode::None) return;
             if (sco_path_edit.moving || sco_path_edit.rotating || sco_path_edit.following) {
-                if (sco_path_edit.sel >= 0 &&
+                if (!undo_stack.empty() && undo_stack.back().action.rfind("sco_path_", 0) == 0 && undo_stack.back().sco_path_active &&
+                    undo_stack.back().sco_path_oid == sco_path_edit.object_id) {
+                    // all as before the key: a new, cloned or pasted path goes too (it stayed, on top of the one it came from)
+                    sco_path_edit.paths = undo_stack.back().sco_paths;
+                    const int was_sel = undo_stack.back().sco_path_sel;
+                    sco_path_edit.select_only(sco_path_edit.has_index(was_sel) ? was_sel : -1);
+                    sco_path_edit.dirty = sco_path_edit.differs();
+                    pop_undo("sco_path_esc_cancel");
+                    rebuild_path_rails_for_owner(sco_path_edit.object_id, true);
+                } else if (sco_path_edit.sel >= 0 &&
                     static_cast<std::size_t>(sco_path_edit.sel) < sco_path_edit.paths.size()) {
                     auto& p = sco_path_edit.paths[static_cast<std::size_t>(sco_path_edit.sel)];
                     p.x = sco_path_edit.grab_lx;
@@ -3761,11 +3868,8 @@
                     p.length = sco_path_edit.grab_len;
                     p.radius = sco_path_edit.grab_radius;
                     rebuild_path_rails_for_owner(sco_path_edit.object_id, true);
-                    if (!sco_path_edit.placing && !undo_stack.empty() &&
-                        (undo_stack.back().action == "sco_path_g" || undo_stack.back().action == "sco_path_r"))
-                        pop_undo("sco_path_esc_cancel");
                 }
-                sco_path_edit.moving = sco_path_edit.rotating = sco_path_edit.following = false;
+                sco_path_edit.moving = sco_path_edit.rotating = sco_path_edit.following = sco_path_edit.placing = false;
                 edit_mode = EditMode::None;
                 grabbing = false;
                 rotating = false;
@@ -4213,6 +4317,7 @@
             pending_path_dialog.reset();
             HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
             if (ui::run_path_rule_dialog(owner, edit)) {
+                path_rule_undo(false);
                 apply_path_rule_view(edit);
                 if (edit.from_object) {
                     for (const auto& o : edit_objects)
@@ -4237,6 +4342,7 @@
             auto edit = ev.path_rule_edit;
             HWND owner = panel.hwnd() ? panel.hwnd() : glfwGetWin32Window(window);
             if (ui::run_path_rule_dialog(owner, edit)) {
+                path_rule_undo(false);
                 apply_path_rule_view(edit);
                 if (edit.from_object) {
                     for (const auto& o : edit_objects)

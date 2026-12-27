@@ -30,7 +30,196 @@ inline void spinner(ImDrawList* dl, ImVec2 c, float r) {
     dl->PathStroke(ImGui::GetColorU32(theme::rgb(theme::accent)), 0, 3.f);
 }
 
+// What is ticked: files, and folders that go in whole. It stays while going from folder to folder and from one search
+// to the next, until it is added or the window is closed.
+struct Ticked {
+    std::filesystem::path path;
+    std::string name;
+    bool dir = false;
+    int files = 1;
+};
+struct Basket {
+    std::vector<Ticked> v;
+    std::unordered_set<std::wstring> keys;
+    int rev = 0;                   // goes up with each change
+    std::filesystem::path anchor;  // Shift + click: from here
+    bool maps = false;             // "De otro mapa" page
+    bool to_maps = false;          // the window opens on it
+    std::filesystem::path map_dir; // the map looked at there (empty: the list of maps)
+    std::string map_name;
+
+    static std::wstring key(const std::filesystem::path& p) {
+        std::wstring k = p.native();
+        for (auto& c : k) c = c == L'/' ? L'\\' : static_cast<wchar_t>(std::towlower(c));
+        return k;
+    }
+    bool has(const std::filesystem::path& p) const { return !v.empty() && keys.count(key(p)) != 0; }
+    void set(const Ticked& t, bool on) {
+        auto k = key(t.path);
+        if (on == (keys.count(k) != 0)) return;
+        ++rev;
+        if (on) {
+            keys.insert(std::move(k));
+            v.push_back(t);
+        } else {
+            keys.erase(k);
+            std::erase_if(v, [&](const Ticked& x) { return key(x.path) == k; });
+        }
+    }
+    int files() const {
+        int n = 0;
+        for (const auto& t : v) n += t.files;
+        return n;
+    }
+    void clear() {
+        v.clear();
+        keys.clear();
+        ++rev;
+    }
+    void reset(bool on_maps) {
+        clear();
+        anchor.clear();
+        map_dir.clear();
+        map_name.clear();
+        maps = to_maps = on_maps;
+    }
+};
+inline Basket& basket() {
+    static Basket b;
+    return b;
+}
+
 } // namespace catalog_picker_ui
+
+// "De otro mapa": the maps of the game, and what the chosen one uses.
+template <class Row, class Click, class All, class Pick>
+void catalog_browser_maps_page(EditorSidePanelImGuiState& st, const MapEditorImGuiArgs& args, bool spline, bool appearing,
+                               Row&& draw_row, Click&& tick_click, All&& tick_all, Pick&& pick) {
+    namespace mo = omsi::ui::map_objects;
+    auto& bk = catalog_picker_ui::basket();
+    const bool in_map = !bk.map_dir.empty();
+    if (appearing) ImGui::SetKeyboardFocusHere();
+    const float refresh_w = ImGui::CalcTextSize(i18n::tr_lit("Actualizar")).x + ImGui::GetStyle().FramePadding.x * 2.f;
+    ImGui::SetNextItemWidth(-refresh_w - 8.f);
+    const char* hint = !in_map ? i18n::tr_lit("Buscar mapa...") : spline ? i18n::tr_lit("Buscar .sli o carpeta...") : i18n::tr_lit("Buscar .sco o carpeta...");
+    const bool enter = ImGui::InputTextWithHint("##cfil_map", hint, st.catalog_browser_filter, IM_ARRAYSIZE(st.catalog_browser_filter),
+                                                ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine(0.f, 8.f);
+    ImGui::BeginDisabled(in_map);
+    const bool again = ImGui::Button(i18n::tr_lit("Actualizar"));
+    ImGui::EndDisabled();
+    // every word has to be in the name or in the folder
+    std::vector<std::string> words;
+    {
+        std::istringstream in(st.catalog_browser_filter);
+        for (std::string w; in >> w;) {
+            for (auto& c : w) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            words.push_back(std::move(w));
+        }
+    }
+    const auto fits = [&](const std::string& a, const std::string& b) {
+        std::string t = a + "\n" + b;
+        for (auto& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return std::all_of(words.begin(), words.end(), [&](const std::string& w) { return t.find(w) != std::string::npos; });
+    };
+    const float foot = -ImGui::GetFrameHeightWithSpacing() - 4.f;
+    if (!in_map) {
+        const auto m = mo::maps(args.omsi_root, again);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("%s", i18n::tr_lit("Elegí un mapa para ver los objetos que usa"));
+        if (ImGui::BeginChild("cat_maps", ImVec2(-1.f, foot), true)) {
+            bool first = enter;
+            for (const auto& r : m.rows) {
+                if (!fits(r.name, r.folder)) continue;
+                ImGui::PushID(r.folder.c_str());
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                const float full = ImGui::GetContentRegionAvail().x;
+                if (ImGui::Selectable("##map", false) || first) {
+                    bk.map_dir = r.dir;
+                    bk.map_name = r.name;
+                    bk.anchor.clear();
+                    st.catalog_browser_filter[0] = '\0';
+                    first = false;
+                }
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                dl->AddText(p, ImGui::GetColorU32(ImGuiCol_Text), r.name.c_str());
+                const float rx = p.x + full - ImGui::CalcTextSize(r.folder.c_str()).x;
+                if (rx > p.x + ImGui::CalcTextSize(r.name.c_str()).x + 14.f)
+                    dl->AddText(ImVec2(rx, p.y), ImGui::GetColorU32(theme::rgb(theme::muted)), r.folder.c_str());
+                ImGui::PopID();
+            }
+            if (m.reading) ImGui::TextDisabled("%s", i18n::tr_lit("Buscando..."));
+        }
+        ImGui::EndChild();
+        return;
+    }
+    if (ImGui::ArrowButton("##cb_maps_back", ImGuiDir_Left)) {
+        bk.map_dir.clear();
+        bk.anchor.clear();
+        st.catalog_browser_selected.clear();
+        st.catalog_browser_filter[0] = '\0';
+        return;
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("%s", i18n::tr_lit("Volver a los mapas"));
+    ImGui::SameLine(0.f, 8.f);
+    ImGui::AlignTextToFramePadding();
+    if (ImFont* tf = ui_font_strong()) ImGui::PushFont(tf);
+    ImGui::TextUnformatted(bk.map_name.c_str());
+    if (ui_font_strong()) ImGui::PopFont();
+    const auto used = mo::used_by(args.omsi_root, bk.map_dir, spline);
+    if (!used.items) {
+        if (ImGui::BeginChild("cat_map_rows", ImVec2(-1.f, foot), true)) {
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            catalog_picker_ui::spinner(ImGui::GetWindowDrawList(), ImVec2(p.x + 16.f, p.y + 16.f), 12.f);
+            ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + 42.f, ImGui::GetCursorPosY() + 8.f));
+            ImGui::Text(i18n::tr_lit("Leyendo el mapa: %d de %d tiles"), used.done, used.total);
+        }
+        ImGui::EndChild();
+        return;
+    }
+    static std::shared_ptr<const std::vector<mo::Item>> s_of;
+    static std::string s_text;
+    static std::vector<int> s_rows;
+    if (s_of != used.items || s_text != st.catalog_browser_filter) {
+        s_of = used.items;
+        s_text = st.catalog_browser_filter;
+        s_rows.clear();
+        for (int i = 0; i < static_cast<int>(s_of->size()); ++i)
+            if (fits((*s_of)[static_cast<std::size_t>(i)].name, (*s_of)[static_cast<std::size_t>(i)].where)) s_rows.push_back(i);
+    }
+    const int n = static_cast<int>(s_rows.size());
+    const auto item = [&](int i) { // (one whose file is not there cannot be taken: 0 files)
+        const auto& x = (*s_of)[static_cast<std::size_t>(s_rows[static_cast<std::size_t>(i)])];
+        return catalog_picker_ui::Ticked{x.path, x.name, false, x.missing ? 0 : 1};
+    };
+    ImGui::PushID("map");
+    tick_all(s_rows.data(), n, item);
+    ImGui::PopID();
+    ImGui::SameLine(0.f, 14.f);
+    ImGui::TextDisabled(i18n::tr_lit("%d resultados"), n);
+    if (ImGui::BeginChild("cat_map_rows", ImVec2(-1.f, foot), true)) {
+        ImGuiListClipper clip;
+        clip.Begin(n);
+        while (clip.Step())
+            for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+                const auto& x = (*s_of)[static_cast<std::size_t>(s_rows[static_cast<std::size_t>(i)])];
+                ImGui::PushID(i);
+                const std::string right = x.missing ? std::string(i18n::tr_lit("no está instalado")) : "x" + std::to_string(x.count);
+                const int what = draw_row(item(i), x.where, right, x.missing);
+                if (!x.missing && tick_click(what, i, n, item)) {
+                    if (what == 2) pick(x.path);
+                    else st.catalog_browser_selected = x.path;
+                }
+                ImGui::PopID();
+            }
+        if (n == 0) ImGui::TextDisabled("%s", words.empty() ? i18n::tr_lit("Este mapa no usa archivos de este tipo.") : i18n::tr_lit("Nada con ese nombre."));
+    }
+    ImGui::EndChild();
+    if (enter && n > 0 && !(*s_of)[static_cast<std::size_t>(s_rows[0])].missing) {
+        bk.set(item(0), true);
+        st.catalog_browser_filter[0] = '\0';
+    }
+}
 
 void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorImGuiArgs& args) {
     namespace as = omsi::ui::asset_search;
@@ -45,6 +234,10 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
     if (!ImGui::BeginPopupModal(title.c_str(), &st.catalog_browser_open, ImGuiWindowFlags_NoCollapse)) return;
     const bool appearing = ImGui::IsWindowAppearing();
     constexpr float kCb3dW = 400.f;
+    // several at once: for the catalogue and the aerosol ("replace" and the folder pickers take one)
+    const bool multi = !st.catalog_browser_scan_dir && !st.catalog_browser_to_replace && !st.catalog_browser_to_spawn_random;
+    auto& bk = catalog_picker_ui::basket();
+    if (!multi) bk.maps = false;
     ImGui::BeginChild("##cb_main", ImVec2(-kCb3dW - 10.f, 0.f), ImGuiChildFlags_None);
 
     static std::filesystem::path s_root[2], s_root_of[2];
@@ -65,20 +258,28 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
 
     // --- what a pick does
     bool close = false;
+    auto spray_add = [&](const std::vector<std::filesystem::path>& files) {
+        if (st.spray_categories.empty()) st.spray_categories.push_back({i18n::tr_lit("Pasto"), {}, true, false});
+        const int ci = (std::clamp)(st.spray_active_category, 0, static_cast<int>(st.spray_categories.size()) - 1);
+        auto& cat = st.spray_categories[static_cast<std::size_t>(ci)];
+        std::unordered_set<std::wstring> have;
+        for (const auto& e : cat.items) have.insert(e.path.native());
+        int added = 0;
+        for (const auto& p : files) {
+            if (!catalog_path_ext_ci(p, ".sco") || !have.insert(p.native()).second) continue;
+            cat.items.push_back({p, omsi::path_text(p.filename()), true, 1.f});
+            ++added;
+        }
+        save_editor_docks(st);
+        st.catalog_browser_to_spray = false;
+        return added;
+    };
     auto pick = [&](const std::filesystem::path& p) {
         const bool sco = catalog_path_ext_ci(p, ".sco"), sli = catalog_path_ext_ci(p, ".sli");
         if (!sco && !sli) return;
         if (st.catalog_browser_to_spray) {
             if (!sco) return;
-            if (st.spray_categories.empty()) st.spray_categories.push_back({i18n::tr_lit("Pasto"), {}, true, false});
-            const int ci = (std::clamp)(st.spray_active_category, 0, static_cast<int>(st.spray_categories.size()) - 1);
-            auto& cat = st.spray_categories[static_cast<std::size_t>(ci)];
-            bool dup = false;
-            for (const auto& it : cat.items)
-                if (it.path == p) dup = true;
-            if (!dup) cat.items.push_back({p, omsi::path_text(p.filename()), true, 1.f});
-            save_editor_docks(st);
-            st.catalog_browser_to_spray = false;
+            spray_add({p});
         } else if (st.catalog_browser_to_replace) {
             EditorSidePanelState rev{};
             rev.group_replace_apply = true;
@@ -94,12 +295,152 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
         as::note_use(p, spline);
         close = true;
     };
+    // everything ticked, in one go
+    auto add_ticked = [&]() {
+        std::vector<std::filesystem::path> files, dirs;
+        for (const auto& t : bk.v) (t.dir ? dirs : files).push_back(t.path);
+        if (files.empty() && dirs.empty()) return;
+        std::unordered_set<std::wstring> from; // (each folder counts once for "Mas usadas")
+        for (const auto& f : files)
+            if (from.size() < 12 && from.insert(f.parent_path().native()).second) as::note_use(f, spline);
+        for (const auto& d : dirs) as::note_use(d / L"x", spline);
+        if (st.catalog_browser_to_spray) {
+            for (const auto& d : dirs) {
+                const auto in = catalog_sco_under(d, 5000);
+                files.insert(files.end(), in.begin(), in.end());
+            }
+            const int added = spray_add(files);
+            if (args.panel)
+                args.panel->set_status(i18n::tr_lit("Aerosol: +") + std::to_string(added) + i18n::tr_lit(" SCO desde carpeta"));
+        } else if (args.catalog_on_many_picked) {
+            args.catalog_on_many_picked(std::move(files), std::move(dirs), spline);
+        } else {
+            return;
+        }
+        bk.clear();
+        close = true;
+    };
     auto go = [&](const std::filesystem::path& d) {
         st.catalog_browser_cwd = d.lexically_normal();
         st.catalog_browser_selected.clear();
         st.catalog_browser_filter[0] = '\0';
     };
 
+    // one line of a list: tick, mark, name, where it is, and a note on the right.
+    // 0 nothing, 1 click, 2 double click, 3 the tick
+    auto draw_row = [&](const catalog_picker_ui::Ticked& t, const std::string& where, const std::string& right, bool off) {
+        const float h = ImGui::GetTextLineHeight();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        int what = 0;
+        bool on = multi && bk.has(t.path);
+        if (multi) {
+            ImGui::BeginDisabled(off);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.f, 0.f));
+            if (ImGui::Checkbox("##tick", &on)) what = 3;
+            ImGui::PopStyleVar();
+            ImGui::EndDisabled();
+            ImGui::SameLine(0.f, 8.f);
+        }
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float full = ImGui::GetContentRegionAvail().x;
+        if (ImGui::Selectable("##row", on || t.path == st.catalog_browser_selected, ImGuiSelectableFlags_AllowDoubleClick))
+            what = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) ? 2 : 1;
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("%s", path_utf8(t.path).c_str());
+        catalog_picker_ui::mark(dl, p, h, t.dir);
+        const ImU32 dim = ImGui::GetColorU32(theme::rgb(theme::muted));
+        const ImVec2 tp(p.x + h + 6.f, p.y);
+        dl->AddText(tp, off ? dim : ImGui::GetColorU32(ImGuiCol_Text), t.name.c_str());
+        const float name_end = tp.x + ImGui::CalcTextSize(t.name.c_str()).x + 14.f;
+        const float rx = p.x + full - ImGui::CalcTextSize(right.c_str()).x;
+        if (!right.empty() && rx > name_end) dl->AddText(ImVec2(rx, p.y), dim, right.c_str());
+        if (!where.empty() && rx - 14.f > name_end) {
+            dl->PushClipRect(ImVec2(name_end, p.y), ImVec2(rx - 14.f, p.y + h + 4.f), true);
+            dl->AddText(ImVec2(name_end, p.y), dim, where.c_str());
+            dl->PopClipRect();
+        }
+        return what;
+    };
+    // what a click on line i of n does (item(k): line k). True: a plain click, for the list to open or show it
+    auto tick_click = [&](int what, int i, int n, auto&& item) {
+        if (!multi || what == 0) return what != 0;
+        const auto t = item(i);
+        const auto& io = ImGui::GetIO();
+        if (io.KeyShift && !bk.anchor.empty()) {
+            for (int j = 0; j < n; ++j) {
+                if (item(j).path != bk.anchor) continue;
+                for (int k = (std::min)(i, j); k <= (std::max)(i, j); ++k)
+                    if (const auto x = item(k); x.files > 0) bk.set(x, true);
+                return false;
+            }
+        }
+        bk.anchor = t.path;
+        if (what == 3 || io.KeyCtrl) {
+            bk.set(t, !bk.has(t.path));
+            if (!t.dir) st.catalog_browser_selected = t.path;
+            return false;
+        }
+        if (what == 2 && !t.dir && !bk.v.empty()) { // (with others ticked, a double click is one more, not the only one)
+            bk.set(t, true);
+            return false;
+        }
+        return true;
+    };
+    // "Todos": the tick of every file of a list
+    auto tick_all = [&](const void* list, int n, auto&& item) {
+        static const void* s_list = nullptr;
+        static int s_rev = -1, s_n = -1;
+        static int s_files = 0, s_on = 0, s_frame = -1000;
+        // (counted again now and then too: a new list can take the place in memory of the last one)
+        if (s_list != list || s_rev != bk.rev || s_n != n || ImGui::GetFrameCount() - s_frame > 20) {
+            s_frame = ImGui::GetFrameCount();
+            s_list = list;
+            s_rev = bk.rev;
+            s_n = n;
+            s_files = s_on = 0;
+            for (int i = 0; i < n; ++i) {
+                const auto t = item(i);
+                if (t.dir || t.files <= 0) continue;
+                ++s_files;
+                if (bk.has(t.path)) ++s_on;
+            }
+        }
+        bool all = s_files > 0 && s_on == s_files;
+        ImGui::BeginDisabled(s_files == 0);
+        ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, s_on > 0 && !all);
+        if (ImGui::Checkbox((std::string(i18n::tr_lit("Todos")) + "##cb_all").c_str(), &all)) {
+            for (int i = 0; i < n; ++i)
+                if (const auto t = item(i); !t.dir && t.files > 0) bk.set(t, all);
+        }
+        ImGui::PopItemFlag();
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", i18n::tr_lit("Tilda todos los archivos de esta lista"));
+    };
+
+    // --- where from: the folders of the game, or what another map uses
+    if (multi) {
+        const bool was = bk.maps;
+        if (ImGui::BeginTabBar("##cb_from")) {
+            if (ImGui::BeginTabItem(i18n::tr_lit("Carpetas"), nullptr, bk.to_maps ? 0 : (appearing ? ImGuiTabItemFlags_SetSelected : 0))) {
+                if (!bk.to_maps) bk.maps = false;
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem(i18n::tr_lit("De otro mapa"), nullptr, bk.to_maps ? ImGuiTabItemFlags_SetSelected : 0)) {
+                bk.maps = true;
+                bk.to_maps = false;
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
+        }
+        if (was != bk.maps) {
+            st.catalog_browser_filter[0] = '\0';
+            bk.anchor.clear();
+        }
+    }
+
+    if (bk.maps) {
+        catalog_browser_maps_page(st, args, spline, appearing, draw_row, tick_click, tick_all, pick);
+    } else {
     // --- search
     if (appearing) ImGui::SetKeyboardFocusHere();
     const float refresh_w = ImGui::CalcTextSize(i18n::tr_lit("Actualizar")).x + ImGui::GetStyle().FramePadding.x * 2.f;
@@ -200,10 +541,19 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
     const auto res = as::query(q, pending);
     const auto stat = as::status(root);
     const bool typing = q.text.find_first_not_of(" \t") != std::string::npos;
+    const int n_hits = static_cast<int>(res->hits.size());
+    const auto hit = [&](int i) {
+        const auto& x = res->hits[static_cast<std::size_t>(i)];
+        return catalog_picker_ui::Ticked{x.path, x.name, x.dir, x.dir ? static_cast<int>(x.files) : 1};
+    };
 
     {
         const char* sort_labs[] = {typing ? i18n::tr_lit("Relevancia") : i18n::tr_lit("Nombre"), i18n::tr_lit("Fecha"),
                                    i18n::tr_lit("Tamano")};
+        if (multi) {
+            tick_all(res.get(), n_hits, hit);
+            ImGui::SameLine(0.f, 14.f);
+        }
         ImGui::SetNextItemWidth(140.f);
         ImGui::Combo("##cb_sort", &st.catalog_browser_sort, sort_labs, 3);
         ImGui::SameLine();
@@ -237,8 +587,6 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
     }
 
     if (ImGui::BeginChild("cat_rows", ImVec2(-1.f, -ImGui::GetFrameHeightWithSpacing() - 4.f), true)) {
-        const float h = ImGui::GetTextLineHeight();
-        ImDrawList* dl = ImGui::GetWindowDrawList();
         std::filesystem::path go_to;
         static std::string s_last_text;
         if (s_last_text != q.text) { // a new search starts at the top
@@ -251,31 +599,14 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
             for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
                 const auto& it = res->hits[static_cast<std::size_t>(i)];
                 ImGui::PushID(i);
-                const ImVec2 p = ImGui::GetCursorScreenPos();
-                const float full = ImGui::GetContentRegionAvail().x;
-                if (ImGui::Selectable("##row", it.path == st.catalog_browser_selected, ImGuiSelectableFlags_AllowDoubleClick)) {
-                    if (it.dir) {
-                        go_to = it.path;
-                    } else {
-                        st.catalog_browser_selected = it.path;
-                        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !st.catalog_browser_scan_dir) pick(it.path);
-                    }
-                }
-                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("%s", path_utf8(it.path).c_str());
-                catalog_picker_ui::mark(dl, p, h, it.dir);
-                const ImVec2 tp(p.x + h + 6.f, p.y);
-                dl->AddText(tp, ImGui::GetColorU32(ImGuiCol_Text), it.name.c_str());
-                const float name_end = tp.x + ImGui::CalcTextSize(it.name.c_str()).x + 14.f;
                 std::string right;
                 if (it.dir) right = it.files ? std::to_string(it.files) + (spline ? " .sli" : " .sco") : std::string();
                 else if (it.size) right = catalog_picker_ui::kb(it.size);
-                const float rx = p.x + full - ImGui::CalcTextSize(right.c_str()).x;
-                const ImU32 dim = ImGui::GetColorU32(theme::rgb(theme::muted));
-                if (!right.empty() && rx > name_end) dl->AddText(ImVec2(rx, p.y), dim, right.c_str());
-                if (!it.where.empty() && rx - 14.f > name_end) {
-                    dl->PushClipRect(ImVec2(name_end, p.y), ImVec2(rx - 14.f, p.y + h + 4.f), true);
-                    dl->AddText(ImVec2(name_end, p.y), dim, it.where.c_str());
-                    dl->PopClipRect();
+                const int what = draw_row(hit(i), it.where, right, it.dir && it.files == 0);
+                if (tick_click(what, i, n_hits, hit)) {
+                    if (it.dir) go_to = it.path;
+                    else if (what == 2 && !st.catalog_browser_scan_dir) pick(it.path);
+                    else st.catalog_browser_selected = it.path;
                 }
                 ImGui::PopID();
             }
@@ -302,9 +633,17 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
                 f = &x;
                 break;
             }
-        if (f) pick(f->path);
-        else if (!res->hits.empty()) go(res->hits.front().path);
+        if (f && !bk.v.empty()) { // others are ticked already: this one joins them, ready for the next search
+            bk.set({f->path, f->name, false, 1}, true);
+            st.catalog_browser_selected = f->path;
+            st.catalog_browser_filter[0] = '\0';
+        } else if (f) {
+            pick(f->path);
+        } else if (!res->hits.empty()) {
+            go(res->hits.front().path);
+        }
     }
+    } // (folders page)
 
     const bool file_sel = !st.catalog_browser_selected.empty();
     if (st.catalog_browser_scan_dir) {
@@ -324,21 +663,9 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
                 st.catalog_browser_to_spawn_random = false;
                 close = true;
             } else if (st.catalog_browser_to_spray) {
-                if (st.spray_categories.empty()) st.spray_categories.push_back({i18n::tr_lit("Pasto"), {}, true, false});
-                const int ci = (std::clamp)(st.spray_active_category, 0, static_cast<int>(st.spray_categories.size()) - 1);
-                auto& cat = st.spray_categories[static_cast<std::size_t>(ci)];
-                std::unordered_set<std::wstring> have;
-                for (const auto& e : cat.items) have.insert(e.path.native());
-                int added = 0;
-                for (const auto& p : catalog_sco_under(st.catalog_browser_cwd, 5000)) {
-                    if (!have.insert(p.native()).second) continue;
-                    cat.items.push_back({p, omsi::path_text(p.filename()), true, 1.f});
-                    ++added;
-                }
-                save_editor_docks(st);
+                const int added = spray_add(catalog_sco_under(st.catalog_browser_cwd, 5000));
                 if (args.panel)
                     args.panel->set_status(i18n::tr_lit("Aerosol: +") + std::to_string(added) + i18n::tr_lit(" SCO desde carpeta"));
-                st.catalog_browser_to_spray = false;
                 close = true;
             } else if (args.catalog_on_dir_picked) {
                 args.catalog_on_dir_picked(st.catalog_browser_cwd, spline);
@@ -346,6 +673,18 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
                 close = true;
             }
         }
+    } else if (multi) {
+        const int n = bk.files();
+        char lab[96]{};
+        if (n > 0) std::snprintf(lab, sizeof(lab), spline ? i18n::tr_lit("Agregar %d splines") : i18n::tr_lit("Agregar %d objetos"), n);
+        else std::snprintf(lab, sizeof(lab), "%s", i18n::tr_lit("Agregar"));
+        std::strncat(lab, "###cb_add", sizeof(lab) - std::strlen(lab) - 1);
+        ImGui::BeginDisabled(n == 0 && !file_sel);
+        if (primary_button(lab)) {
+            if (n > 0) add_ticked();
+            else pick(st.catalog_browser_selected);
+        }
+        ImGui::EndDisabled();
     } else {
         ImGui::BeginDisabled(!file_sel);
         if (primary_button(i18n::tr_lit("Abrir"))) pick(st.catalog_browser_selected);
@@ -358,6 +697,17 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
         st.catalog_browser_to_replace = false;
         close = true;
     }
+    if (multi) {
+        ImGui::SameLine(0.f, 12.f);
+        ImGui::AlignTextToFramePadding();
+        const char* how = i18n::tr_lit("Tildá varios, o Ctrl / Shift + clic. Una carpeta tildada entra completa.");
+        if (ImGui::CalcTextSize(how).x <= ImGui::GetContentRegionAvail().x) {
+            ImGui::TextDisabled("%s", how);
+        } else { // (long in some languages: cut, it said half of it)
+            ImGui::TextDisabled("(?)");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", how);
+        }
+    }
     if (close) {
         st.catalog_browser_open = false;
         ImGui::CloseCurrentPopup();
@@ -367,6 +717,8 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
     // right column: the selected .sco / .sli in live 3D (drag to orbit, wheel to zoom)
     ImGui::SameLine(0.f, 10.f);
     ImGui::BeginChild("##cb_3d", ImVec2(0.f, 0.f), ImGuiChildFlags_Borders);
+    const float ticked_h = multi && !bk.v.empty() ? ImGui::GetContentRegionAvail().y * 0.45f : 0.f;
+    const float ticked_y = ImGui::GetCursorPosY() + ImGui::GetContentRegionAvail().y - ticked_h;
     if (file_sel && !st.catalog_browser_scan_dir) {
         if (ImFont* tf = ui_font_strong()) ImGui::PushFont(tf);
         ImGui::TextUnformatted(omsi::path_text(st.catalog_browser_selected.filename()).c_str());
@@ -376,16 +728,43 @@ void catalog_browser_draw_modal(EditorSidePanelImGuiState& st, const MapEditorIm
         pi.spline = spline;
         pi.length = spline ? 24.f : 20.f;
         preview3d_set(g_p3d_browser, omsi::path_text(pi.path.filename()), {pi});
-        const ImVec2 av = ImGui::GetContentRegionAvail();
+        const ImVec2 av(ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y - ticked_h);
         preview3d_canvas(g_p3d_browser, args.omsi_root, ImVec2(av.x, av.y - ImGui::GetTextLineHeightWithSpacing()));
         ImGui::TextDisabled("%d tris  -  %s", g_p3d_browser.ntris, i18n::tr_lit("arrastrar: girar  rueda: zoom  der: mover"));
     } else {
-        const ImVec2 av = ImGui::GetContentRegionAvail();
+        const ImVec2 av(ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y - ticked_h);
         const char* msg = st.catalog_browser_scan_dir ? i18n::tr_lit("Elegi una carpeta para escanear")
                                                       : i18n::tr_lit("Elegi un archivo para verlo en 3D");
         const ImVec2 ts = ImGui::CalcTextSize(msg);
         ImGui::SetCursorPos(ImVec2((std::max)(8.f, (av.x - ts.x) * 0.5f), av.y * 0.45f));
         ImGui::TextDisabled("%s", msg);
+    }
+    if (ticked_h > 0.f) { // what is ticked, from any folder or map
+        ImGui::SetCursorPosY(ticked_y + 6.f);
+        ImGui::Separator();
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text(i18n::tr_lit("Elegidos: %d"), bk.files());
+        const char* none = i18n::tr_lit("Quitar todos");
+        ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(none).x - ImGui::GetStyle().FramePadding.x * 2.f);
+        if (ImGui::Button(none)) bk.clear();
+        if (ImGui::BeginChild("##cb_ticked", ImVec2(0.f, 0.f), ImGuiChildFlags_None)) {
+            int out = -1;
+            ImGuiListClipper clip;
+            clip.Begin(static_cast<int>(bk.v.size()));
+            while (clip.Step())
+                for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+                    const auto& t = bk.v[static_cast<std::size_t>(i)];
+                    ImGui::PushID(i);
+                    if (ImGui::SmallButton("x")) out = i;
+                    ImGui::SameLine(0.f, 8.f);
+                    if (t.dir) ImGui::Text("%s  (%d)", t.name.c_str(), t.files);
+                    else ImGui::TextUnformatted(t.name.c_str());
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("%s", path_utf8(t.path).c_str());
+                    ImGui::PopID();
+                }
+            if (out >= 0) bk.set(catalog_picker_ui::Ticked(bk.v[static_cast<std::size_t>(out)]), false);
+        }
+        ImGui::EndChild();
     }
     ImGui::EndChild();
     ImGui::EndPopup();

@@ -164,6 +164,62 @@ std::vector<V2d> smooth_line(const std::vector<V2d>& in, const V2d* before, cons
     return t;
 }
 
+bool open_bends(std::vector<V2d>& p, double r, double most) {
+    double all = 0;
+    for (std::size_t i = 1; i < p.size(); ++i) all += len(p[i] - p[i - 1]);
+    const auto n = static_cast<std::size_t>(std::ceil(all));
+    if (n < 6 || n > 20000) return false;
+    std::vector<V2d> was; // a point every metre
+    {
+        std::size_t k = 1;
+        double at = 0;
+        for (std::size_t i = 0; i <= n; ++i) {
+            const double s = all * static_cast<double>(i) / static_cast<double>(n);
+            while (k + 1 < p.size() && at + len(p[k] - p[k - 1]) < s) at += len(p[k] - p[k - 1]), ++k;
+            const double l = len(p[k] - p[k - 1]);
+            was.push_back(l > 1e-9 ? p[k - 1] + (p[k] - p[k - 1]) * (std::min)(1.0, (s - at) / l) : p[k]);
+        }
+    }
+    std::vector<V2d> v = was;
+    // how much it bends at a point (1 / radius), over two metres to each side
+    const auto bend = [&](std::size_t i) {
+        const V2d a = v[i] - v[i - 2], b = v[i + 2] - v[i];
+        return std::fabs(turn_of(a, b)) / (0.5 * (len(a) + len(b)) + 1e-9);
+    };
+    const auto worst = [&] {
+        double k = 0;
+        for (std::size_t i = 2; i + 2 <= n; ++i) k = (std::max)(k, bend(i));
+        return k;
+    };
+    const double k0 = worst();
+    if (k0 <= 1 / r) return false;
+    std::vector<char> on(n + 1);
+    std::vector<V2d> to;
+    for (int turn = 0; turn < 400; ++turn) {
+        std::fill(on.begin(), on.end(), char{0});
+        bool any = false;
+        for (std::size_t i = 2; i + 2 <= n; ++i)
+            if (bend(i) > 1 / (r * 1.05)) {
+                any = true;
+                for (std::size_t j = i > 3 ? i - 3 : 1; j <= i + 3 && j < n; ++j) on[j] = 1;
+            }
+        if (!any) break;
+        to = v;
+        for (std::size_t i = 1; i < n; ++i) {
+            if (!on[i]) continue;
+            const V2d d = v[i] + ((v[i - 1] + v[i + 1]) * 0.5 - v[i]) * 0.5 - was[i];
+            const double l = len(d);
+            to[i] = was[i] + (l > most ? d * (most / l) : d);
+        }
+        v.swap(to);
+    }
+    if (worst() > k0 * 0.85) return false; // (no room for more: as it is drawn)
+    v.front() = p.front(), v.back() = p.back();
+    p.assign(1, v.front());
+    thin(v, 0, n, 0.02, p);
+    return true;
+}
+
 bool round_joint(std::vector<V2d>& p, std::vector<V2d>& q) {
     if (p.size() < 2 || q.size() < 2) return false;
     const auto starts = [](const std::vector<V2d>& v) { // the direction it begins in, as fit_arcs takes it
@@ -180,9 +236,11 @@ bool round_joint(std::vector<V2d>& p, std::vector<V2d>& q) {
     };
     const std::vector<V2d> back(p.rbegin(), p.rend()); // (both looked at from where they meet)
     const double f = std::fabs(turn_of(starts(back) * -1.0, starts(q)));
-    if (!(f > 0.02) || f > 0.9) return false;
-    const double h = f * 0.5;
-    double t = (std::min)({1.2 / (1.0 / std::cos(h) - 1.0) * std::tan(h), 25.0, 0.45 * whole(back), 0.45 * whole(q)});
+    if (!(f > 0.02) || f > 1.9) return false;
+    const double h = f * 0.5, out = 1.0 / std::cos(h) - 1.0;
+    // (a street that turns a corner there: as round as a car needs it, the corner cut a little more for that)
+    const double r = (std::max)(1.2 / out, 6.0), let = (std::max)(1.3, r * out * 1.05);
+    double t = (std::min)({r * std::tan(h), 25.0, 0.45 * whole(back), 0.45 * whole(q)});
     // the place t metres along v, its direction there, and how many of its points come before
     const auto at = [](const std::vector<V2d>& v, double left, V2d& pt, V2d& d) {
         for (std::size_t i = 1; i < v.size(); ++i) {
@@ -203,8 +261,8 @@ bool round_joint(std::vector<V2d>& p, std::vector<V2d>& q) {
         Arc x, y;
         if (!biarc(a, da * -1.0, b, db, x, y) || x.len + y.len > 1.5 * len(b - a)) continue;
         bool near_it = true; // (a street that bends by itself there keeps its shape)
-        for (std::size_t k = 0; k < i; ++k) near_it &= (std::min)(off(x, back[k]), off(y, back[k])) < 1.3;
-        for (std::size_t k = 0; k < j; ++k) near_it &= (std::min)(off(x, q[k]), off(y, q[k])) < 1.3;
+        for (std::size_t k = 0; k < i; ++k) near_it &= (std::min)(off(x, back[k]), off(y, back[k])) < let;
+        for (std::size_t k = 0; k < j; ++k) near_it &= (std::min)(off(x, q[k]), off(y, q[k])) < let;
         if (!near_it) continue;
         std::vector<V2d> np, nq;
         for (std::size_t k = back.size(); k-- > i;)

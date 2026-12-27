@@ -772,17 +772,29 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         else if (key == "gfx_samples") g.msaa = i >= 8 ? 8 : i >= 4 ? 4 : i >= 2 ? 2 : 1;
         else if (key == "gfx_post_aa") g.post_aa = (std::min)(i, 2);
         else if (key == "gfx_still_aa") g.still_aa = i != 0;
-        else if (key == "gfx_scale") g.render_scale = in(0.5f, 2.f);
+        else if (key == "gfx_scale") g.render_scale = in(0.25f, 2.f);
+        else if (key == "gfx_upscale") g.upscale = (std::min)(i, 3);
+        else if (key == "gfx_upscale_sharpen") g.upscale_sharpen = in(0.f, 1.f);
+        else if (key == "gfx_dynamic_scale") g.dynamic_scale = i != 0;
+        else if (key == "gfx_dynamic_scale_min") g.dynamic_scale_min = in(0.5f, 1.f);
+        else if (key == "gfx_fps_limit") g.fps_limit = v < 0.f ? -1 : v < 1.f ? 0 : static_cast<int>(in(20.f, 500.f));
+        else if (key == "gfx_vrr") g.vrr = i != 0;
+        else if (key == "gfx_keep_fps") g.keep_fps = i != 0;
+        else if (key == "gfx_keep_fps_target") g.keep_fps_target = i <= 0 ? 0 : i <= 30 ? 30 : 60;
         else if (key == "gfx_aniso") {
             g.aniso = i >= 16 ? 16 : i >= 8 ? 8 : i >= 4 ? 4 : i >= 2 ? 2 : 1;
             // (settings kept by a version without these two: on where the PC draws the high qualities. Their own lines come later)
             g.live_reflections = i >= 16;
             g.tree_density = i >= 8 ? 1 : 0;
+            g.simple_shading = i <= 1; // (the lowest quality)
+            g.fixed_reflections = i > 1;
         }
         else if (key == "gfx_ao") g.ao = in(0.f, 1.f);
         else if (key == "gfx_bloom") g.bloom = in(0.f, 1.f);
         else if (key == "gfx_relief") g.relief = in(0.f, 1.f);
         else if (key == "gfx_relief_def") s.relief_default_set = i != 0;
+        else if (key == "gfx_simple_shading") g.simple_shading = i != 0;
+        else if (key == "gfx_fixed_reflections") g.fixed_reflections = i != 0;
         else if (key == "gfx_pbr") g.material_maps = i != 0;
         else if (key == "gfx_sharpen") g.sharpen = in(0.f, 1.f);
         else if (key == "gfx_style") g.style = (std::min)(i, omsi::kPictureStyleCount - 1);
@@ -902,11 +914,21 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "gfx_post_aa=" << ui.gfx.post_aa << "\r\n";
     out << "gfx_still_aa=" << (ui.gfx.still_aa ? 1 : 0) << "\r\n";
     out << "gfx_scale=" << ui.gfx.render_scale << "\r\n";
+    out << "gfx_upscale=" << ui.gfx.upscale << "\r\n";
+    out << "gfx_upscale_sharpen=" << ui.gfx.upscale_sharpen << "\r\n";
+    out << "gfx_dynamic_scale=" << (ui.gfx.dynamic_scale ? 1 : 0) << "\r\n";
+    out << "gfx_dynamic_scale_min=" << ui.gfx.dynamic_scale_min << "\r\n";
+    out << "gfx_fps_limit=" << ui.gfx.fps_limit << "\r\n";
+    out << "gfx_vrr=" << (ui.gfx.vrr ? 1 : 0) << "\r\n";
+    out << "gfx_keep_fps=" << (ui.gfx.keep_fps ? 1 : 0) << "\r\n";
+    out << "gfx_keep_fps_target=" << ui.gfx.keep_fps_target << "\r\n";
     out << "gfx_aniso=" << ui.gfx.aniso << "\r\n";
     out << "gfx_ao=" << ui.gfx.ao << "\r\n";
     out << "gfx_bloom=" << ui.gfx.bloom << "\r\n";
     out << "gfx_relief=" << ui.gfx.relief << "\r\n";
     out << "gfx_relief_def=" << (ui.relief_default_set ? 1 : 0) << "\r\n";
+    out << "gfx_simple_shading=" << (ui.gfx.simple_shading ? 1 : 0) << "\r\n";
+    out << "gfx_fixed_reflections=" << (ui.gfx.fixed_reflections ? 1 : 0) << "\r\n";
     out << "gfx_pbr=" << (ui.gfx.material_maps ? 1 : 0) << "\r\n";
     out << "gfx_sharpen=" << ui.gfx.sharpen << "\r\n";
     out << "gfx_style=" << ui.gfx.style << "\r\n";

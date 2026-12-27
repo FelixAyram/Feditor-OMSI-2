@@ -3,14 +3,22 @@
 #include "routegen/house_shapes.hpp"
 #include "routegen/street_look.hpp"
 
+#include "omsi/logger.hpp"
+
 #define NOMINMAX
 #include <windows.h>
 #include <wincodec.h>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <fstream>
+#include <functional>
+#include <string>
+#include <system_error>
+#include <thread>
 
 namespace omsi::routegen {
 
@@ -172,6 +180,11 @@ void from565(std::uint16_t v, float* c) {
 // 4 x 4 points (bgr) as a DXT1 block: its two colours at the ends of their main axis
 void dxt1(const float (&b)[16][3], std::uint8_t* o) {
     float mid[3]{}, cov[6]{};
+    if (std::all_of(std::begin(b), std::end(b), [&](const auto& p) { return p[0] == b[0][0] && p[1] == b[0][1] && p[2] == b[0][2]; })) { // (nearly all of a sheet at night)
+        const std::uint16_t e = to565(b[0]);
+        o[0] = o[2] = static_cast<std::uint8_t>(e), o[1] = o[3] = static_cast<std::uint8_t>(e >> 8), o[4] = o[5] = o[6] = o[7] = 0;
+        return;
+    }
     for (const auto& p : b)
         for (int k = 0; k < 3; ++k) mid[k] += p[k] / 16.f;
     for (const auto& p : b) {
@@ -717,65 +730,108 @@ bool write_road_base(const fs::path& dir, const Palette& pal) {
     const StreetStyle* const st = pal.style.get();
     if (st) keep_style(dir, *st); // (what is added to the map later is paved alike)
     const float trust = pal.ref > 0 ? 0.65f : 0.3f;
-    Canvas a(512, 512, pal.asphalt);
-    if (lay(a, st, st ? st->road[0] : StreetTile{}, 6, 6, pal.asphalt, trust, true)) surface(a, 6, 6, 0, 11, true);
-    else asphalt(a, 6, 6, 11);
-    bool ok = a.save(dir / "texture" / "f4_asfalto.bmp");
-    // the other surfaces, 6 m of each as the asphalt (the crossings), and the paving of the ground between the houses
+    const fs::path to = dir / "texture";
     const int fine = st ? 1024 : 512; // (photographed stones and tiles are worth it)
-    Canvas s1(fine, fine, kSett), s2(512, 512, kConcrete), s3(512, 512, kEarth), s4(512, 512, {156, 151, 143});
-    if (!lay(s1, st, st ? st->sett[0] : StreetTile{}, 6, 6, kSett, 0, true)) setts(s1, 6, 6, 41);
-    if (!lay(s2, st, st ? st->concrete : StreetTile{}, 6, 6, kConcrete, 0, true)) slabs(s2, 6, 6, 3, true, 43);
-    earth(s3, 6, 6, 45);
-    slabs(s4, 6, 6, 1.5, true, 47);
-    ok = s1.save(dir / "texture" / "f4_adoquin.bmp") && ok;
+    // each of them by itself, on a few threads: all the rest of the map waited for them, twice
+    std::vector<std::function<bool()>> jobs;
+    jobs.push_back([&] {
+        Canvas a(512, 512, pal.asphalt);
+        if (lay(a, st, st ? st->road[0] : StreetTile{}, 6, 6, pal.asphalt, trust, true)) surface(a, 6, 6, 0, 11, true);
+        else asphalt(a, 6, 6, 11);
+        return a.save(to / "f4_asfalto.bmp");
+    });
+    // the other surfaces, 6 m of each as the asphalt (the crossings), and the paving of the ground between the houses
+    const auto plain_setts = [&] {
+        Canvas s1(fine, fine, kSett);
+        if (!lay(s1, st, st ? st->sett[0] : StreetTile{}, 6, 6, kSett, 0, true)) setts(s1, 6, 6, 41);
+        return s1;
+    };
+    jobs.push_back([&] { return plain_setts().save(to / "f4_adoquin.bmp"); });
     for (int k = 1; st && k < kSetts; ++k)
-        if (Canvas t(fine, fine, kSett); lay(t, st, st->sett[k], 6, 6, kSett, 0, true)) ok = save_dds(dir / "texture" / street_tile(1, k), picture_of(t)) && ok;
-        else ok = save_dds(dir / "texture" / street_tile(1, k), picture_of(s1)) && ok;
-    ok = s2.save(dir / "texture" / "f4_calle_hormigon.bmp") && ok;
-    ok = s3.save(dir / "texture" / "f4_tierra.bmp") && ok;
-    ok = s4.save(dir / "texture" / "f4_piso.bmp") && ok;
+        jobs.push_back([&, k] {
+            Canvas t(fine, fine, kSett);
+            return save_dds(to / street_tile(1, k), picture_of(lay(t, st, st->sett[k], 6, 6, kSett, 0, true) ? t : plain_setts()));
+        });
+    jobs.push_back([&] {
+        Canvas s2(512, 512, kConcrete);
+        if (!lay(s2, st, st ? st->concrete : StreetTile{}, 6, 6, kConcrete, 0, true)) slabs(s2, 6, 6, 3, true, 43);
+        return s2.save(to / "f4_calle_hormigon.bmp");
+    });
+    jobs.push_back([&] {
+        Canvas s3(512, 512, kEarth);
+        earth(s3, 6, 6, 45);
+        return s3.save(to / "f4_tierra.bmp");
+    });
+    jobs.push_back([&] {
+        Canvas s4(512, 512, {156, 151, 143});
+        slabs(s4, 6, 6, 1.5, true, 47);
+        return s4.save(to / "f4_piso.bmp");
+    });
     // paving stones of 40 cm over 3.2 m
-    Canvas s(fine, fine, pal.sidewalk);
-    const bool paved = lay(s, st, st ? st->side[0] : StreetTile{}, 3.2, 3.2, pal.sidewalk, trust, true);
-    if (!paved && fine != 512) s = Canvas(512, 512, pal.sidewalk);
-    for (int y = 0; y < 512 && !paved; ++y)
-        for (int x = 0; x < 512; ++x) {
-            const int cx = x / 64, cy = y / 64;
-            float n = (hash01(cx, cy, 3) - 0.5f) * 16.f + (hash01(x, y, 4) - 0.5f) * 14.f;
-            n += (vnoise(static_cast<float>(x) / 85.33f, static_cast<float>(y) / 85.33f, 6, 6, 5) - 0.5f) * 18.f;
-            const int jx = x % 64, jy = y % 64;
-            if (jx < 2 || jy < 2) n -= 38.f;
-            else if (jx % 21 == 0 || jy % 21 == 0) n -= 10.f; // (the grooves of a "vainilla" tile)
-            s.add(x, y, n);
-        }
-    ok = s.save(dir / "texture" / "f4_vereda.bmp") && ok;
+    jobs.push_back([&] {
+        Canvas s(fine, fine, pal.sidewalk);
+        const bool paved = lay(s, st, st ? st->side[0] : StreetTile{}, 3.2, 3.2, pal.sidewalk, trust, true);
+        if (!paved && fine != 512) s = Canvas(512, 512, pal.sidewalk);
+        for (int y = 0; y < 512 && !paved; ++y)
+            for (int x = 0; x < 512; ++x) {
+                const int cx = x / 64, cy = y / 64;
+                float n = (hash01(cx, cy, 3) - 0.5f) * 16.f + (hash01(x, y, 4) - 0.5f) * 14.f;
+                n += (vnoise(static_cast<float>(x) / 85.33f, static_cast<float>(y) / 85.33f, 6, 6, 5) - 0.5f) * 18.f;
+                const int jx = x % 64, jy = y % 64;
+                if (jx < 2 || jy < 2) n -= 38.f;
+                else if (jx % 21 == 0 || jy % 21 == 0) n -= 10.f; // (the grooves of a "vainilla" tile)
+                s.add(x, y, n);
+            }
+        return s.save(to / "f4_vereda.bmp");
+    });
     static const char* const kinds[] = {"f4_pasto_seco.bmp", "f4_estacionamiento.bmp", "f4_cantero.bmp", "f4_sendero.bmp"};
-    for (int k = 0; k < 4; ++k) ok = ground_kind(k).save(dir / "texture" / kinds[k]) && ok;
+    for (int k = 0; k < 4; ++k) jobs.push_back([&, k] { return ground_kind(k).save(to / kinds[k]); });
     if (pal.ref > 0 || st) { // (measured, or as they are in this place: the streets have variants)
-        for (int k = 1; k < kTones; ++k) {
-            Canvas t(512, 512, pal.road[k]);
-            surface(t, 6, 6, k, 110 + static_cast<unsigned>(k), lay(t, st, st ? st->road[k] : StreetTile{}, 6, 6, pal.road[k], trust, true));
-            ok = save_dds(dir / "texture" / road_tile(k), picture_of(t)) && ok;
-        }
-        for (int k = 1; k < kWalks; ++k) {
-            Canvas t(fine, fine, pal.side[k]);
-            if (!lay(t, st, st ? st->side[k] : StreetTile{}, 3.2, 3.2, pal.side[k], trust, true)) t = pavement(k, pal.side[k]);
-            ok = save_dds(dir / "texture" / side_tile(k), picture_of(t)) && ok;
-        }
+        for (int k = 1; k < kTones; ++k)
+            jobs.push_back([&, k] {
+                Canvas t(512, 512, pal.road[k]);
+                const bool photo = lay(t, st, st ? st->road[k] : StreetTile{}, 6, 6, pal.road[k], trust, true);
+                surface(t, 6, 6, k, 110 + static_cast<unsigned>(k), photo);
+                return save_dds(to / road_tile(k), picture_of(t));
+            });
+        for (int k = 1; k < kWalks; ++k)
+            jobs.push_back([&, k] {
+                Canvas t(fine, fine, pal.side[k]);
+                if (!lay(t, st, st ? st->side[k] : StreetTile{}, 3.2, 3.2, pal.side[k], trust, true)) t = pavement(k, pal.side[k]);
+                return save_dds(to / side_tile(k), picture_of(t));
+            });
     }
-    const Rgb k_grey{(pal.sidewalk.r + 180) / 2, (pal.sidewalk.g + 180) / 2, (pal.sidewalk.b + 178) / 2};
-    Canvas k(128, 128, k_grey);
-    for (int y = 0; y < 128; ++y)
-        for (int x = 0; x < 128; ++x) k.add(x, y, (hash01(x, y, 6) - 0.5f) * 20.f - (y < 2 ? 40.f : 0.f));
-    Canvas kb(128, 128, {214, 170, 44}); // a Metrobus' kerb: yellow and dark by turns
-    for (int y = 0; y < 128; ++y)
-        for (int x = 0; x < 128; ++x) kb.mix(x, y, {62, 62, 62}, y >= 64 ? 0.85f : 0.f), kb.add(x, y, (hash01(x, y, 8) - 0.5f) * 22.f);
-    ok = kb.save(dir / "texture" / "f4_cordon_bus.bmp") && ok;
-    ok = write_concrete(dir / "texture") && ok;
-    if (st && st->kerb.ok()) // a photographed one: 4 m of it down the picture (write_road), its top and its face side by side
-        if (Canvas t(256, 1024, pal.sidewalk); lay(t, st, st->kerb, 1, 4, k_grey, 0.3f, true)) return t.save(dir / "texture" / "f4_cordon.bmp") && ok;
-    return k.save(dir / "texture" / "f4_cordon.bmp") && ok;
+    jobs.push_back([&] {
+        Canvas kb(128, 128, {214, 170, 44}); // a Metrobus' kerb: yellow and dark by turns
+        for (int y = 0; y < 128; ++y)
+            for (int x = 0; x < 128; ++x) kb.mix(x, y, {62, 62, 62}, y >= 64 ? 0.85f : 0.f), kb.add(x, y, (hash01(x, y, 8) - 0.5f) * 22.f);
+        return kb.save(to / "f4_cordon_bus.bmp");
+    });
+    jobs.push_back([&] { return write_concrete(to); });
+    jobs.push_back([&] {
+        const Rgb k_grey{(pal.sidewalk.r + 180) / 2, (pal.sidewalk.g + 180) / 2, (pal.sidewalk.b + 178) / 2};
+        if (st && st->kerb.ok()) // a photographed one: 4 m of it down the picture (write_road), its top and its face side by side
+            if (Canvas t(256, 1024, pal.sidewalk); lay(t, st, st->kerb, 1, 4, k_grey, 0.3f, true)) return t.save(to / "f4_cordon.bmp");
+        Canvas k(128, 128, k_grey);
+        for (int y = 0; y < 128; ++y)
+            for (int x = 0; x < 128; ++x) k.add(x, y, (hash01(x, y, 6) - 0.5f) * 20.f - (y < 2 ? 40.f : 0.f));
+        return k.save(to / "f4_cordon.bmp");
+    });
+    std::atomic<std::size_t> next{0};
+    std::atomic<bool> ok{true};
+    std::vector<std::thread> v;
+    for (unsigned n = (std::clamp)(std::thread::hardware_concurrency(), 2u, 8u); n > 0; --n)
+        v.emplace_back([&] {
+            for (std::size_t i; (i = next++) < jobs.size();) {
+                try {
+                    if (!jobs[i]()) ok = false;
+                } catch (const std::exception&) { // (no memory for it)
+                    ok = false;
+                }
+            }
+        });
+    for (auto& t : v) t.join();
+    return ok;
 }
 
 std::string kind_suffix(int kind) {
@@ -798,6 +854,15 @@ bool bike_ink(double u, double v) {
     const std::pair<V2d, V2d> bars[] = {{hub, seat}, {hub, crank}, {crank, {0.35, 0.24}}, {seat, head}, {crank, head}, {{0.65, 0.18}, fork},
                                         {{0.27, 0.22}, {0.44, 0.22}}, {{0.56, 0.16}, {0.70, 0.16}}};
     return std::any_of(std::begin(bars), std::end(bars), [&](const auto& b) { return seg_dist({u, v}, b.first, b.second) < 0.035; });
+}
+
+// (another program may have the file open for a moment: the game, a viewer, an antivirus)
+template <class F> static bool insist(F&& f) {
+    for (int k = 0; k < 5; ++k) {
+        if (k) std::this_thread::sleep_for(std::chrono::milliseconds(80 * k));
+        if (f()) return true;
+    }
+    return false;
 }
 
 bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& kinds, const Palette& pal, bool left_hand, bool paint) {
@@ -962,9 +1027,9 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     const std::string stem = c.stem(), tex = c.road_stem();
     const bool dds = c.tone || styled;
     const std::string file = tex + (dds ? ".dds" : ".bmp"); // (one more file a street: small, and with mipmaps)
-    if (paint && !(dds ? save_dds(dir / "texture" / file, picture_of(t)) : t.save(dir / "texture" / file))) return false;
-
-    bool all_ok = true;
+    // (a picture that stays as it was, open somewhere else, is no reason to go without the street itself)
+    bool all_ok = !paint || insist([&] { return dds ? save_dds(dir / "texture" / file, picture_of(t)) : t.save(dir / "texture" / file); });
+    if (!all_ok) log::warn("routegen: texture not written, in use by another program? " + file + (fs::exists(dir / "texture" / file, ec) ? " (the one there stays)" : " (missing)"));
     for (const int kind : kinds) {
     spline::SplineDefinition d;
     const float R = static_cast<float>(rh), Sl = static_cast<float>(c.side_l_dm) * 0.1f, Sr = static_cast<float>(c.side_r_dm) * 0.1f;
@@ -1039,7 +1104,7 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
         p.direction = l.dir;
         d.paths.push_back(p);
     }
-    all_ok = spline::write_sli(d, dir / (stem + kind_suffix(kind) + ".sli")) && all_ok;
+    all_ok = insist([&] { return spline::write_sli(d, dir / (stem + kind_suffix(kind) + ".sli")); }) && all_ok;
     }
     return all_ok;
 }
@@ -1070,10 +1135,12 @@ bool write_rails(const fs::path& dir) {
         if (!r.save(dir / "texture" / "f4_riel.bmp")) return false;
     }
     bool ok = true;
-    for (const bool street : {false, true}) {
+    write_concrete(dir / "texture");
+    for (int kind = 0; kind < 3; ++kind) { // on its bed, in a street, on a deck
+        const bool street = kind == 1;
         spline::SplineDefinition d;
-        d.textures = {"f4_via.bmp", "f4_riel.bmp"};
-        d.texture_alpha = {0, 0};
+        d.textures = {"f4_via.bmp", "f4_riel.bmp", "f4_hormigon.bmp"};
+        d.texture_alpha = {0, 0, 0};
         const auto strip = [&](int mat, float x0, float z0, float u0, float x1, float z1, float u1, float til) {
             d.profiles.push_back({{x0, z0, u0, til, mat}, {x1, z1, u1, til, mat}});
             d.profile_comments.emplace_back();
@@ -1085,6 +1152,13 @@ bool write_rails(const fs::path& dir) {
             strip(0, -2.3f, -0.5f, 0.f, -1.7f, 0.f, 0.06f, v);
             strip(0, -1.7f, 0.f, 0.06f, 1.7f, 0.f, 0.94f, v);
             strip(0, 1.7f, 0.f, 0.94f, 2.3f, -0.5f, 1.f, v);
+        }
+        if (kind == 2) { // 0.9 m of concrete, wide enough to meet the next track's
+            const float hw = 2.7f, up = -0.04f, bot = -0.95f;
+            strip(2, -hw, bot, 0.f, -hw, up, 0.23f, 0.25f);
+            strip(2, -hw, up, 0.f, hw, up, 1.35f, 0.25f);
+            strip(2, hw, up, 0.f, hw, bot, 0.23f, 0.25f);
+            strip(2, hw, bot, 0.f, -hw, bot, 1.35f, 0.25f);
         }
         for (const float c : {-0.7525f, 0.7525f}) {
             const float w = street ? 0.06f : 0.036f;
@@ -1098,7 +1172,7 @@ bool write_rails(const fs::path& dir) {
         p.width = 2.6f;
         p.direction = 2;
         d.paths.push_back(p);
-        ok = spline::write_sli(d, dir / (street ? "f4_tranvia.sli" : "f4_via.sli")) && ok;
+        ok = spline::write_sli(d, dir / (kind == 2 ? "f4_via_puente.sli" : street ? "f4_tranvia.sli" : "f4_via.sli")) && ok;
     }
     return ok;
 }
@@ -1321,14 +1395,30 @@ bool write_place_scos(const fs::path& dir) {
 }
 
 // ---- houses ----
+// (DXT1 with its mipmaps: an eighth of the memory a .bmp takes on the card)
+static std::string facade_texture(int k) { return "f4_frente" + std::to_string(k + 1) + ".dds"; }
+static const std::string kRoofsTexture = "f4_techos.dds";
 
 bool write_house_textures(const fs::path& dir) {
     std::error_code ec;
     fs::create_directories(dir, ec);
+    // (the same for every map: once it is there it is not drawn again; whole or not at all)
+    const auto there = [&](const std::string& name) { return fs::exists(dir / name, ec); };
+    const auto keep = [&](const Canvas& t, const std::string& name) {
+        const fs::path part = dir / (name + ".part");
+        std::error_code e2;
+        if (save_dds(part, picture_of(t))) fs::rename(part, dir / name, e2);
+        else e2 = std::make_error_code(std::errc::io_error);
+        if (!e2) return true;
+        std::error_code e3;
+        fs::remove(part, e3);
+        return false;
+    };
     static const Rgb wall[kFacades] = {{222, 214, 196}, {198, 186, 162}, {176, 104, 78},  {214, 212, 208},
                                        {204, 174, 138}, {166, 162, 156}, {226, 204, 160}, {186, 196, 200}};
     bool ok = true;
     for (int k = 0; k < kFacades; ++k) {
+        if (there(facade_texture(k))) continue;
         constexpr int W = 1024, H = 512, B = 256; // 4 bays of 3.5 m; upper floor on top, ground floor below, 3 m each
         const Rgb c = wall[k];
         Canvas t(W, H, c);
@@ -1400,9 +1490,10 @@ bool write_house_textures(const fs::path& dir) {
                     for (int q = x + 68; q < x + 190; q += 14) t.rect(q, y + 72, q + 3, y + 178, {52, 52, 54}); // bars
             }
         }
-        ok = t.save(dir / ("f4_frente" + std::to_string(k + 1) + ".bmp")) && ok;
+        ok = keep(t, facade_texture(k)) && ok;
     }
     // the roofs: 16 swatches
+    if (there(kRoofsTexture)) return ok;
     Canvas r(1024, 1024, {128, 128, 128});
     for (int i = 0; i < kRoofs; ++i) {
         const int ox = (i % 4) * 256, oy = (i / 4) * 256;
@@ -1418,7 +1509,7 @@ bool write_house_textures(const fs::path& dir) {
                 p[2] = kRoofRgb[i].b + n;
             }
     }
-    return r.save(dir / "f4_techos.bmp") && ok;
+    return keep(r, kRoofsTexture) && ok;
 }
 
 int nearest_roof(Rgb c) {
@@ -1437,7 +1528,7 @@ void house_materials(o3d::WritableMesh& m) {
         o3d::Material mt{};
         for (float& d : mt.fixed.diffuse) d = 1.f;
         mt.fixed.power = 5.f;
-        mt.texture = i < kFacades ? "f4_frente" + std::to_string(i + 1) + ".bmp" : "f4_techos.bmp";
+        mt.texture = i < kFacades ? facade_texture(i) : kRoofsTexture;
         m.materials.push_back(std::move(mt));
     }
 }

@@ -14,6 +14,7 @@
 #include "ui/i18n.hpp"
 #include "ui/map_hub.hpp"
 #include "ui/news_window.hpp"
+#include "ui/own_line_window.hpp"
 #include "ui/texture_options.hpp"
 #include "routegen/zone.hpp"
 #include "ui/theme.hpp"
@@ -133,20 +134,29 @@ std::string ends_of(const rg::LineVariant& l) {
     return l.name;
 }
 
-// What its sign says, where the agency gives it ("Ramal 4 - Est. Adrogue"); else from where to where.
+// From where to where, with what its sign says where that is not just the last stop ("Ramal 4 - Est. Adrogue").
 std::string sign_of(const rg::LineVariant& l) {
     const auto k = l.osm_id ? std::string::npos : l.name.find(" -> ");
-    return k == std::string::npos || k + 4 >= l.name.size() ? ends_of(l) : l.name.substr(k + 4);
+    if (k == std::string::npos || k + 4 >= l.name.size()) return ends_of(l);
+    const std::string sign = l.name.substr(k + 4);
+    if (l.from.empty() || l.to.empty()) return sign;
+    return rg::plain_text(l.to).find(rg::plain_text(sign)) != std::string::npos ? ends_of(l) : sign + "  ·  " + ends_of(l);
 }
 
-// The way it goes most and, where it is known, the way back.
+// The way it goes most and, where it is known, the way back; with the stretches that go on from them, where its company
+// runs it by parts.
 std::vector<std::size_t> there_and_back(const std::vector<rg::LineVariant>& v) {
-    if (v.empty()) return {};
-    if (v.size() == 2) return {0, 1};
-    const auto& a = v[0];
-    for (std::size_t k = 1; k < v.size(); ++k)
-        if (!a.from.empty() && lower(a.from) == lower(v[k].to) && lower(a.to) == lower(v[k].from)) return {0, k};
-    return {0};
+    std::vector<std::size_t> usual;
+    for (std::size_t i = 0; i < v.size(); ++i)
+        if (v[i].part == 0) usual.push_back(i);
+    if (usual.size() > 2) {
+        const auto& a = v[usual[0]];
+        const auto back = std::find_if(usual.begin() + 1, usual.end(), [&](std::size_t k) { return !a.from.empty() && lower(a.from) == lower(v[k].to) && lower(a.to) == lower(v[k].from); });
+        return back == usual.end() ? std::vector<std::size_t>{usual[0]} : std::vector<std::size_t>{usual[0], *back};
+    }
+    for (std::size_t i = 0; i < v.size(); ++i)
+        if (v[i].part == 1) usual.push_back(i);
+    return usual;
 }
 
 template <class T> bool ready(std::future<T>& f) {
@@ -591,6 +601,26 @@ void read_link(const ImportState::Linked& r) {
     s.link_said = b;
 }
 
+// Drawn by volunteers or by hand: no agency says so.
+bool not_official(const rg::LineVariant& v) { return v.osm_id != 0 || v.gtfs_shape.rfind("own-", 0) == 0; }
+
+// «Armá tu línea»: what is marked there comes back as one more line of the map.
+void draw_by_hand(const std::string& ref) {
+    if (ImGui::Button(tr_lit("Armá tu línea..."))) {
+        auto& s = is();
+        open_own_line(s.source == 1 ? std::string() : s.cc, ref, s.opt.satellite, [](const std::vector<rg::LineVariant>& v) {
+            auto& t = is();
+            if (v.empty()) return;
+            std::erase_if(t.chosen, [&](const rg::LineVariant& c) { return c.gtfs_zip == v[0].gtfs_zip; }); // (as it was before)
+            for (const auto& l : v) t.choose(l, true);
+            t.open = t.focus = true;
+            if (t.source == 0 && t.cc.empty()) t.cc = v[0].cc;
+            t.step = missing(0).empty() ? 1 : 2;
+        });
+    }
+    tip(tr_lit("Para una línea que nadie publica: marcás en el mapa por dónde va y dónde para, y Feditor arma el resto. No es un recorrido oficial."));
+}
+
 // The other ways in: a file of one's own, a link.
 void draw_more(bool& next) {
     auto& s = is();
@@ -636,6 +666,9 @@ void draw_more(bool& next) {
     ImGui::EndDisabled();
     if (!can && !s.link_job.valid()) tip(tr_lit("Falta pegar el link o el número de la relación."));
     if (s.link_job.valid()) say_dim(tr_lit("Buscando..."));
+    ImGui::PushID("more"); // (the same button may be higher up)
+    draw_by_hand({});
+    ImGui::PopID();
 }
 
 void step_country(bool& next) {
@@ -782,18 +815,32 @@ void draw_none(const rg::LineFinder::View& v) {
     else if (v.osm_state == 3) say_dim(tr_lit("OpenStreetMap no respondió, así que no sé si figura ahí."));
     else if (v.osm_state == 2 && v.osm.empty()) say_dim(tr_lit("Tampoco figura en OpenStreetMap: revisá cómo está escrita."));
     else if (v.osm_state == 2) {
-        say(tr_lit("En OpenStreetMap sí figura, pero su empresa no publica el recorrido oficial y sin eso no se puede generar el mapa:"), ImGui::GetStyleColorVec4(ImGuiCol_Text));
+        // (an agency that did not answer may have the official one: that one goes first)
+        const bool may = v.silent.empty();
+        say(may ? tr_lit("En OpenStreetMap sí figura. No es el recorrido oficial: lo dibujan voluntarios, y puede estar viejo o incompleto. Si te sirve igual, marcalo:")
+                : tr_lit("En OpenStreetMap sí figura, pero no es el recorrido oficial. Primero tocá Reintentar: quizás lo tenga una de las empresas que no respondieron."),
+            theme::rgb(theme::warning));
         for (std::size_t i = 0; i < v.osm.size() && i < 8; ++i) {
             const auto& l = v.osm[i];
             std::string t = l.ref + "   " + ends_of(l);
             for (const auto* w : {l.op.empty() ? &l.network : &l.op, &l.place})
                 if (!w->empty()) t += "  ·  " + *w;
-            ImGui::Bullet();
-            ImGui::TextDisabled("%s", fit(t, ImGui::GetContentRegionAvail().x).c_str());
+            bool on = s.chosen_at(l) >= 0;
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::BeginDisabled(!may && !on);
+            if (ImGui::Checkbox((fit(t, ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - 8.f) + "###osm").c_str(), &on)) s.choose(l, on);
+            ImGui::EndDisabled();
+            ImGui::PopID();
             tip(t.c_str());
         }
     }
     ImGui::Spacing();
+    if (!v.own) {
+        draw_by_hand(v.text);
+        ImGui::SameLine();
+        say_dim(tr_lit("Marcala vos en el mapa (no oficial)."));
+        ImGui::Spacing();
+    }
     ImGui::TextUnformatted(tr_lit("Qué podés probar:"));
     const auto idea = [](const char* t) {
         ImGui::Bullet();
@@ -850,10 +897,11 @@ void draw_hits(const rg::LineFinder::View& v, float height) {
                 char b[64];
                 if (l.km > 0) std::snprintf(b, sizeof(b), "  ·  %.1f km", l.km), t += b;
                 if (l.stops > 0) t += "  ·  ", std::snprintf(b, sizeof(b), tr_lit("%d paradas"), l.stops), t += b;
+                if (l.part == 1) t += std::string("  ·  ") + tr_lit("tramo");
                 bool on = s.chosen_at(l) >= 0;
                 ImGui::Indent(under);
                 if (ImGui::Checkbox((fit(t, ImGui::GetContentRegionAvail().x - under) + "###on").c_str(), &on)) s.choose(l, on);
-                tip((ends_of(l) + "\n\n" + tr_lit("Marcá la ida y la vuelta de un mismo ramal.")).c_str());
+                tip((t + "\n\n" + (l.part == 1 ? tr_lit("Su empresa hace esta línea por tramos: con todos marcados, el mapa la lleva entera.") : tr_lit("Marcá la ida y la vuelta de un mismo ramal."))).c_str());
                 ImGui::Unindent(under);
             } else {
                 const auto t = take_of(h.id);
@@ -967,6 +1015,11 @@ void step_line() {
         draw_none(v);
     }
     const float y0 = ImGui::GetCursorPosY();
+    if (mine && !own && !v.hits.empty() && !v.reading && !v.text.empty()) {
+        char b[400];
+        std::snprintf(b, sizeof(b), tr_lit("¿No está la de tu ciudad? Escribí también la ciudad, después de «%s»: si su empresa no la publica, ahí te digo qué podés hacer."), v.text.c_str());
+        say_dim(b);
+    }
     if (s.far_away) say(tr_lit("Esa línea es de otra ciudad, a más de 150 km de las elegidas: sacá primero las otras."), theme::rgb(theme::warning));
     draw_takes();
     if (!s.chosen.empty()) {
@@ -983,7 +1036,7 @@ void step_line() {
             if (ImGui::SmallButton("x")) gone = static_cast<int>(i);
             tip(tr_lit("Saca este recorrido del mapa."));
             ImGui::SameLine();
-            const std::string t = l.ref + ": " + sign_of(l) + (l.place.empty() ? "" : "  (" + l.place + ")");
+            const std::string t = l.ref + ": " + sign_of(l) + (l.place.empty() ? "" : "  (" + l.place + ")") + (not_official(l) ? std::string("  ·  ") + tr_lit("no oficial") : std::string());
             ImGui::TextUnformatted(fit(t, ImGui::GetContentRegionAvail().x).c_str());
             tip(t.c_str());
             ImGui::PopID();

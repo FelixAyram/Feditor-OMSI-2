@@ -97,6 +97,7 @@ void Gen::share_crossings() {
         const auto& c = net.clusters[static_cast<std::size_t>(ci)];
         if (!case_dir.empty()) return false; // (tests: each one on its own, to look at all of them)
         if (c.joint || c.round || c.mini || c.nodes.size() != 1 || c.edges.size() < 2 || std::fabs(c.lift) > 0.05) return false;
+        if (!mapped_islands(ci).empty()) return false; // (they are its own)
         for (const int ei : c.edges) {
             const auto& e = net.edges[static_cast<std::size_t>(ei)];
             if (e.pieces.empty() || e.a == e.b || e.bridge || e.tunnel || e.length < 14) return false;

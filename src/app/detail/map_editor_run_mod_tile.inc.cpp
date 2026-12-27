@@ -326,7 +326,8 @@
                 tf.rel_x = rx;
                 tf.rel_y = ry;
                 tf.size_m = size_m;
-                tf.heights_base = terr->heights;
+                // (sculpted, not saved yet: what is in memory - painting a layer brought the file's heights back)
+                if (tf.heights_base.empty() || !terrain_dirty_tiles.count(tile_key(gx, gy))) tf.heights_base = terr->heights;
                 restamp_terrain_field(tf);
                 found_tf = true;
                 break;
@@ -405,56 +406,92 @@
             if (!h.empty()) snap.terrain.push_back({tf.grid_x, tf.grid_y, h});
         }
     };
-    auto terrain_undo_file = [&](EditorSnapshot& snap, std::int32_t gx, std::int32_t gy, const std::filesystem::path& map,
-                                 const std::filesystem::path& file) {
-        for (const auto& l : snap.layers)
-            if (l.file == file) return;
-        EditorSnapshot::LayerFile l{gx, gy, map, file, false, {}};
+    // What a painted layer's file holds now (and whether the tile has its baked picture).
+    auto layer_file_now = [&](std::int32_t gx, std::int32_t gy, const std::filesystem::path& map, const std::filesystem::path& file) {
+        EditorSnapshot::LayerFile l{gx, gy, map, file, false, {}, false};
         if (std::ifstream f(file, std::ios::binary); f) {
             l.existed = true;
             l.bytes.assign(std::istreambuf_iterator<char>(f), {});
         }
-        snap.layers.push_back(std::move(l));
+        std::error_code ec;
+        l.paint_existed = std::filesystem::exists(editor::ground_paint_bmp_path(map), ec);
+        return l;
     };
     auto push_terrain_undo = [&](const char* reason) {
         push_undo(reason);
         terrain_undo_heights(undo_stack.back());
     };
-    // before a layer file is painted: what it held goes with the step just pushed
-    auto keep_layer_file = [&](std::int32_t gx, std::int32_t gy, const std::filesystem::path& map, int layer) {
-        if (!undo_stack.empty() && undo_stack.back().action.rfind("terrain_layer", 0) == 0)
-            terrain_undo_file(undo_stack.back(), gx, gy, map, editor::ground_layer_mask_path(map, layer));
+    // What a layer file held before the stroke goes with its step (the newest one).
+    auto layer_file_kept = [&](const std::filesystem::path& file) {
+        if (undo_stack.empty()) return false;
+        const auto& v = undo_stack.back().layers;
+        return std::any_of(v.begin(), v.end(), [&](const auto& l) { return l.file == file; });
     };
+    auto keep_layer_file = [&](EditorSnapshot::LayerFile&& was) {
+        if (!undo_stack.empty() && undo_stack.back().action.rfind("terrain_layer", 0) == 0 && !layer_file_kept(was.file))
+            undo_stack.back().layers.push_back(std::move(was));
+    };
+    const auto layer_of_mask = [](const std::filesystem::path& file) { // <tile>.map.<N>.dds
+        const auto n = file.stem().extension().string();
+        return n.size() > 1 ? std::atoi(n.c_str() + 1) : 0;
+    };
+    std::function<void(const EditorSnapshot&, EditorSnapshot&)> water_undo_apply; // (set below, with the water)
     // The ground of `snap` back in place; `other` (the step the other way) gets what was there.
     auto terrain_undo_apply = [&](const EditorSnapshot& snap, EditorSnapshot& other) {
+        if (!snap.water.empty() && water_undo_apply) water_undo_apply(snap, other);
+        const auto field_at = [&](std::int32_t gx, std::int32_t gy) -> TerrainHeightField* {
+            for (auto& tf : terrain_fields)
+                if (tf.grid_x == gx && tf.grid_y == gy) return &tf;
+            return nullptr;
+        };
+        // a tile that has gone since (saved, then left behind): brought back if this step changes it
+        for (const auto& t : snap.terrain) {
+            if (field_at(t.gx, t.gy)) continue;
+            auto map_path = find_tile_path(t.gx, t.gy);
+            if (cfg.workspace) map_path = map::workspace_tile_map_for_read(&*cfg.workspace, map_path);
+            if (const auto file = editor::load_terrain_heights(map_path); file && *file != t.h) (void)reload_terrain_gpu_tile(t.gx, t.gy);
+        }
         if (!snap.terrain.empty()) terrain_undo_heights(other);
-        for (const auto& l : snap.layers) terrain_undo_file(other, l.gx, l.gy, l.map, l.file);
-        for (const auto& t : snap.terrain)
-            for (auto& tf : terrain_fields) {
-                if (tf.grid_x != t.gx || tf.grid_y != t.gy) continue;
-                const auto& now = !tf.heights_base.empty() ? tf.heights_base : tf.heights;
-                if (now == t.h) break;
-                tf.heights_base = t.h;
-                restamp_terrain_field(tf);
-                terrain_dirty_tiles.insert(tile_key(tf.grid_x, tf.grid_y));
-                mark_tile_dirty(tf.grid_x, tf.grid_y);
-                refresh_terrain_gpu_from_memory(tf);
-                break;
-            }
+        for (const auto& l : snap.layers) other.layers.push_back(layer_file_now(l.gx, l.gy, l.map, l.file));
+        for (const auto& t : snap.terrain) {
+            auto* tf = field_at(t.gx, t.gy);
+            if (!tf || (!tf->heights_base.empty() ? tf->heights_base : tf->heights) == t.h) continue;
+            tf->heights_base = t.h;
+            restamp_terrain_field(*tf);
+            terrain_dirty_tiles.insert(tile_key(tf->grid_x, tf->grid_y));
+            mark_tile_dirty(tf->grid_x, tf->grid_y);
+            refresh_terrain_gpu_from_memory(*tf);
+        }
         for (const auto& l : snap.layers) {
             std::error_code ec;
+            const auto* tf = field_at(l.gx, l.gy);
+            const float size_m = tf ? tf->size_m : 300.f;
+            // saved in between: Save copies files into the map and takes none away there, so an empty mask instead of none
+            bool saved = false;
+            if (!l.existed && cfg.workspace && !cfg.workspace->actual_dir.empty())
+                if (const auto live = map::workspace_live_map_dir(*cfg.workspace); !live.empty() && live != cfg.workspace->actual_dir)
+                    saved = std::filesystem::exists(live / "texture" / "map" / l.file.filename(), ec);
             if (l.existed) {
+                std::filesystem::create_directories(l.file.parent_path(), ec);
+                omsi::fsutil::break_link(l.file); // (its file may be the map's own, by a link)
                 std::ofstream f(l.file, std::ios::binary | std::ios::trunc);
                 f.write(l.bytes.data(), static_cast<std::streamsize>(l.bytes.size()));
+                if (!f) log::warn("undo: layer not written " + l.file.string());
+            } else if (saved) {
+                (void)editor::paint_omsi_ground_layer_mask_polygon(
+                    l.map, layer_of_mask(l.file), size_m,
+                    {{-1.f, -1.f}, {size_m + 1.f, -1.f}, {size_m + 1.f, size_m + 1.f}, {-1.f, size_m + 1.f}}, true);
             } else {
                 std::filesystem::remove(l.file, ec); // (the brush had made it)
             }
-            const TerrainHeightField* tf = nullptr;
-            for (const auto& f : terrain_fields)
-                if (f.grid_x == l.gx && f.grid_y == l.gy) tf = &f;
-            const auto paint = editor::bake_ground_layer_paint_bmp(l.map, cfg.global.ground_textures, cfg.omsi_root,
-                                                                   tf ? tf->size_m : 300.f, 512);
-            if (!paint.empty()) renderer.invalidate_texture_path(paint);
+            const auto bmp = editor::ground_paint_bmp_path(l.map);
+            if (!l.paint_existed && !editor::tile_has_omsi_ground_masks(l.map, static_cast<int>(cfg.global.ground_textures.size()))) {
+                std::filesystem::remove(bmp, ec); // no layer left: the plain ground, as before the first stroke
+                renderer.invalidate_texture_path(bmp);
+            } else if (const auto paint = editor::bake_ground_layer_paint_bmp(l.map, cfg.global.ground_textures, cfg.omsi_root, size_m, 512);
+                       !paint.empty()) {
+                renderer.invalidate_texture_path(paint);
+            }
             if (tf) reload_terrain_gpu_tile(l.gx, l.gy);
         }
     };
@@ -565,6 +602,45 @@
         water_gpu_sig = sig;
         renderer.set_water_quads(quads.data(), static_cast<std::uint32_t>(quads.size()));
     };
+    // A change to the water of a tile: its step (a corner being pulled is one).
+    auto water_undo_push = [&](std::int32_t gx, std::int32_t gy, const char* reason, bool pulled) {
+        static double last = -1.0;
+        const double now = glfwGetTime();
+        const bool same = pulled && now - last < 0.5 && redo_stack.empty() && !undo_stack.empty() && undo_stack.back().action == reason &&
+                          !undo_stack.back().water.empty() && undo_stack.back().water.front().gx == gx && undo_stack.back().water.front().gy == gy;
+        last = now;
+        if (same) return;
+        push_undo(reason);
+        EditorSnapshot::WaterWas was;
+        was.gx = gx;
+        was.gy = gy;
+        if (const WaterTile* w = find_water(gx, gy)) {
+            was.has = w->has;
+            for (int i = 0; i < 4; ++i) was.h[i] = w->h[i];
+        }
+        undo_stack.back().water.push_back(was);
+    };
+    water_undo_apply = [&](const EditorSnapshot& snap, EditorSnapshot& other) {
+        for (const auto& was : snap.water) {
+            EditorSnapshot::WaterWas now = was;
+            WaterTile* w = find_water(was.gx, was.gy);
+            now.has = w && w->has;
+            for (int i = 0; w && i < 4; ++i) now.h[i] = w->h[i];
+            other.water.push_back(now);
+            if (!w && !was.has) continue;
+            if (!w) {
+                water_tiles.emplace_back();
+                w = &water_tiles.back();
+                w->gx = was.gx;
+                w->gy = was.gy;
+            }
+            for (int i = 0; i < 4; ++i) w->h[i] = was.h[i];
+            w->has = was.has;
+            w->dirty = w->section_pending = true;
+            mark_tile_dirty(was.gx, was.gy);
+            if (w->has) rebuild_water_mesh(*w);
+        }
+    };
     // Per frame: load the .water of a few tiles at a time, keep visibility in sync with the checkbox.
     auto pump_water = [&]() {
         int budget = 2;
@@ -630,12 +706,25 @@
             if (trimmed(lines[i]) == "[terrain]" && ti < 0) ti = static_cast<int>(i);
             if (trimmed(lines[i]) == "[water]" && wi < 0) wi = static_cast<int>(i);
         }
-        if (add && wi < 0 && ti >= 0 && static_cast<std::size_t>(ti) + 1 < lines.size()) {
-            const std::string name = lines[static_cast<std::size_t>(ti) + 1];
-            lines.insert(lines.begin() + ti + 3, {"[water]", name, ""});
+        // A block ends where the next one begins. (Taken as three lines always, in a tile whose [terrain] has nothing
+        // under it - the generated maps - [water] landed inside the first street, whose tag was left without its lines.)
+        const auto block_end = [&](int at) {
+            int i = at + 1;
+            while (i < static_cast<int>(lines.size()) && trimmed(lines[static_cast<std::size_t>(i)]).rfind('[', 0) != 0 &&
+                   trimmed(lines[static_cast<std::size_t>(i)]).rfind("Object Nr", 0) != 0)
+                ++i;
+            return i;
+        };
+        if (add && wi < 0 && ti >= 0) {
+            const int end = block_end(ti);
+            std::vector<std::string> block{"[water]"};
+            for (int i = ti + 1; i < end; ++i)
+                if (const auto& l = lines[static_cast<std::size_t>(i)]; !trimmed(l).empty()) block.push_back(l); // (its name, as [terrain]'s)
+            block.emplace_back();
+            if (!trimmed(lines[static_cast<std::size_t>(end) - 1]).empty()) block.insert(block.begin(), "");
+            lines.insert(lines.begin() + end, block.begin(), block.end());
         } else if (!add && wi >= 0) {
-            const int last = (std::min)(static_cast<int>(lines.size()), wi + 3);
-            lines.erase(lines.begin() + wi, lines.begin() + last);
+            lines.erase(lines.begin() + wi, lines.begin() + block_end(wi));
         } else {
             return;
         }
@@ -689,6 +778,7 @@
         }
         if (!have_tile) return;
         if (wev.water_create) {
+            water_undo_push(cgx, cgy, "water_create", false);
             WaterTile* w = find_water(cgx, cgy);
             if (!w) { water_tiles.emplace_back(); w = &water_tiles.back(); w->gx = cgx; w->gy = cgy; }
             for (int i = 0; i < 4; ++i) w->h[i] = wev.water_h[i];
@@ -697,7 +787,8 @@
             rebuild_water_mesh(*w);
             panel.set_status(omsi::ui::i18n::tr_lit("Agua creada en tile (") + std::to_string(cgx) + "," + std::to_string(cgy) + omsi::ui::i18n::tr_lit(") - se guarda con Save"));
         } else if (wev.water_set) {
-            if (WaterTile* w = find_water(cgx, cgy); w && w->has) {
+            if (WaterTile* w = find_water(cgx, cgy); w && w->has && !std::equal(w->h, w->h + 4, wev.water_h)) {
+                water_undo_push(cgx, cgy, "water_set", true);
                 for (int i = 0; i < 4; ++i) w->h[i] = wev.water_h[i];
                 w->dirty = true;
                 mark_tile_dirty(cgx, cgy);
@@ -705,6 +796,7 @@
             }
         } else if (wev.water_delete) {
             if (WaterTile* w = find_water(cgx, cgy); w && w->has) {
+                water_undo_push(cgx, cgy, "water_delete", false);
                 w->has = false; w->dirty = true; w->section_pending = true;
                 if (w->chunk != static_cast<std::size_t>(-1)) renderer.set_chunk_visible(w->chunk, false);
                 mark_tile_dirty(cgx, cgy);
@@ -735,17 +827,21 @@
 
     // Called by Save: write the .terrain of every edited tile.
     flush_terrain_for_save = [&]() {
-        for (const auto key : terrain_dirty_tiles) {
+        for (auto it = terrain_dirty_tiles.begin(); it != terrain_dirty_tiles.end();) {
+            bool done = true;
             for (auto& tf : terrain_fields) {
-                if (tile_key(tf.grid_x, tf.grid_y) != key || tf.heights_base.empty()) continue;
+                if (tile_key(tf.grid_x, tf.grid_y) != *it || tf.heights_base.empty()) continue;
                 auto map_path = find_tile_path(tf.grid_x, tf.grid_y);
                 if (cfg.workspace) map_path = map::workspace_tile_map_for_read(&*cfg.workspace, map_path);
-                if (map_path.empty() || !map::write_terrain_heights(map_path, tf.heights_base))
+                if (const auto file = editor::load_terrain_heights(map_path); file && *file == tf.heights_base) break; // (undone: as the file)
+                if (map_path.empty() || !map::write_terrain_heights(map_path, tf.heights_base)) {
                     log::warn("terrain write failed " + map_path.string());
+                    done = false; // (still to be saved)
+                }
                 break;
             }
+            it = done ? terrain_dirty_tiles.erase(it) : std::next(it);
         }
-        terrain_dirty_tiles.clear();
         flush_water_for_save();
     };
 

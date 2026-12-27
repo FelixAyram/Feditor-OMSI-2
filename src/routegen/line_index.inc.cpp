@@ -187,7 +187,7 @@ bool lines_out_of(const std::function<std::string(const char*, std::uint64_t)>& 
     rows_of(routes, {"route_id", "route_short_name", "route_long_name", "route_type", "agency_id", "route_desc"}, [&](const auto& r) {
         if (!bus_type(r[3])) return;
         IndexLine l;
-        std::tie(l.ref, l.name) = route_name(r[1], r[2], r[5]);
+        std::tie(l.ref, l.name) = route_name(number_of_route(r[1], r[0], r[2]), r[2], r[5]);
         if (l.ref.empty()) return;
         const auto a = agency.find(r[4]);
         l.op = short_text(a != agency.end() ? a->second : agency.size() == 1 ? agency.begin()->second : std::string());
@@ -388,7 +388,7 @@ struct LineFinder::State {
 namespace {
 using FinderState = LineFinder::State;
 
-constexpr const char* kIndexHead = "feditor-lineas 1";
+constexpr const char* kIndexHead = "feditor-lineas 2";
 fs::path index_file(const fs::path& cache, const std::string& cc) { return cache / "indice" / (cc + ".tsv"); }
 
 std::vector<FinderState::File> load_index(const fs::path& cache, const std::string& cc) {
@@ -701,6 +701,11 @@ void look(const std::vector<FinderState::File>& files, const fs::path& cache, co
 void ask_osm(std::shared_ptr<FinderState> s, std::string of, std::string cc, std::string text) {
     const auto w = std::make_shared<Sweep>();
     search_world(text, cc, w);
+    if (const auto words = tokens(text); !words.empty() && is_digit(words[0][0])) // ("37 La Spezia": not the 37 of Rome)
+        std::erase_if(w->lines, [&](const LineVariant& l) {
+            const std::string all = no_accents(l.ref + " " + l.name + " " + l.op + " " + l.network + " " + l.from + " " + l.to + " " + l.place);
+            return std::any_of(words.begin(), words.end(), [&](const std::string& q) { return q.size() >= 3 && !is_digit(q[0]) && all.find(q) == std::string::npos; });
+        });
     std::vector<LineVariant> v;
     std::set<std::string> had; // (the way there and the way back)
     for (auto& l : w->lines)

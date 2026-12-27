@@ -16,7 +16,7 @@ struct SpeedTestRun {
     int tile_radius = 1;
     float visual_radius = 0.f, cpu_radius = 0.f;
     // the run
-    double t_begin = 0.0, t_phase = 0.0, t_last = 0.0, t_calm = 0.0, t_shown = 0.0;
+    double t_begin = 0.0, t_phase = 0.0, t_calm = 0.0, t_shown = 0.0;
     float cx = 0.f, cy = 0.f, cz = 0.f;
     std::vector<float> all, calm; // ms of each frame; calm = with nothing loading
     std::map<std::string, int> slow; // frames of more than 16.7 ms, by what took longest in them
@@ -171,7 +171,7 @@ auto speed_test_start = [&]() {
     st.time_running = false;
     camera.orthographic = false;
     renderer.set_vsync(false);
-    speed_run.t_begin = speed_run.t_last = glfwGetTime();
+    speed_run.t_begin = glfwGetTime();
     camera.target_x = speed_run.cx; // (the tiles are loaded round it)
     camera.target_y = speed_run.cy;
     speed_test_try(ui::recommended_for_this_pc());
@@ -230,8 +230,7 @@ auto speed_test_frame = [&]() {
         return;
     }
     const double now = glfwGetTime();
-    const double dt = now - speed_run.t_last;
-    speed_run.t_last = now;
+    const double dt = g_editor_frame_wall_ms * 0.001; // (from the start of one frame to the next)
     if (t.cancel) return speed_test_end("cancelled");
     if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) != 0) return speed_test_end("minimised");
     if (stream_busy()) speed_run.t_calm = now;

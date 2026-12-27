@@ -226,6 +226,8 @@ public:
     void set_chunk_world_matrix(std::size_t chunk_index, const float world_transposed[16]);
     // The chunk's current world matrix (transposed, as set_chunk_world_matrix takes it). False: no such chunk.
     [[nodiscard]] bool chunk_world_transposed(std::size_t chunk_index, float out[16]) const;
+    // What the chunk covers of the ground where it stands now (its box, turned and scaled). False: no such chunk, no box.
+    [[nodiscard]] bool chunk_world_box_xy(std::size_t chunk_index, float out_min[2], float out_max[2]) const;
     void set_chunk_visible(std::size_t chunk_index, bool visible);
     // Vegetation (tree billboards): vertex wind sway + tilted, translucent lighting.
     void set_chunk_wind_sway(std::size_t chunk_index, bool on);
@@ -504,6 +506,11 @@ public:
     void set_graphics_settings(const omsi::GraphicsSettings& g);
     [[nodiscard]] const omsi::GraphicsSettings& graphics_settings() const { return graphics_; }
     [[nodiscard]] float render_scale() const;
+    // The part (0.5..1, each side) of that scale the next frames are drawn at, to keep the frame rate: nothing is made again.
+    // available(): false with OpenGL, or without the picture passes; setting it does nothing then.
+    void set_dynamic_scale(float part);
+    [[nodiscard]] float dynamic_scale() const;
+    [[nodiscard]] bool dynamic_scale_available() const;
     struct GlState;
 
     // Public so o3d translation units (CSM, draw helpers) can name the type.

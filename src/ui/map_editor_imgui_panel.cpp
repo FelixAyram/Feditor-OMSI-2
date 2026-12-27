@@ -24,6 +24,7 @@
 #include "omsi/options.hpp"
 #include "omsi/spline_types.hpp"
 #include "ui/asset_search.hpp"
+#include "ui/map_objects.hpp"
 #include "ui/editor_shortcuts.hpp"
 #include "ui/i18n.hpp"
 #include "ui/imgui_overlay.hpp"
@@ -31,6 +32,10 @@
 #include "ui/map_hub.hpp"
 #include "ui/zone_tool.hpp"
 #include "ui/second_window.hpp"
+#include "ui/monitors.hpp"
+#include "ui/display_mode.hpp"
+#include "gfx/upscale.hpp"
+#include "gfx/streamline.hpp"
 #include "gfx/gpu_choice.hpp"
 #include "omsi/job_system.hpp"
 #include "omsi/main_thread_watchdog.hpp"
@@ -54,6 +59,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwctype>
 #include <array>
 #include "omsi/crossing_height_deform.hpp"
 #include "omsi/bus.hpp"
@@ -1668,7 +1674,7 @@ void draw_catalog_actions(EditorSidePanel& panel, const bool spline_tool, const 
         catalog_browser_open(panel.imgui_state(), initial, spline_tool, false);
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-        ImGui::SetTooltip("%s", i18n::tr_lit("Cargar un .sco / .sli al catalogo (con miniaturas)"));
+        ImGui::SetTooltip("%s", i18n::tr_lit("Elegí uno o varios archivos, carpetas enteras o los objetos de otro mapa"));
     ImGui::SameLine(0.f, 4.f);
     if (ImGui::Button("...##cat_more", ImVec2(more_w, 0.f))) ImGui::OpenPopup("##cat_more_pop");
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("%s", i18n::tr_lit("Mas acciones del catalogo"));
@@ -1677,6 +1683,17 @@ void draw_catalog_actions(EditorSidePanel& panel, const bool spline_tool, const 
             panel.imgui_state().catalog_browser_to_spray = false;
             catalog_browser_open(panel.imgui_state(), initial, spline_tool, true);
         }
+        if (ImGui::MenuItem(i18n::tr_lit("Agregar los de otro mapa..."))) {
+            panel.imgui_state().catalog_browser_to_spray = false;
+            catalog_browser_open(panel.imgui_state(), initial, spline_tool, false, true);
+        }
+        if (ImGui::MenuItem(i18n::tr_lit("Sacar los agregados que no uso"))) {
+            EditorSidePanelState ev{};
+            ev.clear_catalog_added = true;
+            fire(panel, ev);
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+            ImGui::SetTooltip("%s", i18n::tr_lit("Quedan sólo los que están puestos en el mapa. No borra ningún archivo."));
         if (ImGui::MenuItem(i18n::tr_lit("Abrir carpeta"))) {
             EditorSidePanelState ev{};
             ev.open_catalog_folder = true;
@@ -2752,7 +2769,8 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
         } else {
             ImGui::Text("Tile (%d, %d)", args_water.water_tile_gx, args_water.water_tile_gy);
             const int tile_id = args_water.water_tile_gx * 10000 + args_water.water_tile_gy;
-            if (st.water_ui_tile != tile_id) {
+            // (also when undo put other heights back: the next corner pulled wrote the old three again)
+            if (st.water_ui_tile != tile_id || (args_water.water_has && !ImGui::IsAnyItemActive())) {
                 for (int i = 0; i < 4; ++i) st.water_h_ui[i] = args_water.water_has ? args_water.water_h[i] : 0.f;
                 st.water_ui_tile = tile_id;
             }
@@ -5937,8 +5955,9 @@ static std::vector<std::filesystem::path> catalog_sco_under(const std::filesyste
 #include "ui/detail/catalog_browser.inc.cpp"
 
 void catalog_browser_open(EditorSidePanelImGuiState& st, const std::filesystem::path& start_dir, const bool for_spline,
-                          const bool pick_directory) {
+                          const bool pick_directory, const bool from_map) {
     st.catalog_browser_open = true;
+    catalog_picker_ui::basket().reset(from_map && !pick_directory);
     st.catalog_browser_scan_dir = pick_directory;
     st.catalog_browser_spline = for_spline;
     st.catalog_browser_cwd = start_dir;

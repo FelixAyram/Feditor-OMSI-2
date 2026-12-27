@@ -13,12 +13,14 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 namespace omsi::gfx::backend {
 namespace {
 
 Kind g_requested = Kind::Auto;
 Kind g_active = Kind::D3D12;
+std::wstring g_restart_args;
 
 std::filesystem::path exe_dir() {
     wchar_t buf[MAX_PATH * 4]{};
@@ -82,6 +84,14 @@ bool preload_vkd3d() {
 // Cheap "would a device be created?" test: D3D12CreateDevice with a null out pointer returns S_FALSE on
 // success without creating anything. d3d12.dll missing (Windows 7/8) makes the delay-load throw an SEH
 // exception, caught here.
+// S_FALSE: yes. E_ABORT: its driver crashed.
+HRESULT ask_device(IDXGIAdapter1* adapter) {
+    __try {
+        return D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), nullptr);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return E_ABORT;
+    }
+}
 bool probe_device_impl() {
     using Microsoft::WRL::ComPtr;
     ComPtr<IDXGIFactory4> factory;
@@ -91,12 +101,20 @@ bool probe_device_impl() {
         if (FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(adapter.GetAddressOf())))) return false;
         return SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), nullptr));
     }
-    for (UINT i = 0; factory->EnumAdapters1(i, adapter.ReleaseAndGetAddressOf()) != DXGI_ERROR_NOT_FOUND; ++i) {
+    if (g_active == Kind::D3D12 && !GetModuleHandleW(L"d3d12.dll") && !LoadLibraryW(L"d3d12.dll")) return false; // (Windows 7/8)
+    // Every card by itself, in the order the renderer takes them: one whose driver crashes here is not the end of
+    // DirectX 12 while the PC has another (a notebook with two). Read first: a mark changes the order.
+    std::vector<ComPtr<IDXGIAdapter1>> all;
+    for (UINT i = 0; gpu::nth(factory.Get(), i, adapter); ++i) {
         DXGI_ADAPTER_DESC1 desc{};
         adapter->GetDesc1(&desc);
-        if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) continue;
-        if (SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), nullptr)))
-            return true;
+        if (!(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) all.push_back(adapter);
+    }
+    for (const auto& a : all) {
+        gpu::start_begin(a.Get());
+        const HRESULT hr = ask_device(a.Get());
+        if (SUCCEEDED(hr)) return true;
+        gpu::card_refused(a.Get(), hr == E_ABORT);
     }
     return false;
 }
@@ -107,6 +125,47 @@ bool probe_device() {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+// The one after `k`: what this PC has of auto's chain, without those that failed in an earlier start (WARP is last and stays).
+Kind next_of(Kind k) {
+    do k = k == Kind::D3D12 ? (vulkan_available() ? Kind::Vulkan : Kind::OpenGL) : k == Kind::Vulkan ? Kind::OpenGL : Kind::Warp;
+    while (k != Kind::Warp && !gpu::backend_works(name(k)));
+    return k;
+}
+
+// The new process still counts as automatic: the launcher showed the fallback as if it had been chosen, and saved it.
+constexpr const wchar_t* kStillAuto = L"FEDITOR_GFX_AUTO";
+
+// How many times in a row the same backend was started again. (In a folder that cannot be written nothing is remembered
+// of the card that failed, and the new process would take it again, for ever.)
+constexpr const wchar_t* kAgain = L"FEDITOR_GFX_AGAIN";
+int times_again() {
+    wchar_t v[8]{};
+    return GetEnvironmentVariableW(kAgain, v, 8) > 0 ? _wtoi(v) : 0;
+}
+
+bool start_again(const Kind k) {
+    wchar_t exe[MAX_PATH * 4]{};
+    GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
+    std::wstring cmd = GetCommandLineW();
+    if (!g_restart_args.empty()) cmd += L" " + g_restart_args;
+    cmd += L" --gfx ";
+    for (const char* n = name(k); *n; ++n) cmd.push_back(static_cast<wchar_t>(*n));
+    SetEnvironmentVariableW(kStillAuto, g_requested == Kind::Auto ? L"1" : nullptr);
+    SetEnvironmentVariableW(kAgain, (k == g_active) ? std::to_wstring(times_again() + 1).c_str() : nullptr);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        omsi::log::error("GFX_BACKEND: relaunch failed err=" + std::to_string(GetLastError()));
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    omsi::log::warn(std::string("GFX_BACKEND: ") + name(g_active) + " failed, relaunched with " + name(k));
+    omsi::log::shutdown();
+    return true;
 }
 
 } // namespace
@@ -158,13 +217,23 @@ void select_early() {
         std::wstring line;
         if (f && std::getline(f, line) && parse(line, k)) source = "gfx_backend.txt";
     }
-    g_requested = k;
+    const bool now = std::string(source) == "command line" || std::string(source) == "FEDITOR_GFX"; // asked for this very start
+    wchar_t still[4]{};
+    const bool still_auto = GetEnvironmentVariableW(kStillAuto, still, 4) > 0;
+    SetEnvironmentVariableW(kStillAuto, nullptr);
+    g_requested = still_auto ? Kind::Auto : k;
     g_active = (k == Kind::Auto) ? Kind::D3D12 : k;
-    // (every card crashed under DirectX 12 on this PC: not again at each start - until one is chosen by hand)
-    if (k == Kind::Auto && gpu::none_works()) g_active = vulkan_available() ? Kind::Vulkan : Kind::OpenGL;
+    // (what failed in an earlier start is not tried at each one - until it is chosen by hand, or a new version)
+    if ((k == Kind::Auto || !now) && g_active != Kind::Warp && !gpu::backend_works(name(g_active))) {
+        omsi::log::warn(std::string("GFX_BACKEND ") + name(g_active) + " failed in an earlier start: skipped");
+        g_active = next_of(g_active);
+        if (k != Kind::Auto) g_requested = g_active;
+    }
 
+    gpu::start_begin(nullptr);
     if (g_active == Kind::Vulkan && !(vulkan_available() && preload_vkd3d())) {
         omsi::log::warn("GFX_BACKEND vulkan unavailable (vkd3d folder or Vulkan driver missing)");
+        gpu::start_end();
         if (relaunch_next()) ExitProcess(0);
     }
     omsi::log::info(std::string("GFX_BACKEND requested=") + name(g_requested) + " (" + source +
@@ -172,8 +241,10 @@ void select_early() {
 
     if (!probe_device()) {
         omsi::log::warn(std::string("GFX_BACKEND ") + name(g_active) + ": no D3D12 device can be created");
+        gpu::start_end();
         if (relaunch_next()) ExitProcess(0);
     }
+    gpu::start_end(); // (the launcher comes now, for as long as it takes; the renderer begins its own)
 }
 
 const char* label(Kind k) {
@@ -198,6 +269,7 @@ Kind saved() {
 void save(Kind k) {
     std::ofstream f(exe_dir() / L"gfx_backend.txt", std::ios::trunc);
     if (f) f << name(k) << '\n';
+    gpu::backend_chosen(name(k));
     omsi::log::info(std::string("GFX_BACKEND saved choice=") + name(k));
 }
 
@@ -228,12 +300,7 @@ bool relaunch_as(Kind k, const std::wstring& extra_args) {
 }
 
 bool relaunch_next() {
-    Kind next;
-    switch (g_active) {
-    case Kind::D3D12: next = vulkan_available() ? Kind::Vulkan : Kind::OpenGL; break;
-    case Kind::Vulkan: next = Kind::OpenGL; break;
-    case Kind::OpenGL: next = Kind::Warp; break;
-    default:
+    if (g_active == Kind::Warp) {
         omsi::log::error("GFX_BACKEND: every backend failed (d3d12, vulkan, opengl, warp)");
         MessageBoxW(nullptr,
                     L"No se pudo inicializar ningún backend gráfico (D3D12, Vulkan, OpenGL, WARP).\n"
@@ -241,23 +308,9 @@ bool relaunch_next() {
                     L"Feditor", MB_OK | MB_ICONERROR);
         return false;
     }
-    wchar_t exe[MAX_PATH * 4]{};
-    GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
-    std::wstring cmd = GetCommandLineW();
-    cmd += L" --gfx ";
-    cmd += (next == Kind::Vulkan) ? L"vulkan" : (next == Kind::OpenGL) ? L"opengl" : L"warp";
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
-        omsi::log::error("GFX_BACKEND: relaunch failed err=" + std::to_string(GetLastError()));
-        return false;
-    }
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    omsi::log::warn(std::string("GFX_BACKEND: ") + name(g_active) + " failed, relaunched with " + name(next));
-    omsi::log::shutdown();
-    return true;
+    return start_again(next_of(g_active));
 }
+void set_restart_args(const std::wstring& args) { g_restart_args = args; }
+bool relaunch_same() { return times_again() < 3 ? start_again(g_active) : relaunch_next(); }
 
 } // namespace omsi::gfx::backend

@@ -571,9 +571,15 @@ RgbaMipChain build_rgba_mip_chain(const std::uint8_t* pixels, std::uint32_t widt
     chain.height = height;
     chain.levels = levels;
     chain.mips.resize(levels);
-    std::vector<std::uint8_t> cur = level0;
+    std::vector<std::uint8_t> cur = std::move(level0);
     std::uint32_t cw = width, ch = height;
     for (UINT mip = 0; mip < levels; ++mip) {
+        // (nothing is filtered from the last one. Spread and thrown away all the same, it was most of the time of a text
+        //  going up, which has this one level only and is made on the main thread: signs, boards, the buses' displays)
+        if (mip + 1 >= levels) {
+            chain.mips[mip] = std::move(cur);
+            break;
+        }
         chain.mips[mip] = cur; // stored level is the undilated one; next level is filtered from the dilated one
         // Dilate leaf RGB into transparent texels so aniso/mips don't pull black/sky into cutout edges.
         {
@@ -609,7 +615,6 @@ RgbaMipChain build_rgba_mip_chain(const std::uint8_t* pixels, std::uint32_t widt
             }
             cur.swap(dil);
         }
-        if (mip + 1 >= levels) break;
         const std::uint32_t nw = (std::max)(1u, cw / 2u);
         const std::uint32_t nh = (std::max)(1u, ch / 2u);
         std::vector<std::uint8_t> next(static_cast<std::size_t>(nw) * nh * 4u);

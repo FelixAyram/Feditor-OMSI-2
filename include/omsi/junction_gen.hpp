@@ -113,10 +113,15 @@ struct JunctionWay {
     bool oneway = false;
     bool loose = false;         // (room a vehicle needs, no street of its own)
 };
+struct JunctionLawn {
+    float x = 0.f, y = 0.f; // world
+    bool grass = false;
+};
 // An island as it is in reality: its outline (world x / y), raised or painted, grass or paving on top.
 struct RealIsland {
     std::vector<float> x, y;
     bool raised = true, green = false;
+    bool mapped = false; // drawn by somebody: it takes the place of what the streets' own widths leave there
 };
 // The way from one road to another through those streets (world x / y from node to node, the first and the last where
 // the two roads' own middle lines come in), each stretch's half width and whether both ways share it.
@@ -208,6 +213,7 @@ struct JunctionParams {
     bool ways_first = false;
     bool links_only = false;    // stop once the links are known (roads, links, off_road_paths; no mesh): a trial
     std::function<bool(float, float)> green_at; // is the ground there (world) grass? (an island's top)
+    std::vector<JunctionLawn> lawns; // what green_at said, kept for when the crossing is edited: each island by its middle
 };
 
 // What a crossing was made from: its streets and options. Every .sco the generator writes ends with it, in lines that
@@ -345,6 +351,7 @@ struct JunctionArmInfo {
     };
     std::vector<Link> links;
     std::vector<int> in_sli; // crossing: the .sli path of each incoming lane, in the order of `moves`
+    std::vector<int> out_sli; // the same of each lane out, kerb side first
 };
 
 struct JunctionMaterial {
@@ -356,6 +363,7 @@ struct JunctionMaterial {
 };
 
 struct JunctionResult {
+    std::vector<JunctionLawn> lawns; // (JunctionParams::lawns, of this one)
     std::string error;
     std::vector<std::string> warnings;
     o3d::WritableMesh mesh; // centred on (cx, cy, cz); materials' textures filled by write_junction_sco
@@ -421,6 +429,13 @@ void junction_find_clashes(JunctionResult& r);
 void place_junction_note(JunctionNote& n, float x, float y, float z, float heading_deg);
 // Is this .sco a crossing of the generator (of any version)? Cheap: remembered per file until it changes.
 [[nodiscard]] bool is_feditor_junction(const std::filesystem::path& sco);
+// Lanes in that lost every way on (the turns they had are forbidden there): each gets one, in order with the lanes beside it
+// so none crosses another, into a lane of its own where the street has one for each, else shared evenly. links: by arm, as
+// JunctionArmInfo::links; may(arm, its lane, other arm, its lane out): is that turn allowed? rules: the arrows on the lanes,
+// followed where they lead anywhere. Returns how many each arm got. (Only the map generator asks for it.)
+using JunctionTurnMay = std::function<bool(int arm, int from_sli, int to_arm, int to_sli)>;
+std::vector<int> join_loose_lanes(const std::vector<JunctionArmInfo>& arms, const std::vector<JunctionLaneRule>& rules, const JunctionTurnMay& may,
+                                  std::vector<std::vector<JunctionArmInfo::Link>>& links);
 // Every spline id in the options through `to`; what belongs to a street that comes out as 0 is dropped.
 void remap_junction_ids(JunctionParams& p, const std::function<std::int32_t(std::int32_t)>& to);
 

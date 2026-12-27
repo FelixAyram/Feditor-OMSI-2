@@ -2204,10 +2204,11 @@
     };
 
     struct EditorSnapshot {
-        std::vector<map::MapObjectInst> objects;
-        std::vector<map::SplineInst> splines;
-        std::vector<map::MapObjectInst> transient_objects;
-        std::vector<map::SplineInst> transient_splines;
+        // (chunks shared with the previous step where nothing changed: undo_chunked_vec.hpp)
+        undo_detail::ChunkedVec<map::MapObjectInst, undo_detail::ObjEq> objects;
+        undo_detail::ChunkedVec<map::SplineInst, undo_detail::SplEq> splines;
+        undo_detail::ChunkedVec<map::MapObjectInst, undo_detail::ObjEq, 1> transient_objects; // (their own sharing slot)
+        undo_detail::ChunkedVec<map::SplineInst, undo_detail::SplEq, 1> transient_splines;
         std::vector<map::MapAttachObjectInst> attachments;
         std::vector<EditSplineAttachmentEntry> spline_attachments;
         std::unordered_set<std::int32_t> spline_attach_spawn_ids;
@@ -2216,6 +2217,8 @@
         std::vector<std::int32_t> group_spl_ids;
         std::unordered_set<std::int32_t> deleted_object_ids;
         std::unordered_set<std::int32_t> deleted_spline_ids;
+        // global.cfg [entrypoints]: deleting an entrypoint object takes its row out (it did not come back on undo)
+        std::vector<map::EntryPoint> entrypoints;
         std::string action;
         // IDs the user was editing when this snapshot was pushed (selection/group).
         // On undo/redo we ONLY remesh these (+ true add/remove). Never the whole map.
@@ -2240,9 +2243,16 @@
             std::filesystem::path map, file;
             bool existed = false;
             std::string bytes;
+            bool paint_existed = false; // the tile's baked picture was there
+        };
+        struct WaterWas { // only of a change to the water: that of the tile
+            std::int32_t gx = 0, gy = 0;
+            bool has = false;
+            float h[4]{0.f, 0.f, 0.f, 0.f};
         };
         std::vector<TerrainTile> terrain;
         std::vector<LayerFile> layers;
+        std::vector<WaterWas> water;
     };
     std::int32_t grad_slider_undo_id = 0;
     // (set in setup_04) a loaded tile whose objects and streets are still on their way into the edit_ lists
@@ -2260,6 +2270,7 @@
         snap.group_spl_ids = group_sel_spl_ids;
         snap.deleted_object_ids = editor_deleted_object_ids;
         snap.deleted_spline_ids = editor_deleted_spline_ids;
+        snap.entrypoints = cfg.global.entrypoints;
         snap.sco_path_active = sco_path_edit.active;
         snap.sco_traffic_open = sco_path_edit.traffic_open;
         snap.sco_path_oid = sco_path_edit.object_id;
@@ -2289,6 +2300,8 @@
         // Links: fill-chain temps change prev/next without always moving pos —
         // undo must remesh those "original-looking" neighbors too.
         if (a.prev_id != b.prev_id || a.next_id != b.next_id) return false;
+        // (AlignTerrain cuts the ground under it: a change has to be redone on undo too)
+        if (a.terrain_align != b.terrain_align) return false;
         return approx_eq(a.position.x, b.position.x) && approx_eq(a.position.y, b.position.y) &&
                approx_eq(a.position.z, b.position.z) && heading_eq(a.heading_deg, b.heading_deg) &&
                approx_eq(a.length, b.length) && approx_eq(a.radius, b.radius) &&
@@ -2300,6 +2313,7 @@
     auto object_geom_equal = [](const map::MapObjectInst& a, const map::MapObjectInst& b) {
         auto approx_eq = [](float x, float y) { return std::fabs(x - y) < 1.e-3f; };
         return a.id == b.id && a.sco_path == b.sco_path && a.varparent_id == b.varparent_id && a.strings == b.strings &&
+               a.align_terrain == b.align_terrain &&
                a.tree_texture == b.tree_texture && approx_eq(a.tree_height, b.tree_height) && approx_eq(a.tree_aspect, b.tree_aspect) &&
                approx_eq(a.position.x, b.position.x) && approx_eq(a.position.y, b.position.y) &&
                approx_eq(a.position.z, b.position.z) && approx_eq(a.rotation_deg.x, b.rotation_deg.x) &&
@@ -2412,6 +2426,16 @@
                               std::to_string(snap.transient_splines.size()) + " grp_obj=" +
                               std::to_string(snap.group_obj_ids.size()) + " grp_spl=" +
                               std::to_string(snap.group_spl_ids.size()));
+        // AlignTerrain of what the step changes back: the cut terrain is rebuilt when it differs
+        const auto align_sig = [&]() {
+            std::uint64_t h = 1469598103934665603ull;
+            const auto mix = [&](std::uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+            for (const auto& s : edit_splines) if (s.terrain_align) mix((static_cast<std::uint64_t>(static_cast<std::uint32_t>(s.id)) << 8) | s.terrain_align);
+            for (const auto& o : edit_objects) if (o.align_terrain) mix(static_cast<std::uint32_t>(o.id) * 3ull);
+            for (const auto& e : edit_spline_attachments) if (e.att.align_terrain) mix(static_cast<std::uint32_t>(e.att.instance_id) * 7ull);
+            return h;
+        };
+        const std::uint64_t align_before = align_sig();
         std::unordered_map<std::int32_t, map::SplineInst> before_s;
         std::unordered_map<std::int32_t, map::MapObjectInst> before_o;
         before_s.reserve(edit_splines.size());
@@ -2458,6 +2482,13 @@
                         snap.spline_attachments.push_back(e);
             }
         }
+        std::unordered_set<std::int32_t> ground_ids; // what the ground follows as someone's child, before and after
+        for (const auto* v : {&edit_attachments, &snap.attachments})
+            for (const auto& a : *v)
+                if (a.align_terrain) ground_ids.insert(a.child_id);
+        for (const auto* v : {&edit_spline_attachments, &snap.spline_attachments})
+            for (const auto& e : *v)
+                if (e.att.align_terrain) ground_ids.insert(e.att.instance_id);
         edit_objects = std::move(snap.objects);
         xform_soa.rebuild_from(edit_objects);
         edit_obj_index_size = static_cast<std::size_t>(-1); // cached id -> object pointers died with the old vector
@@ -2467,6 +2498,9 @@
         edit_attachments = std::move(snap.attachments);
         edit_spline_attachments = std::move(snap.spline_attachments);
         spline_attach_spawn_ids = std::move(snap.spline_attach_spawn_ids);
+        const bool path_was_on = sco_path_edit.active;
+        const std::int32_t path_was_oid = sco_path_edit.object_id;
+        const bool path_same = path_was_on && path_was_oid == snap.sco_path_oid && sco_path_edit.sco_path == snap.sco_path_file;
         sco_path_edit.active = snap.sco_path_active;
         sco_path_edit.traffic_open = snap.sco_traffic_open;
         sco_path_edit.object_id = snap.sco_path_oid;
@@ -2476,8 +2510,18 @@
         sco_path_edit.has_tl = snap.sco_has_tl;
         sco_path_edit.sel = snap.sco_path_sel;
         sco_path_edit.tl_sel = snap.sco_tl_sel;
-        sco_path_edit.dirty = sco_path_edit.active;
+        if (sco_path_edit.active && !path_same) {
+            // back into the path editor (or another .sco's): what "descartar" goes back to is that file's, not the last one's
+            const auto* sco = sco::load_sco(sco_path_edit.sco_path);
+            sco_path_edit.snap_paths = sco ? (sco->paths_raw.empty() ? sco->paths : sco->paths_raw) : std::vector<sco::ScoPath>{};
+            sco_path_edit.snap_has_tl = sco && sco->traffic_lights_group.has_value();
+            sco_path_edit.snap_tl = sco_path_edit.snap_has_tl ? *sco->traffic_lights_group : sco::ScoTrafficLightsGroup{};
+        }
+        sco_path_edit.dirty = sco_path_edit.active && sco_path_edit.differs();
+        sco_path_edit.before.valid = false;
         sco_path_edit.moving = sco_path_edit.rotating = sco_path_edit.following = sco_path_edit.placing = false;
+        // (out of the path editor: the lines go back to the file's own)
+        if (path_was_on && (!sco_path_edit.active || path_was_oid != sco_path_edit.object_id)) rebuild_path_rails_for_owner(path_was_oid, true);
         if (sco_path_edit.active)
             rebuild_path_rails_for_owner(sco_path_edit.object_id, true);
         // Rebuild instance_id → entry index map (not stored; derived).
@@ -2487,12 +2531,49 @@
             if (iid != 0) spline_attach_obj_to_entry[iid] = ei;
         }
 
+        if (align_sig() != align_before) terrain_align_gpu_dirty = true;
         std::unordered_set<std::int32_t> keep_s;
         std::unordered_set<std::int32_t> keep_o;
         keep_s.reserve(edit_splines.size());
         keep_o.reserve(edit_objects.size());
         for (const auto& s : edit_splines) keep_s.insert(s.id);
         for (const auto& o : edit_objects) keep_o.insert(o.id);
+
+        // What this step changes: its tiles are to be saved again (edit, save, undo, save wrote nothing: "nothing to save"),
+        // its traffic rules get their colour, and what the ground follows has it stamped again.
+        {
+            const auto rules_equal = [](const std::vector<map::PathRuleEntry>& a, const std::vector<map::PathRuleEntry>& b) {
+                return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const auto& x, const auto& y) {
+                    return x.path_index == y.path_index && x.kill == y.kill && x.value == y.value && x.extra == y.extra && x.keyword == y.keyword;
+                });
+            };
+            bool ground = false;
+            const auto compare = [&](const auto& now, const auto& before, const auto& keep, const auto& geom_equal, const auto& on_ground, bool object) {
+                for (const auto& x : now) {
+                    const auto it = before.find(x.id);
+                    const bool added = it == before.end();
+                    const bool rules = !added && !rules_equal(it->second.path_rules, x.path_rules);
+                    const bool shape = added || !geom_equal(it->second, x) || on_ground(it->second) != on_ground(x);
+                    if (!shape && !rules) continue;
+                    persist_editor_xy(x.position.x, x.position.y);
+                    if (!added) persist_editor_xy(it->second.position.x, it->second.position.y);
+                    if (shape && (on_ground(x) || (!added && on_ground(it->second)))) ground = true;
+                    if (rules) retint_path_rails_for_owner(x.id, object);
+                }
+                for (const auto& [id, x] : before) {
+                    if (keep.count(id)) continue;
+                    persist_editor_xy(x.position.x, x.position.y);
+                    if (on_ground(x)) ground = true;
+                }
+            };
+            compare(edit_splines, before_s, keep_s, spline_geom_equal, [](const map::SplineInst& s) { return static_cast<int>(s.terrain_align); }, false);
+            compare(edit_objects, before_o, keep_o, object_geom_equal,
+                    [&](const map::MapObjectInst& o) { return o.align_terrain || ground_ids.count(o.id) ? 1 : 0; }, true);
+            if (ground) {
+                terrain_align_gpu_dirty = true;
+                terrain_align_gpu_reload_only = false;
+            }
+        }
 
         for (auto& sp : scene_places) {
             if (!sp.alive) continue;
@@ -2561,19 +2642,21 @@
         // Expand focus along restored chain links so neighbors that only lost a
         // temp (or regained original prev/next) still remesh and rejoin cleanly.
         {
+            // (id -> spline once: a linear search per hop made undoing a move of 2000 splines quadratic)
+            std::unordered_map<std::int32_t, const map::SplineInst*> by_id;
+            by_id.reserve(edit_splines.size());
+            for (const auto& x : edit_splines) by_id.emplace(x.id, &x);
+            const auto find_s = [&](std::int32_t id) -> const map::SplineInst* {
+                const auto it = by_id.find(id);
+                return it == by_id.end() ? nullptr : it->second;
+            };
             std::vector<std::int32_t> seeds(focus_s.begin(), focus_s.end());
             for (std::int32_t sid : seeds) {
                 // walk forward
                 std::int32_t cur = sid;
                 for (int hop = 0; hop < 64 && cur != 0; ++hop) {
                     focus_s.insert(cur);
-                    map::SplineInst* sp = nullptr;
-                    for (auto& x : edit_splines) {
-                        if (x.id == cur) {
-                            sp = &x;
-                            break;
-                        }
-                    }
+                    const map::SplineInst* sp = find_s(cur);
                     if (!sp || sp->next_id == 0) break;
                     cur = sp->next_id;
                 }
@@ -2581,13 +2664,7 @@
                 cur = sid;
                 for (int hop = 0; hop < 64 && cur != 0; ++hop) {
                     focus_s.insert(cur);
-                    map::SplineInst* sp = nullptr;
-                    for (auto& x : edit_splines) {
-                        if (x.id == cur) {
-                            sp = &x;
-                            break;
-                        }
-                    }
+                    const map::SplineInst* sp = find_s(cur);
                     if (!sp || sp->prev_id == 0) break;
                     cur = sp->prev_id;
                 }
@@ -2613,6 +2690,9 @@
                 continue;
             }
             if (geom_same && !has_gpu) {
+                // (same shape but no mesh - e.g. its async mesh was dropped by the undo before this one: it was left
+                //  undrawn for good. Queued; the pump skips it when it is outside the visual radius.)
+                undo_remesh_queue.push_back(s.id);
                 ++n_defer;
                 continue;
             }
@@ -2703,6 +2783,14 @@
         group_sel_spl_ids = std::move(snap.group_spl_ids);
         editor_deleted_object_ids = std::move(snap.deleted_object_ids);
         editor_deleted_spline_ids = std::move(snap.deleted_spline_ids);
+        if (snap.entrypoints.size() != cfg.global.entrypoints.size() ||
+            !std::equal(snap.entrypoints.begin(), snap.entrypoints.end(), cfg.global.entrypoints.begin(),
+                        [](const map::EntryPoint& a, const map::EntryPoint& b) { return a.id == b.id && a.name == b.name; })) {
+            cfg.global.entrypoints = std::move(snap.entrypoints);
+            map::resolve_entry_world_positions(cfg.global);
+            entrypoints_dirty = true;
+            panel.set_entrypoints(cfg.global.entrypoints);
+        }
         group_sel_obj.clear();
         group_sel_spl.clear();
         for (const auto want : group_sel_obj_ids) {

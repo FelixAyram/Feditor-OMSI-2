@@ -693,6 +693,7 @@
         return true;
     };
     int paint_drag_last_rail = -1;
+    bool traffic_press_undo = false; // the press going on has its step
     struct PathRailOwnerKey {
         std::int32_t id = 0;
         bool from_obj = false;

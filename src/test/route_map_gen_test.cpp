@@ -5,6 +5,7 @@
 //     (GEN_EDITS=<file>: the changes of a preview, "ed ..." lines)
 //   route_map_gen_test preview <radius> <only route 0/1> <relation id>...   (what the preview window shows; generates nothing)
 //     (GEN_GTFS=<zip>: "<line>#<n>" instead of ids, as in "gen"; PREVIEW_CACHE=<folder>)
+//   route_map_gen_test trip <zip> "<line>#<n>" <out.txt> [<country code>]   (the way and the stops it is given: "lat lon", then "stop lat lon seconds name")
 //   route_map_gen_test hof <omsi root> <map folder> <out.hof> [<base.hof>]   (the depot file suggested for a map)
 //   route_map_gen_test buses <omsi root>   (which vehicles are buses to drive)
 //   route_map_gen_test world <line> [<country code>]   (every line of the world with that number)
@@ -24,6 +25,7 @@
 
 #include "omsi/tt_hof.hpp"
 #include "routegen/extend.hpp"
+#include "routegen/own_line.hpp"
 #include "routegen/zone.hpp"
 #include "routegen/route_preview.hpp"
 
@@ -31,14 +33,17 @@ using namespace omsi::routegen;
 
 static int wait_and_report(Job& j) {
     std::string last;
+    const char* stop = std::getenv("GEN_CANCEL"); // cancelled that many seconds after it says the servers asked for time
+    double left = stop ? std::atof(stop) : 0;
     while (j.running()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        if (stop && !servers_rest().empty() && (left -= 0.2) <= 0) std::puts("cancel"), j.cancel(), stop = nullptr;
         const auto s = j.snapshot();
         if (s.stage != last) std::printf("%s\n", (last = s.stage).c_str());
         std::fflush(stdout);
     }
     const auto s = j.snapshot();
-    std::printf("done %d failed %d %s | tiles %d/%d streets %d crossings %d houses %d trees %d stops %d lines %d km %.1f\n", s.done, s.failed,
+    std::printf("done %d failed %d cancelled %d %s | tiles %d/%d streets %d crossings %d houses %d trees %d stops %d lines %d km %.1f\n", s.done, s.failed, s.cancelled,
                 s.error.c_str(), s.tiles_done, s.tiles_total, s.streets, s.crossings, s.houses, s.trees, s.stops, s.lines, s.route_km);
     for (const auto& n : s.notes) std::printf("note: %s\n", n.c_str());
     return s.done ? 0 : 2;
@@ -113,6 +118,50 @@ static int world_test(const std::string& line, const std::string& cc) {
     std::printf("official (%d of %d files, %.1f s):\n", w->done, w->total, secs());
     for (const auto& l : v) std::printf("  %s | %s | %s -> %s | %s | %s\n", l.ref.c_str(), l.name.c_str(), l.from.c_str(), l.to.c_str(), l.op.c_str(), l.gtfs_zip.filename().string().c_str());
     return 0;
+}
+
+// own <out.zip> <cc> <lat,lon> <lat,lon> ...: a line through those points, kept, read back and as the generator reads it.
+static int own_test(int argc, char** argv) {
+    OwnLine l;
+    l.id = new_own_id(), l.ref = "T1", l.name = "Prueba, \"propia\"", l.cc = argv[3];
+    for (int i = 4; i < argc; ++i) {
+        double la = 0, lo = 0;
+        if (std::sscanf(argv[i], "%lf,%lf", &la, &lo) == 2) l.way[0].points.emplace_back(la, lo);
+    }
+    if (l.way[0].points.size() < 2) return std::puts("two points at least"), 1;
+    if (const char* dir = std::getenv("SEARCH_ALL")) keep_answers_in(std::filesystem::path(dir) / "busquedas");
+    OwnLineJob j;
+    j.open(l.way[0].points[0].first, l.way[0].points[0].second);
+    const auto wait = [&] {
+        (void)j.set(l);
+        for (int i = 0; i < 1800 && !j.settled() && j.error().empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        return j.settled();
+    };
+    if (!wait()) return std::printf("not worked out: %s\n", j.error().c_str()), 2;
+    l.way[0].stops = stops_every(j.drawn()->way[0], *j.map(), j.drawn()->left, says_y(l.cc), 300);
+    if (!wait()) return std::puts("not worked out with its stops"), 2;
+    const auto d = j.drawn();
+    std::string err;
+    if (!write_own(argv[2], l, *d, err)) return std::puts(err.c_str()), 3;
+    OwnLine back;
+    if (!read_own(argv[2], back, err)) return std::puts(err.c_str()), 3;
+    int bad = back.way[0].points.size() != l.way[0].points.size() || back.way[0].stops.size() != l.way[0].stops.size() || back.id != l.id || back.name != l.name;
+    Options o;
+    const auto v = own_variants(argv[2], l, *d);
+    bad += v.size() != 2;
+    for (std::size_t k = 0; k < v.size(); ++k) {
+        const auto& w = d->way[k];
+        GtfsTrip t;
+        if (!line_trip(o, v[k], t, err)) return std::puts(err.c_str()), 4;
+        const auto hours = gtfs_times(argv[2], {v[k].gtfs_shape});
+        const std::size_t n = hours.count(v[k].gtfs_shape) ? hours.at(v[k].gtfs_shape).v.size() : 0;
+        std::printf("%s: %.2f km, %d legs without a street, %zu stops, %zu departures | %s -> %s | drawn %d, %zu points\n", k ? "back" : "there", v[k].km, w.broken, t.stops.size(), n,
+                    v[k].from.c_str(), v[k].to.c_str(), t.drawn, t.shape.size());
+        bad += w.broken + !t.drawn + (t.stops.size() < 2) + (n < 10) + (static_cast<int>(t.stops.size()) != v[k].stops);
+        for (const auto& s : t.stops) std::printf("   %5d s  %s\n", s.at, s.name.c_str());
+    }
+    std::puts(bad ? "MAL" : "BIEN");
+    return bad ? 5 : 0;
 }
 
 static int preview_test(int argc, char** argv) {
@@ -252,6 +301,29 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    if (argc >= 6 && !std::strcmp(argv[1], "own")) return own_test(argc, argv);
+    if (argc >= 5 && !std::strcmp(argv[1], "trip")) {
+        Options o;
+        o.gtfs_zip = argv[2];
+        std::string err;
+        const std::string a = argv[3];
+        const auto h = a.find('#');
+        auto all = search_gtfs(o.gtfs_zip, a.substr(0, h), err);
+        const auto n = h == std::string::npos ? std::size_t{0} : static_cast<std::size_t>(std::atoi(a.substr(h + 1).c_str()));
+        if (n >= all.size()) return std::printf("not found: %s (%zu ways) %s\n", argv[3], all.size(), err.c_str()), 1;
+        if (argc > 5) all[n].cc = argv[5];
+        GtfsTrip t;
+        const auto t0 = std::chrono::steady_clock::now();
+        if (!line_trip(o, all[n], t, err)) return std::printf("no way: %s\n", err.c_str()), 2;
+        std::ofstream f(argv[4], std::ios::binary);
+        f.precision(9);
+        for (const auto& p : t.shape) f << p.first << ' ' << p.second << '\n';
+        int timed = 0;
+        for (const auto& s : t.stops) f << "stop " << s.lat << ' ' << s.lon << ' ' << s.at << ' ' << s.name << '\n', timed += s.at >= 0;
+        std::printf("%s | %s | %s -> %s | drawn by its agency %d | %zu points, %zu stops (%d with their hour) | %.1f s\n", argv[3], all[n].name.c_str(), all[n].from.c_str(),
+                    all[n].to.c_str(), t.drawn, t.shape.size(), t.stops.size(), timed, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+        return 0;
+    }
     if (argc >= 5 && !std::strcmp(argv[1], "preview")) return preview_test(argc, argv);
     if (argc >= 5 && !std::strcmp(argv[1], "hof")) {
         namespace tt = omsi::tt;
@@ -283,7 +355,12 @@ int main(int argc, char** argv) {
     if (argc >= 3 && !std::strcmp(argv[1], "world")) return world_test(argv[2], argc > 3 ? argv[3] : "");
     if (argc >= 4 && (!std::strcmp(argv[1], "search") || !std::strcmp(argv[1], "gtfs"))) {
         std::string err;
-        const auto v = !std::strcmp(argv[1], "gtfs") ? search_gtfs(argv[2], argv[3], err) : std::getenv("SEARCH_ALL") ? everywhere(argv[2], argv[3], err) : search_lines(argv[2], argv[3], err);
+        auto v = !std::strcmp(argv[1], "gtfs") ? search_gtfs(argv[2], argv[3], err) : std::getenv("SEARCH_ALL") ? everywhere(argv[2], argv[3], err) : search_lines(argv[2], argv[3], err);
+        if (argc > 4 && !std::strcmp(argv[4], "all") && !v.empty()) { // every way of it, as the window lists them
+            const IndexLine of{v[0].ref, "", v[0].op, ""};
+            v = search_gtfs(argv[2], "", nullptr, err, &of);
+            for (const auto& l : v) std::printf("part %d  %5.1f km %3d stops  %s -> %s\n", l.part, l.km, l.stops, l.from.c_str(), l.to.c_str());
+        }
         int k = 0;
         for (const auto& l : v) std::printf("#%d %lld | %s | %s | %s -> %s | %s | %s\n", k++, static_cast<long long>(l.osm_id), l.ref.c_str(), l.name.c_str(), l.from.c_str(), l.to.c_str(), l.op.c_str(), l.gtfs_shape.c_str());
         std::printf("%zu lines %s\n", v.size(), err.c_str());
@@ -354,6 +431,7 @@ int main(int argc, char** argv) {
     if (const char* v = std::getenv("GEN_PHOTO")) o.satellite = static_cast<omsi::map::SatelliteProvider>(std::atoi(v));
     if (const char* v = std::getenv("GEN_PX")) o.aerial_px = std::atoi(v);
     o.omsi_root = argv[2];
+    keep_answers_in(o.omsi_root / ".feditor" / "osm" / "busquedas"); // (and what the servers asked for, shared with the editor)
     o.folder = argv[3];
     o.max_tiles = std::atoi(argv[4]);
     o.nearby_lines = std::atoi(argv[5]) != 0;

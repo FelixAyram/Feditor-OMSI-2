@@ -1106,7 +1106,7 @@ struct Gen {
     void add_piers(map::MapTileData& t);
     struct Rail {
         Edge e;
-        std::vector<char> in_road; // by piece
+        std::vector<char> in_road; // by piece: 0 on its bed, 1 in a street's asphalt, 2 on a deck over a sunken one
     };
     std::vector<Rail> tracks;
     void lay_rails();
@@ -1132,6 +1132,7 @@ struct Gen {
     std::once_flag notes_once;
     void find_squares(); // (route_map_gen_green.inc.cpp) the green blocks nobody has mapped
     void write_library();
+    std::vector<fs::path> check_splines() const; // every .sli the streets name is there: the missing ones made, the log told
     void number_all();
     void list_needs();
     void need_ways(std::vector<Step>& steps);
@@ -1185,6 +1186,8 @@ struct Gen {
     std::once_flag hints_once;
     void load_hints();
     [[nodiscard]] std::vector<CrossHint> hints_at(V2d c, double r);
+    [[nodiscard]] std::vector<editor::RealIsland> mapped_islands(int ci);
+    std::vector<Island> isles; // (hints_once)
     [[nodiscard]] bool photo_crossing(int ci) const;
     bool fit_photo(int ci, const std::vector<map::SplineInst>& arms, editor::JunctionParams& p, editor::JunctionResult& r, const SeenAt& photo);
     std::atomic<int> n_compared{0}, n_better{0};
@@ -1263,6 +1266,9 @@ struct Gen {
     [[nodiscard]] int city_at(V2d p) const; // whose look the houses there have (all_looks())
     [[nodiscard]] double yard_of(int edge, bool left, int city) const; // how far back the houses of a side of a street stand
     std::set<int> faced;        // the looks whose pictures the map has: photographed fronts
+    bool looks_asked = false;
+    std::future<std::set<int>> looks_made; // (start_looks: faced, as soon as their pictures are in the map's folder)
+    void start_looks();
     std::map<std::pair<int, int>, std::vector<const Lot*>> lot_at; // by 40 m: the houses as they are built
     [[nodiscard]] Around around_of(const Lot& l, V2d c, double k, double z0) const;
     [[nodiscard]] bool latin() const;

@@ -5,6 +5,7 @@
 #include "gfx/dx12/o3d/internal.hpp"
 #include "gfx/dx12/dx12_helpers.hpp"
 #include "gfx/dx12/dx12_texture.hpp"
+#include "gfx/streamline.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/visual_quality.hpp"
 #include "omsi/model_cfg.hpp"
@@ -40,11 +41,42 @@
 
 namespace omsi::gfx::dx12 {
 
+namespace {
+// Is there anything for the enlarging pass to do with these settings? (its texture is made with the scene's targets)
+bool enlarges(const omsi::GraphicsSettings& g) { return g.upscale != 0 && (g.render_scale < 0.999f || g.dynamic_scale); }
+// DLSS is there, and it started (tried once)
+bool dlss_works(HelloO3dRenderer::Impl& d) {
+    using omsi::gfx::upscale::Kind;
+    if (const auto& s = omsi::gfx::upscale::status(Kind::Dlss); !s.usable) {
+        static const char* s_said = nullptr; // (each reason once)
+        if (s_said != s.why) omsi::log::warn(std::string("DLSS not used, FSR instead: ") + (s_said = s.why));
+        return false;
+    }
+    if (!d.device || !d.swapchain || omsi::gfx::streamline::taken(d.device.Get())) return false;
+    const char* const no = omsi::gfx::streamline::start(d.device.Get(), d.adapter.Get(), d.swapchain);
+    if (*no) omsi::gfx::upscale::refuse(Kind::Dlss, no);
+    return !*no;
+}
+// Which upscaler of several frames draws with these settings (upscale::Kind; -1 = none): the one chosen, if this PC takes it, and
+// FSR 3.1 in place of a DLSS that is not there.
+int temporal_way(HelloO3dRenderer::Impl& d) {
+    using omsi::gfx::upscale::Kind;
+    const bool dlss = d.gfx.upscale == static_cast<int>(omsi::Upscale::Dlss);
+    if (d.temporal.failed || d.gfx.render_scale > 1.f || (!dlss && d.gfx.upscale != static_cast<int>(omsi::Upscale::Fsr))) return -1;
+    if (dlss && dlss_works(d)) return static_cast<int>(Kind::Dlss); // (at the window's size too: that is DLAA)
+    return enlarges(d.gfx) && omsi::gfx::upscale::works(Kind::Fsr, d.device.Get()) ? static_cast<int>(Kind::Fsr) : -1;
+}
+} // namespace
+
 void HelloO3dRenderer::pick_msaa_quality() {
     auto& d = *impl_;
     d.msaa_samples = 1;
     d.msaa_quality = 0;
     if (!d.device) return;
+    const int way = gl_ ? -1 : temporal_way(d);
+    d.temporal.on = way >= 0;
+    if (d.temporal.on) d.temporal.kind = static_cast<omsi::gfx::upscale::Kind>(way);
+    if (d.temporal.on) return; // (it smooths the edges itself, and takes one sample a pixel)
     static const int env = [] {
         const char* e = std::getenv("OMSI_MSAA");
         return e && *e ? std::atoi(e) : 0;
@@ -345,6 +377,36 @@ void HelloO3dRenderer::resize(std::uint32_t width, std::uint32_t height) {
     scene_viewport_rect(width_, height_, impl_->viewport, impl_->scissor);
 }
 
+namespace {
+// The corner of the targets the next frames are drawn into
+void size_scene_part(HelloO3dRenderer::Impl& d) {
+    const auto part = [&](UINT all) {
+        return d.scale_part >= 1.f ? all : (std::max)(1u, static_cast<UINT>(std::lround(static_cast<float>(all) * d.scale_part)));
+    };
+    d.scene_w = part(d.scene_max_w);
+    d.scene_h = part(d.scene_max_h);
+    d.look.set_part(d.scene_w, d.scene_h);
+}
+} // namespace
+
+bool HelloO3dRenderer::dynamic_scale_available() const { return impl_ && !gl_ && impl_->look.ready(); }
+
+float HelloO3dRenderer::dynamic_scale() const { return impl_ ? impl_->scale_part : 1.f; }
+
+void HelloO3dRenderer::set_dynamic_scale(float part) {
+    if (!dynamic_scale_available() || !std::isfinite(part)) return;
+    auto& d = *impl_;
+    const float p = std::round((std::clamp)(part, 0.5f, 1.f) * 64.f) / 64.f;
+    if (p == d.scale_part) return;
+    d.scale_part = p;
+    size_scene_part(d);
+    // whole again with the camera still: the picture being refined starts over, or the smaller frames would stay in it
+    if (p >= 1.f && d.still_frames > 0) {
+        d.still_frames = 0;
+        d.scene_cache_valid = false;
+    }
+}
+
 // Everything the 3D scene is drawn into, at the window's size times the render scale.
 void HelloO3dRenderer::create_scene_targets() {
     auto& d = *impl_;
@@ -356,8 +418,8 @@ void HelloO3dRenderer::create_scene_targets() {
     // (a 4K window at 2x is 132 megapixels with 8x MSAA: hold the scene at 5120 px wide over the window's size)
     if (d.render_scale > 1.f && width_ > 0)
         d.render_scale = (std::max)(1.f, (std::min)(d.render_scale, 5120.f / static_cast<float>(width_)));
-    d.scene_w = (std::max)(1u, static_cast<UINT>(std::lround(static_cast<float>(width_) * d.render_scale)));
-    d.scene_h = (std::max)(1u, static_cast<UINT>(std::lround(static_cast<float>(height_) * d.render_scale)));
+    d.scene_max_w = d.scene_w = (std::max)(1u, static_cast<UINT>(std::lround(static_cast<float>(width_) * d.render_scale)));
+    d.scene_max_h = d.scene_h = (std::max)(1u, static_cast<UINT>(std::lround(static_cast<float>(height_) * d.render_scale)));
     create_msaa_color_buffer(d.scene_w, d.scene_h);
     create_depth_buffer(d.scene_w, d.scene_h);
     create_scene_color_buffers(d.scene_w, d.scene_h);
@@ -365,8 +427,14 @@ void HelloO3dRenderer::create_scene_targets() {
     for (std::uint32_t i = 0; i < kFrameCount; ++i) scenes[i] = d.scene_color[i].Get();
     if (d.look.ready_to_scale() && !gl_)
         (void)d.look.create_targets(scenes, kFrameCount, d.depth_buffer.Get(), (std::max)(1u, d.msaa_samples), d.scene_w, d.scene_h,
-                                    width_, height_);
+                                    width_, height_, enlarges(d.gfx) || (d.gfx.upscale != 0 && d.render_scale < 0.999f) || d.temporal.on, d.temporal.on);
+    d.temporal.release();
+    if (d.temporal.on && (!d.look.ready() || !d.temporal.create(d.device.Get(), scenes, kFrameCount, d.depth_buffer.Get(), d.scene_w, d.scene_h,
+                                                                width_, height_)))
+        omsi::log::warn("the upscaler of several frames could not start: the picture is enlarged with FSR 1 instead");
     if (!gl_) create_road_mirror(d);
+    if (!dynamic_scale_available()) d.scale_part = 1.f;
+    size_scene_part(d);
     d.still_frames = 0;
     d.scene_cache_valid = false;
 }
@@ -381,7 +449,12 @@ void HelloO3dRenderer::set_graphics_settings(const omsi::GraphicsSettings& g) {
     scene_dirty(d, "graphics settings");
     d.still_frames = 0;
     if (gl_ || !d.device || !d.depth_buffer) return;
-    const bool pipes = old.msaa != g.msaa || old.aniso != g.aniso;
+    if (old.upscale != g.upscale) d.temporal.failed = false; // (chosen again: tried again)
+    const int was_way = d.temporal.on ? static_cast<int>(d.temporal.kind) : -1, way = temporal_way(d);
+    const bool was_temporal = was_way >= 0, temporal = way >= 0;
+    const bool samplers = old.aniso != g.aniso || old.simple_shading != g.simple_shading || omsi::upscale_mip_bias(old, was_temporal) != omsi::upscale_mip_bias(g, temporal);
+    const bool pipes = old.msaa != g.msaa || samplers || was_way != way;
+    const bool targets = old.render_scale != g.render_scale || enlarges(old) != enlarges(g);
     const bool shadows = old.shadow_size != g.shadow_size && d.csm_depth;
     if (old.mirror_px != g.mirror_px) { // (made again at the new size)
         wait_gpu_idle_for_upload("mirror size");
@@ -394,7 +467,7 @@ void HelloO3dRenderer::set_graphics_settings(const omsi::GraphicsSettings& g) {
         d.env_have = 0;
         bind_env_atlas(d);
     }
-    if (!pipes && !shadows && old.render_scale == g.render_scale) return;
+    if (!pipes && !shadows && !targets) return;
     wait_gpu_idle_for_upload("graphics settings");
     if (shadows) { // (made again at the new size by the next frame)
         d.sun_shadow_map_size = static_cast<UINT>((std::clamp)(g.shadow_size, 512, 4096));
@@ -402,12 +475,12 @@ void HelloO3dRenderer::set_graphics_settings(const omsi::GraphicsSettings& g) {
         d.csm_depth.Reset();
         d.shadow_dir_dirty = true;
         d.xlight_dirty = true;
-        if (!pipes && old.render_scale == g.render_scale) return;
+        if (!pipes && !targets) return;
     }
     if (pipes) {
         const UINT samples_before = d.msaa_samples;
         pick_msaa_quality();
-        if (samples_before != d.msaa_samples || old.aniso != g.aniso) {
+        if (samples_before != d.msaa_samples || samplers) {
             release_scene_pipelines(d);
             if (!create_pipeline() || !create_axis_pipeline()) omsi::log::error("graphics settings: pipelines failed");
             if (!ensure_sky_resources(d)) omsi::log::warn("graphics settings: sky pipelines failed");

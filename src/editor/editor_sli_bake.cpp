@@ -492,6 +492,7 @@ struct AccumMesh {
     std::vector<std::string> traffic_blocks; // legacy text blocks (unused if lights used)
     std::vector<TrafficLightSig> traffic_lights; // merged unique lights (order = use_traffic_light index)
     float traffic_cycle = 0.f;
+    std::vector<sco::ScoTrafficStop> traffic_stops; // of the first crossing with lights: the cycle is that one's
     std::vector<sco::ScoLightEnh> lights; // [light_enh] / [light_enh_2] transformed to tile space
     std::vector<sco::AttachmentPoint> attachment_points; // [new_attachment] in tile space
     std::unordered_set<std::string> copied_tex;
@@ -502,6 +503,7 @@ struct AccumMesh {
 // Merge lights from one SCO group into acc; returns local->global index remap.
 std::vector<int> merge_traffic_lights(AccumMesh& acc, const sco::ScoTrafficLightsGroup& g) {
     if (acc.traffic_cycle <= 0.f) acc.traffic_cycle = g.cycle;
+    const bool first = acc.traffic_lights.empty();
     std::vector<int> remap;
     remap.reserve(g.lights.size());
     for (const auto& L : g.lights) {
@@ -534,6 +536,13 @@ std::vector<int> merge_traffic_lights(AccumMesh& acc, const sco::ScoTrafficLight
         }
         remap.push_back(static_cast<int>(acc.traffic_lights.size()));
         acc.traffic_lights.push_back(std::move(sig));
+    }
+    if (first) {
+        for (auto st : g.stops) {
+            if (st.light < 0 || static_cast<std::size_t>(st.light) >= remap.size()) continue;
+            st.light = remap[static_cast<std::size_t>(st.light)];
+            acc.traffic_stops.push_back(st);
+        }
     }
     return remap;
 }
@@ -699,6 +708,11 @@ bool write_part_sco(const std::filesystem::path& sco_path, const std::filesystem
             for (const auto& ph : L.phases)
                 sco << "[phase]\n" << ph.first << "\n" << ph.second << "\n";
             sco << "[approachdist]\n" << L.approach_dist << "\n";
+        }
+        for (const auto& st : acc.traffic_stops) {
+            sco << (st.jump_to >= 0.f ? "[traffic_light_jump]\n" : "[traffic_light_stop]\n") << st.light << "\n" << st.time << "\n"
+                << (st.on_request ? 1 : 0) << "\n";
+            if (st.jump_to >= 0.f) sco << st.jump_to << "\n";
         }
         sco << "\n";
     } else {

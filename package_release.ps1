@@ -8,12 +8,18 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Path $stage | Out-Null
 # the program, its DLLs and data folders - never logs, crash dumps or a user's settings
 Get-ChildItem $BuildDir -File | Where-Object {
-    ($_.Extension -in ".exe", ".dll") -and ($_.Name -notlike "*.locked_*") -and ($_.Name -notlike "*_test.exe") -and ($_.Name -notlike "*_sim.exe")
+    # (nothing of NVIDIA's: whoever wants DLSS downloads it from NVIDIA, see NOTICE.md)
+    ($_.Extension -in ".exe", ".dll") -and ($_.Name -notlike "sl.*.dll") -and ($_.Name -notlike "nvngx*") -and ($_.Name -notlike "*.locked_*") -and ($_.Name -notlike "*_test.exe") -and ($_.Name -notlike "*_sim.exe")
 } | Copy-Item -Destination $stage
 foreach ($d in "assets", "tools", "shaders", "third_party", "vkd3d") {
     $p = Join-Path $BuildDir $d
     if (Test-Path $p) { Copy-Item $p -Destination (Join-Path $stage $d) -Recurse }
 }
+# FSR 3.1's DLL and both FSR licences have to be in it (the build copies them out of third_party)
+foreach ($f in "amd_fidelityfx_dx12.dll", "third_party\fsr31\LICENSE.txt", "third_party\fsr1\license.txt") {
+    if (-not (Test-Path (Join-Path $stage $f))) { throw "missing in the build: $f" }
+}
+if (Get-ChildItem $stage -Recurse -File | Where-Object { $_.Name -like "sl.*.dll" -or $_.Name -like "nvngx*" }) { throw "NVIDIA files in the package" }
 # the source tree's assets too (editor sounds, UI fonts): the build only deploys the spline tool icons
 Copy-Item "assets\*" -Destination (Join-Path $stage "assets") -Recurse -Force
 # Nothing else to install: the Visual C++ runtime next to the exe (app-local, Microsoft's redistributable files) ...

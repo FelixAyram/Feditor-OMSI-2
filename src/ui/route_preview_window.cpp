@@ -3,11 +3,13 @@
 // chosen here (omsi::routegen::RouteEdits); nothing is written until "Generar mapa".
 #include "omsi/map_geo_tools.hpp"
 #include "omsi/route_map_gen.hpp"
+#include "routegen/osm_data.hpp"
 #include "routegen/route_preview.hpp"
 #include "ui/i18n.hpp"
 #include "ui/imgui_overlay.hpp"
 #include "ui/map_editor_imgui_panel.hpp"
 #include "ui/map_hub.hpp"
+#include "ui/own_line_window.hpp"
 #include "ui/texture_options.hpp"
 #include "ui/theme.hpp"
 
@@ -120,6 +122,9 @@ struct PreviewState {
     bool l_photo = true, l_tiles = true, l_off = true, l_bike = true, l_other = false, l_stops = true, l_legend = true;
     char ai_filter[64]{};
     std::string ai_hover;
+    char stop_filter[64]{};
+    V2d ring{}; // the stop last looked up, marked for a while
+    double ring_until = 0;
     std::string say;
     double say_until = 0;
     std::shared_ptr<Photos> photos = std::make_shared<Photos>();
@@ -915,6 +920,7 @@ void draw_canvas(ImVec2 size) {
     }
     // the chosen lines, each to its own side so the way there and the way back do not hide each other
     const float th = v.z > 1.1 ? 5.f : v.z > 0.12 ? 4.5f : 3.5f;
+    std::string stop_tip;
     for (const auto& l : s.lines) {
         const auto* q = l.show ? find_line(p, l.v) : nullptr;
         if (!q || q->pts.size() < 2 || rg::is_place(l.v)) continue;
@@ -933,12 +939,13 @@ void draw_canvas(ImVec2 size) {
             }
         }
         if (s.l_stops && v.z > 0.14)
-            for (const auto& t : q->stops) {
-                const ImVec2 c = v.at(t);
+            for (std::size_t k = 0; k < q->stops.size(); ++k) {
+                const ImVec2 c = v.at(q->stops[k]);
                 if (c.x < p0.x || c.y < p0.y || c.x > p1.x || c.y > p1.y) continue;
                 const float r = v.z > 0.8 ? 6.f : 4.f;
                 dl->AddCircleFilled(c, r, col(0xFFFFFF), 14);
                 dl->AddCircle(c, r, col(kLines[l.color % IM_ARRAYSIZE(kLines)]), 14, 2.f);
+                if (hov && k < q->stop_names.size() && std::hypot(c.x - io.MousePos.x, c.y - io.MousePos.y) < r + 3.f) stop_tip = l.v.ref + "  ·  " + q->stop_names[k];
             }
     }
     if (!s.sel.empty()) {
@@ -955,7 +962,13 @@ void draw_canvas(ImVec2 size) {
         const bool fixed = p.route_tiles.count(t) > 0;
         dl->AddRectFilled(v.at({o.x, o.y + p.fr.tile_span()}), v.at({o.x + p.fr.tile_span(), o.y}), col(fixed ? theme::muted : s.tiles.count(t) ? theme::danger : theme::success, 0.18f));
     }
-    if (h.ok && !(act && dragged)) hover_tip(h);
+    if (ImGui::GetTime() < s.ring_until) {
+        const ImVec2 c = v.at(s.ring);
+        dl->AddCircle(c, 15.f, col(theme::crust, 0.8f), 28, 6.f);
+        dl->AddCircle(c, 15.f, col(theme::accent_hi), 28, 3.f);
+    }
+    if (!stop_tip.empty() && !(act && dragged)) ImGui::SetTooltip("%s", stop_tip.c_str());
+    else if (h.ok && !(act && dragged)) hover_tip(h);
 
     // over the map
     const auto box = [&](const std::string& t, ImVec2 at, std::uint32_t c, float wrap) {
@@ -984,11 +997,58 @@ void draw_canvas(ImVec2 size) {
         dl->AddRectFilled(ImVec2(p1.x - (std::max)(w, z.x) - 24.f, b - z.y - 12.f), ImVec2(p1.x - 8.f, p1.y - 6.f), col(theme::crust, 0.8f), 6.f);
         dl->AddLine(ImVec2(x, b), ImVec2(p1.x - 16.f, b), col(theme::text), 2.f);
         dl->AddText(ImVec2(p1.x - 16.f - z.x, b - z.y - 5.f), col(theme::text), l);
+        const std::string by = map_credit(s.l_photo ? map::aerial_or_default(s.opt.satellite) : map::SatelliteProvider::OpenStreetMap);
+        const float wide = ImGui::CalcTextSize(by.c_str()).x, left = p1.x - (std::max)(w, z.x) - 34.f - wide;
+        if (left > p0.x + size.x * 0.35f) dl->AddText(ImVec2(left, p1.y - z.y - 8.f), col(theme::text, 0.75f), by.c_str());
     }
     dl->PopClipRect();
 }
 
 // ---- the columns ----
+void note(const char* t);
+void short_text(const std::string& t, float w, ImU32 c);
+
+// A stop by its name, over all the lines: a click goes to it.
+void find_stop() {
+    auto& s = ps();
+    ImGui::SetNextItemWidth(-1.f);
+    ImGui::InputTextWithHint("##stopf", tr_lit("Buscar parada"), s.stop_filter, sizeof(s.stop_filter));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Escribí parte del nombre y tocá la parada: el mapa va hasta ahí."));
+    const std::string need = rg::plain_text(s.stop_filter);
+    if (need.empty() || !s.pv) return;
+    struct Row {
+        std::size_t line, stop;
+        const rg::PreviewLine* of;
+    };
+    std::vector<Row> rows;
+    for (std::size_t i = 0; i < s.lines.size(); ++i)
+        if (const auto* q = find_line(*s.pv, s.lines[i].v))
+            for (std::size_t k = 0; k < q->stops.size() && k < q->stop_names.size() && rows.size() < 200; ++k)
+                if (rg::plain_text(q->stop_names[k]).find(need) != std::string::npos) rows.push_back({i, k, q});
+    if (rows.empty()) return note(tr_lit("Ninguna parada con ese nombre."));
+    const float row = ImGui::GetTextLineHeightWithSpacing();
+    if (ImGui::BeginChild("##stops", ImVec2(0.f, row * static_cast<float>((std::min)(rows.size(), std::size_t{7})) + 14.f), ImGuiChildFlags_Borders)) {
+        for (std::size_t n = 0; n < rows.size(); ++n) {
+            const auto& r = rows[n];
+            ImGui::PushID(static_cast<int>(n));
+            const float w = ImGui::GetContentRegionAvail().x, x0 = ImGui::GetCursorPosX();
+            if (ImGui::Selectable("##stop")) {
+                s.ring = r.of->stops[r.stop];
+                s.ring_until = ImGui::GetTime() + 8.0;
+                s.vx = s.ring.x, s.vy = s.ring.y;
+                s.z = (std::max)(s.z, 1.2);
+                s.fitted = s.l_stops = s.lines[r.line].show = true;
+            }
+            ImGui::SameLine(x0);
+            char b[64];
+            std::snprintf(b, sizeof(b), tr_lit("%d de %d"), static_cast<int>(r.stop) + 1, static_cast<int>(r.of->stops.size()));
+            const auto& l = s.lines[r.line];
+            short_text(l.v.ref + "  " + r.of->stop_names[r.stop] + "  ·  " + b + (l.v.to.empty() ? "" : "  → " + l.v.to), w, col(theme::text));
+            ImGui::PopID();
+        }
+    }
+    ImGui::EndChild();
+}
 // text cut to the width left, whole in its tooltip
 void short_text(const std::string& t, float w, ImU32 c) {
     const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -1125,7 +1185,9 @@ void draw_left() {
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("%s", s.lines.size() < 2 ? tr_lit("Tiene que quedar al menos una") : tr_lit("Sacarla: no se genera"));
-        if (const auto k = l.v.osm_id ? std::string::npos : l.v.name.find(" -> "); k != std::string::npos) ImGui::TextWrapped("%s", l.v.name.c_str() + k + 4);
+        if (!l.v.whole.empty() && (i == 0 || s.lines[i - 1].v.whole != l.v.whole)) ImGui::TextWrapped("%s", l.v.whole.c_str());
+        if (const auto k = l.v.osm_id ? std::string::npos : l.v.name.find(" -> "); k != std::string::npos && (l.v.from.empty() || rg::plain_text(l.v.name.substr(k + 4)) != rg::plain_text(l.v.to)))
+            ImGui::TextWrapped("%s", l.v.name.c_str() + k + 4); // (its sign, where it is not just the last stop, said below)
         const std::string ways = l.v.from.empty() && l.v.to.empty() ? l.v.name : l.v.from + " → " + l.v.to;
         ImGui::PushTextWrapPos(0.f);
         if (!ways.empty()) ImGui::TextColored(theme::rgb(theme::muted), "%s", ways.c_str());
@@ -1146,6 +1208,7 @@ void draw_left() {
         s.lines.erase(s.lines.begin() + gone);
         again();
     }
+    if (!place) find_stop();
 
     ImGui::SeparatorText(tr_lit("Zona"));
     int r = s.radius;
@@ -1523,7 +1586,7 @@ void draw_tools(float w) {
 
 } // namespace
 
-bool route_preview_is_open() { return ps().open; }
+bool route_preview_is_open() { return ps().open || own_line_is_open(); } // (both have the screen, the keys and the undo for themselves)
 
 void open_route_preview(const rg::Options& opt, std::function<void(const rg::Options&)> start) {
     auto& s = ps();
@@ -1569,6 +1632,7 @@ void open_route_preview(const rg::Options& opt, std::function<void(const rg::Opt
 }
 
 void draw_route_preview() {
+    if (own_line_is_open()) return draw_own_line();
     auto& s = ps();
     if (!s.open) return;
     refresh();

@@ -1159,6 +1159,7 @@ JunctionResult build_junction(const std::vector<map::SplineInst>& splines, const
     if (!r.error.empty() || prm.links_only) return r;
     auto n = std::make_shared<JunctionNote>();
     n->prm = prm;
+    if (prm.green_at) n->prm.lawns = r.lawns;
     n->prm.green_at = {}; // (it may look at what is gone by then)
     n->streets = splines;
     for (const auto& a : r.arms) n->arm_ang.push_back(std::atan2(a.dir_y, a.dir_x));
@@ -2113,6 +2114,67 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             }
             plate = prm.kind == 1 ? plate_shape(ms, strips, fills, 1.2f, 8.f, {C.x, C.y, (std::max)(1.5f, prm.ring_radius - prm.ring_width)}, cuts)
                                   : plate_shape(ms, strips, fills, 0.6f, 8.f, {}, cuts);
+            // where an island is mapped, what the streets leave open right there is a guess at that one: paved but for what
+            // is the mapped one's too (that stays open, so the lanes keep off it), and the rest of the mapped one is put on
+            if (plate.ok && prm.kind == 0 && !plate.holes.empty()) {
+                const auto in_loop = [](const auto& q, auto px, auto py, std::size_t m, float x, float y) {
+                    bool in = false;
+                    for (std::size_t i = 0, j = m - 1; i < m; j = i++)
+                        if ((py(q, i) > y) != (py(q, j) > y) && x < (px(q, j) - px(q, i)) * (y - py(q, i)) / (py(q, j) - py(q, i)) + px(q, i)) in = !in;
+                    return in;
+                };
+                auto more = fills;
+                float least = 8.f;
+                for (const auto& h : plate.holes) {
+                    if (h.size() < 3) continue;
+                    PlatePt lo = h[0], hi = h[0], mid{};
+                    for (const auto& q : h) {
+                        lo = {(std::min)(lo.x, q.x), (std::min)(lo.y, q.y)}, hi = {(std::max)(hi.x, q.x), (std::max)(hi.y, q.y)};
+                        mid.x += q.x / static_cast<float>(h.size()), mid.y += q.y / static_cast<float>(h.size());
+                    }
+                    for (const auto& ri : prm.real_islands) {
+                        if (!ri.mapped || ri.x.size() < 3 || ri.x.size() != ri.y.size()) continue;
+                        float size = 0.f;
+                        for (std::size_t i = 0, j = ri.x.size() - 1; i < ri.x.size(); j = i++) size += 0.5f * (ri.x[j] * ri.y[i] - ri.x[i] * ri.y[j]);
+                        int all = 0, both = 0;
+                        for (float y = lo.y + 0.25f; y < hi.y; y += 0.5f)
+                            for (float x = lo.x + 0.25f; x < hi.x; x += 0.5f) {
+                                if (!in_loop(h, [](const auto& q, std::size_t i) { return q[i].x; }, [](const auto& q, std::size_t i) { return q[i].y; }, h.size(), x, y)) continue;
+                                ++all;
+                                both += in_loop(ri, [](const auto& q, std::size_t i) { return q.x[i]; }, [](const auto& q, std::size_t i) { return q.y[i]; }, ri.x.size(), x, y);
+                            }
+                        const float hole = 0.25f * static_cast<float>(all), on = 0.25f * static_cast<float>(both);
+                        size = std::fabs(size);
+                        if (hole > 4.f * size || on < 0.3f * (std::min)(hole, size)) continue;
+                        std::vector<PlatePt> f;
+                        for (const auto& q : h) {
+                            const V2 out = unit(V2{q.x - mid.x, q.y - mid.y});
+                            f.push_back({q.x + out.x * 0.6f, q.y + out.y * 0.6f});
+                        }
+                        const auto beyond = [&](float x, float y) { // (metres to the mapped one, under 0 on it)
+                            const V2 p{x, y};
+                            float d = 1e9f;
+                            for (std::size_t i = 0, j = ri.x.size() - 1; i < ri.x.size(); j = i++) {
+                                const V2 a{ri.x[j], ri.y[j]}, e = V2{ri.x[i], ri.y[i]} - a;
+                                const float l2 = dot(e, e), t = l2 > 1e-8f ? (std::clamp)(dot(p - a, e) / l2, 0.f, 1.f) : 0.f;
+                                d = (std::min)(d, vlen(p - a - e * t));
+                            }
+                            return in_loop(ri, [](const auto& q, std::size_t i) { return q.x[i]; }, [](const auto& q, std::size_t i) { return q.y[i]; }, ri.x.size(), x, y) ? -d : d;
+                        };
+                        for (auto& part : plate_carve(f, beyond, 0.5f)) more.push_back(std::move(part));
+                        least = (std::min)(least, (std::max)(2.f, 0.5f * on));
+                        break;
+                    }
+                }
+                // (taken only where every island is still there: a sliver of one would be closed as a gap)
+                if (more.size() > fills.size())
+                    for (const float m : {8.f, least}) {
+                        auto again = plate_shape(ms, strips, more, 0.6f, m, {}, cuts);
+                        if (!again.ok || again.holes.size() != plate.holes.size()) continue;
+                        plate = std::move(again);
+                        break;
+                    }
+            }
             if (!plate.ok) {
                 res.ways_note = std::string("no ground: ") + plate.why;
                 if (plate.lost >= 0 && !prm.quiet) {
@@ -3293,6 +3355,11 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                 g += prm.green_at(m.x, m.y) ? 1 : 0;
             });
             grass = all > 0 && g * 5 >= all * 2;
+            res.lawns.push_back({cen.x, cen.y, grass});
+        } else {
+            float best = 3.f; // (edited: an island still where it was keeps its top)
+            for (const auto& l : prm.lawns)
+                if (const float d = vlen(cen - V2{l.x, l.y}); d < best) best = d, grass = prm.grass || l.grass;
         }
         if (lawn >= 0) grass = lawn > 0;
         const int top = grass ? kGrassTop : kMatIsland;
@@ -3513,6 +3580,39 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                 if (edge && !edge_on) res.outer.emplace_back(), res.outer.back().du = u_per_m, keep(ot[j]);
                 if (edge) keep(ot[j + 1]);
                 edge_on = edge;
+            }
+            // a deep notch between the sidewalks of two streets that run off side by side: paved, no hole in the pavement
+            const V2 across = Pb_o - Pa_o;
+            float deep = 0.f;
+            for (const auto& q : op) deep = (std::max)(deep, std::fabs(cross(unit(across), q - Pa_o)));
+            if (ground && !ring && okA && okB && !tucked && !cut_a[static_cast<std::size_t>(i)] && !cut_b[static_cast<std::size_t>(i)] && vlen(across) > 0.3f &&
+                vlen(across) < 8.f && deep > 0.75f * vlen(across) && deep < 20.f && dot(A.d, B.d) > 0.3f) {
+                std::vector<PlatePt> rim{{Pa_o.x, Pa_o.y}};
+                for (const auto& q : kp) rim.push_back({q.x, q.y});
+                rim.push_back({Pb_o.x, Pb_o.y});
+                const auto left = plate_carve(rim, [&](float x, float y) {
+                    const V2 p{x, y};
+                    if (over_road(p)) return -1.f;
+                    float d = 1e9f; // (0.3 m under the sidewalk's own strip)
+                    for (std::size_t j = 0; j < m; ++j) d = (std::min)(d, vlen(p - kp[j]) - vlen(op[j] - kp[j]) + 0.3f);
+                    return d;
+                }, 0.5f);
+                for (const auto& l : left) {
+                    std::vector<V2> poly;
+                    for (const auto& q : l) poly.push_back({q.x, q.y});
+                    for_cells(poly, 3.f, [&](const std::vector<V2>& c) {
+                        std::vector<std::uint32_t> v;
+                        for (const auto& q : c) v.push_back(mo.vert(q.x, q.y, z_road(q) + 0.5f * (hA + hB) - 0.01f, dot(q - C, tex_r) * ssu, dot(q - C, tex_d) * ssv));
+                        for (std::size_t k = 1; k + 1 < v.size(); ++k) mo.tri(v[0], v[k], v[k + 1], kMatIsland);
+                    });
+                }
+                if (!left.empty()) {
+                    res.outer.emplace_back(), res.outer.back().du = u_per_m;
+                    for (const auto k : {ot[0], ot[m - 1]}) {
+                        const auto& q = res.mesh.vertices[k];
+                        res.outer.back().p.push_back({q.position[0], q.position[1], q.position[2], q.uv[0], q.uv[1]});
+                    }
+                }
             }
         }
     }
@@ -6753,7 +6853,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
         }
     }
     // --- the islands there are in reality (JunctionParams::real_islands): each as far as no vehicle goes over it, off the kerbs
-    // and the zebras; up against an island the streets leave there anyway, the two make one ---
+    // and (but for the mapped ones) the zebras; up against an island the streets leave there anyway, the two make one ---
     for (const auto& ri : prm.real_islands) {
         if (ri.x.size() < 3 || ri.x.size() != ri.y.size()) continue;
         std::vector<PlatePt> rim;
@@ -6799,7 +6899,9 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                 const float d = off_line(h, true, p);
                 m = (std::min)(m, within(h, p) ? -d : d - 0.3f);
             }
+            // (a mapped one stands under its zebra too, as the refuges do: the stripes stop at it)
             for (const auto& zb : zebras) {
+                if (ri.mapped) break;
                 const auto i = static_cast<std::size_t>(zb.arm);
                 const float u = dot(p - arms[i].E, arms[i].r), dep = -dot(p - arms[i].E, arms[i].d);
                 if (u > kerb_u(zb.arm, dep, true) && u < kerb_u(zb.arm, dep, false)) m = (std::min)(m, std::fabs(dep - zmid(i, u)) - 0.5f * zlen[i] - 0.15f);
@@ -7779,6 +7881,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                                                a.surf_z(a.med_l) + a.med_h).z;
         }
         ai.in_side = -sigma;
+        for (const auto* l : lanes_of(a, false, 0)) ai.out_sli.push_back(l->sli);
         for (const auto& zb : zebras)
             if (zb.arm == static_cast<int>(ai_i)) {
                 ai.zebra_dep = zdep[ai_i];
@@ -8684,10 +8787,11 @@ std::string junction_note_text(const JunctionResult& r, const std::filesystem::p
         o << '\n';
     }
     for (const auto& i : p.real_islands) {
-        o << "#fed island " << (i.raised ? 1 : 0) << ' ' << (i.green ? 1 : 0);
+        o << "#fed island " << (i.raised ? 1 : 0) << ' ' << (i.green ? 1 : 0) + (i.mapped ? 2 : 0);
         pts(i.x, i.y);
         o << '\n';
     }
+    for (const auto& l : p.lawns) o << "#fed lawn " << num(l.x - r.cx) << ' ' << num(l.y - r.cy) << ' ' << (l.grass ? 1 : 0) << '\n';
     for (const auto& w : p.ways) {
         o << "#fed way " << num(w.half) << ' ' << (w.oneway ? 1 : 0) << ' ' << (w.loose ? 1 : 0);
         pts(w.x, w.y);
@@ -8826,9 +8930,16 @@ bool read_junction_note(const std::filesystem::path& sco, const std::filesystem:
         } else if (k == "island") {
             RealIsland i;
             i.raised = yes();
-            i.green = yes();
+            int top = 0; // 1 grass, 2 mapped
+            s >> top;
+            i.green = (top & 1) != 0, i.mapped = (top & 2) != 0;
             pts(i.x, i.y);
             if (i.x.size() >= 3) p.real_islands.push_back(std::move(i));
+        } else if (k == "lawn") {
+            JunctionLawn l;
+            s >> l.x >> l.y;
+            l.grass = yes();
+            p.lawns.push_back(l);
         } else if (k == "way") {
             JunctionWay w;
             s >> w.half;
@@ -8900,6 +9011,7 @@ void place_junction_note(JunctionNote& n, float x, float y, float z, float headi
             for (std::size_t i = 0; i < w.x.size(); ++i) at(w.x[i], w.y[i]);
     for (auto& t : p.routes)
         for (std::size_t i = 0; i < t.x.size(); ++i) at(t.x[i], t.y[i]);
+    for (auto& l : p.lawns) at(l.x, l.y);
     for (auto& i : p.real_islands)
         for (std::size_t j = 0; j < i.x.size(); ++j) at(i.x[j], i.y[j]);
     for (auto& c : p.corner_kerbs)
@@ -8984,6 +9096,115 @@ void remap_junction_ids(JunctionParams& p, const std::function<std::int32_t(std:
         const bool a = one(t.from_spline), b = one(t.to_spline);
         return a || b;
     });
+}
+
+std::vector<int> join_loose_lanes(const std::vector<JunctionArmInfo>& arms, const std::vector<JunctionLaneRule>& rules, const JunctionTurnMay& may,
+                                  std::vector<std::vector<JunctionArmInfo::Link>>& links) {
+    std::vector<int> got(arms.size(), 0);
+    links.resize(arms.size());
+    for (std::size_t ai = 0; ai < arms.size(); ++ai) {
+        const auto& A = arms[ai];
+        auto& mine = links[ai];
+        const std::size_t n = A.in_sli.size();
+        const V2 in{-A.dir_x, -A.dir_y}, kerb = right_of(V2{A.dir_x, A.dir_y}) * A.in_side;
+        // the roads on, from the sharpest turn to the kerb side round to the sharpest one across: the lanes, kerb side first,
+        // go to them in that order or cross
+        struct Way {
+            int arm;
+            float turn;
+            int cat; // as JunctionArmInfo::Link::move
+        };
+        std::vector<Way> ways;
+        for (std::size_t b = 0; b < arms.size(); ++b) {
+            if (b == ai || arms[b].out_sli.empty()) continue;
+            const V2 d{arms[b].dir_x, arms[b].dir_y};
+            const float turn = std::atan2(dot(d, kerb), dot(d, in));
+            ways.push_back({static_cast<int>(b), turn, std::fabs(turn) <= 0.6f ? 0 : turn > 0.f ? 1 : 2});
+        }
+        std::sort(ways.begin(), ways.end(), [](const Way& x, const Way& y) { return x.turn > y.turn; });
+        const std::size_t W = ways.size();
+        std::vector<std::vector<char>> serves(n, std::vector<char>(W, 0));
+        for (const auto& l : mine) {
+            const auto li = std::find(A.in_sli.begin(), A.in_sli.end(), l.from_sli);
+            const auto w = std::find_if(ways.begin(), ways.end(), [&](const Way& q) { return q.arm == l.to_arm; });
+            if (li != A.in_sli.end() && w != ways.end()) serves[static_cast<std::size_t>(li - A.in_sli.begin())][static_cast<std::size_t>(w - ways.begin())] = 1;
+        }
+        const auto none = [&](std::size_t li) { return std::find_if(mine.begin(), mine.end(), [&](const auto& l) { return l.from_sli == A.in_sli[li]; }) == mine.end(); };
+        const auto outs = [&](std::size_t li, std::size_t w) { // the lanes there it may go into
+            std::vector<int> v;
+            for (const int to : arms[static_cast<std::size_t>(ways[w].arm)].out_sli)
+                if (may(static_cast<int>(ai), A.in_sli[li], ways[w].arm, to)) v.push_back(to);
+            return v;
+        };
+        const auto rule = std::find_if(rules.begin(), rules.end(), [&](const JunctionLaneRule& q) { return q.spline_id == A.spline_id; });
+        static constexpr std::uint8_t kBit[3] = {kMoveStraight, kMoveKerb, kMoveAcross};
+        std::vector<char> changed(W, 0);
+        std::vector<char> loose(n, 0);
+        for (std::size_t li = 0; li < n; ++li) loose[li] = none(li);
+        for (std::size_t li = 0; li < n; ++li) {
+            if (!loose[li]) continue;
+            std::size_t from = 0, to = W; // between where the lanes to its sides go
+            for (std::size_t j = 0; j < n; ++j)
+                for (std::size_t w = 0; w < W; ++w)
+                    if (serves[j][w]) {
+                        if (j < li) from = (std::max)(from, w);
+                        else to = (std::min)(to, w + 1);
+                    }
+            const int arrows = rule != rules.end() && li < rule->moves.size() ? rule->moves[li] & (kMoveKerb | kMoveStraight | kMoveAcross) : 0;
+            std::size_t best = W;
+            float cost = 1e9f;
+            for (std::size_t w = from; w < to; ++w) {
+                const auto o = outs(li, w);
+                if (o.empty()) continue;
+                int load = 1;
+                for (std::size_t j = 0; j < n; ++j) load += serves[j][w];
+                const float c = static_cast<float>(load) / static_cast<float>(o.size()) + (arrows && !(arrows & kBit[ways[w].cat]) ? 100.f : 0.f);
+                if (c < cost) cost = c, best = w;
+            }
+            if (best == W) continue; // (forbidden everywhere, or only by crossing the lane beside it)
+            serves[li][best] = 1, changed[best] = 1;
+            ++got[ai];
+        }
+        for (std::size_t w = 0; w < W; ++w) {
+            if (!changed[w]) continue;
+            std::vector<std::size_t> lanes;
+            for (std::size_t li = 0; li < n; ++li)
+                if (serves[li][w]) lanes.push_back(li);
+            std::vector<int> open = outs(lanes.front(), w); // to all of them
+            for (const auto li : lanes) {
+                const auto o = outs(li, w);
+                std::erase_if(open, [&](int k) { return std::find(o.begin(), o.end(), k) == o.end(); });
+            }
+            if (open.empty()) { // (nothing they share: each new one by itself)
+                for (const auto li : lanes)
+                    if (loose[li])
+                        if (const auto o = outs(li, w); !o.empty()) mine.push_back({A.in_sli[li], ways[w].arm, ways[w].cat == 2 ? o.back() : o.front(), ways[w].cat, true});
+                continue;
+            }
+            const auto at = [&](int sli) { return static_cast<std::size_t>(std::find(open.begin(), open.end(), sli) - open.begin()); };
+            const std::size_t m = open.size(), s = lanes.size();
+            std::vector<char> was(m, 0);
+            std::erase_if(mine, [&](const JunctionArmInfo::Link& l) {
+                if (l.to_arm != ways[w].arm || at(l.to_sli) == m) return false;
+                if (std::none_of(lanes.begin(), lanes.end(), [&](std::size_t li) { return A.in_sli[li] == l.from_sli; })) return false;
+                was[at(l.to_sli)] = 1;
+                return true;
+            });
+            std::vector<std::size_t> into;
+            for (std::size_t k = 0; k < s; ++k) {
+                into.push_back(s > m || ways[w].cat == 0 ? k * m / s : ways[w].cat == 1 ? k : m - s + k);
+                was[into.back()] = 0;
+                mine.push_back({A.in_sli[lanes[k]], ways[w].arm, open[into.back()], ways[w].cat, true});
+            }
+            for (std::size_t o = 0; o < m; ++o) { // (a lane there they went into before: still, from the one beside it)
+                if (!was[o]) continue;
+                std::size_t k = 0;
+                while (k + 1 < s && into[k + 1] < o) ++k;
+                mine.push_back({A.in_sli[lanes[k]], ways[w].arm, open[o], ways[w].cat, true});
+            }
+        }
+    }
+    return got;
 }
 
 namespace {

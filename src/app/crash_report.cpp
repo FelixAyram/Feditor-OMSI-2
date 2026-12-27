@@ -319,6 +319,10 @@ LONG WINAPI unhandled_seh_filter(EXCEPTION_POINTERS* ep) {
     if (omsi::gfx::gpu::starting() && ep && ep->ContextRecord && omsi::gfx::gpu::driver_module(reinterpret_cast<void*>(ep->ContextRecord->Rip)) &&
         omsi::gfx::gpu::start_failed("crash inside the graphics driver"))
         TerminateProcess(GetCurrentProcess(), 0);
+    if (HMODULE m = nullptr; omsi::gfx::gpu::starting() && ep && ep->ContextRecord &&
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(ep->ContextRecord->Rip), &m) && m == GetModuleHandleW(nullptr))
+        omsi::gfx::gpu::start_own_crash();
 #endif
     return EXCEPTION_EXECUTE_HANDLER;
 }

@@ -454,10 +454,10 @@ index cf3764991..9bf75f60d 100644
      /// The requests to put vehicles on the road, and their answers (`admission`).
 diff --git a/crates/omsi-sim/src/ai_traffic/curb.rs b/crates/omsi-sim/src/ai_traffic/curb.rs
 new file mode 100644
-index 000000000..d7ec53006
+index 000000000..c91d7e03c
 --- /dev/null
 +++ b/crates/omsi-sim/src/ai_traffic/curb.rs
-@@ -0,0 +1,1968 @@
+@@ -0,0 +1,1969 @@
 +//! (Feditor) Life at the kerb: drivers who look for a free place among the parked cars, go into
 +//! it and drive off again later; parked cars of the map that leave; cars left double-parked with
 +//! the hazards on. And the mood of the traffic (`temper`).
@@ -2169,12 +2169,13 @@ index 000000000..d7ec53006
 +        if bodies.is_empty() && players.is_empty() && people.is_empty() {
 +            return false;
 +        }
-+        // (what it touches where it stands is not the next metre's doing)
++        // (what it touches where it stands is not the next metre's doing; a rider on foot goes closer by)
++        let room = if self.cars[i].rider.is_some() { 0.03 } else { 0.15 };
 +        let hits = |f: &Footprint| -> bool {
 +            bodies.iter().copied().chain(players.iter()).any(|o| {
 +                let mut at = *o;
 +                at.center += o.fwd * o.speed as f64 * 0.8;
-+                (f.overlaps(o, 0.15) || f.overlaps(&at, 0.15)) && !now.overlaps(o, 0.15)
++                (f.overlaps(o, room) || f.overlaps(&at, room)) && !now.overlaps(o, room)
 +            }) || people.iter().any(|p| {
 +                let rel = *p - f.center;
 +                rel.dot(f.fwd).abs() < f.half_len + 0.4 && rel.dot(f.right).abs() < f.half_w + 0.4
@@ -5556,10 +5557,10 @@ index 8748b0866..aeab34d6f 100644
 +}
 diff --git a/crates/omsi-sim/src/ai_traffic/make_way.rs b/crates/omsi-sim/src/ai_traffic/make_way.rs
 new file mode 100644
-index 000000000..63911e246
+index 000000000..2c9a95b52
 --- /dev/null
 +++ b/crates/omsi-sim/src/ai_traffic/make_way.rs
-@@ -0,0 +1,985 @@
+@@ -0,0 +1,989 @@
 +//! (Feditor) Room for a long vehicle that turns: where the player's bus is about to go with all of
 +//! its body - the nose that swings out, the tail, and the rear axle that cuts the corner - and what
 +//! the drivers in that way do about it.
@@ -6007,6 +6008,7 @@ index 000000000..63911e246
 +        for (_, i) in order {
 +            self.room_step(i, ts, book);
 +        }
++        self.riders_walk_back(ts, book);
 +    }
 +
 +    /// The player's bus: the way it is about to turn, or what is before it when it asks.
@@ -6165,6 +6167,9 @@ index 000000000..63911e246
 +    fn room_step(&mut self, i: usize, ts: &TickScene, book: &mut ClaimBook) {
 +        let now = self.time;
 +        let (id, mood) = (self.cars[i].id, self.curbside.behaviour.mood);
++        if self.cars[i].rider.is_some() {
++            return; // (they see to it themselves: `riders_walk_back`)
++        }
 +        if self.cars[i].backs_for_room() {
 +            // (whoever it was for is gone: that will do)
 +            let from = self.cars[i].room.map(|r| r.from);
@@ -6341,7 +6346,7 @@ index 000000000..63911e246
 +    }
 +
 +    /// Is the body `f` clear of everybody near car `i`, of the parked cars' and the map's things?
-+    fn room_free(&self, i: usize, f: &Footprint, near: &[Footprint], start: &Footprint) -> bool {
++    pub fn room_free(&self, i: usize, f: &Footprint, near: &[Footprint], start: &Footprint) -> bool {
 +        let c = &self.cars[i];
 +        if near.iter().any(|o| o.overlaps(f, 0.1) && !o.overlaps(start, 0.0)) {
 +            return false;
@@ -6355,7 +6360,7 @@ index 000000000..63911e246
 +    }
 +
 +    /// Everybody round car `i` that stays where he is: the traffic, the player's, the parked cars.
-+    fn room_round(&self, i: usize, ts: &TickScene, reach: f64) -> Vec<Footprint> {
++    pub fn room_round(&self, i: usize, ts: &TickScene, reach: f64) -> Vec<Footprint> {
 +        let c = &self.cars[i];
 +        let at = car_foot(c, 0.0);
 +        let mut out: Vec<Footprint> = ts.feet.near(at.center, reach).filter(|f| f.car != i && (f.z - at.z).abs() < 3.0).copied().collect();
@@ -6487,7 +6492,7 @@ index 000000000..63911e246
 +    }
 +
 +    /// Car `i` begins the manoeuvre `legs`; the planner lets go of it.
-+    fn set_off(&mut self, i: usize, legs: Vec<Leg>, book: &mut ClaimBook) {
++    pub fn set_off(&mut self, i: usize, legs: Vec<Leg>, book: &mut ClaimBook) {
 +        let c = &self.cars[i];
 +        let st = &c.state;
 +        let to: f32 = legs.iter().map(|l| l.len).sum();
@@ -6646,7 +6651,7 @@ index 160e73342..335ba1ae8 100644
              let i = self.cars.len() - 1;
              if let Some(gap) = self.red_ahead(i) {
 diff --git a/crates/omsi-sim/src/ai_traffic/obstacles.rs b/crates/omsi-sim/src/ai_traffic/obstacles.rs
-index b4712b368..dfcc6c384 100644
+index b4712b368..b16782bb0 100644
 --- a/crates/omsi-sim/src/ai_traffic/obstacles.rs
 +++ b/crates/omsi-sim/src/ai_traffic/obstacles.rs
 @@ -2,6 +2,15 @@
@@ -6776,6 +6781,17 @@ index b4712b368..dfcc6c384 100644
          self.player_on_way(&car.state, car.half_width, player, 0.0)
      }
  
+@@ -530,7 +591,9 @@ impl TrafficSim {
+         let way_dir = (st.way_point(&self.net, 3.0) - st.way_point(&self.net, 0.0)).truncate();
+         let ahead = player_reach_ahead(half_len, speed, horizon, fwd, way_dir);
+         let behind = half_len as f64 + ((-speed).max(0.0) * horizon) as f64;
+-        let wide = (half_w + half_width + 0.35) as f64;
++        // (Feditor: a two-wheeler goes by with a hand's breadth or two - with a car's room to spare it
++        // stopped before a bus that it was clear of, and stayed)
++        let wide = (half_w + half_width + if half_width < 0.6 { 0.12 } else { 0.35 }) as f64;
+         let margin = PLAYER_BOX_MARGIN as f64;
+         // (the player's own bus bends its reach along its turn; a LAN player's goes straight)
+         let turn = if own { self.player_turn } else { 0.0 };
 diff --git a/crates/omsi-sim/src/ai_traffic/planning.rs b/crates/omsi-sim/src/ai_traffic/planning.rs
 index 0da332314..838e87e4a 100644
 --- a/crates/omsi-sim/src/ai_traffic/planning.rs
@@ -7591,10 +7607,10 @@ index 2bba0896a..b0230ebe5 100644
          // (the slowest first, by what each took the step before: the last ones taken are
 diff --git a/crates/omsi-sim/src/ai_traffic/two_wheels.rs b/crates/omsi-sim/src/ai_traffic/two_wheels.rs
 new file mode 100644
-index 000000000..48c1dd4b3
+index 000000000..1de2c0aa9
 --- /dev/null
 +++ b/crates/omsi-sim/src/ai_traffic/two_wheels.rs
-@@ -0,0 +1,946 @@
+@@ -0,0 +1,1052 @@
 +//! (Feditor) Motorbikes, scooters and bicycles in the traffic. They keep to a lane for their
 +//! way (the route, the lights, the right of way are those of any AI vehicle) but not across
 +//! it: every tenth of a second a rider looks at the bodies around and picks the place across
@@ -7605,12 +7621,15 @@ index 000000000..48c1dd4b3
 +//! What a rider does not do: go beside somebody who indicates towards them, between a bus or
 +//! a lorry about to turn and the kerb, past the doors of a bus at its stop, in front of
 +//! somebody faster coming up behind, out on the other half of the road with anybody coming.
-+//! When a gap closes on them they brake and drop back.
++//! When a gap closes on them they brake and drop back. One who ends up nose to nose with somebody
++//! all the same, out over the line beside a row that stands, walks the machine back and in beside
++//! the row (`riders_walk_back`).
 +//!
 +//! Everything across the road is reckoned in the rider's frame: along the lane from the
 +//! vehicle's origin, and sideways from the lane's middle, + towards the kerb (so a left-hand
 +//! map is the same thing mirrored, see `kerb_sign`).
 +
++use super::curb::{move_on, Leg};
 +use super::*;
 +
 +/// Seconds between two looks at the traffic around, and with nobody near.
@@ -7627,6 +7646,9 @@ index 000000000..48c1dd4b3
 +const AWAY: f32 = 0.15;
 +/// Within this distance of a junction a rider stays with the lane (or on its line) (m).
 +const JUNCTION_NEAR: f32 = 30.0;
++/// Seconds a rider stands nose to nose before walking back, and how far at most (m).
++const NOSE_TO_NOSE: f32 = 1.2;
++const WALKS: f32 = 6.0;
 +
 +#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 +pub enum Ride {
@@ -7673,6 +7695,8 @@ index 000000000..48c1dd4b3
 +    look_at: f32,
 +    /// The speed the gap they are in allows (m/s).
 +    cap: Option<f32>,
++    /// Looks again then whether to walk back (`riders_walk_back`).
++    walk_at: f32,
 +    /// The model does not lean by itself: the vehicle is leant as a whole (deg).
 +    leans: bool,
 +    lean: f32,
@@ -7717,6 +7741,7 @@ index 000000000..48c1dd4b3
 +        place: random::draw(seed, 61_002),
 +        look_at: 0.0,
 +        cap: None,
++        walk_at: 0.0,
 +        leans: false,
 +        lean: 0.0,
 +    }))
@@ -7757,6 +7782,8 @@ index 000000000..48c1dd4b3
 +    pub turning: i32,
 +    /// A bus at its stop: nobody between it and the kerb.
 +    pub at_stop: bool,
++    /// It points the other way, moving or not.
++    pub facing: bool,
 +}
 +
 +/// The rider's own state for `choose`.
@@ -7848,8 +7875,9 @@ index 000000000..48c1dd4b3
 +        let here = reaches(me.x, m.hard * 0.3, x0, x1);
 +        let across = hi + m.hard > x0 && lo - m.hard < x1;
 +        let side = (x0 - (x + me.half_width)).max((x - me.half_width) - x1);
-+        if b.v < -0.5 && there {
-+            // coming the other way
++        if (b.v < -0.5 || (b.facing && x < me.mid + me.half_width)) && there {
++            // coming the other way, or standing there for now (on its own half of the road: up to a
++            // bus that stood they came along the line, and neither of them got any further)
 +            if gap < (me.want - b.v) * 4.5 {
 +                return None;
 +            }
@@ -8285,7 +8313,7 @@ index 000000000..48c1dd4b3
 +            if (cos.abs() < 0.5 && f.speed.abs() > 0.5) || along - l > look || along + l < -20.0 || x.abs() - w > 6.5 {
 +                return None;
 +            }
-+            Some(Near { back: along - l, front: along + l, x0: x - w, x1: x + w, v: f.speed * cos, vx: f.speed * sin, out0: 0.0, out1: 0.0, turning: 0, at_stop: false })
++            Some(Near { back: along - l, front: along + l, x0: x - w, x1: x + w, v: f.speed * cos, vx: f.speed * sin, out0: 0.0, out1: 0.0, turning: 0, at_stop: false, facing: cos < -0.6 })
 +        };
 +        // its indicator (1 left, 2 right) as a side of the rider's frame
 +        let side = |blinker: i32| match blinker {
@@ -8356,7 +8384,7 @@ index 000000000..48c1dd4b3
 +                let along = at + s;
 +                if along > -6.0 && along < look {
 +                    // (a door may open: 40 cm more on the side of the road)
-+                    out.push(Near { back: along - 2.3, front: along + 2.3, x0: lat * kerb - 0.9, x1: lat * kerb + 0.9, v: 0.0, vx: 0.0, out0: if lat * kerb > 0.0 { 0.4 } else { 0.0 }, out1: 0.0, turning: 0, at_stop: false });
++                    out.push(Near { back: along - 2.3, front: along + 2.3, x0: lat * kerb - 0.9, x1: lat * kerb + 0.9, v: 0.0, vx: 0.0, out0: if lat * kerb > 0.0 { 0.4 } else { 0.0 }, out1: 0.0, turning: 0, at_stop: false, facing: false });
 +                }
 +            }
 +        }
@@ -8384,7 +8412,90 @@ index 000000000..48c1dd4b3
 +        let v = pick.v.max(st.speed).max(2.0);
 +        let time = ((end + me.rear + 3.0) / (v - slowest).max(1.5)).min(12.0) + 1.0;
 +        let dist = v * time;
++        // (the player's vehicle and the LAN players': the lanes do not know them)
++        let (at, h) = self.net.lanes[st.lane].at(st.s);
++        let (sin, cos) = (h as f64).to_radians().sin_cos();
++        let (fwd, right) = (DVec2::new(sin, cos), DVec2::new(cos, -sin));
++        let comes = |p: &PlayerBox| {
++            let (rel, (s, c)) = (p.0 - at, p.1.to_radians().sin_cos());
++            let along = rel.truncate().dot(fwd) as f32;
++            DVec2::new(s, c).dot(fwd) < -0.6 && along + p.2 > 0.0 && along - p.2 < dist + p.4.max(0.0) * time + 5.0 && rel.truncate().dot(right).abs() < 9.0 && rel.z.abs() < 4.0
++        };
++        if ts.player.iter().chain(ts.others.iter().map(|o| &o.1)).any(comes) {
++            return false;
++        }
 +        self.oncoming_block(i, opp, os - st.front - dist - 2.0, os + st.rear + 3.0, time, true, &ts.by_lane).is_none()
++    }
++
++    /// The riders who stand nose to nose with somebody who comes the other way: back and in beside
++    /// the row, one after the other from behind (who has nobody behind him goes first).
++    pub fn riders_walk_back(&mut self, ts: &TickScene, book: &mut ClaimBook) {
++        let now = self.time;
++        for i in 0..self.cars.len() {
++            let c = &mut self.cars[i];
++            if c.stopped < NOSE_TO_NOSE || c.curb.is_some() || c.state.change.is_some() {
++                continue;
++            }
++            let Some(r) = c.rider.as_deref_mut().filter(|r| now >= r.walk_at) else { continue };
++            r.walk_at = now + 0.7;
++            if let Some((legs, x)) = self.walk_back(i, ts) {
++                self.cars[i].lane_bias = x;
++                self.set_off(i, legs, book);
++            }
++        }
++    }
++
++    /// The way back for rider `i`: straight as far as it takes, then over; and the place across the
++    /// lane it ends at. None: nobody faces it, or there is no room.
++    fn walk_back(&self, i: usize, ts: &TickScene) -> Option<(Vec<Leg>, f32)> {
++        let c = &self.cars[i];
++        let (me, near) = self.rider_view(i, ts);
++        // whoever stands (or crawls) before it the other way round, and reaches over it
++        let hw = me.half_width;
++        let b = near
++            .iter()
++            .filter(|b| b.facing && b.v > -0.8 && b.back > me.front - 0.5 && b.back < me.front + 12.0 && b.x0 < me.x + hw + 0.1 && b.x1 > me.x - hw - 0.1)
++            .min_by(|a, b| a.back.total_cmp(&b.back))?;
++        let least = b.x1 + hw + 0.12;
++        let shape = c.shape();
++        let start = car_foot(c, 0.0);
++        let round: Vec<Footprint> = self.room_round(i, ts, 14.0).into_iter().filter(|o| !o.overlaps(&start, 0.0)).collect();
++        let kerb = self.kerb_sign();
++        // (out of its way; where the row leaves no room for that, as far over as it goes: the other one
++        // needs so much less to get by)
++        for more in [0.0f32, 0.08, 0.16, 0.24, 0.4, 0.6, -0.1, -0.2, -0.3, -0.4, -0.6, -0.8] {
++            let x = least + more;
++            if x > me.lim1 || (more < 0.0 && x < me.x + 0.25) {
++                continue;
++            }
++            let over = (x - me.x).max(0.05);
++            let len = (over * TURN_RADIUS).sqrt().max(0.5);
++            let k = over / (len * len) * kerb;
++            for straight in [0.0f32, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0] {
++                if straight + 2.0 * len > WALKS {
++                    break;
++                }
++                let mut legs = vec![Leg { len: -len, k }, Leg { len: -len, k: -k }];
++                if straight > 0.0 {
++                    legs.insert(0, Leg { len: -straight, k: 0.0 });
++                }
++                let mut pose = (c.body.rotation_at(), c.body.heading);
++                let mut free = true;
++                for l in &legs {
++                    for _ in 0..5 {
++                        pose = move_on(pose, l.len as f64 / 5.0, l.k as f64);
++                        let mut f = shape.foot(pose.0, pose.1);
++                        f.z = start.z;
++                        // (a hand's breadth is enough on foot)
++                        free &= !round.iter().any(|o| o.overlaps(&f, 0.04)) && self.room_free(i, &f, &[], &start);
++                    }
++                }
++                if free {
++                    return Some((legs, x * kerb));
++                }
++            }
++        }
++        None
 +    }
 +
 +    /// Where across its lane car `i` drives to pass the bicycles ahead of it or beside it with
@@ -8475,7 +8586,7 @@ index 000000000..48c1dd4b3
 +    }
 +
 +    fn car(back: f32, x: f32, v: f32) -> Near {
-+        Near { back, front: back + 4.5, x0: x - 0.9, x1: x + 0.9, v, vx: 0.0, out0: 0.0, out1: 0.0, turning: 0, at_stop: false }
++        Near { back, front: back + 4.5, x0: x - 0.9, x1: x + 0.9, v, vx: 0.0, out0: 0.0, out1: 0.0, turning: 0, at_stop: false, facing: false }
 +    }
 +
 +    fn hurried() -> Manners {
@@ -8501,7 +8612,7 @@ index 000000000..48c1dd4b3
 +
 +    #[test]
 +    fn never_between_a_turning_bus_and_the_kerb() {
-+        let mut bus = Near { back: 6.0, front: 18.0, x0: -1.25, x1: 1.25, v: 3.0, vx: 0.0, out0: 0.0, out1: 0.0, turning: 1, at_stop: false };
++        let mut bus = Near { back: 6.0, front: 18.0, x0: -1.25, x1: 1.25, v: 3.0, vx: 0.0, out0: 0.0, out1: 0.0, turning: 1, at_stop: false, facing: false };
 +        let bike = Me { x: 1.0, to: 1.0, home: 1.0, v: 5.0, want: 5.0, half_width: 0.31, lim0: -1.0, lim1: 2.4, ..me() };
 +        let m = Manners::of(Ride::Bike, 0.5);
 +        assert!(choose(&bike, &m, &[bus]).v < 5.0);
@@ -8531,6 +8642,17 @@ index 000000000..48c1dd4b3
 +        let b = car(0.0, -2.9, 9.0);
 +        let r = Me { x: -1.45, to: -1.45, ..me() };
 +        assert!(choose(&r, &hurried(), &[a, b]).v < 9.0);
++    }
++
++    #[test]
++    fn not_along_the_line_up_to_a_bus_that_stands() {
++        // a standing row on their side, the line 1.75 m from the middle of the lane, a bus standing on
++        // its own side the other way round: they keep between the two, and clear of it
++        let row = (0..4).map(|k| car(3.0 + 6.8 * k as f32, 0.0, 0.0));
++        let near: Vec<Near> = row.chain([Near { front: 45.0, x0: -4.8, x1: -2.2, facing: true, ..car(32.0, 0.0, 0.0) }]).collect();
++        let r = Me { x: -2.4, to: -2.4, v: 5.0, lim0: -3.4, lim1: 1.2, mid: -1.75, ..me() };
++        let p = choose(&r, &hurried(), &near);
++        assert!(!p.stuck && p.x - 0.38 > -2.2 && p.x + 0.38 < -0.9, "{p:?}");
 +    }
 +
 +    #[test]
@@ -8648,10 +8770,10 @@ index 8d6385938..81fc7dac3 100644
  static REALISTIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 diff --git a/crates/omsi-sim/src/rigid/thread.rs b/crates/omsi-sim/src/rigid/thread.rs
 new file mode 100644
-index 000000000..171ad8ca3
+index 000000000..9b64df506
 --- /dev/null
 +++ b/crates/omsi-sim/src/rigid/thread.rs
-@@ -0,0 +1,470 @@
+@@ -0,0 +1,514 @@
 +//! The player's rigid body on a thread of its own (Feditor): fixed steps of 1/240 s by the
 +//! wall clock, whatever the picture does. The frame hands over its controls and takes a
 +//! body interpolated between two of the last steps, a few milliseconds behind; it never
@@ -8897,6 +9019,9 @@ index 000000000..171ad8ca3
 +    }
 +    for ((o, x), y) in out.volume.iter_mut().zip(&a.volume).zip(&b.volume) {
 +        o.flat = mix(x.flat, y.flat);
++        o.flank.squash = mix(x.flank.squash, y.flank.squash);
++        o.flank.force = mix(x.flank.force, y.flank.force);
++        o.shape.mix(&x.shape, &y.shape, f);
 +    }
 +}
 +
@@ -8906,46 +9031,67 @@ index 000000000..171ad8ca3
 +/// over the road is no ground until a wheel gets up there.
 +struct HeightCache {
 +    tiles: HashMap<(i32, i32), Box<Tile>>,
++    /// In strips, where a cell has an edge in it (a kerb, a hole): its own nodes, four times as close.
++    edges: HashMap<(i32, i32), Box<Tile>>,
 +    rev: u64,
++    /// Between two nodes (m).
++    cell: f64,
 +}
 +
 +const CELL: f64 = 0.125;
++/// ... for wheels in strips (`RigidBody::set_strips`): a pothole's edge and a joint keep their shape.
++const CELL_STRIPS: f64 = 0.04;
++/// Nodes of a cell this far apart in height have an edge between them (m): it is looked at closer,
++/// so that a tyre meets a kerb where it is drawn and not up to 2 cm off.
++const EDGE: f64 = 0.03;
++const FINER: f64 = 4.0;
 +const TILE: i32 = 32;
 +type Tile = [[f64; 2]; (TILE * TILE) as usize];
 +
 +impl HeightCache {
-+    fn node(&mut self, ground: &SharedGround, ix: i32, iy: i32, top: f64) -> [f64; 2] {
++    fn node(&mut self, ground: &SharedGround, ix: i32, iy: i32, top: f64, fine: bool) -> [f64; 2] {
++        let cell = if fine { self.cell / FINER } else { self.cell };
++        let tiles = if fine { &mut self.edges } else { &mut self.tiles };
 +        let key = (ix.div_euclid(TILE), iy.div_euclid(TILE));
 +        let slot = (iy.rem_euclid(TILE) * TILE + ix.rem_euclid(TILE)) as usize;
 +        // NaN: not asked yet; infinite: nothing there
-+        let tile = self.tiles.entry(key).or_insert_with(|| Box::new([[f64::NAN; 2]; (TILE * TILE) as usize]));
++        let tile = tiles.entry(key).or_insert_with(|| Box::new([[f64::NAN; 2]; (TILE * TILE) as usize]));
 +        let z = &mut tile[slot];
 +        if !(z[0] <= top && top < z[1]) {
-+            let p = ground(ix as f64 * CELL, iy as f64 * CELL, top);
++            let p = ground(ix as f64 * cell, iy as f64 * cell, top);
 +            *z = [p.below.filter(|z| z.is_finite()).unwrap_or(f64::NEG_INFINITY), p.above.filter(|z| z.is_finite()).unwrap_or(f64::INFINITY)];
 +        }
 +        *z
 +    }
 +
 +    fn probe(&mut self, ground: &SharedGround, x: f64, y: f64, top: f64) -> GroundProbe {
-+        let (fx, fy) = (x / CELL, y / CELL);
++        let (p, edge) = self.between(ground, x, y, top, false);
++        if edge && self.cell <= CELL_STRIPS { self.between(ground, x, y, top, true).0 } else { p }
++    }
++
++    /// ... and whether there is an edge between the nodes about it.
++    fn between(&mut self, ground: &SharedGround, x: f64, y: f64, top: f64, fine: bool) -> (GroundProbe, bool) {
++        let cell = if fine { self.cell / FINER } else { self.cell };
++        let (fx, fy) = (x / cell, y / cell);
 +        let (ix, iy) = (fx.floor(), fy.floor());
 +        let (tx, ty) = (fx - ix, fy - iy);
 +        let (ix, iy) = (ix as i32, iy as i32);
-+        let corners = [self.node(ground, ix, iy, top), self.node(ground, ix + 1, iy, top), self.node(ground, ix, iy + 1, top), self.node(ground, ix + 1, iy + 1, top)];
++        let corners = [self.node(ground, ix, iy, top, fine), self.node(ground, ix + 1, iy, top, fine), self.node(ground, ix, iy + 1, top, fine), self.node(ground, ix + 1, iy + 1, top, fine)];
 +        let weights = [(1.0 - tx) * (1.0 - ty), tx * (1.0 - ty), (1.0 - tx) * ty, tx * ty];
 +        // (at the edge of the ground the corners there are stand for the others)
 +        let (mut sum, mut w, mut above) = (0.0, 0.0, f64::INFINITY);
++        let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
 +        for (z, k) in corners.iter().zip(weights) {
 +            if z[0].is_finite() {
 +                sum += z[0] * k;
 +                w += k;
++                (low, high) = (low.min(z[0]), high.max(z[0]));
 +            }
 +            if k > 1e-6 {
 +                above = above.min(z[1]);
 +            }
 +        }
-+        GroundProbe { below: (w > 1e-6).then(|| sum / w), above: above.is_finite().then_some(above) }
++        (GroundProbe { below: (w > 1e-6).then(|| sum / w), above: above.is_finite().then_some(above) }, high - low > EDGE)
 +    }
 +}
 +
@@ -8957,7 +9103,7 @@ index 000000000..171ad8ca3
 +    let mut steps = 0u32;
 +    // posts broken here that the frame has not been told of yet
 +    let mut knocked: Vec<i64> = Vec::new();
-+    let cache = RefCell::new(HeightCache { tiles: HashMap::new(), rev: 0 });
++    let cache = RefCell::new(HeightCache { tiles: HashMap::new(), edges: HashMap::new(), rev: 0, cell: CELL });
 +    while !shared.stop.load(Ordering::Relaxed) {
 +        let fresh = shared.input.lock().take();
 +        if let Some(mut inp) = fresh {
@@ -8973,10 +9119,12 @@ index 000000000..171ad8ca3
 +                body = Some(*b);
 +            }
 +            let mut c = cache.borrow_mut();
-+            // (a long drive leaves tiles behind: 4 m each, 16 kB)
-+            if c.rev != inp.ground_rev || c.tiles.len() > 1000 {
++            let cell = if body.as_ref().is_some_and(|b| b.strips()) { CELL_STRIPS } else { CELL };
++            // (a long drive leaves tiles behind: 4 m each - 1.3 m in strips -, 16 kB)
++            if c.rev != inp.ground_rev || c.cell != cell || c.tiles.len() + c.edges.len() > 1000 {
 +                c.tiles.clear();
-+                c.rev = inp.ground_rev;
++                c.edges.clear();
++                (c.rev, c.cell) = (inp.ground_rev, cell);
 +            }
 +            cur = Some(inp);
 +        }
@@ -9082,7 +9230,7 @@ index 000000000..171ad8ca3
 +            count.fetch_add(1, Ordering::Relaxed);
 +            GroundProbe { below: (x > -10.0).then_some(x * 0.1 + y * 0.2), above: None }
 +        });
-+        let mut cache = HeightCache { tiles: HashMap::new(), rev: 0 };
++        let mut cache = HeightCache { tiles: HashMap::new(), edges: HashMap::new(), rev: 0, cell: CELL };
 +        for (x, y) in [(3.17, -8.4), (0.0, 0.0), (-4.03, 5.99)] {
 +            let z = cache.probe(&ground, x, y, 5.0).below.unwrap();
 +            assert!((z - (x * 0.1 + y * 0.2)).abs() < 1e-9, "{z}");
@@ -9091,6 +9239,24 @@ index 000000000..171ad8ca3
 +        assert!(cache.probe(&ground, 3.17, -8.4, 6.0).below.is_some());
 +        assert_eq!(asked.load(Ordering::Relaxed), n);
 +        assert!(cache.probe(&ground, -20.0, 0.0, 5.0).below.is_none());
++    }
++
++    /// In strips a kerb is found where it is, not up to half a cell of 4 cm off; only its cells are looked at closer.
++    #[test]
++    fn an_edge_is_found_where_it_is() {
++        let asked = Arc::new(AtomicUsize::new(0));
++        let count = asked.clone();
++        let ground: SharedGround = Arc::new(move |x, _, _| {
++            count.fetch_add(1, Ordering::Relaxed);
++            GroundProbe { below: Some(if x > 1.283 { 0.12 } else { 0.0 }), above: None }
++        });
++        let mut cache = HeightCache { tiles: HashMap::new(), edges: HashMap::new(), rev: 0, cell: CELL_STRIPS };
++        assert!(cache.probe(&ground, 1.275, 0.5, 5.0).below.unwrap() < 0.01);
++        assert!(cache.probe(&ground, 1.291, 0.5, 5.0).below.unwrap() > 0.11);
++        assert!(!cache.edges.is_empty());
++        let n = asked.load(Ordering::Relaxed);
++        cache.probe(&ground, 0.5, 0.5, 5.0);
++        assert_eq!(asked.load(Ordering::Relaxed), n + 4);
 +    }
 +
 +    /// An overhead wire whose spline has a height profile 1.4 m over the street («juañ 2», Falucho): the
@@ -9108,7 +9274,7 @@ index 000000000..171ad8ca3
 +                above: faces.iter().flatten().copied().filter(|z| *z > top).reduce(f64::min),
 +            }
 +        });
-+        let mut cache = HeightCache { tiles: HashMap::new(), rev: 0 };
++        let mut cache = HeightCache { tiles: HashMap::new(), edges: HashMap::new(), rev: 0, cell: CELL };
 +        for k in 0..60 {
 +            let p = cache.probe(&ground, k as f64 * 0.05 - 0.6, 0.3, 0.4);
 +            assert_eq!(p.below, Some(0.0));
@@ -9124,10 +9290,10 @@ index 000000000..171ad8ca3
 +}
 diff --git a/crates/omsi-sim/src/rigid/volume.rs b/crates/omsi-sim/src/rigid/volume.rs
 new file mode 100644
-index 000000000..03d330c3d
+index 000000000..c3f4ac8a5
 --- /dev/null
 +++ b/crates/omsi-sim/src/rigid/volume.rs
-@@ -0,0 +1,956 @@
+@@ -0,0 +1,1491 @@
 +//! Volume wheels (Feditor): each wheel is a cylinder that feels the ground at many points
 +//! along and across its tread, on a suspension with real ends to its travel.
 +//!
@@ -9145,6 +9311,15 @@ index 000000000..03d330c3d
 +//! * Along and across: a simplified magic formula with a relaxation length, the two sharing
 +//!   the grip by the friction ellipse; a slipping tyre pulls against its slide.
 +//!
++//! * In strips (`RigidBody::set_strips`, off by default = as above): the whole tread, five strips
++//!   across a tyre (three on each of a twin), over ground read every 4 cm. The steel belt under
++//!   the tread does not bend tighter than its radius, so a joint shorter than the footprint or
++//!   a groove narrower than the tyre is bridged and hardly felt; the slope is the belt's own. A
++//!   pothole is no step between two pieces of a map: it is felt whole at any speed, in and out.
++//!   A kerb beside the tyre meets its flank (`Flank`): the sidewall gives and pushes back, scrapes
++//!   along it, and only a tyre pressed well over the edge climbs. It used to float up a 12 cm kerb
++//!   it touched at 2 degrees. `Shape` is what the tyre is laid over then, for whoever draws it.
++//!
 +//! `RigidBody::volume` empty (the default) = the wheels as `body.rs` has them. The same
 +//! algorithm was checked outside the game: standing, a 50 cm drop, a 15 cm kerb at 10 and
 +//! 30 km/h, humps, potholes, braking, parked on slopes.
@@ -9153,12 +9328,40 @@ index 000000000..03d330c3d
 +use std::sync::OnceLock;
 +
 +/// Samples along the tyre and the most rows across it (two for each tyre of a twin).
-+const COLS: usize = 17;
-+const ROWS: usize = 4;
++const COLS: usize = 21;
++const ROWS: usize = 6;
 +const SAMPLES: usize = COLS * ROWS;
 +/// Half the span (m) the ground's slope is measured over at a sample, and the steepest taken.
 +const SLOPE_EPS: f64 = 0.02;
 +const SLOPE_MAX: f32 = 3.0;
++// In strips. The tightest the belt bends along and across the tread (m); what a rise or a drop
++// may measure to be taken as it is at speed (m; more is a step between two pieces of a map and
++// comes in as a ramp); how far ahead of the hub the road is looked at for the far side of a hole,
++// and how long under the road's level is still a hole (m).
++const BELT_BEND: [f32; 2] = [0.10, 0.10];
++const LOW_STEP: f32 = 0.06;
++const LOOK: [f32; 2] = [0.19, 8.0];
++const HOLE: f32 = 1.5;
++/// Two samples this far apart in height (m) have an edge between them, and where it is counts: the belt
++/// took it at the next sample, and the load went up a kerb in teeth of 5 kN, one a sample.
++const EDGE: f32 = 0.02;
++/// Leaf springs swing faster than bellows (Hz; in strips, a file that says `type leaf`).
++const LEAF_HZ: [f32; 2] = [1.0, 1.9];
++// The flank against a kerb beside the tyre. What the ground has to rise across the tyre to be one
++// (m; from the first it counts, from the second in full), how far the edge is under the tread when
++// the tyre starts to climb and when it stands on it (shares of half its width), the sidewall's rate
++// (N per m pressed in and m2 touched), its damping (N s/m), what is left of the road's grip there and
++// the speed (m/s) under which the scrape lets go softly.
++const FLANK_STEP: [f32; 2] = [0.035, 0.06];
++const FLANK_CLIMB: [f32; 2] = [0.22, 0.95];
++const FLANK_RATE: f32 = 7.0e6;
++const FLANK_DAMP: f32 = 4.0e3;
++const FLANK_GRIP: f32 = 0.6;
++const FLANK_SLIP: f32 = 0.15;
++/// How far past the tread's edge a kerb is looked for (m): the pressed tyre bulges that far.
++const FLANK_REACH: f32 = 0.05;
++/// Ground that is not there (m against the hub).
++const NOTHING: f32 = -1.0e3;
 +// Real city buses on 275/70 R22.5 (0.96 m across): the tyre's rate at its pressure (N/m), what a
 +// twin adds, its damping (of critical, with the wheel's mass), and the wheel with its part of the
 +// axle (kg; single, twin). They go with the wheel's size.
@@ -9265,6 +9468,64 @@ index 000000000..03d330c3d
 +    pub force: f32,
 +}
 +
++/// A kerb beside the tyre at one column of samples: its face from the hub (m, along the axle), the
++/// ground before it and on top (m against the hub). `top` at `NOTHING`: none there.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct Face {
++    pub at: f32,
++    pub low: f32,
++    pub top: f32,
++}
++
++const NO_FACE: Face = Face { at: 0.0, low: NOTHING, top: NOTHING };
++
++impl Face {
++    fn some(&self) -> bool {
++        self.top > 0.1 * NOTHING
++    }
++}
++
++/// What the tyre is laid over (in strips): the belt's height against the hub at each strip and
++/// column, and the kerbs beside it (left, right).
++#[derive(Debug, Clone, PartialEq)]
++pub struct Shape {
++    z: [[f32; COLS]; ROWS],
++    faces: [[Face; COLS]; 2],
++}
++
++impl Default for Shape {
++    fn default() -> Shape {
++        Shape { z: [[NOTHING; COLS]; ROWS], faces: [[NO_FACE; COLS]; 2] }
++    }
++}
++
++impl Shape {
++    /// `f` of the way from `a` to `b`, each against its own hub.
++    pub(super) fn mix(&mut self, a: &Shape, b: &Shape, f: f32) {
++        let mix = |x: f32, y: f32| if x.min(y) > 0.1 * NOTHING { x + (y - x) * f } else { y };
++        for ((o, x), y) in self.z.iter_mut().flatten().zip(a.z.iter().flatten()).zip(b.z.iter().flatten()) {
++            *o = mix(*x, *y);
++        }
++        for ((o, x), y) in self.faces.iter_mut().flatten().zip(a.faces.iter().flatten()).zip(b.faces.iter().flatten()) {
++            *o = if x.some() && y.some() { Face { at: mix(x.at, y.at), low: mix(x.low, y.low), top: mix(x.top, y.top) } } else { *y };
++        }
++    }
++}
++
++/// What a kerb beside the tyre does to its flank.
++#[derive(Debug, Clone, Copy, Default, PartialEq)]
++pub struct Flank {
++    /// How far the sidewall is pressed in at most (m) and what pushes it out (N).
++    pub squash: f32,
++    pub force: f32,
++    /// The scrape: along the way it rolls and up (N).
++    pub drag: f32,
++    pub lift: f32,
++    /// Where, against the hub (world axes), and on which side (-1 left, 1 right, 0 no kerb there).
++    pub at: Vec3,
++    pub side: f32,
++}
++
 +/// One volume wheel: its setup, what follows from it and what it is doing now.
 +#[derive(Debug, Clone)]
 +pub struct VolumeWheel {
@@ -9279,6 +9540,8 @@ index 000000000..03d330c3d
 +    pub half_width: f32,
 +    /// Gap between twins (m), negative for a single tyre.
 +    pub gap: f32,
++    /// The whole tread in strips (see the module's notes).
++    strips: bool,
 +    rows: usize,
 +    lat: [f32; ROWS],
 +    /// Tyre: stiffness and damping at rest, the scale and the soft start of its force.
@@ -9305,9 +9568,15 @@ index 000000000..03d330c3d
 +    sink: f32,
 +    /// At speed: how far over a drop in the road the wheel still is (m).
 +    hang: f32,
++    /// In strips: the road's level (world height), which stays while the wheel is down a hole,
++    /// and how far it has rolled under it (m).
++    brim: f64,
++    under_brim: f32,
 +    /// How far the tyre is pressed in (m), where and along what it is pushed.
 +    pub flat: f32,
 +    pub point: DVec3,
++    /// ... `point` against the hub (world axes).
++    point_at: Vec3,
 +    pub normal: Vec3,
 +    /// Slip along (share of the speed), slip angle (rad), side and longitudinal force (N).
 +    pub slip: f32,
@@ -9315,33 +9584,39 @@ index 000000000..03d330c3d
 +    pub f_lat: f32,
 +    pub f_long: f32,
 +    pub dots: Vec<Dot>,
++    /// A kerb at its flank, and what the whole tyre is laid over now (in strips).
++    pub flank: Flank,
++    pub shape: Shape,
 +}
 +
 +/// Where the samples lie along the tyre (in radii, denser under the hub), the circle's height
 +/// there and what length each stands for.
 +struct Columns {
++    n: usize,
 +    s: [f32; COLS],
 +    c: [f32; COLS],
 +    w: [f32; COLS],
 +}
 +
-+fn columns() -> &'static Columns {
-+    static C: OnceLock<Columns> = OnceLock::new();
-+    C.get_or_init(|| {
++fn columns(strips: bool) -> &'static Columns {
++    static C: OnceLock<[Columns; 2]> = OnceLock::new();
++    let make = |n: usize, power: f32| {
++        // (past the last one: its place again, standing for no length)
 +        let s: [f32; COLS] = std::array::from_fn(|j| {
-+            let u = -1.0 + 2.0 * j as f32 / (COLS - 1) as f32;
-+            0.96 * sign(u) * u.abs().powf(1.4)
++            let u = -1.0 + 2.0 * j.min(n - 1) as f32 / (n - 1) as f32;
++            0.96 * sign(u) * u.abs().powf(power)
 +        });
 +        let c = std::array::from_fn(|j| (1.0 - s[j] * s[j]).max(0.0).sqrt());
-+        let w = std::array::from_fn(|j| 0.5 * (s[(j + 1).min(COLS - 1)] - s[j.saturating_sub(1)]));
-+        Columns { s, c, w }
-+    })
++        let w = std::array::from_fn(|j| if j < n { 0.5 * (s[(j + 1).min(n - 1)] - s[j.saturating_sub(1)]) } else { 0.0 });
++        Columns { n, s, c, w }
++    };
++    &C.get_or_init(|| [make(17, 1.4), make(COLS, 1.25)])[usize::from(strips)]
 +}
 +
 +/// The overlap (and half its square) of a tyre of radius `r` pressed `depth` into a plane.
-+fn flat_sums(r: f32, depth: f32) -> (f32, f32) {
-+    let col = columns();
-+    (0..COLS).fold((0.0, 0.0), |(s1, s2), j| {
++fn flat_sums(strips: bool, r: f32, depth: f32) -> (f32, f32) {
++    let col = columns(strips);
++    (0..col.n).fold((0.0, 0.0), |(s1, s2), j| {
 +        let e = (depth - r * (1.0 - col.c[j])).max(0.0);
 +        let w = col.w[j] * r;
 +        (s1 + w * e, s2 + 0.5 * w * e * e)
@@ -9362,6 +9637,15 @@ index 000000000..03d330c3d
 +    max_e: f32,
 +    /// The ground right under the hub (world height).
 +    under: Option<f64>,
++    /// In strips: the belt's slope along and across the tread at each, the highest ground under
++    /// the whole tread (world height).
++    along: [f32; SAMPLES],
++    across: [f32; SAMPLES],
++    high: f64,
++    /// ... and what the tyre is laid over; how much of each column's side is still flank (not
++    /// climbed), left and right.
++    shape: Shape,
++    beside: [[f32; COLS]; 2],
 +}
 +
 +impl VolumeWheel {
@@ -9375,6 +9659,7 @@ index 000000000..03d330c3d
 +            rim: 0.6 * w.radius,
 +            half_width: 0.14,
 +            gap: -1.0,
++            strips: false,
 +            rows: 3,
 +            lat: [0.0; ROWS],
 +            k_t: TYRE_K,
@@ -9392,14 +9677,19 @@ index 000000000..03d330c3d
 +            last_e: 0.06,
 +            sink: 0.0,
 +            hang: 0.0,
++            brim: 0.0,
++            under_brim: 0.0,
 +            flat: 0.0,
 +            point: DVec3::ZERO,
++            point_at: Vec3::ZERO,
 +            normal: Vec3::Z,
 +            slip: 0.0,
 +            slip_angle: 0.0,
 +            f_lat: 0.0,
 +            f_long: 0.0,
 +            dots: Vec::new(),
++            flank: Flank::default(),
++            shape: Shape::default(),
 +        }
 +    }
 +
@@ -9419,13 +9709,12 @@ index 000000000..03d330c3d
 +        let width = if s.width > 0.0 { s.width } else if twin { ((band - self.gap) / 2.0).clamp(0.2, 0.32) } else { band.clamp(0.2, 0.36) };
 +        self.half_width = width / 2.0;
 +        let (hw, o) = (self.half_width, self.half_width + self.gap.max(0.0) / 2.0);
-+        if twin {
-+            self.rows = 4;
-+            self.lat = [-o - 0.7 * hw, -o + 0.7 * hw, o - 0.7 * hw, o + 0.7 * hw];
-+        } else {
-+            self.rows = 3;
-+            self.lat = [-0.85 * hw, 0.0, 0.85 * hw, 0.0];
-+        }
++        (self.rows, self.lat) = match (twin, self.strips) {
++            (true, false) => (4, [-o - 0.7 * hw, -o + 0.7 * hw, o - 0.7 * hw, o + 0.7 * hw, 0.0, 0.0]),
++            (false, false) => (3, [-0.85 * hw, 0.0, 0.85 * hw, 0.0, 0.0, 0.0]),
++            (true, true) => (6, [-o - 0.8 * hw, -o, -o + 0.8 * hw, o - 0.8 * hw, o, o + 0.8 * hw]),
++            (false, true) => (5, [-0.85 * hw, -0.425 * hw, 0.0, 0.425 * hw, 0.85 * hw, 0.0]),
++        };
 +        self.rest = w.rest_load.max(500.0);
 +        let (size, side, corner) = (self.stand / TYRE_SIZE, self.stand - self.rim, self.rest / 9.81);
 +        self.m_w = (WHEEL_KG[usize::from(twin)] * size.powi(3)).min(WHEEL_SHARE * corner).max(WHEEL_MIN);
@@ -9434,12 +9723,13 @@ index 000000000..03d330c3d
 +        self.r = self.stand + d0;
 +        self.c_t = TYRE_ZETA * 2.0 * (self.k_t * self.m_w).sqrt();
 +        let hz = ((w.spring.max(1.0) / corner).sqrt() / std::f32::consts::TAU).max(0.05);
-+        self.soft = (hz.clamp(BODY_HZ[0], BODY_HZ[1]) / hz).powi(2);
++        let swing = if self.strips && w.strut.kind == omsi_vehicle::vehicle::SuspensionKind::Leaf { LEAF_HZ } else { BODY_HZ };
++        self.soft = (hz.clamp(swing[0], swing[1]) / hz).powi(2);
 +        let critical = 2.0 * (w.spring.max(1.0) * self.soft * corner).sqrt();
 +        self.damper = w.damper.clamp(BODY_ZETA[0] * critical, BODY_ZETA[1] * critical);
 +        self.most = w.max_force.max(STRUT_SPARE * self.rest);
-+        self.s0 = flat_sums(self.r, 0.005).1.max(1e-9);
-+        let (s1, s2) = flat_sums(self.r, d0);
++        self.s0 = flat_sums(self.strips, self.r, 0.005).1.max(1e-9);
++        let (s1, s2) = flat_sums(self.strips, self.r, d0);
 +        self.c = self.rest / (s1 * (s2 + self.s0).powf(-0.2)).max(1e-9);
 +        self.rho = s.psi / s.psi_nominal;
 +        // the load tables of the makers go with the 0.7th power of the pressure; under half of it
@@ -9503,16 +9793,19 @@ index 000000000..03d330c3d
 +    /// height is taken along though the tyre is far off it (the wheel may still be held over it).
 +    #[allow(clippy::too_many_arguments)]
 +    fn sample(&self, hub: DVec3, fwd_h: Vec3, right_h: Vec3, tilt: f32, top: f64, low: f64, rough: f32, probe: Probe) -> Patch {
-+        let col = columns();
++        if self.strips {
++            return self.sample_strips(hub, fwd_h, right_h, tilt, top, rough, probe);
++        }
++        let col = columns(false);
 +        let r_disc = self.rim + 0.025;
-+        let mut p = Patch { n: 0, dx: [0.0; SAMPLES], dy: [0.0; SAMPLES], g: [0.0; SAMPLES], w: [0.0; SAMPLES], e: [0.0; SAMPLES], er: [0.0; SAMPLES], max_e: -9.0, under: None };
++        let mut p = Patch::new();
 +        for row in 0..self.rows {
 +            let lat = self.lat[row];
-+            for j in 0..COLS {
++            for j in 0..col.n {
 +                let s = col.s[j] * self.r;
 +                let (dx, dy) = (fwd_h.x * s + right_h.x * lat, fwd_h.y * s + right_h.y * lat);
 +                let Some(z) = probe(hub.x + dx as f64, hub.y + dy as f64, top).below else { continue };
-+                if j == COLS / 2 {
++                if j == col.n / 2 {
 +                    p.under = Some(p.under.map_or(z, |u: f64| u.max(z)));
 +                }
 +                let g = (z - hub.z) as f32 + rough;
@@ -9532,6 +9825,348 @@ index 000000000..03d330c3d
 +        p
 +    }
 +
++    /// `sample` in strips: the whole tread, laid over the ground as its belt lets it.
++    #[allow(clippy::too_many_arguments)]
++    fn sample_strips(&self, hub: DVec3, fwd_h: Vec3, right_h: Vec3, tilt: f32, top: f64, rough: f32, probe: Probe) -> Patch {
++        let col = columns(true);
++        let (n, rows, mid) = (col.n, self.rows, col.n / 2);
++        let mut p = Patch::new();
++        let mut z = [[NOTHING; COLS]; ROWS];
++        let mut seen = false;
++        for (row, line) in z.iter_mut().enumerate().take(rows) {
++            let lat = self.lat[row];
++            for (j, out) in line.iter_mut().enumerate().take(n) {
++                let s = col.s[j] * self.r;
++                let (dx, dy) = (fwd_h.x * s + right_h.x * lat, fwd_h.y * s + right_h.y * lat);
++                if let Some(g) = probe(hub.x + dx as f64, hub.y + dy as f64, top).below {
++                    *out = (g - hub.z) as f32;
++                    seen |= j == mid;
++                }
++            }
++        }
++        let read = z;
++        // a kerb beside the tyre is no ground to stand on yet: it comes under the tread as the tyre
++        // is pushed over its edge. `climb`: how steeply (the ground's rise per m the wheel moves right)
++        let mut climb = [0.0f32; COLS];
++        let twin = self.gap >= 0.0;
++        let edge = if twin { 2.0 * self.half_width + 0.5 * self.gap } else { self.half_width };
++        let (l0, l1) = (FLANK_CLIMB[0] * self.half_width, FLANK_CLIMB[1] * self.half_width);
++        let height = |s: f32, lat: f32| probe(hub.x + (fwd_h.x * s + right_h.x * lat) as f64, hub.y + (fwd_h.y * s + right_h.y * lat) as f64, top).below.map(|g| (g - hub.z) as f32);
++        for (k, side) in [-1.0f32, 1.0].into_iter().enumerate() {
++            // (the strips of the tyre on that side, the one in its middle)
++            let (first, last, middle) = if !twin { (0, rows - 1, rows / 2) } else if k == 0 { (0, 2, 1) } else { (3, 5, 4) };
++            for j in 0..n {
++                let s = col.s[j] * self.r;
++                // (the highest the rest of the tread stands on: over a groove narrower than the tyre the
++                // ground beside it is no kerb, the strips past it carry the tyre)
++                let low = (0..rows).filter(|r| (self.lat[*r] - self.lat[middle]) * side <= 1e-4).fold(NOTHING, |b, r| b.max(read[r][j]));
++                let Some(high) = height(s, side * (edge + FLANK_REACH)) else { continue };
++                let counts = ((high - low - FLANK_STEP[0]) / (FLANK_STEP[1] - FLANK_STEP[0])).clamp(0.0, 1.0);
++                if read[middle][j] < 0.1 * NOTHING || counts <= 0.0 {
++                    continue;
++                }
++                // where between the tyre's middle and its edge: halved, then straight in between
++                let (mut a, mut b, mut za, mut zb) = (self.lat[middle].abs(), edge + FLANK_REACH, read[middle][j], high);
++                let half = 0.5 * (low + high);
++                for _ in 0..6 {
++                    let m = 0.5 * (a + b);
++                    match height(s, side * m) {
++                        Some(g) if g <= half => (a, za) = (m, g),
++                        Some(g) => (b, zb) = (m, g),
++                        None => break,
++                    }
++                }
++                let at = a + (b - a) * ((half - za) / (zb - za).max(1e-4)).clamp(0.0, 1.0);
++                let u = ((edge - at - l0) / (l1 - l0)).clamp(0.0, 1.0);
++                let up = u * u * (3.0 - 2.0 * u);
++                let share = 1.0 - counts * (1.0 - up);
++                for line in z.iter_mut().take(last + 1).skip(first) {
++                    if line[j] > low {
++                        line[j] = low + (line[j] - low) * share;
++                    }
++                }
++                climb[j] += side * counts * (high - low) * 6.0 * u * (1.0 - u) / (l1 - l0);
++                p.beside[k][j] = counts * (1.0 - up);
++                p.shape.faces[k][j] = Face { at: side * at, low, top: high };
++            }
++        }
++        // the belt lies on the highest ground and leaves it no steeper than it can bend: first
++        // along each strip, then from strip to strip (not from one tyre of a twin to the other)
++        for (row, line) in z.iter_mut().enumerate().take(rows) {
++            let raw = *line;
++            // (where the high side of an edge between two samples ends)
++            let mut ends = [(0.0f32, NOTHING); COLS];
++            for j in 0..n - 1 {
++                let (g0, g1) = (read[row][j], read[row][j + 1]);
++                if g0.min(g1) < 0.1 * NOTHING || (g1 - g0).abs() < EDGE {
++                    continue;
++                }
++                let up = g1 > g0;
++                let (from, to) = if up { (col.s[j] * self.r, col.s[j + 1] * self.r) } else { (col.s[j + 1] * self.r, col.s[j] * self.r) };
++                let (mut a, mut b, mut za, mut zb, high) = (from, to, g0.min(g1), g0.max(g1), g0.max(g1));
++                let half = 0.5 * (g0 + g1);
++                for _ in 0..5 {
++                    let m = 0.5 * (a + b);
++                    match height(m, self.lat[row]) {
++                        Some(g) if g <= half => (a, za) = (m, g),
++                        Some(g) => (b, zb) = (m, g),
++                        None => break,
++                    }
++                }
++                let on = a + (b - a) * (high - za) / (zb - za).max(1e-4);
++                ends[j] = (if up { on.min(to) } else { on.max(to) }, raw[j].max(raw[j + 1]));
++            }
++            for (j, out) in line.iter_mut().enumerate().take(n) {
++                let s = col.s[j] * self.r;
++                let belt = (0..n).fold(raw[j], |b, k| b.max(raw[k] - (s - col.s[k] * self.r).powi(2) / (2.0 * BELT_BEND[0])));
++                *out = ends[..n - 1].iter().fold(belt, |b, (at, top)| b.max(top - (s - at).powi(2) / (2.0 * BELT_BEND[0])));
++            }
++        }
++        let tyre_of = |row: usize| if self.gap >= 0.0 { row / 3 } else { 0 };
++        for j in 0..n {
++            let raw: [f32; ROWS] = std::array::from_fn(|row| z[row][j]);
++            for row in 0..rows {
++                z[row][j] = (0..rows).filter(|k| tyre_of(*k) == tyre_of(row)).fold(raw[row], |b, k| b.max(raw[k] - (self.lat[row] - self.lat[k]).powi(2) / (2.0 * BELT_BEND[1])));
++            }
++        }
++        if seen {
++            p.under = Some(hub.z + (0..rows).fold(NOTHING, |b, row| b.max(z[row][mid])) as f64);
++        }
++        let r_disc = self.rim + 0.025;
++        // (next to ground that is not there: level)
++        let slope = |a: f32, b: f32, d: f32| if a.min(b) > 0.1 * NOTHING && d > 1e-3 { ((b - a) / d).clamp(-SLOPE_MAX, SLOPE_MAX) } else { 0.0 };
++        for row in 0..rows {
++            let lat = self.lat[row];
++            let near = |k: usize| if k < rows && tyre_of(k) == tyre_of(row) { k } else { row };
++            let (r0, r1) = (near(row.wrapping_sub(1)), near(row + 1));
++            for j in 0..n {
++                p.high = p.high.max(hub.z + z[row][j] as f64);
++                let g = z[row][j] + rough;
++                let e = g - tilt * lat + self.r * col.c[j];
++                p.max_e = p.max_e.max(e);
++                if e < -0.4 {
++                    continue;
++                }
++                let s = col.s[j] * self.r;
++                let (j0, j1) = (j.saturating_sub(1), (j + 1).min(n - 1));
++                let q = p.n;
++                (p.dx[q], p.dy[q], p.g[q], p.e[q]) = (fwd_h.x * s + right_h.x * lat, fwd_h.y * s + right_h.y * lat, g, e);
++                p.er[q] = if s.abs() < 0.95 * r_disc { g - tilt * lat + (r_disc * r_disc - s * s).max(0.0).sqrt() } else { -9.0 };
++                p.w[q] = col.w[j] * self.r / rows as f32;
++                p.along[q] = slope(z[row][j0], z[row][j1], (col.s[j1] - col.s[j0]) * self.r);
++                p.across[q] = slope(z[r0][j], z[r1][j], self.lat[r1] - self.lat[r0]);
++                // (what a kerb being climbed lifts goes by how far the tyre is over its edge)
++                let sides = &p.shape.faces;
++                let face = if !twin && sides[1][j].some() { sides[1][j] } else if !twin || lat < 0.0 { sides[0][j] } else { sides[1][j] };
++                if climb[j] != 0.0 && face.some() && z[row][j] > face.low + 0.002 {
++                    p.across[q] = climb[j].clamp(-SLOPE_MAX, SLOPE_MAX);
++                }
++                p.n += 1;
++            }
++        }
++        p.shape.z = z;
++        p
++    }
++
++    /// What the kerbs beside the tyre do to its flank with the hub going at `v_hub`, the wheel
++    /// turning at `spin`: the push out, away from the face, and the scrape against the slide of the
++    /// rubber along it. Returns that, and the force on the wheel (world axes; the part the turning
++    /// wheel hands on to the road left out).
++    fn against_flank(&self, p: &Patch, fwd_h: Vec3, right_h: Vec3, v_hub: Vec3, spin: f32, mu: f32) -> (Flank, Vec3) {
++        let col = columns(true);
++        let twin = self.gap >= 0.0;
++        let edge = if twin { 2.0 * self.half_width + 0.5 * self.gap } else { self.half_width };
++        let mut out = Flank::default();
++        let mut total = Vec3::ZERO;
++        let mut centre = Vec3::ZERO;
++        for (k, side) in [-1.0f32, 1.0].into_iter().enumerate() {
++            // the rubber at each column under the kerb's top, and how deep the face is in it
++            let mut f = [0.0f32; COLS];
++            let mut place = [(0.0f32, 0.0f32); COLS];
++            let (mut sum, mut sum_s, mut area) = (0.0f32, 0.0f32, 0.0f32);
++            for j in 0..col.n {
++                let face = p.shape.faces[k][j];
++                let press = edge - side * face.at;
++                if !face.some() || press <= 0.0 {
++                    continue;
++                }
++                let (bottom, top) = (face.low.max(-self.r * col.c[j]), face.top.min(-0.9 * self.rim));
++                if top <= bottom {
++                    continue;
++                }
++                let touched = col.w[j] * self.r * (top - bottom);
++                f[j] = FLANK_RATE * self.press * touched * press * p.beside[k][j];
++                place[j] = (col.s[j] * self.r, 0.5 * (top + bottom));
++                sum += f[j];
++                sum_s += f[j] * place[j].0;
++                area += touched;
++                out.squash = out.squash.max(press.min(self.half_width) * p.beside[k][j]);
++            }
++            if sum <= 0.0 {
++                continue;
++            }
++            // which way the face looks: how its distance changes along the tyre
++            let mid = sum_s / sum;
++            let (mut var, mut cov) = (0.0f32, 0.0f32);
++            for j in 0..col.n {
++                let ds = place[j].0 - mid;
++                var += f[j] * ds * ds;
++                cov += f[j] * ds * (edge - side * p.shape.faces[k][j].at);
++            }
++            let lean = if var > 1e-6 * sum { (cov / var).clamp(-1.5, 1.5) } else { 0.0 };
++            let out_h = (-side * right_h - lean * fwd_h).normalize_or(-side * right_h);
++            // the sidewall takes more than it gives back
++            let closing = -v_hub.dot(out_h);
++            let damp = FLANK_DAMP * (area / 0.05).min(2.0) * closing * sum / (sum + 500.0);
++            let scale = ((sum + damp) / sum).clamp(0.0, 2.0);
++            for j in 0..col.n {
++                let (s, h) = place[j];
++                let push = f[j] * scale;
++                if push <= 0.0 {
++                    continue;
++                }
++                // the rubber there: the hub's way and the wheel's turning
++                let v = v_hub + spin * (h * fwd_h - s * Vec3::Z);
++                let slide = v - out_h * v.dot(out_h);
++                let scrape = -slide * (mu * push / (slide.length() + FLANK_SLIP));
++                let (along, lift) = (scrape.dot(fwd_h), scrape.z);
++                // (what turns the wheel comes back at the road)
++                total += out_h * push + right_h * scrape.dot(right_h) + Vec3::Z * lift + fwd_h * (along * (1.0 + h / self.r) - lift * s / self.r);
++                centre += (fwd_h * s + right_h * p.shape.faces[k][j].at + Vec3::Z * h) * push;
++                out.force += push;
++                out.drag += along;
++                out.lift += lift;
++            }
++            out.side = side;
++        }
++        if out.force > 0.0 {
++            out.at = centre / out.force;
++        }
++        (out, total)
++    }
++
++    /// Bends the drawn tyre over what the physics has it on: `points` (x along the axle to the
++    /// right, y ahead, z up, from the hub; `right` and `fwd` are the wheel's own axes in the world),
++    /// drawn with a tread of radius `drawn`. The rubber near the ground is widened to the unloaded
++    /// size, folded into the room the ground leaves between rim and tread and pushed out by 0.4 of
++    /// what it lost; at a kerb the flank stays before its face. The disc is never touched. False:
++    /// nothing to bend.
++    pub fn bend(&self, right: Vec3, fwd: Vec3, drawn: f32, points: &mut [[f32; 3]]) -> bool {
++        if self.flat <= 0.002 && self.flank.squash <= 0.002 {
++            return false;
++        }
++        let up = right.cross(fwd);
++        let fwd_h = Vec3::new(fwd.x, fwd.y, 0.0).normalize_or(Vec3::Y);
++        let right_h = Vec3::new(fwd_h.y, -fwd_h.x, 0.0);
++        let col = columns(true);
++        let twin = self.gap >= 0.0;
++        // the column at or before `s` m ahead of the hub, and how far on to the next
++        let column = |s: f32| {
++            let u = (s / self.r).clamp(col.s[0], col.s[col.n - 1]);
++            let j = (1..col.n - 1).take_while(|j| col.s[*j] <= u).count();
++            (j, (u - col.s[j]) / (col.s[j + 1] - col.s[j]))
++        };
++        // (next to a step the higher of two samples: the drawn tyre is never in it)
++        let between = |a: f32, b: f32, t: f32| {
++            let step = (((a - b).abs() - 0.01) / 0.03).clamp(0.0, 1.0);
++            let line = a + (b - a) * t;
++            line + (a.max(b) - line) * step
++        };
++        let (point, normal) = (self.point_at, self.normal);
++        let strips = self.strips;
++        let ground = |lat: f32, s: f32| -> f32 {
++            if !strips {
++                return point.z - (normal.x * (right_h.x * lat + fwd_h.x * s - point.x) + normal.y * (right_h.y * lat + fwd_h.y * s - point.y)) / normal.z.max(0.2);
++            }
++            let (j, t) = column(s);
++            let row = (0..self.rows - 1).take_while(|r| self.lat[*r] <= lat).last().unwrap_or(0).min(self.rows - 2);
++            // (between the tyres of a twin: the nearer strip)
++            let across = ((lat - self.lat[row]) / (self.lat[row + 1] - self.lat[row])).clamp(0.0, 1.0);
++            let across = if twin && row == 2 { across.round() } else { across };
++            let at = |r: usize| between(self.shape.z[r][j], self.shape.z[r][j + 1], t);
++            at(row) + (at(row + 1) - at(row)) * across
++        };
++        let rubber = (drawn - self.rim).max(0.03);
++        let grow = (self.r - drawn).clamp(0.0, 0.08);
++        let mid = if twin { self.half_width + 0.5 * self.gap } else { 0.0 };
++        let mut moved = false;
++        for q in points.iter_mut() {
++            let [mut x, mut y, mut z] = *q;
++            let r = (y * y + z * z).sqrt();
++            if r <= self.rim || r < 0.05 {
++                continue;
++            }
++            // from the hub along this point's own direction
++            let ray = (fwd * y + up * z) / r;
++            let t = ((r - self.rim) / rubber).clamp(0.0, 1.0);
++            let down = -ray.z;
++            if down > 0.0 {
++                let w = ((down - 0.5) / 0.4).clamp(0.0, 1.0);
++                let w = w * w * (3.0 - 2.0 * w);
++                let full = self.rim + rubber + w * grow;
++                // where the ground is on it, from the disc outwards
++                let over = |d: f32| {
++                    let o = right * x + ray * d;
++                    o.z - ground(o.dot(right_h), o.dot(fwd_h)) - 0.002
++                };
++                let least = self.rim + 0.012;
++                let mut room = full;
++                if over(least) <= 0.0 {
++                    room = least;
++                } else {
++                    let steps = 6;
++                    let mut last = least;
++                    for k in 1..=steps {
++                        let d = least + (full - least) * k as f32 / steps as f32;
++                        if over(d) < 0.0 {
++                            let (mut a, mut b) = (last, d);
++                            for _ in 0..7 {
++                                let m = 0.5 * (a + b);
++                                (a, b) = if over(m) < 0.0 { (a, m) } else { (m, b) };
++                            }
++                            room = a;
++                            break;
++                        }
++                        last = d;
++                    }
++                }
++                let lost = (full - room).max(0.0); // (0 beside the footprint)
++                let grown = r + t * w * grow;
++                let to = if lost > 0.0 { self.rim + (grown - self.rim) * (room - self.rim) / (full - self.rim) } else { grown };
++                let at = if x.abs() > 1e-3 { x - mid.copysign(x) } else { 0.0 };
++                // (twins: no further towards each other than half the gap between them)
++                let bulge = (0.40 * lost).min(if twin && at * x < 0.0 { 0.45 * self.gap } else { 0.075 });
++                let away = if at >= 0.0 { 1.0 } else { -1.0 };
++                x += away * 4.0 * t * (1.0 - t) * bulge * (at.abs() / 0.05).min(1.0);
++                (y, z) = (y * to / r, z * to / r);
++            }
++            // (a kerb next to it counts before it presses: the bulge would be in it)
++            if strips {
++                let o = right * x + fwd * y + up * z;
++                let (lat, s) = (o.dot(right_h), o.dot(fwd_h));
++                let side = if lat < 0.0 { -1.0 } else { 1.0 };
++                let (j, f) = column(s);
++                let faces = &self.shape.faces[usize::from(side > 0.0)];
++                let (a, b) = (faces[j], faces[j + 1]);
++                let near = match (a.some(), b.some()) {
++                    (true, true) => Some((side * (a.at + (b.at - a.at) * f), a.top.max(b.top))),
++                    (true, false) => Some((side * a.at, a.top)),
++                    (false, true) => Some((side * b.at, b.top)),
++                    _ => None,
++                };
++                if let Some((at, top)) = near.filter(|_| s.abs() < 1.05 * self.r) {
++                    // before the face under the kerb's top, leaning out over it above
++                    let most = (at - 0.003 + 0.8 * (o.z - top).max(0.0)).max(0.0);
++                    let by = (side * lat - most).max(0.0) * (t / 0.12).min(1.0);
++                    x -= side * by;
++                }
++            }
++            moved |= *q != [x, y, z];
++            *q = [x, y, z];
++        }
++        moved
++    }
++
 +    /// The scale of the tyre's force and the disc's rate (N/m per metre of tread).
 +    fn rates(&self) -> (f32, f32) {
 +        (self.c * self.press, 8.0 * self.k_t / 0.2)
@@ -9539,6 +10174,10 @@ index 000000000..03d330c3d
 +}
 +
 +impl Patch {
++    fn new() -> Patch {
++        Patch { n: 0, dx: [0.0; SAMPLES], dy: [0.0; SAMPLES], g: [0.0; SAMPLES], w: [0.0; SAMPLES], e: [0.0; SAMPLES], er: [0.0; SAMPLES], max_e: -9.0, under: None, along: [0.0; SAMPLES], across: [0.0; SAMPLES], high: f64::NEG_INFINITY, shape: Shape::default(), beside: [[0.0; COLS]; 2] }
++    }
++
 +    /// The tyre's upward force with the hub `dz` higher.
 +    fn push(&self, v: &VolumeWheel, dz: f32) -> f32 {
 +        let (c, k_disc) = v.rates();
@@ -9599,6 +10238,23 @@ index 000000000..03d330c3d
 +        }
 +    }
 +
++    /// Volume wheels in strips (see the module's notes) or as they were before.
++    pub fn set_strips(&mut self, on: bool) {
++        if self.volume.is_empty() || self.strips() == on {
++            return;
++        }
++        for (v, w) in self.volume.iter_mut().zip(self.wheels.iter_mut()) {
++            v.strips = on;
++            (v.brim, v.under_brim, v.hang) = (w.ground_z, 0.0, 0.0);
++            v.derive(v.setup, w);
++        }
++        self.volume_rev = self.volume_rev.wrapping_add(1);
++    }
++
++    pub fn strips(&self) -> bool {
++        self.volume.first().is_some_and(|v| v.strips)
++    }
++
 +    /// The file's pitch and roll inertia, no further from a box of its size than real buses are.
 +    fn sized_inertia(&self) -> Vec3 {
 +        let Some(b) = self.size else { return self.inertia };
@@ -9649,6 +10305,7 @@ index 000000000..03d330c3d
 +            let Some(g) = g else { continue };
 +            (w.ground_z, w.ground_seen) = (g, true);
 +            (v.last_e, v.sink, v.hang) = (0.06, 0.0, 0.0);
++            (v.brim, v.under_brim) = (g, 0.0);
 +            if near(&g) {
 +                pts.push((w.attach.x, w.attach.y, (g - origin.z) as f32 + v.stand - w.attach.z - w.compression));
 +            }
@@ -9787,7 +10444,22 @@ index 000000000..03d330c3d
 +            let ramp = if grew > 0.0 && grew <= slope_most { grew } else { 0.0 };
 +            let rise = (along * (2.4 - 2.35 * fast) + (-v_hub.z - w.compression_rate).max(0.0) + 0.5) * h + ramp;
 +            let over = p.max_e - v.sink - (v.last_e + rise);
-+            if over > 0.0 {
++            // in strips: out of a hole up to the road it left, or over something low, is no step
++            // between two pieces of a map, and a hole has a far side
++            let (mut whole, mut hole) = (false, false);
++            if v.strips && fast > 0.0 && w.ground_seen {
++                if let Some(u) = p.under {
++                    whole = p.high <= v.brim + LOW_STEP as f64;
++                    let ahead = v_hub.dot(fwd_h).signum() * fwd_h;
++                    let level = w.ground_z + v.hang as f64 - 0.02;
++                    hole = (-grew < LOW_STEP && v.hang <= 0.0 && v.brim - u < LOW_STEP as f64)
++                        || (1..=LOOK[1] as usize).any(|q| {
++                            let s = (0.2 * v.r + LOOK[0] * q as f32) as f64;
++                            probe(hub.x + ahead.x as f64 * s, hub.y + ahead.y as f64 * s, top_used).below.is_some_and(|z| z > level)
++                        });
++                }
++            }
++            if over > 0.0 && !whole {
 +                v.sink = (v.sink + over).min(1.0);
 +            }
 +            v.last_e = (p.max_e - v.sink).max(-0.05);
@@ -9797,17 +10469,27 @@ index 000000000..03d330c3d
 +                    p.er[q] -= v.sink;
 +                    p.g[q] -= v.sink;
 +                }
++                for z in p.shape.z.iter_mut().flatten() {
++                    *z -= v.sink;
++                }
 +            }
 +            // ... and a drop too: the wheel comes down to it, it does not fall off its edge
 +            let mut held = f32::NEG_INFINITY;
 +            if let Some(u) = p.under {
-+                let over = if fast > 0.0 && w.load > 0.0 {
++                let over = if fast > 0.0 && w.load > 0.0 && !hole {
 +                    let (step, sinking) = if -grew > slope_most { (-grew, (-v_hub.z).max(0.0)) } else { (0.0, 0.0) };
 +                    step + v.hang - (0.3 + 0.03 * along + sinking) * h / fast.max(0.05)
 +                } else {
 +                    0.0
 +                };
 +                v.hang = if over > 0.0 && over < 0.3 { over } else { 0.0 };
++                // (the road's level: up at once, down after a while under it)
++                v.under_brim += along * h;
++                if u >= v.brim || !w.ground_seen {
++                    (v.brim, v.under_brim) = (u, 0.0);
++                } else if v.under_brim > HOLE {
++                    v.brim = u.max(v.brim - (0.3 * along * h) as f64);
++                }
 +                (w.ground_z, w.ground_seen) = (u, true);
 +                if v.hang > 0.0 {
 +                    held = (u - hub.z) as f32 + w.rough + v.hang - v.sink;
@@ -9818,6 +10500,9 @@ index 000000000..03d330c3d
 +                            p.er[q] += if p.er[q] > -8.0 { by } else { 0.0 };
 +                            p.g[q] = held;
 +                        }
++                    }
++                    for z in p.shape.z.iter_mut().flatten() {
++                        *z = z.max(held - w.rough);
 +                    }
 +                }
 +            }
@@ -9834,7 +10519,9 @@ index 000000000..03d330c3d
 +                    let here = hub.z + p.g[q] as f64;
 +                    let at = |dir: Vec3, s: f64| probe(x + dir.x as f64 * s, y + dir.y as f64 * s, top_used).below.unwrap_or(here + (v.sink - w.rough) as f64);
 +                    let slope = |dir: Vec3| (((at(dir, SLOPE_EPS) - at(dir, -SLOPE_EPS)) / (2.0 * SLOPE_EPS)) as f32).clamp(-SLOPE_MAX, SLOPE_MAX);
-+                    if p.g[q] > held {
++                    if v.strips && p.g[q] > held {
++                        lean += (fwd_h * p.along[q] + right_h * p.across[q]) * f[q];
++                    } else if p.g[q] > held {
 +                        lean += (fwd_h * slope(fwd_h) + right_h * slope(right_h)) * f[q];
 +                    }
 +                    centre += Vec3::new(p.dx[q], p.dy[q], p.g[q]) * f[q];
@@ -9845,6 +10532,11 @@ index 000000000..03d330c3d
 +            } else {
 +                centre = -Vec3::Z * v.r;
 +            }
++            // -- a kerb beside it, at its flank
++            let mu_flank = FLANK_GRIP * self.friction * w.mu_scale * v.setup.grip;
++            let (flank, f_flank) = if v.strips { v.against_flank(&p, fwd_h, right_h, v_hub, w.spin, mu_flank) } else { Default::default() };
++            v.flank = flank;
++            v.shape = p.shape.clone();
 +            let normal = Vec3::Z - lean;
 +            let steep = normal.length();
 +            let nu = normal / steep;
@@ -9866,7 +10558,9 @@ index 000000000..03d330c3d
 +                let damping = vr.c_t * (vn + un * v1) * fv / (fv + 0.1 * vr.rest);
 +                (fv * steep - damping).clamp(0.0, most)
 +            };
-+            let residual = |v1: f32| vr.m_w * ((v1 - v0) / h + g_prop) - tyre_force(v1) * un + vr.strut(wr, x0 + h * v1, v1, other);
++            // (the scrape at the flank lifts the wheel, not the body)
++            let lifted = f_flank.dot(up);
++            let residual = |v1: f32| vr.m_w * ((v1 - v0) / h + g_prop) - tyre_force(v1) * un - lifted + vr.strut(wr, x0 + h * v1, v1, other);
 +            let (lo, hi) = vr.limits();
 +            let (mut a, mut b) = ((lo - x0) / h, (hi - x0) / h);
 +            // (outside its travel - the limits were just moved in: back at a pace, not at once)
@@ -9904,7 +10598,7 @@ index 000000000..03d330c3d
 +            };
 +            let load = tyre_force(v1);
 +            // what the strut, or the end of its travel, hands the body
-+            let n = load * un - vr.m_w * ((v1 - v0) / h + g_prop);
++            let n = load * un + lifted - vr.m_w * ((v1 - v0) / h + g_prop);
 +            w.compression = x0 + h * v1;
 +            w.compression_rate = v1;
 +            w.touch = Some(w.compression);
@@ -9913,6 +10607,7 @@ index 000000000..03d330c3d
 +            v.flat = (v.last_e - h * (v_hub.z + up.z * v1)).max(0.0);
 +            v.normal = nu;
 +            v.point = hub + centre.as_dvec3();
++            v.point_at = centre;
 +            // the height it rides at, for the ends of the travel: kneeling at a stop does not
 +            // move them, driving with other bellows does
 +            if speed > 3.0 && w.on_ground {
@@ -9936,6 +10631,12 @@ index 000000000..03d330c3d
 +            w.step_force += (push - up * push.dot(up) + f_wall).dot(fwd_h);
 +            force += base;
 +            torque += inv.mul_vec3(arm).cross(inv.mul_vec3(base));
++            if v.flank.force > 0.0 {
++                let f = f_flank - up * lifted;
++                force += f;
++                torque += inv.mul_vec3(arm + v.flank.at).cross(inv.mul_vec3(f));
++                w.step_force += f.dot(fwd_h);
++            }
 +            let drive = if w.driven { drive_torque / w.radius.max(0.05) / driven } else { 0.0 };
 +            let brake_w = brake.get(i).copied().unwrap_or(0.0).max(0.0);
 +            if load <= 0.0 {
@@ -10086,10 +10787,10 @@ index 000000000..03d330c3d
 +}
 diff --git a/crates/omsi-sim/src/rigid/volume_tests.rs b/crates/omsi-sim/src/rigid/volume_tests.rs
 new file mode 100644
-index 000000000..eca10e488
+index 000000000..8682d2983
 --- /dev/null
 +++ b/crates/omsi-sim/src/rigid/volume_tests.rs
-@@ -0,0 +1,407 @@
+@@ -0,0 +1,692 @@
 +//! The volume wheels (see `volume`) and the thread that steps them: the same cases the
 +//! algorithm was tried with outside the game.
 +
@@ -10376,6 +11077,291 @@ index 000000000..eca10e488
 +        }
 +        assert!((rb.position - at).length() < 2e-3, "({gx}, {gy}): {:?}", rb.position - at);
 +    }
++}
++
++/// The same bus with its wheels in strips.
++fn in_strips(def: &Vehicle, g: Probe) -> RigidBody {
++    let mut rb = settled(def, g);
++    rb.set_strips(true);
++    for _ in 0..180 {
++        rb.step(DT, 0.0, &[8000.0; 4], 0.0, g);
++    }
++    rb
++}
++
++/// Over `z(x, y)` at `kmh` for 2 s: the most a wheel carried against its load at rest, and the
++/// hardest the body was shaken (m/s2), stepped 240 times a second.
++fn ride(mut rb: RigidBody, kmh: f32, z: &dyn Fn(f64, f64) -> f64) -> (f32, f32) {
++    let g = ground(z);
++    roll(&mut rb, kmh);
++    let (mut most, mut shake) = (0.0f32, 0.0f32);
++    for _ in 0..480 {
++        let torque = hold(&rb, kmh);
++        rb.step(1.0 / 240.0, torque, &[0.0; 4], 0.0, &g);
++        inside_travel(&rb);
++        for (w, v) in rb.wheels.iter().zip(&rb.volume) {
++            most = most.max(w.load / v.rest_load());
++        }
++        shake = shake.max((rb.accel_body.z - 9.81).abs());
++    }
++    (most, shake)
++}
++
++/// In strips it stands as high, as still and as heavy as without them, and takes them back.
++#[test]
++fn strips_stand_as_the_wheels_did() {
++    let g = ground(|_, _| 0.0);
++    let was = standing(&g);
++    let mut rb = in_strips(&def(), &g);
++    assert!(rb.strips() && (rb.position.z - was.position.z).abs() < 0.003, "{} {}", rb.position.z, was.position.z);
++    let load: f32 = rb.wheels.iter().map(|w| w.load).sum();
++    assert!((load / (rb.mass * 9.81) - 1.0).abs() < 0.02, "{load}");
++    let rev = rb.volume_rev;
++    rb.set_strips(true);
++    assert_eq!(rb.volume_rev, rev);
++    rb.set_strips(false);
++    assert!(!rb.strips() && rb.volume_rev == rev + 1);
++    assert!((rb.volume[0].r - was.volume[0].r).abs() < 1e-6);
++}
++
++/// A joint shorter than the footprint and a groove narrower than the tyre are hardly felt.
++#[test]
++fn a_gap_smaller_than_the_tyre_is_bridged() {
++    let flat = ground(|_, _| 0.0);
++    let joint = |_: f64, y: f64| if (8.0..8.06).contains(&y) { -0.08 } else { 0.0 };
++    let x = in_strips(&def(), &flat).wheels[1].attach.x as f64;
++    let groove = move |at: f64, y: f64| if (8.0..11.0).contains(&y) && (at - x).abs() < 0.05 { -0.08 } else { 0.0 };
++    for kmh in [20.0, 40.0, 60.0] {
++        for (what, z, shake) in [("joint", &joint as &dyn Fn(f64, f64) -> f64, 1.5), ("groove", &groove as &dyn Fn(f64, f64) -> f64, 1.0)] {
++            let got = ride(in_strips(&def(), &flat), kmh, z);
++            assert!(got.0 < 1.5 && got.1 < shake, "{what} at {kmh}: {got:?}");
++        }
++    }
++}
++
++/// A metre of pothole, 10 cm deep, hits at 40 and 60 km/h too: it was taken for a step of the map.
++#[test]
++fn a_pothole_is_felt_at_speed() {
++    let flat = ground(|_, _| 0.0);
++    let hole = |_: f64, y: f64| if (8.0..9.0).contains(&y) { -0.10 } else { 0.0 };
++    for kmh in [40.0, 60.0] {
++        let (was, now) = (ride(standing(&flat), kmh, &hole), ride(in_strips(&def(), &flat), kmh, &hole));
++        assert!(now.0 > was.0 * 1.15 && now.0 < 6.0, "{kmh}: {now:?} after {was:?}");
++    }
++}
++
++/// The harder the tyre, the harder it hits.
++#[test]
++fn a_hard_tyre_hits_harder_than_a_soft_one() {
++    let flat = ground(|_, _| 0.0);
++    let hole = |_: f64, y: f64| if (8.0..8.6).contains(&y) { -0.08 } else { 0.0 };
++    let at = |psi: f32| {
++        let mut rb = in_strips(&def(), &flat);
++        for i in 0..4 {
++            let setup = WheelSetup { psi, ..rb.volume[i].setup };
++            rb.set_wheel_setup(i, setup);
++        }
++        for _ in 0..240 {
++            rb.step(DT, 0.0, &[8000.0; 4], 0.0, &flat);
++        }
++        ride(rb, 40.0, &hole).0
++    };
++    let (soft, normal, hard) = (at(80.0), at(100.0), at(120.0));
++    assert!(soft < normal && normal < hard, "{soft} {normal} {hard}");
++}
++
++/// Where two pieces of a map do not meet, strips bounce no more than the wheels did.
++#[test]
++fn strips_take_a_step_of_the_map_as_a_ramp() {
++    let flat = ground(|_, _| 0.0);
++    for step in [0.12f64, -0.15] {
++        let g = ground(move |_, y| if y >= 10.0 { step } else { 0.0 });
++        let mut rb = in_strips(&heavy(), &flat);
++        let rest = rb.position.z;
++        roll(&mut rb, 40.0);
++        let mut over = f64::MIN;
++        for _ in 0..300 {
++            let torque = hold(&rb, 40.0);
++            rb.step(DT, torque, &[0.0; 4], 0.0, &g);
++            inside_travel(&rb);
++            if rb.position.y > 16.0 {
++                over = over.max(rb.position.z - rest - step);
++            }
++        }
++        assert!(rb.position.y > 45.0 && over < 0.06, "{step}: {over} at {}", rb.position.y);
++        assert!((rb.position.z - rest - step).abs() < 0.012, "{step}");
++    }
++}
++
++/// The bus in strips at `kmh` towards a kerb `high` m up beside its right wheels, `angle` degrees off its line.
++fn beside_a_kerb(kmh: f32, high: f64, angle: f32) -> (RigidBody, impl Fn(f64, f64, f64) -> GroundProbe) {
++    let flat = ground(|_, _| 0.0);
++    let mut rb = in_strips(&def(), &flat);
++    let edge = rb.wheels[1].attach.x as f64 + rb.volume[1].half_width as f64 + 0.05;
++    let ahead = rb.wheels[1].attach.y as f64;
++    // (the line of the kerb leans, the bus goes straight on: 5 cm off the front tyre where it starts)
++    let lean = angle.to_radians().tan() as f64;
++    roll(&mut rb, kmh);
++    (rb, ground(move |x, y| if x > edge - (y - ahead).max(0.0) * lean { high } else { 0.0 }))
++}
++
++/// Along a kerb at 2 degrees the flank gives, scrapes and pushes the bus off: the tyre stays down and does not tremble.
++#[test]
++fn a_kerb_beside_the_tyre_presses_its_flank() {
++    let (mut rb, g) = beside_a_kerb(8.0, 0.12, 2.0);
++    let rest = rb.volume[1].stand as f64;
++    let (mut most, mut force, mut jump, mut before) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
++    for _ in 0..480 {
++        let torque = hold(&rb, 8.0);
++        rb.step(1.0 / 240.0, torque, &[0.0; 4], 0.0, &g);
++        inside_travel(&rb);
++        let (w, v) = (&rb.wheels[1], &rb.volume[1]);
++        let hub = rb.position.z + rb.orientation.mul_vec3(w.attach - rb.cog + Vec3::Z * w.compression).z as f64;
++        assert!(hub - rest < 0.03, "climbed {} m", hub - rest);
++        most = most.max(v.flank.squash);
++        force = force.max(v.flank.force);
++        jump = jump.max((v.flank.force - before).abs());
++        before = v.flank.force;
++    }
++    assert!(most > 0.004 && most < 0.09, "pressed in {most}");
++    assert!(force > 1.5e3 && force < 40.0e3, "{force} N");
++    assert!(jump < 3.0e3, "jumped {jump} N from one step to the next");
++    assert!(rb.volume[1].flank.side > 0.0 || rb.volume[1].flank.force == 0.0);
++    assert_eq!(rb.volume[0].flank, Default::default());
++}
++
++/// The banks of a groove under the middle of the tyre are no kerbs: it stands on them as before.
++#[test]
++fn a_groove_is_no_kerb() {
++    let x = in_strips(&def(), &ground(|_, _| 0.0)).wheels[1].attach.x as f64;
++    let groove = ground(move |at, _| if (at - x).abs() < 0.05 { -0.08 } else { 0.0 });
++    let rb = in_strips(&def(), &groove);
++    let level = in_strips(&def(), &ground(|_, _| 0.0));
++    assert_eq!(rb.volume[1].flank, Default::default());
++    assert!((rb.position.z - level.position.z).abs() < 0.006, "{} against {}", rb.position.z, level.position.z);
++}
++
++/// Away from the kerb the flank is as it was: nothing pushes on.
++#[test]
++fn a_flank_comes_back() {
++    let (mut rb, g) = beside_a_kerb(8.0, 0.12, 2.0);
++    let mut touched = false;
++    for k in 0..960 {
++        let torque = hold(&rb, 8.0);
++        rb.step(1.0 / 240.0, torque, &[0.0; 4], if k > 240 { -0.6 } else { 0.0 }, &g);
++        touched |= rb.volume[1].flank.force > 0.0;
++    }
++    assert!(touched);
++    assert_eq!((rb.volume[1].flank.force, rb.volume[1].flank.squash), (0.0, 0.0));
++}
++
++/// Head on, the faster the harder; it goes up, and in half a second after it the tyre is quiet again.
++#[test]
++fn a_kerb_head_on_hits_harder_the_faster() {
++    let flat = ground(|_, _| 0.0);
++    let kerb = |_: f64, y: f64| if y > 6.0 { 0.12 } else { 0.0 };
++    let mut last = 0.0;
++    for kmh in [5.0, 10.0, 20.0] {
++        let got = ride(in_strips(&def(), &flat), kmh, &kerb);
++        assert!(got.0 > last && got.0 < 6.0, "{kmh}: {got:?} after {last}");
++        last = got.0;
++    }
++}
++
++/// Up a kerb the load rises in one go, not in a tooth for every sample that comes over its edge.
++#[test]
++fn a_kerb_is_climbed_without_teeth() {
++    let flat = ground(|_, _| 0.0);
++    let g = ground(|_, y| if y > 6.0 { 0.12 } else { 0.0 });
++    let mut rb = in_strips(&def(), &flat);
++    roll(&mut rb, 10.0);
++    let mut loads: Vec<f32> = Vec::new();
++    while rb.position.y + (rb.wheels[1].attach.y as f64) < 6.4 && loads.len() < 960 {
++        let torque = hold(&rb, 10.0);
++        rb.step(1.0 / 240.0, torque, &[0.0; 4], 0.0, &g);
++        loads.push(rb.wheels[1].load);
++    }
++    let tooth = loads.windows(3).map(|w| (w[0] - 2.0 * w[1] + w[2]).abs()).fold(0.0, f32::max);
++    let rest = rb.volume[1].rest_load();
++    assert!(loads.iter().copied().fold(0.0, f32::max) > 1.4 * rest);
++    assert!(tooth < 0.35 * rest, "{tooth} N of {rest}");
++}
++
++/// Out of a hole the tyre springs back and is still soon after.
++#[test]
++fn a_tyre_out_of_a_hole_settles() {
++    let flat = ground(|_, _| 0.0);
++    let g = ground(|_, y| if (6.0..6.6).contains(&y) { -0.08 } else { 0.0 });
++    let mut rb = in_strips(&def(), &flat);
++    let rest = rb.volume[1].flat;
++    roll(&mut rb, 20.0);
++    let (mut most, mut late) = (0.0f32, 0.0f32);
++    for k in 0..960 {
++        let torque = hold(&rb, 20.0);
++        rb.step(1.0 / 240.0, torque, &[0.0; 4], 0.0, &g);
++        most = most.max(rb.volume[1].flat);
++        if k > 720 {
++            late = late.max((rb.volume[1].flat - rest).abs());
++        }
++    }
++    assert!(most > 1.6 * rest, "{most} against {rest} at rest");
++    assert!(late < 0.15 * rest, "still {late} off {rest}");
++}
++
++/// The drawn tyre lies on what the physics has it on: not in the road, not in the kerb, the disc as it was.
++#[test]
++fn the_drawn_tyre_is_bent_over_the_ground_and_the_kerb() {
++    let check = |rb: &RigidBody, i: usize, high: &dyn Fn(f64, f64) -> f64, what: &str| {
++        let (w, v) = (&rb.wheels[i], &rb.volume[i]);
++        let hub = rb.position + rb.orientation.mul_vec3(w.attach - rb.cog + Vec3::Z * w.compression).as_dvec3();
++        let (s, c) = w.steer.sin_cos();
++        let (fwd, right) = (rb.orientation.mul_vec3(Vec3::new(s, c, 0.0)), rb.orientation.mul_vec3(Vec3::new(c, -s, 0.0)));
++        let mut points = Vec::new();
++        for turn in 0..180 {
++            let a = (turn as f32 * 2.0).to_radians();
++            let mut put = |x: f32, r: f32| points.push([x, r * a.sin(), -r * a.cos()]);
++            for k in 0..=8 {
++                put(v.half_width * (k as f32 / 4.0 - 1.0), v.stand);
++                put(v.half_width, v.rim + (v.stand - v.rim) * k as f32 / 8.0);
++            }
++        }
++        let was = points.clone();
++        assert!(v.bend(right, fwd, v.stand, &mut points), "{what}: not bent");
++        let up = right.cross(fwd);
++        let mut deepest = 0.0f64;
++        for (p, q) in points.iter().zip(&was) {
++            if (q[1] * q[1] + q[2] * q[2]).sqrt() <= v.rim + 1e-4 {
++                assert!((0..3).all(|k| (p[k] - q[k]).abs() < 1e-3), "{what}: the disc moved, {q:?} to {p:?}");
++            }
++            let at = hub + (right * p[0] + fwd * p[1] + up * p[2]).as_dvec3();
++            deepest = deepest.max(high(at.x, at.y) - at.z);
++        }
++        assert!(deepest < 0.02, "{what}: {deepest} m in the ground");
++    };
++    let flat = ground(|_, _| 0.0);
++    let rb = in_strips(&def(), &flat);
++    check(&rb, 1, &|_, _| 0.0, "standing");
++    // half over a kerb
++    let mut rb = in_strips(&def(), &flat);
++    let kerb = |_: f64, y: f64| if y > 6.0 { 0.12 } else { 0.0 };
++    let g = ground(kerb);
++    roll(&mut rb, 5.0);
++    while rb.position.y + (rb.wheels[1].attach.y as f64) < 5.85 {
++        let torque = hold(&rb, 5.0);
++        rb.step(1.0 / 240.0, torque, &[0.0; 4], 0.0, &g);
++    }
++    check(&rb, 1, &kerb, "onto a kerb");
++    // along one
++    let (mut rb, g) = beside_a_kerb(8.0, 0.12, 2.0);
++    for _ in 0..2400 {
++        let torque = hold(&rb, 8.0);
++        rb.step(1.0 / 240.0, torque, &[0.0; 4], 0.0, &g);
++        if rb.volume[1].flank.squash > 0.008 {
++            break;
++        }
++    }
++    assert!(rb.volume[1].flank.squash > 0.008);
++    check(&rb, 1, &|x, y| g(x, y, 5.0).below.unwrap_or(0.0), "beside a kerb");
 +}
 +
 +/// Less air: pressed in further, standing on more of the tread.
@@ -10930,15 +11916,24 @@ index 13c5b9e08..f6a25613e 100644
      pub trailers: Vec<TrailerPart>,
      /// The vehicle's `[smoke]` particle systems (see `crate::particles`).
 diff --git a/crates/omsi-sim/src/vehicle/reload.rs b/crates/omsi-sim/src/vehicle/reload.rs
-index 79efde2ba..a93fc68c0 100644
+index 79efde2ba..50f303fd3 100644
 --- a/crates/omsi-sim/src/vehicle/reload.rs
 +++ b/crates/omsi-sim/src/vehicle/reload.rs
-@@ -93,6 +93,16 @@ impl VehicleInstance {
+@@ -65,6 +65,7 @@ impl VehicleInstance {
+         // the rigid body: made from the new file, put where the old one was and moving as
+         // it moved
+         if let Some(old) = self.rigid.take() {
++            let old_strips = old.strips();
+             let mut rb = crate::rigid::RigidBody::from_definition(&self.ty.def, &self.ty.hub_heights(0));
+             rb.orientation = old.orientation;
+             rb.position = old.position + (old.orientation * (rb.cog - old.cog)).as_dvec3();
+@@ -93,6 +94,17 @@ impl VehicleInstance {
                  n.load = o.load;
                  n.ground_z = o.ground_z;
              }
 +            if !old.volume.is_empty() {
 +                rb.set_volume(true);
++                rb.set_strips(old_strips);
 +                for (i, o) in old.volume.iter().enumerate() {
 +                    rb.set_wheel_setup(i, o.setup);
 +                    if let (Some(n), Some(w)) = (rb.volume.get_mut(i), rb.wheels.get_mut(i)) {

@@ -53,6 +53,14 @@
         const float dy = y - camera.target_y;
         return dx * dx + dy * dy <= editor_visual_radius_m * editor_visual_radius_m;
     };
+    // For what is still to be brought up: how far it reaches is not known before its meshes are read, and a crossing whose
+    // origin is out of the radius may lie under the bus. A tile more than the radius; what shows is decided by the box
+    // of each mesh (apply_editor_visual_distance_cull).
+    auto visual_load_in_radius = [&](const float x, const float y) -> bool {
+        if (editor_visual_radius_m <= 0.f) return true;
+        const float dx = x - camera.target_x, dy = y - camera.target_y, r = editor_visual_radius_m + 300.f;
+        return dx * dx + dy * dy <= r * r;
+    };
     auto visual_in_radius_spline = [&](const map::SplineInst& sp) -> bool {
         if (editor_visual_radius_m <= 0.f) return true;
         return spline::spline_in_radius_xy(sp, camera.target_x, camera.target_y, editor_visual_radius_m);
@@ -310,7 +318,11 @@
         }
         return tile_at_world_xy(wx, wy);
     };
+    // (diagnostics, FEDITOR_WATCH_SCO=1: they go over every object, six times a load - with their names paged out to the
+    //  disk the first of them held a picture up for 190 ms)
+    static const bool s_watch_scos = std::getenv("FEDITOR_WATCH_SCO") != nullptr;
     auto log_watch_scos = [&](std::string_view tag) {
+        if (!s_watch_scos) return;
         for (const auto& o : edit_objects) {
             const std::string fname = o.sco_path.filename().string();
             if (o.id != 9 && fname.find("NAZCA") == std::string::npos) continue;
@@ -1087,12 +1099,25 @@
     };
     auto mark_editor_object_deleted = [&](const std::int32_t oid) {
         editor_deleted_object_ids.insert(oid);
-        if (const auto sa_it = spline_attach_obj_to_entry.find(oid); sa_it != spline_attach_obj_to_entry.end())
+        bool on_ground = false; // the ground was cut or raised for it: stamped again without it
+        for (const auto& o : edit_objects) on_ground |= o.id == oid && o.align_terrain;
+        for (const auto& a : edit_attachments) on_ground |= a.child_id == oid && a.align_terrain;
+        if (const auto sa_it = spline_attach_obj_to_entry.find(oid); sa_it != spline_attach_obj_to_entry.end()) {
+            on_ground |= sa_it->second < edit_spline_attachments.size() && edit_spline_attachments[sa_it->second].att.align_terrain;
             purge_spline_attachment_entry(sa_it->second);
+        }
+        if (on_ground) {
+            terrain_align_gpu_dirty = true;
+            terrain_align_gpu_reload_only = false;
+        }
     };
     auto mark_editor_spline_deleted = [&](const std::int32_t sid) {
         editor_deleted_spline_ids.insert(sid);
         for (auto& s : edit_splines) {
+            if (s.id == sid && s.terrain_align != 0) { // (the ground stayed cut under a street that was gone)
+                terrain_align_gpu_dirty = true;
+                terrain_align_gpu_reload_only = false;
+            }
             if (s.next_id == sid) s.next_id = 0;
             if (s.prev_id == sid) s.prev_id = 0;
         }
@@ -1154,19 +1179,79 @@
             }
         }
         const XMMATRIX base = sco_object_base_matrix(o, th, 0.f, 0.f);
+        // A place belongs to the object's current .sco when its label ends with that file name (every spawn path
+        // writes it last). After "replace" and its undo the object kept the replacement's meshes alive (the data
+        // said the old .sco, the view showed the new one), and undoing a delete revived every dead place of the
+        // id - the meshes of each replace before it too (1 mesh became 11). Both branches below (also a .sco the
+        // cache cannot give, e.g. the generated casas_*.sco) go by it.
+        const std::string cur_sco = o.sco_path.filename().string();
+        const auto of_cur_sco = [&](const ScenePlace& sp) {
+            // (strict: the label's last word is the .sco; every place is born with one)
+            if (cur_sco.empty()) return true; // (an object with no .sco: whatever stands in for it)
+            if (sp.label.size() <= cur_sco.size() || sp.label[sp.label.size() - cur_sco.size() - 1] != ' ') return false;
+            const auto tail = sp.label.substr(sp.label.size() - cur_sco.size());
+            return std::equal(tail.begin(), tail.end(), cur_sco.begin(), cur_sco.end(), [](char a, char b) {
+                return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+            });
+        };
         if (!is_tree && sco && !sco->meshes.empty()) {
             std::vector<std::size_t> sp_indices;
             sp_indices.reserve(sco->meshes.size());
             for (std::size_t i = 0; i < scene_places.size(); ++i) {
-                if (scene_places[i].object_id == o.id && scene_places[i].alive) sp_indices.push_back(i);
+                auto& sp = scene_places[i];
+                if (sp.object_id != o.id || !sp.alive) continue;
+                if (of_cur_sco(sp)) {
+                    sp_indices.push_back(i);
+                } else {
+                    sp.alive = false; // (another .sco's mesh: not this object any more)
+                    renderer.set_chunk_visible(sp.chunk, false);
+                }
             }
             if (sp_indices.empty()) {
-                // Undo restore / killed GPU: take newest dead places only (not all ghosts).
-                for (std::size_t i = scene_places.size(); i-- > 0;) {
-                    if (scene_places[i].object_id != o.id) continue;
-                    sp_indices.push_back(i);
+                // Undo restore / killed GPU: the newest spawn of its current .sco only. A spawn appends all its places
+                // together, in mesh order (the .x parts of one mesh share its index): from the newest place back, until
+                // another object's place, an index that goes up (an older spawn) or a mesh index seen again that is not
+                // a part of an .x.
+                std::size_t newest = scene_places.size();
+                for (std::size_t i = scene_places.size(); i-- > 0;)
+                    if (scene_places[i].object_id == o.id && of_cur_sco(scene_places[i])) {
+                        newest = i;
+                        break;
+                    }
+                if (newest < scene_places.size()) {
+                    // copies of one mesh in a spawn: 1 for an .o3d, its parts for an .x (spawn_x_parts: a place per part)
+                    const auto parts_of = [&](int mi) -> int {
+                        if (mi < 0 || mi >= static_cast<int>(sco->meshes.size()) || sco->meshes[static_cast<std::size_t>(mi)].is_o3d) return 1;
+                        const auto& mf = sco->meshes[static_cast<std::size_t>(mi)].mesh_file;
+                        static std::unordered_map<std::wstring, int> s_parts;
+                        if (const auto it = s_parts.find(mf.native()); it != s_parts.end()) return it->second;
+                        auto xf = xfile::load_x_file(mf);
+                        if (!xf || xf->parts.empty())
+                            for (const auto& cand : {o.sco_path.parent_path() / "model" / mf.filename(), o.sco_path.parent_path() / mf.filename()}) {
+                                xf = xfile::load_x_file(cand);
+                                if (xf && !xf->parts.empty()) break;
+                            }
+                        int n = 0;
+                        if (xf)
+                            for (const auto& p : xf->parts) n += !p.vertices.empty() && !p.indices.empty();
+                        return s_parts[mf.native()] = (std::max)(n, 1);
+                    };
+                    std::unordered_map<int, int> taken;
+                    int prev_mi = (std::numeric_limits<int>::max)();
+                    for (std::size_t i = newest + 1; i-- > 0;) {
+                        const auto& sp = scene_places[i];
+                        if (sp.object_id != o.id || !of_cur_sco(sp) || sp.sco_mesh_index > prev_mi) break;
+                        if (++taken[sp.sco_mesh_index] > parts_of(sp.sco_mesh_index)) break; // (an older spawn's copy)
+                        prev_mi = sp.sco_mesh_index;
+                        sp_indices.push_back(i);
+                    }
                 }
                 std::reverse(sp_indices.begin(), sp_indices.end());
+            }
+            if (sp_indices.empty()) {
+                // nothing of this .sco was ever built for it (it was another .sco until now): build it
+                const auto [tgx, tgy] = tile_grid_for_object_id(o.id);
+                spawn_one_object_gpu(o, tgx, tgy); // (and on: its attached children follow below)
             }
             // Each place knows the .sco mesh it was built from (sco_mesh_index). Matching places to meshes by
             // order put a mesh under another mesh's root transform whenever one had been skipped at spawn: the
@@ -1249,13 +1334,27 @@
             bool any_alive = false;
             std::size_t newest_dead = static_cast<std::size_t>(-1);
             for (std::size_t i = 0; i < scene_places.size(); ++i) {
-                if (scene_places[i].object_id != o.id) continue;
-                if (scene_places[i].alive) any_alive = true;
+                auto& sp0 = scene_places[i];
+                if (sp0.object_id != o.id) continue;
+                if (!of_cur_sco(sp0)) { // (another .sco's mesh, e.g. that of an undone replace)
+                    if (sp0.alive) {
+                        sp0.alive = false;
+                        renderer.set_chunk_visible(sp0.chunk, false);
+                    }
+                    continue;
+                }
+                if (sp0.alive) any_alive = true;
                 else newest_dead = i;
+            }
+            if (!any_alive && newest_dead == static_cast<std::size_t>(-1) && !is_tree) {
+                // nothing of this .sco is left for it (only another .sco's, now hidden): build it again, as the
+                // branch above does - else the object stayed in the data with nothing drawn
+                const auto [tgx, tgy] = tile_grid_for_object_id(o.id);
+                spawn_one_object_gpu(o, tgx, tgy);
             }
             for (std::size_t i = 0; i < scene_places.size(); ++i) {
                 auto& sp = scene_places[i];
-                if (sp.object_id != o.id) continue;
+                if (sp.object_id != o.id || !of_cur_sco(sp)) continue;
                 // Prefer live GPU; if none, revive only the newest dead place (avoid 0,0,0 ghosts).
                 if (any_alive) {
                     if (!sp.alive) continue;
@@ -2364,10 +2463,68 @@
     // "Conjunto de spline": while part 0 of a set stands for the whole set (selected, mode on) the .map keeps the
     // real part 0, kept here by id (mod_spline_sets)
     std::unordered_map<std::int32_t, map::SplineInst> spline_set_stash;
+    // Which .map each object / street goes into: exactly one. Maps lean things over a tile's edge, also where there is no
+    // tile beside it; "what lies in the tile, 1 m around it included" lost those on the first save and wrote what was
+    // near an edge into both tiles. What came in a tile near or past its edge stays in it while it is not moved
+    // (remembered, so an undo after a save puts it back there); anything else goes where it stands, or into the nearest.
+    struct EdgeHome {
+        std::int32_t gx, gy;
+        float lx, ly;
+    };
+    std::unordered_map<std::int32_t, std::vector<EdgeHome>> edge_home_obj, edge_home_spl;
+    std::unordered_set<std::int64_t> edge_noted; // tiles looked at since they came in
+    auto note_edge_homes = [&](bool only_new = false) {
+        for (const auto& tile : world.tiles()) {
+            if (!edge_noted.insert(tile_key(tile.grid_x, tile.grid_y)).second && only_new) continue;
+            const float size_m = tile_size_at(tile.grid_x, tile.grid_y);
+            const auto note = [&](auto& homes, std::int32_t id, float lx, float ly) {
+                constexpr float in = 0.1f;
+                if (lx > in && ly > in && lx < size_m - in && ly < size_m - in) return;
+                auto& v = homes[id];
+                for (const auto& h : v)
+                    if (h.gx == tile.grid_x && h.gy == tile.grid_y && std::fabs(h.lx - lx) < 0.02f && std::fabs(h.ly - ly) < 0.02f) return;
+                v.push_back({tile.grid_x, tile.grid_y, lx, ly});
+            };
+            for (const auto& o : tile.objects) note(edge_home_obj, o.id, o.position.x, o.position.y);
+            for (const auto& s : tile.splines) note(edge_home_spl, s.id, s.position.x, s.position.y);
+        }
+    };
+    struct TileSpot {
+        std::int32_t gx, gy;
+        float x, y, size;
+    };
+    auto tile_spots = [&]() {
+        std::vector<TileSpot> v;
+        for (const auto& tile : world.tiles()) {
+            const auto [x, y] = tile_rel(tile.grid_x, tile.grid_y);
+            v.push_back({tile.grid_x, tile.grid_y, x, y, tile_size_at(tile.grid_x, tile.grid_y)});
+        }
+        return v;
+    };
+    // (a tile that went out of memory still has in its file what leaned over its edge: that is nobody else's to write)
+    auto file_tile_of = [&](const std::vector<TileSpot>& spots, const std::unordered_map<std::int32_t, std::vector<EdgeHome>>& homes,
+                           std::int32_t id, float x, float y) -> std::pair<std::int32_t, std::int32_t> {
+        if (const auto it = homes.find(id); it != homes.end())
+            for (const auto& h : it->second) {
+                const auto [hx, hy] = tile_rel(h.gx, h.gy);
+                if (std::fabs(x - hx - h.lx) < 0.05f && std::fabs(y - hy - h.ly) < 0.05f) return {h.gx, h.gy};
+            }
+        const TileSpot* best = nullptr;
+        float best_d = 1e30f;
+        for (const auto& t : spots) {
+            const float lx = x - t.x, ly = y - t.y;
+            if (lx >= 0.f && ly >= 0.f && lx < t.size && ly < t.size) return {t.gx, t.gy};
+            const float d = std::hypot((std::max)({0.f, -lx, lx - t.size}), (std::max)({0.f, -ly, ly - t.size}));
+            if (d < best_d) best_d = d, best = &t;
+        }
+        return best ? std::pair{best->gx, best->gy} : std::pair<std::int32_t, std::int32_t>{0, 0};
+    };
     auto sync_tile_lists_only = [&](map::MapTileData& tile) {
+        note_edge_homes(); // (before the lists are made anew)
+        const auto spots = tile_spots();
+        const std::pair<std::int32_t, std::int32_t> here{tile.grid_x, tile.grid_y};
         const map::MapTileData before_sync = tile;
         const auto [rx, ry] = tile_rel(tile.grid_x, tile.grid_y);
-        const float size_m = tile_size_at(tile.grid_x, tile.grid_y);
         tile.objects.clear();
         tile.splines.clear();
         std::unordered_set<std::int32_t> attach_child_ids;
@@ -2377,9 +2534,9 @@
             if (attach_child_ids.count(o.id)) continue;
             // an unsaved junction preview (Cruce tab) is only on screen: it never goes into a .map
             if (o.sco_path.native().find(L"_junction_preview") != std::wstring::npos) continue;
+            if (file_tile_of(spots, edge_home_obj, o.id, o.position.x, o.position.y) != here) continue;
             const float lx = o.position.x - rx;
             const float ly = o.position.y - ry;
-            if (lx < -1.f || ly < -1.f || lx > size_m + 1.f || ly > size_m + 1.f) continue;
             auto c = o;
             c.position.x = lx;
             c.position.y = ly;
@@ -2391,9 +2548,9 @@
                 if (const auto st_it = spline_set_stash.find(s0.id); st_it != spline_set_stash.end()) sp_src = &st_it->second;
             }
             const auto& s = *sp_src;
+            if (file_tile_of(spots, edge_home_spl, s.id, s.position.x, s.position.y) != here) continue;
             const float lx = s.position.x - rx;
             const float ly = s.position.y - ry;
-            if (lx < -1.f || ly < -1.f || lx > size_m + 1.f || ly > size_m + 1.f) continue;
             auto c = s;
             c.set_collapsed = false;
             c.position.x = lx;
@@ -2707,6 +2864,57 @@
         return omsi::ui::i18n::tr_lit(" — en el mapa (") + std::to_string(n) +
                omsi::ui::i18n::tr_lit(" archivos) + punto de restauración");
     };
+    // What went from one tile to another is written in both (only the new one: it would be in the two files), and what was
+    // moved past the edge of the map in the tile it is kept in.
+    auto mark_tiles_that_trade = [&]() {
+        note_edge_homes();
+        const auto spots = tile_spots();
+        const auto mark = [&](const std::pair<std::int32_t, std::int32_t>& at) {
+            for (const auto& t : spots)
+                if (t.gx == at.first && t.gy == at.second) return mark_tile_dirty(at.first, at.second);
+        };
+        const auto check = [&](const auto& items, const auto& homes, auto list) {
+            struct At {
+                std::pair<std::int32_t, std::int32_t> tile;
+                float x, y;
+            };
+            std::unordered_multimap<std::int32_t, At> now;
+            now.reserve(items.size());
+            for (const auto& i : items) now.emplace(i.id, At{file_tile_of(spots, homes, i.id, i.position.x, i.position.y), i.position.x, i.position.y});
+            for (const auto& tile : world.tiles()) {
+                const std::pair<std::int32_t, std::int32_t> here{tile.grid_x, tile.grid_y};
+                const auto [rx, ry] = tile_rel(tile.grid_x, tile.grid_y);
+                const float size_m = tile_size_at(tile.grid_x, tile.grid_y);
+                for (const auto& was : list(tile)) {
+                    const auto [a, b] = now.equal_range(was.id);
+                    if (a == b) continue; // (deleted: its tile was marked then)
+                    const At* same = nullptr;
+                    for (auto it = a; it != b; ++it)
+                        if (it->second.tile == here) same = &it->second;
+                    if (!same) {
+                        mark_tile_dirty(tile.grid_x, tile.grid_y);
+                        for (auto it = a; it != b; ++it) mark(it->second.tile);
+                        continue;
+                    }
+                    const float lx = same->x - rx, ly = same->y - ry;
+                    if (std::next(a) == b && (lx < 0.f || ly < 0.f || lx > size_m || ly > size_m) &&
+                        (std::fabs(lx - was.position.x) > 0.02f || std::fabs(ly - was.position.y) > 0.02f))
+                        mark_tile_dirty(tile.grid_x, tile.grid_y);
+                }
+            }
+            // an edit marks the tile it was made over: what leans over its tile's edge is written with its own
+            for (const auto& [id, h] : homes) {
+                const auto [a, b] = now.equal_range(id);
+                for (auto it = a; it != b; ++it) {
+                    const auto* over = find_tile_mut_xy(it->second.x, it->second.y);
+                    if (over && it->second.tile != std::pair{over->grid_x, over->grid_y} && dirty_tile_keys.count(tile_dirty_key(over->grid_x, over->grid_y)))
+                        mark(it->second.tile);
+                }
+            }
+        };
+        check(edit_objects, edge_home_obj, [](const map::MapTileData& t) -> const auto& { return t.objects; });
+        check(edit_splines, edge_home_spl, [](const map::MapTileData& t) -> const auto& { return t.splines; });
+    };
     auto begin_save_job = [&]() -> bool {
         if (view_only) {
             panel.set_status(omsi::ui::i18n::tr_lit("Modo solo visualización — guardar bloqueado"));
@@ -2731,6 +2939,7 @@
         }
         if (cfg.beamng) return bng_save_hook ? bng_save_hook() : false; // no OMSI tiles in BeamNG mode
         if (flush_terrain_for_save) flush_terrain_for_save();
+        mark_tiles_that_trade();
         save_job_queue.clear();
         for (auto& tile : world.tiles_mut()) {
             if (dirty_tile_keys.count(tile_dirty_key(tile.grid_x, tile.grid_y)))

@@ -71,11 +71,17 @@ typedef struct OoWheelState {
     int32_t on_ground, driven, axle, side, dots;
 } OoWheelState;
 int32_t oo_volume_wheels(OoBus* bus, int32_t on); /* returns the wheels that have them */
+int32_t oo_wheel_strips(OoBus* bus, int32_t on); /* the whole tread in strips, after oo_volume_wheels; returns 1 when on */
 int32_t oo_wheel_count(OoBus* bus);
 int32_t oo_wheel_setup_get(OoBus* bus, int32_t i, OoWheelSetup* out);
 int32_t oo_wheel_setup_set(OoBus* bus, int32_t i, const OoWheelSetup* setup);
 int32_t oo_wheel_state(OoBus* bus, int32_t i, OoWheelState* out);
 size_t oo_wheel_dots(OoBus* bus, int32_t i, float* out, size_t cap); /* x y z against the hub, N */
+/* a kerb at its flank: m pressed in, N out, N along, N up, x y z against the hub, side (-1 left, 1 right); returns 1 while touched */
+int32_t oo_wheel_flank(OoBus* bus, int32_t i, float* out8);
+/* bends a drawn tyre (tread radius drawn) over the ground the physics has it on; n points of 3 floats in the wheel's
+   frame (right, ahead, up, from the hub); returns 1 when any moved */
+int32_t oo_wheel_bend(OoBus* bus, int32_t i, float drawn, float* points, size_t n);
 /* the ground at (x, y): the highest face at or under top (returns 1) and the lowest one over it (2; both: 3), called from
    the physics thread; null takes it back (thread ended first) */
 typedef int32_t (*OoSharedGroundFn)(void* user, double x, double y, double top, double* out_below, double* out_above);
@@ -179,6 +185,8 @@ size_t oo_bus_coronas(OoBus* bus, float* out, size_t cap);
 size_t oo_bus_interior_lights(OoBus* bus, float* out, size_t cap);
 /* every AI car / towed section: x y half_length half_width (4 floats each) */
 size_t oo_traffic_bodies(OoTraffic* t, float* out, size_t cap);
+/* the same as boxes that are turned: middle x y, z, forward x y, half length, half width, speed (8 floats each) */
+size_t oo_traffic_boxes(OoTraffic* t, float* out, size_t cap);
 /* the phase the editor shows for light `light` of crossing `object_id`: the traffic obeys it */
 int32_t oo_traffic_light_set(OoTraffic* t, int64_t object_id, int32_t light, int32_t state);
 /* a timetable bus on its trip: entries = (owner id, path index) pairs of the trip's track, stops = (x, y, object id,

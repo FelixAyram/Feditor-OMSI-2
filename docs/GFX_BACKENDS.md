@@ -48,6 +48,15 @@ el dispositivo, se cae dentro del driver mientras arranca, o tres arranques segu
 marcada con la versión de su driver y el editor se reinicia solo con otra; si fallan todas, sigue la cadena de backends.
 Un driver nuevo, volver a elegirla o elegir "Automática" borra la marca. Todo está en `gfx_gpu.txt`, junto al exe.
 
+Cómo se vigila el arranque:
+- La marca `start` se escribe **antes** de pedirle nada al driver (también con Vulkan y OpenGL). Si el proceso
+  desaparece sin avisar, el arranque siguiente la encuentra: alcanza con una vez si se estaba creando el renderer, y con dos
+  seguidas si ya estaba listo y faltaba el mapa. Cerrar a mano no cuenta, ni otra ventana del editor que siga abierta.
+- Un backend que falla queda anotado (`failed`, `none`) y no se vuelve a probar en cada arranque, hasta elegirlo a mano o
+  hasta la próxima versión. El modo sigue siendo Automático.
+- FSR 3.1 tiene su propia marca (`fsr`): si el editor se cierra en sus primeras 90 imágenes, se apaga FSR, no la placa.
+- El reinicio abre el mapa que se había elegido, y el editor dice una vez qué falló y qué se usa.
+
 ## Backend OpenGL (2026-12)
 No hay capa D3D12→OpenGL, así que el renderer D3D12 sigue siendo el dueño de todo y OpenGL dibuja:
 

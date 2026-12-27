@@ -2,6 +2,7 @@
 
 // What OpenStreetMap has round the crossings that tells of their shape: zebras, lights, signs, islands, kerbs, footways.
 void Gen::load_hints() {
+    isles = traffic_islands(osm, fr);
     std::vector<std::pair<std::int64_t, CrossHint>> v;
     const auto note = [](const Tags& t, std::initializer_list<const char*> keys) {
         std::string s;
@@ -68,6 +69,47 @@ std::vector<CrossHint> Gen::hints_at(V2d c, double r) {
         if (d > r) continue;
         out.push_back(q);
         for (auto& p : out.back().at) p = p - c; // (the arms' own coordinates)
+    }
+    return out;
+}
+
+// The traffic islands mapped on a crossing's own ground, from its middle.
+std::vector<editor::RealIsland> Gen::mapped_islands(int ci) {
+    std::call_once(hints_once, [&] { load_hints(); });
+    const auto& c = net.clusters[static_cast<std::size_t>(ci)];
+    double reach = 22; // as far as its mouths
+    for (const int ei : c.edges) {
+        const auto& e = net.edges[static_cast<std::size_t>(ei)];
+        if (e.pieces.empty()) continue;
+        for (const bool b : {false, true})
+            if ((b ? e.b : e.a) == ci) reach = (std::max)(reach, len(spot(e, b ? e.length : 0.0).p - c.c));
+    }
+    reach = (std::min)(reach + 8, 90.0);
+    std::vector<editor::RealIsland> out;
+    for (const auto& i : isles) {
+        double d = 1e9;
+        for (std::size_t k = 0; k < i.rim.size(); ++k) d = (std::min)(d, seg_dist(c.c, i.rim[k], i.rim[(k + 1) % i.rim.size()]));
+        if (d > reach) continue;
+        // (a long median: what is within reach of it)
+        std::vector<V2d> p;
+        for (const V2d q : i.rim) p.push_back(q - c.c);
+        for (const V2d n : {V2d{1, 0}, V2d{-1, 0}, V2d{0, 1}, V2d{0, -1}}) {
+            std::vector<V2d> w;
+            for (std::size_t k = 0; k < p.size(); ++k) {
+                const V2d a = p[k], b = p[(k + 1) % p.size()];
+                const double x = reach - dot(a, n), y = reach - dot(b, n);
+                if (x >= 0) w.push_back(a);
+                if ((x >= 0) != (y >= 0)) w.push_back(a + (b - a) * (x / (x - y)));
+            }
+            p = std::move(w);
+        }
+        double area = 0;
+        for (std::size_t k = 0; k < p.size(); ++k) area += 0.5 * cross(p[k], p[(k + 1) % p.size()]);
+        if (p.size() < 3 || area < 2) continue;
+        editor::RealIsland q;
+        for (const V2d v : p) q.x.push_back(static_cast<float>(v.x)), q.y.push_back(static_cast<float>(v.y));
+        q.green = i.green, q.mapped = true;
+        out.push_back(std::move(q));
     }
     return out;
 }

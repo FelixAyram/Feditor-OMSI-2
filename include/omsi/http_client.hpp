@@ -14,6 +14,8 @@ struct HttpResponse {
     std::string error;
     // From Content-Length or Content-Range total (bytes A-B/TOTAL). 0 if unknown.
     std::uint64_t content_length = 0;
+    // Seconds the server asks to be left alone (Retry-After, a number or a date). 0 if it does not say.
+    int retry_after = 0;
 };
 
 [[nodiscard]] HttpResponse http_get(const std::wstring& url);

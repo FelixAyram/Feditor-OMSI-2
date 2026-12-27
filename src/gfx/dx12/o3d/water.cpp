@@ -231,11 +231,12 @@ float4 ps_water(WaPS i) : SV_TARGET {
 )";
 
 const char* const kPrecipBody = R"(
-struct PrPS { float4 pos : SV_POSITION; float4 col : COLOR0; };
+struct PrPS { float4 pos : SV_POSITION; float4 col : COLOR0; float s : TEXCOORD0; };
 PrPS vs_precip(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     PrPS o;
     o.pos = float4(0.0, 0.0, 2.0, 1.0); // off-screen unless an active particle
     o.col = float4(0.0, 0.0, 0.0, 0.0);
+    o.s = 0.0;
     int type = (int)gExtra.z;
     float inten = gExtra.y;
     if (type <= 0 || inten <= 0.0) return o;
@@ -270,6 +271,11 @@ PrPS vs_precip(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     if (type == 1) {
         // Rain streak: thin camera-facing quad along the vertical.
         float halfLen = 0.45;
+#ifdef SOFT_EDGE
+        // (one sample a pixel, FSR 3.1 or no MSAA: the quad a pixel wider each side, where ps_precip fades it)
+        s *= 1.0 + 0.002 * max(mul(float4(p, 1.0), gViewProj).w, 0.0) / 0.012;
+        o.s = s;
+#endif
         world = p + float3(0.0, 0.0, 1.0) * ((u * 2.0 - 1.0) * halfLen) + side * (s * 0.012);
         o.col = float4(float3(0.72, 0.78, 0.9), 0.42 * inten);
     } else {
@@ -281,7 +287,14 @@ PrPS vs_precip(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     o.pos = mul(float4(world, 1.0), gViewProj);
     return o;
 }
-float4 ps_precip(PrPS i) : SV_TARGET { return i.col; }
+float4 ps_precip(PrPS i) : SV_TARGET {
+#ifdef SOFT_EDGE
+    // the part of the pixel the streak covers
+    const float w = max(fwidth(i.s), 1e-4);
+    i.col.a *= saturate((1.0 - i.s) / w + 0.5) + saturate((1.0 + i.s) / w + 0.5) - 1.0;
+#endif
+    return i.col;
+}
 )";
 
 // The glow of a lit lamp: [light_enh] / [light_enh_2] of vehicles, traffic lights and signs, and the street lamps by
@@ -444,14 +457,10 @@ float shaftNoise(float2 p) {
 float shaftSceneDepth(float2 ndc) {
     float2 uv = float2(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
 #if SHAFT_MS
-    uint dw = 0, dh = 0, dn = 0;
-    gSceneDepth.GetDimensions(dw, dh, dn);
-    int2 px = (int2)clamp(uv * float2(dw, dh), float2(0.0, 0.0), float2(dw, dh) - 1.0);
+    int2 px = (int2)clamp(uv * gStar.zw, float2(0.0, 0.0), gStar.zw - 1.0); // (what is drawn: maybe a corner of the depth)
     return gSceneDepth.Load(px, 0);
 #else
-    uint dw = 0, dh = 0;
-    gSceneDepth.GetDimensions(dw, dh);
-    int2 px = (int2)clamp(uv * float2(dw, dh), float2(0.0, 0.0), float2(dw, dh) - 1.0);
+    int2 px = (int2)clamp(uv * gStar.zw, float2(0.0, 0.0), gStar.zw - 1.0);
     return gSceneDepth.Load(int3(px, 0));
 #endif
 }
@@ -656,7 +665,8 @@ bool sw_create_water_precip_pipelines(HelloO3dRenderer::Impl& d) {
     sw_default_pso_desc(d, pp);
     pp.InputLayout = {nullptr, 0}; // procedural quads from SV_VertexID / SV_InstanceID
     set_blend_alpha(pp);
-    d.sw.precip_pso = sw_make_pso(d, kPrecipBody, "vs_precip", "ps_precip", pp);
+    const std::string precip_src = std::string(d.msaa_samples > 1 ? "" : "#define SOFT_EDGE 1\n") + kPrecipBody;
+    d.sw.precip_pso = sw_make_pso(d, precip_src.c_str(), "vs_precip", "ps_precip", pp);
 
     D3D12_GRAPHICS_PIPELINE_STATE_DESC cp{};
     sw_default_pso_desc(d, cp);
@@ -948,7 +958,7 @@ bool shaft_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::
     }
     const D3D12_GPU_VIRTUAL_ADDRESS cb = sw_bind_common(d, frame, kSwPassShafts, vp_w, vp_h);
     const std::uint32_t hw = static_cast<std::uint32_t>(vp_w) / 2u, hh = static_cast<std::uint32_t>(vp_h) / 2u;
-    const bool half = !dbg && !shaft_full_size() && shaft_half_target(d, hw, hh);
+    const bool half = !dbg && !shaft_full_size() && shaft_half_target(d, (std::max)(hw, d.scene_max_w / 2u), (std::max)(hh, d.scene_max_h / 2u)); // (one for every dynamic scale)
     if (resolved_rtv && !half) return false;
     // The scene depth is sampled while bound read-only: DEPTH_READ state plus the read-only DSV (no write hazard).
     const D3D12_RESOURCE_BARRIER to_read = dx12_transition_barrier(

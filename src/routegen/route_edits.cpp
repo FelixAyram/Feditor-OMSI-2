@@ -4,8 +4,10 @@
 #include <cstdlib>
 #include <istream>
 #include <locale>
+#include <map>
 #include <ostream>
 #include <sstream>
+#include <tuple>
 
 namespace omsi::routegen {
 
@@ -112,7 +114,42 @@ int cycle_sides(const Tags& t, bool left_hand) {
     return left_of_traffic != against ? 1 : 2;
 }
 
+// "feditor:lanes": where nobody counted a street's lanes, as many as its kind mostly has round here. (One-way streets of a
+// neighbourhood have two in Buenos Aires and one in Innsbruck or Viareggio: no one number does for the world.)
+static void tell_lanes(OsmData& d) {
+    std::map<std::pair<std::string, bool>, std::vector<int>> had;
+    const auto kind = [](const Tags& t, std::pair<std::string, bool>& k) {
+        if (!drivable(t)) return false;
+        const std::string& h = tag(t, "highway");
+        if (tag(t, "access") == "no" || tag(t, "motor_vehicle") == "no") return false; // (buses only)
+        if (h != "primary" && h != "secondary" && h != "tertiary" && h != "unclassified" && h != "residential") return false;
+        const auto& j = tag(t, "junction");
+        if (j == "roundabout" || j == "circular") return false;
+        bool against = false;
+        k = {h, one_way(t, against)};
+        return true;
+    };
+    std::pair<std::string, bool> k;
+    std::map<std::tuple<std::string, bool, std::string>, std::vector<int>> same; // (the rest of that very street says more)
+    for (const auto& [id, w] : d.ways)
+        if (const int n = std::atoi(tag(w.tags, "lanes").c_str()); n > 0 && n <= 12 && tag(w.tags, "turn:lanes").empty() && kind(w.tags, k)) { // (wider just before a crossing)
+            had[k].push_back(n);
+            if (const auto& name = tag(w.tags, "name"); !name.empty()) same[{k.first, k.second, name}].push_back(n);
+        }
+    for (auto& [q, v] : same) std::sort(v.begin(), v.end());
+    for (auto& [q, v] : had) std::sort(v.begin(), v.end());
+    for (auto& [id, w] : d.ways) {
+        if (!tag(w.tags, "lanes").empty() || !kind(w.tags, k)) continue;
+        int n = 0;
+        if (const auto s = same.find({k.first, k.second, tag(w.tags, "name")}); s != same.end()) n = s->second[(s->second.size() - 1) / 2];
+        else if (const auto it = had.find(k); it != had.end() && it->second.size() >= 8) n = it->second[it->second.size() / 2];
+        if (n <= 0) continue;
+        set_tag(w.tags, "feditor:lanes", std::to_string(k.second ? n : (std::max)(2, n)));
+    }
+}
+
 void apply_edits(OsmData& d, const RouteEdits& e, bool left_hand) {
+    tell_lanes(d);
     for (const auto& [id, l] : e.lanes) {
         const auto it = d.ways.find(id);
         if (it == d.ways.end() || !drivable(it->second.tags) || (l.fwd < 0 && l.back < 0)) continue;

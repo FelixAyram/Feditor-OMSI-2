@@ -148,6 +148,24 @@ HttpResponse request(const std::wstring& method, const std::wstring& url, const 
                         &status, &status_size, WINHTTP_NO_HEADER_INDEX);
     out.status = static_cast<int>(status);
 
+    { // Retry-After: seconds, or a date
+        wchar_t ra[128]{};
+        DWORD ra_sz = sizeof(ra);
+        if (WinHttpQueryHeaders(req, WINHTTP_QUERY_RETRY_AFTER, WINHTTP_HEADER_NAME_BY_INDEX, ra, &ra_sz, WINHTTP_NO_HEADER_INDEX)) {
+            constexpr long long kDay = 24 * 3600;
+            long long secs = 0;
+            SYSTEMTIME at{};
+            FILETIME then{}, now{};
+            if (ra[0] >= L'0' && ra[0] <= L'9') secs = _wcstoi64(ra, nullptr, 10);
+            else if (WinHttpTimeToSystemTime(ra, &at) && SystemTimeToFileTime(&at, &then)) {
+                GetSystemTimeAsFileTime(&now);
+                const auto ticks = [](const FILETIME& f) { return static_cast<long long>((static_cast<unsigned long long>(f.dwHighDateTime) << 32) | f.dwLowDateTime); };
+                secs = (ticks(then) - ticks(now)) / 10000000;
+            }
+            out.retry_after = static_cast<int>(secs < 0 ? 0 : secs > kDay ? kDay : secs);
+        }
+    }
+
     // Content-Length / Content-Range total (for ZIP EOCD / surgical extracts).
     {
         wchar_t cr[128]{};

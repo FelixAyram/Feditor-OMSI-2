@@ -113,6 +113,7 @@ struct Edge {
     std::vector<char> drop;             // as grade: a street right beside it lies lower
     std::vector<std::pair<double, double>> over;  // (where, half width) of what passes sunk under it
     std::vector<std::pair<double, double>> under; // and of what passes over it, sunk itself
+    std::vector<double> rail_over;                // (where) a railway passes over it, sunk itself: it gets its own deck
     [[nodiscard]] double base_at(double s, const std::function<double(V2d)>& ground) const;
     [[nodiscard]] double lift_at(double s) const;
     [[nodiscard]] bool drops(double s0, double s1) const; // drop, anywhere in between
@@ -149,6 +150,7 @@ struct Pass { // the edge `up` passes over `low` (-1 and less: a railway), at su
 struct Network {
     std::vector<Edge> edges;
     std::vector<Pass> passes; // (solve_levels)
+    int rails_laid = 0;       // so many of the rails solve_levels is given, the first ones, get a track on the map
     std::vector<Cluster> clusters;
     std::unordered_map<std::int64_t, int> node_cluster;
     // OSM segment (from, to) -> edge * 2 + (1: against its direction)
@@ -221,6 +223,15 @@ std::vector<Edge> bike_paths(const OsmData& d, const Frame& fr, const RouteEdits
 // The railways and tramways on the ground, the ways that run on into each other as one. wanted: is a place wanted?
 // A map has the tiles within this of its lines: the side streets' first block fits on them.
 constexpr double kSideTiles = 100.0;
+// The traffic islands mapped as areas (the pieces one is drawn in - grass, the paved part walkers cross - made one again),
+// anticlockwise.
+struct Island {
+    std::vector<V2d> rim;
+    bool green = false;
+};
+std::vector<Island> traffic_islands(const OsmData& d, const Frame& fr);
+// The railways on the ground, as lines; the first `laid` of them are the ones rail_paths lays, the others are yards.
+std::vector<std::vector<V2d>> ground_rails(const OsmData& d, const Frame& fr, int& laid);
 std::vector<Edge> rail_paths(const OsmData& d, const Frame& fr, const std::function<bool(V2d)>& wanted);
 
 } // namespace omsi::routegen

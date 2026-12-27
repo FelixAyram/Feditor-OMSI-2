@@ -52,8 +52,15 @@ struct Set {
     std::vector<std::string> file, picture; // by sheet: its texture on a map, the picture it is made from
     std::vector<double> side, tall;         // and its width and height, texels
     std::vector<int> bare;                  // of f: walls towards the neighbours
+    std::string walls;                      // those bare walls again, in a texture of their own that repeats (wall_strip)
     bool barrio = false;
 };
+// A blind wall made of pieces of a sheet took two triangles for every 4 x 3.2 m: half of all a dense block had. In a texture
+// of their own the bare walls go on to both sides without end, each beside its mirror image, and up for so many storeys
+// (an even number: every other row begins with the mirrored one).
+constexpr int kWallW = 512, kWallRow = 256, kWallRows = 16;
+int rows_of(const Set& s) { return (std::max)(2, kWallRows / static_cast<int>((std::max)(std::size_t{1}, s.bare.size())) & ~1); }
+int walls_shown(const Set& s) { return (std::min)(static_cast<int>(s.bare.size()), kWallRows / rows_of(s)); }
 
 fs::path pictures();
 std::pair<int, int> jpeg_size(const fs::path& f);
@@ -107,6 +114,7 @@ const Set& set_of(int look) {
                 if (s.side[sheet] <= 0 || q.x + q.w > s.side[sheet] || q.y + q.h > s.tall[sheet]) continue;
                 add(q, q.sheet);
             }
+            if (!s.bare.empty()) s.walls = look_texture(looks[i], "muros");
             if (s.bare.size() == s.f.size()) s = {}; // (nothing to put on a street)
         }
     });
@@ -482,6 +490,46 @@ static Image laid(Image im, int n) {
     return o;
 }
 
+// A piece of a sheet as one of a wall strip's pictures (w x h), without the texels at its edge
+static Image piece_of(const Image& im, const int (&at)[4], int w, int h) {
+    Image o;
+    o.w = w, o.h = h;
+    o.bgr.resize(static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 3);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const double u = at[0] + 0.75 + (at[2] - 1.5) * (x + 0.5) / w - 0.5, v = at[1] + 0.75 + (at[3] - 1.5) * (y + 0.5) / h - 0.5;
+            const int a = static_cast<int>(std::floor(u)), b = static_cast<int>(std::floor(v));
+            const float s = static_cast<float>(u - a), t = static_cast<float>(v - b);
+            const Rgb c[4] = {im.at(a, b), im.at(a + 1, b), im.at(a, b + 1), im.at(a + 1, b + 1)};
+            const auto mix = [&](float Rgb::*k) { return static_cast<std::uint8_t>((std::clamp)((c[0].*k * (1 - s) + c[1].*k * s) * (1 - t) + (c[2].*k * (1 - s) + c[3].*k * s) * t + 0.5f, 0.f, 255.f)); };
+            auto* p = &o.bgr[(static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x)) * 3];
+            p[0] = mix(&Rgb::b), p[1] = mix(&Rgb::g), p[2] = mix(&Rgb::r);
+        }
+    return o;
+}
+// The bare walls of a set one over the other, rows_of() rows of each (add_front_walls has their places)
+static Image wall_strip(const Set& s, const std::vector<Image>& piece) {
+    const int rows = rows_of(s), n = walls_shown(s);
+    Image o;
+    int high = kWallRow;
+    while (high < n * rows * kWallRow) high *= 2;
+    o.w = kWallW, o.h = high;
+    o.bgr.assign(static_cast<std::size_t>(o.w) * static_cast<std::size_t>(o.h) * 3, 128);
+    for (int k = 0; k < n; ++k) {
+        const Image& im = piece[static_cast<std::size_t>(k)];
+        if (!im.ok()) return {};
+        for (int y = 0; y < rows * kWallRow; ++y) {
+            const int row = rows - 1 - y / kWallRow; // (counted from the wall's foot)
+            for (int x = 0; x < kWallW; ++x) {
+                const int in = x % im.w, from = (x / im.w + row) % 2 ? im.w - 1 - in : in;
+                std::copy_n(&im.bgr[(static_cast<std::size_t>(y % kWallRow) * static_cast<std::size_t>(im.w) + static_cast<std::size_t>(from)) * 3], 3,
+                            &o.bgr[(static_cast<std::size_t>(k * rows * kWallRow + y) * static_cast<std::size_t>(kWallW) + static_cast<std::size_t>(x)) * 3]);
+            }
+        }
+    }
+    return o;
+}
+
 bool write_look(int look, const fs::path& dir, const fs::path& from, int source, const fs::path& omsi_root, const std::function<bool()>& stop) {
     static std::mutex one;
     bool ok = true;
@@ -525,24 +573,38 @@ bool write_look(int look, const fs::path& dir, const fs::path& from, int source,
             }
         const int sheets = static_cast<int>(2 * s.file.size());
         std::atomic<int> next{0}, bad{0};
+        const auto linked = [&](const std::string& name) { // (another folder of the map's has it)
+            std::error_code e2;
+            if (from.empty() || !fs::exists(from / name, e2)) return false;
+            fs::create_hard_link(from / name, dir / name, e2);
+            if (e2) fs::copy_file(from / name, dir / name, fs::copy_options::overwrite_existing, e2);
+            return !e2;
+        };
+        const bool strip = !s.walls.empty() && !fs::exists(dir / s.walls, ec) && !linked(s.walls);
+        std::vector<Image> piece(s.bare.size()); // (cut out while their sheets are open)
+        const auto cut = [&](const Image& im, int sheet) {
+            for (std::size_t b = 0; b < s.bare.size(); ++b)
+                if (const Front& f = s.f[static_cast<std::size_t>(s.bare[b])]; f.sheet == sheet) piece[b] = piece_of(im, f.at, kWallW / 2, kWallRow);
+        };
         std::vector<std::thread> v;
         for (int t = 0; t < 3; ++t)
             v.emplace_back([&] {
                 SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
                 for (int k; (k = next++) < static_cast<int>(jobs.size());) {
+                    if (stop && stop()) {
+                        ++bad;
+                        break;
+                    }
                     const Job& j = jobs[static_cast<std::size_t>(k)];
                     std::error_code e2;
                     if (fs::exists(dir / j.to, e2)) continue;
-                    if (!from.empty() && fs::exists(from / j.to, e2)) {
-                        fs::create_hard_link(from / j.to, dir / j.to, e2);
-                        if (e2) fs::copy_file(from / j.to, dir / j.to, fs::copy_options::overwrite_existing, e2);
-                        if (!e2) continue;
-                    }
+                    if (linked(j.to)) continue;
                     Image im;
                     if (!j.game.empty()) im = laid(load_image(j.game), j.times);
                     if (im.ok()) {} // (the game's)
                     else if (fs::exists(j.from, e2)) im = load_image(j.from);
                     else if (k % 2 && k < sheets) im.w = im.h = 8, im.bgr.assign(8 * 8 * 3, 0); // (no picture of its night: all dark)
+                    if (strip && k < sheets && k % 2 == 0 && im.ok()) cut(im, k / 2);
                     const fs::path part = dir / (j.to + ".part"); // (whole or not at all)
                     if (im.ok() && save_dds(part, im)) fs::rename(part, dir / j.to, e2);
                     else e2 = std::make_error_code(std::errc::io_error);
@@ -555,6 +617,21 @@ bool write_look(int look, const fs::path& dir, const fs::path& from, int source,
                 }
             });
         for (auto& t : v) t.join();
+        if (strip && bad == 0) {
+            for (std::size_t b = 0; b < s.bare.size(); ++b) // (of sheets that were there already)
+                if (const int sheet = s.f[static_cast<std::size_t>(s.bare[b])].sheet; !piece[b].ok())
+                    if (const Image im = load_image(src / (s.picture[static_cast<std::size_t>(sheet)] + ".jpg")); im.ok()) cut(im, sheet);
+            const fs::path part = dir / (s.walls + ".part");
+            std::error_code e2;
+            if (save_dds(part, wall_strip(s, piece))) fs::rename(part, dir / s.walls, e2);
+            else e2 = std::make_error_code(std::errc::io_error);
+            if (e2) {
+                log::warn("routegen: look " + l.id + ": " + s.walls + " could not be made");
+                ++bad;
+                std::error_code e3;
+                fs::remove(part, e3);
+            }
+        }
         fs::copy_file(src / "AUTORES.txt", dir / ("asp_" + l.id + "_autores.txt"), fs::copy_options::overwrite_existing, ec);
         ok &= bad == 0;
     }
@@ -675,6 +752,8 @@ void add_front_walls(o3d::WritableMesh& m, const House& h, const std::vector<V2d
         Sheet on;
         const int* at;
         double w, h; // metres
+        const Set* by = nullptr; // (with a wall strip) whose bare wall it is, which of them
+        int strip = -1;
     };
     const auto blank = [&](int what) -> Patch {
         const Set* by = &set;
@@ -687,8 +766,11 @@ void add_front_walls(o3d::WritableMesh& m, const House& h, const std::vector<V2d
             if (by == &set && set.f[static_cast<std::size_t>(k)].sheet == from_.sheet) of.push_back(k);
         if (of.empty()) of = by->bare;
         if (of.empty()) of = look_list(set, h, -1); // (no bare wall at all: rather one of its fronts than a hole)
-        const Front& f = by->f[static_cast<std::size_t>(of[pick(h.look, 2, of.size())])];
-        return {{static_cast<std::uint16_t>(material_of(m, by->file[static_cast<std::size_t>(f.sheet)])), by->side[static_cast<std::size_t>(f.sheet)], by->tall[static_cast<std::size_t>(f.sheet)]}, f.at, f.w, f.h};
+        const int chosen = of[pick(h.look, 2, of.size())];
+        const Front& f = by->f[static_cast<std::size_t>(chosen)];
+        const auto place = std::find(by->bare.begin(), by->bare.end(), chosen);
+        const int strip = by->walls.empty() || place - by->bare.begin() >= walls_shown(*by) ? -1 : static_cast<int>(place - by->bare.begin());
+        return {{static_cast<std::uint16_t>(material_of(m, by->file[static_cast<std::size_t>(f.sheet)])), by->side[static_cast<std::size_t>(f.sheet)], by->tall[static_cast<std::size_t>(f.sheet)]}, f.at, f.w, f.h, by, strip};
     };
     // an upright rectangle on the wall a -> b, from s0 to s1 along it: at[] on the sheet, u and v (0..1, up) of it
     const auto panel = [&](const Sheet& on, V2d a, V2d b, double s0, double s1, double lo, double hi, const int* at, double u0, double u1, double v0, double v1) {
@@ -713,6 +795,34 @@ void add_front_walls(o3d::WritableMesh& m, const House& h, const std::vector<V2d
     const auto bare = [&](V2d a, V2d b, double s0, double s1, double lo, double hi, const Patch& w) {
         const int n = (std::max)(1, static_cast<int>(std::lround((s1 - s0) / w.w))), k = (std::max)(1, static_cast<int>(std::lround((hi - lo) / w.h)));
         const double part = (std::min)(1.0, (s1 - s0) / n / w.w); // (a narrow piece shows less of it rather than all of it squeezed)
+        if (w.strip >= 0 && n * k > 1) { // from the texture that repeats: one piece for as many storeys as it has
+            const int rows = rows_of(*w.by), high = [&] {
+                int q = 1;
+                while (q < walls_shown(*w.by) * rows) q *= 2;
+                return q;
+            }();
+            const Sheet on{static_cast<std::uint16_t>(material_of(m, w.by->walls)), 0, 0};
+            const V2d d = norm(b - a), out = right_of(d);
+            if (hi - lo < 0.01 || s1 - s0 < 0.01) return;
+            for (int j = 0; j < k; j += rows) {
+                const int up = (std::min)(rows, k - j);
+                const double q0 = lo + (hi - lo) * j / k, q1 = lo + (hi - lo) * (j + up) / k;
+                const double foot = static_cast<double>((w.strip + 1) * rows) - 0.004; // (in rows from the top; a texel clear of the next wall's)
+                const double head = foot + 0.008 - (std::min)(static_cast<double>(up), (q1 - q0) / w.h * (k == 1 ? 1.0 : 1e9));
+                const auto id = static_cast<std::uint32_t>(m.vertices.size());
+                for (int i = 0; i < 4; ++i) {
+                    const V2d q = a + d * (i == 1 || i == 2 ? s1 : s0);
+                    o3d::Vertex x{};
+                    x.position[0] = static_cast<float>(q.x), x.position[1] = static_cast<float>(q.y), x.position[2] = static_cast<float>(z0 + (i >= 2 ? q1 : q0));
+                    x.normal[0] = static_cast<float>(out.x), x.normal[1] = static_cast<float>(out.y);
+                    x.uv[0] = i == 1 || i == 2 ? static_cast<float>(n * part * 0.5) : 0.f, x.uv[1] = static_cast<float>((i >= 2 ? head : foot) / high);
+                    m.vertices.push_back(x);
+                }
+                m.triangles.push_back({id, id + 1, id + 2, on.mat});
+                m.triangles.push_back({id, id + 2, id + 3, on.mat});
+            }
+            return;
+        }
         for (int i = 0; i < n; ++i)
             for (int j = 0; j < k; ++j) {
                 const double q0 = lo + (hi - lo) * j / k, q1 = lo + (hi - lo) * (j + 1) / k;

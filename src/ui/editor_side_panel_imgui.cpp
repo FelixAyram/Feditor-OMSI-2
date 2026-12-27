@@ -102,6 +102,7 @@ void EditorSidePanel::imgui_merge_pending(const EditorSidePanelState& ev) {
     merge_flag(pending_.open_catalog_folder, ev.open_catalog_folder);
     merge_flag(pending_.edit_catalog_file, ev.edit_catalog_file);
     merge_flag(pending_.reload_catalog_file, ev.reload_catalog_file);
+    merge_flag(pending_.clear_catalog_added, ev.clear_catalog_added);
     merge_flag(pending_.open_spline_creator, ev.open_spline_creator);
     merge_flag(pending_.open_instance_map, ev.open_instance_map);
     merge_flag(pending_.spline_place_commit, ev.spline_place_commit);

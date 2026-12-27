@@ -446,7 +446,11 @@ void HelloO3dRenderer::record_fxaa_pass(ID3D12GraphicsCommandList* cmd, std::uin
 
     D3D12_VIEWPORT vp{};
     D3D12_RECT sc{};
-    scene_viewport_rect(d.scene_w, d.scene_h, vp, sc);
+    // (a scene drawn in a corner of its targets: the viewport stays whole, so every pixel keeps its place in the textures, and
+    //  only the corner is written. What lies past it is the clear colour, never blended in: its weights stay 0)
+    scene_viewport_rect(d.scene_max_w, d.scene_max_h, vp, sc);
+    sc.right = static_cast<LONG>(d.scene_w);
+    sc.bottom = static_cast<LONG>(d.scene_h);
     cmd->RSSetViewports(1, &vp);
     cmd->RSSetScissorRects(1, &sc);
 
@@ -454,9 +458,9 @@ void HelloO3dRenderer::record_fxaa_pass(ID3D12GraphicsCommandList* cmd, std::uin
     cmd->SetDescriptorHeaps(1, heaps);
     cmd->SetGraphicsRootSignature(d.fxaa_root_signature.Get());
 
-    const float metrics[4] = {1.f / static_cast<float>((std::max)(d.scene_w, 1u)),
-                              1.f / static_cast<float>((std::max)(d.scene_h, 1u)),
-                              static_cast<float>(d.scene_w), static_cast<float>(d.scene_h)};
+    const float metrics[4] = {1.f / static_cast<float>((std::max)(d.scene_max_w, 1u)),
+                              1.f / static_cast<float>((std::max)(d.scene_max_h, 1u)),
+                              static_cast<float>(d.scene_max_w), static_cast<float>(d.scene_max_h)};
     cmd->SetGraphicsRoot32BitConstants(0, 4, metrics, 0);
     cmd->SetGraphicsRootDescriptorTable(2, d.smaa_aux_srv_gpu);
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

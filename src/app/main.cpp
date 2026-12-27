@@ -820,22 +820,22 @@ int main(int argc, char** argv) {
         const auto last_map = omsi::options::resolve_last_map(game_opts);
 #ifdef _WIN32
         // Normal start: straight into the editor with the last map and the map explorer (thumbnails) open on top,
-        // instead of the old list window. Shift held while opening (or no last map yet) = the classic launcher.
+        // instead of the old list window, also the first time or when the last map is gone.
         {
-            static bool s_first_pick = true;
-            const bool shift_held = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-            const bool classic = std::getenv("FEDITOR_CLASSIC_LAUNCHER") != nullptr;
-            if (s_first_pick && !shift_held && !classic && last_map && std::filesystem::exists(*last_map)) {
-                s_first_pick = false;
+            std::error_code fec;
+            const auto tmpl = omsi::map::omsi_new_map_template(omsi_root) / "global.cfg";
+            const bool has_tmpl = std::filesystem::exists(tmpl, fec), has_last = last_map && std::filesystem::exists(*last_map, fec);
+            const auto any = has_tmpl || has_last ? std::vector<std::filesystem::path>{} : omsi::map::discover_maps(omsi_root / "maps");
+            if (has_tmpl || has_last || !any.empty()) {
                 omsi::launcher::LaunchSelection sel{};
                 sel.omsi_root = omsi_root;
-                sel.global_cfg = *last_map;
-                sel.entrypoint_index = game_opts.last_entrypoint_index;
+                sel.global_cfg = has_last ? *last_map : any.empty() ? tmpl : any.front();
+                sel.entrypoint_index = has_last ? game_opts.last_entrypoint_index : 0;
+                sel.view_only = !has_last;
                 sel.confirmed = true;
                 // no map is loaded before one is picked: OMSI's own empty template (one blank tile, view-only, never
                 // remembered as the last map) stands behind the explorer until a map is chosen there
-                if (const auto tmpl = omsi::map::omsi_new_map_template(omsi_root) / "global.cfg";
-                    std::getenv("FEDITOR_START_LAST_MAP") == nullptr && std::filesystem::exists(tmpl)) {
+                if (std::getenv("FEDITOR_START_LAST_MAP") == nullptr && has_tmpl) {
                     sel.global_cfg = tmpl;
                     sel.entrypoint_index = 0;
                     sel.view_only = true;
@@ -844,42 +844,26 @@ int main(int argc, char** argv) {
                 save_game_pref("omsi");
                 omsi::ui::map_hub::set_context(omsi_root, {});
                 omsi::ui::map_hub::open_browser();
-                omsi::log::info("start: last map + map explorer: " + last_map->string());
+                omsi::log::info("start: map explorer over " + omsi::path_text(sel.global_cfg));
                 break;
             }
-            s_first_pick = false;
-        }
-#endif
-        auto picked = omsi::launcher::show_launcher(omsi_root, last_map.value_or(std::filesystem::path{}),
-                                                    game_opts.last_entrypoint_index);
-        if (picked && picked->switch_to_beamng) {
-            // Only the preference changes here: it is saved once the BeamNG launcher confirms.
-            omsi::log::info("launcher -> BeamNG.drive");
-            want_beamng = true;
+            // no maps at all in that folder: another one is asked for
+            omsi::ui::dark::message_box(nullptr, omsi::ui::i18n::tr_litw(L"En esa carpeta de OMSI 2 no hay mapas.\n\nElegí la carpeta donde está Omsi.exe."),
+                                        L"Feditor", MB_OK | MB_ICONWARNING);
+            const auto dir = omsi::launcher::browse_omsi_root(nullptr);
+            if (!dir) {
+                omsi::log::info("no OMSI folder with maps chosen");
+                omsi::log::shutdown();
+                return 0;
+            }
+            if (omsi::options::is_valid_omsi_root(*dir)) {
+                omsi_root = dir->lexically_normal();
+                omsi::options::save_omsi_root(omsi_root);
+                game_opts = omsi::options::load_options(omsi_root);
+            }
             continue;
         }
-        if (picked && picked->confirmed) {
-            save_game_pref("omsi");
-#ifdef _WIN32
-            // "Gráficos" combo: remember it; a backend other than the running one restarts straight into the map.
-            const auto gk = static_cast<omsi::gfx::backend::Kind>(picked->gfx_backend);
-            if (gk != omsi::gfx::backend::saved()) omsi::gfx::backend::save(gk);
-            if (omsi::gfx::backend::needs_relaunch(gk)) {
-                omsi::options::save_omsi_root(picked->omsi_root);
-                auto q = [](std::wstring s) { // quoted argument (a trailing '\' would escape the quote)
-                    while (!s.empty() && (s.back() == L'\\' || s.back() == L'/')) s.pop_back();
-                    return L"\"" + s + L"\"";
-                };
-                std::wstring extra = L"--omsi " + q(picked->omsi_root.wstring()) + L" --map " +
-                                     q(picked->global_cfg.wstring()) + L" --entry " +
-                                     std::to_wstring(picked->entrypoint_index);
-                if (picked->view_only) extra += L" --view-only";
-                if (omsi::gfx::backend::relaunch_as(gk, extra)) return 0;
-            }
 #endif
-        }
-        selection = picked;
-        break;
     }
 
     if (!selection || !selection->confirmed) {

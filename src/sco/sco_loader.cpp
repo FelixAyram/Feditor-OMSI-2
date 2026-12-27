@@ -7,6 +7,7 @@
 #include "omsi/cfg_document.hpp"
 #include "omsi/crossing_height_deform.hpp"
 #include "omsi/logger.hpp"
+#include "omsi/utf8_win32.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -131,6 +132,39 @@ bool rewrite_sco_paths(const std::filesystem::path& sco_path, const std::vector<
     return rewrite_sco_paths_and_traffic(sco_path, paths, std::nullopt);
 }
 
+// A .sco's lines (UTF-8 in memory) back to its file as the file was: ANSI, which is what OMSI reads, unless it came in
+// UTF-8 or UTF-16, and with its line breaks. Written as they were in memory, a texture or a name with an accent stopped
+// being found by OMSI, and every CRLF became a LF.
+static bool write_sco_lines(const std::filesystem::path& sco_path, const std::vector<std::string>& lines) {
+    std::string old;
+    {
+        std::ifstream in(sco_path, std::ios::binary);
+        if (in) old.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    const auto starts = [&](std::string_view s) { return std::string_view(old).substr(0, s.size()) == s; };
+    const bool utf16 = starts("\xFF\xFE"), bom8 = starts("\xEF\xBB\xBF");
+    const bool ascii = std::none_of(old.begin(), old.end(), [](char ch) { return static_cast<unsigned char>(ch) >= 0x80; });
+    const bool utf8 = bom8 || (!ascii && !utf16 && omsi::is_valid_utf8(old));
+    const std::string_view lf = utf16 ? std::string_view("\n\0", 2) : std::string_view("\n");
+    const std::string_view cr = utf16 ? std::string_view("\r\0\n\0", 4) : std::string_view("\r\n");
+    const std::string eol = old.find(cr) != std::string::npos || old.find(lf) == std::string::npos ? "\r\n" : "\n";
+    std::string bytes = utf16 ? "\xFF\xFE" : bom8 ? "\xEF\xBB\xBF" : "";
+    for (const auto& l : lines) {
+        if (utf16) {
+            bytes += omsi::utf16le_bytes(l + eol);
+            continue;
+        }
+        // (path_text: ANSI when every character fits, else the UTF-8 it had)
+        const bool plain = std::none_of(l.begin(), l.end(), [](char ch) { return static_cast<unsigned char>(ch) >= 0x80; });
+        bytes += (plain || utf8 ? l : omsi::path_text(std::filesystem::path(omsi::utf8_to_wide(l)))) + eol;
+    }
+    std::ofstream f(sco_path, std::ios::binary | std::ios::trunc);
+    if (!f) return false;
+    f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    f.close();
+    return f.good();
+}
+
 bool rewrite_sco_paths_and_traffic(const std::filesystem::path& sco_path, const std::vector<ScoPath>& paths,
                                    const std::optional<ScoTrafficLightsGroup>& group) {
     auto ieq2 = [](std::string_view a, std::string_view b) {
@@ -154,14 +188,19 @@ bool rewrite_sco_paths_and_traffic(const std::filesystem::path& sco_path, const 
         return o.str();
     };
     auto is_tl_inner = [&](std::string_view t) {
-        return ieq2(t, "[traffic_light]") || ieq2(t, "[phase]") || ieq2(t, "[approachdist]") || ieq2(t, "[stop]");
+        return ieq2(t, "[traffic_light]") || ieq2(t, "[phase]") || ieq2(t, "[approachdist]") || ieq2(t, "[stop]") ||
+               ieq2(t, "[traffic_light_stop]") || ieq2(t, "[traffic_light_jump]");
     };
-    const auto lines = cfg::read_cfg_lines(sco_path);
+    auto lines = cfg::read_cfg_lines(sco_path);
     if (lines.empty() && !omsi::vfs::exists(sco_path)) return false;
+    if (!lines.empty() && lines.back().empty()) lines.pop_back(); // (what is after the last line break: every save added an empty line)
     std::vector<std::string> out;
     out.reserve(lines.size() + paths.size() * 20);
     bool inserted_paths = false;
     bool inserted_tl = !group.has_value();
+    const bool had_tl = group.has_value() || std::any_of(lines.begin(), lines.end(), [&](const std::string& l) {
+                            return ieq2(trim2(l), "[traffic_lights_group]");
+                        });
     auto emit_paths = [&]() {
         for (const auto& p : paths) {
             out.emplace_back(p.secondary ? "[path_2]" : "[path]");
@@ -213,11 +252,13 @@ bool rewrite_sco_paths_and_traffic(const std::filesystem::path& sco_path, const 
                 out.emplace_back("[approachdist]");
                 out.push_back(fmt(L.approach_dist));
             }
-            for (const auto& st : L.stops) {
-                out.emplace_back("[stop]");
-                out.push_back(std::to_string(st.path_index));
-                out.push_back(fmt(st.distance));
-            }
+        }
+        for (const auto& st : group->stops) {
+            out.emplace_back(st.jump_to >= 0.f ? "[traffic_light_jump]" : "[traffic_light_stop]");
+            out.push_back(std::to_string(st.light));
+            out.push_back(fmt(st.time));
+            out.emplace_back(st.on_request ? "1" : "0");
+            if (st.jump_to >= 0.f) out.push_back(fmt(st.jump_to));
         }
         out.emplace_back();
         inserted_tl = true;
@@ -244,6 +285,9 @@ bool rewrite_sco_paths_and_traffic(const std::filesystem::path& sco_path, const 
                     }
                     break;
                 }
+                char* end = nullptr;
+                (void)std::strtof(t2.c_str(), &end);
+                if (end == t2.c_str() || std::isalpha(static_cast<unsigned char>(t2.front()))) out.push_back(lines[i]); // (a note, no value of the path)
                 ++i;
             }
             continue;
@@ -259,17 +303,35 @@ bool rewrite_sco_paths_and_traffic(const std::filesystem::path& sco_path, const 
             ++i;
             continue;
         }
+        // (written again with the group, or gone with it: by themselves they would name lights that moved)
+        if (had_tl && (ieq2(t, "[traffic_light_stop]") || ieq2(t, "[traffic_light_jump]"))) {
+            i += ieq2(t, "[traffic_light_jump]") ? 5 : 4;
+            if (i > lines.size()) i = lines.size();
+            continue;
+        }
         if (ieq2(t, "[traffic_lights_group]")) {
             if (!inserted_tl) emit_tl();
-            ++i;
+            // (only the values of its tags are the group's: notes among them stay, below it; those after it, where they are)
+            const auto values = [&](std::string_view tag) {
+                return ieq2(tag, "[phase]") ? 2 : ieq2(tag, "[traffic_light_stop]") ? 3 : ieq2(tag, "[traffic_light_jump]") ? 4 : 1;
+            };
+            const auto skip_tag = [&] {
+                int n = values(trim2(lines[i++]));
+                for (; n > 0 && i < lines.size(); --n, ++i)
+                    if (const auto v = trim2(lines[i]); !v.empty() && v.front() == '[') break;
+            };
+            skip_tag();
             while (i < lines.size()) {
-                const auto t2 = trim2(lines[i]);
-                if (t2.empty()) {
-                    ++i;
-                    continue;
+                std::size_t j = i; // the next tag
+                for (; j < lines.size(); ++j)
+                    if (const auto v = trim2(lines[j]); !v.empty() && v.front() == '[') break;
+                if (j >= lines.size() || !is_tl_inner(trim2(lines[j]))) {
+                    while (i < j && trim2(lines[i]).empty()) ++i;
+                    break;
                 }
-                if (t2.front() == '[' && !is_tl_inner(t2)) break;
-                ++i;
+                for (; i < j; ++i)
+                    if (!trim2(lines[i]).empty()) out.push_back(lines[i]);
+                skip_tag();
             }
             continue;
         }
@@ -278,9 +340,7 @@ bool rewrite_sco_paths_and_traffic(const std::filesystem::path& sco_path, const 
     }
     if (!inserted_paths) emit_paths();
     if (!inserted_tl) emit_tl();
-    std::ofstream f(sco_path, std::ios::binary | std::ios::trunc);
-    if (!f) return false;
-    for (const auto& L : out) f << L << "\n";
+    if (!write_sco_lines(sco_path, out)) return false;
     invalidate_sco_cache(sco_path);
     return true;
 }
@@ -313,8 +373,9 @@ bool rewrite_sco_header(const std::filesystem::path& sco_path, const std::string
     auto is_header_kv = [&](const std::string& t) {
         return t == "[friendlyname]" || t == "[complexity]" || t == "[rendertype]";
     };
-    const auto lines = cfg::read_cfg_lines(sco_path);
+    auto lines = cfg::read_cfg_lines(sco_path);
     if (lines.empty() && !omsi::vfs::exists(sco_path)) return false;
+    if (!lines.empty() && lines.back().empty()) lines.pop_back(); // (what is after the last line break: every save added an empty line)
     std::vector<std::string> out;
     out.reserve(lines.size() + 12);
     for (std::size_t i = 0; i < lines.size();) {
@@ -356,16 +417,13 @@ bool rewrite_sco_header(const std::filesystem::path& sco_path, const std::string
 
     std::vector<std::string> result;
     result.reserve(out.size() + hdr.size());
-    if (!out.empty()) {
-        result.push_back(out.front());
-        result.insert(result.end(), hdr.begin(), hdr.end());
-        result.insert(result.end(), out.begin() + 1, out.end());
-    } else {
-        result = std::move(hdr);
-    }
-    std::ofstream f(sco_path, std::ios::binary | std::ios::trunc);
-    if (!f) return false;
-    for (const auto& L : result) f << L << "\n";
+    // (below the first line, a note as a rule; above it when it is a tag: in between, the tag lost its values)
+    const std::string first = out.empty() ? std::string("[") : trim3(out.front());
+    const std::ptrdiff_t above = first.empty() || first.front() != '[' ? 1 : 0;
+    result.insert(result.end(), out.begin(), out.begin() + above);
+    result.insert(result.end(), hdr.begin(), hdr.end());
+    result.insert(result.end(), out.begin() + above, out.end());
+    if (!write_sco_lines(sco_path, result)) return false;
     invalidate_sco_cache(sco_path);
     return true;
 }
@@ -1021,6 +1079,7 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
     {
         const auto& lines = src_lines;
         int mesh_i = -1;
+        std::vector<ScoTrafficStop> early_stops; // written before their group
         for (std::size_t i = 0; i < lines.size(); ++i) {
             const auto& raw = lines[i];
             if (raw.empty()) continue;
@@ -1199,6 +1258,25 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
                 if (!vals.empty()) obj.lights.push_back(std::move(L));
                 continue;
             }
+            // a stop or jump of the lights' cycle, wherever it is in the file; `at`: its line, moved to its last value
+            const auto read_stop = [&](std::size_t& at) -> std::optional<ScoTrafficStop> {
+                const auto k = trim(lines[at]);
+                const bool jump = ieq(k, "[traffic_light_jump]");
+                if (!jump && !ieq(k, "[traffic_light_stop]")) return std::nullopt;
+                if (at + (jump ? 4 : 3) >= lines.size()) return std::nullopt;
+                ScoTrafficStop st{};
+                st.light = parse_i(trim(lines[at + 1]), 0);
+                st.time = parse_f(trim(lines[at + 2]), 0.f);
+                st.on_request = trim(lines[at + 3]) != "0"; // (OMSI: anything but "0")
+                if (jump) st.jump_to = (std::max)(0.f, parse_f(trim(lines[at + 4]), 0.f));
+                at += jump ? 4 : 3;
+                return st;
+            };
+            if (const auto st = tok.size() == 20 ? read_stop(i) : std::nullopt) {
+                if (obj.traffic_lights_group) obj.traffic_lights_group->stops.push_back(*st);
+                else early_stops.push_back(*st);
+                continue;
+            }
             if (ieq(tok, "[traffic_lights_group]")) {
                 ScoTrafficLightsGroup grp{};
                 if (i + 1 < lines.size()) grp.cycle = parse_f(trim(lines[++i]), 0.f);
@@ -1207,7 +1285,8 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
                     const auto t = trim(lines[j]);
                     if (t.empty()) continue;
                     if (t.front() == '[' && !ieq(t, "[traffic_light]") && !ieq(t, "[phase]") &&
-                        !ieq(t, "[approachdist]") && !ieq(t, "[stop]")) {
+                        !ieq(t, "[approachdist]") && !ieq(t, "[stop]") && !ieq(t, "[traffic_light_stop]") &&
+                        !ieq(t, "[traffic_light_jump]")) {
                         i = j - 1;
                         break;
                     }
@@ -1234,17 +1313,15 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
                         i = j;
                         continue;
                     }
-                    if (ieq(t, "[stop]") && cur && j + 2 < lines.size()) {
-                        ScoTrafficStop st{};
-                        st.path_index = parse_i(trim(lines[j + 1]), 0);
-                        st.distance = parse_f(trim(lines[j + 2]), 0.f);
-                        cur->stops.push_back(st);
-                        j += 2;
+                    if (const auto st = read_stop(j)) {
+                        grp.stops.push_back(*st);
                         i = j;
                         continue;
                     }
                     i = j;
                 }
+                grp.stops.insert(grp.stops.begin(), early_stops.begin(), early_stops.end());
+                early_stops.clear();
                 if (!grp.lights.empty() || grp.cycle > 0.f) obj.traffic_lights_group = std::move(grp);
                 continue;
             }

@@ -116,7 +116,12 @@ Microsoft::WRL::ComPtr<ID3D12Resource> pool_make(ID3D12Device* device, D3D12_HEA
     const GpuSlow slow(what, cls);
     const CD3DX12_HEAP_PROPERTIES hp(heap);
     const CD3DX12_RESOURCE_DESC desc = CD3DX12_RESOURCE_DESC::Buffer(cls);
-    if (FAILED(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &desc, state, nullptr, IID_PPV_ARGS(r.GetAddressOf()))))
+    // (0x1000 = CREATE_NOT_ZEROED: a pooled buffer is written before it is read, and comes back from the pool unwiped anyway)
+    if (SUCCEEDED(device->CreateCommittedResource(&hp, static_cast<D3D12_HEAP_FLAGS>(0x1000), &desc, state, nullptr,
+                                                  IID_PPV_ARGS(r.ReleaseAndGetAddressOf()))))
+        return r;
+    if (FAILED(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &desc, state, nullptr,
+                                               IID_PPV_ARGS(r.ReleaseAndGetAddressOf()))))
         return nullptr;
     return r;
 }
@@ -149,6 +154,8 @@ RefillQ& refill_q() {
                     nq->asks.pop_back();
                 }
                 for (int i = 0; i < a.n; ++i) {
+                    // (one at a time: a run of them held up the thread that records the picture)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(4));
                     { // (a full pool: not one made only to be thrown away, at every buffer asked for)
                         auto& p = buffer_pool();
                         std::lock_guard<std::mutex> lk(p.mu);
@@ -621,6 +628,7 @@ void HelloO3dRenderer::render() {
     // leave enabled for the profiling run; only a compact report is emitted.
     ++d.variant_frame;
     if (d.lite_making && d.lite_making->done.load(std::memory_order_acquire)) d.lite = std::move(d.lite_making); // (see LitePsos)
+    if (d.lite_simple_making && d.lite_simple_making->done.load(std::memory_order_acquire)) d.lite_simple = std::move(d.lite_simple_making);
     if (d.vb_pool) {
         std::lock_guard<std::mutex> vlk(d.vb_pool->mu);
         d.vb_pool->frame_now = d.variant_frame;
@@ -887,12 +895,15 @@ void HelloO3dRenderer::populate_command_list() {
     // averaged - finer than any MSAA - then the finished picture is kept.
     const bool moving_content = (d.frame_drew_sway && (d.wind_x * d.wind_x + d.wind_y * d.wind_y) > 0.0025f) || d.frame_drew_water ||
                                 (d.sw.env_set && d.sw.env.precip_type > 0 && d.sw.env.precip_intensity > 0.f);
-    const bool still = d.gfx.still_aa && d.look.ready() && !cache_off && same_view && d.scene_prev_epoch == d.scene_epoch &&
+    // FSR 3.1: every frame a part of a pixel off, and drawn until a still picture has them all
+    const bool temporal = d.temporal.ready() && d.look.ready() && d.view_exact && d.has_view_proj_ && d.scene_color[frame_index_];
+    const bool settling = temporal && d.temporal.settling(same_view && d.scene_prev_epoch == d.scene_epoch);
+    const bool still = !temporal && d.gfx.still_aa && d.look.ready() && !cache_off && same_view && d.scene_prev_epoch == d.scene_epoch &&
                        std::memcmp(&d.scene_prev_vp, &d.view_proj_transposed_, sizeof(XMFLOAT4X4)) == 0 && !moving_content;
     if (!still) d.still_frames = 0;
     const bool still_more = still && d.still_frames < HelloO3dRenderer::Impl::kStillFrames;
     bool reuse = false;
-    if (!still_more && !cache_off && d.scene_cache_valid && d.scene_cache && d.pending_screenshot_path.empty() &&
+    if (!still_more && !settling && !cache_off && d.scene_cache_valid && d.scene_cache && d.pending_screenshot_path.empty() &&
         d.scene_cache_w == static_cast<UINT>(bb_desc.Width) && d.scene_cache_h == bb_desc.Height &&
         d.scene_cache_epoch == d.scene_epoch && same_view) {
         // Time-animated content keeps a reduced redraw rate; a static scene only the 500 ms refresh.
@@ -948,6 +959,7 @@ void HelloO3dRenderer::populate_command_list() {
         return;
     }
     ++d.scene_full_frames;
+    d.fps.begin(frame_index_);
     // Save this frame's image when the view and scene were already the same as the last full frame
     // (the next frames are likely to reuse it); while moving there is nothing to keep.
     const bool save_cache = !cache_off && same_view && d.scene_prev_epoch == d.scene_epoch &&
@@ -967,6 +979,10 @@ void HelloO3dRenderer::populate_command_list() {
         ~RestoreVp() { m = keep; }
     } restore_vp{d.view_proj_transposed_, d.view_proj_transposed_}, restore_rot{d.view_rot_proj_transposed_, d.view_rot_proj_transposed_};
     int accum = 0;
+    if (temporal)
+        d.temporal.begin(d.view_proj_transposed_, d.view_rot_proj_transposed_, d.eye_hi, d.eye_lo, d.camera_forward, d.camera_fov_y, d.scene_w, d.scene_h);
+    else
+        d.temporal.forget();
     if (still) {
         accum = (std::min)(++d.still_frames, HelloO3dRenderer::Impl::kStillFrames);
         if (d.scene_w > 0 && d.scene_h > 0) {
@@ -1055,7 +1071,7 @@ void HelloO3dRenderer::populate_command_list() {
     fr.command_list->RSSetScissorRects(1, &scene_sc);
 
     const bool use_msaa = scene_msaa_active();
-    const bool use_smaa = scene_postfx_active() && (!use_look || d.gfx.post_aa == static_cast<int>(omsi::PostAa::Smaa));
+    const bool use_smaa = !temporal && scene_postfx_active() && (!use_look || d.gfx.post_aa == static_cast<int>(omsi::PostAa::Smaa));
     const bool use_scene_rt = use_look || use_smaa;
     ID3D12Resource* color_target = use_msaa ? d.msaa_color.Get()
                                  : use_scene_rt ? d.scene_color[frame_index_].Get()
@@ -1096,6 +1112,7 @@ void HelloO3dRenderer::populate_command_list() {
     {
         static const auto s_t0 = std::chrono::steady_clock::now();
         const float time_s = std::chrono::duration<float>(std::chrono::steady_clock::now() - s_t0).count();
+        d.temporal.sway_time = time_s;
         float env_globals[49];
         pack_env_globals(env_globals, d.ambient_scale, d.scene_light_count, d.scene_lights, d.sun_dir,
                          d.sun_color, d.sun_shadow_enable, d.night_blend, d.wind_x, d.wind_y, time_s, d.rain_wetness);
@@ -1194,7 +1211,7 @@ void HelloO3dRenderer::populate_command_list() {
     // (with the setting off, what would be under two pixels across - 1.2 measured on the picture - is left out all the
     // same: nothing of it is seen, and the small parts of far buses and street furniture were half of all draws)
     static const bool s_size_all = std::getenv("FEDITOR_DRAW_TINY") != nullptr; // (diagnostics)
-    const float size_pct = (std::max)(d.min_screen_size_pct, s_size_all || d.scene_h < 200u ? 0.f : 200.f / static_cast<float>(d.scene_h));
+    const float size_pct = (std::max)(d.min_screen_size_pct, s_size_all || d.scene_max_h < 200u ? 0.f : 200.f / static_cast<float>(d.scene_max_h));
     const float size_k = size_pct > 0.f ? size_pct * 0.01f * std::tan(d.camera_fov_y * 0.5f) : 0.f;
     const float size_k2 = size_k * size_k;
     // Row-vector view-projection (same convention as the WVP written in draw_chunk_batches) used to project
@@ -1491,6 +1508,12 @@ void HelloO3dRenderer::populate_command_list() {
         if (pso == d.pipeline_state_spline_bias.Get()) return d.pipeline_state_zpre[4].Get();
         return nullptr;
     };
+    // The short pixel shaders (see LitePsos) of this frame
+    const bool simple_now = d.lite_simple != nullptr; // (Ajustes > Sombreado simple)
+    const HelloO3dRenderer::Impl::LitePsos* const lite_now =
+        simple_now ? d.lite_simple.get() : d.lite.get();
+    const bool lite_more = d.fps.on(kFpsTwins);
+    const bool no_live = !d.env_live(); // (as write_road_mirror_cb told the shaders)
     // Trees near by (gfx.tree_density): their crown with depth in place of the two boards, half its leaves further off
     const auto crown_of = [&](const GpuMeshChunk& c, UINT& count) -> const HelloO3dRenderer::Impl::TreeCrown* {
         if (d.gfx.tree_density < 1 || !c.wind_sway || t_mirror_pass || d.tree_crowns.empty() || !d.pipeline_state_veg_cutout) return nullptr;
@@ -1770,10 +1793,10 @@ void HelloO3dRenderer::populate_command_list() {
             const bool mirror_tex = !t_mirror_pass && mi >= 0 && mi < HelloO3dRenderer::Impl::kEnvRt &&
                                     d.mirrors[mi].ready && d.mirrors[mi].drawn && material_mode == 0.f;
             if (mirror_tex) material_mode = 4.f;
-            if (batch.has_envmap && !t_mirror_pass && d.gfx.live_reflections)
+            if (batch.has_envmap && !t_mirror_pass && d.gfx.live_reflections && d.gfx.fixed_reflections)
                 std::atomic_ref<std::uint32_t>(d.env_seen).store(1u, std::memory_order_relaxed);
             const float env_strength =
-                mirror_tex ? 0.f : (pbr_draw ? batch.pbr_detail_scale : (batch.has_envmap ? batch.envmap_strength : 0.f));
+                mirror_tex ? 0.f : (pbr_draw ? batch.pbr_detail_scale : (batch.has_envmap && d.gfx.fixed_reflections ? batch.envmap_strength : 0.f));
             const float alpha_mode_f = alpha_mode_override >= 0.f ? alpha_mode_override
                                                                   : static_cast<float>(static_cast<int>(batch.alpha_mode));
             // (its table with the material maps, if the texture has any)
@@ -1789,7 +1812,7 @@ void HelloO3dRenderer::populate_command_list() {
                             alpha_mode_f, point_sample, chunk.opacity * batch.alpha_scale, d.ambient_scale,
                             static_cast<float>(d.scene_light_count), batch.alpha_ref,
                             (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (chunk.wind_sway ? 8.f : 0.f) + (crown ? 64.f : 0.f) + d.relief_flag(batch, chunk.wind_sway) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + chunk.env_bits(batch) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (chunk.interior ? 131072.f : 0.f) + (chunk.vehicle_self ? 262144.f : 0.f) + (batch.wet_ok ? 524288.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
-            if (d.lite) pso = d.lite->pick(pso, obj_consts, d.rain_wetness);
+            if (lite_now) pso = lite_now->pick(pso, obj_consts, d.rain_wetness, lite_more, no_live);
             if (t_rc->bc.pso != pso) {
                 t_rc->cl->SetPipelineState(pso);
                 t_rc->bc.pso = pso;
@@ -1966,7 +1989,7 @@ void HelloO3dRenderer::populate_command_list() {
                                                              : (proto.fixed_lit ? 4.f : 0.f)));
                     const bool pbr_draw = batch.pbr && material_mode == 0.f;
                     if (pbr_draw) material_mode = 5.f;
-                    const float env_strength = pbr_draw ? batch.pbr_detail_scale : batch.envmap_strength;
+                    const float env_strength = pbr_draw ? batch.pbr_detail_scale : d.gfx.fixed_reflections ? batch.envmap_strength : 0.f;
                     if (proto.wind_sway) d.frame_drew_sway = true;
                     const SurfaceMaps::Bind* const maps =
                         material_mode == 0.f && !batch.pbr && batch.has_texture && !batch.is_text_texture && !proto.wind_sway
@@ -1979,7 +2002,7 @@ void HelloO3dRenderer::populate_command_list() {
                                     pbr_draw ? batch.pbr_flags : maps ? maps->flags : (batch.is_text_texture ? 1.f : 0.f), proto.opacity * batch.alpha_scale,
                                     d.ambient_scale, static_cast<float>(d.scene_light_count), batch.alpha_ref,
                                     (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (proto.wind_sway ? 8.f : 0.f) + d.relief_flag(batch, proto.wind_sway) + (batch.wet_ok ? 524288.f : 0.f) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + proto.env_bits(batch) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (proto.interior ? 131072.f : 0.f) + (proto.vehicle_self ? 262144.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
-                    if (d.lite) pso = d.lite->pick(pso, obj_consts, d.rain_wetness);
+                    if (lite_now) pso = lite_now->pick(pso, obj_consts, d.rain_wetness, lite_more, no_live);
                     if (t_rc->bc.pso != pso) {
                         t_rc->cl->SetPipelineState(pso);
                         t_rc->bc.pso = pso;
@@ -2436,7 +2459,7 @@ void HelloO3dRenderer::populate_command_list() {
             const float score = r2 / (d2 + 25.f);
             if (score > 0.0025f) walls.push_back({score, static_cast<std::uint32_t>(i), nullptr}); // (over ~1/20 of its distance)
         }
-        constexpr std::size_t kWalls = 300;
+        const std::size_t kWalls = simple_now ? 120 : 300; // (a slow processor: fewer walls, a smaller picture; what it hides is as sure)
         const auto nearer = [](const Wall& a, const Wall& b) { return a.score != b.score ? a.score > b.score : a.chunk < b.chunk; };
         if (walls.size() > kWalls) {
             std::nth_element(walls.begin(), walls.begin() + kWalls, walls.end(), nearer);
@@ -2498,7 +2521,7 @@ void HelloO3dRenderer::populate_command_list() {
                     }
                 it = d.occ_meshes.find(own);
             }
-            if (it->second.mesh.xyz.empty() || tris > 16000) continue;
+            if (it->second.mesh.xyz.empty() || tris > (simple_now ? 5000u : 16000u)) continue;
             w.mesh = &it->second.mesh;
             tris += w.mesh->tris();
             ++n_walls;
@@ -2508,7 +2531,7 @@ void HelloO3dRenderer::populate_command_list() {
             omsi::gfx::occlusion::Mat vp;
             std::memcpy(vp.m, d.view_proj_transposed_.m, sizeof vp.m);
             // (half the picture's width, a quarter of its height: the gaps between houses are upright)
-            d.occ.begin((std::min)(static_cast<int>(scene_vp.Width) / 2, 1280), (std::min)(static_cast<int>(scene_vp.Height) / 4, 540), vp,
+            d.occ.begin((std::min)(static_cast<int>(scene_vp.Width) / (simple_now ? 3 : 2), 1280), (std::min)(static_cast<int>(scene_vp.Height) / 4, 540), vp,
                         d.clip_x_mirrored);
             constexpr int kP = RenderPool::kHelpers + 1;
             static std::vector<omsi::gfx::occlusion::ScreenTri> lists_xy[kP];
@@ -2689,7 +2712,7 @@ void HelloO3dRenderer::populate_command_list() {
 
     // distance to an object's origin (its chunks share the world matrix, so they tie and keep file order);
     // chunks baked in world space (identity matrix) use their box centre
-    auto object_dist2 = [&](const GpuMeshChunk& c) -> float {
+    auto object_dist2_from = [](const GpuMeshChunk& c, const float eye[3]) -> float {
         const auto& m = c.local_world_transposed;
         float x = m._14, y = m._24, z = m._34;
         if (x == 0.f && y == 0.f && z == 0.f) {
@@ -2697,8 +2720,40 @@ void HelloO3dRenderer::populate_command_list() {
             const float* mx = c.aabb_cache_valid ? c.aabb_cache_max : c.meta.bbox_max;
             x = 0.5f * (mn[0] + mx[0]); y = 0.5f * (mn[1] + mx[1]); z = 0.5f * (mn[2] + mx[2]);
         }
-        const float dx = x - d.camera_world_pos[0], dy = y - d.camera_world_pos[1], dz = z - d.camera_world_pos[2];
+        const float dx = x - eye[0], dy = y - eye[1], dz = z - eye[2];
         return dx * dx + dy * dy + dz * dz;
+    };
+    auto object_dist2 = [&](const GpuMeshChunk& c) -> float { return object_dist2_from(c, d.camera_world_pos); };
+    // [PERF] The order solid things are drawn in, the nearest first: what they hide is not lit. The layers never change
+    // places with the view: things, then roads and [surface] objects in the order they came (two that lie in one plane
+    // would swap as the eye moves), then the terrain, then what is laid over all of it without a depth of its own.
+    // The meshes of one object keep their order too, but for its saloon: last, seen from outside.
+    struct DrawKey {
+        int layer;
+        float dist;
+        int saloon;
+        std::size_t at; // its place in the order they came
+        std::size_t n;  // how many go with it (an instanced group)
+        bool operator<(const DrawKey& o) const {
+            if (layer != o.layer) return layer < o.layer;
+            if (dist != o.dist) return dist < o.dist;
+            if (saloon != o.saloon) return saloon < o.saloon;
+            return at < o.at;
+        }
+    };
+    const auto draw_key = [&](const GpuMeshChunk& c, const float eye[3], std::size_t at) -> DrawKey {
+        DrawKey k{0, 0.f, 0, at, 1};
+        bool laid_over = c.decal || c.render_phase == WorldRenderPhase::OnSurface || c.opacity < 0.995f || c.invert_color || c.wireframe;
+        for (const auto& b : c.opaque_batches)
+            laid_over = laid_over || b.is_on_surface || b.is_text_texture || b.no_zwrite || b.no_zcheck || b.alpha_mode == MatlAlphaMode::alpha_blend;
+        if (laid_over) k.layer = 3;
+        else if (is_terrain_chunk(c)) k.layer = 2;
+        else if (ground_kind(c) != 0) k.layer = 1;
+        else {
+            k.dist = object_dist2_from(c, eye);
+            k.saloon = c.interior ? 1 : 0;
+        }
+        return k;
     };
     // P4: sort once by shared VB for bind sharing, then classify into draw lists.
     const auto sort_t0 = std::chrono::steady_clock::now();
@@ -2828,6 +2883,31 @@ void HelloO3dRenderer::populate_command_list() {
         if (chunk.split_blend && (!chunk.alpha_batches.empty() || !chunk.alpha_nozwrite_batches.empty()))
             lists.vehicle_cores.push_back(i);
     }
+    if (simple_now && lists.surface_opaque.size() > 2) {
+        // (what shares a vertex buffer stays together: it is drawn as one instanced group)
+        static std::vector<DrawKey> keys;
+        static std::vector<std::size_t> was;
+        keys.clear();
+        was = lists.surface_opaque;
+        const auto vb_of = [&](std::size_t k) { return d.mesh_chunks[was[k]].vertex_buffer_view.BufferLocation; };
+        for (std::size_t a = 0; a < was.size();) {
+            DrawKey key = draw_key(d.mesh_chunks[was[a]], d.camera_world_pos, a);
+            std::size_t e = a + 1;
+            for (; e < was.size() && vb_of(e) == vb_of(a); ++e) {
+                const DrawKey k = draw_key(d.mesh_chunks[was[e]], d.camera_world_pos, e);
+                key.layer = (std::max)(key.layer, k.layer);
+                key.dist = (std::min)(key.dist, k.dist);
+            }
+            key.n = e - a;
+            if (key.layer != 0) key.dist = 0.f;
+            keys.push_back(key);
+            a = e;
+        }
+        std::sort(keys.begin(), keys.end());
+        std::size_t out = 0;
+        for (const DrawKey& k : keys)
+            for (std::size_t j = 0; j < k.n; ++j) lists.surface_opaque[out++] = was[k.at + j];
+    }
     // Which mirror is drawn this frame: only one whose glass is in the picture (one was drawn every frame, round robin,
     // seen or not - a quarter of the frame's GPU time), gfx.mirror_hz times a second each, a small one far off 8 times; the one
     // waiting longest first.
@@ -2844,6 +2924,8 @@ void HelloO3dRenderer::populate_command_list() {
             most = late;
             d.mirror_now = i;
         }
+        // (a side of the live reflections is due: the mirror waits one frame, the two together made the longest frames)
+        if (d.env_was_seen && d.gfx.live_reflections && (d.env_wait < -1 || d.env_hurry > 0)) d.mirror_now = -1;
         if (d.mirror_now >= 0) d.mirrors[d.mirror_now].last = now_s;
     }
     d.perf_classify_ms =
@@ -2882,7 +2964,8 @@ void HelloO3dRenderer::populate_command_list() {
     static bool s_zpre_worth = false;
     if (d.perf_last_gpu_world_ms > 4.5) s_zpre_worth = true;
     else if (d.perf_last_gpu_world_ms > 0.0 && d.perf_last_gpu_world_ms < 2.0) s_zpre_worth = false;
-    bool z_prepass = s_zpre && s_zpre_worth && have_frustum && d.pipeline_state_zpre[HelloO3dRenderer::Impl::kZPre - 1].Get() != nullptr;
+    // (nor with the short shaders and no shadows: every triangle twice costs more; it goes nearest first instead)
+    bool z_prepass = s_zpre && s_zpre_worth && !(simple_now && std::abs(env_globals_frame[40]) < 0.5f) && have_frustum && d.pipeline_state_zpre[HelloO3dRenderer::Impl::kZPre - 1].Get() != nullptr;
     if (z_prepass) {
         // (it takes instance slots of its own: only while all the frame's draws fit in the ring with it - a colour
         //  draw left out for want of a slot would show a hole where its depth is)
@@ -3689,6 +3772,8 @@ void HelloO3dRenderer::populate_command_list() {
                    lists.ghost.size());
     for (std::size_t i : lists.invert)
         draw_invert_chunk(d.mesh_chunks[i]);
+    if (temporal && (d.frame_drew_water || (d.sw.env_set && d.sw.env.precip_type > 0 && d.sw.env.precip_intensity > 0.f)))
+        d.temporal.keep_solid(fr.command_list.Get(), d.scene_color[frame_index_].Get());
     // OMSI water tiles (fresnel + animated normals) and weather particles (rain / snow), blended over the
     // opaque scene with the scene depth (reverse-Z, GREATER_EQUAL, no depth write).
     draw_water_pass(d, fr.command_list.Get(), frame_index_, static_cast<float>(scene_vp.Width),
@@ -3921,6 +4006,7 @@ void HelloO3dRenderer::populate_command_list() {
                                 " detail=" + std::to_string(nd) + " ground_plane=" + std::to_string(d.has_ground_plane ? 1 : 0));
             }
         }
+        ++d.views_drawn;
         if (d.has_ground_plane) draw_chunk_batches(d.ground_chunk, d.ground_chunk.opaque_batches, false);
         for (const std::size_t i : mlist) {
             const auto& c = d.mesh_chunks[i];
@@ -3980,7 +4066,8 @@ void HelloO3dRenderer::populate_command_list() {
     }
     // Live reflections: one of the six sides round the camera every gfx.reflect_every frames, never in the same frame as
     // a mirror of the bus, and only while something that mirrors is in the picture
-    if (d.gfx.live_reflections && d.has_view_proj_ && std::exchange(d.env_seen, 0u) != 0u) {
+    d.env_was_seen = d.gfx.live_reflections && d.has_view_proj_ && std::exchange(d.env_seen, 0u) != 0u;
+    if (d.env_was_seen) {
         const float jx = d.camera_world_pos[0] - d.env_eye[0], jy = d.camera_world_pos[1] - d.env_eye[1];
         if (jx * jx + jy * jy > 25.f * 25.f) d.env_hurry = 6; // (somewhere else: all of it at once, a side a frame)
         for (int k = 0; k < 3; ++k) d.env_eye[k] = d.camera_world_pos[k];
@@ -4127,6 +4214,26 @@ void HelloO3dRenderer::populate_command_list() {
         lf.perspective = d.has_view_proj_;
         lf.smaa_done = use_smaa;
         lf.accum = accum;
+        if (temporal)
+            lf.temporal = [&](ID3D12Resource* color, ID3D12Resource* out) {
+                Temporal::Frame tf{};
+                tf.cmd = fr.command_list.Get();
+                tf.frame = frame_index_;
+                tf.scene = d.scene_color[frame_index_].Get();
+                tf.color = color;
+                tf.depth = d.depth_buffer.Get();
+                tf.output = out;
+                tf.chunks = &d.mesh_chunks;
+                tf.visible = &visible_chunks;
+                tf.crown = [&](const GpuMeshChunk& c, UINT& n) -> const GpuMeshChunk* {
+                    const auto* const k = crown_of(c, n);
+                    return k ? &k->mesh : nullptr;
+                };
+                std::memcpy(tf.eye, d.camera_world_pos, sizeof tf.eye);
+                tf.wind[0] = d.wind_x;
+                tf.wind[1] = d.wind_y;
+                return d.temporal.enlarge(tf);
+            };
         d.look.record(lf, d.gfx);
         // the interface draws over the back buffer with the renderer's own heap
         fr.command_list->SetDescriptorHeaps(1, heaps);
