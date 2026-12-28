@@ -5641,3 +5641,5 @@
 {"Click: where it goes  (Esc: leave)", "Clic: unde merge  (Esc: ieșire)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Clic: încotro privește sau unde se termină  (Esc: ieșire)"},
 {"Keep it on the road, off the kerb", "Păstrează-l pe carosabil, departe de bordură"},
+{"Raised crossings, bus stops and campsites", "Treceri înălțate, stații și campinguri"},
+{"New maps have real speed humps and raised crossings, Italian bus stops with BUS painted on the road, and campsites with tents and caravans.", "Hărțile noi au limitatoare și treceri înălțate reale, stații italiene cu BUS pictat și campinguri cu corturi și rulote."},

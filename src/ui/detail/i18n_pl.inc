@@ -5641,3 +5641,5 @@
 {"Click: where it goes  (Esc: leave)", "Klik: gdzie ma stanąć  (Esc: zakończ)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Klik: w którą stronę patrzy lub gdzie się kończy  (Esc: zakończ)"},
 {"Keep it on the road, off the kerb", "Trzymaj na jezdni, z dala od krawężnika"},
+{"Raised crossings, bus stops and campsites", "Wyniesione przejścia, przystanki i kempingi"},
+{"New maps have real speed humps and raised crossings, Italian bus stops with BUS painted on the road, and campsites with tents and caravans.", "Nowe mapy mają prawdziwe progi i wyniesione przejścia, włoskie przystanki z napisem BUS i kempingi z namiotami i przyczepami."},

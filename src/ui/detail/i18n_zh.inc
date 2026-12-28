@@ -5638,3 +5638,5 @@
 {"Click: where it goes  (Esc: leave)", "点击：放置位置（Esc：退出）"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "点击：朝向或终点（Esc：退出）"},
 {"Keep it on the road, off the kerb", "放在车道上，远离路缘"},
+{"Raised crossings, bus stops and campsites", "抬高式人行横道、车站和露营地"},
+{"New maps have real speed humps and raised crossings, Italian bus stops with BUS painted on the road, and campsites with tents and caravans.", "新地图有真实起伏的减速带和抬高式人行横道、路面写有 BUS 的意大利车站，以及带帐篷和房车的露营地。"},

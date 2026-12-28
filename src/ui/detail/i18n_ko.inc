@@ -5641,3 +5641,5 @@
 {"Click: where it goes  (Esc: leave)", "클릭: 놓을 곳  (Esc: 종료)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "클릭: 바라보는 방향 또는 끝 지점  (Esc: 종료)"},
 {"Keep it on the road, off the kerb", "차도 안에 두기(연석에서 떨어져)"},
+{"Raised crossings, bus stops and campsites", "고원식 횡단보도, 정류장, 캠핑장"},
+{"New maps have real speed humps and raised crossings, Italian bus stops with BUS painted on the road, and campsites with tents and caravans.", "새 지도에는 실제 과속방지턱과 고원식 횡단보도, 노면에 BUS가 적힌 이탈리아 정류장, 텐트와 캐러밴이 있는 캠핑장이 있습니다."},

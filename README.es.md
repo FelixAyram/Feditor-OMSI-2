@@ -25,11 +25,20 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.40](#novedades-de-la-140) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.41](#novedades-de-la-141) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.41
+
+- **Paradas italianas:** línea amarilla alrededor de la parada y «BUS» pintado en las dos puntas.
+- **Lomas y sendas elevadas:** donde OpenStreetMap marca una, ahora sale con relieve. En las sendas elevadas las rampas llevan franjas amarillas (en el Reino Unido siguen con su estilo).
+- **Campings:** casillas con galería, casas rodantes y carpas, en filas.
+- Hay que generar el mapa de nuevo para verlo. Las tres ideas son de Luciano, del Discord.
+- **Contador de usuarios:** Feditor baja una sola vez un archivito de GitHub para saber cuánta gente lo usa. No manda datos tuyos y se puede apagar ([detalles](https://github.com/FelixAyram/Feditor-OMSI-2/blob/main/README.es.md#contador-de-usuarios)).
+- **Donaciones:** Feditor sigue siendo gratis. Si querés ayudar, están las formas en la sección [Apoyar Feditor](https://github.com/FelixAyram/Feditor-OMSI-2/blob/main/README.es.md#apoyar-feditor).
 
 ## Novedades de la 1.40
 
@@ -623,6 +632,10 @@ Al abrirse, Feditor revisa si hay una versión nueva en GitHub y pregunta antes 
 sus archivos y se vuelve a abrir. Tus ajustes y mapas no se tocan. Para desactivar la consulta:
 `FEDITOR_NO_UPDATE_CHECK=1`.
 
+### Contador de usuarios
+
+Desde la 1.41, la primera vez que abrís Feditor con internet, baja de este repositorio un archivo de texto muy chico, una sola vez por usuario de Windows. GitHub muestra cuántas veces se bajó, y así sé cuánta gente lo usa. No se crea ningún identificador ni se mandan datos tuyos, de tu PC o de tus mapas; GitHub ve tu dirección IP, igual que cuando se buscan actualizaciones. Para que no te cuente, poné la variable de entorno `FEDITOR_NO_COUNT=1` antes de abrirlo por primera vez.
+
 ## Preguntas frecuentes
 
 **¿Es gratis?** Sí: gratis, sin publicidad, sin cuenta, de código abierto (AGPL-3.0). No hay versión paga.
@@ -722,7 +735,8 @@ veteranos que ya nos dieron tanto. Si ayuda a una persona más a terminar el map
 Feditor es gratis y va a seguir siendo gratis. Si te ahorra horas de trabajo y querés ayudarme a seguir mejorándolo:
 
 - **Cafecito (Argentina, en pesos):** [cafecito.app/feditor](https://cafecito.app/feditor)
-- **PayPal (desde otros países):** [paypal.me/FeditorOMSI](https://www.paypal.com/paypalme/FeditorOMSI)
+- **Ko-fi (desde otros países):** [ko-fi.com/feditor](https://ko-fi.com/feditor)
+- **PayPal:** [paypal.me/FeditorOMSI](https://www.paypal.com/paypalme/FeditorOMSI)
 - **Binance:** [abrir en la app de Binance](https://app.binance.com/uni-qr/Um8uXgfH) o escaneá el primer código
 - **USDT, sólo por la red BNB Smart Chain (BEP20):** `0xad7f264961124e760a873b073956458adb279020` (segundo código). Lo que se mande por otra red se puede perder.
 

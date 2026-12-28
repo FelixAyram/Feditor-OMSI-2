@@ -5641,3 +5641,5 @@
 {"Click: where it goes  (Esc: leave)", "Klik: waar het komt  (Esc: stoppen)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Klik: waar het heen kijkt, of waar het eindigt  (Esc: stoppen)"},
 {"Keep it on the road, off the kerb", "Op de rijbaan houden, weg van de stoeprand"},
+{"Raised crossings, bus stops and campsites", "Verhoogde oversteken, haltes en campings"},
+{"New maps have real speed humps and raised crossings, Italian bus stops with BUS painted on the road, and campsites with tents and caravans.", "Nieuwe kaarten hebben echte drempels en verhoogde oversteken, Italiaanse haltes met BUS op de weg en campings met tenten en caravans."},

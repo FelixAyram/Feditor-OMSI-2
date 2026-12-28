@@ -5617,3 +5617,5 @@
 {"Click: where it goes  (Esc: leave)", "Clic : où il va  (Échap : quitter)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Clic : vers où il est tourné, ou où il finit  (Échap : quitter)"},
 {"Keep it on the road, off the kerb", "Le garder sur la chaussée, loin du trottoir"},
+{"Raised crossings, bus stops and campsites", "Passages surélevés, arrêts et campings"},
+{"New maps have real speed humps and raised crossings, Italian bus stops with BUS painted on the road, and campsites with tents and caravans.", "Les nouvelles cartes ont de vrais ralentisseurs et passages surélevés, des arrêts italiens avec BUS peint au sol et des campings avec tentes et caravanes."},

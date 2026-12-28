@@ -5641,3 +5641,5 @@
 {"Click: where it goes  (Esc: leave)", "Klik: kam  (Esc: konec)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Klik: kam se dívá nebo kde končí  (Esc: konec)"},
 {"Keep it on the road, off the kerb", "Držet na vozovce, dál od obrubníku"},
+{"Raised crossings, bus stops and campsites", "Zvýšené přechody, zastávky a kempy"},
+{"New maps have real speed humps and raised crossings, Italian bus stops with BUS painted on the road, and campsites with tents and caravans.", "Nové mapy mají skutečné zpomalovací prahy a zvýšené přechody, italské zastávky s nápisem BUS a kempy se stany a karavany."},

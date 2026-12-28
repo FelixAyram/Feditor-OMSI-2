@@ -5641,3 +5641,5 @@
 {"Click: where it goes  (Esc: leave)", "Tık: nereye  (Esc: çık)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Tık: nereye baktığı veya nerede bittiği  (Esc: çık)"},
 {"Keep it on the road, off the kerb", "Yolda tut, bordürden uzak"},
+{"Raised crossings, bus stops and campsites", "Yükseltilmiş geçitler, duraklar ve kampingler"},
+{"New maps have real speed humps and raised crossings, Italian bus stops with BUS painted on the road, and campsites with tents and caravans.", "Yeni haritalarda gerçek kasisler ve yükseltilmiş geçitler, yola BUS yazılı İtalyan durakları ile çadırlı ve karavanlı kampingler var."},

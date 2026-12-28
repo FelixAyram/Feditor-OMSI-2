@@ -5641,3 +5641,5 @@
 {"Click: where it goes  (Esc: leave)", "Klick: wuhin  (Esc: ophalen)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Klick: wuhin et kuckt oder wou et ophält  (Esc: ophalen)"},
 {"Keep it on the road, off the kerb", "Op der Strooss halen, ewech vum Bordsteen"},
+{"Raised crossings, bus stops and campsites", "Erhéichte Foussgängersträifen, Arrêten a Campingen"},
+{"New maps have real speed humps and raised crossings, Italian bus stops with BUS painted on the road, and campsites with tents and caravans.", "Nei Kaarten hunn echt Buedemschwellen an erhéicht Iwwergäng, italienesch Arrêten mat BUS op der Strooss a Campinge mat Zelter a Wunnween."},

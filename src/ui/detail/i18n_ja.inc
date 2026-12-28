@@ -5641,3 +5641,5 @@
 {"Click: where it goes  (Esc: leave)", "クリック：置く場所（Esc：終了）"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "クリック：向き、または終点（Esc：終了）"},
 {"Keep it on the road, off the kerb", "車道内に置く（縁石から離す）"},
+{"Raised crossings, bus stops and campsites", "かさ上げ横断歩道、バス停、キャンプ場"},
+{"New maps have real speed humps and raised crossings, Italian bus stops with BUS painted on the road, and campsites with tents and caravans.", "新しいマップには、立体的なハンプとかさ上げ横断歩道、路面に BUS と書かれたイタリアのバス停、テントやキャラバンのあるキャンプ場があります。"},

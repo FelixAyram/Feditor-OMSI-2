@@ -5478,3 +5478,5 @@
 {"Clic: dónde va  (Esc: dejar)", "Clic: dónde va  (Esc: dejar)", "Click: where it goes  (Esc: leave)"},
 {"Clic: hacia dónde mira, o dónde termina  (Esc: dejar)", "Clic: hacia dónde mira, o dónde termina  (Esc: dejar)", "Click: which way it faces, or where it ends  (Esc: leave)"},
 {"Acomodarlo en la calle, lejos del cordón", "Acomodarlo en la calle, lejos del cordón", "Keep it on the road, off the kerb"},
+{"Sendas elevadas, paradas y campings", "Sendas elevadas, paradas y campings", "Raised crossings, bus stops and campsites"},
+{"Los mapas nuevos traen lomas y sendas con relieve, paradas italianas con «BUS» pintado y campings con carpas y casas rodantes.", "Los mapas nuevos traen lomas y sendas con relieve, paradas italianas con «BUS» pintado y campings con carpas y casas rodantes.", "New maps have real speed humps and raised crossings, Italian bus stops with BUS painted on the road, and campsites with tents and caravans."},

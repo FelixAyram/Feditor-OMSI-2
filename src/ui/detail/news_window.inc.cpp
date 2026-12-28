@@ -33,6 +33,8 @@ inline State g;
 inline std::vector<Card> cards() {
     using i18n::tr_lit;
     std::vector<Card> c = {
+        {"italy", tr_lit("Sendas elevadas, paradas y campings"),
+         tr_lit("Los mapas nuevos traen lomas y sendas con relieve, paradas italianas con «BUS» pintado y campings con carpas y casas rodantes."), Try::None},
         {"people", tr_lit("Gente que sube y baja de los autos"),
          tr_lit("El que estaciona baja y se va caminando. Otro llega desde la vereda, sube a un auto estacionado y sale manejando."), Try::None},
         {"drive_line", tr_lit("Salida y vuelta al depósito"),

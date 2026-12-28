@@ -5641,3 +5641,5 @@
 {"Click: where it goes  (Esc: leave)", "Kattintás: hová kerül  (Esc: kilépés)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Kattintás: merre néz, vagy hol végződik  (Esc: kilépés)"},
 {"Keep it on the road, off the kerb", "Maradjon az úttesten, távol a szegélytől"},
+{"Raised crossings, bus stops and campsites", "Emelt átkelők, megállók és kempingek"},
+{"New maps have real speed humps and raised crossings, Italian bus stops with BUS painted on the road, and campsites with tents and caravans.", "Az új térképeken valódi fekvőrendőrök és emelt átkelők, BUS felirattal festett olasz megállók, valamint sátras és lakókocsis kempingek vannak."},

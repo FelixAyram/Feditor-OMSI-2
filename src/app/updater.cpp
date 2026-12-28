@@ -276,6 +276,34 @@ void look_for_news() {
     std::ofstream(dir / L"feditor_version.txt", std::ios::trunc) << kEditorVersion << "\n";
 }
 
+// How many people use Feditor: a small text of the project's "contador" release is downloaded once per Windows user, ever,
+// and GitHub shows how many times it was. Nothing about the person, the PC or the maps is sent, and no id is made.
+// FEDITOR_NO_COUNT=1 turns it off.
+void count_me_once() {
+    if (const char* e = std::getenv("FEDITOR_NO_COUNT"); e && *e && *e != '0') return;
+    wchar_t base[MAX_PATH]{};
+    const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return;
+    const auto dir = std::filesystem::path(base) / L"Feditor"; // (not beside the .exe: a second copy is the same person)
+    const auto mark = dir / L"contado.txt";
+    std::error_code ec;
+    if (std::filesystem::exists(mark, ec)) return;
+    std::filesystem::create_directories(dir, ec);
+    { // (written first: with no way to remember it, it would count again at every start)
+        std::ofstream f(mark, std::ios::trunc);
+        if (!(f << "Feditor already counted this user once (see README, User counter).\n")) return;
+    }
+    std::thread([mark] {
+        std::string body;
+        if (http_get(std::string("https://github.com/") + kRepo + "/releases/download/contador/usuarios.txt", &body, nullptr)) {
+            log::info("updater: counted once as a user (README, User counter)");
+            return;
+        }
+        std::error_code e2;
+        std::filesystem::remove(mark, e2); // (no internet: another day)
+    }).detach();
+}
+
 } // namespace
 
 bool news_pending() { return g_news; }
@@ -290,6 +318,7 @@ void start_check() {
     if (g_started.exchange(true)) return;
     if (const char* e = std::getenv("FEDITOR_NO_UPDATE_CHECK"); e && *e && *e != '0') return;
     look_for_news();
+    count_me_once();
     set_state(State::Checking);
     std::thread([] {
         std::string body;

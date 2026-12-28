@@ -2,7 +2,7 @@
 // Feditor's update check: at start-up the latest GitHub release of the project is looked up on a worker
 // thread; when it is newer than this build the editor asks whether to update. Updating downloads the
 // release zip, closes the editor, unpacks it over the install folder and opens the editor again.
-// FEDITOR_NO_UPDATE_CHECK=1 turns the check off.
+// FEDITOR_NO_UPDATE_CHECK=1 turns the check off, and the one-time user count (FEDITOR_NO_COUNT=1: only that).
 #include <string>
 
 namespace omsi::updater {
@@ -31,7 +31,7 @@ bool run_startup_update();
 // Once after an update (never on a first install, never twice): the window of ui/news_window.hpp says what is new in
 // kNewsVersion, the version its cards belong to (a build older than that says nothing).
 // The version seen last is kept beside the .exe (feditor_version.txt).
-inline constexpr const char* kNewsVersion = "1.40";
+inline constexpr const char* kNewsVersion = "1.41";
 [[nodiscard]] bool news_pending();
 void news_seen();                   // it is on the screen: not again for this version
 void dismiss();                     // "not now": no more prompts this run

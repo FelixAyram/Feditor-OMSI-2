@@ -5641,3 +5641,5 @@
 {"Click: where it goes  (Esc: leave)", "Клацання: де поставити  (Esc: вийти)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Клацання: куди дивиться або де закінчується  (Esc: вийти)"},
 {"Keep it on the road, off the kerb", "Тримати на проїжджій частині, далі від бордюру"},
+{"Raised crossings, bus stops and campsites", "Підняті переходи, зупинки й кемпінги"},
+{"New maps have real speed humps and raised crossings, Italian bus stops with BUS painted on the road, and campsites with tents and caravans.", "На нових картах є справжні лежачі поліцейські та підняті переходи, італійські зупинки з написом BUS і кемпінги з наметами та причепами."},
