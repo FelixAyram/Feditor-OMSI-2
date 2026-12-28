@@ -1414,8 +1414,12 @@
                                 selected_spline = -1;
                                 selected_object = -1;
                                 // (painted by the press already, unless that found none there or it only chooses: Alt)
-                                if (!traffic_press_undo && !(GetAsyncKeyState(VK_MENU) & 0x8000)) push_undo("traffic_paint");
-                                if (traffic_press_undo || paint_path_rail_fast(rail)) {
+                                const bool paint_now = !traffic_press_undo;
+                                const bool own_step = paint_now && !(GetAsyncKeyState(VK_MENU) & 0x8000);
+                                if (own_step) push_undo("traffic_paint"), traffic_press_changed = false;
+                                const bool painted = !paint_now || paint_path_rail_fast(rail);
+                                if (own_step && !traffic_press_changed) pop_undo("traffic_same");
+                                if (painted) {
                                     paint_drag_last_rail = rail;
                                     panel.set_status(omsi::ui::i18n::tr_lit("Painted path ") + std::to_string(
                                         path_rails[static_cast<std::size_t>(rail)].path_index));
@@ -6779,7 +6783,7 @@
                     glfwShowWindow(window);
                 } else if (boot_hidden_frames == 0) {
                     omsi::ui::dark::cloak(hwnd_boot, false);
-                    SetForegroundWindow(hwnd_boot);
+                    omsi::ui::dark::to_front(hwnd_boot);
                     report_boot(1.f, omsi::ui::i18n::tr_lit("Listo"));
                     cfg.boot_progress = {};
                 }
@@ -6901,7 +6905,11 @@
     // only tiles with edits: rewriting every loaded tile changed files nobody touched, and the edit copy is
     // compared with the map on exit to offer saving what really changed
     stream_join_bg_list_jobs(); // (the lists may be out with the streaming's worker: the tiles would be written empty)
-    if (!dirty_tile_keys.empty()) mark_tiles_that_trade();
+    if (!dirty_tile_keys.empty()) {
+        mark_tiles_that_trade();
+        collect_away_tiles();
+        for (auto& tile : away_save) sync_and_write_tile(*tile);
+    }
     for (auto& tile : world.tiles_mut())
         if (dirty_tile_keys.count(tile_dirty_key(tile.grid_x, tile.grid_y))) sync_and_write_tile(tile);
     {

@@ -2473,6 +2473,30 @@
     };
     std::unordered_map<std::int32_t, std::vector<EdgeHome>> edge_home_obj, edge_home_spl;
     std::unordered_set<std::int64_t> edge_noted; // tiles looked at since they came in
+    // Whose tile went out of memory with them still on screen (a street that reaches into a tile that stays, what was
+    // edited): it is that tile's file they are in and stay in, wherever they are moved, until it is back.
+    using TileAt = std::pair<std::int32_t, std::int32_t>;
+    std::unordered_map<std::int32_t, TileAt> away_home_obj, away_home_spl;
+    struct AwayPosts { // of a street deleted there: its place in the file, what stood along it, who was linked to it
+        TileAt tile;
+        std::size_t at = 0;
+        std::vector<map::MapSplineAttachmentInst> v;
+        std::vector<std::int32_t> before, after;
+    };
+    std::unordered_map<std::int32_t, AwayPosts> away_posts;
+    auto note_tiles_leaving = [&](const std::unordered_set<std::int64_t>& leaving) {
+        const auto one = [&](auto& away, auto list) {
+            std::erase_if(away, [&](const auto& e) { return leaving.count(tile_key(e.second.first, e.second.second)) != 0; });
+            for (const auto& t : world.tiles())
+                if (leaving.count(tile_key(t.grid_x, t.grid_y)))
+                    for (const auto& x : list(t)) away[x.id] = {t.grid_x, t.grid_y};
+            for (const auto& t : world.tiles())
+                if (!leaving.count(tile_key(t.grid_x, t.grid_y)))
+                    for (const auto& x : list(t)) away.erase(x.id);
+        };
+        one(away_home_obj, [](const map::MapTileData& t) -> const auto& { return t.objects; });
+        one(away_home_spl, [](const map::MapTileData& t) -> const auto& { return t.splines; });
+    };
     auto note_edge_homes = [&](bool only_new = false) {
         for (const auto& tile : world.tiles()) {
             if (!edge_noted.insert(tile_key(tile.grid_x, tile.grid_y)).second && only_new) continue;
@@ -2504,6 +2528,10 @@
     // (a tile that went out of memory still has in its file what leaned over its edge: that is nobody else's to write)
     auto file_tile_of = [&](const std::vector<TileSpot>& spots, const std::unordered_map<std::int32_t, std::vector<EdgeHome>>& homes,
                            std::int32_t id, float x, float y) -> std::pair<std::int32_t, std::int32_t> {
+        const auto& away = &homes == &edge_home_obj ? away_home_obj : away_home_spl;
+        if (const auto a = away.find(id); a != away.end() &&
+                                          std::none_of(spots.begin(), spots.end(), [&](const TileSpot& t) { return TileAt{t.gx, t.gy} == a->second; }))
+            return a->second;
         if (const auto it = homes.find(id); it != homes.end())
             for (const auto& h : it->second) {
                 const auto [hx, hy] = tile_rel(h.gx, h.gy);
@@ -2602,6 +2630,202 @@
         }
         map::remap_objects_from_file_order(tile, before_sync);
     };
+    // Changed things whose own tile is out of memory: that tile's file is read, given what is on screen of it (moved, changed,
+    // brought back by an undo) and what was deleted, and written with the rest.
+    std::vector<std::unique_ptr<map::MapTileData>> away_save;
+    const auto away_near = [](auto& v, const auto was, float tol) {
+        if (std::fabs(v - was) <= tol) v = was; // (what the text of the file rounds is no change)
+    };
+    const auto away_same_spl = [&](map::SplineInst& c, const map::SplineInst& was) {
+        away_near(c.position.x, was.position.x, 0.003f), away_near(c.position.y, was.position.y, 0.003f), away_near(c.position.z, was.position.z, 0.001f);
+        c.position.w = was.position.w;
+        away_near(c.heading_deg, was.heading_deg, 1e-4f), away_near(c.length, was.length, 1e-3f);
+        away_near(c.radius, was.radius, (std::max)(1e-3f, std::fabs(static_cast<float>(was.radius)) * 1e-6f));
+        away_near(c.start_grad, was.start_grad, 1e-4f), away_near(c.end_grad, was.end_grad, 1e-4f), away_near(c.delta_height, was.delta_height, 1e-3f);
+        away_near(c.cant_start, was.cant_start, 1e-4f), away_near(c.cant_end, was.cant_end, 1e-4f);
+        away_near(c.skew_start, was.skew_start, 1e-4f), away_near(c.skew_end, was.skew_end, 1e-4f);
+        away_near(c.local_length, was.local_length, 1e-3f), away_near(c.length_accum, was.length_accum, 1e-2f);
+        away_near(c.set_dx, was.set_dx, 1e-3f), away_near(c.set_dy, was.set_dy, 1e-3f), away_near(c.set_dz, was.set_dz, 1e-3f);
+        away_near(c.set_heading, was.set_heading, 1e-4f), away_near(c.set_length, was.set_length, 1e-3f), away_near(c.set_radius, was.set_radius, 1e-3f);
+        away_near(c.set_clearance, was.set_clearance, 1e-4f);
+        c.set_sig = was.set_sig;
+        c.set_collapsed = was.set_collapsed;
+        return undo_detail::SplEq{}(c, was);
+    };
+    const auto away_same_obj = [&](map::MapObjectInst& c, const map::MapObjectInst& was) {
+        away_near(c.position.x, was.position.x, 0.003f), away_near(c.position.y, was.position.y, 0.003f), away_near(c.position.z, was.position.z, 0.001f);
+        c.position.w = was.position.w;
+        away_near(c.rotation_deg.x, was.rotation_deg.x, 1e-4f), away_near(c.rotation_deg.y, was.rotation_deg.y, 1e-4f), away_near(c.rotation_deg.z, was.rotation_deg.z, 1e-4f);
+        c.rotation_deg.w = was.rotation_deg.w;
+        away_near(c.tree_height, was.tree_height, 1e-3f), away_near(c.tree_aspect, was.tree_aspect, 1e-3f);
+        return undo_detail::ObjEq{}(c, was);
+    };
+    // the item as its tile's file has it (metres of that tile; of a set shown as one, its real part)
+    const auto away_local = [&](const auto& x, const TileAt& at) {
+        auto c = x;
+        if constexpr (std::is_same_v<std::decay_t<decltype(x)>, map::SplineInst>) {
+            if (x.set_collapsed)
+                if (const auto it = spline_set_stash.find(x.id); it != spline_set_stash.end()) c = it->second;
+            c.set_collapsed = false;
+        }
+        const auto [rx, ry] = tile_rel(at.first, at.second);
+        c.position.x -= rx;
+        c.position.y -= ry;
+        return c;
+    };
+    auto collect_away_tiles = [&]() {
+        away_save.clear();
+        if (away_home_obj.empty() && away_home_spl.empty()) return;
+        std::set<TileAt> loaded;
+        for (const auto& t : world.tiles()) loaded.insert({t.grid_x, t.grid_y});
+        struct Of {
+            std::vector<const map::SplineInst*> spl;
+            std::vector<const map::MapObjectInst*> obj;
+            std::vector<std::int32_t> no_spl, no_obj;
+        };
+        std::map<TileAt, Of> of;
+        const auto at = [&](const auto& away, std::int32_t id) -> Of* {
+            const auto it = away.find(id);
+            return it == away.end() || loaded.count(it->second) ? nullptr : &of[it->second];
+        };
+        std::unordered_set<std::int32_t> child;
+        for (const auto& a : edit_attachments) child.insert(a.child_id);
+        for (const auto& s : edit_splines)
+            if (auto* o = at(away_home_spl, s.id)) o->spl.push_back(&s);
+        for (const auto& x : edit_objects) {
+            if (spline_attach_spawn_ids.count(x.id) || child.count(x.id)) continue;
+            if (auto* o = at(away_home_obj, x.id)) o->obj.push_back(&x);
+        }
+        for (const auto id : editor_deleted_spline_ids)
+            if (auto* o = at(away_home_spl, id)) o->no_spl.push_back(id);
+        for (const auto id : editor_deleted_object_ids)
+            if (auto* o = at(away_home_obj, id)) o->no_obj.push_back(id);
+        for (const auto& [tile_at, o] : of) {
+            const map::MapTileRef* ref = nullptr;
+            for (const auto& g : cfg.global.tiles)
+                if (g.grid_x == tile_at.first && g.grid_y == tile_at.second) ref = &g;
+            if (!ref) continue;
+            auto read = map::load_map_tile(map::workspace_tile_map_for_read(cfg.workspace ? &*cfg.workspace : nullptr, ref->tile_path), cfg.omsi_root);
+            if (!read) {
+                log::warn("away tile not read: " + ref->tile_path.string());
+                continue;
+            }
+            auto& t = *read;
+            t.path = ref->tile_path;
+            t.grid_x = ref->grid_x;
+            t.grid_y = ref->grid_y;
+            map::fit_tile_to_grid(t, cfg.global);
+            const map::MapTileData was = t;
+            bool changed = false;
+            const auto find = [](const auto& v, std::int32_t id) {
+                return static_cast<std::size_t>(std::find_if(v.begin(), v.end(), [&](const auto& x) { return x.id == id; }) - v.begin());
+            };
+            for (const auto id : o.no_spl) {
+                const auto i = find(t.splines, id);
+                if (i >= t.splines.size()) continue;
+                AwayPosts cut{tile_at, i, {}, {}, {}};
+                const auto n = static_cast<std::int32_t>(t.splines.size()), k = static_cast<std::int32_t>(i);
+                std::vector<map::MapSplineAttachmentInst> rest;
+                for (auto& a : t.spline_attachments) {
+                    if (a.spline_index == k) {
+                        cut.v.push_back(a);
+                        continue;
+                    }
+                    if (a.spline_index > k && a.spline_index < n) --a.spline_index;
+                    rest.push_back(a);
+                }
+                t.spline_attachments = std::move(rest);
+                t.splines.erase(t.splines.begin() + static_cast<std::ptrdiff_t>(i));
+                for (auto& s : t.splines) {
+                    if (s.next_id == id) cut.before.push_back(s.id), s.next_id = 0;
+                    if (s.prev_id == id) cut.after.push_back(s.id), s.prev_id = 0;
+                }
+                away_posts[id] = std::move(cut);
+                changed = true;
+            }
+            for (const auto* s : o.spl) {
+                auto c = away_local(*s, tile_at);
+                auto i = find(t.splines, c.id);
+                if (i < t.splines.size()) {
+                    if (away_same_spl(c, t.splines[i])) continue;
+                    t.splines[i] = std::move(c);
+                    changed = true;
+                    continue;
+                }
+                // (deleted, saved and undone: back where it was, with what stood along it)
+                const auto cut = away_posts.find(c.id);
+                const bool had = cut != away_posts.end() && cut->second.tile == tile_at;
+                if (had) i = (std::min)(cut->second.at, t.splines.size());
+                const auto n = static_cast<std::int32_t>(t.splines.size()), k = static_cast<std::int32_t>(i);
+                for (auto& a : t.spline_attachments)
+                    if (a.spline_index >= k && a.spline_index < n) ++a.spline_index;
+                if (had) {
+                    for (auto a : cut->second.v) a.spline_index = k, t.spline_attachments.push_back(std::move(a));
+                    for (auto& q : t.splines) {
+                        const auto in = [&](const auto& v) { return std::find(v.begin(), v.end(), q.id) != v.end(); };
+                        if (q.next_id == 0 && in(cut->second.before)) q.next_id = c.id;
+                        if (q.prev_id == 0 && in(cut->second.after)) q.prev_id = c.id;
+                    }
+                }
+                t.splines.insert(t.splines.begin() + static_cast<std::ptrdiff_t>(i), std::move(c));
+                changed = true;
+            }
+            for (const auto id : o.no_obj) {
+                const auto i = find(t.objects, id);
+                if (i >= t.objects.size()) continue;
+                t.objects.erase(t.objects.begin() + static_cast<std::ptrdiff_t>(i));
+                changed = true;
+            }
+            for (const auto* x : o.obj) {
+                auto c = away_local(*x, tile_at);
+                const auto i = find(t.objects, c.id);
+                if (i < t.objects.size() && away_same_obj(c, t.objects[i])) continue;
+                if (i < t.objects.size()) t.objects[i] = std::move(c);
+                else t.objects.push_back(std::move(c));
+                changed = true;
+            }
+            { // what hangs on them, as it hangs now
+                std::unordered_set<std::int32_t> root(o.no_obj.begin(), o.no_obj.end());
+                for (const auto* x : o.obj) root.insert(x->id);
+                const auto hung = [&](const auto& all) {
+                    std::vector<map::MapAttachObjectInst> v;
+                    auto up = root;
+                    std::vector<char> in(all.size(), 0);
+                    for (bool more = true; more;) {
+                        more = false;
+                        for (std::size_t i = 0; i < all.size(); ++i)
+                            if (!in[i] && up.count(all[i].parent_id)) in[i] = 1, up.insert(all[i].child_id), more = true;
+                    }
+                    for (std::size_t i = 0; i < all.size(); ++i)
+                        if (in[i]) v.push_back(all[i]);
+                    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.child_id < b.child_id; });
+                    return v;
+                };
+                const auto file = hung(t.attachments), now = hung(edit_attachments);
+                const auto same = [](const map::MapAttachObjectInst& a, const map::MapAttachObjectInst& b) {
+                    const auto near_ = [](float x, float y) { return std::fabs(x - y) <= 1e-4f; };
+                    return a.child_id == b.child_id && a.parent_id == b.parent_id && a.sco_path == b.sco_path && a.attach_point_index == b.attach_point_index &&
+                           near_(a.extra_rot_y, b.extra_rot_y) && near_(a.extra_rot_x, b.extra_rot_x) && near_(a.extra_rot_y2, b.extra_rot_y2) &&
+                           near_(a.extra_rot_z, b.extra_rot_z) && a.options_flag == b.options_flag && a.label == b.label &&
+                           a.object_text_lines == b.object_text_lines && a.varparent_id == b.varparent_id && a.align_terrain == b.align_terrain;
+                };
+                if (!std::equal(file.begin(), file.end(), now.begin(), now.end(), same)) {
+                    std::unordered_set<std::int32_t> out;
+                    for (const auto& a : file) out.insert(a.child_id);
+                    std::erase_if(t.attachments, [&](const auto& a) { return out.count(a.child_id) != 0; });
+                    t.attachments.insert(t.attachments.end(), now.begin(), now.end());
+                    changed = true;
+                }
+            }
+            if (!changed) continue;
+            map::remap_objects_from_file_order(t, was);
+            log::info("away tile to write (" + std::to_string(tile_at.first) + "," + std::to_string(tile_at.second) + ")");
+            away_save.push_back(std::make_unique<map::MapTileData>(std::move(t)));
+        }
+    };
+    const auto is_away_save = [&](const map::MapTileData& t) {
+        return std::any_of(away_save.begin(), away_save.end(), [&](const auto& p) { return p.get() == &t; });
+    };
     auto sync_and_write_tile = [&](map::MapTileData& tile) {
         if (view_only) {
             log::info("skip tile write (VIEW-ONLY) " + tile.path.filename().string());
@@ -2620,7 +2844,7 @@
             log::info("skip tile write (test run) " + tile.path.filename().string());
             return;
         }
-        sync_tile_lists_only(tile);
+        if (!is_away_save(tile)) sync_tile_lists_only(tile);
         if (!cfg.workspace || cfg.workspace->actual_dir.empty()) {
             log::warn("refused tile write: no workspace (would hit live map) " + tile.path.string());
             return;
@@ -2797,6 +3021,10 @@
     };
     auto persist_all_loaded_tiles = [&]() {
         for (auto& tile : world.tiles_mut()) sync_and_write_tile(tile);
+        auto held = std::move(away_save); // (a save going on points at them)
+        collect_away_tiles();
+        for (auto& tile : away_save) sync_and_write_tile(*tile);
+        away_save = std::move(held);
     };
     // Ctrl+S / Load map: *_actual always; optional overwrite live .map (.bak) or "cambios/" dump.
     bool save_job_active = false;
@@ -2815,7 +3043,7 @@
             (void)omsi::tt::mirror_ttdata(m.data.root, save_cambios_dir / m.data.root.filename());
     };
     auto write_one_save_tile = [&](map::MapTileData& tile) -> bool {
-        sync_tile_lists_only(tile);
+        if (!is_away_save(tile)) sync_tile_lists_only(tile);
         std::filesystem::path actual_path = tile.path;
         std::filesystem::path read_fb = tile.path;
         if (cfg.workspace && !cfg.workspace->actual_dir.empty()) {
@@ -2864,9 +3092,70 @@
         return omsi::ui::i18n::tr_lit(" — en el mapa (") + std::to_string(n) +
                omsi::ui::i18n::tr_lit(" archivos) + punto de restauración");
     };
+    // Tiles that came back with things changed or deleted while they were out, and not saved yet: to be written too.
+    auto mark_tiles_back = [&]() {
+        std::set<TileAt> loaded, known;
+        for (const auto& t : world.tiles()) loaded.insert({t.grid_x, t.grid_y});
+        for (const auto& g : cfg.global.tiles) known.insert({g.grid_x, g.grid_y});
+        const auto check = [&](auto& away, const auto& items, const auto& deleted, auto list, const auto& same) {
+            std::erase_if(away, [&](const auto& e) { return !known.count(e.second); });
+            std::unordered_map<std::int32_t, TileAt> back;
+            for (const auto& [id, at] : away)
+                if (loaded.count(at)) back.emplace(id, at);
+            if (back.empty()) return;
+            std::unordered_map<std::int32_t, const std::decay_t<decltype(items[0])>*> now;
+            for (const auto& x : items)
+                if (back.count(x.id)) now.emplace(x.id, &x);
+            for (const auto& t : world.tiles()) {
+                const TileAt here{t.grid_x, t.grid_y};
+                for (const auto& was : list(t)) {
+                    const auto b = back.find(was.id);
+                    if (b == back.end() || b->second != here) continue;
+                    const auto it = now.find(was.id);
+                    bool changed = deleted.count(was.id) != 0;
+                    if (it != now.end()) {
+                        auto c = away_local(*it->second, here);
+                        changed = !same(c, was);
+                    }
+                    if (!changed) continue;
+                    mark_tile_dirty(t.grid_x, t.grid_y);
+                    break;
+                }
+            }
+            for (const auto& [id, at] : back) away.erase(id);
+        };
+        check(away_home_obj, edit_objects, editor_deleted_object_ids, [](const map::MapTileData& t) -> const auto& { return t.objects; }, away_same_obj);
+        check(away_home_spl, edit_splines, editor_deleted_spline_ids, [](const map::MapTileData& t) -> const auto& { return t.splines; }, away_same_spl);
+        // a street deleted and saved with its tile out, brought back by an undo with it in: what stood along it too
+        for (const auto& [id, cut] : away_posts) {
+            if (cut.v.empty() || !loaded.count(cut.tile)) continue;
+            const bool here = std::any_of(edit_splines.begin(), edit_splines.end(), [&, id = id](const auto& s) { return s.id == id; });
+            if (!here) continue;
+            for (const auto& t : world.tiles()) {
+                if (TileAt{t.grid_x, t.grid_y} != cut.tile) continue;
+                if (std::any_of(t.splines.begin(), t.splines.end(), [&, id = id](const auto& s) { return s.id == id; })) break;
+                for (const auto& a : cut.v) {
+                    if (std::any_of(edit_spline_attachments.begin(), edit_spline_attachments.end(),
+                                    [&](const auto& e) { return e.att.instance_id == a.instance_id; }))
+                        continue;
+                    EditSplineAttachmentEntry e{};
+                    e.att = a;
+                    e.tile_gx = t.grid_x;
+                    e.tile_gy = t.grid_y;
+                    e.tile_spline_count = static_cast<std::int32_t>(t.splines.size());
+                    e.parent_spline_id = id;
+                    edit_spline_attachments.push_back(std::move(e));
+                }
+                mark_tile_dirty(t.grid_x, t.grid_y);
+                break;
+            }
+        }
+    };
+    std::unordered_set<std::int32_t> posts_traded; // streets that took what stands along them to another tile
     // What went from one tile to another is written in both (only the new one: it would be in the two files), and what was
     // moved past the edge of the map in the tile it is kept in.
     auto mark_tiles_that_trade = [&]() {
+        mark_tiles_back();
         note_edge_homes();
         const auto spots = tile_spots();
         const auto mark = [&](const std::pair<std::int32_t, std::int32_t>& at) {
@@ -2914,6 +3203,28 @@
         };
         check(edit_objects, edge_home_obj, [](const map::MapTileData& t) -> const auto& { return t.objects; });
         check(edit_splines, edge_home_spl, [](const map::MapTileData& t) -> const auto& { return t.splines; });
+        // what stands along a street goes with it (it stayed with the tile the street had left, and was lost there)
+        if (!edit_spline_attachments.empty()) {
+            std::map<TileAt, std::unordered_set<std::int32_t>> had;
+            for (const auto& t : world.tiles())
+                for (const auto& s : t.splines) had[{t.grid_x, t.grid_y}].insert(s.id);
+            std::unordered_map<std::int32_t, TileAt> goes;
+            for (const auto& s : edit_splines) goes.emplace(s.id, file_tile_of(spots, edge_home_spl, s.id, s.position.x, s.position.y));
+            for (auto& e : edit_spline_attachments) {
+                if (e.parent_spline_id <= 0) continue;
+                const TileAt from{e.tile_gx, e.tile_gy};
+                const auto to = goes.find(e.parent_spline_id);
+                if (to == goes.end() || to->second == from) continue;
+                const auto h = had.find(from);
+                if ((h == had.end() || !h->second.count(e.parent_spline_id)) && !posts_traded.count(e.parent_spline_id)) continue;
+                if (std::none_of(spots.begin(), spots.end(), [&](const TileSpot& t) { return TileAt{t.gx, t.gy} == to->second; })) continue;
+                posts_traded.insert(e.parent_spline_id);
+                mark(from);
+                mark(to->second);
+                e.tile_gx = to->second.first;
+                e.tile_gy = to->second.second;
+            }
+        }
     };
     auto begin_save_job = [&]() -> bool {
         if (view_only) {
@@ -2941,6 +3252,9 @@
         if (flush_terrain_for_save) flush_terrain_for_save();
         mark_tiles_that_trade();
         save_job_queue.clear();
+        away_save.clear();
+        if (!dirty_tile_keys.empty()) collect_away_tiles();
+        for (auto& tile : away_save) save_job_queue.push_back(tile.get());
         for (auto& tile : world.tiles_mut()) {
             if (dirty_tile_keys.count(tile_dirty_key(tile.grid_x, tile.grid_y)))
                 save_job_queue.push_back(&tile);

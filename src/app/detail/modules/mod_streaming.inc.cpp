@@ -155,6 +155,7 @@
         std::vector<EditSplineAttachmentEntry> spline_attachments;
         std::vector<map::MapTileData> add_tiles;
         std::vector<StreamDoomBox> doom_boxes;
+        std::vector<StreamDoomBox> stay_boxes; // the tiles that stay, to the metre: the boxes of those that go reach 1 m into them
         std::unordered_set<std::int32_t> stay_obj, stay_sli; // of a tile that stays, though they lie over one that goes
         std::unordered_set<std::int64_t> remove_set;
         std::unordered_set<std::int32_t> transient_obj;
@@ -1478,7 +1479,12 @@
         {
             note_edge_homes(true);
             std::unordered_set<std::int64_t> here;
-            for (const auto& t : world.tiles()) here.insert(tile_key(t.grid_x, t.grid_y));
+            for (const auto& t : world.tiles()) {
+                here.insert(tile_key(t.grid_x, t.grid_y));
+                const auto [rx, ry] = tile_rel(t.grid_x, t.grid_y);
+                const float size_m = tile_size_at(t.grid_x, t.grid_y);
+                j->stay_boxes.push_back(StreamDoomBox{rx, rx + size_m, ry, ry + size_m});
+            }
             const auto stay = [&](const auto& homes, auto& ids) {
                 for (const auto& [id, v] : homes)
                     for (const auto& h : v)
@@ -1549,10 +1555,9 @@
                 return (static_cast<std::int64_t>(gx) << 32) | static_cast<std::uint32_t>(gy);
             };
             auto doomed_xy = [&](float ex, float ey) {
-                for (const auto& b : raw->doom_boxes) {
-                    if (ex >= b.min_x && ex <= b.max_x && ey >= b.min_y && ey <= b.max_y) return true;
-                }
-                return false;
+                const auto in = [&](const StreamDoomBox& b) { return ex >= b.min_x && ex <= b.max_x && ey >= b.min_y && ey <= b.max_y; };
+                return std::any_of(raw->doom_boxes.begin(), raw->doom_boxes.end(), in) &&
+                       std::none_of(raw->stay_boxes.begin(), raw->stay_boxes.end(), in);
             };
             {
                 std::size_t i = 0;
@@ -2268,8 +2273,13 @@
             (void)old_ox;
             (void)old_oy;
 
-            note_edge_homes(true); // (what leaned over the edge of those that go now is in their files)
-            for (const auto& g : stream_remove_grids) edge_noted.erase(tile_key(g.first, g.second));
+            {
+                std::unordered_set<std::int64_t> leaving; // (what they have is in their files: nobody else is to write it)
+                for (const auto& g : stream_remove_grids) leaving.insert(tile_key(g.first, g.second));
+                note_edge_homes(true);
+                if (!leaving.empty()) note_tiles_leaving(leaving);
+                for (const auto k : leaving) edge_noted.erase(k);
+            }
             if (!stream_remove_grids.empty()) { // (what goes is freed by a worker: tens of thousands of strings)
                 std::unordered_set<std::int64_t> gone;
                 for (const auto& g : stream_remove_grids) gone.insert(tile_key(g.first, g.second));

@@ -38,10 +38,17 @@ está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 - **Playas:** arena que se oscurece junto al agua, carpas, sombrillas, caminos de madera y casillas de guardavidas. Donde hay playa ya no aparece un muro en la orilla.
 - **Bosques:** suelo de hojas, arbustos, troncos caídos y muchos más árboles, primero junto a las calles.
 - **Plazas:** más pasto y más árboles, aunque la foto aérea sea de invierno.
+- **Guardar mapas grandes sin perder nada:** en mapas que no entran enteros en memoria, al alejarte, volver y guardar podían faltar objetos a menos de 1 m del borde de un tile. También podían repetirse o reaparecer calles que moviste o borraste, y perderse los postes de una calle movida a otro tile.
+- **Pincel de tráfico:** repetir la misma regla ya no deja un paso de deshacer vacío.
 - **Ampliar un mapa viejo** conserva su pintura; las texturas nuevas se suman al final.
+- **Ventana de novedades:** los puntos ya no tapan el botón Anterior, dice en qué página estás y aparece siempre adelante. Después de actualizar, Feditor abre por encima de las otras ventanas.
 - **Texturas del juego:** al elegirlas para las calles, Feditor ya no toma láminas con baches ni líneas pintadas.
 
-Todo esto pide generar el mapa de nuevo. Esta versión no se revisó dentro de OMSI 2.
+| Un bus propio en una calle generada | La goma se aplasta de verdad (tocá para ver el video) |
+|---|---|
+| ![Un bus de la línea 126 en una calle generada](docs/assets/screens/bus-126.jpg) | [![La goma contra un cordón, a 120 y a 60 psi](docs/assets/video/goma-3d.jpg)](docs/assets/video/goma-3d.mp4) |
+
+Playas, plazas y bosques piden generar el mapa de nuevo. El video es una reconstrucción con la física de Feditor. Esta versión no se revisó dentro de OMSI 2.
 
 ## Novedades de la 1.36
 

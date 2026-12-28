@@ -582,6 +582,8 @@
         const float amt = (lum < 0.12f) ? 0.95f : 0.90f;
         renderer.set_chunk_highlight(rail.chunk, amt, tint[0], tint[1], tint[2]);
     };
+    bool traffic_press_undo = false;    // the press going on has its step
+    bool traffic_press_changed = false; // and changed some rule (painted with what it had already, it is no step)
     // Fast paint: mutate rules + tint only (no remesh / refresh_path_rails).
     auto paint_path_rail_fast = [&](int rail_i) -> bool {
         if (rail_i < 0 || static_cast<std::size_t>(rail_i) >= path_rails.size()) return false;
@@ -673,6 +675,17 @@
         else
             targets.push_back(rail_i);
 
+        const auto rules_now = [&]() {
+            std::vector<std::vector<map::PathRuleEntry>> v;
+            for (int ti : targets) {
+                v.emplace_back();
+                if (ti < 0 || static_cast<std::size_t>(ti) >= path_rails.size()) continue;
+                const auto& tr = path_rails[static_cast<std::size_t>(ti)];
+                if (const auto* r = path_rules_for(tr.from_object, tr.owner_id)) v.back() = *r;
+            }
+            return v;
+        };
+        const auto was = rules_now();
         if (shift) {
             for (int ti : targets) {
                 if (ti < 0 || static_cast<std::size_t>(ti) >= path_rails.size()) continue;
@@ -689,11 +702,16 @@
             }
             traffic_anchor_rail = rail_i;
         }
+        const auto same_rule = [](const map::PathRuleEntry& a, const map::PathRuleEntry& b) {
+            return a.path_index == b.path_index && a.kill == b.kill && a.keyword == b.keyword && a.value == b.value && a.extra == b.extra;
+        };
+        const auto now = rules_now();
+        for (std::size_t i = 0; i < was.size() && !traffic_press_changed; ++i)
+            traffic_press_changed = !std::equal(was[i].begin(), was[i].end(), now[i].begin(), now[i].end(), same_rule);
         selected_path_rail = rail_i;
         return true;
     };
     int paint_drag_last_rail = -1;
-    bool traffic_press_undo = false; // the press going on has its step
     struct PathRailOwnerKey {
         std::int32_t id = 0;
         bool from_obj = false;

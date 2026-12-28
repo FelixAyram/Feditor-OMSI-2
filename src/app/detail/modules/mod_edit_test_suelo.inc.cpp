@@ -24,7 +24,8 @@
         };
         int phase = 0, frame = 0, wait = 0, ok = 0, bad = 0, reps = 0, seed = 1, pt = 0, held = 0, extra = 0, back = 0;
         std::size_t at = 0, steps0 = 0, bytes = 0;
-        float speed = 0.f, home_x = 0.f, home_y = 0.f;
+        float speed = 0.f, home_x = 0.f, home_y = 0.f, far_x = 0.f, far_y = 0.f;
+        int home_gone = 0;
         int tab_wait = 0;
         double water_at = 0.0;
         std::string slowest_what;
@@ -34,6 +35,19 @@
         std::vector<Print> trail; // the map after each step
         Print before, after, files0, files1;
         std::mt19937 rnd;
+        // things changed while their tile is out of memory
+        struct Spot {
+            std::int32_t gx, gy;
+            float x, y;
+            std::size_t posts; // what stands along the street
+        };
+        using Spots = std::map<std::string, std::vector<Spot>>;
+        Spots all0;
+        std::map<std::string, std::pair<float, float>> moved;
+        std::set<std::string> gone;
+        std::map<std::string, TileAt> into; // (the tile it has to be written in)
+        std::set<std::int32_t> posts;       // put along streets for the test
+        int round = 0;
     } etg;
     const auto etg_say = [&](const std::string& what, bool good, const std::string& why = {}) {
         (good ? etg.ok : etg.bad) += 1;
@@ -154,6 +168,62 @@
                 if (const auto h = etg_file(editor::ground_layer_mask_path(map, l), true)) f[n + "." + std::to_string(l) + ".dds"] = h;
         }
         return f;
+    };
+    // where every street and object is, in the files of the whole map
+    const auto etg_all = [&]() {
+        EditTestGround::Spots f;
+        for (const auto& g : cfg.global.tiles) {
+            auto t = map::load_map_tile(etg_map(g.grid_x, g.grid_y), cfg.omsi_root);
+            if (!t) continue;
+            t->path = g.tile_path;
+            t->grid_x = g.grid_x;
+            t->grid_y = g.grid_y;
+            map::fit_tile_to_grid(*t, cfg.global);
+            const auto [rx, ry] = tile_rel(g.grid_x, g.grid_y);
+            std::map<std::int32_t, std::size_t> posts;
+            for (const auto& a : t->spline_attachments) ++posts[a.spline_index];
+            for (std::size_t i = 0; i < t->splines.size(); ++i) {
+                const auto& s = t->splines[i];
+                f["spline " + std::to_string(s.id)].push_back({g.grid_x, g.grid_y, s.position.x + rx, s.position.y + ry, posts[static_cast<std::int32_t>(i)]});
+            }
+            for (const auto& o : t->objects) f["object " + std::to_string(o.id)].push_back({g.grid_x, g.grid_y, o.position.x + rx, o.position.y + ry, 0});
+        }
+        return f;
+    };
+    // the files against what they were, with the changes made or undone
+    const auto etg_say_all = [&](const std::string& what, bool changed) {
+        const auto now = etg_all();
+        std::string why;
+        int n = 0;
+        const auto bad = [&](const std::string& k, const std::string& w) {
+            if (++n <= 6) why += (why.empty() ? "" : "; ") + k + " " + w;
+        };
+        for (const auto& [k, was] : etg.all0) {
+            const auto it = now.find(k);
+            const std::size_t c = it == now.end() ? 0 : it->second.size();
+            if (changed && etg.gone.count(k)) {
+                if (c) bad(k, "deleted, still in " + std::to_string(c));
+                continue;
+            }
+            const auto m = etg.moved.find(k);
+            const std::size_t want = changed && m != etg.moved.end() ? 1 : was.size();
+            if (c != want) {
+                bad(k, "in " + std::to_string(c) + " tiles, not " + std::to_string(want));
+                continue;
+            }
+            for (std::size_t i = 0; i < c; ++i) {
+                const auto &a = was[i], &b = it->second[i];
+                const bool mine = changed && m != etg.moved.end();
+                const float x = mine ? m->second.first : a.x, y = mine ? m->second.second : a.y;
+                if (std::hypot(b.x - x, b.y - y) > 0.02f) bad(k, "is " + std::to_string(std::hypot(b.x - x, b.y - y)) + " m off");
+                else if (!mine && (a.gx != b.gx || a.gy != b.gy)) bad(k, "went to another tile");
+                else if (const auto in = etg.into.find(k); mine && in != etg.into.end() && in->second != TileAt{b.gx, b.gy}) bad(k, "is not in the tile it was moved to");
+                else if (a.posts != b.posts) bad(k, "has " + std::to_string(b.posts) + " things along it, not " + std::to_string(a.posts));
+            }
+        }
+        for (const auto& [k, v] : now)
+            if (!etg.all0.count(k)) bad(k, "is new");
+        etg_say(what, n == 0, std::to_string(n) + ": " + why);
     };
     const auto etg_quiet = [&]() {
         return !stream_busy() && !sa_pause_lists && !save_job_active && !terrain_align_gpu_dirty && !terrain_reload_active && history_step_wanted == 0 &&
@@ -288,8 +358,9 @@
             auto on_path = m;
             if (const auto def = spline::load_sli_shared(st->sli_path); def && !def->paths.empty())
                 on_path = spline::evaluate_spline(*st, st->length * 0.5f, def->paths.front().lateral, spline::path_shown_height(*def, def->paths.front()));
-            for (int k = 0; k < 2 && std::isfinite(on_path.x); ++k) {
-                auto& q = add(k ? "traffic_brush_again" : "traffic_brush");
+            for (int k = 0; k < 3 && std::isfinite(on_path.x); ++k) {
+                auto& q = add(k == 2 ? "traffic_brush_same" : k ? "traffic_brush_again" : "traffic_brush");
+                q.nothing = k == 2; // (what it has already: no step)
                 q.tool = ui::EditorTool::TrafficRules;
                 q.rule = true;
                 q.may = {"rules "};
@@ -410,6 +481,7 @@
         };
         const auto random_act = [&]() {
             auto a = T.list[T.rnd() % T.list.size()];
+            while (a.rule && a.nothing) a = T.list[T.rnd() % T.list.size()]; // (what the path has by then is not known)
             const float dx = static_cast<float>(T.rnd() % 61) - 30.f, dy = static_cast<float>(T.rnd() % 61) - 30.f;
             if (!a.vertex && !a.rule && a.brush.mode != ui::TerrainBrushModeUi::FitMesh)
                 for (auto& p : a.at) p.first += dx, p.second += dy;
@@ -760,6 +832,382 @@
                 std::ofstream f(e, std::ios::binary);
                 for (const auto& [k, v] : etg_print()) f << v << '\t' << k << '\n';
             }
+            // -- a map that is not in memory whole: far away and back, saved again ------------------------------------------
+            if (cfg.global.tiles.size() <= world.tiles().size()) {
+                T.wait = 0;
+                T.phase = 63;
+                return;
+            }
+            T.before = etg_print();
+            T.files1 = etg_files();
+            float farthest = 0.f;
+            for (const auto& g : cfg.global.tiles) {
+                const auto [x, y] = tile_rel(g.grid_x, g.grid_y);
+                const float half = tile_size_at(g.grid_x, g.grid_y) * 0.5f, d = std::hypot(x + half - T.home_x, y + half - T.home_y);
+                if (d > farthest) farthest = d, T.far_x = x + half, T.far_y = y + half;
+            }
+            T.home_gone = 0;
+            T.held = 0;
+            T.phase = 50;
+            return;
+        }
+        case 50: // (there: until the tiles of the start are gone, or half a minute)
+        case 51: {
+            const bool out = T.phase == 50;
+            camera.target_x = out ? T.far_x : T.home_x;
+            camera.target_y = out ? T.far_y : T.home_y;
+            camera.target_z = sample_terrain_editor_xy(camera.target_x, camera.target_y);
+            ++T.held;
+            if (!settled() || T.held < 240) return;
+            std::size_t here = 0;
+            for (const auto& t : world.tiles()) here += T.before.count("height " + std::to_string(t.grid_x) + "," + std::to_string(t.grid_y));
+            std::size_t all = 0;
+            for (const auto& [k, v] : T.before) all += k.rfind("height ", 0) == 0;
+            if (out) {
+                if (here == all && T.held < 1800) return;
+                T.home_gone = static_cast<int>(all - here);
+                log::info("edit_test suelo trip " + std::to_string(T.home_gone) + " of " + std::to_string(all) + " tiles left memory");
+                T.held = T.wait = 0;
+                T.phase = 51;
+                return;
+            }
+            if (here < all && T.held < 1800) return;
+            etg_say("trip leaves tiles", T.home_gone > 0, "none left memory");
+            auto now = etg_print();
+            for (auto it = now.begin(); it != now.end();) it = T.before.count(it->first) ? std::next(it) : now.erase(it); // (more tiles may be here now)
+            for (auto& [k, v] : now) // (read again from the text of the file)
+                if (k.rfind("spline ", 0) == 0 && std::fabs(etg_float(v) - etg_float(T.before[k])) <= (std::max)(0.002f, std::fabs(etg_float(v)) * 1e-5f)) v = T.before[k];
+            const auto d = etg_diff(T.before, now, {"objects", "water drawn", "drawn ", "texture "});
+            etg_say("trip and back", d.empty(), d);
+            for (auto& t : world.tiles_mut()) mark_tile_dirty(t.grid_x, t.grid_y); // (all written: the script looks for what is missing)
+            begin_save_job();
+            T.wait = 0;
+            T.phase = 52;
+            return;
+        }
+        case 52: {
+            if (!settled()) return;
+            auto now = etg_files();
+            for (auto it = now.begin(); it != now.end();) it = T.files1.count(it->first) ? std::next(it) : now.erase(it);
+            const auto d = etg_diff(T.files1, now);
+            etg_say("save after the trip", d.empty(), d);
+            T.phase = 63;
+            return;
+        }
+        // -- things along a street: it goes to the tile beside with them ----------------------------------------------------
+        case 63: { // (two on the one to move, one on every street that ends over another tile than its own)
+            const map::MapObjectInst* like = nullptr;
+            for (const auto& o : edit_objects)
+                if (!spline_attach_spawn_ids.count(o.id) && o.obj_type != 4 && !like) like = &o;
+            if (!like && !edit_objects.empty()) like = &edit_objects.front();
+            const auto sco = like ? like->sco_path : std::filesystem::path{};
+            std::unordered_map<std::int32_t, const map::SplineInst*> now;
+            for (const auto& s : edit_splines) now.emplace(s.id, &s);
+            T.moved.clear();
+            T.gone.clear();
+            T.into.clear();
+            T.extra = 0;
+            const auto put = [&](const map::MapTileData& t, std::int32_t id, float along) {
+                EditSplineAttachmentEntry e{};
+                e.att.sco_path = sco;
+                e.att.instance_id = next_object_id();
+                e.att.offset_x = 4.f;
+                e.att.offset_along = along;
+                e.tile_gx = t.grid_x;
+                e.tile_gy = t.grid_y;
+                e.tile_spline_count = static_cast<std::int32_t>(t.splines.size());
+                e.parent_spline_id = id;
+                T.posts.insert(e.att.instance_id);
+                edit_spline_attachments.push_back(std::move(e));
+            };
+            for (const auto& t : world.tiles()) {
+                if (!like) break;
+                const auto [rx, ry] = tile_rel(t.grid_x, t.grid_y);
+                const float m = tile_size_at(t.grid_x, t.grid_y);
+                const map::MapTileData* beside = nullptr;
+                for (const auto& b : world.tiles())
+                    if (b.grid_y == t.grid_y && std::abs(b.grid_x - t.grid_x) == 1) beside = &b;
+                for (const auto& s0 : t.splines) {
+                    const auto it = now.find(s0.id);
+                    if (it == now.end() || it->second->set_id != 0 || it->second->length < 6.f) continue;
+                    const auto& s = *it->second;
+                    const float lx = s.position.x - rx, ly = s.position.y - ry;
+                    const auto end = spline::evaluate_spline(s, s.length);
+                    const bool crosses = end.x < rx || end.y < ry || end.x > rx + m || end.y > ry + m;
+                    if (crosses) put(t, s.id, 2.f);
+                    else if (!T.extra && beside && lx > 2.f && ly > 2.f && lx < m - 2.f && ly < m - 2.f) {
+                        put(t, s.id, 1.f);
+                        put(t, s.id, 4.f);
+                        T.extra = s.id;
+                        const std::string k = "spline " + std::to_string(s.id);
+                        const auto [bx, by] = tile_rel(beside->grid_x, beside->grid_y);
+                        T.moved[k] = {s.position.x + bx - rx, s.position.y + by - ry};
+                        T.into[k] = {beside->grid_x, beside->grid_y};
+                    }
+                }
+            }
+            etg_say("along finds a street", T.extra != 0, "none with a tile beside it");
+            for (auto& t : world.tiles_mut()) mark_tile_dirty(t.grid_x, t.grid_y);
+            begin_save_job();
+            T.wait = 0;
+            T.phase = 64;
+            return;
+        }
+        case 64: {
+            if (!settled()) return;
+            T.all0 = etg_all();
+            std::size_t n = 0;
+            for (const auto& [k, v] : T.all0)
+                for (const auto& s : v) n += s.posts;
+            etg_say("along saved", n >= T.posts.size(), std::to_string(n) + " of " + std::to_string(T.posts.size()) + " in the files");
+            log::info("edit_test suelo along " + std::to_string(T.posts.size()) + " things put, spline " + std::to_string(T.extra) + " to move");
+            T.steps0 = undo_stack.size();
+            push_undo("edit_test_along");
+            for (auto& s : edit_splines) {
+                if (s.id != T.extra) continue;
+                const auto to = T.moved["spline " + std::to_string(s.id)];
+                persist_editor_xy(s.position.x, s.position.y);
+                s.position.x = to.first, s.position.y = to.second;
+                touch_edited_spline(s);
+                remesh_spline_one(s, false, false);
+            }
+            begin_save_job();
+            T.wait = 0;
+            T.phase = 65;
+            return;
+        }
+        case 65: // saved, undone, saved, redone, saved, undone, saved
+        case 67:
+        case 69:
+            if (!settled()) return;
+            etg_say_all(T.phase == 65 ? "along moved and saved" : T.phase == 67 ? "along undone and saved" : "along redone and saved", T.phase != 67);
+            ++T.phase;
+            return step(T.phase == 68 ? 1 : -1);
+        case 66:
+        case 68:
+        case 70:
+            if (!settled()) return;
+            if (T.phase == 68 ? !redo_stack.empty() : undo_stack.size() > T.steps0) return step(T.phase == 68 ? 1 : -1);
+            begin_save_job();
+            T.wait = 0;
+            ++T.phase;
+            return;
+        case 71: {
+            if (!settled()) return;
+            etg_say_all("along undone again and saved", false);
+            T.moved.clear();
+            T.into.clear();
+            if (cfg.global.tiles.size() <= world.tiles().size()) {
+                T.phase = 72;
+                return;
+            }
+            // -- moved and deleted while their tile is out of memory: a street of it that is still seen, and what stands less
+            //    than 1 m inside the edge of the tile beside it --------------------------------------------------------------
+            T.round = 0;
+            T.held = 0;
+            T.phase = 53;
+            return;
+        }
+        case 53: {
+            camera.target_x = T.far_x;
+            camera.target_y = T.far_y;
+            camera.target_z = sample_terrain_editor_xy(camera.target_x, camera.target_y);
+            ++T.held;
+            if (!settled() || T.held < 240) return;
+            std::set<TileAt> here;
+            for (const auto& t : world.tiles()) here.insert({t.grid_x, t.grid_y});
+            const auto out = [&](std::int32_t id) {
+                const auto it = away_home_spl.find(id);
+                return it != away_home_spl.end() && !here.count(it->second);
+            };
+            std::vector<std::int32_t> spl, obj;
+            for (const auto& s : edit_splines)
+                if (out(s.id) && s.set_id == 0) spl.push_back(s.id);
+            if (spl.size() < 2 && T.held < 1800) return;
+            if (T.round == 1) { // (the same again by redo, and home with it not saved)
+                if (!redo_stack.empty()) return step(1);
+                T.held = T.wait = 0;
+                T.phase = 59;
+                return;
+            }
+            std::unordered_set<std::int32_t> child;
+            for (const auto& a : edit_attachments) child.insert(a.child_id);
+            for (const auto& o : edit_objects) {
+                if (spline_attach_spawn_ids.count(o.id) || child.count(o.id)) continue;
+                for (const auto& t : world.tiles()) {
+                    const auto [rx, ry] = tile_rel(t.grid_x, t.grid_y);
+                    const float m = tile_size_at(t.grid_x, t.grid_y), lx = o.position.x - rx, ly = o.position.y - ry;
+                    if (lx < 0.f || ly < 0.f || lx >= m || ly >= m) continue;
+                    const bool edge = (lx < 1.f && !here.count({t.grid_x - 1, t.grid_y})) || (ly < 1.f && !here.count({t.grid_x, t.grid_y - 1})) ||
+                                      (lx > m - 1.f && !here.count({t.grid_x + 1, t.grid_y})) || (ly > m - 1.f && !here.count({t.grid_x, t.grid_y + 1}));
+                    if (edge) obj.push_back(o.id);
+                }
+            }
+            std::sort(spl.begin(), spl.end());
+            std::sort(obj.begin(), obj.end());
+            etg_say("trip edit finds what to change", spl.size() >= 2 && obj.size() >= 2, std::to_string(spl.size()) + " streets, " + std::to_string(obj.size()) + " objects");
+            if (spl.size() < 2) {
+                T.phase = 72;
+                return;
+            }
+            T.all0 = etg_all();
+            const auto along = [&](std::int32_t id) { // (one with things along it is the better one to delete)
+                const auto it = T.all0.find("spline " + std::to_string(id));
+                return it == T.all0.end() || it->second.empty() ? std::size_t{0} : it->second.front().posts;
+            };
+            std::stable_sort(spl.begin(), spl.end(), [&](auto a, auto b) { return along(a) > along(b); });
+            T.steps0 = undo_stack.size();
+            push_undo("edit_test_move");
+            for (auto& s : edit_splines) {
+                if (s.id != spl[1]) continue;
+                persist_editor_xy(s.position.x, s.position.y);
+                s.position.x += 3.f, s.position.y += 2.f;
+                touch_edited_spline(s);
+                remesh_spline_one(s, false, false);
+                T.moved["spline " + std::to_string(s.id)] = {s.position.x, s.position.y};
+            }
+            for (auto& o : edit_objects) {
+                if (obj.size() < 2 || o.id != obj[0]) continue;
+                persist_editor_xy(o.position.x, o.position.y);
+                o.position.x += 3.f, o.position.y += 2.f;
+                touch_edited_object(o);
+                sync_object_gpu(o);
+                T.moved["object " + std::to_string(o.id)] = {o.position.x, o.position.y};
+            }
+            push_undo("edit_test_delete");
+            {
+                const auto id = spl[0];
+                T.gone.insert("spline " + std::to_string(id));
+                for (const auto& s : edit_splines)
+                    if (s.id == id) persist_editor_xy(s.position.x, s.position.y);
+                mark_editor_spline_deleted(id);
+                purge_path_rails_for_owner(id, false);
+                if (auto* g = find_spline_gpu(id)) {
+                    g->alive = false;
+                    for (const auto c : g->chunks) renderer.set_chunk_visible(c, false);
+                }
+                std::erase_if(edit_splines, [&](const auto& s) { return s.id == id; });
+                std::erase_if(transient_splines, [&](const auto& s) { return s.id == id; });
+            }
+            if (obj.size() >= 2) {
+                const auto id = obj[1];
+                T.gone.insert("object " + std::to_string(id));
+                for (const auto& o : edit_objects)
+                    if (o.id == id) persist_editor_xy(o.position.x, o.position.y);
+                mark_editor_object_deleted(id);
+                purge_path_rails_for_owner(id, true);
+                for (auto& sp : scene_places) {
+                    if (sp.object_id != id) continue;
+                    sp.alive = false;
+                    if (!sp.is_tree) renderer.set_chunk_visible(sp.chunk, false);
+                }
+                std::erase_if(edit_objects, [&](const auto& o) { return o.id == id; });
+                std::erase_if(transient_objects, [&](const auto& o) { return o.id == id; });
+            }
+            selected_object = selected_spline = -1;
+            group_sel_obj.clear();
+            group_sel_spl.clear();
+            {
+                std::string s;
+                for (const auto& [k, p] : T.moved) s += " " + k + " moved";
+                for (const auto& k : T.gone) s += " " + k + " deleted (" + std::to_string(T.all0[k].empty() ? 0 : T.all0[k].front().posts) + " along it)";
+                log::info("edit_test suelo trip edit" + s);
+            }
+            begin_save_job();
+            T.wait = 0;
+            T.phase = 54;
+            return;
+        }
+        case 54:
+        case 55:
+        case 56:
+        case 57:
+        case 58: // (still there: saved, undone, saved, redone, saved)
+            camera.target_x = T.far_x;
+            camera.target_y = T.far_y;
+            if (!settled()) return;
+            if (T.phase == 54) etg_say_all("trip edit saved", true);
+            if (T.phase == 56) etg_say_all("trip edit undone and saved", false);
+            if (T.phase == 58) {
+                etg_say_all("trip edit redone and saved", true);
+                T.held = T.wait = 0;
+                T.phase = 59;
+                return;
+            }
+            if (T.phase == 54 || T.phase == 56) {
+                ++T.phase;
+                return step(T.phase == 55 ? -1 : 1);
+            }
+            if (T.phase == 55 ? undo_stack.size() > T.steps0 : !redo_stack.empty()) return step(T.phase == 55 ? -1 : 1);
+            begin_save_job();
+            T.wait = 0;
+            ++T.phase;
+            return;
+        case 59: { // home again
+            camera.target_x = T.home_x;
+            camera.target_y = T.home_y;
+            camera.target_z = sample_terrain_editor_xy(camera.target_x, camera.target_y);
+            ++T.held;
+            if (!settled() || T.held < 240) return;
+            std::size_t back = 0, all = 0;
+            for (const auto& t : world.tiles()) back += T.before.count("height " + std::to_string(t.grid_x) + "," + std::to_string(t.grid_y));
+            for (const auto& [k, v] : T.before) all += k.rfind("height ", 0) == 0;
+            if (back < all && T.held < 1800) return;
+            std::map<std::string, std::vector<std::pair<float, float>>> seen;
+            for (const auto& s : edit_splines) seen["spline " + std::to_string(s.id)].push_back({s.position.x, s.position.y});
+            for (const auto& o : edit_objects) seen["object " + std::to_string(o.id)].push_back({o.position.x, o.position.y});
+            std::string why;
+            for (const auto& [k, p] : T.moved)
+                if (const auto& v = seen[k]; v.size() != 1 || std::hypot(v[0].first - p.first, v[0].second - p.second) > 0.02f) why += " " + k + " x" + std::to_string(v.size());
+            for (const auto& k : T.gone)
+                if (!seen[k].empty()) why += " " + k + " is back";
+            const std::string name = T.round ? "trip edit not saved, " : "trip edit ";
+            etg_say(name + "on the screen at home", why.empty(), why);
+            if (T.round == 0) // (all written, to see that none is written twice)
+                for (auto& t : world.tiles_mut()) mark_tile_dirty(t.grid_x, t.grid_y);
+            begin_save_job();
+            T.wait = 0;
+            T.phase = 60;
+            return;
+        }
+        case 60:
+            if (!settled()) return;
+            etg_say_all(T.round ? "trip edit not saved, saved at home" : "trip edit saved at home", true);
+            T.phase = 61;
+            return step(-1);
+        case 61:
+            if (!settled()) return;
+            if (undo_stack.size() > T.steps0) return step(-1);
+            begin_save_job();
+            T.wait = 0;
+            T.phase = 62;
+            return;
+        case 62:
+            if (!settled()) return;
+            etg_say_all(T.round ? "trip edit not saved, undone at home" : "trip edit undone at home", false);
+            if (++T.round > 1) {
+                T.phase = 72;
+                return;
+            }
+            T.held = T.wait = 0;
+            T.phase = 53;
+            return;
+        case 72: // what the test put along the streets goes
+            for (std::size_t i = edit_spline_attachments.size(); i-- > 0;)
+                if (i < edit_spline_attachments.size() && T.posts.count(edit_spline_attachments[i].att.instance_id)) purge_spline_attachment_entry(i);
+            for (auto& t : world.tiles_mut()) mark_tile_dirty(t.grid_x, t.grid_y);
+            begin_save_job();
+            T.wait = 0;
+            T.phase = 73;
+            return;
+        case 73: {
+            if (!settled()) return;
+            for (auto& [k, v] : T.all0)
+                if (k.rfind("spline ", 0) == 0)
+                    for (auto& s : v) s.posts = 0;
+            std::size_t own = 0; // (of the map itself)
+            for (const auto& e : edit_spline_attachments) own += e.parent_spline_id > 0;
+            if (own == 0) etg_say_all("along taken away", false);
             return finish();
         }
         default: return;

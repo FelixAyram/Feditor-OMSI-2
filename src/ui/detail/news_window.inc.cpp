@@ -489,6 +489,8 @@ inline void draw_window(const MapEditorImGuiArgs& args) {
     std::snprintf(title, sizeof title, i18n::tr_lit("Novedades de Feditor %s"), omsi::updater::kNewsVersion);
     Try start = Try::None;
     if (asks::begin((std::string(title) + "###feditor_news").c_str(), &g.open)) {
+        // over the other windows, whatever opens while it is up
+        if (ImGui::GetCurrentContext()->OpenPopupStack.Size == 0) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
         const ImVec2 at = ImGui::GetCursorPos();
         ImGui::SetCursorPosX(at.x + (cw - iw) * 0.5f);
         draw_picture(c.picture, ImVec2(iw, ph));
@@ -511,10 +513,21 @@ inline void draw_window(const MapEditorImGuiArgs& args) {
         ImGui::BeginDisabled(was == 0);
         if (ImGui::Button(i18n::tr_lit("Anterior##news"), ImVec2(bw, 0.f))) --g.page;
         ImGui::EndDisabled();
-        const float x0 = foot.x + (cw - dot * static_cast<float>(n)) * 0.5f;
-        for (int i = 0; i < n; ++i) {
+        // between the two buttons: the dots around this card, those that fit, and which one of how many it is
+        char count[32];
+        std::snprintf(count, sizeof count, "%d / %d", was + 1, n);
+        const float count_w = ImGui::CalcTextSize("88 / 88").x, room = cw - bw * 2.f - fs * 2.f - count_w - fs;
+        const int fit = (std::clamp)(static_cast<int>(room / dot), 0, (std::min)(n, 11));
+        const int first = (std::clamp)(was - fit / 2, 0, n - fit);
+        const float x0 = foot.x + (cw - dot * static_cast<float>(fit) - fs - count_w) * 0.5f;
+        const ImVec2 row = ImGui::GetWindowPos(); // (the wheel over the foot goes through them)
+        const float row_y = row.y + foot.y - ImGui::GetScrollY();
+        if (const float wheel = ImGui::GetIO().MouseWheel; wheel != 0.f && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+                                                          ImGui::IsMouseHoveringRect(ImVec2(row.x, row_y), ImVec2(row.x + win_w, row_y + bh)))
+            g.page = (std::clamp)(was + (wheel < 0.f ? 1 : -1), 0, n - 1);
+        for (int i = first; i < first + fit; ++i) {
             ImGui::PushID(i);
-            ImGui::SetCursorPos(ImVec2(x0 + dot * static_cast<float>(i), foot.y));
+            ImGui::SetCursorPos(ImVec2(x0 + dot * static_cast<float>(i - first), foot.y));
             const ImVec2 p = ImGui::GetCursorScreenPos();
             if (ImGui::InvisibleButton("##dot", ImVec2(dot, bh))) g.page = i;
             const bool hov = ImGui::IsItemHovered();
@@ -523,6 +536,8 @@ inline void draw_window(const MapEditorImGuiArgs& args) {
                                                         ImGui::GetColorU32(theme::rgb(i == was ? theme::accent : hov ? theme::muted : theme::disabled)), 16);
             ImGui::PopID();
         }
+        ImGui::SetCursorPos(ImVec2(x0 + dot * static_cast<float>(fit) + fs, foot.y + (bh - ImGui::GetTextLineHeight()) * 0.5f));
+        ImGui::TextUnformatted(count);
         ImGui::SetCursorPos(ImVec2(foot.x + cw - bw, foot.y));
         if (was + 1 < n) {
             if (primary_button(i18n::tr_lit("Siguiente##news"), ImVec2(bw, 0.f))) ++g.page;
@@ -561,8 +576,9 @@ inline void draw(const MapEditorImGuiArgs& args) {
     static double s_since = 0.0; // nothing has been loading since
     if (!f.ready || f.map.empty()) s_since = ImGui::GetTime();
     if (pending && !g.open && g.guide == Try::None && !update_up && !testing && ImGui::GetTime() - s_since > 1.5 && !asks::something_open()) {
-        g.shown = g.open = true;
+        g.shown = g.open = g.focus = true;
         g.by_hand = false;
+        g.page = 0;
         if (!s_test) omsi::updater::news_seen();
     }
     // the first time in the editor: the tour is offered once, after everything else that asks for something

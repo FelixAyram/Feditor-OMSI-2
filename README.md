@@ -38,10 +38,17 @@ is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 - **Beaches:** sand that darkens beside the water, beach tents, parasols, wooden walkways and lifeguard huts. A wall no longer appears along the shore where there is a beach.
 - **Woods:** a floor of leaves, bushes, fallen trunks and many more trees, first beside the streets.
 - **Squares:** more grass and more trees, even when the aerial photo was taken in winter.
+- **Saving large maps without losing anything:** in maps that do not fit in memory whole, going away, coming back and saving could drop objects less than 1 m from the edge of a tile. Streets you moved or deleted could also be doubled or come back, and the poles of a street moved to another tile could be lost.
+- **Traffic brush:** painting the same rule again no longer leaves an empty undo step.
 - **Extending an old map** keeps its paint; the new textures are added at the end.
+- **News window:** its dots no longer cover the Previous button, it says which page you are on and it always shows in front. After an update, Feditor opens over the other windows.
 - **Textures of the game:** when you choose them for streets, Feditor no longer picks sheets of potholes or painted lines.
 
-All of this needs the map to be generated again. This version was not checked inside OMSI 2.
+| A home-made bus in a generated street | The tyre really squashes (click for the video) |
+|---|---|
+| ![A bus of line 126 in a generated street](docs/assets/screens/bus-126.jpg) | [![The tyre against a kerb at 120 and 60 psi](docs/assets/video/goma-3d.jpg)](docs/assets/video/goma-3d.mp4) |
+
+Beaches, squares and woods need the map to be generated again. The video is a reconstruction made with the physics of Feditor. This version was not checked inside OMSI 2.
 
 ## New in 1.36
 

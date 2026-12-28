@@ -3535,7 +3535,7 @@
             // Click-edge + drag paint (OMSI): apply rule on click and swipe across paths.
             static bool lmb_was_paint = false;
             const bool lmb_edge = lmb && !lmb_was_paint;
-            if (lmb_edge) traffic_press_undo = false;
+            if (lmb_edge) traffic_press_undo = traffic_press_changed = false;
             if (lmb && !ground_stroke_dead && ev.tool == ui::EditorTool::TrafficRules && show_path_rails &&
                 edit_mode == EditMode::None) {
                 const int rail = pick_path_rail_cpu(mx, my, fw, fh);
@@ -3552,6 +3552,9 @@
                     panel.set_status(omsi::ui::i18n::tr_lit("No path under cursor"));
                 }
             }
+            if (!lmb && lmb_was_paint && traffic_press_undo && !traffic_press_changed && !undo_stack.empty() && redo_stack.empty() &&
+                undo_stack.back().action == "traffic_paint")
+                pop_undo("traffic_same"); // (what could be redone comes back with it)
             if (!lmb) { paint_drag_last_rail = -1; lmb_was_paint = false; }
             else lmb_was_paint = true;
             // Terrain vertex edit: click/drag a vertex handle to raise/lower it precisely.

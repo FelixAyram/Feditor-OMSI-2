@@ -210,6 +210,7 @@ void card_thread(const std::shared_ptr<LoadingCard>& card) {
         dark::round_corners(hwnd);
         SetTimer(hwnd, 1, 15, nullptr);
         ShowWindow(hwnd, SW_SHOW);
+        dark::to_front(hwnd);
         UpdateWindow(hwnd);
     }
     SetEvent(card->ready);

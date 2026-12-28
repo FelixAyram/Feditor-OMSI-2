@@ -6,6 +6,7 @@
 #include <uxtheme.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cwchar>
 #include <string>
 #include <vector>
@@ -313,6 +314,22 @@ void round_corners(HWND hwnd) {
 void cloak(HWND hwnd, bool on) {
     const BOOL v = on ? TRUE : FALSE;
     dwm_attr(hwnd, 13, &v, sizeof(v)); // DWMWA_CLOAK
+}
+
+void to_front(HWND hwnd) {
+    if (!hwnd) return;
+    static const bool s_automated = [] {
+        for (const char* k : {"OMSI_UI_SCRIPT", "OMSI_PERF_DRIVE", "OMSI_SHOT_CAM", "OMSI_SHOT_TOUR", "OMSI_BENCH_FLY", "OMSI_TEST_SPAWN_BUS", "FEDITOR_EDIT_TEST"})
+            if (const char* e = std::getenv(k); e && *e) return true;
+        return false;
+    }();
+    if (!s_automated) {
+        constexpr UINT f = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        const bool topmost = (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, f);
+        if (!topmost) SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, f); // (it stays over the rest, and others can cover it again)
+    }
+    SetForegroundWindow(hwnd);
 }
 
 void paint_now(HWND hwnd) {
