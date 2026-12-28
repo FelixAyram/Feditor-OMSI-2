@@ -12,7 +12,7 @@
 
 ### [Download for Windows](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)
 
-[Website](https://felixayram.github.io/Feditor-OMSI-2/en/) · [Discord](https://discord.gg/9TWQfXzUXG) · [WebDisk](https://reboot.omsi-webdisk.de/file/15875-feditor-omsi-2-free-open-source-map-editor/) · [Guides](https://felixayram.github.io/Feditor-OMSI-2/en/#guides) · [Report a bug](https://github.com/FelixAyram/Feditor-OMSI-2/issues) · [Support](https://cafecito.app/feditor)
+[Website](https://felixayram.github.io/Feditor-OMSI-2/en/) · [Discord](https://discord.gg/9TWQfXzUXG) · [WebDisk](https://reboot.omsi-webdisk.de/file/15875-feditor-omsi-2-free-open-source-map-editor/) · [Guides](https://felixayram.github.io/Feditor-OMSI-2/en/#guides) · [Report a bug](https://github.com/FelixAyram/Feditor-OMSI-2/issues) · [Support](#support-feditor)
 
 <img src="docs/assets/screens/hero.jpg" alt="The Feditor window: an OMSI 2 city in the 3D view with the editing panels around it" width="100%">
 
@@ -721,6 +721,7 @@ already gave us so much. If it helps one more person finish the map they dreamed
 Feditor is free and will stay free. If it saves you hours of work and you want to help me keep improving it:
 
 - **Cafecito (Argentina, in pesos):** [cafecito.app/feditor](https://cafecito.app/feditor)
+- **PayPal (from any other country):** [paypal.me/FeditorOMSI](https://www.paypal.com/paypalme/FeditorOMSI)
 
 Donating is optional and unlocks nothing: everyone gets the same editor. Thank you!
 
