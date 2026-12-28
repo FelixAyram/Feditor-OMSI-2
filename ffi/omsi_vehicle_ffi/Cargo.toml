@@ -21,7 +21,11 @@ omsi-content = { path = "../../third_party/openOMSI/crates/omsi-content" }
 omsi-texture = { path = "../../third_party/openOMSI/crates/omsi-texture" }
 omsi-map = { path = "../../third_party/openOMSI/crates/omsi-map" }
 omsi-scenery = { path = "../../third_party/openOMSI/crates/omsi-scenery" }
+omsi-timetable = { path = "../../third_party/openOMSI/crates/omsi-timetable" }
+hashbrown = "0.17"
+omsi-input = { path = "../../third_party/openOMSI/crates/omsi-input" }
 glam = "0.30"
+parking_lot = "0.13"
 log = "0.4"
 cpal = "0.15"
 

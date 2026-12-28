@@ -820,6 +820,12 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         else if (key == "bus_susp_cm") g.bus_susp_cm = in(2.f, 25.f);
         else if (key == "bus_tyre_fine") g.bus_tyre_fine = i != 0;
         else if (key == "gfx_tree_density") g.tree_density = (std::clamp)(i, 0, 2);
+        else if (key == "minimap") g.minimap = i != 0;
+        else if (key == "minimap_x") g.minimap_x = in(0.f, 1.f);
+        else if (key == "minimap_y") g.minimap_y = in(0.f, 1.f);
+        else if (key == "minimap_px") g.minimap_px = in(140.f, 1200.f);
+        else if (key == "minimap_m") g.minimap_m = in(60.f, 450.f);
+        else if (key == "discord_presence") g.discord = i != 0;
         else if (key == "gfx_perf_panel") g.perf_panel = (std::min)(i, 2);
         else if (key == "gfx_no_log") g.no_log = i != 0;
         else if (key == "gfx_tex_edge") g.tex_edge = v >= 512.f ? 512 : v >= 256.f ? 256 : 128;
@@ -952,6 +958,12 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "bus_susp_cm=" << ui.gfx.bus_susp_cm << "\r\n";
     out << "bus_tyre_fine=" << (ui.gfx.bus_tyre_fine ? 1 : 0) << "\r\n";
     out << "gfx_tree_density=" << ui.gfx.tree_density << "\r\n";
+    out << "minimap=" << (ui.gfx.minimap ? 1 : 0) << "\r\n";
+    out << "minimap_x=" << ui.gfx.minimap_x << "\r\n";
+    out << "minimap_y=" << ui.gfx.minimap_y << "\r\n";
+    out << "minimap_px=" << ui.gfx.minimap_px << "\r\n";
+    out << "minimap_m=" << ui.gfx.minimap_m << "\r\n";
+    out << "discord_presence=" << (ui.gfx.discord ? 1 : 0) << "\r\n";
     out << "gfx_perf_panel=" << ui.gfx.perf_panel << "\r\n";
     out << "gfx_no_log=" << (ui.gfx.no_log ? 1 : 0) << "\r\n";
     out << "gfx_tex_edge=" << ui.gfx.tex_edge << "\r\n";

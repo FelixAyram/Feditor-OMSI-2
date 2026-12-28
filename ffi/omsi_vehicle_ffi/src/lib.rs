@@ -47,7 +47,7 @@ impl log::Log for Forward {
 }
 static FORWARD: Forward = Forward;
 
-fn say(level: i32, msg: &str) {
+pub(crate) fn say(level: i32, msg: &str) {
     match level {
         2 => log::error!("{msg}"),
         1 => log::warn!("{msg}"),
@@ -86,6 +86,21 @@ struct Global {
 }
 static GLOBAL: OnceLock<Global> = OnceLock::new();
 
+/// The matrix fonts of `Fonts/*.oft` for every vehicle's script: without them `GetFontIndex` answers -1 and the
+/// destination signs a script writes itself (`STTextOut`) stay empty.
+static FONTS: OnceLock<Arc<parking_lot::Mutex<omsi_sim::texttex::FontLibrary>>> = OnceLock::new();
+pub(crate) fn fonts() -> Option<Arc<parking_lot::Mutex<omsi_sim::texttex::FontLibrary>>> {
+    let g = GLOBAL.get()?;
+    Some(FONTS.get_or_init(|| Arc::new(parking_lot::Mutex::new(omsi_sim::texttex::FontLibrary::new(&g.root)))).clone())
+}
+/// Those a vehicle's script asks for, read where its type is read: not in the step that puts it on the road.
+pub(crate) fn warm_fonts(ty: &VehicleType) {
+    let Some(lib) = fonts() else { return };
+    for name in ty.program.literal_arguments("getfontindex") {
+        let _ = lib.lock().load(&name);
+    }
+}
+
 /// The game's picture decoder for the simulation (as omsi-app registers it at start).
 fn decode_picture(path: &Path) -> Result<omsi_sim::image_decode::DecodedImage, String> {
     omsi_texture::decode_file(path)
@@ -101,16 +116,21 @@ fn default_output_device_name() -> String {
         .unwrap_or_else(|| "(none)".into())
 }
 
-/// Install the log callback (may be null) and open the OMSI 2 content and the audio device.
-/// Returns 1 on success. Safe to call more than once (later calls only report).
-#[unsafe(no_mangle)]
-pub extern "C" fn oo_init(omsi_root: *const c_char, log_fn: Option<OoLogFn>) -> i32 {
+/// The log callback, the first one given (the controllers start before any bus).
+fn install_log(log_fn: Option<OoLogFn>) {
     if let Some(f) = log_fn {
         if LOG_FN.set(f).is_ok() {
             let _ = log::set_logger(&FORWARD);
             log::set_max_level(log::LevelFilter::Info);
         }
     }
+}
+
+/// Install the log callback (may be null) and open the OMSI 2 content and the audio device.
+/// Returns 1 on success. Safe to call more than once (later calls only report).
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_init(omsi_root: *const c_char, log_fn: Option<OoLogFn>) -> i32 {
+    install_log(log_fn);
     guard(0, || {
         if GLOBAL.get().is_some() {
             return 1;
@@ -185,6 +205,8 @@ pub struct OoBus {
     crank_t: Option<f32>,
     /// analog pedals and steering (an autopilot / a controller), over the keyboard axes
     analog: Option<(f32, f32, f32)>,
+    /// a controller's clutch pedal, beside the key's
+    pad_clutch: Option<f32>,
 }
 
 /// An engine "running" that is really turning by itself: some mods (the Iguazu) raise
@@ -252,6 +274,8 @@ fn begin_startup(b: &mut OoBus) {
 
 mod traffic;
 mod wheels;
+mod duty;
+mod controllers;
 
 /// The depot file (.hof) a bus of the folder `bus_dir` runs with on the map of `map_dir`: the one the map's ailists
 /// depot groups name (before it, the map's own `<map>.hof` when it has one), from the bus's own folder first, else
@@ -373,7 +397,9 @@ pub extern "C" fn oo_spawn(bus_path: *const c_char, x: f64, y: f64, z: f64, head
                 return std::ptr::null_mut();
             }
         };
-        let mut v = VehicleInstance::new(vt.clone(), omsi_sim::VehicleHost::new(Default::default()));
+        let mut host = omsi_sim::VehicleHost::new(Default::default());
+        host.font_lib = fonts();
+        let mut v = VehicleInstance::new(vt.clone(), host);
         v.position = DVec3::new(x, y, z);
         v.heading = heading_deg;
         // its paint: OMSI's vehicle dialog always has a repaint picked - the first of the `[CTC]` folders'
@@ -412,6 +438,7 @@ pub extern "C" fn oo_spawn(bus_path: *const c_char, x: f64, y: f64, z: f64, head
             starter: None,
             crank_t: None,
             analog: None,
+            pad_clutch: None,
         }))
     })
 }
@@ -753,7 +780,7 @@ pub extern "C" fn oo_tick(bus: *mut OoBus, dt: f32, lx: f32, ly: f32, lz: f32, f
             Some((t, br, st)) => (t.max(b.axes.throttle), br.max(b.axes.brake), st),
             None => (b.axes.throttle, b.axes.brake, b.axes.steering),
         };
-        b.v.set_controls(Controls { throttle: thr.max(assist_throttle), brake: brk, clutch: b.axes.clutch, steering: steer });
+        b.v.set_controls(Controls { throttle: thr.max(assist_throttle), brake: brk, clutch: b.axes.clutch.max(b.pad_clutch.unwrap_or(0.0)), steering: steer });
         b.v.update(dt);
         if let Some(g) = global() {
             g.audio.follow_device();

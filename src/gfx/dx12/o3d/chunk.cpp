@@ -98,6 +98,10 @@ void HelloO3dRenderer::set_chunk_double_sided(std::size_t chunk_index, bool on) 
     scene_dirty_chunk(*impl_, chunk_index, "double_sided");
 }
 
+const std::vector<omsi::o3d::Vertex>* HelloO3dRenderer::chunk_skin_base(std::size_t chunk_index) const {
+    return impl_ && chunk_index < impl_->mesh_chunks.size() ? impl_->mesh_chunks[chunk_index].skin_base.get() : nullptr;
+}
+
 bool HelloO3dRenderer::update_chunk_skin(std::size_t chunk_index, const float* pos_nrm6, std::uint32_t count) {
     if (!impl_ || !pos_nrm6 || chunk_index >= impl_->mesh_chunks.size()) return false;
     auto& d = *impl_;
@@ -151,6 +155,26 @@ bool HelloO3dRenderer::update_chunk_skin(std::size_t chunk_index, const float* p
     c.vertex_buffer_view.StrideInBytes = sizeof(omsi::o3d::Vertex);
     c.vertex_buffer_view.SizeInBytes = bytes;
     scene_dirty_chunk(d, chunk_index, "skin");
+    return true;
+}
+
+bool HelloO3dRenderer::make_chunk_person(std::size_t chunk_index, const omsi::o3d::Vertex* own, std::uint32_t count) {
+    if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return false;
+    auto& c = impl_->mesh_chunks[chunk_index];
+    c.meta.mesh_file = "__person__";
+    c.content_mesh = -1;
+    c.pick_positions = {};
+    c.pick_indices = {};
+    if (own && count > 0) {
+        c.skin_base = std::make_shared<std::vector<omsi::o3d::Vertex>>(own, own + count);
+        c.skin = std::make_shared<GpuMeshChunk::SkinRing>();
+        c.skin->mode = 0; // (the vertices come in the frame they were given in)
+        for (int a = 0; a < 3; ++a) { // (an arm or a step reaches out of the pose it was made with)
+            c.meta.bbox_min[a] -= 0.4f;
+            c.meta.bbox_max[a] += 0.4f;
+        }
+    }
+    scene_dirty_chunk(*impl_, chunk_index, "person");
     return true;
 }
 
@@ -274,6 +298,9 @@ void HelloO3dRenderer::release_chunk_gpu(std::size_t chunk_index) {
             if (b.is_text_texture && b.text_slot_pooled && b.srv_slot != ~0u) {
                 impl_->text_slot_free.push_back(b.srv_slot);
                 b.text_slot_pooled = false;
+            } else if (b.trans_slot_pooled && b.srv_slot != ~0u) {
+                impl_->trans_slot_free.push_back(b.srv_slot);
+                b.trans_slot_pooled = false;
             }
     chunk.meta.visible = false;
     // (freed later, off the render thread: destroying a buffer goes down to the kernel / driver and was a large
@@ -283,6 +310,11 @@ void HelloO3dRenderer::release_chunk_gpu(std::size_t chunk_index) {
     chunk.vertex_buffer.Reset();
     chunk.index_buffer.Reset();
     chunk.vb_alloc.reset(); // (its arena range is reused once the frames in flight are done)
+    if (chunk.skin) // (the poses still on their way to the card go with it, later too)
+        for (auto& b : chunk.skin->buf)
+            if (b) impl_->lod_graveyard.emplace_back(impl_->lod_frame_counter + 8u, b);
+    chunk.skin.reset();
+    chunk.skin_base.reset();
     chunk.gl_mesh.reset();
     chunk.vertex_buffer_view = {};
     chunk.index_buffer_view = {};
@@ -610,6 +642,94 @@ bool HelloO3dRenderer::replace_chunk_albedo_rgba(std::size_t chunk_index, const 
     const UINT64 upload_fence = d.fence_value++;
     throw_hr(d.queue->Signal(d.fence.Get(), upload_fence), "texttex Signal");
     d.pending_tex_upload_fence = upload_fence; // cleared (+ scratch) on next wait_pending / frame
+    return true;
+}
+
+namespace {
+struct ScriptPicture {
+    std::vector<std::uint8_t> rgba;
+    std::uint32_t width = 0, height = 0;
+    texture_detail::RgbaMipChain chain;
+};
+} // namespace
+
+std::shared_ptr<const void> HelloO3dRenderer::make_script_picture(std::vector<std::uint8_t> rgba, std::uint32_t width,
+                                                                  std::uint32_t height) {
+    auto p = std::make_shared<ScriptPicture>();
+    if (width == 0 || height == 0 || rgba.size() < std::size_t{4} * width * height) return nullptr;
+    p->chain = texture_detail::build_rgba_mip_chain(rgba.data(), width, height, width * 4u, 0u);
+    p->rgba = std::move(rgba);
+    p->width = width;
+    p->height = height;
+    return p;
+}
+
+bool HelloO3dRenderer::set_chunk_script_picture(std::size_t chunk_index, int n, const std::shared_ptr<const void>& picture) {
+    if (!impl_ || !picture || chunk_index >= impl_->mesh_chunks.size()) return true;
+    auto& d = *impl_;
+    if (!d.device || !d.upload_command_list || !d.upload_allocator || !d.queue || !d.srv_heap) return false;
+    const auto& pic = *static_cast<const ScriptPicture*>(picture.get());
+    auto& chunk = d.mesh_chunks[chunk_index];
+    std::vector<MaterialDrawBatch*> targets;
+    bool text = false;
+    for (auto* list : {&chunk.opaque_batches, &chunk.alpha_batches, &chunk.alpha_nozwrite_batches, &chunk.shadow_batches})
+        for (auto& b : *list) {
+            text = text || (b.is_text_texture && b.text_texture_index == kScriptTextureBase + n);
+            if (b.script_trans == n && b.srv_slot != ~0u) targets.push_back(&b);
+        }
+    if (text && !replace_chunk_albedo_rgba(chunk_index, pic.rgba.data(), pic.width, pic.height, kScriptTextureBase + n)) return false;
+    if (targets.empty()) return true;
+    wait_pending_texture_uploads();
+    if (!try_reset_upload_allocator()) return false;
+    throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "script picture cmd reset");
+    const auto cpu_of = [&](std::uint32_t slot) {
+        return offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + slot);
+    };
+    bool any = false;
+    for (auto* b : targets) {
+        if (!b->trans_slot_pooled) {
+            std::uint32_t slot = ~0u;
+            if (!d.trans_slot_free.empty()) {
+                slot = d.trans_slot_free.back();
+                d.trans_slot_free.pop_back();
+            } else if (d.srv_next + 4u <= kSrvDescriptorCount) {
+                slot = d.srv_next;
+                d.srv_next += 4;
+            } else {
+                continue;
+            }
+            for (std::uint32_t k = 0; k < 3u; ++k) {
+                omsi_gl_copy_descriptors(d.device, 1, cpu_of(slot + k), cpu_of(b->srv_slot + k),
+                                         D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                late_copy(d, b->srv_slot + k, slot + k);
+            }
+            b->srv_slot = slot;
+            b->trans_slot_pooled = true;
+        }
+        const std::uint32_t at = b->srv_slot + 3u;
+        try {
+            const auto tex = texture_detail::upload_rgba_mip_chain(d.device.Get(), d.upload_command_list.Get(), cpu_of(at),
+                                                                   offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, at), pic.chain);
+            if (!tex.valid) continue;
+            auto& held = d.texture_by_slot[at];
+            // (the frames in flight still read the last picture)
+            if (held) d.lod_graveyard.emplace_back(d.lod_frame_counter + 8u, std::move(held));
+            held = tex.resource;
+            if (tex.upload_staging) d.texture_upload_scratch.push_back(tex.upload_staging);
+            b->srv_gpu = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, b->srv_slot);
+            b->has_transmap = true;
+            any = true;
+        } catch (...) {
+        }
+    }
+    throw_hr(d.upload_command_list->Close(), "script picture cmd close");
+    if (!any) return false;
+    ID3D12CommandList* lists[] = {d.upload_command_list.Get()};
+    d.queue->ExecuteCommandLists(1, lists);
+    const UINT64 fence = d.fence_value++;
+    throw_hr(d.queue->Signal(d.fence.Get(), fence), "script picture Signal");
+    d.pending_tex_upload_fence = fence;
+    scene_dirty_chunk(d, chunk_index, "script_picture");
     return true;
 }
 
@@ -1457,6 +1577,8 @@ std::optional<std::size_t> HelloO3dRenderer::clone_chunk(std::size_t src_chunk_i
             if (b.is_text_texture) {
                 b.text_slot_own = false;
                 b.text_slot_pooled = false;
+            } else {
+                b.trans_slot_pooled = false; // (the table it was cloned with is the other one's)
             }
     XMStoreFloat4x4(&clone.local_world_transposed, DirectX::XMMatrixIdentity());
     impl_->room_for_a_chunk();

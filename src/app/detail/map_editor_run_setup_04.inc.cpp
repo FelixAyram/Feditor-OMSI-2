@@ -739,6 +739,7 @@
 #include "modules/mod_omsi_bus.inc.cpp"
 #include "modules/mod_bus_editor.inc.cpp"
 #include "modules/mod_ai_traffic.inc.cpp"
+#include "modules/mod_people.inc.cpp" // (Feditor 1.38: la gente de las paradas y de los buses)
 #include "modules/mod_parked_cars.inc.cpp"
 #include "modules/mod_traffic_sound.inc.cpp"
     auto teleport_camera_to_entrypoint = [&](const map::EntryPoint& ep, const char* via = nullptr) {
@@ -1183,3 +1184,5 @@
 #include "modules/mod_street_live.inc.cpp"
 #include "modules/mod_edit_test_mapa.inc.cpp" // FEDITOR_EDIT_TEST=mapa
 #include "modules/mod_route_arrows.inc.cpp"
+#include "modules/mod_duty.inc.cpp" // (Feditor 1.38: viaje del bus, omsi::duty)
+#include "modules/mod_minimap.inc.cpp"

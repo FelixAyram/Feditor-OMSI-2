@@ -131,6 +131,7 @@
     };
 #include "modules/mod_map_pack.inc.cpp"
 #include "modules/mod_coop.inc.cpp"
+#include "modules/mod_controllers.inc.cpp" // (Feditor 1.38: volantes, mandos y joysticks)
     // Labels of the missing-asset cubes (within 300 m of the camera target).
     auto draw_missing_asset_labels = [&]() {
         if (missing_assets.empty()) return;
@@ -238,6 +239,8 @@
         folder_picker.draw();
         junx_draw_ui();
         rar_draw(); // (mod_route_arrows; after the street tools: they hand the click on)
+        duty_tick(); // (Feditor 1.38, mod_duty: el viaje del bus avanza con la hora del mapa)
+        duty_draw(); // (Feditor 1.38, mod_duty: viaje del bus)
     };
     if (imgui_overlay.active()) {
         // Panel thumbnails -> ImGui SRV slots (LRU, never evicts one drawn in the last 3 frames: GPU may

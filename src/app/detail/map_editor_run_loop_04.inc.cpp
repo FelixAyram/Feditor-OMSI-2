@@ -4986,6 +4986,8 @@
                         pg.perf_panel = pg.perf_panel ? 0 : 1;
                         pchg = true;
                     }
+                    pchg |= minimap_frame();
+                    ui::discord::frame(pg.discord, bus_drive_active ? ui::discord::Doing::Driving : coop_walk_active ? ui::discord::Doing::Walking : ui::discord::Doing::Editing);
                     const auto pt = renderer.last_gpu_timing();
                     ui::PerfFrame pf;
                     pf.gpu_ms = pt.gpu_total_ms;
@@ -5373,6 +5375,7 @@
                     fg->AddText(ImVec2(cx - ss.x * 0.5f, top + bs.y + 4.f), IM_COL32(255, 255, 255, 230), sub_line);
                 }
                 bus_wheels_draw();
+                ui::set_top_bar_asleep(bus_drive_active && omsi_bus && mouse_drive.on && !autopilot.on && !sim_paused);
                 // driving with the mouse (O): OMSI's cross - the middle is straight ahead and no pedal, the cross where
                 // the mouse holds the wheel (left / right) and the pedals (up / down)
                 if (bus_drive_active && omsi_bus && omsi_bus->oo && mouse_drive.on && !autopilot.on && !sim_paused) {
@@ -5384,9 +5387,10 @@
                         fg->AddLine(a, b, IM_COL32(0, 0, 0, 120), th + 2.f);
                         fg->AddLine(a, b, col, th);
                     };
-                    const ImU32 rest = IM_COL32(255, 255, 255, 90);
-                    line(ImVec2(m.x - 26.f, m.y), ImVec2(m.x + 26.f, m.y), rest, 1.f);
-                    line(ImVec2(m.x, m.y - 26.f), ImVec2(m.x, m.y + 26.f), rest, 1.f);
+                    // (one cross only: the middle is a dot, and the cursor's own arrow stays away over the picture)
+                    fg->AddCircleFilled(m, 3.5f, IM_COL32(0, 0, 0, 120));
+                    fg->AddCircleFilled(m, 2.f, IM_COL32(255, 255, 255, 150));
+                    if (!mouse_drive.looking && !ImGui::GetIO().WantCaptureMouse) ImGui::SetMouseCursor(ImGuiMouseCursor_None);
                     const ImU32 col = p.y < m.y - 4.f ? IM_COL32(110, 230, 120, 240) : p.y > m.y + 4.f ? IM_COL32(255, 105, 90, 240) : IM_COL32(255, 255, 255, 240);
                     line(ImVec2(p.x - 14.f, p.y), ImVec2(p.x + 14.f, p.y), col, 2.f);
                     line(ImVec2(p.x, p.y - 14.f), ImVec2(p.x, p.y + 14.f), col, 2.f);
@@ -6941,6 +6945,7 @@
         }
     }
     if (hand_cursor) glfwDestroyCursor(hand_cursor);
+    pad_link.stop(); // (the wheel is let go while its window is still there)
     editor_log::shutdown();
     glfwHideWindow(window); // (without its swap chain the window is blank: gone before the renderer is)
     imgui_overlay.shutdown();

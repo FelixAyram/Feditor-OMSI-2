@@ -26,6 +26,31 @@ float oo_physics_cost(OoBus*) { return 0.f; }
 void oo_key(OoBus*, const char*, int32_t) {}
 void oo_autostart(OoBus*) {}
 void oo_tick(OoBus*, float, float, float, float, float, float, float) {}
+int32_t oo_duty_load(OoBus*, const char*, const char*, const char*, int32_t, int32_t, int32_t) { return -1; }
+void oo_duty_clear(OoBus*) {}
+int32_t oo_duty_update(OoBus*, double) { return -1; }
+int32_t oo_duty_active(OoBus*) { return 0; }
+uint64_t oo_duty_run(OoBus*) { return 0; }
+int32_t oo_duty_trip_index(OoBus*) { return -1; }
+int32_t oo_duty_next_stop(OoBus*) { return -1; }
+int32_t oo_duty_at_stop(OoBus*) { return 0; }
+int32_t oo_duty_done(OoBus*) { return 0; }
+double oo_duty_delay(OoBus*, double) { return 0.0; }
+int32_t oo_duty_learn_places(OoBus*, const char*) { return -1; }
+OoPeople* oo_people_create(const char*, int32_t, int32_t, float) { return nullptr; }
+void oo_people_destroy(OoPeople*) {}
+void oo_people_set_limits(OoPeople*, int32_t, int32_t, float) {}
+void oo_people_set_ground(OoPeople*, OoGroundFn, void*) {}
+void oo_people_set_map(OoPeople*, const OoPeopleStop*, size_t, const OoPeopleObject*, size_t) {}
+void oo_people_before(OoPeople*, OoBus*, const char*, int32_t, int32_t, float) {}
+void oo_people_step(OoPeople*, OoTraffic*, float, double, const OoPeopleView*) {}
+size_t oo_people_picture(OoPeople*, OoBus*, OoPerson*, size_t) { return 0; }
+size_t oo_people_skin(OoPeople*, int32_t, float*, size_t) { return 0; }
+size_t oo_people_pose_mesh(OoPeople*, int32_t, int32_t, float*, size_t) { return 0; }
+size_t oo_people_look_indices(OoPeople*, int32_t, uint32_t*, size_t) { return 0; }
+int32_t oo_people_look_material(OoPeople*, int32_t, int32_t, uint32_t*, uint32_t*, int32_t*, char*, size_t) { return 0; }
+int32_t oo_people_stats(OoPeople*, OoPeopleStats*) { return 0; }
+void oo_people_leave_traffic(OoTraffic*) {}
 int32_t oo_body_matrix(OoBus*, float*) { return 0; }
 int32_t oo_pose(OoBus*, double*) { return 0; }
 int32_t oo_var_slot(OoBus*, const char*) { return -1; }
@@ -73,6 +98,14 @@ uint64_t oo_traffic_service_bus(OoTraffic*, const char*, const int64_t*, size_t,
                                 const char*) { return 0; }
 size_t oo_traffic_car_debug(OoTraffic*, uint64_t, char*, size_t) { return 0; }
 int32_t oo_traffic_car_state(OoTraffic*, uint64_t, OoCarState*) { return 0; }
+int32_t oo_traffic_bus_trip(OoTraffic*, uint64_t, const int64_t*, const double*, const char*, size_t, const char*, const char*,
+                            int32_t) { return 0; }
+int32_t oo_traffic_bus_more(OoTraffic*, uint64_t, const double*, size_t, int32_t) { return 0; }
+int32_t oo_traffic_bus_next(OoTraffic*, uint64_t, const int64_t*, size_t, const double*, size_t, const char*) { return 0; }
+void oo_traffic_bus_hold(OoTraffic*, uint64_t, int64_t, float) {}
+int32_t oo_traffic_bus_info(OoTraffic*, uint64_t, OoBusInfo*) { return 0; }
+size_t oo_traffic_car_script_texture(OoTraffic*, int32_t, int32_t, int32_t, uint8_t*, size_t, uint32_t*, uint32_t*) { return 0; }
+size_t oo_bus_script_texture(OoBus*, int32_t, int32_t, uint8_t*, size_t, uint32_t*, uint32_t*) { return 0; }
 int32_t oo_traffic_car_body(OoTraffic*, int32_t, float*) { return 0; }
 void oo_traffic_set_view(OoTraffic*, double, double, double, float, float) {}
 size_t oo_traffic_car_explain(OoTraffic*, uint64_t, char*, size_t) { return 0; }
@@ -101,6 +134,16 @@ int32_t oo_mesh_world_exact(OoBus*, int32_t, float*, float*) { return 0; }
 int32_t oo_mesh_visible(OoBus*, int32_t) { return 1; }
 void oo_set_analog(OoBus*, int32_t, float, float, float) {}
 float oo_inv_min_turn_radius(OoBus*) { return 0.1f; }
+int32_t oo_ctl_start(const char*, const char*, void*, OoLogFn) { return 0; }
+void oo_ctl_stop(void) {}
+void oo_ctl_settings(const OoCtlSettings*) {}
+int32_t oo_ctl_frame(OoBus*, const OoCtlFrame*, OoCtlOut*) { return 0; }
+int32_t oo_ctl_event(char*, size_t, int32_t*) { return 0; }
+void oo_ctl_action(OoBus*, const char*, int32_t, int32_t) {}
+size_t oo_ctl_devices(char*, size_t) { return 0; }
+void oo_ctl_set(const char*, const char*, int32_t, const char*) {}
+void oo_ctl_test(const char*) {}
+void oo_ctl_sim(const char*) {}
 int32_t oo_audio_probe(float, const char*) { return 0; }
 void oo_sound_report(OoBus*) {}
 void oo_debug_wheels(OoBus*) {}

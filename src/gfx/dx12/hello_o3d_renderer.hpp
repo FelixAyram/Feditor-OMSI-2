@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <array>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -238,6 +239,11 @@ public:
     // [smoothskin]: a skinned chunk's vertices as its bones hold them now (6 floats each: position, normal, in the
     // file's vertex order and the mesh's frame). The uvs stay. False when the chunk is not skinned or counts differ.
     bool update_chunk_skin(std::size_t chunk_index, const float* pos_nrm6, std::uint32_t count);
+    // its vertices as they were put up (nullptr: not skinned)
+    [[nodiscard]] const std::vector<omsi::o3d::Vertex>* chunk_skin_base(std::size_t chunk_index) const;
+    // A merged mesh that is a person: drawn, culled and shadowed like an object (not like the strips of a road), never
+    // picked by its triangles. `own` (its vertices): it gets a skin of its own, moved by update_chunk_skin.
+    bool make_chunk_person(std::size_t chunk_index, const omsi::o3d::Vertex* own, std::uint32_t count);
     // Both sides of every batch (vehicle meshes: some .o3d are wound inside out - openOMSI turns those round -
     // and drawn one-sided their front showed nothing: AI car bodies, parts of buses).
     void set_chunk_double_sided(std::size_t chunk_index, bool on);
@@ -299,6 +305,12 @@ public:
     // Replace albedo of [useTextTexture] batches (unique SRV per instance). RGBA8, top-down.
     bool replace_chunk_albedo_rgba(std::size_t chunk_index, const std::uint8_t* rgba, std::uint32_t width,
                                    std::uint32_t height, int text_texture_index = -1);
+    // The picture n a vehicle's script draws ([scripttexture]), on this chunk's slots that show it ([useScriptTexture] n,
+    // [matl_transmap] \S:n). make_script_picture: on a worker, with its mips. False: no upload list free, try again.
+    [[nodiscard]] static std::shared_ptr<const void> make_script_picture(std::vector<std::uint8_t> rgba, std::uint32_t width,
+                                                                         std::uint32_t height);
+    bool set_chunk_script_picture(std::size_t chunk_index, int n, const std::shared_ptr<const void>& picture);
+    static constexpr int kScriptTextureBase = 1000; // [useScriptTexture] n among the text texture indices
     // [matl_freetex]: swap instance albedo (unique SRV). texture_key empty = all freetex batches.
     bool replace_chunk_albedo_file(std::size_t chunk_index, const std::filesystem::path& path,
                                    std::string_view texture_key = {});

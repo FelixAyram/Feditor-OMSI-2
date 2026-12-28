@@ -358,6 +358,7 @@
         if (mesh.smooth_skin || bus_wheel_of(mesh) < 0) return renderer.append_o3d(mapped, &mesh);
         auto copy = mesh;
         copy.smooth_skin = true;
+        copy.finer_tyre = true; // (a stock tyre has 20 corners: bent over a kerb it showed them)
         return renderer.append_o3d(mapped, &copy);
     };
     // the front section's wheel meshes, with their vertices as they were put up
@@ -376,7 +377,9 @@
             m.file = b.model.cfg_path.parent_path() / lod->meshes[mi].mesh_file;
             const auto mapped = o3d::load_mapped_shared(m.file);
             if (!mapped || !mapped->valid()) continue;
-            o3d::prepare_o3d_mesh_vertices_for_gpu(mapped->mesh(), m.base);
+            // (as it was put up, in its smaller faces; the file's own vertices come first in it)
+            if (const auto* up = renderer.chunk_skin_base(m.chunk)) m.base = *up;
+            else o3d::prepare_o3d_mesh_vertices_for_gpu(mapped->mesh(), m.base);
             if (!m.base.empty()) b.wheel_mesh.push_back(std::move(m));
         }
     };
@@ -483,10 +486,13 @@
             if (!s.ok) continue;
             if (!b.wset_own && i < b.wset.size()) {
                 if (s.rim_sure > 0.2f) b.wset[i].rim = s.rim;
-                b.wset[i].width = s.width;
-                b.wset[i].gap = s.gap;
-                // (a few cm off the axle's widths: the flank would meet a kerb before or after the drawn one does)
-                if (std::fabs(s.centre[0]) > 0.002f && std::fabs(s.centre[0]) < 0.08f) b.wset[i].dx += s.centre[0];
+                if (s.width < 0.45f) {
+                    b.wset[i].width = s.width;
+                    b.wset[i].gap = s.gap;
+                }
+                // (off the axle's widths, up to 28 cm on the buses there are: the tyre would meet a kerb before or
+                // after the drawn one does)
+                if (std::fabs(s.centre[0]) > 0.002f && std::fabs(s.centre[0]) < 0.35f) b.wset[i].dx += s.centre[0];
             }
             char l[160];
             std::snprintf(l, sizeof(l), " | %zu: r %.3f disc %.3f (%.0f%%) width %.3f gap %.3f at %.3f %.3f %.3f tilt %.1f", i, s.radius, s.rim,
@@ -533,7 +539,6 @@
             float side[8]{};
             bool flat = wanted && oo_wheel_state(b.oo, m.wheel, &st);
             if (flat) (void)oo_wheel_flank(b.oo, m.wheel, side);
-            flat = flat && ((st.on_ground && st.flat > 0.002f) || side[0] > 0.002f);
             XMMATRIX to{};
             flat = flat && bus_wheel_frame(b, m, st, to);
             if (!flat && !m.flat) continue; // (as it was put up)
@@ -565,14 +570,41 @@
                 const XMMATRIX back = XMMatrixInverse(&det, to);
                 const auto* shape = static_cast<std::size_t>(m.wheel) < b.wheel_shape.size() && b.wheel_shape[static_cast<std::size_t>(m.wheel)].ok
                                         ? &b.wheel_shape[static_cast<std::size_t>(m.wheel)] : nullptr;
-                static std::vector<XMFLOAT3> was, is;
+                static std::vector<XMFLOAT3> was, is, round;
+                static std::vector<std::uint32_t> of;
                 was.resize(m.base.size());
                 for (std::size_t i = 0; i < m.base.size(); ++i) {
                     const auto& v = m.base[i];
                     XMStoreFloat3(&was[i], XMVector3TransformCoord(XMVectorSet(v.position[0], v.position[1], v.position[2], 1.f), to));
                 }
                 is = was;
-                if (oo_wheel_bend(b.oo, m.wheel, shape ? shape->radius : st.stand, &is[0].x, is.size()))
+                const float drawn = shape ? shape->radius : st.stand;
+                if (oo_wheel_bend(b.oo, m.wheel, drawn, &is[0].x, is.size())) {
+                    // which way it looks now: two points 4 mm beside it on the tyre, bent as it was (the light went on
+                    // falling as on a round tyre)
+                    of.clear();
+                    round.clear();
+                    for (std::size_t i = 0; i < is.size(); ++i) {
+                        if (std::fabs(is[i].x - was[i].x) + std::fabs(is[i].y - was[i].y) + std::fabs(is[i].z - was[i].z) < 1e-3f) continue;
+                        const auto& v = m.base[i];
+                        const XMVECTOR n = XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(v.normal[0], v.normal[1], v.normal[2], 0.f), to));
+                        const XMVECTOR a = std::fabs(XMVectorGetX(n)) < 0.8f ? XMVectorSet(1.f, 0.f, 0.f, 0.f) : XMVectorSet(0.f, 1.f, 0.f, 0.f);
+                        const XMVECTOR u = XMVector3Normalize(XMVector3Cross(a, n)), w = XMVector3Cross(n, u), p = XMLoadFloat3(&was[i]);
+                        of.push_back(static_cast<std::uint32_t>(i));
+                        round.resize(round.size() + 2);
+                        XMStoreFloat3(&round[round.size() - 2], XMVectorAdd(p, XMVectorScale(u, 0.004f)));
+                        XMStoreFloat3(&round[round.size() - 1], XMVectorAdd(p, XMVectorScale(w, 0.004f)));
+                    }
+                    if (!round.empty()) (void)oo_wheel_bend(b.oo, m.wheel, drawn, &round[0].x, round.size());
+                    for (std::size_t k = 0; k < of.size(); ++k) {
+                        const XMVECTOR p = XMLoadFloat3(&is[of[k]]);
+                        const XMVECTOR n = XMVector3Cross(XMVectorSubtract(XMLoadFloat3(&round[k * 2]), p), XMVectorSubtract(XMLoadFloat3(&round[k * 2 + 1]), p));
+                        if (XMVectorGetX(XMVector3LengthSq(n)) < 1e-14f) continue;
+                        XMFLOAT3 o{};
+                        XMStoreFloat3(&o, XMVector3Normalize(XMVector3TransformNormal(n, back)));
+                        float* q = &m.now[of[k] * 6];
+                        q[3] = o.x, q[4] = o.y, q[5] = o.z;
+                    }
                     for (std::size_t i = 0; i < is.size(); ++i) {
                         if (std::memcmp(&is[i], &was[i], sizeof(XMFLOAT3)) == 0) continue;
                         XMFLOAT3 o{};
@@ -580,6 +612,7 @@
                         float* q = &m.now[i * 6];
                         q[0] = o.x, q[1] = o.y, q[2] = o.z;
                     }
+                }
             }
             (void)renderer.update_chunk_skin(m.chunk, m.now.data(), static_cast<std::uint32_t>(m.base.size()));
         }
@@ -814,6 +847,7 @@
         if (ImGui::SliderFloat(tr_lit("Presión"), &v, 10.f, 180.f, "%.0f psi", ImGuiSliderFlags_AlwaysClamp)) put(&OoWheelSetup::psi, v);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", tr_lit("Baja: la goma se aplasta, se ensancha abajo y rueda pesada. Muy baja: queda en la llanta. Alta: casi no se deforma y es más dura."));
+        if (twin) ImGui::TextDisabled("%s", tr_lit("Es la presión de cada goma: las gemelas no la suman, se reparten la carga."));
         if (st.on_ground) {
             const float side = (std::max)(st.radius - st.rim, 0.01f);
             ImGui::TextDisabled(tr_lit("La goma se aplasta %.0f de %.0f mm%s"), st.flat * 1000.f, side * 1000.f, st.flat > 0.8f * side ? tr_lit(": está en la llanta") : "");

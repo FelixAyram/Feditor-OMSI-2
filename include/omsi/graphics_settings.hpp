@@ -83,6 +83,11 @@ struct GraphicsSettings {
     bool bus_susp_preview = false; // (not kept) the bus shown pressed down to that limit
     bool tutorial_seen = false;    // the guided tour was offered once
     int tutorial_done = 0;         // a bit for each of its lessons gone through
+    bool minimap = true;           // driving: the streets round the bus, also with the editor's panels hidden
+    float minimap_x = 0.985f, minimap_y = 0.94f; // where: 0..1 of the room left in the window
+    float minimap_px = 280.f;      // its side
+    float minimap_m = 160.f;       // m from its middle to its edge
+    bool discord = true;           // «Playing Feditor» on Discord (never the map's name)
     int perf_panel = 0;            // the performance panel: 0 off, 1 whole, 2 small
     bool no_log = false;           // nothing is written to the .log files nor to the console
     int tex_edge = 256;            // px of the largest side of a texture while they are limited (tex_max_256): 128, 256, 512

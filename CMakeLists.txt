@@ -62,6 +62,7 @@ add_library(omsi_core
     src/ui/pbr_window.cpp
     src/tt/tt_loader.cpp
     src/tt/tt_man.cpp
+    src/tt/duty_view.cpp
     src/tt/tt_hof.cpp
     src/tt/tt_editor_ui.cpp
     src/sco/sco_loader.cpp
@@ -190,6 +191,7 @@ add_library(omsi_core
     src/ui/i18n_lit.cpp
     src/ui/i18n_more.cpp
     src/ui/loading_screen.cpp
+    src/ui/discord_presence.cpp
     src/ui/editor_side_panel_build.cpp
     src/ui/editor_side_panel_views.cpp
     src/ui/editor_side_panel_handlers.cpp

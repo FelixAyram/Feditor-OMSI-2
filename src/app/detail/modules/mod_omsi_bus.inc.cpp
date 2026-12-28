@@ -46,7 +46,7 @@
         log::warn("omsi bus: OMSI 2 root not configured; no vehicles to list");
     }
 
-    constexpr std::size_t kNoChunk = static_cast<std::size_t>(-1);
+    static constexpr std::size_t kNoChunk = static_cast<std::size_t>(-1);
 
     // One spawned bus. Heap-allocated: VehicleRuntime owns a thread and a mutex (not movable), and
     // MeshAnimator keeps pointers into `cfg`.
@@ -131,6 +131,35 @@
         std::vector<std::tuple<std::size_t, std::string, std::filesystem::path>> paint;
         std::vector<BusTextTex> texttex; // its displays (destination, side signs, passenger info)
         float texttex_t = 0.f;
+        // Feditor 1.38: the matrices the script draws dot by dot ([useScriptTexture] / [matl_transmap] \S:n), by n;
+        // the picture is made on a worker and goes up to each mesh's chunk (mod_ai_traffic does the same for the AI)
+        struct ScriptWork {
+            std::atomic<bool> done{false};
+            std::shared_ptr<const void> pic;
+        };
+        struct ScriptPicture {
+            int n = 0;
+            std::vector<std::size_t> chunks;
+            std::size_t up = 0; // chunks that have it
+            bool ever = false;
+            std::shared_ptr<ScriptWork> work;
+        };
+        std::vector<ScriptPicture> pictures;
+        float pictures_t = 0.f;
+        // Feditor 1.38: the side sign ([matl_freetex]): the file its script's text variable names, resolved on a worker
+        struct FreeWork {
+            std::atomic<bool> done{false};
+            std::filesystem::path file; // empty: the slot's own texture
+        };
+        struct FreeSlot {
+            std::size_t chunk = 0;
+            std::string key;   // the material's texture_key
+            std::string var;   // the text variable with the file's name
+            std::string shown; // the name last asked for
+            std::shared_ptr<FreeWork> work;
+        };
+        std::vector<FreeSlot> free_tex;
+        float free_t = 0.f;
         // volume wheels (mod_bus_wheels)
         struct WheelMesh {
             int wheel = 0, oi = -1; // axle * 2 + right; openOMSI's mesh
@@ -1618,6 +1647,34 @@
             bus_cam_last_th = camera.theta;
             bus_cam_last_ph = camera.phi;
         }
+        // Test hook: FEDITOR_TEST_ORBIT="seconds:yaw:phi:radius[:ahead];..." - the outside view from that second on (yaw 0
+        // behind the bus, 90 its right, 180 its front; phi 1.5 at eye level; ahead: m from the middle towards the front)
+        static const std::vector<std::array<float, 5>> s_orbit = [] {
+            std::vector<std::array<float, 5>> out;
+            const char* e = std::getenv("FEDITOR_TEST_ORBIT");
+            for (std::stringstream all(e ? e : ""); all.good();) {
+                std::string one;
+                std::getline(all, one, ';');
+                std::array<float, 5> v{};
+                if (std::sscanf(one.c_str(), "%f:%f:%f:%f:%f", &v[0], &v[1], &v[2], &v[3], &v[4]) >= 4) out.push_back(v);
+            }
+            return out;
+        }();
+        if (!s_orbit.empty()) {
+            static const double s_t0 = glfwGetTime();
+            const std::array<float, 5>* now = nullptr;
+            for (const auto& v : s_orbit)
+                if (glfwGetTime() - s_t0 >= v[0]) now = &v;
+            if (now) {
+                camera.theta = behind_th - (*now)[1] * -0.0174533f;
+                camera.phi = (*now)[2];
+                camera.radius = s_out_radius = (*now)[3];
+                camera.target_x += fwd.x * (*now)[4];
+                camera.target_y += fwd.y * (*now)[4];
+                bus_cam_last_th = camera.theta;
+                bus_cam_last_ph = camera.phi;
+            }
+        }
         bus_cam_need_snap = false;
     };
 
@@ -2384,6 +2441,46 @@
                 };
                 for (std::size_t mi = 0; mi < b->chunks.size() && mi < lod->meshes.size(); ++mi)
                     add_texttex(b->chunks[mi], lod->meshes[mi], b->model);
+                // Feditor 1.38: the side signs ([matl_freetex] with a text variable) of every mesh
+                auto add_freetex = [&](std::size_t chunk, const omsi::model_cfg::ModelCfgMeshEntry& mesh) {
+                    if (chunk == kNoChunk) return;
+                    for (const auto& m : mesh.materials) {
+                        if (!m.freetex_label || m.is_matl_change || m.texture_key.empty()) continue;
+                        auto& f = b->free_tex.emplace_back();
+                        f.chunk = chunk;
+                        f.key = m.texture_key;
+                        f.var = *m.freetex_label;
+                    }
+                };
+                for (std::size_t mi = 0; mi < b->chunks.size() && mi < lod->meshes.size(); ++mi)
+                    add_freetex(b->chunks[mi], lod->meshes[mi]);
+                {
+                    std::size_t k = 0;
+                    for (std::size_t sm = 0; sm < b->sec_models.size(); ++sm) {
+                        const auto* sl = omsi::model_cfg::primary_lod(b->sec_models[sm]);
+                        if (!sl) continue;
+                        for (std::size_t smi = 0; smi < sl->meshes.size() && k < b->sec_chunks.size(); ++smi) {
+                            if (sl->meshes[smi].mesh_file.empty()) continue;
+                            add_freetex(b->sec_chunks[k], sl->meshes[smi]);
+                            ++k;
+                        }
+                    }
+                }
+                // Feditor 1.38: the script's matrices of the primary LOD (sections: later)
+                for (std::size_t mi = 0; mi < b->chunks.size() && mi < lod->meshes.size(); ++mi) {
+                    if (b->chunks[mi] == kNoChunk) continue;
+                    for (const auto& m : lod->meshes[mi].materials) {
+                        const auto sn = m.use_script_texture ? m.use_script_texture : m.script_transmap;
+                        if (!sn) continue;
+                        auto p = std::find_if(b->pictures.begin(), b->pictures.end(), [&](const auto& e) { return e.n == *sn; });
+                        if (p == b->pictures.end()) {
+                            b->pictures.emplace_back();
+                            p = b->pictures.end() - 1;
+                            p->n = *sn;
+                        }
+                        p->chunks.push_back(b->chunks[mi]);
+                    }
+                }
                 {
                     std::size_t k = 0;
                     for (std::size_t sm = 0; sm < b->sec_models.size(); ++sm) {
@@ -3125,6 +3222,7 @@
         float width = 3.f;
         float offset = 0.f;    // spline path lateral
         bool crossing_problem = false;
+        bool walk = false; // a pavement ([path] typ 1): only in a build that asks for them (ai_build_walks)
     };
     struct AiLane {
         int path = -1;
@@ -3227,6 +3325,17 @@
         }
         return h;
     };
+    // The pavements too: for the AI traffic's network, where the pedestrians walk (mod_people). A driver never sees them.
+    bool ai_build_walks = false;
+    const auto ai_take_paths = [&](const std::vector<AiPath>& known) {
+        for (const auto& p : known)
+            if (!p.walk || ai_build_walks) ai_net.paths.push_back(p);
+    };
+    const auto ai_keep_paths = [&](std::int64_t ck, std::size_t first_new) { // the owner's new ones into the cache
+        const auto from = ai_net.paths.begin() + static_cast<std::ptrdiff_t>(first_new);
+        ai_path_cache[ck].assign(from, ai_net.paths.end());
+        if (!ai_build_walks) ai_net.paths.erase(std::remove_if(from, ai_net.paths.end(), [](const AiPath& p) { return p.walk; }), ai_net.paths.end());
+    };
     auto ai_build = [&](float cx, float cy) {
         AiNet old = std::move(ai_net);
         ai_net = AiNet{};
@@ -3265,7 +3374,7 @@
             if (ai_build_skip && ai_build_skip->count(ck)) continue;
             if (!cache_ok(ck, ai_fp_spline(sp))) {
             } else if (const auto cit = ai_path_cache.find(ck); cit != ai_path_cache.end()) {
-                ai_net.paths.insert(ai_net.paths.end(), cit->second.begin(), cit->second.end());
+                ai_take_paths(cit->second);
                 continue;
             }
             if (full()) continue;
@@ -3278,8 +3387,9 @@
             }
             for (std::size_t pi = 0; pi < def->paths.size(); ++pi) {
                 const auto& pth = def->paths[pi];
-                if (pth.typ != 0) continue;
+                if (pth.typ != 0 && pth.typ != 1) continue;
                 AiPath ap;
+                ap.walk = pth.typ == 1;
                 ap.owner = sp.id;
                 ap.path_index = static_cast<int>(pi);
                 ap.dir = pth.direction;
@@ -3296,7 +3406,7 @@
                 }
                 ai_net.paths.push_back(std::move(ap));
             }
-            ai_path_cache[ck].assign(ai_net.paths.begin() + static_cast<std::ptrdiff_t>(first_new), ai_net.paths.end());
+            ai_keep_paths(ck, first_new);
         }
         for (const auto& ob : edit_objects) {
             if (std::hypot(ob.position.x - cx, ob.position.y - cy) > kReach) continue;
@@ -3306,7 +3416,7 @@
             if (ai_build_skip && ai_build_skip->count(ck)) continue;
             if (!cache_ok(ck, ai_fp_object(ob))) {
             } else if (const auto cit = ai_path_cache.find(ck); cit != ai_path_cache.end()) {
-                ai_net.paths.insert(ai_net.paths.end(), cit->second.begin(), cit->second.end());
+                ai_take_paths(cit->second);
                 continue;
             }
             if (full()) continue;
@@ -3328,13 +3438,14 @@
             const XMMATRIX world_m = sco_world_matrix(ob, nullptr, th, 0.f, 0.f);
             for (std::size_t pi = 0; pi < sco->paths.size(); ++pi) {
                 const auto& path = sco->paths[pi];
-                if (path.type != 0) continue;
+                if (path.type != 0 && path.type != 1) continue;
                 map::SplineInst mini = sco::sco_path_to_spline_inst(path);
                 float plen = std::abs(path.length);
                 if (std::abs(path.radius) > 0.001f && plen > 0.001f && plen <= 360.f && plen / std::abs(path.radius) > 3.2f)
                     plen = std::abs(path.radius) * plen * (3.14159265f / 180.f);
                 mini.length = (std::max)(0.05f, plen);
                 AiPath ap;
+                ap.walk = path.type == 1;
                 ap.owner = ob.id;
                 ap.from_object = true;
                 ap.path_index = static_cast<int>(pi);
@@ -3358,7 +3469,7 @@
                 }
                 ai_net.paths.push_back(std::move(ap));
             }
-            ai_path_cache[ck].assign(ai_net.paths.begin() + static_cast<std::ptrdiff_t>(first_new), ai_net.paths.end());
+            ai_keep_paths(ck, first_new);
         }
         if (ai_net.paths.empty() && !old.paths.empty()) {
             ai_net = std::move(old); // the map is swapping its lists while it streams: keep what we had
@@ -3587,11 +3698,26 @@
         std::vector<Stop> stops;
         std::size_t next = 0;      // stop being driven to
         float hold = 0.f;          // seconds left standing at a stop
+        float held = 0.f;          // seconds stood there so far
+        bool doors = false;        // it opened them there: closed again before it leaves
+        int moved = 0;             // riders on and off when last looked at (bus_riders_moved)
+        float side = 0.f;          // metres to the right of the lane where the stop has the bus stand
         bool exact = false;        // the goal is the stop object itself (loaded)
         std::size_t goal_route_i = 0;
         float replan_t = 0.f;
         bool unreachable_logged = false;
     } ai_trip;
+    int bus_riders_moved = 0; // how many people got on or off the own bus so far (mod_people)
+    // Standing at a stop of the trip: doors open, time to get on and off
+    auto trip_stand = [&](OmsiBusInst& b) {
+        ai_trip.hold = 15.f;
+        ai_trip.held = 0.f;
+        ai_trip.moved = bus_riders_moved;
+        ai_trip.doors = true;
+        for (const char* v : {"door_0", "door_1", "door_2", "door_3"})
+            if (oo_var(b.oo, v, 0.f) > 0.1f) return; // (open already)
+        for (const int down : {1, 0}) oo_ctl_action(b.oo, "doors_all", down, 0);
+    };
     // Where stop `st` is in editor space; exact = its object is loaded.
     auto trip_stop_position = [&](const AiTrip::Stop& st, std::array<float, 3>& out, bool& exact) -> bool {
         for (const auto& ob : edit_objects)
@@ -3746,6 +3872,14 @@
                                             ai_net.paths[static_cast<std::size_t>(goal_lane.path)].pts.size() + (seq.size() > 1 ? 1 : 0);
         ai_trip.goal_route_i = (std::min)(ai_drive.route.size() - 1, goal_lane_first + goal_pt - (seq.size() > 1 ? 1 : 0));
         ai_trip.exact = exact && goal_d < 15.f;
+        // people get on with the bus within 2 m of the stop, and a lane's middle may be further out: it draws in to 1.6 m
+        ai_trip.side = 0.f;
+        if (const std::size_t g = ai_trip.goal_route_i; ai_trip.exact && g >= 2) {
+            const auto &p0 = ai_drive.route[g - 2], &p1 = ai_drive.route[g];
+            const float dx = p1[0] - p0[0], dy = p1[1] - p0[1], n = (std::max)(std::hypot(dx, dy), 1e-3f);
+            const float lat = ((goal[0] - p1[0]) * dy - (goal[1] - p1[1]) * dx) / n;
+            if (std::fabs(lat) > 1.6f && std::fabs(lat) < 5.f) ai_trip.side = std::clamp(lat - std::copysign(1.6f, lat), -2.f, 2.f);
+        }
         log::info("ai trip '" + ai_trip.name + "': to stop " + std::to_string(ai_trip.next + 1) + "/" +
                   std::to_string(ai_trip.stops.size()) + " '" + ai_trip.stops[ai_trip.next].name + "' " +
                   (ai_trip.exact ? "" : "(approximate, not streamed yet) ") + std::to_string(seq.size()) + " lanes, " +
@@ -3782,7 +3916,21 @@
             }
             if (ai_trip.hold > 0.f) {
                 ai_trip.hold -= dt;
+                ai_trip.held += dt;
                 oo_set_analog(b.oo, 1, 0.f, 0.7f, 0.f);
+                if (ai_trip.moved != bus_riders_moved && ai_trip.doors && ai_trip.held < 90.f) { // (somebody else may be on the way)
+                    ai_trip.moved = bus_riders_moved;
+                    ai_trip.hold = (std::max)(ai_trip.hold, 10.f);
+                }
+                if (ai_trip.hold <= 0.f && ai_trip.doors) {
+                    ai_trip.doors = false;
+                    ai_trip.hold = 4.f; // (the time they take to close)
+                    for (const char* v : {"door_0", "door_1", "door_2", "door_3"})
+                        if (oo_var(b.oo, v, 0.f) > 0.1f) {
+                            for (const int down : {1, 0}) oo_ctl_action(b.oo, "doors_all", down, 0);
+                            break;
+                        }
+                }
                 if (ai_trip.hold <= 0.f) {
                     ++ai_trip.next;
                     if (ai_trip.next >= ai_trip.stops.size()) log::info("ai trip '" + ai_trip.name + "': finished");
@@ -3848,6 +3996,16 @@
         std::size_t ti = ai_drive.route_i;
         float aim_x = 0.f, aim_y = 0.f;
         dodge_aim(way, b.doc.bbox_half_x, ai_drive.route_i, od.off, od.look > 0.f ? od.look : usual, ti, aim_x, aim_y);
+        if (ai_trip.on && ai_trip.exact && ai_trip.side != 0.f && ti >= 2 && od.off == 0.f) {
+            float rest = 0.f;
+            for (std::size_t i = ti + 1; i <= ai_trip.goal_route_i && i < ai_drive.route.size() && rest < 30.f; ++i)
+                rest += std::hypot(ai_drive.route[i][0] - ai_drive.route[i - 1][0], ai_drive.route[i][1] - ai_drive.route[i - 1][1]);
+            const float in = std::clamp((25.f - rest) / 17.f, 0.f, 1.f) * ai_trip.side;
+            const auto &p0 = ai_drive.route[ti - 2], &p1 = ai_drive.route[ti];
+            const float rx = p1[1] - p0[1], ry = p0[0] - p1[0], n = (std::max)(std::hypot(rx, ry), 1e-3f);
+            aim_x += rx / n * in;
+            aim_y += ry / n * in;
+        }
         const float h = b.heading_deg * 3.14159265f / 180.f;
         const float dx = aim_x - b.x, dy = aim_y - b.y;
         const float fwd = dx * std::sin(h) + dy * std::cos(h), right = dx * std::cos(h) - dy * std::sin(h);
@@ -3880,7 +4038,7 @@
                 rest += std::hypot(ai_drive.route[i][0] - ai_drive.route[i - 1][0], ai_drive.route[i][1] - ai_drive.route[i - 1][1]);
             target = (std::min)(target, std::sqrt(2.f * 1.3f * (std::max)(rest - 0.5f, 0.f)) * 3.6f);
             if (rest < 1.5f && st.speed_kmh < 3.f) {
-                ai_trip.hold = 10.f;
+                trip_stand(b);
                 log::info("ai trip '" + ai_trip.name + "': at stop " + std::to_string(ai_trip.next + 1) + "/" +
                           std::to_string(ai_trip.stops.size()) + " '" + ai_trip.stops[ai_trip.next].name + "' (" +
                           std::to_string(best_d) + " m off the path)");
@@ -4075,6 +4233,78 @@
             }
         }
         bus_lap(0);
+        // Feditor 1.38: the matrices the script draws (look twice a second; a picture made on a worker; one chunk up a frame)
+        b.pictures_t += dt;
+        if (b.oo && !b.pictures.empty()) {
+            for (auto& p : b.pictures) {
+                if (!p.work) continue;
+                if (!p.work->done.load(std::memory_order_acquire)) continue;
+                if (p.work->pic && p.up < p.chunks.size()) {
+                    if (renderer.set_chunk_script_picture(p.chunks[p.up], p.n, p.work->pic)) ++p.up;
+                    if (p.up < p.chunks.size()) break; // (next frame: the upload list was full)
+                }
+                p.work.reset();
+            }
+            if (b.pictures_t >= 0.5f) {
+                b.pictures_t = 0.f;
+                static std::vector<std::uint8_t> s_px;
+                for (auto& p : b.pictures) {
+                    if (p.work) continue;
+                    s_px.resize(std::size_t{4} * 2048 * 1024);
+                    std::uint32_t w = 0, h = 0;
+                    const std::size_t got = oo_bus_script_texture(b.oo, p.n, p.ever ? 0 : 1, s_px.data(), s_px.size(), &w, &h);
+                    if (got == 0) continue; // no new picture
+                    p.ever = true;
+                    p.up = 0;
+                    p.work = std::make_shared<OmsiBusInst::ScriptWork>();
+                    omsi::JobSystem::global().submit(
+                        [work = p.work, px = std::vector<std::uint8_t>(s_px.begin(), s_px.begin() + static_cast<std::ptrdiff_t>(got)), w, h]() mutable {
+                            try {
+                                work->pic = gfx::dx12::HelloO3dRenderer::make_script_picture(std::move(px), w, h);
+                            } catch (...) {
+                            }
+                            work->done.store(true, std::memory_order_release);
+                        },
+                        omsi::JobSystem::Priority::Low);
+                }
+            }
+        }
+        // Feditor 1.38: the side signs: the name the script's variable holds, resolved on a worker, then the slot's
+        // texture is set (looked at 2 times a second; a name that did not change costs nothing)
+        b.free_t += dt;
+        if (b.oo && !b.free_tex.empty()) {
+            for (auto& f : b.free_tex) {
+                if (f.work) {
+                    if (!f.work->done.load(std::memory_order_acquire)) continue;
+                    if (!renderer.chunk_freetex_variant_ready(f.chunk, f.key, f.work->file)) {
+                        (void)renderer.set_chunk_freetex_variant(f.chunk, f.key, f.work->file);
+                        continue;
+                    }
+                    (void)renderer.set_chunk_freetex_variant(f.chunk, f.key, f.work->file);
+                    f.work.reset();
+                }
+                if (b.free_t < 0.5f) continue;
+                char nb[600];
+                const std::size_t nn = oo_bus_texttex_string(b.oo, f.var.c_str(), nb, sizeof(nb));
+                const std::string name(nb, (std::min)(nn, sizeof(nb) - 1));
+                if (name == f.shown) continue;
+                f.shown = name;
+                f.work = std::make_shared<OmsiBusInst::FreeWork>();
+                const std::filesystem::path base = std::filesystem::u8path(b.bus_file);
+                const std::filesystem::path root = cfg.omsi_root;
+                omsi::JobSystem::global().submit(
+                    [work = f.work, base, root, name]() {
+                        try {
+                            if (!name.empty())
+                                if (const auto p = gfx::dx12::resolve_texture_path(base, name, root)) work->file = *p;
+                        } catch (...) {
+                        }
+                        work->done.store(true, std::memory_order_release);
+                    },
+                    omsi::JobSystem::Priority::Low);
+            }
+            if (b.free_t >= 0.5f) b.free_t = 0.f;
+        }
         // displays: the script's strings drawn in their .oft fonts on a worker, up when baked (5 times a second)
         b.texttex_t += dt;
         if (b.oo && !b.texttex.empty() && b.texttex_t >= 0.2f) {
@@ -4202,7 +4432,8 @@
             }
             mouse_drive.o_was = o_now;
             static bool p_was = false;
-            const bool p_now = editor_keys_live_for_bus() && glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS;
+            const bool p_now = editor_keys_live_for_bus() && glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS && // (P alone: the pause)
+                               (shift || glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS);
             const bool i_now = editor_keys_live_for_bus() && glfwGetKey(window, GLFW_KEY_I) == GLFW_PRESS;
             static bool i_was = false;
             if (i_now && !i_was) {
@@ -4217,7 +4448,7 @@
                     autopilot.on = true;
                     autopilot.ai = true;
                     autopilot.t = 100.f;
-                    panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: maneja como la IA por los paths (P para soltar, I muestra los paths)"));
+                    panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: maneja como la IA por los paths (Ctrl+P para soltar, I muestra los paths)"));
                     log::info("ai drive: on from lane " + std::to_string(ai_drive.plan.front().path));
                 } else {
                     panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: no hay ningun path de vehiculos bajo el bus"));
@@ -4228,7 +4459,7 @@
                     ai_highlight(false);
                     autopilot = BusAutopilot{};
                     oo_set_analog(b.oo, 0, 0.f, 0.f, 0.f);
-                    panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: piloto de track apagado (P)"));
+                    panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: piloto de track apagado (Ctrl+P)"));
                     log::info("track drive: off");
                 } else {
                     std::size_t entry = 0;
@@ -4246,7 +4477,7 @@
                         autopilot.t = 100.f; // no start-up wait: the bus is running
                         extend_route();
                         const auto& name = omsi::tt::global_tt_man().data.tracks[static_cast<std::size_t>(t)].name;
-                        panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: siguiendo el track ") + name + omsi::ui::i18n::tr_lit(" (P para soltar)"));
+                        panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: siguiendo el track ") + name + omsi::ui::i18n::tr_lit(" (Ctrl+P para soltar)"));
                         log::info("track drive: following '" + name + "' from entry " + std::to_string(entry) + ", route " +
                                   std::to_string(autopilot.route.size()) + " points");
                     }
@@ -4613,6 +4844,7 @@
         std::array<float, 4> pose{};                                           // x, y, ground z, heading
         std::shared_ptr<std::atomic<OoBus*>> oo;                               // made on the worker
         bool keep = false;                                                     // the bus there now stays on the map
+        bool swap = false; // in the middle of a trip: it takes the place of the bus being driven
     };
     // --- several buses: one is driven (omsi_bus), the others stand where they were left (parked_buses) ---
     std::optional<PendingBusSpawn> pending_bus_spawn;
@@ -4941,6 +5173,9 @@
         // where it goes, decided now; openOMSI's vehicle (its type, coupled parts, scripts) is made on the
         // worker too - oo_spawn took half a second of the main thread for the AGG300
         std::array<float, 4> pose{};
+        // (another bus in the middle of a trip takes the place of the one being driven, the way it faces)
+        const bool swap = !keep && omsi_bus && bus_drive_active && !bus_spawn_at && omsi::duty::current().active;
+        if (swap) bus_spawn_at = std::array<float, 3>{omsi_bus->x, omsi_bus->y, omsi_bus->heading_deg};
         bus_spawn_pose(pose[0], pose[1], pose[3]);
         if (keep) {
             // (in line behind the buses standing there, not on top of them)
@@ -4957,7 +5192,7 @@
                 pose[1] -= std::cos(hr) * 7.f;
             }
         }
-        pose[2] = bus_stand_height(pose[0], pose[1], camera.target_z + 50.f);
+        pose[2] = bus_stand_height(pose[0], pose[1], swap ? omsi_bus->z + 3.f : camera.target_z + 50.f);
         auto pre_oo = std::make_shared<std::atomic<OoBus*>>(nullptr);
         const bool with_oo = oo_ready();
         panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: cargando ") + omsi::path_text(std::filesystem::u8path(bus_file).filename()) + "...");
@@ -4995,7 +5230,7 @@
                 done->store(true, std::memory_order_release);
             },
             omsi::JobSystem::Priority::High);
-        pending_bus_spawn = PendingBusSpawn{bus_file, done, models, 0, 0, pose, pre_oo, keep};
+        pending_bus_spawn = PendingBusSpawn{bus_file, done, models, 0, 0, pose, pre_oo, keep, swap};
     };
     auto request_spawn_omsi_bus = [&](std::string bus_file) { request_spawn_fn(std::move(bus_file)); };
     auto tick_omsi_bus = [&](float dt) {
@@ -5030,9 +5265,12 @@
                 const std::string f = pb.file;
                 bus_pre_pose = pb.pose;
                 bus_pre_oo = pb.oo->exchange(nullptr);
+                std::optional<std::array<float, 4>> swap_at; // (it may have gone on while the new one loaded)
+                if (pb.swap && omsi_bus && bus_drive_active) swap_at = std::array<float, 4>{omsi_bus->x, omsi_bus->y, omsi_bus->z, omsi_bus->heading_deg};
                 if (pb.keep) park_current_bus();
                 pending_bus_spawn.reset();
                 try_spawn_omsi_bus(f);
+                if (swap_at && omsi_bus) teleport_driven_bus((*swap_at)[0], (*swap_at)[1], (*swap_at)[2] - 47.f, (*swap_at)[3]);
                 if (bus_pre_oo) oo_despawn(bus_pre_oo); // (try_spawn gave up before using it)
                 bus_pre_oo = nullptr;
                 bus_pre_pose.reset();

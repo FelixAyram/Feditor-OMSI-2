@@ -1109,7 +1109,7 @@
             {
                 static bool p_was = false;
                 const bool p_down = bus_drive_active && omsi_bus && !ImGui::GetIO().WantTextInput &&
-                                    glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS;
+                                    !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift && glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS;
                 if (p_down && !p_was) {
                     namespace i18n = omsi::ui::i18n;
                     if (online) {

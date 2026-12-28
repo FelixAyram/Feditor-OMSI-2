@@ -5,10 +5,17 @@
   <link rel="alternate" href="https://felixayram.github.io/Feditor-OMSI-2/"/>
   <link rel="self" href="https://felixayram.github.io/Feditor-OMSI-2/feed.xml"/>
   <id>https://felixayram.github.io/Feditor-OMSI-2/</id>
-  <updated>2026-12-28T01:30:00Z</updated>
+  <updated>2026-12-28T06:30:00Z</updated>
   <author><name>Felix Ayram</name><uri>https://github.com/FelixAyram</uri></author>
   <rights>AGPL-3.0</rights>
   <icon>https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg</icon>
+  <entry>
+    <title>Feditor 1.38</title>
+    <link rel="alternate" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.38"/>
+    <id>https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.38</id>
+    <updated>2026-12-28T06:30:00Z</updated>
+    <summary>Manejá una línea del mapa con navegador, gente que sube y baja, carteles con línea y destino, volantes y joysticks.</summary>
+  </entry>
   <entry>
     <title>Feditor 1.37</title>
     <link rel="alternate" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.37"/>

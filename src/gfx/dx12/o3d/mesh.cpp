@@ -1,3 +1,4 @@
+#include "omsi/vehicle/tyre_mesh.hpp"
 #include "gfx/gl/gl_dx12_hooks.hpp"
 #include <mutex>
 #include <chrono>
@@ -723,6 +724,16 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
                     ++tt_bind_log;
                 }
             }
+            if (cfg_mat->use_script_texture) {
+                pending.batch.is_text_texture = true;
+                pending.batch.text_texture_index = HelloO3dRenderer::kScriptTextureBase + *cfg_mat->use_script_texture;
+            }
+            if (cfg_mat->script_transmap && !pending.batch.is_text_texture) {
+                pending.batch.script_trans = *cfg_mat->script_transmap;
+                // (its alpha is the transparency with no [matl_envmap] too: without this bit the shader leaves the
+                // texture's own, and the matrix displays were lit all over)
+                pending.batch.env_alpha_mask = true;
+            }
             if (cfg_mat->freetex_label) {
                 pending.batch.is_freetex = true;
                 pending.batch.freetex_key = cfg_mat->texture_key;
@@ -817,7 +828,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         // Bound as a texture of its own (slot+3 = t5), so the base alpha still masks the envmap per texel
         // and a [matl_change] / CTC paint swap of t0 keeps the transparency.
         if (cfg_mat && cfg_mat->transmap_texture && !cfg_mat->transmap_texture->empty() && pending.texture_path &&
-            !pending.batch.is_text_texture)
+            !pending.batch.is_text_texture && !cfg_mat->script_transmap)
             pending.transmap_path = resolve_texture_path(base_file, *cfg_mat->transmap_texture);
         // [matl_envmap_mask]: the alpha of that file is the share that is mirrored (Omsi.exe; the texture's own was
         // taken for it). In the transmap's place when there is none.
@@ -895,7 +906,9 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
     if (!(cfg_mesh && cfg_mesh->smooth_skin))
         for (const auto& pb : pending_batches)
             if (pb.batch.has_envmap) mirror_ranges.emplace_back(pb.batch.index_start, pb.batch.index_count);
-    const std::vector<omsi::o3d::Vertex>& gpu_verts = !mirror_ranges.empty() ? mirror_verts : from ? *from : own_verts;
+    std::vector<omsi::o3d::Vertex> finer; // (a bus's tyre in smaller faces)
+    const bool finer_tyre = cfg_mesh && cfg_mesh->finer_tyre;
+    const std::vector<omsi::o3d::Vertex>& gpu_verts = finer_tyre ? finer : !mirror_ranges.empty() ? mirror_verts : from ? *from : own_verts;
     if (!from) {
         omsi::o3d::prepare_o3d_mesh_vertices_for_gpu(mesh, own_verts);
         omsi::o3d::prepared_vertex_cache().store(source.path(), own_verts);
@@ -915,6 +928,16 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         }
     }
 
+    if (finer_tyre) {
+        finer = from ? *from : own_verts;
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> ranges;
+        for (const auto& pb : pending_batches) ranges.emplace_back(pb.batch.index_start, pb.batch.index_count);
+        if (omsi::vehicle::refine_tyre(finer, flat_indices, ranges))
+            for (std::size_t i = 0; i < ranges.size(); ++i) {
+                pending_batches[i].batch.index_start = ranges[i].first;
+                pending_batches[i].batch.index_count = ranges[i].second;
+            }
+    }
     if (!mirror_ranges.empty()) {
         mirror_verts = from ? *from : own_verts;
         true_mirror_normals(mirror_verts, flat_indices, mirror_ranges);
@@ -1073,7 +1096,8 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
 
         // Reuse existing descriptor pair — do not burn new SRV slots per instance.
         // [useTextTexture] must be unique: live OFT raster overwrites this SRV.
-        const bool unique_srv = batch.is_text_texture || batch.is_freetex;
+        const bool script = batch.script_trans >= 0;
+        const bool unique_srv = batch.is_text_texture || batch.is_freetex || script;
         if (!unique_srv && !key.empty()) {
             if (const auto it = d.texture_cache.find(key); it != d.texture_cache.end()) {
                 batch.srv_gpu = it->second;
@@ -1087,7 +1111,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             }
         }
 
-        const std::uint32_t nslots = pending.transmap_path ? 4u : (pending.nightmap_path ? 3u : 2u);
+        const std::uint32_t nslots = pending.transmap_path || script ? 4u : (pending.nightmap_path ? 3u : 2u);
         if (d.srv_next + nslots > kSrvDescriptorCount) {
             if (!d.srv_exhausted_logged) {
                 omsi::log::warn("SRV heap full (" + std::to_string(d.srv_next) + "/" +
@@ -1165,7 +1189,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             if (batch.has_nightmap) d.night_slots.insert(base_slot + 2);
         }
         // the table is contiguous: a transmap batch without a night map still needs t4 filled
-        if (pending.transmap_path && !batch.has_nightmap)
+        if ((pending.transmap_path || script) && !batch.has_nightmap)
             omsi_gl_copy_descriptors(d.device, 
                 1,
                 offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
@@ -1177,6 +1201,9 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             //  not the main texture's alpha, which is only the reflection mask here)
             if (!load_or_defer(base_slot + 3, *pending.transmap_path))
                 omsi::log::warn("transmap unreadable (drawn opaque): " + pending.transmap_path->string());
+            batch.has_transmap = true;
+        } else if (script) {
+            wait_into(base_slot + 3, true); // (see-through: nothing lit before the script's first picture)
             batch.has_transmap = true;
         }
         batch.srv_gpu = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, base_slot);

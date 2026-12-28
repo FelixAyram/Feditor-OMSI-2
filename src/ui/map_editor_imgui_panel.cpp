@@ -1,6 +1,7 @@
 #include "ui/win32_dark.hpp"
 #include "omsi/perf_profile.hpp"
 #include "ui/perf_panel.hpp"
+#include "ui/discord_presence.hpp"
 #include "ui/ask_dialogs.hpp"
 #include "ui/news_window.hpp"
 #include "omsi/updater.hpp"
@@ -15,6 +16,7 @@
 
 #include "gfx/dx12/dx12_texture.hpp"
 #include "omsi/tt_man.hpp"
+#include "omsi/duty_view.hpp"
 #include "omsi/tt_editor_ui.hpp"
 #include "omsi/map_geo_tools.hpp"
 #include "omsi/omsi_sky.hpp"
@@ -237,6 +239,7 @@ std::function<void()> g_street_panel;
 // "Opciones del editor" > Sonido: drawn by the app (the world sound lives there)
 std::function<void()> g_options_sound;
 std::function<void()> g_options_traffic; // ... > Trafico IA
+std::function<void()> g_options_controls; // ... > Controles
 struct PxTga {
     std::filesystem::path file;
     std::shared_ptr<std::atomic<bool>> read; // written and read by a worker: a frame waited 3.6 s for it behind a map's files
@@ -5267,6 +5270,9 @@ void draw_hover_catalog_preview(EditorSidePanelImGuiState& st, const std::filesy
     ImGui::EndTooltip();
 }
 
+static float g_library_h = 0.f; // the library's height
+static int g_library_frame = -10;
+
 void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, const std::filesystem::path& omsi_root) {
     auto& st=panel.imgui_state(); load_editor_docks(st);
     // (ends at the docked small windows' column, gliding when they open / close - it ran under them)
@@ -5283,6 +5289,7 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
     static int s_mesh_mode=1;
     int& size_mode=mesh_on?s_mesh_mode:st.docks_size_mode;
     const float h=size_mode==2?avail_h*.70f:(size_mode==1?40.f:(std::clamp)(avail_h*.30f,200.f,320.f));
+    g_library_h=h; g_library_frame=ImGui::GetFrameCount();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x+left,vp->WorkPos.y+vp->WorkSize.y-kLayStatusH),ImGuiCond_Always,ImVec2(0,1));
     ImGui::SetNextWindowSize(ImVec2(w,h),ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(1.f);
@@ -6126,6 +6133,7 @@ float float_layout_column_left() { return g_float_col_left; }
 
 void set_options_sound_section(std::function<void()> draw) { g_options_sound = std::move(draw); }
 void set_options_traffic_section(std::function<void()> draw) { g_options_traffic = std::move(draw); }
+void set_options_controls_section(std::function<void()> draw) { g_options_controls = std::move(draw); }
 
 bool inspector_section_begin(const char* title, bool* p_open, ImU32 accent) {
     const int fr = ImGui::GetFrameCount();
@@ -6321,6 +6329,22 @@ void catalog_browser_draw(const MapEditorImGuiArgs& args) {
 
 static bool g_hide_all_ui = false;
 void set_hide_all_ui(bool hide) { g_hide_all_ui = hide; }
+bool show_editor_ui() {
+    const bool was = g_hide_editor_ui;
+    g_hide_editor_ui = false;
+    return was;
+}
+void free_picture(float out[4]) {
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    out[0] = vp->Pos.x, out[1] = vp->Pos.y, out[2] = vp->Size.x, out[3] = vp->Size.y;
+    if (g_hide_editor_ui || g_hide_all_ui) return;
+    const float l = lay_left_w(), r = lay_right_w(), below = kLayStatusH + (ImGui::GetFrameCount() - g_library_frame <= 2 ? g_library_h : 0.f);
+    if (vp->WorkSize.x - l - r < 200.f || vp->WorkSize.y - kLayToolbarH - below < 200.f) return;
+    out[0] = vp->WorkPos.x + l, out[1] = vp->WorkPos.y + kLayToolbarH;
+    out[2] = vp->WorkSize.x - l - r, out[3] = vp->WorkSize.y - kLayToolbarH - below;
+}
+static bool g_top_bar_asleep = false;
+void set_top_bar_asleep(bool asleep) { g_top_bar_asleep = asleep; }
 
 void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
     // (HUD_PART: a block of the panel over 20 ms - hud_build spikes of 0.2-0.9 s while driving)
@@ -6349,7 +6373,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
     bool bar_hidden = false;
     if (g_hide_editor_ui && panel.imgui_state().fullscreen_on) {
         const float my = ImGui::GetIO().MousePos.y - ImGui::GetMainViewport()->Pos.y;
-        bar_hidden = !(my >= 0.f && my < (s_bar_was ? 44.f : 4.f)) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        bar_hidden = (g_top_bar_asleep || !(my >= 0.f && my < (s_bar_was ? 44.f : 4.f))) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
     }
     s_bar_was = !bar_hidden;
     const bool main_bar = !bar_hidden && ImGui::BeginMainMenuBar();
@@ -6684,6 +6708,9 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 vista_changed |= ImGui::MenuItem(i18n::tr_lit("Ocultar nodos"), nullptr, &st.hide_nodes);
                 vista_changed |= ImGui::MenuItem(i18n::tr_lit("Sombras solares"), nullptr, &st.show_sun_shadows);
                 ImGui::MenuItem(i18n::tr_lit("Trafico IA"), nullptr, &st.ai_traffic_on);
+                vista_changed |= ImGui::MenuItem(i18n::tr_lit("Minimapa"), nullptr, &st.gfx.minimap);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", i18n::tr_lit("Se ve al manejar, también con la interfaz oculta. Arrastralo para moverlo, tirá de su esquina para el tamaño y usá la rueda para ver más o menos calles."));
                 if (ImGui::MenuItem(i18n::tr_lit("Panel de rendimiento"), "Ctrl+Shift+O", st.gfx.perf_panel != 0)) {
                     st.gfx.perf_panel = st.gfx.perf_panel ? 0 : 1;
                     vista_changed = true;
@@ -6701,6 +6728,9 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
             guide_mark("menu_buses");
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", i18n::tr_lit("Poner uno o varios buses en el mapa, elegir cuál manejar, moverlos y quitarlos."));
+            // Feditor 1.38: línea, recorrido y viaje del horario del mapa (mod_duty; sin TTData la ventana lo dice)
+            if (ImGui::MenuItem(i18n::tr_lit("Elegir línea…"), nullptr, omsi::duty::panel_open()))
+                omsi::duty::panel_open() = !omsi::duty::panel_open();
             if (ImGui::MenuItem(i18n::tr_lit("Ajustes"))) panel.imgui_state().options_editor_open = true;
             // Help: suggestions and contact (the author's email and socials), official site, bug reports
             static bool s_contact_open = false;

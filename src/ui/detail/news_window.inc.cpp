@@ -33,6 +33,18 @@ inline State g;
 inline std::vector<Card> cards() {
     using i18n::tr_lit;
     std::vector<Card> c = {
+        {"drive_line", tr_lit("Manejá una línea"),
+         tr_lit("En «Elegir línea…» elegís línea, recorrido y viaje del mapa. El bus va a la primera parada y su cartel muestra la línea y el destino."), Try::None},
+        {"navigator", tr_lit("Navegador en pantalla"),
+         tr_lit("Te marca el recorrido, dónde doblar, el límite de la calle, la parada que sigue y si vas a horario. Queda aunque ocultes la interfaz."), Try::None},
+        {"people", tr_lit("Gente que sube y baja"),
+         tr_lit("Esperan en las paradas, suben si el bus va para su lado, se sientan y bajan en la suya. También en los buses del tráfico."), Try::None},
+        {"make_room", tr_lit("El tráfico te hace lugar"),
+         tr_lit("Pasan por el hueco si pisás su carril. Con dos bocinazos retroceden, o se corren al costado si tenés el intermitente."), Try::None},
+        {"controllers", tr_lit("Volantes, joysticks y mandos"),
+         tr_lit("Para manejar y para editar, con fuerza en el volante. Se ajustan en Ajustes > Controles."), Try::None},
+        {"twin_tyres", tr_lit("Gomas dobles y cordones"),
+         tr_lit("Las ruedas dobles de atrás se detectan mejor y el bus sube cordones despacio, sin envión."), Try::None},
         {"beaches", tr_lit("Playas, plazas y bosques"),
          tr_lit("Los mapas generados llevan arena con carpas y sombrillas, plazas con más pasto y árboles, y bosques con su suelo de hojas. Hay que generar el mapa de nuevo."), Try::None},
         {"more_fps", tr_lit("Más FPS, a tu gusto"),

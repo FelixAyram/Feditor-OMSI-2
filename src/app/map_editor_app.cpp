@@ -80,6 +80,7 @@
 #include "ui/map_hub.hpp"
 #include "ui/zone_tool.hpp"
 #include "ui/perf_panel.hpp"
+#include "ui/discord_presence.hpp"
 #include "ui/ask_dialogs.hpp"
 #include "ui/speed_test.hpp"
 #include "omsi/prefs_freeze.hpp"
@@ -123,6 +124,8 @@ static int editor_glfw_key(GLFWwindow* w, int k) { return omsi::ui::g_speed_test
 #include "omsi/tt_loader.hpp"
 #include "omsi/tt_hof.hpp"
 #include "omsi/tt_man.hpp"
+#include "omsi/ai_bus_view.hpp"
+#include "omsi/duty_view.hpp"
 #include "omsi/tt_editor_ui.hpp"
 
 #include "omsi/editor_sli_bake.hpp"

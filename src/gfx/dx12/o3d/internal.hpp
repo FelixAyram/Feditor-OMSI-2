@@ -161,6 +161,10 @@ struct MaterialDrawBatch {
     // first text is drawn, then takes one of its own - pooled: back to text_slot_free when the clone goes
     bool text_slot_own = true;
     bool text_slot_pooled = false;
+    // [matl_transmap] \S:n: slot+3 is the picture n of the vehicle's script. A clone takes a table of its own (4 slots,
+    // back to trans_slot_free with it) with its first picture; until then nothing is lit
+    int script_trans = -1;
+    bool trans_slot_pooled = false;
     bool is_freetex = false;
     std::string freetex_key;
     std::string original_albedo; // O3D embedded filename — restore after [matl_change]
@@ -3309,6 +3313,7 @@ struct HelloO3dRenderer::Impl {
     std::uint32_t srv_stride = 0;
     std::uint32_t srv_next = 1;
     std::vector<std::uint32_t> text_slot_free; // slot pairs of released clones' text textures (AI buses' displays)
+    std::vector<std::uint32_t> trans_slot_free; // tables of 4 (MaterialDrawBatch::script_trans)
     bool srv_exhausted_logged = false;
     UINT64 fence_value = 1;
     UINT64 pending_tex_upload_fence = 0;

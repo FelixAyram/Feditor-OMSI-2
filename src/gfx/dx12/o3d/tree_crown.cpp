@@ -44,6 +44,60 @@ V3 norm(V3 a) {
 }
 V3 cross(V3 a, V3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
 
+// A piece of the picture's trunk that is bark all over: rows v0..v1 (from the bottom), columns u0..u1, 0..1 each. The trunk
+// is papered with nothing else: a fixed column of the picture left the bark where it bends or thins out, and the trunk
+// ended there in a point with the crown in the air above it.
+struct Bark {
+    bool ok = false;
+    float u0 = 0.f, u1 = 0.f, v0 = 0.f, v1 = 0.f, mid = 0.5f, r = 0.f;
+};
+Bark find_bark(const CpuRgbaImage& img, const float below) { // below: only under this height
+    const int w = static_cast<int>(img.width), h = static_cast<int>(img.height), rows = (std::min)(h, static_cast<int>(below * static_cast<float>(h)));
+    std::vector<int> lo(static_cast<std::size_t>((std::max)(rows, 0)), 0), hi(lo.size(), -1);
+    std::vector<float> wide, mid;
+    for (int y = 0; y < rows; ++y) { // the widest run of the row (a gap of a pixel is still bark)
+        const unsigned char* p = reinterpret_cast<const unsigned char*>(img.rgba.data()) + static_cast<std::size_t>(h - 1 - y) * w * 4u;
+        int a = -1, last = -9, best = 0;
+        for (int x = 0; x <= w; ++x) {
+            const bool on = x < w && p[x * 4 + 3] >= 128;
+            if (on) {
+                if (x - last > 2) a = x;
+                last = x;
+            }
+            if (a >= 0 && last - a + 1 > best) best = last - a + 1, lo[static_cast<std::size_t>(y)] = a, hi[static_cast<std::size_t>(y)] = last;
+        }
+        if (best > 0 && best < w / 3) wide.push_back(static_cast<float>(best)), mid.push_back(static_cast<float>(lo[static_cast<std::size_t>(y)] + hi[static_cast<std::size_t>(y)] + 1) * 0.5f);
+        else hi[static_cast<std::size_t>(y)] = -1;
+    }
+    Bark b;
+    if (wide.size() < 2) return b;
+    std::nth_element(wide.begin(), wide.begin() + static_cast<std::ptrdiff_t>(wide.size() / 2), wide.end());
+    std::nth_element(mid.begin(), mid.begin() + static_cast<std::ptrdiff_t>(mid.size() / 2), mid.end());
+    const float usual = wide[wide.size() / 2];
+    b.r = usual * 0.5f / static_cast<float>(w);
+    b.mid = mid[mid.size() / 2] / static_cast<float>(w);
+    // the largest upright rectangle of bark, no narrower than half the trunk
+    const int need = (std::max)(1, static_cast<int>(usual * 0.5f));
+    float most = 0.f;
+    for (int y0 = 0; y0 < rows; y0 += (std::max)(1, rows / 64)) {
+        int a = 0, e = w;
+        for (int y = y0; y < rows; ++y) {
+            if (hi[static_cast<std::size_t>(y)] < 0) break;
+            a = (std::max)(a, lo[static_cast<std::size_t>(y)]);
+            e = (std::min)(e, hi[static_cast<std::size_t>(y)]);
+            if (e - a + 1 < need) break;
+            const float size = static_cast<float>(e - a + 1) * static_cast<float>(y - y0 + 1);
+            if (size <= most) continue;
+            most = size;
+            const float in = e - a >= 4 ? 1.f : 0.5f; // (the edge pixels blend with the nothing beside them)
+            b.u0 = (static_cast<float>(a) + in) / static_cast<float>(w), b.u1 = (static_cast<float>(e + 1) - in) / static_cast<float>(w);
+            b.v0 = (static_cast<float>(y0) + 0.5f) / static_cast<float>(h), b.v1 = (static_cast<float>(y) + 0.5f) / static_cast<float>(h);
+            b.ok = true;
+        }
+    }
+    return b;
+}
+
 // In the boards' own unit space: 1 wide, 1 high, the root at the origin; uv (0, 0) = top left of the picture.
 bool grow(const CpuRgbaImage& img, std::vector<omsi::o3d::Vertex>& vs, std::vector<std::uint32_t>& is, std::uint32_t& few, std::uint32_t& half) {
     const int w = static_cast<int>(img.width), h = static_cast<int>(img.height);
@@ -75,7 +129,20 @@ bool grow(const CpuRgbaImage& img, std::vector<omsi::o3d::Vertex>& vs, std::vect
     if (filled < kW * kH / 25 || filled > kW * kH * 93 / 100 || widest < 0.12f || top < 8) return false;
     int base = 0; // the row the crown starts at
     while (base < top && left[base] + right[base] < widest * 0.7f) ++base;
-    if (base > kH * 6 / 10) base = 0;
+    Bark bark;
+    if (base > 0) {
+        bark = find_bark(img, static_cast<float>(base) / kH);
+        if (base >= 4 && !bark.ok) return false; // (a crown with nothing that holds it up: the boards show the picture as it is)
+        if (base > kH * 85 / 100) return false;
+    }
+    if (base < 4) { // wide down to the ground, but mostly air there: stakes round a young tree, reeds, bare stems side by side
+        float in = 0.f, room = 0.f;
+        for (int y = 0; y < kH / 4; ++y) {
+            for (int x = 0; x < kW; ++x) in += solid(x, y) ? 1.f : 0.f;
+            room += (left[y] + right[y]) * kW;
+        }
+        if (in < room * 0.5f) return false;
+    }
 
     const auto vert = [&](V3 p, V3 n, float u, float v) {
         omsi::o3d::Vertex o{};
@@ -84,43 +151,38 @@ bool grow(const CpuRgbaImage& img, std::vector<omsi::o3d::Vertex>& vs, std::vect
         o.uv[0] = (std::clamp)(u, 0.002f, 0.998f), o.uv[1] = (std::clamp)(v, 0.002f, 0.998f);
         vs.push_back(o);
     };
-    // the trunk: as thick as the picture's, thinner on its way up into the crown
-    if (base >= 4) {
-        std::vector<float> thick, mid;
-        for (int y = base / 8; y < base * 3 / 4; ++y) {
-            if (left[y] + right[y] <= 0.f) continue;
-            int a = kW, b = -1;
-            for (int x = 0; x < kW; ++x)
-                if (solid(x, y)) a = (std::min)(a, x), b = x;
-            thick.push_back(static_cast<float>(b - a + 1) * 0.5f / kW);
-            mid.push_back(static_cast<float>(a + b + 1) * 0.5f / kW);
-        }
-        if (!thick.empty()) {
-            std::sort(thick.begin(), thick.end());
-            std::sort(mid.begin(), mid.end());
-            const float r0 = (std::clamp)(thick[thick.size() / 2], 0.006f, 0.09f), um = mid[mid.size() / 2];
-            const float zb = static_cast<float>(base) / kH, zt = zb + (static_cast<float>(top) / kH - zb) * 0.45f;
-            constexpr int kRings = 6, kSides = 8;
-            const auto first = static_cast<std::uint32_t>(vs.size());
-            for (int k = 0; k < kRings; ++k) {
-                const float t = static_cast<float>(k) / (kRings - 1), z = zt * t;
-                const float r = r0 * (1.15f - 0.75f * t), pv = 1.f - (z < zb * 0.9f ? z : zb * (0.5f + 0.4f * (1.f - t)));
-                for (int s = 0; s <= kSides; ++s) {
-                    const float a = 6.2831853f * static_cast<float>(s) / kSides;
-                    vert({um - 0.5f + r * std::cos(a), r * std::sin(a), z}, {std::cos(a), std::sin(a), 0.f}, um + r0 * 0.8f * std::cos(a), pv);
-                }
+    // the trunk: as thick as the picture's, thinner on its way up, and always well into the crown
+    int low = base; // the leaves begin where the branches do, under the crown's full width
+    if (bark.ok) {
+        const float r0 = (std::clamp)(bark.r, 0.008f, 0.09f), um = (std::clamp)(bark.mid, 0.3f, 0.7f);
+        while (low > 1 && left[low - 1] + right[low - 1] > r0 * 4.f + 0.08f) --low;
+        const float zb = static_cast<float>(base) / kH, zt = zb + (static_cast<float>(top) / kH - zb) * 0.6f;
+        constexpr int kSides = 8;
+        // (the piece of bark over and over, every other one upside down, so that it meets itself)
+        const float piece = (std::max)(bark.v1 - bark.v0, 0.02f);
+        const int pieces = (std::clamp)(static_cast<int>(std::ceil(zt / piece)), 1, 24), rings = (std::max)(pieces + 1, 6);
+        const float half = (bark.u1 - bark.u0) * 0.5f, uc = (bark.u0 + bark.u1) * 0.5f;
+        const auto first = static_cast<std::uint32_t>(vs.size());
+        for (int k = 0; k < rings; ++k) {
+            const float t = static_cast<float>(k) / static_cast<float>(rings - 1), z = zt * t;
+            const float r = r0 * (1.15f - 0.75f * t);
+            const float along = rings == pieces + 1 ? static_cast<float>(k & 1) : std::fabs(std::remainder(t * static_cast<float>(pieces), 2.f));
+            const float pv = 1.f - (bark.v0 + (bark.v1 - bark.v0) * along);
+            for (int q = 0; q <= kSides; ++q) {
+                const float a = 6.2831853f * static_cast<float>(q) / kSides;
+                vert({um - 0.5f + r * std::cos(a), r * std::sin(a), z}, {std::cos(a), std::sin(a), 0.f}, uc + half * std::cos(a), pv);
             }
-            for (std::uint32_t k = 0; k + 1 < kRings; ++k)
-                for (std::uint32_t s = 0; s < kSides; ++s) {
-                    const std::uint32_t a = first + k * (kSides + 1) + s, b = a + kSides + 1;
-                    is.insert(is.end(), {a, a + 1, b + 1, a, b + 1, b});
-                }
         }
+        for (std::uint32_t k = 0; k + 1 < static_cast<std::uint32_t>(rings); ++k)
+            for (std::uint32_t q = 0; q < kSides; ++q) {
+                const std::uint32_t a = first + k * (kSides + 1) + q, b = a + kSides + 1;
+                is.insert(is.end(), {a, a + 1, b + 1, a, b + 1, b});
+            }
     }
     // the leaves
     std::vector<float> row_sum;
     float sum = 0.f;
-    for (int y = base; y <= top; ++y) {
+    for (int y = low; y <= top; ++y) {
         const float r = 0.5f * (left[y] + right[y]);
         sum += r * r + 0.15f * widest * r; // (narrow ends get their share too)
         row_sum.push_back(sum);
@@ -130,7 +192,7 @@ bool grow(const CpuRgbaImage& img, std::vector<omsi::o3d::Vertex>& vs, std::vect
     const float zc = (static_cast<float>(base) + static_cast<float>(top)) * 0.5f / kH, zr = (std::max)(0.05f, static_cast<float>(top - base) * 0.5f / kH);
     for (int n = 0, made = 0; n < kLeaves * 6 && made < kLeaves; ++n) {
         const float pick = rnd() * sum;
-        const int row = base + static_cast<int>(std::lower_bound(row_sum.begin(), row_sum.end(), pick) - row_sum.begin());
+        const int row = low + static_cast<int>(std::lower_bound(row_sum.begin(), row_sum.end(), pick) - row_sum.begin());
         const float ang = rnd() * 6.2831853f, ca = std::cos(ang), sa = std::sin(ang);
         const bool to_right = ca >= 0.f;
         const float reach = to_right ? right[(std::min)(row, top)] : left[(std::min)(row, top)];

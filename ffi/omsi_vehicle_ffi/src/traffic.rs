@@ -27,10 +27,16 @@ use crate::{cstr, global, guard, say};
 mod reader;
 #[path = "traffic_life.rs"]
 mod life;
+#[path = "traffic_service.rs"]
+mod service;
+#[path = "traffic_jolts.rs"]
+mod jolts;
 #[path = "traffic_audio.rs"]
 mod traffic_audio;
 #[path = "two_wheels.rs"]
 mod two_wheels;
+#[path = "people.rs"]
+mod people;
 
 pub struct OoTraffic {
     sim: TrafficSim,
@@ -51,6 +57,7 @@ pub struct OoTraffic {
     reader: reader::Reader,
     /// how putting cars on the road goes, see `populate`
     filling: Filling,
+    jolts: jolts::Jolts,
     /// the editor camera's view (direction x y z, vertical fov in degrees, aspect), see oo_traffic_set_view
     view: Option<([f64; 3], f32, f64)>,
     /// cars giving way: (seconds waited, the car it gave way to last, how many have gone by since); see `patience`
@@ -71,6 +78,10 @@ pub struct OoTraffic {
     audio: traffic_audio::TrafficAudio,
     /// motorbikes and bicycles to put among the cars (`two_wheels.rs`)
     two_wheels: two_wheels::Pool,
+    /// what the timetable buses still have before them (`traffic_service.rs`)
+    trips: std::collections::HashMap<u64, service::Trip>,
+    trips_look: f32,
+    trips_last: u64,
 }
 
 #[repr(C)]
@@ -286,6 +297,7 @@ pub extern "C" fn oo_traffic_create(map_dir: *const c_char, target: i32, spawn_r
             service_next: None,
             reader,
             filling: Filling::default(),
+            jolts: Default::default(),
             ground: None,
             rng: 0x9E37_79B9_7F4A_7C15,
             initial: true,
@@ -302,6 +314,9 @@ pub extern "C" fn oo_traffic_create(map_dir: *const c_char, target: i32, spawn_r
             life: Default::default(),
             audio: Default::default(),
             two_wheels: Default::default(),
+            trips: Default::default(),
+            trips_look: 0.0,
+            trips_last: 0,
         }))
     })
 }
@@ -503,6 +518,9 @@ pub extern "C" fn oo_traffic_retire_owner(t: *mut OoTraffic, id: i64, source: i3
             l.group_density.clear();
             l.no_cars = true;
             l.traffic_light = None;
+            if l.kind == LaneKind::Sidewalk {
+                l.kind = LaneKind::Air; // (no pavement any more: `people::pavements` sees it)
+            }
             for p in l.points.iter_mut() {
                 p.z -= 100_000.0;
             }
@@ -608,10 +626,11 @@ fn populate(t: &mut OoTraffic, center: DVec3, forward: DVec3) {
         let out_of_view = d > 60.0 && to.normalize_or_zero().dot(f2) < 0.2;
         // (a car whose way ends - the end of the lanes handed over so far - waits where it is for the next
         //  lanes; it goes only once nobody sees it, never in plain view)
-        // (a timetable bus stays while it serves its trip: it goes once the trip is done and nobody sees it)
+        // (a timetable bus stays while it serves its trip: it goes once the trip is done and nobody sees it; not before
+        //  the editor, which looks every 2 s, had the time to give it its tour's next one, nor with anybody aboard)
         let service = c.bus.is_some();
         let remove = if service {
-            (c.bus.as_ref().is_some_and(|b| b.trip_done()) && out_of_view) || d > far * 3.0
+            (c.bus.as_ref().is_some_and(|b| b.trip_done() && b.phase_t > 7.0) && out_of_view && t.sim.bus_loads.get(&c.id).is_none_or(|l| *l <= 0.0)) || d > far * 3.0
         } else {
             d > far || ((at_end || c.gone) && out_of_view) || (c.stopped > 240.0 && out_of_view)
         };
@@ -756,9 +775,12 @@ pub extern "C" fn oo_traffic_tick(t: *mut OoTraffic, dt: f32, cx: f64, cy: f64, 
         };
         life::before(t, center, fwd);
         two_wheels::detail(t, center);
+        jolts::before(t);
         t.sim.tick(dt, pb);
+        jolts::after(t, dt);
         patience(t, dt);
         life::unjam(t, dt);
+        service::carry_on(t, dt);
         release_done_buses(t);
         traffic_audio::update(t, center, dt);
     })
@@ -955,7 +977,7 @@ pub extern "C" fn oo_traffic_set_bus(t: *mut OoTraffic, bus: *mut crate::OoBus) 
     with_t(t, (), |t| {
         t.sim.others.retain(|o| o.0 < 0xFFFF_0000);
         t.player = None;
-        (t.sim.makes_room.bus, t.sim.makes_room.horn) = (None, false);
+        (t.sim.makes_room.bus, t.sim.makes_room.horn, t.sim.makes_room.backs) = (None, false, false);
         if bus.is_null() {
             return;
         }
@@ -964,6 +986,8 @@ pub extern "C" fn oo_traffic_set_bus(t: *mut OoTraffic, bus: *mut crate::OoBus) 
         // how it turns, for those in the way of its nose and its tail (openOMSI ai_traffic make_way.rs), and its
         // horn: its script's own variable, else the key held down
         (t.sim.makes_room.bus, t.sim.makes_room.horn) = (turning(v), v.var("cockpit_hupe").unwrap_or(0.0) > 0.5 || b.held.iter().any(|h| is_horn(h)));
+        // in reverse: its lamp for that, or the gear itself
+        t.sim.makes_room.backs = v.var("lights_rueckfahr").is_some_and(|x| x > 0.5) || v.var("antrieb_getr_aktugang").is_some_and(|x| x < -0.5);
         let speed = v.physics.speed;
         let bb = v.ty.def.bounding_box.unwrap_or([2.5, 11.0, 3.0, 0.0, 0.0, 1.5]);
         t.player = Some(omsi_sim::ai_traffic::light_paths::box_outline(v.position, v.heading, bb, speed));
@@ -1196,12 +1220,14 @@ pub extern "C" fn oo_traffic_service_bus(
             net.lanes.iter().enumerate().filter(|(_, l)| l.key.is_some_and(|k| k.id == id && k.path as i64 == path)).map(|(i, _)| i).collect()
         };
         let mut route: Vec<usize> = Vec::new();
+        let mut used = n_entries; // (the entries from here on come later)
         for k in 0..n_entries {
             let cands = lanes_of(e[k * 2], e[k * 2 + 1]);
             if cands.is_empty() {
                 if route.is_empty() {
                     continue; // (not handed over yet here: start where the network begins)
                 }
+                used = k;
                 break;
             }
             let pick = if let Some(&prev) = route.last() {
@@ -1226,6 +1252,7 @@ pub extern "C" fn oo_traffic_service_bus(
             if let Some(&prev) = route.last() {
                 let end = net.lanes[prev].at(net.lanes[prev].length()).0;
                 if net.lanes[pick].at(0.0).0.distance(end) > 6.0 {
+                    used = k;
                     break; // (a gap in what the network has: the route ends there for now)
                 }
             }
@@ -1235,11 +1262,13 @@ pub extern "C" fn oo_traffic_service_bus(
             t.last_err = format!("none of the track's {n_entries} paths from where it is are in the traffic's lanes yet");
             return 0;
         }
-        place_service(t, &bus, route, st, line, terminus)
+        let rest = (used..n_entries).map(|k| (e[k * 2], e[k * 2 + 1])).collect();
+        place_service(t, &bus, route, rest, st, line, terminus)
     })
 }
 
-fn place_service(t: &mut OoTraffic, bus: &reader::Bus, route: Vec<usize>, st: &[f64], line: String, terminus: String) -> u64 {
+/// `rest`: the entries of its track after `route`, whose lanes the network does not have yet.
+fn place_service(t: &mut OoTraffic, bus: &reader::Bus, route: Vec<usize>, rest: Vec<(i64, i64)>, st: &[f64], line: String, terminus: String) -> u64 {
     let ty = bus.ty.clone();
     let net = &t.sim.net;
     // the stops on it, as Omsi.exe's AI bus comes to its [busstop] (TRoadVehicleInst_CalculatePAI 0x7dac5e..,
@@ -1250,6 +1279,7 @@ fn place_service(t: &mut OoTraffic, bus: &reader::Bus, route: Vec<usize>, st: &[
     // the stop, at the stop across the road on the way back.)
     let mut stop_list: Vec<(usize, f32, f32, f64, i64, f32)> = Vec::new();
     let mut from = 0usize;
+    let mut pend: Vec<[f64; 4]> = Vec::new();
     for q in st.chunks(4) {
         let id = q[2] as i64;
         let side = t.stop_sides.get(&id).copied().unwrap_or(0.0);
@@ -1257,6 +1287,11 @@ fn place_service(t: &mut OoTraffic, bus: &reader::Bus, route: Vec<usize>, st: &[
         if let Some((ri, s, lat)) = net.project_stop_on_route_side(&route, DVec3::new(q[0], q[1], z), Some(25.0), from, side as u8) {
             stop_list.push((ri, s, lat, q[3], id, side));
             from = ri;
+            if rest.is_empty() {
+                pend.clear(); // (stations only: one it cannot reach is not gone back for)
+            }
+        } else {
+            pend.push([q[0], q[1], q[2], q[3]]);
         }
     }
     omsi_sim::timetable_run::route::place_stops(net, &route, 0, &mut stop_list, &ty, false);
@@ -1282,6 +1317,7 @@ fn place_service(t: &mut OoTraffic, bus: &reader::Bus, route: Vec<usize>, st: &[
     let mut host = omsi_sim::VehicleHost::new(omsi_sim::SimClock::default());
     host.paint_scheme = Some(scheme);
     host.hof = hof.clone();
+    host.font_lib = crate::fonts();
     let mut vehicle = VehicleInstance::new(ty.clone(), host);
     vehicle.ground = t.ground.clone();
     vehicle.apply_paint_vars(scheme);
@@ -1310,8 +1346,13 @@ fn place_service(t: &mut OoTraffic, bus: &reader::Bus, route: Vec<usize>, st: &[
     let r0 = route[0];
     // (no station of its trip on the way the network has yet: it drives on as traffic rather than ending its
     //  trip on the spot and standing there braked)
-    let setup = if setup.stops.is_empty() { None } else { Some(setup) };
+    let more = !rest.is_empty() || !pend.is_empty();
+    let setup = if setup.stops.is_empty() && !more { None } else { Some(setup) };
     let id = t.sim.place_car(vehicle, LaneKind::Street, r0, 1.0, ty, seed, scheme, None, Some(0.0), setup);
+    if let Some(b) = t.sim.cars.iter_mut().find(|c| c.id == id).and_then(|c| c.bus.as_mut()) {
+        b.route_open = more;
+        t.trips.insert(id, service::Trip { entries: rest, pend, ..Default::default() });
+    }
     t.last_err = if id == 0 { "openOMSI refused the car (place_car)".into() } else { String::new() };
     id
 }
@@ -1471,7 +1512,7 @@ pub extern "C" fn oo_traffic_service_bus_stations(
         if route.is_empty() {
             route.push(starts[0]);
         }
-        place_service(t, &bus, route, st, line, terminus)
+        place_service(t, &bus, route, Vec::new(), st, line, terminus)
     })
 }
 
@@ -1715,13 +1756,19 @@ fn indicator(v: &VehicleInstance) -> u8 {
     }
 }
 
-/// A timetable bus whose trip is done ("TripDone", standing in the street) drives on as traffic after 5 s and
-/// goes once nobody sees it (it has no next trip of its tour here: the editor places buses by the clock).
+/// A timetable bus whose trip is done ("TripDone", standing in the street) drives on as traffic after 8 s and
+/// goes once nobody sees it, out of service by its signs. (Its tour's next trip comes from the editor before that:
+/// `oo_traffic_bus_next`.) One that openOMSI has given up as well.
 fn release_done_buses(t: &mut OoTraffic) {
     for c in &mut t.sim.cars {
-        let done = c.bus.as_ref().is_some_and(|b| b.trip_done() && b.phase_t > 5.0);
+        let done = c.bus.as_ref().is_some_and(|b| b.trip_done() && b.phase_t > 8.0);
+        if c.gone && c.bus.is_some() && c.state.route.is_empty() {
+            c.bus = None;
+            service::out_of_service(&mut c.vehicle);
+        }
         if done {
             c.bus = None;
+            service::out_of_service(&mut c.vehicle);
             c.state.route.clear();
             c.state.route_index = 0;
             c.gone = false;

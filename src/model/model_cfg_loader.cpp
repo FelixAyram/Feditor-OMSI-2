@@ -422,7 +422,7 @@ std::optional<ModelCfgDocument> load_model_cfg(const std::filesystem::path& path
             *section == "matl_envmap" || *section == "matl_envmaprealtime" ||
             *section == "matl_bumpmap" || *section == "matl_envmap_mask" || *section == "matl_transmap" ||
             *section == "matl_nightmap" || *section == "matl_lightmap" || *section == "texcoordtransx" ||
-            *section == "texcoordtransy" || *section == "usetexttexture" || *section == "alphascale";
+            *section == "texcoordtransy" || *section == "usetexttexture" || *section == "usescripttexture" || *section == "alphascale";
 
         if (is_mat_modifier) {
             if (!current_mat_index) {
@@ -457,6 +457,11 @@ std::optional<ModelCfgDocument> load_model_cfg(const std::filesystem::path& path
                 if (auto v = reader.read_line()) mat.envmap_mask_texture = *v;
             } else if (*section == "matl_transmap") {
                 mat.transmap_texture = reader.read_line().value_or(std::string{}); // (empty: own alpha masks the envmap)
+                if (const auto& f = *mat.transmap_texture; f.size() > 3 && f[0] == '\\' && (f[1] == 'S' || f[1] == 's') && f[2] == ':') {
+                    int idx = 0;
+                    parse_int(f.substr(3), idx);
+                    mat.script_transmap = idx;
+                }
             } else if (*section == "matl_nightmap") {
                 if (auto v = reader.read_line()) mat.nightmap_texture = *v;
             } else if (*section == "matl_lightmap") {
@@ -472,6 +477,10 @@ std::optional<ModelCfgDocument> load_model_cfg(const std::filesystem::path& path
                 int idx = 0;
                 if (auto v = reader.read_line()) parse_int(*v, idx);
                 mat.use_text_texture = idx;
+            } else if (*section == "usescripttexture") {
+                int idx = 0;
+                if (auto v = reader.read_line()) parse_int(*v, idx);
+                mat.use_script_texture = idx;
             }
             continue;
         }

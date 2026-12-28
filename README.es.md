@@ -25,11 +25,34 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.37](#novedades-de-la-137) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.38](#novedades-de-la-138) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.38
+
+Ahora podés manejar una línea entera sin salir de Feditor.
+
+![Gente subiendo a un bus con la línea y el destino en el cartel](docs/assets/screens/gente-subiendo.jpg)
+
+- **Elegí línea, recorrido y viaje** del mapa en «Elegir línea…». El bus va a la primera parada y la hora se pone sola. Si cambiás de bus en el camino, seguís el mismo viaje.
+- **Carteles:** tu bus y los del tráfico muestran su línea y su destino. Si el `.hof` no trae ese destino, el de tu bus se completa en memoria, sin tocar tus archivos.
+- **Navegador:** recorrido, dónde doblar y a cuántos metros, velocidad y límite de la calle, parada actual y siguiente, y si vas a horario. Se queda al ocultar la interfaz, y te orienta si te salís del recorrido.
+- **Gente:** espera en las paradas, sube si el bus va para su lado, se sienta y baja en su parada. Otros caminan por las veredas del mapa.
+- **Tráfico:** los autos aprovechan el hueco si pisás su carril. Con dos bocinazos, el que tenés enfrente retrocede unos metros; con el intermitente puesto, el de al lado avanza o retrocede.
+- **Volantes, joysticks y mandos** para manejar y para editar, con fuerza en el volante, en Ajustes > Controles ([ver la página](docs/assets/screens/controles.jpg)).
+- **Gomas dobles:** las ruedas de atrás se detectan mejor, la goma se dibuja más suave contra el cordón y el bus sube cordones despacio, sin envión.
+- **Manejo:** P pausa todo, Escape devuelve la interfaz, la cruz del mouse ya no se ve doble y el menú de arriba no baja al acelerar en pantalla completa.
+- **Árboles 3D** que salían sin tronco, ahora lo tienen.
+- **Discord:** si querés, tu perfil muestra que estás usando Feditor. No dice qué mapa ni qué archivos abrís.
+
+| El navegador en la línea 115 | Buscan asiento y se sientan | Los autos pasan por el hueco |
+|---|---|---|
+| ![El navegador muestra el recorrido y la próxima parada](docs/assets/screens/navegador.jpg) | ![Un pasajero camina por el pasillo y otro ya está sentado](docs/assets/screens/pasajeros.jpg) | ![Un auto pasa junto a un bus que pisa su carril](docs/assets/screens/hueco.jpg) |
+
+La fuerza en el volante se probó con un volante simulado, no con uno real. Si algo anda raro con el tuyo, contanos cuál es. El cartel del MAN de Berlín se lee poco de día por el reflejo del vidrio.
 
 ## Novedades de la 1.37
 

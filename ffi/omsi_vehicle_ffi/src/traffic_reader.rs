@@ -91,6 +91,9 @@ impl Shelf {
             return t.ok_or_else(|| "it could not be read before".to_string());
         }
         let read = VehicleType::load_ai(root, file).map(Arc::new).map_err(|e| e.to_string());
+        if let Ok(t) = &read {
+            crate::warm_fonts(t);
+        }
         lock(&self.types).insert(file.to_path_buf(), read.as_ref().ok().cloned());
         read
     }

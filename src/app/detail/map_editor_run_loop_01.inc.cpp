@@ -4068,6 +4068,7 @@
 
         if (bus_drive_active && glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
             if (!esc_was) {
+                ui::show_editor_ui(); // (hidden for the drive: back with it)
                 if (sim_paused) {
                     // (out of a paused cab: Shift+F7 takes the player back in, as from Shift+F7's own pause)
                     drive_resume.valid = true;
@@ -4075,11 +4076,22 @@
                     drive_resume.driver_idx = bus_cam_driver_idx;
                 }
                 exit_bus_drive();
+                if (omsi_bus && (bus_cam_mode == 1 || bus_cam_mode == 3)) { // (out of the cab: behind the bus, not among its seats)
+                    const float hr = omsi_bus->heading_deg * 0.0174533f;
+                    camera.target_x = omsi_bus->x;
+                    camera.target_y = omsi_bus->y;
+                    camera.target_z = omsi_bus->z + 1.5f;
+                    camera.theta = std::atan2(-std::cos(hr), -std::sin(hr));
+                    camera.phi = 1.15f;
+                    camera.radius = 18.f;
+                }
             }
             esc_was = true;
         } else if (editor_keys_live && glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
             if (!esc_was) {
-                if (mesh_xform.active) {
+                if (ui::show_editor_ui()) {
+                    // (hidden: this Esc only brings it back)
+                } else if (mesh_xform.active) {
                     mesh_xform_cancel();
                 } else if (edit_mode == EditMode::Mesh && mesh_trace.on) {
                     mesh_trace_cancel();

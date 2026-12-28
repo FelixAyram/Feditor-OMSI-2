@@ -84,6 +84,7 @@ fn priority(c: &AiCar) -> bool {
 pub fn new_vehicle(t: &OoTraffic, ty: &Arc<VehicleType>, scheme: Option<usize>, parts: &super::reader::Parts) -> VehicleInstance {
     let mut host = omsi_sim::VehicleHost::new(omsi_sim::SimClock::default());
     host.paint_scheme = Some(scheme);
+    host.font_lib = crate::fonts();
     let mut vehicle = VehicleInstance::new(ty.clone(), host);
     vehicle.ground = t.ground.clone();
     vehicle.apply_paint_vars(scheme);

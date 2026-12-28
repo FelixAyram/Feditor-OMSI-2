@@ -1480,6 +1480,7 @@
         editor_lists_defer = omsi_bus != nullptr;
         if (!editor_lists_defer && editor_lists_dirty && stream_phase == StreamPhase::Idle) refresh_editor_lists();
         pump_editor_lists(0.7, false);
+        pad_frame(static_cast<float>(script_raw_dt)); // (mod_controllers: before the bus's tick and the camera's)
         if (!sim_paused) traffic_sound_frame(script_dt);
         if (!omsi_bus) {
             {
@@ -1552,6 +1553,7 @@
                 camera.radius = r0;
             }
         }
+        people_frame(sim_paused ? 0.f : script_dt); // (mod_people, after the bus and the traffic have moved)
         // Co-op room (network, remote edits, avatars) + pedestrian mode camera (after the orbit update).
         coop_frame_tick();
         {
@@ -1569,6 +1571,11 @@
             const bool key = focused && ((!cfg.beamng && glfwGetKey(window, GLFW_KEY_F11) == GLFW_PRESS) ||
                                          (alt && glfwGetKey(window, GLFW_KEY_ENTER) == GLFW_PRESS));
             auto& fst = panel.imgui_state();
+            static bool s_test_full = std::getenv("FEDITOR_TEST_FULLSCREEN") != nullptr; // (tests: once, when the bus drives)
+            if (s_test_full && omsi_bus && omsi_bus->age > 5.f) {
+                s_test_full = false;
+                fst.fullscreen_request = true;
+            }
             if ((key && !s_key_was) || fst.fullscreen_request) {
                 fst.fullscreen_request = false;
                 if (ui::display::exclusive()) ui::display::leave(window);

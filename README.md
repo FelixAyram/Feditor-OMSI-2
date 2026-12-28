@@ -25,11 +25,34 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.37](#new-in-137) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.38](#new-in-138) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.38
+
+You can now drive a whole line without leaving Feditor.
+
+![People boarding a bus with the line and the destination on its sign](docs/assets/screens/gente-subiendo.jpg)
+
+- **Pick a line, tour and trip** of the map in "Choose a line…". The bus goes to the first stop and the clock is set for you. If you change buses on the way, the trip goes on.
+- **Signs:** your bus and the buses of the traffic show their line and destination. When the `.hof` lacks that destination, the one of your bus is completed in memory, without touching your files.
+- **Navigator:** your route, where to turn and in how many metres, your speed and the limit of the street, the current and next stop, and whether you are on time. It stays when you hide the interface, and points the way if you leave the route.
+- **People:** they wait at the stops, board if the bus goes their way, sit down and get off at their stop. Others walk along the pavements of the map.
+- **Traffic:** cars use the gap if you are over their lane. Honk twice and the one in front of you backs up a few metres; with your indicator on, the one beside you moves on or back.
+- **Wheels, joysticks and gamepads** for driving and for editing, with force feedback, in Settings > Controllers ([see the page](docs/assets/screens/controles.jpg)).
+- **Twin tyres:** the rear wheels are detected better, the tyre is drawn more smoothly against a kerb and the bus climbs kerbs slowly, without a run-up.
+- **Driving:** P pauses everything, Escape brings the interface back, the mouse cross no longer looks doubled and the top menu stays up when you accelerate in full screen.
+- **3D trees** that came out without a trunk now have one.
+- **Discord:** if you like, your profile shows that you are using Feditor. It does not say which map or files you open.
+
+| The navigator on line 115 | They look for a seat and sit down | Cars use the gap |
+|---|---|---|
+| ![The navigator shows the route and the next stop](docs/assets/screens/navegador.jpg) | ![One passenger walks down the aisle and another is already seated](docs/assets/screens/pasajeros.jpg) | ![A car passes beside a bus that is over its lane](docs/assets/screens/hueco.jpg) |
+
+Force feedback was tested with a simulated wheel, not a real one. If yours behaves oddly, tell us which one it is. The sign of the Berlin MAN is hard to read by day because of the reflection on its glass.
 
 ## New in 1.37
 

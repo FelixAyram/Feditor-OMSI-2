@@ -55,6 +55,9 @@ struct ModelCfgMaterial {
     std::optional<std::string> alpha_scale_var;
     // [useTextTexture] N — index into SCO/model [texttexture] list.
     std::optional<int> use_text_texture;
+    // [useScriptTexture] N or [matl_transmap] \S:N (then as the transparency): the picture the script draws
+    std::optional<int> use_script_texture;
+    std::optional<int> script_transmap;
     // [matl_freetex] texture name + friendly name (stringvarnamelist / map label).
     std::optional<std::string> freetex_label;
 };
@@ -101,6 +104,7 @@ struct ModelCfgMeshEntry {
     int viewpoint = 0;
     // [smoothskin]: the mesh is skinned to the meshes its [setbone]s name (an articulated bus's bellows)
     bool smooth_skin = false;
+    bool finer_tyre = false; // (a bus's wheel, set by the editor: put up in smaller faces, omsi/vehicle/tyre_mesh.hpp)
     std::vector<MeshAnimLayer> animations;
     std::vector<ModelCfgMaterial> materials; // ordered as in cfg
     // SCO [CTCTexture] default textures: their slots take the scheme the object's script picks

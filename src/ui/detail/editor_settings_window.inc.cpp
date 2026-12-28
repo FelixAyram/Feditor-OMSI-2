@@ -337,9 +337,10 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
     }
 
     static int s_page = 0;
-    if (g_settings_page_request >= 0) s_page = (std::min)(g_settings_page_request, 5), g_settings_page_request = -1;
+    if (g_settings_page_request >= 0) s_page = (std::min)(g_settings_page_request, 6), g_settings_page_request = -1;
     const char* pages[] = {i18n::tr_lit("Gráficos"), i18n::tr_lit("Distancia y carga"), i18n::tr_lit("Ayudas visuales"),
-                           i18n::tr_lit("Interfaz"), i18n::tr_lit("Sonido"), i18n::tr_lit("Tráfico y bus")};
+                           i18n::tr_lit("Interfaz"), i18n::tr_lit("Sonido"), i18n::tr_lit("Tráfico y bus"),
+                           i18n::tr_lit("Controles")};
     ImGui::BeginChild("##set_nav", ImVec2(160.f, 0.f), ImGuiChildFlags_None);
     ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.f, 0.5f));
     for (int i = 0; i < IM_ARRAYSIZE(pages); ++i)
@@ -859,6 +860,11 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
                          i18n::tr_lit("No escribe nada en el disco ni en la consola mientras usás el editor.\n"
                                       "Si vas a reportar un error, volvé a prenderlo antes: el registro ayuda a encontrarlo."));
         guide_mark("no_log");
+        if (discord::available()) {
+            section("Discord");
+            changed |= check(i18n::tr_lit("Mostrar en Discord que uso Feditor"), &g.discord,
+                             i18n::tr_lit("En tu perfil sale «Jugando a Feditor», con botones para bajarlo y entrar al Discord. No dice qué mapa ni qué archivos abrís."));
+        }
         section(i18n::tr_lit("Teclado"));
 
         if (ImGui::Button(i18n::tr_lit("Atajos…"))) {
@@ -876,6 +882,8 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
             section(i18n::tr_lit("Sonido del mapa"));
             g_options_sound();
         }
+    } else if (s_page == 6) {
+        if (g_options_controls) g_options_controls();
     } else {
         section(i18n::tr_lit("Trafico IA"));
         check(i18n::tr_lit("Trafico IA"), &st.ai_traffic_on,

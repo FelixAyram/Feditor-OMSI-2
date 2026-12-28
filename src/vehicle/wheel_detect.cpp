@@ -248,12 +248,25 @@ WheelShape detect_wheel(const std::vector<WheelMeshPart>& parts, const std::vect
             a1 = (std::max)(a1, x1);
             spans.push_back({x0, x1});
         }
+    // (a mesh with the wheels of both sides in it: only the one here, by the hub)
+    std::sort(spans.begin(), spans.end());
+    if (a1 - a0 > 1.f) {
+        float b0 = 0.f, b1 = 0.f, off = 1e9f;
+        for (std::size_t i = 0; i < spans.size();) {
+            float c0 = spans[i][0], c1 = spans[i][1];
+            for (++i; i < spans.size() && spans[i][0] < c1 + 0.5f; ++i) c1 = (std::max)(c1, spans[i][1]);
+            const float d = c0 > 0.f ? c0 : c1 < 0.f ? -c1 : 0.f;
+            if (d < off) off = d, b0 = c0, b1 = c1;
+        }
+        a0 = b0;
+        a1 = b1;
+        std::erase_if(spans, [&](const auto& s) { return s[0] < a0 || s[1] > a1; });
+    }
     if (a1 - a0 < 0.05f) { // (no tread drawn: the whole wheel's width)
         a0 = lo[0];
         a1 = hi[0];
     }
     const float all = a1 - a0;
-    std::sort(spans.begin(), spans.end());
     float reach = a0, gap = 0.f;
     for (const auto& s : spans) {
         const float d = s[0] - reach;

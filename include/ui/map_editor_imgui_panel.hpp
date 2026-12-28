@@ -166,6 +166,8 @@ void float_layout_frame();
 void set_options_sound_section(std::function<void()> draw);
 // ... > Trafico IA: how the AI traffic behaves (parking, double parking, mood, emergencies), drawn by the app.
 void set_options_traffic_section(std::function<void()> draw);
+// ... > Controles: wheels, gamepads and joysticks, drawn by the app (mod_controllers).
+void set_options_controls_section(std::function<void()> draw);
 // tga path -> ImTextureID (0 = not ready). Thumbnails fall back to per-pixel draw while 0.
 void set_thumb_texture_provider(std::function<std::uint64_t(const std::filesystem::path&)> fn);
 // A texture file's small preview (decoded on a worker the first time it is asked for). id 0 while loading.
@@ -178,6 +180,12 @@ struct TexturePreview {
 [[nodiscard]] TexturePreview texture_preview(const std::filesystem::path& tex, int px = 128);
 // Test captures: draw no editor UI at all while set.
 void set_hide_all_ui(bool hide);
+// "Hide UI editor" off again; true: it was on
+bool show_editor_ui();
+// What the panels leave of the 3D picture: x, y, w, h on the screen (all of the window while they are hidden)
+void free_picture(float out[4]);
+// The mouse drives the bus (O): its cursor at the top is full throttle, the hidden menu bar does not come down for it
+void set_top_bar_asleep(bool asleep);
 // Extra "Mesh .o3d" tab next to the tool tabs, only while active() (Bake / Edit mesh tool).
 void set_mesh_edit_tab(std::function<bool()> active, std::function<void()> draw);
 // Herramientas > Editar bus: the item is enabled while available() (a bus is spawned); its "Bus" tab shows

@@ -198,6 +198,32 @@ uint64_t oo_traffic_service_bus(OoTraffic* t, const char* bus_path, const int64_
 size_t oo_traffic_car_debug(OoTraffic* t, uint64_t id, char* buf, size_t cap);
 uint64_t oo_traffic_service_bus_stations(OoTraffic* t, const char* bus_path, double sx, double sy, const double* stops,
                                          size_t n_stops, const char* line, const char* terminus);
+/* timetable bus `id`: its whole trip (ids, seconds of the day and names, one a line, of its n stations), after it was
+   placed or given its next one; `open`: stations are still to come, handed over by _more as (x, y, object id, departure) */
+int32_t oo_traffic_bus_trip(OoTraffic* t, uint64_t id, const int64_t* ids, const double* times, const char* names, size_t n,
+                            const char* line, const char* terminus, int32_t open);
+int32_t oo_traffic_bus_more(OoTraffic* t, uint64_t id, const double* stops, size_t n, int32_t open);
+/* the next trip of its tour, once the last one is done (phase 4): 1 when it takes it on; _trip after it */
+int32_t oo_traffic_bus_next(OoTraffic* t, uint64_t id, const int64_t* entries, size_t n_entries, const double* stops,
+                            size_t n_stops, const char* line);
+/* people on their way to its doors at stop object `stop`: open for `secs` more */
+void oo_traffic_bus_hold(OoTraffic* t, uint64_t id, int64_t stop, float secs);
+typedef struct OoBusInfo {
+    double x, y, z;
+    float heading_deg;
+    float delay;        /* s behind its timetable */
+    int32_t phase;      /* 0 driving 1 boarding 2 waiting, doors shut 3 closing 4 trip done */
+    int32_t doors_open;
+    int32_t next;       /* its next (or this) station in the trip, -1 none */
+    int32_t seats, standing;
+    int32_t stops_left; /* on the route it has now */
+} OoBusInfo;
+int32_t oo_traffic_bus_info(OoTraffic* t, uint64_t id, OoBusInfo* out);
+/* [scripttexture] n as RGBA from the top: when the script has let a new picture go since the last call, or (`whole`) as it
+   is. Returns its bytes, 0 none */
+size_t oo_traffic_car_script_texture(OoTraffic* t, int32_t i, int32_t n, int32_t whole, uint8_t* out, size_t cap,
+                                     uint32_t* w, uint32_t* h);
+size_t oo_bus_script_texture(OoBus* bus, int32_t n, int32_t whole, uint8_t* out, size_t cap, uint32_t* w, uint32_t* h);
 /* what car `id` does now (one call per car every half second for the editor's car window) */
 typedef struct OoCarState {
     int32_t action; /* 0 driving 1 accelerating 2 braking 3 queue 4 red light 5 giving way 6 at a stop 7 pulling out /
@@ -268,11 +294,108 @@ int32_t oo_mesh_visible(OoBus* bus, int32_t i);
 /* analog controls over the keys: throttle/brake 0..1, steering -1 left .. +1 right; active 0 = keys */
 void oo_set_analog(OoBus* bus, int32_t active, float throttle, float brake, float steering);
 float oo_inv_min_turn_radius(OoBus* bus);
+
+/* Wheels, pedals, joysticks, gamepads and force feedback (ffi controllers.rs: openOMSI's omsi-input on a thread of its
+   own). Start and stop from any thread, the rest on the main one; none of it needs oo_init. */
+typedef struct OoCtlSettings {
+    int32_t enabled, ff_enabled;
+    float ff_gain, ff_road, ff_engine;      /* all the forces, the road's grain, the engine's buzz; 1 = as worked out */
+    float deadzone, pad_deadzone;           /* 0 .. 0.3, 0 .. 0.4 */
+    float steer_gain;                       /* the wheel's turn over the bus's: past the bus's lock there is a stop */
+    float pedal_throttle, pedal_brake;      /* curve of the pedals, 1 = straight */
+} OoCtlSettings;
+typedef struct OoCtlFrame {
+    float dt;
+    int32_t focused, driving, paused;
+    int32_t analog;  /* the controls may go to the bus (no autopilot, no mouse driving) */
+    int32_t capture; /* a button is being assigned */
+} OoCtlFrame;
+typedef struct OoCtlOut {
+    int32_t devices, pad, used;             /* connected; sticks below are valid; the bus is a controller's now */
+    float look[2];                          /* right, down */
+    float left[2], right[2], triggers[2];   /* while nobody drives: right and up positive */
+    float steering, throttle, brake, clutch;
+    float force;                            /* simulated wheel only */
+} OoCtlOut;
+int32_t oo_ctl_start(const char* omsi_root, const char* own_cfg, void* window, OoLogFn log_fn);
+void oo_ctl_stop(void); /* the wheel is let go before it returns */
+void oo_ctl_settings(const OoCtlSettings* s);
+/* every frame before oo_tick: without it for 250 ms the forces go off. bus may be null. 0 = not running */
+int32_t oo_ctl_frame(OoBus* bus, const OoCtlFrame* frame, OoCtlOut* out);
+/* 0 none, 1 action, 2 action again (held), 3 gamepad button by name, 4 "device<TAB>button" while assigning,
+   5 device set up by itself, 6 device not set up, 7 direction test done (pressed = it worked) */
+int32_t oo_ctl_event(char* buf, size_t cap, int32_t* pressed);
+void oo_ctl_action(OoBus* bus, const char* action, int32_t pressed, int32_t repeat);
+size_t oo_ctl_devices(char* buf, size_t cap); /* text, see list_text in controllers.rs; returns the length it needs */
+void oo_ctl_set(const char* device, const char* what, int32_t index, const char* value);
+void oo_ctl_test(const char* device);
+void oo_ctl_sim(const char* line); /* simulated devices, only with FEDITOR_SIM_CONTROLS */
 /* record every output device (loopback) for `seconds`: levels in the log, WAVs in wav_dir */
 int32_t oo_audio_probe(float seconds, const char* wav_dir);
 /* log openOMSI's report of the sound set (entries heard / off and why) */
 void oo_sound_report(OoBus* bus);
 void oo_debug_wheels(OoBus* bus);
+
+/* viaje del jugador (ffi/omsi_vehicle_ffi/src/duty.rs): horario como texto, avance con la hora del mapa */
+int32_t oo_duty_load(OoBus* bus, const char* text, const char* line, const char* tour, int32_t trip_index, int32_t picked, int32_t start_stop); /* start_stop: -1 sin parada elegida; >= 0 sigue desde esa parada (no se coloca el bus) */
+void oo_duty_clear(OoBus* bus);
+int32_t oo_duty_update(OoBus* bus, double day_time);
+int32_t oo_duty_active(OoBus* bus);
+uint64_t oo_duty_run(OoBus* bus);
+int32_t oo_duty_trip_index(OoBus* bus);
+int32_t oo_duty_next_stop(OoBus* bus);
+int32_t oo_duty_at_stop(OoBus* bus);
+int32_t oo_duty_done(OoBus* bus);
+double oo_duty_delay(OoBus* bus, double day_time);
+int32_t oo_duty_learn_places(OoBus* bus, const char* text);
+
+/* the people at the stops and in the buses (ffi/omsi_vehicle_ffi/src/people.rs, openOMSI's PeopleSim). Only
+   oo_people_step may run off the main thread, and nothing else of the traffic or of oo_people_before meanwhile */
+typedef struct OoPeople OoPeople;
+typedef struct OoPeopleStop {
+    int64_t id;
+    double x, y, z, heading;
+    float enter_max, enter_min, exit_weight, side, length;
+    const char* name;
+} OoPeopleStop;
+typedef struct OoPeopleObject {
+    int64_t id;
+    double x, y, z, heading;
+    const char* sco;
+} OoPeopleObject;
+typedef struct OoPerson {
+    uint32_t id;
+    int32_t look;    /* figure and clothes */
+    int32_t pose;
+    int32_t skin;    /* a skin of their own in this picture (oo_people_skin), -1 none */
+    uint64_t bus;    /* the traffic's vehicle they ride in, 0 none, UINT64_MAX the player's bus */
+    float lo[3];     /* what the floats of the place leave out (m) */
+    float interior;
+    float m[16];     /* DirectXMath row-vector, row-major */
+} OoPerson;
+typedef struct OoPeopleView {
+    double x, y, z, dx, dy, dz;
+    float fov_deg, aspect;
+} OoPeopleView;
+typedef struct OoPeopleStats {
+    int32_t people, waiting, riding_mine, riding_ai, skins, on_mine, off_mine, on_ai, off_ai, stops, places, looks, strolling;
+    float step_ms, worst_ms;
+} OoPeopleStats;
+OoPeople* oo_people_create(const char* map_dir, int32_t max_people, int32_t near_max, float density); /* slow: on a worker */
+void oo_people_destroy(OoPeople* p);
+void oo_people_set_limits(OoPeople* p, int32_t max_people, int32_t near_max, float density);
+void oo_people_set_ground(OoPeople* p, OoGroundFn fn, void* user);
+void oo_people_set_map(OoPeople* p, const OoPeopleStop* stops, size_t n_stops, const OoPeopleObject* objects, size_t n_objects);
+void oo_people_before(OoPeople* p, OoBus* bus, const char* trip, int32_t next, int32_t done, float delay_s);
+void oo_people_step(OoPeople* p, OoTraffic* t, float dt, double day_s, const OoPeopleView* view);
+size_t oo_people_picture(OoPeople* p, OoBus* bus, OoPerson* out, size_t cap);
+/* these return how many there are, and write them when `cap` is enough */
+size_t oo_people_skin(OoPeople* p, int32_t k, float* out, size_t cap);                      /* 6 a vertex */
+size_t oo_people_pose_mesh(OoPeople* p, int32_t look, int32_t pose, float* out, size_t cap); /* 8 a vertex */
+size_t oo_people_look_indices(OoPeople* p, int32_t look, uint32_t* out, size_t cap);
+int32_t oo_people_look_material(OoPeople* p, int32_t look, int32_t k, uint32_t* first, uint32_t* count, int32_t* alpha, char* file, size_t cap);
+int32_t oo_people_stats(OoPeople* p, OoPeopleStats* out);
+void oo_people_leave_traffic(OoTraffic* t);
 
 #ifdef __cplusplus
 }
