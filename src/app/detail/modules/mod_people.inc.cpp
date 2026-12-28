@@ -343,6 +343,9 @@
         l.read = true;
         l.indices.resize(oo_people_look_indices(people.sim, look, nullptr, 0));
         (void)oo_people_look_indices(people.sim, look, l.indices.data(), l.indices.size());
+        // (openOMSI's front faces run the other way round from the renderer's: as they come, the near side was culled and
+        //  one looked at the inside of the far one - backs for faces, no necks, elbows or shoes)
+        for (std::size_t k = 0; k + 2 < l.indices.size(); k += 3) std::swap(l.indices[k + 1], l.indices[k + 2]);
         char file[1024];
         std::uint32_t first = 0, count = 0;
         std::int32_t alpha = 0;

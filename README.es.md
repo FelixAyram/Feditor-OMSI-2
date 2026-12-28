@@ -25,11 +25,20 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.38](#novedades-de-la-138) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.39](#novedades-de-la-139) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.39
+
+- **Depósito:** en los mapas de línea nuevos, el turno empieza en un depósito, va vacío hasta la terminal y vuelve al terminar. Usa el depósito que figure en OpenStreetMap; si no hay, elige una calle tranquila cerca. Es una parada con su cartel y su punto de inicio, todavía sin edificio propio.
+- **Autos de frente:** si dos no pasan, uno se mete en un hueco libre o retrocede hasta que pase el otro. Frente a tu bus, se corren ellos. Las motos también, y las bicis pueden subir a la vereda.
+- **Autos que estacionan:** los de atrás los pasan enseguida si hay lugar, sin hacer fila.
+- **Doble fila:** baja una persona y camina a la vereda. La puerta no se ve abrir, porque los autos de OMSI son de una sola pieza.
+- **Peatones:** unos pasean, otros van apurados y alguno corre. Corren si el semáforo los agarra cruzando.
+- **Pasajeros:** ya no se ven con partes faltantes ni «al revés».
 
 ## Novedades de la 1.38
 

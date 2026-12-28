@@ -25,11 +25,20 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.38](#new-in-138) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.39](#new-in-139) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.39
+
+- **Depot:** on new line maps, a duty starts at a depot, runs empty to the terminal and goes back when it ends. It uses the depot OpenStreetMap has; if there is none, it picks a quiet street nearby. It is a stop with its sign and an entry point, with no building of its own yet.
+- **Cars face to face:** when two cannot pass, one pulls into a free gap or backs up until the other has gone by. In front of your bus, they are the ones who move. Motorbikes do it too, and bicycles may use the pavement.
+- **Cars that park:** those behind pass at once if there is room, without queuing.
+- **Double parking:** somebody gets out and walks to the pavement. You do not see the door open, because OMSI's cars are made of a single piece.
+- **Pedestrians:** some stroll, some hurry and a few run. They run if the light changes while they cross.
+- **Passengers:** no more missing parts or people drawn inside out.
 
 ## New in 1.38
 

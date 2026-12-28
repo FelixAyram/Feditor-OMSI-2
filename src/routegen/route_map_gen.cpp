@@ -282,6 +282,7 @@ struct Stop {
     std::int32_t id = 0;     // the bus_stop object
     bool bare = false;       // no sign nor shelter: where a line that only crosses begins or ends
     int begins = 0, ends = 0, passes = 0; // how many of the lines begin, end and go on here
+    bool depot = false;      // the depot: nobody gets on or off
     bool start_only = false; // not a stop: where a map without a line puts the player's bus
     TileKey tile{};
     int plat = 0, plat_len = 0; // a Metrobus' station: its platform's width (dm) and length (m); 0: no room for one
@@ -297,6 +298,7 @@ struct Route {
     std::vector<int> stops_at; // as raw_at, of each of `stops`; -1 not known
     double before = 0, whole = 0; // metres of its real way before what the map has of it, and of all of it (0 not known)
     bool nearby = false;
+    int depot = 0;         // an empty way: 1 from the depot to where a line begins, 2 from where it ends back to it
     bool crossing = false; // (a line that only crosses the streets there are)
 };
 
@@ -1390,6 +1392,12 @@ struct Gen {
     void add_stops(map::MapTileData& t);
     void nearby_lines();
     void write_timetable();
+    // (route_map_gen_depot.inc.cpp)
+    void add_depot();
+    struct DepotTrips { // of a stop's object: the trip that comes to it from the depot, that goes home from it
+        std::map<std::int32_t, int> out, home;
+    };
+    void from_depot(tt::TimeTableData& d, tt::Tour& t, const DepotTrips& way) const;
     void write_ai();
     void patch_global();
     // the ground's textures beyond the grass (route_map_gen_ground.inc.cpp): their numbers in global.cfg, < 1: none
@@ -1441,5 +1449,6 @@ struct Gen {
 #include "routegen/route_map_gen_picture.inc.cpp"
 #include "routegen/route_map_gen_fit.inc.cpp"
 #include "routegen/route_map_gen_mouths.inc.cpp"
+#include "routegen/route_map_gen_depot.inc.cpp"
 #include "routegen/route_map_gen_build.inc.cpp"
 

@@ -1965,8 +1965,12 @@ void Gen::add_stops(map::MapTileData& t) {
         // (its numbers: at most and at least how many get on, how many get off. "0 0 10", which stood here, is a stop
         // where nobody ever gets on)
         const bool last = s.ends > 0 && s.begins + s.passes == 0, big = s.begins > 0 || s.passes >= 4;
-        const int on = last ? 0 : big ? 15 : e.cls.rank >= 1 ? 10 : 6, off = last ? 50 : s.begins && !s.passes && !s.ends ? 0 : 10;
+        const int on = last || s.depot ? 0 : big ? 15 : e.cls.rank >= 1 ? 10 : 6, off = s.depot ? 0 : last ? 50 : s.begins && !s.passes && !s.ends ? 0 : 10;
         put(t, gen / "bus_stop.sco", s.p, zup, hd, {nm, std::to_string(on), "0", std::to_string(off), "30", "", ""}, 0, up, s.id);
+        if (s.depot) {
+            if (have_sign) put(t, rue / "Busstop_Name_Timetable_1.sco", s.p + out * 0.95 + d * 0.5, zup + 0.25, hd, {nm}, 0, up);
+            continue;
+        }
         if (s.bare) continue;
         const int walk_dm = ((s.fwd ? 1.0 : -1.0) * kerb > 0) ? e.cls.side_r_dm : e.cls.side_l_dm;
         // a Metrobus' station: its platform on the ground between the bus road and what runs beside it, where there is any
@@ -2128,6 +2132,7 @@ void Gen::write_timetable() {
         std::vector<int> minutes; // of its profiles
     };
     std::map<int, Real> real; // trip ->
+    DepotTrips way;           // the empty ones
     std::set<int> broken; // crossings
     for (auto& r : routes) {
         if (r.stops.size() < 2) continue;
@@ -2325,7 +2330,7 @@ void Gen::write_timetable() {
                 s += pc.length;
             }
         }
-        if (tp.stations.size() < 2) continue;
+        if (tp.stations.size() < 2 || (r.depot && best->b - best->a != N)) continue;
         tp.terminus = tp.stations.back().name;
         tt::TripProfile pf;
         pf.name = "standard";
@@ -2333,6 +2338,12 @@ void Gen::write_timetable() {
         const double mins = (std::max)(3.0, std::round(total / 350.0 + static_cast<double>(tp.stations.size()) / 3.0));
         pf.minutes = static_cast<float>(mins);
         tp.profiles.push_back(pf);
+        if (r.depot) {
+            (r.depot == 1 ? way.out : way.home).emplace(r.depot == 1 ? tp.stations.back().object_id : tp.stations.front().object_id, static_cast<int>(d.trips.size()));
+            d.tracks.push_back(std::move(tr));
+            d.trips.push_back(std::move(tp));
+            continue;
+        }
         trips_of[line].push_back(static_cast<int>(d.trips.size()));
         minutes[line].push_back(mins);
         if (const auto t = times.find(path_utf8(r.v.gtfs_zip.empty() ? opt.gtfs_zip : r.v.gtfs_zip) + "|" + r.v.gtfs_shape); t != times.end() && !t->second.v.empty() && !r.v.gtfs_shape.empty()) {
@@ -2437,6 +2448,7 @@ void Gen::write_timetable() {
                         const auto prof = std::find(q.minutes.begin(), q.minutes.end(), x.run / 60) - q.minutes.begin();
                         t.trips.push_back({d.trips[static_cast<std::size_t>(timed[static_cast<std::size_t>(leg.trip)])].name, static_cast<std::int32_t>(prof), static_cast<float>(x.at / 60)});
                     }
+                    if (!line_nearby[line]) from_depot(d, t, way);
                     l.tours.push_back(std::move(t));
                 }
             }
@@ -2461,6 +2473,7 @@ void Gen::write_timetable() {
                     t.trips.push_back({d.trips[static_cast<std::size_t>(trips[0])].name, 0, static_cast<float>(std::floor(at))});
                     t.trips.push_back({d.trips[static_cast<std::size_t>(trips[1])].name, 0, static_cast<float>(std::floor(at + mm[0] + 5.0))});
                 }
+                if (!line_nearby[line]) from_depot(d, t, way);
                 l.tours.push_back(std::move(t));
             }
         }
@@ -2474,6 +2487,7 @@ void Gen::write_timetable() {
                 t.depot_name = line_depot[line];
                 for (double at = from + off + b * hw; at < to; at += buses * static_cast<double>(hw))
                     t.trips.push_back({d.trips[static_cast<std::size_t>(trips[i])].name, 0, static_cast<float>(at)});
+                if (!line_nearby[line]) from_depot(d, t, way);
                 l.tours.push_back(std::move(t));
             }
         }
@@ -2856,6 +2870,7 @@ bool Gen::run() {
     list_needs();
     made.resize(net.clusters.size());
     place_stops();
+    if (!cross_only) add_depot();
     if (!cross_only) lay_bikes(), (void)write_bike_road(), lay_rails(), (void)write_rail_road();
     std::future<void> picture; // the map chooser's: there before the map can be opened
     if (!cross_only) picture = std::async(std::launch::async, [this] { write_picture(); });
@@ -2938,7 +2953,8 @@ bool Gen::run() {
         add_stops(t);
         // where the player's bus starts: just before each line's first stop
         for (const auto& r : routes) {
-            if (r.stops.empty() || r.nearby) continue;
+            const bool home = r.depot == 1 && &r == &*std::find_if(routes.begin(), routes.end(), [](const Route& q) { return q.depot == 1; });
+            if (r.stops.empty() || (r.nearby && !home)) continue;
             const Stop& s = stops[static_cast<std::size_t>(r.stops.front().second)];
             if (s.tile != k) continue;
             const auto& e = net.edges[static_cast<std::size_t>(s.edge)];
