@@ -723,6 +723,10 @@ Feditor es gratis y va a seguir siendo gratis. Si te ahorra horas de trabajo y q
 
 - **Cafecito (Argentina, en pesos):** [cafecito.app/feditor](https://cafecito.app/feditor)
 - **PayPal (desde otros países):** [paypal.me/FeditorOMSI](https://www.paypal.com/paypalme/FeditorOMSI)
+- **Binance:** [abrir en la app de Binance](https://app.binance.com/uni-qr/Um8uXgfH) o escaneá el primer código
+- **USDT, sólo por la red BNB Smart Chain (BEP20):** `0xad7f264961124e760a873b073956458adb279020` (segundo código). Lo que se mande por otra red se puede perder.
+
+<img src="docs/assets/donate-binance.png" width="160" alt="Código QR de Binance"> <img src="docs/assets/donate-usdt-bep20.png" width="160" alt="Código QR de la dirección USDT BEP20">
 
 Donar es opcional y no desbloquea nada: el editor es el mismo para todos. ¡Gracias!
 
