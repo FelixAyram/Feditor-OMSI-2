@@ -71,7 +71,130 @@ std::string bring(const fs::path& tex, const fs::path& dir) { // "" when there i
         if (static_cast<unsigned char>(c) > 126) return {};
     return {u.begin(), u.end()};
 }
+// Where the kerb comes down, as they are built: a ramp level with the street at its foot, a wing at each side that rises to the
+// sidewalk, and a strip of blisters along its top. tone 0 grey, 1 yellow wings and strip; 2, 3 (Britain) the blisters at its foot.
+struct Ramp {
+    std::function<P3(float, float, float)> P;     // along the way, across it, height
+    std::function<float(float, float)> H;         // what is there
+    std::function<float(float)> kerb, high, low;  // at u: where the kerb is, its top, the street before it
+    float into = 1.f, half = 0.9f, wing = 0.8f, deep = 1.3f; // into: +1 or -1, the way into the sidewalk
+    P3 ahead{};                                   // towards the sidewalk
+    int tone = 1;
+    std::string road, walk;
+};
+void add_ramp(Mesh& pan, Mesh& lid, const Ramp& r) {
+    const P3 up{0, 0, 1}, out{-r.ahead[0], -r.ahead[1], 0.f};
+    const int clear = lid.mat("f4c_nada.tga"), stone = pan.mat(kPaint[paint_concrete].name);
+    const std::string dots = "f4_tactil_" + std::to_string((std::clamp)(r.tone - 1, 0, 2)) + ".bmp";
+    const bool foot_dots = r.tone >= 2;
+    const auto High = [&](float u, float q) { return q < 0.02f ? r.high(u) : r.H(r.kerb(u) + r.into * q, u); };
+    const auto Slope = [&](float u, float q) {
+        const float foot = r.low(u) + 0.004f;
+        return foot + (High(u, r.deep) - foot) * q / r.deep;
+    };
+    const auto at = [&](float u, float q, float z) { return r.P(r.kerb(u) + r.into * q, u, z); };
+    const auto cover = [&](float ua0, float ua1, float ub0, float ub1, float q0, float q1) { // the lid over the same piece
+        lid.quad({at(ua0, q0, High(ua0, q0) + 0.01f), at(ua1, q0, High(ua1, q0) + 0.01f), at(ub1, q1, High(ub1, q1) + 0.01f), at(ub0, q1, High(ub0, q1) + 0.01f)}, up, clear, 1.f);
+    };
+    // the ramp itself
+    std::vector<float> qs{0.f};
+    if (foot_dots) qs.push_back((std::min)(0.4f, r.deep * 0.35f)), qs.push_back((std::min)(0.8f, r.deep * 0.7f));
+    else qs.push_back(r.deep * 0.33f), qs.push_back(r.deep * 0.66f);
+    qs.push_back(r.deep);
+    const int nu = (std::max)(4, static_cast<int>(std::ceil(r.half * 2.f / 0.5f)));
+    for (int i = 0; i < nu; ++i) {
+        const float u0 = r.half * (2.f * static_cast<float>(i) / static_cast<float>(nu) - 1.f), u1 = r.half * (2.f * static_cast<float>(i + 1) / static_cast<float>(nu) - 1.f);
+        for (std::size_t j = 0; j + 1 < qs.size(); ++j) {
+            const float q0 = qs[j], q1 = qs[j + 1];
+            const bool d = foot_dots && j < 2;
+            const int m = pan.mat(d ? dots : foot_dots ? r.walk : kPaint[paint_ramp].name);
+            const float per_u = d ? 1.f / 0.4f : foot_dots ? 0.5f : 1.f / (r.half * 2.f), per_q = d ? 1.f / 0.4f : foot_dots ? 0.5f : 1.f / r.deep;
+            const auto uv_of = [&](float u, float q) { return std::array<float, 2>{(u + r.half) * per_u, d || foot_dots ? q * per_q : 1.f - q * per_q}; };
+            const std::array<std::array<float, 2>, 4> uv{uv_of(u0, q0), uv_of(u1, q0), uv_of(u1, q1), uv_of(u0, q1)};
+            pan.quad({at(u0, q0, Slope(u0, q0)), at(u1, q0, Slope(u1, q0)), at(u1, q1, Slope(u1, q1)), at(u0, q1, Slope(u0, q1))}, up, m, 1.f, &uv);
+            cover(u0, u1, u0, u1, q0, q1);
+        }
+    }
+    // its wings: as wide as it says at the kerb, nothing at the top
+    const auto side_z = [&](float s, float b, float q) { // b: 0 at the ramp, 1 at the sidewalk
+        const float e = s * r.half, u = s * (r.half + r.wing * (1.f - q / r.deep) * b);
+        return Slope(e, q) + (High(u, q) - Slope(e, q)) * b;
+    };
+    const int side_m = pan.mat(r.tone == 1 ? dots : std::string(kPaint[paint_concrete].name));
+    const float per = r.tone == 1 ? 1.f / 0.4f : 0.5f;
+    for (const float s : {-1.f, 1.f})
+        for (int j = 0; j < 4; ++j)
+            for (int i = 0; i < 3; ++i) {
+                const float q0 = r.deep * static_cast<float>(j) / 4.f, q1 = r.deep * static_cast<float>(j + 1) / 4.f, b0 = static_cast<float>(i) / 3.f, b1 = static_cast<float>(i + 1) / 3.f;
+                const auto U = [&](float b, float q) { return s * (r.half + r.wing * (1.f - q / r.deep) * b); };
+                const std::array<std::array<float, 2>, 4> uv{{{U(b0, q0) * per, q0 * per}, {U(b1, q0) * per, q0 * per}, {U(b1, q1) * per, q1 * per}, {U(b0, q1) * per, q1 * per}}};
+                pan.quad({at(U(b0, q0), q0, side_z(s, b0, q0)), at(U(b1, q0), q0, side_z(s, b1, q0)), at(U(b1, q1), q1, side_z(s, b1, q1)), at(U(b0, q1), q1, side_z(s, b0, q1))}, up, side_m, 1.f, &uv);
+                cover(U(b0, q0), U(b1, q0), U(b0, q1), U(b1, q1), q0, q1);
+            }
+    // the kerb's face as it is now, the lid before the old one, and the street once more a little lower: who looks from the
+    // sidewalk sees it through the lid's edge
+    const float all = r.half + r.wing;
+    const int nf = 12;
+    const auto edge = [&](float u) { return std::fabs(u) <= r.half ? Slope(u, 0.f) : side_z(u < 0.f ? -1.f : 1.f, (std::fabs(u) - r.half) / r.wing, 0.f); };
+    std::vector<float> us;
+    for (int i = 0; i <= nf; ++i) us.push_back(-all + 2.f * all * static_cast<float>(i) / static_cast<float>(nf));
+    us.push_back(-r.half), us.push_back(r.half);
+    std::sort(us.begin(), us.end());
+    const int road = pan.mat(r.road);
+    for (std::size_t i = 0; i + 1 < us.size(); ++i) {
+        const float a = us[i], b = us[i + 1];
+        if (b - a < 0.005f) continue;
+        pan.quad({at(a, 0.f, r.low(a) - 0.03f), at(b, 0.f, r.low(b) - 0.03f), at(b, 0.f, edge(b)), at(a, 0.f, edge(a))}, out, stone, 0.5f);
+        lid.quad({at(a, -0.02f, r.low(a) + 0.012f), at(b, -0.02f, r.low(b) + 0.012f), at(b, -0.02f, r.high(b) + 0.01f), at(a, -0.02f, r.high(a) + 0.01f)}, out, clear, 1.f);
+        lid.quad({at(a, -0.02f, r.high(a) + 0.01f), at(b, -0.02f, r.high(b) + 0.01f), at(b, 0.f, r.high(b) + 0.01f), at(a, 0.f, r.high(a) + 0.01f)}, up, clear, 1.f);
+        const float qr[4] = {0.f, -0.6f, -1.3f, -2.2f};
+        for (int j = 0; j < 3; ++j) {
+            const auto z = [&](float u, float q) { return (q > -0.02f ? r.low(u) : r.H(r.kerb(u) + r.into * q, u)) - 0.015f; };
+            pan.quad({at(a, qr[j], z(a, qr[j])), at(b, qr[j], z(b, qr[j])), at(b, qr[j + 1], z(b, qr[j + 1])), at(a, qr[j + 1], z(a, qr[j + 1]))}, up, road, 0.25f);
+        }
+    }
+    if (r.tone == 1) { // the strip along its top, on the sidewalk
+        const int m = pan.mat(dots);
+        const float q0 = r.deep, q1 = r.deep + 0.4f;
+        for (int i = 0; i < nu; ++i) {
+            const float u0 = r.half * (2.f * static_cast<float>(i) / static_cast<float>(nu) - 1.f), u1 = r.half * (2.f * static_cast<float>(i + 1) / static_cast<float>(nu) - 1.f);
+            if (std::fabs(High(u0, q1) - High(u0, q0)) > 0.08f || std::fabs(High(u1, q1) - High(u1, q0)) > 0.08f) continue; // (no sidewalk that far in)
+            const std::array<std::array<float, 2>, 4> uv{{{u0 / 0.4f, q0 / 0.4f}, {u1 / 0.4f, q0 / 0.4f}, {u1 / 0.4f, q1 / 0.4f}, {u0 / 0.4f, q1 / 0.4f}}};
+            pan.quad({at(u0, q0, High(u0, q0) + 0.013f), at(u1, q0, High(u1, q0) + 0.013f), at(u1, q1, High(u1, q1) + 0.013f), at(u0, q1, High(u0, q1) + 0.013f)}, up, m, 1.f, &uv);
+        }
+    }
+}
+void write_clear(const fs::path& tex) { // (all but clear: a game that leaves out what is wholly clear would leave out its depth as well)
+    std::error_code ec;
+    if (fs::exists(tex / "f4c_nada.tga", ec)) return;
+    std::ofstream t(tex / "f4c_nada.tga", std::ios::binary | std::ios::trunc);
+    std::string d(18 + 4 * 4 * 4, '\0');
+    d[2] = 2, d[12] = 4, d[14] = 4, d[16] = 32, d[17] = 8;
+    for (std::size_t i = 18; i < d.size(); i += 4) d[i + 3] = 2;
+    t << d;
+}
+constexpr const char* kLidCfg = "[matl]\nf4c_nada.tga\n0\n\n[matl_alpha]\n2\n\n";
 } // namespace
+
+bool write_ramp_sco(const fs::path& dir, const std::string& stem, int tone, float deep, float high) {
+    std::error_code ec;
+    fs::create_directories(dir / "model", ec);
+    if (!write_paint(dir / "texture") || (tone > 0 && !routegen::write_blisters(dir / "texture", tone - 1))) return false;
+    write_clear(dir / "texture");
+    Mesh pan, lid;
+    Ramp r;
+    r.P = [](float t, float u, float z) { return P3{t, u, z}; };
+    r.H = [high](float t, float) { return t > 0.f ? -high : 0.f; };
+    r.kerb = [](float) { return 0.f; }, r.high = [](float) { return 0.f; }, r.low = [high](float) { return -high; };
+    r.into = -1.f, r.ahead = {-1.f, 0.f, 0.f}, r.deep = deep, r.tone = tone, r.half = tone >= 2 ? 1.2f : 0.9f;
+    r.road = kPaint[paint_asphalt].name, r.walk = kPaint[paint_slab].name;
+    add_ramp(pan, lid, r);
+    if (!o3d::write_o3d_file(dir / "model" / (stem + ".o3d"), pan.m) || !o3d::write_o3d_file(dir / "model" / (stem + "_2.o3d"), lid.m)) return false;
+    std::ofstream s(dir / (stem + ".sco"), std::ios::trunc);
+    s << "[friendlyname]\n" << stem << "\n\n[groups]\n2\nFeditor\nCalles\n\n[mesh]\n" << stem << ".o3d\n\n[mesh]\n" << stem << "_2.o3d\n\n" << kLidCfg
+      << "[rendertype]\npresurface\n\n[fixed]\n\n[absheight]\n\n[nocollision]\n\n";
+    return static_cast<bool>(s);
+}
 
 WalkFiles make_walk(const WalkOver& w, const std::function<float(float, float)>& height, const fs::path& dir, const std::string& stem, std::string& err) {
     WalkFiles out;
@@ -174,49 +297,39 @@ WalkFiles make_walk(const WalkOver& w, const std::function<float(float, float)>&
         return (std::max)(z + 0.015f * f, z + f * (r.ha + (r.hb - r.ha) * q - z));
     };
     Mesh pan, lid, slab, paint;
-    const int stone = w.drop && !table && !across_it ? pan.mat(kPaint[paint_concrete].name) : 0;
     for (const bool end : {false, true}) {
         if (across_it || !(end ? rows.front().b : rows.front().a)) continue;
         const float s = end ? 1.f : -1.f; // from the kerb into the sidewalk
         const auto kerb = [&](const Row& r) { return end ? r.kb : r.ka; };
         const auto high = [&](const Row& r, float q) { return q < 0.02f ? (end ? r.hb : r.ha) : H(kerb(r) + s * q, r.u); };
         const float deep = (std::max)(0.6f, w.deep);
-        const auto low = [&](const Row& r, float q) {
-            const float h = high(r, q), foot = (end ? r.rb : r.ra) + 0.02f;
-            return (std::min)(h, h + r.f * (foot + (high(r, deep) - foot) * q / deep - h));
-        };
         const bool cut = w.drop && !table;
-        const P3 to_road{-s * dx, -s * dy, 0.f};
-        std::vector<float> qs{0.f, 0.15f};
-        for (int i = 1; i <= 4; ++i) qs.push_back(0.15f + (deep - 0.15f) * static_cast<float>(i) / 4.f);
-        for (std::size_t i = 0; cut && i + 1 < rows.size(); ++i) {
-            const Row &a = rows[i], &b = rows[i + 1];
-            const auto at = [&](const Row& r, float q, float z) { return P(kerb(r) + s * q, r.u, z); };
-            for (std::size_t j = 0; j + 1 < qs.size(); ++j) {
-                const float q0 = qs[j], q1 = qs[j + 1];
-                pan.quad({at(a, q0, low(a, q0)), at(b, q0, low(b, q0)), at(b, q1, low(b, q1)), at(a, q1, low(a, q1))}, up, j == 0 ? stone : pan.mat(walk), 0.5f);
-                lid.quad({at(a, q0, high(a, q0) + 0.01f), at(b, q0, high(b, q0) + 0.01f), at(b, q1, high(b, q1) + 0.01f), at(a, q1, high(a, q1) + 0.01f)}, up, lid.mat("f4c_nada.tga"), 1.f);
-            }
-            const float fa = end ? a.rb : a.ra, fb = end ? b.rb : b.ra;
-            pan.quad({at(a, 0.f, fa - 0.03f), at(b, 0.f, fb - 0.03f), at(b, 0.f, low(b, 0.f)), at(a, 0.f, low(a, 0.f))}, to_road, stone, 0.5f);
-            // (the lid comes down before the old kerb's face, 2 cm off it)
-            lid.quad({at(a, -0.02f, fa + 0.012f), at(b, -0.02f, fb + 0.012f), at(b, -0.02f, high(b, 0.f) + 0.01f), at(a, -0.02f, high(a, 0.f) + 0.01f)}, to_road, lid.mat("f4c_nada.tga"), 1.f);
-            lid.quad({at(a, -0.02f, high(a, 0.f) + 0.01f), at(b, -0.02f, high(b, 0.f) + 0.01f), at(b, 0.f, high(b, 0.f) + 0.01f), at(a, 0.f, high(a, 0.f) + 0.01f)}, up, lid.mat("f4c_nada.tga"), 1.f);
-            // the street before it once more, a little lower: who looks from the sidewalk sees it through the lid's edge
-            const float qr[4] = {0.f, -0.6f, -1.3f, -2.2f};
-            for (int j = 0; j < 3; ++j) {
-                const auto z = [&](const Row& r, float q) { return (q > -0.02f ? (end ? r.rb : r.ra) : H(kerb(r) + s * q, r.u)) - 0.015f; };
-                pan.quad({at(a, qr[j], z(a, qr[j])), at(b, qr[j], z(b, qr[j])), at(b, qr[j + 1], z(b, qr[j + 1])), at(a, qr[j + 1], z(a, qr[j + 1]))}, up, pan.mat(road), 0.25f);
-            }
+        if (cut) {
+            const auto of = [&](float u, float Row::* v) { // between the lines it was measured on
+                std::size_t i = 0;
+                while (i + 2 < rows.size() && rows[i + 1].u < u) ++i;
+                const Row &a = rows[i], &b = rows[i + 1];
+                return a.*v + (b.*v - a.*v) * (std::clamp)((u - a.u) / (std::max)(0.01f, b.u - a.u), 0.f, 1.f);
+            };
+            Ramp r;
+            r.P = P, r.H = H;
+            r.kerb = [&, end](float u) { return of(u, end ? &Row::kb : &Row::ka); };
+            r.high = [&, end](float u) { return of(u, end ? &Row::hb : &Row::ha); };
+            r.low = [&, end](float u) { return of(u, end ? &Row::rb : &Row::ra); };
+            r.into = s, r.ahead = {s * dx, s * dy, 0.f}, r.deep = deep, r.tone = w.blisters;
+            r.half = w.blisters >= 2 ? half : (std::min)(half, 0.9f), r.wing = flare;
+            r.road = road, r.walk = walk;
+            add_ramp(pan, lid, r);
+            continue;
         }
         if (w.blisters > 0) {
-            Mesh& on = cut ? pan : paint;
+            Mesh& on = paint;
             const int m = on.mat(dots);
             const float q0 = 0.2f, q1 = (std::max)(0.5f, (std::min)(1.f, deep - 0.15f));
             for (std::size_t i = 0; i + 1 < rows.size(); ++i) {
                 const Row &a = rows[i], &b = rows[i + 1];
                 if (std::fabs(a.u) > half + 0.01f || std::fabs(b.u) > half + 0.01f) continue;
-                const auto z = [&](const Row& r, float q) { return cut ? low(r, q) + 0.008f : high(r, q) + 0.014f; };
+                const auto z = [&](const Row& r, float q) { return high(r, q) + 0.014f; };
                 for (int j = 0; j < 2; ++j) {
                     const float g0 = q0 + (q1 - q0) * 0.5f * static_cast<float>(j), g1 = q0 + (q1 - q0) * 0.5f * static_cast<float>(j + 1);
                     const std::array<std::array<float, 2>, 4> uv{{{a.u / 0.4f, g0 / 0.4f}, {b.u / 0.4f, g0 / 0.4f}, {b.u / 0.4f, g1 / 0.4f}, {a.u / 0.4f, g1 / 0.4f}}};
@@ -315,8 +428,8 @@ WalkFiles make_walk(const WalkOver& w, const std::function<float(float, float)>&
         }
     }
     if (w.kind < 3 && across > 1.f) {
-        const int white = paint.mat(kPaint[paint_white].name);
-        const float lift = table ? 0.012f : 0.015f;
+        const int white = paint.mat(kPaint[paint_worn].name);
+        const float lift = 0.012f;
         const auto patch = [&](float q0, float q1, const Row& a, const Row& b) {
             const auto at = [&](const Row& r, float q) { return P(along(r, q), r.u, top(along(r, q), r) + lift); };
             paint.quad({at(a, q0), at(b, q0), at(b, q1), at(a, q1)}, up, white, 0.5f);
@@ -368,29 +481,44 @@ WalkFiles make_walk(const WalkOver& w, const std::function<float(float, float)>&
     };
     bool ok = true;
     if (!pan.m.triangles.empty() && !lid.m.triangles.empty()) {
-        // (all but clear: a game that leaves out what is wholly clear would leave out its depth as well)
-        if (!fs::exists(tex / "f4c_nada.tga", ec)) {
-        std::ofstream t(tex / "f4c_nada.tga", std::ios::binary | std::ios::trunc);
-        std::string d(18 + 4 * 4 * 4, '\0');
-        d[2] = 2, d[12] = 4, d[14] = 4, d[16] = 32, d[17] = 8;
-        for (std::size_t i = 18; i < d.size(); i += 4) d[i + 3] = 2;
-        t << d;
-        }
-        out.cut = write(stem + "_cordon", {{&pan, ""}, {&lid, "[matl]\nf4c_nada.tga\n0\n\n[matl_alpha]\n2\n\n"}}, "[rendertype]\npresurface\n\n" + (paint.m.triangles.empty() ? way.str() : std::string()));
+        write_clear(tex);
+        out.cut = write(stem + "_cordon", {{&pan, ""}, {&lid, kLidCfg}}, "[rendertype]\npresurface\n\n" + (paint.m.triangles.empty() ? way.str() : std::string()));
         ok = !out.cut.empty();
     }
     if (!slab.m.triangles.empty()) ok = !(out.slab = write(stem + "_meseta", {{&slab, ""}}, "[rendertype]\nsurface\n\n[surface]\n\n")).empty() && ok;
-    if (!paint.m.triangles.empty()) ok = !(out.paint = write(stem + "_senda", {{&paint, ""}}, way.str())).empty() && ok;
+    if (!paint.m.triangles.empty()) ok = !(out.paint = write(stem + "_senda", {{&paint, w.kind < 3 ? "[matl]\nf4c_senda.tga\n0\n\n[matl_alpha]\n2\n\n" : ""}}, way.str())).empty() && ok;
     if (!ok) err = ui::i18n::tr_lit("no se pudo escribir sco"), out.cut.clear(), out.slab.clear(), out.paint.clear();
     return out;
 }
 
-WalkFiles make_symbol(const SymbolOn& w, const std::function<float(float, float)>& height, const fs::path& dir, const std::string& stem, std::string& err) {
+WalkFiles make_symbol(const SymbolOn& asked, const std::function<float(float, float)>& height, const fs::path& dir, const std::string& stem, std::string& err) {
     WalkFiles out;
+    auto w = asked;
     const float L = std::hypot(w.bx - w.ax, w.by - w.ay);
     if (L < 0.3f) return out;
     const float dx = (w.bx - w.ax) / L, dy = (w.by - w.ay) / L;
     const auto H = [&](float t, float u) { return height(w.ax + dx * t + dy * u, w.ay + dy * t - dx * u); };
+    if (w.on_street && w.what < routegen::mark_count && w.what != routegen::mark_hatch) { // off the kerb, whole on the carriageway
+        const float need = w.wide * 0.5f + 0.6f;
+        float up_at[2] = {99.f, 99.f}, down_at[2] = {99.f, 99.f}; // to the left, to the right: the first step up, the first down
+        for (const int k : {0, 1}) {
+            float was = H(0.f, 0.f);
+            for (float q = 0.1f; q < 6.f; q += 0.1f) {
+                const float z = H(0.f, k ? q : -q);
+                if (z - was > 0.05f && up_at[k] > 98.f) up_at[k] = q;
+                if (was - z > 0.05f && z > was - 0.5f && down_at[k] > 98.f) down_at[k] = q;
+                was = z;
+                if (up_at[k] < 98.f || down_at[k] < 98.f) break;
+            }
+        }
+        float move = 0.f;
+        const int near_down = down_at[0] < down_at[1] ? 0 : 1;
+        if (down_at[near_down] < 98.f) move = (near_down ? 1.f : -1.f) * (down_at[near_down] + need); // (it stands on the sidewalk)
+        else if (up_at[0] < need && up_at[1] < need) move = (up_at[1] - up_at[0]) * 0.5f;
+        else if (up_at[0] < need) move = (std::min)(need - up_at[0], (up_at[1] < 98.f ? (up_at[0] + up_at[1]) * 0.5f - up_at[0] : 99.f));
+        else if (up_at[1] < need) move = -(std::min)(need - up_at[1], (up_at[0] < 98.f ? (up_at[0] + up_at[1]) * 0.5f - up_at[1] : 99.f));
+        w.ax += dy * move, w.ay -= dx * move, w.bx += dy * move, w.by -= dx * move;
+    }
     out.x = w.ax, out.y = w.ay, out.z = H(0.f, 0.f);
     const auto P = [&](float t, float u, float z) { return P3{dx * t + dy * u, dy * t - dx * u, z - out.z}; };
     const P3 up{0, 0, 1};

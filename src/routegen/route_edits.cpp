@@ -147,7 +147,10 @@ static void tell_lanes(OsmData& d) {
     for (auto& [q, v] : same) std::sort(v.begin(), v.end());
     for (auto& [q, v] : had) std::sort(v.begin(), v.end());
     for (auto& [id, w] : d.ways) {
-        if (!tag(w.tags, "lanes").empty() || !kind(w.tags, k)) continue;
+        if (!kind(w.tags, k)) continue;
+        // (where the one-way streets have two lanes as a rule, one with one lane is as broad: its other half is parked cars)
+        if (const auto it = had.find(k); k.second && it != had.end() && it->second.size() >= 8 && it->second[it->second.size() / 2] >= 2) set_tag(w.tags, "feditor:broad", "1");
+        if (!tag(w.tags, "lanes").empty()) continue;
         int n = 0;
         if (const auto s = same.find({k.first, k.second, tag(w.tags, "name")}); s != same.end()) n = s->second[(s->second.size() - 1) / 2];
         else if (const auto it = had.find(k); it != had.end() && it->second.size() >= 8) n = it->second[it->second.size() / 2];

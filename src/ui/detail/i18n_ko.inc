@@ -5640,3 +5640,4 @@
 {"Two clicks: where it goes and which way. The paint follows whatever is below: streets, junctions, objects or terrain.", "두 번 클릭: 위치와 방향. 페인트는 아래의 도로, 교차로, 물체, 지형을 따라갑니다."},
 {"Click: where it goes  (Esc: leave)", "클릭: 놓을 곳  (Esc: 종료)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "클릭: 바라보는 방향 또는 끝 지점  (Esc: 종료)"},
+{"Keep it on the road, off the kerb", "차도 안에 두기(연석에서 떨어져)"},

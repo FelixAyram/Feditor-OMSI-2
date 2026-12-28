@@ -5640,3 +5640,4 @@
 {"Two clicks: where it goes and which way. The paint follows whatever is below: streets, junctions, objects or terrain.", "Két kattintás: hová és merre. A festés követi, ami alatta van: utcák, kereszteződések, tárgyak vagy terep."},
 {"Click: where it goes  (Esc: leave)", "Kattintás: hová kerül  (Esc: kilépés)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Kattintás: merre néz, vagy hol végződik  (Esc: kilépés)"},
+{"Keep it on the road, off the kerb", "Maradjon az úttesten, távol a szegélytől"},

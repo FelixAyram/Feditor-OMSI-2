@@ -5640,3 +5640,4 @@
 {"Two clicks: where it goes and which way. The paint follows whatever is below: streets, junctions, objects or terrain.", "Dwa kliknięcia: gdzie i w którą stronę. Farba układa się na tym, co jest pod spodem: ulicach, skrzyżowaniach, obiektach lub terenie."},
 {"Click: where it goes  (Esc: leave)", "Klik: gdzie ma stanąć  (Esc: zakończ)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Klik: w którą stronę patrzy lub gdzie się kończy  (Esc: zakończ)"},
+{"Keep it on the road, off the kerb", "Trzymaj na jezdni, z dala od krawężnika"},

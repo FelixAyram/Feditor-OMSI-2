@@ -23,6 +23,8 @@ enum Paint : int {
     paint_sign,    // 4 x 4 cells: the stop's sign, a plan, glass, seats...
     paint_barrier,
     paint_asphalt,
+    paint_ramp, // where a kerb comes down: two plates with their relief, its foot at v 1
+    paint_worn, // white paint, worn: with alpha
     paint_count
 };
 struct PaintFile {

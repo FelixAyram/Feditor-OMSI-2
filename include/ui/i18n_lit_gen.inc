@@ -5477,3 +5477,4 @@
 {"Dos clics: dónde va y hacia dónde. La pintura toma la forma de lo que haya abajo: calles, cruces, objetos o terreno.", "Dos clics: dónde va y hacia dónde. La pintura toma la forma de lo que haya abajo: calles, cruces, objetos o terreno.", "Two clicks: where it goes and which way. The paint follows whatever is below: streets, junctions, objects or terrain."},
 {"Clic: dónde va  (Esc: dejar)", "Clic: dónde va  (Esc: dejar)", "Click: where it goes  (Esc: leave)"},
 {"Clic: hacia dónde mira, o dónde termina  (Esc: dejar)", "Clic: hacia dónde mira, o dónde termina  (Esc: dejar)", "Click: which way it faces, or where it ends  (Esc: leave)"},
+{"Acomodarlo en la calle, lejos del cordón", "Acomodarlo en la calle, lejos del cordón", "Keep it on the road, off the kerb"},

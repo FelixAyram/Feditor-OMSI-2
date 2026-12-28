@@ -5640,3 +5640,4 @@
 {"Two clicks: where it goes and which way. The paint follows whatever is below: streets, junctions, objects or terrain.", "İki tık: nereye ve hangi yöne. Boya altındakinin biçimini alır: sokaklar, kavşaklar, nesneler veya arazi."},
 {"Click: where it goes  (Esc: leave)", "Tık: nereye  (Esc: çık)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Tık: nereye baktığı veya nerede bittiği  (Esc: çık)"},
+{"Keep it on the road, off the kerb", "Yolda tut, bordürden uzak"},

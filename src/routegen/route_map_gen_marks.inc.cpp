@@ -118,6 +118,11 @@ void Gen::add_marks(map::MapTileData& t) {
         if (back == left_hand) std::reverse(v.begin(), v.end());
         return v;
     };
+    // the middle of a mark `wide` across in the lane by the kerb: 0.8 m off the kerb, and on its own side of a two-way street
+    const auto in_lane = [&](const Edge& e, double x, double wide) {
+        const double most = e.cls.road_half() - 0.8 - wide / 2, least = e.cls.back && e.cls.fwd ? wide / 2 + 0.2 : 0.0;
+        return (x < 0 ? -1.0 : 1.0) * (std::max)((std::min)(std::fabs(x), most), (std::min)(least, e.cls.road_half() / 2));
+    };
     std::map<TileKey, Photo> close;
     const auto seen = [&](V2d p) {
         TileKey k;
@@ -243,8 +248,8 @@ void Gen::add_marks(map::MapTileData& t) {
             const V2d p = spot(e, q).p;
             const auto by = [&](const auto& v) { return std::any_of(v.begin(), v.end(), [&](const auto& o) { return len(o.p - p) < 16; }); };
             if (by(road_notes) || by(zebras) || by(stops)) continue;
-            lay(e, q, xs.front(), back, "limite_gb_" + std::to_string(lim.says),
-                [&](const fs::path& at) -> bool { return write_mark_sco(at, "limite_gb_" + std::to_string(lim.says), mark_limit, std::to_string(lim.says), 2.1, 4.2); });
+            lay(e, q, in_lane(e, xs.front(), 1.6), back, "limite_gb_" + std::to_string(lim.says),
+                [&](const fs::path& at) -> bool { return write_mark_sco(at, "limite_gb_" + std::to_string(lim.says), mark_limit, std::to_string(lim.says), 1.6, 3.6); });
         }
     }
     // Britain: guard rails at the corners with lights; the sign where a lesser street gives way
@@ -370,7 +375,7 @@ void Gen::add_marks(map::MapTileData& t) {
                 stand(e, q, back, walked ? "senal_cebra_gb" : "senal_loma_gb");
                 const double w = at + (back ? 13 : -13);
                 if (const auto xs = lanes_in(e, back); e.cls.rank >= 1 && !xs.empty() && w > 4 && w < e.length - 4)
-                    lay(e, w, xs.front(), back, "slow_gb", [&](const fs::path& at) -> bool { return write_mark_sco(at, "slow_gb", mark_text, "SLOW", 2.2, 2.6); });
+                    lay(e, w, in_lane(e, xs.front(), 1.9), back, "slow_gb", [&](const fs::path& at) -> bool { return write_mark_sco(at, "slow_gb", mark_text, "SLOW", 1.9, 2.2); });
             }
             continue;
         }

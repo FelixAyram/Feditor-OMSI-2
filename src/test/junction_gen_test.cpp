@@ -415,7 +415,7 @@ int extra_checks(const editor::JunctionResult& r, const editor::JunctionParams& 
             covering(cx, cy, 0.02f, cov);
             for (const auto& [o, z] : cov)
                 if ((o->mat == 1 || o->mat == 2 || (o->mat == 3 && !(ring && prm.dome))) && z > cz - 0.01f) {
-                    if (!hidden++) { hx = cx; hy = cy; hk = q.kind; }
+                    if (!hidden++) { hx = cx; hy = cy; hk = q.kind; } if (std::getenv("HIDDBG")) std::printf("HID %.3f\n", z - cz);
                     break;
                 }
         }

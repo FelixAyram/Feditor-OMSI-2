@@ -230,6 +230,16 @@ RoadClass classify(const Edge& e, bool left_hand) {
     if (c.bus_lane) c.side_l_dm = c.side_r_dm = 3; // (the kerb that keeps the cars out)
     if (c.bus_f) (left_hand ? c.park_l_dm : c.park_r_dm) = 0;
     if (c.bus_b) (left_hand ? c.park_r_dm : c.park_l_dm) = 0;
+    // One lane and nobody parked is still a street a lorry gets past a stopped car in, kerb to kerb: 3 m only where somebody
+    // measured it (trees over the street hide the rest of it from the aerial).
+    if (e.oneway && c.fwd == 1 && c.back == 0 && c.rank < 3 && !link && !c.bus_lane && !e.roundabout && e.highway != "service" && std::atof(tag(e.tags, "width").c_str()) <= 0)
+    {
+        const int cyc = c.cyc_l_dm + c.cyc_r_dm;
+        // (Vicente López or Azcuénaga in Recoleta: one lane and no parking on the map, a row of parked cars and room to pass in the street)
+        if (!tag(e.tags, "feditor:broad").empty() && c.park_l_dm + c.park_r_dm == 0) (c.cyc_l_dm > 0 || left_hand ? c.park_r_dm : c.park_l_dm) = 20;
+        const int least = tag(e.tags, "feditor:broad").empty() ? 48 : cyc ? 55 : 70;
+        c.lane_dm = (std::max)(c.lane_dm, least - c.park_l_dm - c.park_r_dm);
+    }
     if (!c.bus_lane) c.surf = surface_of(e.tags);
     return c;
 }

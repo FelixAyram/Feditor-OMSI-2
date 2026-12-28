@@ -5637,3 +5637,4 @@
 {"Two clicks: where it goes and which way. The paint follows whatever is below: streets, junctions, objects or terrain.", "点两下：位置和方向。标线会贴合下面的道路、路口、物体或地形。"},
 {"Click: where it goes  (Esc: leave)", "点击：放置位置（Esc：退出）"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "点击：朝向或终点（Esc：退出）"},
+{"Keep it on the road, off the kerb", "放在车道上，远离路缘"},

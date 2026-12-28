@@ -4,6 +4,23 @@ This program is free software: you can redistribute it and/or modify it under th
 GNU Affero General Public License as published by the Free Software Foundation, version 3 of the
 License (see `LICENSE`).
 
+Copyright (C) 2026 FelixAyram for the parts written for Feditor. Those of other projects are their authors' (see below).
+
+## Additional terms (section 7 of the AGPL-3.0)
+
+For the material that FelixAyram added:
+
+- **Credit (7b):** copies and modified versions must keep this notice, the copyright line above, and "Based on Feditor by
+  FelixAyram — https://github.com/FelixAyram/Feditor-OMSI-2" where the program shows its own legal notices.
+- **Origin (7c):** a modified version must say that it is one and must not be presented as the original.
+- **Name and logo (7e):** the licence gives no right to use the name "Feditor" or its logo as the name or brand of another
+  program.
+
+## A request, not a condition
+
+The author asks to be told before their code or its logic is reused in another project, by a person or with the help of an
+AI (`AGENTS.md`): https://discord.gg/9TWQfXzUXG. It does not limit what the AGPL-3.0 allows.
+
 ## Derived work
 
 Parts of the vehicle simulation (rigid-body chassis, suspension and damping, tyre grip, steering

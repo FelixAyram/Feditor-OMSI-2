@@ -17,7 +17,8 @@ const PaintFile kPaint[paint_count] = {{"f4c_linea.tga", true},     {"f4c_cordon
                                        {"f4c_hormigon.tga", false}, {"f4c_ladrillo.tga", false}, {"f4c_azulejo.tga", false},  {"f4c_luz.tga", false},
                                        {"f4c_baranda.tga", true},   {"f4c_reticulado.tga", true}, {"f4c_blanco.tga", false},  {"f4c_lomo.tga", false},
                                        {"f4c_cebra.tga", false},    {"f4c_losa.tga", false},    {"f4c_colores.tga", false},  {"f4c_parada.tga", false},
-                                       {"f4c_barrera.tga", false},  {"f4c_asfalto.tga", false}};
+                                       {"f4c_barrera.tga", false},  {"f4c_asfalto.tga", false},  {"f4c_rampa.tga", false},
+                                       {"f4c_senda.tga", true}};
 
 bool is_paint(const std::string& file) {
     return std::any_of(std::begin(kPaint), std::end(kPaint), [&](const auto& p) { return file == p.name; });
@@ -111,6 +112,33 @@ bool draw(int k, const fs::path& f) {
     }
     case paint_concrete:
         return save(f, 256, 256, [](int x, int y) { return dirty(concrete(x, y, 11), y < 2 || x < 2 ? -26.f : 0.f); });
+    case paint_ramp:
+        return save(f, 256, 256, [](int x, int y) {
+            const int px = x % 128, mid = std::abs(px - 64);
+            float n = (rnd(x, y, 51) - 0.5f) * 22.f + (rnd(x / 9, y / 9, 52) - 0.5f) * 12.f;
+            if (px < 3 || px > 124 || y < 3) return dirty(Px{74, 72, 68}, n * 0.5f); // the joints
+            if (y > 158 && y < 246 && mid < 54) { // ridges that meet in the middle
+                const int k = (y + mid / 2) % 16;
+                n += k < 6 ? 20.f : k < 9 ? -34.f : 0.f;
+            } else if (y > 12 && y <= 150 && mid < 54) { // short bars in rows
+                const int bx = (px + (y / 12 % 2) * 7) % 14, by = y % 12;
+                n += bx < 9 && by > 2 && by < 7 ? 16.f : bx < 10 && by == 7 ? -30.f : 0.f;
+            }
+            return dirty(Px{152, 149, 143}, n);
+        });
+    case paint_worn:
+        return save(f, 256, 256, [](int x, int y) {
+            float gone = 0.f; // where the wheels took it off, at three sizes, the same on both edges
+            for (const int c : {64, 32, 16}) {
+                const int n = 256 / c, i = x / c, j = y / c;
+                const float a = static_cast<float>(x % c) / static_cast<float>(c), b = static_cast<float>(y % c) / static_cast<float>(c);
+                const auto at = [&](int p, int q) { return rnd(p % n, q % n, 60u + static_cast<unsigned>(c)); };
+                gone += ((at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b) * (c == 64 ? 0.5f : 0.25f);
+            }
+            const float g = rnd(x, y, 71);
+            const float a = 0.94f - (std::clamp)((gone - 0.56f) * 3.f, 0.f, 0.55f) - (g > 0.93f ? 0.35f : 0.f);
+            return Px{222 + (g - 0.5f) * 12.f, 222 + (g - 0.5f) * 12.f, 216 + (g - 0.5f) * 12.f, a};
+        });
     case paint_asphalt:
         return save(f, 256, 256, [](int x, int y) { return Px{96 + (rnd(x, y, 41) - 0.5f) * 34.f, 97 + (rnd(x, y, 41) - 0.5f) * 34.f, 99 + (rnd(x, y, 41) - 0.5f) * 34.f}; });
     case paint_slab:

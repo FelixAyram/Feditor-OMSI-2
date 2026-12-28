@@ -5636,3 +5636,4 @@
 {"Two clicks: where it goes and which way. The paint follows whatever is below: streets, junctions, objects or terrain.", "Два щелчка: где и в какую сторону. Краска ложится на то, что внизу: улицы, перекрёстки, объекты или рельеф."},
 {"Click: where it goes  (Esc: leave)", "Щелчок: где поставить  (Esc: выйти)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Щелчок: куда смотрит или где кончается  (Esc: выйти)"},
+{"Keep it on the road, off the kerb", "Держать на проезжей части, подальше от бордюра"},

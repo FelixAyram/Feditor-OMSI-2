@@ -5640,3 +5640,4 @@
 {"Two clicks: where it goes and which way. The paint follows whatever is below: streets, junctions, objects or terrain.", "2回クリック：場所と向き。塗装は下にある道路・交差点・物・地形に沿います。"},
 {"Click: where it goes  (Esc: leave)", "クリック：置く場所（Esc：終了）"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "クリック：向き、または終点（Esc：終了）"},
+{"Keep it on the road, off the kerb", "車道内に置く（縁石から離す）"},

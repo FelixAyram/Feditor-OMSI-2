@@ -219,18 +219,20 @@ void Gen::add_zebras(map::MapTileData& t) {
         }
         if (e.cls.side_dm() >= 14) { // the kerb brought down at both ends of it
             const int tone = british ? 2 : 0;
-            const std::string drop = "bajada_" + std::to_string(tone) + (table ? "e" : "");
-            {
-                std::lock_guard<std::mutex> lk(g_zebra_mu);
-                std::error_code ec;
-                if (!fs::exists(sco_dir / (drop + ".sco"), ec) && !write_drop_sco(sco_dir, drop, tone, table)) return;
-            }
-            {
-                std::lock_guard<std::mutex> lk(abs_mu);
-                sco_abs[path_utf8(sco_dir / (drop + ".sco"))] = true;
-            }
             for (const int side : {-1, 1}) {
-                if (e.cls.half_at(side) - e.cls.road_half() < 1.2) continue;
+                const double walk = e.cls.half_at(side) - e.cls.road_half();
+                if (walk < 1.2) continue;
+                const int deep = static_cast<int>((std::min)(1.3, walk - 0.3) * 10 + 0.01);
+                const std::string drop = "bajada_" + std::to_string(tone) + (table ? "e" : "_" + std::to_string(deep));
+                {
+                    std::lock_guard<std::mutex> lk(g_zebra_mu);
+                    std::error_code ec;
+                    if (!fs::exists(sco_dir / (drop + ".sco"), ec) && !(table ? write_drop_sco(sco_dir, drop, tone, true) : street::write_ramp_sco(sco_dir, drop, tone + 1, static_cast<float>(deep) * 0.1f, 0.132f))) return;
+                }
+                {
+                    std::lock_guard<std::mutex> lk(abs_mu);
+                    sco_abs[path_utf8(sco_dir / (drop + ".sco"))] = true;
+                }
                 put(t, sco_dir / (drop + ".sco"), s.p + right_of(s.d) * (side * e.cls.road_half()), s.z + 0.25, heading_of(s.d) + (side > 0 ? 180 : 0), {}, 0, true);
                 t.objects.back().rotation_deg.y = static_cast<float>(-std::atan(rise) * side * -180.0 / kPi);
             }

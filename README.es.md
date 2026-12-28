@@ -33,6 +33,9 @@ está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
 ## Novedades de la 1.40
 
+- **Calles finas:** en barrios como Recoleta, las calles de un sentido que el mapa marca con un solo carril ya no salen de 3 metros. Hay que generar el mapa de nuevo.
+- **Casas sobre la calle:** se descarta un edificio cuyo contorno cruza la calzada.
+- **Rampas en las veredas:** placas grises con relieve, alas amarillas y franja podotáctil, con el cordón al ras de la calle. Van en la senda de vereda a vereda y en las esquinas de los mapas nuevos.
 - **Marcas, carteles, rejas e isletas:** escribís un texto (SLOW, 20, lo que quieras) o elegís una flecha, un triángulo o una zona rayada, y queda pintado sobre lo que haya abajo. También hay carteles de límite, de paso y de destinos, isletas con balizas y rejas.
 - **Límite de velocidad de cada calle:** el generador pone el límite real según OpenStreetMap, con cartel donde cambia (y pintado en el Reino Unido). El tráfico lo respeta y el minimapa lo muestra, en mph donde corresponde.
 - **Lomos y pasos de agua:** con la misma herramienta de vereda a vereda dibujás lomos largos o cortos, reductores de goma, tachas y badenes para el agua.
@@ -728,6 +731,8 @@ Ideas, sugerencias, una función que te falta o simplemente para saludar — leo
 Si Feditor te sirve, una estrella en GitHub ayuda a que más gente de la comunidad de OMSI lo encuentre.
 
 ## Licencia
+
+**El nombre, el logo y el crédito** quedan reservados al autor, que además pide que le avises antes de reutilizar el código o su lógica: ver `NOTICE.md` y `AGENTS.md`.
 
 Feditor es **software libre** bajo la **GNU Affero General Public License v3.0** (ver `LICENSE`). Usa openOMSI
 (AGPL-3.0) como submódulo; los componentes de terceros y sus licencias están en `NOTICE.md`.

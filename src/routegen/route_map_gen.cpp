@@ -21,6 +21,7 @@
 #include "routegen/cross_case.hpp"
 #include "routegen/art.hpp"
 #include "routegen/signs.hpp"
+#include "omsi/street_tools.hpp"
 #include "routegen/photo_read.hpp"
 #include "routegen/extend.hpp"
 #include "routegen/footprints.hpp"

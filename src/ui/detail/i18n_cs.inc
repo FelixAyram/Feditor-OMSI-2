@@ -5640,3 +5640,4 @@
 {"Two clicks: where it goes and which way. The paint follows whatever is below: streets, junctions, objects or terrain.", "Dvě kliknutí: kam a kterým směrem. Barva kopíruje to, co je pod ní: ulice, křižovatky, objekty nebo terén."},
 {"Click: where it goes  (Esc: leave)", "Klik: kam  (Esc: konec)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Klik: kam se dívá nebo kde končí  (Esc: konec)"},
+{"Keep it on the road, off the kerb", "Držet na vozovce, dál od obrubníku"},

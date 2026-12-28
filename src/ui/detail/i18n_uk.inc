@@ -5640,3 +5640,4 @@
 {"Two clicks: where it goes and which way. The paint follows whatever is below: streets, junctions, objects or terrain.", "Два клацання: де і в який бік. Фарба лягає на те, що внизу: вулиці, перехрестя, об’єкти або рельєф."},
 {"Click: where it goes  (Esc: leave)", "Клацання: де поставити  (Esc: вийти)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Клацання: куди дивиться або де закінчується  (Esc: вийти)"},
+{"Keep it on the road, off the kerb", "Тримати на проїжджій частині, далі від бордюру"},

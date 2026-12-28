@@ -5626,3 +5626,4 @@
 {"Two clicks: where it goes and which way. The paint follows whatever is below: streets, junctions, objects or terrain.", "Zwei Klicks: wohin und in welche Richtung. Die Farbe folgt allem darunter: Straßen, Kreuzungen, Objekten oder Gelände."},
 {"Click: where it goes  (Esc: leave)", "Klick: wohin  (Esc: beenden)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Klick: wohin es zeigt oder wo es endet  (Esc: beenden)"},
+{"Keep it on the road, off the kerb", "Auf der Fahrbahn halten, weg vom Bordstein"},

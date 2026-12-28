@@ -4123,7 +4123,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
         std::vector<Dip> dips;
         for (int i = 0; i < n; ++i) {
             const auto z = std::find_if(zebras.begin(), zebras.end(), [&](const ZebraArm& q) { return q.arm == i; });
-            dips.push_back({i, z != zebras.end() ? (std::max)(0.7f, 0.5f * zlen[static_cast<std::size_t>(i)] - 0.3f) : 0.8f, z != zebras.end()});
+            dips.push_back({i, z == zebras.end() ? 0.8f : prm.british ? (std::max)(0.7f, 0.5f * zlen[static_cast<std::size_t>(i)] - 0.3f) : (std::min)(0.9f, 0.5f * zlen[static_cast<std::size_t>(i)]), z != zebras.end()});
         }
         for (auto& row : kerb_rows) {
             const std::size_t m = row.k.size();
@@ -4149,6 +4149,48 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                     low[j] = flush || h < 0.04f ? h : h + (0.02f - h) * f[j];
                     if (f[j] <= 0.f) continue;
                     for (const auto v : {row.top[j], row.face[j]}) res.mesh.vertices[v].position[2] = (std::min)(res.mesh.vertices[v].position[2], z_road(row.k[j]) + low[j] - mo.cz);
+                }
+                if (!prm.british && !flush) { // grey plates on the ramp, yellow wings and a yellow strip along its top
+                    const auto lay = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c, int g) { // (not where the sidewalk of the next corner lies over it)
+                        const auto& V = res.mesh.vertices;
+                        float q[3];
+                        for (int i = 0; i < 3; ++i) q[i] = (V[a].position[i] + V[b].position[i] + V[c].position[i]) / 3.f;
+                        for (const auto& t : res.mesh.triangles) {
+                            if (t.material != kMatSide && t.material != kMatKerb && t.material != kMatIsland) continue;
+                            const auto &A = V[t.i0].position, &B = V[t.i1].position, &C = V[t.i2].position;
+                            if ((std::max)({A[0], B[0], C[0]}) < q[0] || (std::min)({A[0], B[0], C[0]}) > q[0] || (std::max)({A[1], B[1], C[1]}) < q[1] || (std::min)({A[1], B[1], C[1]}) > q[1]) continue;
+                            const float d = (B[0] - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (B[1] - A[1]);
+                            if (std::fabs(d) < 1e-6f) continue;
+                            const float u = ((q[0] - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (q[1] - A[1])) / d, w = ((B[0] - A[0]) * (q[1] - A[1]) - (q[0] - A[0]) * (B[1] - A[1])) / d;
+                            if (u >= 0.f && w >= 0.f && u + w <= 1.f && A[2] + (B[2] - A[2]) * u + (C[2] - A[2]) * w > q[2] - 0.012f) return;
+                        }
+                        tri_up(a, b, c, g);
+                    };
+                    const auto put = [&](std::size_t j, float a0, float a1, float b0, float b1, const char* kind, float at_j) {
+                        const int g = gen_mat(kind);
+                        std::uint32_t v[4];
+                        int c = 0;
+                        const float L = vlen(row.k[j + 1] - row.k[j]);
+                        for (const std::size_t q : {j, j + 1})
+                            for (const float at : {q == j ? a0 : b0, q == j ? a1 : b1}) {
+                                const float w = vlen(row.o[q] - row.k[q]), t = (std::min)(at, w - 0.05f) / (std::max)(w, 0.1f);
+                                const V2 p = row.k[q] + (row.o[q] - row.k[q]) * t;
+                                const float h = row.ha + (row.hb - row.ha) * static_cast<float>(q) / static_cast<float>(m - 1);
+                                const float zk = z_road(row.k[q]) + low[q], zo = z_road(row.o[q]) + h;
+                                v[c++] = mo.vert(p.x, p.y, zk + (zo - zk) * t + 0.018f, (at_j + (q == j ? 0.f : L)) / 0.4f, at / 0.1f);
+                            }
+                        const auto z = [&](int i) { return res.mesh.vertices[v[i]].position[2]; };
+                        if (z(0) + z(3) >= z(1) + z(2)) lay(v[0], v[1], v[3], g), lay(v[0], v[3], v[2], g); // folded upwards: the sidewalk under it is not flat there
+                        else lay(v[0], v[1], v[2], g), lay(v[1], v[3], v[2], g);
+                    };
+                    float run = 0.f;
+                    for (std::size_t j = 0; j + 1 < m; ++j) {
+                        const float L = vlen(row.k[j + 1] - row.k[j]), fa = f[j], fb = f[j + 1];
+                        if (fa >= 0.95f && fb >= 0.95f) put(j, 0.02f, 1.15f, 0.02f, 1.15f, "rampa", run), put(j, 1.15f, 1.55f, 1.15f, 1.55f, "tactile", run);
+                        else if ((fa > 0.f || fb > 0.f) && L > 0.02f && (std::min)(vlen(row.o[j] - row.k[j]), vlen(row.o[j + 1] - row.k[j + 1])) > 1.f) put(j, 0.02f, 0.03f + 1.52f * (std::min)(1.f, fa / 0.95f), 0.02f, 0.03f + 1.52f * (std::min)(1.f, fb / 0.95f), "tactile", run);
+                        run += L;
+                    }
+                    continue;
                 }
                 const int mat = gen_mat(!prm.british ? "tactile" : dip.painted ? "tactilered" : "tactilebuff");
                 float along = 0.f;
@@ -9529,7 +9571,7 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
                                                 {"tactile", 214, 176, 52, 0, 64},    {"tactilebuff", 206, 180, 128, 0, 64},
                                                 {"tactilered", 168, 66, 54, 0, 64},  {"gbyellow", 250, 190, 20, 0, 64},
                                                 {"gbblue", 16, 84, 170, 0, 64},      {"gbwhite", 240, 240, 236, 0, 64},
-                                                {"gbblack", 26, 26, 28, 0, 64}};
+                                                {"gbblack", 26, 26, 28, 0, 64},      {"rampa", 152, 149, 143, 0, 64}};
             const Paint* pt = &kPaints[0];
             for (const auto& k : kPaints)
                 if (m.generated == k.kind) pt = &k;
@@ -9553,6 +9595,10 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
                     if (m.generated.rfind("tactile", 0) == 0) { // blisters 5 cm apart (0.4 x 0.1 m of it), lit from one side
                         const int bx = x % 8 - 4, by = y % 8 - 4, r2 = bx * bx + by * by;
                         const int d = r2 <= 6 ? (bx + by < 0 ? 26 : 6) : r2 <= 12 && bx + by > 0 ? -44 : 0;
+                        for (int c = 0; c < 3; ++c) px[c] = static_cast<unsigned char>((std::clamp)(px[c] + d, 0, 255));
+                    }
+                    if (m.generated == "rampa") { // bars of its relief, and a joint every 0.4 m
+                        const int bx = x % 8, by = y % 8, d = x < 1 ? -60 : by > 1 && by < 5 && bx > 1 && bx < 6 ? 16 : by == 5 && bx > 1 && bx < 7 ? -34 : ((x * 7 + y * 13) % 5 - 2) * 4;
                         for (int c = 0; c < 3; ++c) px[c] = static_cast<unsigned char>((std::clamp)(px[c] + d, 0, 255));
                     }
                     tf.write(reinterpret_cast<const char*>(px), 4);
@@ -9595,7 +9641,7 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
     std::vector<std::pair<std::string, int>> paint_alpha;
     {
         const auto is_paint = [&](std::size_t m) {
-            static const std::set<std::string> kPaint{"zebra", "hatch", "yellow", "yhatch", "dash", "bikedash", "bikered", "tactile", "tactilebuff", "tactilered"};
+            static const std::set<std::string> kPaint{"zebra", "hatch", "yellow", "yhatch", "dash", "bikedash", "bikered", "tactile", "tactilebuff", "tactilered", "rampa"};
             return m < r.materials.size() && kPaint.count(r.materials[m].generated) > 0;
         };
         const auto pick = [&](bool painted) {

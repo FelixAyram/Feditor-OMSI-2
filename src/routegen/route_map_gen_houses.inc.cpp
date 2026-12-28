@@ -448,6 +448,26 @@ void Gen::plan_houses() {
         }
         dump << '\n';
     };
+    // A wall that goes right across a street: its corners may all stand clear of it, one on either side.
+    const auto across = [&](const std::vector<V2d>& o) {
+        for (std::size_t i = 0; i < o.size(); ++i) {
+            const V2d q0 = o[i], d = o[(i + 1) % o.size()] - q0;
+            const int n = (std::max)(1, static_cast<int>(std::ceil(len(d))));
+            for (int k = 0; k < n; ++k) {
+                const V2d p = q0 + d * (static_cast<double>(k) / n);
+                const auto at = cell(p);
+                for (int x = -1; x <= 1; ++x)
+                    for (int y = -1; y <= 1; ++y)
+                        if (const auto it = rs_grid.find({at.first + x, at.second + y}); it != rs_grid.end())
+                            for (const int j : it->second)
+                                if (const auto& r = rs[static_cast<std::size_t>(j)]; static_cast<std::size_t>(j) < rs_streets && r.lv == 0 && r.road > 1.5 &&
+                                                                                    std::fabs(cross(r.d, p - r.p)) < r.road * 0.5 && std::fabs(dot(r.d, p - r.p)) < 2.5)
+                                    return true;
+            }
+        }
+        return false;
+    };
+    int n_across = 0;
     for (std::size_t ai = 0; ai < areas.size(); ++ai) {
         const auto& a = areas[ai];
         if (a.kind != 0) continue;
@@ -457,6 +477,12 @@ void Gen::plan_houses() {
         double area = 0;
         for (std::size_t i = 0; i < a.p.size(); ++i) area += cross(a.p[i], a.p[(i + 1) % a.p.size()]);
         area = std::fabs(area) * 0.5;
+        if (area >= 15 && across(a.p)) {
+            area_out[ai] = 1;
+            ++n_across;
+            if (dump) tell("across", a.p);
+            continue;
+        }
         // on the street: the street wins (the map's outlines are a few metres off here and there)
         int on = 0;
         for (const auto& p : a.p) on += road_gap(p) < -1.2;
@@ -778,7 +804,7 @@ void Gen::plan_houses() {
             }
         }
     }
-    log::info("routegen: houses: " + std::to_string(n_map) + " mapped (" + std::to_string(n_far) + " out of sight left out), filled in " + std::to_string(n_own) +
+    log::info("routegen: houses: " + std::to_string(n_map) + " mapped (" + std::to_string(n_far) + " out of sight, " + std::to_string(n_across) + " right across a street left out), filled in " + std::to_string(n_own) +
               " of our own and " + std::to_string(n_stock) + " of the game's");
 }
 

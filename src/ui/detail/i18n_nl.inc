@@ -5640,3 +5640,4 @@
 {"Two clicks: where it goes and which way. The paint follows whatever is below: streets, junctions, objects or terrain.", "Twee klikken: waar en welke kant op. De verf volgt wat eronder ligt: straten, kruispunten, objecten of terrein."},
 {"Click: where it goes  (Esc: leave)", "Klik: waar het komt  (Esc: stoppen)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Klik: waar het heen kijkt, of waar het eindigt  (Esc: stoppen)"},
+{"Keep it on the road, off the kerb", "Op de rijbaan houden, weg van de stoeprand"},

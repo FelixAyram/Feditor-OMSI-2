@@ -5626,3 +5626,4 @@
 {"Two clicks: where it goes and which way. The paint follows whatever is below: streets, junctions, objects or terrain.", "Dois cliques: onde vai e para que lado. A pintura segue o que houver embaixo: ruas, cruzamentos, objetos ou terreno."},
 {"Click: where it goes  (Esc: leave)", "Clique: onde vai  (Esc: sair)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Clique: para onde olha, ou onde termina  (Esc: sair)"},
+{"Keep it on the road, off the kerb", "Manter na pista, longe do meio-fio"},

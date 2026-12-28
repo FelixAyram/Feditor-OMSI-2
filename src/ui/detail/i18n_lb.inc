@@ -5640,3 +5640,4 @@
 {"Two clicks: where it goes and which way. The paint follows whatever is below: streets, junctions, objects or terrain.", "Zwee Klicken: wuhin a wéi eng Richtung. D’Faarf follegt deem wat drënner ass: Stroossen, Kräizungen, Objeten oder Terrain."},
 {"Click: where it goes  (Esc: leave)", "Klick: wuhin  (Esc: ophalen)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Klick: wuhin et kuckt oder wou et ophält  (Esc: ophalen)"},
+{"Keep it on the road, off the kerb", "Op der Strooss halen, ewech vum Bordsteen"},

@@ -154,9 +154,12 @@ struct SymbolOn {
     float ax = 0, ay = 0, bx = 0, by = 0; // its middle and which way it is driven over; a sign: its foot and who it is turned to; else its ends
     int what = 0;
     std::string text = "SLOW";
-    float wide = 2.2f, tall = 2.6f;
+    float wide = 1.9f, tall = 2.2f;
     bool left = false; // they drive on the left
+    bool on_street = true; // a mark clicked on or by a kerb goes to the carriageway beside it
 };
+// the same ramp by itself, for a street that is straight there: its kerb at x 0, the sidewalk towards -x, `high` over the street
+bool write_ramp_sco(const fs::path& dir, const std::string& stem, int tone, float deep, float high);
 [[nodiscard]] WalkFiles make_symbol(const SymbolOn& w, const std::function<float(float, float)>& height, const fs::path& dir, const std::string& stem, std::string& err);
 
 // ---- models of our own: in <omsi>\Sceneryobjects\f4_calles ----

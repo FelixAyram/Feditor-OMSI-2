@@ -2123,7 +2123,7 @@
                 float wide, tall;
                 const char* text; // null: none
             };
-            static const Kind kinds[] = {{"Texto pintado", routegen::mark_text, 2.2f, 2.6f, "SLOW"}, {"Límite pintado", routegen::mark_limit, 2.1f, 4.2f, "20"},
+            static const Kind kinds[] = {{"Texto pintado", routegen::mark_text, 1.9f, 2.2f, "SLOW"}, {"Límite pintado", routegen::mark_limit, 1.6f, 3.6f, "20"},
                                          {"Flecha adelante", routegen::mark_ahead, 1.6f, 5.f, nullptr}, {"Flecha a la izquierda", routegen::mark_left, 1.8f, 5.f, nullptr},
                                          {"Flecha a la derecha", routegen::mark_right, 1.8f, 5.f, nullptr}, {"Adelante e izquierda", routegen::mark_ahead_left, 1.8f, 5.f, nullptr},
                                          {"Adelante y derecha", routegen::mark_ahead_right, 1.8f, 5.f, nullptr}, {"Triángulo blanco", routegen::mark_triangle, 1.2f, 1.8f, nullptr},
@@ -2152,6 +2152,7 @@
             if (w.what != street::symbol_rail) ImGui::SliderFloat(i18n::tr_lit("Ancho##walk"), &w.wide, 0.3f, 8.f, "%.1f m");
             if (w.what < street::symbol_island) ImGui::SliderFloat(w.what < routegen::mark_count ? i18n::tr_lit("Largo##symbol") : i18n::tr_lit("Alto##symbol"), &w.tall, 0.3f, 12.f, "%.1f m");
             if (w.what == street::symbol_island) ImGui::Checkbox(i18n::tr_lit("Se maneja por la izquierda##symbol"), &w.left);
+            if (w.what < routegen::mark_count && w.what != routegen::mark_hatch) ImGui::Checkbox(i18n::tr_lit("Acomodarlo en la calle, lejos del cordón"), &w.on_street);
             pick_two(i18n::tr_lit("Ponerlo en el mapa"), true);
             tip(i18n::tr_lit("Dos clics: dónde va y hacia dónde. La pintura toma la forma de lo que haya abajo: calles, cruces, objetos o terreno."));
         }

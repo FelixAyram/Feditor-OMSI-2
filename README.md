@@ -33,6 +33,9 @@ is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
 ## New in 1.40
 
+- **Narrow streets:** in areas like Recoleta, one-way streets mapped with a single lane no longer come out 3 metres wide. Generate the map again to see it.
+- **Houses over the street:** a building whose outline goes right across the carriageway is left out.
+- **Kerb ramps:** grey plates with relief, yellow wings and a tactile strip, level with the road. Used by the sidewalk-to-sidewalk crossing and at the corners of new maps.
 - **Markings, signs, railings and islands:** type a text (SLOW, 20, anything) or pick an arrow, a triangle or a hatched area, and it is painted over whatever is below. There are also speed limit, keep-left and destination signs, islands with bollards and railings.
 - **The speed limit of each street:** the generator uses the real limit from OpenStreetMap, with a sign where it changes (also painted in the UK). Traffic keeps to it and the minimap shows it, in mph where that applies.
 - **Speed humps and drainage dips:** the sidewalk-to-sidewalk tool also draws long or short humps, rubber bumps, studs and dips for water.
@@ -727,6 +730,8 @@ Ideas, suggestions, a feature you are missing, or just to say hi — I read ever
 If Feditor is useful to you, a star on GitHub helps more of the OMSI community find it.
 
 ## License
+
+**Name, logo and credit** are reserved to the author, and the author asks you to get in touch before reusing the code or its logic: see `NOTICE.md` and `AGENTS.md`.
 
 Feditor is **free software** under the **GNU Affero General Public License v3.0** (see `LICENSE`). It
 uses openOMSI (AGPL-3.0) as a submodule; third-party components and their licenses are listed in

@@ -5640,3 +5640,4 @@
 {"Two clicks: where it goes and which way. The paint follows whatever is below: streets, junctions, objects or terrain.", "Două clicuri: unde și în ce direcție. Vopseaua urmează ce este dedesubt: străzi, intersecții, obiecte sau teren."},
 {"Click: where it goes  (Esc: leave)", "Clic: unde merge  (Esc: ieșire)"},
 {"Click: which way it faces, or where it ends  (Esc: leave)", "Clic: încotro privește sau unde se termină  (Esc: ieșire)"},
+{"Keep it on the road, off the kerb", "Păstrează-l pe carosabil, departe de bordură"},
