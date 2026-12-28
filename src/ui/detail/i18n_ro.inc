@@ -5558,3 +5558,5 @@
 {"When two meet head-on, one pulls into a gap or backs up until the other has passed. Motorbikes and bicycles too.", "Când doi se întâlnesc față în față, unul intră într-un loc liber sau dă înapoi până trece celălalt. Și motocicletele și bicicletele."},
 {"Duties leave from a depot and go back there when they end. You can move the depot stop in the editor.", "Turele pleacă dintr-un depou și se întorc acolo la final. Stația depoului se poate muta în editor."},
 {"Bus depot", "Depou"},
+{"People get in and out of cars", "Oamenii urcă și coboară din mașini"},
+{"Whoever parks gets out and walks away. Somebody else comes from the pavement, gets into a parked car and drives off.", "Cine parchează coboară și pleacă pe jos. Altcineva vine de pe trotuar, urcă într-o mașină parcată și pleacă."},

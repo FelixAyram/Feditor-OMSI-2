@@ -10422,6 +10422,18 @@ index 000000000..1de2c0aa9
 +        assert!(p.x - 0.38 > -2.3, "{p:?}");
 +    }
 +}
+diff --git a/crates/omsi-sim/src/people.rs b/crates/omsi-sim/src/people.rs
+index db6299cd7..64fa29c3d 100644
+--- a/crates/omsi-sim/src/people.rs
++++ b/crates/omsi-sim/src/people.rs
+@@ -56,6 +56,7 @@ use std::sync::Arc;
+ pub mod model;
+ pub mod cabin;
+ pub mod pednet;
++pub mod car_doors;
+ pub mod spawn;
+ pub mod populate;
+ pub mod buses;
 diff --git a/crates/omsi-sim/src/people/buses.rs b/crates/omsi-sim/src/people/buses.rs
 index beb0d2c15..bebeed45b 100644
 --- a/crates/omsi-sim/src/people/buses.rs
@@ -10453,8 +10465,72 @@ index beb0d2c15..bebeed45b 100644
                      walk_open,
                      places_off: places_off(&c.vehicle, &cabin),
                      served,
+diff --git a/crates/omsi-sim/src/people/car_doors.rs b/crates/omsi-sim/src/people/car_doors.rs
+new file mode 100644
+index 000000000..870e3cce2
+--- /dev/null
++++ b/crates/omsi-sim/src/people/car_doors.rs
+@@ -0,0 +1,58 @@
++//! (Feditor) People and the cars at the kerb: where they stand to get in or out, and the way there round the car.
++
++use crate::ai_traffic::model::Footprint;
++use glam::DVec2;
++
++/// From the car's side to somebody at its door, and to somebody walking round its ends (m).
++const DOOR: f64 = 0.45;
++const ROUND: f64 = 0.55;
++
++/// Where somebody stands at the front door on that side (`side`: +1 the car's right).
++pub fn door(car: &Footprint, side: f64) -> DVec2 {
++    car.center + car.right * (side * (car.half_w + DOOR)) + car.fwd * (car.half_len * 0.12)
++}
++
++fn through(car: &Footprint, a: DVec2, b: DVec2) -> bool {
++    let n = ((b - a).length() / 0.2).ceil().max(1.0) as usize;
++    (0..=n).any(|k| {
++        let p = a.lerp(b, k as f64 / n as f64) - car.center;
++        p.dot(car.fwd).abs() < car.half_len + 0.2 && p.dot(car.right).abs() < car.half_w + 0.2
++    })
++}
++
++/// The points to walk by from `a` to `b` without going through the car: round its nearer end where it lies between.
++pub fn way_round(car: &Footprint, a: DVec2, b: DVec2) -> Vec<DVec2> {
++    if !through(car, a, b) {
++        return vec![b];
++    }
++    let corner = |end: f64, side: f64| car.center + car.fwd * (end * (car.half_len + ROUND)) + car.right * (side * (car.half_w + ROUND));
++    let side = |p: DVec2| if (p - car.center).dot(car.right) < 0.0 { -1.0 } else { 1.0 };
++    let by = |end: f64| {
++        let (p, q) = (corner(end, side(a)), corner(end, side(b)));
++        ((p - a).length() + (q - p).length() + (b - q).length(), vec![p, q, b])
++    };
++    let (front, rear) = (by(1.0), by(-1.0));
++    if front.0 < rear.0 { front.1 } else { rear.1 }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn round_the_car_and_not_through_it() {
++        let (fwd, right) = (DVec2::Y, DVec2::X);
++        let car = Footprint { car: 0, center: DVec2::new(10.0, 5.0), fwd, right, half_len: 2.2, half_w: 0.9, speed: 0.0, z: 0.0 };
++        // from the pavement on its right: straight to that door, round it to the driver's
++        for from in [DVec2::new(14.0, 1.0), DVec2::new(14.0, 5.0), DVec2::new(13.0, 12.0)] {
++            assert_eq!(way_round(&car, from, door(&car, 1.0)), vec![door(&car, 1.0)]);
++            let way = way_round(&car, from, door(&car, -1.0));
++            assert_eq!(way.len(), 3);
++            let mut at = from;
++            for p in way {
++                assert!(!through(&car, at, p), "{at} -> {p}");
++                at = p;
++            }
++        }
++    }
++}
 diff --git a/crates/omsi-sim/src/people/spawn.rs b/crates/omsi-sim/src/people/spawn.rs
-index 7d2f01ee0..b2d98ee3f 100644
+index 7d2f01ee0..1e4c11c9c 100644
 --- a/crates/omsi-sim/src/people/spawn.rs
 +++ b/crates/omsi-sim/src/people/spawn.rs
 @@ -6,6 +6,23 @@ use super::*;
@@ -10481,7 +10557,29 @@ index 7d2f01ee0..b2d98ee3f 100644
  impl PeopleSim {
      /// LAN uses the room id as the shared source of randomness.  This keeps the
      /// initial pedestrian selection and their generated identities identical on
-@@ -495,6 +512,8 @@ impl PeopleSim {
+@@ -358,6 +375,21 @@ impl PeopleSim {
+         }
+     }
+ 
++    /// (Feditor) Somebody walking the street who could be asked to go somewhere else.
++    pub fn at_leisure(&self, i: usize) -> bool {
++        let p = &self.people[i];
++        p.puppet.is_none() && !p.remote && matches!(p.state, State::Strolling(_)) && !self.put_out(p.id)
++    }
++
++    /// (Feditor) Person `id` is gone: into a car.
++    pub fn take_in(&mut self, id: u32) {
++        if let Some(i) = self.people.iter().position(|p| p.id == id) {
++            self.release(i);
++            let p = self.people.swap_remove(i);
++            self.retire(&p);
++        }
++    }
++
+     /// The cabin of a vehicle with the parts coupled behind it.
+     pub fn cabin_for(&mut self, v: &VehicleInstance) -> Option<Arc<Cabin>> {
+         let parts = train_parts(v);
+@@ -495,6 +527,8 @@ impl PeopleSim {
          // sub_7f08b0(0.2, 1.1)); `[walk_param]` holds the stride, not a speed
          let pace = 1.1 + (self.rand_f() * 2.0 - 1.0) * 0.2;
          let age = ty.def.age.map(|a| a as f32).unwrap_or(40.0);

@@ -5558,3 +5558,5 @@
 {"When two meet head-on, one pulls into a gap or backs up until the other has passed. Motorbikes and bicycles too.", "Gdy dwa pojazdy staną naprzeciw siebie, jeden zjeżdża w wolne miejsce lub cofa, aż drugi przejedzie. Motocykle i rowery też."},
 {"Duties leave from a depot and go back there when they end. You can move the depot stop in the editor.", "Służby wyruszają z zajezdni i tam wracają. Przystanek zajezdni można przesunąć w edytorze."},
 {"Bus depot", "Zajezdnia"},
+{"People get in and out of cars", "Ludzie wsiadają do aut i wysiadają"},
+{"Whoever parks gets out and walks away. Somebody else comes from the pavement, gets into a parked car and drives off.", "Kto zaparkuje, wysiada i odchodzi. Ktoś inny przychodzi z chodnika, wsiada do zaparkowanego auta i odjeżdża."},

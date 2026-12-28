@@ -5555,3 +5555,5 @@
 {"When two meet head-on, one pulls into a gap or backs up until the other has passed. Motorbikes and bicycles too.", "两车迎面相遇时，其中一辆会开进空位或倒车，让对方先过。摩托车和自行车也一样。"},
 {"Duties leave from a depot and go back there when they end. You can move the depot stop in the editor.", "班次从车场出发，结束后返回车场。车场站点可以在编辑器中移动。"},
 {"Bus depot", "车场"},
+{"People get in and out of cars", "有人上下汽车"},
+{"Whoever parks gets out and walks away. Somebody else comes from the pavement, gets into a parked car and drives off.", "停好车的人会下车走开。另一个人从人行道走来，坐进停着的车开走。"},

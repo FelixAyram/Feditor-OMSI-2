@@ -25,11 +25,18 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.39](#new-in-139) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.40](#new-in-140) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.40
+
+- **After parking**, the driver gets out and walks to the pavement, sometimes with a passenger. Until now people only got out of double-parked cars.
+- **Parked cars:** somebody comes from the pavement, walks round the car, gets in and drives off. In a tight spot it shuffles forwards and back.
+- **Double-parked cars** sometimes wait for somebody on the pavement, who gets in as a passenger.
+- It happens near the camera, with people and traffic on. You do not see the doors open, because OMSI's cars are made of a single piece.
 
 ## New in 1.39
 

@@ -5558,3 +5558,5 @@
 {"When two meet head-on, one pulls into a gap or backs up until the other has passed. Motorbikes and bicycles too.", "Wann zwee sech géigeniwwer stinn, fiert een an eng fräi Plaz oder zréck, bis deen aneren laanscht ass. Och Motorrieder a Vëloen."},
 {"Duties leave from a depot and go back there when they end. You can move the depot stop in the editor.", "D’Déngschter fänken am Depot un an halen do op. Den Arrêt vum Depot kann een am Editor réckelen."},
 {"Bus depot", "Busdepot"},
+{"People get in and out of cars", "Leit klammen an d’Autoen an eraus"},
+{"Whoever parks gets out and walks away. Somebody else comes from the pavement, gets into a parked car and drives off.", "Wie parkt, klëmmt eraus a geet fort. En aneren kënnt vum Trottoir, klëmmt an e geparkten Auto a fiert fort."},

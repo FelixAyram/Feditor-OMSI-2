@@ -5558,3 +5558,5 @@
 {"When two meet head-on, one pulls into a gap or backs up until the other has passed. Motorbikes and bicycles too.", "두 차가 마주 서면 한쪽이 빈 자리로 들어가거나 후진해 상대를 보내 줍니다. 오토바이와 자전거도 마찬가지입니다."},
 {"Duties leave from a depot and go back there when they end. You can move the depot stop in the editor.", "근무는 차고지에서 출발해 끝나면 돌아옵니다. 차고지 정류장은 편집기에서 옮길 수 있습니다."},
 {"Bus depot", "차고지"},
+{"People get in and out of cars", "차에 타고 내리는 사람들"},
+{"Whoever parks gets out and walks away. Somebody else comes from the pavement, gets into a parked car and drives off.", "주차한 사람은 내려서 걸어갑니다. 다른 사람이 보도에서 와서 주차된 차에 타고 출발합니다."},

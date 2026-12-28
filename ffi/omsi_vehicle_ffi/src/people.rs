@@ -450,8 +450,8 @@ struct Sim {
     took: bool,
     triggers: Vec<String>,
     aboard: HashMap<u32, BusId>,
-    /// the cars double-parked now: since when, and whether somebody has got out
-    let_out: HashMap<u64, (f64, bool)>,
+    /// who gets in and out of the cars at the kerb
+    riders: super::car_people::Riders,
     stats: OoPeopleStats,
     worst: (f32, f64),
 }
@@ -567,7 +567,7 @@ pub extern "C" fn oo_people_create(map_dir: *const c_char, max_people: i32, near
                 took: false,
                 triggers: Vec::new(),
                 aboard: HashMap::new(),
-                let_out: HashMap::new(),
+                riders: Default::default(),
                 stats,
                 worst: (0.0, 0.0),
             }),
@@ -802,8 +802,8 @@ pub extern "C" fn oo_people_step(p: *mut OoPeople, t: *mut OoTraffic, dt: f32, t
         for _ in 0..n as usize {
             s.took |= s.sim.tick_inner(dt / n, &s.world, s.bus.as_ref(), t.as_deref().map(|t| &t.sim));
         }
-        if let Some(t) = t.as_deref() {
-            get_out(s, t);
+        if let Some(t) = t.as_deref_mut() {
+            s.riders.step(&mut s.sim, &s.world, t);
         }
         after(s, t.as_deref_mut());
         let pic = picture(p, s, eye, dir);
@@ -835,38 +835,6 @@ fn pavements(s: &mut Sim, t: Option<&OoTraffic>) {
     for q in &mut s.sim.people {
         if matches!(&q.state, State::Strolling(w) if other || w.legs.iter().any(|l| gone(l.lane))) {
             q.state = State::Standing;
-        }
-    }
-}
-
-/// Somebody gets out of a car that has stopped double-parked, on the kerb's side, and walks to the pavement (where
-/// there is one in reach that no lane lies before).
-fn get_out(s: &mut Sim, t: &OoTraffic) {
-    const AFTER: f64 = 2.5;
-    let now = s.sim.time as f64;
-    s.let_out.retain(|id, _| t.sim.index_of.get(id).and_then(|&k| t.sim.cars.get(k)).is_some_and(|c| c.id == *id && c.double_parked()));
-    if s.sim.ped.is_none() {
-        return;
-    }
-    let Some(eye) = s.sim.eye.as_ref().map(|e| e.pos.truncate()) else { return };
-    let kerb = -t.sim.net.oncoming_sign() as f64;
-    for c in t.sim.cars.iter().filter(|c| c.double_parked()) {
-        let e = s.let_out.entry(c.id).or_insert((now, false));
-        if e.1 || now - e.0 < AFTER || (c.vehicle.position.truncate() - eye).length() > 150.0 {
-            continue;
-        }
-        e.1 = true;
-        let h = c.vehicle.heading.to_radians();
-        let (fwd, right) = (DVec3::new(h.sin(), h.cos(), 0.0), DVec3::new(h.cos(), -h.sin(), 0.0));
-        let at = c.vehicle.position + right * (kerb * (c.half_width as f64 + 0.45)) - fwd * 0.4;
-        let Some((lane, along, _)) = s.sim.ped.as_ref().and_then(|p| p.nearest(&t.sim.net, at, 14.0)) else { continue };
-        let to = t.sim.net.lanes[lane].at(along).0;
-        if (to - at).dot(right) * kerb < 0.0 || omsi_sim::people::pednet::crosses_street(&t.sim.net, at.truncate(), to.truncate()) {
-            continue;
-        }
-        if let Some(i) = s.sim.spawn(&s.world, at, c.vehicle.heading + 90.0 * kerb, State::Standing) {
-            // (round the cars parked at the kerb, not through them for ever: `ghost` lets somebody past what stands about)
-            s.sim.people[i].ghost = 1.5;
         }
     }
 }

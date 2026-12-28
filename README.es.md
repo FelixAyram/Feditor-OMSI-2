@@ -25,11 +25,18 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.39](#novedades-de-la-139) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.40](#novedades-de-la-140) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.40
+
+- **Al estacionar**, el chofer baja y se va caminando a la vereda, a veces con un acompañante. Antes sólo bajaba gente en doble fila.
+- **Autos estacionados:** alguien viene de la vereda, da la vuelta al auto, sube y sale manejando. Si está apretado, maniobra hacia adelante y atrás.
+- **Autos en doble fila:** a veces esperan a alguien de la vereda, que sube como acompañante.
+- Pasa cerca de la cámara, con la gente y el tráfico encendidos. Las puertas no se ven abrir, porque los autos de OMSI son de una sola pieza.
 
 ## Novedades de la 1.39
 

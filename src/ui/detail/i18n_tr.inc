@@ -5558,3 +5558,5 @@
 {"When two meet head-on, one pulls into a gap or backs up until the other has passed. Motorbikes and bicycles too.", "İki araç burun buruna gelirse biri boş bir yere girer ya da diğeri geçene kadar geri gider. Motosikletler ve bisikletler de."},
 {"Duties leave from a depot and go back there when they end. You can move the depot stop in the editor.", "Görevler garajdan başlar ve bitince oraya döner. Garaj durağı düzenleyicide taşınabilir."},
 {"Bus depot", "Garaj"},
+{"People get in and out of cars", "İnsanlar arabalara binip iniyor"},
+{"Whoever parks gets out and walks away. Somebody else comes from the pavement, gets into a parked car and drives off.", "Park eden iner ve yürüyerek uzaklaşır. Bir başkası kaldırımdan gelir, park etmiş bir arabaya biner ve gider."},

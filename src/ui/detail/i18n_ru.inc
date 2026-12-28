@@ -5554,3 +5554,5 @@
 {"When two meet head-on, one pulls into a gap or backs up until the other has passed. Motorbikes and bicycles too.", "Если двое встретились лоб в лоб, один заезжает в свободное место или сдаёт назад, пока другой не проедет. Мотоциклы и велосипеды тоже."},
 {"Duties leave from a depot and go back there when they end. You can move the depot stop in the editor.", "Смены начинаются в парке и там же заканчиваются. Остановку парка можно передвинуть в редакторе."},
 {"Bus depot", "Автобусный парк"},
+{"People get in and out of cars", "Люди садятся в машины и выходят"},
+{"Whoever parks gets out and walks away. Somebody else comes from the pavement, gets into a parked car and drives off.", "Кто припарковался, выходит и уходит пешком. Другой подходит с тротуара, садится в припаркованную машину и уезжает."},

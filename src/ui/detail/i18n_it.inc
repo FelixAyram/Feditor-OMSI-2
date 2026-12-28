@@ -5558,3 +5558,5 @@
 {"When two meet head-on, one pulls into a gap or backs up until the other has passed. Motorbikes and bicycles too.", "Se due si trovano di fronte, uno entra in uno spazio libero o arretra finché l’altro non passa. Anche moto e bici."},
 {"Duties leave from a depot and go back there when they end. You can move the depot stop in the editor.", "I turni partono da un deposito e vi tornano alla fine. La fermata del deposito si può spostare nell’editor."},
 {"Bus depot", "Deposito"},
+{"People get in and out of cars", "Gente che sale e scende dalle auto"},
+{"Whoever parks gets out and walks away. Somebody else comes from the pavement, gets into a parked car and drives off.", "Chi parcheggia scende e se ne va a piedi. Un altro arriva dal marciapiede, sale su un’auto parcheggiata e parte."},

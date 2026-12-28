@@ -33,6 +33,8 @@ inline State g;
 inline std::vector<Card> cards() {
     using i18n::tr_lit;
     std::vector<Card> c = {
+        {"people", tr_lit("Gente que sube y baja de los autos"),
+         tr_lit("El que estaciona baja y se va caminando. Otro llega desde la vereda, sube a un auto estacionado y sale manejando."), Try::None},
         {"drive_line", tr_lit("Salida y vuelta al depósito"),
          tr_lit("En los mapas nuevos, el turno sale del depósito, va vacío hasta la terminal y vuelve al terminar."), Try::None},
         {"make_room", tr_lit("Se ceden el paso"),

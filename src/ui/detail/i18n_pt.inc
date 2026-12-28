@@ -5544,3 +5544,5 @@
 {"When two meet head-on, one pulls into a gap or backs up until the other has passed. Motorbikes and bicycles too.", "Se dois ficam de frente, um entra numa vaga ou recua até o outro passar. Motos e bicicletas também."},
 {"Duties leave from a depot and go back there when they end. You can move the depot stop in the editor.", "Os turnos saem de uma garagem e voltam para lá no fim. A parada da garagem pode ser movida no editor."},
 {"Bus depot", "Garagem"},
+{"People get in and out of cars", "Gente entra e sai dos carros"},
+{"Whoever parks gets out and walks away. Somebody else comes from the pavement, gets into a parked car and drives off.", "Quem estaciona desce e vai embora a pé. Outra pessoa vem da calçada, entra num carro estacionado e sai dirigindo."},

@@ -35,6 +35,8 @@ mod jolts;
 mod traffic_audio;
 #[path = "two_wheels.rs"]
 mod two_wheels;
+#[path = "car_people.rs"]
+mod car_people;
 #[path = "people.rs"]
 mod people;
 

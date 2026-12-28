@@ -5558,3 +5558,5 @@
 {"When two meet head-on, one pulls into a gap or backs up until the other has passed. Motorbikes and bicycles too.", "Ha ketten szembekerülnek, az egyik beáll egy üres helyre vagy hátratolat, amíg a másik elmegy. A motorok és a kerékpárok is."},
 {"Duties leave from a depot and go back there when they end. You can move the depot stop in the editor.", "A szolgálatok a telephelyről indulnak, és oda térnek vissza. A telephely megállója a szerkesztőben áthelyezhető."},
 {"Bus depot", "Telephely"},
+{"People get in and out of cars", "Emberek szállnak be és ki az autókból"},
+{"Whoever parks gets out and walks away. Somebody else comes from the pavement, gets into a parked car and drives off.", "Aki leparkol, kiszáll és elsétál. Más a járdáról jön, beül egy parkoló autóba és elhajt."},

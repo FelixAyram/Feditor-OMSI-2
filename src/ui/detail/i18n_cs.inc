@@ -5558,3 +5558,5 @@
 {"When two meet head-on, one pulls into a gap or backs up until the other has passed. Motorbikes and bicycles too.", "Když se dva potkají čelně, jeden zajede do mezery nebo couvne, dokud druhý neprojede. Také motorky a kola."},
 {"Duties leave from a depot and go back there when they end. You can move the depot stop in the editor.", "Služby vyjíždějí z vozovny a po skončení se tam vracejí. Zastávku vozovny lze v editoru přesunout."},
 {"Bus depot", "Vozovna"},
+{"People get in and out of cars", "Lidé nastupují do aut a vystupují"},
+{"Whoever parks gets out and walks away. Somebody else comes from the pavement, gets into a parked car and drives off.", "Kdo zaparkuje, vystoupí a odejde. Jiný přijde z chodníku, nasedne do zaparkovaného auta a odjede."},

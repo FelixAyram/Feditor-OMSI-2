@@ -5558,3 +5558,5 @@
 {"When two meet head-on, one pulls into a gap or backs up until the other has passed. Motorbikes and bicycles too.", "Staan er twee tegenover elkaar, dan wijkt één uit naar een vrije plek of rijdt achteruit tot de ander voorbij is. Ook motoren en fietsen."},
 {"Duties leave from a depot and go back there when they end. You can move the depot stop in the editor.", "Diensten beginnen in een remise en eindigen daar. De halte van de remise kun je in de editor verplaatsen."},
 {"Bus depot", "Remise"},
+{"People get in and out of cars", "Mensen stappen in en uit auto’s"},
+{"Whoever parks gets out and walks away. Somebody else comes from the pavement, gets into a parked car and drives off.", "Wie parkeert, stapt uit en loopt weg. Iemand anders komt van de stoep, stapt in een geparkeerde auto en rijdt weg."},

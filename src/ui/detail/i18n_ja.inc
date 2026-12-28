@@ -5558,3 +5558,5 @@
 {"When two meet head-on, one pulls into a gap or backs up until the other has passed. Motorbikes and bicycles too.", "正面で向かい合うと、片方が空きスペースに入るか後退して、相手を通します。バイクや自転車も同じです。"},
 {"Duties leave from a depot and go back there when they end. You can move the depot stop in the editor.", "運用は車庫から出て、終わると車庫に戻ります。車庫の停留所はエディターで動かせます。"},
 {"Bus depot", "車庫"},
+{"People get in and out of cars", "車に乗り降りする人々"},
+{"Whoever parks gets out and walks away. Somebody else comes from the pavement, gets into a parked car and drives off.", "駐車した人は降りて歩き去ります。別の人が歩道から来て、駐車中の車に乗って走り出します。"},
