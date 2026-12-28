@@ -734,6 +734,11 @@ void step_country(bool& next) {
             ImGui::SameLine();
             if (ImGui::Button(tr_lit("Aplicar"), ImVec2(-1.f, 0.f))) request_set_bus(s_bus);
             tip(tr_lit("Pone este bus en los horarios del mapa abierto. El mapa no cambia."));
+            static std::string s_map, s_depot;
+            draw_ai_source(omsi_root_for_merge(), s_map, s_depot);
+            ImGui::BeginDisabled(s_map.empty());
+            if (ImGui::Button((std::string(tr_lit("Aplicar")) + "##ai").c_str(), ImVec2(-1.f, 0.f))) request_set_traffic(s_map, s_depot);
+            ImGui::EndDisabled();
         } else tip(tr_lit("Pone este bus en los horarios del mapa abierto. El mapa no cambia."));
     }
     s_below = (std::max)(0.f, ImGui::GetCursorPosY() - y0);
@@ -1086,6 +1091,7 @@ void step_what() {
     }
     draw_house_options(o);
     draw_texture_source(o.textures, omsi_root_for_merge());
+    draw_street_paint(o.paint);
 }
 
 // Somewhere on the lines chosen, for what depends on the place.
@@ -1133,6 +1139,7 @@ void step_map() {
     ImGui::SameLine(60.f);
     ImGui::SetNextItemWidth(-1.f);
     bus_combo("##bus", o.bus);
+    draw_ai_source(omsi_root_for_merge(), o.ai_map, o.ai_depot);
     if (!ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) tip(tr_lit("El bus que hace la línea en el horario y en el tránsito. Uno articulado cuesta bastantes más fps. Se puede cambiar después."));
     ImGui::Checkbox(tr_lit("Horarios reales (GTFS)"), &o.real_times);
     tip(tr_lit("Cada línea sale a la hora que publica su empresa, con días hábiles, sábados y domingos. Las que no los tienen usan la frecuencia de abajo."));

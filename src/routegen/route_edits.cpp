@@ -62,6 +62,11 @@ void write_edits(std::ostream& f, const RouteEdits& e) {
     if (n) o << '\n';
     write_pairs(o, "tile+", e.add_tiles);
     write_pairs(o, "tile-", e.drop_tiles);
+    if (e.depot.size() >= 2) {
+        o << "ed depot";
+        for (const auto n : e.depot) o << ' ' << n;
+        o << '\n';
+    }
     for (const auto& r : e.ai_skip) o << "ed noai " << flat(r) << '\n';
     for (const auto& [r, b] : e.line_bus) o << "ed bus " << flat(r) << '\t' << flat(b) << '\n';
     f << o.str();
@@ -89,7 +94,10 @@ void read_edits(std::istream& f, RouteEdits& e) {
         else if (kind == "nohouse") segs(e.no_house);
         else if (kind == "tile+") tiles(e.add_tiles);
         else if (kind == "tile-") tiles(e.drop_tiles);
-        else if (kind == "noai") e.ai_skip.insert(rest);
+        else if (kind == "depot") {
+            e.depot.clear();
+            for (std::int64_t n; s >> n;) e.depot.push_back(n);
+        } else if (kind == "noai") e.ai_skip.insert(rest);
         else if (kind == "lanes") {
             std::int64_t id = 0;
             for (LaneEdit l; s >> id >> l.fwd >> l.back >> l.cycle;) e.lanes[id] = l;

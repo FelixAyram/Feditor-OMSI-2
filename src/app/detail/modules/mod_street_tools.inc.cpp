@@ -7,7 +7,13 @@
     // ---------------------------------------------------------------------------------------------------------------
     struct StreetTools {
         bool open = false;
-        enum Pick { none, bump, dead, drive, level, station, stop, blocks, oval, zone, retype, bay, turn, median, split, draw, fork, stick };
+        enum Pick { none, bump, dead, drive, level, station, stop, blocks, oval, zone, retype, bay, turn, median, split, draw, fork, stick, walk };
+        street::WalkOver walk_o; // a way from sidewalk to sidewalk
+        bool walk_from = false, walk_own = true, walk_have = false;
+        street::SymbolOn sym; // a mark, a sign, a railing or an island, by the same two clicks
+        bool sym_on = false;
+        int sym_kind = 0;
+        char sym_text[64] = "SLOW";
         int pick = none;
         bool lmb_was = false;
         struct Spot {
@@ -580,6 +586,59 @@
         st_cut(at.id, a, a + L);
         junc_spawn(f, r.cx, r.cy, r.cz, true);
         st_done();
+        st_say(i18n::tr_lit("Listo (Ctrl+Z lo deshace)"));
+    };
+    // the height of whatever is drawn there, from a little over the way: not a car's roof, nor a tree
+    auto st_top = [&](float x, float y, float from) {
+        if (const auto h = renderer.pick_surface_hit_z(x, y, from, 0.f, 0.f, -1.f)) return *h;
+        return sample_terrain_editor_xy(x, y);
+    };
+    auto st_walk = [&]() {
+        namespace i18n = omsi::ui::i18n;
+        auto w = st.walk_o;
+        const float L = (std::max)(0.1f, std::hypot(w.bx - w.ax, w.by - w.ay));
+        const float hz = 3.f;
+        const float ta = sample_terrain_editor_xy(w.ax, w.ay), tb = sample_terrain_editor_xy(w.bx, w.by);
+        const float za = st_top(w.ax, w.ay, ta + hz), zb = st_top(w.bx, w.by, tb + hz);
+        const auto height = [&](float x, float y) {
+            const float q = (std::clamp)(((x - w.ax) * (w.bx - w.ax) + (y - w.ay) * (w.by - w.ay)) / (L * L), 0.f, 1.f);
+            return st_top(x, y, za + (zb - za) * q + 0.4f);
+        };
+        w.walk_tex.clear(), w.road_tex.clear();
+        if (st.walk_own) {
+            w.walk_tex = renderer.pick_surface_texture(w.ax, w.ay, za + 0.4f, 0.f, 0.f, -1.f, nullptr, 0);
+            w.road_tex = renderer.pick_surface_texture((w.ax + w.bx) * 0.5f, (w.ay + w.by) * 0.5f, (za + zb) * 0.5f + 0.4f, 0.f, 0.f, -1.f, nullptr, 0);
+        }
+        static int n = 0;
+        std::string err;
+        const auto r = street::make_walk(w, height, st_dir(), "peatonal_" + std::to_string(static_cast<long long>(std::time(nullptr))) + "_" + std::to_string(++n), err);
+        if (r.cut.empty() && r.slab.empty() && r.paint.empty()) log::info("street walk: nothing made: " + err);
+        if (r.cut.empty() && r.slab.empty() && r.paint.empty()) return st_say(err.empty() ? i18n::tr_lit("Ahí no encontré ningún cordón para bajar.") : err);
+        push_undo("street_walk");
+        for (const auto& f : {r.cut, r.slab, r.paint})
+            if (!f.empty()) st_put(f, r.x, r.y, r.z, 0.f);
+        st.walk_have = true;
+        log::info("street walk: " + std::to_string(L) + " m, " + std::to_string(r.kerbs) + " kerbs" + (r.cut.empty() ? "" : ", brought down"));
+        st_say(r.kerbs == 2 ? i18n::tr_lit("Listo (Ctrl+Z lo deshace)") : r.kerbs == 1 ? i18n::tr_lit("Listo, pero de un lado no encontré cordón para bajar.") : i18n::tr_lit("Listo, sin bajadas: no encontré cordones."));
+    };
+    auto st_symbol = [&]() {
+        namespace i18n = omsi::ui::i18n;
+        auto w = st.sym;
+        w.ax = st.walk_o.ax, w.ay = st.walk_o.ay, w.bx = st.walk_o.bx, w.by = st.walk_o.by;
+        const float L = (std::max)(0.1f, std::hypot(w.bx - w.ax, w.by - w.ay));
+        const float za = st_top(w.ax, w.ay, sample_terrain_editor_xy(w.ax, w.ay) + 3.f), zb = st_top(w.bx, w.by, sample_terrain_editor_xy(w.bx, w.by) + 3.f);
+        const bool along = w.what >= street::symbol_island;
+        const auto height = [&](float x, float y) {
+            const float q = along ? (std::clamp)(((x - w.ax) * (w.bx - w.ax) + (y - w.ay) * (w.by - w.ay)) / (L * L), 0.f, 1.f) : 0.f;
+            return st_top(x, y, za + (zb - za) * q + 0.4f);
+        };
+        static int n = 0;
+        std::string err;
+        const auto r = street::make_symbol(w, height, st_dir(), "marca_" + std::to_string(static_cast<long long>(std::time(nullptr))) + "_" + std::to_string(++n), err);
+        log::info("street symbol " + std::to_string(w.what) + (r.paint.empty() ? ": nothing made: " + err : ": " + path_utf8(r.paint.filename())));
+        if (r.paint.empty()) return st_say(err.empty() ? i18n::tr_lit("no se pudo escribir sco") : err);
+        push_undo("street_symbol");
+        st_put(r.paint, r.x, r.y, r.z, 0.f);
         st_say(i18n::tr_lit("Listo (Ctrl+Z lo deshace)"));
     };
     auto st_dead_end = [&](const StreetTools::Spot& at) {
@@ -1652,7 +1711,25 @@
         }
         if (!st.open && glfwGetTime() - st.panel_t > 0.5) st.pick = StreetTools::none; // (neither the window nor the panel's section is there)
         if (st.pick != StreetTools::draw) st.pts.clear();
+        if (st.pick != StreetTools::walk) st.walk_from = false, st.sym_on = false;
         lc.pick = st.pick != StreetTools::none;
+        // a test: OMSI_TEST_WALK=ax:ay:bx:by:kind;... after 25 s
+        static bool walked = false;
+        if (!walked && glfwGetTime() > 25.0) {
+            walked = true;
+            if (const char* v = std::getenv("OMSI_TEST_WALK")) {
+                std::istringstream in(v);
+                for (std::string one; std::getline(in, one, ';');)
+                    if (std::sscanf(one.c_str(), "%f:%f:%f:%f:%d", &st.walk_o.ax, &st.walk_o.ay, &st.walk_o.bx, &st.walk_o.by, &st.walk_o.kind) == 5) {
+                        if (st.walk_o.kind < 100) st_walk();
+                        else { // 100 + what, as the panel would
+                            st.sym.what = st.walk_o.kind - 100, st.sym.text = st.sym.what == 1 ? "40" : st.sym.what == 29 ? "^ CENTRO/> PLAYA" : "SLOW";
+                            st.sym.wide = st.sym.what == 29 ? 2.4f : st.sym.what >= 20 && st.sym.what < 60 ? 0.7f : 2.f, st.sym.tall = st.sym.what == 29 ? 1.4f : st.sym.what >= 20 ? 0.7f : 3.f;
+                            st_symbol();
+                        }
+                    }
+            }
+        }
     };
 
     auto st_view = [&]() {
@@ -1703,6 +1780,7 @@
         if (st.pick == StreetTools::none || view_only || edit_mode != EditMode::None) return;
         if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
             if (st.pick == StreetTools::draw && !st.pts.empty()) st.pts.pop_back(); // (a corner back first)
+            else if (st.pick == StreetTools::walk && st.walk_from) st.walk_from = false;
             else st.pick = StreetTools::none;
             return;
         }
@@ -1712,7 +1790,7 @@
         const float keep = camera.ground_z;
         camera.ground_z = camera.target_z;
         const bool need_street = st.pick != StreetTools::blocks && st.pick != StreetTools::oval && st.pick != StreetTools::zone &&
-                                 st.pick != StreetTools::median && st.pick != StreetTools::draw && st.pick != StreetTools::fork;
+                                 st.pick != StreetTools::median && st.pick != StreetTools::draw && st.pick != StreetTools::fork && st.pick != StreetTools::walk;
         st.spot = {};
         st.ground = false;
         for (int pass = 0; pass < 3; ++pass) { // (read again at the height found)
@@ -1720,7 +1798,8 @@
             if (!hit) break;
             st.ground = true;
             st.gx = hit->x, st.gy = hit->y;
-            const float z = need_street && st_street_at(hit->x, hit->y, 22.f, st.spot) ? st.spot.z : sample_terrain_editor_xy(hit->x, hit->y);
+            const float z = need_street && st_street_at(hit->x, hit->y, 22.f, st.spot) ? st.spot.z
+                            : st.pick == StreetTools::walk ? st_top(hit->x, hit->y, sample_terrain_editor_xy(hit->x, hit->y) + 3.f) : sample_terrain_editor_xy(hit->x, hit->y);
             if (std::fabs(z - camera.ground_z) < 0.2f) break;
             camera.ground_z = z;
         }
@@ -1809,6 +1888,20 @@
                 for (const auto& s : v) street_tint(s, proj, dl);
             what = st.pts.empty() ? i18n::tr_lit("Clic: dónde empieza  (Esc: dejar)")
                    : pts.size() < st_draw_points() ? i18n::tr_lit("Clic: la esquina  (Esc: un punto atrás)") : i18n::tr_lit("Clic: dónde termina  (Esc: un punto atrás)");
+        } else if (st.pick == StreetTools::walk) {
+            ring(st.gx, st.gy, gz, 0.4f, col);
+            if (st.sym_on) what = !st.walk_from ? i18n::tr_lit("Clic: dónde va  (Esc: dejar)") : i18n::tr_lit("Clic: hacia dónde mira, o dónde termina  (Esc: dejar)");
+            else what = st.walk_from ? i18n::tr_lit("Clic: la otra vereda  (Esc: dejar)") : i18n::tr_lit("Clic: la vereda de donde sale  (Esc: dejar)");
+            if (st.walk_from) {
+                const auto& w = st.walk_o;
+                const float wide = st.sym_on ? st.sym.wide : w.wide;
+                const float L = (std::max)(0.1f, std::hypot(st.gx - w.ax, st.gy - w.ay)), rx = (st.gy - w.ay) / L * wide * 0.5f, ry = -(st.gx - w.ax) / L * wide * 0.5f;
+                ring(w.ax, w.ay, gz, 0.4f, col);
+                for (const float s : {-1.f, 1.f}) {
+                    ImVec2 a{}, b{};
+                    if (proj(w.ax + rx * s, w.ay + ry * s, gz + 0.1f, a) && proj(st.gx + rx * s, st.gy + ry * s, gz + 0.1f, b)) dl->AddLine(a, b, col, 2.5f);
+                }
+            }
         } else if (st.pick == StreetTools::zone) {
             ring(st.gx, st.gy, gz, st.zone_r, col);
             what = i18n::tr_lit("Clic: rehacer los cruces de adentro  (Esc: dejar)");
@@ -1852,6 +1945,11 @@
             st.pick = StreetTools::none;
             break;
         case StreetTools::median: st_median(st.gx, st.gy); break;
+        case StreetTools::walk:
+            if (!st.walk_from) st.walk_o.ax = st.gx, st.walk_o.ay = st.gy;
+            else st.walk_o.bx = st.gx, st.walk_o.by = st.gy, st.sym_on ? st_symbol() : st_walk();
+            st.walk_from = !st.walk_from;
+            break;
         case StreetTools::retype: st_retype(st_run({at.id}, 1), st_kind()); break;
         case StreetTools::draw:
             st.pts.push_back(st_draw_at(st.gx, st.gy, gz));
@@ -1893,6 +1991,12 @@
             const bool on = st.pick == k;
             if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
             if (ImGui::Button(text, ImVec2(-FLT_MIN, 28.f))) st.pick = on ? static_cast<int>(StreetTools::none) : k;
+            if (on) ImGui::PopStyleColor();
+        };
+        const auto pick_two = [&](const char* text, bool sym) { // the two clicks of a way over, or of a mark
+            const bool on = st.pick == StreetTools::walk && st.sym_on == sym;
+            if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            if (ImGui::Button(text, ImVec2(-FLT_MIN, 28.f))) st.pick = on ? StreetTools::none : StreetTools::walk, st.sym_on = sym, st.walk_from = false;
             if (on) ImGui::PopStyleColor();
         };
         const auto tip = [&](const char* t) {
@@ -1982,6 +2086,74 @@
             tip(i18n::tr_lit("Vuelve a hacer cada cruce con sus mismas opciones y sus calles como están ahora. Sirve también para los del mapa generado."));
             ImGui::Checkbox(i18n::tr_lit("Rehacer los cruces de las calles que cambio"), &st.redo);
             ImGui::TextWrapped("%s", i18n::tr_lit("Para mover esquinas y bocas a mano: elegí el cruce y \"Editar cruce\". Los puntos rosas son las esquinas; los cuadrados verdes, las bocas."));
+        }
+        if (st.go == 2) ImGui::SetNextItemOpen(true), ImGui::SetScrollHereY(0.f), st.go = 0;
+        if (ImGui::CollapsingHeader(i18n::tr_lit("Senda de vereda a vereda"))) {
+            auto& w = st.walk_o;
+            const char* kinds[] = {i18n::tr_lit("Franjas blancas"), i18n::tr_lit("Franjas sobre una meseta"), i18n::tr_lit("Dos filas de puntos (británica)"), i18n::tr_lit("Sólo las bajadas"), i18n::tr_lit("Lomo de burro largo"), i18n::tr_lit("Lomo corto y redondo"),
+                                   i18n::tr_lit("Reductor de goma con postes"), i18n::tr_lit("Tachas amarillas"), i18n::tr_lit("Paso de agua")};
+            const char* dots[] = {i18n::tr_lit("Sin baldosa táctil"), i18n::tr_lit("Baldosa táctil amarilla"), i18n::tr_lit("Baldosa táctil beige"), i18n::tr_lit("Baldosa táctil roja")};
+            if (ImGui::Combo(i18n::tr_lit("Tipo##walk"), &w.kind, kinds, 9)) {
+                static const float wide[9] = {3.f, 3.f, 3.f, 3.f, 3.f, 0.9f, 0.5f, 1.2f, 2.f};
+                w.wide = wide[w.kind];
+                w.high = w.kind == 6 || w.kind == 8 ? 0.05f : 0.07f;
+            }
+            ImGui::SliderFloat(i18n::tr_lit("Ancho##walk"), &w.wide, 0.4f, 8.f, "%.1f m");
+            if (w.kind == 8 || (w.kind >= 4 && w.kind <= 6)) {
+                float cm = w.high * 100.f;
+                if (ImGui::SliderFloat(w.kind == 8 ? i18n::tr_lit("Hondo##walk") : i18n::tr_lit("Alto##walk"), &cm, 2.f, 15.f, "%.0f cm")) w.high = cm * 0.01f;
+            }
+            ImGui::BeginDisabled(w.kind >= 4);
+            ImGui::Checkbox(i18n::tr_lit("Bajar el cordón"), &w.drop);
+            tip(i18n::tr_lit("La bajada se ve en lugar del cordón que hay. No cambia ningún archivo de la calle ni del cruce."));
+            if (w.drop) ImGui::SliderFloat(i18n::tr_lit("Largo de la bajada"), &w.deep, 0.6f, 3.f, "%.1f m");
+            ImGui::Combo("##dots", &w.blisters, dots, 4);
+            ImGui::EndDisabled();
+            ImGui::Checkbox(i18n::tr_lit("Con la textura de esa vereda"), &st.walk_own);
+            pick_two(i18n::tr_lit("Marcar las dos veredas"), false);
+            tip(i18n::tr_lit("Un clic en cada vereda. Se adapta a lo que haya abajo: calles distintas, cruces, objetos o terreno."));
+            ImGui::BeginDisabled(!st.walk_have || undo_stack.empty() || undo_stack.back().action != "street_walk");
+            if (ImGui::Button(i18n::tr_lit("Rehacer la última con estas medidas"), ImVec2(-FLT_MIN, 0.f))) st.act = [&]() { apply_editor_snapshot_safe(undo_stack.back()), pop_undo("street_walk_redo"); st_walk(); };
+            ImGui::EndDisabled();
+        }
+        if (ImGui::CollapsingHeader(i18n::tr_lit("Marcas, carteles, rejas e isletas"))) {
+            struct Kind {
+                const char* name;
+                int what;
+                float wide, tall;
+                const char* text; // null: none
+            };
+            static const Kind kinds[] = {{"Texto pintado", routegen::mark_text, 2.2f, 2.6f, "SLOW"}, {"Límite pintado", routegen::mark_limit, 2.1f, 4.2f, "20"},
+                                         {"Flecha adelante", routegen::mark_ahead, 1.6f, 5.f, nullptr}, {"Flecha a la izquierda", routegen::mark_left, 1.8f, 5.f, nullptr},
+                                         {"Flecha a la derecha", routegen::mark_right, 1.8f, 5.f, nullptr}, {"Adelante e izquierda", routegen::mark_ahead_left, 1.8f, 5.f, nullptr},
+                                         {"Adelante y derecha", routegen::mark_ahead_right, 1.8f, 5.f, nullptr}, {"Triángulo blanco", routegen::mark_triangle, 1.2f, 1.8f, nullptr},
+                                         {"Zona rayada", routegen::mark_hatch, 2.f, 8.f, nullptr}, {"Cartel de límite", routegen::board_limit, 0.64f, 0.64f, "30"},
+                                         {"Cartel de límite (EE. UU.)", routegen::board_plate, 0.6f, 0.76f, "35"}, {"Cartel: paso por la izquierda", routegen::board_keep_left, 0.6f, 0.6f, nullptr},
+                                         {"Cartel: paso por la derecha", routegen::board_keep_right, 0.6f, 0.6f, nullptr}, {"Cartel de lomo", routegen::board_hump, 0.75f, 0.66f, nullptr},
+                                         {"Cartel de peatones", routegen::board_people, 0.75f, 0.66f, nullptr}, {"Ceda el paso", routegen::board_give_way, 0.75f, 0.66f, nullptr},
+                                         {"Pare", routegen::board_stop, 0.75f, 0.75f, "STOP"}, {"Prohibido entrar", routegen::board_no_entry, 0.6f, 0.6f, nullptr},
+                                         {"Cartel de destinos", routegen::board_places, 2.4f, 1.4f, "^ CENTRO/> PLAYA"}, {"Isleta con balizas", street::symbol_island, 1.8f, 1.f, nullptr},
+                                         {"Reja peatonal", street::symbol_rail, 0.2f, 1.1f, nullptr}};
+            auto& w = st.sym;
+            const auto& now = kinds[st.sym_kind];
+            if (ImGui::BeginCombo("##symbol", i18n::tr_lit(now.name))) {
+                for (int i = 0; i < static_cast<int>(std::size(kinds)); ++i)
+                    if (ImGui::Selectable(i18n::tr_lit(kinds[i].name), i == st.sym_kind)) {
+                        st.sym_kind = i, w.what = kinds[i].what, w.wide = kinds[i].wide, w.tall = kinds[i].tall;
+                        if (kinds[i].text) std::snprintf(st.sym_text, sizeof(st.sym_text), "%s", kinds[i].text);
+                    }
+                ImGui::EndCombo();
+            }
+            if (kinds[st.sym_kind].text) {
+                ImGui::InputText(i18n::tr_lit("Texto##symbol"), st.sym_text, sizeof(st.sym_text));
+                tip(i18n::tr_lit("La barra / empieza otro renglón. Los signos < ^ > son flechas."));
+            }
+            w.text = kinds[st.sym_kind].text ? st.sym_text : "";
+            if (w.what != street::symbol_rail) ImGui::SliderFloat(i18n::tr_lit("Ancho##walk"), &w.wide, 0.3f, 8.f, "%.1f m");
+            if (w.what < street::symbol_island) ImGui::SliderFloat(w.what < routegen::mark_count ? i18n::tr_lit("Largo##symbol") : i18n::tr_lit("Alto##symbol"), &w.tall, 0.3f, 12.f, "%.1f m");
+            if (w.what == street::symbol_island) ImGui::Checkbox(i18n::tr_lit("Se maneja por la izquierda##symbol"), &w.left);
+            pick_two(i18n::tr_lit("Ponerlo en el mapa"), true);
+            tip(i18n::tr_lit("Dos clics: dónde va y hacia dónde. La pintura toma la forma de lo que haya abajo: calles, cruces, objetos o terreno."));
         }
         if (ImGui::CollapsingHeader(i18n::tr_lit("Lomos, finales y entradas"))) {
             const char* kinds[] = {i18n::tr_lit("Lomo de burro"), i18n::tr_lit("Cruce peatonal elevado"), i18n::tr_lit("Badén")};

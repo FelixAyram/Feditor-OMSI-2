@@ -12,7 +12,10 @@ void Gen::load_zebras() {
         if (h != "crossing" && c.empty()) continue;
         if (tag(n.tags, "railway") == "level_crossing" || tag(n.tags, "railway") == "crossing") continue;
         const bool none = c == "no" || c == "unmarked" || c == "informal" || m == "no";
-        v.push_back({id, {fr.to_plane(n.lat, n.lon), !none}});
+        // (in Britain most places to cross have no paint at all: only what is said to be a zebra is one)
+        const bool lights = c == "traffic_signals" || tag(n.tags, "crossing:signals") == "yes";
+        const bool gb = c == "zebra" || c == "marked" || tag(n.tags, "crossing_ref") == "zebra" || m.rfind("zebra", 0) == 0 || lights;
+        v.push_back({id, {fr.to_plane(n.lat, n.lon), !none && (!british || gb), lights}});
     }
     std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     for (auto& [id, z] : v) {
@@ -63,6 +66,7 @@ bool Gen::zebra_on(int ci, int ei) const {
             }
         }
     if (no) return false;
+    if (british) return c.signals;
     return c.signals || known < 4;
 }
 
@@ -83,11 +87,23 @@ void flat_strip(o3d::WritableMesh& m, double cx, double hw, double hl, double z,
     m.triangles.push_back({a, a + 2, a + 3, 0});
 }
 std::mutex g_zebra_mu;
+void flat_poly(o3d::WritableMesh& m, std::vector<V2d> p, int band); // (route_map_gen_marks.inc.cpp)
 } // namespace
 
 // The ones along a block: painted across its street (seen only: nothing to run into).
 void Gen::add_zebras(map::MapTileData& t) {
     int n = 0;
+    const auto beacon = [&](const Spot& s, double x, bool walk) {
+        const V2d p = s.p + right_of(s.d) * x;
+        TileKey k;
+        fr.tile_of(p, k.first, k.second);
+        if (s.kind != 0 || k != TileKey{t.grid_x, t.grid_y}) return;
+        {
+            std::lock_guard<std::mutex> lk(abs_mu);
+            sco_abs[path_utf8(sco_dir / "belisha.sco")] = true;
+        }
+        put(t, sco_dir / "belisha.sco", p, s.z + (walk ? 0.25 : 0.05), heading_of(s.d), {}, 0, true);
+    };
     for (const auto& z : zebras) {
         TileKey k;
         fr.tile_of(z.p, k.first, k.second);
@@ -114,7 +130,29 @@ void Gen::add_zebras(map::MapTileData& t) {
         const Spot s = spot(e, at);
         if (s.kind != 0) continue;
         const int dm = static_cast<int>(std::lround(e.cls.road_half() * 20));
-        const std::string stem = "cebra_" + std::to_string(dm);
+        // Britain: a give-way line 1 m before it, zigzags of 2 m strokes either way, as many as the street has room for, straight and even
+        int strokes = 0;
+        bool table = false; // on a hump: a raised one
+        if (british) {
+            load_notes();
+            for (const auto& q : road_notes) table = table || (q.what == 2 && len(q.p - z.p) < 7);
+            table = table && at > 4 && at < e.length - 4;
+        }
+        const double in = table ? 0.7 : 0.0; // (its lines start that much further out)
+        if (british)
+            for (int k = 8; k >= 2 && !strokes; k -= 2) {
+                const double reach = 3.2 + in + 2 * k;
+                if (at - reach < 1 || at + reach > e.length - 1) continue;
+                const Spot m0 = spot(e, at);
+                bool even = true;
+                const double up = (spot(e, at + 1.5).z - spot(e, at - 1.5).z) / 3.0;
+                for (const double q : {-reach, -reach / 2, reach / 2, reach}) {
+                    const Spot s1 = spot(e, at + q);
+                    even = even && s1.kind == 0 && std::fabs(cross(m0.d, s1.p - m0.p)) < 0.2 && std::fabs(s1.z - m0.z - up * q) < 0.06;
+                }
+                if (even) strokes = k;
+            }
+        const std::string stem = (british ? (z.lights ? "senda_gb" : "cebra_gb") + std::to_string(strokes) + (table ? "e" : "") + (e.oneway ? "u_" : left_hand ? "_" : "d_") : std::string("cebra_")) + std::to_string(dm);
         {
             std::lock_guard<std::mutex> lk(g_zebra_mu);
             std::error_code ec;
@@ -123,7 +161,32 @@ void Gen::add_zebras(map::MapTileData& t) {
                 place_materials(m);
                 const double w = dm * 0.1 - 0.4;
                 const int bars = (std::max)(2, static_cast<int>(w));
-                for (int i = 0; i < bars; ++i) flat_strip(m, (i + 0.5) * w / bars - w / 2, 0.25, 1.6, 0.0, 7);
+                const bool studs = british && z.lights;
+                for (const double y : {-1.6, 1.6}) // (at lights: two rows of studs)
+                    for (double x = -w / 2; studs && x <= w / 2; x += 0.5) flat_poly(m, {{x - 0.06, y - 0.06}, {x + 0.06, y - 0.06}, {x + 0.06, y + 0.06}, {x - 0.06, y + 0.06}}, 7);
+                for (int i = 0; i < bars && !studs; ++i) flat_strip(m, (i + 0.5) * w / bars - w / 2, 0.25, 1.6, table ? 0.062 : 0.0, 7);
+                if (british) {
+                    const auto bar = [&](V2d a, V2d b, double hw) {
+                        const V2d u = norm(b - a), o = V2d{-u.y, u.x} * hw;
+                        flat_poly(m, {a - o, b - o, b + o, a + o}, 7);
+                    };
+                    for (const int way : {-1, 1}) { // -1: who drives towards +y comes from there
+                        if (e.oneway && way > 0) continue;
+                        const double kerb = (left_hand ? -1 : 1) * -way * w / 2; // the side they drive on
+                        for (double q = 0.1; q + 0.3 < (e.oneway ? w : w / 2); q += studs ? 0.6 : 0.9) { // (a line to stop at, without gaps)
+                            const double x0 = e.oneway ? -w / 2 + q : kerb > 0 ? q : -q, x1 = e.oneway ? x0 + 0.6 : x0 + (kerb > 0 ? 0.6 : -0.6);
+                            bar({(std::clamp)(x0, -w / 2, w / 2), way * (2.7 + in)}, {(std::clamp)(x1, -w / 2, w / 2), way * (2.7 + in)}, 0.1);
+                        }
+                    }
+                    for (const int way : {-1, 1})
+                        for (const double x : {-w / 2 + 0.35, 0.0, w / 2 - 0.35}) {
+                            if (x == 0.0 && w < 6) continue;
+                            for (int i = 0; i < strokes; ++i) {
+                                const double off = i % 2 ? 0.15 : -0.15;
+                                bar({x + off, way * (3.2 + in + i * 2.0 + 0.1)}, {x - off, way * (3.2 + in + i * 2.0 + 1.9)}, 0.05);
+                            }
+                        }
+                }
                 if (!write_house_sco(sco_dir, stem, std::move(m), true)) return;
             }
         }
@@ -135,6 +198,58 @@ void Gen::add_zebras(map::MapTileData& t) {
         put(t, sco_dir / (stem + ".sco"), s.p, s.z + 0.118, heading_of(s.d), {}, 0, true);
         t.objects.back().rotation_deg.y = static_cast<float>(-std::atan(rise) * 180.0 / kPi);
         ++n;
+        if (table) {
+            const std::string under = "meseta_gb_" + std::to_string(dm) + (e.oneway ? "u" : left_hand ? "" : "d");
+            {
+                std::lock_guard<std::mutex> lk(g_zebra_mu);
+                std::error_code ec;
+                if (!fs::exists(sco_dir / (under + ".sco"), ec)) {
+                    o3d::WritableMesh m;
+                    const double w = dm * 0.05 - 0.05;
+                    draw_hump(m, 0, w, 2.95, 0.15, 1.15, e.oneway ? 1 : 3, 0, e.oneway ? std::vector<double>{0.0} : std::vector<double>{(left_hand ? -1 : 1) * w * 0.5, (left_hand ? 1 : -1) * w * 0.5});
+                    if (!write_ground_sco(sco_dir, under, std::move(m))) return;
+                }
+            }
+            {
+                std::lock_guard<std::mutex> lk(abs_mu);
+                sco_abs[path_utf8(sco_dir / (under + ".sco"))] = true;
+            }
+            put(t, sco_dir / (under + ".sco"), s.p, s.z + 0.118, heading_of(s.d), {}, 0, true);
+            t.objects.back().rotation_deg.y = static_cast<float>(-std::atan(rise) * 180.0 / kPi);
+        }
+        if (e.cls.side_dm() >= 14) { // the kerb brought down at both ends of it
+            const int tone = british ? 2 : 0;
+            const std::string drop = "bajada_" + std::to_string(tone) + (table ? "e" : "");
+            {
+                std::lock_guard<std::mutex> lk(g_zebra_mu);
+                std::error_code ec;
+                if (!fs::exists(sco_dir / (drop + ".sco"), ec) && !write_drop_sco(sco_dir, drop, tone, table)) return;
+            }
+            {
+                std::lock_guard<std::mutex> lk(abs_mu);
+                sco_abs[path_utf8(sco_dir / (drop + ".sco"))] = true;
+            }
+            for (const int side : {-1, 1}) {
+                if (e.cls.half_at(side) - e.cls.road_half() < 1.2) continue;
+                put(t, sco_dir / (drop + ".sco"), s.p + right_of(s.d) * (side * e.cls.road_half()), s.z + 0.25, heading_of(s.d) + (side > 0 ? 180 : 0), {}, 0, true);
+                t.objects.back().rotation_deg.y = static_cast<float>(-std::atan(rise) * side * -180.0 / kPi);
+            }
+        }
+        if (british && !z.lights)
+            for (const int side : {-1, 1}) beacon(s, side * (e.cls.road_half() + 0.4), e.cls.side_dm() >= 8);
+    }
+    // the beacons of the ones the crossings paint at their mouths
+    for (std::size_t ei = 0; british && ei < net.edges.size(); ++ei) {
+        const auto& e = net.edges[ei];
+        if (e.old || e.inner || e.pieces.empty() || e.length < 8 || e.cls.bike || e.cls.side_dm() < 8) continue;
+        for (const bool at_b : {false, true}) {
+            const int ci = at_b ? e.b : e.a;
+            if (ci < 0) continue;
+            const auto& c = net.clusters[static_cast<std::size_t>(ci)];
+            if (c.joint || c.signals || c.edges.size() < 3 || !zebra_on(ci, static_cast<int>(ei))) continue;
+            const Spot s = spot(e, at_b ? e.length - 0.3 : 0.3);
+            for (const int side : {-1, 1}) beacon(s, side * (e.cls.road_half() + 0.4), true);
+        }
     }
     if (n) log::info("routegen: tile " + std::to_string(t.grid_x) + " " + std::to_string(t.grid_y) + ": " + std::to_string(n) + " zebras along the blocks");
 }

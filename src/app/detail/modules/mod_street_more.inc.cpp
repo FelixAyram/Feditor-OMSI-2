@@ -957,6 +957,7 @@
             pick(i18n::tr_lit("Carril de giro"), i18n::tr_lit("Clic cerca del cruce: un carril más sólo para doblar, con flechas pintadas."), StreetTools::turn);
             pick(i18n::tr_lit("Cantero por el cruce"), i18n::tr_lit("Clic en un cruce: el cantero de la avenida sigue entero. Otro clic lo saca."), StreetTools::median);
             pick(i18n::tr_lit("Parada"), nullptr, StreetTools::stop);
+            pick(i18n::tr_lit("Senda de vereda a vereda"), i18n::tr_lit("Un clic en cada vereda. Se adapta a lo que haya abajo: calles distintas, cruces, objetos o terreno."), StreetTools::walk);
             pick(i18n::tr_lit("Lomo o badén"), nullptr, StreetTools::bump);
             pick(i18n::tr_lit("Entrada de garaje"), nullptr, StreetTools::drive);
             pick(i18n::tr_lit("Terminar sin salida"), nullptr, StreetTools::dead);

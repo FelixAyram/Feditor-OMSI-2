@@ -40,6 +40,7 @@ struct LineVariant {
     // of a GTFS line: 0 one of its usual ways, 1 a stretch that goes on from where another one ends (all of them together
     // are the whole line), 2 another way it goes at times, or a branch
     int part = 0;
+    std::string turn;        // it comes back to where it began: the place it goes to (what its sign says)
     std::string whole;       // what its agency calls all of it: "Lucca-A11-Viareggio-Forte Dei Marmi"
 };
 [[nodiscard]] inline bool is_place(const LineVariant& v) { return v.around > 0; }
@@ -61,6 +62,7 @@ struct Options {
     bool lamps = true;
     bool parked = true;                  // Generic/car_park.sco spaces along the kerbs with a parking strip
     bool signals = true;
+    int paint = 0;                       // how the streets are painted: 0 as the place's country does, 1 as Britain does
     int textures = 0;                    // the streets' pictures: 0 the city's, 1 the game's own, 2 both (street_look.hpp)
     bool aerials = true;                 // keep the aerial of each tile for the editor
     bool nearby_lines = true;            // the other lines on these streets, as AI traffic
@@ -74,6 +76,7 @@ struct Options {
     int first_hour = 5, last_hour = 23;
     // (a solo one: openOMSI looks up the road under every section of an articulated bus, for each of them all the time)
     std::string bus = "Vehicles\\MAN_NL_NG\\MAN_EN92_main.bus";
+    std::string ai_map, ai_depot;        // another map whose traffic it takes, and whose depot's buses ("*" all; ai_source.hpp)
     std::filesystem::path cache_dir;     // downloads ("" = <OMSI>\.feditor\osm)
     RouteEdits edits;                    // what was changed in the preview
 };

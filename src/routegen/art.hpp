@@ -84,6 +84,22 @@ constexpr double kStationTop = 0.30;
 void place_materials(o3d::WritableMesh& m);
 void add_block(o3d::WritableMesh& m, V2d c, V2d d, double hl, double hw, double z0, double z1, int band);
 // <dir>\juegos.sco (a playground, 10 x 7 m, along y), monumento.sco, mastil.sco (a flagpole), and that texture
+// Britain's street things (texture f4_gb.bmp): belisha.sco, the amber globe on its black and white post at a zebra; reja_gb.sco, 6 m
+// of guard rail along y; senal_ceda_gb.sco, senal_loma_gb.sco, senal_cebra_gb.sco, signs read by who drives towards +y.
+bool write_british_scos(const std::filesystem::path& dir);
+// A hump with sloped sides, hx by hy to either side, 0 where the paint lies: ways: 1 a white triangle for who drives towards +y, 2 for
+// who comes against it. red: red asphalt in a white frame. tri: the triangles' places across.
+void draw_hump(o3d::WritableMesh& m, double cx, double hx, double hy, double side, double ramp, int ways, int tone, const std::vector<double>& tri);
+// A dropped kerb for a street's own sidewalk: its origin on the kerb line, x to the road. tone: 0 yellow, 1 buff, 2 red. level: no
+// slope to the road, only the blister paving.
+// Numbers and capitals as the lines of a brush, a box of `wide` by `tall` round the middle: each a band `thick` wide.
+using Stroke = std::array<V2d, 4>;
+std::vector<Stroke> letter_strokes(const std::string& text, double wide, double tall, double thick);
+// a speed limit on its post, read by who drives towards +y: a red ring, or (plate) a white plate as in North America
+bool write_limit_sco(const std::filesystem::path& dir, const std::string& stem, int limit, bool plate);
+bool write_blisters(const std::filesystem::path& texture_dir, int tone); // f4_tactil_<tone>.bmp, 0.4 m of it
+bool write_drop_sco(const std::filesystem::path& dir, const std::string& stem, int tone, bool level);
+bool write_ground_sco(const std::filesystem::path& dir, const std::string& stem, o3d::WritableMesh mesh); // wheels stand on it
 bool write_place_scos(const std::filesystem::path& dir);
 // The textures every street shares: f4_asfalto.bmp, f4_vereda.bmp, f4_cordon.bmp, f4_hormigon.bmp
 bool write_road_base(const std::filesystem::path& dir, const Palette& pal);

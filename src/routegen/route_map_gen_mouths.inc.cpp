@@ -484,6 +484,7 @@ void Gen::open_mouths(const std::function<void()>& make) {
         needs.clear();
         for (const auto& r : routes) {
             auto steps = steps_of(net, r.nodes);
+            drop_stubs(steps);
             need_ways(steps);
         }
         rs.clear(), rs_grid.clear(), plates.clear(), plate_grid.clear();

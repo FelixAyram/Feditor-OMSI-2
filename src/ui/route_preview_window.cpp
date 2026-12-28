@@ -110,7 +110,7 @@ struct PreviewState {
     double vx = 0, vy = 0, z = 0.05;
     ImVec2 canvas{800.f, 600.f};
 
-    int tool = 0;  // 0 streets, 1 tiles, 2 houses
+    int tool = 0;  // 0 streets, 1 tiles, 2 houses, 3 the depot
     int scope = 0; // 0 the stretches picked, 1 the whole street, 2 as far as the tile's edge
     std::vector<EditSeg> sel, target;
     bool target_dirty = true;
@@ -390,6 +390,36 @@ V2d mid_of(const EditSeg& q) {
 }
 
 // Houses from the line's side of the street up to the block at `at`; none on the rest of it.
+// The depot and what its ways need: their streets, and the tiles these lie on.
+void set_depot(std::vector<std::int64_t> to) {
+    auto& s = ps();
+    if (!s.pv) return;
+    const auto& p = *s.pv;
+    std::vector<EditSeg> ways;
+    if (to.size() >= 2) {
+        ways = rg::depot_ways(p, to);
+        if (ways.empty()) return say(tr_lit("Desde ese depósito no se llega a la línea por las calles que hay: elegí otra calle o ampliá el radio."));
+    }
+    change([&](rg::RouteEdits& e) {
+        for (const auto& q : e.depot_add) e.add.erase(q);
+        for (const auto& t : e.depot_tiles) e.add_tiles.erase(t);
+        e.depot_add.clear(), e.depot_tiles.clear();
+        e.depot = std::move(to);
+        for (const auto& q : ways) {
+            const auto it = s.seg_at.find(q);
+            if (it == s.seg_at.end()) continue;
+            const auto& st = p.streets[it->second.street];
+            e.drop.erase(q);
+            if (st.on[it->second.seg] != 2 && e.add.insert(q).second) e.depot_add.insert(q);
+            for (const V2d v : {st.pts[it->second.seg], st.pts[it->second.seg + 1]}) {
+                const TileXY t = tile_at(p, v);
+                e.drop_tiles.erase(t);
+                if (!p.route_tiles.count(t) && e.add_tiles.insert(t).second) e.depot_tiles.insert(t);
+            }
+        }
+    });
+}
+
 void houses_until(V2d at) {
     auto& s = ps();
     s.until = false;
@@ -889,7 +919,20 @@ void draw_canvas(ImVec2 size) {
         }
     }
     if (s.painting && !ImGui::IsMouseDown(0)) s.painting = false;
-    if (rclick && h.ok && !s.until) set_made({seg_of(h)}, !(s.eff[h.street][h.seg] & kGen));
+    if (s.tool == 3 && !s.until) {
+        if (click && h.ok) {
+            const auto& st = p.streets[h.street];
+            auto d = s.edits.depot;
+            if (d.size() < 2) d = {st.nodes[h.seg], st.nodes[h.seg + 1]};
+            else d.push_back(rg::len(m - st.pts[h.seg]) < rg::len(m - st.pts[h.seg + 1]) ? st.nodes[h.seg] : st.nodes[h.seg + 1]);
+            set_depot(std::move(d));
+        }
+        if (rclick && !s.edits.depot.empty()) { // the last place drawn; then the depot itself
+            auto d = s.edits.depot;
+            d.size() > 2 ? d.pop_back() : d.clear();
+            set_depot(std::move(d));
+        }
+    } else if (rclick && h.ok && !s.until) set_made({seg_of(h)}, !(s.eff[h.street][h.seg] & kGen));
     refresh();
 
     dl->PushClipRect(p0, p1, true);
@@ -962,6 +1005,30 @@ void draw_canvas(ImVec2 size) {
         const bool fixed = p.route_tiles.count(t) > 0;
         dl->AddRectFilled(v.at({o.x, o.y + p.fr.tile_span()}), v.at({o.x + p.fr.tile_span(), o.y}), col(fixed ? theme::muted : s.tiles.count(t) ? theme::danger : theme::success, 0.18f));
     }
+    if (s.edits.depot.size() >= 2) {
+        if (s.tool == 3) {
+            static std::vector<std::int64_t> s_of;
+            static const rg::Preview* s_in = nullptr;
+            static std::vector<EditSeg> s_ways;
+            if (s_of != s.edits.depot || s_in != &p) s_of = s.edits.depot, s_in = &p, s_ways = rg::depot_ways(p, s_of);
+            draw_segs(dl, v, s_ways, col(theme::warning, 0.9f), 4.f, buf);
+        }
+        const auto node = [&](std::int64_t n, V2d& q) {
+            for (const auto& st : p.streets)
+                if (const auto i = std::find(st.nodes.begin(), st.nodes.end(), n); i != st.nodes.end()) return q = st.pts[static_cast<std::size_t>(i - st.nodes.begin())], true;
+            return false;
+        };
+        V2d a, b;
+        for (std::size_t k = 2; k < s.edits.depot.size() && s.tool == 3; ++k)
+            if (node(s.edits.depot[k], a)) dl->AddCircleFilled(v.at(a), 5.f, col(theme::warning), 14);
+        if (node(s.edits.depot[0], a) && node(s.edits.depot[1], b)) {
+            const ImVec2 c = v.at((a + b) * 0.5), z = ImGui::CalcTextSize(tr_lit("Depósito"));
+            dl->AddCircleFilled(c, 8.f, col(theme::crust), 18);
+            dl->AddCircleFilled(c, 6.f, col(theme::warning), 18);
+            dl->AddRectFilled(ImVec2(c.x + 11.f, c.y - z.y * 0.5f - 3.f), ImVec2(c.x + z.x + 21.f, c.y + z.y * 0.5f + 3.f), col(theme::crust, 0.88f), 5.f);
+            dl->AddText(ImVec2(c.x + 16.f, c.y - z.y * 0.5f), col(theme::warning), tr_lit("Depósito"));
+        }
+    }
     if (ImGui::GetTime() < s.ring_until) {
         const ImVec2 c = v.at(s.ring);
         dl->AddCircle(c, 15.f, col(theme::crust, 0.8f), 28, 6.f);
@@ -982,6 +1049,7 @@ void draw_canvas(ImVec2 size) {
     const char* help = s.until       ? tr_lit("Clic en el punto hasta donde van las casas · Esc: cancelar")
                        : s.tool == 1 ? tr_lit("Clic: agregar o sacar un tile · Arrastrar: mover · Rueda: zoom")
                        : s.tool == 2 ? tr_lit("Clic o arrastrar: con o sin casas · Botón derecho: mover · Rueda: zoom")
+                       : s.tool == 3 ? tr_lit("Clic: poner el depósito; otros clics: por dónde va hasta la línea · Clic derecho: quitar el último")
                                      : tr_lit("Clic: elegir · Ctrl+clic: sumar · Clic derecho: generar o no · Rueda: zoom");
     y += box(help, ImVec2(p0.x + 10.f, y), s.until ? theme::accent : theme::muted, wrap);
     if (ImGui::GetTime() < s.say_until) box(s.say, ImVec2(p0.x + 10.f, y), theme::warning, wrap);
@@ -1271,11 +1339,13 @@ void draw_left() {
     ImGui::Checkbox(tr_lit("Semáforos"), &s.opt.signals);
     ImGui::Checkbox(tr_lit("Autos estacionados"), &s.opt.parked);
     draw_texture_source(s.opt.textures, s.opt.omsi_root);
+    draw_street_paint(s.opt.paint);
 
     ImGui::SeparatorText(tr_lit("Buses"));
     ImGui::SetNextItemWidth(-1.f);
     (void)route_bus_combo("##bus_all", s.opt.bus);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("El bus de todas las líneas que no tengan uno propio"));
+    draw_ai_source(s.opt.omsi_root, s.opt.ai_map, s.opt.ai_depot);
     ImGui::Checkbox(tr_lit("Horarios reales (GTFS)"), &s.opt.real_times);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Cada línea sale a la hora que publica su empresa, con días hábiles, sábados y domingos. Las que no los tienen usan la frecuencia de abajo."));
     ImGui::SetNextItemWidth(-1.f);
@@ -1573,8 +1643,8 @@ void draw_tools(float w) {
         if (lit) ImGui::PopStyleColor(2);
         return r;
     };
-    const char* tools[] = {tr_lit("Elegir calles"), tr_lit("Tiles"), tr_lit("Casas")};
-    for (int i = 0; i < 3; ++i) {
+    const char* tools[] = {tr_lit("Elegir calles"), tr_lit("Tiles"), tr_lit("Casas"), tr_lit("Depósito")};
+    for (int i = 0; i < (is_place_map() ? 3 : 4); ++i) {
         ImGui::PushID(i);
         if (button(tools[i], s.tool == i)) s.tool = i, s.until = false;
         ImGui::PopID();

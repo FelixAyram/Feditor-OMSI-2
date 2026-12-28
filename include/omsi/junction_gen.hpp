@@ -167,6 +167,10 @@ struct JunctionParams {
     };
     std::vector<PoleOpt> pole_opts;
     bool dome = false;          // roundabout: a mini roundabout - the island a low dome (kerb high) cars may cross
+    // Britain's marks (TSRGD 2016; the 1997 crossing regulations): where there are no lights the lesser streets give way at two
+    // broken lines, with a triangle before them, and the main one has no line; at lights the walkers' way is two rows of studs
+    bool british = false;
+    std::vector<std::int32_t> through; // (with it) the streets that do not give way; empty: the two that go on best into each other
     bool stop_lines = true;     // a white line across the lanes coming in, where vehicles stop (before a zebra)
     bool refuges = true;        // crossing: a raised island (sidewalk + kerb) where the plate has room no car uses
     std::vector<JunctionLinkPick> link_picks; // crossing: lanes joined by hand (else automatic)

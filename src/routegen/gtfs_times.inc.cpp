@@ -196,7 +196,8 @@ std::vector<int> day_kinds(const std::vector<const LineTimes*>& of) {
     return order;
 }
 
-std::vector<std::vector<TourLeg>> plan_tours(const std::vector<const LineTimes*>& ways, int day_bit, const std::function<bool(int, int)>& follows, int longest) {
+std::vector<std::vector<TourLeg>> plan_tours(const std::vector<const LineTimes*>& ways, int day_bit, const std::function<bool(int, int)>& follows, int longest,
+                                              const std::function<bool(int, int)>& part) {
     std::vector<TourLeg> all;
     for (std::size_t i = 0; i < ways.size(); ++i)
         for (std::size_t j = 0; j < ways[i]->v.size(); ++j)
@@ -208,7 +209,11 @@ std::vector<std::vector<TourLeg>> plan_tours(const std::vector<const LineTimes*>
     for (const auto& l : all) {
         const int at = dep(l).at;
         int best = -1; // the one that has waited longest
-        for (std::size_t b = 0; b < out.size(); ++b)
+        int off = 1801;
+        for (std::size_t b = 0; part && b < out.size(); ++b) // (the rest of a way: the bus that began it)
+            if (const int q = std::abs(free[b] - at); q < off && part(out[b].back().trip, l.trip)) best = static_cast<int>(b), off = q;
+        const bool same = best >= 0;
+        for (std::size_t b = 0; b < out.size() && !same; ++b)
             if (free[b] + 120 <= at && at - free[b] <= longest && (best < 0 || free[b] < free[static_cast<std::size_t>(best)]) && follows(out[b].back().trip, l.trip))
                 best = static_cast<int>(b);
         if (best < 0) best = static_cast<int>(out.size()), out.emplace_back(), free.push_back(0);

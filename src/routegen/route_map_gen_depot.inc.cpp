@@ -54,7 +54,7 @@ void Gen::add_depot() {
         while (!todo.empty()) {
             const auto [d, s] = *todo.begin();
             todo.erase(todo.begin());
-            if (d > 9000) break;
+            if (d > (opt.edits.depot.size() >= 2 ? 40000 : 9000)) break;
             for (const int t : go[static_cast<std::size_t>(s)]) {
                 const double q = d + net.edges[static_cast<std::size_t>(t / 2)].length + 25;
                 auto& had = r.d[static_cast<std::size_t>(t)];
@@ -73,6 +73,25 @@ void Gen::add_depot() {
         to_start.push_back(spread(a.edge * 2 + a.fwd, prev));
         from_end.push_back(spread(b.edge * 2 + b.fwd, next));
         driven.insert(a.edge), driven.insert(b.edge);
+    }
+
+    // the one chosen in the preview: its street, whichever way every terminal is reached from
+    int chosen = -1;
+    if (const auto& w = opt.edits.depot; w.size() >= 2) {
+        double least = 1e17;
+        for (std::size_t s = 0; s < N; ++s) {
+            const auto& e = net.edges[s / 2];
+            if (!open(static_cast<int>(s / 2), s & 1) || e.length < 14) continue;
+            const auto a = std::find(e.osm.begin(), e.osm.end(), w[0]), b = std::find(e.osm.begin(), e.osm.end(), w[1]);
+            if (a == e.osm.end() || b == e.osm.end()) continue;
+            TileKey k;
+            const V2d mid = spot(e, e.length * 0.5).p;
+            fr.tile_of(mid, k.first, k.second);
+            double sum = 0;
+            for (std::size_t i = 0; i < ends.size(); ++i) sum += to_start[i].d[s] + from_end[i].d[s];
+            if (tile_order.count(k) && sum < least) least = sum, chosen = static_cast<int>(s);
+        }
+        if (chosen < 0) job.note(tr_lit("Desde ese depósito no se llega a la línea por las calles que hay: elegí otra calle o ampliá el radio."));
     }
 
     // the depots the map knows
@@ -94,7 +113,8 @@ void Gen::add_depot() {
     double best = 1e17;
     int at = -1;
     bool real = false;
-    for (std::size_t s = 0; s < N; ++s) {
+    if (chosen >= 0) at = chosen;
+    for (std::size_t s = 0; s < N && chosen < 0; ++s) {
         const int ei = static_cast<int>(s / 2);
         const auto& e = net.edges[static_cast<std::size_t>(ei)];
         if (!open(ei, s & 1) || e.length < 45 || e.cls.rank > 2 || e.cls.bus_lane || e.roundabout || e.old || driven.count(ei)) continue;
@@ -153,6 +173,28 @@ void Gen::add_depot() {
             std::vector<int> way;
             for (int q = at; q >= 0 && way.size() < N; q = via[static_cast<std::size_t>(q)]) way.push_back(q);
             if (!out) std::reverse(way.begin(), way.end());
+            if (out && i == 0 && chosen >= 0 && opt.edits.depot.size() > 2) { // by the places drawn
+                std::vector<int> drawn{at};
+                bool ok = true;
+                const auto leg = [&](const std::function<bool(int)>& there) {
+                    const auto r = spread(drawn.back(), next);
+                    int to = -1;
+                    for (std::size_t q = 0; q < N; ++q)
+                        if (r.d[q] < 1e17 && there(static_cast<int>(q)) && (to < 0 || r.d[q] < r.d[static_cast<std::size_t>(to)])) to = static_cast<int>(q);
+                    if (to < 0) return ok = false, void();
+                    std::vector<int> v;
+                    for (int q = to; q >= 0 && q != drawn.back() && v.size() < N; q = r.via[static_cast<std::size_t>(q)]) v.push_back(q);
+                    drawn.insert(drawn.end(), v.rbegin(), v.rend());
+                };
+                for (std::size_t k = 2; k < opt.edits.depot.size() && ok; ++k)
+                    leg([&](int q) {
+                        const auto& o = net.edges[static_cast<std::size_t>(q / 2)].osm;
+                        return std::find(o.begin(), o.end(), opt.edits.depot[k]) != o.end();
+                    });
+                const auto& f = routes[static_cast<std::size_t>(ends[0].route)].steps[ends[0].first];
+                if (ok) leg([&](int q) { return q == f.edge * 2 + f.fwd; });
+                if (ok) way = std::move(drawn);
+            }
             for (const int q : way) r.steps.push_back({q / 2, (q & 1) != 0}), metres += net.edges[static_cast<std::size_t>(q / 2)].length;
             // (need_ways takes short ways out and back away: here such a one is how the bus turns round)
             for (std::size_t k = 1; k < r.steps.size(); ++k) {

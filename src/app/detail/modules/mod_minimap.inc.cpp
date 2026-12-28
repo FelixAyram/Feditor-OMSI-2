@@ -38,6 +38,7 @@
         // the street's limit
         double limit_t = -10.0;
         float limit = 0.f, kmh = 0.f, turn = 0.f, reach = 0.f;
+        bool mph = false; // (the sign there is in miles)
         bool first = true;
         double ms_sum = 0.0, ms_max = 0.0;
         int ms_n = 0;
@@ -342,7 +343,11 @@
             const AiLane l = ai_lane_at(x, y, head, pt);
             // (over a crossing, whose paths have none, the street's before it stays)
             if (l.path >= 0 && (ai_net.paths[static_cast<std::size_t>(l.path)].speed_limit > 0.f || !ai_net.paths[static_cast<std::size_t>(l.path)].from_object))
-                minimap.limit = std::round(ai_net.paths[static_cast<std::size_t>(l.path)].speed_limit / 5.f) * 5.f; // (some maps say 28 or 47 for the AI)
+            {
+                const float v = ai_net.paths[static_cast<std::size_t>(l.path)].speed_limit, m = v / 1.609344f;
+                minimap.mph = v > 0.f && std::fabs(m - std::round(m / 5.f) * 5.f) < 0.05f && std::fabs(v - std::round(v / 5.f) * 5.f) > 0.05f; // (30 mph is 48.28)
+                minimap.limit = minimap.mph ? v : std::round(v / 5.f) * 5.f; // (some maps say 28 or 47 for the AI)
+            }
             std::swap(ai_net, minimap.net);
         }
 
@@ -492,17 +497,17 @@
             }
             { // the speed, and the street's limit when it has one
                 char t[16];
-                std::snprintf(t, sizeof(t), "%d", static_cast<int>(minimap.kmh + 0.5f));
+                std::snprintf(t, sizeof(t), "%d", static_cast<int>(minimap.kmh * (minimap.mph ? 0.6213712f : 1.f) + 0.5f));
                 const bool fast = minimap.limit > 0.f && minimap.kmh > minimap.limit + 3.f;
                 const float big = unit * 1.45f;
-                const ImVec2 ts = strong->CalcTextSizeA(big, FLT_MAX, 0.f, t), us = plain->CalcTextSizeA(unit * 0.68f, FLT_MAX, 0.f, "km/h");
+                const ImVec2 ts = strong->CalcTextSizeA(big, FLT_MAX, 0.f, t), us = plain->CalcTextSizeA(unit * 0.68f, FLT_MAX, 0.f, minimap.mph ? "mph" : "km/h");
                 const float w = (std::max)((std::max)(ts.x, us.x) + unit * 0.9f, unit * 2.8f), h = unit * 2.45f;
                 const ImVec2 p(ma.x + unit * 0.5f, mb.y - unit * 0.5f - h);
                 dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), fast ? IM_COL32(176, 32, 30, 240) : IM_COL32(17, 20, 26, 225), unit * 0.45f);
                 dl->AddText(strong, big, ImVec2(p.x + (w - ts.x) * 0.5f, p.y + unit * 0.1f), kText, t);
-                dl->AddText(plain, unit * 0.68f, ImVec2(p.x + (w - us.x) * 0.5f, p.y + h - us.y - unit * 0.12f), fast ? kText : kSoft, "km/h");
+                dl->AddText(plain, unit * 0.68f, ImVec2(p.x + (w - us.x) * 0.5f, p.y + h - us.y - unit * 0.12f), fast ? kText : kSoft, minimap.mph ? "mph" : "km/h");
                 if (minimap.limit > 0.f) {
-                    std::snprintf(t, sizeof(t), "%d", static_cast<int>(minimap.limit + 0.5f));
+                    std::snprintf(t, sizeof(t), "%d", static_cast<int>(minimap.limit * (minimap.mph ? 0.6213712f : 1.f) + 0.5f));
                     const float r = unit * 1.12f, fs = minimap.limit >= 99.5f ? unit * 0.85f : unit * 1.08f;
                     const ImVec2 c(p.x + w + r + unit * 0.35f, p.y + h - r), ls = strong->CalcTextSizeA(fs, FLT_MAX, 0.f, t);
                     dl->AddCircleFilled(c, r, IM_COL32(255, 255, 255, 255));

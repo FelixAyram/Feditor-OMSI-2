@@ -1,4 +1,5 @@
 #include "routegen/art.hpp"
+#include "routegen/signs.hpp"
 #include "routegen/fronts.hpp"
 #include "routegen/house_shapes.hpp"
 #include "routegen/street_look.hpp"
@@ -126,6 +127,11 @@ void asphalt(Canvas& c, double mx, double my, unsigned seed, int cracks = 3) {
 
 // Letters 5 x 7, their rows from the top, as painted on the road or a sign.
 const std::uint8_t* glyph(char c) {
+    static const std::uint8_t kN9[10][7] = {{14, 17, 17, 17, 17, 17, 14}, {4, 12, 4, 4, 4, 4, 14}, {14, 17, 1, 2, 4, 8, 31}, {14, 17, 1, 6, 1, 17, 14}, {2, 6, 10, 18, 31, 2, 2},
+                                            {31, 16, 30, 1, 1, 17, 14}, {14, 16, 16, 30, 17, 17, 14}, {31, 1, 2, 4, 4, 8, 8}, {14, 17, 17, 14, 17, 17, 14}, {14, 17, 17, 15, 1, 1, 14}};
+    static const std::uint8_t kW[7] = {17, 17, 17, 21, 21, 27, 17};
+    if (c >= '0' && c <= '9') return kN9[c - '0'];
+    if (c == 'W') return kW;
     static const std::uint8_t kB[7] = {30, 17, 17, 30, 17, 17, 30}, kU[7] = {17, 17, 17, 17, 17, 17, 14}, kS[7] = {15, 16, 16, 14, 1, 1, 30},
                               kO[7] = {14, 17, 17, 17, 17, 17, 14}, kL[7] = {16, 16, 16, 16, 16, 16, 31}, kM[7] = {17, 27, 21, 21, 17, 17, 17},
                               kE[7] = {31, 16, 16, 30, 16, 16, 31}, kT[7] = {31, 4, 4, 4, 4, 4, 4}, kR[7] = {30, 17, 17, 30, 20, 18, 17},
@@ -1361,6 +1367,305 @@ void add_block(o3d::WritableMesh& m, V2d c, V2d d, double hl, double hw, double 
         quad({a, b, b, a}, {z0, z0, z1, z1}, nn[i], 0.f, len(b - a));
     }
     quad({q[0], q[1], q[2], q[3]}, {z1, z1, z1, z1}, {0, 0}, 1.f, 2 * hl);
+}
+namespace {
+enum GbBand { kGbBlack, kGbWhite, kGbAmber, kGbRed, kGbMetal, kGbAsphalt, kGbRedAsphalt, kGbRubber };
+struct P3 {
+    double x, y, z;
+};
+void gb_poly(o3d::WritableMesh& m, std::vector<P3> p, P3 n, int band) { // convex, seen from where n points
+    P3 c{0, 0, 0};
+    for (std::size_t i = 1; i + 1 < p.size(); ++i) {
+        const P3 a{p[i].x - p[0].x, p[i].y - p[0].y, p[i].z - p[0].z}, b{p[i + 1].x - p[0].x, p[i + 1].y - p[0].y, p[i + 1].z - p[0].z};
+        c.x += a.y * b.z - a.z * b.y, c.y += a.z * b.x - a.x * b.z, c.z += a.x * b.y - a.y * b.x;
+    }
+    if (c.x * n.x + c.y * n.y + c.z * n.z < 0) std::reverse(p.begin(), p.end()), c = {-c.x, -c.y, -c.z};
+    const double l = (std::max)(1e-9, std::sqrt(c.x * c.x + c.y * c.y + c.z * c.z));
+    const auto at = static_cast<std::uint32_t>(m.vertices.size());
+    for (const P3& q : p) {
+        o3d::Vertex v{};
+        v.position[0] = static_cast<float>(q.x), v.position[1] = static_cast<float>(q.y), v.position[2] = static_cast<float>(q.z);
+        v.normal[0] = static_cast<float>(c.x / l), v.normal[1] = static_cast<float>(c.y / l), v.normal[2] = static_cast<float>(c.z / l);
+        v.uv[0] = static_cast<float>(0.25 + q.x * 0.1 + q.y * 0.1), v.uv[1] = (static_cast<float>(band) + 0.5f) / 8.f;
+        m.vertices.push_back(v);
+    }
+    for (std::uint32_t i = 1; i + 1 < p.size(); ++i) m.triangles.push_back({at, at + i, at + i + 1, 0});
+}
+void gb_materials(o3d::WritableMesh& m) {
+    if (m.materials.empty()) place_materials(m);
+    m.materials[0].texture = "f4_gb.bmp";
+}
+} // namespace
+
+void draw_hump(o3d::WritableMesh& m, double cx, double hx, double hy, double side, double ramp, int ways, int tone, const std::vector<double>& tri) {
+    gb_materials(m);
+    const double z0 = -0.02, z1 = 0.055, ix = hx - side, iy = hy - ramp;
+    const int band = tone == 1 ? kGbRedAsphalt : tone == 2 ? kGbRubber : kGbAsphalt;
+    const auto P = [&](double x, double y, double z) { return P3{cx + x, y, z}; };
+    gb_poly(m, {P(-ix, -iy, z1), P(ix, -iy, z1), P(ix, iy, z1), P(-ix, iy, z1)}, {0, 0, 1}, band);
+    for (const int s : {-1, 1}) {
+        gb_poly(m, {P(-hx, s * hy, z0), P(hx, s * hy, z0), P(ix, s * iy, z1), P(-ix, s * iy, z1)}, {0, 0, 1}, band);
+        gb_poly(m, {P(s * hx, -hy, z0), P(s * hx, hy, z0), P(s * ix, iy, z1), P(s * ix, -iy, z1)}, {0, 0, 1}, band);
+    }
+    if (tone == 1)
+        for (const int s : {-1, 1}) {
+            gb_poly(m, {P(-hx - 0.1, s * hy, 0.0), P(hx + 0.1, s * hy, 0.0), P(hx + 0.1, s * (hy + 0.1), 0.0), P(-hx - 0.1, s * (hy + 0.1), 0.0)}, {0, 0, 1}, kGbWhite);
+            gb_poly(m, {P(s * hx, -hy, 0.0), P(s * hx, hy, 0.0), P(s * (hx + 0.1), hy, 0.0), P(s * (hx + 0.1), -hy, 0.0)}, {0, 0, 1}, kGbWhite);
+        }
+    // the triangles on its ramps, their points up it
+    const auto up = [&](double f) { return z0 + (z1 - z0) * f + 0.008; };
+    for (const int s : {-1, 1}) {
+        if (!(ways & (s < 0 ? 1 : 2))) continue;
+        for (const double x : tri)
+            if (x * s <= 0.01 || tri.size() == 1) gb_poly(m, {P(x - 0.38, s * (hy - ramp * 0.06), up(0.06)), P(x + 0.38, s * (hy - ramp * 0.06), up(0.06)), P(x, s * (hy - ramp), up(1.0))}, {0, 0, 1}, kGbWhite);
+    }
+}
+
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+bool gb_texture(const fs::path& dir) {
+    static std::mutex mu;
+    std::lock_guard<std::mutex> lk(mu);
+    std::error_code ec;
+    if (fs::exists(dir / "texture" / "f4_gb.bmp", ec)) return true;
+    fs::create_directories(dir / "texture", ec);
+    Canvas s(64, 64, {0, 0, 0});
+    static const Rgb band[8] = {{24, 24, 26}, {236, 236, 232}, {255, 176, 24}, {196, 24, 32}, {138, 142, 146}, {84, 85, 88}, {126, 54, 46}, {44, 45, 48}};
+    for (int y = 0; y < 64; ++y) s.rect(0, y, 64, y + 1, band[y / 8]);
+    return s.save(dir / "texture" / "f4_gb.bmp");
+}
+} // namespace
+
+bool write_blisters(const fs::path& dir, int tone) {
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    tone = (std::clamp)(tone, 0, 2);
+    if (fs::exists(dir / ("f4_tactil_" + std::to_string(tone) + ".bmp"), ec)) return true; // (the editor may be showing it)
+    static const Rgb col[3] = {{214, 176, 52}, {206, 180, 128}, {168, 66, 54}};
+    Canvas s(64, 64, col[tone]);
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x) {
+            const int bx = x % 8 - 4, by = y % 8 - 4, r2 = bx * bx + by * by, d = r2 <= 6 ? (bx + by < 0 ? 26 : 6) : r2 <= 12 && bx + by > 0 ? -44 : 0;
+            const auto c = [&](float v) { return (std::clamp)(v + static_cast<float>(d), 0.f, 255.f); };
+            if (d) s.rect(x, y, x + 1, y + 1, {c(col[tone].r), c(col[tone].g), c(col[tone].b)});
+        }
+    return s.save(dir / ("f4_tactil_" + std::to_string(tone) + ".bmp"));
+}
+
+bool write_drop_sco(const fs::path& dir, const std::string& stem, int tone, bool level) {
+    const std::string tex = "f4_tactil_" + std::to_string(tone) + ".bmp";
+    if (!gb_texture(dir) || !write_blisters(dir / "texture", tone)) return false;
+    o3d::WritableMesh m;
+    gb_materials(m);
+    const double h = 1.3;
+    if (!level) {
+        gb_poly(m, {{-0.02, -h, 0.004}, {0.42, -h, -0.125}, {0.42, h, -0.125}, {-0.02, h, 0.004}}, {0, 0, 1}, kGbMetal);
+        for (const int k : {-1, 1}) gb_poly(m, {{-0.02, k * h, 0.004}, {0.42, k * h, -0.125}, {-0.02, k * (h + 0.35), -0.13}}, {0, static_cast<double>(k), 1}, kGbMetal);
+    }
+    const auto from = m.vertices.size(), tris = m.triangles.size();
+    gb_poly(m, {{-0.95, -h, 0.012}, {-0.15, -h, 0.012}, {-0.15, h, 0.012}, {-0.95, h, 0.012}}, {0, 0, 1}, kGbMetal);
+    for (auto i = from; i < m.vertices.size(); ++i) m.vertices[i].uv[0] = m.vertices[i].position[1] / 0.4f, m.vertices[i].uv[1] = m.vertices[i].position[0] / 0.4f;
+    m.materials.push_back(m.materials[0]);
+    m.materials[1].texture = tex;
+    for (auto i = tris; i < m.triangles.size(); ++i) m.triangles[i].material = 1;
+    return write_house_sco(dir, stem, std::move(m), true);
+}
+
+bool write_ground_sco(const fs::path& dir, const std::string& stem, o3d::WritableMesh mesh) {
+    if (!write_house_sco(dir, stem, std::move(mesh), true)) return false;
+    std::ofstream o(dir / (stem + ".sco"), std::ios::app);
+    o << "[rendertype]\nsurface\n\n[surface]\n\n";
+    return static_cast<bool>(o);
+}
+
+
+std::vector<Stroke> letter_strokes(const std::string& text, double wide, double tall, double thick) {
+    using Line = std::vector<V2d>; // in a box 1 wide, 1 high, y up
+    const auto arc = [](double cx, double cy, double rx, double ry, double from, double to, Line l = {}) {
+        const int n = (std::max)(3, static_cast<int>(std::fabs(to - from) / 18));
+        for (int i = 0; i <= n; ++i) {
+            const double a = (from + (to - from) * i / n) * kPi / 180;
+            l.push_back({cx + rx * std::cos(a), cy + ry * std::sin(a)});
+        }
+        return l;
+    };
+    const auto glyph_of = [&](char c) -> std::vector<Line> {
+        switch (c) {
+        case '0':
+        case 'O': return {arc(0.5, 0.5, 0.5, 0.5, 0, 360)};
+        case '1': return {{{0.2, 0.78}, {0.55, 1}, {0.55, 0}}};
+        case '2': {
+            auto l = arc(0.5, 0.7, 0.48, 0.3, 170, -35);
+            l.push_back({0, 0}), l.push_back({1, 0});
+            return {l};
+        }
+        case '3': return {arc(0.46, 0.76, 0.44, 0.24, 160, -90), arc(0.46, 0.27, 0.52, 0.27, 90, -160)};
+        case '4': return {{{0.72, 0}, {0.72, 1}, {0, 0.3}, {1, 0.3}}};
+        case '5': {
+            Line l{{0.92, 1}, {0.14, 1}, {0.06, 0.52}};
+            return {arc(0.46, 0.33, 0.5, 0.33, 135, -150, l)};
+        }
+        case '6': return {arc(0.5, 0.31, 0.48, 0.31, 0, 360), {{0.02, 0.34}, {0.2, 0.68}, {0.68, 1}}};
+        case '7': return {{{0, 1}, {1, 1}, {0.35, 0}}};
+        case '8': return {arc(0.5, 0.76, 0.42, 0.24, 0, 360), arc(0.5, 0.27, 0.5, 0.27, 0, 360)};
+        case '9': return {arc(0.5, 0.69, 0.48, 0.31, 0, 360), {{0.98, 0.66}, {0.8, 0.32}, {0.32, 0}}};
+        case 'S': return {arc(0.5, 0.74, 0.46, 0.26, 35, 250), arc(0.5, 0.26, 0.48, 0.26, 90, -145)};
+        case 'L': return {{{0, 1}, {0, 0}, {1, 0}}};
+        case 'W': return {{{0, 1}, {0.22, 0}, {0.5, 0.75}, {0.78, 0}, {1, 1}}};
+        case 'B': return {{{0.5, 0.52}, {0, 0.52}}, {{0.5, 0}, {0, 0}, {0, 1}, {0.45, 1}}, arc(0.45, 0.76, 0.42, 0.24, 90, -90), arc(0.5, 0.26, 0.5, 0.26, 90, -90)};
+        case 'U': {
+            Line l{{0, 1}};
+            l = arc(0.5, 0.35, 0.5, 0.35, 180, 360, l);
+            l.push_back({1, 1});
+            return {l};
+        }
+        case 'T': return {{{0, 1}, {1, 1}}, {{0.5, 1}, {0.5, 0}}};
+        case 'A': return {{{0, 0}, {0.5, 1}, {1, 0}}, {{0.2, 0.34}, {0.8, 0.34}}};
+        case 'C': return {arc(0.5, 0.5, 0.5, 0.5, 50, 310)};
+        case 'D': return {{{0.4, 0}, {0, 0}, {0, 1}, {0.4, 1}}, arc(0.4, 0.5, 0.6, 0.5, 90, -90)};
+        case 'E': return {{{1, 1}, {0, 1}, {0, 0}, {1, 0}}, {{0, 0.52}, {0.8, 0.52}}};
+        case 'F': return {{{1, 1}, {0, 1}, {0, 0}}, {{0, 0.52}, {0.8, 0.52}}};
+        case 'G': {
+            auto l = arc(0.5, 0.5, 0.5, 0.5, 50, 345);
+            l.push_back({1, 0.46}), l.push_back({0.6, 0.46});
+            return {l};
+        }
+        case 'H': return {{{0, 0}, {0, 1}}, {{1, 0}, {1, 1}}, {{0, 0.52}, {1, 0.52}}};
+        case 'I': return {{{0.5, 0}, {0.5, 1}}};
+        case 'J': {
+            auto l = arc(0.42, 0.3, 0.42, 0.3, 190, 360);
+            l.push_back({0.84, 1});
+            return {l};
+        }
+        case 'K': return {{{0, 0}, {0, 1}}, {{1, 1}, {0.05, 0.4}}, {{0.35, 0.6}, {1, 0}}};
+        case 'M': return {{{0, 0}, {0, 1}, {0.5, 0.35}, {1, 1}, {1, 0}}};
+        case 'N': return {{{0, 0}, {0, 1}, {1, 0}, {1, 1}}};
+        case 'Q': return {arc(0.5, 0.5, 0.5, 0.5, 0, 360), {{0.6, 0.3}, {1, 0}}};
+        case 'R': return {{{0.5, 0.46}, {0, 0.46}}, {{0, 0}, {0, 1}, {0.5, 1}}, arc(0.5, 0.73, 0.5, 0.27, 90, -90), {{0.5, 0.46}, {1, 0}}};
+        case 'V': return {{{0, 1}, {0.5, 0}, {1, 1}}};
+        case 'X': return {{{0, 0}, {1, 1}}, {{0, 1}, {1, 0}}};
+        case 'Y': return {{{0, 1}, {0.5, 0.48}, {1, 1}}, {{0.5, 0.48}, {0.5, 0}}};
+        case 'Z': return {{{0, 1}, {1, 1}, {0, 0}, {1, 0}}};
+        case '-': return {{{0.15, 0.5}, {0.85, 0.5}}};
+        case '.': return {{{0.45, 0}, {0.55, 0}}};
+        case '<': return {{{1, 0.5}, {0, 0.5}}, {{0.4, 0.9}, {0, 0.5}, {0.4, 0.1}}};
+        case '>': return {{{0, 0.5}, {1, 0.5}}, {{0.6, 0.9}, {1, 0.5}, {0.6, 0.1}}};
+        case '^': return {{{0.5, 0}, {0.5, 1}}, {{0.1, 0.62}, {0.5, 1}, {0.9, 0.62}}};
+        case 'P': return {{{0.5, 0.46}, {0, 0.46}}, {{0, 0}, {0, 1}, {0.5, 1}}, arc(0.5, 0.73, 0.5, 0.27, 90, -90)};
+        default: return {};
+        }
+    };
+    std::vector<Stroke> out;
+    const double n = static_cast<double>(text.size()), gap = 0.42, box = wide / (n + (n - 1) * gap); // (each letter's place)
+    const double w = box - thick, h = tall - thick;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const double x0 = -wide / 2 + static_cast<double>(i) * box * (1 + gap) + thick / 2;
+        for (auto l : glyph_of(text[i])) {
+            for (auto& p : l) p = {x0 + p.x * w, -h / 2 + p.y * h};
+            const bool round = len(l.front() - l.back()) < 1e-6;
+            for (std::size_t k = 0; k + 1 < l.size(); ++k) { // each stretch by itself, and a round joint after it: a tight bend folded over itself
+                V2d a = l[k], b = l[k + 1];
+                const V2d d = norm(b - a), n{-d.y * thick / 2, d.x * thick / 2};
+                if (!round && k == 0) a = a - d * (thick / 2);
+                if (!round && k + 2 == l.size()) b = b + d * (thick / 2);
+                out.push_back({a + n, a - n, b - n, b + n});
+                if (!round && k + 2 == l.size()) continue;
+                const double r = thick / 2, q = r * 0.70710678;
+                const V2d c = l[k + 1];
+                out.push_back({c + V2d{r, 0}, c + V2d{0, r}, c - V2d{r, 0}, c - V2d{0, r}});
+                out.push_back({c + V2d{q, q}, c + V2d{-q, q}, c - V2d{q, q}, c + V2d{q, -q}});
+            }
+        }
+    }
+    return out;
+}
+
+bool write_limit_sco(const fs::path& dir, const std::string& stem, int limit, bool plate) {
+    const int what = plate ? board_plate : board_limit;
+    const double wide = plate ? 0.6 : 0.64, tall = plate ? 0.76 : 0.64, zc = 2.45;
+    const std::string text = std::to_string(limit), face = mark_file(what, text, wide, tall), behind = "f4_dorso_" + std::to_string(what) + ".tga";
+    if (!gb_texture(dir) || !write_mark(dir / "texture" / face, what, text, wide, tall) || !write_mark(dir / "texture" / behind, what, text, wide, tall, true)) return false;
+    o3d::WritableMesh m;
+    gb_materials(m);
+    add_block(m, {0, 0.04}, {1, 0}, 0.03, 0.03, -0.3, 2.75, kGbMetal);
+    for (const auto& t : {face, behind}) m.materials.push_back(m.materials[0]), m.materials.back().texture = t;
+    for (const bool back : {false, true}) { // a plane with its picture, and its back
+        const auto at = static_cast<std::uint32_t>(m.vertices.size());
+        const float y = back ? 0.004f : -0.002f;
+        for (int i = 0; i < 4; ++i) {
+            o3d::Vertex v{};
+            const bool r = i == 1 || i == 2, t = i > 1;
+            v.position[0] = static_cast<float>(r ? wide / 2 : -wide / 2), v.position[1] = y, v.position[2] = static_cast<float>(zc + (t ? tall / 2 : -tall / 2));
+            v.normal[1] = back ? 1.f : -1.f, v.uv[0] = r ? 1.f : 0.f, v.uv[1] = t ? 0.f : 1.f;
+            m.vertices.push_back(v);
+        }
+        const auto mat = static_cast<std::uint16_t>(back ? 2 : 1);
+        if (back) m.triangles.push_back({at, at + 2, at + 1, mat}), m.triangles.push_back({at, at + 3, at + 2, mat});
+        else m.triangles.push_back({at, at + 1, at + 2, mat}), m.triangles.push_back({at, at + 2, at + 3, mat});
+    }
+    std::error_code ec;
+    fs::create_directories(dir / "model", ec);
+    m.z_up = true;
+    if (!o3d::write_o3d_file(dir / "model" / (stem + ".o3d"), m)) return false;
+    std::ofstream s(dir / (stem + ".sco"), std::ios::trunc);
+    s << "[friendlyname]\n" << stem << "\n\n[groups]\n2\nFeditor\nCalles\n\n[mesh]\n" << stem << ".o3d\n\n";
+    for (const auto& t : {face, behind}) s << "[matl]\n" << t << "\n0\n\n[matl_alpha]\n1\n\n";
+    s << "[fixed]\n\n[absheight]\n\n";
+    return static_cast<bool>(s);
+}
+
+bool write_british_scos(const fs::path& dir) {
+    if (!gb_texture(dir)) return false;
+    bool ok = true;
+    {
+        o3d::WritableMesh m;
+        gb_materials(m);
+        // the lowest band black, each 0.3 m; the globe 0.3 m across, 2.4 m over the ground
+        for (int i = 0; i < 8; ++i) add_block(m, {0, 0}, {1, 0}, 0.045, 0.045, i ? i * 0.3 : -0.3, (i + 1) * 0.3, i % 2);
+        const double r[5] = {0.075, 0.13, 0.15, 0.13, 0.075};
+        for (int i = 0; i < 5; ++i)
+            for (const V2d d : {V2d{1, 0}, V2d{0.7071, 0.7071}}) add_block(m, {0, 0}, d, r[i], r[i] * 0.75, 2.4 + i * 0.06, 2.46 + i * 0.06, kGbAmber);
+        ok = write_house_sco(dir, "belisha", std::move(m), true) && ok;
+    }
+    { // three panels of 2 m, 1 m high
+        o3d::WritableMesh m;
+        gb_materials(m);
+        for (int k = 0; k < 3; ++k) {
+            const double c = (k - 1) * 2.0;
+            for (const double z : {0.12, 0.98}) add_block(m, {0, c}, {0, 1}, 0.97, 0.02, z, z + 0.04, kGbMetal);
+            for (const double y : {-0.97, 0.97}) add_block(m, {0, c + y}, {0, 1}, 0.025, 0.025, -0.3, 1.05, kGbMetal);
+            for (int i = 0; i < 13; ++i) { // (thin: two faces each)
+                const double y = c - 0.83 + i * 0.1383;
+                for (const int f : {-1, 1}) gb_poly(m, {{0, y - 0.008, 0.16}, {0, y + 0.008, 0.16}, {0, y + 0.008, 0.98}, {0, y - 0.008, 0.98}}, {static_cast<double>(f), 0, 0}, kGbMetal);
+            }
+        }
+        ok = write_house_sco(dir, "reja_gb", std::move(m), true) && ok;
+    }
+    for (int kind = 0; kind < 3; ++kind) {
+        o3d::WritableMesh m;
+        gb_materials(m);
+        add_block(m, {0, 0.04}, {1, 0}, 0.03, 0.03, -0.3, 2.95, kGbMetal);
+        const double zc = 2.55, up = kind == 0 ? -1 : 1; // (give way stands on its point)
+        const auto tri = [&](double r, double y, int b, double face) {
+            gb_poly(m, {{-r * 0.866, y, zc - up * r * 0.5}, {r * 0.866, y, zc - up * r * 0.5}, {0, y, zc + up * r}}, {0, face, 0}, b);
+        };
+        tri(0.4, 0.005, kGbMetal, 1), tri(0.4, 0.0, kGbRed, -1), tri(0.27, -0.004, kGbWhite, -1);
+        const auto ink = [&](std::vector<std::pair<double, double>> q) {
+            std::vector<P3> p;
+            for (const auto& [x, z] : q) p.push_back({x, -0.008, zc + z});
+            gb_poly(m, std::move(p), {0, -1, 0}, kGbBlack);
+        };
+        if (kind == 1) ink({{-0.15, -0.09}, {0.15, -0.09}, {0.09, -0.045}, {0.045, -0.015}, {0.0, -0.005}, {-0.045, -0.015}, {-0.09, -0.045}});
+        if (kind == 2) { // somebody walking over stripes
+            ink({{-0.02, 0.11}, {0.02, 0.11}, {0.03, 0.085}, {0.02, 0.06}, {-0.02, 0.06}, {-0.03, 0.085}});
+            ink({{-0.025, 0.055}, {0.025, 0.055}, {0.02, -0.02}, {-0.02, -0.02}});
+            ink({{-0.02, -0.02}, {0.005, -0.02}, {-0.04, -0.09}, {-0.065, -0.09}});
+            ink({{-0.005, -0.02}, {0.02, -0.02}, {0.065, -0.09}, {0.04, -0.09}});
+            for (const double x : {-0.13, -0.05, 0.03, 0.11}) ink({{x - 0.02, -0.12}, {x + 0.025, -0.12}, {x + 0.02, -0.1}, {x - 0.015, -0.1}});
+        }
+        ok = write_house_sco(dir, kind == 0 ? "senal_ceda_gb" : kind == 1 ? "senal_loma_gb" : "senal_cebra_gb", std::move(m), true) && ok;
+    }
+    return ok;
 }
 bool write_place_scos(const fs::path& dir) {
     std::error_code ec;

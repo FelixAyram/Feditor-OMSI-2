@@ -3442,6 +3442,12 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
         }
     };
     // --- sidewalk corners + kerb ---
+    struct KerbRow { // a corner's kerb and the sidewalk's outer edge, point by point: brought down where people cross
+        std::vector<V2> k, o;
+        std::vector<std::uint32_t> top, face;
+        float ha, hb;
+    };
+    std::vector<KerbRow> kerb_rows;
     if (prm.sidewalks && !prm.links_only) {
         for (int i = 0; i < n; ++i) {
             if (gap_top[static_cast<std::size_t>(i)] || (ground && plate.open[static_cast<std::size_t>(i)])) continue;
@@ -3534,6 +3540,19 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                 }
             }
             keep_off_road(kp, op);
+            if (kp.size() == op.size() && kp.size() > 1) { // (near the mouths close enough together to bring the kerb down there)
+                std::vector<V2> k2{kp[0]}, o2{op[0]};
+                for (std::size_t j = 1; j < kp.size(); ++j) {
+                    const V2 mid = (kp[j] + kp[j - 1]) * 0.5f;
+                    const float L = vlen(kp[j] - kp[j - 1]);
+                    const int k = (std::min)(vlen(mid - Pa_k), vlen(mid - Pb_k)) < 12.f + 0.5f * L ? (std::clamp)(static_cast<int>(std::ceil(L / 0.45f)), 1, 24) : 1;
+                    for (int q = 1; q <= k; ++q) {
+                        const float f = static_cast<float>(q) / static_cast<float>(k);
+                        k2.push_back(kp[j - 1] + (kp[j] - kp[j - 1]) * f), o2.push_back(op[j - 1] + (op[j] - op[j - 1]) * f);
+                    }
+                }
+                kp.swap(k2), op.swap(o2);
+            }
             const std::size_t m = (std::min)(kp.size(), op.size());
             if (m < 2) continue;
             // texture as the spline lays it: across = the sidewalk strip's own u from the kerb out, along = the
@@ -3563,6 +3582,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                 kerb_uv(acc, 1.f, h, ku, kv);
                 kt2[j] = mo.vert(kp[j].x, kp[j].y, zk + h, ku, kv);
             }
+            if (!tucked) kerb_rows.push_back({kp, op, kt, kt2, hA, hB});
             bool edge_on = false; // (its outer edge goes on from the piece before)
             for (std::size_t j = 0; j + 1 < m; ++j) {
                 // top (anticlockwise from above: kerb -> outer is to the right of the walk)
@@ -3984,8 +4004,25 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             const float zeb_dep = zdep[static_cast<std::size_t>(zb.arm)], len = zlen[static_cast<std::size_t>(zb.arm)];
             const float d0 = zeb_dep - 0.5f * len, d1 = zeb_dep + 0.5f * len;
             const float off = zturn[static_cast<std::size_t>(zb.arm)], um = 0.5f * (A.road_l + A.road_r); // (off square: nearer the mouth to the right)
-            const float uref = A.road_l + 0.3f; // (texture u from here: the stripes stay parallel to the road)
             auto P = [&](float u, float dep) { return A.xy(u) - A.d * dep; };
+            if (prm.british && prm.signals.enabled) { // studs either side of the way over, no stripes
+                for (const float dep : {d0, d1})
+                    for (const auto& run : runs) {
+                        const float ua = run.a_kerb ? kerb_u(zb.arm, dep - off * (A.road_l - um), true) + 0.3f : run.a;
+                        const float ub = run.b_kerb ? kerb_u(zb.arm, dep - off * (A.road_r - um), false) - 0.3f : run.b;
+                        for (float u = ua; u <= ub; u += 0.5f) {
+                            const V2 q = P(u, dep - off * (u - um));
+                            const V2 r = A.r * 0.06f, l = A.d * 0.06f;
+                            std::uint32_t v[4];
+                            const V2 c4[4] = {q - r - l, q + r - l, q + r + l, q - r + l};
+                            for (int k = 0; k < 4; ++k) v[k] = mo.vert(c4[k].x, c4[k].y, z_top(c4[k]) + 0.022f, 0.3f, 0.5f);
+                            tri_up(v[0], v[1], v[2], kMatZebra);
+                            tri_up(v[0], v[2], v[3], kMatZebra);
+                        }
+                    }
+                return;
+            }
+            const float uref = A.road_l + 0.3f; // (texture u from here: the stripes stay parallel to the road)
             const float drow[3] = {d0, zeb_dep, d1};
             const float vrow[3] = {0.f, 0.5f, 1.f};
             for (const auto& run : runs) {
@@ -4075,9 +4112,92 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             ++res.raised_crossings;
         }
     }
+    // --- dropped kerbs: where people cross, painted or not, the kerb comes down to 2 cm and the sidewalk slopes to it, with
+    // blister paving behind it (Britain: red at a zebra or lights, buff elsewhere) ---
+    if (n >= 3 && (prm.crossings || prm.british)) {
+        struct Dip {
+            int arm;
+            float half;
+            bool painted;
+        };
+        std::vector<Dip> dips;
+        for (int i = 0; i < n; ++i) {
+            const auto z = std::find_if(zebras.begin(), zebras.end(), [&](const ZebraArm& q) { return q.arm == i; });
+            dips.push_back({i, z != zebras.end() ? (std::max)(0.7f, 0.5f * zlen[static_cast<std::size_t>(i)] - 0.3f) : 0.8f, z != zebras.end()});
+        }
+        for (auto& row : kerb_rows) {
+            const std::size_t m = row.k.size();
+            for (const auto& dip : dips) {
+                const auto ai = static_cast<std::size_t>(dip.arm);
+                const Arm& A = arms[ai];
+                const bool flush = zraised[ai] != 0; // (a table: its kerb is level with the road there already)
+                std::vector<float> f(m, 0.f);
+                for (std::size_t j = 0; j < m; ++j) {
+                    const float dep = -dot(row.k[j] - A.E, A.d), u = dot(row.k[j] - A.E, A.r);
+                    if (dep < 0.f || dep > 14.f || [&] { // (off either kerb; round a corner the way over stops a little short of it)
+                        const float kl = kerb_u(dip.arm, dep, true) - u, kr = u - kerb_u(dip.arm, dep, false);
+                        return !((kl > -0.3f && kl < 1.6f) || (kr > -0.3f && kr < 1.6f));
+                    }()) continue;
+                    if (vlen(row.o[j] - row.k[j]) < 1.f) continue;
+                    f[j] = (std::clamp)((dip.half + 0.9f - std::fabs(dep - zmid(ai, u))) / 0.8f, 0.f, 1.f);
+                }
+                if (f.front() > 0.f) f.front() = 0.f; // (level with the street's own at its mouth)
+                if (f.back() > 0.f) f.back() = 0.f;
+                std::vector<float> low(m);
+                for (std::size_t j = 0; j < m; ++j) {
+                    const float h = row.ha + (row.hb - row.ha) * static_cast<float>(j) / static_cast<float>(m - 1);
+                    low[j] = flush || h < 0.04f ? h : h + (0.02f - h) * f[j];
+                    if (f[j] <= 0.f) continue;
+                    for (const auto v : {row.top[j], row.face[j]}) res.mesh.vertices[v].position[2] = (std::min)(res.mesh.vertices[v].position[2], z_road(row.k[j]) + low[j] - mo.cz);
+                }
+                const int mat = gen_mat(!prm.british ? "tactile" : dip.painted ? "tactilered" : "tactilebuff");
+                float along = 0.f;
+                for (std::size_t j = 0; j + 1 < m; ++j) {
+                    if (f[j] < 0.95f || f[j + 1] < 0.95f) continue;
+                    std::uint32_t v[4];
+                    const float L = vlen(row.k[j + 1] - row.k[j]);
+                    int c = 0;
+                    for (const std::size_t q : {j, j + 1})
+                        for (const float at : {0.12f, 0.92f}) {
+                            const float w = vlen(row.o[q] - row.k[q]), t = (std::min)(at, w - 0.05f) / w;
+                            const V2 p = row.k[q] + (row.o[q] - row.k[q]) * t;
+                            const float h = row.ha + (row.hb - row.ha) * static_cast<float>(q) / static_cast<float>(m - 1);
+                            const float zk = z_road(row.k[q]) + low[q], zo = z_road(row.o[q]) + h;
+                            v[c++] = mo.vert(p.x, p.y, zk + (zo - zk) * t + 0.018f, (along + (q == j ? 0.f : L)) / 0.4f, at / 0.1f);
+                        }
+                    tri_up(v[0], v[1], v[3], mat);
+                    tri_up(v[0], v[3], v[2], mat);
+                    along += L;
+                }
+            }
+        }
+    }
     // --- stop lines: a white band across the lanes coming in, just inside the mouth (before a zebra), where the
     // vehicles stop; at a roundabout's entries a dashed give-way line ---
-    if (prm.stop_lines && (n >= 3 || circ)) {
+    // (Britain, without lights: 1 gives way, 2 the main street, which has no line of its own)
+    std::vector<int> yields(static_cast<std::size_t>(n), 0);
+    if (prm.british && !circ && !prm.signals.enabled && n >= 3) {
+        for (auto& y : yields) y = 1;
+        const auto named = [&](const Arm& A) {
+            const auto in = [&](std::int32_t id) { return std::find(prm.through.begin(), prm.through.end(), id) != prm.through.end() || std::find(prm.main_roads.begin(), prm.main_roads.end(), id) != prm.main_roads.end(); };
+            return in(A.sp->id) || std::any_of(A.members.begin(), A.members.end(), in);
+        };
+        int said = 0;
+        for (int i = 0; i < n; ++i)
+            if (named(arms[static_cast<std::size_t>(i)])) yields[static_cast<std::size_t>(i)] = 2, ++said;
+        if (!said) {
+            float best = -1e9f;
+            int a = 0, b = 1;
+            for (int i = 0; i < n; ++i)
+                for (int j = i + 1; j < n; ++j) {
+                    const Arm &A = arms[static_cast<std::size_t>(i)], &B = arms[static_cast<std::size_t>(j)];
+                    const float s = (A.road_r - A.road_l) + (B.road_r - B.road_l) - 6.f * dot(A.d, B.d);
+                    if (s > best) best = s, a = i, b = j;
+                }
+            yields[static_cast<std::size_t>(a)] = yields[static_cast<std::size_t>(b)] = 2;
+        }
+    }
+    if (prm.stop_lines && (n >= 3 || circ) && !(prm.british && circ && prm.give_way_marks)) {
         int mz = -1;
         for (int i = 0; i < n; ++i) {
             const Arm& A = arms[static_cast<std::size_t>(i)];
@@ -4088,7 +4208,9 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                 u1 = (std::max)(u1, ln.u + 0.5f * ln.width);
             }
             const auto* so = arm_opt(A.sp->id);
-            if (u1 <= u0 || (so && so->stop_dep < 0.f)) continue;
+            const int yield = yields[static_cast<std::size_t>(i)];
+            const bool crossed = std::any_of(zebras.begin(), zebras.end(), [&](const ZebraArm& zb) { return zb.arm == i; });
+            if (u1 <= u0 || (yield == 0 && so && so->stop_dep < 0.f) || (yield == 2 && !crossed)) continue;
             u0 = (std::max)(u0, A.road_l + 0.25f);
             u1 = (std::min)(u1, A.road_r - 0.25f);
             if (u1 - u0 < 1.f) continue;
@@ -4099,6 +4221,34 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                 for (const auto& zb : zebras)
                     if (zb.arm == i) mid = (std::min)(mid, zdep[static_cast<std::size_t>(i)] - zhalf(static_cast<std::size_t>(i)) - 0.4f); // (short of it)
                 mid = (std::max)(mid, 0.45f);
+            }
+            if (yield != 0) {
+                // 0.6 m of line, 0.3 m between, 0.2 m wide: two of them 0.3 m apart; before a zebra on the main street one
+                for (const float at : {mid - 0.25f, mid + 0.25f}) {
+                    if (yield == 2 && at < mid) continue;
+                    for (float u = u0; u + 0.3f <= u1; u += 0.9f)
+                        paint_strip({A.xy(u) - A.d * at, A.xy((std::min)(u + 0.6f, u1)) - A.d * at}, 0.1f, 0.02f, mz, 0.3f);
+                }
+                // the triangle on the way there, its point to who comes: 3.75 m long, 1.25 m wide
+                const LaneDesc* ln = nullptr;
+                for (const auto& l : A.lanes)
+                    if (l.typ == 0 && l.in && l.pocket_src < 0 && (!ln || std::fabs(l.u) > std::fabs(ln->u))) ln = &l;
+                if (yield == 1 && ln && A.sp->length > 9.f && ln->width > 2.4f) {
+                    const float mouth = A.along_at(ln->u), out = A.at_start ? 1.f : -1.f, h = A.surf_z(ln->u) + 0.02f;
+                    const auto tv = [&](float x, float y) {
+                        const auto e = spline::evaluate_spline(*A.sp, mouth + out * y, ln->lat_raw + x, h);
+                        return mo.vert(e.x, e.y, e.z, 0.3f, 0.5f);
+                    };
+                    const float y0 = 2.f, y1 = 5.75f, w = 0.625f, t = 0.15f;
+                    const std::uint32_t o0 = tv(-w, y0), o1 = tv(w, y0), o2 = tv(0.f, y1), i0 = tv(-w + 1.9f * t, y0 + 1.6f * t), i1 = tv(w - 1.9f * t, y0 + 1.6f * t),
+                                        i2 = tv(0.f, y1 - 5.f * t);
+                    for (const auto& q : {std::array<std::uint32_t, 4>{o0, o1, i1, i0}, {o1, o2, i2, i1}, {o2, o0, i0, i2}}) {
+                        tri_up(q[0], q[1], q[2], mz);
+                        tri_up(q[0], q[2], q[3], mz);
+                    }
+                }
+                ++res.stop_lines;
+                continue;
             }
             const float d0 = mid - 0.2f, d1 = mid + 0.2f;
             const int nu = (std::max)(1, static_cast<int>(std::ceil((u1 - u0) / 0.5f)));
@@ -6937,6 +7087,61 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             isl_raised.push_back(ri.raised ? 1 : 0);
         }
     }
+    // Britain: the yellow keep-left posts, on the end of an island towards who drives in, and of a median towards who drives out
+    if (prm.british) {
+        const auto post = [&](V2 at, V2 face, float z) {
+            const V2 r = right_of(face * -1.f); // (of who looks at it)
+            const auto quad = [&](V2 o, float x0, float x1, float z0, float z1, V2 ax, const char* kind) {
+                std::uint32_t v[4];
+                const float xs[4] = {x0, x1, x1, x0}, zs[4] = {z0, z0, z1, z1};
+                for (int k = 0; k < 4; ++k) v[k] = mo.vert(o.x + ax.x * xs[k], o.y + ax.y * xs[k], zs[k], 0.5f, 0.5f);
+                const int m = gen_mat(kind);
+                mo.tri(v[0], v[1], v[2], m), mo.tri(v[0], v[2], v[3], m);
+            };
+            const V2 back = face * -1.f;
+            quad(at + face * 0.08f, -0.16f, 0.16f, z, z + 1.05f, r, "gbyellow");
+            quad(at + back * 0.08f, -0.16f, 0.16f, z, z + 1.05f, r * -1.f, "gbyellow");
+            quad(at + r * 0.16f, -0.08f, 0.08f, z, z + 1.05f, back, "gbblack");
+            quad(at + r * -0.16f, -0.08f, 0.08f, z, z + 1.05f, face, "gbblack");
+            const V2 o = at + face * 0.085f, w = at + face * 0.09f;
+            const auto fan = [&](V2 base, const std::vector<std::pair<float, float>>& p, const char* kind) { // (anticlockwise as seen)
+                std::vector<std::uint32_t> v;
+                for (const auto& [x, y] : p) v.push_back(mo.vert(base.x + r.x * x, base.y + r.y * x, z + 0.86f + y, 0.5f, 0.5f));
+                const int m = gen_mat(kind);
+                for (std::size_t k = 1; k + 1 < v.size(); ++k) mo.tri(v[0], v[k], v[k + 1], m);
+            };
+            std::vector<std::pair<float, float>> disc;
+            for (int k = 0; k < 14; ++k) disc.push_back({0.14f * std::cos(static_cast<float>(k) * 0.4488f), 0.14f * std::sin(static_cast<float>(k) * 0.4488f)});
+            fan(o, disc, "gbblue");
+            fan(w, {{-0.045f, -0.015f}, {-0.015f, -0.045f}, {0.085f, 0.055f}, {0.055f, 0.085f}}, "gbwhite"); // its arrow, down to the left
+            fan(w, {{-0.09f, -0.09f}, {0.02f, -0.08f}, {-0.08f, 0.02f}}, "gbwhite");
+        };
+        for (std::size_t k = 0; k < isl_polys.size(); ++k) {
+            if (!isl_raised[k] || isl_polys[k].size() < 3) continue;
+            V2 cen{0.f, 0.f};
+            for (const auto& q : isl_polys[k]) cen = cen + q;
+            cen = cen * (1.f / static_cast<float>(isl_polys[k].size()));
+            for (int i = 0; i < n; ++i) {
+                const Arm& A = arms[static_cast<std::size_t>(i)];
+                const V2* near_ = nullptr;
+                float best = 14.f;
+                for (const auto& q : isl_polys[k])
+                    if (const float dep = -dot(q - A.E, A.d); dep > 0.f && dep < best) best = dep, near_ = &q;
+                if (!near_ || vlen(cen - *near_) < 0.7f) continue;
+                const float u = dot(*near_ - A.E, A.r);
+                if (u < A.road_l + 0.8f || u > A.road_r - 0.8f) continue;
+                const V2 at = *near_ + unit(cen - *near_) * 0.6f;
+                post(at, A.d, z_road(at) + 0.15f);
+            }
+        }
+        for (int i = 0; i < n; ++i) {
+            const Arm& A = arms[static_cast<std::size_t>(i)];
+            const float end = med_end[static_cast<std::size_t>(i)];
+            if (!A.median || end < 0.9f || A.med_r - A.med_l < 0.8f) continue;
+            const V2 at = A.xy(0.5f * (A.med_l + A.med_r)) - A.d * (end - 0.7f);
+            post(at, A.d * -1.f, z_road(at) + 0.15f);
+        }
+    }
     // where a zebra's line at depth dep crosses each island (u across its road, sorted pairs)
     auto isl_spans = [&](int ai, float dep, bool raised_only) {
         const Arm& A = arms[static_cast<std::size_t>(ai)];
@@ -7172,6 +7377,15 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
         if (halfw < 0.6f) return;
         const int mz = gen_mat("zebra");
         const V2 nr = right_of(t);
+        if (prm.british) { // broken lines instead: one at a roundabout, two where a slip road joins
+            for (int k = 0; k < (circ ? 1 : 2); ++k)
+                for (float u = -halfw; u + 0.3f <= halfw; u += 0.9f) {
+                    const V2 o = c - t * (0.5f * static_cast<float>(k));
+                    paint_strip({o + nr * u, o + nr * (std::min)(u + 0.6f, halfw)}, 0.1f, 0.022f, mz, 0.3f);
+                }
+            ++res.give_ways;
+            return;
+        }
         const int cnt = (std::max)(2, static_cast<int>((2.f * halfw) / 0.75f));
         const float step = 2.f * halfw / static_cast<float>(cnt);
         for (int k = 0; k < cnt; ++k) {
@@ -8636,6 +8850,7 @@ void note_scalars(P& p, F&& f) {
     f("ring_at", p.ring_at);
     f("dome", p.dome);
     f("stop_lines", p.stop_lines);
+    f("british", p.british);
     f("refuges", p.refuges);
     f("island_style", p.island_style);
     f("z_offset", p.z_offset);
@@ -8729,6 +8944,11 @@ std::string junction_note_text(const JunctionResult& r, const std::filesystem::p
     if (!p.corner_radii.empty()) {
         o << "#fed corners";
         for (const float c : p.corner_radii) o << ' ' << num(c);
+        o << '\n';
+    }
+    if (!p.through.empty()) {
+        o << "#fed through";
+        for (const auto id : p.through) o << ' ' << id;
         o << '\n';
     }
     if (!p.main_roads.empty()) {
@@ -8880,6 +9100,8 @@ bool read_junction_note(const std::filesystem::path& sco, const std::filesystem:
             for (float v = 0.f; s >> v;) out.arm_ang.push_back(v);
         } else if (k == "corners") {
             for (float v = 0.f; s >> v;) p.corner_radii.push_back(v);
+        } else if (k == "through") {
+            for (std::int32_t v = 0; s >> v;) p.through.push_back(v);
         } else if (k == "main") {
             for (std::int32_t v = 0; s >> v;) p.main_roads.push_back(v);
         } else if (k == "rule") {
@@ -9092,6 +9314,7 @@ void remap_junction_ids(JunctionParams& p, const std::function<std::int32_t(std:
     std::erase_if(p.signals.no_arrow, [&](std::int32_t& id) { return one(id); });
     std::erase_if(p.signals.manual, [&](JunctionSignalManual& m) { return one(m.spline_id); });
     std::erase_if(p.main_roads, [&](std::int32_t& id) { return one(id); });
+    std::erase_if(p.through, [&](std::int32_t& id) { return one(id); });
     std::erase_if(p.routes, [&](JunctionRoute& t) {
         const bool a = one(t.from_spline), b = one(t.to_spline);
         return a || b;
@@ -9302,7 +9525,11 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
                                                 {"yhatch", 238, 196, 36, 0, 8},   {"dash", 235, 238, 240, 4, 36},
                                                 {"bikedash", 46, 150, 84, 0, 43},
                                                 {"kerbyellow", 232, 188, 30, 0, 64}, {"grass", 84, 122, 56, 0, 64},
-                                                {"bikered", 172, 62, 50, 0, 43}};
+                                                {"bikered", 172, 62, 50, 0, 43},
+                                                {"tactile", 214, 176, 52, 0, 64},    {"tactilebuff", 206, 180, 128, 0, 64},
+                                                {"tactilered", 168, 66, 54, 0, 64},  {"gbyellow", 250, 190, 20, 0, 64},
+                                                {"gbblue", 16, 84, 170, 0, 64},      {"gbwhite", 240, 240, 236, 0, 64},
+                                                {"gbblack", 26, 26, 28, 0, 64}};
             const Paint* pt = &kPaints[0];
             for (const auto& k : kPaints)
                 if (m.generated == k.kind) pt = &k;
@@ -9322,7 +9549,12 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
             for (int y = 0; y < H; ++y)
                 for (int x = 0; x < W; ++x) {
                     const bool paint = x >= pt->x0 && x < pt->x1;
-                    const unsigned char px[4] = {pt->b, pt->g, pt->r, static_cast<unsigned char>(paint ? 255 : 0)}; // (BGRA)
+                    unsigned char px[4] = {pt->b, pt->g, pt->r, static_cast<unsigned char>(paint ? 255 : 0)}; // (BGRA)
+                    if (m.generated.rfind("tactile", 0) == 0) { // blisters 5 cm apart (0.4 x 0.1 m of it), lit from one side
+                        const int bx = x % 8 - 4, by = y % 8 - 4, r2 = bx * bx + by * by;
+                        const int d = r2 <= 6 ? (bx + by < 0 ? 26 : 6) : r2 <= 12 && bx + by > 0 ? -44 : 0;
+                        for (int c = 0; c < 3; ++c) px[c] = static_cast<unsigned char>((std::clamp)(px[c] + d, 0, 255));
+                    }
                     tf.write(reinterpret_cast<const char*>(px), 4);
                 }
             mat.texture = zname;
@@ -9363,7 +9595,7 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
     std::vector<std::pair<std::string, int>> paint_alpha;
     {
         const auto is_paint = [&](std::size_t m) {
-            static const std::set<std::string> kPaint{"zebra", "hatch", "yellow", "yhatch", "dash", "bikedash", "bikered"};
+            static const std::set<std::string> kPaint{"zebra", "hatch", "yellow", "yhatch", "dash", "bikedash", "bikered", "tactile", "tactilebuff", "tactilered"};
             return m < r.materials.size() && kPaint.count(r.materials[m].generated) > 0;
         };
         const auto pick = [&](bool painted) {

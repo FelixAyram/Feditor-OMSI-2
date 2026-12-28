@@ -218,6 +218,30 @@ static int preview_test(int argc, char** argv) {
     for (const auto& n : p->nearby) std::printf(" %s (%.0f m)", n.ref.c_str(), n.metres);
     std::printf("\n");
 
+    if (const char* v = std::getenv("PREVIEW_DEPOT")) { // a depot some way from the line's start, by a place drawn: the edits for "make" with GEN_EDITS
+        const V2d at = p->lines[0].pts.front();
+        std::vector<std::int64_t> d;
+        for (const double far_ : {500.0, 900.0}) {
+            double best = 1e18;
+            std::pair<std::int64_t, std::int64_t> n{};
+            for (const auto& st : p->streets)
+                for (std::size_t i = 0; i + 1 < st.nodes.size() && !st.path && !st.tunnel && !st.bridge && st.highway == "residential"; ++i)
+                    if (const double l = len(st.pts[i + 1] - st.pts[i]), e = std::fabs(len(st.pts[i] - at) - far_); st.on[i] != 2 && l > 40 && e < best &&
+                        !depot_ways(*p, {st.nodes[i], st.nodes[i + 1]}).empty())
+                        best = e, n = {st.nodes[i], st.nodes[i + 1]};
+            if (d.empty()) d = {n.first, n.second};
+            else d.push_back(n.first);
+        }
+        RouteEdits o;
+        o.depot = d;
+        const auto w = depot_ways(*p, d);
+        for (const auto& s : w) o.add.insert(s);
+        std::ofstream g(v);
+        write_edits(g, o);
+        std::printf("depot: %zu nodes, %zu segments of its ways\n", d.size(), w.size());
+        return w.empty();
+    }
+
     // a street more, another with other lanes
     RouteEdits e;
     for (const char* kind : {"motorway", "busway", "primary", "residential"}) {
@@ -436,6 +460,7 @@ int main(int argc, char** argv) {
     o.max_tiles = std::atoi(argv[4]);
     o.nearby_lines = std::atoi(argv[5]) != 0;
     if (const char* v = std::getenv("GEN_GTFS")) o.gtfs_zip = v;
+    if (const char* v = std::getenv("GEN_AI")) o.ai_map = v, o.ai_depot = "*"; // another map's traffic
     if (const char* v = std::getenv("GEN_EDITS")) {
         std::ifstream f(v, std::ios::binary);
         read_edits(f, o.edits);

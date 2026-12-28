@@ -17,7 +17,7 @@ const PaintFile kPaint[paint_count] = {{"f4c_linea.tga", true},     {"f4c_cordon
                                        {"f4c_hormigon.tga", false}, {"f4c_ladrillo.tga", false}, {"f4c_azulejo.tga", false},  {"f4c_luz.tga", false},
                                        {"f4c_baranda.tga", true},   {"f4c_reticulado.tga", true}, {"f4c_blanco.tga", false},  {"f4c_lomo.tga", false},
                                        {"f4c_cebra.tga", false},    {"f4c_losa.tga", false},    {"f4c_colores.tga", false},  {"f4c_parada.tga", false},
-                                       {"f4c_barrera.tga", false}};
+                                       {"f4c_barrera.tga", false},  {"f4c_asfalto.tga", false}};
 
 bool is_paint(const std::string& file) {
     return std::any_of(std::begin(kPaint), std::end(kPaint), [&](const auto& p) { return file == p.name; });
@@ -111,6 +111,8 @@ bool draw(int k, const fs::path& f) {
     }
     case paint_concrete:
         return save(f, 256, 256, [](int x, int y) { return dirty(concrete(x, y, 11), y < 2 || x < 2 ? -26.f : 0.f); });
+    case paint_asphalt:
+        return save(f, 256, 256, [](int x, int y) { return Px{96 + (rnd(x, y, 41) - 0.5f) * 34.f, 97 + (rnd(x, y, 41) - 0.5f) * 34.f, 99 + (rnd(x, y, 41) - 0.5f) * 34.f}; });
     case paint_slab:
         return save(f, 256, 256, [](int x, int y) { return dirty(concrete(x, y, 17), (y % 128 < 3 ? -46.f : 10.f)); });
     case paint_brick:

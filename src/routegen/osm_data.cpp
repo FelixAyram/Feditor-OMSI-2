@@ -1426,7 +1426,7 @@ std::vector<Feed> find_feeds(const CityHit& city, const fs::path& cache, std::st
         if (at(c_type) != "gtfs" || at(c_st) == "deprecated" || at(c_s).empty()) continue;
         const double s = std::strtod(at(c_s).c_str(), nullptr), n = std::strtod(at(c_n).c_str(), nullptr), w = std::strtod(at(c_w).c_str(), nullptr),
                      o = std::strtod(at(c_e).c_str(), nullptr);
-        if (la < s || la > n || lo < w || lo > o) continue;
+        if (la < s - 0.09 || la > n + 0.09 || lo < w - 0.12 || lo > o + 0.12) continue; // (or ends some 10 km short of its middle: the next region's, that comes in)
         // (another country's: a stray stop at 0, 0 makes a small town's box span half the world)
         if (!cc.empty() && !at(c_cc).empty() && at(c_cc) != cc) continue;
         if (at(c_cc).empty() && (n - s) * (o - w) > 60.0) continue;
@@ -1937,6 +1937,99 @@ std::vector<LineVariant> find_official(std::vector<LineVariant> osm, const fs::p
 
 std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& line, std::string& err) { return search_gtfs(zip, line, nullptr, err); }
 
+// What an agency's file leaves out of a numbered line: ATC of La Spezia has the way back of its A as a route with no number,
+// "Aulla". A way without its return takes it from such a route, where that one goes from its end to its beginning by the
+// same stops. And a line that comes back to where it began is told by the place it goes to, not by the terminal it left.
+static void complete_ways(Zip& z, const fs::path& zip, std::vector<LineVariant>& out) {
+    if (out.empty() || out.size() > 40 || z.size_of("stop_times.txt") > (300ull << 20)) return;
+    std::set<std::string> bare, buses;
+    z.table("routes.txt", {"route_id", "route_short_name", "route_long_name", "route_type"}, [&](const auto& r) {
+        if (!bus_type(trimmed(r[3]))) return true;
+        buses.insert(r[0]);
+        if (trimmed(r[1]).empty()) bare.insert(r[0]);
+        return true;
+    });
+    struct Run {
+        std::string head;
+        int n = 1;
+        std::vector<std::pair<int, std::string>> stops;
+    };
+    std::map<std::string, Run> runs; // by trip
+    for (const auto& v : out) runs[v.gtfs_shape];
+    std::map<std::string, std::string> first_of; // a way of a route without a number -> the trip looked at
+    z.table("trips.txt", {"route_id", "trip_id", "trip_headsign", "direction_id", "shape_id"}, [&](const auto& r) {
+        if (!bare.count(r[0]) || r[4].empty()) return true;
+        const auto [i, fresh] = first_of.try_emplace(r[0] + "\n" + r[3] + "\n" + r[4], r[1]);
+        if (fresh) runs[r[1]].head = r[2];
+        else ++runs[i->second].n;
+        return true;
+    });
+    z.table("stop_times.txt", {"trip_id", "stop_id", "stop_sequence"}, [&](const auto& r) {
+        if (const auto i = runs.find(r[0]); i != runs.end()) i->second.stops.emplace_back(std::atoi(r[2].c_str()), r[1]);
+        return true;
+    });
+    std::map<std::string, GtfsStop> stops;
+    z.table("stops.txt", {"stop_id", "stop_name", "stop_lat", "stop_lon"}, [&](const auto& r) {
+        stops[r[0]] = {r[1], std::strtod(r[2].c_str(), nullptr), std::strtod(r[3].c_str(), nullptr)};
+        return true;
+    });
+    std::map<std::string, std::vector<const GtfsStop*>> way;
+    for (auto& [t, r] : runs) {
+        std::sort(r.stops.begin(), r.stops.end());
+        auto& w = way[t];
+        for (const auto& [q, id] : r.stops)
+            if (const auto i = stops.find(id); i != stops.end()) w.push_back(&i->second);
+    }
+    const auto apart = [](const GtfsStop* a, const GtfsStop* b) { return metres(a->lat, a->lon, b->lat, b->lon); };
+    const auto along = [&](const std::vector<const GtfsStop*>& a, const std::vector<const GtfsStop*>& b) { // how many of a's stops b has too (0..1)
+        std::size_t n = 0;
+        for (const auto* s : a) n += std::any_of(b.begin(), b.end(), [&](const GtfsStop* o) { return apart(s, o) < 250; });
+        return a.empty() ? 0.0 : static_cast<double>(n) / static_cast<double>(a.size());
+    };
+    const std::size_t had = out.size();
+    for (std::size_t i = 0; i < had; ++i) {
+        const auto w = way[out[i].gtfs_shape];
+        if (w.size() < 4 || out[i].ref.empty()) continue;
+        if (apart(w.front(), w.back()) < 350) {
+            double away = 0;
+            for (const auto* s : w) away = (std::max)(away, apart(w.front(), s));
+            if (away < 800) continue;
+            std::size_t best = 0;
+            for (std::size_t k = 0; k < w.size(); ++k)
+                if (apart(w.front(), w[k]) > away * 0.85 && (!best || std::fabs(k - w.size() * 0.5) < std::fabs(best - w.size() * 0.5))) best = k;
+            std::string name = w[best]->name;
+            while (!name.empty() && (name.back() == '.' || name.back() == ' ')) name.pop_back();
+            out[i].turn = out[i].to = name;
+            out[i].name = out[i].ref + " -> " + name + " (" + tr_lit("circular") + ")";
+            continue;
+        }
+        const bool back = std::any_of(out.begin(), out.end(), [&](const LineVariant& o) {
+            const auto& q = way[o.gtfs_shape];
+            return o.ref == out[i].ref && o.op == out[i].op && q.size() > 1 && apart(q.front(), w.back()) < 900 && apart(q.back(), w.front()) < 900;
+        });
+        if (back) continue;
+        const std::string* pick = nullptr;
+        double most = 0;
+        for (const auto& [key, t] : first_of) {
+            const auto& q = way[t];
+            if (q.size() < 4 || apart(q.front(), w.back()) > 700 || apart(q.back(), w.front()) > 700) continue;
+            const double a = along(q, w), b = along(w, q);
+            if (a < 0.75 || b < 0.65) continue;
+            if (const double c = a + b + 0.02 * (std::min)(runs[t].n, 20); c > most) most = c, pick = &t;
+        }
+        if (!pick) continue;
+        const auto& q = way[*pick];
+        LineVariant v = out[i];
+        v.gtfs_shape = *pick, v.gtfs_zip = zip;
+        v.from = q.front()->name, v.to = q.back()->name;
+        v.name = v.ref + " -> " + (runs[*pick].head.empty() ? v.to : runs[*pick].head);
+        v.lat = q.front()->lat, v.lon = q.front()->lon;
+        v.stops = static_cast<int>(q.size()), v.part = 0;
+        log::info("gtfs: the way back of " + out[i].name + " is in a route without a number: " + v.name);
+        out.push_back(std::move(v));
+    }
+}
+
 std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& line, const CityHit* near_, std::string& err, const IndexLine* of) {
     std::vector<LineVariant> out;
     err.clear();
@@ -2282,6 +2375,7 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
         out.push_back(std::move(r.v));
     }
     if (out.empty()) err = tr_lit("Ese GTFS no tiene esa línea");
+    if (few) complete_ways(z, zip, out);
     return out;
 }
 

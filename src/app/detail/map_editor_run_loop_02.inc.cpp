@@ -224,6 +224,10 @@
                 const bool ok = omsi::routegen::set_depot_bus(cfg.global.root / "ailists.cfg", hub.bus);
                 panel.set_status(ok ? omsi::ui::i18n::tr_lit("Bus cambiado: se aplica al guardar el mapa")
                                     : omsi::ui::i18n::tr_lit("Este mapa no tiene un depósito de buses en ailists.cfg"));
+            } else if (hub.kind == omsi::ui::map_hub::Request::Kind::SetTraffic) {
+                const bool ok = omsi::routegen::use_ai_source(cfg.global.root, cfg.omsi_root, {hub.ai_map, hub.ai_depot});
+                panel.set_status(ok ? omsi::ui::i18n::tr_lit("Tránsito cambiado: se aplica al guardar el mapa y volver a abrirlo")
+                                    : omsi::ui::i18n::tr_lit("Del mapa elegido no hay autos ni buses instalados: quedan los de siempre."));
             } else if (hub.kind == omsi::ui::map_hub::Request::Kind::Reload && !live_now.empty()) {
                 // files of the live map were put right under the edit copy: read it again (unsaved edits are dropped)
                 map::g_workspace_discard_on_exit = true;

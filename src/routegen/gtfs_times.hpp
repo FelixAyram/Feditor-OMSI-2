@@ -33,6 +33,7 @@ struct TourLeg {
 // The day of each bus: after a way it takes the next one that leaves from where it is. follows(a, b): can the bus that
 // ends a begin b? longest: how long it may stand waiting, seconds.
 [[nodiscard]] std::vector<std::vector<TourLeg>> plan_tours(const std::vector<const LineTimes*>& ways, int day_bit,
-                                                           const std::function<bool(int, int)>& follows, int longest);
+                                                           const std::function<bool(int, int)>& follows, int longest,
+                                                           const std::function<bool(int, int)>& part = {}); // part(a, b): b is the rest of the way a begins
 
 } // namespace omsi::routegen

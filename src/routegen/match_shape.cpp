@@ -391,6 +391,30 @@ std::vector<std::int64_t> match_shape(const OsmData& d, const Frame& fr, const s
             std::vector<std::int64_t> leg;
             if (const auto it = r.find(s.a); it != r.end())
                 for (std::int64_t n = s.a; n != out.back(); n = segs[static_cast<std::size_t>(r.at(n).second)].a) leg.push_back(n);
+            if (leg.empty()) { // (it turns round where nobody may, in the middle of a street: on foot, so to say)
+                std::unordered_map<std::int64_t, std::vector<std::pair<std::int64_t, double>>> any_way;
+                for (const auto& [n, v] : out_of)
+                    for (const int k : v) {
+                        const Seg& e = segs[static_cast<std::size_t>(k)];
+                        any_way[e.a].emplace_back(e.b, e.l), any_way[e.b].emplace_back(e.a, e.l * 3);
+                    }
+                std::unordered_map<std::int64_t, std::pair<double, std::int64_t>> got{{out.back(), {0.0, 0}}};
+                std::set<std::pair<double, std::int64_t>> todo{{0.0, out.back()}};
+                while (!todo.empty()) {
+                    const auto [c, n] = *todo.begin();
+                    todo.erase(todo.begin());
+                    if (n == s.a || c > 6000) break;
+                    for (const auto& [to, l] : any_way[n]) {
+                        const auto had = got.find(to);
+                        if (had != got.end() && had->second.first <= c + l) continue;
+                        if (had != got.end()) todo.erase({had->second.first, to});
+                        got[to] = {c + l, n};
+                        todo.insert({c + l, to});
+                    }
+                }
+                if (got.count(s.a))
+                    for (std::int64_t n = s.a; n != out.back(); n = got.at(n).second) leg.push_back(n);
+            }
             if (leg.empty()) leg.push_back(s.a); // (no way at all: a gap there, and what follows stays)
             out.insert(out.end(), leg.rbegin(), leg.rend());
         }

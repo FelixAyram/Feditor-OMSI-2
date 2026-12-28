@@ -3047,8 +3047,22 @@ void HelloO3dRenderer::populate_command_list() {
         static thread_local std::vector<std::size_t> zlist;
         zlist.clear();
         const float px_per_unit = 0.5f * scene_vp.Height / (std::max)(std::tan(d.camera_fov_y * 0.5f), 1.e-3f);
+        // (not what a hole is cut in: with its depth there already, what shows through the hole was never drawn)
+        static thread_local std::vector<std::size_t> holes;
+        holes.clear();
+        for (const std::size_t i : lists.presurface_alpha)
+            if (!d.mesh_chunks[i].alpha_batches.empty() && d.mesh_chunks[i].aabb_cache_valid) holes.push_back(i);
+        const auto cut = [&](const GpuMeshChunk& c) {
+            return std::any_of(holes.begin(), holes.end(), [&](std::size_t h) {
+                const auto& o = d.mesh_chunks[h];
+                for (int k = 0; k < 3; ++k)
+                    if (o.aabb_cache_min[k] > c.aabb_cache_max[k] + 0.05f || o.aabb_cache_max[k] < c.aabb_cache_min[k] - 0.05f) return false;
+                return true;
+            });
+        };
         for (const std::size_t i : lists.surface_opaque) {
             const auto& c = d.mesh_chunks[i];
+            if (!holes.empty() && c.aabb_cache_valid && cut(c)) continue;
             if (c.screen_space || c.wind_sway || c.decal || c.render_phase == WorldRenderPhase::OnSurface ||
                 !c.aabb_cache_valid)
                 continue;

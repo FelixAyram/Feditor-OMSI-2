@@ -789,6 +789,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     far_lights = rec.far_lights;
     pal = rec.pal;
     pal.style = kept_style(lib_dir); // (null: a map made before there were any)
+    british = pal.style && pal.style->cc == "GB";
     apart = rec.apart, mouths = rec.mouths, corner_r = rec.corner_r;
     const auto cfg = map_dir / "global.cfg";
     const auto have = map::load_global_map(cfg);

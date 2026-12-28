@@ -49,11 +49,13 @@ add_library(omsi_core
     src/routegen/crossing_read.cpp
     src/routegen/cross_case.cpp
     src/routegen/art.cpp
+    src/routegen/signs.cpp
     src/routegen/fronts.cpp
     src/routegen/footprints.cpp
     src/routegen/house_shapes.cpp
     src/routegen/city_look.cpp
     src/routegen/street_look.cpp
+    src/routegen/ai_source.cpp
     src/routegen/omsi_textures.cpp
     src/routegen/route_edits.cpp
     src/routegen/route_preview.cpp
@@ -115,6 +117,7 @@ add_library(omsi_core
     src/editor/junction_signals.cpp
     src/editor/street_section.cpp
     src/editor/street_paint.cpp
+    src/editor/street_walk.cpp
     src/editor/street_objects.cpp
     src/editor/mesh_shapes.cpp
     src/editor/texture_index.cpp

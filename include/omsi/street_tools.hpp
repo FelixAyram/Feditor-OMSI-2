@@ -127,6 +127,38 @@ struct LevelCrossing {
 [[nodiscard]] fs::path write_object(const editor::JunctionResult& r, const fs::path& dir, const std::string& stem, const fs::path& omsi,
                                     const std::string& extra, std::string& err);
 
+// ---- a way over the street from any sidewalk to any other (street_walk.cpp) ----
+// It lies on whatever is under it (streets, crossings, objects, the ground): only heights are asked for.
+struct WalkOver {
+    float ax = 0, ay = 0, bx = 0, by = 0; // on one sidewalk and on the other
+    float wide = 3.f, deep = 1.3f;        // of the way; how far into the sidewalk its kerb starts to come down
+    // 0 stripes, 1 the same on a table, 2 rows of studs, 3 only the kerbs; drawn from kerb to kerb: 4 a long asphalt hump with worn
+    // stripes, 5 a short round one, 6 a rubber one with posts, 7 yellow studs, 8 a channel for the water
+    int kind = 0;
+    float high = 0.07f; // of 1 and 4 to 6; how deep 8 is
+    bool drop = true;                     // the kerbs brought down
+    int blisters = 1;                     // 0 none, 1 yellow, 2 buff, 3 red
+    fs::path walk_tex, road_tex;          // what lies there ("" grey)
+};
+struct WalkFiles {
+    fs::path cut, slab, paint; // "" not needed
+    float x = 0, y = 0, z = 0; // where they stand, heading 0
+    int kerbs = 0;             // sides where a kerb was found
+};
+// cut is drawn before the ground, as the game's underground stairs: a lid nobody sees hides the kerb that is there, and the
+// lowered one shows in its place. No file of the street is touched.
+[[nodiscard]] WalkFiles make_walk(const WalkOver& w, const std::function<float(float, float)>& height, const fs::path& dir, const std::string& stem, std::string& err);
+// A mark on the ground, a sign on its post, a railing or an island (routegen/signs.hpp has the pictures).
+inline constexpr int symbol_island = 60, symbol_rail = 61;
+struct SymbolOn {
+    float ax = 0, ay = 0, bx = 0, by = 0; // its middle and which way it is driven over; a sign: its foot and who it is turned to; else its ends
+    int what = 0;
+    std::string text = "SLOW";
+    float wide = 2.2f, tall = 2.6f;
+    bool left = false; // they drive on the left
+};
+[[nodiscard]] WalkFiles make_symbol(const SymbolOn& w, const std::function<float(float, float)>& height, const fs::path& dir, const std::string& stem, std::string& err);
+
 // ---- models of our own: in <omsi>\Sceneryobjects\f4_calles ----
 [[nodiscard]] fs::path models_dir(const fs::path& omsi);
 [[nodiscard]] fs::path lamp_sco(const fs::path& omsi, int kind);         // 0 one arm, 1 two arms, 2 wooden pole with cables

@@ -443,6 +443,15 @@
         }
                         }
                         if (ImGui::CollapsingHeader(i18n::tr_lit("Pintura de la calle"))) {
+            if (ImGui::Checkbox(i18n::tr_lit("Estilo británico"), &p.british)) {
+                marks_changed = true;
+                if (p.british) {
+                    p.stop_lines = p.give_way_marks = true;
+                    p.centre_yellow = p.guides_yellow = p.corner_zigzag = false;
+                }
+                p.signals.yellow = p.british ? 3.f : 2.f, p.signals.red_yellow = p.british ? 2.f : 1.f, p.signals.far_side = p.british;
+            }
+            tip(i18n::tr_lit("Como en el Reino Unido: sin semáforo, la calle menor cede el paso con doble línea cortada y un triángulo, y la principal no lleva línea. Con semáforo, la senda peatonal son dos filas de puntos."));
             marks_changed |= ImGui::Checkbox(i18n::tr_lit("Línea de detención"), &p.stop_lines);
             tip(i18n::tr_lit("Una línea blanca sobre los carriles que entran, donde frenan los vehículos (antes de la cebra). En las rotondas, línea de ceda el paso."));
             if (p.kind == 1 || (has.multi_in && p.slip_lanes)) {

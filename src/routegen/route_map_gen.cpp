@@ -15,10 +15,12 @@
 #include "omsi/street_tools.hpp"
 #include "omsi/tt_hof.hpp"
 #include "omsi/tt_loader.hpp"
+#include "routegen/ai_source.hpp"
 #include "routegen/aerial_cross.hpp"
 #include "routegen/crossing_fit.hpp"
 #include "routegen/cross_case.hpp"
 #include "routegen/art.hpp"
+#include "routegen/signs.hpp"
 #include "routegen/photo_read.hpp"
 #include "routegen/extend.hpp"
 #include "routegen/footprints.hpp"
@@ -312,6 +314,7 @@ struct Gen {
     Network net;
     Palette pal;
     bool left_hand = false;
+    bool british = false;    // Britain's marks at the crossings, the zebras and the stops
     bool far_lights = false; // the Americas: traffic lights past the crossing too
     std::vector<Route> routes;
     std::vector<TileKey> tiles; // in the route's order
@@ -998,6 +1001,23 @@ struct Gen {
         return o;
     }
 
+    // What one may drive there, as OpenStreetMap has it: as its sign says it, and in km/h (0: not known)
+    struct Limit {
+        int says = 0;
+        double kmh = 0;
+        bool mph = false;
+    };
+    static Limit limit_of(const Edge& e) {
+        const std::string& v = tag(e.tags, "maxspeed");
+        if (v.empty() || v[0] < '0' || v[0] > '9') return {}; // ("none", "signals")
+        Limit l;
+        l.says = std::atoi(v.c_str());
+        l.mph = v.find("mph") != std::string::npos;
+        if (l.says < 5 || l.says > 130) return {};
+        l.kmh = l.says * (l.mph ? 1.609344 : 1.0);
+        return l;
+    }
+
     // piece i of e with `at` as its place, its lengths k times those on the plane
     map::SplineInst inst(const Edge& e, std::size_t i, V2d at, double k) const {
         const Piece& pc = e.pieces[i];
@@ -1027,6 +1047,7 @@ struct Gen {
             if (ln[q].typ != 0) continue;
             const float d = bus[q] ? 0.f : e.cls.rank == 0 ? 0.25f : e.cls.rank == 1 ? 0.6f : 1.f;
             if (d < 1.f) s.path_rules.push_back({static_cast<std::int32_t>(q), false, "trafficdensity", d, 0});
+            if (const Limit l = limit_of(e); l.kmh > 0) s.path_rules.push_back({static_cast<std::int32_t>(q), false, "speedlimit", static_cast<float>(l.kmh), 0});
         }
         return s;
     }
@@ -1104,6 +1125,7 @@ struct Gen {
     struct Zebra {
         V2d p;
         bool painted = true;
+        bool lights = false; // (those who cross have lights)
         bool lone = false; // (put on its street already)
     };
     std::vector<Zebra> zebras;
@@ -1147,17 +1169,20 @@ struct Gen {
     // (route_map_gen_marks.inc.cpp) what the map or the photo shows painted on the streets
     [[nodiscard]] bool yellow_box(int ci) const;
     void add_marks(map::MapTileData& t);
-    struct RoadNote { // a sign or a hump on a street: 0 stop, 1 give way, 2 hump
+    struct RoadNote { // a sign or a hump on a street: 0 stop, 1 give way, 2 hump, 3 cushions
         V2d p;
         int what;
     };
     std::vector<RoadNote> road_notes;
     std::once_flag notes_once;
+    void load_notes();
     void find_squares(); // (route_map_gen_green.inc.cpp) the green blocks nobody has mapped
     void write_library();
     std::vector<fs::path> check_splines() const; // every .sli the streets name is there: the missing ones made, the log told
     void number_all();
     void list_needs();
+    void turn_rounds();
+    void drop_stubs(std::vector<Step>& steps) const;
     void need_ways(std::vector<Step>& steps);
     struct Deck { V2d p, d; double half = 0, len = 0, z = 0; };
     std::vector<Deck> decks; // the stretches of road on a bridge or a ramp

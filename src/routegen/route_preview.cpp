@@ -1162,6 +1162,79 @@ std::vector<EditSeg> streets_of_tile(const Preview& p, TileXY t) {
     return {out.begin(), out.end()};
 }
 
+std::vector<EditSeg> depot_ways(const Preview& p, const std::vector<std::int64_t>& depot) {
+    std::vector<EditSeg> out;
+    if (depot.size() < 2) return out;
+    struct Go {
+        std::int64_t to;
+        double cost;
+    };
+    std::unordered_map<std::int64_t, std::vector<Go>> next;
+    std::unordered_map<std::int64_t, V2d> lined; // the nodes the lines run by
+    for (const auto& st : p.streets) {
+        if (st.path) continue;
+        const double dear = st.highway == "service" ? 3.0 : st.cls.rank >= 3 ? 1.5 : 1.0;
+        for (std::size_t i = 0; i + 1 < st.nodes.size(); ++i) {
+            const double c = len(st.pts[i + 1] - st.pts[i]) * dear;
+            if (st.cls.fwd > 0) next[st.nodes[i]].push_back({st.nodes[i + 1], c});
+            if (st.cls.back > 0) next[st.nodes[i + 1]].push_back({st.nodes[i], c});
+            if (i < st.on.size() && st.on[i] == 2) lined[st.nodes[i]] = st.pts[i], lined[st.nodes[i + 1]] = st.pts[i + 1];
+        }
+    }
+    const auto way = [&](const std::vector<std::int64_t>& from, std::int64_t to) {
+        std::unordered_map<std::int64_t, std::pair<double, std::int64_t>> got;
+        std::set<std::pair<double, std::int64_t>> todo;
+        for (const auto n : from) got[n] = {0.0, 0}, todo.insert({0.0, n});
+        while (!todo.empty()) {
+            const auto [c, n] = *todo.begin();
+            todo.erase(todo.begin());
+            if (n == to) break;
+            const auto g = next.find(n);
+            if (g == next.end()) continue;
+            for (const auto& s : g->second) {
+                const auto had = got.find(s.to);
+                if (had != got.end() && had->second.first <= c + s.cost) continue;
+                if (had != got.end()) todo.erase({had->second.first, s.to});
+                got[s.to] = {c + s.cost, n};
+                todo.insert({c + s.cost, s.to});
+            }
+        }
+        std::vector<EditSeg> v;
+        if (!got.count(to)) return std::pair{false, v};
+        for (auto n = to; got.at(n).second; n = got.at(n).second) v.push_back(edit_seg(got.at(n).second, n));
+        return std::pair{true, v};
+    };
+    const auto nearest = [&](V2d q) {
+        std::int64_t b = 0;
+        double d = 200;
+        for (const auto& [n, at] : lined)
+            if (const double l = len(at - q); l < d) d = l, b = n;
+        return b;
+    };
+    std::set<EditSeg> all{edit_seg(depot[0], depot[1])};
+    bool first = true;
+    for (const auto& l : p.lines) {
+        if (l.pts.size() < 2 || is_place(l.v)) continue;
+        std::vector<std::int64_t> from{depot[0], depot[1]};
+        std::vector<std::int64_t> by;
+        if (first) by.assign(depot.begin() + 2, depot.end());
+        first = false;
+        by.push_back(nearest(l.pts.front()));
+        for (const auto n : by) {
+            const auto [ok, v] = way(from, n);
+            if (!n || !ok) return {};
+            all.insert(v.begin(), v.end());
+            from = {n};
+        }
+        const auto end = nearest(l.pts.back());
+        const auto [ok, v] = way({end}, depot[0]);
+        if (!end || !ok) return {};
+        all.insert(v.begin(), v.end());
+    }
+    out.assign(all.begin(), all.end());
+    return out;
+}
+
 std::vector<EditSeg> all_of_kind(const Preview& p, int kind) {
     const Look l(p, false);
     std::set<EditSeg> out;

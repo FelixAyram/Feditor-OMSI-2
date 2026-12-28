@@ -8,6 +8,7 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace omsi::routegen {
 
@@ -29,6 +30,10 @@ struct RouteEdits {
     std::set<std::pair<int, int>> add_tiles, drop_tiles; // the map's tiles (grid x, grid y): besides the route's / left out
     std::set<std::string> ai_skip;                       // lines (ref) not wanted as AI traffic
     std::map<std::string, std::string> line_bus;         // line (ref) -> "Vehicles\\...\\x.bus"; the others: Options::bus
+    std::vector<std::int64_t> depot;                     // chosen by hand: the two nodes of its street, then the ones its way
+                                                         // to where the line begins goes by. Empty: the generator chooses
+    std::set<EditSeg> depot_add;                         // which of `add` are there for its ways
+    std::set<std::pair<int, int>> depot_tiles;           // the same of add_tiles
     bool cycleways = true;                               // bike lanes as OpenStreetMap has them
     bool side_houses = true;                             // houses along the streets of `add` too
     bool operator==(const RouteEdits&) const = default;

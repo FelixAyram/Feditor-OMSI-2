@@ -44,6 +44,7 @@ void draw_route_preview();
 bool route_bus_combo(const char* id, std::string& bus);
 [[nodiscard]] std::filesystem::path live_map_dir();
 void request_set_bus(const std::string& bus);
+void request_set_traffic(const std::string& map, const std::string& depot); // of another map, into the open one (ai_source.hpp)
 // for map_merge_ui.cpp
 [[nodiscard]] std::filesystem::path omsi_root_for_merge();
 void request_open_map(const std::filesystem::path& global_cfg);
@@ -53,10 +54,11 @@ void request_reload_map(); // the open one, from its live files (unsaved edits a
 void draw();
 
 struct Request {
-    enum class Kind { None, OpenMap, RestorePoint, SetGeoRef, SetBus, Reload, OpenBeamng } kind = Kind::None;
+    enum class Kind { None, OpenMap, RestorePoint, SetGeoRef, SetBus, SetTraffic, Reload, OpenBeamng } kind = Kind::None;
     std::filesystem::path global_cfg; // OpenMap
     std::filesystem::path omsi_root;  // OpenMap: another OMSI folder than the open one (empty = the same)
     bool view_only = false;           // OpenMap: only to look at
+    std::string ai_map, ai_depot;     // SetTraffic
     std::string point_id;             // RestorePoint
     std::string bus;                  // SetBus: the .bus of the open map's timetable
     double lat = 0.0, lon = 0.0;      // SetGeoRef: the spot under the camera

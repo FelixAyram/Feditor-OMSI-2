@@ -92,6 +92,9 @@ PreviewJob& preview_job();
 [[nodiscard]] std::vector<EditSeg> whole_street(const Preview& p, std::size_t street);
 // Every street of a tile (without service ways and tunnels).
 [[nodiscard]] std::vector<EditSeg> streets_of_tile(const Preview& p, TileXY t);
+// The ways of a depot chosen by hand (RouteEdits::depot): to where each line begins, by the places drawn for the first of
+// them, and from where each ends. Empty: from there no street leads to them.
+[[nodiscard]] std::vector<EditSeg> depot_ways(const Preview& p, const std::vector<std::int64_t>& depot);
 // All of a kind on the map's tiles: 0 Metrobus roads, 1 motorways with their ramps, 2 bike paths, 3 main avenues.
 [[nodiscard]] std::vector<EditSeg> all_of_kind(const Preview& p, int kind);
 
