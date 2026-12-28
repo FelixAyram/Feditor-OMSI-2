@@ -133,7 +133,8 @@ void Gen::add_zebras(map::MapTileData& t) {
         // Britain: a give-way line 1 m before it, zigzags of 2 m strokes either way, as many as the street has room for, straight and even
         int strokes = 0;
         bool table = false; // on a hump: a raised one
-        if (british) {
+        const bool italian = pal.style && pal.style->cc == "IT";
+        {
             load_notes();
             for (const auto& q : road_notes) table = table || (q.what == 2 && len(q.p - z.p) < 7);
             table = table && at > 4 && at < e.length - 4;
@@ -152,7 +153,7 @@ void Gen::add_zebras(map::MapTileData& t) {
                 }
                 if (even) strokes = k;
             }
-        const std::string stem = (british ? (z.lights ? "senda_gb" : "cebra_gb") + std::to_string(strokes) + (table ? "e" : "") + (e.oneway ? "u_" : left_hand ? "_" : "d_") : std::string("cebra_")) + std::to_string(dm);
+        const std::string stem = (british ? (z.lights ? "senda_gb" : "cebra_gb") + std::to_string(strokes) + (table ? "e" : "") + (e.oneway ? "u_" : left_hand ? "_" : "d_") : std::string(table ? "cebra_e" : "cebra_")) + std::to_string(dm);
         {
             std::lock_guard<std::mutex> lk(g_zebra_mu);
             std::error_code ec;
@@ -199,14 +200,15 @@ void Gen::add_zebras(map::MapTileData& t) {
         t.objects.back().rotation_deg.y = static_cast<float>(-std::atan(rise) * 180.0 / kPi);
         ++n;
         if (table) {
-            const std::string under = "meseta_gb_" + std::to_string(dm) + (e.oneway ? "u" : left_hand ? "" : "d");
+            const std::string under = british ? "meseta_gb_" + std::to_string(dm) + (e.oneway ? "u" : left_hand ? "" : "d") : (italian ? "meseta_it_" : "meseta_") + std::to_string(dm);
             {
                 std::lock_guard<std::mutex> lk(g_zebra_mu);
                 std::error_code ec;
                 if (!fs::exists(sco_dir / (under + ".sco"), ec)) {
                     o3d::WritableMesh m;
                     const double w = dm * 0.05 - 0.05;
-                    draw_hump(m, 0, w, 2.95, 0.15, 1.15, e.oneway ? 1 : 3, 0, e.oneway ? std::vector<double>{0.0} : std::vector<double>{(left_hand ? -1 : 1) * w * 0.5, (left_hand ? 1 : -1) * w * 0.5});
+                    if (!british) draw_hump(m, 0, w, 2.95, 0.15, 1.15, 0, italian ? 3 : 4, {});
+                    else draw_hump(m, 0, w, 2.95, 0.15, 1.15, e.oneway ? 1 : 3, 0, e.oneway ? std::vector<double>{0.0} : std::vector<double>{(left_hand ? -1 : 1) * w * 0.5, (left_hand ? 1 : -1) * w * 0.5});
                     if (!write_ground_sco(sco_dir, under, std::move(m))) return;
                 }
             }

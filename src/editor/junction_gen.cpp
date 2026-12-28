@@ -3746,13 +3746,17 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
         const std::size_t i = static_cast<std::size_t>(zb.arm);
         const float th = throat[i], h = zhalf(i);
         zdep[i] = (std::clamp)(th - h - 0.3f, h + 0.9f, (std::max)(kZebraDepth, h + 0.9f)); // (past the stop line)
-        if (raised && zturn[i] == 0.f) {
-            const float want = kZebraDepth + 1.1f, lo = h + 0.2f + kRampLen; // (the ramp from the mouth)
+        const auto* o = arm_opt(arms[i].sp->id);
+        const float asked = o && o->zebra_dep > 0.f ? o->zebra_dep : 0.f;
+        if (raised && std::fabs(zturn[i]) < 0.27f) { // (a few degrees off square: a table is laid square)
+            const float turn = std::exchange(zturn[i], 0.f), h = zhalf(i);
+            const float want = asked > 0.f ? asked : kZebraDepth + 1.1f, lo = h + 0.2f + kRampLen; // (the ramp from the mouth)
             const float fit = th + 0.3f - (h + 0.2f + kRampLen);
-            if (fit >= lo) {
+            if (fit >= lo && asked < fit + 3.f) { // (one asked for much further in than its kerbs go along stays flat, there)
                 zraised[i] = 1;
                 zdep[i] = (std::clamp)(want, lo, fit);
-            }
+            } else
+                zturn[i] = turn;
         }
     }
     // a zebra put by hand this far in (the panel's per road setting, or over the islands): as deep as asked while
@@ -3761,7 +3765,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
     for (const auto& zb : zebras) {
         const std::size_t i = static_cast<std::size_t>(zb.arm);
         const auto* o = arm_opt(arms[i].sp->id);
-        if (!o || o->zebra_dep <= 0.f) continue;
+        if (!o || o->zebra_dep <= 0.f || zraised[i]) continue;
         const float h = zhalf(i);
         auto ok_at = [&](float dep) {
             for (float dd = dep - h; dd <= dep + h + 1e-3f; dd += kSpanStep) {
@@ -4053,6 +4057,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                     }
             }
     };
+    std::vector<std::array<std::uint32_t, 4>> table_bars;
     if (!zebras.empty()) {
         for (const auto& zb : zebras) {
             const Arm& A = arms[static_cast<std::size_t>(zb.arm)];
@@ -4094,6 +4099,19 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                     mo.tri(p00, p11, p10, kMatRoad);
                     mo.tri(p00, p01, p11, kMatRoad);
                 }
+            if (!prm.british) { // yellow bars up its ramps
+                const int bar = gen_mat("yellow");
+                for (const auto& [far_, near_] : {std::pair{tab0 - kRampLen * 0.95f, tab0 - kRampLen * 0.08f}, std::pair{tab1 + kRampLen * 0.95f, tab1 + kRampLen * 0.08f}}) {
+                    const float ul = (std::max)(kerb_u(zb.arm, far_, true), kerb_u(zb.arm, near_, true)) + 0.3f, ur = (std::min)(kerb_u(zb.arm, far_, false), kerb_u(zb.arm, near_, false)) - 0.3f;
+                    for (float u = ul; u + 0.5f <= ur; u += 1.f) {
+                        const V2 q[4] = {P(u, far_), P(u + 0.5f, far_), P(u + 0.5f, near_), P(u, near_)};
+                        std::uint32_t v[4];
+                        for (int i = 0; i < 4; ++i) v[i] = mo.vert(q[i].x, q[i].y, z_road(q[i]) + table_f(zb.arm, i < 2 ? far_ : near_) * h + 0.016f, 0.3f, 0.5f);
+                        table_bars.push_back({v[0], v[1], v[2], static_cast<std::uint32_t>(bar)}); // (laid once the islands stand)
+                        table_bars.push_back({v[0], v[2], v[3], static_cast<std::uint32_t>(bar)});
+                    }
+                }
+            }
             // its sides (where a corner's kerb turns away from the table): faces both ways
             for (const bool left : {true, false})
                 for (std::size_t k = 0; k + 1 < ds.size(); ++k) {
@@ -4112,6 +4130,21 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             ++res.raised_crossings;
         }
     }
+    const auto lay = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c, int g) { // (not where the sidewalk of the next corner lies over it)
+        const auto& V = res.mesh.vertices;
+        float q[3];
+        for (int i = 0; i < 3; ++i) q[i] = (V[a].position[i] + V[b].position[i] + V[c].position[i]) / 3.f;
+        for (const auto& t : res.mesh.triangles) {
+            if (t.material != kMatSide && t.material != kMatKerb && t.material != kMatIsland && t.material != kMatGreen && t.material != kGrassTop) continue;
+            const auto &A = V[t.i0].position, &B = V[t.i1].position, &C = V[t.i2].position;
+            if ((std::max)({A[0], B[0], C[0]}) < q[0] || (std::min)({A[0], B[0], C[0]}) > q[0] || (std::max)({A[1], B[1], C[1]}) < q[1] || (std::min)({A[1], B[1], C[1]}) > q[1]) continue;
+            const float d = (B[0] - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (B[1] - A[1]);
+            if (std::fabs(d) < 1e-6f) continue;
+            const float u = ((q[0] - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (q[1] - A[1])) / d, w = ((B[0] - A[0]) * (q[1] - A[1]) - (q[0] - A[0]) * (B[1] - A[1])) / d;
+            if (u >= 0.f && w >= 0.f && u + w <= 1.f && A[2] + (B[2] - A[2]) * u + (C[2] - A[2]) * w > q[2] - 0.012f) return;
+        }
+        tri_up(a, b, c, g);
+    };
     // --- dropped kerbs: where people cross, painted or not, the kerb comes down to 2 cm and the sidewalk slopes to it, with
     // blister paving behind it (Britain: red at a zebra or lights, buff elsewhere) ---
     if (n >= 3 && (prm.crossings || prm.british)) {
@@ -4151,21 +4184,6 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                     for (const auto v : {row.top[j], row.face[j]}) res.mesh.vertices[v].position[2] = (std::min)(res.mesh.vertices[v].position[2], z_road(row.k[j]) + low[j] - mo.cz);
                 }
                 if (!prm.british && !flush) { // grey plates on the ramp, yellow wings and a yellow strip along its top
-                    const auto lay = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c, int g) { // (not where the sidewalk of the next corner lies over it)
-                        const auto& V = res.mesh.vertices;
-                        float q[3];
-                        for (int i = 0; i < 3; ++i) q[i] = (V[a].position[i] + V[b].position[i] + V[c].position[i]) / 3.f;
-                        for (const auto& t : res.mesh.triangles) {
-                            if (t.material != kMatSide && t.material != kMatKerb && t.material != kMatIsland) continue;
-                            const auto &A = V[t.i0].position, &B = V[t.i1].position, &C = V[t.i2].position;
-                            if ((std::max)({A[0], B[0], C[0]}) < q[0] || (std::min)({A[0], B[0], C[0]}) > q[0] || (std::max)({A[1], B[1], C[1]}) < q[1] || (std::min)({A[1], B[1], C[1]}) > q[1]) continue;
-                            const float d = (B[0] - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (B[1] - A[1]);
-                            if (std::fabs(d) < 1e-6f) continue;
-                            const float u = ((q[0] - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (q[1] - A[1])) / d, w = ((B[0] - A[0]) * (q[1] - A[1]) - (q[0] - A[0]) * (B[1] - A[1])) / d;
-                            if (u >= 0.f && w >= 0.f && u + w <= 1.f && A[2] + (B[2] - A[2]) * u + (C[2] - A[2]) * w > q[2] - 0.012f) return;
-                        }
-                        tri_up(a, b, c, g);
-                    };
                     const auto put = [&](std::size_t j, float a0, float a1, float b0, float b1, const char* kind, float at_j) {
                         const int g = gen_mat(kind);
                         std::uint32_t v[4];
@@ -8177,6 +8195,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
         res.arms.push_back(ai);
     }
     if (prm.links_only) return res;
+    for (const auto& t : table_bars) lay(t[0], t[1], t[2], static_cast<int>(t[3])); // (after every island, so none lies under one)
     {
         // the islands' kerbs: painted yellow (as round the islands and median ends of Buenos Aires), else the kerb
         const int mk = prm.yellow_kerbs ? gen_mat("kerbyellow") : kMatKerb;

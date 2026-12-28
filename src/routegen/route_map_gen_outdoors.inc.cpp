@@ -113,6 +113,42 @@ void add_pergola(o3d::WritableMesh& m, V2d c, V2d d, double z) { // 7 x 3 m of p
     add_block(m, c + r * 1.0, d, 1.4, 0.2, z + 0.4, z + 0.47, 6);
     for (const double a : {-1.1, 1.1}) add_block(m, c + r * 1.0 + d * a, r, 0.17, 0.06, z - 0.3, z + 0.4, 0);
 }
+// A pitch of a camp site, d along it: 0 a mobile home with its veranda, 1 a caravan and its awning, 2 a tent.
+void add_pitch(o3d::WritableMesh& m, V2d c, V2d d, double z, int what, int band) {
+    const V2d r = right_of(d);
+    const auto roof = [&](V2d o, double l, double w, double low, double high, int b) { // two slopes along d and the ends under them
+        const V2d a0 = o - d * l - r * w, a1 = o + d * l - r * w, b0 = o - d * l + r * w, b1 = o + d * l + r * w, t0 = o - d * l, t1 = o + d * l;
+        add_face(m, {at3(a0, low), at3(a1, low), at3(t1, high), at3(t0, high)}, b, true);
+        add_face(m, {at3(b1, low), at3(b0, low), at3(t0, high), at3(t1, high)}, b, true);
+        add_face(m, {at3(a0, low), at3(b0, low), at3(t0, high)}, b, true);
+        add_face(m, {at3(a1, low), at3(b1, low), at3(t1, high)}, b, true);
+    };
+    if (what == 0) {
+        const V2d o = c - r * 0.9;
+        add_block(m, o, d, 3.8, 1.45, z - 0.4, z + 0.35, 1);
+        add_block(m, o, d, 3.9, 1.5, z + 0.35, z + 2.6, 7);
+        roof(o, 4.05, 1.7, z + 2.6, z + 3.15, band);
+        for (const double at : {-2.4, 0.2, 2.6}) add_block(m, o + r * 1.51 + d * at, d, at > 0 && at < 1 ? 0.42 : 0.6, 0.02, at > 0 && at < 1 ? z + 0.4 : z + 1.25, z + 2.25, 1);
+        for (const double at : {-2.4, 2.4}) add_block(m, o - r * 1.51 + d * at, d, 0.6, 0.02, z + 1.25, z + 2.25, 1);
+        add_block(m, o + r * 2.6, d, 2.4, 1.1, z - 0.3, z + 0.3, 6);
+        for (const double at : {-2.3, 2.3}) add_block(m, o + r * 3.6 + d * at, d, 0.05, 0.05, z + 0.3, z + 2.35, 7);
+        add_face(m, {at3(o + r * 1.5 - d * 2.4, z + 2.6), at3(o + r * 1.5 + d * 2.4, z + 2.6), at3(o + r * 3.7 + d * 2.4, z + 2.3), at3(o + r * 3.7 - d * 2.4, z + 2.3)}, band, true);
+    } else if (what == 1) {
+        const V2d o = c - r * 1.2;
+        add_block(m, o, d, 2.5, 1.1, z + 0.45, z + 2.55, 7);
+        add_block(m, o, d, 2.52, 1.12, z + 1.0, z + 1.12, band);
+        for (const double at : {-1.6, 1.6}) add_block(m, o + r * 1.11 + d * at, d, 0.45, 0.02, z + 1.4, z + 2.1, 1);
+        add_block(m, o - d * 0.2, r, 1.0, 0.32, z - 0.05, z + 0.55, 1);
+        add_block(m, o + d * 3.1, d, 0.65, 0.05, z + 0.4, z + 0.5, 1);
+        const V2d q = o + r * 2.35;
+        add_face(m, {at3(o + r * 1.1 - d * 2.0, z + 2.5), at3(o + r * 1.1 + d * 2.0, z + 2.5), at3(q + r * 1.2 + d * 2.0, z + 2.0), at3(q + r * 1.2 - d * 2.0, z + 2.0)}, band, true);
+        for (const double s : {-2.0, 2.0}) add_face(m, {at3(o + r * 1.1 + d * s, z - 0.2), at3(q + r * 1.2 + d * s, z - 0.2), at3(q + r * 1.2 + d * s, z + 2.0), at3(o + r * 1.1 + d * s, z + 2.5)}, band, true);
+    } else {
+        roof(c, 1.9, 1.35, z - 0.1, z + 1.75, band);
+        add_block(m, c + d * 2.9, r, 0.42, 0.3, z + 0.62, z + 0.68, 7);
+        add_block(m, c + d * 2.9, r, 0.05, 0.05, z - 0.2, z + 0.62, 1);
+    }
+}
 } // namespace
 
 // Is it the sand of a playground, or of a pitch laid on it?
@@ -137,7 +173,7 @@ std::vector<std::pair<V2d, double>> Gen::add_outdoors(map::MapTileData& t) {
     const double span = fr.tile_span(), k = fr.scale(t.grid_y);
     const auto inside = [&](V2d p) { return p.x >= org.x && p.y >= org.y && p.x < org.x + span && p.y < org.y + span; };
     const auto here = [&](const Area& a) { return a.hi.x >= org.x && a.hi.y >= org.y && a.lo.x <= org.x + span && a.lo.y <= org.y + span; };
-    if (std::none_of(areas.begin(), areas.end(), [&](const Area& a) { return (a.kind == 8 || a.kind == 4 || a.use == Use::park || a.use == Use::plaza) && here(a); })) return put_here;
+    if (std::none_of(areas.begin(), areas.end(), [&](const Area& a) { return (a.kind == 8 || a.kind == 4 || a.use == Use::park || a.use == Use::plaza || a.use == Use::camp) && here(a); })) return put_here;
     std::map<std::pair<int, int>, std::vector<std::pair<V2d, double>>> full; // by 8 m
     const auto room = [&](V2d p, double r) {
         const auto c = cell(p, 8);
@@ -202,7 +238,7 @@ std::vector<std::pair<V2d, double>> Gen::add_outdoors(map::MapTileData& t) {
     for (const auto& a : areas)
         if (a.kind == 8 && here(a)) sands.push_back(&a);
     std::stable_sort(sands.begin(), sands.end(), [](const Area* a, const Area* b) { return a->use == Use::resort && b->use != Use::resort; });
-    int tents = 0, shades = 0, towers = 0, stones = 0, boards = 0, logs = 0, sets = 0;
+    int tents = 0, shades = 0, towers = 0, stones = 0, boards = 0, logs = 0, sets = 0, pitches = 0;
     for (const Area* one : sands) {
         const Area& a = *one;
         const double x0 = (std::max)(a.lo.x, org.x), x1 = (std::min)(a.hi.x, org.x + span), y0 = (std::max)(a.lo.y, org.y), y1 = (std::min)(a.hi.y, org.y + span);
@@ -319,6 +355,34 @@ std::vector<std::pair<V2d, double>> Gen::add_outdoors(map::MapTileData& t) {
                     ++logs;
                 }
         }
+        if (a.use == Use::camp) { // two rows back to back, then a lane: most of them holiday homes, as by the sea in Italy
+            const Turned b = box_of(a.p);
+            const V2d d = b.d, r = right_of(d);
+            double u0 = 1e18, u1 = -1e18, v0 = 1e18, v1 = -1e18;
+            for (const auto& q : a.p) {
+                u0 = (std::min)(u0, dot(q, d)), u1 = (std::max)(u1, dot(q, d));
+                v0 = (std::min)(v0, dot(q, r)), v1 = (std::max)(v1, dot(q, r));
+            }
+            const bool vans = tag(*a.tags, "tourism") == "caravan_site", tents_only = tag(*a.tags, "caravans") == "no";
+            static constexpr int kCanvas[] = {4, 4, 3, 7, 6, 4, 5, 3};
+            int row = 0;
+            for (double v = v0 + 5; v < v1 - 4; v += row % 2 ? 9.0 : 14.5, ++row)
+                for (int i = 0; u0 + 6 + i * 10.0 < u1 - 5 && pitches < 420; ++i) {
+                    const V2d p = d * (u0 + 6 + i * 10.0) + r * v;
+                    if (!inside(p)) continue;
+                    const unsigned q = hash_of(a.id * 31 + row, i);
+                    const int kind = tents_only ? 2 : vans ? 1 : q % 100 < 55 ? 0 : q % 100 < 78 ? 1 : 2;
+                    if (q % 11 == 0) continue; // (nobody there)
+                    bool ok = open_at(p, 3.4, 0.3) && near_street(p, 220);
+                    for (const V2d o : {d * 4.2, d * -4.2, r * 3.4, r * -3.4}) ok = ok && in_area(a, p + o) && area_at(p + o, 0x3) < 0 && std::fabs(terrain(p + o) - terrain(p)) < 0.7;
+                    if (!ok) continue;
+                    const V2d face = d * (row % 2 ? -1.0 : 1.0); // (its veranda to the lane)
+                    draw(p, [&](o3d::WritableMesh& m, V2d c, double z) { add_pitch(m, c, face, z, kind, kCanvas[(q >> 8) % 8]); });
+                    take(p, 3.6);
+                    ++pitches;
+                }
+            continue;
+        }
         if (a.use != Use::park && a.use != Use::plaza) continue;
         const double size = area_size(a.p);
         if (size < 900) continue;
@@ -353,6 +417,6 @@ std::vector<std::pair<V2d, double>> Gen::add_outdoors(map::MapTileData& t) {
     }
     if (!cells.empty())
         log::info("routegen: tile " + std::to_string(t.grid_x) + " " + std::to_string(t.grid_y) + ": " + std::to_string(tents) + " beach tents, " + std::to_string(shades) + " umbrellas, " +
-                  std::to_string(towers) + " lifeguards, " + std::to_string(boards) + " boards, " + std::to_string(stones) + " rocks, " + std::to_string(logs) + " logs, " + std::to_string(sets) + " tables");
+                  std::to_string(towers) + " lifeguards, " + std::to_string(boards) + " boards, " + std::to_string(stones) + " rocks, " + std::to_string(logs) + " logs, " + std::to_string(sets) + " tables, " + std::to_string(pitches) + " pitches");
     return put_here;
 }

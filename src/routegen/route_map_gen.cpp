@@ -463,7 +463,7 @@ struct Gen {
     }
     std::vector<Rs> rs;
     std::map<std::pair<int, int>, std::vector<int>> rs_grid;
-    enum class Use { none, park, plaza, playground, pitch, cemetery, school, parking, beach, resort, sand, rock };
+    enum class Use { none, park, plaza, playground, pitch, cemetery, school, parking, beach, resort, sand, rock, camp };
     struct Area {
         std::vector<V2d> p;
         V2d lo, hi;

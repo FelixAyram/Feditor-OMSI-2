@@ -598,7 +598,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             body += "way[highway]" + x + ";way[building]" + x + ";way[natural~\"^(wood|water|tree_row|scrub|coastline|grassland|heath|beach|sand|shingle|dune|bare_rock)$\"]" + x +
                     ";way[landuse~\"^(grass|forest|recreation_ground|village_green|residential|farmland|meadow|cemetery|basin|reservoir)$\"]" + x +
                     ";way[leisure~\"^(park|garden|pitch|playground|schoolyard|common|dog_park|recreation_ground|nature_reserve|golf_course|beach_resort)$\"]" + x + ";node[leisure=beach_resort]" + x + ";node[natural=tree]" + x +
-                    ";way[amenity~\"^(parking|school|grave_yard)$\"]" + x + ";way[place=square]" + x +
+                    ";way[amenity~\"^(parking|school|grave_yard)$\"]" + x + ";way[tourism~\"^(camp_site|caravan_site)$\"]" + x + ";rel[type=multipolygon][tourism~\"^(camp_site|caravan_site)$\"]" + x + ";way[place=square]" + x +
                     ";node[amenity~\"^(bench|waste_basket|fountain)$\"]" + x + ";node[historic~\"^(monument|memorial)$\"]" + x +
                     // (the biggest left out: a river's is the whole river)
                     ";rel[type=multipolygon][natural=water]" + x + "(if:count_members()<160)" +
@@ -620,7 +620,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             std::snprintf(fn, sizeof(fn), "osm_%016zx.json", std::hash<std::string>{}(key + version));
             return cache.empty() ? fs::path{} : cache / fn;
         };
-        const fs::path file = named("v10");
+        const fs::path file = named("v11");
         std::string t;
         const auto read_kept = [&](const fs::path& p) {
             if (p.empty() || !fs::exists(p, ec)) return;
@@ -634,7 +634,8 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
                                     "(rel(bw.w)[type=route][route~\"^(bus|trolleybus|minibus)$\"];rel(bw.w)[type=restriction];);out body;"; // (the lines on those streets, without their ways; the turns not allowed)
             for (;;) {
                 t = overpass(ask, err, &job, 3);
-                const fs::path old = [&] { // (without the beaches, or the kerbs either)
+                const fs::path old = [&] { // (without the camp sites, the beaches, or the kerbs either)
+                    if (const auto near_ = named("v10"); !near_.empty() && fs::exists(near_, ec)) return near_;
                     const auto last = named("v9");
                     return !last.empty() && fs::exists(last, ec) ? last : named("v8");
                 }();

@@ -52,6 +52,7 @@ int Gen::kind_of(const Tags& t, Use& use) {
         if (tag(t, "intermittent") == "yes" || std::atoi(tag(t, "layer").c_str()) > 0 || tag(t, "basin") == "infiltration" || tag(t, "basin") == "detention") return -1;
         return 1;
     }
+    if (const std::string& to = tag(t, "tourism"); to == "camp_site" || to == "caravan_site") return use = Use::camp, 2;
     if (n == "wood" || l == "forest") return 4;
     if (n == "beach") {
         const std::string& s = tag(t, "surface");

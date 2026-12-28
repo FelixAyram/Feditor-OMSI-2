@@ -1400,7 +1400,7 @@ void gb_materials(o3d::WritableMesh& m) {
 void draw_hump(o3d::WritableMesh& m, double cx, double hx, double hy, double side, double ramp, int ways, int tone, const std::vector<double>& tri) {
     gb_materials(m);
     const double z0 = -0.02, z1 = 0.055, ix = hx - side, iy = hy - ramp;
-    const int band = tone == 1 ? kGbRedAsphalt : tone == 2 ? kGbRubber : kGbAsphalt;
+    const int band = tone == 1 || tone == 3 ? kGbRedAsphalt : tone == 2 ? kGbRubber : kGbAsphalt;
     const auto P = [&](double x, double y, double z) { return P3{cx + x, y, z}; };
     gb_poly(m, {P(-ix, -iy, z1), P(ix, -iy, z1), P(ix, iy, z1), P(-ix, iy, z1)}, {0, 0, 1}, band);
     for (const int s : {-1, 1}) {
@@ -1414,6 +1414,10 @@ void draw_hump(o3d::WritableMesh& m, double cx, double hx, double hy, double sid
         }
     // the triangles on its ramps, their points up it
     const auto up = [&](double f) { return z0 + (z1 - z0) * f + 0.008; };
+    if (tone >= 3) // yellow bars up its ramps, as in Italy
+        for (const int s : {-1, 1})
+            for (double x = -ix + 0.25; x + 0.5 <= ix; x += 1.0)
+                gb_poly(m, {P(x, s * (hy - ramp * 0.08), up(0.08)), P(x + 0.5, s * (hy - ramp * 0.08), up(0.08)), P(x + 0.5, s * (hy - ramp * 0.95), up(0.95)), P(x, s * (hy - ramp * 0.95), up(0.95))}, {0, 0, 1}, kGbAmber);
     for (const int s : {-1, 1}) {
         if (!(ways & (s < 0 ? 1 : 2))) continue;
         for (const double x : tri)

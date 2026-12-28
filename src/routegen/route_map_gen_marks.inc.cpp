@@ -327,6 +327,38 @@ void Gen::add_marks(map::MapTileData& t) {
             write("STOP", -0.1, 0.8, 4.0);
         });
     }
+    // Italy's: a yellow line between the bay and the lane, BUS across it at both ends
+    for (const auto& s : stops) {
+        if (!pal.style || pal.style->cc != "IT" || s.edge < 0 || s.bare || s.depot || s.plat || s.start_only) continue;
+        const auto& e = net.edges[static_cast<std::size_t>(s.edge)];
+        const double q = s.fwd ? s.s : e.length - s.s, rh = e.cls.road_half();
+        if (e.pieces.empty() || e.cls.bus_lane || e.cls.surf == 3 || rh < 2.8) continue;
+        const Spot mid = spot(e, q);
+        double hl = 0;
+        for (const double h : {9.0, 7.0, 5.0}) {
+            if (hl > 0 || q - h < 1 || q + h > e.length - 1) continue;
+            bool even = true;
+            const double up = (spot(e, q + 1.5).z - spot(e, q - 1.5).z) / 3.0;
+            for (const double o : {-h, h}) {
+                const Spot b = spot(e, q + o);
+                even = even && b.kind == 0 && std::fabs(cross(mid.d, b.p - mid.p)) < 0.25 && std::fabs(b.z - mid.z - up * o) < 0.06;
+            }
+            if (even) hl = h;
+        }
+        if (hl <= 0) continue;
+        const double kerb = left_hand ? -1.0 : 1.0, wide = 2.7;
+        lay(e, q, (s.fwd ? 1.0 : -1.0) * kerb * (rh - 0.1 - wide / 2), !s.fwd, "parada_it_" + std::to_string(static_cast<int>(hl * 2)), [&](o3d::WritableMesh& m) {
+            const double out = -kerb * wide / 2;
+            flat_poly(m, {{out - 0.07, -hl}, {out + 0.07, -hl}, {out + 0.07, hl}, {out - 0.07, hl}}, kPaintYellow);
+            for (const double y : {-hl, hl}) flat_poly(m, {{-wide / 2, y - 0.06}, {wide / 2, y - 0.06}, {wide / 2, y + 0.06}, {-wide / 2, y + 0.06}}, kPaintYellow);
+            for (const double y : {-hl + 2.0, hl - 2.0})
+                for (const auto& g : letter_strokes("BUS", 1.9, 1.6, 0.16)) {
+                    std::vector<V2d> p;
+                    for (const V2d v : g) p.push_back({v.x + kerb * 0.05, y + v.y});
+                    flat_poly(m, std::move(p), kPaintYellow);
+                }
+        });
+    }
     // the signs' own paint, and the humps
     double la = 0, lo = 0;
     fr.to_latlon({0, 0}, la, lo);
@@ -382,10 +414,10 @@ void Gen::add_marks(map::MapTileData& t) {
         if (z.what == 2) {
             if (at < 4 || at > e.length - 4) continue;
             const int dm = static_cast<int>(std::lround(rh * 20));
-            lay(e, at, 0, false, "lomada_" + std::to_string(dm), [&](o3d::WritableMesh& m) {
-                const double w = dm * 0.05 - 0.1;
-                for (const double y : {-1.2, -0.4, 0.4, 1.2}) flat_poly(m, {{-w, y - 0.2}, {w, y - 0.2}, {w, y + 0.2}, {-w, y + 0.2}}, kPaintYellow);
-            });
+            if (std::any_of(zebras.begin(), zebras.end(), [&](const Zebra& q) { return q.painted && len(q.p - z.p) < 7; })) continue; // (add_zebras lays its table)
+            // (rumble strips are mapped one by one, a few metres apart: the first of a row stands for them)
+            if (std::any_of(road_notes.begin(), road_notes.end(), [&](const RoadNote& q) { return &q < &z && q.what == 2 && len(q.p - z.p) < 7; })) continue;
+            lay(e, at, 0, false, "lomo_" + std::to_string(dm), [&](o3d::WritableMesh& m) { draw_hump(m, 0, dm * 0.05 - 0.05, 1.7, 0.15, 0.8, 0, 4, {}); }, true);
             continue;
         }
         const bool at_b = at > e.length * 0.5;

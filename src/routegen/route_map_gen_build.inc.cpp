@@ -1296,9 +1296,27 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
     if (pal.style) p.bike_red = pal.style->paint.bike_red;
     p.yellow_box = yellow_box(ci);
     p.british = british;
-    if (british && p.crossings && !c.signals) { // (a table under its zebras, where the map has a hump there)
+    if (p.crossings && !c.signals) { // (a table under its zebras, where the map has a hump there)
         load_notes();
-        for (const auto& z : road_notes) p.raised_crossings = p.raised_crossings || (z.what == 2 && len(z.p - c.c) < 14);
+        for (const auto& z : road_notes) {
+            if (z.what != 2 || p.raised_crossings || len(z.p - c.c) > 70) continue;
+            bool at = len(z.p - c.c) < 14;
+            for (std::size_t k = 0; k < c.edges.size() && !at; ++k) { // (a wide one's mouths are far from its middle)
+                const auto& e = net.edges[static_cast<std::size_t>(c.edges[k])];
+                const bool b = e.b == ci && e.a != ci;
+                const double reach = (b ? e.cut_b : e.cut_a) + 18; // (the street as mapped, up to the middle: zebra_on's way)
+                double s = 0;
+                for (std::size_t j = 1; j < e.pts.size() && s < reach && !at; ++j) {
+                    const V2d p0 = b ? e.pts[e.pts.size() - j] : e.pts[j - 1], p1 = b ? e.pts[e.pts.size() - 1 - j] : e.pts[j];
+                    double t = 0;
+                    const double l = len(p1 - p0), d = seg_dist(z.p, p0, p1, &t);
+                    at = d < 4.0 && s + t * l < reach;
+                    s += l;
+                }
+            }
+            p.raised_crossings = at;
+            if (at) log::info("routegen crossing " + std::to_string(ci) + ": raised zebras");
+        }
     }
     if (british) { // the two streets of the highest kind go on, the others give way
         int top = -1;
