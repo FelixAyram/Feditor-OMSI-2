@@ -5771,3 +5771,5 @@
 {"A lot", "很多"},
 {"Decoration and backgrounds", "装饰与背景"},
 {"Bridges with their towers and cables, stations, monuments, steeples, wind turbines and what is seen far away, past the map's streets. It comes from what OpenStreetMap has. “A lot” reaches farther and lowers the fps more.", "带塔和缆索的桥梁、车站、纪念碑、钟楼、风力发电机，以及地图道路之外的远景。数据来自 OpenStreetMap。“很多”范围更远，也更降低 fps。"},
+{"Clearer map merging and streets", "合并地图和道路，更清晰"},
+{"Merging two maps no longer mixes them up when they share a name. New streets follow the ground, the view follows the terrain you download, and texture search is tidier.", "合并两张同名地图时不再混淆。新道路贴合地面，视角会跟随下载的地形，纹理搜索也更有条理。"},

@@ -5774,3 +5774,5 @@
 {"A lot", "Sok"},
 {"Decoration and backgrounds", "Díszítés és háttér"},
 {"Bridges with their towers and cables, stations, monuments, steeples, wind turbines and what is seen far away, past the map's streets. It comes from what OpenStreetMap has. “A lot” reaches farther and lowers the fps more.", "Hidak tornyokkal és kábelekkel, állomások, emlékművek, templomtornyok, szélkerekek és ami a távolban, a térkép utcáin túl látszik. Az OpenStreetMap adataiból készül. A „Sok” messzebbre ér, és jobban csökkenti az fps-t."},
+{"Clearer map merging and streets", "Térképek és utcák, érthetőbben"},
+{"Merging two maps no longer mixes them up when they share a name. New streets follow the ground, the view follows the terrain you download, and texture search is tidier.", "Két azonos nevű térkép már nem keveredik össze az egyesítéskor. Az új utcák követik a talajt, a nézet követi a letöltött domborzatot, és a textúrakeresés rendezettebb."},

@@ -35,11 +35,21 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.43](#new-in-143) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.44](#new-in-144) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.44
+
+- **Merging maps:** the summary now comes in English when the editor is not in Spanish. Two maps with the same name no longer show a red box or get mixed up in the list.
+- **New streets:** a street placed with N no longer ends up buried when the ground rises or falls away from where you started.
+- **Real terrain:** when you download the heights, the view follows the ground instead of staying far above or below it.
+- **Texture search:** results always come in the same order, with the winter and other season copies last.
+- **Cut-off windows:** the buttons of four property windows are now fully visible.
+- **Translations:** several texts that stayed in Spanish are now in English: choosing and editing buses, online editing and object information.
+- **Camera controls:** they were explained wrongly in the guide. Press the wheel and drag to turn the camera; drag with the right button to come closer or move away.
 
 ## New in 1.43
 

@@ -5774,3 +5774,5 @@
 {"A lot", "Hodně"},
 {"Decoration and backgrounds", "Výzdoba a pozadí"},
 {"Bridges with their towers and cables, stations, monuments, steeples, wind turbines and what is seen far away, past the map's streets. It comes from what OpenStreetMap has. “A lot” reaches farther and lowers the fps more.", "Mosty s věžemi a lany, nádraží, pomníky, kostelní věže, větrné elektrárny a to, co je vidět v dálce za ulicemi mapy. Vychází z OpenStreetMap. „Hodně“ sahá dál a víc snižuje fps."},
+{"Clearer map merging and streets", "Spojování map a ulice, přehledněji"},
+{"Merging two maps no longer mixes them up when they share a name. New streets follow the ground, the view follows the terrain you download, and texture search is tidier.", "Dvě mapy se stejným názvem se už při spojování nepletou. Nové ulice kopírují terén, pohled sleduje stažený reliéf a hledání textur je přehlednější."},

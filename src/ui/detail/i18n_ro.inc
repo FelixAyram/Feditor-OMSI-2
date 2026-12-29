@@ -5774,3 +5774,5 @@
 {"A lot", "Mult"},
 {"Decoration and backgrounds", "Decor și fundal"},
 {"Bridges with their towers and cables, stations, monuments, steeples, wind turbines and what is seen far away, past the map's streets. It comes from what OpenStreetMap has. “A lot” reaches farther and lowers the fps more.", "Poduri cu turnuri și cabluri, gări, monumente, clopotnițe, turbine eoliene și ce se vede în depărtare, dincolo de străzile hărții. Provine din OpenStreetMap. „Mult” ajunge mai departe și scade mai tare fps-ul."},
+{"Clearer map merging and streets", "Unirea hărților și străzi, mai clar"},
+{"Merging two maps no longer mixes them up when they share a name. New streets follow the ground, the view follows the terrain you download, and texture search is tidier.", "Două hărți cu același nume nu se mai încurcă la unire. Străzile noi urmează terenul, vederea urmează relieful descărcat, iar căutarea texturilor este mai ordonată."},

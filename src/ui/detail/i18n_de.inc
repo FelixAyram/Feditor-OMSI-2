@@ -5760,3 +5760,5 @@
 {"A lot", "Viel"},
 {"Decoration and backgrounds", "Dekoration und Hintergrund"},
 {"Bridges with their towers and cables, stations, monuments, steeples, wind turbines and what is seen far away, past the map's streets. It comes from what OpenStreetMap has. “A lot” reaches farther and lowers the fps more.", "Brücken mit Türmen und Seilen, Bahnhöfe, Denkmäler, Kirchtürme, Windräder und was man in der Ferne sieht, jenseits der Straßen der Karte. Grundlage ist OpenStreetMap. „Viel“ reicht weiter und senkt die FPS stärker."},
+{"Clearer map merging and streets", "Karten und Straßen, klarer"},
+{"Merging two maps no longer mixes them up when they share a name. New streets follow the ground, the view follows the terrain you download, and texture search is tidier.", "Beim Verbinden werden zwei Karten mit gleichem Namen nicht mehr verwechselt. Neue Straßen folgen dem Boden, die Ansicht folgt dem geladenen Gelände, und die Textursuche ist übersichtlicher."},

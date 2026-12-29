@@ -5774,3 +5774,5 @@
 {"A lot", "Çok"},
 {"Decoration and backgrounds", "Süsleme ve arka plan"},
 {"Bridges with their towers and cables, stations, monuments, steeples, wind turbines and what is seen far away, past the map's streets. It comes from what OpenStreetMap has. “A lot” reaches farther and lowers the fps more.", "Kuleleri ve kablolarıyla köprüler, istasyonlar, anıtlar, çan kuleleri, rüzgâr türbinleri ve haritanın sokaklarının ötesinde, uzakta görünenler. OpenStreetMap verilerinden gelir. “Çok” daha uzağa ulaşır ve fps'yi daha fazla düşürür."},
+{"Clearer map merging and streets", "Harita birleştirme ve yollar, daha anlaşılır"},
+{"Merging two maps no longer mixes them up when they share a name. New streets follow the ground, the view follows the terrain you download, and texture search is tidier.", "Aynı adlı iki harita birleştirilirken artık karışmıyor. Yeni yollar zemini izliyor, görünüm indirilen araziyi izliyor ve doku araması daha düzenli."},

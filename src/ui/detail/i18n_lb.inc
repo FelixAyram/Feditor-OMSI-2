@@ -5774,3 +5774,5 @@
 {"A lot", "Vill"},
 {"Decoration and backgrounds", "Dekoratioun an Hannergrond"},
 {"Bridges with their towers and cables, stations, monuments, steeples, wind turbines and what is seen far away, past the map's streets. It comes from what OpenStreetMap has. “A lot” reaches farther and lowers the fps more.", "Brécke mat hiren Tierm a Kabelen, Garen, Monumenter, Kierchtierm, Wandrieder a wat ee wäit ewech gesäit, hannert de Stroosse vun der Kaart. Et kënnt aus OpenStreetMap. „Vill“ geet méi wäit a senkt d'FPS méi."},
+{"Clearer map merging and streets", "Kaarten a Stroossen, méi kloer"},
+{"Merging two maps no longer mixes them up when they share a name. New streets follow the ground, the view follows the terrain you download, and texture search is tidier.", "Zwou Kaarte mam selwechten Numm ginn beim Zesummeleeën net méi verwiesselt. Nei Stroosse follegen dem Buedem, d’Vue follegt dem erofgeluedenen Terrain, an d’Sich no Texturen ass méi uerdentlech."},

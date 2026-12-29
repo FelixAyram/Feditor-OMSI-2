@@ -33,6 +33,8 @@ inline State g;
 inline std::vector<Card> cards() {
     using i18n::tr_lit;
     std::vector<Card> c = {
+        {"merge", tr_lit("Unir mapas y calles, más claro"),
+         tr_lit("Unir dos mapas ya no se confunde si se llaman igual. Las calles nuevas siguen el terreno, la vista acompaña al relieve que bajás y buscar texturas es más ordenado."), Try::None},
         {"bridge", tr_lit("Puentes, estaciones y fondos"),
          tr_lit("Los mapas nuevos traen puentes colgantes, atirantados, de arco y de hierro, andenes, campanarios y monumentos donde los marca OpenStreetMap, y el paisaje sigue más allá del borde del mapa. Vos elegís cuánto: nada, normal o mucho."), Try::None},
         {"tram", tr_lit("Trenes y tranvías en tus mapas"),

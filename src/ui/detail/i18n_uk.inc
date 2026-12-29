@@ -5774,3 +5774,5 @@
 {"A lot", "Багато"},
 {"Decoration and backgrounds", "Декорації та тло"},
 {"Bridges with their towers and cables, stations, monuments, steeples, wind turbines and what is seen far away, past the map's streets. It comes from what OpenStreetMap has. “A lot” reaches farther and lowers the fps more.", "Мости з вежами й тросами, станції, пам'ятники, дзвіниці, вітряки й те, що видно вдалині, за вулицями мапи. За даними OpenStreetMap. «Багато» сягає далі й сильніше знижує fps."},
+{"Clearer map merging and streets", "Об’єднання мап і вулиці: зрозуміліше"},
+{"Merging two maps no longer mixes them up when they share a name. New streets follow the ground, the view follows the terrain you download, and texture search is tidier.", "Дві мапи з однаковою назвою більше не плутаються під час об’єднання. Нові вулиці повторюють рельєф, вигляд іде за завантаженими висотами, а пошук текстур став упорядкованішим."},

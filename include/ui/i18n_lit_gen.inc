@@ -5637,3 +5637,5 @@
 {"El nombre no puede terminar en punto o espacio", "El nombre no puede terminar en punto o espacio", "The name cannot end in a full stop or a space"},
 {"Eje %d  (y %.2f)%s", "Eje %d  (y %.2f)%s", "Axle %d  (y %.2f)%s"},
 {"  motriz", "  motriz", "  driven"},
+{"Unir mapas y calles, más claro", "Unir mapas y calles, más claro", "Clearer map merging and streets"},
+{"Unir dos mapas ya no se confunde si se llaman igual. Las calles nuevas siguen el terreno, la vista acompaña al relieve que bajás y buscar texturas es más ordenado.", "Unir dos mapas ya no se confunde si se llaman igual. Las calles nuevas siguen el terreno, la vista acompaña al relieve que bajás y buscar texturas es más ordenado.", "Merging two maps no longer mixes them up when they share a name. New streets follow the ground, the view follows the terrain you download, and texture search is tidier."},

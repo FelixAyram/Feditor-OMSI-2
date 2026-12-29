@@ -35,11 +35,21 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.43](#novedades-de-la-143) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.44](#novedades-de-la-144) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.44
+
+- **Unir mapas:** el resumen sale en inglés si no usás el editor en español. Además, dos mapas con el mismo nombre ya no muestran un cartel rojo ni se confunden en la lista.
+- **Calles nuevas:** una calle puesta con N ya no queda enterrada cuando el terreno sube o baja lejos de donde empezaste.
+- **Relieve real:** al bajar las alturas, la vista acompaña al terreno en vez de quedar muy arriba o muy abajo.
+- **Buscar texturas:** los resultados salen siempre en el mismo orden, con las copias de invierno y de otras estaciones al final.
+- **Ventanas cortadas:** se ven enteros los botones de cuatro ventanas de propiedades.
+- **Traducciones:** se tradujeron al inglés varios textos que quedaban en español al elegir y editar buses, en el editor en línea y en la información de los objetos.
+- **Controles de la cámara:** estaban mal explicados en la guía. La cámara gira apretando la rueda y se acerca o se aleja arrastrando con el botón derecho.
 
 ## Novedades de la 1.43
 

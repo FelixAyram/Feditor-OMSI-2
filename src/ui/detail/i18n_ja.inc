@@ -5774,3 +5774,5 @@
 {"A lot", "多い"},
 {"Decoration and backgrounds", "装飾と背景"},
 {"Bridges with their towers and cables, stations, monuments, steeples, wind turbines and what is seen far away, past the map's streets. It comes from what OpenStreetMap has. “A lot” reaches farther and lowers the fps more.", "塔とケーブルのある橋、駅、記念碑、鐘楼、風車、そしてマップの道路の先に見える遠景です。OpenStreetMap の情報を使います。「多い」は遠くまで届き、fps がより下がります。"},
+{"Clearer map merging and streets", "マップ結合と道路がわかりやすく"},
+{"Merging two maps no longer mixes them up when they share a name. New streets follow the ground, the view follows the terrain you download, and texture search is tidier.", "同じ名前のマップを結合しても取り違えなくなりました。新しい道路は地面に沿い、視点はダウンロードした地形に合わせて動き、テクスチャ検索も整理されました。"},

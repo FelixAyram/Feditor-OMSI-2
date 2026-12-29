@@ -5774,3 +5774,5 @@
 {"A lot", "많이"},
 {"Decoration and backgrounds", "장식과 배경"},
 {"Bridges with their towers and cables, stations, monuments, steeples, wind turbines and what is seen far away, past the map's streets. It comes from what OpenStreetMap has. “A lot” reaches farther and lowers the fps more.", "탑과 케이블이 있는 다리, 역, 기념물, 종탑, 풍력 발전기, 그리고 맵 도로 너머 멀리 보이는 풍경입니다. OpenStreetMap 자료를 사용합니다. ‘많이’는 더 멀리까지 닿고 fps를 더 낮춥니다."},
+{"Clearer map merging and streets", "맵 합치기와 도로를 더 알기 쉽게"},
+{"Merging two maps no longer mixes them up when they share a name. New streets follow the ground, the view follows the terrain you download, and texture search is tidier.", "이름이 같은 두 맵을 합칠 때 더 이상 혼동되지 않습니다. 새 도로는 지면을 따르고, 시점은 내려받은 지형을 따라가며, 텍스처 검색도 정돈되었습니다."},
