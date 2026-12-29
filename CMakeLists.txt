@@ -55,6 +55,7 @@ add_library(omsi_core
     src/routegen/footprints.cpp
     src/routegen/house_shapes.cpp
     src/routegen/city_look.cpp
+    src/routegen/decor_shapes.cpp
     src/routegen/street_look.cpp
     src/routegen/ai_source.cpp
     src/routegen/object_lists.cpp

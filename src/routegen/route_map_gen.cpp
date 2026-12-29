@@ -25,6 +25,7 @@
 #include "omsi/street_tools.hpp"
 #include "routegen/photo_read.hpp"
 #include "routegen/extend.hpp"
+#include "routegen/decor_shapes.hpp"
 #include "routegen/footprints.hpp"
 #include "routegen/fronts.hpp"
 #include "routegen/house_shapes.hpp"
@@ -1394,6 +1395,35 @@ struct Gen {
     std::atomic<bool> lamps_told{false};
     void add_parked(map::MapTileData& t);
     void add_pillars(map::MapTileData& t);
+    // (route_map_gen_decor.inc.cpp) great bridges, stations, landmarks, and what lies past the map's edge
+    struct Far { // what the servers told of it
+        OsmData osm;
+        std::vector<Footprint> prints;
+        bool lacking = false;
+    };
+    struct DecorMark {
+        decor::Mark m;
+        V2d p;
+        double heading = 0;
+        int area = -1;
+    };
+    std::shared_ptr<std::atomic<bool>> far_stop = std::make_shared<std::atomic<bool>>(false);
+    struct StopFar { // (before the future is waited for)
+        std::shared_ptr<std::atomic<bool>> s;
+        ~StopFar() { *s = true; }
+    };
+    std::future<std::unique_ptr<Far>> far_;
+    StopFar far_end{far_stop};
+    std::map<TileKey, std::vector<std::string>> decor_whole; // models at a tile's middle, their heights the world's
+    std::map<TileKey, std::vector<DecorMark>> decor_marks;
+    std::set<int> no_pillars; // edges on a bridge with towers of its own
+    bool far_lacking = true; // the decoration has nothing to go by
+    bool adding = false; // tiles to a map that is there already
+    [[nodiscard]] int far_rings() const;
+    void fetch_decor();
+    void plan_decor();
+    void add_decor(map::MapTileData& t);
+    static void clear_far(const fs::path& scos, const std::vector<TileKey>& on);
     void place_stops();
     // from p to the nearest other street: its asphalt, or its sidewalk where that is one (the strip of a metre at most
     // that an avenue has beside a bus road is the ground its platforms stand on)
@@ -1514,6 +1544,7 @@ struct Gen {
 #include "routegen/route_map_gen_prints.inc.cpp"
 #include "routegen/route_map_gen_houses.inc.cpp"
 #include "routegen/route_map_gen_walls.inc.cpp"
+#include "routegen/route_map_gen_decor.inc.cpp"
 #include "routegen/route_map_gen_edits.inc.cpp"
 #include "routegen/route_map_gen_picture.inc.cpp"
 #include "routegen/route_map_gen_kept.inc.cpp"

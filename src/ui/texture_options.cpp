@@ -51,6 +51,19 @@ bool draw_street_paint(int& paint) {
     return changed;
 }
 
+bool draw_decor(int& decor) {
+    using i18n::tr_lit;
+    const char* names[3] = {tr_lit("Nada"), tr_lit("Normal"), tr_lit("Mucho")};
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(tr_lit("Decoración y fondos"));
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth((std::min)(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 11.f));
+    const bool changed = ImGui::Combo("##decor", &decor, names, 3);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", tr_lit("Puentes con sus torres y cables, estaciones, monumentos, campanarios, molinos y lo que se ve a lo lejos, más allá de las calles del mapa. Sale de lo que figura en OpenStreetMap. Mucho llega más lejos y baja más los fps."));
+    return changed;
+}
+
 bool draw_train_source(const std::filesystem::path& root, std::string& train, std::string& tram) {
     using i18n::tr_lit;
     static std::filesystem::path s_root;

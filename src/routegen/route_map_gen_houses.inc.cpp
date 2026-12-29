@@ -502,7 +502,9 @@ void Gen::plan_houses() {
         const std::string& kind = tag(*a.tags, "building");
         const std::string& group = tag(*a.tags, "overture");
         const Told said = ai < told.size() ? told[ai] : Told{};
-        const bool canopy = kind == "roof" || kind == "carport"; // (a petrol station's: no house, nor room for one)
+        static const std::set<std::string> kLandmarks{"obelisk", "lighthouse", "chimney", "water_tower", "silo", "storage_tank", "gasometer"};
+        // (what the decoration draws as what it is: no house there)
+        const bool canopy = kind == "roof" || kind == "carport" || (opt.decor > 0 && !far_lacking && !adding && kLandmarks.count(tag(*a.tags, "man_made"))); // (a petrol station's: no house, nor room for one)
         if (area < 15 || canopy || (said.placed ? on_path(c) || std::any_of(a.p.begin(), a.p.end(), on_path) : road_gap(c) < 0 || on * 3 > static_cast<int>(a.p.size())) || !may_build(a.p)) {
             area_out[ai] = canopy ? 2 : 1;
             tell(area < 15 ? "small" : canopy ? "canopy" : !may_build(a.p) ? "edits" : said.placed ? "path" : "street", a.p);

@@ -63,6 +63,7 @@ struct Options {
     bool lamps = true;
     bool parked = true;                  // Generic/car_park.sco spaces along the kerbs with a parking strip
     bool signals = true;
+    int decor = 1;                       // great bridges, stations, landmarks, the country past the edge: 0 none, 1 usual, 2 a lot
     int paint = 0;                       // how the streets are painted: 0 as the place's country does, 1 as Britain does
     int textures = 0;                    // the streets' pictures: 0 the city's, 1 the game's own, 2 both (street_look.hpp)
     bool aerials = true;                 // keep the aerial of each tile for the editor

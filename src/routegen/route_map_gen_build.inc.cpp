@@ -1846,7 +1846,7 @@ void Gen::add_pillars(map::MapTileData& t) {
         const bool two = e.cls.half() > 5.0;
         for (double q = 6; q < e.length - 3; q += 24) {
             const Spot s = spot(e, q);
-            if (s.kind != 1) continue;
+            if (s.kind != 1 || no_pillars.count(static_cast<int>(ei))) continue;
             for (int side = two ? -1 : 0; side <= 1; side += 2) {
                 const V2d p = s.p + right_of(s.d) * (side * e.cls.half() * 0.55);
                 TileKey k;
@@ -3048,6 +3048,7 @@ bool Gen::run() {
         trim_to_map();
     };
     make_net();
+    fetch_decor();
     fetch_houses(); // (in the background, while the crossings are arranged)
     sample_palette();
     write_library();
@@ -3146,6 +3147,7 @@ bool Gen::run() {
     parallel(static_cast<int>(tiles.size()), workers(), job, [&](int i) { make_ground(tiles[static_cast<std::size_t>(i)]); });
     press_ground();
     sink_water();
+    plan_decor();
 
     std::vector<std::vector<int>> cl_of(tiles.size());
     std::map<TileKey, std::vector<std::pair<int, int>>> sp_of;
@@ -3250,6 +3252,7 @@ bool Gen::run() {
         add_pillars(t);
         if (opt.buildings) add_towers(t);
         add_illuminations(t);
+        add_decor(t);
         add_zebras(t);
         add_marks(t);
         add_arrows(t);

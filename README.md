@@ -43,6 +43,7 @@ is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
 ## New in 1.43
 
+- **Decoration and backgrounds:** new maps bring suspension, cable-stayed, arch and iron bridges, platforms, steeples, monuments, towers, cranes and wind turbines where OpenStreetMap has them, some bigger trees, and a landscape that goes on past the map's edge. You choose how much: nothing, normal or a lot. When you add tiles to an existing map, what lies past its edge is not extended. The biggest rivers (those OpenStreetMap splits in more than 160 parts) are still missing.
 - **Trains and trams:** when you create a map you can choose one of the trains and one of the trams you have installed in OMSI 2 (or none), and they run all day on the map's tracks. They pass the stations without stopping, and only run where the track is at ground level: the route ends at bridges and tunnels. Feditor brings no trains of its own. In the editor, trains now also run on maps that already had them in their timetables.
 - **English houses:** outside London, maps of the United Kingdom use new fronts from the north of England and the Midlands (red brick, stone, render), made from freely licensed photographs; the authors are in `assets/looks/england/AUTORES.txt`.
 - **National Express:** several lines with the same number and company are now listed separately, each with its destination. The long-distance coaches are there too (Rhylie).

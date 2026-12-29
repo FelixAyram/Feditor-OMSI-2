@@ -43,6 +43,7 @@ está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
 ## Novedades de la 1.43
 
+- **Decoración y fondos:** los mapas nuevos traen puentes colgantes, atirantados, de arco y de hierro, andenes, campanarios, monumentos, torres, grúas y molinos donde los marca OpenStreetMap, algunos árboles más grandes, y un paisaje que sigue más allá del borde del mapa. Se elige cuánto: nada, normal o mucho. Al agregar tiles a un mapa ya hecho, lo de afuera del borde no se extiende. Todavía no salen los ríos más grandes (los que OpenStreetMap divide en más de 160 partes).
 - **Trenes y tranvías:** al crear un mapa podés elegir uno de los trenes y uno de los tranvías que tenés instalados en OMSI 2 (o ninguno), y andan todo el día por las vías del mapa. Pasan sin parar en las estaciones y solo donde la vía va a nivel del suelo: en puentes y túneles el recorrido se corta. Feditor no trae trenes propios. En el editor, ahora también circulan los trenes de los mapas que ya los tenían en sus horarios.
 - **Casas inglesas:** fuera de Londres, los mapas del Reino Unido usan frentes nuevos del norte y el centro de Inglaterra (ladrillo rojo, piedra, revoque), hechos con fotos de licencia libre; los autores están en `assets/looks/england/AUTORES.txt`.
 - **National Express:** varias líneas con el mismo número y la misma empresa ahora salen por separado, cada una con su destino. También aparecen las de larga distancia (Rhylie).

@@ -1180,6 +1180,7 @@ void step_what() {
     (void)draw_object_list(o, omsi_root_for_merge());
     draw_texture_source(o.textures, omsi_root_for_merge());
     draw_street_paint(o.paint);
+    (void)draw_decor(o.decor);
     draw_train_source(omsi_root_for_merge(), o.train, o.tram);
 }
 

@@ -109,6 +109,8 @@ bool read_recipe(const fs::path& f, Recipe& r) {
         } else if (k == "mapa") { // (from 1.42 on: what the map itself is made of, for its update)
             auto& o = r.whole;
             s >> o.paint >> o.textures >> o.nearby_lines >> o.max_nearby >> o.real_times >> o.headway_min >> o.first_hour >> o.last_hour >> o.max_tiles;
+            if (int v = 0; s >> v) o.decor = (std::clamp)(v, 0, 2);
+            r.opt.decor = o.decor;
         } else if (k == "bus") {
             r.whole.bus = line_rest(line);
         } else if (k == "trafico") {
@@ -177,7 +179,7 @@ bool read_recipe(const fs::path& f, Recipe& r) {
         auto w = std::move(r.whole);
         r.whole = r.opt;
         r.whole.edits = std::move(w.edits), r.whole.lines = std::move(w.lines), r.whole.gtfs_zip = std::move(w.gtfs_zip), r.whole.gtfs_more = std::move(w.gtfs_more);
-        r.whole.paint = w.paint, r.whole.textures = w.textures, r.whole.nearby_lines = w.nearby_lines, r.whole.max_nearby = w.max_nearby, r.whole.real_times = w.real_times;
+        r.whole.decor = w.decor, r.whole.paint = w.paint, r.whole.textures = w.textures, r.whole.nearby_lines = w.nearby_lines, r.whole.max_nearby = w.max_nearby, r.whole.real_times = w.real_times;
         r.whole.headway_min = w.headway_min, r.whole.first_hour = w.first_hour, r.whole.last_hour = w.last_hour, r.whole.max_tiles = w.max_tiles;
         r.whole.bus = w.bus, r.whole.ai_map = w.ai_map, r.whole.ai_depot = w.ai_depot, r.whole.train = w.train, r.whole.tram = w.tram;
     }
@@ -327,7 +329,7 @@ bool Gen::write_recipe() const {
     write_object_list(o, opt.objects);
     // (all else it was made with: to make it again, map_update.hpp)
     o << "mapa " << opt.paint << ' ' << opt.textures << ' ' << opt.nearby_lines << ' ' << opt.max_nearby << ' ' << opt.real_times << ' ' << opt.headway_min << ' ' << opt.first_hour << ' '
-      << opt.last_hour << ' ' << opt.max_tiles << '\n';
+      << opt.last_hour << ' ' << opt.max_tiles << ' ' << opt.decor << '\n';
     o << "bus " << one_line(opt.bus) << '\n';
     if (!opt.ai_map.empty()) o << "trafico \t" << one_line(opt.ai_map) << '\t' << one_line(opt.ai_depot) << '\n';
     if (!opt.train.empty() || !opt.tram.empty()) o << "trenes \t" << one_line(opt.train) << '\t' << one_line(opt.tram) << '\n';
@@ -1036,6 +1038,8 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         }
     };
     make_net();
+    adding = true;
+    fetch_decor();
     fetch_houses(); // (in the background, while the crossings are arranged)
     library();
     split_crossings(make_net);
@@ -1068,6 +1072,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     meet_ground();
     press_ground();
     sink_water();
+    plan_decor();
 
     std::vector<std::vector<int>> cl_of(tiles.size());
     std::map<TileKey, std::vector<std::pair<int, int>>> sp_of;
@@ -1116,6 +1121,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         if (opt.lamps) add_lamps(t);
         if (opt.parked) add_parked(t);
         add_pillars(t);
+        add_decor(t);
         add_zebras(t);
         add_marks(t);
         add_piers(t);
@@ -1232,6 +1238,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         return fail(std::string(tr_lit("No se pudo escribir ")) + "global.cfg");
     }
     finished = true;
+    clear_far(opt.omsi_root / "Sceneryobjects" / fs::u8path(rec.lib), tiles); // (what was painted there to be seen from afar)
     if (fit.over) {
         char b[260];
         std::snprintf(b, sizeof(b), tr_lit("%d calles viejas entran unos metros en un cruce nuevo del borde: acortalas hasta la boca del cruce para que quede prolijo."), fit.over);

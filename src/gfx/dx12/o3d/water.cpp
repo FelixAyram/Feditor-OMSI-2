@@ -226,6 +226,15 @@ float4 ps_water(WaPS i) : SV_TARGET {
     // Distance fog from the weather preset.
     const float fogA = saturate(1.0 - exp(-gFog.w * dist));
     col = lerp(col, gFog.rgb, fogA);
+    // ... and the scene's own, as all else has it (its constants: gCamForward.w, the haze's colour)
+    const float fogR = floor(gWaPad[15].w * 0.1), fogS = gWaPad[15].w - fogR * 10.0;
+    float fogB = saturate(1.0 - exp(-1.1e-6 * fogS * dist * dist));
+    if (fogR > 1.0) {
+        const float fe = saturate((dist / fogR - 0.5) * 2.0), vz = abs(toEye.z) / max(dist, 0.01);
+        fogB = max(fogB, fe * fe * (3.0 - 2.0 * fe) * (1.0 - smoothstep(0.12, 0.42, vz)) * 0.97);
+    }
+    col = lerp(col, float3(gWaPad[12].w, gWaPad[14].xy), fogB);
+    alpha = max(alpha, fogB);
     return float4(col, saturate(alpha));
 }
 )";

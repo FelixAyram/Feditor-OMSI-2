@@ -586,6 +586,7 @@ int main(int argc, char** argv) {
     if (const char* v = std::getenv("GEN_GTFS")) o.gtfs_zip = v;
     if (const char* v = std::getenv("GEN_TRAIN")) o.train = v;
     if (const char* v = std::getenv("GEN_TRAM")) o.tram = v;
+    if (const char* v = std::getenv("GEN_DECOR")) o.decor = std::atoi(v);
     if (const char* v = std::getenv("GEN_AI")) o.ai_map = v, o.ai_depot = "*"; // another map's traffic
     if (const char* v = std::getenv("GEN_OBJECTS")) { // the objects another map uses, as a list ("!" before it: in place of the real houses too)
         o.objects = objects_of_map(o.omsi_root, v + (*v == '!'));

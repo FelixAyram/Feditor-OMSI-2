@@ -768,8 +768,9 @@ void Gen::add_green(map::MapTileData& t) {
     std::size_t n = 0;
     const auto plant = [&](V2d p, double r, unsigned seed, double apart) {
         if (n >= kMost || !clear(p, apart) || on_crossing(p)) return false;
-        const double high = (std::clamp)(3.4 + r * 1.55 + 0.1 * (seed % 14), 4.5, 15.0);
+        double high = (std::clamp)(3.4 + r * 1.55 + 0.1 * (seed % 14), 4.5, 15.0);
         const int wood = area_at(p, 1u << 4);
+        if (opt.decor > 0 && high > 7 && (seed >> 7) % (opt.decor > 1 ? 4 : 8) == 0 && road_gap(p) > 7 && (wood >= 0 || area_at(p, 1u << 2) >= 0)) high *= 1.55; // (the old ones of a park, a wood)
         const std::string& leaf = wood >= 0 ? tag(*areas[static_cast<std::size_t>(wood)].tags, "leaf_type") : tag(kNoLeaf, "leaf_type");
         put_tree(t, p, high, seed, leaf == "needleleaved" || (leaf == "mixed" && (seed >> 5) % 2));
         // as wide as the crown on the photo
