@@ -415,6 +415,7 @@ std::vector<int> bus_paths(const RoadClass& c, bool left_hand) {
 
 std::vector<SliLane> lanes_of(const RoadClass& c, bool left_hand) {
     std::vector<SliLane> v;
+    if (c.foot) return {{1, 0.0, (std::min)(4.0, c.road_half() * 1.4), 2}};
     if (c.bike) return v; // (nothing of the game's drives on it: no path)
     const double rh = c.road_half(), lw = c.lane_dm * 0.1;
     const double sl = c.side_l_dm * 0.1, sr = c.side_r_dm * 0.1; // (nobody walks along a narrow median)
@@ -899,7 +900,7 @@ template <class F> static bool insist(F&& f) {
 
 bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& kinds, const Palette& pal, bool left_hand, bool paint) {
     const bool words = c.bus_lane || c.bus_f || c.bus_b; // ("SOLO BUS" every 24 m)
-    const bool bikes = c.bike || c.cyc_l_dm || c.cyc_r_dm; // (and a bicycle)
+    const bool bikes = (c.bike && !c.foot) || c.cyc_l_dm || c.cyc_r_dm; // (and a bicycle)
     const int surf = c.bus_lane ? 0 : c.surf;
     // the place's photographed tiles (a street added to a map with some: the map's own); not on a Metrobus or a bike path
     const auto style = pal.style ? pal.style : kept_style(dir);
@@ -911,7 +912,7 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     const double rh = c.road_half(), w = rh * 2, vlen = longer ? 24.0 : 12.0;
     const int W = w > 9 || (styled && surf == 1) ? 1024 : 512, H = longer || styled ? 2048 : 1024;
     // (a Metrobus is cast in concrete, lighter than the street)
-    Canvas t(W, H, c.bus_lane ? Rgb{146, 142, 134} : c.bike ? (how.bike_red ? kBikeRed : kBikeGreen) : surf == 1 ? kSett : surf == 2 ? kConcrete : surf == 3 ? kEarth : c.tone ? pal.road[c.tone] : pal.asphalt);
+    Canvas t(W, H, c.bus_lane ? Rgb{146, 142, 134} : c.bike && !c.foot ? (how.bike_red ? kBikeRed : kBikeGreen) : surf == 1 ? kSett : surf == 2 ? kConcrete : surf == 3 ? kEarth : c.tone ? pal.road[c.tone] : pal.asphalt);
     const auto seed = static_cast<unsigned>(c.fwd * 7 + c.back * 31 + c.lane_dm);
     if (lay(t, st, tile, w, vlen, surf == 1 ? kSett : surf == 2 ? kConcrete : c.tone ? pal.road[c.tone] : pal.asphalt, surf ? 0.f : pal.ref > 0 ? 0.65f : 0.3f)) {
         if (surf == 0) surface(t, w, vlen, c.tone, seed, true);
@@ -996,7 +997,7 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
             bicycle(mid, 1.0, against, 11.0);
         }
     };
-    if (c.bike) {
+    if (c.bike && !c.foot) {
         bike_strip(-rh, rh, false);
         stripe(-rh + 0.06, -rh + 0.14, 0, vlen, white), stripe(rh - 0.14, rh - 0.06, 0, vlen, white);
     }
@@ -1131,7 +1132,7 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
         spline::SliPath p;
         p.typ = l.typ;
         p.lateral = static_cast<float>(l.x);
-        p.height = l.typ == 1 ? zs : zr;
+        p.height = l.typ == 1 && !c.foot ? zs : zr;
         p.width = static_cast<float>(l.w);
         p.direction = l.dir;
         d.paths.push_back(p);
@@ -1168,8 +1169,8 @@ bool write_rails(const fs::path& dir) {
     }
     bool ok = true;
     write_concrete(dir / "texture");
-    for (int kind = 0; kind < 3; ++kind) { // on its bed, in a street, on a deck
-        const bool street = kind == 1;
+    for (int kind = 0; kind < 4; ++kind) { // on its bed, in a street, on a deck, in a paving of its own
+        const bool street = kind == 1 || kind == 3;
         spline::SplineDefinition d;
         d.textures = {"f4_via.bmp", "f4_riel.bmp", "f4_hormigon.bmp"};
         d.texture_alpha = {0, 0, 0};
@@ -1179,7 +1180,8 @@ bool write_rails(const fs::path& dir) {
         };
         constexpr float v = 1.f / 4.8f;
         // (a street's asphalt is 0.10 over its spline's height, the ground's own at it)
-        const float top = street ? 0.062f : 0.15f, low = street ? 0.03f : -0.01f;
+        const float top = street ? 0.055f : 0.15f, low = street ? 0.03f : -0.01f;
+        if (kind == 3) strip(2, -1.95f, 0.02f, 0.f, -1.7f, 0.045f, 0.06f, 0.25f), strip(2, -1.7f, 0.045f, 0.06f, 1.7f, 0.045f, 0.91f, 0.25f), strip(2, 1.7f, 0.045f, 0.91f, 1.95f, 0.02f, 0.97f, 0.25f);
         if (!street) {
             strip(0, -2.3f, -0.5f, 0.f, -1.7f, 0.f, 0.06f, v);
             strip(0, -1.7f, 0.f, 0.06f, 1.7f, 0.f, 0.94f, v);
@@ -1193,7 +1195,13 @@ bool write_rails(const fs::path& dir) {
             strip(2, hw, bot, 0.f, -hw, bot, 1.35f, 0.25f);
         }
         for (const float c : {-0.7525f, 0.7525f}) {
-            const float w = street ? 0.06f : 0.036f;
+            const float w = 0.036f;
+            if (street) { // a grooved rail, level with the paving: its head, and the dark groove on the inner side
+                const float in = c < 0 ? 1.f : -1.f, g0 = c + in * w, g1 = c + in * (w + 0.05f);
+                strip(1, c - w, top, 0.3f, c + w, top, 0.7f, 1.f);
+                strip(1, (std::min)(g0, g1), top - 0.002f, 0.02f, (std::max)(g0, g1), top - 0.002f, 0.2f, 1.f);
+                continue;
+            }
             strip(1, c - w, low, 0.02f, c - w, top, 0.2f, 1.f);
             strip(1, c - w, top, 0.3f, c + w, top, 0.7f, 1.f);
             strip(1, c + w, top, 0.8f, c + w, low, 0.98f, 1.f);
@@ -1204,7 +1212,7 @@ bool write_rails(const fs::path& dir) {
         p.width = 2.6f;
         p.direction = 2;
         d.paths.push_back(p);
-        ok = spline::write_sli(d, dir / (kind == 2 ? "f4_via_puente.sli" : street ? "f4_tranvia.sli" : "f4_via.sli")) && ok;
+        ok = spline::write_sli(d, dir / (kind == 2 ? "f4_via_puente.sli" : kind == 3 ? "f4_tranvia_losa.sli" : street ? "f4_tranvia.sli" : "f4_via.sli")) && ok;
     }
     return ok;
 }
@@ -1482,6 +1490,120 @@ bool write_ground_sco(const fs::path& dir, const std::string& stem, o3d::Writabl
     return static_cast<bool>(o);
 }
 
+
+namespace {
+// a bar of `wide` metres from a to b
+void bar(o3d::WritableMesh& m, P3 a, P3 b, double wide, int band) {
+    const P3 d{b.x - a.x, b.y - a.y, b.z - a.z};
+    const double l = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    if (l < 1e-6) return;
+    const double fl = std::sqrt(d.x * d.x + d.y * d.y);
+    const P3 u = fl > 1e-3 * l ? P3{-d.y / fl, d.x / fl, 0} : P3{1, 0, 0};
+    const P3 v{(d.y * u.z - d.z * u.y) / l, (d.z * u.x - d.x * u.z) / l, (d.x * u.y - d.y * u.x) / l};
+    const double r = wide * 0.5;
+    const auto at = [&](const P3& p, double x, double y) { return P3{p.x + (u.x * x + v.x * y) * r, p.y + (u.y * x + v.y * y) * r, p.z + (u.z * x + v.z * y) * r}; };
+    static constexpr int kc[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+    for (int i = 0; i < 4; ++i) {
+        const int *p = kc[i], *q = kc[(i + 1) % 4];
+        const P3 n{u.x * (p[0] + q[0]) + v.x * (p[1] + q[1]), u.y * (p[0] + q[0]) + v.y * (p[1] + q[1]), u.z * (p[0] + q[0]) + v.z * (p[1] + q[1])};
+        gb_poly(m, {at(a, p[0], p[1]), at(a, q[0], q[1]), at(b, q[0], q[1]), at(b, p[0], p[1])}, n, band);
+    }
+}
+} // namespace
+
+bool write_tower_sco(const fs::path& dir, const std::string& stem, double h, bool sight) {
+    if (!gb_texture(dir)) return false;
+    o3d::WritableMesh m;
+    gb_materials(m);
+    const int band = sight ? kGbRedAsphalt : kGbMetal;
+    const double top = sight ? h * 0.72 : h * 0.94, foot = sight ? h * 0.097 : (std::max)(1.0, h * 0.045), neck = sight ? h * 0.02 : 0.35;
+    const auto half = [&](double z) { return neck + (foot - neck) * std::pow((std::max)(0.0, 1 - z / top), sight ? 1.6 : 1.0); };
+    static constexpr int kc[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+    const auto corner = [&](int i, double z) { return P3{kc[i % 4][0] * half(z), kc[i % 4][1] * half(z), z}; };
+    const double leg = sight ? (std::max)(0.5, h * 0.007) : 0.16, thin = leg * 0.45;
+    double z = 0;
+    for (int k = 0; k < 40 && z < top - 0.5; ++k) { // (each field about as high as it is wide)
+        const double up = (std::min)(top, z + (std::max)(sight ? h * 0.035 : 1.8, half(z) * 1.7));
+        for (int i = 0; i < 4; ++i) {
+            bar(m, corner(i, z == 0 ? -1.5 : z), corner(i, up), leg, band);
+            bar(m, corner(i, up), corner(i + 1, up), thin, band);
+            bar(m, corner(i, z), corner(i + 1, up), thin, band);
+            bar(m, corner(i + 1, z), corner(i, up), thin, band);
+        }
+        z = up;
+    }
+    if (!sight) {
+        add_block(m, {0, 0}, {1, 0}, 0.06, 0.06, top, h, kGbRed);
+        return write_house_sco(dir, stem, std::move(m));
+    }
+    // the closed platforms, the crow's nest over them, the crown and the mast
+    const V2d x{1, 0};
+    add_block(m, {0, 0}, x, h * 0.034, h * 0.034, top, h * 0.733, band);
+    add_block(m, {0, 0}, x, h * 0.030, h * 0.030, h * 0.733, h * 0.757, kGbMetal);
+    add_block(m, {0, 0}, x, h * 0.034, h * 0.034, h * 0.757, h * 0.785, band);
+    for (int i = 0; i < 4; ++i) {
+        const double a = h * 0.03, b = h * 0.014;
+        const P3 p{kc[i][0] * a, kc[i][1] * a, h * 0.785}, q{kc[i][0] * b, kc[i][1] * b, h * 0.85}, p1{kc[(i + 1) % 4][0] * a, kc[(i + 1) % 4][1] * a, h * 0.785}, q1{kc[(i + 1) % 4][0] * b, kc[(i + 1) % 4][1] * b, h * 0.85};
+        bar(m, p, q, leg, band), bar(m, p, q1, thin, band), bar(m, p1, q, thin, band);
+    }
+    add_block(m, {0, 0}, x, h * 0.02, h * 0.02, h * 0.85, h * 0.865, band);
+    add_block(m, {0, 0}, x, h * 0.013, h * 0.013, h * 0.865, h * 0.9, band);
+    for (int i = 0; i < 5; ++i) add_block(m, {0, 0}, x, h * (0.015 - i * 0.0026), h * (0.015 - i * 0.0026), h * (0.9 + i * 0.007), h * (0.907 + i * 0.007), band);
+    add_block(m, {0, 0}, x, 0.18, 0.18, h * 0.93, h, kGbWhite);
+    return write_house_sco(dir, stem, std::move(m));
+}
+
+bool write_lights_sco(const fs::path& dir, const std::string& stem, double half, int motif) {
+    if (!gb_texture(dir)) return false;
+    std::error_code ec;
+    static const Rgb col[8] = {{236, 48, 40}, {255, 196, 40}, {60, 200, 74}, {52, 120, 255}, {236, 70, 214}, {255, 244, 214}, {255, 128, 30}, {70, 226, 230}};
+    if (!fs::exists(dir / "texture" / "f4_luces_n.bmp", ec)) {
+        Canvas day(64, 64, {0, 0, 0}), night(64, 64, {0, 0, 0});
+        for (int y = 0; y < 64; ++y) {
+            const Rgb c = col[y / 8];
+            day.rect(0, y, 64, y + 1, {c.r * 0.75f + 30, c.g * 0.75f + 30, c.b * 0.75f + 30}), night.rect(0, y, 64, y + 1, c);
+        }
+        if (!day.save(dir / "texture" / "f4_luces.bmp") || !night.save(dir / "texture" / "f4_luces_n.bmp")) return false;
+    }
+    o3d::WritableMesh m;
+    gb_materials(m);
+    const double high = 7.4, sag = 0.7; // (6.3 m free at the middle, with its motif)
+    for (const int s : {-1, 1}) add_block(m, {s * half, 0}, {1, 0}, 0.06, 0.06, -0.4, high + 0.35, kGbMetal);
+    const auto wire = [&](double x, double up) { return high + up - sag * (1 - (x / half) * (x / half)); };
+    const int n = (std::max)(8, static_cast<int>(half * 2 / 0.55));
+    for (const double up : {0.0, 0.3 + sag})
+        for (int i = 0; i < 12; ++i) {
+            const double a = -half + 2 * half * i / 12, b = -half + 2 * half * (i + 1) / 12;
+            bar(m, {a, 0, wire(a, up)}, {b, 0, wire(b, up)}, 0.02, kGbBlack);
+        }
+    const auto bulbs = m.triangles.size();
+    m.materials.push_back(m.materials[0]);
+    const auto light = [&](double x, double z, double r, int c) {
+        const P3 p[6] = {{x + r, 0, z}, {x, r, z}, {x - r, 0, z}, {x, -r, z}, {x, 0, z + r}, {x, 0, z - r}};
+        for (int i = 0; i < 4; ++i)
+            for (const int k : {4, 5}) {
+                const P3 &a = p[i], &b = p[(i + 1) % 4], &e = p[k];
+                gb_poly(m, {a, b, e}, {a.x + b.x - 2 * x, a.y + b.y, k == 4 ? r : -r}, c);
+            }
+    };
+    for (int i = 0; i <= n; ++i) {
+        const double x = -half * 0.97 + 2 * half * 0.97 * i / n;
+        light(x, wire(x, 0) - 0.12, 0.1, i % 8), light(x, wire(x, 0.3 + sag) - 0.12, 0.1, (i + 4) % 8);
+    }
+    for (int i = 0; i < 24; ++i) { // hung in the middle: a star, a ring, a heart
+        const double a = i * 6.283185307179586 / 24;
+        double x = std::cos(a), z = std::sin(a);
+        if (motif == 0) x *= i % 4 == 0 ? 1.0 : i % 2 ? 0.5 : 0.62, z *= i % 4 == 0 ? 1.0 : i % 2 ? 0.5 : 0.62;
+        if (motif == 2) x = std::pow(std::sin(a), 3.0), z = (13 * std::cos(a) - 5 * std::cos(2 * a) - 2 * std::cos(3 * a) - std::cos(4 * a)) / 16;
+        light(x * 0.95, high + 0.2 + z * 0.75, 0.12, motif == 2 ? 0 : motif == 1 ? 7 : 1);
+    }
+    for (auto i = bulbs; i < m.triangles.size(); ++i) m.triangles[i].material = 1;
+    m.materials[1].texture = "f4_luces.bmp";
+    if (!write_house_sco(dir, stem, std::move(m), true)) return false;
+    std::ofstream o(dir / (stem + ".sco"), std::ios::app);
+    o << "[matl]\nf4_luces.bmp\n0\n\n[matl_nightmap]\nf4_luces_n.bmp\n\n";
+    return static_cast<bool>(o);
+}
 
 std::vector<Stroke> letter_strokes(const std::string& text, double wide, double tall, double thick) {
     using Line = std::vector<V2d>; // in a box 1 wide, 1 high, y up

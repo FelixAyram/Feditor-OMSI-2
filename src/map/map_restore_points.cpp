@@ -251,6 +251,30 @@ bool restore_track_before_write(const fs::path& live_map_dir, const fs::path& re
     return true;
 }
 
+fs::path restore_baseline_file(const fs::path& live_map_dir, const fs::path& rel) {
+    if (live_map_dir.empty() || rel.empty()) return {};
+    const auto store = restore_store_dir(live_map_dir);
+    const auto base = load_baseline(store);
+    const auto it = base.find(lower_ascii(u8(rel)));
+    if (it == base.end() || it->second.hash.size() < 2) return {};
+    const auto f = objects_dir(store) / (it->second.hash + ".bin");
+    std::error_code ec;
+    return fs::exists(f, ec) ? f : fs::path{};
+}
+
+bool restore_put_baseline(const fs::path& live_map_dir, const fs::path& rel, const fs::path& file) {
+    if (live_map_dir.empty() || rel.empty()) return false;
+    const auto store = restore_store_dir(live_map_dir);
+    if (load_baseline(store).count(lower_ascii(u8(rel)))) return false;
+    std::error_code ec;
+    fs::create_directories(objects_dir(store), ec);
+    const std::string h = store_object(store, file);
+    if (h.size() < 2) return false;
+    std::ofstream out(baseline_path(store), std::ios::binary | std::ios::app);
+    out << u8(rel) << '\t' << h << "\n";
+    return static_cast<bool>(out);
+}
+
 std::string restore_create_point(const fs::path& live_map_dir, const std::string& label, bool key) {
     if (live_map_dir.empty()) return {};
     const auto store = restore_store_dir(live_map_dir);

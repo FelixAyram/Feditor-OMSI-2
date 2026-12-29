@@ -129,6 +129,11 @@ void solve_grade(Network& n, const std::function<double(V2d)>& ground) {
     }
     h = want;
     for (const double z : want) lo.push_back(z - kOff), hi.push_back(z + kOff);
+    // (a tunnel through a hill goes deeper than a street is cut into one: over the top the way down to the bridge after it
+    // was three times as steep as a motorway may be)
+    for (std::size_t i = 0; i < E; ++i)
+        if (n.edges[i].tunnel && ln[i].at >= 0)
+            for (int k = 0; k <= ln[i].k; ++k) lo[static_cast<std::size_t>(ln[i].at + k)] -= kOff * 3;
     // (what passes over another street may go up from there, never down, and the other one down only)
     const auto hold = [&](int e, double s, double half, std::vector<double>& to) {
         const auto& l = ln[static_cast<std::size_t>(e)];
@@ -274,7 +279,10 @@ void solve_grade(Network& n, const std::function<double(V2d)>& ground) {
     };
     constexpr double kBend = 3e5, kSteep = 2e5, kLevel = 1e3, kNear = 30, kFar = 100, kHeld = 1e4; // (to be on the ground: 1)
     std::vector<Ask> asks;
-    for (std::size_t q = 0; q < N; ++q) asks.push_back({{q, q, q}, {1.0, 0.0, 0.0}, metres[q], want[q]});
+    std::vector<double> firm(N, 1.0); // (a tunnel has the hill over it, not under it: its slope counts, not the hill's top)
+    for (std::size_t i = 0; i < E; ++i)
+        if (n.edges[i].tunnel && ln[i].at >= 0) std::fill_n(firm.begin() + ln[i].at, ln[i].k + 1, 0.12);
+    for (std::size_t q = 0; q < N; ++q) asks.push_back({{q, q, q}, {1.0, 0.0, 0.0}, metres[q] * firm[q], want[q]});
     for (std::size_t i = 0; i < E; ++i)
         for (int k = 1; k < ln[i].k && ln[i].at >= 0; ++k) {
             const auto q = static_cast<std::size_t>(ln[i].at + k);
@@ -601,7 +609,7 @@ void solve_levels(Network& n, const std::function<double(V2d)>& ground, const st
     for (std::size_t i = 0; i < rails.size(); ++i) lay(-1 - static_cast<int>(i), rails[i]);
     // the way by street from a place on one to a place on another, as far as it matters: where two part from a crossing
     // or run into it, they are at one height there, whatever their layers say
-    constexpr double kMeet = 40.0, kPart = 120.0;
+    constexpr double kMeet = 40.0, kPart = 120.0, kSlip = 500.0;
     std::map<int, std::map<int, double>> reach; // crossing -> the ones within kPart of it
     const auto around = [&](int c) -> const std::map<int, double>& {
         const auto [it, fresh] = reach.try_emplace(c);
@@ -709,6 +717,10 @@ void solve_levels(Network& n, const std::function<double(V2d)>& ground, const st
                 if (e.oneway && edge(f).oneway && std::fabs(dot(d, h.d)) > 0.8) most = (std::max)(he, hf);
                 if (h.s < 0.01 || h.s > long_of(f) - 0.01) most = (std::min)(most, he); // (past its end)
                 if (h.g >= most || way(i, s, f, h.s) < kPart) continue;
+                // a motorway's slip road drawn beside the bridge it runs into (or leaves): its carriageway lies on the bridge's
+                // for as long as they draw together, which is no passing under it
+                const auto slip = [](const Edge& q) { return q.highway.ends_with("_link"); };
+                if (e.oneway && edge(f).oneway && slip(e) != slip(edge(f)) && dot(d, h.d) > 0.93 && h.g > 1.5 && way(i, s, f, h.s) < kSlip) continue;
                 Over o{i, f, s, h.s};
                 if (!above(i, f)) std::swap(o.up, o.low), std::swap(o.su, o.sl);
                 o.wu = o.wl = 5.0; // (the next one is that far on)

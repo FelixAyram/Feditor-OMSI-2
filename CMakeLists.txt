@@ -38,6 +38,7 @@ add_library(omsi_core
     src/map/map_create.cpp
     src/map/map_merge.cpp
     src/routegen/osm_data.cpp
+    src/routegen/local_region.cpp
     src/routegen/graph.cpp
     src/routegen/match_shape.cpp
     src/routegen/own_line.cpp
@@ -56,6 +57,7 @@ add_library(omsi_core
     src/routegen/city_look.cpp
     src/routegen/street_look.cpp
     src/routegen/ai_source.cpp
+    src/routegen/object_lists.cpp
     src/routegen/omsi_textures.cpp
     src/routegen/route_edits.cpp
     src/routegen/route_preview.cpp
@@ -212,6 +214,9 @@ add_library(omsi_core
     src/ui/hof_window.cpp
     src/ui/zone_tool.cpp
     src/ui/house_options.cpp
+    src/ui/object_list_window.cpp
+    src/ui/disk_window.cpp
+    src/ui/send_log_window.cpp
     src/ui/texture_options.cpp
     src/ui/provider_picker.cpp
     src/ui/route_preview_window.cpp

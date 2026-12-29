@@ -144,7 +144,11 @@ bool Gen::fit_photo(int ci, const std::vector<map::SplineInst>& arms, editor::Ju
         return f.score() + more * 0.5;
     };
     const auto seen = read_crossing(r.arms, photo, hints_at(c.c, reach + 10), reach);
+    const auto key = r.src ? fit_key(arms, r, seen) : 0;
+    if (r.src)
+        if (const int known = fit_before(ci, key, arms, p, r); known >= 0) return known > 0;
     auto f = fit_crossing(arms, opt.omsi_root, p, r, seen, flaws);
+    if (r.src) keep_fit(ci, key, arms, f);
     ++n_compared;
     like_was += std::llround(f.like_before * 1e4);
     like_now += std::llround(f.like * 1e4);

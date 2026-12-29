@@ -18,6 +18,16 @@
 
 </div>
 
+<div align="center">
+
+### Ayudá a que Feditor siga mejorando para todos ❤️
+
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-apoyar-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/feditor) [![Cafecito](https://img.shields.io/badge/Cafecito-Argentina-3E95FF?style=for-the-badge&logo=buymeacoffee&logoColor=white)](https://cafecito.app/feditor) [![PayPal](https://img.shields.io/badge/PayPal-donar-0070BA?style=for-the-badge&logo=paypal&logoColor=white)](https://www.paypal.com/paypalme/FeditorOMSI)
+
+Feditor es gratis y de código abierto, y va a seguir así. Si te ahorra horas de trabajo, un cafecito ayuda a seguir. [Otras formas de ayudar](#apoyar-feditor)
+
+</div>
+
 Feditor es un editor de mapas para OMSI 2, gratis y de código abierto. Abre tus mapas tal como están y los guarda en sus
 formatos originales. Con el editor abierto podés poner un bus de tu instalación y manejarlo con la simulación de
 vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una calle y la recorrés al segundo.
@@ -25,11 +35,28 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.41](#novedades-de-la-141) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.42](#novedades-de-la-142) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.42
+
+- **Actualizar un mapa en su lugar:** un mapa ya generado se rehace con las mejoras nuevas en la misma carpeta. Quedan los objetos y calles que agregaste, moviste o borraste, el terreno y tus tiles; los horarios se escriben de nuevo. Los cruces que no cambiaron no se calculan otra vez, y podés volver a la versión anterior.
+- **Liberar espacio en el disco:** en el menú Mapas, una ventana muestra lo que dejó Feditor y ya nadie usa, con su tamaño, y lo borra si vos querés.
+- **Mandar registros de errores:** en Ayuda, y solo después de un cierre inesperado, un botón arma el archivo, le quita tu usuario de Windows, correos y claves, lo copia y abre Discord, GitHub o Gmail para que lo pegues. Nada se manda solo.
+- **Mapas incompletos:** si un archivo del mapa no se pudo escribir, Feditor lo avisa como error, con el motivo y el espacio libre, en vez de decir «Mapa terminado».
+- **Milán (ATM):** el archivo oficial trae los recorridos con las coordenadas mal convertidas; Feditor las corrige y sus líneas ya se pueden generar.
+- **Respaldo si OpenStreetMap no responde:** Feditor ya pasaba de un servidor a otro; ahora además podés guardar en tu PC las calles de toda la región (te dice el tamaño antes de bajarla, una sola vez) y, si ninguno contesta, el mapa sale de ese archivo. Lo encontrás debajo del progreso de la generación. Datos de OpenStreetMap, archivos de Geofabrik.
+- **Actualizaciones obligatorias:** desde esta versión, si hay una más nueva Feditor pide instalarla para seguir. Sin internet, o si la instalación falla, se abre igual.
+- **Recuperación de cambios:** si el editor se cierra de golpe, al volver a abrirlo ofrece el mapa con los cambios que no habías guardado.
+- **Listas de objetos:** al crear un mapa podés elegir con qué faroles, árboles, casas, refugios, carteles, bancos y tachos se arma. Las listas se hacen a mano o de un mapa que ya tenés, marcando con casillas cuáles y viéndolos en 3D (idea de Rhylie).
+- **Depósitos de la ciudad:** un botón busca los que figuran en OpenStreetMap; elegís uno y las líneas salen de ahí y vuelven. Ahora también sirven los que están en una calle sin salida (Luciano).
+- **Volver a bajar las calles:** si corregiste algo en OpenStreetMap, el mapa ya no usa la copia vieja.
+- **Paseos peatonales:** salen con su ancho y con la bicisenda aparte (Luciano).
+- **Blackpool:** la torre, los arcos de luces sobre la Promenade y las vías del tranvía embutidas en el pavimento (Liam).
+- **Buscar líneas por nombre:** en ciudades donde las líneas no tienen número alcanza con una palabra del recorrido.
 
 ## Novedades de la 1.41
 
@@ -628,7 +655,7 @@ usá el **límite de texturas 256 px** en placas con poca memoria de video. Tamb
 
 ## Actualizaciones automáticas
 
-Al abrirse, Feditor revisa si hay una versión nueva en GitHub y pregunta antes de actualizar: la descarga, reemplaza
+Al abrirse, Feditor revisa si hay una versión nueva en GitHub y, si la hay, pide instalarla para seguir (sin internet, o si la instalación falla, se abre igual): la descarga, reemplaza
 sus archivos y se vuelve a abrir. Tus ajustes y mapas no se tocan. Para desactivar la consulta:
 `FEDITOR_NO_UPDATE_CHECK=1`.
 

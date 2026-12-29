@@ -30,6 +30,7 @@ struct NewMapOptions {
     std::string description;  // optional
     bool world_coordinates = false;
     double lat = 0.0, lon = 0.0; // first tile when world_coordinates
+    std::filesystem::path into; // the folder it goes in ("": <OMSI>\maps)
 };
 
 [[nodiscard]] std::filesystem::path omsi_new_map_template(const std::filesystem::path& omsi_root);

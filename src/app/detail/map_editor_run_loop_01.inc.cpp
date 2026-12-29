@@ -954,6 +954,7 @@
             sync_centerkachel_from_camera();
             const std::int32_t gx = centerkachel.gx;
             const std::int32_t gy = centerkachel.gy;
+            keep_wait(); // (its file may be being written)
             if (map::delete_map_tile(cfg.global, gx, gy)) {
                 for (auto& tc : terrain_chunks) {
                     if (tc.tile_gx == gx && tc.tile_gy == gy) {

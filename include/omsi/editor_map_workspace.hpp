@@ -68,6 +68,32 @@ inline bool g_workspace_discard_on_exit = false;
 // restore point named point_label (see map_restore_points.hpp). Returns the number of files published.
 std::size_t publish_workspace_to_live(const EditorMapWorkspace& ws, const std::string& point_label,
                                       bool* ok_out = nullptr);
+// ---- after a crash (or a kill, or the power going out) ----
+// While a map is edited its unsaved changes are written into the edit copy every few seconds. A copy that was left behind by
+// a session that did not close by itself is not thrown away when the map is opened again: what it changed is set aside in
+// <OMSI>\.feditor\recovered\<Name>\<date>\files, with an info.txt, until the user says what to do with it.
+struct RecoveredEdits {
+    std::filesystem::path dir;  // the folder with info.txt and files
+    std::filesystem::path live; // its map (maps\<Name>)
+    std::string when;           // "2026-12-28 18:40", of the last change
+    std::size_t files = 0;
+    std::uintmax_t bytes = 0;
+    std::vector<std::filesystem::path> removed; // tiles that had been deleted
+};
+// Sets aside what a session that died left of `live`, if anything. Nothing while another editor has the map open.
+std::optional<RecoveredEdits> stash_crashed_workspace(const std::filesystem::path& live);
+// Another window (or another copy of the program) edits this map now.
+[[nodiscard]] bool workspace_open_elsewhere(const std::filesystem::path& live);
+// Same for every map of this OMSI (when the program starts); the newest first.
+std::vector<RecoveredEdits> stash_crashed_workspaces(const std::filesystem::path& omsi_root);
+// The newest one of this map that was neither put back nor deleted yet.
+[[nodiscard]] std::optional<RecoveredEdits> pending_recovered_edits(const std::filesystem::path& live);
+// Puts it into the edit copy (the live map is only written by a save). Then it is not offered again.
+[[nodiscard]] bool apply_recovered_edits(const RecoveredEdits& r, const EditorMapWorkspace& ws);
+bool delete_recovered_edits(const RecoveredEdits& r);
+// Put back in this session, or refused: the editor asks once the map is on screen whether its folder may go.
+inline std::optional<RecoveredEdits> g_recovered_ask_delete;
+
 // Move edit copies of older versions (maps\<Name>_actual / _original / " cambios") out of maps\ into
 // <OMSI>\.feditor\legacy so OMSI stops listing them. Nothing is deleted. Returns how many were moved.
 std::size_t migrate_legacy_workspaces(const std::filesystem::path& omsi_root);

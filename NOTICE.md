@@ -63,7 +63,7 @@ Where the generated houses stand and how high they are (`src/routegen/footprints
 `src/routegen/route_map_gen_prints.inc.cpp`) is ported from the same project (`src/zone/overture.rs`, `pmtiles.rs`,
 `mvt.rs`, `heights.rs`, `plan.rs`, `site.rs`, `align.rs`), GNU AGPL-3.0. The data is downloaded while a map is made:
 building outlines © OpenStreetMap contributors, **Overture Maps Foundation**, Microsoft, Google Open Buildings and Esri
-(ODbL), and building heights from Google's **Open Buildings 2.5D Temporal** data set (CC BY 4.0 / ODbL).
+(ODbL), and building heights from Google's **Open Buildings 2.5D Temporal** data set (CC BY 4.0 / ODbL). The offline street backups are Geofabrik's extracts of OpenStreetMap (ODbL).
 
 The street tools (`src/editor/street_*.cpp`,
 `src/app/detail/modules/mod_street_tools.inc.cpp`, `mod_street_more.inc.cpp`: level crossings with their lights, barriers and bell, humps, ends of

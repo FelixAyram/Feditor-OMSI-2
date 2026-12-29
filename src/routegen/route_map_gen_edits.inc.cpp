@@ -55,9 +55,32 @@ std::vector<std::vector<V2d>> Gen::to_pass_over(const std::vector<std::vector<V2
 // street or a crossing is they stop at the kerb and go on at the other one.
 void Gen::lay_bikes() {
     bikes = {};
-    const auto whole = bike_paths(osm, fr, opt.edits);
+    auto whole = bike_paths(osm, fr, opt.edits);
+    {
+        std::set<std::int64_t> had;
+        for (const auto& e : whole) had.insert(e.way);
+        for (auto& e : promenades(osm, fr)) {
+            if (had.count(e.way)) continue;
+            int near_by = 0, all = 0;
+            for (const V2d p : e.pts) ++all, near_by += street_within(p, 90) < 90;
+            if (near_by * 2 < all) continue; // (nobody sees it from a street)
+            if (e.cls.foot) { // as wide as the houses let it be
+                const auto fits = [&](double hw) {
+                    int ok = 0, n = 0;
+                    for (std::size_t i = 0; i + 1 < e.pts.size(); ++i) {
+                        const V2d v = e.pts[i + 1] - e.pts[i], r = right_of(norm(v)) * hw;
+                        for (double s = 1; s < len(v); s += 4, ++n)
+                            if (const V2d p = e.pts[i] + norm(v) * s; area_at(p + r, 1u) < 0 && area_at(p - r, 1u) < 0) ++ok;
+                    }
+                    return ok * 10 >= n * 9;
+                };
+                while (e.cls.lane_dm > 25 && !fits(e.cls.road_half())) e.cls.lane_dm -= 5;
+            }
+            whole.push_back(std::move(e));
+        }
+    }
     if (whole.empty()) return;
-    const auto free_at = [&](V2d p, V2d d) {
+    const auto free_at = [&](V2d p, V2d d, double more) { // more: its half width past a bike path's
         const auto c = cell(p);
         for (int a = -1; a <= 1; ++a)
             for (int b = -1; b <= 1; ++b)
@@ -67,7 +90,7 @@ void Gen::lay_bikes() {
                         const V2d o = p - r.p;
                         const double off = (std::fabs(dot(o, r.d)) < 3 ? std::fabs(cross(o, r.d)) : len(o)) - r.road;
                         // (a deck in the air is no obstacle, what is sunk is)
-                        if (r.lv <= 0 && off < 0.3 + 0.95 * std::fabs(dot(d, r.d))) return false;
+                        if (r.lv <= 0 && off < 0.3 + (0.95 + more) * std::fabs(dot(d, r.d))) return false;
                     }
         return true;
     };
@@ -94,7 +117,7 @@ void Gen::lay_bikes() {
             const int k = (std::max)(1, static_cast<int>(std::ceil(len(v))));
             for (int q = i == 0 ? 0 : 1; q <= k; ++q) {
                 const V2d p = a + v * (static_cast<double>(q) / k);
-                if (!free_at(p, d)) {
+                if (!free_at(p, d, (std::max)(0.0, e.cls.road_half() - 1.25))) {
                     flush();
                     continue;
                 }

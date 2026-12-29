@@ -11,6 +11,7 @@
 //   route_map_gen_test world <line> [<country code>]   (every line of the world with that number)
 //     (SEARCH_ALL=<folder>: answers kept there; WORLD_PICK=<n>: and looks for the n-th in its city's files)
 //   route_map_gen_test extend <omsi root> <map folder> <gx> <gy> [<gx> <gy>...]   (add tiles to a map made by "gen")
+#include "omsi/map_update.hpp"
 #include "omsi/route_map_gen.hpp"
 
 #include <atomic>
@@ -24,6 +25,9 @@
 #include <thread>
 
 #include "omsi/tt_hof.hpp"
+#include "routegen/local_region.hpp"
+#include <chrono>
+#include <thread>
 #include "routegen/extend.hpp"
 #include "routegen/own_line.hpp"
 #include "routegen/zone.hpp"
@@ -208,7 +212,7 @@ static int preview_test(int argc, char** argv) {
         std::printf("streets %zu | generated segments %zu (%d of the lines) %.1f km | crossings %d | tiles %zu (route %zu, loaded %zu) | bike lanes %d, bike paths %d | left-hand %d\n",
                     p.streets.size(), m.size(), line, p.street_km, p.crossings, p.tiles.size(), p.route_tiles.size(), p.loaded.size(), cycle, paths, p.left_hand);
     };
-    const auto p = wait(0);
+    auto p = wait(0);
     if (const auto e = j.error(); !e.empty()) std::printf("error: %s\n", e.c_str());
     if (!p) return 2;
     std::printf("ready after %.1f s\n", secs());
@@ -240,6 +244,46 @@ static int preview_test(int argc, char** argv) {
         write_edits(g, o);
         std::printf("depot: %zu nodes, %zu segments of its ways\n", d.size(), w.size());
         return w.empty();
+    }
+
+    if (const char* v = std::getenv("PREVIEW_DEPOTS")) { // the city's own, as the window does it: the edits for "make" with GEN_EDITS
+        double a = 0, b = 0, c = 0, d = 0;
+        p->fr.to_latlon({p->lo.x - 6000, p->lo.y - 6000}, a, b), p->fr.to_latlon({p->hi.x + 6000, p->hi.y + 6000}, c, d);
+        std::string err;
+        const auto all = find_bus_depots(a, b, c, d, err);
+        for (const auto& q : all) std::printf("depot: %s %.5f %.5f\n", q.name.c_str(), q.lat, q.lon);
+        const char* want = std::getenv("PREVIEW_DEPOT_NAME");
+        for (const auto& q : all) {
+            if (want && q.name.find(want) == std::string::npos) continue;
+            j.look_at(q.lat, q.lon);
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            while (j.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            p = j.get();
+            const V2d at = p->fr.to_plane(q.lat, q.lon);
+            double best = 1e18;
+            RouteEdits o;
+            for (const auto& st : p->streets)
+                for (std::size_t i = 0; i + 1 < st.nodes.size() && !st.path && !st.tunnel; ++i)
+                    if (const double l = len((st.pts[i] + st.pts[i + 1]) * 0.5 - at) + (st.highway == "service" ? 0 : 60); l < best)
+                        if (const auto w = depot_ways(*p, {st.nodes[i], st.nodes[i + 1]}); !w.empty()) {
+                            best = l, o = {}, o.depot = {st.nodes[i], st.nodes[i + 1]};
+                            for (const auto& s : w) {
+                                o.add.insert(s);
+                            }
+                            for (const auto& z : p->streets)
+                                for (std::size_t k = 0; k + 1 < z.nodes.size(); ++k)
+                                    if (o.add.count(edit_seg(z.nodes[k], z.nodes[k + 1]))) {
+                                        std::int32_t x = 0, y = 0;
+                                        p->fr.tile_of(z.pts[k], x, y);
+                                        if (!p->route_tiles.count({x, y})) o.add_tiles.insert({x, y});
+                                    }
+                        }
+            std::ofstream g(v);
+            write_edits(g, o);
+            std::printf("chosen %s: %.0f m away, %zu segments, %zu tiles more\n", q.name.c_str(), best, o.add.size(), o.add_tiles.size());
+            return o.add.empty();
+        }
+        return std::printf("no depot %s\n", err.c_str()), 1;
     }
 
     // a street more, another with other lanes
@@ -396,6 +440,35 @@ int main(int argc, char** argv) {
         std::printf("%s\n", err.c_str());
         return 0;
     }
+    if (argc >= 7 && !std::strcmp(argv[1], "region")) { // <cache> <s> <w> <n> <e> [bajar]: the kept region, against what the servers say
+        const std::filesystem::path cache = argv[2];
+        const std::vector<Box> v{{std::atof(argv[3]), std::atof(argv[4]), std::atof(argv[5]), std::atof(argv[6])}};
+        look_up_region(cache, v);
+        for (int i = 0; i < 40 && region_offer().name.empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        if (argc > 7) {
+            download_region();
+            while (region_offer().busy) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
+        const auto o = region_offer();
+        std::printf("region %s, %llu bytes, kept %d %s, error '%s'\n", o.name.c_str(), static_cast<unsigned long long>(o.bytes), o.kept, o.day.c_str(), o.error.c_str());
+        OsmData a, b;
+        std::string err;
+        const auto t0 = std::chrono::steady_clock::now();
+        std::printf("read %d in %llu ms %s\n", read_region(cache, v, a, err, nullptr), static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()), err.c_str());
+        Job job;
+        std::printf("asked %d %s\n", fetch_features(v, b, {}, err, job, {}), err.c_str());
+        const auto cmp = [](const char* n, const auto& x, const auto& y) {
+            int only_x = 0, only_y = 0, k = 0;
+            for (const auto& [id, e] : x) only_x += !y.count(id);
+            for (const auto& [id, e] : y)
+                if (!x.count(id)) {
+                    if (++only_y; k++ < 4) std::printf("  missing %s %lld\n", n, static_cast<long long>(id));
+                }
+            std::printf("%s: file %zu, servers %zu, only file %d, only servers %d\n", n, x.size(), y.size(), only_x, only_y);
+        };
+        cmp("nodes", a.nodes, b.nodes), cmp("ways", a.ways, b.ways), cmp("relations", a.rels, b.rels);
+        return 0;
+    }
     if (argc >= 5 && !std::strcmp(argv[1], "feed")) { // feed <city> <cache> <id>
         std::string err;
         std::atomic<std::uint64_t> n{0};
@@ -450,6 +523,41 @@ int main(int argc, char** argv) {
         if (!start_extension(j, q)) return 1;
         return wait_and_report(j);
     }
+    if (argc >= 4 && !std::strcmp(argv[1], "update")) { // <omsi root> <map folder> [open] [cancel after s]
+        Options o;
+        const auto live = std::filesystem::path(argv[2]) / "maps" / argv[3];
+        if (const auto why = update_problem(live); !why.empty()) return std::printf("%s\n", why.c_str()), 1;
+        if (!made_with(live, o)) return std::printf("its lines are not known\n"), 1;
+        keep_answers_in(o.omsi_root / ".feditor" / "osm" / "busquedas");
+        const bool open = argc > 4 && !std::strcmp(argv[4], "open");
+        if (open) set_edited_map(live);
+        Job& j = global_job();
+        if (!start_update(j, o)) return 1;
+        if (argc > 5) {
+            for (int i = 0; i < std::atoi(argv[5]) * 10 && j.running(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            j.cancel();
+        }
+        const int r = wait_and_report(j);
+        if (open) std::printf("waiting %d put %d\n", update_waiting(live), put_update(j));
+        for (const auto& n : j.snapshot().notes) std::printf("note: %s\n", n.c_str());
+        return r;
+    }
+    if (argc >= 4 && !std::strcmp(argv[1], "back")) {
+        const auto live = std::filesystem::path(argv[2]) / "maps" / argv[3];
+        const auto e = swap_previous_map(live);
+        const auto p = previous_map(live);
+        std::printf("back: %s; before: %s %.1f MB\n", e.c_str(), p ? p->when.c_str() : "-", p ? static_cast<double>(p->bytes) / 1048576 : 0.0);
+        return e.empty() ? 0 : 1;
+    }
+    if (argc >= 3 && !std::strcmp(argv[1], "junk")) { // only looks
+        std::atomic<float> at{0};
+        std::atomic<bool> stop{false};
+        for (const auto& l : find_leftovers(argv[2], at, stop)) {
+            std::printf("%d %s %.1f MB\n", l.kind, l.name.c_str(), static_cast<double>(l.bytes) / 1048576);
+            for (const auto& p : l.paths) std::printf("   %s\n", p.string().c_str());
+        }
+        return 0;
+    }
     if (argc < 7) return 1;
     Options o;
     if (const char* v = std::getenv("GEN_PHOTO")) o.satellite = static_cast<omsi::map::SatelliteProvider>(std::atoi(v));
@@ -461,6 +569,14 @@ int main(int argc, char** argv) {
     o.nearby_lines = std::atoi(argv[5]) != 0;
     if (const char* v = std::getenv("GEN_GTFS")) o.gtfs_zip = v;
     if (const char* v = std::getenv("GEN_AI")) o.ai_map = v, o.ai_depot = "*"; // another map's traffic
+    if (const char* v = std::getenv("GEN_OBJECTS")) { // the objects another map uses, as a list ("!" before it: in place of the real houses too)
+        o.objects = objects_of_map(o.omsi_root, v + (*v == '!'));
+        o.objects.name = "prueba", o.objects.only_these_houses = *v == '!';
+        for (int k = 0; k < kObjectKinds; ++k) {
+            const auto& q = o.objects.of[static_cast<std::size_t>(k)];
+            std::printf("list %d: %zu %s\n", k, q.size(), q.empty() ? "" : (q[0].path + " " + std::to_string(q[0].face)).c_str());
+        }
+    }
     if (const char* v = std::getenv("GEN_EDITS")) {
         std::ifstream f(v, std::ios::binary);
         read_edits(f, o.edits);

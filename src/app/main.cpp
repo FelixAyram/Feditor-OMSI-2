@@ -696,6 +696,16 @@ int main(int argc, char** argv) {
         return true;
     };
 
+    std::optional<std::filesystem::path> recover_now; // (said yes when the program started: not asked again)
+    const auto recovered_text = [](const omsi::map::RecoveredEdits& r, const wchar_t* head, const wchar_t* foot) {
+        const std::wstring when(r.when.begin(), r.when.end());
+        wchar_t size[32]{};
+        std::swprintf(size, 32, L"%.1f MB", static_cast<double>(r.bytes) / 1048576.0);
+        return std::wstring(omsi::ui::i18n::tr_litw(head)) + omsi::ui::i18n::tr_litw(L"Mapa: ") + r.live.filename().wstring() + L"\n" +
+               omsi::ui::i18n::tr_litw(L"Último cambio: ") + when + L"\n" + omsi::ui::i18n::tr_litw(L"Archivos: ") +
+               std::to_wstring(r.files + r.removed.size()) + L" (" + size + L")\n" + omsi::ui::i18n::tr_litw(L"Guardado en: ") + r.dir.wstring() +
+               (*foot ? omsi::ui::i18n::tr_litw(foot) : L"");
+    };
     for (int hop = 0; hop < 64 && !selection; ++hop) {
         if (want_beamng) {
             omsi::app::BeamngFlowArgs bargs;
@@ -819,6 +829,26 @@ int main(int argc, char** argv) {
 #endif
         const auto last_map = omsi::options::resolve_last_map(game_opts);
 #ifdef _WIN32
+        // The last session died with changes that were not saved: straight back to that map with them, if wanted
+        if (const auto died = omsi::map::stash_crashed_workspaces(omsi_root); !died.empty()) {
+            const auto& r = died.front();
+            const int ans = omsi::ui::dark::message_box(
+                nullptr, recovered_text(r, L"Feditor se cerró de golpe la última vez, pero tus cambios no se perdieron.\n\n",
+                                        L"\n\nSí = abrir ese mapa y seguir donde quedaste\nNo = ahora no (se vuelve a ofrecer al abrir ese mapa)").c_str(),
+                omsi::ui::i18n::tr_litw(L"Feditor — Recuperar cambios"), MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_DEFBUTTON1);
+            if (ans == IDYES) {
+                omsi::launcher::LaunchSelection sel{};
+                sel.omsi_root = omsi_root;
+                sel.global_cfg = r.live / "global.cfg";
+                std::error_code rec;
+                if (last_map && std::filesystem::equivalent(*last_map, sel.global_cfg, rec)) sel.entrypoint_index = game_opts.last_entrypoint_index;
+                sel.confirmed = true;
+                selection = sel;
+                recover_now = r.dir;
+                save_game_pref("omsi");
+                break;
+            }
+        }
         // Normal start: straight into the editor with the last map and the map explorer (thumbnails) open on top,
         // instead of the old list window, also the first time or when the last map is gone.
         {
@@ -891,6 +921,27 @@ int main(int argc, char** argv) {
     }
     std::filesystem::path map_cfg = selection->global_cfg;
     std::optional<omsi::map::EditorMapWorkspace> current_ws;
+    // What a session that died left of this map: put into the edit copy before anything of it is read, if the user wants it.
+    const auto offer_recovered = [&](const omsi::map::EditorMapWorkspace& ws) {
+        omsi::map::g_recovered_ask_delete.reset();
+        const auto r = omsi::map::pending_recovered_edits(omsi::map::workspace_live_map_dir(ws));
+        if (!r) return;
+        const char* test = std::getenv("FEDITOR_TEST_RECOVER"); // (tests: "1" yes, "0" no, without asking)
+        const bool sure = recover_now && *recover_now == r->dir;
+        recover_now.reset();
+        if (!sure && !test && std::getenv("OMSI_UI_SCRIPT")) return;
+        bool yes = sure;
+        if (test) yes = *test == '1';
+        else if (!sure)
+            yes = omsi::ui::dark::message_box(nullptr, recovered_text(*r, L"Feditor se cerró de golpe y este mapa tenía cambios sin guardar. Hay una copia.\n\n",
+                                                                      L"\n\nSí = abrir el mapa con esos cambios\nNo = abrirlo como estaba guardado").c_str(),
+                                              omsi::ui::i18n::tr_litw(L"Feditor — Recuperar cambios"),
+                                              MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_DEFBUTTON1) == IDYES;
+        if (yes && !omsi::map::apply_recovered_edits(*r, ws))
+            omsi::ui::dark::message_box(nullptr, recovered_text(*r, L"Algunos archivos no se pudieron recuperar. La copia sigue entera.\n\n", L"").c_str(),
+                                        omsi::ui::i18n::tr_litw(L"Feditor — Recuperar cambios"), MB_OK | MB_ICONWARNING | MB_TOPMOST);
+        else omsi::map::g_recovered_ask_delete = *r;
+    };
     // edit copies of older versions sat in maps\ (OMSI listed them as maps): move them to .feditor\legacy
     if (!omsi_root.empty()) {
         if (const auto moved = omsi::map::migrate_legacy_workspaces(omsi_root))
@@ -914,6 +965,7 @@ int main(int argc, char** argv) {
         boot_progress(0.05f, omsi::ui::i18n::tr_lit("Preparando workspace del mapa…"));
         if (auto ws = omsi::map::ensure_editor_map_workspace(map_cfg, boot_progress)) {
             current_ws = *ws;
+            offer_recovered(*ws);
             map_cfg = ws->actual_global_cfg;
             omsi::log::info("editor using map_actual=" + ws->actual_dir.string() +
                             " (original never written: " + ws->original_dir.string() + ")");
@@ -1139,6 +1191,7 @@ int main(int argc, char** argv) {
                 boot_progress(0.05f, omsi::ui::i18n::tr_lit("Preparando workspace del mapa…"));
                 if (auto ws = omsi::map::ensure_editor_map_workspace(map_cfg, boot_progress)) {
                     current_ws = *ws;
+                    offer_recovered(*ws);
                     map_cfg = ws->actual_global_cfg;
                     if (!std::filesystem::exists(map_cfg)) {
                         const auto live = omsi::map::workspace_live_map_dir(*ws) / "global.cfg";

@@ -62,12 +62,22 @@ struct Preview { // never changed once shown
     V2d lo, hi;                     // the lines' bounding box
 };
 
+struct BusDepot {
+    std::string name; // "" when the map has none
+    double lat = 0, lon = 0;
+};
+// The bus depots OpenStreetMap knows in a box. Blocking.
+[[nodiscard]] std::vector<BusDepot> find_bus_depots(double s, double w, double n, double e, std::string& err);
+
+void refresh_streets(); // what was downloaded before now is asked for again
+
 class PreviewJob {
 public:
     ~PreviewJob();
     // Loads the lines (opt.lines, gtfs_zip, only_route, corridor_m, max_tiles, nearby_lines, cache_dir...) and the
     // streets within `radius` m (50..1000) of them. Anything running is dropped.
     void open(const Options& opt, int radius, const RouteEdits& edits);
+    void look_at(double lat, double lon);        // the streets round there and up to the lines too (a depot farther away)
     void set_radius(int metres);                 // loads what is missing; what is there stays shown meanwhile
     std::uint64_t set_edits(const RouteEdits& e); // works the streets out again (the newest wins); its number
     void close();

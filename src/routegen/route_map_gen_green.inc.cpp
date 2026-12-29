@@ -463,8 +463,13 @@ void Gen::add_places(map::MapTileData& t) {
     std::error_code ec;
     const auto have = [&](fs::path p) { return fs::exists(p, ec) ? p : fs::path{}; };
     const auto so = opt.omsi_root / "Sceneryobjects";
-    const auto bench = have(so / "Streetobjects_MC" / "parkbench_1.sco"), bin = have(so / "Streetobjects_BA" / "Muelleimer.sco"),
-               lamp = have(so / "Streetobjects_MC" / "strlt_gwg_torte_1.sco"), fountain = have(so / "Streetobjects_MC" / "fountain_1.sco"),
+    const auto usual = [&](ObjectKind k, const fs::path& p) { // (the list's first, if it has any)
+        double turn = 0;
+        const auto own = listed(k, 0, turn);
+        return own.empty() ? have(p) : own;
+    };
+    const auto bench = usual(ObjectKind::bench, so / "Streetobjects_MC" / "parkbench_1.sco"), bin = usual(ObjectKind::bin, so / "Streetobjects_BA" / "Muelleimer.sco"),
+               lamp = usual(ObjectKind::lamp, so / "Streetobjects_MC" / "strlt_gwg_torte_1.sco"), fountain = have(so / "Streetobjects_MC" / "fountain_1.sco"),
                goal = have(so / "Streetobjects_BA" / "Fusballtor.sco"), column = have(so / "Streetobjects_BA" / "litfass.sco"),
                games = have(sco_dir / "juegos.sco"), monument = have(sco_dir / "monumento.sco"), flag = have(sco_dir / "mastil.sco");
     std::vector<std::pair<V2d, double>> taken;

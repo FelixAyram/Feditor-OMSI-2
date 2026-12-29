@@ -66,6 +66,7 @@ struct RoadClass {
     int cyc_l_dm = 0, cyc_r_dm = 0; // bike lanes, at the kerb (outside the parking strip)
     int tone = 0, walk = 0;    // which asphalt and which sidewalk, as the photo has them (art.hpp; 0 the plain ones)
     bool bike = false;         // a bike path of its own: nothing else on it (it is never part of a Network of streets)
+    bool foot = false;         // (with bike) a promenade: people on foot, paved
     bool operator<(const RoadClass& o) const;
     [[nodiscard]] double road_half() const { return 0.05 * ((fwd + back) * lane_dm + park_l_dm + park_r_dm + cyc_l_dm + cyc_r_dm); }
     [[nodiscard]] int side_dm() const { return side_l_dm > side_r_dm ? side_l_dm : side_r_dm; }
@@ -220,6 +221,8 @@ RoadClass classify_way(const Tags& t, bool left_hand);
 bool bike_path(const Tags& t);
 // The bike paths among edits.add: one edge per run of segments, without crossings. The streets know nothing of them.
 std::vector<Edge> bike_paths(const OsmData& d, const Frame& fr, const RouteEdits& edits);
+// The streets for people on foot (highway=pedestrian, no squares), and the bike paths that run beside one within 40 m.
+std::vector<Edge> promenades(const OsmData& d, const Frame& fr);
 // The railways and tramways on the ground, the ways that run on into each other as one. wanted: is a place wanted?
 // A map has the tiles within this of its lines: the side streets' first block fits on them.
 constexpr double kSideTiles = 100.0;

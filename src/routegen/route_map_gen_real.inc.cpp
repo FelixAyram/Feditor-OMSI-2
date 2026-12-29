@@ -305,7 +305,10 @@ void Gen::lay_rails() {
                 const bool road = beside(p).gap < 0.6;
                 // (as far as the ground is cut away beside that street; a street's own deck there has the asphalt for it)
                 const bool deck = sunk < 7 && at.z - zs > 3.0 && !road && !on_deck(p);
-                how.push_back(!tile_order.count(t) ? -1 : deck ? 2 : sunk < 1 ? -1 : road ? 1 : 0);
+                // (a tramway of its own beside a street is paved like it, unless the map says it lies in grass or ballast)
+                const std::string &rw = tag(whole.tags, "railway"), &sf = tag(whole.tags, "surface"), &emb = tag(whole.tags, "embedded");
+                const bool paved = rw == "tram" && emb != "no" && (sf.empty() ? emb == "yes" || british || beside(p).gap < 14.0 : sf != "grass" && sf != "ballast" && sf != "gravel" && sf != "ground" && sf != "dirt");
+                how.push_back(!tile_order.count(t) ? -1 : deck ? 2 : sunk < 1 ? -1 : road ? 1 : paved ? 3 : 0);
             }
             for (int i = 0; i < k;) {
                 int j = i + 1;
@@ -337,7 +340,7 @@ void Gen::lay_rails() {
     for (auto& r : tracks) {
         r.e.length = r.e.pieces.back().s0 + r.e.pieces.back().length;
         for (std::size_t i = 0; i < r.e.pieces.size(); ++i)
-            for (double s = 0; !r.in_road[i] && s < r.e.pieces[i].length; s += 4) {
+            for (double s = 0; (r.in_road[i] == 0 || r.in_road[i] == 3) && s < r.e.pieces[i].length; s += 4) {
                 const Spot q = spot(r.e, r.e.pieces[i].s0 + s);
                 more.push_back({q.p, q.z, 2.0, -1, 0, q.d, 1.8, 0, 0}); // (the ground is levelled for it, nothing is built on it)
             }
@@ -358,9 +361,9 @@ std::vector<fs::path> Gen::write_rail_road() const {
     std::vector<fs::path> out;
     if (tracks.empty()) return out;
     std::error_code ec;
-    if (fs::exists(lib_dir / "f4_via.sli", ec) && fs::exists(lib_dir / "f4_tranvia.sli", ec) && fs::exists(lib_dir / "f4_via_puente.sli", ec)) return out;
+    if (fs::exists(lib_dir / "f4_via.sli", ec) && fs::exists(lib_dir / "f4_tranvia.sli", ec) && fs::exists(lib_dir / "f4_via_puente.sli", ec) && fs::exists(lib_dir / "f4_tranvia_losa.sli", ec)) return out;
     (void)write_rails(lib_dir);
-    for (const char* f : {"f4_via.sli", "f4_tranvia.sli", "f4_via_puente.sli"}) out.push_back(lib_dir / f);
+    for (const char* f : {"f4_via.sli", "f4_tranvia.sli", "f4_via_puente.sli", "f4_tranvia_losa.sli"}) out.push_back(lib_dir / f);
     for (const char* f : {"f4_via.bmp", "f4_riel.bmp"}) out.push_back(lib_dir / "texture" / f);
     return out;
 }
@@ -372,7 +375,7 @@ void Gen::put_rails(map::MapTileData& t) const {
             fr.tile_of(r.e.pieces[i].p, k.first, k.second);
             if (k != TileKey{t.grid_x, t.grid_y}) continue;
             auto s = inst_in(r.e, i, k);
-            s.sli_path = lib_dir / (r.in_road[i] == 2 ? "f4_via_puente.sli" : r.in_road[i] ? "f4_tranvia.sli" : "f4_via.sli");
+            s.sli_path = lib_dir / (r.in_road[i] == 2 ? "f4_via_puente.sli" : r.in_road[i] == 3 ? "f4_tranvia_losa.sli" : r.in_road[i] ? "f4_tranvia.sli" : "f4_via.sli");
             s.path_rules.clear();
             t.splines.push_back(std::move(s));
         }

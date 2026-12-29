@@ -8980,26 +8980,26 @@ std::filesystem::path note_file(const std::string& s, const std::filesystem::pat
     return p.empty() || p.is_absolute() || root.empty() ? p : root / p;
 }
 
-std::string junction_note_text(const JunctionResult& r, const std::filesystem::path& root) {
+std::string note_text_at(const JunctionNote& src, float cx, float cy, float cz, const std::filesystem::path& root) {
     std::ostringstream o;
     o.imbue(std::locale::classic());
     o.precision(7);
     const auto num = [](float v) { return std::isfinite(v) ? v : 0.f; };
-    const auto& p = r.src->prm;
-    o << "\n#fed v " << r.src->version << "\n";
+    const auto& p = src.prm;
+    o << "\n#fed v " << src.version << "\n";
     note_scalars(p, [&](const char* name, const auto& v) {
         o << "#fed p " << name << ' ';
         if constexpr (std::is_same_v<std::decay_t<decltype(v)>, float>) o << num(v);
         else o << static_cast<int>(v);
         o << '\n';
     });
-    if (p.ring_at) o << "#fed ring " << num(p.ring_x - r.cx) << ' ' << num(p.ring_y - r.cy) << '\n';
+    if (p.ring_at) o << "#fed ring " << num(p.ring_x - cx) << ' ' << num(p.ring_y - cy) << '\n';
     note_textures(p, [&](const char* name, const std::filesystem::path& f) {
         if (!f.empty()) o << "#fed tex " << name << ' ' << note_path(f, root) << '\n';
     });
-    if (!r.src->arm_ang.empty()) {
+    if (!src.arm_ang.empty()) {
         o << "#fed arms";
-        for (const float a : r.src->arm_ang) o << ' ' << num(a);
+        for (const float a : src.arm_ang) o << ' ' << num(a);
         o << '\n';
     }
     if (!p.corner_radii.empty()) {
@@ -9036,7 +9036,7 @@ std::string junction_note_text(const JunctionResult& r, const std::filesystem::p
     }
     for (const auto& q : p.pole_opts) {
         const bool m = q.moved;
-        o << "#fed pole " << (m ? 1 : 0) << ' ' << num(m ? q.x - r.cx : 0.f) << ' ' << num(m ? q.y - r.cy : 0.f) << ' ' << num(m ? q.z - r.cz : 0.f) << ' '
+        o << "#fed pole " << (m ? 1 : 0) << ' ' << num(m ? q.x - cx : 0.f) << ' ' << num(m ? q.y - cy : 0.f) << ' ' << num(m ? q.z - cz : 0.f) << ' '
           << q.style << '\n';
     }
     if (!p.signals.shares.empty()) {
@@ -9057,7 +9057,7 @@ std::string junction_note_text(const JunctionResult& r, const std::filesystem::p
     const auto pts = [&](const std::vector<float>& x, const std::vector<float>& y) {
         const std::size_t n = (std::min)(x.size(), y.size());
         o << ' ' << n;
-        for (std::size_t i = 0; i < n; ++i) o << ' ' << num(x[i] - r.cx) << ' ' << num(y[i] - r.cy);
+        for (std::size_t i = 0; i < n; ++i) o << ' ' << num(x[i] - cx) << ' ' << num(y[i] - cy);
     };
     for (std::size_t i = 0; i < p.corner_kerbs.size(); ++i) {
         if (p.corner_kerbs[i].empty()) continue;
@@ -9072,7 +9072,7 @@ std::string junction_note_text(const JunctionResult& r, const std::filesystem::p
         pts(i.x, i.y);
         o << '\n';
     }
-    for (const auto& l : p.lawns) o << "#fed lawn " << num(l.x - r.cx) << ' ' << num(l.y - r.cy) << ' ' << (l.grass ? 1 : 0) << '\n';
+    for (const auto& l : p.lawns) o << "#fed lawn " << num(l.x - cx) << ' ' << num(l.y - cy) << ' ' << (l.grass ? 1 : 0) << '\n';
     for (const auto& w : p.ways) {
         o << "#fed way " << num(w.half) << ' ' << (w.oneway ? 1 : 0) << ' ' << (w.loose ? 1 : 0);
         pts(w.x, w.y);
@@ -9089,21 +9089,30 @@ std::string junction_note_text(const JunctionResult& r, const std::filesystem::p
         for (std::size_t i = 0; i < t.half.size() && i < t.oneway.size(); ++i) o << ' ' << num(t.half[i]) << ' ' << (t.oneway[i] ? 1 : 0);
         o << '\n';
     }
-    for (const auto& s : r.src->streets)
-        o << "#fed street " << s.id << ' ' << num(s.position.x - r.cx) << ' ' << num(s.position.y - r.cy) << ' ' << num(s.position.z - r.cz) << ' '
+    for (const auto& s : src.streets)
+        o << "#fed street " << s.id << ' ' << num(s.position.x - cx) << ' ' << num(s.position.y - cy) << ' ' << num(s.position.z - cz) << ' '
           << num(s.heading_deg) << ' ' << num(s.length) << ' ' << num(s.radius) << ' ' << num(s.start_grad) << ' ' << num(s.end_grad) << ' '
           << (s.is_spline_h ? 1 : 0) << ' ' << (s.use_delta_height ? 1 : 0) << ' ' << num(s.delta_height) << ' ' << num(s.cant_start) << ' '
           << num(s.cant_end) << ' ' << num(s.skew_start) << ' ' << num(s.skew_end) << ' ' << (s.mirror ? 1 : 0) << ' ' << note_path(s.sli_path, root)
           << '\n';
     return o.str();
 }
+std::string junction_note_text(const JunctionResult& r, const std::filesystem::path& root) { return note_text_at(*r.src, r.cx, r.cy, r.cz, root); }
 
 } // namespace
+
+std::string junction_note_text(const JunctionNote& n, float x, float y, float z, const std::filesystem::path& omsi_root) {
+    return note_text_at(n, x, y, z, omsi_root);
+}
 
 bool read_junction_note(const std::filesystem::path& sco, const std::filesystem::path& omsi_root, JunctionNote& out) {
     out = {};
     std::ifstream f(sco, std::ios::binary);
-    if (!f) return false;
+    return f && read_junction_note(f, omsi_root, out);
+}
+
+bool read_junction_note(std::istream& f, const std::filesystem::path& omsi_root, JunctionNote& out) {
+    out = {};
     bool any = false;
     std::string line;
     while (std::getline(f, line)) {

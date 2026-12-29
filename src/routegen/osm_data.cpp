@@ -1,4 +1,5 @@
 #include "routegen/osm_data.hpp"
+#include "routegen/local_region.hpp"
 
 #include "../../third_party/miniz/miniz.h"
 #include "omsi/http_client.hpp"
@@ -53,6 +54,24 @@ const std::string& tag(const Tags& t, const char* k) {
 }
 
 namespace {
+
+// A point of a drawn way. Milan's file (ATM, 2026) has them in the Gulf of Guinea: its degrees were taken for metres of the
+// Italian grid (Monte Mario, zone 1) and turned into degrees once more. That is undone: the grid's own way there.
+std::pair<double, double> shape_point(const std::string& la, const std::string& lo) {
+    const double lat = std::strtod(la.c_str(), nullptr), lon = std::strtod(lo.c_str(), nullptr);
+    if (std::fabs(lat) > 0.001 || lat == 0 || lon < -4.3568 || lon > -4.3553) return {lat, lon};
+    constexpr double kRad = 3.14159265358979323846 / 180, a = 6378388, f = 1.0 / 297, n = f / (2 - f), k = 0.9996;
+    const double A = a / (1 + n) * (1 + n * n / 4 + n * n * n * n / 64), s = 2 * std::sqrt(n) / (1 + n), p = std::sin(lat * kRad), l = (lon - 9) * kRad;
+    const double al[3] = {n / 2 - 2 * n * n / 3 + 5 * n * n * n / 16, 13 * n * n / 48 - 3 * n * n * n / 5, 61 * n * n * n / 240};
+    const double t = std::sinh(std::atanh(p) - s * std::atanh(s * p)), x = std::atan2(t, std::cos(l)), e = std::atanh(std::sin(l) / std::sqrt(1 + t * t));
+    double y = x, z = e;
+    for (int j = 0; j < 3; ++j) {
+        const double m = 2.0 * (j + 1);
+        y += al[j] * std::sin(m * x) * std::cosh(m * e), z += al[j] * std::cos(m * x) * std::sinh(m * e);
+    }
+    return {k * A * y, 1500000 + k * A * z};
+}
+
 
 // ---- a small JSON reader: walks the "elements" array and fills OsmData as it goes (no tree in memory) ----
 struct Reader {
@@ -460,6 +479,20 @@ std::string overpass_quick(const std::string& query, std::string& err) {
     return old;
 }
 
+static std::atomic<std::int64_t> g_again{0};
+void ask_osm_again() { g_again = fs::file_time_type::clock::now().time_since_epoch().count(); }
+bool osm_stale(const fs::path& kept) {
+    std::error_code ec;
+    const auto t = fs::last_write_time(kept, ec);
+    return !ec && (fs::file_time_type::clock::now() - t > std::chrono::hours(240) || t.time_since_epoch().count() < g_again);
+}
+
+// (for the tests: as if none of OpenStreetMap's servers answered)
+static bool no_servers() {
+    static const bool off = std::getenv("FEDITOR_TEST_NO_OSM") != nullptr;
+    return off;
+}
+
 std::string overpass(const std::string& query, std::string& err, const Job* job, int rounds) {
     // each server's state: queries under way, and until when the others go first after it refused one without saying for how long
     // (g_until: until when it asked not to be asked)
@@ -470,6 +503,7 @@ std::string overpass(const std::string& query, std::string& err, const Job* job,
     using clk = std::chrono::steady_clock;
     const std::string body = "data=" + url_escape(query);
     int wait = 1500;
+    if (no_servers()) return err = tr_lit("Los servidores de OpenStreetMap no responden"), std::string();
     for (int round = 0; round < rounds; ++round) {
         if (const auto rest = servers_rest(); !rest.empty()) { // (all of them asked for time: nobody is asked)
             err = rest;
@@ -528,7 +562,7 @@ std::string overpass(const std::string& query, std::string& err, const Job* job,
 }
 
 bool fetch_relation(std::int64_t id, OsmData& d, std::string& err, const Job* job) {
-    for (int k = 0; k < 3; ++k) {
+    for (int k = 0; k < 3 && !no_servers(); ++k) {
         if (job && job->cancelled()) return false;
         const auto resp =
             http::http_get(widen("https://api.openstreetmap.org/api/0.6/relation/" + std::to_string(id) + "/full.json"), kUa);
@@ -543,7 +577,10 @@ bool fetch_relation(std::int64_t id, OsmData& d, std::string& err, const Job* jo
         if (!pause(1200 * (k + 1), job)) return false;
     }
     const auto t = overpass("[out:json][timeout:90];relation(" + std::to_string(id) + ");out body;>;out body qt;", err, job);
-    return !t.empty() && parse_osm_json(t, d) && d.rels.count(id);
+    if (!t.empty() && parse_osm_json(t, d) && d.rels.count(id)) return true;
+    if (!read_region_relation(id, d, job)) return false;
+    err.clear();
+    return true;
 }
 
 namespace {
@@ -582,6 +619,23 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
         std::lock_guard<std::mutex> lk(g_answers_mu);
         if (g_answers.empty()) g_answers = cache / "busquedas";
     }
+    look_up_region(cache, boxes);
+    const bool spare = region_covers(cache, boxes);
+    std::mutex region_mu;
+    bool region_read = false;
+    // nobody answers: all of it at once out of the file of the region kept here
+    const auto from_region = [&](std::string& err) {
+        std::lock_guard<std::mutex> lk(region_mu);
+        if (region_read) return true;
+        OsmData d;
+        if (!spare || !read_region(cache, boxes, d, err, &job)) return false;
+        region_read = true;
+        note_region_used();
+        job.note(tr_lit("OpenStreetMap no respondió: las calles salieron del archivo de la región guardado en tu PC."));
+        std::lock_guard<std::mutex> l2(mu);
+        merge(all, std::move(d));
+        return true;
+    };
     auto one = [&](std::size_t g) -> bool {
         if (job.cancelled()) return false;
         std::error_code ec;
@@ -612,7 +666,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
                     ";way[railway~\"^(rail|light_rail|tram|narrow_gauge)$\"]" + x + ";node[crossing=traffic_signals]" + x +
                     ";node[highway~\"^(traffic_signals|bus_stop|street_lamp|stop|give_way)$\"]" + x + ";nw[traffic_calming]" + x + ";way[barrier=kerb]" + x +
                     ";way[\"area:highway\"=traffic_island]" + x +
-                    ";nwr[tourism=artwork]" + x + ";way[amenity=fountain]" + x + ";way[historic~\"^(monument|memorial)$\"]" + x + ";way[landuse=flowerbed]" + x +
+                    ";nwr[tourism=artwork]" + x + ";nw[man_made=tower]" + x + ";nw[amenity=bus_depot]" + x + ";nw[landuse=depot]" + x + ";nw[industrial~\"depot\"]" + x + ";way[depot=bus]" + x + ";way[amenity=fountain]" + x + ";way[historic~\"^(monument|memorial)$\"]" + x + ";way[landuse=flowerbed]" + x +
                     ";node[shop]" + x + ";node[amenity~\"^(restaurant|cafe|bar|fast_food|pharmacy|bank|ice_cream)$\"]" + x + ";";
         }
         const auto named = [&](const char* version) {
@@ -620,7 +674,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             std::snprintf(fn, sizeof(fn), "osm_%016zx.json", std::hash<std::string>{}(key + version));
             return cache.empty() ? fs::path{} : cache / fn;
         };
-        const fs::path file = named("v11");
+        const fs::path file = named("v12");
         std::string t;
         const auto read_kept = [&](const fs::path& p) {
             if (p.empty() || !fs::exists(p, ec)) return;
@@ -628,18 +682,22 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             t.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
             if (!parse_osm_json(t, d)) t.clear(), d = {};
         };
-        read_kept(file);
+        // (what is mapped changes: asked for again now and then, and used as it was when nobody answers)
+        const bool stale = !file.empty() && osm_stale(file);
+        if (!stale) read_kept(file);
         if (t.empty()) {
             const std::string ask = "[out:json][timeout:120];(" + body + ")->.a;.a out body;.a >;out skel qt;way.a[highway]->.w;"
                                     "(rel(bw.w)[type=route][route~\"^(bus|trolleybus|minibus)$\"];rel(bw.w)[type=restriction];);out body;"; // (the lines on those streets, without their ways; the turns not allowed)
             for (;;) {
-                t = overpass(ask, err, &job, 3);
-                const fs::path old = [&] { // (without the camp sites, the beaches, or the kerbs either)
+                t = overpass(ask, err, &job, spare ? 1 : 3);
+                const fs::path old = [&] { // (without the towers and depots, or without the camp sites, the beaches, or the kerbs either)
+                    if (stale) return file;
+                    if (const auto near_ = named("v11"); !near_.empty() && fs::exists(near_, ec)) return near_;
                     if (const auto near_ = named("v10"); !near_.empty() && fs::exists(near_, ec)) return near_;
                     const auto last = named("v9");
                     return !last.empty() && fs::exists(last, ec) ? last : named("v8");
                 }();
-                if (!t.empty() || servers_rest().empty() || (!old.empty() && fs::exists(old, ec))) break;
+                if (!t.empty() || spare || servers_rest().empty() || (!old.empty() && fs::exists(old, ec))) break;
                 // all of them asked for time: it is waited for, saying until when, and can be cancelled
                 const std::string before = job.snapshot().stage;
                 std::string said;
@@ -652,8 +710,14 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             }
             if (!t.empty() && parse_osm_json(t, d)) {
                 if (!file.empty()) std::ofstream(file, std::ios::binary) << t;
-            } else if (t.clear(), d = {}, read_kept(named("v9")), t.empty() ? read_kept(named("v8")) : void(); !t.empty()) {
+            } else if (t.clear(), d = {}, stale ? read_kept(file) : void(), t.empty() ? read_kept(named("v11")) : void(), t.empty() ? read_kept(named("v10")) : void(), t.empty() ? read_kept(named("v9")) : void(), t.empty() ? read_kept(named("v8")) : void(); !t.empty()) {
                 err.clear(); // (nobody answers: as it was fetched before, without the beaches, or the kerbs and islands)
+            } else if (from_region(err)) {
+                err.clear();
+            } else if (job.cancelled() || no_servers()) {
+                std::lock_guard<std::mutex> lk(mu);
+                all_err = err;
+                return false;
             } else {
                 // the query servers are down: the same area from OpenStreetMap itself, a box at a time
                 t.clear();
@@ -2062,7 +2126,9 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
             if (ref != of->ref || short_text(firm_of(r[4])) != of->op || (!of->name.empty() && says_where(name) && name != of->name)) return true;
         }
         const std::string no = number_of_route(r[1], r[0], r[2]);
-        const int k = want.empty() ? 0 : rank_of(no.empty() ? r[2] : no, no + " " + r[2] + " " + r[5], want); // (no line: all of them)
+        int k = want.empty() ? 0 : rank_of(no.empty() ? r[2] : no, no + " " + r[2] + " " + r[5], want); // (no line: all of them)
+        // (by a word of its name too: some agencies give half their lines no number)
+        if (k > 3 && want.size() >= 4 && !std::any_of(want.begin(), want.end(), [](char c) { return is_digit(c); }) && ref_key(r[2] + " " + r[5]).find(want) != std::string::npos) k = 2;
         if (k > 3) return true;
         top = (std::min)(top, k);
         const bool code = r[2].find(' ') == std::string::npos && !r[5].empty(); // ("JNAMBA084": its name is in the description)
@@ -2190,7 +2256,7 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
     if (!shapes.empty())
         z.table("shapes.txt", {"shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"}, [&](const auto& r) {
             if (const auto i = shapes.find(r[0]); i != shapes.end())
-                i->second.pts.emplace_back(std::atoi(r[3].c_str()), std::strtod(r[1].c_str(), nullptr), std::strtod(r[2].c_str(), nullptr));
+                i->second.pts.emplace_back(std::atoi(r[3].c_str()), shape_point(r[1], r[2]).first, shape_point(r[1], r[2]).second);
             return true;
         });
     for (auto& [id, w] : shapes) std::sort(w.pts.begin(), w.pts.end());
@@ -2407,7 +2473,7 @@ std::vector<GtfsNear> gtfs_near(const fs::path& zip, const std::function<bool(do
     for (const auto& [k, b] : best) pts[b.second];
     z.table("shapes.txt", {"shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"}, [&](const auto& r) {
         if (const auto i = pts.find(r[0]); i != pts.end())
-            i->second.emplace_back(std::atoi(r[3].c_str()), std::strtod(r[1].c_str(), nullptr), std::strtod(r[2].c_str(), nullptr));
+            i->second.emplace_back(std::atoi(r[3].c_str()), shape_point(r[1], r[2]).first, shape_point(r[1], r[2]).second);
         return true;
     });
     for (const auto& [k, b] : best) {
@@ -2622,7 +2688,7 @@ std::vector<std::pair<double, double>> loose_shape(Zip& z, const std::vector<Gtf
     std::string id;
     z.table("shapes.txt", {"shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"}, [&](const auto& r) {
         if (r[0] != id) judge(raw), raw.clear(), id = r[0];
-        raw.push_back({std::atoi(r[3].c_str()), {std::strtod(r[1].c_str(), nullptr), std::strtod(r[2].c_str(), nullptr)}});
+        raw.push_back({std::atoi(r[3].c_str()), shape_point(r[1], r[2])});
         return true;
     });
     judge(raw);
@@ -2695,7 +2761,7 @@ bool gtfs_trip(const fs::path& zip, const std::string& trip_id, GtfsTrip& out, s
         std::vector<std::pair<int, std::pair<double, double>>> pts;
         z.table("shapes.txt", {"shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"}, [&](const auto& r) {
             if (r[0] == shape)
-                pts.push_back({std::atoi(r[3].c_str()), {std::strtod(r[1].c_str(), nullptr), std::strtod(r[2].c_str(), nullptr)}});
+                pts.push_back({std::atoi(r[3].c_str()), shape_point(r[1], r[2])});
             return true;
         });
         using P = std::pair<int, std::pair<double, double>>;

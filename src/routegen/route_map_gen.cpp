@@ -17,6 +17,7 @@
 #include "omsi/tt_loader.hpp"
 #include "routegen/ai_source.hpp"
 #include "routegen/aerial_cross.hpp"
+#include "omsi/map_update.hpp"
 #include "routegen/crossing_fit.hpp"
 #include "routegen/cross_case.hpp"
 #include "routegen/art.hpp"
@@ -490,6 +491,7 @@ struct Gen {
     static constexpr std::int32_t id_ceiling = 5000000; // the editor numbers its own objects from here on meanwhile
 
     Gen(const Options& o, Job& j) : opt(o), job(j) { sane_photo(); }
+    ~Gen();
     void sane_photo() { // a server that still answers, and no more pixels than it has
         opt.satellite = map::aerial_or_default(opt.satellite);
         opt.aerial_px = map::aerial_fit_px(opt.satellite, opt.aerial_px);
@@ -958,12 +960,27 @@ struct Gen {
         return t.objects.back().id;
     }
 
+    // One of the user's list (h: which of them); its heading's difference to the usual ones' in `turn`.
+    [[nodiscard]] fs::path listed(ObjectKind kind, unsigned h, double& turn) const {
+        const auto& v = mine[static_cast<std::size_t>(kind)];
+        turn = 0;
+        if (v.empty()) return {};
+        const auto& o = v[h % v.size()];
+        static constexpr double kTurn[4] = {90, 0, 270, 180}; // (clockwise from +y)
+        if (o.face >= 0) turn = kTurn[usual_face(kind)] - kTurn[o.face];
+        return opt.omsi_root / fs::u8path(o.path);
+    }
+    std::array<std::vector<ListedObject>, kObjectKinds> mine; // of opt.objects, what is installed
+    bool mine_read = false;
+    void read_listed();
+
     void put_tree(map::MapTileData& t, V2d p, double height_m, unsigned h, bool pine = false) {
         if (trees.empty()) return;
-        const auto& k = pine && !firs.empty() ? firs[h % firs.size()] : trees[h % trees.size()];
+        const auto& k = pine && !firs.empty() ? firs[h % firs.size()] : trees[(h ^ (h >> 11)) % trees.size()];
         const Beside by = beside(p); // (on a sidewalk it stands on that, not on the ground pressed down under it)
         if (by.gap < 0) put(t, k.sco, p, by.z + (by.walk && by.side > 0 ? 0.25 : 0.1), h % 360, {}, 0, true);
         else put(t, k.sco, p, 0, h % 360);
+        if (k.tex.empty()) return; // (a tree with a model of its own)
         auto& o = t.objects.back();
         const double ratio = 1.0 + 0.01 * ((h >> 9) % 25);
         char a[32], b[32];
@@ -1133,6 +1150,8 @@ struct Gen {
     std::map<std::pair<int, int>, std::vector<int>> zebra_grid; // by 40 m
     void load_zebras();
     [[nodiscard]] bool zebra_on(int cluster, int edge) const;
+    void add_towers(map::MapTileData& t);        // (route_map_gen_sights.inc.cpp)
+    void add_illuminations(map::MapTileData& t);
     void add_zebras(map::MapTileData& t); // the ones between two crossings
     void clip_water();
     void load_coast();
@@ -1239,7 +1258,25 @@ struct Gen {
     std::vector<Island> isles; // (hints_once)
     [[nodiscard]] bool photo_crossing(int ci) const;
     bool fit_photo(int ci, const std::vector<map::SplineInst>& arms, editor::JunctionParams& p, editor::JunctionResult& r, const SeenAt& photo);
-    std::atomic<int> n_compared{0}, n_better{0};
+    std::atomic<int> n_compared{0}, n_better{0}, n_known{0};
+    // (route_map_gen_kept.inc.cpp) what was worked out before
+    struct Kept;
+    std::shared_ptr<Kept> kept_;
+    std::once_flag kept_once;
+    Kept& kept();
+    [[nodiscard]] std::uint64_t fit_key(const std::vector<map::SplineInst>& arms, const editor::JunctionResult& r, const CrossSeen& seen) const;
+    int fit_before(int ci, std::uint64_t key, const std::vector<map::SplineInst>& arms, editor::JunctionParams& p, editor::JunctionResult& r);
+    void keep_fit(int ci, std::uint64_t key, const std::vector<map::SplineInst>& arms, const CrossFit& f);
+    [[nodiscard]] std::uint64_t net_key() const;
+    bool net_before(std::uint64_t key);
+    void keep_net(std::uint64_t key);
+    // (route_map_gen_update.inc.cpp) a map made again beside the one there is: its folder and its library's name
+    fs::path aside_root;
+    std::atomic<int> n_unwritten{0};   // files of the map that could not be written
+    std::string why_unwritten;         // the first one's reason
+    std::mutex unwritten_mu;
+    void not_written(const std::string& name);
+    std::string aside_lib;
     std::atomic<long long> like_was{0}, like_now{0}; // (sums, in 1/10000)
     void add_crossing(map::MapTileData& t, int ci);
     bool build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitted = nullptr); // fitted: is it one of its own, off its photo?
@@ -1465,6 +1502,7 @@ struct Gen {
 #include "routegen/route_map_gen_green.inc.cpp"
 #include "routegen/route_map_gen_real.inc.cpp"
 #include "routegen/route_map_gen_marks.inc.cpp"
+#include "routegen/route_map_gen_sights.inc.cpp"
 #include "routegen/route_map_gen_water.inc.cpp"
 #include "routegen/route_map_gen_outdoors.inc.cpp"
 #include "routegen/route_map_gen_ground.inc.cpp"
@@ -1473,6 +1511,7 @@ struct Gen {
 #include "routegen/route_map_gen_walls.inc.cpp"
 #include "routegen/route_map_gen_edits.inc.cpp"
 #include "routegen/route_map_gen_picture.inc.cpp"
+#include "routegen/route_map_gen_kept.inc.cpp"
 #include "routegen/route_map_gen_fit.inc.cpp"
 #include "routegen/route_map_gen_mouths.inc.cpp"
 #include "routegen/route_map_gen_depot.inc.cpp"

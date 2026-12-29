@@ -660,6 +660,7 @@
     }
 
 #include "modules/mod_terrain_precache.inc.cpp"
+#include "modules/mod_keep_edits.inc.cpp"
 #include "modules/mod_edit_test_suelo.inc.cpp"
 #include "modules/mod_edit_test_mesh.inc.cpp" // FEDITOR_EDIT_TEST=mesh
 

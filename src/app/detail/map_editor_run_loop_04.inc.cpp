@@ -5309,10 +5309,8 @@
                             }
                             ImGui::Separator();
                             if (us.state == State::Available) {
-                                ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Se descarga, el editor se cierra y vuelve a abrirse actualizado."));
+                                ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Para seguir hay que actualizar. Guardá tus cambios antes: el editor se cierra y vuelve a abrirse actualizado."));
                                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Actualizar y reiniciar"))) omsi::updater::start_download_and_install();
-                                ImGui::SameLine();
-                                if (ImGui::Button(omsi::ui::i18n::tr_lit("Ahora no"))) omsi::updater::dismiss();
                             } else if (us.state == State::Downloading) {
                                 ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Descargando..."));
                                 ImGui::ProgressBar(us.progress, ImVec2(360.f, 0.f));
@@ -6909,6 +6907,7 @@
     // only tiles with edits: rewriting every loaded tile changed files nobody touched, and the edit copy is
     // compared with the map on exit to offer saving what really changed
     stream_join_bg_list_jobs(); // (the lists may be out with the streaming's worker: the tiles would be written empty)
+    keep_wait();
     if (!dirty_tile_keys.empty()) {
         mark_tiles_that_trade();
         collect_away_tiles();

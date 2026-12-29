@@ -20,6 +20,7 @@
 #include "ui/second_window.hpp"
 #include "editor/mesh_shapes.hpp"
 #include "editor/texture_index.hpp"
+#include "omsi/map_update.hpp"
 #include "omsi/route_map_gen.hpp"
 #include "routegen/ai_source.hpp"
 #include "routegen/extend.hpp"

@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include <functional>
+#include <iosfwd>
 #include <memory>
 
 #include "omsi/map_types.hpp"
@@ -429,6 +430,9 @@ void junction_find_clashes(JunctionResult& r);
 
 // The note at the end of a crossing's .sco. False: none there (not the generator's, or an older version's).
 [[nodiscard]] bool read_junction_note(const std::filesystem::path& sco, const std::filesystem::path& omsi_root, JunctionNote& out);
+[[nodiscard]] bool read_junction_note(std::istream& text, const std::filesystem::path& omsi_root, JunctionNote& out);
+// The same lines, of a note whose streets lie on the map, for an object at x, y, z.
+[[nodiscard]] std::string junction_note_text(const JunctionNote& n, float x, float y, float z, const std::filesystem::path& omsi_root);
 // A note as read, for the object at (x, y, z) turned by heading_deg (clockwise): streets and options in map coordinates.
 void place_junction_note(JunctionNote& n, float x, float y, float z, float heading_deg);
 // Is this .sco a crossing of the generator (of any version)? Cheap: remembered per file until it changes.

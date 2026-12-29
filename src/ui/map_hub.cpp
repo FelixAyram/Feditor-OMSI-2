@@ -1,6 +1,8 @@
 #include "ui/map_hub.hpp"
 
 #include "omsi/map_create.hpp"
+#include "omsi/map_update.hpp"
+#include <optional>
 #include "omsi/map_restore_points.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/options.hpp"
@@ -564,6 +566,34 @@ void draw_restore() {
     ImGui::TextDisabled("%s", tr_lit("Guarda el mapa como está en disco: si tenés cambios sin guardar, hacé Ctrl+S antes."));
     if (!s.status.empty()) ImGui::TextColored(theme::rgb(theme::success), "%s", s.status.c_str());
     ImGui::Separator();
+    { // the map as it was before its last update
+        namespace rg = omsi::routegen;
+        static std::optional<rg::PreviousMap> s_before;
+        static fs::path s_of;
+        static double s_at = -100;
+        if (s_of != s.live_map || ImGui::GetTime() - s_at > 10) s_of = s.live_map, s_at = ImGui::GetTime(), s_before = rg::previous_map(s.live_map);
+        if (s_before) {
+            ImGui::Text("%s %s", tr_lit("Antes de actualizar el mapa:"), s_before->when.c_str());
+            ImGui::SameLine();
+            ImGui::BeginDisabled(rg::global_job().running());
+            if (ImGui::SmallButton((std::string(tr_lit("Volver a esta versión")) + "##before").c_str())) ImGui::OpenPopup("##back");
+            ImGui::EndDisabled();
+            if (ImGui::BeginPopupModal("##back", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                ImGui::TextUnformatted(tr_lit("¿Volver el mapa a esta versión?"));
+                ImGui::TextDisabled("%s", tr_lit("La versión actual queda guardada en su lugar, así que se puede deshacer.\nLos cambios sin guardar del editor se pierden y el mapa se recarga."));
+                if (ImGui::Button(tr_lit("Sí, volver"))) {
+                    if (const auto e = rg::swap_previous_map(s.live_map); e.empty()) s.request.kind = Request::Kind::Reload;
+                    else s.status = e;
+                    s_at = -100;
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(tr_lit("Cancelar"))) ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+            ImGui::Separator();
+        }
+    }
     if (s.points.empty()) ImGui::TextDisabled("%s", tr_lit("Todavía no hay puntos: se crean al guardar (Ctrl+S)."));
     if (ImGui::BeginTable("##points", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp,
                           ImVec2(0.f, ImGui::GetContentRegionAvail().y - 30.f))) {
@@ -686,6 +716,8 @@ void draw() {
     if (s.geo_win) draw_geo_ref();
     if (s.restore) draw_restore();
     draw_hof_window();
+    draw_disk_window();
+    draw_send_log_window();
 }
 
 Request take_request() {

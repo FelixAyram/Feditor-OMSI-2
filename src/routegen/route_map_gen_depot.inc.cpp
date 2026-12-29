@@ -76,9 +76,17 @@ void Gen::add_depot() {
     }
 
     // the one chosen in the preview: its street, whichever way every terminal is reached from
-    int chosen = -1;
+    // (a yard with one gate: the bus comes in the other way of the street from the one it leaves by. A terminal no way
+    // leads to goes without: the others keep theirs)
+    int chosen = -1, home_in = -1;
+    const auto way_cost = [&](std::size_t out, std::size_t in) {
+        double sum = 0;
+        for (std::size_t i = 0; i < ends.size(); ++i)
+            for (const double d : {to_start[i].d[out], from_end[i].d[in]}) sum += d < 1e17 ? d : 1e8;
+        return sum;
+    };
     if (const auto& w = opt.edits.depot; w.size() >= 2) {
-        double least = 1e17;
+        double least = 1e30;
         for (std::size_t s = 0; s < N; ++s) {
             const auto& e = net.edges[s / 2];
             if (!open(static_cast<int>(s / 2), s & 1) || e.length < 14) continue;
@@ -87,17 +95,22 @@ void Gen::add_depot() {
             TileKey k;
             const V2d mid = spot(e, e.length * 0.5).p;
             fr.tile_of(mid, k.first, k.second);
-            double sum = 0;
-            for (std::size_t i = 0; i < ends.size(); ++i) sum += to_start[i].d[s] + from_end[i].d[s];
-            if (tile_order.count(k) && sum < least) least = sum, chosen = static_cast<int>(s);
+            if (!tile_order.count(k)) continue;
+            for (const std::size_t in : {s, s ^ 1}) {
+                if (in != s && !open(static_cast<int>(in / 2), in & 1)) continue;
+                const double sum = way_cost(s, in) + (in != s ? 400 : 0);
+                if (sum < least) least = sum, chosen = static_cast<int>(s), home_in = static_cast<int>(in);
+            }
         }
+        if (least >= 1e8 * 2.0 * static_cast<double>(ends.size())) chosen = home_in = -1;
+        log::info("routegen depot: chosen street " + std::string(chosen < 0 ? "not reached" : home_in != chosen ? "left and entered by the same gate" : "driven through") + ", " + std::to_string(static_cast<int>(least / 1e8)) + " ways missing");
         if (chosen < 0) job.note(tr_lit("Desde ese depósito no se llega a la línea por las calles que hay: elegí otra calle o ampliá el radio."));
     }
 
     // the depots the map knows
     std::vector<V2d> known;
     const auto is_depot = [](const Tags& t) {
-        return tag(t, "amenity") == "bus_depot" || tag(t, "landuse") == "depot" || tag(t, "industrial") == "bus_depot" || tag(t, "industrial") == "depot" || tag(t, "building") == "bus_depot";
+        return tag(t, "amenity") == "bus_depot" || tag(t, "landuse") == "depot" || tag(t, "industrial") == "bus_depot" || tag(t, "industrial") == "depot" || tag(t, "building") == "bus_depot" || tag(t, "depot") == "bus";
     };
     for (const auto& [id, n] : osm.nodes)
         if (!n.tags.empty() && is_depot(n.tags)) known.push_back(fr.to_plane(n.lat, n.lon));
@@ -113,6 +126,28 @@ void Gen::add_depot() {
     double best = 1e17;
     int at = -1;
     bool real = false;
+    // one the map has, if a street of it is here: the nearest to it, also with a single gate
+    if (chosen < 0 && !known.empty()) {
+        double least = 1e30;
+        for (std::size_t s = 0; s < N; ++s) {
+            const auto& e = net.edges[s / 2];
+            if (!open(static_cast<int>(s / 2), s & 1) || e.length < 14 || e.cls.rank > 1 || e.cls.bus_lane || e.roundabout || e.old) continue;
+            if (std::any_of(e.pieces.begin(), e.pieces.end(), [](const Piece& p) { return p.kind != 0; })) continue;
+            const V2d mid = spot(e, e.length * 0.5).p;
+            TileKey k;
+            fr.tile_of(mid, k.first, k.second);
+            double off = 1e9;
+            for (const V2d p : known) off = (std::min)(off, len(p - mid));
+            if (off > 120 || !tile_order.count(k)) continue;
+            for (const std::size_t in : {s, s ^ 1}) {
+                if (in != s && !open(static_cast<int>(in / 2), in & 1)) continue;
+                const double w = way_cost(s, in);
+                if (w >= 1e8) continue; // (every line gets there and back)
+                const double sum = w * 0.1 + off * 20 + (e.highway == "service" ? 0 : 1000) + (in != s ? 100 : 0);
+                if (sum < least) least = sum, chosen = static_cast<int>(s), home_in = static_cast<int>(in), real = true;
+            }
+        }
+    }
     if (chosen >= 0) at = chosen;
     for (std::size_t s = 0; s < N && chosen < 0; ++s) {
         const int ei = static_cast<int>(s / 2);
@@ -155,7 +190,17 @@ void Gen::add_depot() {
     }
     s.id = next_id++;
     const int home_stop = static_cast<int>(stops.size());
+    int in_stop = home_stop;
     stops.push_back(s);
+    if (chosen >= 0 && home_in != chosen) { // (where they come back to: across the street)
+        const Spot m = spot(home, s.s);
+        s.fwd = !fwd;
+        s.p = m.p - right_of(fwd ? m.d : m.d * -1.0) * (kerb * (home.cls.road_half() - 0.4));
+        fr.tile_of(s.p, s.tile.first, s.tile.second);
+        s.id = next_id++;
+        in_stop = static_cast<int>(stops.size());
+        stops.push_back(s);
+    }
 
     int made_n = 0;
     double metres = 0;
@@ -163,15 +208,18 @@ void Gen::add_depot() {
         for (const bool out : {true, false}) {
             const auto& line = routes[static_cast<std::size_t>(ends[i].route)];
             const int stop = out ? line.stops.front().second : line.stops.back().second;
+            const auto& reach = (out ? to_start : from_end)[i];
+            const int at_home = out || chosen < 0 ? at : home_in;
+            if (reach.d[static_cast<std::size_t>(at_home)] >= 1e17) continue;
             if (!(out ? starts : stops_at).insert(stop).second) continue;
             Route r;
             r.v.ref = line.v.ref, r.v.name = line.v.name;
             r.v.to = std::string(out ? "Depot_out_" : "Depot_in_") + std::to_string(++made_n);
             r.nearby = true;
             r.depot = out ? 1 : 2;
-            const auto& via = (out ? to_start : from_end)[i].via;
+            const auto& via = reach.via;
             std::vector<int> way;
-            for (int q = at; q >= 0 && way.size() < N; q = via[static_cast<std::size_t>(q)]) way.push_back(q);
+            for (int q = at_home; q >= 0 && way.size() < N; q = via[static_cast<std::size_t>(q)]) way.push_back(q);
             if (!out) std::reverse(way.begin(), way.end());
             if (out && i == 0 && chosen >= 0 && opt.edits.depot.size() > 2) { // by the places drawn
                 std::vector<int> drawn{at};
@@ -204,7 +252,7 @@ void Gen::add_depot() {
                     needs[c].insert({a.fwd ? ea.pieces.back().id : ea.pieces.front().id, b.fwd ? eb.pieces.front().id : eb.pieces.back().id});
             }
             const int last = static_cast<int>(r.steps.size()) - 1;
-            r.stops = {{0, out ? home_stop : stop}, {last, out ? stop : home_stop}};
+            r.stops = {{0, out ? home_stop : stop}, {last, out ? stop : in_stop}};
             r.stops_at = {-1, -1};
             routes.push_back(std::move(r));
         }

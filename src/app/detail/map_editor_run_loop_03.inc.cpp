@@ -1704,6 +1704,8 @@
         {
             auto _watch = main_watchdog.phase("save_job_pump");
             pump_save_job();
+            pump_keep_edits();
+            pump_recovered_ask();
         }
         {
             auto _watch = main_watchdog.phase("stream_apply");

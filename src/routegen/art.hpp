@@ -87,6 +87,10 @@ void add_block(o3d::WritableMesh& m, V2d c, V2d d, double hl, double hw, double 
 // Britain's street things (texture f4_gb.bmp): belisha.sco, the amber globe on its black and white post at a zebra; reja_gb.sco, 6 m
 // of guard rail along y; senal_ceda_gb.sco, senal_loma_gb.sco, senal_cebra_gb.sco, signs read by who drives towards +y.
 bool write_british_scos(const std::filesystem::path& dir);
+// A tower of open ironwork, h metres high: with its platforms near the top (sight), or a plain mast.
+bool write_tower_sco(const std::filesystem::path& dir, const std::string& stem, double h, bool sight);
+// Bulbs in colours on wires between two posts, `half` metres to either side of the middle of a street that runs along y.
+bool write_lights_sco(const std::filesystem::path& dir, const std::string& stem, double half, int motif);
 // A hump with sloped sides, hx by hy to either side, 0 where the paint lies: ways: 1 a white triangle for who drives towards +y, 2 for
 // who comes against it. red: red asphalt in a white frame. tri: the triangles' places across.
 void draw_hump(o3d::WritableMesh& m, double cx, double hx, double hy, double side, double ramp, int ways, int tone, const std::vector<double>& tri);

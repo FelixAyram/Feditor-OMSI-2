@@ -49,6 +49,9 @@ struct Box {
 // Adds a reply's elements (Overpass / OSM API JSON) to `d`. False: not a valid reply.
 bool parse_osm_json(const std::string& text, OsmData& d);
 // One Overpass query, tried on several servers with growing pauses. "" + err when none answered.
+// What was downloaded and kept: old enough to be asked for again (ten days, or since ask_osm_again()).
+[[nodiscard]] bool osm_stale(const std::filesystem::path& kept);
+void ask_osm_again();
 [[nodiscard]] std::string overpass(const std::string& query, std::string& err, const Job* job, int rounds = 4);
 // "" while some query server may be asked. When all of them asked to be left alone: until what time, to show.
 [[nodiscard]] std::string servers_rest();

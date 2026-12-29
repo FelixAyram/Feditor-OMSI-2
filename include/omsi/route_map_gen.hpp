@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "omsi/map_geo_tools.hpp"
+#include "omsi/object_lists.hpp"
 #include "omsi/route_edits.hpp"
 
 namespace omsi::routegen {
@@ -78,6 +79,7 @@ struct Options {
     std::string bus = "Vehicles\\MAN_NL_NG\\MAN_EN92_main.bus";
     std::string ai_map, ai_depot;        // another map whose traffic it takes, and whose depot's buses ("*" all; ai_source.hpp)
     std::filesystem::path cache_dir;     // downloads ("" = <OMSI>\.feditor\osm)
+    ObjectList objects;                  // the user's own list of objects, in place of the usual ones (object_lists.hpp)
     RouteEdits edits;                    // what was changed in the preview
 };
 
@@ -118,6 +120,22 @@ struct Feed {
 // Downloads it to the cache (once). progress: bytes so far; stop: ends it. "" + err when it failed.
 [[nodiscard]] std::filesystem::path download_feed(const Feed& f, const std::filesystem::path& cache, std::string& err,
                                                   std::atomic<std::uint64_t>& progress, const std::atomic<bool>& stop);
+
+// The spare for when OpenStreetMap's servers do not answer: the file of the region the last map generated is in, kept on
+// this disk. It is only downloaded when asked for; until then this says which one it is and what it takes up.
+struct RegionOffer {
+    std::string name;            // "Lancashire" ("" none looked up yet)
+    std::uint64_t bytes = 0;     // of the download (0: not known)
+    bool kept = false;           // it is here
+    std::string day;             // since when ("2026-12-28")
+    bool busy = false;           // being downloaded
+    std::uint64_t got = 0;
+    std::string error;
+    bool used = false;           // the last map came out of it, for no server answered
+};
+[[nodiscard]] RegionOffer region_offer();
+void download_region();          // (again, when it is here)
+void stop_region();
 
 class Job {
 public:

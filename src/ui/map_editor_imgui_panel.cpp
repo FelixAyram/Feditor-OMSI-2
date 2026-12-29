@@ -5981,6 +5981,19 @@ void rebuild_spawn_random_folder_pool(EditorSidePanelImGuiState& st) {
     st.spawn_random_folder_pool = catalog_sco_under(st.spawn_random_folder, 5000);
 }
 
+void draw_object_thumb(const std::filesystem::path& sco, const std::filesystem::path& omsi_root) {
+    std::error_code ec;
+    draw_sco_iso_preview(sco, !std::filesystem::is_regular_file(sco, ec), omsi_root);
+}
+
+void draw_object_3d(const std::filesystem::path& sco, const std::filesystem::path& omsi_root, float w, float h) {
+    static Preview3DPane s_pane;
+    Preview3DItem it;
+    it.path = sco;
+    preview3d_set(s_pane, omsi::path_text(sco.filename()), {it});
+    preview3d_canvas(s_pane, omsi_root, ImVec2(w, h));
+}
+
 void set_thumb_texture_provider(std::function<std::uint64_t(const std::filesystem::path&)> fn) {
     g_thumb_tex_provider = std::move(fn);
 }
@@ -6425,6 +6438,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     ImGui::SetTooltip("%s", i18n::tr_lit("Destinos, paradas y recorridos del mapa para el IBIS y los carteles, y ponerlo en tus buses."));
                 ImGui::Separator();
                 if (ImGui::MenuItem(i18n::tr_lit("Puntos de restauración…"))) map_hub::open_restore_points();
+                if (ImGui::MenuItem(i18n::tr_lit("Liberar espacio en el disco…"))) map_hub::open_disk_window();
                 ImGui::EndMenu();
             }
             if (panel.imgui_state().open_menu_req == 1) {
@@ -6743,6 +6757,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     ShellExecuteW(nullptr, L"open", L"https://felixayram.github.io/Feditor-OMSI-2/", nullptr, nullptr, SW_SHOWNORMAL);
                 if (ImGui::MenuItem(i18n::tr_lit("Feditor en OMSI WebDisk")))
                     ShellExecuteW(nullptr, L"open", L"https://reboot.omsi-webdisk.de/file/15875-feditor-omsi-2-free-open-source-map-editor/", nullptr, nullptr, SW_SHOWNORMAL);
+                if (ImGui::MenuItem(i18n::tr_lit("Mandar registros de errores"))) map_hub::open_send_log_window();
                 if (ImGui::MenuItem(i18n::tr_lit("Reportar un error (GitHub)")))
                     ShellExecuteW(nullptr, L"open", L"https://github.com/FelixAyram/Feditor-OMSI-2/issues", nullptr, nullptr, SW_SHOWNORMAL);
                 ImGui::EndMenu();

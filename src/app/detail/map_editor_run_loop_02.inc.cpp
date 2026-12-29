@@ -97,6 +97,24 @@
                     else if (zt::put()) omsi::ui::map_hub::request_reload_map();
                 }
             }
+            { // a new version of a map is ready: the open one is saved, changes for it and is read again
+                namespace rg = omsi::routegen;
+                rg::set_edited_map(cfg.view_only ? std::filesystem::path{} : live_now);
+                if (!stream_busy() && !rg::global_job().running() && rg::update_pending()) {
+                    if (cfg.view_only || !rg::update_waiting(live_now)) {
+                        (void)rg::put_update(rg::global_job()); // (it is not open any more)
+                    } else {
+                        bool saved = dirty_tile_keys.empty();
+                        if (!saved && begin_save_job()) finish_save_job(), saved = true;
+                        if (!saved) {
+                            rg::drop_update();
+                            panel.set_status(omsi::ui::i18n::tr_lit("No se pudo guardar el mapa: quedó como estaba, sin actualizar"));
+                        } else if (rg::put_update(rg::global_job())) {
+                            omsi::ui::map_hub::request_reload_map();
+                        }
+                    }
+                }
+            }
             const auto hub = omsi::ui::map_hub::take_request();
             // tiles of a map being generated right now: they join the open map as they come
             if (!cfg.view_only && !live_now.empty()) {

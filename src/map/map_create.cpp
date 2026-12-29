@@ -221,15 +221,16 @@ WorldTilePos world_tile_from_lat_lon(double lat, double lon) {
 
 fs::path omsi_new_map_template(const fs::path& omsi_root) { return omsi_root / "template" / "NewMap"; }
 
-std::string invalid_map_folder_reason(const fs::path& omsi_root, const std::string& folder) {
+static std::string bad_folder_name(const fs::path& maps, const std::string& folder) {
     const auto f = trim(folder);
     if (f.empty()) return "Poné un nombre para la carpeta del mapa";
     if (f.find_first_of("\\/:*?\"<>|") != std::string::npos) return "El nombre no puede tener \\ / : * ? \" < > |";
     if (f.back() == '.' || f.back() == ' ') return "El nombre no puede terminar en punto o espacio";
     std::error_code ec;
-    if (fs::exists(omsi_root / "maps" / from_u8(f), ec)) return "Ya existe un mapa con ese nombre de carpeta";
+    if (fs::exists(maps / from_u8(f), ec)) return "Ya existe un mapa con ese nombre de carpeta";
     return {};
 }
+std::string invalid_map_folder_reason(const fs::path& omsi_root, const std::string& folder) { return bad_folder_name(omsi_root / "maps", folder); }
 
 fs::path create_map_from_template(const fs::path& omsi_root, const NewMapOptions& opt, std::string* error_out) {
     auto fail = [&](const std::string& e) {
@@ -240,8 +241,10 @@ fs::path create_map_from_template(const fs::path& omsi_root, const NewMapOptions
     const auto tmpl = omsi_new_map_template(omsi_root);
     std::error_code ec;
     if (!fs::exists(tmpl / "global.cfg", ec)) return fail("No encontré la plantilla de OMSI (template\\NewMap)");
-    if (const auto why = invalid_map_folder_reason(omsi_root, opt.folder); !why.empty()) return fail(why);
-    const auto dest = omsi_root / "maps" / from_u8(trim(opt.folder));
+    const auto maps = opt.into.empty() ? omsi_root / "maps" : opt.into;
+    if (const auto why = bad_folder_name(maps, opt.folder); !why.empty()) return fail(why);
+    const auto dest = maps / from_u8(trim(opt.folder));
+    fs::create_directories(maps, ec);
     fs::copy(tmpl, dest, fs::copy_options::recursive, ec);
     if (ec) return fail("No se pudo copiar la plantilla: " + ec.message());
 

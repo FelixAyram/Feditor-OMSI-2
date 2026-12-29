@@ -133,6 +133,7 @@ struct Session {
     std::deque<Batch> queue;
     int fetching = 0;
     std::vector<Got> got;
+    std::vector<std::pair<double, double>> look; // places farther away whose streets are wanted too
     bool near_ready = false; // (gtfs_near has answered)
     std::vector<GtfsNear> near_lines;
     std::map<std::string, std::shared_ptr<const LineTimes>> times; // by the file and the trip
@@ -167,7 +168,8 @@ void fetch(Session& s, Got& g) {
     std::snprintf(fn, sizeof(fn), "preview_%016zx.json", std::hash<std::string>{}(at_all + (g.b.rels ? "r1" : "s1")));
     std::error_code ec;
     const fs::path file = s.cache.empty() ? fs::path{} : s.cache / fn;
-    if (!file.empty() && fs::exists(file, ec)) {
+    const bool stale = !file.empty() && osm_stale(file);
+    if (!file.empty() && !stale && fs::exists(file, ec)) {
         if (parse_osm_json(read_file(file), g.d)) {
             g.ok = true;
             return;
@@ -181,6 +183,11 @@ void fetch(Session& s, Got& g) {
     if (s.job.cancelled()) return;
     if (!t.empty() && parse_osm_json(t, g.d)) {
         if (!file.empty()) std::ofstream(file, std::ios::binary) << t;
+        g.ok = true;
+        return;
+    }
+    g.d = {};
+    if (stale && parse_osm_json(read_file(file), g.d)) { // (nobody answers: as it was)
         g.ok = true;
         return;
     }
@@ -467,6 +474,22 @@ void Work::ask_streets(int radius, const RouteEdits& e) {
             for (; left <= n; left += step) round(l.pts[i] + d * left);
             left -= n;
         }
+    }
+    std::vector<std::pair<double, double>> look;
+    {
+        std::lock_guard<std::mutex> lk(s->mu);
+        look = s->look;
+    }
+    for (const auto& [la, lo] : look) { // the streets from there to where the lines are nearest
+        const V2d p = fr.to_plane(la, lo);
+        V2d to = p;
+        double best = 15000;
+        for (const auto& l : lines)
+            for (const V2d q : l.pts)
+                if (const double d = len(q - p); d < best) best = d, to = q;
+        if (best >= 15000) continue;
+        for (double x = 0; x <= best + 1; x += span * 0.5)
+            for (const V2d o : {V2d{0, 0}, V2d{span, 0}, V2d{-span, 0}, V2d{0, span}, V2d{0, -span}}) add(tile(p + (to - p) * (x / (std::max)(1.0, best)) + o));
     }
     asked.insert(want.begin(), want.end());
     add_batches(want, false);
@@ -954,6 +977,44 @@ void PreviewJob::set_radius(int metres) {
     s->cv.notify_all();
 }
 
+void refresh_streets() { ask_osm_again(); }
+
+void PreviewJob::look_at(double lat, double lon) {
+    const auto s = p_ ? p_->now() : nullptr;
+    if (!s) return;
+    std::lock_guard<std::mutex> lk(s->mu);
+    s->look.push_back({lat, lon});
+    s->retry = s->working = true;
+    s->cv.notify_all();
+}
+
+std::vector<BusDepot> find_bus_depots(double s, double w, double n, double e, std::string& err) {
+    char b[128];
+    std::snprintf(b, sizeof(b), "(%.5f,%.5f,%.5f,%.5f)", s, w, n, e);
+    const std::string x = b;
+    const std::string t = overpass("[out:json][timeout:60];(nw[amenity=bus_depot]" + x + ";nw[landuse=depot]" + x + ";nw[industrial~\"depot\"]" + x + ";nw[building=bus_depot]" + x + ";way[depot=bus]" + x + ";);out body;>;out skel qt;", err, nullptr, 2);
+    std::vector<BusDepot> v;
+    OsmData d;
+    if (t.empty() || !parse_osm_json(t, d)) return v;
+    const auto put = [&](const Tags& g, double la, double lo) {
+        for (const char* k : {"depot", "railway", "industrial"})
+            if (const auto& q = tag(g, k); q == "tram" || q == "train" || q == "railway") return;
+        if (tag(g, "amenity") != "bus_depot" && tag(g, "landuse") != "depot" && tag(g, "building") != "bus_depot" && tag(g, "depot") != "bus" && tag(g, "industrial").find("depot") == std::string::npos) return;
+        const std::string& name = tag(g, "name");
+        v.push_back({name.empty() ? tag(g, "operator") : name, la, lo});
+    };
+    for (const auto& [id, q] : d.nodes)
+        if (!q.tags.empty()) put(q.tags, q.lat, q.lon);
+    for (const auto& [id, q] : d.ways) {
+        double la = 0, lo = 0;
+        int m = 0;
+        for (const auto i : q.nodes)
+            if (const auto it = d.nodes.find(i); it != d.nodes.end()) la += it->second.lat, lo += it->second.lon, ++m;
+        if (m) put(q.tags, la / m, lo / m);
+    }
+    return v;
+}
+
 std::uint64_t PreviewJob::set_edits(const RouteEdits& e) {
     const auto s = p_ ? p_->now() : nullptr;
     if (!s) return 0;
@@ -1212,8 +1273,8 @@ std::vector<EditSeg> depot_ways(const Preview& p, const std::vector<std::int64_t
         return b;
     };
     std::set<EditSeg> all{edit_seg(depot[0], depot[1])};
-    bool first = true;
-    for (const auto& l : p.lines) {
+    bool first = true, some = false;
+    for (const auto& l : p.lines) { // (a line it cannot get to goes without; none at all: no depot)
         if (l.pts.size() < 2 || is_place(l.v)) continue;
         std::vector<std::int64_t> from{depot[0], depot[1]};
         std::vector<std::int64_t> by;
@@ -1222,16 +1283,18 @@ std::vector<EditSeg> depot_ways(const Preview& p, const std::vector<std::int64_t
         by.push_back(nearest(l.pts.front()));
         for (const auto n : by) {
             const auto [ok, v] = way(from, n);
-            if (!n || !ok) return {};
+            if (!n || !ok) break;
+            some = true;
             all.insert(v.begin(), v.end());
             from = {n};
         }
         const auto end = nearest(l.pts.back());
+        if (!end) continue;
         const auto [ok, v] = way({end}, depot[0]);
-        if (!end || !ok) return {};
+        if (!ok) continue;
         all.insert(v.begin(), v.end());
     }
-    out.assign(all.begin(), all.end());
+    if (some) out.assign(all.begin(), all.end());
     return out;
 }
 

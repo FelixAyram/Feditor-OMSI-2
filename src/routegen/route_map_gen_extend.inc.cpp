@@ -11,6 +11,7 @@ constexpr const char* kRecipe = "feditor_recorrido.txt";
 
 struct Recipe {
     Options opt;
+    Options whole; // opt and all else it was made with: the lines (none in a map made up to 1.41), the bus, the times
     double lat = 0, lon = 0;
     bool left_hand = false, far_lights = false;
     Palette pal;
@@ -41,6 +42,25 @@ void put_edge(std::ostream& o, const Edge& e, int first_cluster) {
     for (const auto& p : e.pieces) o << ' ' << p.id << ' ' << p.kind;
     o << ' ' << k.surf << ' ' << k.cyc_l_dm << ' ' << k.cyc_r_dm << ' ' << k.tone << ' ' << k.walk; // (last: maps made before them do not have them)
     o << '\n';
+}
+
+std::string line_rest(const std::string& l) { // what follows the first word
+    const auto at = l.find(' ');
+    std::string t = at == std::string::npos ? std::string() : l.substr(at + 1);
+    while (!t.empty() && t.back() == '\r') t.pop_back();
+    return t;
+}
+std::vector<std::string> line_parts(const std::string& l) { // (between tabs)
+    std::vector<std::string> v{""};
+    for (const char c : l)
+        if (c == '\t') v.emplace_back();
+        else if (c != '\r') v.back() += c;
+    return v;
+}
+std::string one_line(std::string t) {
+    for (char& c : t)
+        if (c == '\t' || c == '\r' || c == '\n') c = ' ';
+    return t;
 }
 
 bool read_recipe(const fs::path& f, Recipe& r) {
@@ -80,10 +100,35 @@ bool read_recipe(const fs::path& f, Recipe& r) {
             if (int v = 0; s >> v) o.only_route = v != 0;
             o.satellite = static_cast<map::SatelliteProvider>(sat);
             o.elevation = static_cast<map::ElevationProvider>(ele);
+        } else if (k == "ob") {
+            (void)read_object_line(line, r.opt.objects);
         } else if (k == "casas") { // (not in older maps)
             s >> r.opt.slim_houses >> r.opt.keep_roofs;
         } else if (k == "calles") {
             s >> r.lib;
+        } else if (k == "mapa") { // (from 1.42 on: what the map itself is made of, for its update)
+            auto& o = r.whole;
+            s >> o.paint >> o.textures >> o.nearby_lines >> o.max_nearby >> o.real_times >> o.headway_min >> o.first_hour >> o.last_hour >> o.max_tiles;
+        } else if (k == "bus") {
+            r.whole.bus = line_rest(line);
+        } else if (k == "trafico") {
+            const auto v = line_parts(line);
+            if (v.size() > 2) r.whole.ai_map = v[1], r.whole.ai_depot = v[2];
+        } else if (k == "gtfs") {
+            r.whole.gtfs_zip = fs::u8path(line_rest(line));
+        } else if (k == "gtfs_mas") {
+            r.whole.gtfs_more.push_back(fs::u8path(line_rest(line)));
+        } else if (k == "linea") {
+            const auto v = line_parts(line);
+            if (v.size() < 14) continue;
+            LineVariant l;
+            std::istringstream n(v[1]);
+            n.imbue(std::locale::classic());
+            n >> l.osm_id >> l.stops >> l.km >> l.lat >> l.lon >> l.around >> l.part;
+            std::size_t i = 2;
+            for (auto* t : {&l.ref, &l.name, &l.from, &l.to, &l.op, &l.network, &l.gtfs_shape, &l.place, &l.cc, &l.turn, &l.whole}) *t = v[i++];
+            l.gtfs_zip = fs::u8path(v[i]);
+            r.whole.lines.push_back(std::move(l));
         } else if (k == "recorrido") {
             r.routes.emplace_back();
             for (std::int64_t n; s >> n;) r.routes.back().push_back(n);
@@ -122,7 +167,16 @@ bool read_recipe(const fs::path& f, Recipe& r) {
     {
         std::istringstream again(r.text);
         read_edits(again, r.opt.edits); // (the preview's changes hold for the new tiles too)
+        r.whole.edits = r.opt.edits;
         if (!bike_lanes) r.opt.edits.cycleways = false; // (a map made before there were any: its streets go on as they are)
+    }
+    {
+        auto w = std::move(r.whole);
+        r.whole = r.opt;
+        r.whole.edits = std::move(w.edits), r.whole.lines = std::move(w.lines), r.whole.gtfs_zip = std::move(w.gtfs_zip), r.whole.gtfs_more = std::move(w.gtfs_more);
+        r.whole.paint = w.paint, r.whole.textures = w.textures, r.whole.nearby_lines = w.nearby_lines, r.whole.max_nearby = w.max_nearby, r.whole.real_times = w.real_times;
+        r.whole.headway_min = w.headway_min, r.whole.first_hour = w.first_hour, r.whole.last_hour = w.last_hour, r.whole.max_tiles = w.max_tiles;
+        r.whole.bus = w.bus, r.whole.ai_map = w.ai_map, r.whole.ai_depot = w.ai_depot;
     }
     return origin && !r.lib.empty() && !r.edges.empty();
 }
@@ -267,6 +321,19 @@ bool Gen::write_recipe() const {
     o << "opciones " << opt.corridor_m << ' ' << opt.buildings << ' ' << opt.fill_houses << ' ' << opt.trees << ' ' << opt.lamps << ' ' << opt.signals << ' ' << opt.aerials << ' ' << opt.aerial_px << ' '
       << static_cast<int>(opt.satellite) << ' ' << opt.aerial_crossings << ' ' << static_cast<int>(opt.elevation) << ' ' << opt.parked << ' ' << opt.only_route << '\n';
     o << "casas " << opt.slim_houses << ' ' << opt.keep_roofs << "\n";
+    write_object_list(o, opt.objects);
+    // (all else it was made with: to make it again, map_update.hpp)
+    o << "mapa " << opt.paint << ' ' << opt.textures << ' ' << opt.nearby_lines << ' ' << opt.max_nearby << ' ' << opt.real_times << ' ' << opt.headway_min << ' ' << opt.first_hour << ' '
+      << opt.last_hour << ' ' << opt.max_tiles << '\n';
+    o << "bus " << one_line(opt.bus) << '\n';
+    if (!opt.ai_map.empty()) o << "trafico \t" << one_line(opt.ai_map) << '\t' << one_line(opt.ai_depot) << '\n';
+    if (!opt.gtfs_zip.empty()) o << "gtfs " << path_utf8(opt.gtfs_zip) << '\n';
+    for (const auto& z : opt.gtfs_more) o << "gtfs_mas " << path_utf8(z) << '\n';
+    for (const auto& l : opt.lines) {
+        o << "linea \t" << l.osm_id << ' ' << l.stops << ' ' << l.km << ' ' << l.lat << ' ' << l.lon << ' ' << l.around << ' ' << l.part;
+        for (const auto* t : {&l.ref, &l.name, &l.from, &l.to, &l.op, &l.network, &l.gtfs_shape, &l.place, &l.cc, &l.turn, &l.whole}) o << '\t' << one_line(*t);
+        o << '\t' << path_utf8(l.gtfs_zip) << '\n';
+    }
     o << "calles " << path_utf8(lib_dir.filename()) << '\n';
     for (const auto& r : routes) {
         if (r.nearby) continue;

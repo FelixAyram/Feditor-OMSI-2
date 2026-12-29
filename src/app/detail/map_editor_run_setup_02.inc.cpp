@@ -2864,6 +2864,13 @@
         return (static_cast<std::int64_t>(gx) << 32) | static_cast<std::uint32_t>(gy);
     };
     std::unordered_set<std::int64_t> dirty_tile_keys;
+    // Unsaved changes written into the edit copy every few seconds, for a crash (mod_keep_edits.inc.cpp)
+    std::unordered_map<std::int64_t, std::uint64_t> keep_marks; // tile -> number of its last mark
+    std::uint64_t keep_mark_n = 0;
+    std::future<void> keep_job; // the tile being written
+    const auto keep_wait = [&]() {
+        if (keep_job.valid()) keep_job.wait();
+    };
     auto mark_tile_dirty = [&](std::int32_t gx, std::int32_t gy) {
         // (diagnostic: the first marks of a session with their call stack as module RVAs - a session
         //  nobody edited asked on exit whether to keep *_actual and wrote tiles)
@@ -2883,6 +2890,7 @@
             log::info("tile dirty (" + std::to_string(gx) + "," + std::to_string(gy) + ") rva:" + st);
         }
         dirty_tile_keys.insert(tile_dirty_key(gx, gy));
+        keep_marks[tile_dirty_key(gx, gy)] = ++keep_mark_n;
         if (cfg.had_map_edits_out) *cfg.had_map_edits_out = true;
     };
     auto persist_editor_xy = [&](float ex, float ey) {
@@ -3249,6 +3257,7 @@
             return false;
         }
         if (cfg.beamng) return bng_save_hook ? bng_save_hook() : false; // no OMSI tiles in BeamNG mode
+        keep_wait();
         if (flush_terrain_for_save) flush_terrain_for_save();
         mark_tiles_that_trade();
         save_job_queue.clear();

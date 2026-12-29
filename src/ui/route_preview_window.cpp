@@ -10,6 +10,7 @@
 #include "ui/map_editor_imgui_panel.hpp"
 #include "ui/map_hub.hpp"
 #include "ui/own_line_window.hpp"
+#include "ui/object_list_window.hpp"
 #include "ui/texture_options.hpp"
 #include "ui/theme.hpp"
 
@@ -22,6 +23,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -123,6 +125,11 @@ struct PreviewState {
     char ai_filter[64]{};
     std::string ai_hover;
     char stop_filter[64]{};
+    std::future<std::pair<std::vector<rg::BusDepot>, std::string>> asking; // the depots round here
+    std::vector<rg::BusDepot> depots;
+    bool asked = false;
+    std::string depots_say;
+    int going = -1; // the one chosen, while its streets come
     V2d ring{}; // the stop last looked up, marked for a while
     double ring_until = 0;
     std::string say;
@@ -1217,6 +1224,64 @@ bool edits_box(const char* label, bool rg::RouteEdits::*m) {
 
 bool is_place_map() { return !ps().lines.empty() && rg::is_place(ps().lines[0].v); }
 
+// The city's bus depots, as the map has them: one is chosen, its streets come, and the ways to the lines are worked out.
+void find_depot() {
+    auto& s = ps();
+    if (!s.pv || is_place_map()) return;
+    ImGui::BeginDisabled(s.asking.valid());
+    if (ImGui::Button(s.asking.valid() ? tr_lit("Buscando...") : tr_lit("Buscar los depósitos de la ciudad"), ImVec2(-1.f, 0.f))) {
+        double a = 0, b = 0, c = 0, d = 0;
+        s.pv->fr.to_latlon({s.pv->lo.x - 6000, s.pv->lo.y - 6000}, a, b);
+        s.pv->fr.to_latlon({s.pv->hi.x + 6000, s.pv->hi.y + 6000}, c, d);
+        s.depots.clear(), s.depots_say.clear(), s.asked = false;
+        s.asking = std::async(std::launch::async, [a, b, c, d] {
+            std::string err;
+            auto v = rg::find_bus_depots(a, b, c, d, err);
+            return std::pair{std::move(v), err};
+        });
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr_lit("Los que figuran en OpenStreetMap hasta a 6 km. Elegís uno y todas las líneas del mapa salen de ahí y vuelven ahí."));
+    if (s.asking.valid() && s.asking.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        auto [v, err] = s.asking.get();
+        s.depots = std::move(v), s.asked = true;
+        if (s.depots.empty()) s.depots_say = err.empty() ? tr_lit("OpenStreetMap no tiene ninguno por acá: marcá su calle con la herramienta Depósito.") : err;
+    }
+    if (!s.depots_say.empty()) note(s.depots_say.c_str());
+    for (std::size_t i = 0; i < s.depots.size() && i < 12; ++i) {
+        ImGui::PushID(static_cast<int>(i));
+        const auto& d = s.depots[i];
+        if (ImGui::Selectable(d.name.empty() ? tr_lit("Depósito sin nombre") : d.name.c_str(), s.going == static_cast<int>(i))) {
+            s.going = static_cast<int>(i);
+            s.depots_say.clear();
+            rg::preview_job().look_at(d.lat, d.lon);
+        }
+        ImGui::PopID();
+    }
+    if (s.going < 0 || static_cast<std::size_t>(s.going) >= s.depots.size() || rg::preview_job().busy()) return;
+    // its streets are here: the nearest one, a service way before any other
+    const auto& d = s.depots[static_cast<std::size_t>(s.going)];
+    const V2d p = s.pv->fr.to_plane(d.lat, d.lon);
+    s.going = -1;
+    struct Way {
+        double cost;
+        std::int64_t a, b;
+    };
+    std::vector<Way> ways;
+    for (const auto& w : s.pv->streets) {
+        if (w.path || w.tunnel) continue;
+        for (std::size_t i = 0; i + 1 < w.nodes.size(); ++i) {
+            const V2d a = w.pts[i], v = w.pts[i + 1] - a;
+            const double l = rg::len(v), q = l > 0 ? (std::clamp)(((p.x - a.x) * v.x + (p.y - a.y) * v.y) / (l * l), 0.0, 1.0) : 0.0, off = rg::len(a + v * q - p);
+            if (off < 250) ways.push_back({off + (w.highway == "service" ? 0.0 : 60.0) + (l < 14 ? 40.0 : 0.0), w.nodes[i], w.nodes[i + 1]});
+        }
+    }
+    std::sort(ways.begin(), ways.end(), [](const Way& a, const Way& b) { return a.cost < b.cost; });
+    for (std::size_t i = 0; i < ways.size() && i < 8; ++i)
+        if (!rg::depot_ways(*s.pv, {ways[i].a, ways[i].b}).empty()) return set_depot({ways[i].a, ways[i].b}), say(tr_lit("Listo: las líneas salen de ese depósito."));
+    s.depots_say = tr_lit("Desde ese depósito no se llega a la línea por las calles que hay: elegí otra calle o ampliá el radio.");
+}
+
 void draw_left() {
     auto& s = ps();
     const float full = ImGui::GetContentRegionAvail().x, gap = ImGui::GetStyle().ItemSpacing.x;
@@ -1288,6 +1353,10 @@ void draw_left() {
     }
     note(place ? tr_lit("Es el tamaño del mapa: después sumás o sacás calles y tiles a mano.") : tr_lit("Trae las calles de esa zona sólo a esta vista: no genera nada."));
 
+    if (ImGui::Button(tr_lit("Volver a bajar las calles"), ImVec2(-1.f, 0.f))) rg::refresh_streets(), again();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Las calles bajadas se guardan diez días. Si acabás de corregir algo en OpenStreetMap, esto lo trae ahora."));
+    find_depot();
+
     ImGui::SeparatorText(tr_lit("Ver"));
     if (ImGui::BeginTable("##layers", 2)) {
         const auto box = [](const char* t, bool* b) {
@@ -1338,6 +1407,7 @@ void draw_left() {
     ImGui::Checkbox(tr_lit("Faroles"), &s.opt.lamps);
     ImGui::Checkbox(tr_lit("Semáforos"), &s.opt.signals);
     ImGui::Checkbox(tr_lit("Autos estacionados"), &s.opt.parked);
+    (void)draw_object_list(s.opt, s.opt.omsi_root);
     draw_texture_source(s.opt.textures, s.opt.omsi_root);
     draw_street_paint(s.opt.paint);
 

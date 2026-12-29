@@ -485,14 +485,24 @@ bool launch_installer() {
     return true;
 }
 
+// The version whose installation was begun last. Still an older one when the editor opens again: it could not be put in
+// place (a folder that cannot be written, an antivirus...), and nobody is to be left without the editor for that.
+static std::filesystem::path tried_file() {
+    wchar_t tmp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, tmp);
+    return std::filesystem::path(tmp) / L"feditor_update_tried.txt";
+}
+
+// A newer version has to be installed to go on. Only with no internet (or GitHub out of reach), or when it was tried and it
+// failed, does the editor open as it is.
 bool run_startup_update() {
     start_check();
     if (status().state == State::Idle) return false; // (turned off by FEDITOR_NO_UPDATE_CHECK)
     omsi::ui::LoadingScreen ls{};
-    // a quick answer shows no window at all; a slow network shows "buscando" (at most ~6 s, then the editor goes on)
+    // a quick answer shows no window at all; a slow network shows "buscando" (at most ~15 s, then the editor goes on)
     const auto t0 = GetTickCount64();
     bool shown = false;
-    while (status().state == State::Checking && GetTickCount64() - t0 < 6000) {
+    while (status().state == State::Checking && GetTickCount64() - t0 < 15000) {
         if (!shown && GetTickCount64() - t0 > 300) {
             ls.open(omsi::ui::i18n::tr_litw(L"Feditor"));
             ls.update(0.f, omsi::ui::i18n::tr_lit("Buscando actualizaciones..."));
@@ -507,8 +517,16 @@ bool run_startup_update() {
     std::string msg = std::string(omsi::ui::i18n::tr_lit("Hay una version nueva de Feditor:")) + " " + st.latest + "  (" +
                       omsi::ui::i18n::tr_lit("tenes") + " " + kEditorVersion + ")\n\n";
     if (!st.notes.empty()) msg += st.notes + "\n\n";
-    msg += omsi::ui::i18n::tr_lit("¿Actualizar ahora? Se descarga, se instala y Feditor se vuelve a abrir.");
+    std::string tried;
+    std::ifstream(tried_file()) >> tried;
+    const bool must = tried != st.latest;
+    msg += must ? omsi::ui::i18n::tr_lit("Para seguir usando Feditor hay que actualizarlo. Se descarga, se instala y se vuelve a abrir solo.\n\nSí = actualizar ahora\nNo = cerrar Feditor")
+                : omsi::ui::i18n::tr_lit("¿Actualizar ahora? Se descarga, se instala y Feditor se vuelve a abrir.");
     if (omsi::ui::dark::message_box(nullptr, widen(msg).c_str(), L"Feditor", MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST) != IDYES) {
+        if (must) {
+            log::info("updater: not updated, closing");
+            return true;
+        }
         dismiss();
         return false;
     }
@@ -524,6 +542,7 @@ bool run_startup_update() {
     }
     if (st.state == State::ReadyToRestart) {
         ls.update(0.97f, omsi::ui::i18n::tr_lit("Instalando..."));
+        std::ofstream(tried_file(), std::ios::trunc) << st.latest << "\n";
         if (launch_installer()) {
             ls.close();
             return true;
@@ -532,7 +551,8 @@ bool run_startup_update() {
     }
     ls.close();
     omsi::ui::dark::message_box(nullptr,
-                widen(std::string(omsi::ui::i18n::tr_lit("No se pudo actualizar:")) + " " + st.error).c_str(), L"Feditor",
+                widen(std::string(omsi::ui::i18n::tr_lit("No se pudo actualizar:")) + " " + st.error + "\n\n" +
+                      omsi::ui::i18n::tr_lit("Podés seguir con esta versión; se vuelve a intentar la próxima vez que lo abras.")).c_str(), L"Feditor",
                 MB_OK | MB_ICONWARNING | MB_TOPMOST);
     dismiss();
     return false;

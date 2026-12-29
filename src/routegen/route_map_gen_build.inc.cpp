@@ -494,6 +494,8 @@ void Gen::write_library() {
         const auto& c = v[static_cast<std::size_t>(i - 1)];
         write_road(lib_dir, c.first, c.second, pal, left_hand, paint[static_cast<std::size_t>(i - 1)] != 0);
     });
+    read_listed();
+    if (!trees.empty()) return; // (the user's own)
     const auto tr = opt.omsi_root / "Sceneryobjects" / "Trees_MC";
     for (int i = 1; i <= 13; ++i) { // (the last three: pines and firs)
         char n[40];
@@ -511,6 +513,38 @@ void Gen::write_library() {
     }
 }
 
+// The user's list of objects: the ones that are installed.
+void Gen::read_listed() {
+    if (std::exchange(mine_read, true)) return;
+    int n = 0, gone = 0;
+    std::error_code ec;
+    for (int k = 0; k < kObjectKinds; ++k)
+        for (const auto& o : opt.objects.of[static_cast<std::size_t>(k)])
+            fs::is_regular_file(opt.omsi_root / fs::u8path(o.path), ec) ? (++n, mine[static_cast<std::size_t>(k)].push_back(o)) : void(++gone);
+    for (const auto& o : mine[static_cast<std::size_t>(ObjectKind::tree)]) {
+        const fs::path p = opt.omsi_root / fs::u8path(o.path);
+        std::ifstream f(p, std::ios::binary);
+        std::string l, tex;
+        const auto next = [&] {
+            if (!std::getline(f, l)) return false;
+            while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back();
+            return true;
+        };
+        while (next())
+            if (l == "[tree]" && next()) {
+                tex = l;
+                break;
+            }
+        trees.push_back({p, tex});
+    }
+    if (!opt.objects.empty()) log::info("routegen: objects of the list " + opt.objects.name + ": " + std::to_string(n) + ", not installed " + std::to_string(gone));
+    if (gone) {
+        char b[160];
+        std::snprintf(b, sizeof(b), tr_lit("%d objetos de la lista no están instalados: van los de siempre en su lugar."), gone);
+        job.note(b);
+    }
+}
+
 std::vector<fs::path> Gen::check_splines() const {
     std::map<fs::path, std::pair<const RoadClass*, int>> named; // (no class: the railway's)
     const auto add = [&](const Edge& e) {
@@ -521,7 +555,7 @@ std::vector<fs::path> Gen::check_splines() const {
     for (const auto& e : bikes.edges) add(e);
     for (const auto& r : tracks)
         for (std::size_t i = 0; i < r.e.pieces.size(); ++i)
-            named.try_emplace(lib_dir / (r.in_road[i] == 2 ? "f4_via_puente.sli" : r.in_road[i] ? "f4_tranvia.sli" : "f4_via.sli"), nullptr, 0);
+            named.try_emplace(lib_dir / (r.in_road[i] == 2 ? "f4_via_puente.sli" : r.in_road[i] == 3 ? "f4_tranvia_losa.sli" : r.in_road[i] ? "f4_tranvia.sli" : "f4_via.sli"), nullptr, 0);
     std::vector<fs::path> made_now;
     int gone = 0;
     for (const auto& [p, what] : named) {
@@ -1744,7 +1778,8 @@ void Gen::add_lamps(map::MapTileData& t) {
     const auto mc = opt.omsi_root / "Sceneryobjects" / "Streetobjects_MC";
     std::error_code ec;
     const fs::path low = mc / "strlt_gwg_RSp_1.sco", tall = mc / "strlt_str_ufo_big12.sco";
-    if (!fs::exists(low, ec)) return;
+    const bool own = !mine[static_cast<std::size_t>(ObjectKind::lamp)].empty();
+    if (!own && !fs::exists(low, ec)) return;
     const bool have_tall = fs::exists(tall, ec);
     for (const auto& e : net.edges) {
         if (e.inner || e.cls.side_dm() == 0) continue;
@@ -1768,8 +1803,9 @@ void Gen::add_lamps(map::MapTileData& t) {
                 const V2d q = p + right_of(dd) * (side * (e.cls.road_half() + 0.45));
                 fr.tile_of(q, k.first, k.second);
                 if (k != TileKey{t.grid_x, t.grid_y}) continue;
-                const auto& lamp = e.cls.rank >= 2 && have_tall ? tall : low;
-                if (pc.kind < 10) put(t, lamp, q, spot(e, s).z + 0.25, heading_of(right_of(dd) * -side), {}, 0, true);
+                double turn = 0; // (one kind of lamp along each street)
+                const fs::path lamp = own ? listed(ObjectKind::lamp, hash_of(e.way), turn) : e.cls.rank >= 2 && have_tall ? tall : low;
+                if (pc.kind < 10) put(t, lamp, q, spot(e, s).z + 0.25, heading_of(right_of(dd) * -side) + turn, {}, 0, true);
             }
     }
 }
@@ -2060,9 +2096,12 @@ void Gen::place_stops() {
 
 void Gen::add_stops(map::MapTileData& t) {
     const auto gen = opt.omsi_root / "Sceneryobjects" / "Generic", rue = opt.omsi_root / "Sceneryobjects" / "Streetobjects_RUE";
-    const auto shelter = opt.omsi_root / "Sceneryobjects" / "Ruede" / "hst_70er_wartehaus.sco";
+    double turn_shelter = 0, turn_sign = 0;
+    const auto own_shelter = listed(ObjectKind::shelter, 0, turn_shelter), own_sign = listed(ObjectKind::stop_sign, 0, turn_sign);
+    const auto shelter = own_shelter.empty() ? opt.omsi_root / "Sceneryobjects" / "Ruede" / "hst_70er_wartehaus.sco" : own_shelter;
+    const auto sign = own_sign.empty() ? rue / "Busstop_Name_Timetable_1.sco" : own_sign;
     std::error_code ec;
-    const bool have_sign = fs::exists(rue / "Busstop_Name_Timetable_1.sco", ec), have_shelter = fs::exists(shelter, ec);
+    const bool have_sign = fs::exists(sign, ec), have_shelter = fs::exists(shelter, ec);
     const double kerb = left_hand ? -1.0 : 1.0;
     for (auto& s : stops) {
         if (s.start_only || s.tile != TileKey{t.grid_x, t.grid_y}) continue;
@@ -2084,7 +2123,7 @@ void Gen::add_stops(map::MapTileData& t) {
         const int on = last || s.depot ? 0 : big ? 15 : e.cls.rank >= 1 ? 10 : 6, off = s.depot ? 0 : last ? 50 : s.begins && !s.passes && !s.ends ? 0 : 10;
         put(t, gen / "bus_stop.sco", s.p, zup, hd, {nm, std::to_string(on), "0", std::to_string(off), "30", "", ""}, 0, up, s.id);
         if (s.depot) {
-            if (have_sign) put(t, rue / "Busstop_Name_Timetable_1.sco", s.p + out * 0.95 + d * 0.5, zup + 0.25, hd, {nm}, 0, up);
+            if (have_sign) put(t, sign, s.p + out * 0.95 + d * 0.5, zup + 0.25, hd + turn_sign, {nm}, 0, up);
             continue;
         }
         if (s.bare) continue;
@@ -2111,10 +2150,10 @@ void Gen::add_stops(map::MapTileData& t) {
             std::string two = nm;
             const auto sl = two.find(" / ");
             two = sl == std::string::npos ? two : two.substr(0, sl) + "@" + two.substr(sl + 3);
-            put(t, rue / "Busstop_Name_Timetable_1.sco", s.p + out * 0.95 + d * 0.5, top, hd, {two}, 0, up);
+            put(t, sign, s.p + out * 0.95 + d * 0.5, top, hd + turn_sign, {two}, 0, up);
         }
         if (have_shelter && !plat && walk_dm >= 20 && hash_of(s.id) % 3 == 0)
-            put(t, shelter, s.p + out * (0.4 + room - 0.9) - d * 7.0, top, hd + (left_hand ? 180.0 : 0.0), {nm.substr(0, 24)}, 0, up);
+            put(t, shelter, s.p + out * (0.4 + room - 0.9) - d * 7.0, top, hd + (left_hand ? 180.0 : 0.0) + turn_shelter, {nm.substr(0, 24)}, 0, up);
     }
 }
 
@@ -2662,7 +2701,8 @@ void Gen::write_timetable() {
         if (t->second.to.size() >= 6) s += " (" + t->second.from.substr(4, 2) + "/" + t->second.from.substr(0, 4) + ")";
         job.note(s);
     }
-    if (!tt::save_ttdata(d)) job.note(tr_lit("No se pudieron escribir los horarios (TTData)"));
+    SetLastError(0);
+    if (!tt::save_ttdata(d)) not_written("TTData");
     else if (tt::write_map_hof(map_dir, map_dir / (map_dir.filename().wstring() + L".hof")))
         job.note(tr_lit("Se creó el archivo .hof del mapa (destinos y paradas): copialo a la carpeta de tu bus."));
     if (!broken.empty()) {
@@ -2789,6 +2829,21 @@ void Gen::patch_global() {
     }
 }
 
+// a file of the map that could not be written: the first ones by name, and why Windows says so
+void Gen::not_written(const std::string& name) {
+    const DWORD code = GetLastError();
+    std::lock_guard<std::mutex> lk(unwritten_mu);
+    if (why_unwritten.empty()) {
+        wchar_t w[400]{};
+        if (code) FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, code, 0, w, 399, nullptr);
+        std::wstring s = w;
+        while (!s.empty() && (s.back() <= L' ' || s.back() == L'.')) s.pop_back();
+        why_unwritten = s.empty() ? name : name + ": " + path_utf8(fs::path(s));
+    }
+    if (++n_unwritten <= 3) job.note(std::string(tr_lit("No se pudo escribir ")) + name);
+    log::warn("routegen: not written: " + name + ", error " + std::to_string(code));
+}
+
 bool Gen::run() {
     const auto t0 = std::chrono::steady_clock::now();
     auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
@@ -2805,9 +2860,11 @@ bool Gen::run() {
     }
     cross_only = std::getenv("OMSI_CROSS_ONLY") != nullptr;
     const std::string stem = file_stem(opt.folder, 32);
-    map_dir = opt.omsi_root / "maps" / fs::u8path(opt.folder);
-    lib_dir = opt.omsi_root / "Splines" / ("feditor_" + stem);
-    sco_dir = opt.omsi_root / "Sceneryobjects" / ("feditor_" + stem);
+    const bool aside = !aside_lib.empty();
+    const std::string lib = aside ? aside_lib : "feditor_" + stem;
+    map_dir = (aside ? aside_root : opt.omsi_root) / "maps" / fs::u8path(opt.folder);
+    lib_dir = opt.omsi_root / "Splines" / lib;
+    sco_dir = opt.omsi_root / "Sceneryobjects" / lib;
     const fs::path cache = opt.cache_dir.empty() ? opt.omsi_root / ".feditor" / "osm" : opt.cache_dir;
 
     {
@@ -2914,6 +2971,7 @@ bool Gen::run() {
         map::NewMapOptions o;
         o.folder = opt.folder;
         o.friendly = opt.friendly;
+        if (aside) o.into = map_dir.parent_path();
         o.description = std::string(tr_lit("Generado por Feditor. Datos: © OpenStreetMap contributors (ODbL).")) + (opt.buildings ? " Overture Maps Foundation, Microsoft, Google Open Buildings, Esri." : "") + "\n" + routes[0].v.name;
         o.world_coordinates = true;
         const V2d c = fr.tile_origin(tiles[0].first, tiles[0].second) + V2d{fr.tile_span() * 0.5, fr.tile_span() * 0.5};
@@ -2926,7 +2984,7 @@ bool Gen::run() {
         auto g = map::load_global_map(cfg);
         if (!g) return fail(tr_lit("No se pudo leer el mapa recién creado"));
         global = std::move(*g);
-        if (!part) job.edit([&](Snapshot& s) { s.global_cfg = cfg; });
+        if (!part && !aside) job.edit([&](Snapshot& s) { s.global_cfg = cfg; });
     }
     if (job.cancelled()) return false;
 
@@ -2966,8 +3024,14 @@ bool Gen::run() {
     sample_palette();
     write_library();
     log::info("routegen: streets laid " + std::to_string(secs()) + " s");
-    split_crossings(make_net);
-    open_mouths(make_net);
+    if (const auto key = net_key(); net_before(key)) {
+        make_net();
+        log::info("routegen: crossings arranged as last time: " + std::to_string(apart.size()) + " apart, " + std::to_string(mouths.size()) + " mouths moved");
+    } else {
+        split_crossings(make_net);
+        open_mouths(make_net);
+        if (!job.cancelled()) keep_net(key);
+    }
     inner = inner_edges(net);
     city_lights(cache);
     tone_streets();
@@ -3156,6 +3220,8 @@ bool Gen::run() {
         if (opt.lamps) add_lamps(t);
         if (opt.parked) add_parked(t);
         add_pillars(t);
+        if (opt.buildings) add_towers(t);
+        add_illuminations(t);
         add_zebras(t);
         add_marks(t);
         add_arrows(t);
@@ -3166,18 +3232,19 @@ bool Gen::run() {
         send_strays(t);
         note_tile(t);
         const auto& gr = ground.at(k);
-        if (!map::write_tile_map_file(t.path, t, opt.omsi_root)) job.note(std::string(tr_lit("No se pudo escribir ")) + path_utf8(t.path.filename()));
+        SetLastError(0);
+        if (!map::write_tile_map_file(t.path, t, opt.omsi_root)) not_written(path_utf8(t.path.filename()));
         write_water(t.path, k);
         (void)map::write_terrain_heights(t.path, gr);
         (void)omsi::map::write_tile_lightmap_bmp(t.path, gr);
         paint_ground(t);
         map::invalidate_map_tile_cache(t.path);
         lap(t_write);
-        if (!part) job.push_ready({k.first, k.second, path_utf8(t.path.filename())});
+        if (!part && !aside) job.push_ready({k.first, k.second, path_utf8(t.path.filename())});
         const int n = ++tiles_done;
         job.edit([&](Snapshot& s) {
             s.tiles_done = (std::max)(s.tiles_done, n);
-            if (ti == 0 && !part) s.openable = true;
+            if (ti == 0 && !part && !aside) s.openable = true;
         });
         if (ti == 0) log::info("routegen: first tile " + std::to_string(secs()) + " s");
     });
@@ -3227,7 +3294,7 @@ bool Gen::run() {
         const double all = 100.0 * n_compared;
         std::snprintf(b, sizeof(b), tr_lit("Cruces según la foto: %d comparados, %d ajustados · parecido %.1f %% -> %.1f %%"), n_compared.load(), n_better.load(), static_cast<double>(like_was.load()) / all, static_cast<double>(like_now.load()) / all);
         job.note(b);
-        log::info(std::string("routegen: ") + b);
+        log::info(std::string("routegen: ") + b + ", known already: " + std::to_string(n_known.load()));
     }
     log::info("routegen: crossings put with another one's object: " + std::to_string(n_reused.load()));
     log::info("routegen: turns: " + std::to_string(n_cut) + " links not allowed taken out, " + std::to_string(n_added) + " ways put in, " + std::to_string(n_lost) +
@@ -3236,7 +3303,16 @@ bool Gen::run() {
     note_bus_roads();
     log::info("routegen: done " 
 + std::to_string(secs()) + " s, ids " + std::to_string(next_id));
-    if (part) return true;
+    if (n_unwritten) { // (a map that lacks tiles is not a finished one, nor may it take the place of a good one)
+        std::error_code ec;
+        const auto room = fs::space(map_dir, ec);
+        char b[900];
+        std::snprintf(b, sizeof(b), tr_lit("Mapa incompleto: %d archivos no se pudieron escribir (%s). Espacio libre: %.1f GB. Liberá espacio o cerrá lo que esté usando la carpeta del mapa, y generalo de nuevo."),
+                      n_unwritten.load(), why_unwritten.c_str(), ec ? 0.0 : static_cast<double>(room.available) / 1073741824.0);
+        log::warn(std::string("routegen: ") + b);
+        return fail(b);
+    }
+    if (part || aside) return true;
     job.set(tr_lit("Listo"));
     job.edit([&](Snapshot& s) { s.done = true; });
     return true;
@@ -3246,6 +3322,7 @@ bool Gen::run() {
 
 #include "routegen/route_map_gen_extend.inc.cpp"
 #include "routegen/route_map_gen_zone.inc.cpp"
+#include "routegen/route_map_gen_update.inc.cpp"
 
 bool set_depot_bus(const fs::path& cfg, const std::string& bus) {
     std::ifstream in(cfg, std::ios::binary);
@@ -3261,7 +3338,7 @@ bool set_depot_bus(const fs::path& cfg, const std::string& bus) {
 }
 
 void run_generation(const Options& opt, Job& job) {
-    if (run_extension(job) || run_zone(job)) return;
+    if (run_extension(job) || run_zone(job) || run_update(job)) return;
 
     Gen g(opt, job);
     (void)g.run();

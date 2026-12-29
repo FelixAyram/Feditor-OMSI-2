@@ -378,8 +378,7 @@ bool global_cfg_prefers_utf16(const std::filesystem::path& map_dir) {
 // OMSI Unit130 text reader stops only on CR (0x0D), then skips one more unit (LF).
 // UTF-16 LE maps MUST use CRLF (0D 00 0A 00). LF-only files never split lines →
 // [version] is never seen, TMap.version stays -1 (< 0x0B) → "previous OMSI version" dialog.
-bool write_text_lines(const std::filesystem::path& path, const std::vector<std::string>& lines, bool utf16_le) {
-    omsi::fsutil::break_link(path); // copy-on-write workspace: never write through a link
+bool write_text_lines_to(const std::filesystem::path& path, const std::vector<std::string>& lines, bool utf16_le) {
     std::ofstream f(path, std::ios::binary | std::ios::trunc);
     if (!f) return false;
     if (utf16_le) {
@@ -403,7 +402,21 @@ bool write_text_lines(const std::filesystem::path& path, const std::vector<std::
             }
         }
     }
-    return true;
+    f.flush();
+    return static_cast<bool>(f);
+}
+// Written next to it and put in its place whole: a crash in the middle never leaves half a tile.
+bool write_text_lines(const std::filesystem::path& path, const std::vector<std::string>& lines, bool utf16_le) {
+#ifdef _WIN32
+    auto tmp = path;
+    tmp += L".cow_tmp";
+    if (write_text_lines_to(tmp, lines, utf16_le) &&
+        MoveFileExW(tmp.wstring().c_str(), path.wstring().c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        return true;
+    DeleteFileW(tmp.wstring().c_str());
+#endif
+    omsi::fsutil::break_link(path); // copy-on-write workspace: never write through a link
+    return write_text_lines_to(path, lines, utf16_le);
 }
 
 bool ieq_tag(std::string_view a, std::string_view b) {
@@ -664,6 +677,11 @@ HANDLE workspace_alone(const std::filesystem::path& actual_dir) {
 }
 } // namespace
 
+namespace {
+// <copy>.session: there while an edit copy is complete and in use. Left behind = that session died.
+std::filesystem::path session_mark(const std::filesystem::path& actual_dir) { return actual_dir.lexically_normal().wstring() + L".session"; }
+} // namespace
+
 std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesystem::path& global_cfg,
                                                               WorkspaceProgressFn progress) {
     if (global_cfg.empty() || !std::filesystem::exists(global_cfg)) return std::nullopt;
@@ -681,6 +699,7 @@ std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesys
         const auto omsi_root = live.parent_path().parent_path();
         ws.original_dir = live;
         ws.actual_dir = feditor_data_dir(omsi_root) / (live.filename().wstring() + L"_actual");
+        (void)stash_crashed_workspace(live); // (before the copy is made anew over it)
         workspace_hold(ws.actual_dir);
         copy_dir_recursive(live, ws.actual_dir, true, progress, 0.05f, 0.52f,
                            omsi::ui::i18n::tr_lit("Preparando copia de trabajo"), true);
@@ -692,6 +711,7 @@ std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesys
         }
         if (progress) progress(0.54f, omsi::ui::i18n::tr_lit("Workspace listo"));
         ensure_global_cfg_utf16(ws.actual_dir);
+        std::ofstream(session_mark(ws.actual_dir), std::ios::binary | std::ios::trunc) << "Feditor\n";
         log::info("editor workspace live=" + ws_u8(live) + " edit copy=" + ws_u8(ws.actual_dir));
         return ws;
     }
@@ -1600,6 +1620,8 @@ bool discard_editor_workspace(const EditorMapWorkspace& ws) {
         return false;
     }
     std::error_code ec;
+    std::filesystem::remove(session_mark(ws.actual_dir), ec); // (first: what is left of a removal cut short is no crash)
+    ec.clear();
     const auto n = std::filesystem::remove_all(ws.actual_dir, ec);
     if (alone != INVALID_HANDLE_VALUE) CloseHandle(alone);
     if (ec) {
@@ -1731,6 +1753,203 @@ std::size_t publish_workspace_to_live(const EditorMapWorkspace& ws, const std::s
     log::info("publish edit copy -> " + ws_u8(live) + " files=" + std::to_string(n) + (ok ? "" : " (with errors)"));
     if (ok_out) *ok_out = ok;
     return n;
+}
+
+namespace {
+constexpr const wchar_t* k_recovered = L"recovered";
+
+std::string local_time_text(std::filesystem::file_time_type t, const char* fmt) {
+    const auto sys = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+        t - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
+    const std::time_t tt = std::chrono::system_clock::to_time_t(sys);
+    std::tm local{};
+    localtime_s(&local, &tt);
+    char b[40]{};
+    std::strftime(b, sizeof(b), fmt, &local);
+    return b;
+}
+bool move_or_copy(const std::filesystem::path& from, const std::filesystem::path& to) {
+    std::error_code ec;
+    std::filesystem::create_directories(to.parent_path(), ec);
+    std::filesystem::rename(from, to, ec);
+    if (!ec) return true;
+    ec.clear();
+    return std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing, ec);
+}
+// (only ever <OMSI>\.feditor\recovered\<Name>\<date>)
+bool is_recovered_dir(const std::filesystem::path& dir) {
+    return dir.has_filename() && _wcsicmp(dir.parent_path().parent_path().filename().c_str(), k_recovered) == 0 &&
+           _wcsicmp(dir.parent_path().parent_path().parent_path().filename().c_str(), L".feditor") == 0;
+}
+std::optional<RecoveredEdits> read_recovered(const std::filesystem::path& dir, const std::filesystem::path& live) {
+    std::ifstream in(dir / "info.txt", std::ios::binary);
+    if (!in) return std::nullopt;
+    RecoveredEdits r{};
+    r.dir = dir;
+    r.dir.make_preferred(); // (it is shown)
+    r.live = live;
+    for (std::string l; std::getline(in, l);) {
+        while (!l.empty() && l.back() == '\r') l.pop_back();
+        if (l.rfind("time=", 0) == 0) r.when = l.substr(5);
+        else if (l.rfind("removed=", 0) == 0) r.removed.push_back(std::filesystem::u8path(l.substr(8)));
+    }
+    std::error_code ec;
+    for (std::filesystem::recursive_directory_iterator it(dir / "files", ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e2;
+        if (!it->is_regular_file(e2)) continue;
+        ++r.files;
+        r.bytes += it->file_size(e2);
+    }
+    return r;
+}
+} // namespace
+
+std::optional<RecoveredEdits> stash_crashed_workspace(const std::filesystem::path& live) {
+    if (live.empty()) return std::nullopt;
+    const auto data = feditor_data_dir(live.parent_path().parent_path());
+    EditorMapWorkspace ws{};
+    ws.original_dir = live;
+    ws.actual_dir = data / (live.filename().wstring() + L"_actual");
+    const auto mark = session_mark(ws.actual_dir);
+    std::error_code ec;
+    if (!std::filesystem::exists(mark, ec) || !std::filesystem::exists(ws.actual_dir / "global.cfg", ec)) return std::nullopt;
+    const HANDLE alone = workspace_alone(ws.actual_dir);
+    if (!alone) return std::nullopt; // (open in another window: alive)
+    struct Free {
+        HANDLE h;
+        ~Free() {
+            if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        }
+    } free_{alone};
+    const auto began = std::filesystem::last_write_time(mark, ec);
+    // A file of the map that was changed since by something else (the copy was not): the map's is the good one
+    const auto ours = [&](const std::filesystem::path& rel, bool gone) {
+        std::error_code e1, e2;
+        const auto l = std::filesystem::last_write_time(live / rel, e1);
+        if (e1) return !gone;
+        if (l <= began) return true;
+        if (gone) return false;
+        const auto a = std::filesystem::last_write_time(ws.actual_dir / rel, e2);
+        return !e2 && a > began;
+    };
+    const auto plan = plan_publish(ws, live);
+    std::vector<std::filesystem::path> changed, removed;
+    std::filesystem::file_time_type last = began;
+    for (const auto& rel : plan.changed) {
+        const auto low = ascii_lower(ws_u8(rel.filename()));
+        if (low == ".omsi_f4_editor.cfg" || (low.size() >= 17 && low.compare(low.size() - 17, 17, ".ground_paint.bmp") == 0)) continue;
+        if (!ours(rel, false)) continue;
+        changed.push_back(rel);
+        std::error_code e2;
+        if (const auto t = std::filesystem::last_write_time(ws.actual_dir / rel, e2); !e2) last = (std::max)(last, t);
+    }
+    for (const auto& rel : plan.removed)
+        if (ours(rel, true)) removed.push_back(rel);
+    if (changed.empty() && removed.empty()) {
+        std::filesystem::remove(mark, ec);
+        return std::nullopt;
+    }
+    auto dir = data / k_recovered / live.filename() / local_time_text(last, "%Y-%m-%d %H.%M.%S");
+    for (int k = 2; std::filesystem::exists(dir, ec) && k < 100; ++k)
+        dir = data / k_recovered / live.filename() / (local_time_text(last, "%Y-%m-%d %H.%M.%S") + " " + std::to_string(k));
+    std::size_t lost = 0;
+    for (const auto& rel : changed)
+        if (!move_or_copy(ws.actual_dir / rel, dir / "files" / rel)) ++lost, log::warn("recover: could not keep " + ws_u8(rel));
+    std::filesystem::create_directories(dir, ec);
+    {
+        std::ofstream info(dir / "info.txt", std::ios::binary | std::ios::trunc);
+        info << "Feditor\nmap=" << ws_u8(live.filename()) << "\ntime=" << local_time_text(last, "%Y-%m-%d %H:%M") << "\n";
+        for (const auto& rel : removed) info << "removed=" << ws_u8(rel) << "\n";
+        info.flush();
+        if (!info) {
+            log::warn("recover: info.txt not written in " + ws_u8(dir));
+            return std::nullopt; // (the mark stays)
+        }
+    }
+    std::filesystem::remove(mark, ec);
+    log::info("recover: the last session of " + ws_u8(live.filename()) + " did not close: " + std::to_string(changed.size() - lost) +
+              " changed files kept in " + ws_u8(dir));
+    return read_recovered(dir, live);
+}
+
+bool workspace_open_elsewhere(const std::filesystem::path& live) {
+    if (live.empty()) return false;
+    const auto mark = open_mark(live.parent_path().parent_path() / ".feditor" / (live.filename().wstring() + L"_actual"));
+    std::lock_guard<std::mutex> lk(g_open_mu);
+    if (g_open.count(mark)) return false; // (this one)
+    const HANDLE h = CreateFileW(mark.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    return h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION;
+}
+
+std::vector<RecoveredEdits> stash_crashed_workspaces(const std::filesystem::path& omsi_root) {
+    std::vector<RecoveredEdits> out;
+    std::vector<std::wstring> names;
+    std::error_code ec;
+    const std::wstring tail = L"_actual.session";
+    for (std::filesystem::directory_iterator it(omsi_root / ".feditor", ec), end; !ec && it != end; it.increment(ec)) {
+        const auto n = it->path().filename().wstring();
+        if (n.size() > tail.size() && n.compare(n.size() - tail.size(), tail.size(), tail) == 0) names.push_back(n.substr(0, n.size() - tail.size()));
+    }
+    for (const auto& n : names) {
+        const auto live = omsi_root / "maps" / n;
+        if (!std::filesystem::exists(live / "global.cfg", ec)) continue;
+        if (auto r = stash_crashed_workspace(live)) out.push_back(std::move(*r));
+    }
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.dir.filename() > b.dir.filename(); });
+    return out;
+}
+
+std::optional<RecoveredEdits> pending_recovered_edits(const std::filesystem::path& live) {
+    if (live.empty()) return std::nullopt;
+    std::vector<std::filesystem::path> dirs;
+    std::error_code ec;
+    const auto base = live.parent_path().parent_path() / ".feditor" / k_recovered / live.filename();
+    for (std::filesystem::directory_iterator it(base, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e2;
+        if (it->is_directory(e2) && !std::filesystem::exists(it->path() / "used.txt", e2)) dirs.push_back(it->path());
+    }
+    std::sort(dirs.begin(), dirs.end(), std::greater<>());
+    for (const auto& d : dirs)
+        if (auto r = read_recovered(d, live)) return r;
+    return std::nullopt;
+}
+
+bool apply_recovered_edits(const RecoveredEdits& r, const EditorMapWorkspace& ws) {
+    if (!is_recovered_dir(r.dir) || ws.actual_dir.empty()) return false;
+    bool ok = true;
+    std::error_code ec;
+    for (std::filesystem::recursive_directory_iterator it(r.dir / "files", ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e2;
+        if (!it->is_regular_file(e2)) continue;
+        const auto rel = lexical_rel_under(it->path(), r.dir / "files");
+        if (rel.empty()) continue;
+        const auto to = ws.actual_dir / rel;
+        std::filesystem::create_directories(to.parent_path(), e2);
+        omsi::fsutil::break_link(to); // copy-on-write workspace: never write through a link
+        e2.clear();
+        std::filesystem::copy_file(it->path(), to, std::filesystem::copy_options::overwrite_existing, e2);
+        if (!e2) std::filesystem::last_write_time(to, std::filesystem::file_time_type::clock::now(), e2); // (a crash again: this session's)
+        else ok = false, log::warn("recover: could not put back " + ws_u8(rel) + " " + e2.message());
+    }
+    for (const auto& rel : r.removed)
+        if (rel.has_filename() && !rel.has_parent_path()) std::filesystem::remove(ws.actual_dir / rel, ec);
+    if (ok) std::ofstream(r.dir / "used.txt", std::ios::binary) << "put back\n";
+    log::info("recover: put back " + ws_u8(r.dir) + (ok ? "" : " (with errors)"));
+    return ok;
+}
+
+bool delete_recovered_edits(const RecoveredEdits& r) {
+    if (!is_recovered_dir(r.dir)) return false;
+    std::error_code ec;
+    std::filesystem::remove_all(r.dir, ec);
+    if (ec) log::warn("recover: could not delete " + ws_u8(r.dir) + " " + ec.message());
+    else {
+        log::info("recover: deleted " + ws_u8(r.dir));
+        std::error_code e2;
+        std::filesystem::remove(r.dir.parent_path(), e2); // (only when empty)
+    }
+    return !ec;
 }
 
 std::size_t migrate_legacy_workspaces(const std::filesystem::path& omsi_root) {

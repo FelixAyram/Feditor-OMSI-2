@@ -294,10 +294,11 @@ V2d Frame::from_file(V2d f, std::int32_t gx, std::int32_t gy) const {
 double Frame::scale(std::int32_t gy) const { return kTileEq * std::cos(lat_of_row(32767.0 - gy + 0.5)) / s0_; }
 
 bool RoadClass::operator<(const RoadClass& o) const {
-    return std::tie(fwd, back, lane_dm, park_l_dm, park_r_dm, side_l_dm, side_r_dm, rank, bus_lane, bus_f, bus_b, surf, cyc_l_dm, cyc_r_dm, bike, tone, walk) <
-           std::tie(o.fwd, o.back, o.lane_dm, o.park_l_dm, o.park_r_dm, o.side_l_dm, o.side_r_dm, o.rank, o.bus_lane, o.bus_f, o.bus_b, o.surf, o.cyc_l_dm, o.cyc_r_dm, o.bike, o.tone, o.walk);
+    return std::tie(fwd, back, lane_dm, park_l_dm, park_r_dm, side_l_dm, side_r_dm, rank, bus_lane, bus_f, bus_b, surf, cyc_l_dm, cyc_r_dm, bike, foot, tone, walk) <
+           std::tie(o.fwd, o.back, o.lane_dm, o.park_l_dm, o.park_r_dm, o.side_l_dm, o.side_r_dm, o.rank, o.bus_lane, o.bus_f, o.bus_b, o.surf, o.cyc_l_dm, o.cyc_r_dm, o.bike, o.foot, o.tone, o.walk);
 }
 std::string RoadClass::stem() const {
+    if (foot) return "paseo_w" + std::to_string(lane_dm) + (surf == 1 ? "_adoquin" : surf == 3 ? "_tierra" : "");
     if (bike) return "ciclovia_w" + std::to_string(lane_dm);
     return (bus_lane ? "metrobus_" : "calle_") + std::to_string(fwd) + "_" + std::to_string(back) + "_w" + std::to_string(lane_dm) + "_e" +
            std::to_string(park_l_dm) + "_" + std::to_string(park_r_dm) + "_v" + std::to_string(side_l_dm) +
@@ -376,6 +377,60 @@ std::vector<Edge> bike_paths(const OsmData& d, const Frame& fr, const RouteEdits
             e.osm.push_back(w->nodes[i + 1]), e.pts.push_back(fr.to_plane(b->second.lat, b->second.lon));
         }
         flush();
+    }
+    return out;
+}
+
+std::vector<Edge> promenades(const OsmData& d, const Frame& fr) {
+    std::vector<Edge> out;
+    std::vector<const OWay*> ways;
+    const auto shut = [](const Tags& t) {
+        for (const char* k : {"tunnel", "bridge", "covered", "area", "indoor"})
+            if (const auto& v = tag(t, k); !v.empty() && v != "no") return true;
+        return std::atoi(tag(t, "layer").c_str()) != 0;
+    };
+    for (const auto& [id, w] : d.ways)
+        if (w.nodes.size() >= 2 && w.nodes.front() != w.nodes.back() && !shut(w.tags) && !drivable(w.tags) && (tag(w.tags, "highway") == "pedestrian" || bike_path(w.tags))) ways.push_back(&w);
+    std::sort(ways.begin(), ways.end(), [](const OWay* a, const OWay* b) { return std::pair(!(tag(a->tags, "highway") == "pedestrian"), a->id) < std::pair(!(tag(b->tags, "highway") == "pedestrian"), b->id); });
+    std::set<std::pair<int, int>> near_foot; // by 20 m
+    const auto at = [](V2d p) { return std::pair{static_cast<int>(std::floor(p.x / 20)), static_cast<int>(std::floor(p.y / 20))}; };
+    for (const OWay* w : ways) {
+        Edge e;
+        for (const auto n : w->nodes)
+            if (const auto it = d.nodes.find(n); it != d.nodes.end()) e.osm.push_back(n), e.pts.push_back(fr.to_plane(it->second.lat, it->second.lon));
+        if (e.pts.size() < 2 || line_len(e.pts) < 12) continue;
+        const bool foot = tag(w->tags, "highway") == "pedestrian";
+        int in = 0, all = 0;
+        for (std::size_t i = 0; i + 1 < e.pts.size(); ++i) {
+            const V2d v = e.pts[i + 1] - e.pts[i];
+            const int k = (std::max)(1, static_cast<int>(len(v) / 10));
+            for (int q = 0; q <= k; ++q) {
+                const auto c = at(e.pts[i] + v * (static_cast<double>(q) / k));
+                if (foot)
+                    for (int a = -2; a <= 2; ++a)
+                        for (int b = -2; b <= 2; ++b) near_foot.insert({c.first + a, c.second + b});
+                else ++all, in += static_cast<int>(near_foot.count(c));
+            }
+        }
+        if (!foot && in * 2 < all) continue;
+        e.way = e.way_a = e.way_b = w->id;
+        e.tags = w->tags;
+        e.name = tag(w->tags, "name");
+        e.highway = foot ? "pedestrian" : "cycleway";
+        if (foot) {
+            const double wide = std::atof(tag(w->tags, "width").c_str());
+            const int surf = surface_of(w->tags);
+            e.cls = RoadClass{};
+            e.cls.fwd = 1, e.cls.back = 0, e.cls.side_l_dm = e.cls.side_r_dm = 0;
+            e.cls.bike = e.cls.foot = true;
+            e.cls.lane_dm = static_cast<int>(std::lround((std::clamp)(wide > 0 ? wide : 7.0, 2.5, 14.0) * 2)) * 5;
+            e.cls.surf = surf == 1 || surf == 3 ? surf : 2;
+        } else {
+            e.cls = classify(e, false);
+        }
+        e.pts = smooth_line(e.pts, nullptr, nullptr);
+        e.length = line_len(e.pts);
+        out.push_back(std::move(e));
     }
     return out;
 }

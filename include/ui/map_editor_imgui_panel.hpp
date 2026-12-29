@@ -169,6 +169,10 @@ void set_options_traffic_section(std::function<void()> draw);
 // ... > Controles: wheels, gamepads and joysticks, drawn by the app (mod_controllers).
 void set_options_controls_section(std::function<void()> draw);
 // tga path -> ImTextureID (0 = not ready). Thumbnails fall back to per-pixel draw while 0.
+// An object from two sides (made apart: empty the first moments), at the cursor.
+void draw_object_thumb(const std::filesystem::path& sco, const std::filesystem::path& omsi_root);
+// An object to be turned round with the mouse, w x h pixels.
+void draw_object_3d(const std::filesystem::path& sco, const std::filesystem::path& omsi_root, float w, float h);
 void set_thumb_texture_provider(std::function<std::uint64_t(const std::filesystem::path&)> fn);
 // A texture file's small preview (decoded on a worker the first time it is asked for). id 0 while loading.
 struct TexturePreview {

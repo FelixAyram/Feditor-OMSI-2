@@ -34,13 +34,21 @@ constexpr StockName kStock[] = {
 
 // The stock buildings that are there, with the size of their models.
 void Gen::load_stock() {
-    const fs::path dir = opt.omsi_root / "Sceneryobjects" / "Buildings_MC";
-    for (const auto& n : kStock) {
-        std::ifstream in(dir / (std::string(n.name) + ".sco"), std::ios::binary);
-        if (!in) continue;
+    read_listed();
+    std::vector<std::pair<fs::path, int>> files;
+    const auto& own = mine[static_cast<std::size_t>(ObjectKind::house)];
+    for (const auto& o : own) files.push_back({opt.omsi_root / fs::u8path(o.path), o.face < 0 ? 0 : o.face});
+    if (own.empty())
+        for (const auto& n : kStock) files.push_back({opt.omsi_root / "Sceneryobjects" / "Buildings_MC" / (std::string(n.name) + ".sco"), n.front});
+    std::vector<std::optional<Stock>> got(files.size()); // (a disk with a hundred models to read: some at a time)
+    parallel(static_cast<int>(files.size()), workers(), job, [&](int fi) {
+        const auto& [file, front] = files[static_cast<std::size_t>(fi)];
+        const fs::path dir = file.parent_path();
+        std::ifstream in(file, std::ios::binary);
+        if (!in) return;
         Stock s;
-        s.sco = dir / (std::string(n.name) + ".sco");
-        s.front = n.front;
+        s.sco = file;
+        s.front = front;
         double lo[3] = {1e9, 1e9, 1e9}, hi[3] = {-1e9, -1e9, -1e9};
         std::string l;
         bool ok = true, any = false;
@@ -51,7 +59,7 @@ void Gen::load_stock() {
         };
         while (line()) {
             if (l != "[mesh]" || !line()) continue;
-            const auto m = o3d::load_mapped(dir / "model" / l);
+            const auto m = o3d::load_mapped(dir / "model" / l); // (its name is in the user's code page, as the game reads it)
             if (!m) {
                 ok = false;
                 break;
@@ -62,16 +70,19 @@ void Gen::load_stock() {
                 for (int k = 0; k < 3; ++k) lo[k] = (std::min)(lo[k], static_cast<double>(q.position[k])), hi[k] = (std::max)(hi[k], static_cast<double>(q.position[k]));
             any |= !v.empty();
         }
-        if (!ok || !any) continue;
-        const bool x = n.front == 0 || n.front == 2; // (its front looks along its own x)
+        if (!ok || !any) return;
+        const bool x = front == 0 || front == 2; // (its front looks along its own x)
         s.width = x ? hi[1] - lo[1] : hi[0] - lo[0];
         s.depth = x ? hi[0] - lo[0] : hi[1] - lo[1];
         s.height = hi[2];
         s.mid = {(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5};
-        if (s.width < 6 || s.width > 34 || s.depth < 6 || s.depth > 24 || s.height < 3 || lo[2] < -1.5) continue;
-        stock.push_back(std::move(s));
-    }
-    log::info("routegen: " + std::to_string(stock.size()) + " of " + std::to_string(std::size(kStock)) + " stock buildings");
+        if (own.empty() ? s.width < 6 || s.width > 34 || s.depth < 6 || s.depth > 24 || s.height < 3 || lo[2] < -1.5
+                        : s.width < 3 || s.width > 70 || s.depth < 3 || s.depth > 50 || s.height < 2) return;
+        got[static_cast<std::size_t>(fi)] = std::move(s);
+    });
+    for (auto& g : got)
+        if (g) stock.push_back(std::move(*g));
+    log::info("routegen: " + std::to_string(stock.size()) + " of " + std::to_string(files.size()) + " stock buildings");
 }
 
 // How far the nearest street's paving is, looked for as far as `most` (road_gap sees 40 m).
@@ -468,6 +479,8 @@ void Gen::plan_houses() {
         return false;
     };
     int n_across = 0;
+    const bool listed_only = opt.objects.only_these_houses && opt.fill_houses && !mine[static_cast<std::size_t>(ObjectKind::house)].empty() && !stock.empty();
+    static const std::set<std::string> kPlainOnes{"church", "cathedral", "chapel", "mosque", "synagogue", "temple", "greenhouse", "stadium", "grandstand", "train_station", "silo", "storage_tank", "ruins", "castle", "school", "hospital"};
     for (std::size_t ai = 0; ai < areas.size(); ++ai) {
         const auto& a = areas[ai];
         if (a.kind != 0) continue;
@@ -487,6 +500,7 @@ void Gen::plan_houses() {
         int on = 0;
         for (const auto& p : a.p) on += road_gap(p) < -1.2;
         const std::string& kind = tag(*a.tags, "building");
+        const std::string& group = tag(*a.tags, "overture");
         const Told said = ai < told.size() ? told[ai] : Told{};
         const bool canopy = kind == "roof" || kind == "carport"; // (a petrol station's: no house, nor room for one)
         if (area < 15 || canopy || (said.placed ? on_path(c) || std::any_of(a.p.begin(), a.p.end(), on_path) : road_gap(c) < 0 || on * 3 > static_cast<int>(a.p.size())) || !may_build(a.p)) {
@@ -494,12 +508,15 @@ void Gen::plan_houses() {
             tell(area < 15 ? "small" : canopy ? "canopy" : !may_build(a.p) ? "edits" : said.placed ? "path" : "street", a.p);
             continue;
         }
+        if (listed_only && area < 700 && group != "civic" && !kPlainOnes.count(kind)) { // (one of the list goes in its place)
+            area_out[ai] = 1;
+            continue;
+        }
         for (const V2d p : a.p) mapped_at[cell(p)].push_back(p);
         mapped_at[cell(c)].push_back(c);
         House h;
         h.poly = a.p;
         h.seed = hash_of(a.id);
-        const std::string& group = tag(*a.tags, "overture");
         h.city = city_at(c);
         const CityLook& city = all_looks()[static_cast<std::size_t>(h.city)];
         const bool photos = faced.count(h.city) > 0, local_fronts = photos && city.row; // (as in Buenos Aires)
@@ -581,6 +598,7 @@ void Gen::plan_houses() {
         keep(std::move(l));
     }
     if (!opt.fill_houses) return;
+    const bool own_stock = !mine[static_cast<std::size_t>(ObjectKind::house)].empty();
 
     // Where nobody has drawn the houses: the stretches of a street's side with nothing on them, side by side with the
     // houses that are there, wherever the photo has roofs.
@@ -721,19 +739,20 @@ void Gen::plan_houses() {
                     fr.tile_of(at, tk.first, tk.second);
                     const double k = fr.scale(tk.second);
                     bool put_one = false;
-                    if (!stock.empty() && left > 8 && (h0 >> 5) % 100 < (photos ? (city.id == "germany" || city.id == "poland" || (opt.textures > 0 && !city.row) ? 25u : 0u) : e.cls.rank >= 2 ? 65u : e.cls.rank == 1 ? 55u : 45u)) {
+                    if (!stock.empty() && left > (own_stock ? 3 : 8) && (h0 >> 5) % 100 < (own_stock ? 100u : photos ? (city.id == "germany" || city.id == "poland" || (opt.textures > 0 && !city.row) ? 25u : 0u) : e.cls.rank >= 2 ? 65u : e.cls.rank == 1 ? 55u : 45u)) {
                         const std::size_t ns = stock.size();
                         for (std::size_t j = 0; j < ns && !put_one; ++j) {
                             const int si = static_cast<int>(((h0 >> 9) + j * 7) % ns);
                             const Stock& b = stock[static_cast<std::size_t>(si)];
                             const double w = b.width / k + 0.1, fl = b.height / 3.1;
-                            if (si == last || w > left || (left - w > 0.8 && left - w < 5.0) || std::fabs(fl - want) > (std::max)(3.0, want * 0.45)) continue;
+                            if (own_stock ? w > left || (si == last && ns > 2)
+                                          : si == last || w > left || (left - w > 0.8 && left - w < 5.0) || std::fabs(fl - want) > (std::max)(3.0, want * 0.45)) continue;
                             const auto q = quad(s, s + w, b.depth / k + 0.1, 0);
                             const V2d c = (q[0] + q[2]) * 0.5;
-                            if (const auto& had = stock_at[static_cast<std::size_t>(si)]; std::any_of(had.begin(), had.end(), [&](V2d q0) { return len(q0 - c) < 120; })) continue;
+                            if (const auto& had = stock_at[static_cast<std::size_t>(si)]; std::any_of(had.begin(), had.end(), [&](V2d q0) { return len(q0 - c) < (own_stock ? 0.5 : 120.0); })) continue;
                             TileKey ck;
                             fr.tile_of(c, ck.first, ck.second);
-                            if (stock_in[ck] >= 60) continue; // (each is an object of its own)
+                            if (stock_in[ck] >= (own_stock ? 250 : 60)) continue; // (each is an object of its own)
                             if (len(q[1] - q[0]) < b.width / k || !may_build(q) || !clear(q, ei)) continue;
                             double lo = 1e9, hi = -1e9;
                             for (const auto& p : q) lo = (std::min)(lo, natural(p)), hi = (std::max)(hi, natural(p));

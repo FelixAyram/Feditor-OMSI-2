@@ -37,6 +37,12 @@ struct RestorePoint {
 // first time the file is seen. rel is relative to live_map_dir.
 bool restore_track_before_write(const std::filesystem::path& live_map_dir, const std::filesystem::path& rel);
 
+// The bytes `rel` had before Feditor first wrote it (a file of the store, under another name); "" when it was never written
+// or did not exist.
+[[nodiscard]] std::filesystem::path restore_baseline_file(const std::filesystem::path& live_map_dir, const std::filesystem::path& rel);
+// Says that `rel` was as `file` is (a map just generated that got the user's changes put in).
+bool restore_put_baseline(const std::filesystem::path& live_map_dir, const std::filesystem::path& rel, const std::filesystem::path& file);
+
 // New point from the current state of every tracked file. Returns its id (empty on failure).
 std::string restore_create_point(const std::filesystem::path& live_map_dir, const std::string& label, bool key);
 
