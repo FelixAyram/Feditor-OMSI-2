@@ -815,8 +815,6 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         else if (key == "gfx_reflect_amount") g.reflect_amount = in(0.f, 1.f);
         else if (key == "gfx_reflect_distance") g.reflect_distance = in(30.f, 400.f);
         else if (key == "tutorial_seen") g.tutorial_seen = i != 0;
-        else if (key == "support_seen") g.support_seen = i != 0;
-        else if (key == "support_minutes") g.support_minutes = i;
         else if (key == "tutorial_done") g.tutorial_done = i;
         else if (key == "bus_susp_limit") g.bus_susp_limit = i != 0;
         else if (key == "bus_susp_cm") g.bus_susp_cm = in(2.f, 25.f);
@@ -955,8 +953,6 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "gfx_reflect_amount=" << ui.gfx.reflect_amount << "\r\n";
     out << "gfx_reflect_distance=" << ui.gfx.reflect_distance << "\r\n";
     out << "tutorial_seen=" << (ui.gfx.tutorial_seen ? 1 : 0) << "\r\n";
-    out << "support_seen=" << (ui.gfx.support_seen ? 1 : 0) << "\r\n";
-    out << "support_minutes=" << ui.gfx.support_minutes << "\r\n";
     out << "tutorial_done=" << ui.gfx.tutorial_done << "\r\n";
     out << "bus_susp_limit=" << (ui.gfx.bus_susp_limit ? 1 : 0) << "\r\n";
     out << "bus_susp_cm=" << ui.gfx.bus_susp_cm << "\r\n";

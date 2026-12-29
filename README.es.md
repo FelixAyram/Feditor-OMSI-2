@@ -29,22 +29,17 @@ Feditor es gratis y de código abierto, y va a seguir así. Si te ahorra horas d
 </div>
 
 Feditor es un editor de mapas para OMSI 2, gratis y de código abierto. Abre tus mapas tal como están y los guarda en sus
-formatos originales. Con el editor abierto podés poner un bus de tu instalación y manejarlo: movés una calle y la recorrés al segundo.
+formatos originales. Con el editor abierto podés poner un bus de tu instalación y manejarlo con la simulación de
+vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una calle y la recorrés al segundo.
 
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.45](#novedades-de-la-145) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.44](#novedades-de-la-144) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
-
-## Novedades de la 1.45
-
-- **Exportar a Proton Bus:** llevá un mapa a Proton Bus Simulator con sus líneas, paradas, gente que sube, minimapa y miniatura.
-- **Importar de Proton Bus:** traé un mapa de Proton y manejalo en Feditor y openOMSI. El mapa sigue siendo de su autor: para publicarlo hace falta su permiso.
-- **Apoyar el proyecto:** después de una hora de uso, Feditor muestra una sola vez cómo colaborar. Sigue siendo gratis.
 
 ## Novedades de la 1.44
 
@@ -462,8 +457,8 @@ El editor también arranca en oscuro, sin ventanas blancas.
 
 ### Manejar un bus dentro del editor
 
-Elegí cualquier bus de tu OMSI 2, ponelo en el mapa y manejalo: con su motor, caja, sonidos, física y scripts.
-El editor nunca se cierra: podés seleccionar una
+Elegí cualquier bus de tu OMSI 2, ponelo en el mapa y manejalo: motor, caja, sonidos, física y scripts vienen de la
+simulación de [openOMSI](https://github.com/openOMSI-org/openOMSI). El editor nunca se cierra: podés seleccionar una
 spline, mover un objeto o cambiar la hora del día con el bus andando.
 
 - **Cámaras de la cabina como en OMSI**, sacadas del `.bus` del propio bus (F1 conductor, F2 pasajero, F3 exterior,
@@ -698,6 +693,10 @@ Desde la 1.41, la primera vez que abrís Feditor con internet, baja de este repo
 
 **¿Reemplaza al editor de OMSI 2?** Lo complementa: podés usar los dos sobre el mismo mapa.
 
+**¿Qué tiene que ver con openOMSI?** Feditor usa la simulación de vehículos de
+[openOMSI](https://github.com/openOMSI-org/openOMSI) (AGPL-3.0) para manejar buses y mover el tráfico IA. Son
+proyectos distintos.
+
 **¿Anda en mi notebook vieja?** Probablemente: mirá los [requisitos](#requisitos-del-sistema). El modo laptop
 se activa solo en PCs de 2 núcleos / 4 GB.
 
@@ -767,9 +766,8 @@ veteranos que ya nos dieron tanto. Si ayuda a una persona más a terminar el map
   sin relación con él.
 - **[MR Software](https://www.omnibussimulator.de/)** (Marcel Kuhnt y Rüdiger Hülsmann) — por crear OMSI y
   mantenerlo abierto a los mods durante tantos años.
-- **[openOMSI](https://github.com/openOMSI-org/openOMSI)** — el simulador libre y abierto para los buses y mapas de OMSI 2.
-- **[openMapper](https://github.com/turbo-devv/openMapper)** — un editor de mapas simple y abierto para openOMSI.
-- **[OpenAgus](https://github.com/agustinrichettajuan-collab/OpenAgus)** — un editor basado en openMapper, con muchas ideas para las calles de Buenos Aires.
+- **[openOMSI](https://github.com/openOMSI-org/openOMSI)** — la simulación de vehículos abierta que usa Feditor
+  para manejar buses y mover el tráfico IA.
 - **La comunidad de Blender y de herramientas**, que hizo posible que miles de personas creen contenido:
   **[Blender-O3D-IO](https://github.com/space928/Blender-O3D-IO-Public)** (space928, importa y exporta `.o3d`,
   `.sco` y `.cfg`), **[Blender-OMSI-Exporter](https://github.com/Road-hog123/Blender-OMSI-Exporter)**
