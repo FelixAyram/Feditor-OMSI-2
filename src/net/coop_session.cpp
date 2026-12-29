@@ -255,7 +255,17 @@ std::string lower(std::string s) {
     return s;
 }
 
+// (tests and recordings: FEDITOR_COOP_DIR=<folder> uses a profile of its own and only this PC: no router, no tunnel)
+const char* coop_test_dir() {
+    static const char* d = std::getenv("FEDITOR_COOP_DIR");
+    return d && *d ? d : nullptr;
+}
 fs::path app_dir() {
+    if (const char* t = coop_test_dir()) {
+        std::error_code ec;
+        fs::create_directories(t, ec);
+        return fs::path(t);
+    }
     PWSTR p = nullptr;
     fs::path base;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &p)) && p) base = fs::path(p);
@@ -826,6 +836,7 @@ struct Session::Impl {
 
     std::vector<std::string> local_addrs() {
         std::vector<std::string> v;
+        if (coop_test_dir()) return {"127.0.0.1"};
         char host[256];
         if (gethostname(host, sizeof(host)) != 0) return v;
         addrinfo hints{}, *res = nullptr;
@@ -1598,7 +1609,7 @@ bool Session::host(const fs::path& omsi_root, const fs::path& live_map_dir, std:
             impl->host_man_ready = true;
         });
     }
-    {
+    if (!coop_test_dir()) {
         // open the port on the router (UPnP) in the background; the router reports the public IP
         std::string local;
         for (const auto& a2 : d_->local_addrs())
@@ -1620,7 +1631,7 @@ bool Session::host(const fs::path& omsi_root, const fs::path& live_map_dir, std:
             impl->upnp_map(prt, local);
         });
     }
-    {
+    if (!coop_test_dir()) {
         // internet through any router (CGNAT included): Cloudflare quick tunnel, as openOMSI does
         auto t = std::make_shared<HostTunnel>();
         d_->tunnel = t;

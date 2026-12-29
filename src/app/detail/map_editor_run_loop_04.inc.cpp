@@ -4947,7 +4947,7 @@
                         }
                         dl->AddCircleFilled(a, 4.f, local ? IM_COL32(255, 200, 80, 240) : IM_COL32(255, 255, 255, 230), 12);
                         dl->AddCircle(a, 4.f, IM_COL32(0, 0, 0, 180), 12, 1.f);
-                        dl->AddText(ImVec2(a.x + 8.f, a.y + 6.f), IM_COL32(255, 255, 255, 170), local ? "local" : "mundo");
+                        dl->AddText(ImVec2(a.x + 8.f, a.y + 6.f), IM_COL32(255, 255, 255, 170), omsi::ui::i18n::tr_lit(local ? "Local" : "Mundo"));
                     }
                 }
                 } // arrows (not rotation rings)
@@ -5626,7 +5626,7 @@
                                         if (far_m > 0.f) prev_far = far_m;
                                     }
                                     char hdr[300]{};
-                                    std::snprintf(hdr, sizeof(hdr), "LOD %d%s  -  %llu v, %llu t, %d malla(s)%s###lod%d", li, range,
+                                    std::snprintf(hdr, sizeof(hdr), (std::string("LOD %d%s  -  %llu v, %llu t, ") + omsi::ui::i18n::tr_lit("%d malla(s)") + "%s###lod%d").c_str(), li, range,
                                                   static_cast<unsigned long long>(lb.verts),
                                                   static_cast<unsigned long long>(lb.tris), lb.meshes,
                                                   li == lod_now && st.lods.size() > 1 ? "   << visible" : "", li);

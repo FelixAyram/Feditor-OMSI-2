@@ -565,6 +565,11 @@
             TerrainHeightField* dtm_tf = nullptr;
             for (auto& tf : terrain_fields)
                 if (tf.grid_x == done->grid_x && tf.grid_y == done->grid_y) dtm_tf = &tf;
+            // (the view goes up or down with the ground under it: real heights left the camera hundreds of metres below)
+            const auto dtm_ground = [&]() -> std::optional<float> {
+                return camera.sample_ground_xy ? camera.sample_ground_xy(camera.target_x, camera.target_y) : std::nullopt;
+            };
+            const auto dtm_z0 = dtm_ground();
             if (done->result.ok && dtm_tf && done->heights.size() == static_cast<std::size_t>(61 * 61)) {
                 // (as the brush: one step to undo, written with Save)
                 push_terrain_undo("terrain_dtm");
@@ -584,6 +589,7 @@
             } else {
                 panel.set_status("DTM: " + done->result.message);
             }
+            if (const auto z1 = dtm_ground(); done->result.ok && dtm_z0 && z1) camera.target_z += *z1 - *dtm_z0;
         }
 
         if (aerial_job && aerial_job->finished.load()) {

@@ -145,10 +145,20 @@ std::vector<TextureEntry> texture_index_search(const std::string& words, std::si
         if (!ok) continue;
         const auto slash = t.key.find_last_of('\\');
         const bool starts = t.key.compare(slash == std::string::npos ? 0 : slash + 1, w[0].size(), w[0]) == 0;
-        if (starts) first.push_back(t);
-        else if (rest.size() < limit) rest.push_back(t);
-        if (first.size() >= limit) break;
+        (starts ? first : rest).push_back(t);
     }
+    // The folders are read by several threads: always the same order, and the season copies (snow...) after the normal ones.
+    const auto season = [](const TextureEntry& t) {
+        for (const char* f : {"\\winter", "\\spring", "\\summer", "\\autumn", "\\herbst", "\\fr\xc3\xbchling"})
+            if (t.key.find(f) != std::string::npos) return true;
+        return false;
+    };
+    for (auto* v : {&first, &rest})
+        std::sort(v->begin(), v->end(), [&](const TextureEntry& a, const TextureEntry& b) {
+            const bool sa = season(a), sb = season(b);
+            return sa != sb ? sb : a.key < b.key;
+        });
+    if (first.size() > limit) first.resize(limit);
     for (auto& t : rest) {
         if (first.size() >= limit) break;
         first.push_back(std::move(t));

@@ -76,7 +76,7 @@ void EditorShortcutTable::reset_defaults() {
 const char* EditorShortcutTable::name(EditorAction a) {
     const int i = static_cast<int>(a);
     if (i < 0 || i >= kN) return "?";
-    return kNames[i];
+    return omsi::ui::i18n::tr_lit(kNames[i]); // (the table is built before the language is known)
 }
 
 std::string EditorShortcutTable::format(const EditorChord& c) {

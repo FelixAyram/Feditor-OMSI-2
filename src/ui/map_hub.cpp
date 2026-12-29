@@ -199,9 +199,9 @@ void draw_browser() {
         {
             using gfx::backend::Kind;
             const Kind now = gfx::backend::saved();
-            if (ImGui::BeginCombo("##gfx", gfx::backend::label(now))) {
+            if (ImGui::BeginCombo("##gfx", tr_lit(gfx::backend::label(now)))) {
                 for (const Kind k : {Kind::Auto, Kind::D3D12, Kind::Vulkan, Kind::OpenGL, Kind::Warp})
-                    if (ImGui::Selectable(gfx::backend::label(k), k == now)) gfx::backend::save(k);
+                    if (ImGui::Selectable(tr_lit(gfx::backend::label(k)), k == now)) gfx::backend::save(k);
                 ImGui::EndCombo();
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Se aplica la próxima vez que abras Feditor."));

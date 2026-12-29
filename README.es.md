@@ -643,9 +643,9 @@ Consejo: antes de editar un mapa que te importa, hacé una copia de su carpeta e
 
 | Acción | Tecla / mouse |
 |---|---|
-| Girar la cámara | Botón derecho + arrastrar |
-| Zoom | Rueda del mouse |
-| Desplazar | Botón del medio + arrastrar |
+| Girar la cámara | Botón del medio (apretar la rueda) + arrastrar |
+| Zoom | Botón derecho + arrastrar arriba / abajo |
+| Ir a un punto | Click derecho en el suelo |
 | Seleccionar | Click izquierdo |
 | Mover un nodo / objeto | **G** o las flechas del gizmo |
 | Deshacer / guardar | **Ctrl+Z** / **Ctrl+S** |

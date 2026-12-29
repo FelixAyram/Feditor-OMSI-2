@@ -834,7 +834,7 @@
                 auto& ax = d.axles[static_cast<std::size_t>(k)];
                 ImGui::PushID(5000 + k);
                 char lab[64];
-                std::snprintf(lab, sizeof(lab), "Eje %d  (y %.2f)%s", k, ax.long_m, ax.antrieb ? "  motriz" : "");
+                std::snprintf(lab, sizeof(lab), omsi::ui::i18n::tr_lit("Eje %d  (y %.2f)%s"), k, ax.long_m, ax.antrieb ? omsi::ui::i18n::tr_lit("  motriz") : "");
                 const bool open = ImGui::TreeNode(lab);
                 if (ImGui::IsItemClicked()) {
                     bus_ed.sel_kind = 5;

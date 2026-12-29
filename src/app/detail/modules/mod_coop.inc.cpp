@@ -1643,7 +1643,7 @@
                     if (role == omsi::coop::Role::Host && ImGui::Button(omsi::ui::i18n::tr_lit("Invitar"))) ui.show_invite = !ui.show_invite;
                     if (role == omsi::coop::Role::Host) ImGui::SameLine();
                     char fl[48];
-                    std::snprintf(fl, sizeof(fl), "Amigos (%d)", static_cast<int>(coop.friends().size()));
+                    std::snprintf(fl, sizeof(fl), omsi::ui::i18n::tr_lit("Amigos (%d)"), static_cast<int>(coop.friends().size()));
                     if (ImGui::Button(fl)) ui.friends_open = !ui.friends_open;
                     ImGui::SameLine();
                     if (ImGui::Button(coop_walk_active ? omsi::ui::i18n::tr_lit("Salir modo peaton") : omsi::ui::i18n::tr_lit("Modo peaton"))) {
@@ -1746,7 +1746,7 @@
                 if (role == omsi::coop::Role::None) {
                     ImGui::Separator();
                     char fl[48];
-                    std::snprintf(fl, sizeof(fl), "Amigos (%d)", static_cast<int>(coop.friends().size()));
+                    std::snprintf(fl, sizeof(fl), omsi::ui::i18n::tr_lit("Amigos (%d)"), static_cast<int>(coop.friends().size()));
                     if (ImGui::Button(fl)) ui.friends_open = !ui.friends_open;
                     ImGui::SameLine();
                     if (ImGui::Button(coop_walk_active ? omsi::ui::i18n::tr_lit("Salir modo peaton") : omsi::ui::i18n::tr_lit("Modo peaton"))) {

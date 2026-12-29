@@ -3213,7 +3213,7 @@ void draw_traffic_tab(EditorSidePanel& panel) {
     if (idx < 0 || idx >= kTrafficRuleCount) idx = 6;
     ImGui::BeginChild("omsi_set_rules", ImVec2(0.f, 30.f * static_cast<float>(kTrafficRuleCount) + 8.f), true);
     for (int i = 0; i < kTrafficRuleCount; ++i) {
-        if (ImGui::RadioButton(kTrafficRules[i], idx == i)) {
+        if (ImGui::RadioButton(omsi::ui::i18n::tr_lit(kTrafficRules[i]), idx == i)) {
             idx = i;
             apply_traffic_rule_index(rule, i);
         }
@@ -4800,7 +4800,7 @@ void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
     // ---- filtered list, grouped by Vehicles folder (one model, its versions under it)
     // (a .bus without [friendlyname] has the catalog's placeholders: no maker, the file name as model)
     auto maker_of = [](const omsi::bus_catalog::BusEntry& e) -> std::string {
-        return e.friendly.category.rfind(omsi::ui::i18n::tr_lit("(Sin"), 0) == 0 ? std::string() : e.friendly.category;
+        return e.friendly.category.rfind("(Sin", 0) == 0 ? std::string() : e.friendly.category;
     };
     auto stem_of = [](const omsi::bus_catalog::BusEntry& e) {
         std::string s = e.file_name;
@@ -4976,7 +4976,9 @@ void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
         dl->AddText(ImVec2(p0.x + 6.f, p0.y + 2.f), ImGui::GetColorU32(ImGuiCol_Text),
                     (std::string(shown ? "v  " : ">  ") + f.name).c_str());
         char sub[160];
-        std::snprintf(sub, sizeof(sub), "%s%s%d versiones", f.maker.c_str(), f.maker.empty() ? "" : "  -  ", static_cast<int>(f.v.size()));
+        const int sub_n = std::snprintf(sub, sizeof(sub), "%s%s", f.maker.c_str(), f.maker.empty() ? "" : "  -  ");
+        if (sub_n >= 0 && sub_n < static_cast<int>(sizeof(sub)))
+            std::snprintf(sub + sub_n, sizeof(sub) - static_cast<std::size_t>(sub_n), omsi::ui::i18n::tr_lit("%d versiones"), static_cast<int>(f.v.size()));
         dl->AddText(ImVec2(p0.x + 24.f, p0.y + 18.f), ImGui::GetColorU32(theme::rgb(theme::muted)), sub);
         ImGui::PopID();
         if (shown)

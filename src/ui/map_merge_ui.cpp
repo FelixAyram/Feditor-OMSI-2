@@ -78,6 +78,29 @@ MergeState& ms() {
 
 ImU32 col(std::uint32_t hex, float a = 1.f) { return ImGui::ColorConvertFloat4ToU32(theme::rgb(hex, a)); }
 
+// A line of the merge's report ("60 splines y 1132 objetos ubicados", "Listo: maps\\X") in the interface's language:
+// it is looked up with its numbers as %d; what follows "maps\\" is a name and stays.
+std::string tr_report(const std::string& line) {
+    const auto cut = line.find("maps\\");
+    std::string key, out;
+    std::vector<std::string> nums;
+    for (std::size_t i = 0; i < std::min(cut, line.size());) {
+        if (line[i] < '0' || line[i] > '9') { key += line[i++]; continue; }
+        std::string n;
+        while (i < line.size() && line[i] >= '0' && line[i] <= '9') n += line[i++];
+        if (n == "300") key += n; // (the side of a tile)
+        else { nums.push_back(n); key += "%d"; }
+    }
+    const std::string t = tr_lit(key.c_str());
+    if (t == key) return line;
+    std::size_t k = 0;
+    for (std::size_t i = 0; i < t.size(); ++i) {
+        if (t.compare(i, 2, "%d") == 0 && k < nums.size()) { out += nums[k++]; ++i; }
+        else out += t[i];
+    }
+    return cut == std::string::npos ? out : out + line.substr(cut);
+}
+
 bool ready(const Side& s) { return s.pv && s.pv->error.empty(); }
 
 void start_load(int i) {
@@ -422,7 +445,7 @@ void map_combo(int i, const char* label) {
     if (ImGui::BeginCombo(i == 0 ? "##ma" : "##mb", cur)) {
         for (int k = 0; k < static_cast<int>(s.maps.size()); ++k) {
             const auto& m = s.maps[static_cast<std::size_t>(k)];
-            std::string l = m.friendly + "  (" + std::to_string(m.tiles) + " tiles" + (m.world_coordinates ? ", WC" : "") + ")";
+            std::string l = m.friendly + "  (" + std::to_string(m.tiles) + " tiles" + (m.world_coordinates ? ", WC" : "") + ")##" + std::to_string(k); // (two maps may have the same name)
             if (ImGui::Selectable(l.c_str(), sd.pick == k) && sd.pick != k) {
                 sd.pick = k;
                 start_load(i);
@@ -433,7 +456,7 @@ void map_combo(int i, const char* label) {
     if (sd.loading.valid() && !sd.pv) {
         ImGui::TextColored(theme::rgb(theme::muted), "%s", tr_lit("Leyendo tiles…"));
     } else if (sd.pv && !sd.pv->error.empty()) {
-        ImGui::TextColored(theme::rgb(theme::danger), "%s", sd.pv->error.c_str());
+        ImGui::TextColored(theme::rgb(theme::danger), "%s", tr_report(sd.pv->error).c_str());
     } else if (ready(sd)) {
         const auto& m = *sd.pv;
         ImGui::TextColored(theme::rgb(theme::muted), "%d tiles%s · %d splines · %d %s · %d %s", static_cast<int>(m.tiles.size()),
@@ -530,7 +553,7 @@ void draw_panel() {
     ImGui::SetNextItemWidth(-1.f);
     ImGui::InputTextWithHint("##friendly", tr_lit("Nombre que muestra OMSI"), s.friendly, sizeof(s.friendly));
     const std::string bad = map::invalid_map_folder_reason(omsi_root_for_merge(), s.folder);
-    if (!bad.empty() && s.folder[0]) ImGui::TextColored(theme::rgb(theme::danger), "%s", bad.c_str());
+    if (!bad.empty() && s.folder[0]) ImGui::TextColored(theme::rgb(theme::danger), "%s", tr_lit(bad.c_str()));
     ImGui::EndDisabled();
 }
 
@@ -583,11 +606,11 @@ void draw_job_card(const ImVec2& center) {
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::TextColored(theme::rgb(theme::accent), "%s",
                            !done ? tr_lit("Uniendo mapas…") : ok ? tr_lit("Mapa unido creado") : tr_lit("No se pudo unir"));
-        ImGui::ProgressBar(done && ok ? 1.f : pr.frac.load(), ImVec2(-1.f, 0.f), stage.c_str());
+        ImGui::ProgressBar(done && ok ? 1.f : pr.frac.load(), ImVec2(-1.f, 0.f), tr_report(stage).c_str());
         if (done) {
             ImGui::Spacing();
-            for (const auto& l : rep) ImGui::TextWrapped("%s", l.c_str());
-            if (!ok) ImGui::TextColored(theme::rgb(theme::danger), "%s", err.c_str());
+            for (const auto& l : rep) ImGui::TextWrapped("%s", tr_report(l).c_str());
+            if (!ok) ImGui::TextColored(theme::rgb(theme::danger), "%s", tr_report(err).c_str());
             ImGui::Spacing();
             if (ok && ImGui::Button(tr_lit("Abrir el mapa unido"), ImVec2(250.f, 34.f))) {
                 request_open_map(cfg);

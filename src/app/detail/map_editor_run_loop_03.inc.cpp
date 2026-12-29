@@ -3046,6 +3046,12 @@
                         panel.show_spline_fields(p);
                     } else {
                         if (conform_drag.sid == new_spline_draft.id) conform_drag.sid = 0;
+                        // (a new street follows the ground from where N was pressed, often over the panel, far from here:
+                        //  it kept that height and ended up under the ground)
+                        if (spawn_height_mode == SpawnHeightMode::Default)
+                            if (const auto g0 = sample_terrain_editor_xy_opt(new_spline_draft.position.x, new_spline_draft.position.y),
+                                g1 = sample_terrain_editor_xy_opt(tx, ty); g0 && g1)
+                                new_spline_draft.position.z += *g1 - *g0;
                         apply_spline_follow_xy(new_spline_draft, tx, ty);
                         rest_live_apply(new_spline_draft);
                     }

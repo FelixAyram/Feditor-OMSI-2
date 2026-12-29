@@ -180,7 +180,7 @@ bool run_path_rule_dialog(HWND owner, EditorPathRuleProps& io) {
     ModalState st{};
     constexpr int W = 440, H = 430;
     HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, L"OmsiF4PropDlg", omsi::ui::i18n::tr_litw(L"Reglas del riel"),
-                               WS_POPUP | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, W, H, owner,
+                               WS_POPUP | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, W, H + 30, owner,
                                nullptr, GetModuleHandleW(nullptr), &st);
     if (!dlg) return false;
 
@@ -246,7 +246,7 @@ bool run_extra_lines_dialog(HWND owner, EditorObjectProps& io) {
     ModalState st{};
     constexpr int W = 560, H = 430;
     HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, L"OmsiF4PropDlg", omsi::ui::i18n::tr_litw(L"Object Labels"),
-                               WS_POPUP | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, W, H, owner,
+                               WS_POPUP | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, W, H + 30, owner,
                                nullptr, GetModuleHandleW(nullptr), &st);
     if (!dlg) return false;
 
@@ -353,7 +353,7 @@ int run_entrypoint_picker_dialog(HWND owner, const map::GlobalMap& global,
     constexpr int W = 520;
     constexpr int H = 360;
     HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, L"OmsiF4EntrypointDlg", L"Entrypoints",
-                               WS_POPUP | WS_CAPTION | WS_SYSMENU, 0, 0, W, H, owner, nullptr,
+                               WS_POPUP | WS_CAPTION | WS_SYSMENU, 0, 0, W, H + 30, owner, nullptr,
                                GetModuleHandleW(nullptr), &st);
     if (!dlg) return -1;
     if (owner) {
@@ -446,7 +446,7 @@ bool run_editor_options_dialog(HWND owner, int& io_tile_radius, int& io_visual_r
     constexpr int W = 360;
     constexpr int H = 380;
     HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, L"OmsiF4PropDlg", omsi::ui::i18n::tr_litw(L"Opciones del editor"),
-                               WS_POPUP | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, W, H, owner,
+                               WS_POPUP | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, W, H + 30, owner,
                                nullptr, GetModuleHandleW(nullptr), &st);
     if (!dlg) return false;
     if (owner) {

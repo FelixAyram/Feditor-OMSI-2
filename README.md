@@ -642,9 +642,9 @@ Tip: before editing a map you care about, copy its folder in `OMSI 2\maps`.
 
 | Action | Key / mouse |
 |---|---|
-| Rotate the camera | Right button + drag |
-| Zoom | Mouse wheel |
-| Pan | Middle button + drag |
+| Rotate the camera | Middle button (press the wheel) + drag |
+| Zoom | Right button + drag up / down |
+| Go to a point | Right click on the ground |
 | Select | Left click |
 | Move a node / object | **G** or the gizmo arrows |
 | Undo / save | **Ctrl+Z** / **Ctrl+S** |

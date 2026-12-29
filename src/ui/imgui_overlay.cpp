@@ -526,10 +526,31 @@ void ui_auto_frame() {
         g_auto_phase = 0;
         g_auto_t0 = -1.0;
     };
-    if (g_auto_t0 < 0.0) g_auto_t0 = now;
+    static ImVec2 glide_from;
+    if (g_auto_t0 < 0.0) {
+        g_auto_t0 = now;
+        glide_from = g_auto_mouse;
+        static const bool told = std::getenv("OMSI_UI_SCRIPT_TIMES") != nullptr; // when each step began (recordings)
+        if (told) {
+            ImVec2 p(s.x, s.y);
+            if (!s.win.empty()) (void)ui_auto_point(s, p);
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+            log::info("ui_step " + std::to_string(g_auto_i) + " " + std::to_string(ms) + " " + s.op + " " + std::to_string(p.x) + " " + std::to_string(p.y) + " " + std::to_string(s.v) + " " + s.text);
+        }
+    }
     const double el = now - g_auto_t0;
     if (s.op == "wait") {
         if (el >= s.v) next();
+    } else if (s.op == "glide") { // glide x y sec: the pointer goes there as a hand would
+        ImVec2 p;
+        if (!ui_auto_point(s, p)) {
+            if (el > 5.0) next();
+            return;
+        }
+        const float t = s.v > 0.f ? (std::min)(1.f, static_cast<float>(el) / s.v) : 1.f, k = t * t * (3.f - 2.f * t);
+        g_auto_mouse = ImVec2(glide_from.x + (p.x - glide_from.x) * k, glide_from.y + (p.y - glide_from.y) * k);
+        io.AddMousePosEvent(g_auto_mouse.x, g_auto_mouse.y);
+        if (t >= 1.f) next();
     } else if (s.op == "waitwin") {
         ImGuiWindow* w = ImGui::FindWindowByName(s.text.c_str());
         if ((w && w->Active && el > 0.5) || el >= s.v) next();
@@ -596,6 +617,11 @@ void ui_auto_frame() {
             else if (part == "del") k = VK_DELETE;
             else if (part == ".") k = VK_OEM_PERIOD;
             else if (part == "-") k = VK_OEM_MINUS;
+            else if (part == "num/") k = VK_DIVIDE;
+            else if (part == "num*") k = VK_MULTIPLY;
+            else if (part == "num-") k = VK_SUBTRACT;
+            else if (part.size() == 4 && part.compare(0, 3, "num") == 0) k = static_cast<BYTE>(VK_NUMPAD0 + (part[3] - '0'));
+            else if (part.size() > 1 && part[0] == 'F') k = static_cast<BYTE>(VK_F1 + std::atoi(part.c_str() + 1) - 1);
             else if (part.size() == 1) k = static_cast<BYTE>(std::toupper(static_cast<unsigned char>(part[0])));
             if (k) keys.push_back(k);
             part.clear();
@@ -806,6 +832,7 @@ bool ImGuiOverlay::initialize(GLFWwindow* window, gfx::dx12::HelloO3dRenderer& r
     ImGui::CreateContext();
     // (ImGui's notes for whoever programs go to the log's console: nobody who uses the editor is shown them)
     ImGui::GetIO().ConfigErrorRecoveryEnableTooltip = std::getenv("OMSI_UI_SCRIPT") != nullptr; // (the scripted tests do see them)
+    ImGui::GetIO().ConfigDebugHighlightIdConflicts = std::getenv("OMSI_UI_SCRIPT") != nullptr;
     ImGui::GetIO().ConfigErrorRecoveryEnableAssert = false;
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
@@ -901,6 +928,7 @@ bool ImGuiOverlay::initialize_win32(HWND__* hwnd, gfx::dx12::HelloO3dRenderer& r
     ImGui::CreateContext();
     // (ImGui's notes for whoever programs go to the log's console: nobody who uses the editor is shown them)
     ImGui::GetIO().ConfigErrorRecoveryEnableTooltip = std::getenv("OMSI_UI_SCRIPT") != nullptr; // (the scripted tests do see them)
+    ImGui::GetIO().ConfigDebugHighlightIdConflicts = std::getenv("OMSI_UI_SCRIPT") != nullptr;
     ImGui::GetIO().ConfigErrorRecoveryEnableAssert = false;
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;

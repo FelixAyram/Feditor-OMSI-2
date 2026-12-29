@@ -1123,9 +1123,8 @@ void run_merge(const Plan& plan, Progress& pr) {
             const auto d = dest.find(it->second);
             return d == dest.end() ? -1 : d->second.index;
         };
-        rep(std::to_string(order.size()) + " tiles de 300 m (" + std::to_string(cells_a.size()) + " de " +
-            u8(S[0].folder) + ", " + std::to_string(cells_b.size()) + " de " + u8(S[1].folder) + ", " +
-            std::to_string(plan.bridge.size()) + " de unión)");
+        rep(std::to_string(order.size()) + " tiles de 300 m (" + std::to_string(cells_a.size()) + " del primer mapa, " +
+            std::to_string(cells_b.size()) + " del segundo, " + std::to_string(plan.bridge.size()) + " de unión)");
         if (order.size() > 4000) return fail("el mapa unido tendría demasiados tiles");
 
         fs::create_directories(out, ec);
