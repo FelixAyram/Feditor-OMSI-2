@@ -804,6 +804,9 @@ bool ImGuiOverlay::initialize(GLFWwindow* window, gfx::dx12::HelloO3dRenderer& r
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    // (ImGui's notes for whoever programs go to the log's console: nobody who uses the editor is shown them)
+    ImGui::GetIO().ConfigErrorRecoveryEnableTooltip = std::getenv("OMSI_UI_SCRIPT") != nullptr; // (the scripted tests do see them)
+    ImGui::GetIO().ConfigErrorRecoveryEnableAssert = false;
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     ImGui::GetCurrentContext()->ConfigNavWindowingKeyNext = 0; // (Ctrl+Tab turns the piece being moved)
@@ -896,6 +899,9 @@ bool ImGuiOverlay::initialize_win32(HWND__* hwnd, gfx::dx12::HelloO3dRenderer& r
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    // (ImGui's notes for whoever programs go to the log's console: nobody who uses the editor is shown them)
+    ImGui::GetIO().ConfigErrorRecoveryEnableTooltip = std::getenv("OMSI_UI_SCRIPT") != nullptr; // (the scripted tests do see them)
+    ImGui::GetIO().ConfigErrorRecoveryEnableAssert = false;
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     ImGui::GetCurrentContext()->ConfigNavWindowingKeyNext = 0; // (Ctrl+Tab turns the piece being moved)

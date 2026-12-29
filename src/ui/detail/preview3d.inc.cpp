@@ -1420,7 +1420,6 @@ void preview3d_canvas(Preview3DPane& P, const std::filesystem::path& omsi_root, 
     ImGui::SetNextItemAllowOverlap();
     ImGui::InvisibleButton("##p3d_canvas", sz, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
     const bool hov = ImGui::IsItemHovered();
-    const ImVec2 canvas_end = ImGui::GetCursorScreenPos();
     const ImGuiIO& io = ImGui::GetIO();
     P3DView v = P.view;
     if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.f)) {
@@ -1495,7 +1494,8 @@ void preview3d_canvas(Preview3DPane& P, const std::filesystem::path& omsi_root, 
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Muestra los paths del .sco / .sli: ambar autos, verde peatones, azul rieles.\n"
                               "El chevron marca el sentido."));
-        ImGui::SetCursorScreenPos(canvas_end);
+        ImGui::SetCursorScreenPos(p0); // (an item of the canvas's size last: a window may end right after it)
+        ImGui::Dummy(sz);
     }
     if (loading || P.items.empty()) return;
     const bool bus = P.items.front().bus;
