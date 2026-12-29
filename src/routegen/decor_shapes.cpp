@@ -249,6 +249,12 @@ void wood(o3d::WritableMesh& m, V3 c, double r, double high, unsigned seed) {
         for (int i = 0; i < n; ++i) {
             const double a = u + i * 0.33, b = a + 0.33, v0 = 1 - k * 0.33, v1 = v0 - 0.33;
             face(m, {at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1)}, {{a, v0}, {b, v0}, {b, v1}, {a, v1}}, kCrown);
+            for (std::size_t j = m.vertices.size() >= 4 ? m.vertices.size() - 4 : 0; j < m.vertices.size(); ++j) { // (lit as something round)
+                auto& v = m.vertices[j];
+                const V3 o{v.position[0] - c.x, v.position[1] - c.y, (v.position[2] - c.z - high * 0.4) * (r / (high * 0.5))};
+                const double l = (std::max)(1e-6, long_of(o));
+                v.normal[0] = static_cast<float>(o.x / l), v.normal[1] = static_cast<float>(o.y / l), v.normal[2] = static_cast<float>(o.z / l);
+            }
         }
 }
 
