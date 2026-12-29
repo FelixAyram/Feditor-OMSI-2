@@ -594,6 +594,7 @@
         std::vector<std::int64_t> ent; // the track's entries (none: by stations from x, y)
         std::vector<double> stops;
         std::string line, terminus, note;
+        std::string file; // a train's .zug (none: one of the map's buses)
         std::vector<int> given, owed; // the trip's stations in `stops`, and those not loaded yet
         AiTripText text;
         double x = 0.0, y = 0.0;
@@ -1182,7 +1183,7 @@
                 if (!fresh) it->second = (std::max)(it->second, z);
             };
             // (no pavement: a footbridge would lift the cars under it)
-            for (std::size_t k = 0; !ap.walk && k + 1 < ap.pts.size(); ++k) { // (a straight may have its two ends only)
+            for (std::size_t k = 0; !ap.walk && !ap.rail && k + 1 < ap.pts.size(); ++k) { // (a straight may have its two ends only)
                 const auto &a = ap.pts[k], &b = ap.pts[k + 1];
                 const int n = (std::max)(1, static_cast<int>(std::ceil(std::hypot(b[0] - a[0], b[1] - a[1]) / kAiLaneCell)));
                 for (int s = 0; s <= n; ++s) {
@@ -1191,9 +1192,9 @@
                 }
             }
             was = kAiNoCell; // (its end too: after it there may be no next cell)
-            if (!ap.walk) lane_at(ap.pts.back()[0], ap.pts.back()[1], ap.pts.back()[2]);
+            if (!ap.walk && !ap.rail) lane_at(ap.pts.back()[0], ap.pts.back()[1], ap.pts.back()[2]);
             OoLaneDesc d{};
-            d.kind = ap.walk ? 1 : 0;
+            d.kind = ap.walk ? 1 : ap.rail ? 2 : 0;
             d.width = ap.width;
             d.turn = ap.turn;
             d.offset = ap.offset;
@@ -1201,7 +1202,7 @@
             //  the other had driven its whole path, as Omsi.exe stalls with it; the geometric meeting place decides)
             d.crossing_problem = 0;
             d.speed_limit_kmh = ap.speed_limit;
-            d.density = 1.f;
+            d.density = ap.rail ? 0.f : 1.f; // (trains come by the timetable alone)
             d.priority = -1.f;
             d.source = ap.from_object ? 2 : 1;
             d.id = ap.owner;
@@ -1251,7 +1252,7 @@
                 else
                     for (auto it = ap.pts.rbegin(); it != ap.pts.rend(); ++it) pts.insert(pts.end(), {(*it)[0], (*it)[1], (*it)[2]});
                 descs.push_back(e);
-                if (ap.walk) continue;
+                if (ap.walk || ap.rail) continue;
                 if (!ap.from_object)
                     if (const auto* sp = ai_spl_find(ap.owner)) {
                         const auto strip = two_wheels_strip(*sp, ap, rev);
@@ -1460,6 +1461,7 @@
         std::uint64_t key = 0; // trip, profile and time: the same one again in a list made anew
         std::shared_ptr<const AiTripTimes> at;
         std::uint64_t next = 0; // the key of the next one of its tour, 0 none
+        std::string train; // the .zug it runs with, where its group is one of trains
     };
     std::vector<AiDeparture> ai_departures;
     // Herramientas > Buses IA: every departure of the day by line (made with the departures, by their time of day)
@@ -1513,6 +1515,7 @@
         int stage = 0; // 0 the trips by name, 1 the departures, 2 each line's by time of day
         std::size_t i = 0, line = 0, tour = 0, entry = 0;
         std::unordered_map<std::string, std::size_t> by_name;
+        std::unordered_map<std::string, std::vector<std::string>> trains; // the map's groups of trains, by name
         std::unordered_map<std::uint64_t, std::shared_ptr<const AiTripTimes>> times; // trip << 16 | profile
         std::unordered_map<std::string, std::size_t> group_of;
         std::unordered_set<std::string> open; // lines unfolded in the window before
@@ -1573,6 +1576,23 @@
         auto& b = ai_tt_build;
         unsigned n = 0;
         if (b.stage == 0) {
+            if (b.i == 0) { // [aigroup_2]: its name, a depot, and its .zug files
+                b.trains.clear();
+                std::ifstream f(cfg.global.root / "ailists.cfg", std::ios::binary);
+                std::string l, group;
+                int at = -1;
+                while (std::getline(f, l)) {
+                    while (!l.empty() && (l.back() == '\r' || l.back() == ' ' || l.back() == '\t')) l.pop_back();
+                    if (!l.empty() && l[0] == '[') {
+                        at = lower(l) == "[aigroup_2]" ? 0 : -1;
+                        continue;
+                    }
+                    if (at < 0) continue;
+                    if (++at == 1) group = lower(l);
+                    const std::string file = l.substr(0, l.find('\t'));
+                    if (file.size() > 4 && lower(file.substr(file.size() - 4)) == ".zug") b.trains[group].push_back(file);
+                }
+            }
             for (; b.i < tm.data.trips.size(); ++b.i) {
                 if ((++n & 31u) == 0 && late()) return false;
                 b.by_name.emplace(lower(tm.data.trips[b.i].name), b.i);
@@ -1595,6 +1615,10 @@
                             auto made = std::make_shared<AiTripTimes>();
                             made->times = tm.station_times(static_cast<int>(it->second), tt.profile_index);
                             for (const auto& stn : tr.stations) made->station_entry.push_back(stn.typ2 ? -1 : stn.track_entry_index);
+                            // (a train that only runs through: from one end of its track to the other)
+                            if (made->times.empty() && tr.stations.empty() && !tr.track_name.empty() && !tr.profiles.empty() &&
+                                b.trains.count(lower(lines[b.line].tours[b.tour].depot_name)))
+                                made->times = {0.f, (std::max)(0.5f, static_cast<float>(tr.profiles[(std::min)(tr.profiles.size() - 1, static_cast<std::size_t>((std::max)(0, static_cast<int>(tt.profile_index))))].minutes))};
                             at = std::move(made);
                         }
                         if (at->times.empty()) continue;
@@ -1609,6 +1633,8 @@
                         h = (h ^ static_cast<std::uint32_t>(d.profile)) * 1099511628211ull;
                         h = (h ^ static_cast<std::uint64_t>(std::llround(d.dep_min * 60.0))) * 1099511628211ull;
                         d.key = h != 0 ? h : 1;
+                        if (const auto g = b.trains.find(lower(lines[b.line].tours[b.tour].depot_name)); g != b.trains.end())
+                            d.train = g->second[static_cast<std::size_t>(h >> 7) % g->second.size()];
                         const auto [git, fresh] = b.group_of.try_emplace(tr.line, b.groups.size());
                         if (fresh) {
                             b.groups.emplace_back();
@@ -1801,6 +1827,7 @@
             ai_put_job.owed = std::move(owed);
             ai_trip_text(tr, *d.at, base_min, ai_put_job.text);
             ai_put_job.line = tr.line;
+            ai_put_job.file = d.train;
             ai_put_job.terminus = tr.terminus;
             ai_put_job.x = x;
             ai_put_job.y = y;
@@ -4355,7 +4382,7 @@
                     const std::uint64_t id =
                         put->ent.empty() ? oo_traffic_service_bus_stations(sim, "", put->x, put->y, put->stops.data(), put->stops.size() / 4,
                                                                            put->line.c_str(), put->terminus.c_str())
-                                         : oo_traffic_service_bus(sim, "", put->ent.data(), put->ent.size() / 2, put->stops.data(),
+                                         : oo_traffic_service_bus(sim, put->file.c_str(), put->ent.data(), put->ent.size() / 2, put->stops.data(),
                                                                   put->stops.size() / 4, put->line.c_str(), put->terminus.c_str());
                     if (id != kAiPutWait) { // (else its vehicle is still being read: asked again with the next step)
                         if (id != 0)

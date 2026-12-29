@@ -108,6 +108,49 @@ impl Shelf {
         parts
     }
 
+    /// What hangs on `front` one way, nearest first, as its couplings say (openOMSI `coupled_chain`).
+    fn unit(&self, root: &Path, front: &Arc<VehicleType>, turned: bool, toward_back: bool) -> Parts {
+        use omsi_vehicle::vehicle::{MAX_COUPLED_PARTS, chain_has_part, next_coupled};
+        let (mut lead, mut rev) = (front.clone(), turned);
+        let mut seen = vec![lead.def.path.clone()];
+        let mut out = Parts::new();
+        while out.len() < MAX_COUPLED_PARTS {
+            let Some((path, r)) = next_coupled(&lead.def, rev, toward_back) else { break };
+            if chain_has_part(&seen, &path) {
+                break;
+            }
+            let Ok(t) = self.vehicle(root, &path) else { break };
+            out.push((t.clone(), r));
+            seen.push(path);
+            (lead, rev) = (t, r);
+        }
+        out
+    }
+
+    /// A train: the cars its `.zug` lists (file, turned round or not), each with the others of its unit.
+    fn train(&self, root: &Path, file: &str) -> Option<Bus> {
+        let text = std::fs::read(omsi_cfg::resolve_path(root, file)).ok()?;
+        let text: String = text.iter().map(|b| *b as char).collect();
+        let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let mut cars = Parts::new();
+        for c in lines.chunks(2) {
+            match self.vehicle(root, &omsi_cfg::resolve_path(root, c[0])) {
+                Ok(t) => cars.push((t, c.get(1).is_some_and(|f| *f == "1"))),
+                Err(e) => say(1, &format!("traffic: train {file}: {}: {e}", c[0])),
+            }
+        }
+        let ty = cars.first()?.0.clone();
+        let mut parts = self.unit(root, &ty, false, true);
+        for (t, turned) in &cars[1..] {
+            let mut front = self.unit(root, t, *turned, false);
+            front.reverse();
+            parts.extend(front);
+            parts.push((t.clone(), *turned));
+            parts.extend(self.unit(root, t, *turned, true));
+        }
+        Some(Bus { ty, parts: Arc::new(parts), hof: None })
+    }
+
     /// The depot file (.hof) a timetable bus of type `ty` runs with on this map: the one the map's ailists depot
     /// groups name ([aigroup_depot] / its hof), from the bus's own folder first, else anywhere (HOFs/, maps,
     /// vehicles); else the bus folder's depot file that belongs to the map by name (openOMSI `depot_like`, the
@@ -191,6 +234,9 @@ impl Reader {
             self.buses.run(move || {
                 let t0 = Instant::now();
                 let bus = guard(None, || {
+                    if file.to_ascii_lowercase().ends_with(".zug") {
+                        return shelf.train(&root, &file).map(Arc::new);
+                    }
                     let ty = match ty {
                         Some(ty) => ty,
                         None => match shelf.vehicle(&root, &omsi_cfg::resolve_path(&root, &file)) {

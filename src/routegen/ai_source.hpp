@@ -26,6 +26,12 @@ struct AiPick {
     std::string map, depot;
 };
 bool use_ai_source(const std::filesystem::path& map_dir, const std::filesystem::path& omsi_root, const AiPick& pick, const std::string& only_bus = {});
+// The trains and trams that can run: the .zug under <root>\Trains whose cars are all installed, by name (as "Trains\x.zug", UTF-8).
+struct TrainFile {
+    std::string file;
+    int cars = 0;
+};
+[[nodiscard]] std::vector<TrainFile> installed_trains(const std::filesystem::path& omsi_root);
 [[nodiscard]] std::string ansi_text(const std::string& ansi); // to show it: UTF-8
 
 } // namespace omsi::routegen

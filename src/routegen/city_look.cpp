@@ -44,7 +44,8 @@ std::vector<CityLook> make_looks() {
         {"brazil", tr_lit("Brasil"), "ba", 0.7f, 20.f, 0.f, 0.f, 0.f, 3.f, 0.85f, 0.6f, 0.25f, 10.f, 1, 2, true},
         {"mexico", tr_lit("México y Centroamérica"), "ba", 0.08f, 12.f, 0.f, 0.f, 0.f, 1.f, 0.6f, 0.55f, 0.3f, 8.f, 1, 2, true},
         {"usa", tr_lit("Estados Unidos y Canadá"), "london", 0.92f, 30.f, 0.f, 0.15f, 0.35f, 7.f, 0.1f, 0.7f, 0.05f, 15.f, 1, 2, false},
-        {"london", tr_lit("Londres e Inglaterra"), "ireland", 0.95f, 38.f, 0.f, 0.6f, 0.85f, 2.2f, 0.35f, 0.05f, 0.03f, 5.4f, 2, 3, false},
+        {"london", tr_lit("Londres"), "ireland", 0.95f, 38.f, 0.f, 0.6f, 0.85f, 2.2f, 0.35f, 0.05f, 0.03f, 5.4f, 2, 3, false},
+        {"england", tr_lit("Inglaterra, Gales y Escocia"), "london", 0.97f, 38.f, 0.f, 0.4f, 0.85f, 3.2f, 0.3f, 0.1f, 0.f, 5.4f, 2, 2, false},
         {"ireland", tr_lit("Irlanda"), "london", 0.97f, 36.f, 0.f, 0.3f, 0.8f, 5.5f, 0.2f, 0.3f, 0.f, 6.8f, 2, 2, false},
         {"paris", tr_lit("París"), "france", 0.12f, 35.f, 0.8f, 0.f, 0.7f, 0.f, 0.05f, 0.03f, 0.85f, 13.f, 5, 7, false},
         {"france", tr_lit("Francia"), "paris", 0.75f, 38.f, 0.2f, 0.f, 0.6f, 1.f, 0.15f, 0.2f, 0.25f, 9.f, 2, 4, false},
@@ -123,7 +124,7 @@ const char* look_for(const std::string& cc) {
     static const std::map<std::string, const char*> kBy{
         {"AR", "ba"}, {"UY", "ba"}, {"PY", "ba_solano"}, {"CL", "ba"}, {"BO", "ba_solano"}, {"PE", "ba"}, {"EC", "ba"}, {"CO", "ba"}, {"VE", "ba"}, {"BR", "brazil"},
         {"MX", "mexico"}, {"GT", "mexico"}, {"HN", "mexico"}, {"SV", "mexico"}, {"NI", "mexico"}, {"CR", "mexico"}, {"PA", "mexico"}, {"CU", "mexico"}, {"DO", "mexico"}, {"PR", "mexico"},
-        {"US", "usa"}, {"CA", "usa"}, {"GB", "london"}, {"AU", "london"}, {"NZ", "london"}, {"ZA", "london"}, {"IE", "ireland"}, {"FR", "france"}, {"LU", "france"}, {"BE", "netherlands"}, {"NL", "netherlands"},
+        {"US", "usa"}, {"CA", "usa"}, {"GB", "england"}, {"AU", "london"}, {"NZ", "london"}, {"ZA", "london"}, {"IE", "ireland"}, {"FR", "france"}, {"LU", "france"}, {"BE", "netherlands"}, {"NL", "netherlands"},
         {"DE", "germany"}, {"AT", "germany"}, {"CH", "germany"}, {"LI", "germany"}, {"DK", "germany"}, {"SE", "germany"}, {"NO", "germany"}, {"FI", "germany"}, {"PL", "poland"}, {"CZ", "poland"}, {"SK", "poland"}, {"HU", "poland"}, {"SI", "germany"},
         {"HR", "italy"}, {"RS", "poland"}, {"BA", "poland"}, {"ME", "italy"}, {"MK", "poland"}, {"AL", "italy"}, {"RO", "poland"}, {"BG", "poland"}, {"MD", "poland"}, {"UA", "poland"}, {"BY", "poland"}, {"LT", "poland"}, {"LV", "poland"}, {"EE", "poland"}, {"RU", "poland"},
         {"IT", "italy"}, {"SM", "italy"}, {"MT", "italy"}, {"GR", "italy"}, {"CY", "italy"}, {"TR", "italy"}, {"IL", "spain"}, {"EG", "spain"}, {"MA", "spain"}, {"ES", "spain"}, {"AD", "spain"}, {"PT", "portugal"}};

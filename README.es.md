@@ -35,11 +35,19 @@ vehículos de [openOMSI](https://github.com/openOMSI-org/openOMSI): movés una c
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.42](#novedades-de-la-142) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.43](#novedades-de-la-143) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.43
+
+- **Trenes y tranvías:** al crear un mapa podés elegir uno de los trenes y uno de los tranvías que tenés instalados en OMSI 2 (o ninguno), y andan todo el día por las vías del mapa. Pasan sin parar en las estaciones y solo donde la vía va a nivel del suelo: en puentes y túneles el recorrido se corta. Feditor no trae trenes propios. En el editor, ahora también circulan los trenes de los mapas que ya los tenían en sus horarios.
+- **Casas inglesas:** fuera de Londres, los mapas del Reino Unido usan frentes nuevos del norte y el centro de Inglaterra (ladrillo rojo, piedra, revoque), hechos con fotos de licencia libre; los autores están en `assets/looks/england/AUTORES.txt`.
+- **National Express:** varias líneas con el mismo número y la misma empresa ahora salen por separado, cada una con su destino. También aparecen las de larga distancia (Rhylie).
+- **Faroles:** ya no quedan parados sobre el asfalto de otra calle cuando dos corren pegadas o se juntan.
+- **Recuadro rojo:** se arregló el error que aparecía al ver objetos en 3D en las listas (Rhylie).
 
 ## Novedades de la 1.42
 

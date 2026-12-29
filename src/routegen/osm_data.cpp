@@ -895,7 +895,7 @@ std::pair<std::string, std::string> route_name(const std::string& shorty, const 
 }
 bool bus_type(const std::string& type) { // (GTFS route_type; none: a bus)
     const int t = std::atoi(type.c_str());
-    return type.empty() || t == 3 || t == 11 || (t >= 700 && t < 900); // (8xx: trolleybuses)
+    return type.empty() || t == 3 || t == 11 || (t >= 200 && t < 300) || (t >= 700 && t < 900); // (2xx: coaches, 8xx: trolleybuses)
 }
 // The number a line goes by. Curitiba's file has it as the route's id and nowhere else ("303", "Centenário / C. Comprido").
 std::string number_of_route(const std::string& shorty, const std::string& id, const std::string& longy) {
@@ -2119,11 +2119,13 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
         const auto a = agency.find(trimmed(id)); // (as the index has them)
         return a != agency.end() ? a->second : agency.size() == 1 ? agency.begin()->second : std::string();
     };
+    bool by_sign = false; // the line asked for is known by its signs alone
     const bool has = z.table("routes.txt", {"route_id", "route_short_name", "route_long_name", "route_type", "agency_id", "route_desc"}, [&](const auto& r) {
         if (!bus_type(trimmed(r[3]))) return true;
         if (of) { // (a name taken from its signs is not in this table)
             const auto [ref, name] = route_name(number_of_route(r[1], r[0], r[2]), r[2], r[5]);
             if (ref != of->ref || short_text(firm_of(r[4])) != of->op || (!of->name.empty() && says_where(name) && name != of->name)) return true;
+            by_sign = by_sign || (!of->name.empty() && !says_where(name));
         }
         const std::string no = number_of_route(r[1], r[0], r[2]);
         int k = want.empty() ? 0 : rank_of(no.empty() ? r[2] : no, no + " " + r[2] + " " + r[5], want); // (no line: all of them)
@@ -2143,6 +2145,17 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
     if (routes.empty()) {
         err = tr_lit("Ese GTFS no tiene esa línea");
         return out;
+    }
+    if (by_sign && routes.size() > 1) { // (of the lines of that number, the ones with a sign that is in its name)
+        std::set<std::string> ours;
+        z.table("trips.txt", {"route_id", "trip_headsign"}, [&](const auto& r) {
+            const std::string h = short_text(r[1]);
+            if (h.empty() || !routes.count(r[0]) || ours.count(r[0])) return true;
+            const std::string &n = of->name;
+            if (n == h || n.rfind(h + " - ", 0) == 0 || (n.size() > h.size() + 3 && n.compare(n.size() - h.size() - 3, std::string::npos, " - " + h) == 0)) ours.insert(r[0]);
+            return true;
+        });
+        if (!ours.empty()) std::erase_if(routes, [&](const auto& r) { return !ours.count(r.first); });
     }
     // one trip per route and direction: its most used shape
     struct Pick {

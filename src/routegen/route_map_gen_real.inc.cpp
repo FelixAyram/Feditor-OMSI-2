@@ -377,6 +377,7 @@ void Gen::put_rails(map::MapTileData& t) const {
             auto s = inst_in(r.e, i, k);
             s.sli_path = lib_dir / (r.in_road[i] == 2 ? "f4_via_puente.sli" : r.in_road[i] == 3 ? "f4_tranvia_losa.sli" : r.in_road[i] ? "f4_tranvia.sli" : "f4_via.sli");
             s.path_rules.clear();
+            s.path_rules.push_back({0, false, "speedlimit", static_cast<float>(rail_speed(r, i)), 0});
             t.splines.push_back(std::move(s));
         }
 }

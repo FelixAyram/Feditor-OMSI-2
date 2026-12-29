@@ -1298,7 +1298,16 @@ fn place_service(t: &mut OoTraffic, bus: &reader::Bus, route: Vec<usize>, rest: 
     }
     omsi_sim::timetable_run::route::place_stops(net, &route, 0, &mut stop_list, &ty, false);
     stop_list.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-    let (pos, heading) = net.lanes[route[0]].at(1.0);
+    // (a train or a tram: all of it on the track where the track begins)
+    let rail = net.lanes[route[0]].kind == LaneKind::Rail;
+    let car_length = |ty: &VehicleType| ty.def.bounding_box.map(|b| b[1]).unwrap_or(15.0);
+    let s0 = if rail {
+        let whole = car_length(&ty) * 0.5 + bus.parts.iter().map(|p| car_length(&p.0)).sum::<f32>();
+        whole.min(net.lanes[route[0]].length() - 1.0).max(1.0)
+    } else {
+        1.0
+    };
+    let (pos, heading) = net.lanes[route[0]].at(s0);
     if !t.sim.spawn_clear(&ty, pos, heading as f64) {
         // AI cars standing where the bus comes are taken off (they held a timetable bus off the road for good)
         let reach = ty.def.bounding_box.map(|b| b[1] as f64 * 0.5 + 4.0).unwrap_or(10.0);
@@ -1349,8 +1358,11 @@ fn place_service(t: &mut OoTraffic, bus: &reader::Bus, route: Vec<usize>, rest: 
     // (no station of its trip on the way the network has yet: it drives on as traffic rather than ending its
     //  trip on the spot and standing there braked)
     let more = !rest.is_empty() || !pend.is_empty();
-    let setup = if setup.stops.is_empty() && !more { None } else { Some(setup) };
-    let id = t.sim.place_car(vehicle, LaneKind::Street, r0, 1.0, ty, seed, scheme, None, Some(0.0), setup);
+    let setup = if setup.stops.is_empty() && !more && !rail { None } else { Some(setup) };
+    let id = t.sim.place_car(vehicle, if rail { LaneKind::Rail } else { LaneKind::Street }, r0, s0, ty, seed, scheme, None, if rail { None } else { Some(0.0) }, setup);
+    if let Some(c) = t.sim.cars.iter_mut().find(|c| rail && c.id == id) {
+        c.state.max_speed_kmh = 160.0; // (the track's own limit holds: a bus's 56 is not a train's)
+    }
     if let Some(b) = t.sim.cars.iter_mut().find(|c| c.id == id).and_then(|c| c.bus.as_mut()) {
         b.route_open = more;
         t.trips.insert(id, service::Trip { entries: rest, pend, ..Default::default() });

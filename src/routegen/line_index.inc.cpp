@@ -196,10 +196,15 @@ bool lines_out_of(const std::function<std::string(const char*, std::uint64_t)>& 
         v.emplace_back(r[0], std::move(l));
     });
     if (lack * 4 > v.size()) { // (not a word of where they go: what their signs say, where that is not much to read)
+        // (several lines of one company with one number, as in Britain's files: only their signs tell them apart)
+        std::set<std::pair<std::string, std::string>> once;
+        std::size_t twins = 0;
+        for (const auto& [id, l] : v) twins += !says_where(l.name) && !once.emplace(l.ref, l.op).second;
+        const std::uint64_t most = twins >= 10 ? 14ull << 20 : 1500000;
         std::map<std::string, std::vector<std::string>> heads;
         for (const auto& [id, l] : v)
             if (!says_where(l.name)) heads[id];
-        rows_of(get("trips.txt", 1500000), {"route_id", "trip_headsign"}, [&](const auto& r) {
+        rows_of(get("trips.txt", most), {"route_id", "trip_headsign"}, [&](const auto& r) {
             const auto h = heads.find(r[0]);
             if (h != heads.end() && !r[1].empty() && h->second.size() < 2 && std::find(h->second.begin(), h->second.end(), r[1]) == h->second.end()) h->second.push_back(r[1]);
         });
@@ -388,7 +393,7 @@ struct LineFinder::State {
 namespace {
 using FinderState = LineFinder::State;
 
-constexpr const char* kIndexHead = "feditor-lineas 2";
+constexpr const char* kIndexHead = "feditor-lineas 3"; // (3: coaches, and lines of one number told apart)
 fs::path index_file(const fs::path& cache, const std::string& cc) { return cache / "indice" / (cc + ".tsv"); }
 
 std::vector<FinderState::File> load_index(const fs::path& cache, const std::string& cc) {

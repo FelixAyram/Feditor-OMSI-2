@@ -33,6 +33,8 @@ inline State g;
 inline std::vector<Card> cards() {
     using i18n::tr_lit;
     std::vector<Card> c = {
+        {"tram", tr_lit("Trenes y tranvías en tus mapas"),
+         tr_lit("Elegí uno de los trenes o tranvías que tenés instalados y va a andar todo el día por las vías del mapa. Además, más líneas del Reino Unido y casas inglesas nuevas."), Try::None},
         {"tower", tr_lit("Tus objetos, y nada se pierde"),
          tr_lit("Elegí con qué objetos se arma cada mapa, encontrá los depósitos de la ciudad y, si el editor se cierra de golpe, recuperá los cambios al volver a abrirlo."), Try::None},
         {"italy", tr_lit("Sendas elevadas, paradas y campings"),

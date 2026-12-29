@@ -1410,6 +1410,7 @@ void draw_left() {
     (void)draw_object_list(s.opt, s.opt.omsi_root);
     draw_texture_source(s.opt.textures, s.opt.omsi_root);
     draw_street_paint(s.opt.paint);
+    draw_train_source(s.opt.omsi_root, s.opt.train, s.opt.tram);
 
     ImGui::SeparatorText(tr_lit("Buses"));
     ImGui::SetNextItemWidth(-1.f);

@@ -3223,6 +3223,7 @@
         float offset = 0.f;    // spline path lateral
         bool crossing_problem = false;
         bool walk = false; // a pavement ([path] typ 1): only in a build that asks for them (ai_build_walks)
+        bool rail = false; // a track ([path] typ 2): likewise
     };
     struct AiLane {
         int path = -1;
@@ -3329,12 +3330,12 @@
     bool ai_build_walks = false;
     const auto ai_take_paths = [&](const std::vector<AiPath>& known) {
         for (const auto& p : known)
-            if (!p.walk || ai_build_walks) ai_net.paths.push_back(p);
+            if ((!p.walk && !p.rail) || ai_build_walks) ai_net.paths.push_back(p);
     };
     const auto ai_keep_paths = [&](std::int64_t ck, std::size_t first_new) { // the owner's new ones into the cache
         const auto from = ai_net.paths.begin() + static_cast<std::ptrdiff_t>(first_new);
         ai_path_cache[ck].assign(from, ai_net.paths.end());
-        if (!ai_build_walks) ai_net.paths.erase(std::remove_if(from, ai_net.paths.end(), [](const AiPath& p) { return p.walk; }), ai_net.paths.end());
+        if (!ai_build_walks) ai_net.paths.erase(std::remove_if(from, ai_net.paths.end(), [](const AiPath& p) { return p.walk || p.rail; }), ai_net.paths.end());
     };
     auto ai_build = [&](float cx, float cy) {
         AiNet old = std::move(ai_net);
@@ -3387,9 +3388,10 @@
             }
             for (std::size_t pi = 0; pi < def->paths.size(); ++pi) {
                 const auto& pth = def->paths[pi];
-                if (pth.typ != 0 && pth.typ != 1) continue;
+                if (pth.typ < 0 || pth.typ > 2) continue;
                 AiPath ap;
                 ap.walk = pth.typ == 1;
+                ap.rail = pth.typ == 2;
                 ap.owner = sp.id;
                 ap.path_index = static_cast<int>(pi);
                 ap.dir = pth.direction;
@@ -3438,7 +3440,7 @@
             const XMMATRIX world_m = sco_world_matrix(ob, nullptr, th, 0.f, 0.f);
             for (std::size_t pi = 0; pi < sco->paths.size(); ++pi) {
                 const auto& path = sco->paths[pi];
-                if (path.type != 0 && path.type != 1) continue;
+                if (path.type < 0 || path.type > 2) continue;
                 map::SplineInst mini = sco::sco_path_to_spline_inst(path);
                 float plen = std::abs(path.length);
                 if (std::abs(path.radius) > 0.001f && plen > 0.001f && plen <= 360.f && plen / std::abs(path.radius) > 3.2f)
@@ -3446,6 +3448,7 @@
                 mini.length = (std::max)(0.05f, plen);
                 AiPath ap;
                 ap.walk = path.type == 1;
+                ap.rail = path.type == 2;
                 ap.owner = ob.id;
                 ap.from_object = true;
                 ap.path_index = static_cast<int>(pi);

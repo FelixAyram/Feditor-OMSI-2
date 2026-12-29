@@ -1781,6 +1781,17 @@ void Gen::add_lamps(map::MapTileData& t) {
     const bool own = !mine[static_cast<std::size_t>(ObjectKind::lamp)].empty();
     if (!own && !fs::exists(low, ec)) return;
     const bool have_tall = fs::exists(tall, ec);
+    // how far p is from the nearest asphalt of any street, and from the middle of a track
+    const auto clear = [&](V2d p) {
+        double best = 1e9;
+        const auto c = cell(p);
+        for (int a = -1; a <= 1; ++a)
+            for (int b = -1; b <= 1; ++b)
+                if (const auto it = rs_grid.find({c.first + a, c.second + b}); it != rs_grid.end())
+                    for (const int i : it->second) best = (std::min)(best, len(p - rs[static_cast<std::size_t>(i)].p) - rs[static_cast<std::size_t>(i)].road);
+        return best;
+    };
+    int moved = 0, left_out = 0;
     for (const auto& e : net.edges) {
         if (e.inner || e.cls.side_dm() == 0) continue;
         int n = 0;
@@ -1800,7 +1811,21 @@ void Gen::add_lamps(map::MapTileData& t) {
                 }
                 int side = (n++ & 1) ? 1 : -1;
                 if ((side < 0 ? e.cls.side_l_dm : e.cls.side_r_dm) < 10) side = -side; // (not on a median with no room for it)
-                const V2d q = p + right_of(dd) * (side * (e.cls.road_half() + 0.45));
+                V2d q = p + right_of(dd) * (side * (e.cls.road_half() + 0.45));
+                // (where another street comes in or runs beside, it would stand on its asphalt: across the street, or a bit farther on)
+                if (clear(q) < 0.2) {
+                    bool found = false;
+                    for (const auto& [way, on] : {std::pair{-1, 0.0}, std::pair{1, 5.0}, std::pair{-1, 5.0}, std::pair{1, -5.0}, std::pair{-1, -5.0}}) {
+                        const int sd = side * way;
+                        if ((sd < 0 ? e.cls.side_l_dm : e.cls.side_r_dm) < 10 || (on != 0 && (pc.radius != 0 || x + on < 0 || x + on > pc.length))) continue;
+                        const V2d r = p + dd * on + right_of(dd) * (sd * (e.cls.road_half() + 0.45));
+                        if (clear(r) < 0.2) continue;
+                        q = r, side = sd, found = true;
+                        break;
+                    }
+                    if (!found) { ++left_out; continue; }
+                    ++moved;
+                }
                 fr.tile_of(q, k.first, k.second);
                 if (k != TileKey{t.grid_x, t.grid_y}) continue;
                 double turn = 0; // (one kind of lamp along each street)
@@ -1808,6 +1833,7 @@ void Gen::add_lamps(map::MapTileData& t) {
                 if (pc.kind < 10) put(t, lamp, q, spot(e, s).z + 0.25, heading_of(right_of(dd) * -side) + turn, {}, 0, true);
             }
     }
+    if (moved + left_out > 0 && !lamps_told.exchange(true)) log::info("routegen: lamps: " + std::to_string(moved) + " moved off another street's asphalt, " + std::to_string(left_out) + " left out");
 }
 
 void Gen::add_pillars(map::MapTileData& t) {
@@ -2701,6 +2727,7 @@ void Gen::write_timetable() {
         if (t->second.to.size() >= 6) s += " (" + t->second.from.substr(4, 2) + "/" + t->second.from.substr(0, 4) + ")";
         job.note(s);
     }
+    write_trains(d, names, first_path);
     SetLastError(0);
     if (!tt::save_ttdata(d)) not_written("TTData");
     else if (tt::write_map_hof(map_dir, map_dir / (map_dir.filename().wstring() + L".hof")))
@@ -2741,6 +2768,7 @@ void Gen::write_ai() {
         std::replace(bus.begin(), bus.end(), '/', '\\');
         if (!use_ai_source(map_dir, opt.omsi_root, {opt.ai_map, opt.ai_depot}, to_ansi(bus))) job.note(tr_lit("Del mapa elegido no hay autos ni buses instalados: quedan los de siempre."));
     }
+    write_train_groups();
     std::ofstream g(map_dir / "unsched_vehgroups.txt", std::ios::binary | std::ios::trunc);
     g << "\tUnscheduled Vehicle Group (UVG)\r\n\r\n[group]\r\nNormalCars\r\n1\r\n\r\n";
     // How much traffic by the hour. A city's network has many times the lanes of Grundorf's: its curve (1.5 at the

@@ -71,6 +71,7 @@ struct Taste {
 constexpr Taste kTastes[] = {
     {"ba_", tRender, tCement, tTiles, 0.45, 1.25, 0.12, 0.35, 0.25, 0.25},
     {"london", tStock, tBrick, tSlate, 0.55, 0.45, 0.45, 0.20, 0.00, 0.20},
+    {"england", tBrick, tBrick, tSlate, 0.70, 0.40, 0.45, 0.35, 0.00, 0.20},
     {"ireland", tRender, tBrick, tTilesDark, 0.80, 0.30, 0.35, 0.75, 0.00, 0.30},
     {"paris", tMould, tRender, tZinc, 0.50, 1.20, 0.10, 0.10, 0.10, 0.05},
     {"poland", tCement, tBrick, tTiles, 0.35, 1.00, 0.30, 0.75, 0.60, 0.35},

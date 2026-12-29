@@ -51,6 +51,40 @@ bool draw_street_paint(int& paint) {
     return changed;
 }
 
+bool draw_train_source(const std::filesystem::path& root, std::string& train, std::string& tram) {
+    using i18n::tr_lit;
+    static std::filesystem::path s_root;
+    static std::future<std::vector<routegen::TrainFile>> s_reading;
+    static std::vector<routegen::TrainFile> s_all;
+    if (s_root != root && !s_reading.valid()) s_root = root, s_reading = std::async(std::launch::async, [root] { return routegen::installed_trains(root); });
+    if (s_reading.valid() && s_reading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) s_all = s_reading.get();
+    const auto shown = [](const std::string& f) { // ("Trains\\S-Bahn.zug": "S-Bahn")
+        const auto a = f.find('\\');
+        const std::string n = a == std::string::npos ? f : f.substr(a + 1);
+        return n.size() > 4 ? n.substr(0, n.size() - 4) : n;
+    };
+    bool changed = false;
+    const auto pick = [&](const char* id, const char* label, std::string& file) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(label);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth((std::min)(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 17.f));
+        if (ImGui::BeginCombo(id, file.empty() ? tr_lit("Sin trenes") : shown(file).c_str(), ImGuiComboFlags_HeightLarge)) {
+            if (ImGui::Selectable(tr_lit("Sin trenes"), file.empty())) file.clear(), changed = true;
+            if (s_reading.valid()) ImGui::TextDisabled("%s", tr_lit("Leyendo..."));
+            else if (s_all.empty()) ImGui::TextDisabled("%s", tr_lit("No hay trenes instalados en OMSI 2."));
+            for (const auto& t : s_all)
+                if (ImGui::Selectable((shown(t.file) + "  (" + std::to_string(t.cars) + ")###" + t.file).c_str(), t.file == file)) file = t.file, changed = true;
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", tr_lit("Uno de los trenes o tranvías que tenés instalados (carpeta Trains), entre paréntesis sus vagones. Pasa por las vías del mapa todo el día, sin parar en las estaciones."));
+    };
+    pick("##train", tr_lit("Trenes"), train);
+    pick("##tram", tr_lit("Tranvías"), tram);
+    return changed;
+}
+
 bool draw_ai_source(const std::filesystem::path& root, std::string& map, std::string& depot) {
     using i18n::tr_lit;
     // (read apart: a folder of hundreds of maps on a slow disk)

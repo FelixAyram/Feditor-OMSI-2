@@ -26,6 +26,7 @@
 
 #include "omsi/tt_hof.hpp"
 #include "routegen/local_region.hpp"
+#include "routegen/line_index.hpp"
 #include <chrono>
 #include <thread>
 #include "routegen/extend.hpp"
@@ -392,6 +393,21 @@ int main(int argc, char** argv) {
                     all[n].to.c_str(), t.drawn, t.shape.size(), t.stops.size(), timed, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
         return 0;
     }
+    if (argc >= 4 && !std::strcmp(argv[1], "lines")) { // <zip> <words>: as the window lists a file's lines, and the ways of the first ten
+        LineFinder f;
+        f.start(std::filesystem::path(argv[2]).parent_path());
+        f.own(argv[2]);
+        f.ask(argv[3], "");
+        std::shared_ptr<const LineFinder::View> v;
+        for (int i = 0; i < 1200; ++i, std::this_thread::sleep_for(std::chrono::milliseconds(100)))
+            if (v = f.view(); v && !v->reading && !v->hits.empty()) break;
+        std::printf("%d lines read, %d found\n", v ? v->lines : 0, v ? v->found : 0);
+        for (const auto& h : v->hits) std::printf("%s | %s | %s\n", h.line.ref.c_str(), h.line.name.c_str(), h.firm().c_str());
+        std::string err;
+        for (std::size_t i = 0; i < v->hits.size() && i < 3; ++i)
+            for (const auto& l : search_gtfs(argv[2], "", nullptr, err, &v->hits[i].line)) std::printf("  #%zu %s -> %s (%d)\n", i, l.from.c_str(), l.to.c_str(), l.stops);
+        return 0;
+    }
     if (argc >= 5 && !std::strcmp(argv[1], "preview")) return preview_test(argc, argv);
     if (argc >= 5 && !std::strcmp(argv[1], "hof")) {
         namespace tt = omsi::tt;
@@ -568,6 +584,8 @@ int main(int argc, char** argv) {
     o.max_tiles = std::atoi(argv[4]);
     o.nearby_lines = std::atoi(argv[5]) != 0;
     if (const char* v = std::getenv("GEN_GTFS")) o.gtfs_zip = v;
+    if (const char* v = std::getenv("GEN_TRAIN")) o.train = v;
+    if (const char* v = std::getenv("GEN_TRAM")) o.tram = v;
     if (const char* v = std::getenv("GEN_AI")) o.ai_map = v, o.ai_depot = "*"; // another map's traffic
     if (const char* v = std::getenv("GEN_OBJECTS")) { // the objects another map uses, as a list ("!" before it: in place of the real houses too)
         o.objects = objects_of_map(o.omsi_root, v + (*v == '!'));

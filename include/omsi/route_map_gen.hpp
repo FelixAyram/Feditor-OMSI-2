@@ -78,6 +78,7 @@ struct Options {
     // (a solo one: openOMSI looks up the road under every section of an articulated bus, for each of them all the time)
     std::string bus = "Vehicles\\MAN_NL_NG\\MAN_EN92_main.bus";
     std::string ai_map, ai_depot;        // another map whose traffic it takes, and whose depot's buses ("*" all; ai_source.hpp)
+    std::string train, tram;             // what runs on the railways and on the tramways: a .zug under Trains (UTF-8; "" nothing)
     std::filesystem::path cache_dir;     // downloads ("" = <OMSI>\.feditor\osm)
     ObjectList objects;                  // the user's own list of objects, in place of the usual ones (object_lists.hpp)
     RouteEdits edits;                    // what was changed in the preview

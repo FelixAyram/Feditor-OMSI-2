@@ -35,11 +35,19 @@ original formats. While the editor is open you can spawn a bus from your install
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.42](#new-in-142) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.43](#new-in-143) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.43
+
+- **Trains and trams:** when you create a map you can choose one of the trains and one of the trams you have installed in OMSI 2 (or none), and they run all day on the map's tracks. They pass the stations without stopping, and only run where the track is at ground level: the route ends at bridges and tunnels. Feditor brings no trains of its own. In the editor, trains now also run on maps that already had them in their timetables.
+- **English houses:** outside London, maps of the United Kingdom use new fronts from the north of England and the Midlands (red brick, stone, render), made from freely licensed photographs; the authors are in `assets/looks/england/AUTORES.txt`.
+- **National Express:** several lines with the same number and company are now listed separately, each with its destination. The long-distance coaches are there too (Rhylie).
+- **Street lamps:** they no longer stand on another street's asphalt where two run side by side or join.
+- **Red box:** the error that came up when seeing objects in 3D in the lists is fixed (Rhylie).
 
 ## New in 1.42
 

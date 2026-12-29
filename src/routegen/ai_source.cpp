@@ -58,6 +58,28 @@ std::string file_of(const std::string& line) { return trim(line.substr(0, line.f
 
 } // namespace
 
+std::vector<TrainFile> installed_trains(const fs::path& root) {
+    std::vector<TrainFile> v;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(root / "Trains", fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e2;
+        if (!it->is_regular_file(e2) || low(narrow(it->path().extension().wstring(), 1252)) != ".zug") continue;
+        TrainFile t;
+        bool all = true;
+        int k = 0;
+        for (const auto& l : lines_of(it->path())) { // (a car's file, whether it is turned round, and so on)
+            const std::string s = trim(l);
+            if (s.empty()) continue;
+            if (k++ % 2 == 0) all = all && there(root, s), ++t.cars;
+        }
+        if (!all || t.cars == 0) continue;
+        t.file = narrow(it->path().lexically_relative(root).wstring(), CP_UTF8);
+        v.push_back(std::move(t));
+    }
+    std::sort(v.begin(), v.end(), [](const TrainFile& a, const TrainFile& b) { return low(a.file) < low(b.file); });
+    return v;
+}
+
 std::string ansi_text(const std::string& a) { return narrow(wide(a, 1252), CP_UTF8); }
 
 std::vector<std::string> ai_source_maps(const fs::path& root) {

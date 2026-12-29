@@ -1177,6 +1177,10 @@ struct Gen {
     void lay_rails();
     std::vector<fs::path> write_rail_road() const;
     void put_rails(map::MapTileData& t) const;
+    // (route_map_gen_trains.inc.cpp) what runs on them
+    double rail_speed(const Rail& r, std::size_t i) const;
+    void write_trains(tt::TimeTableData& d, std::set<std::string>& names, const std::unordered_map<std::int32_t, int>& first_path);
+    void write_train_groups() const;
     void add_arrows(map::MapTileData& t);
     double measure(const Edge& e) const;
     void sample_palette();
@@ -1387,6 +1391,7 @@ struct Gen {
     [[nodiscard]] Rgb clear_color(V2d p, int r = 1);     // color() without the photo's haze and cast
     void sort_greens();                                  // which greens are squares somebody goes to
     void add_lamps(map::MapTileData& t);
+    std::atomic<bool> lamps_told{false};
     void add_parked(map::MapTileData& t);
     void add_pillars(map::MapTileData& t);
     void place_stops();
@@ -1515,5 +1520,6 @@ struct Gen {
 #include "routegen/route_map_gen_fit.inc.cpp"
 #include "routegen/route_map_gen_mouths.inc.cpp"
 #include "routegen/route_map_gen_depot.inc.cpp"
+#include "routegen/route_map_gen_trains.inc.cpp"
 #include "routegen/route_map_gen_build.inc.cpp"
 

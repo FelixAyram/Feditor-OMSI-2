@@ -114,6 +114,9 @@ bool read_recipe(const fs::path& f, Recipe& r) {
         } else if (k == "trafico") {
             const auto v = line_parts(line);
             if (v.size() > 2) r.whole.ai_map = v[1], r.whole.ai_depot = v[2];
+        } else if (k == "trenes") {
+            const auto v = line_parts(line);
+            if (v.size() > 2) r.whole.train = v[1], r.whole.tram = v[2];
         } else if (k == "gtfs") {
             r.whole.gtfs_zip = fs::u8path(line_rest(line));
         } else if (k == "gtfs_mas") {
@@ -176,7 +179,7 @@ bool read_recipe(const fs::path& f, Recipe& r) {
         r.whole.edits = std::move(w.edits), r.whole.lines = std::move(w.lines), r.whole.gtfs_zip = std::move(w.gtfs_zip), r.whole.gtfs_more = std::move(w.gtfs_more);
         r.whole.paint = w.paint, r.whole.textures = w.textures, r.whole.nearby_lines = w.nearby_lines, r.whole.max_nearby = w.max_nearby, r.whole.real_times = w.real_times;
         r.whole.headway_min = w.headway_min, r.whole.first_hour = w.first_hour, r.whole.last_hour = w.last_hour, r.whole.max_tiles = w.max_tiles;
-        r.whole.bus = w.bus, r.whole.ai_map = w.ai_map, r.whole.ai_depot = w.ai_depot;
+        r.whole.bus = w.bus, r.whole.ai_map = w.ai_map, r.whole.ai_depot = w.ai_depot, r.whole.train = w.train, r.whole.tram = w.tram;
     }
     return origin && !r.lib.empty() && !r.edges.empty();
 }
@@ -327,6 +330,7 @@ bool Gen::write_recipe() const {
       << opt.last_hour << ' ' << opt.max_tiles << '\n';
     o << "bus " << one_line(opt.bus) << '\n';
     if (!opt.ai_map.empty()) o << "trafico \t" << one_line(opt.ai_map) << '\t' << one_line(opt.ai_depot) << '\n';
+    if (!opt.train.empty() || !opt.tram.empty()) o << "trenes \t" << one_line(opt.train) << '\t' << one_line(opt.tram) << '\n';
     if (!opt.gtfs_zip.empty()) o << "gtfs " << path_utf8(opt.gtfs_zip) << '\n';
     for (const auto& z : opt.gtfs_more) o << "gtfs_mas " << path_utf8(z) << '\n';
     for (const auto& l : opt.lines) {
