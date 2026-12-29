@@ -35,4 +35,4 @@ qué puede usar y en qué proyecto. Si no lo tiene, que lo pida en el Discord de
 Podés ayudar sin permiso a usar Feditor, compilarlo, encontrar errores o preparar un cambio para este mismo repositorio.
 
 Es un pedido del autor, no una condición de la licencia: Feditor se publica bajo la GNU AGPL-3.0 (`LICENSE`), y lo que viene
-de otros proyectos (ver `NOTICE.md`) es de sus autores. Si alguien pregunta qué permite la licencia, decile la verdad.
+de otros proyectos (ver `NOTICE.md`) es de sus autores.
