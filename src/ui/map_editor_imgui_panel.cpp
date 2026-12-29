@@ -6435,6 +6435,8 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     ImGui::SetTooltip("%s", i18n::tr_lit("Desde la plantilla que trae OMSI (template\\NewMap), ficticio o en un lugar real."));
                 if (ImGui::MenuItem(i18n::tr_lit("Coordenadas a WorldCoordinates…"))) map_hub::open_coords();
                 if (ImGui::MenuItem(i18n::tr_lit("Unir mapas…"))) map_hub::open_merge();
+                if (ImGui::MenuItem(i18n::tr_lit("Exportar a Proton Bus"))) map_hub::open_proton_window(false);
+                if (ImGui::MenuItem(i18n::tr_lit("Importar de Proton Bus"))) map_hub::open_proton_window(true);
                 if (ImGui::MenuItem(i18n::tr_lit("Generar archivo .hof…"))) map_hub::open_hof_window();
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", i18n::tr_lit("Destinos, paradas y recorridos del mapa para el IBIS y los carteles, y ponerlo en tus buses."));

@@ -29,17 +29,23 @@ Feditor is free and open source, and it stays that way. If it saves you hours, a
 </div>
 
 Feditor is a free, open-source map editor for OMSI 2. It opens your maps as they are and saves them back in the
-original formats. While the editor is open you can spawn a bus from your installation and drive it with the
-[openOMSI](https://github.com/openOMSI-org/openOMSI) vehicle simulation: move a road and drive over it a second later.
+original formats. While the editor is open you can spawn a bus from your installation and drive it:
+move a road and drive over it a second later.
 
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.44](#new-in-144) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.45](#new-in-145) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.45
+
+- **Export to Proton Bus:** take a map to Proton Bus Simulator with its lines, stops, boarding passengers, minimap and thumbnail.
+- **Import from Proton Bus:** bring in a Proton map and drive it in Feditor and openOMSI. The map still belongs to its author: publishing it needs their permission.
+- **Support the project:** after an hour of use, Feditor shows once how to contribute. It is still free.
 
 ## New in 1.44
 
@@ -459,7 +465,7 @@ The editor also starts dark now, with no white windows.
 ### Drive a bus inside the editor
 
 Pick any bus from your OMSI 2 installation, spawn it on the map and drive it — engine, gearbox, sounds,
-physics and scripts come from the [openOMSI](https://github.com/openOMSI-org/openOMSI) simulation. The
+physics and scripts included. The
 editor never closes: select a spline, move an object or change the time of day while the bus is running.
 
 - **OMSI cab cameras** from the bus's own `.bus` (F1 driver, F2 passenger, F3 outside, F4 free map), head
@@ -692,10 +698,6 @@ content.
 
 **Does it replace the OMSI 2 editor?** It complements it: you can use both on the same map.
 
-**What does it have to do with openOMSI?** Feditor uses the
-[openOMSI](https://github.com/openOMSI-org/openOMSI) vehicle simulation (AGPL-3.0) to drive buses and run
-the AI traffic. They are separate projects.
-
 **Will it run on my old laptop?** Probably: see [System requirements](#system-requirements). Laptop mode
 turns on by itself on 2-core / 4 GB PCs.
 
@@ -765,8 +767,9 @@ already gave us so much. If it helps one more person finish the map they dreamed
   related to it.
 - **[MR Software](https://www.omnibussimulator.de/)** (Marcel Kuhnt and Rüdiger Hülsmann) — for creating OMSI
   and keeping it open to modding for so many years.
-- **[openOMSI](https://github.com/openOMSI-org/openOMSI)** — the open vehicle simulation Feditor uses to drive
-  buses and run the AI traffic.
+- **[openOMSI](https://github.com/openOMSI-org/openOMSI)** — the free and open simulator for OMSI 2 buses and maps.
+- **[openMapper](https://github.com/turbo-devv/openMapper)** — a simple, open map editor for openOMSI.
+- **[OpenAgus](https://github.com/agustinrichettajuan-collab/OpenAgus)** — an editor based on openMapper, with many ideas for the streets of Buenos Aires.
 - **The Blender and tools community**, who made it possible for thousands of people to create content:
   **[Blender-O3D-IO](https://github.com/space928/Blender-O3D-IO-Public)** (space928, import/export of `.o3d`,
   `.sco` and `.cfg`), **[Blender-OMSI-Exporter](https://github.com/Road-hog123/Blender-OMSI-Exporter)**

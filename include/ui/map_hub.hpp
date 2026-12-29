@@ -36,6 +36,9 @@ void draw_hof_window();
 // What Feditor left on the disk (disk_window.cpp)
 void open_disk_window();
 void draw_disk_window();
+// Maps to and from Proton Bus Simulator (proton_window.cpp)
+void open_proton_window(bool import);
+void draw_proton_window();
 // The error logs, ready to be sent (send_log_window.cpp)
 void open_send_log_window();
 void draw_send_log_window();

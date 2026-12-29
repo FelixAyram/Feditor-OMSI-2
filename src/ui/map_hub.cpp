@@ -717,6 +717,7 @@ void draw() {
     if (s.restore) draw_restore();
     draw_hof_window();
     draw_disk_window();
+    draw_proton_window();
     draw_send_log_window();
 }
 

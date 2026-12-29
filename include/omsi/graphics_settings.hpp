@@ -82,6 +82,8 @@ struct GraphicsSettings {
     bool bus_wheel_view = false;   // (not kept) the wheels, their travel and the ground they feel drawn over the bus
     bool bus_susp_preview = false; // (not kept) the bus shown pressed down to that limit
     bool tutorial_seen = false;    // the guided tour was offered once
+    bool support_seen = false;     // the note about supporting Feditor was shown once
+    int support_minutes = 0;       // minutes of use so far, until that note
     int tutorial_done = 0;         // a bit for each of its lessons gone through
     bool minimap = true;           // driving: the streets round the bus, also with the editor's panels hidden
     float minimap_x = 0.985f, minimap_y = 0.94f; // where: 0..1 of the room left in the window
