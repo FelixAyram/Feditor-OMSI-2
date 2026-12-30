@@ -59,13 +59,17 @@ struct Options {
     bool fill_houses = true;             // streets with no buildings mapped: houses along them where it is built up
     bool slim_houses = false;            // of the generated houses only the walls that can be seen from a street
     bool keep_roofs = true;              // (with slim_houses) their roofs too: seen from above, and whole shadows
+    bool real_skins = true;              // the buildings a survey has photographed with their own shape and pictures
     bool trees = true;
     bool lamps = true;
     bool parked = true;                  // Generic/car_park.sco spaces along the kerbs with a parking strip
     bool signals = true;
     int decor = 1;                       // great bridges, stations, landmarks, the country past the edge: 0 none, 1 usual, 2 a lot
     int paint = 0;                       // how the streets are painted: 0 as the place's country does, 1 as Britain does
+    int side = 0;                        // where one drives: 0 as the place's country does, 1 on the right, 2 on the left
     int textures = 0;                    // the streets' pictures: 0 the city's, 1 the game's own, 2 both (street_look.hpp)
+    std::string pack;                    // a folder under Splines whose streets the map's are drawn as ("" none; UTF-8; spline_pack.hpp)
+    bool own_ground = true;              // the place's own measurement of the ground, where there is one (place_data.hpp)
     bool aerials = true;                 // keep the aerial of each tile for the editor
     bool nearby_lines = true;            // the other lines on these streets, as AI traffic
     int max_nearby = 1000; // (stretches: a line that only crosses has one at every corner)

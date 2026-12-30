@@ -93,9 +93,8 @@ void Gen::find_country() {
         const auto at = t.find("\"country_code\":\"");
         if (at != std::string::npos) cc = t.substr(at + 16, 2);
     }
-    static const std::set<std::string> kLeft = {"gb", "ie", "au", "nz", "jp", "in", "za", "cy", "mt", "hk", "my", "sg", "th", "id",
-                                                "ke", "lk", "pk", "bd", "jm", "tt", "gy", "sr", "zw", "zm", "na", "bw", "mz", "mo"};
-    left_hand = kLeft.count(cc) > 0;
+    cc = place_code(la, lo, cc);
+    left_hand = left_side(cc, opt.side);
     static const std::set<std::string> kFar = {"ar", "uy", "py", "bo", "br", "cl", "pe", "ec", "co", "ve", "gy", "sr", "pa", "cr", "ni", "hn", "sv",
                                                "gt", "bz", "mx", "us", "ca", "cu", "do", "ht", "pr", "jm", "tt"};
     far_lights = cc.empty() ? lo < -30.0 : kFar.count(cc) > 0;
@@ -104,6 +103,8 @@ void Gen::find_country() {
     british = cc == "gb" || cc == "im" || cc == "je" || cc == "gg";
     far_lights = far_lights || british; // (a second one past the crossing, as there)
     pal.style = street_style(cc, la, lo, opt.textures, opt.omsi_root, [&] { return job.cancelled(); });
+    pal.pack = SplinePack::read(opt.omsi_root, opt.pack);
+    if (!opt.pack.empty() && !pal.pack) job.note(tr_lit("El pack de splines elegido no tiene calles que sirvan: van con el dibujo de Feditor"));
 }
 
 // Only what starts on the map's tiles: a street that leaves them ends there, it is not left out whole.
@@ -2127,7 +2128,8 @@ void Gen::add_stops(map::MapTileData& t) {
     const auto shelter = own_shelter.empty() ? opt.omsi_root / "Sceneryobjects" / "Ruede" / "hst_70er_wartehaus.sco" : own_shelter;
     const auto sign = own_sign.empty() ? rue / "Busstop_Name_Timetable_1.sco" : own_sign;
     std::error_code ec;
-    const bool have_sign = fs::exists(sign, ec), have_shelter = fs::exists(shelter, ec);
+    // (who chose signs of a country and no shelter wants no German one beside them)
+    const bool have_sign = fs::exists(sign, ec), have_shelter = fs::exists(shelter, ec) && (!own_shelter.empty() || own_sign.empty());
     const double kerb = left_hand ? -1.0 : 1.0;
     for (auto& s : stops) {
         if (s.start_only || s.tile != TileKey{t.grid_x, t.grid_y}) continue;
@@ -2916,7 +2918,7 @@ bool Gen::run() {
     }
     std::string err;
     // streets, heights and aerials come from different servers: all three at once
-    dem = std::make_unique<Dem>(cache / "dem");
+    dem = std::make_unique<Dem>(cache / "dem", opt.own_ground);
     for (const auto& k : tiles) {
         const V2d o = fr.tile_origin(k.first, k.second);
         for (double y = -200; y <= fr.tile_span() + 200; y += 200)
@@ -2988,6 +2990,7 @@ bool Gen::run() {
     f_photo.get();
     if (job.cancelled()) return false;
     if (!streets_ok) return fail(err.empty() ? tr_lit("OpenStreetMap no respondió; probá de nuevo en un rato") : err);
+    if (dems <= 0) return fail(tr_lit("No se pudieron bajar las alturas; probá de nuevo en un rato")); // (all of it flat at 0: no)
     if (!gtfs_shapes.empty() && !match_gtfs()) return fail(tr_lit("El recorrido no coincide con las calles del mapa"));
     log::info("routegen: data " + std::to_string(secs()) + " s");
     apply_edits(osm, opt.edits, left_hand); // (once: from here on the streets are as the preview showed them)
@@ -3000,7 +3003,7 @@ bool Gen::run() {
         o.folder = opt.folder;
         o.friendly = opt.friendly;
         if (aside) o.into = map_dir.parent_path();
-        o.description = std::string(tr_lit("Generado por Feditor. Datos: © OpenStreetMap contributors (ODbL).")) + (opt.buildings ? " Overture Maps Foundation, Microsoft, Google Open Buildings, Esri." : "") + "\n" + routes[0].v.name;
+        o.description = std::string(tr_lit("Generado por Feditor. Datos: © OpenStreetMap contributors (ODbL).")) + (opt.buildings ? " Overture Maps Foundation, Microsoft, Google Open Buildings, Esri." : "") + (dem->fine() ? " Mapterhorn (mapterhorn.com/attribution)." : "") + "\n" + routes[0].v.name;
         o.world_coordinates = true;
         const V2d c = fr.tile_origin(tiles[0].first, tiles[0].second) + V2d{fr.tile_span() * 0.5, fr.tile_span() * 0.5};
         fr.to_latlon(c, o.lat, o.lon);
@@ -3017,6 +3020,7 @@ bool Gen::run() {
     if (job.cancelled()) return false;
 
     if (dems <= 0) job.note(tr_lit("Sin datos de altura: el terreno queda plano"));
+    if (dem->fine()) job.note(tr_lit("Alturas del terreno: las medidas por el propio país (Mapterhorn)"));
     std::map<TileKey, fs::path> apath;
     for (const auto& k : tiles)
         apath[k] = map::tile_aerial_jpg_path(opt.omsi_root, map_dir, map_dir / ("tile_" + std::to_string(k.first) + "_" + std::to_string(k.second) + ".map"));
@@ -3191,7 +3195,13 @@ bool Gen::run() {
             fs::create_directories(apath.at(k).parent_path(), ec);
             if (fs::exists(kept, ec)) fs::copy_file(kept, apath.at(k), fs::copy_options::overwrite_existing, ec);
         }
-        if (std::lock_guard<std::mutex> lk(map_mu); ti > 0) (void)map::create_new_tile(global, k.first, k.second, opt.omsi_root, 0.f); // (listed once it is about to exist)
+        const auto& gr = ground.at(k);
+        if (std::lock_guard<std::mutex> lk(map_mu); ti > 0) {
+            (void)map::create_new_tile(global, k.first, k.second, opt.omsi_root, 0.f); // (listed once it is about to exist)
+            // (who opens the map before it is finished finds it empty, but at its height: not a table with walls round it)
+            const auto file = map_dir / ("tile_" + std::to_string(k.first) + "_" + std::to_string(k.second) + ".map");
+            (void)map::write_terrain_heights(file, gr);
+        }
         map::MapTileData t;
         t.grid_x = k.first;
         t.grid_y = k.second;
@@ -3262,12 +3272,12 @@ bool Gen::run() {
         if (job.cancelled()) return;
         send_strays(t);
         note_tile(t);
-        const auto& gr = ground.at(k);
         SetLastError(0);
+        // (the .map last: by its date the editor knows that the tile is finished)
+        if (!insist([&] { return map::write_terrain_heights(t.path, gr); })) not_written(path_utf8(t.path.filename()) + ".terrain");
+        (void)omsi::map::write_tile_lightmap_bmp(t.path, gr);
         if (!map::write_tile_map_file(t.path, t, opt.omsi_root)) not_written(path_utf8(t.path.filename()));
         write_water(t.path, k);
-        (void)map::write_terrain_heights(t.path, gr);
-        (void)omsi::map::write_tile_lightmap_bmp(t.path, gr);
         paint_ground(t);
         map::invalidate_map_tile_cache(t.path);
         lap(t_write);

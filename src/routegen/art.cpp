@@ -4,7 +4,10 @@
 #include "routegen/house_shapes.hpp"
 #include "routegen/street_look.hpp"
 
+#include "routegen/spline_pack.hpp"
+
 #include "omsi/logger.hpp"
+#include "omsi/path_utf8.hpp"
 
 #define NOMINMAX
 #include <windows.h>
@@ -889,14 +892,6 @@ bool bike_ink(double u, double v) {
     return std::any_of(std::begin(bars), std::end(bars), [&](const auto& b) { return seg_dist({u, v}, b.first, b.second) < 0.035; });
 }
 
-// (another program may have the file open for a moment: the game, a viewer, an antivirus)
-template <class F> static bool insist(F&& f) {
-    for (int k = 0; k < 5; ++k) {
-        if (k) std::this_thread::sleep_for(std::chrono::milliseconds(80 * k));
-        if (f()) return true;
-    }
-    return false;
-}
 
 bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& kinds, const Palette& pal, bool left_hand, bool paint) {
     const bool words = c.bus_lane || c.bus_f || c.bus_b; // ("SOLO BUS" every 24 m)
@@ -908,7 +903,14 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     const RoadPaint how = style ? style->paint : RoadPaint{};
     const StreetTile tile = !st || surf == 3 ? StreetTile{} : surf == 1 ? st->sett[c.tone < kSetts ? c.tone : 0] : surf == 2 ? st->concrete : st->road[c.tone < kTones ? c.tone : 0];
     const bool styled = tile.ok();
-    const bool longer = words || bikes || (styled && surf != 1); // (24 m until it comes back: photographed asphalt shows it more)
+    bool round = false, mirror = false; // (and the pack's street that is like it)
+    const PackStreet* const packed = !pal.pack || c.bike || c.foot || c.bus_lane || (c.surf != 0 && c.surf != 2) ? nullptr : [&] {
+        std::vector<int> ways;
+        for (const auto& l : lanes_of(c, left_hand))
+            if (l.typ == 0) ways.push_back(l.dir);
+        return ways.empty() ? nullptr : pal.pack->like(ways, c.road_half() * 2, round, mirror);
+    }();
+    const bool longer = words || bikes || packed || (styled && surf != 1); // (24 m until it comes back: photographed asphalt shows it more)
     const double rh = c.road_half(), w = rh * 2, vlen = longer ? 24.0 : 12.0;
     const int W = w > 9 || (styled && surf == 1) ? 1024 : 512, H = longer || styled ? 2048 : 1024;
     // (a Metrobus is cast in concrete, lighter than the street)
@@ -1053,6 +1055,29 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
             stripe(at - 0.09, at + 0.09, 0, vlen, how.bus_yellow ? yellow : white); // the bus lane's edge
         } else {
             broken(at - 0.06, at + 0.06, how.dash, how.gap, white);
+        }
+    }
+    if (packed && paint) {
+        // as light as the crossings are: the pack's asphalt is brought to ours, its lines with it
+        Canvas p = t;
+        if (SplinePack::draw(*packed, round, mirror, vlen, W, H, [&](int x, int y, Rgb q, float a) { p.mix(x, y, q, a); })) {
+            const auto usual = [&](Canvas& v) {
+                std::vector<float> s;
+                for (int y = 3; y < H; y += 37)
+                    for (int x = W / 12; x < W - W / 12; x += 11) s.push_back((v.at(x, y)[0] + v.at(x, y)[1] + v.at(x, y)[2]) / 3.f);
+                std::nth_element(s.begin(), s.begin() + static_cast<std::ptrdiff_t>(s.size() / 2), s.end());
+                return s[s.size() / 2];
+            };
+            const float k = (std::clamp)(usual(t) / (std::max)(1.f, usual(p)), 0.7f, 1.45f);
+            for (int y = 0; y < H; ++y)
+                for (int x = 0; x < W; ++x) {
+                    float* const q = p.at(x, y);
+                    const float l = (q[0] + q[1] + q[2]) / 3.f, g = l > 170 ? 1 + (k - 1) * (std::max)(0.f, (230 - l) / 60) : k; // (white stays white)
+                    for (int i = 0; i < 3; ++i) q[i] = (std::clamp)(q[i] * g, 0.f, 255.f);
+                }
+            t = std::move(p);
+        } else {
+            log::warn("routegen: the pictures of " + path_utf8(packed->file) + " cannot be read");
         }
     }
     std::error_code ec;

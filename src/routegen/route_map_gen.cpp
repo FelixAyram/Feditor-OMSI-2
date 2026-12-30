@@ -24,6 +24,10 @@
 #include "routegen/signs.hpp"
 #include "omsi/street_tools.hpp"
 #include "routegen/photo_read.hpp"
+#include "routegen/city_models.hpp"
+#include "routegen/place_data.hpp"
+#include "routegen/webp_lossless.hpp"
+#include "routegen/spline_pack.hpp"
 #include "routegen/extend.hpp"
 #include "routegen/decor_shapes.hpp"
 #include "routegen/footprints.hpp"
@@ -192,9 +196,11 @@ template <class F> void parallel(int n, int threads, const Job& job, F&& f) {
 // ---- the ground: AWS / Mapzen "terrarium" pictures (free, the whole world), read point by point ----
 class Dem {
 public:
-    explicit Dem(fs::path cache) : dir_(std::move(cache)) {}
+    // own: with the place's own measurement, where there is one (place_data.hpp)
+    Dem(fs::path cache, bool own) : dir_(std::move(cache)), own_(own) {}
     void need(double lat, double lon) {
         double fx = 0, fy = 0;
+        here_ = here_ || in_hong_kong(lat, lon);
         want_.insert(key(lat, lon, fx, fy));
         for (const double d : {0.002, 0.008, 0.014}) want_.insert(key(lat + d, lon + d, fx, fy)), want_.insert(key(lat - d, lon - d, fx, fy)); // (prepare_heights looks a kilometre and a half round)
     }
@@ -209,25 +215,34 @@ public:
             const std::string name = std::to_string(kZ) + "_" + std::to_string(x) + "_" + std::to_string(y) + ".png";
             const fs::path f = dir_ / name;
             std::error_code e2;
-            if (!fs::exists(f, e2)) {
-                const std::string u = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/" + std::to_string(kZ) + "/" +
-                                      std::to_string(x) + "/" + std::to_string(y) + ".png";
-                for (int k = 0; k < 3; ++k) {
-                    const auto r = http::http_get(std::wstring(u.begin(), u.end()));
-                    if (r.status != 200 || r.body.empty()) continue;
-                    std::ofstream(f, std::ios::binary).write(reinterpret_cast<const char*>(r.body.data()), static_cast<std::streamsize>(r.body.size()));
-                    break;
-                }
-            }
-            Image im = load_image(f);
+            Image im;
+            if (fs::exists(f, e2)) im = whole(f); // (one cut short by a download that broke off is fetched again)
+            if (!im.ok()) im = fetch(kZ, x, y, f);
+            if (!im.ok() && !job.cancelled()) im = from_above(x, y);
             if (im.ok()) ++ok;
             img_[{x, y}] = std::move(im); // (the slots exist already: no rehash between threads)
         });
+        if (own_ && here_ && !job.cancelled()) {
+            auto g = std::make_unique<HongKongGround>();
+            std::string err;
+            if (g->load(dir_, [&job] { return job.cancelled(); }, err)) ground_ = std::move(g);
+            else log::warn("routegen: Hong Kong's own ground could not be had (" + err + "): the world's instead");
+        }
+        if (own_ && !ground_ && !v.empty() && !job.cancelled()) load_fine(v, job);
+        if (!fine_.empty()) ok = (std::max)(ok.load(), 1);
+        const int want = static_cast<int>(v.size());
+        if (ok < want) log::warn("routegen: " + std::to_string(want - ok) + " of " + std::to_string(want) + " pictures of heights could not be had");
         return ok;
     }
+    [[nodiscard]] bool bare() const { return ground_ != nullptr || !fine_.empty(); } // the ground itself, without what stands on it
+    [[nodiscard]] bool fine() const { return !fine_.empty(); }
     [[nodiscard]] double at(double lat, double lon) const { // (NaN: no data there)
+        if (ground_)
+            if (const double z = ground_->at(lat, lon); !std::isnan(z)) return z;
         double fx = 0, fy = 0;
         const auto k = key(lat, lon, fx, fy);
+        if (!fine_.empty())
+            if (const double z = fine_at(k, fx, fy); !std::isnan(z)) return z;
         const double px = fx * 256 - 0.5, py = fy * 256 - 0.5;
         const int x0 = static_cast<int>(std::floor(px)), y0 = static_cast<int>(std::floor(py));
         const double ax = px - x0, ay = py - y0;
@@ -237,6 +252,116 @@ public:
 
 private:
     static constexpr int kZ = 14;
+    // Mapterhorn (mapterhorn.com): the ground as each country has measured it from the air, put together. Where a picture
+    // of this zoom exists there is such a survey; elsewhere it only has the world's 30 m, which is no better than ours.
+    static constexpr int kFine = 512;
+    using Fine = std::vector<float>;
+    static bool read_fine(const std::string& t, Fine& o) {
+        int w = 0, h = 0;
+        std::vector<std::uint32_t> px;
+        if (!read_webp_lossless(reinterpret_cast<const std::uint8_t*>(t.data()), t.size(), w, h, px) || w != kFine || h != kFine) return false;
+        o.resize(px.size());
+        for (std::size_t i = 0; i < px.size(); ++i) o[i] = static_cast<float>(((px[i] >> 16) & 255) * 256.0 + ((px[i] >> 8) & 255) + (px[i] & 255) / 256.0 - 32768.0);
+        return true;
+    }
+    void load_fine(const std::vector<std::pair<int, int>>& v, Job& job) {
+        std::vector<Fine> got(v.size());
+        std::atomic<int> none{0}, lost{0};
+        std::error_code ec;
+        fs::create_directories(dir_ / "mapterhorn", ec);
+        const auto one = [&](int i) {
+            const auto [x, y] = v[static_cast<std::size_t>(i)];
+            const std::string name = std::to_string(kZ) + "_" + std::to_string(x) + "_" + std::to_string(y);
+            const fs::path f = dir_ / "mapterhorn" / (name + ".webp");
+            auto& g = got[static_cast<std::size_t>(i)];
+            {
+                std::ifstream in(f, std::ios::binary);
+                const std::string t{std::istreambuf_iterator<char>(in), {}};
+                if (!t.empty() && read_fine(t, g)) return;
+            }
+            const std::string u = "https://tiles.mapterhorn.com/" + std::to_string(kZ) + "/" + std::to_string(x) + "/" + std::to_string(y) + ".webp";
+            for (int k = 0; k < 3 && !job.cancelled(); ++k) {
+                if (k) std::this_thread::sleep_for(std::chrono::milliseconds(400 * k));
+                const auto r = http::http_get(std::wstring(u.begin(), u.end()), L"User-Agent: Feditor (OMSI map editor)\r\n");
+                if (r.status == 404 || r.status == 204) return void(++none);
+                const std::string t(r.body.begin(), r.body.end());
+                if (r.status != 200 || !read_fine(t, g)) continue;
+                std::ofstream(f, std::ios::binary | std::ios::trunc).write(t.data(), static_cast<std::streamsize>(t.size()));
+                return;
+            }
+            g.clear(), ++lost;
+        };
+        parallel(static_cast<int>(v.size()), 8, job, one);
+        const auto n = static_cast<int>(v.size());
+        if (none + lost > 0) log::info("routegen: the country's own heights: " + std::to_string(n - none - lost) + " of " + std::to_string(n) + " pictures (" + std::to_string(lost.load()) + " did not come)");
+        if (lost > 0 || (n - none) * 2 < n) return; // (half of a town on one survey and half on another: a step between them)
+        for (std::size_t i = 0; i < v.size(); ++i)
+            if (!got[i].empty()) fine_[v[i]] = std::move(got[i]);
+    }
+    [[nodiscard]] double fine_at(std::pair<int, int> k, double fx, double fy) const {
+        const auto here = fine_.find(k);
+        if (here == fine_.end()) return std::numeric_limits<double>::quiet_NaN();
+        const auto raw = [&](int x, int y) {
+            auto q = k;
+            if (x < 0) --q.first, x += kFine;
+            if (y < 0) --q.second, y += kFine;
+            if (x >= kFine) ++q.first, x -= kFine;
+            if (y >= kFine) ++q.second, y -= kFine;
+            const auto it = q == k ? here : fine_.find(q);
+            if (it != fine_.end()) return static_cast<double>(it->second[static_cast<std::size_t>(y) * kFine + static_cast<std::size_t>(x)]);
+            const int cx = q.first == k.first ? x : q.first < k.first ? 0 : kFine - 1, cy = q.second == k.second ? y : q.second < k.second ? 0 : kFine - 1; // (none beside it: its own edge)
+            return static_cast<double>(here->second[static_cast<std::size_t>(cy) * kFine + static_cast<std::size_t>(cx)]);
+        };
+        const double px = fx * kFine - 0.5, py = fy * kFine - 0.5;
+        const int x0 = static_cast<int>(std::floor(px)), y0 = static_cast<int>(std::floor(py));
+        const double ax = px - x0, ay = py - y0;
+        return (std::max)(-20.0, (raw(x0, y0) * (1 - ax) + raw(x0 + 1, y0) * ax) * (1 - ay) + (raw(x0, y0 + 1) * (1 - ax) + raw(x0 + 1, y0 + 1) * ax) * ay);
+    }
+    static Image whole(const fs::path& f) {
+        Image im = load_image(f);
+        return im.w == 256 && im.h == 256 ? im : Image{};
+    }
+    static Image fetch(int z, int x, int y, const fs::path& f) {
+        const std::string u = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/" + std::to_string(z) + "/" + std::to_string(x) + "/" + std::to_string(y) + ".png";
+        std::error_code ec;
+        for (int k = 0; k < 4; ++k) {
+            if (k) std::this_thread::sleep_for(std::chrono::milliseconds(400 * k));
+            const auto r = http::http_get(std::wstring(u.begin(), u.end()));
+            if (r.status != 200 || r.body.empty()) continue;
+            std::ofstream(f, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(r.body.data()), static_cast<std::streamsize>(r.body.size()));
+            if (Image im = whole(f); im.ok()) return im;
+            fs::remove(f, ec);
+        }
+        return {};
+    }
+    static double metres_in(const Rgb& c) { return c.r * 256.0 + c.g + c.b / 256.0 - 32768.0; }
+    // One that does not come, out of the coarser picture it is a part of: hills a little rounder, never a table at 0.
+    Image from_above(int x, int y) const {
+        for (int up = 1; up <= 3; ++up) {
+            const int z = kZ - up, px = x >> up, py = y >> up;
+            const fs::path f = dir_ / (std::to_string(z) + "_" + std::to_string(px) + "_" + std::to_string(py) + "." + std::to_string(x) + "_" + std::to_string(y) + ".png");
+            const Image a = fetch(z, px, py, f);
+            std::error_code ec;
+            fs::remove(f, ec);
+            if (!a.ok()) continue;
+            Image im;
+            im.w = im.h = 256;
+            im.bgr.resize(256 * 256 * 3);
+            const double part = 1.0 / (1 << up), x0 = (x - (px << up)) * 256.0 * part, y0 = (y - (py << up)) * 256.0 * part;
+            for (int j = 0; j < 256; ++j)
+                for (int i = 0; i < 256; ++i) {
+                    const double qx = x0 + (i + 0.5) * part - 0.5, qy = y0 + (j + 0.5) * part - 0.5;
+                    const int ix = static_cast<int>(std::floor(qx)), iy = static_cast<int>(std::floor(qy));
+                    const double ax = qx - ix, ay = qy - iy;
+                    const double h = (metres_in(a.at(ix, iy)) * (1 - ax) + metres_in(a.at(ix + 1, iy)) * ax) * (1 - ay) + (metres_in(a.at(ix, iy + 1)) * (1 - ax) + metres_in(a.at(ix + 1, iy + 1)) * ax) * ay;
+                    const int v = (std::clamp)(static_cast<int>(std::lround((h + 32768.0) * 256.0)), 0, 0xFFFFFF);
+                    auto* q = &im.bgr[(static_cast<std::size_t>(j) * 256 + static_cast<std::size_t>(i)) * 3];
+                    q[2] = static_cast<std::uint8_t>(v >> 16), q[1] = static_cast<std::uint8_t>(v >> 8), q[0] = static_cast<std::uint8_t>(v);
+                }
+            return im;
+        }
+        return {};
+    }
     static std::pair<int, int> key(double lat, double lon, double& fx, double& fy) {
         const double n = 1 << kZ, r = lat * kPi / 180.0;
         const double x = (lon + 180.0) / 360.0 * n, y = (1.0 - std::asinh(std::tan(r)) / kPi) / 2.0 * n;
@@ -252,9 +377,12 @@ private:
         const auto it = img_.find(k);
         if (it == img_.end() || !it->second.ok()) return std::numeric_limits<double>::quiet_NaN();
         const Rgb c = it->second.at(x, y);
-        return (std::max)(-20.0, c.r * 256.0 + c.g + c.b / 256.0 - 32768.0);
+        return (std::max)(-20.0, metres_in(c));
     }
     fs::path dir_;
+    bool own_ = false, here_ = false;
+    std::unique_ptr<HongKongGround> ground_;
+    std::map<std::pair<int, int>, Fine> fine_;
     std::set<std::pair<int, int>> want_;
     std::map<std::pair<int, int>, Image> img_;
 };
@@ -529,6 +657,41 @@ struct Gen {
         double kern[7], ks = 0, wide[13], wsum = 0;
         for (int i = 0; i < 7; ++i) kern[i] = std::exp(-0.16 * (i - 3) * (i - 3)), ks += kern[i];
         for (int i = 0; i < 13; ++i) wide[i] = std::exp(-0.08 * (i - 6) * (i - 6)), wsum += wide[i];
+        // The bare ground, measured every 5 m in whole metres: nothing to be taken off it. Each point is what lies within
+        // some 25 m of it, so that its steps of a metre are slopes again.
+        if (dem->bare()) {
+            parallel(static_cast<int>(v.size()), workers(), job, [&](int i) {
+                constexpr int R = 3, W = kHb + 2 * R, S = 3;
+                std::vector<double> raw(W * W), mid(W * W);
+                const int gx = v[static_cast<std::size_t>(i)].first * kHb - R, gy = v[static_cast<std::size_t>(i)].second * kHb - R;
+                for (int y = 0; y < W; ++y)
+                    for (int x = 0; x < W; ++x) {
+                        double s = 0;
+                        int n = 0;
+                        for (int b = 0; b < S; ++b)
+                            for (int a = 0; a < S; ++a)
+                                if (const double z = raw_height({(gx + x + (a - 1) / 3.0) * kHs, (gy + y + (b - 1) / 3.0) * kHs}); !std::isnan(z)) s += z, ++n;
+                        raw[static_cast<std::size_t>(y * W + x)] = n ? s / n : 0;
+                    }
+                double g[2 * R + 1], gs = 0;
+                for (int q = -R; q <= R; ++q) g[q + R] = std::exp(-0.35 * q * q), gs += g[q + R];
+                for (int y = 0; y < W; ++y)
+                    for (int x = R; x < W - R; ++x) {
+                        double s = 0;
+                        for (int q = -R; q <= R; ++q) s += g[q + R] * raw[static_cast<std::size_t>(y * W + x + q)];
+                        mid[static_cast<std::size_t>(y * W + x)] = s / gs;
+                    }
+                std::vector<float> out(kHb * kHb);
+                for (int y = 0; y < kHb; ++y)
+                    for (int x = 0; x < kHb; ++x) {
+                        double s = 0;
+                        for (int q = -R; q <= R; ++q) s += g[q + R] * mid[static_cast<std::size_t>((y + R + q) * W + x + R)];
+                        out[static_cast<std::size_t>(y * kHb + x)] = static_cast<float>(s / gs);
+                    }
+                *slot[static_cast<std::size_t>(i)] = std::move(out);
+            });
+            return;
+        }
         parallel(static_cast<int>(v.size()), workers(), job, [&](int i) {
             constexpr int R = 4, P = 2, F = 6, B = 24, E = 8, T = 4, C = B + T + E, M = C + 2 * R + 2 * P + F + B, W = kHb + 2 * M; // (what each step below reaches)
             constexpr int O = 28, N = W + 2 * O; // (what finding the holes reaches)
@@ -1329,15 +1492,21 @@ struct Gen {
         bool may_sell = false; // a house as far as anybody has said: it may have a shop
         double yard = 0;       // the garden or yard before it, m (0: on the sidewalk's edge)
         HouseShape shape;      // its roof (house_shapes.hpp)
+        std::vector<std::shared_ptr<const Skin>> skins; // as it was photographed: drawn instead of h
     };
+    std::map<std::string, std::string> pictures; // of the skins: where each is on this computer
+    void fetch_skins();
+    void add_skins(map::MapTileData& t, const std::vector<const Lot*>& v, V2d c, double z0, double k, const std::string& stem);
     std::map<TileKey, std::vector<Lot>> lots;
     std::vector<char> area_out; // by area: a building left out (on a street, out of sight)
     // (route_map_gen_prints.inc.cpp) the houses OpenStreetMap has not got, how high they are, each brought to its street
     struct Asked { // what the servers answered
-        std::vector<Footprint> prints;
+        std::vector<Footprint> prints, volumes; // (volumes: what buildings are made of, only for their heights)
+        std::size_t surveyed = 0;               // of prints, the first ones: drawn to the metre
         RoofHeights roofs;
         bool ok = false, high = false;
         std::string why, why_low; // what went wrong
+        std::set<std::string> who; // whose measurements the houses' are, beyond Overture's
     };
     struct Asking {
         std::shared_ptr<std::atomic<bool>> stop = std::make_shared<std::atomic<bool>>(false);
@@ -1349,6 +1518,9 @@ struct Gen {
         int floors = 0;
         bool placed = false; // it has been cut back from the streets already
         double yard = 0;     // it has been put so far behind the sidewalk's edge
+        bool exact = false;  // a survey's outline: it stands where it is
+        std::vector<std::shared_ptr<const Skin>> skins;
+        double skinned = 0;  // m2 of them
     };
     std::vector<Told> told;     // by area
     std::deque<Tags> print_tags; // (areas point at them)
@@ -1544,6 +1716,7 @@ struct Gen {
 #include "routegen/route_map_gen_prints.inc.cpp"
 #include "routegen/route_map_gen_houses.inc.cpp"
 #include "routegen/route_map_gen_walls.inc.cpp"
+#include "routegen/route_map_gen_skins.inc.cpp"
 #include "routegen/route_map_gen_decor.inc.cpp"
 #include "routegen/route_map_gen_edits.inc.cpp"
 #include "routegen/route_map_gen_picture.inc.cpp"

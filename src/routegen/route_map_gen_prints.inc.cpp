@@ -43,11 +43,57 @@ void Gen::fetch_houses() {
                 }
             }
     const fs::path cache = opt.cache_dir.empty() ? opt.omsi_root / ".feditor" / "osm" : opt.cache_dir;
-    asked.f = std::async(std::launch::async, [boxes = std::move(boxes), on = std::move(on), seen = std::move(seen), all = !opt.only_route, frame = fr, cache, stop = asked.stop, &job = job] {
+    double centre_la = 0, centre_lo = 0;
+    fr.to_latlon({0, 0}, centre_la, centre_lo);
+    asked.f = std::async(std::launch::async, [boxes = std::move(boxes), on = std::move(on), seen = std::move(seen), all = !opt.only_route, local = opt.own_ground && in_hong_kong(centre_la, centre_lo), measured = opt.own_ground, models = city_models_folder(opt.omsi_root), frame = fr, cache, stop = asked.stop, &job = job] {
         const auto t0 = std::chrono::steady_clock::now();
         const std::function<bool()> quit = [&job, stop] { return job.cancelled() || *stop; };
         Asked a;
-        a.ok = load_footprints(boxes, cache, quit, a.prints, a.why);
+        // (a city's own survey before what the world has: every building of it is measured there)
+        std::string none;
+        a.ok = local && hong_kong_buildings(boxes, cache, quit, a.prints, none);
+        if (!none.empty() && !quit()) log::info("routegen: no buildings of Hong Kong's own: " + none);
+        if (!a.ok) {
+            a.prints.clear();
+            if (measured) (void)measured_buildings(boxes, cache, models, quit, a.prints, a.who);
+            const auto parts = std::stable_partition(a.prints.begin(), a.prints.end(), [](const Footprint& f) { return !f.part; });
+            a.volumes.assign(std::make_move_iterator(parts), std::make_move_iterator(a.prints.end()));
+            a.prints.erase(parts, a.prints.end());
+            std::vector<Footprint> more;
+            a.ok = load_footprints(boxes, cache, quit, more, a.why) || !a.prints.empty();
+            // (of the world's, those where nobody has measured one)
+            const auto square = [](double la, double lo) { return std::pair{static_cast<int>(std::floor(la * 2000)), static_cast<int>(std::floor(lo * 2000))}; };
+            std::map<std::pair<int, int>, std::vector<int>> by;
+            for (std::size_t i = 0; i < a.prints.size(); ++i) {
+                double s = 90, w = 180, n = -90, e = -180;
+                for (const auto& [la, lo] : a.prints[i].outer) s = (std::min)(s, la), n = (std::max)(n, la), w = (std::min)(w, lo), e = (std::max)(e, lo);
+                const auto p = square(s, w), q = square(n, e);
+                for (int y = p.first; y <= q.first; ++y)
+                    for (int x = p.second; x <= q.second; ++x) by[{y, x}].push_back(static_cast<int>(i));
+            }
+            const auto within = [](const std::vector<LatLon>& r, const LatLon& c) {
+                bool in = false;
+                for (std::size_t i = 0, j = r.size() - 1; i < r.size(); j = i++)
+                    if ((r[i].first > c.first) != (r[j].first > c.first) && c.second < (r[j].second - r[i].second) * (c.first - r[i].first) / (r[j].first - r[i].first) + r[i].second) in = !in;
+                return in;
+            };
+            const auto middle = [](const std::vector<LatLon>& r) {
+                LatLon c{};
+                for (const auto& p : r) c.first += p.first / static_cast<double>(r.size()), c.second += p.second / static_cast<double>(r.size());
+                return c;
+            };
+            const std::size_t surveyed = a.prints.size();
+            for (auto& f : a.prints) f.surveyed = true;
+            for (auto& f : more) {
+                if (f.outer.empty()) continue;
+                const LatLon c = middle(f.outer);
+                const auto it = by.find(square(c.first, c.second));
+                if (it != by.end() && std::any_of(it->second.begin(), it->second.end(), [&](int i) { const auto& r = a.prints[static_cast<std::size_t>(i)].outer; return within(r, c) || within(f.outer, middle(r)); })) continue;
+                a.prints.push_back(std::move(f));
+            }
+            if (!a.volumes.empty()) log::info("routegen: " + std::to_string(a.volumes.size()) + " measured volumes for the heights");
+            if (surveyed) log::info("routegen: " + std::to_string(surveyed) + " measured buildings, " + std::to_string(a.prints.size() - surveyed) + " more of the world's");
+        }
         std::vector<LatLon> places;
         std::erase_if(a.prints, [&](const Footprint& f) {
             V2d c{};
@@ -610,6 +656,20 @@ void Gen::real_houses() {
         }
     }
     if (job.cancelled()) return;
+    if (!a.who.empty()) {
+        std::string s;
+        for (const auto& w : a.who) s += (s.empty() ? "" : ", ") + w;
+        job.note(tr_lit("Edificios medidos: ") + s);
+        const fs::path credits = map_dir / "fuentes_edificios.txt"; // (their licences ask to be named; a map made larger keeps the ones it had)
+        std::set<std::string> all = a.who;
+        if (std::ifstream had(credits, std::ios::binary); had)
+            for (std::string w; std::getline(had, w);) {
+                while (!w.empty() && (w.back() == '\r' || w.back() == ' ')) w.pop_back();
+                if (!w.empty()) all.insert(w);
+            }
+        std::ofstream f(credits, std::ios::binary | std::ios::trunc);
+        for (const auto& w : all) f << w << "\r\n";
+    }
     if (!a.ok) {
         log::info("routegen: no outlines of Overture: " + a.why);
         job.note(tr_lit("Sin los contornos de Overture: los edificios que OpenStreetMap no tiene se arman por la foto"));
@@ -655,13 +715,21 @@ void Gen::real_houses() {
         }
         for (const auto& [i, n] : on)
             if (n * 2 > static_cast<int>(s.size())) q.on = i;
+        // (a tower out of a far larger building of the map is one more of its own, not that one's height)
+        if (f.group == "tower" && q.on >= 0 && std::fabs(LineUp::area(areas[static_cast<std::size_t>(q.on)].p)) > 1.8 * std::fabs(LineUp::area(q.p))) q.on = -1;
     });
     if (job.cancelled()) return;
     int more = 0;
     for (std::size_t k = 0; k < v.size(); ++k) {
         const Footprint& f = a.prints[k];
-        const Told t{f.height, v[k].estimate, f.floors, false, 0};
+        Told t{f.height, v[k].estimate, f.floors, false, 0};
+        t.exact = f.surveyed;
+        if (f.skin && opt.real_skins && !v[k].p.empty()) t.skins.push_back(f.skin), t.skinned = LineUp::area(v[k].p);
         if (v[k].on >= 0) {
+            Told& on = told[static_cast<std::size_t>(v[k].on)];
+            if (!t.skins.empty()) on.skins.push_back(t.skins[0]), on.skinned += t.skinned, t.skins = on.skins, t.skinned = on.skinned;
+            else t.skins = on.skins, t.skinned = on.skinned;
+            t.exact = on.exact;
             if (Told& had = told[static_cast<std::size_t>(v[k].on)]; had.height <= 0 && had.estimate <= 0 && had.floors <= 0) had = t;
             continue;
         }
@@ -684,6 +752,32 @@ void Gen::real_houses() {
             if (areas[i].kind == 0 && told[i].height <= 0 && told[i].estimate <= 0 && told[i].floors <= 0) told[i].estimate = a.roofs.of(inside(areas[i].p, 50));
         });
 
+    if (!a.volumes.empty()) { // (a building is as high as most of it: the median of what stands on it)
+        LineUp::Ground on;
+        for (std::size_t i = 0; i < a.volumes.size(); ++i) {
+            Outline p;
+            for (const auto& [la, lo] : a.volumes[i].outer) p.push_back(fr.to_plane(la, lo));
+            on.add(static_cast<int>(i), std::move(p));
+        }
+        std::atomic<int> known{0};
+        parallel(static_cast<int>(areas.size()), workers(), job, [&](int k) {
+            const auto i = static_cast<std::size_t>(k);
+            if (areas[i].kind != 0 || areas[i].p.size() < 3) return;
+            const auto s = LineUp::samples(areas[i].p, 60);
+            std::vector<double> high;
+            for (const V2d q : s) {
+                double top = 0;
+                on.others(q, -1, [&](int j) { top = (std::max)(top, a.volumes[static_cast<std::size_t>(j)].height); });
+                if (top > 0) high.push_back(top);
+            }
+            if (high.size() * 3 < s.size() || high.empty()) return;
+            std::nth_element(high.begin(), high.begin() + static_cast<std::ptrdiff_t>(high.size() / 2), high.end());
+            told[i].height = high[high.size() / 2], told[i].floors = 0;
+            ++known;
+        });
+        log::info("routegen: " + std::to_string(known.load()) + " buildings with a measured height");
+    }
+
     // each to its street
     const bool row = latin();
     const LineUp up(*this);
@@ -705,7 +799,7 @@ void Gen::real_houses() {
         }
         who.push_back(i);
         ring.push_back(b.p);
-        still.push_back(!row || LineUp::area(b.p) > 2500 || kStay.count(tag(*b.tags, "building")) || !LineUp::simple(b.p));
+        still.push_back(!row || told[i].exact || LineUp::area(b.p) > 2500 || kStay.count(tag(*b.tags, "building")) || !LineUp::simple(b.p));
         const std::string& is = tag(*b.tags, "building");
         const Told& t = told[i];
         const bool home = (is == "yes" || is == "house" || is == "detached" || is == "residential" || is == "semidetached_house" || is == "bungalow") && tag(*b.tags, "shop").empty() &&
@@ -749,6 +843,8 @@ void Gen::real_houses() {
         }
         brought += got == &at_street[i];
         stands.add(static_cast<int>(who[i]), *got);
+        // (its photographed shape cannot be cut back or moved, nor cover only a corner of what the map has)
+        if (Told& t = told[who[i]]; !t.skins.empty() && (got == &at_street[i] || std::fabs(LineUp::area(*got)) < 0.8 * std::fabs(LineUp::area(ring[i])))) t.skins.clear();
         b.p = *got;
         told[who[i]].placed = !fixed;
         if (got == &at_street[i] && yards[i] >= 0)

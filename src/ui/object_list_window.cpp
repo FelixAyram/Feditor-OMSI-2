@@ -77,6 +77,7 @@ void open_window(const rg::ObjectList& l) {
     s.edit = l;
     s.was = l.name;
     s.said.clear();
+    s.from.clear();
     s.sure = s.picking = false;
     std::snprintf(s.name, sizeof(s.name), "%s", l.name.c_str());
     s.open = true;
@@ -318,9 +319,19 @@ bool draw_window(rg::Options& opt) {
     }
     ImGui::EndChild();
 
-    ImGui::BeginDisabled(!s.name[0] || s.edit.empty());
-    if (ImGui::Button(tr_lit("Guardar y usar"))) {
+    ImGui::BeginDisabled(s.edit.empty());
+    const bool save = ImGui::Button(tr_lit("Guardar y usar"));
+    ImGui::EndDisabled();
+    if (s.edit.empty()) hint(tr_lit("La lista está vacía: primero agregale algún objeto."));
+    if (save) {
         s.edit.name = s.name;
+        if (s.edit.name.find_first_not_of(" .") == std::string::npos) { // (left blank: one of our own that nobody has)
+            const std::string base = s.from.empty() ? tr_lit("Lista") : s.from;
+            for (int n = s.from.empty() ? 1 : 0; n < 1000; ++n) {
+                s.edit.name = n ? base + " " + std::to_string(n) : base;
+                if (std::find(s.names.begin(), s.names.end(), s.edit.name) == s.names.end()) break;
+            }
+        }
         if (rg::save_object_list(s.root, s.edit)) {
             if (!s.was.empty() && s.was != s.edit.name) (void)rg::delete_object_list(s.root, s.was);
             opt.objects = s.edit;
@@ -331,7 +342,6 @@ bool draw_window(rg::Options& opt) {
             s.said = tr_lit("No se pudo guardar la lista.");
         }
     }
-    ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button(tr_lit("Cancelar"))) ImGui::CloseCurrentPopup();
     if (!s.was.empty()) {

@@ -596,6 +596,7 @@ void Gen::plan_houses() {
         const bool may_sell = h.kind == Built::house && untold;
         Lot l;
         l.h = std::move(h), l.c = c, l.may_sell = may_sell, l.yard = said.yard;
+        if (said.skinned > 0.7 * area) l.skins = said.skins; // (they are all of it)
         tell("house", a.p);
         keep(std::move(l));
     }
@@ -865,6 +866,7 @@ void Gen::add_houses(map::MapTileData& t) {
         plan_houses();
         dress_houses();
         hide_walls();
+        fetch_skins();
     });
     const TileKey tk{t.grid_x, t.grid_y};
     const auto mine = lots.find(tk);
@@ -895,7 +897,12 @@ void Gen::add_houses(map::MapTileData& t) {
             }
             put(t, sco_dir / (stem + ".sco"), c, z0, 0, {}, 0, true); // (at a height of its own: the ground's grid is too coarse to stand on)
         };
+        std::vector<const Lot*> skinned;
+        for (const Lot* l : v)
+            if (!l->skins.empty()) skinned.push_back(l);
+        if (!skinned.empty()) add_skins(t, skinned, c, z0, k, "fotos_" + std::to_string(tk.first) + "_" + std::to_string(tk.second) + "_" + std::to_string(ck.first) + "_" + std::to_string(ck.second));
         for (const Lot* l : v) {
+            if (!l->skins.empty()) continue;
             if (m.vertices.size() > 50000) finish(), m = {}, house_materials(m); // (up to 65535 its triangles take 16 bit numbers)
             House h = l->h;
             double lo = 1e9;

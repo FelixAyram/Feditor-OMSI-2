@@ -1,4 +1,7 @@
 #include "routegen/osm_data.hpp"
+#include "routegen/old_lines.hpp"
+#include "routegen/own_line.hpp"
+#include "routegen/place_data.hpp"
 #include "routegen/local_region.hpp"
 
 #include "../../third_party/miniz/miniz.h"
@@ -12,6 +15,7 @@
 #include <chrono>
 #include <climits>
 #include <condition_variable>
+#include <deque>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1108,9 +1112,8 @@ std::vector<CityHit> find_cities(const std::string& city, std::string& err, cons
     return out;
 }
 
-std::vector<LineVariant> search_lines(const CityHit& city, const std::string& line, std::string& err) {
-    std::vector<LineVariant> out;
-    err.clear();
+// The relations to ask for: given the kinds ("bus|trolleybus"), those of a city with that number or name.
+static std::function<std::string(const std::string&)> line_query(const CityHit& city, const std::string& line) {
     const std::string want = ref_key(line), base = base_of(want); // (none: every line of the city)
     // (a province or a country is too large to look through: ~60 km round its middle)
     const double cla = (city.s + city.n) * 0.5, clo = (city.w + city.e) * 0.5;
@@ -1125,9 +1128,17 @@ std::vector<LineVariant> search_lines(const CityHit& city, const std::string& li
     }
     char box[96];
     std::snprintf(box, sizeof(box), "(%.4f,%.4f,%.4f,%.4f)", cla - hla, clo - hlo, cla + hla, clo + hlo);
-    const std::string kind = "relation[type=route][route~\"^(bus|trolleybus|minibus)$\"]";
-    const std::string which = want.empty() ? kind + box + ";" : kind + "[ref~\"" + re + "\",i]" + box + ";" + kind + "[!ref][name~\"" + re + "\",i]" + box + ";";
-    const auto t = overpass_quick("[out:json][timeout:40];(" + which + ");out body;", err);
+    return [want, re, box = std::string(box)](const std::string& kinds) {
+        const std::string kind = "relation[type=route][route~\"^(" + kinds + ")$\"]";
+        return want.empty() ? kind + box + ";" : kind + "[ref~\"" + re + "\",i]" + box + ";" + kind + "[!ref][name~\"" + re + "\",i]" + box + ";";
+    };
+}
+
+std::vector<LineVariant> search_lines(const CityHit& city, const std::string& line, std::string& err) {
+    std::vector<LineVariant> out;
+    err.clear();
+    const std::string want = ref_key(line), base = base_of(want);
+    const auto t = overpass_quick("[out:json][timeout:40];(" + line_query(city, line)("bus|trolleybus|minibus") + ");out body;", err);
     if (t.empty()) return out;
     OsmData d;
     if (!parse_osm_json(t, d)) {
@@ -1464,7 +1475,7 @@ std::vector<Feed> find_feeds(const std::string& city, const fs::path& cache, std
     return hits.empty() ? std::vector<Feed>{} : find_feeds(hits[0], cache, err);
 }
 
-std::vector<Feed> find_feeds(const CityHit& city, const fs::path& cache, std::string& err) {
+std::vector<Feed> find_feeds(const CityHit& city, const fs::path& cache, std::string& err, bool gone) {
     std::vector<Feed> out;
     err.clear();
     const double la = city.lat, lo = city.lon;
@@ -1488,7 +1499,7 @@ std::vector<Feed> find_feeds(const CityHit& city, const fs::path& cache, std::st
     while (p < e) {
         const auto r = csv_row(p, e);
         auto at = [&](std::size_t i) { return i < r.size() ? r[i] : std::string(); };
-        if (at(c_type) != "gtfs" || at(c_st) == "deprecated" || at(c_s).empty()) continue;
+        if (at(c_type) != "gtfs" || (at(c_st) == "deprecated") != gone || at(c_s).empty()) continue;
         const double s = std::strtod(at(c_s).c_str(), nullptr), n = std::strtod(at(c_n).c_str(), nullptr), w = std::strtod(at(c_w).c_str(), nullptr),
                      o = std::strtod(at(c_e).c_str(), nullptr);
         if (la < s - 0.09 || la > n + 0.09 || lo < w - 0.12 || lo > o + 0.12) continue; // (or ends some 10 km short of its middle: the next region's, that comes in)
@@ -1509,7 +1520,7 @@ std::vector<Feed> find_feeds(const CityHit& city, const fs::path& cache, std::st
         if (!f.url.empty()) out.push_back(std::move(f));
     }
     for (const auto& o : kOwn) {
-        if (la < o.s || la > o.n || lo < o.w || lo > o.e || (!cc.empty() && cc != o.cc)) continue;
+        if (gone || la < o.s || la > o.n || lo < o.w || lo > o.e || (!cc.empty() && cc != o.cc)) continue;
         Feed f;
         f.id = o.id, f.provider = o.provider, f.url = o.url, f.page = o.page, f.license = o.license;
         f.place = std::string(o.place) + ", " + (city.country.empty() ? o.cc : city.country);
@@ -2795,5 +2806,6 @@ bool gtfs_trip(const fs::path& zip, const std::string& trip_id, GtfsTrip& out, s
 
 #include "gtfs_times.inc.cpp"
 #include "line_index.inc.cpp"
+#include "old_lines.inc.cpp"
 
 } // namespace omsi::routegen

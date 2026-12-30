@@ -56,6 +56,10 @@ add_library(omsi_core
     src/routegen/signs.cpp
     src/routegen/fronts.cpp
     src/routegen/footprints.cpp
+    src/routegen/place_data.cpp
+    src/routegen/city_models.cpp
+    src/routegen/webp_lossless.cpp
+    src/routegen/spline_pack.cpp
     src/routegen/house_shapes.cpp
     src/routegen/city_look.cpp
     src/routegen/decor_shapes.cpp

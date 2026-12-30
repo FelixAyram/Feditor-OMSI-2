@@ -1,5 +1,14 @@
 #include "ui/texture_options.hpp"
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -7,7 +16,9 @@
 #include <string>
 #include <vector>
 #include "routegen/ai_source.hpp"
+#include "routegen/city_models.hpp"
 #include "routegen/omsi_textures.hpp"
+#include "routegen/spline_pack.hpp"
 #include "ui/i18n.hpp"
 
 #include <imgui.h>
@@ -48,6 +59,42 @@ bool draw_street_paint(int& paint) {
     ImGui::SetNextItemWidth((std::min)(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 13.f));
     const bool changed = ImGui::Combo("##street_paint", &paint, names, 2);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Cómo se pintan calles, cruces y paradas. En el Reino Unido el estilo británico se pone solo."));
+    return changed;
+}
+
+bool draw_drive_side(int& side) {
+    using i18n::tr_lit;
+    const char* const names[] = {tr_lit("El del lugar"), tr_lit("Por la derecha"), tr_lit("Por la izquierda")};
+    side = (std::clamp)(side, 0, 2);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(tr_lit("Sentido del tránsito"));
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth((std::min)(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 13.f));
+    const bool changed = ImGui::Combo("##drive_side", &side, names, 3);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("De qué lado se maneja. Las calles de una mano quedan con su sentido real."));
+    return changed;
+}
+
+bool draw_spline_pack(const std::filesystem::path& root, std::string& pack) {
+    using i18n::tr_lit;
+    static std::filesystem::path s_root; // (read apart, as the maps below)
+    static std::future<std::vector<std::string>> s_reading;
+    static std::vector<std::string> s_packs;
+    if (s_root != root && !s_reading.valid()) s_root = root, s_reading = std::async(std::launch::async, [root] { return routegen::spline_packs(root); });
+    if (s_reading.valid() && s_reading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) s_packs = s_reading.get();
+    bool changed = false;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(tr_lit("Asfalto y líneas"));
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-1.f);
+    if (ImGui::BeginCombo("##spline_pack", pack.empty() ? tr_lit("Los de Feditor") : (std::string(tr_lit("Del pack: ")) + pack).c_str(), ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::Selectable(tr_lit("Los de Feditor"), pack.empty())) pack.clear(), changed = true;
+        for (const auto& p : s_packs)
+            if (ImGui::Selectable(p.c_str(), p == pack)) pack = p, changed = true;
+        if (s_reading.valid()) ImGui::TextDisabled("%s", tr_lit("Leyendo..."));
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Usa las calles de un pack de splines instalado, donde tenga una con los mismos carriles. El resto y los cruces van con el dibujo de Feditor."));
     return changed;
 }
 
@@ -96,6 +143,24 @@ bool draw_train_source(const std::filesystem::path& root, std::string& train, st
     pick("##train", tr_lit("Trenes"), train);
     pick("##tram", tr_lit("Tranvías"), tram);
     return changed;
+}
+
+void draw_city_models(const std::filesystem::path& root) {
+    using i18n::tr_lit;
+    if (ImGui::SmallButton(tr_lit("Edificios CityGML propios"))) {
+        const auto dir = routegen::city_models_folder(root);
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::BeginTooltip();
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.f);
+        ImGui::TextUnformatted(tr_lit("Donde el país publica sus edificios medidos se bajan solos. Si tu ciudad está en awesome-citygml y no salió, dejá su archivo .gml o .zip en esta carpeta y generá el mapa de nuevo."));
+        ImGui::TextUnformatted(tr_lit("Si trae las texturas de los edificios (LOD2), también se usan."));
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
 }
 
 bool draw_ai_source(const std::filesystem::path& root, std::string& map, std::string& depot) {

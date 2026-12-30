@@ -17,6 +17,7 @@
 #include "omsi/logger.hpp"
 #include "omsi/path_utf8.hpp"
 #include "routegen/osm_data.hpp"
+#include "routegen/place_data.hpp"
 #include "routegen/route_edits.hpp"
 #include "ui/i18n.hpp"
 
@@ -248,18 +249,15 @@ void start_fetching(const SessionPtr& s) { // (s->mu held)
     }
 }
 
-bool drives_left(double la, double lo) { // (as Gen::find_country)
+bool drives_left(double la, double lo, int side) { // (as Gen::find_country)
+    if (side) return side == 2;
     char u[200];
     std::snprintf(u, sizeof(u), "https://nominatim.openstreetmap.org/reverse?format=json&zoom=3&lat=%.3f&lon=%.3f", la, lo);
     const std::string us = u;
     const auto r = http::http_get(std::wstring(us.begin(), us.end()), kUa);
-    if (r.status != 200) return false;
     const std::string t(r.body.begin(), r.body.end());
-    const auto at = t.find("\"country_code\":\"");
-    if (at == std::string::npos) return false;
-    static const std::set<std::string> kLeft = {"gb", "ie", "au", "nz", "jp", "in", "za", "cy", "mt", "hk", "my", "sg", "th", "id",
-                                                "ke", "lk", "pk", "bd", "jm", "tt", "gy", "sr", "zw", "zm", "na", "bw", "mz", "mo"};
-    return kLeft.count(t.substr(at + 16, 2)) > 0;
+    const auto at = r.status == 200 ? t.find("\"country_code\":\"") : std::string::npos;
+    return left_side(place_code(la, lo, at == std::string::npos ? std::string() : t.substr(at + 16, 2)));
 }
 
 struct Work { // the worker's own
@@ -804,7 +802,7 @@ void Work::run() {
     planned = radius, planned_tiles = edits.add_tiles;
     ask_streets(radius, edits); // (they come while the country is asked for)
     s->set_stage(tr_lit("Armando la red de calles"));
-    left_hand = drives_left(la, lo);
+    left_hand = drives_left(la, lo, s->opt.side);
 
     bool dirty = true, first = true, near_done = gtfs_files(s->opt).empty() || !s->opt.nearby_lines;
     for (;;) {

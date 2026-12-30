@@ -1410,6 +1410,9 @@ void draw_left() {
     (void)draw_object_list(s.opt, s.opt.omsi_root);
     draw_texture_source(s.opt.textures, s.opt.omsi_root);
     draw_street_paint(s.opt.paint);
+    draw_drive_side(s.opt.side);
+    draw_spline_pack(s.opt.omsi_root, s.opt.pack);
+    draw_city_models(s.opt.omsi_root);
     (void)draw_decor(s.opt.decor);
     draw_train_source(s.opt.omsi_root, s.opt.train, s.opt.tram);
 

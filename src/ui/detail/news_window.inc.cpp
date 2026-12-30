@@ -35,6 +35,12 @@ inline std::vector<Card> cards() {
     std::vector<Card> c = {
         {"proton", tr_lit("Mapas para Proton Bus"),
          tr_lit("Exportá un mapa a Proton Bus con sus líneas, paradas, gente y minimapa, o traé un mapa de Proton a OMSI. Está en el menú, en Exportar a Proton Bus."), Try::None},
+        {"levels", tr_lit("Alturas y edificios medidos"),
+         tr_lit("Donde el país publica sus mediciones, los mapas nuevos usan su relieve y la altura real de cada edificio. Hong Kong, Reino Unido, Alemania, Países Bajos, Francia, Japón y más."), Try::None},
+        {"tower", tr_lit("Edificios con sus fachadas reales"),
+         tr_lit("En Japón se bajan solos con sus texturas fotografiadas; de otros países, dejá el archivo CityGML en su carpeta. Buenos Aires y São Paulo ahora usan la altura medida de cada edificio."), Try::None},
+        {"own_line", tr_lit("Líneas de otros años"),
+         tr_lit("Buscá una línea como era en 2014, o en 2007 si alguien la guardó. Está en Más opciones, al elegir la línea."), Try::Line},
         {"merge", tr_lit("Unir mapas y calles, más claro"),
          tr_lit("Unir dos mapas ya no se confunde si se llaman igual. Las calles nuevas siguen el terreno, la vista acompaña al relieve que bajás y buscar texturas es más ordenado."), Try::None},
         {"bridge", tr_lit("Puentes, estaciones y fondos"),
@@ -601,18 +607,9 @@ inline void draw(const MapEditorImGuiArgs& args) {
     const bool update_up = f.notice, testing = g_speed_test.request || g_speed_test.running || g_speed_test.finished;
     const bool pending = !g.shown && (s_test || (!s_automated && omsi::updater::news_pending()));
     if (pending || g.open || g.guide != Try::None) f.notice = true;
-    // an hour of use in all (kept between runs): says, only once, that the project can be supported
+    // each time it is opened, once: that it is free, to tell others, and how to support it
     static const bool s_support_test = std::getenv("FEDITOR_TEST_SUPPORT") != nullptr;
-    static bool s_support_open = false;
-    auto& sup = args.panel->imgui_state().gfx;
-    if (!sup.support_seen && !s_automated) {
-        static double s_used = 0.0;
-        s_used += (std::min)(static_cast<double>(ImGui::GetIO().DeltaTime), 1.0);
-        if (s_used >= 60.0) {
-            s_used -= 60.0;
-            if (++sup.support_minutes % 5 == 0) settings_changed(*args.panel);
-        }
-    }
+    static bool s_support_open = false, s_support_shown = false;
     if (s_support_open) f.notice = true;
     if (f.driving && g.guide != Try::Lesson) return; // (it comes back afterwards)
 
@@ -633,23 +630,27 @@ inline void draw(const MapEditorImGuiArgs& args) {
         settings_changed(*args.panel);
         g.tour_open = true;
     }
-    if (!sup.support_seen && (s_support_test || (!s_automated && sup.support_minutes >= 60)) && !pending && !g.open && !g.tour_open &&
+    if (!s_support_shown && (s_support_test || !s_automated) && !pending && !g.open && !g.tour_open &&
         g.guide == Try::None && !update_up && !testing && ImGui::GetTime() - s_since > 3.0 && !asks::something_open()) {
-        sup.support_seen = true;
-        settings_changed(*args.panel);
-        s_support_open = true;
+        s_support_shown = s_support_open = true;
     }
     if (s_support_open && !testing) {
         const ImGuiViewport* vp = ImGui::GetMainViewport();
         const float fs = ImGui::GetFontSize();
         ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(ImVec2(fs * 32.f, 0.f), ImGuiCond_Always);
-        if (ImGui::Begin((std::string(i18n::tr_lit("¿Te gustaría ayudar a Feditor?")) + "###feditor_support").c_str(), &s_support_open,
+        if (ImGui::Begin((std::string(i18n::tr_lit("Feditor es gratis, y lo hacemos entre todos")) + "###feditor_support").c_str(), &s_support_open,
                          ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize)) {
-            ImGui::TextWrapped("%s", i18n::tr_lit("Ya llevás una hora usando Feditor. Es gratis y va a seguir siéndolo, pero una colaboración ayuda a que el proyecto avance más rápido. ¡Gracias!"));
+            ImGui::TextWrapped("%s", i18n::tr_lit("¡Gracias por usar Feditor! Es gratis, sin publicidad y completo para todos, y va a seguir así."));
             ImGui::Spacing();
+            ImGui::TextWrapped("%s", i18n::tr_lit("Si te sirve, recomendalo: contale a un amigo, a tu grupo de OMSI o en tus videos. Es lo que más lo ayuda a crecer."));
+            ImGui::Spacing();
+            ImGui::TextWrapped("%s", i18n::tr_lit("Y si podés, una donación, aunque sea chiquita, se agradece muchísimo: paga el tiempo para corregir errores y sumar lo que nos piden. Si ahora no podés, no pasa nada: seguí y disfrutalo."));
+            ImGui::Spacing();
+            ImGui::SeparatorText(i18n::tr_lit("Donar"));
+            const float third = (ImGui::GetContentRegionAvail().x - 2.f * ImGui::GetStyle().ItemSpacing.x) / 3.f;
             const auto link = [&](const char* name, const wchar_t* url) {
-                if (ImGui::Button(name)) {
+                if (ImGui::Button(name, ImVec2(third, fs * 2.f))) {
                     ShellExecuteW(nullptr, L"open", url, nullptr, nullptr, SW_SHOWNORMAL);
                     s_support_open = false;
                 }
@@ -658,7 +659,18 @@ inline void draw(const MapEditorImGuiArgs& args) {
             link("Cafecito", L"https://cafecito.app/feditor");
             link("Ko-fi", L"https://ko-fi.com/feditor");
             link("PayPal", L"https://www.paypal.com/paypalme/FeditorOMSI");
-            if (ImGui::Button(i18n::tr_lit("Ahora no"))) s_support_open = false;
+            ImGui::NewLine();
+            ImGui::Spacing();
+            static double s_copied = -10.0;
+            const bool copied = ImGui::GetTime() - s_copied < 3.0;
+            if (ImGui::Button((std::string(copied ? i18n::tr_lit("¡Enlace copiado!") : i18n::tr_lit("Copiar enlace para recomendarlo")) + "###share").c_str())) {
+                ImGui::SetClipboardText("https://felixayram.github.io/Feditor-OMSI-2/");
+                s_copied = ImGui::GetTime();
+            }
+            const char* skip = i18n::tr_lit("Ahora no, seguir");
+            const float wide = ImGui::CalcTextSize(skip).x + 2.f * ImGui::GetStyle().FramePadding.x;
+            ImGui::SameLine((std::max)(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - wide - ImGui::GetStyle().WindowPadding.x));
+            if (ImGui::Button(skip) || (ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape, false))) s_support_open = false;
         }
         ImGui::End();
     }
