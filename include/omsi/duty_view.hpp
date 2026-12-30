@@ -71,6 +71,7 @@ std::vector<Choice> choices();
 bool start(const Choice& c, bool at_first_stop);
 
 // Deja el viaje (el bus vuelve a ser un bus libre).
+void skip_to(int stop); // a later stop of the trip; the ones before it are given up
 void stop();
 
 // Estado actual (copia). Llamar desde el hilo de la UI.

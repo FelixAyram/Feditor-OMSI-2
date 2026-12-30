@@ -3857,6 +3857,8 @@
         float hold = 0.f;          // seconds left standing at a stop
         float held = 0.f;          // seconds stood there so far
         bool doors = false;        // it opened them there: closed again before it leaves
+        bool to_open = false;      // the doors are still to be opened (the stop brake takes a moment)
+        bool brake = false;        // it put the stop brake on: off again before it leaves
         int moved = 0;             // riders on and off when last looked at (bus_riders_moved)
         float side = 0.f;          // metres to the right of the lane where the stop has the bus stand
         bool exact = false;        // the goal is the stop object itself (loaded)
@@ -3867,15 +3869,27 @@
     } ai_trip;
     int bus_riders = 0, bus_alighting = 0; // in the own bus now, and those of them who want to get off (mod_people)
     int bus_riders_moved = 0; // how many people got on or off the own bus so far (mod_people)
+    auto trip_door_open = [&](OmsiBusInst& b) {
+        for (const char* v : {"door_0", "door_1", "door_2", "door_3"})
+            if (oo_var(b.oo, v, 0.f) > 0.1f) return true;
+        return false;
+    };
     // Standing at a stop of the trip: doors open, time to get on and off
     auto trip_stand = [&](OmsiBusInst& b) {
+        if (const auto d = omsi::duty::current(); d.active && d.trip == ai_trip.name && static_cast<int>(ai_trip.next) > d.next_stop)
+            omsi::duty::skip_to(static_cast<int>(ai_trip.next)); // (stops it could not reach: the people wait for the right one)
         ai_trip.hold = 15.f;
         ai_trip.held = 0.f;
         ai_trip.moved = bus_riders_moved;
         ai_trip.doors = true;
-        for (const char* v : {"door_0", "door_1", "door_2", "door_3"})
-            if (oo_var(b.oo, v, 0.f) > 0.1f) return; // (open already)
-        for (const int down : {1, 0}) oo_ctl_action(b.oo, "doors_all", down, 0);
+        ai_trip.to_open = ai_trip.brake = false;
+        if (trip_door_open(b)) return; // (open already)
+        ai_trip.to_open = true;
+        // (many buses keep their doors shut until the stop brake is on)
+        if (const float sw = oo_var(b.oo, "bremse_halte_sw", -1.f); sw >= 0.f && sw < 0.5f) {
+            ai_trip.brake = true;
+            for (const int down : {1, 0}) oo_key(b.oo, "bus_dooraft", down);
+        }
     };
     // Where stop `st` is in editor space; exact = its object is loaded.
     auto trip_stop_position = [&](const AiTrip::Stop& st, std::array<float, 3>& out, bool& exact) -> bool {
@@ -4077,20 +4091,25 @@
                 ai_trip.hold -= dt;
                 ai_trip.held += dt;
                 oo_set_analog(b.oo, 1, 0.f, 0.7f, 0.f);
+                if (ai_trip.to_open && ai_trip.held > 1.5f) {
+                    ai_trip.to_open = false;
+                    for (const int down : {1, 0}) oo_ctl_action(b.oo, "doors_all", down, 0);
+                }
                 if (ai_trip.moved != bus_riders_moved && ai_trip.doors && ai_trip.held < 90.f) { // (somebody else may be on the way)
                     ai_trip.moved = bus_riders_moved;
                     ai_trip.hold = (std::max)(ai_trip.hold, 10.f);
                 }
                 if (ai_trip.hold <= 0.f && ai_trip.doors) {
+                    log::info("ai trip: closes the doors, " + std::to_string(bus_riders) + " in the bus, door " + std::to_string(oo_var(b.oo, "door_0", -1.f)) + " " + std::to_string(oo_var(b.oo, "door_1", -1.f)) + ", stop " + std::to_string(omsi::duty::current().next_stop + 1));
                     ai_trip.doors = false;
                     ai_trip.hold = 4.f; // (the time they take to close)
-                    for (const char* v : {"door_0", "door_1", "door_2", "door_3"})
-                        if (oo_var(b.oo, v, 0.f) > 0.1f) {
-                            for (const int down : {1, 0}) oo_ctl_action(b.oo, "doors_all", down, 0);
-                            break;
-                        }
+                    if (trip_door_open(b))
+                        for (const int down : {1, 0}) oo_ctl_action(b.oo, "doors_all", down, 0);
                 }
                 if (ai_trip.hold <= 0.f) {
+                    if (ai_trip.brake && oo_var(b.oo, "bremse_halte_sw", 0.f) > 0.5f)
+                        for (const int down : {1, 0}) oo_key(b.oo, "bus_dooraft", down);
+                    ai_trip.brake = false;
                     ++ai_trip.next;
                     if (ai_trip.next >= ai_trip.stops.size()) log::info("ai trip '" + ai_trip.name + "': finished");
                     else (void)trip_route(b);

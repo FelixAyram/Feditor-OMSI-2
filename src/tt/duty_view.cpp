@@ -172,6 +172,16 @@ bool start(const Choice& c, bool at_first_stop) {
     return true;
 }
 
+// The trip goes on with a later stop: the ones before it are given up.
+void skip_to(int stop) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (!g_view.active || g_view.done || stop <= g_view.next_stop || static_cast<std::size_t>(stop) >= g_view.stops.size()) return;
+    log::info("duty: on to stop " + std::to_string(stop + 1) + "/" + std::to_string(g_view.stops.size()) + ", the ones before it are left out");
+    g_view.next_stop = stop;
+    g_pending = true;
+    g_pending_stop = stop;
+}
+
 // Quita el viaje. No se llama oo_duty_clear: sólo usa el puntero como clave, y el bus viejo puede estar ya liberado.
 // La entrada queda en openOMSI hasta que otro viaje se cargue en ese mismo puntero (se reemplaza).
 void stop() {
@@ -198,6 +208,7 @@ void tick(OoBus* oo, double day_time, float x, float y, float z, const StopPosFn
         const int rc = oo_duty_load(oo, g_text.c_str(), g_line.c_str(), g_tour.c_str(), 0, 1, g_pending_stop);
         g_pending = false;
         g_last_pos_day = -1e9; // las posiciones se miran de nuevo para el bus nuevo
+        for (auto& s : g_view.stops) s.exact = false; // (the new duty knows none of them yet)
         if (rc != 0) {
             g_view.hof_note = "No se pudo cargar el viaje en el bus";
             log::warn("duty: the bus did not take the trip '" + g_view.trip + "'");
