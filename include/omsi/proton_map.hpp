@@ -28,11 +28,16 @@ struct RouteInfo {
     int stops = 0;
     double km = 0;
     bool own = false;           // a line the player drives, neither AI traffic nor a way from the depot
+    std::vector<int> departures; // of a working day (of any, where it has none then), minutes from midnight, in order
+    int every = 0;              // minutes between two of them, mostly (0: one, or none)
 };
 [[nodiscard]] std::vector<RouteInfo> list_routes(const std::filesystem::path& map_dir);
 
 // Where the game on this computer looks for its mods: the folder chosen in it, else Documents\Proton Bus Mods.
 [[nodiscard]] std::filesystem::path find_mods_dir();
+// The mods folder a picked one stands for: the game's own (or the one above it) means find_mods_dir(), its `maps` the one
+// it is in. was_game: the game was in it.
+[[nodiscard]] std::filesystem::path mods_dir_of(const std::filesystem::path& picked, bool* was_game = nullptr);
 
 struct ExportOptions {
     std::filesystem::path omsi_root, map_dir;
@@ -41,6 +46,8 @@ struct ExportOptions {
     std::vector<std::string> trips;  // RouteInfo::trip
     float corridor_m = 150.f;        // how far from the routes things are taken
     bool traffic = true, people = true, trees = true;
+    std::vector<std::string> bus_trips; // of these the game's own buses drive along too, as often as the timetable says
+    std::vector<std::filesystem::path> ai_buses; // folders with AI bus models that go into the map's own aibuses_v1
     bool others = false;             // also objects and splines Feditor did not make (their authors have to agree)
 };
 void run_export(const ExportOptions& opt, Progress& pr);

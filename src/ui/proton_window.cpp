@@ -2,6 +2,7 @@
 #include "ui/map_hub.hpp"
 
 #include "omsi/map_create.hpp"
+#include "omsi/options.hpp"
 #include "omsi/path_utf8.hpp"
 #include "omsi/proton_map.hpp"
 #include "ui/i18n.hpp"
@@ -15,9 +16,13 @@
 #include <shobjidl.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cctype>
+#include <fstream>
 #include <future>
+#include <iterator>
 #include <memory>
 #include <set>
 #include <thread>
@@ -36,9 +41,15 @@ struct State {
     int tab = 0, go = -1;
     // out
     fs::path of;        // the map the list is of
-    std::future<std::vector<pb::RouteInfo>> reading;
+    fs::path from;      // the installed map picked here (empty: the open one)
+    std::vector<fs::path> installed;
+    bool from_game = false; // the folder picked was the game's
+    struct Read { std::vector<pb::RouteInfo> routes; bool own = false; };
+    std::future<Read> reading;
+    bool own = false;       // laid out by Feditor: its streets are its own
     std::vector<pb::RouteInfo> routes;
-    std::set<std::string> on;
+    std::set<std::string> on, buses; // those taken along; with the game's buses on them
+    std::vector<std::pair<fs::path, bool>> ai; // folders with AI bus models, and whether they go along
     bool all = false;   // also the other lines' and the depot's
     char name[64]{};
     fs::path mods;
@@ -47,6 +58,14 @@ struct State {
     // in
     std::vector<fs::path> maps;
     int pick = -1;
+    struct Found { std::vector<fs::path> maps; fs::path mods; bool game = false, bad = false; fs::path pick; };
+    std::future<Found> scan;
+    bool bad = false;       // the path pasted is no folder and no map
+    char path[512]{};
+    // the window that asks for a folder runs beside the editor
+    struct Asked { std::atomic<bool> done{false}; fs::path out; };
+    std::shared_ptr<Asked> asked;
+    int asked_for = 0;      // 0 the mods' folder, 1 a map, 2 AI buses
     char folder[64]{};
     // the one that runs, or ran
     std::unique_ptr<pb::Progress> job;
@@ -62,8 +81,8 @@ State& st() {
     return s;
 }
 
-// a folder, or (file) a .map.txt
-fs::path ask(bool file) {
+// a folder, or (file) a .map.txt. On a thread of its own: the editor goes on meanwhile.
+fs::path ask(bool file, HWND over) {
     const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     fs::path out;
     IFileOpenDialog* d = nullptr;
@@ -74,7 +93,7 @@ fs::path ask(bool file) {
         const COMDLG_FILTERSPEC f{L"Proton Bus (*.map.txt)", L"*.map.txt"};
         if (file) d->SetFileTypes(1, &f);
         IShellItem* it = nullptr;
-        if (SUCCEEDED(d->Show(GetActiveWindow())) && SUCCEEDED(d->GetResult(&it))) {
+        if (SUCCEEDED(d->Show(over)) && SUCCEEDED(d->GetResult(&it))) {
             PWSTR p = nullptr;
             if (SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &p))) out = p;
             CoTaskMemFree(p);
@@ -86,16 +105,129 @@ fs::path ask(bool file) {
     return out;
 }
 
-void list_maps() {
+void ask_for(int what) {
     auto& s = st();
-    s.maps.clear();
-    s.pick = -1;
+    if (s.asked) return;
+    s.asked = std::make_shared<State::Asked>();
+    s.asked_for = what;
+    std::thread([a = s.asked, what, over = static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw)] {
+        a->out = ask(what == 1, over);
+        a->done = true;
+    }).detach();
+}
+
+// The folder picked stays for the next time.
+fs::path kPrefs() { return options::editor_ui_prefs_path().parent_path() / "feditor_proton.txt"; }
+void keep_mods() {
+    std::ofstream out(kPrefs(), std::ios::trunc);
+    out << "mods=" << path_utf8(st().mods) << "\n";
+}
+fs::path kept_mods() {
+    std::ifstream in(kPrefs());
+    std::string l;
     std::error_code ec;
-    for (const auto& e : fs::directory_iterator(s.mods / "maps", ec))
-        if (path_utf8(e.path().filename()).ends_with(".map.txt")) s.maps.push_back(e.path());
-    std::sort(s.maps.begin(), s.maps.end());
+    while (std::getline(in, l))
+        if (l.starts_with("mods=") && l.size() > 5)
+            if (const auto p = fs::u8path(l.substr(5)); fs::is_directory(p, ec)) return p;
+    return {};
+}
+
+void list_installed() {
+    auto& s = st();
+    s.installed.clear();
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(maps_folder(), ec))
+        if (e.is_directory(ec) && fs::exists(e.path() / "global.cfg", ec)) s.installed.push_back(e.path());
+    std::sort(s.installed.begin(), s.installed.end());
+}
+
+bool is_map(const fs::path& p) {
+    auto n = path_utf8(p.filename());
+    for (char& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return n.ends_with(".map.txt");
+}
+// The maps in a folder and a few levels below it (not into the maps themselves).
+void maps_in(const fs::path& d, int deep, std::vector<fs::path>& out, int& looked) {
+    std::error_code ec;
+    std::vector<fs::path> below;
+    const auto had = out.size();
+    for (fs::directory_iterator it(d, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end && ++looked < 20000; it.increment(ec)) {
+        std::error_code e2;
+        if (it->is_directory(e2)) below.push_back(it->path());
+        else if (is_map(it->path())) out.push_back(it->path());
+    }
+    if (deep > 0 && out.size() == had)
+        for (const auto& b : below) maps_in(b, deep - 1, out, looked);
+}
+// Looks for maps in the folder given (or takes the one map given), and always where the game keeps its mods too.
+void look_in(const fs::path& given) {
+    auto& s = st();
+    if (s.scan.valid()) return;
+    s.scan = std::async(std::launch::async, [given, mods = s.mods] {
+        State::Found f;
+        std::error_code ec;
+        f.mods = mods;
+        int looked = 0;
+        if (!given.empty()) {
+            if (fs::is_directory(given, ec)) {
+                f.mods = pb::mods_dir_of(given, &f.game);
+                maps_in(given, 3, f.maps, looked);
+            } else if (fs::is_regular_file(given, ec) && is_map(given)) f.pick = given, f.maps.push_back(given);
+            else f.bad = true;
+        }
+        for (const auto& d : {f.mods, pb::find_mods_dir()}) maps_in(d / "maps", 0, f.maps, looked);
+        for (auto& m : f.maps) m = m.lexically_normal().make_preferred();
+        f.pick = f.pick.lexically_normal().make_preferred();
+        std::sort(f.maps.begin(), f.maps.end());
+        f.maps.erase(std::unique(f.maps.begin(), f.maps.end()), f.maps.end());
+        return f;
+    });
 }
 std::string map_name(const fs::path& p) { return path_utf8(p.stem().stem()); }
+
+void choose(int i) {
+    auto& s = st();
+    s.pick = i;
+    std::snprintf(s.folder, sizeof(s.folder), "%s", ("Proton " + pb::clean_name(map_name(s.maps[static_cast<std::size_t>(i)]))).c_str());
+}
+
+// The models in a folder of AI buses: its subfolders, or itself.
+void take_ai(const fs::path& d) {
+    auto& s = st();
+    std::error_code ec;
+    std::vector<fs::path> v;
+    for (fs::directory_iterator it(d, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
+        if (std::error_code e2; it->is_directory(e2)) v.push_back(it->path());
+        else if (it->path().extension() == ".bus") {
+            v = {d};
+            break;
+        }
+    for (const auto& p : v)
+        if (std::none_of(s.ai.begin(), s.ai.end(), [&](const auto& a) { return a.first == p; })) s.ai.emplace_back(p, true);
+}
+
+// What came back from the window that asks and from the search.
+void collect() {
+    auto& s = st();
+    if (s.asked && s.asked->done) {
+        const auto p = s.asked->out;
+        s.asked.reset();
+        if (!p.empty()) {
+            if (s.asked_for == 2) take_ai(p);
+            else {
+                std::snprintf(s.path, sizeof(s.path), "%s", path_utf8(p).c_str());
+                look_in(p);
+            }
+        }
+    }
+    if (s.scan.valid() && s.scan.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        auto f = s.scan.get();
+        s.bad = f.bad, s.from_game = f.game, s.maps = std::move(f.maps), s.pick = -1;
+        if (f.mods != s.mods) s.mods = f.mods, keep_mods();
+        if (!f.pick.empty())
+            if (const auto it = std::find(s.maps.begin(), s.maps.end(), f.pick); it != s.maps.end()) choose(static_cast<int>(it - s.maps.begin()));
+    }
+}
 
 template <class F> void start(bool out, F&& f) {
     auto& s = st();
@@ -106,6 +238,26 @@ template <class F> void start(bool out, F&& f) {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         f(*p);
     });
+}
+
+// Whether a map was laid out by Feditor (its streets are its own).
+bool by_feditor(const fs::path& map) {
+    std::error_code ec;
+    int own = 0, all = 0, files = 0;
+    for (const auto& e : fs::directory_iterator(map, ec)) {
+        if (e.path().extension() != ".map" || ++files > 40) continue;
+        std::ifstream in(e.path(), std::ios::binary);
+        std::string t((std::istreambuf_iterator<char>(in)), {});
+        if (t.size() > 2 && t[0] == '\xff' && t[1] == '\xfe') std::erase(t, '\0'); // (UTF-16)
+        for (char& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        for (std::size_t at = 0; (at = t.find(".sli", at)) != std::string::npos; at += 4) {
+            const auto from = t.rfind('\n', at);
+            const auto line = t.substr(from == std::string::npos ? 0 : from + 1, at - (from == std::string::npos ? 0 : from + 1));
+            ++all;
+            own += line.find("\\feditor") != std::string::npos || line.find("\\f4_") != std::string::npos ? 1 : 0;
+        }
+    }
+    return own * 2 > all;
 }
 
 void draw_job() {
@@ -137,34 +289,54 @@ void draw_job() {
 void draw_mods(bool busy) {
     auto& s = st();
     ImGui::TextDisabled("%s", tr_lit("Carpeta de mods de Proton Bus"));
-    ImGui::BeginDisabled(busy);
-    if (ImGui::Button(tr_lit("Elegir carpeta…")))
-        if (const auto p = ask(false); !p.empty()) s.mods = p, list_maps();
-    ImGui::EndDisabled();
+    ImGui::BeginDisabled(busy || s.asked || s.scan.valid());
+    ImGui::SetNextItemWidth((std::max)(160.f, ImGui::GetContentRegionAvail().x - 250.f));
+    bool go = ImGui::InputTextWithHint("##path", tr_lit("Pegá acá la ruta de una carpeta o de un .map.txt"), s.path, sizeof(s.path), ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SameLine();
+    go |= ImGui::Button(tr_lit("Buscar ahí"));
+    ImGui::SameLine();
+    if (ImGui::Button(tr_lit("Elegir carpeta…"))) ask_for(0);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Podés elegir la carpeta donde está el juego, o la de mods."));
+    ImGui::EndDisabled();
+    if (go) {
+        std::string p = s.path;
+        while (!p.empty() && (p.back() == ' ' || p.back() == '"' || p.back() == '\r' || p.back() == '\n')) p.pop_back();
+        p.erase(0, p.find_first_not_of(" \"") == std::string::npos ? p.size() : p.find_first_not_of(" \""));
+        if (!p.empty()) look_in(fs::u8path(p));
+    }
+    if (s.scan.valid()) ImGui::TextUnformatted(tr_lit("Buscando mapas…"));
+    else if (s.bad) ImGui::TextColored(theme::rgb(theme::warning), "%s", tr_lit("Esa ruta no existe o no es una carpeta ni un .map.txt."));
     ImGui::TextWrapped("%s", path_utf8(s.mods).c_str());
+    if (s.from_game) ImGui::TextDisabled("%s", tr_lit("Encontré el juego ahí. Proton lee los mapas de esta carpeta."));
 }
 
 void draw_out(bool busy) {
     auto& s = st();
-    const auto dir = live_map_dir();
-    if (dir.empty()) {
-        ImGui::TextWrapped("%s", tr_lit("Abrí primero el mapa que querés llevar a Proton Bus."));
-        return;
+    const auto dir = s.from.empty() ? live_map_dir() : s.from;
+    ImGui::BeginDisabled(busy || s.reading.valid());
+    ImGui::SetNextItemWidth(340.f);
+    if (ImGui::BeginCombo(tr_lit("Mapa de OMSI"), dir.empty() ? tr_lit("Elegí un mapa") : path_utf8(dir.filename()).c_str(), ImGuiComboFlags_HeightLarge)) {
+        for (const auto& m : s.installed)
+            if (ImGui::Selectable(path_utf8(m.filename()).c_str(), m == dir)) s.from = m;
+        ImGui::EndCombo();
     }
+    ImGui::EndDisabled();
+    if (dir.empty()) return;
     if (s.of != dir && !s.reading.valid()) {
         s.of = dir;
-        s.routes.clear(), s.on.clear();
+        s.routes.clear(), s.on.clear(), s.buses.clear();
         std::snprintf(s.name, sizeof(s.name), "%s", pb::clean_name(path_utf8(dir.filename())).c_str());
-        s.reading = std::async(std::launch::async, [dir] { return pb::list_routes(dir); });
+        s.reading = std::async(std::launch::async, [dir] { return State::Read{pb::list_routes(dir), by_feditor(dir)}; });
     }
     if (s.reading.valid() && s.reading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        s.routes = s.reading.get();
+        auto got = s.reading.get();
+        s.routes = std::move(got.routes), s.own = got.own;
+        s.others = !s.own; // (of a map made by somebody else nearly nothing would be left)
         s.all = std::none_of(s.routes.begin(), s.routes.end(), [](const auto& r) { return r.own; });
         for (const auto& r : s.routes)
-            if (r.own && s.on.size() < 2) s.on.insert(r.trip);
+            if (r.own && s.on.size() < 2) s.on.insert(r.trip), s.buses.insert(r.trip);
     }
-    ImGui::TextWrapped("%s", tr_lit("Lleva el mapa abierto a Proton Bus Simulator: calles, casas, árboles, tráfico, paradas con gente y el recorrido en el GPS. Se usa lo que está guardado."));
+    ImGui::TextWrapped("%s", tr_lit("Lleva un mapa de OMSI a Proton Bus Simulator: calles, casas, árboles, tráfico, paradas con gente y el recorrido en el GPS. Se usa lo que está guardado."));
     ImGui::Spacing();
     ImGui::TextDisabled("%s", tr_lit("Recorridos (Proton carga el mapa entero: mejor pocos)"));
     if (s.reading.valid()) ImGui::TextUnformatted(tr_lit("Leyendo los horarios..."));
@@ -173,11 +345,26 @@ void draw_out(bool busy) {
         ImGui::BeginChild("##routes", ImVec2(0.f, 170.f), ImGuiChildFlags_Borders);
         for (const auto& r : s.routes) {
             if (!r.own && !s.all) continue;
-            char b[300];
-            std::snprintf(b, sizeof(b), "%s  %s   (%.1f km)", r.line.c_str(), r.terminus.c_str(), r.km);
+            char b[300], ev[64] = "";
+            if (r.every) std::snprintf(ev, sizeof(ev), tr_lit("cada %d min"), r.every);
+            std::snprintf(b, sizeof(b), r.every ? "%s  %s   (%.1f km, %s)" : "%s  %s   (%.1f km)", r.line.c_str(), r.terminus.c_str(), r.km, ev);
             bool on = s.on.count(r.trip) > 0;
             ImGui::PushID(r.trip.c_str());
             if (ImGui::Checkbox(b, &on)) on ? void(s.on.insert(r.trip)) : void(s.on.erase(r.trip));
+            if (ImGui::IsItemHovered() && !r.departures.empty()) {
+                std::string t;
+                for (std::size_t i = 0; i < r.departures.size() && i < 120; ++i) {
+                    char c[16];
+                    std::snprintf(c, sizeof(c), "%02d:%02d", r.departures[i] / 60, r.departures[i] % 60);
+                    t += (i ? i % 10 ? "  " : "\n" : "") + std::string(c);
+                }
+                ImGui::SetTooltip("%s", t.c_str());
+            }
+            if (on) {
+                bool bus = s.buses.count(r.trip) > 0;
+                ImGui::SameLine((std::max)(ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + 16.f, ImGui::GetWindowWidth() - 170.f));
+                if (ImGui::Checkbox(tr_lit("Buses de IA"), &bus)) bus ? void(s.buses.insert(r.trip)) : void(s.buses.erase(r.trip));
+            }
             ImGui::PopID();
         }
         ImGui::EndChild();
@@ -189,10 +376,27 @@ void draw_out(bool busy) {
     ImGui::Checkbox(tr_lit("Peatones"), &s.people), ImGui::SameLine();
     ImGui::Checkbox(tr_lit("Árboles"), &s.trees);
     ImGui::Checkbox(tr_lit("Incluir objetos y calles de otros autores"), &s.others);
+    if (!s.others && !s.own && !s.reading.valid()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::warning));
+        ImGui::TextWrapped("%s", tr_lit("Este mapa usa calles y objetos de otros autores: sin esa opción sale casi vacío."));
+        ImGui::PopStyleColor();
+    }
     if (s.others) {
         ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::warning));
         ImGui::TextWrapped("%s", tr_lit("Sólo si tenés permiso de sus autores. Los objetos protegidos no se llevan nunca."));
         ImGui::PopStyleColor();
+    }
+    if (ImGui::CollapsingHeader(tr_lit("Horarios y buses de IA"))) {
+        ImGui::TextWrapped("%s", tr_lit("Proton no maneja horarios: las salidas van en la imagen de cada recorrido y en horarios.txt, y los buses de IA salen con esa frecuencia. El juego elige al azar el modelo entre los del mapa; no deja fijar uno por línea."));
+        ImGui::BeginDisabled(busy || s.asked);
+        if (ImGui::Button(tr_lit("Agregar modelos de buses de IA…"))) ask_for(2);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr_lit("Una carpeta aibuses_v1 o la de un bus de IA. Sin ninguno salen los que trae el juego."));
+        for (auto& [p, take] : s.ai) {
+            ImGui::PushID(&take);
+            ImGui::Checkbox(path_utf8(p.filename()).c_str(), &take);
+            ImGui::PopID();
+        }
     }
     ImGui::Spacing();
     draw_mods(busy);
@@ -201,9 +405,14 @@ void draw_out(bool busy) {
     ImGui::BeginDisabled(busy || s.on.empty() || !s.name[0] || s.mods.empty());
     if (ImGui::Button(tr_lit("Exportar a Proton Bus"), ImVec2(-1.f, 32.f))) {
         pb::ExportOptions o;
-        o.omsi_root = omsi_root_for_merge(), o.map_dir = dir, o.mods_dir = s.mods, o.name = s.name;
+        o.omsi_root = dir.parent_path().parent_path(), o.map_dir = dir, o.mods_dir = s.mods, o.name = s.name;
         for (const auto& r : s.routes)
-            if (s.on.count(r.trip)) o.trips.push_back(r.trip);
+            if (s.on.count(r.trip)) {
+                o.trips.push_back(r.trip);
+                if (s.buses.count(r.trip)) o.bus_trips.push_back(r.trip);
+            }
+        for (const auto& [p, take] : s.ai)
+            if (take) o.ai_buses.push_back(p);
         o.corridor_m = static_cast<float>(s.width);
         o.traffic = s.traffic, o.people = s.people, o.trees = s.trees, o.others = s.others;
         start(true, [o](pb::Progress& p) { pb::run_export(o, p); });
@@ -219,23 +428,16 @@ void draw_in(bool busy) {
     draw_mods(busy);
     ImGui::BeginChild("##maps", ImVec2(0.f, 170.f), ImGuiChildFlags_Borders);
     if (s.maps.empty()) ImGui::TextWrapped("%s", tr_lit("En esa carpeta no hay mapas de Proton. También podés buscar uno con el botón de abajo."));
-    const auto choose = [&](int i) {
-        s.pick = i;
-        std::snprintf(s.folder, sizeof(s.folder), "%s", ("Proton " + pb::clean_name(map_name(s.maps[static_cast<std::size_t>(i)]))).c_str());
-    };
     for (int i = 0; i < static_cast<int>(s.maps.size()); ++i) {
         ImGui::PushID(i);
         if (ImGui::Selectable(map_name(s.maps[static_cast<std::size_t>(i)]).c_str(), s.pick == i)) choose(i);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", path_utf8(s.maps[static_cast<std::size_t>(i)]).c_str());
         ImGui::PopID();
     }
     ImGui::EndChild();
-    ImGui::BeginDisabled(busy);
-    if (ImGui::Button(tr_lit("Buscar…")))
-        if (const auto p = ask(true); !p.empty()) {
-            auto it = std::find(s.maps.begin(), s.maps.end(), p);
-            if (it == s.maps.end()) s.maps.push_back(p), it = s.maps.end() - 1;
-            choose(static_cast<int>(it - s.maps.begin()));
-        }
+    ImGui::TextDisabled("%s", tr_lit("Los mapas que trae el juego están dentro de sus propios archivos y no se pueden convertir: sólo los de mods."));
+    ImGui::BeginDisabled(busy || s.asked || s.scan.valid());
+    if (ImGui::Button(tr_lit("Buscar…"))) ask_for(1);
     ImGui::EndDisabled();
     ImGui::SetNextItemWidth(300.f);
     ImGui::InputText(tr_lit("Nombre del mapa nuevo"), s.folder, sizeof(s.folder));
@@ -259,12 +461,16 @@ void open_proton_window(bool import) {
     auto& s = st();
     s.open = s.focus = true;
     s.go = import ? 1 : 0;
+    if (s.mods.empty()) s.mods = kept_mods();
     if (s.mods.empty()) s.mods = pb::find_mods_dir();
-    list_maps();
+    look_in({});
+    list_installed();
 }
+bool proton_window_open() { return st().open; }
 
 void draw_proton_window() {
     auto& s = st();
+    collect();
     if (!s.open) return;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));

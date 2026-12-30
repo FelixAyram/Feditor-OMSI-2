@@ -557,6 +557,8 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
             if (segmented(i18n::tr_lit("Tamaño de las texturas"), &edge, ev, en, 4,
                           i18n::tr_lit("Más chicas ahorran memoria de video y se ven más borrosas.")))
                 set_texture_limit(args, edge);
+            changed |= check(i18n::tr_lit("Mi bus siempre en resolución completa"), &g.bus_full_tex,
+                             i18n::tr_lit("Las texturas del bus que manejás no se achican nunca, aunque falte memoria de video. Se aplica al poner el bus."));
         }
         section(i18n::tr_lit("Luz y sombras"));
         changed |= check(i18n::tr_lit("Sombras solares"), &st.show_sun_shadows);
@@ -924,6 +926,10 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
         check(i18n::tr_lit("Bus con objetos"), &st.col_bus_objects,
               i18n::tr_lit("El bus choca con los objetos [fixed] del mapa (collision_mesh o boundingbox)."));
         check(i18n::tr_lit("Bus con IA (autos)"), &st.col_bus_ai, i18n::tr_lit("El bus choca con los autos de la IA."));
+        changed |= check(i18n::tr_lit("Colisión precisa del bus"), &st.gfx.bus_precise,
+                         i18n::tr_lit("El bus choca con su forma real, espejos incluidos, en vez de la caja que trae su archivo."));
+        changed |= check(i18n::tr_lit("El bus se rompe al chocar"), &st.gfx.bus_damage,
+                         i18n::tr_lit("Apagado: los choques no le hacen nada. Para arreglarlo: Ctrl+Shift+R manejando, o Reparar en la ventana de buses."));
         check(i18n::tr_lit("Ruedas chocan con cordones"), &st.col_bus_wheel_walls,
               i18n::tr_lit("Apagado: las ruedas suben / pasan por encima de cordones, bordes de splines y escalones\n"
                            "en vez de frenar el bus como una pared."));

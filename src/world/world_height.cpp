@@ -57,11 +57,11 @@ float get_height_above_all(float ex, float ey, float z_hint, const TerrainSample
         if (sp.sli_path.empty()) continue;
         if (std::abs(sp.position.x - ex) > 80.f + sp.length || std::abs(sp.position.y - ey) > 80.f + sp.length) continue; // (long splines: from the start, not only its first 80 m)
         const auto def = spline::load_sli_shared(sp.sli_path);
-        if (!def || def->only_editor || def->height_profiles.empty()) continue;
+        if (!def || def->only_editor || def->ground_profiles.empty()) continue;
         float along = 0.f, lat = 0.f;
         if (!spline::world_xy_to_spline_local(sp, ex, ey, along, lat)) continue;
         float z_off = -1.e9f;
-        for (const auto& hp : def->height_profiles) {
+        for (const auto& hp : def->ground_profiles) {
             const float lo = (std::min)(hp.left, hp.right);
             const float hi = (std::max)(hp.left, hp.right);
             if (lat < lo - 0.05f || lat > hi + 0.05f) continue;

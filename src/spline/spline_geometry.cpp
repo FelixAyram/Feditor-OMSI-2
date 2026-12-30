@@ -453,7 +453,11 @@ std::vector<SplineMesh> build_spline_meshes(const map::SplineInst& sp, const Spl
             f4f23ma::f32 ny = e1z * e2x - e1x * e2z;
             f4f23ma::f32 nz = e1x * e2y - e1y * e2x;
             // Winding from profile_rev/mirror selects visible face — do not force +Z (Unit84).
-            const f4f23ma::f32 inv = 1.f / std::max(1.e-8f, std::sqrt(nx * nx + ny * ny + nz * nz));
+            const f4f23ma::f32 area = std::sqrt(nx * nx + ny * ny + nz * nz);
+            // (a point written twice in the profile, or a bend tighter than its inner edge: no surface, and its zero normal
+            // turned every triangle that shares a corner with it black)
+            if (!(area > 1.e-7f)) continue;
+            const f4f23ma::f32 inv = 1.f / area;
             nx *= inv;
             ny *= inv;
             nz *= inv;
@@ -544,7 +548,11 @@ std::optional<SplineMesh> build_path_rail_mesh(const map::SplineInst& parent, f4
         f4f23ma::f32 nx = e1y * e2z - e1z * e2y;
         f4f23ma::f32 ny = e1z * e2x - e1x * e2z;
         f4f23ma::f32 nz = e1x * e2y - e1y * e2x;
-        const f4f23ma::f32 inv = 1.f / std::max(1.e-8f, std::sqrt(nx * nx + ny * ny + nz * nz));
+        const f4f23ma::f32 area = std::sqrt(nx * nx + ny * ny + nz * nz);
+        // (a point written twice in the profile, or a bend tighter than its inner edge: no surface, and its zero normal
+        // turned every triangle that shares a corner with it black)
+        if (!(area > 1.e-7f)) continue;
+        const f4f23ma::f32 inv = 1.f / area;
         nx *= inv;
         ny *= inv;
         nz *= inv;

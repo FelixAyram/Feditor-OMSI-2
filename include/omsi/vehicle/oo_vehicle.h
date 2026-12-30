@@ -46,6 +46,11 @@ void oo_set_ground(OoBus* bus, OoGroundFn fn, void* user);
 void oo_set_obstacles(OoBus* bus, const OoBox* boxes, size_t n);
 /* faces the tyres cannot climb (kerbs, steps of the ground) stop the bus like walls: 1 on, 0 off */
 void oo_set_wheel_walls(OoBus* bus, int32_t on);
+// The bus's own shape from its meshes for its collisions (0: its file's box); how many outlines, 0 = none could be made.
+int32_t oo_set_precise_collision(OoBus* bus, int32_t on);
+size_t oo_precise_lines(OoBus* bus, float* out, size_t cap); // 6 floats a line, the bus's frame
+void oo_set_crash_damage(OoBus* bus, int32_t on);
+int32_t oo_repair(OoBus* bus);
 
 /* Volume wheels (ffi wheels.rs, openOMSI rigid/volume.rs): each wheel a cylinder that feels the ground at many
  * points. Setup of one wheel, metres unless said; 0 in radius / rim / width = from the bus's files. */
@@ -82,6 +87,11 @@ int32_t oo_wheel_flank(OoBus* bus, int32_t i, float* out8);
 /* bends a drawn tyre (tread radius drawn) over the ground the physics has it on; n points of 3 floats in the wheel's
    frame (right, ahead, up, from the hub); returns 1 when any moved */
 int32_t oo_wheel_bend(OoBus* bus, int32_t i, float drawn, float* points, size_t n);
+/* the tyres' own sounds (ffi tyre_sound.rs), before every oo_tick: on, how loud 0..1, the ear inside the bus 0..1 and how open that is.
+   A wheel's ground when known: OMSI's [surface] number (8 metal, 9 wood), how coarse and how pitted 0..1 */
+void oo_tyre_sound(OoBus* bus, int32_t on, float volume, float cabin, float open);
+void oo_tyre_surface(OoBus* bus, int32_t i, int32_t kind, float coarse, float holes);
+int32_t oo_tyre_state(OoBus* bus, int32_t i, float* temperature, int32_t* sounds); /* 0: no such wheel */
 /* the ground at (x, y): the highest face at or under top (returns 1) and the lowest one over it (2; both: 3), called from
    the physics thread; null takes it back (thread ended first) */
 typedef int32_t (*OoSharedGroundFn)(void* user, double x, double y, double top, double* out_below, double* out_above);
@@ -176,6 +186,8 @@ size_t oo_traffic_car_texttex_string(OoTraffic* t, int32_t i, const char* field,
 int32_t oo_traffic_remove_car(OoTraffic* t, uint64_t id);
 /* lit [light_enh]/[light_enh_2] lamps, 10 floats each: x y z, dir x y z (0: omni), r g b, size*level */
 size_t oo_traffic_lamps(OoTraffic* t, double cx, double cy, double radius, float* out, size_t cap);
+/* the same with each lamp's car (its id, and x y z of its body); ids and bodies may be null */
+size_t oo_traffic_lamps_of(OoTraffic* t, double cx, double cy, double radius, float* out, uint64_t* ids, float* bodies, size_t cap);
 size_t oo_bus_lamps(OoBus* bus, float* out, size_t cap);
 /* [smoothskin] train mesh i as its bones hold it now: 6 floats a vertex (pos, normal), mesh frame, file order */
 size_t oo_bus_skinned(OoBus* bus, int32_t i, float* out, size_t cap);
@@ -187,6 +199,8 @@ size_t oo_bus_interior_lights(OoBus* bus, float* out, size_t cap);
 size_t oo_traffic_bodies(OoTraffic* t, float* out, size_t cap);
 /* the same as boxes that are turned: middle x y, z, forward x y, half length, half width, speed (8 floats each) */
 size_t oo_traffic_boxes(OoTraffic* t, float* out, size_t cap);
+// The cars near the bus with their speed and weight, and its hits handed to them. While neither's step runs.
+void oo_meet_traffic(OoBus* bus, OoTraffic* t, int32_t on);
 /* the phase the editor shows for light `light` of crossing `object_id`: the traffic obeys it */
 int32_t oo_traffic_light_set(OoTraffic* t, int64_t object_id, int32_t light, int32_t state);
 /* a timetable bus on its trip: entries = (owner id, path index) pairs of the trip's track, stops = (x, y, object id,
@@ -379,11 +393,14 @@ typedef struct OoPeopleView {
 } OoPeopleView;
 typedef struct OoPeopleStats {
     int32_t people, waiting, riding_mine, riding_ai, skins, on_mine, off_mine, on_ai, off_ai, stops, places, looks, strolling;
+    int32_t alighting_mine; /* in my bus, on their way to the door: they want to get off */
     float step_ms, worst_ms;
 } OoPeopleStats;
 OoPeople* oo_people_create(const char* map_dir, int32_t max_people, int32_t near_max, float density); /* slow: on a worker */
 void oo_people_destroy(OoPeople* p);
 void oo_people_set_limits(OoPeople* p, int32_t max_people, int32_t near_max, float density);
+// `stops` (0..1) of the stops have about `each` people whatever the timetable says; `walking` on the pavements nearby.
+void oo_people_set_crowd(OoPeople* p, float stops, float each, int32_t walking);
 void oo_people_set_ground(OoPeople* p, OoGroundFn fn, void* user);
 void oo_people_set_map(OoPeople* p, const OoPeopleStop* stops, size_t n_stops, const OoPeopleObject* objects, size_t n_objects);
 void oo_people_before(OoPeople* p, OoBus* bus, const char* trip, int32_t next, int32_t done, float delay_s);

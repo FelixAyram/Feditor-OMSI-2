@@ -345,6 +345,7 @@ Dx12Texture load_texture_file(ID3D12Device* device, ID3D12GraphicsCommandList* c
                               const D3D12_GPU_DESCRIPTOR_HANDLE srv_gpu, const std::filesystem::path& path) {
     Dx12Texture out{};
     if (!device || !cmd_list || path.empty()) return out;
+    const TextureOf of(path);
 
     // What a worker has read goes up as it is: whether the file is there, and what it is by its first bytes, was asked
     // of the disk before - a seek each on the main thread for a texture already in memory.
@@ -465,6 +466,7 @@ void prefetch_textures_cpu(const std::vector<std::filesystem::path>& paths_in, c
                 std::lock_guard<std::mutex> lock(g_cpu_tex_mu);
                 if (g_on_card.count(k) > 0) continue;
             }
+            const TextureOf of(p);
             Cand c;
             c.load_p = p;
             if (!texture_detail::iequals_ext(p, L".dds")) {
@@ -510,6 +512,7 @@ void prefetch_textures_cpu(const std::vector<std::filesystem::path>& paths_in, c
     };
     omsi::for_each_quiet(raw_work.begin(), raw_work.end(), [](const std::filesystem::path& p) {
         const ReadDone done{p};
+        const TextureOf of(p);
         try {
             std::vector<std::uint8_t> bytes;
             if (!texture_detail::read_file_bytes(p, bytes)) return;
@@ -522,6 +525,7 @@ void prefetch_textures_cpu(const std::vector<std::filesystem::path>& paths_in, c
 
     omsi::for_each_quiet(work.begin(), work.end(), [exact](const std::filesystem::path& p) {
         const ReadDone done{p};
+        const TextureOf of(p);
         try {
             (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
             std::optional<CpuRgbaImage> img;

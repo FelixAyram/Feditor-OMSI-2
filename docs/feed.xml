@@ -5,10 +5,17 @@
   <link rel="alternate" href="https://felixayram.github.io/Feditor-OMSI-2/"/>
   <link rel="self" href="https://felixayram.github.io/Feditor-OMSI-2/feed.xml"/>
   <id>https://felixayram.github.io/Feditor-OMSI-2/</id>
-  <updated>2026-12-29T19:45:00Z</updated>
+  <updated>2026-12-30T05:00:00Z</updated>
   <author><name>Felix Ayram</name><uri>https://github.com/FelixAyram</uri></author>
   <rights>AGPL-3.0</rights>
   <icon>https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg</icon>
+  <entry>
+    <title>Feditor 1.46: mapas entre OMSI 2 y Proton Bus</title>
+    <link rel="alternate" href="https://felixayram.github.io/Feditor-OMSI-2/#new"/>
+    <id>https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.46</id>
+    <updated>2026-12-30T05:00:00Z</updated>
+    <summary>Conversión de mapas en los dos sentidos entre OMSI 2 y Proton Bus, más vida en la calle, tráfico que dobla mejor y sonido de gomas según el piso.</summary>
+  </entry>
   <entry>
     <title>Feditor 1.45</title>
     <link rel="alternate" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.45"/>

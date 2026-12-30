@@ -207,6 +207,10 @@ pub struct OoBus {
     analog: Option<(f32, f32, f32)>,
     /// a controller's clutch pedal, beside the key's
     pad_clutch: Option<f32>,
+    /// what a crash sets, as it was when the bus was new (`oo_repair`)
+    fresh: Vec<(String, f32)>,
+    /// what its tyres sound like on the ground they roll on
+    tyres: traffic::tyre_sound::TyreSound,
 }
 
 /// An engine "running" that is really turning by itself: some mods (the Iguazu) raise
@@ -426,6 +430,7 @@ pub extern "C" fn oo_spawn(bus_path: *const c_char, x: f64, y: f64, z: f64, head
             }
         }
         say(0, &format!("spawned {} at ({x:.1}, {y:.1}, {z:.2}) heading {heading_deg:.1}", vt.def.path.display()));
+        let fresh = v.damage_vars();
         Box::into_raw(Box::new(OoBus {
             v,
             axes: KeyboardAxes::default(),
@@ -439,6 +444,8 @@ pub extern "C" fn oo_spawn(bus_path: *const c_char, x: f64, y: f64, z: f64, head
             crank_t: None,
             analog: None,
             pad_clutch: None,
+            fresh,
+            tyres: Default::default(),
         }))
     })
 }
@@ -543,7 +550,13 @@ pub extern "C" fn oo_despawn(bus: *mut OoBus) {
     if bus.is_null() {
         return;
     }
-    guard((), || drop(unsafe { Box::from_raw(bus) }));
+    guard((), || {
+        let mut b = unsafe { Box::from_raw(bus) };
+        if let Some(g) = global() {
+            b.tyres.stop(&g.audio);
+        }
+        drop(b)
+    });
 }
 
 fn with_bus<T>(bus: *mut OoBus, fallback: T, f: impl FnOnce(&mut OoBus) -> T) -> T {
@@ -615,6 +628,59 @@ pub extern "C" fn oo_set_obstacles(bus: *mut OoBus, boxes: *const OoBox, n: usiz
 pub extern "C" fn oo_set_wheel_walls(bus: *mut OoBus, on: i32) {
     with_bus(bus, (), |b| {
         b.v.wheel_walls = on != 0;
+    })
+}
+
+/// The traffic's cars near the bus as what they are, moving and with a weight of their own (`on` = 0: none), and what
+/// the bus ran into since the last call handed to those cars (they are pushed, dented). With no step of either under way.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_meet_traffic(bus: *mut OoBus, t: *mut traffic::OoTraffic, on: i32) {
+    with_bus(bus, (), |b| {
+        let hits = b.v.take_dynamic_impacts();
+        b.v.dynamic_boxes = traffic::meet(t, b.v.position, on != 0, hits);
+    })
+}
+
+/// The bus's own shape for its collisions, from its meshes, mirrors and all (0: the `[boundingbox]` of its file).
+/// Returns how many outlines it has (0: none could be made, the box stays).
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_set_precise_collision(bus: *mut OoBus, on: i32) -> i32 {
+    with_bus(bus, 0, |b| b.v.set_precise_collision(on != 0) as i32)
+}
+
+/// The outlines of `oo_set_precise_collision` for drawing: 6 floats a line (from x, y, z to x, y, z in the bus's
+/// frame), at most `cap` lines. Returns how many there are.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_precise_lines(bus: *mut OoBus, out: *mut f32, cap: usize) -> usize {
+    with_bus(bus, 0, |b| {
+        let mut v: Vec<[f32; 6]> = Vec::new();
+        for h in b.v.hulls.iter() {
+            for (i, p) in h.pts.iter().enumerate() {
+                let q = h.pts[(i + 1) % h.pts.len()];
+                v.push([p.x, p.y, h.z0, q.x, q.y, h.z0]);
+                v.push([p.x, p.y, h.z1, q.x, q.y, h.z1]);
+                v.push([p.x, p.y, h.z0, p.x, p.y, h.z1]);
+            }
+        }
+        if !out.is_null() {
+            unsafe { std::ptr::copy_nonoverlapping(v.as_ptr() as *const f32, out, v.len().min(cap) * 6) };
+        }
+        v.len()
+    })
+}
+
+/// Whether crashes break the bus (its scripts' damage, its glass).
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_set_crash_damage(bus: *mut OoBus, on: i32) {
+    with_bus(bus, (), |b| b.v.crash_damage = on != 0)
+}
+
+/// Put right all that crashes broke. Returns how many of the scripts' values had to be set back by hand.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_repair(bus: *mut OoBus) -> i32 {
+    with_bus(bus, 0, |b| {
+        let fresh = b.fresh.clone();
+        b.v.repair_all(&fresh) as i32
     })
 }
 
@@ -798,6 +864,7 @@ pub extern "C" fn oo_tick(bus: *mut OoBus, dt: f32, lx: f32, ly: f32, lz: f32, f
                 };
                 ss.update_fired(&g.audio, &|n| v.var(n), &xf, &fired, &at_fire);
             }
+            b.tyres.update(&g.audio, &b.v, dt);
         }
     })
 }

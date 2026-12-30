@@ -6746,6 +6746,12 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
             guide_mark("menu_buses");
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", i18n::tr_lit("Poner uno o varios buses en el mapa, elegir cuál manejar, moverlos y quitarlos."));
+            // Feditor 1.46: autos y gente a un click
+            static bool s_traffic_open = false;
+            if (ImGui::MenuItem(i18n::tr_lit("Tráfico"), nullptr, s_traffic_open)) s_traffic_open = !s_traffic_open;
+            guide_mark("menu_traffic");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Autos, motos, bicis y gente: prender, apagar y elegir cuántos."));
             // Feditor 1.38: línea, recorrido y viaje del horario del mapa (mod_duty; sin TTData la ventana lo dice)
             if (ImGui::MenuItem(i18n::tr_lit("Elegir línea…"), nullptr, omsi::duty::panel_open()))
                 omsi::duty::panel_open() = !omsi::duty::panel_open();
@@ -6765,6 +6771,27 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 if (ImGui::MenuItem(i18n::tr_lit("Reportar un error (GitHub)")))
                     ShellExecuteW(nullptr, L"open", L"https://github.com/FelixAyram/Feditor-OMSI-2/issues", nullptr, nullptr, SW_SHOWNORMAL);
                 ImGui::EndMenu();
+            }
+            if (s_traffic_open) {
+                auto& tst = panel.imgui_state();
+                const ImGuiViewport* tvp = ImGui::GetMainViewport();
+                ImGui::SetNextWindowPos(ImVec2(tvp->WorkPos.x + tvp->WorkSize.x * 0.5f, tvp->WorkPos.y + 60.f), ImGuiCond_Appearing, ImVec2(0.5f, 0.f));
+                ImGui::SetNextWindowSize(ImVec2(520.f, (std::min)(620.f, tvp->WorkSize.y - 90.f)), ImGuiCond_Appearing);
+                if (ImGui::Begin((std::string(i18n::tr_lit("Tráfico")) + "###feditor_traffic").c_str(), &s_traffic_open, ImGuiWindowFlags_NoCollapse)) {
+                    ImGui::Checkbox((std::string(i18n::tr_lit("Activar el tráfico (autos y gente)")) + "##on").c_str(), &tst.ai_traffic_on);
+                    ImGui::BeginDisabled(!tst.ai_traffic_on);
+                    ImGui::SetNextItemWidth(240.f);
+                    ImGui::SliderInt(i18n::tr_lit("Cantidad de autos"), &tst.ai_traffic_cars, 5, 400, i18n::tr_lit("%d autos"), ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::EndDisabled();
+                    if (ImGui::Checkbox((std::string(i18n::tr_lit("Autos estacionados reales")) + "##parked").c_str(), &tst.parked_cars_on)) {
+                        EditorSidePanelState ev{};
+                        ev.save_ui_settings = true;
+                        fire(panel, ev);
+                    }
+                    ImGui::Separator();
+                    if (g_options_traffic) g_options_traffic();
+                }
+                ImGui::End();
             }
             if (s_contact_open) {
                 const ImGuiViewport* cvp = ImGui::GetMainViewport();

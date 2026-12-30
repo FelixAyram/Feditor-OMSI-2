@@ -9,6 +9,8 @@
         bool strips = true; // the whole tread in strips over ground read every 4 cm (off: three rows, 12.5 cm)
         bool thread = true; // the physics on a thread of its own, 240 steps a second
         bool deform = true; // the drawn tyres pressed in where they stand
+        bool tyre_sound = true, tyre_pbr = true; // (mod_tyre_sound.inc.cpp)
+        int tyre_volume = 60;                    // %
     };
     BusWheelsPrefs bus_wprefs;
     const auto bus_wheels_dir = [&]() { return cfg.omsi_root / ".feditor" / "ruedas"; };
@@ -25,6 +27,9 @@
             else if (k == "franjas") bus_wprefs.strips = v;
             else if (k == "hilo") bus_wprefs.thread = v;
             else if (k == "deformar") bus_wprefs.deform = v;
+            else if (k == "sonido_gomas") bus_wprefs.tyre_sound = v;
+            else if (k == "sonido_material") bus_wprefs.tyre_pbr = v;
+            else if (k == "volumen_gomas") bus_wprefs.tyre_volume = std::clamp(std::atoi(l.c_str() + eq + 1), 0, 100);
         }
     };
     auto bus_wprefs_write = [&]() {
@@ -32,7 +37,8 @@
         std::filesystem::create_directories(bus_wheels_dir(), ec);
         std::ofstream f(bus_wheels_dir() / "general.cfg", std::ios::trunc);
         f << "volumen=" << (bus_wprefs.on ? 1 : 0) << "\nfranjas=" << (bus_wprefs.strips ? 1 : 0) << "\nhilo=" << (bus_wprefs.thread ? 1 : 0) << "\ndeformar=" << (bus_wprefs.deform ? 1 : 0)
-          << "\n";
+          << "\nsonido_gomas=" << (bus_wprefs.tyre_sound ? 1 : 0) << "\nsonido_material=" << (bus_wprefs.tyre_pbr ? 1 : 0)
+          << "\nvolumen_gomas=" << bus_wprefs.tyre_volume << "\n";
     };
 
     // --- the ground for the physics thread: a copy of what lies round the bus, never changed once handed over -------
@@ -192,7 +198,7 @@
             if (std::fabs(sp.position.x - b.x) > kSceneReach + sp.length + 15.f || std::fabs(sp.position.y - b.y) > kSceneReach + sp.length + 15.f) continue;
             BusGroundScene::Road r;
             float half = 0.f;
-            for (const auto& hp : c.def->height_profiles) half = (std::max)({half, std::fabs(hp.left), std::fabs(hp.right)});
+            for (const auto& hp : c.def->ground_profiles) half = (std::max)({half, std::fabs(hp.left), std::fabs(hp.right)});
             r.x0 = r.y0 = 1e30f;
             r.x1 = r.y1 = -1e30f;
             const int n = (std::max)(1, static_cast<int>(std::ceil(sp.length / 5.f)));
@@ -751,7 +757,65 @@
         for (int i = 0; i < static_cast<int>(b.wset.size()); ++i) bus_wheel_mark(b, i, false);
     };
 
+    // The pressures alone, in the buses' window: all at once, one by one, and kept for this bus by themselves.
+    auto bus_psi_panel = [&](OmsiBusInst& b) {
+        using omsi::ui::i18n::tr_lit;
+        if (!b.oo) return;
+        bus_wprefs_read();
+        const int n = static_cast<int>(b.wset.size());
+        if (!b.vol || n == 0) {
+            if (bus_wprefs.on) {
+                ImGui::TextDisabled("%s", tr_lit("Este vehículo no admite ruedas con volumen."));
+            } else if (ImGui::Button(tr_lit("Prender las ruedas con volumen"))) { // (without them there is no pressure)
+                bus_wprefs.on = true;
+                bus_wprefs_write();
+                bus_wheels_switch(b);
+            }
+            return;
+        }
+        ImGui::PushID("psi");
+        static bool s_only_psi = false; // (nothing else unsaved in the bus editor: these are saved when let go)
+        bool done = false;
+        const auto put = [&](int i, float v) {
+            if (!b.wset_own)
+                for (int k = 0; k < n; ++k) b.wset[static_cast<std::size_t>(k)].up = b.wsent[static_cast<std::size_t>(k)].up;
+            if (!b.wset_dirty) s_only_psi = true;
+            b.wset_own = b.wset_dirty = true;
+            b.wset[static_cast<std::size_t>(i)].psi = v;
+        };
+        float all = 0.f;
+        for (const auto& w : b.wset) all += w.psi / static_cast<float>(n);
+        ImGui::SetNextItemWidth(220.f);
+        if (ImGui::SliderFloat(tr_lit("Todas"), &all, 10.f, 180.f, "%.0f psi", ImGuiSliderFlags_AlwaysClamp))
+            for (int i = 0; i < n; ++i) put(i, all);
+        done |= ImGui::IsItemDeactivatedAfterEdit();
+        ImGui::SameLine();
+        if (ImGui::Button(tr_lit("Normal"))) {
+            for (int i = 0; i < n; ++i) put(i, b.wset[static_cast<std::size_t>(i)].psi_nominal);
+            done = true;
+        }
+        for (int i = 0; i < n; ++i) {
+            OoWheelState st{};
+            if (!oo_wheel_state(b.oo, i, &st)) continue;
+            ImGui::PushID(i);
+            if (st.side) ImGui::SameLine(235.f);
+            char t[64];
+            std::snprintf(t, sizeof(t), "%s %d %s", tr_lit("Eje"), st.axle, st.side ? tr_lit("der") : tr_lit("izq"));
+            float v = b.wset[static_cast<std::size_t>(i)].psi;
+            ImGui::SetNextItemWidth(130.f);
+            if (ImGui::SliderFloat(t, &v, 10.f, 180.f, "%.0f psi", ImGuiSliderFlags_AlwaysClamp)) put(i, v);
+            done |= ImGui::IsItemDeactivatedAfterEdit();
+            ImGui::PopID();
+        }
+        if (done && s_only_psi) (void)bus_wheels_save(b);
+        if (done) s_only_psi = false;
+        ImGui::TextDisabled("%s", tr_lit("Queda guardado para este bus. Baja: la goma se aplasta y rueda pesada. Alta: más dura."));
+        ImGui::PopID();
+    };
+
     // The wheels' part of the bus editor: per wheel, per axle or for all.
+#include "mod_tyre_sound.inc.cpp"
+
     auto bus_wheels_panel = [&](OmsiBusInst& b) {
         using omsi::ui::i18n::tr_lit;
         if (!b.oo) return;
@@ -781,6 +845,7 @@
             ImGui::PopID();
             return;
         }
+        bus_tyre_sound_options();
         if (const float us = oo_physics_cost(b.oo); us > 0.f) ImGui::TextDisabled(tr_lit("Física: %.0f us por paso"), us);
         bus_wheel_sel = std::clamp(bus_wheel_sel, 0, n - 1);
         // every wheel: its load and where it is between its stops; a click picks it
@@ -794,6 +859,9 @@
             ImGui::SameLine(110.f);
             if (st.on_ground) std::snprintf(t, sizeof(t), "%.1f kN  %+.1f cm  -%.0f mm", st.load / 1000.f, st.travel * 100.f, st.flat * 1000.f);
             else std::snprintf(t, sizeof(t), "%s  %+.1f cm", tr_lit("en el aire"), st.travel * 100.f);
+            float temp = 0.f;
+            if (bus_wprefs.tyre_sound && oo_tyre_state(b.oo, i, &temp, nullptr))
+                std::snprintf(t + std::strlen(t), sizeof(t) - std::strlen(t), "  %.0f \xC2\xB0" "C", temp);
             ImGui::ProgressBar(std::clamp((st.travel + st.down) / (std::max)(st.up + st.down, 0.01f), 0.f, 1.f), ImVec2(-1.f, 0.f), t);
             ImGui::PopID();
         }

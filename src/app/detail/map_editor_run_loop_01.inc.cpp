@@ -23,7 +23,42 @@
                     GetWindowThreadProcessId(fg, &pid);
                     ours = pid == GetCurrentProcessId();
                 }
-                if (iconified || !ours) {
+                const bool away = iconified || !ours;
+                // Another program in front: everything is paused (after a second of it: not for what only flashes by),
+                // and once nothing is loading any more nothing is worked out or drawn at all until the window is back.
+                // Not on line, where the others go on, nor in the tests.
+                static bool s_paused_away = false;
+                static auto s_away_since = std::chrono::steady_clock::now();
+                if (!away) s_away_since = std::chrono::steady_clock::now();
+                const bool rest = away && pad_prefs.rest_away && !pad_sim && !ui::ui_auto_active() && coop.role() == omsi::coop::Role::None &&
+                                  std::chrono::steady_clock::now() - s_away_since > std::chrono::seconds(1);
+                if (s_paused_away && !rest) {
+                    s_paused_away = false;
+                    set_sim_paused(false);
+                } else if (rest && !sim_paused) {
+                    s_paused_away = true;
+                    set_sim_paused(true);
+                } else if (rest && !stream_busy() && !panel.imgui_state().busy_overlay && !group_settle_busy() && async_remesh_backlog() == 0) {
+                    const auto t0 = std::chrono::steady_clock::now();
+                    // (one picture every half a minute all the same: what a thread finished meanwhile is taken in)
+                    while (std::chrono::steady_clock::now() - t0 < std::chrono::seconds(30) && !glfwWindowShouldClose(window)) {
+                        auto _watch = main_watchdog.phase("away");
+                        MsgWaitForMultipleObjects(0, nullptr, FALSE, 150, QS_ALLINPUT);
+                        glfwPollEvents();
+                        DWORD pid = 0;
+                        if (const HWND fg = GetForegroundWindow()) GetWindowThreadProcessId(fg, &pid);
+                        if (pid == GetCurrentProcessId() && glfwGetWindowAttrib(window, GLFW_ICONIFIED) == 0) break;
+                    }
+                    background_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                    if (s_paused_away) { // (back: it goes on at once, or stays as it is till the next look)
+                        DWORD pid = 0;
+                        if (const HWND fg = GetForegroundWindow()) GetWindowThreadProcessId(fg, &pid);
+                        if (pid == GetCurrentProcessId() && glfwGetWindowAttrib(window, GLFW_ICONIFIED) == 0) {
+                            s_paused_away = false;
+                            set_sim_paused(false);
+                        }
+                    }
+                } else if (away) {
                     // (driving / walking still ticks a little faster so the simulation does not stutter)
                     const DWORD ms = iconified ? 200u : ((bus_drive_active || coop_walk_active) ? 33u : 100u);
                     const auto t0 = std::chrono::steady_clock::now();

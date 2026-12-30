@@ -9,6 +9,11 @@ void oo_despawn(OoBus*) {}
 void oo_set_ground(OoBus*, OoGroundFn, void*) {}
 void oo_set_obstacles(OoBus*, const OoBox*, size_t) {}
 void oo_set_wheel_walls(OoBus*, int32_t) {}
+int32_t oo_set_precise_collision(OoBus*, int32_t) { return 0; }
+size_t oo_precise_lines(OoBus*, float*, size_t) { return 0; }
+void oo_set_crash_damage(OoBus*, int32_t) {}
+int32_t oo_repair(OoBus*) { return 0; }
+void oo_meet_traffic(OoBus*, OoTraffic*, int32_t) {}
 int32_t oo_volume_wheels(OoBus*, int32_t) { return 0; }
 int32_t oo_wheel_strips(OoBus*, int32_t) { return 0; }
 int32_t oo_wheel_count(OoBus*) { return 0; }
@@ -18,6 +23,9 @@ int32_t oo_wheel_state(OoBus*, int32_t, OoWheelState*) { return 0; }
 size_t oo_wheel_dots(OoBus*, int32_t, float*, size_t) { return 0; }
 int32_t oo_wheel_flank(OoBus*, int32_t, float*) { return 0; }
 int32_t oo_wheel_bend(OoBus*, int32_t, float, float*, size_t) { return 0; }
+void oo_tyre_sound(OoBus*, int32_t, float, float, float) {}
+void oo_tyre_surface(OoBus*, int32_t, int32_t, float, float) {}
+int32_t oo_tyre_state(OoBus*, int32_t, float*, int32_t*) { return 0; }
 void oo_set_shared_ground(OoBus*, OoSharedGroundFn, void*) {}
 void oo_ground_changed(OoBus*) {}
 void oo_set_physics_thread(OoBus*, int32_t) {}
@@ -40,6 +48,7 @@ int32_t oo_duty_learn_places(OoBus*, const char*) { return -1; }
 OoPeople* oo_people_create(const char*, int32_t, int32_t, float) { return nullptr; }
 void oo_people_destroy(OoPeople*) {}
 void oo_people_set_limits(OoPeople*, int32_t, int32_t, float) {}
+void oo_people_set_crowd(OoPeople*, float, float, int32_t) {}
 void oo_people_set_ground(OoPeople*, OoGroundFn, void*) {}
 void oo_people_set_map(OoPeople*, const OoPeopleStop*, size_t, const OoPeopleObject*, size_t) {}
 void oo_people_before(OoPeople*, OoBus*, const char*, int32_t, int32_t, float) {}
@@ -90,6 +99,7 @@ size_t oo_traffic_car_texttex_string(OoTraffic*, int32_t, const char*, char*, si
 int32_t oo_traffic_remove_car(OoTraffic*, uint64_t) { return 0; }
 int32_t oo_teleport(OoBus*, double, double, double, double) { return 0; }
 size_t oo_traffic_lamps(OoTraffic*, double, double, double, float*, size_t) { return 0; }
+size_t oo_traffic_lamps_of(OoTraffic*, double, double, double, float*, uint64_t*, float*, size_t) { return 0; }
 size_t oo_bus_lamps(OoBus*, float*, size_t) { return 0; }
 size_t oo_traffic_bodies(OoTraffic*, float*, size_t) { return 0; }
 size_t oo_traffic_boxes(OoTraffic*, float*, size_t) { return 0; }

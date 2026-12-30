@@ -3427,6 +3427,45 @@
                     glfwSetWindowShouldClose(window, GLFW_TRUE);
             }
         }
+        // Test hook (FEDITOR_TEST_BOARD=<file>): the camera beside whoever gets into a parked car (the traffic writes where in
+        // that file), a picture every 0.35 s: shots/board_<n>.bmp
+        {
+            static const char* const s_board = std::getenv("FEDITOR_TEST_BOARD");
+            static double s_from = -1.0;
+            static int s_n = 0;
+            if (s_board) {
+                std::error_code ec;
+                if (const std::filesystem::path f(s_board); s_from < 0.0 && std::filesystem::exists(f, ec)) {
+                    float v[5]{};
+                    {
+                        std::ifstream in(f);
+                        for (auto& a : v) in >> a;
+                    }
+                    std::filesystem::remove(f, ec);
+                    if (v[3] != 0.f || v[4] != 0.f) {
+                        s_from = glfwGetTime();
+                        camera.target_x = v[0], camera.target_y = v[1], camera.target_z = camera.ground_z = v[2] + 0.8f;
+                        camera.radius = 6.f;
+                        camera.phi = 1.15f;
+                        // (on the side of the door, a little ahead: whichever angle puts the eye there)
+                        float best = -1e9f;
+                        for (float a = 0.f, keep = 0.f; a < 6.4f; a += 0.1f) {
+                            camera.theta = a;
+                            float x = 0.f, y = 0.f, z = 0.f;
+                            camera.eye_position(x, y, z);
+                            const float d = (x - v[0]) * (v[3] - 0.5f * v[4]) + (y - v[1]) * (v[4] + 0.5f * v[3]);
+                            if (d > best) best = d, keep = a;
+                            if (a + 0.1f >= 6.4f) camera.theta = keep;
+                        }
+                        camera.reset_mouse();
+                    }
+                }
+                if (s_from >= 0.0 && glfwGetTime() - s_from > 0.35 * (s_n % 12)) {
+                    renderer.set_pending_screenshot(std::filesystem::path("shots") / ("board_" + std::to_string(100 + s_n) + ".bmp"));
+                    if (++s_n % 12 == 0) s_from = -1.0;
+                }
+            }
+        }
         // Test hook (OMSI_TEST_SLI_BAKE="folder|id,id,..."): bakes those splines there once their tile is loaded and
         // puts the result next to them (6 m to the side) - on screen only, nothing is saved.
         {
@@ -5392,6 +5431,21 @@
                     const ImU32 col = p.y < m.y - 4.f ? IM_COL32(110, 230, 120, 240) : p.y > m.y + 4.f ? IM_COL32(255, 105, 90, 240) : IM_COL32(255, 255, 255, 240);
                     line(ImVec2(p.x - 14.f, p.y), ImVec2(p.x + 14.f, p.y), col, 2.f);
                     line(ImVec2(p.x, p.y - 14.f), ImVec2(p.x, p.y + 14.f), col, 2.f);
+                }
+                duty_signs();
+                // a reminder now and then: how to stop driving, and how to get back to it
+                if (const double t = glfwGetTime() - drive_hint.from; pad_prefs.hints && drive_hint.from >= 0.0 && t < 9.0 && drive_hint.drove && omsi_bus &&
+                    !coop_walk_active && !ui::ui_auto_active()) {
+                    const char* hint = drive_hint.was_driving
+                                           ? omsi::ui::i18n::tr_lit("Escape: dejar de manejar   |   O: con el mouse   |   K: con volante o mando")
+                                           : omsi::ui::i18n::tr_lit("Para volver a manejar: menú Buses, botón Manejar");
+                    ImDrawList* fg = ImGui::GetForegroundDrawList();
+                    const ImGuiViewport* vp = ImGui::GetMainViewport();
+                    const float a = static_cast<float>(std::clamp((std::min)(t * 3.0, (9.0 - t) * 1.5), 0.0, 1.0));
+                    const ImVec2 ts = ImGui::CalcTextSize(hint);
+                    const ImVec2 tp(vp->Pos.x + (vp->Size.x - ts.x) * 0.5f, vp->Pos.y + vp->Size.y - 90.f);
+                    fg->AddRectFilled(ImVec2(tp.x - 14.f, tp.y - 8.f), ImVec2(tp.x + ts.x + 14.f, tp.y + ts.y + 8.f), IM_COL32(0, 0, 0, static_cast<int>(170 * a)), 8.f);
+                    fg->AddText(tp, IM_COL32(255, 255, 255, static_cast<int>(240 * a)), hint);
                 }
                 // walk mode: the controls as text at the bottom, and the crosshair of walk-edit
                 if (coop_walk_active) {

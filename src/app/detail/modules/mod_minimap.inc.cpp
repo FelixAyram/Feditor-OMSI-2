@@ -70,7 +70,7 @@
         const bool moved = std::hypot(x - minimap.cx, y - minimap.cy) > 100.f || minimap.ox != tile_ox || minimap.oy != tile_oy;
         const bool grown = minimap.n_obj != edit_objects.size() || minimap.n_spl != edit_splines.size();
         if (!moved && !grown && !minimap.more) return false;
-        if (now - minimap.t < (moved ? 0.25 : 1.0)) return false;
+        if (now - minimap.t < (moved || minimap.more ? 0.25 : 1.0)) return false; // (more: the crossings come after the roads, a few at a time)
         minimap.t = now;
         AiNet keep = std::move(ai_net);
         ai_net = AiNet{};
@@ -104,6 +104,12 @@
                 r.y1 = (std::max)(r.y1, q.y);
             }
             minimap.roads.push_back(std::move(r));
+        }
+        if (!minimap.more) {
+            static std::size_t s_said = 0;
+            const auto crossings = static_cast<std::size_t>(std::count_if(minimap.net.paths.begin(), minimap.net.paths.end(), [](const AiPath& p) { return p.from_object; }));
+            if (crossings != s_said) log::info("minimap: " + std::to_string(minimap.roads.size()) + " lanes, " + std::to_string(crossings) + " of them over crossings");
+            s_said = crossings;
         }
         return true;
     };

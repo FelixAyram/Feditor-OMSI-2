@@ -1177,13 +1177,17 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     }
     const int reliefP = mapBits != 0 ? 0 : (((int)(gOpacityMapOn + 0.5)) >> 20) & 7;
     if (reliefP >= 5 && gMaterialMode < 0.5 && gAlphaMode < 0.5) uv = ParallaxUv(uv, normalize(pin.normal), pin.worldPos, pin.viewZ, (float)(reliefP - 4));
+    // (the ground's sampler takes a softer picture against shimmer; a bus's paint is one picture for its whole length and
+    // came out blurred: the one driven, and the other vehicles)
+    const int vehBits = gMaterialMode < 0.5 ? (int)(gOpacityMapOn + 0.5) : 0;
+    const float sharper = (vehBits & 262144) != 0 ? -1.0 : (vehBits & 8388608) != 0 ? -0.75 : 0.0;
     float4 albedo;
-    [branch] if (mapBits != 0 && !cutout) albedo = gAlbedo.SampleGrad(gSampler, uv, uvDx, uvDy);
+    [branch] if (mapBits != 0 && !cutout) albedo = gAlbedo.SampleGrad(gSampler, uv, uvDx * exp2(sharper), uvDy * exp2(sharper));
     // (one picture read, not all three and one of them kept: 16x anisotropic each)
     else {
         if (gPointSample > 0.5 && gMaterialMode < 4.5) albedo = gAlbedo.Sample(gSamplerPoint, uv);
         else {
-            albedo = gAlbedo.Sample(gSampler, uv);
+            albedo = gAlbedo.SampleBias(gSampler, uv, sharper);
             if (cutout) {
                 const float4 clamped = gAlbedo.Sample(gSamplerClamp, uv);
                 if (uv_unit) albedo = clamped;
@@ -2159,13 +2163,17 @@ float4 ps_main(VSOut pin) : SV_TARGET {
     }
     const int reliefP = mapBits != 0 ? 0 : (((int)(gOpacityMapOn + 0.5)) >> 20) & 7;
     if (reliefP >= 5 && gMaterialMode < 0.5 && gAlphaMode < 0.5) uv = ParallaxUv(uv, normalize(pin.normal), pin.worldPos, pin.viewZ, (float)(reliefP - 4));
+    // (the ground's sampler takes a softer picture against shimmer; a bus's paint is one picture for its whole length and
+    // came out blurred: the one driven, and the other vehicles)
+    const int vehBits = gMaterialMode < 0.5 ? (int)(gOpacityMapOn + 0.5) : 0;
+    const float sharper = (vehBits & 262144) != 0 ? -1.0 : (vehBits & 8388608) != 0 ? -0.75 : 0.0;
     float4 albedo;
-    [branch] if (mapBits != 0 && !cutout) albedo = gAlbedo.SampleGrad(gSampler, uv, uvDx, uvDy);
+    [branch] if (mapBits != 0 && !cutout) albedo = gAlbedo.SampleGrad(gSampler, uv, uvDx * exp2(sharper), uvDy * exp2(sharper));
     // (one picture read, not all three and one of them kept: 16x anisotropic each)
     else {
         if (gPointSample > 0.5 && gMaterialMode < 4.5) albedo = gAlbedo.Sample(gSamplerPoint, uv);
         else {
-            albedo = gAlbedo.Sample(gSampler, uv);
+            albedo = gAlbedo.SampleBias(gSampler, uv, sharper);
             if (cutout) {
                 const float4 clamped = gAlbedo.Sample(gSamplerClamp, uv);
                 if (uv_unit) albedo = clamped;

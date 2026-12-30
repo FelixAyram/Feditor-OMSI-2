@@ -6,6 +6,9 @@
     // gamectrler.cfg is read the first time and never written).
     struct PadPrefs {
         bool on = true, ff = true, edit = true;
+        bool wheel = false;                             // driving with them (K): never together with the mouse (O)
+        bool hold_mouse = true, hints = true;           // driving: the pointer stays in the window; the reminders
+        bool rest_away = true;                          // another program in front: paused, nothing drawn
         float gain = 60.f, road = 100.f, engine = 60.f; // %
         float dz = 0.f, pad_dz = 8.f;                   // %
         float lock = 100.f;                             // % of the wheel's turn that is the bus's full lock
@@ -30,6 +33,10 @@
             };
             if (key == "usar") p.on = val != "0";
             else if (key == "editar") p.edit = val != "0";
+            else if (key == "volante") p.wheel = val != "0";
+            else if (key == "mouse_adentro") p.hold_mouse = val != "0";
+            else if (key == "recordatorios") p.hints = val != "0";
+            else if (key == "pausa_afuera") p.rest_away = val != "0";
             else if (key == "fuerza") p.ff = val != "0";
             else if (key == "intensidad") p.gain = num(0.f, 100.f);
             else if (key == "calle") p.road = num(0.f, 200.f);
@@ -44,12 +51,14 @@
             else if (key == "sin_usar" && !val.empty()) p.off.push_back(val);
         }
     }
+    if (pad_sim) pad_prefs.wheel = true; // (the scripts drive with it)
     const auto pad_save = [&]() {
         if (pad_sim) return;
         std::ofstream f(pad_file("feditor_controles.txt"), std::ios::trunc);
         const auto& p = pad_prefs;
         const auto pc = [](float v) { return std::lround(v); };
-        f << "usar=" << p.on << "\neditar=" << p.edit << "\nfuerza=" << p.ff << "\nintensidad=" << pc(p.gain) << "\ncalle=" << pc(p.road)
+        f << "usar=" << p.on << "\neditar=" << p.edit << "\nvolante=" << p.wheel << "\nmouse_adentro=" << p.hold_mouse
+          << "\nrecordatorios=" << p.hints << "\npausa_afuera=" << p.rest_away << "\nfuerza=" << p.ff << "\nintensidad=" << pc(p.gain) << "\ncalle=" << pc(p.road)
           << "\nmotor=" << pc(p.engine) << "\nzona_muerta=" << pc(p.dz) << "\nzona_muerta_mando=" << pc(p.pad_dz) << "\ngiro=" << pc(p.lock)
           << "\nacelerador=" << pc(p.thr * 100.f) << "\nfreno=" << pc(p.brk * 100.f) << "\ncamara=" << pc(p.cam)
           << "\npuntero=" << pc(p.pointer) << "\n";
@@ -79,6 +88,7 @@
     struct PadState {
         OoCtlOut out{};
         bool sent = false;      // the settings are there
+        bool ff_sent = false;   // ... with the forces on
         double list_t = -1.0;
         std::vector<PadDevice> devices;
         std::string page;       // the device shown on the page
@@ -130,7 +140,9 @@
         const auto& p = pad_prefs;
         OoCtlSettings s{};
         s.enabled = p.on;
-        s.ff_enabled = p.ff;
+        // (driving with the keys or the mouse the wheel is left alone)
+        pad.ff_sent = p.ff && (p.wheel || !bus_drive_active);
+        s.ff_enabled = pad.ff_sent;
         s.ff_gain = p.gain * 0.01f;
         s.ff_road = p.road * 0.01f;
         s.ff_engine = p.engine * 0.01f;
@@ -143,6 +155,73 @@
         if (!pad.sent)
             for (const auto& d : p.off) oo_ctl_set(d.c_str(), "off", 0, "");
         pad.sent = true;
+    };
+
+    // One way of driving at a time: the keys, the mouse (O) or the wheel and pedals, gamepad or joystick (K).
+    const auto wheel_drive_set = [&](bool on) {
+        namespace i18n = omsi::ui::i18n;
+        if (on && pad_link.state == 2 && pad.out.devices == 0) {
+            panel.set_status(i18n::tr_lit("No hay ningún volante ni mando conectado. Se configura en Ajustes > Controles."));
+            return;
+        }
+        pad_prefs.wheel = on;
+        if (on) pad_prefs.on = true, mouse_drive.on = false;
+        if (omsi_bus && omsi_bus->oo && !autopilot.on && (on || !mouse_drive.on)) oo_set_analog(omsi_bus->oo, 0, 0.f, 0.f, 0.f);
+        if (pad_link.state == 2) pad_send_settings();
+        pad_save();
+        panel.set_status(on ? i18n::tr_lit("Manejo con volante o mando (K). El mouse no toca el bus.") : i18n::tr_lit("Volante apagado (K): manejo con teclado"));
+        log::info(std::string("omsi bus: wheel driving ") + (on ? "ON" : "OFF"));
+    };
+    // The pointer kept inside the window while a bus is driven (another monitor beside it): let go in pause, with
+    // Escape and when another program comes to the front.
+    struct PointerHold {
+        bool on = false;
+        void set(HWND w, bool want) {
+            RECT r{};
+            if (want && w && GetClientRect(w, &r) && r.right > 8 && r.bottom > 8) {
+                POINT a{r.left, r.top}, b{r.right, r.bottom};
+                ClientToScreen(w, &a);
+                ClientToScreen(w, &b);
+                r = {a.x, a.y, b.x, b.y};
+                RECT now{};
+                // (Windows forgets it by itself with every change of window)
+                if (!on || !GetClipCursor(&now) || !EqualRect(&now, &r)) ClipCursor(&r);
+                on = true;
+            } else if (on) {
+                ClipCursor(nullptr);
+                on = false;
+            }
+        }
+        ~PointerHold() { set(nullptr, false); }
+    } pointer_hold;
+    // Every frame: K, the pointer, and what reminds the player of the keys (drive_hint, drawn with the picture).
+    struct DriveHint {
+        bool was_driving = false, drove = false;
+        double from = -1.0, next = 0.0; // shown since; the next one
+    } drive_hint;
+    const auto drive_mode_frame = [&]() {
+        const bool driving = bus_drive_active && omsi_bus && omsi_bus->oo;
+        static bool s_k_was = false;
+        const bool k = driving && editor_keys_live_for_bus() && glfwGetKey(window, GLFW_KEY_K) == GLFW_PRESS &&
+                       glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) != GLFW_PRESS && glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) != GLFW_PRESS &&
+                       glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) != GLFW_PRESS && glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) != GLFW_PRESS;
+        if (k && !s_k_was) wheel_drive_set(!pad_prefs.wheel);
+        s_k_was = k;
+        if (mouse_drive.on && pad_prefs.wheel) { // (O: the mouse has it now)
+            pad_prefs.wheel = false;
+            pad_save();
+        }
+        if (pad_link.state == 2 && pad.sent && pad.ff_sent != (pad_prefs.ff && (pad_prefs.wheel || !bus_drive_active))) pad_send_settings();
+        const HWND hwnd = glfwGetWin32Window(window);
+        pointer_hold.set(hwnd, driving && !sim_paused && pad_prefs.hold_mouse && !pad_sim && !ui::ui_auto_active() && GetForegroundWindow() == hwnd);
+        const double now = glfwGetTime();
+        if (driving != drive_hint.was_driving) {
+            drive_hint.drove |= driving;
+            drive_hint.next = now;
+            drive_hint.from = -1.0;
+        }
+        drive_hint.was_driving = driving;
+        if (now >= drive_hint.next) drive_hint.from = now, drive_hint.next = now + 300.0;
     };
 
     // --- keys and the pointer's button for the editor -------------------------------------------------------------
@@ -269,9 +348,7 @@
                 panel.set_status(sim_paused ? i18n::tr_lit("PAUSA") : i18n::tr_lit("Simulación en marcha"));
             }
         } else if (n == "toggel_ctrler") {
-            pad_prefs.on = false; // (off by its own button: on again from Ajustes)
-            pad_send_settings();
-            pad_save();
+            wheel_drive_set(!pad_prefs.wheel);
         } else if (n == "toggel_mouse_ctrl") {
             mouse_drive.on = !mouse_drive.on;
             mouse_drive.fade = 1.f;
@@ -426,6 +503,7 @@
 
     // Every frame, before the bus's tick and the camera's.
     const auto pad_frame = [&](float dt) {
+        drive_mode_frame();
         if (pad_link.state == 0) {
             if (pad_prefs.on) pad_start();
             return;
@@ -451,11 +529,11 @@
         f.focused = focused;
         f.driving = driving;
         f.paused = sim_paused;
-        f.analog = !autopilot.on && !mouse_drive.on;
+        f.analog = pad_prefs.wheel && !autopilot.on && !mouse_drive.on;
         f.capture = !pad.capture.empty() || pad.captured >= 0;
         duty_place.pad_pedal = 0.f;
         if (!oo_ctl_frame(omsi_bus ? omsi_bus->oo : nullptr, &f, &pad.out)) return;
-        duty_place.pad_pedal = (std::max)(pad.out.throttle, pad.out.brake);
+        if (f.analog) duty_place.pad_pedal = (std::max)(pad.out.throttle, pad.out.brake);
         char name[256];
         int32_t down = 0;
         for (int i = 0; i < 64; ++i) {
@@ -470,7 +548,7 @@
                 const auto tab = s.find('\t');
                 if (tab != std::string::npos && !pad.capture.empty() && s.compare(0, tab, pad.capture) == 0)
                     pad.captured = std::atoi(s.c_str() + tab + 1), pad.capture.clear();
-            } else if (kind == 5) panel.set_status(std::string(i18n::tr_lit("Control nuevo, listo para manejar: ")) + name + i18n::tr_lit(" (se ajusta en Ajustes > Controles)"));
+            } else if (kind == 5) panel.set_status(std::string(i18n::tr_lit("Control nuevo, listo para manejar: ")) + name + i18n::tr_lit(" (manejando, K lo prende; se ajusta en Ajustes > Controles)"));
             else if (kind == 6) panel.set_status(std::string(i18n::tr_lit("Control sin configurar: ")) + name + i18n::tr_lit(" (asigná sus ejes en Ajustes > Controles)"));
             else if (kind == 7) pad.note = down ? i18n::tr_lit("Listo: el volante empuja para el lado correcto.")
                                                : i18n::tr_lit("No se pudo medir. Soltá el volante cerca del centro y probá de nuevo.");
@@ -545,6 +623,7 @@
         {"view_look_left", "Mirar a la izquierda"}, {"view_look_right", "Mirar a la derecha"}, {"view_look_up", "Mirar arriba"},
         {"view_look_down", "Mirar abajo"}, {"view_reset_direction", "Mirar al frente"},
         {"sim_pause", "Pausa"}, {"open_menu", "Escape"}, {"toggel_mouse_ctrl", "Manejar con el mouse"},
+        {"toggel_ctrler", "Manejar con volante o mando"},
     };
     const auto pad_page = [&]() {
         namespace i18n = omsi::ui::i18n;
@@ -596,10 +675,37 @@
         tick(T("Usar volantes, mandos y joysticks"), &p.on, T("El teclado y el mouse siguen andando igual. Apagado no se lee ningún control."));
         if (pad_link.state == -1) ImGui::TextColored(ImVec4(1.f, 0.6f, 0.3f, 1.f), "%s", T("Falta omsi_vehicle_ffi.dll al lado del editor."));
         if (!p.on || pad_link.state != 2) pad.devices.clear();
+        {
+            // (long names: written after the box)
+            const auto box = [&](const char* t, bool* v, const char* help) {
+                const bool c = ImGui::Checkbox(t, v);
+                tip(help);
+                save |= c;
+                return c;
+            };
+            bool w = p.wheel;
+            if (box(T("Manejar con volante o mando (K)"), &w, T("Manejando, K lo prende y lo apaga. El mouse (O) y el volante nunca van juntos: al prender uno se apaga el otro.")))
+                wheel_drive_set(w);
+            box(T("El mouse no sale de la ventana al manejar"), &p.hold_mouse, T("Para cuando hay más de un monitor. Se suelta con Escape, en pausa y al cambiar de programa."));
+            box(T("Recordar las teclas al manejar"), &p.hints, T("Cada cinco minutos, unos segundos: cómo dejar de manejar y cómo volver."));
+            box(T("Pausar al cambiar de ventana"), &p.rest_away, T("Con otro programa adelante todo queda en pausa y casi no usa la placa de video ni el procesador. Al volver sigue solo. En línea no se pausa."));
+        }
+        static int s_tab = 0; // 0 the wheel and its force, 1 axes and buttons, 2 editing
+        ImGui::Spacing();
+        if (ImGui::BeginTabBar("##ctl_tabs")) {
+            const char* tabs[3] = {T("Volante y fuerza"), T("Ejes y botones"), T("Editar con mando")};
+            for (int i = 0; i < 3; ++i)
+                if (ImGui::BeginTabItem(tabs[i])) {
+                    s_tab = i;
+                    ImGui::EndTabItem();
+                }
+            ImGui::EndTabBar();
+        }
+        if (s_tab != 1 && (!pad.capture.empty() || pad.captured >= 0)) pad.capture.clear(), pad.captured = -1;
 
-        head(T("Conectados"));
-        if (pad.devices.empty()) ImGui::TextDisabled("%s", T("Nada conectado. Al enchufar un control aparece solo, sin reiniciar."));
-        if (!pad.devices.empty()) {
+        if (s_tab != 2) head(T("Conectados"));
+        if (s_tab != 2 && pad.devices.empty()) ImGui::TextDisabled("%s", T("Nada conectado. Al enchufar un control aparece solo, sin reiniciar."));
+        if (s_tab != 2 && !pad.devices.empty()) {
             auto it = std::find_if(pad.devices.begin(), pad.devices.end(), [&](const PadDevice& d) { return d.name == pad.page; });
             if (it == pad.devices.end()) it = pad.devices.begin(), pad.page = it->name;
             ImGui::SetNextItemWidth(-1.f);
@@ -624,6 +730,7 @@
                 std::erase(p.off, d.name);
                 if (!used) p.off.push_back(d.name);
             }
+            if (s_tab == 1) {
             if (d.gamepad && std::none_of(d.axes.begin(), d.axes.end(), [](const PadDevice::Axis& a) { return a.func >= 0; })) {
                 ImGui::PushTextWrapPos(0.f);
                 ImGui::TextDisabled("%s", T("Un mando ya viene listo: palanca izquierda dobla, gatillos aceleran y frenan. Si asignás un eje o un botón, "
@@ -742,7 +849,8 @@
                 }
             }
 
-            if (d.ff && !d.gamepad) {
+            } // (axes and buttons)
+            if (s_tab == 0 && d.ff && !d.gamepad) {
                 head(T("Fuerza de este volante"));
                 static float s_f[8]{};
                 static bool s_held = false; // (a slider in the hand: what the device says waits)
@@ -780,13 +888,14 @@
                 tip(T("Con las manos afuera del volante. Mide para qué lado empuja y lo corrige solo."));
                 if (!pad.note.empty()) ImGui::TextWrapped("%s", pad.note.c_str());
             }
-            if (d.set_up) {
+            if (s_tab == 1 && d.set_up) {
                 ImGui::Spacing();
                 if (ImGui::Button(T("Olvidar lo asignado a este control"))) set("forget", 0, "");
             }
             ImGui::PopID();
         }
 
+        if (s_tab == 0) {
         head(T("Manejo"));
         bar(T("Zona muerta del volante"), &p.dz, 0.f, 30.f, "%.0f %%", T("Cuánto se mueve sin que doble, en el centro. En los pedales, al principio."));
         bar(T("Tope del bus"), &p.lock, 25.f, 100.f, "%.0f %%",
@@ -800,6 +909,7 @@
         bar(T("Calle"), &p.road, 0.f, 200.f, "%.0f %%", T("El grano del asfalto y el empedrado."));
         bar(T("Motor"), &p.engine, 0.f, 200.f, "%.0f %%");
         ImGui::EndDisabled();
+        } else if (s_tab == 2) {
         head(T("Editar con mando o joystick"));
         tick(T("Mover la cámara y editar"), &p.edit,
              T("Palanca izquierda: mover. Derecha: girar. Gatillos: alejar y acercar. Cruz: puntero.\nA: elegir y arrastrar. B: cancelar. X: mover (G). Y: rotar (R).\n"
@@ -809,6 +919,7 @@
         bar(T("Velocidad del puntero"), &p.pointer, 20.f, 300.f, "%.0f %%");
         ImGui::EndDisabled();
         bar(T("Zona muerta de las palancas"), &p.pad_dz, 0.f, 40.f, "%.0f %%");
+        }
         ImGui::PopID();
         if (save) {
             if (pad_link.state == 2) pad_send_settings();

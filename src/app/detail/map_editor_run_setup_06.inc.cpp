@@ -353,6 +353,8 @@
             editor_ui_settings.world_sound_volume = world_sound_ui.volume_pct;
             save_ui_settings_soon();
         }
+        ImGui::Spacing();
+        bus_tyre_sound_options();
     });
     if (imgui_overlay.active() && !ultralight_ui) {
         mesh_tab_hosted = true;

@@ -70,6 +70,9 @@ struct HoleProfilePoint {
 struct SplineDefinition {
     std::filesystem::path sli_path;
     std::vector<HeightProfile> height_profiles;
+    // What is driven on: height_profiles, and the drawn road where an author left a lane of it without any (Westcountry's
+    // Torquay_seafront: a 12 cm profile under a 19 m road). Made on loading (load_sli_shared), never written to a file.
+    std::vector<HeightProfile> ground_profiles;
     std::vector<std::vector<HoleProfilePoint>> hole_profiles;
     std::vector<std::vector<ProfilePoint>> profiles;
     // Parallel to profiles: optional "### Name ###" section headers in Graphical Lanes.

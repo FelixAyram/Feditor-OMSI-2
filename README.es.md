@@ -28,17 +28,35 @@ Feditor es gratis y de código abierto, y va a seguir así. Si te ahorra horas d
 
 </div>
 
+> **Novedad: convertí mapas entre OMSI 2 y Proton Bus, en los dos sentidos.** Llevá tu mapa de OMSI a Proton Bus Simulator con sus calles, líneas, paradas, gente y tráfico, o traé un mapa de Proton a OMSI y editá su terreno. [Ver las novedades](#novedades-de-la-146)
+
 Feditor es un editor de mapas para OMSI 2, gratis y de código abierto. Abre tus mapas tal como están y los guarda en sus
 formatos originales. Con el editor abierto podés poner un bus de tu instalación y manejarlo: movés una calle y la recorrés al segundo.
 
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.45](#novedades-de-la-145) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.46](#novedades-de-la-146) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.46
+
+- **Proton Bus:** la ventana ya no se congela al elegir una carpeta, y podés pegar una ruta para que busque ahí. Tiene su propia tarjeta junto a crear, fusionar y desde una línea, y encuentra los mapas de mods que ya tenga Proton. También va el suelo pintado (adoquín, asfalto). Los objetos con archivos protegidos por su autor no se copian: van otros simples del mismo tamaño hechos por Feditor (casas, faroles, carteles, refugios), y los cruces los arma el generador de cruces de Feditor. Cada línea puede llevar buses de IA con la frecuencia de su horario, y las salidas van en la imagen del recorrido y en `horarios.txt`. Los mapas que trae Proton adentro no se pueden convertir, y Proton no permite fijar un modelo de bus de IA por línea.
+- **Traer mapas de Proton:** las casas y calles entran del lado correcto, el terreno toma la forma del suelo del mapa y lo reemplaza, y los caminos de autos y buses quedan sobre la calle con las curvas redondeadas. También entran los caminos escritos directo en los archivos del mapa.
+- **Minimapa:** ahora muestra también los carriles sobre los cruces que son objetos.
+- **Vida en la calle:** más gente caminando y esperando, en la cantidad que elijas. Van hasta una parada, suben a un auto estacionado, bajan de uno y siguen a pie, o esperan en el cordón a un auto que va a parar en doble fila. Dos bocinazos mandan a otro lugar a un auto en doble fila.
+- **Tráfico:** bicis, monopatines y motos van por el costado y se apartan con la bocina, con una colisión más chica. El tráfico lejano puede actualizarse menos seguido para ahorrar procesador. Las luces ya no se despegan de los autos, y frenan bien antes de doblar una esquina.
+- **Tu bus:** se puede reparar después de un choque, rebota menos al chocar rápido y hay una colisión precisa opcional que sigue su forma real, espejos incluidos. Ver colisiones también dibuja en azul el suelo de las calles (`.sli`). Las pinturas se ven más nítidas. La presión de las ruedas es más fácil de cambiar.
+- **Tu viaje:** se elige paso a paso: línea, día, recorrido y hora de salida. El cartel «Parada solicitada» avisa cuando alguien quiere bajar de tu bus, y el viaje termina solo en la última parada cuando bajaron todos.
+- **Manejo:** el volante tiene su propio modo (K) y sus ajustes de force feedback, separados del mouse. El mouse no se sale de la ventana al manejar. Todo se pausa cuando cambiás de programa.
+- **Calles y objetos:** las calles con un perfil de altura más angosto que la calzada ahora sostienen el bus, y el bus ya no choca con la parte invisible de los objetos. Las calles que salían negras se ven con sus colores. Los cruces puestos inclinados ya no levantan ni hunden a los autos y al bus.
+- **Cruces:** los autos de la IA pasan si de verdad tienen lugar, y cuando dos se traban en un cruce uno retrocede y deja pasar al otro. Ya no suben a la vereda para entrar a un estacionamiento ni dan la vuelta en medio de una calle que sigue.
+- **Sonido de las gomas:** cada goma suena según la velocidad, el piso, la presión, la temperatura, la carga y los golpes, y el relieve del material del piso se escucha. Se puede bajar o apagar.
+- **Botón Tráfico:** al lado de Buses en la barra de arriba, con los ajustes de autos y gente.
+- **Tránsito por la izquierda:** en mapas del Reino Unido y otros, la gente espera del lado de la vereda y no en la calle, y ya no flota a la altura del cartel de la parada.
 
 ## Novedades de la 1.45
 

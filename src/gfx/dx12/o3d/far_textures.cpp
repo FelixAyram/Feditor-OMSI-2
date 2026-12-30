@@ -154,6 +154,7 @@ void HelloO3dRenderer::pump_far_textures() {
         if (low ? it->second > kNear : (ft.shortage == 0 || it->second < kFar)) continue;
         const auto f = d.texture_slot_files.find(slot);
         if (f == d.texture_slot_files.end() || f->second.empty() || is_virtual_path(f->second)) continue;
+        if (!low && texture_kept_whole(f->second)) continue; // (the bus one drives)
         if (!low) {
             const auto desc = r->GetDesc();
             if (!block_format(desc.Format) && desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM) continue;
@@ -168,7 +169,7 @@ void HelloO3dRenderer::pump_far_textures() {
     //  nothing is fetched until something else has made room.)
     std::sort(up.begin(), up.end(), [](const Job& a, const Job& b) { return a.m < b.m; });
     std::sort(down.begin(), down.end(), [](const Job& a, const Job& b) { return a.m > b.m; });
-    if (ft.shortage >= 2) up.clear();
+    if (ft.shortage >= 2) std::erase_if(up, [](const Job& j) { return !texture_kept_whole(j.file); });
     std::vector<Job> fetch;
     for (auto& j : up) {
         if (fetch.size() >= 4) break;

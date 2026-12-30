@@ -111,6 +111,8 @@ pub struct OoPeopleStats {
     pub looks: i32,
     /// on the pavements
     pub strolling: i32,
+    /// of those in my bus, how many go to the door: they want to get off at the next stop
+    pub alighting_mine: i32,
     /// the last step and the longest of the last ten seconds (ms)
     pub step_ms: f32,
     pub worst_ms: f32,
@@ -497,6 +499,10 @@ pub extern "C" fn oo_people_create(map_dir: *const c_char, max_people: i32, near
             parked: Arc::new(Vec::new()),
             generation: 1,
         };
+        // (the side of the road they wait and get in at: the map's, `[LHT]` for the left)
+        let text: String = std::fs::read(dir.join("global.cfg")).unwrap_or_default().iter().filter(|b| **b != 0).map(|b| *b as char).collect();
+        let left = text.lines().any(|l| l.trim().eq_ignore_ascii_case("[lht]"));
+        omsi_sim::people::LEFT_HAND.store(left, std::sync::atomic::Ordering::Relaxed);
         let mut sim = PeopleSim::new(&root, max_people.max(1) as usize);
         sim.use_map_humans(&world);
         // the figures the editor can draw as they are
@@ -597,6 +603,19 @@ pub extern "C" fn oo_people_set_limits(p: *mut OoPeople, max_people: i32, near_m
         s.sim.max_people = max_people.max(1) as usize;
         s.near_max = near_max.clamp(0, 200) as usize;
         s.density = density.clamp(0.0, 5.0);
+    })
+}
+
+/// The editor's own share of people: `stops` (0..1) of the stops have some whatever the timetable says, about `each` of
+/// them, and `walking` stroll the pavements near the player.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_people_set_crowd(p: *mut OoPeople, stops: f32, each: f32, walking: i32) {
+    with_p(p, (), |p| {
+        let s = &mut *lock(&p.step);
+        s.sim.crowd_share = if stops.is_finite() { stops.clamp(0.0, 1.0) } else { 0.0 };
+        s.sim.crowd_people = if each.is_finite() { each.clamp(0.0, 40.0) } else { 0.0 };
+        s.sim.pedestrians = walking.clamp(0, 400) as usize;
+        s.sim.crowd_walking = Some(s.sim.pedestrians);
     })
 }
 
@@ -888,13 +907,16 @@ fn after(s: &mut Sim, t: Option<&mut OoTraffic>) {
     }
     // who is aboard now and was not, and the other way round
     let st = &mut s.stats;
-    (st.people, st.waiting, st.riding_mine, st.riding_ai, st.strolling) = (sim.people.len() as i32, 0, 0, 0, 0);
+    (st.people, st.waiting, st.riding_mine, st.riding_ai, st.strolling, st.alighting_mine) = (sim.people.len() as i32, 0, 0, 0, 0, 0);
     let mut aboard = HashMap::with_capacity(s.aboard.len());
     for q in &sim.people {
         match q.place {
             Place::Bus(b, _) => {
                 let (riding, on) = if b == BusId::Player { (&mut st.riding_mine, &mut st.on_mine) } else { (&mut st.riding_ai, &mut st.on_ai) };
                 *riding += 1;
+                if b == BusId::Player && matches!(&q.state, State::Pax(x) if x.task == omsi_sim::people::pax::Task::InBusToExit) {
+                    st.alighting_mine += 1;
+                }
                 if s.aboard.get(&q.id) != Some(&b) {
                     *on += 1;
                 }
@@ -939,6 +961,7 @@ fn picture(p: &OoPeople, s: &mut Sim, eye: DVec3, dir: DVec3) -> Picture {
             _ => {
                 let (kind, seat, reach) = match &q.state {
                     State::Pax(x) => (x.pax_state.round().clamp(0.0, 2.0) as u8, x.seat_h, x.reach && x.inside.is_some()),
+                    State::Boarding(b) if b.sits(q.t_state) => (2, omsi_sim::people::car_doors::SEAT_OVER_FLOOR, false),
                     _ => ((q.vel.length() > 0.05) as u8, 0.0, false),
                 };
                 match kind {

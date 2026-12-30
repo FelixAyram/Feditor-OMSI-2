@@ -33,6 +33,8 @@ mod service;
 mod jolts;
 #[path = "traffic_audio.rs"]
 mod traffic_audio;
+#[path = "tyre_sound.rs"]
+pub(crate) mod tyre_sound;
 #[path = "two_wheels.rs"]
 mod two_wheels;
 #[path = "car_people.rs"]
@@ -423,6 +425,15 @@ pub extern "C" fn oo_traffic_add_lanes(t: *mut OoTraffic, lanes: *const OoLaneDe
             l.rule_trucks = d.rule_trucks != 0;
             l.no_overtaking = d.no_overtaking != 0;
             l.turn = d.turn;
+            // a turn of a crossing nobody gave a limit: 30 km/h at most, the bend itself asks for less
+            if d.source == 2 && d.speed_limit_kmh <= 0.0 && l.points.len() > 2 && l.kind == LaneKind::Street {
+                let n = l.points.len();
+                let (a, b) = (l.points[1] - l.points[0], l.points[n - 1] - l.points[n - 2]);
+                let (la, lb) = (a.x.hypot(a.y), b.x.hypot(b.y));
+                if la > 1e-3 && lb > 1e-3 && (a.x * b.x + a.y * b.y) / (la * lb) < 0.8 {
+                    l.speed_limit_kmh = l.speed_limit_kmh.min(30.0);
+                }
+            }
             if d.priority >= 0.0 {
                 l.priority = d.priority;
             }
@@ -1042,6 +1053,14 @@ pub extern "C" fn oo_traffic_set_night(t: *mut OoTraffic, night: i32) {
 /// `cap`, the nearest cars first. Returns how many.
 #[unsafe(no_mangle)]
 pub extern "C" fn oo_traffic_lamps(t: *mut OoTraffic, cx: f64, cy: f64, radius: f64, out: *mut f32, cap: usize) -> usize {
+    oo_traffic_lamps_of(t, cx, cy, radius, out, std::ptr::null_mut(), std::ptr::null_mut(), cap)
+}
+
+/// The same, and of each lamp the id of its car (`ids`) and where that car's body is (`bodies`, 3 floats each, as
+/// `oo_traffic_car_body` has it): who draws the car elsewhere by then takes its lamps along. Both may be null.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn oo_traffic_lamps_of(t: *mut OoTraffic, cx: f64, cy: f64, radius: f64, out: *mut f32, ids: *mut u64, bodies: *mut f32, cap: usize) -> usize {
     if out.is_null() {
         return 0;
     }
@@ -1060,7 +1079,19 @@ pub extern "C" fn oo_traffic_lamps(t: *mut OoTraffic, cx: f64, cy: f64, radius: 
             if v.len() >= cap {
                 break;
             }
-            crate::vehicle_lamps(&t.sim.cars[i].vehicle, &mut v, cap);
+            let (car, from) = (&t.sim.cars[i], v.len());
+            crate::vehicle_lamps(&car.vehicle, &mut v, cap);
+            let at = car.vehicle.position.as_vec3().to_array();
+            for k in from..v.len() {
+                unsafe {
+                    if !ids.is_null() {
+                        *ids.add(k) = car.id;
+                    }
+                    if !bodies.is_null() {
+                        std::ptr::copy_nonoverlapping(at.as_ptr(), bodies.add(k * 3), 3);
+                    }
+                }
+            }
         }
         unsafe { std::ptr::copy_nonoverlapping(v.as_ptr() as *const f32, out, v.len() * 10) };
         v.len()
@@ -1092,6 +1123,16 @@ pub extern "C" fn oo_traffic_bodies(t: *mut OoTraffic, out: *mut f32, cap: usize
         }
         unsafe { std::ptr::copy_nonoverlapping(v.as_ptr() as *const f32, out, v.len() * 4) };
         v.len()
+    })
+}
+
+/// The cars round `at` for the player's bus to meet, after what it ran into has been told to them.
+pub(crate) fn meet(t: *mut OoTraffic, at: DVec3, on: bool, hits: Vec<omsi_sim::vehicle::DynamicImpact>) -> Vec<omsi_sim::collision::Obb> {
+    with_t(t, Vec::new(), |t| {
+        if !hits.is_empty() {
+            t.sim.player_impacts(hits);
+        }
+        if on { t.sim.boxes(at, 80.0) } else { Vec::new() }
     })
 }
 
@@ -1702,6 +1743,7 @@ pub extern "C" fn oo_traffic_car_explain(t: *mut OoTraffic, id: u64, buf: *mut c
             s.push_str(&format!(" | turn_wish {}", st.turn_wish));
         }
         s.push_str(&format!(" | v {:.0} km/h why {} {:.0} m", c.vehicle.physics.speed * 3.6, c.why.0, c.why.1));
+        s.push_str(&format!(" lat {:.1}{}{}", st.lateral, if c.passing.is_some() { " passing" } else { "" }, if st.change.is_some() { " changing" } else { "" }));
         if c.yielding { s.push_str(" yielding"); }
         if c.light_hold { s.push_str(" red"); }
         if c.exit_wait { s.push_str(" exit_full"); }

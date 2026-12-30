@@ -6,9 +6,12 @@
     //   Off, or with neither a bus nor traffic on the map: nothing is made and nothing runs.
     struct PeopleOptions {
         bool on = true;
-        int most = 60;          // people at the most
+        int most = 260;         // people at the most
         int skins = 24;         // of them with a skin of their own
         float density = 100.f;  // % of those the map asks for
+        int stops = 60;         // % of the stops with people whatever the timetable says (0: the map's rule alone)
+        int each = 5;           // how many wait at one of those
+        int walking = 70;       // on the pavements round the camera
     } people_opt;
     struct PeoplePose { // a pose of a look, on the card once
         std::size_t chunk = kNoChunk;
@@ -66,6 +69,8 @@
         double scan_next = 0.0;
         std::uint64_t scan_sent = 0;
         bool map_due = false;
+        bool ground_due = false; // a stop whose ground is not read yet
+        int ground_waits = 0;
         std::vector<OoPeopleObject> objects;
         std::vector<std::string> files;
     } people;
@@ -83,21 +88,30 @@
     {
         std::ifstream f(people_file());
         std::string line;
+        bool older = false, newer = false, current = false;
         while (std::getline(f, line)) {
             const auto eq = line.find('=');
             if (eq == std::string::npos) continue;
             const std::string key = line.substr(0, eq);
             const int v = std::atoi(line.c_str() + eq + 1);
             if (key == "gente") people_opt.on = v != 0;
-            else if (key == "tope") people_opt.most = (std::clamp)(v, 10, 200);
+            else if (key == "tope") people_opt.most = (std::clamp)(v, 10, 600), older = true;
             else if (key == "detalle") people_opt.skins = (std::clamp)(v, 0, 60);
-            else if (key == "cantidad") people_opt.density = static_cast<float>((std::clamp)(v, 10, 300));
+            else if (key == "cantidad") people_opt.density = static_cast<float>((std::clamp)(v, 10, 500));
+            else if (key == "paradas") people_opt.stops = (std::clamp)(v, 0, 100), newer = true;
+            else if (key == "por_parada") people_opt.each = (std::clamp)(v, 1, 30);
+            else if (key == "caminando") people_opt.walking = (std::clamp)(v, 0, 300);
+            else if (key == "version") current = v >= 2;
         }
+        // (a file from before 1.46: its limit left no room for the people at the stops)
+        if (older && !newer) people_opt.most = (std::max)(people_opt.most, 260);
+        // (1.46 while it was made: 30 on the pavements were hardly anybody)
+        if (!current && people_opt.walking == 30) people_opt.walking = 70, people_opt.most = (std::max)(people_opt.most, 260);
         // (test: FEDITOR_PEOPLE=0 nobody, N at most N of them - whatever the options say)
         if (const char* e = std::getenv("FEDITOR_PEOPLE"); e && *e) {
             const int v = std::atoi(e);
             people_opt.on = v > 0;
-            if (v > 0) people_opt.most = (std::clamp)(v, 1, 200);
+            if (v > 0) people_opt.most = (std::clamp)(v, 1, 600);
         }
     }
     auto people_options = [&]() {
@@ -125,14 +139,22 @@
                 done |= ImGui::IsItemDeactivatedAfterEdit();
                 tip(text);
             };
-            row("##most", i18n::tr_lit("Personas como máximo"), &o.most, 10, 200,
+            row("##most", i18n::tr_lit("Personas como máximo"), &o.most, 10, 600,
                 i18n::tr_lit("Contando las de las paradas y las que viajan. Menos personas, más FPS."));
             row("##skins", i18n::tr_lit("Personas con todo el detalle"), &o.skins, 0, 60,
                 i18n::tr_lit("Las más cercanas a la cámara se mueven con toda la animación. Las demás usan poses compartidas."));
             int d = static_cast<int>(std::lround(o.density));
-            row("##density", i18n::tr_lit("Cantidad de gente (%)"), &d, 10, 300,
+            row("##density", i18n::tr_lit("Cantidad de gente (%)"), &d, 10, 500,
                 i18n::tr_lit("100 es la que pide el mapa para cada hora."));
             o.density = static_cast<float>(d);
+            row("##crowdstops", i18n::tr_lit("Paradas con gente (%)"), &o.stops, 0, 100,
+                i18n::tr_lit("Cuántas de las paradas tienen gente esperando siempre, aunque el horario no tenga un bus cerca. 0: solo "
+                             "donde y cuando el mapa lo pide."));
+            row("##crowdeach", i18n::tr_lit("Personas por parada"), &o.each, 1, 30,
+                i18n::tr_lit("Más o menos cuántas esperan en cada una de esas paradas."));
+            row("##crowdwalk", i18n::tr_lit("Personas caminando por las veredas"), &o.walking, 0, 300,
+                i18n::tr_lit("Alrededor de la cámara, con el tráfico encendido y donde el mapa tiene veredas. Como mucho la mitad del "
+                             "máximo."));
             if (people.sim && !people.leaving)
                 ImGui::TextDisabled(i18n::tr_lit("Ahora: %d esperando, %d caminando, %d en tu bus, %d en otros buses"), people.st.waiting, people.st.strolling,
                                     people.st.riding_mine,
@@ -141,7 +163,8 @@
         ImGui::PopID();
         if (done) {
             std::ofstream f(people_file(), std::ios::trunc);
-            f << "gente=" << (o.on ? 1 : 0) << "\ntope=" << o.most << "\ndetalle=" << o.skins << "\ncantidad=" << std::lround(o.density) << "\n";
+            f << "gente=" << (o.on ? 1 : 0) << "\ntope=" << o.most << "\ndetalle=" << o.skins << "\ncantidad=" << std::lround(o.density) << "\nparadas=" << o.stops
+              << "\npor_parada=" << o.each << "\ncaminando=" << o.walking << "\nversion=2\n";
         }
     };
     ui::set_options_traffic_section([&]() {
@@ -198,6 +221,7 @@
         auto& p = people;
         if (p.map_due || now < p.scan_next) return;
         if (p.scan_i == 0) {
+            p.ground_due = false;
             p.stops.clear();
             p.things.clear();
         }
@@ -225,6 +249,12 @@
             s.s.x = o.position.x;
             s.s.y = o.position.y;
             s.s.z = sco::world_height(*sc, o.position.z, sample_terrain_editor_xy(o.position.x, o.position.y));
+            // (the stop may be the flag at the top of its pole, as Westcountry's: people wait on the pavement under it)
+            if (float gz = 0.f; ai_ground_known(o.position.x, o.position.y, gz)) {
+                if (s.s.z - gz > 0.5 && s.s.z - gz < 6.0) s.s.z = gz;
+            } else {
+                p.ground_due = true;
+            }
             s.s.heading = o.rotation_deg.x;
             s.s.enter_max = num(1, 1.f);
             s.s.enter_min = num(2, 0.f);
@@ -236,6 +266,12 @@
         if (p.scan_i < n) return;
         p.scan_i = 0;
         p.scan_next = now + 3.0;
+        // (the ground under a stop is being read: the people come to where it is, not to where its sign hangs)
+        if (p.ground_due && ++p.ground_waits < 4) {
+            p.scan_next = now + 0.5;
+            return;
+        }
+        p.ground_waits = 0;
         p.objects.clear();
         p.files.clear();
         std::uint64_t h = 1469598103934665603ull;
@@ -290,6 +326,7 @@
         if (!p.limits_sent) {
             p.limits_sent = true;
             oo_people_set_limits(p.sim, people_opt.most, people_opt.skins, people_opt.density * 0.01f);
+            oo_people_set_crowd(p.sim, people_opt.stops * 0.01f, static_cast<float>(people_opt.each), people_opt.walking);
         }
         if (p.map_due) {
             p.map_due = false;
@@ -318,6 +355,9 @@
             p.st_t = now;
             (void)oo_people_stats(p.sim, &p.st);
             bus_riders_moved = p.st.on_mine + p.st.off_mine;
+            if (bus && bus_alighting == 0 && p.st.alighting_mine > 0) log::info("people: somebody in the bus wants to get off");
+            bus_riders = bus ? p.st.riding_mine : 0;
+            bus_alighting = bus ? p.st.alighting_mine : 0;
         }
         if (now - p.log_t > 10.0) {
             p.log_t = now;
@@ -383,7 +423,7 @@
         auto& p = people;
         const auto t0 = std::chrono::steady_clock::now();
         ++p.round;
-        p.all.resize(256);
+        p.all.resize(1024);
         p.n = oo_people_picture(p.sim, omsi_bus ? omsi_bus->oo : nullptr, p.all.data(), p.all.size());
         int make = 2; // meshes put on the card this frame at the most
         static std::vector<float> s_skin;

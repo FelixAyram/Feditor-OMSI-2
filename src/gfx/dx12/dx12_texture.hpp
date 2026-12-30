@@ -133,6 +133,20 @@ struct TextureMemory {
 // Textures built on this thread ignore set_texture_max_edge while on (photos shown as they are, as Street View's
 // panoramas: at 256 px they were a blur).
 void set_thread_ignore_texture_max_edge(bool on);
+// The bus one drives: the textures of its folder (below Vehicles) are never made smaller nor lose their largest level,
+// whatever the limit and however full the card is. Empty: none. (any file of the bus will do)
+void set_texture_whole_vehicle(const std::filesystem::path& any_file);
+[[nodiscard]] bool texture_kept_whole(const std::filesystem::path& path);
+// While it lives, the textures built and put up on this thread are of this file (see above; those of the other vehicles
+// are limited to no less than 1024 px: a whole bus is one picture).
+struct TextureOf {
+    explicit TextureOf(const std::filesystem::path& path);
+    ~TextureOf();
+    TextureOf(const TextureOf&) = delete;
+    TextureOf& operator=(const TextureOf&) = delete;
+private:
+    int was_;
+};
 // Textures put up on this thread keep their largest level however full the card is.
 void set_thread_keep_largest_level(bool on);
 // 0: room enough, 1: over 78 % of what Windows grants, 2: next to nothing left.

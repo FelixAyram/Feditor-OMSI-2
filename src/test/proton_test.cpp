@@ -23,11 +23,13 @@ int main(int argc, char** argv) {
     if (what == "out" && argc >= 6) {
         pb::ExportOptions o;
         o.omsi_root = omsi, o.map_dir = omsi / "maps" / argv[3], o.mods_dir = argv[4], o.name = argv[5];
+        o.others = std::getenv("PROTON_OTHERS") != nullptr;
         if (argc > 6) o.corridor_m = static_cast<float>(std::atof(argv[6]));
         for (int i = 7; i < argc; ++i) o.trips.push_back(argv[i]);
         if (o.trips.empty())
             for (const auto& r : pb::list_routes(o.map_dir))
                 if (r.own && o.trips.size() < 2) o.trips.push_back(r.trip);
+        o.bus_trips = o.trips;
         pb::run_export(o, pr);
     } else if (what == "in" && argc >= 5) {
         pb::ImportOptions o;

@@ -1,8 +1,10 @@
 #include "omsi/proton_map.hpp"
 
+#include "editor/editor_ground.hpp"
 #include "gfx/dx12/dx12_texture.hpp"
 #include "o3d/o3d_loader.hpp"
 #include "omsi/crossing_height_deform.hpp"
+#include "omsi/junction_gen.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/map_tile_layout.hpp"
 #include "omsi/map_types.hpp"
@@ -21,6 +23,7 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <deque>
@@ -124,10 +127,12 @@ struct Route {
     std::string entry, line, terminus; // entry: its clean name
     Way way;
     std::vector<Halt> halts;
+    std::vector<int> departures;
 };
 
 struct Tile {
     map::MapTileData d;
+    fs::path file;
     double ox = 0, oy = 0, size = 300;
     std::vector<float> h; // 61 x 61
     [[nodiscard]] double ground(double x, double y) const { // tile's own metres
@@ -175,7 +180,41 @@ struct ModelPart {
 struct Model {
     std::vector<ModelPart> parts;
     int locked = 0; // meshes that are encrypted: left alone
+    V3 lo{1e9, 1e9, 1e9}, hi{-1e9, -1e9, -1e9}; // how big those are, for the plain thing put in their place
 };
+
+// (a trip that names no track, as Grundorf's: the one of its own name)
+// When a trip leaves on a working day (on any day where none of its tours runs then).
+std::vector<int> departures_of(const tt::TimeTableData& d, const std::string& trip) {
+    std::set<int> work, any;
+    for (const auto& l : d.lines)
+        for (const auto& t : l.tours)
+            for (const auto& x : t.trips) {
+                if (lower(x.trip_name) != lower(trip)) continue;
+                const int m = ((static_cast<int>(std::lround(x.departure_minutes)) % 1440) + 1440) % 1440;
+                any.insert(m);
+                if (t.day_mask & 1) work.insert(m);
+            }
+    const auto& s = work.empty() ? any : work;
+    return {s.begin(), s.end()};
+}
+int every_of(const std::vector<int>& d) {
+    std::vector<int> gaps;
+    for (std::size_t i = 1; i < d.size(); ++i) gaps.push_back(d[i] - d[i - 1]);
+    if (gaps.empty()) return 0;
+    std::nth_element(gaps.begin(), gaps.begin() + static_cast<std::ptrdiff_t>(gaps.size() / 2), gaps.end());
+    return gaps[gaps.size() / 2];
+}
+std::string clock_of(int m) {
+    char b[16];
+    std::snprintf(b, sizeof(b), "%02d:%02d", m / 60, m % 60);
+    return b;
+}
+
+auto track_of(const tt::TimeTableData& d, const tt::Trip& t) {
+    const auto name = lower(t.track_name.empty() ? t.name : t.track_name);
+    return std::find_if(d.tracks.begin(), d.tracks.end(), [&](const auto& x) { return lower(x.name) == name; });
+}
 
 struct Out {
     const ExportOptions& opt;
@@ -292,6 +331,7 @@ struct Out {
             t.ox = ox, t.oy = oy;
             t.size = map::tile_size_meters_at_grid(global, layout, r.grid_x, r.grid_y);
             t.h = read_ground(r.tile_path);
+            t.file = r.tile_path;
             tiles.push_back(std::move(t));
         }
         for (std::size_t i = 0; i < tiles.size(); ++i) {
@@ -307,10 +347,11 @@ struct Out {
         for (const auto& want : opt.trips) {
             const auto t = std::find_if(times.trips.begin(), times.trips.end(), [&](const auto& x) { return x.name == want; });
             if (t == times.trips.end()) continue;
-            const auto tr = std::find_if(times.tracks.begin(), times.tracks.end(), [&](const auto& x) { return lower(x.name) == lower(t->track_name); });
+            const auto tr = track_of(times, *t);
             if (tr == times.tracks.end()) continue;
             Route r;
             r.trip = &*t;
+            r.departures = departures_of(times, t->name);
             r.line = to_utf8(t->line), r.terminus = to_utf8(t->terminus);
             std::vector<V3> v;
             std::vector<std::vector<V3>> parts;
@@ -518,7 +559,40 @@ struct Out {
         };
         if (!speckle("pasto.png", 256, {92, 116, 58}, 34.f) || !speckle("gris.png", 8, {150, 150, 148}, 0) || !speckle("gps.png", 8, {40, 130, 255}, 0) || !speckle("gps_parada.png", 8, {255, 190, 0}, 0))
             throw std::runtime_error(tr_lit("No se pudo escribir en esa carpeta. Fijate si hay espacio en el disco."));
-        for (const char* n : {"pasto", "gris", "gps", "gps_parada"}) picture_names.insert(n);
+        // (what stands in for the crossings and houses whose files are protected)
+        static constexpr rg::Rgb kWalls[] = {{202, 190, 170}, {214, 204, 150}, {188, 132, 108}, {206, 206, 202}};
+        std::vector<std::uint8_t> wall(128 * 128 * 3);
+        bool walls = true;
+        for (int kind = 0; kind < 4 && walls; ++kind) {
+        for (int y = 0; y < 128; ++y)
+            for (int x = 0; x < 128; ++x) {
+                const bool frame = x >= 34 && x < 94 && y >= 30 && y < 100, glass = x >= 40 && x < 88 && y >= 36 && y < 94 && std::abs(x - 64) > 2;
+                const rg::Rgb c = glass ? rg::Rgb{70, 88, 104} : frame ? rg::Rgb{232, 230, 224} : y < 4 ? rg::Rgb{170, 160, 144} : kWalls[kind];
+                auto* q = &wall[static_cast<std::size_t>((y * 128 + x) * 3)];
+                q[0] = static_cast<std::uint8_t>(c.r), q[1] = static_cast<std::uint8_t>(c.g), q[2] = static_cast<std::uint8_t>(c.b);
+            }
+            walls = write_png(base / "textures" / (kind ? "pared_propia_" + std::to_string(kind + 1) + ".png" : std::string("pared_propia.png")), 128, 128, 3, wall.data());
+        }
+        // roof tiles: rows of them, each with its shadow
+        std::vector<std::uint8_t> tiled(64 * 64 * 3);
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 64; ++x) {
+                const int row = y / 8, col = (x + (row % 2) * 4) % 8;
+                const double s = (y % 8 == 0 ? 0.6 : 1.0) * (col == 0 ? 0.75 : 1.0) * (0.92 + 0.08 * ((row * 7 + (x + (row % 2) * 4) / 8 * 5) % 3));
+                auto* q = &tiled[static_cast<std::size_t>((y * 64 + x) * 3)];
+                q[0] = static_cast<std::uint8_t>(156 * s), q[1] = static_cast<std::uint8_t>(82 * s), q[2] = static_cast<std::uint8_t>(60 * s);
+            }
+        if (!walls || !write_png(base / "textures" / "tejas_propias.png", 64, 64, 3, tiled.data()) || !speckle("revoque_propio.png", 64, {204, 196, 180}, 10.f) ||
+            !speckle("metal_propio.png", 32, {112, 116, 118}, 8.f) || !speckle("claro_propio.png", 32, {226, 226, 220}, 6.f) || !speckle("oscuro_propio.png", 32, {42, 44, 46}, 6.f))
+            throw std::runtime_error(tr_lit("No se pudo escribir en esa carpeta. Fijate si hay espacio en el disco."));
+        for (const bool thin : {false, true}) { // white paint in stripes, one to a metre
+            std::vector<std::uint8_t> px(64 * 16 * 4);
+            for (std::size_t i = 0; i < 64 * 16; ++i) px[i * 4] = 235, px[i * 4 + 1] = 238, px[i * 4 + 2] = 240, px[i * 4 + 3] = (thin ? i % 64 < 16 : i % 64 >= 4 && i % 64 < 36) ? 255 : 0;
+            walls = write_png(base / "textures" / (thin ? "marca_rayada.png" : "marca_blanca.png"), 64, 16, 4, px.data()) && walls;
+        }
+        if (!walls || !speckle("asfalto_propio.png", 256, {84, 84, 86}, 26.f) || !speckle("vereda_propia.png", 128, {158, 154, 148}, 22.f))
+            throw std::runtime_error(tr_lit("No se pudo escribir en esa carpeta. Fijate si hay espacio en el disco."));
+        for (const char* n : {"pasto", "gris", "gps", "gps_parada", "asfalto_propio", "vereda_propia", "pared_propia", "pared_propia_2", "pared_propia_3", "pared_propia_4", "tejas_propias", "revoque_propio", "metal_propio", "claro_propio", "oscuro_propio", "marca_blanca", "marca_rayada"}) picture_names.insert(n);
     }
 
     // ---- meshes, gathered by place and picture ----
@@ -569,12 +643,133 @@ struct Out {
         }
     }
 
+    // What is painted on the ground (cobbles, asphalt, gravel): on many maps that is the street itself, under an
+    // invisible one. Cut out along its edge and laid just over the grass; `covered`: the squares it hides whole.
+    struct Paint {
+        int layer = 0;
+        std::string png;
+        double period = 9;
+        std::vector<std::uint8_t> a;
+        int w = 0, h = 0;
+        [[nodiscard]] double at(double u, double v) const { // 0..1 of the tile, v from its south edge
+            const double x = (std::clamp)(u * w - 0.5, 0.0, w - 1.001), y = (std::clamp)((1 - v) * h - 0.5, 0.0, h - 1.001);
+            const int i = static_cast<int>(x), j = static_cast<int>(y);
+            const double p = x - i, q = y - j;
+            const auto s = [&](int c, int r) { return static_cast<double>(a[static_cast<std::size_t>(r) * static_cast<std::size_t>(w) + static_cast<std::size_t>(c)]) / 255; };
+            return (s(i, j) * (1 - p) + s(i + 1, j) * p) * (1 - q) + (s(i, j + 1) * (1 - p) + s(i + 1, j + 1) * p) * q;
+        }
+    };
+    std::vector<Paint> paints_of(const Tile& t) {
+        std::vector<Paint> r;
+        for (std::size_t li = 1; li < global.ground_textures.size(); ++li) {
+            const auto& g = global.ground_textures[li];
+            Paint p;
+            if (!editor::load_mask_a8(editor::ground_layer_mask_path(t.file, static_cast<int>(li)), p.a, p.w, p.h) || p.w < 2 || p.h < 2) continue;
+            if (std::none_of(p.a.begin(), p.a.end(), [](std::uint8_t x) { return x > 127; })) continue;
+            p.layer = static_cast<int>(li);
+            const auto n = lower(path_utf8(g.diffuse.filename()));
+            const auto has = [&](std::initializer_list<const char*> w) { return std::any_of(w.begin(), w.end(), [&](const char* q) { return n.find(q) != std::string::npos; }); };
+            if (opt.others || ours(g.diffuse)) {
+                if (const auto f = gfx::dx12::resolve_texture_path_day(global.global_cfg_path, path_utf8(g.diffuse), opt.omsi_root)) p.png = picture(path_utf8(*f), false).first;
+                p.period = (std::min)(40.0, t.size / (std::max)(1, g.main_rep));
+            }
+            if (p.png.empty() || p.png == "gris.png") {
+                p.period = 4;
+                p.png = has({"gras", "wiese", "wald", "meadow", "field", "acker"}) ? "pasto.png" :
+                        has({"str", "asph", "road", "stein", "beton", "pav", "concrete", "kopf"}) ? "asfalto_propio.png" : "vereda_propia.png";
+            }
+            r.push_back(std::move(p));
+        }
+        return r;
+    }
+    void add_paint(const Tile& t, const std::vector<float>& h, std::vector<bool>& covered) {
+        const auto paints = paints_of(t);
+        if (paints.empty()) return;
+        const double k = t.size / 60;
+        const auto whole = [&](const Paint& p, double x, double y, double d) { // (a square of the 60 x 60, in squares)
+            for (int j = 0; j <= 2; ++j)
+                for (int i = 0; i <= 2; ++i)
+                    if (p.at((x + d * i / 2) / 60, (y + d * j / 2) / 60) < 0.6) return false;
+            return true;
+        };
+        const auto high = [&](double x, double y) { // on the ground's own triangles
+            const int i = (std::min)(59, static_cast<int>(x)), j = (std::min)(59, static_cast<int>(y));
+            const double a = x - i, b = y - j;
+            const auto q = [&](int c, int r) { return static_cast<double>(h[static_cast<std::size_t>(r * 61 + c)]); };
+            return a >= b ? q(i, j) + a * (q(i + 1, j) - q(i, j)) + b * (q(i + 1, j + 1) - q(i + 1, j)) : q(i, j) + b * (q(i, j + 1) - q(i, j)) + a * (q(i + 1, j + 1) - q(i, j + 1));
+        };
+        struct P {
+            double x, y, a;
+        };
+        for (std::size_t n = 0; n < paints.size(); ++n) {
+            const auto& p = paints[n];
+            const double up = 0.02 + 0.003 * (std::min)(p.layer, 10);
+            std::vector<V3> v;
+            std::vector<Uv> uv;
+            std::vector<Tri> f;
+            const auto put = [&](const P* q, std::size_t c) {
+                const auto at = static_cast<std::uint32_t>(v.size());
+                for (std::size_t i = 0; i < c; ++i) {
+                    v.push_back({q[i].x * k + t.ox - zero.x, q[i].y * k + t.oy - zero.y, high(q[i].x, q[i].y) + up - zero.z});
+                    uv.push_back({static_cast<float>(q[i].x * k / p.period), static_cast<float>(q[i].y * k / p.period)});
+                }
+                for (std::uint32_t i = 1; i + 1 < c; ++i) f.push_back({at, at + i, at + i + 1});
+            };
+            const auto hidden = [&](double x, double y, double d) {
+                for (std::size_t m = n + 1; m < paints.size(); ++m)
+                    if (whole(paints[m], x, y, d)) return true;
+                return false;
+            };
+            for (int y = 0; y < 60; ++y)
+                for (int x = 0; x < 60; ++x) {
+                    if (!near_way({(x + 0.5) * k + t.ox - zero.x, (y + 0.5) * k + t.oy - zero.y, 0}) || hidden(x, y, 1)) continue;
+                    constexpr int kParts = 4;
+                    double most = 0, least = 1;
+                    double a[kParts + 1][kParts + 1];
+                    for (int j = 0; j <= kParts; ++j)
+                        for (int i = 0; i <= kParts; ++i) {
+                            a[j][i] = p.at((x + static_cast<double>(i) / kParts) / 60, (y + static_cast<double>(j) / kParts) / 60);
+                            most = (std::max)(most, a[j][i]), least = (std::min)(least, a[j][i]);
+                        }
+                    if (most <= 0.5) continue;
+                    const double X = x, Y = y;
+                    if (least > 0.5) {
+                        const P q[] = {{X, Y, 1}, {X + 1, Y, 1}, {X + 1, Y + 1, 1}, {X, Y + 1, 1}};
+                        put(q, 4);
+                        covered[static_cast<std::size_t>(y * 60 + x)] = true;
+                        continue;
+                    }
+                    for (int j = 0; j < kParts; ++j)
+                        for (int i = 0; i < kParts; ++i) {
+                            if (hidden(X + static_cast<double>(i) / kParts, Y + static_cast<double>(j) / kParts, 1.0 / kParts)) continue;
+                            const auto c = [&](int e, int r) { return P{X + static_cast<double>(i + e) / kParts, Y + static_cast<double>(j + r) / kParts, a[j + r][i + e]}; };
+                            const P two[2][3] = {{c(0, 0), c(1, 0), c(1, 1)}, {c(0, 0), c(1, 1), c(0, 1)}};
+                            for (const auto& tri : two) {
+                                P cut[4];
+                                std::size_t m = 0;
+                                for (int e = 0; e < 3; ++e) {
+                                    const P &q = tri[e], &r = tri[(e + 1) % 3];
+                                    if (q.a > 0.5) cut[m++] = q;
+                                    if ((q.a > 0.5) != (r.a > 0.5)) {
+                                        const double s = (0.5 - q.a) / (r.a - q.a);
+                                        cut[m++] = {q.x + (r.x - q.x) * s, q.y + (r.y - q.y) * s, 0.5};
+                                    }
+                                }
+                                if (m >= 3) put(cut, m);
+                            }
+                        }
+                }
+            if (!f.empty()) add("suelo_gencol_", p.png, v, uv, f);
+        }
+    }
     void add_ground() {
         for (const auto& t : tiles) {
             auto h = t.h;
             if (std::any_of(t.d.splines.begin(), t.d.splines.end(), [](const auto& s) { return s.terrain_align != 0; }))
                 spline::stamp_terrain_align(h, static_cast<float>(t.size), 0, 0, t.d.splines);
             const double k = t.size / 60;
+            std::vector<bool> covered(3600);
+            if (h.size() == 3721) add_paint(t, h, covered);
             std::vector<V3> v;
             std::vector<Uv> uv;
             for (int y = 0; y < 61; ++y)
@@ -586,7 +781,7 @@ struct Out {
             for (std::uint32_t y = 0; y < 60; ++y)
                 for (std::uint32_t x = 0; x < 60; ++x) {
                     const std::uint32_t i = y * 61 + x;
-                    if (!near_way({v[i].x + k / 2, v[i].y + k / 2, 0})) continue;
+                    if (covered[static_cast<std::size_t>(y * 60 + x)] || !near_way({v[i].x + k / 2, v[i].y + k / 2, 0})) continue;
                     f.push_back({i, i + 1, i + 62}), f.push_back({i, i + 62, i + 61});
                 }
             add("suelo_gencol_", "pasto.png", v, uv, f);
@@ -673,6 +868,12 @@ struct Out {
             const auto& m = o->mesh();
             if (m.encrypted) {
                 ++r.locked;
+                const auto turn = o3d::o3d_mesh_draw_matrix(m);
+                for (const auto& raw : o3d::decrypt_o3d_vertices(m)) { // (its size only: the model itself is not taken along)
+                    const auto v = o3d::transform_vertex_with_ma4(raw, turn);
+                    r.lo = {(std::min)(r.lo.x, static_cast<double>(v.position[0])), (std::min)(r.lo.y, static_cast<double>(v.position[1])), (std::min)(r.lo.z, static_cast<double>(v.position[2]))};
+                    r.hi = {(std::max)(r.hi.x, static_cast<double>(v.position[0])), (std::max)(r.hi.y, static_cast<double>(v.position[1])), (std::max)(r.hi.z, static_cast<double>(v.position[2]))};
+                }
                 continue;
             }
             const auto mats = m.parse_materials();
@@ -730,6 +931,307 @@ struct Out {
         return r;
     }
 
+    // ---- where a crossing's or a house's own file is protected: a plain one of ours in its place, laid out by the
+    // ways cars and people take over it and by its size, which its .sco says openly ----
+    int stand_ins = 0;
+    static double turn3(const V3& a, const V3& b, const V3& c) { return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x); }
+    void ribbon(const std::vector<V3>& p, double half, double up, const char* png, const std::vector<V3>& road) {
+        std::vector<V3> v;
+        std::vector<Uv> uv;
+        std::vector<Tri> t;
+        double s = 0;
+        const auto on_road = [&](const V3& q) {
+            if (road.size() < 3) return false;
+            for (std::size_t i = 0; i < road.size(); ++i)
+                if (turn3(road[i], road[(i + 1) % road.size()], q) < 0) return false;
+            return true;
+        };
+        bool was = false;
+        for (std::size_t i = 0; i < p.size(); ++i) {
+            const V3 &a = p[i ? i - 1 : 0], &b = p[i + 1 < p.size() ? i + 1 : i];
+            const double l = (std::max)(1e-6, flat(a, b)), nx = (b.y - a.y) / l * half, ny = -(b.x - a.x) / l * half;
+            if (i) s += flat(p[i - 1], p[i]);
+            v.push_back({p[i].x - nx, p[i].y - ny, p[i].z + up}), v.push_back({p[i].x + nx, p[i].y + ny, p[i].z + up});
+            uv.push_back({0, static_cast<float>(s / 4)}), uv.push_back({static_cast<float>(half / 2), static_cast<float>(s / 4)});
+            const bool here = on_road(p[i]);
+            if (i && !(here && was)) {
+                const auto k = static_cast<std::uint32_t>(v.size());
+                t.push_back({k - 4, k - 3, k - 1}), t.push_back({k - 4, k - 1, k - 2});
+            }
+            was = here;
+        }
+        if (!t.empty()) add("cruce_gencol_", png, v, uv, t);
+    }
+    static std::vector<V3> hull_of(std::vector<V3> edge) { // the corners around them all, anticlockwise
+        std::vector<V3> hull;
+        std::sort(edge.begin(), edge.end(), [](const V3& a, const V3& b) { return std::tie(a.x, a.y) < std::tie(b.x, b.y); });
+        for (int side = 0; side < 2; ++side) {
+            const std::size_t base_n = hull.size();
+            for (const auto& q : edge) {
+                while (hull.size() >= base_n + 2 && turn3(hull[hull.size() - 2], hull.back(), q) <= 1e-6) hull.pop_back();
+                hull.push_back(q);
+            }
+            hull.pop_back();
+            std::reverse(edge.begin(), edge.end());
+        }
+        return hull;
+    }
+    // The same crossing as the editor's own generator makes it from the streets that end at its lanes. False: there are
+    // none, or what comes out would stand in the way of one of its lanes (a kerb across it).
+    int made_crossings = 0;
+    bool generated_crossing(const Turn& at, const sco::SceneryObject& sc) {
+        std::vector<std::vector<V3>> cars;
+        std::vector<double> wide;
+        bool feet = false;
+        for (const auto& p : sc.paths) {
+            feet = feet || p.type == 1;
+            if (p.type != 0 || p.length < 0.3f) continue;
+            if (auto l = object_line(at, p); l.size() > 1) cars.push_back(std::move(l)), wide.push_back((std::clamp)(static_cast<double>(p.width), 3.0, 8.0) / 2 + 0.2);
+        }
+        if (cars.empty()) return false;
+        std::vector<map::SplineInst> arms;
+        std::set<std::int32_t> had;
+        for (const auto& t : tiles) {
+            if (std::hypot(t.ox + t.size / 2 - zero.x - at.x, t.oy + t.size / 2 - zero.y - at.y) > t.size * 1.6) continue;
+            for (const auto& s : t.d.splines) {
+                if (s.length < 2.f || std::hypot(s.position.x + t.ox - zero.x - at.x, s.position.y + t.oy - zero.y - at.y) > 120.0 + s.length || had.count(s.id)) continue;
+                const auto def = spline::load_sli_shared(s.sli_path);
+                if (!def || def->only_editor || std::none_of(def->paths.begin(), def->paths.end(), [](const auto& p) { return p.typ == 0; })) continue;
+                if (!opt.others && !ours(s.sli_path)) return false;
+                bool on = false;
+                for (const auto& p : def->paths) {
+                    if (p.typ != 0) continue;
+                    for (const float d : {0.f, s.length}) {
+                        const auto q = spline::evaluate_spline(s, d, p.lateral, p.height);
+                        const V3 e{q.x + t.ox - zero.x, q.y + t.oy - zero.y, q.z - zero.z};
+                        for (const auto& l : cars) on = on || (flat(l.front(), e) < 1.5 && std::fabs(l.front().z - e.z) < 1) || (flat(l.back(), e) < 1.5 && std::fabs(l.back().z - e.z) < 1);
+                    }
+                }
+                if (!on) continue;
+                auto a = s;
+                a.position.x += static_cast<float>(t.ox - zero.x), a.position.y += static_cast<float>(t.oy - zero.y), a.position.z -= static_cast<float>(zero.z);
+                arms.push_back(std::move(a)), had.insert(s.id);
+            }
+        }
+        if (arms.size() < 2) return false;
+        editor::JunctionParams prm;
+        prm.quiet = true;
+        prm.pedestrians = prm.crossings = feet;
+        prm.refuges = prm.turn_islands = prm.median_ext = false; // (nothing raised where its own lanes may run)
+        editor::JunctionResult r;
+        try {
+            r = editor::build_junction(arms, opt.omsi_root, prm);
+        } catch (const std::exception&) {
+            return false;
+        }
+        if (!r.error.empty() || r.mesh.triangles.empty()) return false;
+        const auto place = [&](std::uint32_t i) {
+            const auto& q = r.mesh.vertices[i];
+            return V3{q.position[0] + static_cast<double>(r.cx), q.position[1] + static_cast<double>(r.cy), q.position[2] + static_cast<double>(r.cz)};
+        };
+        // is anything higher than the road on its lanes?
+        int seen = 0, blocked = 0;
+        for (const auto& l : cars)
+            for (const auto& p : l) {
+                ++seen;
+                for (const auto& t : r.mesh.triangles) {
+                    const V3 a = place(t.i0), b = place(t.i1), c = place(t.i2);
+                    const double k = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                    if (std::fabs(k) < 1e-6) continue;
+                    const double u = ((p.x - a.x) * (c.y - a.y) - (p.y - a.y) * (c.x - a.x)) / k, w = ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / k;
+                    if (u < 0 || w < 0 || u + w > 1) continue;
+                    if (a.z + u * (b.z - a.z) + w * (c.z - a.z) > p.z + 0.09) {
+                        ++blocked;
+                        break;
+                    }
+                }
+            }
+        if (blocked * 20 > seen) return false;
+        for (std::size_t m = 0; m < r.materials.size(); ++m) {
+            const auto& mat = r.materials[m];
+            std::string png;
+            const bool paint = !mat.generated.empty() && mat.generated != "grass" && mat.generated != "kerbyellow";
+            if (mat.generated == "grass") png = "pasto.png";
+            else if (paint) png = mat.generated.rfind("tactile", 0) == 0 || mat.generated == "rampa" ? "vereda_propia.png" : mat.generated == "hatch" ? "marca_rayada.png" : "marca_blanca.png";
+            else if (!mat.file.empty()) png = picture(path_utf8(mat.file), false).first;
+            else if (!mat.token.empty())
+                if (const auto f = gfx::dx12::resolve_texture_path_day(mat.sli, mat.token, opt.omsi_root)) png = picture(path_utf8(*f), false).first;
+            if (png.empty() || png == "gris.png") png = "asfalto_propio.png";
+            std::vector<V3> v;
+            std::vector<Uv> uv;
+            std::vector<Tri> ts;
+            std::unordered_map<std::uint32_t, std::uint32_t> have;
+            for (const auto& t : r.mesh.triangles) {
+                if (t.material != m) continue;
+                Tri q{t.i0, t.i1, t.i2};
+                V3 n{0, 0, 0};
+                for (const auto i : q) n.x += r.mesh.vertices[i].normal[0], n.y += r.mesh.vertices[i].normal[1], n.z += r.mesh.vertices[i].normal[2];
+                const V3 a = place(q[0]), b = place(q[1]), c = place(q[2]);
+                const V3 e{b.x - a.x, b.y - a.y, b.z - a.z}, g{c.x - a.x, c.y - a.y, c.z - a.z};
+                if ((e.y * g.z - e.z * g.y) * n.x + (e.z * g.x - e.x * g.z) * n.y + (e.x * g.y - e.y * g.x) * n.z < 0) std::swap(q[1], q[2]);
+                for (auto& i : q) {
+                    const auto [it, now] = have.try_emplace(i, static_cast<std::uint32_t>(v.size()));
+                    if (now) v.push_back(place(i)), uv.push_back({r.mesh.vertices[i].uv[0], 1.f - r.mesh.vertices[i].uv[1]});
+                    i = it->second;
+                }
+                ts.push_back(q);
+            }
+            if (!ts.empty()) add(paint ? "calle_transparent_" : "cruce_gencol_", png, v, uv, ts);
+        }
+        // under it, its lanes: where one runs wider than the generator's road there is asphalt all the same
+        for (std::size_t i = 0; i < cars.size(); ++i) ribbon(cars[i], wide[i], -0.04, "asfalto_propio.png", {});
+        ++stand_ins, ++made_crossings;
+        return true;
+    }
+    void plain_crossing(const Turn& at, const sco::SceneryObject& sc) {
+        std::vector<std::vector<V3>> cars, feet;
+        std::vector<double> wide;
+        std::vector<V3> edge;
+        double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+        for (const auto& p : sc.paths) {
+            if (p.type > 1 || p.length < 0.3f) continue;
+            auto l = object_line(at, p);
+            if (l.size() < 2) continue;
+            if (p.type == 1) {
+                feet.push_back(std::move(l));
+                continue;
+            }
+            const double half = (std::clamp)(static_cast<double>(p.width), 3.0, 8.0) / 2 + 0.2;
+            for (std::size_t i = 0; i < l.size(); ++i) {
+                const V3 &a = l[i ? i - 1 : 0], &b = l[i + 1 < l.size() ? i + 1 : i];
+                const double d = (std::max)(1e-6, flat(a, b)), nx = (b.y - a.y) / d * half, ny = -(b.x - a.x) / d * half;
+                edge.push_back({l[i].x - nx, l[i].y - ny, l[i].z}), edge.push_back({l[i].x + nx, l[i].y + ny, l[i].z});
+                x0 = (std::min)(x0, l[i].x), x1 = (std::max)(x1, l[i].x), y0 = (std::min)(y0, l[i].y), y1 = (std::max)(y1, l[i].y);
+            }
+            cars.push_back(std::move(l)), wide.push_back(half);
+        }
+        // the whole middle of a crossing, not only the lanes over it
+        std::vector<V3> hull;
+        if (cars.size() > 2 && x1 - x0 < 60 && y1 - y0 < 60) {
+            hull = hull_of(std::move(edge));
+            if (hull.size() >= 3) {
+                V3 mid{0, 0, 0};
+                for (const auto& l : cars) {
+                    const V3& q = l[l.size() / 2];
+                    mid.x += q.x / static_cast<double>(cars.size()), mid.y += q.y / static_cast<double>(cars.size()), mid.z += q.z / static_cast<double>(cars.size());
+                }
+                std::vector<V3> v{mid};
+                std::vector<Uv> uv;
+                std::vector<Tri> t;
+                for (const auto& q : hull) v.push_back(q);
+                for (auto& q : v) q.z -= 0.02, uv.push_back({static_cast<float>(q.x / 4), static_cast<float>(q.y / 4)});
+                const auto n = static_cast<std::uint32_t>(hull.size());
+                for (std::uint32_t i = 0; i < n; ++i) t.push_back({0, 1 + i, 1 + (i + 1) % n});
+                add("cruce_gencol_", "asfalto_propio.png", v, uv, t);
+            }
+        }
+        // pavement on the corners, under the road: no grass between the kerbs
+        if (hull.size() >= 3 && !feet.empty()) {
+            std::vector<V3> all = hull;
+            for (const auto& l : feet)
+                for (std::size_t i = 0; i < l.size(); ++i) {
+                    const V3 &a = l[i ? i - 1 : 0], &b = l[i + 1 < l.size() ? i + 1 : i];
+                    const double d = (std::max)(1e-6, flat(a, b)), nx = (b.y - a.y) / d * 1.1, ny = -(b.x - a.x) / d * 1.1;
+                    all.push_back({l[i].x - nx, l[i].y - ny, 0}), all.push_back({l[i].x + nx, l[i].y + ny, 0});
+                }
+            std::vector<V3> v = hull_of(std::move(all));
+            double low = 1e9;
+            for (const auto& q : hull) low = (std::min)(low, q.z);
+            std::vector<Uv> uv;
+            std::vector<Tri> t;
+            for (auto& q : v) q.z = low - 0.05, uv.push_back({static_cast<float>(q.x / 2), static_cast<float>(q.y / 2)});
+            for (std::uint32_t i = 1; i + 1 < v.size(); ++i) t.push_back({0, i, i + 1});
+            if (!t.empty()) add("cruce_gencol_", "vereda_propia.png", v, uv, t);
+        }
+        for (std::size_t i = 0; i < cars.size(); ++i) ribbon(cars[i], wide[i], 0, "asfalto_propio.png", {});
+        for (const auto& l : feet) ribbon(l, 1.1, 0.02, "vereda_propia.png", hull);
+        if (!cars.empty() || !feet.empty()) ++stand_ins;
+    }
+    // a box in the object's own metres; `tile`: metres one picture covers (0: the picture once a storey, windows)
+    void plain_box(const Turn& at, const char* kind, const std::string& png, double x0, double x1, double y0, double y1, double z0, double z1, double tile, bool top = true) {
+        std::vector<V3> v;
+        std::vector<Uv> uv;
+        std::vector<Tri> t;
+        const double cx[] = {x0, x1, x1, x0}, cy[] = {y0, y0, y1, y1};
+        const auto face = [&](const std::array<V3, 4>& q, double w, double h) {
+            const auto n = static_cast<std::uint32_t>(v.size());
+            const float u = static_cast<float>(tile > 0 ? w / tile : (std::max)(1.0, std::round(w / 3))), up = static_cast<float>(tile > 0 ? h / tile : (std::max)(1.0, std::round(h / 3)));
+            for (const auto& p : q) v.push_back(at.point(p));
+            uv.insert(uv.end(), {{0, 0}, {u, 0}, {u, up}, {0, up}});
+            t.push_back({n, n + 1, n + 2}), t.push_back({n, n + 2, n + 3});
+        };
+        for (int k = 0; k < 4; ++k) {
+            const int e = (k + 1) % 4;
+            face({V3{cx[k], cy[k], z0}, V3{cx[e], cy[e], z0}, V3{cx[e], cy[e], z1}, V3{cx[k], cy[k], z1}}, k % 2 ? y1 - y0 : x1 - x0, z1 - z0);
+        }
+        if (top) face({V3{x0, y0, z1}, V3{x1, y0, z1}, V3{x1, y1, z1}, V3{x0, y1, z1}}, x1 - x0, y1 - y0);
+        add(kind, png, v, uv, t);
+    }
+    void plain_house(const Turn& at, const V3& lo, const V3& hi, const std::string& name, bool flat_roof) {
+        const double w = hi.x - lo.x, l = hi.y - lo.y, h = hi.z - lo.z;
+        unsigned pick = 0;
+        for (const char c : name) pick = pick * 31 + static_cast<unsigned char>(c);
+        const std::string wall = "pared_propia" + (pick % 4 ? "_" + std::to_string(pick % 4 + 1) : std::string()) + ".png";
+        if (flat_roof || h > 13 || (std::min)(w, l) > 18) {
+            plain_box(at, "casa_", wall, lo.x, hi.x, lo.y, hi.y, lo.z, hi.z, 0, false);
+            plain_box(at, "casa_", "gris.png", lo.x - 0.2, hi.x + 0.2, lo.y - 0.2, hi.y + 0.2, hi.z - 0.3, hi.z + 0.1, 4);
+            return;
+        }
+        // walls, and a tiled roof along its longer side
+        const double eave = hi.z - (std::clamp)((std::min)(w, l) * 0.45, h * 0.2, h * 0.5);
+        plain_box(at, "casa_", wall, lo.x, hi.x, lo.y, hi.y, lo.z, eave, 0, false);
+        const bool across = w > l; // the ridge runs along x
+        const auto p = [&](double along, double side, double z) {
+            return across ? V3{lo.x + along * w, lo.y + side * l, z} : V3{hi.x - side * w, lo.y + along * l, z};
+        };
+        const double run = across ? w : l, fall = std::hypot((across ? l : w) / 2, hi.z - eave);
+        std::vector<V3> v;
+        for (const auto& q : {p(0, 0, eave), p(1, 0, eave), p(1, 0.5, hi.z), p(0, 0.5, hi.z), p(1, 1, eave), p(0, 1, eave), p(0, 0.5, hi.z), p(1, 0.5, hi.z)}) v.push_back(at.point(q));
+        const float u = static_cast<float>(run / 3), f = static_cast<float>(fall / 3);
+        add("casa_", "tejas_propias.png", v, {{0, 0}, {u, 0}, {u, f}, {0, f}, {0, 0}, {u, 0}, {u, f}, {0, f}}, {{0, 1, 2}, {0, 2, 3}, {4, 5, 6}, {4, 6, 7}});
+        v.clear(); // the two gables
+        for (const auto& q : {p(1, 0, eave), p(1, 1, eave), p(1, 0.5, hi.z), p(0, 1, eave), p(0, 0, eave), p(0, 0.5, hi.z)}) v.push_back(at.point(q));
+        add("casa_", "revoque_propio.png", v, {{0, 0}, {1, 0}, {0.5f, 1}, {0, 0}, {1, 0}, {0.5f, 1}}, {{0, 1, 2}, {3, 4, 5}});
+    }
+    // What stands in for an object whose file is protected: a plain one of ours of the same size and use
+    void plain_thing(const Turn& at, const Model& m, const std::string& name) {
+        const V3 &lo = m.lo, &hi = m.hi;
+        const double w = hi.x - lo.x, l = hi.y - lo.y, h = hi.z - lo.z;
+        if (!(w >= 0 && l >= 0 && h >= 0) || w > 150 || l > 150 || h > 200) return;
+        const auto has = [&](std::initializer_list<const char*> k) { return std::any_of(k.begin(), k.end(), [&](const char* q) { return name.find(q) != std::string::npos; }); };
+        const double mx = (lo.x + hi.x) / 2, my = (lo.y + hi.y) / 2;
+        const bool tall = h > 1.8 && lo.z < 1.0;
+        const auto pole = [&](double x, double y, double z0, double z1, double r) { plain_box(at, "objeto_", "metal_propio.png", x - r, x + r, y - r, y + r, z0, z1, 1); };
+        if (!has({"ampel", "traffic", "semaf"}) && has({"light", "strlt", "lamp", "latern", "lbl-", "_rsl", "whip", "gibbet"}) && h > 0.05) {
+            // the pole at the object's own point, its arm as far as the lamp hangs
+            const double px = (std::clamp)(0.0, lo.x, hi.x), py = (std::clamp)(0.0, lo.y, hi.y);
+            const double ex = hi.x - px > px - lo.x ? hi.x : lo.x, ey = hi.y - py > py - lo.y ? hi.y : lo.y;
+            const bool x_way = std::fabs(ex - px) >= std::fabs(ey - py);
+            const double tx = x_way ? ex : px, ty = x_way ? py : ey;
+            if (tall) pole(px, py, lo.z, hi.z, 0.07);
+            if (std::hypot(tx - px, ty - py) > 0.4) plain_box(at, "objeto_", "metal_propio.png", (std::min)(px, tx) - 0.04, (std::max)(px, tx) + 0.04, (std::min)(py, ty) - 0.04, (std::max)(py, ty) + 0.04, hi.z - 0.12, hi.z - 0.04, 1);
+            plain_box(at, "objeto_", "claro_propio.png", tx - 0.16, tx + 0.16, ty - 0.16, ty + 0.16, hi.z - 0.22, hi.z - 0.1, 1);
+        } else if (has({"warte", "shelter", "refugio"}) && w > 1 && l > 1 && h > 1.8) {
+            for (const double x : {lo.x + 0.1, hi.x - 0.1})
+                for (const double y : {lo.y + 0.1, hi.y - 0.1}) pole(x, y, lo.z, hi.z - 0.1, 0.05);
+            plain_box(at, "casa_", "gris.png", lo.x, hi.x, lo.y, hi.y, hi.z - 0.14, hi.z, 2);
+        } else if (has({"ampel", "traffic", "semaf"})) {
+            if (tall) pole(mx, my, lo.z, hi.z, 0.05);
+            plain_box(at, "objeto_", "oscuro_propio.png", mx - 0.15, mx + 0.15, my - 0.12, my + 0.12, (std::max)(lo.z, hi.z - 0.95), hi.z, 1);
+        } else if (w >= 3 && l >= 3 && h >= 2.5) {
+            plain_house(at, lo, hi, name, has({"supermar", "school", "schule", "halle", "hall", "garage", "tank", "bw_hoch", "platt"}));
+        } else if (h > 1.8 && w < 2.5 && l < 2.5) {
+            if (tall) pole(mx, my, lo.z, hi.z, 0.04);
+            const double s = (std::min)(0.6, h * 0.25); // (a sign's plate as wide as the thing is)
+            if ((std::max)(w, l) > 0.25) plain_box(at, "objeto_", "claro_propio.png", mx - (std::max)(0.02, w / 2), mx + (std::max)(0.02, w / 2), my - (std::max)(0.02, l / 2), my + (std::max)(0.02, l / 2), hi.z - s, hi.z, 1);
+        } else if (h < 0.7 && w > 2 && l > 1) {
+            plain_box(at, "cruce_gencol_", "vereda_propia.png", lo.x, hi.x, lo.y, hi.y, lo.z, hi.z, 2); // a platform
+        } else if (h > 0.05 && h < 2.5 && w * l < 6) {
+            plain_box(at, "objeto_", h > 1 || (std::min)(w, l) < 0.12 ? "claro_propio.png" : "gris.png", lo.x, hi.x, lo.y, hi.y, lo.z, hi.z, 1);
+        } else return;
+        ++stand_ins;
+    }
+
     std::vector<std::pair<V3, int>> trees; // and which of the game's
     void add_objects() {
         std::size_t done = 0, all = 1;
@@ -757,7 +1259,11 @@ struct Out {
                     continue;
                 }
                 const Model& m = model_of(o.sco_path, *sc);
-                if (m.locked) ++locked;
+                if (m.locked) {
+                    ++locked;
+                    if (!sc->paths.empty()) generated_crossing(at, *sc) ? void() : plain_crossing(at, *sc);
+                    else if (m.parts.empty()) plain_thing(at, m, lower(path_utf8(o.sco_path)));
+                }
                 const bool ground = sc->surface || !sc->paths.empty();
                 for (const auto& p : m.parts) {
                     const auto [png, clear] = p.texture.empty() ? std::pair<std::string, bool>{"gris.png", false} : picture(p.texture, p.alpha);
@@ -928,6 +1434,60 @@ struct Out {
         }
     }
 
+    // The game's own buses along the chosen lines, as far apart as their timetable has them.
+    int n_buses = 0;
+    void add_bus_ways() {
+        for (const auto& r : routes) {
+            if (std::find(opt.bus_trips.begin(), opt.bus_trips.end(), r.trip->name) == opt.bus_trips.end()) continue;
+            const double len = r.way.length();
+            if (len < 60) continue;
+            const double far_on = (std::max)(12.0, len / 900);
+            const std::string id = "xxBus" + std::to_string(++n_buses);
+            int k = 0;
+            double was = -1e9, h = 0;
+            for (double s = 0; s <= len && k < 990; s += 1) {
+                const At a = r.way.at(s);
+                if (k && s - was < far_on && !(s - was >= 3 && std::fabs(wrap(a.h - h)) > 9)) continue;
+                char n[12];
+                std::snprintf(n, sizeof(n), ".%03d", k++);
+                dot(id + n, beside(a, 0, 0, 0.15));
+                was = s, h = a.h;
+            }
+            const int every = every_of(r.departures);
+            text_file(tiles_dir / "aivehicles" / (id + ".txt"), "[automatic_setup]\nenabled=1\nreverse=0\nloop=0\n\n[from_3d]\nreadFrom3D=1\nprefix=" + id + "\nmaxPathsToCheck=999\n\n[defaults]\nisSpawner=1\nisBusSpawner=1\nrightBlinker=0\nleftBlinker=0\nspawnInterval=" +
+                                                                 std::to_string((std::clamp)(every ? every * 60 : 900, 60, 3600)) + "\napplySpeedMultiplier=0\nspeedMultiplier=1\n");
+        }
+        std::error_code ec;
+        int k = 0;
+        for (const auto& d : opt.ai_buses) {
+            if (!fs::is_directory(d, ec)) continue;
+            fs::create_directories(base / "aibuses_v1", ec);
+            fs::copy(d, base / "aibuses_v1" / d.filename(), fs::copy_options::recursive | fs::copy_options::skip_existing, ec);
+            if (!ec) ++k;
+        }
+        char b[200];
+        if (n_buses) {
+            std::snprintf(b, sizeof(b), tr_lit("%d líneas con buses de IA, según la frecuencia de su horario."), n_buses);
+            note(b);
+        }
+        if (k) {
+            std::snprintf(b, sizeof(b), tr_lit("%d modelos de buses de IA copiados al mapa."), k);
+            note(b);
+        }
+    }
+    // What the game has no place for: the timetable, to be read beside it.
+    void add_timetable() {
+        std::string s;
+        for (const auto& r : routes) {
+            s += (r.line.empty() ? "" : r.line + "  ") + (r.terminus.empty() ? r.entry : r.terminus) + "\n";
+            for (std::size_t i = 0; i < r.departures.size(); ++i) s += (i % 12 ? "  " : i ? "\n  " : "  ") + clock_of(r.departures[i]);
+            s += "\n";
+            for (const auto& h : r.halts) s += "    - " + h.name + "\n";
+            s += "\n";
+        }
+        text_file(base / "horarios.txt", s);
+    }
+
     void add_trees() {
         const std::size_t every = trees.size() / 1500 + 1; // (each is a whole model to the game)
         for (std::size_t i = 0; i < trees.size(); i += every) {
@@ -1093,7 +1653,16 @@ struct Out {
             std::snprintf(km, sizeof(km), "%.1f km", r.way.length() / 1000);
             char stops[48];
             std::snprintf(stops, sizeof(stops), tr_lit("%d paradas"), static_cast<int>(r.halts.size()));
-            const std::string under = (from.empty() ? "" : from + " · ") + std::string(km) + " · " + stops;
+            std::string under = std::string(km) + " · " + stops;
+            if (r.departures.empty()) under = (from.empty() ? "" : from + " · ") + under;
+            else {
+                under += " · " + clock_of(r.departures.front()) + " - " + clock_of(r.departures.back());
+                if (const int e = every_of(r.departures)) {
+                    char ev[64];
+                    std::snprintf(ev, sizeof(ev), tr_lit("cada %d min"), e);
+                    under += std::string(" · ") + ev;
+                }
+            }
             const std::string to = r.terminus.empty() ? r.entry : r.terminus;
             png_of(d / "preview.png", plan({&r}, r.line, to, under));
             const rg::Rgb black{12, 12, 12}, amber{255, 176, 20}, white{245, 245, 245};
@@ -1144,6 +1713,8 @@ struct Out {
         stage(tr_lit("Líneas y paradas"), 0.72f);
         add_halts();
         if (opt.traffic) add_traffic(0);
+        add_bus_ways();
+        add_timetable();
         if (opt.people) add_traffic(1);
         if (opt.trees) add_trees();
         add_gps();
@@ -1171,6 +1742,10 @@ struct Out {
         if (locked) {
             std::snprintf(b, sizeof(b), tr_lit("%d objetos protegidos por su autor no se llevaron."), locked);
             note(b);
+            if (stand_ins) {
+                std::snprintf(b, sizeof(b), tr_lit("En %d de esos lugares va un reemplazo simple hecho por Feditor."), stand_ins);
+                note(b);
+            }
         }
         if (no_picture) {
             std::snprintf(b, sizeof(b), tr_lit("%d texturas no se pudieron leer: van con un color liso."), no_picture);
@@ -1218,13 +1793,14 @@ std::vector<RouteInfo> list_routes(const fs::path& map_dir) {
         for (const auto& t : l.tours)
             for (const auto& x : t.trips) user[x.trip_name] = user[x.trip_name] || l.user_allowed;
     for (const auto& t : d.trips) {
-        const auto tr = std::find_if(d.tracks.begin(), d.tracks.end(), [&](const auto& x) { return lower(x.name) == lower(t.track_name); });
+        const auto tr = track_of(d, t);
         if (tr == d.tracks.end() || tr->entries.empty() || t.stations.size() < 2) continue;
         RouteInfo i;
         i.trip = t.name;
         i.line = to_utf8(t.line), i.terminus = to_utf8(t.terminus);
         i.stops = static_cast<int>(t.stations.size());
         for (const auto& e : tr->entries) i.km += e.length / 1000;
+        i.departures = departures_of(d, t.name), i.every = every_of(i.departures);
         const auto n = lower(t.name);
         i.own = user[t.name] && n.find("_depot_in") == std::string::npos && n.find("_depot_out") == std::string::npos && (chosen.empty() || chosen.count(i.line) > 0);
         r.push_back(std::move(i));
@@ -1252,6 +1828,18 @@ fs::path find_mods_dir() {
     std::error_code ec;
     if (custom && !dir.empty() && fs::is_directory(fs::u8path(dir), ec)) return fs::u8path(dir);
     return known(FOLDERID_Documents) / "Proton Bus Mods";
+}
+
+fs::path mods_dir_of(const fs::path& picked, bool* was_game) {
+    std::error_code ec;
+    const auto game_in = [&](const fs::path& d) { return fs::exists(d / "Proton Bus Simulator.exe", ec) || fs::is_directory(d / "Proton Bus Simulator_Data", ec); };
+    bool game = game_in(picked) || lower(path_utf8(picked.filename())) == "proton bus simulator_data";
+    if (!game)
+        for (fs::directory_iterator it(picked, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end && !game; it.increment(ec))
+            game = it->is_directory(ec) && game_in(it->path());
+    if (was_game) *was_game = game;
+    if (game) return find_mods_dir();
+    return lower(path_utf8(picked.filename())) == "maps" ? picked.parent_path() : picked;
 }
 
 void run_export(const ExportOptions& given, Progress& pr) {

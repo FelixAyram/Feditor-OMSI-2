@@ -817,6 +817,7 @@ bool HelloO3dRenderer::set_chunk_freetex_variant(std::size_t chunk_index, std::s
                     const std::filesystem::path p0 = path;
                     omsi::JobSystem::global().submit(
                         [nj, p0]() {
+                            const TextureOf of(p0);
                             try {
                                 // as load_texture_file: <stem>.dds first, then the file; the format by its bytes
                                 std::filesystem::path p = p0;
@@ -890,6 +891,7 @@ bool HelloO3dRenderer::set_chunk_freetex_variant(std::size_t chunk_index, std::s
             std::uint32_t got = ~0u;
             try {
                 Dx12Texture tex{};
+                const TextureOf of(path);
                 d.variant_upload_frame = d.variant_frame;
                 if (job->chain.levels > 0)
                     tex = texture_detail::upload_rgba_mip_chain(d.device.Get(), d.upload_command_list.Get(),
@@ -900,6 +902,8 @@ bool HelloO3dRenderer::set_chunk_freetex_variant(std::size_t chunk_index, std::s
                 if (tex.valid) {
                     d.srv_next += 1;
                     d.texture_by_slot[tslot] = tex.resource;
+                    // (put up without its largest level on a full card, a paint never got it back: nobody knew its file)
+                    d.texture_slot_files[tslot] = path;
                     if (tex.upload_staging) d.texture_upload_scratch.push_back(tex.upload_staging);
                     got = tslot;
                 }

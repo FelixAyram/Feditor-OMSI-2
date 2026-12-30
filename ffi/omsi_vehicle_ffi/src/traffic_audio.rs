@@ -36,7 +36,7 @@ const CYCLE_FAR: f32 = 20.0;
 /// Seconds a vehicle takes to fade in and out.
 const FADE: f32 = 0.4;
 /// The pan of the traffic (dB, see `omsi_audio::mixer::wide_gains`).
-const WIDE: f32 = 13.0;
+pub(super) const WIDE: f32 = 13.0;
 
 // ---------------------------------------------------------------- what the editor tells (any thread, any time)
 
@@ -147,12 +147,12 @@ struct Synth {
     squeal: Arc<Clip>,
 }
 
-const RATE: usize = 32_000;
+pub(super) const RATE: usize = 32_000;
 
 /// White noise (-1..1).
-struct Noise(u32);
+pub(super) struct Noise(pub(super) u32);
 impl Noise {
-    fn next(&mut self) -> f32 {
+    pub(super) fn next(&mut self) -> f32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 17;
         self.0 ^= self.0 << 5;
@@ -161,7 +161,7 @@ impl Noise {
 }
 
 /// `v` as a loop through a one-pole low-pass at `hz` (run twice round, so that its end meets its start).
-fn loop_low(v: &mut [f32], hz: f32) {
+pub(super) fn loop_low(v: &mut [f32], hz: f32) {
     let a = 1.0 - (-std::f32::consts::TAU * hz / RATE as f32).exp();
     let src = v.to_vec();
     let mut y = 0.0f32;
@@ -176,7 +176,7 @@ fn loop_low(v: &mut [f32], hz: f32) {
 }
 
 /// The same as a high-pass.
-fn loop_high(v: &mut [f32], hz: f32) {
+pub(super) fn loop_high(v: &mut [f32], hz: f32) {
     let mut low = v.to_vec();
     loop_low(&mut low, hz);
     for (o, l) in v.iter_mut().zip(low) {
@@ -184,7 +184,7 @@ fn loop_high(v: &mut [f32], hz: f32) {
     }
 }
 
-fn to_clip(v: Vec<f32>, peak: f32) -> Arc<Clip> {
+pub(super) fn to_clip(v: Vec<f32>, peak: f32) -> Arc<Clip> {
     let top = v.iter().fold(1.0e-6f32, |m, x| m.max(x.abs()));
     let k = peak / top * 32_767.0;
     Arc::new(Clip { sample_rate: RATE as u32, channels: 1, samples: v.into_iter().map(|x| (x * k) as i16).collect() })
@@ -192,7 +192,7 @@ fn to_clip(v: Vec<f32>, peak: f32) -> Arc<Clip> {
 
 /// Short thumps laid round a loop of `n` samples: `beats` of them, each `(frequency, decay s, level)` partials and
 /// a puff of noise, `jitter` uneven in time and `rough` in loudness.
-fn thumps(n: usize, beats: usize, partials: &[(f32, f32, f32)], puff: (f32, f32), jitter: f32, rough: f32, seed: u32) -> Vec<f32> {
+pub(super) fn thumps(n: usize, beats: usize, partials: &[(f32, f32, f32)], puff: (f32, f32), jitter: f32, rough: f32, seed: u32) -> Vec<f32> {
     let mut noise = Noise(seed);
     let mut v = vec![0.0f32; n];
     let gap = n as f32 / beats as f32;
@@ -436,7 +436,7 @@ impl Kind {
 }
 
 /// The part of the way to a new value taken in `dt` seconds.
-fn ease(dt: f32, seconds: f32) -> f32 {
+pub(super) fn ease(dt: f32, seconds: f32) -> f32 {
     1.0 - (-dt / seconds).exp()
 }
 
@@ -502,14 +502,14 @@ impl Drive {
 
 /// A looping layer of a vehicle: it runs while there is something to hear of it.
 #[derive(Default)]
-struct Layer {
+pub(super) struct Layer {
     id: Option<VoiceId>,
     gain: f32,
 }
 
 impl Layer {
     /// `p.gain` is what it should be by itself, `h` how the vehicle is heard.
-    fn play(&mut self, audio: &AudioEngine, clip: &Arc<Clip>, p: VoiceParams, h: &Heard, dt: f32) {
+    pub(super) fn play(&mut self, audio: &AudioEngine, clip: &Arc<Clip>, p: VoiceParams, h: &Heard, dt: f32) {
         self.gain += (p.gain - self.gain) * ease(dt, 0.15);
         let p = VoiceParams { gain: self.gain * h.gain, pitch: p.pitch * h.pitch, lowpass_hz: h.lowpass_hz, looping: true, doppler: false, ..p };
         match self.id {
@@ -533,7 +533,11 @@ impl Layer {
         }
     }
 
-    fn stop(&mut self, audio: &AudioEngine) {
+    pub(super) fn playing(&self) -> bool {
+        self.id.is_some()
+    }
+
+    pub(super) fn stop(&mut self, audio: &AudioEngine) {
         if let Some(id) = self.id.take() {
             audio.stop(id);
         }
@@ -1073,7 +1077,7 @@ impl TrafficAudio {
 }
 
 /// A sound played once, as the vehicle it comes from is heard.
-fn once(audio: &AudioEngine, clip: Arc<Clip>, p: VoiceParams, h: &Heard) {
+pub(super) fn once(audio: &AudioEngine, clip: Arc<Clip>, p: VoiceParams, h: &Heard) {
     let p = VoiceParams { gain: p.gain * h.gain, pitch: p.pitch * h.pitch, lowpass_hz: h.lowpass_hz, looping: false, doppler: false, ..p };
     let id = audio.play(clip, p);
     audio.set_wide(id, WIDE);

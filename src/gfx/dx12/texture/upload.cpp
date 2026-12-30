@@ -24,6 +24,7 @@
 #include <cctype>
 #include <cmath>
 #include <cwchar>
+#include <cwctype>
 #include <cstring>
 #include <fstream>
 #include <optional>
@@ -45,7 +46,38 @@ std::atomic<std::uint32_t> g_texture_mip_skip{0};
 }
 void set_texture_mip_skip(std::uint32_t n) { g_texture_mip_skip.store(n); }
 std::uint32_t texture_mip_skip() { return g_texture_mip_skip.load(); }
-std::uint32_t texture_max_edge() { return g_texture_max_edge.load(); }
+namespace {
+thread_local int t_tex_of = 0; // 0: anything, 1: a vehicle, 2: the bus one drives
+std::mutex g_whole_mu;
+std::wstring g_whole_vehicle; // "\\vehicles\\<folder>\\", lower case
+// "\\vehicles\\<folder>\\" of a file below it (empty: none)
+std::wstring vehicle_folder_of(const std::filesystem::path& p) {
+    std::wstring s = p.native();
+    for (wchar_t& c : s) c = c == L'/' ? L'\\' : static_cast<wchar_t>(std::towlower(c));
+    const auto at = s.find(L"\\vehicles\\");
+    if (at == std::wstring::npos) return {};
+    const auto end = s.find(L'\\', at + 10);
+    return end == std::wstring::npos ? std::wstring{} : s.substr(at, end - at + 1);
+}
+int texture_class(const std::filesystem::path& p) {
+    const auto f = vehicle_folder_of(p);
+    if (f.empty()) return 0;
+    std::lock_guard<std::mutex> lk(g_whole_mu);
+    return f == g_whole_vehicle ? 2 : 1;
+}
+} // namespace
+void set_texture_whole_vehicle(const std::filesystem::path& any_file) {
+    auto f = any_file.empty() ? std::wstring{} : vehicle_folder_of(any_file);
+    std::lock_guard<std::mutex> lk(g_whole_mu);
+    g_whole_vehicle = std::move(f);
+}
+bool texture_kept_whole(const std::filesystem::path& path) { return texture_class(path) == 2; }
+TextureOf::TextureOf(const std::filesystem::path& path) : was_(t_tex_of) { t_tex_of = texture_class(path); }
+TextureOf::~TextureOf() { t_tex_of = was_; }
+std::uint32_t texture_max_edge() {
+    const std::uint32_t e = g_texture_max_edge.load();
+    return e == 0 || t_tex_of == 2 ? 0u : t_tex_of == 1 ? (std::max)(e, 1024u) : e;
+}
 namespace {
 thread_local bool t_ignore_max_edge = false;
 }
@@ -449,7 +481,7 @@ void note_low(ID3D12Resource* r) {
 // Largest level left out of a texture going up now: 2048 and more on a nearly full card, 1024 too on an over-full one.
 // (never one without levels - writing, photos -, nor where the next level is no whole number of blocks)
 bool leave_top_out(std::uint32_t width, std::uint32_t height, std::uint32_t levels) {
-    if (t_ignore_max_edge || t_keep_largest || levels < 2u) return false;
+    if (t_ignore_max_edge || t_keep_largest || t_tex_of == 2 || levels < 2u) return false;
     const std::uint32_t edge = (std::max)(width, height);
     if (edge < 1024u || (width / 2u) % 4u != 0 || (height / 2u) % 4u != 0 || width < 8u || height < 8u) return false;
     const int p = texture_pressure();
@@ -516,7 +548,7 @@ RgbaMipChain build_rgba_mip_chain(const std::uint8_t* pixels, std::uint32_t widt
     for (std::uint32_t y = 0; y < height; ++y)
         std::memcpy(level0.data() + y * packed_row, pixels + y * src_stride, packed_row);
 
-    const std::uint32_t max_edge = t_ignore_max_edge ? 0u : g_texture_max_edge.load();
+    const std::uint32_t max_edge = t_ignore_max_edge ? 0u : texture_max_edge();
     if (max_edge > 0 && (width > max_edge || height > max_edge)) {
         const float scale = static_cast<float>(max_edge) / static_cast<float>((std::max)(width, height));
         const std::uint32_t nw = (std::max)(1u, static_cast<std::uint32_t>(width * scale + 0.5f));

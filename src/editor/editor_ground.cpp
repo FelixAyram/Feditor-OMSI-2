@@ -465,6 +465,8 @@ bool load_file_bgr(const std::filesystem::path& path, std::vector<std::uint8_t>&
     return ok;
 }
 
+} // namespace
+
 // OMSI ground masks: uncompressed 8-bit ALPHA DDS (DDPF_ALPHA, Berlin = 256×256).
 bool load_mask_a8(const std::filesystem::path& path, std::vector<std::uint8_t>& a8, int& w, int& h) {
     a8.clear();
@@ -514,6 +516,8 @@ bool load_mask_a8(const std::filesystem::path& path, std::vector<std::uint8_t>& 
     }
     return false;
 }
+
+namespace {
 
 bool write_mask_a8_dds(const std::filesystem::path& path, const int w, const int h,
                        const std::vector<std::uint8_t>& a8) {

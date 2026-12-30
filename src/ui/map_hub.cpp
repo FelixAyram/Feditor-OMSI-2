@@ -161,7 +161,8 @@ void draw_browser() {
     }
     ImGui::PushStyleColor(ImGuiCol_WindowBg, theme::rgb(theme::crust, 0.985f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(40.f, 28.f));
-    const ImGuiWindowFlags fl = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings;
+    const ImGuiWindowFlags fl = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                (proton_window_open() ? ImGuiWindowFlags_NoBringToFrontOnFocus : 0); // (it stays below that one)
     if (ImGui::Begin("##feditor_map_browser", nullptr, fl)) {
         if (ImFont* tf = ui_font_title()) ImGui::PushFont(tf);
         ImGui::SetWindowFontScale(1.7f);
@@ -176,7 +177,7 @@ void draw_browser() {
         ImGui::SameLine();
         if (ImGui::Button(tr_lit("Actualizar"))) refresh_maps();
         ImGui::SameLine();
-        if (ImGui::Button(tr_lit("Cerrar (Esc)")) || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !s.new_map))
+        if (ImGui::Button(tr_lit("Cerrar (Esc)")) || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !s.new_map && !proton_window_open()))
             s.browser = false;
         // (what the old start window had besides the list)
         if (ImGui::Button(tr_lit("Cambiar carpeta de OMSI 2..."))) {
@@ -212,6 +213,9 @@ void draw_browser() {
             s.browser = false;
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Cierra este editor y abre Feditor para los niveles de BeamNG.drive."));
+        ImGui::SameLine(0.f, 24.f);
+        if (ImGui::Button("Proton Bus...")) open_proton_window(false);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Llevar un mapa de OMSI a Proton Bus Simulator, o traer uno de Proton."));
         if (!s.root_error.empty()) ImGui::TextColored(theme::rgb(theme::danger), "%s", s.root_error.c_str());
         ImGui::Dummy(ImVec2(0.f, 10.f));
 
@@ -287,6 +291,29 @@ void draw_browser() {
             }
             const char* t1 = tr_lit("Desde una línea de colectivo");
             const char* t2 = tr_lit("calles, casas, paradas y horarios");
+            const ImVec2 s1 = ImGui::CalcTextSize(t1), s2 = ImGui::CalcTextSize(t2);
+            dl->AddText(ImVec2(c.x - s1.x * 0.5f, p0.y + img_h + 10.f), col(theme::text), t1);
+            dl->AddText(ImVec2(c.x - s2.x * 0.5f, p0.y + img_h + 32.f), col(theme::muted), t2);
+        }
+        // to and from Proton Bus
+        {
+            place();
+            const ImVec2 p0 = ImGui::GetCursorScreenPos();
+            ImGui::InvisibleButton("##proton", ImVec2(card_w, card_h));
+            const bool hov = ImGui::IsItemHovered();
+            if (ImGui::IsItemClicked()) open_proton_window(true);
+            const ImVec2 p1(p0.x + card_w, p0.y + card_h);
+            dl->AddRectFilled(p0, p1, col(hov ? theme::surface_hi : theme::mantle), 12.f);
+            dl->AddRect(p0, p1, col(theme::warning, hov ? 1.f : 0.55f), 12.f, 0, 2.f);
+            const ImVec2 c(p0.x + card_w * 0.5f, p0.y + img_h * 0.5f + 6.f);
+            const ImU32 g = col(theme::warning, hov ? 1.f : 0.85f);
+            for (const float d : {-1.f, 1.f}) {
+                const float y = c.y + d * 13.f;
+                dl->AddLine(ImVec2(c.x - 46.f, y), ImVec2(c.x + 46.f, y), g, 6.f);
+                dl->AddTriangleFilled(ImVec2(c.x + d * 62.f, y), ImVec2(c.x + d * 42.f, y - 12.f), ImVec2(c.x + d * 42.f, y + 12.f), g);
+            }
+            const char* t1 = "Proton Bus";
+            const char* t2 = tr_lit("importar o exportar un mapa");
             const ImVec2 s1 = ImGui::CalcTextSize(t1), s2 = ImGui::CalcTextSize(t2);
             dl->AddText(ImVec2(c.x - s1.x * 0.5f, p0.y + img_h + 10.f), col(theme::text), t1);
             dl->AddText(ImVec2(c.x - s2.x * 0.5f, p0.y + img_h + 32.f), col(theme::muted), t2);
@@ -687,6 +714,7 @@ void open_restore_points() {
 
 fs::path omsi_root_for_merge() { return st().omsi_root; }
 fs::path live_map_dir() { return st().live_map; }
+fs::path maps_folder() { return maps_root() / "maps"; }
 void request_set_bus(const std::string& bus) {
     st().request.kind = Request::Kind::SetBus;
     st().request.bus = bus;

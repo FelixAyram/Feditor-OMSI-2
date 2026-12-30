@@ -376,6 +376,32 @@ bool read_slib_body(std::istream& in, SplineDefinition& def, const std::filesyst
     return static_cast<bool>(in);
 }
 
+void fill_ground_profiles(SplineDefinition& def) {
+    def.ground_profiles = def.height_profiles;
+    if (def.only_editor || def.height_profiles.empty()) return; // (none at all: a wire, a fence; as the author wants it)
+    const auto on = [](float x, float a, float b) { return x >= (std::min)(a, b) - 0.05f && x <= (std::max)(a, b) + 0.05f; };
+    bool bare = false;
+    for (const auto& p : def.paths) {
+        if (p.typ != 0) continue;
+        bool held = false, drawn = false;
+        for (const auto& h : def.height_profiles) held = held || on(p.lateral, h.left, h.right);
+        for (const auto& pr : def.profiles)
+            for (std::size_t k = 1; k < pr.size(); ++k)
+                drawn = drawn || (on(p.lateral, pr[k - 1].x, pr[k].x) && std::fabs(pr[k].x - pr[k - 1].x) > 0.3f &&
+                                  std::fabs((pr[k].z + pr[k - 1].z) * 0.5f - p.height) < 0.6f);
+        bare = bare || (!held && drawn);
+    }
+    if (!bare) return;
+    for (const auto& pr : def.profiles)
+        for (std::size_t k = 1; k < pr.size(); ++k) {
+            const auto &a = pr[k - 1], &b = pr[k];
+            const float span = std::fabs(b.x - a.x);
+            if (span < 0.02f || std::fabs(b.z - a.z) > span) continue;
+            if (a.x <= b.x) def.ground_profiles.push_back({a.x, b.x, a.z, b.z});
+            else def.ground_profiles.push_back({b.x, a.x, b.z, a.z});
+        }
+}
+
 std::shared_ptr<const SplineDefinition> try_load_slib(const std::filesystem::path& sli_path,
                                                     const std::filesystem::path& slib_path, std::uintmax_t sli_size,
                                                     std::filesystem::file_time_type sli_mtime, std::uint64_t sli_hash) {
@@ -393,6 +419,7 @@ std::shared_ptr<const SplineDefinition> try_load_slib(const std::filesystem::pat
 
     auto def = std::make_shared<SplineDefinition>();
     if (!read_slib_body(in, *def, sli_path)) return nullptr;
+    fill_ground_profiles(*def);
     return def;
 }
 
@@ -580,6 +607,7 @@ std::shared_ptr<const SplineDefinition> parse_sli_text(const std::filesystem::pa
         }
     }
 
+    fill_ground_profiles(*def);
     log::info("sli load " + sli_path.filename().string() + " paths=" + std::to_string(def->paths.size()) +
               " profiles=" + std::to_string(def->profiles.size()) +
               " holes=" + std::to_string(def->hole_profiles.size()) +

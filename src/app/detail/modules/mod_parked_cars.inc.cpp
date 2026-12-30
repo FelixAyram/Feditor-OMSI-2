@@ -453,7 +453,8 @@
         // A space that spawns no car (empty by the hash, or a car that cannot load) keeps its box: it is not a
         // carpark box hidden by a real car any more, only an [onlyeditor] helper (Vista > Objetos onlyeditor).
         // (not while the AI traffic parks in them: a car would stand inside a box)
-        const bool as_boxes = !(panel.imgui_state().ai_traffic_on && ai_life.park >= 0.5f);
+        static const bool s_test_ai = std::getenv("OMSI_AI_TRAFFIC") != nullptr; // (tests: the traffic without its button)
+        const bool as_boxes = !((panel.imgui_state().ai_traffic_on || s_test_ai) && ai_life.park >= 0.5f);
         if (on && !parked_none.empty()) {
             static double s_box_t = -1.0;
             static std::size_t s_box_n = 0;

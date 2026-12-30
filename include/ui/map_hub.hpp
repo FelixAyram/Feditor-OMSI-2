@@ -39,6 +39,9 @@ void draw_disk_window();
 // Maps to and from Proton Bus Simulator (proton_window.cpp)
 void open_proton_window(bool import);
 void draw_proton_window();
+[[nodiscard]] bool proton_window_open();
+// <OMSI>\maps of the browser (its own OMSI folder if one was chosen there)
+[[nodiscard]] std::filesystem::path maps_folder();
 // The error logs, ready to be sent (send_log_window.cpp)
 void open_send_log_window();
 void draw_send_log_window();

@@ -63,6 +63,8 @@ bool paint_terrain_brush(std::vector<float>& heights, float size_meters, float l
 // OMSI 2 parity: maps/<map>/texture/map/<tile.map>.<N>.dds — 8-bit alpha mask (layer N≥1).
 // TMapKachel.GetGroundTexPath: ExtractFilePath + "texture\\map\\" + FileName + "." + N + ".dds".
 [[nodiscard]] std::filesystem::path ground_layer_mask_path(const std::filesystem::path& map_path, int layer_index);
+// Its alpha, row by row from the tile's north edge down
+[[nodiscard]] bool load_mask_a8(const std::filesystem::path& path, std::vector<std::uint8_t>& a8, int& w, int& h);
 [[nodiscard]] bool tile_has_omsi_ground_masks(const std::filesystem::path& map_path, int max_layer_exclusive);
 
 // Paint / rubber into OMSI mask DDS for layer_index (≥1). Creates A8 DDS if missing.

@@ -147,6 +147,25 @@ struct In {
         };
         const auto stops = prefixes("busstops");
         for (const auto& [p, i] : prefixes("aivehicles")) cars.push_back(p);
+        // (or the way's places written in the file itself, one [number] each)
+        for (const auto& e : fs::directory_iterator(models / "aivehicles", ec)) {
+            if (!e.is_regular_file() || lower(path_utf8(e.path().extension())) != ".txt") continue;
+            const Ini i = read_ini(e.path());
+            if (!i.get("from_3d", "prefix").empty() || i.get("automatic_setup", "enabled", "1") == "0") continue;
+            std::map<int, V3> at;
+            for (const auto& [n, k] : i.s) {
+                const auto x = k.find("posx"), y = k.find("posy"), z = k.find("posz");
+                if (n.empty() || !std::all_of(n.begin(), n.end(), [](unsigned char c) { return std::isdigit(c) != 0; }) || n.size() > 6 || x == k.end() || z == k.end()) continue;
+                at[std::atoi(n.c_str())] = {number(x->second), number(z->second), y == k.end() ? 0.0 : number(y->second)};
+            }
+            if (at.size() < 2) continue;
+            const std::string id = "\n" + path_utf8(e.path().filename());
+            auto& d = dots[id];
+            for (const auto& [n, v] : at) d.push_back(v);
+            if (i.get("automatic_setup", "reverse", "0") == "1") std::reverse(d.begin(), d.end());
+            if (i.get("automatic_setup", "loop", "0") == "1") d.push_back(d.front());
+            cars.push_back(id);
+        }
         std::set<std::string> known;
         for (const auto& [p, i] : stops) known.insert(p);
         for (const auto& p : cars) known.insert(p);
@@ -247,13 +266,28 @@ struct In {
         return false;
     }
 
+    // The map's own ground, a sheet of grass or earth: the tiles' terrain takes its shape and its place.
+    [[nodiscard]] static bool is_soil(const Mesh3& m) {
+        const std::string n = lower(m.name);
+        bool named = false;
+        for (const char* k : {"grass", "terrain", "terreno", "terrein", "ground", "grama", "gramado", "pasto", "dirt_", "terra_", "suelo", "relevo"}) named = named || n.find(k) != std::string::npos;
+        if (!named || n.find("_transparent_") != std::string::npos) return false;
+        double level = 0, all = 0;
+        for (const auto& t : m.t) {
+            const V3 &a = m.v[t[0]], &b = m.v[t[1]], &c = m.v[t[2]];
+            const double nx = (b.y - a.y) * (c.z - a.z) - (b.z - a.z) * (c.y - a.y), ny = (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z), nz = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            all += std::sqrt(nx * nx + ny * ny + nz * nz), level += std::fabs(nz);
+        }
+        return all / 2 > 2000 && level > all * 0.6;
+    }
     // ---- the ground under it all ----
+    std::vector<Mesh3> soil;
     void make_ground() {
-        const auto rasterize = [&](const Mesh3& m, std::map<Key, std::vector<float>>& g) {
+        const auto rasterize = [&](const Mesh3& m, std::map<Key, std::vector<float>>& g, double steep = 0.6) {
             for (const auto& t : m.t) {
                 const V3 &a = m.v[t[0]], &b = m.v[t[1]], &c = m.v[t[2]];
                 const double nx = (b.y - a.y) * (c.z - a.z) - (b.z - a.z) * (c.y - a.y), ny = (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z), nz = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-                if (std::fabs(nz) < 0.6 * std::sqrt(nx * nx + ny * ny + nz * nz) || std::fabs(nz) < 1e-6) continue;
+                if (std::fabs(nz) < steep * std::sqrt(nx * nx + ny * ny + nz * nz) || std::fabs(nz) < 1e-6) continue;
                 const int x0 = static_cast<int>(std::ceil((std::min)({a.x, b.x, c.x}) / 5)), x1 = static_cast<int>(std::floor((std::max)({a.x, b.x, c.x}) / 5));
                 const int y0 = static_cast<int>(std::ceil((std::min)({a.y, b.y, c.y}) / 5)), y1 = static_cast<int>(std::floor((std::max)({a.y, b.y, c.y}) / 5));
                 if (static_cast<double>(x1 - x0) * (y1 - y0) > 4e6) continue;
@@ -277,8 +311,9 @@ struct In {
                     }
             }
         };
-        std::map<Key, std::vector<float>> hard, any;
-        for (const auto& [k, t] : tiles) hard[k].assign(3721, NAN), any[k].assign(3721, NAN);
+        std::map<Key, std::vector<float>> hard, any, own;
+        for (const auto& [k, t] : tiles) hard[k].assign(3721, NAN), any[k].assign(3721, NAN), own[k].assign(3721, NAN);
+        for (const auto& m : soil) rasterize(m, own, 0.1);
         for (const auto& m : solid) rasterize(m, lower(m.name).find("_gencol_") != std::string::npos ? hard : any);
         // one field for all of it: known where wheels stand, the rest spread from there
         Key lo{INT_MAX, INT_MAX}, hi{INT_MIN, INT_MIN};
@@ -290,6 +325,16 @@ struct In {
             for (int j = 0; j < 61; ++j)
                 for (int i = 0; i < 61; ++i)
                     if (const float z = g[static_cast<std::size_t>(j * 61 + i)]; !std::isnan(z)) cell((k.first - lo.first) * 60 + i, (k.second - lo.second) * 60 + j) = z;
+        // (the map's own ground is as it is; what wheels stand on lies over it)
+        std::vector<float> wheels(f), earth(f.size(), NAN);
+        for (const auto& [k, g] : own)
+            for (int j = 0; j < 61; ++j)
+                for (int i = 0; i < 61; ++i)
+                    if (const float z = g[static_cast<std::size_t>(j * 61 + i)]; !std::isnan(z)) {
+                        auto& c = cell((k.first - lo.first) * 60 + i, (k.second - lo.second) * 60 + j);
+                        earth[static_cast<std::size_t>(&c - f.data())] = z;
+                        if (std::isnan(c) || c > z + 3) c = z; // (3 m over it: a roof, a bridge)
+                    }
         std::queue<std::pair<int, int>> q;
         for (int y = 0; y < H; ++y)
             for (int x = 0; x < W; ++x)
@@ -312,7 +357,17 @@ struct In {
                 float z = cell(x, y);
                 for (int v = (std::max)(0, y - 1); v <= (std::min)(H - 1, y + 1); ++v)
                     for (int u = (std::max)(0, x - 1); u <= (std::min)(W - 1, x + 1); ++u) z = (std::min)(z, cell(u, v));
-                g[static_cast<std::size_t>(y) * static_cast<std::size_t>(W) + static_cast<std::size_t>(x)] = z - 0.25f;
+                const auto here = static_cast<std::size_t>(y) * static_cast<std::size_t>(W) + static_cast<std::size_t>(x);
+                g[here] = z - 0.25f;
+                if (std::isnan(earth[here])) continue;
+                g[here] = earth[here]; // as it is, and just under a street beside it
+                for (int v = (std::max)(0, y - 1); v <= (std::min)(H - 1, y + 1); ++v)
+                    for (int u = (std::max)(0, x - 1); u <= (std::min)(W - 1, x + 1); ++u) {
+                        const auto n = static_cast<std::size_t>(v) * static_cast<std::size_t>(W) + static_cast<std::size_t>(u);
+                        if (std::isnan(wheels[n]) || std::isnan(earth[n]) || wheels[n] > earth[n] + 3) continue;
+                        // (the slope from there to here is the earth's own)
+                        g[here] = (std::min)(g[here], wheels[n] - 0.12f + (earth[here] - earth[n]));
+                    }
             }
         for (const auto& [k, t] : tiles) {
             std::vector<float> r(3721);
@@ -320,7 +375,7 @@ struct In {
             for (int j = 0; j < 61; ++j)
                 for (int i = 0; i < 61; ++i) {
                     float z = g[static_cast<std::size_t>((k.second - lo.second) * 60 + j) * static_cast<std::size_t>(W) + static_cast<std::size_t>((k.first - lo.first) * 60 + i)];
-                    if (const float a = an[static_cast<std::size_t>(j * 61 + i)]; !std::isnan(a) && a > z - 12) z = (std::min)(z, a - 0.25f);
+                    if (const float a = an[static_cast<std::size_t>(j * 61 + i)]; !std::isnan(a) && a > z - 12 && std::isnan(own[k][static_cast<std::size_t>(j * 61 + i)])) z = (std::min)(z, a - 0.25f);
                     r[static_cast<std::size_t>(j * 61 + i)] = z;
                 }
             ground[k] = std::move(r);
@@ -516,7 +571,6 @@ struct In {
                     }
                     *to[j] = w->second;
                 }
-                std::swap(t.i1, t.i2); // (the game sees the faces that run with the clock)
                 p.m.triangles.push_back(t);
             }
         }
@@ -570,18 +624,55 @@ struct In {
             }
             p.push_back(v);
         }
+        if (p.size() < 2) return r;
+        // Its corners rounded, as the editor's own path autofill does: straight on, an arc that leaves one side the way it
+        // runs and comes into the next the same way, straight on.
+        struct Bit {
+            V3 a;
+            double h = 0, l = 0, radius = 0; // where it starts and the way it runs there; > 0: to the right
+        };
+        std::vector<Bit> bits;
+        double cut = 0; // of this side, what the last corner's arc took
+        for (std::size_t i = 0; i + 1 < p.size(); ++i) {
+            const double l = flat(p[i], p[i + 1]), h = heading(p[i], p[i + 1]), g = (p[i + 1].z - p[i].z) / l;
+            double take = 0, turn = 0;
+            if (i + 2 < p.size()) {
+                turn = wrap(heading(p[i + 1], p[i + 2]) - h);
+                if (std::fabs(turn) > 0.5 && std::fabs(turn) < 150) take = (std::min)({l * 0.48, flat(p[i + 1], p[i + 2]) * 0.48, 18.0});
+            }
+            const double sn = std::sin(h * kPi / 180), cs = std::cos(h * kPi / 180), end = l - take;
+            const auto at = [&](double d) { return V3{p[i].x + sn * d, p[i].y + cs * d, p[i].z + g * d}; };
+            const int n = (std::max)(1, static_cast<int>(std::ceil((end - cut) / 25))); // (short ones follow the hills)
+            if (end - cut > 0.05)
+                for (int k = 0; k < n; ++k) bits.push_back({at(cut + (end - cut) * k / n), h, (end - cut) / n, 0});
+            if (take > 0) {
+                const double radius = take / std::tan(std::fabs(turn) * kPi / 360), arc = radius * std::fabs(turn) * kPi / 180;
+                const int m = (std::max)(1, static_cast<int>(std::ceil(arc / 12)));
+                for (int k = 0; k < m; ++k) { // from its start along the circle
+                    const double d = std::fabs(turn) * k / m * kPi / 180, side = turn > 0 ? 1 : -1, on = radius * std::sin(d), off = side * radius * (1 - std::cos(d));
+                    V3 a = at(end);
+                    a.x += sn * on + cs * off, a.y += cs * on - sn * off, a.z += (p[i + 1].z - a.z) * (std::min)(1.0, on / take);
+                    bits.push_back({a, h + turn * k / m, arc / m, side * radius});
+                }
+            }
+            cut = take;
+        }
+        bits.push_back({p.back(), 0, 0, 0});
+        for (auto& b : bits) b.a.z = street_under(b.a);
         double s = 0;
         map::SplineInst* was = nullptr;
         Key was_tile{};
-        for (std::size_t i = 0; i + 1 < p.size(); ++i) {
-            const Key k = tile_at(p[i]);
+        for (std::size_t i = 0; i + 1 < bits.size(); ++i) {
+            const Bit& b = bits[i];
+            const Key k = tile_at(b.a);
             if (!tiles.count(k)) continue;
             map::SplineInst q{};
             q.sli_path = sli;
             q.id = next_id++;
-            q.position = {static_cast<float>(p[i].x - k.first * kTile), static_cast<float>(p[i].y - k.second * kTile), static_cast<float>(p[i].z - 0.1), 1.f};
-            const double h = heading(p[i], p[i + 1]), l = flat(p[i], p[i + 1]), g = (p[i + 1].z - p[i].z) / l * 100;
-            q.heading_deg = static_cast<float>(h < 0 ? h + 360 : h);
+            q.position = {static_cast<float>(b.a.x - k.first * kTile), static_cast<float>(b.a.y - k.second * kTile), static_cast<float>(b.a.z - 0.1), 1.f};
+            const double h = std::fmod(b.h + 720, 360.0), l = b.l, g = (bits[i + 1].a.z - b.a.z) / l * 100;
+            q.heading_deg = static_cast<float>(h);
+            q.radius = static_cast<float>(b.radius);
             q.length = static_cast<float>(l);
             q.start_grad = q.end_grad = static_cast<float>(g);
             auto& list = tiles[k].splines;
@@ -604,7 +695,9 @@ struct In {
         std::vector<Tri> t;
         std::map<std::array<int, 3>, std::uint32_t> weld;
         for (const auto& m : ms) {
-            if (lower(m.name).find("parada") != std::string::npos) continue; // (Feditor's own marks of the stops)
+            const auto low = lower(m.name);
+            if (low.find("parada") != std::string::npos || low.find("_gps_borda") != std::string::npos || low.find("_gps_seta") != std::string::npos || low.find("_gps_numero") != std::string::npos)
+                continue; // (marks of the stops, the ribbon's border, its arrows and numbers)
             std::vector<std::uint32_t> to;
             for (const auto& p : m.v) {
                 const std::array<int, 3> k{static_cast<int>(std::lround(p.x * 5)), static_cast<int>(std::lround(p.y * 5)), static_cast<int>(std::lround(p.z * 2))};
@@ -723,7 +816,7 @@ struct In {
             if (g == gps.end()) continue;
             auto way = ribbon(g->second, e.p);
             if (way.size() < 2) continue;
-            for (auto& p : way) p.z = floor_of(p); // (the ribbon floats)
+            for (auto& p : way) p.z = street_under(p, true); // (the ribbon floats, on some maps far above it all)
             const auto pieces = lay(way, sli);
             if (pieces.empty()) continue;
             Kept k;
@@ -792,7 +885,6 @@ struct In {
             for (const auto& c : cars)
                 if (const auto it = dots.find(c); it != dots.end() && it->second.size() >= 2) {
                     auto w = it->second;
-                    for (auto& p : w) p.z = floor_of(p);
                     ways += !lay(w, sli).empty();
                 }
         // the splines' numbers are known only now that all of them lie there
@@ -856,6 +948,12 @@ struct In {
     std::unordered_map<std::int64_t, std::vector<std::pair<int, int>>> hard_at;
     static std::int64_t cell_key(int x, int y) { return static_cast<std::int64_t>(x) << 32 ^ static_cast<std::uint32_t>(y); }
     void index_floor() {
+        for (const auto& m : solid) {
+            const auto n = lower(m.name);
+            const auto has = [&](std::initializer_list<const char*> k) { return std::any_of(k.begin(), k.end(), [&](const char* q) { return n.find(q) != std::string::npos; }); };
+            street_mesh.push_back(has({"lane_", "asphalt", "asfalt", "road", "street", "calle", "cruce", "rua_", "_rua", "pista", "avenida", "estrada", "paralelep"}) ? 1
+                                  : has({"fachada", "casa", "house", "empena", "telha", "laje", "muro", "predio", "build", "roof", "wall", "tejas", "pared", "cobertura", "fecho", "sobrado"}) ? 0 : 2);
+        }
         for (std::size_t i = 0; i < solid.size(); ++i) {
             if (lower(solid[i].name).find("_gencol_") == std::string::npos) continue;
             const auto& m = solid[i];
@@ -868,6 +966,30 @@ struct In {
                     for (int x = x0; x <= x1; ++x) hard_at[cell_key(x, y)].push_back({static_cast<int>(i), static_cast<int>(j)});
             }
         }
+    }
+    // The street at a place: one named so before any other surface, never a roof; none there: the ground.
+    std::vector<char> street_mesh; // of `solid`: 1 a street, 2 may be one, 0 a house
+    [[nodiscard]] double street_under(const V3& p, bool from_above = false) const {
+        double best = 1e9, z = NAN;
+        if (const auto it = hard_at.find(cell_key(static_cast<int>(std::floor(p.x / 10)), static_cast<int>(std::floor(p.y / 10)))); it != hard_at.end())
+            for (const auto& [i, j] : it->second) {
+                const char kind = street_mesh[static_cast<std::size_t>(i)];
+                if (!kind) continue;
+                const auto& m = solid[static_cast<std::size_t>(i)];
+                const auto& t = m.t[static_cast<std::size_t>(j)];
+                const V3 &a = m.v[t[0]], &b = m.v[t[1]], &c = m.v[t[2]];
+                const double n = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                if (std::fabs(n) < 1e-6) continue;
+                const double u = ((b.x - p.x) * (c.y - p.y) - (b.y - p.y) * (c.x - p.x)) / n, v = ((c.x - p.x) * (a.y - p.y) - (c.y - p.y) * (a.x - p.x)) / n, w = 1 - u - v;
+                if (u < -0.001 || v < -0.001 || w < -0.001) continue;
+                const double h = u * a.z + v * b.z + w * c.z;
+                if (!from_above && std::fabs(h - p.z) > 6) continue;
+                const double d = std::fabs(h - p.z) + (kind == 1 ? 0 : 1000);
+                if (d < best) best = d, z = h;
+            }
+        if (!std::isnan(z)) return z;
+        const double g = height(p);
+        return from_above || std::fabs(g - p.z) < 6 ? g + 0.05 : p.z;
     }
     [[nodiscard]] double floor_of(const V3& p) const {
         const auto it = hard_at.find(cell_key(static_cast<int>(std::floor(p.x / 10)), static_cast<int>(std::floor(p.y / 10))));
@@ -936,6 +1058,9 @@ struct In {
             auto& t = tiles[{r.grid_x, r.grid_y}];
             t.path = r.tile_path, t.grid_x = r.grid_x, t.grid_y = r.grid_y;
         }
+        for (auto& m : solid)
+            if (is_soil(m)) soil.push_back(std::move(m)), m.t.clear();
+        std::erase_if(solid, [](const Mesh3& m) { return m.t.empty(); });
         index_floor();
         make_ground();
         for (const auto& [k, g] : ground)
@@ -978,10 +1103,11 @@ struct In {
         if (auto im = rg::load_image(base / "preview.png"); im.ok()) { // 370 x 280, as the game's choosers have it
             rg::Image o;
             o.w = 370, o.h = 280;
-            const double s = (std::min)(im.w / 370.0, im.h / 280.0);
+            const double s = (std::max)(im.w / 370.0, im.h / 280.0); // (all of it: its name is written on it)
             for (int y = 0; y < o.h; ++y)
                 for (int x = 0; x < o.w; ++x) {
-                    const auto c = im.at(static_cast<int>((x - 185) * s + im.w / 2.0), static_cast<int>((y - 140) * s + im.h / 2.0));
+                    const int u = static_cast<int>(std::floor((x - 185) * s + im.w / 2.0)), v = static_cast<int>(std::floor((y - 140) * s + im.h / 2.0));
+                    const auto c = u < 0 || v < 0 || u >= im.w || v >= im.h ? rg::Rgb{24, 26, 30} : im.at(u, v);
                     o.bgr.push_back(static_cast<std::uint8_t>(c.b)), o.bgr.push_back(static_cast<std::uint8_t>(c.g)), o.bgr.push_back(static_cast<std::uint8_t>(c.r));
                 }
             (void)rg::save_jpeg(map_dir / "picture.jpg", o);
