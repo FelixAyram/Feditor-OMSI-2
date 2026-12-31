@@ -60,6 +60,10 @@
                                 a.parent_id = parent.id;
                                 a.attach_point_index = panel.attach_point();
                                 edit_attachments.push_back(a);
+                                // sync_object_gpu moves the child's existing meshes
+                                // to the attach pose; mark it spawned or the
+                                // attachment spawner appends a second copy.
+                                attach_spawned.insert(child.id);
                                 sync_object_gpu(child);
                                 persist_editor_xy(child.position.x, child.position.y);
                                 show_object_at(static_cast<std::size_t>(selected_object));
