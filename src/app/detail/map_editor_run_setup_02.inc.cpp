@@ -751,9 +751,14 @@
             sp.tx = child.position.x;
             sp.ty = child.position.y;
             sp.tz = child.position.z;
+            // Each place keeps its own mesh root; applying the first mesh's
+            // root to every place doubles multi-mesh objects (traffic lights).
             XMMATRIX mesh_world = child_world;
-            if (child_sco && !child_sco->meshes.empty() && child_sco->meshes.front().is_o3d) {
-                if (auto mapped = o3d::load_mapped_shared(child_sco->meshes.front().mesh_file)) {
+            if (child_sco && sp.sco_mesh_index >= 0 &&
+                static_cast<std::size_t>(sp.sco_mesh_index) < child_sco->meshes.size() &&
+                child_sco->meshes[static_cast<std::size_t>(sp.sco_mesh_index)].is_o3d) {
+                const auto& mesh_ref = child_sco->meshes[static_cast<std::size_t>(sp.sco_mesh_index)];
+                if (auto mapped = o3d::load_mapped_shared(mesh_ref.mesh_file)) {
                     const auto root = o3d::o3d_unity_root_transform(mapped->mesh().object_rows());
                     mesh_world = ma4_to_xm(root) * child_world;
                 }
