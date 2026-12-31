@@ -421,6 +421,16 @@
                         o.position.y = ey;
                     }
                     o.position.z = ev.object_edit.z;
+                    // An attached child's panel rotation is its world rotation; the
+                    // [attachObj] record drives the render, so carry the panel delta
+                    // into the record's extra rotation or the edit is silently lost.
+                    for (auto& a : edit_attachments) {
+                        if (a.child_id != o.id) continue;
+                        a.extra_rot_x += ev.object_edit.rot - o.rotation_deg.x;
+                        a.extra_rot_y2 += ev.object_edit.pitch - o.rotation_deg.y;
+                        a.extra_rot_z += ev.object_edit.bank - o.rotation_deg.z;
+                        break;
+                    }
                     o.rotation_deg.x = ev.object_edit.rot;
                     o.rotation_deg.y = ev.object_edit.pitch;
                     o.rotation_deg.z = ev.object_edit.bank;
@@ -3209,7 +3219,17 @@
                         const float dx = hit->x - o.position.x;
                         const float dy = hit->y - o.position.y;
                         if (dx * dx + dy * dy > 1.e-4f) {
-                            o.rotation_deg.x = snap_yaw(std::atan2(dx, dy) * (180.f / 3.14159265f));
+                            const float new_yaw =
+                                snap_yaw(std::atan2(dx, dy) * (180.f / 3.14159265f));
+                            // Attached child: the [attachObj] record drives the
+                            // render, so carry the yaw delta into its extra
+                            // rotation; sync_object_gpu then moves the existing meshes.
+                            for (auto& a : edit_attachments) {
+                                if (a.child_id != o.id) continue;
+                                a.extra_rot_x += new_yaw - o.rotation_deg.x;
+                                break;
+                            }
+                            o.rotation_deg.x = new_yaw;
                             sync_object_gpu(o);
                         }
                     } else if (selected_spline >= 0 &&
