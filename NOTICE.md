@@ -65,6 +65,20 @@ Where the generated houses stand and how high they are (`src/routegen/footprints
 building outlines © OpenStreetMap contributors, **Overture Maps Foundation**, Microsoft, Google Open Buildings and Esri
 (ODbL), and building heights from Google's **Open Buildings 2.5D Temporal** data set (CC BY 4.0 / ODbL). The offline street backups are Geofabrik's extracts of OpenStreetMap (ODbL).
 
+Where a country or a city publishes better measurements, a new map uses them (`src/routegen/city_models.*`,
+`src/routegen/place_data.*`; nothing of it is bundled, each piece is downloaded while the map is made):
+
+- Ground heights: **Mapterhorn** (https://mapterhorn.com; each country's own survey, listed at https://mapterhorn.com/attribution)
+  and the **Lands Department of the Hong Kong SAR** (CSDI Portal, https://portal.csdi.gov.hk), which also gives Hong Kong's buildings.
+- Buildings: **3DBAG** by the 3D geoinformation group of TU Delft and 3DGI (CC BY 4.0), **IGN** BD TOPO (France, Licence Ouverte 2.0),
+  the **Estonian Land and Spatial Development Board** (ETAK), the **City of New York** (NYC Open Data), **Geobasis NRW**, the
+  **Bayerische Vermessungsverwaltung** (CC BY 4.0), **GeoBasis-DE / LVermGeoRP** (dl-de/by-2-0), **Geoportal Berlin** (dl-de/zero-2-0),
+  **GeoBasis-DE / LGB** (dl-de/by-2-0), Project **PLATEAU** (MLIT, Japan, CC BY 4.0; its photographed fronts too), **GeoSampa**
+  (Prefeitura de São Paulo) and **Buenos Aires Data** (GCBA, "Tejido urbano", CC BY 2.5 AR). Most were found through the list
+  **awesome-citygml** (https://github.com/OloOcki/awesome-citygml).
+- Lines of other years: the history of **OpenStreetMap** and **OpenHistoricalMap** (https://www.openhistoricalmap.org), and old
+  GTFS files kept by the **Mobility Database**; each belongs to the agency that published it.
+
 The street tools (`src/editor/street_*.cpp`,
 `src/app/detail/modules/mod_street_tools.inc.cpp`, `mod_street_more.inc.cpp`: level crossings with their lights, barriers and bell, humps, ends of
 streets, garage entrances, Metrobus, bridges, stops, green wave...) are ported from or follow **OpenAgus / openMapper** —

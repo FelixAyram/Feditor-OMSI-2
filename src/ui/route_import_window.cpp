@@ -11,6 +11,7 @@
 #include "omsi/utf8_win32.hpp"
 #include "routegen/extend.hpp"
 #include "routegen/line_index.hpp"
+#include "routegen/old_lines.hpp"
 #include "routegen/osm_data.hpp"
 #include "ui/i18n.hpp"
 #include "ui/map_hub.hpp"
@@ -84,6 +85,19 @@ struct ImportState {
     };
     std::future<Linked> link_job;
     std::string link_said; // what came of it
+    struct Old { // «Líneas de otros años»
+        char city[64]{}, line[64]{};
+        int year = 2014;
+        std::shared_ptr<rg::OldSweep> sweep;
+        std::future<void> job;
+        std::vector<rg::OldLine> lines; // as in the sweep, to be drawn without waiting
+        std::string now, error;
+        std::vector<std::string> silent;
+        int seen = -1;
+        std::map<std::string, std::vector<rg::LineVariant>> got; // of each line ticked, what the map takes
+        std::string taking;
+        std::future<std::pair<std::vector<rg::LineVariant>, std::string>> take;
+    } old;
     char folder[128]{};
     char hk_api_key[512]{};
     bool far_away = false; // the last one ticked is in another city than those chosen before
@@ -118,6 +132,7 @@ struct ImportState {
         SecureZeroMemory(hk_api_key, sizeof(hk_api_key));
         finder.stop(); // (first: what follows may wait for a thread)
         for (auto& t : takes) t->sweep->stop = true;
+        if (old.sweep) old.sweep->stop = true;
     } // (a download under way does not hold the exit)
 };
 ImportState& is() {
@@ -717,6 +732,121 @@ void draw_by_hand(const std::string& ref) {
     tip(tr_lit("Para una línea que nadie publica: marcás en el mapa por dónde va y dónde para, y Feditor arma el resto. No es un recorrido oficial."));
 }
 
+// «Líneas de otros años»: the ones that run no more, as they were.
+void draw_old() {
+    auto& s = is();
+    auto& o = s.old;
+    if (!ImGui::TreeNodeEx(tr_lit("Líneas de otros años"), ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth)) {
+        tip(tr_lit("Líneas como eran en otro año, aunque ya no existan."));
+        return;
+    }
+    const auto done = [](auto& f) { return f.valid() && f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; };
+    ImGui::PushID("old");
+    const float em = ImGui::GetFontSize(), gap = ImGui::GetStyle().ItemSpacing.x, wide = ImGui::GetContentRegionAvail().x;
+    const bool busy = o.job.valid();
+    ImGui::BeginDisabled(busy);
+    ImGui::SetNextItemWidth(wide - em * 15.f - gap * 2);
+    bool go = ImGui::InputTextWithHint("##city", tr_lit("Ciudad"), o.city, sizeof(o.city), ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(em * 7.f);
+    go |= ImGui::InputTextWithHint("##line", tr_lit("Línea"), o.line, sizeof(o.line), ImGuiInputTextFlags_EnterReturnsTrue);
+    tip(tr_lit("El número o el nombre. Vacío: todas las de la ciudad."));
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(em * 8.f);
+    ImGui::InputInt("##year", &o.year, 1, 5);
+    static const int s_this_year = [] { SYSTEMTIME t{}; GetLocalTime(&t); return static_cast<int>(t.wYear); }();
+    o.year = (std::clamp)(o.year, 1890, s_this_year);
+    tip(tr_lit("El año que querés."));
+    ImGui::EndDisabled();
+    if (busy) {
+        if (ImGui::Button((std::string(tr_lit("Detener")) + "##old").c_str())) o.sweep->stop = true;
+    } else {
+        ImGui::BeginDisabled(!o.city[0]);
+        go |= ImGui::Button((std::string(tr_lit("Buscar")) + "##old").c_str());
+        ImGui::EndDisabled();
+        if (go && o.city[0]) {
+            o.sweep = std::make_shared<rg::OldSweep>();
+            o.lines.clear(), o.error.clear(), o.silent.clear(), o.seen = -1;
+            o.job = std::async(std::launch::async, [w = o.sweep, city = std::string(o.city), line = std::string(o.line), y = o.year, cache = omsi_root_for_merge() / ".feditor" / "gtfs"] {
+                rg::search_old_lines(city, line, y, cache, w);
+            });
+        }
+    }
+    if (o.sweep) {
+        std::lock_guard<std::mutex> lk(o.sweep->mu);
+        if (o.sweep->version != o.seen) o.seen = o.sweep->version, o.lines = o.sweep->lines;
+        o.now = o.sweep->now, o.error = o.sweep->error, o.silent = o.sweep->silent;
+    }
+    if (done(o.job)) o.job.get();
+    if (busy) {
+        char b[200];
+        std::snprintf(b, sizeof(b), "%s  %s  %.1f MB", tr_lit("Buscando..."), o.now.c_str(), static_cast<double>(o.sweep->bytes) / 1e6);
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", fit(b, ImGui::GetContentRegionAvail().x).c_str());
+    }
+    if (done(o.take)) {
+        auto [v, e] = o.take.get();
+        o.error.clear();
+        if (v.empty()) {
+            if (o.sweep) {
+                std::lock_guard<std::mutex> lk(o.sweep->mu);
+                o.sweep->error = e;
+            }
+        } else {
+            for (const auto& l : v) s.choose(l, true);
+            if (s.source == 0 && s.cc.empty()) s.cc = v[0].cc;
+            o.got[o.taking] = std::move(v);
+        }
+        o.taking.clear();
+    }
+    const auto key = [](const rg::OldLine& l) { return std::to_string(l.from) + "|" + std::to_string(l.year) + "|" + std::to_string(l.v.osm_id) + "|" + l.v.gtfs_shape + "|" + path_utf8(l.v.gtfs_zip); };
+    if (!o.lines.empty()) {
+        ImGui::BeginChild("##old_lines", ImVec2(0.f, (std::min)(static_cast<float>(o.lines.size()), 7.f) * ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().WindowPadding.y * 2), ImGuiChildFlags_Borders);
+        ImGuiListClipper clip;
+        clip.Begin(static_cast<int>(o.lines.size()), ImGui::GetFrameHeightWithSpacing());
+        while (clip.Step())
+            for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+                const auto& l = o.lines[static_cast<std::size_t>(i)];
+                const std::string k = key(l);
+                std::string when = l.from == 0 ? std::to_string(l.year) : l.since.empty() && l.until.empty() ? std::string() : l.since + " - " + l.until;
+                std::string t = l.v.ref + "   " + ends_of(l.v) + "  ·  " + when;
+                if (const auto& w = l.v.op.empty() ? l.v.network : l.v.op; !w.empty()) t += "  ·  " + w;
+                const auto got = o.got.find(k);
+                bool on = got != o.got.end() && std::any_of(got->second.begin(), got->second.end(), [&](const rg::LineVariant& c) { return s.chosen_at(c) >= 0; });
+                ImGui::PushID(i);
+                ImGui::BeginDisabled(o.take.valid());
+                if (o.taking == k) t = std::string(tr_lit("Descargando...")) + "  " + t;
+                if (ImGui::Checkbox((fit(t, ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - 8.f) + "###old").c_str(), &on)) {
+                    if (got != o.got.end()) {
+                        for (const auto& c : got->second) s.choose(c, on);
+                    } else if (on) {
+                        o.taking = k;
+                        o.take = std::async(std::launch::async, [l, dir = omsi_root_for_merge() / ".feditor" / "lineas_viejas"] {
+                            std::string e;
+                            auto v = rg::take_old_line(l, dir, e);
+                            return std::pair{std::move(v), std::move(e)};
+                        });
+                    }
+                }
+                ImGui::EndDisabled();
+                ImGui::PopID();
+                tip((t + (l.v.name.empty() ? "" : "\n" + l.v.name) + "\n" + (l.from == 0 ? "OpenStreetMap" : l.from == 1 ? "OpenHistoricalMap" : "GTFS")).c_str());
+            }
+        ImGui::EndChild();
+        if (!s.chosen.empty()) {
+            char b[96];
+            std::snprintf(b, sizeof(b), tr_lit("Marcadas para el mapa: %d"), static_cast<int>(s.chosen.size()));
+            ImGui::TextUnformatted(b);
+        }
+    }
+    if (!o.error.empty()) say(o.error.c_str(), theme::rgb(theme::warning));
+    for (const auto& w : o.silent)
+        if (!busy) say((std::string(tr_lit("No respondió: ")) + w).c_str(), theme::rgb(theme::warning));
+    if (!busy && o.sweep && o.lines.empty() && o.error.empty()) say(tr_lit("No hay nada guardado de esa línea en ese año. Probá otro año, o dibujala con «Armá tu línea»."), theme::rgb(theme::warning));
+    say_dim(tr_lit("Desde 2012 sale de la historia de OpenStreetMap. De antes, como 2007, sólo hay lo que esté en OpenHistoricalMap o en archivos viejos. Las calles son las de hoy y los horarios, inventados."));
+    ImGui::PopID();
+}
+
 // The other ways in: a file of one's own, a link.
 void draw_more(bool& next) {
     auto& s = is();
@@ -762,6 +892,7 @@ void draw_more(bool& next) {
     ImGui::EndDisabled();
     if (!can && !s.link_job.valid()) tip(tr_lit("Falta pegar el link o el número de la relación."));
     if (s.link_job.valid()) say_dim(tr_lit("Buscando..."));
+    draw_old();
     ImGui::PushID("more"); // (the same button may be higher up)
     draw_by_hand({});
     ImGui::PopID();
@@ -1209,6 +1340,9 @@ void step_what() {
     (void)draw_object_list(o, omsi_root_for_merge());
     draw_texture_source(o.textures, omsi_root_for_merge());
     draw_street_paint(o.paint);
+    draw_drive_side(o.side);
+    draw_spline_pack(omsi_root_for_merge(), o.pack);
+    draw_city_models(omsi_root_for_merge());
     (void)draw_decor(o.decor);
     draw_train_source(omsi_root_for_merge(), o.train, o.tram);
 }

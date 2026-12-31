@@ -1029,6 +1029,19 @@ void run_merge(const Plan& plan, Progress& pr) {
             return d;
         };
         std::unordered_map<std::int32_t, std::int64_t> id_cell; // new id -> dest cell
+        // Something put by mistake kilometres away from its own tile stays on that tile, as far from it as it was: with a
+        // tile of its own out there the new map was as wide as the way to it, and the ground could not be joined.
+        std::unordered_set<std::int64_t> own;
+        for (int m = 0; m < 2; ++m) {
+            MapPreview pv;
+            pv.tiles = preview_tiles_of(S[m]);
+            pv.pivot_x = S[m].pivot_x;
+            pv.pivot_y = S[m].pivot_y;
+            for (const auto& c : covered_cells(pv, m == 0 ? plan.pa : plan.pb))
+                for (int a = -1; a <= 1; ++a)
+                    for (int b = -1; b <= 1; ++b) own.insert(key2(c.first + a, c.second + b));
+        }
+        int strays = 0;
         int dropped = 0, orphans = 0;
         for (int m = 0; m < 2; ++m)
             for (int t = 0; t < static_cast<int>(S[m].tiles.size()); ++t) {
@@ -1038,7 +1051,13 @@ void run_merge(const Plan& plan, Progress& pr) {
                     if (gr.kind != GK::Spline && gr.kind != GK::Object) continue;
                     double wx, wy;
                     X[m].fwd(st.ox + gr.x, st.oy + gr.y, wx, wy);
-                    const auto cx = static_cast<std::int32_t>(std::floor(wx / kCell)), cy = static_cast<std::int32_t>(std::floor(wy / kCell));
+                    auto cx = static_cast<std::int32_t>(std::floor(wx / kCell)), cy = static_cast<std::int32_t>(std::floor(wy / kCell));
+                    if (!own.count(key2(cx, cy))) {
+                        double hx, hy;
+                        X[m].fwd(st.ox + st.size / 2, st.oy + st.size / 2, hx, hy);
+                        cx = static_cast<std::int32_t>(std::floor(hx / kCell)), cy = static_cast<std::int32_t>(std::floor(hy / kCell));
+                        ++strays;
+                    }
                     ItemRef r{m, t, g, wx - cx * kCell, wy - cy * kCell};
                     auto& d = tile_at(cx, cy);
                     (gr.kind == GK::Spline ? d.splines : d.items).push_back(r);
@@ -1277,6 +1296,7 @@ void run_merge(const Plan& plan, Progress& pr) {
             if ((ti % 16) == 0) pr.frac = 0.42f + 0.16f * static_cast<float>(ti) / static_cast<float>(order.size());
         }
         rep(std::to_string(n_spl) + " splines y " + std::to_string(n_obj) + " objetos ubicados");
+        if (strays) rep("Aviso: " + std::to_string(strays) + " objetos estaban muy lejos de su tile: siguen en el suyo");
         if (dropped) rep("Aviso: " + std::to_string(dropped) + " adjuntos de spline sin spline válida (omitidos)");
         if (orphans) rep("Aviso: " + std::to_string(orphans) + " adjuntos sin objeto padre (omitidos)");
 
@@ -1292,18 +1312,42 @@ void run_merge(const Plan& plan, Progress& pr) {
             }
             const std::int64_t W = static_cast<std::int64_t>(gx1 - gx0 + 1) * (kDim - 1) + 1;
             const std::int64_t H = static_cast<std::int64_t>(gy1 - gy0 + 1) * (kDim - 1) + 1;
-            if (W * H > 80'000'000) return fail("los mapas están demasiado lejos entre sí para unir el terreno");
-            std::vector<float> hg(static_cast<std::size_t>(W * H), 0.f);
-            std::vector<std::uint8_t> state(static_cast<std::size_t>(W * H), 0); // 0 outside, 1 unknown, 2 known
+            // Only the ground there is, by blocks of a tile: two maps may lie as far from each other as one likes.
+            constexpr std::int64_t kB = kDim - 1;
+            struct Block {
+                std::int64_t bx, by;
+                std::vector<float> h;
+                std::vector<std::uint8_t> s; // 0 outside, 1 unknown, 2 known
+            };
+            std::vector<Block> blocks;
+            std::unordered_map<std::int64_t, std::size_t> block_at;
+            for (auto* d : order)
+                for (int a = 0; a <= 1; ++a)
+                    for (int b = 0; b <= 1; ++b) { // (its last row and column are the next ones' first)
+                        const std::int64_t bx = d->gx - gx0 + a, by = d->gy - gy0 + b;
+                        if (block_at.try_emplace(key2(static_cast<std::int32_t>(bx), static_cast<std::int32_t>(by)), blocks.size()).second) blocks.push_back({bx, by, {}, {}});
+                    }
+            std::sort(blocks.begin(), blocks.end(), [](const Block& a, const Block& b) { return a.by != b.by ? a.by < b.by : a.bx < b.bx; });
+            for (std::size_t i = 0; i < blocks.size(); ++i) {
+                blocks[i].h.assign(static_cast<std::size_t>(kB * kB), 0.f);
+                blocks[i].s.assign(static_cast<std::size_t>(kB * kB), 0);
+                block_at[key2(static_cast<std::int32_t>(blocks[i].bx), static_cast<std::int32_t>(blocks[i].by))] = i;
+            }
+            const auto cell_of = [&](std::int64_t x, std::int64_t y, std::size_t& k) -> Block* {
+                const auto it = block_at.find(key2(static_cast<std::int32_t>(x / kB), static_cast<std::int32_t>(y / kB)));
+                k = static_cast<std::size_t>(y % kB * kB + x % kB);
+                return it == block_at.end() ? nullptr : &blocks[it->second];
+            };
             const double step = kCell / (kDim - 1);
             for (auto* d : order) {
                 for (int j = 0; j < kDim; ++j)
                     for (int i = 0; i < kDim; ++i) {
                         const std::int64_t lx = static_cast<std::int64_t>(d->gx - gx0) * (kDim - 1) + i;
                         const std::int64_t ly = static_cast<std::int64_t>(d->gy - gy0) * (kDim - 1) + j;
-                        const std::size_t k = static_cast<std::size_t>(ly * W + lx);
-                        if (state[k]) continue;
-                        state[k] = 1;
+                        std::size_t k = 0;
+                        Block& bl = *cell_of(lx, ly, k);
+                        if (bl.s[k]) continue;
+                        bl.s[k] = 1;
                         const double wx = d->gx * kCell + i * step, wy = d->gy * kCell + j * step;
                         for (int m = 0; m < 2; ++m) {
                             double mx, my;
@@ -1312,47 +1356,54 @@ void run_merge(const Plan& plan, Progress& pr) {
                             if (t < 0) continue;
                             const auto& st = S[m].tiles[static_cast<std::size_t>(t)];
                             if (st.heights.size() != static_cast<std::size_t>(kDim * kDim)) continue;
-                            hg[k] = sample_heights(st.heights, st.size, mx - st.ox, my - st.oy) + static_cast<float>(X[m].dz);
-                            state[k] = 2;
+                            bl.h[k] = sample_heights(st.heights, st.size, mx - st.ox, my - st.oy) + static_cast<float>(X[m].dz);
+                            bl.s[k] = 2;
                             break;
                         }
                     }
             }
             // boundary of the known ground next to the gaps
-            std::vector<std::int64_t> bnd;
+            struct Edge {
+                std::int64_t x, y;
+                float h;
+            };
+            std::vector<Edge> bnd;
             std::int64_t unknown = 0;
-            for (std::int64_t y = 0; y < H; ++y)
-                for (std::int64_t x = 0; x < W; ++x) {
-                    const auto k = static_cast<std::size_t>(y * W + x);
-                    if (state[k] == 1) {
+            for (const Block& bl : blocks)
+                for (std::int64_t i = 0; i < kB * kB; ++i) {
+                    const auto k = static_cast<std::size_t>(i);
+                    const std::int64_t x = bl.bx * kB + i % kB, y = bl.by * kB + i / kB;
+                    if (bl.s[k] == 1) {
                         ++unknown;
                         continue;
                     }
-                    if (state[k] != 2) continue;
+                    if (bl.s[k] != 2) continue;
                     bool edge = false;
                     for (int dd = 0; dd < 4 && !edge; ++dd) {
                         const std::int64_t nx = x + kDx[dd], ny = y + kDy[dd];
                         if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-                        edge = state[static_cast<std::size_t>(ny * W + nx)] == 1;
+                        std::size_t q = 0;
+                        const Block* o = cell_of(nx, ny, q);
+                        edge = o && o->s[q] == 1;
                     }
-                    if (edge) bnd.push_back(static_cast<std::int64_t>(k));
+                    if (edge) bnd.push_back({x, y, bl.h[k]});
                 }
             if (unknown > 0) {
                 const std::size_t cap = 4000;
-                std::vector<std::int64_t> pts;
+                std::sort(bnd.begin(), bnd.end(), [](const Edge& a, const Edge& b) { return a.y != b.y ? a.y < b.y : a.x < b.x; });
                 const std::size_t stride = (std::max<std::size_t>)(1, bnd.size() / cap);
-                for (std::size_t i = 0; i < bnd.size(); i += stride) pts.push_back(bnd[i]);
                 std::vector<float> px, py, ph;
-                for (auto k : pts) {
-                    px.push_back(static_cast<float>(k % W));
-                    py.push_back(static_cast<float>(k / W));
-                    ph.push_back(hg[static_cast<std::size_t>(k)]);
+                for (std::size_t i = 0; i < bnd.size(); i += stride) {
+                    px.push_back(static_cast<float>(bnd[i].x));
+                    py.push_back(static_cast<float>(bnd[i].y));
+                    ph.push_back(bnd[i].h);
                 }
                 std::int64_t done = 0;
-                for (std::int64_t y = 0; y < H; ++y)
-                    for (std::int64_t x = 0; x < W; ++x) {
-                        const auto k = static_cast<std::size_t>(y * W + x);
-                        if (state[k] != 1) continue;
+                for (Block& bl : blocks)
+                    for (std::int64_t c = 0; c < kB * kB; ++c) {
+                        const auto k = static_cast<std::size_t>(c);
+                        if (bl.s[k] != 1) continue;
+                        const double x = static_cast<double>(bl.bx * kB + c % kB), y = static_cast<double>(bl.by * kB + c / kB);
                         double sw = 0.0, sh = 0.0;
                         for (std::size_t i = 0; i < px.size(); ++i) {
                             const double dx = px[i] - x, dy = py[i] - y;
@@ -1361,7 +1412,7 @@ void run_merge(const Plan& plan, Progress& pr) {
                             sw += w;
                             sh += w * ph[i];
                         }
-                        hg[k] = sw > 0.0 ? static_cast<float>(sh / sw) : static_cast<float>(X[0].dz);
+                        bl.h[k] = sw > 0.0 ? static_cast<float>(sh / sw) : static_cast<float>(X[0].dz);
                         if ((++done % 20000) == 0) pr.frac = 0.58f + 0.12f * static_cast<float>(done) / static_cast<float>(unknown);
                     }
                 rep(std::to_string(unknown) + " puntos de terreno nuevos fundidos entre los dos mapas");
@@ -1372,7 +1423,9 @@ void run_merge(const Plan& plan, Progress& pr) {
                     for (int i = 0; i < kDim; ++i) {
                         const std::int64_t lx = static_cast<std::int64_t>(d->gx - gx0) * (kDim - 1) + i;
                         const std::int64_t ly = static_cast<std::int64_t>(d->gy - gy0) * (kDim - 1) + j;
-                        h[static_cast<std::size_t>(j * kDim + i)] = hg[static_cast<std::size_t>(ly * W + lx)];
+                        std::size_t k = 0;
+                        const Block* bl = cell_of(lx, ly, k);
+                        h[static_cast<std::size_t>(j * kDim + i)] = bl->h[k];
                     }
                 const fs::path tp = out / (L"tile_" + std::to_wstring(d->gx) + L"_" + std::to_wstring(d->gy) + L".map");
                 if (!write_heights(tp, h)) return fail("no se pudo escribir el terreno de " + u8(tp.filename().wstring()));

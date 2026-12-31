@@ -1,8 +1,10 @@
 #pragma once
 // Generated textures, street splines and houses of the route map generator (route_map_gen.hpp).
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <thread>
 #include <set>
 #include <string>
 #include <string_view>
@@ -13,6 +15,15 @@
 #include "routegen/graph.hpp"
 
 namespace omsi::routegen {
+
+// (another program may have the file open for a moment: the game, a viewer, an antivirus)
+template <class F> bool insist(F&& f) {
+    for (int k = 0; k < 5; ++k) {
+        if (k) std::this_thread::sleep_for(std::chrono::milliseconds(80 * k));
+        if (f()) return true;
+    }
+    return false;
+}
 
 struct Rgb {
     float r = 0, g = 0, b = 0; // 0..255
@@ -46,6 +57,7 @@ constexpr int kTones = 6, kWalks = 6;
 [[nodiscard]] inline std::string plain_stem(RoadClass c) { return c.tone = c.walk = 0, c.stem(); }
 
 struct StreetStyle; // (street_look.hpp)
+class SplinePack;
 struct Palette {
     Rgb asphalt{92, 92, 94};
     Rgb sidewalk{168, 164, 156};
@@ -54,6 +66,7 @@ struct Palette {
     float ref = 0, ref_walk = 0; // how light the photo's usual street and sidewalk are (0: not measured)
     bool yellow_centre = false; // the double line between the two ways
     std::shared_ptr<const StreetStyle> style; // the place's photographed tiles and its lines (null: all drawn, as before)
+    std::shared_ptr<const SplinePack> pack; // the user's spline pack the streets' surface comes from (spline_pack.hpp; null: none)
 };
 
 struct SliLane {

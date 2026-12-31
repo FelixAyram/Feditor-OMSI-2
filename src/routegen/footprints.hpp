@@ -20,6 +20,20 @@ namespace omsi::routegen {
 
 using LatLon = std::pair<double, double>;
 
+// A building as it was photographed from the air: its faces with the piece of a picture each has (city_models.hpp).
+struct Skin {
+    struct Point {
+        float la, lo, z, u, v; // from the origin, degrees and metres; the picture's from its upper left corner
+    };
+    struct Face {
+        int image = -1; // -1: no picture has it
+        std::vector<Point> p; // counter-clockwise from outside
+    };
+    LatLon origin;
+    std::vector<std::string> images; // where each is: an address, a file, or "<file.zip>|<name in it>"
+    std::vector<Face> faces; // (their heights from its lowest point)
+};
+
 struct Footprint {
     std::uint64_t key = 0;     // a number of its own, the same every time
     std::vector<LatLon> outer; // (its courtyards are left out: a house here is one ring)
@@ -27,6 +41,9 @@ struct Footprint {
     int floors = 0;            // 0: nobody counted them
     std::string kind;          // as OpenStreetMap's building=* ("house", "retail"...; "": not known)
     std::string group;         // broader: "residential", "commercial", "industrial"...
+    std::shared_ptr<const Skin> skin; // with pictures of its own; null: none
+    bool surveyed = false;     // the place's own measurement
+    bool part = false;         // one of the pieces a building is measured in, each with its height: no building by itself
 };
 // Every building reaching into the boxes' map tiles (of some two kilometres a side). False: none could be had (err says
 // why); true with an err: some of them. Blocking; stop() is asked often.

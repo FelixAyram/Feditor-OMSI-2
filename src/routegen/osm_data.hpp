@@ -76,7 +76,8 @@ struct CityHit {
 // cc: only in that country ("" any)
 [[nodiscard]] std::vector<CityHit> find_cities(const std::string& city, std::string& err, const std::string& cc = {});
 [[nodiscard]] std::vector<LineVariant> search_lines(const CityHit& city, const std::string& line, std::string& err);
-[[nodiscard]] std::vector<Feed> find_feeds(const CityHit& city, const std::filesystem::path& cache, std::string& err);
+// gone: the ones withdrawn from the catalogue instead (old_lines.hpp).
+[[nodiscard]] std::vector<Feed> find_feeds(const CityHit& city, const std::filesystem::path& cache, std::string& err, bool gone = false);
 // A line as the list of its country has it (line_index.hpp).
 struct IndexLine {
     std::string ref, name, op, zone; // "60C", "Barracas - Est. Vicente Lopez", its company, where it is

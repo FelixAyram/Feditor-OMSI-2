@@ -8,6 +8,9 @@ namespace omsi::ui {
 // Choosing the game's has them listed in the background at once. True when it changed.
 bool draw_texture_source(int& source, const std::filesystem::path& omsi_root);
 bool draw_street_paint(int& paint); // Options::paint
+bool draw_drive_side(int& side);    // Options::side
+bool draw_spline_pack(const std::filesystem::path& omsi_root, std::string& pack); // Options::pack: of the installed ones
+void draw_city_models(const std::filesystem::path& omsi_root); // (opens the folder for the player's own CityGML)
 // Options::train, tram: what runs on the tracks, of what is installed
 bool draw_train_source(const std::filesystem::path& omsi_root, std::string& train, std::string& tram);
 bool draw_decor(int& decor); // Options::decor

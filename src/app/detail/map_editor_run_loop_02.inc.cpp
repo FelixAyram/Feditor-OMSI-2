@@ -126,13 +126,25 @@
                     s_next = now_s + 0.5;
                     const auto snap = job.snapshot();
                     std::error_code ec;
+                    static bool s_half_open = false; // some were loaded before they were finished
                     if (!snap.global_cfg.empty() && std::filesystem::equivalent(snap.global_cfg.parent_path(), live_now, ec)) {
                         const auto dir = cfg.global.root;
                         const auto bring = [&](const std::filesystem::path& from, const std::filesystem::path& to) {
                             std::error_code e;
-                            if (!std::filesystem::exists(from, e) || std::filesystem::equivalent(from, to, e)) return;
-                            omsi::fsutil::break_link(to);
-                            std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing, e);
+                            if (!std::filesystem::exists(from, e) || std::filesystem::equivalent(from, to, e)) return true;
+                            for (int k = 0; k < 4; ++k) { // (an antivirus, another program: it is in use for a moment)
+                                if (k) std::this_thread::sleep_for(std::chrono::milliseconds(20 * k));
+                                omsi::fsutil::break_link(to);
+                                if (std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing, e) && !e) return true;
+                            }
+                            log::warn("routegen: " + path_utf8(from.filename()) + " could not be copied: " + e.message());
+                            return false;
+                        };
+                        // (its heights first: with the .map there and no heights it would be a table at 0 between its neighbours)
+                        const auto bring_tile = [&](const std::string& file, const std::filesystem::path& dst) {
+                            bool ok = true;
+                            for (const char* sx : {".terrain", ".LM.bmp", ".water", ""}) ok = bring(live_now / (file + sx), dst.string() + sx) && ok;
+                            return ok;
                         };
                         int added = 0, stale = 0;
                         for (const auto& rt : job.take_ready()) {
@@ -145,7 +157,7 @@
                                 const auto mine = std::filesystem::last_write_time(dst, e2);
                                 // (same date: the edit copy shares the file with the map, only what was read of it is old)
                                 if (e1 || e2 || made < mine || (made == mine && made <= map_opened_at) || dirty_tile_keys.count(tile_dirty_key(rt.grid_x, rt.grid_y))) continue;
-                                for (const char* sx : {"", ".terrain", ".LM.bmp", ".water"}) bring(live_now / (rt.file + sx), dst.string() + sx);
+                                (void)bring_tile(rt.file, dst);
                                 map::invalidate_map_tile_cache(dst);
                                 stale += world.has_tile(rt.grid_x, rt.grid_y);
                                 continue;
@@ -154,7 +166,7 @@
                                 cfg.global.global_cfg_path = cfg.workspace->actual_global_cfg;
                             if (!map::create_new_tile(cfg.global, rt.grid_x, rt.grid_y, cfg.omsi_root, 0.f)) continue;
                             const auto dst = cfg.global.tiles.back().tile_path;
-                            for (const char* sx : {"", ".terrain", ".LM.bmp", ".water"}) bring(live_now / (rt.file + sx), dst.string() + sx);
+                            (void)bring_tile(rt.file, dst);
                             const auto a0 = map::tile_aerial_jpg_path(cfg.omsi_root, live_now, live_now / rt.file);
                             const auto a1 = map::tile_aerial_jpg_path(cfg.omsi_root, dir, dst);
                             if (a0 != a1) {
@@ -171,6 +183,7 @@
                             log::info("routegen: " + std::to_string(added) + " tiles joined the open map");
                         }
                         if (stale) {
+                            s_half_open = true;
                             log::info("routegen: " + std::to_string(stale) + " tiles were loaded before they were finished");
                             panel.set_status(omsi::ui::i18n::tr_lit("Hay tiles que se abrieron a medio hacer: ya están listos, volvé a abrir el mapa para verlos"));
                         }
@@ -187,6 +200,8 @@
                                 (void)map::save_global_entrypoints(dir / "global.cfg", cfg.global.entrypoints);
                             }
                             panel.set_status(omsi::ui::i18n::tr_lit("Mapa terminado: recorridos y horarios listos"));
+                            // (nothing of the user's to lose: opened again by itself, with all its houses)
+                            if (std::exchange(s_half_open, false) && dirty_tile_keys.empty()) omsi::ui::map_hub::request_reload_map();
                         }
                     }
                 }

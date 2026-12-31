@@ -565,7 +565,7 @@ void Gen::plan_decor() {
                 }
         for (auto& [k, v] : far_marks) // (what is seen from farther away goes to the last tile before it)
             if (TileKey own; !out.count(k) && owner(k, 10, own)) out[k] = {own, 99};
-        Dem high((opt.cache_dir.empty() ? opt.omsi_root / ".feditor" / "osm" : opt.cache_dir) / "dem");
+        Dem high((opt.cache_dir.empty() ? opt.omsi_root / ".feditor" / "osm" : opt.cache_dir) / "dem", opt.own_ground);
         for (const auto& [k, v] : out) {
             const V2d o = fr.tile_origin(k.first, k.second);
             for (const double x : {0.0, 1.0})

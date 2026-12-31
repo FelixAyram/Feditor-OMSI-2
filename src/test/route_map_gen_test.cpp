@@ -30,6 +30,8 @@
 #include <chrono>
 #include <thread>
 #include "routegen/extend.hpp"
+#include "routegen/city_models.hpp"
+#include "routegen/old_lines.hpp"
 #include "routegen/own_line.hpp"
 #include "routegen/zone.hpp"
 #include "routegen/route_preview.hpp"
@@ -450,6 +452,78 @@ int main(int argc, char** argv) {
         std::printf("%zu lines %s\n", v.size(), err.c_str());
         return 0;
     }
+    if (argc >= 6 && !std::strcmp(argv[1], "medidos")) { // <lat> <lon> <half a side, m> <cache> [<folder of .gml>]: the measured buildings there
+        const double la = std::atof(argv[2]), lo = std::atof(argv[3]), r = std::atof(argv[4]), dy = r / 110574, dx = r / (111320 * std::cos(la * 3.14159265 / 180));
+        Box b;
+        b.s = la - dy, b.n = la + dy, b.w = lo - dx, b.e = lo + dx;
+        std::vector<Footprint> v, w;
+        std::set<std::string> who;
+        std::string err;
+        const auto t0 = std::chrono::steady_clock::now();
+        const bool ok = measured_buildings({b}, argv[5], argc > 6 ? argv[6] : "", [] { return false; }, v, who);
+        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        (void)load_footprints({b}, argv[5], [] { return false; }, w, err);
+        const auto size = [&](const Footprint& f) {
+            double a = 0;
+            for (std::size_t i = 0, j = f.outer.size() - 1; i < f.outer.size(); j = i++) a += (f.outer[j].second - lo) * (f.outer[i].first - la) - (f.outer[i].second - lo) * (f.outer[j].first - la);
+            return std::fabs(a) / 2 * 110574 * 111320 * std::cos(la * 3.14159265 / 180);
+        };
+        const auto middle = [](const Footprint& f) {
+            LatLon c{};
+            for (const auto& p : f.outer) c.first += p.first / static_cast<double>(f.outer.size()), c.second += p.second / static_cast<double>(f.outer.size());
+            return c;
+        };
+        int high = 0, floors = 0, same = 0;
+        double sum = 0, top = 0, area = 0, off = 0;
+        std::vector<double> east, north; // (how far each lies from Overture's: a middle one off 0 is a wrong projection)
+        for (const auto& f : v) {
+            high += f.height > 0, floors += f.floors > 0, sum += f.height, top = (std::max)(top, f.height), area += size(f);
+            const LatLon c = middle(f);
+            double best = 1e9;
+            LatLon to{};
+            for (const auto& g : w)
+                if (const double k = size(g) / (std::max)(1.0, size(f)); k > 0.8 && k < 1.25) {
+                    const LatLon d = middle(g);
+                    const LatLon m{(d.first - c.first) * 110574, (d.second - c.second) * 111320 * std::cos(la * 3.14159265 / 180)};
+                    if (const double q = std::hypot(m.first, m.second); q < best) best = q, to = m;
+                }
+            if (best < 10) ++same, off += best, north.push_back(to.first), east.push_back(to.second);
+        }
+        std::printf("%d: %zu buildings (%d with a height, mean %.1f m, highest %.1f; %d with floors), mean size %.0f m2, %.1f s; %d as Overture has them, %.2f m off\n", ok, v.size(), high, high ? sum / high : 0, top, floors, v.empty() ? 0 : area / static_cast<double>(v.size()), s, same,
+                    same ? off / same : 0);
+        const auto mid = [](std::vector<double>& q) {
+            if (q.empty()) return 0.0;
+            std::nth_element(q.begin(), q.begin() + static_cast<std::ptrdiff_t>(q.size() / 2), q.end());
+            return q[q.size() / 2];
+        };
+        std::printf("  Overture has %zu there; the middle one %.2f m east, %.2f m north\n", w.size(), mid(east), mid(north));
+        for (const auto& q : who) std::printf("  %s\n", q.c_str());
+        return 0;
+    }
+    if (argc >= 6 && !std::strcmp(argv[1], "old")) { // <city> <line> <year> <folder> [<n>]: the lines of another year; the n-th kept as a file there
+        const auto s = std::make_shared<OldSweep>();
+        const std::filesystem::path dir = argv[5];
+        keep_answers_in(dir / "busquedas");
+        search_old_lines(argv[2], argv[3], std::atoi(argv[4]), dir / "gtfs", s);
+        int k = 0;
+        for (const auto& l : s->lines) std::printf("#%d from %d %lld | %s | %s | %s -> %s | %s | %s..%s | %d stops\n", k++, l.from, static_cast<long long>(l.v.osm_id), l.v.ref.c_str(), l.v.name.c_str(), l.v.from.c_str(), l.v.to.c_str(), l.v.op.c_str(), l.since.c_str(), l.until.c_str(), l.v.stops);
+        std::printf("%d lines %s\n", k, s->error.c_str());
+        for (const auto& w : s->silent) std::printf("silent: %s\n", w.c_str());
+        for (int i = 6; i < argc; ++i) {
+            const auto n = static_cast<std::size_t>(std::atoi(argv[i]));
+            if (n >= s->lines.size()) return 1;
+            std::string err;
+            for (const auto& v : take_old_line(s->lines[n], dir, err)) {
+                GtfsTrip t;
+                std::string e2;
+                const bool ok = gtfs_trip(v.gtfs_zip, v.gtfs_shape, t, e2);
+                std::printf("taken %s | %s | %.1f km %d stops | %s -> %s | read %d: %zu points, %zu stops %s\n", v.gtfs_zip.string().c_str(), v.gtfs_shape.c_str(), v.km, v.stops, v.from.c_str(), v.to.c_str(), ok, t.shape.size(), t.stops.size(), e2.c_str());
+                for (std::size_t q = 0; q < t.stops.size() && q < 4; ++q) std::printf("    %s %.5f %.5f %d s\n", t.stops[q].name.c_str(), t.stops[q].lat, t.stops[q].lon, t.stops[q].at);
+            }
+            if (!err.empty()) std::printf("%s\n", err.c_str());
+        }
+        return 0;
+    }
     if (argc >= 4 && !std::strcmp(argv[1], "feeds")) {
         std::string err;
         for (const auto& f : find_feeds(argv[2], argv[3], err)) std::printf("%s | %s | %s | %s\n", f.id.c_str(), f.provider.c_str(), f.place.c_str(), f.url.c_str());
@@ -587,6 +661,8 @@ int main(int argc, char** argv) {
     if (const char* v = std::getenv("GEN_TRAIN")) o.train = v;
     if (const char* v = std::getenv("GEN_TRAM")) o.tram = v;
     if (const char* v = std::getenv("GEN_DECOR")) o.decor = std::atoi(v);
+    if (const char* v = std::getenv("GEN_SIDE")) o.side = std::atoi(v);
+    if (const char* v = std::getenv("GEN_PACK")) o.pack = v;
     if (const char* v = std::getenv("GEN_AI")) o.ai_map = v, o.ai_depot = "*"; // another map's traffic
     if (const char* v = std::getenv("GEN_OBJECTS")) { // the objects another map uses, as a list ("!" before it: in place of the real houses too)
         o.objects = objects_of_map(o.omsi_root, v + (*v == '!'));
