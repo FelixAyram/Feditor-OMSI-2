@@ -93,9 +93,15 @@ void Gen::find_country() {
         const auto at = t.find("\"country_code\":\"");
         if (at != std::string::npos) cc = t.substr(at + 16, 2);
     }
-    static const std::set<std::string> kLeft = {"gb", "ie", "au", "nz", "jp", "in", "za", "cy", "mt", "hk", "my", "sg", "th", "id",
+    static const std::set<std::string> kLeft = {"gb", "ie", "au", "nz", "jp", "in", "za", "cy", "mt", "my", "sg", "th", "id",
                                                 "ke", "lk", "pk", "bd", "jm", "tt", "gy", "sr", "zw", "zm", "na", "bw", "mz", "mo"};
-    left_hand = kLeft.count(cc) > 0;
+    const bool hk_line = std::any_of(routes.begin(), routes.end(), [](const Route& route) {
+        return route.v.cc == "HK" || route.v.cc == "hk";
+    });
+    const bool hk = cc == "hk" || hk_line;
+    hong_kong = hk;
+    if (hk) cc = "hk";
+    left_hand = !hk && kLeft.count(cc) > 0;
     static const std::set<std::string> kFar = {"ar", "uy", "py", "bo", "br", "cl", "pe", "ec", "co", "ve", "gy", "sr", "pa", "cr", "ni", "hn", "sv",
                                                "gt", "bz", "mx", "us", "ca", "cu", "do", "ht", "pr", "jm", "tt"};
     far_lights = cc.empty() ? lo < -30.0 : kFar.count(cc) > 0;
@@ -2914,6 +2920,7 @@ bool Gen::run() {
         fr.to_latlon({o.x + fr.tile_span(), o.y + fr.tile_span()}, b.n, b.e);
         boxes.push_back(b);
     }
+    if (hong_kong && opt.buildings && opt.hk_3d_buildings) load_hk_buildings(boxes);
     std::string err;
     // streets, heights and aerials come from different servers: all three at once
     dem = std::make_unique<Dem>(cache / "dem");
@@ -3245,7 +3252,10 @@ bool Gen::run() {
             eps.push_back(ep);
             (void)map::save_global_entrypoints(map_dir / "global.cfg", eps);
         }
-        if (opt.buildings) add_houses(t);
+        if (opt.buildings) {
+            add_houses(t);
+            if (hong_kong && opt.hk_3d_buildings) add_hk_buildings(t);
+        }
         lap(t_house);
         if (opt.lamps) add_lamps(t);
         if (opt.parked) add_parked(t);

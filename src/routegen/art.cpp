@@ -906,7 +906,8 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     const auto style = pal.style ? pal.style : kept_style(dir);
     const StreetStyle* const st = c.bike || c.bus_lane ? nullptr : style.get();
     const RoadPaint how = style ? style->paint : RoadPaint{};
-    const StreetTile tile = !st || surf == 3 ? StreetTile{} : surf == 1 ? st->sett[c.tone < kSetts ? c.tone : 0] : surf == 2 ? st->concrete : st->road[c.tone < kTones ? c.tone : 0];
+    const StreetTile hk_tile = st && st->cc == "HK" && surf == 0 ? hk_road_material(*st, c.fwd + c.back, static_cast<float>(c.road_half() * 2)) : StreetTile{};
+    const StreetTile tile = !st || surf == 3 ? StreetTile{} : surf == 1 ? st->sett[c.tone < kSetts ? c.tone : 0] : surf == 2 ? st->concrete : hk_tile.ok() ? hk_tile : st->road[c.tone < kTones ? c.tone : 0];
     const bool styled = tile.ok();
     const bool longer = words || bikes || (styled && surf != 1); // (24 m until it comes back: photographed asphalt shows it more)
     const double rh = c.road_half(), w = rh * 2, vlen = longer ? 24.0 : 12.0;
@@ -2116,7 +2117,8 @@ void add_house(o3d::WritableMesh& m, const House& h) {
     }
 }
 
-bool write_house_sco(const fs::path& dir, const std::string& stem, o3d::WritableMesh mesh, bool abs_height) {
+bool write_house_sco(const fs::path& dir, const std::string& stem, o3d::WritableMesh mesh, bool abs_height,
+                     bool emit_opaque_materials) {
     std::error_code ec;
     fs::create_directories(dir / "model", ec);
     mesh.z_up = true;
@@ -2159,9 +2161,15 @@ bool write_house_sco(const fs::path& dir, const std::string& stem, o3d::Writable
     if (has_walls) o << "[collision_mesh]\n" << stem << "_c.o3d\n\n";
     o << "[mesh]\n"
       << stem << ".o3d\n\n";
-    for (const auto& t : mesh.materials) // (the photographed fronts have their windows lit at night)
-        if (const std::string night = front_night(t.texture); !night.empty()) o << "[matl]\n" << t.texture << "\n0\n\n[matl_nightmap]\n" << night << "\n\n";
-        else if (t.texture == kIronTexture) o << "[matl]\n" << t.texture << "\n0\n\n[matl_alpha]\n1\n\n";
+    for (const auto& t : mesh.materials) { // (the photographed fronts have their windows lit at night)
+        if (emit_opaque_materials && !t.texture.empty()) {
+            o << "[matl]\n" << t.texture << "\n0\n\n[matl_alpha]\n0\n\n";
+        } else if (const std::string night = front_night(t.texture); !night.empty()) {
+            o << "[matl]\n" << t.texture << "\n0\n\n[matl_nightmap]\n" << night << "\n\n";
+        } else if (t.texture == kIronTexture) {
+            o << "[matl]\n" << t.texture << "\n0\n\n[matl_alpha]\n1\n\n";
+        }
+    }
     o << "[fixed]\n\n" << (abs_height ? "[absheight]\n\n" : "");
     return static_cast<bool>(o);
 }

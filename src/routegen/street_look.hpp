@@ -8,6 +8,7 @@
 #include <mutex>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "routegen/art.hpp"
 
@@ -19,6 +20,12 @@ struct StreetTile { // a picture that repeats
     bool game = false;          // one of the game's own
     bool round = false;         // (a cover)
     [[nodiscard]] bool ok() const { return !file.empty(); }
+};
+struct HkRoadMaterial {
+    std::filesystem::path source_sli;
+    StreetTile tile;
+    int lanes = 0;
+    float width = 0.f;
 };
 struct TilePicture {
     Image im;
@@ -48,6 +55,7 @@ struct StreetStyle {
     StreetTile sett[kSetts];               // 0 the city's own, 1 blocks of concrete, 2 bricks, 3 rough stones
     StreetTile concrete, kerb, cover, drain;
     RoadPaint paint;
+    std::vector<HkRoadMaterial> hk_road_materials;
 
     // Its picture, no finer than needed. Null: it cannot be read.
     [[nodiscard]] std::shared_ptr<const TilePicture> picture(const StreetTile& t, double px_per_m) const;
@@ -60,6 +68,7 @@ private:
 // The streets of a place. source: 0 the city's tiles, 1 the game's textures, 2 both. Null: there are no tiles, all is drawn.
 [[nodiscard]] std::shared_ptr<const StreetStyle> street_style(const std::string& cc, double lat, double lon, int source,
                                                               const std::filesystem::path& omsi_root, const std::function<bool()>& stop = {});
+[[nodiscard]] StreetTile hk_road_material(const StreetStyle& style, int lanes, float width);
 // <dir>\f4_calles.txt: a map keeps its style, for what is added to it later. Null: a map made before there were any.
 bool keep_style(const std::filesystem::path& dir, const StreetStyle& s);
 [[nodiscard]] std::shared_ptr<const StreetStyle> kept_style(const std::filesystem::path& dir);

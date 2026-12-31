@@ -85,6 +85,7 @@ struct ImportState {
     std::future<Linked> link_job;
     std::string link_said; // what came of it
     char folder[128]{};
+    char hk_api_key[512]{};
     bool far_away = false; // the last one ticked is in another city than those chosen before
     std::vector<rg::LineVariant> chosen; // the ways the map gets, of one line or several
     [[nodiscard]] int chosen_at(const rg::LineVariant& v) const {
@@ -114,6 +115,7 @@ struct ImportState {
     char bus_filter[64]{};
     bool strip_closed = false;
     ~ImportState() {
+        SecureZeroMemory(hk_api_key, sizeof(hk_api_key));
         finder.stop(); // (first: what follows may wait for a thread)
         for (auto& t : takes) t->sweep->stop = true;
     } // (a download under way does not hold the exit)
@@ -241,6 +243,12 @@ void draw_progress(const rg::Snapshot& p, bool small_box) {
         char b[64];
         std::snprintf(b, sizeof(b), "%d / %d tiles", p.tiles_done, p.tiles_total);
         ImGui::ProgressBar(f, ImVec2(small_box ? 330.f : -1.f, 0.f), p.tiles_total ? b : "...");
+    }
+    if (p.hk_import_total > 0) {
+        char b[192];
+        std::snprintf(b, sizeof(b), "Hong Kong buildings: %d%% - %s",
+                      static_cast<int>(p.hk_import_progress * 100.f), p.hk_import_stage.c_str());
+        ImGui::ProgressBar(p.hk_import_progress, ImVec2(small_box ? 330.f : -1.f, 0.f), b);
     }
     ImGui::PushTextWrapPos(small_box ? 350.f : 0.f);
     if (p.failed) ImGui::TextColored(theme::rgb(theme::danger), "%s", p.error.c_str());
@@ -419,16 +427,19 @@ bool is_update(const rg::Options& o) {
     std::error_code ec;
     return !o.folder.empty() && fs::exists(o.omsi_root / "maps" / fs::u8path(o.folder) / "feditor_recorrido.txt", ec);
 }
-void start_job(const rg::Options& go) {
+void start_job(rg::Options go) {
+    auto& state = is();
+    if (go.buildings && go.hk_3d_buildings && go.hk_3d_auto_prepare) go.hk_3d_api_key = state.hk_api_key;
+    SecureZeroMemory(state.hk_api_key, sizeof(state.hk_api_key));
     is().strip_closed = false;
     if (!is_update(go)) {
         rg::global_job().start(go);
+        if (!go.hk_3d_api_key.empty()) SecureZeroMemory(go.hk_3d_api_key.data(), go.hk_3d_api_key.size());
         return;
     }
-    auto o = go;
-    if (rg::Options was; o.edits.empty()) (void)rg::made_with(o.omsi_root / "maps" / fs::u8path(o.folder), was), o.edits = was.edits; // (what its preview changed holds)
-    o.friendly.clear(); // (the name it has)
-    (void)rg::start_update(rg::global_job(), std::move(o));
+    if (rg::Options was; go.edits.empty()) (void)rg::made_with(go.omsi_root / "maps" / fs::u8path(go.folder), was), go.edits = was.edits; // (what its preview changed holds)
+    go.friendly.clear(); // (the name it has)
+    (void)rg::start_update(rg::global_job(), std::move(go));
 }
 
 // The open map made again with the generator as it is now.
@@ -1159,6 +1170,24 @@ void step_what() {
         ImGui::SliderFloat("##corridor", &o.corridor_m, 60.f, 500.f, tr_lit("calles hasta a %.0f m del recorrido"));
         tip(tr_lit("Qué tan lejos del recorrido llegan las calles y casas. Más ancho se ve más completo, pero tarda más, pesa más y baja los fps."));
     }
+    const bool hk = s.cc == "HK" || s.cc == "hk" ||
+                    std::any_of(s.chosen.begin(), s.chosen.end(), [](const rg::LineVariant& line) { return line.cc == "HK" || line.cc == "hk"; });
+    if (hk) {
+        ImGui::Checkbox(tr_lit("Edificios 3D de Hong Kong (caché local)"), &o.hk_3d_buildings);
+        tip(tr_lit("Usa los modelos 3D de Lands Department ya preparados en esta computadora; las hojas sin modelos usan edificios procedurales."));
+        if (o.hk_3d_buildings) {
+            ImGui::Checkbox(tr_lit("Preparar automáticamente las hojas 3D que falten"), &o.hk_3d_auto_prepare);
+            tip(tr_lit("Ejecuta el preparador Python durante la generación. Descarga el FBX texturado (puede ser grande) y requiere Python, pyproj, Assimp y el índice local. Podés ingresar una clave sólo para esta generación o usar HK_MAP_API_KEY; las hojas preparadas se reutilizan."));
+            if (o.hk_3d_auto_prepare) {
+                ImGui::SetNextItemWidth(-1.f);
+                ImGui::InputTextWithHint("##hk_api_key", tr_lit("API key (opcional si HK_MAP_API_KEY ya está configurada)"), s.hk_api_key,
+                                         sizeof(s.hk_api_key), ImGuiInputTextFlags_Password);
+                tip(tr_lit("Se usa sólo para esta generación y no se guarda en el mapa ni se muestra en el comando de Python."));
+            }
+        }
+    }
+    if (!hk || !o.buildings || !o.hk_3d_buildings || !o.hk_3d_auto_prepare)
+        SecureZeroMemory(s.hk_api_key, sizeof(s.hk_api_key));
     ImGui::SeparatorText(tr_lit("Qué lleva"));
     if (ImGui::BeginTable("##what", 2, ImGuiTableFlags_SizingStretchSame)) {
         const auto box = [](const char* t, bool* v, const char* what) {
@@ -1389,6 +1418,7 @@ void open_route_import() {
 
 void draw_route_import() {
     auto& s = is();
+    if (!s.open) SecureZeroMemory(s.hk_api_key, sizeof(s.hk_api_key));
     if (s.open) {
         draw_window();
         return;

@@ -2,14 +2,20 @@
 
 #include "omsi/logger.hpp"
 #include "omsi/path_utf8.hpp"
+#include "gfx/dx12/dx12_texture.hpp"
 #include "routegen/city_look.hpp"
 #include "routegen/omsi_textures.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <sstream>
+#include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace omsi::routegen {
@@ -99,6 +105,150 @@ RoadPaint paint_of(const std::string& cc) {
         p.dash = 3, p.gap = 5;
     }
     return p;
+}
+
+bool contains_ci(std::string text, std::string_view needle) {
+    for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    std::string lower_needle(needle);
+    for (char& c : lower_needle) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text.find(lower_needle) != std::string::npos;
+}
+
+bool road_spline_name(const fs::path& path) {
+    const std::string name = path_utf8(path.stem());
+    if (contains_ci(name, "barrier") || contains_ci(name, "fence") || contains_ci(name, "wall") ||
+        contains_ci(name, "sidewalk") || contains_ci(name, "pedestrian") || contains_ci(name, "rail")) return false;
+    return contains_ci(name, "road") || contains_ci(name, "street") || contains_ci(name, "asphalt") ||
+           contains_ci(name, "lane") || contains_ci(name, "highway") || contains_ci(name, "tolo");
+}
+
+std::optional<fs::path> hk_texture_path(const fs::path& sli, const std::string& texture, const fs::path& root) {
+    std::error_code ec;
+    fs::path path = (sli.parent_path() / fs::u8path(texture)).lexically_normal();
+    if (!fs::is_regular_file(path, ec)) {
+        const auto resolved = gfx::dx12::resolve_texture_path(sli, texture, root);
+        if (!resolved) return std::nullopt;
+        path = *resolved;
+    }
+    const fs::path splines = fs::weakly_canonical(root / "Splines", ec);
+    if (ec) return std::nullopt;
+    path = fs::weakly_canonical(path, ec);
+    if (ec) return std::nullopt;
+    const fs::path relative = path.lexically_relative(splines);
+    if (relative.empty() || relative.is_absolute() || *relative.begin() == "..") return std::nullopt;
+    return path;
+}
+
+std::optional<HkRoadMaterial> hk_material_from_sli(const fs::path& path, const fs::path& root) {
+    const auto def = spline::load_sli_shared(path);
+    if (!def || def->profiles.empty() || def->textures.empty()) return std::nullopt;
+
+    int lanes = 0;
+    for (const auto& p : def->paths)
+        if (!p.secondary && p.typ == 0) lanes += (std::max)(1, static_cast<int>(std::lround(p.width / 3.2f)));
+    if (lanes == 0 && !road_spline_name(path)) return std::nullopt;
+
+    struct MaterialSpan {
+        double width = 0;
+        double tiling = 0;
+    };
+    std::map<int, MaterialSpan> material_spans;
+    double total_width = 0, road_width = 0;
+    int profile_count = 0;
+    for (const auto& profile : def->profiles) {
+        if (profile.size() < 2) continue;
+        double profile_left = profile.front().x, profile_right = profile.front().x;
+        for (const auto& point : profile) {
+            profile_left = (std::min)(profile_left, static_cast<double>(point.x));
+            profile_right = (std::max)(profile_right, static_cast<double>(point.x));
+        }
+        road_width += profile_right - profile_left;
+        ++profile_count;
+        for (std::size_t i = 1; i < profile.size(); ++i) {
+            const int material = profile[i].material_id;
+            if (material < 0 || static_cast<std::size_t>(material) >= def->textures.size()) continue;
+            const double width = std::fabs(profile[i].x - profile[i - 1].x);
+            if (width <= 0.001) continue;
+            auto& span = material_spans[material];
+            span.width += width;
+            span.tiling += width * std::fabs(profile[i].y_tiling);
+            total_width += width;
+        }
+    }
+    if (material_spans.empty() || total_width <= 0 || profile_count == 0) return std::nullopt;
+    const auto main = std::max_element(material_spans.begin(), material_spans.end(), [](const auto& a, const auto& b) {
+        return a.second.width < b.second.width;
+    });
+    if (main->second.width < 3.f || main->second.width > 60.f || main->second.width < total_width * 0.25) return std::nullopt;
+
+    const auto texture = hk_texture_path(path, def->textures[static_cast<std::size_t>(main->first)], root);
+    if (!texture) return std::nullopt;
+    const double y_tiling = main->second.tiling / main->second.width;
+    const float metres = y_tiling > 0.0001 ? static_cast<float>((std::clamp)(1.0 / y_tiling, 0.25, 100.0)) : 6.f;
+    return HkRoadMaterial{path, StreetTile{*texture, metres, true, false}, lanes, static_cast<float>(road_width / profile_count)};
+}
+
+std::vector<HkRoadMaterial> scan_hk_materials(const fs::path& root, const std::function<bool()>& stop) {
+    std::vector<HkRoadMaterial> out;
+    const fs::path splines = root / "Splines";
+    for (const fs::path& relative : {fs::path("CDLX") / "Misc", fs::path("kelvin1324"), fs::path("STN"),
+                                     fs::path("TaiPoProject_Highway"), fs::path("taxidriverhk_nopaths")}) {
+        std::error_code ec;
+        const fs::path dir = splines / relative;
+        if (!fs::is_directory(dir, ec)) continue;
+        fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end;
+        while (!ec && it != end) {
+            if (stop && stop()) return out;
+            std::error_code file_ec;
+            if (it->is_regular_file(file_ec) && contains_ci(path_utf8(it->path().extension()), ".sli"))
+                if (auto material = hk_material_from_sli(it->path(), root)) out.push_back(std::move(*material));
+            it.increment(ec);
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const HkRoadMaterial& a, const HkRoadMaterial& b) { return a.source_sli < b.source_sli; });
+    return out;
+}
+
+std::shared_ptr<const std::vector<HkRoadMaterial>> hk_material_catalog(const fs::path& root, const std::function<bool()>& stop) {
+    static std::mutex mu;
+    static std::map<fs::path, std::shared_ptr<const std::vector<HkRoadMaterial>>> cache;
+    const fs::path key = root.lexically_normal();
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        if (const auto it = cache.find(key); it != cache.end()) return it->second;
+    }
+    auto found = std::make_shared<const std::vector<HkRoadMaterial>>(scan_hk_materials(root, stop));
+    if (stop && stop()) return found;
+    std::lock_guard<std::mutex> lk(mu);
+    return cache.try_emplace(key, found).first->second;
+}
+
+bool has_longitudinal_marking(const fs::path& file) {
+    static std::mutex mu;
+    static std::map<fs::path, bool> cache;
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        if (const auto it = cache.find(file); it != cache.end()) return it->second;
+    }
+    const Image image = load_image(file);
+    bool marked = true;
+    if (image.ok() && image.h > 0 && image.bgr.size() >= static_cast<std::size_t>(image.w) * static_cast<std::size_t>(image.h) * 3) {
+        marked = false;
+        int marked_columns = 0;
+        for (int x = 0; x < image.w; ++x) {
+            int bright = 0;
+            for (int y = 0; y < image.h; ++y) {
+                const std::size_t at = (static_cast<std::size_t>(y) * static_cast<std::size_t>(image.w) + static_cast<std::size_t>(x)) * 3;
+                const int b = image.bgr[at], g = image.bgr[at + 1], r = image.bgr[at + 2];
+                if ((r > 205 && g > 205 && b > 185) || (r > 165 && g > 125 && b < 115)) ++bright;
+            }
+            if (bright * 10 >= image.h * 6) ++marked_columns;
+        }
+        marked = marked_columns >= (std::max)(1, image.w / 256);
+    }
+    std::lock_guard<std::mutex> lk(mu);
+    cache.try_emplace(file, marked);
+    return marked;
 }
 
 fs::path folder(const std::string& id) {
@@ -208,10 +358,44 @@ std::shared_ptr<const StreetStyle> street_style(const std::string& cc, double la
         s->concrete = s->road[4];
         if (s->source == 1) s->cover = s->drain = StreetTile{};
     }
+    if (s->cc == "HK") {
+        if (!omsi_root.empty()) s->hk_road_materials = *hk_material_catalog(omsi_root, stop);
+        if (const StreetTile material = hk_road_material(*s, 2, 7.5f); material.ok()) s->road[0] = material;
+        if (s->hk_road_materials.empty()) log::warn("routegen: no usable road materials found in the installed HK spline libraries");
+    }
     bool any = false;
     each_piece(*s, [&](const char*, int, const StreetTile& t) { any = any || t.ok(); });
     log::info("routegen: streets like " + s->look + " (" + s->cc + "), textures " + std::to_string(s->source) + ", " + std::to_string(game) + " of the game's" + (any ? "" : ": no tiles, all drawn"));
     return any ? s : nullptr;
+}
+
+StreetTile hk_road_material(const StreetStyle& style, int lanes, float width) {
+    static std::mutex mu;
+    static std::map<std::tuple<fs::path, int, int>, StreetTile> cache;
+    const auto key = std::make_tuple(style.root.lexically_normal(), lanes, static_cast<int>(std::lround(width * 10.f)));
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        if (const auto it = cache.find(key); it != cache.end()) return it->second;
+    }
+    std::vector<const HkRoadMaterial*> candidates;
+    candidates.reserve(style.hk_road_materials.size());
+    for (const auto& material : style.hk_road_materials)
+        if (material.tile.ok()) candidates.push_back(&material);
+    std::stable_sort(candidates.begin(), candidates.end(), [&](const HkRoadMaterial* a, const HkRoadMaterial* b) {
+        const auto score = [&](const HkRoadMaterial* material) {
+            const float lane_gap = material->lanes > 0 ? static_cast<float>(std::abs(material->lanes - lanes)) * 2.f : 3.f;
+            return std::fabs(material->width - width) + lane_gap;
+        };
+        return score(a) < score(b);
+    });
+    StreetTile selected;
+    for (const HkRoadMaterial* material : candidates)
+        if (!has_longitudinal_marking(material->tile.file)) {
+            selected = material->tile;
+            break;
+        }
+    std::lock_guard<std::mutex> lk(mu);
+    return cache.try_emplace(key, selected).first->second;
 }
 
 bool keep_style(const fs::path& dir, const StreetStyle& s) {
@@ -223,6 +407,16 @@ bool keep_style(const fs::path& dir, const StreetStyle& s) {
         const std::string at = t.game ? "$" + path_utf8(t.file.lexically_relative(s.root)) : "@" + path_utf8(t.file.parent_path().filename()) + "/" + path_utf8(t.file.stem());
         o << "pieza " << what << ' ' << i << ' ' << t.metres << ' ' << (t.round ? 1 : 0) << ' ' << at << '\n';
     });
+    if (s.cc == "HK" && !s.hk_road_materials.empty()) {
+        std::ofstream credits(dir / "f4_hk_material_credits.txt", std::ios::binary | std::ios::trunc);
+        credits << "Attribution for HK spline libraries considered during map generation. Only matching material textures are baked.\n"
+                   "CDLX/Misc - CDLX: https://cdlbt.co/\n"
+                   "kelvin1324 - kelvin1324: https://www.facebook.com/OMSI2.NTEast/\n"
+                   "STN - Tomlee721 Studio; edited by kelvin1324: https://www.facebook.com/OMSI2.NTEast/\n"
+                   "TaiPoProject_Highway - ATR7-Hv7287/kelvin1324: https://www.facebook.com/OMSI2.NTEast/\n"
+                   "taxidriverhk_nopaths - taxidriverhk (3ASV444): https://taxidriverhk.com/omsi\n";
+        if (!credits) log::warn("routegen: could not write HK spline material credits");
+    }
     return static_cast<bool>(o);
 }
 
@@ -259,6 +453,7 @@ std::shared_ptr<const StreetStyle> kept_style(const fs::path& dir) {
         });
     }
     s->paint = paint_of(s->cc);
+    if (s->cc == "HK" && !s->root.empty()) s->hk_road_materials = *hk_material_catalog(s->root, {});
     return s;
 }
 

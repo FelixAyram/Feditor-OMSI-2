@@ -5,6 +5,287 @@
 // Buildings every OMSI 2 has (Sceneryobjects\Buildings_MC, made for its own maps), so a map can be handed on: plain
 // blocks and shops of the 1950s to 80s with blind side walls. No town halls, churches, stations nor 19th century Berlin.
 // front: the side with the door, in the object's own frame (0: +x, 3: -y). Their sizes are read from the model.
+namespace {
+
+std::vector<std::string> hk_csv_fields(std::string_view line) {
+    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+    std::vector<std::string> fields;
+    std::string field;
+    bool quoted = false;
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        const char c = line[i];
+        if (c == '"') {
+            if (quoted && i + 1 < line.size() && line[i + 1] == '"') field.push_back('"'), ++i;
+            else quoted = !quoted;
+        } else if (c == ',' && !quoted) {
+            fields.push_back(std::move(field));
+            field.clear();
+        } else field.push_back(c);
+    }
+    fields.push_back(std::move(field));
+    return fields;
+}
+
+bool hk_number(std::string_view text, double& value) {
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value, std::chars_format::general);
+    return error == std::errc{} && end == text.data() + text.size() && std::isfinite(value);
+}
+
+fs::path hk_path(std::string_view text) {
+    std::u8string utf8;
+    utf8.reserve(text.size());
+    for (const unsigned char c : text) utf8.push_back(static_cast<char8_t>(c));
+    return fs::path(utf8);
+}
+
+bool hk_sheet_name(std::string_view name) {
+    return !name.empty() && std::all_of(name.begin(), name.end(), [](unsigned char c) {
+        return std::isalnum(c) || c == '-';
+    });
+}
+
+bool hk_obj_index(std::string_view text, std::size_t count, std::size_t& index) {
+    if (text.empty()) return false;
+    int value = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc{} || end != text.data() + text.size() || value == 0) return false;
+    const long long resolved = value > 0 ? static_cast<long long>(value - 1) : static_cast<long long>(count) + value;
+    if (resolved < 0 || static_cast<unsigned long long>(resolved) >= count) return false;
+    index = static_cast<std::size_t>(resolved);
+    return true;
+}
+
+struct HkObjCorner {
+    std::size_t position = 0;
+    std::size_t uv = 0;
+    std::size_t normal = 0;
+    bool has_uv = false, has_normal = false;
+};
+struct HkObjTriangle {
+    HkObjCorner corners[3];
+    std::string material;
+};
+
+bool hk_obj_corner(std::string_view token, std::size_t positions, std::size_t uvs, std::size_t normals, HkObjCorner& out) {
+    const std::size_t first = token.find('/');
+    const std::size_t second = first == std::string_view::npos ? std::string_view::npos : token.find('/', first + 1);
+    if (!hk_obj_index(token.substr(0, first), positions, out.position)) return false;
+    if (first == std::string_view::npos) return true;
+    const std::size_t uv_end = second == std::string_view::npos ? token.size() : second;
+    if (uv_end > first + 1) {
+        if (!hk_obj_index(token.substr(first + 1, uv_end - first - 1), uvs, out.uv)) return false;
+        out.has_uv = true;
+    }
+    if (second != std::string_view::npos && second + 1 < token.size()) {
+        if (!hk_obj_index(token.substr(second + 1), normals, out.normal)) return false;
+        out.has_normal = true;
+    }
+    return true;
+}
+
+bool hk_within(const fs::path& root, const fs::path& path) {
+    const fs::path relative = path.lexically_relative(root);
+    return !relative.empty() && !relative.is_absolute() && *relative.begin() != "..";
+}
+
+bool hk_building_obj_path(const fs::path& relative) {
+    if (relative.empty()) return false;
+    if (!relative.has_parent_path()) return true;
+    std::string category = path_utf8(*relative.begin());
+    std::transform(category.begin(), category.end(), category.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    return category == "BUILDING";
+}
+
+bool write_hk_obj_sco(const fs::path& sheet_dir, const fs::path& obj_path, const fs::path& sco_dir, const std::string& stem,
+                      V2d placement, const std::function<bool(V2d)>& on_road) {
+    using Position = std::array<double, 3>;
+    using Uv = std::array<double, 2>;
+    std::vector<Position> positions, normals;
+    std::vector<Uv> uvs;
+    std::vector<HkObjTriangle> triangles;
+    std::vector<fs::path> libraries;
+    std::string material_name;
+    std::ifstream obj(obj_path);
+    if (!obj) return false;
+    std::string line;
+    while (std::getline(obj, line)) {
+        std::istringstream input(line);
+        std::string kind;
+        input >> kind;
+        if (kind == "v") {
+            Position point{};
+            if (!(input >> point[0] >> point[1] >> point[2])) return false;
+            positions.push_back(point);
+        } else if (kind == "vt") {
+            Uv uv{};
+            if (!(input >> uv[0] >> uv[1])) return false;
+            uvs.push_back(uv);
+        } else if (kind == "vn") {
+            Position normal{};
+            if (!(input >> normal[0] >> normal[1] >> normal[2])) return false;
+            normals.push_back(normal);
+        } else if (kind == "mtllib") {
+            std::string library;
+            while (input >> library) libraries.push_back(hk_path(library));
+        } else if (kind == "usemtl") {
+            input >> material_name;
+        } else if (kind == "f") {
+            std::vector<HkObjCorner> face;
+            std::string token;
+            while (input >> token && !token.starts_with('#')) {
+                HkObjCorner corner;
+                if (!hk_obj_corner(token, positions.size(), uvs.size(), normals.size(), corner)) return false;
+                face.push_back(corner);
+            }
+            for (std::size_t i = 1; i + 1 < face.size(); ++i)
+                triangles.push_back({{face[0], face[i], face[i + 1]}, material_name});
+        }
+    }
+    if (positions.empty() || triangles.empty()) return false;
+
+    std::vector<o3d::Material> materials(1);
+    materials[0].fixed.diffuse[0] = materials[0].fixed.diffuse[1] = materials[0].fixed.diffuse[2] = materials[0].fixed.diffuse[3] = 1.f;
+    materials[0].fixed.power = 5.f;
+    std::map<std::string, std::size_t> material_ids{{"", 0}};
+    std::map<std::size_t, fs::path> textures;
+    std::size_t current = 0;
+    for (const auto& library : libraries) {
+        if (library.is_absolute() || std::any_of(library.begin(), library.end(), [](const fs::path& part) { return part == ".."; })) return false;
+        std::ifstream mtl(obj_path.parent_path() / library);
+        if (!mtl) {
+            log::warn("routegen: missing HK building MTL: " + path_utf8(obj_path.parent_path() / library));
+            continue;
+        }
+        while (std::getline(mtl, line)) {
+            std::istringstream input(line);
+            std::string kind;
+            input >> kind;
+            if (kind == "newmtl") {
+                std::string name;
+                input >> name;
+                const auto [it, inserted] = material_ids.try_emplace(name, materials.size());
+                if (inserted) {
+                    materials.emplace_back();
+                    auto& material = materials.back();
+                    material.fixed.diffuse[0] = material.fixed.diffuse[1] = material.fixed.diffuse[2] = material.fixed.diffuse[3] = 1.f;
+                    material.fixed.power = 5.f;
+                }
+                current = it->second;
+            } else if (current < materials.size() && (kind == "Kd" || kind == "Ks" || kind == "Ke")) {
+                auto* values = kind == "Kd" ? materials[current].fixed.diffuse : kind == "Ks" ? materials[current].fixed.specular : materials[current].fixed.emission;
+                input >> values[0] >> values[1] >> values[2];
+                if (kind == "Kd") values[3] = 1.f;
+            } else if (current < materials.size() && kind == "Ns") {
+                input >> materials[current].fixed.power;
+            } else if (current < materials.size() && kind == "map_Kd") {
+                std::string reference, token;
+                while (input >> token) reference = token;
+                if (!reference.empty()) textures[current] = obj_path.parent_path() / library.parent_path() / hk_path(reference);
+            }
+        }
+    }
+    for (const auto& triangle : triangles) {
+        if (!triangle.material.empty() && !material_ids.count(triangle.material)) {
+            material_ids[triangle.material] = materials.size();
+            materials.emplace_back();
+            auto& material = materials.back();
+            material.fixed.diffuse[0] = material.fixed.diffuse[1] = material.fixed.diffuse[2] = material.fixed.diffuse[3] = 1.f;
+            material.fixed.power = 5.f;
+        }
+    }
+
+    std::error_code ec;
+    const fs::path sheet_root = fs::weakly_canonical(sheet_dir, ec);
+    if (ec) return false;
+    for (const auto& [id, source] : textures) {
+        const fs::path texture_source = fs::weakly_canonical(source, ec);
+        if (ec || !hk_within(sheet_root, texture_source) || !fs::is_regular_file(texture_source, ec)) {
+            log::warn("routegen: unsafe or missing HK building texture for " + path_utf8(obj_path));
+            return false;
+        }
+        const std::string texture_name = stem + "_m" + std::to_string(id) + ".dds";
+        const fs::path texture_output = sco_dir / "texture" / hk_path(texture_name);
+        const Image image = load_image(texture_source);
+        if (!image.ok() || !save_dds(texture_output, image)) {
+            log::warn("routegen: could not convert HK building texture: " + path_utf8(texture_source));
+            return false;
+        }
+        materials[id].texture = texture_name;
+    }
+
+    double min_x = std::numeric_limits<double>::infinity(), max_x = -min_x;
+    double min_n = min_x, max_n = -min_x;
+    double min_height = std::numeric_limits<double>::infinity();
+    for (const auto& point : positions) {
+        min_x = (std::min)(min_x, point[0]);
+        max_x = (std::max)(max_x, point[0]);
+        min_n = (std::min)(min_n, point[2]);
+        max_n = (std::max)(max_n, point[2]);
+        min_height = (std::min)(min_height, point[1]);
+    }
+    const double center_x = (min_x + max_x) * 0.5, center_n = (min_n + max_n) * 0.5;
+    o3d::WritableMesh mesh;
+    mesh.z_up = true;
+    mesh.materials = std::move(materials);
+    for (const auto& source : triangles) {
+        const auto material = material_ids.find(source.material);
+        const std::uint16_t material_id = static_cast<std::uint16_t>(material == material_ids.end() ? 0 : material->second);
+        o3d::TriangleU32 triangle{};
+        triangle.material = material_id;
+        Position face_normal{};
+        auto point = [&](const HkObjCorner& corner) {
+            const auto& v = positions[corner.position];
+            return Position{v[0] - center_x, v[2] - center_n, v[1]};
+        };
+        const Position p0 = point(source.corners[0]), p1 = point(source.corners[1]), p2 = point(source.corners[2]);
+        // Keep imported geometry out of generated street and sidewalk surfaces.
+        if (on_road) {
+            const V2d samples[] = {
+                {p0[0], p0[1]}, {p1[0], p1[1]}, {p2[0], p2[1]},
+                {(p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5},
+                {(p1[0] + p2[0]) * 0.5, (p1[1] + p2[1]) * 0.5},
+                {(p2[0] + p0[0]) * 0.5, (p2[1] + p0[1]) * 0.5},
+                {(p0[0] + p1[0] + p2[0]) / 3.0, (p0[1] + p1[1] + p2[1]) / 3.0},
+            };
+            if (std::all_of(std::begin(samples), std::end(samples), [&](V2d point) { return on_road(placement + point); })) continue;
+        }
+        const Position a{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]}, b{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+        face_normal = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+        const double normal_length = std::sqrt(face_normal[0] * face_normal[0] + face_normal[1] * face_normal[1] + face_normal[2] * face_normal[2]);
+        if (normal_length > 1e-12)
+            for (double& value : face_normal) value /= normal_length;
+        std::uint32_t* indices[] = {&triangle.i0, &triangle.i1, &triangle.i2};
+        for (int i = 0; i < 3; ++i) {
+            const auto& corner = source.corners[i];
+            const auto& v = positions[corner.position];
+            o3d::Vertex vertex{};
+            vertex.position[0] = static_cast<float>(v[0] - center_x);
+            vertex.position[1] = static_cast<float>(v[2] - center_n);
+            // The object instance sits on local terrain, so store height above the model's base.
+            vertex.position[2] = static_cast<float>(v[1] - min_height);
+            if (corner.has_normal) {
+                const auto& normal = normals[corner.normal];
+                vertex.normal[0] = static_cast<float>(normal[0]);
+                vertex.normal[1] = static_cast<float>(normal[2]);
+                vertex.normal[2] = static_cast<float>(normal[1]);
+            } else {
+                for (int k = 0; k < 3; ++k) vertex.normal[k] = static_cast<float>(face_normal[k]);
+            }
+            if (corner.has_uv) {
+                vertex.uv[0] = static_cast<float>(uvs[corner.uv][0]);
+                vertex.uv[1] = static_cast<float>(uvs[corner.uv][1]);
+            }
+            *indices[i] = static_cast<std::uint32_t>(mesh.vertices.size());
+            mesh.vertices.push_back(vertex);
+        }
+        mesh.triangles.push_back(triangle);
+    }
+    return write_house_sco(sco_dir, stem, std::move(mesh), true, true);
+}
+
+} // namespace
+
 struct StockName {
     const char* name;
     int front;
@@ -860,6 +1141,409 @@ Around Gen::around_of(const Lot& l, V2d c, double k, double z0) const {
     return a;
 }
 
+bool Gen::prepare_hk_buildings(const std::vector<Box>& boxes) {
+    struct KeyWiper {
+        std::string& value;
+        ~KeyWiper() { clear_hk_api_key(value); }
+    } key_wiper{opt.hk_3d_api_key};
+    const fs::path script_name = fs::path("tools") / "hk_3d_buildings" / "hk_3d_import.py";
+    fs::path script;
+    const auto search_from = [&](fs::path start) {
+        for (int depth = 0; depth < 7 && !start.empty(); ++depth) {
+            std::error_code ec;
+            const fs::path candidate = start / script_name;
+            if (fs::is_regular_file(candidate, ec)) {
+                script = candidate;
+                return true;
+            }
+            const fs::path parent = start.parent_path();
+            if (parent == start) break;
+            start = parent;
+        }
+        return false;
+    };
+    std::array<wchar_t, 32768> module_path{};
+    const DWORD module_length = GetModuleFileNameW(nullptr, module_path.data(), static_cast<DWORD>(module_path.size()));
+    bool found_script = module_length != 0 && module_length < module_path.size() &&
+                        search_from(fs::path(module_path.data()).parent_path());
+    if (!found_script) {
+        std::error_code ec;
+        found_script = search_from(fs::current_path(ec));
+        if (!found_script) {
+            job.note(tr_lit("Automatic Hong Kong 3D preparation could not find tools/hk_3d_buildings/hk_3d_import.py."));
+            return false;
+        }
+    }
+
+    const fs::path index_path = hk_cache_root / "sheet_index.csv";
+    std::error_code ec;
+    if (!fs::is_regular_file(index_path, ec)) {
+        job.note(tr_lit("Automatic Hong Kong 3D preparation needs the local sheet index."));
+        return false;
+    }
+
+    const auto find_python = [](const wchar_t* name) {
+        std::array<wchar_t, MAX_PATH> path{};
+        const DWORD length = SearchPathW(nullptr, name, nullptr, static_cast<DWORD>(path.size()), path.data(), nullptr);
+        if (length == 0 || length >= path.size()) return std::wstring{};
+        std::wstring result(path.data(), length);
+        std::wstring lower = result;
+        std::transform(lower.begin(), lower.end(), lower.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+        if (lower.find(L"\\windowsapps\\") != std::wstring::npos) return std::wstring{};
+        return result;
+    };
+    std::wstring python = find_python(L"py.exe");
+    const bool py_launcher = !python.empty();
+    if (python.empty()) python = find_python(L"python.exe");
+    if (python.empty()) {
+        job.note(tr_lit("Automatic Hong Kong 3D preparation could not find Python (py.exe or python.exe) on PATH."));
+        return false;
+    }
+
+    double south = 90, west = 180, north = -90, east = -180;
+    for (const auto& box : boxes) {
+        south = (std::min)(south, box.s);
+        west = (std::min)(west, box.w);
+        north = (std::max)(north, box.n);
+        east = (std::max)(east, box.e);
+    }
+    if (!(west < east && south < north)) {
+        job.note(tr_lit("Automatic Hong Kong 3D preparation received invalid route bounds."));
+        return false;
+    }
+
+    std::ostringstream bbox;
+    bbox.imbue(std::locale::classic());
+    bbox << std::setprecision(15) << west << ' ' << south << ' ' << east << ' ' << north;
+    const std::string bbox_text = bbox.str();
+    std::array<wchar_t, MAX_PATH> temp_directory{}, progress_name{};
+    const DWORD temp_length = GetTempPathW(static_cast<DWORD>(temp_directory.size()), temp_directory.data());
+    if (temp_length == 0 || temp_length >= temp_directory.size() ||
+        GetTempFileNameW(temp_directory.data(), L"fhk", 0, progress_name.data()) == 0) {
+        job.note(tr_lit("Automatic Hong Kong 3D preparation could not create its progress file."));
+        return false;
+    }
+    const fs::path progress_file(progress_name.data());
+    struct ProgressFileCleanup {
+        fs::path path;
+        ~ProgressFileCleanup() {
+            std::error_code ec;
+            fs::remove(path, ec);
+            path += ".tmp";
+            fs::remove(path, ec);
+        }
+    } progress_file_cleanup{progress_file};
+    const auto quote = [](const fs::path& path) { return L"\"" + path.wstring() + L"\""; };
+    std::wstring command = quote(fs::path(python));
+    if (py_launcher) command += L" -3";
+    command += L" " + quote(script) + L" prepare --index " + quote(index_path) + L" --bbox ";
+    command.append(bbox_text.begin(), bbox_text.end());
+    command += L" --origin 836694.05 819069.80 0 --source-axes auto --cache " + quote(hk_cache_root) +
+               L" --output " + quote(hk_cache_root / "converted" / "fbx") + L" --progress-file " + quote(progress_file);
+
+    std::vector<std::wstring> environment_entries;
+    std::vector<wchar_t> environment_block;
+    struct EnvironmentWiper {
+        std::vector<std::wstring>& entries;
+        std::vector<wchar_t>& block;
+        ~EnvironmentWiper() {
+            for (auto& entry : entries)
+                if (!entry.empty()) SecureZeroMemory(entry.data(), entry.size() * sizeof(wchar_t));
+            if (!block.empty()) SecureZeroMemory(block.data(), block.size() * sizeof(wchar_t));
+        }
+    } environment_wiper{environment_entries, environment_block};
+    LPVOID child_environment = nullptr;
+    DWORD creation_flags = CREATE_NEW_CONSOLE;
+    if (!opt.hk_3d_api_key.empty()) {
+        if (opt.hk_3d_api_key.size() > static_cast<std::size_t>(INT_MAX)) {
+            job.note(tr_lit("The Hong Kong API key is too long."));
+            return false;
+        }
+        const int wide_length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, opt.hk_3d_api_key.data(),
+                                                     static_cast<int>(opt.hk_3d_api_key.size()), nullptr, 0);
+        if (wide_length <= 0) {
+            job.note(tr_lit("The Hong Kong API key contains invalid text."));
+            return false;
+        }
+        std::wstring wide_key(static_cast<std::size_t>(wide_length), L'\0');
+        struct WideKeyWiper {
+            std::wstring& value;
+            ~WideKeyWiper() {
+                if (!value.empty()) SecureZeroMemory(value.data(), value.size() * sizeof(wchar_t));
+            }
+        } wide_key_wiper{wide_key};
+        if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, opt.hk_3d_api_key.data(),
+                                static_cast<int>(opt.hk_3d_api_key.size()), wide_key.data(), wide_length) != wide_length) {
+            job.note(tr_lit("The Hong Kong API key could not be prepared for Python."));
+            return false;
+        }
+        LPWCH inherited = GetEnvironmentStringsW();
+        if (!inherited) {
+            job.note(tr_lit("Could not read the environment for Hong Kong API authentication."));
+            return false;
+        }
+        struct InheritedEnvironmentWiper {
+            LPWCH value;
+            ~InheritedEnvironmentWiper() {
+                if (value) FreeEnvironmentStringsW(value);
+            }
+        } inherited_wiper{inherited};
+        for (const wchar_t* entry = inherited; *entry; entry += std::wcslen(entry) + 1) {
+            if (_wcsnicmp(entry, L"HK_MAP_API_KEY=", 15) == 0) continue;
+            environment_entries.emplace_back(entry);
+        }
+        environment_entries.push_back(L"HK_MAP_API_KEY=" + wide_key);
+        std::sort(environment_entries.begin(), environment_entries.end(),
+                  [](const std::wstring& left, const std::wstring& right) { return _wcsicmp(left.c_str(), right.c_str()) < 0; });
+        for (const auto& entry : environment_entries) {
+            environment_block.insert(environment_block.end(), entry.begin(), entry.end());
+            environment_block.push_back(L'\0');
+        }
+        environment_block.push_back(L'\0');
+        child_environment = environment_block.data();
+        creation_flags |= CREATE_UNICODE_ENVIRONMENT;
+    }
+
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESHOWWINDOW;
+    startup.wShowWindow = SW_SHOWNORMAL;
+    wchar_t console_title[] = L"Feditor - Hong Kong 3D building fetch";
+    startup.lpTitle = console_title;
+    PROCESS_INFORMATION process{};
+    std::vector<wchar_t> command_line(command.begin(), command.end());
+    command_line.push_back(L'\0');
+    job.set(tr_lit("Preparing missing Hong Kong 3D building sheets with Python..."));
+    const BOOL created = CreateProcessW(nullptr, command_line.data(), nullptr, nullptr, FALSE, creation_flags, child_environment,
+                                        script.parent_path().c_str(), &startup, &process);
+    for (auto& entry : environment_entries)
+        if (!entry.empty()) SecureZeroMemory(entry.data(), entry.size() * sizeof(wchar_t));
+    if (!environment_block.empty()) SecureZeroMemory(environment_block.data(), environment_block.size() * sizeof(wchar_t));
+    environment_entries.clear();
+    environment_block.clear();
+    if (!created) {
+        job.note(tr_lit("Automatic Hong Kong 3D preparation could not start Python."));
+        return false;
+    }
+
+    std::string import_error;
+    const auto read_progress = [&] {
+        std::ifstream progress(progress_file, std::ios::binary);
+        std::string line, last_line;
+        if (!progress) return;
+        while (std::getline(progress, line)) {
+            if (progress.eof()) break;
+            last_line = line;
+        }
+        if (last_line.empty()) return;
+        line = std::move(last_line);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        constexpr char marker[] = "FEDITOR_HK_PROGRESS\t";
+        if (line.compare(0, sizeof(marker) - 1, marker) == 0) {
+            const std::size_t total_end = line.find('\t', sizeof(marker) - 1);
+            const std::size_t progress_end =
+                total_end == std::string::npos ? std::string::npos : line.find('\t', total_end + 1);
+            if (total_end == std::string::npos || progress_end == std::string::npos) return;
+            int total = 0, permille = 0;
+            const auto total_text = line.substr(sizeof(marker) - 1, total_end - (sizeof(marker) - 1));
+            const auto progress_text = line.substr(total_end + 1, progress_end - total_end - 1);
+            const auto total_result = std::from_chars(total_text.data(), total_text.data() + total_text.size(), total);
+            const auto progress_result =
+                std::from_chars(progress_text.data(), progress_text.data() + progress_text.size(), permille);
+            if (total_result.ec != std::errc{} || total_result.ptr != total_text.data() + total_text.size() ||
+                progress_result.ec != std::errc{} || progress_result.ptr != progress_text.data() + progress_text.size() ||
+                total <= 0)
+                return;
+            const std::string stage = line.substr(progress_end + 1);
+            job.edit([&](Snapshot& snapshot) {
+                snapshot.hk_import_total = total;
+                snapshot.hk_import_progress = static_cast<float>((std::clamp)(permille, 0, 1000)) / 1000.f;
+                snapshot.hk_import_stage = stage;
+            });
+        } else if (line.compare(0, sizeof("FEDITOR_HK_ERROR\t") - 1, "FEDITOR_HK_ERROR\t") == 0) {
+            import_error = line.substr(sizeof("FEDITOR_HK_ERROR\t") - 1);
+        }
+    };
+    bool finished = false;
+    while (!finished) {
+        read_progress();
+        if (job.cancelled()) {
+            TerminateProcess(process.hProcess, ERROR_CANCELLED);
+            WaitForSingleObject(process.hProcess, INFINITE);
+            finished = true;
+            break;
+        }
+        const DWORD wait = WaitForSingleObject(process.hProcess, 50);
+        if (wait == WAIT_OBJECT_0) {
+            finished = true;
+        } else if (wait == WAIT_FAILED) {
+            TerminateProcess(process.hProcess, ERROR_GEN_FAILURE);
+            WaitForSingleObject(process.hProcess, INFINITE);
+            finished = true;
+        }
+    }
+    read_progress();
+    DWORD exit_code = 1;
+    GetExitCodeProcess(process.hProcess, &exit_code);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    job.edit([](Snapshot& snapshot) {
+        snapshot.hk_import_total = 0;
+        snapshot.hk_import_progress = 0.f;
+        snapshot.hk_import_stage.clear();
+    });
+    if (job.cancelled()) return false;
+    if (exit_code != 0) {
+        const std::string reason = import_error.empty() ? std::string() : ": " + import_error;
+        job.note(std::string(tr_lit("Automatic Hong Kong 3D preparation failed")) + reason);
+        log::warn("routegen: automatic HK 3D preparation failed with exit code " + std::to_string(exit_code));
+        return false;
+    }
+    return true;
+}
+
+void Gen::load_hk_buildings(const std::vector<Box>& boxes, bool allow_auto_prepare) {
+    hk_sheets.clear();
+    hk_buildings.clear();
+    std::array<wchar_t, 32768> local_app_data{};
+    const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local_app_data.data(), static_cast<DWORD>(local_app_data.size()));
+    if (length == 0 || length >= local_app_data.size()) {
+        job.note(tr_lit("No se pudo encontrar la caché local de edificios 3D de Hong Kong; se usarán edificios procedurales"));
+        return;
+    }
+    hk_cache_root = fs::path(local_app_data.data()) / "Feditor" / "HK3DBuildings";
+    const fs::path index_path = hk_cache_root / "sheet_index.csv";
+    std::ifstream index(index_path);
+    if (!index) {
+        job.note(tr_lit("Falta el índice local de hojas 3D de Hong Kong; se usarán edificios procedurales"));
+        return;
+    }
+    double south = 90, west = 180, north = -90, east = -180;
+    for (const auto& box : boxes) {
+        south = (std::min)(south, box.s);
+        west = (std::min)(west, box.w);
+        north = (std::max)(north, box.n);
+        east = (std::max)(east, box.e);
+    }
+    std::set<std::string> seen;
+    std::string line;
+    std::getline(index, line);
+    while (std::getline(index, line)) {
+        const auto fields = hk_csv_fields(line);
+        if (fields.size() < 9 || !hk_sheet_name(fields[0]) || seen.count(fields[0])) continue;
+        double sheet_west = 0, sheet_south = 0, sheet_east = 0, sheet_north = 0;
+        if (!hk_number(fields[5], sheet_west) || !hk_number(fields[6], sheet_south) || !hk_number(fields[7], sheet_east) ||
+            !hk_number(fields[8], sheet_north) || sheet_west > sheet_east || sheet_south > sheet_north) continue;
+        if (sheet_east < west || sheet_west > east || sheet_north < south || sheet_south > north) continue;
+        const fs::path sheet_name = hk_path(fields[0]);
+        fs::path sheet_dir;
+        const fs::path sheet_candidates[] = {
+            hk_cache_root / "converted" / "fbx" / "obj" / sheet_name,
+            hk_cache_root / "converted" / "fbx0" / "obj" / sheet_name,
+            hk_cache_root / "converted" / "obj" / sheet_name,
+        };
+        for (const auto& candidate : sheet_candidates) {
+            std::error_code candidate_ec;
+            if (fs::is_regular_file(candidate / "feditor_hk_objects.csv", candidate_ec)) {
+                sheet_dir = candidate;
+                break;
+            }
+        }
+        if (sheet_dir.empty()) continue;
+        std::ifstream objects(sheet_dir / "feditor_hk_objects.csv");
+        if (!objects) {
+            continue;
+        }
+        std::getline(objects, line);
+        std::size_t loaded = 0;
+        while (std::getline(objects, line)) {
+            const auto row = hk_csv_fields(line);
+            if (row.size() < 3) continue;
+            double lat = 0, lon = 0;
+            if (!hk_number(row[1], lat) || !hk_number(row[2], lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) continue;
+            const fs::path relative = hk_path(row[0]);
+            if (relative.empty() || relative.is_absolute() ||
+                std::any_of(relative.begin(), relative.end(), [](const fs::path& part) { return part == ".."; }) ||
+                !hk_building_obj_path(relative)) continue;
+            const fs::path obj_path = (sheet_dir / relative).lexically_normal();
+            std::error_code ec;
+            if (!hk_within(sheet_dir.lexically_normal(), obj_path) || !fs::is_regular_file(obj_path, ec)) continue;
+            hk_buildings.push_back({fields[0], sheet_dir, obj_path, lat, lon});
+            ++loaded;
+        }
+        if (loaded != 0) {
+            hk_sheets.push_back({fields[0], sheet_south, sheet_west, sheet_north, sheet_east});
+            seen.insert(fields[0]);
+        }
+    }
+    if (allow_auto_prepare && opt.hk_3d_auto_prepare) {
+        (void)prepare_hk_buildings(boxes);
+        if (job.cancelled()) return;
+        load_hk_buildings(boxes, false);
+        return;
+    }
+    if (hk_buildings.empty()) {
+        job.note(tr_lit("No prepared Hong Kong 3D sheets intersect this route; enable automatic preparation to download missing sheets. Procedural buildings will be used for now."));
+    } else {
+        std::error_code ec;
+        fs::create_directories(sco_dir / "texture", ec);
+        std::error_code directory_ec;
+        if (ec && !fs::is_directory(sco_dir / "texture", directory_ec)) {
+            log::warn("routegen: could not create the HK building texture folder");
+            job.note(tr_lit("No se pudo crear la carpeta de texturas de edificios HK; se usarán edificios procedurales"));
+            hk_sheets.clear();
+            hk_buildings.clear();
+            return;
+        }
+        std::ofstream attribution(sco_dir / "feditor_hk_attribution.txt", std::ios::binary | std::ios::trunc);
+        attribution << "Source: Government of the Hong Kong Special Administrative Region, Lands Department, "
+                       "Open3Dhk (https://3d.map.gov.hk/).\r\n";
+        attribution.flush();
+        if (!attribution) {
+            log::warn("routegen: could not write HK 3D building attribution");
+            job.note(tr_lit("No se pudo guardar la atribución de los edificios HK; se usarán edificios procedurales"));
+            hk_sheets.clear();
+            hk_buildings.clear();
+            return;
+        }
+        job.note(std::string(tr_lit("Edificios 3D de Hong Kong en caché: ")) + std::to_string(hk_buildings.size()) +
+                 std::string(tr_lit(" modelos en ")) + std::to_string(hk_sheets.size()) + std::string(tr_lit(" hojas")));
+    }
+}
+
+bool Gen::hk_buildings_cover(V2d p) const {
+    double lat = 0, lon = 0;
+    fr.to_latlon(p, lat, lon);
+    return std::any_of(hk_sheets.begin(), hk_sheets.end(), [&](const HkSheet& sheet) {
+        return lon >= sheet.west && lon <= sheet.east && lat >= sheet.south && lat <= sheet.north;
+    });
+}
+
+void Gen::add_hk_buildings(map::MapTileData& t) {
+    const TileKey tile{t.grid_x, t.grid_y};
+    int placed = 0;
+    for (const auto& building : hk_buildings) {
+        const V2d place = fr.to_plane(building.lat, building.lon);
+        TileKey owner;
+        fr.tile_of(place, owner.first, owner.second);
+        if (owner != tile) continue;
+        const std::string stem = "hk_" + building.sheet_id + "_" + path_utf8(building.obj_path.stem());
+        const fs::path sco = sco_dir / hk_path(stem + ".sco");
+        if (!write_hk_obj_sco(building.sheet_dir, building.obj_path, sco_dir, stem, place,
+                              [this](V2d p) { return beside(p).gap < 0; })) {
+            job.note(std::string(tr_lit("No se pudo convertir un edificio 3D de Hong Kong: ")) + path_utf8(building.obj_path.filename()));
+            continue;
+        }
+        {
+            std::lock_guard<std::mutex> lk(abs_mu);
+            sco_abs[path_utf8(sco)] = true;
+        }
+        put(t, sco, place, terrain(place), 0, {}, 0, true);
+        ++placed;
+    }
+    if (placed != 0) job.edit([&](Snapshot& snapshot) { snapshot.houses += placed; });
+}
+
 void Gen::add_houses(map::MapTileData& t) {
     std::call_once(lots_once, [&] {
         plan_houses();
@@ -876,8 +1560,12 @@ void Gen::add_houses(map::MapTileData& t) {
     const int across = (std::max)(1, static_cast<int>(std::lround(fr.tile_span() / 100.0)));
     const double wide = fr.tile_span() / across;
     std::map<std::pair<int, int>, std::vector<const Lot*>> cells;
-    for (const auto& l : mine->second)
+    std::size_t procedural_count = 0;
+    for (const auto& l : mine->second) {
+        if (hk_buildings_cover(l.c)) continue;
+        ++procedural_count;
         cells[{(std::clamp)(static_cast<int>((l.c.x - org.x) / wide), 0, across - 1), (std::clamp)(static_cast<int>((l.c.y - org.y) / wide), 0, across - 1)}].push_back(&l);
+    }
     for (const auto& [ck, v] : cells) {
         const V2d c{org.x + (ck.first + 0.5) * wide, org.y + (ck.second + 0.5) * wide};
         const double z0 = terrain(c);
@@ -934,6 +1622,6 @@ void Gen::add_houses(map::MapTileData& t) {
         }
         finish();
     }
-    const int count = static_cast<int>(mine->second.size());
+    const int count = static_cast<int>(procedural_count);
     job.edit([&](Snapshot& s) { s.houses += count; });
 }

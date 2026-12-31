@@ -98,6 +98,8 @@ bool read_recipe(const fs::path& f, Recipe& r) {
             if (int v = 0; s >> v) o.parked = v != 0; // (maps made before had none of it written)
             o.only_route = false; // (and all the streets of their corridor)
             if (int v = 0; s >> v) o.only_route = v != 0;
+            if (int v = 0; s >> v) o.hk_3d_buildings = v != 0;
+            if (int v = 0; s >> v) o.hk_3d_auto_prepare = v != 0;
             o.satellite = static_cast<map::SatelliteProvider>(sat);
             o.elevation = static_cast<map::ElevationProvider>(ele);
         } else if (k == "ob") {
@@ -324,7 +326,8 @@ bool Gen::write_recipe() const {
     o << "paleta " << pal.asphalt.r << ' ' << pal.asphalt.g << ' ' << pal.asphalt.b << ' ' << pal.sidewalk.r << ' ' << pal.sidewalk.g << ' ' << pal.sidewalk.b << ' ' << pal.yellow_centre << '\n';
     write_tones(o);
     o << "opciones " << opt.corridor_m << ' ' << opt.buildings << ' ' << opt.fill_houses << ' ' << opt.trees << ' ' << opt.lamps << ' ' << opt.signals << ' ' << opt.aerials << ' ' << opt.aerial_px << ' '
-      << static_cast<int>(opt.satellite) << ' ' << opt.aerial_crossings << ' ' << static_cast<int>(opt.elevation) << ' ' << opt.parked << ' ' << opt.only_route << '\n';
+      << static_cast<int>(opt.satellite) << ' ' << opt.aerial_crossings << ' ' << static_cast<int>(opt.elevation) << ' ' << opt.parked << ' ' << opt.only_route << ' '
+      << opt.hk_3d_buildings << ' ' << opt.hk_3d_auto_prepare << '\n';
     o << "casas " << opt.slim_houses << ' ' << opt.keep_roofs << "\n";
     write_object_list(o, opt.objects);
     // (all else it was made with: to make it again, map_update.hpp)
@@ -862,6 +865,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     far_lights = rec.far_lights;
     pal = rec.pal;
     pal.style = kept_style(lib_dir); // (null: a map made before there were any)
+    hong_kong = pal.style && pal.style->cc == "HK";
     british = pal.style && pal.style->cc == "GB";
     apart = rec.apart, mouths = rec.mouths, corner_r = rec.corner_r;
     const auto cfg = map_dir / "global.cfg";
@@ -1008,6 +1012,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
                 if (in) edits.add.insert(edit_seg(w.nodes[i], w.nodes[i + 1]));
             }
         }
+        if (hong_kong && opt.buildings && opt.hk_3d_buildings) load_hk_buildings(boxes);
     const std::function<void()> make_net = [&] {
         net = build_network(osm, fr, rec.routes, opt.only_route ? -1.0 : opt.corridor_m, left_hand, [&](const Edge& e) {
             const auto [it, fresh] = wide.try_emplace({e.osm.front(), e.osm.back()}, 0.0);
@@ -1117,7 +1122,10 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
             if (job.cancelled()) return;
             add_crossing(t, c);
         }
-        if (opt.buildings) add_houses(t);
+        if (opt.buildings) {
+            add_houses(t);
+            if (hong_kong && opt.hk_3d_buildings) add_hk_buildings(t);
+        }
         if (opt.lamps) add_lamps(t);
         if (opt.parked) add_parked(t);
         add_pillars(t);

@@ -3,7 +3,7 @@ rem Builds Feditor (Release) into build\Release.
 rem Needs: Visual Studio 2022 C++ tools, CMake 3.24+, vcpkg (VCPKG_ROOT) with glfw3 and imgui, Rust (cargo).
 setlocal
 if "%VCPKG_ROOT%"=="" (
-    echo Set VCPKG_ROOT to your vcpkg folder first, e.g.  set VCPKG_ROOT=C:\vcpkg
+    echo Set VCPKG_ROOT to your vcpkg folder first, e.g.  set VCPKG_ROOT=C:\Users\user\vcpkg
     exit /b 1
 )
 if not exist third_party\openOMSI\Cargo.toml (

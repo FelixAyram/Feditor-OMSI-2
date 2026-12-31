@@ -42,3 +42,8 @@ __pycache__/
 *.pyc
 
 ui_shots/
+
+*.zip
+
+# Locally converted HK building object cache
+/tools/converted/
