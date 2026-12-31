@@ -742,6 +742,9 @@
         omsi_euler_from_matrix(child_world, child.rotation_deg.x, child.rotation_deg.y, child.rotation_deg.z);
         for (auto& sp : scene_places) {
             if (sp.object_id != child.id) continue;
+            // Dead places are retired copies (respawns, replaced meshes);
+            // reviving them duplicates the whole object on every sync.
+            if (!sp.alive) continue;
             sp.alive = true;
             sp.abs_z = true;
             sp.parent_id = a.parent_id;
